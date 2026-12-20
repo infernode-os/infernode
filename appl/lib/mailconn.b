@@ -13,7 +13,7 @@ implement Mailconn;
 #
 # Mail servers have not moved to CNSA's TLS, so this is an exception
 # (legacy(2)): TLS is loaded in a process of its own whose name space has
-# the core view taken off, and the caller's is left as it is.  Every
+# the legacy pieces, and the caller's is left as it is.  Every
 # mail program dials through here (imap(2), pop3(2), smtp(2): mail9p,
 # sendmail, the agents' email source, Xenith's and Acme's readers).
 #
@@ -50,7 +50,7 @@ init(): string
 	return nil;
 }
 
-# TLS loaded where the core view is off (legacy(2)); it takes its pieces
+# TLS loaded where the legacy pieces are (legacy(2)); it takes its pieces
 # from that name space at init, so the caller's own is left alone
 loadtls(r: chan of (TLS, string))
 {

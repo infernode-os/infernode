@@ -1,20 +1,25 @@
 # The core: what this machine speaks, and the exceptions.
 #
-# Run first by the common login profile (/lib/sh/profile), so every
-# program started after it has this name space.  It is the record of
-# the machine's cryptographic state: a protocol loads its pieces from a
-# directory under /dis/lib/crypt (tls(2): group, sig, suite; proto: the
-# foreign protocols), and here each of those directories is bound with
-# CNSA 2.0's pieces alone, named one by one below.  The other pieces,
-# the legacy ones, stay beside them in /dis and are not in this name
-# space.  Nothing is switched: a program speaks what its name space
-# holds.
+# The record of the machine's cryptographic state.  A protocol loads
+# its pieces from a directory under /dis/lib/crypt (tls(2): group, sig,
+# suite; proto: the foreign protocols), and those directories as built
+# hold CNSA 2.0's pieces alone, named one by one below: the core.  It
+# is what every name space has with nothing bound, from the first
+# process of boot.  The other pieces, the legacy ones, are built into a
+# tree of their own, /dis/legacy/crypt.  Nothing is switched: a program
+# speaks what its name space holds.
 #
 # A program that must speak to peers that have not moved is an
-# exception: it takes the core view off its own name space (legacy(2))
-# where it starts.  The exceptions are the programs listed below, and
-# no others; tests/host/crypto_state_test.sh boots this profile and
-# fails on a process without the core that is not one of them.
+# exception: it binds the legacy tree's directories after the core's in
+# a name space of its own (legacy(2)) where it starts.  The exceptions
+# are the programs listed below, and no others.
+#
+# Nothing runs this file: it sets two variables and does nothing else.
+# security-check(8) reads them and holds the running machine to them
+# (CRYPTO-CNSA: the directories hold these pieces; CRYPTO-PROCS: a
+# process with the legacy pieces is one of these exceptions), and
+# tests/host/crypto_state_test.sh holds them to the build, to the code
+# and to the processes of a booted machine.
 #
 # What this does not govern, and why (docs/compliance/CNSA-2.0.md):
 # Keyring's primitives are built in, callable by any program (a static
@@ -43,37 +48,10 @@ corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512
 #	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
 #	git		git hosts
 #	speechmodel	model downloads
-#   9front, whose dp9ik and TLS-PSK are not CNSA's (their pieces are in
-#   /dis/lib/crypt/proto, which the core leaves empty):
+#   9front, whose dp9ik and TLS-PSK are not CNSA's (their pieces are
+#   legacy ones, bound on /dis/lib/crypt/proto, which the core has empty):
 #	rcpu rimport
 #	authproto	factotum's p9any (proto/p9any.b), which loads dp9ik
 #   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
 #	brick
 exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mailconn slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)
-
-# once: a board's init runs this before the login profile runs it again
-if {ftest -d /mnt/crypt} {if {! ftest -d /mnt/crypt/suite} {
-	memfs /mnt/crypt
-	for d in group sig suite proto {
-		if {ftest -d /dis/lib/crypt/$d} {
-			mkdir /mnt/crypt/$d
-		}
-	}
-	for p in $corepieces {
-		echo -n > /mnt/crypt/$p.dis
-		bind -R /dis/lib/crypt/$p.dis /mnt/crypt/$p.dis
-	}
-	for d in group sig suite proto {
-		if {ftest -d /mnt/crypt/$d} {
-			bind -R /mnt/crypt/$d /dis/lib/crypt/$d
-		}
-	}
-	# read-only from here on: the memfs is one server for every process
-	# of this name space and its children, so a file made in it would
-	# be in every one's core, and a write through a piece's bind would
-	# reach the piece in /dis
-	bind -R /mnt/crypt /mnt/crypt
-}}
-
-# a directory a machine does not have is no failure
-status ''

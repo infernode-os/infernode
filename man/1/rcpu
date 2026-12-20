@@ -253,8 +253,8 @@ glyph sends eight times the bytes of a 9front bitmap's.
 9front's authentication and its TLS are classical cryptography (Ed448,
 ChaCha20-Poly1305, SHA-256), and this is for working with 9front, not a part
 of CNSA 2.0.
-Both commands are exceptions to the core: each takes the core view off its own
-name space
+Both commands are exceptions to the core: each binds the legacy pieces in a
+name space of its own
 .RI ( legacy (2))
 before it loads a protocol, and
 .B /lib/sh/core

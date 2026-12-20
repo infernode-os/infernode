@@ -24,11 +24,16 @@ followed by a stable check identifier.
 checks the core: it fails if there is no
 .B /lib/sh/core
 .RI ( legacy (2)),
-and on a running machine looks in its own name space
-.RB ( /prog/ n /ns )
-for the core bound over
-.BR /dis/lib/crypt/suite ;
-without it the server and agent profiles fail and the desktop profile warns.
+the record, and on a running machine it lists
+.BR /dis/lib/crypt/group ,
+.BR sig ,
+.B suite
+and
+.B proto
+in its own name space and fails unless they hold exactly the pieces the
+record names
+.RB ( corepieces ),
+saying what they hold.
 The name space is what is checked; there is no flag beside it.
 .PP
 .B CRYPTO-PROCS
@@ -43,19 +48,35 @@ in
 an
 .IR awk (1)
 program).
-A process in the core must have every one of the core's directories bound
-over
+A process is in the core when nothing is bound or mounted on
 .B /dis/lib/crypt
-and nothing else there; one that has taken the core view off must be a
-module
+or beneath it.
+It is an exception when
+.BI /dis/legacy/crypt/ x
+is bound after
+.BI /dis/lib/crypt/ x
+for each of
+.BR group ,
+.BR sig ,
+.B suite
+and
+.BR proto ,
+as
+.IR legacy (2)
+binds them, and nothing else is there; then it must be a module
 .B /lib/sh/core
-lists as an exception; one with no
-.B /mnt/crypt
-was started before the core and is counted.
-Each process that fails is named, with its pid, its module and why: a part
-of the core taken off, more than the core on
-.BR /dis/lib/crypt ,
-or the core taken off by a program that is not an exception.
+lists as an exception (a process started by one inherits its name space,
+and is held to the list by its own module's name).
+A directory's own line, which the kernel prints for the directory a union
+was made on and for one bound onto itself read-only (a confined tool's),
+counts as neither.
+Each process that fails is named, with its pid, its module and why: the
+legacy pieces bound by a program that is not an exception, the legacy pieces
+on only some of the four directories, or something else on
+.BR /dis/lib/crypt .
+Both kernels' forms of
+.B ns
+are read.
 A process can change its own name space; this is how an operator sees that
 none has beyond what the record allows.
 All profiles reject an
@@ -88,7 +109,11 @@ Inferno shell implementation.
 LLM backend and remote-mount authentication configuration.
 .TP
 .B /lib/sh/core
-the core view the common login profile binds, and its exceptions.
+the record: the core's pieces, and the exceptions.
+.TP
+.B /lib/sh/cryptoclass
+the classification of one process, for
+.BR CRYPTO-PROCS .
 .TP
 .B /env/SERVE_LLM_AUTH
 Headless LLM export authentication policy, when applicable.

@@ -102,7 +102,9 @@ fail() { echo "FAIL: $*"; fails=$((fails+1)); }
 pass() { passes=$((passes+1)); if [ -n "$VERBOSE" ]; then echo "PASS: $*"; fi; }
 
 # ---- chains
-with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/x509_chain.dis "$IN/cases" </dev/null >"$TMP/out" 2>&1
+# (with every piece, tests/legacyrun.b: a bare emulator is in the core,
+# and this test's keys and peers are P-256's and OpenSSL's defaults)
+with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/x509_chain.dis "$IN/cases" </dev/null >"$TMP/out" 2>&1
 grep -q '^DONE$' "$TMP/out" || fail "x509_chain did not finish: $(tail -2 "$TMP/out" | tr '\n' ' ' | cut -c1-300)"
 while read -r label want why; do
 	got=$(grep -a "^$label: " "$TMP/out" | head -1 | sed "s/^$label: //")
@@ -160,7 +162,7 @@ while read -r label kind ask want why; do
 	echo "$label $kind $want $why" >>"$TMP/tls.expect"
 done <"$T/cases"
 echo "echo halt > /dev/sysctl" >>"$TMP/client.sh"
-with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$IN/client.sh" </dev/null >"$TMP/tls.out" 2>&1
+with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh "$IN/client.sh" </dev/null >"$TMP/tls.out" 2>&1
 while read -r label kind want why; do
 	got=$(grep -a "^$label: " "$TMP/tls.out" | head -1 | sed "s/^$label: //")
 	case "$got" in

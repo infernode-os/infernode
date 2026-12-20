@@ -1,13 +1,20 @@
 # One process's crypto state, for security-check's CRYPTO-PROCS: awk
 # over the process's status then its ns; exc is the exceptions listed in
-# /lib/sh/core and dirs the core's directories (those under /mnt/crypt),
-# each list with a blank either side.  Prints "core", "exception" or
-# "pre", or "bad" and why.  A process is in the core only with every one
-# of the core's directories bound and nothing else on /dis/lib/crypt.
+# /lib/sh/core, with a blank either side.  Prints "core" or "exception",
+# or "bad" and why.
 #
-# Names are as the kernel prints them: the hosted kernel's "/mnt/crypt",
-# the native kernel's "mnt/crypt" and quoted "'#/dis/lib/crypt'" (its
-# root is #/), read alike.
+# A process is in the core with nothing bound or mounted on
+# /dis/lib/crypt or beneath it.  It is an exception with the legacy
+# tree's directory (/dis/legacy/crypt/x) bound after each of group, sig,
+# suite and proto, as legacy(2) binds them, and nothing else there; then
+# it must be a module the record lists.  Anything else there is bad.
+# A directory's own line (x bound on x: the kernel prints one for the
+# directory a union was made on, and for one bound onto itself
+# read-only, as a confined tool's are) is neither.
+#
+# Names are as the kernel prints them: the hosted kernel's
+# "/dis/lib/crypt/suite", the native kernel's "dis/legacy/crypt/suite"
+# and quoted "'#/dis/lib/crypt/suite'" (its root is #/), read alike.
 function name(s) {
 	gsub(/'/, "", s)
 	if (substr(s, 1, 2) == "#/")
@@ -22,42 +29,49 @@ FILENAME ~ /status$/ {
 	sub(/\[.*/, "", m)
 	next
 }
-$1 == "bind" || $1 == "mount" {
-	to = name($NF)
-	from = name($(NF-1))
+function incrypt(s) {
+	return s == "/dis/lib/crypt" || s ~ /^\/dis\/lib\/crypt\//
 }
-($1 == "bind" || $1 == "mount") && to ~ /^\/dis\/lib\/crypt/ {
-	d = substr(to, length("/dis/lib/crypt/") + 1)
-	if ($1 == "bind" && from == "/mnt/crypt/" d && index(dirs, " " d " ") > 0)
-		have[d] = 1
-	else
-		extra = extra "; " $0
+# mount [flags] server on [spec]: whichever word is the directory
+$1 == "mount" {
+	for (i = 2; i <= NF; i++)
+		if (incrypt(name($i))) {
+			extra = extra "; " $0
+			break
+		}
 	next
 }
-$1 == "mount" && (to == "/mnt/crypt" || name($(NF-1)) == "/mnt/crypt" || $0 ~ /\/mnt\/crypt'?( |$)/) {
-	mounted = 1
+$1 == "bind" && incrypt(name($NF)) {
+	to = name($NF)
+	from = name($(NF-1))
+	d = substr(to, length("/dis/lib/crypt/") + 1)
+	four = index(" group sig suite proto ", " " d " ") > 0
+	if (four && from == to && (NF == 3 || $2 == "-R"))
+		next
+	if (four && from == "/dis/legacy/crypt/" d && NF == 4 && ($2 == "-a" || $2 == "-aR"))
+		have[d]++
+	else
+		extra = extra "; " $0
 }
 END {
-	n = split(dirs, want, " ")
+	n = split("group sig suite proto", want, " ")
 	got = 0
 	missing = ""
 	for (i = 1; i <= n; i++)
-		if (want[i] in have)
+		if (have[want[i]] == 1)
 			got++
+		else if (have[want[i]] > 1)
+			extra = extra "; " want[i] " bound more than once"
 		else
 			missing = missing " " want[i]
-	if (got > 0 && got < n)
-		print "bad", pid, m ": the core taken off part of /dis/lib/crypt (" substr(missing, 2) ")" extra
-	else if (got == n && n > 0 && extra != "")
-		print "bad", pid, m ": more than the core on /dis/lib/crypt" extra
-	else if (got == n && n > 0)
+	if (extra != "")
+		print "bad", pid, m ": something else on /dis/lib/crypt" extra
+	else if (got == 0)
 		print "core"
-	else if (extra != "")
-		print "bad", pid, m ": its own pieces on /dis/lib/crypt" extra
-	else if (mounted && index(exc, " " m " ") == 0)
-		print "bad", pid, m ": took the core view off and is not an exception /lib/sh/core lists"
-	else if (mounted)
-		print "exception"
+	else if (got < n)
+		print "bad", pid, m ": the legacy pieces on part of /dis/lib/crypt (not on " substr(missing, 2) ")"
+	else if (index(exc, " " m " ") == 0)
+		print "bad", pid, m ": has the legacy pieces and is not an exception /lib/sh/core lists"
 	else
-		print "pre"
+		print "exception"
 }

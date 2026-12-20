@@ -113,11 +113,12 @@ if b"init: starting the shell" in buf:
     # the echoed command holds "echo SYSCTL-READ"; only its output starts a line with it
     wait([b"\nSYSCTL-READ"], min(end, time.time() + 30))
     time.sleep(1)
-    # the core (/lib/sh/core, run by osinit's coresetup before factotum
-    # and the shell): what the console's name space binds, what the core's
-    # directories hold, and every process against the record
+    # the core (/dis/lib/crypt as the card has it, recorded in
+    # /lib/sh/core; nothing binds it): what the console's name space has
+    # on those directories, what they hold, and every process against
+    # the record
     try:
-        p.stdin.write(b"ns | grep crypt/suite; ls /dis/lib/crypt/group /dis/lib/crypt/proto; echo CORE-LISTED\r")
+        p.stdin.write(b"ns | grep crypt; ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto; echo CORE-LISTED\r")
         p.stdin.flush()
         wait([b"\nCORE-LISTED"], min(end, time.time() + 30))
         p.stdin.write(b"sh /lib/sh/security-check server | grep CRYPTO; echo CORE-AUDITED\r")
@@ -206,24 +207,27 @@ if tr -d '\r' < "$C" | grep -qx 'SYSCTL-READ' && grep -q '(based on Inferno' "$C
 else
 	failed "the shell did not answer on the serial console"
 fi
-# The core on the card: the console's name space has it bound read only,
-# /dis/lib/crypt/group holds CNSA's group alone and proto (9front's
-# pieces) nothing, and security-check finds every process in the core,
-# a listed exception or started before it
-# (the native kernel prints names from its root, #/: mnt/crypt/suite
-# '#/dis/lib/crypt/suite')
-if tr -d '\r' < "$C" | grep -Eq "^bind -R /?mnt/crypt/suite '?#?/dis/lib/crypt/suite'?\$"; then
-	pass "the console's name space has the core bound (osinit's coresetup)"
+# The core on the card: the console's name space has nothing bound or
+# mounted on /dis/lib/crypt (the core is what the card's directories
+# hold, from the first process of boot), they hold CNSA's pieces alone
+# and proto (9front's pieces) nothing, and security-check finds the
+# directories holding the record's pieces and every process in the core
+# or a listed exception
+if ! tr -d '\r' < "$C" | grep -qx 'CORE-LISTED'; then
+	failed "the console did not list the core"
+elif tr -d '\r' < "$C" | grep -Eq "^(bind|mount) .*crypt"; then
+	failed "the console's name space has something on /dis/lib/crypt: $(tr -d '\r' < "$C" | grep -E '^(bind|mount) .*crypt' | tr '\n' ' ')"
 else
-	failed "the console's name space has no core"
+	pass "the console's name space has nothing bound on /dis/lib/crypt"
 fi
 g=$(tr -d '\r' < "$C" | grep '^/dis/lib/crypt/' | sort -u | tr '\n' ' ')
-if [ "$g" = "/dis/lib/crypt/group/secp384r1mlkem1024.dis " ]; then
-	pass "the core's directories on the card: SecP384r1MLKEM1024 alone, no 9front piece"
+want=$(sed -n 's/^corepieces=(\(.*\))$/\1/p' "$(cd "$(dirname "$0")/../.." && pwd)/lib/sh/core" | tr ' ' '\n' | sed 's;.*;/dis/lib/crypt/&.dis;' | sort -u | tr '\n' ' ')
+if [ -n "$want" ] && [ "$g" = "$want" ]; then
+	pass "the core's directories on the card: the record's pieces alone (SecP384r1MLKEM1024, five schemes, AES-256-GCM), no 9front piece"
 else
 	failed "the core's directories on the card: $g"
 fi
-if tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-PROCS' && ! tr -d '\r' < "$C" | grep -q '^FAIL CRYPTO'; then
+if tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-CNSA' && tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-PROCS' && ! tr -d '\r' < "$C" | grep -q '^FAIL CRYPTO'; then
 	pass "security-check on the booted card: $(tr -d '\r' < "$C" | grep -m1 '^PASS CRYPTO-PROCS' | sed 's/^PASS CRYPTO-PROCS //')"
 else
 	failed "security-check on the booted card: $(tr -d '\r' < "$C" | grep -E '^(PASS|FAIL|WARN) CRYPTO' | tr '\n' ' ')"

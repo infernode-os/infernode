@@ -1,29 +1,31 @@
 #
 # The legacy pieces, for a program that is an exception to the core.
 #
-# The common profile (/lib/sh/core) binds CNSA 2.0's pieces alone over
-# each directory a protocol loads its pieces from; the others, the
-# legacy pieces, stay beside them in /dis, out of that name space.  A
+# A protocol loads its pieces from a directory under /dis/lib/crypt
+# (tls(2): group, sig, suite; proto: the foreign protocols), and as
+# built those directories hold CNSA 2.0's pieces alone: the core, which
+# every name space has with nothing bound.  The others, the legacy
+# pieces, are built into a tree of their own, /dis/legacy/crypt.  A
 # program that must speak to peers that have not moved (a web browser's
 # webfs, mail, 9front) is an exception: it calls bind first thing, in
 # the process its protocols run in.  The exceptions are listed in
 # /lib/sh/core, and tests/host/crypto_state_test.sh holds every process
-# without the core to that list.
+# with the legacy pieces to that list.
 #
 Legacy: module
 {
 	PATH:	con "/dis/lib/legacy.dis";
 
-	# The directories the core view is bound over, each from the
-	# directory of its name in CORE (a memfs the profile mounts)
+	# The core's directories, and the tree whose directories of the
+	# same names hold the legacy pieces
 	DIR:	con "/dis/lib/crypt";
 	DIRS:	con "group sig suite proto";
-	CORE:	con "/mnt/crypt";
+	TREE:	con "/dis/legacy/crypt";
 
-	# In a name space of this process's own (FORKNS), the core view
-	# taken off each of DIRS (that bind alone: what else is there, a
-	# board's card, stays), so the legacy pieces beside the core are
-	# there too.  nil, or why not.  Where there is no core view (a
-	# name space the profile did not build) nothing changes.
+	# In a name space of this process's own (FORKNS), each of TREE's
+	# directories bound after the core's of its name, so the core's
+	# pieces come first and the legacy ones are there too.  nil, or
+	# why not: where TREE is not in the name space (a confined one
+	# that was not given it) it says so, and nothing is bound.
 	bind:	fn(): string;
 };

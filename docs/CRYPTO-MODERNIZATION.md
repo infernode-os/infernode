@@ -368,7 +368,7 @@ auth/createsignerkey signer_name
 
 TLS hybrid key exchange is automatic: with every piece, clients offer
 SecP384r1MLKEM1024 first, then X25519MLKEM768, with X25519 as the fallback. In
-the core view the login profile binds they offer SecP384r1MLKEM1024 alone; see
+the core, which every name space has unless it binds more, they offer SecP384r1MLKEM1024 alone; see
 section 13.
 
 #### Testing
@@ -805,11 +805,11 @@ would break a fleet of mixed nodes, and 768 is NIST category 3.
 
 `tests/host/keytools_test.sh` checks the default and `-a ed25519`.
 
-### 14. CNSA 2.0 by name-space construction: one form, and the core view (December 2026)
+### 14. CNSA 2.0 by name-space construction: one form, and the core (December 2026)
 
 CNSA 2.0 is now what every machine speaks by default: InferNode's own
 protocols have CNSA 2.0's form alone, and TLS takes its algorithms from the
-name space, which the login profile builds with CNSA 2.0's pieces. Before
+name space, which as built holds CNSA 2.0's pieces alone. Before
 this, CNSA 2.0 was a mode: the host's `CNSAMODE`, `CNSATLS`, `/env/cnsamode`,
 `/env/cnsatls`, a board's `/n/dos/cnsamode` and the native kernel's
 `cnsamode on`, read by `Keyring->cnsamode`, login(2)'s `cnsamode`, httpd and
@@ -829,25 +829,34 @@ and a machine started with it reached no public server. All of it is gone.
   refused. httpd refuses `pbkdf2-sha256` password lines.
 - **TLS speaks what its name space holds.** tls(2) loads its groups, signature
   schemes and suites from `/dis/lib/crypt/group`, `sig` and `suite` when it is
-  initialised; nothing else decides it. `/lib/sh/core`, run first by the
-  common login profile, binds CNSA 2.0's pieces alone over those directories
-  from a memfs at `/mnt/crypt`: SecP384r1MLKEM1024; ECDSA P-384 and RSA-3072
-  with SHA-384/512; `TLS_AES_256_GCM_SHA384`. The other pieces stay in `/dis`,
-  out of that name space. `/prog/n/ns` shows which a process has.
+  initialised; nothing else decides it. Those directories as built hold CNSA
+  2.0's pieces alone, the core: SecP384r1MLKEM1024; ECDSA P-384 and RSA-3072
+  with SHA-384/512; `TLS_AES_256_GCM_SHA384`. Nothing is bound at boot, so
+  every process has it from the first. The other pieces are built into a tree
+  of their own, `/dis/legacy/crypt` (their sources are in
+  `appl/lib/crypt/legacy`). `/lib/sh/core` is the record: it names the core's
+  pieces and the exceptions, and does nothing. `/prog/n/ns` shows which a
+  process is. (The core was first a view bound over directories holding
+  every piece; a confined program could unmount it, #1472.)
 - **Exceptions are listed.** A program that must reach peers that have not
   moved calls `Legacy->bind` (legacy(2)) before it loads its protocols: in a
-  name space of its own it unmounts the core view, and has every piece.
+  name space of its own it binds the legacy tree's directories after the
+  core's, and has every piece. A confined name space does not hold
+  `/dis/legacy`, so an agent or a tool call cannot; a tool given the network
+  is given it.
   `/lib/sh/core` lists the exceptions with their reasons: webfs, the agents'
-  fetch tools, webget's https, llmsrv, mc9p, mail9p, slack9p, wallet9p, the
-  OAuth library and `auth/oauth`, the git library, speechmodel, rcpu, rimport
-  and brick.
+  fetch tools, webget's https, llmsrv, mc9p, the mail library, slack9p,
+  wallet9p, the OAuth library and `auth/oauth`, the git library, speechmodel,
+  rcpu, rimport, factotum's p9any and brick.
 - **The record is checked.** `tests/host/crypto_state_test.sh` holds
-  `/lib/sh/core` to the code and to a booted machine: the core's pieces are
-  CNSA 2.0's, the exceptions are exactly the callers of legacy(2), nothing
+  `/lib/sh/core` to the build, the code and a booted machine: `dis/lib/crypt`
+  as built holds the core's pieces alone and they are CNSA 2.0's, the
+  exceptions are exactly the callers of legacy(2), nothing
   reads a switch, every direct call of a Keyring primitive that is not CNSA's
   outside TLS's pieces is listed with its reason
   (`tests/host/crypto_state/primitives`), and each process of a booted login
-  shell has the core or is a listed exception.
+  shell has nothing bound on `/dis/lib/crypt` or is a listed exception with
+  the legacy binds alone.
 
 What it does not govern: Keyring's primitives are built in and any program
 can call them; the radios' ciphers are their firmware's; the random generator

@@ -85,7 +85,9 @@ run() {
 		echo "FAIL: $name: s_server could not bind a port"; fails=$((fails+1)); return
 	fi
 	PORT=$SERVE_PORT sp=$SERVE_PID
-	with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "bind '#U*'$TMP/certs /lib/certs; /dis/tlsperf.dis -n $N https://127.0.0.1:$PORT/" </dev/null >out.log 2>&1
+	# with every piece (tests/legacyrun.b): a bare emulator is in the
+	# core, and these servers are the ones that have not moved
+	with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh -c "bind '#U*'$TMP/certs /lib/certs; /dis/tlsperf.dis -n $N https://127.0.0.1:$PORT/" </dev/null >out.log 2>&1
 	kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; sp=
 	local ok med got=FAIL
 	ok=$(grep -c 'HTTP 200' out.log)

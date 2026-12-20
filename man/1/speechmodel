@@ -85,7 +85,7 @@ The servers the catalogue names do not speak the core's TLS
 .RI ( tls (2)),
 so
 .I speechmodel
-is an exception to the core: it takes the core view off its own name space
+is an exception to the core: it binds the legacy pieces in a name space of its own
 .RI ( legacy (2)).
 .br
 A fetch interrupted starts again from the beginning.

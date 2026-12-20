@@ -32,14 +32,6 @@ EMU="$ROOT/emu/$EMUHOST/o.emu"
 BINDIR="$ROOT/$EMUHOST/$OBJTYPE/bin"
 LIMBO="$BINDIR/limbo"
 
-# CORE=1: every emu the test starts runs /lib/sh/core first, as the
-# login profile has every program it starts (tests/host/coreemu)
-if [ -n "${CORE:-}" ]; then
-    COREEMU_REAL=$EMU
-    EMU="$ROOT/tests/host/coreemu"
-    export COREEMU_REAL
-fi
-
 export ROOT EMUHOST OBJTYPE EMU BINDIR LIMBO
 
 # timeout(1) where there is one; macOS has none, and an emu told to halt

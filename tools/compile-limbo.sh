@@ -248,6 +248,15 @@ for src in "$@"; do
 		continue
 	fi
 
+	# A legacy cryptographic piece (legacy(2)) is loaded from
+	# /dis/lib/crypt/<kind>, where an exception binds it, and built to
+	# /dis/legacy/crypt/<kind>: its source's directory says so, and it
+	# must never land in the core's directory.
+	case "$(cd "$(dirname "$src")" && pwd)/" in
+	"$ROOT"/appl/lib/crypt/legacy/*)
+		disrel="/dis/legacy/crypt/${disrel#/dis/lib/crypt/}" ;;
+	esac
+
 	# Resolve /dis/... to a path inside the source tree.
 	out="$ROOT/${disrel#/}"
 	if [[ $DRYRUN -eq 1 ]]; then

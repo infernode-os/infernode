@@ -8,9 +8,11 @@ All notable changes to InferNode are documented in this file.
 
 - **CNSA 2.0 by construction of the name space, on every machine by
   default.** The cryptography a program can use is the set of pieces its
-  name space holds, and the login profile and a board's init bind CNSA
-  2.0's set at startup (`/lib/sh/core`). Every program started after that
-  speaks CNSA 2.0, and `/prog/n/ns` and security-check(8) show it. This
+  name space holds, and the directories a protocol loads them from
+  (`/dis/lib/crypt`) hold CNSA 2.0's set alone as built: the core, which
+  `/lib/sh/core` records. Nothing is bound at startup, so every program,
+  from a machine's first process, speaks CNSA 2.0, and `/prog/n/ns` and
+  security-check(8) show which programs have more. This
   replaces the CNSA mode flag, which made CNSA optional and is removed:
   `CNSAMODE`, `CNSATLS`, `/env/cnsamode`, `/env/cnsatls`, a board's
   `/n/dos/cnsamode`, the native kernel's `cnsamode on`,
@@ -25,16 +27,18 @@ All notable changes to InferNode are documented in this file.
     ML-DSA-87 with a 3072-bit group and nothing else (`-c` is taken and
     changes nothing; another `-a`, and `-b`, are refused). secstore
     speaks version 6.
-  - TLS speaks what its name space holds. The login profile runs
-    `/lib/sh/core` first, which binds CNSA 2.0's pieces alone over
-    `/dis/lib/crypt/group`, `sig` and `suite` (SecP384r1MLKEM1024; ECDSA
-    P-384 and RSA-3072 with SHA-384/512; `TLS_AES_256_GCM_SHA384`). Every
-    program started from it speaks that TLS; `/prog/n/ns` shows it. The
-    foreign protocols' pieces (dp9ik, TLS-PSK, sdg) moved to
-    `/dis/lib/crypt/proto`, which the core leaves empty. A board's init
-    runs the core before it starts factotum, the radios or the desktop.
+  - TLS speaks what its name space holds. `/dis/lib/crypt/group`, `sig`
+    and `suite` hold CNSA 2.0's pieces alone (SecP384r1MLKEM1024; ECDSA
+    P-384 and RSA-3072 with SHA-384/512; `TLS_AES_256_GCM_SHA384`), and
+    `/dis/lib/crypt/proto` (the foreign protocols) nothing. Every other
+    piece, the foreign protocols' among them (dp9ik, TLS-PSK, sdg), is in
+    a tree of its own, `/dis/legacy/crypt`, which no protocol loads from.
+    A program with nothing bound speaks the core's TLS: on a board that
+    is factotum, the radios and the desktop, from boot.
   - Programs that must reach peers that have not moved are exceptions:
-    each takes the core view off its own name space with legacy(2), and
+    each binds the legacy tree's directories after the core's in a name
+    space of its own with legacy(2) (`bind -a /dis/legacy/crypt/group
+    /dis/lib/crypt/group`, and so on, which its `/prog/n/ns` shows), and
     `/lib/sh/core` lists them with their reasons (webfs, the agents'
     fetch tools, webget's https, llmsrv, mc9p, mailconn (every mail program), slack9p,
     wallet9p, OAuth, git, speechmodel, rcpu, rimport, factotum's p9any,
@@ -42,6 +46,16 @@ All notable changes to InferNode are documented in this file.
     public servers as before, the hybrid first where offered.
     `tests/host/crypto_state_test.sh` holds the list to the code and to a
     booted machine.
+  - A confined program (an agent, a tool call) cannot leave the core:
+    `/dis/legacy` is not in its name space, so an unmount shows the
+    directories as built and `Legacy->bind` fails, saying the legacy
+    pieces are not there. A tool given the network (the fetch tools, git)
+    is given `/dis/legacy` with it, read-only.
+  - **For a tree built before this.** Its legacy pieces are in
+    `dis/lib/crypt`; `mk install` (and `hooks/post-merge`) takes them out,
+    and `tools/verify-dis-build.sh` fails while one is left. A program
+    of your own that needs a legacy piece calls `Legacy->bind`; a script
+    binds the four directories itself.
   - **What must be done again.** A node of authentication version 2 is
     refused: update both ends. A key file that is not ML-DSA-87 over a
     3072-bit group (Ed25519, RSA, or ML-DSA-87 made outside the mode with
@@ -56,14 +70,16 @@ All notable changes to InferNode are documented in this file.
     `svc/httpd/passwd`.
   - **Found by running two nodes, boards and the exceptions in the
     core**, and fixed:
-    - The core view was writable from any process. A file made in its
-      memfs went into every process's core, and a write or remove
-      through a piece's bind reached the piece in `/dis`. Every bind is
-      now read-only.
+    - The core was first a view bound over directories that held every
+      piece, which a confined program could unmount (and which was
+      writable from any process until its binds were made read-only).
+      The legacy pieces now have a tree of their own and nothing is
+      bound. The core's directories are as writable as the rest of
+      `/dis` to a session's own programs on a hosted machine, and
+      read-only to a confined one.
     - The native kernel refused every read-only bind (its mount-flag mask
       left out `MREADONLY`), so a Raspberry Pi booted from its card had
-      no core. A board's init also looked for the core in the hosted
-      kernel's form of `/prog/n/ns` and reported none on every boot.
+      no core while the core was bound at boot.
     - Every mail program but mail9p had no exception (`sendmail`, the
       agents' email source, Xenith's and Acme's readers), and mail9p's,
       taken in its serve loop, forked its name space, so a factotum

@@ -2586,8 +2586,8 @@ jquote(s: string): string
 	return "\"" + llmclient->jsonescapestr(s) + "\"";
 }
 
-# llmsrv is an exception to the core (/lib/sh/core): the LLM backends' APIs speak the public web's TLS.  The core
-# view comes off this process's name space (legacy(2)) before any
+# llmsrv is an exception to the core (/lib/sh/core): the LLM backends' APIs speak the public web's TLS.  The legacy
+# pieces are bound in this process's name space (legacy(2)) before any
 # protocol is loaded here; what it serves is mounted in the caller's,
 # which keeps the core.
 legacybind()

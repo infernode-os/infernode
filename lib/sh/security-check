@@ -43,24 +43,23 @@ fn readscalar {
 echo 'security-check profile='^$profile 'root='^$root
 
 # The crypto state: what a protocol speaks is what its name space holds,
-# and the common profile binds CNSA 2.0's pieces alone (/lib/sh/core).
-# The name space is the setting, so that is what is checked: the core
-# script is there, and a running
-# machine (root /) has the core in this shell's name space.
+# and /dis/lib/crypt as built holds CNSA 2.0's pieces alone, the core
+# (/lib/sh/core names them; the legacy pieces are in /dis/legacy/crypt,
+# legacy(2)).  The name space is the setting, so that is what is
+# checked: the record is there, and on a running machine (root /) the
+# four directories hold, in this shell's name space, exactly the pieces
+# it names.
 if {! ftest -f $root^/lib/sh/core} {
-	fail CRYPTO-CNSA 'no /lib/sh/core: nothing binds the core'
+	fail CRYPTO-CNSA 'no /lib/sh/core: no record of the core'
 } {
 	if {~ $root ''} {
-		# the hosted kernel prints /mnt/crypt/suite /dis/lib/crypt/suite,
-		# the native mnt/crypt/suite '#/dis/lib/crypt/suite'
-		if {grep -s 'crypt/suite ''?#?/dis/lib/crypt/suite' /prog/^${pid}^/ns} {
-			pass CRYPTO-CNSA 'the core is bound (/lib/sh/core)'
+		corewant=`{grep '^corepieces=' /lib/sh/core | tr -d '()' | sed 's/^corepieces=//' | tr ' ' '
+' | sort}
+		corehave=`{ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto >[2] /dev/null | sed -n 's;^/dis/lib/crypt/(.*)\.dis$;\1;p' | sort}
+		if {~ $"corehave $"corewant} {
+			pass CRYPTO-CNSA '/dis/lib/crypt holds the core''s '^$#corehave^' pieces alone (/lib/sh/core)'
 		} {
-			if {~ $profile server agent} {
-				fail CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
-			} {
-				warn CRYPTO-CNSA 'this name space does not have the core (/lib/sh/core)'
-			}
+			fail CRYPTO-CNSA '/dis/lib/crypt does not hold the core alone here (/lib/sh/core): it holds '^$"corehave
 		}
 	} {
 		pass CRYPTO-CNSA 'the tree has /lib/sh/core'
@@ -68,36 +67,30 @@ if {! ftest -f $root^/lib/sh/core} {
 }
 
 # Every process of the running machine against the record: one in the
-# core has the core's binds on /dis/lib/crypt and nothing else there;
-# one that took the core view off (/mnt/crypt mounted, the core not
-# bound) is a module /lib/sh/core lists as an exception; one with no
-# /mnt/crypt was started before the core and is counted.  A process can
-# change its own name space: this is what an operator reads to see that
-# none has, beyond what the record allows.
-if {~ $root '' && ftest -f /lib/sh/core && ftest -d /mnt/crypt/suite} {
+# core has nothing bound or mounted on /dis/lib/crypt or beneath it;
+# one with the legacy tree's directories bound after the core's four
+# (legacy(2)) is a module /lib/sh/core lists as an exception; anything
+# else there fails.  A process can change its own name space: this is
+# what an operator reads to see that none has, beyond what the record
+# allows.
+if {~ $root '' && ftest -f /lib/sh/core} {
 	exc=`{grep '^exceptions=' /lib/sh/core | tr -d '()' | sed 's/^exceptions=//'}
-	dirs=()
-	for d in group sig suite proto {
-		if {ftest -d /mnt/crypt/$d} { dirs=($dirs $d) }
-	}
 	ncore=()
 	nexc=()
-	npre=()
 	nbad=()
 	for d in /prog/* {
 		if {ftest -f $d/ns} {
-			r=`{awk -v 'exc= '^$"exc^' ' -v 'dirs= '^$"dirs^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
+			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
 			if {! ~ $#r 0} {
 				c=${hd $r}
 				if {~ $c core} { ncore=($ncore x) }
 				if {~ $c exception} { nexc=($nexc x) }
-				if {~ $c pre} { npre=($npre x) }
 				if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
 			}
 		}
 	}
 	if {~ $#nbad 0} {
-		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions, '^$#npre^' started before the core'
+		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions'
 	}
 }
 

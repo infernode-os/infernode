@@ -8,7 +8,7 @@ legacy := load Legacy Legacy->PATH;
 
 DIR:  con "/dis/lib/crypt";
 DIRS: con "group sig suite proto";
-CORE: con "/mnt/crypt";
+TREE: con "/dis/legacy/crypt";
 
 bind: fn(): string;
 .EE
@@ -22,27 +22,12 @@ its signature schemes from
 .B sig
 and its cipher suites from
 .BR suite ,
-when it is initialised.
+when it is initialised; the foreign protocols (dp9ik, TLS-PSK, sdg) are
+loaded from
+.BR proto .
 It speaks what is there, and nothing else decides it.
 .PP
-The common login profile
-.RB ( /lib/sh/profile )
-runs
-.B /lib/sh/core
-first.
-It mounts a
-.IR memfs (4)
-at
-.BR /mnt/crypt ,
-binds into it CNSA 2.0's pieces, named one by one in its variable
-.BR corepieces ,
-and binds
-.BR /mnt/crypt/group ,
-.B sig
-and
-.B suite
-over the directories of those names in
-.BR /dis/lib/crypt .
+As built, those directories hold CNSA 2.0's pieces alone.
 These are the core:
 .B secp384r1mlkem1024
 in
@@ -57,50 +42,66 @@ in
 .BR sig ;
 .B aes-256-gcm-sha384
 in
-.BR suite .
-Every one of those binds is read-only
-.RB ( bind (1)'s
-.BR -R ),
-and so is
-.B /mnt/crypt
-itself once the core is made: the memfs is one server for the process
-that made it and every process whose name space was copied from it, so a
-file made in it would be in each one's core, and a write through a
-piece's bind would reach the piece in
-.BR /dis .
-Every program started after the profile has this name space, and its
-TLS offers and takes the core alone.
+.BR suite ;
+nothing in
+.BR proto .
+Nothing is bound to make it so, at boot or by a profile: a process has the
+core with a name space in which nothing is bound on those directories, from
+the first process of a machine, and its TLS offers and takes the core
+alone.
+.B /lib/sh/core
+is the record: it names the core's pieces in its variable
+.B corepieces
+and does nothing.
+.PP
 The other pieces, the legacy ones (X25519, X25519MLKEM768, P-256,
-SHA-256 schemes, AES-128 and ChaCha20 suites, TLS 1.2's suites), stay
-beside them in
-.BR /dis ,
-out of that name space.
-.B /dis/lib/crypt/proto
-holds the foreign protocols (dp9ik, TLS-PSK, sdg), none of them CNSA's:
-the core binds an empty directory over it.
-A directory a machine does not have is left alone.
+SHA-256 schemes, AES-128 and ChaCha20 suites, TLS 1.2's suites, and the
+foreign protocols), are built into a tree of their own,
+.BR /dis/legacy/crypt ,
+in directories of the same four names.
+No protocol loads from there.
+Their sources are in
+.BR /appl/lib/crypt/legacy ,
+the core's in
+.BR /appl/lib/crypt ,
+so the directory a source is in says which tree it is built to.
 .PP
 A program that must speak to peers that have not moved is an
 exception.
 .B Bind
 makes the calling process's name space its own
 .RB ( Sys->FORKNS )
-and unmounts
-.BI /mnt/crypt/ x
-from
+and binds
+.BI /dis/legacy/crypt/ x
+after
 .BI /dis/lib/crypt/ x
+.RB ( Sys->MAFTER )
 for each
 .I x
 of
 .BR DIRS .
-It takes off that bind alone: whatever else is bound there stays.
-The legacy pieces are then there beside the core's, in that process and
-those it starts, and nowhere else.
+The core's pieces come first and the legacy pieces are then there too,
+in that process and those it starts, and nowhere else.
+Called again in such a process it leaves each piece there once.
+A core directory that is not there (the core's
+.B proto
+holds nothing, and a package that keeps no empty directory leaves it
+out) is made, empty, to be bound on.
 It must be called before the protocols are loaded, since each loads its
 pieces when it is initialised and keeps them.
-Where there is no core view (a name space the profile did not build)
-it changes nothing.
-It returns nil, or why the name space could not be forked.
+It returns nil, or why not.
+Where
+.B /dis/legacy/crypt
+is not in the name space it binds nothing and says so: a confined name
+space
+.RI ( nsconstruct ,
+an agent's or a tool call's) does not hold it, unless its tool is one
+given the network, which is given
+.B /dis/legacy
+read-only beside
+.BR /net .
+Each caller reports the error and fails what it was asked, as it does
+when a protocol does not load.
 .PP
 A program that serves files in its caller's name space calls
 .B bind
@@ -166,27 +167,42 @@ whose microcontroller serves TLS with P-256, or speaks
 (both loaded in a helper).
 .PP
 .B /prog/\fIn\fP/ns
-shows which a process has: a process in the core has
-.B /mnt/crypt/suite
-bound on
-.BR /dis/lib/crypt/suite ,
-and an exception has not.
+shows which a process is: one in the core has nothing bound on
+.B /dis/lib/crypt
+or beneath it, and an exception has a line for each of the four
+directories:
+.IP
+.EX
+bind -a /dis/legacy/crypt/group /dis/lib/crypt/group
+.EE
+.PP
+(with one for the directory itself, which the kernel prints for the
+directory a union was made on).
+.IR Security-check (8)
+reads them for every process and holds each exception to the list.
 .SH FILES
-.TF /dis/lib/crypt/suite
+.TF /dis/legacy/crypt/group
 .TP
 .B /lib/sh/core
-the core's pieces and the exceptions
-.TP
-.B /mnt/crypt
-the core's pieces, a
-.IR memfs (4)
+the record: the core's pieces and the exceptions
 .TP
 .B /dis/lib/crypt/group
 .TP
 .B /dis/lib/crypt/sig
 .TP
 .B /dis/lib/crypt/suite
-the directories the core is bound over
+.TP
+.B /dis/lib/crypt/proto
+the directories a protocol loads from: as built, the core
+.TP
+.B /dis/legacy/crypt/group
+.TP
+.B /dis/legacy/crypt/sig
+.TP
+.B /dis/legacy/crypt/suite
+.TP
+.B /dis/legacy/crypt/proto
+the legacy pieces
 .SH SOURCE
 .B /appl/lib/legacy.b
 .br
@@ -195,11 +211,15 @@ the directories the core is bound over
 .B /lib/sh/core
 .SH SEE ALSO
 .IR tls (2),
-.IR memfs (4),
 .IR prog (3),
 .IR security-check (8),
 .I docs/compliance/CNSA-2.0.md
 .SH BUGS
+A program that is not confined can bind the legacy pieces itself, or
+write the core's directories where its tree is the host's: the core holds
+a program that does not set out to leave it, and one whose name space
+does not hold the legacy tree.
+.PP
 The core governs the pieces a protocol loads, not Keyring's
 primitives: those are built in
 .RB ( $Keyring )

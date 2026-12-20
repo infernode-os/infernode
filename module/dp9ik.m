@@ -15,7 +15,7 @@
 #
 Dp9ik: module
 {
-	PATH:	con "/dis/lib/crypt/proto/dp9ik.dis";	# a legacy piece (/lib/sh/core)
+	PATH:	con "/dis/lib/crypt/proto/dp9ik.dis";	# a legacy piece, built to /dis/legacy/crypt/proto and bound here by legacy(2)
 
 	init:	fn(): string;
 

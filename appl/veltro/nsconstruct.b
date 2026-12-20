@@ -413,9 +413,21 @@ startexport(src: string, expflag: int): (ref Sys->FD, string)
 # mount of itself, and neither would ever be freed: it is made in a copy
 # of the name space, taken before the mount, with an environment of its
 # own.  It ends when the other end of its pipe is closed.  That end is
-# held by the mount alone, so by every name space the mount is in (the
-# caller's, and any copy taken after it): when the last of them goes,
-# the export reads end of file and lets its own copy go.
+# held by the mount: by every name space the mount is in (the caller's,
+# and any copy taken after it), and by every file open through it or
+# under a name that crosses a directory it serves (a channel keeps the
+# mount points on its path).  When the last of them goes, the export
+# reads end of file and lets its own copy go.
+#
+# So a server started here holds what was there when it started and
+# nothing that changes after: a copy of the name space, and descriptors
+# of its own (the kernel gives an export none of its starter's; the
+# scratch's cowfs takes its own).  The servers of a name space then
+# hold one another in the order they were made, and once its processes
+# have gone they end, the last made first.  One that kept its starter's
+# descriptors kept every file opened in them after: one under a
+# directory a later export served held that export, whose copy of the
+# name space held the first server's mount, and neither ended.
 exporter(src: string, fd: ref Sys->FD, flag: int, errc: chan of string)
 {
 	e: string;

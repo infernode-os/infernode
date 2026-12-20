@@ -36,6 +36,8 @@ What identity does not reach, and so must not be put in an agent's name space un
 
 Restriction changes who the caller is, for good. A program that calls `restrictns`, `restricttoolns` or `restrictchildns` does what it must as the owner before the call, or in a process that does not make it: afterwards it cannot write the owner's files, start an owner's server, or open the owner's processes. The servers it started before go on as the owner.
 
+Those servers end with the name space they were started for. A mount is held by every name space it is in and by every file open through it, or under a name that crosses a directory it serves; when none is left its server reads end of file. Each server holds only what was there when it started: a copy of the name space taken before its own mount, and descriptors of its own. So the servers of a call hold one another in the order they were made, and when the call's processes have gone (a spawn call's, and its subagents') they end, the last made first, and nothing of the call is left. A server that keeps something of its starter's that changes afterwards breaks this: cowfs's kept its starter's descriptors, a subagent's vision session was left open in them under a name crossing the directory a spawn call serves its subagents, and that call's exports, its cowfs and their name spaces stayed for good (`tests/veltro_nsgone_test.b`).
+
 ### Terminology
 
 This document distinguishes:

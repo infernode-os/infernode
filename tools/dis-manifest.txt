@@ -1375,6 +1375,7 @@ dis/tests/toolcall.dis
 dis/tests/tools_truth_test.dis
 dis/tests/veltro_child_test.dis
 dis/tests/veltro_coord_test.dis
+dis/tests/veltro_nsgone_test.dis
 dis/tests/veltro_store_test.dis
 dis/tests/webclient_body_test.dis
 dis/tests/webclient_deadline_test.dis

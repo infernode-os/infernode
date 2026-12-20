@@ -978,7 +978,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
           # the exceptions' tests again with the core run first in every
           # emu (CORE=1, tests/host/coreemu), as the login profile has

@@ -34,12 +34,15 @@ When an app loads a font that is `k1` (or falls back to the system default `*def
 | `/fonts/10646/9x15/9x15.font` and subfonts | k1 | Never for displayed text |
 | `/fonts/misc/latin1.6x10.font` | k1 | Never for displayed text |
 | `/fonts/misc/unicode.6x13.font` | k1 | Never for displayed text |
-| `/fonts/vera/Vera/Vera.14.font` | **no ASCII subfont entry** → falls back to default k1 | Do not use |
 | `*default*` (system default font) | k1 | Never for displayed text |
 
-### Vera trap
+### Vera
 
-`Vera.14.font` has subfonts only for high Unicode ranges (0xfb01+). The ASCII range (0x0020–0x007E) has **no explicit subfont entry**, so Inferno silently falls back to the system default k1 bitmap for every ASCII character. Vera looks fine on a 1× display and broken on a 2× display.
+The Bitstream Vera fonts (`/fonts/vera`), inherited from the 2011 tree,
+are gone: nothing used them but acme's default in the login profile and
+two examples, now Go, and the tree carried no copy of their licence,
+which its terms require.  `Vera.14.font` had no subfont for ASCII, so it
+fell back to the default k1 bitmap and broke on a 2x display.
 
 ---
 
@@ -50,18 +53,26 @@ Use k8 (GREY8, 8-bit antialiased) fonts everywhere text is displayed. These rend
 ### Canonical paths
 
 ```
-/fonts/combined/unicode.sans.14.font   ← proportional (UI text, headings, body)
-/fonts/combined/unicode.14.font        ← monospace (code, terminal, pre)
+/fonts/combined/go.14.font             ← proportional (UI text, headings, body); Tk's default
+/fonts/combined/go.bold.14.font        ← bold (headings)
+/fonts/combined/go.italic.14.font      ← italic
+/fonts/combined/gomono.14.font         ← monospace (code, terminal, pre)
 ```
 
-These fonts cover the full ASCII range with k8 DejaVu subfonts and cascade to NotoSansCJK and NerdFont for extended Unicode. They are the correct choice for all new UI code.
+The system is set in Go: Xenith, Charon, wm/page, wm/man, Lucifer and
+every Tk widget (libtk's default).  Each face covers the full ASCII range
+with k8 Go subfonts and cascades to the same fonts as the DejaVu files
+for extended Unicode.  They are the correct choice for all new UI code.
+The `unicode.sans` and `unicode` (DejaVu) files remain for sizes Go has
+no subfonts at (10, 12, the phones' 24 to 48), which a phone's boot
+binds over the Go files (`lib/lucifer/boot-mobile.sh`).
 
 ### Fallback pattern
 
 Always provide a fallback so the app doesn't crash if the path ever changes:
 
 ```limbo
-f := Font.open(display, "/fonts/combined/unicode.sans.14.font");
+f := Font.open(display, "/fonts/combined/go.14.font");
 if(f == nil)
     f = Font.open(display, "*default*");
 ```
@@ -115,7 +126,7 @@ If you see smeared text:
 
 ## Rule for New Code
 
-> **Any Inferno app that draws text on a displayed image MUST use `/fonts/combined/unicode.sans.14.font` or `/fonts/combined/unicode.14.font`.
-> Never use `*default*`, 9x15, 6x10, 6x13, or Vera fonts for displayed text.**
+> **Any Inferno app that draws text on a displayed image MUST use `/fonts/combined/go.14.font` (and its bold and italic) or `/fonts/combined/gomono.14.font`.
+> Never use `*default*`, 9x15, 6x10 or 6x13 for displayed text.**
 
 If you need a size other than 14pt and no combined font exists for it yet, use 14pt rather than falling back to a k1 bitmap. The size difference is far less jarring than smeared text.

@@ -37,7 +37,7 @@ charon
 sleep 6
 procs delete-before
 echo R windows `{cat /chan/wmwindows}
-menu 900 100 154
+menu 900 100 160
 click 300 300 4
 sleep 8	# the reaper gives a quitting realm 5 s
 procs delete-after

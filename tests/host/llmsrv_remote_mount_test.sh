@@ -7,8 +7,9 @@
 # has no /mnt/llm; mount(1) does not make its mount point, and a phone set
 # to Remote 9P came up with no agent and nothing said (2026-12-14).  Here
 # /mnt is an empty directory, /lib/ndb/llm says remote, and something
-# exports a file called new: lib/lucifer/llmsrv.sh must leave it at
-# /mnt/llm/new.  The same for the mount lib/sh/profile does.
+# exports a file called new: lib/lucifer/llmsrv.sh, the one start of the
+# model (the login profile runs it), must leave it at /mnt/llm/new.  It
+# mounts in the background, so the check waits for it.
 #
 # Usage: tests/host/llmsrv_remote_mount_test.sh [emu]
 set -e
@@ -32,6 +33,7 @@ bind -c /$T/mnt /mnt
 bind /$T/ndb /lib/ndb
 sleep 1
 run /lib/lucifer/llmsrv.sh
+for i in 1 2 3 4 5 6 7 8 9 10 {if {! ftest -e /mnt/llm/new} {sleep 1}}
 if {ftest -e /mnt/llm/new} {echo R mounted} {echo R absent; ls -ld /mnt/llm; mount -A 'tcp!127.0.0.1!$PORT' /mnt/llm}
 echo halt > /dev/sysctl
 " </dev/null > "$T/log" 2>&1 || true
@@ -41,10 +43,4 @@ else
 	echo "FAIL: llmsrv.sh left no /mnt/llm/new"; grep -v sdl3_preinit "$T/log" | tail -5; failed=1
 fi
 
-# lib/sh/profile's own remote mount: the same line before it
-if awk '/llmmode remote/ {r=1} r && /mkdir -p \/mnt\/llm/ {ok=1} r && /mount -[kA]/ {exit} END {exit !ok}' lib/sh/profile; then
-	echo "PASS: lib/sh/profile makes /mnt/llm before its remote mount"
-else
-	echo "FAIL: lib/sh/profile mounts on /mnt/llm without making it"; failed=1
-fi
 exit $failed

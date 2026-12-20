@@ -26,7 +26,17 @@ Minmodlen:		con 2048;
 # size in bits of modulus for diffie hellman
 DHmodlen:		con 2048;
 
-algs := array[] of {"ed25519", "mldsa65", "mldsa87", "slhdsa192s", "slhdsa256s", "rsa", "elgamal", "dsa"};	# first entry is default (ed25519 for modern security)
+algs := array[] of {"ed25519", "mldsa65", "mldsa87", "slhdsa192s", "slhdsa256s", "rsa", "elgamal", "dsa"};
+
+# The algorithm when none is asked for: ML-DSA-87 (FIPS 204, category 5),
+# the one CNSA 2.0 requires and factotum's genkey makes.  It was
+# Ed25519, whose signatures a quantum computer could forge: the key
+# exchange of every connection was already hybrid, so what is recorded
+# today stays private, but a signer's key lives for years and certifies
+# everyone it signed for.  Only keys made from now on change: a signer
+# made before goes on with the certificates it issued, as every node
+# verifies both.  -a ed25519 still makes the old kind.
+Defaultalg: con "mldsa87";
 
 Createsignerkey: module
 {
@@ -73,12 +83,9 @@ init(nil: ref Draw->Context, argv: list of string)
 	arg->init(argv);
 	arg->setusage("createsignerkey [-a algorithm] [-c] [-f keyfile] [-e ddmmyyyy] [-b size-in-bits] name-of-owner");
 	alg := "";
-	# CNSA 2.0 mode, by /env/cnsamode or -c wherever it is among the
-	# options: a rule for the key made, not a default.  It chose the
-	# algorithm only when none was given, so -a rsa -b 512 made a
-	# 512-bit RSA signer in the mode, and -a rsa -c and -c -a rsa made
-	# different keys.
-	cnsa := login->cnsamode();
+	# CNSA 2.0's rule for the key made, always (-c, which once asked
+	# for it, is taken and changes nothing): ML-DSA-87, over SHA-384,
+	# with a 3072-bit group.  Another -a is refused, saying why.
 	filename := "/keydb/signerkey";
 	expire := SKexpire;
 	bits := 0;
@@ -95,7 +102,7 @@ init(nil: ref Draw->Context, argv: list of string)
 					break;
 			}
 		'c' =>
-			cnsa = 1;
+			;
 		'f' or 'k' =>
 			filename = arg->earg();
 		'e' =>
@@ -122,20 +129,13 @@ init(nil: ref Draw->Context, argv: list of string)
 
 	owner := hd argv;
 
-	if(cnsa){
-		if(alg == nil)
-			alg = Login->CNSAsig;
-		if((err = login->cnsaalg(alg)) != nil)
-			error(err);
-		if(bits != 0)
-			error("CNSA mode: ML-DSA-87 has one size; -b is not taken");
-	}
 	if(alg == nil)
-		alg = algs[0];
-	if(bits == 0)
-		bits = PKmodlen;
-	else if(alg != "rsa" && alg != "elgamal" && alg != "dsa")
-		error(sys->sprint("-b: a %s key has one size", alg));
+		alg = Login->CNSAsig;
+	if((err = login->cnsaalg(alg)) != nil)
+		error(err);
+	if(bits != 0)
+		error("ML-DSA-87 has one size; -b is not taken");
+	bits = PKmodlen;
 
 	# generate a local key, self-signed
 	info := ref Keyring->Authinfo;
@@ -152,19 +152,15 @@ init(nil: ref Draw->Context, argv: list of string)
 		error("can't sign the key made");
 
 	# The realm's Diffie-Hellman modulus, which auth(2) uses between
-	# holders of this signer's certificates: RFC 3526's 2048-bit group,
-	# and in CNSA mode its 3072-bit one (the file had 2048 bits in the
-	# mode too).  Both have generator 2.
-	if(cnsa){
-		(p, nil) := login->group(Login->CNSAgroup);
-		if(p == nil)
-			error("no 3072-bit group");
-		info.alpha = IPint.inttoip(2);
-		info.p = p;
-	}else
-		(info.alpha, info.p) = kr->dhparams(DHmodlen);
-	if(cnsa && (err = login->cnsakey(info)) != nil)
-		error("the key made is not CNSA mode's: " + err);
+	# holders of this signer's certificates: RFC 3526's 3072-bit group,
+	# generator 2.
+	(p, nil) := login->group(Login->CNSAgroup);
+	if(p == nil)
+		error("no 3072-bit group");
+	info.alpha = IPint.inttoip(2);
+	info.p = p;
+	if((err = login->cnsakey(info)) != nil)
+		error("the key made is not CNSA's: " + err);
 
 	if((err = private(filename)) != nil)
 		error(err);

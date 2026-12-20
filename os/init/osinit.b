@@ -304,13 +304,6 @@ init()
 	spawn tcpecho();
 	sdsetup();
 
-	#
-	# CNSA 2.0 strict authentication, if the card asks for it: straight
-	# after the card, before anything that could authenticate (the Wi-Fi
-	# join's factotum, Bluetooth, the network console, the desktop's cpu
-	# listener) has had the chance to.
-	#
-	cnsasetup();
 
 	#
 	# Strict linking, if the card asks for it (strictlinksetup).
@@ -366,6 +359,30 @@ init()
 	#
 	tmpsetup();
 	mntsetup();
+
+	#
+	# The core (/lib/sh/core): CNSA 2.0's pieces alone over the
+	# protocols' directories, before anything is started that could
+	# load one -- factotum, the Wi-Fi join, Bluetooth, the network
+	# console, the desktop -- so every program of this machine has it
+	# and only the exceptions it lists take it off (legacy(2)).  The
+	# login profile runs it again, and finds it there.
+	#
+	coresetup();
+
+	#
+	# One factotum for the machine, as Plan 9's boot program starts one
+	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
+	# radio's keys from the card go in it, the login screen loads the
+	# user's from secstore into it and saves through it, and every
+	# program started from here -- the shell, the network console, the
+	# desktop -- finds it at /mnt/factotum.  After mntsetup, which makes
+	# that name.  (The Wi-Fi join started one of its own, in a name
+	# space of its own, for "the desktop's own after login", which
+	# nothing ever started: the login screen found no factotum, and a
+	# board's keys were never saved.)
+	#
+	factotumsetup();
 
 	#
 	# After tmpsetup, not before: the join needs a writable directory
@@ -1938,11 +1955,8 @@ wifisetup()
 #
 # In THIS namespace, not a forked one, unlike the WiFi join: /net/bt
 # is for every session, and the network console forks from here.
-# factotum is the one WiFi started, reached through its global srv
-# entry, or one started here if there is none; either way its files
-# are under /tmp, which is a memory filesystem by now, because /mnt is
-# compiled in read-only and the desktop puts its own factotum under
-# /mnt/factotum after login.
+# factotum is the machine's (factotumsetup), reached through its global
+# srv entry under /tmp as bt9p was given it.
 #
 #
 # The mount is made HERE, before the shell, in milliseconds: bt9p's
@@ -1970,8 +1984,8 @@ btsetup()
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
-	# bt9p reads the keys at its first up, and btjoin waits for the
-	# WiFi join's factotum -- or starts one -- before asking for that
+	# bt9p reads the keys at its first up, and btjoin asks the
+	# machine's factotum (factotumsetup) for that
 	sys->create(Btfactotum, Sys->OREAD, Sys->DMDIR|8r700);
 	sys->bind("#sfactotum", Btfactotum, Sys->MREPL);
 	bt := load Command "/dis/bt9p.dis";
@@ -2039,21 +2053,8 @@ radiochip(): string
 btjoin(txt: string)
 {
 	if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-		(nil, wifi) := slurp(Wififile);
-		for(i := 0; wifi && i < 60 && sys->stat(Btfactotum + "/ctl").t0 < 0; i++)
-			sys->sleep(500);
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			fact := load Command "/dis/auth/factotum.dis";
-			if(fact == nil){
-				sys->print("init: bt: cannot load factotum: %r\n");
-				return;
-			}
-			fact->init(nil, "factotum" :: "-m" :: Btfactotum :: nil);
-		}
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
-			return;
-		}
+		sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
+		return;
 	}
 	fd := sys->open("/net/bt/ctl", Sys->OWRITE);
 	if(fd == nil){
@@ -2214,31 +2215,14 @@ wifikey(txt: string): (string, string)
 wifijoin(essid, pass: string)
 {
 	#
-	# A namespace of its own: factotum binds itself on /mnt/factotum,
-	# and doing that in the shared namespace would put this factotum
-	# where the desktop expects to put its own after login. The mount
-	# point itself appears on reference: mntsetup() put mntgen after
-	# /mnt.
+	# A namespace of its own, for the radio's interface and the
+	# supplicant.  The key goes in the machine's factotum
+	# (factotumsetup), which ip/wpa asks at /mnt/factotum.
 	#
 	sys->pctl(Sys->FORKNS, nil);
-	d := sys->create("/mnt/factotum", Sys->OREAD, Sys->DMDIR|8r700);
-	if(d == nil){
-		(ok, nil) := sys->stat("/mnt/factotum");
-		if(ok < 0){
-			sys->print("init: wifi: no /mnt/factotum: %r\n");
-			return;
-		}
-	}
-	d = nil;
-	fact := load Command "/dis/auth/factotum.dis";
-	if(fact == nil){
-		sys->print("init: wifi: cannot load factotum: %r\n");
-		return;
-	}
-	fact->init(nil, "factotum" :: nil);
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
 	if(fd == nil){
-		sys->print("init: wifi: factotum did not start: %r\n");
+		sys->print("init: wifi: no factotum: %r\n");
 		return;
 	}
 	if(sys->fprint(fd, "key proto=wpapsk role=client essid=%q !password=%q", essid, pass) < 0){
@@ -2960,6 +2944,103 @@ buttonwatch()
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
 #
+# /lib/sh/core, run by the shell in this name space (-n), as the login
+# profile runs it.  sh -c ends the process it runs in when the script
+# is through, so it runs in a process of its own sharing this name
+# space, and the core is waited for: the script's last bind.
+coresetup()
+{
+	if(sys->stat("/lib/sh/core").t0 < 0)
+		return;	# a root with no userspace: nothing to bind over
+	sh := load Command "/dis/sh.dis";
+	if(sh == nil){
+		sys->print("init: core: cannot load sh: %r\n");
+		return;
+	}
+	spawn runcore(sh);
+	for(i := 0; i < 100; i++){
+		if(sys->stat("/mnt/crypt/suite").t0 >= 0 && corebound())
+			return;
+		sys->sleep(50);
+	}
+	sys->print("init: core: /lib/sh/core bound no core in 5 s\n");
+}
+
+runcore(sh: Command)
+{
+	{
+		sh->init(nil, "sh" :: "-n" :: "-c" :: "load std; run /lib/sh/core" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: core: %s\n", e);
+	}
+}
+
+# Is /dis/lib/crypt/suite the core's, in this name space?  /prog/n/ns
+# as this kernel prints it: its root is #/, so a name is "mnt/crypt/suite"
+# or "'#/dis/lib/crypt/suite'", where the hosted kernel prints
+# "/mnt/crypt/suite /dis/lib/crypt/suite" (it looked only for that, and
+# every boot waited its five seconds and said there was no core)
+corebound(): int
+{
+	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ns", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	s := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		s += string buf[0:n];
+	(nil, lines) := sys->tokenize(s, "\n");
+	for(; lines != nil; lines = tl lines){
+		(nt, toks) := sys->tokenize(hd lines, " \t");
+		if(nt < 3 || hd toks != "bind")
+			continue;
+		a := "";
+		b := "";
+		for(; toks != nil; toks = tl toks){
+			a = b;
+			b = hd toks;
+		}
+		if(nsname(a) == "/mnt/crypt/suite" && nsname(b) == "/dis/lib/crypt/suite")
+			return 1;
+	}
+	return 0;
+}
+
+# a name as /prog/n/ns prints it, as a path from the root
+nsname(s: string): string
+{
+	t := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] != '\'')
+			t[len t] = s[i];
+	if(len t >= 2 && t[0:2] == "#/")
+		return t[1:];
+	if(t != nil && t[0] != '/' && t[0] != '#')
+		return "/" + t;
+	return t;
+}
+
+factotumsetup()
+{
+	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
+		return;
+	# from the card: a machine running only the built-in root has
+	# none, and says nothing about it (as the login profile's
+	# secstored says nothing)
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return;
+	{
+		fact->init(nil, "factotum" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: factotum: %s\n", e);
+	}
+	if(sys->stat("/mnt/factotum/ctl").t0 < 0)
+		sys->print("init: no factotum at /mnt/factotum: %r\n");
+}
+
 mntsetup()
 {
 	mg := load Command "/dis/mntgen.dis";
@@ -3153,37 +3234,6 @@ dosmount(dos: string)
 # "local", a bench machine writes "local" and binds a development
 # server over it by hand.
 #
-#
-# CNSA 2.0 strict mode. A file /n/dos/cnsamode (its contents are not
-# read) makes every authentication on this machine use ML-KEM-1024, as
-# CNSAMODE does for the hosted emulator, so a board can be one of a
-# CNSA-mode fleet: every node must agree, and a mixed pair fails, by
-# design. The kernel's switch is what the handshake obeys (one way, for
-# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
-# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
-# emulator sets it, for the programs that read it there
-# (createsignerkey, signer). No file, no change: ML-KEM-768.
-#
-# In the mode the board reaches no TLS server that does not speak
-# CNSA's TLS (tls(2)), as on any machine.
-#
-Cnsafile: con "/n/dos/cnsamode";
-
-cnsasetup()
-{
-	if(sys->stat(Cnsafile).t0 < 0)
-		return;
-	fd := sys->open("#c/sysctl", Sys->OWRITE);
-	if(fd == nil || sys->fprint(fd, "cnsamode on") < 0){
-		sys->print("init: cnsamode: the kernel refused strict mode: %r\n");
-		return;
-	}
-	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->fprint(fd, "1") < 0)
-		sys->print("init: cnsamode: /env/cnsamode: %r\n");
-	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-}
-
 #
 # The restart test of SP 800-90B (3.1.4; docs/ENTROPY-ASSESSMENT.md):
 # the first bytes the hardware generator gives after each of a thousand

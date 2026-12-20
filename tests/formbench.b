@@ -139,7 +139,7 @@ step(cmd, arg: string): string
 			else
 				value = "on";
 		}
-		if(cmd == "clear" && c.kind == "select")
+		if(cmd == "clear" && (c.kind == "select" || c.kind == "select-multiple"))
 			value = "";	# of several: none
 		return bad(tool->exec(sys->sprint("set %d %s", c.node, value)));
 	"press" =>

@@ -366,10 +366,6 @@ SDL_main(int argc, char *argv[])
 {
 	__android_log_print(ANDROID_LOG_INFO, TAG,
 		"SDL_main starting (argc=%d)", argc);
-	/* CNSA 2.0, strict: the phone talks to InferNode machines only
-	 * in the mode (keyring.c, tls(2)), and to no TLS server that
-	 * does not speak CNSA's TLS. */
-	setenv("CNSAMODE", "1", 1);
 	return emu_run(argc, argv);
 }
 #endif

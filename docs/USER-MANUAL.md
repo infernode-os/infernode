@@ -394,12 +394,15 @@ When you start a login shell (`sh -l`), it runs `/lib/sh/profile` to set up your
 
 ### Customizing Your Environment
 
-Nothing reads a per-user profile automatically. Keep personal settings in a
-script such as `$home/lib/profile` and load it into the current shell with
-`run`:
+Every login shell (`sh -l`) runs your own profile at the end of
+`/lib/sh/profile`, in the same shell, so what it binds and sets is the
+session's: `/usr/<user>/lib/profile`, or, if you have no home of your own in
+`/usr`, `/usr/inferno/lib/profile` (on a hosted install that is
+`~/.infernode/usr/inferno/lib/profile`). A new home gets a commented one. A
+command in it that fails says so, and the lines after it still run.
 
 ```sh
-; run $home/lib/profile
+; cat /usr/inferno/lib/profile
 ```
 
 ### The `#C` Trap
@@ -692,8 +695,8 @@ wallet9p (the 9P server) starts automatically when needed.
 ### Managing Accounts
 
 **From the GUI:**
-- Right-click → **New Ethereum Account** to create an account
-- Right-click → **Import Private Key** to import an existing key
+- Button 2 (middle-click) → **New Ethereum Account** to create an account
+- Button 2 (middle-click) → **Import Private Key** to import an existing key
 - Select an account to see its address and balance
 - Use the network dropdown to switch between Ethereum Mainnet, Sepolia, Base, etc.
 
@@ -720,7 +723,7 @@ Veltro agents can use the `wallet` and `payfetch` tools:
 - **`wallet`** — List accounts, check balances, queue payment proposals
 - **`payfetch`** — HTTP client that automatically handles x402 payment flows
 
-When a server returns HTTP 402 Payment Required, `payfetch` requests a payment authorization from the wallet and retries with it. The request waits in the wallet's mandatory approval queue; you approve or deny it in the wallet GUI (right-click → **Pending Payments**).
+When a server returns HTTP 402 Payment Required, `payfetch` requests a payment authorization from the wallet and retries with it. The request waits in the wallet's mandatory approval queue; you approve or deny it in the wallet GUI (button 2 → **Pending Payments**).
 
 Budget and approval enforcement is server-side in wallet9p. Approval cannot be disabled, and agents cannot bypass spending limits or the approval queue.
 ERC-20 accounts use a separate ETH-denominated gas budget, and all external

@@ -18,15 +18,25 @@ generates a public/private key pair, represented by
 .B SK
 contains both the private and public parts of a public key.)
 .I Algname
-is the name of the algorithm to use; in the current implementation, only
-.B elgamal
+is the name of the algorithm to use, one of those registered:
+.BR ed25519 ,
+.BR elgamal ,
+.BR rsa ,
+.BR dsa ,
+.BR mldsa65 ,
+.BR mldsa87 ,
+.B slhdsa192s
 and
-.B rsa
-are possible.
+.BR slhdsa256s .
 .I Owner
 is the user name to be associated with the key.
 .I Length
-gives the length of the key modulus in bits.
+gives the length of the key modulus in bits, for
+.BR elgamal ,
+.B rsa
+and
+.BR dsa ;
+the others, which have one size each, ignore it.
 .B GenSK
 returns nil if an unknown algorithm has been specified.
 .PP

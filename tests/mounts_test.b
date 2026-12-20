@@ -26,9 +26,11 @@ include "sys.m";
 include "draw.m";
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 include "testing.m";
 	testing: Testing;
 	T: import testing;
+include "security.m";
 
 MountsTest: module
 {
@@ -245,8 +247,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
 	ai.mypk = pk;
@@ -292,8 +294,8 @@ testCommandEnd(t: ref T)
 
 testPeerName(t: ref T)
 {
-	signer := kr->genSK("ed25519", "mounts-signer", 0);
-	(alpha, p) := kr->dhparams(2048);
+	signer := kr->genSK("mldsa87", "mounts-signer", 0);
+	(alpha, p) := cnsagroup();
 	if(signer == nil || alpha == nil || p == nil)
 		t.fatal("cannot make a signer or a group");
 	ai := mkauthinfo(signer, kr->sktopk(signer), alpha, p, "mounts-server");
@@ -504,4 +506,15 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

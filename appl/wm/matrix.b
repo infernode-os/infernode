@@ -209,7 +209,7 @@ themech: chan of int;
 # Module tracking
 allmodules: list of (string, string, string);	# (name, type, mount) for 9P
 
-# Composition source (for the right-click menu's edit/reload affordances)
+# Composition source (for the button 2 menu's edit/reload affordances)
 comppath: string;	# full path passed at startup or set by reload-from-disk
 compname: string;	# basename of comppath, or "" for unnamed/empty
 
@@ -230,7 +230,7 @@ pickerhits:  array of string;
 moderrs: list of (string, string);
 # Edge-trigger for button-1 click detection in the picker.
 lastbtn1: int;
-# 1 while the right-click context menu is posted.  matrix intercepts
+# 1 while the button 2 menu is posted.  matrix intercepts
 # button-1 for its own picker/handleptr, so without this a click on a menu
 # item never reaches Tk — the menu could not be invoked or dismissed and
 # lingered as a ghost.  While set, pointer events go straight to Tk; it is
@@ -1302,7 +1302,7 @@ initgui(ctxt: ref Draw->Context)
 	(top, wmctl) = tkclient->toplevel(ctxt, "-width 800 -height 600", "Matrix", Tkclient->Appl);
 	display_g = top.display;
 
-	font_g = Font.open(display_g, "/fonts/combined/unicode.sans.14.font");
+	font_g = Font.open(display_g, "/fonts/combined/go.14.font");
 	if(font_g == nil)
 		font_g = Font.open(display_g, "*default*");
 
@@ -1324,7 +1324,7 @@ initgui(ctxt: ref Draw->Context)
 		"image create bitmap mtx",
 		"pack .c -fill both -expand 1",
 		"pack propagate . 0",
-		"bind .c <Button-3> {send act menu %X %Y}",
+		"bind .c <ButtonPress-2> {send act menu %X %Y}",
 	});
 	mtxitem = tk->cmd(top, ".c create image 0 0 -image mtx -anchor nw");
 	allocframe(800, 600);
@@ -1509,8 +1509,8 @@ guiloop()
 				# track the pointer, invoke an item, or dismiss.  menuposted
 				# clears when the menu tears down (see the wreq arm above).
 				tk->pointer(top, *ptr);
-			} else if(ptr.buttons & 4) {
-				# B3: forward to Tk so a menu binding can fire — the
+			} else if(ptr.buttons & 2) {
+				# B2: forward to Tk so a menu binding can fire — the
 				# canvas's, a hosted frame's, or a module widget's.
 				# menuposted is set when the menu actually posts
 				# (handleaction "menu"): setting it here wedged all
@@ -1947,11 +1947,11 @@ loadtkleaf(n: ref LayoutNode.Leaf, path: string)
 	}
 	w := sys->sprint(".r%d", tkregionseq++);
 	tk->cmd(top, sys->sprint("frame %s", w));
-	# Hosted regions cover the canvas, so the canvas's B3 binding
+	# Hosted regions cover the canvas, so the canvas's B2 binding
 	# can't fire over them; the frame carries its own.  (Widgets
 	# the module packs need their own binds — Inferno Tk does not
 	# propagate unhandled events to parents.)
-	tk->cmd(top, sys->sprint("bind %s <Button-3> {send act menu %%X %%Y}", w));
+	tk->cmd(top, sys->sprint("bind %s <ButtonPress-2> {send act menu %%X %%Y}", w));
 	itm := tk->cmd(top, sys->sprint(
 		".c create window %d %d -window %s -anchor nw",
 		n.r.min.x, n.r.min.y, w));

@@ -6,7 +6,7 @@
 #
 #   drive.py EMU ROOT WORKDIR MODE SECPORT EXPORTPORT
 #
-# MODE is default or cnsa (CNSAMODE on both nodes).  Prints a line
+# MODE names the run (default; there is no CNSA mode now).  Prints a line
 # "ok: what" or "FAIL: what" for each check, and the seconds each
 # step a person waits on took ("time: what N.NN").  Passwords are
 # typed the moment their prompt is printed, as a paste or a quick
@@ -112,7 +112,7 @@ def secret(N, pw, pat, timeout=120):
     return out, time.time() - t0
 
 rA, rB = mknode("A"), mknode("B")
-env = {"CNSAMODE": "1"} if MODE == "cnsa" else {}
+env = {}
 A = Node("A", rA, {"HOME": rA + "/home", **env})
 B = Node("B", rB, {"HOME": rB + "/home", **env})
 # distinct words, so that any part of one echoed is found on a console
@@ -140,8 +140,9 @@ try:
         timed(f"changelogin {u}", dt)
     o, _ = A.cmd("ls -l /mnt/keys/alice/secret")
     report(" 48 " in o, "alice's secret is 48 bytes (PBKDF2-HMAC-SHA-384)")
-    if MODE == "cnsa":
-        report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), "in CNSA mode the signer's key is ML-DSA-87")
+    # ML-DSA-87 in either mode: the mode requires it, and createsignerkey
+    # makes it by default (it made Ed25519)
+    report(b"mldsa87" in open(rA + "/keydb/signerkey", "rb").read(), f"in {MODE} mode the signer's key is ML-DSA-87")
     SECPORT = serve(A, SECPORT, "auth/secstored -a $1 >[2] /dev/null")
 
     def login(N, who, user, pw, want=True, keyname="default"):

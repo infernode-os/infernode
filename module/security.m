@@ -86,12 +86,12 @@ Login: module
 			(array of byte, array of byte, array of byte);
 	same:	fn(a, b: array of byte): int;	# equal, in time that does not say where not
 
-	# CNSA 2.0 mode (/env/cnsamode) and what it takes, for every
-	# program that makes or takes a key in it: each gives nil, or why not.
+	# CNSA 2.0's rule for the keys of InferNode's own authentication,
+	# for every program that makes or takes one: each gives nil, or why
+	# not.  It is not a mode: there is one form.
 	CNSAsig:	con "mldsa87";	# signatures: ML-DSA-87 alone (FIPS 204)
 	CNSAdhbits:	con 3072;	# the least Diffie-Hellman modulus
 	CNSAgroup:	con 15;	# RFC 3526's 3072-bit group, for a new key file
-	cnsamode:	fn(): int;
 	cnsaalg:	fn(alg: string): string;	# a signature algorithm's name
 	cnsahash:	fn(ha: string): string;	# a certificate's hash
 	cnsakey:	fn(info: ref Keyring->Authinfo): string;	# a key file, all of it

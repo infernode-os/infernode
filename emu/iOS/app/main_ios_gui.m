@@ -533,11 +533,6 @@ main(int argc, char *argv[])
 		 * umask 0 keeps created dirs fully writable. */
 		umask(0);
 
-		/* CNSA 2.0, strict: the phone talks to InferNode machines
-		 * only in the mode (keyring.c, tls(2)), and to no TLS server
-		 * that does not speak CNSA's TLS. */
-		setenv("CNSAMODE", "1", 1);
-
 		char *root = prepare_writable_root();
 
 		/* The durable home: the root above is in Caches, refreshed from

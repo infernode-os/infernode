@@ -8,7 +8,7 @@
 #
 Tlspsk: module
 {
-	PATH:	con "/dis/lib/tlspsk.dis";
+	PATH:	con "/dis/lib/crypt/proto/tlspsk.dis";	# a legacy piece (/lib/sh/core)
 
 	init:	fn(): string;
 

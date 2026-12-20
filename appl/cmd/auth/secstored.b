@@ -111,10 +111,10 @@ VERSION5: con "secstore5";
 # root of HMAC-SHA256, which is not CNSA 2.0's hash.  An account is
 # given its version 6 verifier by a client in a session of an older
 # version (VERIFIER secstore6), kept beside the old until a version 6
-# login has worked.  In CNSA mode version 6 is spoken, and version 5
-# only to move an account at version 4 to 6 (VERIFIER secstore6 and
-# nothing else in the session); an account at version 3 or 1, whose
-# exchanges are classical, is moved outside CNSA mode.
+# login has worked.  Version 6 is spoken, and version 5 only to move an
+# account at version 4 to 6 (VERIFIER secstore6 and nothing else in the
+# session); an account at version 3 or 1, whose exchanges are
+# classical, is not moved: it is made again.
 #
 VERSION6: con "secstore6";
 Maxfilesize: con 128*1024;
@@ -483,12 +483,12 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 		writerr(fd, "bad protocol: secstore4 is spoken as secstore5");
 		return (nil, nil, nil);
 	}
-	# CNSA mode: version 6, and version 5's exchange (the same one,
-	# ML-KEM-1024, SHA-384, AES-256) for an account to be moved from
-	# version 4 to 6 and nothing else (fileloop); nothing older, whose
-	# exchanges are classical
-	if(ver != VERSION6 && ver != VERSION5 && login->cnsamode()){
-		writerr(fd, "bad protocol: CNSA mode: secstore6 alone");
+	# version 6, and version 5's exchange (the same one, ML-KEM-1024,
+	# SHA-384, AES-256) for an account to be moved from version 4 to 6
+	# and nothing else (fileloop); nothing older, whose exchanges are
+	# classical
+	if(ver != VERSION6 && ver != VERSION5){
+		writerr(fd, "bad protocol: secstore6 alone");
 		return (nil, nil, nil);
 	}
 
@@ -540,11 +540,11 @@ pakserver(conn: ref Dial->Connection): (string, string, string)
 	for(vl := verifiers; vl != nil; vl = tl vl){
 		if((hd vl).t0 == verver(ver))
 			hexHi = (hd vl).t1;
-		# an account at version 6 is not spoken to at 5 in CNSA mode:
-		# version 5 is for moving to it
-		if(ver == VERSION5 && (hd vl).t0 == VERSION6 && login->cnsamode()){
+		# an account at version 6 is not spoken to at 5: version 5 is
+		# for moving to it
+		if(ver == VERSION5 && (hd vl).t0 == VERSION6){
 			uncount(C);
-			writerr(fd, "bad protocol: CNSA mode: the account is at secstore6");
+			writerr(fd, "bad protocol: the account is at secstore6");
 			return (nil, nil, C);
 		}
 	}
@@ -748,10 +748,10 @@ fileloop(conn: ref Dial->Connection, user: string, ver: string)
 	buf := array[Maxmsg] of byte;
 	v4 := ver == VERSION4 || ver == VERSION5 || ver == VERSION6;
 	shown := 0;	# this session has shown the account's vault key
-	# in CNSA mode a version 5 session gives the account its version 6
-	# verifier and does nothing else: its files are under keys from a
-	# root of HMAC-SHA-256, and are read and written at version 6
-	moveonly := ver == VERSION5 && login->cnsamode();
+	# a version 5 session gives the account its version 6 verifier and
+	# does nothing else: its files are under keys from a root of
+	# HMAC-SHA-256, and are read and written at version 6
+	moveonly := ver == VERSION5;
 
 	for(;;){
 		n := sys->read(fd, buf, len buf);
@@ -777,8 +777,8 @@ fileloop(conn: ref Dial->Connection, user: string, ver: string)
 		}
 
 		if(moveonly && (cmd != "VERIFIER" || !hasprefix(arg, VERSION6+" "))){
-			log(sys->sprint("%s: %s in a CNSA mode %s session refused", user, cmd, ver));
-			writerr(fd, "CNSA mode: a secstore5 session only moves the account to secstore6");
+			log(sys->sprint("%s: %s in a %s session refused", user, cmd, ver));
+			writerr(fd, "a secstore5 session only moves the account to secstore6");
 			continue;
 		}
 		case cmd {

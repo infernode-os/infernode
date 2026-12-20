@@ -79,16 +79,14 @@ connect2(addr: string, user: string, pwhash: array of byte, pwhash2: array of by
 # account not yet at version 4 is logged in to at its own version (as
 # above), given its version 4 verifier, and logged in to again at
 # version 5: so a connection from here is a version 5 session, whose
-# stores and removes are answered.  In CNSA mode nothing but version 5
-# is spoken, and an account at an older version is not moved: it is
-# refused, saying so.
+# stores and removes are answered.  Nothing but version 6 is spoken
+# now: this refuses, saying so.
 #
 connect4(addr: string, user: string, pwhash, pwhash2, pwhash4: array of byte): (ref Dial->Connection, string, string)
 {
 	conn: ref Dial->Connection;
 	sname, diag: string;
-	if(cnsamode())
-		return (nil, nil, "CNSA mode: secstore version 6 alone (connect6), whose verifier and files are under SHA-384");
+	return (nil, nil, "secstore version 6 alone (connect6), whose verifier and files are under SHA-384");
 	if(pwhash4 != nil){
 		(conn, sname, diag) = connectver(addr, user, VERSION5, pwhash4);
 		if(conn != nil){
@@ -145,10 +143,10 @@ isacked(conn: ref Dial->Connection): int
 #
 # An account at an older version is logged in to at its own version (as
 # connect4 does, but with no stop at version 4), given its version 6
-# verifier, and logged in to again at version 6.  In CNSA mode an
-# account at version 4 is moved over version 5's exchange, which is
-# CNSA's (ML-KEM-1024, SHA-384, AES-256), and one at version 3 or 1 is
-# not: their exchanges are classical (Oldcnsa says what to do).  Its
+# verifier, and logged in to again at version 6.  An account at
+# version 4 is moved over version 5's exchange, which is CNSA's
+# (ML-KEM-1024, SHA-384, AES-256), and one at version 3 or 1 is not:
+# their exchanges are classical (Oldaccount says what to do).  Its
 # files are the caller's to move (openfile says which are of the old
 # form; encrypt3 writes the new).
 #
@@ -165,16 +163,14 @@ connect6(addr: string, c: ref Creds): (ref Dial->Connection, string, string)
 		return (nil, nil, diag);
 	# the versions before, newest first, each tried only when the
 	# server refuses the one before as a version; the session had is
-	# where the version 6 verifier is given.  In CNSA mode only version
-	# 5's exchange (ML-KEM-1024 beside the PAK, SHA-384, AES-256) is
-	# one to move over: the new verifier goes inside it.  Versions 3 and
-	# 1 are classical, and a recording of the move would give the new
+	# where the version 6 verifier is given.  Only version 5's exchange
+	# (ML-KEM-1024 beside the PAK, SHA-384, AES-256) is one to move
+	# over: the new verifier goes inside it.  Versions 3 and 1 are
+	# classical, and a recording of the move would give the new
 	# verifier to whoever can later break it.
 	if(!oldkeys(c))
 		return (nil, nil, "the account is at an older secstore version, and the keys for it were let go: unlock again with the password");
-	vers := array[] of {(VERSION5, c.h4), (VERSION3, c.h2), (VERSION1, c.h1)};
-	if(cnsamode())
-		vers = vers[0:1];
+	vers := array[] of {(VERSION5, c.h4)};
 	for(i := 0; i < len vers; i++){
 		(v, h) := vers[i];
 		(conn, sname, diag) = connectver(addr, c.user, v, h);
@@ -182,8 +178,8 @@ connect6(addr: string, c: ref Creds): (ref Dial->Connection, string, string)
 			break;
 	}
 	if(conn == nil){
-		if(cnsamode() && refusedversion(diag))
-			return (nil, nil, Oldcnsa);
+		if(refusedversion(diag))
+			return (nil, nil, Oldaccount);
 		return (nil, nil, diag);
 	}
 	if(diag != nil)	# "need pin": the caller's to answer, at the version it has
@@ -200,9 +196,9 @@ connect6(addr: string, c: ref Creds): (ref Dial->Connection, string, string)
 	return (conn, sname, diag);
 }
 
-# An account at version 3 or older, in CNSA mode: what to do, in words
-# the login screen shows
-Oldcnsa: con "this secstore account is at an old version whose login is not quantum-resistant, so CNSA mode will not move it: start InferNode once with CNSAMODE unset, unlock secstore (it is moved to version 6), then start it with CNSAMODE=1 again";
+# An account at version 3 or older: what to do, in words the login
+# screen shows
+Oldaccount: con "this secstore account is at an old version whose login is not quantum-resistant, and it is not moved over it: make the account again on the server (secstored) with the password";
 
 # Everything a password gives a client of the store, for a store and its
 # files at any version: the PAK hashes of each verifier version and the
@@ -403,12 +399,11 @@ connectver(addr: string, user: string, version: string, pwhash: array of byte): 
 	params := pakparams(version);
 	if(params == nil)
 		return (nil, nil, "unsupported verifier version");
-	# In CNSA mode version 6 is spoken, and version 5's exchange (the
-	# same exchange: ML-KEM-1024, SHA-384, AES-256) to move an account
-	# from version 4 to 6 (connect6), and nothing older: theirs is not
-	# quantum-resistant.
-	if(version != VERSION6 && version != VERSION5 && cnsamode())
-		return (nil, nil, "CNSA mode: secstore version 6 alone, not " + version);
+	# Version 6 is spoken, and version 5's exchange (the same exchange:
+	# ML-KEM-1024, SHA-384, AES-256) to move an account from version 4
+	# to 6 (connect6), and nothing older: theirs is not quantum-resistant.
+	if(version != VERSION6 && version != VERSION5)
+		return (nil, nil, "secstore version 6 alone, not " + version);
 
 	# Pre-compute PAK crypto before dialing to avoid TCP idle timeout.
 	# (The verifier was kept in the module from one connection to the
@@ -477,22 +472,8 @@ authprecompver(conn: ref Dial->Connection, user: string, version: string, hexHi:
 
 auth(conn: ref Dial->Connection, user: string, pwhash: array of byte): (string, string)
 {
-	if(cnsamode()){
-		sys->werrstr("CNSA mode: secstore version 6 alone, not " + VERSION1);
-		return (nil, sys->sprint("%r"));
-	}
-	sname := PAKclientver(conn, user, VERSION1, pwhash);
-	if(sname == nil)
-		return (nil, sys->sprint("%r"));
-	s := readstr(conn.dfd);
-	if(s == "STA")
-		return (sname, "need pin");
-	if(s != "OK"){
-		if(s != nil)
-			sys->werrstr("unexpected answer from server: " + cleantext(s));
-		return (nil, sys->sprint("%r"));
-	}
-	return (sname, nil);
+	# version 1's exchange (a 1024-bit PAK) is classical: refused
+	return (nil, "secstore version 6 alone, not " + VERSION1);
 }
 
 cansecstore(netaddr: string, user: string): int
@@ -1956,13 +1937,3 @@ pak5client(conn: ref Dial->Connection, version, C: string, hexHi: string, x: ref
 	return S;
 }
 
-# CNSA 2.0 mode (/env/cnsamode), as login(2) reads it
-cnsamode(): int
-{
-	if(login == nil){
-		login = load Login Login->PATH;
-		if(login == nil)
-			return 1;	# cannot tell: the stricter side
-	}
-	return login->cnsamode();
-}

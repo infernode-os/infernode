@@ -927,9 +927,11 @@ is given or the first character of argument zero is
 .I sh
 reads commands from
 .BR /lib/sh/profile ,
-if it exists, and then
-.BR ./lib/profile ,
 if it exists, before reading its normal input.
+That profile ends by running the user's own,
+.BI /usr/ user /lib/profile
+or, failing that,
+.BR /usr/inferno/lib/profile .
 .TP
 .B -n
 Normally,

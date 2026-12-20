@@ -887,14 +887,6 @@ struct F_IPint_cmp
 	Keyring_IPint*	i1;
 	Keyring_IPint*	i2;
 };
-void Keyring_cnsamode(void*);
-typedef struct F_Keyring_cnsamode F_Keyring_cnsamode;
-struct F_Keyring_cnsamode
-{
-	WORD	regs[NREG-1];
-	WORD*	ret;
-	uchar	temps[24];
-};
 void IPint_copy(void*);
 typedef struct F_IPint_copy F_IPint_copy;
 struct F_IPint_copy

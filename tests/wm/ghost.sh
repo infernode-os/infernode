@@ -20,7 +20,7 @@ wm/colors &
 sleep 3
 show colors
 scap /tmp/ghost-0.img
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 show deleted
 sleep 1
@@ -41,7 +41,7 @@ scap /tmp/ghost-2.img
 sleep 2
 show frozen
 scap /tmp/ghost-3.img
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 sleep 3
 show frozen-deleted
@@ -50,7 +50,7 @@ scap /tmp/ghost-4.img
 wm/colors &
 sleep 3
 show after-frozen
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 show after-frozen-deleted
 
@@ -58,13 +58,13 @@ show after-frozen-deleted
 wm/dir &
 sleep 3
 show dir
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 show dir-deleted
 wm/task &
 sleep 3
 show task
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 show task-deleted
 
@@ -73,7 +73,7 @@ show task-deleted
 wm/matrix /lib/matrix/compositions/scene-demo &
 sleep 4
 show matrix
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 sleep 3
 show matrix-deleted
@@ -82,7 +82,7 @@ echo R matrix-left `{ps | grep 'WmScene|Matrix|SceneFixture'}
 # a client that took the exit and stays is asking its user: it stays
 /dis/tests/wm_frozen.dis -k &
 sleep 2
-menu 900 100 154
+menu 900 100 160
 click 100 100 4
 sleep 3
 show keeps

@@ -404,7 +404,7 @@ extern	int	reject(int, char*, char*);
 #define	MAFTER	0x0002	/* mount goes after others in union directory */
 #define	MCREATE	0x0004	/* permit creation in mounted directory */
 #define	MCACHE	0x0010	/* cache some data */
-#define	MMASK	0x0017	/* all bits on */
+#define	MMASK	0x001f	/* all bits on (MREADONLY among them: with 0x17 the kernel refused every read-only bind) */
 
 #define	OREAD	0	/* open for read */
 #define	OWRITE	1	/* write */

@@ -57,6 +57,8 @@ greencol: ref Image;
 redcol: ref Image;
 yellowcol: ref Image;
 bordercol: ref Image;
+scrollcol: ref Image;	# the scroll bar's trough and thumb, as Tk's (editscroll, editthumb)
+thumbcol: ref Image;
 
 ROWH: con 18;
 HDRH: con 24;
@@ -89,6 +91,8 @@ loadcolors()
 		redcol   = display_g.color(th.red);
 		yellowcol= display_g.color(th.yellow);
 		bordercol= display_g.color(th.border);
+		scrollcol= display_g.color(th.editscroll);
+		thumbcol = display_g.color(th.editthumb);
 	} else {
 		bgcolor  = display_g.color(int 16r1A1A2EFF);
 		textcol  = display_g.color(int 16rDDDDDDFF);
@@ -98,6 +102,8 @@ loadcolors()
 		redcol   = display_g.color(int 16rFF4444FF);
 		yellowcol= display_g.color(int 16rFFFF44FF);
 		bordercol= display_g.color(int 16r333355FF);
+		scrollcol= display_g.color(int 16r1A1A1AFF);
+		thumbcol = display_g.color(int 16r666666FF);
 	}
 }
 
@@ -114,14 +120,16 @@ visrowsof(): int
 	return v;
 }
 
-# Flat 2D scrollbar (track + proportional thumb) in the right gutter.
+# Flat 2D scrollbar (track + proportional thumb) in the left gutter;
+# the rows start past it.
 drawscroll(dst: ref Image, total, visrows: int)
 {
 	if(total <= visrows)
 		return;
-	sx := r_g.max.x - SCROLLW;
-	track := Rect((sx, r_g.min.y + HDRH), (r_g.max.x, r_g.max.y));
-	dst.draw(track, bgcolor, nil, (0, 0));
+	# on the left, as every scroll bar in the system
+	sx := r_g.min.x;
+	track := Rect((sx, r_g.min.y + HDRH), (sx + SCROLLW, r_g.max.y));
+	dst.draw(track, scrollcol, nil, (0, 0));
 	trough := track.dy();
 	th := trough * visrows / total;
 	if(th < 8)
@@ -131,7 +139,7 @@ drawscroll(dst: ref Image, total, visrows: int)
 		ty = track.max.y - th;
 	if(ty < track.min.y)
 		ty = track.min.y;
-	dst.draw(Rect((sx, ty), (r_g.max.x, ty + th)), dimcol, nil, (0, 0));
+	dst.draw(Rect((sx, ty), (sx + SCROLLW, ty + th)), thumbcol, nil, (0, 0));
 }
 
 update(): int
@@ -166,6 +174,8 @@ draw(dst: ref Image)
 	if(scrolltop > len signals - visrows) scrolltop = len signals - visrows;
 	if(scrolltop < 0) scrolltop = 0;
 
+	x0 := r_g.min.x + SCROLLW;	# the scroll gutter's, whether or not it is drawn
+	w := r_g.dx() - SCROLLW;
 	y := hdry + 2;
 	for(i := scrolltop; i < len signals && y + ROWH <= r_g.max.y; i++) {
 		s := signals[i];
@@ -178,7 +188,7 @@ draw(dst: ref Image)
 			col = redcol;
 
 		# Direction indicator
-		pt := Point(r_g.min.x + PAD, y + 2);
+		pt := Point(x0 + PAD, y + 2);
 		indicator := "+";
 		if(s.direction == "short")
 			indicator = "-";
@@ -187,19 +197,19 @@ draw(dst: ref Image)
 		dst.text(pt, col, (0, 0), font_g, indicator);
 
 		# Asset
-		pt.x = r_g.min.x + PAD + 16;
+		pt.x = x0 + PAD + 16;
 		dst.text(pt, textcol, (0, 0), font_g, s.asset);
 
 		# Confidence
-		pt.x = r_g.min.x + r_g.dx() * 30 / 100;
+		pt.x = x0 + w * 30 / 100;
 		dst.text(pt, dimcol, (0, 0), font_g, s.confidence);
 
 		# Type
-		pt.x = r_g.min.x + r_g.dx() * 50 / 100;
+		pt.x = x0 + w * 50 / 100;
 		dst.text(pt, dimcol, (0, 0), font_g, s.signal_type);
 
 		# Timestamp (show time only)
-		pt.x = r_g.min.x + r_g.dx() * 72 / 100;
+		pt.x = x0 + w * 72 / 100;
 		ts := s.timestamp;
 		# Extract HH:MM from ISO timestamp
 		tidx := strfind(ts, "T");
@@ -230,8 +240,7 @@ pointer(p: ref Draw->Pointer): int
 		if(scrolltop < maxtop) scrolltop++;
 		return 1;
 	}
-	sx := r_g.max.x - SCROLLW;
-	if(p.xy.x >= sx && (p.buttons & 7)) {
+	if(p.xy.x < r_g.min.x + SCROLLW && (p.buttons & 7)) {
 		trough := r_g.max.y - (r_g.min.y + HDRH);
 		if(trough > 0) {
 			scrolltop = (p.xy.y - (r_g.min.y + HDRH)) * total / trough;

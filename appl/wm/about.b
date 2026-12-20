@@ -144,15 +144,16 @@ col(v: int): string
 	return sys->sprint("#%06xff", v & 16rFFFFFF);
 }
 
-# Responsive face sizes from the window width.  Faces: 12 14 18 24 32 48.
+# Responsive face sizes from the window width, in Go: its sizes go
+# from 14, and its bold has 14 16 18 22 28 32 36 44.
 fonts(ww: int): (string, string)
 {
 	bp, tp: int;
-	if(ww >= 1000)     { bp = 32; tp = 48; }
+	if(ww >= 1000)     { bp = 32; tp = 44; }
 	else if(ww >= 640) { bp = 18; tp = 32; }
-	else if(ww >= 380) { bp = 14; tp = 24; }
-	else               { bp = 12; tp = 18; }
-	return (face("unicode.sans", bp), face("unicode.sans.bold", tp));
+	else if(ww >= 380) { bp = 14; tp = 22; }
+	else               { bp = 14; tp = 18; }
+	return (face("go", bp), face("go.bold", tp));
 }
 
 face(name: string, px: int): string

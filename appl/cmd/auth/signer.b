@@ -96,9 +96,8 @@ sign(): (string, string)
 	(info, kerr) := signerkey("signerkey");
 	if(info == nil)
 		return (kerr, "signing service unavailable");
-	cnsa := login->cnsamode();
-	if(cnsa && (kerr = login->cnsakey(info)) != nil)
-		return ("CNSA mode: /keydb/signerkey is not taken: " + kerr + "; make one with createsignerkey -c",
+	if((kerr = login->cnsakey(info)) != nil)
+		return ("/keydb/signerkey is not taken: " + kerr + "; make one with createsignerkey",
 			"signing service unavailable: signer's key is not CNSA's");
 
 	# the throttle and the room, before any work is done for the caller

@@ -3,7 +3,8 @@
 # wm/charon under wm/wm, driven by /dev/pointer and /dev/keyboard, for
 # tests/host/charon_select_test.sh (not a test: the runner runs every
 # script in tests/inferno).  page.html's first line is 300 pixels tall
-# and wm/wm gives Charon the screen, its page from about (4, 32): a drag
+# and wm/wm gives Charon the screen, its page from about (18, 32), past
+# the scroll bar on the left: a drag
 # along y 100 selects the line, a double-click on its first word that
 # word, Ctrl-C copies each to /chan/snarf; a click in the field below
 # and Ctrl-V pastes into it.  After each step it prints R, the step and
@@ -37,7 +38,7 @@ sleep 1
 snarf click
 
 # a drag along the line, past its end
-ptr 5 100 1; ptr 30 100 1; ptr 600 100 1; ptr 900 100 1; ptr 900 100 0
+ptr 19 100 1; ptr 44 100 1; ptr 600 100 1; ptr 900 100 1; ptr 900 100 0
 sleep 1
 code 3
 sleep 1
@@ -99,7 +100,7 @@ echo R hover-off
 
 # a drag from the first line held below the view: it scrolls to the
 # page's end, and the selection with it
-ptr 5 100 1; ptr 30 100 1; ptr 300 790 1
+ptr 19 100 1; ptr 44 100 1; ptr 300 790 1
 sleep 5
 ptr 300 790 0
 sleep 1
@@ -107,17 +108,17 @@ code 3
 sleep 1
 snarf autoscroll
 
-# two pages more, then button 3's History and its first page: two back
+# two pages more, then button 2's History and its first page: two back
 # at once (the menu is posted at the press, History its fourth item,
 # 18 pixels each; its pages to the right, the furthest back first)
 echo open file:///tests/charon/browser/a.html > /tmp/charonsel/ctl
 sleep 2
 echo open file:///tests/charon/browser/b.html > /tmp/charonsel/ctl
 sleep 2
-ptr 500 400 4; sleep 1
-ptr 520 464 4; sleep 1
-ptr 700 464 4; sleep 1
-ptr 760 464 4; sleep 1
+ptr 500 400 2; sleep 1
+ptr 520 464 2; sleep 1
+ptr 700 464 2; sleep 1
+ptr 760 464 2; sleep 1
 ptr 760 464 0
 sleep 3
 echo R history `{cat /tmp/charonsel/url}

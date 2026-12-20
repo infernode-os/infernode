@@ -27,6 +27,11 @@ include "nsconstruct.m";
 include "cowfs.m";
 include "daytime.m";
 
+include "bufio.m";
+include "attrdb.m";
+	attrdb: Attrdb;
+	Db, Dbentry: import attrdb;
+
 include "keyring.m";
 	kr: Keyring;
 
@@ -811,11 +816,25 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("deny mcp tools: %s", derr);
 	}
 
-	# 6. Restrict /lib to: veltro/, certs/
+	# 6. Restrict /lib to: veltro/, certs/, plus any /lib/ subdirectories
+	# granted via caps.paths (a tool's data, as its manifest's paths=
+	# names: /lib/<tool>), read-only as the rest of /lib is.
 	# certs/ is the TLS root CA store; required by x509->verify_certchain().
 	(libok, nil) := sys->stat("/lib");
 	if(libok >= 0) {
-		err = restrictdir("/lib", "veltro" :: "certs" :: nil, 0);
+		liballow := "veltro" :: "certs" :: nil;
+		libsealed := "/lib/veltro" :: "/lib/certs" :: nil;
+		for(lp := filterpaths(caps.paths, "/lib/"); lp != nil; lp = tl lp) {
+			(first, nil) := splitfirst(hd lp);
+			if(first == "" || inlist(first, liballow) || ambientauthoritypath("/lib/" + first))
+				continue;
+			(lok, nil) := sys->stat("/lib/" + first);
+			if(lok < 0)
+				continue;
+			liballow = first :: liballow;
+			libsealed = "/lib/" + first :: libsealed;
+		}
+		err = restrictdir("/lib", liballow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /lib: %s", err);
 		# Legacy setup instructions stored API keys here. Keep the application
@@ -834,7 +853,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		# and beneath such a point a confined program wrote, created
 		# and removed.  So every directory in them is bound onto itself
 		# read-only, parents first.
-		for(sl := "/lib/veltro" :: "/lib/certs" :: nil; sl != nil; sl = tl sl) {
+		for(sl := libsealed; sl != nil; sl = tl sl) {
 			err = sealdirs(hd sl);
 			if(err != nil)
 				return sys->sprint("seal %s: %s", hd sl, err);
@@ -844,13 +863,10 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# 7. Restrict /env to the one application-owned session pointer. Environment
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
-	# captures the shared slot that plan/todo legitimately require.  The
-	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
-	# agent's fetches are held to the node's TLS.  (The servers the user
-	# has allowed are factotum's keys, not the environment's.)
+	# captures the shared slot that plan/todo legitimately require.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: nil, 0);
+		err = restrictdir("/env", "VELTRO_SESSION" :: nil, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -1834,6 +1850,41 @@ validatechildtools(tools: list of string): string
 	return nil;
 }
 
+TOOLMANIFESTS: con "/lib/veltro/nsaudit/authorities";
+
+toolmanifest(name: string): (string, list of string, list of string)
+{
+	if(!validcapname(name) || asciilower(name) != name)
+		return (sys->sprint("%s is not a tool name", name), nil, nil);
+	if(attrdb == nil) {
+		attrdb = load Attrdb Attrdb->PATH;
+		if(attrdb == nil)
+			return (sys->sprint("cannot load %s: %r", Attrdb->PATH), nil, nil);
+		if((e := attrdb->init()) != nil) {
+			attrdb = nil;
+			return ("attrdb: " + e, nil, nil);
+		}
+	}
+	path := TOOLMANIFESTS + "/" + name;
+	if(sys->stat(path).t0 < 0)
+		return (sys->sprint("no authority manifest %s", path), nil, nil);
+	db := Db.open(path);
+	if(db == nil)
+		return (sys->sprint("cannot read %s: %r", path), nil, nil);
+	(e, nil) := db.find(nil, "tool");
+	if(e == nil)
+		return (sys->sprint("%s has no tool= entry", path), nil, nil);
+	if(e.findfirst("tool") != name)
+		return (sys->sprint("%s describes tool %s, not %s", path, e.findfirst("tool"), name), nil, nil);
+	return (nil, manifestwords(e.findfirst("authorities")), manifestwords(e.findfirst("paths")));
+}
+
+manifestwords(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, " \t\n");
+	return l;
+}
+
 gatedtool(name: string): int
 {
 	name = asciilower(name);
@@ -2299,15 +2350,21 @@ bootstamp(): int
 	return daytime->now() - sys->millisec() / 1000;
 }
 
+# Rewritten only when the stamp is not already there: every call of every
+# tool of the activity stamps its overlay, at once, and a rewrite (create,
+# then write) read in between by another call's setaside had no stamp.
 markboot(overlaydir: string, boot: int)
 {
 	if(boot == 0)
 		return;
 	meta := "";
 	(nil, lines) := sys->tokenize(readfile(overlaydir + "/.cowmeta"), "\n");
-	for(; lines != nil; lines = tl lines)
+	for(; lines != nil; lines = tl lines){
+		if(hd lines == "boot=" + string boot)
+			return;
 		if(!prefix(hd lines, "boot="))
 			meta += hd lines + "\n";
+	}
 	fd := sys->create(overlaydir + "/.cowmeta", Sys->OWRITE, 8r644);
 	if(fd == nil)
 		return;
@@ -2337,6 +2394,15 @@ setaside(overlaydir: string, boot: int): (string, string)
 			was = int (hd lines)[len "boot=":];
 	if(was != 0 && was - boot <= BOOTSLACK && boot - was <= BOOTSLACK)
 		return ("", nil);
+	# No stamp, in an overlay made since this start: another call of
+	# this activity is making it, or rewriting its record, now.  An
+	# earlier start's is older than this start (an unstamped one too:
+	# made before stamps were), and is set aside as before.
+	if(was == 0){
+		(dok, dd) := sys->stat(overlaydir);
+		if(dok >= 0 && dd.mtime + BOOTSLACK >= boot)
+			return ("", nil);
+	}
 	# Nothing staged in it: nothing to keep.
 	staged := 0;
 	fd := sys->open(overlaydir, Sys->OREAD);

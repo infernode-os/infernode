@@ -15,7 +15,8 @@ implement WebBrowser;
 # Network access is whatever webfs at /mnt/web gives; one is started
 # if none is mounted.
 #
-# The wheel scrolls; keys (page focused): Up/Down, PgUp/PgDn, space, Home/End scroll;
+# Button 2 is the menu; button 3 plumbs the link under it or the
+# selection.  The wheel scrolls; keys (page focused): Up/Down, PgUp/PgDn, space, Home/End scroll;
 # Alt-Left/Right or Backspace go back/forward; Ctrl-L the location;
 # Ctrl-F find; Ctrl-R reload; Escape stop; Ctrl-Q quit.
 #
@@ -32,6 +33,9 @@ include "tkclient.m";
 	tkclient: Tkclient;
 include "arg.m";
 include "lucitheme.m";
+include "plumbmsg.m";
+	plumbmsg: Plumbmsg;
+	Msg: import plumbmsg;
 	lucitheme: Lucitheme;
 	Theme: import lucitheme;
 include "web/dom.m";
@@ -124,15 +128,30 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	headless := 0;
 	mnt := "/mnt/charon";
+	spec := Charonfs->SPEC;
 	w := 1024;
 	h := 768;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("web [-h] [-m mountpoint] [-g wxh] [url]");
+	arg->setusage("web [-h] [-m mountpoint] [-n name] [-g wxh] [url]");
 	while((o := arg->opt()) != 0)
 		case o {
 		'h' =>	headless = 1;
 		'm' =>	mnt = arg->earg();
+		'n' =>
+			# a session of its own name, #scharon.name/fs, so a machine
+			# can run several (one per task or agent) side by side
+			name := arg->earg();
+			for(i := 0; i < len name; i++)
+				case name[i] {
+				'a' to 'z' or 'A' to 'Z' or '0' to '9' or '-' or '_' =>
+					;
+				* =>
+					arg->usage();
+				}
+			if(name == "")
+				arg->usage();
+			spec += "." + name;
 		'g' =>
 			(n, l) := sys->tokenize(arg->earg(), "x");
 			if(n != 2)
@@ -156,7 +175,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	if(headless) {
 		display = Display.allocate(nil);
-		start(w, h, mnt);
+		start(w, h, mnt, spec);
 		ev := sess.listen();
 		nodevices();
 		sess.open(url);
@@ -167,6 +186,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tk = load Tk Tk->PATH;
 	tkclient = load Tkclient Tkclient->PATH;
 	lucitheme = load Lucitheme Lucitheme->PATH;
+	plumbmsg = load Plumbmsg Plumbmsg->PATH;
+	if(plumbmsg != nil && plumbmsg->init(1, nil, 0) < 0)
+		plumbmsg = nil;
 	tkclient->init();
 	if(ctxt == nil)
 		ctxt = tkclient->makedrawcontext();
@@ -185,7 +207,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkclient->startinput(top, "kbd" :: "ptr" :: nil);
 	tk->cmd(top, "update");
 	(vw, vh) = viewsize();
-	start(vw, vh, mnt);
+	start(vw, vh, mnt, spec);
 	ev := sess.listen();
 	nodevices();
 	sess.open(url);
@@ -224,7 +246,7 @@ nodevices()
 	sys->pctl(Sys->NODEVS, nil);
 }
 
-start(w, h: int, mnt: string)
+start(w, h: int, mnt, spec: string)
 {
 	if((err := browser->init(display)) != nil || (err = charonfs->init()) != nil)
 		fatal(err);
@@ -233,7 +255,7 @@ start(w, h: int, mnt: string)
 	if((err = charonfs->serve(browser, sess, display, mnt)) != nil)
 		sys->fprint(stderr, "web: %s\n", err);
 	# for name spaces other than this one, Veltro's included
-	(nil, perr) := charonfs->post(Charonfs->SPEC);
+	(nil, perr) := charonfs->post(spec);
 	if(perr != nil)
 		sys->fprint(stderr, "web: post: %s\n", perr);
 }
@@ -311,7 +333,7 @@ buildui()
 		"canvas .view.c -borderwidth 0 -highlightthickness 0 -background white",
 		"image create bitmap page",
 		".view.c create image 0 0 -anchor nw -image page -tags pageitem",
-		"pack .view.sb -side right -fill y",
+		"pack .view.sb -side left -fill y",
 		"pack .view.c -side left -fill both -expand 1",
 		"label .status -anchor w",
 		"pack .bar -side top -fill x",
@@ -321,7 +343,8 @@ buildui()
 		"bind .view.c <Double-Button-1> {send act word %x %y}",
 		"bind .view.c <ButtonRelease-1> {send act release}",
 		"bind .view.c <Motion> {send act hover %x %y}",
-		"bind .view.c <Button-3> {send act menu %x %y %X %Y}",
+		"bind .view.c <ButtonPress-2> {send act menu %x %y %X %Y}",
+		"bind .view.c <ButtonRelease-3> {send act look %x %y}",
 		"bind .view.c <ButtonPress-4> {send act wheel -1}",
 		"bind .view.c <ButtonPress-5> {send act wheel 1}",
 		"bind .view <Configure> {send act resized}",
@@ -383,6 +406,19 @@ themelistener(ch: chan of int)
 		<-c;
 		ch <-= 1;
 	}
+}
+
+plumb(text: string)
+{
+	if(plumbmsg == nil) {
+		status("no plumber to open " + text);
+		return;
+	}
+	msg := ref Msg("WebBrowser", "", "", "text", "", array of byte text);
+	if(msg.send() < 0)
+		status(sys->sprint("cannot plumb %s: %r", text));
+	else
+		status("plumbed " + text);
 }
 
 retheme()
@@ -570,6 +606,15 @@ action(a: string)
 		quit();
 	"resized" =>
 		resized();
+	"look" =>
+		# button 3, as Plan 9's look: the link under it, or the
+		# selection, to the plumber
+		(x, y) := xy(rest);
+		u := sess.linkat(x, y + scroll);
+		if(u == nil)
+			u = seltext;
+		if(u != nil)
+			plumb(u);
 	"menu" =>
 		syncmenu();	# the settings may have changed from elsewhere (ctl, the file)
 		(x, y) := xy(rest);

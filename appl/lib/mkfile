@@ -15,7 +15,6 @@ DIRS=\
 TARG=\
 	woff2.dis\
 	parread.dis\
-	sdg.dis\
 	bidi.dis\
 	brotli.dis\
 	popup.dis\
@@ -54,7 +53,6 @@ TARG=\
 	dialspeech.dis\
 	spoken.dis\
 	dialog.dis\
-	dp9ik.dis\
 	selectfile.dis\
 	tabs.dis\
 	debdata.dis\
@@ -103,6 +101,7 @@ TARG=\
 	smp.dis\
 	hid.dis\
 	libc.dis\
+	legacy.dis\
 	libc0.dis\
 	lists.dis\
 	lock.dis\
@@ -134,7 +133,6 @@ TARG=\
 	rand.dis\
 	random.dis\
 	rconnect.dis\
-	tlspsk.dis\
 	readdir.dis\
 	readavif.dis\
 	readgif.dis\
@@ -405,6 +403,7 @@ SYSMODULES=\
 	ics.m\
 	oauth.m\
 	mickey.m\
+	legacy.m\
 
 
 

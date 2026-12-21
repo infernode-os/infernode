@@ -11,13 +11,16 @@ All notable changes to InferNode are documented in this file.
   had to keep it from changing files it was only lent to read, with a
   read-only flag on its binds that was lost three ways (#1392, #1472).
   They now run as user `none` (`/dev/user`, set once the name space is
-  made, one way): the owner's files (`/dis`, `/lib`) are what their
-  permissions give anyone, and what an agent may change is what a file
-  server gives it. A granted folder's writes are staged as before; the
+  made, one way), and what an agent may change is what a file server
+  gives it. A granted folder's writes are staged as before; the
   scratch directory and the task, memory, todo and plan tools' own
-  state are served to it; a folder granted read-only, and `/lib/veltro`
-  with the user's own prompts in it, are read-only exports, which
-  refuse every change whatever is bound or mounted beneath them. An
+  state are served to it; what it is lent to read (`/dis`, `/lib` with
+  the user's own prompts in it, a folder granted read-only) comes from
+  read-only exports, which refuse every change whoever asks and
+  whatever is bound or mounted beneath them. Behind them, where the
+  file store checks users (a POSIX host), the owner's files refuse
+  `none` by their permissions; a Windows host, a FAT card and a memory
+  file system hold `none` to nothing, so nothing rests on that alone. An
   agent's name space has `/dev/user`, which reads `none`. A command an
   agent runs can no longer make files in `/tmp` itself: its workspace
   is `/tmp/veltro/scratch`. Directories under `/tmp/veltro` and

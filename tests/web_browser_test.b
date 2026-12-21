@@ -788,6 +788,10 @@ navasync(c: chan of string, cmd, url: string)
 # without, and that is waited for (its done must not answer the next)
 scripts(t: ref T, v: string)
 {
+	# as they are already: nothing is loaded again, and no done comes
+	# (a tree whose user had saved "scripts on" waited here for ever)
+	if(contains(rd("settings"), "scripts " + v + "\n"))
+		return;
 	u := chomp(rd("url"));
 	e := navto(t, "scripts " + v, u);
 	if(e != "done " + u)

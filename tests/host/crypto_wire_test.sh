@@ -59,9 +59,13 @@ inferno 120 "auth/createsignerkey -f $T/keys/signer wire-signer
 	auth/mkauthinfo -k 'key=$T/keys/signer' \`{cat /dev/user} $T/keys/B" >/dev/null
 for k in signer A B; do [ -s "$W/keys/$k" ] || { echo "FAIL: no key $k"; exit 1; }; done
 
-# node A: an export of the share, listen's algorithms its default
+# node A: an export of the share, listen's algorithms its default.  Every
+# connection comes from the relay's 127.0.0.1, several a second, and the
+# cases are about what crosses the wire, not listen's limits on a source:
+# at its defaults (4 exchanges at once, 4 a second) a case was sometimes
+# hung up before a byte was answered, and failed
 PA=$(freeport)
-"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; listen -k $T/keys/A tcp!127.0.0.1!$PA {export $T/share}; sleep 100000" </dev/null >"$W/A.log" 2>&1 &
+"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; listen -P 16 -R 64 -k $T/keys/A tcp!127.0.0.1!$PA {export $T/share}; sleep 100000" </dev/null >"$W/A.log" 2>&1 &
 pids="$pids $!"
 for _ in $(seq 1 100); do python3 -c "import socket; socket.create_connection(('127.0.0.1', $PA), 1)" 2>/dev/null && break; sleep 0.2; done
 

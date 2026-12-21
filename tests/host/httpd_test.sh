@@ -131,7 +131,9 @@ cat $T/step > /dev/time
 echo stepped > $T/stepped
 while {! ftest -e $T/count} {ps > $T/ps.new; mv $T/ps.new $T/ps.now; sleep 1}
 INFERNO
-"$EMU" $EMUFLAGS -r"$ROOT" sh "$T/run.sh" </dev/null >"$W/emu.log" 2>&1 &
+# (with every piece, tests/legacyrun.b: a bare emulator is in the core,
+# and this test's keys and peers are P-256's and OpenSSL's defaults)
+"$EMU" $EMUFLAGS -r"$ROOT" /dis/tests/legacyrun.dis sh "$T/run.sh" </dev/null >"$W/emu.log" 2>&1 &
 emupid=$!
 
 up() { python3 -c "import socket,sys; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }

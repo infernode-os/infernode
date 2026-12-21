@@ -8,8 +8,8 @@
 > kernel's `cnsamode on` and the apps' `setenv("CNSAMODE")` are gone.
 > InferNode's own protocols have one form, the one the mode used to choose
 > (ML-KEM-1024, ML-DSA-87 over SHA-384, AES-256-GCM, 3072-bit groups), and
-> TLS speaks what its name space holds: the login profile binds CNSA 2.0's
-> pieces alone (`/lib/sh/core`), and programs that must reach other peers are
+> TLS speaks what its name space holds: the directories it loads from hold CNSA
+> 2.0's pieces alone as built (`/lib/sh/core` records them), and programs that must reach other peers are
 > listed exceptions (legacy(2)). See
 > [compliance/CNSA-2.0.md](compliance/CNSA-2.0.md). Where the records below say
 > a machine was in CNSA mode, every machine now has that form; they are kept

@@ -1090,9 +1090,9 @@ timer(c: chan of int, ms: int)
 	c <-= 1;
 }
 
-# rcpu is an exception to the core (/lib/sh/core): 9front speaks dp9ik and TLS-PSK, which are not CNSA's.  It takes the
-# core view off its own name space (legacy(2)) before any protocol is
-# loaded.
+# rcpu is an exception to the core (/lib/sh/core): 9front speaks dp9ik and TLS-PSK, which are not CNSA's.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
 legacybind()
 {
 	legacy := load Legacy Legacy->PATH;

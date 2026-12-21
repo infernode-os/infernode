@@ -27,6 +27,8 @@ include "draw.m";
 include "keyring.m";
 	kr: Keyring;
 
+include "legacy.m";
+
 include "tls.m";
 	tls: TLS;
 	Conn, Config, ServerConfig: import tls;
@@ -433,122 +435,30 @@ testP384(t: ref T)
 	t.assert(same(readn(sc, len m), m), "data under a P-384 certificate");
 }
 
-# CNSA 2.0's pieces alone in each of TLS's three directories, as the
-# common profile binds them (the core).  Nothing is switched: a TLS and
-# an X509 loaded in that name space have those pieces and no others.
-corepieces(): array of (string, list of string)
-{
-	return array[] of {
-		(Tlsgroup->DIR, "secp384r1mlkem1024" :: nil),
-		(Tlssig->DIR, "ecdsa-p384-sha384" :: "ecdsa-p384-sha512" :: "rsa-pkcs1-sha384-3072" ::
-			"rsa-pkcs1-sha512-3072" :: "rsa-pss-sha384-3072" :: nil),
-		(Tlssuite->DIR, "aes-256-gcm-sha384" :: nil),
-	};
-}
+# The core: a name space with nothing bound, /dis/lib/crypt as built,
+# CNSA 2.0's pieces alone.  This test starts in it, and a TLS and an
+# X509 loaded then (coretls, corex509: init, before the legacy pieces
+# are bound for the rest) have those pieces and no others, as each
+# keeps what it loaded.  Nothing is switched.
+coretls: TLS;
+corex509: X509;
 
-copyfile(src, dst: string): string
-{
-	f := sys->open(src, Sys->OREAD);
-	if(f == nil)
-		return sys->sprint("open %s: %r", src);
-	o := sys->create(dst, Sys->OWRITE, 8r644);
-	if(o == nil)
-		return sys->sprint("create %s: %r", dst);
-	buf := array [8192] of byte;
-	while((n := sys->read(f, buf, len buf)) > 0)
-		if(sys->write(o, buf, n) != n)
-			return sys->sprint("write %s: %r", dst);
-	if(n < 0)
-		return sys->sprint("read %s: %r", src);
-	return nil;
-}
-
-# In this process's name space (forked first): the core pieces alone
-# under the three directories, and a TLS and an X509 loaded there as
-# tls and x509.  The scratch directories are returned for removal.
-corens(): (list of string, string)
-{
-	if(sys->pctl(Sys->FORKNS, nil) < 0)
-		return (nil, sys->sprint("pctl FORKNS: %r"));
-	cp := corepieces();
-	dirs: list of string;
-	for(i := 0; i < len cp; i++) {
-		(piecedir, names) := cp[i];
-		dir := sys->sprint("/tmp/tlscore.%d.%d", sys->pctl(0, nil), i);
-		if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil)
-			return (dirs, sys->sprint("mkdir %s: %r", dir));
-		dirs = dir :: dirs;
-		for(l := names; l != nil; l = tl l)
-			if((e := copyfile(piecedir + "/" + hd l + ".dis", dir + "/" + hd l + ".dis")) != nil)
-				return (dirs, e);
-		if(sys->bind(dir, piecedir, Sys->MREPL) < 0)
-			return (dirs, sys->sprint("bind %s %s: %r", dir, piecedir));
-	}
-	tls = load TLS TLS->PATH;
-	if(tls == nil)
-		return (dirs, sys->sprint("load TLS: %r"));
-	if((e := tls->init()) != nil)
-		return (dirs, e);
-	x509 = load X509 X509->PATH;
-	if(x509 == nil)
-		return (dirs, sys->sprint("load X509: %r"));
-	if((e = x509->init()) != nil)
-		return (dirs, e);
-	return (dirs, nil);
-}
-
-uncore(dirs: list of string)
-{
-	for(; dirs != nil; dirs = tl dirs) {
-		(nil, d) := readdirnames(hd dirs);
-		for(; d != nil; d = tl d)
-			sys->remove(hd dirs + "/" + hd d);
-		sys->remove(hd dirs);
-	}
-}
-
-readdirnames(dir: string): (int, list of string)
-{
-	fd := sys->open(dir, Sys->OREAD);
-	if(fd == nil)
-		return (-1, nil);
-	l: list of string;
-	for(;;) {
-		(n, d) := sys->dirread(fd);
-		if(n <= 0)
-			break;
-		for(i := 0; i < n; i++)
-			l = d[i].name :: l;
-	}
-	return (0, l);
-}
-
-# A check run in a process whose name space is the core: what it
+# A check run with the core's TLS and X509 as tls and x509: what it
 # raised, if anything, comes back as an error of the test's
 incore(t: ref T, check: ref fn(t: ref T))
 {
-	r := chan of string;
-	spawn incore0(t, check, r);
-	if((e := <-r) != nil && e != "fail:fatal")
-		t.error(e);
-}
-
-incore0(t: ref T, check: ref fn(t: ref T), r: chan of string)
-{
 	(otls, ox509) := (tls, x509);
-	dirs: list of string;
+	(tls, x509) = (coretls, corex509);
 	e: string;
 	{
-		(dirs, e) = corens();
-		if(e == nil)
-			check(t);
+		check(t);
 	} exception ex {
 	"*" =>
 		e = ex;
 	}
 	(tls, x509) = (otls, ox509);
-	uncore(dirs);
-	r <-= e;
+	if(e != nil && e != "fail:fatal")
+		t.error(e);
 }
 
 # The server's and the client's TLS in the core: a P-256 server has no
@@ -898,12 +808,30 @@ init(nil: ref Draw->Context, args: list of string)
 	for(a := args; a != nil; a = tl a)
 		if(hd a == "-v")
 			testing->verbose(1);
+	# in the core, as this process begins: see coretls
+	coretls = load TLS TLS->PATH;
+	corex509 = load X509 X509->PATH;
+	if(coretls == nil || corex509 == nil) {
+		sys->fprint(sys->fildes(2), "cannot load tls and x509: %r\n");
+		raise "fail:cannot load tls";
+	}
+	err := coretls->init();
+	if(err == nil)
+		err = corex509->init();
+	if(err != nil)
+		raise "fail:" + err;
+	# and with every piece, as an exception has them (legacy(2))
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		raise sys->sprint("fail:cannot load %s: %r", Legacy->PATH);
+	if((err = legacy->bind()) != nil)
+		raise "fail:" + err;
 	tls = load TLS TLS->PATH;
 	if(tls == nil) {
 		sys->fprint(sys->fildes(2), "cannot load tls: %r\n");
 		raise "fail:cannot load tls";
 	}
-	err := tls->init();
+	err = tls->init();
 	if(err != nil)
 		raise "fail:" + err;
 	x509 = load X509 X509->PATH;

@@ -41,7 +41,7 @@ fail(){ echo "FAIL: $1"; fails=$((fails+1)); }
 note(){ echo "    $1"; }
 quiet(){ grep -v -e XDG_RUNTIME_DIR -e sdl3_preinit -e 'fsqid: top-bit'; }
 # new / old: a command in a node of that tree (new: in the core)
-new(){ timeout "$1" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; $B; $2; echo halt > /dev/sysctl" </dev/null 2>&1 | quiet; }
+new(){ timeout "$1" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; $B; $2; echo halt > /dev/sysctl" </dev/null 2>&1 | quiet; }
 old(){ timeout "$1" env ${CNSA:+CNSAMODE=1} "$OEMU" -c1 -r"$OLD" /dis/sh.dis -c "load std; $B; $2; echo halt > /dev/sysctl" </dev/null 2>&1 | quiet; }
 up(){ for _ in $(seq 1 100); do python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), 1)" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
 
@@ -61,7 +61,7 @@ note "the old tree's signer key: $(head -c 300 "$W/keys/osigner" | tr -c '[:prin
 serve(){
 	local cmd="$B; ndb/cs; listen -k '$U/keys/$3' tcp!127.0.0.1!$2 {export '$U/share'}; sleep 100000"
 	if [ $1 = new ]; then
-		"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; $cmd" </dev/null >"$W/srv.$2" 2>&1 &
+		"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; $cmd" </dev/null >"$W/srv.$2" 2>&1 &
 	else
 		env ${CNSA:+CNSAMODE=1} "$OEMU" -c1 -r"$OLD" /dis/sh.dis -c "load std; $cmd" </dev/null >"$W/srv.$2" 2>&1 &
 	fi
@@ -135,7 +135,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes \
 echo hello > "$W/site/index.html"
 # f. old client -> new httpd in the core
 P=$(freeport)
-"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; $B; ndb/cs; svc/httpd/httpd -c '$U/c384.pem' -k '$U/k384.pem' -a tcp!127.0.0.1!$P '$U/site'; sleep 100000" </dev/null >"$W/h.$P" 2>&1 &
+"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; $B; ndb/cs; svc/httpd/httpd -c '$U/c384.pem' -k '$U/k384.pem' -a tcp!127.0.0.1!$P '$U/site'; sleep 100000" </dev/null >"$W/h.$P" 2>&1 &
 pids="$pids $!"; up $P
 r=$(CNSA= old 60 "ndb/cs; /dis/tests/tlsclient.dis tcp!127.0.0.1!$P" | grep HANDSHAKE)
 note "old client: $r"

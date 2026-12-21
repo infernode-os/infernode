@@ -3,7 +3,7 @@ implement TlsClient;
 #
 # Minimal TLS client driver for interop testing the hybrid key exchanges
 # (SecP384r1MLKEM1024, X25519MLKEM768 and X25519 with every piece; the
-# first alone in the core view, /lib/sh/core)
+# first alone in the core, /lib/sh/core)
 # against an external server (e.g. OpenSSL s_server) or a public one.
 #
 #   tlsclient tcp!127.0.0.1!PORT

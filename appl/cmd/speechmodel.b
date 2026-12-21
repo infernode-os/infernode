@@ -329,9 +329,9 @@ fail(s: string)
 	raise "fail:" + s;
 }
 
-# speechmodel is an exception to the core (/lib/sh/core): model hosts speak the public web's TLS.  It takes the
-# core view off its own name space (legacy(2)) before any protocol is
-# loaded.
+# speechmodel is an exception to the core (/lib/sh/core): model hosts speak the public web's TLS.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
 legacybind()
 {
 	legacy := load Legacy Legacy->PATH;

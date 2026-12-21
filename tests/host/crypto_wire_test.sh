@@ -47,7 +47,7 @@ pass(){ echo "PASS: $1"; }
 fail(){ echo "FAIL: $1"; fails=$((fails+1)); }
 # the emulator's own start-up lines (no display here) left out
 quiet(){ grep -v -e XDG_RUNTIME_DIR -e sdl3_preinit -e 'fsqid: top-bit'; }
-inferno(){ timeout "$1" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; $2; echo halt > /dev/sysctl" </dev/null 2>&1 | quiet; }
+inferno(){ timeout "$1" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; $2; echo halt > /dev/sysctl" </dev/null 2>&1 | quiet; }
 
 MARK1="read-across-the-wire-7f3a9c"
 MARK2="written-across-the-wire-51d0e4"
@@ -59,9 +59,13 @@ inferno 120 "auth/createsignerkey -f $T/keys/signer wire-signer
 	auth/mkauthinfo -k 'key=$T/keys/signer' \`{cat /dev/user} $T/keys/B" >/dev/null
 for k in signer A B; do [ -s "$W/keys/$k" ] || { echo "FAIL: no key $k"; exit 1; }; done
 
-# node A: an export of the share, listen's algorithms its default
+# node A: an export of the share, listen's algorithms its default.  Every
+# connection comes from the relay's 127.0.0.1, several a second, and the
+# cases are about what crosses the wire, not listen's limits on a source:
+# at its defaults (4 exchanges at once, 4 a second) a case was sometimes
+# hung up before a byte was answered, and failed
 PA=$(freeport)
-"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; ndb/cs; listen -k $T/keys/A tcp!127.0.0.1!$PA {export $T/share}; sleep 100000" </dev/null >"$W/A.log" 2>&1 &
+"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; listen -P 16 -R 64 -k $T/keys/A tcp!127.0.0.1!$PA {export $T/share}; sleep 100000" </dev/null >"$W/A.log" 2>&1 &
 pids="$pids $!"
 for _ in $(seq 1 100); do python3 -c "import socket; socket.create_connection(('127.0.0.1', $PA), 1)" 2>/dev/null && break; sleep 0.2; done
 
@@ -153,7 +157,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes \
 	-addext subjectAltName=DNS:localhost 2>/dev/null || { echo "FAIL: no certificate"; exit 1; }
 echo hello > "$W/site/index.html"
 PH=$(freeport)
-"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; run /lib/sh/core; ndb/cs; svc/httpd/httpd -c $T/c384.pem -k $T/k384.pem -a tcp!127.0.0.1!$PH $T/site; sleep 100000" </dev/null >"$W/H.log" 2>&1 &
+"$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; ndb/cs; svc/httpd/httpd -c $T/c384.pem -k $T/k384.pem -a tcp!127.0.0.1!$PH $T/site; sleep 100000" </dev/null >"$W/H.log" 2>&1 &
 pids="$pids $!"
 for _ in $(seq 1 100); do python3 -c "import socket; socket.create_connection(('127.0.0.1', $PH), 1)" 2>/dev/null && break; sleep 0.2; done
 relay t pass $PH

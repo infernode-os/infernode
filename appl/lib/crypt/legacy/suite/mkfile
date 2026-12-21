@@ -1,0 +1,40 @@
+<$ROOT/mkconfig
+
+# Legacy pieces of this kind: built to /dis/legacy/crypt, a tree of their
+# own, which an exception to the core binds after the core's directory
+# (legacy(2)).  A source in this directory is not in the core.
+
+TARG=\
+	aes-128-gcm-sha256.dis\
+	chacha20-poly1305-sha256.dis\
+	ecdhe-ecdsa-aes-128-gcm-sha256.dis\
+	ecdhe-ecdsa-aes-256-gcm-sha384.dis\
+	ecdhe-rsa-aes-128-gcm-sha256.dis\
+	ecdhe-rsa-aes-256-gcm-sha384.dis\
+	rsa-aes-128-gcm-sha256.dis\
+	rsa-aes-256-gcm-sha384.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgcm.m\
+	tlssuite.m\
+
+DISBIN=$ROOT/dis/legacy/crypt/suite
+
+<$ROOT/mkfiles/mkdis
+
+# The core's directory of this kind is there for this one to be bound
+# after (it may hold nothing: git tracks no empty directory), and holds
+# none of these: a tree built before the legacy pieces had a tree of
+# their own has them there, and every install takes them out.
+COREDIR=$ROOT/dis/lib/crypt/suite
+INCORE=${TARG:%=$COREDIR/%}
+
+install:V:	notincore
+
+notincore:V:
+	mkdir -p $COREDIR
+	rm -f $INCORE

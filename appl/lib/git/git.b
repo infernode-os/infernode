@@ -97,8 +97,8 @@ init(): string
 
 	# git is an exception to the core (/lib/sh/core): git hosts speak
 	# the public web's TLS.  The HTTP client, and the TLS it loads at
-	# init, are loaded in a process whose name space has the core view
-	# off (legacy(2)); the caller's is left as it is (git/fs mounts
+	# init, are loaded in a process with the legacy pieces
+	# (legacy(2)); the caller's is left as it is (git/fs mounts
 	# /mnt/git in it after this init: a name space forked here took the
 	# mount with it)
 	wr := chan of (Webclient, string);

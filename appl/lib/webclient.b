@@ -66,7 +66,7 @@ init(): string
 
 	# TLS is loaded here, so that it takes its pieces from the name space
 	# init runs in: an exception (legacy(2)) loads webclient in a process
-	# whose name space has the core view off and uses it from others
+	# whose name space has the legacy pieces and uses it from others
 	# (oauth(2) in factotum, webget, the agents' fetch tools), and TLS
 	# loaded at the first https request would have come from the caller's
 	# name space, the core's.  If it cannot be loaded now it is loaded at

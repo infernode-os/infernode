@@ -4,7 +4,7 @@
 Security Systems).
 **Roadmap row:** Cryptographic foundation — CNSA 2.0, Tier 0→1.
 **Tracking:** Program epic [INFR-328]; gaps [INFR-329] (G1), [INFR-330] (G2), [INFR-331] (G3). EPIC 3 — Complete CNSA 2.0 ([`history/security-epics.md`](../history/security-epics.md)).
-**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS, its server, its certificates); revised 2026-12-18 (G13: CNSA 2.0 by name-space construction; the core view and its exceptions; one form for InferNode's own protocols; the mode flag removed).
+**Artifact date:** 2026-06-22; revised 2026-11-23 (G4–G9: the password protocols' key establishment, auth(2)'s confirmation, the native transport's combiner, the signer's digest, the stored secrets); revised 2026-11-30 (G10–G12: TLS, its server, its certificates); revised 2026-12-18 (G13: CNSA 2.0 by name-space construction; the core and its exceptions; one form for InferNode's own protocols; the mode flag removed); revised 2026-12-20 (the core is `/dis/lib/crypt` as built, the legacy pieces a tree of their own; nothing is bound at boot).
 **Overall status:** **All in-scope CNSA 2.0 algorithm requirements Met, by default, on every machine.**
 
 CNSA 2.0 is built into the name space every machine starts with, rather than
@@ -17,13 +17,15 @@ AES-256, Diffie-Hellman of 3072 bits or more. A peer of an older form is refused
 saying so.
 
 TLS gets CNSA 2.0 from the name space. It offers and takes the pieces its name space holds in
-`/dis/lib/crypt/group`, `sig` and `suite` when it is loaded. The common login
-profile runs `/lib/sh/core` first, which binds CNSA 2.0's pieces alone over those
-directories (§3.9): every program started after it speaks CNSA's TLS and nothing
-else. A program that must reach peers that have not moved (the public web, mail,
-9front) is an **exception**: it takes the core view off its own name space with
-legacy(2), and `/lib/sh/core` lists each with its reason. The record is checked
-against the code and a booted machine (§3.10). What the name space does not
+`/dis/lib/crypt/group`, `sig` and `suite` when it is loaded. Those directories
+as built hold CNSA 2.0's pieces alone, the **core** (§3.9): nothing is bound at
+boot, and every program, from the first process of a machine, speaks CNSA's TLS
+and nothing else. The other pieces are built into a tree of their own,
+`/dis/legacy/crypt`. A program that must reach peers that have not moved (the
+public web, mail, 9front) is an **exception**: it binds that tree's directories
+after the core's in a name space of its own with legacy(2), and `/lib/sh/core`,
+the record, lists each with its reason. The record is checked against the
+build, the code and a booted machine (§3.10). What the name space does not
 govern is stated in §3.11.
 
 The **LMS/XMSS firmware-signing** item (G3) is determined **Not Applicable**
@@ -184,8 +186,9 @@ password, tickets under ChaCha20-Poly1305, HKDF-SHA256, and TLS 1.2 with
 `TLS_PSK_WITH_CHACHA20_POLY1305_SHA256`. None of it is a CNSA 2.0 algorithm,
 and none of it has a post-quantum part.
 
-- **Pieces, and exceptions, listed.** dp9ik, TLS-PSK and sdg are pieces in
-  `/dis/lib/crypt/proto`, which the core leaves empty: a program in the core
+- **Pieces, and exceptions, listed.** dp9ik, TLS-PSK and sdg are legacy pieces,
+  built to `/dis/legacy/crypt/proto`; they are loaded from
+  `/dis/lib/crypt/proto`, which the core has empty: a program in the core
   cannot load them.  `rcpu`, `rimport`, `brick` and factotum's `p9any`
   protocol (which loads dp9ik in a helper process) are exceptions in
   `/lib/sh/core` and call legacy(2).
@@ -199,22 +202,26 @@ and none of it has a post-quantum part.
   its own (the command's input and output, `dev/cons`, `env/rstatus`), not this
   machine's name space as 9front's `rcpu` does; `rimport` serves nothing.
 
-### 3.9 TLS: the core view
+### 3.9 TLS: the core
 
 tls(2) takes its algorithms from the name space, not from a flag or variable. When it is initialised it loads the
 groups, signature schemes and suites it finds in `/dis/lib/crypt/group`, `sig` and
 `suite`, and offers and takes those alone; X.509 verifies each signature on a path
 with the schemes in `sig`.
 
-`/lib/sh/core`, run first by the common login profile (`/lib/sh/profile`), names
-CNSA 2.0's pieces one by one (`corepieces`), mounts a memfs at `/mnt/crypt`, binds
-each piece into it, and binds `/mnt/crypt/group`, `sig` and `suite` over
-`/dis/lib/crypt/group`, `sig` and `suite`. Every bind is read-only (`bind -R`),
-and `/mnt/crypt` is covered by a read-only view of itself once the core is made:
-the memfs is one server for every process whose name space was copied from the
-login's, so a file made in it would change every one's core, and a write through
-a piece's bind would change the piece in `/dis`. `tests/host/crypto_state_test.sh`
-checks both are refused on a booted machine. The core is:
+The core is what those directories hold as built, with nothing bound. The
+pieces' sources say which tree each is built to: `appl/lib/crypt/group`, `sig`
+and `suite` hold CNSA 2.0's pieces and install to `/dis/lib/crypt`; every other
+piece is in `appl/lib/crypt/legacy/group`, `sig`, `suite` and `proto` and
+installs to `/dis/legacy/crypt`. `/dis/lib/crypt/proto` (the foreign protocols)
+is empty. `/lib/sh/core` names the core's pieces one by one (`corepieces`); it
+is the record and binds nothing, and nothing runs it. So a process has the core
+from the first process of boot, on a hosted machine and on a board, before any
+profile, and there is no process "started before the core". The build checks
+it: `tools/verify-dis-build.sh` fails if a core directory holds a piece
+`tools/dis-manifest.txt` does not list there, and an install of the legacy
+pieces takes their old copies out of the core's directories (a tree built
+before they had a tree of their own held them there). The core is:
 
 | Directory | Pieces |
 |-----------|--------|
@@ -223,14 +230,15 @@ checks both are refused on a booted machine. The core is:
 | `suite` | `aes-256-gcm-sha384` (TLS 1.3's `TLS_AES_256_GCM_SHA384`) |
 
 The other pieces (X25519, X25519MLKEM768, P-256, P-384 without ML-KEM, schemes over
-SHA-256 or with 2048-bit RSA, AES-128 and ChaCha20, TLS 1.2's suites) stay beside
-them in `/dis`, out of that name space.
+SHA-256 or with 2048-bit RSA, AES-128 and ChaCha20, TLS 1.2's suites, and the
+foreign protocols dp9ik, TLS-PSK and sdg) are the legacy pieces, in
+`/dis/legacy/crypt`: in no directory a protocol loads from.
 
 | Side | In the core |
 |------|-------------|
 | Client | Offers SecP384r1MLKEM1024 alone (with its share), TLS 1.3 alone, `TLS_AES_256_GCM_SHA384` alone, and the five schemes; a server that picks anything else is refused. A chain signed over SHA-256 or by P-256 has no scheme to verify it and is refused, as is a CertificateVerify by such a key. A client key the schemes do not sign with (P-256) is not used. |
 | Server (`tls->server`, httpd(8) `-c -k`) | Serves the same alone, whatever its configured preference; signs with P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged, constant time under ctgrind); with a P-256 key it has no scheme to sign with and does not start (`checkserver`; httpd refuses to start). |
-| Exceptions | A program that must reach peers that have not moved calls `Legacy->bind` (legacy(2), `appl/lib/legacy.b`) before it loads its protocols: in a name space of its own (`FORKNS`) it unmounts `/mnt/crypt/X` from `/dis/lib/crypt/X` for each of `group`, `sig`, `suite` and `proto`, so the legacy pieces are there beside the core's, in that process alone. A program that mounts its files in its caller's name space does this in its serving process or a helper, and the caller keeps the core. |
+| Exceptions | A program that must reach peers that have not moved calls `Legacy->bind` (legacy(2), `appl/lib/legacy.b`) before it loads its protocols: in a name space of its own (`FORKNS`) it binds `/dis/legacy/crypt/X` after `/dis/lib/crypt/X` (`bind -a`) for each of `group`, `sig`, `suite` and `proto`, so the legacy pieces are there after the core's, in that process and those it starts. Where the legacy tree is not in the name space (a confined one that was not given it) it fails, saying so, and the program keeps the core. A program that mounts its files in its caller's name space does this in its serving process or a helper, and the caller keeps the core. |
 | Outside the core | The client offers SecP384r1MLKEM1024 first (with its share), X25519MLKEM768, X25519, then P-256 and P-384 by HelloRetryRequest; the server prefers them in that order. TLS 1.2's RSA key exchange (no forward secrecy) is not offered by default. |
 
 The exceptions, as `/lib/sh/core` lists them, by the module that calls legacy(2):
@@ -254,9 +262,9 @@ The exceptions, as `/lib/sh/core` lists them, by the module that calls legacy(2)
 
 Evidence: `tests/tls_hrr_test.b` *PolicyDefault*, *PolicyCore* (what the client
 offers in the core and outside it); `tests/tls_server_test.b` *Core*, *CoreChains*;
-`tests/legacy_test.b` (the core script leaves each directory holding CNSA's pieces
-alone, an exception has every piece and the process beside it the core, and `ns`
-says which); `tests/host/tls_core_test.sh` (two emulators: two machines in the core
+`tests/legacy_test.b` (a name space with nothing bound holds CNSA's pieces alone
+in each directory, an exception has every piece, the core's first and each once,
+and the process beside it the core, and `ns` says which); `tests/host/tls_core_test.sh` (two emulators: two machines in the core
 on SecP384r1MLKEM1024, TLS 1.3 and AES-256-GCM; a client with every piece and a server
 in the core on the hybrid; a server in the core with a P-256 key does not start; a
 client in the core refuses a P-256 server); `tests/tls_cnsa_hybrid_test.sh` (against
@@ -271,15 +279,21 @@ transport's certificates are ML-DSA-87 (§3.4).
 
 `/lib/sh/core` is the record of the machine's cryptographic state: the core's pieces
 and the exceptions, each with its reason. `/prog/n/ns` shows which a running process
-has: one in the core has `/mnt/crypt/suite` bound on `/dis/lib/crypt/suite`, and an
-exception has not. security-check(8)'s `CRYPTO-CNSA` reads the same: it fails with no
-`/lib/sh/core`, and on a running machine looks for the core in its own name space.
+is: one in the core has nothing bound on `/dis/lib/crypt` or beneath it, and an
+exception has `/dis/legacy/crypt/X` bound after each of the four directories
+(`bind -a /dis/legacy/crypt/group /dis/lib/crypt/group`, and so on). security-check(8)'s
+`CRYPTO-CNSA` fails with no `/lib/sh/core`, and on a running machine fails unless the
+four directories hold, in its own name space, exactly the pieces the record names.
 
-`tests/host/crypto_state_test.sh` holds the record to the code and to a booted machine:
+`tests/host/crypto_state_test.sh` holds the record to the build, the code and a booted machine:
 
-1. `/lib/sh/core` names CNSA 2.0's pieces and no others, and each has its source;
-2. the exceptions it lists are exactly the modules that call legacy(2), and nothing
-   else takes the core view off;
+1. `dis/lib/crypt/group`, `sig`, `suite` and `proto` as built hold exactly the pieces
+   `/lib/sh/core` names, CNSA 2.0's and no others; every other piece is under
+   `dis/legacy/crypt`; and each piece's source is in the directory that says which;
+2. the exceptions it lists are exactly the modules under `appl` and `os` that call
+   legacy(2); nothing else there or in `lib` binds, mounts or unmounts on
+   `/dis/lib/crypt`, or names `/dis/legacy` (but `legacy.b`, nsconstruct's grant to a
+   tool given the network, and the record with the check that reads it);
 3. nothing reads a CNSA switch (`cnsamode`, `CNSAMODE`, `cnsatls`, `CNSATLS`);
 4. every direct call of a Keyring primitive that is not CNSA's, outside TLS's pieces,
    is listed with its reason in `tests/host/crypto_state/primitives`, and every line
@@ -287,27 +301,33 @@ exception has not. security-check(8)'s `CRYPTO-CNSA` reads the same: it fails wi
 5. every program that loads TLS, itself or through a library, is an exception, is
    reached through one, or is one that speaks the core on purpose (httpd, tlsperf);
 6. in a booted login shell, with webfs and mail9p started as a session starts them,
-   each process that has the core has every one of its directories and exactly its
-   pieces bound and nothing else on `/dis/lib/crypt`, and each that has taken the
-   core view off is a listed exception;
-7. on that machine nothing can be made in the core view or opened to write through
-   it (every bind of the core is read-only, `bind -R`), and security-check's
-   `CRYPTO-PROCS` passes, then names each of three processes that change the core
-   in their own name spaces.
+   the shell lists exactly the core in the four directories; every process either
+   has nothing bound on `/dis/lib/crypt` or is a listed exception with exactly the
+   legacy tree's four directories bound after the core's; and security-check's
+   `CRYPTO-CNSA` and `CRYPTO-PROCS` pass, then `CRYPTO-PROCS` names each of three
+   processes that changed their own name spaces (the legacy pieces bound by a
+   program not listed, a directory bound before `group`, a bind over `suite`).
+
+It does not probe whether a piece can be written: on a hosted machine a session's
+program can write `/dis` (§3.11).
 
 What an operator runs on a live machine is security-check(8): `CRYPTO-PROCS` reads
 every process's `status` and `ns` (`/lib/sh/cryptoclass`) and fails, naming the pid,
-module and reason, a process with only part of the core, with more than the core on
-`/dis/lib/crypt`, or with the core taken off when it is not a listed exception. It
-reads both kernels' forms of `/prog/n/ns` (the native kernel prints names from its
-root, `#/`).
+module and reason, a process with the legacy pieces that is not a listed exception,
+with them on only some of the four directories, or with anything else bound or
+mounted on `/dis/lib/crypt` or beneath it. A process started by an exception
+inherits its name space and is held to the list by its own module's name, as the
+exception is. It reads both kernels' forms of `/prog/n/ns` (the native kernel
+prints names from its root, `#/`). It reads names: a process that sets out to
+deceive it can (§3.11).
 
 Beyond the record, the system is checked end to end:
 
 - **Boards.** `tests/host/piimage_boot_test.sh` boots a release's Raspberry Pi card
-  image under QEMU and requires the core: bound in the console's name space,
-  SecP384r1MLKEM1024 alone in `/dis/lib/crypt/group` and no 9front piece, and
-  `CRYPTO-PROCS` passing on the booted board.
+  image under QEMU and requires the core: nothing bound on `/dis/lib/crypt` in the
+  console's name space, SecP384r1MLKEM1024 alone in `/dis/lib/crypt/group` and no
+  9front piece in `proto`, and `CRYPTO-CNSA` and `CRYPTO-PROCS` passing on the
+  booted board.
 - **The wire.** `tests/host/crypto_wire_test.sh` puts two nodes in the core behind a
   relay that records and changes what crosses it. An authenticated mount carries
   version 3's messages (ML-KEM-1024's key and ciphertext each way) and no file
@@ -315,10 +335,12 @@ Beyond the record, the system is checked end to end:
   `none`), a version rewritten to 2, and a byte changed in any of the client's first
   eight messages are each refused. TLS between the two, read off the wire, offers
   and chooses the core's group, suite, version and signature schemes alone.
-- **The exceptions.** Their own tests run in the core in CI (`CORE=1`,
-  `tests/host/coreemu`): each must take the core off and still reach a server that
-  has not moved. Run without the core, a test of an exception cannot tell whether it
-  works.
+- **The exceptions.** Every emulator a test starts is in the core, as every
+  process is, so each exception's own test passes only if the exception binds the
+  legacy pieces itself and reaches a server that has not moved. A test that needs
+  them for its own command line (an OpenSSL peer on X25519, a P-256 key) runs it
+  through `tests/legacyrun.b`, which binds them as an exception does and is not
+  built into what a session runs.
 - **Upgrades.** `tests/host/crypto_upgrade_test.sh` (with `OLD=` an older tree) puts
   a node of each version together. Each refusal names the end to update, or the key
   to make again, and TLS works between them.
@@ -346,19 +368,30 @@ Beyond the record, the system is checked end to end:
   modules come from: `/dis` is the host's directory, the emulator runs as the host
   user, and nothing in the name space makes it read-only. So the core holds every
   program that is started in it and does not set out to leave it; one that does can
-  take the view off as an exception does, or replace a piece in `/dis`, as easily
-  as it could call a primitive. Read-only roots and module signing are what would
-  hold the rest.
-- **A confined program, for now.** An agent's name space and a tool call's are made
-  from the login's, so they begin in the core, their `/dis` is read-only, and an
+  bind the legacy pieces as an exception does, or replace a piece in `/dis`, as
+  easily as it could call a primitive. The core's directories are as writable as
+  the rest of `/dis`: the cover that was bound over them before the legacy pieces
+  had a tree of their own was read-only to a session's programs, and that is lost
+  with it. Read-only roots and module signing are what would hold the rest.
+- **A confined program.** An agent's name space and a tool call's are made from
+  one with nothing bound, so they begin in the core; their `/dis` is read-only
+  and holds `lib`, `veltro` and what the shell needs, not `/dis/legacy`. Such a
+  program cannot name the legacy pieces: an unmount of `/dis/lib/crypt/group`
+  shows the directory as built, a bind of the host's tree is refused (it has no
+  devices), `Legacy->bind` fails saying the legacy pieces are not there, and an
   unmount of `/dis` or the root brings back nothing the confinement took away
-  (`tests/legacy_test.b` *ConfinedBeginsInCore*). But the legacy pieces are in the
-  directories the core's view covers, and those directories are in what a confined
-  program is given: an unmount of `/dis/lib/crypt/group` there shows every group.
-  What holds a confined program in the core today is that nothing it is given
-  makes that call (the shell has no such builtin, and `unmount` is a command that
-  must be granted), not what its name space holds (#1472; *ConfinedStaysInCore*
-  is skipped until it does).
+  (`tests/legacy_test.b` *ConfinedBeginsInCore*, *ConfinedStaysInCore*, for an
+  agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing.
+  A tool that is given the network (`needsnet` in `appl/veltro/nsconstruct.b`,
+  the predicate that gives it `/net`: the fetch tools and git) is given
+  `/dis/legacy` with it, read-only, and binds the pieces itself; nsconstruct
+  binds each of the core's four directories onto itself read-only first, since
+  a mount point made beneath a read-only bind has flags of its own, and after
+  `Legacy->bind` no piece beneath `/dis/lib/crypt` or `/dis/legacy` opens for
+  writing or takes a create (*NetToolGivenLegacy*). What this rests on is the
+  confinement itself: a confined program that can call `bind` (a shell command
+  it was granted) can still make a mount point of its own beneath a read-only
+  directory (#1392).
 - **Where a program's data goes.** The core governs what a process itself speaks.
   An exception that serves files is there to carry what it is given to peers
   outside the core: a program in the core that writes a request to `/mnt/web`,

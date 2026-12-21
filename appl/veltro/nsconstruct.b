@@ -38,6 +38,8 @@ include "keyring.m";
 include "audit.m";
 	audit: Audit;
 
+include "legacy.m";
+
 # Trusted namespace construction state lives outside the agent workspace.
 # /tmp is narrowed only after all shadow-backed binds have been installed.
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
@@ -448,15 +450,34 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		for(c := caps.shellcmds; c != nil; c = tl c)
 			disallow = (hd c) + ".dis" :: disallow;
 	}
-	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm")
+	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm"),
+	# but not the legacy pieces: those go with the network, below, and a
+	# path grant of them gives nothing
 	for(dp := filterpaths(caps.paths, "/dis/"); dp != nil; dp = tl dp) {
 		(first, nil) := splitfirst(hd dp);
-		if(first != "" && !inlist(first, disallow))
+		if(first != "" && first != "legacy" && !inlist(first, disallow))
 			disallow = first :: disallow;
 	}
+	# The legacy cryptographic pieces (legacy(2)) are a tree beside lib,
+	# so a confined name space does not hold them and speaks the core.
+	# A tool given the network is given them with it: it dials peers
+	# that have not moved, and binds them itself (Legacy->bind).
+	legacypieces := needsnet(caps.tools) && sys->stat(Legacy->TREE).t0 >= 0;
+	if(legacypieces)
+		disallow = "legacy" :: disallow;
 	err = restrictdir("/dis", disallow, 0);
 	if(err != nil)
 		return sys->sprint("restrict /dis: %s", err);
+	# Legacy->bind makes each of the core's directories a mount point,
+	# and a mount point made beneath a read-only bind has flags of its
+	# own (see sealdirs): the core's pieces there opened for writing.
+	# Each is bound onto itself read-only first, so the legacy
+	# directory joins a read-only one.
+	if(legacypieces) {
+		err = sealdirs(Legacy->DIR);
+		if(err != nil)
+			return sys->sprint("seal %s: %s", Legacy->DIR, err);
+	}
 
 	# 2. If tools specified, restrict /dis/veltro/tools/ to granted tools only
 	if(caps.tools != nil) {

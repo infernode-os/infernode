@@ -130,6 +130,6 @@ The artifact procurement and accreditors actually ask for. Fill the *Mechanism* 
    trajectory emitters, `content=<score> sha256=<hex>` records). Remaining: AU-4/5/6/7
    operational tooling + retention — see the
    residual-gap table in [`compliance/SP800-92-audit-log.md`](compliance/SP800-92-audit-log.md).
-3. **CNSA 2.0 strict params** — ✅ **DONE**: ML-KEM-1024 negotiated end-to-end on both transports (INFR-329) and ML-DSA-87 the only signer across `createsignerkey` + the auth-domain CA (INFR-330); G3 (LMS/XMSS) Not Applicable. Met by default, through the name space (2026-12-18): InferNode's own protocols have one form, and TLS is CNSA's in the core view the login profile binds, with listed exceptions (legacy(2)). See [`compliance/CNSA-2.0.md`](compliance/CNSA-2.0.md).
+3. **CNSA 2.0 strict params** — ✅ **DONE**: ML-KEM-1024 negotiated end-to-end on both transports (INFR-329) and ML-DSA-87 the only signer across `createsignerkey` + the auth-domain CA (INFR-330); G3 (LMS/XMSS) Not Applicable. Met by default, through the name space (2026-12-18): InferNode's own protocols have one form, and TLS is CNSA's in the core, which every name space has as built, with listed exceptions (legacy(2)). See [`compliance/CNSA-2.0.md`](compliance/CNSA-2.0.md).
 4. **SP 800-53 / 800-171 control-mapping** — unlocks federal & finance conversations.
 5. **CDS-guard reference demo** — the differentiator nobody else can show cleanly.

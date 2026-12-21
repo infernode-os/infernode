@@ -159,7 +159,9 @@ case_run() {
     fi
     PORT=$SERVE_PORT sp=$SERVE_PID
     set +e
-    with_timeout 45 "$EMU" -c0 -r"$ROOT" /dis/sh.dis \
+    # with every piece (tests/legacyrun.b), as brick has them: a
+    # styxbrick's TLS is P-256's, and a bare emulator is in the core
+    with_timeout 45 "$EMU" -c0 -r"$ROOT" /dis/tests/legacyrun.dis sh \
         /tests/brick/tls_client.sh /$REL "$profile" "$cert" "$pin" \
         "tcp!127.0.0.1!$PORT" >"$STATE/client.out" 2>&1
     clientrc=$?

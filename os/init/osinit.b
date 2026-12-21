@@ -361,16 +361,6 @@ init()
 	mntsetup();
 
 	#
-	# The core (/lib/sh/core): CNSA 2.0's pieces alone over the
-	# protocols' directories, before anything is started that could
-	# load one -- factotum, the Wi-Fi join, Bluetooth, the network
-	# console, the desktop -- so every program of this machine has it
-	# and only the exceptions it lists take it off (legacy(2)).  The
-	# login profile runs it again, and finds it there.
-	#
-	coresetup();
-
-	#
 	# One factotum for the machine, as Plan 9's boot program starts one
 	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
 	# radio's keys from the card go in it, the login screen loads the
@@ -2943,84 +2933,6 @@ buttonwatch()
 # in front; a new name is generated behind it and is a mount point
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
-#
-# /lib/sh/core, run by the shell in this name space (-n), as the login
-# profile runs it.  sh -c ends the process it runs in when the script
-# is through, so it runs in a process of its own sharing this name
-# space, and the core is waited for: the script's last bind.
-coresetup()
-{
-	if(sys->stat("/lib/sh/core").t0 < 0)
-		return;	# a root with no userspace: nothing to bind over
-	sh := load Command "/dis/sh.dis";
-	if(sh == nil){
-		sys->print("init: core: cannot load sh: %r\n");
-		return;
-	}
-	spawn runcore(sh);
-	for(i := 0; i < 100; i++){
-		if(sys->stat("/mnt/crypt/suite").t0 >= 0 && corebound())
-			return;
-		sys->sleep(50);
-	}
-	sys->print("init: core: /lib/sh/core bound no core in 5 s\n");
-}
-
-runcore(sh: Command)
-{
-	{
-		sh->init(nil, "sh" :: "-n" :: "-c" :: "load std; run /lib/sh/core" :: nil);
-	} exception e {
-	"*" =>
-		sys->print("init: core: %s\n", e);
-	}
-}
-
-# Is /dis/lib/crypt/suite the core's, in this name space?  /prog/n/ns
-# as this kernel prints it: its root is #/, so a name is "mnt/crypt/suite"
-# or "'#/dis/lib/crypt/suite'", where the hosted kernel prints
-# "/mnt/crypt/suite /dis/lib/crypt/suite" (it looked only for that, and
-# every boot waited its five seconds and said there was no core)
-corebound(): int
-{
-	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ns", Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	s := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		s += string buf[0:n];
-	(nil, lines) := sys->tokenize(s, "\n");
-	for(; lines != nil; lines = tl lines){
-		(nt, toks) := sys->tokenize(hd lines, " \t");
-		if(nt < 3 || hd toks != "bind")
-			continue;
-		a := "";
-		b := "";
-		for(; toks != nil; toks = tl toks){
-			a = b;
-			b = hd toks;
-		}
-		if(nsname(a) == "/mnt/crypt/suite" && nsname(b) == "/dis/lib/crypt/suite")
-			return 1;
-	}
-	return 0;
-}
-
-# a name as /prog/n/ns prints it, as a path from the root
-nsname(s: string): string
-{
-	t := "";
-	for(i := 0; i < len s; i++)
-		if(s[i] != '\'')
-			t[len t] = s[i];
-	if(len t >= 2 && t[0:2] == "#/")
-		return t[1:];
-	if(t != nil && t[0] != '/' && t[0] != '#')
-		return "/" + t;
-	return t;
-}
-
 factotumsetup()
 {
 	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)

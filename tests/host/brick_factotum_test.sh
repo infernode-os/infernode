@@ -63,8 +63,8 @@ run_case() {
     set +e
     # a backstop for an emu that does not exit, not a deadline: a case
     # takes 15 s here and four times that on a CI runner, where the
-    # rotation case (ML-DSA-87 keys under -c0), the core built first
-    # (CORE=1), ran out at 60 and its last checks went unseen
+    # rotation case (ML-DSA-87 keys under -c0) ran out at 60 and its
+    # last checks went unseen
     CASE_OUTPUT=$(with_timeout 180 "$EMU" -c0 -r"$ROOT" /dis/sh.dis "$script" 2>&1)
     rc=$?
     set -e

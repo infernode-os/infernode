@@ -29,7 +29,8 @@ implement ToolSpawn;
 #   2. pctl(FORKNS)    - Fork parent's restricted namespace
 #   3. pctl(NEWENV)    - Empty environment
 #   5. restrictchildns() - Further bind-replace restrictions; no tool
-#                        server, no model service
+#                        server, no model service; then a new name
+#                        space holding the view alone (NEWNS)
 #   6. verifysafefds() - Verify FDs 0-2 are safe
 #   7. pctl(NEWFD)     - Prune all other FDs
 #   8. pctl(NODEVS)    - Block #U/#p/#c

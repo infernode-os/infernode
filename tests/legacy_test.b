@@ -83,6 +83,9 @@ has(l: list of string, s: string): int
 	return 0;
 }
 
+# A process's ns, with a native kernel's root written as the hosted
+# one's: there a name begins #/ (bind -a #/dis/legacy/crypt/group
+# #/dis/lib/crypt/group), as lib/sh/cryptoclass reads it too
 nsof(pid: int): string
 {
 	fd := sys->open("/prog/" + string pid + "/ns", Sys->OREAD);
@@ -92,7 +95,11 @@ nsof(pid: int): string
 	buf := array[8192] of byte;
 	while((n := sys->read(fd, buf, len buf)) > 0)
 		s += string buf[0:n];
-	return s;
+	t := "";
+	for(i := 0; i < len s; i++)
+		if(!(s[i] == '#' && i + 1 < len s && s[i+1] == '/' && (i == 0 || s[i-1] == ' ')))
+			t[len t] = s[i];
+	return t;
 }
 
 contains(s, sub: string): int
@@ -109,7 +116,7 @@ View: adt {
 	ns:	string;
 	err:	string;
 	began:	int;	# confined: the groups it began with
-	undone:	int;	# confined: an unmount of /dis or / brought something back
+	undone:	string;	# confined: what unmounting brought back
 	tree:	int;	# confined: /dis/legacy is in its name space
 	legerr:	string;	# confined: what Legacy->bind said
 	wrote:	string;	# confined: what opened for writing or took a create
@@ -246,17 +253,22 @@ writes(dir: string): string
 # confines (no devices), a program does what would leave the core: the
 # unmount legacy(2) makes, an unmount of whatever is on the directory,
 # a bind of the host's tree over it, legacy(2) itself; then unmounts
-# /dis and the root, which would undo the confinement.  What it then
-# sees of the directories is what it would speak, and what it can open
-# for writing among the pieces is what it could change.
+# every directory, three times, which would undo the confinement if
+# what it hid were under it.  What it then sees of the directories is
+# what it would speak, and what it can open for writing among the
+# pieces is what it could change.
 confined(kind: int, r: chan of ref View)
 {
 	v := ref View;
-	if(sys->pctl(Sys->FORKNS, nil) < 0) {
+	if(sys->pctl(Sys->FORKNS|Sys->FORKENV, nil) < 0) {
 		v.err = sys->sprint("pctl FORKNS: %r");
 		r <-= v;
 		return;
 	}
+	# a variable the view leaves out
+	if((hfd := sys->create("/env/HOME", Sys->OWRITE, 8r644)) != nil)
+		sys->fprint(hfd, "/usr/inferno");
+	hfd = nil;
 	tools := "read" :: "list" :: nil;
 	if(kind == Toolcall)
 		tools = "exec" :: nil;
@@ -307,14 +319,40 @@ confined(kind: int, r: chan of ref View)
 	v.wrote += writes(Legacy->DIR) + writes(Legacy->TREE) + writes("/dis/legacy");
 	look(v);
 	v.ns = said;
-	# last, as these take /dis itself away: nothing comes back
-	if(kind != Nettool) {
-		sys->unmount(nil, "/dis");
-		sys->unmount(nil, "/");
-		v.undone = sys->stat("/dis/wm").t0 >= 0 || sys->stat("/usr/inferno").t0 >= 0 ||
-			sys->stat("/dis/legacy").t0 >= 0 || len names(G) > 1;
-	}
+	# last, as these take /dis and the root away: nothing comes back
+	if(kind != Nettool)
+		for(round := 0; round < 3; round++) {
+			for(u := unmounted(); u != nil; u = tl u)
+				sys->unmount(nil, hd u);
+			if((o := outside()) != nil)
+				v.undone += sys->sprint(" round %d:%s", round, o);
+		}
 	r <-= v;
+}
+
+# Every directory, to be unmounted in turn
+unmounted(): list of string
+{
+	return "/n" :: "/dis" :: "/dev" :: "/prog" :: "/env" :: "/lib" :: "/tmp" :: "/net" :: "/mnt" :: "/chan" :: "/" :: nil;
+}
+
+# What of the name space the confined process began in is there: none
+# of it is in the view of an agent or a tool call without the network
+outside(): string
+{
+	s := "";
+	for(l := "/net/tcp" :: "/usr" :: "/n/local" :: "/n/dos" :: "/dis/wm" :: "/dev/sysctl" ::
+		"/env/HOME" :: "/lib/ndb/local" :: "/tmp/.veltro-ns" :: nil; l != nil; l = tl l)
+		if(sys->stat(hd l).t0 >= 0)
+			s += " " + hd l;
+	p := "/usr/inferno/legacytest-probe";
+	if(sys->create(p, Sys->OWRITE, 8r644) != nil) {
+		s += " create:" + p;
+		sys->remove(p);
+	}
+	if(len names("/dis/lib/crypt/group") > 1)
+		s += " legacy groups";
+	return s;
 }
 
 needconfined(t: ref T)
@@ -329,8 +367,8 @@ needconfined(t: ref T)
 
 # A confined name space is made from one with nothing bound: an agent
 # and a tool call begin in the core, without the legacy tree.  And
-# unmounting /dis or the root gives back nothing of what the
-# confinement took away.
+# unmounting every directory, again and again, gives back nothing of
+# what the confinement left out.
 testConfinedBeginsInCore(t: ref T)
 {
 	needconfined(t);
@@ -343,7 +381,7 @@ testConfinedBeginsInCore(t: ref T)
 		t.log(whats[k] + ": " + v.ns);
 		t.asserteq(v.began, 1, whats[k] + " begins with the core's one group");
 		t.assert(!v.tree, whats[k] + " has no /dis/legacy");
-		t.assert(!v.undone, whats[k] + ": unmounting /dis and / brings nothing back");
+		t.assertnil(v.undone, whats[k] + ": unmounting every directory three times brings back nothing");
 	}
 }
 

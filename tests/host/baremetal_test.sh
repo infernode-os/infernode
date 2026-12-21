@@ -6548,6 +6548,11 @@ PYEOF
     #     a bad argument, and takes the flags there are;
     #   - nsreadonly_test: read-only is read-only all the way down in a
     #     confined name space;
+    #   - legacy_test: a confined name space is built, not masked
+    #     (#1485): unmounting every directory, three times, shows
+    #     nothing of the name space it was made from (/usr, the card's
+    #     /n/dos, /net); it begins in the core, and a tool given the
+    #     network binds the legacy pieces in it, unwritable;
     #   - veltro_security_test, the restriction suite, twice. As a board
     #     has it, /mnt is mntgen(4), which makes mount points and no
     #     files, and /n/local has no host behind it: the cases that seed
@@ -6617,6 +6622,8 @@ try:
     waitfor(b"FLAGSDONE", 60)
     typed("/dis/tests/nsreadonly_test.dis -v; echo NSRO^DONE", 1)
     waitfor(b"NSRODONE", 120)
+    typed("/dis/tests/legacy_test.dis -v; echo LEG^DONE", 1)
+    waitfor(b"LEGDONE", 120)
     typed("/dis/tests/veltro_security_test.dis -v; echo VSEC^DONE", 1)
     waitfor(b"VSECDONE", 240)
     typed("mkdir /tmp/mnt /tmp/mnt/^(acme charon crypt editor factotum fractal ftree keysrv man mcp osk shell video wiki xenith)"
@@ -6674,7 +6681,15 @@ PYEOF
         fail "virt: nsreadonly_test did not pass in the kernel: $(grep -E -- '--- (FAIL|SKIP)|passed|cannot load|restrictns' <<<"$OUT" | head -6 | tr '\n' ' ')"
     fi
 
-    OUT="$(between 'NSRODONE' 'VSECDONE')"
+    OUT="$(between 'NSRODONE' 'LEGDONE')"
+    if grep -q -- '--- PASS: ConfinedBeginsInCore (' <<<"$OUT" && grep -q -- '--- PASS: NetToolGivenLegacy (' <<<"$OUT" \
+            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^5 passed' <<<"$OUT"; then
+        pass "virt: legacy_test: a confined name space holds its view alone, unmount shows nothing under it ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: legacy_test did not pass in the kernel: $(grep -E -A2 -- '--- (FAIL|SKIP)|passed|cannot load' <<<"$OUT" | head -9 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'LEGDONE' 'VSECDONE')"
     vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
     if grep -q -- '--- PASS: RestrictNs (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
             && [[ "${vsum%% *}" -ge 39 ]] 2>/dev/null; then

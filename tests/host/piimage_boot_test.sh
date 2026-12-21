@@ -6,7 +6,8 @@
 #
 #	the kernel's banner for the board, and its console readable;
 #	the card found and mounted, and dis/, lib/, fonts/ and icons/
-#	grown from it, and usr/ from it, writable;
+#	grown from it through a read-only export, and usr/ from it,
+#	writable;
 #	the shell started, on the serial console, and answering there
 #	(it reads /dev/sysctl back);
 #	the login screen taking the framebuffer from the text console, and
@@ -193,8 +194,9 @@ need "the kernel's banner for the board" "$BANNER"
 need "the console's rate, from the clock it asked for" "115200 baud"
 need "the card's partition table read" "sd: MBR ok"
 need "the card mounted" "init: /dev/sd0 mounted on /n/dos"
+need "the card lent read-only for the system's trees" "init: /n/dos lent read-only on /n/dos.ro"
 for d in dis acme xenith lib fonts icons; do
-	need "/$d from the card" "init: /$d grown from /n/dos/$d"
+	need "/$d from the card, read-only" "init: /$d grown from /n/dos.ro/$d"
 done
 need "/usr from the card, writable" "init: /usr from /n/dos/usr (writable)"
 need "the shell started" "init: starting the shell"

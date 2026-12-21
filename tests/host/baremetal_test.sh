@@ -435,6 +435,14 @@ build_kernel() {
             "/n="
             "/n/dos="
             "/n/remote="
+            # ...and where init mounts each root source again through a
+            # read-only export: /dis, /lib and the rest of the system's
+            # trees are bound from these, so no session writes them (FAT
+            # has no owners for a file server to refuse by, and a server
+            # that has knows only the user boot mounted it as)
+            "/n/dos.ro="
+            "/n/remote.ro="
+            "/n/gefs.ro="
             # ...where auxi/rstyxd mounts a cpu(1) caller's namespace
             # (the listener boot-baremetal.sh starts when the card has
             # cpulisten; docs/REMOTE-DESKTOP.md)
@@ -6430,8 +6438,10 @@ try:
         corigin = arrow(px, w, h, 0, 0)
     # What the boot started, from the serial console: ps lists every
     # Prog, whatever its name space.  Typed a character at a time, CR
-    # for Enter, as shell_session does.
-    for c in "ps\r":
+    # for Enter, as shell_session does.  Then lucibridge's log, which is
+    # all there is to say why it is not among them (start.sh sends its
+    # errors there and nowhere else).
+    for c in "ps; cat /tmp/lucibridge.log\r":
         p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
     time.sleep(8)
     s.close()
@@ -6444,10 +6454,10 @@ PYEOF
     OUT="$(cat "$BUILD/$PLAT-desktop.txt")"
     [[ "$VERBOSE" -eq 1 ]] && echo "$OUT"
     vcheck "the card's FAT32 partition mounts"         "init: /dev/sd0: type 0x0c"
-    vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos/dis"
+    vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos.ro/dis"
     vcheck "/usr is the card's, writable"              "init: /usr from /n/dos/usr (writable)"
-    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos/acme"
-    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos/xenith"
+    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos.ro/acme"
+    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos.ro/xenith"
     vcheck "boot-baremetal.sh narrows the namespace and starts the desktop" "boot: skiplogon"
     vcheck "Lucifer starts"                            "lucifer: INIT"
     #
@@ -6551,6 +6561,23 @@ PYEOF
     # The tests and all they load (nsconstruct, testing, sh, cowfs,
     # /lib/veltro, ...) are on the card, as on a board's.
     #
+    # Then the system's trees, which no name space is asked to protect.
+    # The card is FAT: it has no owners, and dossrv refuses nobody. Boot
+    # (osinit) binds /dis, /lib and the rest from a read-only export of
+    # the card, so from the session's own shell, as the owner:
+    #   - under /dis and under /lib a create, an open for write, a
+    #     truncate, a remove and a wstat are each refused by that export
+    #     ("file system read only"), the files hold what they held, and
+    #     a program of the card's still loads and runs;
+    #   - under /usr the same all succeed: it is the card's usr/, bound
+    #     as dossrv serves it;
+    #   - the card itself, /n/dos, takes a new file under dis/, which
+    #     /dis then has, and gives it up: where an update is written;
+    #   - what a session keeps of its own over /lib (the login profile
+    #     binds the owner's lib before the card's) is written and lands
+    #     in usr/, the card's lib/ unchanged: the model's settings, the
+    #     theme chosen, a mark of the chat's, a pinned composition.
+    #
     cp "$VCARD" "$BUILD/$PLAT-card-confine.img"
     python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-confine.img" <<'PYEOF' > "$BUILD/$PLAT-confine.txt" 2>&1
 import subprocess, sys, threading, time
@@ -6602,6 +6629,29 @@ try:
           " /tmp/local /tmp/local/proj; echo x > /tmp/local/proj/f")
     typed("@{bind -c /tmp/mnt /mnt; bind -c /tmp/local /n/local; /dis/tests/veltro_security_test.dis -v}; echo VSEC2^DONE", 1)
     waitfor(b"VSEC2DONE", 240)
+    # the system's trees: one attempt a line, as a redirection the shell
+    # cannot open ends its line
+    typed("echo SYS^SUM `{sha1sum < /dis/sha1sum.dis} `{sha1sum < /lib/games/fortunes}")
+    for f, new in (("/dis/sha1sum.dis", "/dis/ndb/sysro.new"), ("/lib/games/fortunes", "/lib/games/sysro.new")):
+        typed("echo x > " + new, 1)
+        typed("echo x >> " + f, 1)
+        typed("echo x > " + f, 1)
+        typed("rm " + f, 1)
+        typed("chmod 600 " + f, 1)
+        typed("if {ftest -e %s} {echo SYS^NEW %s there} {echo SYS^NEW %s none}" % (new, new, new), 1)
+    typed("echo x > /n/dos.ro/rootpath", 1)
+    typed("echo SYS^AFTER `{sha1sum < /dis/sha1sum.dis} `{sha1sum < /lib/games/fortunes}")
+    typed("mkdir /usr/inferno/sysrw; echo one > /usr/inferno/sysrw/f; echo two >> /usr/inferno/sysrw/f; echo SYS^USR1 `{cat /usr/inferno/sysrw/f}")
+    typed("mv /usr/inferno/sysrw/f /usr/inferno/sysrw/g; echo three > /usr/inferno/sysrw/g; echo SYS^USR2 `{cat /usr/inferno/sysrw/g} `{ls /usr/inferno/sysrw}")
+    typed("rm /usr/inferno/sysrw/g; echo SYS^USR3 `{ls /usr/inferno/sysrw} .")
+    typed("echo upd > /n/dos/dis/ndb/sysro.upd; echo SYS^CARD `{cat /dis/ndb/sysro.upd}")
+    typed("rm /n/dos/dis/ndb/sysro.upd; if {ftest -e /dis/ndb/sysro.upd} {echo SYS^CARDRM there} {echo SYS^CARDRM gone}")
+    typed("echo 'backend=sysro' > /lib/ndb/llm; echo SYS^LLM `{cat /lib/ndb/llm} / `{cat /usr/inferno/lib/ndb/llm} / `{cat /n/dos/lib/ndb/llm}")
+    typed("echo halo > /lib/lucifer/theme/current; echo SYS^THEME `{cat /lib/lucifer/theme/current} / `{cat /usr/inferno/lib/lucifer/theme/current} / `{cat /n/dos/lib/lucifer/theme/current}")
+    typed("echo -n > /lib/veltro/welcome_shown; echo pinned > /lib/matrix/compositions/sysro; echo SYS^OWN `{ls /usr/inferno/lib/veltro/welcome_shown /usr/inferno/lib/matrix/compositions/sysro}")
+    typed("if {ftest -e /n/dos/lib/veltro/welcome_shown} {echo SYS^LIB changed} {if {ftest -e /n/dos/lib/matrix/compositions/sysro} {echo SYS^LIB changed} {echo SYS^LIB as it was}}")
+    typed("echo SYS^DONE", 1)
+    waitfor(b"SYSDONE", 60)
     time.sleep(1)
 finally:
     p.kill(); p.communicate()
@@ -6657,7 +6707,44 @@ PYEOF
     else
         fail "virt: veltro_security_test with a plain /mnt: $(grep -A2 -E -- '--- (FAIL|SKIP)' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
     fi
+    OUT="$(between 'VSEC2DONE' 'SYSDONE')"
+    sysbefore="$(grep -a '^SYSSUM ' <<<"$OUT" | tail -1)"; sysafter="$(grep -a '^SYSAFTER ' <<<"$OUT" | tail -1)"
+    for sysf in "/dis/sha1sum.dis /dis/ndb/sysro.new" "/lib/games/fortunes /lib/games/sysro.new"; do
+        sysnew="${sysf#* }"; sysf="${sysf%% *}"; systree="${sysf%/*}"
+        vcheck "the system's trees are read-only: a create under $systree is refused" "cannot open $sysnew: file system read only"
+        if [[ "$(grep -cF -- "cannot open $sysf: file system read only" <<<"$OUT")" -eq 2 ]]; then
+            pass "virt: the system's trees are read-only: an open for write and a truncate of $sysf are each refused"
+        else
+            fail "virt: an open for write or a truncate of $sysf was not refused: $(grep -F -- "$sysf" <<<"$OUT" | grep -v '^; ' | head -4 | tr '\n' ' ')"
+        fi
+        vcheck "the system's trees are read-only: a remove of $sysf is refused" "rm: $sysf: file system read only"
+        vcheck "the system's trees are read-only: a wstat of $sysf is refused" "chmod: cannot wstat $sysf: file system read only"
+        vcheck "the system's trees are read-only: nothing was made under $systree" "SYSNEW $sysnew none"
+    done
+    vcheck "the read-only export itself refuses a write (/n/dos.ro)" "cannot open /n/dos.ro/rootpath: file system read only"
+    if [[ "$(wc -w <<<"$sysbefore")" -eq 3 && "${sysbefore#SYSSUM }" == "${sysafter#SYSAFTER }" ]]; then
+        pass "virt: the system's trees are read-only: the files hold what they held, and a program of the card's /dis still loads and runs (${sysbefore#SYSSUM })"
+    else
+        fail "virt: a file of the system's changed, or sha1sum no longer runs: before '$sysbefore' after '$sysafter'"
+    fi
+    vcheck "/usr is written: a create and an open for write"  "SYSUSR1 one two"
+    vcheck "/usr is written: a wstat (a rename) and a truncate" "SYSUSR2 three /usr/inferno/sysrw/g"
+    vcheck "/usr is written: a remove"                       "SYSUSR3 ."
+    vcheck "the card itself is written through /n/dos, and /dis has what was put there" "SYSCARD upd"
+    vcheck "and gives it up again"                            "SYSCARDRM gone"
+    vcheck "the model's settings are written, and land in usr/ with the card's lib/ as it was" \
+        "SYSLLM backend=sysro / backend=sysro / backend=openai url=http://10.0.2.2:9/v1 model=test"
+    if grep -qE '^SYSTHEME halo / halo[a-z]* / brimstone$' <<<"$OUT"; then
+        pass "virt: the theme is switched and kept in usr/, with the card's lib/ as it was"
+    else
+        fail "virt: the theme was not switched, or not kept in usr/: $(grep -a '^SYSTHEME' <<<"$OUT" | tail -1)"
+    fi
+    vcheck "a mark of the chat's and a pinned composition land in usr/" \
+        "SYSOWN /usr/inferno/lib/matrix/compositions/sysro /usr/inferno/lib/veltro/welcome_shown"
+    vcheck "and the card's lib/ is as it was"                 "SYSLIB as it was"
     OUT="$CONF"
+    vcheck "boot lends the card read-only for the system's trees" "init: /n/dos lent read-only on /n/dos.ro"
+    vcheck "/lib comes through the read-only export"          "init: /lib grown from /n/dos.ro/lib"
     vrefute "agent confinement: nothing panics"             "panic:"
 
     #
@@ -7326,7 +7413,7 @@ PYEOF
     pcheck "sector 0 reads back with a boot signature"   "sd: MBR ok"
     pcheck "the radio is told at RUNTIME that its controller holds the card, and keeps off" "turned out to hold the card"
     pcheck "the FAT32 partition mounts"                  "init: /dev/sd0 mounted on /n/dos"
-    pcheck "userspace comes off the card"                "init: /dis grown from /n/dos/dis"
+    pcheck "userspace comes off the card"                "init: /dis grown from /n/dos.ro/dis"
     pcheck "#S serves the partition table init wrote"    "part sd0 2048"
     pcheck "the DWC2 controller enumerates QEMU's hub"   "class 9 (hub)"
     pcheck "a USB keyboard is claimed, through the GIC"  "kbdusb: ep"

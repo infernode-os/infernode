@@ -154,6 +154,7 @@ TARG=\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	prog_owner_test.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\

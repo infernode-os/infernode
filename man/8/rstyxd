@@ -75,7 +75,9 @@ only that restricted export plus the caller's delegated tree.  Unmounting an
 overlay therefore reveals emptiness rather than the server's original root.
 The restricted export also removes a bare-metal node's writable
 .B /n/dos
-boot mount, masks the server factotum locations
+boot mount and the read-only export of it at
+.BR /n/dos.ro ,
+masks the server factotum locations
 .B /mnt/factotum
 and
 .BR /tmp/factotum ,

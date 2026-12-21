@@ -15,7 +15,12 @@
 # scripts on.  Here an image in the markup has its load event, complete,
 # 40 by 40; the two a script puts in are not complete when put in, and
 # have theirs; one that is not there has its error event, complete, with
-# no size.
+# no size.  The one in the markup is still complete, 40 wide, when asked
+# in a task that has changed the document since it was laid out, and a
+# second element for the picture the page has is complete when made: it
+# was "not yet" until the next layout, which is when a page's components
+# made over its markup ask (BBC's photographs stayed under their
+# placeholders).
 #
 # A link has its load or error event as well, which loaders wait for (a
 # bundler's run time starts a chunk's code at its CSS link's load: a
@@ -28,9 +33,10 @@ cd "$ROOT"
 [ -x "$EMU" ] || { echo "charon_scriptimg_test: SKIP (no emu)"; exit 77; }
 
 mkdir -p "$ROOT/tmp"
-trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg" "$ROOT/tmp/charon_scriptimg.css" "$ROOT/tmp/charon_scriptimg2.css"' EXIT
+trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg" "$ROOT/tmp/charon_scriptimg_b.svg" "$ROOT/tmp/charon_scriptimg.css" "$ROOT/tmp/charon_scriptimg2.css"' EXIT
 svg='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#900"/></svg>'
 echo "$svg" >"$ROOT/tmp/charon_scriptimg.svg"
+echo "$svg" >"$ROOT/tmp/charon_scriptimg_b.svg"
 echo '#a { color: rgb(1, 2, 3) }' >"$ROOT/tmp/charon_scriptimg.css"
 echo '#b { color: rgb(4, 5, 6) }' >"$ROOT/tmp/charon_scriptimg2.css"
 b64=$(printf '%s' "$svg" | base64 | tr -d '\n')
@@ -45,6 +51,12 @@ function log(s) { const d = document.createElement('div'); d.textContent = 'L:' 
 function said(i, name, type) { i.addEventListener(type, () => log(name + ' ' + type + ' ' + i.complete + ' ' + i.naturalWidth + 'x' + i.naturalHeight)); }
 const st = document.getElementById('st');
 said(st, 'st', 'load');
+// asked after the document has changed, in the task that changed it,
+// as a component made over the markup asks when it is made
+st.addEventListener('load', () => {
+	document.body.appendChild(document.createElement('p'));
+	log('st changed ' + st.complete + ' ' + st.naturalWidth);
+});
 setTimeout(() => {
 	const i = document.createElement('img');
 	i.id = 'data';
@@ -56,8 +68,14 @@ setTimeout(() => {
 	j.id = 'file';
 	j.alt = 'a file';
 	said(j, 'file', 'load');
-	j.src = 'charon_scriptimg.svg';
+	j.src = 'charon_scriptimg_b.svg';
 	document.getElementById('b').appendChild(j);
+	// another element for a picture the page has
+	const m = document.createElement('img');
+	m.id = 'same';
+	m.src = 'charon_scriptimg.svg';
+	document.getElementById('b').appendChild(m);
+	log('same early ' + m.complete + ' ' + m.naturalWidth);
 	const k = document.createElement('img');
 	k.id = 'bad';
 	said(k, 'bad', 'error');
@@ -110,7 +128,7 @@ for id in data file; do
 	esac
 done
 log=$(echo "$out" | sed -n 's/^R_LOG //p')
-for want in 'file early false' 'st load true 40x40' 'data load true 40x40' 'file load true 40x40' 'bad error true 0x0' \
+for want in 'file early false' 'st load true 40x40' 'st changed true 40' 'same early true 40' 'data load true 40x40' 'file load true 40x40' 'bad error true 0x0' \
 	'css load' 'nocss error' 'pre 1 rgb(1, 2, 3)'; do
 	case "$log" in
 	*"L:$want;"*) pass "the page's scripts are told: $want";;

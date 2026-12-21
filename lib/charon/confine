@@ -64,12 +64,14 @@ mount {
 	mkdir $x $r $o $m
 	for d in /tmp /env /mnt/charon {mkdir -p $r$d}
 	if {! ftest -d $r/env} {fail no tree to lend}
-	# post runs until it is killed: by this, once the launcher's
-	# processes have gone (Charon is in a group of its own)
+	# post runs until it is killed: when the export below ends (the
+	# launcher and its browser have gone, and nothing mounts this tree),
+	# or by the watcher, should this block be killed before then
 	me=${pid}
 	post -r $scope $o &
 	post=$apid
 	{pctl newpgrp; cat /prog/$me/grpwait > /dev/null; echo killgrp > /prog/$post/ctl} &
+	watch=$apid
 	memfs -m 67108864 $r/tmp
 	for i in 1 2 3 4 5 6 7 8 9 10 {if {! ftest -e '#s'^$scope^/fs} {sleep 1}}
 	if {! mount -A '#s'^$scope^/fs $m} {fail no read-only export of $o}
@@ -105,6 +107,11 @@ mount {
 	# (post shares this name space, so its export follows none either)
 	pctl nodevs
 	export $x
+	# nobody has the tree now.  post shares this name space and would
+	# keep it, and the two memfs in it, for good: it stayed, with them
+	# and the watcher, after every browser left
+	echo killgrp > /prog/$post/ctl >[2] /dev/null
+	echo killgrp > /prog/$watch/ctl >[2] /dev/null
 } $t
 if {! ftest -d $t/r/dis} {fail nothing lent at $t}
 

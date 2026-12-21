@@ -38,7 +38,7 @@ The effective paths file uses records of the form
 .IR "path ro|rw|cow" .
 The word is what the name space does: a file tree granted
 .B ro
-is bound read-only, under
+is lent by a read-only export of it, under
 .B /tmp/veltro
 too.
 A service under

@@ -3,11 +3,13 @@
 # mountflags_test.sh -- every copy of the mount flags (each platform's
 # include/lib9.h, os/port/lib.h, include/kern.h) against module/sys.m,
 # and each MMASK the OR of them all. The rules and the reason are in
-# tools/mountflags.py. Then the checker itself, on scratch copies of two
-# of the tree's headers with the masks the tree has had (0x17 in the
-# native kernel's, which refused every read-only bind; 0x0f in
-# Solaris's) and one with MREADONLY taken out: each must fail, naming
-# the file and line.
+# tools/mountflags.py. Then the checker itself, on scratch copies of
+# module/sys.m and two of the tree's headers: a mask with a bit that is
+# no flag (0x1f, as it was while 8 was a read-only mount), one that
+# leaves a flag out (0x07, Solaris's once), a flag that only one copy
+# has (MREADONLY, in a header and in sys.m), one with a flag taken out
+# and one with a flag of another value: each must fail, naming the file
+# and line.
 #
 cd "$(dirname "$0")/../.." || exit 1
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; echo "Passed: 0  Failed: 0  Skipped: 1"; exit 0; }
@@ -63,26 +65,44 @@ else
 	bad "two headers copied as they are: $o"
 fi
 
-# the native kernel's old mask
-scratch "$T/k17"
-setdef "$T/k17/os/port/lib.h" MMASK 0x0017
-refused "$T/k17" "os/port/lib.h with MMASK 0x17" \
-	"os/port/lib.h:$(lineno "$T/k17/os/port/lib.h" MMASK): MMASK is 0x17, not 0x1f: it leaves out MREADONLY"
-[ "$(ROOT="$T/k17" python3 tools/mountflags.py --check | grep -c '^FAIL')" = 1 ] ||
-	bad "os/port/lib.h with MMASK 0x17: the unchanged header beside it was failed too"
+# the mask while there was a read-only mount: a bit that is no flag
+scratch "$T/k1f"
+setdef "$T/k1f/os/port/lib.h" MMASK 0x001f
+refused "$T/k1f" "os/port/lib.h with MMASK 0x1f" \
+	"os/port/lib.h:$(lineno "$T/k1f/os/port/lib.h" MMASK): MMASK is 0x1f, not 0x17: it has 0x8 that is no flag"
+[ "$(ROOT="$T/k1f" python3 tools/mountflags.py --check | grep -c '^FAIL')" = 1 ] ||
+	bad "os/port/lib.h with MMASK 0x1f: the unchanged header beside it was failed too"
 
-# Solaris's
-scratch "$T/s0f"
-setdef "$T/s0f/Linux/arm64/include/lib9.h" MMASK 0x000f
-refused "$T/s0f" "lib9.h with MMASK 0x0f" \
-	"Linux/arm64/include/lib9.h:$(lineno "$T/s0f/Linux/arm64/include/lib9.h" MMASK): MMASK is 0xf, not 0x1f: it leaves out MCACHE"
+# Solaris's, once: a flag left out
+scratch "$T/s07"
+setdef "$T/s07/Linux/arm64/include/lib9.h" MMASK 0x0007
+refused "$T/s07" "lib9.h with MMASK 0x07" \
+	"Linux/arm64/include/lib9.h:$(lineno "$T/s07/Linux/arm64/include/lib9.h" MMASK): MMASK is 0x7, not 0x17: it leaves out MCACHE"
 
-# a mask with MREADONLY in it and no MREADONLY to name it
-scratch "$T/noro"
-l=$(lineno "$T/noro/os/port/lib.h" MORDER)	# the first of them
-grep -v "^#define[[:space:]]*MREADONLY[[:space:]]" "$T/noro/os/port/lib.h" >"$T/noro/lib.h.new" &&
-	mv "$T/noro/lib.h.new" "$T/noro/os/port/lib.h"
-refused "$T/noro" "os/port/lib.h with no MREADONLY" "os/port/lib.h:$l: defines .* and not MREADONLY"
+# a flag that one header has and module/sys.m has not
+scratch "$T/ro"
+l=$(lineno "$T/ro/os/port/lib.h" MCACHE)
+sed "${l}a\\
+#define	MREADONLY	0x0008
+" "$T/ro/os/port/lib.h" >"$T/ro/lib.h.new" && mv "$T/ro/lib.h.new" "$T/ro/os/port/lib.h"
+refused "$T/ro" "os/port/lib.h with an MREADONLY" \
+	"os/port/lib.h:$((l+1)): MREADONLY (0x0008) is among the mount flags, and module/sys.m has no such flag"
+
+# and one that module/sys.m has and no header
+scratch "$T/sysro"
+l=$(grep -n "^[[:space:]]*MCREATE:" "$T/sysro/module/sys.m" | cut -d: -f1)
+sed "${l}a\\
+	MREADONLY:	con 8;
+" "$T/sysro/module/sys.m" >"$T/sysro/sys.m.new" && mv "$T/sysro/sys.m.new" "$T/sysro/module/sys.m"
+refused "$T/sysro" "module/sys.m with an MREADONLY" \
+	"module/sys.m:$((l+1)): MREADONLY (8) is among the mount flags"
+
+# a header with a flag taken out
+scratch "$T/nocache"
+l=$(lineno "$T/nocache/os/port/lib.h" MORDER)	# the first of them
+grep -v "^#define[[:space:]]*MCACHE[[:space:]]" "$T/nocache/os/port/lib.h" >"$T/nocache/lib.h.new" &&
+	mv "$T/nocache/lib.h.new" "$T/nocache/os/port/lib.h"
+refused "$T/nocache" "os/port/lib.h with no MCACHE" "os/port/lib.h:$l: defines .* and not MCACHE"
 
 # a flag with another value
 scratch "$T/val"

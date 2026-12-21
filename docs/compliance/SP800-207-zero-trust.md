@@ -46,7 +46,8 @@ anyone; what the agent may change is a mount, served by a process that is still 
 owner; what it is lent to read is a read-only export (`Sys->EXPREADONLY`), which
 refuses every change itself (`appl/veltro/SECURITY.md`, Overview: what refuses what).
 The name space alone was once asked to do both, with a read-only flag on a bind; it
-was lost wherever a mount point or a union lay beneath the bind (#1392, #1475).
+was lost wherever a mount point or a union lay beneath the bind (#1392), and is gone
+from the kernels (#1475).
 
 - **Default-deny by replacement.** `restrictdir(target, allowed)` builds a shadow
   directory of only the allowed items and bind-replaces (`MREPL`) the target. Everything

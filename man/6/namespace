@@ -27,7 +27,7 @@ or
 .PP
 The known operations and their arguments are:
 .TP
-.B "bind [-abcRi] \f2old\fP \f2new\fP"
+.B "bind [-abci] \f2old\fP \f2new\fP"
 Use 
 .I new
 as an alias for file or directory
@@ -36,15 +36,12 @@ Options
 .BR a ,
 .BR b
 and
-.BR c ,
-and
-.BR R
+.BR c
 translate to flag values
 .BR Sys\->MAFTER ,
-.BR Sys\->MBEFORE ,
-.BR Sys\->MCREATE ,
+.B Sys\->MBEFORE
 and
-.B Sys\->MREADONLY
+.B Sys\->MCREATE
 of
 .IR sys-bind (2).
 If neither
@@ -68,7 +65,7 @@ This is equivalent to passing a value of
 to
 .IR sys-pctl (2).
 .TP
-.B "mount [-abcRi] [-k \f2keyfile\fP] [-C \f2alg\fP] [\f2net\fP!]\f2machine\fP[!\f2svc\fP] \f2dir\fP [\f2spec\fP]"
+.B "mount [-abci] [-k \f2keyfile\fP] [-C \f2alg\fP] [\f2net\fP!]\f2machine\fP[!\f2svc\fP] \f2dir\fP [\f2spec\fP]"
 Mount the file tree of
 .I machine
 upon directory

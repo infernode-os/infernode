@@ -123,9 +123,10 @@ the other half, and it has an owner too: the file server, which
 checks each request against the process's user. An agent given
 `/dis` to load modules from once ran as the session's owner, with
 a read-only flag on the bind to keep it from writing them; the
-flag was lost beneath every mount point and union. Now the agent
-is `none`: the files are the owner's, the server refuses the
-write, and nothing about the bind is asked to remember it.
+flag was lost beneath every mount point and union, and the
+kernels no longer have one. Now the agent is `none`: the files
+are the owner's, the server refuses the write, and nothing about
+the bind is asked to remember it.
 
 This is what documents in this repo mean by the phrase "by
 construction": the property is structural — there is no code

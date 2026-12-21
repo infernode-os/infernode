@@ -3730,7 +3730,15 @@ compile(Module *m, int size, Modlink *ml)
 	segflush(text, textsize);
 #endif
 
-	text = nil;	/* the module's now */
+	/*
+	 * the code's offsets, as pc2dispc reads them (the profiler, a
+	 * Prog's stack), kept as the arm64 and riscv64 compilers keep
+	 * theirs: without it a compiled module could not be profiled
+	 * (uvlong and ulong are one size wherever this file is built)
+	 */
+	m->pctab = (ulong*)patch;
+	patch = nil;	/* the module's now: its pctab */
+	text = nil;	/* and its text */
 	compclean();
 	return 1;
 bad:

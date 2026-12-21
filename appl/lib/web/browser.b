@@ -2714,22 +2714,37 @@ freshen(s: ref Session)
 	unlock(s);
 }
 
-# the lock, if it can be had within ms milliseconds
+# The lock, if it can be had within ms milliseconds.  It waits in the
+# lock's queue, as lock does: asking every 10 ms whether it was free
+# lost to a page's scripts, which take it again the moment they let it
+# go, task after task (BBC News: no paint for six seconds at a time
+# while its scripts ran, though no task was that long, and a scroll
+# then showed nothing).
 trylock(s: ref Session, ms: int): int
 {
-	for(t := 0; ; t += 10) {
-		alt {
-		s.lk <-= 1 =>
-			s.lkpid = sys->pctl(0, nil);
-			return 1;
-		* =>
-			;
-		}
-		if(t >= ms)
-			return 0;
-		takeback(s);
-		sys->sleep(10);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	* =>
+		;
 	}
+	takeback(s);
+	t := chan[1] of int;
+	spawn after(t, ms);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	<-t =>
+		return 0;
+	}
+}
+
+after(t: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	t <-= 1;
 }
 
 Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)

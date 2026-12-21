@@ -199,6 +199,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	display = top.display;
 	act := chan[16] of string;
 	tickc = chan of int;
+	retryc = chan[1] of int;
 	tk->namechan(top, act, "act");
 	buildui();
 	themech := chan[1] of int;
@@ -229,6 +230,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		action(a);
 	<-tickc =>
 		autoscroll();
+	<-retryc =>
+		retrying = 0;
+		redraw();
 	<-themech =>
 		retheme();
 	e := <-ev =>
@@ -453,6 +457,16 @@ resized()
 	redraw();
 }
 
+retrying := 0;
+retryc: chan of int;
+RETRYMS: con 150;
+
+retry()
+{
+	sys->sleep(RETRYMS);
+	retryc <-= 1;
+}
+
 # Paint the viewport and put it in the canvas.  While a page's script
 # holds the page the canvas keeps what it shows: putting the cleared
 # image up instead blanked the page each time (the session says
@@ -464,8 +478,16 @@ redraw()
 	if(pageimg == nil)
 		return;
 	pageimg.draw(pageimg.r, display.white, nil, (0, 0));
-	if(!sess.paint(pageimg, Point(0, scroll)))
+	if(!sess.paint(pageimg, Point(0, scroll))) {
+		# tried again shortly: a task of the page's scripts longer
+		# than paint waits left the view as it was until something
+		# else drew it (a scroll during one showed nothing)
+		if(!retrying) {
+			retrying = 1;
+			spawn retry();
+		}
 		return;
+	}
 	if(hiliting) {
 		r := hilite.subpt(Point(0, scroll));
 		y := display.color(int 16r60600060);	# premultiplied: yellow at 3/8

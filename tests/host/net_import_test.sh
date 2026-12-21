@@ -125,8 +125,10 @@ has local.1 "$EXPORT" && echo "PASS: the client's own stack carries the mount" |
 	fail "the mount's connection is not on the client's own stack: $(tr '\n' ' ' < "$D/local.1" 2>/dev/null)"
 
 # the words depend on how the far end went ("hungup", "inappropriate use
-# of fd"); what matters is that /net answers nothing
-if grep -q 'clone failed' "$D/hung" 2>/dev/null && ! grep -q '/net/tcp/clone' "$D/hung"; then
+# of fd") and on where the walk met the dead mount (a copy of the mounted
+# channel, "clone failed", or the walk itself, "stat /net/tcp"); what
+# matters is that /net answers nothing: ls refused, and nothing listed
+if grep -q '^ls: ' "$D/hung" 2>/dev/null && ! grep -q '/net/tcp/clone' "$D/hung"; then
 	echo "PASS: with the office gone, /net is gone with it"
 else
 	fail "with the office gone, /net: $(cat "$D/hung" 2>/dev/null)"

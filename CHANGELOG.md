@@ -6,6 +6,27 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **Agents run as `none`.** A confined agent, each of its tool calls and
+  every subagent ran as the session's owner, so the name space alone
+  had to keep it from changing files it was only lent to read, with a
+  read-only flag on its binds that was lost three ways (#1392, #1472).
+  They now run as user `none` (`/dev/user`, set once the name space is
+  made, one way), and what an agent may change is what a file server
+  gives it. A granted folder's writes are staged as before; the
+  scratch directory and the task, memory, todo and plan tools' own
+  state are served to it; what it is lent to read (`/dis`, `/lib` with
+  the user's own prompts in it, a folder granted read-only) comes from
+  read-only exports, which refuse every change whoever asks and
+  whatever is bound or mounted beneath them. Behind them, where the
+  file store checks users (a POSIX host), the owner's files refuse
+  `none` by their permissions; a Windows host, a FAT card and a memory
+  file system hold `none` to nothing, so nothing rests on that alone. An
+  agent's name space has `/dev/user`, which reads `none`. A command an
+  agent runs can no longer make files in `/tmp` itself: its workspace
+  is `/tmp/veltro/scratch`. Directories under `/tmp/veltro` and
+  `/tmp/.veltro-ns` left 0700 by an earlier version are opened to
+  `none` at the next start. The read-only bind flag is no longer used
+  by the agent harness (#1475).
 - **On a board the system's files cannot be changed from a session.** A
   board's `/dis`, `/lib`, `/fonts`, `/icons`, `/acme` and `/xenith` come
   from its card, which is FAT: it has no owners, so its file server

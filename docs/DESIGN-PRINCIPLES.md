@@ -118,6 +118,15 @@ process cannot express it.** There is no `/etc/passwd` to deny
 access to, because it is not in the namespace at all. No ambient
 authority; nothing to forget to check.
 
+The namespace says what is reached. What may be done to it is
+the other half, and it has an owner too: the file server, which
+checks each request against the process's user. An agent given
+`/dis` to load modules from once ran as the session's owner, with
+a read-only flag on the bind to keep it from writing them; the
+flag was lost beneath every mount point and union. Now the agent
+is `none`: the files are the owner's, the server refuses the
+write, and nothing about the bind is asked to remember it.
+
 This is what documents in this repo mean by the phrase "by
 construction": the property is structural — there is no code
 path that could violate it — rather than a runtime check that

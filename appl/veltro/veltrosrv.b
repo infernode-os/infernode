@@ -3177,8 +3177,8 @@ init(nil: ref Draw->Context, args: list of string)
 			xgrant = 1;
 
 	# The agent's name, readable by the user process after FORKNS.
-	sys->create("/tmp/veltro", Sys->OREAD, 8r700 | Sys->DMDIR);
-	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r700 | Sys->DMDIR);
+	sys->create("/tmp/veltro", Sys->OREAD, 8r755 | Sys->DMDIR);
+	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r755 | Sys->DMDIR);
 	afd := sys->create("/tmp/veltro/.ns/agentname", Sys->OWRITE, 8r644);
 	if(afd != nil)
 		sys->fprint(afd, "%s", agentname);

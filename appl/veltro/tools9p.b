@@ -466,8 +466,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# Write agent name file so the UI can display it.
 	# Done before FORKNS so the file is visible from the user's process.
-	sys->create("/tmp/veltro", Sys->OREAD, 8r700 | Sys->DMDIR);
-	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r700 | Sys->DMDIR);
+	sys->create("/tmp/veltro", Sys->OREAD, 8r755 | Sys->DMDIR);
+	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r755 | Sys->DMDIR);
 	{
 		afd := sys->create("/tmp/veltro/.ns/agentname", Sys->OWRITE, 8r644);
 		if(afd != nil) {
@@ -863,10 +863,10 @@ genpathlist(): string
 }
 
 # What a grant's permission is in the name space, which is what this
-# list is read for.  A file tree is bound read-only when its grant says
+# list is read for.  A file tree is lent to be read when its grant says
 # ro.  A service under /mnt is not: its files are the service's own
-# protocol (a request is a write), so the bind does not refuse writes,
-# and a grant shown ro there could be written.  It is shown as it is.
+# protocol (a request is a write), which its server answers, and a
+# grant shown ro there could be written.  It is shown as it is.
 effectiveperm(path, perm: string): string
 {
 	# The message service and the wallet are the exceptions: the name

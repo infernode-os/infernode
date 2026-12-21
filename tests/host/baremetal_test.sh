@@ -6690,7 +6690,7 @@ PYEOF
         fail "virt: veltro_security_test did not pass in the kernel: $(grep -A2 -- '--- FAIL' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
     fi
     # what skips there skips for want of a fixture, and for nothing else
-    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty' | head -3)"
+    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty|the store under /tmp checks no user' | head -3)"
     if [[ -z "$oddskip" ]]; then
         pass "virt: veltro_security_test: what skips on a board's /mnt and /n/local skips for want of a fixture ($(grep -c -- '--- SKIP: ' <<<"$OUT") cases)"
     else
@@ -6699,7 +6699,10 @@ PYEOF
 
     OUT="$(between 'VSECDONE' 'VSEC2DONE')"
     vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
-    if [[ -n "$vsum" ]] && ! grep -qE -- '--- (FAIL|SKIP): ' <<<"$OUT" \
+    # a case about what none may do skips where /tmp's store checks no
+    # user (a board's memfs): its fixture there would show nothing
+    vskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -v 'the store under /tmp checks no user')"
+    if [[ -n "$vsum" ]] && ! grep -qE -- '--- FAIL: ' <<<"$OUT" && [[ -z "$vskip" ]] \
             && grep -q -- '--- PASS: RestrictNsCalendarTool (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMailTool (' <<<"$OUT" \
             && grep -q -- '--- PASS: RestrictNsWalletGrant (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMcpDeny (' <<<"$OUT" \
             && grep -q -- '--- PASS: PathsExposure (' <<<"$OUT"; then

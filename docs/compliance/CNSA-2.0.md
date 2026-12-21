@@ -374,8 +374,8 @@ Beyond the record, the system is checked end to end:
   had a tree of their own was read-only to a session's programs, and that is lost
   with it. Read-only roots and module signing are what would hold the rest.
 - **A confined program.** An agent's name space and a tool call's are made from
-  one with nothing bound, so they begin in the core; their `/dis` is read-only
-  and holds `lib`, `veltro` and what the shell needs, not `/dis/legacy`. Such a
+  one with nothing bound, so they begin in the core; their `/dis` is the owner's
+  files, which they cannot write (they run as `none`), and holds `lib`, `veltro` and what the shell needs, not `/dis/legacy`. Such a
   program cannot name the legacy pieces: an unmount of `/dis/lib/crypt/group`
   shows the directory as built, a bind of the host's tree is refused (it has no
   devices), `Legacy->bind` fails saying the legacy pieces are not there, and an
@@ -384,14 +384,13 @@ Beyond the record, the system is checked end to end:
   agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing.
   A tool that is given the network (`needsnet` in `appl/veltro/nsconstruct.b`,
   the predicate that gives it `/net`: the fetch tools and git) is given
-  `/dis/legacy` with it, read-only, and binds the pieces itself; nsconstruct
-  binds each of the core's four directories onto itself read-only first, since
-  a mount point made beneath a read-only bind has flags of its own, and after
-  `Legacy->bind` no piece beneath `/dis/lib/crypt` or `/dis/legacy` opens for
-  writing or takes a create (*NetToolGivenLegacy*). What this rests on is the
-  confinement itself: a confined program that can call `bind` (a shell command
-  it was granted) can still make a mount point of its own beneath a read-only
-  directory (#1392).
+  `/dis/legacy` with it and binds the pieces itself; after `Legacy->bind` no
+  piece beneath `/dis/lib/crypt` or `/dis/legacy` opens for writing or takes a
+  create (*NetToolGivenLegacy*). What this rests on is who the program is: the
+  pieces are the owner's files and it is `none`, so a mount point or a union it
+  makes beneath `/dis` (a shell command it was granted can call `bind`) changes
+  what it sees and not what it may write. On a board, whose card has no owners,
+  it rests on the tree being lent read-only at boot.
 - **Where a program's data goes.** The core governs what a process itself speaks.
   An exception that serves files is there to carry what it is given to peers
   outside the core: a program in the core that writes a request to `/mnt/web`,

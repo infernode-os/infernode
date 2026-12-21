@@ -33,10 +33,20 @@ user/host identity.
 ## 2. The core claim: no ambient authority
 
 On conventional OSes a process inherits the full authority of its UID; "zero trust" is
-then bolted on as policy that code must remember to consult. **Inferno inverts this.** A
-process's authority *is* its namespace. If a name is not bound, the process cannot
+then bolted on as policy that code must remember to consult. **Inferno inverts this.** What
+a process can reach *is* its namespace. If a name is not bound, the process cannot
 express it — there is no `/etc/passwd` to deny access to, because it is not in the name
 space at all.
+
+That is one half. The other is who the process is: what it may do to a name it does
+reach is decided by that name's file server, against the process's user. A confined
+agent is therefore not the session's owner but `none` (`/dev/user`, written once its
+name space is made, one way). The owner's files are what their permissions give
+anyone; what the agent may change is a mount, served by a process that is still the
+owner; what it is lent to read is a read-only export (`Sys->EXPREADONLY`), which
+refuses every change itself (`appl/veltro/SECURITY.md`, Overview: what refuses what).
+The name space alone was once asked to do both, with a read-only flag on a bind; it
+was lost wherever a mount point or a union lay beneath the bind (#1392, #1475).
 
 - **Default-deny by replacement.** `restrictdir(target, allowed)` builds a shadow
   directory of only the allowed items and bind-replaces (`MREPL`) the target. Everything

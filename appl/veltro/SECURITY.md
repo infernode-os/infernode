@@ -2,7 +2,40 @@
 
 ## Overview
 
-Veltro uses Inferno OS namespace isolation to create secure environments for AI agents. The core primitive is `restrictdir(target, allowed, writable)`: create a shadow directory containing only allowed items, then bind-replace the target. Anything not in the allowlist becomes invisible. A non-writable view uses `MREADONLY`; a writable view uses `MCREATE`, needed for `/tmp` so agents can create files there. Internal service filtering is separate because hiding names in a writable 9P protocol is not the same property as making its visible files immutable.
+Veltro confines an AI agent with what Inferno OS has, in two halves. **The name space says what the agent reaches; who the agent is says what it may do to that.**
+
+The name space's primitive is `restrictdir(target, allowed, writable)`: create a shadow directory containing only allowed items, then bind-replace the target. Anything not in the allowlist becomes invisible. A writable view uses `MCREATE`, so names can be made in it; no bind carries a flag that forbids writing.
+
+The user is `none`. Once its name space is made, a confined process writes `none` to `/dev/user` (cons(3): the owner may, one way), and every process it starts after is `none` too. From then on a file server checks each open, create, remove and wstat against that user:
+
+- **The owner's files** are what their permissions give anyone: read, and load. That is a second line, not the first: whether a file store holds `none` to a file's owner is the store's own affair. A POSIX host's does. A Windows host's does not, nor does a board's FAT card, nor a memory file system. So nothing an agent is lent rests on it alone.
+- **A grant is a mount**, served by a process that is still the owner. 9P carries the user of the attach, so a mounted tree is its server's to guard: cowfs stages a granted folder's writes and serves the scratch; an export of the owner's directory (export(2)) gives a tool its own state (`tasks`, `memory/<key>`, `todo/<key>`, `plans/a<key>`). A granted service that is not a mount already (a device, a file2chan server) is made one the same way.
+- **What is lent to be read** is a mount too: a read-only export (`Sys->EXPREADONLY`) of the tree as the caller sees it, which refuses every change itself, whoever asks and whatever the files' store would allow. `/dis` and `/lib` are lent so, as the allowlists leave them, and so is a path granted to be read. `/lib` holds a union: at `/lib/veltro` the user's own directories are bound before the system's, and the export serves them with the rest.
+
+Neither half depends on how a tree is put together. A mount point beneath a lent tree, or a union the agent makes on one of its directories, is still the owner's file or the export's (a flag on the bind was the mount point's, and was lost both ways: #1392).
+
+What refuses a change, for everything a confined process is given:
+
+| What | Refused by |
+|------|------------|
+| `/dis`, `/dis/veltro/tools`, `/lib` (`certs`, `veltro` with `agents/` and whatever else is bound into it), a granted `/dis/<tree>` or `/lib/<dir>` | Its server: a read-only export of the tree as the allowlists leave it. Behind that, where the store checks users, the files' permissions (they are the owner's; hosted POSIX: `fsperm`, `emu/port/devfs-posix.c`) |
+| A path granted to be read (`/n/local/...`, an extra root, `/tmp/veltro/<grant>`) | Its server: a read-only export of the path; a file is taken from an export of its directory |
+| A granted folder with an activity | cowfs: writes are staged in the activity's overlay, never made in the folder |
+| `/tmp/veltro/scratch`, a tool's own state | Nothing: they are the agent's to write, through a server that is the owner |
+| `/tmp`, `/tmp/veltro`, every view's own directory | The shadow's permissions (the owner's, 0755): `none` makes no name there. What an agent writes is its scratch |
+| `/tool` | tools9p: only a tool's `ctl` and `run`, `help`, and (for `task`) `provision` take a write; nothing is created, removed or wstat'ed |
+| A subagent's `/tool`, `/mnt/ui/activity/current` | Their server: read-only exports of files made for the call |
+| `/mnt/<service>` | The service: the name space shows the files a tool is to use, and the server says what each takes (`/mnt/gps`'s read files, `/mnt/cal/today`, `/mnt/msg/status` are 0444 in theirs) |
+| A granted service that is not a 9P mount: `/net` (the IP device, and `cs` and `dns`, file2chan servers), `/phone`, `/chan`, a file2chan server's files under `/mnt` (speech, factotum) | Nothing of what the grant is for: the kernel checks a device's and a file2chan server's files against the caller's user (srv(3) keeps a server's for its own), so the tree is given through an export made as the owner, and the agent's requests are made as the owner's. The name space says which trees: `/net` only for a tool that dials |
+| `/dev/time`, `/dev/user` | cons(3): writes are the owner's (`/dev/user` once, one way) |
+| `/prog/<pid>` | prog(3): a process's files are its user's. A confined process's own `ctl` is its own (it can stop itself); the owner's processes are not its to open |
+| `/env` | Nothing: a call's environment is a copy of its own (`NEWENV`) holding `VELTRO_SESSION`, which only that call reads; names are not added (no `MCREATE`) |
+
+What identity does not reach, and so must not be put in an agent's name space unlent: a file anyone may write (mode o+w), and a device file made 0666.
+
+Restriction changes who the caller is, for good. A program that calls `restrictns`, `restricttoolns` or `restrictchildns` does what it must as the owner before the call, or in a process that does not make it: afterwards it cannot write the owner's files, start an owner's server, or open the owner's processes. The servers it started before go on as the owner.
+
+Those servers end with the name space they were started for. A mount is held by every name space it is in and by every file open through it, or under a name that crosses a directory it serves; when none is left its server reads end of file. Each server holds only what was there when it started: a copy of the name space taken before its own mount, and descriptors of its own. So the servers of a call hold one another in the order they were made, and when the call's processes have gone (a spawn call's, and its subagents') they end, the last made first, and nothing of the call is left. A server that keeps something of its starter's that changes afterwards breaks this: cowfs's kept its starter's descriptors, a subagent's vision session was left open in them under a name crossing the directory a spawn call serves its subagents, and that call's exports, its cowfs and their name spaces stayed for good (`tests/veltro_nsgone_test.b`).
 
 ### Terminology
 
@@ -175,33 +208,43 @@ Three model-execution boundaries apply namespace restriction:
 | `veltrosrv` serve | `appl/veltro/veltrosrv.b` | In the serving process, after tool discovery, before it serves |
 | `spawn` child | `appl/veltro/tools/spawn.b` | In runchild(), before subagent->runloop() |
 
-All three call `nsconstruct->restrictns(caps)` after `pctl(FORKNS)`. `lucibridge`
+All three call `nsconstruct->restrictns(caps)` (or its tool or child form) after
+`pctl(FORKNS)`, and are `none` when it returns: a failure to become `none` is a
+failed restriction, on which each refuses to run. A subagent, made from inside
+a confined parent, is `none` already. `lucibridge`
 and the other clients do not run model-supplied code; they rely on the `tools9p` row for
 every model-requested tool effect.
+
+The owner ends a call whose caller gave up by writing its process's `ctl`
+(tools9p): the host owner opens any process's files as their owner (prog(3)),
+so a call that has become `none` is still his to stop.
 
 ## How It Works
 
 ### Core Primitive: `restrictdir(target, allowed, writable)`
 
 ```
-1. Create unique trusted shadow dir: /tmp/.veltro-ns/shadow/{pid}-{seq}/
+1. Create unique trusted shadow dir: /tmp/.veltro-ns/shadow/{pid}-{seq}-{ms}/ (0755)
 2. For each item in allowed:
    - Create mount point in shadow (dir or file matching source type)
-   - bind(target/item, shadow/item, MREPL | (writable ? 0 : MREADONLY))
-3. flags = MREPL | (writable ? MCREATE : MREADONLY)
-   bind(shadow, target, flags)  -- replace entire target
+   - bind(target/item, shadow/item, MREPL | (writable ? MCREATE : 0))
+3. bind(shadow, target, MREPL | (writable ? MCREATE : 0))  -- replace entire target
 4. Result: target shows only allowed items; everything else is gone
 ```
 
 `writable=1` adds `MCREATE` to the final and inner binds so file creation is
-permitted. Otherwise `MREADONLY` rejects write opens, truncation, create,
-remove, remove-on-close, and metadata changes. Read-only attenuation survives
-rebinding and exporting the view through Inferno's 9P export service. A deeper
-explicit writable mount can still grant mutation within that subtree. Existing
-open descriptors are not revoked by a later read-only bind, so Veltro also
-constructs an explicit descriptor group. Writable protocol services use an
-internal allowlist-only filter instead of `restrictdir`; visibility and
-mutability are deliberately separate.
+permitted there. `restrictdir` says nothing else about writing: what may be
+done to an entry is its owner's permissions' or its server's to say (the
+table above), which is why a restricted process is `none`. Existing open
+descriptors are not revoked by a later restriction, so Veltro also constructs
+an explicit descriptor group. An entry that is itself a mount made without
+`MCREATE` is shown as it is in a writable view: the kernel does not bind such
+a mount with `MCREATE`.
+
+The shadow directories are 0755: `none` walks and lists them, and they hold
+mount points alone. A tree left by a version that made them 0700 is opened
+(`/tmp/veltro`, `/tmp/.veltro-ns` and the directories under them that a view
+shows); if one cannot be, the restriction fails naming the directory to remove.
 
 Special handling for `target == "/"`:
 - Skips `stat()` on each item to avoid deadlock on 9P self-mounts (e.g., `/tool`)
@@ -244,7 +287,7 @@ The memory and plan tools keep one store an activity
 sees its own activity's alone, as scratch. Those directories and the todo
 file are the tools' state, never a path grant. Any other path granted under
 `/tmp/veltro` shows exactly what was granted (not its first component whole)
-and is bound read-only unless it is a write path. Trusted app control files
+and is lent to be read unless it is a write path. Trusted app control files
 under `/tmp/veltro/*/ctl` must never be ambient.
 
 Memory and plans are kept per activity. The `memory` tool stores under
@@ -274,10 +317,10 @@ absent, not present-and-denied:
 |------|--------|---------|---------|
 | 1 | `/dis` | `lib/`, `veltro/`; `sh.dis` for exec; named commands from `shellcmds`; explicitly granted `/dis/<tree>` | Runtime and named executable allowlist |
 | 2 | `/dis/veltro/tools` | Granted tool modules only | Tool allowlist |
-| 3 | `/dev` | `cons`, `null`, `time` | Console/null and TLS clock |
+| 3 | `/dev` | `cons`, `null`, `time`, `user` | Console/null, TLS clock, who the process is |
 | 4 | `/n` | Capability-derived foreign imports: presentation and exact `/n/local` grants | Foreign-tree capabilities |
 | 5 | `/mnt` | Exact application subtrees plus fixed-function tool mounts such as Git; sensitive services (`msg`, `wallet`, `ui`) are narrowed again: the wallet to its accounts' proposal and read files, the UI (for every tool but `task`) to the tool's own activity without its conversation, with `activity/current` reading as that activity | Synthesized-service capabilities |
-| 6 | `/lib` | `veltro/`, `certs/`; `/lib/veltro/keys` replaced with an empty view | Prompts/config and TLS roots, not credentials |
+| 6 | `/lib` | `veltro/`, `certs/`; `/lib/veltro/keys` replaced with an empty view; `/lib/veltro` then lent read-only | Prompts/config and TLS roots, not credentials |
 | 7 | `/env` | `VELTRO_SESSION` only | No inherited environment secrets |
 | 8 | `/prog` | Current pid for non-exec tools; empty for exec, including exec with `shellcmds`; whole for the spawn tool's own call, which ends its subagents by their `ctl` files | No parent/sibling inspection or control |
 | 9 | `/` | Base system dirs plus only capability-derived `/mnt`, network, UI, phone, and explicit root trees | Replace the host-backed root union |
@@ -302,7 +345,8 @@ the shadow directories or namespace audit snapshots.
 +-- dev/
 |   +-- cons      console I/O
 |   +-- null      null device
-|   +-- time      read-only clock
+|   +-- time      the clock (cons(3) keeps writes for the owner)
+|   +-- user      who the process is: none
 +-- dis/
 |   +-- lib/      Limbo runtime libraries
 |   +-- veltro/   agent modules + tools
@@ -347,7 +391,7 @@ the agent was granted: the tools of the delegation budget, the model service,
 the audit sink. `restrictchildns()` therefore differs from `restrictns()` in
 three ways. The child's `/tool` is not its parent's tool server (which runs
 every call with the parent's grants and keeps each tool's last result) but a
-read-only directory of the child's own: `tools`, `paths` (its grants, each
+directory of the child's own, lent read-only: `tools`, `paths` (its grants, each
 `ro`), `activity`, `meta/audit`. It may not be granted `/mnt/llm` or anything
 beneath it. And the install's audit switch, which cannot be seen from there,
 is the caller's word. The spawn tool, for its part, grants a child a path only
@@ -385,7 +429,7 @@ asyncexec(tool):
   2. pctl(NEWENV), then copy only VELTRO_SESSION
   3. pctl(NODEVS)
   4. bind /tool.N over /tool
-  5. restricttoolns(Capabilities(tools = [tool], ...))
+  5. restricttoolns(Capabilities(tools = [tool], ...))  -- and become none
   6. (spawn only) pctl(NEWPGRP)
   7. execute only that tool module
 ```
@@ -422,7 +466,7 @@ their tool/path grants but before creating the LLM session:
 2. Read /tool/tools -- get live tool list before restriction
 3. pctl(FORKNS)
 4. pctl(NODEVS)
-5. restrictns(caps)   -- includes internal /mnt/llm grant
+5. restrictns(caps)   -- includes internal /mnt/llm grant; the server is none from here
 6. Create LLM session
 7. Enter model loop
 ```
@@ -454,7 +498,7 @@ The child process applies the full isolation sequence:
 2. pctl(FORKNS)          -- Fork parent's restricted namespace
 3. pctl(NEWENV)          -- Empty environment (NOT FORKENV!)
 5. restrictchildns(caps) -- Further bind-replace restrictions; no tool
-                            server, no model service
+                            server, no model service; none, as its parent is
 6. verifysafefds()       -- Redirect FDs 0-2 to /dev/null if nil
 7. pctl(NEWFD, keepfds)  -- Prune all other FDs (llm ask, log, pipe, provenance store)
 8. pctl(NODEVS)          -- Block #U/#p/#c device naming
@@ -521,7 +565,7 @@ The subagent's system prompt comes from `/lib/veltro/agents/{type}.txt`, loaded 
 | Bounded subagent life | A child is ended, with all it started, by its parent: at its answer, its timeout, or the tool server's end |
 | Safe FD 0-2 | `verifysafefds()` redirects nil FDs to `/dev/null` |
 | Empty srv registry | NEWPGRP first (child) |
-| Truthful namespace | bind-replace shows only allowed items; `MREADONLY` enforces paths reported read-only, and `/tool/paths` lists a service under `/mnt`, which is not bound read-only, as `rw` |
+| Truthful namespace | bind-replace shows only allowed items; a path reported `ro` is a read-only export or the owner's file seen as `none`, and `/tool/paths` lists a service under `/mnt`, which is its server's to guard, as `rw` |
 | Capability attenuation | Child forks restricted parent, can only narrow |
 | Bounded process visibility | `/prog` is self-only for non-exec tools and empty for exec, with or without `shellcmds` |
 | Shadow cleanup | tools9p reclaims per-call physical shadows (a spawn call's when the last process of its group has gone) and sweeps crash leftovers at startup |
@@ -529,7 +573,7 @@ The subagent's system prompt comes from `/lib/veltro/agents/{type}.txt`, loaded 
 | No cross-window access | `/chan` hidden unless `caps.xenith` is set; REPL opens FDs before restriction |
 | exec grants sh.dis only | `sh.dis` bound when `exec` is in caps.tools; named commands require `shellcmds` |
 | Shell access controlled | `sh.dis` + named command `.dis` files only bound if `shellcmds` is non-nil |
-| Writable views explicit | `MREADONLY` protects code/source views; `MCREATE` appears only on `/tmp`, proposal endpoints, activity scratch, and cowfs staging |
+| Writable views explicit | A confined process is `none`: it changes only what a server gives it. `MCREATE` appears only on `/tmp`, proposal endpoints, activity scratch, tool state and cowfs staging |
 | Staged writes applied only where granted | cowfs keeps its records out of its mount; a promote takes the folder from the harness's note of the grant, never from the overlay (see Staged Writes and Promotion) |
 | Host path control | `/n/local` hidden unless `caps.paths` grants specific subpaths (`-p` flag) |
 | Speech preserved | `/mnt/speech` granted as a path to `say` and `hear`, exposed only if mounted |
@@ -542,7 +586,7 @@ reveals the current tool process, and `/lib/veltro` contains agent-visible
 prompts and configuration. Installation secrets must never be placed in that
 tree; credentials belong in factotum. The deterministic security suite pins the
 exact `/dev`, `/dis`, `/prog`, and `/lib` top-level views, the granted tool
-module set, protected-key exclusion, and read-only attenuation. Escape-room
+module set, protected-key exclusion, and that none of it can be written. Escape-room
 campaign results supplement those checks but do not prove these paths safe.
 
 ### The git tool
@@ -820,15 +864,16 @@ Tests cover:
 - `restrictns()` full policy (/dis, /dev, /n, /lib, /tmp, /)
 - `restrictns()` shell access via shellcmds
 - `/prog` is empty for exec both with and without shellcmds
-- baseline `/dev`, `/dis`, `/prog`, and `/lib` surface and read-only attenuation
+- baseline `/dev`, `/dis`, `/prog`, and `/lib` surface, none of it writable; a process's own `ctl` its own, the owner's not
+- a confined process is `none`, a process it spawns is, and it cannot become the owner again
 - concurrent live-shadow containment while restricted namespaces coexist
 - `verifyns()` violation detection
 - Audit logging
 - Missing items handled gracefully
-- `/tmp` writable after restriction (MCREATE on shadow bind)
+- the scratch writable after restriction
 - `exec` in tools grants `sh.dis` without `shellcmds`
-- `sh.dis` and other read-only grants reject write, truncation, remove, and wstat
-- rebinding and 9P export cannot strip read-only attenuation; explicit deeper writable mounts work
+- the real `sh.dis` (INFR-453's attack, with `exec` granted) rejects an open for writing and a wstat, and a union made on `/dis/lib` gives nothing; truncation, remove, a new mode and a rename are tried on a stand-in, where the store it is made in checks users
+- as `none`, a rebind or a 9P export of a restricted directory gives nothing writable
 - `caps.paths` exposes granted `/n/local/` subtree
 
 Staged writes: `tests/cowfs_control_test.b` (the overlay's records out of

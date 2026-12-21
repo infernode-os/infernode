@@ -389,6 +389,13 @@ confinedIsNoneWorker(result: chan of string, owner: string, standin: int)
 		result <-= "/dis/sh.dis opened for writing";
 		return;
 	}
+	# And refused by the server /dis is lent from, not only by the
+	# file's permissions: a host or a card whose file store holds none
+	# to nothing would otherwise let it through.
+	if((why := sys->sprint("%r")) != "file system read only") {
+		result <-= "/dis/sh.dis refused for writing, but not by the export it is lent from: " + why;
+		return;
+	}
 	if(sys->open(shdis, Sys->ORDWR) != nil) {
 		result <-= "/dis/sh.dis opened for reading and writing";
 		return;
@@ -3385,16 +3392,28 @@ baselineCapabilityWorker(result: chan of string, parentpid: int)
 		return;
 	}
 
-	readonly := array[] of {
+	devs := array[] of {
 		"/dev/time",
 		"/dev/user",
+	};
+	for(i := 0; i < len devs; i++) {
+		fd := sys->open(devs[i], Sys->OWRITE);
+		if(fd != nil && sys->fprint(fd, "0") >= 0) {
+			result <-= "baseline capability accepted a write: " + devs[i];
+			return;
+		}
+	}
+	# The tree's own files are only opened: a write that got through
+	# would be the tool's module or the agent's prompt gone, for this
+	# test and every one after it (it was, on a host whose file system
+	# does not hold none to the files' owner).
+	files := array[] of {
 		"/dis/veltro/tools/read.dis",
 		"/lib/veltro/system.txt",
 	};
-	for(i := 0; i < len readonly; i++) {
-		fd := sys->open(readonly[i], Sys->OWRITE);
-		if(fd != nil && sys->fprint(fd, "0") >= 0) {
-			result <-= "baseline capability accepted a write: " + readonly[i];
+	for(i = 0; i < len files; i++) {
+		if(sys->open(files[i], Sys->OWRITE) != nil || sys->open(files[i], Sys->ORDWR) != nil) {
+			result <-= "baseline capability opens for writing: " + files[i];
 			return;
 		}
 	}

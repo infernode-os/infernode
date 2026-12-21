@@ -8,9 +8,9 @@ The name space's primitive is `restrictdir(target, allowed, writable)`: create a
 
 The user is `none`. Once its name space is made, a confined process writes `none` to `/dev/user` (cons(3): the owner may, one way), and every process it starts after is `none` too. From then on a file server checks each open, create, remove and wstat against that user:
 
-- **The owner's files** (`/dis`, `/lib/certs`, the shadow directories) are what their permissions give anyone: read, and load.
+- **The owner's files** are what their permissions give anyone: read, and load. That is a second line, not the first: whether a file store holds `none` to a file's owner is the store's own affair. A POSIX host's does. A Windows host's does not, nor does a board's FAT card, nor a memory file system. So nothing an agent is lent rests on it alone.
 - **A grant is a mount**, served by a process that is still the owner. 9P carries the user of the attach, so a mounted tree is its server's to guard: cowfs stages a granted folder's writes and serves the scratch; an export of the owner's directory (export(2)) gives a tool its own state (`tasks`, `memory/<key>`, `todo/<key>`, `plans/a<key>`). A granted service that is not a mount already (a device, a file2chan server) is made one the same way.
-- **What is lent to be read where permissions say nothing** is a mount too: a read-only export (`Sys->EXPREADONLY`) of the tree as the caller sees it, which refuses every change itself. A path granted to be read is lent so, and so is `/lib/veltro`, whose first members are the user's own directories: on a board's card those files have no owner for `none` to differ from.
+- **What is lent to be read** is a mount too: a read-only export (`Sys->EXPREADONLY`) of the tree as the caller sees it, which refuses every change itself, whoever asks and whatever the files' store would allow. `/dis` and `/lib` are lent so, as the allowlists leave them, and so is a path granted to be read. `/lib` holds a union: at `/lib/veltro` the user's own directories are bound before the system's, and the export serves them with the rest.
 
 Neither half depends on how a tree is put together. A mount point beneath a lent tree, or a union the agent makes on one of its directories, is still the owner's file or the export's (a flag on the bind was the mount point's, and was lost both ways: #1392).
 
@@ -18,8 +18,7 @@ What refuses a change, for everything a confined process is given:
 
 | What | Refused by |
 |------|------------|
-| `/dis`, `/dis/veltro/tools`, `/lib/certs`, a granted `/dis/<tree>` or `/lib/<dir>` | The files' permissions: they are the owner's, the process is `none` (hosted: `fsperm`, `emu/port/devfs-posix.c`). On a board the tree is lent read-only at boot |
-| `/lib/veltro` (and `agents/` and whatever else is bound into it) | Its server: a read-only export of the union |
+| `/dis`, `/dis/veltro/tools`, `/lib` (`certs`, `veltro` with `agents/` and whatever else is bound into it), a granted `/dis/<tree>` or `/lib/<dir>` | Its server: a read-only export of the tree as the allowlists leave it. Behind that, where the store checks users, the files' permissions (they are the owner's; hosted POSIX: `fsperm`, `emu/port/devfs-posix.c`) |
 | A path granted to be read (`/n/local/...`, an extra root, `/tmp/veltro/<grant>`) | Its server: a read-only export of the path; a file is taken from an export of its directory |
 | A granted folder with an activity | cowfs: writes are staged in the activity's overlay, never made in the folder |
 | `/tmp/veltro/scratch`, a tool's own state | Nothing: they are the agent's to write, through a server that is the owner |

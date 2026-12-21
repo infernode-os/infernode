@@ -673,6 +673,18 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 			return sys->sprint("restrict /dis/veltro/tools: %s", err);
 	}
 
+	# What is left of /dis is lent: a read-only export of it as this
+	# name space has it.  Its files are the owner's, and none is not;
+	# but whether a file store holds none to that is the store's own
+	# affair (a Windows host's does not; nor does a FAT card, nor a
+	# memory file system), so the tree comes from a server that refuses
+	# every change, as everything else lent to be read does.
+	if(owner) {
+		err = lend("/dis", "/dis");
+		if(err != nil)
+			return sys->sprint("lend /dis: %s", err);
+	}
+
 	# 3. Restrict /dev to: cons, null, time, user
 	# time is the clock; required by daytime->now() for TLS cert validation.
 	# user says who the process is (none).  Neither is this process's
@@ -1057,17 +1069,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 			if(err != nil)
 				return sys->sprint("restrict /lib/veltro/keys: %s", err);
 		}
-		# /lib/veltro is a union: the user's own directories are bound
-		# before the system's (the login profile's bind -bc of
-		# lib/veltro, and of its agents), and they hold the prompts and
-		# agent definitions every later agent is given.  Whether their
-		# files have an owner that none is not depends on where they
-		# are kept (a board's card has none), so the tree is lent, as
-		# this name space has it, and its server refuses every change.
-		if(owner && sys->stat("/lib/veltro").t0 >= 0) {
-			err = lend("/lib/veltro", "/lib/veltro");
+		# /lib is lent, as /dis is.  It holds a union besides: the
+		# user's own directories are bound before the system's at
+		# /lib/veltro (the login profile's bind -bc of lib/veltro, and
+		# of its agents), with the prompts and agent definitions every
+		# later agent is given.  The export serves the tree as this
+		# name space has it, those members included.
+		if(owner) {
+			err = lend("/lib", "/lib");
 			if(err != nil)
-				return sys->sprint("lend /lib/veltro: %s", err);
+				return sys->sprint("lend /lib: %s", err);
 		}
 	}
 

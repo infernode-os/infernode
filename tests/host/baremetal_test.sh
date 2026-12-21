@@ -6438,8 +6438,10 @@ try:
         corigin = arrow(px, w, h, 0, 0)
     # What the boot started, from the serial console: ps lists every
     # Prog, whatever its name space.  Typed a character at a time, CR
-    # for Enter, as shell_session does.
-    for c in "ps\r":
+    # for Enter, as shell_session does.  Then lucibridge's log, which is
+    # all there is to say why it is not among them (start.sh sends its
+    # errors there and nowhere else).
+    for c in "ps; cat /tmp/lucibridge.log\r":
         p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
     time.sleep(8)
     s.close()
@@ -6690,8 +6692,10 @@ PYEOF
 
     OUT="$(between 'VSECDONE' 'VSEC2DONE')"
     vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
-    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vF 'the store under /tmp checks no user' | head -3)"
-    if [[ -n "$vsum" ]] && ! grep -q -- '--- FAIL: ' <<<"$OUT" && [[ -z "$oddskip" ]] \
+    # a case about what none may do skips where /tmp's store checks no
+    # user (a board's memfs): its fixture there would show nothing
+    vskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -v 'the store under /tmp checks no user')"
+    if [[ -n "$vsum" ]] && ! grep -qE -- '--- FAIL: ' <<<"$OUT" && [[ -z "$vskip" ]] \
             && grep -q -- '--- PASS: RestrictNsCalendarTool (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMailTool (' <<<"$OUT" \
             && grep -q -- '--- PASS: RestrictNsWalletGrant (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMcpDeny (' <<<"$OUT" \
             && grep -q -- '--- PASS: PathsExposure (' <<<"$OUT"; then

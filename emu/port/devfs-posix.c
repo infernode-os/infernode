@@ -648,9 +648,15 @@ fsremove(Chan *c)
 	fswchk(dir);
 	cnameclose(dir);
 	poperror();
-	if(c->qid.type & QTDIR)
+	if(c->qid.type & QTDIR){
 		n = rmdir(FS(c)->name->s);
-	else
+		/*
+		 * a symbolic link to a directory is a directory here, but not
+		 * to rmdir: the link is what is removed, not what it leads to
+		 */
+		if(n < 0 && errno == ENOTDIR)
+			n = unlink(FS(c)->name->s);
+	}else
 		n = remove(FS(c)->name->s);
 	if(n < 0)
 		oserror();

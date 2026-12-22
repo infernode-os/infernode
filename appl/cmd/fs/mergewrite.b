@@ -158,6 +158,9 @@ fswritedir(path: string, cmp: Cmpchan, dir: ref Sys->Dir, dreply: chan of int, c
 
 rmdir(name: string)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(name) >= 0)
+		return;
 	(d, n) := readdir->init(name, Readdir->NONE|Readdir->COMPACT);
 	for(i := 0; i < n; i++){
 		path := name+"/"+d[i].name;

@@ -148,7 +148,6 @@ newchan(void)
 	c->mqid.path = 0;
 	c->mqid.vers = 0;
 	c->mqid.type = 0;
-	c->mflag = 0;
 	c->name = 0;
 	return c;
 }
@@ -576,13 +575,12 @@ if(old->umh)
 		/*
 		 *  copy a union when binding it onto a directory
 		 */
-		flg = order | (flag&MREADONLY);
+		flg = order;
 		if(order == MREPL)
-			flg = MAFTER | (flag&MREADONLY);
+			flg = MAFTER;
 		h = &nm->next;
 		for(um = snap; um; um = um->next) {
-			f = newmount(nil, um->to,
-				flg | (um->mflag&MREADONLY), um->spec);
+			f = newmount(nil, um->to, flg, um->spec);
 			*h = f;
 			h = &f->next;
 		}
@@ -790,7 +788,6 @@ cclone(Chan *c)
 	nc = wq->clone;
 	free(wq);
 	nc->name = c->name;
-	nc->mflag = c->mflag;
 	if(c->name)
 		incref(&c->name->r);
 	return nc;
@@ -854,36 +851,6 @@ domount(Chan **cp, Mhead **mp, Cname **name)
 	if(name != nil)
 		*name = cnamecross(*name, (*mp)->from);
 	return 1;
-}
-
-static int
-mheadflag(Mhead *m)
-{
-	int flag;
-
-	if(m == nil)
-		return 0;
-	rlock(&m->lock);
-	flag = m->mount != nil ? m->mount->mflag : 0;
-	runlock(&m->lock);
-	return flag;
-}
-
-int
-mutatingmode(int mode)
-{
-	int rwmode;
-
-	rwmode = mode & 3;
-	return rwmode == OWRITE || rwmode == ORDWR ||
-		(mode & (OTRUNC|ORCLOSE));
-}
-
-void
-checkwritable(Chan *c)
-{
-	if(c->mflag & MREADONLY)
-		error(Eperm);
 }
 
 Chan*
@@ -963,21 +930,20 @@ devwalknoerr(Chan *c, char **names, int nnames)
  * Either walks all the way or not at all.  No partial results in *cp.
  * *nerror is the number of names to display in an error message.
  *
- * It does not raise, and namec depends on that.  It did: the copy of a
- * channel taken where a mount point is crossed, and of the one walked
- * to, is a walk of no names, which raises when a 9P server refuses it,
- * when its connection has hung up and when the caller is interrupted.
- * Nothing here caught it, and what the walk held went with it: the
- * channel walked to so far, the name, the mount heads and the mounted
- * channel, for every look-up of a name below a mount whose server had
- * gone.  A device's own walk raises too, if it must wait for memory and
- * is interrupted: in a union that was with the head's lock held.
+ * It does not raise, and namec depends on that.  It did: the copy of
+ * the channel walked to is a walk of no names, which raises when a 9P
+ * server refuses it, when its connection has hung up and when the
+ * caller is interrupted.  Nothing here caught it, and what the walk
+ * held went with it: the channel and the name, for every look-up of a
+ * name below a mount whose server had gone.  A device's own walk raises
+ * too, if it must wait for memory and is interrupted: in a union that
+ * was with the head's lock held.
  */
 static char Edoesnotexist[] = "does not exist";
 int
 walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 {
-	int dev, didmount, dotdot, i, mflag, n, nhave, ntry, type;
+	int dev, didmount, dotdot, i, n, nhave, ntry, type;
 	Chan *c, *nc, *uc;
 	Cname *cname;
 	Mount *f;
@@ -1024,7 +990,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
   	 */
 	didmount = 0;
 	for(nhave=0; nhave<nnames; nhave+=n){
-		mflag = c->mflag;
 		if((c->qid.type&QTDIR)==0){
 			if(nerror)
 				*nerror = nhave;
@@ -1051,9 +1016,7 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 		}
 
 		if(!dotdot && !nomount && !didmount)
-			if(domount(&c, &mh, &cname)){
-				mflag = mheadflag(mh);
-			}
+			domount(&c, &mh, &cname);
 
 		type = c->type;
 		dev = c->dev;
@@ -1076,7 +1039,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				if(f != nil){
 					type = f->to->type;
 					dev = f->to->dev;
-					mflag = f->mflag;
 				}
 				runlock(&mh->lock);
 			}
@@ -1090,8 +1052,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				return -1;
 			}
 		}
-		if(wq->clone != nil)
-			wq->clone->mflag = mflag;
 
 		nmh = nil;
 		didmount = 0;
@@ -1136,23 +1096,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				nc = wq->clone;
 			}else{		/* stopped early, at a mount point */
 				didmount = 1;
-				uc = cuniquenoerr(nc);
-				if(uc == nil){
-					/* the mounted channel cannot be copied */
-					cclose(nc);
-					putmhead(nmh);
-					if(wq->clone != nil)
-						cclose(wq->clone);
-					free(wq);
-					cclose(c);
-					cnameclose(cname);
-					putmhead(mh);
-					if(nerror)
-						*nerror = nhave+i+1;
-					return -1;
-				}
-				nc = uc;
-				nc->mflag = mheadflag(nmh);
 				if(wq->clone != nil){
 					cclose(wq->clone);
 					wq->clone = nil;
@@ -1220,9 +1163,8 @@ createdir(Chan *c, Mhead *m)
 		nexterror();
 	}
 	for(f = m->mount; f; f = f->next) {
-		if((f->mflag&(MCREATE|MREADONLY)) == MCREATE) {
+		if(f->mflag&MCREATE) {
 			nc = cclone(f->to);
-			nc->mflag = f->mflag;
 			runlock(&m->lock);
 			poperror();
 			cclose(c);
@@ -1632,15 +1574,8 @@ namec(char *aname, int amode, int omode, ulong perm)
 	switch(amode){
 	case Aaccess:
 		m = nil;
-		if(!nomount && domountc(&c, &m, nil)){
-			if(waserror()){
-				putmhead(m);
-				nexterror();
-			}
-			c = cunique(c);
-			c->mflag = mheadflag(m);
-			poperror();
-		}
+		if(!nomount)
+			domountc(&c, &m, nil);
 		putmhead(m);
 		break;
 
@@ -1656,8 +1591,8 @@ namec(char *aname, int amode, int omode, ulong perm)
 		/* fall through */
 	case Abind:
 		m = nil;
-		if(!nomount && domountc(&c, &m, nil))
-			c->mflag = mheadflag(m);
+		if(!nomount)
+			domountc(&c, &m, nil);
 		if(waserror()){
 			putmhead(m);
 			nexterror();
@@ -1690,8 +1625,6 @@ namec(char *aname, int amode, int omode, ulong perm)
 		}
 		c = cunique(c);
 		poperror();
-		if(m != nil)
-			c->mflag = mheadflag(m);
 
 		/* now it's our copy anyway, we can put the name back */
 		cnameclose(c->name);
@@ -1699,20 +1632,12 @@ namec(char *aname, int amode, int omode, ulong perm)
 
 		switch(amode){
 		case Aremove:
-			if(c->mflag & MREADONLY){
-				putmhead(m);
-				error(Eperm);
-			}
 			putmhead(m);
 			break;
 
 		case Aopen:
 		case Acreate:
 		case Aunmount:
-			if((c->mflag & MREADONLY) && mutatingmode(omode)){
-				putmhead(m);
-				error(Eperm);
-			}
 			/*
 			 * only save the mount head if it's a multiple element
 			 * union: asked under its lock, as an unmount frees the
@@ -1827,8 +1752,6 @@ namec(char *aname, int amode, int omode, ulong perm)
 			 * if findmount gave us a new Chan.
 			 */
 			cnew = cunique(cnew);
-			if(cnew->mflag & MREADONLY)
-				error(Eperm);
 			cnameclose(cnew->name);
 			cnew->name = c->name;
 			incref(&cnew->name->r);

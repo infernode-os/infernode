@@ -343,6 +343,10 @@ see each protocol below.
 A key whose
 .B proto
 names no module is kept as it is.
+A key is a line of the key file: one with a line break or other control
+character (a tab excepted) in a name or value is refused, and one that
+comes by such a value later, however it was set, is left out when the
+keys are saved, which is said on standard error.
 .TP
 .B "delkey \fIattribute-value-list\fP
 delete a key whose attributes match those given.
@@ -419,13 +423,10 @@ and
 (default
 .BR audit )
 say what is made and are not kept.
-In CNSA mode
-.RB ( /env/cnsamode ,
-see
-.IR security-login (2))
-only
+Only
 .B alg=mldsa87
-is taken.
+is taken (CNSA 2.0; see
+.IR security-login (2)).
 .TP
 .B debug
 toggle debugging on and off, i.e., the debugging also
@@ -740,11 +741,13 @@ and a 256-byte session secret
 the password never leaves
 .IR factotum ,
 and a recorded conversation does not test guesses at it.
-It is classical cryptography, there to work with 9front, and is refused in CNSA mode
-.RB ( /env/cnsamode ,
-as
-.I factotum
-found it when it started).
+It is classical cryptography, there to work with 9front, not a part of CNSA 2.0;
+the programs that use it,
+.IR rcpu (1)
+and
+.BR rimport ,
+are exceptions to the core
+.RI ( legacy (2)).
 Its key is
 .IP
 .EX
@@ -834,7 +837,7 @@ and
 .B !client_secret
 if the client has one), the token endpoint
 .RB ( tokenurl ,
-https), the
+https, or http to the loopback by its host), the
 .BR !refresh_token ,
 and the current
 .B !access_token
@@ -845,6 +848,8 @@ what the server sends back replaces it, in this key and in every other
 holding the same refresh token (one sign-in makes a key for each
 service); the keys are then saved.
 No service sees the refresh token.
+A token with a line break or other control character in it is refused,
+and the key keeps what it had.
 A key with an
 .B !access_token
 and no refresh token (one that does not expire) is answered with it.
@@ -921,7 +926,7 @@ A key whose
 does not read as a secret key, or with no
 .BR service ,
 is refused when it is stored.
-In CNSA mode only an ML-DSA-87 key signs.
+Only an ML-DSA-87 key signs.
 The request must name the
 .BR service ;
 .B op=pubkey

@@ -1,0 +1,57 @@
+# The core: what this machine speaks, and the exceptions.
+#
+# The record of the machine's cryptographic state.  A protocol loads
+# its pieces from a directory under /dis/lib/crypt (tls(2): group, sig,
+# suite; proto: the foreign protocols), and those directories as built
+# hold CNSA 2.0's pieces alone, named one by one below: the core.  It
+# is what every name space has with nothing bound, from the first
+# process of boot.  The other pieces, the legacy ones, are built into a
+# tree of their own, /dis/legacy/crypt.  Nothing is switched: a program
+# speaks what its name space holds.
+#
+# A program that must speak to peers that have not moved is an
+# exception: it binds the legacy tree's directories after the core's in
+# a name space of its own (legacy(2)) where it starts.  The exceptions
+# are the programs listed below, and no others.
+#
+# Nothing runs this file: it sets two variables and does nothing else.
+# security-check(8) reads them and holds the running machine to them
+# (CRYPTO-CNSA: the directories hold these pieces; CRYPTO-PROCS: a
+# process with the legacy pieces is one of these exceptions), and
+# tests/host/crypto_state_test.sh holds them to the build, to the code
+# and to the processes of a booted machine.
+#
+# What this does not govern, and why (docs/compliance/CNSA-2.0.md):
+# Keyring's primitives are built in, callable by any program (a static
+# check in CI lists the programs with /net that call a legacy one); the
+# radios' ciphers are their firmware's; the random generator and the
+# formats at rest have one form each.
+
+# CNSA 2.0's pieces (CNSA 1.0's for certificates, RFC 9151 5)
+corepieces=(group/secp384r1mlkem1024 sig/ecdsa-p384-sha384 sig/ecdsa-p384-sha512 sig/rsa-pkcs1-sha384-3072 sig/rsa-pkcs1-sha512-3072 sig/rsa-pss-sha384-3072 suite/aes-256-gcm-sha384)
+
+# The exceptions, by the module that calls legacy(2) (its implement
+# name, lower case), and why.  tests/host/crypto_state_test.sh holds
+# this list to the code and to the processes of a booted machine.
+#   the public web, which has not moved to CNSA's TLS:
+#	webfs		Charon's and Xenith's pages
+#	toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch
+#			the agents' fetch tools
+#	transport	webget's https (svc/webget/http.b)
+#	llmsrv		the LLM backends' APIs
+#	mc9p		MCP servers on the network
+#	mailconn	mail servers, for every program that dials one through
+#			imap(2), pop3(2) or smtp(2): mail9p, sendmail, the
+#			agents' email source, Xenith's and Acme's readers
+#	slack9p		Slack
+#	wallet9p	chains' RPC nodes and Stripe
+#	oauth oauthcmd	identity providers (factotum's refresh, auth/oauth)
+#	git		git hosts
+#	speechmodel	model downloads
+#   9front, whose dp9ik and TLS-PSK are not CNSA's (their pieces are
+#   legacy ones, bound on /dis/lib/crypt/proto, which the core has empty):
+#	rcpu rimport
+#	authproto	factotum's p9any (proto/p9any.b), which loads dp9ik
+#   a styxbrick, whose microcontroller serves TLS with P-256, or sdg:
+#	brick
+exceptions=(webfs toolbrowse toolhttp toolpayfetch toolwebfetch toolwebsearch transport llmsrv mc9p mailconn slack9p wallet9p oauth oauthcmd git speechmodel rcpu rimport authproto brick)

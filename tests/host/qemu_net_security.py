@@ -401,12 +401,13 @@ def tcp_regression(h):
     h.send(eth(ipv4(tcp(b"", sport, dport, seq, guestseq + 1, 0x10), 6, 0x5001)))
 
     # One-byte descending segments maximize Blocks per byte and exercise the
-    # old head-insertion bypass. The patched queue must flush at its
-    # MSS-derived packet limit and log the bound before all 512 arrive.
+    # old head-insertion bypass. The queue must stop at its limit and
+    # say so before all 512 arrive: past the limit it gives up its far
+    # end, and tcp.c prints that once a minute at most.
     for n in range(512, 0, -1):
         segment = tcp(b"x", sport, dport, seq + n, guestseq + 1, 0x18)
         h.send(eth(ipv4(segment, 6, 0x5100 + (n & 0xFF))))
-    if not h.wait_console("resequence queue limit:", 8):
+    if not h.wait_console("tcp: resequence queue over", 8):
         raise RuntimeError("descending TCP segments did not hit a reseq limit")
     print("TCP-RESEQ-LIMIT-PASS", flush=True)
 

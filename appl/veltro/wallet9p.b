@@ -36,6 +36,8 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -573,12 +575,6 @@ init(nil: ref Draw->Context, args: list of string)
 	ethrpc = load Ethrpc Ethrpc->PATH;
 	if(ethrpc == nil) nomod(Ethrpc->PATH);
 	initnetworks();
-	# Default to first network (Ethereum Sepolia)
-	err = ethrpc->init(networks[0].rpcurl);
-	if(err != nil) {
-		sys->fprint(stderr, "wallet9p: ethrpc init: %s\n", err);
-		raise "fail:init";
-	}
 
 	x402mod = load X402 X402->PATH;
 	if(x402mod == nil) nomod(X402->PATH);
@@ -626,7 +622,14 @@ init(nil: ref Draw->Context, args: list of string)
 	if(debug)
 		styxservers->traceset(1);
 
-	spawn serveloop(tchan, srv);
+	# the serve loop starts the chain's client, in a name space of its
+	# own (legacynet), and says whether it could
+	errc := chan of string;
+	spawn serveloop(tchan, srv, errc);
+	if((e := <-errc) != nil) {
+		sys->fprint(stderr, "wallet9p: ethrpc init: %s\n", e);
+		raise "fail:init";
+	}
 
 	# Ensure mount point exists
 	(ok, nil) := sys->stat(mountpt);
@@ -656,8 +659,13 @@ readuser(): string
 
 # --- Serve loop ---
 
-serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver)
+serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, errc: chan of string)
 {
+	if((e := legacynet()) != nil) {
+		errc <-= e;
+		return;
+	}
+	errc <-= nil;
 	evsrv = srv;
 	for(;;) {
 		gm: ref Tmsg;
@@ -2650,4 +2658,22 @@ dirgen(p: big): (ref Sys->Dir, string)
 	d.length = big 0;
 
 	return (d, nil);
+}
+
+# wallet9p is an exception to the core (/lib/sh/core): the chains' RPC
+# nodes and Stripe speak the public web's TLS.  Its serve loop, where
+# every request is answered, has the legacy pieces (legacy(2)), and the
+# chain's client is started there (Stripe's when an account is first
+# used); the caller's name space, where the wallet is mounted, keeps
+# the core.  (A chain's own signatures are secp256k1's: a format of
+# the chain's, not a choice of ours.)
+legacynet(): string
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sys->sprint("cannot load %s: %r", Legacy->PATH);
+	if((e := legacy->bind()) != nil)
+		return e;
+	# Default to first network (Ethereum Sepolia)
+	return ethrpc->init(networks[0].rpcurl);
 }

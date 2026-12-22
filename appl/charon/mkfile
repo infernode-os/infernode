@@ -15,6 +15,7 @@ SYSMODULES=\
 	tk.m\
 	tkclient.m\
 	outlinefont.m\
+	plumbmsg.m\
 	web/browser.m\
 	web/charonfs.m\
 	web/css.m\

@@ -118,6 +118,16 @@ process cannot express it.** There is no `/etc/passwd` to deny
 access to, because it is not in the namespace at all. No ambient
 authority; nothing to forget to check.
 
+The namespace says what is reached. What may be done to it is
+the other half, and it has an owner too: the file server, which
+checks each request against the process's user. An agent given
+`/dis` to load modules from once ran as the session's owner, with
+a read-only flag on the bind to keep it from writing them; the
+flag was lost beneath every mount point and union, and the
+kernels no longer have one. Now the agent is `none`: the files
+are the owner's, the server refuses the write, and nothing about
+the bind is asked to remember it.
+
 This is what documents in this repo mean by the phrase "by
 construction": the property is structural — there is no code
 path that could violate it — rather than a runtime check that
@@ -1320,9 +1330,21 @@ an issue before you build, containing:
 6. The test plan — unit tests in Limbo (`module/testing.m`),
    namespace contract tests from Inferno sh, host-side
    integration if it needs the emulator boundary.
-7. Where it runs ("Where the code runs") and any dependency it
+7. Its settings: the parameters a user would set (a device, a
+   voice, a rate, on or off) and the panel in `wm/settings` that
+   sets them; or why it has none, which is a fine answer for a
+   service with nothing a person should tune. The panel is a client
+   of the service's own files, as every panel there is: it reads
+   and writes the service's `ctl` (live) or the file the service
+   reads at start (persistent, marked "restart required"), and keeps
+   no store of its own. So nothing the panel sets is beyond a shell
+   and `echo`, nothing a shell sets is hidden from the panel, and a
+   `ctl` key that is no setting (a secret, a path to a binary, an
+   agent's knob) is not on the panel. It is built with the service,
+   in the same change, not after.
+8. Where it runs ("Where the code runs") and any dependency it
    adds ("Dependencies are a decision"), with the case for each.
-8. The trade-offs for the maintainer to decide: each tension the
+9. The trade-offs for the maintainer to decide: each tension the
    rules do not settle, its options and what each costs.
 
 A maintainer can approve, redirect, or point at prior art in one

@@ -23,6 +23,10 @@ INSTALLDIR=$ROOT/$SYSTARG/$OBJTYPE/bin	#path of directory where kernel is instal
 FIDO2_CFLAGS=`if pkg-config --exists libfido2 2>/dev/null; then echo -DHAVE_FIDO2; pkg-config --cflags libfido2; fi`
 FIDO2_LIBS=`if pkg-config --exists libfido2 2>/dev/null; then pkg-config --libs libfido2; fi`
 
+# The speech engine built in (#W): flite and whisper.cpp where present,
+# as in the sdl3 build.
+<mkfile-speech
+
 OBJ=\
 	asm-$OBJTYPE.$O\
 	$ARCHFILES\
@@ -46,7 +50,7 @@ CFLAGS=\
 	-I$ROOT/$SYSTARG/$OBJTYPE/include\
 	-I$ROOT/include\
 	-I$ROOT/libinterp\
-	$CTHREADFLAGS $CFLAGS $EMUOPTIONS $FIDO2_CFLAGS\
+	$CTHREADFLAGS $CFLAGS $EMUOPTIONS $FIDO2_CFLAGS $SPEECHFLAGS\
 
 KERNDATE=`{$NDATE}
 
@@ -66,7 +70,7 @@ EMULIBS=${LIBS:%=$ROOT/$SYSTARG/$OBJTYPE/lib/lib%.a}
 
 $O.$CONF:	$OBJ $CONF.c $CONF.root.h $EMULIBS
 	$CC $CFLAGS '-DKERNDATE='$KERNDATE $CONF.c
-	$LD $LDFLAGS -o $target $OBJ $CONF.$O $LIBFILES $SYSLIBS $FIDO2_LIBS
+	$LD $LDFLAGS -o $target $OBJ $CONF.$O $LIBFILES $SYSLIBS $FIDO2_LIBS $SPEECHLIBS
 
 install:V: $O.$CONF
 	cp $O.$CONF $INSTALLDIR/$CONF

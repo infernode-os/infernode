@@ -19,6 +19,7 @@ SYSMODULES=\
 	webclient.m\
 	crc.m\
 	draw.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis/lib/git
 

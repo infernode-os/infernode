@@ -11,12 +11,16 @@
 # pool, whose blocks ASan cannot see), clips that do and do not meet
 # their images, inverted rectangles, matrices in and out of warpok's
 # bounds, the upscale flag on any matrix; then the same through windows
-# on a screen, covered, saved, warped onto and from one another.
+# on a screen, covered, saved, warped onto and from one another; and
+# blue windows on a red screen warped into an image and onto themselves,
+# which must give nothing red (a window is read only inside the window).
 #
 # It found, in the code as 9front has it: a destination whose clip does
 # not meet it drawn outside its pixels (rectclip's result unread), and
 # an inverted rectangle's negative width given to memmove; and undefined
-# shifts and multiplies, made defined.
+# shifts and multiplies, made defined; and a clear window read from its
+# screen's image, all of it (memlaffinewarp gave memaffinewarp the screen
+# with nothing to say which part was the window).
 #
 # DRAWWARP_FUZZ_N sets the warps a seed (default 100000; layers a tenth),
 # DRAWWARP_FUZZ_SEEDS the seeds (default 1 2 3).  Needs clang.
@@ -73,7 +77,7 @@ for s in ${DRAWWARP_FUZZ_SEEDS:-1 2 3}; do
 			echo "PASS: seed $s, $mode: $(echo "$out" | tail -1)"
 		else
 			echo "FAIL: seed $s, $mode:"
-			echo "$out" | grep -E 'runtime error|ERROR:|#[0-9] ' | head -12
+			echo "$out" | grep -E 'runtime error|ERROR:|^FAIL:|#[0-9] ' | head -12
 			rc=1
 		fi
 	done

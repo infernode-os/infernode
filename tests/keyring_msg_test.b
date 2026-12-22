@@ -24,8 +24,8 @@ implement KeyringMsgTest;
 # five or six digits for a length past 9999, and putstring's messages
 # past 4095 bytes carry their length and are read until they are whole.
 #
-# And auth says "cannot sign" when its key makes no signature: it said
-# it had no memory.
+# Keyring's auth now takes ML-DSA-87 key files alone, so the SLH-DSA
+# certificates are refused there; their lengths are still messages.
 #
 
 include "sys.m";
@@ -414,8 +414,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
@@ -433,9 +433,11 @@ pair(t: ref T, alg: string, bits: int): (ref Keyring->Authinfo, ref Keyring->Aut
 	if(signersk == nil)
 		t.fatal("genSK " + alg);
 	signerpk := kr->sktopk(signersk);
-	(alpha, p) := kr->dhparams(2048);
-	if(alpha == nil || p == nil)
-		t.fatal("dhparams");
+	# RFC 3526's 3072-bit group, as createsignerkey makes
+	(p, nil) := login->group(Login->CNSAgroup);
+	alpha := IPint.inttoip(2);
+	if(p == nil)
+		t.fatal("no 3072-bit group");
 	alice := mkauthinfo(signersk, signerpk, alpha, p, "alice");
 	bob := mkauthinfo(signersk, signerpk, alpha, p, "bob");
 	if(alice.cert == nil || bob.cert == nil)
@@ -522,55 +524,33 @@ testAuthMLDSA87(t: ref T)
 	authok(t, "mldsa87", 0);
 }
 
-# 21K of certificate: more than the four digits count
+# Keyring's auth takes ML-DSA-87 keys alone: an SLH-DSA key file (21K
+# and 40K of certificate, which once tested the longest messages auth
+# sends) is refused at each end, saying why
+authrefused(t: ref T, alg: string, tcp: int)
+{
+	(alice, bob) := pair(t, alg, 0);
+	((aerr, asecret), (berr, bsecret)) := bothends(t, alice, bob, tcp);
+	t.assert(asecret == nil && bsecret == nil, alg + ": auth fails at both ends");
+	t.assert(contains(aerr, "ML-DSA-87") && contains(berr, "ML-DSA-87"), alg + ": each end says why: " + aerr + " / " + berr);
+}
+
 testAuthSLH192(t: ref T)
 {
-	authok(t, "slhdsa192s", 0);
+	authrefused(t, "slhdsa192s", 0);
 }
 
-# 40K: the largest there is
 testAuthSLH256(t: ref T)
 {
-	authok(t, "slhdsa256s", 1);
+	authrefused(t, "slhdsa256s", 1);
 }
 
-lines(s: string): array of string
+contains(s, sub: string): int
 {
-	n := 0;
-	for(i := 0; i < len s; i++)
-		if(s[i] == '\n')
-			n++;
-	a := array[n] of string;
-	j := 0;
-	b := 0;
-	for(i = 0; i < len s; i++)
-		if(s[i] == '\n'){
-			a[j++] = s[b:i];
-			b = i+1;
-		}
-	return a;
-}
-
-# A key that makes no signature (an RSA key whose kq is not its own:
-# the signature is checked before it leaves) in auth: "cannot sign",
-# from the end that cannot.  It said "out of memory".
-testAuthCannotSign(t: ref T)
-{
-	(alice, bob) := pair(t, "rsa", 1024);
-	g := lines(kr->sktostr(alice.mysk));	# rsa, owner, n, ek, dk, p, q, kp, kq, c2
-	if(len g != 10)
-		t.fatal(sys->sprint("an RSA secret key has %d lines", len g));
-	g[8] = IPint.b64toip(g[8]).add(IPint.inttoip(2)).iptob64();
-	s := "";
-	for(i := 0; i < len g; i++)
-		s += g[i] + "\n";
-	alice.mysk = kr->strtosk(s);
-	if(alice.mysk == nil)
-		t.fatal("the key with kq+2 is not read");
-	((aerr, asecret), (berr, bsecret)) := bothends(t, alice, bob, 0);
-	t.assert(asecret == nil && bsecret == nil, "auth with a key that cannot sign fails at both ends");
-	t.assertseq(aerr, "cannot sign", "the end whose key it is says so");
-	t.assertseq(berr, "remote: cannot sign", "and the other end is told");
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }
 
 # ---- over ssl(3): a write past a record's 32K is several records ----
@@ -601,7 +581,7 @@ sslserver(fd: ref Sys->FD, ai: ref Keyring->Authinfo, n: int, rc: chan of string
 
 testOverSSL(t: ref T)
 {
-	(alice, bob) := pair(t, "ed25519", 0);
+	(alice, bob) := pair(t, "mldsa87", 0);
 	n := 39751;	# an SLH-DSA-256s certificate's text
 	fds := pipe(t);
 	rc := chan[1] of string;
@@ -638,22 +618,11 @@ bytesgetter(fd: ref Sys->FD, res: chan of (array of byte, string))
 	res <-= kr->getbytearray(fd);
 }
 
-# ---- login(2) from signers with large certificates ----
+# ---- login(2) from a signer with an ML-DSA-87 certificate ----
 
 testdir: string;
 User: con "alice";
 Password: con "correct horse battery staple";
-
-setcnsa(on: int)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd == nil)
-		return;
-	if(on)
-		sys->fprint(fd, "1");
-	else
-		sys->fprint(fd, "0");
-}
 
 writefile(name: string, data: array of byte): int
 {
@@ -741,7 +710,6 @@ signerkey(alg: string): string
 serve(addrc: chan of string)
 {
 	sys->pctl(Sys->FORKENV|Sys->NEWPGRP, nil);
-	setcnsa(0);
 	(ok, c) := sys->announce("tcp!127.0.0.1!0");
 	if(ok < 0){
 		addrc <-= nil;
@@ -778,7 +746,6 @@ serve(addrc: chan of string)
 client(addr: string, res: chan of (string, ref Keyring->Authinfo))
 {
 	sys->pctl(Sys->FORKENV, nil);
-	setcnsa(0);
 	res <-= login->login(User, Password, addr);
 }
 
@@ -835,11 +802,6 @@ testLoginMLDSA87(t: ref T)
 	loginfrom(t, "mldsa87");
 }
 
-testLoginSLH256(t: ref T)
-{
-	loginfrom(t, "slhdsa256s");
-}
-
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -866,9 +828,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("AuthMLDSA87", testAuthMLDSA87);
 	run("AuthSLH192", testAuthSLH192);
 	run("AuthSLH256", testAuthSLH256);
-	run("AuthCannotSign", testAuthCannotSign);
 	run("LoginMLDSA87", testLoginMLDSA87);
-	run("LoginSLH256", testLoginSLH256);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -6,6 +6,7 @@
 Writes lib/bidi/linebreak: ranges of code points with a Line_Break
 class the layout breaks lines by (UAX #14), "first last class" in hex
 with the class as a number; everything else is AL (alphabetic, 0).
+SA's marks (General_Category Mn, Mc) are CM, as LB1 resolves them.
 Read by /dis/lib/bidi.dis at init.  The numbers match module/bidi.m.
 """
 import sys
@@ -15,10 +16,13 @@ classes = ['AL', 'ID', 'OP', 'CL', 'CP', 'QU', 'GL', 'NS', 'EX', 'IS', 'BA', 'BB
 num = {c: i for i, c in enumerate(classes)}
 ranges = []
 for line in open(sys.argv[1], encoding='utf-8'):
-    line = line.split('#', 1)[0].strip()
+    line, _, note = line.partition('#')
+    line = line.strip()
     if not line:
         continue
     cp, cls = [f.strip() for f in line.split(';')]
+    if cls == 'SA' and note.strip()[:2] in ('Mn', 'Mc'):
+        cls = 'CM'	# LB1: a complex-context mark is a combining mark (the comment holds its General_Category)
     if cls not in num or cls == 'AL':
         continue
     if '..' in cp:

@@ -44,9 +44,11 @@ It is
 with the theme's colours and font, following a theme switch
 (its text, background and selection as Xenith's body has them:
 .BR edittext ,
-.B editbg
-and
-.BR menuhilit ;
+.BR editbg ,
+and the theme's selection,
+.B selbg
+with
+.BR seltext ;
 the text is not dimmed when the window has not the keyboard),
 a history of the lines sent,
 and the transcript kept where Veltro's shell tool reads it;

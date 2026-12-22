@@ -3,7 +3,9 @@
 # checks these out with the suites.
 css/reference
 css/support
+css/filter-effects/reference
 fonts
 resources
 images
 common
+web-animations

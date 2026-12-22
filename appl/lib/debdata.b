@@ -143,7 +143,7 @@ Vars.create(): ref Vars
 	tkcmd("scrollbar "+t+".sxvar -orient horizontal -command {"+t+".cvar xview}");
 
 	tkcmd("scrollbar "+t+".sy -command {send buts y}");
-	tkcmd("pack "+t+".sy -side right -fill y -in "+t);
+	tkcmd("pack "+t+".sy -side left -fill y -in "+t);
 	tkcmd("pack "+t+".sxvar -fill x -side bottom -in "+t);
 	tkcmd("pack "+t+".cvar -expand 1 -fill both -in "+t);
 

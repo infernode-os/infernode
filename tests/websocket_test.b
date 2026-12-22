@@ -513,6 +513,73 @@ testProtocolErrors(t: ref T)
 	}
 }
 
+# A message of fragments with nothing in them: its length never grows,
+# so its length's limit never ends it.  The fragments are counted.
+fragmsg(nempty, nsmall: int, last: string): array of byte
+{
+	e := ws->frame(0, ws->Ocont, nil, nil);
+	one := ws->frame(0, ws->Ocont, array of byte "y", nil);
+	first := ws->frame(0, ws->Otext, array of byte "x", nil);
+	fin := ws->frame(1, ws->Ocont, array of byte last, nil);
+	a := array[len first + nempty*len e + nsmall*len one + len fin] of byte;
+	a[0:] = first;
+	o := len first;
+	for(i := 0; i < nempty; i++){
+		a[o:] = e;
+		o += len e;
+	}
+	for(i = 0; i < nsmall; i++){
+		a[o:] = one;
+		o += len one;
+	}
+	a[o:] = fin;
+	return a;
+}
+
+testFragmentFlood(t: ref T)
+{
+	# a few empty fragments are a message
+	(c, sfd) := up(t);
+	done := chan[1] of int;
+	spawn writer(sfd, fragmsg(5, 3, "z"), done);
+	(m, err) := c.read();
+	if(m == nil)
+		t.fatal("read: " + err);
+	t.assertseq(m.text(), "xyyyz", "five empty fragments and three small ones joined");
+
+	# an empty final fragment ends one
+	(c, sfd) = up(t);
+	swrite(sfd, ws->frame(0, ws->Otext, array of byte "ab", nil));
+	swrite(sfd, ws->frame(1, ws->Ocont, nil, nil));
+	(m, err) = c.read();
+	if(m == nil)
+		t.fatal("read: " + err);
+	t.assertseq(m.text(), "ab", "an empty last fragment");
+
+	cases := array[] of {
+		(fragmsg(200, 0, "z"), ws->Cprotocol, "200 empty fragments"),
+		(fragmsg(0, 40000, "z"), ws->Ctoobig, "40000 fragments of a byte"),
+	};
+	for(i := 0; i < len cases; i++){
+		(bytes, code, what) := cases[i];
+		(c, sfd) = up(t);
+		done = chan[1] of int;
+		spawn writer(sfd, bytes, done);
+		(m, err) = c.read();
+		if(m != nil)
+			t.fatal(what + ": read as a message");
+		t.log(what + ": " + err);
+		# the close is behind nothing the client wrote
+		(nil, op, nil, p) := sframe(sfd);
+		t.asserteq(op, ws->Oclose, what + ": close sent");
+		t.asserteq(closecode(p), code, what + ": close code");
+		(m, err) = c.read();
+		t.assertseq(err, "closed", what + ": finished");
+		sfd = nil;	# the writer's write ends with the pipe
+		c = nil;
+	}
+}
+
 testServerGone(t: ref T)
 {
 	(c, sfd) := up(t);
@@ -628,6 +695,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ServerClosesBare", testServerClosesBare);
 	run("ClientCloses", testClientCloses);
 	run("ProtocolErrors", testProtocolErrors);
+	run("FragmentFlood", testFragmentFlood);
 	run("ServerGone", testServerGone);
 	run("Live", testLive);
 

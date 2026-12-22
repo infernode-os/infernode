@@ -24,13 +24,17 @@
 infmobile = 1
 
 # ── Telephony / SMS (devphone) ──────────────────────────────
-# #f is the radio device — only registered in mobile emu builds
-# (emu/iOS, emu/Android) and only bound here, where we know we have
-# a radio. Desktops don't get this; if they want telephony they
-# mount a phone's exported /phone over 9P (see lib/sh/profile +
-# docs/HELLAPHONE.md).
-mkdir /phone >[2] /dev/null
-bind -a '#f' /phone >[2] /dev/null
+# #f, the radio device, is bound on /phone by the login profile
+# (lib/sh/profile), which finds it on a phone, before the model is
+# started there.
+
+# ── Speech: the emulator's own engine ────────────────────────
+# A phone has no host programs for speechcmd(4) to run, so speech(4)'s
+# engine is #W (devspeech) whenever it has anything built in, though
+# the profile chose the host's (hosttype is Linux here).
+if {grep -s '^(stt whisper|tts flite)' '#W/ctl' >[2] /dev/null} {
+	echo engine '#W' > /mnt/speech/ctl >[2] /dev/null
+}
 
 # Bigger fonts for phone screens.
 #
@@ -78,10 +82,11 @@ bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold
 bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold.18.font >[2] /dev/null
 bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/unicode.sans.bold.24.font >[2] /dev/null
 bind /fonts/combined/unicode.48.font /fonts/combined/unicode.14.font >[2] /dev/null
-# Xenith's own faces (Go, Go Mono, Noto Serif) have no mobile
-# sizes yet: the 48 tier stands in for them as for the 14s.
+# Go, Go Mono and Noto Serif (every program's faces, Xenith's) have
+# no mobile sizes yet: the 48 tier stands in for them as for the 14s.
 for s in 14 16 18 {
 	bind /fonts/combined/unicode.sans.48.font /fonts/combined/go.$s.font >[2] /dev/null
+	bind /fonts/combined/unicode.sans.bold.48.font /fonts/combined/go.bold.$s.font >[2] /dev/null
 	bind /fonts/combined/unicode.sans.48.font /fonts/combined/serif.$s.font >[2] /dev/null
 	bind /fonts/combined/unicode.48.font /fonts/combined/gomono.$s.font >[2] /dev/null
 }

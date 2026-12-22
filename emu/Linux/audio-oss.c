@@ -373,8 +373,13 @@ setvolume(int fd, int what, int left, int right)
 		can = ~0;
 
 	DPRINT("setvolume fd%d %X can mix 0x%X (mask %X)\n", fd, what, (can & (1<<what)), can);
+	/*
+	 * A mixer without this control (osspd over a desktop's sound server
+	 * has pcm and igain, no mic) has nothing to set: the level is the
+	 * sound server's.  Refusing here refused the whole open.
+	 */
 	if(!(can & (1<<what)))
-		return 0;
+		return 1;
 	v = left | (right<<8);
 	if(ioctl(afd.ctl, MIXER_WRITE(what), &v) < 0)
 		return 0;

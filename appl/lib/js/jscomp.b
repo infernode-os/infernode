@@ -76,6 +76,7 @@ CFunc: adt {
 	allreg:	int;
 	src:	string;
 	curpos:	int;
+	npos:	int;	# words of pos in use: (pc, position) pairs
 	disps:	list of (int, int);	# using scopes: (disposal stack register, async)
 	evalctx0:	int;	# eval code: its caller's context
 	evalprivs0:	list of string;
@@ -1066,15 +1067,39 @@ emit(op: int)
 {
 	if(cs.nops == len cs.ops) {
 		a := array[2 * len cs.ops + 64] of int;
-		a[0:] = cs.ops[0:cs.nops];
+		o := cs.ops;
+		for(i := 0; i < cs.nops; i++)
+			a[i] = o[i];
 		cs.ops = a;
-		p := array[len a] of int;
-		p[0:] = cs.pos[0:cs.nops];
-		cs.pos = p;
 	}
-	cs.pos[cs.nops] = cs.curpos;
+	# its source position, where that changes: (pc, position) pairs.
+	# An operation's operands share its position, and often the
+	# operations of one expression do
+	k := cs.npos;
+	if(k == 0 || cs.pos[k-1] != cs.curpos) {
+		if(k == len cs.pos) {
+			p := array[2 * k + 64] of int;
+			q := cs.pos;
+			for(i := 0; i < k; i++)
+				p[i] = q[i];
+			cs.pos = p;
+		}
+		cs.pos[k] = cs.nops;
+		cs.pos[k+1] = cs.curpos;
+		cs.npos = k + 2;
+	}
 	cs.ops[cs.nops++] = op;
 }
+
+# The buffers a function's code is emitted into are copied from when it
+# is finished (finish), and kept here for the next function: a pair of
+# 2K arrays made and zeroed for each function was most of what a small
+# one allocated.  Functions inside one another each have their own.
+Nspare: con 8;
+spareops := array[Nspare] of array of int;
+sparepos := array[Nspare] of array of int;
+nspare := 0;
+
 
 e1(op, a: int)
 {
@@ -1436,9 +1461,17 @@ newcfunc(parent: ref CFunc, f: ref Node.Func, fs: ref CScope, src: string): ref 
 	c.node = f;
 	c.parent = parent;
 	c.scope = fs;
-	c.ops = array[256] of int;
-	c.pos = array[256] of int;
+	if(nspare > 0) {
+		c.ops = spareops[--nspare];
+		c.pos = sparepos[nspare];
+		spareops[nspare] = nil;
+		sparepos[nspare] = nil;
+	} else {
+		c.ops = array[256] of int;
+		c.pos = array[128] of int;
+	}
 	c.nops = 0;
+	c.npos = 0;
 	c.src = src;
 	c.allreg = -1;
 	return c;
@@ -1624,10 +1657,45 @@ lastparam(params: array of ref Node, name: string): int
 {
 	last := -1;
 	for(i := 0; i < len params; i++)
-		for(l := patnames(params[i], nil); l != nil; l = tl l)
-			if(hd l == name)
-				last = i;
+		if(patbinds(params[i], name))
+			last = i;
 	return last;
+}
+
+# whether name is among patnames(n, nil), with no list made: this is
+# asked for each parameter and each var of a function, of each of its
+# parameters
+patbinds(n: ref Node, name: string): int
+{
+	if(n == nil)
+		return 0;
+	pick x := n {
+	Ident =>
+		return x.name == name;
+	AssignPat =>
+		return patbinds(x.target, name);
+	Rest =>
+		return patbinds(x.arg, name);
+	ArrayPat =>
+		for(i := 0; i < len x.elems; i++)
+			if(patbinds(x.elems[i], name))
+				return 1;
+	ObjectPat =>
+		for(i := 0; i < len x.props; i++)
+			pick p := x.props[i] {
+			Prop =>
+				if(patbinds(p.value, name))
+					return 1;
+			Rest =>
+				if(patbinds(p.arg, name))
+					return 1;
+			}
+	* =>
+		for(l := patnames(n, nil); l != nil; l = tl l)
+			if(hd l == name)
+				return 1;
+	}
+	return 0;
 }
 
 isparamname(params: array of ref Node, name: string): int
@@ -1641,26 +1709,6 @@ storebind(b: ref Bind, r: int)
 		e3(Osetenv, 0, b.slot, r);
 	else if(b.reg != r)
 		e2(Omove, b.reg, r);
-}
-
-# a code's source positions as runs, (pc, position) pairs where the
-# position changes: an operation's operands share its position, and
-# often the operations of one expression do; a word for each doubled
-# the memory its operations take
-posruns(p: array of int, n: int): array of int
-{
-	k := 0;
-	for(i := 0; i < n; i++)
-		if(i == 0 || p[i] != p[i-1])
-			k++;
-	r := array[2 * k] of int;
-	k = 0;
-	for(i = 0; i < n; i++)
-		if(i == 0 || p[i] != p[i-1]) {
-			r[k++] = i;
-			r[k++] = p[i];
-		}
-	return r;
 }
 
 finish(id: ref Node, flen, nformal: int): ref Code
@@ -1677,8 +1725,16 @@ finish(id: ref Node, flen, nformal: int): ref Code
 	# words or more each, doubled as it grew; JSTOR's home page held 60 MB
 	# of them for 15000 compiled functions
 	c.ops = array[cs.nops] of int;
-	c.ops[0:] = cs.ops[0:cs.nops];
-	c.pos = posruns(cs.pos, cs.nops);
+	o := cs.ops;
+	for(oi := 0; oi < cs.nops; oi++)
+		c.ops[oi] = o[oi];
+	# (source positions as runs: a word for each operation doubled the
+	# memory its operations take)
+	c.pos = array[cs.npos] of int;
+	o = cs.pos;
+	for(oi = 0; oi < cs.npos; oi++)
+		c.pos[oi] = o[oi];
+	o = nil;
 	c.whole = cs.src;
 	c.consts = revv(cs.consts);
 	c.funcs = revcode(cs.funcs);
@@ -1704,6 +1760,7 @@ finish(id: ref Node, flen, nformal: int): ref Code
 	}
 	c.ics = array[cs.nic] of ref Shape;
 	c.icslot = array[cs.nic] of int;
+	c.icst = array[cs.nic] of {* => -1};
 	c.icproto = array[cs.nic] of int;
 	c.icgen = array[cs.nic] of int;
 	c.icref = array[cs.nic] of ref V;
@@ -1734,6 +1791,10 @@ finish(id: ref Node, flen, nformal: int): ref Code
 	# tree and every list emitting it built (GitHub's home page: 400 MB
 	# of 540 the realm's heap held)
 	cs.node = nil;
+	if(nspare < Nspare && len cs.ops <= 8192 && len cs.pos <= 8192) {
+		spareops[nspare] = cs.ops;
+		sparepos[nspare++] = cs.pos;
+	}
 	(cs.ops, cs.pos, cs.consts, cs.funcs, cs.handlers, cs.scopes, cs.decls) = (nil, nil, nil, nil, nil, nil, nil);
 	(cs.tmpls, cs.regexps, cs.lits, cs.labels, cs.finally) = (nil, nil, nil, nil, nil);
 	return c;
@@ -1838,12 +1899,14 @@ lazystub(f: ref Node.Func, extra: int): ref Code
 	for(p := cs; p != nil; p = p.parent)
 		if(p.flags & Cmodule)
 			ismod = 1;
-	c.lazy = ref Lazy(f, fs, fnscope, cs, extra, ismod, curtab);
+	c.lazy = ref Lazy(f, fs, fnscope, cs, extra, ismod, curtab, 0);
 	return c;
 }
 
 # compile a lazy function, in place, the first time it is called
 tlazy := 0;	# ms in lazycompile, for /env/jstime
+# of which: parsing the body, finding its scopes, making its code, keeping it (jspagecode.b)
+tlzparse, tlzscope, tlzcode, tlzkeep: int;
 nlazy := 0;
 
 lazycompile(c: ref Code)
@@ -1874,10 +1937,24 @@ sourcetab(src: string)
 lazycompile1(c: ref Code)
 {
 	l := c.lazy;
+	if(l.img) {
+		# compiled already, by the realm that made the image
+		imgfill(c, l.img - 1);
+		c.lazy = nil;
+		return;
+	}
+	if(l.node == nil) {
+		# of a script whose code is kept (jspagecode.b)
+		pgfill(c);
+		return;
+	}
 	f := l.node;
 	savedtab := curtab;
 	curtab = l.tab;
+	z0 := sys->millisec();
 	(body, err) := jsparse->parsebody(c.whole, f.bodypos, f.flags, l.ismod, l.tab);
+	z1 := sys->millisec();
+	tlzparse += z1 - z0;
 	if(err != nil) {
 		curtab = savedtab;
 		throwerr(SyntaxError, err);
@@ -1903,16 +1980,28 @@ lazycompile1(c: ref Code)
 		file := c.file;
 		spos := c.spos;
 		send := c.send;
+		pg := c.pg;
+		modid := c.modid;
+		z2 := sys->millisec();
+		tlzscope += z2 - z1;
 		nc := compilebody(nf, fs, l.parent, c.whole, nf.flags, l.extra);
+		z3 := sys->millisec();
+		tlzcode += z3 - z2;
 		*c = *nc;
 		c.src = nil;
 		c.file = file;
+		if(modid != 0)
+			setmodid(c, modid);	# (import.meta and import() in it are its module's)
 		c.spos = spos;
 		c.send = send;
 		if(file != nil)
 			for(i := 0; i < len c.funcs; i++)
 				setfile(c.funcs[i], file);
 		c.lazy = nil;
+		if(pg != nil) {
+			pgattach(c, pg);	# kept, for the session's later realms
+			tlzkeep += sys->millisec() - z3;
+		}
 	} exception e {
 	"*" =>
 		scopemap = savedmap;

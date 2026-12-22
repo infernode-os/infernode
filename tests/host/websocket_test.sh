@@ -82,7 +82,8 @@ done
 n=0
 live() {
     n=$((n+1))
-    with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "bind '#U*'$D/certs /lib/certs
+    # with every piece (tests/legacyrun.b): a bare emulator is in the core
+    with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh -c "bind '#U*'$D/certs /lib/certs
 wsurl='$1'
 wsrefused='${2:-}'
 /tests/websocket_test.dis -v" > "$D/out.$n" 2>&1

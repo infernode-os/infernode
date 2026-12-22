@@ -31,6 +31,8 @@ and whatever else picks the key:
 It is for scripts that must hand a stored password to a program that
 cannot ask factotum itself.
 The password goes to standard output in clear.
+With no key, or a key its protocol cannot answer for, it prints
+factotum's reason on standard error and fails.
 .SH EXAMPLES
 Store a key, then use it:
 .IP

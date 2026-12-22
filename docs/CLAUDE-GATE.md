@@ -240,7 +240,7 @@ serve script unsets it, and the gate refuses to start if it leaks through
 
 | key | value | meaning |
 |---|---|---|
-| `backend=` | `cli` | CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/llmsrv.sh`, which `lib/lucifer/boot.sh` runs, `lib/sh/profile` and `lib/sh/serve-profile` match `openai cli codex`). |
+| `backend=` | `cli` | CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/llmsrv.sh`, which `lib/sh/profile` runs, and `lib/sh/serve-profile`, match `openai cli codex`). |
 | `url=` | `http://127.0.0.1:11435/v1` | Override port via `CLAUDE_GATE_PORT` (gate) + `CLAUDE_GATE_URL` (llmctl). |
 | `model=` | `sonnet` \| `opus` \| `haiku` | Aliases pass straight to the CLI; full `claude-*` ids also work. |
 
@@ -251,6 +251,11 @@ serve script unsets it, and the gate refuses to start if it leaks through
   `CLAUDE_GATE_SESSIONS=0`) is replayed as text into a new session. A kept
   session is the CLI's view of the conversation: compaction in llmsrv
   changes the history, so the request after it starts a new session.
+- **Not as root.** The CLI refuses `--dangerously-skip-permissions`
+  (what the gate's `bypassPermissions` passes) under root or sudo, so a
+  gate started as root, as in most containers, cannot start a turn. The
+  gate logs the CLI's standard error (`cli: ...`) and says so; run it as
+  an ordinary user (`tests/charon/agent/run.py` does, as `GATE_USER`).
 - **`temperature`/`max_tokens` are accepted and ignored** — current Anthropic
   models don't take sampling params, and the CLI owns generation limits.
 - The gate strips the SDK's `mcp__nerva__` prefix from tool names so the

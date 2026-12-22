@@ -83,15 +83,12 @@ or, for an account not yet given the new form, the old, the password's
 is 2 for the new form and 1 for the old.
 .TP
 .I suite
-is 1 or 2.
-Suite 1 is ChaCha20 as the keystream, SHA-256 as the hash H and ML-KEM-768,
-with a group of 2048 bits or more.
-Suite 2 is AES-256 in counter mode (as GCM runs it), SHA-384 and ML-KEM-1024
+is 2: AES-256 in counter mode (as GCM runs it), SHA-384 and ML-KEM-1024
 (CNSA 2.0's key establishment), with a group of 3072 bits or more.
-A client in CNSA mode (\f5/env/cnsamode\fP set) offers and takes only suite 2,
-and a CA in CNSA mode refuses suite 1, saying so.
-A CA not in CNSA mode takes either.
-In CNSA mode the CA's own key must be ML-DSA-87 with a modulus of 3072 bits or more
+It is the only suite.
+Suite 1 (ChaCha20, SHA-256, ML-KEM-768, 2048 bits) is refused by both ends,
+each saying the other must be updated.
+The CA's own key must be ML-DSA-87 with a modulus of 3072 bits or more
 (the CA refuses to sign with another, and the client refuses a CA's key,
 modulus or certificate that is not: ML-DSA-87, SHA-384 or SHA-512, 3072 bits).
 .TP
@@ -107,10 +104,10 @@ These are the only groups.
 Both ends have them, and neither takes a modulus or a generator from the
 other: a client that took them from whoever answered could be sent a modulus of 2,
 which made the secret one of two values and the sender the signer.
-The CA chooses the group: 14 for suite 1 and 15 for suite 2, or a larger one if
+The CA chooses the group: 15, or a larger one if
 .IR logind (8)
 was told to.
-The client refuses a number not on the list, and a group smaller than its suite allows.
+The client refuses a number not on the list, and a group smaller than 15.
 The top 64 bits of each prime are ones, which matters below.
 .TP
 .I Nc, Ns
@@ -211,7 +208,7 @@ HKDF is RFC 5869's;
 is the first 32 bytes and
 .I nonce
 the last 12.
-The stream is the one the suite's AEAD (ChaCha20-Poly1305, AES-256-GCM)
+The stream is the one the suite's AEAD (AES-256-GCM)
 encrypts with, so
 .B mask
 is that AEAD's ciphertext with its tag left off, and applied twice gives
@@ -379,15 +376,14 @@ by
 .B secrets
 in
 .IR security-ssl (2).
-For an account of the old form the client then sends the account's secret of
-the new form, which the CA stores in place of the old: an account is moved at
-its next login, with no change of password, and only by an end that has proved
-it has the password.
-In CNSA mode the CA answers an account of the old form as it answers a wrong
-password (saying why on its console), and the client refuses a reply whose form
-is 1: such an account is logged in to once outside the mode, or given a new
-secret with
-.IR changelogin (8).
+An account of the old form is not moved here: the CA answers it as it
+answers a wrong password (saying why on its console), and the client refuses a
+reply whose form is 1.
+Such an account is given a new secret with
+.IR changelogin (8),
+or with
+.IR passwd (1)
+and the old password.
 The form says to anybody who gives the name that an account of the old form is
 there, until its next login (a name with no account is answered with form 2, as
 an account of the new form is).

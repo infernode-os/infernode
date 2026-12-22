@@ -20,7 +20,65 @@ or
 .BR FAIL ,
 followed by a stable check identifier.
 .PP
-The server and agent profiles require CNSA strict mode.  All profiles reject an
+.B CRYPTO-CNSA
+checks the core: it fails if there is no
+.B /lib/sh/core
+.RI ( legacy (2)),
+the record, and on a running machine it lists
+.BR /dis/lib/crypt/group ,
+.BR sig ,
+.B suite
+and
+.B proto
+in its own name space and fails unless they hold exactly the pieces the
+record names
+.RB ( corepieces ),
+saying what they hold.
+The name space is what is checked; there is no flag beside it.
+.PP
+.B CRYPTO-PROCS
+checks every process of a running machine against that record, by its
+.BR status
+and
+.B ns
+in
+.BR /prog
+(the classification is
+.BR /lib/sh/cryptoclass ,
+an
+.IR awk (1)
+program).
+A process is in the core when nothing is bound or mounted on
+.B /dis/lib/crypt
+or beneath it.
+It is an exception when
+.BI /dis/legacy/crypt/ x
+is bound after
+.BI /dis/lib/crypt/ x
+for each of
+.BR group ,
+.BR sig ,
+.B suite
+and
+.BR proto ,
+as
+.IR legacy (2)
+binds them, and nothing else is there; then it must be a module
+.B /lib/sh/core
+lists as an exception (a process started by one inherits its name space,
+and is held to the list by its own module's name).
+A directory's own line, which the kernel prints for the directory a union
+was made on, counts as neither.
+Each process that fails is named, with its pid, its module and why: the
+legacy pieces bound by a program that is not an exception, the legacy pieces
+on only some of the four directories, or something else on
+.BR /dis/lib/crypt .
+Both kernels' forms of
+.B ns
+are read.
+A process can change its own name space; this is how an operator sees that
+none has beyond what the record allows.
+All profiles reject an
 anonymous remote LLM configuration, missing configured key files, an anonymous
 LLM export mode, and a visible
 .BR /mnt/keys .
@@ -49,17 +107,17 @@ Inferno shell implementation.
 .B /lib/ndb/llm
 LLM backend and remote-mount authentication configuration.
 .TP
-.B /env/cnsamode
-CNSA strict-mode policy for authentication between nodes.
-TLS has its own,
-.BR /env/cnsatls ,
-which this command does not check: public servers do not offer the
-CNSA group, so strict TLS is a choice for networks whose servers are all
-your own.
+.B /lib/sh/core
+the record: the core's pieces, and the exceptions.
+.TP
+.B /lib/sh/cryptoclass
+the classification of one process, for
+.BR CRYPTO-PROCS .
 .TP
 .B /env/SERVE_LLM_AUTH
 Headless LLM export authentication policy, when applicable.
 .SH SEE ALSO
 .IR nsaudit (1),
+.IR legacy (2),
 .IR listen (1),
 .IR mount (1)

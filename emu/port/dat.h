@@ -123,7 +123,6 @@ struct Chan
 	int	uri;			/* union read index */
 	int	dri;			/* devdirread index */
 	ulong	mountid;
-	int	mflag;			/* flags of mount entry used to reach this channel */
 	Mntcache *mcp;			/* Mount cache pointer */
 	Mnt		*mux;		/* Mnt for clients using me for messages */
 	void*	aux;		/* device specific data */
@@ -260,6 +259,7 @@ struct Mnt
 	Mnt*	list;		/* Free list */
 	int	flags;		/* cache */
 	int	msize;		/* data + IOHDRSZ */
+	int	deaf;		/* a dying Prog's call went unanswered: the next is not waited for (devmnt.c) */
 	char	*version;			/* 9P version */
 	Queue	*q;		/* input queue */
 };

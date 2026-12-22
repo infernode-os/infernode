@@ -128,7 +128,7 @@ dirwin_cfg := array[] of {
 	"frame .mbar",
 	"menubutton .mbar.opt -text {Options} -menu .opt",
 	"pack .mbar.opt -side left",
-	"pack .fc.scroll -side right -fill y",
+	"pack .fc.scroll -side left -fill y",
 	"pack .fc.c -fill both -expand 1",
 	"pack .mbar -fill x",
 	"pack .fc -fill both -expand 1",

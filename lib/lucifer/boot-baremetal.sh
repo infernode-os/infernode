@@ -1,5 +1,5 @@
-# A board's entry to the boot: os/init/profile (built into the kernel
-# image) runs this from the card, in the background of the serial
+# A board's entry to the boot: the login profile (lib/sh/profile, built
+# into the kernel image) runs this from the card, in the background of the serial
 # console's shell.  The boot itself is lib/lucifer/boot.sh, the one
 # every build runs; it knows a board ($emuhost unset) and does a
 # board's part there: the desktop's name space narrowed, the

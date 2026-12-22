@@ -12,6 +12,7 @@ include "tk.m";
 	t: ref Tk->Toplevel;
 
 include	"tkclient.m";
+include "lucitheme.m";
 	tkclient: Tkclient;
 
 WmMemory: module
@@ -33,6 +34,7 @@ Arena: adt
 	tag:	string;
 	tagsz: string;
 	taghw:	string;
+	tagtr:	string;	# the limit's trough
 	tagiu:	string;
 };
 a := array[10] of Arena;
@@ -104,6 +106,8 @@ realinit(ctxt: ref Draw->Context)
 			return;
 		}
 		tkclient->wmctl(t, s);
+		if(s == "retheme")
+			barcolours(n);
 	pid = <-tick =>
 		update(mfd);
 		for(i := 0; i < n; i++) {
@@ -163,24 +167,48 @@ initdraw(n: int): int
 	maxx += sc(5);
 	y = sc(15);
 	for(i = 0; i < n; i++) {
-		s := sys->sprint(".c create rectangle %d %d %d %d -fill white", maxx, y+sc(4), sc(230), y+sc(8));
-		cmd(t, s);
-		s = sys->sprint(".c create rectangle %d %d %d %d -fill white", maxx, y+sc(4), sc(230), y+sc(8));
+		s := sys->sprint(".c create rectangle %d %d %d %d", maxx, y+sc(4), sc(230), y+sc(8));
+		a[i].tagtr = cmd(t, s);
+		s = sys->sprint(".c create rectangle %d %d %d %d", maxx, y+sc(4), sc(230), y+sc(8));
 		a[i].taghw = cmd(t, s);
-		s = sys->sprint(".c create rectangle %d %d %d %d -fill red", maxx, y+sc(4), sc(230), y+sc(8));
+		s = sys->sprint(".c create rectangle %d %d %d %d", maxx, y+sc(4), sc(230), y+sc(8));
 		a[i].tag = cmd(t, s);
 		s = sys->sprint(".c create text %d %d -anchor e -text {%s}", sc(230), y - sc(2), sizestr(a[i].limit));
 		cmd(t, s);
 		s = sys->sprint(".c create text %d %d -anchor w -text {%s}", maxx, y - sc(2), string a[i].size);
 		a[i].tagsz = cmd(t, s);
-		s = sys->sprint(".c create text %d %d -fill red -anchor w -text {%d}", sc(120), y - sc(2), a[i].allocs-a[i].frees);
+		s = sys->sprint(".c create text %d %d -anchor w -text {%d}", sc(120), y - sc(2), a[i].allocs-a[i].frees);
 		a[i].tagiu = cmd(t, s);
 		a[i].y = y;
 		y += sc(20);
 	}
 	cmd(t, ".c configure -height "+string y);
+	barcolours(n);
 	cmd(t, "update");
 	return maxx;
+}
+
+# The bars in the theme's colours (white was invisible on a light one),
+# again at each theme switch: the pool's limit as a progress bar's
+# ground, its high water mark a line's colour, what is in use red, its
+# count in a red that reads as text.
+barcolours(n: int)
+{
+	(trough, hw, used, usedtext) := ("white", "white", "red", "red");
+	lucitheme := load Lucitheme Lucitheme->PATH;
+	if(lucitheme != nil){
+		th := lucitheme->gettheme();
+		trough = tkcol(th.progbg);
+		hw = tkcol(th.border);
+		used = tkcol(th.red);
+		usedtext = tkcol(lucitheme->readable(th.red, th.bg));
+	}
+	for(i := 0; i < n; i++){
+		cmd(t, ".c itemconfigure "+a[i].tagtr+" -fill "+trough);
+		cmd(t, ".c itemconfigure "+a[i].taghw+" -fill "+hw);
+		cmd(t, ".c itemconfigure "+a[i].tag+" -fill "+used);
+		cmd(t, ".c itemconfigure "+a[i].tagiu+" -fill "+usedtext);
+	}
 }
 
 sizestr(n: int): string
@@ -265,4 +293,9 @@ cmd(top: ref Tk->Toplevel, s: string): string
 	if (e != nil && e[0] == '!')
 		sys->print("memory: tk error on '%s': %s\n", s, e);
 	return e;
+}
+
+tkcol(c: int): string
+{
+	return sys->sprint("#%06xff", (c >> 8) & 16rFFFFFF);
 }

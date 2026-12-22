@@ -33,6 +33,8 @@ include "wgutils.m";
 # server's chain verified against the system's roots, its name against
 # the certificate.  It was the SSL 3.0 client, with which a server that
 # had no key or certificate could finish a handshake.
+include "legacy.m";
+
 include "webclient.m";
 	webclient: Webclient;
 
@@ -192,10 +194,9 @@ connect(c: ref Fid, r: ref Req, donec: chan of ref Fid)
 		if(u.scheme == Url->HTTPS) {
 			usessl = 1;
 			if(webclient == nil) {
-				wc := load Webclient Webclient->PATH;
-				werr := "cannot load " + Webclient->PATH;
-				if(wc != nil)
-					werr = wc->init();
+				lr := chan of (Webclient, string);
+				spawn legacyweb(lr);
+				(wc, werr) := <-lr;
 				if(werr != nil) {
 					mrep = W->usererr(r, "https: " + werr);
 					break redirloop;
@@ -626,4 +627,27 @@ hashname(uname: string) : string
 		hash = (hash << 7) + uname[i];
 	}
 	return sys->sprint(cachedir + "/%.8ux", hash); 
+}
+
+# webget is an exception to the core (/lib/sh/core) for https: the
+# public web has not moved to CNSA's TLS.  The HTTP client, and the TLS
+# under it, are loaded in a process with the legacy pieces (legacy(2)),
+# and so speak them; webget's own name space keeps the core.
+legacyweb(r: chan of (Webclient, string))
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= (nil, "cannot load " + Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= (nil, e);
+		return;
+	}
+	wc := load Webclient Webclient->PATH;
+	if(wc == nil) {
+		r <-= (nil, "cannot load " + Webclient->PATH);
+		return;
+	}
+	r <-= (wc, wc->init());
 }

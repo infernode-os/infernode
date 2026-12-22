@@ -47,7 +47,7 @@ fi
 
 # glyphs STEP: how many icons the top row of STEP's screenshot shows,
 # as runs of columns, across the glyphs' band (y 32 to 60), with pixels
-# unlike the background
+# unlike the background, right of the scroll bar
 glyphs() {
 	python3 -I - "$D/$1.img" <<'PY'
 import sys
@@ -55,7 +55,8 @@ sys.path.insert(0, 'tools')
 import p9img2png
 im = p9img2png.load(sys.argv[1])
 bg = im.px(20, 80)
-cols = [any(im.px(x, y) != bg for y in range(32, 61)) for x in range(8, 460)]
+# from past the scroll bar, on the left
+cols = [any(im.px(x, y) != bg for y in range(32, 61)) for x in range(30, 460)]
 runs, prev, gap = 0, False, 99
 for c in cols:
     if c and not prev and gap > 6:

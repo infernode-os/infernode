@@ -186,7 +186,9 @@ agentview(c: ref NsConstruct->Capabilities, kind: int, args: list of string, rc:
 	Kchild =>
 		err = nsc->restrictchildns(c, 0);
 	Knested =>
-		err = nsc->restricttoolns(c);
+		# the spawn tool's call, as tools9p makes it: a subagent is
+		# made from inside one, which serves it a place for its views
+		err = nsc->restricttoolns(caps("spawn" :: c.tools, c.paths));
 		before := view();
 		if(err == nil)
 			err = nsc->restrictchildns(c, 0);

@@ -121,8 +121,37 @@ lookup(s: string): array of byte
 
 points(w: string, lang: string): array of byte
 {
-	if(!known(lang) || len w < MINWORD)
+	return pointslim(w, lang, 0, 0, 0);
+}
+
+pointslim(w: string, lang: string, minword, minl, minr: int): array of byte
+{
+	if(minword <= 0)
+		minword = MINWORD;
+	if(minl <= 0)
+		minl = MINLEFT;
+	if(minr <= 0)
+		minr = MINRIGHT;
+	if(!known(lang) || len w < minword)
 		return nil;
+	brk := points0(w);
+	if(brk == nil)
+		return nil;
+	r := array[len brk] of {* => byte 0};
+	any := 0;
+	for(i := minl; i <= len brk - minr; i++)
+		if(int brk[i]) {
+			r[i] = byte 1;
+			any = 1;
+		}
+	if(!any)
+		return nil;
+	return r;
+}
+
+# every place the patterns allow in w, whatever the limits
+points0(w: string): array of byte
+{
 	lw := "";
 	for(i := 0; i < len w; i++) {
 		c := w[i];
@@ -153,7 +182,7 @@ liang(w: string): array of byte
 	for(el := exceptions; el != nil; el = tl el)
 		if((hd el).t0 == w) {
 			e := (hd el).t1;
-			for(i := MINLEFT; i <= n - MINRIGHT; i++)
+			for(i := 1; i < n; i++)
 				brk[i] = e[i];
 			return brk;
 		}
@@ -169,7 +198,7 @@ liang(w: string): array of byte
 					v[i+k] = p[k];
 		}
 	# v[k] is the place before d[k]: before w[m] is v[m+1]
-	for(m := MINLEFT; m <= n - MINRIGHT; m++)
+	for(m := 1; m < n; m++)
 		if(int v[m+1] & 1)
 			brk[m] = byte 1;
 	return brk;
@@ -181,6 +210,11 @@ isletter(c: int): int
 }
 
 hyphenate(s: string, lang: string): string
+{
+	return hyphenatelim(s, lang, 0, 0, 0);
+}
+
+hyphenatelim(s: string, lang: string, minword, minl, minr: int): string
 {
 	if(!known(lang))
 		return s;
@@ -202,7 +236,7 @@ hyphenate(s: string, lang: string): string
 		alone := (i == 0 || !wordchar(s[i-1])) && (j == len s || !wordchar(s[j]));
 		brk: array of byte;
 		if(alone && !(w[0] >= 'A' && w[0] <= 'Z'))
-			brk = points(w, lang);
+			brk = pointslim(w, lang, minword, minl, minr);
 		for(k := 0; k < len w; k++) {
 			if(brk != nil && int brk[k]) {
 				out[len out] = 16rAD;

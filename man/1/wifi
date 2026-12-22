@@ -35,6 +35,9 @@ wifi \- the wireless interface: what it is joined to, what is in range, joining 
 .I ifc
 ]
 .B -n
+[
+.B -f
+]
 .B join
 .I essid
 .br
@@ -44,6 +47,13 @@ wifi \- the wireless interface: what it is joined to, what is in range, joining 
 .I ifc
 ]
 .B leave
+.br
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B auto
 .br
 .B wifi known
 .br
@@ -88,6 +98,14 @@ seconds (default 6) and prints one line per network, strongest first:
 .I "signal channel security essid".
 A network seen through several access points is listed once, by its
 strongest; a hidden one, which cannot be joined by name, is left out.
+An open and a protected network of one name are two lines: a name says
+nothing of who runs a network, and anyone in range can offer an open
+one under a name this machine has a key for.
+A name with a control character in it, or longer than 802.11's 32
+bytes, is left out, and is refused by
+.B join
+and
+.BR forget .
 .TP
 .BI join " essid"
 Reads the passphrase from the first line of standard input (never an
@@ -116,7 +134,15 @@ for
 waits up to 90 seconds for its group key, and, if IP has no address on
 the interface, starts
 .B "dhcp -m"
-on it. With
+on it. If the radio was joined to another network before (or to none),
+the IP interfaces on
+.I ifc
+are unbound first and the DHCP clients holding their
+.B ctl
+stopped, so that the address is the new network's: a client left
+running keeps the old network's address until its renewal goes
+unanswered and its rebinding is refused, which with a day's lease is
+hours. A join to the network the radio holds keeps its lease. With
 .BR -r ,
 the network is also written to
 .BR /n/dos/wifi ,
@@ -131,6 +157,33 @@ An open network: no supplicant and no key. The driver is told
 .B "crypt off"
 and the network's name, the association is waited for (30 seconds),
 and an address asked for as above.
+If factotum holds a key for
+.IR essid ,
+the join is refused: the key is a protected network's, and an open one
+of its name is another network (a neighbour's, or an imitation set up
+to be joined in its place), on which everything is sent in clear.
+.B -f
+joins it all the same;
+.B forget
+drops the key.
+.TP
+.B auto
+Joins a network factotum holds a key for, if the radio is not joined
+already: scans as
+.B scan
+does, and joins the strongest protected network in range that
+.B known
+lists, as
+.B join
+does with nothing on standard input, trying the next if one fails.
+An open network is never chosen, whatever its name.
+It does nothing if the radio is joined, or if a supplicant is at work on
+a network that is in range (the join at boot for the network on the
+card, say: two supplicants on one radio and neither finishes); one at
+work on a network not in range is replaced.
+The login runs it on a board once the login screen has put secstore's
+keys in factotum, so that a network kept in secstore is joined without
+asking.
 .TP
 .B known
 The networks factotum holds a key for, one a line.

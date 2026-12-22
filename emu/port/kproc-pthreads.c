@@ -219,6 +219,21 @@ oshostintr(Proc *p)
 		pthread_kill(os->self, SIGUSR1);
 }
 
+/*
+ * a signal to p's thread: the profiler's, to read where its compiled
+ * code is (Linux/os.c's procpc)
+ */
+int
+osprocsignal(Proc *p, int sig)
+{
+	Osdep *os;
+
+	os = p->os;
+	if(os == nil || os->self == 0)
+		return -1;
+	return pthread_kill(os->self, sig);
+}
+
 void
 osblock(void)
 {

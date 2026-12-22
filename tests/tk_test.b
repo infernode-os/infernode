@@ -562,8 +562,11 @@ testForegroundRendered(t: ref T)
 	H: con 70;
 	cmds := array[] of {
 		sys->sprint(". configure -background #%.6x", GLYPHBG),
-		sys->sprint("text .t -width 190 -height 24 -borderwidth 0 -highlightthickness 0 -background #%.6x -foreground #cccccc", GLYPHBG),
-		sys->sprint("label .l -text HHHH -borderwidth 0 -background #%.6x -foreground #cccccc", GLYPHBG),
+		# in AAFONT, whose hinted stems have pixels of the full colour:
+		# Go, Tk's default, antialiases its 14-pixel stems over two
+		# columns, and has almost none
+		sys->sprint("text .t -width 190 -height 24 -borderwidth 0 -highlightthickness 0 -font %s -background #%.6x -foreground #cccccc", AAFONT, GLYPHBG),
+		sys->sprint("label .l -text HHHH -borderwidth 0 -font %s -background #%.6x -foreground #cccccc", AAFONT, GLYPHBG),
 		"pack .t .l",
 		".t insert end HHHH",
 		sys->sprint(". configure -width %d -height %d", W, H),

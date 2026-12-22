@@ -34,11 +34,13 @@ implement Rcpu;
 # serves its terminal's whole name space, fonts among it, at /mnt/term;
 # this serves the fonts alone, at the place they have here.
 #
-#	fonts/			/fonts, bound read-only
+#	fonts/			a read-only export of /fonts
 #
 
 include "sys.m";
 	sys: Sys;
+
+include "legacy.m";
 
 include "draw.m";
 	draw: Draw;
@@ -56,6 +58,8 @@ include "factotum.m";
 
 include "rconnect.m";
 	rcon: Rconnect;
+
+include "memfs.m";
 
 Rcpu: module
 {
@@ -109,23 +113,26 @@ fail(s: string)
 init(ctxt: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	drawctxt = ctxt;
 	ending = chan[1] of int;
 	stderr = sys->fildes(2);
 	arg := load Arg Arg->PATH;
 	arg->init(args);
-	arg->setusage("rcpu [-k keypattern] [-u user] [-h host] [-c cmd arg ...]");
+	arg->setusage("rcpu [-k keypattern] [-u user] [-h host] [-d dir] [-c cmd arg ...]");
 	keyspec := "";
 	host := readenv("cpu");
 	cmd: list of string;
 	dir := "";
 	cflag := 0;
+	tflag := 0;
 	while(!cflag && (o := arg->opt()) != 0)
 		case o {
 		'k' =>	keyspec += " "+arg->earg();
 		'u' =>	keyspec += " user="+arg->earg();
 		'h' =>	host = arg->earg();
 		'd' =>	dir = arg->earg();
+		't' =>	tflag = 1;
 		'c' =>
 			cmd = arg->argv();
 			if(cmd == nil)
@@ -135,6 +142,18 @@ init(ctxt: ref Draw->Context, args: list of string)
 		}
 	if(!cflag && arg->argv() != nil)
 		arg->usage();
+	if(tflag){
+		# the tree alone, served on standard input to whoever is there,
+		# as it is to a cpu server: no connection made, no command run
+		fd := sys->fildes(sys->dup(0, -1));
+		null := sys->open("/dev/null", Sys->OREAD);
+		if(fd == nil || null == nil)
+			fail(sys->sprint("-t: %r"));
+		sys->dup(null.fd, 0);
+		null = nil;
+		session(fd);
+		return;
+	}
 	if(host == nil)
 		fail("no host: -h host, or $cpu");
 	title = "rcpu "+host;
@@ -164,6 +183,12 @@ init(ctxt: ref Draw->Context, args: list of string)
 	(fd, nil, err) := rcon->connect(host, keyspec, script);
 	if(fd == nil)
 		fail(err);
+	session(fd);
+}
+
+# The tree served on the connection until the far end hangs up.
+session(fd: ref Sys->FD)
+{
 	# the tree once there is a connection to serve it on: the server's
 	# mount waits for its answers until then
 	sys->pctl(Sys->FORKNS, nil);
@@ -201,11 +226,34 @@ readenv(name: string): string
 	return string b[0:n];
 }
 
-# the tree served to the far end: directories made in a scratch place of
-# this name space's own, each a #s of its own with its files in it
+# The tree served to the far end: directories, each a #s of its own with
+# its files in it, in a file system that is this session's alone and
+# held in memory (memfs(4)), mounted in this name space (forked for the
+# session) and nowhere else.  They were host directories,
+# /tmp/rcpu.<pid> and its mnt, made read-only: the export serves as
+# their owner, so the far end gave mnt its write permission back with a
+# wstat and made files of any size and name under it on this machine's
+# disk, and renamed the tree itself to any free name in /tmp, where it
+# then stayed.  What the far end makes, renames or removes now is in
+# the memory file system: at most Treesize bytes of it, gone with the
+# session, and nothing of the host's.
+Treesize: con 64*1024;
+Treeat: con "/tmp";	# covered in this name space alone; nothing here uses it
+
 mktree(): string
 {
-	root := "/tmp/rcpu."+string sys->pctl(0, nil);
+	memfs := load MemFS MemFS->PATH;
+	if(memfs == nil)
+		fail(sys->sprint("cannot load %s: %r", MemFS->PATH));
+	if((e := memfs->init()) != nil)
+		fail(e);
+	mfd := memfs->newfs(Treesize);
+	if(mfd == nil)
+		fail(sys->sprint("memfs: %r"));
+	if(sys->mount(mfd, nil, Treeat, Sys->MREPL|Sys->MCREATE, nil) < 0)
+		fail(sys->sprint("mount memfs on %s: %r", Treeat));
+	mfd = nil;
+	root := Treeat;
 	{
 		mktree1(root);
 	} exception {
@@ -264,7 +312,7 @@ lifewatch(fd: ref Sys->FD, root: string, pidc: chan of int)
 
 mktree1(root: string)
 {
-	for(d := list of {"", "/fd", "/dev", "/mnt", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
+	for(d := list of {"/fd", "/dev", "/mnt", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
 		if(sys->create(root + hd d, Sys->OREAD, Sys->DMDIR|8r700) == nil && sys->stat(root + hd d).t0 < 0)
 			fail(sys->sprint("cannot make %s: %r", root + hd d));
 	for(d = list of {"/fd", "/dev", "/mnt/cpunote", "/env"}; d != nil; d = tl d)
@@ -289,29 +337,50 @@ mktree1(root: string)
 		fail(sys->sprint("file2chan: %r"));
 	spawn statusserve(st, pidc);
 	helpers = <-pidc :: helpers;
-	# this machine's fonts, for a program there to choose; read-only
+	# this machine's fonts, for a program there to choose: lent to be read
 	if(sys->stat("/fonts").t0 >= 0
 	&& sys->create(root+"/fonts", Sys->OREAD, Sys->DMDIR|8r500) != nil)
-		sys->bind("/fonts", root+"/fonts", Sys->MREPL|Sys->MREADONLY);
-	# the far end makes nothing on this machine's disk: the two
-	# directories that are the scratch place's own are made read-only
+		lend("/fonts", root+"/fonts");
+	# The far end makes nothing on this machine's disk: the directories
+	# are the memory file system's (mktree).  Its own two are read-only
+	# all the same, for a far end that only blunders.
 	ro := sys->nulldir;
 	ro.mode = Sys->DMDIR|8r500;
 	sys->wstat(root+"/mnt", ro);
 	sys->wstat(root, ro);
 }
 
+# A tree lent to be read is a read-only export of it (export(2),
+# Sys->EXPREADONLY) mounted at at: the export refuses every change,
+# and the session's own export serves that mount beneath its root.
+# It is made in a copy of the name space taken before the mount, so it
+# holds no mount of itself, and ends when the mount goes.
+lend(src, at: string)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return;
+	done := chan of int;
+	spawn lender(src, p[0], done);
+	p[0] = nil;
+	if(<-done)
+		sys->mount(p[1], nil, at, Sys->MREPL, nil);
+}
+
+lender(src: string, fd: ref Sys->FD, done: chan of int)
+{
+	ok := sys->pctl(Sys->FORKNS|Sys->NEWENV, nil) >= 0
+		&& sys->export(fd, src, Sys->EXPASYNC|Sys->EXPREADONLY) >= 0;
+	fd = nil;
+	done <-= ok;
+}
+
 rmtree(root: string)
 {
-	for(l := list of {"/fd", "/dev", "/mnt/cpunote", "/env"}; l != nil; l = tl l)
+	for(l := list of {"/fd", "/dev", "/mnt/cpunote", "/env", "/fonts"}; l != nil; l = tl l)
 		sys->unmount(nil, root + hd l);
-	d := sys->nulldir;
-	d.mode = Sys->DMDIR|8r700;
-	sys->wstat(root, d);
-	sys->wstat(root+"/mnt", d);
-	sys->unmount(nil, root+"/fonts");
-	for(l = list of {"/fd", "/dev", "/mnt/cpunote", "/mnt", "/env", "/fonts", ""}; l != nil; l = tl l)
-		sys->remove(root + hd l);
+	# the memory file system goes with its mount: nothing to remove
+	sys->unmount(nil, root);
 }
 
 file(dir, name: string, in, out: ref Sys->FD)
@@ -1044,4 +1113,20 @@ timer(c: chan of int, ms: int)
 {
 	sys->sleep(ms);
 	c <-= 1;
+}
+
+# rcpu is an exception to the core (/lib/sh/core): 9front speaks dp9ik and TLS-PSK, which are not CNSA's.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "rcpu: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "rcpu: %s\n", e);
+		raise "fail:legacy";
+	}
 }

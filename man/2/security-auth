@@ -149,15 +149,13 @@ that
 .IR ssl (3)
 should not be used at all on a connection.
 .PP
-In CNSA mode
-.RB ( /env/cnsamode ;
-see
-.IR security-login (2))
-.BR client ,
+.BR Client ,
 .B server
 and
 .B auth
-refuse a key file that is not the mode's before anything is sent on the connection,
+refuse a key file that is not CNSA 2.0's (see
+.IR security-login (2))
+before anything is sent on the connection,
 with the reason
 .B cnsakey
 gives.

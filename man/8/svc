@@ -16,6 +16,9 @@ svc: auth, debug, net, registry, rstyx, styx \- start Inferno network services
 .B -k
 .I keyfile
 ] [
+.B -u
+.I user
+] ... [
 .I addr
 ]
 .br
@@ -80,11 +83,29 @@ names a key file other than the default) and encrypted with AES-256-GCM.
 serves it without authentication or encryption, for a network nobody else is on.
 A client that cannot authenticate is refused, and so is one asking for no
 encryption.
-Whoever is served may stop, read and kill any Prog of this machine:
-it is
-.IR prog (3)'s
+An authenticated client is served only if it is the user
+.I debug
+was started by (the name in
+.BR /dev/user );
+each
+.B -u
+names one more user to serve.
+Any other user the signer certifies is refused, and the refusal is
+written to standard error.
+With
+.B -A
+there are no names, and everyone who can reach
+.I addr
+is served.
+Whoever is served may stop, read and kill any Prog of this machine
+.RI ( prog (3)'s
 .B dbgctl
-given to them.
+is given to them), and may put a module in
+.B up
+and start it: it runs as the user
+.I debug
+was started by, with that user's name space, files and keys.
+Serving a user is giving them that user's login.
 The emulator must have been started with
 .B -D
 (see

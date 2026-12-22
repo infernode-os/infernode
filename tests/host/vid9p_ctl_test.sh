@@ -46,7 +46,7 @@ mkdir -p "$W"
 EMUPID=
 trap '[ -n "$EMUPID" ] && kill $EMUPID 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$W"' EXIT
 E=/tmp/$N
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport 2)
 PORT2=$((PORT + 1))
 
 # a clip of 8 grey frames, 64x48, and two files whose headers lie
@@ -76,13 +76,14 @@ HUGE='#'
 if [ -f "$W/huge.y4m" ] && [ "$(wc -c < "$W/huge.y4m")" -gt 3000000000 ]; then HUGE=; fi
 
 cat > "$W/run.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 mkdir -p /n/v /n/x /n/live /n/rep /n/big /n/bigr /n/nonull /n/huge
 mount {vid9p $E/c.y4m} /n/v
-listen -A tcp!127.0.0.1!$PORT {export /n/v}
-sleep 1
-mount -A tcp!127.0.0.1!$PORT /n/x
+fn exportsrv { listen -A \$1 {export /n/v} }
+announce $PORT exportsrv
+mount -A tcp!127.0.0.1!\$port /n/x
 ls -l /n/x/0/ctl > $E/ls
 cat /n/x/0/ctl > $E/help
 echo 'play touch $W/PWNED' > /n/x/0/ctl >[2] $E/e.play
@@ -116,9 +117,10 @@ unmount /n/live
 unmount /n/rep
 unmount /n/big
 unmount /n/bigr
-listen -A tcp!127.0.0.1!$PORT2 {/dis/vid9p.dis -w 2 -r $E/c.y4m}
-sleep 1
+fn vidsrv { listen -A \$1 {/dis/vid9p.dis -w 2 -r $E/c.y4m} }
+announce $PORT2 vidsrv
 ps | grep -i vid9p > $E/ps.before
+echo \$port > $E/port2
 echo ready > $E/ready
 while {! ftest -e $E/go} {sleep 1}
 sleep 1
@@ -130,6 +132,7 @@ with_timeout 90 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$E/run.sh" </dev/null >"$W/log
 EMUPID=$!
 for i in $(seq 1 60); do [ -f "$W/ready" ] && break; sleep 0.5; done
 if [ -f "$W/ready" ]; then
+	PORT2=$(cat "$W/port2")	# where vid9p's listener announced
 	python3 -I "$ROOT/tests/host/vid9p/raw9p.py" $PORT2 0xffffffff 2 0/frame > "$W/raw" 2>&1 || true
 fi
 echo go > "$W/go"

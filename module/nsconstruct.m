@@ -1,17 +1,25 @@
 #
 # nsconstruct.m - Namespace construction for Veltro agents (v3)
 #
-# Security Model (v3): FORKNS + bind-replace
+# Security Model (v3): a view built by bind-replace, then a name space of
+# it alone, as user none
 #   Fork parent namespace, then restrict directories via bind-replace (MREPL).
 #   restrictdir() replaces a directory's contents with only allowed items.
 #   This is an allowlist operation — anything not explicitly placed is invisible.
+#   A view so made hides what is under it, and an unmount would show it,
+#   so the caller is not left in it: the view's root is exported, and the
+#   caller takes a new name space (NEWNS) whose root is that export and
+#   whose mount table is empty.  That is what a confined process reaches.
+#   What it may do to it is decided by who it is: restrictns and its kin
+#   leave their caller as none, so the owner's files are read and no
+#   more, and what is written is what a file server gives
+#   (appl/veltro/SECURITY.md).
 #
-# Capability attenuation is natural: children fork an already-restricted
-# namespace and can only narrow further.
+# Capability attenuation is natural: children start from an
+# already-restricted view and can only narrow further.
 #
-# Replaces v2's NEWNS + copied sandbox with zero file copying and no NEWNS
-# bootstrap problem. Bind shadows are physical directories and are reclaimed
-# by the trusted tools9p cleanup loop.
+# Bind shadows are physical directories and are reclaimed by the trusted
+# tools9p cleanup loop.
 #
 
 NsConstruct: module {
@@ -62,16 +70,30 @@ NsConstruct: module {
 	init: fn();
 
 	# Restrict a directory to only the allowed entries.
-	# Creates a shadow dir whose entries and outer view are MREADONLY, or uses
-	# MCREATE when writable=1. Service allowlists with writable protocol files
-	# use a separate internal filtering primitive.
+	# Creates a shadow dir of the allowed entries and binds it over
+	# target; with writable=1 the binds have MCREATE, so names can be
+	# made there.  It says nothing else about writing: an entry is as
+	# writable as its owner's permissions or its server make it to the
+	# caller's user.
 	# Items not in allowed list become invisible after the bind-replace.
 	# Returns nil on success, error string on failure.
 	restrictdir: fn(target: string, allowed: list of string, writable: int): string;
 
 	# Apply the full namespace policy, including /dis, /dev, /n, /mnt,
 	# /lib, /env, /prog, /tool, activity scratch, /tmp, and root.
-	# Returns nil on success, error string on failure
+	# Returns nil on success, error string on failure.
+	#
+	# On success the calling process is none (it writes that to
+	# /dev/user), for good, and so is every process it spawns after:
+	# whatever the caller must do as the owner (write the owner's
+	# files, start a server that is to be the owner's) it does before,
+	# or in a process that does not call this.  A caller that cannot
+	# become none is refused, unless it is none already.  And its name
+	# space is a new one (NEWNS), holding the view and nothing under
+	# it: what it binds or mounts after is in that, and a process that
+	# shared the name space it called from keeps that one, the view as
+	# built.  Its descriptors are kept.  The same holds for
+	# restricttoolns and restrictchildns.
 	restrictns: fn(caps: ref Capabilities): string;
 
 	# Apply the model-facing tool policy. This is the same restriction as
@@ -108,6 +130,15 @@ NsConstruct: module {
 	# agent's call and which a subagent's calls, made as module calls,
 	# never reach.
 	gatedtool: fn(name: string): int;
+
+	# A tool's authority manifest, /lib/veltro/nsaudit/authorities/<name>
+	# (ndb(6): tool=, authorities=, paths=, ...): (nil, authorities,
+	# paths), or (why not, nil, nil) when there is none, it names another
+	# tool, or name is no tool's.  paths are what a call of the tool reads
+	# beyond what the agent was granted; tools9p checks each before
+	# granting it.  A tool tools9p finds in /dis/veltro/tools rather than
+	# in its own table is loaded only if it has one.
+	toolmanifest: fn(name: string): (string, list of string, list of string);
 
 	# Emit namespace manifest for the UI to display, one entry per line.
 	# Called AFTER restrictns() from the restricted namespace, on a file

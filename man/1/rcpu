@@ -71,11 +71,16 @@ Without one, they ask at the console, as 9front's factotum does:
 .IP
 .EX
 !Adding key: dom=9front proto=dp9ik
+auth server: tcp!cpuhost!567
 user[glenda]:
 password:
 .EE
 .PP
-and give factotum the key, for the auth server the
+The domain is the cpu server's own word, sent before it has proved anything;
+the second line names the auth server the password will be proved to.
+A domain with a control character in it, or longer than a name, is not asked for,
+and the password is not asked for when the console's echo cannot be turned off.
+They then give factotum the key, for the auth server the
 .B auth=
 of
 .I keyspec
@@ -139,7 +144,14 @@ is bound over its
 9front's
 .I rcpu
 serves its whole name space there.
-This serves a tree of its own with those files in it and nothing else of this machine:
+This serves a tree of its own with those files in it and nothing else of this machine.
+The tree's directories are in a memory file system
+.RI ( memfs (4))
+that is the session's alone, 64K at most: what the far end creates, renames or
+removes there is in memory, and gone with the session, and nothing is made in
+this machine's
+.BR /tmp .
+The files are
 .B fd/10 fd/11 fd/12
 .BR dev/cons ,
 .BR mnt/cpunote/data ,
@@ -150,6 +162,10 @@ raw, as rio sends one, and
 .BR env/rstatus ,
 where the server leaves the command's exit status, which becomes
 .IR rcpu 's.
+.PP
+.B "rcpu -t"
+makes no connection and runs no command: it serves that tree on its standard
+input until that is hung up, which is how the tree is tested.
 .PP
 Where this machine has a display, a 9front graphical program run this
 way draws in a window here, as one run with 9front's
@@ -234,9 +250,15 @@ in the 9front profile.
 Nothing uses them unless asked; a program's first use of each
 glyph sends eight times the bytes of a 9front bitmap's.
 .PP
-Both are refused in CNSA mode: 9front's authentication and its TLS are
-classical cryptography (Ed448, ChaCha20-Poly1305, SHA-256), and this is
-for working with 9front, not a part of CNSA 2.0.
+9front's authentication and its TLS are classical cryptography (Ed448,
+ChaCha20-Poly1305, SHA-256), and this is for working with 9front, not a part
+of CNSA 2.0.
+Both commands are exceptions to the core: each binds the legacy pieces in a
+name space of its own
+.RI ( legacy (2))
+before it loads a protocol, and
+.B /lib/sh/core
+lists them.
 .SH EXAMPLES
 Mount a 9front file server's root and run a command there:
 .IP

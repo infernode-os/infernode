@@ -18,7 +18,9 @@
 #      directories stay, so the path a user's key belongs at exists);
 #   2. the whole stage is searched for a private key in either form the
 #      system uses -- an Inferno key file (a length line, then an
-#      algorithm name: ed25519, elgamal, rsa, dsa) or a PEM private key --
+#      algorithm name, one of those libkeyring registers: ed25519,
+#      elgamal, rsa, dsa, mldsa65, mldsa87, slhdsa192s, slhdsa256s) or a
+#      PEM private key --
 #      and the package is refused if one is found, wherever it is. So a key
 #      that arrives some other way than usr/*/keyring/ is caught too.
 #
@@ -38,10 +40,10 @@ done
 isinfernokey() {
 	head -c 64 "$1" 2>/dev/null | head -2 | tr -d '\r' | {
 		read -r n && read -r alg && case $n in ''|*[!0-9]*) false ;; esac &&
-		case $alg in ed25519|elgamal|rsa|dsa) true ;; *) false ;; esac; }
+		case $alg in ed25519|elgamal|rsa|dsa|mldsa65|mldsa87|slhdsa192s|slhdsa256s) true ;; *) false ;; esac; }
 }
 
-found=$(find "$STAGE" -type f -size -64k -print | while read -r f; do
+found=$(find "$STAGE" -type f -size -1024k -print | while read -r f; do
 	if isinfernokey "$f"; then
 		echo "$f"
 	elif grep -q -E -e '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' "$f" 2>/dev/null; then

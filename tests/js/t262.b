@@ -415,12 +415,16 @@ harnessfile(dir, name: string): string
 	return s;
 }
 
-# the harness directory for a test: .../test/x/y.js -> .../harness
+# the harness directory for a test: .../test/x/y.js -> .../harness.
+# built-ins/RegExp/prototype/test has the name too, and no harness by it
 harnessdir(path: string): string
 {
 	for(i := len path - 6; i >= 0; i--)
-		if(path[i:i+6] == "/test/")
-			return path[0:i] + "/harness";
+		if(path[i:i+6] == "/test/") {
+			dir := path[0:i] + "/harness";
+			if(sys->stat(dir + "/assert.js").t0 == 0)
+				return dir;
+		}
 	return "harness";
 }
 

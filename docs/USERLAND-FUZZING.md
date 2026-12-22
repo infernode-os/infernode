@@ -40,7 +40,8 @@ says so.
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `test` | everything | fuzzed |
 | `cp` `mv` `rm` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
-| `read` `getlines` `sh-std`'s other builtins, `sh-regex` `sh-file2chan` | `lib/sh` | next |
+| `sh-std`'s lists, loops and `getlines`, `sh-regex` | `lib/sh` | fuzzed |
+| `read`, `sh-std`'s other builtins | `lib/sh` | next |
 | `p` `dd` `sum` | few | next |
 
 ### 2. Readers of a stranger's bytes: commands
@@ -83,6 +84,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

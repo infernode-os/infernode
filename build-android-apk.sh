@@ -229,6 +229,11 @@ done
 rm -rf "$ASSETS/dis" "$ASSETS/lib" "$ASSETS/module" "$ASSETS/fonts" "$ASSETS/icons" "$ASSETS/man"
 cp -a "$ROOT/dis"    "$ASSETS/dis"
 [ -d "$ROOT/lib" ]    && cp -a "$ROOT/lib"    "$ASSETS/lib"    || true
+# Nor what git ignores there, which is this machine's own: the keys that
+# setup-linux.sh keeps in lib/veltro/keys above all.
+(cd "$ROOT" && git ls-files -o -i --exclude-standard -z lib) |
+	(cd "$ASSETS" && xargs -0 -r rm -f --)
+rm -rf "$ASSETS/lib/veltro/keys"	# without git, too
 # No recognition model is shipped: one fetched here for this machine
 # (tools/speech-models.sh) stays here.  The phone's user fetches theirs
 # from Settings > Speech (speechmodel(1), lib/speech/catalog).

@@ -215,6 +215,12 @@ mkdir -p "$APPDIR/root"
 for d in $STAGE_DIRS; do
 	[ -d "$ROOT/$d" ] && cp -R "$ROOT/$d" "$APPDIR/root/$d"
 done
+# What git ignores in lib is this machine's own, the keys that
+# setup-macos.sh keeps in lib/veltro/keys above all: not shipped.
+(cd "$ROOT" && git ls-files -o -i --exclude-standard lib) | while IFS= read -r f; do
+	rm -f "$APPDIR/root/$f"
+done
+rm -rf "$APPDIR/root/lib/veltro/keys"	# without git, too
 # No model and no voice is shipped: what the builder fetched for itself
 # (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
 # fetches theirs from Settings > Speech, as on Android.

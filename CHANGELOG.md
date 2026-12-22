@@ -299,6 +299,11 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A board's screen has the whole font.** The kernel carries one font,
+  cut down to Latin-1, under the name of the system's; it came before the
+  card's, so on a board every program lost what Latin-1 has not: the
+  password field's bullets, dashes, curly quotes, arrows, other scripts.
+  The card's fonts come first now.
 - **Themes: each ground has its text, and glenda is Plan 9's.** Programs
   borrowed `menuhilit` and `accent` for jobs those colours were not
   chosen for, so glenda put black text on Plan 9's dark menu green under

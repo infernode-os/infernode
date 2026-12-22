@@ -266,6 +266,26 @@ SCENARIOS = {
         {"delay": 2, "tools": [tool("read", FIX + "/a.txt")]},
         {"content": "It says alpha, slowly."},
     ],
+    # Agents at work when the user stops the one that made them
+    # (agent_stop_test): the user's asks one, which asks one of its own,
+    # whose answer is half a minute away.
+    "long_top": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read,agent"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:long_mid go"})]},
+        {"content": "Top is done."},
+    ],
+    "long_mid": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:long_kid go"})]},
+        {"content": "Middle is done."},
+    ],
+    "long_kid": [
+        {"delay": 30, "content": "Kid is done, late."},
+    ],
+    "own_agents": [
+        {"tools": [tool("agent", {"command": "list"})]},
+        {"content": "Listed them."},
+    ],
     # What other calls see of /tool: no agents directory.
     "probe_tool": [
         {"tools": [tool("list", "/tool")]},

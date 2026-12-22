@@ -95,6 +95,10 @@ through the client view are another agent's: they are shown under
 and given to the model framed as another agent's words, information to
 weigh and not the user's instruction.  Through the operator view they
 are the user's.
+While a turn runs one message of another agent's waits for it; the next
+is refused
+.RB ( busy )
+until the turn has taken that one.
 .PP
 The options:
 .TP
@@ -177,12 +181,17 @@ write, one request per write:
 stop the running turn at its next step; a call waiting on
 .B approve
 is not run, and no other is asked about.
+The agents its calls made
+.RI ( tools9p (8)'s
+.BR agents )
+are stopped too, whether or not a turn is running.
 .TP
 .B reset
 start a new model session for this conversation.
 .TP
 .B close
-end the session; its todo list, plans and memory go with it.
+end the session; its todo list, plans and memory, and the agents its
+calls made, go with it.
 .TP
 .B hold
 the session is this descriptor's: when the descriptor is closed, by the

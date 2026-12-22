@@ -1157,6 +1157,7 @@ brokerc: chan of (int, string, string, chan of string, chan of ref Sys->FD);
 # (-1, r) numbers a new one (r gets it, or -1 if the server has none);
 # (n, r) lets view n go, and its stores with it (r when done).
 viewc: chan of (int, chan of int);
+agentsc: chan of (int, string);	# (view, what to write to its agents' ctl)
 activitystores := 0;	# -A: sessions keep the activity's stores
 toolctlpath := "";	# the tool server's control file, named before /tool is moved
 
@@ -1178,6 +1179,15 @@ toolbroker(ready: chan of int)
 	ready <-= 1;
 	vlibs: list of ref Viewlib;
 	for(;;) alt {
+	(av, verb) := <-agentsc =>
+		# The agents the session's calls made (tools9p(8)'s agents/ctl,
+		# through its view): stopped with its turn, closed with it.  A
+		# tool server with none has no such file.
+		at := toolmount;
+		if(av >= 0)
+			at = sys->sprint("%s/.s/%d", toolmount, av);
+		if(exists(at + "/agents/ctl"))
+			writefile(at + "/agents/ctl", verb);
 	(vn, vr) := <-viewc =>
 		if(vn < 0) {
 			vr <-= newview();
@@ -1268,11 +1278,12 @@ Call: adt {
 	timer:	ref Deadline;
 	pidc:	chan of ref Sys->FD;	# the ctl file of the proc making the call
 	s:	ref Session;
+	waits:	int;			# it only waits: for an agent's answer
 };
 
 launch(s: ref Session, tc: ref Tcall): ref Call
 {
-	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil, chan[1] of ref Sys->FD, s);
+	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil, chan[1] of ref Sys->FD, s, agentwaits(tc.name, tc.cargs));
 	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch, c.pidc);
 	c.timer = after(c.timeoutch, tooltimeout(tc.name));
 	return c;
@@ -1289,9 +1300,20 @@ ownctl(): ref Sys->FD
 # waited for a cancelled spawn's subagents to finish, minutes; read-only,
 # a call stopped half way leaves nothing half done.  Others are waited
 # for, as before.
+# An agent call that waits for an answer is stopped too, whatever the
+# agent does (it is told to stop as well): a stopped turn waited for it to
+# finish writing.
 stoppable(c: ref Call): int
 {
-	return c.s.al->readonlytool(c.name);
+	return c.waits || c.s.al->readonlytool(c.name);
+}
+
+agentwaits(name, args: string): int
+{
+	if(str->tolower(name) != "agent")
+		return 0;
+	(n, w) := sys->tokenize(args, " \t\n");
+	return n > 0 && (hd w == "ask" || hd w == "wait");
 }
 
 stopped(c: ref Call): string
@@ -2538,8 +2560,11 @@ unparkall(fid, tag: int)
 # ---- ctl ----
 
 # Stop the turn that is running: the user's cancel, or its client gone.
+# The agents it made stop with it.
 stopturn(s: ref Session)
 {
+	if(agentsc != nil)
+		agentsc <-= (s.view, "cancel");
 	s.cancel = 1;
 	# The model's generation is stopped where it is, not waited for
 	# (it could run minutes); the turn sees cancel when it returns.
@@ -2561,6 +2586,8 @@ stopturn(s: ref Session)
 
 closesession(s: ref Session)
 {
+	if(agentsc != nil)
+		agentsc <-= (s.view, "close all");
 	# its stores go with it
 	if(s.view >= 0 && viewc != nil) {
 		r := chan of int;
@@ -2596,8 +2623,12 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 	}
 	case verb {
 	"cancel" =>
-		if(!s.busy)
+		if(!s.busy) {
+			# work it handed on (agent send) may be running still
+			if(agentsc != nil)
+				agentsc <-= (s.view, "cancel");
 			return nil;
+		}
 		stopturn(s);
 	"reset" =>
 		if(s.busy)
@@ -2813,6 +2844,14 @@ readall(path: string): string
 }
 
 # A message written to input (or note) is whole: the turn it starts.
+waiting(s: ref Session, from: int): int
+{
+	for(l := s.queued; l != nil; l = tl l)
+		if((hd l).t0 == from)
+			return 1;
+	return 0;
+}
+
 startturn(s: ref Session, from: int, data: string)
 {
 	if(len data > 0 && data[len data - 1] == '\n')
@@ -3068,6 +3107,7 @@ serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsCo
 	if(exists(toolmount + "/tools")) {
 		brokerc = chan of (int, string, string, chan of string, chan of ref Sys->FD);
 		viewc = chan of (int, chan of int);
+		agentsc = chan of (int, string);
 		bready := chan of int;
 		spawn toolbroker(bready);
 		<-bready;
@@ -3316,6 +3356,14 @@ Serve:
 				# busy is another writer's message, not yet whole.
 				if(c.data == nil && s.busy && !s.running) {
 					srv.reply(ref Rmsg.Error(m.tag, "busy"));
+					break;
+				}
+				# Another agent has one message waiting and no more: the
+				# next is refused until the turn has taken that one.  An
+				# agent writes faster than another reads, and what it wrote
+				# was all put before the model, however much there was.
+				if(c.data == nil && sender(c.path) == Fagent && waiting(s, Fagent)) {
+					srv.reply(ref Rmsg.Error(m.tag, "busy: it has not taken the last message yet; wait for its answer"));
 					break;
 				}
 				# The session is this writer's from its first piece: busy,

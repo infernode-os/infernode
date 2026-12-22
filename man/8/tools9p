@@ -213,6 +213,15 @@ to have this server's harness told, in its sessions'
 when that agent's turn has ended, and
 .BI quiet " id"
 for not.
+Write
+.B cancel
+to stop the turns of all of them, and of those they made, and
+.B "close all"
+to end them; the harness does, when its session's turn is stopped and
+when the session closes.
+In a session's view
+.RB ( .s/ n)
+these are the agents that session's calls made, and no others.
 .TP
 .B agents/limits
 read: the limits, one a line,

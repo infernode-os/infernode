@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # relay.py UPSTREAM PORT LOG — sits between llmsrv and a gateway: forwards /v1/* to UPSTREAM, logging each
 # chat request's message count, its system prompt's hash and the usage the gate reported.
-import aiohttp, hashlib, json, sys, time
+# With RELAY_WIRE=FILE each request's messages are kept there whole, with the time it was made.
+import aiohttp, hashlib, json, os, sys, time
 from aiohttp import web
 UP, PORT, LOG = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 async def h(req):
@@ -36,11 +37,14 @@ async def h(req):
         sysp = msgs[0].get("content") if msgs and msgs[0].get("role") == "system" else None
         syshash = hashlib.sha256(json.dumps(sysp).encode()).hexdigest()[:16] if sysp is not None else None
         with open(LOG, "a") as f:
-            f.write(json.dumps({"t": round(time.time() - t0, 2), "nmsg": len(rb.get("messages", [])),
+            f.write(json.dumps({"at": round(t0, 2), "t": round(time.time() - t0, 2), "nmsg": len(rb.get("messages", [])),
                 "roles": "".join(m["role"][0] for m in rb.get("messages", [])),
                 "effort": rb.get("reasoning_effort"), "stream": rb.get("stream"),
                 "ntools": len(rb.get("tools") or []), "finish": finish,
                 "usage": usage, "sys": syshash, "content": content[:200]}) + "\n")
+        if os.environ.get("RELAY_WIRE"):
+            with open(os.environ["RELAY_WIRE"], "a") as f:
+                f.write(json.dumps({"at": round(t0, 2), "end": round(time.time(), 2), "messages": msgs, "content": content}) + "\n")
     return resp
 app = web.Application(client_max_size=1 << 26)
 app.router.add_route("*", "/{tail:.*}", h)

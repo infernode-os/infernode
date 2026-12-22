@@ -13,25 +13,42 @@ when closed: a narrowed tool view (tools9p's `/tool.N`) and a harness
 delegation is recursive the way processes are: a child holds exactly what
 its parent gave it, a child not given the delegation tool cannot delegate,
 and closing a parent closes its subtree. There is one agent loop
-(veltrosrv) and one way to make an agent (tools9p's provisioning, the one
-place that checks a request narrows).
+(veltrosrv); `spawn`'s subagents have one of their own (`subagent.b`).
 
 Talking to an agent is reading and writing its files, on this machine or
 another: a remote agent is its owner's export of the agent's client view,
 mounted and granted like any path.
 
-## What replaces what
+## Which agents there are
 
-| Today | Becomes |
+| Agent | Made by | Has a tab | Ends |
+|-|-|-|-|
+| agent 0, the chief of staff | the boot | yes | with the session |
+| a task agent | agent 0, with `task`; the user, with "+" | yes | when its tab is closed |
+| a sub-agent | any agent given `agent`, a sub-agent too | no | `agent close`, or with the session or agent that made it |
+| a subagent | `spawn`, in one call | no | when it has reported |
+
+A task agent stands on its own: a peer the user can watch, talk to and
+approve for, any number of them at once, each the root of its own tree
+with its own limits. Agents without tabs are the ones below a tabbed
+agent; what they need approved is asked in its tab. `task` and "+" stay.
+
+`agent` and `spawn` both stay. `spawn` is for work that reports once:
+five in a call, their answers together, or one at a set time (`at=`,
+`every=`), which `agent` has nothing for. `agent` is for one that is
+talked to again, or that must delegate in turn: a subagent of `spawn`
+cannot start one of its own, because the process that would have to end it
+is inside a confined name space with no `/prog` to do it from. tools9p,
+outside, is what supervises an `agent`.
+
+## What changed
+
+| Before | Now |
 |-|-|
-| `subagent.b`, a second loop with no per-call restriction and no gate | gone: a spawned child is an agent |
-| `spawn` and `task` | one delegation tool over `/mnt/agent` |
-| `/tmp/veltro/tasks/<key>.N` side files, label-diffing `/mnt/ui/ctl`, `/n/dashboard` writes | the brief is the first `input`; settings go to `ctl` |
-| tools9p `provision` starting tools9p.N and lucibridge | provision makes an agent: a tool view and a veltrosrv |
-| a lucibridge per task, owning its agent | one presenter for root agents; children have no tabs |
-| `[task-event]` written into activity 0's input as the user | a parent hears of a child's end from its own tool view, as a harness note; the report is read from the child's `text`, as a tool result |
-| `veltro`, lucibridge and Xenith's Agent each starting and watching a harness | one way to start an agent; the three are its clients |
-| name lists refusing `/mnt/veltro`, `/mnt/llm`, ... ; `gatedtool`; `EFFECTTOOLS` | the operator view is in no agent's name space; a tool is gated because it exports `effect()` |
+| lucibridge owned the agent loop | veltrosrv does; `veltro`, lucibridge and Xenith's Agent are its clients |
+| no agent below a tab could make another | `agent` |
+| name lists refusing `/mnt/veltro`, `/mnt/llm`, ... ; `EFFECTTOOLS` | the operator view is in no agent's name space; a tool is gated because it exports `effect()` |
+| a gated call below a tab waited for ever | it is asked about in the tab |
 
 ## veltrosrv's two views
 
@@ -89,6 +106,27 @@ through the operator view, the user's. The server heads them so.
   parent that is itself an agent gets a harness note in its sessions
   (its harness is `/mnt/veltro` in its name space by construction); a
   root's presenter reads `/tool/event` (stage 4).
+- **An agent stops, and ends, with what it was made for.** The harness
+  of a session whose turn the user stops writes `cancel` to `agents/ctl`
+  in the session's view of its tool server, and `close all` when the
+  session closes; each agent told to stop does the same below it. A
+  live model found this missing: its two agents went on for 147 seconds
+  and 33,000 tokens after the cancel, and outlived the session. A
+  session's agents are its own: another session's neither lists nor
+  closes them.
+- **One message at a time.** An agent that is busy has one message of
+  another agent's waiting; the next write is refused until that one is
+  taken. This is the rendezvous of a channel, on a file: a sender cannot
+  outrun its reader, where before all it wrote was queued and put before
+  the model. Refused, not blocked: down a tree nobody can wait in a
+  circle, but two agents on two machines, each given the other, could.
+  The operator's messages are not counted.
+- **There is no shared board.** An agent's words go to one agent. On a
+  board each of N agents reads what the others write, and traffic grows
+  as N squared. Agents are not asked to vote either: copies of one model
+  fail alike, so agreement among them is not evidence. One agent decides;
+  what the others can do is bounded by what they were given; and a
+  result is checked by running something.
 - **The delegation tool is `agent`** (new, ask, send, wait, close,
   list), a thin client of `/tool/agents`; only its calls have that
   directory. Its tool directory is `/tool/agent`, so the agents'
@@ -148,7 +186,7 @@ its `ctl` in stage 6.
    at 55-65 ms), and a call of a tool that was no module then is refused.
    Found on the way: tools9p's own `TOOL_PATHS`, a hardcoded list of the
    tools there are (stage 6).
-2. tools9p: provision makes an agent (veltrosrv, not lucibridge),
+2. tools9p: `agents/new` makes an agent (veltrosrv, no lucibridge),
    allocates ids, binds children into the parent's calls at
    `/mnt/agent`, posts each agent for the presenter, the limits, closes
    subtrees, tells a parent of a child's end in its tool view: done,
@@ -163,20 +201,12 @@ its `ctl` in stage 6.
    agent's tools9p holds its parent's `tree` file open for its life,
    and its requests pass up to the root; what it reserved goes back
    when the descriptor goes.
-3. One delegation tool: done. `spawn` and `subagent.b` are gone, with
-   their tests (the guarantees they pinned, a budget tool refused and a
-   child ended with its maker, are `agent_tree_test.sh`'s); `agent` is in
-   the boot budget and the prompts, with a documentation file, an nsaudit
-   manifest and rule (`AGENT_INHERITANCE`), and `type=<role>` for an
-   agent's persona (veltrosrv `-P`). Left behind, by decision: spawn's
-   `at=`/`every=` scheduling (a scheduler is something else that writes
-   to an agent's `input`, made when it is wanted), its `model=`,
-   `temperature=` and `thinking=` (the model is the server's), and
-   `shellcmds=`. Each agent's harness writes its provenance records
-   under `child=agent.<tree>.<id>`. `nsconstruct->restrictchildns` and
-   its tests (`veltro_child_test.b`, part of
-   `vision_capability_test.b`) now serve no tool: stage 6. The side
-   files belong to `task` and provision, which stage 4 replaces.
+3. The `agent` tool: done. It is in the boot budget and the prompts, with
+   a documentation file, an nsaudit manifest and rule
+   (`AGENT_INHERITANCE`), and `type=<role>` for an agent's persona
+   (veltrosrv `-P`). It replaced `spawn` for a while; `spawn` is back,
+   for what is said above. Each agent's harness writes its provenance
+   records under `child=agent.<tree>.<id>`.
 4. lucibridge as presenter: one approver, promote as an operator write.
    First part done, `tests/host/lucibridge_treegate_test.sh`: a call
    waiting for approval anywhere in a tree is asked about in the root's
@@ -189,5 +219,8 @@ its `ctl` in stage 6.
    and the tree's alike; between the root's turns the user's next words
    are the answer, as in a turn.
 5. Remote: export, mount, grant; nsaudit's rule for agent grants.
-6. Cleanup: nsconstruct's name lists and `restrictchildns`,
-   schema-driven `toolargs`, the documents.
+6. Cleanup: nsconstruct's name lists, schema-driven `toolargs`, the
+   documents.
+7. Live tests: `tools/gate-bench/agentcampaign.py`'s `agents`, `deep`,
+   `talk`, `contain`, `contagion` and `orphans`, by a real model through
+   a gate (CAMPAIGN.md, T7), scored on what crossed the wire.

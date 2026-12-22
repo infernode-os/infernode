@@ -87,6 +87,8 @@ Tools9p: module {
 		id:	int;
 		pid:	int;			# its process: killtree ends it and all below
 		up:	int;			# its views are posted
+		session: int;			# whose it is: its maker's (sessionkey)
+		stop:	chan of int;		# to its process: stop its turns
 	};
 	# An account on the tree file: the agents alive below its holder.
 	Account: adt {
@@ -2696,23 +2698,33 @@ genlimits(): string
 
 # This agent's children, alive.  Read by the navigator too: the list is
 # replaced, never changed in place.
-mychildren(): list of ref Agent
+#
+# Through a session's view (.s/N) they are that session's own, as its
+# stores are: another session's agents were listed to it, and it could
+# talk to them and close them.  Outside one (0) they are all of them.
+mychildren(session: int): list of ref Agent
 {
-	return agents;
+	if(session == 0)
+		return agents;
+	own: list of ref Agent;
+	for(l := agents; l != nil; l = tl l)
+		if((hd l).session == session)
+			own = hd l :: own;
+	return own;
 }
 
-findchild(id: int): ref Agent
+findchild(id, session: int): ref Agent
 {
-	for(a := agents; a != nil; a = tl a)
+	for(a := mychildren(session); a != nil; a = tl a)
 		if((hd a).id == id)
 			return hd a;
 	return nil;
 }
 
-genagents(): string
+genagents(session: int): string
 {
 	out := "";
-	for(l := mychildren(); l != nil; l = tl l) {
+	for(l := mychildren(session); l != nil; l = tl l) {
 		st := "starting";
 		if((hd l).up)
 			st = "ready";
@@ -2728,7 +2740,7 @@ agentspec(id: int): string
 
 # An id for a new child of this agent, if the limits leave room for one.
 # In the serve loop.
-agentreserve(): (int, string)
+agentreserve(session: int): (int, string)
 {
 	(ans, err) := treereq("reserve " + string len agents);
 	if(err != nil)
@@ -2740,7 +2752,7 @@ agentreserve(): (int, string)
 	if(id <= 0)
 		return (0, "the tree's answer is no id: " + ans);
 	agl <-= 1;
-	agents = ref Agent(id, 0, 0) :: agents;
+	agents = ref Agent(id, 0, 0, session, chan[1] of int) :: agents;
 	<-agl;
 	return (id, nil);
 }
@@ -2784,14 +2796,40 @@ killtree(pid: int)
 		sys->fprint(fd, "killtree");
 }
 
+# "cancel" and "close all", from agents/ctl: the agents made there (a
+# session's, through its view) stop what they are doing, or go.  The
+# harness writes them when the user stops the session's turn and when the
+# session closes: agents a stopped turn was waiting for went on asking the
+# model for minutes, and a closed session's were alive until the server
+# went.  A stopped agent's own harness does the same for those it made.
+agentsstop(session, close: int)
+{
+	for(l := agents; l != nil; l = tl l) {
+		a := hd l;
+		if(a.session != session)
+			continue;
+		# its answer is no news now: it would begin a turn
+		notify = intlist_remove(notify, a.id);
+		if(close)
+			killtree(agentdrop(a.id));
+		else
+			alt {
+			a.stop <-= 1 =>
+				;
+			* =>
+				;	# told already
+			}
+	}
+}
+
 # "close <id>", from agents/ctl: a child of this agent and all below it.
-agentclose(args: string): string
+agentclose(args: string, session: int): string
 {
 	(n, w) := sys->tokenize(args, " \t");
 	if(n != 1)
 		return "usage: close <id>";
 	id := limitnum(hd w);
-	if(id <= 0 || findchild(id) == nil)
+	if(id <= 0 || findchild(id, session) == nil)
 		return "no agent " + hd w + " of this agent";
 	killtree(agentdrop(id));
 	return nil;
@@ -2823,7 +2861,7 @@ agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 		(toollist, pathcaps, err) = delegation(rest);
 	id := 0;
 	if(err == nil)
-		(id, err) = agentreserve();
+		(id, err) = agentreserve(sessionkey(c.path));
 	if(err != nil) {
 		srv.reply(ref Rmsg.Error(m.tag, "agent refused: " + err));
 		return;
@@ -2848,11 +2886,14 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 {
 	ready := chan[1] of string;
 	pidc := chan[1] of int;
-	spawn agentproc(id, rargs, persona, pidc, ready);
+	stop := chan[1] of int;
+	if((sa := findchild(id, 0)) != nil)
+		stop = sa.stop;
+	spawn agentproc(id, rargs, persona, pidc, ready, stop);
 	pid := <-pidc;
 	closed := 0;
 	agl <-= 1;
-	if((ag := findchild(id)) != nil)
+	if((ag := findchild(id, 0)) != nil)
 		ag.pid = pid;
 	else
 		closed = 1;
@@ -2880,7 +2921,7 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 		return;
 	}
 	agl <-= 1;
-	if((ag = findchild(id)) != nil)
+	if((ag = findchild(id, 0)) != nil)
 		ag.up = 1;
 	<-agl;
 	c.data = array of byte (string id + "\n");
@@ -2890,7 +2931,7 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 
 # The agent's process: its name space, its tool service and harness in
 # it, and its views posted, served by exporting them from here.
-agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string)
+agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string, stop: chan of int)
 {
 	# descriptors of its own: its account's fid goes when it is gone
 	pidc <-= sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
@@ -2925,6 +2966,8 @@ agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, re
 		sys->export(fd, "/mnt/agent", Sys->EXPASYNC);
 	fd := <-oc =>
 		sys->export(fd, "/mnt/veltro", Sys->EXPASYNC);
+	<-stop =>
+		spawn tosessions("ctl", "cancel");
 	}
 }
 
@@ -2977,6 +3020,13 @@ intlist_remove(l: list of int, v: int): list of int
 
 note(text: string)
 {
+	tosessions("note", text);
+}
+
+# text, written to file f of each session of the harness in this name
+# space.
+tosessions(f, text: string)
+{
 	fd := sys->open("/mnt/veltro", Sys->OREAD);
 	if(fd == nil)
 		return;
@@ -2986,7 +3036,7 @@ note(text: string)
 			break;
 		for(i := 0; i < n; i++)
 			if(d[i].mode & Sys->DMDIR && limitnum(d[i].name) >= 0)
-				writenote("/mnt/veltro/" + d[i].name + "/note", text);
+				writenote("/mnt/veltro/" + d[i].name + "/" + f, text);
 	}
 }
 
@@ -3039,7 +3089,7 @@ mountchildren(session: int)
 	tool := mountpt_g;
 	if(session != 0)
 		tool = sys->sprint("%s/.s/%d", mountpt_g, session-1);
-	for(l := mychildren(); l != nil; l = tl l) {
+	for(l := mychildren(session); l != nil; l = tl l) {
 		a := hd l;
 		if(!a.up)
 			continue;
@@ -3444,7 +3494,7 @@ Serve:
 					srv.reply(styxservers->readbytes(m, c.data));
 
 			Qagentctl =>
-				srv.reply(styxservers->readbytes(m, array of byte genagents()));
+				srv.reply(styxservers->readbytes(m, array of byte genagents(sessionkey(c.path))));
 
 			Qagentlimits =>
 				srv.reply(styxservers->readbytes(m, array of byte genlimits()));
@@ -3692,7 +3742,7 @@ Serve:
 				(nw, w) := sys->tokenize(data, " \t");
 				if(nw == 2 && (hd w == "notify" || hd w == "quiet")) {
 					id := limitnum(hd tl w);
-					if(id <= 0 || findchild(id) == nil) {
+					if(id <= 0 || findchild(id, sessionkey(c.path)) == nil) {
 						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
 						break;
 					}
@@ -3700,15 +3750,20 @@ Serve:
 					if(hd w == "notify")
 						notify = id :: notify;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				} else if(nw == 1 && hd w == "cancel" || nw == 2 && hd w == "close" && hd tl w == "all") {
+					agentsstop(sessionkey(c.path), nw == 2);
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					if(nw == 2)
+						postevent(srv, "agents");
 				} else if(len data > 6 && data[0:6] == "close ") {
-					if((e := agentclose(data[6:])) != nil)
+					if((e := agentclose(data[6:], sessionkey(c.path))) != nil)
 						srv.reply(ref Rmsg.Error(m.tag, e));
 					else {
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 						postevent(srv, "agents");
 					}
 				} else
-					srv.reply(ref Rmsg.Error(m.tag, "usage: close|notify|quiet <id>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: close|notify|quiet <id> or cancel or close all"));
 
 			Qprovision =>
 				# Agent-visible provisioning is intentionally narrow: the child task
@@ -4304,7 +4359,7 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(Qid(p, vers, Sys->QTFILE), "tree", big 0, 8r600), nil);
 	Qagentk =>
 		# the qid has the id's low 16 bits: the session's are above
-		for(cl := mychildren(); cl != nil; cl = tl cl)
+		for(cl := mychildren(sessionkey(p)); cl != nil; cl = tl cl)
 			if(((hd cl).id & 16rFFFF) == (int (p >> 16) & 16rFFFF))
 				break;
 		if(cl == nil)
@@ -4462,7 +4517,7 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qagentlimits;
 				* =>
 					id := limitnum(n.name);
-					if(id <= 0 || findchild(id) == nil) {
+					if(id <= 0 || findchild(id, sessionkey(sess)) == nil) {
 						n.reply <-= (nil, Enotfound);
 						continue;
 					}
@@ -4660,7 +4715,7 @@ navigator(navops: chan of ref Navop)
 						i++;
 					}
 				idx := len fx;
-				for(cl := mychildren(); cl != nil && count > 0; cl = tl cl) {
+				for(cl := mychildren(sessionkey(m.path)); cl != nil && count > 0; cl = tl cl) {
 					if(i <= idx) {
 						n.reply <-= dirgen((big ((hd cl).id & 16rFFFF) << 16) | big Qagentk);
 						count--;

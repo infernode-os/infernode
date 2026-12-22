@@ -51,7 +51,8 @@ says so.
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
-| `ar` `archfs` `9660srv` `install/*` | next |
+| `ar` | fuzzed against a model of its keys; damaged archives, names leading out |
+| `archfs` `9660srv` `install/*` | next |
 | `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
@@ -83,6 +84,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

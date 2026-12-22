@@ -181,6 +181,24 @@ n=$(grep -c 'too many opens' "$D/err.opens" 2>/dev/null || true)
 [ "${n:-0}" -ge 8 ] && has status.opens "^state=" && pass "opens of event past 64 are refused ($n of 72), and status reads" ||
 	fail "72 more opens of event: ${n:-0} refused; status '$(f status.opens)'"
 
+[ "$(f twice)" = "-33.866667 151.200000" ] && has twice.after "^-33.883333 151.216667" &&
+	pass "a file read in pieces is one fix, though another came between" ||
+	fail "read in pieces: '$(f twice)' then '$(f twice.after)'"
+# open on demand
+[ "$(f demand.ctl)" = "demand 2 source tcp!127.0.0.1!$PN" ] && has demand.before "^state=nofix link=rest" &&
+	pass "demand: not opened until it is read" || fail "demand: '$(f demand.ctl)' '$(f demand.before)'"
+[ -n "$(f demand.position)" ] && has demand.open "^state=fix link=open" &&
+	pass "demand: a read opens it and has a fix" || fail "demand read: '$(f demand.position)' '$(f demand.open)'"
+has demand.rest "link=rest" && ! has demand.rest "state=fix" && has demand.again "lat=" &&
+	pass "demand: closed after its seconds, the fix forgotten, and opened again" ||
+	fail "demand rest: '$(f demand.rest)' again '$(f demand.again)'"
+has demand.held "link=open" && has demand.letgo "link=rest" &&
+	pass "demand: held open by a reader of event, closed when it goes" ||
+	fail "demand held: '$(f demand.held)' let go '$(f demand.letgo)'"
+has err.demand1 "does not exist" && has err.demand2 "does not exist" && has err.demand0 "usage: demand" && has demand.fail "link=error" &&
+	pass "demand: a source that cannot be opened is told of by each read" ||
+	fail "demand failure: '$(f err.demand1)' '$(f err.demand2)' '$(f err.demand0)' '$(f demand.fail)'"
+
 has again "served already" && pass "a second gpsfs finds it served" || fail "again: '$(f again)'"
 
 [ $failed = 0 ] && echo "gpsfs_test: PASS"

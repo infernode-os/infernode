@@ -178,6 +178,24 @@ Client: adt {
 	partial:	string;		# feed: a line not ended
 };
 
+# a read waiting for the first fix of a source opened for it
+Waiter: adt {
+	srv:	ref Styxserver;
+	m:	ref Tmsg.Read;
+	path:	big;
+	since:	int;		# sys->millisec()
+};
+
+# What an open file's first read found, for the reads that finish it: a
+# fix that came between two reads gave a reader the end of another line.
+Snap: adt {
+	srv:	ref Styxserver;
+	fid:	int;
+	text:	string;
+};
+
+Fixwait: con 30*1000;	# how long it waits
+
 # what the server knows, apart from its source
 State: adt {
 	p:	ref Parser;
@@ -202,6 +220,9 @@ State: adt {
 	fault:	fn(st: self ref State, what, e: string);
 	text:	fn(st: self ref State, path: big): (string, string);
 	faults:	int;
+	snaps:	list of ref Snap;
+	keep:	fn(st: self ref State, srv: ref Styxserver, fid: int, text: string);
+	drop:	fn(st: self ref State, srv: ref Styxserver, fid: int);
 	lastorigin:	fn(st: self ref State): string;
 	settime:	fn(st: self ref State, f: ref Fix, sync: int);
 };
@@ -215,6 +236,7 @@ Source: adt {
 	baud:	string;
 	origin:	string;		# "" live, or recorded
 	clock:	int;		# its times may set the clock: a local receiver, or a network source so marked
+	demand:	int;		# open only while it is read, and this many seconds more; 0 always
 };
 
 user := "gps";
@@ -347,7 +369,7 @@ server(reqc: chan of ref Req, spec: string, navops: chan of ref Navop,
 	}
 	pidc <-= pid;
 
-	st := ref State(Parser.new(), nil, 0, 0, -1, nil, big 0, nil, big 0, nil, nil, 0);
+	st := ref State(Parser.new(), nil, 0, 0, -1, nil, big 0, nil, big 0, nil, nil, 0, nil);
 	inputc := chan of ref Input;
 	gen := 0;
 	readerpid := -1;
@@ -358,9 +380,61 @@ server(reqc: chan of ref Req, spec: string, navops: chan of ref Navop,
 	ctlsrv: ref Styxserver;
 	waitsrc: ref Source;
 	nconn := 1;	# the mount's
+	# a source opened on demand
+	awake := 0;	# it is open, or opening
+	fresh := 0;	# it has given a fix since it was opened
+	used := 0;	# sys->millisec() when it was last wanted
+	want := 0;	# asked for since it was opened: one that fails is tried again when next asked for, not over and over
+	waiting: list of ref Waiter;
+	tickc := chan[8] of int;
 
 Serve:
-	for(;;) alt {
+	for(;;) {
+	# Wanted: something reads, or holds event or nmea open.
+	if(src != nil && src.demand > 0) {
+		if(waiting != nil || nstreams(st.clients) > 0) {
+			used = sys->millisec();
+			if(!awake && want) {
+				want = 0;
+				awake = 1;
+				fresh = 0;
+				gen++;
+				link = "opening";
+				waitsrc = src;
+				wpidc := chan of int;
+				spawn reader(gen, src, inputc, wpidc);
+				readerpid = <-wpidc;
+				spawn tick(gen, tickc);
+			}
+		} else if(awake && sys->millisec() - used >= src.demand * 1000) {
+			if(readerpid >= 0)
+				kill(readerpid);
+			readerpid = -1;
+			awake = 0;
+			fresh = 0;
+			gen++;
+			link = "rest";
+			# where this was is not left to be read as where it is
+			st.p = Parser.new();
+			st.lastfix = -1;
+			st.timetext = nil;
+		}
+	}
+	alt {
+	g := <-tickc =>
+		if(g != gen || !awake)
+			break;
+		spawn tick(gen, tickc);
+		nw: list of ref Waiter;
+		for(; waiting != nil; waiting = tl waiting) {
+			w := hd waiting;
+			if(sys->millisec() - w.since >= Fixwait)
+				answer(st, w, nil);
+			else
+				nw = w :: nw;
+		}
+		waiting = nw;
+
 	fd := <-conns =>
 		(tc, srv) := Styxserver.new(fd, Navigator.new(navops), Qroot);
 		spawn forward(srv, tc, reqc);
@@ -375,6 +449,9 @@ Serve:
 				link = "error";
 				srcerr = in.err;
 				readerpid = -1;
+				awake = 0;	# the next to want it tries again
+				for(; waiting != nil; waiting = tl waiting)
+					answer(st, hd waiting, in.err);
 				if(ctlwait != nil)
 					ctlsrv.reply(ref Rmsg.Error(ctlwait.tag, in.err));
 			} else {
@@ -391,6 +468,11 @@ Serve:
 		Iline =>
 			if(len in.line > 0 && (in.line[0] == '$' || in.line[0] == '!') && src != nil)
 				st.take(in.line, src.origin, src.format == "nmea" && src.clock, in.us);
+			if(awake && st.p.last != nil && st.p.last.valid && st.p.last.haspos) {
+				fresh = 1;
+				for(; waiting != nil; waiting = tl waiting)
+					answer(st, hd waiting, nil);
+			}
 		Itarget =>
 			st.target(in.target);
 		Ibad =>
@@ -405,6 +487,9 @@ Serve:
 				srcerr = in.err;
 			} else
 				link = "closed";
+			awake = 0;
+			for(; waiting != nil; waiting = tl waiting)
+				answer(st, hd waiting, in.err);
 		}
 
 	r := <-reqc =>
@@ -416,6 +501,8 @@ Serve:
 				if((hd l).srv != srv)
 					nl = hd l :: nl;
 			st.clients = nl;
+			waiting = without(waiting, srv, -1, -1);
+			st.drop(srv, -1);
 			if(ctlsrv == srv)
 				ctlwait = nil;
 			# not posted, the last connection gone: nobody can reach it
@@ -467,14 +554,32 @@ Serve:
 				if(srcerr != nil)
 					s += " error=" + quote(srcerr);
 				srv.reply(styxservers->readstr(m, s + "\n"));
-			Qposition or Qfix or Qsatellites or Qtraffic =>
+			Qposition or Qfix or Qsatellites or Qtraffic or Qtime =>
+				if(m.offset > big 0) {
+					for(sl := st.snaps; sl != nil; sl = tl sl)
+						if((hd sl).srv == srv && (hd sl).fid == m.fid)
+							break;
+					if(sl != nil) {
+						srv.reply(styxservers->readstr(m, (hd sl).text));
+						break;
+					}
+				}
+				if(src != nil && src.demand > 0) {
+					used = sys->millisec();
+					# the rest of what was begun is not waited for
+					if(!fresh && m.offset == big 0) {
+						waiting = ref Waiter(srv, m, f.path, used) :: waiting;
+						want = !awake;
+						break;
+					}
+				}
 				(s, terr) := st.text(f.path);
 				if(terr != nil)
 					srv.reply(ref Rmsg.Error(m.tag, terr));
-				else
+				else {
+					st.keep(srv, m.fid, s);
 					srv.reply(styxservers->readstr(m, s));
-			Qtime =>
-				srv.reply(styxservers->readstr(m, st.timetext));
+				}
 			Qevent or Qnmea =>
 				c := client(st.clients, srv, m.fid);
 				if(c == nil) {
@@ -486,6 +591,7 @@ Serve:
 					break;
 				}
 				c.rd = m;
+				want = !awake;
 				streamreply(c);
 			* =>
 				srv.read(m);
@@ -512,10 +618,27 @@ Serve:
 				readerpid = -1;
 				gen++;
 				src = nil;
+				awake = 0;
+				fresh = 0;
+				want = nstreams(st.clients) > 0;
+				for(; waiting != nil; waiting = tl waiting)
+					answer(st, hd waiting, "the source was changed");
 				link = "none";
 				st.p.forget();
 				if(s == nil) {
 					srcerr = "";
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					break;
+				}
+				if(s.demand > 0) {
+					# not opened, so not tried: a source that
+					# cannot be is told of by the first read
+					src = s;
+					link = "rest";
+					srcerr = "";
+					st.p = Parser.new();
+					st.lastfix = -1;
+					st.timetext = nil;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					break;
 				}
@@ -560,6 +683,7 @@ Serve:
 			for(l := st.clients; l != nil; l = tl l)
 				if((hd l).srv == srv && (hd l).rd != nil && (hd l).rd.tag == m.oldtag)
 					(hd l).rd = nil;
+			waiting = without(waiting, srv, m.oldtag, -1);
 			if(ctlwait != nil && ctlsrv == srv && ctlwait.tag == m.oldtag)
 				ctlwait = nil;	# the source still opens; nobody waits for it
 			srv.default(r.m);
@@ -576,14 +700,67 @@ Serve:
 					st.take(c.partial, "fed", 0, big 0);
 			}
 			st.clients = nl;
+			waiting = without(waiting, srv, -1, m.fid);
+			st.drop(srv, m.fid);
 			srv.clunk(m);
 		* =>
 			srv.default(r.m);
 		}
 	}
+	}
 	if(readerpid >= 0)
 		kill(readerpid);
 	navops <-= nil;
+}
+
+# a second, while a source opened on demand is open
+tick(gen: int, c: chan of int)
+{
+	sys->sleep(1000);
+	c <-= gen;
+}
+
+# a read that waited for a fix, answered with what there is now
+answer(st: ref State, w: ref Waiter, err: string)
+{
+	s: string;
+	if(err == nil)
+		(s, err) = st.text(w.path);
+	if(err != nil)
+		w.srv.reply(ref Rmsg.Error(w.m.tag, err));
+	else {
+		st.keep(w.srv, w.m.fid, s);
+		w.srv.reply(styxservers->readstr(w.m, s));
+	}
+}
+
+State.keep(st: self ref State, srv: ref Styxserver, fid: int, text: string)
+{
+	st.drop(srv, fid);
+	st.snaps = ref Snap(srv, fid, text) :: st.snaps;
+}
+
+# fid -1: all of a connection's
+State.drop(st: self ref State, srv: ref Styxserver, fid: int)
+{
+	nl: list of ref Snap;
+	for(l := st.snaps; l != nil; l = tl l)
+		if((hd l).srv != srv || fid >= 0 && (hd l).fid != fid)
+			nl = hd l :: nl;
+	st.snaps = nl;
+}
+
+# the reads waiting, less a connection's: all of them, or that of a tag
+# or a fid
+without(l: list of ref Waiter, srv: ref Styxserver, tag, fid: int): list of ref Waiter
+{
+	nl: list of ref Waiter;
+	for(; l != nil; l = tl l) {
+		w := hd l;
+		if(w.srv != srv || tag >= 0 && w.m.tag != tag || fid >= 0 && w.m.fid != fid)
+			nl = w :: nl;
+	}
+	return nl;
 }
 
 # A sentence taken, whatever is in it.  The sentences are a wire's (a
@@ -645,6 +822,8 @@ State.text(st: self ref State, path: big): (string, string)
 			if(st.p.last == nil)
 				return ("", nil);
 			return (st.p.last.text() + st.lastorigin() + "\n", nil);
+		Qtime =>
+			return (st.timetext, nil);
 		Qsatellites =>
 			return (st.p.satellites(), nil);
 		Qtraffic =>
@@ -831,6 +1010,18 @@ parsecmd(s: string): (ref Source, string)
 	for(i := 0; l != nil; l = tl l)
 		a[i++] = hd l;
 	case a[0] {
+	"demand" =>
+		if(n < 3 || !isdigits(a[1]) || len a[1] > 5 || int a[1] == 0 || a[2] != "source")
+			return (nil, "usage: demand <seconds> source ...");
+		rest := "";
+		for(i = 2; i < n; i++)
+			rest += " " + a[i];
+		(src, err) := parsecmd(rest);
+		if(src != nil) {
+			src.demand = int a[1];
+			src.cmd = "demand " + a[1] + " " + src.cmd;
+		}
+		return (src, err);
 	"stop" =>
 		if(n != 1)
 			return (nil, "usage: stop");
@@ -838,7 +1029,7 @@ parsecmd(s: string): (ref Source, string)
 	"replay" =>
 		if(n != 2)
 			return (nil, "usage: replay <path>");
-		return (ref Source("replay " + a[1], "replay", "nmea", a[1], nil, "recorded", 0), nil);
+		return (ref Source("replay " + a[1], "replay", "nmea", a[1], nil, "recorded", 0, 0), nil);
 	"source" =>
 		# sync, last: this source may set the clock
 		sync := 0;
@@ -864,7 +1055,7 @@ parsecmd(s: string): (ref Source, string)
 			cmd := "source gpsd " + a[2];
 			if(sync)
 				cmd += " sync";
-			return (ref Source(cmd, "gpsd", "nmea", addr, nil, nil, sync), nil);
+			return (ref Source(cmd, "gpsd", "nmea", addr, nil, nil, sync, 0), nil);
 		}
 		cmd := "source";
 		format := "nmea";
@@ -900,7 +1091,7 @@ parsecmd(s: string): (ref Source, string)
 		}
 		if(sync)
 			cmd += " sync";
-		return (ref Source(cmd, verb, format, a[0], baud, nil, clock), nil);
+		return (ref Source(cmd, verb, format, a[0], baud, nil, clock, 0), nil);
 	}
 	return (nil, "unknown command " + a[0]);
 }

@@ -126,6 +126,30 @@ It is asked for NMEA with
 .BR ?WATCH ;
 its JSON lines are passed over.
 .TP
+.BI demand " seconds \fBsource\fP ..."
+a source as above, open only while it is wanted: a phone's location
+service costs its battery, and tells the phone where its owner is.
+It is not opened now, so a source that cannot be is not refused here.
+A read of
+.BR position ,
+.BR fix ,
+.BR satellites ,
+.B traffic
+or
+.B time
+opens it, and waits up to 30 seconds for its first fix; it is closed
+when nothing has read those files for that many
+.I seconds
+and neither
+.B event
+nor
+.B nmea
+is open.
+Closed, the fix is forgotten: a later read has a new one.
+Reading
+.B status
+does not open it.
+.TP
 .BI replay " path"
 a recorded NMEA log, its sentences sent at the pace of their times (no
 gap longer than five seconds).
@@ -144,6 +168,10 @@ or
 .B link=none
 .RB ( opening ,
 .BR open ,
+.B rest
+(a
+.B demand
+source that nothing wants now),
 .B closed
 when the source ended,
 .BR error );
@@ -394,6 +422,13 @@ On a phone:
 .IP
 .EX
 ; gpsfs source '#o/nmea'
+.EE
+.PP
+The same, the phone's location off but when it is asked for:
+.IP
+.EX
+; gpsfs demand 15 source '#o/nmea'
+; cat /mnt/gps/position
 .EE
 .PP
 A USB receiver on Linux, which

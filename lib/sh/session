@@ -411,6 +411,16 @@ if {ftest -d /lib/veltro/calendar} {
 	echo 'connect local /lib/veltro/calendar' > /mnt/cal/ctl
 }
 
+# Where this machine is — gpsfs(4) at /mnt/gps on a host with a location
+# service (#o, location(3): a phone).  On demand: the service is on only
+# while something reads the position, and 15 seconds more.  The phone's
+# own permission for the app is its switch.
+if {ftest -f '#o/status'} {
+	if {! grep -s '^unavailable' '#o/status'} {
+		gpsfs demand 15 source '#o/nmea' >[2] /dev/null
+	}
+}
+
 # Calendar reminders — bridge /mnt/cal/alerts into /mnt/msg via the generic
 # 9P event source. Lines calendar9p prefixes with '!' (imminent start) become
 # FURGENT so msg9p triages them as preempt.  ninepsrc reads only under /n

@@ -103,5 +103,38 @@ cat $d/err.open.* > $d/err.opens
 cat $g/status > $d/status.opens
 
 gpsfs >[2] $d/again
+# a file read in two pieces, the fix changed between them, is one fix
+gpsfs -S -m $d/gps3
+echo '$GPGGA,090000,3352.0000,S,15112.0000,E,1,08,1.0,10.0,M,,M,,' > $d/gps3/feed
+{read 10 > $d/twice; echo '$GPGGA,090001,3353.0000,S,15113.0000,E,1,08,1.0,10.0,M,,M,,' > $d/gps3/feed
+ echo '$GPGGA,090002,3353.0000,S,15113.0000,E,1,08,1.0,10.0,M,,M,,' > $d/gps3/feed
+ cat >> $d/twice} < $d/gps3/position
+cat $d/gps3/position > $d/twice.after
+
+# a source open only while it is wanted, in a gpsfs of its own: what
+# reads event and nmea above would hold it open
+h=$d/gps2
+gpsfs -S -m $h demand 2 source tcp!127.0.0.1!$2
+cat $h/ctl > $d/demand.ctl
+cat $h/status > $d/demand.before
+cat $h/position > $d/demand.position
+cat $h/status > $d/demand.open
+sleep 4
+cat $h/status > $d/demand.rest
+cat $h/fix > $d/demand.again
+# held by a reader of event past its seconds, and let go
+{cat $h/event > $d/demand.events} & epid=$apid
+sleep 4
+cat $h/status > $d/demand.held
+kill $epid
+sleep 4
+cat $h/status > $d/demand.letgo
+# one that cannot be opened: said by the read, and tried again by the next
+echo demand 2 source $d/none > $h/ctl
+sh -c 'cat '^$h^'/position' >[2] $d/err.demand1
+sh -c 'cat '^$h^'/position' >[2] $d/err.demand2
+sh -c 'echo demand 0 source x > '^$h^'/ctl' >[2] $d/err.demand0
+cat $h/status > $d/demand.fail
+
 echo R done
 echo halt > '#c/sysctl'

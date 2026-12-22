@@ -61,6 +61,33 @@ Layout: module
 	# box kinds (the formatting a box establishes or takes part in)
 	Kblock, Kinline, Ktext, Kbr, Kreplaced, Kflex, Kgrid, Ktable, Krow, Kcell, Kmarker: con iota;
 
+	# the gaps of a grid, flex or multicol container, for the rules in
+	# them (Gaps 1): places in its border box
+	Gseg: adt {	# a gap segment: the gap between two junctions
+		a, b:	real;	# where it begins and ends, along the gap
+		cov:	int;	# 1: an item lies across the gap here; 2: and at the junction after it
+		occ:	int;	# items beside it: 1 before the gap, 2 after, 4 a lane past its last, 8 one that is across it
+		flank:	int;	# the junction after it lies between two items that span it
+		ja, jb:	cyclic ref Gjn;	# the junctions it is between, nil at the gap's ends
+		wa, wb:	real;	# how wide each is, along the gap
+		on:	int;	# painted (paintrules)
+	};
+	Gjn: adt {
+		segs:	cyclic list of ref Gseg;	# that touch it
+		cross:	cyclic array of ref Gline;	# a gap of each axis through it: a column's, a row's
+	};
+	Gline: adt {	# a gap
+		c, w:	real;	# its centre line, and how wide it is
+		i, n:	int;	# which of how many, for the lists of values
+		segs:	cyclic array of ref Gseg;
+	};
+	Gdec: adt {
+		lines:	array of array of ref Gline;	# the gaps between columns, and between rows
+		back:	array of int;	# a column rule's start is the bottom, a row rule's the right
+		kind:	int;	# Dgrid, Dflex, Dcols
+	};
+	Dgrid, Dflex, Dcols, Dlanes, Drowlanes: con iota;	# (lanes of columns, whose rows are stacked, and of rows)
+
 	Box: adt {
 		kind:	int;
 		inl:	int;		# inline-level (atomic inlines are Kblock etc. with inl set)
@@ -113,6 +140,7 @@ Layout: module
 		pse:	int;		# which of node's pseudo-elements' box it is: 0 its own, 1 ::before, 2 ::after, 3 ::scroll-marker-group, 4 another's
 		inend:	int;	# a scroll container of blocks: where its in-flow content ends, down, the last margin in it (layout.b's own)
 		masks:	list of (string, ref Draw->Image);	# what the document's <mask>s and <clipPath>s its style names give over its border box, by url, set by whoever has the document
+		gd:	ref Gdec;	# the gaps between its items, if rules are drawn in them
 	};
 
 	# one border of a table's collapsed model: what won at a grid

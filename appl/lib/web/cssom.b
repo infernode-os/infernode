@@ -696,6 +696,123 @@ sideof(p: string): int
 	return 3;
 }
 
+# ---- the rules in gaps ----
+
+rulebreaks := array[] of {"normal", "none", "intersection"};
+rulevis := array[] of {"normal", "all", "around", "between"};
+
+ruleof(st: ref St, i: int): ref Style->Grule
+{
+	if(i < len st.rules && st.rules[i] != nil)
+		return st.rules[i];
+	return ref Style->Grule(nil, nil, nil, 0, 0, nil);
+}
+
+ruleval(st: ref St, kind, v: int): string
+{
+	case kind {
+	0 =>	return length(real v);
+	1 =>	return pick1(borders, v);
+	}
+	return colour(st, v);
+}
+
+# the widths (0), styles (1) or colours (2) of an axis's rules
+rulevals(st: ref St, i, kind: int): string
+{
+	r := ruleof(st, i);
+	l := (array[] of {r.w, r.s, r.c})[kind];
+	if(l == nil)
+		return (array[] of {"3px", "none", colour(st, Style->Ccurrent)})[kind];
+	s := "";
+	for(j := 0; j < len l; j++) {
+		if(j > 0)
+			s += ", ";
+		t := "";
+		for(k := 0; k < len l[j].v; k++) {
+			if(k > 0)
+				t += ", ";
+			t += ruleval(st, kind, l[j].v[k]);
+		}
+		if(l[j].n == 0)
+			t = "repeat(auto, " + t + ")";
+		else if(l[j].n > 1 || len l[j].v > 1)
+			t = "repeat(" + string l[j].n + ", " + t + ")";
+		s += t;
+	}
+	return s;
+}
+
+ruleinset(st: ref St, i, k: int): string
+{
+	r := ruleof(st, i);
+	if(r.inset == nil)
+		return "0px";
+	if(r.inset[k].kind == Style->Lauto)
+		return "overlap-join";
+	return lenstr(r.inset[k]);
+}
+
+# the shorthand: "" where its three lists are not of one shape
+ruletext(st: ref St, i: int): string
+{
+	r := ruleof(st, i);
+	d := array[] of {ref Style->Rval(1, array[] of {0})};
+	(w, s, c) := (r.w, r.s, r.c);
+	(nw, ns, nc) := (w == nil, s == nil, c == nil);
+	if(nw) w = d;
+	if(ns) s = d;
+	if(nc) c = d;
+	if(len w != len s || len w != len c)
+		return "";
+	o := "";
+	for(j := 0; j < len w; j++) {
+		if(w[j].n != s[j].n || w[j].n != c[j].n || len w[j].v != len s[j].v || len w[j].v != len c[j].v)
+			return "";
+		t := "";
+		for(k := 0; k < len w[j].v; k++) {
+			if(k > 0)
+				t += ", ";
+			if(nw)
+				t += "3px";
+			else
+				t += ruleval(st, 0, w[j].v[k]);
+			if(ns)
+				t += " none";
+			else
+				t += " " + ruleval(st, 1, s[j].v[k]);
+			if(nc)
+				t += " " + colour(st, Style->Ccurrent);
+			else
+				t += " " + ruleval(st, 2, c[j].v[k]);
+		}
+		if(w[j].n == 0)
+			t = "repeat(auto, " + t + ")";
+		else if(w[j].n > 1 || len w[j].v > 1)
+			t = "repeat(" + string w[j].n + ", " + t + ")";
+		if(j > 0)
+			o += ", ";
+		o += t;
+	}
+	return o;
+}
+
+insettext(st: ref St, i: int): string
+{
+	c := two(ruleinset(st, i, 0), ruleinset(st, i, 1));
+	j := two(ruleinset(st, i, 2), ruleinset(st, i, 3));
+	if(c == j)
+		return c;
+	return c + " / " + j;
+}
+
+same(a, b: string): string
+{
+	if(a == b)
+		return a;
+	return "";
+}
+
 two(a, b: string): string
 {
 	if(a == b)
@@ -1076,9 +1193,28 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.colfill)
 			return "auto";
 		return "balance";
-	"column-rule-width" =>	return length(real st.colrulew);
-	"column-rule-style" =>	return pick1(borders, st.colrules);
-	"column-rule-color" =>	return colour(st, st.colrulec);
+	"column-rule-width" =>	return rulevals(st, 0, 0);
+	"column-rule-style" =>	return rulevals(st, 0, 1);
+	"column-rule-color" =>	return rulevals(st, 0, 2);
+	"row-rule-width" =>	return rulevals(st, 1, 0);
+	"row-rule-style" =>	return rulevals(st, 1, 1);
+	"row-rule-color" =>	return rulevals(st, 1, 2);
+	"column-rule-break" =>	return pick1(rulebreaks, ruleof(st, 0).brk);
+	"row-rule-break" =>	return pick1(rulebreaks, ruleof(st, 1).brk);
+	"column-rule-visibility-items" =>	return pick1(rulevis, ruleof(st, 0).vis);
+	"row-rule-visibility-items" =>	return pick1(rulevis, ruleof(st, 1).vis);
+	"column-rule-inset-cap-start" =>	return ruleinset(st, 0, 0);
+	"column-rule-inset-cap-end" =>	return ruleinset(st, 0, 1);
+	"column-rule-inset-junction-start" =>	return ruleinset(st, 0, 2);
+	"column-rule-inset-junction-end" =>	return ruleinset(st, 0, 3);
+	"row-rule-inset-cap-start" =>	return ruleinset(st, 1, 0);
+	"row-rule-inset-cap-end" =>	return ruleinset(st, 1, 1);
+	"row-rule-inset-junction-start" =>	return ruleinset(st, 1, 2);
+	"row-rule-inset-junction-end" =>	return ruleinset(st, 1, 3);
+	"rule-overlap" =>
+		if(st.ruleover)
+			return "column-over-row";
+		return "row-over-column";
 	"break-before" =>
 		if(st.brkcol & 1)
 			return "column";
@@ -1269,7 +1405,7 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 		if(v == h)
 			return h;
 		return h + " / " + v;
-	"border-top" or "border-right" or "border-bottom" or "border-left" or "outline" or "column-rule" =>
+	"border-top" or "border-right" or "border-bottom" or "border-left" or "outline" =>
 		(a, b, c) := (value(st, p + "-width", w, h, ps), value(st, p + "-style", w, h, ps), value(st, p + "-color", w, h, ps));
 		if(p == "outline")
 			return c + " " + b + " " + a;
@@ -1282,6 +1418,23 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"overflow" =>	return two(value(st, "overflow-x", w, h, ps), value(st, "overflow-y", w, h, ps));
 	"flex" =>	return value(st, "flex-grow", w, h, ps) + " " + value(st, "flex-shrink", w, h, ps) + " " + value(st, "flex-basis", w, h, ps);
 	"flex-flow" =>	return value(st, "flex-direction", w, h, ps) + " " + value(st, "flex-wrap", w, h, ps);
+	"column-rule" =>	return ruletext(st, 0);
+	"row-rule" =>	return ruletext(st, 1);
+	"rule" =>	return same(ruletext(st, 0), ruletext(st, 1));
+	"column-rule-inset" =>	return insettext(st, 0);
+	"row-rule-inset" =>	return insettext(st, 1);
+	"rule-inset" =>	return same(insettext(st, 0), insettext(st, 1));
+	"column-rule-inset-cap" or "row-rule-inset-cap" or "column-rule-inset-junction" or "row-rule-inset-junction" =>
+		return two(value(st, p + "-start", w, h, ps), value(st, p + "-end", w, h, ps));
+	"column-rule-inset-start" or "column-rule-inset-end" or "row-rule-inset-start" or "row-rule-inset-end" =>
+		n := 3;
+		if(p[len p - 1] == 't')
+			n = 5;
+		(q, e) := (p[0:len p - n], p[len p - n:]);
+		return same(value(st, q + "cap-" + e, w, h, ps), value(st, q + "junction-" + e, w, h, ps));
+	"rule-width" or "rule-style" or "rule-color" or "rule-break" or "rule-visibility-items" or
+	"rule-inset-cap" or "rule-inset-junction" or "rule-inset-start" or "rule-inset-end" =>
+		return same(value(st, "column-" + p, w, h, ps), value(st, "row-" + p, w, h, ps));
 	"gap" =>	return two(value(st, "row-gap", w, h, ps), value(st, "column-gap", w, h, ps));
 	"grid-column" or "grid-row" =>
 		(a, b) := (value(st, p + "-start", w, h, ps), value(st, p + "-end", w, h, ps));
@@ -1364,7 +1517,9 @@ longhands := array[] of {
 	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
 	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap",
 	"content-visibility", "shape-image-threshold", "shape-margin", "shape-outside",
-	"column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "contain",
+	"column-rule-break", "column-rule-color", "column-rule-inset-cap-end", "column-rule-inset-cap-start",
+	"column-rule-inset-junction-end", "column-rule-inset-junction-start", "column-rule-style",
+	"column-rule-visibility-items", "column-rule-width", "column-span", "column-width", "contain",
 	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
 	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
 	"filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",
@@ -1382,7 +1537,9 @@ longhands := array[] of {
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
 	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",
-	"right", "row-gap", "scroll-margin-bottom", "scroll-margin-left", "scroll-margin-right", "scroll-margin-top",
+	"right", "row-gap", "row-rule-break", "row-rule-color", "row-rule-inset-cap-end", "row-rule-inset-cap-start",
+	"row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-style",
+	"row-rule-visibility-items", "row-rule-width", "rule-overlap", "scroll-margin-bottom", "scroll-margin-left", "scroll-margin-right", "scroll-margin-top",
 	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
 	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",

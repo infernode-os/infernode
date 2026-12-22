@@ -210,6 +210,20 @@ Style: module
 	SNx, SNy, SNblock, SNinline, SNmandatory: con 1 << iota;
 	SNboth: con SNx|SNy;
 
+	# gap decorations (Gaps 1): the rules of one axis's gaps.  Each of
+	# width, style and colour is a list given to the gaps in turn
+	Rval: adt {
+		n:	int;	# this many times over; 0 for repeat(auto, ...)
+		v:	array of int;	# pixels, a border style or a colour
+	};
+	RBnormal, RBnone, RBinter: con iota;	# *-rule-break
+	RVnormal, RVall, RVaround, RVbetween: con iota;	# *-rule-visibility-items
+	Grule: adt {
+		w, s, c:	array of ref Rval;	# nil: medium, none, currentcolor
+		brk, vis:	int;
+		inset:	array of Len;	# at a cap's start and end, a junction's start and end; Lauto is overlap-join; nil: 0
+	};
+
 	St: adt {
 		display:	int;
 		position:	int;
@@ -304,9 +318,8 @@ Style: module
 		colcount:	int;	# 0 auto
 		colspan:	int;	# column-span: all
 		colwidth:	Len;
-		colrulew:	int;
-		colrules:	int;
-		colrulec:	int;
+		rules:	array of ref Grule;	# the rules in its gaps: column-rule's, row-rule's; nil: none
+		ruleover:	int;	# rule-overlap: column-over-row
 
 		# replaced elements and the rest
 		objectfit:	int;	# 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down

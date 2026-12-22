@@ -56,6 +56,15 @@ The corpus needs its sites fetched once into `tmp/corpus-src`
    both baselines to the run, keeps a flaky test's old baseline line,
    leaves the corpus's times alone, commits and pushes the current branch.
 
+## Other suites
+
+A suite the gate does not hold to yet is worked on first and added to
+`tools/ref/wpt-suites` when most of what Chromium passes in it passes:
+`more.sh css/css-DIR` runs it from a second checkout (`tmp/wptmore`) and
+lists what fails; `sheet.sh OUT.png TESTS` puts several tests'
+differences in one picture; `diffpx.py N` names the pixels.  Set
+`W=$PWD/tmp/wptmore` for `one.sh`, `sheet.sh`, and unset it for the gate.
+
 ## Rules learned the hard way
 
 - Commit only what was gated: `gate.sh` fails if a snapshotted source

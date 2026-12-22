@@ -319,6 +319,13 @@ once at the size that has every corner and stretched along the sides, and
 kept. Counter styles (`@counter-style`, `symbols()` and the predefined
 ones) are `counter.b`.
 
+**Rules in gaps** (CSS Gaps 1). A grid, a flex container or grid lanes
+whose style draws a rule has, once laid out, a `Gdec` (`layout.m`): the
+gaps of each axis, each cut into segments where other gaps meet it, with
+what lies across and beside each. `paintrules` decides from the style
+which segments are painted and joined, and where each run ends; lists of
+values (`repeat()` too) are assigned by the gap's number.
+
 What Charon does not do yet is listed, test by test with its cause, in
 [CHARON-WPT-GAPS.md](CHARON-WPT-GAPS.md).
 

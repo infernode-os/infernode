@@ -138,7 +138,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -2357,7 +2357,7 @@ colsets(box: ref Box, a: array of ref Box): array of ref Box
 			c.st.colwidth = box.st.colwidth;
 			c.st.colgap = box.st.colgap;
 			c.st.colfill = box.st.colfill;
-			(c.st.colrulew, c.st.colrules, c.st.colrulec) = (box.st.colrulew, box.st.colrules, box.st.colrulec);
+			(c.st.rules, c.st.ruleover) = (box.st.rules, box.st.ruleover);
 			r = c :: r;
 			run = nil;
 		}
@@ -4387,6 +4387,8 @@ mirror(b: ref Box)
 	}
 	if(fslegs != nil && (fl := fslegof(b)) != nil)
 		fl.over = !fl.over;
+	if(b.gd != nil)
+		b.gd = flipgaps(b.gd, 1, b.h);
 	for(i := 0; i < len b.kids; i++) {
 		# (atomic inlines are turned over with their lines' fragments)
 		k := b.kids[i];
@@ -7358,6 +7360,7 @@ Fi: adt {
 	mm:	int;		# main-axis margins
 	cross:	int;		# outer cross size
 	pos:	int;		# main position (margin edge)
+	x:	real;		# the same, exactly
 };
 
 Fline: adt {
@@ -7931,7 +7934,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 2 - row, 0, nil));
 			continue;
 		}
-		items = ref Fi(k, 0.0, 0.0, 0.0, 0.0, -1.0, 0, 0, 0, 0) :: items;
+		items = ref Fi(k, 0.0, 0.0, 0.0, 0.0, -1.0, 0, 0, 0, 0, 0.0) :: items;
 		n++;
 	}
 	fa := array[n] of ref Fi;
@@ -8710,6 +8713,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					seen++;
 				a := acc - tot * real seen / real nz1(autos);
 				fi.pos = ir(mp + a);
+				fi.x = mp + a;
 				fi.box.pfx = mp + a - real fi.pos - (mp - real ir(mp));
 				mw := ir(fi.main);
 				acc += boxfracw(fi.box, mw) + agap;
@@ -8721,6 +8725,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			for(j = 0; j < nit; j++) {
 				fi := ln.items[j];
 				fi.pos = ir(mp);
+				fi.x = mp;
 				fi.box.pfx = 0.0;
 				mp += real (ir(fi.main) + fi.mm) + rgap;
 			}
@@ -8731,10 +8736,12 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			for(j = 0; j < nit; j++) {
 				fi := ln.items[j];
 				fi.pos = space - fi.pos - ir(fi.main) - fi.mm;
+				fi.x = real (space - ir(fi.main) - fi.mm) - fi.x;
 				if(row && autos == 0 && (freem <= 0 || jc == Style->ALstart || jc == Style->ALflowstart || jc == Style->ALnormal)) {
 					racc -= boxfracw(fi.box, ir(fi.main));
 					p := real fi.pos + racc;
 					fi.pos = ir(p);
+					fi.x = p;
 					fi.box.pfx = p - real fi.pos;
 				}
 			}
@@ -8915,6 +8922,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			}
 			relative(k, cw, ch);
 		}
+	}
+	b.gd = nil;
+	if(ruled(st)) {
+		main := cw;
+		if(!row) {
+			main = ch;
+			if(main < 0)
+				main = clamph(b, usedmain + vextra(b), cbh) - vextra(b);
+		}
+		b.gd = flexgaps(b, la, lfr, row, rev, main);
 	}
 	# the container's height
 	h := sh;
@@ -10375,6 +10392,9 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	gridabs(l, b, cols, cpos, colgap, xcnames, ncexp, rows, rpos, rowgap, xrnames, nrexp, ars);
 	(gridleadc, gridleadr) = (0, 0);
 	gridrecord(b, cols, ocnames, rows, ornames, lastend(cols, cpos, colgap), lastend(rows, rpos, rowgap));
+	b.gd = nil;
+	if(ruled(st))
+		b.gd = gridgaps(b, items, cols, cpos, colgap, rows, rpos, rowgap, cw);
 }
 
 # A grid's tracks as last laid out, for the resolved value of
@@ -12744,6 +12764,8 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	# stacking axis by their own width or height: an item with normal
 	# alignment there is stretched to the end of its lane, as Chromium
 	# stretches it (independent-formatting-context, in each axis)
+	y0 := array[len items] of int;	# where each begins before it is aligned: the gutter before it stays there
+	y0[0:] = y;
 	nstretch := savail >= 0 && (st.subcols || st.subrows) &&
 		(down && st.height.kind != Style->Lauto || !down && st.width.kind != Style->Lauto);
 	for(i = 0; i < len items; i++) {
@@ -12964,6 +12986,25 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			h = fill;
 	}
 	b.h = clamph(b, h, cbh);
+	b.gd = nil;
+	if(ruled(st)) {
+		(a, z, y1) := (array[len items] of real, array[len items] of real, array[len items] of real);
+		for(i = 0; i < len items; i++) {
+			(a[i], z[i], y1[i]) = (real (off + y[i]), real (off + y[i] + o[i]), real (off + y0[i]));
+			if(fillrev)
+				(a[i], z[i], y1[i]) = (real (off + range) - real (y[i] + o[i]), real (off + range - y[i]), real (off + range - y0[i]));
+		}
+		from := -1;	# aligned as a whole, the gaps are as long as the lanes
+		al := st.aligncontent;
+		if(!down)
+			al = st.justifycontent;
+		if(al != Style->ALnormal && al != Style->ALstretch) {
+			from = off;
+			if(!down && st.dirrtl)
+				from = size - off - range;
+		}
+		b.gd = lanesgaps(b, items, ptr, pos, tgap, sgap, down, from, range, a, z, y1);
+	}
 	none := array[0] of ref Track;
 	if(!trackrev) {
 		# lines named as a grid's: the explicit grid's names and
@@ -17482,6 +17523,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	if(!truereplaced(k))
 		w = transferw(k, w, cbh);	# min/max-height bound it through the ratio (aspect-ratio/abspos-008)
 	k.w = clampw(k, w, cbw);
+	if(rauto)
+		k.w += snapsize(st.left, st.width);
 	x: int;
 	if(!lauto && !rauto && (mlauto || mrauto)) {
 		free := cbw - left - right - k.w;
@@ -17556,6 +17599,8 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		}
 	}
 	layblock(l, k, cbw, cbh, nil, 0, 0);
+	if(bauto)
+		k.h += snapsize(st.top, st.height);
 	h := k.h;
 	# (a table is its content's height: auto margins centre it in what
 	# the insets leave; position-absolute-center-007)
@@ -17664,6 +17709,16 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	if(a.icb != nil)
 		absicbs = (k, a.icb) :: absicbs;
 	k.parent = cb;
+}
+
+# what a box at a fraction of a pixel and of a fraction of one across is
+# more, or less, than its size rounded: its far edge is where the exact
+# one rounds to
+snapsize(at, size: Style->Len): int
+{
+	if(at.kind != Style->Lpx || size.kind != Style->Lpx)
+		return 0;
+	return ir(at.px + size.px) - ir(at.px) - ir(size.px);
 }
 
 # an absolutely positioned box's self-alignment: auto is normal, and
@@ -29856,6 +29911,7 @@ hasitems(b: ref Box): int
 
 paintitems(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
+	paintrules(dst, b, o);
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k) || islayer(k))
@@ -33211,6 +33267,698 @@ clight(c: int): int
 	if(v == 0.0)
 		return (16r545454 << 8) | (c & 255);
 	return cscale(c, minf(1.0, v + 0.33) / v);
+}
+
+# ---- the rules in gaps (Gaps 1) ----
+
+# does st draw any rules?
+ruled(st: ref St): int
+{
+	for(i := 0; i < len st.rules; i++)
+		if((r := st.rules[i]) != nil)
+			for(j := 0; j < len r.s; j++)
+				for(k := 0; k < len r.s[j].v; k++)
+					if(r.s[j].v[k] != Style->Bnone && r.s[j].v[k] != Style->Bhidden)
+						return 1;
+	return 0;
+}
+
+newgdec(kind: int, cols, rows: array of ref Gline, st: ref St): ref Gdec
+{
+	numbergaps(cols);
+	numbergaps(rows);
+	return ref Gdec(array[] of {cols, rows}, array[] of {0, st.dirrtl}, kind);
+}
+
+numbergaps(a: array of ref Gline)
+{
+	for(i := 0; i < len a; i++)
+		(a[i].i, a[i].n) = (i, len a);
+}
+
+newjn(col, row: ref Gline): ref Gjn
+{
+	return ref Gjn(nil, array[] of {col, row});
+}
+
+newseg(a, b: real): ref Gseg
+{
+	return ref Gseg(a, b, 0, 0, 0, nil, nil, 0.0, 0.0, 1);
+}
+
+# s begins (e 0) or ends (1) at j, w wide along its gap
+joinseg(s: ref Gseg, e: int, j: ref Gjn, w: real)
+{
+	if(j == nil)
+		return;
+	if(e)
+		(s.jb, s.wb) = (j, w);
+	else
+		(s.ja, s.wa) = (j, w);
+	j.segs = s :: j.segs;
+}
+
+# a grid's gaps, a segment for each track across
+gridgaps(b: ref Box, items: array of ref Gi, cols: array of ref Track, cpos: array of int, colgap: int, rows: array of ref Track, rpos: array of int, rowgap, cw: int): ref Gdec
+{
+	(nc, cm, xa, xb) := gaptracks(cols, cpos, colgap, b.bl + b.pl);
+	(nr, rm, ya, yb) := gaptracks(rows, rpos, rowgap, b.bt + b.pt);
+	if(nc == 0 || nr == 0 || nc * nr > 1000000)
+		return nil;
+	# each cell: an item in it (1), one that goes on into the next column (2), the next row (4)
+	cell := array[nr * nc] of {* => byte 0};
+	for(i := 0; i < len items; i++) {
+		g := items[i];
+		if(g.empty || g.r0 < 0 || g.c0 < 0 || g.r1 > len rows || g.c1 > len cols)
+			continue;
+		(r0, r1, c0, c1) := (rm[g.r0], rm[g.r1], cm[g.c0], cm[g.c1]);
+		for(r := r0; r < r1; r++)
+			for(c := c0; c < c1; c++) {
+				v := 1;
+				if(c + 1 < c1)
+					v |= 2;
+				if(r + 1 < r1)
+					v |= 4;
+				cell[r*nc + c] |= byte v;
+			}
+	}
+	cl := array[nc - 1] of ref Gline;
+	for(c := 0; c < nc - 1; c++)
+		cl[c] = ref Gline((xb[c] + xa[c+1]) / 2.0, xa[c+1] - xb[c], 0, 0, array[nr] of ref Gseg);
+	rl := array[nr - 1] of ref Gline;
+	for(r := 0; r < nr - 1; r++)
+		rl[r] = ref Gline((yb[r] + ya[r+1]) / 2.0, ya[r+1] - yb[r], 0, 0, array[nc] of ref Gseg);
+	jn := array[nr * nc] of ref Gjn;
+	for(r = 0; r < nr - 1; r++)
+		for(c = 0; c < nc - 1; c++)
+			jn[r*nc + c] = newjn(cl[c], rl[r]);
+	for(c = 0; c < nc - 1; c++)
+		for(r = 0; r < nr; r++) {
+			s := newseg(ya[r], yb[r]);
+			(v, u) := (int cell[r*nc + c], int cell[r*nc + c + 1]);
+			s.cov = (v & 2) != 0;
+			s.occ = v & 1 | (u & 1) << 1;
+			s.flank = (v & 4) && (u & 4);
+			if(r > 0)
+				joinseg(s, 0, jn[(r-1)*nc + c], rl[r-1].w);
+			if(r < nr - 1)
+				joinseg(s, 1, jn[r*nc + c], rl[r].w);
+			cl[c].segs[r] = s;
+		}
+	for(r = 0; r < nr - 1; r++)
+		for(c = 0; c < nc; c++) {
+			s := newseg(xa[c], xb[c]);
+			(v, u) := (int cell[r*nc + c], int cell[(r+1)*nc + c]);
+			s.cov = (v & 4) != 0;
+			s.occ = v & 1 | (u & 1) << 1;
+			s.flank = (v & 2) && (u & 2);
+			if(c > 0)
+				joinseg(s, 0, jn[r*nc + c - 1], cl[c-1].w);
+			if(c < nc - 1)
+				joinseg(s, 1, jn[r*nc + c], cl[c].w);
+			rl[r].segs[c] = s;
+		}
+	gd := newgdec(Dgrid, cl, rl, b.st);
+	if(b.st.dirrtl) {
+		gd.back[1] = 0;
+		gd = flipgaps(gd, 0, cw + 2 * (b.bl + b.pl));
+	}
+	return gd;
+}
+
+# grid lanes': one between each two lanes, broken where an item spans
+# it and by the gutters of the lanes either side, and one before each
+# item of a lane but its first; a and z are where the items begin and
+# end along the lanes, as aligned, and y the edge the gutter before each
+# is at
+lanesgaps(b: ref Box, items: array of ref Gi, t: array of ref Track, pos: array of int, tgap, sgap, down, from, range: int, a, z, y: array of real): ref Gdec
+{
+	st := b.st;
+	(rev, trackrev) := (st.lanesdir & 4, st.lanesdir & 8);
+	(so, size) := (real (b.bt + b.pt), real (b.h - vextra(b)));
+	toff := b.bl + b.pl;
+	if(!down) {
+		(so, size) = (real (b.bl + b.pl), real (b.w - hextra(b)));
+		toff = b.bt + b.pt;
+	}
+	(org, full) := (so, size);
+	if(from >= 0)
+		(so, size) = (so + real from, real range);
+	(n, m, ta, tb) := gaptracks(t, pos, tgap, toff);
+	if(n == 0 || n * len items > 1000000)
+		return nil;
+	ni := len items;
+	g := real sgap;
+	if(rev)
+		g = -g;
+	(ia, iz, iy) := (array[ni] of real, array[ni] of real, array[ni] of real);
+	for(i := 0; i < ni; i++) {
+		(ia[i], iz[i], iy[i]) = (a[i], z[i], y[i]);
+		if(!down && st.dirrtl)
+			(ia[i], iz[i], iy[i]) = (full - z[i], full - a[i], full - y[i]);
+		ia[i] += org;
+		iz[i] += org;
+		iy[i] += org;
+	}
+	if(!down && st.dirrtl)
+		g = -g;
+	(l0, l1) := (array[ni] of int, array[ni] of int);	# the tracks each is in, as they lie
+	for(i = 0; i < ni; i++) {
+		(a0, a1) := glines(items[i], down);
+		if(a0 < 0 || a1 > len t) {
+			(l0[i], l1[i]) = (0, 0);
+			continue;
+		}
+		(p0, p1) := phys(a0, a1, len t, trackrev);
+		(l0[i], l1[i]) = (m[p0], m[p1]);
+	}
+	# the gutters of each lane, in the order it was filled
+	gut := array[n] of array of ref Gline;
+	ng := 0;
+	for(k := 0; k < n; k++) {
+		o := array[ni] of int;
+		c := 0;
+		for(i = 0; i < ni; i++)
+			if(l0[i] <= k && k < l1[i]) {
+				for(j := c++; j > 0 && (g >= 0.0 && iy[o[j-1]] > iy[i] || g < 0.0 && iy[o[j-1]] < iy[i]); j--)
+					o[j] = o[j-1];
+				o[j] = i;
+			}
+		gut[k] = array[nz(c - 1)] of ref Gline;
+		for(i = 1; i < c; i++)
+			gut[k][i-1] = ref Gline(iy[o[i]] - g / 2.0, real sgap, i - 1, c - 1, array[] of {newseg(ta[k], tb[k])});
+		ng += len gut[k];
+	}
+	# where the last item of each lane ends, if it has any
+	past := array[n] of real;
+	for(k = 0; k < n; k++) {
+		past[k] = so + size + 1.0;
+		if(g < 0.0)
+			past[k] = so - 1.0;
+		any := 0;
+		for(i = 0; i < ni; i++)
+			if(l0[i] <= k && k < l1[i]) {
+				if(g >= 0.0 && (!any || iz[i] > past[k]))
+					past[k] = iz[i];
+				else if(g < 0.0 && (!any || ia[i] < past[k]))
+					past[k] = ia[i];
+				any = 1;
+			}
+	}
+	gaps := array[n - 1] of ref Gline;
+	for(k = 0; k < n - 1; k++) {
+		gl := ref Gline((tb[k] + ta[k+1]) / 2.0, ta[k+1] - tb[k], k, n - 1, nil);
+		if(trackrev)
+			gl.i = n - 2 - k;
+		gaps[k] = gl;
+		# the gutters either side, those that meet one junction
+		x := array[len gut[k] + len gut[k+1]] of ref Gline;
+		c := 0;
+		for(e := 0; e < 2; e++)
+			for(i = 0; i < len gut[k+e]; i++) {
+				u := gut[k+e][i];
+				for(j := c++; j > 0 && x[j-1].c > u.c; j--)
+					x[j] = x[j-1];
+				x[j] = u;
+			}
+		jl: list of (real, real, ref Gjn);
+		for(i = 0; i < c; ) {
+			(p, q) := (x[i].c - real sgap / 2.0, x[i].c + real sgap / 2.0);
+			jn := newjn(gl, x[i]);
+			if(!down)
+				jn = newjn(x[i], gl);
+			for(; i < c && x[i].c - real sgap / 2.0 <= q; i++) {
+				q = maxf(q, x[i].c + real sgap / 2.0);
+				e = 0;	# it is of the lane after: it begins here
+				for(j := 0; j < len gut[k]; j++)
+					if(gut[k][j] == x[i])
+						e = 1;
+				joinseg(x[i].segs[0], e, jn, gl.w);
+			}
+			jl = (p, q, jn) :: jl;
+		}
+		jn := array[len jl] of (real, real, ref Gjn);
+		for(i = len jn - 1; i >= 0; i--) {
+			jn[i] = hd jl;
+			jl = tl jl;
+		}
+		# where anything changes along it
+		cut := array[2 + 4 * ni] of real;
+		cut[0] = so;
+		cut[1] = so + size;
+		c = 2;
+		for(i = 0; i < ni; i++) {
+			if(l0[i] <= k + 1 && l1[i] > k) {
+				cut[c++] = ia[i];
+				cut[c++] = iz[i];
+			}
+			if(l0[i] <= k && l1[i] > k + 1) {
+				cut[c++] = ia[i] - real sgap;
+				cut[c++] = iz[i] + real sgap;
+			}
+		}
+		cut = cut[0:c];
+		sortreals(cut);
+		segs: list of ref Gseg;
+		at := so;
+		ja: ref Gjn;
+		wa := 0.0;
+		for(i = 0; i <= len jn; i++) {
+			jb: ref Gjn;
+			(p, q) := (so + size, so + size);
+			if(i < len jn)
+				(p, q, jb) = jn[i];
+			# from the junction before to this one
+			p = minf(p, so + size);
+			for(j := 0; j <= c && at < p; j++) {
+				to2 := p;
+				if(j < c)
+					to2 = minf(cut[j], p);
+				if(to2 <= at)
+					continue;
+				s := newseg(at, to2);
+				mid := (at + to2) / 2.0;
+				for(e = 0; e < ni; e++) {
+					if(l0[e] <= k && l1[e] > k + 1) {
+						if(ia[e] - real sgap < mid && mid < iz[e] + real sgap)
+							s.cov |= 1;
+						if(ia[e] < mid && mid < iz[e])
+							s.occ |= 8;
+						if(jb != nil && ia[e] < q && iz[e] > p)
+							s.cov |= 2;
+					}
+					if(ia[e] < mid && mid < iz[e]) {
+						if(l0[e] <= k && l1[e] > k && inlane(items[e].box, down, ta[k], tb[k]))
+							s.occ |= 1;
+						if(l0[e] <= k + 1 && l1[e] > k + 1 && inlane(items[e].box, down, ta[k+1], tb[k+1]))
+							s.occ |= 2;
+					}
+				}
+				if(g >= 0.0 && (mid > past[k] || mid > past[k+1]) || g < 0.0 && (mid < past[k] || mid < past[k+1]))
+					s.occ |= 4;
+				joinseg(s, 0, ja, wa);
+				(ja, wa) = (nil, 0.0);
+				if(to2 == p)
+					joinseg(s, 1, jb, q - p);
+				segs = s :: segs;
+				at = to2;
+			}
+			(at, ja, wa) = (maxf(at, q), jb, q - p);
+		}
+		gl.segs = array[len segs] of ref Gseg;
+		for(i = len segs - 1; i >= 0; i--) {
+			gl.segs[i] = hd segs;
+			segs = tl segs;
+		}
+	}
+	all := array[ng] of ref Gline;
+	ng = 0;
+	for(k = 0; k < n; k++) {
+		all[ng:] = gut[k];
+		ng += len gut[k];
+	}
+	gd := ref Gdec(array[] of {gaps, all}, array[] of {0, st.dirrtl}, Dlanes);
+	if(!down)
+		gd = ref Gdec(array[] of {all, gaps}, array[] of {0, st.dirrtl}, Drowlanes);
+	else if(st.dirrtl) {
+		gd.back[1] = 0;
+		gd = flipgaps(gd, 0, b.w - hextra(b) + 2 * toff);
+	}
+	return gd;
+}
+
+# is any of k in the lane from a to b?  (an item narrower than what it
+# spans may be in only some)
+inlane(k: ref Box, down: int, a, b: real): int
+{
+	if(down)
+		return real k.x < b && real (k.x + k.w) > a || k.parent != nil && k.parent.st.dirrtl;
+	return real k.y < b && real (k.y + k.h) > a;
+}
+
+sortreals(a: array of real)
+{
+	for(i := 1; i < len a; i++) {
+		x := a[i];
+		for(j := i; j > 0 && a[j-1] > x; j--)
+			a[j] = a[j-1];
+		a[j] = x;
+	}
+}
+
+# the tracks of t that are not collapsed: how many, how many of them are
+# before each line, and where each begins and ends
+gaptracks(t: array of ref Track, pos: array of int, gap, off: int): (int, array of int, array of real, array of real)
+{
+	m := array[len t + 1] of int;
+	n := 0;
+	for(i := 0; i < len t; i++) {
+		m[i] = n;
+		if(t[i].fit != 2)
+			n++;
+	}
+	m[len t] = n;
+	a := array[n] of real;
+	b := array[n] of real;
+	n = 0;
+	for(i = 0; i < len t; i++)
+		if(t[i].fit != 2) {
+			a[n] = real (pos[i] + off);
+			b[n++] = real (trackend(t, pos, i, gap) + off);
+		}
+	return (n, m, a, b);
+}
+
+# a flex container's: one between each two items of a line, as long as
+# the line is thick, and one between each two lines, with a junction
+# where the gaps in the lines either side of it reach it
+flexgaps(b: ref Box, la: array of ref Fline, lfr: array of real, row, rev, main: int): ref Gdec
+{
+	(mo, co) := (real (b.bl + b.pl), real (b.bt + b.pt));
+	if(!row)
+		(mo, co) = (co, mo);
+	nl := len la;
+	n := 0;
+	for(i := 0; i < nl; i++)
+		n += nz(len la[i].items - 1);
+	gaps := array[n] of ref Gline;
+	first := array[nl + 1] of int;
+	n = 0;
+	for(i = 0; i < nl; i++) {
+		first[i] = n;
+		ln := la[i];
+		for(j := 0; j + 1 < len ln.items; j++) {
+			(f, g) := (ln.items[j], ln.items[j+1]);
+			if(rev)
+				(f, g) = (g, f);
+			(e0, e1) := (f.x + real (ir(f.main) + f.mm), g.x);
+			s := newseg(co + real ln.pos + lfr[i], co + real (ln.pos + ln.cross) + lfr[i]);
+			gaps[n++] = ref Gline(mo + (e0 + e1) / 2.0, e1 - e0, 0, 0, array[] of {s});
+		}
+	}
+	first[nl] = n;
+	cross := array[nz(nl - 1)] of ref Gline;
+	for(i = 0; i + 1 < nl; i++) {
+		(p, q) := (i, i + 1);	# the one before it, and after, as they lie
+		if(la[q].pos < la[p].pos)
+			(p, q) = (q, p);
+		(e0, e1) := (real (la[p].pos + la[p].cross) + lfr[p], real la[q].pos + lfr[q]);
+		gl := ref Gline(co + (e0 + e1) / 2.0, e1 - e0, 0, 0, nil);
+		# the gaps that meet it, in order, those that overlap one junction
+		m := first[i+2] - first[i];
+		a := array[m] of ref Gline;
+		for(j := 0; j < m; j++) {
+			x := gaps[first[i] + j];
+			for(k := j; k > 0 && a[k-1].c - a[k-1].w / 2.0 > x.c - x.w / 2.0; k--)
+				a[k] = a[k-1];
+			a[k] = x;
+		}
+		segs: list of ref Gseg;
+		at := mo;
+		jp: ref Gjn;
+		wp := 0.0;
+		for(j = 0; j < m; ) {
+			(x0, x1) := (a[j].c - a[j].w / 2.0, a[j].c + a[j].w / 2.0);
+			jn := newjn(a[j], gl);
+			if(!row)
+				jn = newjn(gl, a[j]);
+			for(k := j; k < m && (k == j || a[k].c - a[k].w / 2.0 <= x1); k++)
+				x1 = maxf(x1, a[k].c + a[k].w / 2.0);
+			for(; j < k; j++) {
+				(sg, e) := (a[j].segs[0], 1);	# it ends here, if it is of the line before
+				if(ingaps(gaps, first[q], first[q+1], a[j]))
+					e = 0;
+				joinseg(sg, e, jn, gl.w);
+			}
+			s := newseg(at, x0);
+			joinseg(s, 0, jp, wp);
+			joinseg(s, 1, jn, x1 - x0);
+			segs = s :: segs;
+			(at, jp, wp) = (x1, jn, x1 - x0);
+		}
+		s := newseg(at, mo + real main);
+		joinseg(s, 0, jp, wp);
+		segs = s :: segs;
+		gl.segs = array[len segs] of ref Gseg;
+		for(j = len segs - 1; j >= 0; j--) {
+			gl.segs[j] = hd segs;
+			segs = tl segs;
+		}
+		cross[i] = gl;
+	}
+	if(row)
+		return newgdec(Dflex, gaps, cross, b.st);
+	return newgdec(Dflex, cross, gaps, b.st);
+}
+
+ingaps(a: array of ref Gline, i, n: int, g: ref Gline): int
+{
+	for(; i < n; i++)
+		if(a[i] == g)
+			return 1;
+	return 0;
+}
+
+# g turned over, x (axis 0) or y (1), in a box size across
+flipgaps(g: ref Gdec, axis, size: int): ref Gdec
+{
+	z := real size;
+	for(i := 0; i < len g.lines[axis]; i++)
+		g.lines[axis][i].c = z - g.lines[axis][i].c;
+	o := !axis;	# the gaps that run that way
+	for(i = 0; i < len g.lines[o]; i++) {
+		l := g.lines[o][i];
+		n := len l.segs;
+		a := array[n] of ref Gseg;
+		for(j := 0; j < n; j++) {
+			s := l.segs[n-1-j];
+			(s.a, s.b) = (z - s.b, z - s.a);
+			(s.ja, s.jb) = (s.jb, s.ja);
+			(s.wa, s.wb) = (s.wb, s.wa);
+			a[j] = s;
+		}
+		f := array[n] of int;	# (the junction after a segment was after the other)
+		for(j = 0; j < n; j++)
+			f[j] = l.segs[j].flank;
+		for(j = 0; j + 1 < n; j++)
+			a[j].flank = f[n-2-j];
+		l.segs = a;
+	}
+	g.back[o] = !g.back[o];
+	return g;
+}
+
+# the value a list gives the i'th of n gaps (Gaps 1, "Assigning gap
+# decoration values to gaps")
+ruleval(l: array of ref Style->Rval, i, n, d: int): int
+{
+	if(l == nil)
+		return d;
+	(lead, trail, auto) := (0, 0, -1);
+	for(j := 0; j < len l; j++)
+		if(l[j].n == 0)
+			auto = j;
+		else if(auto < 0)
+			lead += l[j].n * len l[j].v;
+		else
+			trail += l[j].n * len l[j].v;
+	from := 0;
+	if(auto < 0)
+		i %= lead;
+	else if(i >= lead) {
+		t := max(lead, n - trail);	# where the last ones begin
+		if(i < t) {
+			a := l[auto].v;
+			return a[(i - lead) % len a];
+		}
+		i -= t;
+		from = auto + 1;
+	}
+	for(j = from; j < len l; j++) {
+		m := l[j].n * len l[j].v;
+		if(i < m)
+			return l[j].v[i % len l[j].v];
+		i -= m;
+	}
+	return d;
+}
+
+# the rule of the i'th of n gaps of an axis: its width, style, colour
+ruleof(st: ref St, ax, i, n: int): (int, int, int)
+{
+	if(ax >= len st.rules || st.rules[ax] == nil)
+		return (medium(), Style->Bnone, 0);
+	r := st.rules[ax];
+	c := ruleval(r.c, i, n, Style->Ccurrent);
+	if(c == Style->Ccurrent)
+		c = st.color;
+	return (ruleval(r.w, i, n, medium()), ruleval(r.s, i, n, Style->Bnone), c);
+}
+
+# border-width: medium, in device pixels
+medium(): int
+{
+	return dp(3);
+}
+
+# a rule along the i'th of n gaps of an axis, centred at c, from a to b
+ruleline(dst: ref Image, st: ref St, nil: ref Style->Grule, ax, i, n: int, c, a, b: real)
+{
+	(w, sty, col) := ruleof(st, ax, i, n);
+	if(w <= 0 || b <= a)
+		return;
+	if(sty == Style->Binset)	# (as a collapsed border's: Gaps 1 §4.2)
+		sty = Style->Bridge;
+	else if(sty == Style->Boutset)
+		sty = Style->Bgroove;
+	o := ir(c - real w / 2.0);
+	(p, q) := (ir(a), ir(b));
+	if(ax == 0)
+		side(dst, Rect((o, p), (o + w, q)), w, col, sty, 1, 1);
+	else
+		side(dst, Rect((p, o), (q, o + w)), w, col, sty, 0, 0);	# (as a bottom border: grid-gap-decorations-016)
+}
+
+# does a rule go on past the end of s, breaking as brk says?
+joined(s: ref Gseg, brk: int): int
+{
+	if(s.jb == nil)
+		return 1;
+	case brk {
+	Style->RBnone =>
+		return 1;
+	Style->RBinter =>
+		return s.flank;
+	}
+	return !(s.cov & 2);
+}
+
+# the rules in b's gaps, its border box's corner at o
+paintrules(dst: ref Image, b: ref Box, o: Point)
+{
+	g := b.gd;
+	st := b.st;
+	if(g == nil || textmask || st.visibility != Style->Vvisible || !ruled(st))
+		return;
+	if(isscroller(b)) {
+		(sx, sy) := scrollxy(b);
+		o = o.sub(Point(sx, sy));
+	}
+	# which segments are painted: what a junction joins depends on the
+	# others there
+	for(ax := 0; ax < 2; ax++) {
+		(brk, vis) := rulemode(st, ax, g.kind);
+		for(i := 0; i < len g.lines[ax]; i++) {
+			l := g.lines[ax][i];
+			for(j := 0; j < len l.segs; j++) {
+				s := l.segs[j];
+				s.on = brk == Style->RBnone || !(s.cov & 1);
+				if(vis == Style->RVaround && (s.occ == 0 || s.occ & 8) || vis == Style->RVbetween && (s.occ & 3) != 3)
+					s.on = 0;
+			}
+		}
+	}
+	for(k := 0; k < 2; k++) {
+		ax = k;
+		if(st.ruleover)
+			ax = !k;
+		if(ax >= len st.rules || st.rules[ax] == nil)
+			continue;
+		(brk, vis) := rulemode(st, ax, g.kind);
+		(oc, oa) := (real o.x, real o.y);
+		if(ax == 1)
+			(oc, oa) = (oa, oc);
+		for(i := 0; i < len g.lines[ax]; i++) {
+			l := g.lines[ax][i];
+			for(j := 0; j < len l.segs; ) {
+				if(!l.segs[j].on) {
+					j++;
+					continue;
+				}
+				for(e := j; e + 1 < len l.segs && l.segs[e+1].on && joined(l.segs[e], brk); e++)
+					;
+				(s0, s1) := (l.segs[j], l.segs[e]);
+				a := s0.a + ruleinset(st, ax, s0, s0.ja, s0.wa, g.back[ax]);
+				z := s1.b - ruleinset(st, ax, s1, s1.jb, s1.wb, !g.back[ax]);
+				if(brk == Style->RBnone && vis == Style->RVaround && g.kind != Dgrid) {
+					# unbroken by gutters, it has those at its ends too
+					if(j > 0)
+						a -= s0.wa;
+					if(e + 1 < len l.segs)
+						z += s1.wb;
+				}
+				# (one that would run into the next is one rule with it,
+				# so a translucent one is not painted twice there)
+				while(g.kind == Dflex && e + 1 < len l.segs && l.segs[e+1].on) {
+					s0 = l.segs[e+1];
+					x := s0.a + ruleinset(st, ax, s0, s0.ja, s0.wa, g.back[ax]);
+					if(x >= z)
+						break;
+					a = minf(a, x);
+					for(e++; e + 1 < len l.segs && l.segs[e+1].on && joined(l.segs[e], brk); e++)
+						;
+					s1 = l.segs[e];
+					z = maxf(z, s1.b - ruleinset(st, ax, s1, s1.jb, s1.wb, !g.back[ax]));
+				}
+				ruleline(dst, st, st.rules[ax], ax, l.i, l.n, oc + l.c, oa + a, oa + z);
+				j = e + 1;
+			}
+		}
+	}
+}
+
+# where rules break, and beside what they are painted, in a container of a kind
+rulemode(st: ref St, ax, kind: int): (int, int)
+{
+	(brk, vis) := (Style->RBnormal, Style->RVnormal);
+	if(ax < len st.rules && (r := st.rules[ax]) != nil)
+		(brk, vis) = (r.brk, r.vis);
+	case kind {
+	Dflex =>
+		if(brk == Style->RBnormal)
+			brk = Style->RBnone;
+		vis = Style->RVall;
+	Dcols =>
+		if(brk == Style->RBnormal) {
+			brk = Style->RBinter;
+			if(ax == 1)
+				brk = Style->RBnone;
+		}
+		if(vis == Style->RVnormal) {
+			vis = Style->RVbetween;
+			if(ax == 1)
+				vis = Style->RVall;
+		}
+	* =>
+		if(kind != Dgrid && ax == (kind == Dlanes))	# in the stacking axis
+			return (Style->RBnone, Style->RVall);
+		if(vis == Style->RVnormal)
+			vis = Style->RVall;
+	}
+	return (brk, vis);
+}
+
+# how far in from an end of segment s, at junction j (nil: the gap's own
+# end) w wide, the rule begins (end 0) or ends (1)
+ruleinset(st: ref St, ax: int, s: ref Gseg, j: ref Gjn, w: real, end: int): real
+{
+	r := st.rules[ax];
+	if(r.inset == nil)
+		return 0.0;
+	k := 0;	# a cap, unless another painted segment touches the junction
+	if(j != nil)
+		for(l := j.segs; l != nil; l = tl l)
+			if(hd l != s && (hd l).on)
+				k = 2;
+	v := r.inset[k + (end != 0)];
+	if(v.kind == Style->Lauto) {
+		if(k == 0)
+			return 0.0;
+		x := j.cross[!ax];
+		(cw, nil, nil) := ruleof(st, !ax, x.i, x.n);
+		return -(w + real cw) / 2.0;
+	}
+	return v.resolve(w);
 }
 
 # One border side as a rectangle, in its style.
@@ -37352,17 +38100,14 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 	dst.clipr = oc;
 	# the rules between them (Multicol 1 §4)
 	st := b.st;
-	if(textmask || st.colrulew <= 0 || st.colrules == Style->Bnone || st.colrules == Style->Bhidden || !visible(st.colrulec))
+	if(textmask || !ruled(st) || st.rules[0] == nil)
 		return;
 	x0 := r.min.x + b.bl + b.pl;
 	y0 := r.min.y + mc.starts[0];
 	if(mc.over >= 0)
 		y0 = r.min.y + mc.over - mc.starts[0] - mc.colh;
-	for(c = 1; c < mc.n; c++) {
-		x := x0 + c * (mc.w + mc.g) - mc.g / 2 - st.colrulew / 2;
-		rr := Rect((x, y0), (x + st.colrulew, y0 + mc.colh));
-		dst.draw(rr, colorimg(st.colrulec), nil, (0, 0));
-	}
+	for(c = 1; c < mc.n; c++)
+		ruleline(dst, st, st.rules[0], 0, c - 1, mc.n - 1, real (x0 + c * (mc.w + mc.g)) - real mc.g / 2.0, real y0, real (y0 + mc.colh));
 }
 
 # ---- state only a layout knows (Overflow 5 �§3; Style->setstate) ----

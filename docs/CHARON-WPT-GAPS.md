@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 17620 of 18344. Of the 724 it fails, 497 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 4 | 4 |
-| Not looked into yet (Chromium passes) | 256 | 256 |
-| Features Charon lacks | 50 | 47 |
+| Not looked into yet (Chromium passes) | 257 | 257 |
+| Features Charon lacks | 182 | 178 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 3 | 3 |
-| Sub-pixel placement (held) | 26 | 26 |
+| Sub-pixel placement (held) | 25 | 25 |
 | Cannot pass with the tests beside them | 14 | 14 |
-| Failing in Chromium too | 222 | 0 |
+| Failing in Chromium too | 223 | 0 |
 
 ## Bugs, known
 
@@ -27,7 +27,7 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (256)
+- Not looked into yet (257)
   - **C** `css/css-borders/border-image-color-scheme.html`
   - **C** `css/css-borders/border-image-slice-005.htm`
   - **C** `css/css-borders/border-image-slice-007.htm`
@@ -77,6 +77,7 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
   - **C** `css/css-counter-styles/trad-chinese-formal/counter-trad-chinese-formal.html`
   - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal-extended-range.optional.html`
   - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal.html`
+  - **C** `css/css-gaps/grid/grid-gap-decorations-017.html`
   - **C** `css/css-masking/animations/clip-path-interpolation-shape-arc-direction-agnostic-radius.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-inherit.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
@@ -289,6 +290,94 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
 
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
+- A flex container broken between columns (33)
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-003.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-004.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-005.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-006.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-007.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-008.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-009.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-010.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-011.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-012.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-013.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-014.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-015.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-016.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-017.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-018.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-019.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-020.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-021.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-023.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-024.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-025.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-026.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-027.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-028.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-029.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-030.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-031.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-032.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-033.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-034.html`
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-035.html`
+- A grid broken between columns (53)
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-001.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-002.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-003.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-005.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-006.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-007.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-008.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-009.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-010.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-011.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-012.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-013.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-014.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-015.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-016.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-017.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-020.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-021.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-022.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-023.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-024.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-027.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-028.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-029.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-030.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-031.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-032.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-033.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-039.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-040.html`
+  - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-041.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-001.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-002.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-003.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-004.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-005.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-006.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-007.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-008.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-009.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-010.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-011.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-012.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-013.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-014.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-015.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-016.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-017.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-018.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-019.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-020.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-021.html`
+  - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-022.html`
 - An SVG filter in another document, referenced by url() (2)
   - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
   - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
@@ -310,6 +399,53 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/scrollbars.html`
 - Cmap format 14 (a variation selector choosing a glyph) (1)
   - **C** `css/css-fonts/variation-sequences.html`
+- Column-height and column-wrap, and columns either side of a spanner (46)
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-column-rule-final-row-overflow-fragmentation.html`
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-column-rule-fixed-row-shorter-than-container-fragmentation.html`
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-gap-decorations-fragmentation-001.html`
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-gap-decorations-fragmentation-002.html`
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-gap-decorations-fragmentation-003.html`
+  - **C** `css/css-gaps/multicol/fragmentation/multicol-gap-decorations-fragmentation-004.html`
+  - **C** `css/css-gaps/multicol/multicol-column-rule-final-row-overflow.html`
+  - **C** `css/css-gaps/multicol/multicol-column-rule-fixed-row-shorter-than-container.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-001.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-002.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-004.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-005.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-006.html`
+  - `css/css-gaps/multicol/multicol-gap-decorations-007.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-008.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-009.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-010.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-011.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-012.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-013.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-014.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-017.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-018.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-020.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-021.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-022.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-023.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-024.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-025.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-026.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-027.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-028.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-029.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-032.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-033.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-034.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-035.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-036.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-037.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-038.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-039.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-direction-inset.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-multi-value-direction.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-multi-value-writing-mode.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-visibility-all-empty-columns.html`
+  - **C** `css/css-gaps/multicol/multicol-gap-decorations-writing-mode.html`
 - Hanging-punctuation with CJK fonts (decision: the fonts) (1)
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
 - Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (3)
@@ -395,8 +531,6 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
 
 ## Sub-pixel placement (held)
 
-- A background position of a fraction of a pixel (1)
-  - **C** `css/css-backgrounds/background-position-subpixel-at-border.tentative.html`
 - A blurred rounded shadow, five levels of 255 off at the most (1)
   - **C** `css/css-backgrounds/box-shadow-radius-000.html`
 - A box between pixels, its gradient to its painted edge (1)
@@ -464,7 +598,7 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (222)
+- Fails in Chrome and Edge too; not looked into (223)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -576,6 +710,7 @@ Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (*
   - `css/css-fonts/system-ui-ur-vs-ar.html`
   - `css/css-fonts/test-synthetic-italic-2.html`
   - `css/css-fonts/test-synthetic-italic-3.html`
+  - `css/css-gaps/grid-lanes/column-gap-decorations-rule-visibility-items-around-009.html`
   - `css/css-grid/alignment/grid-baseline-align-001.html`
   - `css/css-grid/alignment/grid-baseline-justify-001.html`
   - `css/css-grid/alignment/grid-item-content-baseline-001.html`

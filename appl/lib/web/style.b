@@ -1247,15 +1247,19 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 	if(r == nil) {
 		case pn {
 		"background-color" or "border-top-color" or "border-right-color" or "border-bottom-color" or
-		"border-left-color" or "outline-color" or "text-decoration-color" or "column-rule-color" =>
+		"border-left-color" or "outline-color" or "text-decoration-color" or "column-rule-color" or "row-rule-color" =>
 			if(pn == "background-color")
 				r = css->tokenize("transparent");
 			else
 				r = css->tokenize("currentcolor");
 		"transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" =>
 			r = css->tokenize("none");
+		"column-rule-width" or "row-rule-width" =>
+			r = css->tokenize("medium");
 		* =>
 			r = css->tokenize("initial");
+			if(prefix(pn, "column-rule-inset") || prefix(pn, "row-rule-inset"))
+				r = css->tokenize("0px");
 		}
 	}
 	return r;
@@ -1734,6 +1738,8 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 		r = mixrotates(x, y, q);
 	"corner-top-left-shape" or "corner-top-right-shape" or "corner-bottom-right-shape" or "corner-bottom-left-shape" =>
 		r = mixcorner(x, y, q);
+	"column-rule-width" or "row-rule-width" or "column-rule-color" or "row-rule-color" =>
+		r = mixrules(a, b, q);
 	"translate" or "scale" =>
 		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
 		if(pn == "scale")
@@ -5104,7 +5110,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, 0,
 		nogrid, nogrid, nogrid, nogrid, nil,
 		0, 0, 0.0, 0.0, 0, 0,	# border-spacing: 0 (the UA sheet gives <table> 2px)
-		0, 0, a, 3, Bnone, Ccurrent,
+		0, 0, a, nil, 0,
 		0, "auto", 1, 1, 0, Ccurrent,
 		nil, 0, 0, UBnormal, 0,
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
@@ -5115,7 +5121,7 @@ St.new(): ref St
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil);
 	s.fontsize = 16.0 * dpr;
-	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
+	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
 }
 
@@ -5229,7 +5235,6 @@ anon(parent: ref St, display: int): ref St
 	# none: used widths 0, as fixup makes them for an element
 	s.bt = s.br = s.bb = s.bl = 0;
 	s.outlinew = 0;
-	s.colrulew = 0;
 	return s;
 }
 
@@ -7847,15 +7852,12 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.outlinec = st.accent;
 	}
 	if(st.decorationcolor == Ccurrent) st.decorationcolor = st.color;
-	if(st.colrulec == Ccurrent) st.colrulec = st.color;
 	if(st.bst == Bnone || st.bst == Bhidden) st.bt = 0;
 	if(st.bsr == Bnone || st.bsr == Bhidden) st.br = 0;
 	if(st.bsb == Bnone || st.bsb == Bhidden) st.bb = 0;
 	if(st.bsl == Bnone || st.bsl == Bhidden) st.bl = 0;
 	# an outline's width stays as given with no style, for a child
 	# to inherit (outline-width-096); none is drawn
-	if(st.colrules == Bnone)
-		st.colrulew = 0;
 	# (a shadow's currentcolor stays the keyword, inherited as one, and is
 	# the box's colour when painted: box-shadow-currentcolor)
 	# blockification (CSS Display 3 §2.7)
@@ -7938,6 +7940,14 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.display = Dinlineblock;	# -webkit-inline-box (webkit-line-clamp-024)
 		Dflex =>
 			st.display = Dblock;
+		Dblock =>
+			if(st.clamp == 0 && ruledrows(st)) {
+				# not clamped it is a column, whose gaps have rules
+				# (css-gaps webkit-box)
+				st.display = Dflex;
+				st.flexwrap = 0;
+				st.flexdir = 2;
+			}
 		}
 	}
 	# aspect-ratio does not apply to the boxes inside a table (Sizing 4
@@ -10942,6 +10952,8 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	x := nows(v);
 	if(prefix(nm, "corner"))
 		return cornerparts(nm, x);
+	if(prefix(nm, "rule") || prefix(nm, "column-rule") || prefix(nm, "row-rule"))
+		return ruleparts(nm, sub, v);
 	case nm {
 	"margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color" or "border-radius" or
 	"scroll-margin" or "scroll-padding" =>
@@ -10973,7 +10985,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 			return (hd sub, x[0:1]) :: (hd tl sub, x[1:2]) :: nil;
 		return nil;
 	"border" or "border-top" or "border-right" or "border-bottom" or "border-left" or
-	"border-block" or "border-inline" or "outline" or "column-rule" =>
+	"border-block" or "border-inline" or "outline" =>
 		return borderparts(sub, x);
 	"background" =>
 		return background(v);
@@ -11559,7 +11571,13 @@ shorthand(nm: string): list of string
 	"border-block" => return list of {"border-block-start-width", "border-block-end-width", "border-block-start-style", "border-block-end-style", "border-block-start-color", "border-block-end-color"};
 	"border-inline" => return list of {"border-inline-start-width", "border-inline-end-width", "border-inline-start-style", "border-inline-end-style", "border-inline-start-color", "border-inline-end-color"};
 	"outline" => return list of {"outline-width", "outline-style", "outline-color"};
-	"column-rule" => return list of {"column-rule-width", "column-rule-style", "column-rule-color"};
+	"rule" or "column-rule" or "row-rule" or "rule-width" or "rule-style" or "rule-color" or "rule-break" or "rule-visibility-items" or
+	"rule-inset" or "column-rule-inset" or "row-rule-inset" or
+	"rule-inset-start" or "column-rule-inset-start" or "row-rule-inset-start" or
+	"rule-inset-end" or "column-rule-inset-end" or "row-rule-inset-end" or
+	"rule-inset-cap" or "column-rule-inset-cap" or "row-rule-inset-cap" or
+	"rule-inset-junction" or "column-rule-inset-junction" or "row-rule-inset-junction" =>
+		return ruleshort(nm);
 	"background" => return list of {"background-color", "background-image", "background-repeat",
 		"background-position", "background-size", "background-attachment", "background-origin", "background-clip"};
 	"font" => return list of {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"};
@@ -11893,6 +11911,473 @@ box(sub: list of string, x: array of ref Tok): list of (string, array of ref Tok
 }
 
 # border-like shorthands: <width> || <style> || <color>
+# ---- the rules in gaps (Gaps 1) ----
+
+# a border's width in pixels, -1 if v is none
+linewidth(v: array of ref Tok, ctx: ref Ctx): int
+{
+	x := trim(v);
+	if(len x == 1 && x[0].kind == Kident)
+		case lower(x[0].s) {
+		"thin" =>	return dpx(1);
+		"medium" =>	return dpx(3);
+		"thick" =>	return dpx(5);
+		}
+	(ok, l) := length(v, ctx);
+	if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
+		return -1;
+	w := int l.px;
+	if(real w > l.px + 0.001)
+		w--;	# whole pixels, down, as Chromium snaps a border (subpixel-collapsed-borders-001; int rounds; 25.4mm is 96, border-bottom-width-050)
+	if(l.px > 0.0 && w == 0)
+		w = 1;	# hairlines are at least a pixel
+	return w;
+}
+
+# column-rule-X, row-rule-X: the axis (0 columns, 1 rows) and X
+ruleprop(nm: string): (int, string)
+{
+	if(prefix(nm, "column-rule-"))
+		return (0, nm[len "column-rule-":]);
+	if(prefix(nm, "row-rule-"))
+		return (1, nm[len "row-rule-":]);
+	return (-1, nil);
+}
+
+# the rules of one axis of st, a copy to change (setrules puts it back)
+ruledrows(st: ref St): int
+{
+	return len st.rules > 1 && st.rules[1] != nil && st.rules[1].s != nil;
+}
+
+rulecopy(st: ref St, i: int): ref Grule
+{
+	if(i < len st.rules && st.rules[i] != nil)
+		return ref *st.rules[i];
+	return ref Grule(nil, nil, nil, RBnormal, RVnormal, nil);
+}
+
+setrules(st: ref St, i: int, r: ref Grule)
+{
+	a := array[2] of ref Grule;
+	if(st.rules != nil)
+		a[0:] = st.rules;
+	a[i] = r;
+	st.rules = a;
+}
+
+setrule(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
+{
+	(i, p) := ruleprop(nm);
+	r := rulecopy(st, i);
+	id := "";
+	if(len (x := trim(v)) == 1 && x[0].kind == Kident)
+		id = lower(x[0].s);
+	case p {
+	"width" =>
+		r.w = rulelist(v, 0, ctx);
+		if(r.w == nil)
+			return 0;
+	"style" =>
+		r.s = rulelist(v, 1, ctx);
+		if(r.s == nil)
+			return 0;
+	"color" =>
+		r.c = rulelist(v, 2, ctx);
+		if(r.c == nil)
+			return 0;
+		st.colexprs = colxset(st.colexprs, nm, nil);
+		if(len r.c == 1 && len r.c[0].v == 1 && r.c[0].v[0] != Ccurrent && x[0].s != "repeat" && hascurrent(v))
+			st.colexprs = colxset(st.colexprs, nm, v);
+	"break" =>
+		case id {
+		"none" =>	r.brk = RBnone;
+		"normal" =>	r.brk = RBnormal;
+		"intersection" =>	r.brk = RBinter;
+		* =>	return 0;
+		}
+	"visibility-items" =>
+		case id {
+		"all" =>	r.vis = RVall;
+		"around" =>	r.vis = RVaround;
+		"between" =>	r.vis = RVbetween;
+		"normal" =>	r.vis = RVnormal;
+		* =>	return 0;
+		}
+	* =>
+		k := insetindex(p);
+		if(k < 0)
+			return 0;
+		l := kw(Lauto);
+		if(id != "overlap-join") {
+			ok: int;
+			(ok, l) = length(v, ctx);
+			if(!ok || l.kind != Lpx && l.kind != Lcalc)
+				return 0;
+		}
+		setinset(r, k, l);
+	}
+	setrules(st, i, r);
+	return 1;
+}
+
+setinset(r: ref Grule, k: int, l: Len)
+{
+	a := array[4] of {* => Len(Lpx, 0.0, 0.0, nil)};
+	if(r.inset != nil)
+		a[0:] = r.inset;
+	a[k] = l;
+	r.inset = a;
+}
+
+insetindex(p: string): int
+{
+	case p {
+	"inset-cap-start" =>	return 0;
+	"inset-cap-end" =>	return 1;
+	"inset-junction-start" =>	return 2;
+	"inset-junction-end" =>	return 3;
+	}
+	return -1;
+}
+
+copyrule(d, s: ref St, nm: string)
+{
+	(i, p) := ruleprop(nm);
+	if(d.rules == nil && s.rules == nil)
+		return;
+	(r, f) := (rulecopy(d, i), rulecopy(s, i));
+	case p {
+	"width" =>	r.w = f.w;
+	"style" =>	r.s = f.s;
+	"color" =>	r.c = f.c;
+	"break" =>	r.brk = f.brk;
+	"visibility-items" =>	r.vis = f.vis;
+	* =>
+		if((k := insetindex(p)) < 0)
+			return;
+		l := Len(Lpx, 0.0, 0.0, nil);
+		if(f.inset != nil)
+			l = f.inset[k];
+		setinset(r, k, l);
+	}
+	setrules(d, i, r);
+}
+
+# a list of widths (kind 0), styles (1) or colours (2), with repeat();
+# nil if v is none
+rulelist(v: array of ref Tok, kind: int, ctx: ref Ctx): array of ref Rval
+{
+	l := splitcommas(v);
+	r := array[len l] of ref Rval;
+	auto := 0;
+	for(i := 0; i < len r; i++) {
+		x := trim(hd l);
+		l = tl l;
+		if(len x == 0)
+			return nil;
+		n := 1;
+		vals := x :: nil;
+		if(len x == 1 && x[0].kind == Kfunction && x[0].s == "repeat") {
+			(n, vals) = ruleargs(x[0]);
+			if(n < 0)
+				return nil;
+			if(n == 0 && auto++)
+				return nil;
+		}
+		a := array[len vals] of int;
+		for(j := 0; j < len a; j++) {
+			t := trim(hd vals);
+			vals = tl vals;
+			case kind {
+			0 =>
+				a[j] = linewidth(t, ctx);
+				if(a[j] < 0)
+					return nil;
+			1 =>
+				if(len t != 1 || t[0].kind != Kident || (a[j] = isbstyle(lower(t[0].s))) < 0)
+					return nil;
+			2 =>
+				ok: int;
+				(ok, a[j]) = color(t);
+				if(!ok)
+					return nil;
+			}
+		}
+		r[i] = ref Rval(n, a);
+	}
+	return r;
+}
+
+# repeat(n | auto, value, ...): how many times (0 auto, -1 for what is
+# not one) and the values
+ruleargs(t: ref Tok): (int, list of array of ref Tok)
+{
+	l := splitcommas(t.kids);
+	if(len l < 2)
+		return (-1, nil);
+	x := trim(hd l);
+	if(len x != 1)
+		return (-1, nil);
+	if(x[0].kind == Kident && lower(x[0].s) == "auto")
+		return (0, tl l);
+	if(x[0].kind != Knumber || !(x[0].flag & 1) || x[0].n < 1.0)
+		return (-1, nil);
+	n := 10000;
+	if(x[0].n < real n)
+		n = int x[0].n;
+	return (n, tl l);
+}
+
+# the longhands of a gap rule shorthand
+ruleshort(nm: string): list of string
+{
+	axes := "column-rule" :: "row-rule" :: nil;
+	rest := "";
+	if(prefix(nm, "rule"))
+		rest = nm[4:];
+	else if(prefix(nm, "row-rule")) {
+		axes = "row-rule" :: nil;
+		rest = nm[len "row-rule":];
+	} else {
+		axes = "column-rule" :: nil;
+		rest = nm[len "column-rule":];
+	}
+	parts: list of string;
+	case rest {
+	"" =>	parts = list of {"-width", "-style", "-color"};
+	"-inset" =>	parts = list of {"-inset-cap-start", "-inset-cap-end", "-inset-junction-start", "-inset-junction-end"};
+	"-inset-start" =>	parts = list of {"-inset-cap-start", "-inset-junction-start"};
+	"-inset-end" =>	parts = list of {"-inset-cap-end", "-inset-junction-end"};
+	"-inset-cap" =>	parts = list of {"-inset-cap-start", "-inset-cap-end"};
+	"-inset-junction" =>	parts = list of {"-inset-junction-start", "-inset-junction-end"};
+	* =>	parts = rest :: nil;
+	}
+	r: list of string;
+	for(; axes != nil; axes = tl axes)
+		for(l := parts; l != nil; l = tl l)
+			r = (hd axes + hd l) :: r;
+	return r;
+}
+
+ruleparts(nm: string, names: list of string, v: array of ref Tok): list of (string, array of ref Tok)
+{
+	a := array[4] of array of ref Tok;	# by insetindex, or width, style, colour
+	x := nows(v);
+	if(nm == "rule" || nm == "column-rule" || nm == "row-rule") {
+		(a[0], a[1], a[2]) = ruletriple(v);
+		if(a[0] == nil)
+			return nil;
+	} else if(suffix(nm, "-inset") || suffix(nm, "-inset-cap") || suffix(nm, "-inset-junction")) {
+		n := len x;
+		if(suffix(nm, "-inset"))
+			for(k := 0; k < len x; k++)
+				if(x[k].kind == Kdelim && x[k].s == "/") {
+					n = k;
+					break;
+				}
+		(c, j) := (x[0:n], x[0:n]);
+		if(n < len x)
+			j = x[n+1:];
+		if(len c < 1 || len c > 2 || len j < 1 || len j > 2)
+			return nil;
+		(a[0], a[1]) = (c[0:1], c[len c - 1:]);
+		(a[2], a[3]) = (j[0:1], j[len j - 1:]);
+	} else
+		a[0] = a[1] = a[2] = a[3] = trim(v);
+	r: list of (string, array of ref Tok);
+	for(; names != nil; names = tl names) {
+		(nil, p) := ruleprop(hd names);
+		k := insetindex(p);
+		case p {
+		"width" =>	k = 0;
+		"style" =>	k = 1;
+		"color" =>	k = 2;
+		* =>
+			if(k < 0)
+				k = 0;
+		}
+		r = (hd names, a[k]) :: r;
+	}
+	return r;
+}
+
+# column-rule's list of rules as the lists of its widths, styles and
+# colours; nil if it is none
+ruletriple(v: array of ref Tok): (array of ref Tok, array of ref Tok, array of ref Tok)
+{
+	none: array of ref Tok;
+	l := splitcommas(v);
+	o := array[3] of list of ref Tok;
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	for(first := 1; l != nil; l = tl l) {
+		x := nows(hd l);
+		if(len x == 0)
+			return (none, none, none);
+		k: int;
+		if(!first)
+			for(k = 0; k < 3; k++)
+				o[k] = comma :: o[k];
+		first = 0;
+		if(len x == 1 && x[0].kind == Kfunction && x[0].s == "repeat") {
+			(n, vals) := ruleargs(x[0]);
+			if(n < 0)
+				return (none, none, none);
+			cnt := trim(hd splitcommas(x[0].kids));
+			args := array[3] of {* => cnt[0] :: nil};
+			for(; vals != nil; vals = tl vals) {
+				t := onerule(nows(hd vals));
+				if(t == nil)
+					return (none, none, none);
+				for(k = 0; k < 3; k++)
+					args[k] = t[k] :: comma :: args[k];
+			}
+			for(k = 0; k < 3; k++)
+				o[k] = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(args[k])) :: o[k];
+			continue;
+		}
+		t := onerule(x);
+		if(t == nil)
+			return (none, none, none);
+		for(k = 0; k < 3; k++)
+			o[k] = t[k] :: o[k];
+	}
+	return (backwards(o[0]), backwards(o[1]), backwards(o[2]));
+}
+
+backwards(l: list of ref Tok): array of ref Tok
+{
+	a := array[len l] of ref Tok;
+	for(i := len a - 1; i >= 0; i--) {
+		a[i] = hd l;
+		l = tl l;
+	}
+	return a;
+}
+
+# <gap-rule>: its width, style and colour
+onerule(x: array of ref Tok): array of ref Tok
+{
+	if(len x == 0 || len x > 3)
+		return nil;
+	for(i := 0; i < len x; i++)
+		if(x[i].kind == Kident && lower(x[i].s) == "auto")
+			return nil;
+	l := borderparts("w-width" :: "s-style" :: "c-color" :: nil, x);
+	if(l == nil)
+		return nil;
+	r := array[3] of ref Tok;
+	for(; l != nil; l = tl l)
+		case (hd l).t0 {
+		"w-width" =>	r[0] = (hd l).t1[0];
+		"s-style" =>	r[1] = (hd l).t1[0];
+		* =>	r[2] = (hd l).t1[0];
+		}
+	return r;
+}
+
+# two lists of widths or colours, q of the way from a to b (Gaps 1,
+# "Interpolation of list values"): repeated to one length, each part
+# about a repeat(auto) by itself; nil where they cannot be
+mixrules(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	(al, aa, at, aok) := rulesplit(a);
+	(bl, ba, bt, bok) := rulesplit(b);
+	if(!aok || !bok || (aa == nil) != (ba == nil))
+		return nil;
+	if(aa == nil)
+		return rulejoin(mixlists(al, bl, q), nil, nil);
+	if(len al != len bl || len at != len bt)
+		return nil;
+	return rulejoin(mixlists(al, bl, q), mixlists(aa, ba, q), mixlists(at, bt, q));
+}
+
+# v's values with its integer repeats written out: before repeat(auto),
+# in it and after it
+rulesplit(v: array of ref Tok): (array of array of ref Tok, array of array of ref Tok, array of array of ref Tok, int)
+{
+	part := array[3] of list of array of ref Tok;
+	k := 0;
+	n := 0;
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		x := trim(hd l);
+		c := 1;
+		vals := x :: nil;
+		if(len x == 1 && x[0].kind == Kfunction && x[0].s == "repeat") {
+			(c, vals) = ruleargs(x[0]);
+			if(c < 0 || c == 0 && k != 0)
+				return (nil, nil, nil, 0);
+			if(c == 0)
+				k = 1;
+		}
+		m := c;
+		if(m == 0)
+			m = 1;
+		for(; m > 0; m--)
+			for(vl := vals; vl != nil; vl = tl vl) {
+				if(++n > 1000)
+					return (nil, nil, nil, 0);
+				part[k] = trim(hd vl) :: part[k];
+			}
+		if(c == 0)
+			k = 2;
+	}
+	r := array[3] of array of array of ref Tok;
+	for(i := 0; i < 3; i++) {
+		r[i] = array[len part[i]] of array of ref Tok;
+		for(j := len r[i] - 1; j >= 0; j--) {
+			r[i][j] = hd part[i];
+			part[i] = tl part[i];
+		}
+	}
+	if(k == 0)
+		r[1] = nil;
+	return (r[0], r[1], r[2], 1);
+}
+
+mixlists(a, b: array of array of ref Tok, q: real): array of array of ref Tok
+{
+	if(len a == 0 || len b == 0)
+		return nil;
+	n := len a;
+	while(n % len b != 0 && n < 1000)
+		n += len a;
+	r := array[n] of array of ref Tok;
+	for(i := 0; i < n; i++)
+		r[i] = interpolate(a[i % len a], b[i % len b], q);
+	return r;
+}
+
+rulejoin(lead, auto, trail: array of array of ref Tok): array of ref Tok
+{
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	o: list of ref Tok;
+	for(i := 0; i < len lead; i++) {
+		if(o != nil)
+			o = comma :: o;
+		for(j := 0; j < len lead[i]; j++)
+			o = lead[i][j] :: o;
+	}
+	if(auto != nil) {
+		f := ref Tok(Kident, "auto", 0.0, 0, nil) :: nil;
+		for(i = 0; i < len auto; i++) {
+			f = comma :: f;
+			for(j := 0; j < len auto[i]; j++)
+				f = auto[i][j] :: f;
+		}
+		if(o != nil)
+			o = comma :: o;
+		o = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(f)) :: o;
+	}
+	for(i = 0; i < len trail; i++) {
+		if(o != nil)
+			o = comma :: o;
+		for(j := 0; j < len trail[i]; j++)
+			o = trail[i][j] :: o;
+	}
+	return backwards(o);
+}
+
 borderparts(sub: list of string, x: array of ref Tok): list of (string, array of ref Tok)
 {
 	w, s, c: array of ref Tok;
@@ -12260,7 +12745,11 @@ setcolour(st: ref St, nm: string, c: int)
 	"border-left-color" => st.bcl = c;
 	"outline-color" => st.outlinec = c;
 	"text-decoration-color" => st.decorationcolor = c;
-	"column-rule-color" => st.colrulec = c;
+	"column-rule-color" or "row-rule-color" =>
+		(ax, nil) := ruleprop(nm);
+		r := rulecopy(st, ax);
+		r.c = array[] of {ref Rval(1, array[] of {c})};
+		setrules(st, ax, r);
 	"accent-color" => st.accent = c;
 	"caret-color" => st.caret = c;
 	"-webkit-text-fill-color" => st.textfill = c;	# (gradient text: transparent, the background clipped to it)
@@ -12292,6 +12781,38 @@ colxget(l: list of (string, array of ref Tok), nm: string): array of ref Tok
 # one's do not)
 viscolours(st, v: ref St)
 {
+	for(i := 0; i < len st.rules; i++) {
+		if(st.rules[i] == nil)
+			continue;
+		r := rulecopy(st, i);
+		u := r.c;
+		if(u == nil)
+			u = array[] of {ref Rval(1, array[] of {Ccurrent})};
+		t: array of ref Rval;
+		if(i < len v.rules && v.rules[i] != nil)
+			t = v.rules[i].c;
+		if(t == nil)
+			t = array[] of {ref Rval(1, array[] of {Ccurrent})};
+		r.c = array[len u] of ref Rval;
+		for(j := 0; j < len u; j++) {
+			a := array[len u[j].v] of int;
+			for(k := 0; k < len a; k++)
+				if((a[k] = u[j].v[k]) == Ccurrent)
+					a[k] = st.color;
+			r.c[j] = ref Rval(u[j].n, a);
+		}
+		# (a list of them stays the unvisited state's, and one colour
+		# made a list currentcolor, as Chromium has it)
+		if(len u == 1 && len u[0].v == 1 && u[0].n == 1) {
+			c := Ccurrent;
+			if(len t == 1 && len t[0].v == 1 && t[0].n == 1)
+				c = t[0].v[0];
+			if(c == Ccurrent)
+				c = v.color;
+			r.c[0].v[0] = visalpha(c, r.c[0].v[0]);
+		}
+		setrules(st, i, r);
+	}
 	st.color = visalpha(v.color, st.color);
 	st.bgcolor = visalpha(v.bgcolor, st.bgcolor);
 	st.bct = visalpha(v.bct, st.bct);
@@ -12300,7 +12821,6 @@ viscolours(st, v: ref St)
 	st.bcl = visalpha(v.bcl, st.bcl);
 	st.outlinec = visalpha(v.outlinec, st.outlinec);
 	st.decorationcolor = visalpha(v.decorationcolor, st.decorationcolor);
-	st.colrulec = visalpha(v.colrulec, st.colrulec);
 	st.caret = visalpha(v.caret, st.caret);
 	st.textfill = visalpha(v.textfill, st.textfill);
 	st.svgfill = v.svgfill;
@@ -12591,32 +13111,19 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"left" => st.left = l;
 		}
 	"border-top-width" or "border-right-width" or "border-bottom-width" or "border-left-width" or
-	"outline-width" or "column-rule-width" =>
-		w := -1;
-		case id {
-		"thin" => w = dpx(1);
-		"medium" => w = dpx(3);
-		"thick" => w = dpx(5);
-		* =>
-			(ok, l) := length(v, ctx);
-			if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
-				return 0;
-			w = int l.px;
-			if(real w > l.px + 0.001)
-				w--;	# whole pixels, down, as Chromium snaps a border (subpixel-collapsed-borders-001; int rounds; 25.4mm is 96, border-bottom-width-050)
-			if(l.px > 0.0 && w == 0)
-				w = 1;	# hairlines are at least a pixel
-		}
+	"outline-width" =>
+		w := linewidth(v, ctx);
+		if(w < 0)
+			return 0;
 		case nm {
 		"border-top-width" => st.bt = w;
 		"border-right-width" => st.br = w;
 		"border-bottom-width" => st.bb = w;
 		"border-left-width" => st.bl = w;
 		"outline-width" => st.outlinew = w;
-		"column-rule-width" => st.colrulew = w;
 		}
 	"border-top-style" or "border-right-style" or "border-bottom-style" or "border-left-style" or
-	"outline-style" or "column-rule-style" =>
+	"outline-style" =>
 		b := isbstyle(id);
 		if(nm == "outline-style" && id == "auto")
 			b = Bauto;
@@ -12628,10 +13135,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"border-bottom-style" => st.bsb = b;
 		"border-left-style" => st.bsl = b;
 		"outline-style" => st.outlines = b;
-		"column-rule-style" => st.colrules = b;
 		}
 	"border-top-color" or "border-right-color" or "border-bottom-color" or "border-left-color" or
-	"outline-color" or "text-decoration-color" or "column-rule-color" or "accent-color" or "caret-color" or
+	"outline-color" or "text-decoration-color" or "accent-color" or "caret-color" or
 	"-webkit-text-fill-color" =>
 		(ok, c) := color(v);
 		if(!ok) {
@@ -14358,6 +14864,19 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit << 8;
 		else
 			st.safe &= ~(bit << 8);
+	"column-rule-width" or "row-rule-width" or "column-rule-style" or "row-rule-style" or
+	"column-rule-color" or "row-rule-color" or "column-rule-break" or "row-rule-break" or
+	"column-rule-visibility-items" or "row-rule-visibility-items" or
+	"column-rule-inset-cap-start" or "column-rule-inset-cap-end" or "column-rule-inset-junction-start" or "column-rule-inset-junction-end" or
+	"row-rule-inset-cap-start" or "row-rule-inset-cap-end" or "row-rule-inset-junction-start" or "row-rule-inset-junction-end" =>
+		if(!setrule(st, nm, v, ctx))
+			return 0;
+	"rule-overlap" =>
+		case id {
+		"row-over-column" =>	st.ruleover = 0;
+		"column-over-row" =>	st.ruleover = 1;
+		* =>	return 0;
+		}
 	"row-gap" or "column-gap" =>
 		l: Len;
 		if(id == "normal")
@@ -15745,9 +16264,13 @@ copyprop(d, s: ref St, nm: string)
 	"column-fill" => d.colfill = s.colfill;
 	"column-span" => d.colspan = s.colspan;
 	"column-width" => d.colwidth = s.colwidth;
-	"column-rule-width" => d.colrulew = s.colrulew;
-	"column-rule-style" => d.colrules = s.colrules;
-	"column-rule-color" => d.colrulec = s.colrulec;
+	"column-rule-width" or "row-rule-width" or "column-rule-style" or "row-rule-style" or
+	"column-rule-color" or "row-rule-color" or "column-rule-break" or "row-rule-break" or
+	"column-rule-visibility-items" or "row-rule-visibility-items" or
+	"column-rule-inset-cap-start" or "column-rule-inset-cap-end" or "column-rule-inset-junction-start" or "column-rule-inset-junction-end" or
+	"row-rule-inset-cap-start" or "row-rule-inset-cap-end" or "row-rule-inset-junction-start" or "row-rule-inset-junction-end" =>
+		copyrule(d, s, nm);
+	"rule-overlap" => d.ruleover = s.ruleover;
 	"object-fit" => d.objectfit = s.objectfit;
 	"image-orientation" => d.imgorient = s.imgorient;
 	"object-position" =>

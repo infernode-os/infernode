@@ -836,20 +836,31 @@ testBigPaint(t: ref T)
 		t.skip("no display: nothing is rendered");
 	scripts(t, "on");
 	navto(t, "open " + DIR + "biglink.html", DIR + "biglink.html");
-	for(i := 0; i < 100; i++) {	# its script made the text
-		if(contains(rd("links"), "startmmmm"))
+	# its script done: painted with a third of the text made, the next
+	# paint laid the rest out, and was timed (10.3 s under -c0)
+	for(i := 0; i < 300; i++) {
+		if(contains(rd("title"), "made"))
 			break;
 		sys->sleep(100);
 	}
-	# the first paint lays the page out (a megabyte of text, long under
-	# -c0), and is not timed; the ones after paint only
-	for(i = 0; i < 4; i++) {
+	# the first paint lays the page out (three megabytes of text, twenty
+	# seconds under -c0), and is not timed; the ones after paint only.
+	# The file waits ten seconds for a page being laid out and then
+	# gives what there is, so it is read until it did not wait
+	laid := 0;
+	for(i = 0; i < 12 && !laid; i++) {
+		c := chan of string;
+		t0 := sys->millisec();
+		spawn readimage(c);
+		t.assertseq(<-c, nil, "painted, laying out");
+		laid = sys->millisec() - t0 < 9000;
+	}
+	t.assert(laid, "laid out in two minutes");
+	for(i = 1; i < 4; i++) {
 		c := chan of string;
 		spawn readimage(c);
 		tick := chan of int;
 		limit := 20000;
-		if(i == 0)
-			limit = 120000;
 		spawn ticker(tick, limit);
 		t0 := sys->millisec();
 		alt {
@@ -857,8 +868,7 @@ testBigPaint(t: ref T)
 			t.assertseq(e, nil, sys->sprint("painted, %d", i));
 			ms := sys->millisec() - t0;
 			t.log(sys->sprint("paint %d: %d ms", i, ms));
-			if(i > 0)
-				t.assert(ms < 10000, sys->sprint("paint %d took %d ms", i, ms));
+			t.assert(ms < 5000, sys->sprint("paint %d took %d ms", i, ms));
 		<-tick =>
 			t.fatal(sys->sprint("paint %d did not finish in %d s", i, limit/1000));
 		}
@@ -1267,6 +1277,62 @@ testLeaveLaying(t: ref T)
 	scripts(t, "off");
 }
 
+# A page left as its script engine starts, before the engine's process
+# had told its pid: the realm was ended with no pid, nothing was killed,
+# "process 0" was found gone and the engine shut down under the realm,
+# which went on: array bounds error, dereference of nil, zero divide,
+# wherever it was (page-fuzz 2500656; one page in two when a page was
+# loaded over and over).  With others wanting the VM the window is wide.
+testLeaveStarting(t: ref T)
+{
+	b := load Browser Browser->PATH;
+	if(b == nil || (disp := draw->Display.allocate(nil)) == nil)
+		t.skip(sys->sprint("no browser or no display: %r"));
+	if((err := b->init(disp)) != nil)
+		t.fatal("init: " + err);
+	errf := "/tmp/web_browser_test.err";
+	fd := sys->create(errf, Sys->ORDWR, 8r600);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", errf));
+	old := sys->dup(2, -1);
+	sys->dup(fd.fd, 2);
+	left := chan of int;
+	Many: con 4;
+	for(i := 0; i < Many; i++)
+		spawn leaver(b, i, 40, left);
+	for(i = 0; i < Many; i++)
+		<-left;
+	sys->sleep(500);
+	sys->dup(old, 2);
+	sys->fildes(old);
+	sys->seek(fd, big 0, Sys->SEEKSTART);
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	sys->remove(errf);
+	if(n > 0)
+		for(l := lines(string buf[0:n]); l != nil; l = tl l)
+			if(prefix(hd l, "charon: "))
+				t.error("an engine ended under its realm: " + hd l);
+}
+
+leaver(b: Browser, k, n: int, left: chan of int)
+{
+	for(i := 0; i < n; i++) {
+		s := b->Session.new(800, 600);
+		s.configure("scripts on");
+		s.open(DIR + "busy.html");
+		sys->sleep((i * 13 + k * 7) % 60);
+		s.open(DIR + "laying.html");
+		sys->sleep((i * 7 + k * 11) % 40);
+		s.goback();
+		s.goforward();
+		sys->sleep((i + k) % 5);
+		s.stop();
+		s.close();
+	}
+	left <-= 1;
+}
+
 testPosted(t: ref T)
 {
 	t.assertseq(postname, "fs", "posted as fs");
@@ -1351,6 +1417,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveEarly", testLeaveEarly);
 	run("LabelSelf", testLabelSelf);
 	run("LeaveLaying", testLeaveLaying);
+	run("LeaveStarting", testLeaveStarting);
 	run("EmptyHash", testEmptyHash);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);

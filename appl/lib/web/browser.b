@@ -4091,6 +4091,7 @@ Realm: adt {
 	lay:	chan of ref Lay;	# to its layouter (layouter)
 	laygone:	int;	# the layouter told to go (the session's lock held)
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
+	ended:	int;	# endrealm has been: one still starting is to go no further
 };
 
 # What the realm's layouter is asked to do to its page
@@ -4196,15 +4197,16 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0, nil, 0);
 	realms = r :: realms;
 	unlockrealms();
-	pidc := chan of int;
+	pidc := chan[1] of int;	# (the loader may be killed waiting for it)
 	charonbreak = envint("/env/charonbreak");	# here: the realm allocates nothing outside its handler
 	spawn realmhelper(r);
 	spawn restricted(r, pidc);
-	r.pid = <-pidc;
-	if(r.pid <= 0) {
+	pid := <-pidc;
+	if(pid <= 0) {
+		r.pid = -1;
 		toconsole(pg, "the page's scripts were not started: no memory for them");
 		dropealm(r);
 		return;
@@ -4463,8 +4465,19 @@ realmrun(r: ref Realm, pidc: chan of int)
 	# group, in confine) that was the browser's.  A page left while its
 	# engine was still loading killed the session's other processes,
 	# a window's among them, every one but the one leaving.
+	#
+	# The realm is in the list already, and can be ended: its pid is
+	# set here, before it is told and before it has an engine, and then
+	# it is asked whether it was.  Set by the starter once told, a page
+	# left in between had its realm ended with no pid: nothing was
+	# killed, reap found no process 0, and shut down the engine the
+	# realm went on running -- array bounds error, dereference of nil,
+	# zero divide, wherever it was (page-fuzz 2500656).
 	sys->pctl(Sys->NEWPGRP, nil);
-	pidc <-= sys->pctl(0, nil);
+	r.pid = sys->pctl(0, nil);
+	pidc <-= r.pid;
+	if(r.ended)
+		return;
 	# nothing allocated before the pid is told and the handler is
 	# round it: the realm is restricted, and a refusal there broke it
 	# with its starter waiting for the pid (page-fuzz 902248)
@@ -4744,13 +4757,15 @@ endrealm(s: ref Session)
 	r := realmof(s);
 	if(r == nil)
 		return;
+	r.ended = 1;	# (before its pid is looked at: realmrun sets the one, then asks after the other)
 	alt {
 	r.events <-= ref Event.Quit =>
 		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
-		killgrp(r.pid);
+		if(r.pid > 0)
+			killgrp(r.pid);
 	}
 	spawn reap(r);
 	dropealm(r);
@@ -4780,9 +4795,12 @@ endrealm(s: ref Session)
 reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
-	g := r.pid;
-	for(i := 0; i < 50 && alive(g); i++)
+	# one still starting has no pid yet, and goes when it has
+	for(i := 0; i < 50 && (r.pid == 0 || r.pid > 0 && alive(r.pid)); i++)
 		sys->sleep(100);
+	g := r.pid;
+	if(g <= 0)
+		return;	# never started: it has no engine
 	if(alive(g))
 		killgrp(g);
 	else {

@@ -657,6 +657,53 @@ testTurnedHuge(t: ref T)
 	t.assertseq(pixel(img, (75, 150)), "ff0000", "the large box's right");
 }
 
+# An image in a turned box: upright, clipped or not, and one 2400 pixels
+# across painted in time (the whole of it was turned at every paint,
+# whatever showed: page-fuzz 2500184)
+testTurnedImage(t: ref T)
+{
+	q := "P3\n4 4\n255\n";
+	for(y := 0; y < 4; y++)
+		for(x := 0; x < 4; x++)
+			case (y/2)*2 + x/2 {
+			0 =>	q += "255 0 0\n";
+			1 =>	q += "0 255 0\n";
+			2 =>	q += "0 0 255\n";
+			* =>	q += "0 0 0\n";
+			}
+	writefile(t, "q.ppm", q);
+	for(wm := 0; wm < 2; wm++) {
+		mode := "vertical-rl";
+		if(wm)
+			mode = "sideways-lr";
+		writefile(t, "turnedimg.html", "<!DOCTYPE html><body style='margin: 0'><div style='writing-mode: " + mode + "; width: 100px; height: 60px'>"+
+			"<img src=q.ppm style='width: 100px; height: 60px; display: block'></div>"+
+			"<div style='writing-mode: " + mode + "; width: 2400px; height: 2400px'><img src=q.ppm style='width: 2400px; height: 2400px; display: block'></div>");
+		t0 := sys->millisec();
+		(p, err) := page->open("file://" + DIR + "/turnedimg.html", 200, 200);
+		if(p == nil)
+			t.fatal("turnedimg.html: " + err);
+		img := display.newimage(Rect((0, 0), (200, 200)), Draw->XRGB32, 0, Draw->White);
+		for(i := 0; i < 5; i++)
+			p.paint(img, Point(0, 1160 + i));
+		if(wm == 0) {
+			# across the large one's middle, at the view's 100th row
+			t.assertseq(pixel(img, (50, 20)), "ff0000", mode + ": the large image above its middle");
+			t.assertseq(pixel(img, (50, 180)), "0000ff", mode + ": the large image below its middle");
+		}
+		p.paint(img, Point(0, 0));
+		p.close();
+		ms := sys->millisec() - t0;
+		t.log(sys->sprint("turnedimg.html, %s: %d ms", mode, ms));
+		t.assert(ms < 8000, sys->sprint("%s: six paints took %d ms", mode, ms));
+		got := pixel(img, (20, 12)) + " " + pixel(img, (80, 12)) + " " + pixel(img, (20, 48)) + " " + pixel(img, (80, 48));
+		want := "ff0000 00ff00 0000ff 000000";
+		if(wm)
+			want = got;	# (sideways: which way up is the reftests')
+		t.assertseq(got, want, mode + ": the image's quarters");
+	}
+}
+
 # Local files that are not pages: a TrueType font in a frame, and opened
 # itself.  A file: URL of a name Charon did not know was typed text/html,
 # so the font's 380K were parsed and laid out as text (15 s and 170MB in
@@ -818,6 +865,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HasSiblings", testHasSiblings);
 	run("EmptyFunctions", testEmptyFunctions);
 	run("TurnedHuge", testTurnedHuge);
+	run("TurnedImage", testTurnedImage);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);

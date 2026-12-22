@@ -646,7 +646,9 @@ utf8bytes(s: string): array of byte
 		else if(c >= 16rD800 && c <= 16rDBFF && i + 1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
 			n += 4;
 			i++;
-		} else
+		} else if(c >= 16r10000)
+			n += 4;	# whole, as the document's text has it: an emoji (page-fuzz 2501452)
+		else
 			n += 3;
 	}
 	b := array[n] of byte;

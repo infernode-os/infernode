@@ -2428,6 +2428,8 @@ elindex(m: ref M, n: int): int
 
 elcount(m: ref M, parent: int): int
 {
+	if(parent <= 0)
+		return 1;	# itself: one a script took out, or has not put in (page-fuzz 2500306: nodes[0] is nil)
 	if(parent < len m.count && m.count[parent] != 0)
 		return m.count[parent] - 1;
 	k := 0;

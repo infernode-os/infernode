@@ -754,6 +754,9 @@ def makecase(seed, d):
 		elif k < 0.30 and SITEPAGES:
 			src = r.choice(SITEPAGES)
 		text = open(src, encoding='utf-8', errors='replace').read()
+		# tests/charon/browser/grow.html makes 60000 forms, two minutes
+		# interpreted: no hang
+		text = text.replace('n < 60000', 'n < 3000')
 		# nothing of a page's is fetched from where it says: a fuzzer
 		# asks nothing of anyone
 		text = re.sub(r'(?i)(https?:)?//(?=[a-z0-9])(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}(:\d+)?', 'http://127.0.0.1:9', text)
@@ -1252,6 +1255,64 @@ def raisedat(res):
 def fullstack(res):
 	return raisedat(res) + mapstack(res.stack)
 
+def writefaults(f, res):
+	# each fault as it was raised (emu -E): a process that broke was
+	# often raised in again by a handler, and this is the first place
+	for text, stack in res.faults:
+		f.write('fault: %s\n' % text)
+		for l in mapstack(stack):
+			f.write('\t%s\n' % l)
+
+def repeat(casedir, n, args, modes):
+	"""one case n times, many to an emulator and args.j emulators at
+	once, for what comes of when things happen: stops at a failure"""
+	src = os.path.join(CASES, 'r%d' % os.getpid())
+	os.makedirs(src)
+	f = open(os.path.join(casedir, 'page')).read().split()
+	url, w, h, seed = f[:4]
+	viahttp = len(f) > 4 and f[4] == '1'
+	if viahttp:
+		starthttp()
+	left = list(range(n))
+	found = []
+	done = [0]
+	lock = threading.Lock()
+	cd = os.path.join(src, 'case')
+	shutil.copytree(casedir, cd)
+	def run(j):
+		while True:
+			with lock:
+				if not left or found:
+					return
+				ids = left[:args.b]
+				del left[:args.b]
+			mode = modes[(ids[0] // args.b) % len(modes)]
+			lst = os.path.join(src, 'list%d' % j)
+			with open(lst, 'w') as o:
+				for i in ids:
+					o.write('%d %s %s %s %s\n' % (i, caseurl(cd, url, viahttp), w, h, seed))
+			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(ids) * (args.t / 1000.0 + 5) + 60):
+				with lock:
+					done[0] += 1
+					if res.kind:
+						found.append((mode, res))
+	ts = [threading.Thread(target=run, args=(j,)) for j in range(args.j)]
+	for t in ts:
+		t.start()
+	for t in ts:
+		t.join()
+	shutil.rmtree(src, ignore_errors=True)
+	print('page-fuzz: %d runs, %d failures' % (done[0], len(found)))
+	for mode, res in found[:3]:
+		print('%s %s (%s)' % (res.kind, res.exc, mode))
+		for l in fullstack(res):
+			print('\t' + l)
+		writefaults(sys.stdout, res)
+	if done[0] == 0:
+		print('NOTRUN: emu never began the page')
+		return 2
+	return 1 if found else 0
+
 def record(casedir, res, mode, args, stats, lock):
 	# where it was, under the interpreter if it was not already
 	mapped = fullstack(res)
@@ -1282,6 +1343,7 @@ def record(casedir, res, mode, args, stats, lock):
 				f.write('stack (%s):\n' % where)
 				for l in mapped:
 					f.write('\t%s\n' % l)
+				writefaults(f, res)
 				f.write('output:\n')
 				for l in res.lines:
 					f.write('\t%s\n' % l)
@@ -1406,6 +1468,7 @@ def main():
 	ap.add_argument('-H', type=float, default=0.5, help='share of pages loaded over HTTP')
 	ap.add_argument('-x', default=None)
 	ap.add_argument('-r', default=None)
+	ap.add_argument('-R', type=int, default=0, help='with -x: run the case this many times, in -j emulators at once, until it fails')
 	ap.add_argument('-S', default='', help='print this file (a console, an emu -E log) with its stacks as source lines, and stop')
 	ap.add_argument('-g', type=int, default=None, help='make the page of this seed in tmp/page-fuzz/cases/g<seed> and stop')
 	args = ap.parse_args()
@@ -1429,6 +1492,8 @@ def main():
 		print(os.path.relpath(cd, ROOT))
 		return 0
 	if args.x:
+		if args.R > 0:
+			return repeat(os.path.abspath(args.x), args.R, args, modes)
 		res = runone(os.path.abspath(args.x), modes[0], args.a, args.N, args.t)
 		if res is None:
 			# (this said ok, and a hang was taken for a page of 3 s)

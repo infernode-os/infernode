@@ -31509,7 +31509,6 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 				(pw, ph) = (dh, dw);
 			if(img.r.dx() != pw || img.r.dy() != ph)
 				img = scale(img, pw, ph);
-			img = rotimg(img, 4 - turn);
 		} else if(img.r.dx() != dw || img.r.dy() != dh)
 			img = scale(img, dw, dh);
 		if(img == nil)
@@ -31518,6 +31517,27 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		if(!ok || !rectok(vis))
 			return;
 		sp := img.r.min.add(vis.min.sub(dr.min));
+		if(turn != 0) {
+			# what shows of it alone: all of it was turned at every
+			# paint (page-fuzz 2500184: a page never finished)
+			vis = intersect(vis, intersect(dst.clipr, dst.r));
+			if(!rectok(vis))
+				return;
+			v := vis.subpt(dr.min);
+			(w, h) := (dw, dh);
+			for(i := 0; i < turn; i++) {
+				v = Rect((h - v.max.y, v.min.x), (h - v.min.y, v.max.x));
+				(w, h) = (h, w);
+			}
+			part := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
+			if(part == nil)
+				return;
+			part.draw(v, img, nil, img.r.min.add(v.min));
+			img = rotimg(part, 4 - turn);
+			if(img == nil)
+				return;
+			sp = img.r.min;
+		}
 		if(hasradius(b)) {
 			# clipped to the content box's curve: the corners' radii
 			# less the border and padding (Backgrounds 3 §5.3)

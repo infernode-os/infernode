@@ -3,6 +3,8 @@
 # of them leaves is the tree a model has, and each says when it fails.
 #
 
+import copy
+
 from common import Case, data, kind, q
 
 NAMES = ["a", "b", "c", "a b", "é", "x.y", "-n", "it's"]
@@ -146,4 +148,40 @@ def rm(r):
 				continue
 			del at(t, split(p)[0])[split(p)[1]]
 		return c, ok
+	return fileops(r, op)
+
+
+def cpto(t, src, dst, rec):
+	"""one file, or with rec one directory, to the name dst"""
+	v, (dd, dn) = at(t, src), split(norm(dst))
+	d = at(t, dd)
+	if v is None or not isinstance(d, dict):
+		return False
+	if isinstance(v, dict):
+		if not rec or dn in d:
+			return False
+		# into itself: all but the copy, and it is said
+		inside = (norm(dst) + "/").startswith(norm(src) + "/")
+		d[dn] = copy.deepcopy(v)
+		return not inside
+	if isinstance(d.get(dn), dict) or norm(src) == norm(dst):
+		return False
+	d[dn] = v
+	return True
+
+
+@kind
+def cp(r):
+	"""cp(1): what was there stays, and the copy is all of it"""
+	def op(r, t):
+		n, rec = r.choice([1, 1, 1, 2, 3]), r.random() < .6
+		src = [path(r, t) for _ in range(n)]
+		dst = path(r, t, .5)
+		c = "cp %s%s %s" % ("-r " if rec else "", " ".join(spell(r, t, p) for p in src), spell(r, t, dst))
+		to = at(t, dst)
+		if not isinstance(to, dict):
+			if n > 1 or rec and (to is not None or not isinstance(at(t, src[0]), dict)):
+				return c, False
+			return c, cpto(t, src[0], dst, rec)
+		return c, all([norm(p) != norm(dst) and cpto(t, p, dst + "/" + split(p)[1], rec) for p in src])
 	return fileops(r, op)

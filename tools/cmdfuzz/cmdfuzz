@@ -18,7 +18,7 @@
 #		rx.py's plain matcher
 #	archives.py	tar, gzip, uuencode: both ways against Python's libraries;
 #		damaged archives, and names that lead out of the directory
-#	files.py	mv, rm: the tree one leaves is the one a model has
+#	files.py	mv, rm, cp: the tree one leaves is the one a model has
 #	shell.py	sh's own language, quoting, expr, test, sh-string
 #	hostile.py	damaged input for the readers: nothing dies or hangs
 #

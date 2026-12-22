@@ -39,8 +39,8 @@ says so.
 | `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `test` | everything | fuzzed |
-| `mv` `rm` | boot, profile | fuzzed against a model, on the host's files and memfs(4)'s |
-| `cp` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
+| `mv` `rm` `cp` | boot, profile | fuzzed against a model, on the host's files and memfs(4)'s |
+| `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
 | `read` `getlines` `sh-std`'s other builtins, `sh-regex` `sh-file2chan` | `lib/sh` | next |
 | `p` `dd` `sum` | few | next |
 
@@ -86,6 +86,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
 | `mv` | a file that had to be copied was removed though the copy failed: moved to a full disk, it was gone; a directory named with a `/` after it was not renamed |
 | `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
+| `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

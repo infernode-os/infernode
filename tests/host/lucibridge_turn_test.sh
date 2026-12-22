@@ -214,6 +214,25 @@ echo 'SCENARIO:text_only still here' > /mnt/ui/activity/0/conversation/input
 waitfor 0 'Hello from the mock'
 echo '@@ hidden'
 conv 0
+echo '@@ hidden numbered'
+for f in /mnt/ui/activity/0/conversation/[0-9]* { echo \$f \`{cat \$f} }
+
+# The model away: one notice, whatever is tried on it meanwhile; what the
+# user had typed behind the message that failed is given up with it.
+echo 'SCENARIO:backend_refuses first' > /mnt/ui/activity/0/conversation/input
+echo 'SCENARIO:text_only waited behind it' > /mnt/ui/activity/0/conversation/input
+waitfor 0 'not sent either'
+echo '[task-event] SCENARIO:backend_refuses one' > /mnt/ui/activity/0/conversation/input
+echo '[task-event] SCENARIO:backend_refuses two' > /mnt/ui/activity/0/conversation/input
+waitfor 0 '2 more tried since'
+echo '@@ away'
+grep 'Model unavailable' /mnt/ui/activity/0/conversation/[0-9]*
+echo 'SCENARIO:text_only back again' > /mnt/ui/activity/0/conversation/input
+sleep 3
+echo 'SCENARIO:backend_refuses second' > /mnt/ui/activity/0/conversation/input
+sleep 4
+echo '@@ away again'
+grep 'Model unavailable' /mnt/ui/activity/0/conversation/[0-9]*
 echo '@@ end'
 echo DRIVER_DONE
 EOF
@@ -293,7 +312,20 @@ after=$(num "bridges after")
 
 checknot "a tool call named hidden does not close the activity" has "hidden status" '^hidden$'
 check "the call is answered" has hidden 'Hidden done'
+# (by number: the shell's * has 10 before 2)
+if section "hidden numbered" | sort -V | grep -A1 'hidden_tool go' | grep -q 'Hidden done'; then
+	ok "in the bubble that waited for it, with no blank one above"
+else
+	bad "in the bubble that waited for it, with no blank one above"
+fi
 check "and the activity goes on answering" has hidden 'Hello from the mock'
+
+n=$(section away | grep -c 'title=Model unavailable' || true)
+[ "$n" -eq 1 ] && ok "the model away: one notice, three tries" || bad "the model away: one notice, three tries (there are $n)"
+[ "$(sent 'waited behind it')" -eq 0 ] && ok "a message typed behind the one that failed is not sent" || bad "a message typed behind the one that failed is not sent"
+[ "$(sent 'back again')" -ge 1 ] && ok "the next one is, once the model is back" || bad "the next one is, once the model is back"
+n=$(section "away again" | grep -c 'title=Model unavailable' || true)
+[ "$n" -eq 2 ] && ok "and away again, it is told again" || bad "and away again, it is told again (there are $n)"
 
 [ "$FAILED" -eq 0 ] || { echo "lucibridge_turn_test: $FAILED FAILED"; exit 1; }
 echo "lucibridge_turn_test: PASS"

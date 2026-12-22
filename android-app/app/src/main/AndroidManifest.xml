@@ -45,6 +45,8 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- /phone/phone's "answer" and "hangup" (InfernodeMediaBridge) -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- awake for an alarm of alarmfs(4) (/phone/ctl's "wake"); granted on install -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!--
       SEND_SMS — INFR-182 SMS send slice. Lets `/phone/sms` "send"

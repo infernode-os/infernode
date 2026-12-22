@@ -1627,10 +1627,6 @@ configuresession(): (string, string)
 laststop := "";		# how the last turn ended (veltrosrv's stop=)
 placeholder := -1;		# the ▌ bubble shown while the first reply is awaited
 placeholderused := 0;
-curstep := 0;
-stepoff := big 0;		# how far logstep has read the log this turn
-logcur := 0;			# the last step it found there
-step1chunks := -1;		# step 1's stream's chunks: -1 not done, -2 no stream
 
 # Follow text from offset until the session goes idle, rendering each
 # message as it arrives: the first reply of a turn fills the placeholder,
@@ -1668,7 +1664,7 @@ textfollow(offset: big, done: chan of int)
 						(role, title) = splitheader(held[3:len held - 1]);
 						body = "";
 						spokento = 0;
-						idx = beginmessage(role, title);
+						idx = beginmessage(role);
 						changed = 0;
 					} else {
 						body += held;
@@ -1714,71 +1710,21 @@ trimnl(s: string): string
 
 # A message starts: the bubble it will stream into, or -1 for one that is
 # shown whole at its end (notes, and the user's own words, already shown).
-# The first streamed reply of a turn fills the placeholder; a say, which
-# the loop delivers whole, always gets its own bubble.
-beginmessage(role, title: string): int
+# The first message of a turn fills the placeholder, which waits for it
+# through any tools called before it, unless something was shown below it
+# meanwhile (a question of permission, a note): the answer comes after that.
+beginmessage(role: string): int
 {
 	if(role != "veltro")
 		return -1;
-	if(title != "say" && placeholder >= 0 && !placeholderused && stepone()) {
+	if(placeholder >= 0 && !placeholderused) {
 		placeholderused = 1;
-		return placeholder;
+		below := sys->sprint("/mnt/ui/activity/%d/conversation/%d", actid, placeholder + 1);
+		if(sys->stat(below).t0 < 0)
+			return placeholder;
+		updateliveconvmsg(placeholder, "");
 	}
 	return writemsg("veltro", "");
-}
-
-# Whether a veltro message just begun is step 1's reply, which takes
-# the placeholder, by the log as it is now.  logfollow's curstep can lag
-# the text: the agent logs "step 2: writing" before it asks the model
-# again, but a quick reply's text can be read before logfollow has read
-# that line.  Nor is the step now the message's: step 1's text can be
-# read after step 2 has begun.  What settles it is step 1's stream: a
-# veltro message is begun at a stream's first chunk, and the log says
-# how many chunks step 1's stream had once it is done.  Not done yet,
-# the message is step 1's; done with none, it is a later step's.
-# Without a stream (an llmsrv that has none) the step is all there is.
-# The log is read up to its length, as served, so the read does not wait.
-stepone(): int
-{
-	end := filelen(sess + "/log");
-	if(end > stepoff && (fd := sys->open(sess + "/log", Sys->OREAD)) != nil) {
-		b := array[int (end - stepoff)] of byte;
-		n := 0;
-		while(n < len b) {
-			m := sys->pread(fd, b[n:], len b - n, stepoff + big n);
-			if(m <= 0)
-				break;
-			n += m;
-		}
-		t := string b[0:n];
-		# whole lines only: the rest is read next time
-		for(last := len t; last > 0 && t[last-1] != '\n'; last--)
-			;
-		stepoff += big len array of byte t[0:last];
-		(nil, lines) := sys->tokenize(t[0:last], "\n");
-		for(l := lines; l != nil; l = tl l) {
-			line := hd l;
-			if(agentlib->hasprefix(line, "step ") && agentlib->contains(line, ": writing ")) {
-				(k, nil) := str->toint(line[5:], 10);
-				if(k > logcur)
-					logcur = k;
-			} else if(logcur == 1 && step1chunks < 0) {
-				if(agentlib->hasprefix(line, "stream: done ("))
-					(step1chunks, nil) = str->toint(line[len "stream: done (":], 10);
-				else if(agentlib->hasprefix(line, "stream: not available"))
-					step1chunks = -2;
-			}
-		}
-	}
-	case step1chunks {
-	-1 =>
-		return 1;
-	-2 =>
-		return curstep <= 1 && logcur <= 1;
-	0 =>
-		return 0;
-	}
-	return 1;
 }
 
 # An answer said through speech(4), not waited for.  What is said is
@@ -1919,6 +1865,54 @@ speakable(text: string): string
 	return out;
 }
 
+# The model service did not answer.  Told once while it stays so, however
+# many events (a task's report, an incoming message) are tried on it
+# meanwhile: the notice counts them.  A message of the user's own that
+# fails has a notice of its own, beneath it, and what the user had typed
+# or said behind it is given up with it (notsent): sent when the model
+# came back, commands were carried out minutes late.
+awaytile := -1;		# the notice's index; -1, the model answered last
+awaytext := "";
+awaytries := 0;
+eventturn := 0;		# this turn is an event's
+
+modelaway(title, body: string)
+{
+	if(eventturn && awaytile >= 0) {
+		awaytries++;
+		updateliveconvmsg(awaytile, sys->sprint("%s\n(%d more tried since, without an answer.)", awaytext, awaytries));
+		return;
+	}
+	awaytext = body;
+	awaytries = 0;
+	awaytile = writedialogue(title, body, "", "");
+	if(autospeak && speakturn)
+		spawn speaktext("The model did not answer. Ask me again in a little while.");
+}
+
+notsent()
+{
+	n := 0;
+	keep, r: list of ref Queued;
+	for(l := queued; l != nil; l = tl l) {
+		q := hd l;
+		if(q.shown)
+			n++;
+		else
+			keep = q :: keep;
+	}
+	for(; keep != nil; keep = tl keep)
+		r = hd keep :: r;
+	queued = r;
+	if(n == 0 || awaytile < 0)
+		return;
+	what := "message that was waiting was";
+	if(n > 1)
+		what = "messages that were waiting were";
+	awaytext += sys->sprint("\n%d %s not sent either.", n, what);
+	updateliveconvmsg(awaytile, awaytext);
+}
+
 endmessage(role, title, body: string, idx: int)
 {
 	body = trimnl(body);
@@ -1943,11 +1937,12 @@ endmessage(role, title, body: string, idx: int)
 		# line of the model's that was read as "== note <title>" made a
 		# tile of its titling, "Permission required" with buttons of its
 		# own among them.  Any other title is shown as the text it is.
-		if(title == "Agent stuck" || title == "Model unavailable") {
+		if(title == "Agent stuck") {
 			writedialogue(title, body, "", "");
-			if(title == "Agent stuck")
-				seturgency(1);
-		} else if(title != "")
+			seturgency(1);
+		} else if(title == "Model unavailable")
+			modelaway(title, body);
+		else if(title != "")
 			writemsg("veltro", "== note " + title + "\n" + body);
 		else
 			writemsg("veltro", body);
@@ -1968,7 +1963,6 @@ logfollow(offset: big, done: chan of int)
 	ctxpath := sys->sprint("/mnt/ui/activity/%d/context/ctl", actid);
 	curtool := "";
 	curpath := "";
-	s1chunks := -1;		# step 1's stream's chunks, once it is done
 	for(;;) {
 		n := sys->pread(fd, buf, len buf, offset);
 		if(n <= 0)
@@ -1985,20 +1979,7 @@ logfollow(offset: big, done: chan of int)
 				(st, nil) := str->splitl(line[len "turn done stop=":], " ");
 				laststop = st;
 			}
-			if(agentlib->hasprefix(line, "step ") && agentlib->contains(line, ": writing ")) {
-				(stepno, nil) := str->toint(line[5:], 10);
-				curstep = stepno;
-				# A tool-only first step leaves the placeholder empty:
-				# clear it rather than show a stale cursor.  One whose
-				# stream had text has it, or textfollow is about to put
-				# it there (stepone).
-				if(curstep >= 2 && placeholder >= 0 && !placeholderused && s1chunks <= 0) {
-					placeholderused = 1;
-					updateliveconvmsg(placeholder, "");
-				}
-			} else if(curstep == 1 && s1chunks < 0 && agentlib->hasprefix(line, "stream: done (")) {
-				(s1chunks, nil) = str->toint(line[len "stream: done (":], 10);
-			} else if(agentlib->hasprefix(line, "tool ")) {
+			if(agentlib->hasprefix(line, "tool ")) {
 				(nm, rest2) := str->splitl(line[5:], ":");
 				# the name is the model's: it goes into ctl lines as one word
 				nm = safeattrtext(str->tolower(nm));
@@ -2454,16 +2435,12 @@ agentturn(input: string)
 	setstatus("working");
 	placeholder = -1;
 	placeholderused = 0;
-	curstep = 0;
 	laststop = "";
 
 	# Where this turn starts in text and log: taken before the input is
 	# written, so a quick reply is not skipped.
 	textoff := filelen(sess + "/text");
 	logoff := filelen(sess + "/log");
-	stepoff = logoff;
-	logcur = 0;
-	step1chunks = -1;
 	if(writefile(sess + "/input", input + clocknote()) < 0) {
 		writemsg("veltro", sys->sprint("(the agent is unavailable: %r)"));
 		setstatus("idle");
@@ -2490,6 +2467,11 @@ agentturn(input: string)
 
 	if(placeholder >= 0 && !placeholderused)
 		updateliveconvmsg(placeholder, "");
+
+	if(laststop == "llm-error")
+		notsent();
+	else
+		awaytile = -1;
 
 	# For spawned tasks (actid > 0), signal the user only for the initial
 	# autonomous turn.  Once the user has sent a message, further
@@ -2815,11 +2797,15 @@ init(nil: ref Draw->Context, args: list of string)
 		# A task's report: a turn for the agent, not words from the human.
 		if(actid == 0 && agentlib->hasprefix(human, MSGEVENT)) {
 			writedialogue("New message", msgnotice(human), "", "");
+			eventturn = 1;
 			agentturn(human);
+			eventturn = 0;
 			continue;
 		}
 		if(actid == 0 && agentlib->hasprefix(human, TASKEVENT)) {
+			eventturn = 1;
 			agentturn(human);
+			eventturn = 0;
 			# The model could not take it: the outcome is the user's all
 			# the same, so it is shown as the task gave it.
 			if(laststop == "llm-error")

@@ -1155,6 +1155,21 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		}
 	}
 
+	# /locale: this machine's time zone alone, lent as /lib is, so that
+	# local time (daytime(2), date) is the user's and not UTC.
+	zone := 0;
+	if(sys->stat("/locale/timezone").t0 >= 0) {
+		err = restrictdir("/locale", "timezone" :: nil, 0);
+		if(err != nil)
+			return sys->sprint("restrict /locale: %s", err);
+		if(owner) {
+			err = lend("/locale", "/locale");
+			if(err != nil)
+				return sys->sprint("lend /locale: %s", err);
+		}
+		zone = 1;
+	}
+
 	# 7. Restrict /env to the one application-owned session pointer. Environment
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
@@ -1213,6 +1228,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	# reopen those inherited capabilities by descriptor number.
 	safe := "dev" :: "dis" :: "env" ::
 		"lib" :: "n" :: "prog" :: "tmp" :: "tool" :: nil;
+	if(zone)
+		safe = "locale" :: safe;
 	# Raw IP devices are a capability, not ambient process state. Only
 	# fixed-function tools that dial directly receive them. In particular, an
 	# exec/shell invocation remains networkless even when the same agent also

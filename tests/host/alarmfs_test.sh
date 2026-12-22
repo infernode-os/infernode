@@ -8,7 +8,9 @@
 # the alarm it made; done taking away what came due and nothing else; kept
 # over a restart, the one that came due meanwhile told late, once.  And
 # /lib/sh/alarmring: chime and words, the words never run, the volume put
-# up and back (media(3)'s fake), silent once done.
+# up and back (media(3)'s fake), silent once done.  And the alarm tool in
+# an agent's name space: times in the machine's own zone, which it cannot
+# change.
 #
 . "$(dirname "$0")/common.sh"
 set -u
@@ -16,12 +18,13 @@ set -u
 [ -f "$ROOT/dis/alarmfs.dis" ] || { echo "SKIP: alarmfs not built"; exit 77; }
 T=tmp/alarmfs_test.$$
 D="$ROOT/$T"
-mkdir -p "$D/refuse" "$D/ring" "$D/keep" "$D/sound"
+mkdir -p "$D/refuse" "$D/ring" "$D/keep" "$D/sound" "$D/tool"
 trap 'rm -rf "$D"' EXIT
 cd "$ROOT"
 run() { with_timeout 40 "$EMU" -r"$ROOT" /dis/sh.dis /tests/alarm/drive.sh "/$T/$1" "$2" </dev/null >"$D/$1/log.$2" 2>&1 || true; }
 run refuse refuse &
 run ring ring &
+run tool tool &
 (run keep keep1; sleep 3; run keep keep2) &
 (export INFERNODE_MEDIA_FAKE=20; run sound sound) &
 wait
@@ -31,7 +34,7 @@ ok() { echo "PASS: $1"; }
 no() { echo "FAIL: $1"; shift; for x; do echo "  $x:"; f "$x" | sed 's/^/    /'; done; failed=1; }
 has() { if f "$1" | grep -Eq -- "$2"; then ok "$3"; else no "$3" "$1"; fi; }
 is() { if [ "$(f "$1")" = "$2" ]; then ok "$3"; else no "$3" "$1"; fi; }
-for r in refuse/log.refuse ring/log.ring keep/log.keep1 keep/log.keep2 sound/log.sound; do
+for r in refuse/log.refuse ring/log.ring keep/log.keep1 keep/log.keep2 sound/log.sound tool/log.tool; do
 	grep -q '^R done' "$D/$r" || { no "the driver did not finish" "$r"; }
 done
 [ "$(f refuse/ls | tr '\n' ' ')" = "/tmp/alm/ctl /tmp/alm/event /tmp/alm/list /tmp/alm/new " ] && ok "its files" || no "its files" refuse/ls
@@ -56,5 +59,13 @@ is sound/say.end '$home `{echo no} ; Tea; is ready' "its words said, and not run
 has sound/vol.loud '^media 60$' "at the alarm's volume, louder than media's"
 has sound/vol.after '^media 20$' "and media's put back"
 is sound/chime.after "" "silent once done"
+has tool/set '^set: 1: .* 09:00:00, .* left: Good morning\.$' "the tool: set, the time as the user's clock has it"
+has tool/tlist '^1: .* 09:00:00, ' "and listed so"
+has tool/tzone 'NST -12600' "an agent's tools can read the zone"
+has tool/twrite '^error' "and not write it"
+is tool/zone 'NST -12600 NST -12600' "which is as it was"
+has tool/tls '^error|not exist' "nor see the alarms, which are the alarm tool's"
+has tool/bad '^error: when: ' "what is no time, refused with what is"
+is tool/none "" "cancelled"
 [ $failed = 0 ] && echo "alarmfs_test: PASS"
 exit $failed

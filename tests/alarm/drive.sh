@@ -85,5 +85,32 @@ if {~ $part sound} {
 	cp $d/speech/chime $d/chime.after
 	cp /mnt/media/volume $d/vol.after
 }
+if {~ $part tool} {
+	# the alarm tool, by tools9p, in an agent's name space: local times
+	# are this machine's, whose zone it can read and not change
+	mkdir -p $d/locale /mnt/alarm
+	echo 'NST -12600 NST -12600' > $d/locale/timezone
+	bind -b $d/locale /locale
+	alarmfs -m /mnt/alarm -f $d/store
+	/dis/veltro/tools9p.dis -m /tool alarm read write list >[2] /dev/null &
+	sleep 3
+	echo 'set 09:00 Good morning.' > /tool/alarm/ctl
+	cat /tool/alarm/ctl > $d/set
+	cat /mnt/alarm/list > $d/list
+	echo list > /tool/alarm/ctl
+	cat /tool/alarm/ctl > $d/tlist
+	echo /locale/timezone > /tool/read/ctl
+	cat /tool/read/ctl > $d/tzone
+	echo /locale/timezone UTC 0 UTC 0 > /tool/write/ctl
+	cat /tool/write/ctl > $d/twrite
+	echo /mnt/alarm > /tool/list/ctl
+	cat /tool/list/ctl > $d/tls
+	cat /locale/timezone > $d/zone
+	echo 'set never' > /tool/alarm/ctl
+	cat /tool/alarm/ctl > $d/bad
+	echo 'cancel all' > /tool/alarm/ctl
+	cat /tool/alarm/ctl > /dev/null
+	cat /mnt/alarm/list > $d/none
+}
 echo R done
 echo halt > /dev/sysctl

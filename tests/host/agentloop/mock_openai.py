@@ -480,6 +480,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if name == "backend_refuses":
+            # A failure no client tries again, a second in coming.
+            time.sleep(1)
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         r = reply_for(name, turn) if name else {"content": "no scenario"}
         # A summary says what the conversation was, as a model's would: its
         # scenario, and how far it had gone (the steps of the model's after

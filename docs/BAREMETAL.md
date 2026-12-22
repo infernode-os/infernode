@@ -309,6 +309,39 @@ keyrings). It must exist: the first boot makes its secstore account in
 plumbing and all, but not `usr/inferno/keyring/default`, which is a
 test key and would otherwise be the same key on every card.
 
+**What a running machine can change of it.** The card is FAT, which has
+no owners: `dossrv` refuses no user anything. So boot does not give the
+session the card's `dis/`, `lib/`, `fonts/`, `icons/`, `acme/` and
+`xenith/` as `dossrv` serves them, but through a read-only export of the
+card (`/n/dos.ro`; export(2)'s `EXPREADONLY`): under `/dis`, `/lib`,
+`/fonts`, `/icons`, `/acme` and `/xenith` nothing can be created,
+written, truncated, removed or renamed, by the owner or by anyone.
+
+- **The system's files are updated through `/n/dos`**, the card itself:
+  `cp new.dis /n/dos/dis/...` from the console, `disk/gefsroot` reading
+  them from there, or the card in another computer. The session sees the
+  change at once; both names are one server's files.
+- **`usr/` is what the machine writes** (`/usr`). What a session keeps of
+  its own over `/lib` is there too, in the owner's `lib`, bound before
+  the card's by the login profile as a hosted machine binds
+  `~/.infernode/lib`: the model's settings (`/lib/ndb/llm` is
+  `usr/inferno/lib/ndb/llm`), the theme chosen and themes made
+  (`lib/lucifer/theme`), the agent prompts Settings edits and the marks
+  the chat leaves (`lib/veltro`, `lib/veltro-agents`), keys
+  (`lib/keyring`, `lib/veltro-keys`) and Matrix's pinned compositions
+  (`lib/matrix/compositions`).
+- **`usr/` on FAT has no owners either.** A program running as another
+  user (a confined agent is `none`) is refused nothing there by the file
+  server. What keeps the session's own files from it is that they are
+  not in its name space, or are lent to it by a server that refuses
+  changes.
+- **The other root sources are lent the same way** (`/n/remote.ro`,
+  `/n/gefs.ro`). gefs has owners, but it knows the user of a mount, not
+  of each program that uses it: boot mounts it once, as the owner, and a
+  program that has since become `none` would be the owner to it still.
+  An update is written to `/n/gefs` (`disk/gefsroot`), or by the server
+  of a `net` root.
+
 **Radio firmware**, if you want Wi-Fi: `tools/pi-firmware.sh` fetches the
 three `brcmfmac43455-sdio.*` files, checks them against pinned SHA-256s
 (`tools/pi-firmware-manifest.txt`) and puts them in `firmware/`; their
@@ -626,10 +659,9 @@ bench machine depending on what these say. All are optional.
 
 | file | format | effect |
 |-|-|-|
-| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/` *after* the kernel's recovery root and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there. `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there; fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
+| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/ acme/ xenith/` *after* the kernel's recovery root, from a read-only export of the card (`/n/dos.ro`: section 4), and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there (`/n/remote.ro`). `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there (`/n/gefs.ro`); fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
 | `skiplogon` | existence only | The desktop starts without `wm/logon`, factotum or secstore. Keys will not persist. Delete it for the login screen. |
-| `cnsamode` | existence only | CNSA 2.0 strict authentication: every authenticated connection (mount, `listen`, `cpu`, the cpu listener) uses ML-KEM-1024 instead of ML-KEM-768, as `CNSAMODE` does for the hosted emulator, so the board can be one of a CNSA-mode fleet. Every node must agree; a mixed pair fails, and the error says which side is in CNSA mode. Read straight after the card is mounted, before anything can authenticate; it throws the kernel's one-way switch (`cnsamode on` on `/dev/sysctl`) and sets `/env/cnsamode` for `createsignerkey` and `signer`. TLS follows the same switch: SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, with CNSA's certificate algorithms. Absent = ML-KEM-768. See [CRYPTO-MODERNIZATION.md](CRYPTO-MODERNIZATION.md). |
-| `strictlink` | existence only | Strict linking: the kernel refuses to link a module that has no type digests (dis(6)) instead of checking it by its 32-bit signatures, as `emu -L` does. Everything on a card built from this tree has them; a module copied on from an older build must be rebuilt. Read after `cnsamode`; it writes `1` to `/dev/strictlink`, the kernel's one-way switch. Absent = modules without digests still link. |
+| `strictlink` | existence only | Strict linking: the kernel refuses to link a module that has no type digests (dis(6)) instead of checking it by its 32-bit signatures, as `emu -L` does. Everything on a card built from this tree has them; a module copied on from an older build must be rebuilt. Read straight after the card is mounted; it writes `1` to `/dev/strictlink`, the kernel's one-way switch. Absent = modules without digests still link. |
 | `wifi` | `essid <name>` and `password <phrase>`, one per line; the value is the rest of the line | Join at boot, before anyone logs in. **The card is FAT: no permissions, and this is a passphrase in clear text.** Absent = the radio is left alone. |
 | `bt` | one `/net/bt` ctl line per line (`#` comments). Typically `firmware /n/dos/firmware/BCM4345C0.hcd`, `up`, `name …`, `pairable on`, `discoverable on`, `baud 3000000` | Bluetooth, via `bt9p` on `/dev/hci0/data` (`#H`, hci(3)). `firmware` must precede `up`; `baud` follows it (115200 without it: about 94 kbit/s). Absent = no Bluetooth. See [BLUETOOTH.md](BLUETOOTH.md). |
 | `btkeys` | factotum key syntax | Where `bt9p` keeps link keys so pairings survive a reboot. |
@@ -670,16 +702,24 @@ the secondary cores; the Dis VM, running `/osinit.dis`.
 **`osinit`** (`os/init/osinit.b`), in order: a few more self-checks (the
 kernel image's SHA-1, GPIO, every core ticking, a JIT stress run) → bind
 `#I #p #e #u #s #A` → loopback → **read the card's partition table, name
-the partitions to `#S`, start `dossrv`, mount `/n/dos`** → `cnsamode` → `strictlink` → apply
+the partitions to `#S`, start `dossrv`, mount `/n/dos`** → `strictlink` → apply
 `rootpath` → hand the Wi-Fi firmware to the radio → an 8 MB memory
 filesystem on `/tmp` → `wifi` → `bt` → `camera` → the touch panel → a kernel network
 card, if there is one (virt) → *spawn* the USB bus walk (keyboard, mouse,
 Ethernet arrive when they arrive) → *spawn* the network console → tell
 the kernel `booted` → **`sh -l` on the serial console.**
 
-**`/lib/sh/profile`** (`os/init/profile`): `load std`; start
-`auth/secstored`; run `/lib/lucifer/boot-baremetal.sh` in the
-background, so the serial console stays an interactive shell.
+Before the shell, osinit starts the machine's one **factotum** at
+`/mnt/factotum`, as Plan 9's boot program does: the Wi-Fi and Bluetooth
+keys from the card go in it, and the login screen loads the user's keys
+into it and saves them through it.
+
+**`/lib/sh/profile`** is the login profile every InferNode runs, built
+into the kernel image: on a board it starts name service, `themefs`,
+`auth/secstored` and the model service, runs the user's profile, and
+then runs `/lib/lucifer/boot-baremetal.sh` in the background, once, so
+the serial console stays an interactive shell. With no card it loads
+the shell's control flow and stops there.
 
 **`boot-baremetal.sh`** runs **`/lib/lucifer/boot.sh`**, the boot every
 build runs (macOS, Linux, Windows, the phones), which does a board's
@@ -917,11 +957,14 @@ unless `BAREMETAL_QEMU_PATCHED=1` says otherwise.
 - **Every process is the host owner.** The desktop's namespace no longer
   holds the raw card, the pins or `/dev/sysctl`, but there is no
   unprivileged user yet.
-- **`/n/dos` is read-write inside the local desktop**, because Inferno has
-  no read-only bind on this kernel: a local desktop program can still
-  overwrite the kernel it booted from through the filesystem. Authenticated
-  `cpu` sessions remove this mount and the server's `/usr` mount, mask both
-  factotum locations, then enable `NODEVS` before their command.
+- **`/n/dos` is read-write inside the local desktop**: it is the card
+  itself, where the machine's policy files and updates are written, and a
+  local desktop program can still overwrite the kernel it booted from
+  through it. (`/dis`, `/lib` and the other system trees are not: they
+  come from a read-only export of the card.) Authenticated `cpu` sessions
+  remove this mount, the read-only export of it and the server's `/usr`
+  mount, mask both factotum locations, then enable `NODEVS` before their
+  command.
 - **The network console's token is sent in clear**, and `rootpath net`
   mounts without authentication.
 - **No DHCP lease renewal** (`os/init/etherusb.b`). The link is polled:

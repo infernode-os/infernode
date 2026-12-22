@@ -2300,6 +2300,82 @@ the difference between the measured column and the 1 core column
 (0.1 to 1.1 s) is waiting of that kind, which no core recovers and a
 wake at the event would.  Not measured further here.
 
+### A live page in a window: what is seen, and when (2026-12-21)
+
+The measurements above are of a page from the mirror to `jspage`'s
+"shown".  A person watches a window, on the site as it is that day,
+and BBC News with scripts on was called slow.  Screenshots of the
+window a second apart (`scap`, an offscreen SDL display on amd64)
+against the same load with scripts off:
+
+| | text painted | photographs shown |
+|---|---|---|
+| scripts off | 2 s | 2 s |
+| scripts on | 2 s | 21 to 24 s |
+
+The photographs are there at 1 s and gone at 2: each sits under a
+grey placeholder image, which the page's components take away once
+they are made and the picture says it has loaded.  So what is seen is
+when the page's own code has run that far, and three things were in
+the way that were not its code:
+
+- **A paint lost to the scripts every time.**  A paint asked every
+  10 ms, for 100, whether the session was free, and gave up.  Scripts
+  let it go for microseconds between two tasks, so while tasks came
+  one after another (950 in this load, 13 ms each on average) the
+  paint never had it, and a paint refused was dropped: six seconds at
+  a time with nothing drawn, and nothing of a scroll.  The timed wait
+  now stands in the lock's queue (`browser.b`, `trylock`) and the
+  window tries a refused paint again (`charon.b`, `retry`).  What is
+  left is a task that is itself long: hydration's are 1 to 2 s.
+- **`img.complete` false whenever the document had changed since it
+  was laid out**, which while scripts build the page is nearly
+  always.  Components made over the server's markup ask it as they
+  are made, the load event having come before they could hear it.
+  It is now answered by the element's sources against the pictures
+  the page has (`himage`).
+- **A style sheet written whole at every `insertRule`.**
+  styled-components inserts a rule at a time: 600 in this load, the
+  sheet joined again each time (16 MB of text) and read back and
+  compared at the next, and the page's sheet parsed again when a
+  script then asked for a box.  Written once a task now, or before
+  the page is asked what its styles decide (`lib/js/dom.js`,
+  `flushsheets`).
+
+None of these moved the 21 seconds, and the reason is the next
+measurement.  A trace of the VM lock over the load
+(`tools/vmtrace/vmsum.py`, slices of 2 s): the VM is held 95% of the
+time from the open to the last task.  Nothing waits for the network;
+a fetch that takes 70 ms alone (the same as curl) takes 100 to
+1,400 ms here because it waits its turn.  Of 22 s: threads running
+`Js` 14.0 s, `Layout` (with Style) 4.6, the idle collector 1.6.
+`/env/jstime` now says the same from inside: 11.1 s in tasks and
+4.1 s more waiting for the page.
+
+Where in the engine, by `prof -f` over every module (which now works
+under the JIT on Linux amd64: the sampler reads the VM thread's pc by
+SIGPROF as on macOS, and the amd64 compiler keeps its table of
+offsets as the arm64 and riscv64 ones do, 8 bytes an instruction in
+the main pool): `Js` 57% of all samples, `Layout` 17, `Style` 10,
+`Jslex` and `Jsparse` 5.  Inside `Js`: the interpreter's loop 27%,
+the collector 10, own-property lookup 8, and then nothing over 2.
+It is the profile of an interpreter running a megabyte of React and
+styled-components, and it is flat: the same work in the same engine
+with each piece a little cheaper is all that is on offer here, and
+"Flagged" below and "Future work" are still the list.  Per operation
+(`js` on amd64, ns): an empty loop turn 44, a call 184, a function
+expression made 780 (two objects and four properties, added one at a
+time: `closure`), `arguments` 900 over the call, `for in` 545 a key,
+`charCodeAt` 277, `fn.apply` 722.
+
+How to see it again: `prof -b -m Js -s 5` before the page is opened,
+`prof -f` after (its lines are by source file, and `js.b` is made of
+includes: only the functions are right); `VMTRACE=file` with an emu
+built from `tools/vmtrace/trace.patch`, then `vmsum.py file 8 34 2`.
+Headless (`wm/charon -h`) is not this: with no display every rebuild
+tries the page's inline SVGs again, 200 ms each, and the engine's own
+sampler at 1 ms (`/env/jsprofile=1`) stretches a load three times.
+
 ### Flagged: where the time still is
 
 One list, most promising first, of what the measurements in the

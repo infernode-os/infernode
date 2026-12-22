@@ -99,7 +99,7 @@ stdout/stderr stream to the terminal; Ctrl-C exits. `-c1` enables the JIT; `-r$P
 - **Matrix** — compositional module runtime: Limbo `.dis` modules loaded against mounted 9P namespaces, arranged from a [text composition file](docs/matrix-architecture.md), drivable by hand (clickable picker + right-click menu in Lucia) or by agents through `/mnt/matrix/ctl`.
 - **Payments** — native cryptocurrency wallet with [x402](docs/WALLET-AND-PAYMENTS.md) payment protocol, ERC-20 tokens, and budget-enforced agent spending with a trusted approval queue. Signing is cross-validated against go-ethereum; see the [security model](docs/WALLET-AND-PAYMENTS.md#status-and-security-model).
 - **Formal methods** — the namespace copy (`pgrpcpy`) is specified in TLA+ and model-checked exhaustively at small scale, its deep-copy structure is bounded-checked in CBMC on the C, and three fixed name-space races are confirmed in SPIN. These are checks of a model and of one function, not a proof of isolation; see [formal-verification/README.md](formal-verification/README.md#what-this-does-and-does-not-establish).
-- **Quantum-safe crypto** — ML-KEM, ML-DSA, SLH-DSA (FIPS 203/204/205); node-to-node authentication is hybrid Diffie-Hellman + ML-KEM, and every encrypted 9P connection is AES-256-GCM. A CNSA 2.0 mode (`CNSAMODE`) holds login and node authentication to what CNSA admits (ML-KEM-1024, ML-DSA-87, AES-256-GCM); `CNSATLS` does the same for TLS. See [docs/CRYPTO-MODERNIZATION.md](docs/CRYPTO-MODERNIZATION.md).
+- **Quantum-safe crypto** — ML-KEM, ML-DSA, SLH-DSA (FIPS 203/204/205); node-to-node authentication is hybrid Diffie-Hellman + ML-KEM, and every encrypted 9P connection is AES-256-GCM. Login and node authentication have one form, CNSA 2.0's (ML-KEM-1024, ML-DSA-87, AES-256-GCM). TLS speaks what its name space holds: the directories it loads from hold CNSA 2.0's pieces alone as built (`/lib/sh/core` records them), and the programs that must reach the public web, mail or 9front are listed exceptions that bind the legacy pieces for themselves (legacy(2)). See [docs/CRYPTO-MODERNIZATION.md](docs/CRYPTO-MODERNIZATION.md).
 - **Sensors as files** — cameras (`camsrv`), object detection (`vision(4)` at `/mnt/vision`, on the CPU or a Jetson's GPU and DLAs), drawn overlays composed by the name space (`layerfs`), GPS (`gpsfs` at `/mnt/gps`) and software-defined radio (`sdrfs`), each a 9P service an agent can be granted or denied like any other.
 - **Complete** — 1,100+ Limbo source files, a full shell, TCP/IP, 9P, and over 1,000 compiled Dis modules.
 
@@ -159,6 +159,7 @@ running it, the card image, the QEMU flags that fail silently, what controls it:
 - [docs/BAREMETAL.md](docs/BAREMETAL.md) — running InferNode as the operating system, on Raspberry Pi 3B+, 4B and 5, and QEMU
 - [docs/XENITH.md](docs/XENITH.md) — AI-native text environment
 - [docs/matrix-architecture.md](docs/matrix-architecture.md) — Matrix compositional module runtime
+- [docs/NN.md](docs/NN.md) — Small neural networks in Limbo, as files and filters: fitting, applying, and finding what is out of the ordinary in a log
 - [docs/WALLET-AND-PAYMENTS.md](docs/WALLET-AND-PAYMENTS.md) — wallet, x402, secstore, key management
 - [appl/veltro/SECURITY.md](appl/veltro/SECURITY.md) — Veltro agent security model
 - [docs/WINDOWS-BUILD.md](docs/WINDOWS-BUILD.md) — Windows build and SDL3 GUI

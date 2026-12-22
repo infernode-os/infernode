@@ -1,0 +1,12 @@
+# -s prints nothing, at the end of a file too
+run	"cmp -s f1 f2"
+file f1	"ab"
+file f2	"a"
+out	""
+status	fail
+# -L: a newline is on the line it ends
+run	"cmp -L f1 f2"
+file f1	"a\nb"
+file f2	"axb"
+out	"f1 f2 differ: char 2 line 1\n"
+status	fail

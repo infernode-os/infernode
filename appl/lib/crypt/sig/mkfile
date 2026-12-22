@@ -1,19 +1,14 @@
 <$ROOT/mkconfig
 
+# The core's pieces of this kind: CNSA 2.0's, named in /lib/sh/core, built
+# into the directory a protocol loads them from.  The others are in
+# ../legacy and are built to /dis/legacy/crypt (legacy(2)).
+
 TARG=\
-	ecdsa-p256-sha256.dis\
-	ecdsa-p256-sha384.dis\
-	ecdsa-p256-sha512.dis\
-	ecdsa-p384-sha256.dis\
 	ecdsa-p384-sha384.dis\
 	ecdsa-p384-sha512.dis\
-	rsa-pkcs1-sha256.dis\
-	rsa-pkcs1-sha384.dis\
 	rsa-pkcs1-sha384-3072.dis\
-	rsa-pkcs1-sha512.dis\
 	rsa-pkcs1-sha512-3072.dis\
-	rsa-pss-sha256.dis\
-	rsa-pss-sha384.dis\
 	rsa-pss-sha384-3072.dis\
 
 MODULES=

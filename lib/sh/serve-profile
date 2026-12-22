@@ -85,7 +85,7 @@ if {~ $llmbackend openai cli codex} {
 # Each llmsrv above returns once /mnt/llm is mounted, so it is there now.
 
 # ── 9P export ───────────────────────────────────────────────
-# Default: keyring auth (Inferno Ed25519 signer). Clients dial with
+# Default: keyring auth (the signer's key, ML-DSA-87: serve-llm.sh --gen-key). Clients dial with
 #   mount -k <keyfile> tcp!host!5640 /mnt/llm
 # --anon-lan: anonymous attach (-A), the pre-INFR-16 default. Only safe
 # on a trusted network (LAN, ZeroTier with strict ACLs, VPN).

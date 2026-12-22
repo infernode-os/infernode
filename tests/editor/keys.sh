@@ -5,7 +5,9 @@
 # script in tests/inferno): abd typed, then Left, c, F1, Insert, Page
 # Down, Page Up, Up, End and e.  The arrows and End move the caret and
 # the rest type nothing, so the document is abcde; it is copied from
-# /edit/1/body to /tmp/body.
+# /edit/1/body to /tmp/body.  Then Ctrl-F finds bc and then zz, the
+# screen written after each to /tmp/find0.img (before), find1.img and
+# find2.img, with no pointer event after the keys.
 #
 load std expr
 
@@ -33,5 +35,16 @@ for k in e041 e063 e017 e016 e012 e011 {
 echo -n e > /dev/keyboard
 sleep 2
 cat /edit/1/body > /tmp/body
+scap /tmp/find0.img
+code 0006
+echo -n bc > /dev/keyboard
+echo > /dev/keyboard
+sleep 2
+scap /tmp/find1.img
+code 0006
+echo -n zz > /dev/keyboard
+echo > /dev/keyboard
+sleep 2
+scap /tmp/find2.img
 echo R done
 echo halt > '#c/sysctl'

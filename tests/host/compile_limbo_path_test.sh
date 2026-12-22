@@ -14,7 +14,9 @@
 # dis/lib/writegif.dis (module/imagefile.m, WRITEGIFPATH and no PATH);
 # remap24.b and scidct.b to their own .dis, not remap.dis or fltidct.dis
 # (appl/mpeg/mpegio.m lists one path per implementation; FPATH is not
-# PATH); a command with no PATH skipped.  In files of the test's own: an
+# PATH); a command with no PATH skipped; a legacy cryptographic piece
+# (appl/lib/crypt/legacy) to dis/legacy/crypt, not the core's directory
+# its PATH names.  In files of the test's own: an
 # adt inside the module before PATH, a module of another name with a
 # PATH first, and an include absent from the tree.
 # No emulator needed.
@@ -67,6 +69,10 @@ expect appl/lib/writegif.b dis/lib/writegif.dis
 expect appl/mpeg/remap24.b dis/mpeg/remap24.dis
 expect appl/mpeg/scidct.b dis/mpeg/scidct.dis
 skipped appl/cmd/ls.b "has no PATH constant"
+# a legacy cryptographic piece: loaded from /dis/lib/crypt/proto, where
+# legacy(2) binds it, and built to the legacy tree, never into the core's
+# directory
+expect appl/lib/crypt/legacy/proto/dp9ik.b dis/legacy/crypt/proto/dp9ik.dis
 
 # Files of the test's own, in a directory beside nothing in the tree.
 T=$(mktemp -d)

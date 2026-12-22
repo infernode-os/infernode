@@ -326,15 +326,27 @@ jobs:
         chmod +x tests/host/release_scrub_test.sh
         ROOT=. bash tests/host/release_scrub_test.sh
 
-    - name: Check CNSA mode is one policy for TLS
+    - name: Check TLS is what the name space holds
       run: |
-        # httpd(8) and the TLS client in two emulators, in and out of CNSA
-        # mode: two CNSA machines on SecP384r1MLKEM1024 and AES-256, two
-        # default ones on it with no setting, a P-256 server refused
-        # with an error naming the mode, the machine's switch held
-        # after NEWENV.  CNSAMODE once left TLS classical.
-        chmod +x tests/host/tls_cnsa_policy_test.sh
-        ROOT=. bash tests/host/tls_cnsa_policy_test.sh
+        # httpd(8) and the TLS client in two emulators, in the core every
+        # name space has (/lib/sh/core) and with the legacy pieces bound:
+        # two machines in the core on SecP384r1MLKEM1024 and AES-256,
+        # two with every piece on it with no setting, a P-256 server
+        # refused by a client in the core and not started in it.
+        chmod +x tests/host/tls_core_test.sh
+        ROOT=. bash tests/host/tls_core_test.sh
+
+    - name: Check the crypto state is the core's
+      run: |
+        # The record (/lib/sh/core) against the build, the code and a
+        # booted machine: CNSA 2.0's pieces alone in /dis/lib/crypt, the
+        # legacy ones in /dis/legacy/crypt, the exceptions
+        # exactly the callers of legacy(2), no CNSA switch read anywhere,
+        # every direct call of a primitive that is not CNSA's listed with
+        # its reason, and every process of a booted login shell either
+        # in the core or a listed exception.  Required in every release.
+        chmod +x tests/host/crypto_state_test.sh
+        ROOT=. bash tests/host/crypto_state_test.sh
 
     - name: Check the tree's icons
       run: |
@@ -411,6 +423,25 @@ jobs:
         chmod +x tests/host/profile_home_test.sh
         rc=0
         ROOT=. bash tests/host/profile_home_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
+    - name: Run user profile check
+      run: |
+        # The user's own profile is run at the end of the login profile,
+        # and the 2006 template once seeded into every home (Acme, then
+        # halt) is replaced where it was never edited.
+        chmod +x tests/host/profile_user_test.sh
+        rc=0
+        ROOT=. bash tests/host/profile_user_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
+    - name: Run LLM service start check
+      run: |
+        # The model is started once, by the login profile, and finds a key
+        # unlocked after it started; the boots after it start no other.
+        chmod +x tests/host/llmsrv_once_test.sh
+        rc=0
+        ROOT=. bash tests/host/llmsrv_once_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
     - name: Run agent harness checks
@@ -825,6 +856,43 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run awk differential fuzzing (fixed seeds)
+      run: |
+        # Random regular expressions, printf conversions, fields and
+        # records and small programs (tools/awkfuzz), awk's output under
+        # -c0 and -c1 compared with onetrue-awk's, recorded for these
+        # seeds in answers.txt (no onetrue-awk on the runner). Its first
+        # runs found printf's digits past 17, %#.0g's point, %c rounding,
+        # paragraph-mode and split's newlines, and the VM's real-to-big
+        # conversion near 2^53.
+        python3 tools/awkfuzz/awkfuzz -n 1000 -s 1 -j 2 -q -m="-c0;-c1" --answers tools/awkfuzz/answers.txt
+
+    - name: Keep awkfuzz's failures
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linux-awkfuzz-failures
+        path: tmp/awkfuzz/fail/
+        if-no-files-found: ignore
+        retention-days: 14
+
+    - name: Run command fuzzing (kept cases, fixed seeds)
+      run: |
+        # The commands scripts rely on (tools/cmdfuzz): the faults mended,
+        # then random cases of each kind that has some, held to models of
+        # the manual pages and to Python's libraries.
+        python3 tools/cmdfuzz/cmdfuzz -c -m="-c0;-c1"
+        python3 tools/cmdfuzz/cmdfuzz -G -n 1000 -s 1 -j 2 -m="-c0;-c1"
+
+    - name: Keep cmdfuzz's failures
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linux-cmdfuzz-failures
+        path: tmp/cmdfuzz/fail/
+        if-no-files-found: ignore
+        retention-days: 14
+
     - name: Run cpu(1) session lifetime test
       run: |
         # A cpu session ends when its command does, or when its caller
@@ -864,12 +932,15 @@ jobs:
         # four parts of 25 to 30 minutes, the build's included (its apt-get
         # alone takes 3 to 9): shard 1 of two had grown to 39 of its 40 and
         # failed whenever a runner was slow, and shard 2 to 35. tools9p_
-        # integration takes 9.5 minutes by itself, a fresh emulator a check
+        # integration takes 9.5 minutes by itself, a fresh emulator a check.
+        # Shard 2 had grown past its 40 again (cancelled at its limit on
+        # master too); the speech tests (13 minutes, speech_test 8 of them)
+        # went to shard 4, which took 14
         include:
           - shard: 1
             tests: >-
               amd64_jit_typecom_bound_test
-              amd64_jit_typecom_slab_test commands_test devletters_test dhcp_client_test
+              amd64_jit_typecom_slab_test commands_test devletters_test mountflags_test dhcp_client_test
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
               factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
@@ -888,10 +959,10 @@ jobs:
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
               cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
-              websocket_test slack9p_test
+              websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
-              amd64_jit_code_leak_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
+              amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
               cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
@@ -908,24 +979,34 @@ jobs:
               nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
-              security_check_test serve_llm_smoke_test stale_dis_test
+              security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test stale_dis_test
               strcat_test task_provisioning_test tcpseq_test themefs_test
               tls_malformed_server_test tools9p_activity_ns_test
               tools9p_basics_test tools9p_write_exec_view_test
               write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test
               git_tool_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
-              spawn_life_test spawn_provenance_test tools9p_call_test nsaudit_truth_test default_budget_test
+              spawn_life_test spawn_provenance_test tools9p_call_test tools9p_found_test overlay_race_test nsaudit_truth_test default_budget_test
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
               x25519_test mnt_unexpected_test ninep_conv_test mldsa_test mlkem_test slhdsa_test
               pq_nodivide_test pq_residue_test
           - shard: 3
             tests: >-
               tools9p_integration_test activity_switch_test httpd_test httpd_auth_test
-              twonode_auth_test
+              twonode_auth_test crypto_wire_test
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test
+              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
+              speech_test speech_room_test dictate_test devspeech_test
+              dp9ik_core_test
+          # Every emu a test starts is in the core, as every process is
+          # (/dis/lib/crypt as built): the exceptions' tests above
+          # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
+          # pop3_tls_test webget_https_test oauth_test slack9p_test
+          # git_tool_test charon_netfile_test fetch_tools_test
+          # brick_factotum_test speechmodel_test llmsrv_retry_fd_test
+          # dp9ik_core_test) each bind the legacy pieces themselves
+          # (legacy(2)) to reach a server that has not moved
     permissions:
       contents: read
     env:
@@ -935,7 +1016,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Install build dependencies
-      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography
+      # flite1-dev: the emulator's own synthesiser (#W, devspeech_test);
+      # espeak-ng: speechcmd's (speech_test's second half)
+      run: sudo apt-get -o Acquire::Retries=5 update || (sleep 30; sudo apt-get -o Acquire::Retries=5 update) || (sleep 90; sudo apt-get -o Acquire::Retries=5 update) && sudo apt-get -o Acquire::Retries=5 install -y build-essential libfido2-dev libudev-dev valgrind python3-numpy python3-cryptography flite1-dev espeak-ng
 
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       run: |
@@ -1284,7 +1367,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1883,7 +1966,7 @@ jobs:
 
     - name: Run JIT fault tests (JIT and interpreter)
       run: |
-        for t in jit_fault_test jit_ownhandler_test jit_bounds_test utf21_test; do
+        for t in jit_fault_test jit_ownhandler_test jit_bounds_test jit_real_test utf21_test; do
           for c in 1 0; do
             timeout 300 "$RUNNER_TEMP/emu-rv" -c$c -r . /dis/tests/$t.dis -v > $t-c$c.txt 2>&1 < /dev/null || true
             cat $t-c$c.txt
@@ -2323,7 +2406,7 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test lucictx_event_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test lucictx_event_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=

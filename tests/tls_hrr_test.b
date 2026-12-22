@@ -45,6 +45,8 @@ include "draw.m";
 include "keyring.m";
 	kr: Keyring;
 
+include "legacy.m";
+
 include "tls.m";
 	tls: TLS;
 	Conn, Config: import tls;
@@ -1026,19 +1028,8 @@ testServerHelloVersion(t: ref T)
 }
 
 # ================================================================
-# The policy: what the client offers, by the system's CNSA mode
+# The policy: what the client offers is what its name space holds
 # ================================================================
-
-setenv(name, val: string)
-{
-	if(val == nil) {
-		sys->remove("/env/" + name);
-		return;
-	}
-	fd := sys->create("/env/" + name, Sys->OWRITE, 8r644);
-	if(fd != nil)
-		sys->fprint(fd, "%s", val);
-}
 
 # A listener that reads the ClientHello and hangs up
 hellotaker(fd: ref Sys->FD, r: chan of ref Hello)
@@ -1117,32 +1108,39 @@ testPolicyDefault(t: ref T)
 		t.assert(hd l != 16r009C && hd l != 16r009D, sys->sprint("no RSA key exchange suite offered: %04x", hd l));
 }
 
-# CNSA mode is one switch: /env/cnsamode governs TLS as it governs the
-# native transport, and /env/cnsatls asks for TLS's part alone
-testPolicyCNSAMode(t: ref T)
+# The core: a name space with nothing bound, /dis/lib/crypt as built,
+# CNSA 2.0's pieces alone.  This test starts in it, and a TLS loaded
+# then (coretls: init, before the legacy pieces are bound for the rest)
+# has those pieces and no others: the hybrid's share alone, TLS 1.3
+# and AES-256-GCM alone, P-384 and RSA-3072 schemes with SHA-384 and
+# SHA-512 alone.  Nothing is switched: the name space is the policy.
+coretls: TLS;
+
+testPolicyCore(t: ref T)
 {
-	setenv("cnsamode", "1");
-	strict(t, hellofor(t, "test.example.com"), "/env/cnsamode");
-	setenv("cnsamode", nil);
-	setenv("cnsatls", "1");
-	strict(t, hellofor(t, "test.example.com"), "/env/cnsatls");
-	setenv("cnsatls", nil);
-	relaxed(t, hellofor(t, "test.example.com"), "neither");
+	r := chan[1] of ref Absent;
+	spawn incore(r);
+	a := <-r;
+	if(a.err != nil)
+		t.fatal(a.err);
+	if(a.h == nil)
+		t.fatal("no ClientHello: " + a.cerr);
+	strict(t, a.h, "the core");
+	t.assert(listeq(a.h.versions, TLS->TLS13 :: nil), "the core: TLS 1.3 alone:" + groupstr(a.h.versions));
+	# and a name space beside it is as it was
+	relaxed(t, hellofor(t, "test.example.com"), "outside the core");
 }
 
-# The machine's switch (the host's CNSAMODE) holds in a program that has
-# made an environment of its own, which has no /env/cnsamode.
-# tests/host/tls_cnsa_policy_test.sh runs this with CNSAMODE=1.
-testPolicyMachine(t: ref T)
+incore(r: chan of ref Absent)
 {
-	if(!kr->cnsamode())
-		t.skip("the machine is not in CNSA mode (run with CNSAMODE=1)");
-	sys->pctl(Sys->NEWENV, nil);
-	t.assert(sys->open("/env/cnsamode", Sys->OREAD) == nil, "a new environment has no /env/cnsamode");
-	strict(t, hellofor(t, "test.example.com"), "in a new environment");
-	setenv("cnsatls", "0");
-	setenv("cnsamode", "0");
-	strict(t, hellofor(t, "test.example.com"), "with the flags written 0");
+	a := ref Absent;
+	{
+		tryclient(coretls, a);
+	} exception e {
+	"*" =>
+		a.err = "exception: " + e;
+	}
+	r <-= a;
 }
 
 # ================================================================
@@ -1164,7 +1162,6 @@ Absent: adt {
 	v12:	string;		# to a TLS 1.2 server choosing a TLS 1.2 suite
 	v12own:	string;		# to one choosing, under TLS 1.2, the suite the client put first
 	v13:	string;		# to a TLS 1.3 server choosing TLS_AES_128_GCM_SHA256
-	cnsa:	string;		# and in CNSA mode
 	# and of a client whose versions are narrowed: whether it sent a
 	# ClientHello, and its error
 	sent13:	int;		# one that takes nothing below TLS 1.3
@@ -1317,11 +1314,6 @@ trysuites(m: TLS, a: ref Absent)
 		a.v12own = scripted(m, sc);
 	}
 	a.v13 = scripted(m, ref Scenario(0, AES128, 0, nil, 0, 0, 0, 0, X25519, 0, 0));
-	b := ref Absent;
-	setenv("cnsatls", "1");
-	tryclient(m, b);
-	setenv("cnsatls", nil);
-	a.cnsa = b.cerr;
 	(a.sent13, a.only13) = narrowed(m, TLS->TLS13, TLS->TLS13);
 	(a.sent12, a.only12) = narrowed(m, TLS->TLS12, TLS->TLS12);
 }
@@ -1508,8 +1500,6 @@ testSuiteAlone(t: ref T)
 		"a TLS 1.2 ServerHello with the suite offered is refused for the version: " + a.v12own);
 	t.assert(contains(a.v13, "unsupported suite 0x1301"), "TLS_AES_128_GCM_SHA256, not there, is not taken from a TLS 1.3 server: " + a.v13);
 	t.assert(!nosuite(a.serr), "a server has a suite, and gets as far as reading: " + a.serr);
-	# it is CNSA mode's suite: the mode's ClientHello is sent
-	t.assert(!nosuite(a.cnsa), "CNSA mode has its suite: " + a.cnsa);
 	t.assert(a.sent13, "a client held to TLS 1.3 sends its ClientHello: " + a.only13);
 	t.assert(!a.sent12 && nosuite(a.only12) && contains(a.only12, "for the TLS versions the configuration allows (0x0303 to 0x0303)"),
 		"a client held to TLS 1.2 sends nothing, and says no suite is available for its versions: " + a.only12);
@@ -1518,7 +1508,7 @@ testSuiteAlone(t: ref T)
 # Suites of TLS 1.2 alone: offered in the order of preference
 # (TLS_RSA_* is there and not offered), with no TLS 1.3; a TLS 1.3
 # ServerHello is refused; a server, TLS 1.3's alone, has no suite,
-# nor has CNSA mode, nor a client held to TLS 1.3
+# nor has a client held to TLS 1.3
 testSuite12(t: ref T)
 {
 	a := absent(t, Tlssuite->DIR, "rsa-aes-128-gcm-sha256" :: "ecdhe-ecdsa-aes-256-gcm-sha384" ::
@@ -1529,9 +1519,6 @@ testSuite12(t: ref T)
 	t.assert(!member(a.h.versions, TLS->TLS13), "TLS 1.3 is not offered:" + groupstr(a.h.versions));
 	t.assert(contains(a.v13, "unsupported suite 0x1301"), "a TLS 1.3 ServerHello is refused: " + a.v13);
 	t.assert(nosuite(a.serr), "a server says no cipher suite is available, and where they are looked for: " + a.serr);
-	# the mode's words, as its want of a signature scheme has them
-	t.assert(contains(a.cnsa, "CNSA mode: no cipher suite of the mode's (" + Tlssuite->CNSAWHAT + ") is available") &&
-		contains(a.cnsa, Tlssuite->DIR), "CNSA mode says its suite is not there, and where it is looked for: " + a.cnsa);
 	t.assert(a.sent12, "a client held to TLS 1.2 sends its ClientHello: " + a.only12);
 	t.assert(!a.sent13 && nosuite(a.only13) && contains(a.only13, "for the TLS versions the configuration allows (0x0304 to 0x0304)"),
 		"a client held to TLS 1.3 sends nothing, and says no suite is available for its versions: " + a.only13);
@@ -1574,6 +1561,19 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	kr = load Keyring Keyring->PATH;
 	testing = load Testing Testing->PATH;
+	# in the core, as this process begins: see coretls
+	coretls = load TLS TLS->PATH;
+	# and with every piece, as an exception has them (legacy(2))
+	legacy := load Legacy Legacy->PATH;
+	if(coretls == nil || legacy == nil) {
+		sys->fprint(sys->fildes(2), "cannot load TLS or Legacy: %r\n");
+		raise "fail:cannot load TLS";
+	}
+	cerr := coretls->init();
+	if(cerr == nil)
+		cerr = legacy->bind();
+	if(cerr != nil)
+		raise "fail:" + cerr;
 	tls = load TLS TLS->PATH;
 
 	if(testing == nil) {
@@ -1594,26 +1594,12 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(sys->fildes(2), "TLS init failed: %s\n", terr);
 		raise "fail:TLS init";
 	}
-	# the scripted server's first ClientHello check assumes the default
-	# key shares, which CNSA mode would change
-	sys->remove("/env/cnsatls");
-	sys->remove("/env/cnsamode");
-
-	machine := 0;
 	for(a := args; a != nil; a = tl a)
 		if(hd a == "-v")
 			testing->verbose(1);
-		else if(hd a == "-machine")
-			machine = 1;	# the machine's switch alone (tests/host/tls_cnsa_policy_test.sh)
-	if(machine) {
-		run("PolicyMachine", testPolicyMachine);
-		if(testing->summary(passed, failed, skipped) > 0)
-			raise "fail:tests failed";
-		return;
-	}
 
 	run("PolicyDefault", testPolicyDefault);
-	run("PolicyCNSAMode", testPolicyCNSAMode);
+	run("PolicyCore", testPolicyCore);
 	run("HRRP256Cookie", testHRRP256Cookie);
 	run("HRRP384", testHRRP384);
 	run("HRRCookieOnlySHA384", testHRRCookieOnlySHA384);
@@ -1642,8 +1628,6 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SuiteAlone", testSuiteAlone);
 	run("Suite12", testSuite12);
 	run("SuiteNone", testSuiteNone);
-	# last: it leaves the test in an environment of its own
-	run("PolicyMachine", testPolicyMachine);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

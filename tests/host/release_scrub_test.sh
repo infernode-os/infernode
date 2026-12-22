@@ -40,6 +40,15 @@ fi
 [ -d "$tmp/stage/usr/inferno/keyring" ] && pass "the empty keyring/ stays, where a user's own key goes" \
 	|| failed "keyring/ itself was removed"
 
+# every signature algorithm libkeyring registers is one the scrub knows a
+# key file of (it knew four, and the tree's own key became ML-DSA-87)
+missing=
+for a in $(sed -n 's/.*vec->name = "\([a-z0-9]*\)";.*/\1/p' libkeyring/*.c | sort -u); do
+	grep -q "[|( ]$a[|)]" tools/release-scrub.sh || missing="$missing $a"
+done
+[ -z "$missing" ] && pass "the scrub knows a key file of every algorithm libkeyring registers" \
+	|| failed "the scrub does not know key files of:$missing"
+
 # a key that did not come in through usr/*/keyring/: refused, by name
 mkdir -p "$tmp/stray/lib"
 cp usr/inferno/keyring/default "$tmp/stray/lib/old-key"

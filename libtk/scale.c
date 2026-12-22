@@ -356,7 +356,7 @@ tkscalehoriz(Tk *tk, Image *i)
 		/* flat 2D thumb: a solid block, accent while active */
 		int tcol = TkCdisablefgnd;
 		if(tk->flag & Tkactivated)
-			tcol = TkCselectbgnd;
+			tcol = TkCselect;	/* accent */
 		r2.min = p;
 		r2.max.x = p.x + sl;
 		r2.max.y = p.y + sh;
@@ -473,7 +473,7 @@ tkscalevert(Tk *tk, Image *i)
 		/* flat 2D thumb: a solid block, accent while active */
 		int tcol = TkCdisablefgnd;
 		if(tk->flag & Tkactivated)
-			tcol = TkCselectbgnd;
+			tcol = TkCselect;	/* accent */
 		r2.min = p;
 		r2.max.x = p.x + sw;
 		r2.max.y = p.y + sl;

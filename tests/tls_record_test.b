@@ -36,6 +36,8 @@ implement TlsRecordTest;
 
 include "sys.m";
 	sys: Sys;
+
+include "legacy.m";
 include "draw.m";
 include "keyring.m";
 	kr: Keyring;
@@ -1285,6 +1287,11 @@ testMutations(t: ref T)
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	# every piece, as an exception has them (legacy(2)): a bare
+	# emulator is in the core
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || (lerr := legacy->bind()) != nil)
+		raise sys->sprint("fail:legacy pieces: %s: %r", lerr);
 	testing = load Testing Testing->PATH;
 	if(testing == nil) {
 		sys->fprint(sys->fildes(2), "cannot load testing module: %r\n");

@@ -19,9 +19,6 @@ include "rconnect.m";
 init(): string
 {
 	sys = load Sys Sys->PATH;
-	login = load Login Login->PATH;
-	if(login != nil && login->cnsamode())
-		return "rcpu is not available in CNSA mode: 9front's dp9ik and its TLS are classical cryptography, not CNSA 2.0";
 	factotum = load Factotum Factotum->PATH;
 	if(factotum == nil)
 		return sys->sprint("cannot load %s: %r", Factotum->PATH);

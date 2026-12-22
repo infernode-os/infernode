@@ -13,9 +13,11 @@ Everything is Inferno's own: `cpu`/`rstyxd`, `export`, `listen`,
 Keyring certificates, login(6), factotum, secstore, registry(4). The
 9front compatibility pieces (`rcpu`, `rimport`, dp9ik, draw scopes) are
 not used, as a transport, a fallback or a fixture. Links are
-post-quantum: CNSA mode (ML-DSA-87 certificates, ML-KEM-1024,
-AES-256-GCM with SHA-384) on every machine that can run it, which is
-every machine: the algorithms are libsec's own software.
+post-quantum: CNSA 2.0's form (ML-DSA-87 certificates, ML-KEM-1024,
+AES-256-GCM with SHA-384), the one form InferNode's own authentication has,
+on every machine: the algorithms are libsec's own software. TLS is what
+the name space holds, and as built that is CNSA 2.0's pieces alone
+(`/lib/sh/core` records them).
 
 ## 1. The machines
 
@@ -101,8 +103,9 @@ Proposed:
 **Done (branch `claude/pensive-franklin-p0c54m`, December 2026).** Both
 apps start with `wm/logon`; `/usr` (the secstore account, keys) is in a
 durable home the app names (`EMUHOME`), kept across updates; the apps
-run in CNSA mode, where a TLS server that does not speak CNSA's TLS is
-refused (tls(2)); Face ID or a fingerprint
+ran in CNSA mode, which was removed on 2026-12-18: authentication has
+that form everywhere, and TLS is what the name space holds, the core
+view from the login profile and listed exceptions (tls(2), legacy(2)); Face ID or a fingerprint
 unlocks secstore (`/usr/<user>/lib/biounlock`, the password sealed in
 the Keychain or the Keystore). Results on both phones in
 `docs/PHONE-PEER.md`.
@@ -235,7 +238,7 @@ link, the phone states it survives, and what is missing.
 13. **The laptop drives a board's pins.** The classic composition.
     Nothing missing: the board's owner composes the export
     (`bind '#G' dir; listen -k key addr {export dir}`) and the phone or
-    laptop mounts it. CNSA mode covers the connection.
+    laptop mounts it. The connection's authentication is ML-KEM-1024 and ML-DSA-87, the one form.
 14. **Bootstrap and rescue** of a board with no network: #647.
 15. **Board on battery, phone as backup power.** A Pi whose supply fails
     runs on, powered from the phone, and says so. Missing: the phone's
@@ -246,8 +249,8 @@ link, the phone states it survives, and what is missing.
 **Order (decided).** Authentication first, sensors second, the rest
 later:
 
-1. The apps' logon, secstore and biometric unlock; CNSA mode in the
-   apps; enrolment by login(6). Nothing is exported from a phone before
+1. The apps' logon, secstore and biometric unlock; CNSA 2.0's form in the
+   apps (once a mode, now the only form); enrolment by login(6). Nothing is exported from a phone before
    this.
 2. Every sensor mountable: GNSS (have), heading, pressure, motion,
    cameras, the phone's power state; each with a host test against a
@@ -259,7 +262,7 @@ later:
 | Piece | Where | Size |
 |-|-|-|
 | The apps' logon, with biometric unlock of secstore | apps, `wm/logon` | done |
-| CNSA mode passed by the apps; TLS that is not CNSA's refused | apps, tls(2) | done |
+| CNSA 2.0's form for authentication everywhere (the apps' mode removed); TLS in the core, exceptions listed | keyring-auth(2), tls(2), legacy(2) | done |
 | Desktop on phones by circumstance; remote desktops at login | `boot.sh`, `wm/logon`'s list | small |
 | Heading and pressure into `#o` | location bridges | done |
 | The phone's power and battery state | `#Θ/power` | done |
@@ -304,8 +307,9 @@ can be worked around, at a cost, and should be known.
    - **Not post-quantum, and not CNSA**: X25519, ChaCha20-Poly1305,
      SHA-256. Its pre-shared key keeps recorded traffic private against
      a quantum attacker as long as the key stays secret (WireGuard's
-     argument), but the mode's algorithms are not CNSA's, so a CNSA node
-     would refuse it.
+     argument), but its algorithms are not CNSA's: it calls Keyring's
+     primitives directly (listed in `tests/host/crypto_state/primitives`),
+     and `brick`, its user, is an exception to the core (legacy(2)).
    - **One commander per server**, by key files copied by hand, not
      Keyring certificates from the grid's signer.
    - **State lasts a minute** with no word from the server; a phone
@@ -383,8 +387,10 @@ can be worked around, at a cost, and should be known.
    used. Talking to 9front machines is excluded from this work, by
    decision.
 2. **No raw GPU or neural engine over 9P.** Services built on them only.
-3. **CNSA mode.** Machines or peers that cannot speak it (old releases,
-   other systems) are refused in CNSA mode, by design.
+3. **CNSA 2.0's form.** Machines or peers that cannot speak it (old
+   releases, other systems) are refused, by design: CNSA 2.0 is the
+   name space every machine is built with, and there is no switch to
+   turn it off.
 4. **Nothing must-run on a phone.** A choice that follows from 3 above
    and section 7.
 

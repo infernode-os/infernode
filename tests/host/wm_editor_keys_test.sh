@@ -5,7 +5,9 @@
 # (tests/editor/keys.sh): the arrow keys and End move the caret, and
 # keys that are not characters (F1, Insert, Page Up and Down) type
 # nothing.  They were X11 keysyms in the editor, which keyboard.h's
-# keys never matched, so each was typed as a private-use glyph.
+# keys never matched, so each was typed as a private-use glyph.  A find
+# says in the status line what it found, and that it found nothing, as
+# Charon's and wm/man's do (the editor said nothing either way).
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -32,10 +34,32 @@ SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -pheap=512m -pimage=512m -g1000
 
 grep -q '^R done' "$LOG" || { echo "FAIL: the driver did not finish"; tail -20 "$LOG"; exit 1; }
 body=$(cat "$ROOT/$T/body" 2>/dev/null || true)
+failed=0
 if [ "$body" = abcde ]; then
 	echo "PASS: the arrow keys and End move the caret, F1, Insert and the page keys type nothing"
-	echo "wm_editor_keys_test: PASS"
 else
 	echo "FAIL: the document is not abcde: $(printf '%s' "$body" | od -c | head -3)"
-	exit 1
+	failed=1
 fi
+# the status line: the window's last 22 pixels, as wm/wm lists it
+set -- $(sed -n 's/^R start //p' "$LOG") 0 0 0 0 0
+differ() {
+	python3 -I - "$ROOT/$T/$1.img" "$ROOT/$T/$2.img" "$3" "$4" "$5" "$6" <<'PY'
+import sys
+sys.path.insert(0, 'tools')
+import p9img2png
+a = p9img2png.load(sys.argv[1]); b = p9img2png.load(sys.argv[2])
+x0, y0, x1, y1 = map(int, sys.argv[3:7])
+print(sum(1 for y in range(y0, y1) for x in range(x0, x1) if a.px(x, y) != b.px(x, y)))
+PY
+}
+n1=$(differ find0 find1 $(($2 + 4)) $(($5 - 26)) $(($4 - 4)) $(($5 - 4)))
+n2=$(differ find1 find2 $(($2 + 4)) $(($5 - 26)) $(($4 - 4)) $(($5 - 4)))
+if [ "$n1" -ge 100 ] && [ "$n2" -ge 100 ]; then
+	echo "PASS: a find says in the status line what it found, and that it found nothing ($n1, $n2 pixels)"
+else
+	echo "FAIL: the status line did not say what the finds found ($n1, $n2 pixels changed)"
+	failed=1
+fi
+[ $failed = 0 ] || exit 1
+echo "wm_editor_keys_test: PASS"

@@ -22,7 +22,7 @@ implement ChurnNode;
 # Usage:  churn_node [count [port [alg]]]
 #   count  number of connection cycles      (default 500)
 #   port   loopback TCP port                 (default 19500)
-#   alg    signer cert algorithm            (default ed25519)
+#   alg    signer cert algorithm            (default mldsa87; no other authenticates)
 #
 
 include "sys.m";
@@ -32,6 +32,7 @@ include "draw.m";
 
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 
 include "security.m";
 	auth: Auth;
@@ -67,8 +68,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
@@ -118,7 +119,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	count := 500;
 	port := 19500;
-	alg := "ed25519";
+	alg := "mldsa87";
 	args = tl args;
 	if(args != nil){ count = int hd args; args = tl args; }
 	if(args != nil){ port = int hd args; args = tl args; }
@@ -128,7 +129,7 @@ init(nil: ref Draw->Context, args: list of string)
 	if(signersk == nil)
 		fail(sys->sprint("genSK(%s): %r", alg));
 	signerpk := kr->sktopk(signersk);
-	(alpha, p) := kr->dhparams(2048);
+	(alpha, p) := cnsagroup();
 	if(alpha == nil || p == nil)
 		fail("dhparams failed");
 
@@ -178,4 +179,15 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	sys->print("DONE %d iterations\n", count);
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

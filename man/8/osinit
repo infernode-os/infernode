@@ -65,10 +65,7 @@ With no card this is silent.
 .IP 5.
 Applies
 .BR /n/dos/rootpath :
-see below. If
-.B /n/dos/cnsamode
-exists, turns on CNSA 2.0 strict authentication before anything can
-authenticate.
+see below.
 .IP 6.
 Gives the Wi-Fi driver the names of its firmware files in
 .BR /n/dos/firmware .
@@ -137,14 +134,31 @@ releasing the boot watchdog, and runs
 .B "sh -l"
 on the console.
 .PP
+Before that it starts the machine's one
+.IR factotum (4),
+at
+.BR /mnt/factotum ,
+as Plan 9's boot program does: the radio's keys from the card go in it,
+and the login screen loads the user's keys into it and saves them through it.
+Once it has, the login runs
+.B "wifi auto"
+(see
+.IR wifi (1)),
+which joins the strongest network in range that factotum holds a key
+for, unless the radio is joined already or the card's join is still at
+work on a network in range.
+.PP
 .B Sh -l
 reads
 .BR /lib/sh/profile ,
-which in the kernel image is
-.BR /os/init/profile :
-it starts
+the login profile every InferNode runs, built into the kernel image:
+on a board it starts name service
+.RB ( ndb/dns ,
+.BR ndb/cs ),
+.BR themefs ,
 .B auth/secstored
-and, in the background,
+and the model service as a hosted machine's does, runs the user's
+profile, and then, in the background and once,
 .BR /lib/lucifer/boot-baremetal.sh ,
 which runs
 .BR /lib/lucifer/boot.sh ,
@@ -180,14 +194,48 @@ Where user programs come from; one source a line, applied in order.
 unions the card's
 .BR dis ,
 .BR lib ,
-.B fonts
+.BR fonts ,
+.BR icons ,
+.B acme
 and
-.B icons
+.B xenith
 after the kernel's own and binds its
 .B usr
 over
 .B /usr
 for writing.
+The unions are bound not from
+.B /n/dos
+but from
+.BR /n/dos.ro ,
+the card again through a read-only export (see
+.IR sys-export (2)):
+a FAT file system has no owners, so
+.IR dossrv (4)
+refuses no user anything, and a file server that has owners knows only the user
+.I init
+mounted it as, not the user of each program that comes to use the mount;
+the system's files would be any program's to change.
+Through
+.BR /dis ,
+.B /lib
+and the rest they cannot be written, truncated, removed or renamed by anyone;
+whoever updates them writes
+.B /n/dos/dis
+and
+.BR /n/dos/lib ,
+the card itself.
+What a session keeps of its own over
+.B /lib
+is in the owner's
+.B lib
+under
+.B /usr
+(the login profile binds it there).
+The other sources are lent the same way, from
+.B /n/remote.ro
+and
+.BR /n/gefs.ro .
 .BI "net " addr
 mounts the file server at dial string
 .IR addr ,
@@ -232,16 +280,6 @@ Control lines for
 written in order; blank lines and lines beginning
 .B #
 are skipped.
-.TP
-.B cnsamode
-Its existence: every authentication on the machine uses ML-KEM-1024, as
-.B CNSAMODE
-does for the emulator. Writes
-.B "cnsamode on"
-to
-.B #c/sysctl
-and sets
-.BR /env/cnsamode .
 .TP
 .B btkeys
 Where
@@ -300,9 +338,15 @@ in the kernel's root
 .B /n/dos
 the card's FAT partition
 .TP
-.B /os/init/profile
+.B /n/dos.ro
+the same, through a read-only export: where the system's trees are bound from
+.RB ( /n/remote.ro
+and
+.B /n/gefs.ro
+for the other sources)
+.TP
 .B /lib/sh/profile
-in the kernel's root
+the login profile, in the kernel's root
 .TP
 .B /lib/lucifer/boot-baremetal.sh
 runs

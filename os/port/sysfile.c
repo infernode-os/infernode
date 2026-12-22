@@ -502,7 +502,6 @@ kfwstat(int fd, uchar *buf, int n)
 		cclose(c);
 		nexterror();
 	}
-	checkwritable(c);
 	n = devtab[c->type]->wstat(c, buf, n);
 	poperror();
 	cclose(c);
@@ -518,13 +517,8 @@ bindmount(Chan *c, char *old, int flag, char *spec)
 	Chan *c1;
 
 	/* (flag>MMASK let a negative flag by, its other bits kept in the mount) */
-	if((flag & ~MMASK) != 0 || (flag&MORDER) == (MBEFORE|MAFTER) ||
-	   (flag&(MCREATE|MREADONLY)) == (MCREATE|MREADONLY))
+	if((flag & ~MMASK) != 0 || (flag&MORDER) == (MBEFORE|MAFTER))
 		error(Ebadarg);
-	if(c->mflag & MREADONLY){
-		flag &= ~MCREATE;
-		flag |= MREADONLY;
-	}
 
 	c1 = namec(old, Amount, 0, 0);
 	if(waserror()){
@@ -1009,7 +1003,6 @@ kwstat(char *path, uchar *buf, int n)
 		cclose(c);
 		nexterror();
 	}
-	checkwritable(c);
 	n = devtab[c->type]->wstat(c, buf, n);
 	poperror();
 	cclose(c);

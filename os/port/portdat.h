@@ -212,7 +212,6 @@ struct Chan
 	int	fid;			/* for devmnt */
 	ulong	iounit;	/* chunk size for i/o; 0==default */
 	Mhead*	umh;			/* mount point that derived Chan; used in unionread */
-	int	mflag;			/* flags of the mount entry used to reach this channel (MREADONLY) */
 	Chan*	umc;			/* channel in union; held for union read */
 	QLock	umqlock;		/* serialize unionreads */
 	int	uri;			/* union read index */

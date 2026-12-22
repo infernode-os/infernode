@@ -1,0 +1,3 @@
+# what is no sentence of sh's is said, and the shell goes on
+run	"echo a; {"
+status	fail

@@ -58,10 +58,9 @@ and says on its standard error to run
 .LR * ,
 in place of whatever file did not read:
 a damaged key file was silently replaced, orphaning every certificate of the realm.)
-In CNSA mode
-.RB ( /env/cnsamode
-set) the key must be CNSA's whole, as
-.B "createsignerkey -c"
+The key must be CNSA's whole (ML-DSA-87, its certificate under SHA-384 or
+SHA-512, a modulus of 3072 bits or more), as
+.I createsignerkey
 makes it, or nothing is signed.
 .PP
 The set top box ID is the owner's name in the key the client sends.

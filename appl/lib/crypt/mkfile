@@ -2,6 +2,7 @@
 
 DIRS=\
 	group\
+	legacy\
 	sig\
 	suite\
 

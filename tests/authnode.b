@@ -3,7 +3,8 @@ implement Authnode;
 #
 # Two-node test harness for the native PQ STS handshake (Keyring->auth).
 # Run as separate emu processes that connect over real TCP, to exercise
-# CNSA-strict ML-KEM-1024 across nodes and prove cross-mode rejection.
+# ML-KEM-1024 and CNSA 2.0's key files across nodes, and the refusal of
+# any other key file.
 #
 #   authnode gen    <skfile> [alg]           # generate a shared signer key
 #   authnode listen <addr> <skfile> <name>   # accept + auth
@@ -93,7 +94,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(argv == nil){ sys->print("usage: authnode gen <skfile> [alg]\n"); return; }
 		skfile := hd argv;
 		argv = tl argv;
-		alg := "ed25519";
+		alg := "mldsa87";
 		if(argv != nil)
 			alg = hd argv;
 		sk := kr->genSK(alg, "test-signer", 0);
@@ -119,7 +120,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(signersk == nil){ sys->print("FAIL: cannot load signer from %s\n", skfile); return; }
 	signerpk := kr->sktopk(signersk);
 	# an ML-DSA-87 signer's realm has the 3072-bit group, as
-	# createsignerkey gives it one: CNSA mode takes no smaller
+	# createsignerkey gives it one: auth takes no smaller (another
+	# signer's has 2048 bits, to be refused)
 	(alpha, p) := kr->dhparams(2048);
 	if(signersk.sa.name == "mldsa87"){
 		login := load Login Login->PATH;

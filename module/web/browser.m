@@ -42,6 +42,8 @@ Browser: module
 		options:	list of (string, string, int);	# select: (value, label, selected)
 		disabled:	int;	# it, or a fieldset it is in: not focused, set or submitted
 		readonly:	int;	# a text field shown, not typed into
+		multiple:	int;	# a select that takes several choices (its kind shown select-multiple)
+		label:	string;	# its name as a person reads it: its label, aria-label, title or placeholder
 	};
 
 	Session: adt {
@@ -159,6 +161,6 @@ Browser: module
 	savesettings:	fn(): string;
 
 	resolve:	fn(base, rel: string): string;
-	linkstext:	fn(l: array of ref Link): string;	# "n url text" lines
+	linkstext:	fn(l: array of ref Link): string;	# "n url text" lines; url "-" for a control only a script acts on
 	fieldstext:	fn(f: array of ref Field): string;	# "form node kind name value [checked]" lines
 };

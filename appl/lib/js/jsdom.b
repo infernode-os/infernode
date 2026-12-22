@@ -25,7 +25,7 @@ pgt0 := 0;		# when the page started, for performance.now()
 # (parsed, compiled, run), every task, and when the last one ended
 jstime := 0;
 jsevery := 2000;
-tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
+tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, twait, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
 timerc: chan of int;
 fetchc: chan of ref Fetched;
@@ -105,7 +105,7 @@ page1(h: ref Js->Host): string
 		if(jn > 0 && int jb[0] >= '0' && int jb[0] <= '9')
 			jsevery = int string jb[0:jn];
 	}
-	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
+	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = twait = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
 	tlzparse = tlzscope = tlzcode = tlzkeep = 0;
 	# scripts' code is kept for the session's later pages (jspagecode.b)
@@ -338,8 +338,8 @@ timereport(): string
 	(nsk, nil, nil, skc) := jsparse->skimstats();
 	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms (parsing %d, scopes %d, code %d, keeping %d); %d bodies of %d characters passed over",
 		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, tlzparse, tlzscope, tlzcode, tlzkeep, nsk, skc) + kept +
-		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, %d ms more waiting for the page, last ended at %d ms",
+		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, twait, tlastbusy);
 }
 
 longreport(s: string)
@@ -378,10 +378,12 @@ rejections()
 hook(name: string, args: array of V): int
 {
 	h := pgh;
+	tw := sys->millisec();
 	h.lock(h.id);
 	gen := pgd.gen;
 	r := 0;
 	tasksince = sys->millisec();
+	twait += tasksince - tw;	# (the page was being styled, laid out or painted)
 	sp0 := sp;
 	nf := nframe;
 	{
@@ -460,10 +462,14 @@ pageconsole(s: string)
 
 # ---- confinement (§6.1) ----
 #
-# A new process group and namespace holding only the grants, bound into
-# an empty tree (/tmp/.js/<pid>, which the host removes when the page is
+# A new process group and namespace holding only the grants, in an
+# empty tree (/tmp/.js/<pid>, which the host removes when the page is
 # gone) that then replaces the root; no file descriptors but standard
-# error; no devices.  webfs is not granted as it is: the realm gets an
+# error; no devices.  What is granted to be read is bound into the
+# tree, and the tree is mounted from a read-only export of itself
+# (export(2)): the export refuses every change, in what was granted and
+# in the tree's own directories.  What is granted to be written is
+# mounted on that.  webfs is not granted as it is: the realm gets an
 # origin filter in front of it (originfs.b, §6.2), in its process group,
 # so it ends with the page.
 
@@ -479,34 +485,65 @@ confine(grants: list of (string, string, int), origin: string): string
 		(dst, src, rw) := hd l;
 		if(mkdirs(shadow + dst) < 0)
 			return sys->sprint("confine: %s: %r", dst);
+		if(dst != Webfs && !rw && sys->bind(src, shadow + dst, Sys->MREPL) < 0)
+			return sys->sprint("confine: bind %s %s: %r", src, dst);
+	}
+	if((e := lend(shadow)) != nil)
+		return "confine: " + e;
+	for(l = grants; l != nil; l = tl l) {
+		(dst, src, rw) := hd l;
 		if(dst == Webfs) {
 			p := array[2] of ref Sys->FD;
 			if(sys->pipe(p) < 0)
 				return sys->sprint("confine: pipe: %r");
 			ready := chan of string;
 			spawn originfs->serve(p[1], origin, src, ready);
-			if((e := <-ready) != nil)
+			if((e = <-ready) != nil)
 				return "confine: " + e;
 			p[1] = nil;
 			if(sys->mount(p[0], nil, shadow + dst, Sys->MREPL, nil) < 0)
 				return sys->sprint("confine: mount the origin filter: %r");
 			continue;
 		}
-		flag := Sys->MREPL;
-		if(!rw)
-			flag |= Sys->MREADONLY;
-		else
-			flag |= Sys->MCREATE;
-		if(sys->bind(src, shadow + dst, flag) < 0)
+		if(rw && sys->bind(src, shadow + dst, Sys->MREPL|Sys->MCREATE) < 0)
 			return sys->sprint("confine: bind %s %s: %r", src, dst);
 	}
 	# (no /tmp: nothing a page's script runs writes files, and no code
 	# is made from it for there to be a module to write)
-	if(sys->bind(shadow, "/", Sys->MREPL|Sys->MREADONLY) < 0)
+	if(sys->bind(shadow, "/", Sys->MREPL) < 0)
 		return sys->sprint("confine: bind %s /: %r", shadow);
 	sys->pctl(Sys->NEWFD, 2 :: nil);
 	sys->pctl(Sys->NODEVS, nil);
 	return nil;
+}
+
+# dir mounted from a read-only export of itself.  The export is made in
+# a copy of the name space taken before the mount, with no devices: it
+# holds no mount of itself, follows no host symbolic link, and ends
+# when the realm's name space goes.
+lend(dir: string): string
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return sys->sprint("pipe: %r");
+	errc := chan of string;
+	spawn lender(dir, p[0], errc);
+	p[0] = nil;
+	if((e := <-errc) != nil)
+		return sys->sprint("export %s: %s", dir, e);
+	if(sys->mount(p[1], nil, dir, Sys->MREPL, nil) < 0)
+		return sys->sprint("mount %s: %r", dir);
+	return nil;
+}
+
+lender(dir: string, fd: ref Sys->FD, errc: chan of string)
+{
+	e: string;
+	if(sys->pctl(Sys->FORKNS|Sys->NEWENV|Sys->NODEVS, nil) < 0
+	|| sys->export(fd, dir, Sys->EXPASYNC|Sys->EXPREADONLY) < 0)
+		e = sys->sprint("%r");
+	fd = nil;
+	errc <-= e;
 }
 
 mkdirs(path: string): int

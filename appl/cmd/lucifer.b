@@ -48,6 +48,11 @@ include "softkbd.m";
 include "keyboard.m";
 	softkbd: Softkbd;
 
+include "tk.m";
+include "icon.m";
+	icon: Icon;
+include "mickey.m";
+
 Lucifer: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
 };
@@ -246,6 +251,7 @@ blinkwake: chan of int;		# a tile became urgent: the blinker starts again
 yellowcol: ref Image;
 redcol: ref Image;
 greencol: ref Image;
+redtextcol, yellowtextcol, accenttextcol: ref Image;	# text on those fills
 
 # Menu module
 menumod: Menu;
@@ -467,25 +473,17 @@ init(ctxt: ref Draw->Context, args: list of string)
 		return;
 	}
 	th := lucitheme_g->gettheme();
-	bgcol    = display.color(th.bg);
-	bordercol= display.color(th.border);
-	headercol= display.color(th.header);
-	accentcol= display.color(th.accent);
-	textcol  = display.color(th.text);
-	dimcol   = display.color(th.dim);
-	yellowcol= display.color(th.yellow);
-	redcol   = display.color(th.red);
-	greencol = display.color(th.green);
+	setcols(th);
 
 	# Load fonts
-	mainfont = Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	mainfont = Font.open(display, "/fonts/combined/go.14.font");
 	if(mainfont == nil)
 		mainfont = Font.open(display, "*default*");
 	if(mainfont == nil) {
 		sys->fprint(stderr, "lucifer: cannot load any font\n");
 		return;
 	}
-	monofont = Font.open(display, "/fonts/combined/unicode.14.font");
+	monofont = Font.open(display, "/fonts/combined/gomono.14.font");
 	if(monofont == nil)
 		monofont = mainfont;
 
@@ -556,7 +554,12 @@ init(ctxt: ref Draw->Context, args: list of string)
 	luciStatusCh= chan[1] of string;
 
 	convMouseCh = chan[16] of ref Pointer;
-	convKbdCh   = chan[16] of int;
+	# Room for what arrives all at once: an utterance dictated (dictate(1)
+	# writes its words to /dev/keyboard in one write) or a paste.  The
+	# key router does not wait for the conversation (a send that would
+	# block is dropped), and with 16 here a dictated sentence reached the
+	# chat as its first 17 characters: "What is the batte".
+	convKbdCh   = chan[4096] of int;
 	convEvCh    = chan[16] of string;
 	convRszCh   = chan[1] of ref Draw->Image;
 
@@ -702,6 +705,8 @@ init(ctxt: ref Draw->Context, args: list of string)
 	spawn themewatcher();
 	blinkwake = chan[1] of int;
 	spawn tileblinker();
+	spawn micwatcher();
+	spawn commandwatcher();
 
 	# Main loop (header redraws + quit/resize)
 	mainloop();
@@ -838,11 +843,10 @@ zonerects(r: Rect): (Rect, Rect, Rect)
 
 # --- Theme reload ---
 
-reloadtheme()
+# The theme's colours, and the text that reads on each fill a tile is
+# drawn in (a status colour is a fill, not a ground for any text).
+setcols(th: ref Lucitheme->Theme)
 {
-	if(lucitheme_g == nil)
-		return;
-	th := lucitheme_g->gettheme();
 	bgcol    = display.color(th.bg);
 	bordercol= display.color(th.border);
 	headercol= display.color(th.header);
@@ -852,6 +856,20 @@ reloadtheme()
 	yellowcol= display.color(th.yellow);
 	redcol   = display.color(th.red);
 	greencol = display.color(th.green);
+	redtextcol = display.color(lucitheme_g->readable(th.text, th.red));
+	yellowtextcol = display.color(lucitheme_g->readable(th.header, th.yellow));
+	accenttextcol = display.color(lucitheme_g->readable(th.header, th.accent));
+}
+
+reloadtheme()
+{
+	if(lucitheme_g == nil)
+		return;
+	th := lucitheme_g->gettheme();
+	setcols(th);
+	# the tiles' menu too, as luciconv's, lucictx's and lucipres's are
+	if(menumod != nil)
+		menumod->retheme(display);
 	# Reload logo variant for the new theme
 	reloadlogo();
 }
@@ -980,6 +998,14 @@ drawchrome(r: Rect)
 		}
 		tiley := headerr.min.y + (headerh - tileh) / 2;
 		tilestripx := textx;	# start of tile strip (after logo)
+		logox1 = textx;
+		# the microphone, at the right, while there is speech
+		stripend := r.max.x;
+		if(micstate != nil) {
+			micx0 = r.max.x - headerh;
+			stripend = micx0;
+		} else
+			micx0 = -1;
 
 		if(ntiles > 0) {
 			tx := tilestripx - tilescrollx;
@@ -1006,7 +1032,7 @@ drawchrome(r: Rect)
 				t.w = tw;
 
 				# Only draw if visible in the strip
-				if(tx + tw > tilestripx && tx < r.max.x) {
+				if(tx + tw > tilestripx && tx < stripend) {
 					# Determine tile colors
 					tilefg: ref Image;
 					tilebg: ref Image;
@@ -1015,15 +1041,15 @@ drawchrome(r: Rect)
 						# Blinking urgency state
 						if(t.urgency >= 2) {
 							tilebg = redcol;
-							tilefg = textcol;
+							tilefg = redtextcol;
 						} else {
 							tilebg = yellowcol;
-							tilefg = headercol;
+							tilefg = yellowtextcol;
 						}
 					} else if(t.id == actid) {
 						# Active tile: accent background
 						tilebg = accentcol;
-						tilefg = headercol;
+						tilefg = accenttextcol;
 					} else if(t.status == "working" || istool) {
 						# Working tile (or executing a tool): accent underline
 						tilebg = headercol;
@@ -1064,7 +1090,7 @@ drawchrome(r: Rect)
 			}
 			# Cache total tile width for scroll cap
 			totalw := tx - (tilestripx - tilescrollx);
-			visiblew := r.max.x - tilestripx;
+			visiblew := stripend - tilestripx;
 			if(totalw > visiblew)
 				tiletotalw = totalw - visiblew;
 			else
@@ -1081,6 +1107,9 @@ drawchrome(r: Rect)
 			mainwin.text((textx, texty), textcol, (0, 0), mainfont, title);
 		}
 	}
+
+	if(micx0 >= 0)
+		drawmic(Rect((micx0, headerr.min.y), (r.max.x, headerr.max.y)));
 
 	# Header/zone separator — drawn with headercol so it blends with the
 	# header bar above instead of standing out as a brighter line.
@@ -1109,6 +1138,150 @@ drawchrome(r: Rect)
 	}
 
 	mainwin.flush(Draw->Flushnow);
+}
+
+#
+# The microphone: speech(4)'s talk, shown and switched.  Dim while off,
+# red while on, yellow while it listens for the wake phrase (an opt-in
+# setting: talk reads "off wake"), and on the accent while an agent
+# waits for an answer (talk reads "off asked").  A command said after
+# the wake phrase is the current activity's next message.
+#
+
+micstate: string;	# talk's state; nil while there is no speech
+micx0 := -1;		# where the microphone's square begins, -1 if not drawn
+speechdir := "/mnt/speech";
+
+drawmic(r: Rect)
+{
+	mainwin.draw(r, headercol, nil, (0, 0));
+	col := dimcol;
+	if(hasprefix(micstate, "on"))
+		col = redcol;
+	else if(mickey != nil && mickey->state() == Mickey->Waiting && !contains(micstate, "asked"))
+		col = accentcol;	# what was said is being made words
+	else if(contains(micstate, "wake") && !contains(micstate, "asked"))
+		col = yellowcol;
+	else if(contains(micstate, "asked")) {
+		# something wants an answer: the square lit
+		pad := r.dy() / 8;
+		mainwin.draw(r.inset(pad), accentcol, nil, (0, 0));
+		col = headercol;
+	}
+	if(icon == nil) {
+		icon = load Icon Icon->PATH;
+		if(icon != nil && icon->init(display) != nil)
+			icon = nil;
+	}
+	if(icon == nil)
+		return;
+	size := r.dy() * 5 / 8;
+	(m, nil) := icon->mask("microphone", size);
+	if(m == nil)
+		return;
+	o := Point(r.min.x + (r.dx() - size) / 2, r.min.y + (r.dy() - size) / 2);
+	mainwin.draw(Rect(o, o.add((size, size))), col, m, (0, 0));
+}
+
+contains(s, t: string): int
+{
+	for(i := 0; i + len t <= len s; i++)
+		if(s[i:i + len t] == t)
+			return 1;
+	return 0;
+}
+
+# talk's state, read as it changes (each read waits for a change); while
+# there is no speech, looked for again now and then
+micwatcher()
+{
+	b := array[64] of byte;
+	for(;;) {
+		fd := sys->open(speechdir + "/talk", Sys->OREAD);
+		while(fd != nil && (n := sys->read(fd, b, len b)) > 0) {
+			micstate = strip(string b[0:n]);
+			alt { uievent <-= 1 => ; * => ; }
+		}
+		if(micstate != nil) {
+			micstate = nil;
+			alt { uievent <-= 1 => ; * => ; }
+		}
+		sys->sleep(5000);
+	}
+}
+
+# commands said after the wake phrase (speech's listen: "command
+# words"), each the current activity's message, as if typed and sent
+commandwatcher()
+{
+	b := array[8192] of byte;
+	for(;;) {
+		fd := sys->open(speechdir + "/listen", Sys->OREAD);
+		part := "";
+		while(fd != nil && (n := sys->read(fd, b, len b)) > 0) {
+			part += string b[0:n];
+			for(;;) {
+				i := 0;
+				while(i < len part && part[i] != '\n')
+					i++;
+				if(i == len part)
+					break;
+				line := part[0:i];
+				part = part[i+1:];
+				if(hasprefix(line, "command ") && actid >= 0)
+					writefile(sys->sprint("%s/activity/%d/conversation/input", mountpt, actid),
+						line[len "command ":]);
+			}
+		}
+		sys->sleep(5000);
+	}
+}
+
+# The microphone is not a mode.  Held, it hears while it is held and
+# what was said is sent when it is let go; tapped (or Ctrl+Space), it
+# hears until the speaker pauses, and sends then; a tap while it is on
+# ends it there.  What is heard is the current activity's next message,
+# or the agent's answer if one asked.
+mickey: Mickey;
+micpressed := 0;	# the press on the microphone has not been let go
+
+logox1 := 0;	# the header's logo ends here
+
+# Settings as an app in the current activity's workspace, and the
+# workspace shown (a phone shows one zone at a time)
+opensettings()
+{
+	if(actid < 0)
+		return;
+	ctl := sys->sprint("%s/activity/%d/presentation/ctl", mountpt, actid);
+	writetofile(ctl, "create id=settings type=app dis=/dis/wm/settings.dis label=Settings");
+	writetofile(ctl, "center id=settings");
+	if(mobile)
+		setexpandedzone(1);
+}
+
+micdown(held: int, ms: int)
+{
+	if(micstate == nil)
+		return;
+	if(mickey == nil) {
+		mickey = load Mickey Mickey->PATH;
+		if(mickey == nil) {
+			sys->fprint(sys->fildes(2), "lucifer: cannot load %s: %r\n", Mickey->PATH);
+			return;
+		}
+		mickey->init(speechdir, uievent);
+	}
+	path: string;
+	if(actid >= 0)
+		path = sys->sprint("%s/activity/%d/conversation/input", mountpt, actid);
+	mickey->down(held, path, ms);
+}
+
+micup(ms: int)
+{
+	if(mickey != nil)
+		mickey->up(ms);
 }
 
 # KLUDGE-MOBILE-ACCORDION-INFR-119
@@ -2984,6 +3157,18 @@ mouseproc()
 	inpres := 0;	# the last event went to the presentation zone
 	for(;;) {
 		p := <-win.ctxt.ptr;
+		# the microphone let go: what was said while it was held is sent
+		# (a finger held still becomes button 3 after half a second:
+		# the key is down until every button is up, and nothing else
+		# sees that press)
+		if(micpressed) {
+			prevb = p.buttons;
+			if(p.buttons == 0) {
+				micpressed = 0;
+				micup(p.msec);
+			}
+			continue;
+		}
 		# Leaving the zone, buttons up: its cursor goes (preswmloop
 		# shows the cursor of the app the pointer is in).  A press
 		# begun there keeps it until let go, as a window's grab does.
@@ -3031,6 +3216,20 @@ mouseproc()
 					setexpandedzone(2);
 					continue;
 				}
+			}
+			# The logo: a press on it opens Settings in the workspace
+			# (on a phone there is no other way to it that needs no agent)
+			if(touch && (p.buttons & 1) && (wasdown & 1) == 0 &&
+			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x < logox1) {
+				opensettings();
+				continue;
+			}
+			# The microphone: a press on it switches talk
+			if(micx0 >= 0 && (p.buttons & 1) && (wasdown & 1) == 0 &&
+			   p.xy.y < mainwin.r.min.y + headerh && p.xy.x >= micx0) {
+				micpressed = 1;
+				micdown(1, p.msec);
+				continue;
 			}
 			# Touch: tile-strip (activity bar) touch gesture.  A press
 			# in the header arms; a horizontal drag scrolls the strip; a
@@ -3172,6 +3371,12 @@ kbdproc()
 
 	for(;;) {
 		c := <-win.ctxt.kbd;
+
+		# Ctrl+Space, anywhere: the microphone (togglemic)
+		if(c == 0 && escstate == 0) {
+			micdown(0, 0);
+			continue;
+		}
 
 		# Decode ANSI escape sequences (a serial console's) to
 		# keyboard.h's keys, as the emulator and the native kernel send

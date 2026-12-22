@@ -388,7 +388,7 @@ factotumsrv()
 			galg := lookattrval(gattrs, "alg");
 			if(galg == nil)
 				galg = "mldsa87";
-			# CNSA mode is a rule for every key made in it
+			# CNSA 2.0 is a rule for every key made
 			if((cerr := cnsarefuses(galg)) != nil){
 				wc <-= (0, "genkey: " + cerr);
 				break;
@@ -2010,13 +2010,13 @@ keycheck(k: ref Key): string
 	}
 }
 
-# In CNSA mode (/env/cnsamode: login(2)) the one signature algorithm
-# is ML-DSA-87; nil, or why alg is refused.
+# The one signature algorithm is ML-DSA-87 (CNSA 2.0); nil, or why alg
+# is refused.
 cnsarefuses(alg: string): string
 {
 	login := load Login Login->PATH;
-	if(login == nil || !login->cnsamode())
-		return nil;
+	if(login == nil)
+		return sys->sprint("cannot load %s: %r", Login->PATH);
 	return login->cnsaalg(alg);
 }
 

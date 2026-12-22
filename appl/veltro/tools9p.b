@@ -94,6 +94,10 @@ ToolInfo: adt {
 	result:  array of byte;  # Last execution result
 };
 
+# What each loaded tool's calls read beyond the agent's grants, from the
+# paths= of its authority manifest, checked when it is loaded.
+manifestgrants: list of (string, list of string);
+
 stderr: ref Sys->FD;
 user: string;
 tools: list of ref ToolInfo;     # active (exposed) tools; mutated by serveloop, read by asyncexec (snapshot-safe)
@@ -243,6 +247,66 @@ TOOL_PATHS := array[] of {
 	("dial",     "/dis/veltro/tools/dial.dis"),
 	("contacts", "/dis/veltro/tools/contacts.dis"),
 };
+
+# Built here and not offered: http dials any host and method, which the
+# fetch tools do with checks of their own; mount is a stub that says the
+# user mounts.  Not taken from /dis/veltro/tools either.
+WITHHELD := array[] of { "http", "mount" };
+
+# A tool tools9p's table does not name is the name space's: a module
+# bound into /dis/veltro/tools, with its authority manifest in
+# /lib/veltro/nsaudit/authorities and its documentation in
+# /lib/veltro/tools.  It is offered only with a manifest that names it,
+# as every tool of the table has one, so that what it may do is written
+# down where nsaudit(8) and a reviewer read it.  (path, nil), or
+# (nil, why not).
+foundtool(name: string): (string, string)
+{
+	if(!validtooltoken(name) || str->tolower(name) != name)
+		return (nil, "not a tool name");
+	for(i := 0; i < len WITHHELD; i++)
+		if(WITHHELD[i] == name)
+			return (nil, "withheld");
+	path := "/dis/veltro/tools/" + name + ".dis";
+	if(sys->stat(path).t0 < 0)
+		return (nil, "no " + path);
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			return (nil, sys->sprint("cannot load %s: %r", NsConstruct->PATH));
+		nsc->init();
+	}
+	(err, nil, nil) := nsc->toolmanifest(name);
+	if(err != nil)
+		return (nil, err);
+	(nil, perr) := manifestpaths(name);
+	if(perr != nil)
+		return (nil, perr);
+	return (path, nil);
+}
+
+# The modules in /dis/veltro/tools that the table does not name.
+foundtools(): list of string
+{
+	fd := sys->open("/dis/veltro/tools", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	names: list of string;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++) {
+			nm := d[i].name;
+			if(len nm <= 4 || nm[len nm - 4:] != ".dis")
+				continue;
+			nm = nm[0:len nm - 4];
+			if(tablepath(nm) == nil && !strlist_contains(names, nm))
+				names = nm :: names;
+		}
+	}
+	return names;
+}
 
 usage()
 {
@@ -402,8 +466,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# Write agent name file so the UI can display it.
 	# Done before FORKNS so the file is visible from the user's process.
-	sys->create("/tmp/veltro", Sys->OREAD, 8r700 | Sys->DMDIR);
-	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r700 | Sys->DMDIR);
+	sys->create("/tmp/veltro", Sys->OREAD, 8r755 | Sys->DMDIR);
+	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r755 | Sys->DMDIR);
 	{
 		afd := sys->create("/tmp/veltro/.ns/agentname", Sys->OWRITE, 8r644);
 		if(afd != nil) {
@@ -465,8 +529,16 @@ provisioned(args: list of string, ready: chan of string)
 	init(nil, args);
 }
 
-# Look up tool path by name
+# Look up tool path by name: the table's, or one the name space offers
 toolpath(name: string): string
+{
+	p := tablepath(name);
+	if(p == nil)
+		(p, nil) = foundtool(str->tolower(name));
+	return p;
+}
+
+tablepath(name: string): string
 {
 	lname := str->tolower(name);
 	for(i := 0; i < len TOOL_PATHS; i++) {
@@ -486,10 +558,14 @@ inittools(args: list of string)
 
 	for(; args != nil; args = tl args) {
 		name := str->tolower(hd args);
-		path := toolpath(name);
+		path := tablepath(name);
 		if(path == nil) {
-			sys->fprint(stderr, "tools9p: unknown tool '%s', skipping\n", name);
-			continue;
+			why: string;
+			(path, why) = foundtool(name);
+			if(path == nil) {
+				sys->fprint(stderr, "tools9p: unknown tool '%s' (%s), skipping\n", name, why);
+				continue;
+			}
 		}
 
 		# Check for duplicates
@@ -536,6 +612,25 @@ inittools(args: list of string)
 		if((lerr := loadtool(ati)) != nil)
 			sys->fprint(stderr, "tools9p[%s]: pre-load %s failed: %s\n",
 				mountpt_g, pnm, lerr);
+		alltools = ati :: alltools;
+		nall++;
+	}
+	# and those the name space offers
+	for(fl := foundtools(); fl != nil; fl = tl fl) {
+		fnm := hd fl;
+		if(findtool(fnm) != nil)
+			continue;
+		(fpath, why) := foundtool(fnm);
+		if(fpath == nil) {
+			if(why != "withheld")
+				sys->fprint(stderr, "tools9p[%s]: %s.dis not offered: %s\n", mountpt_g, fnm, why);
+			continue;
+		}
+		ati := ref ToolInfo(fnm, fpath, nil, 0, nil);
+		if((lerr := loadtool(ati)) != nil) {
+			sys->fprint(stderr, "tools9p[%s]: pre-load %s failed: %s\n", mountpt_g, fnm, lerr);
+			continue;
+		}
 		alltools = ati :: alltools;
 		nall++;
 	}
@@ -602,6 +697,16 @@ ctladd(name: string): string
 	if(findtool(lname) != nil)
 		return nil;  # already active
 	ti := findalltool(lname);
+	if(ti == nil && tablepath(lname) == nil) {
+		# bound into the name space since this server started
+		(fpath, why) := foundtool(lname);
+		if(fpath == nil)
+			return "unknown tool: " + name + " (" + why + ")";
+		ti = ref ToolInfo(lname, fpath, nil, 0, nil);
+		if((lerr := loadtool(ti)) != nil)
+			return lerr;
+		alltools = ti :: alltools;
+	}
 	if(ti == nil)
 		return "unknown tool: " + name;
 	if(ti.mod == nil)
@@ -649,9 +754,17 @@ loadtool(ti: ref ToolInfo): string
 	if(ti.mod != nil)
 		return nil;
 
+	# What its calls read beyond the agent's grants, checked before
+	# anything of it runs.
+	(grants, gerr) := manifestpaths(ti.name);
+	if(gerr != nil)
+		return sys->sprint("cannot load tool %s: %s", ti.name, gerr);
+
 	ti.mod = load Tool ti.path;
 	if(ti.mod == nil)
 		return sys->sprint("cannot load tool %s: %r", ti.name);
+	if(grants != nil)
+		manifestgrants = (ti.name, grants) :: manifestgrants;
 
 	# Initialize the tool module
 	err := ti.mod->init();
@@ -659,6 +772,37 @@ loadtool(ti: ref ToolInfo): string
 		return sys->sprint("cannot init tool %s: %s", ti.name, err);
 
 	return nil;
+}
+
+# A manifest's paths= are each a path a call of the tool reads: valid,
+# and grantable as a path is to the agent, but for the model service,
+# which a tool that says it sends_llm may open a session on (as spawn and
+# limbo do).  One that is not makes the tool unloadable: a tool that would
+# run without what it was reviewed as reading is not offered.
+manifestpaths(name: string): (list of string, string)
+{
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			return (nil, sys->sprint("cannot load %s: %r", NsConstruct->PATH));
+		nsc->init();
+	}
+	(err, auths, paths) := nsc->toolmanifest(name);
+	if(err != nil)
+		return (nil, nil);	# the table's tools are not all required to have one
+	ok: list of string;
+	for(; paths != nil; paths = tl paths) {
+		p := hd paths;
+		if((perr := validatepath(p)) != nil)
+			return (nil, sys->sprint("manifest path %s: %s", p, perr));
+		if(asciilower(p) == "/mnt/llm") {
+			if(!strlist_contains(auths, "sends_llm"))
+				return (nil, "manifest grants /mnt/llm without sends_llm");
+		} else if(!bindpathallowed(p))
+			return (nil, sys->sprint("manifest path %s is not grantable", p));
+		ok = p :: ok;
+	}
+	return (ok, nil);
 }
 
 strlist_contains(l: list of string, s: string): int
@@ -719,10 +863,10 @@ genpathlist(): string
 }
 
 # What a grant's permission is in the name space, which is what this
-# list is read for.  A file tree is bound read-only when its grant says
+# list is read for.  A file tree is lent to be read when its grant says
 # ro.  A service under /mnt is not: its files are the service's own
-# protocol (a request is a write), so the bind does not refuse writes,
-# and a grant shown ro there could be written.  It is shown as it is.
+# protocol (a request is a write), which its server answers, and a
+# grant shown ro there could be written.  It is shown as it is.
 effectiveperm(path, perm: string): string
 {
 	# The message service and the wallet are the exceptions: the name
@@ -1277,12 +1421,8 @@ releasetaskcreate(locked: int)
 # A tool worker must not inherit the launcher's environment group.  /env is
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
-# plan and todo tools consume through the canonical /env path, and the
-# machine's CNSA policy (tls(2)): a worker's fetches are the node's, held
-# to the node's TLS.  (The mode itself does not depend on it: tls(2) asks
-# the machine's switch, Keyring->cnsamode, too.  /env/cnsatls is the
-# environment's alone; the servers the user has allowed are factotum's.)
-KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode", "cnsatls"};
+# plan and todo tools consume through the canonical /env path.
+KEPTENV := array[] of {"VELTRO_SESSION"};
 
 isolateenv(): string
 {
@@ -2234,9 +2374,6 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(!strlist_contains(allpaths, (hd bp).path))
 			allpaths = (hd bp).path :: allpaths;
-	if(findtool("say") != nil || findtool("hear") != nil)
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
 	if(findtool("wallet") != nil || findtool("payfetch") != nil)
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
 			allpaths = "/mnt/wallet" :: allpaths;
@@ -2312,12 +2449,8 @@ applynsrestriction(invokedtool: string): string
 		for(bp2 := boundpaths; bp2 != nil; bp2 = tl bp2)
 			if(!strlist_contains(allpaths, (hd bp2).path))
 				allpaths = (hd bp2).path :: allpaths;
-	# Auto-grant /mnt/speech when say or hear tool is registered.
-	# speech9p mounts /mnt/speech in the shared namespace; without this,
-	# restrictns() hides it entirely and say/hear tools fail silently.
-	if(invokedtool == "say" || invokedtool == "hear")
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
+	# /mnt/speech is not a path grant: nsconstruct derives it from the say
+	# and hear tools, narrowed to their files (say, voices; ask).
 	# Auto-grant /mnt/wallet when wallet or payfetch tool is registered.
 	if(invokedtool == "wallet" || invokedtool == "payfetch")
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
@@ -2406,6 +2539,12 @@ addtoolpaths(paths: list of string, tool: string): list of string
 		paths = addpath(paths, "/dis/limbo.dis");
 		paths = addpath(paths, "/module");
 		return addpath(paths, "/mnt/llm");
+	}
+	for(mg := manifestgrants; mg != nil; mg = tl mg) {
+		(mn, mp) := hd mg;
+		if(mn == tool)
+			for(; mp != nil; mp = tl mp)
+				paths = addpath(paths, hd mp);
 	}
 	return paths;
 }
@@ -2989,7 +3128,10 @@ evflush(tag: int)
 # as a call's is (asyncexec), by applynsrestriction, for read: a tool
 # that adds no paths of its own, so what is in it is the grants every
 # call has.  (exec is given only the rw grants; a few tools add their
-# own, as charon adds /mnt/charon.)  The proc is gone after the read.
+# own, as charon adds /mnt/charon.)  The call then leaves the name space
+# its view was made in for one holding the view alone, whose table is
+# empty (nsconstruct's builtns): what is read is the one it was made
+# in, kept by a proc that shares it.  The procs are gone after the read.
 #
 NSVIEWTOOL: con "read";
 
@@ -3010,14 +3152,24 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		err = sys->sprint("cannot disable device attachment: %r");
 	if(err == nil && mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0)
 		err = sys->sprint("cannot bind %s: %r", mountpt_g);
+	keep := chan of int;
+	spawn keepns(keep);
+	nsfd := sys->open(sys->sprint("/prog/%d/ns", <-keep), Sys->OREAD);
+	if(err == nil && nsfd == nil)
+		err = sys->sprint("cannot open the name space: %r");
 	if(err == nil)
 		err = applynsrestriction(NSVIEWTOOL);
-	ns: string;
+	ns := "";
 	if(err == nil) {
-		ns = readfile(sys->sprint("/prog/%d/ns", mypid));
-		if(ns == nil)
+		buf := array[Sys->ATOMICIO] of byte;
+		n: int;
+		while((n = sys->read(nsfd, buf, len buf)) > 0)
+			ns += string buf[0:n];
+		if(n < 0)
 			err = sys->sprint("cannot read the name space: %r");
 	}
+	nsfd = nil;
+	keep <-= 1;
 	if(err != nil)
 		srv.reply(ref Rmsg.Error(m.tag, err));
 	else {
@@ -3025,6 +3177,13 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
 	cleanupchan <-= ref Reclaim(mypid, 0, nil);
+}
+
+# Shares its spawner's name space until told to go.
+keepns(c: chan of int)
+{
+	c <-= sys->pctl(0, nil);
+	<-c;
 }
 
 #

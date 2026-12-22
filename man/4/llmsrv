@@ -87,11 +87,15 @@ or
 and failing that read from the environment
 .RB ( ANTHROPIC_API_KEY ,
 .BR OPENAI_API_KEY ).
+It is looked for when
+.I llmsrv
+starts and, while there is none, again at each request, and kept once
+found: a key unlocked at the login screen after
+.I llmsrv
+started is used from then on.
 With
 .B -b api
-and no key
-.I llmsrv
-does not start; an
+and no key a request is answered with an error saying so; an
 .B openai
 service may need none.
 .SS The tree
@@ -336,12 +340,14 @@ cat story.json > /mnt/llm/$id/context
 .B url=
 and
 .B model=
-lines: what the login profile starts
+lines: what
 .I llmsrv
-with
+is started with
 .TP
 .B /lib/lucifer/llmsrv.sh
-how Lucifer's boot starts it
+how it is started: once, by the login profile
+.RB ( /lib/sh/profile ),
+or by the boot on a board
 .SH SOURCE
 .B /appl/cmd/llmsrv.b
 .br

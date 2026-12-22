@@ -49,8 +49,8 @@ implement Editor;
 #   Button 1     place cursor / select text
 #   Double-click select word
 #   Triple-click select line
-#   Button 2     paste (snarf buffer)
-#   Button 3     context menu (undo, redo, save, find, replace, ...)
+#   Button 2     menu (undo, redo, cut, copy, paste, find, save, ...)
+#   Button 3     plumb the word under it, or the selection
 #
 
 include "sys.m";
@@ -83,6 +83,10 @@ include "styxservers.m";
 	Fid, Styxserver, Navigator, Navop: import styxservers;
 
 include "lucitheme.m";
+
+include "plumbmsg.m";
+	plumbmsg: Plumbmsg;
+	Msg: import plumbmsg;
 
 include "keyboard.m";
 
@@ -286,10 +290,11 @@ prompting: int;		# 1 while the status entry is shown
 c_bg:	string;
 c_fg:	string;
 c_sel:	string;
+c_seltext:	string;
 c_dim:	string;
 c_cursor: string;
 
-EDFONT: con "/fonts/combined/unicode.14.font";
+EDFONT: con "/fonts/combined/gomono.14.font";
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -310,6 +315,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	}
 
 	sys->pctl(Sys->NEWPGRP, nil);
+	plumbmsg = load Plumbmsg Plumbmsg->PATH;
+	if(plumbmsg != nil && plumbmsg->init(1, nil, 0) < 0)
+		plumbmsg = nil;
 	tkclient->init();
 
 	# Initialize document
@@ -378,9 +386,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# resulting cursor and selection back into the document model.
 		tk->pointer(top, *p);
 		syncfromwidget();
+		if(p.buttons)
+			note = "";
 		updatestatus();
 	a := <-actch =>
 		handleaction(a);
+		tk->cmd(top, "update");	# Tk repaints only after what it delivers
 	req := <-editreq =>
 		handleeditreq(req);
 		rendertext();
@@ -403,7 +414,7 @@ buildui()
 			" -background " + c_bg +
 			" -foreground " + c_fg +
 			" -selectbackground " + c_sel +
-			" -selectforeground " + c_bg,
+			" -selectforeground " + c_seltext,
 		"pack .main.sb -side left -fill y",
 		"pack .main.t -side left -fill both -expand 1",
 		"pack .main -side top -fill both -expand 1",
@@ -411,8 +422,11 @@ buildui()
 		"entry .prompt -background " + c_bg + " -foreground " + c_fg,
 		"pack .status -side bottom -fill x",
 		"pack propagate . 0",
-		# B3 context menu on the text body
-		"bind .main.t <Button-3> {send act menu %X %Y}",
+		# button 2 the menu, button 3 plumbs (Plan 9's look)
+		"bind .main.t <ButtonPress-2> {send act menu %X %Y}",
+		"bind .main.t <Motion-Button-2> {}",
+		"bind .main.t <ButtonRelease-3> {send act look %x %y}",
+		"bind .main.t <Motion-Button-3> {}",
 		"bind .prompt <Key-\n> {send act promptdone}",
 	};
 	tkcmds(cmds);
@@ -451,6 +465,9 @@ handleaction(a: string)
 		endprompt();
 		promptkind = PNONE;
 		rendertext();
+	"look" =>
+		if(tl toks != nil && tl tl toks != nil)
+			look(hd tl toks, hd tl tl toks);
 	"undo" =>	doundo(); rendertext();
 	"redo" =>	doredo(); rendertext();
 	"save" =>	dosave(); rendertext();
@@ -468,6 +485,49 @@ handleaction(a: string)
 			exit;
 		}
 	}
+}
+
+# Button 3: the selection, if it is under the pointer, or the word
+# under it, to the plumber, from the file's directory
+look(x, y: string)
+{
+	if(plumbmsg == nil){
+		setstatusmsg("no plumber");
+		return;
+	}
+	at := tk->cmd(top, ".main.t index @" + x + "," + y);
+	text := "";
+	attr := "";
+	if(tk->cmd(top, ".main.t tag ranges sel") != "" &&
+	   tk->cmd(top, ".main.t compare sel.first <= " + at) == "1" &&
+	   tk->cmd(top, ".main.t compare sel.last >= " + at) == "1")
+		text = tk->cmd(top, ".main.t get sel.first sel.last");
+	else{
+		(nil, w) := sys->tokenize(at, ".");
+		if(len w != 2)
+			return;
+		c := int hd tl w;
+		line := tk->cmd(top, ".main.t get {" + at + " linestart} {" + at + " lineend}");
+		if(c > len line)
+			c = len line;
+		for(i := c; i > 0 && line[i-1] != ' ' && line[i-1] != '\t'; i--)
+			;
+		for(j := c; j < len line && line[j] != ' ' && line[j] != '\t'; j++)
+			;
+		text = line[i:j];
+		attr = "click=" + string (c - i);
+	}
+	if(text == "")
+		return;
+	dir := "";
+	if(doc.filepath != ""){
+		for(k := len doc.filepath - 1; k > 0 && doc.filepath[k] != '/'; k--)
+			;
+		dir = doc.filepath[0:k];
+	}
+	msg := ref Msg("WmEditor", "", dir, "text", attr, array of byte text);
+	if(msg.send() < 0)
+		setstatusmsg(sys->sprint("cannot plumb %s: %r", text));
 }
 
 buildmenu()
@@ -581,10 +641,18 @@ recalcvis()
 		vislines = 1;
 }
 
+# A message for the status line (a find's), shown in place of the
+# position until the next key or click.
+note := "";
+
 updatestatus()
 {
 	if(prompting || top == nil)
 		return;
+	if(note != ""){
+		tk->cmd(top, ".status configure -text " + tk->quote(note));
+		return;
+	}
 	name := doc.filepath;
 	if(name == "")
 		name = "(new)";
@@ -593,6 +661,14 @@ updatestatus()
 		dq = " *";
 	s := sys->sprint("%s%s    -    Ln %d, Col %d", name, dq, doc.curline+1, doc.curcol+1);
 	tk->cmd(top, ".status configure -text " + tk->quote(s));
+}
+
+# a message in the status line, shown now
+setstatusmsg(m: string)
+{
+	if(prompting || top == nil)
+		return;
+	tk->cmd(top, ".status configure -text " + tk->quote(m) + "; update");
 }
 
 # ---------- Status-bar prompt (find / goto / replace / save-as) ----------
@@ -666,13 +742,15 @@ loadcolors()
 		th := lucitheme->gettheme();
 		c_bg = col(th.editbg >> 8);
 		c_fg = col(th.edittext >> 8);
-		c_sel = col(th.accent >> 8);
-		c_dim = col(th.editlineno >> 8);
+		c_sel = col(th.selbg >> 8);
+		c_seltext = col(th.seltext >> 8);
+		c_dim = col(th.editstattext >> 8);	# the status line: editlineno read 2:1 as text
 		c_cursor = col(th.editcursor >> 8);
 	} else {
 		c_bg = col(BG >> 8);
 		c_fg = col(FG >> 8);
 		c_sel = col(SELCOL >> 8);
+		c_seltext = col(BG >> 8);
 		c_dim = col(LNCOL >> 8);
 		c_cursor = col(CURSORCOL >> 8);
 	}
@@ -1586,6 +1664,7 @@ titlestr(): string
 
 handlekey(key: int)
 {
+	note = "";
 	ctrl := 0;
 	if(key >= 1 && key <= 26 && key != Kbs && key != '\n' && key != '\t')
 		ctrl = 1;
@@ -2131,10 +2210,22 @@ startfind()
 	beginprompt(PFIND, "Find:");
 }
 
+# Find the search string after the cursor, going round to the top;
+# the status line says what was found, as Charon's and wm/man's do.
 findnext()
 {
-	if(doc.searchstr == "")
+	if(doc.searchstr == ""){
+		startfind();
 		return;
+	}
+	if(findfrom())
+		note = "Found: " + doc.searchstr + "   (Ctrl-G: next)";
+	else
+		note = doc.searchstr + ": not found";
+}
+
+findfrom(): int
+{
 	for(line := doc.curline; line < doc.nlines; line++) {
 		startcol := 0;
 		if(line == doc.curline)
@@ -2149,7 +2240,7 @@ findnext()
 			doc.selendline = line;
 			doc.selendcol = idx + len doc.searchstr;
 			scrolltocursor();
-			return;
+			return 1;
 		}
 	}
 	for(line = 0; line <= doc.curline; line++) {
@@ -2163,9 +2254,10 @@ findnext()
 			doc.selendline = line;
 			doc.selendcol = idx + len doc.searchstr;
 			scrolltocursor();
-			return;
+			return 1;
 		}
 	}
+	return 0;
 }
 
 strindex(s, sub: string, start: int): int
@@ -2386,7 +2478,7 @@ reloadcolors()
 	tkcmds(array[] of {
 		". configure -background " + c_bg,
 		".main.t configure -background " + c_bg + " -foreground " + c_fg +
-			" -selectbackground " + c_sel + " -selectforeground " + c_bg,
+			" -selectbackground " + c_sel + " -selectforeground " + c_seltext,
 		".status configure -background " + c_bg + " -foreground " + c_dim,
 		".prompt configure -background " + c_bg + " -foreground " + c_fg,
 	});

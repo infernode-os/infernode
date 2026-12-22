@@ -1544,9 +1544,10 @@ cbraf(Inst *i, int op)
 }
 
 /*
- * W(d) = CW((vlong)(f < 0 ? f - .5 : f + .5)) (cvtfw), V(d) the same but
- * not CW (cvtfl): f + copysign(.5, f) truncated is that for every f, -0
- * and NaN included (a - .5 is a + -.5 exactly).
+ * W(d) = CW((vlong)(f < 0 ? f - RHALF : f + RHALF)) (cvtfw), V(d) the
+ * same but not CW (cvtfl), RHALF the double just below .5 (xec.c: half
+ * away from zero, exactly): f + copysign(RHALF, f) truncated is that for
+ * every f, -0 and NaN included (a - h is a + -h exactly).
  */
 static void
 cvtfi(Inst *i, int w)
@@ -1557,8 +1558,8 @@ cvtfi(Inst *i, int w)
 	genb(63);
 	modrr(0xc1, RDX, 4);		/* shl rdx, 63: f's sign */
 	genb(63);
-	con64(0x3FE0000000000000ULL, RCX);	/* .5 */
-	modrr(0x09, RCX, RDX);		/* or rcx, rdx: copysign(.5, f) */
+	con64(0x3FDFFFFFFFFFFFFFULL, RCX);	/* RHALF */
+	modrr(0x09, RCX, RDX);		/* or rcx, rdx: copysign(RHALF, f) */
 	sserr(0x66, 1, Smovq, 0, RAX);
 	sserr(0x66, 1, Smovq, 1, RCX);
 	sserr(0xf2, 0, Saddsd, 0, 1);
@@ -3729,7 +3730,15 @@ compile(Module *m, int size, Modlink *ml)
 	segflush(text, textsize);
 #endif
 
-	text = nil;	/* the module's now */
+	/*
+	 * the code's offsets, as pc2dispc reads them (the profiler, a
+	 * Prog's stack), kept as the arm64 and riscv64 compilers keep
+	 * theirs: without it a compiled module could not be profiled
+	 * (uvlong and ulong are one size wherever this file is built)
+	 */
+	m->pctab = (ulong*)patch;
+	patch = nil;	/* the module's now: its pctab */
+	text = nil;	/* and its text */
 	compclean();
 	return 1;
 bad:

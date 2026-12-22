@@ -12,6 +12,7 @@ DIRS=\
 	md\
 	mk\
 	ndb\
+	nn\
 	sdr\
 	vision\
 	sh\
@@ -63,6 +64,8 @@ TARG=\
 	cut.dis\
 	crypt.dis\
 	date.dis\
+	dictate.dis\
+	speechmodel.dis\
 	debugfs.dis\
 	dbfs.dis\
 	dcr.dis\
@@ -362,6 +365,7 @@ SYSMODULES=\
 	garminav.m\
 	gdl90.m\
 	post9p.m\
+	icon.m\
 	sdg.m\
 	bayer.m\
 	layers.m\
@@ -373,6 +377,8 @@ SYSMODULES=\
 	websocket.m\
 	ics.m\
 	memfs.m\
+	mickey.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis
 

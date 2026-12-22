@@ -9,7 +9,11 @@
 # confined, does not follow a host symbolic link given as a file: URL
 # (its own NODEVS, taken before the first page).  Charon confined shows a
 # page over HTTP, runs its script, saves a download whole in Downloads,
-# is not shown a file that was not lent, and its name space is two lines.
+# is not shown a file that was not lent, and its name space is two lines;
+# and when it has gone nothing the launcher started for it is left (its
+# webfs, two memfs, post and export stayed after every browser: webfs's
+# navigator kept the launcher's name space, in which the export was
+# mounted, whose own name space held webfs's mount).
 # In a window under wm/wm (skipped on an emulator with no display) it
 # does the same.  Skipped without python3.
 
@@ -165,6 +169,13 @@ echo open file:///usr/inferno/lib/plumbing > /n/cc/ctl
 sleep 3
 echo R_USR \`{cat /n/cc/title} \`{cat /n/cc/text}
 echo R_ERR_BEGIN; cat $S/confined.err; echo R_ERR_END
+# the browser ended (as its Quit ends it: its group killed), what the
+# launcher started for it goes too
+echo R_UP \`{ps | grep 'Webfs|MemFS|Post|Export'}
+unmount /n/cc
+echo killgrp > /prog/\$p/ctl
+sleep 10
+echo R_LEFT \`{ps | grep 'Webfs|MemFS|Post|Export|Charon|Browser'}
 echo R_CONF_END
 SH
 
@@ -283,6 +294,11 @@ $ns"; fi
 		fail "$n: a file not lent was shown: $(printf '%s\n' "$out" | grep '^R_UNLENT\|^R_DOTDOT\|^R_USR')"
 	else
 		pass "$n: a file: URL of a file not lent, by its name or through .., shows nothing of it"
+	fi
+	if [ "$(g R_UP)" != "R_UP" ] && [ "$(g R_LEFT)" = "R_LEFT" ]; then
+		pass "$n: the browser gone, nothing the launcher started is left"
+	else
+		fail "$n: left after the browser went: $(g R_LEFT) (with it up: $(g R_UP))"
 	fi
 	err=$(printf '%s\n' "$out" | sed -n '/^R_ERR_BEGIN$/,/^R_ERR_END$/p' | sed '1d;$d')
 	if [ -z "$err" ]; then pass "$n: nothing on its standard error"; else fail "$n: standard error: $err"; fi

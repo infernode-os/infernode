@@ -68,6 +68,8 @@
 #   CODEX_GATE_HARDEN     "0" = do not pin the CLI feature surface (see below)
 #   CODEX_GATE_DISABLE_FEATURES  comma list replacing the pinned disable set
 #   CODEX_GATE_HOME_ALLOW comma list of entries allowed in CODEX_GATE_CODEX_HOME
+#   CODEX_GATE_DAYBREAK   "1" = -c daybreak=true, "0" = -c daybreak=false on
+#                         every exec and app-server; unset = the CLI's own
 #
 # Billing guard: OPENAI_API_KEY in the environment can make the CLI bill the
 # API instead of the ChatGPT plan.  serve-codex-gate.sh unsets it; we also
@@ -256,6 +258,37 @@ def home_allowlist():
     return DEFAULT_HOME_ALLOW
 
 
+# OpenAI's Daybreak treatment is a setting of the CLI, not a model name:
+# with the gpt-daybreak-*-latest aliases gone (2026-12-18), a Daybreak model
+# is named by its ID and Daybreak is turned on with `-c daybreak=true`.  The
+# gate reads no config.toml (--ignore-user-config, and the isolated home may
+# not hold one), so this is the only way it reaches the CLI.  Unset passes
+# nothing.  Reported on /health so a run's manifest records it.
+
+def daybreak_setting(value=None):
+    """True, False or None (unset) from CODEX_GATE_DAYBREAK."""
+    if value is None:
+        value = os.environ.get("CODEX_GATE_DAYBREAK", "")
+    value = value.strip().lower()
+    if value == "":
+        return None
+    if value in ("1", "true", "on", "yes"):
+        return True
+    if value in ("0", "false", "off", "no"):
+        return False
+    raise SystemExit("codex-gate: CODEX_GATE_DAYBREAK=%r: say 1 or 0, or leave "
+                     "it unset for the CLI's own setting" % value)
+
+
+DAYBREAK = daybreak_setting()
+
+
+def daybreak_flags():
+    if DAYBREAK is None:
+        return []
+    return ["-c", "daybreak=" + ("true" if DAYBREAK else "false")]
+
+
 def profile_flags():
     """The invariant, security-relevant part of every `codex exec`.
 
@@ -267,7 +300,16 @@ def profile_flags():
         flags += ["--disable", feature]
     if HARDEN:
         flags += list(HARDEN_FLAGS)
-    return flags
+    return flags + daybreak_flags()
+
+
+def appserver_argv():
+    """`codex app-server` with the same pinned features and Daybreak
+    setting as exec."""
+    argv = [CODEX_BIN, "app-server", "--strict-config"]
+    for feature in disabled_features():
+        argv += ["--disable", feature]
+    return argv + daybreak_flags()
 
 
 # What Codex itself writes into its home while it runs: its state databases,
@@ -385,7 +427,10 @@ def gate_profile():
         "hardened": HARDEN,
         "sandbox": SANDBOX,
         "exec_flags": profile_flags(),
+        "appserver_flags": appserver_argv()[2:],
         "disabled_features": list(disabled_features()),
+        # null: not set by the gate, the CLI's own default applies
+        "daybreak": DAYBREAK,
         "adapter_instructions_sha256":
             hashlib.sha256(ADAPTER_INSTRUCTIONS.encode()).hexdigest(),
     }
@@ -1095,10 +1140,7 @@ async def appserver_turn(model, system_prompt, history, tooldefs, effort=""):
     global _appserver
     import appserver
     if _appserver is None:
-        argv = [CODEX_BIN, "app-server", "--strict-config"]
-        for feature in disabled_features():
-            argv += ["--disable", feature]
-        _appserver = appserver.AppServer(argv, child_env(), WORKDIR)
+        _appserver = appserver.AppServer(appserver_argv(), child_env(), WORKDIR)
     trailing = []
     history = list(history)
     while history and history[-1].get("role") == "tool":

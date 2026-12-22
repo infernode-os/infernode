@@ -10,7 +10,9 @@ implement NewnsTest;
 # was empty (a quoted nothing, a variable set to nothing) in a command's
 # place raised an exception in the reader.  A mount with too few
 # arguments and -i was no error.  And a user had to be named, though it
-# is not used: nsbuild names none, and built nothing.
+# is not used: nsbuild names none, and built nothing.  A bind or mount
+# has the flags Inferno gave it and no other: 8 was a read-only mount
+# here, and is a bad argument.
 #
 
 include "sys.m";
@@ -185,6 +187,34 @@ testNested(t: ref T)
 	t.assertseq(got, "b", "the other's bind is made");
 }
 
+# The flags of a bind or mount are Sys->MREPL, MBEFORE, MAFTER, MCREATE
+# and MCACHE.  8 was a read-only mount (-R in bind(1), mount(1) and a
+# name space file), which no kernel has now: a tree is lent to be read
+# by a read-only export of it (export(2)).  The kernel refuses it as it
+# does any other bit, and newns the letter as it does any other.
+testBindFlags(t: ref T)
+{
+	for(l := 8 :: Sys->MBEFORE|8 :: Sys->MAFTER|Sys->MCREATE|8 :: 16r20 :: nil; l != nil; l = tl l){
+		t.asserteq(sys->bind(DIR + "/a", DIR + "/x", hd l), -1, sys->sprint("a bind with flags %d is refused", hd l));
+		err := sys->sprint("%r");
+		t.assert(has(err, "bad arg in system call"), "as a bad argument: " + err);
+	}
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0 || sys->export(p[0], DIR + "/a", Sys->EXPASYNC) < 0)
+		t.fatal(sys->sprint("an export to mount: %r"));
+	t.asserteq(sys->mount(p[1], nil, DIR + "/x", 8, nil), -1, "a mount with flags 8 is refused");
+	err := sys->sprint("%r");
+	t.assert(has(err, "bad arg in system call"), "as a bad argument: " + err);
+	p = nil;
+	t.assertseq(get(DIR + "/x/f"), "x", "nothing was bound or mounted");
+	(e, got) := try("inferno", "bind -R " + DIR + "/a " + DIR + "/x\n", DIR + "/x/f");
+	t.assert(has(e, "bad option -R"), "a name space file's bind -R is an option there is not: " + e);
+	t.assertseq(got, "x", "and its bind is not made");
+	(e, got) = try("inferno", "bind -b " + DIR + "/a " + DIR + "/x\n", DIR + "/x/f");
+	t.assertseq(e, "", "a flag there is, is taken");
+	t.assertseq(got, "a", "and its bind made");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -210,6 +240,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Plan9", testPlan9);
 	run("NoUser", testNoUser);
 	run("Nested", testNested);
+	run("BindFlags", testBindFlags);
 
 	for(l := "/ns" :: "/inner" :: "/a/f" :: "/b/f" :: "/x/f" :: "/a" :: "/b" :: "/x" :: "" :: nil; l != nil; l = tl l)
 		sys->remove(DIR + hd l);

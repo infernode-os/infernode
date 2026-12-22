@@ -97,10 +97,18 @@ gunzipf(file: string): int
 gunzip(bin, bout: ref Iobuf, fin, fout: string): int
 {
 	rq := inflate->start("h");
+	rest: array of byte;	# read past the end of the member before
 	for(;;) {
 		pick m := <-rq {
 		Fill =>
-			n := bin.read(m.buf, len m.buf);
+			n := len rest;
+			if (n > 0) {
+				if (n > len m.buf)
+					n = len m.buf;
+				m.buf[0:] = rest[0:n];
+				rest = rest[n:];
+			} else
+				n = bin.read(m.buf, len m.buf);
 			m.reply <-= n;
 			if (n == -1) {
 				sys->fprint(stderr, "%s: %s: read error: %r\n", argv0, fin);
@@ -120,6 +128,33 @@ gunzip(bin, bout: ref Iobuf, fin, fout: string): int
 		#	if m.msg begins with "file", it's the original filename of the compressed file.
 		#	if m.msg begins with "mtime", it's the original modification time.
 		Finished =>
+			# RFC 1952: a file is one member after another, and
+			# what they hold is one file.  Only the first was given,
+			# with no word of the rest.
+			rest = array[len m.buf] of byte;
+			rest[0:] = m.buf;
+			n := 0;
+			for (;;) {
+				for (; n < len rest && rest[n] == byte 0; n++)
+					;	# padding, as a tape's
+				if (n < len rest)
+					break;
+				rest = array[8192] of byte;
+				n = 0;
+				nr := bin.read(rest, len rest);
+				if (nr < 0) {
+					sys->fprint(stderr, "%s: %s: read error: %r\n", argv0, fin);
+					return 0;
+				}
+				rest = rest[0:nr];
+				if (nr == 0)
+					break;
+			}
+			rest = rest[n:];
+			if (len rest > 0) {
+				rq = inflate->start("h");
+				continue;
+			}
 			if (bout.flush() != 0) {
 				sys->fprint(stderr, "%s: %s: flush error: %r\n", argv0, fout);
 				return 0;

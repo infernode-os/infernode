@@ -58,9 +58,6 @@ done
 for c in python3 openssl; do
     command -v $c >/dev/null || { echo "SKIP: $c not found"; exit 77; }
 done
-# CNSA mode keeps TLS to its own groups, which Python's servers lack
-unset CNSAMODE
-
 D=$(mktemp -d)
 PIDS=
 trap 'for p in $PIDS; do kill $p 2>/dev/null; done; rm -rf "$D"' EXIT
@@ -88,7 +85,7 @@ API=https://127.0.0.1:$P/api
 # boot.sh's own lines for Slack, with the fake's address the one change
 mkdir -p "$D/veltro/sources"
 echo boot > "$D/veltro/sources/slack.conf"
-{ echo 'load std'; awk '/^# Slack — only/ { on = 1 } on { print } on && /^}$/ { exit }' lib/lucifer/boot.sh; } |
+{ echo 'load std'; awk '/^# Slack — only/ { on = 1 } on { print } on && /^}$/ { exit }' lib/sh/session; } |
     sed "s|/dis/slack9p.dis|/dis/slack9p.dis -a $API|" > "$D/slackboot.sh"
 grep -q 'register slack-' "$D/slackboot.sh" || { echo "FAIL: no Slack block in boot.sh"; exit 1; }
 

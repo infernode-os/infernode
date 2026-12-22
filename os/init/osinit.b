@@ -304,13 +304,6 @@ init()
 	spawn tcpecho();
 	sdsetup();
 
-	#
-	# CNSA 2.0 strict authentication, if the card asks for it: straight
-	# after the card, before anything that could authenticate (the Wi-Fi
-	# join's factotum, Bluetooth, the network console, the desktop's cpu
-	# listener) has had the chance to.
-	#
-	cnsasetup();
 
 	#
 	# Strict linking, if the card asks for it (strictlinksetup).
@@ -366,6 +359,20 @@ init()
 	#
 	tmpsetup();
 	mntsetup();
+
+	#
+	# One factotum for the machine, as Plan 9's boot program starts one
+	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
+	# radio's keys from the card go in it, the login screen loads the
+	# user's from secstore into it and saves through it, and every
+	# program started from here -- the shell, the network console, the
+	# desktop -- finds it at /mnt/factotum.  After mntsetup, which makes
+	# that name.  (The Wi-Fi join started one of its own, in a name
+	# space of its own, for "the desktop's own after login", which
+	# nothing ever started: the login screen found no factotum, and a
+	# board's keys were never saved.)
+	#
+	factotumsetup();
 
 	#
 	# After tmpsetup, not before: the join needs a writable directory
@@ -1938,11 +1945,8 @@ wifisetup()
 #
 # In THIS namespace, not a forked one, unlike the WiFi join: /net/bt
 # is for every session, and the network console forks from here.
-# factotum is the one WiFi started, reached through its global srv
-# entry, or one started here if there is none; either way its files
-# are under /tmp, which is a memory filesystem by now, because /mnt is
-# compiled in read-only and the desktop puts its own factotum under
-# /mnt/factotum after login.
+# factotum is the machine's (factotumsetup), reached through its global
+# srv entry under /tmp as bt9p was given it.
 #
 #
 # The mount is made HERE, before the shell, in milliseconds: bt9p's
@@ -1970,8 +1974,8 @@ btsetup()
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
-	# bt9p reads the keys at its first up, and btjoin waits for the
-	# WiFi join's factotum -- or starts one -- before asking for that
+	# bt9p reads the keys at its first up, and btjoin asks the
+	# machine's factotum (factotumsetup) for that
 	sys->create(Btfactotum, Sys->OREAD, Sys->DMDIR|8r700);
 	sys->bind("#sfactotum", Btfactotum, Sys->MREPL);
 	bt := load Command "/dis/bt9p.dis";
@@ -2039,21 +2043,8 @@ radiochip(): string
 btjoin(txt: string)
 {
 	if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-		(nil, wifi) := slurp(Wififile);
-		for(i := 0; wifi && i < 60 && sys->stat(Btfactotum + "/ctl").t0 < 0; i++)
-			sys->sleep(500);
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			fact := load Command "/dis/auth/factotum.dis";
-			if(fact == nil){
-				sys->print("init: bt: cannot load factotum: %r\n");
-				return;
-			}
-			fact->init(nil, "factotum" :: "-m" :: Btfactotum :: nil);
-		}
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
-			return;
-		}
+		sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
+		return;
 	}
 	fd := sys->open("/net/bt/ctl", Sys->OWRITE);
 	if(fd == nil){
@@ -2214,31 +2205,14 @@ wifikey(txt: string): (string, string)
 wifijoin(essid, pass: string)
 {
 	#
-	# A namespace of its own: factotum binds itself on /mnt/factotum,
-	# and doing that in the shared namespace would put this factotum
-	# where the desktop expects to put its own after login. The mount
-	# point itself appears on reference: mntsetup() put mntgen after
-	# /mnt.
+	# A namespace of its own, for the radio's interface and the
+	# supplicant.  The key goes in the machine's factotum
+	# (factotumsetup), which ip/wpa asks at /mnt/factotum.
 	#
 	sys->pctl(Sys->FORKNS, nil);
-	d := sys->create("/mnt/factotum", Sys->OREAD, Sys->DMDIR|8r700);
-	if(d == nil){
-		(ok, nil) := sys->stat("/mnt/factotum");
-		if(ok < 0){
-			sys->print("init: wifi: no /mnt/factotum: %r\n");
-			return;
-		}
-	}
-	d = nil;
-	fact := load Command "/dis/auth/factotum.dis";
-	if(fact == nil){
-		sys->print("init: wifi: cannot load factotum: %r\n");
-		return;
-	}
-	fact->init(nil, "factotum" :: nil);
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
 	if(fd == nil){
-		sys->print("init: wifi: factotum did not start: %r\n");
+		sys->print("init: wifi: no factotum: %r\n");
 		return;
 	}
 	if(sys->fprint(fd, "key proto=wpapsk role=client essid=%q !password=%q", essid, pass) < 0){
@@ -2959,7 +2933,26 @@ buttonwatch()
 # in front; a new name is generated behind it and is a mount point
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
-#
+factotumsetup()
+{
+	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
+		return;
+	# from the card: a machine running only the built-in root has
+	# none, and says nothing about it (as the login profile's
+	# secstored says nothing)
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return;
+	{
+		fact->init(nil, "factotum" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: factotum: %s\n", e);
+	}
+	if(sys->stat("/mnt/factotum/ctl").t0 < 0)
+		sys->print("init: no factotum at /mnt/factotum: %r\n");
+}
+
 mntsetup()
 {
 	mg := load Command "/dis/mntgen.dis";
@@ -3153,37 +3146,6 @@ dosmount(dos: string)
 # "local", a bench machine writes "local" and binds a development
 # server over it by hand.
 #
-#
-# CNSA 2.0 strict mode. A file /n/dos/cnsamode (its contents are not
-# read) makes every authentication on this machine use ML-KEM-1024, as
-# CNSAMODE does for the hosted emulator, so a board can be one of a
-# CNSA-mode fleet: every node must agree, and a mixed pair fails, by
-# design. The kernel's switch is what the handshake obeys (one way, for
-# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
-# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
-# emulator sets it, for the programs that read it there
-# (createsignerkey, signer). No file, no change: ML-KEM-768.
-#
-# In the mode the board reaches no TLS server that does not speak
-# CNSA's TLS (tls(2)), as on any machine.
-#
-Cnsafile: con "/n/dos/cnsamode";
-
-cnsasetup()
-{
-	if(sys->stat(Cnsafile).t0 < 0)
-		return;
-	fd := sys->open("#c/sysctl", Sys->OWRITE);
-	if(fd == nil || sys->fprint(fd, "cnsamode on") < 0){
-		sys->print("init: cnsamode: the kernel refused strict mode: %r\n");
-		return;
-	}
-	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->fprint(fd, "1") < 0)
-		sys->print("init: cnsamode: /env/cnsamode: %r\n");
-	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-}
-
 #
 # The restart test of SP 800-90B (3.1.4; docs/ENTROPY-ASSESSMENT.md):
 # the first bytes the hardware generator gives after each of a thousand
@@ -3451,6 +3413,51 @@ gefsroot(part: string): int
 	return 1;
 }
 
+#
+# A root source's trees as the session has them: read-only.
+#
+# A file server knows the user of a mount, not of each program that
+# comes to use it: boot mounts the source once, as the owner, and a
+# program that has since become none (a confined agent writes that to
+# /dev/user) reaches the files through that mount, as the owner still.
+# A card's FAT has no owners to check in any case. So what a server
+# cannot tell apart, another refuses: /dis, /lib and the rest are bound
+# not from the source (/n/dos) but from the same tree through a
+# read-only export of it (/n/dos.ro; export(2), EXPREADONLY), where
+# every create, write, remove and wstat, and an open to write or
+# truncate, is answered with an error, whoever asks.
+#
+# The source keeps its own name. Its usr/ is /usr; on the card the
+# files that say what the machine does (rootpath, wifi, bt, ...) are
+# written there, and whoever updates the system writes /n/dos/dis and
+# /n/dos/lib. The session sees the change, as both names are the one
+# server's files.
+#
+# Once, for everyone: made before the shell and everything it starts,
+# which inherit the binds. A source that cannot be lent this way is
+# not used for the system's trees at all.
+#
+lend(base: string): string
+{
+	ro := base + ".ro";
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0){
+		sys->print("init: the trees of %s are not used: pipe: %r\n", base);
+		return nil;
+	}
+	if(sys->export(p[0], base, Sys->EXPASYNC|Sys->EXPREADONLY) < 0){
+		sys->print("init: the trees of %s are not used: export: %r\n", base);
+		return nil;
+	}
+	p[0] = nil;
+	if(sys->mount(p[1], nil, ro, Sys->MREPL, nil) < 0){
+		sys->print("init: the trees of %s are not used: mount %s: %r\n", base, ro);
+		return nil;
+	}
+	sys->print("init: %s lent read-only on %s\n", base, ro);
+	return ro;
+}
+
 usrbound := 0;
 
 #
@@ -3459,13 +3466,28 @@ usrbound := 0;
 # succeeds and then fails at every walk through it, which reads as a
 # corrupt filesystem rather than a missing tree.
 #
-rootbind(base: string)
+# The system's trees come from the source lent read-only (lend), and
+# /usr from the source itself. One that cannot be lent gives neither.
+#
+rootbind(usr: string)
 {
+	base := lend(usr);
+	if(base == nil)
+		return;
 	if(rootunion(base + "/dis", "/dis"))
 		sys->print("init: /dis grown from %s/dis\n", base);
 	if(rootunion(base + "/lib", "/lib"))
 		sys->print("init: /lib grown from %s/lib\n", base);
-	if(rootunion(base + "/fonts", "/fonts"))
+	#
+	# The source's fonts go before the kernel's. The kernel root has one
+	# font, the login profile's, cut down to its Latin-1 line so that a
+	# board with no source can still show a shell; it has the whole
+	# font's name, and first in the union it was the one every program
+	# opened: no bullet in a password, no dash, no script but Latin.
+	# One bind does it: each directory is the source's from here.
+	#
+	if(sys->stat(base + "/fonts").t0 >= 0 &&
+	   sys->bind(base + "/fonts", "/fonts", Sys->MBEFORE) >= 0)
 		sys->print("init: /fonts grown from %s/fonts\n", base);
 	#
 	# Artwork, and it belongs here rather than in the kernel, beside
@@ -3493,16 +3515,17 @@ rootbind(base: string)
 	#
 	# /usr is not a union and not read-only: it is the machine's
 	# writable home ground -- secstore accounts, keyrings, user state
-	# all live under it. MREPL because the kernel root's /usr is an
-	# empty mount point with nothing to preserve; MCREATE because
+	# all live under it, and what the session keeps of its own over
+	# /lib (lib/sh/profile). MREPL because the kernel root's /usr is
+	# an empty mount point with nothing to preserve; MCREATE because
 	# the entire purpose is that things get created here.
 	#
-	(ok, nil) := sys->stat(base + "/usr");
+	(ok, nil) := sys->stat(usr + "/usr");
 	if(ok >= 0 && !usrbound){
-		if(sys->bind(base + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
-			sys->print("init: bind %s/usr: %r\n", base);
+		if(sys->bind(usr + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
+			sys->print("init: bind %s/usr: %r\n", usr);
 		else{
-			sys->print("init: /usr from %s/usr (writable)\n", base);
+			sys->print("init: /usr from %s/usr (writable)\n", usr);
 			usrbound = 1;
 		}
 	}

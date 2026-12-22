@@ -21,6 +21,8 @@ implement TlssuiteTest;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "bufio.m";
@@ -223,8 +225,12 @@ testPresent(t: ref T)
 		}
 		t.assert(found, k.name + " is in " + Tlssuite->DIR);
 	}
-	# CNSA mode's list names pieces that are there
-	t.assertseq(Tlssuite->CNSA, "aes-256-gcm-sha384", "CNSA mode's suites");
+	# CNSA's suite (RFC 9151), the one the core holds, is there
+	cnsa := 0;
+	for(j = 0; j < len known; j++)
+		if(known[j].name == "aes-256-gcm-sha384")
+			cnsa = 1;
+	t.assert(cnsa, "CNSA's suite, aes-256-gcm-sha384, is built");
 }
 
 # what is sealed is opened, at every length that matters, and is as
@@ -468,6 +474,11 @@ testChaChaKnown(t: ref T)
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	# every piece, as an exception has them (legacy(2)): a bare
+	# emulator is in the core
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || (lerr := legacy->bind()) != nil)
+		raise sys->sprint("fail:legacy pieces: %s: %r", lerr);
 	bufio = load Bufio Bufio->PATH;
 	kr = load Keyring Keyring->PATH;
 	testing = load Testing Testing->PATH;

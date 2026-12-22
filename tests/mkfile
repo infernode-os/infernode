@@ -20,6 +20,7 @@ TARG=\
 	gps_capability_test.dis\
 	vision_capability_test.dis\
 	audit_canon_test.dis\
+	speech_capability_test.dis\
 	auditchain_test.dis\
 	auditprov_test.dis\
 	auditsign_test.dis\
@@ -47,6 +48,10 @@ TARG=\
 	tooluse_test.dis\
 	awk_test.dis\
 	asyncio_test.dis\
+	speechfake.dis\
+	mickeytap.dis\
+	webrefuse.dis\
+	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\
 	sdp_test.dis\
@@ -79,6 +84,8 @@ TARG=\
 	destructor_test.dis\
 	dial_test.dis\
 	dialnorm_test.dis\
+	dialspeech_test.dis\
+	spoken_test.dis\
 	edit_test.dis\
 	editor_test.dis\
 	example_test.dis\
@@ -101,6 +108,7 @@ TARG=\
 	factotum_needkey_test.dis\
 	factotum_proto_test.dis\
 	spki_pre0_test.dis\
+	sexprs_test.dis\
 	ninep_disconnect_test.dis\
 	crypto_bench.dis\
 	tcpwatch.dis\
@@ -127,6 +135,7 @@ TARG=\
 	ics_test.dis\
 	imgload_test.dis\
 	imagpool_compact_test.dis\
+	gif_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
@@ -147,8 +156,10 @@ TARG=\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	prog_owner_test.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
+	foundtool.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\
@@ -249,6 +260,7 @@ TARG=\
 	print_heapfull.dis\
 	timerec.dis\
 	wpadrive.dis\
+	wifi_fakewpa.dis\
 	ipint_nomem.dis\
 	mnt_unexpected.dis\
 	tool9call.dis\
@@ -304,6 +316,7 @@ TARG=\
 	ninepsrc_watch_test.dis\
 	lucifer_winstart_test.dis\
 	lucitheme_test.dis\
+	theme_roles_test.dis\
 	rlayout_test.dis\
 	mdfmt_test.dis\
 	luciuisrv_test.dis\
@@ -328,6 +341,8 @@ TARG=\
 	limbo_fold_test.dis\
 	limbo_ldt_test.dis\
 	limbo_asgcall_test.dis\
+	limbo_arrayinit_test.dis\
+	limbo_globalcall_test.dis\
 	limbo_stale_test.dis\
 	refadt_zero_test.dis\
 	regex_test.dis\
@@ -336,7 +351,6 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
-	speech9p_say_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -380,6 +394,7 @@ TARG=\
 	tls_protocol_test.dis\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
+	legacy_test.dis\
 	tlsgroup_test.dis\
 	tlssig_test.dis\
 	tlssuite_test.dis\
@@ -405,6 +420,7 @@ TARG=\
 	veltro_security_test.dis\
 	veltro_store_test.dis\
 	veltro_child_test.dis\
+	veltro_nsgone_test.dis\
 	newns_test.dis\
 	newns_root_test.dis\
 	subagent_edge_test.dis\
@@ -457,6 +473,8 @@ TARG=\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\
+	nn_test.dis\
+	nn_bench.dis\
 	secp256k1_test.dis\
 	sdg_test.dis\
 	sdgsrv_test.dis\
@@ -481,6 +499,7 @@ TARG=\
 	llmclient_sse_fallback_test.dis\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
+	legacyrun.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -610,6 +629,8 @@ SYSMODULES=\
 	convcs.m\
 	dhcp.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dis.m\
 	encoding.m\
 	ethcrypto.m\
@@ -659,6 +680,7 @@ SYSMODULES=\
 	ipints.m\
 	sdg.m\
 	sdrdsp.m\
+	nn.m\
 	mermaid.m\
 	filter.m\
 	mdhtml.m\
@@ -681,6 +703,8 @@ SYSMODULES=\
 	wallet.m\
 	debug.m\
 	ics.m\
+	mickey.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis/tests
 

@@ -5,8 +5,9 @@
 # from nothing: its root is one mount, of a tree that holds the names
 # below and no others, served from a name space of its own that it
 # cannot reach.  The list between "lent" and "end of what is lent" is
-# the whole of what it may touch; -R is read-only there, whatever the
-# files' own modes.  See docs/CHARON-CONFINEMENT.md.
+# the whole of what it may touch; -r is to be read there, whatever the
+# files' own modes: it comes from a read-only export (post(1)), which
+# refuses every change.  See docs/CHARON-CONFINEMENT.md.
 #
 # A machine that only browses (an agent's, #1398) mounts the same tree
 # from the person's machine in place of the pipe.
@@ -35,40 +36,66 @@ mount {
 	load std
 	pctl forkns
 	fn fail { echo 'confine: '^$"* >[1=2]; raise 'fail:confine' }
-	# -R: read-only.  -c: files may be made there.
+	# place root from to: a name for from in a tree, a directory or a
+	# file as from is
+	fn place {
+		(root from to) := $*
+		if {ftest -d $from} {mkdir -p $root$to} {mkdir -p `{basename -d $root$to}; > $root$to}
+	}
+	# -r: to be read, so bound into the tree posted read-only and lent
+	# from the mount of that post.  -c: files may be made there.
 	fn lend {
 		(flag from to) := $*
-		if {ftest -d $from} {mkdir -p $r$to} {mkdir -p `{basename -d $r$to}; > $r$to}
-		if {~ $flag -} {bind $from $r$to} {bind $flag $from $r$to}
+		place $r $from $to
+		if {~ $flag -r} {
+			place $o $from $to
+			and {bind $from $o$to} {bind $m$to $r$to}
+		} {~ $flag -} {bind $from $r$to} {bind $flag $from $r$to}
 		if {! ~ $status ''} {fail cannot lend $from}
 	}
+	# Three trees in a memfs of this block's own: x, which is exported
+	# and holds one name, r, the tree lent; o, what is lent to be read;
+	# m, o again as its read-only export serves it.
 	memfs -m 1048576 $t
-	r=$t/r
-	mkdir $r
+	x=$t/x
+	r=$x/r
+	o=$t/o
+	m=$t/m
+	mkdir $x $r $o $m
 	for d in /tmp /env /mnt/charon {mkdir -p $r$d}
-	memfs -m 67108864 $r/tmp
 	if {! ftest -d $r/env} {fail no tree to lend}
+	# post runs until it is killed: when the export below ends (the
+	# launcher and its browser have gone, and nothing mounts this tree),
+	# or by the watcher, should this block be killed before then
+	me=${pid}
+	post -r $scope $o &
+	post=$apid
+	{pctl newpgrp; cat /prog/$me/grpwait > /dev/null; echo killgrp > /prog/$post/ctl} &
+	watch=$apid
+	memfs -m 67108864 $r/tmp
+	for i in 1 2 3 4 5 6 7 8 9 10 {if {! ftest -e '#s'^$scope^/fs} {sleep 1}}
+	if {! mount -A '#s'^$scope^/fs $m} {fail no read-only export of $o}
 
 	# lent
-	lend -R /dis /dis
-	lend -R /fonts /fonts
-	lend -R /icons /icons
-	lend -R /lib/charon /lib/charon
-	lend -R /lib/web /lib/web
-	lend -R /lib/js /lib/js
-	lend -R /lib/bidi /lib/bidi
-	lend -R /lib/convcs /lib/convcs
-	lend -R /lib/brotli /lib/brotli
-	lend -R /lib/lucifer/theme /lib/lucifer/theme
-	lend -R /dev/user /dev/user
-	lend -R /dev/time /dev/time
-	lend -R /dev/random /dev/random
+	lend -r /dis /dis
+	lend -r /fonts /fonts
+	lend -r /icons /icons
+	lend -r /lib/charon /lib/charon
+	lend -r /lib/web /lib/web
+	lend -r /lib/js /lib/js
+	lend -r /lib/bidi /lib/bidi
+	lend -r /lib/convcs /lib/convcs
+	lend -r /lib/brotli /lib/brotli
+	lend -r /lib/lucifer/theme /lib/lucifer/theme
+	lend -r /dev/user /dev/user
+	lend -r /dev/time /dev/time
+	lend -r /dev/random /dev/random
 	lend - /dev/null /dev/null
 	lend - /mnt/web /mnt/web
 	lend - /prog /prog
 	lend -c /usr/$user/lib/charon /usr/$user/lib/charon
 	lend -c $h/Downloads $h/Downloads
-	lend -R $h/Uploads /n/upload
+	lend -r $h/Uploads /n/upload
 	# a display of its own: not the screen, nor another program's images
 	lend - '#i'^$scope^/draw /dev/draw
 	# in a window: its place from the window manager, and the snarf buffer
@@ -77,8 +104,14 @@ mount {
 
 	# no device from here on, and no host symbolic link followed in
 	# what is lent: a link put in Uploads is not a way to another file
+	# (post shares this name space, so its export follows none either)
 	pctl nodevs
-	export $t
+	export $x
+	# nobody has the tree now.  post shares this name space and would
+	# keep it, and the two memfs in it, for good: it stayed, with them
+	# and the watcher, after every browser left
+	echo killgrp > /prog/$post/ctl >[2] /dev/null
+	echo killgrp > /prog/$watch/ctl >[2] /dev/null
 } $t
 if {! ftest -d $t/r/dis} {fail nothing lent at $t}
 

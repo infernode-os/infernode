@@ -6,7 +6,8 @@
 #
 #	the kernel's banner for the board, and its console readable;
 #	the card found and mounted, and dis/, lib/, fonts/ and icons/
-#	grown from it, and usr/ from it, writable;
+#	grown from it through a read-only export, and usr/ from it,
+#	writable;
 #	the shell started, on the serial console, and answering there
 #	(it reads /dev/sysctl back);
 #	the login screen taking the framebuffer from the text console, and
@@ -113,6 +114,20 @@ if b"init: starting the shell" in buf:
     # the echoed command holds "echo SYSCTL-READ"; only its output starts a line with it
     wait([b"\nSYSCTL-READ"], min(end, time.time() + 30))
     time.sleep(1)
+    # the core (/dis/lib/crypt as the card has it, recorded in
+    # /lib/sh/core; nothing binds it): what the console's name space has
+    # on those directories, what they hold, and every process against
+    # the record
+    try:
+        p.stdin.write(b"ns | grep crypt; ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto; echo CORE-LISTED\r")
+        p.stdin.flush()
+        wait([b"\nCORE-LISTED"], min(end, time.time() + 30))
+        p.stdin.write(b"sh /lib/sh/security-check server | grep CRYPTO; echo CORE-AUDITED\r")
+        p.stdin.flush()
+        wait([b"\nCORE-AUDITED"], min(end, time.time() + 180))
+    except OSError:
+        pass
+    time.sleep(1)
 # The first boot's login, as a person makes it: a new password typed
 # twice on the USB keyboard, at the login screen. A card whose home
 # was missing failed exactly here, on a 4B ("cannot create
@@ -179,8 +194,9 @@ need "the kernel's banner for the board" "$BANNER"
 need "the console's rate, from the clock it asked for" "115200 baud"
 need "the card's partition table read" "sd: MBR ok"
 need "the card mounted" "init: /dev/sd0 mounted on /n/dos"
+need "the card lent read-only for the system's trees" "init: /n/dos lent read-only on /n/dos.ro"
 for d in dis acme xenith lib fonts icons; do
-	need "/$d from the card" "init: /$d grown from /n/dos/$d"
+	need "/$d from the card, read-only" "init: /$d grown from /n/dos.ro/$d"
 done
 need "/usr from the card, writable" "init: /usr from /n/dos/usr (writable)"
 need "the shell started" "init: starting the shell"
@@ -192,6 +208,31 @@ if tr -d '\r' < "$C" | grep -qx 'SYSCTL-READ' && grep -q '(based on Inferno' "$C
 	pass "the shell answers on the serial console ($(grep -m1 '(based on Inferno' "$C" | grep -o 'InferNode [^(]*'))"
 else
 	failed "the shell did not answer on the serial console"
+fi
+# The core on the card: the console's name space has nothing bound or
+# mounted on /dis/lib/crypt (the core is what the card's directories
+# hold, from the first process of boot), they hold CNSA's pieces alone
+# and proto (9front's pieces) nothing, and security-check finds the
+# directories holding the record's pieces and every process in the core
+# or a listed exception
+if ! tr -d '\r' < "$C" | grep -qx 'CORE-LISTED'; then
+	failed "the console did not list the core"
+elif tr -d '\r' < "$C" | grep -Eq "^(bind|mount) .*crypt"; then
+	failed "the console's name space has something on /dis/lib/crypt: $(tr -d '\r' < "$C" | grep -E '^(bind|mount) .*crypt' | tr '\n' ' ')"
+else
+	pass "the console's name space has nothing bound on /dis/lib/crypt"
+fi
+g=$(tr -d '\r' < "$C" | grep '^/dis/lib/crypt/' | sort -u | tr '\n' ' ')
+want=$(sed -n 's/^corepieces=(\(.*\))$/\1/p' "$(cd "$(dirname "$0")/../.." && pwd)/lib/sh/core" | tr ' ' '\n' | sed 's;.*;/dis/lib/crypt/&.dis;' | sort -u | tr '\n' ' ')
+if [ -n "$want" ] && [ "$g" = "$want" ]; then
+	pass "the core's directories on the card: the record's pieces alone (SecP384r1MLKEM1024, five schemes, AES-256-GCM), no 9front piece"
+else
+	failed "the core's directories on the card: $g"
+fi
+if tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-CNSA' && tr -d '\r' < "$C" | grep -q '^PASS CRYPTO-PROCS' && ! tr -d '\r' < "$C" | grep -q '^FAIL CRYPTO'; then
+	pass "security-check on the booted card: $(tr -d '\r' < "$C" | grep -m1 '^PASS CRYPTO-PROCS' | sed 's/^PASS CRYPTO-PROCS //')"
+else
+	failed "security-check on the booted card: $(tr -d '\r' < "$C" | grep -E '^(PASS|FAIL|WARN) CRYPTO' | tr '\n' ' ')"
 fi
 # The first-boot login made its secstore account on the card: ls names
 # the PAK file on a line of its own (the echoed command, and a "does not

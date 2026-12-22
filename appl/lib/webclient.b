@@ -64,7 +64,14 @@ init(): string
 		return sys->sprint("load Publicnet: %r");
 	publicnet->init();
 
-	# TLS loaded lazily on first HTTPS use
+	# TLS is loaded here, so that it takes its pieces from the name space
+	# init runs in: an exception (legacy(2)) loads webclient in a process
+	# whose name space has the legacy pieces and uses it from others
+	# (oauth(2) in factotum, webget, the agents' fetch tools), and TLS
+	# loaded at the first https request would have come from the caller's
+	# name space, the core's.  If it cannot be loaded now it is loaded at
+	# that first request, as before.
+	loadtls();
 	return nil;
 }
 
@@ -815,8 +822,8 @@ redirectheaders(hdrs: list of Header): list of Header
 		# only representation metadata rather than trying to enumerate secrets.
 		if(name != "accept" && name != "accept-encoding" &&
 		   name != "accept-language" && name != "content-type" &&
-		   name != "user-agent")
-			continue;
+		   name != "user-agent" && name != "range")
+			continue;	# (Range is which bytes, no secret: a download sent on to a CDN keeps it)
 		kept = h :: kept;
 	}
 	result: list of Header;

@@ -10,8 +10,8 @@ implement ToolContacts;
 # the full international format.
 #
 # /phone/contacts is provided by devphone on platforms with a real
-# address book (iOS via CNContactStore; Android via ContentResolver
-# once INFR-182 lands). On desktops without a phone bound, /phone is
+# address book (iOS via CNContactStore; Android via
+# InfernodeContacts.kt). On desktops without a phone bound, /phone is
 # absent — the tool returns a clear "not available" error rather than
 # silently empty so the agent can fall back to asking the user.
 #
@@ -76,7 +76,8 @@ doc(): string
 		"  contacts <query>\n\n" +
 		"Arguments:\n" +
 		"  query - Substring matched case-insensitively against the\n" +
-		"          contact's display name. Empty query returns the first " +
+		"          contact's display name; or a phone number of seven\n" +
+		"          digits or more, to find whose it is. Empty query returns the first " +
 		string MAX_RESULTS + " contacts.\n\n" +
 		"Examples:\n" +
 		"  contacts mom\n" +
@@ -85,7 +86,7 @@ doc(): string
 		"Output: TSV rows (one number per row):\n" +
 		"  name<TAB>kind<TAB>number\n\n" +
 		"Where kind is one of mobile / work / home / main / other.\n" +
-		"On iOS the first read triggers the contacts permission prompt.\n" +
+		"The first read makes the phone ask the user for permission.\n" +
 		"Without permission, the underlying /phone/contacts returns a\n" +
 		"single \"# contacts: permission denied …\" line.\n\n" +
 		"Requires /phone (mobile build, or desktop mounting a phone's /phone).";
@@ -96,14 +97,15 @@ schema(): string
 	return "{" +
 		"\"name\":\"contacts\"," +
 		"\"description\":\"Search the device address book by name " +
-			"(case-insensitive substring match). Returns matching " +
+			"(case-insensitive substring match), or by phone number to find " +
+			"whose it is. Returns matching " +
 			"contacts as TSV: name\\tkind\\tnumber per row. Use the " +
 			"returned number with the sms or dial tools.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
 				"\"query\":{\"type\":\"string\"," +
-					"\"description\":\"Name substring to match (e.g. 'mom', 'sarah', 'smith'). " +
+					"\"description\":\"Name substring to match (e.g. 'mom', 'sarah', 'smith'), or a phone number. " +
 					"Empty string returns the first 50 contacts.\"}" +
 			"}," +
 			"\"required\":[\"query\"]" +
@@ -121,15 +123,21 @@ exec(args: string): string
 	if(fd == nil)
 		return sys->sprint("contacts: cannot open %s: %r (is /phone bound?)",
 			PHONE_CONTACTS);
-	body := "";
-	chunk := array[4096] of byte;
+	# made a string only when whole: a read can end inside a letter
+	b := array[65536] of byte;
+	n := 0;
 	for(;;) {
-		n := sys->read(fd, chunk, len chunk);
-		if(n <= 0)
+		if(n == len b) {
+			nb := array[2 * len b] of byte;
+			nb[0:] = b;
+			b = nb;
+		}
+		r := sys->read(fd, b[n:], len b - n);
+		if(r <= 0)
 			break;
-		body += string chunk[:n];
+		n += r;
 	}
-	return filter(body, args);
+	return filter(string b[:n], args);
 }
 
 # Pure-string filter shared by exec() and the test. body is the raw
@@ -146,6 +154,11 @@ filter(body, query: string): string
 	while(len q > 0 && (q[len q - 1] == ' ' || q[len q - 1] == '\t' || q[len q - 1] == '\n'))
 		q = q[0:len q - 1];
 	ql := str->tolower(q);
+
+	# a number, to find whose it is
+	qn := "";
+	if(isnumber(q))
+		qn = digits(q);
 
 	out := "name\tkind\tnumber\n";
 	matched := 0;
@@ -175,7 +188,10 @@ filter(body, query: string): string
 		if(tab < 0)
 			continue;	# malformed row — drop
 		name := line[0:tab];
-		if(ql == "" || contains_lower(name, ql)) {
+		number := line[tab+1:];
+		for(k = 0; k < len number; k++)
+			if(number[k] == '\t') { number = number[k+1:]; break; }
+		if(ql == "" || qn == "" && contains_lower(name, ql) || qn != "" && samenumber(qn, digits(number))) {
 			out += line + "\n";
 			matched++;
 			if(matched >= MAX_RESULTS) {
@@ -189,6 +205,39 @@ filter(body, query: string): string
 	if(matched == 0 && !status_seen)
 		return sys->sprint("contacts: no matches for '%s'", q);
 	return out;
+}
+
+# Whether s is written as a phone number: seven digits or more, and
+# nothing else but the marks people put between them.
+isnumber(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'0' to '9' or '+' or ' ' or '(' or ')' or '.' or '-' =>
+			;
+		* =>
+			return 0;
+		}
+	return len digits(s) >= 7;
+}
+
+# s's digits, without the zeros of a national (0) or international (00)
+# prefix, which the same number written the other way does not have
+digits(s: string): string
+{
+	d := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] >= '0' && s[i] <= '9' && (d != "" || s[i] != '0'))
+			d[len d] = s[i];
+	return d;
+}
+
+# One number, perhaps with its country or area code and perhaps not.
+samenumber(a, b: string): int
+{
+	if(len a > len b)
+		(a, b) = (b, a);
+	return len a >= 7 && b[len b - len a:] == a;
 }
 
 # Case-insensitive substring search. Both args are tolower'd at the

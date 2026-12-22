@@ -840,6 +840,14 @@ panelmessaging()
 	entryrow("msgsmtp", confval(conf, "smtpserver"));
 	btn("msgr", "Save and connect", "msgregister");
 	btn("msge", "Edit Email Account", "msgedit");
+	hdr("msgw", "New messages");
+	if(watching()) {
+		lbl("msgwl", "Veltro is told of each new mail and text, and may draft a reply. Nothing is sent until you allow it. The AI service you have chosen reads them.");
+		btn("msgwb", "Do not tell Veltro", "msgwatch");
+	} else {
+		lbl("msgwl", "Veltro is not told of new mail and texts. If it is, the AI service you have chosen reads them.");
+		btn("msgwb", "Tell Veltro", "msgwatch");
+	}
 	hdr("msgh", "Registered sources:");
 	lbl("msgs", readmsgstatus());
 }
@@ -2110,6 +2118,7 @@ handleaction(a: string)
 		flashstatus("restart required for profile changes");
 	"msgedit" =>	openineditor(EMAILCONF, 1);
 	"msgregister" =>	domail();
+	"msgwatch" =>	dowatch();
 	"auditenable" =>	doauditenable();
 	"auditdisable" =>	doauditdisable();
 	"auditck" =>	doauditck();
@@ -2870,6 +2879,36 @@ readmsgstatus(): string
 # line boot replays at startup. Credentials come from the keyring Email Account;
 # a missing-creds register fails softly and is reported in the status bar.
 EMAILCONF: con "/lib/veltro/sources/email.conf";
+
+# Whether new messages are given to Veltro (msgwatch, begun by
+# /lib/lucifer/start.sh): what the user chose here, or what is shipped.
+WATCHSET: con "/lib/veltro/messaging.local";
+
+watching(): int
+{
+	f := WATCHSET;
+	if(sys->stat(f).t0 < 0)
+		f = "/lib/veltro/messaging.conf";
+	for(l := readlines(f); l != nil && len l > 0; l = l[1:])
+		if(len l[0] >= 8 && l[0][0:8] == "watch=on")
+			return 1;
+	return 0;
+}
+
+dowatch()
+{
+	s := "watch=on\n";
+	if(watching())
+		s = "watch=off\n";
+	fd := sys->create(WATCHSET, Sys->OWRITE, 8r644);
+	if(fd == nil || sys->fprint(fd, "%s", s) < 0) {
+		flashstatus(sys->sprint("cannot write %s: %r", WATCHSET));
+		return;
+	}
+	fd = nil;
+	buildpanel(CatMessaging);
+	flashstatus("from the next start of InferNode");
+}
 
 # the value of key in "key=value ..."
 confval(conf, key: string): string

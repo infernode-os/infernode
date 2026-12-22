@@ -34,7 +34,9 @@ struct FPU
 	uchar	env[32];	/* placeholder — Bionic handles FP state */
 };
 
-#define KSTACK (32 * 1024)
+/* a kproc calls into Kotlin (location, sensors, camera, biometrics),
+ * which 32K did not hold on every phone */
+#define KSTACK (256 * 1024)
 
 typedef sigjmp_buf osjmpbuf;
 #define	ossetjmp(buf)	sigsetjmp(buf, 1)

@@ -30,7 +30,7 @@ mediabridge_jni_init(JNIEnv *env)
 		return;
 	}
 	g_media_ask = (*env)->GetStaticMethodID(env, local, "ask",
-		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+		"(Ljava/lang/String;[B)[B");
 	if(g_media_ask == NULL){
 		(*env)->ExceptionClear(env);
 		(*env)->DeleteLocalRef(env, local);
@@ -63,27 +63,34 @@ struct Ask
 static void
 askenv(JNIEnv *env, Ask *a)
 {
-	jstring jop, jarg, js;
-	const char *s;
+	jstring jop;
+	jbyteArray jarg, js;
+	jbyte c;
+	int n;
 
 	jop = (*env)->NewStringUTF(env, a->op);
-	jarg = (*env)->NewStringUTF(env, a->arg);
+	/* bytes: NewStringUTF does not take UTF-8's four-byte letters */
+	n = strlen(a->arg);	/* Flawfinder: ignore — a C string */
+	jarg = (*env)->NewByteArray(env, n);
+	if(jarg != NULL)
+		(*env)->SetByteArrayRegion(env, jarg, 0, n, (const jbyte*)a->arg);
 	js = NULL;
 	if(jop != NULL && jarg != NULL)
-		js = (jstring)(*env)->CallStaticObjectMethod(env, g_media_class, g_media_ask, jop, jarg);
+		js = (jbyteArray)(*env)->CallStaticObjectMethod(env, g_media_class, g_media_ask, jop, jarg);
 	if((*env)->ExceptionCheck(env)){
 		(*env)->ExceptionDescribe(env);	/* to the log */
 		(*env)->ExceptionClear(env);
 		return;
 	}
-	if(js == NULL || (s = (*env)->GetStringUTFChars(env, js, NULL)) == NULL)
+	if(js == NULL || (n = (*env)->GetArrayLength(env, js) - 1) < 0)
 		return;
-	if(s[0] != 0){
-		snprintf(a->buf, a->n, "%s", s+1);
-		if(s[0] == '+')
-			a->r = strlen(a->buf);	/* Flawfinder: ignore — snprintf's, NUL-terminated */
-	}
-	(*env)->ReleaseStringUTFChars(env, js, s);
+	(*env)->GetByteArrayRegion(env, js, 0, 1, &c);
+	if(n > a->n - 1)
+		n = a->n - 1;
+	(*env)->GetByteArrayRegion(env, js, 1, n, (jbyte*)a->buf);
+	a->buf[n] = 0;
+	if(c == '+')
+		a->r = n;
 }
 
 static void*

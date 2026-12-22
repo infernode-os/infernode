@@ -8,6 +8,7 @@ the system contacts permission prompt.
 
 Usage:
   contacts <query>        Search contacts by name substring
+  contacts <number>       Whose number it is, however it is written
   contacts                Empty query lists the first 50 contacts
 
 Output is TSV, one number per row, with a header:

@@ -45,11 +45,6 @@ extern int emu_run(int argc, char **argv);
  * JNI_OnLoad (INFR-201). */
 extern JavaVM *g_vm;
 
-/* Populated by phonebridge_jni_init below. Cached here so JNI_OnLoad —
- * which runs under the app classloader — can resolve our Kotlin bridge
- * class. FindClass from any other thread sees only the system loader
- * and can't reach io.infernode.* classes. */
-extern void phonebridge_jni_init(JNIEnv *env);
 /* emu/Android/locationbridge.c: the same, for InfernodeLocationBridge (#o). */
 extern void biobridge_jni_init(JNIEnv *env);
 extern void sensorbridge_jni_init(JNIEnv *env);
@@ -333,7 +328,6 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 	 * the current loader. From an AttachCurrentThread'd pthread the
 	 * loader is the system one and our app classes are invisible. */
 	if((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK){
-		phonebridge_jni_init(env);
 		biobridge_jni_init(env);
 		sensorbridge_jni_init(env);
 		mediabridge_jni_init(env);

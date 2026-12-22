@@ -102,7 +102,8 @@ enum
 /* Max contacts snapshot we'll cache per open (single phoneopen / read /
  * close cycle); ample for typical address books. Allocated lazily so
  * a /phone/sms or /phone/ctl session doesn't pay for it. */
-#define	CONTACTS_BUFSZ	(64 * 1024)
+#define	CONTACTS_BUFSZ	(64 * 1024)	/* bio_retrieve's */
+#define	PHONEBOOK_BUFSZ	(512 * 1024)	/* some 12,000 numbers */
 
 /*
  * Per-open-channel listener nodes. phoneopen of /phone/sms or
@@ -238,17 +239,17 @@ phoneopen(Chan *c, int omode)
 		 * pay it on the open, then paginate from c->aux via
 		 * readstr with the caller's offset. */
 		{
-			char *buf = malloc(CONTACTS_BUFSZ);
+			char *buf = malloc(PHONEBOOK_BUFSZ);
 			int got;
 			if(buf == nil)
 				break;
-			got = phonebridge_contacts(buf, CONTACTS_BUFSZ);
+			got = phonebridge_contacts(buf, PHONEBOOK_BUFSZ);
 			if(got <= 0){
 				free(buf);
 				break;
 			}
-			if(got > CONTACTS_BUFSZ - 1)
-				got = CONTACTS_BUFSZ - 1;
+			if(got > PHONEBOOK_BUFSZ - 1)
+				got = PHONEBOOK_BUFSZ - 1;
 			buf[got] = 0;
 			c->aux = buf;
 		}

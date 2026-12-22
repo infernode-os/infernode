@@ -57,7 +57,7 @@ class InfernodeSmsReceiver : BroadcastReceiver() {
         val ts = if (earliestTs == Long.MAX_VALUE) System.currentTimeMillis() else earliestTs
 
         for ((sender, body) in bySender) {
-            val record = "from $sender $ts\n${body}\n"
+            val record = "from $sender ${java.time.Instant.ofEpochSecond(ts / 1000)}\n${body}\n"
             try {
                 InfernodePhoneBridge.postSms(record)
                 Log.i(TAG, "received SMS from=$sender bytes=${record.length}")

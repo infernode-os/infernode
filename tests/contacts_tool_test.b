@@ -121,6 +121,19 @@ testQueryIsTrimmed(t: ref T)
 	t.assert(contains(out, "María García"), "unicode substring after trim");
 }
 
+# A number finds its name, with its country's code or without, and
+# however it is spaced; a short one and another's do not.
+testByNumber(t: ref T)
+{
+	for(l := "+447700900100" :: "07700 900100" :: "0044 (7700) 900-100" :: "7700900100" :: nil; l != nil; l = tl l) {
+		out := tool->filter(sample(), hd l);
+		t.assert(contains(out, "Sarah Connor\tmobile"), hd l + " is Sarah's mobile");
+		t.assert(!contains(out, "John Doe") && !contains(out, "\twork\t"), hd l + " is no other");
+	}
+	t.assertseq(tool->filter(sample(), "+447700900101"), "contacts: no matches for '+447700900101'", "a number not in the book");
+	t.assertseq(tool->filter(sample(), "900100"), "contacts: no matches for '900100'", "too short to be a number");
+}
+
 # Nothing matches → a clear "no matches" reply, not an empty TSV.
 testNoMatches(t: ref T)
 {
@@ -197,6 +210,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("EmptyQueryReturnsAll",      testEmptyQueryReturnsAll);
 	run("CaseInsensitiveSubstring",  testCaseInsensitiveSubstring);
 	run("QueryIsTrimmed",            testQueryIsTrimmed);
+	run("ByNumber",                  testByNumber);
 	run("NoMatches",                 testNoMatches);
 	run("BridgeStatusPassedThrough", testBridgeStatusPassedThrough);
 	run("MalformedRowsDropped",      testMalformedRowsDropped);

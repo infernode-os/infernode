@@ -318,6 +318,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
 
     override fun onStop() {
         super.onStop()
+        InfernodeContacts.front(null)
         if (awaitingAssistantSettings) leftForAssistantSettings = true
     }
 
@@ -347,6 +348,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
 
     override fun onResume() {
         super.onResume()
+        InfernodeContacts.front(this)
         writeTimezone()
         if (awaitingAssistantSettings && leftForAssistantSettings) {
             awaitingAssistantSettings = false
@@ -382,6 +384,10 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
+        if (requestCode == InfernodeContacts.REQ_CONTACTS) {
+            InfernodeContacts.answered()
+            return
+        }
         if (requestCode == REQ_RUNTIME_PERMS) {
             InfernodeService.refresh(this)
             return

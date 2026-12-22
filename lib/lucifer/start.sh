@@ -39,9 +39,12 @@ echo 'create id=tasks type=taskboard label=Tasks' > /mnt/ui/activity/0/presentat
 lucibridge -a 0 -v -s >[2] /tmp/lucibridge.log &
 
 # Incoming messages reach the agent only when the user has turned it on
-# (/lib/veltro/messaging.conf watch=on; shipped off).  After luciuisrv and
+# (Settings, Messaging, which keeps messaging.local; or
+# /lib/veltro/messaging.conf watch=on; shipped off).  After luciuisrv and
 # activity 0, which msgwatch hands each message to.
-if {grep -s '^watch=on' /lib/veltro/messaging.conf} {
+watchset=/lib/veltro/messaging.conf
+if {ftest -f /lib/veltro/messaging.local} {watchset=/lib/veltro/messaging.local}
+if {grep -s '^watch=on' $watchset} {
 	/dis/veltro/msgwatch.dis >[2] /tmp/msgwatch.log &
 }
 

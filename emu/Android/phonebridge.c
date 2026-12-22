@@ -20,137 +20,8 @@ extern int	mediabridge_ask(const char *op, const char *arg, char *buf, int n);
 /* Owns the JavaVM* used by both the JNI bridge and our dial path.
  * jni-emu.c (built into libemu.so) extern-declares this and assigns
  * to it in JNI_OnLoad; the headless o.emu links this translation unit
- * with g_vm staying NULL, and android_dial() handles that as a clean
- * "JNI not initialised" failure. */
+ * with g_vm staying NULL, and mediabridge_ask then fails cleanly. */
 JavaVM *g_vm = NULL;
-
-/*
- * Cached references to io.infernode.InfernodePhoneBridge so android_dial
- * can call into Kotlin from any (Inferno kproc) thread.
- *
- * FindClass from an AttachCurrentThread'd pthread uses the SYSTEM
- * classloader, not the app classloader — so it cannot resolve
- * `io/infernode/InfernodePhoneBridge`. Cache the jclass as a global ref
- * here, populated from JNI_OnLoad in jni-emu.c (which runs under the
- * app classloader because that's what loaded libemu.so).
- *
- * Populated by phonebridge_jni_init below, invoked from JNI_OnLoad.
- * Stays NULL on builds without the JNI surface (headless o.emu) and
- * android_dial fails cleanly in that case.
- */
-jclass    g_bridge_class;        /* global ref, owned */
-jmethodID g_bridge_dial_mid;     /* dial(Ljava/lang/String;)I */
-jmethodID g_bridge_sendsms_mid;  /* sendSms(Ljava/lang/String;Ljava/lang/String;)I */
-
-void
-phonebridge_jni_init(JNIEnv *env)
-{
-	jclass local;
-	jmethodID mid;
-
-	local = (*env)->FindClass(env, "io/infernode/InfernodePhoneBridge");
-	if(local == NULL){
-		(*env)->ExceptionClear(env);
-		fprintf(stderr,
-			"phone: JNI_OnLoad: FindClass(InfernodePhoneBridge) failed\n");
-		return;
-	}
-	mid = (*env)->GetStaticMethodID(env, local, "dial",
-		"(Ljava/lang/String;)I");
-	if(mid == NULL){
-		(*env)->ExceptionClear(env);
-		(*env)->DeleteLocalRef(env, local);
-		fprintf(stderr,
-			"phone: JNI_OnLoad: GetStaticMethodID(dial) failed\n");
-		return;
-	}
-	g_bridge_class = (*env)->NewGlobalRef(env, local);
-	(*env)->DeleteLocalRef(env, local);
-	g_bridge_dial_mid = mid;
-	g_bridge_sendsms_mid = (*env)->GetStaticMethodID(env, g_bridge_class,
-		"sendSms", "(Ljava/lang/String;Ljava/lang/String;)I");
-	if(g_bridge_sendsms_mid == NULL){
-		(*env)->ExceptionClear(env);
-		fprintf(stderr,
-			"phone: JNI_OnLoad: GetStaticMethodID(sendSms) failed\n");
-		/* Non-fatal — dial still works without it. */
-	}
-	fprintf(stderr,
-		"phone: JNI_OnLoad: InfernodePhoneBridge dial=%p sendSms=%p cached\n",
-		(void*)g_bridge_dial_mid, (void*)g_bridge_sendsms_mid);
-}
-
-/*
- * INFR-201: fire Intent.ACTION_CALL via InfernodePhoneBridge.dial.
- *
- * Runs on whichever thread called phonebridge_phone_ctl (Inferno
- * kproc), which the JVM doesn't know about. AttachCurrentThread is
- * mandatory; we detach before returning so a long-lived Inferno
- * thread doesn't accumulate JVM attachments.
- *
- * Returns 0 on success, -1 on any failure (no JVM, lookup miss,
- * Kotlin reported failure, exception). Caller surfaces the error
- * string the C side already populated.
- */
-static int
-android_dial(const char *number, char *err, int errlen)
-{
-	JNIEnv *env;
-	jclass cls;
-	jmethodID mid;
-	jstring jnum;
-	jint rc;
-	int attached = 0;
-
-	if(g_vm == NULL){
-		snprintf(err, errlen, "phone: JNI not initialised (g_vm null)");
-		return -1;
-	}
-	switch((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6)){
-	case JNI_OK:
-		break;
-	case JNI_EDETACHED:
-		if((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK){
-			snprintf(err, errlen, "phone: AttachCurrentThread failed");
-			return -1;
-		}
-		attached = 1;
-		break;
-	default:
-		snprintf(err, errlen, "phone: GetEnv failed");
-		return -1;
-	}
-
-	cls = g_bridge_class;
-	mid = g_bridge_dial_mid;
-	if(cls == NULL || mid == NULL){
-		snprintf(err, errlen,
-			"phone: bridge class/methodID not cached "
-			"(JNI_OnLoad lookup failed; check libemu.so loader)");
-		if(attached) (*g_vm)->DetachCurrentThread(g_vm);
-		return -1;
-	}
-	jnum = (*env)->NewStringUTF(env, number ? number : "");
-	rc = (*env)->CallStaticIntMethod(env, cls, mid, jnum);
-	if((*env)->ExceptionCheck(env)){
-		(*env)->ExceptionDescribe(env);
-		(*env)->ExceptionClear(env);
-		rc = -1;
-	}
-
-	(*env)->DeleteLocalRef(env, jnum);
-	if(attached)
-		(*g_vm)->DetachCurrentThread(g_vm);
-
-	if(rc != 0){
-		snprintf(err, errlen,
-			"phone: Android dial returned %d "
-			"(no context attached, CALL_PHONE not granted, or no tel: resolver)",
-			(int)rc);
-		return -1;
-	}
-	return 0;
-}
 
 void
 phonebridge_init(void)
@@ -174,77 +45,12 @@ phonebridge_ctl_status(char *buf, int buflen)
 	return mediabridge_ask("wakes", "", buf, buflen);
 }
 
-/*
- * INFR-182 SMS-send slice: hop through the cached
- * InfernodePhoneBridge.sendSms static. Same attach/cache pattern as
- * android_dial — see that function's comment for why we cache in
- * JNI_OnLoad and main-thread-post the SmsManager call.
- */
-static int
-android_send_sms(const char *number, const char *body, char *err, int errlen)
-{
-	JNIEnv *env;
-	jclass cls;
-	jmethodID mid;
-	jstring jnum, jbody;
-	jint rc;
-	int attached = 0;
-
-	if(g_vm == NULL){
-		snprintf(err, errlen, "phone: JNI not initialised (g_vm null)");
-		return -1;
-	}
-	switch((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6)){
-	case JNI_OK:
-		break;
-	case JNI_EDETACHED:
-		if((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK){
-			snprintf(err, errlen, "phone: AttachCurrentThread failed");
-			return -1;
-		}
-		attached = 1;
-		break;
-	default:
-		snprintf(err, errlen, "phone: GetEnv failed");
-		return -1;
-	}
-
-	cls = g_bridge_class;
-	mid = g_bridge_sendsms_mid;
-	if(cls == NULL || mid == NULL){
-		snprintf(err, errlen,
-			"phone: sendSms class/methodID not cached "
-			"(JNI_OnLoad lookup failed; check libemu.so loader)");
-		if(attached) (*g_vm)->DetachCurrentThread(g_vm);
-		return -1;
-	}
-	jnum  = (*env)->NewStringUTF(env, number ? number : "");
-	jbody = (*env)->NewStringUTF(env, body   ? body   : "");
-	rc = (*env)->CallStaticIntMethod(env, cls, mid, jnum, jbody);
-	if((*env)->ExceptionCheck(env)){
-		(*env)->ExceptionDescribe(env);
-		(*env)->ExceptionClear(env);
-		rc = -1;
-	}
-
-	(*env)->DeleteLocalRef(env, jnum);
-	(*env)->DeleteLocalRef(env, jbody);
-	if(attached)
-		(*g_vm)->DetachCurrentThread(g_vm);
-
-	if(rc != 0){
-		snprintf(err, errlen,
-			"phone: Android sendSms returned %d "
-			"(no context attached, SEND_SMS not granted, or SmsManager null)",
-			(int)rc);
-		return -1;
-	}
-	return 0;
-}
-
 int
 phonebridge_send_sms(const char *number, const char *body, char *err, int errlen)
 {
+	char *arg;
+	int n, r;
+
 	if(number == NULL || number[0] == 0){
 		snprintf(err, errlen, "send_sms: missing number");
 		return -1;
@@ -253,8 +59,18 @@ phonebridge_send_sms(const char *number, const char *body, char *err, int errlen
 		snprintf(err, errlen, "send_sms: missing body");
 		return -1;
 	}
-	fprintf(stderr, "phone: Android send_sms to=%s body=%s\n", number, body);
-	return android_send_sms(number, body, err, errlen);
+	/* "number body"; a number has no blank.  The body is the user's:
+	 * it is not logged */
+	n = strlen(number) + 1 + strlen(body) + 1;	/* Flawfinder: ignore — C strings of devphone's */
+	arg = malloc(n);
+	if(arg == NULL){
+		snprintf(err, errlen, "send_sms: no memory");
+		return -1;
+	}
+	snprintf(arg, n, "%s %s", number, body);
+	r = mediabridge_ask("sms", arg, err, errlen);
+	free(arg);
+	return r < 0 ? -1 : 0;
 }
 
 /*
@@ -371,7 +187,7 @@ phonebridge_phone_ctl(const char *verb, const char *rest, char *err, int errlen)
 			return -1;
 		}
 		fprintf(stderr, "phone: Android dial %s\n", rest);
-		return android_dial(rest, err, errlen);
+		return mediabridge_ask("dial", rest, err, errlen) < 0 ? -1 : 0;
 	}
 	if(verb != NULL && (strcmp(verb, "answer") == 0 || strcmp(verb, "hangup") == 0))
 		return mediabridge_ask("call", verb, err, errlen) < 0 ? -1 : 0;
@@ -414,9 +230,15 @@ phonebridge_calls(char *buf, int buflen)
 int
 phonebridge_contacts(char *buf, int buflen)
 {
-	/* INFR-182 will wire ContactsContract via the JNI surface. Same
-	 * line format as the iOS bridge: <name>\t<kind>\t<number>\n. */
-	return snprintf(buf, buflen, "# contacts: Android bridge not wired (INFR-182)\n");
+	char room[16];	/* Flawfinder: ignore — bounded by snprintf */
+	int n;
+
+	/* InfernodeContacts.kt: <name>\t<kind>\t<number>\n, as iOS */
+	snprintf(room, sizeof room, "%d", buflen);
+	n = mediabridge_ask("contacts", room, buf, buflen);
+	if(n < 0)
+		return snprintf(buf, buflen, "# contacts: the phone's address book could not be read\n");
+	return n;
 }
 
 /*

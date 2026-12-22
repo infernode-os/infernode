@@ -120,7 +120,7 @@ the kind asked for; and for a book with no one in it, the book's own
 line, such as
 .B "contacts: permission denied"
 or
-.BR "contacts: Android bridge not wired" ,
+.B "contacts: permission not given yet"
 so that is not told as no such name.
 With no kind asked, a mobile number is taken first.
 .SH SOURCE

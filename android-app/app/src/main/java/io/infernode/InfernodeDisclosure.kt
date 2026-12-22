@@ -7,7 +7,7 @@ import android.content.Context
 /**
  * Google Play's Prominent Disclosure, shown in the app before the
  * permission prompts: what InferNode reads (microphone, location,
- * camera, texts, calls), what it does with it, and where it goes.
+ * camera, texts, calls; contacts are InfernodeContacts'), what it does with it, and where it goes.
  *
  * Continue goes on to the prompts (the assistant role first, then the
  * runtime permissions) and the disclosure is not shown again. Not now
@@ -32,6 +32,9 @@ object InfernodeDisclosure {
         "This data stays on your phone. It goes only to machines you have " +
         "authorised, and to an AI service only when you choose to use one. " +
         "You can change each permission in Settings at any time."
+
+    fun accepted(ctx: Context) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ACCEPTED, false)
 
     fun showOnce(act: Activity, onAccept: () -> Unit) {
         val prefs = act.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

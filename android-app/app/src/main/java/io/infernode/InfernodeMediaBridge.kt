@@ -24,11 +24,13 @@ import java.util.concurrent.TimeUnit
 /**
  * The phone's volume, its media keys, and the call in hand, for
  * emu/Android/mediabridge.c (devmedia, #Ω, media(3)) and phonebridge.c
- * (/phone/phone's answer and hangup, /phone/calls, /phone/ctl's wake).
+ * (/phone/phone's dial, answer and hangup, /phone/sms's send, /phone/calls, /phone/contacts,
+ * /phone/ctl's wake).
  *
  * ask is called on a thread of mediabridge.c's; the work is done on one
  * of this object's own, in turn, and its answer waited for.  "+" and
- * what was found, or "-" and why not.
+ * what was found, or "-" and why not, in UTF-8 (JNI's own strings are
+ * not, for an emoji in a contact's name).
  */
 object InfernodeMediaBridge {
 
@@ -95,7 +97,9 @@ object InfernodeMediaBridge {
         java.time.Instant.ofEpochMilli(ms).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
 
     @JvmStatic
-    fun ask(op: String, arg: String): String {
+    fun ask(op: String, arg: ByteArray): ByteArray = asked(op, String(arg)).toByteArray()
+
+    private fun asked(op: String, arg: String): String {
         val t = FutureTask { answer(op, arg) }
         handler.post(t)
         return try {
@@ -121,6 +125,10 @@ object InfernodeMediaBridge {
                 }
                 "call" -> call(a, arg)
                 "calls" -> calls(a)
+                "dial" -> InfernodePhoneBridge.dial(arg)?.let { "-$it" } ?: "+"
+                "sms" -> InfernodePhoneBridge.sendSms(arg.substringBefore(' '), arg.substringAfter(' '))
+                    ?.let { "-$it" } ?: "+"
+                "contacts" -> "+" + (appContext?.let { InfernodeContacts.list(it, arg.toInt()) } ?: "")
                 "wake" -> wake(arg.trim().toLongOrNull() ?: return "-usage: wake seconds-since-the-epoch|0")
                 "wakes" -> "+wake=$wakeAt held=${if (lock?.isHeld == true) "yes" else "no"}\n"
                 else -> "-unknown request $op"

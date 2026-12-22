@@ -32,7 +32,8 @@
 # phonebridge.c does FindClass("io/infernode/InfernodePhoneBridge") then
 # GetStaticMethodID for "dial" and "sendSms"; postSms is a native method
 # called the other direction. Keep the whole class.
--keep class io.infernode.InfernodePhoneBridge { *; }
+# found by name from C (emu/Android/*bridge.c)
+-keep class io.infernode.Infernode*Bridge { *; }
 
 # --- Biometric unlock bridge (INFR-173) -------------------------------------
 -keep class io.infernode.InfernodeBiometric { *; }

@@ -2538,6 +2538,13 @@ if(debug['z']) sys->print("inline1: %s\n", nodeconv(n));
 	}
 	if(d != nil || n != nil)
 		fatal("bad arg match in inline()");
+	#
+	# A function returning nil inlines as nil, whose type is any
+	# (polymorphic): given no other, len, tl and indexing of it were
+	# fatal.  It has the type the function returns.
+	#
+	if(e.ty == tany && t.tof != nil && t.tof != tany)
+		e.ty = t.tof;
 if(debug['z']) sys->print("inline2: %s\n", nodeconv(e));
 	return e;
 }

@@ -97,6 +97,23 @@ testFolds(t: ref T)
 	t.assert(4.9e-324 > 0.0, "4.9e-324 is the least denormal, not 0");
 }
 
+# len of a string constant with a NUL in it, folded: it was the
+# characters before the NUL
+testLenNul(t: ref T)
+{
+	s := "ab\u0000\u00e9\u0000";
+	t.asserteq(len "ab\u0000\u00e9\u0000", len s, "len of a constant with NULs in it");
+	t.asserteq(len "ab\u0000\u00e9\u0000", 5, "is all its characters");
+	t.asserteq(len "\u0000", 1, "a NUL alone is one");
+	t.asserteq(slen("\u0000\u0001"), 2, "and through a call that is inlined");
+	t.asserteq(len "\u20ac\u00e9a", 3, "characters, not bytes");
+}
+
+slen(s: string): int
+{
+	return len s;
+}
+
 nl(): list of int { return nil; }
 nai(): array of int { return nil; }
 
@@ -201,6 +218,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ExpZero", testExpZero);
 	run("Folds", testFolds);
 	run("InlinedNil", testInlinedNil);
+	run("LenNul", testLenNul);
 	run("ZeroPowerAndFixedDivide", testZeroPowerAndFixedDivide);
 
 	if(testing->summary(passed, failed, skipped) > 0)

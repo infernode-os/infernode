@@ -395,6 +395,7 @@ deflate(lz: ref LZstate)
 	buf := array[DeflateBlock] of byte;
 	out := array[DeflateBlock + DeflateOut] of byte;
 	eof := 0;
+	final := 0;		# the last block has been written
 	for (;;) {
 		nslop := lz.epos - lz.pos;
 		nbuf := 0;
@@ -403,6 +404,21 @@ deflate(lz: ref LZstate)
 			inblock(lz, buf[0:nbuf]);
 		}
 		if(eof && nbuf == 0 && nslop == 0) {
+			if(!final) {
+				# no input at all: a stream is a block at least,
+				# marked the last, and nothing in it
+				final = 1;
+				lz.outbuf = out;
+				lz.out = 0;
+				lzput(lz, 1, 1);
+				lzput(lz, DeflateFix, 2);
+				lzput(lz, litlentab[DeflateEob].encode, litlentab[DeflateEob].bits);
+				if(lz.out) {
+					lz.c <-= ref Rq.Result(out[0:lz.out], lz.rc);
+					if (<-lz.rc == -1)
+						exit;
+				}
+			}
 			if(lz.nbits) {
 				out[0] = byte lz.bits;
 				lz.nbits = 0;
@@ -492,7 +508,8 @@ deflate(lz: ref LZstate)
 			+ bitcost(offtab, lzb.offcount, Noff)
 			+ lzb.excost;
 	
-		lzput(lz, lz.eof && lz.pos == lz.epos, 1);
+		final = lz.eof && lz.pos == lz.epos;
+		lzput(lz, final, 1);
 	
 		if(lz.verbose) {
 			lz.c <-= ref Rq.Info(sys->sprint("block: %d bytes %d entries %d extra bits",

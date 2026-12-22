@@ -119,6 +119,7 @@ TARG=\
 	nmea.dis\
 	gdl90.dis\
 	sdrdsp.dis\
+	nn.dis\
 	garminav.dis\
 	parseman.dis\
 	plumbing.dis\
@@ -310,6 +311,7 @@ SYSMODULES=\
 	nmea.m\
 	gdl90.m\
 	sdrdsp.m\
+	nn.m\
 	garminav.m\
 	pkcs.m\
 	plumbing.m\

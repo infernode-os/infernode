@@ -1,0 +1,9 @@
+# a byte after FE that is past the table: array bounds error
+run	"tcs -f gb2312"
+in	b"\xff\xff\xfe\xfea"
+out	"\ufffd\ufffda"
+status	ok
+# any byte after a lead byte
+run	"tcs -f euc-jp"
+in	b"\xff\xff\xa1\x00\x8f\xb0\x00a"
+status	ok

@@ -133,9 +133,9 @@ parsecomposition(text: string): (ref Composition, string)
 			continue;
 		}
 
-		# "service name mount"
+		# "service name mount [word ...]"
 		if(first == "service") {
-			if(len rest != 2)
+			if(len rest < 2)
 				return (nil, "service needs: name mount");
 			sname := hd rest;
 			smount := hd tl rest;
@@ -143,7 +143,15 @@ parsecomposition(text: string): (ref Composition, string)
 				return (nil, "service: unsafe module name");
 			if(!safemount(smount))
 				return (nil, "service: unsafe mount path");
-			se := ref ServiceEntry(sname, smount, "", nil, 0);
+			params := "";
+			for(pl := tl tl rest; pl != nil; pl = tl pl) {
+				if(!safeparam(hd pl))
+					return (nil, "service: unsafe parameter");
+				if(params != "")
+					params += " ";
+				params += hd pl;
+			}
+			se := ref ServiceEntry(sname, smount, "", nil, 0, params);
 			c.services = se :: c.services;
 			continue;
 		}
@@ -391,7 +399,7 @@ transplant(old, new: ref Composition)
 		ns := hd nl;
 		for(ol := old.services; ol != nil; ol = tl ol) {
 			os := hd ol;
-			if(os.mod != nil && os.name == ns.name && os.mount == ns.mount) {
+			if(os.mod != nil && os.name == ns.name && os.mount == ns.mount && os.params == ns.params) {
 				ns.mod = os.mod;
 				ns.outdir = os.outdir;
 				ns.pid = os.pid;
@@ -452,6 +460,22 @@ findleaf(node: ref LayoutNode, name: string): ref LayoutNode.Leaf
 			return n;
 	}
 	return nil;
+}
+
+# A service's parameter: a word of printing characters that is data to
+# the module and names nothing above where it stands.
+safeparam(s: string): int
+{
+	if(s == nil || len s > 255)
+		return 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c <= ' ' || c == 16r7f)
+			return 0;
+		if(c == '.' && i+1 < len s && s[i+1] == '.')
+			return 0;
+	}
+	return 1;
 }
 
 # Parse "hsplit" or "vsplit"

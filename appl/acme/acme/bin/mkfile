@@ -10,6 +10,7 @@ TARG=\
 
 
 MODULES=\
+	../editor.m\
 
 SYSMODULES=\
 	acmewin.m\
@@ -29,4 +30,5 @@ SYSMODULES=\
 
 DISBIN=$ROOT/acme/dis
 <$ROOT/mkfiles/mkdis
+<$ROOT/mkfiles/mkeditor
 

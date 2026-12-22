@@ -20,6 +20,7 @@ include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
 include "arg.m";
+include "editor.m";
 	arg: Arg;
 include "acmewin.m";
 	win: Acmewin;
@@ -42,7 +43,7 @@ Jwin: module {
 
 stderr: ref Sys->FD;
 ib, ob: ref Iobuf;
-xenithwin: ref Win;
+jwin: ref Win;
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -92,17 +93,17 @@ init(nil: ref Draw->Context, args: list of string)
 	js->deffn("System.print", sys_print);
 	js->deffn("System.readUrl", sys_readurl);
 	js->deffn("System.postUrl", sys_posturl);
-	js->deffn("Xenithwin.writebody", w_writebody);
-	js->deffn("Xenithwin.read", w_read);
-	js->deffn("Xenithwin.name", w_name);
-	js->deffn("Xenithwin.tagwrite", w_tagwrite);
-	js->deffn("Xenithwin.clean", w_clean);
-	js->deffn("Xenithwin.setaddr", w_setaddr);
-	js->deffn("Xenithwin.replace", w_replace);
-	js->deffn("Xenithwin.select", w_select);
-	js->deffn("Xenithwin.readall", w_readall);
+	js->deffn(WINOBJ+".writebody", w_writebody);
+	js->deffn(WINOBJ+".read", w_read);
+	js->deffn(WINOBJ+".name", w_name);
+	js->deffn(WINOBJ+".tagwrite", w_tagwrite);
+	js->deffn(WINOBJ+".clean", w_clean);
+	js->deffn(WINOBJ+".setaddr", w_setaddr);
+	js->deffn(WINOBJ+".replace", w_replace);
+	js->deffn(WINOBJ+".select", w_select);
+	js->deffn(WINOBJ+".readall", w_readall);
 	{
-		xenithwin = w := Win.wnew();
+		jwin = w := Win.wnew();
 		w.wname("Jwin");
 		(nil, err) := js->evalscript(jslex->utf16(array of byte code), "Jwin");
 		ob.flush();
@@ -155,53 +156,53 @@ sys_posturl(a: array of string): string
 
 w_writebody(a: array of string): string
 {
-	xenithwin.wwritebody(cat(a));
+	jwin.wwritebody(cat(a));
 	return "";
 }
 
 w_read(a: array of string): string
 {
-	return xenithwin.wread(int arg0(a, 0), int arg0(a, 1));
+	return jwin.wread(int arg0(a, 0), int arg0(a, 1));
 }
 
 w_name(a: array of string): string
 {
-	xenithwin.wname(arg0(a, 0));
+	jwin.wname(arg0(a, 0));
 	return "";
 }
 
 w_tagwrite(a: array of string): string
 {
-	xenithwin.wtagwrite(arg0(a, 0));
+	jwin.wtagwrite(arg0(a, 0));
 	return "";
 }
 
 w_clean(nil: array of string): string
 {
-	xenithwin.wclean();
+	jwin.wclean();
 	return "";
 }
 
 w_setaddr(a: array of string): string
 {
-	return string xenithwin.wsetaddr(arg0(a, 0), 1);
+	return string jwin.wsetaddr(arg0(a, 0), 1);
 }
 
 w_replace(a: array of string): string
 {
-	xenithwin.wreplace(arg0(a, 0), arg0(a, 1));
+	jwin.wreplace(arg0(a, 0), arg0(a, 1));
 	return "";
 }
 
 w_select(a: array of string): string
 {
-	xenithwin.wselect(arg0(a, 0));
+	jwin.wselect(arg0(a, 0));
 	return "";
 }
 
 w_readall(nil: array of string): string
 {
-	return xenithwin.wreadall();
+	return jwin.wreadall();
 }
 
 postnote(t: int, pid: int, note: string): int
@@ -236,13 +237,13 @@ doexec(cmd: string): int
 	"Del" or "Delete" =>
 		return -1;
 	}
-	(r, err) := js->callfn("Xenithwin.onexec", array[] of {cmd, a});
+	(r, err) := js->callfn(WINOBJ+".onexec", array[] of {cmd, a});
 	return taken(r, err);
 }
 
 dolook(s: string): int
 {
-	(r, err) := js->callfn("Xenithwin.onlook", array[] of {s});
+	(r, err) := js->callfn(WINOBJ+".onlook", array[] of {s});
 	return taken(r, err);
 }
 

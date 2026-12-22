@@ -3,10 +3,13 @@ implement Win;
 include "sys.m";
 include "draw.m";
 include "workdir.m";
+include "editor.m";
 include "sh.m";
+include "env.m";
 
 sys : Sys;
 workdir : Workdir;
+env: Env;
 
 OREAD, OWRITE, ORDWR, FORKNS, FORKENV, FORKFD, NEWPGRP, MREPL, FD, UTFmax, pctl, open, read, write, fprint, sprint, fildes, bind, dup, byte2char, utfbytes : import sys;
 
@@ -21,64 +24,43 @@ PNPROC, PNGROUP : con iota;
 stdout, stderr : ref FD;
 
 drawctxt : ref Draw->Context;
+finish : chan of int;
 
 Lock : adt {
-		cnt : int;
-		chann : chan of int;
+		c : chan of int;
 
 		init : fn() : ref Lock;
 		lock : fn(l : self ref Lock);
 		unlock : fn(l : self ref Lock);
 };
 
-lc, uc : chan of ref Lock;
-lockpid : int;
-
 init(ctxt : ref Draw->Context, argl : list of string)
 {
 	sys = load Sys Sys->PATH;
 	workdir = load Workdir Workdir->PATH;
+	env = load Env Env->PATH;
 	drawctxt = ctxt;
 	stdout = fildes(1);
 	stderr = fildes(2);
-	lc = chan of ref Lock;
-	uc = chan of ref Lock;
-	spawn lockmgr();
 	debuginit();
-	main(argl);
-}
-
-lockmgr()
-{
-	l : ref Lock;
-
-	lockpid = pctl(0, nil);
-	for (;;) {
-		alt {
-			l = <- lc =>
-				if (l.cnt++ == 0)
-					l.chann <-= 1;
-			l = <- uc =>
-				if (--l.cnt > 0)
-					l.chann <-= 1;
-		}
-	}
+	finish = chan[1] of int;
+	spawn main(argl);
+	<-finish;
 }
 
 Lock.init() : ref Lock
 {
-	return ref Lock(0, chan of int);
+	return ref Lock(chan[1] of int);
 }
 
 Lock.lock(l : self ref Lock)
 {
-	lc <-= l;
-	<- l.chann;
+	l.c <-= 1;
 }
 
 Lock.unlock(l : self ref Lock)
 {
-	uc <-= l;
+	<-l.c;
 }
 
 dlock : ref Lock;
@@ -162,6 +144,8 @@ typing : array of byte;
 ntypeb : int;
 ntyper : int;
 ntypebreak : int;
+name : string;
+ctlfd : ref FD;
 
 Q : adt {
 	l : ref Lock;
@@ -181,18 +165,12 @@ newevent(n : int) : ref Event
 
 main(argv : list of string)
 {
-	spawn main1(argv);
-	exit;
-}
-
-main1(argv : list of string)
-{
 	program : list of string;
-	fd, ctlfd, eventfd, addrfd, datafd : ref FD;
+	fd, eventfd, addrfd, datafd : ref FD;
 	id : int;
 	c : chan of int;
-	name : string;
 
+	sys->pctl(Sys->NEWPGRP, nil);
 	q.l = Lock.init();
 	blank = newevent(2);
 	blank.c1 = 'M';
@@ -229,7 +207,7 @@ main1(argv : list of string)
 				name += "_" + hd argl;
 		}
 	}
-	if(bind("#|", "/dev/acme", MREPL) < 0)
+	if(bind("#|", "/dev/"+EDITOR, MREPL) < 0)
 		error("pipe");
 	ctlfd = open("/chan/new/ctl", ORDWR);
 	buf := array[12] of byte;
@@ -237,6 +215,7 @@ main1(argv : list of string)
 		error("ctl");
 	id = int string buf;
 	buf = nil;
+	env->setenv(EDITOR+"win", string id);
 	b := sprint("/chan/%d/tag", id);
 	fd = open(b, OWRITE);
 	write(fd, array of byte " Send Delete", 12);
@@ -257,9 +236,9 @@ main1(argv : list of string)
 	# if(pgrpfd == nil)
 	#	fprint(stdout, "warning: win can't open notepg: %r\n");
 	c <-= 1;
-	fd = open("/dev/acme/data", ORDWR);
+	fd = open("/dev/"+EDITOR+"/data", ORDWR);
 	if(fd == nil)
-		error("/dev/acme/data");
+		error("/dev/"+EDITOR+"/data");
 	wd  := workdir->init();
 	# b = sprint("name %s/-%s\n0\n", wd, name);
 	b = sprint("name %s/-%s\n", wd, name);
@@ -284,7 +263,7 @@ run(argv : list of string, id : int, c : chan of int)
 	c <-= pctl(0, nil);
 	<-c;
 	pctl(FORKNS, nil);
-	if(bind("/dev/acme/data1", "/dev/cons", MREPL) < 0){
+	if(bind("/dev/"+EDITOR+"/data1", "/dev/cons", MREPL) < 0){
 		fprint(stderr, "can't bind /dev/cons: %r\n");
 		exit;
 	}
@@ -299,8 +278,8 @@ run(argv : list of string, id : int, c : chan of int)
 	dup(fd1.fd, 2);
 	fd0 = fd1 = nil;
 	b := sprint("/chan/%d", id);
-	if(bind(b, "/dev/acme", MREPL) < 0)
-		error("bind /dev/acme");
+	if(bind(b, "/dev/"+EDITOR, MREPL) < 0)
+		error("bind /dev/"+EDITOR);
 	if(bind(sprint("/chan/%d/consctl", id), "/dev/consctl", MREPL) < 0)
 	 	error("bind /dev/consctl");
 	exec(hd argv, argv);
@@ -320,8 +299,8 @@ error(s : string)
 	if(pid)
 		postnote(PNGROUP, pid, s);
 		# write(pgrpfd, array of byte "hangup", 6);
-	postnote(PNPROC, lockpid, s);
 	postnote(PNGROUP, parentpid, s);
+	finish <-= 1;
 	exit;
 }
 
@@ -509,7 +488,7 @@ stdoutx(fd1 : ref FD, afd : ref FD, dfd : ref FD)
 	hold = array[UTFmax] of byte;
 	npart = 0;
 	for(;;){
-		n = read(fd1, buf[npart:], 8192);
+		n = read(fd1, buf[npart:], 8192-UTFmax);
 		if(n < 0)
 			error(nil);
 		if(n == 0)
@@ -544,6 +523,7 @@ stdoutx(fd1 : ref FD, afd : ref FD, dfd : ref FD)
 		}
 		if(n > 0){
 			hold[0:] = buf[n:n+npart];
+			n = label(buf, n);
 			buf[n] = byte 0;
 			q.l.lock();
 			str := sprint("#%d", q.p);
@@ -559,6 +539,35 @@ stdoutx(fd1 : ref FD, afd : ref FD, dfd : ref FD)
 			buf[0:] = hold[0:npart];
 		}
 	}
+}
+
+label(b : array of byte, n : int) : int
+{
+	for (el := n-1; el >= 0; el--)
+		if (int b[el] == 16r07)
+			break;
+	if (el < 0)
+		return n;
+	
+	for (sl := el-3; sl >= 0; sl--)
+		if (int b[sl]==16r1B && int b[sl+1]==']' && int b[sl+2]==';')
+			break;
+	if (sl < 0)
+		return n;
+	
+	l := "";
+	for (ni := el-2; ni >= sl; ni--)
+		if (int b[ni]=='/' && int b[ni+1]=='-')
+			break;
+	if (ni >= sl)
+		l = sprint("name %s\n", string b[sl+3:el]);
+	else
+		l = sprint("name %s/-%s\n", string b[sl+3:el], name);
+	al := array of byte l;
+	write(ctlfd, al, len al);
+
+	b[sl:] = b[el+1:n];
+	return n - (el+1-sl);
 }
 
 delete(e : ref Event) : int
@@ -636,25 +645,27 @@ addtype(c : int, p0 : int, b : array of byte, nb : int, nr : int)
 
 sendtype(fd0 : ref FD, raw : int)
 {
-	i, n, nr : int;
-
 	while(ntypebreak){
 		brkc := 0;
-		for(i=0; i<ntypeb; i++)
+		i := 0;
+		while(i<ntypeb){
 			if(typing[i]==byte '\n' || typing[i]==byte 16r04){
-				n = i + (typing[i] == byte '\n');
+				n := i + (typing[i] == byte '\n');
 				i++;
 				if(write(fd0, typing, n) != n)
 					error("sending to program");
-				nr = nrunes(typing, i);
+				nr := nrunes(typing, i);
 				if (!raw)
 					q.p += nr;
 				ntyper -= nr;
 				ntypeb -= i;
 				typing[0:] = typing[i:i+ntypeb];
+				i = 0;
 				ntypebreak--;
 				brkc = 1;
-			}
+			}else
+				i++;
+		}
 		if (!brkc) {
 			fprint(stdout, "no breakchar\n");
 			ntypebreak = 0;

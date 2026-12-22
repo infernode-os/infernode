@@ -155,7 +155,14 @@ vers: int;
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
 
 # Buffered channel for async shadow dir cleanup; asyncexec sends PID when done.
-cleanupchan: chan of int;
+# Reclaim, with linger set, waits until the call's process group is empty:
+# a spawn call's subagents live in name spaces built on its shadows.
+Reclaim: adt {
+	pid:	int;
+	linger:	int;
+	ack:	chan of int;	# linger: sent to once the group is watched
+};
+cleanupchan: chan of ref Reclaim;
 # `activity create` plus the following activity-list read is one allocation
 # transaction. The long-lived dispatcher owns its serialization (INFR-362).
 taskcreatelock: chan of int;
@@ -204,6 +211,7 @@ TOOL_PATHS := array[] of {
 	# Execution
 	("exec",    "/dis/veltro/tools/exec.dis"),
 	("launch",  "/dis/veltro/tools/launch.dis"),
+	("spawn",   "/dis/veltro/tools/spawn.dis"),
 	# UI
 	("xenith",  "/dis/veltro/tools/xenith.dis"),
 	("present", "/dis/veltro/tools/present.dis"),
@@ -419,7 +427,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# Shadow dirs left by a previous session (crash or kill) are swept by
 	# shadowcleanloop when it starts; the current session's are cleaned
 	# per invocation by the same proc.
-	cleanupchan = chan[32] of int;
+	cleanupchan = chan[32] of ref Reclaim;
 	taskcreatelock = chan[1] of int;
 	manifestgate = chan[1] of int;
 	evpostc = chan[4] of string;
@@ -1463,8 +1471,8 @@ argstring(b: array of byte): string
 }
 
 # The call's proc holds nothing of the server's connection (its answer
-# goes by answerc): a call that outlives the server would otherwise
-# keep the server's end
+# goes by answerc): a call that outlives the server, as a spawn call
+# with a scheduled subagent does, would otherwise keep the server's end
 # of the mount open, and what was mounted on it would wait for ever
 # where it should be told the server has gone.
 asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
@@ -1513,7 +1521,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(enverr != nil) {
 		setresult(ti, c, "error: " + enverr);
 		replyerr(cr, "cannot isolate tool environment");
-		cleanupchan <-= mypid;
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1537,7 +1545,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(ti.name != "exec" && sys->pctl(Sys->NODEVS, nil) < 0) {
 		setresult(ti, c, "error: cannot disable device attachment");
 		replyerr(cr, "cannot disable device attachment");
-		cleanupchan <-= mypid;
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1551,7 +1559,7 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0) {
 		setresult(ti, c, "error: cannot bind activity tool service");
 		replyerr(cr, "cannot bind activity tool service");
-		cleanupchan <-= mypid;
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1564,7 +1572,19 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	if(nserr != nil) {
 		setresult(ti, c, "error: namespace restriction failed: " + nserr);
 		replyerr(cr, "namespace restriction failed");
-		cleanupchan <-= mypid;
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
+		releasetaskcreate(locked);
+		return;
+	}
+	# A spawn call is the parent of the subagents it starts: they, and
+	# all they start, are in process groups below this one, made here
+	# once the call's own servers (its scratch and overlays, which must
+	# outlive them) have been started in the server's.
+	linger := ti.name == "spawn";
+	if(linger && sys->pctl(Sys->NEWPGRP, nil) < 0) {
+		setresult(ti, c, "error: cannot create process group");
+		replyerr(cr, "cannot create process group");
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
@@ -1581,7 +1601,17 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, data: string)
 	# leak: nothing else knows those directories exist, and the startup
 	# sweep only runs on the next process.  The client has already been
 	# replied to above, so blocking here delays only this proc's exit.
-	cleanupchan <-= mypid;
+	#
+	# A spawn call's are kept while anything of the call is left: a
+	# subagent it scheduled runs in a name space built on them, and with
+	# them gone had no file it could name.  The cleanup proc watches the
+	# call's group and reclaims when its last process has gone.
+	if(linger) {
+		ack := chan of int;
+		cleanupchan <-= ref Reclaim(mypid, 1, ack);
+		<-ack;
+	} else
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 }
 
 rf(f: string): string
@@ -1737,11 +1767,33 @@ shadowcleanloop()
 	# late, and whoever started it and then used it found no /tool.
 	cleanshadows();
 	for(;;) {
-		pid := <-cleanupchan;
+		r := <-cleanupchan;
+		if(r == nil)
+			break;
 		# A fork that failed gave no pid: nothing was made to remove.
-		if(pid > 0)
-			removepidshadows(pid);
+		# (It was sent as it came, -1, which ended this loop: no
+		# shadow was reclaimed again.)
+		if(r.pid <= 0)
+			continue;
+		if(r.linger)
+			spawn reclaimwhengone(r);
+		else
+			removepidshadows(r.pid);
 	}
+}
+
+# Reclaim a call's shadows once its process group has no process left
+# (prog(3)'s grpwait).  The call waits for ack: the file must be open
+# before the group's leader has gone.
+reclaimwhengone(r: ref Reclaim)
+{
+	fd := sys->open(sys->sprint("/prog/%d/grpwait", r.pid), Sys->OREAD);
+	r.ack <-= 1;
+	if(fd != nil) {
+		buf := array[64] of byte;
+		sys->read(fd, buf, len buf);
+	}
+	removepidshadows(r.pid);
 }
 
 # Ensure a directory exists
@@ -2880,6 +2932,15 @@ applynsrestriction(invokedtool: string): string
 	#   - /dis/veltro/tools restricted to registered .dis files (step 2)
 	# sh.dis appears ONLY if exec was explicitly passed by the caller.
 	toolnames := invokedtool :: nil;
+	# spawn delegates. Its children load their tools from /dis/veltro/tools
+	# when it runs, in namespaces forked from this one and narrowed to each
+	# child's spec; so the spawn invocation holds the delegation budget's
+	# authority, and only that (INFR-486). A tool outside the budget is not
+	# in this namespace for a child to load.
+	if(invokedtool == "spawn")
+		for(cb := childbudget(); cb != nil; cb = tl cb)
+			if(!strlist_contains(toolnames, hd cb))
+				toolnames = hd cb :: toolnames;
 	# Merge extpaths (from -p flags) and boundpaths (from runtime bindpath ctl).
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
@@ -2905,6 +2966,12 @@ applynsrestriction(invokedtool: string): string
 			allpaths = "/mnt/wallet" :: allpaths;
 	for(tn := toolnames; tn != nil; tn = tl tn)
 		allpaths = addtoolpaths(allpaths, hd tn);
+	# The install's audit sink, for the spawn tool to hand to each
+	# subagent: the append file alone.  Seen from here it can be found;
+	# from inside the call's name space it could not, so a subagent's
+	# work was never recorded, required or not.
+	if(invokedtool == "spawn" && sys->stat(Audit->LOGFILE).t0 >= 0)
+		allpaths = addpath(allpaths, Audit->LOGFILE);
 	writepaths := genwritepaths();
 	if(invokedtool == "exec")
 		writepaths = execwritepaths();
@@ -2940,6 +3007,12 @@ addtoolpaths(paths: list of string, tool: string): list of string
 		return addpath(paths, "/mnt/fractal");
 	"man" =>
 		return addpath(paths, "/mnt/man");
+	"spawn" =>
+		# Each child's own model session, opened (/mnt/llm/new) before
+		# the child's namespace is narrowed; the child keeps only its
+		# open files.  Without it no child had a model, and every spawn
+		# failed "LLM returned empty response".
+		return addpath(paths, "/mnt/llm");
 	"limbo" =>
 		# The model it asks, and the compiler and interfaces its compile
 		# gate needs (without them the gate could not run).
@@ -3139,8 +3212,8 @@ Serve:
 
 			Qmetaaudit =>
 				# Whether this install requires auditing (Audit->ONFILE,
-				# a file of the host's), for a call, whose name space
-				# has no /usr to look in.
+				# a file of the host's), for the spawn tool, whose name
+				# space has no /usr to look in.
 				av := "off";
 				if(sys->stat(Audit->ONFILE).t0 >= 0)
 					av = "required";
@@ -3400,7 +3473,7 @@ Serve:
 
 			* =>
 				# Tool ctl writes - execute asynchronously to avoid blocking serveloop.
-				# Long-running tools (e.g. limbo asking a model) can take
+				# Long-running tools (e.g. spawn with multi-step LLM) can take
 				# tens of seconds. Running them inline blocks ALL 9P traffic,
 				# which starves Xenith's row.qlock and freezes the UI.
 				# The Write reply is deferred until exec completes, so the
@@ -3599,7 +3672,7 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		c.data = array of byte ns;
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
-	cleanupchan <-= mypid;
+	cleanupchan <-= ref Reclaim(mypid, 0, nil);
 }
 
 #
@@ -3773,7 +3846,7 @@ Loop:
 	}
 	if(mypid < 0)
 		return;
-	cleanupchan <-= mypid;
+	cleanupchan <-= ref Reclaim(mypid, 0, nil);
 	# the pipe's reader and this proc: the export hangs up when they go
 	fd := sys->open(sys->sprint("/prog/%d/ctl", mypid), Sys->OWRITE);
 	if(fd != nil)

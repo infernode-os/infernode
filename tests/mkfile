@@ -138,10 +138,13 @@ TARG=\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	spawn_budget_test.dis\
 	spawnfake.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
+	spawn_exec_test.dis\
 	syscall_edge_test.dis\
+	spawn_schedule_test.dis\
 	imap_test.dis\
 	jit_bounds_test.dis\
 	jit_real_test.dis\
@@ -382,6 +385,8 @@ TARG=\
 	veltro_child_test.dis\
 	newns_test.dis\
 	newns_root_test.dis\
+	subagent_edge_test.dis\
+	subagent_tool.dis\
 	veltro_test.dis\
 	veltro_tools_test.dis\
 	veltro_edit_test.dis\
@@ -408,6 +413,7 @@ TARG=\
 	wmsrv_zorder_test.dis\
 	wpa_test.dis\
 	wstat_nulldir_test.dis\
+	spawn_helpers_test.dis\
 	shell_tool_test.dis\
 	fractal_tool_test.dis\
 	secstore_client_test.dis\
@@ -701,6 +707,13 @@ tooluse_test.dis: tooluse_test.b $ROOT/module/agentlib.m
 # tooldoc_test needs -I for appl/veltro (tool.m)
 tooldoc_test.dis: tooldoc_test.b $ROOT/module/agentlib.m
 	limbo -I$ROOT/module -I$ROOT/appl/veltro -gw tooldoc_test.b
+
+# subagent_edge_test and its tool need -I for appl/veltro/{subagent,tool}.m
+subagent_edge_test.dis: subagent_edge_test.b $ROOT/appl/veltro/subagent.m $ROOT/appl/veltro/tool.m
+	limbo -I$ROOT/module -I$ROOT/appl/veltro -gw subagent_edge_test.b
+
+subagent_tool.dis: subagent_tool.b $ROOT/appl/veltro/tool.m
+	limbo -I$ROOT/module -I$ROOT/appl/veltro -gw subagent_tool.b
 
 # tool_schema_test (INFR-126) needs -I for appl/veltro/{agentlib,tool}.m
 tool_schema_test.dis: tool_schema_test.b $ROOT/module/agentlib.m $ROOT/appl/veltro/tool.m

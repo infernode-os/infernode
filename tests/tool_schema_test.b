@@ -61,7 +61,7 @@ TOOLS := array[] of {
 	"keyring",  "launch",  "limbo",    "list",     "man",
 	"memory",   "mount",   "payfetch", "plan",     "present",
 	"read",     "say",     "search",   "shell",
-	"task",     "todo",    "vision",   "wallet",
+	"spawn",    "task",    "todo",     "vision",   "wallet",
 	"webfetch", "websearch","wiki",    "write",    "xenith",
 };
 

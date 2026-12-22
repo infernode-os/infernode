@@ -1194,7 +1194,7 @@ collect(c: ref Call): string
 tooltimeout(name: string): int
 {
 	case str->tolower(name) {
-	"limbo" or "wiki" or "agent" =>
+	"limbo" or "spawn" or "wiki" or "agent" =>
 		return LLM_READ_TIMEOUT;
 	}
 	return TOOL_TIMEOUT;

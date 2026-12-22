@@ -706,6 +706,7 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	csv.m\
 
 DISBIN=$ROOT/dis/tests
 

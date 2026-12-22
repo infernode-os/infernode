@@ -802,7 +802,7 @@ consoles'.
 | `q` | panic | `l` | main pool, by allocation site |
 | `S` | the screen, as shaded characters | `x` | xalloc |
 | `D` | the screen, as hex (slow) | `f` | open files of process 6 |
-| `\|` | toggle: one `Ctrl-T` suffices from now on | | |
+| `\|` | toggle: one `Ctrl-T` suffices from now on | `n` | mounts, and the calls on each with no answer |
 
 From a script: `printf '\x14\x14r' > /dev/ttyUSB0` reboots a board that
 no longer answers anything else.

@@ -2156,6 +2156,13 @@ progexit(void)
 
 	if(*estr == '\0' && r->flags & Pkilled)
 		estr = "killed";
+	/*
+	 * A killed Prog that raised on its way out (a call the kill cut
+	 * short gave it nothing, and it used it) is a killed one: it was
+	 * reported broken and kept, its whole heap with it.
+	 */
+	if(r->flags & Pkilled && up->env->debug == nil)
+		broken = 0;
 
 	m = R.M->m;
 	if(broken)

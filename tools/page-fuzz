@@ -1518,7 +1518,7 @@ def main():
 	if args.S:
 		# a console's text with fault traces, their stacks as source lines
 		for l in open(args.S, errors='replace'):
-			print('\n'.join('\t' + x if x != l.rstrip() else x for x in mapstack([l.rstrip()])))
+			print('\n'.join('\t' + x if x != l.rstrip() else x for x in mapstack([re.sub(r'^stack ', '', l.rstrip())])))
 		return 0
 	if args.g is not None:
 		cd = os.path.join(CASES, 'g%d' % args.g)

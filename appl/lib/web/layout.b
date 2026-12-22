@@ -67,10 +67,12 @@ init(d: ref Display): string
 	wordbreak = load Wordbreak Wordbreak->PATH;	# (without it, Thai breaks only at spaces)
 	hyphen = load Hyphen Hyphen->PATH;	# (without it, hyphens: auto is manual)
 	bidi = load Bidi Bidi->PATH;
-	if(bidi != nil && bidi->init() != nil)
-		bidi = nil;
-	if(dom == nil || css == nil || style == nil || fonts == nil || math == nil)
+	if(dom == nil || css == nil || style == nil || fonts == nil || math == nil || bidi == nil)
 		return sys->sprint("cannot load modules: %r");
+	# every line asks it what joins: without its table each page raised
+	# "module not loaded", and nothing said which
+	if((berr := bidi->init()) != nil)
+		return "bidi: " + berr;
 	display = d;
 	if((err := style->init()) != nil)
 		return err;

@@ -352,6 +352,46 @@ def names(r):
 
 
 @kind
+def filepat(r):
+	"""filepat(2) by sh-std's ~: patterns and names of few characters, and some that a matcher which tries every way would not finish"""
+	alpha = "ab" + r.choice(["é", "*", "[", "-", "\\", "]"])
+	els, pat = [], ""
+	for _ in range(r.randint(0, 6)):
+		k = r.random()
+		if k < .3:
+			els.append(None)
+			pat += "*"
+		elif k < .4:
+			els.append(lambda c: True)
+			pat += "?"
+		elif k < .6:
+			neg = r.random() < .3
+			rs, t = [], ""
+			for _ in range(r.randint(1, 3)):
+				a, b = r.choice("abcxé" + alpha[2] * 2), r.choice("abcxé")
+				if r.random() < .6 or a > b:
+					b = a
+				rs.append((a, b))
+				t += ("\\" + a if a in "-]\\" else a) + ("-" + b if a != b else "")
+			els.append(lambda c, rs=rs, neg=neg: any(a <= c <= b for a, b in rs) != neg)
+			pat += "[" + "^" * neg + t + "]"
+		else:
+			c = r.choice(alpha)
+			els.append(lambda x, c=c: x == c)
+			pat += "\\" + c if c in "*?[\\" or r.random() < .1 else c
+	if r.random() < .05:
+		els = [None, lambda c: c == "a"] * r.randint(6, 12) + [lambda c: c == "z"]
+		pat = "*a" * (len(els) // 2) + "z"
+		name = "a" * 60 + r.choice(["", "z"])
+	else:
+		name = "".join(r.choice(alpha) for _ in range(r.randint(0, 7)))
+	at = {0}
+	for e in els:
+		at = {j for i in at for j in range(i, len(name) + 1)} if e is None else {i + 1 for i in at if i < len(name) and e(name[i])}
+	return Case("load std; if {~ %s %s} {echo yes} {echo no}" % (q(name), q(pat)), want=b"yes\n" if len(name) in at else b"no\n", ok=True)
+
+
+@kind
 def strings(r):
 	b = b"".join(r.choice([word(r, 90, punct=0).encode(), bytes([r.choice([0, 1, 7, 10, 13, 127])]) * r.randint(1, 3), b"abc def"])
 		for _ in range(r.randint(0, 9)))

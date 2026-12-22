@@ -112,6 +112,48 @@ testSparseSort(t: ref T)
 # taken are those where an index read or written is there, in the
 # specification's order (a random comparison with V8, at lengths it
 # finishes, agreed on 3300 splices).
+# what tools/js-fuzz found, each against Node's answer: the first few
+# ended the engine ("array bounds error", "mpdiv: divide by zero", no
+# memory left) rather than giving one
+testFuzzed(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	try := "(f => { try { return String(f()) } catch(e) { return e.name } })";
+	cases := array[] of {
+		("() => decodeURI('%E4%A')", "URIError", "an escape cut short"),
+		("() => decodeURIComponent('%F0%9F%98%8')", "URIError", "one cut short further on"),
+		("() => decodeURIComponent('%F0%9F%98%80') == '\\u{1f600}'", "true", "a whole one"),
+		("() => new Uint8Array(4).indexOf(0, 2147483648)", "-1", "a typed array looked in from past an int"),
+		("() => new Uint8Array(4).includes(0, 2147483648)", "false", "and asked"),
+		("() => BigInt.asUintN(8.64e15, 5n)", "5", "more bits than there are"),
+		("() => BigInt.asIntN(8.64e15, -7n)", "-7", "the same, signed"),
+		("() => BigInt.asUintN(8.64e15, -1n)", "RangeError", "a number nothing holds"),
+		("() => [BigInt.asUintN(64, -1n), BigInt.asIntN(8, 255n), BigInt.asIntN(8, 128n), BigInt.asIntN(8, -129n)]", "18446744073709551615,-1,-128,127", "bits that count"),
+		("() => /(?:){99999999999}/.exec('ab').index", "0", "nothing, a great many times"),
+		("() => /(a|){5000}b/.exec('aab')[0]", "aab", "something or nothing, many times"),
+		("() => { var n = 0; function f() { n++ } try { f() = (n = 5) } catch(e) { return e.name + n } }", "ReferenceError1", "a call assigned to"),
+		("() => { function f() {} for(f() of [1]); }", "ReferenceError", "and in a for"),
+		("() => (function(a = function*() { yield 1 }) { return a().next().value })()", "1", "yield in a function in a parameter"),
+		("() => Function('async function g(a = async () => { await 1 }) {}') && 1", "1", "await in one"),
+		("() => (class A { constructor() { } m() { } }).toString()", "class A { constructor() { } m() { } }", "a class's text"),
+		("() => Object.getOwnPropertyNames(new String(''))", "length", "an empty String's keys"),
+		("() => [...'\\ud83d\\ude00'.matchAll()].map(m => m.index)", "0,1,2", "matchAll by units with no u"),
+		("() => 1/(-0 >>> 0) + 1/[...new Set([-0])][0] + 1/new Date(-864e5).getUTCHours()", "Infinity", "no -0"),
+		("() => JSON.stringify([1], null, -2147483649)", "[1]", "an indent below an int's range"),
+		("() => { var v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, NaN); return v.getInt32(0) }", "2146959360", "a NaN's bytes"),
+		("() => [2 ** -24, 5e-324, 0.1, 1/3, 2 ** -44]", "5.960464477539063e-8,5e-324,0.1,0.3333333333333333,5.684341886080802e-14", "the fewest digits that are the number"),
+		("() => new Date(0).setUTCMonth(1, 2, Symbol())", "2764800000", "arguments past the last"),
+	};
+	for(i := 0; i < len cases; i++) {
+		(src, want, what) := cases[i];
+		t.assertseq(ev(js, try + "(" + src + ")"), want, what);
+	}
+	ms := sys->millisec() - t0;
+	t.assert(ms < 5000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
 testSparseSplice(t: ref T)
 {
 	js := realm(t);
@@ -550,6 +592,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Jit", testJit);
 	run("JitInline", testJitInline);
 	run("JitVerify", testJitVerify);
+	run("Fuzzed", testFuzzed);
 	run("Errors", testErrors);
 	run("Jobs", testJobs);
 	run("HostFunctions", testHostFunctions);

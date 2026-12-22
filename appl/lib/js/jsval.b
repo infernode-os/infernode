@@ -1045,11 +1045,14 @@ ownkeys(h: int): array of int
 	if(okind[h] == Kmodns)
 		return modnsownkeys(h);
 	extra := 0;	# a String object's characters, a typed array's elements
+	isstr := 0;	# a String object ("" too), which has a length
 	if(okind[h] == Kprim)
 		pick d := odata[h] {
 		Prim =>
-			if(d.v.t == Tstr)
+			if(d.v.t == Tstr) {
 				extra = slen[d.v.x];
+				isstr = 1;
+			}
 		}
 	if(okind[h] == Ktyped)
 		extra = typedlen(h);
@@ -1064,7 +1067,7 @@ ownkeys(h: int): array of int
 				ne++;
 		nstr := 0;
 		nsym := 0;
-		lenkey := okind[h] == Karray || extra > 0 && okind[h] == Kprim;
+		lenkey := okind[h] == Karray || isstr;
 		if(lenkey)
 			nstr++;
 		plain := 1;
@@ -1118,7 +1121,7 @@ ownkeys(h: int): array of int
 	idx: list of (real, int);
 	strs: list of int;
 	syms: list of int;
-	if(okind[h] == Karray || extra > 0 && okind[h] == Kprim)
+	if(okind[h] == Karray || isstr)
 		strs = alength :: strs;
 	for(i = 0; i < sh.n; i++) {
 		k := sh.keys[i];
@@ -1491,6 +1494,19 @@ numstr(x: real): string
 	}
 	for(; digits == nil && p <= 17; p++) {
 		s := sys->sprint("%.*e", p - 1, x);
+		if(p == 16 && decimal(s) != x) {
+			# below a power of two reals are half as far apart: the
+			# nearest sixteen digits may miss it and the next above
+			# not (2 ** -24)
+			for(i := 0; i < len s && s[i] != 'e'; i++)
+				;
+			if(i < len s && s[i-1] >= '0' && s[i-1] < '9') {
+				up := s;
+				up[i-1]++;
+				if(decimal(up) == x)
+					s = up;
+			}
+		}
 		(d, ex) := splitexp(s);
 		if(decimal(s) == x || p == 17) {
 			digits = d;

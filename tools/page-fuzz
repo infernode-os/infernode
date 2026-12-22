@@ -843,10 +843,16 @@ class Result:
 		self.faults = []	# emu -E's: (text, stack), caught or not
 		self.raised = None	# (module, pc) where a Broken Prog's exception was raised
 
+# the interpreter is several times slower than compiled code: a page of
+# three megabytes of text a letter to a line is 10 s in the one and 90
+# in the other, and hangs in neither
+def slower(mode):
+	return 3 if mode == 'c0' else 1
+
 def runlist(listfile, mode, asan, noscripts, limit, total):
 	"""run emu on a list; yield (event, id, result) as pages finish"""
 	emu = emupath(asan)
-	args = [emu, '-D', '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
+	args = [emu, '-D', '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
 	if noscripts:
 		args.append('-n')
 	args.append('/' + os.path.relpath(listfile, ROOT))
@@ -890,7 +896,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	res = None
 	last = time.time()
 	start = time.time()
-	idle = limit / 1000.0 + 20
+	idle = limit * slower(mode) / 1000.0 + 20
 	i = 0
 	while True:
 		with lock:
@@ -1267,7 +1273,7 @@ def runone(casedir, mode, asan, noscripts, limit):
 	if viahttp and HTTPPORT is None:
 		starthttp()
 	open(lst, 'w').write('%s %s %s %s %s\n' % (id, caseurl(casedir, url, viahttp), w, h, seed))
-	for ev, cid, res in runlist(lst, mode, asan, noscripts, limit, limit / 1000.0 + 60):
+	for ev, cid, res in runlist(lst, mode, asan, noscripts, limit, limit * slower(mode) / 1000.0 + 60):
 		return res
 	return None
 
@@ -1321,7 +1327,7 @@ def repeat(casedir, n, args, modes):
 			with open(lst, 'w') as o:
 				for i in ids:
 					o.write('%d %s %s %s %s\n' % (i, caseurl(cd, url, viahttp), w, h, seed))
-			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(ids) * (args.t / 1000.0 + 5) + 60):
+			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(ids) * (args.t * slower(mode) / 1000.0 + 5) + 60):
 				with lock:
 					done[0] += 1
 					if res.kind:
@@ -1415,7 +1421,7 @@ def worker(j, seeds, args, modes, stats, lock, deadline):
 					f.write('%d %s %d %d %d\n' % (s, caseurl(os.path.join(bd, str(s)), url, viahttp), w, h, s))
 			seen = set()
 			crashed = None
-			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(pending) * (args.t / 1000.0 + 5) + 60):
+			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(pending) * (args.t * slower(mode) / 1000.0 + 5) + 60):
 				seen.add(cid)
 				with lock:
 					stats['pages'] += 1

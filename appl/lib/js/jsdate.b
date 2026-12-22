@@ -70,7 +70,7 @@ timewithinday(t: real): real
 	r := math->fmod(t, msday);
 	if(r < 0.0)
 		r += msday;
-	return r;
+	return r + 0.0;	# (0, not -0, at midnight before 1970)
 }
 
 daysinyear(y: real): real
@@ -146,7 +146,7 @@ weekday(t: real): real
 	r := math->fmod(day(t) + 4.0, 7.0);
 	if(r < 0.0)
 		r += 7.0;
-	return r;
+	return r + 0.0;
 }
 
 hourfromtime(t: real): real
@@ -392,9 +392,11 @@ dateset(this: V, a, n: int, nil: V, f: int): V
 	utc := which >= 10;
 	w := which % 10;
 	args := array[4] of {* => nan};
-	for(i := 0; i < n && i < 4; i++)
-		args[i] = tonumber(vs[a+i]);
 	given := n;
+	if(given > (most := (array[] of {1, 3, 4, 1, 3, 2, 2})[w]))
+		given = most;	# those past what it takes are not looked at
+	for(i := 0; i < given; i++)
+		args[i] = tonumber(vs[a+i]);
 	if(w == 1) {
 		# setFullYear: NaN time becomes +0
 		if(isnan(t))

@@ -1895,6 +1895,8 @@ json_stringify(nil: V, a, n: int, nil: V, nil: int): V
 		k := tointorinf(space);
 		if(k > 10.0)
 			k = 10.0;
+		if(k < 0.0)
+			k = 0.0;	# (below an int's range it came out above it: 240MB of blanks)
 		for(i := 0; i < int k; i++)
 			st.gap[len st.gap] = ' ';
 	} else if(space.t == Tstr) {

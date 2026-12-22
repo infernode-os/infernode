@@ -3259,6 +3259,14 @@ assignpattern(p: ref Node, v: int)
 		freeto(t0);
 	Paren =>
 		assignpattern(x.e, v);
+	Call =>
+		# f() = 1, for(f() of l): not strict code's early error but one
+		# when it is reached (Annex B).  It went round here and
+		# destructure until there was no memory.
+		t0 := cs.tmp;
+		gexpr(p, tmp());
+		e2(Othrowerr, ReferenceError, kstr("invalid assignment target"));
+		freeto(t0);
 	* =>
 		destructure(p, v, 0);
 	}
@@ -4081,6 +4089,8 @@ assign(x: ref Node.Assign, r: int)
 		Paren =>
 			gexpr(x.value, r);
 			assignpattern(x.target, r);
+		Call =>
+			assignpattern(t, r);	# (it fails before the value is looked at)
 		* =>
 			gexpr(x.value, r);
 			assignpattern(x.target, r);
@@ -4705,7 +4715,13 @@ classexpr(c: ref Node.Class, r: int)
 	fidx: int;
 	if(ctor != nil) {
 		fidx = addfuncflags(ctor, Cctor | Cderived * derived | Cclassfields);
-		(hd cs.funcs).name = cname;	# the class's name, not "constructor"
+		fc := hd cs.funcs;
+		fc.name = cname;	# the class's name, not "constructor"
+		# and its text, which toString gives, the class's
+		if(c.end <= len cs.src && c.pos <= c.end) {
+			fc.spos = c.pos;
+			fc.send = c.end;
+		}
 	} else {
 		fidx = defaultctor(derived, c, cname);
 	}

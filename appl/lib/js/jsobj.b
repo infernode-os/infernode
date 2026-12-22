@@ -912,7 +912,7 @@ touint32(v: V): real
 	x = math->fmod(x, 4294967296.0);
 	if(x < 0.0)
 		x += 4294967296.0;
-	return x;
+	return x + 0.0;	# (never -0)
 }
 
 toint32(v: V): int

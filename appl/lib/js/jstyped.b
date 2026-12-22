@@ -442,8 +442,12 @@ setraw(b: array of byte, i, ty: int, v: V, little: int)
 		x = big rtof16(v.n);
 	Tf32 =>
 		x = big math->realbits32(v.n);
+		if(isnan(v.n))
+			x = big 16r7FC00000;	# the NaN browsers write
 	Tf64 =>
 		x = math->realbits64(v.n);
+		if(isnan(v.n))
+			x = big 16r7FF80000 << 32;
 	Tbi64 or Tbu64 =>
 		w := bigwrap(v, 64.0, 1);
 		x = big str(w.x);
@@ -1079,8 +1083,8 @@ taproto_includes(this: V, a, n: int, nil: V, nil: int): V
 	if(l == 0)
 		return vfalse;
 	k := tointorinf(arg(a, n, 1));
-	if(k == inf)
-		return vfalse;
+	if(k >= real l)
+		return vfalse;	# (past an int's range too)
 	if(k < 0.0) {
 		k += real l;
 		if(k < 0.0)
@@ -1099,8 +1103,8 @@ taproto_indexof(this: V, a, n: int, nil: V, nil: int): V
 	if(l == 0)
 		return num(-1.0);
 	k := tointorinf(arg(a, n, 1));
-	if(k == inf)
-		return num(-1.0);
+	if(k >= real l)
+		return num(-1.0);	# (past an int's range too: the index went negative)
 	if(k < 0.0) {
 		k += real l;
 		if(k < 0.0)

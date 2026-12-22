@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+#
+# js-fuzz - grind the JavaScript engine pages' scripts run in (its
+# interpreter and builtins, appl/lib/js) with programs made to break it,
+# against Node.
+#
+#	js-fuzz [-n programs] [-s seed] [-j jobs] [-b batch] [-m c1,c0] [-T secs]
+#		[-f]	# faults alone: no comparing with Node
+#	js-fuzz -g SEED		# print one program
+#	js-fuzz -x SEED		# run one alone, both answers shown
+#
+# A program is forty or so small things, each tried by itself and its
+# answer written out: a builtin called on a value and arguments chosen
+# to be awkward (the ends of the integers, NaN, lone surrogates, holes,
+# an object whose valueOf shortens the array being worked on, a proxy, a
+# detached or resized buffer, a species that lies), regular expressions,
+# syntax put together from pieces and cut about, and programs of
+# generators, classes, destructuring and exceptions.
+#
+# Found, and kept in $ROOT/tmp/js-fuzz: a fault the engine's own code
+# raised (emu -E prints each with its stack, caught or not: "array
+# bounds error", "dereference of nil"), an emulator that stopped or did
+# not finish, and an answer that is not Node's.  Error messages are the
+# engine's own business and are not compared, only which error it is;
+# nor is what the specification leaves open (the last digits of
+# Math.sin).  With no node, faults alone are looked for.  jsfuzz(1) in
+# tests/js is another thing: the compiled tier against the interpreter,
+# which no page uses.
+#
+# Exit status 1 if anything was found.  Needs (cd tests; mk install).
+#
+
+import argparse, os, random, re, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = os.path.join(ROOT, 'tmp', 'js-fuzz')
+EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', 'Linux', 'o.emu')
+
+PRELUDE = r'''
+var OUT=[];
+function R(v,d){d=d||0;
+ if(v===null)return'null';
+ switch(typeof v){
+ case'undefined':return'undefined';
+ case'string':{var s='"';for(var i=0;i<v.length&&i<200;i++){var c=v.charCodeAt(i);s+=(c<32||c>126)?'\\u'+c.toString(16):v[i];}return s+'"'+(v.length>200?v.length:'');}
+ case'number':return Object.is(v,-0)?'-0':String(v);
+ case'bigint':return String(v)+'n';
+ case'symbol':return'symbol';
+ case'function':return'function';
+ case'boolean':return String(v);}
+ if(d>3)return'...';
+ var t=Object.prototype.toString.call(v),s=t.slice(8,-1);
+ if(v instanceof Error)return s+':'+v.name;
+ if(s==='RegExp')return'RegExp'+R(v.source)+R(v.flags)+v.lastIndex;
+ if(s==='Date')return'Date'+R(v.getTime());
+ if(s==='Map'||s==='Set'){var o=[];v.forEach(function(x,k){if(o.length<20)o.push(R(k,d+1)+'=>'+R(x,d+1));});return s+'{'+o.join()+'}';}
+ if(s==='ArrayBuffer')return s+v.byteLength;
+ if(s==='DataView')return s;
+ var ks=Reflect.ownKeys(v),o=[];
+ for(var i=0;i<ks.length&&i<24;i++){var k=ks[i];var x=Object.getOwnPropertyDescriptor(v,k);if(!x)continue;
+  o.push((typeof k==='symbol'?'@':/^[ -~]*$/.test(k)?k:R(k))+(x.enumerable?'':'!')+':'+(('value'in x)?R(x.value,d+1):'accessor'));}
+ return s+(Array.isArray(v)?v.length:'')+'{'+o.join()+'}';}
+function T(f){var r;try{r=R(f());}catch(e){try{r='throws '+(e instanceof Error?e.name:R(e));}catch(e2){r='throws ?';}}OUT.push(r);}
+'''
+
+NUMS = ['0','-0','1','-1','2','3','5','0.5','-1.5','NaN','Infinity','-Infinity','2147483647','2147483648','-2147483648',
+	'-2147483649','4294967295','4294967296','9007199254740991','-9007199254740992','1e21','1e-7','5e-324','1.7976931348623157e308','255','256','65536','123456789.125']
+SMALL = ['0','-0','1','-1','2','3','5','7','20','0.5','-1.5','NaN','-Infinity']
+STRS = ['""','"a"','"abc"','"aXbXc"','"\\ud83d\\ude00"','"\\ud800"','"x\\udc00y"','"\\u00e9\\u0301"','"\\u0130\\u00df\\ufb01"','"  12  "','"0x1f"','"-0"','"1e3"','"length"','"__proto__"',
+	'"constructor"','"\\0"','"$&$1$<n>$$"','"a,b,,c"','"\\u2028\\ufeff"','"Hello World hello"','"abc".repeat(40)','"\\u03a3\\u03a3 \\u03a3"','"2020-02-30T25:00:00Z"','"%E4%A"','"NaN"']
+REGS = ['/a/','/(?<n>b)|(c)/g','/(?:)/g','/x*/y','/./su','/\\b/g','/(a)?(?=b)/gi','/[^]/g','/(?<=a)b/','/(?<!a)X/g','/(.)\\1/i','/\\p{L}/gu','/^$/gm','/[\\ud83d\\ude00]/u','/(a*)*/','/(?:a|ab)(?:c|bcd)(d*)/','/$/g','/\\u{1f600}/u','/[a-c]{0,2}?X/gd']
+OBJS = ['[]','[1,2,3]','[,1,,2]','[3,1,2,10,undefined,"b"]','[[1,[2,[3]]],4]','{}','{a:1,b:{c:2}}','{length:3,0:"a",2:"c"}','{length:-1}','{length:"2",0:1}','null','undefined','true','false',
+	'10n','-(2n**64n)','0n','Symbol("s")','Symbol.iterator','function(a,b){return a>b?1:-1}','(x)=>x','()=>{throw new RangeError("m")}','(a,b)=>a+b','class A{constructor(){this.z=1}}',
+	'new Map([[1,2],[NaN,3]])','new Set([1,-0,"a"])','new Date(0)','new Date(NaN)','new Date(8.64e15)','new Error("e")','Object.create(null)','Object.freeze([1,2])','Object.freeze({q:1})',
+	'new Proxy([1,2,3],{})','new Proxy({},{get(t,k){return k==="length"?2:k===Symbol.toPrimitive?undefined:1},has(){return true}})','new Proxy(function(){},{})',
+	'new Uint8Array([1,2,300])','new Int16Array(4)','new Float64Array([1.5,NaN,-0])','new BigInt64Array(2)','new Uint8ClampedArray([300,-5,1.5])','new ArrayBuffer(8)','new DataView(new ArrayBuffer(8),1)',
+	'{valueOf(){return 2}}','{toString(){return "1"},valueOf(){return {}}}','{valueOf(){throw new TypeError}}','{[Symbol.toPrimitive](h){return h==="number"?3:"p"}}',
+	'{get length(){throw new EvalError}}','{*[Symbol.iterator](){yield 1;yield 2}}','(function*(){yield 1;return 2})()','(function(){return arguments})(1,2)','new String("str")','new Number(-0)','new Boolean(false)',
+	'{lastIndex:1,exec(){return null},flags:"g"}','{next(){return {done:true}}}']
+# (hostile to the thing being worked on: V is the receiver)
+EVIL = ['{valueOf(){try{V.length=0}catch(e){}return 1}}','{valueOf(){try{V.length=1}catch(e){}return 2}}','{valueOf(){try{V.push(9,8,7)}catch(e){}return 1}}',
+	'function(a){try{V.length=1}catch(e){}return a}','function(a,b){try{V.pop()}catch(e){}return 1}','function(){try{V.splice(0,1)}catch(e){}return true}','function(a){try{V.clear()}catch(e){}return a}',
+	'function(a){try{V.delete(1);V.add(5)}catch(e){}return a}','{toString(){try{V.lastIndex=99}catch(e){}return "a"}}','{valueOf(){try{V.buffer.transfer()}catch(e){}return 1}}','{valueOf(){try{V.buffer.resize(2)}catch(e){}return 1}}']
+
+METH = {
+ 'arr': 'at concat copyWithin entries every fill filter find findIndex findLast findLastIndex flat flatMap forEach includes indexOf join keys lastIndexOf map pop push reduce reduceRight reverse shift slice some splice toReversed toSpliced toString unshift values with'.split(),
+ 'str': 'at charAt charCodeAt codePointAt concat endsWith includes indexOf isWellFormed lastIndexOf match matchAll normalize padEnd padStart repeat replace replaceAll search slice split startsWith substr substring toLowerCase toString toUpperCase toWellFormed trim trimEnd trimStart valueOf'.split(),
+ 'num': 'toExponential toFixed toPrecision toString valueOf'.split(),
+ 'big': 'toString valueOf'.split(),
+ 'map': 'clear delete entries forEach get has keys set values'.split(),
+ 'set': 'add clear delete entries forEach has keys values'.split(),
+ 'typ': 'at copyWithin entries every fill filter find findIndex findLast includes indexOf join keys lastIndexOf map reduce reduceRight reverse set slice some sort subarray toReversed toSorted values with'.split(),
+ 'dv': 'getInt8 getUint8 getInt16 getUint16 getInt32 getUint32 getFloat32 getFloat64 getBigInt64 setInt8 setUint16 setInt32 setFloat32 setFloat64 setBigUint64'.split(),
+ 'buf': 'slice'.split(),
+ 'dat': 'getUTCDate getUTCDay getUTCFullYear getUTCHours getUTCMilliseconds getUTCMinutes getUTCMonth getUTCSeconds setTime setUTCDate setUTCFullYear setUTCHours setUTCMilliseconds setUTCMinutes setUTCMonth setUTCSeconds toISOString toJSON valueOf'.split(),
+ 'reg': 'exec test toString'.split(),
+ 'fun': 'apply bind call'.split(),
+}
+RECV = {
+ 'arr': [o for o in OBJS if o[0] == '['] + ['Object.freeze([1,2])','new Proxy([1,2,3],{})','[1,2,3,4,5,6,7,8,9,10]','[NaN,-0,0]','Array(5)','[[],[[]]]','(function(){var a=[1,2,3];a.x=1;a[10]=4;return a})()','(function(){var a=[1,2,3];a.constructor={[Symbol.species]:function(n){return {length:0}}};return a})()'],
+ 'str': STRS, 'num': ['(%s)' % n for n in NUMS], 'big': ['10n','(-(2n**64n))','0n','(2n**200n)'],
+ 'map': ['new Map()','new Map([[1,2],[NaN,3],["a",{}]])'], 'set': ['new Set()','new Set([1,-0,"a",NaN,2])'],
+ 'typ': ['new Uint8Array([5,1,2,250])','new Int16Array(4)','new Float64Array([1.5,NaN,-0,3])','new BigInt64Array([3n,-1n])','new Uint8ClampedArray([300,-5,1.5])','new Int32Array(new ArrayBuffer(16),4,2)','new Uint8Array(new ArrayBuffer(4,{maxByteLength:16}))','new Float32Array(0)'],
+ 'dv': ['new DataView(new ArrayBuffer(16))','new DataView(new ArrayBuffer(8),3,4)','new DataView(new ArrayBuffer(0))'],
+ 'buf': ['new ArrayBuffer(8)','new ArrayBuffer(0)','new ArrayBuffer(4,{maxByteLength:8})'],
+ 'dat': ['new Date(0)','new Date(NaN)','new Date(8.64e15)','new Date(-8.64e15)','new Date(951782400000)','new Date(-1)'],
+ 'reg': REGS, 'fun': ['function(a,b){return [a,b,this===undefined]}','Math.max','(x)=>x','class{}','String.fromCharCode'],
+}
+STATIC = ['Object.keys','Object.values','Object.entries','Object.assign','Object.fromEntries','Object.getOwnPropertyNames','Object.getOwnPropertyDescriptors','Object.is','Object.isFrozen','Object.isSealed','Object.seal','Object.setPrototypeOf','Object.create','Object.defineProperty','Object.groupBy',
+	'Array.from','Array.of','Array.isArray','Number','Number.isInteger','Number.isSafeInteger','Number.parseFloat','parseInt','String','String.fromCharCode','String.fromCodePoint','String.raw','Boolean','BigInt','BigInt.asIntN','BigInt.asUintN',
+	'JSON.stringify','JSON.parse','Math.abs','Math.ceil','Math.clz32','Math.floor','Math.fround','Math.imul','Math.max','Math.min','Math.round','Math.sign','Math.sqrt','Math.trunc','Math.hypot',
+	'encodeURIComponent','decodeURIComponent','encodeURI','decodeURI','escape','unescape','isNaN','Reflect.ownKeys','Reflect.apply','Reflect.construct','Reflect.get','Reflect.set','Reflect.has','Reflect.defineProperty','Reflect.getPrototypeOf',
+	'Date.UTC','Date.parse','Symbol.for','Symbol.keyFor','new Map','new Set','new WeakMap','new RegExp','new Uint8Array','new Int32Array','new Float64Array','new DataView','new Date','new Proxy','new String','new Error','new AggregateError','structuredCloneX']
+STATIC.remove('structuredCloneX')
+HUGE = re.compile(r'2147483|4294967|9007199|1e21|\b1\.79|65536|123456789|Infinity')
+
+class Gen:
+	def __init__(self, seed):
+		self.r = random.Random(seed)
+	def p(self, l):
+		return self.r.choice(l)
+	def val(self, small=0):
+		r = self.r.random()
+		if r < .34: return self.p(SMALL if small else NUMS)
+		if r < .54: return self.p(STRS)
+		if r < .62: return self.p(REGS)
+		return self.paren(self.p(OBJS))
+	def paren(self, o):
+		return '('+o+')'
+	def args(self, small=0, evil=0):
+		return ','.join(self.paren(self.p(EVIL)) if evil and self.r.random() < .3 else self.val(small) for _ in range(self.p([0,1,1,1,2,2,2,3,4])))
+	def call(self):
+		k = self.p(list(METH))
+		m = self.p(METH[k])
+		big = m in ('repeat','padStart','padEnd')
+		n = self.p([1,1,1,2,3])
+		s = 'var V=%s;' % self.p(RECV[k])
+		for _ in range(n):
+			fn = self.p(['','',"function(x,y){return x}",'(x,y,z)=>y','x=>x>1','(a,b)=>String(a)<String(b)?-1:1']) if m in ('map','filter','find','findIndex','findLast','findLastIndex','every','some','forEach','reduce','reduceRight','flatMap','replace','replaceAll') else ''
+			if m in ('sort','toSorted'):
+				a = ''	# (an order that is none is the engine's own)
+			else:
+				a = ','.join(x for x in [fn, self.args(big, 1)] if x)
+			s += 'var X=V.%s(%s);if(X&&typeof X==="object"&&typeof X.next==="function"&&!X.length)X=[X.next(),X.next(),X.next(),X.next()];' % (m, a)
+			m = self.p([y for y in METH[k] if y not in ('repeat','padStart','padEnd')])
+		return s + 'return [X,V];'
+	def static(self):
+		f = self.p(STATIC)
+		small = f in ('new Uint8Array','new Int32Array','new Float64Array','Array.from','BigInt.asIntN','BigInt.asUintN')
+		a = self.args(small)
+		if f == 'new Date' and not a:
+			a = '0'
+		return 'return %s(%s);' % (f, a)
+	def op(self):
+		a, b, c = self.val(), self.val(), self.val()
+		o = self.p(['+','-','*','/','%','&','|','^','<<','>>','>>>','<','<=','==','===','!=','&&','||','??',' in ',' instanceof ','**'])
+		if o == '**':
+			a, b = self.p(SMALL), self.p(['0','1','2','3','-1','NaN','10'])
+			return 'return (%s)**(%s);' % (a, b)
+		return self.p(['return (%s)%s(%s);' % (a, o, b), 'var o=%s;o[%s]=%s;return o;' % (a, b, c), 'return (%s)[%s];' % (a, b), 'var o=%s;delete o[%s];return [o,typeof o,-(%s)];' % (a, b, self.p(NUMS)),
+			'return `x${%s}y${%s}`;' % (a, b), 'var [p,q=%s,...r]=%s;return [p,q,r];' % (b, a), 'var {a:p=%s,length:q,...r}=%s;return [p,q,r];' % (b, a), 'return [...%s];' % a, 'var o=%s;return [o++,--o,~o];' % a,
+			'for(var k in %s)return k;' % a, 'var l=[];for(var k of %s){l.push(k);if(l.length>9)break}return l;' % a, 'switch(%s){case %s:return 1;case %s:return 2;default:return 3}' % (a, b, c), 'var o=%s;o.length=%s;return o;' % (self.p(RECV['arr']), self.p(SMALL)+'' )])
+	ATOMS = ['a','b','X','.','\\d','\\w','\\s','\\b','\\B','^','$','[a-c]','[^b]','[\\s\\S]','(?:)','\\1','\\2','\\k<n>','\\u0061','\\x62','\\u{61}','\\p{Lu}','[]','[^]','\\cA','\\0','-','é','\\ud83d\\ude00','{','}',']','[z-a]','\\','(?','[[a-z]--[b]]','\\q{ab}']
+	def rx(self, d=0):
+		s = ''
+		for _ in range(self.p([1,1,2,2,3])):
+			if d < 3 and self.r.random() < .4:
+				x = self.p(['(','(?:','(?=','(?!','(?<=','(?<!','(?<n>','(?<m>']) + self.rx(d+1) + (')' if self.r.random() < .97 else '')
+			else:
+				x = self.p(self.ATOMS)
+			s += x + self.p(['']*6 + ['*','+','?','*?','+?','??','{2}','{0,1}','{1,}','{0}','{2,1}','{99999999999}'])
+		if self.r.random() < .25:
+			s += '|' + (self.rx(d+1) if d < 3 else '')
+		return s
+	def regex(self):
+		import json
+		return 'var r=new RegExp(%s,%s);var s=%s;var m=r.exec(s);return [m,m&&m.index,m&&m.groups,r.lastIndex,s.replace(r,%s),s.split(r,7),s.search(r)];' % (json.dumps(self.rx()), self.p(['""','"g"','"i"','"u"','"y"','"gi"','"gu"','"iu"','"m"','"s"','"v"','"d"']), self.p(['"abcabc"','"aAbBXX"','""','"a b-c"','"\\ud83d\\ude00a"','"aaaaaaaaaa"','"\\n\\nab"']), self.p(['"$1$2"','"[$&$`]"','"$<n>"','(...a)=>a.length','"$$"']))
+	SNIP = ['var x=1;','let {a,b:[c]}={a:1,b:[2]};','for(let i=0;i<3;i++){if(i)continue;break}','a=>{return a}','class A extends B{#p=1;static s(){}get x(){return this.#p}}','async function f(){await 1;for await(const x of y);}','function*g(){yield*h();yield}','x?.y?.[0]?.(1)',
+		'`a${`b${c}`}d`','a??b','l:for(;;){break l}','try{}catch{}finally{}','({a,b,...c}={a:1})','[a,,b=2,...c]=d','if(a)b;else c','do{}while(0)x','0b101+0o17+0xff+1_000','a/b/c','/a/g.test(b)','new.target','import.meta','super.x','with(a){b}','return','switch(a){case 1:default:}','"use strict";',
+		'var let_=1;','yield','await','async(x)=>x','(a,b)=>({})','({get a(){return 1},set a(v){},["b"+1]:2,async*c(){}})','a**b','-a**b','a||b??c','delete x','x++ +y','static','enum','\\u0061bc','"\\u{110000}"',"'\\x4'",'08','a\n++b','throw\na','{}[]','function f(a,a){}','(a,a)=>1','let let=1;','const q;','`${','}','(',')',';',',','=>','...','#x in y','0n+1n','1.e','.5.toFixed()']
+	def syntax(self):
+		import json
+		s = [self.p(self.SNIP) for _ in range(self.p([1,1,2,2,3]))]
+		t = self.p([' ','\n',';','']).join(s)
+		for _ in range(self.p([0,0,1,1,2])):
+			i = self.r.randrange(len(t)+1); j = min(len(t), i + self.p([0,1,1,2,4]))
+			t = t[:i] + self.p(['','',self.p(list('(){}[];,.=+-/*`"\'\\#?:!<>&|~^%@0a$_ \n')), self.p(self.SNIP)]) + t[j:]
+		return 'new Function(%s);return "parsed";' % json.dumps(t)
+	PROG = [
+	 'function*g(){try{var x=yield %a;yield x;}catch(e){yield %b}finally{yield %c}}var i=g(),o=[];for(var k=0;k<5;k++)try{o.push(k==%n?i.throw(%b):k==%n?i.return(%c):i.next(%a))}catch(e){o.push("t")}return o;',
+	 'class A{#p=%a;constructor(x){this.x=x}get p(){return this.#p}set p(v){this.#p=v}static #q=%b;static q(){return A.#q}has(o){return #p in o}}class B extends A{constructor(...a){super(...a);this.y=super.p}}var b=new B(%c);b.p=%b;return [b,b.p,A.q(),b.has(%a),B.name,B.length];',
+	 'var log=[];var p=new Proxy(%a,{get(t,k,r){log.push(String(k));return Reflect.get(t,k)},ownKeys(t){return Reflect.ownKeys(t)},getOwnPropertyDescriptor(t,k){return Reflect.getOwnPropertyDescriptor(t,k)}});var x;try{x=Object.assign({},p)}catch(e){x=e}return [x,log];',
+	 'var o=[];l:for(var i=0;i<4;i++){for(var j=0;j<4;j++){try{if(j==%n)continue l;if(i==%n)break l;o.push(i*j)}finally{o.push("f");if(i==%n&&j==%n)break}}}return o;',
+	 'var f=function(a,b=a,{c=%a,d}={},...e){arguments[0]=%b;return [a,b,c,d,e,arguments.length]};return [f(%c),f(%a,undefined,{d:1},4,5),f.length];',
+	 'var a=[];for(var i=0;i<300;i++)a[i%%7*i]=i;a.length=%s;a.sort((x,y)=>x-y);a.splice(%s,%s,%a,%b);return [a.length,a.slice(0,12),a.indexOf(9)];',
+	 'var o={};for(var i=0;i<40;i++)o["k"+i]=i;for(var i=0;i<40;i+=2)delete o["k"+i];var s="";for(var k in o){s+=k;if(k=="k9"){delete o.k11;o.z=1}}return [s,Object.keys(o).length,JSON.stringify(o)];',
+	 'var s="";for(var i=0;i<50;i++)s+=String.fromCharCode(97+i%%26)+(i%%9?"":%str);return [s.length,s.slice(%s,%s),s.split(%str),s.lastIndexOf("b",%s),s.replace(/[aeiou]/g,(m,i)=>i),JSON.stringify(s)];',
+	 'var b=new ArrayBuffer(16),u=new Uint8Array(b),f=new Float64Array(b),i=new Int32Array(b,4,2);f[0]=%num;f[1]=%num;i[0]^=%num;u.set([%s,%s],3);return [u[3],i,u.subarray(%s,%s).length,Array.from(u.slice(8)).length];',
+	 'function r(n){return n?[r(n-1)]:%a}return JSON.stringify(r(%n),%b,%s);',
+	 'try{(function q(){q()})()}catch(e){return e instanceof RangeError}',
+	 'var e;try{null.x}catch({name}){e=name}try{undefinedvar}catch(x){e+=x.name}try{%a()}catch(x){e+=x.name}try{new(%b)}catch(x){e+=x.name}return e;',
+	 'var m=new Map();for(var i=0;i<30;i++)m.set(i%%3?i:"s"+i,%a);var n=0;for(var [k] of m){m.delete(k);if(n++<9)m.set("n"+n,k)}return [m.size,n];',
+	 'return eval(%str)','return [%num.toString(%n+2),(%num).toString(36).slice(0,12),parseFloat(%str),+%str,%num|0,%num>>>0,(%num).toFixed(%n)];',
+	]
+	def prog(self):
+		s = self.p(self.PROG)
+		def sub(m):
+			k = m.group(1)
+			return {'%': '%', 'n': str(self.r.randrange(5)), 's': self.p(SMALL), 'num': '('+self.p(NUMS)+')', 'str': self.p(STRS)}.get(k) or self.paren(self.val())
+		return re.sub(r'%(num|str|[abcns%])', sub, s)
+	def program(self):
+		o = []
+		for _ in range(40):
+			k = self.r.random()
+			b = self.call() if k < .42 else self.static() if k < .56 else self.op() if k < .7 else self.regex() if k < .82 else self.syntax() if k < .9 else self.prog()
+			o.append(b)
+		return o
+
+def text(ops):
+	return PRELUDE + ''.join('T(function(){%s\n});\n' % b for b in ops) + 'OUT.join("\\n");\n'
+
+NODE = '''const fs=require('fs'),vm=require('vm');for(const f of process.argv.slice(1)){let r;try{r=vm.runInThisContext('(function(){'+fs.readFileSync(f,'utf8').replace(/OUT\\.join\\("\\\\n"\\);\\n$/,'return OUT.join("\\\\n");')+'})()',{timeout:20000})}catch(e){r='FAILED '+e}console.log('@@'+f+'\\n'+r)}'''
+
+def parse(out, files):
+	d, cur = {}, None
+	for l in out.split('\n'):
+		if l.startswith('@@'):
+			cur = os.path.basename(l[2:]); d[cur] = []
+		elif cur is not None and not l.startswith(('fs: ', 'pool ')):
+			d[cur].append(l)
+	return d
+
+FAULT = re.compile(r'^fault: \d+ (.*?)\n(.*?)^fault: end', re.S | re.M)
+
+def runemu(files, mode, secs):
+	args = [EMU, '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-r' + ROOT, '/dis/tests/js/jsrun.dis', '-p']
+	for f in files:
+		args += ['-e', '"@@%s"' % os.path.basename(f), '/' + os.path.relpath(f, ROOT)]
+	p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+	try:
+		out, _ = p.communicate(timeout=secs)
+		hung = 0
+	except subprocess.TimeoutExpired:
+		p.kill(); out, _ = p.communicate(); hung = 1
+	return out.decode('utf-8', 'replace'), hung, p.returncode
+
+# answers that differ and may: a prototype's list of methods, a date's
+# text (Node's zone has a name) and what Date.parse makes of text that is
+# no date, a fraction in another radix, V8's own stack property, its
+# seal of a typed array (the specification throws) and its gap of 0.5
+MAYBE = [re.compile(x) for x in (r'Date\.parse|Date\(', r'toString\((?!\))|toString\(\d|\.toString\(', r'Object\.(seal|isSealed|getOwnPropertyNames|getOwnPropertyDescriptors)|ownKeys|JSON\.stringify', r'__proto__|getPrototypeOf|setPrototypeOf|"constructor"')]
+def allowed(op, a, b):
+	if a == 'throws SyntaxError' and any(op.count('(?<%s>' % n) > 1 for n in 'nm'):	# (one name twice: newer than some Nodes)
+		return 1
+	if '99999999999' in op and a == 'throws RangeError':	# (V8's stack)
+		return 1
+	if 'constructor!' in a or 'GMT' in a or 'GMT' in b:
+		return 1
+	return any(r.search(op) for r in MAYBE)
+
+def batch(seeds, modes, keep, shownall=0):
+	d = tempfile.mkdtemp(prefix='b', dir=WORK)
+	files, progs = [], {}
+	for s in seeds:
+		ops = Gen(s).program(); f = os.path.join(d, '%d.js' % s)
+		progs['%d.js' % s] = ops
+		open(f, 'w', encoding='utf-8', errors='surrogatepass').write(text(ops)); files.append(f)
+	ref = {}
+	if shutil.which('node') and not FAULTS:
+		n = subprocess.run(['node', '-e', NODE] + files, capture_output=True, env=dict(os.environ, TZ='UTC'))
+		ref = parse(n.stdout.decode('utf-8', 'replace'), files)
+	found = []
+	for m in modes:
+		out, hung, rc = runemu(files, m, 60 + 6 * len(files))
+		got = parse(out, files)
+		if shownall:
+			print(out)
+		for f in FAULT.finditer(out):
+			st = [x for x in f.group(2).split('\n') if x.strip()]
+			where = out.rfind('@@', 0, f.start()); w = out[where+2:where+40].split('\n')[0]
+			top = ' '.join(st[0].split()[1:2] + st[0].split()[-1:]) if st else ''
+			found.append(('FAULT ' + f.group(1) + ' ' + top, w, m, '\n'.join(st[:12])))
+		if hung or rc and rc < 0:
+			last = [k for k in got]
+			found.append(('HUNG' if hung else 'CRASH %d' % rc, last[-1] if last else '?', m, out[-1500:]))
+		for f in progs:
+			a, b = ref.get(f), got.get(f)
+			if b is None:
+				continue
+			if len(b) < len(progs[f]):
+				found.append(('STOPPED ' + ' '.join(b)[:70], f, m, '\n'.join(b)[:600])); continue
+			if a is None or a and a[0].startswith('FAILED'):
+				continue
+			for i, op in enumerate(progs[f]):
+				if i < len(a) and a[i] != b[i] and not allowed(op, a[i], b[i]):
+					found.append(('DIFFERS', f + ' #%d' % i, m, '%s\n  node %s\n  ours %s' % (op, a[i][:300], b[i][:300])))
+	if not keep:
+		shutil.rmtree(d, ignore_errors=True)
+	return found
+
+FAULTS = 0
+
+def main():
+	global FAULTS
+	ap = argparse.ArgumentParser()
+	ap.add_argument('-n', type=int, default=400); ap.add_argument('-s', type=int, default=int(time.time()))
+	ap.add_argument('-j', type=int, default=os.cpu_count()); ap.add_argument('-b', type=int, default=20)
+	ap.add_argument('-m', default='c1'); ap.add_argument('-T', type=int, default=0)
+	ap.add_argument('-g', type=int); ap.add_argument('-x', type=int)
+	ap.add_argument('-f', action='store_true')
+	a = ap.parse_args()
+	FAULTS = a.f
+	os.makedirs(WORK, exist_ok=True)
+	modes = a.m.split(',')
+	if a.g is not None:
+		sys.stdout.write(text(Gen(a.g).program())); return 0
+	if a.x is not None:
+		for k, f, m, t in batch([a.x], modes, 0, 1): print(k, f, m); print(t)
+		return 0
+	t0, seen, n = time.time(), {}, 0
+	def one(s):
+		if a.T and time.time() - t0 > a.T:
+			return None
+		return batch(range(s, min(s + a.b, a.s + a.n)), modes, 0)
+	with ThreadPoolExecutor(a.j) as ex:
+		for r in ex.map(one, range(a.s, a.s + a.n, a.b)):
+			if r is None:
+				continue
+			n += a.b
+			for k, f, m, t in r:
+				sig = k if k != 'DIFFERS' else k + ' ' + t
+				seen[sig] = seen.get(sig, 0) + 1
+				if seen[sig] == 1:
+					print('%s  %s %s\n%s' % (k, f, m, t), flush=True)
+	print('js-fuzz: %d programs from %d, %d found, %d s' % (min(n, a.n), a.s, len(seen), time.time() - t0))
+	return 1 if seen else 0
+
+sys.exit(main())

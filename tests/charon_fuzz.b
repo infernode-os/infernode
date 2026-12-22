@@ -187,7 +187,8 @@ one(id, url: string, w, h, seed: int)
 	killgrp(pid);
 	sys->sleep(10);
 	nr := len reported;
-	reported = broken(id, reported);
+	if(!hung)	# (one stepped under the debugger for its stack is kept, broken)
+		reported = broken(id, reported);
 	killgrp(pid);
 	killbroken(reported);
 	if(!hung && nr == 0 && len reported == 0)
@@ -301,7 +302,8 @@ excof(pid: int): string
 stack(pid: int)
 {
 	s := readfile(sys->sprint("/prog/%d/stack", pid));
-	if(s == nil) {
+	(nil, state, nil) := status(pid);
+	if(s == nil && state == "ready") {
 		# a ready Prog's stack is refused (it is computing, not where it
 		# stopped): taken under the debugger, one instruction stepped,
 		# where it is.  (emu runs with -D for this.)

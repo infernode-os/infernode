@@ -1450,6 +1450,7 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	p.inclassfield = 0;
 	p.instaticblock = 0;
 	(params, simple) := formals(p);
+	p.inparams = 0;	# its body is not, though it be in a default value itself
 	if(simple)
 		flags |= Fsimple;
 	bodypos := p.t.pos;
@@ -1632,6 +1633,7 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 	p.async = async;
 	p.gen = 0;
 	p.infunc = 1;
+	p.inparams = 0;
 	p.toplevelawait = 0;
 	p.instaticblock = 0;
 	simple := 1;

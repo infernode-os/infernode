@@ -48,6 +48,13 @@ wifi \- the wireless interface: what it is joined to, what is in range, joining 
 ]
 .B leave
 .br
+.B wifi
+[
+.B -i
+.I ifc
+]
+.B auto
+.br
 .B wifi known
 .br
 .B wifi forget
@@ -127,7 +134,15 @@ for
 waits up to 90 seconds for its group key, and, if IP has no address on
 the interface, starts
 .B "dhcp -m"
-on it. With
+on it. If the radio was joined to another network before (or to none),
+the IP interfaces on
+.I ifc
+are unbound first and the DHCP clients holding their
+.B ctl
+stopped, so that the address is the new network's: a client left
+running keeps the old network's address until its renewal goes
+unanswered and its rebinding is refused, which with a day's lease is
+hours. A join to the network the radio holds keeps its lease. With
 .BR -r ,
 the network is also written to
 .BR /n/dos/wifi ,
@@ -151,6 +166,24 @@ to be joined in its place), on which everything is sent in clear.
 joins it all the same;
 .B forget
 drops the key.
+.TP
+.B auto
+Joins a network factotum holds a key for, if the radio is not joined
+already: scans as
+.B scan
+does, and joins the strongest protected network in range that
+.B known
+lists, as
+.B join
+does with nothing on standard input, trying the next if one fails.
+An open network is never chosen, whatever its name.
+It does nothing if the radio is joined, or if a supplicant is at work on
+a network that is in range (the join at boot for the network on the
+card, say: two supplicants on one radio and neither finishes); one at
+work on a network not in range is replaced.
+The login runs it on a board once the login screen has put secstore's
+keys in factotum, so that a network kept in secstore is joined without
+asking.
 .TP
 .B known
 The networks factotum holds a key for, one a line.

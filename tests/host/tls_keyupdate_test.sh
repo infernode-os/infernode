@@ -59,7 +59,9 @@ IN="#U*$TMP"
 # httpd announced on a port that is its own (tests/inferno/serveon.rc),
 # written to port once it has
 P1=$(freeport)
-with_timeout 120 "$EMU" -c1 -r"$ROOT" sh -c "load std expr; run /tests/inferno/serveon.rc
+# (both ends with every piece, tests/legacyrun.b: the key is P-256 and
+# s_server's groups are its defaults; a bare emulator is in the core)
+with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh -c "load std expr; run /tests/inferno/serveon.rc
 fn web { svc/httpd/httpd -c '$IN/cert.pem' -k '$IN/key.pem' -a \$1 '$IN/site' }
 serveon $P1 web; echo \$port > '$IN/port'; sleep 100000" </dev/null >httpd.log 2>&1 &
 hp=$!
@@ -105,7 +107,7 @@ sserver() {
 hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' ss.log || { fail "s_server could not bind a port"; exit 1; }
 P2=$SERVE_PORT
 pids="$pids $SERVE_PID"
-with_timeout 60 "$EMU" -c1 -r"$ROOT" sh -c "bind '$IN/certs' /lib/certs; /dis/tlsperf.dis -n 1 https://127.0.0.1:$P2/; echo halt > /dev/sysctl" </dev/null >perf.log 2>&1
+with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh -c "bind '$IN/certs' /lib/certs; /dis/tlsperf.dis -n 1 https://127.0.0.1:$P2/; echo halt > /dev/sysctl" </dev/null >perf.log 2>&1
 if grep -q 'HTTP 200\| 200 ' perf.log && grep -q '^>>> TLS 1.3, Handshake \[length 0005\], KeyUpdate' ss.log; then
 	pass "the client reads s_server's reply under the key its KeyUpdate promised, after its two tickets"
 else

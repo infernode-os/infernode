@@ -24,6 +24,7 @@ SYSMODULES=\
 	daytime.m\
 	encoding.m\
 	dp9ik.m\
+	legacy.m\
 
 MODULES=\
 	../authio.m\

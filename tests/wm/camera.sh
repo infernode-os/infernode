@@ -22,14 +22,14 @@ sleep 4
 echo R windows `{cat /chan/wmwindows}
 status shown
 # Hide (the fifth item of wm's menu), then the camera's window
-menu 900 100 172
+menu 900 100 180
 click 150 120 4
 sleep 3
 status hidden
 # turned while let go: shown again, the window takes the turned size
 echo rotate 90 > /mnt/video/0/ctl
 # the hidden window is the menu's sixth item
-menu 900 100 190
+menu 900 100 200
 sleep 3
 status unhidden
 echo R turned `{cat /chan/wmwindows}
@@ -42,28 +42,28 @@ echo R live `{cat /chan/wmwindows}
 # The camera's own menu, button 3 in its window. menuhit keeps a menu
 # inside the window and puts the item chosen last under the pointer: a
 # press near the window's top (its border is 4) puts the menu against
-# that top whatever was chosen last, each item 18 pixels below the last,
-# the first at y 17.
-fn pick { menu 120 17 $1 }
+# that top whatever was chosen last, each item 20 pixels below the last
+# (Go's 18 and 2), the first at y 18.
+fn pick { menu 120 18 $1 }
 # snapshot
-pick 17
+pick 18
 sleep 2
 echo R snap `{ls $home/camera}
 # mirror
-pick 71
+pick 78
 sleep 2
 echo R mirrored `{cat /mnt/video/0/ctl}
 # upside down
-pick 53
+pick 58
 sleep 2
 echo R upside `{cat /mnt/video/0/ctl}
 # rotate 90: from 180 to 270, and the window turns
-pick 35
+pick 38
 sleep 3
 echo R rotated `{cat /mnt/video/0/ctl}
 echo R rotwin `{cat /chan/wmwindows}
 # exit
-pick 89
+pick 98
 sleep 2
 echo R exited `{cat /chan/wmwindows}
 echo R done

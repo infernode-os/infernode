@@ -237,7 +237,10 @@ watchers(): int
 		for(i := 0; i < k; i++){
 			st := readall("/prog/" + d[i].name + "/status");
 			m := field(st, 6);
-			if(field(st, 1) == grp && len m >= 6 && m[0:6] == "Layers")
+			# the module alone, or in a builtin ("Layers[$Sys]"): not
+			# this test's own procs (LayersTest), which a prefix took
+			# in, and an owner still asleep counted one too many
+			if(field(st, 1) == grp && (m == "Layers" || len m >= 7 && m[0:7] == "Layers["))
 				n++;
 		}
 	}

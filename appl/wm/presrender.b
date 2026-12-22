@@ -233,14 +233,14 @@ init(ctxt: ref Draw->Context, args: list of string)
 	redcol_g = display_g.color(th.red);
 
 	# Load fonts
-	mainfont = Font.open(display_g, "/fonts/combined/unicode.sans.14.font");
+	mainfont = Font.open(display_g, "/fonts/combined/go.14.font");
 	if(mainfont == nil)
 		mainfont = Font.open(display_g, "*default*");
 	if(mainfont == nil) {
 		sys->fprint(stderr, "presrender: cannot load any font\n");
 		return;
 	}
-	monofont_g = Font.open(display_g, "/fonts/combined/unicode.14.font");
+	monofont_g = Font.open(display_g, "/fonts/combined/gomono.14.font");
 	if(monofont_g == nil)
 		monofont_g = mainfont;
 

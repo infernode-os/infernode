@@ -360,8 +360,21 @@ propdone(void)
 	curproptot = curpropother = 0;
 }
 
+int	gcpending;
+void	(*gcafter)(void);
+
+static void	rungc1(Prog*);
+
 void
 rungc(Prog *p)
+{
+	rungc1(p);
+	/* the files it found to close, now that nothing of the sweep is held (interp.h) */
+	gcidle();
+}
+
+static void
+rungc1(Prog *p)
 {
 	Type *t;
 	Heap *h;

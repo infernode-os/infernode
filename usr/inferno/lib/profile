@@ -1,35 +1,9 @@
-#!/dis/sh.dis
-load std
-autoload=std
-
-bind -c /dis /dis
-bind -a '#z' /dev
-bind -c '#splumber' /chan
-bind -a '#^' /chan
-if {ftest -d '#A'}{
-	bind -a '#A' /dev
-}
-
-run $home/lib/functions
-if {! ftest -f /net/dns}{
-	ndb/dns -r
-}
-if {! ftest -f /net/cs}{
-	ndb/cs
-}
-if {! ftest -f /mnt/factotum/proto}{
-	auth/factotum
-}
-
-if {! ftest -d /fonts/lucidasans}{
-	echo 'No Inferno fonts found. Run setupfonts to copy /fonts from www.vitanuova.com Inferno distribution.'
-	acme-font=/fonts/vera/Vera/unicode.14.font
-	acme-Font=/fonts/vera/VeraMono/VeraMono.14.font
-}
-
-acme -a $home $home/README 
-sleep 1
-waitid = `{sed '' /prog/*/status | sort -n | grep Acme | sed 1q | sed 's/^ +([0-9]+) +.*/\1/'}
-read < /prog/^$waitid^/wait
-sleep 2
-echo halt > /dev/sysctl
+# Your own start-up, run at the end of every login shell (sh -l), after
+# /lib/sh/profile, in the same shell: what it binds, mounts and sets is
+# the session's.  /usr/<user>/lib/profile if there is one, else this
+# file (a user with no home of their own).  A command that fails says
+# so on the console; the lines after it run, and the login goes on.
+#
+# For example:
+#	bind -a $home/bin /dis
+#	fn l {ls -l $*}

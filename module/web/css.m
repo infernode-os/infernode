@@ -58,7 +58,10 @@ Css: module
 
 	# A complex selector: compounds left to right, with the combinator
 	# before each (' ', '>', '+', '~'; combs[0] is the leading combinator
-	# of a relative selector, as in :has(> p), else 0).
+	# of a relative selector, as in :has(> p), else 0).  Two more join a
+	# pseudo-element's element to the one its rule names: 'S', from
+	# ::slotted(B)'s B to its slot; 'P', from an element with the part
+	# names of ::part(...) to its tree's host.
 	Sel: adt {
 		parts:	array of array of ref Simple;
 		combs:	array of int;
@@ -83,6 +86,10 @@ Css: module
 			rules:	cyclic array of ref Rule;
 		Container =>
 			cond:	array of ref Tok;
+			rules:	cyclic array of ref Rule;
+		Scope =>	# @scope (CSS Cascade 6 §2.5)
+			roots:	array of ref Sel;	# nil: the parent of the sheet's element
+			limits:	array of ref Sel;	# or nil
 			rules:	cyclic array of ref Rule;
 		Import =>
 			url:	string;

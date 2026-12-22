@@ -760,7 +760,7 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	}
 	inner := 0;
 	case nm {
-	"media" or "supports" or "container" or "layer" or "scope" or "starting-style" or "document" =>
+	"media" or "supports" or "container" or "layer" or "starting-style" or "document" =>
 		inner = 1;
 	}
 	sub: array of ref Rule;
@@ -785,21 +785,38 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			names = "" :: nil;	# anonymous layer
 		return (ref Rule.Layer(names, sub), i);
 	"scope" =>
-		# @scope (<root>) [to (<limit>)] { rules }: the rules apply to
-		# the root's descendants, as nested rules under :is(root) do;
-		# the limit is not modelled.  Without a root, as a nested rule.
-		if(len prelude > 0 && isblock(prelude[0], "(")) {
-			roots := parsesellist(trim(prelude[0].kids), parent);
+		# @scope [(<root>)] [to (<limit>)] { rules } (Cascade 6 §2.5):
+		# the rules' '&' is :where(:scope), and a selector with
+		# neither '&' nor :scope is just that of an element in scope
+		if(!hasblk)
+			return (nil, i);
+		roots, limits: array of ref Sel;
+		k := 0;
+		if(k < len prelude && isblock(prelude[k], "(")) {
+			oi := noimply;
+			noimply = 1;
+			roots = parsesellist(trim(prelude[k].kids), parent);
+			noimply = oi;
 			if(roots == nil)
 				return (nil, i);
-			if(hasblk) {
-				os := scoping;
-				scoping = 1;
-				sub = revrules(blockrules(roots, blk));
-				scoping = os;
-			}
+			k++;
 		}
-		return (ref Rule.Media(nil, sub), i);
+		while(k < len prelude && prelude[k].kind == Kws)
+			k++;
+		if(k < len prelude && prelude[k].kind == Kident && lower(prelude[k].s) == "to") {
+			for(k++; k < len prelude && prelude[k].kind == Kws; k++)
+				;
+			if(k >= len prelude || !isblock(prelude[k], "("))
+				return (nil, i);
+			limits = parsesellist(trim(prelude[k].kids), scopeparent());
+			if(limits == nil)
+				return (nil, i);
+			k++;
+		}
+		if(k < len prelude)
+			return (nil, i);
+		sub = revrules(blockrules(scopeparent(), blk));
+		return (ref Rule.Scope(roots, limits, sub), i);
 	"starting-style" or "document" =>
 		# @starting-style is the state before a transition (none here);
 		# @document is dead
@@ -1220,6 +1237,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	comb := lead;
 	pseudo: string;
 	hasnest := 0;
+	# a selector in @scope's (<root>), or one with :scope in it among
+	# its rules, is not implied to be under what '&' is
+	implied := parent != nil && (i == 1 || !noimply && (parent[0] != scopeparent()[0] || !deepscope(v)));
 	untyped: list of int;
 	for(;;) {
 		while(i < len v && v[i].kind == Kws)
@@ -1237,10 +1257,6 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		if(cp == nil && pseudo == nil)
 			return nil;
 		for(k := 0; k < len cp; k++) {
-			# in @scope's rules :scope is the scope's root, as & is
-			# a nested rule's parent (scope-pseudo-element)
-			if(cp[k].kind == Spseudo && cp[k].name == "scope" && scoping && parent != nil)
-				cp[k].name = "&";
 			if(cp[k].kind == Spseudo && cp[k].name == "&")
 				hasnest = 1;
 		}
@@ -1272,7 +1288,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			args := trim(pseudoargs);
 			if(len args == 0)
 				return nil;
-			(b, j, bp) := compound(args, 0, nil);
+			(b, j, bp) := compound(args, 0, parent);
 			if(b == nil || bp != nil || j < len args)
 				return nil;
 			if(cp == nil)
@@ -1281,10 +1297,49 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			cbs = 'S' :: comb :: cbs;
 			untyped = 0 :: 0 :: untyped;
 			pseudo = nil;
+			if(i < len v && v[i].kind == Kcolon) {
+				tail: array of ref Simple;
+				(tail, i, pseudo) = compound(v, i, nil);
+				if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part")
+					return nil;	# only a pseudo-element of B may follow
+			}
 			while(i < len v && v[i].kind == Kws)
 				i++;
 			if(i < len v)
-				return nil;	# (::slotted(B)::before and the like, not done)
+				return nil;
+			break;
+		}
+		if(pseudo == "part") {
+			# A::part(names) (CSS Shadow Parts �3): an element with
+			# those part names in the shadow tree of A, or passed on
+			# by exportparts, joined to it by a 'P' combinator
+			args := trim(pseudoargs);
+			np: list of ref Simple;
+			for(k = 0; k < len args; k++)
+				if(args[k].kind == Kident)
+					np = ref Simple(Spseudo, "-part", 0, args[k].s, 0, 0, 0, nil) :: np;
+				else if(args[k].kind != Kws)
+					return nil;
+			if(np == nil)
+				return nil;
+			pseudo = nil;
+			if(i < len v && v[i].kind == Kcolon) {
+				tail: array of ref Simple;
+				(tail, i, pseudo) = compound(v, i, nil);
+				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part")
+					return nil;
+				for(k = 0; k < len tail; k++)
+					np = tail[k] :: np;
+			}
+			if(cp == nil)
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+			cps = rev(np) :: cp :: cps;
+			cbs = 'P' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
+			while(i < len v && v[i].kind == Kws)
+				i++;
+			if(i < len v)
+				return nil;
 			break;
 		}
 		cps = cp :: cps;
@@ -1352,6 +1407,8 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 						} else
 							s.parts[k][j] = isp;
 					}
+		} else if(!implied) {
+			s.combs[0] = 0;
 		} else if(nsdepth == 0) {
 			# relative: "& <comb> sel" (not in :is() and the like,
 			# whose selectors are whole: nest-containing-forgiving)
@@ -1379,7 +1436,19 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	return s;
 }
 
-scoping := 0;	# parsing @scope's rules
+# what '&' is for the rules directly in @scope: :where(:scope)
+scopar: array of ref Sel;
+noimply := 0;	# parsing an @scope's (<root>)
+
+scopeparent(): array of ref Sel
+{
+	if(scopar == nil) {
+		sc := ref Sel(array[] of {array[] of {ref Simple(Spseudo, "scope", 0, nil, 0, 0, 0, nil)}}, array[] of {0}, 1<<10, nil, nil);
+		scopar = array[] of {ref Sel(array[] of {array[] of {ref Simple(Spseudo, "where", 0, nil, 0, 0, 0, array[] of {sc})}}, array[] of {0}, 0, nil, nil)};
+	}
+	return scopar;
+}
+
 pseudoargs: array of ref Tok;	# a functional pseudo-element's (::slotted(...)), from compound
 pestates: string;	# from compound: the pseudo-classes after a scroll button or marker, each after a bar
 
@@ -1460,6 +1529,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
+				if(pe == "part" || pe == "slotted")
+					return (rev(r), i, pseudo);	# what follows is its own (complex)
 				continue;
 			}
 			i++;
@@ -1770,6 +1841,14 @@ hostcompound(parent: array of ref Sel): array of ref Simple
 }
 
 # a '&' anywhere in v, inside functions' arguments too
+deepscope(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kident && i > 0 && v[i-1].kind == Kcolon && lower(v[i].s) == "scope" || v[i].kids != nil && deepscope(v[i].kids))
+			return 1;
+	return 0;
+}
+
 deepamp(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++)
@@ -1960,7 +2039,7 @@ specificity(s: ref Sel): int
 				c++;
 			Spseudo =>
 				case x.name {
-				"where" or "-ns" =>
+				"where" or "-ns" or "-part" =>
 					;
 				"is" or "not" or "has" =>
 					m := maxspec(x.sub);
@@ -1978,6 +2057,8 @@ specificity(s: ref Sel): int
 				}
 			}
 		}
+	if(len s.combs > 1 && (s.combs[len s.combs - 1] == 'S' || s.combs[len s.combs - 1] == 'P'))
+		c++;	# ::slotted(), ::part()
 	if(s.pseudo != nil) {
 		c++;
 		for(i := 0; i < len s.pseudo; i++)

@@ -20,6 +20,7 @@ include "icon.m";
 include "math.m";
 	math: Math;
 include "rand.m";
+include "lucitheme.m";
 
 Bounce: module {
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
@@ -84,7 +85,7 @@ lineversion := 0;
 addline(win: ref Tk->Toplevel, v: Line)
 {
 	lines = (++lineid, v) :: lines;
-	cmd(win, ".c create line " + pt2s(v.p1) + " " + pt2s(v.p2) + " -width 3 -fill black" +
+	cmd(win, ".c create line " + pt2s(v.p1) + " " + pt2s(v.p2) + " -width 3 -fill " + linecol() +
 			" -tags l" + string lineid);
 	lineversion++;
 }
@@ -384,4 +385,14 @@ cmd(top: ref Tk->Toplevel, s: string): string
 pt2s(p: Point): string
 {
 	return string p.x + " " + string p.y;
+}
+
+# the walls in the theme's text colour (black was invisible on a dark theme)
+linecol(): string
+{
+	lt := load Lucitheme Lucitheme->PATH;
+	if(lt == nil)
+		return "black";
+	c := lt->gettheme().text;
+	return sys->sprint("#%06xff", (c >> 8) & 16rFFFFFF);
 }

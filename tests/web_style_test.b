@@ -67,7 +67,7 @@ page(src: string): ref Page
 	s := Styles.new();
 	for(n := 1; n < d.n; n++)
 		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle)
-			s.add(css->parse(d.textof(n)), Style->Author, d.url);
+			s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 	return ref Page(d, style->compute(d, s, env));
 }
 
@@ -100,6 +100,30 @@ col(c: int): string
 # style->restyle after each change is what the whole computed again
 # gives, element by element: a :has() alone on a rule's subject, one with
 # a compound, and shadow trees (slots assigned and not, a host taken out)
+# @scope, @property, style() queries, math-depth and ::selection
+testNewer(t: ref T)
+{
+	p := page("<style>@scope (.a) to (.b) { p { color: #ff0000 } }" +
+		"@property --n { syntax: '<length>'; inherits: false; initial-value: 7px }" +
+		"#w { width: var(--n) }" +
+		"#q { --k: on } @container style(--k: on) { #r { width: 5px } } @container style(--k: off) { #r { width: 6px } }" +
+		"#m { font-size: 100px; math-style: compact } #d { font-size: math; math-depth: auto-add } #e { font-size: math; math-depth: add(0) }" +
+		"#s::selection { background: #00ff00 }</style>" +
+		"<div class=a><p id=i>x</p><div class=b><p id=o>x</p></div></div><p id=out>x</p><div id=w></div>" +
+		"<div id=q><div id=r></div></div><div id=m><div id=d></div><div id=e></div></div><p id=s><b id=sk>x</b></p>");
+	t.asserteq(st(p, "i").color, int 16rFF0000FF, "@scope reaches its subtree");
+	t.asserteq(st(p, "o").color, int 16r000000FF, "and not past its limit");
+	t.asserteq(st(p, "out").color, int 16r000000FF, "nor outside");
+	t.assert(px(st(p, "w").width) == 7.0, "@property's initial value");
+	t.assert(px(st(p, "r").width) == 5.0, "style() container query");
+	x := st(p, "d").fontsize;
+	t.assert(x > 70.9 && x < 71.1, "font-size: math a level deeper under math-style: compact");
+	t.assert(st(p, "e").fontsize == 100.0, "and the same at no depth added");
+	s := st(p, "sk").selst;
+	t.assert(s != nil && s.bgcolor == int 16r00FF00FF, "::selection, inherited");
+	t.assert(st(p, "out").selst == nil, "none without a rule");
+}
+
 testRestyle(t: ref T)
 {
 	src := "<style>.box :has(.mark){color:red} .card:has(> .on){border:1px solid} div{margin:1px} " +
@@ -120,7 +144,7 @@ testRestyle(t: ref T)
 	for(n := 1; n < d.n; n++)
 		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle && d.nodes[n].parent != 0 &&
 		   d.nodes[d.nodes[n].parent].kind == Dom->Element)
-			s.add(css->parse(d.textof(n)), Style->Author, d.url);
+			s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 	t.assert(d.shadows != nil, "a shadow root");
 	prev := style->compute(d, s, env);
 	steps := array[] of {"class on p", "child of card", "slot elsewhere", "attribute of slotted", "host out"};
@@ -174,7 +198,7 @@ testRestyleKids(t: ref T)
 		s := Styles.new();
 		for(n := 1; n < d.n; n++)
 			if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle)
-				s.add(css->parse(d.textof(n)), Style->Author, d.url);
+				s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 		prev := style->compute(d, s, env);
 		u := byid(d, "u");
 		steps := array[] of {"append", "insert first", "remove middle", "remove last", "into empty", "second into it"};
@@ -246,7 +270,7 @@ testElement(t: ref T)
 		s := Styles.new();
 		for(n := 1; n < p.d.n; n++)
 			if(p.d.nodes[n].kind == Dom->Element && p.d.nodes[n].tag == Dom->Tstyle)
-				s.add(css->parse(p.d.textof(n)), Style->Author, p.d.url);
+				s.add(css->parse(p.d.textof(n)), Style->Author, p.d.url, 0);
 		checked := 0;
 		for(n = 1; n < p.d.n; n++) {
 			if(p.d.nodes[n].kind != Dom->Element)
@@ -690,6 +714,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Dump", testDump);
 	run("URLs", testURLs);
 	run("Element", testElement);
+	run("Newer", testNewer);
 	run("Restyle", testRestyle);
 	run("RestyleKids", testRestyleKids);
 

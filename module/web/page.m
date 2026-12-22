@@ -30,7 +30,7 @@ Page: module
 		pics:	list of ref Pic;	# the images it has, decoded
 		asked:	list of string;	# images clicked for, with images click
 		allimages:	int;	# every image wanted, whatever the setting
-		sheetlist:	array of (string, string, string);	# its sheets as last read: (inline text, nil, nil) or (nil, url, charset)
+		sheetlist:	array of (string, string, string, int);	# its sheets as last read: (inline text, nil, nil, element) or (nil, url, charset, element)
 		sheetcache:	list of (string, ref Css->Sheet);	# parsed, by text or url
 		# with lazy set, an <img loading=lazy> is wanted only once it is
 		# near the view, whose top is at view (a browser's, not a
@@ -41,6 +41,9 @@ Page: module
 		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
 		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
+		fonts:	int;	# its set of downloaded faces (Fonts->useset)
+		fontkeys:	list of string;	# the @font-face rules those are of, the last first
+		sel:	array of (int, int, int);	# the text its scripts have selected: (text node, from, to), or (element, 0, 0) for an image
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

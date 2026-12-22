@@ -1,18 +1,18 @@
 implement CnsaModeTest;
 
 #
-# CNSA 2.0 mode (/env/cnsamode) is a rule for the keys made and taken in
-# it, not a default (docs/compliance/CNSA-2.0.md): ML-DSA-87 for
+# CNSA 2.0's rule for the keys made and taken by InferNode's own
+# authentication (docs/compliance/CNSA-2.0.md): ML-DSA-87 for
 # signatures, SHA-384 or SHA-512 under them, a Diffie-Hellman modulus
-# of 3072 bits or more.
+# of 3072 bits or more.  It was a mode (/env/cnsamode) and is now the
+# one form: there is no switch.
 #
-# The mode chose only what a program made when it was asked for
-# nothing: in it, createsignerkey -a rsa -b 512 made a 512-bit RSA
-# signer, -a ed25519 -c and -c -a ed25519 made different keys, the key
-# file's modulus was 2048 bits, mkauthinfo signed with whatever key it
-# was given, and signer(8) made and certified keys of any algorithm.
-# Each now asks login(2)'s cnsakey, cnsaalg and cnsahash.  (logind and
-# the login client are in login_test.b.)
+# When it was a mode it chose only what a program made when it was
+# asked for nothing: in it, createsignerkey -a rsa -b 512 made a 512-bit
+# RSA signer, the key file's modulus was 2048 bits, mkauthinfo signed
+# with whatever key it was given.  Each now asks login(2)'s cnsakey,
+# cnsaalg and cnsahash, always.  (logind and the login client are in
+# login_test.b.)
 #
 
 include "sys.m";
@@ -66,30 +66,18 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
-setcnsa(on: int)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd == nil)
-		return;
-	if(on)
-		sys->fprint(fd, "1");
-	else
-		sys->fprint(fd, "0");
-}
-
-# A command in an environment of its own, cnsamode as given, its
-# complaints kept off the console: nil if it ended well, or how it ended.
-cmd(cnsa: int, args: list of string): string
+# A command in an environment of its own, its complaints kept off the
+# console: nil if it ended well, or how it ended.
+cmd(args: list of string): string
 {
 	c := chan of string;
-	spawn cmdproc(cnsa, args, c);
+	spawn cmdproc(args, c);
 	return <-c;
 }
 
-cmdproc(cnsa: int, args: list of string, c: chan of string)
+cmdproc(args: list of string, c: chan of string)
 {
 	sys->pctl(Sys->FORKENV|Sys->FORKNS|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
-	setcnsa(cnsa);
 	# mkauthinfo and createsignerkey say why on the console
 	sys->bind("/dev/null", "/dev/cons", Sys->MREPL);
 	null := sys->open("/dev/null", Sys->OWRITE);
@@ -116,10 +104,10 @@ exists(f: string): int
 	return ok >= 0;
 }
 
-refused(t: ref T, what: string, cnsa: int, file: string, args: list of string)
+refused(t: ref T, what: string, file: string, args: list of string)
 {
 	sys->remove(file);
-	r := cmd(cnsa, args);
+	r := cmd(args);
 	t.assert(r != nil, what + " is refused");
 	t.assert(!exists(file), what + " writes no key file");
 }
@@ -127,27 +115,29 @@ refused(t: ref T, what: string, cnsa: int, file: string, args: list of string)
 testCreatesignerkey(t: ref T)
 {
 	f := dir + "/sk";
-	# the mode by /env/cnsamode: an algorithm or a size given is refused
-	refused(t, "cnsamode, -a rsa -b 2048", 1, f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "2048" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "cnsamode, -a ed25519", 1, f, "createsignerkey" :: "-a" :: "ed25519" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "cnsamode, -a mldsa65", 1, f, "createsignerkey" :: "-a" :: "mldsa65" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "cnsamode, -a slhdsa256s", 1, f, "createsignerkey" :: "-a" :: "slhdsa256s" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "cnsamode, -b 4096", 1, f, "createsignerkey" :: "-b" :: "4096" :: "-f" :: f :: "signer" :: nil);
-	# the mode by -c, before or after the algorithm
-	refused(t, "-c -a ed25519", 0, f, "createsignerkey" :: "-c" :: "-a" :: "ed25519" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "-a ed25519 -c", 0, f, "createsignerkey" :: "-a" :: "ed25519" :: "-c" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "-a rsa -b 3072 -c", 0, f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "3072" :: "-c" :: "-f" :: f :: "signer" :: nil);
+	# an algorithm other than ML-DSA-87, or a size, is refused
+	refused(t, "-a rsa -b 2048", f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "2048" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a ed25519", f, "createsignerkey" :: "-a" :: "ed25519" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a mldsa65", f, "createsignerkey" :: "-a" :: "mldsa65" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a slhdsa256s", f, "createsignerkey" :: "-a" :: "slhdsa256s" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-b 4096", f, "createsignerkey" :: "-b" :: "4096" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-c -a ed25519", f, "createsignerkey" :: "-c" :: "-a" :: "ed25519" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a ed25519 -c", f, "createsignerkey" :: "-a" :: "ed25519" :: "-c" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a rsa -b 3072 -c", f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "3072" :: "-c" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a rsa -b 512", f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "512" :: "-f" :: f :: "signer" :: nil);
+	refused(t, "-a ed25519 -b 2048", f, "createsignerkey" :: "-a" :: "ed25519" :: "-b" :: "2048" :: "-f" :: f :: "signer" :: nil);
 
-	# what the mode makes: ML-DSA-87, SHA-384, RFC 3526's 3072-bit group
+	# what it makes, asked for nothing, -a mldsa87 or -c (taken,
+	# changing nothing): ML-DSA-87, SHA-384, RFC 3526's 3072-bit group
 	cases := array[] of {
-		(1, "createsignerkey" :: "-f" :: f :: "signer" :: nil, "cnsamode"),
-		(1, "createsignerkey" :: "-a" :: "mldsa87" :: "-f" :: f :: "signer" :: nil, "cnsamode, -a mldsa87"),
-		(0, "createsignerkey" :: "-c" :: "-f" :: f :: "signer" :: nil, "-c"),
+		("createsignerkey" :: "-f" :: f :: "signer" :: nil, "no options"),
+		("createsignerkey" :: "-a" :: "mldsa87" :: "-f" :: f :: "signer" :: nil, "-a mldsa87"),
+		("createsignerkey" :: "-c" :: "-f" :: f :: "signer" :: nil, "-c"),
 	};
 	for(i := 0; i < len cases; i++){
-		(cnsa, args, what) := cases[i];
+		(args, what) := cases[i];
 		sys->remove(f);
-		t.assertnil(cmd(cnsa, args), what + ": a key is made");
+		t.assertnil(cmd(args), what + ": a key is made");
 		info := kr->readauthinfo(f);
 		if(info == nil){
 			t.error(what + ": no key file");
@@ -160,20 +150,20 @@ testCreatesignerkey(t: ref T)
 		t.assert(info.p.eq(p), what + ": the modulus is RFC 3526's group 15");
 		t.assertnil(login->cnsakey(info), what + ": the key file is CNSA's");
 	}
+}
 
-	# outside the mode: as before, and the floor under a modulus
-	sys->remove(f);
-	t.assertnil(cmd(0, "createsignerkey" :: "-f" :: f :: "signer" :: nil), "not in the mode: a key is made");
-	info := kr->readauthinfo(f);
-	if(info != nil){
-		t.assertseq(info.mysk.sa.name, "ed25519", "not in the mode: Ed25519");
-		t.asserteq(info.p.bits(), 2048, "not in the mode: 2048 bits");
-		t.assert(login->cnsakey(info) != nil, "and that key file is not CNSA's");
-	}else
-		t.error("not in the mode: no key file");
-	refused(t, "-a rsa -b 512", 0, f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "512" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "-a rsa -b 32", 0, f, "createsignerkey" :: "-a" :: "rsa" :: "-b" :: "32" :: "-f" :: f :: "signer" :: nil);
-	refused(t, "-a ed25519 -b 2048 (a size for a key that has one)", 0, f, "createsignerkey" :: "-a" :: "ed25519" :: "-b" :: "2048" :: "-f" :: f :: "signer" :: nil);
+# an Ed25519 signer's key file, which createsignerkey no longer makes
+edsigner(f: string): int
+{
+	sk := kr->genSK("ed25519", "signer", 0);
+	if(sk == nil)
+		return -1;
+	pk := kr->sktopk(sk);
+	b := array of byte kr->pktostr(pk);
+	cert := kr->sign(sk, 0, kr->sha256(b, len b, nil, nil), "sha256");
+	(p, nil) := login->group(14);
+	info := ref Keyring->Authinfo(sk, pk, cert, pk, IPint.inttoip(2), p);
+	return kr->writeauthinfo(f, info);
 }
 
 testMkauthinfo(t: ref T)
@@ -181,23 +171,19 @@ testMkauthinfo(t: ref T)
 	ed := dir + "/sk.ed";
 	pq := dir + "/sk.pq";
 	out := dir + "/ai";
-	t.assertnil(cmd(0, "createsignerkey" :: "-f" :: ed :: "signer" :: nil), "an Ed25519 signer");
-	t.assertnil(cmd(0, "createsignerkey" :: "-c" :: "-f" :: pq :: "signer" :: nil), "an ML-DSA-87 signer");
+	t.assert(edsigner(ed) >= 0, "an Ed25519 signer");
+	t.assertnil(cmd("createsignerkey" :: "-f" :: pq :: "signer" :: nil), "an ML-DSA-87 signer");
 
-	refused(t, "mkauthinfo in the mode with an Ed25519 signer", 1, out, "mkauthinfo" :: "-k" :: "key=" + ed :: "alice" :: out :: nil);
+	refused(t, "mkauthinfo with an Ed25519 signer", out, "mkauthinfo" :: "-k" :: "key=" + ed :: "alice" :: out :: nil);
 
 	sys->remove(out);
-	t.assertnil(cmd(1, "mkauthinfo" :: "-k" :: "key=" + pq :: "alice" :: out :: nil), "mkauthinfo in the mode with a CNSA signer");
+	t.assertnil(cmd("mkauthinfo" :: "-k" :: "key=" + pq :: "alice" :: out :: nil), "mkauthinfo with a CNSA signer");
 	info := kr->readauthinfo(out);
 	if(info != nil){
 		t.assertnil(login->cnsakey(info), "the key made is CNSA's");
 		t.assertseq(info.mypk.owner, "alice", "and alice's");
 	}else
-		t.error("mkauthinfo in the mode: no key file");
-
-	sys->remove(out);
-	t.assertnil(cmd(0, "mkauthinfo" :: "-k" :: "key=" + ed :: "alice" :: out :: nil), "mkauthinfo not in the mode, an Ed25519 signer");
-	t.assert(exists(out), "makes a key file");
+		t.error("mkauthinfo: no key file");
 }
 
 # login(2)'s statement of the rule
@@ -216,7 +202,7 @@ testRule(t: ref T)
 
 	# an ML-DSA-87 key file with something else wrong
 	f := dir + "/sk.rule";
-	t.assertnil(cmd(0, "createsignerkey" :: "-c" :: "-f" :: f :: "signer" :: nil), "an ML-DSA-87 signer");
+	t.assertnil(cmd("createsignerkey" :: "-f" :: f :: "signer" :: nil), "an ML-DSA-87 signer");
 	info := kr->readauthinfo(f);
 	if(info == nil)
 		t.fatal("no key file");
@@ -276,7 +262,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	sys->pctl(Sys->FORKNS|Sys->FORKENV, nil);
 	for(i := 0; i < 100; i++){
-		dir = sys->sprint("/tmp/cnsamode.%d.%d.%d", sys->pctl(0, nil), sys->millisec(), i);
+		dir = sys->sprint("/tmp/cnsarule.%d.%d.%d", sys->pctl(0, nil), sys->millisec(), i);
 		if(mkdir(dir))
 			break;
 	}

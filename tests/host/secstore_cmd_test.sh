@@ -16,8 +16,9 @@
 # refused, each saying why; a wrong password costing one exchange with
 # the server, not two, and reported as what it is (the older protocol
 # version was tried after any failure, and the failure reported in its
-# words); an account still on the older version reached through the
-# fallback the server asks for.  secstore-setup failing, and saying so,
+# words); an account still on the oldest version refused, saying how it
+# is moved (it was reached through the fallbacks, over exchanges that
+# are classical).  secstore-setup failing, and saying so,
 # when it cannot make the account ("setup complete" was printed whatever
 # its creates and writes had done).
 #
@@ -178,12 +179,14 @@ has wrong '^STATUS wrong .'; check $? "a wrong password fails"
 hasnot wrong 'version mismatch'; check $? "and is not reported as a version mismatch"
 n=$(sect wrong | grep -c 'secstored: new connection' || true)
 [ "$n" = 1 ]; check $? "a wrong password is one exchange with the server (was $n)"
-has old '^STATUS old *$'; check $? "an account on the oldest version is reached"
+# an account on the oldest version is not moved: its exchange is
+# classical (it was reached through 6, 5, 3 and 1 and moved); the client
+# speaks 6, and 5 only to move an account from 4
+has old '^STATUS old .'; check $? "an account on the oldest version is refused"
+has old 'not quantum-resistant'; check $? "saying how it is moved"
 n=$(sect old | grep -c 'secstored: new connection' || true)
-[ "$n" = 5 ]; check $? "by the fallbacks the server asks for (6, 5, 3, 1), and then again at version 6 ($n connections)"
-has old '^OLDPAK secstore6 [^ ]*$'; check $? "and the account is at version 6 alone after it"
-n=$(sect oldagain | grep -c 'secstored: new connection' || true)
-has oldagain '^STATUS oldagain *$' && [ "$n" = 1 ]; check $? "its next login is one exchange ($n)"
+[ "$n" = 2 ]; check $? "after versions 6 and 5 alone ($n connections)"
+hasnot old '^OLDPAK secstore6'; check $? "and the account is not moved"
 
 has extract '^MODE --rw------- '; check $? "x makes its file anew, mode 600, whatever was there"
 if [ -f "$ROOT/$T/store/cmduser/oldfile.made" ]; then

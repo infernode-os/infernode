@@ -197,6 +197,25 @@ test('style sheets', () => {
 	s2.sheet.insertRule('#box { padding: 1px }', 0);
 	check('a new style', s2.textContent, '#box { padding: 1px }');
 	s2.remove();
+	// rules inserted one after another are the sheet at once, for the
+	// rules, the element's text and what is computed from them
+	const s3 = document.createElement('style');
+	document.head.appendChild(s3);
+	const e3 = document.createElement('i');
+	e3.className = 'r299';
+	document.body.appendChild(e3);
+	for (let k = 0; k < 300; k++)
+		s3.sheet.insertRule('.r' + k + ' { margin-left: ' + k + 'px }', s3.sheet.cssRules.length);
+	check('300 rules', s3.sheet.cssRules.length, 300);
+	check('the last computed', getComputedStyle(e3).marginLeft, '299px');
+	check('the last in the text', s3.textContent.includes('.r299 { margin-left: 299px }'), true);
+	s3.sheet.deleteRule(299);
+	check('deleted, computed', getComputedStyle(e3).marginLeft, '0px');
+	s3.sheet.cssRules[0].style.color = 'red';
+	check('a rule changed, in the markup', s3.outerHTML.includes('color: red'), true);
+	s3.sheet.insertRule('.r299 { margin-left: 7px }', 0);
+	s3.remove();
+	e3.remove();
 });
 test('custom property', () => {
 	const d = document.createElement('div');
@@ -442,6 +461,24 @@ test('events', () => {
 	window.addEventListener('ping', (e) => order.push('window'));
 	p.dispatchEvent(new Event('ping', {bubbles: true}));
 	check('order', order, ['capture main 1', 'target 2', 'bubble main 3', 'doc', 'window']);
+	// An event of type "load" in the tree does not reach the window (DOM:
+	// a document's parent is null for one): a picture's or a script's is
+	// not the page's.  web-vitals, while the page loads, adds a capturing
+	// load listener to the window from inside one; given each resource's
+	// load they doubled with every picture (bbc.com/news: 830,000 objects).
+	const loads = [];
+	const wl = (e) => loads.push('window');
+	const dl = (e) => loads.push('doc ' + e.eventPhase);
+	window.addEventListener('load', wl, true);
+	window.addEventListener('load', wl);
+	document.addEventListener('load', dl, true);
+	document.addEventListener('load', dl);
+	p.dispatchEvent(new Event('load', {bubbles: true}));
+	window.removeEventListener('load', wl, true);
+	window.removeEventListener('load', wl);
+	document.removeEventListener('load', dl, true);
+	document.removeEventListener('load', dl);
+	check('load stops at the document', loads, ['doc 1', 'doc 3']);
 	let n = 0;
 	const h = () => n++;
 	p.addEventListener('x', h, {once: true});
@@ -588,6 +625,73 @@ test('timers and promises', () => {
 	const id = setInterval(() => { window.ticks = (window.ticks || 0) + 1; if (window.ticks === 3) clearInterval(id); }, 10);
 	requestAnimationFrame((t) => { window.raf = typeof t; });
 });
+test('ranges and the selection', () => {
+	const d = document.createElement('div');
+	document.body.append(d);
+	d.innerHTML = 'one<b>two</b>three';
+	const [a, b, c] = d.childNodes, r = document.createRange();
+	r.setStart(a, 1);
+	r.setEnd(c, 2);
+	check('range text', r.toString(), 'netwoth');
+	check('range ancestor', r.commonAncestorContainer === d && !r.collapsed, true);
+	check('range compares', [r.comparePoint(a, 0), r.comparePoint(b, 0), r.comparePoint(c, 3), r.intersectsNode(b)], [-1, 0, 1, true]);
+	check('range rect', r.getBoundingClientRect().width > 0 && r.getClientRects().length, 3);
+	const s = getSelection();
+	s.removeAllRanges();
+	s.addRange(r);
+	check('selection', [s.rangeCount, s.type, s.toString(), s.containsNode(b), s.containsNode(a), s.containsNode(a, true)], [1, 'Range', 'netwoth', true, false, true]);
+	s.setBaseAndExtent(c, 2, a, 1);
+	check('selection backward', [s.direction, s.anchorOffset, s.focusNode === a, s.toString()], ['backward', 2, true, 'netwoth']);
+	s.collapse(a, 1);
+	check('selection collapsed', [s.isCollapsed, s.type], [true, 'Caret']);
+	s.removeAllRanges();
+	check('selection gone', [s.rangeCount, s.anchorNode], [0, null]);
+	const o = document.createElement('div');
+	o.append(r.cloneContents());
+	check('cloneContents', [o.innerHTML, d.innerHTML], ['ne<b>two</b>th', 'one<b>two</b>three']);
+	o.replaceChildren(r.extractContents());
+	check('extractContents', [o.innerHTML, d.innerHTML, r.collapsed], ['ne<b>two</b>th', 'oree', true]);
+	const u = document.createElement('u');
+	r.insertNode(u);
+	check('insertNode', d.innerHTML, 'o<u></u>ree');
+	r.selectNode(u);
+	check('selectNode', [r.startContainer === d, r.startOffset, r.endOffset], [true, 1, 2]);
+	let e = '';
+	try { r.setStart(a, 99); } catch (x) { e = x.name; }
+	check('range past the end', e, 'IndexSizeError');
+	d.remove();
+});
+test('modal dialogs', () => {
+	const g = document.createElement('dialog');
+	let e = '';
+	try { g.showModal(); } catch (x) { e = x.name; }
+	check('showModal out of the document', e, 'InvalidStateError');
+	document.body.append(g);
+	g.showModal();
+	check('modal', [g.open, g.matches(':modal'), getComputedStyle(g).position], [true, true, 'fixed']);
+	g.close('v');
+	check('closed', [g.open, g.matches(':modal'), g.returnValue], [false, false, 'v']);
+	g.show();
+	check('not modal', [g.open, g.matches(':modal')], [true, false]);
+	g.remove();
+});
+// a promise rejected with nothing to tell of it is told to the window;
+// one that is handled, then or by the end of the task, is not
+test('unhandled rejections', () => {
+	window.rejections = [];
+	window.addEventListener('unhandledrejection', (e) => {
+		if (e.reason && e.reason.mine) {
+			window.rejections.push(e.reason.mine + ' ' + (e.promise instanceof Promise) + ' ' + e.cancelable);
+			e.preventDefault();
+		}
+	});
+	(async () => { throw {mine: 'async'}; })();
+	Promise.reject({mine: 'bare'});
+	Promise.reject({mine: 'caught'}).catch(() => {});
+	const late = Promise.reject({mine: 'late'});
+	Promise.resolve().then(() => late.catch(() => {}));
+	new Promise((ok, no) => setTimeout(() => no({mine: 'timer'}), 20));
+});
 document.addEventListener('DOMContentLoaded', () => {
 	check('DOMContentLoaded readyState', document.readyState, 'interactive');
 	check('later script ran', window.later, true);
@@ -598,6 +702,7 @@ window.addEventListener('load', () => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);
 		check('raf', window.raf, 'number');
+		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);
 	}, 200);

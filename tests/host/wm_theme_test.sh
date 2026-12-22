@@ -30,6 +30,7 @@ wm/coffee
 wm/colors
 wm/date
 wm/deb
+wm/dialpad 5551234
 wm/dir
 wm/edit
 wm/editor
@@ -162,10 +163,14 @@ for name in sorted(os.listdir(W)):
             if sum(c not in theme_cols for c in row) * 2 > len(row):
                 ybot = y
                 break
+    # a stale colour fills or rules: the pixel beside it or below it is
+    # the same.  The edge of a glyph is a blend of the text and its
+    # background, and some blends are brimstone's greys by chance:
+    # wm/date's clock came to 3% with some digits and failed one run in two
     for y in range(y0 + 5, ybot, 3):
         for x in range(x0 + 5, x1 - 5, 3):
             c = b(x, y); tot += 1
-            if c in bonly:
+            if c in bonly and (b(x + 1, y) == c or b(x, y + 1) == c):
                 stale += 1; seen[c] = seen.get(c, 0) + 1
     pct = 100 * stale // max(tot, 1)
     # a picture of its own (coffee's cup, colors' swatches) has a few

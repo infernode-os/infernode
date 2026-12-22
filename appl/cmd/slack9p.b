@@ -20,6 +20,8 @@ implement Slack9p;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -183,10 +185,6 @@ init(nil: ref Draw->Context, args: list of string)
 	   websocket == nil || factotum == nil || styxservers == nil)
 		fatal(sys->sprint("cannot load a module: %r"));
 	json->init(bufio);
-	if((e := webclient->init()) != nil)
-		fatal("webclient: " + e);
-	if((e = websocket->init()) != nil)
-		fatal("websocket: " + e);
 	factotum->init();
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -224,9 +222,12 @@ init(nil: ref Draw->Context, args: list of string)
 	srv.replychan = chan of ref Rmsg;
 	spawn replier(srv.replychan);
 	fds[0] = nil;
-	pidc := chan of int;
-	spawn serveloop(tchan, pidc);
-	<-pidc;
+	# the serve loop loads Slack's HTTP and WebSocket clients, in a
+	# name space of its own (legacynet), and says whether it could
+	errc := chan of string;
+	spawn serveloop(tchan, errc);
+	if((e := <-errc) != nil)
+		fatal(e);
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL, nil) < 0)
 		fatal(sys->sprint("mount %s: %r", mountpt));
 }
@@ -401,9 +402,13 @@ mkdir(p: big, name: string, perm: int): ref Sys->Dir
 # The serve loop: 9P, and what the Web API and the sockets bring
 #
 
-serveloop(tchan: chan of ref Tmsg, pidc: chan of int)
+serveloop(tchan: chan of ref Tmsg, errc: chan of string)
 {
-	pidc <-= sys->pctl(0, nil);
+	if((e := legacynet()) != nil) {
+		errc <-= e;
+		return;
+	}
+	errc <-= nil;
 	for(;;) alt {
 	m := <-tchan =>
 		if(m == nil || tagof m == tagof Tmsg.Readerror) {
@@ -1464,4 +1469,23 @@ fatal(s: string)
 {
 	sys->fprint(stderr, "slack9p: %s\n", s);
 	raise "fail:error";
+}
+
+# slack9p is an exception to the core (/lib/sh/core): Slack speaks the
+# public web's TLS.  Its serve loop, and the sockets it starts, have
+# the legacy pieces (legacy(2)), and the HTTP and WebSocket clients are
+# initialised there, as the TLS under them loads its pieces then; the
+# caller's name space, where /mnt/slack is mounted, keeps the core.
+legacynet(): string
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sys->sprint("cannot load %s: %r", Legacy->PATH);
+	if((e := legacy->bind()) != nil)
+		return e;
+	if((e = webclient->init()) != nil)
+		return "webclient: " + e;
+	if((e = websocket->init()) != nil)
+		return "websocket: " + e;
+	return nil;
 }

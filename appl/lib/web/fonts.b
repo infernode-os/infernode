@@ -184,6 +184,16 @@ face(families: list of string, weight, italic: int, size: real): ref Typeface
 	return facevar(families, weight, italic, 14.0, 100.0, size, nil, 3);
 }
 
+generic(f: string): int
+{
+	case f {
+	"serif" or "sans-serif" or "monospace" or "cursive" or "fantasy" or "system-ui" or "math" or
+	"ui-serif" or "ui-sans-serif" or "ui-monospace" or "ui-rounded" =>
+		return 1;
+	}
+	return 0;
+}
+
 facevar(families: list of string, weight, style: int, slant, stretch, size: real, vars: list of (string, real), synth: int): ref Typeface
 {
 	italic := style != 0;
@@ -202,8 +212,13 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 	# in for the rest
 	for(l := families; l != nil; l = tl l) {
 		(parts, fw) := webparts(hd l, weight, style, slant, stretch, size, vars);
-		if(parts == nil)
+		if(parts == nil) {
+			# a generic family is always there: none after it is the
+			# first ("system-ui, Ahem" is system-ui; system-ui.html)
+			if(generic(hd l))
+				break;
 			continue;
+		}
 		# no face heavy enough: a bold made up, as browsers make it (a
 		# pixel's smear per 24 of size, as Skia's fake bold thickens)
 		emb := 0;
@@ -268,13 +283,16 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 			desc = real int d;
 			nrm = real int (a + d + g);
 		}
+		own: array of real;
 		if(!sp && next != nil) {	# the strut's metrics are the first available font's (first-available-font-003)
+			own = array[] of {asc, desc, nrm};
 			asc = next.ascent;
 			desc = next.descent;
 			nrm = next.normal;
 		}
-		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil);
+		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil);
 		f.next = next;
+		f.own = own;
 		for(i = 0; i < len parts; i++)
 			if(parts[i].ov != nil && parts[i].ov[3] >= 0.0)
 				f.osize = (parts[i].outline, size * parts[i].ov[3]) :: f.osize;
@@ -328,6 +346,8 @@ adjust1(f: ref Typeface, kind: int, aspect, size: real): ref Typeface
 	n.ascent = f.ascent * r;
 	n.descent = f.descent * r;
 	n.normal = f.normal * r;
+	if(f.own != nil)
+		n.own = array[] of {f.own[0] * r, f.own[1] * r, f.own[2] * r};
 	if(f.parts != nil) {	# (whole pixels, as facevar has a web font's)
 		n.ascent = real int n.ascent;	# (int rounds)
 		n.descent = real int n.descent;
@@ -454,7 +474,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			desc = vd * size;
 			gap = real int (vg * size);	# (int rounds)
 		}
-		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil);
+		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil);
 		if((bf := behind(fam)) >= 0)
 			f.next = shipped1(bf, weight, italic, size);
 	} else {
@@ -466,7 +486,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			asc = real fb.ascent;
 			desc = real (fb.height - fb.ascent);
 		}
-		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil);
+		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil);
 	}
 	f.space = advance(f, ' ');
 	cache[h] = f :: cache[h];
@@ -726,7 +746,7 @@ defaults(): list of (string, int)
 # o's @font-face settings, then f's own
 partfeats := 0;	# a face has @font-face settings
 
-featset(f: ref Typeface, o: ref OutlineFont->Face): (list of (string, int), string)
+featset(f: ref Typeface, o: ref OutlineFont->Face, script: string): (list of (string, int), string)
 {
 	p: ref Part;
 	if(partfeats)
@@ -742,9 +762,19 @@ featset(f: ref Typeface, o: ref OutlineFont->Face): (list of (string, int), stri
 	if(p != nil)
 		for(pr := p.feats; pr != nil; pr = tl pr)
 			l = hd pr :: l;
-	for(fr := f.feats; fr != nil; fr = tl fr)
-		l = hd fr :: l;
 	key := f.fkey;
+	ff := f.feats;
+	if(script == "arab")
+		# a cursive script is not spaced, so its ligatures stay
+		# (Text 3 §8.2.1; letter-spacing-cursive-002)
+		for(fl := ff; fl != nil; fl = tl fl)
+			if((hd fl).t0 == "spcd") {
+				ff = tl fl;
+				key += "|joined";
+				break;
+			}
+	for(fr := ff; fr != nil; fr = tl fr)
+		l = hd fr :: l;
 	if(p != nil)
 		key = p.fkey + "|" + key;
 	return (rev(l), key);
@@ -911,10 +941,10 @@ shape(f: ref Typeface, s: string): array of ref Slot
 			gids := array[j - i] of int;
 			for(k := i; k < j; k++)
 				gids[k - i] = a[k].g;
-			(feats, key) := featset(f, o);
 			sc: string;
 			for(k = i; k < j && sc == nil; k++)
 				sc = scripttag(a[k].c);
+			(feats, key) := featset(f, o, sc);
 			(r, cnt) := o.substitute(gids, feats, sc, f.lang, key);
 			if(cnt == nil) {
 				if(r != gids)
@@ -1200,6 +1230,7 @@ Web: adt {
 	desc:	ref Desc;
 	data:	array of byte;	# the file, until it is read (ready)
 	bad:	int;	# it could not be read
+	key:	string;	# the rule it is of, or nil
 };
 
 # A page's web faces are read when text is set in them, not when the
@@ -1244,27 +1275,28 @@ ready(w: ref Web): int
 
 webfaces: list of ref Web;
 
-clearfaces(): list of ref OutlineFont->Face
+clearfaces()
 {
-	fcache = nil;
-	fvalues = nil;
-	partfeats = 0;
-	spaceligs = nil;
-	# the faces read, and those made from them for each variation (a
-	# variable face, one for each size: bbc.com's), for the caller
-	made: list of ref OutlineFont->Face;
+	closefaces(facesof());
+}
+
+# the set's faces read, and those made from them for each variation (a
+# variable face, one for each size: bbc.com's), to be closed; it has none
+facesof(): list of ref OutlineFont->Face
+{
+	made := gone;
+	gone = nil;
 	for(wl := webfaces; wl != nil; wl = tl wl)
 		if((hd wl).part.outline != nil)
 			made = (hd wl).part.outline :: made;
-	for(pm := partsmade; pm != nil; pm = tl pm) {
-		(nil, nil, pa, nil) := hd pm;
-		for(i := 0; i < len pa; i++)
-			made = pa[i].outline :: made;
-	}
 	webfaces = nil;
-	partsmade = nil;
+	made = partsgone(made);
+	fvalues = nil;
+	partfeats = 0;
 	ahemloaded = 0;
-	# the faces made from them go too; the shipped ones stay
+	fcache = nil;
+	spaceligs = nil;
+	# the typefaces made from them go too; the shipped ones stay
 	for(h := 0; h < len cache; h++) {
 		r: list of ref Typeface;
 		for(cl := cache[h]; cl != nil; cl = tl cl)
@@ -1275,10 +1307,96 @@ clearfaces(): list of ref OutlineFont->Face
 	return made;
 }
 
+partsgone(made: list of ref OutlineFont->Face): list of ref OutlineFont->Face
+{
+	for(pm := partsmade; pm != nil; pm = tl pm) {
+		(nil, nil, pa, nil) := hd pm;
+		for(i := 0; i < len pa; i++)
+			made = pa[i].outline :: made;
+	}
+	partsmade = nil;
+	return made;
+}
+
 closefaces(l: list of ref OutlineFont->Face)
 {
 	for(; l != nil; l = tl l)
 		(hd l).close();
+}
+
+# A document's downloaded faces and what is made from them: the set in
+# use is the globals', put by here while another is
+Set: adt {
+	id:	int;
+	web:	list of ref Web;
+	made:	list of (string, string, array of ref Part, int);
+	vals:	list of (string, string, string, array of int);
+	feats, ahem:	int;
+	gone:	list of ref OutlineFont->Face;
+};
+sets: list of ref Set;
+curset := 0;
+lastset := 0;
+gone: list of ref OutlineFont->Face;	# no rule's any more, but something laid out may draw with them
+
+newset(): int
+{
+	return ++lastset;
+}
+
+useset(id: int)
+{
+	if(id == curset)
+		return;
+	r: list of ref Set;
+	n := ref Set(id, nil, nil, nil, 0, 0, nil);
+	for(l := sets; l != nil; l = tl l)
+		if((hd l).id == id)
+			n = hd l;
+		else
+			r = hd l :: r;
+	sets = ref Set(curset, webfaces, partsmade, fvalues, partfeats, ahemloaded, gone) :: r;
+	curset = id;
+	(webfaces, partsmade, fvalues) = (n.web, n.made, n.vals);
+	(partfeats, ahemloaded, gone) = (n.feats, n.ahem, n.gone);
+}
+
+dropset(id: int)
+{
+	was := curset;
+	useset(id);
+	closefaces(facesof());
+	if(was == id)
+		was = 0;
+	useset(was);
+	r: list of ref Set;
+	for(l := sets; l != nil; l = tl l)
+		if((hd l).id != id)
+			r = hd l :: r;
+	sets = r;
+}
+
+orderfaces(keys: list of string)
+{
+	r: list of ref Web;
+	for(l := webfaces; l != nil; l = tl l)
+		if((hd l).key == nil)	# (no rule's: Ahem)
+			r = hd l :: r;
+	for(; keys != nil; keys = tl keys)
+		for(l = webfaces; l != nil; l = tl l)
+			if((hd l).key == hd keys) {
+				r = hd l :: r;
+				break;
+			}
+	for(l = webfaces; l != nil; l = tl l) {
+		for(k := r; k != nil; k = tl k)
+			if(hd k == hd l)
+				break;
+		if(k == nil && (hd l).part.outline != nil)
+			gone = (hd l).part.outline :: gone;
+	}
+	webfaces = r;
+	gone = partsgone(gone);
 }
 
 readall(f: string): array of byte
@@ -1337,11 +1455,11 @@ addface(family: string, weight, italic: int, ranges: array of int, data: array o
 	# SVG font); the rest is read when it is used (ready)
 	if((err := fontheader(data)) != nil)
 		return "cannot read the font: " + err;
-	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0) :: webfaces;
+	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0, nil) :: webfaces;
 	return nil;
 }
 
-addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of byte): string
+addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of byte, key: string): string
 {
 	w := 400;
 	if(d.wmin > 0)
@@ -1351,6 +1469,7 @@ addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of by
 	wf := hd webfaces;
 	wf.desc = d;	# (an auto weight is the face's own, which ready reads)
 	wf.part.ov = d.ov;
+	wf.key = key;
 	if(d.feats != nil) {
 		wf.part.feats = d.feats;
 		wf.part.fkey = "";

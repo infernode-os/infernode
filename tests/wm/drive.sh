@@ -7,10 +7,10 @@
 # id minx miny maxx maxy, topmost first); tests/host/wm_test.sh checks
 # them (not a test: the runner runs every script in tests/inferno).
 #
-# The menu opens with New under the pointer and its items are 18 pixels
-# apart (the menu font's 16, and 2 between): from a press at y, Resize
-# is at y+18, Move y+36, Delete y+54, Hide y+72, the first hidden window
-# y+90.  Events follow each other with no motion between, as a trackpad
+# The menu opens with New under the pointer and its items are 20 pixels
+# apart (the menu font's 18, Go's, and 2 between): from a press at y,
+# Resize is at y+20, Move y+40, Delete y+60, Hide y+80, the first hidden
+# window y+100.  Events follow each other with no motion between, as a trackpad
 # sends them.
 #
 load std
@@ -78,30 +78,30 @@ drag 4 250 101 300 151
 show frame-held-back
 
 # Move: the gunsight, then button 3 drags the window chosen
-menu 900 100 136
+menu 900 100 140
 drag 4 600 500 650 450
 show menu-move
 
 # Resize: choose the window, then sweep its new rectangle
-menu 900 100 118
+menu 900 100 120
 click 300 200 4
 drag 4 100 450 400 700
 show menu-resize
 
 # Hide: chosen, it leaves the screen; chosen on the menu, it is back
-menu 900 100 172
+menu 900 100 180
 click 600 400 4
 show menu-hide
-menu 900 100 190
+menu 900 100 200
 show menu-unhide
 
 # Delete: the window chosen goes
-menu 900 100 154
+menu 900 100 160
 click 200 600 4
 show menu-delete
 
 # a click that never moves, then a button that cancels the gunsight
-menu 900 100 154
+menu 900 100 160
 click 600 400 1
 show delete-cancel
 
@@ -119,8 +119,8 @@ ptr 300 600 0
 show touch-new
 # Delete by a held finger, then a held finger on the window chooses it
 hold 900 100
-ptr 900 154 4
-ptr 900 154 0
+ptr 900 160 4
+ptr 900 160 0
 hold 150 500
 ptr 150 500 0
 show touch-delete

@@ -1,0 +1,1397 @@
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhcroot 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 13 292 1 mh6947,m215,ark /usr/ark
+kfc 13 303 1 m6581,m266 /usr/guest
+rob 13 304 1 m0130,m322 /usr/guest
+theo 13 307 1 m8417,m169 /usr/guest /bin/sh
+djr 13 309 1 M7701,M097 /usr/guest
+wmc 13 312 1 mh8444,m050,wmco /usr/guest
+bart 13 313 1 /usr/guest /bin/sh
+sally 13 314 1 /usr/guest /bin/sh
+ehg 13 320 1 mh8732,m050,ehg /usr/ehg
+dds 13 324 1 /usr/dds
+libr 5 330 1 /usr/mel/books
+dbm 13 334 1 m8896,m091 /usr/guest
+srm 13 362 1 /usr/srm csh
+jkh 13 363 1 /usr/guest
+aek 13 365 1 /usr/guest
+tac 13 377 1 mh0000,m000 /usr/tac
+jwg 13 454 1 mh8632,m336 /usr/jwg
+hania 13 501 1 /usr/guest
+jerq 13 502 1 /usr/jerq/wrap
+kjs 13 503 1 /usr/tgs/kjs
+jim 13 632 1 /usr/guest
+bwk1 13 999 1 mh1548,m301 /usr/bwk
+claire 13 328 1 mh9323,m147 /usr/claire
+egc 13 297 1 m0000,m000 /usr/egc
+root 13 0 1 m0130,m322 /
+daemon 1 1 1 m0000,m000 /
+sys 5 2 2 m0130,m322 /usr/sys
+bin 5 3 4 m0130,m322 /bin
+rhm 13 5 1 m0130,m322 /usr/guest
+ken 13 6 1 m0130,m322 /usr/guest
+dmr 13 7 1 mh1092,m069 /usr/guest/dmr
+doug 13 8 1 m1660,m025 /usr/guest
+bwk 13 9 1 mh1548,m301 /usr/bwk
+greg 13 10 1 m0130,m322 /usr/guest
+tdk 13 12 1 m0130,m322 /usr/tdk
+ava 13 15 1 m1357,m242 /usr/ava
+scj 13 24 1 m5190,m292 /usr/guest
+mel 13 26 1 m2019,m285,pounce,lesk /usr/guest
+agf 13 34 1 m1699,m245 /usr/guest
+llc 13 41 1 m1650,m324 /usr/guest
+lem 13 43 1 m0220,m157,l /usr/guest
+uucp 5 48 1 mh2019,m285,nowitz /usr/spool/uucp
+nuucp 13 48 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+duucp 13 48 1 mh2019,m285,nowitz /usr/spool/uucp
+spm 13 49 1 m1988,m322 /usr/guest
+mb 13 83 1 m5163,m207 /usr/guest
+sif 13 91 1 m5192,m044 /usr/guest
+dot 13 99 1 m5579,m048 /usr/guest
+rje 13 109 1 m5429,m096,jane /usr/guest
+vgl 13 112 1 m5579,m048 /usr/guest
+jrv 13 114 1 m3887,m204 /usr/guest
+nls 13 130 1 m4216,m050 /usr/guest
+met 13 132 1 m6251,m322 /usr/guest
+sue 13 156 1 m2591,m148,2c576 /usr/guest
+ravi 13 167 1 m0000,m322 /usr/guest
+pjw 13 170 1 m6534,m301 /usr/guest /bin/csh
+jhc 13 171 1 /usr/guest
+lck 13 172 1 m6532,m149 /usr/guest
+moh 13 213 1 m7842,m212,home /usr/guest
+cmb 13 214 1 m1660,m025 /usr/guest
+dave 13 225 1 mh8451,m040 /usr/guest
+mihalis 13 230 1 m2019,m285 /usr/mihalis
+tgs 13 231 1 mh7461,m025 /usr/tgs /usr/cvw/bin/sh
+uucpa 13 238 1 mh2019,m285,uucp /usr/spool/uucppublic /usr/lib/uucp/uucico
+bs 13 251 1 m3887,m204 /usr/guest
+wsb 13 254 1 m2591,m148 /usr/guest
+uucpb 13 259 1 mh0000,m000 /usr/spool/uucppublic /usr/lib/uucp/uucico
+cvw 13 266 1 mh1548,m301 /usr/cvw /usr/cvw/bin/sh
+bsb 13 268 1 mh8092,m150 /usr/bsb
+dsj 13 276 1 mh6784,m164 /usr/dsj
+mrg 13 277 1 mh6784,m164 /usr/mrg
+lwf 13 281 1 mh8085,mh102,lwf /usr/guest
+kam 13 287 1 m5579,m048 /usr/guest
+ejs 13 290 1 m0000,m000 /usr/guest
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 32
+lck 42
+moh 47
+cmb 42
+dave 43
+mihalis 44
+tgs 56
+uucpa 79
+bs 42
+wsb 42
+uucpb 74
+cvw 56
+bsb 41
+dsj 41
+mrg 41
+lwf 48
+kam 42
+ejs 42
+ark 45
+kfc 42
+rob 42
+theo 49
+djr 42
+wmc 48
+bart 39
+sally 39
+ehg 45
+dds 30
+libr 28
+dbm 42
+srm 33
+jkh 32
+aek 32
+tac 41
+jwg 41
+hania 32
+jerq 36
+kjs 34
+jim 32
+bwk1 41
+claire 44
+egc 40
+root 31
+daemon 19
+sys 30
+bin 26
+rhm 40
+ken 40
+dmr 45
+doug 40
+bwk 39
+greg 41
+tdk 39
+ava 39
+scj 41
+mel 53
+agf 41
+llc 41
+lem 43
+uucp 46
+nuucp 78
+duucp 54
+spm 41
+mb 41
+sif 41
+dot 41
+rje 47
+vgl 42
+jrv 42
+nls 42
+met 42
+sue 48
+ravi 42
+pjw 50
+jhc 0

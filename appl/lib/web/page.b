@@ -119,9 +119,17 @@ punlock()
 # very much alive.
 alive(pid: int): int
 {
-	if(sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil)
+	if(progstatus(pid))
 		return 1;
-	return sys->open(sys->sprint("#p/%d/status", sys->pctl(0, nil)), Sys->OREAD) == nil;
+	return !progstatus(sys->pctl(0, nil));
+}
+
+# by name first: a browser that has given up devices (charon.b's
+# nodevices) still has /prog, and cannot attach #p
+progstatus(pid: int): int
+{
+	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
+		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
 }
 
 init(d: ref Display): string
@@ -332,7 +340,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -364,24 +372,42 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	declarative(d);
 	loadsheets(p);
 	phase("style sheets");
-	loadfonts(p);
-	phase("fonts");
-	findobjects(p);
-	phase("objects");
-	plock();
 	{
-		style->setcontainers(p.cqs);
-		style->setstate(p.state);
-		p.computed = style->compute(d, p.styles, p.env);
-		phase("styles computed");
-		rebuild(p);
-		phase("laid out");
+		loadfonts(p, 0);
+		phase("fonts");
+		findobjects(p);
+		phase("objects");
+		plockp(p);
+		{
+			style->setcontainers(p.cqs);
+			style->setstate(p.state);
+			p.computed = style->compute(d, p.styles, p.env);
+			phase("styles computed");
+			rebuild(p);
+			phase("laid out");
+		} exception e {
+		"*" =>
+			punlock();
+			raise e;
+		}
+		punlock();
 	} exception e {
 	"*" =>
-		punlock();
+		# A page that could not be made (no memory to style it or
+		# lay it out) is nobody's to close: whoever asked for it is
+		# given the error and no page.  But it owns the web fonts
+		# from loadfonts on, and whatever of its tree was built, and
+		# kept them, its document and its boxes, for good: each load
+		# that failed for want of memory took what memory it had
+		# used with it.
+		{
+			p.close();
+		} exception {
+		"*" =>
+			;
+		}
 		raise e;
 	}
-	punlock();
 	return p;
 }
 
@@ -426,6 +452,8 @@ rebuild(p: ref Pg)
 	phase("rebuild: inline svgs");
 	if(layoutcheck && old != nil)
 		checklayout(p);
+	layout->discard(old, p.root);
+	old = nil;
 	if(!incq)
 		cqpass(p);
 }
@@ -597,7 +625,7 @@ usebg(p: ref Pg)
 Pg.wanted(p: self ref Pg): list of string
 {
 	urls: list of (string, int);
-	plock();
+	plockp(p);
 	{
 		curdoc = p.doc;
 		ny := array[p.doc.n + 1] of {* => -1};
@@ -725,7 +753,7 @@ Pg.want(p: self ref Pg, n: int): list of string
 	if(p.root == nil || setting("images") != "click")
 		return nil;
 	urls: list of string;
-	plock();
+	plockp(p);
 	{
 		urls = want1(p, n);
 	} exception e {
@@ -776,7 +804,7 @@ want1(p: ref Pg, n: int): list of string
 Pg.shown(p: self ref Pg, urls: list of string): list of (string, int, int)
 {
 	r: list of (string, int, int);
-	plock();
+	plockp(p);
 	{
 		curdoc = p.doc;
 		boxes := replacedboxes(p.root, nil);
@@ -836,7 +864,7 @@ Pg.install(p: self ref Pg, pics: list of ref Pic)
 		p.pics = pic :: p.pics;
 		fresh = pic :: fresh;
 	}
-	plock();
+	plockp(p);
 	{
 		# pictures whose boxes their pixels cannot resize go straight
 		# into them; any other is laid out with the page again (a long
@@ -1026,7 +1054,7 @@ loadframes(p: ref Pg)
 	for(pass := 0; pass < 3 && loadframes1(p); pass++) {
 		# a frame sized by its document changed size: lay the page
 		# out again, and show the frames at their new sizes
-		plock();
+		plockp(p);
 		{
 			rebuild(p);
 		} exception e {
@@ -1054,16 +1082,21 @@ loadframes1(p: ref Pg): int
 		if(b.img != nil && b.img.r.dx() == w && b.img.r.dy() == h)
 			continue;	# a relayout at the same size
 		url := b.url;
-		if(url == "about:srcdoc")
-			url = "data:text/html;charset=utf-8," + pctencode(p.doc.attr(b.node, "srcdoc"));
-		if(framed(url) || unfrag(url) == unfrag(p.url))
+		srcdoc := url == "about:srcdoc";
+		if(!srcdoc && (framed(url) || unfrag(url) == unfrag(p.url)))
 			continue;
 		framedepth++;
 		framing = p.url :: framing;
 		sub: ref Pg;
 		ferr: string;
 		{
-			(sub, ferr) = requestfrom(p.url, url, "GET", nil, nil, w, h);
+			if(srcdoc) {
+				# its addresses and its origin are the page's
+				# (HTML §7.4.3; downloadable-font-in-iframe)
+				sub = document(array of byte p.doc.attr(b.node, "srcdoc"), "text/html;charset=utf-8", p.url, w, h);
+				images(sub);
+			} else
+				(sub, ferr) = requestfrom(p.url, url, "GET", nil, nil, w, h);
 		} exception {
 		"*" =>
 			sub = nil;
@@ -1073,8 +1106,10 @@ loadframes1(p: ref Pg): int
 		framing = tl framing;
 		framedepth--;
 		img := display.newimage(Rect((0, 0), (w, h)), Draw->RGB24, 0, Draw->White);
-		if(img == nil)
+		if(img == nil) {
+			closeframe(sub);
 			continue;
+		}
 		if(sub != nil)
 			sub.paint(img, Point(0, 0));
 		b.img = img;
@@ -1083,8 +1118,22 @@ loadframes1(p: ref Pg): int
 		b.text = nil;
 		if(b.st != nil && b.st.framesizing == 2 && sizedframe(p, b.node, sub))
 			resize = 1;
+		closeframe(sub);
 	}
 	return resize;
+}
+
+# A frame's page is a picture in its box once painted, and is closed as
+# a page that is left is: dropped unclosed, its boxes and its document
+# waited for the collector, a page's worth for every frame of every page
+# shown and again each time the frames were sized (a session of pages
+# with advertising's frames: 1 GB).
+closeframe(sub: ref Pg)
+{
+	if(sub == nil)
+		return;
+	# (under no lock here; close takes plk)
+	sub.close();
 }
 
 # frame-sizing: content-height (Sizing 4 §5.3): the frame's natural
@@ -1186,20 +1235,6 @@ isframe(p: ref Pg, b: ref Box): int
 	return 0;
 }
 
-pctencode(s: string): string
-{
-	r := "";
-	b := array of byte s;
-	for(i := 0; i < len b; i++) {
-		c := int b[i];
-		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~')
-			r[len r] = c;
-		else
-			r += sys->sprint("%%%.2X", c);
-	}
-	return r;
-}
-
 Pg.relayout(p: self ref Pg, width, height: int)
 {
 	if(width == p.width && height == p.height)
@@ -1248,7 +1283,7 @@ attached(d: ref Doc, n: int): int
 
 Pg.update(p: self ref Pg)
 {
-	plock();
+	plockp(p);
 	pt0 = sys->millisec();
 	{
 		styleagain(p);
@@ -1271,7 +1306,7 @@ Pg.scrolled(p: self ref Pg)
 {
 	if(p.state == nil || p.root == nil)
 		return;
-	plock();
+	plockp(p);
 	{
 		ns := layout->scrollstate(p.root, p.computed);
 		if(ns != nil && !samestate(ns, p.state)) {
@@ -1291,7 +1326,7 @@ Pg.scrolled(p: self ref Pg)
 
 Pg.restyle(p: self ref Pg)
 {
-	plock();
+	plockp(p);
 	{
 		styleagain(p);
 	} exception e {
@@ -1305,7 +1340,7 @@ Pg.restyle(p: self ref Pg)
 Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 {
 	st: ref Style->St;
-	plock();
+	plockp(p);
 	{
 		if(p.doc.shadows != nil && p.computed != nil) {
 			# with shadow trees one element's style is the whole's
@@ -1332,10 +1367,14 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 
 Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 {
-	plock();
+	plockp(p);
 	{
 		usebg(p);
+		if(p.sel != nil)
+			layout->setsel(p.root, p.doc, p.sel);
 		layout->paint(p.root, dst, dst.r.min.sub(scroll), dst.r);
+		if(p.sel != nil)
+			layout->setsel(nil, nil, nil);
 	} exception e {
 	"*" =>
 		punlock();
@@ -1411,6 +1450,7 @@ resheet(p: ref Pg): int
 	p.styles = Styles.new();
 	applysheets(p, a);
 	p.sheetlist = a;
+	loadfonts(p, 1);
 	return 1;
 }
 
@@ -1486,35 +1526,43 @@ styleagain(p: ref Pg)
 	}
 }
 
-samesheets(a, b: array of (string, string, string)): int
+samesheets(a, b: array of (string, string, string, int)): int
 {
 	if(len a != len b)
 		return 0;
 	for(i := 0; i < len a; i++)
-		if(a[i].t0 != b[i].t0 || a[i].t1 != b[i].t1 || a[i].t2 != b[i].t2)
+		if(a[i].t0 != b[i].t0 || a[i].t1 != b[i].t1 || a[i].t2 != b[i].t2 || a[i].t3 != b[i].t3)
 			return 0;
 	return 1;
 }
 
-# the document's sheets in document order: (inline text, nil, nil) or
-# (nil, url, the link's charset attribute); a shadow tree's are its own
+# the document's sheets in document order: (inline text, nil, nil, its
+# element) or (nil, url, the link's charset attribute, its element); a shadow tree's are its own
 # (Style->compute reads them)
-sheetsof(p: ref Pg): array of (string, string, string)
+sheetsof(p: ref Pg): array of (string, string, string, int)
 {
 	d := p.doc;
-	sheets: list of (string, string, string);
+	sheets: list of (string, string, string, int);
 	# in tree order, not the order the nodes were made in: a sheet a
 	# script put before another comes before it (cascade-import-dynamic-001)
 	for(n := 1; n != 0; n = preorder(d, n)) {
 		nd := d.nodes[n];
-		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
+		if(nd.kind != Dom->Element)
+			continue;
+		if(nd.ns == Dom->SVG && nd.name == "style") {
+			# an svg's <style> is the document's as any is (SVG 2 §6.2; scope-implicit-003)
+			if(indoc(d, n) && style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
+				sheets = (d.textof(n), nil, nil, n) :: sheets;
+			continue;
+		}
+		if(nd.ns != Dom->HTML)
 			continue;
 		case nd.tag {
 		Dom->Tstyle =>
 			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
 			if(d.hasattr(n, "disabled") || !indoc(d, n) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
-			sheets = (d.textof(n), nil, nil) :: sheets;
+			sheets = (d.textof(n), nil, nil, n) :: sheets;
 		Dom->Tlink =>
 			rel := " " + lower(d.attr(n, "rel")) + " ";
 			onload := d.attr(n, "onload");
@@ -1537,14 +1585,14 @@ sheetsof(p: ref Pg): array of (string, string, string)
 			href := d.attr(n, "href");
 			if(href == nil)
 				continue;
-			sheets = (nil, style->resolveurl(d.url, href), d.attr(n, "charset")) :: sheets;
+			sheets = (nil, style->resolveurl(d.url, href), d.attr(n, "charset"), n) :: sheets;
 		}
 	}
 	# the document's adopted sheets, after its own
 	ad := d.adoptedof(1);
 	for(k := 0; k < len ad; k++)
-		sheets = (ad[k], nil, nil) :: sheets;
-	a := array[len sheets] of (string, string, string);
+		sheets = (ad[k], nil, nil, 0) :: sheets;
+	a := array[len sheets] of (string, string, string, int);
 	for(i := len a - 1; i >= 0; i--) {
 		a[i] = hd sheets;
 		sheets = tl sheets;
@@ -1624,7 +1672,7 @@ indoc(d: ref Dom->Doc, n: int): int
 	return 0;
 }
 
-applysheets(p: ref Pg, a: array of (string, string, string))
+applysheets(p: ref Pg, a: array of (string, string, string, int))
 {
 	d := p.doc;
 	i: int;
@@ -1641,7 +1689,7 @@ applysheets(p: ref Pg, a: array of (string, string, string))
 	# and six times; parsed each time they took 200M.)
 	parsed := p.sheetcache;
 	for(i = 0; i < len a; i++) {
-		(text, u, hint) := a[i];
+		(text, u, hint, owner) := a[i];
 		key := "\u0000" + text;
 		if(u != nil)
 			key = u + " " + hint;
@@ -1654,13 +1702,13 @@ applysheets(p: ref Pg, a: array of (string, string, string))
 		if(sh != nil) {
 			if(u == nil)
 				u = d.url;
-			p.styles.add(sh, Style->Author, u);
+			p.styles.add(sh, Style->Author, u, owner);
 			continue;
 		}
 		if(u == nil) {
 			sh = css->parse(text);
 			parsed = (key, sh) :: parsed;
-			p.styles.add(sh, Style->Author, d.url);
+			p.styles.add(sh, Style->Author, d.url, owner);
 			continue;
 		}
 		(data, ctype, err) := fetched(got, u);
@@ -1675,7 +1723,7 @@ applysheets(p: ref Pg, a: array of (string, string, string))
 		}
 		sh = css->parse(html->cssdecode(data, param(ctype, "charset"), hint, d.charset));
 		parsed = (key, sh) :: parsed;
-		p.styles.add(sh, Style->Author, u);
+		p.styles.add(sh, Style->Author, u, owner);
 	}
 	# kept: what these sheets are (a <style> rewritten many times leaves
 	# only its last text)
@@ -1776,36 +1824,38 @@ Fontsrc: adt {
 	ranges:	array of int;
 	url:	string;
 	desc:	ref Fonts->Desc;
+	key:	string;	# its rule, as text, and what its URLs are relative to
 };
 
 # The faces fetched for a page are its own, and closed when it is (the
 # module kept every face it was given: 23 MB more for each visit to
-# bbc.com).  The fonts module has the newest page's; the faces it gave
-# back when another's came are kept by the page they were fetched for
-# until it closes, and a page closed while its faces are the module's
-# loses them when the next page's come.
-fontowner: ref Pg;
-fontownerclosed := 0;
-owned: list of (ref Pg, list of ref OutlineFont->Face);
+# bbc.com).  Each page has a set of them in the fonts module, the one in
+# use while that page is styled, laid out or painted (plockp): a frame's
+# document does not see its page's faces, nor its page the frame's.
+
+# plk, with p's fonts
+plockp(p: ref Pg)
+{
+	plock();
+	layout->fontmod()->useset(p.fonts);
+}
 
 Pg.close(p: self ref Pg)
 {
 	plock();
-	r: list of (ref Pg, list of ref OutlineFont->Face);
-	for(l := owned; l != nil; l = tl l)
-		if((hd l).t0 == p)
-			layout->fontmod()->closefaces((hd l).t1);
-		else
-			r = hd l :: r;
-	owned = r;
-	if(p == fontowner) {
-		# its faces are closed when the next page's come; the page
-		# itself not kept for that (about:blank loads none)
-		fontowner = nil;
-		fontownerclosed = 1;
-	}
+	if(p.fonts != 0)
+		layout->fontmod()->dropset(p.fonts);
+	p.fonts = 0;
 	# and what layout kept of it, and its background images
 	layout->forgetdoc(p.doc);
+	layout->discard(p.root, nil);
+	style->forgetdoc(p.doc);
+	if(curdoc == p.doc)
+		curdoc = nil;
+	if(iddoc == p.doc) {
+		iddoc = nil;
+		idtab = nil;
+	}
 	if(bgpage == p) {
 		layout->clearbgimages();
 		bgpage = nil;
@@ -1815,51 +1865,74 @@ Pg.close(p: self ref Pg)
 
 # Download the faces @font-face rules describe that this document's
 # text needs (by unicode-range), in formats we read, and register them
-# with the fonts layout uses.
-loadfonts(p: ref Pg)
+# with the fonts layout uses; done again when its sheets change, only
+# what is new fetched, and what no rule describes now is gone
+# (web-font-no-longer-accessible-when-stylesheet-removed).
+# locked: plk is held
+loadfonts(p: ref Pg, locked: int)
 {
 	fm := layout->fontmod();
-	gone := fm->clearfaces();
-	plock();
-	if(fontowner != nil && !fontownerclosed)
-		owned = (fontowner, gone) :: owned;
-	else
-		fm->closefaces(gone);
-	fontowner = p;
-	fontownerclosed = 0;
-	punlock();
-	featurevalues(p, fm);
-	if(setting("fonts") == "system")
-		return;	# the faces the system has, nothing fetched
 	srcs: list of ref Fontsrc;
-	for(l := p.styles.sheets; l != nil; l = tl l) {
-		(sh, nil, base) := hd l;
-		srcs = fontrules(p, sh.rules, base, srcs);
-	}
-	if(srcs == nil)
-		return;
-	used := doctext(p.doc);
-	urls: list of string;
-	keep: list of ref Fontsrc;
-	for(s := srcs; s != nil; s = tl s)
-		if(needed((hd s).ranges, used)) {
-			urls = (hd s).url :: urls;
-			keep = hd s :: keep;
+	if(setting("fonts") != "system")	# (the faces the system has, nothing fetched)
+		for(l := p.styles.sheets; l != nil; l = tl l) {
+			(sh, nil, base, nil) := hd l;
+			srcs = fontrules(p, sh.rules, base, srcs);
 		}
-	tf := sys->millisec();
-	got := fetchall(p.url, urls, nil);
+	if(!locked)
+		plock();
+	if(p.fonts == 0)
+		p.fonts = fm->newset();
+	fm->useset(p.fonts);
+	featurevalues(p, fm);
+	if(!locked)
+		punlock();
+	# (the last rule first here, as srcs is)
+	same := 1;
+	kl := p.fontkeys;
+	for(s := srcs; s != nil && same; s = tl s)
+		if(kl == nil || hd kl != (hd s).key)
+			same = 0;
+		else
+			kl = tl kl;
+	if(same && kl == nil)
+		return;
+	had := p.fontkeys;
+	p.fontkeys = nil;
+	used := doctext(p.doc);
+	urls, keys: list of string;	# the first rule first, as they are registered
+	keep: list of ref Fontsrc;
+	for(s = srcs; s != nil; s = tl s) {
+		f := hd s;
+		keys = f.key :: keys;
+		if(!member(f.key, had) && needed(f.ranges, used)) {
+			urls = f.url :: urls;
+			keep = f :: keep;
+		}
+	}
+	for(kl = keys; kl != nil; kl = tl kl)
+		p.fontkeys = hd kl :: p.fontkeys;
+	got: list of ref Got;
+	if(urls != nil)
+		got = fetchall(p.url, urls, nil);
 	phase(sys->sprint("fonts: fetched (%d)", len got));
+	if(!locked)
+		plock();
+	fm->useset(p.fonts);
 	for(; keep != nil; keep = tl keep) {
 		f := hd keep;
 		(data, nil, err) := fetched(got, f.url);
-		tf = sys->millisec();
+		tf := sys->millisec();
 		if(err == nil)
-			err = fm->addfacedesc(f.family, f.desc, f.ranges, data);
+			err = fm->addfacedesc(f.family, f.desc, f.ranges, data, f.key);
 		if(ptime)
 			sys->fprint(sys->fildes(2), "page: font %s: %d bytes, read %d ms\n", f.url, len data, sys->millisec() - tf);
 		if(err != nil)
 			p.errors = f.url + ": " + err :: p.errors;
 	}
+	if(had != nil)
+		fm->orderfaces(keys);
+	if(!locked)
+		punlock();
 }
 
 # font-feature-settings' value (Fonts 4 §6.12): normal, or a list of
@@ -1916,7 +1989,7 @@ featurevalues(p: ref Pg, fm: Fonts)
 	acc: list of ref Ffv;
 	seq := 0;
 	for(l := p.styles.sheets; l != nil; l = tl l) {
-		(sh, nil, nil) := hd l;
+		(sh, nil, nil, nil) := hd l;
 		(acc, layers, seq) = ffvrules(p, sh.rules, "", acc, layers, seq);
 	}
 	if(acc == nil)
@@ -1960,6 +2033,8 @@ ffvrules(p: ref Pg, rs: array of ref Css->Rule, layer: string,
 		Supports =>
 			if(style->supports(r.cond))
 				(acc, layers, seq) = ffvrules(p, r.rules, layer, acc, layers, seq);
+		Scope =>
+			(acc, layers, seq) = ffvrules(p, r.rules, layer, acc, layers, seq);
 		Layer =>
 			for(nl := r.names; nl != nil; nl = tl nl) {
 				full := hd nl;
@@ -2096,6 +2171,8 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 		Supports =>
 			if(style->supports(r.cond))
 				acc = fontrules(p, r.rules, base, acc);
+		Scope =>	# (what names something is the document's, not the scope's)
+			acc = fontrules(p, r.rules, base, acc);
 		Layer =>
 			acc = fontrules(p, r.rules, base, acc);
 		}
@@ -2104,10 +2181,11 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 
 fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 {
-	f := ref Fontsrc(nil, 400, 0, nil, nil, ref Fonts->Desc(0, 0, 0.0, 0.0, -1, 0.0, 0.0, nil, nil, nil));	# auto: the font's own ranges (Fonts 4 §4)
+	f := ref Fontsrc(nil, 400, 0, nil, nil, ref Fonts->Desc(0, 0, 0.0, 0.0, -1, 0.0, 0.0, nil, nil, nil), base);	# auto: the font's own ranges (Fonts 4 §4)
 	for(i := 0; i < len decls; i++) {
 		d := decls[i];
 		v := d.val;
+		f.key += "\n" + d.name + ":" + css->tostring(v);
 		case d.name {
 		"font-family" =>
 			f.family = "";

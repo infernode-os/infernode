@@ -181,12 +181,9 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 		return ("unexpected reply from signer: " + s, nil);
 
 	# user->CA	hello: the version, the suite, the client's nonce.
-	# A client in CNSA mode (/env/cnsamode) offers only AES-256-GCM
-	# with SHA-384 and ML-KEM-1024, and then takes only a group of 3072
-	# bits or more.
-	suite := Chacha;
-	if(cnsamode())
-		suite = Aesgcm;
+	# There is one suite, AES-256-GCM with SHA-384 and ML-KEM-1024, and
+	# then only a group of 3072 bits or more is taken.
+	suite := Aesgcm;
 	hello := array[2+Noncelen] of byte;
 	hello[0] = byte Version;
 	hello[1] = byte suite;
@@ -214,23 +211,23 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 	if(len reply < 4+Noncelen)
 		return ("signer's reply is too short", nil);
 	if(int reply[1] != suite){
-		if(suite == Aesgcm)
-			return ("CNSA mode: signer did not answer with AES-256-GCM and SHA-384", nil);
+		if(int reply[1] == Chacha)
+			return ("signer answered with ChaCha20 and ML-KEM-768, which are refused: update the signer (login(6))", nil);
 		return ("signer answered with a suite not offered", nil);
 	}
 	gid := int reply[2];
 	(p, n) := group(gid);
 	if(p == nil)
 		return (sys->sprint("signer's group %d is not one of login(6)'s", gid), nil);
-	if(suite == Aesgcm && n*8 < 3072)
-		return (sys->sprint("CNSA mode: signer's group %d has %d bits; 3072 at least are required", gid, n*8), nil);
+	if(n*8 < CNSAdhbits)
+		return (sys->sprint("signer's group %d has %d bits; %d at least are required", gid, n*8, CNSAdhbits), nil);
 	if(len reply != 4+Noncelen+n)
 		return ("signer's reply is not the length of its group", nil);
 
 	# The secret keyfs(4) holds for the account, from the password: the
 	# new form (PBKDF2-HMAC-SHA-384 salted by the name), or the old (its
 	# SHA-256) for an account not yet given the new, which this login
-	# then gives it.  A client in CNSA mode takes the new form alone.
+	# then gives it.  The new form alone is taken.
 	form := int reply[3];
 	pwbuf := array of byte password;
 	w.l = pwbuf :: w.l;
@@ -239,9 +236,7 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 	Newform =>
 		pw = secret(id, pwbuf);
 	Oldform =>
-		if(suite == Aesgcm)
-			return ("CNSA mode: the signer holds the account's secret in the old form (SHA-256); log in once outside CNSA mode", nil);
-		pw = oldsecret(pwbuf);
+		return ("the signer holds the account's secret in the old form (SHA-256): set the password again on the signer (changelogin(8))", nil);
 	* =>
 		return (sys->sprint("signer's form of secret %d is not one of login(6)'s", form), nil);
 	}
@@ -342,12 +337,9 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 	info.spk = kr->strtopk(s);
 	if(info.spk == nil)
 		return ("signer's public key is not a key", nil);
-	# In CNSA mode the signer's key is ML-DSA-87 or it is not taken
-	# (and the key made below, which is like it, is then one too): the
-	# suite alone was checked, so a client in the mode took a
-	# certificate from an Ed25519 or a 512-bit RSA signer.
-	cnsa := suite == Aesgcm;
-	if(cnsa && (err = cnsaalg(info.spk.sa.name)) != nil)
+	# The signer's key is ML-DSA-87 or it is not taken (and the key
+	# made below, which is like it, is then one too).
+	if((err = cnsaalg(info.spk.sa.name)) != nil)
 		return ("signer's key: " + err, nil);
 	(s, err) = kr->getstring(c.dfd);
 	if(err != nil)
@@ -362,8 +354,8 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 	bits := info.p.bits();
 	if(bits < Minrealm || bits > Maxrealm)
 		return (sys->sprint("signer's Diffie-Hellman modulus has %d bits: %d to %d are taken", bits, Minrealm, Maxrealm), nil);
-	if(cnsa && bits < CNSAdhbits)
-		return (sys->sprint("CNSA mode: signer's Diffie-Hellman modulus has %d bits; %d at least are required", bits, CNSAdhbits), nil);
+	if(bits < CNSAdhbits)
+		return (sys->sprint("signer's Diffie-Hellman modulus has %d bits; %d at least are required", bits, CNSAdhbits), nil);
 	pb := info.p.iptobytes();
 	if(!inrange(info.alpha, info.p) || (int pb[len pb-1] & 1) == 0)
 		return ("bogus diffie hellman constants", nil);
@@ -394,7 +386,7 @@ login1(id, password, dest: string, w: ref Wipe): (string, ref Keyring->Authinfo)
 	info.cert = kr->strtocert(s);
 	if(info.cert == nil)
 		return ("signer's certificate is not one", nil);
-	if(cnsa && ((err = cnsaalg(info.cert.sa.name)) != nil || (err = cnsahash(info.cert.ha)) != nil))
+	if((err = cnsaalg(info.cert.sa.name)) != nil || (err = cnsahash(info.cert.ha)) != nil)
 		return ("signer's certificate: " + err, nil);
 	b := array of byte mypk;
 	state: ref Keyring->DigestState;
@@ -658,10 +650,9 @@ mask(suite, gid: int, name: string, pw, cnonce, snonce, x: array of byte): array
 stream(suite: int, okm, x: array of byte): array of byte
 {
 	out: array of byte;
-	if(suite == Aesgcm)
-		(out, nil) = kr->aesgcmencrypt(kr->aesgcmsetup(okm[0:32], okm[32:]), x, nil);
-	else
-		(out, nil) = kr->ccpolyencrypt(x, nil, okm[0:32], okm[32:]);
+	if(suite != Aesgcm)
+		return nil;	# suite 1 (ChaCha20) is refused: login has one form
+	(out, nil) = kr->aesgcmencrypt(kr->aesgcmsetup(okm[0:32], okm[32:]), x, nil);
 	return out;
 }
 
@@ -688,12 +679,12 @@ kemmask(suite, gid: int, name: string, pw, cnonce, snonce, z, rho: array of byte
 	return out;
 }
 
-# ML-KEM-768 for suite 1, ML-KEM-1024 (CNSA 2.0) for suite 2
+# ML-KEM-1024 (CNSA 2.0), suite 2's; suite 1 (ML-KEM-768) is refused
 kemsizes(suite: int): (int, int)
 {
 	if(suite == Aesgcm)
 		return (Keyring->MLKEM1024_PKLEN, Keyring->MLKEM1024_CTLEN);
-	return (Keyring->MLKEM768_PKLEN, Keyring->MLKEM768_CTLEN);
+	return (0, 0);
 }
 
 kemkeygen(suite: int): (array of byte, array of byte)
@@ -702,7 +693,7 @@ kemkeygen(suite: int): (array of byte, array of byte)
 	{
 		if(suite == Aesgcm)
 			return kr->mlkem1024_keygen();
-		return kr->mlkem768_keygen();
+		return (nil, nil);
 	} exception {
 	"*" =>
 		return (nil, nil);
@@ -718,7 +709,7 @@ kemencaps(suite: int, ek: array of byte): (array of byte, array of byte)
 	{
 		if(suite == Aesgcm)
 			return kr->mlkem1024_encaps(ek);
-		return kr->mlkem768_encaps(ek);
+		return (nil, nil);
 	} exception {
 	"*" =>
 		return (nil, nil);
@@ -734,7 +725,7 @@ kemdecaps(suite: int, dk, ct: array of byte): array of byte
 	{
 		if(suite == Aesgcm)
 			return kr->mlkem1024_decaps(dk, ct);
-		return kr->mlkem768_decaps(dk, ct);
+		return nil;
 	} exception {
 	"*" =>
 		return nil;
@@ -790,47 +781,20 @@ keys(suite: int, name: string, pw, hello, reply, share, ct, z, k: array of byte)
 }
 
 #
-# CNSA 2.0 mode: the machine's switch (Keyring->cnsamode: the host's
-# CNSAMODE, a board's cnsamode card file), or the /env/cnsamode policy
-# flag (which the emulator sets from the same CNSAMODE).  Either is
-# enough: a program that has made an environment of its own (NEWENV)
-# has no /env/cnsamode, and its machine is in the mode all the same.
-# Anything in the flag but 0, n or N as its first byte is on, so a word
-# nobody expected errs to the stricter side.
+# The rule for the keys of InferNode's own authentication (CNSA 2.0):
+# ML-DSA-87 for signatures (FIPS 204, category 5), SHA-384 or SHA-512
+# under them, and a Diffie-Hellman modulus of 3072 bits or more
+# (docs/compliance/CNSA-2.0.md).  It is not a mode: every program that
+# makes or takes a key asks here, always, so there is one statement of
+# the rule.
 #
-# The mode is a rule, not a default: what it takes is ML-DSA-87 for
-# signatures (FIPS 204, category 5), SHA-384 or SHA-512 under them, and
-# a Diffie-Hellman modulus of 3072 bits or more
-# (docs/compliance/CNSA-2.0.md).  It used to choose only what a program
-# made when nothing was asked for: createsignerkey -a rsa -b 512 gave a
-# 512-bit RSA signer in the mode, and logind signed with whatever key
-# its file held.  Every program that makes or takes a key asks here, so
-# there is one statement of the rule.
-#
-cnsamode(): int
-{
-	if(init() != nil)
-		return 1;	# cannot tell: the stricter side
-	if(kr->cnsamode())
-		return 1;
-	fd := sys->open("/env/cnsamode", Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	buf := array[8] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return 0;
-	c := buf[0];
-	return c != byte '0' && c != byte 'n' && c != byte 'N' && c != byte '\n';
-}
-
 cnsaalg(alg: string): string
 {
 	if(alg == CNSAsig)
 		return nil;
 	if(alg == nil)
 		alg = "a key of no algorithm";
-	return "CNSA mode takes ML-DSA-87 (mldsa87) signature keys alone, not " + alg;
+	return "InferNode's authentication takes ML-DSA-87 (mldsa87) signature keys alone (CNSA 2.0), not " + alg;
 }
 
 cnsahash(ha: string): string
@@ -839,7 +803,7 @@ cnsahash(ha: string): string
 		return nil;
 	if(ha == nil)
 		ha = "no hash";
-	return "CNSA mode takes SHA-384 or SHA-512 under a signature, not " + ha;
+	return "InferNode's authentication takes SHA-384 or SHA-512 under a signature (CNSA 2.0), not " + ha;
 }
 
 # A key file as readauthinfo gives it: the holder's key, the signer's
@@ -871,7 +835,7 @@ cnsakey(info: ref Keyring->Authinfo): string
 		return "it has no Diffie-Hellman modulus";
 	bits := info.p.bits();
 	if(bits < CNSAdhbits)
-		return sys->sprint("its Diffie-Hellman modulus has %d bits: CNSA mode takes %d or more", bits, CNSAdhbits);
+		return sys->sprint("its Diffie-Hellman modulus has %d bits: %d or more are taken", bits, CNSAdhbits);
 	return nil;
 }
 

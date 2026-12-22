@@ -1,0 +1,229 @@
+.TH LEGACY 2
+.SH NAME
+legacy \- the legacy cryptographic pieces, for a program that is an exception to the core
+.SH SYNOPSIS
+.EX
+include "legacy.m";
+legacy := load Legacy Legacy->PATH;
+
+DIR:  con "/dis/lib/crypt";
+DIRS: con "group sig suite proto";
+TREE: con "/dis/legacy/crypt";
+
+bind: fn(): string;
+.EE
+.SH DESCRIPTION
+A protocol loads its pieces from a directory under
+.BR /dis/lib/crypt :
+.IR tls (2)
+its key-exchange groups from
+.BR group ,
+its signature schemes from
+.B sig
+and its cipher suites from
+.BR suite ,
+when it is initialised; the foreign protocols (dp9ik, TLS-PSK, sdg) are
+loaded from
+.BR proto .
+It speaks what is there, and nothing else decides it.
+.PP
+As built, those directories hold CNSA 2.0's pieces alone.
+These are the core:
+.B secp384r1mlkem1024
+in
+.BR group ;
+.BR ecdsa-p384-sha384 ,
+.BR ecdsa-p384-sha512 ,
+.BR rsa-pkcs1-sha384-3072 ,
+.B rsa-pkcs1-sha512-3072
+and
+.B rsa-pss-sha384-3072
+in
+.BR sig ;
+.B aes-256-gcm-sha384
+in
+.BR suite ;
+nothing in
+.BR proto .
+Nothing is bound to make it so, at boot or by a profile: a process has the
+core with a name space in which nothing is bound on those directories, from
+the first process of a machine, and its TLS offers and takes the core
+alone.
+.B /lib/sh/core
+is the record: it names the core's pieces in its variable
+.B corepieces
+and does nothing.
+.PP
+The other pieces, the legacy ones (X25519, X25519MLKEM768, P-256,
+SHA-256 schemes, AES-128 and ChaCha20 suites, TLS 1.2's suites, and the
+foreign protocols), are built into a tree of their own,
+.BR /dis/legacy/crypt ,
+in directories of the same four names.
+No protocol loads from there.
+Their sources are in
+.BR /appl/lib/crypt/legacy ,
+the core's in
+.BR /appl/lib/crypt ,
+so the directory a source is in says which tree it is built to.
+.PP
+A program that must speak to peers that have not moved is an
+exception.
+.B Bind
+makes the calling process's name space its own
+.RB ( Sys->FORKNS )
+and binds
+.BI /dis/legacy/crypt/ x
+after
+.BI /dis/lib/crypt/ x
+.RB ( Sys->MAFTER )
+for each
+.I x
+of
+.BR DIRS .
+The core's pieces come first and the legacy pieces are then there too,
+in that process and those it starts, and nowhere else.
+Called again in such a process it leaves each piece there once.
+A core directory that is not there (the core's
+.B proto
+holds nothing, and a package that keeps no empty directory leaves it
+out) is made, empty, to be bound on.
+It must be called before the protocols are loaded, since each loads its
+pieces when it is initialised and keeps them.
+It returns nil, or why not.
+Where
+.B /dis/legacy/crypt
+is not in the name space it binds nothing and says so: a confined name
+space
+.RI ( nsconstruct ,
+an agent's or a tool call's) does not hold it, unless its tool is one
+given the network, which is given
+.B /dis/legacy
+read-only beside
+.BR /net .
+Each caller reports the error and fails what it was asked, as it does
+when a protocol does not load.
+.PP
+A program that serves files in its caller's name space calls
+.B bind
+in the process that dials, or in a helper that loads the protocol
+there, so that the caller's name space keeps the core.
+The exceptions are the modules that call
+.BR bind ,
+and
+.B /lib/sh/core
+lists each with its reason in its variable
+.BR exceptions :
+.TP
+the public web
+.IR webfs (4)'s
+serve loop (Charon's and Xenith's pages), the agents' fetch tools
+.RB ( browse ,
+.BR http ,
+.BR payfetch ,
+.BR webfetch ,
+.BR websearch ),
+.BR webget 's
+https, the LLM backends' APIs
+.RB ( llmsrv ),
+MCP servers
+.RB ( mc9p ),
+mail servers (the mail connection library
+.BR mailconn ,
+for every program that dials a mail server through
+.IR imap (2),
+.I pop3
+or
+.IR smtp :
+.BR mail9p ,
+.BR sendmail ,
+the agents' email source, Xenith's and Acme's readers),
+Slack
+.RB ( slack9p ),
+chains' RPC nodes and Stripe
+.RB ( wallet9p ),
+identity providers (the OAuth library, as
+.IR factotum (4)
+refreshes a token, and
+.BR auth/oauth ),
+git hosts (the git library), model downloads
+.RB ( speechmodel ).
+.TP
+9front
+.IR rcpu (1)
+and
+.BR rimport ,
+whose dp9ik and TLS-PSK are not CNSA's
+.RB ( rimport
+connects in a helper; the tree is mounted in the caller's name space),
+and
+.IR factotum (4)'s
+.B p9any
+protocol, which loads dp9ik in a helper (factotum itself keeps the core).
+.TP
+a styxbrick
+.BR brick ,
+whose microcontroller serves TLS with P-256, or speaks
+.IR sdg (2)
+(both loaded in a helper).
+.PP
+.B /prog/\fIn\fP/ns
+shows which a process is: one in the core has nothing bound on
+.B /dis/lib/crypt
+or beneath it, and an exception has a line for each of the four
+directories:
+.IP
+.EX
+bind -a /dis/legacy/crypt/group /dis/lib/crypt/group
+.EE
+.PP
+(with one for the directory itself, which the kernel prints for the
+directory a union was made on).
+.IR Security-check (8)
+reads them for every process and holds each exception to the list.
+.SH FILES
+.TF /dis/legacy/crypt/group
+.TP
+.B /lib/sh/core
+the record: the core's pieces and the exceptions
+.TP
+.B /dis/lib/crypt/group
+.TP
+.B /dis/lib/crypt/sig
+.TP
+.B /dis/lib/crypt/suite
+.TP
+.B /dis/lib/crypt/proto
+the directories a protocol loads from: as built, the core
+.TP
+.B /dis/legacy/crypt/group
+.TP
+.B /dis/legacy/crypt/sig
+.TP
+.B /dis/legacy/crypt/suite
+.TP
+.B /dis/legacy/crypt/proto
+the legacy pieces
+.SH SOURCE
+.B /appl/lib/legacy.b
+.br
+.B /module/legacy.m
+.br
+.B /lib/sh/core
+.SH SEE ALSO
+.IR tls (2),
+.IR prog (3),
+.IR security-check (8),
+.I docs/compliance/CNSA-2.0.md
+.SH BUGS
+A program that is not confined can bind the legacy pieces itself, or
+write the core's directories where its tree is the host's: the core holds
+a program that does not set out to leave it, and one whose name space
+does not hold the legacy tree.
+.PP
+The core governs the pieces a protocol loads, not Keyring's
+primitives: those are built in
+.RB ( $Keyring )
+and any program can call them.
+The calls outside TLS's pieces of those that are not CNSA's are listed
+with their reasons in
+.BR tests/host/crypto_state/primitives .

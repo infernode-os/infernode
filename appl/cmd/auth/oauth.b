@@ -17,6 +17,8 @@ implement Oauthcmd;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -69,6 +71,7 @@ usage()
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	stderr = sys->fildes(2);
 	bufio = load Bufio Bufio->PATH;
 	str = load String String->PATH;
@@ -546,4 +549,20 @@ fatal(s: string)
 {
 	sys->fprint(stderr, "auth/oauth: %s\n", s);
 	raise "fail:error";
+}
+
+# auth/oauth is an exception to the core (/lib/sh/core): identity providers speak the public web's TLS.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "auth/oauth: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "auth/oauth: %s\n", e);
+		raise "fail:legacy";
+	}
 }

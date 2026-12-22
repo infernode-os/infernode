@@ -413,7 +413,8 @@ flat(d: ref Doc): ref Flat
 			continue;
 		f.scope[root] = root;
 		for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
-			f.scope[c] = root;
+			if(c < len f.scope)	# (see flatchildren)
+				f.scope[c] = root;
 	}
 	flatkids(d, f, 1);
 	return f;
@@ -448,7 +449,7 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 	while(stack != nil) {
 		n := hd stack;
 		stack = tl stack;
-		kids := flatchildren(d, f, n);
+		kids := known(f, flatchildren(d, f, n));
 		prev := 0;
 		for(k := kids; k != nil; k = tl k) {
 			c := hd k;
@@ -463,6 +464,27 @@ flatkids(d: ref Doc, f: ref Flat, top: int)
 			if(d.nodes[hd k].kind == Element)
 				stack = hd k :: stack;
 	}
+}
+
+# The flat tree is as large as the document was when it was begun.  A
+# caller that does not hold the page's lock (Browser's click, for one)
+# makes it while the page's scripts add nodes: a node made since has no
+# place in it, and is left out.  Unchecked, it was an array bounds error
+# in whoever asked: on a page with shadow trees whose scripts were busy
+# (GitHub's), a click ended Charon's own process, and its window.
+known(f: ref Flat, l: list of int): list of int
+{
+	n := len f.parent;
+	for(k := l; k != nil; k = tl k)
+		if(hd k >= n)
+			break;
+	if(k == nil)
+		return l;
+	r: list of int;
+	for(; l != nil; l = tl l)
+		if(hd l < n)
+			r = hd l :: r;
+	return rev(r);
 }
 
 # n's children in the flat tree

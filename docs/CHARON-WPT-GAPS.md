@@ -2,18 +2,17 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14470 of 14887. Of the 417 it fails, 211 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 65 | 62 |
-| Not looked into yet (Chromium passes) | 66 | 66 |
-| Features Charon lacks | 56 | 50 |
-| Needs the user's decision (data, fonts) | 25 | 25 |
-| Needs more of the test harness | 17 | 17 |
-| Sub-pixel placement (held) | 20 | 20 |
+| Bugs, known | 70 | 67 |
+| Features Charon lacks | 65 | 59 |
+| Needs the user's decision (data, fonts) | 34 | 34 |
+| Needs more of the test harness | 21 | 21 |
+| Sub-pixel placement (held) | 24 | 24 |
 | Cannot pass with the tests beside them | 6 | 6 |
-| Failing in Chromium too | 198 | 0 |
+| Failing in Chromium too | 197 | 0 |
 
 ## Bugs, known
 
@@ -22,12 +21,21 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 - A word of a joining script broken by overflow-wrap or line-break: anywhere keeps its letters' joined forms on either side of the break, as one shaping would give them (2)
   - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-001.html`
   - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-002.html`
+- An absolutely positioned box whose containing block is an inline box broken over columns, in vertical text (2)
+  - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
+  - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
 - An abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left (1)
   - **C** `css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html`
+- An inline sticky box in a scroller of vertical text does not stick (1)
+  - **C** `css/css-position/sticky/position-sticky-writing-modes.html`
 - An orthogonal subgrid's line names (repeat(auto-fill) of names in a subgrid of another writing mode) (3)
   - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
   - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
   - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
+- Baselines through an orthogonal subgrid (1)
+  - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
+- Baselines through an orthogonal subgrid, and text decoration into it (1)
+  - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
 - Dense packing under track-reverse: which gap of the same size is taken first (1)
   - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
 - Dense packing with negative margins (as column-negative-margin-004) (1)
@@ -98,76 +106,6 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 - The clamp ellipsis cuts a right-to-left override run from its visual end, not its logical one (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-007.html`
 
-## Not looked into yet (Chromium passes)
-
-- Not looked into yet (66)
-  - **C** `css/CSS2/generated-content/content-177.xht`
-  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
-  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
-  - **C** `css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html`
-  - **C** `css/css-backgrounds/background-clip/clip-border-area-text.html`
-  - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
-  - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
-  - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
-  - **C** `css/css-backgrounds/background-position-subpixel-at-border.tentative.html`
-  - **C** `css/css-backgrounds/box-shadow-radius-000.html`
-  - **C** `css/css-cascade/scope-implicit-003-print.html`
-  - **C** `css/css-cascade/scope-part.html`
-  - **C** `css/css-cascade/scope-shadow-sharing.html`
-  - **C** `css/css-cascade/scope-visited.html`
-  - **C** `css/css-color/animation/contrast-color-interpolation.html`
-  - **C** `css/css-color/contrast-color-style-query.html`
-  - **C** `css/css-color/system-color-hightlights-vs-getSelection-001.html`
-  - **C** `css/css-color/system-color-hightlights-vs-getSelection-002.html`
-  - **C** `css/css-display/display-change-iframe.html`
-  - **C** `css/css-display/display-change-object-iframe.html`
-  - **C** `css/css-display/display-contents-shadow-dom-1.html`
-  - **C** `css/css-flexbox/flexbox-writing-mode-srl-row-mix.html`
-  - **C** `css/css-flexbox/inline-flexbox-vertical-rl-image-flexitem-crash-print.html`
-  - **C** `css/css-fonts/downloadable-font-in-iframe-print.html`
-  - **C** `css/css-fonts/downloadable-font-scoped-to-document.html`
-  - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
-  - **C** `css/css-fonts/font-face-unicode-range-2.html`
-  - **C** `css/css-fonts/font-variant-ligatures-11.optional.html`
-  - **C** `css/css-fonts/hiragana-katakana-kerning.html`
-  - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
-  - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
-  - **C** `css/css-fonts/math-script-level-and-math-style/math-script-level-auto-and-math-style-002.tentative.html`
-  - **C** `css/css-fonts/remove-loaded-font-face-rule.html`
-  - **C** `css/css-fonts/system-ui.html`
-  - **C** `css/css-fonts/variation-sequences.html`
-  - **C** `css/css-fonts/web-font-no-longer-accessible-when-stylesheet-removed.html`
-  - **C** `css/css-grid/alignment/grid-item-mixed-baseline-004.html`
-  - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
-  - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
-  - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
-  - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
-  - **C** `css/css-overflow/line-clamp/line-clamp-with-floats-009.html`
-  - **C** `css/css-overflow/overflow-video-hidden.html`
-  - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
-  - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
-  - **C** `css/css-position/replaced-object-backdrop.html`
-  - **C** `css/css-position/sticky/position-sticky-escape-scroller-004.html`
-  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
-  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor.html`
-  - **C** `css/css-position/sticky/position-sticky-on-minimum-scale.html`
-  - **C** `css/css-position/sticky/position-sticky-writing-modes.html`
-  - **C** `css/css-tables/collapsed-border-fragmentation-001-print.html`
-  - **C** `css/css-tables/collapsed-border-fragmentation-002-print.html`
-  - **C** `css/css-tables/table-cell-percent-height-row-groups-print.html`
-  - **C** `css/css-text/letter-spacing/letter-spacing-bengali-yaphala-001.html`
-  - **C** `css/css-text/letter-spacing/letter-spacing-cursive-002.html`
-  - **C** `css/css-text/text-fit/vertical-align.html`
-  - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
-  - **C** `css/css-values/viewport-page-print.html`
-  - **C** `css/css-variables/variable-animation-visited-link.html`
-  - **C** `css/selectors/invalidation/lang-pseudo-class-in-has-multiple-document-elements.html`
-  - **C** `css/selectors/invalidation/part-pseudo.html`
-  - **C** `css/selectors/remove-hovered-element.html`
-  - **C** `css/selectors/selection-image-001.html`
-  - **C** `css/selectors/selection-image-002.html`
-  - **C** `quirks/class-names-across-iframes.html`
-
 ## Features Charon lacks
 
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
@@ -197,6 +135,8 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/scrollbars-auto.html`
   - **C** `css/css-flexbox/scrollbars-no-margin.html`
   - **C** `css/css-flexbox/scrollbars.html`
+- Cmap format 14 (a variation selector choosing a glyph) (1)
+  - **C** `css/css-fonts/variation-sequences.html`
 - Colour management of images (1)
   - **C** `css/css-color/untagged-images-001.html`
 - Colour management: an image's embedded ICC profile (iCCP) applied (3)
@@ -205,11 +145,17 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-color/tagged-images-004.html`
 - Hanging-punctuation with CJK fonts (decision: the fonts) (1)
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
-- Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (4)
+- Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (3)
   - **C** `css/css-position/overlay/overlay-transition-backdrop.html`
   - **C** `css/css-position/overlay/overlay-transition-dialog.html`
   - **C** `css/css-position/overlay/overlay-transition-finished.html`
-  - **C** `css/css-position/overlay/overlay-transition-in-rendering.html`
+- Paged output: the runner renders print tests on a screen, and Charon has no pages (6)
+  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-2-print.html`
+  - **C** `css/CSS2/pagination/float-page-break-inside-avoid-8-print.html`
+  - **C** `css/css-tables/collapsed-border-fragmentation-001-print.html`
+  - **C** `css/css-tables/collapsed-border-fragmentation-002-print.html`
+  - **C** `css/css-tables/table-cell-percent-height-row-groups-print.html`
+  - **C** `css/css-values/viewport-page-print.html`
 - Responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize) (5)
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append-to-doc.html`
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append.html`
@@ -220,6 +166,8 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
 - Ruby layout (Charon draws an annotation inline at full size) (1)
   - **C** `css/css-text/letter-spacing/letter-spacing-212.html`
+- Scroll snap on ::column (1)
+  - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
 - Scrollbar-gutter (5)
   - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
   - `css/css-overflow/scrollbar-gutter-fullscreen-001.html`
@@ -242,10 +190,14 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-backgrounds/animations/background-color-animation-pseudo-element.html`
   - **C** `css/css-backgrounds/animations/background-color-animation-will-change-contents.html`
   - **C** `css/css-backgrounds/animations/background-color-transition-currentcolor.html`
+- The page scrolled sideways (window.scrollTo's x) (1)
+  - **C** `css/css-position/sticky/position-sticky-on-minimum-scale.html`
 - Variable fonts' avar 2 and GPOS variation in the font engine (3)
   - **C** `css/css-fonts/variations/variable-avar2-rvrn.html`
   - **C** `css/css-fonts/variations/variable-avar2-warp.html`
   - **C** `css/css-fonts/variations/variable-gpos-m2b.html`
+- Video (1)
+  - **C** `css/css-overflow/overflow-video-hidden.html`
 - Word-break: auto-phrase (a Japanese phrase segmenter: a dictionary, the user's decision) (4)
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html`
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-intrinsic-001.html`
@@ -254,6 +206,8 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 
 ## Needs the user's decision (data, fonts)
 
+- DejaVu's lam-alef is in its liga feature and not rlig, so font-variant-ligatures: none takes it off; a font with it in rlig passes (1)
+  - **C** `css/css-fonts/font-variant-ligatures-11.optional.html`
 - Khmer line breaking needs a dictionary (1)
   - **C** `css/css-text/word-break/word-break-normal-km-000.html`
 - Myanmar line breaking needs a dictionary (1)
@@ -265,6 +219,13 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-fonts/font-variant-emoji-004.html`
   - **C** `css/css-fonts/font-variant-emoji-005.html`
   - **C** `css/css-fonts/font-variant-emoji-1.html`
+- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (6)
+  - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
+  - **C** `css/css-display/display-change-iframe.html`
+  - **C** `css/css-display/display-change-object-iframe.html`
+  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
+  - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
+  - **C** `quirks/class-names-across-iframes.html`
 - Color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine (18)
   - **C** `css/css-fonts/font-palette-13.html`
   - **C** `css/css-fonts/font-palette-16.html`
@@ -284,9 +245,15 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-fonts/font-palette-remove.html`
   - **C** `css/css-fonts/palette-values-rule-add.html`
   - **C** `css/css-fonts/palette-values-rule-delete.html`
+- The shipped fonts have one form of each Han character, so lang changes nothing (2)
+  - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
+  - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
 
 ## Needs more of the test harness
 
+- An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
+  - **C** `css/CSS2/generated-content/content-177.xht`
+  - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
 - Most need test_driver actions (a click, a key) or the scroll-marker interaction wptrun.py does not drive (16)
   - **C** `css/css-overflow/scroll-markers/column-scroll-marker-002.html`
   - **C** `css/css-overflow/scroll-markers/column-scroll-marker-004.html`
@@ -304,11 +271,21 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-002.html`
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-003.html`
   - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-004.html`
+- Needs testdriver (a pointer moved by the test) (1)
+  - **C** `css/selectors/remove-hovered-element.html`
 - Scrolls ::before and ::after with test_driver actions (1)
   - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
+- The runner's server has no trickle pipe, so the late font comes at once (and font-display: optional is not applied) (1)
+  - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
 
 ## Sub-pixel placement (held)
 
+- A background position of a fraction of a pixel (1)
+  - **C** `css/css-backgrounds/background-position-subpixel-at-border.tentative.html`
+- A blurred rounded shadow, five levels of 255 off at the most (1)
+  - **C** `css/css-backgrounds/box-shadow-radius-000.html`
+- A box between pixels, its gradient to its painted edge (1)
+  - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
 - A rounded content-box clip's curve, anti-aliased differently (1)
   - **C** `css/css-backgrounds/background-rounded-image-clip-001.html`
 - A stroke of a fraction of a pixel (1)
@@ -328,6 +305,8 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 - Fractional widths (2)
   - **C** `css/CSS2/selectors/first-letter-selector-000.xht`
   - **C** `css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html`
+- Glyphs of vertical text a pixel off across the line (1)
+  - **C** `css/css-grid/alignment/grid-item-self-baseline-001.html`
 - Glyphs placed by fractions with letter-spacing (1)
   - **C** `css/CSS2/text/text-transform-cap-003.xht`
 - Green text over red, anti-aliased edges (2)
@@ -357,7 +336,7 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (198)
+- Fails in Chrome and Edge too; not looked into (197)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -443,7 +422,6 @@ Charon passes 14434 of 14887. Of the 453 it fails, 246 pass in Chrome or Edge (*
   - `css/css-fonts/font-weight-bolder-001.xht`
   - `css/css-fonts/font-weight-lighter-001.xht`
   - `css/css-fonts/font-weight-normal-001.xht`
-  - `css/css-fonts/generic-family-lang-attr-cascade.html`
   - `css/css-fonts/small-caps-letter-spacing-001.html`
   - `css/css-fonts/small-caps-letter-spacing-002.html`
   - `css/css-fonts/standard-font-family-11.html`

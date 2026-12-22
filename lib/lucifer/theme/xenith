@@ -40,7 +40,7 @@ accent B4BEFE		# 9.2:1, Lc 68
 text CDD6F4		# L* 86
 text2 BAC2DE		# 9.3:1, Lc 68
 dim A6ADC8		# 7.4:1, Lc 56: the floor for secondary text
-label 45475A
+label A6ADC8		# read as text (headings): as dim, 7.4:1
 
 # Conversation zone
 human 313244
@@ -73,7 +73,7 @@ editlineno A6ADC8
 editstatus 181825
 editstattext BAC2DE
 editscroll 313244
-editthumb 54566E
+editthumb 7F849C		# 3.4:1 on the bar
 editunfocused A6ADC8	# 7.4:1, the floor for secondary text
 edithold 89B4FA	# 7.8:1, Mocha blue
 
@@ -96,6 +96,19 @@ pie4 CBA6F7
 pie5 94E2D5
 pie6 FAB387
 pie7 89DCEB
+
+# Interaction (lucitheme.m): selected text as Xenith selects it, an
+# area at L* 37 with the text brighter on it, everywhere (Tk's selection
+# was the lavender accent); hover and press the menu's highlight and a
+# step brighter
+menuhilittext CDD6F4	# 6.3:1
+hover 45475A
+hovertext CDD6F4
+press 54566E
+presstext EFF1F5	# Lc 80
+selbg 54566E
+seltext EFF1F5
+windowborderdim 313244
 
 # Xenith
 xenith-bg-tag-0 313244

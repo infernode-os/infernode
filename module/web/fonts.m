@@ -29,6 +29,7 @@ Fonts: module
 		feats:	list of (string, int);	# OpenType features set over the defaults (font-variant, font-feature-settings): (tag, value), later replacing earlier
 		fkey:	string;		# names feats and lang
 		lang:	string;		# font-language-override: the OpenType language system ("TRK "), or nil
+		own:	array of real;		# where the metrics above are the next family's (this one's ranges lack the space): its own ascent, descent and normal
 		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
 
 		width:	fn(f: self ref Typeface, s: string): real;
@@ -103,9 +104,15 @@ Fonts: module
 	# @font-face: register a downloaded face (TrueType, OpenType or WOFF;
 	# family lower case) for this module instance's documents.
 	addface:	fn(family: string, weight, italic: int, ranges: array of int, data: array of byte): string;
-	addfacedesc:	fn(family: string, d: ref Desc, ranges: array of int, data: array of byte): string;
-	# Forget the downloaded faces, and give them back: they are closed
-	# (OutlineFont's Face.close) once nothing draws with them.
-	clearfaces:	fn(): list of ref OutlineFont->Face;
-	closefaces:	fn(l: list of ref OutlineFont->Face);
+	addfacedesc:	fn(family: string, d: ref Desc, ranges: array of int, data: array of byte, key: string): string;
+	# Forget the downloaded faces of the set in use, and close them.
+	clearfaces:	fn();
+	# Sets of downloaded faces, one for each document: a new one, the
+	# one that faces are found in and added to (0 the first), and a set
+	# closed, nothing drawing with its faces any more.
+	newset:	fn(): int;
+	useset:	fn(id: int);
+	dropset:	fn(id: int);
+	# the set's faces those of these keys (addfacedesc's), the last taken first
+	orderfaces:	fn(keys: list of string);
 };

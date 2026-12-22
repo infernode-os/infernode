@@ -85,6 +85,15 @@ dumprules(rs: array of ref Rule, pfx: string): string
 			s += pfx + "@" + r.name + "\n";
 		Container =>
 			s += pfx + "@container\n";
+		Scope =>
+			s += pfx + "@scope";
+			for(k := 0; k < len r.roots; k++)
+				s += " " + css->seltostring(r.roots[k]);
+			if(len r.limits > 0)
+				s += " to";
+			for(k = 0; k < len r.limits; k++)
+				s += " " + css->seltostring(r.limits[k]);
+			s += "\n" + dumprules(r.rules, pfx + "  ");
 		}
 	return s;
 }
@@ -117,8 +126,8 @@ testRules(t: ref T)
 	t.assertseq(dumprules(s.rules, ""), "", "unclosed bracket swallows the rest");
 	s = css->parse("@media screen { p { x: 1 } } q { --v: { a b }; w: var(--v) }");
 	t.assertseq(dumprules(s.rules, ""), "@media screen\n  p { x:1; }\nq { --v:{ a b }; w:var(--v); }\n", "custom property with a block");
-	s = css->parse("@scope (.card) { img { x: 1 } } @starting-style { p { y: 2 } } @scope { q { z: 3 } }");
-	t.assertseq(dumprules(s.rules, ""), "@media \n  :is(.card) img { x:1; }\n@media \n  q { z:3; }\n", "scope and starting-style");
+	s = css->parse("@scope (.card) to (.in) { img { x: 1 } } @starting-style { p { y: 2 } } @scope { q { z: 3 } }");
+	t.assertseq(dumprules(s.rules, ""), "@scope .card to :is(:where(:scope)) .in\n  :is(:where(:scope)) img { x:1; }\n@scope\n  :is(:where(:scope)) q { z:3; }\n", "scope and starting-style");
 	s = css->parse("c { y: 2 } d:unknown(e) { z: 3 } f { w: 4 }");
 	t.assertseq(dumprules(s.rules, ""), "c { y:2; }\nf { w:4; }\n", "an unknown functional pseudo-class drops only its own rule");
 	s = css->parse("@import url( \"c.css\" );");

@@ -298,9 +298,15 @@ tkdrawbutton(Tk *tk, Point orig)
 	bgnd = TkCbackgnd;
 	if (tk->flag & Tkdisabled)
 		fgnd = TkCdisablefgnd;
-	else if ((tk->type == TKcheckbutton || tk->type == TKradiobutton) && tkl->indicator == BoolF && tkl->check)
-		bgnd = TkCselect;
-	else if (tk->flag & Tkactive) {
+	else if ((tk->type == TKcheckbutton || tk->type == TKradiobutton) && tkl->indicator == BoolF && tkl->check) {
+		/* a toggle that is on is selected: its text is the selection's */
+		fgnd = TkCselectfgnd;
+		bgnd = TkCselectbgnd;
+	} else if (tk->type == TKbutton && (tk->flag & (Tkactivated|Tkactive)) == (Tkactivated|Tkactive)) {
+		/* held down: shown as the theme shows what a held button chooses */
+		fgnd = TkCpressfgnd;
+		bgnd = TkCpressbgnd;
+	} else if (tk->flag & Tkactive) {
 		fgnd = TkCactivefgnd;
 		bgnd = TkCactivebgnd;
 	}
@@ -309,7 +315,7 @@ tkdrawbutton(Tk *tk, Point orig)
 	if(i == nil)
 		return nil;
 
-	if(tk->flag & Tkactive)
+	if(bgnd != TkCbackgnd)
 		draw(i, r, tkgc(e, bgnd), nil, ZP);
 
 	p = mainr.min;

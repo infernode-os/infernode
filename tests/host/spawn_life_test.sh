@@ -61,11 +61,14 @@ else
 	fail "text: $(f r.text | head -3); close: $(n log.1 'ctl s0 close')"
 fi
 
+# a walk that stops part way through a 9P server (the subagent's view is
+# its export, #1485) says "does not exist", one refused at its first
+# name "file does not exist"
 if f r.parentread | grep -q secret &&
-   f r.probe | grep -q "'/tool/read' file does not exist" &&
+   f r.probe | grep -Eq "'/tool/read' (file )?does not exist" &&
    ! f r.probe | grep -q 'secret' &&
    ! f r.probe | grep -q '/usr/inferno' &&
-   f r.probe | grep -q "cannot open /mnt: '/mnt' file does not exist" &&
+   f r.probe | grep -Eq "cannot open /mnt: '/mnt' (file )?does not exist" &&
    f r.probe | grep -q '^1 entries:' && f r.probe | grep -q 'PROBE DONE'; then
 	pass "a subagent's /tool is its own: no tool of its parent's server, no /mnt, itself alone in /prog"
 else

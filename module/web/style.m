@@ -153,7 +153,7 @@ Style: module
 		repx, repy:	int;	# BIstretch etc.
 	};
 	BIstretch, BIrepeat, BIround, BIspace: con iota;
-	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea: con iota;
+	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea, BOXareatext: con iota;	# (the last: border-area text)
 
 	# a grid line: a number, a span, or auto
 	Gline: adt {
@@ -361,6 +361,11 @@ Style: module
 		brkcol:	int;	# break-before (1), break-after (2): column or always, a column break forced (not inherited)
 		hyphlim:	array of int;	# hyphenate-limit-chars: the letters of a word, before a break, after it; 0 auto; nil all auto (inherited)
 		tgalign:	int;	# text-group-align: 0 none, else 1 + Astart, Aend, Aleft, Aright or Acenter: a block's lines aligned as one group (not inherited)
+		toplayer:	int;	# in the top layer (an open popover, a modal dialog; Position 4 §3): 1 + when it was put there; 0 not (not inherited)
+		backdrop:	cyclic ref St;	# its ::backdrop's, then
+		selst:	cyclic ref St;	# its ::selection's, or the nearest ancestor's, nil for none (Pseudo 4 §3.6)
+		mathdepth:	int;	# math-depth (MathML Core §4), by which font-size: math scales
+		mathcompact:	int;	# math-style: compact
 
 		new:	fn(): ref St;		# initial values
 	};
@@ -375,10 +380,10 @@ Style: module
 	UA, User, Author: con iota;
 
 	Styles: adt {
-		sheets:	list of (ref Css->Sheet, int, string);	# reversed: (sheet, origin, base url)
+		sheets:	list of (ref Css->Sheet, int, string, int);	# reversed: (sheet, origin, base url, its <style> or <link>'s node or 0)
 		idx:	ref Index;
 		new:	fn(): ref Styles;
-		add:	fn(s: self ref Styles, sh: ref Css->Sheet, origin: int, base: string);
+		add:	fn(s: self ref Styles, sh: ref Css->Sheet, origin: int, base: string, owner: int);
 		imports:	fn(s: self ref Styles, env: ref Env): list of string;	# @import URLs not yet loaded
 	};
 	Index: adt {
@@ -392,6 +397,8 @@ Style: module
 		hasanchors:	list of array of ref Css->Simple;	# what an element must match for a :has() of a rule's to be on it (its compound, less the :has)
 		hasup:	int;	# a rule's subject is a :has() alone that looks down: any ancestor of a change may be its element
 		sibs:	int;	# how rules depend on siblings: Sibafter, Sibnext, Sibbefore bits (restyle)
+		props:	list of ref Prop;	# @property registrations, the last first
+		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 	};
 	Entry: adt {
@@ -403,6 +410,19 @@ Style: module
 		mark:	int;	# candidate-gathering generation
 		key:	string;	# the id, class or tag it is indexed by; nil if several (or none)
 		cq:	list of (string, array of ref Css->Tok);	# the @container conditions it is under: (name or nil, query)
+		scope:	ref Scope;	# the @scope it is under, or nil
+		prox:	int;	# of one that matched (a copy): how far up its scope's root is
+	};
+	Prop: adt {	# a registered custom property (Properties and Values 1)
+		name:	string;
+		syntax:	string;
+		inherits:	int;
+		init:	array of ref Css->Tok;	# nil: none (the universal syntax alone)
+	};
+	Scope: adt {
+		roots, limits:	array of ref Css->Sel;	# roots nil: owner's parent
+		owner:	int;	# the sheet's element, 0 for none
+		outer:	cyclic ref Scope;	# the @scope this one is in
 	};
 
 	# Computed styles for d's elements, indexed by node; before[n] and
@@ -429,6 +449,9 @@ Style: module
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
 	restyle:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Computed;	# compute's, from prev and what d says changed since (Doc.changed)
 	match:	fn(d: ref Dom->Doc, n: int, sel: ref Css->Sel, env: ref Env, scope: int): int;	# scope: the :scope element, or 0 for the root
+	# a document shown no more: what was kept to answer about it (the
+	# matcher its scripts' selectors were matched with, its transitions)
+	forgetdoc:	fn(d: ref Dom->Doc);
 	mediamatch:	fn(q: array of ref Css->Tok, env: ref Env): int;
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)

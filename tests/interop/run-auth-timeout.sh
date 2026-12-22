@@ -62,7 +62,7 @@ fi
 
 cat >"$SERVER_RC" <<EOF
 load std
-if {auth/createsignerkey -a ed25519 -f $KEY timeoutowner} {echo KEY-OK} {echo KEY-FAIL; raise 'fail:key'}
+if {auth/createsignerkey -f $KEY timeoutowner} {echo KEY-OK} {echo KEY-FAIL; raise 'fail:key'}
 $LISTEN_CMD
 EOF
 

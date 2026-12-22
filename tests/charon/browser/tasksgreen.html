@@ -1,0 +1,14 @@
+<!doctype html>
+<title>Tasks green</title>
+<body style="background:#00ff00">
+<p>A green page whose script runs one short task after another for eight seconds.</p>
+<script>
+var t0 = Date.now();
+function f() {
+	var t = Date.now();
+	while(Date.now() - t < 40) {}
+	if(Date.now() - t0 < 8000)
+		setTimeout(f, 0);
+}
+setTimeout(f, 0);
+</script>

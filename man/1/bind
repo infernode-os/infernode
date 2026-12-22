@@ -198,11 +198,6 @@ option.
 If that directory has not got write permission,
 the create fails.
 .TP
-.B -R
-Make the mounted view read-only. Write opens, truncation, remove-on-close,
-creation, removal, and metadata changes through the view fail. Rebinding a
-path reached through this view preserves the restriction.
-.TP
 .B -q
 Exit quietly without printing a diagnostic if the bind or mount fails.
 .TP
@@ -281,6 +276,20 @@ only,
 the file server serves the 1995 version of Inferno's Styx protocol, and
 .I mount
 inserts a process that translates to the current version.
+.PP
+There is no read-only
+.I bind
+or
+.IR mount .
+A tree is offered to be read by a read-only export of it, which refuses
+every change itself:
+.IR post (1)
+with
+.BR -r ,
+or
+.B Sys->EXPREADONLY
+of
+.IR sys-export (2).
 .SH SOURCE
 .B /appl/cmd/bind.b
 .br

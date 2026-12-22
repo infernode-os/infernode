@@ -196,7 +196,7 @@ python3 -c 'print("p" * 256)' | "$EMU" $EMUFLAGS -r"$ROOT" /dis/svc/httpd/passwd
 refuse() {
 	local why=$1 want=$2
 	shift 2
-	with_timeout 30 "$EMU" $EMUFLAGS -r"$ROOT" sh -c "svc/httpd/httpd $* $T/site; echo exited; echo halt > /dev/sysctl" </dev/null >refuse.log 2>&1
+	with_timeout 30 "$EMU" $EMUFLAGS -r"$ROOT" /dis/tests/legacyrun.dis sh -c "svc/httpd/httpd $* $T/site; echo exited; echo halt > /dev/sysctl" </dev/null >refuse.log 2>&1
 	if grep -qE "$want" refuse.log && grep -q exited refuse.log; then
 		echo "PASS: will not start: $why"
 	else
@@ -251,7 +251,9 @@ while {! ftest -e $T/step} {sleep 1}
 cat $T/step > /dev/time
 echo stepped > $T/stepped
 INFERNO
-"$EMU" $EMUFLAGS -r"$ROOT" sh "$T/run.sh" </dev/null >emu.log 2>&1 &
+# (with every piece, tests/legacyrun.b: a bare emulator is in the core,
+# and this test's keys and peers are P-256's and OpenSSL's defaults)
+"$EMU" $EMUFLAGS -r"$ROOT" /dis/tests/legacyrun.dis sh "$T/run.sh" </dev/null >emu.log 2>&1 &
 epid=$!
 pids="$pids $epid"
 up() { python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }

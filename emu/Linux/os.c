@@ -417,6 +417,40 @@ emuinit_worker(void *arg)
 }
 #endif
 
+/*
+ * The profiler interrupts the VM's proc to read where its compiled code
+ * is (devprof.c, through hostprocpc), as MacOSX/os.c does: compiled code
+ * does not keep R.PC as it runs, and a profile taken from R.PC under
+ * the JIT names the last instruction the interpreter's C saw.
+ */
+static volatile uintptr profpc;
+static volatile int profseq;
+extern int osprocsignal(Proc*, int);
+
+static void
+trapPROF(int signo, siginfo_t *info, void *context)
+{
+	USED(signo);
+	USED(info);
+	profpc = (uintptr)faultpc(context);
+	profseq++;
+}
+
+static uintptr
+procpc(Proc *p)
+{
+	int s, i;
+
+	s = profseq;
+	if(osprocsignal(p, SIGPROF) != 0)
+		return 0;
+	for(i = 0; i < 10000 && profseq == s; i++)
+		sched_yield();
+	if(profseq == s)
+		return 0;
+	return profpc;
+}
+
 void
 libinit(char *imod)
 {
@@ -445,6 +479,13 @@ libinit(char *imod)
 
 	act.sa_handler = SIG_IGN;
 	sigaction(SIGCHLD, &act, nil);
+
+	memset(&act, 0, sizeof(act));
+	act.sa_sigaction = trapPROF;
+	act.sa_flags = SA_SIGINFO|SA_RESTART;
+	sigaction(SIGPROF, &act, nil);
+	hostprocpc = procpc;
+	memset(&act, 0, sizeof(act));
 
 	/*
 	 * For the correct functioning of devcmd in the

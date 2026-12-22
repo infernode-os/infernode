@@ -435,6 +435,14 @@ build_kernel() {
             "/n="
             "/n/dos="
             "/n/remote="
+            # ...and where init mounts each root source again through a
+            # read-only export: /dis, /lib and the rest of the system's
+            # trees are bound from these, so no session writes them (FAT
+            # has no owners for a file server to refuse by, and a server
+            # that has knows only the user boot mounted it as)
+            "/n/dos.ro="
+            "/n/remote.ro="
+            "/n/gefs.ro="
             # ...where auxi/rstyxd mounts a cpu(1) caller's namespace
             # (the listener boot-baremetal.sh starts when the card has
             # cpulisten; docs/REMOTE-DESKTOP.md)
@@ -513,7 +521,7 @@ build_kernel() {
             # The login profile. sh reads it only with -l, which is what
             # osinit passes; it is what runs "load std", so without it
             # the shell has no control flow.
-            "/lib/sh/profile=$ROOT/os/init/profile"
+            "/lib/sh/profile=$ROOT/lib/sh/profile"
 
             # Enough commands to use the machine.
             #
@@ -659,21 +667,21 @@ build_kernel() {
         )
         # A font, so acme has something to draw with.
         #
-        # acme opens /fonts/vera/Vera/unicode.14.font and there was no
-        # /fonts at all in the image, which is why it drew a background
-        # and vanished -- the missing /mnt/acme fixed earlier was real
-        # but was not the whole of it.
+        # acme opens the login profile's acme-font, /fonts/combined/go.14.font,
+        # and there was no /fonts at all in the image, which is why it drew a
+        # background and vanished -- the missing /mnt/acme fixed earlier was
+        # real but was not the whole of it.
         #
         # The stock file references dozens of subfonts out of the 10646
         # set and pulling all of those in would cost far more than the
         # rest of the image. Latin-1 is what a shell session and a
-        # source file need, and Vera.14.0000 covers exactly that in
-        # 12KB, so the font file is trimmed here to the one line that
+        # source file need, and Go.14.0000 covers exactly that in
+        # 26KB, so the font file is trimmed here to the one line that
         # names it rather than checking a second copy into the tree.
-        printf '16\t13\n0x0000\t0x0100\tVera.14.0000\n' > "$BUILD/unicode.14.font"
+        printf '18\t14\n0x0000\t0x00FF\t../go/Go/Go.14.0000\n' > "$BUILD/go.14.font"
         rootmanifest+=(
-            "/fonts/vera/Vera/unicode.14.font=$BUILD/unicode.14.font"
-            "/fonts/vera/Vera/Vera.14.0000=$ROOT/fonts/vera/vera/vera.14.0000"
+            "/fonts/combined/go.14.font=$BUILD/go.14.font"
+            "/fonts/go/Go/Go.14.0000=$ROOT/fonts/go/Go/Go.14.0000"
         )
 
         # BAREMETAL_EXTRA_ROOT: more files for the root, as
@@ -1987,7 +1995,6 @@ SHOUT="$(shell_session "$BUILD/$PLAT-kernel.img" \
         "echo PTHROT; cat '#P/throttled'" \
         "listen 'tcp!*!17030' export / &" \
         'sleep 1; mount tcp!127.0.0.1!17030 /n/remote; echo AUTHMOUNT-$status; ls /n/remote/dis/sh.dis' \
-        'echo cnsamode on > /dev/sysctl; echo CNSALATE-$status' \
         'echo console > /dev/sysctl; echo CONSOLEARGS-$status' \
         'echo SHELL-ENDS')"
 
@@ -2076,18 +2083,9 @@ fi
 echo "  #P/throttled under QEMU: $(reply_to "$SHOUT" "echo PTHROT; cat '#P/throttled'" | grep -vx PTHROT | tr '\n' ' ')"
 
 if grep -q '^AUTHMOUNT-$' <<<"$SHOUT" && grep -q '^/n/remote/dis/sh.dis' <<<"$SHOUT"; then
-    pass "an authenticated 9P mount (Keyring->auth both ends, ML-KEM + ed25519) works on the kernel (#725)"
+    pass "an authenticated 9P mount (Keyring->auth both ends: ML-KEM-1024, ML-DSA-87) works on the kernel (#725)"
 else
     fail "authenticated 9P mount failed -- $(grep -a -E 'AUTHMOUNT|mount:|listen:|auth' <<<"$SHOUT" | head -2 | tr '\n' ' ')"
-fi
-# CNSA strict mode is the machine's, fixed before anything authenticates
-# (os/port/devcons.c): after the ML-KEM-768 mount above, turning it on
-# is refused, since the handshake's answer is already given. virt turns
-# it on before its mount, and authenticates in it.
-if grep -q 'too late, an authentication has already run without it' <<<"$SHOUT" && grep -q '^CNSALATE-..*' <<<"$SHOUT"; then
-    pass "cnsamode is refused once an authentication has run without it"
-else
-    fail "cnsamode after an authentication -- $(grep -a -E 'CNSALATE|cnsamode' <<<"$SHOUT" | head -2 | tr '\n' ' ')"
 fi
 # sysctl's console verb takes on or off: lookupcmd counts the verb, and
 # with a count of 1 "console off" was refused and a bare "console" read
@@ -3616,7 +3614,7 @@ fi
 #     The card image is the FAT16 one, attached so that #S has a card
 #     to bind and /dev/sdcard is there to take away.
 #
-BOOTSH="$ROOT/lib/lucifer/boot.sh"
+BOOTSH="$ROOT/lib/sh/session"
 NARROW=()
 while IFS= read -r l; do NARROW+=("$l"); done \
     < <(sed -n $'/^\tpctl forkns$/,/^\tbind \\/dev\\/null \\/dev\\/hostowner$/p' "$BOOTSH" | sed 's/^[[:space:]]*//')
@@ -5355,11 +5353,8 @@ try:
     # libsec against OpenSSL's and NIST's answers on a cortex-a53, which
     # has the AES, PMULL and SHA-256 instructions the kernel then takes
     typed("/dis/tests/libsec_kat_test.dis -v", 6)
-    # CNSA strict mode on before anything authenticates, as osinit does
-    # from the card's cnsamode file: the mount below is then ML-KEM-1024
-    # both ways, on kernel stacks (the bcm2837 boot keeps ML-KEM-768)
-    typed("echo cnsamode off > /dev/sysctl; echo CNSAOFF-$status")
-    typed("echo cnsamode on > /dev/sysctl; echo CNSAON-$status")
+    # the mount below is ML-KEM-1024 both ways, on kernel stacks: there
+    # CNSA 2.0's handshake is the only one, with nothing to turn on
     typed("listen 'tcp!*!17030' export / &")
     typed("sleep 1; mount tcp!127.0.0.1!17030 /n/remote; echo AUTHMOUNT-$status; ls /n/remote/dis/sh.dis", 6)
     typed("cat /dev/sdctl")
@@ -5423,16 +5418,6 @@ vcheck "init finds the kernel link driver"         "init: ether0 is a kernel lin
 # an authenticated 9P mount, both ends on this kernel (#725; the bcm2837
 # check tells the story)
 vcheck "os/ip + keyring: an authenticated 9P mount works on the kernel (#725)" "/n/remote/dis/sh.dis"
-if tr -d '\r' <<<"$OUT" | grep -qx 'CNSAON-'; then
-    pass "cnsamode on is taken before anything has authenticated; the mount above ran in it (ML-KEM-1024)"
-else
-    fail "cnsamode on -- $(tr -d '\r' <<<"$OUT" | grep -a -E 'CNSAON|cnsamode' | head -2 | tr '\n' ' ')"
-fi
-if tr -d '\r' <<<"$OUT" | grep -q 'cnsamode: only on' && tr -d '\r' <<<"$OUT" | grep -qx 'CNSAOFF-..*'; then
-    pass "cnsamode cannot be turned off"
-else
-    fail "cnsamode off was not refused -- $(tr -d '\r' <<<"$OUT" | grep -a -E 'CNSAOFF|cnsamode' | head -2 | tr '\n' ' ')"
-fi
 # os/init/iplocktest.b, typed at the shell: the interface lock is balanced
 # after an ICMPv6 unreachable reply (#721; see the bcm2837 check for the story)
 vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS"
@@ -6453,8 +6438,10 @@ try:
         corigin = arrow(px, w, h, 0, 0)
     # What the boot started, from the serial console: ps lists every
     # Prog, whatever its name space.  Typed a character at a time, CR
-    # for Enter, as shell_session does.
-    for c in "ps\r":
+    # for Enter, as shell_session does.  Then lucibridge's log, which is
+    # all there is to say why it is not among them (start.sh sends its
+    # errors there and nowhere else).
+    for c in "ps; cat /tmp/lucibridge.log\r":
         p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
     time.sleep(8)
     s.close()
@@ -6467,10 +6454,10 @@ PYEOF
     OUT="$(cat "$BUILD/$PLAT-desktop.txt")"
     [[ "$VERBOSE" -eq 1 ]] && echo "$OUT"
     vcheck "the card's FAT32 partition mounts"         "init: /dev/sd0: type 0x0c"
-    vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos/dis"
+    vcheck "userspace comes off the card (rootpath local)" "init: /dis grown from /n/dos.ro/dis"
     vcheck "/usr is the card's, writable"              "init: /usr from /n/dos/usr (writable)"
-    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos/acme"
-    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos/xenith"
+    vcheck "Acme's commands come off the card"        "init: /acme grown from /n/dos.ro/acme"
+    vcheck "Xenith's commands come off the card"      "init: /xenith grown from /n/dos.ro/xenith"
     vcheck "boot-baremetal.sh narrows the namespace and starts the desktop" "boot: skiplogon"
     vcheck "Lucifer starts"                            "lucifer: INIT"
     #
@@ -6545,6 +6532,233 @@ PYEOF
     vrefute "headless: nothing panics"                      "panic:"
 
     #
+    # Agent confinement, on the kernel (#1472, #1475).
+    #
+    # A confined agent is the user none, and what it is lent to read
+    # is a read-only export (appl/veltro/nsconstruct.b): no kernel has
+    # a read-only bind. The suites that hold an agent to that ran under
+    # the emulator alone until a board's kernel was found to take other
+    # bind flags than every emulator did (os/port/lib.h's MMASK;
+    # tests/host/mountflags_test.sh now holds the copies of the flags
+    # to one another, and this holds the kernel to what they mean).
+    #
+    # The same card, headless, at the console the boot leaves:
+    #   - newns_test's BindFlags: the kernel refuses a bind or a mount
+    #     with a flag that is none (8, which was a read-only mount) as
+    #     a bad argument, and takes the flags there are;
+    #   - nsreadonly_test: read-only is read-only all the way down in a
+    #     confined name space;
+    #   - legacy_test: a confined name space is built, not masked
+    #     (#1485): unmounting every directory, three times, shows
+    #     nothing of the name space it was made from (/usr, the card's
+    #     /n/dos, /net); it begins in the core, and a tool given the
+    #     network binds the legacy pieces in it, unwritable;
+    #   - veltro_security_test, the restriction suite, twice. As a board
+    #     has it, /mnt is mntgen(4), which makes mount points and no
+    #     files, and /n/local has no host behind it: the cases that seed
+    #     /mnt or grant an entry of /n/local skip. Then in a name space
+    #     with a plain /mnt holding the tree's mount points and an
+    #     /n/local with a directory in it, as a hosted one has, where
+    #     none of those may skip. Either way the two cases that put a
+    #     stand-in for the owner's files in /tmp skip: a board's /tmp
+    #     is a memfs, which checks no user, so a fixture there shows
+    #     nothing about none.
+    # The tests and all they load (nsconstruct, testing, sh, cowfs,
+    # /lib/veltro, ...) are on the card, as on a board's.
+    #
+    # Then the system's trees, which no name space is asked to protect.
+    # The card is FAT: it has no owners, and dossrv refuses nobody. Boot
+    # (osinit) binds /dis, /lib and the rest from a read-only export of
+    # the card, so from the session's own shell, as the owner:
+    #   - under /dis and under /lib a create, an open for write, a
+    #     truncate, a remove and a wstat are each refused by that export
+    #     ("file system read only"), the files hold what they held, and
+    #     a program of the card's still loads and runs;
+    #   - under /usr the same all succeed: it is the card's usr/, bound
+    #     as dossrv serves it;
+    #   - the card itself, /n/dos, takes a new file under dis/, which
+    #     /dis then has, and gives it up: where an update is written;
+    #   - what a session keeps of its own over /lib (the login profile
+    #     binds the owner's lib before the card's) is written and lands
+    #     in usr/, the card's lib/ unchanged: the model's settings, the
+    #     theme chosen, a mark of the chat's, a pinned composition.
+    #
+    cp "$VCARD" "$BUILD/$PLAT-card-confine.img"
+    python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$BUILD/$PLAT-card-confine.img" <<'PYEOF' > "$BUILD/$PLAT-confine.txt" 2>&1
+import subprocess, sys, threading, time
+qemu, img, extra, sd = sys.argv[1:5]
+p = subprocess.Popen([qemu] + extra.split() + [
+    "-kernel", img, "-display", "none", "-serial", "stdio",
+    "-drive", "file=%s,if=none,format=raw,id=sd" % sd, "-device", "virtio-blk-device,drive=sd",
+    "-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+buf = bytearray()
+def reader():
+    while True:
+        d = p.stdout.read(1)
+        if not d:
+            return
+        buf.extend(d)
+threading.Thread(target=reader, daemon=True).start()
+
+def waitfor(what, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        if what in buf:
+            return True
+        time.sleep(0.2)
+    return False
+
+def typed(line, settle=2):
+    p.stdin.write(line.encode() + b"\r"); p.stdin.flush(); time.sleep(settle)
+
+# What is waited for and looked for is written A^B, which the shell
+# prints as AB: the console echoes what is typed, and the echo must not
+# be taken for the answer.
+try:
+    waitfor(b"running headless", 150)
+    time.sleep(5)
+    typed("/dis/tests/newns_test.dis -v; echo FLAGS^DONE", 1)
+    waitfor(b"FLAGSDONE", 60)
+    typed("/dis/tests/nsreadonly_test.dis -v; echo NSRO^DONE", 1)
+    waitfor(b"NSRODONE", 120)
+    typed("/dis/tests/legacy_test.dis -v; echo LEG^DONE", 1)
+    waitfor(b"LEGDONE", 120)
+    typed("/dis/tests/veltro_security_test.dis -v; echo VSEC^DONE", 1)
+    waitfor(b"VSECDONE", 240)
+    typed("mkdir /tmp/mnt /tmp/mnt/^(acme charon crypt editor factotum fractal ftree keysrv man mcp osk shell video wiki xenith)"
+          " /tmp/local /tmp/local/proj; echo x > /tmp/local/proj/f")
+    typed("@{bind -c /tmp/mnt /mnt; bind -c /tmp/local /n/local; /dis/tests/veltro_security_test.dis -v}; echo VSEC2^DONE", 1)
+    waitfor(b"VSEC2DONE", 240)
+    # the system's trees: one attempt a line, as a redirection the shell
+    # cannot open ends its line
+    typed("echo SYS^SUM `{sha1sum < /dis/sha1sum.dis} `{sha1sum < /lib/games/fortunes}")
+    for f, new in (("/dis/sha1sum.dis", "/dis/ndb/sysro.new"), ("/lib/games/fortunes", "/lib/games/sysro.new")):
+        typed("echo x > " + new, 1)
+        typed("echo x >> " + f, 1)
+        typed("echo x > " + f, 1)
+        typed("rm " + f, 1)
+        typed("chmod 600 " + f, 1)
+        typed("if {ftest -e %s} {echo SYS^NEW %s there} {echo SYS^NEW %s none}" % (new, new, new), 1)
+    typed("echo x > /n/dos.ro/rootpath", 1)
+    typed("echo SYS^AFTER `{sha1sum < /dis/sha1sum.dis} `{sha1sum < /lib/games/fortunes}")
+    typed("mkdir /usr/inferno/sysrw; echo one > /usr/inferno/sysrw/f; echo two >> /usr/inferno/sysrw/f; echo SYS^USR1 `{cat /usr/inferno/sysrw/f}")
+    typed("mv /usr/inferno/sysrw/f /usr/inferno/sysrw/g; echo three > /usr/inferno/sysrw/g; echo SYS^USR2 `{cat /usr/inferno/sysrw/g} `{ls /usr/inferno/sysrw}")
+    typed("rm /usr/inferno/sysrw/g; echo SYS^USR3 `{ls /usr/inferno/sysrw} .")
+    typed("echo upd > /n/dos/dis/ndb/sysro.upd; echo SYS^CARD `{cat /dis/ndb/sysro.upd}")
+    typed("rm /n/dos/dis/ndb/sysro.upd; if {ftest -e /dis/ndb/sysro.upd} {echo SYS^CARDRM there} {echo SYS^CARDRM gone}")
+    typed("echo 'backend=sysro' > /lib/ndb/llm; echo SYS^LLM `{cat /lib/ndb/llm} / `{cat /usr/inferno/lib/ndb/llm} / `{cat /n/dos/lib/ndb/llm}")
+    typed("echo halo > /lib/lucifer/theme/current; echo SYS^THEME `{cat /lib/lucifer/theme/current} / `{cat /usr/inferno/lib/lucifer/theme/current} / `{cat /n/dos/lib/lucifer/theme/current}")
+    typed("echo -n > /lib/veltro/welcome_shown; echo pinned > /lib/matrix/compositions/sysro; echo SYS^OWN `{ls /usr/inferno/lib/veltro/welcome_shown /usr/inferno/lib/matrix/compositions/sysro}")
+    typed("if {ftest -e /n/dos/lib/veltro/welcome_shown} {echo SYS^LIB changed} {if {ftest -e /n/dos/lib/matrix/compositions/sysro} {echo SYS^LIB changed} {echo SYS^LIB as it was}}")
+    typed("echo SYS^DONE", 1)
+    waitfor(b"SYSDONE", 60)
+    time.sleep(1)
+finally:
+    p.kill(); p.communicate()
+sys.stdout.write(buf.decode(errors="replace"))
+PYEOF
+    rm -f "$BUILD/$PLAT-card-confine.img"
+    CONF="$(tr -d '\r' < "$BUILD/$PLAT-confine.txt")"
+    [[ "$VERBOSE" -eq 1 ]] && echo "$CONF"
+    # between <from> and <to>: what one command printed
+    between() { awk -v a="$1" -v b="$2" 'index($0, b) { exit } on { print } index($0, a) { on = 1 }' <<<"$CONF"; }
+
+    OUT="$(between 'running headless' 'FLAGSDONE')"
+    if grep -q -- '--- PASS: BindFlags (' <<<"$OUT"; then
+        pass "virt: the kernel refuses a bind or mount with a flag that is none (8, once a read-only mount), and takes the flags there are ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: newns_test's BindFlags did not pass in the kernel: $(grep -E -B3 -- '--- FAIL: BindFlags|cannot load' <<<"$OUT" | head -8 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'FLAGSDONE' 'NSRODONE')"
+    if grep -q -- '--- PASS: DefaultAgent (' <<<"$OUT" && grep -q -- '--- PASS: WriteToolCall (' <<<"$OUT" \
+            && grep -q -- '--- PASS: ExecToolCall (' <<<"$OUT" && grep -q -- '--- PASS: AgentsInOverlay (' <<<"$OUT" \
+            && grep -q -- '--- PASS: WritableGrant (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
+            && grep -qE '^[0-9]+ passed' <<<"$OUT"; then
+        pass "virt: nsreadonly_test: read-only is read-only all the way down in a confined name space ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: nsreadonly_test did not pass in the kernel: $(grep -E -- '--- (FAIL|SKIP)|passed|cannot load|restrictns' <<<"$OUT" | head -6 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'NSRODONE' 'LEGDONE')"
+    if grep -q -- '--- PASS: ConfinedBeginsInCore (' <<<"$OUT" && grep -q -- '--- PASS: NetToolGivenLegacy (' <<<"$OUT" \
+            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^5 passed' <<<"$OUT"; then
+        pass "virt: legacy_test: a confined name space holds its view alone, unmount shows nothing under it ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
+    else
+        fail "virt: legacy_test did not pass in the kernel: $(grep -E -A2 -- '--- (FAIL|SKIP)|passed|cannot load' <<<"$OUT" | head -9 | tr '\n' ' ')"
+    fi
+
+    OUT="$(between 'LEGDONE' 'VSECDONE')"
+    vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
+    if grep -q -- '--- PASS: RestrictNs (' <<<"$OUT" && ! grep -q -- '--- FAIL: ' <<<"$OUT" \
+            && [[ "${vsum%% *}" -ge 39 ]] 2>/dev/null; then
+        pass "virt: veltro_security_test: the agent's name-space restriction holds in the kernel, as a board has it ($vsum)"
+    else
+        fail "virt: veltro_security_test did not pass in the kernel: $(grep -A2 -- '--- FAIL' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
+    fi
+    # what skips there skips for want of a fixture, and for nothing else
+    oddskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -vE 'cannot create .*fixture|/n/local is empty|the store under /tmp checks no user' | head -3)"
+    if [[ -z "$oddskip" ]]; then
+        pass "virt: veltro_security_test: what skips on a board's /mnt, /n/local and /tmp skips for want of a fixture ($(grep -c -- '--- SKIP: ' <<<"$OUT") cases)"
+    else
+        fail "virt: veltro_security_test skipped a case for another reason: $(tr '\n' ' ' <<<"$oddskip")"
+    fi
+
+    OUT="$(between 'VSECDONE' 'VSEC2DONE')"
+    vsum="$(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1)"
+    # a case about what none may do skips where /tmp's store checks no
+    # user (a board's memfs): its fixture there would show nothing
+    vskip="$(grep -B1 -- '--- SKIP: ' <<<"$OUT" | grep -E '^    ' | grep -v 'the store under /tmp checks no user')"
+    if [[ -n "$vsum" ]] && ! grep -qE -- '--- FAIL: ' <<<"$OUT" && [[ -z "$vskip" ]] \
+            && grep -q -- '--- PASS: RestrictNsCalendarTool (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMailTool (' <<<"$OUT" \
+            && grep -q -- '--- PASS: RestrictNsWalletGrant (' <<<"$OUT" && grep -q -- '--- PASS: RestrictNsMcpDeny (' <<<"$OUT" \
+            && grep -q -- '--- PASS: PathsExposure (' <<<"$OUT"; then
+        pass "virt: veltro_security_test: with a plain /mnt and an /n/local to grant from, every case runs and passes but the two that want a /tmp that checks users ($vsum)"
+    else
+        fail "virt: veltro_security_test with a plain /mnt: $(grep -A2 -E -- '--- (FAIL|SKIP)' <<<"$OUT" | head -9 | tr '\n' ' ') $vsum"
+    fi
+    OUT="$(between 'VSEC2DONE' 'SYSDONE')"
+    sysbefore="$(grep -a '^SYSSUM ' <<<"$OUT" | tail -1)"; sysafter="$(grep -a '^SYSAFTER ' <<<"$OUT" | tail -1)"
+    for sysf in "/dis/sha1sum.dis /dis/ndb/sysro.new" "/lib/games/fortunes /lib/games/sysro.new"; do
+        sysnew="${sysf#* }"; sysf="${sysf%% *}"; systree="${sysf%/*}"
+        vcheck "the system's trees are read-only: a create under $systree is refused" "cannot open $sysnew: file system read only"
+        if [[ "$(grep -cF -- "cannot open $sysf: file system read only" <<<"$OUT")" -eq 2 ]]; then
+            pass "virt: the system's trees are read-only: an open for write and a truncate of $sysf are each refused"
+        else
+            fail "virt: an open for write or a truncate of $sysf was not refused: $(grep -F -- "$sysf" <<<"$OUT" | grep -v '^; ' | head -4 | tr '\n' ' ')"
+        fi
+        vcheck "the system's trees are read-only: a remove of $sysf is refused" "rm: $sysf: file system read only"
+        vcheck "the system's trees are read-only: a wstat of $sysf is refused" "chmod: cannot wstat $sysf: file system read only"
+        vcheck "the system's trees are read-only: nothing was made under $systree" "SYSNEW $sysnew none"
+    done
+    vcheck "the read-only export itself refuses a write (/n/dos.ro)" "cannot open /n/dos.ro/rootpath: file system read only"
+    if [[ "$(wc -w <<<"$sysbefore")" -eq 3 && "${sysbefore#SYSSUM }" == "${sysafter#SYSAFTER }" ]]; then
+        pass "virt: the system's trees are read-only: the files hold what they held, and a program of the card's /dis still loads and runs (${sysbefore#SYSSUM })"
+    else
+        fail "virt: a file of the system's changed, or sha1sum no longer runs: before '$sysbefore' after '$sysafter'"
+    fi
+    vcheck "/usr is written: a create and an open for write"  "SYSUSR1 one two"
+    vcheck "/usr is written: a wstat (a rename) and a truncate" "SYSUSR2 three /usr/inferno/sysrw/g"
+    vcheck "/usr is written: a remove"                       "SYSUSR3 ."
+    vcheck "the card itself is written through /n/dos, and /dis has what was put there" "SYSCARD upd"
+    vcheck "and gives it up again"                            "SYSCARDRM gone"
+    vcheck "the model's settings are written, and land in usr/ with the card's lib/ as it was" \
+        "SYSLLM backend=sysro / backend=sysro / backend=openai url=http://10.0.2.2:9/v1 model=test"
+    if grep -qE '^SYSTHEME halo / halo[a-z]* / brimstone$' <<<"$OUT"; then
+        pass "virt: the theme is switched and kept in usr/, with the card's lib/ as it was"
+    else
+        fail "virt: the theme was not switched, or not kept in usr/: $(grep -a '^SYSTHEME' <<<"$OUT" | tail -1)"
+    fi
+    vcheck "a mark of the chat's and a pinned composition land in usr/" \
+        "SYSOWN /usr/inferno/lib/matrix/compositions/sysro /usr/inferno/lib/veltro/welcome_shown"
+    vcheck "and the card's lib/ is as it was"                 "SYSLIB as it was"
+    OUT="$CONF"
+    vcheck "boot lends the card read-only for the system's trees" "init: /n/dos lent read-only on /n/dos.ro"
+    vcheck "/lib comes through the read-only export"          "init: /lib grown from /n/dos.ro/lib"
+    vrefute "agent confinement: nothing panics"             "panic:"
+
+    #
     # The login screen a board shows, and the Desktop chosen on it.
     #
     # The boards had a boot of their own, and every change to the login
@@ -6565,7 +6779,7 @@ PYEOF
             /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
         rm -f "$VQMP"
         python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$LCARD" "$VQMP" "$BUILD/$PLAT-login.ppm" <<'PYEOF' > "$BUILD/$PLAT-login.txt" 2>&1
-import json, os, socket, subprocess, sys, threading, time
+import json, os, re, socket, subprocess, sys, threading, time
 qemu, img, extra, sd, qmp, ppm = sys.argv[1:7]
 p = subprocess.Popen([qemu] + extra.split() + [
     "-kernel", img, "-display", "none", "-serial", "stdio",
@@ -6688,10 +6902,15 @@ try:
         key("ret")
         time.sleep(4)
     waitbuf("boot: interface", 120)
-    time.sleep(20)
-    for c in "ps\r":
-        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
-    time.sleep(8)
+    # Asked again until wm/wm is there: how long the session's services
+    # take before it depends on the host, and on secstore still at the
+    # new account's keys (one ps 20 s on was too soon on a busy machine).
+    end = time.time() + 120
+    while time.time() < end and not re.search(rb"\sWm(\[\$Sys\])?\s*$", bytes(buf), re.M):
+        time.sleep(10)
+        for c in "ps\r":
+            p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+        time.sleep(8)
     s.close()
 finally:
     p.kill(); p.communicate()
@@ -6703,6 +6922,9 @@ PYEOF
         vcheck "login: Down chooses the next interface"         "LOGIN down changed"
         vcheck "login: Up chooses the one before"               "LOGIN up back"
         vcheck "login: the first password set logs in"          "boot: logged in"
+        # the login screen loads keys into, and saves through, a factotum
+        # the board did not have: it said "logged in" and saved nothing
+        vcheck "login: a factotum takes the account and saves its keys" "logon: secstore save-back enabled"
         vcheck "login: the interface chosen, Desktop, is started" "boot: interface Desktop"
         if grep -qE '[[:space:]]Wm(\[\$Sys\])?[[:space:]]*$' <<<"$OUT"; then
             pass "virt: login: the Desktop is wm/wm"
@@ -6711,6 +6933,9 @@ PYEOF
         fi
         vrefute "login: Lucifer is not started on the Desktop"  "lucifer: INIT"
         vrefute "login: logon does not fail"                    "wm/logon failed"
+        # the kernel root's font is the whole one's Latin-1 line under the
+        # same name: in front of the card's it had no bullet for the field
+        vrefute "login: the card's fonts are used, not the kernel's cut-down one" "bad character set"
         vrefute "login: nothing panics"                         "panic:"
     else
         fail "virt: mkcard could not build the login card: $(tail -2 "$BUILD/mkcard-login.txt" | tr '\n' ' ')"
@@ -7207,7 +7432,7 @@ PYEOF
     pcheck "sector 0 reads back with a boot signature"   "sd: MBR ok"
     pcheck "the radio is told at RUNTIME that its controller holds the card, and keeps off" "turned out to hold the card"
     pcheck "the FAT32 partition mounts"                  "init: /dev/sd0 mounted on /n/dos"
-    pcheck "userspace comes off the card"                "init: /dis grown from /n/dos/dis"
+    pcheck "userspace comes off the card"                "init: /dis grown from /n/dos.ro/dis"
     pcheck "#S serves the partition table init wrote"    "part sd0 2048"
     pcheck "the DWC2 controller enumerates QEMU's hub"   "class 9 (hub)"
     pcheck "a USB keyboard is claimed, through the GIC"  "kbdusb: ep"

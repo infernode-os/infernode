@@ -158,8 +158,18 @@ Layout: module
 	paint:	fn(root: ref Box, dst: ref Draw->Image, origin: Draw->Point, clip: Draw->Rect);
 	height:	fn(root: ref Box): int;		# the page's height, for scrolling
 	pinned:	fn(root: ref Box): int;		# 1 if a box stays where it is in the window as the page scrolls (fixed, sticky)
+	# the viewport's sticky boxes where the page scrolled to y shows them,
+	# for measuring; and put back as laid out
+	stickscroll:	fn(y: int);
+	unstick:	fn();
+	# text by its nodes, (text node, from, to) or (element, 0, 0) for a
+	# replaced one: where it is drawn, a rectangle a line; and painted
+	# selected by the next paint (nil: none)
+	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
+	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int));
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
+	discard:	fn(old, new: ref Box);	# the tree a build replaced (new: what replaced it, nil for none), cut loose so that it is freed now
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
 	dump:	fn(root: ref Box): string;
 	# scroll containers' offsets: (node, x, y) for the next lay(), kept

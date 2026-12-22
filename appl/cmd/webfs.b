@@ -56,6 +56,8 @@ include "styxservers.m";
 	Fid, Styxserver, Navigator, Navop: import styxservers;
 	Enotfound, Eperm, Ebadarg: import styxservers;
 
+include "legacy.m";
+
 include "webclient.m";
 	webclient: Webclient;
 	Response, Header, Jar: import webclient;
@@ -109,11 +111,21 @@ ConnState: adt {
 	nopen:       int;               # open fids on its files
 	nocookies:   int;               # "cookies off": the jar is neither sent nor filled
 	types:       list of string;    # "types ...": the bodies wanted (webclient->requesttypes)
+	used:        int;               # when it was made or last let go of (sys->millisec)
 };
 
 # Connections nobody has open are kept, so that a client may write ctl
-# and read body with separate opens; past this many the oldest go.
+# and read body with separate opens; past this many the oldest go, once
+# they have been left that long.  A client has nothing of a connection
+# open between reading its number from clone and opening its ctl, nor
+# between its ctl and its body: with only the count, a page that sent
+# for more than MAXIDLE things at once (a site's forty scripts, by its
+# realm) had the first of them forgotten before their ctl was opened
+# ("file does not exist"), and the scripts never ran.  HARDIDLE bounds
+# what clients that never come back can leave.
 MAXIDLE: con 32;
+IDLEMS: con 60*1000;
+HARDIDLE: con 1024;
 
 MAXID: con 16rFFFFFF;	# a connection's number is 24 bits of a qid's path
 MAXPOST: con 64*1024*1024;	# the most a request's body may be
@@ -143,6 +155,27 @@ jar: ref Jar;
 done: chan of ref Done;
 inflight: int;	# fetches that have yet to report on done
 
+# webfs is an exception to the core (/lib/sh/core): the public web has
+# not moved to CNSA's TLS.  Its serve loop, and the fetchers it starts,
+# have the legacy pieces (legacy(2)), and its HTTP client is loaded
+# there, as the TLS under it loads its pieces when it is initialised;
+# the caller's name space, where /mnt/web is mounted, keeps the core.
+loadweb(): string
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sys->sprint("cannot load %s: %r", Legacy->PATH);
+	if((e := legacy->bind()) != nil)
+		return e;
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil)
+		return sys->sprint("cannot load %s: %r", Webclient->PATH);
+	if((e = webclient->init()) != nil)
+		return e;
+	jar = Jar.new();
+	return nil;
+}
+
 usage()
 {
 	sys->fprint(stderr, "Usage: webfs [-D] [mountpoint]\n");
@@ -171,14 +204,6 @@ init(nil: ref Draw->Context, args: list of string)
 		nomod(Styxservers->PATH);
 	styxservers->init(styx);
 
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		nomod(Webclient->PATH);
-	err := webclient->init();
-	if(err != nil) {
-		sys->fprint(stderr, "webfs: webclient init: %s\n", err);
-		raise "fail:init";
-	}
 
 	urlmod = load Url Url->PATH;
 	if(urlmod == nil)
@@ -207,7 +232,6 @@ init(nil: ref Draw->Context, args: list of string)
 	nconns = 0;
 	nextid = 1;
 	vers = 0;
-	jar = Jar.new();
 	done = chan of ref Done;
 
 	sys->pctl(Sys->FORKFD, nil);
@@ -222,15 +246,15 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:pipe";
 	}
 
-	navops := chan of ref Navop;
-	spawn navigator(navops);
-
-	(tchan, srv) := Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
+	# the serve loop loads the HTTP client, in a name space of its own
+	# (see loadweb), and says whether it could
+	errc := chan of string;
+	spawn server(fds[0], errc);
 	fds[0] = nil;
-
-	pidc := chan of int;
-	spawn serveloop(tchan, srv, pidc, navops);
-	<-pidc;
+	if((e := <-errc) != nil) {
+		sys->fprint(stderr, "webfs: webclient init: %s\n", e);
+		raise "fail:init";
+	}
 
 	ensuredir(mountpt);
 
@@ -254,7 +278,7 @@ newconn(): ref ConnState
 		nextid++;
 	}
 	id := nextid++;
-	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil);
+	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec());
 
 	# The pool is never changed where it stands: the navigator, a
 	# process of its own, walks it while this one adds and removes,
@@ -271,16 +295,18 @@ newconn(): ref ConnState
 	return c;
 }
 
-# Forget the oldest idle connections beyond MAXIDLE, and their responses.
+# Forget the oldest idle connections beyond MAXIDLE that have been idle
+# IDLEMS, and any beyond HARDIDLE, with their responses.
 reap()
 {
 	idle := 0;
+	now := sys->millisec();
 	a := conns;	# freeconn replaces conns
 	for(i := len a - 1; i >= 0; i--) {
 		c := a[i];
 		if(c.nopen > 0 || c.fetching || c.pending != nil)
 			continue;
-		if(++idle > MAXIDLE)
+		if(++idle > HARDIDLE || idle > MAXIDLE && now - c.used >= IDLEMS)
 			freeconn(c.id);
 	}
 }
@@ -391,6 +417,7 @@ finish(srv: ref Styxserver, d: ref Done)
 {
 	c := d.conn;
 	c.fetching = 0;
+	c.used = sys->millisec();
 	inflight--;
 	if(d.gen == c.gen) {
 		if(d.err == nil && d.resp == nil)
@@ -435,9 +462,33 @@ flushpending(tag: int)
 	}
 }
 
-serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navops: chan of ref Navop)
+# The processes that serve, in a name space of their own, taken before
+# the mount is made.  The navigator and the reader of requests ran in
+# the caller's, and kept it for as long as they lived, this server's
+# own mount in it: so the server never saw its last client go, and
+# whatever else that name space held was held too.  /lib/charon/confine
+# starts a webfs for each browser, and each stayed when its browser
+# left, with the launcher's name space, the export behind it and that
+# export's servers: sixteen processes a visit.  A server whose mount no
+# name space has any more ends, as its serve loop always meant it to.
+server(fd: ref Sys->FD, errc: chan of string)
 {
-	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	sys->pctl(Sys->FORKNS, nil);
+	navops := chan of ref Navop;
+	spawn navigator(navops);
+	(tchan, srv) := Styxserver.new(fd, Navigator.new(navops), big Qroot);
+	fd = nil;
+	serveloop(tchan, srv, errc, navops);
+}
+
+serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, errc: chan of string, navops: chan of ref Navop)
+{
+	sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	if((e := loadweb()) != nil) {
+		errc <-= e;
+		return;
+	}
+	errc <-= nil;
 
 Serve:
 	for(;;) alt {
@@ -752,8 +803,10 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 # A fid is gone; if it was open on a connection's file, that's one less.
 closed(f: ref Fid)
 {
-	if(f != nil && f.isopen && (conn := findconn(CONNID(f.path))) != nil)
+	if(f != nil && f.isopen && (conn := findconn(CONNID(f.path))) != nil) {
 		conn.nopen--;
+		conn.used = sys->millisec();
+	}
 }
 
 # Process connection ctl commands

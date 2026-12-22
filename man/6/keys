@@ -23,10 +23,13 @@ in
 .IR security-login (2)),
 which is all that a login needs: an entry is as good as the password it was made from,
 and a copy of the file costs 200000 HMACs a guess where it cost one SHA-256.
-An entry of the old form, the password's 32-byte SHA-256, is still taken,
-and is replaced by the new form at the user's next login
-.RI ( login (6));
-in CNSA mode it is not taken.
+An entry of the old form, the password's 32-byte SHA-256, is not taken by
+.IR login (6);
+it is replaced by a new password set with
+.IR changelogin (8),
+or with
+.IR passwd (1)
+and the old one.
 .PP
 The file is encrypted with a secret provided by the signer's administrator;
 normally that secret is entered once when

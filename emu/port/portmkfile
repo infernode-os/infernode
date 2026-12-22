@@ -52,7 +52,7 @@ all:V:		default-$SHELLTYPE
 
 
 clean:V:	cleanconf-$SHELLTYPE
-		rm -f *.[$OS] *.root.[shc] errstr.h *.out *.obj
+		rm -f *.[$OS] *.root.[shc] errstr.h srv.h srvm.h *.out *.obj
 
 cleanconf-sh:V:
 		for i in $CONFLIST $CLEANCONFLIST

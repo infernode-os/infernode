@@ -152,7 +152,7 @@ tkconfig := array[] of {
 	# test body
 	"frame .body.ft -bd 1 -relief sunken -width 60w -height 20h",
 	"scrollbar .body.scy",
-	"pack .body.scy -side right -fill y",
+	"pack .body.scy -side left -fill y",
 
 	"pack .body.ft -side top -expand 1 -fill both",
 	"pack propagate .body.ft 0",
@@ -300,7 +300,7 @@ tkpicktab := array[] of {
 	"scrollbar .progs.s -command '.progs.p yview",
 	"listbox .progs.p -width 35w -yscrollcommand '.progs.s set",
 	"bind .progs.p <Double-Button-1> 'send cmd prog",
-	"pack .progs.s -side right -fill y",
+	"pack .progs.s -side left -fill y",
 	"pack .progs.p -fill both -expand 1",
 
 	"frame .buts",

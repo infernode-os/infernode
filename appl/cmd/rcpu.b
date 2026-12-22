@@ -34,11 +34,13 @@ implement Rcpu;
 # serves its terminal's whole name space, fonts among it, at /mnt/term;
 # this serves the fonts alone, at the place they have here.
 #
-#	fonts/			/fonts, bound read-only
+#	fonts/			a read-only export of /fonts
 #
 
 include "sys.m";
 	sys: Sys;
+
+include "legacy.m";
 
 include "draw.m";
 	draw: Draw;
@@ -111,6 +113,7 @@ fail(s: string)
 init(ctxt: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	drawctxt = ctxt;
 	ending = chan[1] of int;
 	stderr = sys->fildes(2);
@@ -334,10 +337,10 @@ mktree1(root: string)
 		fail(sys->sprint("file2chan: %r"));
 	spawn statusserve(st, pidc);
 	helpers = <-pidc :: helpers;
-	# this machine's fonts, for a program there to choose; read-only
+	# this machine's fonts, for a program there to choose: lent to be read
 	if(sys->stat("/fonts").t0 >= 0
 	&& sys->create(root+"/fonts", Sys->OREAD, Sys->DMDIR|8r500) != nil)
-		sys->bind("/fonts", root+"/fonts", Sys->MREPL|Sys->MREADONLY);
+		lend("/fonts", root+"/fonts");
 	# The far end makes nothing on this machine's disk: the directories
 	# are the memory file system's (mktree).  Its own two are read-only
 	# all the same, for a far end that only blunders.
@@ -345,6 +348,31 @@ mktree1(root: string)
 	ro.mode = Sys->DMDIR|8r500;
 	sys->wstat(root+"/mnt", ro);
 	sys->wstat(root, ro);
+}
+
+# A tree lent to be read is a read-only export of it (export(2),
+# Sys->EXPREADONLY) mounted at at: the export refuses every change,
+# and the session's own export serves that mount beneath its root.
+# It is made in a copy of the name space taken before the mount, so it
+# holds no mount of itself, and ends when the mount goes.
+lend(src, at: string)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return;
+	done := chan of int;
+	spawn lender(src, p[0], done);
+	p[0] = nil;
+	if(<-done)
+		sys->mount(p[1], nil, at, Sys->MREPL, nil);
+}
+
+lender(src: string, fd: ref Sys->FD, done: chan of int)
+{
+	ok := sys->pctl(Sys->FORKNS|Sys->NEWENV, nil) >= 0
+		&& sys->export(fd, src, Sys->EXPASYNC|Sys->EXPREADONLY) >= 0;
+	fd = nil;
+	done <-= ok;
 }
 
 rmtree(root: string)
@@ -1085,4 +1113,20 @@ timer(c: chan of int, ms: int)
 {
 	sys->sleep(ms);
 	c <-= 1;
+}
+
+# rcpu is an exception to the core (/lib/sh/core): 9front speaks dp9ik and TLS-PSK, which are not CNSA's.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "rcpu: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "rcpu: %s\n", e);
+		raise "fail:legacy";
+	}
 }

@@ -62,9 +62,6 @@ done
 for c in python3 openssl curl; do
     command -v $c >/dev/null || { echo "SKIP: $c not found"; exit 77; }
 done
-# CNSA mode keeps TLS to its own groups, which Python's servers lack
-unset CNSAMODE
-
 D=$(mktemp -d)
 PIDS=
 trap 'for p in $PIDS; do kill $p 2>/dev/null; done; rm -rf "$D"' EXIT

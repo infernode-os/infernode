@@ -34,17 +34,17 @@ device copy to`).
 
 Every connection here is authenticated and encrypted with certificates
 from one signer, as [REMOTE-DESKTOP.md](REMOTE-DESKTOP.md) section 1
-makes them. The phone apps are in CNSA mode, so the signer and every
-machine that talks to a phone must be too: an ML-DSA-87 signer, and
-`CNSAMODE=1` (or `/n/dos/cnsamode` on a board).
+makes them. Every machine's authentication has one form (ML-KEM-1024,
+ML-DSA-87 keys over a 3072-bit group: keyring-auth(2)), so the signer is
+ML-DSA-87, the one kind `createsignerkey` makes; there is nothing to set.
 
-On the Mac, in an InferNode shell started with `CNSAMODE=1`, one line
+On the Mac, in an InferNode shell, one line
 at a time (`'key=signer'` quoted: unquoted the shell takes it for an
 assignment):
 
 ```
 mkdir -p /usr/$user/keyring
-auth/createsignerkey -a mldsa87 -f /usr/$user/keyring/signer $user^-signer
+auth/createsignerkey -f /usr/$user/keyring/signer $user^-signer
 auth/mkauthinfo -k 'key=signer' $user /usr/$user/keyring/default
 auth/mkauthinfo -k 'key=signer' iphone /usr/$user/keyring/node-iphone
 auth/mkauthinfo -k 'key=signer' galaxy /usr/$user/keyring/node-galaxy
@@ -75,10 +75,9 @@ named `demo` in its keyring here; the host path of `/usr/$user` is
 
 - **A board**: on its card as `usr/inferno/keyring/demo` (or copied
   over the network: mount an export of a directory holding it, `cp`,
-  then take the export down), and CNSA mode on: an empty file `cnsamode`
-  on the card's boot partition, then reboot. A board's own
-  `keyring/default` is refused in CNSA mode if it was made outside it
-  (its Diffie-Hellman modulus has 2048 bits; CNSA takes 3072 or more).
+  then take the export down). A board's own `keyring/default` made
+  before 2026-12-18 is refused if its Diffie-Hellman modulus has 2048
+  bits (3072 or more are taken): make it again.
 
 On the phone the certificate is `/usr/$user/keyring/demo`; on a board,
 `/usr/inferno/keyring/demo`; on the Mac, `/usr/$user/keyring/default`.
@@ -97,7 +96,7 @@ mount {vid9p -w 30 -f '#Λ/y4m'} /tmp/feed
 listen -k key 'tcp!*!17071' {export /tmp/feed} &
 ```
 
-Mac, in an InferNode `wm/wm` started with `CNSAMODE=1`:
+Mac, in an InferNode `wm/wm`:
 
 ```
 @{ mount -k key 'tcp!phone!17071' /mnt/video; wm/camera } &
@@ -272,7 +271,7 @@ mount {vid9p -w 30 -f '#Λ/y4m'} /mnt/video
 listen -k key 'tcp!*!17071' {export /mnt/video/0} &
 ```
 
-Jetson (`CNSAMODE=1`; a model as vision(4) describes):
+Jetson (a model as vision(4) describes):
 
 ```
 mount -k key 'tcp!phone!17071' /n/phone
@@ -312,4 +311,3 @@ Take a run down before starting another (Taking it down).
 Each `listen` is a process of the shell it was started in: `kill`
 it (or leave the app). The certificates stay in the keyrings; to end
 them, delete the files, or make them with `-e ddmmyyyy` to begin with.
-A board's CNSA mode goes with `/n/dos/cnsamode` and a reboot.

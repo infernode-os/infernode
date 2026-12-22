@@ -1,0 +1,76 @@
+# One process's crypto state, for security-check's CRYPTO-PROCS: awk
+# over the process's status then its ns; exc is the exceptions listed in
+# /lib/sh/core, with a blank either side.  Prints "core" or "exception",
+# or "bad" and why.
+#
+# A process is in the core with nothing bound or mounted on
+# /dis/lib/crypt or beneath it.  It is an exception with the legacy
+# tree's directory (/dis/legacy/crypt/x) bound after each of group, sig,
+# suite and proto, as legacy(2) binds them, and nothing else there; then
+# it must be a module the record lists.  Anything else there is bad.
+# A directory's own line (x bound on x: the kernel prints one for the
+# directory a union was made on) is neither.
+#
+# Names are as the kernel prints them: the hosted kernel's
+# "/dis/lib/crypt/suite", the native kernel's "dis/legacy/crypt/suite"
+# and quoted "'#/dis/lib/crypt/suite'" (its root is #/), read alike.
+function name(s) {
+	gsub(/'/, "", s)
+	if (substr(s, 1, 2) == "#/")
+		return substr(s, 2)
+	if (substr(s, 1, 1) != "/" && substr(s, 1, 1) != "#")
+		return "/" s
+	return s
+}
+FILENAME ~ /status$/ {
+	pid = $1
+	m = tolower($NF)
+	sub(/\[.*/, "", m)
+	next
+}
+function incrypt(s) {
+	return s == "/dis/lib/crypt" || s ~ /^\/dis\/lib\/crypt\//
+}
+# mount [flags] server on [spec]: whichever word is the directory
+$1 == "mount" {
+	for (i = 2; i <= NF; i++)
+		if (incrypt(name($i))) {
+			extra = extra "; " $0
+			break
+		}
+	next
+}
+$1 == "bind" && incrypt(name($NF)) {
+	to = name($NF)
+	from = name($(NF-1))
+	d = substr(to, length("/dis/lib/crypt/") + 1)
+	four = index(" group sig suite proto ", " " d " ") > 0
+	if (four && from == to && NF == 3)
+		next
+	if (four && from == "/dis/legacy/crypt/" d && NF == 4 && $2 == "-a")
+		have[d]++
+	else
+		extra = extra "; " $0
+}
+END {
+	n = split("group sig suite proto", want, " ")
+	got = 0
+	missing = ""
+	for (i = 1; i <= n; i++)
+		if (have[want[i]] == 1)
+			got++
+		else if (have[want[i]] > 1)
+			extra = extra "; " want[i] " bound more than once"
+		else
+			missing = missing " " want[i]
+	if (extra != "")
+		print "bad", pid, m ": something else on /dis/lib/crypt" extra
+	else if (got == 0)
+		print "core"
+	else if (got < n)
+		print "bad", pid, m ": the legacy pieces on part of /dis/lib/crypt (not on " substr(missing, 2) ")"
+	else if (index(exc, " " m " ") == 0)
+		print "bad", pid, m ": has the legacy pieces and is not an exception /lib/sh/core lists"
+	else
+		print "exception"
+}

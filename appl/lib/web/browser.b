@@ -57,6 +57,16 @@ init(d: ref Draw->Display): string
 		locktick = chan of int;
 		spawn lockticker();
 	}
+	if(jsshared == nil) {
+		jsshared = ref Js->Shared(nil, nil, 0);
+		# opened here: later there may be no devices, and no /dev/memory
+		# in the name space (charon.b's nodevices, /lib/charon/confine)
+		mfd := sys->open("/dev/memory", Sys->OREAD);
+		if(mfd == nil)
+			mfd = sys->open("#c/memory", Sys->OREAD);
+		if(mfd != nil)
+			spawn memwatch(mfd, jsshared);
+	}
 	html->init();
 	html->scripting(1);	# what it parses is a running script's (hparse)
 	css->init();
@@ -146,9 +156,17 @@ takeback(s: ref Session)
 # devices (a page's realm) cannot see, and takes it that it is
 alive(pid: int): int
 {
-	if(sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil)
+	if(progstatus(pid))
 		return 1;
-	return sys->open(sys->sprint("#p/%d/status", sys->pctl(0, nil)), Sys->OREAD) == nil;
+	return !progstatus(sys->pctl(0, nil));
+}
+
+# by name first: a browser that has given up devices (charon.b's
+# nodevices) still has /prog, and cannot attach #p
+progstatus(pid: int): int
+{
+	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
+		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
 }
 
 event(s: ref Session, e: string)
@@ -303,7 +321,18 @@ Session.close(s: self ref Session)
 left(old, now: ref Pg)
 {
 	if(old != nil && old != now)
-		old.close();
+		closepg(old);
+}
+
+# A page done with.  Each module that loads Style has an instance of
+# its own, and this one's keeps the matcher a page's scripts' selectors
+# were last matched with (hmatch, hselect), which holds the document:
+# Page's close cannot reach it, and a page left for one whose scripts
+# ask nothing stayed, every node (five pages visited: 35000 nodes).
+closepg(pg: ref Pg)
+{
+	pg.close();
+	style->forgetdoc(pg.doc);
 }
 
 Session.resize(s: self ref Session, width, height: int)
@@ -469,7 +498,15 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
-		return;	# superseded or stopped
+		# superseded or stopped.  The page made is closed, as one that
+		# is left is: unclosed, its boxes (which point at their parents)
+		# and through them its document wait for the collector, and
+		# twenty links clicked one after another held twenty pages.
+		if(pg != nil)
+			closepg(pg);
+		if(ep != nil)
+			closepg(ep);
+		return;
 	}
 	if(pg == nil) {
 		old := s.pg;
@@ -1246,25 +1283,75 @@ Session.links(s: self ref Session): array of ref Link
 	r: list of ref Link;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
-		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Ta && nd.tag != Dom->Tarea)
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
-		if(!d.hasattr(n, "href"))
-			continue;
-		u := resolve(d.url, d.attr(n, "href"));
-		if(lower(scheme(u)) == "javascript")
-			continue;
-		t := squash(d.textof(n));
-		if(t == "") {
-			if((img := d.find(n, Dom->Timg)) != 0)
-				t = d.attr(img, "alt");
-			if(t == "")
-				t = d.attr(n, "title");
-			if(t == "")
-				t = d.attr(n, "alt");
+		case nd.tag {
+		Dom->Ta or Dom->Tarea =>
+			if(!d.hasattr(n, "href")) {
+				if(scriptonly(d, n))
+					r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			u := resolve(d.url, d.attr(n, "href"));
+			if(lower(scheme(u)) == "javascript") {
+				# a link a script acts on: follow clicks it
+				r = ref Link(n, "-", linktext(d, n)) :: r;
+				continue;
+			}
+			r = ref Link(n, u, linktext(d, n)) :: r;
+		Dom->Tiframe or Dom->Tframe =>
+			# a frame's document is not in text (charon(1), BUGS):
+			# its address is a link to it, so a reader can go there
+			src := d.attr(n, "src");
+			if(src == "")
+				continue;
+			u := resolve(d.url, src);
+			case lower(scheme(u)) {
+			"http" or "https" or "file" =>
+				t := d.attr(n, "title");
+				if(t == "")
+					t = d.attr(n, "name");
+				r = ref Link(n, u, squash("[frame] " + t)) :: r;
+			}
+		* =>
+			if(!iscontrol(d, n) && scriptonly(d, n))
+				r = ref Link(n, "-", linktext(d, n)) :: r;
 		}
-		r = ref Link(n, u, squash(t)) :: r;
 	}
 	return toarray(r);
+}
+
+# A link's or control's text as shown, else its image's alt, its
+# aria-label, its title.
+linktext(d: ref Doc, n: int): string
+{
+	t := squash(d.textof(n));
+	if(t == "") {
+		if((img := d.find(n, Dom->Timg)) != 0)
+			t = d.attr(img, "alt");
+		if(t == "")
+			t = d.attr(n, "aria-label");
+		if(t == "")
+			t = d.attr(n, "title");
+		if(t == "")
+			t = d.attr(n, "alt");
+	}
+	return squash(t);
+}
+
+# An element a person clicks that only a page's script acts on: it has
+# an onclick, or says it is a button or link (an ARIA role) and has no
+# address.  A listener added by addEventListener leaves no attribute
+# and is not seen here.  follow clicks it, as it follows a link.
+scriptonly(d: ref Doc, n: int): int
+{
+	if(d.hasattr(n, "onclick"))
+		return 1;
+	case lower(d.attr(n, "role")) {
+	"button" or "link" or "menuitem" or "tab" or "option" or "switch" =>
+		return 1;
+	}
+	return 0;
 }
 
 toarray(l: list of ref Link): array of ref Link
@@ -1312,6 +1399,8 @@ Session.follow(s: self ref Session, n: int): string
 	a := s.links();
 	if(n < 1 || n > len a)
 		return sys->sprint("no link %d", n);
+	if(a[n-1].url == "-")
+		return s.click(a[n-1].node);	# a script acts on it
 	return navigate(s, a[n-1].url, "GET", nil, nil, Hnew);
 }
 
@@ -1497,7 +1586,8 @@ kindof(d: ref Doc, n: int): string
 
 field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
-	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"));
+	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
 	case f.kind {
 	"file" =>
 		for(; chosen != nil; chosen = tl chosen)
@@ -1523,7 +1613,10 @@ field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 			}
 			ops = (v, label, sel) :: ops;
 		}
-		if(!got)
+		# a select of one choice with none marked shows and sends its
+		# first; one of several with none chosen sends nothing (HTML
+		# 4.10.7, 4.10.21.4: it sent its first, a choice nobody made)
+		if(!got && !f.multiple)
 			f.value = first;
 		for(; ops != nil; ops = tl ops)
 			f.options = hd ops :: f.options;
@@ -1564,10 +1657,12 @@ Session.fields(s: self ref Session): array of ref Field
 	d := pg.doc;
 	(forms, nil, order) := formnumbers(d);
 	fl := dom->flat(d);
+	labels := labelsof(d, fl);
 	r: list of ref Field;
 	for(k := 0; k < len order; k++)
 		if(iscontrol(d, n := order[k])) {
 			f := field(d, forms[n], n, chosenof(s, pg));
+			f.label = accname(d, n, labels);
 			# a button's label, as shown: a component's is often what
 			# the page put in its slot
 			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
@@ -1614,7 +1709,10 @@ fieldstext(a: array of ref Field): string
 		v := oneline(f.value);
 		if(f.kind == "password")
 			v = masked(v);
-		r += sys->sprint("%d %d %s %s %s", f.form, f.node, f.kind, name, v);
+		kind := f.kind;
+		if(f.multiple)
+			kind = "select-multiple";	# as HTML's type names it
+		r += sys->sprint("%d %d %s %s %s", f.form, f.node, kind, name, v);
 		if(f.checked)
 			r += " checked";
 		if(f.disabled)
@@ -1622,6 +1720,9 @@ fieldstext(a: array of ref Field): string
 		if(f.readonly)
 			r += " readonly";
 		r += "\n";
+		# what a person reads it as, where that is not already its value
+		if(f.label != "" && f.label != f.value)
+			r += "\tlabel " + oneline(f.label) + "\n";
 		for(o := f.options; o != nil; o = tl o) {
 			(v, label, sel) := hd o;
 			r += "\toption " + word(v) + " " + oneline(label);
@@ -1631,6 +1732,80 @@ fieldstext(a: array of ref Field): string
 		}
 	}
 	return r;
+}
+
+# The labels of a document's controls (HTML 4.10.4): a label's for names
+# a control by its id, in the label's own tree; with none, it labels the
+# first control inside it.  (node, text) pairs.
+labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
+{
+	ids: list of (string, int);
+	for(c := d.n - 1; c >= 1; c--)
+		if(iscontrol(d, c) && (id := d.attr(c, "id")) != "")
+			ids = (id, c) :: ids;	# in document order
+	r: list of (int, string);
+	for(m := d.n - 1; m >= 1; m--) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Tlabel)
+			continue;
+		c := 0;
+		if(d.hasattr(m, "for")) {
+			id := d.attr(m, "for");
+			for(l := ids; l != nil && c == 0; l = tl l)
+				if((hd l).t0 == id && samescope(f, (hd l).t1, m))
+					c = (hd l).t1;
+		} else
+			for(c = nextin(d, m, m); c != 0 && !iscontrol(d, c); c = nextin(d, c, m))
+				;
+		if(c != 0 && (t := squash(plaintext(d, m))) != "")
+			r = (c, t) :: r;	# in document order
+	}
+	return r;
+}
+
+# The text in n, leaving out what the controls in it show (a select's
+# options, a textarea's text, a button's label), scripts and styles.
+plaintext(d: ref Doc, n: int): string
+{
+	nd := d.nodes[n];
+	if(nd.kind == Dom->Text)
+		return nd.text;
+	if(nd.kind != Dom->Element)
+		return "";
+	case nd.tag {
+	Dom->Tselect or Dom->Ttextarea or Dom->Tbutton or Dom->Tscript or Dom->Tstyle =>
+		return "";
+	}
+	t := "";
+	for(c := nd.first; c != 0; c = d.nodes[c].next)
+		t += plaintext(d, c);
+	return t;
+}
+
+# A control's name as a person reads it, in short from accname 1.2:
+# the text of what aria-labelledby names, aria-label, its labels in
+# document order, then title and placeholder.
+accname(d: ref Doc, n: int, labels: list of (int, string)): string
+{
+	t := "";
+	if((ids := d.attr(n, "aria-labelledby")) != "") {
+		(nil, l) := sys->tokenize(ids, " \t\n");
+		for(; l != nil; l = tl l)
+			if((e := byid(d, hd l)) != 0)
+				t += " " + plaintext(d, e);
+		if((t = squash(t)) != "")
+			return t;
+	}
+	if((t = squash(d.attr(n, "aria-label"))) != "")
+		return t;
+	for(; labels != nil; labels = tl labels)
+		if((hd labels).t0 == n)
+			t += " " + (hd labels).t1;
+	if((t = squash(t)) != "")
+		return t;
+	if((t = squash(d.attr(n, "title"))) != "")
+		return t;
+	return squash(d.attr(n, "placeholder"));
 }
 
 # What a password field holds, as the page's files show it: whether it
@@ -2010,7 +2185,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
 					q = (f.name, (hd o).t0, "") :: q;
-			if(f.options != nil && !anyselected(f.options))
+			if(f.options != nil && !anyselected(f.options) && !f.multiple)
 				q = (f.name, f.value, "") :: q;
 		"password" =>
 			q = (f.name, f.value, "password") :: q;
@@ -2419,12 +2594,43 @@ Session.scrollto(s: self ref Session, y: int)
 	unlock(s);
 	lazynear(s, y);
 	event(s, "scroll " + string y);
+	tellscroll(s);
 }
 
 Session.viewing(s: self ref Session, y: int)
 {
 	s.at = y;	# (one word: read under the lock when the page is left)
 	lazynear(s, y);
+	if(s.scroll != y) {
+		s.scroll = y;	# what its scripts see: window.scrollY, where things are in the view
+		tellscroll(s);
+	}
+}
+
+# The page's scripts told it has scrolled (the window's scroll event,
+# its IntersectionObservers): once for however many times it scrolls
+# before they take it.  They were never told of the user's scrolling:
+# what a page loads or shows as it comes into view did not come.
+tellscroll(s: ref Session)
+{
+	r := realmof(s);
+	if(r == nil || r.scrolling)
+		return;
+	r.scrolling = 1;
+	spawn telling(r);
+}
+
+telling(r: ref Realm)
+{
+	t := chan of int;
+	spawn timeout(t, 5000);	# (a realm in a long task, or gone)
+	alt {
+	r.events <-= ref Event.Scroll =>
+		;
+	<-t =>
+		;
+	}
+	r.scrolling = 0;
 }
 
 # the view at y: the lazy images it has come near sent for (with no
@@ -2539,22 +2745,37 @@ freshen(s: ref Session)
 	unlock(s);
 }
 
-# the lock, if it can be had within ms milliseconds
+# The lock, if it can be had within ms milliseconds.  It waits in the
+# lock's queue, as lock does: asking every 10 ms whether it was free
+# lost to a page's scripts, which take it again the moment they let it
+# go, task after task (BBC News: no paint for six seconds at a time
+# while its scripts ran, though no task was that long, and a scroll
+# then showed nothing).
 trylock(s: ref Session, ms: int): int
 {
-	for(t := 0; ; t += 10) {
-		alt {
-		s.lk <-= 1 =>
-			s.lkpid = sys->pctl(0, nil);
-			return 1;
-		* =>
-			;
-		}
-		if(t >= ms)
-			return 0;
-		takeback(s);
-		sys->sleep(10);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	* =>
+		;
 	}
+	takeback(s);
+	t := chan[1] of int;
+	spawn after(t, ms);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	<-t =>
+		return 0;
+	}
+}
+
+after(t: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	t <-= 1;
 }
 
 Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
@@ -2930,8 +3151,11 @@ Session.click(s: self ref Session, n: int): string
 		return nil;
 	}
 	# up the tree as shown: a component's text given to a slot in its
-	# shadow tree is in what holds the slot (a label, a link)
+	# shadow tree is in what holds the slot (a label, a link); made with
+	# the lock, so that the page's scripts are not changing the tree
+	lock(s);
 	f := dom->flat(d);
+	unlock(s);
 	for(m := n; m > 1; m = shownparent(d, f, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
@@ -3326,6 +3550,8 @@ Realm: adt {
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
 	pics:	list of string;	# the images fetched or being fetched for it
+	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
+	scrolling:	int;	# it is being told of a scroll
 };
 
 Req: adt {
@@ -3406,7 +3632,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil, 0);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -3440,8 +3666,6 @@ jsshared: ref Js->Shared;
 
 realmrun(r: ref Realm, pidc: chan of int)
 {
-	if(jsshared == nil)
-		jsshared = ref Js->Shared(nil, nil);
 	# a group of its own before it is known: endrealm kills r.pid's
 	# group, and until the engine confined the realm (its own new
 	# group, in confine) that was the browser's.  A page left while its
@@ -3455,9 +3679,10 @@ realmrun(r: ref Realm, pidc: chan of int)
 		if(pjs == nil)
 			err = sys->sprint("cannot load %s: %r", Js->PATH);
 		else {
+			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3467,6 +3692,63 @@ realmrun(r: ref Realm, pidc: chan of int)
 	if(err != nil)
 		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
 	dropealm(r);
+}
+
+# The emulator's heap is one pool, every program's.  A page's scripts
+# that fill it leave none for the page's pictures, the window, or
+# anything else running (bbc.com/news, some loads: 1 GB in ten seconds,
+# then no images, and Tk's own process killed).  The engine cannot see
+# the pool (a realm has no devices), so it is watched here, and realms
+# are told how full it is (Shared.lowmem): tight with less than a third
+# free, when they collect sooner; nearly full with less than a fifth,
+# when the one that holds a great deal collects and, if that was not
+# enough, ends (jsval.b's lowmemcheck); and with less than a twelfth,
+# when it ends at once.  Nearly full, the code kept of the session's
+# scripts for its later pages is let go too (180 MB after one news
+# site's page): the pages shown keep theirs, the next compiles its own.
+Memevery: con 100;	# ms
+Memtight: con 3;
+Memreserve: con 5;
+Memfloor: con 48*1024*1024;
+Memlast: con 12;
+Memlastfloor: con 16*1024*1024;
+
+memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
+{
+	buf := array[2048] of byte;
+	for(;;) {
+		sys->sleep(Memevery);
+		n := sys->pread(fd, buf, len buf, big 0);
+		if(n <= 0)
+			continue;
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(nf, f) := sys->tokenize(hd lines, " \t");
+			if(nf < 8 || hd tl tl tl tl tl tl tl f != "heap")
+				continue;
+			cur := big hd f;
+			max := big hd tl f;
+			if(max <= big 0)
+				continue;
+			free := max - cur;
+			reserve := max / big Memreserve;
+			if(reserve < big Memfloor)
+				reserve = big Memfloor;
+			last := max / big Memlast;
+			if(last < big Memlastfloor)
+				last = big Memlastfloor;
+			lm := 0;
+			if(free < last)
+				lm = 3;
+			else if(free < reserve)
+				lm = 2;
+			else if(free < max / big Memtight)
+				lm = 1;
+			if(lm >= 2 && sh.lowmem < 2)
+				sh.pages = nil;
+			sh.lowmem = lm;
+		}
+	}
 }
 
 # for testing the engine: /env/jsstress, its collector runs every n
@@ -3634,13 +3916,13 @@ endrealm(s: ref Session)
 		return;
 	alt {
 	r.events <-= ref Event.Quit =>
-		spawn reap(r.pid);
+		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
 		killgrp(r.pid);
-		rmshadow(r.pid);
 	}
+	spawn reap(r);
 	dropealm(r);
 }
 
@@ -3655,16 +3937,44 @@ endrealm(s: ref Session)
 # group, which was the reaper's: the realm quit, but its sleepers, each
 # stuck telling it of a timer, were never killed, and held the page's
 # heap (130 MB of bbc.com's) for as long as emu ran.
-reap(g: int)
+#
+# A realm that was killed, there or here (its page left while a task of
+# its scripts ran, which is most pages left while they load), ran none
+# of its engine's shutdown, and an engine holds itself: its tables of
+# its own functions refer to the module, the module to them.  Nothing
+# but the collector frees that, three times round the whole heap, and
+# until then everything the page's scripts made stays: pages clicked
+# through one after another, each left busy, filled 1 GB with engines
+# nothing ran.  Once its processes are gone its engine is shut down
+# from here, which lets go all it made at once.
+reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
+	g := r.pid;
 	for(i := 0; i < 50 && alive(g); i++)
 		sys->sleep(100);
 	if(alive(g))
 		killgrp(g);
-	else if((m := ingroup(g)) > 0)
-		killgrp(m);
+	else {
+		m := ingroup(g);
+		if(m > 0)
+			killgrp(m);
+	}
 	rmshadow(g);
+	# Whatever was left of it was killed just now, and a killed process
+	# runs no more of the engine: it is gone, or it is in a system call
+	# (a fetch waiting on the network, for as long as that takes) and
+	# goes when that returns.  So the engine is not waited for.
+	js := r.js;
+	r.js = nil;
+	if(js != nil) {
+		{
+			js->shutdown();
+		} exception {
+		"*" =>
+			;
+		}
+	}
 }
 
 # a process in group g, or 0
@@ -3765,6 +4075,11 @@ realmhelper(r: ref Realm)
 		q := <-r.reqs;
 		pick rq := q {
 		Quit =>
+			# what the realm started (its timers' sleepers, its
+			# fetches) goes with it, however it ended: a realm that
+			# ended itself (out of memory) is not endrealm's to reap,
+			# and while one of them lives so does all it made
+			spawn reap(r);
 			return;
 		Changed =>
 			# laid out now rather than at the next paint, so images
@@ -3796,6 +4111,7 @@ realmhelper(r: ref Realm)
 			unlock(s);
 			lazynear(s, rq.y);
 			event(s, "scroll " + string rq.y);
+			tellscroll(s);
 		}
 	}
 }
@@ -3954,6 +4270,46 @@ isalnum(c: int): int
 # a script focused element n (0: none): :focus and :focus-within match
 # otherwise, which the journal of changes does not say; the whole
 # document is restyled (focus moves seldom)
+# the text sel names, as last laid out, and (show) the page's selection
+htextrects(id: int, sel: string, show: int): array of int
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return nil;
+	(n, l) := sys->tokenize(sel, " ");
+	a := array[n / 3] of (int, int, int);
+	for(i := 0; i < len a; i++) {
+		a[i] = (int hd l, int hd tl l, int hd tl tl l);
+		l = tl tl tl l;
+	}
+	if(show) {
+		if(len a == 0 && r.pg.sel == nil)
+			return nil;
+		r.pg.sel = a;
+		alt {
+		r.reqs <-= ref Req.Changed =>
+			;
+		* =>
+			;
+		}
+		return nil;
+	}
+	laidout(r);
+	v := array[0] of int;
+	if(r.pg.root != nil) {
+		rl := layout->textrects(r.pg.root, r.pg.doc, a);
+		v = array[4 * len rl] of int;
+		for(i = 0; rl != nil; rl = tl rl) {
+			t := hd rl;
+			v[i++] = cssn(t.min.x);
+			v[i++] = cssn(t.min.y);
+			v[i++] = cssn(t.dx());
+			v[i++] = cssn(t.dy());
+		}
+	}
+	return v;
+}
+
 hfocus(id, n: int)
 {
 	r := realmbyid(id);
@@ -3967,12 +4323,125 @@ hfocus(id, n: int)
 	d.gen++;
 }
 
+# Element n's image as the page has it: 0, not here yet; 1, here, with
+# its natural size; 2, it failed.  A page's scripts wait for an image's
+# load event, or look at its complete and naturalWidth, before they
+# show it: BBC lays a grey placeholder over each picture until then,
+# and with complete true and a natural width of 0, which is a broken
+# image's, left it there.
+#
+# From the tree as last laid out when the document is as it was then.
+# When it has changed since, which while a page's scripts build it is
+# nearly always, by the sources the element names: a picture the page
+# has for one of them is the element's.  It was "not yet" until the
+# next layout, and the answer mattered most just then: components made
+# over the server's markup ask complete as they are made, the load
+# event having come before there was anything to hear it, and BBC's
+# photographs, loaded at two seconds, stayed under their placeholders
+# for twenty more, or for good.
+himage(id, n: int): (int, int, int)
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
+		return (0, 0, 0);
+	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)
+		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+			b := hd l;
+			if(b.url == nil)
+				continue;
+			for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+				pic := hd pl;
+				if(pic.url != b.url)
+					continue;
+				if(pic.img != nil || pic.svg != nil)
+					return (1, pic.nw, pic.nh);
+				return (2, 0, 0);
+			}
+			return (0, 0, 0);
+		}
+	d := r.pg.doc;
+	failed := 0;
+	for(sl := imgsources(d, n); sl != nil; sl = tl sl) {
+		u := resolve(d.url, hd sl);
+		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.url != u)
+				continue;
+			if(pic.img != nil || pic.svg != nil)
+				return (1, pic.nw, pic.nh);
+			failed = 1;
+		}
+	}
+	if(failed)
+		return (2, 0, 0);
+	return (0, 0, 0);
+}
+
+# the URLs an <img> may show: its src, its srcset's, and the srcsets of
+# its <picture>'s sources
+imgsources(d: ref Doc, n: int): list of string
+{
+	nd := d.nodes[n];
+	if(nd.kind != Dom->Element)
+		return nil;
+	l: list of string;
+	if((src := trim(d.attr(n, "src"))) != "")
+		l = src :: l;
+	l = srcsetof(d.attr(n, "srcset"), l);
+	p := nd.parent;
+	if(p != 0 && d.nodes[p].tag == Dom->Tpicture && d.nodes[p].ns == Dom->HTML)
+		for(c := d.nodes[p].first; c != 0; c = d.nodes[c].next)
+			if(d.nodes[c].kind == Dom->Element && d.nodes[c].tag == Dom->Tsource)
+				l = srcsetof(d.attr(c, "srcset"), l);
+	return l;
+}
+
+# a srcset's URLs put before l: "a.jpg 240w, b.jpg 2x" (the words that
+# are not a width or a density)
+srcsetof(s: string, l: list of string): list of string
+{
+	(nil, w) := sys->tokenize(s, " \t\n\r");
+	for(; w != nil; w = tl w) {
+		t := hd w;
+		while(len t > 0 && t[len t - 1] == ',')
+			t = t[0:len t - 1];
+		while(len t > 0 && t[0] == ',')
+			t = t[1:];
+		if(t == "" || descriptor(t))
+			continue;
+		l = t :: l;
+	}
+	return l;
+}
+
+descriptor(t: string): int
+{
+	c := t[len t - 1];
+	if(c != 'w' && c != 'x' && c != 'h')
+		return 0;
+	for(i := 0; i < len t - 1; i++)
+		if(!(t[i] >= '0' && t[i] <= '9' || t[i] == '.'))
+			return 0;
+	return len t > 1;
+}
+
 hbox(id, n: int): (int, int, int, int, int)
 {
 	r := realmbyid(id);
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0, 0, 0);
 	laidout(r);
+	# as the window shows it, scrolled: a sticky box where it is stuck
+	# (position-sticky-fixed-ancestor's indicator)
+	sy := r.s.scroll;
+	layout->stickscroll(sy);
+	b := hbox1(r, n, sy);
+	layout->unstick();
+	return b;
+}
+
+hbox1(r: ref Realm, n, sy: int): (int, int, int, int, int)
+{
 	# the element's own box, not its ::before's or ::after's (which carry
 	# its node, and came first: Modernizr's test for generated content
 	# measured an inline ::after, 0 high, and said there was none, so
@@ -3982,16 +4451,28 @@ hbox(id, n: int): (int, int, int, int, int)
 		b := hd l;
 		if(pseudo(r.pg, n, b))
 			continue;
+		if(sy != 0 && !fixedbox(r.pg.root, b))
+			sy = 0;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
 			u := hd fr;
 			for(fr = tl fr; fr != nil; fr = tl fr)
 				u = u.combine(hd fr);
-			return (1, cssn(u.min.x), cssn(u.min.y), cssn(u.dx()), cssn(u.dy()));
+			return (1, cssn(u.min.x), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
-		return (1, cssn(x), cssn(y), cssn(w), cssn(h));
+		return (1, cssn(x), cssn(y + sy), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
+}
+
+# whether b is in a box fixed in the viewport, which is not where the
+# page has it but that far down the page as it is scrolled
+fixedbox(root, b: ref Layout->Box): int
+{
+	for(; b != nil && b != root; b = b.parent)
+		if(b.st != nil && b.st.position == Style->Pfixed && b.parent == root)
+			return 1;
+	return 0;
 }
 
 # a rectangle of a box's tree in the page's coordinates: a box inside an
@@ -4357,13 +4838,25 @@ sendloaded(r: ref Realm)
 hscroll(id, nil, y: int)
 {
 	r := realmbyid(id);
-	if(r != nil)
-		alt {
-		r.reqs <-= ref Req.Scroll(int (real y * page->dpr())) =>
-			;
-		* =>
-			;
-		}
+	if(r == nil)
+		return;
+	# there at once, as far as the page goes, for what the script asks
+	# next (CSSOM View's scrollTo); the window told by the helper
+	laidout(r);
+	py := int (real y * page->dpr());
+	if(py > (m := r.pg.pageheight() - r.s.height))
+		py = m;
+	if(py < 0)
+		py = 0;
+	if(py == r.s.scroll)
+		return;
+	r.s.scroll = py;
+	alt {
+	r.reqs <-= ref Req.Scroll(py) =>
+		;
+	* =>
+		;
+	}
 }
 
 # what a page's scripts write to the console is the page's, as a

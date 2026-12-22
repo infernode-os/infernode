@@ -42,6 +42,11 @@ listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }
 dialog { position: absolute; inset-inline: 0; margin: auto; border: solid;
 	padding: 1em; background: Canvas; color: CanvasText; width: fit-content; height: fit-content; }
 dialog[open] { display: block; }
+dialog:modal { position: fixed; overflow: auto; inset-block: 0;
+	max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog::backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.1); }
+[popover]:popover-open::backdrop { display: block; position: fixed; inset: 0;
+	pointer-events: none; background: transparent; }
 /* §6.12 the popover attribute: hidden until its invoker opens it */
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content;
 	margin: auto; border: solid; padding: 0.25em; overflow: auto;

@@ -8,19 +8,19 @@ tools: list read write
 tools: list read write
 assistant-call call_error_streak_0_0 read {"args": "\/usr\/agentloop\/missing1"}
 tool-result call_error_streak_0_0:
-  | error: cannot open /usr/agentloop/missing1: '/usr/agentloop/missing1' file does not exist
+  | error: cannot open /usr/agentloop/missing1: '/usr/agentloop/missing1' does not exist
 
 == request 2 (turn 2)
 tools: list read write
 assistant-call call_error_streak_1_0 read {"args": "\/usr\/agentloop\/missing2"}
 tool-result call_error_streak_1_0:
-  | error: cannot open /usr/agentloop/missing2: '/usr/agentloop/missing2' file does not exist
+  | error: cannot open /usr/agentloop/missing2: '/usr/agentloop/missing2' does not exist
 
 == request 4 (turn 4)
 tools: list read write
 assistant-call call_error_streak_3_0 read {"args": "\/usr\/agentloop\/missing4"}
 tool-result call_error_streak_3_0:
-  | error: cannot open /usr/agentloop/missing4: '/usr/agentloop/missing4' file does not exist
+  | error: cannot open /usr/agentloop/missing4: '/usr/agentloop/missing4' does not exist
 
 == output
   | msg 0

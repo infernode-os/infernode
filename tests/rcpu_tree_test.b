@@ -19,7 +19,8 @@ implement RcpuTreeTest;
 #     answered, nothing of that name is on this machine's /tmp, and what
 #     can be written is bounded
 #   - a wstat renaming the root: no directory of that name in /tmp
-#   - the files rcpu(1) names are there, and fonts refuses a create
+#   - the files rcpu(1) names are there; fonts, a read-only export of
+#     this machine's, refuses a create, an open for writing and a wstat
 #   - the session over, rcpu's processes and the memory file system's
 #     are gone
 #
@@ -74,6 +75,14 @@ run(name: string, testfn: ref fn(t: ref T))
 hasprefix(s, p: string): int
 {
 	return len s >= len p && s[0:len p] == p;
+}
+
+has(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }
 
 # the names in a directory that begin with a prefix
@@ -186,6 +195,22 @@ testTree(t: ref T)
 		t.assert(sys->create(mnt + "/fonts/evil", Sys->OWRITE, 8r644) == nil, "a create in fonts is refused");
 		t.assert(!exists("/fonts/evil"), "and made nothing in /fonts");
 		sys->remove("/fonts/evil");
+		# a font that is there: read, and not opened to be written
+		font := "";
+		for(fl := named("/fonts", ""); fl != nil && font == ""; fl = tl fl)
+			for(ff := named("/fonts/" + hd fl, ""); ff != nil && font == ""; ff = tl ff)
+				if(len hd ff > 5 && (hd ff)[len hd ff - 5:] == ".font")
+					font = "/fonts/" + hd fl + "/" + hd ff;
+		t.assert(font != "", "/fonts holds a font to try");
+		if(font != ""){
+			t.assert(sys->open(mnt + font, Sys->OREAD) != nil, font + " is read");
+			wfd := sys->open(mnt + font, Sys->OWRITE);
+			werr := sys->sprint("%r");
+			t.assert(wfd == nil, "it does not open for writing");
+			t.assert(has(werr, "read only"), "the export it comes from is read-only: " + werr);
+			t.assert(sys->open(mnt + font, Sys->ORDWR) == nil, "nor for reading and writing");
+			t.asserteq(sys->wstat(mnt + font, sys->nulldir), -1, "and a wstat of it is refused");
+		}
 	}
 
 	# the tree is not this machine's /tmp

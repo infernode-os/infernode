@@ -4,12 +4,15 @@ implement NamecCloneTest;
 # Names looked up through a mount whose server refuses to clone a
 # channel, or has gone (chan.c: namec, walk; both kernels).
 #
-# A walk that crosses a mount point takes a copy of the mounted channel
-# (a 9P walk of no names), and so does the end of every walk from a
-# shared channel.  The copy raises when the server answers with an error,
-# when its connection has hung up, or when the caller is interrupted.
-# walk() had no handler round either copy, and the handler in namec that
-# should have caught what an open's copy held gave back less than it had:
+# A walk that ends on a channel others hold takes a copy of it (a 9P
+# walk of no names): one that comes back out of a mount to its mount
+# point does.  So does an open or a bind of a mount point.  The copy
+# raises when the server answers with an error, when its connection has
+# hung up, or when the caller is interrupted.  (A walk across a mount
+# point takes none: a name below a mount is looked for whether or not
+# its server will clone.)  walk() had no handler round its copy, and the
+# handler in namec that should have caught what an open's copy held gave
+# back less than it had:
 #
 #  - a create whose last element exists is retried as an open, and for
 #    that second walk namec pointed the process's error string at a
@@ -19,11 +22,11 @@ implement NamecCloneTest;
 #    later error text was written over the frames of whatever call was
 #    then running there: the emulator faulted in a later open;
 #
-#  - every look-up of a name below such a mount kept the channel it had
-#    walked to, its name and the mount's head: 512 bytes of the kernel's
-#    main pool each, for good, and a fid on the device below.  A server
-#    that has exited while still mounted is enough, and a program asking
-#    once a second whether a file of its is there yet;
+#  - every look-up whose walk could not take its copy kept the channel
+#    it had walked to and its name: 512 bytes of the kernel's main pool
+#    each, for good, and a fid on the device below.  A server that has
+#    exited while still mounted is enough, and a program asking once a
+#    second whether a file of its is there yet;
 #
 #  - an open of the mount point itself kept the name: 384 bytes each.
 #
@@ -173,6 +176,9 @@ serve(fd: ref Sys->FD, sv: ref Srv)
 				}
 			}else if(len m.names == 1 && m.names[0] == "d"){
 				s = setfid(s, m.newfid, 1);
+				r = ref Rmsg.Walk(m.tag, array[1] of { qid(1) });
+			}else if(len m.names > 1 && m.names[0] == "d"){
+				# d holds nothing: the walk gets as far as d
 				r = ref Rmsg.Walk(m.tag, array[1] of { qid(1) });
 			}else
 				r = ref Rmsg.Error(m.tag, "does not exist");
@@ -348,6 +354,13 @@ statbelow()
 	sys->stat(MNT + "/x");
 }
 
+# into what is bound on d and back out: the walk ends on d, the mount
+# point, which the mount table holds too
+statback()
+{
+	sys->stat(MNT + "/d/dev/..");
+}
+
 openmnt()
 {
 	sys->open(MNT, Sys->OREAD);
@@ -362,26 +375,44 @@ testWalkCloneRefused(t: ref T)
 	if(sv == nil)
 		t.skip(err);
 
-	# the clone answered, the name not there
+	if(sys->bind("/", MNT + "/d", Sys->MREPL) < 0)
+		t.fatal(sys->sprint("bind / on %s/d: %r", MNT));
+
+	# the clone answered
 	d := grow(statbelow, N);
 	t.log(sys->sprint("%d stats of a name that is not there: %d bytes of the main pool", N, d));
 	t.assert(d < KEEP, sys->sprint("%d stats of a name that is not there keep %d bytes of the main pool", N, d));
+	(ok, nil) := sys->stat(MNT + "/d/dev/..");
+	t.asserteq(ok, 0, sys->sprint("a walk back out to a mount point finds it: %r"));
 
 	sv.refuseclone = 1;
-	(ok, nil) := sys->stat(MNT + "/x");
+	# across the mount point no copy is taken
+	(ok, nil) = sys->stat(MNT + "/x");
 	e := sys->sprint("%r");
-	t.assert(ok < 0, "a name below a mount that cannot be cloned is not found");
-	t.assert(contains(e, "clone failed") && contains(e, NOCLONE),
-		sys->sprint("the error says the clone failed and why: %q", e));
+	t.assert(ok < 0 && contains(e, "does not exist") && !contains(e, "clone failed"),
+		sys->sprint("a name below the mount is looked for, and is not there: %q", e));
+	(ok, nil) = sys->stat(MNT + "/d/dev");
+	t.asserteq(ok, 0, sys->sprint("and one that is there is found: %r"));
 	d = grow(statbelow, N);
 	t.log(sys->sprint("%d stats below a mount whose clone is refused: %d bytes of the main pool", N, d));
 	t.assert(d < KEEP,
 		sys->sprint("%d stats below a mount whose clone is refused keep %d bytes of the main pool (%d each)", N, d, d/N));
+	# back out to the mount point one is, and is refused
+	(ok, nil) = sys->stat(MNT + "/d/dev/..");
+	e = sys->sprint("%r");
+	t.assert(ok < 0, "a walk ending on a mount point that cannot be cloned fails");
+	t.assert(contains(e, "clone failed") && contains(e, NOCLONE),
+		sys->sprint("the error says the clone failed and why: %q", e));
+	d = grow(statback, N);
+	t.log(sys->sprint("%d walks whose copy is refused: %d bytes of the main pool", N, d));
+	t.assert(d < KEEP,
+		sys->sprint("%d walks whose copy is refused keep %d bytes of the main pool (%d each)", N, d, d/N));
 
 	# and the mount works once the server clones again
 	sv.refuseclone = 0;
-	(ok, nil) = sys->stat(MNT + "/d");
-	t.asserteq(ok, 0, sys->sprint("the mount is walked once its server clones again: %r"));
+	(ok, nil) = sys->stat(MNT + "/d/dev/..");
+	t.asserteq(ok, 0, sys->sprint("the walk ends on the mount point once its server clones again: %r"));
+	sys->unmount(nil, MNT + "/d");
 	sys->unmount(nil, MNT);
 }
 

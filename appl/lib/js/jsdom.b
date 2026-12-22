@@ -18,12 +18,14 @@
 pgh: ref Js->Host;
 pgd: ref Dom->Doc;
 pghooks := -1;		# the prelude's hooks object
+pgfatal: string;	# why the realm must end (out of memory); the loop returns it
+Nomem: con "out of memory";	# as the Dis VM raises it: "out of memory: heap"
 pgt0 := 0;		# when the page started, for performance.now()
 # where a page's time went (/env/jstime): the preludes, its scripts
 # (parsed, compiled, run), every task, and when the last one ended
 jstime := 0;
 jsevery := 2000;
-tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
+tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, twait, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
 timerc: chan of int;
 fetchc: chan of ref Fetched;
@@ -36,8 +38,6 @@ Pending: adt {
 		method:	string;
 		ctype:	string;
 		body:	array of byte;
-	Scroll =>
-		x, y:	int;
 	}
 };
 
@@ -103,7 +103,7 @@ page1(h: ref Js->Host): string
 		if(jn > 0 && int jb[0] >= '0' && int jb[0] <= '9')
 			jsevery = int string jb[0:jn];
 	}
-	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
+	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = twait = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
 	tlzparse = tlzscope = tlzcode = tlzkeep = 0;
 	# scripts' code is kept for the session's later pages (jspagecode.b)
@@ -126,6 +126,9 @@ page1(h: ref Js->Host): string
 	if(ierr != nil)
 		return ierr;
 	pgh = h;
+	pgshared = h.shared;
+	pgfatal = nil;
+	lowgc = -1;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
 	cookfd = nil;
@@ -201,7 +204,10 @@ page1(h: ref Js->Host): string
 	hook("start", nil);
 	if(h.profile > 0)
 		pageconsole("profile of the load:\n" + profiled(30));
-	for(;;) alt {
+	for(;;) {
+	if(pgfatal != nil)
+		return pgfatal;
+	alt {
 	e := <-h.events =>
 		pick ev := e {
 		Quit =>
@@ -239,6 +245,7 @@ page1(h: ref Js->Host): string
 		hook("fetched", array[] of {num(real f.id), num(real f.status), strv(f.statustext),
 			strv(tojs(f.url)), strv(f.header), body, strnil(f.err), raw});
 	}
+	}
 }
 
 # what the realm holds, roughly (for /env/jstime): objects and their
@@ -269,8 +276,37 @@ memreport(): string
 	for(i = 0; i < len globalcodes; i++)
 		if(globalcodes[i].whole != nil)
 			nsrc += big len globalcodes[i].whole;
-	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source",
-		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc);
+	# shapes: the tree from the root (each with what its arrays and index
+	# cost when they are its own), and objects' own (dictionaries)
+	(nsh, shw, maxtr) := shapesize(rootshape, nil, 0, big 0, 0);
+	ndict := 0;
+	dictw := big 0;
+	for(i = 0; i < nobj && i < len oshape; i++)
+		if(okind[i] != Kfree && oshape[i] != nil && oshape[i].owned) {
+			ndict++;
+			dictw += big (2 * len oshape[i].keys + 2 * len oshape[i].index + 3 * oshape[i].n);
+		}
+	return sys->sprint("memory: %d objects (%d with slots): %bd slots, %bd elements (%bd MB); %d strings, %bd characters; %d functions, %bd operations, %bd constants; %bd characters of source; tables of %d and %d rows; %d shapes of %bd words, most transitions %d; %d dictionaries of %bd words",
+		nobj, live, nslots, nelems, (nslots + nelems) * big 24 / big (1024*1024), nlive, nchars, ncode, nops, nconst, nsrc,
+		len okind, len sflat, nsh, shw, maxtr, ndict, dictw);
+}
+
+shapesize(sh, parent: ref Shape, n: int, w: big, maxtr: int): (int, big, int)
+{
+	n++;
+	w += big 12;
+	if(parent == nil || sh.keys != parent.keys)
+		w += big (2 * len sh.keys);
+	if(sh.index != nil && (parent == nil || sh.index != parent.index))
+		w += big (len sh.index + 3 * sh.n);
+	w += big (4 * sh.ntrans + len sh.transtab);
+	if(sh.ntrans > maxtr)
+		maxtr = sh.ntrans;
+	for(l := sh.trans; l != nil; l = tl l) {
+		(nil, nil, ts) := hd l;
+		(n, w, maxtr) = shapesize(ts, sh, n, w, maxtr);
+	}
+	return (n, w, maxtr);
 }
 
 codesize(c: ref Code, n: int, ops, consts: big): (int, big, big)
@@ -300,8 +336,8 @@ timereport(): string
 	(nsk, nil, nil, skc) := jsparse->skimstats();
 	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms (parsing %d, scopes %d, code %d, keeping %d); %d bodies of %d characters passed over",
 		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, tlzparse, tlzscope, tlzcode, tlzkeep, nsk, skc) + kept +
-		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, %d ms more waiting for the page, last ended at %d ms",
+		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, twait, tlastbusy);
 }
 
 longreport(s: string)
@@ -316,16 +352,36 @@ strnil(s: string): V
 	return strv(s);
 }
 
+# The promises a task left rejected with nothing to tell of it: the
+# page's window is told (unhandledrejection), and the console unless a
+# listener there says not to, as an uncaught exception is.
+rejections()
+{
+	for(n := 0; n < 4 && unhandled != nil; n++) {	# (telling of one may reject another)
+		for(l := takeunhandled(); l != nil; l = tl l) {
+			(p, why) := hd l;
+			f := getv(objv(pghooks), intern("rejected"));
+			if(f.t == Tobj)
+				call2(f, objv(pghooks), objv(p), why);
+			else
+				pageconsole("Uncaught (in promise) " + showexc(why));
+		}
+		runjobs();
+	}
+}
+
 # One task: the hook called with the host's lock held, then its
 # microtasks; what it asked of the host is done once the lock is let
 # go.  Its result, as a truth value.
 hook(name: string, args: array of V): int
 {
 	h := pgh;
+	tw := sys->millisec();
 	h.lock(h.id);
 	gen := pgd.gen;
 	r := 0;
 	tasksince = sys->millisec();
+	twait += tasksince - tw;	# (the page was being styled, laid out or painted)
 	sp0 := sp;
 	nf := nframe;
 	{
@@ -334,6 +390,7 @@ hook(name: string, args: array of V): int
 		if(f.t == Tobj)
 			r = truthy(call(f, objv(pghooks), args));
 		runjobs();
+		rejections();
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -350,7 +407,14 @@ hook(name: string, args: array of V): int
 		failcode = nil;
 		sp = sp0;
 		nframe = nf;
-		pageconsole("internal error: " + e + where);
+		# out of memory, the emulator's or nearly: the realm ends
+		# (page1's loop), since what it holds is what there is none of
+		if(e == Lowmem || len e >= len Nomem && e[0:len Nomem] == Nomem) {
+			if(pgfatal == nil)
+				pageconsole("the page's scripts were stopped: they used all the memory there is");
+			pgfatal = "out of memory";
+		} else
+			pageconsole("internal error: " + e + where);
 	}
 	jarflush();
 	ntasks++;
@@ -371,8 +435,6 @@ hook(name: string, args: array of V): int
 		pick p := hd l {
 		Navigate =>
 			h.navigate(h.id, p.url, p.replace, p.method, p.ctype, p.body);
-		Scroll =>
-			h.scroll(h.id, p.x, p.y);
 		}
 	pgpending = nil;
 	if(pgd.gen != gen)
@@ -396,10 +458,14 @@ pageconsole(s: string)
 
 # ---- confinement (§6.1) ----
 #
-# A new process group and namespace holding only the grants, bound into
-# an empty tree (/tmp/.js/<pid>, which the host removes when the page is
+# A new process group and namespace holding only the grants, in an
+# empty tree (/tmp/.js/<pid>, which the host removes when the page is
 # gone) that then replaces the root; no file descriptors but standard
-# error; no devices.  webfs is not granted as it is: the realm gets an
+# error; no devices.  What is granted to be read is bound into the
+# tree, and the tree is mounted from a read-only export of itself
+# (export(2)): the export refuses every change, in what was granted and
+# in the tree's own directories.  What is granted to be written is
+# mounted on that.  webfs is not granted as it is: the realm gets an
 # origin filter in front of it (originfs.b, §6.2), in its process group,
 # so it ends with the page.
 
@@ -415,34 +481,65 @@ confine(grants: list of (string, string, int), origin: string): string
 		(dst, src, rw) := hd l;
 		if(mkdirs(shadow + dst) < 0)
 			return sys->sprint("confine: %s: %r", dst);
+		if(dst != Webfs && !rw && sys->bind(src, shadow + dst, Sys->MREPL) < 0)
+			return sys->sprint("confine: bind %s %s: %r", src, dst);
+	}
+	if((e := lend(shadow)) != nil)
+		return "confine: " + e;
+	for(l = grants; l != nil; l = tl l) {
+		(dst, src, rw) := hd l;
 		if(dst == Webfs) {
 			p := array[2] of ref Sys->FD;
 			if(sys->pipe(p) < 0)
 				return sys->sprint("confine: pipe: %r");
 			ready := chan of string;
 			spawn originfs->serve(p[1], origin, src, ready);
-			if((e := <-ready) != nil)
+			if((e = <-ready) != nil)
 				return "confine: " + e;
 			p[1] = nil;
 			if(sys->mount(p[0], nil, shadow + dst, Sys->MREPL, nil) < 0)
 				return sys->sprint("confine: mount the origin filter: %r");
 			continue;
 		}
-		flag := Sys->MREPL;
-		if(!rw)
-			flag |= Sys->MREADONLY;
-		else
-			flag |= Sys->MCREATE;
-		if(sys->bind(src, shadow + dst, flag) < 0)
+		if(rw && sys->bind(src, shadow + dst, Sys->MREPL|Sys->MCREATE) < 0)
 			return sys->sprint("confine: bind %s %s: %r", src, dst);
 	}
 	# (no /tmp: nothing a page's script runs writes files, and no code
 	# is made from it for there to be a module to write)
-	if(sys->bind(shadow, "/", Sys->MREPL|Sys->MREADONLY) < 0)
+	if(sys->bind(shadow, "/", Sys->MREPL) < 0)
 		return sys->sprint("confine: bind %s /: %r", shadow);
 	sys->pctl(Sys->NEWFD, 2 :: nil);
 	sys->pctl(Sys->NODEVS, nil);
 	return nil;
+}
+
+# dir mounted from a read-only export of itself.  The export is made in
+# a copy of the name space taken before the mount, with no devices: it
+# holds no mount of itself, follows no host symbolic link, and ends
+# when the realm's name space goes.
+lend(dir: string): string
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return sys->sprint("pipe: %r");
+	errc := chan of string;
+	spawn lender(dir, p[0], errc);
+	p[0] = nil;
+	if((e := <-errc) != nil)
+		return sys->sprint("export %s: %s", dir, e);
+	if(sys->mount(p[1], nil, dir, Sys->MREPL, nil) < 0)
+		return sys->sprint("mount %s: %r", dir);
+	return nil;
+}
+
+lender(dir: string, fd: ref Sys->FD, errc: chan of string)
+{
+	e: string;
+	if(sys->pctl(Sys->FORKNS|Sys->NEWENV|Sys->NODEVS, nil) < 0
+	|| sys->export(fd, dir, Sys->EXPASYNC|Sys->EXPREADONLY) < 0)
+		e = sys->sprint("%r");
+	fd = nil;
+	errc <-= e;
 }
 
 mkdirs(path: string): int
@@ -614,6 +711,7 @@ domnatives(): int
 	method(o, "parse", 2, dn_parse);
 	method(o, "markup", 2, dn_markup);
 	method(o, "box", 1, dn_box);
+	method(o, "image", 1, dn_image);
 	method(o, "computed", 2, dn_computed);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
@@ -638,6 +736,7 @@ domnatives(): int
 	method(o, "drain", 0, dn_drain);
 	method(o, "loaded", 0, dn_loaded);
 	method(o, "focus", 1, dn_focus);
+	method(o, "textrects", 2, dn_textrects);
 	value(o, "url", strv(tojs(pgh.url)));
 	return o;
 }
@@ -1161,6 +1260,27 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(array[] of {inum(shown), inum(bx), inum(by), inum(bw), inum(bh)}));
 }
 
+# [state, natural width, natural height]: Host.image
+dn_image(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	if(pgh.image == nil)
+		return objv(arrayof(array[] of {inum(0), inum(0), inum(0)}));
+	(st, w, h) := pgh.image(pgh.id, x);
+	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
+}
+
+dn_textrects(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(pgh.textrects == nil)
+		return objv(arrayof(array[0] of V));
+	r := pgh.textrects(pgh.id, jsarg(a, n, 0), truthy(arg(a, n, 1)));
+	v := array[len r] of V;
+	for(i := 0; i < len r; i++)
+		v[i] = inum(r[i]);
+	return objv(arrayof(v));
+}
+
 dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
@@ -1231,7 +1351,7 @@ dn_navigate(nil: V, a, n: int, nil: V, nil: int): V
 
 dn_scroll(nil: V, a, n: int, nil: V, nil: int): V
 {
-	pgpending = ref Pending.Scroll(toint32(arg(a, n, 0)), toint32(arg(a, n, 1))) :: pgpending;
+	pgh.scroll(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1)));
 	return undef;
 }
 

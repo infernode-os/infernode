@@ -149,8 +149,8 @@ runit(r: chan of ref Run, script: array of string, roscratch: int)
 	mkdir("/tmp/veltro/scratch");
 	out := ref Run("", 0, nil, "", scratch);
 	if(roscratch) {
-		# the directory itself read-only: nothing is made in it
-		if(sys->bind(scratch, "/tmp/veltro/scratch", Sys->MREPL|Sys->MREADONLY) < 0)
+		# bound without MCREATE: nothing is made in it
+		if(sys->bind(scratch, "/tmp/veltro/scratch", Sys->MREPL) < 0)
 			out.result = sys->sprint("fixture: bind: %r");
 	} else if(sys->bind(scratch, "/tmp/veltro/scratch", Sys->MREPL|Sys->MCREATE) < 0)
 		out.result = sys->sprint("fixture: bind: %r");

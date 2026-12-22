@@ -83,9 +83,6 @@ remove on close.
 That includes writing to a server's control files: a feed posted
 .B -r
 is watched, not steered.
-A client can also make its own view read-only with
-.BR "mount -R" ,
-which protects the client's side only.
 .SH SOURCE
 .B /appl/cmd/post.b
 .SH SEE ALSO

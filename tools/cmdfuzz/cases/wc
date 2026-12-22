@@ -1,0 +1,7 @@
+# a character of four bytes is one, and is not badly encoded
+run	"wc -ce"
+in	"\U0001F680\n"
+out	"      2       0\n"
+run	"wc -ce"
+in	b"\xf0\x9f\x9a \xf5a\n"
+out	"      5       2\n"

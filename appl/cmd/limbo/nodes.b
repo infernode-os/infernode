@@ -1151,6 +1151,13 @@ etolist(e: ref Node): ref Node
 dupn(resrc: int, src: Src, n: ref Node): ref Node
 {
 	nn := ref *n;
+	#
+	# a constant's value is held in the node in C, and by reference here:
+	# shared, folding one copy (byte v writes over it) changed the others.
+	# le32(16r7ffffff5), inlined to {byte v, byte (v>>8), ...}, was f5 0 0 0
+	#
+	if(nn.c != nil)
+		nn.c = ref *nn.c;
 	if(resrc)
 		nn.src = src;
 	if(nn.left != nil)

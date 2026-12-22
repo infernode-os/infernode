@@ -127,6 +127,26 @@ testRealSelf(t: ref T)
 	t.asserteq(selfnotlt(0.5), 0, "!(0.5 < 1.0)");
 }
 
+# a constant argument an inlined function uses more than once: each use
+# folds on its own.  The compiler in Limbo kept one cell for them all, and
+# byte v, folded first, cut the others: the bytes were f5 0 0 0
+le32(v: int): array of byte
+{
+	return array[] of {byte v, byte (v>>8), byte (v>>16), byte (v>>24)};
+}
+twice(v: big): (int, big) { return (int v, v); }
+halves(r: real): (int, real) { return (int r, r); }
+
+testInlinedConst(t: ref T)
+{
+	a := le32(16r7ffffff5);
+	t.assertseq(sys->sprint("%d %d %d %d", int a[0], int a[1], int a[2], int a[3]), "245 255 255 127", "le32 of a constant");
+	(i, b) := twice(16r123456789a);
+	t.assert(i == 16r3456789a && b == 16r123456789a, "a big constant used as an int and as itself");
+	(j, r) := halves(2.25);
+	t.assert(j == 2 && r == 2.25, "a real constant used as an int and as itself");
+}
+
 nl(): list of int { return nil; }
 nai(): array of int { return nil; }
 
@@ -231,6 +251,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ExpZero", testExpZero);
 	run("Folds", testFolds);
 	run("RealSelf", testRealSelf);
+	run("InlinedConst", testInlinedConst);
 	run("InlinedNil", testInlinedNil);
 	run("ZeroPowerAndFixedDivide", testZeroPowerAndFixedDivide);
 

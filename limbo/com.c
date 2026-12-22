@@ -1298,7 +1298,7 @@ declmerge(Decl *e, Decl *f)
 		if(v == 0)
 			v = fs - es;
 		if(v == 0)
-			v = -strcmp(e->sym->name, f->sym->name);
+			v = -symcmp(e->sym, f->sym);
 		if(v >= 0){
 			d->next = e;
 			d = e;

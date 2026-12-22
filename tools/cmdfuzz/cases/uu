@@ -1,0 +1,3 @@
+run	"uuencode f x | uudecode -p"
+file f	b"\x00\xffabc"
+out	b"\x00\xffabc"

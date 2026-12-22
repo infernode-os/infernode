@@ -1,0 +1,3 @@
+run	"look b f"
+file f	"a\nb\nbc\nc\n"
+out	"b\nbc\n"

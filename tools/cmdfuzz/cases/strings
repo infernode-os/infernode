@@ -1,0 +1,3 @@
+run	"strings"
+in	b"\x00\x01hello there\x00"
+out	"       2: hello there\n"

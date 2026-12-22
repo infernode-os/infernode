@@ -1,0 +1,19 @@
+# a negative integer is one
+run	"test -1 -gt 5"
+status	fail
+run	"test 100 -le -1"
+status	fail
+run	"test -20 -lt -1"
+status	ok
+# the right of a true -o, and of a false -a, was left to be read as something else
+run	"test '(' a '=' a -o b '=' b ')'"
+status	ok
+run	"test '(' a '=' b -a b '=' b ')' -o a '=' a"
+status	ok
+# a string alone, then an operator
+run	"test x -a ''"
+status	fail
+# what is left over is an error, not ignored
+run	"test a '=' a b"
+status	fail
+err	"unexpected b"

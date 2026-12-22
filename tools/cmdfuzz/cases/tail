@@ -1,0 +1,19 @@
+# bytes that are no UTF-8 were written changed
+run	"tail -c 3 f"
+file f	b"ab\xff\xfe\x80"
+out	b"\xff\xfe\x80"
+# more characters than the file has: "negative i/o offset"
+run	"tail -c 10 f"
+file f	"abc\n"
+out	"abc\n"
+# none is none, not all
+run	"tail -n 0 f"
+file f	"abc\n"
+out	""
+run	"tail -n 0"
+in	"abc\n"
+out	""
+# the newline before the lines wanted is the first byte read: all was printed
+run	"tail -n 2 f"
+file f	"\na\nb\n"
+out	"a\nb\n"

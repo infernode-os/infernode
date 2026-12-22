@@ -113,12 +113,17 @@ grep(re: Re, f: ref Iobuf, file: string): int
 {
 	matched := 0;
 	for(line := 1; ; line++) {
-		s := t := f.gets('\n');
+		s := f.gets('\n');
 		if(s == nil)
 			break;
+		# the newline ends the line and is no part of it: [^a] matched
+		# it, and a last line without one lost its last character to it
+		if(s[len s-1] == '\n')
+			s = s[0:len s-1];
+		t := s;
 		if (iflag)
 			s = tolower(s);
-		if((regex->executese(re, s, (0, len s-1), 1, 1) != nil) ^ vflag) {
+		if((regex->executese(re, s, (0, len s), 1, 1) != nil) ^ vflag) {
 			matched = 1;
 			if(lflag || sflag) {
 				if (!sflag)
@@ -128,14 +133,14 @@ grep(re: Re, f: ref Iobuf, file: string): int
 			if (!Lflag) {
 				if(nflag)
 					if(multi)
-						sys->print("%s:%d: %s", file, line, t);
+						sys->print("%s:%d: %s\n", file, line, t);
 					else
-						sys->print("%d:%s", line, t);
+						sys->print("%d:%s\n", line, t);
 				else
 					if(multi)
-						sys->print("%s: %s", file, t);
+						sys->print("%s: %s\n", file, t);
 					else
-						sys->print("%s", t);
+						sys->print("%s\n", t);
 			}
 		}
 	}

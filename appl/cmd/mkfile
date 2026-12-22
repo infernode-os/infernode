@@ -12,6 +12,7 @@ DIRS=\
 	md\
 	mk\
 	ndb\
+	nn\
 	sdr\
 	vision\
 	sh\

@@ -23,7 +23,7 @@ Warning(mess: string)
 
 Error(mess: string){
 	fprint(stderr,"puttar: %s: %r\n",mess);
-	exit;
+	raise "fail:error";
 }
 
 TBLOCK: con 512;	# tar logical blocksize
@@ -34,7 +34,7 @@ nblock := 0;		# how many blocks of data are in tarbuf
 flushblocks(){
 	if(nblock<=0) return;
 	if(nblock<NBLOCK){
-		for(i:=(nblock+1)*TBLOCK;i<NBLOCK*TBLOCK;i++)
+		for(i:=nblock*TBLOCK;i<NBLOCK*TBLOCK;i++)
 			tarbuf[i] = byte 0;
 	}
 	i := sys->write(stdout,tarbuf,NBLOCK*TBLOCK);
@@ -68,13 +68,22 @@ packname(hdr:array of byte, name:string){
 	hdr[345:] = utf[0:i];  # tar supplies implicit slash
 }
 
-octal(width:int, val:int):array of byte{
+octal(width:int, val:big):array of byte{
 	octal := array of byte "01234567";
 	a := array[width] of byte;
 	for(i:=width-1; i>=0; i--){
-		a[i] = octal[val&7];
+		a[i] = octal[int (val&big 7)];
 		val >>= 3;
 	}
+	return a;
+}
+
+# the field's 32 bytes, the last of them 0
+owner(s: string): array of byte
+{
+	a := array of byte s;
+	if(len a>31)
+		a = a[0:31];
 	return a;
 }
 
@@ -95,35 +104,37 @@ tar(file : string)
 	if(rc<0){ Warning(sprint("cannot stat %s",file)); return; };
 	ifile = sys->open(file,sys->OREAD);
 	if(ifile==nil) Error(sprint("cannot open %s",file));
+	if(stat.length>=(big 1<<33))
+		Error(sprint("%s: more than 8GB, a tar header's most",file));
 	hdr[0:] = zeros;
 	packname(hdr,file);
-	hdr[100:] = octal(7,stat.mode&8r777);
-	hdr[108:] = octal(7,1);
-	hdr[116:] = octal(7,1);
-	hdr[124:] = octal(11,int stat.length);
-	hdr[136:] = octal(11,stat.mtime);
+	hdr[100:] = octal(7,big (stat.mode&8r777));
+	hdr[108:] = octal(7,big 1);
+	hdr[116:] = octal(7,big 1);
+	hdr[124:] = octal(11,stat.length);
+	hdr[136:] = octal(11,big stat.mtime);
 	hdr[148:] = array of byte "        "; # for chksum
 	hdr[156] = byte '0';
 	if(stat.mode&Sys->DMDIR) hdr[156] = byte '5';
 	hdr[257:] = array of byte "ustar";
 	hdr[263:] = array of byte "00";
-	hdr[265:] = array of byte stat.uid; # assumes len uid<=32
-	hdr[297:] = array of byte stat.gid;
-	hdr[329:] = octal(8,stat.dev);
-	hdr[337:] = octal(8,int stat.qid.path);
-	hdr[148:] = octal(7,chksum(hdr));
+	hdr[265:] = owner(stat.uid);
+	hdr[297:] = owner(stat.gid);
+	hdr[329:] = octal(8,big stat.dev);
+	hdr[337:] = octal(8,stat.qid.path);
+	hdr[148:] = octal(7,big chksum(hdr));
 	hdr[155] = byte 0;
 	putblock(hdr);
-	for(bytes := int stat.length; bytes>0;){
-		n := len ibuf;  if(n>bytes) n = bytes;  # min
-		if(sys->read(ifile,ibuf,n)!=n)
+	for(bytes := stat.length; bytes>big 0;){
+		n := len ibuf;  if(big n>bytes) n = int bytes;  # min
+		if(sys->readn(ifile,ibuf,n)!=n)
 			Error(sprint("read error on %s",file));
 		nb := (n+TBLOCK-1)/TBLOCK;
 		fill := nb*TBLOCK;
 		for(i:=n; i<fill; i++) ibuf[i] = byte 0;
 		for(i=0; i<nb; i++)
 			putblock(ibuf[i*TBLOCK:(i+1)*TBLOCK]);
-		bytes -= n;
+		bytes -= big n;
 	}
 	ifile = nil;
 }

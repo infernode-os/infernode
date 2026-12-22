@@ -80,10 +80,6 @@ renamer(fd: ref Sys->FD, done: chan of int)
 		if(sys->fwstat(fd, d) >= 0)
 			n++;
 	}
-	# leave it as "a"
-	d := sys->nulldir;
-	d.name = "a";
-	sys->fwstat(fd, d);
 	done <-= n;
 }
 
@@ -136,6 +132,12 @@ testRenameUnderReaders(t: ref T)
 		reads += <-rdone;
 	renames := <-wdone;
 	t.log(sys->sprint("%d reads beside %d renames", reads, renames));
+
+	# leave it as "a", the readers gone: Windows refuses a rename while
+	# another handle reads the directory, which the loop above allows
+	d := sys->nulldir;
+	d.name = "a";
+	t.assert(sys->fwstat(fd, d) >= 0, sys->sprint("renamed back to a: %r"));
 	t.assert(renames > 0, "the directory was renamed through its descriptor");
 	t.assert(reads > 0, "and read through it meanwhile");
 

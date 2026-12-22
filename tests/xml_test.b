@@ -323,6 +323,91 @@ testWhitespace(t: ref T)
 	}
 }
 
+# the document's items: <name a=v> , </>, text, ?target data
+items(s: string, pre: string): string
+{
+	(p, nil) := xml->fopen(bufio->sopen(s), "test", nil, pre);
+	o := "";
+	d := 0;
+	for(;;) {
+		it := p.next();
+		if(it == nil) {
+			if(d-- == 0)
+				return o;
+			o += "</>";
+			p.up();
+			continue;
+		}
+		pick i := it {
+		Tag =>
+			o += "<" + i.name;
+			for(l := i.attrs.all(); l != nil; l = tl l)
+				o += " " + (hd l).name + "=" + (hd l).value;
+			o += ">";
+			p.down();
+			d++;
+		Text =>
+			o += i.ch;
+		Process =>
+			o += "?" + i.target + " " + i.data + "?";
+		Doctype =>
+			o += "!" + i.name;
+		Error =>
+			return o + "error: " + i.msg;
+		}
+	}
+}
+
+# Quotes mean nothing in a comment, CDATA or a processing instruction: one
+# apostrophe took the rest of the file for a string.
+testApostrophes(t: ref T)
+{
+	t.assertseq(items("<!-- don't --><a>x</a>", nil), "<a>x</>", "comment");
+	t.assertseq(items("<a><![CDATA[ it's <b> \" ]]>y</a>", nil), "<a> it's <b> \" y</>", "CDATA, its blanks kept");
+	t.assertseq(items("<?p it's?><a/>", nil), "?p it's?<a></>", "processing instruction");
+	t.assertseq(items("<!-- a", nil), "error: unexpected end of file while looking for \"-->\"", "a comment that does not end");
+}
+
+testNames(t: ref T)
+{
+	t.assertseq(items("<élan à='1'/>", nil), "<élan à=1></>", "names with Latin-1's letters");
+	t.assertseq(items("<!DOCTYPE svg><svg/>", nil), "!svg<svg></>", "a DOCTYPE that names no file");
+}
+
+testEntities(t: ref T)
+{
+	t.assertseq(items("<a b='&lt;&#65;&#x1F680;&amp;lt;'>&gt;c</a>", nil), "<a b=<A🚀&lt;>>c</>", "entities");
+	t.assertseq(items("<a>R&D; x &y z; w</a>", nil), "<a>R x y z; w</>", "an & that begins none loses itself alone");
+	t.assertseq(items("<a>x&#0;&#xD800;&#x110000;&#-5;y</a>", nil), "<a>xy</>", "numbers of no character");
+}
+
+# Each entity had what was left of the text copied or searched: 200000 took
+# minutes, holding whoever opened the file (an SVG, say).
+testManyEntities(t: ref T)
+{
+	n := 200000;
+	b := array[n] of {* => byte '&'};
+	s := string b;
+	t0 := sys->millisec();
+	t.assertseq(items("<a b='" + s + "'/>", nil), "<a b=></>", "200000 & in a value");
+	t.assertseq(items("<a>" + s + "</a>", nil), "<a></>", "200000 & in text");
+	s = "";
+	for(i := 0; i < 1000; i++)
+		s += "&lt;";
+	for(i = 0; i < 6; i++)
+		s += s;
+	t.asserteq(len items("<pre>" + s + "</pre>", "pre"), 64000 + len "<pre></>", "64000 entities");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 20000, sys->sprint("in time (%d ms)", ms));
+}
+
+# An element left open is closed by its parent's end; one whose blanks are
+# kept (preelem) left them kept for the rest of the file.
+testPreLeftOpen(t: ref T)
+{
+	t.assertseq(items("<a><pre>x  y</a><b>x  y</b>", "pre"), "<a><pre>x  y</></><b>x y</>", "blanks after a <pre> left open");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -364,6 +449,11 @@ init(nil: ref Draw->Context, args: list of string)
 	run("EmptyElement", testEmptyElement);
 	run("Siblings", testSiblings);
 	run("Whitespace", testWhitespace);
+	run("Apostrophes", testApostrophes);
+	run("Names", testNames);
+	run("Entities", testEntities);
+	run("ManyEntities", testManyEntities);
+	run("PreLeftOpen", testPreLeftOpen);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

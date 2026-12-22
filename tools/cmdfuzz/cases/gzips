@@ -1,0 +1,7 @@
+# nothing at all: a header and a trailer with no block between
+run	"gzip | xd -1x"
+in	""
+out	"0000000 1f 8b 08 00 00 00 00 00 00 03 03 00 00 00 00 00\n0000010 00 00 00 00\n0000014\n"
+run	"gzip | gunzip"
+out	""
+status	ok

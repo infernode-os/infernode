@@ -109,6 +109,7 @@ TARG=\
 	factotum_needkey_test.dis\
 	factotum_proto_test.dis\
 	spki_pre0_test.dis\
+	sexprs_test.dis\
 	ninep_disconnect_test.dis\
 	crypto_bench.dis\
 	tcpwatch.dis\
@@ -135,6 +136,7 @@ TARG=\
 	ics_test.dis\
 	imgload_test.dis\
 	imagpool_compact_test.dis\
+	gif_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
@@ -340,6 +342,7 @@ TARG=\
 	limbo_fold_test.dis\
 	limbo_ldt_test.dis\
 	limbo_asgcall_test.dis\
+	limbo_arrayinit_test.dis\
 	limbo_globalcall_test.dis\
 	limbo_stale_test.dis\
 	refadt_zero_test.dis\
@@ -471,6 +474,8 @@ TARG=\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\
+	nn_test.dis\
+	nn_bench.dis\
 	secp256k1_test.dis\
 	sdg_test.dis\
 	sdgsrv_test.dis\
@@ -676,6 +681,7 @@ SYSMODULES=\
 	ipints.m\
 	sdg.m\
 	sdrdsp.m\
+	nn.m\
 	mermaid.m\
 	filter.m\
 	mdhtml.m\

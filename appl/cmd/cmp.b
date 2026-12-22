@@ -109,8 +109,6 @@ init(nil: ref Draw->Context, args: list of string)
 		if(n == 0)
 			break;
 		for(i:=0; i<n; i++){
-			if(Lflag && b1[i]== byte '\n')
-				l++;
 			if(b1[i] != b2[i]){
 				if(!lflag){
 					if(!sflag){
@@ -125,6 +123,9 @@ init(nil: ref Draw->Context, args: list of string)
 				sys->print("%6bd 0x%.2x 0x%.2x\n", nc+big i, int b1[i], int b2[i]);
 				diff = 1;
 			}
+			# after the comparison: a newline ends its own line
+			if(Lflag && b1[i] == byte '\n')
+				l++;
 		}
 		nc += big n;
 		b1 = b1[n:];
@@ -132,7 +133,9 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	if(len b1 != len b2) {
 		nc--;
-		if(len b1 > len b2)
+		if(sflag)
+			;
+		else if(len b1 > len b2)
 			sys->print("EOF on %s after %bd bytes\n", name2, nc);
 		else 
 			sys->print("EOF on %s after %bd bytes\n", name1, nc);

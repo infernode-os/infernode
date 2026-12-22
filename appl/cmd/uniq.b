@@ -58,6 +58,8 @@ init(nil : ref Draw->Context, args : list of string)
 	prev := "";
 	n := 0;
 	while ((s := bio.gets('\n')) != nil) {
+		if (s[len s-1] != '\n')
+			s[len s] = '\n';		# the last line, the same as one that has it
 		if (s == prev)
 			n++;
 		else {

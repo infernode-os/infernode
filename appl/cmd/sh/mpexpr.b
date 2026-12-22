@@ -161,7 +161,7 @@ opts(ctxt: ref Context, cmd: list of ref Listnode): (list of ref Listnode, int)
 		w = (hd cmd).word;
 	}
 	r := int w;
-	if (r <= 0 || (r > 36 && r != 64))
+	if (r < 2 || (r > 36 && r != 64))
 		ctxt.fail("usage", "expr: invalid radix " + string r);
 	return (tl cmd, int w);
 }
@@ -228,7 +228,12 @@ oper(ctxt: ref Context, args: list of Big, op, lastop, lastn: int,
 	UMINUS => r = n1.neg();
 	BNOT =>	r = n1.neg().sub(One);
 	SHL =>	r = n1.shl(n2.iptoint());
-	SHR =>	r = n1.shr(n2.iptoint());
+	SHR =>
+			# two's complement: down, not towards zero
+			if(n1.cmp(Zero) < 0)
+				r = n1.neg().sub(One).shr(n2.iptoint()).neg().sub(One);
+			else
+				r = n1.shr(n2.iptoint());
 	SEQ =>	return seq(n1, n2, stk);
 	BITS =>	r = mki(n1.bits());
 	EXPMOD =>	r = n1.expmod(n2, n3);
@@ -246,11 +251,6 @@ bitop(op: ref fn(n1, n2: Big): Big, n1, n2: Big): Big
 	return signedmag(op(twoscomp(n1, bits), twoscomp(n2, bits)), bits);
 }	
 
-onebits(n: int): Big
-{
-	return One.shl(n).sub(One);
-}
-
 # return a two's complement version of n,
 # sign-extended to b bits if negative.
 # sign bit is at 1<<b.
@@ -258,16 +258,16 @@ twoscomp(n: Big, b: int): Big
 {
 	if(n.cmp(Zero) >= 0)
 		return n;
-	return n.not().ori(onebits(b).xor(onebits(n.bits()))).add(One);
+	return One.shl(b+1).add(n);
 }
 
 # return conventional representation of n,
 # where n is in two's complement form in b bits.
 signedmag(n: Big, b: int): Big
 {
-	if(n.and(One.shl(b)).eq(Zero))
+	if(n.cmp(One.shl(b)) < 0)
 		return n;
-	return n.sub(One).not().and(onebits(b)).neg();
+	return n.sub(One.shl(b+1));
 }
 
 max(x, y: int): int
@@ -301,14 +301,14 @@ strtoip(ctxt: ref Context, s: string): Big
 			break;
 		}
 	}
-	if (radix == 10)
-		return IPint.strtoip(s, 10);
-	if (radix == 0 || (radix > 36 && radix != 64))
+	if (radix < 2 || (radix > 36 && radix != 64))
 		ctxt.fail("usage", "expr: bad number " + t);
 	n := Zero;
 	case radix {
 	10 or 16 or 64 =>
 		n = IPint.strtoip(s, radix);
+		if(n == nil)
+			ctxt.fail("usage", "expr: bad number " + t);
 	* =>
 		r := mki(radix);
 		for (i = 0; i < len s; i++) {

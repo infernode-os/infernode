@@ -72,7 +72,6 @@ sflag := 0;
 
 delflag := 0;
 dolflag := 0;
-fhead := 0;
 files: list of string;
 fout: ref Iobuf;
 infile: ref Iobuf;
@@ -82,6 +81,8 @@ linebuf: string;
 filename := "";
 lnum := 0;
 peekc := 0;
+reading := false;
+openerr := "";
 
 holdsp := "";
 patsp := "";
@@ -89,6 +90,7 @@ patsp := "";
 cmds: list of ref Sedcom;
 appendlist: list of ref Sedcom;
 bufioflush: list of ref Iobuf;
+wfiles: list of (string, ref Iobuf);
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -141,6 +143,9 @@ init(nil: ref Draw->Context, args: list of string)
 		cmds = compile(bufio->sopen(hd args + "\n"), cmds);
 		args = tl args;
 	}
+
+	if (depth != 0)
+		fatal("too many {'s");
 
 	# reverse command list, we could compile addresses here if required
 	l: list of ref Sedcom;
@@ -262,13 +267,7 @@ nextline:
 					s = str->drop(s, " \t");
 				if (s == "")
 					fatal("no filename in w command: " + linebuf);
-				bo := bufio->open(s, bufio->OWRITE);
-				if (bo == nil)
-					bo = bufio->create(s, bufio->OWRITE, 8r666);
-				if (bo == nil)
-					fatal(sys->sprint("can't create output file: '%s'", s));
-				bufioflush = bo :: bufioflush;
-				rep = ref Sedcom.W (ad1, ad2, negfl, 0, bo);
+				rep = ref Sedcom.W (ad1, ad2, negfl, 0, wfile(s));
 				s = "";
 				
 			'd' =>
@@ -352,12 +351,7 @@ nextline:
 						s = str->drop(s, " \t");
 					if (s == "")
 						fatal("no filename in s with w: " + linebuf);
-					b = bufio->open(s, bufio->OWRITE);
-					if (b == nil)
-						b = bufio->create(s, bufio->OWRITE, 8r666);
-					if (b == nil)
-						fatal(sys->sprint("can't create output file: '%s'", s));
-					bufioflush = b :: bufioflush;
+					b = wfile(s);
 					s = "";
 				}
 				rep = ref Sedcom.S (ad1, ad2, negfl, 0, gfl, pfl, re, b, rhs);
@@ -382,6 +376,8 @@ nextline:
 					rep = ref Sedcom.T (ad1, ad2, negfl, 0, lab);
 			'{' =>
 				# replace { with branch to }.
+				if (depth >= maxdepth)
+					fatal("too many {'s: " + linebuf);
 				lab := mklab(depth);
 				depth++;
 				rep = ref Sedcom.B (ad1, ad2, !negfl, 0, lab);
@@ -404,6 +400,23 @@ nextline:
 			fatal("leftover junk: " + s);
 	}
 	return l;
+}
+
+# the file a w command or flag writes: made empty, and one for every
+# command that names it
+wfile(name: string): ref Iobuf
+{
+	for (l := wfiles; l != nil; l = tl l)
+		if ((hd l).t0 == name)
+			return (hd l).t1;
+	b := bufio->create(name, bufio->OWRITE, 8r666);
+	if (b == nil)
+		b = bufio->open(name, bufio->OWRITE);
+	if (b == nil)
+		fatal(sys->sprint("can't create output file: '%s'", name));
+	wfiles = (name, b) :: wfiles;
+	bufioflush = b :: bufioflush;
+	return b;
 }
 
 findlabel(lab: string) : bool
@@ -454,8 +467,7 @@ Sedcom.command(c: self ref Sedcom)
 		appendlist = c :: appendlist;
 	C =>
 		delflag++;
-		if (c.active == 1)
-			fout.puts(x.text + "\n");
+		fout.puts(x.text + "\n");
 	I =>
 		fout.puts(x.text + "\n");
 	W =>
@@ -473,10 +485,14 @@ Sedcom.command(c: self ref Sedcom)
 	Y =>
 		# yes this is O(N²).
 		for (i := 0; i < len patsp; i++)
+			# each character once: what y/ab/ba/ made of an a
+			# was then taken for a b
 			for (h := x.map; h != nil; h = tl h) {
 				(s, d) := hd h;
-				if (patsp[i] == s)
+				if (patsp[i] == s) {
 					patsp[i] = d;
+					break;
+				}
 			}
 	D =>
 		delflag++;
@@ -748,8 +764,9 @@ Sedcom.executable(c: self ref Sedcom) : int
 					c.active = 0;
 				return !c.negfl;
 			}
+			# the range ended on a line this command did not see;
+			# this one may begin another
 			c.active = 0;
-			return c.negfl;
 		Regex =>
 			if (match(x.re, patsp))
 				c.active = false;
@@ -810,79 +827,103 @@ match(re: Re, s: string) : bool
 
 substitute(c: ref Sedcom.S, s: string) : (bool, string)
 {
-	if (!match(c.re, s))
-		return (false, s);
-	sflag = true;
-	start := 0;
-
-	# Beware of infinite loops: 's/$/i/g', 's/a/aa/g', 's/^/a/g'
-	do {
-		se := (start, len s);
-		if ((m := regex->executese(c.re, s, se, true, true)) == nil)
+	out := "";
+	start := 0;		# what is left to look at
+	last := -1;		# where the last match ended
+	done := false;
+	# ^ is the start of the pattern space, not of what is left of it,
+	# and an empty match where the last one ended is no match:
+	# s/^a/b/g on aaa is baa, s/b*/x/g on abc is xaxcx
+	while (start <= len s) {
+		m := regex->executese(c.re, s, (start, len s), start == 0, true);
+		if (m == nil)
 			break;
 		(l, r) := m[0];
-		rep := "";
-		for (i := 0; i < len c.rhs; i++){
-			if (c.rhs[i] != '\\' )
-				rep[len rep] = c.rhs[i];
-			else {
-				i++;
-				case c.rhs[i] {
-				'0' to '9' =>
-					n := c.rhs[i] - '0';
-					# elide if too big
-					if (n < len m) {
-						(beg, end) := m[n];
-						rep += s[beg:end];
-					}
-				'n' =>
-					rep[len rep] = '\n';
-				* =>
-					rep[len rep] = c.rhs[i];
-				}
-			}
+		if (l == r && l == last) {
+			if (l >= len s)
+				break;
+			out[len out] = s[l];
+			start = l+1;
+			last = -1;
+			continue;
 		}
-		s = s[0:l] + rep + s[r:];
-		start = l + len rep;
-		if(r == l)
-			start++;
-	} while (c.gfl);
-	return (true, s);
+		out += s[start:l] + replacement(c.rhs, s, m);
+		done = true;
+		start = last = r;
+		if (!c.gfl)
+			break;
+	}
+	if (!done)
+		return (false, s);
+	sflag = true;
+	return (true, out + s[start:]);
 }
 
+replacement(rhs, s: string, m: array of (int, int)): string
+{
+	rep := "";
+	for (i := 0; i < len rhs; i++) {
+		if (rhs[i] != '\\') {
+			rep[len rep] = rhs[i];
+			continue;
+		}
+		i++;
+		case rhs[i] {
+		'0' to '9' =>
+			n := rhs[i] - '0';
+			# elide if too big, or a part that took no part
+			if (n < len m) {
+				(beg, end) := m[n];
+				if (beg >= 0)
+					rep += s[beg:end];
+			}
+		'n' =>
+			rep[len rep] = '\n';
+		* =>
+			rep[len rep] = rhs[i];
+		}
+	}
+	return rep;
+}
+
+# The next line of the files in turn.  The character after it is read
+# with it, from the next file that has one, so that $ is the last line
+# of them all.
 gline() : (string, int)
 {
-	if (infile == nil && opendatafile() < 0)
-		return (nil, -1);
-
+	if (!reading) {
+		reading = true;
+		peekc = nextc();
+	}
+	if (openerr != nil)
+		fatal(openerr);
 	sflag = false;
+	if (peekc < 0)
+		return (nil, -1);
 	lnum++;
 
 	s := "";
-	do {
-		c := peekc;
-		if (c == 0)
-			c = infile.getc();
-		for (; c != bufio->EOF; c = infile.getc()) {
-			if (c == '\n') {
-				if ((peekc = infile.getc()) == bufio->EOF)
-					if (fhead == 0)
-						dolflag = 1;
-				return (s, 1);
-			}
-			s[len s] = c;
-		}
-		if (len s != 0) {
-			peekc = bufio->EOF;
-			if (fhead == 0)
-				dolflag = 1;
-			return (s, 1);
-		}
-		peekc = 0;
-		infile = nil;			
-	} while (opendatafile() > 0);
-	infile = nil;
-	return (nil, -1);
+	for (c := peekc; c >= 0 && c != '\n'; c = infile.getc())
+		s[len s] = c;
+	if (c < 0)
+		infile = nil;
+	peekc = nextc();
+	if (peekc < 0 && openerr == nil)
+		dolflag = 1;
+	return (s, 1);
+}
+
+# A file that cannot be opened is reported when its first line is
+# wanted, after the line before it has been dealt with.
+nextc() : int
+{
+	for (;;) {
+		if (infile == nil && opendatafile() < 0)
+			return bufio->EOF;
+		if ((c := infile.getc()) >= 0)
+			return c;
+		infile = nil;
+	}
 }
 
 opendatafile() : int
@@ -891,13 +932,15 @@ opendatafile() : int
 		return -1;
 	if (hd files != nil) {
 		if ((infile = bufio->open(hd files, bufio->OREAD)) == nil)
-			fatal(sys->sprint("can't open '%s'", hd files));
+			openerr = sys->sprint("can't open '%s'", hd files);
 	}
 	else if ((infile = bufio->fopen(sys->fildes(0), bufio->OREAD)) == nil)
-		fatal("can't buffer stdin");
+		openerr = "can't buffer stdin";
 
 	files = tl files;
-	return 1;	
+	if (infile == nil)
+		return -1;
+	return 1;
 }
 
 dbg(s: string)

@@ -1,0 +1,2 @@
+run	"basename a/b.c .c; basename -d a/b.c; cleanname a//b/../c"
+out	"b\na\na/c\n"

@@ -20,6 +20,7 @@ include "bufio.m";
 include "sexprs.m";
 
 Maxtoken: con 1024*1024;	# should be more than enough
+Maxdepth: con 512;	# how deep lists may nest: parseitem calls itself for each
 
 Syntax: exception(string, big);
 Here: con big -1;
@@ -33,12 +34,13 @@ Rd: adt[T]
 	}
 {
 	t:	T;
+	depth:	int;
 
 	parseitem:	fn(rd: self ref Rd[T]): ref Sexp raises (Syntax);
 	ws:	fn(rd: self ref Rd[T]): int;
 	simplestring:	fn(rd: self ref Rd[T], c: int, hint: string): ref Sexp raises (Syntax);
 	toclosing:	fn(rd: self ref Rd[T], c: int): string raises (Syntax);
-	unquote:	fn(rd: self ref Rd[T]): string raises (Syntax);
+	unquote:	fn(rd: self ref Rd[T]): array of byte raises (Syntax);
 };
 
 init()
@@ -61,7 +63,7 @@ Sexp.read[T](t: T): (ref Sexp, string)
 	}
 {
 	{
-		rd := ref Rd[T](t);
+		rd := ref Rd[T](t, 0);
 		e := rd.parseitem();
 		return (e, nil);
 	}exception e {
@@ -77,8 +79,12 @@ Sexp.parse(s: string): (ref Sexp, string, string)
 {
 	f := bufio->sopen(s);
 	(e, diag) := Sexp.read(f);
+	# the offset is in bytes, and s may have characters of several
+	b := array of byte s;
 	pos := int f.offset();
-	return (e, s[pos:], diag);
+	if(pos > len b)
+		pos = len b;
+	return (e, string b[pos:], diag);
 }
 
 Sexp.unpack(a: array of byte): (ref Sexp, array of byte, string)
@@ -101,9 +107,13 @@ Rd[T].parseitem(rd: self ref Rd[T]): ref Sexp raises (Syntax)
 			a := rd.toclosing('}');
 			f := bufio->aopen(base64->dec(a));
 			ht: type Rd[ref Iobuf];
-			nr := ref ht(f);
+			if(rd.depth >= Maxdepth)
+				raise Syntax("nested too deep", p0);
+			nr := ref ht(f, rd.depth+1);
 			return nr.parseitem();
 		'(' =>
+			if(++rd.depth > Maxdepth)
+				raise Syntax("nested too deep", p0);
 			lists: list of ref Sexp;
 			while((c = rd.ws()) != ')'){
 				if(c < 0)
@@ -116,6 +126,7 @@ Rd[T].parseitem(rd: self ref Rd[T]): ref Sexp raises (Syntax)
 			lists = nil;
 			for(; rl != nil; rl = tl rl)
 				lists = hd rl :: lists;
+			rd.depth--;
 			return ref Sexp.List(lists);
 		'[' =>
 			# display hint
@@ -129,6 +140,13 @@ Rd[T].parseitem(rd: self ref Rd[T]): ref Sexp raises (Syntax)
 			pick r := e {
 			String =>
 				return rd.simplestring(rd.ws(), r.s);
+			Binary =>
+				# text with characters that are not a token's, which
+				# pack writes as bytes
+				h := string r.data;
+				if(!same(array of byte h, r.data))
+					raise Syntax("illegal display hint", Here);
+				return rd.simplestring(rd.ws(), h);
 			* =>
 				raise Syntax("illegal display hint", Here);
 			}
@@ -160,16 +178,21 @@ Rd[T].simplestring(rd: self ref Rd[T], c: int, hint: string): ref Sexp raises (S
 	if(c >= '0' && c <= '9'){
 		for(dec = 0; c >= '0' && c <= '9'; c = rd.t.getb()){
 			dec = dec*10 + c-'0';
+			if(dec > Maxtoken)	# before it can wrap
+				raise Syntax("implausible token length", Here);
 			decs[len decs] = c;
 		}
-		if(dec < 0 || dec > Maxtoken)
-			raise Syntax("implausible token length", Here);
 	}
 	{
 		case c {
 		'"' =>
-			text := rd.unquote();
-			return ref Sexp.String(text, hint);
+			# The bytes are text if they are UTF-8.  Each was taken for
+			# a character, so é was two, and four bytes when packed.
+			a := rd.unquote();
+			text := string a;
+			if(same(array of byte text, a))
+				return ref Sexp.String(text, hint);
+			return ref Sexp.Binary(a, hint);
 		'|' =>
 			return sform(base64->dec(rd.toclosing(c)), hint);
 		'#' =>
@@ -234,9 +257,10 @@ hex(c: int): int
 	return -1;
 }
 
-Rd[T].unquote(rd: self ref Rd[T]): string raises (Syntax)
+Rd[T].unquote(rd: self ref Rd[T]): array of byte raises (Syntax)
 {
-	os: string;
+	os := array[64] of byte;
+	n := 0;
 
 	p0 := rd.t.offset();
 	while((c := rd.t.getb()) != '"'){
@@ -246,7 +270,7 @@ Rd[T].unquote(rd: self ref Rd[T]): string raises (Syntax)
 			e0 := rd.t.offset();
 			c = rd.t.getb();
 			if(c < 0)
-				break;
+				raise Syntax("unclosed quoted string", p0);
 			case c {
 			'\r' =>
 				c = rd.t.getb();
@@ -291,9 +315,24 @@ Rd[T].unquote(rd: self ref Rd[T]): string raises (Syntax)
 				;	# as-is
 			}
 		}
-		os[len os] = c;
+		if(n == len os){
+			b := array[2*n] of byte;
+			b[0:] = os;
+			os = b;
+		}
+		os[n++] = byte c;
 	}
-	return os;
+	return os[0:n];
+}
+
+same(a, b: array of byte): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
 }
 
 hintlen(s: string): int
@@ -475,8 +514,16 @@ esc(c: int): string
 	'\r' =>	return "\\r";
 	'\v' =>	return "\\v";
 	* =>
-		if(c < ' ' || c >= 16r7F)
-			return sys->sprint("\\x%.2ux", c & 16rFF);
+		if(c < ' ' || c >= 16r7F){
+			# the bytes of its UTF-8: it was the low eight bits of c
+			t: string;
+			t[0] = c;
+			a := array of byte t;
+			v: string;
+			for(i := 0; i < len a; i++)
+				v += sys->sprint("\\x%.2ux", int a[i]);
+			return v;
+		}
 	}
 	return nil;
 }
@@ -577,12 +624,30 @@ Sexp.astext(e: self ref Sexp): string
 	}
 }
 
+# a string's bytes and hint; no bytes for a list
+bytes(e: ref Sexp): (array of byte, string)
+{
+	pick s := e {
+	String =>
+		return (array of byte s.s, s.hint);
+	Binary =>
+		return (s.data, s.hint);
+	}
+	return (nil, nil);
+}
+
 Sexp.eq(e1: self ref Sexp, e2: ref Sexp): int
 {
 	if(e1 == e2)
 		return 1;
-	if(e1 == nil || e2 == nil || tagof e1 != tagof e2)
+	if(e1 == nil || e2 == nil)
 		return 0;
+	if(tagof e1 != tagof e2){
+		# equal if the bytes are, whether they were read as text or not
+		(a1, h1) := bytes(e1);
+		(a2, h2) := bytes(e2);
+		return a1 != nil && a2 != nil && h1 == h2 && same(a1, a2);
+	}
 	pick s1 := e1 {
 	List =>
 		pick s2 := e2 {
@@ -604,12 +669,7 @@ Sexp.eq(e1: self ref Sexp, e2: ref Sexp): int
 	Binary =>
 		pick s2 := e2 {
 		Binary =>
-			if(len s1.data != len s2.data || s1.hint != s2.hint)
-				return 0;
-			for(i := 0; i < len s1.data; i++)
-				if(s1.data[i] != s2.data[i])
-					return 0;
-			return 1;
+			return s1.hint == s2.hint && same(s1.data, s2.data);
 		}
 	}
 	return 0;

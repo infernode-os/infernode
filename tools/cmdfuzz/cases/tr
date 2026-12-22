@@ -1,0 +1,19 @@
+# a backslash and a character that is no digit: the character was read twice
+run	"tr '\\-x' ab"
+in	"-x\n"
+out	"ab\n"
+# -c: past string1's largest character, what string2 ran out at; it wrote byte ff
+run	"tr -c a-z X"
+in	"aé日b"
+out	"aXXb"
+run	"tr -cs A-Za-z '\n'"
+in	"one, two -- 3\n"
+out	"one\ntwo\n"
+# a range with nothing in it, then a range
+run	"tr '\\\\-\\\\-c' z"
+in	"\\abcd"
+out	"zzzzd"
+# an escape, then a backslash
+run	"tr -d '\\142\\\\-cca'"
+in	"yCC"
+out	"yCC"

@@ -1,0 +1,2 @@
+run	"load string; echo ${len abc} ${slice 1 end abc}"
+out	"3 bc\n"

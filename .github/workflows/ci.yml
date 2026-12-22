@@ -876,6 +876,23 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run command fuzzing (kept cases, fixed seeds)
+      run: |
+        # The commands scripts rely on (tools/cmdfuzz): the faults mended,
+        # then random cases of each kind that has some, held to models of
+        # the manual pages and to Python's libraries.
+        python3 tools/cmdfuzz/cmdfuzz -c -m="-c0;-c1"
+        python3 tools/cmdfuzz/cmdfuzz -G -n 1000 -s 1 -j 2 -m="-c0;-c1"
+
+    - name: Keep cmdfuzz's failures
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linux-cmdfuzz-failures
+        path: tmp/cmdfuzz/fail/
+        if-no-files-found: ignore
+        retention-days: 14
+
     - name: Run cpu(1) session lifetime test
       run: |
         # A cpu session ends when its command does, or when its caller
@@ -942,7 +959,7 @@ jobs:
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
               cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
-              websocket_test slack9p_test
+              websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
               amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test

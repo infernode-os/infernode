@@ -215,6 +215,19 @@ testArithmetic(t: ref T)
 	t.assertseq(result, "60\n", "sum of field 1");
 }
 
+# A field with a fraction is that number in arithmetic and comparison
+testFraction(t: ref T)
+{
+	result := runawk("{s+=$1; if($1+0 > m) m = $1+0} END{print s, m, $1*2}" :: nil, "1.5\n2.75\n.5\n12\n");
+	if(result == nil) {
+		t.skip("cannot run awk");
+		return;
+	}
+	t.assertseq(result, "16.75 12 24\n", "fields with fractions");
+	result = runawk("{print $1+0, $2+0, $3+0}" :: nil, "2.5e1 -0.25 7x\n");
+	t.assertseq(result, "25 -0.25 7\n", "exponent, sign, a number's prefix");
+}
+
 # Test NF (number of fields)
 testNF(t: ref T)
 {
@@ -485,6 +498,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Begin", testBegin);
 	run("EndNR", testEndNR);
 	run("Arithmetic", testArithmetic);
+	run("Fraction", testFraction);
 	run("NF", testNF);
 	run("VarAssign", testVarAssign);
 	run("IfElse", testIfElse);

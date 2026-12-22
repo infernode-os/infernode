@@ -182,6 +182,37 @@ testNoPathRequest(t: ref T)
 	t.assertseq(u.tostring(), "https://us.cnn.com/?hpt=header", "as a string");
 }
 
+same(t: ref T, s: string)
+{
+	u := url->makeurl(s);
+	if(u == nil){
+		t.error(s + " refused");
+		return;
+	}
+	t.assertseq(u.tostring(), s, "written as it was");
+	v := url->makeurl(u.tostring());
+	t.assertseq(v.host, u.host, "the host of " + s + " read again");
+	t.assertseq(v.path, u.path, "the path of " + s + " read again");
+}
+
+# A URL written by tostring and read again names the same place.  One with no
+# host and a path that begins with a slash was written http://evil/x, whose
+# host is evil; file:x was file://localhostx.
+testWritten(t: ref T)
+{
+	same(t, "http:////evil/x");
+	same(t, "////evil/x");
+	same(t, "file:x");
+	same(t, "file://localhost/x");
+	same(t, "http://:pw@h/x");
+	same(t, "http://u@/x");
+	same(t, "http://[::1]:80/x");
+	same(t, "file://[::1]/x");
+	same(t, "mailto:a@b");
+	u := url->makeurl("http:////evil/x");
+	t.assertseq(u.host, "", "http:////evil/x has no host");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -203,6 +234,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("AuthorityChars", testAuthorityChars);
 	run("DotSegments", testDotSegments);
 	run("SchemeRelative", testSchemeRelative);
+	run("Written", testWritten);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

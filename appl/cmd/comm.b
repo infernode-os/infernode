@@ -54,31 +54,31 @@ init(nil: ref Draw->Context, args: list of string)
 
 	ib1 := openfil(hd args);
 	ib2 := openfil(hd tl args);
-	if((lb1 := ib1.gets('\n')) == nil){
-		if((lb2 := ib2.gets('\n')) == nil)
+	if((lb1 := getline(ib1)) == nil){
+		if((lb2 := getline(ib2)) == nil)
 			exit;
 		copy(ib2, lb2, 2);
 	}
-	if((lb2 := ib2.gets('\n')) == nil)
+	if((lb2 := getline(ib2)) == nil)
 		copy(ib1, lb1, 1);
 	for(;;)
 		case compare(lb1, lb2) {
 		0 =>
 			wr(lb1, 3);
-			if((lb1 = ib1.gets('\n')) == nil){
-				if((lb2 = ib2.gets('\n')) == nil)
+			if((lb1 = getline(ib1)) == nil){
+				if((lb2 = getline(ib2)) == nil)
 					exit;
 				copy(ib2, lb2, 2);
 			}
-			if((lb2 = ib2.gets('\n')) == nil)
+			if((lb2 = getline(ib2)) == nil)
 				copy(ib1, lb1, 1);
 		1 =>
 			wr(lb1, 1);
-			if((lb1 = ib1.gets('\n')) == nil)
+			if((lb1 = getline(ib1)) == nil)
 				copy(ib2, lb2, 2);
 		2 =>
 			wr(lb2, 2);
-			if((lb2 = ib2.gets('\n')) == nil)
+			if((lb2 = getline(ib2)) == nil)
 				copy(ib1, lb1, 1);
 		}
 }
@@ -93,20 +93,27 @@ copy(ibuf: ref Iobuf, lbuf: string, n: int)
 {
 	do
 		wr(lbuf, n);
-	while((lbuf = ibuf.gets('\n')) != nil);
+	while((lbuf = getline(ibuf)) != nil);
 	exit;
 }
 
+# a last line without a newline is the same line as one that has it
+getline(b: ref Iobuf): string
+{
+	s := b.gets('\n');
+	if(s != nil && s[len s-1] != '\n')
+		s[len s] = '\n';
+	return s;
+}
+
+# the lines without their newlines: a tab, or any control below
+# newline, sorted before the line's end
 compare(a: string, b: string): int
 {
-	for(i := 0; i < len a; i++){
-		if(i >= len b || a[i] < b[i])
-			return 1;
-		if(a[i] != b[i])
-			return 2;
-	}
-	if(i == len b)
+	if(a == b)
 		return 0;
+	if(a[0:len a-1] < b[0:len b-1])
+		return 1;
 	return 2;
 }
 

@@ -56,7 +56,7 @@ fi
 # to mk as COMMAND-LINE vars so they survive mkconfig's SYSTARG reassign
 # (same trick as the Android driver).
 : "${IOSSDK:=iphonesimulator}"
-: "${IOSMIN:=14.0}"
+: "${IOSMIN:=15.0}"
 case "$IOSSDK" in
     iphonesimulator) : "${IOSTRIPLE:=arm64-apple-ios${IOSMIN}-simulator}" ;;
     iphoneos)        : "${IOSTRIPLE:=arm64-apple-ios${IOSMIN}}" ;;
@@ -70,19 +70,25 @@ if ! xcrun --sdk "$IOSSDK" --show-sdk-path >/dev/null 2>&1; then
 fi
 
 # --- Host mk + limbo -------------------------------------------------------
-if [ ! -x "$ROOT/MacOSX/arm64/bin/mk" ]; then
+# Built for the Mac this runs on (MacOSX/arm64 or MacOSX/amd64).
+# macOS's bash 3.2 can't parse a case pattern's ")" inside $(...), so use if.
+if [ -z "${HOSTOBJ:-}" ]; then
+	if [ "$(uname -m)" = x86_64 ]; then HOSTOBJ=amd64; else HOSTOBJ=arm64; fi
+fi
+HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
+if [ ! -x "$HOSTBIN/mk" ]; then
     echo "ERROR: host mk not built. Run ./makemk.sh + the macOS build first." >&2
     exit 1
 fi
-if [ ! -x "$ROOT/MacOSX/arm64/bin/limbo" ]; then
-    echo "WARNING: host limbo not at MacOSX/arm64/bin/limbo." >&2
+if [ ! -x "$HOSTBIN/limbo" ]; then
+    echo "WARNING: host limbo not at $HOSTBIN/limbo." >&2
     echo "  Some appl/ builds compiling .b -> .dis may need it." >&2
 fi
 
-MK="$ROOT/MacOSX/arm64/bin/mk"
+MK="$HOSTBIN/mk"
 MKARGS="SYSTARG=iOS OBJTYPE=arm64 IOSSDK=$IOSSDK IOSTRIPLE=$IOSTRIPLE IOSMIN=$IOSMIN"
 
-export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+export PATH="$HOSTBIN:$PATH"
 mkdir -p "$ROOT/iOS/arm64/bin" "$ROOT/iOS/arm64/lib"
 
 echo "ROOT=$ROOT"

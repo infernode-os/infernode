@@ -1800,7 +1800,7 @@ quote(s: string, glob: int): string
 	for (i := 0; i < len s; i++) {
 		case s[i] {
 		'{' or '}' or '(' or ')' or '`' or '&' or ';' or '=' or '>' or '<' or '#' or
-		'|' or '*' or '[' or '?' or '$' or '^' or ' ' or '\t' or '\n' or '\r' =>
+		'|' or '*' or '[' or '?' or '$' or '^' or ' ' or '\t' or '\n' or '\r' or '"' =>
 			needquote = 1;
 		'\'' =>
 			t[len t] = '\'';

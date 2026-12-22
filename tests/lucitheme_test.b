@@ -88,7 +88,7 @@ testBrimstoneColors(t: ref T)
 
 	# Core UI colours
 	t.asserteq(th.bg,     int 16r080808FF, "bg is near-black (0x080808FF)");
-	t.asserteq(th.border, int 16r131313FF, "border is near-black (0x131313FF)");
+	t.asserteq(th.border, int 16r242424FF, "border is the brimstone file's (0x242424FF)");
 	t.asserteq(th.accent, int 16rE8553AFF, "accent is orange (0xE8553AFF)");
 	t.asserteq(th.text,   int 16rCCCCCCFF, "text is light grey (0xCCCCCCFF)");
 
@@ -96,7 +96,7 @@ testBrimstoneColors(t: ref T)
 	t.asserteq(th.editbg,     int 16r0D0D0DFF, "editbg is near-black (0x0D0D0DFF)");
 	t.asserteq(th.edittext,   int 16rCCCCCCFF, "edittext is light grey (0xCCCCCCFF)");
 	t.asserteq(th.editcursor, int 16rE8553AFF, "editcursor is orange/accent (0xE8553AFF)");
-	t.asserteq(th.red,        int 16rAA4444FF, "red is muted red (0xAA4444FF)");
+	t.asserteq(th.red,        int 16rCC5555FF, "red reads as text (0xCC5555FF)");
 
 	# wmclient now draws a single subdued border using th.windowborder
 	# regardless of focus state.  Brimstone default sits between bg and
@@ -228,7 +228,7 @@ testGlendaShipped(t: ref T)
 	# acme's body and rio's menus, as allocimagemix makes them
 	t.asserteq(th.editbg, int 16rFFFFEAFF, "body: Paleyellow over White");
 	t.asserteq(th.menubg, int 16rEAFFEAFF, "menu: Palegreen over White");
-	t.asserteq(th.menuhilit, int 16r448844FF, "menu highlight: DDarkgreen");
+	t.asserteq(th.menuhilit, int 16r427F42FF, "menu highlight: DDarkgreen, a step darker for its text (theme_roles_test)");
 	t.asserteq(th.border, int 16r8888CCFF, "tag border: DPurpleblue");
 }
 

@@ -8,12 +8,12 @@
 # over live ones.  From there an image freed inside another block
 # ("alloc:D2B ... in image"), the allocator faulted, a bus error on ARM;
 # only once the pool was full enough to compact, so on heavy pages and
-# not on others (tools/charon-fuzz found it on a page of large images).
+# not on others (tools/page-fuzz found it on a page of large images).
 #
 # Runs tests/imgpool_compact.dis over eight seeds, each in an emulator
 # with a 48M image pool of its own.  Before the fix five of the eight
 # failed: seeds 1, 3, 6 and 8 ended the emulator (6 with "alloc:D2B ...
-# in image", as charon-fuzz saw it) and seed 2 read back another
+# in image", as page-fuzz saw it) and seed 2 read back another
 # colour.  IMGPOOL_EMU runs another emulator.
 #
 . "$(dirname "$0")/common.sh"

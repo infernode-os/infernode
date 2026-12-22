@@ -58,7 +58,7 @@ sel_pid:	string;		# pid of selected row, or "" for none
 lastbtn1:	int;
 scroll:		int;		# top row index displayed
 
-bgcolor, textcol, dimcol, headcol, bordercol, selcol, killcol: ref Image;
+bgcolor, textcol, dimcol, headcol, bordercol, selcol, seltextcol, killcol: ref Image;
 
 PAD:	con 10;
 HDRH:	con 28;
@@ -92,7 +92,8 @@ loadcolors()
 		dimcol    = display_g.color(th.dim);
 		headcol   = display_g.color(th.accent);
 		bordercol = display_g.color(th.border);
-		selcol    = display_g.color(th.menuhilit);
+		selcol    = display_g.color(th.selbg);
+		seltextcol = display_g.color(th.seltext);
 		killcol   = display_g.color(th.red);
 	} else {
 		bgcolor   = display_g.color(int 16r1A1A2EFF);
@@ -101,6 +102,7 @@ loadcolors()
 		headcol   = display_g.color(int 16r60A5FAFF);
 		bordercol = display_g.color(int 16r333355FF);
 		selcol    = display_g.color(int 16r2A2A4EFF);
+		seltextcol = textcol;
 		killcol   = display_g.color(int 16rFF4444FF);
 	}
 }
@@ -160,16 +162,19 @@ draw(dst: ref Image)
 	for(i := 0; i < visible && scroll + i < len rows; i++) {
 		row := rows[scroll + i];
 		y := bodyy + i * ROWH;
-		# Selection highlight.
-		if(row.pid == sel_pid)
+		# Selection highlight: the selected row all in the selection's text
+		(tc, dc) := (textcol, dimcol);
+		if(row.pid == sel_pid){
 			dst.draw(Rect((r_g.min.x + 2, y - 2),
 				(r_g.max.x - 2, y + ROWH - 2)),
 				selcol, nil, (0, 0));
-		dst.text(Point(cols[0], y), textcol, (0, 0), font_g, row.pid);
-		dst.text(Point(cols[1], y), textcol, (0, 0), font_g, row.state);
-		dst.text(Point(cols[2], y), textcol, (0, 0), font_g, row.cpu);
-		dst.text(Point(cols[3], y), textcol, (0, 0), font_g, row.size);
-		dst.text(Point(cols[4], y), dimcol,  (0, 0), font_g, row.mod);
+			(tc, dc) = (seltextcol, seltextcol);
+		}
+		dst.text(Point(cols[0], y), tc, (0, 0), font_g, row.pid);
+		dst.text(Point(cols[1], y), tc, (0, 0), font_g, row.state);
+		dst.text(Point(cols[2], y), tc, (0, 0), font_g, row.cpu);
+		dst.text(Point(cols[3], y), tc, (0, 0), font_g, row.size);
+		dst.text(Point(cols[4], y), dc,  (0, 0), font_g, row.mod);
 	}
 }
 

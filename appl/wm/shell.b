@@ -94,7 +94,7 @@ LOWAT:	con 1500;	# amount to reduce to after high water
 MAXHIST:	con 100;	# lines kept for ^p and ^n
 
 Name:	con "Shell";
-SHFONT:	con "/fonts/combined/unicode.14.font";
+SHFONT:	con "/fonts/combined/gomono.14.font";
 
 Rdreq: adt
 {
@@ -163,7 +163,7 @@ nhist := 0;
 histpos := -1;
 
 # the theme's colours, as Tk takes them
-c_bg, c_fg, c_hold, c_sel: string;
+c_bg, c_fg, c_hold, c_sel, c_seltext: string;
 
 lastcaret := "";
 themepgrp := -1;
@@ -277,11 +277,10 @@ typed(t: ref Tk->Toplevel, c: string)
 	# a key that is not a character (an arrow, a function key)
 	# goes to a program reading raw, and otherwise types nothing
 	spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
-	# typed with the caret in the output (a tap put it there): it goes
-	# on the command line, as a terminal's does, not into the output,
-	# where it was never sent (a phone has no End key to get back)
-	if(char != ESC && !spec)
-		toinput(t);
+	# typed where the caret is, in old output too: a line there is
+	# edited in place and sent by selecting it and the menu's send.
+	# Do not move the caret to the command line here (c92b5c73 did,
+	# for a phone with no End key, and took that editing away).
 	if(char != ESC && !spec)
 		cut(t, 1);
 	if(rawon){
@@ -614,21 +613,22 @@ loadcolors()
 {
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme == nil){
-		(c_bg, c_fg, c_hold, c_sel) =
-			("#FFFDF6FF", "#333333FF", "#000099FF", "#B4D5FEFF");
+		(c_bg, c_fg, c_hold, c_sel, c_seltext) =
+			("#FFFFFFFF", "#000000FF", "#000099FF", "#CCCCCCFF", "#000000FF");
 		return;
 	}
 	th := lucitheme->gettheme();
 	c_bg = col(th.editbg);
 	c_fg = col(th.edittext);
 	c_hold = col(th.edithold);
-	c_sel = col(th.menuhilit);
+	c_sel = col(th.selbg);
+	c_seltext = col(th.seltext);
 }
 
 # The text in the theme's colours, as Xenith's body takes them: its
-# text on its background, a selection in menuhilit with the text as
-# it was, and no dimming without the keyboard; edithold while holding
-# (Xenith has no hold).  The text widget is coloured here, not left to
+# text on its background, the theme's selection (selbg, seltext), and
+# no dimming without the keyboard; edithold while holding (Xenith has
+# no hold).  The text widget is coloured here, not left to
 # Tk's defaults, as Tk keeps colours an app sets through a switch.
 setcols(t: ref Tk->Toplevel)
 {
@@ -637,10 +637,10 @@ setcols(t: ref Tk->Toplevel)
 		fgcol = c_hold;
 	cmd(t, ". configure -background "+c_bg);
 	cmd(t, ".ft.t configure -background "+c_bg+" -foreground "+fgcol+
-		" -selectbackground "+c_sel+" -selectforeground "+fgcol);
+		" -selectbackground "+c_sel+" -selectforeground "+c_seltext);
 	# the sel tag is what Tk draws a selection with, and it keeps the
 	# colours it was made with (the first theme's accent) otherwise
-	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+fgcol);
+	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+c_seltext);
 }
 
 # The window is done: the shell has gone, and everything that held its
@@ -1004,16 +1004,6 @@ paste(t: ref Tk->Toplevel)
 	}else{
 		cmd(t, ".ft.t insert insert '"+snarf);
 		cmd(t, ".ft.t tag add sel insert-"+string len snarf+"chars insert");
-	}
-}
-
-# The caret before the output point: to the end, the selection dropped
-# (typing replaces a selection, and one in the output was the output)
-toinput(t: ref Tk->Toplevel)
-{
-	if(cmd(t, ".ft.t compare insert < outpoint") == "1"){
-		cmd(t, ".ft.t tag remove sel 1.0 end");
-		cmd(t, ".ft.t mark set insert end");
 	}
 }
 

@@ -8,9 +8,9 @@
 # Python as the client before this one made it; auth/factotum -S, given
 # the password, logs in, reads the file, moves the account to version 6
 # (PBKDF2-HMAC-SHA-384) and writes the file again as SGCM3; a second
-# factotum then logs in at version 6 and reads the same keys.  All of
-# it with CNSA mode on from the start: the move is over version 5's
-# exchange, which is CNSA's (0.11.1 refused it).
+# factotum then logs in at version 6 and reads the same keys.  The move
+# is over version 5's exchange, which is CNSA's (once a mode, which
+# 0.11.1 refused it in; now it is the only form).
 #
 # Skips (exit 77) with no emulator or no Python cryptography.
 #
@@ -24,7 +24,7 @@ G="/tmp/secstore_migrate.$$"
 rm -rf "$D"
 mkdir -p "$D"
 trap 'rm -rf "$D"' EXIT
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 rc=0
 ok() { echo "PASS: $1"; }
 bad() { echo "FAIL: $1"; rc=1; }
@@ -54,28 +54,27 @@ head -c 5 "$D/store/mover/factotum" | grep -q SGCM2 && ok "its key file in SGCM2
 
 run() {
 	cat > "$D/run.sh" <<INFERNO
-load std
+load std expr
+run /tests/inferno/serveon.rc
 $1
-auth/secstored -s $G/store -a 'tcp!127.0.0.1!$PORT' &
-sleep 2
-auth/factotum -S 'tcp!127.0.0.1!$PORT' -P oldpassword1 -u mover
+fn secsrv { auth/secstored -s $G/store -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -P oldpassword1 -u mover
 sleep 2
 echo KEYS \`{cat /mnt/factotum/ctl}
 echo '--- done ---'
+echo halt > /dev/sysctl
 INFERNO
 	with_timeout 180 "$EMU" -r"$ROOT" -c1 sh "$G/run.sh" < /dev/null 2>&1
 }
 
-# CNSA mode on from the start, as a user who turned it on after
-# updating has it (0.11.1 refused this account, the login screen saying
-# "log in once outside it"): moved over version 5's exchange, which is
-# CNSA's (ML-KEM-1024, SHA-384, AES-256), its keys read, its file
-# written again as SGCM3
-OUT1=$(run 'echo 1 > /env/cnsamode')
-echo "$OUT1" | grep -q '^KEYS .*service=moved-keys' && ok "in CNSA mode factotum reads the SGCM2 file with the password" || bad "factotum in CNSA mode: $(echo "$OUT1" | grep -v fsqid | tail -4 | tr '\n' '|' | cut -c1-240)"
+# moved over version 5's exchange, which is CNSA's (ML-KEM-1024,
+# SHA-384, AES-256), its keys read, its file written again as SGCM3
+OUT1=$(run '')
+echo "$OUT1" | grep -q '^KEYS .*service=moved-keys' && ok "factotum reads the SGCM2 file with the password" || bad "factotum: $(echo "$OUT1" | grep -v fsqid | tail -4 | tr '\n' '|' | cut -c1-240)"
 [ "$(awk '{print $1}' "$D/store/mover/PAK" | sort -u)" = secstore6 ] && ok "the account is at version 6 alone" || bad "PAK is $(awk '{print $1}' "$D/store/mover/PAK" | tr '\n' ' ')"
 head -c 5 "$D/store/mover/factotum" | grep -q SGCM3 && ok "the key file is written again as SGCM3" || bad "the key file is $(head -c 5 "$D/store/mover/factotum")"
 
-OUT2=$(run 'echo 1 > /env/cnsamode')
-echo "$OUT2" | grep -q '^KEYS .*service=moved-keys' && ok "and once moved, in CNSA mode too, a factotum reads the same keys" || bad "after the move: $(echo "$OUT2" | grep -v fsqid | tail -4 | tr '\n' '|' | cut -c1-240)"
+OUT2=$(run '')
+echo "$OUT2" | grep -q '^KEYS .*service=moved-keys' && ok "and once moved, a factotum reads the same keys" || bad "after the move: $(echo "$OUT2" | grep -v fsqid | tail -4 | tr '\n' '|' | cut -c1-240)"
 exit $rc

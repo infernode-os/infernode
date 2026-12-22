@@ -989,74 +989,6 @@ osmillisec(void)
 	return GetTickCount();
 }
 
-#define SEC2MIN 60L
-#define SEC2HOUR (60L*SEC2MIN)
-#define SEC2DAY (24L*SEC2HOUR)
-
-/*
- *  days per month plus days/year
- */
-static	int	dmsize[] =
-{
-	365, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-};
-static	int	ldmsize[] =
-{
-	366, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-};
-
-/*
- *  return the days/month for the given year
- */
-static int*
-yrsize(int yr)
-{
-	/* a leap year is a multiple of 4, excluding centuries
-	 * that are not multiples of 400 */
-	if( (yr % 4 == 0) && (yr % 100 != 0 || yr % 400 == 0) )
-		return ldmsize;
-	else
-		return dmsize;
-}
-
-static long
-tm2sec(SYSTEMTIME *tm)
-{
-	long secs;
-	int i, *d2m;
-
-	secs = 0;
-
-	/*
-	 *  seconds per year
-	 */
-	for(i = 1970; i < tm->wYear; i++){
-		d2m = yrsize(i);
-		secs += d2m[0] * SEC2DAY;
-	}
-
-	/*
-	 *  seconds per month
-	 */
-	d2m = yrsize(tm->wYear);
-	for(i = 1; i < tm->wMonth; i++)
-		secs += d2m[i] * SEC2DAY;
-
-	/*
-	 * secs in last month
-	 */
-	secs += (tm->wDay-1) * SEC2DAY;
-
-	/*
-	 * hours, minutes, seconds
-	 */
-	secs += tm->wHour * SEC2HOUR;
-	secs += tm->wMinute * SEC2MIN;
-	secs += tm->wSecond;
-
-	return secs;
-}
-
 /*
  * Return the time since the epoch in microseconds
  * The epoch is defined at 1 Jan 1970
@@ -1064,12 +996,22 @@ tm2sec(SYSTEMTIME *tm)
 vlong
 osusectime(void)
 {
-	SYSTEMTIME tm;
-	vlong secs;
+	FILETIME ft;
+	ULARGE_INTEGER u;
 
-	GetSystemTime(&tm);
-	secs = tm2sec(&tm);
-	return secs * 1000000 + tm.wMilliseconds * 1000;
+	/*
+	 * To the microsecond: GetSystemTime's milliseconds advance a
+	 * whole one (or 15.6) at a time, and the scheduler times a
+	 * slice of some tens of microseconds with this clock
+	 * (emu/port/dis.c:/^vmachine): it read 0 or 1000 and nothing
+	 * between, so a Prog's count was cut to a quarter, or a
+	 * sixtieth, whenever a tick fell inside its slice.  A FILETIME
+	 * is 100 ns units since 1601.
+	 */
+	GetSystemTimePreciseAsFileTime(&ft);
+	u.LowPart = ft.dwLowDateTime;
+	u.HighPart = ft.dwHighDateTime;
+	return (vlong)((u.QuadPart - 116444736000000000ULL) / 10);
 }
 
 vlong

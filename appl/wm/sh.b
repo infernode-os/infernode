@@ -284,11 +284,10 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		# a key that is not a character (an arrow, a function key)
 		# goes to a program reading raw, and otherwise types nothing
 		spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
-		# typed with the caret in the output (a tap put it there): it goes
-		# on the command line, as a terminal's does, not into the output,
-		# where it was never sent (a phone has no End key to get back)
-		if(char != ESC && !spec)
-			toinput(t);
+		# typed where the caret is, in old output too: a line there is
+		# edited in place and sent by selecting it and the menu's send.
+		# Do not move the caret to the command line here (c92b5c73 did,
+		# for a phone with no End key, and took that editing away).
 		if(char != ESC && !spec)
 			cut(t, 1);
 		if(rawon){
@@ -516,27 +515,28 @@ setholding(t: ref Tk->Toplevel, hold: int)
 }
 
 # The text in the theme's colours (read again each time, so a theme
-# switch is followed): its text with the keyboard, editunfocused
-# without, edithold while holding.  They were rio's black, grey and
-# blues, black on a dark theme's background.
+# switch is followed), as wm/shell's: the editor's ground and text with
+# the keyboard, editunfocused without, edithold while holding, and the
+# theme's selection.  Without the theme, a rio window's: white, black,
+# grey and blue, and its grey selection.
 setcols(t: ref Tk->Toplevel)
 {
-	(fg, unfocused, hold) := ("#000000FF", "#666666FF", "#000099FF");
-	(selbg, selfg) := ("#005DBBFF", "#FFFFFFFF");
+	(bg, fg, unfocused, hold) := ("#FFFFFFFF", "#000000FF", "#666666FF", "#000099FF");
+	(selbg, selfg) := ("#CCCCCCFF", "#000000FF");
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme != nil){
 		th := lucitheme->gettheme();
-		(fg, unfocused, hold) = (col(th.text), col(th.editunfocused), col(th.edithold));
-		(selbg, selfg) = (col(th.accent), col(th.bg));
+		(bg, fg, unfocused, hold) = (col(th.editbg), col(th.edittext), col(th.editunfocused), col(th.edithold));
+		(selbg, selfg) = (col(th.selbg), col(th.seltext));
 	}
 	fgcol := fg;
 	if(holding)
 		fgcol = hold;
 	else if(!haskbdfocus)
 		fgcol = unfocused;
-	cmd(t, ".ft.t configure -foreground "+fgcol);
-	# the selection the theme's, as Tk draws one: its bg on its
-	# accent.  Tk draws it with the sel tag, which keeps the colours
+	cmd(t, ". configure -background "+bg);
+	cmd(t, ".ft.t configure -background "+bg+" -foreground "+fgcol);
+	# Tk draws the selection with the sel tag, which keeps the colours
 	# it was made with (the first theme's) unless they are set.
 	cmd(t, ".ft.t configure -selectbackground "+selbg+" -selectforeground "+selfg);
 	cmd(t, ".ft.t tag configure sel -background "+selbg+" -foreground "+selfg);
@@ -609,16 +609,6 @@ append(r: RPCread)
 		rdreq = tl rdreq;
 	}
 	rdreq = t;
-}
-
-# The caret before the output point: to the end, the selection dropped
-# (typing replaces a selection, and one in the output was the output)
-toinput(t: ref Tk->Toplevel)
-{
-	if(cmd(t, ".ft.t compare insert < outpoint") == "1"){
-		cmd(t, ".ft.t tag remove sel 1.0 end");
-		cmd(t, ".ft.t mark set insert end");
-	}
 }
 
 # Delete, delete-line and delete-word take back what was typed, not

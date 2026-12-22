@@ -57,6 +57,18 @@ emu_thread(void *arg)
 	};
 	int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 1;
 
+	/* A shell script of the bundle's to run in place of the test, for
+	 * the simulator: SIMCTL_CHILD_INFERNODE_RUN=/tests/speech/ios.sh
+	 * (the speech engine's own check runs so). */
+	const char *run = getenv("INFERNODE_RUN");
+	if (run != NULL && run[0] == '/') {
+		char *rargv[] = { "InferNode", "-c0", "-r", ".", "/dis/sh.dis", (char *)run, NULL };
+		fprintf(stderr, "InferNode: emu_run(-c0 -r . /dis/sh.dis %s), root=%s\n", run, g_root);
+		emu_run(6, rargv);
+		fprintf(stderr, "InferNode: emu_run returned\n");
+		return NULL;
+	}
+
 	fprintf(stderr, "InferNode: emu_run(-c0 -r . /tests/hello_test.dis), root=%s\n", g_root);
 	emu_run(argc, argv);
 	/* headless emu_run() does not return; note it if it ever does. */

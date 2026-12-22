@@ -7,7 +7,7 @@
 # past seven eighths: the size asked for was not counted, so a Prog under
 # the mark by a byte took as large a block as it liked, the reserve with
 # it, and the browser's own loader (not restricted) was then refused
-# (charon-fuzz 962448: the page never finished).  emu/port/alloc.c and
+# (page-fuzz 962448: the page never finished).  emu/port/alloc.c and
 # os/port/alloc.c now count the request.
 #
 # tests/restrict_reserve.b in a 64M heap, under -c1 and -c0: a restricted
@@ -27,7 +27,7 @@ for mode in -c1 -c0; do
 	bad=
 	echo "$out" | grep -q '^DONE$' || bad="it did not finish"
 	echo "$out" | grep -q '^FAIL' && bad="$(echo "$out" | grep '^FAIL' | head -1)"
-	echo "$out" | grep -q '^RESULT big=refused' || bad="${bad:-the restricted Prog's large block was not refused}"
+	echo "$out" | grep -q '^RESULT big=refused' || bad="${bad:-the large block a restricted Prog asked for was not refused}"
 	echo "$out" | grep -q '^RESULT reserve=ok' || bad="${bad:-the unrestricted Prog was refused the reserve}"
 	if [ -n "$bad" ]; then
 		echo "FAIL ($mode): $bad"

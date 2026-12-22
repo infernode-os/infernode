@@ -2,7 +2,7 @@ implement CharonFuzz;
 
 #
 # charon_fuzz - load pages in Charon's engine, one after another, and
-# say which of them broke it.  tools/charon-fuzz makes the pages and
+# say which of them broke it.  tools/page-fuzz makes the pages and
 # reads what this prints.
 #
 #	charon_fuzz [-n] [-t ms] [-w ms] list

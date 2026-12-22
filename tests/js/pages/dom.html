@@ -197,6 +197,25 @@ test('style sheets', () => {
 	s2.sheet.insertRule('#box { padding: 1px }', 0);
 	check('a new style', s2.textContent, '#box { padding: 1px }');
 	s2.remove();
+	// rules inserted one after another are the sheet at once, for the
+	// rules, the element's text and what is computed from them
+	const s3 = document.createElement('style');
+	document.head.appendChild(s3);
+	const e3 = document.createElement('i');
+	e3.className = 'r299';
+	document.body.appendChild(e3);
+	for (let k = 0; k < 300; k++)
+		s3.sheet.insertRule('.r' + k + ' { margin-left: ' + k + 'px }', s3.sheet.cssRules.length);
+	check('300 rules', s3.sheet.cssRules.length, 300);
+	check('the last computed', getComputedStyle(e3).marginLeft, '299px');
+	check('the last in the text', s3.textContent.includes('.r299 { margin-left: 299px }'), true);
+	s3.sheet.deleteRule(299);
+	check('deleted, computed', getComputedStyle(e3).marginLeft, '0px');
+	s3.sheet.cssRules[0].style.color = 'red';
+	check('a rule changed, in the markup', s3.outerHTML.includes('color: red'), true);
+	s3.sheet.insertRule('.r299 { margin-left: 7px }', 0);
+	s3.remove();
+	e3.remove();
 });
 test('custom property', () => {
 	const d = document.createElement('div');
@@ -386,6 +405,12 @@ test('geometry', () => {
 test('forms', () => {
 	const f = document.getElementById('f');
 	check('elements', f.elements.length, 5);
+	check('form.name', f.q, f.querySelector('[name=q]'));
+	check('form.id', f.btn, document.getElementById('btn'));
+	check('elements.name', f.elements.s, f.querySelector('select'));
+	check('forms[0].name', document.forms[0].t.value, 'text');
+	check('no such control', f.nosuch, undefined);
+	check('a method is not shadowed', typeof f.submit, 'function');
 	const q = f.elements.q || f.querySelector('[name=q]');
 	check('value', q.value, 'hi');
 	q.value = 'there';
@@ -436,6 +461,24 @@ test('events', () => {
 	window.addEventListener('ping', (e) => order.push('window'));
 	p.dispatchEvent(new Event('ping', {bubbles: true}));
 	check('order', order, ['capture main 1', 'target 2', 'bubble main 3', 'doc', 'window']);
+	// An event of type "load" in the tree does not reach the window (DOM:
+	// a document's parent is null for one): a picture's or a script's is
+	// not the page's.  web-vitals, while the page loads, adds a capturing
+	// load listener to the window from inside one; given each resource's
+	// load they doubled with every picture (bbc.com/news: 830,000 objects).
+	const loads = [];
+	const wl = (e) => loads.push('window');
+	const dl = (e) => loads.push('doc ' + e.eventPhase);
+	window.addEventListener('load', wl, true);
+	window.addEventListener('load', wl);
+	document.addEventListener('load', dl, true);
+	document.addEventListener('load', dl);
+	p.dispatchEvent(new Event('load', {bubbles: true}));
+	window.removeEventListener('load', wl, true);
+	window.removeEventListener('load', wl);
+	document.removeEventListener('load', dl, true);
+	document.removeEventListener('load', dl);
+	check('load stops at the document', loads, ['doc 1', 'doc 3']);
 	let n = 0;
 	const h = () => n++;
 	p.addEventListener('x', h, {once: true});
@@ -478,6 +521,29 @@ test('window', () => {
 	check('localStorage prop', localStorage.k, 'v');
 	localStorage.removeItem('k');
 	check('localStorage removed', localStorage.getItem('k'), null);
+	// a value with what the store escapes, kept from one load of this
+	// page to the next (the host test loads it twice in a session)
+	const awkward = 'a\tb\nc\\d\\te\\\\n \\';
+	const kept = localStorage.getItem('dom-test-kept');
+	check('localStorage kept as written', kept === null || kept === awkward, true);
+	localStorage.setItem('dom-test-loads', String(Number(localStorage.getItem('dom-test-loads') || 0) + 1));
+	localStorage.setItem('dom-test-kept', awkward);
+	check('localStorage length', localStorage.length >= 2, true);
+	check('localStorage keys', Object.keys(localStorage).includes('dom-test-kept'), true);
+	// URLs parsed and resolved: 145 of them, awkward ones, the same as
+	// before percent-encoding went to the host (N.pct) and a base was
+	// parsed once for the addresses resolved against it
+	(function () {
+		var ins = ['a b', ' /x y?q r#f g ', 'http://Ex.COM/a/../b/./c?x=1 2#é', '//h/p', '?q', '#f', '', 'mailto:a b@c', 'data:text/plain,a b\u00e9', 'http://u s:p w@h:8080/p',
+		 '\t/a\nb\r', 'http://h/\ud83d\ude00/\ud83dx/\ude00', 'HTTP://h\\a\\b', 'file:///C:/a b', 'x:/a b', 'x://h o/p', 'http://h/%7e%2e/%2E%2e/z', '../../..', 'a/./b/../c/', 'http://[::1]:80/', 'http://h/{a}^`|"<>', 'http://h/?{a}^`|"<>\'', 'http://h/#{a}^`|"<>', '\u0000\u001f/z\u007f', 'http://ex.com:/', 'javascript:alert(1 + 2)', 'blob:http://h/x y', ' ', 'http://h/a b?c d#e f'];
+		var bases = ['http://base.example/d1/d2/f?bq#bf', 'file:///tmp/pg/url.html', 'mailto:x@y', undefined];
+		var h = 0, out = [];
+		function add(s) { for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; out.push(s); }
+		for (var b of bases) for (var x of ins) { try { var u = b === undefined ? new URL(x) : new URL(x, b); add(u.href + ' ' + u.pathname + ' ' + u.search + ' ' + u.hash + ' ' + u.host + ' ' + u.username + ' ' + u.password + ' ' + u.origin); } catch (e) { add('ERR'); } }
+		var a = document.createElement('a'); for (var x of ins) { a.href = x; add(a.href); }
+		check('urls', h + ' ' + out.length, '172641836 145');
+		check('url surrogates', out[11].split(' ')[0], 'http://h/%F0%9F%98%80/%EF%BF%BD%78/%EF%BF%BD');
+	})();
 	document.cookie = 'a=1';
 	document.cookie = 'b=2; path=/';
 	check('cookie', document.cookie, 'a=1; b=2');
@@ -559,6 +625,23 @@ test('timers and promises', () => {
 	const id = setInterval(() => { window.ticks = (window.ticks || 0) + 1; if (window.ticks === 3) clearInterval(id); }, 10);
 	requestAnimationFrame((t) => { window.raf = typeof t; });
 });
+// a promise rejected with nothing to tell of it is told to the window;
+// one that is handled, then or by the end of the task, is not
+test('unhandled rejections', () => {
+	window.rejections = [];
+	window.addEventListener('unhandledrejection', (e) => {
+		if (e.reason && e.reason.mine) {
+			window.rejections.push(e.reason.mine + ' ' + (e.promise instanceof Promise) + ' ' + e.cancelable);
+			e.preventDefault();
+		}
+	});
+	(async () => { throw {mine: 'async'}; })();
+	Promise.reject({mine: 'bare'});
+	Promise.reject({mine: 'caught'}).catch(() => {});
+	const late = Promise.reject({mine: 'late'});
+	Promise.resolve().then(() => late.catch(() => {}));
+	new Promise((ok, no) => setTimeout(() => no({mine: 'timer'}), 20));
+});
 document.addEventListener('DOMContentLoaded', () => {
 	check('DOMContentLoaded readyState', document.readyState, 'interactive');
 	check('later script ran', window.later, true);
@@ -569,6 +652,7 @@ window.addEventListener('load', () => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);
 		check('raf', window.raf, 'number');
+		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);
 	}, 200);

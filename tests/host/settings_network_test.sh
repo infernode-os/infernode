@@ -72,29 +72,36 @@ EOF
 mkdir -p "$ROOT/$T"
 
 # ── Wi-Fi and Bluetooth, the panel's buttons at -g1000x800 ──
+# Where the Network panel's controls are, set in Go (Tk's face) at
+# -g1000x800: the views' buttons at y 30, Wi-Fi's Scan and Join selected
+# at 211 and 302 by 225, its list's first row at y 104, the passphrase at
+# 365 275; Bluetooth's Scan and Connect at 294 and 369 by 110, its nearby
+# list's rows from y 182, 22 apart, Yes at 240 298, the PIN and Set at
+# 344 and 398 by 284, Forget selected at 303 318, the paired list's
+# first row at y 352.
 cat > "$ROOT/$T/steps.sh" <<'EOF'
 shot ifc
 click 322 28; sleep 2; shot wifi
-click 232 173; sleep 4; shot scanned
+click 211 225; sleep 4; shot scanned
 check wrows wifi -i /net/ether1 scan 1
-click 300 98
-click 300 220; type 'correct horse battery'
-click 325 173; sleep 4
+click 300 104
+click 365 275; type 'correct horse battery'
+click 302 225; sleep 4
 check wkey grep wpapsk /mnt/factotum/ctl
 check wknown wifi known
 check wlog cat /tmp/wpa.log '|' grep horse '|' wc -l
 click 402 28; sleep 2; shot bt
-click 317 87; sleep 32
-click 280 153; click 396 87; sleep 6; shot confirm
+click 294 110; sleep 32
+click 280 182; click 369 110; sleep 6; shot confirm
 check pairiocap grep iocap /net/bt/status
-click 268 242; sleep 6
+click 240 298; sleep 6
 check paired cat /net/bt/paired
 check iocap grep iocap /net/bt/status
-click 280 153; click 370 228; type 9731; click 429 228; sleep 3
+click 280 182; click 344 284; type 9731; click 398 284; sleep 3
 check pin grep btpin /mnt/factotum/ctl
-click 280 292; click 330 262; sleep 3
+click 280 352; click 303 318; sleep 3
 check forgot grep classic /net/bt/paired '|' wc -l
-click 280 173; click 396 87; sleep 15
+click 280 204; click 369 110; sleep 15
 check le cat /net/bt/paired
 check bthid ps '|' grep Bthid '|' wc -l
 EOF
@@ -114,7 +121,7 @@ esac
 [ "$(line wlog)" = 0 ] && pass "the passphrase is not in ip/wpa's log" || fail "ip/wpa's log has it: $(line wlog)"
 grep -q 'correct horse' "$LOG" && fail "the passphrase reached the console" || pass "the passphrase is on no console"
 [ "$(line pairiocap)" = "iocap yesno" ] && pass "pairing from the panel asks for a numeric comparison" || fail "iocap while pairing: $(line pairiocap)"
-[ "$(digest bt 186,205,568,235)" != "$(digest confirm 186,205,568,235)" ] && pass "the panel showed the comparison's question" || fail "no question shown"
+[ "$(digest bt 186,264,568,280)" != "$(digest confirm 186,264,568,280)" ] && pass "the panel showed the comparison's question" || fail "no question shown"
 [ "$(line paired)" = "bb:bb:bb:bb:bb:02 classic" ] && pass "Yes paired bb:bb:bb:bb:bb:02" || fail "paired: $(line paired)"
 [ "$(line iocap)" = "iocap none" ] && pass "bt9p's iocap put back after" || fail "iocap after: $(line iocap)"
 case "$(line pin)" in

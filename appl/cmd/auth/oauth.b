@@ -17,6 +17,8 @@ implement Oauthcmd;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -69,6 +71,7 @@ usage()
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	legacybind();
 	stderr = sys->fildes(2);
 	bufio = load Bufio Bufio->PATH;
 	str = load String String->PATH;
@@ -171,6 +174,13 @@ q(s: string): string
 # The authorization code grant: a redirect to a port on the loopback
 #
 
+# How long a sign-in may take from the address being shown, how long
+# one connection to the loopback port may take to send its request,
+# and how much of a request is read.
+SIGNINMS: con 10*60*1000;
+HEADMS: con 10*1000;
+MAXHEAD: con 16*1024;
+
 codesignin(c: ref Client, m: ref Manifest, port: string, noplumb: int): (ref Token, string)
 {
 	(ok, conn) := sys->announce("tcp!127.0.0.1!" + port);
@@ -186,54 +196,159 @@ codesignin(c: ref Client, m: ref Manifest, port: string, noplumb: int): (ref Tok
 	url := oauth->authurl(m.authorize, c, redirect, m.scope, st, challenge, m.params);
 	tell(url, noplumb);
 
+	# The port is one any program on this machine, and any page in the
+	# user's browser, can send to.  Only the request that carries the
+	# state sent is the redirect: every other is answered and passed
+	# over, and none of them ends the sign-in or holds it up.
+	resc := chan[1] of (string, string);
+	pidc := chan of int;
+	spawn redirects(conn, st, resc, pidc);
+	lpid := <-pidc;
+	tc := chan[1] of int;
+	spawn timer(tc, SIGNINMS, pidc);
+	tpid := <-pidc;
+	code, err: string;
+	alt {
+	(code, err) = <-resc =>
+		kill(tpid, "kill");
+	<-tc =>
+		err = sys->sprint("no redirect in %d minutes: given up", SIGNINMS / 60000);
+	}
+	kill(lpid, "killgrp");
+	conn.dfd = nil;
+	conn.cfd = nil;
+	if(err != nil)
+		return (nil, err);
+	return oauth->exchange(c, code, verifier, redirect);
+}
+
+# The connections to the loopback port, one at a time, until one is
+# the redirect: its code, or why the sign-in was refused.
+redirects(conn: Sys->Connection, st: string, resc: chan of (string, string), pidc: chan of int)
+{
+	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
 	for(;;) {
-		(code, rst, herr) := takeredirect(conn);
+		(lok, lc) := sys->listen(conn);
+		if(lok < 0) {
+			resc <-= (nil, sys->sprint("listen: %r"));
+			return;
+		}
+		dfd := sys->open(lc.dir + "/data", Sys->ORDWR);
+		lc.cfd = nil;
+		if(dfd == nil)
+			continue;
+		(code, herr) := takeredirect(dfd, st);
+		dfd = nil;
 		if(herr == "not the redirect")
-			continue;	# a browser's favicon.ico and the like
-		if(herr != nil)
-			return (nil, herr);
-		if(rst != st)
-			return (nil, "the redirect's state is not the one sent: refused");
-		return oauth->exchange(c, code, verifier, redirect);
+			continue;	# a browser's favicon.ico, a stranger, a wrong state
+		resc <-= (code, herr);
+		return;
 	}
 }
 
-# One connection to the loopback port: the redirect's code and state,
-# or why there is none.  The browser is answered either way.
-takeredirect(conn: Sys->Connection): (string, string, string)
+# One connection to the loopback port: the redirect's code, or why
+# there is none.  Whoever it is is answered, if they sent a request.
+takeredirect(dfd: ref Sys->FD, st: string): (string, string)
 {
-	(lok, lc) := sys->listen(conn);
-	if(lok < 0)
-		return (nil, nil, sys->sprint("listen: %r"));
-	dfd := sys->open(lc.dir + "/data", Sys->ORDWR);
-	if(dfd == nil)
-		return (nil, nil, sys->sprint("open %s/data: %r", lc.dir));
-	b := bufio->fopen(dfd, Bufio->OREAD);
-	line := b.gets('\n');
-	# the rest of the request's head
-	while((h := b.gets('\n')) != nil && trim(h) != "")
-		;
+	line := readhead(dfd);
+	if(line == nil)
+		return (nil, "not the redirect");	# nothing sent in time, or too much
 	(nil, words) := sys->tokenize(line, " \r\n");
 	if(len words < 2 || hd words != "GET")
-		return reply(dfd, nil, nil, "not the redirect", 400, "Not the sign-in");
+		return reply(dfd, nil, "not the redirect", 400, "Not the sign-in");
 	target := hd tl words;
 	(path, query) := splitc(target, '?');
 	if(path != "/")
-		return reply(dfd, nil, nil, "not the redirect", 404, "Not the sign-in");
+		return reply(dfd, nil, "not the redirect", 404, "Not the sign-in");
 	f := oauth->formdecode(query);
+	# The state first: a request without it is not from the server the
+	# user was sent to, whatever else it says (an error= from anyone
+	# ended the sign-in, and so did a wrong state).
+	rst := oauth->formval(f, "state");
+	if(rst == nil || rst != st)
+		return reply(dfd, nil, "not the redirect", 400, "Not the sign-in");
 	if((e := oauth->formval(f, "error")) != nil) {
 		if((d := oauth->formval(f, "error_description")) != nil)
 			e += ": " + d;
-		return reply(dfd, nil, nil, "refused: " + e, 200, "The sign-in was refused: " + html(e));
+		e = clean(e);
+		return reply(dfd, nil, "refused: " + e, 200, "The sign-in was refused: " + html(e));
 	}
 	code := oauth->formval(f, "code");
 	if(code == nil)
-		return reply(dfd, nil, nil, "not the redirect", 400, "Not the sign-in");
-	return reply(dfd, code, oauth->formval(f, "state"), nil, 200,
-		"Signed in. This window can be closed.");
+		return reply(dfd, nil, "not the redirect", 400, "Not the sign-in");
+	return reply(dfd, code, nil, 200, "Signed in. This window can be closed.");
 }
 
-reply(fd: ref Sys->FD, code, st, err: string, status: int, msg: string): (string, string, string)
+# The first line of a request whose head (to its empty line) arrives
+# within HEADMS and MAXHEAD bytes; nil for any other.
+readhead(fd: ref Sys->FD): string
+{
+	c := chan[1] of string;
+	pidc := chan of int;
+	spawn headreader(fd, c, pidc);
+	rpid := <-pidc;
+	tc := chan[1] of int;
+	spawn timer(tc, HEADMS, pidc);
+	tpid := <-pidc;
+	alt {
+	line := <-c =>
+		kill(tpid, "kill");
+		return line;
+	<-tc =>
+		kill(rpid, "kill");
+	}
+	return nil;
+}
+
+headreader(fd: ref Sys->FD, c: chan of string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	buf := array[MAXHEAD] of byte;
+	n := 0;
+	for(;;) {
+		# the end of the head: an empty line
+		for(i := 0; i < n; i++)
+			if(buf[i] == byte '\n' && (i + 1 < n && buf[i+1] == byte '\n' ||
+			   i + 2 < n && buf[i+1] == byte '\r' && buf[i+2] == byte '\n')) {
+				for(j := 0; j < n && buf[j] != byte '\n'; j++)
+					;
+				c <-= string buf[0:j];
+				return;
+			}
+		if(n >= len buf)
+			break;
+		r := sys->read(fd, buf[n:], len buf - n);
+		if(r <= 0)
+			break;
+		n += r;
+	}
+	c <-= nil;
+}
+
+timer(c: chan of int, ms: int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+kill(pid: int, how: string)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "%s", how);
+}
+
+# s for the terminal or a page: its control characters blanks
+clean(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			s[i] = ' ';
+	return s;
+}
+
+reply(fd: ref Sys->FD, code, err: string, status: int, msg: string): (string, string)
 {
 	body := "<!doctype html><title>InferNode</title><p>" + msg + "</p>\n";
 	b := array of byte body;
@@ -241,7 +356,7 @@ reply(fd: ref Sys->FD, code, st, err: string, status: int, msg: string): (string
 		status, statustext(status), len b);
 	sys->write(fd, array of byte h, len array of byte h);
 	sys->write(fd, b, len b);
-	return (code, st, err);
+	return (code, err);
 }
 
 statustext(n: int): string
@@ -276,6 +391,15 @@ devicesignin(c: ref Client, m: ref Manifest, noplumb: int): (ref Token, string)
 	(d, err) := oauth->devicestart(c, m.deviceurl, m.scope);
 	if(d == nil)
 		return (nil, err);
+	# The address and the code are the server's words, shown to the
+	# user and given to the plumber: https:// addresses (oauth(2)
+	# refuses the answer otherwise, and one with a control character
+	# in it), and nothing that moves the terminal.
+	if(oauth->urlok(d.uri) != nil || d.uricomplete != nil && oauth->urlok(d.uricomplete) != nil)
+		return (nil, "device authorization: the address to open is not an https URL");
+	d.uri = clean(d.uri);
+	d.uricomplete = clean(d.uricomplete);
+	d.usercode = clean(d.usercode);
 	sys->print("on any device, open %s and enter the code %s\n", d.uri, d.usercode);
 	if(d.uricomplete != nil)
 		tell(d.uricomplete, noplumb);
@@ -425,4 +549,20 @@ fatal(s: string)
 {
 	sys->fprint(stderr, "auth/oauth: %s\n", s);
 	raise "fail:error";
+}
+
+# auth/oauth is an exception to the core (/lib/sh/core): identity providers speak the public web's TLS.  It binds the
+# legacy pieces in a name space of its own (legacy(2)) before any
+# protocol is loaded.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "auth/oauth: cannot load %s: %r\n", Legacy->PATH);
+		raise "fail:legacy";
+	}
+	if((e := legacy->bind()) != nil) {
+		sys->fprint(sys->fildes(2), "auth/oauth: %s\n", e);
+		raise "fail:legacy";
+	}
 }

@@ -45,15 +45,14 @@ Client and server communicate over the Secure Socket Layer device
 The exchange uses one of the three Diffie-Hellman groups
 .IR login (6)
 names, not the parameters in the signer's key file:
-RFC 3526's group 14 (2048 bits), or group 15 (3072 bits) when the client
-asks for the CNSA suite.
+RFC 3526's group 15 (3072 bits) at least.
 The
 .B -g
-option names the least group to offer (14, 15 or 16) if a site wants a larger one;
-a client takes any of the three that is large enough for its mode.
-Each login also runs an ML-KEM exchange, hybrid with the Diffie-Hellman one:
-ML-KEM-768 for the default suite, ML-KEM-1024 (CNSA 2.0) for the CNSA suite;
+option names the least group to offer, 15 or 16, if a site wants a larger one (14, once the default, is taken as 15).
+Each login also runs an ML-KEM-1024 exchange, hybrid with the Diffie-Hellman one;
 the session's keys and both proofs are made from both secrets and the password.
+There is one suite (AES-256-GCM, SHA-384, ML-KEM-1024); a client that offers the
+old one (ChaCha20, ML-KEM-768) is refused, told to update.
 The
 .I alpha
 and
@@ -62,16 +61,19 @@ of the key file are sent to the client once it has proved the password,
 for
 .IR security-auth (2)
 to use between the holders of the signer's certificates.
-In CNSA mode
-.RB ( /env/cnsamode
-set)
-.I logind
-refuses a client that does not offer the CNSA suite, saying so,
-and signs only with a signer's key that is CNSA's whole:
+.I Logind
+signs only with a signer's key that is CNSA's whole:
 ML-DSA-87, its certificate under SHA-384 or SHA-512, a Diffie-Hellman
 modulus of 3072 bits or more, as
-.B "createsignerkey -c"
+.I createsignerkey
 makes it.
+An account whose secret
+.IR keyfs (4)
+holds in the old form (the password's SHA-256,
+.IR keys (6))
+is refused, answered as a wrong password is, the console saying to set it
+again with
+.IR changelogin (8).
 With any other key in
 .B /keydb/signerkey
 every login is refused (``signer's key is not CNSA's''),

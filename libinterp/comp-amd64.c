@@ -1131,6 +1131,21 @@ punt(Inst *i, int m, void (*fn)(void))
 	}
 	modrm(Ostw, O(REG, FP), RLINK, RRFP);
 
+	/*
+	 * R.t says, after the call, whether the Prog must leave compiled
+	 * code (it blocked, or returned to a module that is not compiled).
+	 * Only the instructions that can ask for that set it; the others
+	 * punted with TCHECK (slicec, cvtca, spawn...) leave it alone, and
+	 * read whatever the last mcall or ret left there.  A stale 1 sent
+	 * the Prog back to the scheduler at every string slice: millions
+	 * of rounds a second, each ending the time slice, and a collector
+	 * pass every 256.  So it is cleared before the call.
+	 */
+	if(m & TCHECK) {
+		modrr32(Oxor, RAX, RAX);
+		modrm(Ostw, O(REG, t), RLINK, RAX);
+	}
+
 	/* Align stack and call C function */
 #ifdef _WIN32
 	gen_subsp(WINSHADOW_MAIN);
@@ -1529,9 +1544,10 @@ cbraf(Inst *i, int op)
 }
 
 /*
- * W(d) = CW((vlong)(f < 0 ? f - .5 : f + .5)) (cvtfw), V(d) the same but
- * not CW (cvtfl): f + copysign(.5, f) truncated is that for every f, -0
- * and NaN included (a - .5 is a + -.5 exactly).
+ * W(d) = CW((vlong)(f < 0 ? f - RHALF : f + RHALF)) (cvtfw), V(d) the
+ * same but not CW (cvtfl), RHALF the double just below .5 (xec.c: half
+ * away from zero, exactly): f + copysign(RHALF, f) truncated is that for
+ * every f, -0 and NaN included (a - h is a + -h exactly).
  */
 static void
 cvtfi(Inst *i, int w)
@@ -1542,8 +1558,8 @@ cvtfi(Inst *i, int w)
 	genb(63);
 	modrr(0xc1, RDX, 4);		/* shl rdx, 63: f's sign */
 	genb(63);
-	con64(0x3FE0000000000000ULL, RCX);	/* .5 */
-	modrr(0x09, RCX, RDX);		/* or rcx, rdx: copysign(.5, f) */
+	con64(0x3FDFFFFFFFFFFFFFULL, RCX);	/* RHALF */
+	modrr(0x09, RCX, RDX);		/* or rcx, rdx: copysign(RHALF, f) */
 	sserr(0x66, 1, Smovq, 0, RAX);
 	sserr(0x66, 1, Smovq, 1, RCX);
 	sserr(0xf2, 0, Saddsd, 0, 1);
@@ -2012,6 +2028,31 @@ comp(Inst *i)
 		modrm(Olea, OA(List, data), RAX, RAX);
 		goto movm;
 	case IMOVM:
+		/*
+		 * A small copy of constant size (an adt or tuple with no
+		 * pointers: 8 to 64 bytes) is made of word moves in line.
+		 * REP MOVSB costs tens of cycles to start, and its byte
+		 * stores are not forwarded to the word loads that follow.
+		 * Source and destination are the same value or apart, never
+		 * partly over each other, so a last word that overlaps the
+		 * one before it copies the same bytes.
+		 */
+		if((i->add&ARM) == AXIMM && (short)i->reg >= 8 && (short)i->reg <= 64) {
+			int n, o;
+
+			n = (short)i->reg;
+			opwld(i, Olea, RAX);
+			opwst(i, Olea, RDI);
+			for(o = 0; o+8 <= n; o += 8) {
+				modrm(Oldw, o, RAX, RCX);
+				modrm(Ostw, o, RDI, RCX);
+			}
+			if(o < n) {
+				modrm(Oldw, n-8, RAX, RCX);
+				modrm(Ostw, n-8, RDI, RCX);
+			}
+			break;
+		}
 		opwld(i, Olea, RAX);
 	movm:
 		opwst(i, Olea, RDI);
@@ -3689,16 +3730,15 @@ compile(Module *m, int size, Modlink *ml)
 	segflush(text, textsize);
 #endif
 
-	text = nil;	/* the module's now */
 	/*
-	 * patch[] is each instruction's offset in bytes, as pc2dispc reads
-	 * a pctab (a Prog's stack, the profiler): kept, as the arm64 and
-	 * riscv64 JITs keep theirs.  Freed, every compiled frame's pc in
-	 * /prog/n/stack was its code address less the module's Inst array,
-	 * a number that named no instruction.
+	 * the code's offsets, as pc2dispc reads them (the profiler, a
+	 * Prog's stack), kept as the arm64 and riscv64 compilers keep
+	 * theirs: without it a compiled module could not be profiled
+	 * (uvlong and ulong are one size wherever this file is built)
 	 */
 	m->pctab = (ulong*)patch;
-	patch = nil;
+	patch = nil;	/* the module's now: its pctab */
+	text = nil;	/* and its text */
 	compclean();
 	return 1;
 bad:

@@ -1,7 +1,7 @@
 implement WebHostileTest;
 
 #
-# Pages Charon's engine fell over on, each found by tools/charon-fuzz:
+# Pages Charon's engine fell over on, each found by tools/page-fuzz:
 # opened, laid out and painted (page(2)) within a deadline, raising
 # nothing.  Each says what it did before.  And the multi-byte decoders
 # a page's charset chooses (convcs(2)), given bytes no text has.
@@ -281,7 +281,7 @@ testTileFarOff(t: ref T)
 # boxes transformed inside transformed boxes, scaled up: each level
 # was painted whole into an image of its own and mapped into the one
 # around it a pixel at a time, nine million pixels a level here (a
-# page that took 15 million and timed out under charon-fuzz)
+# page that took 15 million and timed out under page-fuzz)
 testWarpNested(t: ref T)
 {
 	d := "<div style='transform: scale(1e9); width: 3000px; height: 3000px; background: radial-gradient(circle at 0 0, rgb(0 0 0 / 50%))'>";
@@ -297,7 +297,7 @@ testWarpNested(t: ref T)
 # A small box made large: each of the destination's pixels was mapped
 # back to the picture in Limbo, and its bytes held in one array, so a
 # box of 2 pixels at scale(5000) was the whole window's pixels a box,
-# and a strip 65536 high 144 million of them and 578 MB (charon-fuzz
+# and a strip 65536 high 144 million of them and 578 MB (page-fuzz
 # 941179; 200 such boxes took 35 s).  Its pixels are now polygons the
 # draw device fills: the 200 painted within the deadline, and a box of
 # two colours at scale(25) drawn where each half of it lands, turned a
@@ -355,7 +355,7 @@ pixel(img: ref Image, p: (int, int)): string
 
 # an arc whose radii come out NaN: readsvg's atan, its if on a NaN
 # taken both ways, recursed until the stack had the main pool (1GB),
-# and the arc after it again (charon-fuzz 306555, 307116: 16 s a path,
+# and the arc after it again (page-fuzz 306555, 307116: 16 s a path,
 # and the page's script and the decoders refused memory meanwhile)
 testSvgArcNaN(t: ref T)
 {
@@ -453,7 +453,7 @@ testBorderGradient(t: ref T)
 # rounded and spaced, the middle filled: each part's tiles were listed
 # from the first and each scaled whole, column by column, so one paint
 # of the stretched edge drew millions of columns and a repeated one
-# listed a tile for every 80 pixels of it (charon-fuzz 808833); only
+# listed a tile for every 80 pixels of it (page-fuzz 808833); only
 # what meets the window is made now; and a gradient's image for a box
 # 30 million pixels wide was a million pixels made in Limbo, for each
 # box at each paint (now no more than 8192 along a side, kept)
@@ -487,7 +487,7 @@ testBorderImageHuge(t: ref T)
 # nearly 2^31 bytes (i+8+l wrapped and passed the bound), a JPEG APP1
 # Exif segment shorter than its own header, an IFD at nearly 2^31; each
 # picture made, with no exception (the image Prog died of "array bounds
-# error", charon-fuzz 353338)
+# error", page-fuzz 353338)
 testExifLengths(t: ref T)
 {
 	png := array[] of {
@@ -518,7 +518,7 @@ testExifLengths(t: ref T)
 
 # Frames 4000 by 3000 whose roots have radial gradients: each of their
 # 12 million pixels was worked out in Limbo at every paint of the frame
-# (an 8106 by 5961 one took 25 s a paint, charon-fuzz 824384); made now
+# (an 8106 by 5961 one took 25 s a paint, page-fuzz 824384); made now
 # at no more than a million pixels and stretched, and kept by what they
 # are made of
 testBigGradient(t: ref T)
@@ -541,7 +541,7 @@ testBigGradient(t: ref T)
 # in spans 40 deep: an absolutely positioned box is in its parent's kids
 # and its containing block's pos list, and page(2)'s walks of the boxes
 # (inline SVG, frames, container sizes) took both, twice the boxes at
-# each level, 2^40 visits (charon-fuzz 822900); opened, painted, its
+# each level, 2^40 visits (page-fuzz 822900); opened, painted, its
 # text and links read, in time
 testNestedPositioned(t: ref T)
 {
@@ -570,7 +570,7 @@ testNestedPositioned(t: ref T)
 # subtree was searched for each, and the relation walked back from each
 # candidate, for every element the cascade asked about, the square of
 # the siblings at least: a fuzzed page of a few thousand never finished
-# styling (charon-fuzz 825012).  The subject of `+ p`, `~ p` and `> img`
+# styling (page-fuzz 825012).  The subject of `+ p`, `~ p` and `> img`
 # is now looked for among the siblings or children alone.
 testHasSiblings(t: ref T)
 {
@@ -589,7 +589,7 @@ testHasSiblings(t: ref T)
 # Local files that are not pages: a TrueType font in a frame, and opened
 # itself.  A file: URL of a name Charon did not know was typed text/html,
 # so the font's 380K were parsed and laid out as text (15 s and 170MB in
-# a frame, 29 s and 270MB opened; charon-fuzz 800766).  Now the frame
+# a frame, 29 s and 270MB opened; page-fuzz 800766).  Now the frame
 # shows nothing and opening the font is refused as webfs refuses a type
 # Charon does not show; a binary file of no known name is refused too,
 # and text of no known name is still a page.

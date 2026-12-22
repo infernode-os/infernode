@@ -38,11 +38,14 @@ Page: module
 		lazy:	int;
 		view:	int;
 		sent:	list of string;
+		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
+		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
 		update:	fn(p: self ref Pg);	# restyle and relayout after the document changed
+		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y

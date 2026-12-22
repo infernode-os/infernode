@@ -64,7 +64,7 @@ to and from textual form; see
 and
 .IR keyring-certtostr (2)
 .IP \(bu
-encrypt data, using AES, DES, or IDEA; see
+encrypt data, using AES; see
 .IR keyring-crypt (2)
 .IP \(bu
 create and verify cryptographic signatures using the

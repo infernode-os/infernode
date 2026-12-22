@@ -146,7 +146,7 @@ The responder's session index is not covered by the handshake's hash:
 one on the path who changes it gets a session that carries nothing, as
 it would by dropping the packets.
 .SH SOURCE
-.B /appl/lib/sdg.b
+.B /appl/lib/crypt/proto/sdg.b
 .SH SEE ALSO
 .IR brick (1),
 .IR sdgsrv (8)

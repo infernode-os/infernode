@@ -1,7 +1,8 @@
 #!/bin/sh
 #
 # An authenticated cpu(1) session receives only the files deliberately
-# delegated at the two ends.  The node hides its boot mount and listener
+# delegated at the two ends.  The node hides its boot mount (and the
+# read-only export of it a board's system trees come from) and listener
 # credential, disables fresh device attachment, and the caller exports only
 # /dev unless -e names a wider tree.
 #
@@ -24,6 +25,7 @@ cat > "$REMOTE" <<'EOF'
 load std
 user=`{cat /dev/user}
 if {ftest -e /n/dos/marker} {echo CARD-EXPOSED} {echo CARD-HIDDEN}
+if {ftest -e /n/dos.ro/marker} {echo CARDRO-EXPOSED} {echo CARDRO-HIDDEN}
 # A path overlay is not attenuation if the child can peel it off.
 unmount /usr/$user/keyring/default >[2] /dev/null
 key=`{cat /usr/$user/keyring/default}
@@ -64,7 +66,15 @@ bind -b /tmp/cpubound/usr /usr
 auth/createsignerkey -f /usr/\$user/keyring/signer \$user-signer
 auth/mkauthinfo -k 'key=signer' \$user /usr/\$user/keyring/default
 echo BOOT-MARKER > /tmp/cpubound/card/marker
+# The card as a board has it, twice: itself, and the read-only export of
+# it the system's trees are bound from (osinit).  The tree has neither
+# mount point.
+mkdir -p /tmp/cpubound/n/dos /tmp/cpubound/n/dos.ro
+bind -a /tmp/cpubound/n /n
 bind /tmp/cpubound/card /n/dos
+bind /tmp/cpubound/card /n/dos.ro
+if {ftest -e /n/dos/marker} {echo CARD-MOUNTED}
+if {ftest -e /n/dos.ro/marker} {echo CARDRO-MOUNTED}
 echo SIGNING-ORACLE > /tmp/cpubound/factotum/server-key
 bind /tmp/cpubound/factotum /mnt/factotum
 mkdir -p /tmp/factotum
@@ -161,7 +171,10 @@ notok() {
 		echo "PASS: $1"
 	fi
 }
+ok "the node has its boot mount" CARD-MOUNTED
+ok "and the read-only export of it" CARDRO-MOUNTED
 ok "the node's writable boot mount is absent" CARD-HIDDEN
+ok "nor is the read-only export of it there" CARDRO-HIDDEN
 ok "the listener credential is masked after loading" KEY-HIDDEN
 ok "the server credential mask cannot be populated" KEYMASK-SEALED
 ok "server factotum credential oracles are absent" FACTOTUM-HIDDEN

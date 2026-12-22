@@ -5,21 +5,42 @@ the Play Console. Character limits are Play's hard maximums.
 
 ---
 
-## Restricted SMS permissions — RESOLVED
+## Restricted permissions and Play Console declarations (Dec 2026)
 
-`SEND_SMS`, `RECEIVE_SMS`, and `READ_SMS` are in Google Play's restricted
-"SMS and Call Log" permission group, allowed only for apps whose core purpose
-is to be the device's default SMS handler. An agent/OS environment that texts
-as a *feature* does not qualify, so uploads requesting them are rejected.
+The release build ships texting, location, the camera and InfernodeService
+(serving while the phone is locked). Each needs a declaration under
+Play Console > App content before Google reviews an update:
 
-**Resolution:** these three permissions and `InfernodeSmsReceiver` are stripped
-from the **release** build (what goes to Play) via the manifest overlay
-`android-app/app/src/release/AndroidManifest.xml`. The **debug/dev build keeps SMS**, so the
-feature remains available for development and sideload. `CALL_PHONE` is not in
-a restricted group and is kept in all builds.
+- **SMS and Call Log** (`SEND_SMS`, `RECEIVE_SMS`, `READ_SMS`): core
+  functionality **Default Assistant handler**. The app shows its disclosure
+  (`InfernodeDisclosure`), asks to become the digital assistant app
+  (`InfernodeAssistantRole`), and only then asks for the SMS permissions;
+  every send and receive checks that the role is still held.
+- **Foreground service**: camera = background camera streaming; location =
+  user-initiated location sharing; special use = other, with the
+  description below. Each needs a demo video link.
+- **Location permissions**: foreground only (no background location).
 
-This means the Play AAB (`bundleRelease`) carries no SMS permissions — nothing
-further to do for this policy. Just don't re-add SMS to the release variant.
+Special-use description entered in the Console:
+
+> InferNode is a node of a distributed operating system. When the user starts
+> InferNode, other machines the user has authorised connect to the phone over
+> the network and use its resources (files, clock, cellular connection, and,
+> when the user has granted them, camera and location). The foreground service
+> keeps those user-started sessions alive while the screen is locked, and
+> shows an ongoing "InferNode running" notification the whole time. It runs
+> only while the user has InferNode open and stops when the user closes
+> InferNode. The work cannot be paused or restarted: a remote session is a
+> live network connection, and when Android suspends a locked phone's
+> background network the connection drops and the remote program fails
+> mid-task. No other foreground service type covers serving an
+> operating-system node to the user's own machines.
+
+Demo video (one video can serve every field): open InferNode on a fresh
+install, show the disclosure and tap Continue, accept "make InferNode your
+digital assistant", allow SMS, location and camera, have the agent send a
+text, then lock the phone while another machine reads the camera or
+location, showing the "InferNode running" notification.
 
 ---
 
@@ -97,14 +118,16 @@ answer the "user-generated content / unrestricted internet" items truthfully.
 Play's Data Safety form asks what data is *collected* (sent off the device) and
 *shared*. InferNode itself operates no collection backend, but data you direct
 to a configured model endpoint counts as collected/shared **by the app** for
-form purposes. Suggested answers, with SMS removed from the Play build (see
+form purposes. Suggested answers (SMS, location and camera ship in the Play build, see
 above):
 
 - **Does your app collect or share user data?** Yes (conditionally — only data
   the user sends to a model endpoint they configure).
-- **Messages / audio / app activity** sent to a configured model endpoint:
+- **Messages (SMS) / audio / app activity** sent to a configured model endpoint:
   mark as collected, purpose "App functionality", transmitted off-device,
   not sold, optionally encrypted in transit (depends on the endpoint).
+- **Location, photos/videos (camera)**: shared only with machines the user
+  authorises; declare as shared for app functionality if the form asks.
 - **No** advertising or third-party analytics data types.
 - **Data is not used for tracking** across apps/sites.
 

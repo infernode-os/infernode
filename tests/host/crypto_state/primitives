@@ -1,0 +1,108 @@
+# Direct calls of Keyring primitives that are not CNSA 2.0's, outside
+# TLS's pieces: the record of what the name space does not govern
+# (Keyring's primitives are built in: legacy(2), /lib/sh/core).
+# tests/host/crypto_state_test.sh fails on a call not listed here, and
+# on a line here the code no longer has.
+#
+# file function	# why
+
+
+# sdg (Noise: X25519, ChaCha20-Poly1305) for styxbricks
+appl/cmd/sdgsrv.b ccpolydecrypt
+appl/cmd/sdgsrv.b ccpolyencrypt
+appl/cmd/sdgsrv.b x25519
+appl/cmd/sdgsrv.b x25519_base
+
+# venti scores (SHA-1, a format)
+appl/cmd/ventisrv.b sha1
+
+# a styxbrick (exception brick): its P-256 certificate and sdg key
+appl/cmd/brick.b p256_ecdsa_sign
+appl/cmd/brick.b p256_keygen
+appl/cmd/brick.b p256_point_bytes
+appl/cmd/brick.b x25519_base
+
+# the command is the digest
+appl/cmd/md5sum.b md5
+
+# the command is the digest
+appl/cmd/sha1sum.b sha1
+
+# a key fingerprint printed (a format)
+appl/cmd/auth/getpk.b sha1
+
+# reads the aescbc file format of Plan 9 (only with -c)
+appl/cmd/auth/aescbc.b aescbc
+appl/cmd/auth/aescbc.b aessetup
+appl/cmd/auth/aescbc.b hmac_sha1
+appl/cmd/auth/aescbc.b md5
+appl/cmd/auth/aescbc.b sha1
+
+# secstore versions 1 and 3: refused before their exchange; this hash code is no longer reached, and is to be removed
+appl/cmd/auth/secstored.b sha1
+
+# reads the old key file format once, to convert it
+appl/cmd/auth/keyfs.b aescbc
+appl/cmd/auth/keyfs.b aessetup
+appl/cmd/auth/keyfs.b sha1
+
+# package logs (MD5, a format)
+appl/cmd/install/create.b md5
+
+# package logs (MD5, a format)
+appl/cmd/install/updatelog.b md5
+
+# package logs (MD5, a format)
+appl/cmd/install/wrap.b md5
+
+# PDF's encryption (a format)
+appl/lib/pdf.b aescbc
+appl/lib/pdf.b aessetup
+appl/lib/pdf.b md5
+appl/lib/pdf.b rc4
+appl/lib/pdf.b rc4setup
+
+# WebSocket's handshake (SHA-1, a format)
+appl/lib/websocket.b sha1
+
+# a chain's own formats (exception wallet9p)
+appl/lib/wallet.b ed25519_sign
+appl/lib/wallet.b secp256k1_keygen
+appl/lib/wallet.b secp256k1_pubkey
+appl/lib/wallet.b secp256k1_sign
+
+# hashing for a filter (no secret)
+appl/lib/bloomfilter.b sha1
+
+# old secstore files (SHA-1 keyed AES-CBC), read to be rewritten; versions 1 and 3's exchange, refused before it is reached
+appl/lib/secstore.b aescbc
+appl/lib/secstore.b aessetup
+appl/lib/secstore.b hmac_sha1
+appl/lib/secstore.b sha1
+
+# a chain's own formats (exception wallet9p)
+appl/lib/ethcrypto.b keccak256
+appl/lib/ethcrypto.b secp256k1_sign
+
+# Bluetooth LE legacy pairing (the radio)
+appl/lib/smp.b aescbc
+appl/lib/smp.b aessetup
+
+# key fingerprints (a format)
+appl/lib/keyset.b sha1
+
+# a chain's own formats (exception wallet9p)
+appl/lib/x402.b keccak256
+
+# WPA2 (the radio)
+appl/lib/wpakey.b aescbc
+appl/lib/wpakey.b aessetup
+appl/lib/wpakey.b hmac_md5
+appl/lib/wpakey.b hmac_sha1
+
+# SPKI's formats
+appl/lib/spki/spki.b md5
+appl/lib/spki/spki.b sha1
+
+# git object names (SHA-1, a format)
+appl/lib/git/git.b sha1

@@ -9,7 +9,7 @@ implement RestrictReserve;
 # Prog must then still get most of the eighth.  The allocator checked
 # the pool's size before the allocation, not with it: a restricted
 # Prog under the mark by a byte took as much as it asked for, and the
-# browser's own loader was then refused (charon-fuzz 962448).
+# browser's own loader was then refused (page-fuzz 962448).
 #
 
 include "sys.m";

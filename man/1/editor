@@ -88,11 +88,12 @@ Cancel selection or dismiss find/goto prompt.
 Place cursor or drag to select text.
 .TP
 .B Button 2
-Paste from snarf buffer.
+Menu: undo, redo, cut, copy, paste, select all, find, replace,
+goto line, save, save as, exit.
 .TP
 .B Button 3
-Context menu: undo, save, find, goto line, select all,
-cut, copy, paste, exit.
+Send the word under it, or the selection, to
+.IR plumber (8).
 .TP
 .B Scroll wheel
 Scroll document up or down.

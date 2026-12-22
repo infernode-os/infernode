@@ -45,7 +45,7 @@ Ctlr.new(addr: string): ref Ctlr
 	if(a == nil)
 		a = array[6] of { * => byte 0 };
 	return ref Ctlr(a, "btmock", 8, 8, 15, 0, 0, nil, 0, 0, nil, 0, nil, 0, 0, 0, nil, nil, Deframer.new(), nil, nil, nil, 1, nil, nil, nil, nil, 0,
-		nil, 300, nil, 0, nil, nil);
+		nil, 300, nil, 0, nil, nil, a);
 }
 
 Ctlr.seen(c: self ref Ctlr, op: int): int
@@ -469,7 +469,10 @@ handle(c: ref Ctlr, op: int, params: array of byte): array of byte
 		bthci->put2(d, 1, h);
 		d[3] = byte Bthci->Slocalterm;
 		return cat(out, event(Bthci->EvDisconnComplete, d));
-	Bthci->BcmDownloadMinidriver or Bthci->BcmWriteRam or Bthci->BcmLaunchRam
+	Bthci->BcmLaunchRam =>
+		c.addr = c.romaddr;
+		return complete(c, op, Bthci->Sok, nil);
+	Bthci->BcmDownloadMinidriver or Bthci->BcmWriteRam
 	or Bthci->BcmUpdateBaudrate =>
 		return complete(c, op, Bthci->Sok, nil);
 	Bthci->WriteLeHostSupported =>

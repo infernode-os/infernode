@@ -11,7 +11,7 @@ implement CharonMemstop;
 # asked next: a zoom, a resize, a paint, in the browser's processes and
 # a window's, in the eighth of the heap left to everything.  A table
 # cloned into itself, zoomed: Style was refused 18MB and the session
-# broke (charon-fuzz 355145).  Such a page is styled and laid out by its
+# broke (page-fuzz 355145).  Such a page is styled and laid out by its
 # realm's layouter, restricted as the realm is: a refusal there is the
 # layouter's, and the session goes on.
 #
@@ -20,17 +20,17 @@ implement CharonMemstop;
 # the browser's watchdog's mark, which ends the realm, and the document
 # its scripts made stays the page's.  With no realm, the layout ran in
 # the asker's process, not restricted, and took the last eighth: the
-# browser was refused (charon-fuzz 851346).
+# browser was refused (page-fuzz 851346).
 #
 # Then its text, links and forms are read whole, as its window's files
 # read them: in the reader's process, not restricted, they took what
 # the realm had left, and the reader broke (a page's forms, 16MB of the
-# flat tree for its buttons' labels: charon-fuzz 880985).
+# flat tree for its buttons' labels: page-fuzz 880985).
 #
 # With -s it holds the heap past the realm's share before the page is
 # opened, and lets go once it is: spawning the realm, which is
 # restricted, was refused, and the browser waited for its pid for ever
-# (charon-fuzz 902248).
+# (page-fuzz 902248).
 #
 # The page itself is loaded restricted (below, -e): the heap held past
 # the realm's share as it opens, its load may be refused before a realm
@@ -38,7 +38,7 @@ implement CharonMemstop;
 #
 # With -c a selection over the whole page and a find are made too, with
 # the heap as full: the selection listed the page's fragments in the
-# asker's process, which was refused (charon-fuzz 924192).
+# asker's process, which was refused (page-fuzz 924192).
 #
 # With -p the page has no scripts and fits: nothing is waited for.
 #
@@ -46,7 +46,7 @@ implement CharonMemstop;
 # heap held to just under the mark, they are asked for (Session.images),
 # and placing a picture whose box has no size lays the page out again.
 # That was done in the session's process, not restricted: it took the
-# last eighth (charon-fuzz 982283).  The heap's high water must stay
+# last eighth (page-fuzz 982283).  The heap's high water must stay
 # at the mark.
 #
 # With -e the page has no scripts and is too large for the heap: its
@@ -57,7 +57,7 @@ implement CharonMemstop;
 #
 # With -c it then clicks a node and reads a node's text with the heap
 # all but full: a click walked up from its node through the flat tree
-# made for every node, in the clicker's process (charon-fuzz 880985).
+# made for every node, in the clicker's process (page-fuzz 880985).
 #
 # prints "ok", or "fail: why", then "end", and halts emu
 #
@@ -261,7 +261,7 @@ init(nil: ref Draw->Context, args: list of string)
 		s.zoom(0.5);
 		s.resize(1200, 900);
 		s.paint(img, Point(0, 0));
-		# and read whole, as its window's files are (charon-fuzz 880985)
+		# and read whole, as its window's files are (page-fuzz 880985)
 		s.text();
 		s.links();
 		s.fields();
@@ -285,7 +285,7 @@ init(nil: ref Draw->Context, args: list of string)
 		s.dom(1, "text");
 		# a selection over the whole page and a find in it: the
 		# fragments were listed, and the text split, in the asker's
-		# process (charon-fuzz 924192)
+		# process (page-fuzz 924192)
 		if(clickfull) {
 			# closer still: what the asker has left is a few pieces
 			(c, x) := heap();

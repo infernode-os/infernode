@@ -816,7 +816,7 @@ lengths(fd: ref Sys->FD, res: chan of string)
 
 # A reply to a client that has gone (its end of the pipe closed) is an
 # error the server's loop sees, not an exception: a page's memfs (its
-# /tmp) replying as the page closed broke and was kept (charon-fuzz)
+# /tmp) replying as the page closed broke and was kept (page-fuzz)
 testReplyClientGone(t: ref T)
 {
 	p := array[2] of ref Sys->FD;

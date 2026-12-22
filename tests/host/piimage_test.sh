@@ -18,7 +18,7 @@
 #	and piromcheck refuses a card with each fault a board has shown --
 #	so the check that stands in for the board cannot quietly pass;
 #	usr/inferno is the tree's home, less its test key; no file boot reads
-#	as a setting (skiplogon, wifi, netconsole, rootpath, cnsamode, camera,
+#	as a setting (skiplogon, wifi, netconsole, rootpath, camera,
 #	cpulisten, bt, btkeys, vms, usbquirks);
 #	firmware/ holds the radio's firmware under the names the driver
 #	asks for, its Bluetooth patch, and the licence they are
@@ -217,7 +217,7 @@ for board in rpi3bplus rpizero2w rpi4b rpi5; do
 	# section 5; osinit, boot-baremetal.sh): a bench card's, never a
 	# release's, which starts the login screen and offers nothing
 	for f in $other skiplogon wifi netconsole rootpath cmdline.txt \
-		cnsamode camera cpulisten bt btkeys vms usbquirks; do
+		camera cpulisten bt btkeys vms usbquirks; do
 		grep -q "^/$f\( \|$\)" "$L" && { echo "    /$f is on the card"; ok=0; }
 	done
 	[ $ok = 1 ] && pass "$board: nothing of the other board's, and no control file" || failed "$board: the card has what it should not"
@@ -240,11 +240,19 @@ for board in rpi3bplus rpizero2w rpi4b rpi5; do
 	fi
 
 	ok=1
-	for f in dis/sh.dis dis/lucifer.dis dis/wm/logon.dis dis/wm/wm.dis lib/lucifer/boot-baremetal.sh lib/lucifer/boot.sh lib/wm/desktop.sh; do has "$L" "/$f" "$f" || ok=0; done
+	for f in dis/sh.dis dis/lucifer.dis dis/wm/logon.dis dis/wm/wm.dis lib/lucifer/boot-baremetal.sh lib/lucifer/boot.sh lib/sh/session lib/lucifer/start.sh lib/sh/profile lib/wm/desktop.sh; do has "$L" "/$f" "$f" || ok=0; done
 	[ $ok = 1 ] && pass "$board: dis/ and lib/ are the tree's" || failed "$board: dis/ or lib/"
 	ndis=$(find dis -type f | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/dis/.* [0-9]* ' "$L")
 	[ "$ndis" = "$ncard" ] && pass "$board: every file of dis/ ($ndis)" || failed "$board: dis/ has $ndis files and the card $ncard"
+	ok=1
+	for t in acme xenith; do
+		has "$L" "/$t/dis/win.dis" "$t/dis/win.dis" || ok=0
+		nt=$(find $t -type f | wc -l | tr -d ' ')
+		nc=$(grep -c "^/$t/.* [0-9]* " "$L")
+		[ "$nt" = "$nc" ] || { echo "    $t/ has $nt files and the card $nc"; ok=0; }
+	done
+	[ $ok = 1 ] && pass "$board: every file of acme/ and xenith/ (win, adiff, ...)" || failed "$board: acme/ or xenith/"
 	ngit=$(git ls-files -- lib fonts icons | wc -l | tr -d ' ')
 	ncard=$(grep -c '^/\(lib\|fonts\|icons\)/.* [0-9]* ' "$L")
 	[ "$ngit" = "$ncard" ] && pass "$board: lib/, fonts/ and icons/ are git's $ngit files, no more" \

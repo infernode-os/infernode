@@ -259,9 +259,13 @@ authbearer(user, token: string): string
 			rest := line[len tag + 1:];
 			if(hasprefix(str->toupper(rest), "OK"))
 				return nil;
-			s := "XOAUTH2 refused: " + redact(rest, token);
+			# less the token, as itself and as it was sent (the
+			# base64 of the initial response): a server that says
+			# the response back gave the token to whoever read
+			# the error
+			s := "XOAUTH2 refused: " + redact(redact(rest, ir), token);
 			if(why != "")
-				s += " (" + redact(why, token) + ")";
+				s += " (" + redact(redact(why, ir), token) + ")";
 			return s;
 		}
 	}

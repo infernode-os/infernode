@@ -126,24 +126,32 @@ ln -s "$W/outside.md" "$S/_werc/lib/headers.inc"
 mkdir "$S/_WERC"
 : > "$S/ABOUT.md"
 
-PORT=$((20000 + $$ % 20000))
+PORT=$(freeport)
 T=/tmp/$NAME
 cat > "$W/run.sh" <<INFERNO
+load std expr
+run /tests/inferno/serveon.rc
 mkdir -p $T/www
 bind $T/werc/sites/example.test/_werc $T/werc/sites/example.test/_WERC
 bind $T/werc/sites/example.test/about.md $T/werc/sites/example.test/ABOUT.md
 mount {wercfs -w $T/werc $T/werc/sites/example.test >[2] $T/wercfs.err} $T/www
-svc/httpd/httpd -v -s 40 -T text/html -l $T/access.log -a tcp!127.0.0.1!$PORT $T/www &
+fn web { svc/httpd/httpd -v -s 40 -T text/html -l $T/access.log -a \$1 $T/www }
+serveon $PORT web
+echo \$port > $T/port.new
+mv $T/port.new $T/port
 while {! ftest -e $T/stop} {sleep 1}
 INFERNO
 "$EMU" $EMUFLAGS -r"$ROOT" sh "$T/run.sh" </dev/null >"$W/emu.log" 2>&1 &
 emupid=$!
 
 up() { python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }
-for _ in $(seq 1 100); do
-	up $PORT && break
+# where httpd announced (tests/inferno/serveon.rc), once it has
+for _ in $(seq 1 600); do
+	[ -s "$W/port" ] && break
+	kill -0 $emupid 2>/dev/null || break
 	sleep 0.1
 done
+PORT=$(cat "$W/port" 2>/dev/null)
 up $PORT || { echo "FAIL: httpd did not start"; cat "$W/emu.log"; exit 1; }
 
 with_timeout 300 python3 -I "$ROOT/tests/host/werc/check.py" $PORT "$S" "$W/wercfs.err"

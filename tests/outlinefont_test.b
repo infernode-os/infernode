@@ -449,7 +449,7 @@ put32(d: array of byte, o: int, v: int)
 # a table's offset and length in a TrueType font, -1 if it has none
 # A GSUB whose features all name one list of lookups, and whose lookups
 # all name one list of subtables: each was read as a copy of its own,
-# so a 139K font of a fuzzed page (charon-fuzz 977997) took 440MB, the
+# so a 139K font of a fuzzed page (page-fuzz 977997) took 440MB, the
 # heap was full, and the page broke.  Here 4000 features naming one
 # list of 3000 lookups and 4000 lookups naming one list of 3000
 # subtables, put in TeX Gyre Termes in place of its own: the font opens,

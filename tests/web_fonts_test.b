@@ -446,7 +446,7 @@ testWOFF2face(t: ref T)
 # A face added with its description while another page's fonts are
 # cleared (a frame's, loading beside its parent): addfacedesc took the
 # face it had added as the head of the module's list, which the clear
-# had emptied ("dereference of nil", charon-fuzz).  Two Progs, two
+# had emptied ("dereference of nil", page-fuzz).  Two Progs, two
 # seconds: the adds raise nothing.
 testAddWhileCleared(t: ref T)
 {
@@ -461,7 +461,7 @@ testAddWhileCleared(t: ref T)
 	t0 := sys->millisec();
 	{
 		while(sys->millisec() - t0 < 2000) {
-			d := ref Fonts->Desc(400, 400, 100.0, 100.0, 0, 0.0, 0.0, nil, ("liga", 0) :: nil);
+			d := ref Fonts->Desc(400, 400, 100.0, 100.0, 0, 0.0, 0.0, nil, ("liga", 0) :: nil, nil);
 			if((e := fonts->addfacedesc("ahem", d, nil, data)) != nil)
 				err = e;
 			n++;

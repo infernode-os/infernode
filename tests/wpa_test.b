@@ -912,6 +912,43 @@ testRejoinSameGtk(t: ref T)
 	t.assert(has(gk, "ccmp:" + Gtk1 + "@"), "the same group key, again: " + gk);
 }
 
+# A re-association the radio made by itself, as an iPhone's hotspot
+# brought one: the access point started its counter again at 1 where the
+# last handshake had ended higher, and no closed queue told the
+# supplicant. The new association's message 3 is the new pairwise key's
+# and its counter starts again: refused as stale, the board waited out
+# the access point's retransmissions. An old message 3 sent again after
+# it is still refused, and so is a rekey at a counter the new
+# association has passed.
+testRejoinCounterRestarts(t: ref T)
+{
+	supp := keyed(t);
+	ptk1 := supp.ptk;
+	kck := ptk1[0:16];
+	snonce := wpakey->unhex(Snonce);
+	(nil, er) := supp.recv(remic(kck, wpakey->unhex(Rekey), big 4), snonce);
+	t.assertnil(er, "the first association's counter reaches 4");
+	pmk := wpakey->unhex(Pmk);
+	smac := wpakey->unhex("020000000001");
+	amac := wpakey->unhex("020000000002");
+	snonce2 := array[32] of {* => byte 16r44};
+	m1 := withcounter(wpakey->unhex(Msg1), big 1);
+	(a1, e1) := supp.recv(m1, snonce2);
+	t.assertnil(e1, "the new association's message 1, at counter 1, is answered");
+	t.asserteq(len a1, 1, "with message 2");
+	ptk2 := wpakey->ptk(pmk, smac, amac, snonce2, m1[18+13:18+45]);
+	(a3, e3) := supp.recv(msg3under(ptk1, ptk2, big 2), snonce2);
+	t.assertnil(e3, "its message 3, at counter 2, is not stale");
+	t.asserteq(nctl(a3), 3, "and the receive, transmit and group keys go in");
+	(nil, eo) := supp.recv(wpakey->unhex(Msg3), snonce);
+	t.assertnotnil(eo, "the old association's message 3 again is refused");
+	(nil, es) := supp.recv(remic(ptk2[0:16], wpakey->unhex(Rekey), big 2), snonce2);
+	t.assertnotnil(es, "a rekey at the new association's last counter is stale");
+	(ar, ek) := supp.recv(rekeywith(ptk2, 2, wpakey->unhex("202122232425262728292a2b2c2d2e2f"), big 3), snonce2);
+	t.assertnil(ek, "one past it is accepted");
+	t.asserteq(len ar, 2, "acknowledged and installed");
+}
+
 # a frame with this replay counter and nothing else changed (message 1
 # has no MIC to make again)
 withcounter(frame: array of byte, counter: big): array of byte
@@ -981,6 +1018,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("GroupKeyShape", testGroupKeyShape);
 	run("GroupKeyTkip", testGroupKeyTkip);
 	run("RejoinSameGtk", testRejoinSameGtk);
+	run("RejoinCounterRestarts", testRejoinCounterRestarts);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

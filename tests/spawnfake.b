@@ -236,7 +236,10 @@ tasktoolns()
 		for(i := 0; i < c; i++) {
 			if(!has(slurp("/prog/" + d[i].name + "/status"), "ToolTask"))
 				continue;
-			if(has(slurp("/prog/" + d[i].name + "/ns"), ".veltro-ns/shadow"))
+			# a confined call's name space holds its view alone: its
+			# table is empty, and its ns says where it is
+			ns := slurp("/prog/" + d[i].name + "/ns");
+			if(has(ns, "cd ") && !has(ns, "bind ") && !has(ns, "mount "))
 				sys->fprint(logfd, "restricted\n");
 			else
 				sys->fprint(logfd, "unrestricted\n");

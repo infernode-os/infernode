@@ -3,7 +3,7 @@
 # charon_heap_test.sh — a page's script that fills the heap is stopped,
 # and only the script is refused memory.  The heap is the whole
 # emulator's: a node cloned into itself forty times (a page
-# tools/charon-fuzz made) took it to its limit, and every process's
+# tools/page-fuzz made) took it to its limit, and every process's
 # allocation was refused after, the browser's, a window manager's and
 # the shell's ("emu stopped answering").  The realm runs restricted
 # (prog(3)): its allocations stop at seven eighths of the heap, and the
@@ -21,18 +21,18 @@
 # the scripts made was laid out by whoever asked next, a zoom in the
 # browser's process and not restricted, in the eighth of the heap left
 # to everything: Style was refused there and the session broke
-# (charon-fuzz 355145).  It is laid out by the realm's layouter,
+# (page-fuzz 355145).  It is laid out by the realm's layouter,
 # restricted as the realm is; a refusal is its, and the page stays.
 # Then the same page with the heap taken past seven eighths, by the test as the
 # browser's own allocations take it, until the watchdog ends its realm,
 # zoomed after: with no realm the layout ran in the browser's
 # process, not restricted, took the last eighth of the heap and the
-# browser was refused (charon-fuzz 851346).  It is laid out restricted
+# browser was refused (page-fuzz 851346).  It is laid out restricted
 # whether or not the page has a realm.  Each is then read whole (text,
 # links, forms) as its window's files are; a page of shadow hosts and
 # buttons makes its forms reader build the flat tree.  Read in the
 # reader's process, not restricted, it was refused there and the reader
-# broke (charon-fuzz 880985); it reads restricted as the realm is.
+# broke (page-fuzz 880985); it reads restricted as the realm is.
 # Then, the test holding all the heap but half a megabyte, a click and
 # a node's shown text: a click made the whole flat tree (an array of
 # every node) in the clicker's process to find the node's parent as
@@ -41,7 +41,7 @@
 # Then the heap taken past the realm's share as the page opens and let
 # go before the watchdog looks: the realm, restricted, was refused at
 # its end before it let the session go, and every click waited two
-# seconds on it (charon-fuzz 902248).  The watchdog lets go of a realm
+# seconds on it (page-fuzz 902248).  The watchdog lets go of a realm
 # whose process has gone.
 # Then a page with no scripts too large for the heap (200000 divs): it
 # was parsed and laid out in the browser's loader, not restricted, and
@@ -195,7 +195,7 @@ for mode in c1 c0; do
 	fi
 	# a picture placed with the heap just under the mark: the page laid
 	# out again restricted (it was laid out in the session's process,
-	# which took the last eighth: charon-fuzz 982283)
+	# which took the last eighth: page-fuzz 982283)
 	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
 		/dis/tests/charon_memstop.dis -p -i "file:///$T/pics/index.html" > "$W/pics.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/pics.$mode"; then

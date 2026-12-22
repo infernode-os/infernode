@@ -10,12 +10,11 @@ are written to `/mnt/llm/{id}/ask` and responses read back from the same file.
 
 ## Local Service
 
-llmsrv runs inside the Inferno emulator and self-mounts at `/mnt/llm`. The shell
-profile (`lib/sh/profile`) starts it automatically:
-
-```sh
-llmsrv >[2] /dev/null &
-```
+llmsrv runs inside the Inferno emulator and self-mounts at `/mnt/llm`. The login
+profile (`lib/sh/profile`) starts it once, through `lib/lucifer/llmsrv.sh`, from
+`/lib/ndb/llm`; a board's boot does the same. Its key is looked for at start and,
+while there is none, at each request, so a key unlocked at the login screen is
+found then.
 
 Backend and model can be configured via flags:
 
@@ -37,8 +36,8 @@ Mount a remote llmsrv (or any compatible 9P LLM server) via dial+mount:
 mount -A 'tcp!hephaestus!5640' /mnt/llm >[2] /dev/null
 ```
 
-With `mode=remote` in `/lib/ndb/llm`, the profile (and `lib/lucifer/llmsrv.sh` at GUI
-boot) mounts the `dial=` address. With `auth=keyring` it authenticates with a keyfile
+With `mode=remote` in `/lib/ndb/llm`, `lib/lucifer/llmsrv.sh` (run by the profile)
+mounts the `dial=` address, in the background. With `auth=keyring` it authenticates with a keyfile
 (`keyfile=`, default `/lib/keyring/serve-llm`) instead of `-A`:
 
 ```sh

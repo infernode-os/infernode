@@ -26,9 +26,17 @@
 # self-test into dis/lib/), and with bytecode no longer committable, a
 # stray file cannot be published by accident the way a stale one could.
 #
+# One place is not free to hold extras: dis/lib/crypt/{group,sig,suite,
+# proto}, the core's directories.  What a protocol speaks is what they
+# hold (legacy(2)), so a piece there that the manifest does not list
+# there fails the check.  The legacy pieces are built to dis/legacy/crypt;
+# a tree built before they had it keeps them in the core's directories
+# until an install of appl/lib/crypt/legacy takes them out.
+#
 # Exit codes:
 #   0  — the build produced everything the manifest lists
-#   1  — modules missing
+#   1  — modules missing, or a piece in the core's directories that the
+#        manifest does not list there
 #   2  — setup error (wrong directory, missing toolchain, build failure)
 #
 set -e
@@ -116,6 +124,18 @@ if [ -n "$missing" ]; then
 	echo "  A module is usually missing because it is not in its mkfile TARG." >&2
 	echo "  If it was removed on purpose, drop its line from" >&2
 	echo "  tools/dis-manifest.txt in the same commit." >&2
+	rc=1
+fi
+incore=$(echo "$extra" | grep -E '^dis/lib/crypt/(group|sig|suite|proto)/' || true)
+if [ -n "$incore" ]; then
+	echo "" >&2
+	echo "the core's directories hold pieces the manifest does not list there:" >&2
+	echo "$incore" | sed 's/^/    /' >&2
+	echo "" >&2
+	echo "  dis/lib/crypt/{group,sig,suite,proto} as built is the core, and a" >&2
+	echo "  protocol speaks what it holds.  A legacy piece belongs in" >&2
+	echo "  dis/legacy/crypt (appl/lib/crypt/legacy); a new core piece is" >&2
+	echo "  added to /lib/sh/core and to tools/dis-manifest.txt together." >&2
 	rc=1
 fi
 if [ -n "$extra" ]; then

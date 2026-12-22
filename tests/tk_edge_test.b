@@ -607,6 +607,23 @@ testPanelImages(t: ref T)
 	t.asserteq(imageline("heap objects 9 bytes 9 kinds 40\n     254      32768 obj string\n"), -1,
 		"a listing cut short says nothing");
 
+	# the count is the whole heap's: images an earlier test left for
+	# the collector are freed while this one counts (the counts came
+	# out 1 and 5 low in CI).  A leak is short every time; noise is
+	# not, so the measurement is made again before it fails.
+	why := "";
+	for(try := 0; try < 4; try++){
+		why = panelimages(t);
+		if(why == nil)
+			return;
+		t.log(sys->sprint("try %d: %s", try+1, why));
+	}
+	t.error(why);
+}
+
+# the panel's images counted once: nil, or what was wrong
+panelimages(t: ref T): string
+{
 	top := mktop(t, 100, 100);
 	cmd(t, top, "panel .p; pack .p; update");
 	n0 := images(t);
@@ -615,12 +632,17 @@ testPanelImages(t: ref T)
 		imgs[k] = display.newimage(Rect((0,0),(8,8)), display.image.chans, 0, Draw->White);
 		tk->putimage(top, ".p", imgs[k], nil);	# in place of the one before
 	}
-	t.asserteq(images(t), n0+50, "fifty images are made and shown in turn");
+	why := "";
+	if((n := images(t)) != n0+50)
+		why += sys->sprint("fifty images are made and shown in turn: got %d, want %d; ", n-n0, 50);
 	for(k = 0; k < len imgs; k++)
 		imgs[k] = nil;
-	t.asserteq(images(t), n0+1, "dropped by the program, only the one the panel shows is left");
+	if((n = images(t)) != n0+1)
+		why += sys->sprint("dropped by the program, only the one the panel shows is left: got %d, want 1; ", n-n0);
 	cmd(t, top, "destroy .p");
-	t.asserteq(images(t), n0, "and none once the panel has gone");
+	if((n = images(t)) != n0)
+		why += sys->sprint("and none once the panel has gone: got %d, want 0", n-n0);
+	return why;
 }
 
 init(nil: ref Draw->Context, args: list of string)

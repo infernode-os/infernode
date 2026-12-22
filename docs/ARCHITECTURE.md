@@ -45,13 +45,15 @@ The GUI boots with `sh -l /lib/lucifer/boot.sh`. The login shell runs
 lib/sh/profile:
 1. secstored starts (tcp!127.0.0.1!5356)
 2. factotum starts (with secstore backing if $SECSTORE_PASSWORD set, otherwise empty)
-3. llmsrv starts, or a remote /mnt/llm is mounted (per /lib/ndb/llm); speech9p starts
-lib/lucifer/boot.sh:
+3. lib/lucifer/llmsrv.sh starts llmsrv, or mounts a remote /mnt/llm (per
+   /lib/ndb/llm); speech9p starts
+lib/lucifer/boot.sh → lib/sh/session (and, for the Assistant, lib/lucifer/start.sh):
 4. wm/logon displays login screen (skipped when $skiplogon=1)
    - First boot: password + confirmation → creates secstore account
-   - Normal boot: password → PAK auth → keys loaded into factotum
+   - Normal boot: password → PAK auth → keys loaded into factotum, where
+     llmsrv finds its key at the next request
    - Skip: continue without secstore
-5. lib/lucifer/llmsrv.sh (re-)starts the LLM service in the background
+5. (a board only: lib/lucifer/llmsrv.sh, its profile having not)
 6. wallet9p, msg9p (/mnt/msg, with the sms and, if configured, email sources)
 7. luciuisrv (/mnt/ui), activity "Main", tools9p (/tool)
 8. lucibridge -a 0 (starts veltrosrv for activity 0)
@@ -203,7 +205,7 @@ Policy applied after `FORKNS`:
 - `/dis` → reduced to `lib/`, `veltro/` (+ `sh.dis` if `exec` tool active)
 - `/dis/veltro/tools/` → only registered tool `.dis` files visible
 - `/dev` → reduced to `cons`, `null`, `time`
-- `/n` → capability-gated foreign imports; `/mnt/speech` only if in `caps.paths`, migrated from `/n/speech` (INFR-403) (`/mnt/git` is derived only for the fixed `git` tool — migrated from `/n/git`, INFR-401)
+- `/n` → capability-gated foreign imports; `/mnt/speech` derived only for the `say` (its `say`, `voices`) and `hear` (its `ask`) tools, never a path grant, migrated from `/n/speech` (INFR-403) (`/mnt/git` is derived only for the fixed `git` tool — migrated from `/n/git`, INFR-401)
 - `/tmp` → writable only at `/tmp/veltro/scratch/`
 
 ### wallet9p (`appl/veltro/wallet9p.b`)

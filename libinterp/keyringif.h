@@ -696,7 +696,6 @@ struct F_Sys_wstat
 #define Sys_MBEFORE 1
 #define Sys_MAFTER 2
 #define Sys_MCREATE 4
-#define Sys_MREADONLY 8
 #define Sys_MCACHE 16
 #define Sys_NEWFD 1
 #define Sys_FORKFD 2
@@ -886,14 +885,6 @@ struct F_IPint_cmp
 	uchar	temps[24];
 	Keyring_IPint*	i1;
 	Keyring_IPint*	i2;
-};
-void Keyring_cnsamode(void*);
-typedef struct F_Keyring_cnsamode F_Keyring_cnsamode;
-struct F_Keyring_cnsamode
-{
-	WORD	regs[NREG-1];
-	WORD*	ret;
-	uchar	temps[24];
 };
 void IPint_copy(void*);
 typedef struct F_IPint_copy F_IPint_copy;

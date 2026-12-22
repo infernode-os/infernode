@@ -314,6 +314,9 @@ getuserpasswd(keyspec: string): (string, string)
 		return (nil, nil);
 	if(((o, a) := dorpc(fd, "start", array of byte keyspec)).t0 != "ok" ||
 	   ((o, a) = dorpc(fd, "read", nil)).t0 != "ok"){
+		# factotum's reason is the error's text; "error" alone said nothing
+		if(o == "error" && len a > 0)
+			o = string a;
 		sys->werrstr("factotum: "+o);
 		return (nil, nil);
 	}

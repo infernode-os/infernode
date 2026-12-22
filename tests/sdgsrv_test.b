@@ -32,6 +32,8 @@ implement SdgsrvTest;
 
 include "sys.m";
 	sys: Sys;
+
+include "legacy.m";
 include "draw.m";
 include "sh.m";
 include "keyring.m";
@@ -843,6 +845,11 @@ victim(f: string, pidc: chan of int)
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	# every piece, as an exception has them (legacy(2)): a bare
+	# emulator is in the core
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || (lerr := legacy->bind()) != nil)
+		raise sys->sprint("fail:legacy pieces: %s: %r", lerr);
 	random = load Random Random->PATH;
 	sdg = load Sdg Sdg->PATH;
 	testing = load Testing Testing->PATH;

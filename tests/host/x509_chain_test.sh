@@ -102,7 +102,9 @@ fail() { echo "FAIL: $*"; fails=$((fails+1)); }
 pass() { passes=$((passes+1)); if [ -n "$VERBOSE" ]; then echo "PASS: $*"; fi; }
 
 # ---- chains
-with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/x509_chain.dis "$IN/cases" </dev/null >"$TMP/out" 2>&1
+# (with every piece, tests/legacyrun.b: a bare emulator is in the core,
+# and this test's keys and peers are P-256's and OpenSSL's defaults)
+with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/x509_chain.dis "$IN/cases" </dev/null >"$TMP/out" 2>&1
 grep -q '^DONE$' "$TMP/out" || fail "x509_chain did not finish: $(tail -2 "$TMP/out" | tr '\n' ' ' | cut -c1-300)"
 while read -r label want why; do
 	got=$(grep -a "^$label: " "$TMP/out" | head -1 | sed "s/^$label: //")
@@ -130,15 +132,16 @@ fi
 chains=$passes
 
 # ---- handshakes
-freeport() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 have_openssl=1
 command -v openssl >/dev/null 2>&1 || have_openssl=0
 T="$TMP/tls"
 : >"$TMP/client.sh"
 echo "bind '$IN/tls/roots' /lib/certs" >>"$TMP/client.sh"
 skipped=0
+# each server started on a port that is its own (hostserve, freeport.sh)
+sserver() { exec openssl s_server -accept "127.0.0.1:$1" -cert "$T/$label.pem" -key "$T/leaf.key" $chain -www; }
+fakeserver() { exec python3 "$HERE/fake_tls12.py" "$1" "$kind" "$T/leaf.key" "$T/$label".*.der; }
 while read -r label kind ask want why; do
-	port=$(freeport)
 	if [ "$kind" = server ]; then
 		if [ $have_openssl = 0 ]; then
 			skipped=$((skipped+1))
@@ -146,27 +149,20 @@ while read -r label kind ask want why; do
 		fi
 		chain=
 		[ -f "$T/$label.chain.pem" ] && chain="-cert_chain $T/$label.chain.pem"
-		openssl s_server -accept "127.0.0.1:$port" -cert "$T/$label.pem" -key "$T/leaf.key" $chain -www >"$T/$label.srv" 2>&1 &
-		pids="$pids $!"
+		hostserve sserver '^ACCEPT' 'Address already in use|unable to bind' "$T/$label.srv" || { fail "$label: no server"; continue; }
 	else
-		key="$T/leaf.key"
-		python3 "$HERE/fake_tls12.py" "$port" "$kind" "$key" "$T/$label".*.der >"$T/$label.srv" 2>&1 &
-		pids="$pids $!"
+		hostserve fakeserver '^listening' 'Address already in use' "$T/$label.srv" || { fail "$label: no server"; continue; }
 	fi
+	pids="$pids $SERVE_PID"
+	port=$SERVE_PORT
 	# RSA key exchange is not offered by default: these cases ask for it
 	extra=
 	[ "$kind" = rsakex ] && extra=rsakex
 	echo "/tests/tlsverify.dis $label 'tcp!127.0.0.1!$port' $ask $extra" >>"$TMP/client.sh"
 	echo "$label $kind $want $why" >>"$TMP/tls.expect"
 done <"$T/cases"
-# wait for the last server to listen
-for _ in $(seq 1 100); do
-	n=$(cat "$T"/*.srv 2>/dev/null | grep -c 'ACCEPT\|listening')
-	[ "$n" -ge "$(wc -l <"$TMP/tls.expect")" ] && break
-	sleep 0.1
-done
 echo "echo halt > /dev/sysctl" >>"$TMP/client.sh"
-with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$IN/client.sh" </dev/null >"$TMP/tls.out" 2>&1
+with_timeout 240 "$EMU" -c1 -r"$ROOT" /dis/tests/legacyrun.dis sh "$IN/client.sh" </dev/null >"$TMP/tls.out" 2>&1
 while read -r label kind want why; do
 	got=$(grep -a "^$label: " "$TMP/tls.out" | head -1 | sed "s/^$label: //")
 	case "$got" in

@@ -597,7 +597,7 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 
 	restr = (prog = currun()) != nil && prog->flags&Prestricted;
 	/* the request counts: a Prog under the mark by a byte took as much
-	 * as it asked for, the reserve with it (charon-fuzz 962448) */
+	 * as it asked for, the reserve with it (page-fuzz 962448) */
 	if(restr && (asize > p->ressize || p->cursize > p->ressize - asize)){
 		poolnomem(p, asize, pc, "restricted Prog, pool past its reserve");
 		return nil;
@@ -1085,6 +1085,27 @@ inpool(void *v)
 #if defined(__linux__) && !defined(__BIONIC__)
 extern void __libc_free(void*);
 #endif
+#if defined(__BIONIC__)
+/*
+ * Bionic has no __libc_free, but what is linked into libemu.so beside
+ * the emulator can hold memory that is not from these pools: whisper.cpp
+ * (ggml) takes its aligned blocks from posix_memalign, which is the C
+ * library's, and gives them to free, which is this one: "alloc:D2B ...
+ * not in pools" and the app was gone at the first utterance.  The C
+ * library's own free is the next one after ours.
+ */
+extern void *dlsym(void*, const char*);
+static void (*libcfree)(void*);
+
+static void
+__libc_free(void *v)
+{
+	if(libcfree == nil)
+		libcfree = (void(*)(void*))dlsym((void*)-1L, "free");	/* RTLD_NEXT */
+	if(libcfree != nil)
+		libcfree(v);
+}
+#endif
 
 void
 free(void *v)
@@ -1094,12 +1115,12 @@ free(void *v)
 	if(v != nil) {
 		if(Npadlong)
 			v = (ulong*)v-Npadlong;
-#if defined(__linux__) && !defined(__BIONIC__)
-		/* glibc fallback: pointers not in our pool came from libc's
-		 * own malloc (e.g. via dlopen'd libnss_systemd); bypass the
-		 * Inferno allocator and call glibc's real free directly.
-		 * Bionic has no equivalent symbol and headless Phase 0 has
-		 * no dlopen consumers, so the branch is gated off there. */
+#if defined(__linux__)
+		/* libc fallback: pointers not in our pool came from libc's
+		 * own malloc (e.g. via dlopen'd libnss_systemd, or on
+		 * Android posix_memalign for whisper.cpp); bypass the
+		 * Inferno allocator and call the C library's real free
+		 * (glibc's __libc_free; Bionic's found by dlsym above). */
 		if(!inpool(v)){
 			if(Npadlong)
 				v = (ulong*)v+Npadlong;
@@ -1291,13 +1312,11 @@ poolcompact(Pool *pool)
 			if(ptr != end) {
 				memmove(end, ptr, ptr->size);
 				/*
-				 * The tail names its own header: poolfree
-				 * of the block after this one follows it to
-				 * join a free block before. Moved, it still
-				 * named the old place, inside another block
-				 * or the free block left at the arena's end,
-				 * and the free joined that: a free block over
-				 * live ones, and the pool corrupt.
+				 * The tail came with it, naming where the block was:
+				 * poolfree of the block after it joins backward through
+				 * that, and took whatever the old place held now for its
+				 * neighbour (a free block there was joined to it, live
+				 * blocks between them and all).
 				 */
 				B2T(end)->hdr = end;
 				pool->move(B2D(ptr), B2D(end));

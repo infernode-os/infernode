@@ -8,8 +8,8 @@
 # topmost first).
 #
 # wm/wm puts the first window at 0 0.  The File menu posts from its
-# button at 20 12; its items are New at y 32, Open... 50, Save 74,
-# Save As... 92 and Exit 116, at x 25.
+# button at 20 12; its items, in Go (Tk's face), are New at y 36,
+# Open... 56, Save 82, Save As... 102 and Exit 128, at x 25.
 #
 load std
 
@@ -18,7 +18,7 @@ fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
 fn file { click 20 12; click 25 $1 }
 fn show { sleep 2; echo R $1 `{cat /chan/wmwindows} }
-New=32; Save=74; Exit=116
+New=36; Save=82; Exit=128
 
 # read with the arrow and page keys, then Exit: nothing changed, so it
 # leaves without asking

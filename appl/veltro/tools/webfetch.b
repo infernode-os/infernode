@@ -23,6 +23,8 @@ implement ToolWebfetch;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "string.m";
@@ -61,10 +63,7 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		return "cannot load Webclient";
-	err := webclient->init();
+	err := legacyweb();
 	if(err != nil)
 		return "Webclient init: " + err;
 	publicnet = load Publicnet Publicnet->PATH;
@@ -706,4 +705,34 @@ strip(s: string): string
 	if(i >= j)
 		return "";
 	return s[i:j];
+}
+
+# This tool is an exception to the core (/lib/sh/core): the public web
+# has not moved to CNSA's TLS.  Its HTTP client, and the TLS under it,
+# are loaded in a process with the legacy pieces (legacy(2)), and so
+# speak them; the process that loads the tool keeps its name space.
+legacyweb(): string
+{
+	r := chan of string;
+	spawn legacyweb0(r);
+	return <-r;
+}
+
+legacyweb0(r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil) {
+		r <-= "cannot load Webclient";
+		return;
+	}
+	r <-= webclient->init();
 }

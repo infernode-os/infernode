@@ -190,6 +190,9 @@ A group key already installed is not installed again, however many
 times the access point sends it; a group key that is not CCMP's 16
 bytes is not installed at all.
 The replay counter is compared as 64 bits unsigned.
+It belongs to one pairwise key: a message 3 that verifies under a new
+one, a re-association's, starts it again, though the queue the frames
+came on was never closed (a radio can re-associate by itself).
 .SH SOURCE
 .B /appl/lib/wpakey.b
 .SH SEE ALSO

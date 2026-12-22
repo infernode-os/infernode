@@ -28,6 +28,7 @@ SYSMODULES=\
 	url.m\
 	webget.m\
 	webclient.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis/svc/webget
 

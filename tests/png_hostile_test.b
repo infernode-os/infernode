@@ -280,7 +280,7 @@ testChunks(t: ref T)
 
 # a file that ends inside an IDAT: inflate, told -1 for its input,
 # ends saying nothing, and the decoders waited for its next message
-# for ever (charon-fuzz: a page never finished loading).  A short
+# for ever (page-fuzz: a page never finished loading).  A short
 # image may come back as far as it got, as a browser shows one; a
 # large one, which pngload streams, is refused
 testCutIDAT(t: ref T)

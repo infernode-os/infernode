@@ -19,7 +19,13 @@ implement ToolMail;
 #   mail list [box]           List recent messages (default INBOX)
 #   mail unread [box]         List only unread messages
 #   mail read <uid> [box]     Show one message (headers + body)
-#   mail flag <uid> <+/-flag>...   Set flags (e.g. flag 4412 seen)
+#   mail flag <uid> <+/-flag>...   Mark seen or flagged (e.g. flag 4412 seen)
+#
+# The read-only view takes no more than this from anyone: a box's ctl
+# only a search, a message's flags only +Seen, -Seen, +Flagged and
+# -Flagged (no \Deleted: on a server that expunges that removes the
+# message).  The tool checks the same before it writes, and that a uid
+# is digits and a box one name, since both become parts of a path.
 #
 
 include "sys.m";
@@ -68,11 +74,13 @@ doc(): string
 		"  mail list [box]           List recent messages (default INBOX)\n" +
 		"  mail unread [box]         List only unread messages\n" +
 		"  mail read <uid> [box]     Show one message (headers + body)\n" +
-		"  mail flag <uid> <+/-flag>...   Set message flags (e.g. flag 4412 seen)\n\n" +
+		"  mail flag <uid> <+/-flag>...   Mark seen or flagged (e.g. flag 4412 seen)\n\n" +
 		"Notes:\n" +
 		"  - Operates on the first configured account.\n" +
 		"  - 'list'/'unread' show: <uid>  <from>  <subject>  [unread]\n" +
 		"  - 'read' marks the message seen.\n" +
+		"  - 'flag' takes seen and flagged only, each with + (the default) or -.\n" +
+		"    It cannot delete, move or archive mail.\n" +
 		"  - This tool cannot send. Draft replies through the message layer\n" +
 		"    (/mnt/msg/draft) for user approval — never any other way.\n\n" +
 		"Examples:\n" +
@@ -84,7 +92,7 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"mail\"," +
-		"\"description\":\"Read the user's email (/mnt/mail). Subcommands: accounts; list [box]; unread [box]; read <uid> [box] (shows one message, marks it seen); flag <uid> <+/-flag>... . Read-only: sending is not possible with this tool — draft replies via the message layer for approval.\"," +
+		"\"description\":\"Read the user's email (/mnt/mail). Subcommands: accounts; list [box]; unread [box]; read <uid> [box] (shows one message, marks it seen); flag <uid> <+/-flag>... (seen or flagged only). Read-only: it cannot delete, move or archive, and sending is not possible with this tool — draft replies via the message layer for approval.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -113,10 +121,11 @@ exec(args: string): string
 	case verb {
 	"accounts" =>
 		return cmdaccounts();
-	"list" =>
-		return cmdlist(boxarg(rest), 0);
-	"unread" =>
-		return cmdlist(boxarg(rest), 1);
+	"list" or "unread" =>
+		box := boxarg(rest);
+		if(!boxok(box))
+			return "error: bad box name";
+		return cmdlist(box, verb == "unread");
 	"read" =>
 		return cmdread(rest);
 	"flag" =>
@@ -206,6 +215,10 @@ cmdread(argv: list of string): string
 	box := DEFBOX;
 	if(argv != nil && hd argv != "")
 		box = hd argv;
+	if(!uidok(uid))
+		return "error: bad uid (digits wanted)";
+	if(!boxok(box))
+		return "error: bad box name";
 
 	(acct, aerr) := firstaccount();
 	if(aerr != nil)
@@ -244,6 +257,8 @@ cmdflag(argv: list of string): string
 	if(argv == nil)
 		return "error: usage: mail flag <uid> <+/-flag>... " +
 			"(e.g. mail flag 4412 seen)";
+	if(!uidok(uid))
+		return "error: bad uid (digits wanted)";
 	# Build a diff-mode spec; bare flag names are made additive so
 	# 'flag <uid> seen' adds \Seen without clearing other flags.
 	spec := "";
@@ -251,12 +266,21 @@ cmdflag(argv: list of string): string
 		t := hd argv;
 		if(t == "")
 			continue;
-		if(t[0] != '+' && t[0] != '-')
-			t = "+" + t;
+		sign := "+";
+		if(t[0] == '+' || t[0] == '-') {
+			sign = t[0:1];
+			t = t[1:];
+		}
+		f := flagname(t);
+		if(f == nil)
+			return "error: flag takes seen and flagged only " +
+				"(this tool cannot delete, move or archive mail)";
 		if(spec != "")
 			spec += " ";
-		spec += t;
+		spec += sign + f;
 	}
+	if(spec == "")
+		return "error: usage: mail flag <uid> <+/-flag>...";
 
 	(acct, aerr) := firstaccount();
 	if(aerr != nil)
@@ -270,6 +294,44 @@ cmdflag(argv: list of string): string
 	if(werr != nil)
 		return "error: flag failed: " + werr;
 	return "flagged " + uid + " " + spec + "\n";
+}
+
+# The flags the read-only view takes, as mail9p spells them; nil for
+# any other (Deleted, Draft, Answered, and what is no flag).
+flagname(t: string): string
+{
+	if(len t > 0 && t[0] == '\\')
+		t = t[1:];
+	case str->tolower(t) {
+	"seen" =>
+		return "Seen";
+	"flagged" =>
+		return "Flagged";
+	}
+	return nil;
+}
+
+# A uid is a decimal number: it is a directory's name under the box.
+uidok(s: string): int
+{
+	if(len s == 0 || len s > 10)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+# A box is one name of boxes/ (mail9p shows the server's '/' as ':'):
+# no slash, not . or .., no control character, of a length a name has.
+boxok(s: string): int
+{
+	if(len s == 0 || len s > 255 || s == "." || s == "..")
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/' || s[i] < ' ' || s[i] == 16r7f)
+			return 0;
+	return 1;
 }
 
 # Ensure `box` is the account's currently-selected mailbox.

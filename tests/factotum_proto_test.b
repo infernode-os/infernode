@@ -384,12 +384,20 @@ signit(t: ref T, start: string, content: array of byte): (ref Keyring->Certifica
 	r = string rpcb(fd, w);
 	if(r != "ok")
 		return (nil, "write: " + r);
-	a := rpcb(fd, array of byte "read");
-	if(len a < 3 || string a[0:3] != "ok ")
-		return (nil, "read: " + string a);
-	cert := kr->strtocert(string a[3:]);
+	# an ML-DSA-87 certificate is larger than one rpc message: it comes
+	# in pieces, each "ok ...", until "done"
+	text := "";
+	for(i := 0; i < 16; i++){
+		a := rpcb(fd, array of byte "read");
+		if(string a == "done")
+			break;
+		if(len a < 3 || string a[0:3] != "ok ")
+			return (nil, "read: " + string a);
+		text += string a[3:];
+	}
+	cert := kr->strtocert(text);
 	if(cert == nil)
-		return (nil, "not a certificate: " + string a);
+		return (nil, "not a certificate: " + text);
 	return (cert, nil);
 }
 
@@ -407,8 +415,8 @@ now(): int
 
 testSign(t: ref T)
 {
-	ctl(t, "genkey proto=sign service=audit alg=ed25519 owner=audit");
-	ctl(t, "genkey proto=sign service=release alg=ed25519 owner=release");
+	ctl(t, "genkey proto=sign service=audit alg=mldsa87 owner=audit");
+	ctl(t, "genkey proto=sign service=release alg=mldsa87 owner=release");
 
 	fd := newrpc(t);
 	t.assertseq(rpc(fd, "start proto=sign role=client service=audit op=pubkey"), "ok", "start for the public key");

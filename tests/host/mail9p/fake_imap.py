@@ -259,7 +259,13 @@ class Session:
                 self.send("%s NO unsupported mechanism\r\n" % tag)
                 return True
             user, token = xoauth2(ir)
-            if user in ("alice", "alice@example.com") and token in tokens():
+            if SCEN == "authecho":
+                # a server that says the SASL response back
+                err = base64.b64encode(('{"status":"401","saw":"%s"}' % ir).encode()).decode()
+                self.send("+ %s\r\n" % err)
+                self.line()
+                self.send("%s NO [AUTHENTICATIONFAILED] cannot accept %s\r\n" % (tag, ir))
+            elif user in ("alice", "alice@example.com") and token in tokens():
                 self.send("%s OK AUTHENTICATE completed\r\n" % tag)
             else:
                 err = base64.b64encode(b'{"status":"401","schemes":"Bearer","scope":"https://mail.example.com/"}').decode()

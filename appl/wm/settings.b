@@ -88,8 +88,8 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatTheme, CatNetwork: con iota;
-NCATS: con 13;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork: con iota;
+NCATS: con 14;
 
 catnames := array[] of {
 	"LLM Service",
@@ -103,6 +103,7 @@ catnames := array[] of {
 	"Auditing",
 	"Snapshots",
 	"Web Pages",
+	"Speech",
 	"Theme",
 	"Network",
 };
@@ -122,6 +123,7 @@ catshortnames := array[] of {
 	"audit",
 	"snapshots",
 	"web",
+	"speech",
 	"theme",
 	"network",
 };
@@ -144,8 +146,10 @@ c_fg:	string;
 c_dim:	string;
 c_accent: string;
 c_border: string;
+c_selbg: string;	# the theme's selection, and its text
+c_seltext: string;
 
-SFONT: con "/fonts/combined/unicode.sans.14.font";
+SFONT: con "/fonts/combined/go.14.font";
 
 # Panel data (names/labels — the dispatch tables, kept verbatim)
 theme_names: array of string;
@@ -243,12 +247,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# flags / arguments — launchers should not crash settings if a future
 	# build of lucibridge passes options this version doesn't understand.
 	startcat := CatLLM;
+	asked := 0;
 	if(argv != nil)
 		argv = tl argv;	# drop progname
 	while(argv != nil) {
 		a := hd argv;
 		argv = tl argv;
 		if(a == "-c" && argv != nil) {
+			asked = 1;
 			name := hd argv;
 			argv = tl argv;
 			for(i := 0; i < len catshortnames; i++) {
@@ -274,12 +280,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	actch = chan[16] of string;
 	tk->namechan(top, actch, "act");
 	netch = chan[8] of string;
+	speechch = chan[8] of string;
 
 	category = startcat;
+	listfirst = mobile && !asked;
 	buildui();
 
 	tkclient->onscreen(top, nil);
 	tkclient->startinput(top, "kbd" :: "ptr" :: nil);
+	if(mobile && !listfirst)
+		buildpanel(category);	# now that its width is known
 
 	# Listen for live theme changes from /mnt/ui/event
 	themech = chan[1] of int;
@@ -298,11 +308,20 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		k := <-top.ctxt.kbd =>
 			tk->keyboard(top, k);
 		ptr := <-top.ctxt.ptr =>
-			tk->pointer(top, *ptr);
+			if(!mobile || !dragscroll(ptr))
+				tk->pointer(top, *ptr);
+		# what this loop changes (a menu or button's action, a
+		# worker's result) is shown by an update; Tk repaints only
+		# after what it delivers itself
 		a := <-actch =>
 			handleaction(a);
+			tk->cmd(top, "update");
 		r := <-netch =>
 			netresult(r);
+			tk->cmd(top, "update");
+		r := <-speechch =>
+			speechresult(r);
+			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
 		}
@@ -345,30 +364,76 @@ buildui()
 		"frame .cats -background " + c_bg,
 		"listbox .cats.lb -font " + SFONT + " -selectmode browse -width " + string catw + "w" +
 			" -background " + c_bg + " -foreground " + c_fg +
-			" -selectbackground " + c_accent + " -selectforeground " + c_bg,
+			" -selectbackground " + c_selbg + " -selectforeground " + c_seltext,
 		"pack .cats.lb -side top -fill both -expand 1",
-		"pack .cats -side left -fill y",
 		"label .status -anchor w -background " + c_bg + " -foreground " + c_dim,
 		"pack .status -side bottom -fill x",
-		"frame .content -background " + c_bg,
-		"pack .content -side left -fill both -expand 1",
 		"pack propagate . 0",
 		"bind .cats.lb <ButtonRelease-1> {send act cat}",
 	});
 	for(i = 0; i < len catnames; i++)
 		tk->cmd(top, sys->sprint(".cats.lb insert end {%s}", catnames[i]));
 	tk->cmd(top, sys->sprint(".cats.lb selection set %d", category));
+	if(mobile){
+		# A phone is too narrow for the list beside a panel: the list,
+		# then the panel chosen with a way back, scrolled when it is
+		# longer than the screen.
+		tkcmds(array[] of {
+			"button .back -text {< All settings} -command {send act back}",
+			"scrollbar .sb -command {.cv yview}",
+			"canvas .cv -background " + c_bg + " -borderwidth 0 -yscrollcommand {.sb set}",
+		});
+		if(listfirst){
+			showlist();
+			tk->cmd(top, "update");
+			return;
+		}
+	}else
+		tkcmds(array[] of {
+			"pack .cats -side left -fill y",
+			"frame .content -background " + c_bg,
+			"pack .content -side left -fill both -expand 1",
+		});
 	buildpanel(category);
 	tk->cmd(top, "update");
 }
 
-# Rebuild the right-hand content pane for the current category.
+# a phone's list of categories, alone
+showlist()
+{
+	listfirst = 1;
+	tk->cmd(top, ".cv delete all");
+	tk->cmd(top, "destroy .content");
+	tk->cmd(top, "pack forget .back .sb .cv");
+	tk->cmd(top, "pack .cats -side top -fill both -expand 1");
+	tk->cmd(top, "update");
+}
+
+# Rebuild the content pane for the current category: beside the list,
+# or on a phone in its place.
 buildpanel(cat: int)
 {
+	fresh := cat != category || listfirst;
 	category = cat;
-	tk->cmd(top, "destroy .content");
-	tk->cmd(top, "frame .content -background " + c_bg);
-	tk->cmd(top, "pack .content -side left -fill both -expand 1 -padx 8 -pady 6");
+	if(mobile){
+		listfirst = 0;
+		tk->cmd(top, ".cv delete all");
+		tk->cmd(top, "destroy .content");
+		tk->cmd(top, "pack forget .cats");
+		tk->cmd(top, "pack .back -side top -anchor w -padx 4 -pady 4");
+		tk->cmd(top, "pack .sb -side right -fill y");
+		tk->cmd(top, "pack .cv -side left -fill both -expand 1");
+		tk->cmd(top, "update");
+		wrappx = int tk->cmd(top, ".cv cget -actwidth") - 24;	# 0 before the window is up
+		if(wrapfont == nil)
+			wrapfont = Font.open(display_g, tk->cmd(top, ".back cget -font"));
+		tk->cmd(top, "frame .content -background " + c_bg);
+		tk->cmd(top, ".cv create window 4 0 -window .content -anchor nw");
+	}else{
+		tk->cmd(top, "destroy .content");
+		tk->cmd(top, "frame .content -background " + c_bg);
+		tk->cmd(top, "pack .content -side left -fill both -expand 1 -padx 8 -pady 6");
+	}
 	case cat {
 	CatTheme =>	paneltheme();
 	CatLLM =>	panelllm();
@@ -382,9 +447,103 @@ buildpanel(cat: int)
 	CatAudit =>	panelaudit();
 	CatSnapshots =>	panelsnapshots();
 	CatWeb =>	panelweb();
+	CatSpeech =>	panelspeech();
 	CatNetwork =>	panelnetwork();
 	}
 	tk->cmd(top, "update");
+	if(mobile){
+		tk->cmd(top, sys->sprint(".cv configure -scrollregion {0 0 %s %s}",
+			tk->cmd(top, ".content cget -actwidth"), tk->cmd(top, ".content cget -actheight")));
+		if(fresh)
+			tk->cmd(top, ".cv yview moveto 0");
+		tk->cmd(top, "update");
+	}
+}
+
+# A phone's panel is scrolled by dragging it: a finger that moves more
+# than a little is taken from whatever it pressed (which is let go
+# outside itself, so nothing is pressed by a scroll) and moves the panel.
+dragdown := 0;
+dragging := 0;
+dragy := 0;
+dragoff := 0;
+Dragslop: con 24;
+
+dragscroll(p: ref Pointer): int
+{
+	if(listfirst)
+		return 0;
+	if(p.buttons == 0){
+		dragdown = 0;
+		if(dragging){
+			dragging = 0;
+			return 1;
+		}
+		return 0;
+	}
+	if(!dragdown){
+		dragdown = 1;
+		dragy = p.xy.y;
+		return 0;
+	}
+	h := int tk->cmd(top, ".content cget -actheight");
+	v := int tk->cmd(top, ".cv cget -actheight");
+	if(!dragging){
+		dy := p.xy.y - dragy;
+		if(dy < 0)
+			dy = -dy;
+		if(dy < Dragslop || h <= v)
+			return 0;
+		dragging = 1;
+		tk->pointer(top, Pointer(0, Point(-10000, -10000), p.msec));
+		(nil, f) := sys->tokenize(tk->cmd(top, ".cv yview"), " ");
+		dragoff = 0;
+		if(f != nil)
+			dragoff = int (real hd f * real h);
+	}
+	dragoff -= p.xy.y - dragy;
+	dragy = p.xy.y;
+	if(dragoff > h - v)
+		dragoff = h - v;
+	if(dragoff < 0)
+		dragoff = 0;
+	tk->cmd(top, sys->sprint(".cv yview moveto %g; update", real dragoff / real h));
+	return 1;
+}
+
+listfirst := 0;		# a phone is showing its list, not a panel
+wrappx := 0;		# a phone's panel width: text is broken to fit it
+wrapfont: ref Font;
+
+# text broken into lines no wider than a phone's panel (Tk's labels and
+# buttons do not wrap); as given anywhere else
+wrap(text: string, less: int): string
+{
+	if(!mobile || wrappx <= 0)
+		return text;
+	max := wrappx - less;
+	out := "";
+	line := "";
+	(nil, words) := sys->tokenize(text, " ");
+	for(; words != nil; words = tl words){
+		t := line;
+		if(t != "")
+			t += " ";
+		t += hd words;
+		if(line != "" && textpx(t) > max){
+			out += line + "\n";
+			line = hd words;
+		}else
+			line = t;
+	}
+	return out + line;
+}
+
+textpx(t: string): int
+{
+	if(wrapfont != nil)
+		return wrapfont.width(t);
+	return len t * 22;
 }
 
 # header label helper
@@ -398,14 +557,14 @@ hdr(name, text: string)
 lbl(name, text: string)
 {
 	tk->cmd(top, sys->sprint("label .content.%s -anchor w -background %s -foreground %s -text %s",
-		name, c_bg, c_dim, tk->quote(text)));
+		name, c_bg, c_dim, tk->quote(wrap(text, 0))));
 	tk->cmd(top, sys->sprint("pack .content.%s -side top -anchor w", name));
 }
 
 btn(name, text, verb: string)
 {
 	tk->cmd(top, sys->sprint("button .content.%s -text %s -command {send act %s}",
-		name, tk->quote(text), verb));
+		name, tk->quote(wrap(text, 24)), verb));
 	tk->cmd(top, sys->sprint("pack .content.%s -side top -anchor w -pady 3", name));
 }
 
@@ -578,13 +737,13 @@ panelllm()
 			tk->cmd(top, sys->sprint("listbox .content.modlsf.lb -height %dh -font %s -selectmode browse" +
 				" -yscrollcommand {.content.modlsf.sb set}" +
 				" -background %s -foreground %s -selectbackground %s -selectforeground %s",
-				nvis, SFONT, c_bg, c_fg, c_accent, c_bg));
+				nvis, SFONT, c_bg, c_fg, c_selbg, c_seltext));
 			tk->cmd(top, "scrollbar .content.modlsf.sb -command {.content.modlsf.lb yview}" +
 				" -background " + c_bg);
 			for(i := 0; i < len llm_models; i++)
 				tk->cmd(top, sys->sprint(".content.modlsf.lb insert end {%s}", llm_models[i]));
 			if(len llm_models > nvis)
-				tk->cmd(top, "pack .content.modlsf.sb -side right -fill y");
+				tk->cmd(top, "pack .content.modlsf.sb -side left -fill y");
 			tk->cmd(top, "pack .content.modlsf.lb -side left -fill x -expand 1");
 			tk->cmd(top, "pack .content.modlsf -side top -anchor w -fill x");
 			tk->cmd(top, "bind .content.modlsf.lb <ButtonRelease-1> {send act llmmodel}");
@@ -643,7 +802,7 @@ panelpaths()
 	path_items = readlines("/tool/paths");
 	tk->cmd(top, sys->sprint("listbox .content.lb -height 8 -font %s -selectmode browse" +
 		" -background %s -foreground %s -selectbackground %s -selectforeground %s",
-		SFONT, c_bg, c_fg, c_accent, c_bg));
+		SFONT, c_bg, c_fg, c_selbg, c_seltext));
 	for(i := 0; i < len path_items; i++)
 		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
 	tk->cmd(top, "pack .content.lb -side top -fill both -expand 1 -pady 2");
@@ -859,6 +1018,703 @@ panelweb()
 	hdr("weblh", "For a small device");
 	btn("webl", "Light: images when clicked, system fonts, no effects", "weblight");
 	lbl("webnote", "Pages opened from now on follow these.");
+}
+
+# ── Speech panel ───────────────────────────────────────────────
+# speech(4) at /mnt/speech: its own ctl, read and written; speech9p keeps
+# what is set (its settings file).  The engine is shown, not set: it
+# names a mount, which the boot profile makes.  What an agent or a
+# program does (talk, say) is not here.
+
+speechget(): list of (string, string)
+{
+	st := tread("/mnt/speech/ctl", Waitfile);
+	if(st == nil)
+		return nil;
+	l: list of (string, string);
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n >= 2){
+			v := hd tl f;	# the rest of the line: a wake phrase is words
+			for(r := tl tl f; r != nil; r = tl r)
+				v += " " + hd r;
+			l = (hd f, v) :: l;
+		}
+	}
+	return l;
+}
+
+speechval(l: list of (string, string), k: string): string
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == k)
+			return (hd l).t1;
+	return "";
+}
+
+# ctl gives engine twice: its directory, then ok or missing
+speechengine(l: list of (string, string)): (string, int)
+{
+	dir := "";
+	ok := 0;
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == "engine")
+			case (hd l).t1 {
+			"ok" =>	ok = 1;
+			"missing" =>	;
+			* =>	dir = (hd l).t1;
+			}
+	return (dir, ok);
+}
+
+panelspeech()
+{
+	hdr("sph", "Speech (/mnt/speech)");
+	st := speechget();
+	if(st == nil){
+		lbl("spnone", "Speech is not running here (/mnt/speech is not mounted).");
+		return;
+	}
+	(eng, ok) := speechengine(st);
+	if(ok)
+		lbl("spe", "Engine: " + eng + ".");
+	else
+		lbl("spe", "Engine: " + eng + ": not answering.");
+	# what the engine has, where nothing was set here
+	ectl := tread(eng + "/ctl", Waitfile);
+	if((voice := speechval(st, "voice")) == "")
+		voice = ctlval(ectl, "voice");
+	if((lang := speechval(st, "lang")) == "")
+		lang = ctlval(ectl, "lang");
+	hdr("spvh", "Voice");
+	# the engine's own, then the catalogue's (fetched, or to fetch)
+	(nil, evl) := sys->tokenize(tread(eng + "/voices", Waitfile), "\n");
+	vmissing: big;
+	(speechvcat, vmissing) = speechvoicecat();
+	speechvoices = array[len evl + len speechvcat] of string;
+	nv := 0;
+	for(; evl != nil; evl = tl evl){
+		incat := 0;
+		for(i := 0; i < len speechvcat; i++)
+			if(voicename(speechvcat[i].t0) == hd evl)
+				incat = 1;
+		if(incat)
+			continue;
+		speechvoices[nv] = hd evl;
+		if(hd evl == voice)
+			modelrow("spv" + string nv, hd evl + " (in use)", builtinvoice(hd evl), nil);
+		else
+			modelrow("spv" + string nv, hd evl, builtinvoice(hd evl), ("Use", "spvoice " + string nv) :: nil);
+		nv++;
+	}
+	# a voice this machine makes more slowly than it is spoken says so, in its row
+	slow := "";
+	if((pace := int ctlval(ectl, "ttspace")) > 100)
+		slow = sys->sprint("This machine takes %d.%d times as long to make this voice as to say it: answers will come late. A built-in voice keeps up.", pace/100, pace%100/10);
+	if(eng == "#W" && hasline(ectl, "tts onnx")){
+		for(i := 0; i < len speechvcat; i++){
+			(vfile, vtitle, vwhat) := speechvcat[i];
+			(vok, nil) := sys->stat("/lib/speech/voices/" + vfile);
+			speechvoices[nv] = voicename(vfile);
+			if(vok < 0){
+				ftext := "Fetch";
+				if(vmissing > big (1024*1024))
+					ftext = sys->sprint("Fetch (%bd MB)", vmissing / big (1024*1024));
+				modelrow("spc" + string nv, vtitle, vwhat, (ftext, "spvfetch " + string i) :: nil);
+			}else if(voicename(vfile) == voice){
+				if(slow != "")
+					vwhat = slow;
+				modelrow("spc" + string nv, vtitle + " (in use)", vwhat, ("Remove", "spvremove " + string i) :: nil);
+			}
+			else
+				modelrow("spc" + string nv, vtitle, vwhat,
+					("Use", "spvoice " + string nv) :: ("Remove", "spvremove " + string i) :: nil);
+			nv++;
+		}
+	}
+	# a voice that could not speak, and what spoke for it
+	(nil, el) := sys->tokenize(ectl, "\n");
+	vwhy := "";
+	for(; el != nil; el = tl el)
+		if(len hd el > 6 && (hd el)[0:6] == "voice " && len hd el > 20)
+			for(j := 0; j < len hd el - 7; j++)
+				if((hd el)[j:j+7] == "; using")
+					vwhy = hd el;
+	lbl("spvp", vwhy);
+	speechrow("spl", "Language", lang, "Set", "splang");
+	# the engine's own models, where it has them (#W built with whisper.cpp)
+	if(eng != "#W" && hasline(tread(eng + "/ctl", Waitfile), "stt whisper")){
+		# the models here are this machine's: an engine elsewhere has its own
+		hdr("spmh", "Recognition model");
+		lbl("spm", "The engine is not this machine's: its models are kept where it is.");
+	}else if(hasline(ectl, "stt whisper") || hasline(ectl, "stt onnx")){
+		onnxstt := hasline(ectl, "stt onnx");
+		speechmodels = modelfiles();
+		cur := speechval(st, "model");
+		hdr("spmh", "Recognition model");
+		if(len speechmodels == 0)
+			lbl("spm", "None yet: nothing is heard until one is fetched.");
+		# what can be fetched (speechmodel(1), /lib/speech/catalog), none
+		# of it shipped: each with what it is and what can be done with it
+		speechcat = speechcatalog();
+		listed := array[len speechmodels] of {* => 0};
+		for(i := 0; i < len speechcat; i++){
+			(name, mb, what) := speechcat[i];
+			# a model for a recogniser this engine was built without is not offered
+			if(onnxmodel(name) && !onnxstt)
+				continue;
+			mi := -1;
+			for(j := 0; j < len speechmodels; j++)
+				if(speechmodels[j] == name){
+					mi = j;
+					listed[j] = 1;
+				}
+			t := modelshort(name) + ", " + mb + " MB";
+			if(mi < 0)
+				modelrow("spc" + string i, t, what, ("Fetch", "spfetch " + string i) :: nil);
+			else if(modelinuse(name, cur))
+				modelrow("spc" + string i, t + " (in use)", what, ("Remove", "spremove " + string i) :: nil);
+			else
+				modelrow("spc" + string i, t, what,
+					("Use", "spmodel " + string mi) :: ("Remove", "spremove " + string i) :: nil);
+		}
+		# and what is there that the catalogue does not know
+		for(i = 0; i < len speechmodels; i++){
+			if(listed[i])
+				continue;
+			if(modelinuse(speechmodels[i], cur))
+				modelrow("spo" + string i, modelshort(speechmodels[i]) + " (in use)", "", nil);
+			else
+				modelrow("spo" + string i, modelshort(speechmodels[i]), "", ("Use", "spmodel " + string i) :: nil);
+		}
+		if(speechfetching != nil)
+			lbl("spfp", "Fetching " + speechfetching + "...");
+		else
+			lbl("spfp", "");
+	}
+	if(speechval(st, "duplex") == "full")
+		btn("spd", "Listens while speaking: stop that", "spduplex");
+	else
+		btn("spd", "Listen while speaking (echo cancelled)", "spduplex");
+	hdr("spah", "Agents");
+	if(speechval(st, "agentmic") == "on"){
+		lbl("spas", "Agents may open the microphone themselves.");
+		btn("spa", "Only when I press its key", "spagentmic");
+	}else{
+		lbl("spas", "Agents hear you only after you press the key.");
+		btn("spa", "Let agents open the microphone", "spagentmic");
+	}
+	hdr("spnh", "Answers");
+	ans := speechval(st, "answer");
+	case ans {
+	"aloud" =>	lbl("spns", "Every answer is said aloud.");
+	"silent" =>	lbl("spns", "Answers are shown, never said.");
+	* =>
+		ans = "voice";
+		lbl("spns", "Answers are said when you spoke, shown when you typed.");
+	}
+	if(ans != "voice")
+		btn("spnv", "Say answers when I speak", "spanswer 1");
+	if(ans != "aloud")
+		btn("spna", "Say every answer", "spanswer 0");
+	if(ans != "silent")
+		btn("spnq", "Never say answers", "spanswer 2");
+	hdr("spwh", "Wake word");
+	wk := speechval(st, "wake");
+	if(wk == "" || wk == "off"){
+		if(mobile)
+			lbl("spws", "Off: only the microphone key opens it.");
+		else
+			lbl("spws", "Off: only the key (Ctrl+Space) opens it.");
+		speechrow("spw", "Wake word", "Hey Veltro", "Listen for it", "spwake");
+	}else{
+		lbl("spws", "On: always listening for \"" + wk + "\" (yellow).");
+		if(mobile)
+			lbl("spws2", "Speech goes to the engine; only what follows the wake word is kept, as a command.");
+		else {
+			lbl("spws2", "Speech goes to the engine; only what follows");
+			lbl("spws3", "the wake word is kept, as a command.");
+		}
+		if((why := speechval(st, "standby")) != "")
+			lbl("spws4", "Not listening yet: " + why);
+		btn("spwb", "Turn it off", "spwakeoff");
+	}
+	btn("spt", "Say a test sentence", "sptest");
+	lbl("spres", "");
+}
+
+# the rest of the line of a ctl file that begins with key
+ctlval(text, key: string): string
+{
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > len key + 1 && l[0:len key] == key && l[len key] == ' ')
+			return l[len key + 1:];
+	}
+	return "";
+}
+
+# a model of the onnx backend's recogniser (Parakeet), by its name
+onnxmodel(name: string): int
+{
+	return len name > 5 && name[len name - 5:] == ".onnx";
+}
+
+modelinuse(name, cur: string): int
+{
+	return name == cur || cur == "" && name == "ggml-base.en.bin";
+}
+
+# ggml-base.en.bin is "base.en" to a person
+modelshort(name: string): string
+{
+	if(len name > 5 && name[0:5] == "ggml-")
+		name = name[5:];
+	if(len name > 4 && name[len name - 4:] == ".bin")
+		name = name[0:len name - 4];
+	if(onnxmodel(name))
+		name = name[0:len name - 5];
+	return name;
+}
+
+# a model: its name, what it is, and the buttons for it on one row
+modelrow(id, title, what: string, buttons: list of (string, string))
+{
+	tk->cmd(top, sys->sprint("label .content.%st -anchor w -background %s -foreground %s -text %s",
+		id, c_bg, c_fg, tk->quote(wrap(title, 0))));
+	tk->cmd(top, sys->sprint("pack .content.%st -side top -anchor w -pady 2", id));
+	if(what != "")
+		lbl(id + "w", what);
+	if(buttons == nil)
+		return;
+	f := ".content." + id + "f";
+	tk->cmd(top, "frame " + f + " -background " + c_bg);
+	for(n := 0; buttons != nil; buttons = tl buttons){
+		(text, verb) := hd buttons;
+		tk->cmd(top, sys->sprint("button %s.b%d -text %s -command {send act %s}", f, n, tk->quote(text), verb));
+		tk->cmd(top, sys->sprint("pack %s.b%d -side left -padx 2", f, n));
+		n++;
+	}
+	tk->cmd(top, "pack " + f + " -side top -anchor w -pady 3");
+}
+
+# a label, an entry and its button on one row: .content.<name>f.e is the entry
+speechrow(name, prompt, val, btext, verb: string)
+{
+	f := ".content." + name + "f";
+	tk->cmd(top, "frame " + f + " -background " + c_bg);
+	tk->cmd(top, sys->sprint("label %s.l -width 9w -anchor w -background %s -foreground %s -text %s",
+		f, c_bg, c_dim, tk->quote(prompt)));
+	tk->cmd(top, sys->sprint("entry %s.e -width 10w -background %s -foreground %s", f, c_bg, c_fg));
+	tk->cmd(top, sys->sprint("%s.e insert 0 %s", f, tk->quote(val)));
+	tk->cmd(top, sys->sprint("button %s.b -text %s -command {send act %s}", f, tk->quote(btext), verb));
+	tk->cmd(top, "pack " + f + ".l " + f + ".e " + f + ".b -side left -padx 2");
+	tk->cmd(top, "pack " + f + " -side top -anchor w -pady 2");
+}
+
+speechset(k, v: string)
+{
+	v = strip(v);
+	if(v == ""){
+		setpanellbl("spres", k + ": nothing given");
+		return;
+	}
+	if((e := twrite("/mnt/speech/ctl", k + " " + v, Waitfile)) != nil)
+		setpanellbl("spres", k + ": " + e);
+	else
+		setpanellbl("spres", k + " is " + v);
+}
+
+speechmodels: array of string;
+speechcat: array of (string, string, string);	# name, MB, what it is
+speechfetching: string;		# the model being fetched, nil if none
+speechch: chan of string;	# from the fetch: "progress text", or "done name\nerror"
+Speechprog: con "/tmp/speechmodel.progress";
+
+Cmdmod: module
+{
+	init: fn(ctxt: ref Draw->Context, args: list of string);
+};
+
+# the catalogue's lines: name bytes sha256 url what
+speechcatalog(): array of (string, string, string)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 4 || (hd f)[0] == '#')
+			continue;
+		if(hd f == "voice" || hd f == "part")
+			continue;	# speechvoicecat's
+		if(hd f == "with")
+			continue;	# a file fetched with its model
+		if(hd f == "model"){
+			f = tl f;
+			k--;
+		}
+		what := "";
+		for(w := tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		l = (hd f, string (big hd tl f / big (1024*1024)), what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+# the catalogue's voices (name, title, what it is), and the bytes of
+# the parts they share that are not here yet
+speechvoicecat(): (array of (string, string, string), big)
+{
+	(nil, lines) := sys->tokenize(tread("/lib/speech/catalog", Waitfile), "\n");
+	l: list of (string, string, string);
+	n := 0;
+	missing := big 0;
+	for(; lines != nil; lines = tl lines){
+		(k, f) := sys->tokenize(hd lines, " \t");
+		if(k < 5 || (hd f != "voice" && hd f != "part"))
+			continue;
+		kind := hd f;
+		name := hd tl f;
+		size := big hd tl tl f;
+		if(kind == "part"){
+			(ok, d) := sys->stat("/lib/speech/voices/" + name);
+			if(ok < 0 || d.length != size)
+				missing += size;
+			continue;
+		}
+		what := "";
+		for(w := tl tl tl tl tl f; w != nil; w = tl w){
+			if(what != "")
+				what += " ";
+			what += hd w;
+		}
+		# "Isabella: British, ..."
+		title := name;
+		for(i := 0; i < len what; i++)
+			if(what[i] == ':'){
+				title = what[0:i];
+				what = strip(what[i+1:]);
+				break;
+			}
+		l = (name, title, what) :: l;
+		n++;
+	}
+	a := array[n] of (string, string, string);
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return (a, missing);
+}
+
+# what a person calls a file of the catalogue
+fetchtitle(file: string): string
+{
+	for(i := 0; i < len speechvcat; i++)
+		if(speechvcat[i].t0 == file)
+			return speechvcat[i].t1;
+	if(file == "kokoro-v1.0.onnx")
+		return "the voice model";
+	# a model's smaller files (name.decoder, name.joiner, name.tokens)
+	for(i = len file - 1; i > 0; i--)
+		if(file[i] == '.'){
+			case file[i:] {
+			".decoder" or ".joiner" or ".tokens" =>
+				return file[0:i] + "'s other files";
+			}
+			break;
+		}
+	if(len file > 5 && file[len file - 5:] == ".json")
+		return "the pronouncing dictionary";
+	return modelshort(file);
+}
+
+# the voices flite has built in
+builtinvoice(v: string): string
+{
+	case v {
+	"slt" =>	return "American, a woman's voice (built in)";
+	"rms" =>	return "American, a man's voice (built in)";
+	"awb" =>	return "Scottish, a man's voice (built in)";
+	"kal16" =>	return "American, a man's voice, plain (built in)";
+	}
+	return "";
+}
+
+# foo.bin is the voice foo
+voicename(file: string): string
+{
+	if(len file > 4 && file[len file - 4:] == ".bin")
+		return file[0:len file - 4];
+	return file;
+}
+
+speechvoices: array of string;	# what the Use buttons set, by their number
+speechvcat: array of (string, string, string);
+speechlbl := "spfp";		# where a fetch says how it goes
+
+speechvoiceuse(i: int)
+{
+	if(i < 0 || i >= len speechvoices)
+		return;
+	if((e := twrite("/mnt/speech/ctl", "voice " + speechvoices[i], Waitfile)) != nil){
+		setpanellbl("spvp", "voice: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+	# a voice is chosen by ear: say something in it
+	twrite("/mnt/speech/say", "This is how I sound.", Waitfile);
+}
+
+speechvoicefetch(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spvp", "Still fetching " + modelshort(speechfetching) + ".");
+		return;
+	}
+	(name, title, nil) := speechvcat[i];
+	speechfetching = name;
+	speechlbl = "spvp";
+	setpanellbl("spvp", "Fetching " + title + "...");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechvoiceremove(i: int)
+{
+	if(i < 0 || i >= len speechvcat)
+		return;
+	(name, title, nil) := speechvcat[i];
+	if(sys->remove("/lib/speech/voices/" + name) < 0){
+		setpanellbl("spvp", sys->sprint("%s: %r", title));
+		return;
+	}
+	# the voice in use gone, the engine's first speaks
+	if(speechval(speechget(), "voice") == voicename(name)){
+		(nil, vl) := sys->tokenize(tread(speechengine(speechget()).t0 + "/voices", Waitfile), "\n");
+		if(vl != nil)
+			twrite("/mnt/speech/ctl", "voice " + hd vl, Waitfile);
+	}
+	buildpanel(CatSpeech);
+}
+
+speechfetch(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	if(speechfetching != nil){
+		setpanellbl("spfp", "Still fetching " + modelshort(speechfetching) + ".");
+		return;
+	}
+	(name, nil, nil) := speechcat[i];
+	speechfetching = name;
+	speechlbl = "spfp";
+	setpanellbl("spfp", "Fetching " + modelshort(name) + "...");
+	spawn speechfetchproc(name);
+	spawn speechfetchtick(name);
+}
+
+speechfetchproc(name: string)
+{
+	err := "";
+	c := load Cmdmod "/dis/speechmodel.dis";
+	if(c == nil)
+		err = sys->sprint("cannot load speechmodel: %r");
+	else {
+		c->init(nil, "speechmodel" :: "-p" :: Speechprog :: name :: nil);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	speechch <-= "done " + name + "\n" + err;
+}
+
+speechfetchtick(name: string)
+{
+	while(speechfetching == name){
+		sys->sleep(1000);
+		(k, f) := sys->tokenize(tread(Speechprog, Waitfile), " \n");
+		# a voice's fetch names each file it brings
+		if(k >= 3 && speechfetching == name)
+			speechch <-= sys->sprint("progress Fetching %s: %bd of %bd MB", fetchtitle(hd f),
+				big hd tl f / big (1024*1024), big hd tl tl f / big (1024*1024));
+	}
+}
+
+# in the main loop's process: the only one that draws
+speechresult(r: string)
+{
+	if(len r > 9 && r[0:9] == "progress "){
+		if(category == CatSpeech && speechfetching != nil)
+			setpanellbl(speechlbl, r[9:]);
+		return;
+	}
+	(nil, l) := sys->tokenize(r, "\n");
+	err := "";
+	if(l != nil && tl l != nil)
+		err = hd tl l;
+	name := speechfetching;
+	speechfetching = nil;
+	if(category != CatSpeech)
+		return;
+	# a model fetched when the one set is not here is the one to use: a
+	# new machine's first is used without another press
+	if(err == "" && (onnxmodel(name) && name != "kokoro-v1.0.onnx" || len name > 4 && name[len name - 4:] == ".bin" && len name > 5 && name[0:5] == "ggml-")){
+		cur := speechval(speechget(), "model");
+		if(cur == "")
+			cur = "ggml-base.en.bin";
+		(mok, nil) := sys->stat("/lib/speech/models/" + cur);
+		if(mok < 0)
+			twrite("/mnt/speech/ctl", "model " + name, Waitfile);
+	}
+	buildpanel(CatSpeech);
+	short := fetchtitle(name);
+	if(err != "" && len err > 5 && err[0:5] == "fail:")
+		err = err[5:];
+	if(contains(err, "was not allowed"))
+		setpanellbl(speechlbl, short + " was not fetched: " + err + ".");
+	else if(err != "")
+		setpanellbl(speechlbl, short + " was not fetched: " + err);
+	else
+		setpanellbl(speechlbl, short + " fetched and checked.");
+}
+
+speechremove(i: int)
+{
+	if(i < 0 || i >= len speechcat)
+		return;
+	(name, nil, nil) := speechcat[i];
+	if(sys->remove("/lib/speech/models/" + name) < 0){
+		setpanellbl("spfp", sys->sprint("%s: %r", name));
+		return;
+	}
+	# and the files that are of use only with it
+	if(onnxmodel(name)){
+		base := "/lib/speech/models/" + name[0:len name - 5];
+		sys->remove(base + ".decoder");
+		sys->remove(base + ".joiner");
+		sys->remove(base + ".tokens");
+	}
+	# the one in use gone, another that is here is used: a machine with
+	# a model is not left hearing nothing
+	left := modelfiles();
+	if(len left > 0 && modelinuse(name, speechval(speechget(), "model")))
+		twrite("/mnt/speech/ctl", "model " + left[0], Waitfile);
+	buildpanel(CatSpeech);
+	if(len left > 0 && speechval(speechget(), "model") == left[0])
+		setpanellbl("spfp", modelshort(name) + " removed; " + modelshort(left[0]) + " is used now.");
+}
+
+# the models fetched for the engine's recogniser
+modelfiles(): array of string
+{
+	fd := sys->open("/lib/speech/models", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	l: list of string;
+	n := 0;
+	for(;;){
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			break;
+		for(i := 0; i < k; i++)
+			if(len d[i].name > 4 && d[i].name[len d[i].name-4:] == ".bin" || onnxmodel(d[i].name)){
+				l = d[i].name :: l;
+				n++;
+			}
+	}
+	a := array[n] of string;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+hasline(s, line: string): int
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	for(; l != nil; l = tl l)
+		if(hd l == line)
+			return 1;
+	return 0;
+}
+
+speechwake(w: string)
+{
+	w = strip(w);
+	if(w == "")
+		w = "Hey Veltro";
+	if((e := twrite("/mnt/speech/ctl", "wake " + w, Waitfile)) != nil){
+		setpanellbl("spres", "wake word: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechmodel(i: int)
+{
+	if(i < 0 || i >= len speechmodels)
+		return;
+	if((e := twrite("/mnt/speech/ctl", "model " + speechmodels[i], Waitfile)) != nil){
+		setpanellbl("spres", "model: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechduplex()
+{
+	d := "full";
+	if(speechval(speechget(), "duplex") == "full")
+		d = "half";
+	if((e := twrite("/mnt/speech/ctl", "duplex " + d, Waitfile)) != nil){
+		setpanellbl("spres", "duplex: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechanswer(i: int)
+{
+	v := "voice";
+	if(i == 0)
+		v = "aloud";
+	else if(i == 2)
+		v = "silent";
+	if((e := twrite("/mnt/speech/ctl", "answer " + v, Waitfile)) != nil){
+		setpanellbl("spres", "answer: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechagentmic()
+{
+	v := "on";
+	if(speechval(speechget(), "agentmic") == "on")
+		v = "off";
+	if((e := twrite("/mnt/speech/ctl", "agentmic " + v, Waitfile)) != nil){
+		setpanellbl("spres", "agentmic: " + e);
+		return;
+	}
+	buildpanel(CatSpeech);
+}
+
+speechtest()
+{
+	if((e := twrite("/mnt/speech/say", "This is how I sound.", Waitfile)) != nil)
+		setpanellbl("spres", "say: " + e);
+	else
+		setpanellbl("spres", "Speaking.");
 }
 
 # ── Snapshots panel ────────────────────────────────────────────
@@ -1150,8 +2006,30 @@ mkdirp2(p: string)
 
 setpanellbl(name, text: string)
 {
-	tk->cmd(top, sys->sprint(".content.%s configure -text %s", name, tk->quote(text)));
+	tk->cmd(top, sys->sprint(".content.%s configure -text %s", name, tk->quote(wrap(text, 0))));
 	tk->cmd(top, "update");
+	if(!mobile || listfirst)
+		return;
+	# a phone's panel is scrolled: what was just said is brought into view
+	h := int tk->cmd(top, ".content cget -actheight");
+	v := int tk->cmd(top, ".cv cget -actheight");
+	tk->cmd(top, sys->sprint(".cv configure -scrollregion {0 0 %s %d}",
+		tk->cmd(top, ".content cget -actwidth"), h));
+	if(text == "" || h <= 0)
+		return;
+	y := int tk->cmd(top, sys->sprint(".content.%s cget -acty", name));
+	lh := int tk->cmd(top, sys->sprint(".content.%s cget -actheight", name));
+	(nil, f) := sys->tokenize(tk->cmd(top, ".cv yview"), " ");
+	off := 0;
+	if(f != nil)
+		off = int (real hd f * real h);
+	if(y + lh > off + v)
+		off = y + lh - v;
+	else if(y < off)
+		off = y;
+	else
+		return;
+	tk->cmd(top, sys->sprint(".cv yview moveto %g; update", real off / real h));
 }
 
 # ── Action dispatch ────────────────────────────────────────────
@@ -1170,6 +2048,8 @@ handleaction(a: string)
 		return;
 	}
 	case tok {
+	"back" =>
+		showlist();
 	"cat" =>
 		s := tk->cmd(top, ".cats.lb curselection");
 		if(s != nil && len s > 0 && s[0] >= '0' && s[0] <= '9')
@@ -1232,6 +2112,19 @@ handleaction(a: string)
 	"webfonts" =>	webtoggle("fonts");
 	"webeffects" =>	webtoggle("effects");
 	"weblight" =>	weblight();
+	"spvoice" =>	speechvoiceuse(arg);
+	"spvfetch" =>	speechvoicefetch(arg);
+	"spvremove" =>	speechvoiceremove(arg);
+	"splang" =>	speechset("lang", eget(".content.splf.e"));
+	"spduplex" =>	speechduplex();
+	"spagentmic" =>	speechagentmic();
+	"spmodel" =>	speechmodel(arg);
+	"spfetch" =>	speechfetch(arg);
+	"spremove" =>	speechremove(arg);
+	"spanswer" =>	speechanswer(arg);
+	"spwake" =>	speechwake(eget(".content.spwf.e"));
+	"spwakeoff" =>	speechwake("off");
+	"sptest" =>	speechtest();
 	"snapenable" =>	dosnapenable();
 	"snapdisable" =>	dosnapdisable();
 	"snapnow" =>	dosnapnow();
@@ -2123,13 +3016,17 @@ loadcolors()
 		c_fg = col(th.edittext >> 8);
 		c_dim = col(th.dim >> 8);
 		c_accent = col(th.accent >> 8);
-		c_border = col(th.editlineno >> 8);
+		c_border = col(th.border >> 8);	# a line, not the editor's line numbers
+		c_selbg = col(th.selbg >> 8);
+		c_seltext = col(th.seltext >> 8);
 	} else {
 		c_bg = col(16r080808);
 		c_fg = col(16rcccccc);
 		c_dim = col(16r999999);
 		c_accent = col(16re8553a);
-		c_border = col(16r131313);
+		c_border = col(16r242424);
+		c_selbg = col(16re8553a);
+		c_seltext = col(16r080808);
 	}
 }
 
@@ -2140,11 +3037,13 @@ reloadcolors()
 		return;
 	tkclient->wmctl(top, "retheme");
 	cat := category;
+	tk->cmd(top, ".cv delete all");
 	tk->cmd(top, "destroy .cats");
 	tk->cmd(top, "destroy .content");
 	tk->cmd(top, "destroy .status");
+	tk->cmd(top, "destroy .back .sb .cv");
+	category = cat;
 	buildui();
-	buildpanel(cat);
 }
 
 # ── Helpers ───────────────────────────────────────────────────
@@ -2156,6 +3055,16 @@ writectl(path, cmd: string): int
 		return -1;
 	}
 	return len cmd;
+}
+
+# the radio's chip id as ifc's ifstats gives it ("0x4345", "0xa9a6"), or nil
+wifichip(ifc: string): string
+{
+	(nil, ws) := sys->tokenize(readfile(ifc + "/ifstats"), " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
 }
 
 readfile(path: string): string
@@ -2218,6 +3127,7 @@ wifi_known: list of string;		# networks factotum holds a key for
 bt_paired: array of string;		# the paired list's addresses, by row
 pairfd: ref Sys->FD;			# /net/bt/pair, held open while pairing
 pairq: string;				# the question it asks now, if any
+bt_hids: list of (string, int);		# (addr, group) of each bthid Connect started
 
 netview := "ifc";	# the Network panel's view: ifc, wifi or bt
 wifi_ifc: string;	# the wireless interface, if there is one
@@ -2251,11 +3161,18 @@ panelnetwork()
 	}
 }
 
-# widgets of the section, at .content.sec.in.<name>
+# widgets of the section, at .content.sec.in.<name>. A heading is in the
+# text's colour, never the accent: these say what is so (an interface up,
+# Bluetooth on), and the accent reads as a warning
 shdr(name, text: string)
 {
+	shdrc(name, text, c_fg);
+}
+
+shdrc(name, text, colour: string)
+{
 	tk->cmd(top, sys->sprint("label .content.sec.in.%s -anchor w -background %s -foreground %s -text %s",
-		name, c_bg, c_accent, tk->quote(text)));
+		name, c_bg, colour, tk->quote(text)));
 	tk->cmd(top, sys->sprint("pack .content.sec.in.%s -side top -anchor w -padx 4 -pady 2", name));
 }
 
@@ -2303,6 +3220,11 @@ netifcs()
 		else if(contains(st, "usb") || contains(st, "USB"))
 			kind = "USB Ethernet";
 		mac := trimnl(tread("/net/" + e + "/addr", Waitfile));
+		# a spare instance no adapter has bound (#l2, #l3 on a board
+		# whose own Ethernet is a kernel driver's) has no address:
+		# it is nothing yet, so not listed
+		if(mac == "" && kind == "wired")
+			continue;
 		stats := tread("/net/" + e + "/stats", Waitfile);
 		link := field(stats, "link:");
 		mbps := field(stats, "mbps:");
@@ -2315,7 +3237,11 @@ netifcs()
 			line += "  " + mbps + " Mbit/s";
 		if(kind == "wireless" && field(st, "essid:") != nil && field(st, "status:") == "associated")
 			line += "  joined: " + field(st, "essid:");
-		shdr(sys->sprint("e%d", n), line);
+		# an interface that is down is shown dimmed; up, plain
+		colour := c_fg;
+		if(link == "0")
+			colour = c_dim;
+		shdrc(sys->sprint("e%d", n), line, colour);
 		addrs := "";
 		for(il := ipifcs; il != nil; il = tl il){
 			(dev, as) := hd il;
@@ -2353,11 +3279,15 @@ netwifi()
 	slbl("wst", wifistatusline());
 	(kout, nil) := runwait("wifi" :: "-i" :: wifi_ifc :: "known" :: nil, nil, 3000);
 	wifi_known = lines(kout);
-	slist("wl", 4);
+	slist("wl", 6);
 	for(i := 0; i < len wifi_rows; i++){
 		row := wifi_rows[i];
-		if(member(wifi_nets[i], wifi_known))
-			row += "  · key in factotum";
+		if(member(wifi_nets[i], wifi_known)){
+			if(wifi_sec[i] == "open")
+				row += "  · open: not the network the key is for";
+			else
+				row += "  · key in factotum";
+		}
 		tk->cmd(top, ".content.sec.in.wl.lb insert end " + tk->quote(row));
 	}
 	tk->cmd(top, "frame .content.sec.in.wb -background " + c_bg);
@@ -2416,6 +3346,8 @@ netbt()
 	}
 	(bst, up) := btstatusline();
 	shdr("h", "Bluetooth " + bst);
+	if(up && btwho() != "")
+		sdim("hw", btwho());
 	tk->cmd(top, "frame .content.sec.in.bb -background " + c_bg);
 	if(up)
 		tk->cmd(top, "button .content.sec.in.bb.pow -text {Turn off} -command {send act btoff}");
@@ -2433,13 +3365,13 @@ netbt()
 	tk->cmd(top, "pack .content.sec.in.bb -side top -anchor w -padx 4 -pady 3");
 	tk->cmd(top, "pack .content.sec.in.disc -side top -anchor w -padx 6");
 	sdim("bdl", "Nearby (Scan, pick one, Connect):");
-	slist("bl", 4);
+	slist("bl", 5);
 	for(i := 0; i < len bt_devs; i++){
 		(a, k) := bt_devs[i];
 		nm := bt_names[i];
-		if(nm == "")
+		if(nm == "" || nm == "-")
 			nm = "(no name)";
-		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", a, k, nm)));
+		tk->cmd(top, ".content.sec.in.bl.lb insert end " + tk->quote(sys->sprint("%s  %s  %s", nm, k, a)));
 	}
 	(nq, q) := sys->tokenize(pairq, " ");
 	if(nq >= 2){
@@ -2480,7 +3412,18 @@ netbt()
 		if(n < 1)
 			continue;
 		bt_paired = append(bt_paired, hd f);
-		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(hd l));
+		row := hd l;
+		if(hidpid(hd f) > 0)
+			row += "  · in use as a mouse";
+		tk->cmd(top, ".content.sec.in.pl.lb insert end " + tk->quote(row));
+	}
+	# the price of the radio's coexistence mode (init and bton set it;
+	# ether(3), docs/BLUETOOTH.md), said where it can be acted on; not
+	# while a pairing question is up, which takes its room in the panel
+	if(up && wifi_ifc != nil && nq < 2){
+		sdim("wn1", "Wi-Fi shares the antenna: about half speed while");
+		sdim("wn2", "a device is connected. Ethernet is not affected;");
+		sdim("wn3", "turn Bluetooth off for full Wi-Fi speed.");
 	}
 }
 
@@ -2527,6 +3470,12 @@ ipifclist(): list of (string, string)
 		if(nf < 2 || hd f != "device")
 			continue;
 		dev := hd tl f;
+		# an IP interface bound to no device says "device  maxtu
+		# ...", which tokenizes to a device named maxtu: there is
+		# nothing to show for it
+		first := hd ls;
+		if(len first < 8 || first[0:7] != "device " || first[7] == ' ')
+			continue;
 		as := "";
 		for(ls = tl ls; ls != nil; ls = tl ls){
 			(na, a) := sys->tokenize(hd ls, " \t");
@@ -2614,9 +3563,9 @@ slist(name: string, h: int)
 	tk->cmd(top, sys->sprint("frame %s -background %s", w, c_bg));
 	tk->cmd(top, sys->sprint("listbox %s.lb -height %dh -width 40w -font %s -selectmode browse" +
 		" -yscrollcommand {%s.sb set} -background %s -foreground %s" +
-		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_accent, c_bg));
+		" -selectbackground %s -selectforeground %s", w, h, SFONT, w, c_bg, c_fg, c_selbg, c_seltext));
 	tk->cmd(top, sys->sprint("scrollbar %s.sb -command {%s.lb yview} -background %s", w, w, c_bg));
-	tk->cmd(top, sys->sprint("pack %s.sb -side right -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
+	tk->cmd(top, sys->sprint("pack %s.sb -side left -fill y; pack %s.lb -side left -fill x -expand 1", w, w));
 	tk->cmd(top, sys->sprint("pack %s -side top -anchor w -fill x -padx 4 -pady 2", w));
 }
 
@@ -2647,14 +3596,20 @@ btstatusline(): (string, int)
 	up := field(st, "up") == "yes" || field(st, "up") == "1";
 	if(!up)
 		return ("off", 0);
-	s := "on";
-	nm := field(st, "name");
-	ad := field(st, "addr");
-	if(nm != nil)
-		s += ": " + nm;
-	if(ad != nil)
-		s += " · " + ad;
-	return (s, 1);
+	return ("on", 1);
+}
+
+# the controller's name and address, for the line under the heading
+btwho(): string
+{
+	st := tread(BT + "/status", Waitfile);
+	s := field(st, "name");
+	if((ad := field(st, "addr")) != nil){
+		if(s != nil)
+			s += "  ";
+		s += ad;
+	}
+	return s;
 }
 
 btfield(path, key: string): string
@@ -2699,6 +3654,13 @@ netaction(verb: string)
 			return;
 		}
 		if(wifi_sec[i] == "open"){
+			# a name a key is held for is a protected network's: an
+			# open one under it is another's, or an imitation
+			if(member(wifi_nets[i], wifi_known)){
+				flashstatus("not joined: a key is held for " + wifi_nets[i] +
+					", and this row is an open network of that name (not the one the key is for). Forget key first to join it open.");
+				return;
+			}
 			tk->cmd(top, ".content.sec.in.wpass delete 0 end");
 			flashstatus("joining " + wifi_nets[i] + " (open: no encryption)...");
 			spawn worker("wifijoin", "wifi" :: "-i" :: wifi_ifc :: "-n" :: "join" :: wifi_nets[i] :: nil, nil);
@@ -2731,6 +3693,17 @@ netaction(verb: string)
 		if(verb == "btoff")
 			v = "down";
 		flashstatus("Bluetooth " + v + "...");
+		# Bluetooth on wants a CYW43455's (3B+, Pi 4, Pi 5) Wi-Fi power
+		# save on and coexistence mode 4: they share an antenna, and
+		# without them LE connections fail while Wi-Fi is associated or
+		# busy. The Zero 2 W's CYW43436 keeps the firmware's own: with
+		# them its Wi-Fi loses its link and stalls under load (init
+		# does the same at boot)
+		if(verb == "bton" && wifi_ifc != nil && wifichip(wifi_ifc) == "0x4345" &&
+		   (pfd := sys->open(wifi_ifc + "/clone", Sys->OWRITE)) != nil){
+			sys->fprint(pfd, "pm 2");
+			sys->fprint(pfd, "btcmode 4");
+		}
 		spawn ctlworker(v, v);
 	"btdisc" =>
 		v := "off";
@@ -2748,9 +3721,21 @@ netaction(verb: string)
 		}
 		(a, k) := bt_devs[i];
 		if(k == "le"){
-			# an LE mouse: bthid pairs if it must and keeps it connected
-			spawn bthidrun(a);
-			flashstatus("using " + a + " as a mouse (bthid); move it to wake it");
+			# an LE mouse: bthid pairs if it must and keeps it
+			# connected; one bthid a device, however often Connect is
+			# pressed
+			if(hidpid(a) > 0){
+				flashstatus(a + " is already in use as a mouse");
+				return;
+			}
+			pidc := chan of int;
+			spawn bthidrun(a, pidc);
+			pid := <-pidc;
+			if(pid <= 0)
+				return;
+			bt_hids = (a, pid) :: bt_hids;
+			spawn pairwatch(a);
+			flashstatus("connecting to " + a + " as a mouse; move it to wake it");
 		}else{
 			if(pairfd != nil){
 				flashstatus("already pairing; answer or wait for that first");
@@ -2770,7 +3755,13 @@ netaction(verb: string)
 			flashstatus("pick a paired device first");
 			return;
 		}
-		spawn ctlworker("forget " + bt_paired[i], "forget " + bt_paired[i]);
+		# stop using it first: bthid would pair it again at its next dial
+		a := bt_paired[i];
+		if((pid := hidpid(a)) > 0){
+			killgrp(pid);
+			hiddrop(a);
+		}
+		spawn ctlworker("forget " + a, "forget " + a);
 	"btpin" =>
 		i := selected(".content.sec.in.bl.lb");
 		if(i < 0 || i >= len bt_devs){
@@ -2853,13 +3844,18 @@ netresult(r: string)
 			if(n < 4)
 				continue;
 			sg := hd f;
+			ch := hd tl f;
 			sec := hd tl tl f;
 			es := hd tl tl tl f;
 			for(f = tl tl tl tl f; f != nil; f = tl f)
 				es += " " + hd f;
 			wifi_nets = append(wifi_nets, es);
 			wifi_sec = append(wifi_sec, sec);
-			wifi_rows = append(wifi_rows, es + "   " + sg + " dBm  " + sec);
+			# a driver that measures no signal says 0: say nothing
+			row := es + "   ch " + ch + "  " + sec;
+			if(sg != "0")
+				row += "  " + sg + " dBm";
+			wifi_rows = append(wifi_rows, row);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
@@ -2867,12 +3863,20 @@ netresult(r: string)
 	"btscan" =>
 		bt_devs = nil;
 		bt_names = nil;
+		# named devices first, in the order found; the unnamed
+		# (phones and beacons that send no name: nothing a person
+		# can pick by) after them
+		for(pass := 0; pass < 2; pass++)
 		for(l := lines(txt); l != nil; l = tl l){
 			(n, f) := sys->tokenize(hd l, " ");
-			if(n >= 2){
-				bt_devs = appendd(bt_devs, (hd f, hd tl f));
-				bt_names = append(bt_names, rest(f, 2));
-			}
+			if(n < 2)
+				continue;
+			nm := rest(f, 2);
+			named := nm != "" && nm != "-";
+			if(named != (pass == 0))
+				continue;
+			bt_devs = appendd(bt_devs, (hd f, hd tl f));
+			bt_names = append(bt_names, nm);
 		}
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
@@ -2885,6 +3889,18 @@ netresult(r: string)
 		if(category == CatNetwork)
 			buildpanel(CatNetwork);
 		flashstatus("Bluetooth pairing needs you: see the Bluetooth view");
+	"bthidgone" =>
+		# "<addr>\n<why>": a bthid Connect started has ended
+		(nil, f) := sys->tokenize(txt, "\n");
+		if(f != nil){
+			hiddrop(hd f);
+			why := "stopped";
+			if(tl f != nil)
+				why = hd tl f;
+			flashstatus(hd f + ": mouse " + why);
+		}
+		if(category == CatNetwork)
+			buildpanel(CatNetwork);
 	* =>
 		flashstatus(txt);
 		if(category == CatNetwork)
@@ -3040,20 +4056,67 @@ pairreader(fd: ref Sys->FD, lc: chan of string, pidc: chan of int)
 	lc <-= nil;
 }
 
-bthidrun(addr: string)
+# bthid(1) on one device, in a group of its own whose leader's pid goes
+# on pidc (0 if it could not start): Forget kills the group, which ends
+# its dialling, so a device forgotten is not paired again by its next
+# dial. bthid dials for as long as it runs; if it ever ends, the panel
+# is told, so it can be started again.
+bthidrun(addr: string, pidc: chan of int)
 {
 	m := load Runnable "/dis/bthid.dis";
 	if(m == nil){
+		pidc <-= 0;
 		netch <-= sys->sprint("bt\ncannot load bthid: %r");
 		return;
 	}
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	pidc <-= sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	err := "";
 	{
 		m->init(ctxt_g, "bthid" :: addr :: nil);
 	} exception e {
 	"*" =>
-		netch <-= "bt\nbthid " + addr + ": " + e;
+		err = e;
 	}
+	netch <-= "bthidgone\n" + addr + "\n" + err;
+}
+
+# the pid of the bthid group using addr, or 0
+hidpid(addr: string): int
+{
+	for(l := bt_hids; l != nil; l = tl l){
+		(a, pid) := hd l;
+		if(a == addr)
+			return pid;
+	}
+	return 0;
+}
+
+hiddrop(addr: string)
+{
+	r: list of (string, int);
+	for(l := bt_hids; l != nil; l = tl l)
+		if((hd l).t0 != addr)
+			r = hd l :: r;
+	bt_hids = r;
+}
+
+# bthid pairs as it dials, and says nothing to the panel when it has:
+# watch the paired list for the device, so the panel shows it once it
+# is there, and says so if it is not after a minute (a mouse asleep is
+# not dialled until it is moved)
+pairwatch(addr: string)
+{
+	for(i := 0; i < 60; i++){
+		for(l := readlist(BT + "/paired"); l != nil; l = tl l){
+			(n, f) := sys->tokenize(hd l, " ");
+			if(n >= 1 && hd f == addr){
+				netch <-= "bt\n" + addr + " paired; in use as a mouse";
+				return;
+			}
+		}
+		sys->sleep(1000);
+	}
+	netch <-= "bt\n" + addr + " not paired yet: move it, or put it in pairing mode";
 }
 
 # argv run in-process; its stdout and stderr gathered; input on its stdin

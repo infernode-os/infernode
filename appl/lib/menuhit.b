@@ -34,16 +34,16 @@ init(w: ref Wmclient->Window)
 	display = w.display;
 	draw = load Draw Draw->PATH;
 	sys = load Sys Sys->PATH;
-	font = draw->Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	font = draw->Font.open(display, "/fonts/combined/go.14.font");
 	if(font == nil)
 		font = draw->Font.open(display, "*default*");
 }
 
 
-# The theme's menu colours (menubg, menuborder, menuhilit, menutext),
-# read as each menu opens so a theme switched since is followed;
-# without the theme module, menuhit.c's.  The chosen item's text is
-# the menu's text if it reads on the highlight, else black or white.
+# The theme's menu colours (menubg, menuborder, menuhilit, menutext,
+# menuhilittext), read as each menu opens so a theme switched since is
+# followed; without the theme module, menuhit.c's: the chosen item
+# inverted, its text the menu's ground.
 menucolors()
 {
 	lucitheme := load Lucitheme Lucitheme->PATH;
@@ -52,7 +52,8 @@ menucolors()
 		high = display.color(Draw->Darkgreen);
 		bord = display.color(Draw->Medgreen);
 		text = display.color(Draw->Black);
-		htext = display.color(Draw->White);
+		htext = back;
+		menutxt = high;
 		return;
 	}
 	th := lucitheme->gettheme();
@@ -60,23 +61,8 @@ menucolors()
 	high = display.color(th.menuhilit);
 	bord = display.color(th.menuborder);
 	text = display.color(th.menutext);
-	ht := th.menutext;
-	if(dark(th.menuhilit) == dark(th.menutext)){
-		if(dark(th.menuhilit))
-			ht = int 16rFFFFFFFF;
-		else
-			ht = int 16r000000FF;
-	}
-	htext = display.color(ht);
-}
-
-# a colour (RRGGBBAA) darker than mid grey
-dark(c: int): int
-{
-	r := (c >> 24) & 16rFF;
-	g := (c >> 16) & 16rFF;
-	b := (c >> 8) & 16rFF;
-	return 299*r + 587*g + 114*b < 128*1000;
+	htext = display.color(th.menuhilittext);
+	menutxt = high;		# the scroll bar's thumb, as menuhit.c fills it
 }
 
 menurect(r: Rect, i: int): Rect
@@ -163,8 +149,6 @@ menuscrollpaint(m: ref Image, scrollr: Rect, off, nitem, nitemdrawn: int)
 	if(r.max.y < r.min.y+2)
 		r.max.y = r.min.y+2;
 	m.border(r, 1, bord, (0,0));
-	if(menutxt == nil)
-		menutxt = display.newimage(Rect((0, 0), (1, 1)), display.image.chans, 1, Draw->Darkgreen);	
 	if(menutxt != nil)
 		m.draw(r.inset(1), menutxt, nil, (0,0));
 
@@ -296,6 +280,10 @@ menuhit(but: int, mc: ref Mousectl, menu: ref Menu, scr: ref Screen):int
 	if(backup!=nil){
 		screen.draw(menur, backup, nil, menur.min);
 	}
+	# a window of the menu's own goes now, uncovering what was under
+	# it before the flush below shows the screen
+	if(b != screen)
+		b = nil;
 #	replclipr(screen, 0, sc);
 	screen.repl = 0;
 	screen.clipr = sc;

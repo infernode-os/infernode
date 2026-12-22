@@ -11,14 +11,12 @@ load std
 # not start its own: the user's rules (/usr/<user>/lib/plumbing), then
 # /lib/xen/plumbing.
 bind -bc '#splumber' /chan
+# With it, the files the host asks to have opened, a document opened
+# with the app (Finder's Open With, the Dock icon) or a file dropped on
+# the window, on /dev/hostopen (cons(3)).
 sh /lib/sh/plumbrules start /lib/xen/plumbing
-# Files the host asks to have opened, a document opened with the app
-# (Finder's Open With, the Dock icon) or a file dropped on the window,
-# arrive on /dev/hostopen (cons(3)) and are plumbed like any other.
-if {ftest -e /dev/hostopen} {hostplumb -p < /dev/hostopen &}
-# The model, so the Agent window (xenith/dis/Agent) finds /mnt/llm.
-# In the background: a remote /mnt/llm must never hold up the editor.
-{run /lib/lucifer/llmsrv.sh} >[2] /dev/null &
+# The model, which the Agent window (xenith/dis/Agent) finds at
+# /mnt/llm, was started by the login profile (lib/lucifer/llmsrv.sh).
 # The user's own start-up, /usr/<user>/lib/xen/profile or, for a user
 # with no home of their own (as with the plumbing rules), the one in
 # /usr/inferno, kept in ~/.infernode/usr/inferno.  It runs in this

@@ -367,7 +367,7 @@ tkentrytext(Image *i, Rectangle s, Tk *tk, TkEnv *env)
 			tke->xicursor - tke->x0 + Inswidth, env->font->height
 		);
 		/* accent-coloured insertion caret (theme signature colour) */
-		draw(i, rectaddpt(r, s.min), tkgc(env, TkCselect), nil, ZP);
+		draw(i, rectaddpt(r, s.min), tkgc(env, TkCcursor), nil, ZP);
 	}
 	free(shown);
 }

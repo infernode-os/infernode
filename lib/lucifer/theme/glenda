@@ -1,28 +1,49 @@
-# Glenda — Plan 9's colours
+# Glenda: Plan 9's colours
 #
-# Acme is the desktop: its tag colour for the bar along the top, its
-# body colour for every zone, its tag border between them. Xenith is
-# acme to the pixel (the xenith-* keys below); the rest of the
-# desktop is laid out of the same palette.
-#
-# Sources: Plan 9's acme (acme.c, iconinit) and rio (data.c, wind.c),
-# libdraw's menuhit.c, and the D* constants of draw.h. allocimagemix
-# lays a quarter of the first colour over the second (a 0x3F mask), so
-# acme's Paleyellow over White is FFFFEA, Palebluegreen over White
-# EAFFFF, and the menus' Palegreen over White EAFFEA. Every colour here
-# is one of those or a D* constant, or a grey of Plan 9's colour map
-# (multiples of 0x111111).
+# Acme is the desktop: its body for every zone, its tag for the bar
+# along the top. Xenith is acme to the pixel (the xenith-* keys). The
+# rest follows what Plan 9 does with colour, from its source (rio
+# wind.c and data.c, libdraw menuhit.c, acme.c, samterm flayer.c,
+# stats.c, faces, draw.h's D* constants), not only its palette:
+#  - text is black, and selecting it keeps it black on a pale colour
+#    (acme's body EEEE9E, rio's CCCCCC); nothing selects in blue
+#  - the one dark highlight is a menu's, and it inverts: the item a
+#    held button would choose is DDarkgreen with the menu's pale green
+#    as its text (menuhit.c: htext = back)
+#  - nothing changes under a pointer that is not pressing; a press
+#    shows as a menu's choice does
+#  - a window shows whether it has the keyboard by its border: rio's
+#    DGreygreen with it, DPalegreygreen without
+#  - the insertion tick is the text's colour
+# allocimagemix(c, DWhite) is a quarter of c over white (DPaleyellow
+# FFFFAA gives FFFFEA). Every colour is one of those, a D* constant, or
+# a grey of Plan 9's colour map; where a role is read as text and
+# Plan 9's colour would not read (4.5:1), the nearest that does.
+# docs/GLENDA-REVIEW.md has the sources and the reasoning.
 
 # Core UI
 bg FFFFEA		# acme's body: allocimagemix(DPaleyellow, DWhite)
 border 8888CC		# acme's tag border: DPurpleblue
-windowborder 8888CC	# DPurpleblue
 header EAFFFF		# acme's tag: allocimagemix(DPalebluegreen, DWhite)
-accent 005DBB		# DGreyblue: rio's hold-mode blue
+accent 000099		# DMedblue: acme's modified mark, rio's hold mode
 text 000000
 text2 444444		# colour-map grey
-dim 666666		# rio's darkgrey
-label 99994C		# DYellowgreen: acme's body border
+dim 666666		# rio's darkgrey: a window without the keyboard
+label 666666		# rio's darkgrey (99994C is a border, not text)
+
+# Window chrome: rio's
+windowborder 55AAAA	# DGreygreen: the window with the keyboard
+windowborderdim 9EEEEE	# DPalegreygreen: the rest
+desktop 777777		# rio's background
+
+# Interaction (lucitheme.m)
+menuhilittext EAFFEA	# menuhit.c's htext: the menu's own ground
+hover FFFFEA		# none: Plan 9 shows nothing under a pointer
+hovertext 000000
+press 427F42		# held down: as a menu's choice (menuhilit)
+presstext EAFFEA
+selbg EEEE9E		# acme's body selection: DDarkyellow
+seltext 000000
 
 # Conversation zone: your words in acme's tag colour, the agent's in
 # the menus' green, on acme's body
@@ -31,34 +52,34 @@ veltro EAFFEA		# allocimagemix(DPalegreen, DWhite)
 input FFFFFF		# a rio window
 cursor 000000		# Plan 9's tick is the text colour
 
-# Status / semantic
+# Status / semantic: acme's button 2 and 3, read as text
 red AA0000		# acme's button 2
 green 006600		# acme's button 3
-yellow 99994C		# DYellowgreen
+yellow 777700		# DYellowgreen made to read as text
 progbg EEEE9E		# DDarkyellow
-progfg 005DBB		# DGreyblue
+progfg 000099		# DMedblue
 
 # Code blocks
 codebg FFFFFF		# a rio window, set into acme's body
 
-# Context menu: menuhit.c
+# Menus: menuhit.c
 menubg EAFFEA		# allocimagemix(DPalegreen, DWhite)
 menuborder 88CC88	# DMedgreen
-menuhilit 448844	# DDarkgreen
+menuhilit 427F42	# DDarkgreen 448844 a step darker: its pale text 4.6:1, not 4.1
 menutext 000000
-menudim 666666		# rio's darkgrey (Plan 9 menus have no disabled items)
+menudim 666666		# rio's darkgrey
 
 # Editor: acme's body
-editbg FFFFEA		# allocimagemix(DPaleyellow, DWhite)
+editbg FFFFEA
 edittext 000000
 editcursor 000000
-editlineno 99994C	# DYellowgreen (acme has no line numbers)
+editlineno 666666	# rio's darkgrey (acme has no line numbers)
 editstatus EAFFFF	# acme's tag
 editstattext 000000
-editscroll 99994C	# acme scroll bar: the body's BORD, DYellowgreen
-editthumb FFFFEA	# acme scroll thumb: the body's BACK
-editunfocused 666666	# rio's darkgrey: a window without the keyboard
-edithold 000099	# DMedblue: rio's hold-mode text
+editscroll 97974A	# acme's scroll bar, DYellowgreen 99994C a shade darker: the thumb 3:1
+editthumb FFFFFF	# rio's thumb, white (acme's is the body)
+editunfocused 666666	# rio's darkgrey
+edithold 000099		# DMedblue: rio's hold mode
 
 # Diagrams, in Plan 9's palette
 diagbg FFFFEA
@@ -67,22 +88,22 @@ diagborder 8888CC
 diagtext 000000
 diagtext2 666666
 diagacc 000099
-diaggreen 448844
+diaggreen 006600
 diagred AA0000
 diagyellow EEEE9E
 diaggrid CCCCCC
+# stats.c's dark row (peach, aqua, yellow, green, blue, grey), after
+# acme's blue and red and faces' blue-green
 pie0 000099
 pie1 448844
 pie2 AA0000
-pie3 55AAAA
-pie4 8888CC
-pie5 99994C
-pie6 4993DD
-pie7 006600
+pie3 008888
+pie4 BB5D5D
+pie5 8888CC
+pie6 99994C
+pie7 888888
 
-# Xenith: acme's iconinit, every colour by Xenith's own names
-# (the xenith-* environment variables), so nothing is left to the
-# role mapping.
+# Xenith: acme's iconinit, by Xenith's own names
 xenith-bg-tag-0 EAFFFF		# allocimagemix(DPalebluegreen, DWhite)
 xenith-fg-tag-0 000000
 xenith-bg-tag-1 9EEEEE		# DPalegreygreen
@@ -102,16 +123,15 @@ xenith-bord-col-0 000000	# display->black
 xenith-bord-row-0 000000
 xenith-bg-col-0 FFFFFF		# display->white
 
-# The keyboard on the screen (wm/osk): set in acme's tag. Its typing
-# keys stand out, white, and its own keys (shift, delete, the layers)
-# recede, in the tag's colour; what is pressed, and the word a space
-# would put in, are marked as acme marks what is selected in a body.
+# The keyboard on the screen (wm/osk), set in acme's tag: typing keys
+# white, its own keys the tag's colour, what is pressed and the word a
+# space would put in marked as acme marks a selection
 osk-board 9EEEEE	# DPalegreygreen: acme's tag, selected
 osk-key FFFFFF		# a rio window
-osk-meta EAFFFF		# acme's tag: allocimagemix(DPalebluegreen, DWhite)
+osk-meta EAFFFF		# acme's tag
 osk-metatext 444444	# colour-map grey
-osk-press EEEE9E	# DDarkyellow: acme's selection in a body
+osk-press EEEE9E	# DDarkyellow
 osk-presstext 000000
-osk-word 444444		# colour-map grey
+osk-word 444444
 osk-auto 000000
 osk-autobg EEEE9E	# DDarkyellow

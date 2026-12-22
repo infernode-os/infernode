@@ -842,6 +842,36 @@ globalcall(Node *left, Node *right)
 	return left->op == Oname && left->decl != nil && left->decl->store == Dglobal && hascall(right);
 }
 
+/*
+ * can n's value come from a name: anything but constants?
+ */
+static int
+hasname(Node *n)
+{
+	for(; n != nil; n = n->right){
+		if(n->op == Oname && n->decl != nil && n->decl->store != Dconst)
+			return 1;
+		if(hasname(n->left))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * an array made straight in its destination is there before its
+ * elements are, and one that reads what was there is given the new
+ * array's: a = array[] of {a[1], a[0]}.  A name of the frame's is read
+ * by that name alone; a global also by a call; anything else, a field or an
+ * element, perhaps by another name of the same thing.
+ */
+static int
+arrayaliased(Node *nto, Node *elems)
+{
+	if(nto->op == Oname)
+		return tupaliased(nto, elems) || globalcall(nto, elems);
+	return hasname(elems);
+}
+
 /* for cprof */
 #define esrc(src, osrc, nto) (src != nil && nto != nil ? src : osrc)
 
@@ -1437,10 +1467,16 @@ ecom(Src *src, Node *nto, Node *n)
 	case Oarray:
 		if(left->addable >= Rcant)
 			left = eacom(left, &tl, nto);
-		genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), nto);
+		tn = nto;
+		if(right != nil && arrayaliased(nto, right))
+			tn = talloc(&tto, n->ty, nil);
+		genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), tn);
 		if(right != nil)
-			arraycom(nto, right);
+			arraycom(tn, right);
+		if(tn != nto)
+			genmove(src, Mas, n->ty, tn, nto);
 		tfree(&tl);
+		tfree(&tto);
 		break;
 	case Oslice:
 		tn = right->right;

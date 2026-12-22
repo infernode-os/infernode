@@ -37,15 +37,16 @@ servers, emulator C) are project skills under `.claude/skills/`.
 
 **AMD64 (x86-64), ARM64 and RISC-V (RV64GC) have JIT compilers.** The ARM64 JIT (`libinterp/comp-arm64.c`) supports both macOS (Apple Silicon) and Linux (e.g. NVIDIA Jetson). Run with `emu -c1` to enable JIT compilation, `emu -c0` for interpreter only.
 
-When compiling Limbo code:
-- **Use the native `limbo` compiler** (`MacOSX/arm64/bin/limbo`) - produces portable Dis bytecode
-- **Do NOT use the hosted limbo** (`dis/limbo.dis` inside emu) - it sets `MUSTCOMPILE` flag requiring JIT
-
-If you see "compiler required" errors when running `.dis` files, you compiled with the wrong limbo. Recompile using the native compiler.
+When compiling Limbo code, either compiler will do: the native `limbo`
+(`MacOSX/arm64/bin/limbo`) and the hosted one (`/dis/limbo.dis`, inside emu)
+make the same module byte for byte from every source in the tree
+(`tests/host/limbo_parity_test.sh`). On a host the native one is the fast way.
+A module that says "compiler required" was built with `limbo -c`
+(`MUSTCOMPILE`), which nothing in the tree is.
 
 ## Building Limbo Code
 
-**Always use Inferno®'s native build tools from macOS**, not Plan 9 Port or commands inside Inferno. This ensures the build environment is compatible with the target Inferno® system - the same compiler and mk that ship with Inferno® are used to build code that runs on Inferno®.
+**On a host, use Inferno®'s native build tools**, not Plan 9 Port. (From inside, see "Building from inside InferNode" below.) This ensures the build environment is compatible with the target Inferno® system - the same compiler and mk that ship with Inferno® are used to build code that runs on Inferno®.
 
 ### Bootstrap (first time after clone)
 
@@ -173,9 +174,25 @@ Using Inferno®'s native mk and limbo ensures:
 3. **No PATH conflicts** - Avoids mixing Plan 9 Port tools with Inferno® tools
 
 Do NOT:
-- Run `mk` inside Inferno (SHELLTYPE mismatch)
+- Run `mk` inside Inferno without the binds `appl/cmd/mk/selfbuild` makes (the host's `mkconfig` is host shell)
 - Use Plan 9 Port's mk (may have subtle incompatibilities)
 - Use bash-isms like `&&` to chain commands (use `;` or separate commands)
+
+### Building from inside InferNode
+
+InferNode builds itself: every module, from source, with its own shell, `mk`
+and compiler, and no host:
+
+```sh
+sh /appl/cmd/mk/selfbuild -a                      # the whole tree, some 4 minutes
+sh /appl/cmd/mk/selfbuild appl/lib/js appl/charon # what is out of date in these
+```
+
+It binds `appl/cmd/mk`'s `mkconfig` and `mksubdirs` over the host's, in a name
+space of its own, and runs `mk install`. So that it goes on working: **a recipe
+in `appl/` or `tests/` is commands both shells read** (a line each, no `&&`, no
+`if [`), and a change to either compiler is made in both. The emulator and the
+native kernels are C and need a host's C compiler.
 
 ## Running for Development
 
@@ -597,7 +614,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `strcat_test.b` | A string appended to itself (`s += s`, `s = s + s`; ASCII and runes, every short length) is the string twice and leaves the heap whole: the append in place copied the new length, past the block; `tests/host/strcat_test.sh` runs it under `-c0` and `-c1` |
 | `refadt_zero_test.b` | `ref T` with no initializer zero-fills every scalar member; `tests/host/refadt_zero_test.sh` runs it under `-c0` and `-c1` |
 | `limbo_inline_test.b` | Code the compiler inlines: an inlined call's temporary argument outlives the use of its element; `v = f(v)` reads the old `v` |
-| `limbo_fold_test.b` | Constants `limbo` folds and calls it inlines come out as the VM computes them: `big ** 0` a `big` (it was an int, read by compiled code as an address), `f() ** 0` calls `f`, the most negative `int` as an exponent (limbo hung), the most negative `big` over or mod -1 (SIGFPE), `len`, `tl` and an index of an inlined function's nil (fatal compiler errors); that it compiles is half the test; and at run time zero to a negative power and a fixed-point divide by zero are "zero divide" (the VM divided in C: the host's trap under another name, or 0 with none), a power that wraps to nothing inverted is 0; a real is not folded with itself (`x - x` is NaN for an infinity, `x == x` false and `x != x` true for a NaN) and an ordered real comparison is not branched on inverted (`if(nan < 1.0)` was taken, `nan < nan` was 1) |
+| `limbo_fold_test.b` | Constants `limbo` folds and calls it inlines come out as the VM computes them: `big ** 0` a `big` (it was an int, read by compiled code as an address), `f() ** 0` calls `f`, the most negative `int` as an exponent (limbo hung), the most negative `big` over or mod -1 (SIGFPE), `len`, `tl` and an index of an inlined function's nil (fatal compiler errors); that it compiles is half the test; and at run time zero to a negative power and a fixed-point divide by zero are "zero divide" (the VM divided in C: the host's trap under another name, or 0 with none), a power that wraps to nothing inverted is 0; a constant argument an inlined function uses more than once folded apart in each use; a real is not folded with itself (`x - x` is NaN for an infinity, `x == x` false and `x != x` true for a NaN) and an ordered real comparison is not branched on inverted (`if(nan < 1.0)` was taken, `nan < nan` was 1) |
 | `link_digest_test.b` | The loader's check of the types a module imports (`libinterp/link.c`, `load.c`): a module file carries a SHA-256 of each exported and imported function's type beside its 32-bit signature, written by both compilers and carried in the builtin modules' tables; two types whose 32-bit signatures collide (another module's function, the module's own through `$self`, a `Sys` builtin) are refused at load where they linked, a file with one bit of a digest changed is refused, a digest section cut short, over- or under-counted or of an absurd count is "bad type digests" and never a read past the file, a module with no digests still links unless the system requires them; `/dev/strictlink` is set once by eve and not cleared (`emu -L` sets it at start), and then a module with no digests is refused, saying to rebuild it. `tests/host/link_digest_test.sh` runs it under `-c0` and `-c1`, each with and without `-L`, with files made by `tests/host/link_digest/mksigs.py`, and checks the native compiler and `/dis/limbo.dis` write the same section and the same `-t` table |
 | `limbo_ldt_test.b` | A module taking a `ref fn` of its own functions loads another module through a module type equal to its own (INFR-310); the `ref fn` still calls through `$self` |
 | `tests/host/slice_end_test.sh` | The interpreter ends a Prog's time slice only where compiled code's would, after a backward branch, a call or a return (`libinterp/xec.c`; `tests/slice_end_test.b` under `-c0` and `-c1`): one Prog stores into an element of a global array for ever while another replaces the array and allocates 64 of its size, 4000 rounds, with a big and with a string, and no array allocated since holds what was stored (`a[i] = v` is an instruction that finds the address and one that stores through it, with nothing holding the array between: the interpreter ended a slice wherever its count ran out, and the store landed in another array within five rounds); Progs that only loop still take turns |
@@ -606,6 +623,8 @@ timeoutTask(ch: chan of int, ms: int)
 | `limbo_globalcall_test.b` | A tuple or adt assigned to a global with a call for one of its members that assigns the global (`g = V(1, h(), "a")`, the same inlined, a tuple, and `g = f()` where `f` returns such a value, its result's place being `g`'s) holds the value assigned: both compilers built it in the global a member at a time, and the call's store replaced the members before it (awk's return values came back as another function's); `tests/host/limbo_stale_test.sh` runs it under `-c0` and `-c1` from both compilers and compares their modules |
 | `tests/host/limbo_bigmp_test.sh` | A module whose data passes 64K with a pointer global beyond it, reached through (`p.a += 41` is `addw $41, 0(o(mp))`, `o` held in 16 bits): both compilers stopped with "big offset" (`appl/lib/web/style.b` is at the edge: one more string constant did it); they move the pointer to a frame temporary first. The module written by the test, compiled by both compilers to the same bytes, run under `-c0` and `-c1` |
 | `tests/host/limbo_fixed_test.sh` | Fixed point types (`fixed(s)`) as both compilers compile them: twenty scales, products, quotients and conversions to every other scale of operands from 10 to 2^31 (a third exact multiples), written by `tests/host/limbo_fixed/gen.py` and each result held by `check.py` to the exact answer truncated toward zero (the VM's rule), one off only where the exact value is within 2^-28 of an integer (what a 31-bit constant cannot tell); the module the same bytes from both compilers, run under `-c0` and `-c1`. fixmul and fixdiv (`limbo/types.c`, `appl/cmd/limbo/types.b`) took `1<<m` for 2^m with m negative, undefined in C and the count mod 64 in Dis: the two compilers set different rounding bits for one program, and neither was the VM's (a divide's `v` adds a whole unit): of 3203 results the compiler in C had 619 wrong and the compiler in Limbo 1196 (-8 at scale 0.01 converted to 0.003 was -27, not -26); the power-of-two forms floored a negative right shift (-1/-1 at scale 1/2 was 1) |
+| `tests/host/limbo_parity_test.sh` | Every source of the tree the compiler in C compiles, the compiler in Limbo running inside InferNode compiles to the same module byte for byte (1626 of them, in some 20 s; `tests/host/limbo_parity/parity.py`). It refused 50, Charon's layout, the JavaScript engine and lucifer among them (`cyclic`, which the one in C had not asked since 2017, and `\U`), and an inlined function's constant argument used twice was one cell for both uses (`le32(16r7ffffff5)` was f5 0 0 0). And both refuse `i = p.next = q`, a ref put in an int: with `cyclic` no longer asked, the C one left such a field "not an lval" with nothing said and stopped checking there |
+| `tests/host/selfbuild_test.sh` | InferNode builds Charon from inside (`appl/cmd/mk/selfbuild`): in a copy of the tree one emulator makes the compiler, the JavaScript engine, the page engine and Charon with its own sh, mk and limbo, each module the host build's byte for byte, and a script and Charon's page tests run on them; a source with an error in it, a directory down, is a failed build (`mk` inside said what failed and exited as though all were well). `SELFBUILD_ALL=1` builds the whole tree |
 | `limbo_asgcall_test.b` | `a[i] = f()` and `p.x = f()` where `f` makes a new `a` or `p`: the call is made before the element's address is found, so its result lands in the new one, not in freed memory |
 | `jit_unload_test.b` | A compiled module returning after its caller dropped the last reference (its code must not be unmapped under the return) |
 | `jit_small_test.b` | A module of fewer than 128 Dis instructions is compiled (comp-amd64.c refused them, so one module in eight ran interpreted under `-c1`); a copy of its helper marked MUSTCOMPILE is loaded with the JIT off; `tests/host/jit_small_test.sh` runs it under `-c0` and `-c1` |

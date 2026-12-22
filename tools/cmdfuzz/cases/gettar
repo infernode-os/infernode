@@ -1,0 +1,5 @@
+# a pipe gives less than the 10K asked for at a time: "blocksize error"
+run	"mkdir o; puttar f | {read 700; cat} | {cd o; gettar}; cmp ../f f"
+file f	"0123456789abcdef"
+out	""
+status	ok

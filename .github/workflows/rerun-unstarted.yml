@@ -8,10 +8,11 @@ name: Re-run unstarted CI jobs
 # without ever having a runner.  A job that failed, or was cancelled
 # after it started, is left as it is, and a run whose commit is no longer
 # its branch's head (one a later push superseded) is not re-run.
+# CI and the iOS App Store workflow (macos-15 only) are covered.
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, 'iOS (App Store / TestFlight)']
     types: [completed]
 
 permissions: {}

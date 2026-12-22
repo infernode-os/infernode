@@ -146,6 +146,9 @@ testMatchNegatedClass(t: ref T)
 	t.assert(matches("[^abc]", "d") == 1, "negated class matches d");
 	t.assert(matches("[^abc]", "a") == 0, "negated class no match a");
 	t.assert(matches("[^0-9]", "x") == 1, "negated digit matches x");
+	# regexp(6): any character but newline
+	t.assert(matches("[^0-9]", "\n") == 0, "negated class no match newline");
+	t.assert(matches("a[^b]c", "a\nc") == 0, "negated class no match across a newline");
 }
 
 # ── Anchors ──────────────────────────────────────────────────────────────────

@@ -1,0 +1,4 @@
+# the length is with the indent
+run	"fmt -l 20 -i 4"
+in	"aaaa bbbb cccc dddd eeee\n"
+out	"    aaaa bbbb cccc\n    dddd eeee\n"

@@ -139,7 +139,7 @@ opts(ctxt: ref Context, cmd: list of ref Listnode): (list of ref Listnode, int)
 		w = (hd cmd).word;
 	}
 	r := int w;
-	if (r <= 0 || r > 36)
+	if (r < 2 || r > 36)	# radix 1 has no end
 		ctxt.fail("usage", "expr: invalid radix " + string r);
 	return (tl cmd, int w);
 }
@@ -185,7 +185,7 @@ oper(ctxt: ref Context, args: list of big, op, lastop, lastn: int,
 	LE =>	r = big(n1 <= n2);
 	PLUS =>	r = big(n1 + n2);
 	MINUS =>	r = big(n1 - n2);
-	NOT	 =>	r = big(n1 != big 0);
+	NOT	 =>	r = big(n1 == big 0);
 	DIVIDE =>
 			if (n2 == big 0)
 				ctxt.fail("divide by zero", "expr: division by zero");
@@ -235,7 +235,7 @@ makenum(ctxt: ref Context, s: string): big
 	}
 	if (radix == 10)
 		return big t;
-	if (radix == 0 || radix > 36)
+	if (radix < 2 || radix > 36)
 		ctxt.fail("usage", "expr: bad number " + t);
 	n := big 0;
 	for (i = 0; i < len s; i++) {
@@ -255,20 +255,20 @@ makenum(ctxt: ref Context, s: string): big
 
 big2string(n: big, radix: int): string
 {
-	if (neg := n < big 0) {
-		n = -n;
-	}
+	neg := n < big 0;
 	s := "";
 	do {
 		c: int;
 		d := int (n % big radix);
+		if (d < 0)
+			d = -d;		# n is left negative: the least has no opposite
 		if (d < 10)
 			c = '0' + d;
 		else
 			c = 'a' + d - 10;
 		s[len s] = c;
 		n /= big radix;
-	} while (n > big 0);
+	} while (n != big 0);
 	t := s;
 	for (i := len s - 1; i >= 0; i--)
 		t[len s - 1 - i] = s[i];

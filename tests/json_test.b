@@ -155,6 +155,15 @@ testObjectSet(t: ref T)
 	v := obj.get("key");
 	t.assert(v != nil, "set then get not nil");
 	t.assert(v.isstring(), "set then get is string");
+
+	# a member there already is changed, where it stands: set took it out,
+	# and dropped the value it was given
+	obj = json->jvobject(("a", json->jvint(1)) :: ("b", json->jvint(2)) :: ("c", json->jvint(3)) :: nil);
+	obj.set("b", json->jvint(9));
+	t.assertseq(obj.text(), "{\"a\": 1, \"b\": 9, \"c\": 3}", "a member changed");
+	obj.set("a", json->jvint(8));
+	obj.set("c", json->jvint(7));
+	t.assertseq(obj.text(), "{\"a\": 8, \"b\": 9, \"c\": 7}", "the first and last changed");
 }
 
 # ── Equality tests ───────────────────────────────────────────────────────────

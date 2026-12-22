@@ -1,0 +1,4 @@
+# the length at the end is wrong
+run	"{gzip; echo xx} | gunzip"
+in	"abc"
+status	fail

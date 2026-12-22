@@ -705,6 +705,7 @@ SYSMODULES=\
 	legacy.m\
 	csv.m\
 	rfc822.m\
+	man.m\
 
 DISBIN=$ROOT/dis/tests
 

@@ -1543,3 +1543,4 @@ dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
+dis/tests/sexprs_test.dis

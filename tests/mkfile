@@ -108,6 +108,7 @@ TARG=\
 	factotum_needkey_test.dis\
 	factotum_proto_test.dis\
 	spki_pre0_test.dis\
+	sexprs_test.dis\
 	ninep_disconnect_test.dis\
 	crypto_bench.dis\
 	tcpwatch.dis\

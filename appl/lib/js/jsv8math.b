@@ -12,6 +12,15 @@
 # Chrome's.  The other Math functions are fdlibm's in both and agreed
 # already.
 #
+# The notice of the code these are made from:
+#
+#	Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+#
+#	Developed at SunSoft, a Sun Microsystems, Inc. business.
+#	Permission to use, copy, modify, and distribute this
+#	software is freely granted, provided that this notice
+#	is preserved.
+#
 # A real's words: hiw is its high 32 bits as a signed int, low its low
 # 32 bits' pattern (an int, compared only with 0 or another pattern).
 

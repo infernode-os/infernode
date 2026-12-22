@@ -664,6 +664,21 @@ testPublished(t: ref T)
 	works(t, display, "after making them");
 }
 
+# a blank with no ink the first character asked of a font: a glyph
+# cache of no width was refused, and the whole string measured nothing
+testBlankFirst(t: ref T)
+{
+	name := "/fonts/combined/unicode.sans.14.font";
+	f := Font.open(display, name);
+	g := Font.open(display, name);
+	if(f == nil || g == nil)
+		t.fatal(sys->sprint("open %s: %r", name));
+	want := g.width("AB\u2000");
+	got := f.width("\u2000AB");
+	t.assert(want > 0, "the blank last measures");
+	t.asserteq(got, want, "the blank first measures the same");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -701,6 +716,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RemoteLock", testRemoteLock);
 	run("Swept", testSwept);
 	run("Published", testPublished);
+	run("BlankFirst", testBlankFirst);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

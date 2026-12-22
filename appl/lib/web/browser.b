@@ -51,6 +51,8 @@ init(d: ref Draw->Display): string
 	html = load Html Html->PATH;
 	if(dom == nil || style == nil || page == nil || css == nil || html == nil)
 		return sys->sprint("cannot load modules: %r");
+	if(realmtag == nil)
+		realmtag = mktag();
 	realmlk = chan[1] of int;
 	stlk = chan[1] of int;
 	if(locktick == nil) {
@@ -4092,6 +4094,7 @@ Realm: adt {
 	laygone:	int;	# the layouter told to go (the session's lock held)
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	ended:	int;	# endrealm has been: one still starting is to go no further
+	err:	string;	# why it ended, if it was not told to
 };
 
 # What the realm's layouter is asked to do to its page
@@ -4126,6 +4129,7 @@ realms: list of ref Realm;
 realmlk: chan of int;
 realmlkpid := 0;
 realmids := 0;
+realmtag: string;
 
 lockrealms()
 {
@@ -4197,7 +4201,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0, nil, 0);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0, nil, 0, nil);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan[1] of int;	# (the loader may be killed waiting for it)
@@ -4504,6 +4508,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			raised = "internal error: ";
 		}
 	}
+	r.err = err;
 	if(err != nil) {
 		{
 			sys->fprint(sys->fildes(2), "charon: scripts: %s: %s%s\n", r.pg.url, raised, err);
@@ -4530,7 +4535,7 @@ runjs(r: ref Realm): string
 	if(pjs == nil)
 		return sys->sprint("cannot load %s: %r", Js->PATH);
 	r.js = pjs;
-	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
+	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
 		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
 	return pjs->page(h);
@@ -4731,7 +4736,8 @@ dropealm(r: ref Realm)
 	* =>
 		;
 	}
-	sys->remove(sys->sprint("/tmp/.js/%d", r.pid));
+	if(r.pid > 0)
+		sys->remove(realmtree(r.pid));
 	spawn layoutergo(r);
 }
 
@@ -4808,7 +4814,7 @@ reap(r: ref Realm)
 		if(m > 0)
 			killgrp(m);
 	}
-	rmshadow(g);
+	rmtree(realmtree(g));
 	# Whatever was left of it was killed just now, and a killed process
 	# runs no more of the engine: it is gone, or it is in a system call
 	# (a fetch waiting on the network, for as long as that takes) and
@@ -4857,10 +4863,27 @@ killgrp(pid: int)
 		sys->fprint(fd, "killgrp");
 }
 
-# the empty tree the realm's namespace was made in (its mount points)
-rmshadow(pid: int)
+# The empty tree a realm's namespace is made in (its mount points).
+# /tmp may be the host's, and two emulators of one root have processes
+# of the same numbers: named by the number alone, a realm that ended in
+# one took away the tree a realm in the other was being made in, whose
+# page then had no scripts ("confine: ... does not exist").
+realmtree(pid: int): string
 {
-	rmtree(sys->sprint("/tmp/.js/%d", pid));
+	return sys->sprint("/tmp/.js/%d.%s", pid, realmtag);
+}
+
+# this browser's part of the name
+mktag(): string
+{
+	b := array[8] of byte;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->read(fd, b, len b) != len b)
+		return sys->sprint("t%ud", sys->millisec());
+	s := "";
+	for(i := 0; i < len b; i++)
+		s += sys->sprint("%.2x", int b[i]);
+	return s;
 }
 
 rmtree(path: string)
@@ -4916,12 +4939,22 @@ timeout(c: chan of int, ms: int)
 }
 
 # runs in this process's namespace on the realm's behalf
+Stopped: con "the page's scripts were";
+
 realmhelper(r: ref Realm)
 {
 	s := r.s;
 	for(;;) {
 		q := <-r.reqs;
 		if(q == nil) {	# the realm has ended (realmrun)
+			# said here: refused memory, it was refused what
+			# saying so took, and the scripts stopped in silence
+			said := 0;
+			for(l := r.pg.console; l != nil; l = tl l)
+				if(prefix(hd l, Stopped))
+					said = 1;
+			if(r.err != nil && !said)
+				toconsole(r.pg, Stopped + " stopped: " + r.err);
 			dropealm(r);
 			return;
 		}

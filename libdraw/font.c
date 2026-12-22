@@ -354,6 +354,13 @@ fontresize(Font *f, int wid, int ncache, int depth)
 	d = f->display;
 	if(depth <= 0)
 		depth = 1;
+	/*
+	 * A blank with no ink (an en space) the first character asked of
+	 * the font: a cache of no width was refused, and the whole string
+	 * measured nothing and was not drawn.
+	 */
+	if(wid <= 0)
+		wid = 1;
 
 	new = allocimage(d, Rect(0, 0, ncache*wid, f->height), CHAN1(CGrey, depth), 0, 0);
 	if(new == nil){

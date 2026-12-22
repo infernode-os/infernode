@@ -306,22 +306,6 @@ waserr(void)
 }
 
 void
-poperr(void)
-{
-	if(up->nerrlab <= 0){
-		poperrunder();
-		return;
-	}
-	up->nerrlab--;
-}
-
-char*
-enverror(void)
-{
-	return up->env->errstr;
-}
-
-void
 exhausted(char *resource)
 {
 	char buf[64];

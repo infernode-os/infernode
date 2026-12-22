@@ -21,13 +21,3 @@ allocmemsubfont(char *name, int n, int height, int ascent, Fontchar *info, Memim
 		f->name = 0;
 	return f;
 }
-
-void
-freememsubfont(Memsubfont *f)
-{
-	if(f == 0)
-		return;
-	free(f->info);	/* note: f->info must have been malloc'ed! */
-	freememimage(f->bits);
-	free(f);
-}

@@ -31,34 +31,3 @@ stringsubfont(Image *b, Point p, Image *color, Subfont *f, char *cs)
 	}
 	return p;
 }
-
-Point
-strsubfontwidth(Subfont *f, char *cs)
-{
-	Rune c;
-	Point p;
-	uchar *s;
-	Fontchar *i;
-	int w, width;
-
-	p = Pt(0, f->height);
-	s = (uchar*)cs;
-	for(; c=*s; p.x+=width){
-		width = 0;
-		if(c < Runeself)
-			s++;
-		else{
-			w = chartorune(&c, (char*)s);
-			if(w == 0){
-				s++;
-				continue;
-			}
-			s += w;
-		}
-		if(c >= f->n)
-			continue;
-		i = f->info+c;
-		width = i->width;
-	}
-	return p;
-}

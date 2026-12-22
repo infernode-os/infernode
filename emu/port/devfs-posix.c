@@ -1216,16 +1216,6 @@ name2user(User **tab, char *name, User* (*get)(char*))
 	return u;
 }
 
-static void
-freeuser(User *u)
-{
-	if(u != nil){
-		free(u->name);
-		free(u->mem);
-		free(u);
-	}
-}
-
 static User*
 newuser(int id, int gid, char *name, int nmem)
 {

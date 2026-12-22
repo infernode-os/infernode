@@ -233,7 +233,6 @@ enum
 extern int pcimaxdno;
 extern Pcidev *pciparentdev;
 
-extern void pcidevfree(Pcidev* pcidev);
 
 extern int pcicfgr32(Pcidev* pcidev, int rno);
 extern void pcicfgw32(Pcidev* pcidev, int rno, int data);
@@ -244,38 +243,28 @@ extern void pcicfgw8(Pcidev* pcidev, int rno, int data);
 
 extern int pciscan(int bno, Pcidev **list, Pcidev *parent);
 extern void pcibusmap(Pcidev *root, uvlong *pmema, ulong *pioa, int wrreg);
-extern void pcibussize(Pcidev *root, uvlong *msize, ulong *iosize);
 
 extern Pcidev* pcimatch(Pcidev* prev, int vid, int did);
-extern Pcidev* pcimatchtbdf(int tbdf);
 
 extern vlong pcibarsize(Pcidev *, int rno);
 extern void pcisetbar(Pcidev *, int, uvlong);
 
-extern uchar pciipin(Pcidev *pci, uchar pin);
 
-extern void pcisetioe(Pcidev* p);
-extern void pciclrioe(Pcidev* p);
 extern void pcisetbme(Pcidev* p);
 extern void pciclrbme(Pcidev* p);
-extern void pcisetmwi(Pcidev* p);
-extern void pciclrmwi(Pcidev* p);
 
 extern int pcicap(Pcidev *p, int cap);
-extern int pcihtcap(Pcidev *p, int cap);
 extern int pcienumcaps(Pcidev *p, int (*fmatch)(Pcidev*, int, int, int), int arg);
 
 extern int pcimsienable(Pcidev *p, uvlong addr, ulong data);
 extern int pcimsidisable(Pcidev *p);
 
-extern int pcigetpms(Pcidev* p);
 extern int pcisetpms(Pcidev* p, int state);
 
 extern void pcienable(Pcidev *p);
 extern void pcidisable(Pcidev *p);
 
 extern void pcihinv(Pcidev* p);
-extern void pcireset(void);
 
 enum {
 	BusCBUS		= 0,		/* Corollary CBUS */

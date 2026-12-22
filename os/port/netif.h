@@ -125,7 +125,6 @@ Block*	netifbread(Netif*, Chan*, long, ulong);
 long	netifwrite(Netif*, Chan*, void*, long);
 int	netifwstat(Netif*, Chan*, uchar*, int);
 int	netifstat(Netif*, Chan*, uchar*, int);
-int	activemulti(Netif*, uchar*, int);
 
 /*
  *  Ethernet specific

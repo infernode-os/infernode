@@ -15,13 +15,6 @@ _fmtunlock(void)
 	unlock(&fmtl);
 }
 
-int
-_efgfmt(Fmt *f)
-{
-	USED(f);
-	return -1;
-}
-
 void
 panic(char *fmt, ...)
 {

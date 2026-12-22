@@ -8,25 +8,6 @@
  *  this code assumes that a vlong is an integral number of
  *  mpdigits long.
  */
-mpint*
-uvtomp(uvlong v, mpint *b)
-{
-	int s;
-
-	if(b == nil)
-		b = mpnew(VLDIGITS*sizeof(mpdigit));
-	else
-		mpbits(b, VLDIGITS*sizeof(mpdigit));
-	mpassign(mpzero, b);
-	if(v == 0)
-		return b;
-	for(s = 0; s < VLDIGITS && v != 0; s++){
-		b->p[s] = v;
-		v >>= sizeof(mpdigit)*8;
-	}
-	b->top = s;
-	return b;
-}
 
 uvlong
 mptouv(mpint *b)

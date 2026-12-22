@@ -145,9 +145,7 @@ extern void	memaffinewarp(Memimage*, Point, Rectangle, Memimage*, Point, Memimag
 extern void	memaffinewarpclip(Memimage*, Point, Rectangle, Memimage*, Point, Memimage*, Point, Warp*, int, int, Rectangle*);
 extern void	memlaffinewarp(Memimage*, Point, Rectangle, Memimage*, Point, Memimage*, Point, Warp*, int, int);
 extern int	warpok(Warp*);
-extern void	memimageline(Memimage*, Point, Point, int, int, int, Memimage*, Point, int);
 extern void	_memimageline(Memimage*, Point, Point, int, int, int, Memimage*, Point, Rectangle, int);
-extern Point	memimagestring(Memimage*, Point, Memimage*, Point, Memsubfont*, char*);
 extern void	memellipse(Memimage*, Point, int, int, int, Memimage*, Point, int);
 extern void	memarc(Memimage*, Point, int, int, int, Memimage*, Point, int, int, int);
 extern Rectangle	memlinebbox(Point, Point, int, int, int);
@@ -238,9 +236,6 @@ extern char*	memstrokepath(Memimage*, uchar*, int, int, int, int, int, Memimage*
  */
 extern Memsubfont*	allocmemsubfont(char*, int, int, int, Fontchar*, Memimage*);
 extern Memsubfont*	openmemsubfont(char*);
-extern void	freememsubfont(Memsubfont*);
-extern Point	memsubfontwidth(Memsubfont*, char*);
-extern Memsubfont*	getmemdefont(void);
 
 /*
  * Predefined 

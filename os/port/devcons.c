@@ -93,17 +93,6 @@ consactive(void)
 	return 0;
 }
 
-static void
-prflush(void)
-{
-	ulong now;
-
-	now = m->ticks;
-	while(serwrite==nil && consactive())
-		if(m->ticks - now >= HZ)
-			break;
-}
-
 
 
 
@@ -130,45 +119,6 @@ iprint(char *fmt, ...)
 
 
 
-
-int
-pprint(char *fmt, ...)
-{
-	int n;
-	Chan *c;
-	Osenv *o;
-	va_list arg;
-	char buf[2*PRINTSIZE];
-
-	n = sprint(buf, "%s %ld: ", up->text, up->pid);
-	va_start(arg, fmt);
-	n = vseprint(buf+n, buf+sizeof(buf), fmt, arg) - buf;
-	va_end(arg);
-
-	o = up->env;
-	if(o->fgrp == 0) {
-		print("%s", buf);
-		return 0;
-	}
-	c = o->fgrp->fd[2];
-	if(c==0 || (c->mode!=OWRITE && c->mode!=ORDWR)) {
-		print("%s", buf);
-		return 0;
-	}
-
-	if(waserror()) {
-		print("%s", buf);
-		return 0;
-	}
-	devtab[c->type]->write(c, buf, n, c->offset);
-	poperror();
-
-	lock(&c->l);
-	c->offset += n;
-	unlock(&c->l);
-
-	return n;
-}
 
 void
 echo(Rune r, char *buf, int n)
@@ -401,27 +351,6 @@ kbdputc(Queue *q, int ch)
 		}
 	}
 	return 0;
-}
-
-void
-kbdrepeat(int rep)
-{
-	kbd.repeat = rep;
-	kbd.count = 0;
-}
-
-void
-kbdclock(void)
-{
-	if(kbd.repeat == 0)
-		return;
-	if(kbd.repeat==1 && ++kbd.count>HZ){
-		kbd.repeat = 2;
-		kbd.count = 0;
-		return;
-	}
-	if(++kbd.count&1)
-		kbdputc(kbdq, kbd.c);
 }
 
 enum{
@@ -684,12 +613,6 @@ kbdsread(Chan *c, void *va, long n)
 	memmove(va, buf, n);
 	free(buf);
 	return n;
-}
-
-vlong
-mseconds(void)
-{
-	return todget(nil) / 1000000LL;
 }
 
 vlong

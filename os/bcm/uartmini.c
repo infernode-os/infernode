@@ -363,16 +363,6 @@ minigetc(void)
 }
 
 /*
- * Does the transmitter still hold anything? For uart.c's drain before
- * the console changes hands or the machine resets.
- */
-int
-minitxidle(void)
-{
-	return (AUX[Mulsr] & Mutxdone) != 0;
-}
-
-/*
  * Is there room in the transmit FIFO for one more character? For
  * uart.c's process writer, which waits for it with interrupts on.
  */

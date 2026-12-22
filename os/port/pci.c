@@ -92,35 +92,6 @@ pcidevalloc(void)
 	return p;
 }
 
-void
-pcidevfree(Pcidev *p)
-{
-	Pcidev **l;
-
-	if(p == nil)
-		return;
-
-	while(p->bridge != nil)
-		pcidevfree(p->bridge);
-
-	if(p->parent != nil){
-		for(l = &p->parent->bridge; *l != nil; l = &(*l)->link) {
-			if(*l == p) {
-				*l = p->link;
-				break;
-			}
-		}
-	}
-	for(l = &pcilist; *l != nil; l = &(*l)->list) {
-		if(*l == p) {
-			if((*l = p->list) == nil)
-				pcitail = l;
-			break;
-		}
-	}
-	/* leaked */
-}
-
 int
 pcicfgr8(Pcidev* p, int rno)
 {
@@ -809,14 +780,6 @@ pciscan(int bno, Pcidev** list, Pcidev *parent)
 	return maxubn;
 }
 
-void
-pcibussize(Pcidev *root, uvlong *msize, ulong *iosize)
-{
-	*msize = 0;
-	*iosize = 0;
-	pcibusmap(root, msize, iosize, 0);
-}
-
 Pcidev*
 pcimatch(Pcidev* prev, int vid, int did)
 {
@@ -832,38 +795,6 @@ pcimatch(Pcidev* prev, int vid, int did)
 		prev = prev->list;
 	}
 	return prev;
-}
-
-Pcidev*
-pcimatchtbdf(int tbdf)
-{
-	Pcidev *pcidev;
-
-	for(pcidev = pcilist; pcidev != nil; pcidev = pcidev->list) {
-		if(pcidev->tbdf == tbdf)
-			break;
-	}
-	return pcidev;
-}
-
-uchar
-pciipin(Pcidev *pci, uchar pin)
-{
-	if (pci == nil)
-		pci = pcilist;
-
-	while (pci != nil) {
-		uchar intl;
-
-		if (pcicfgr8(pci, PciINTP) == pin && pci->intl != 0 && pci->intl != 0xff)
-			return pci->intl;
-
-		if (pci->bridge && (intl = pciipin(pci->bridge, pin)) != 0)
-			return intl;
-
-		pci = pci->list;
-	}
-	return 0;
 }
 
 static void
@@ -908,33 +839,6 @@ pcihinv(Pcidev* p)
 }
 
 void
-pcireset(void)
-{
-	Pcidev *p;
-
-	for(p = pcilist; p != nil; p = p->list) {
-		/* don't mess with the bridges */
-		if(p->ccrb == 0x06)
-			continue;
-		pcidisable(p);
-	}
-}
-
-void
-pcisetioe(Pcidev* p)
-{
-	p->pcr |= IOen;
-	pcicfgw16(p, PciPCR, p->pcr);
-}
-
-void
-pciclrioe(Pcidev* p)
-{
-	p->pcr &= ~IOen;
-	pcicfgw16(p, PciPCR, p->pcr);
-}
-
-void
 pcisetbme(Pcidev* p)
 {
 	p->pcr |= MASen;
@@ -945,20 +849,6 @@ void
 pciclrbme(Pcidev* p)
 {
 	p->pcr &= ~MASen;
-	pcicfgw16(p, PciPCR, p->pcr);
-}
-
-void
-pcisetmwi(Pcidev* p)
-{
-	p->pcr |= MemWrInv;
-	pcicfgw16(p, PciPCR, p->pcr);
-}
-
-void
-pciclrmwi(Pcidev* p)
-{
-	p->pcr &= ~MemWrInv;
 	pcicfgw16(p, PciPCR, p->pcr);
 }
 
@@ -1007,31 +897,10 @@ matchcap(Pcidev *p, int cap, int off, int arg)
 	return cap != arg;
 }
 
-static int
-matchhtcap(Pcidev *p, int cap, int off, int arg)
-{
-	int mask;
-
-	if(cap != PciCapHTC)
-		return 1;
-	if(arg == 0x00 || arg == 0x20)
-		mask = 0xE0;
-	else
-		mask = 0xF8;
-	cap = pcicfgr8(p, off+3);
-	return (cap & mask) != arg;
-}
-
 int
 pcicap(Pcidev *p, int cap)
 {
 	return pcienumcaps(p, matchcap, cap);
-}
-
-int
-pcihtcap(Pcidev *p, int cap)
-{
-	return pcienumcaps(p, matchhtcap, cap);
 }
 
 enum {
@@ -1098,28 +967,6 @@ pcigetpmrb(Pcidev *p)
         if(p->pmrb != 0)
                 return p->pmrb;
         return p->pmrb = pcicap(p, PciCapPMG);
-}
-
-int
-pcigetpms(Pcidev* p)
-{
-	int pmcsr, ptr;
-
-	if((ptr = pcigetpmrb(p)) == -1)
-		return -1;
-
-	/*
-	 * Power Management Register Block:
-	 *  offset 0:	Capability ID
-	 *	   1:	next item pointer
-	 *	   2:	capabilities
-	 *	   4:	control/status
-	 *	   6:	bridge support extensions
-	 *	   7:	data
-	 */
-	pmcsr = pcicfgr16(p, ptr+4);
-
-	return pmcsr & 0x0003;
 }
 
 int

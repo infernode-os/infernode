@@ -282,28 +282,6 @@ kdup(int old, int new)
 	return fd;
 }
 
-int
-kfstat(int fd, uchar *buf, int n)
-{
-	Chan *c;
-
-	if(waserror())
-		return -1;
-
-	c = fdtochan(up->env->fgrp, fd, -1, 0, 1);
-	if(waserror()) {
-		cclose(c);
-		nexterror();
-	}
-	devtab[c->type]->stat(c, buf, n);
-
-	poperror();
-	cclose(c);
-
-	poperror();
-	return n;
-}
-
 char*
 kfd2path(int fd)
 {
@@ -896,27 +874,6 @@ kseek(int fd, vlong off, int whence)
 	cclose(c);
 	poperror();
 	return off;
-}
-
-int
-kstat(char *path, uchar *buf, int n)
-{
-	Chan *c;
-
-	if(waserror())
-		return -1;
-
-	c = namec(path, Aaccess, 0, 0);
-	if(waserror()){
-		cclose(c);
-		nexterror();
-	}
-	devtab[c->type]->stat(c, buf, n);
-	poperror();
-	cclose(c);
-
-	poperror();
-	return 0;
 }
 
 static long

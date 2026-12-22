@@ -9,7 +9,6 @@ char*	tkimgbmcreate(TkTop*, char*, int, char**);
 char*	tkimgbmdel(TkImg*);
 void	tkimgbmfree(TkImg*);
 
-static Rectangle huger = { -1000000, -1000000, 1000000, 1000000 };
 
 typedef struct TkImgtype TkImgtype;
 struct TkImgtype
@@ -314,67 +313,4 @@ tkimgput(TkImg *tki)
 		return;
 
 	tkimgopts[tki->type].destroy(tki);	
-}
-
-TkImg*
-tkauximage(TkTop *t, char* s, TkMemimage *m, int repl)
-{
-	TkName *name;
-	TkCtxt *c;
-	TkImg *tki;
-	Display *d;
-	Image *i;
-	int locked, nbytes;
-
-	tki = tkname2img(t, s);
-	if (tki != nil) {
-		tki->ref++;
-		return tki;
-	}
-
-	name = tkmkname(s);
-	if (name == nil)
-		return nil;
-	tki = mallocz(sizeof(*tki), 1);
-	if (tki == nil)
-		goto err;
-	tki->env = tkdefaultenv(t);
-	if(tki->env == nil)
-		goto err;
-
-	c = t->ctxt;
-	d = c->display;
-
-	nbytes = bytesperline(m->r, chantodepth(m->chans))*Dy(m->r);
-	locked = lockdisplay(d);
-	i = allocimage(d, m->r, m->chans, repl, DTransparent);
-	if (i != nil) {
-		if (loadimage(i, m->r, m->data, nbytes) != nbytes) {
-			freeimage(i);
-			i = nil;
-		}
-		if (repl)
-			replclipr(i, 1, huger);	/* TO DO: doesn't allocimage do this? */
-	}
-	if (locked)
-		unlockdisplay(d);
-	if (i == nil)
-		goto err;
-	tki->top = t;
-	tki->ref = 2;	/* t->imgs ref and the ref we are returning */
-	tki->type = 0;	/* bitmap */
-	tki->w = Dx(m->r);
-	tki->h = Dy(m->r);
-	tki->img = i;
-	tki->name = name;
-	tki->link = t->imgs;
-	t->imgs = tki;
-	return tki;
-err:
-	if (tki != nil) {
-		tkputenv(tki->env);
-		free(tki);
-	}
-	tkfreename(name);
-	return nil;
 }

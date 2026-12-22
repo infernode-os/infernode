@@ -38,7 +38,6 @@ int	_fmtpad(Fmt*, int);
 int	_rfmtpad(Fmt*, int);
 int	_fmtFdFlush(Fmt*);
 
-int	_efgfmt(Fmt*);
 int	_charfmt(Fmt*);
 int	_countfmt(Fmt*);
 int	_flagfmt(Fmt*);

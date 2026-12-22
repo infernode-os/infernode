@@ -167,13 +167,6 @@ sbireset(int type)
 		sbicall(Sbisrst, 0, type, 0, 0, 0, nil);
 }
 
-/* the firmware's console, for when there is nothing else */
-void
-sbiputc(int c)
-{
-	sbicall(Sbilegacyputc, 0, c, 0, 0, 0, nil);
-}
-
 /*
  * The JIT's instruction-cache flush (libinterp/comp-riscv64.c): this
  * hart's fence.i, and every other hart's through the firmware. The

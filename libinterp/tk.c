@@ -1246,14 +1246,6 @@ tktopimagedptr(TkTop *top, Draw_Image *di)
 	top->di = di;
 }
 
-static void
-tkfreewinimage(TkWin *w)
-{
-	destroy(w->di);
-	w->image = nil;
-	w->di = H;
-}
-
 static int
 tksetwindrawimage(Tk *tk, Draw_Image *di)
 {

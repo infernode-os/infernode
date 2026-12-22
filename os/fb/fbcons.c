@@ -362,22 +362,6 @@ fbconsunlock(void)
 	fbmutex = 0;
 }
 
-/*
- * Clear virtual scanlines [y0, y0+nl) on one screen.
- */
-static void
-fbclearlines(Screen *s, int y0, int nl)
-{
-	int y, x, stride;
-	volatile u32int *p;
-
-	stride = (int)(s->fb->pitch / 4);
-	p = (volatile u32int*)s->fb->base;
-	for(y = y0; y < y0 + nl; y++)
-		for(x = 0; x < (int)s->fb->width; x++)
-			p[y * stride + x] = Bg;
-}
-
 static void
 fbcls(void)
 {

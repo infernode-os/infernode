@@ -964,15 +964,6 @@ setrealloctag(void *v, ulong pc)
 }
 
 ulong
-getrealloctag(void *v)
-{
-	USED(v);
-	if(Npadlong <= ReallocOffset)
-		return ((ulong*)v)[-Npadlong+ReallocOffset];
-	return ~0;
-}
-
-ulong
 msize(void *v)
 {
 	if(v == nil)

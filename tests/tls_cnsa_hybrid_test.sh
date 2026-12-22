@@ -9,13 +9,12 @@
 #   2. default client vs X25519MLKEM768 server     -> hybrid (group 11ec)
 #   3. default client vs X25519 server             -> classical fallback
 #   4. default client vs TLS 1.2 RSA key exchange  -> FAILS (not offered)
-#   5. CNSATLS client vs SecP384r1MLKEM1024, P-384 -> CNSA hybrid (group 11ed)
-#   6. CNSATLS client vs the same, RSA-2048 key    -> FAILS (not CNSA's key)
-#   7. CNSATLS client vs X25519-only server        -> FAILS (no silent downgrade)
-#   8. CNSATLS client vs TLS 1.2 server            -> FAILS
-#   9. CNSAMODE alone, as 5 and 7                  -> the same: one mode governs
-#      the native handshake and TLS
-#  10. CNSAMODE with the server named in CNSATLSEXEMPT vs X25519 -> succeeds
+#   5. a client in the core (nothing bound, /lib/sh/core) vs SecP384r1MLKEM1024,
+#      P-384                                       -> CNSA hybrid (group 11ed)
+#   6. in the core vs the same, RSA-2048 key       -> FAILS (no scheme there)
+#   7. in the core vs X25519-only server           -> FAILS (no silent downgrade)
+#   8. in the core vs TLS 1.2 server               -> FAILS
+#   9. CNSAMODE set, with every piece              -> the default's: TLS has no mode
 #
 # Requires a built emu and OpenSSL >= 3.5 (ML-KEM + the hybrid groups).
 #
@@ -53,7 +52,7 @@ trap cleanup EXIT INT TERM
 "$OSSL" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -keyout "$ECKEY" -out "$ECCERT" -days 1 -nodes -subj "/CN=localhost" 2>/dev/null
 "$LIMBO" -gw -I"$ROOT/module" -o "$ROOT/dis/tests/tlsclient.dis" "$ROOT/tests/tlsclient.b" 2>&1 | head -3
 
-# case_run <name> <env: none|CNSATLS|CNSAMODE|EXEMPT> <cert: rsa|ec384> <expect: OK|FAIL> <want group or -> <s_server args...>
+# case_run <name> <env: none|core|CNSAMODE> <cert: rsa|ec384> <expect: OK|FAIL> <want group or -> <s_server args...>
 case_run(){
 	local name="$1" env="$2" kind="$3" expect="$4" group="$5"; shift 5
 	local c="$CERT" k="$KEY"
@@ -64,10 +63,9 @@ case_run(){
 	sleep 1
 	local out="$TMP/tc"
 	case $env in
-	CNSATLS)	CNSATLS=1 "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	CNSAMODE)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	EXEMPT)		CNSAMODE=1 CNSATLSEXEMPT='localhost' "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
-	*)		env -u CNSATLS -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	core)		env -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	CNSAMODE)	CNSAMODE=1 "$EMU" -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
+	*)		env -u CNSAMODE "$EMU" -r"$ROOT" /dis/tests/legacyrun.dis /dis/tests/tlsclient.dis "tcp!127.0.0.1!$PORT" </dev/null >"$out" 2>&1 & ;;
 	esac
 	cp=$!
 	# the client prints its verdict and the reply, then exits
@@ -94,13 +92,11 @@ case_run "default-offers-cnsa-hybrid"       none     rsa   OK   11ed -tls1_3 -gr
 case_run "default-hybrid-x25519mlkem768"    none     rsa   OK   11ec -tls1_3 -groups X25519MLKEM768
 case_run "default-x25519-fallback"          none     rsa   OK   001d -tls1_3 -groups X25519
 case_run "default-no-rsa-key-exchange"      none     rsa   FAIL -    -tls1_2 -cipher AES128-GCM-SHA256
-case_run "cnsatls-secp384r1mlkem1024"       CNSATLS  ec384 OK   11ed -tls1_3 -groups SecP384r1MLKEM1024
-case_run "cnsatls-rsa2048-key-rejected"     CNSATLS  rsa   FAIL -    -tls1_3 -groups SecP384r1MLKEM1024
-case_run "cnsatls-vs-x25519-rejected"       CNSATLS  ec384 FAIL -    -tls1_3 -groups X25519
-case_run "cnsatls-vs-tls12-rejected"        CNSATLS  ec384 FAIL -    -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384
-case_run "cnsamode-governs-tls"             CNSAMODE ec384 OK   11ed -tls1_3 -groups SecP384r1MLKEM1024
-case_run "cnsamode-vs-x25519-rejected"      CNSAMODE ec384 FAIL -    -tls1_3 -groups X25519
-case_run "cnsamode-exempt-server-x25519"    EXEMPT   rsa   OK   001d -tls1_3 -groups X25519
+case_run "core-secp384r1mlkem1024"          core     ec384 OK   11ed -tls1_3 -groups SecP384r1MLKEM1024
+case_run "core-rsa2048-key-rejected"        core     rsa   FAIL -    -tls1_3 -groups SecP384r1MLKEM1024
+case_run "core-vs-x25519-rejected"          core     ec384 FAIL -    -tls1_3 -groups X25519
+case_run "core-vs-tls12-rejected"           core     ec384 FAIL -    -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384
+case_run "cnsamode-no-tls-mode"             CNSAMODE ec384 OK   001d -tls1_3 -groups X25519
 
 echo "----"
 if [ "$fails" -eq 0 ]; then echo "TLS hybrid: ALL PASS"; exit 0; else echo "TLS hybrid: $fails FAILED"; exit 1; fi

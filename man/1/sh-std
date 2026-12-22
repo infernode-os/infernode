@@ -317,9 +317,11 @@ passed to that function. The possible flags are
 .BR forkfd ,
 .BR newns ,
 .BR forkns ,
-.BR newpgrp
+.BR newpgrp ,
+.BR nodevs ,
+.BR forkenv
 and
-.BR nodevs .
+.BR newenv .
 See
 .IR sys-pctl (2)
 for details of the meaning of these flags.

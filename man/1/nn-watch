@@ -1,0 +1,240 @@
+.TH NN-WATCH 1
+.SH NAME
+nn/events, nn/window, nn/pairs, nn/group, nn/odd \- find what is out of the ordinary in a log
+.SH SYNOPSIS
+.B nn/events
+[
+.B -k
+.I field
+] [
+.B -s
+.I field
+] [
+.B -w
+.I words
+] [
+.I file ...
+]
+.PP
+.B nn/window
+[
+.B -k
+.I n
+]
+.I vocabulary
+[
+.I file ...
+]
+.PP
+.B nn/pairs
+.I ordinary ...
+.PP
+.B nn/group
+[
+.B -m
+] [
+.B -a
+] [
+.I file ...
+]
+.PP
+.B nn/odd
+[
+.B -q
+.I share
+] [
+.B -a
+]
+.I ordinary
+[
+.I file ...
+]
+.SH DESCRIPTION
+These are filters of lines to lines that, with
+.IR nn (1),
+learn what a log ordinarily holds and say what in a new stretch of it
+is unlike that.
+None knows what the log is of: an agent's audit records, a server's
+log, a device's readings.
+Each does one step, and other filters
+.RI ( grep (1),
+.IR sed (1),
+.IR awk (1))
+go between them.
+.PP
+A log is taken as
+.I events
+that belong to
+.IR keys :
+a key is whatever ties lines together (a session, a process, a
+connection, a user), and an event is a kind of line.
+A network is fitted to say what event comes next for a key from the
+few before it; an event it thought unlikely has a high loss, and a key
+with such an event in it is flagged.
+.PP
+.I Events
+makes each line of a log a line
+.RI ` "key event" ':
+the key is the line's field
+.I field
+(counted from 1, blank separated;
+with no
+.B -k
+every line has the one key
+.BR - ),
+and the event is the line's shape: its words from field
+.B -s
+on (1), the key's field left out, at most
+.I words
+of them (6), joined by
+.BR _ ,
+with each run of digits made
+.B 0
+and each word of eight or more hexadecimal digits made
+.BR X ,
+so that lines differing only in their numbers and ids are one event.
+A log with its own notion of an event wants its own filter in place
+of this one: any that prints a key and an event does.
+.PP
+.I Window
+reads such lines and prints an example for
+.IR nn (1)'s
+.I fit
+for each: the
+.I n
+events (3) that came before it for its key, then the event itself,
+each as a row of values with a 1 at the event's place and 0 elsewhere,
+and after a
+.B #
+the key, as the example's name.
+The places are the lines of the file
+.IR vocabulary ,
+an event to a line, from 2; place 0 is an event not in the
+vocabulary and place 1 stands before a key's first event.
+So with
+.I V
+lines of vocabulary a network has
+.RI ( n "+1)(" V +2)
+numbers to a line:
+.IR n ( V +2)
+inputs and
+.IR V +2
+outputs, its last layer
+.BR softmax .
+Keys may be interleaved; each has its own past.
+.PP
+.I Pairs
+is the simple model a network is to be set beside.
+It counts, in the files
+.I ordinary
+(lines of a key and an event), how often each event followed each
+other for a key, and then for each line of its standard input prints
+what
+.IR nn (1)'s
+.I loss
+prints for
+.IR window 's
+examples: minus the logarithm of the share of times that event
+followed the one before it (one added to every count), and the key as
+its name.
+If a network does no better than this, the counts are the model to
+keep: they are quicker, and anyone can read them.
+.PP
+.I Group
+reads lines of one value and a name, as
+.I loss
+and
+.I pairs
+print them, and prints one line for each name, in the order the names
+first came: the greatest of its values and the name.
+With
+.B -m
+it prints the mean in place of the greatest, and with
+.B -a
+the greatest, the mean and how many there were.
+A key's greatest loss is its score: one unlikely event marks it.
+.PP
+.I Odd
+reads lines of one or more values with a name after them.
+From the file
+.I ordinary
+(such lines from a stretch known to be ordinary, and not the one the
+model was fitted to) it takes the mean of each value.
+A line's score is its worst value as a multiple of that value's mean,
+and the bar is the score that all but
+.I share
+(0.001) of the ordinary lines are under.
+It prints the lines of the
+.I files
+(or standard input) that are over the bar: the score, which value was
+the worst (from 1), and the name.
+With
+.B -a
+it prints every line's.
+The share is how many false alarms are accepted: with 0.01, about one
+ordinary line in a hundred is printed.
+.SH EXAMPLES
+What is unusual in today's sessions of an sshd, learned from last
+month's log.
+The key is the process (field 5) and an event the words after it:
+.IP
+.EX
+; nn/events -k 5 -s 6 month1 > fit.ev
+; nn/events -k 5 -s 6 month2 > calib.ev
+; awk '{print $2}' fit.ev | sort | uniq > voc
+; wc -l voc
+     39 voc
+; nn/window voc fit.ev |
+	nn/fit -l '123 32 41' -a relu -o softmax -n 15 -r 0.003 sshd.nn
+; nn/window voc calib.ev | nn/loss sshd.nn | nn/group > calib
+; nn/events -k 5 -s 6 today | nn/window voc |
+	nn/loss sshd.nn | nn/group | nn/odd -q 0.01 calib
+7.72 1 # sshd[2014]:
+.EE
+.PP
+123 is 3 times 39+2 and 41 is 39+2.
+The same with the counts in the network's place, to see whether the
+network earns its keep:
+.IP
+.EX
+; nn/pairs fit.ev < calib.ev | nn/group > calib.p
+; nn/events -k 5 -s 6 today | nn/pairs fit.ev |
+	nn/group | nn/odd -q 0.01 calib.p
+.EE
+.PP
+The minutes of a day in which some reading was far from what a
+network said it would be
+.RI ( loss 's
+.B -e
+gives each output's own error):
+.IP
+.EX
+; nn/loss -e cam.nn week2.ex > calib
+; nn/loss -e cam.nn today.ex | nn/odd calib
+.EE
+.SH SOURCE
+.B /appl/cmd/nn/events.b
+.br
+.B /appl/cmd/nn/window.b
+.br
+.B /appl/cmd/nn/pairs.b
+.br
+.B /appl/cmd/nn/group.b
+.br
+.B /appl/cmd/nn/odd.b
+.SH SEE ALSO
+.IR nn (1),
+.IR nn (2),
+.IR auditfs (4)
+.SH BUGS
+What is flagged is unlike what was learned, which is not the same as
+wrong; and what was learned from is taken to be ordinary, whatever was
+in it.
+The answer is advice to whoever reads it and should decide nothing by
+itself.
+.PP
+Someone who knows the model can keep to ordinary sequences.
+.PP
+An event's place among the few before it is all a network sees: not
+the time between events, nor anything further back than
+.IR n .

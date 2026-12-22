@@ -2,7 +2,7 @@ implement InteropTest;
 
 #
 # Node-to-node interoperability over the native Inferno transport:
-# cert authentication + the hybrid post-quantum (ML-KEM-768) STS handshake
+# cert authentication + the hybrid post-quantum (ML-KEM-1024) STS handshake
 # + ssl line encryption, then a real Styx/9P file transfer across the
 # encrypted channel.
 #
@@ -13,18 +13,13 @@ implement InteropTest;
 # ssl device, sent over a real TCP socket, decrypted and de-marshalled on the
 # far side) is byte-identical to the file read directly.
 #
-# Coverage -- every certificate signature algorithm the keyring registers
-# (except the SLH-DSA pair, whose multi-second signing makes the full
-# export/mount exercise too slow for the auto-run suite; SLH-DSA-192s/256s
-# node auth is covered over TCP by the scratch harness and documented in
-# docs/NODE-INTEROP-TESTING.md):
-#   - InteropEd25519   classical ed25519 certificates over the PQ handshake
-#   - InteropMLDSA65   fully post-quantum: ML-DSA-65 certs + ML-KEM-768 KEM
-#   - InteropMLDSA87   fully post-quantum: ML-DSA-87 certs + ML-KEM-768 KEM
-#   - InteropRSA       classical RSA-2048 certificates
-#   - InteropDSA       classical DSA-1024 (regression guard for the key
-#                      (de)serialisation fix in libkeyring/dsaalg.c)
-#   - InteropElgamal   classical ElGamal-2048 certificates
+# Coverage -- the one form InferNode's authentication takes (CNSA 2.0:
+# ML-DSA-87 certificates over SHA-384, a 3072-bit group, ML-KEM-1024), and
+# every other certificate signature algorithm the keyring registers
+# refused by both nodes before anything is sent:
+#   - InteropMLDSA87   ML-DSA-87 certs + ML-KEM-1024 KEM: a file transferred
+#   - InteropEd25519, InteropMLDSA65, InteropRSA, InteropDSA,
+#     InteropElgamal   refused, saying why
 #
 # All ride aes_256_gcm line encryption -- the same default `mount -k`
 # and `styxlisten` negotiate between InferNode and NERVA3 nodes.
@@ -39,6 +34,7 @@ include "draw.m";
 
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 
 include "security.m";
 	auth: Auth;
@@ -159,8 +155,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
@@ -180,7 +176,7 @@ setupPair(t: ref T, signeralg: string, bits: int): (ref Keyring->Authinfo, ref K
 		t.fatal("genSK signer (" + signeralg + ") failed");
 	signerpk := kr->sktopk(signersk);
 
-	(alpha, p) := kr->dhparams(2048);	# precomputed (RFC 3526), fast
+	(alpha, p) := cnsagroup();	# precomputed (RFC 3526), fast
 	if(alpha == nil || p == nil)
 		t.fatal("dhparams failed");
 
@@ -301,14 +297,45 @@ testInterop(t: ref T, label, signeralg: string, bits, port: int)
 	sys->unmount(nil, MOUNTPT);
 }
 
+# key files that are not CNSA 2.0's are refused by both nodes
+testRefused(t: ref T, label, signeralg: string, bits, port: int)
+{
+	if(auth == nil)
+		t.fatal("auth module not loaded");
+	if((e := auth->init()) != nil)
+		t.fatal("auth init failed: " + e);
+	addr := sys->sprint("tcp!127.0.0.1!%d", port);
+	(aok, ac) := sys->announce(addr);
+	if(aok < 0){
+		t.skip(sys->sprint("network unavailable: %r"));
+		return;
+	}
+	(srvai, cliai) := setupPair(t, signeralg, bits);
+	ready := chan[1] of string;
+	done := chan[1] of ref Srv;
+	spawn servernode(ac, srvai, ready, done);
+	(dok, dc) := sys->dial(addr, nil);
+	if(dok < 0){
+		t.skip(sys->sprint("dial failed (no loopback?): %r"));
+		return;
+	}
+	(wrapped, cerr) := auth->client(CLIENTALG, cliai, dc.dfd);
+	t.assert(wrapped == nil, label + ": the client refuses its key file");
+	t.assert(contains(cerr, "not taken"), label + ": saying why: " + cerr);
+	dc.dfd = nil;
+	serr := <-ready;
+	t.assert(serr != nil && contains(serr, "not taken"), label + ": and so does the server: " + serr);
+	<-done;
+}
+
 testEd25519(t: ref T)
 {
-	testInterop(t, "ed25519", "ed25519", 0, 19811);
+	testRefused(t, "ed25519", "ed25519", 0, 19811);
 }
 
 testMLDSA65(t: ref T)
 {
-	testInterop(t, "mldsa65", "mldsa65", 0, 19812);
+	testRefused(t, "mldsa65", "mldsa65", 0, 19812);
 }
 
 testMLDSA87(t: ref T)
@@ -318,7 +345,7 @@ testMLDSA87(t: ref T)
 
 testRSA(t: ref T)
 {
-	testInterop(t, "rsa", "rsa", 2048, 19814);
+	testRefused(t, "rsa", "rsa", 2048, 19814);
 }
 
 testDSA(t: ref T)
@@ -326,13 +353,13 @@ testDSA(t: ref T)
 	# regression guard: the DSA key (de)serialiser used to re-read the
 	# first field as `q`, corrupting every wire-transmitted DSA key and
 	# failing cert auth with "bad certificate".
-	testInterop(t, "dsa", "dsa", 1024, 19815);
+	testRefused(t, "dsa", "dsa", 1024, 19815);
 }
 
 testElgamal(t: ref T)
 {
 	# 2048 selects precomputed RFC 3526 DH params (fast keygen)
-	testInterop(t, "elgamal", "elgamal", 2048, 19816);
+	testRefused(t, "elgamal", "elgamal", 2048, 19816);
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -365,4 +392,23 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
+}
+
+contains(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }

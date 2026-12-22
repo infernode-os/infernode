@@ -4,6 +4,7 @@ acme acme
 archfs archfs
 bt9p bt9p
 btmock bt9p
+calendar9p calendar9p
 camsrv camsrv
 countfs countfs
 cpu cpu
@@ -35,6 +36,7 @@ registry registry
 regquery registry
 scenefs scenefs
 sdrfs sdrfs
+slack9p slack9p
 tarfs tarfs
 veltrosrv veltrosrv
 visionfs visionfs

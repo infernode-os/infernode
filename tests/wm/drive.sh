@@ -7,10 +7,10 @@
 # id minx miny maxx maxy, topmost first); tests/host/wm_test.sh checks
 # them (not a test: the runner runs every script in tests/inferno).
 #
-# The menu opens with New under the pointer and its items are 18 pixels
-# apart (the menu font's 16, and 2 between): from a press at y, Resize
-# is at y+18, Move y+36, Delete y+54, Hide y+72, the first hidden window
-# y+90.  Events follow each other with no motion between, as a trackpad
+# The menu opens with New under the pointer and its items are 20 pixels
+# apart (the menu font's 18, Go's, and 2 between): from a press at y,
+# Resize is at y+20, Move y+40, Delete y+60, Hide y+80, the first hidden
+# window y+100.  Events follow each other with no motion between, as a trackpad
 # sends them.
 #
 load std
@@ -65,33 +65,65 @@ show frame-move
 drag 1 448 250 498 250
 show frame-reshape
 
+# a finger held on the frame, as a phone gives it: button 1, then 3
+# where it was (draw-sdl3.c's long press), then the drag: it moves the
+# window (it reshaped, button 1 having been taken at once); and back
+ptr 300 151 1
+ptr 300 151 4
+drag 4 300 151 250 101
+show frame-held
+ptr 250 101 1
+ptr 250 101 4
+drag 4 250 101 300 151
+show frame-held-back
+
 # Move: the gunsight, then button 3 drags the window chosen
-menu 900 100 136
+menu 900 100 140
 drag 4 600 500 650 450
 show menu-move
 
 # Resize: choose the window, then sweep its new rectangle
-menu 900 100 118
+menu 900 100 120
 click 300 200 4
 drag 4 100 450 400 700
 show menu-resize
 
 # Hide: chosen, it leaves the screen; chosen on the menu, it is back
-menu 900 100 172
+menu 900 100 180
 click 600 400 4
 show menu-hide
-menu 900 100 190
+menu 900 100 200
 show menu-unhide
 
 # Delete: the window chosen goes
-menu 900 100 154
+menu 900 100 160
 click 200 600 4
 show menu-delete
 
 # a click that never moves, then a button that cancels the gunsight
-menu 900 100 154
+menu 900 100 160
 click 600 400 1
 show delete-cancel
+
+# A finger held still on a touch screen: button 1, then button 3 in its
+# place (touchgest(2), draw-sdl3.c on a phone).  wm/wm took the button 1
+# and ignored the rest of the press, so a hold never showed a menu, and
+# Delete's gunsight took the button 1 for a cancel.
+fn hold { ptr $1 $2 1; ptr $1 $2 4 }
+# New by a held finger, released on it; then a held finger sweeps
+hold 900 700
+ptr 900 700 0
+hold 100 450
+ptr 300 600 4
+ptr 300 600 0
+show touch-new
+# Delete by a held finger, then a held finger on the window chooses it
+hold 900 100
+ptr 900 160 4
+ptr 900 160 0
+hold 150 500
+ptr 150 500 0
+show touch-delete
 
 # an application that gives its window explicit colours (fractals sets
 # the background of "."): its frame must follow a theme switch too

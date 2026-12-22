@@ -373,6 +373,24 @@ Text.loadx(t : self ref Text, q0 : int, file : string, setqid : int) : int
 		error("text.load");
 
 	{
+		# A file that may never end or never answer (a device's, a
+		# server's stream, a pipe, a host FIFO) is opened and read in
+		# the background: read here to its end, a theme's event file
+		# (which answers at the next switch) froze Xenith for good, and
+		# a FIFO's open waits for a writer
+		(sok, sd) := sys->stat(file);
+		if(sok >= 0 && utils->isstream(sd)){
+			t.w.isdir = FALSE;
+			t.w.filemenu = TRUE;
+			if(setqid){
+				t.file.dev = sd.dev;
+				t.file.mtime = sd.mtime;
+				t.file.qidpath = sd.qid.path;
+			}
+			t.file.unread = 1;
+			t.w.asyncload = asyncio->asyncloadstream(nil, file, q0, t.w.id);
+			return 0;
+		}
 		fd = sys->open(file, Sys->OREAD);
 		if(fd == nil){
 			warning(nil, sprint("can't open %s: %r\n", file));
@@ -1239,8 +1257,9 @@ loadrest(f : ref File)
 	op := w.asyncload;
 	w.asyncload = nil;
 	asyncio->asynccancel(op);
-	fd := sys->open(op.path, Sys->OREAD);
-	if(fd == nil)
+	if(op.stream)
+		streamrest(f, op);
+	else if((fd := sys->open(op.path, Sys->OREAD)) == nil)
 		warning(nil, sys->sprint("%s: the rest not read: %r\n", op.path));
 	else{
 		sys->seek(fd, big op.nbytes, Sys->SEEKSTART);
@@ -1252,6 +1271,27 @@ loadrest(f : ref File)
 	for(i = 0; i < f.ntext; i++){
 		f.text[i].fill();
 		scrdraw(f.text[i]);
+	}
+}
+
+# The rest of a file that may never end (Text.loadx's stream), read on
+# the file the load read (a stream's place is its own) for Streamwait at
+# most: whatever has not come by then (a read still waiting, a file that
+# never stops giving) is taken as no more to come, rather than holding
+# Xenith for ever. What came is put in, and the load is over: the window
+# holds it, as text like any other (a client working on it wants all of
+# it, and there is no all).
+streamrest(f: ref File, op: ref Asyncio->AsyncOp)
+{
+	fd := op.fd;
+	op.fd = nil;
+	if(fd == nil)
+		return;	# its open had not come back
+	(data, nil) := utils->readlimited(op.path, fd, Utils->Streamwait, Utils->Streamread);
+	nb := sys->utfbytes(data, len data);
+	if(nb > 0){
+		s := string data[0:nb];
+		f.buf.insert(op.q0+op.nrunes, s, len s);
 	}
 }
 

@@ -1,0 +1,7 @@
+# a last line with no newline is the same line
+run	"uniq"
+in	"a\na"
+out	"a\n"
+run	"uniq -u"
+in	"a\na"
+out	""

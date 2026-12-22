@@ -134,6 +134,18 @@ m.SCENARIOS.update({
     "busy": [
         {"delay": 6, "content": "Busy turn done."},
     ],
+
+    # --- lucibridge_speak_test.sh ---
+    # An answer that comes slowly: its first sentence, and five seconds
+    # later the rest.
+    "spoken": [
+        {"pause": 5, "parts": ["The first sentence of the answer is here. ",
+                               "And the second one follows it, a good while later."]},
+    ],
+    "spoken_code": [
+        {"pause": 3, "parts": ["Here is the command to run now. ",
+                               "```\nls -l\n```\nThat lists the files."]},
+    ],
 })
 
 # A reply given as "parts" is streamed a part a chunk, with a pause between:
@@ -167,7 +179,8 @@ def do_POST(self):
         self.wfile.write(("data: " + json.dumps(
             {"choices": [{"index": 0, "delta": d, "finish_reason": None}]}) + "\n\n").encode())
         self.wfile.flush()
-        time.sleep(0.3)
+        if k + 1 < len(r["parts"]):
+            time.sleep(r.get("pause", 0.3))
     fin = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
     self.wfile.write(("data: " + json.dumps(fin) + "\n\ndata: [DONE]\n\n").encode())

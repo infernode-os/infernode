@@ -117,6 +117,7 @@ editthread()
 	cmdp: ref Cmd;
 
 	mypid := sys->pctl(0, nil);
+	utils->holdalso();	# its warnings wait for the Edit's changes
 	xenith->recovering();	# an internal error comes back as one
 	sync := chan of int;
 	spawn editwaitproc(mypid, sync);
@@ -252,19 +253,31 @@ editcmd(ct: ref Text, r: string, n: int)
 		lastpat = allocstring(0);
 	}
 	editbusy = 1;
-	spawn editthread();
-	err = <- editerrc;
-	editbusy = 0;
-	editing = Inactive;
-	if(err != nil)
-		warning(nil, sprint("Edit: %s\n", err));
-	# what has not been saved kept, as after any exception (the row is
-	# held here, the edit thread done)
-	if(len err > 15 && err[0:15] == "internal error:" && (m := xenith->recovered(err)) != nil)
-		warning(nil, "xenith: "+m+"\n");
+	# warnings wait until the Edit's changes are in: +Errors may be
+	# among the files it changes (Edit X), and a warning put in while
+	# its log held changes to it went into the middle of them, or
+	# left the log unreadable ("elogapply: 0x77")
+	utils->holdwarnings(1);
+	{
+		spawn editthread();
+		err = <- editerrc;
+		editbusy = 0;
+		editing = Inactive;
+		if(err != nil)
+			warning(nil, sprint("Edit: %s\n", err));
+		# what has not been saved kept, as after any exception (the row is
+		# held here, the edit thread done)
+		if(len err > 15 && err[0:15] == "internal error:" && (m := xenith->recovered(err)) != nil)
+			warning(nil, "xenith: "+m+"\n");
 
-	# update everyone whose edit log has data
-	allwindows(ALLUPDATE, nil);
+		# update everyone whose edit log has data
+		allwindows(ALLUPDATE, nil);
+	}exception e{
+	"*" =>
+		utils->holdwarnings(0);
+		raise e;
+	}
+	utils->holdwarnings(0);
 }
 
 getch(): int

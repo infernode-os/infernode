@@ -174,7 +174,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	base64 = load Encoding Encoding->BASE64PATH;
 	if(keyring == nil || base64 == nil)
 		fatal(sys->sprint("cannot load keyring or base64: %r"));
-	cnsa = readcnsa();
 	arg->init(argv);
 	arg->setusage("svc/httpd/httpd [-Lv] [-a addr] [-c cert -k key] [-l log] [-p path]... [-w wikibase]\n\t[-T type] [-r httpsport] [-S hstssecs] [-C maxage] [-m maxlog] [-M oldlogs]\n\t[-A clientcas] [-P passwords] [-x rules] [-n maxconns] [-s persource] [-b maxbody] root");
 	while((o := arg->opt()) != 0)
@@ -345,7 +344,7 @@ loadidentity(certfile, keyfile: string): ref ServerConfig
 		kb = tls->pemblocks(ktext, "EC PRIVATE KEY");
 	if(kb == nil)
 		fatal(keyfile + ": no PEM P-256 or P-384 private key (PRIVATE KEY or EC PRIVATE KEY)");
-	# P-384 in CNSA mode: checkserver says so
+	# a key no scheme in the name space signs with: checkserver says so
 	(key, err) := tls->eckey(hd kb);
 	ktext = nil;
 	if(err != nil)
@@ -2745,9 +2744,6 @@ User: adt {
 	sha384:	int;	# pbkdf2-sha384's line; else pbkdf2-sha256's
 };
 
-# CNSA 2.0 mode (/env/cnsamode), read at start, before the server's
-# environment is its own: a line of pbkdf2-sha256 is not taken in it
-cnsa := 0;
 
 users: list of ref User;
 pwqid: Sys->Qid;
@@ -2762,9 +2758,9 @@ MAXFAIL: con 10;
 CACHETIME: con 300*1000;	# ms a checked password is taken again without its hash
 
 # user:pbkdf2-sha384:iterations:salt:hash, the last two base64, as
-# svc/httpd/passwd writes them; or pbkdf2-sha256's, the form before,
-# still taken but not in CNSA mode (it is not CNSA 2.0's hash): such a
-# line is made again with svc/httpd/passwd.
+# svc/httpd/passwd writes them.  pbkdf2-sha256's, the form before, is
+# not taken (it is not CNSA 2.0's hash): such a line is made again with
+# svc/httpd/passwd.
 #
 # The file is who may log in: one that has gone, cannot be read or
 # holds no users is no users, and every password is refused.  (Any of
@@ -2801,8 +2797,10 @@ loadpasswords(): list of ref User
 			it := posint(hd f);
 			salt := base64->dec(hd tl f);
 			hash := base64->dec(hd tl tl f);
-			if(!s384 && cnsa){
-				sys->fprint(stderr, "httpd: %s:%d: CNSA mode: pbkdf2-sha256 is not taken; make the line again with svc/httpd/passwd\n", pwfile, n);
+			# CNSA 2.0's hash for a secret kept: pbkdf2-sha256's line
+			# is not taken
+			if(!s384){
+				sys->fprint(stderr, "httpd: %s:%d: pbkdf2-sha256 is not taken; make the line again with svc/httpd/passwd\n", pwfile, n);
 				continue;
 			}
 			if(name != nil && it >= 1000 && salt != nil && len salt >= 8 && hash != nil && len hash == hlen)
@@ -2985,23 +2983,6 @@ count(key: string, t: int)
 USERFAIL: con 50;
 
 # A password asked about: answered at once from the cache or the
-# CNSA mode as login(2) reads it: the machine's switch, or /env/cnsamode
-# on unless it begins 0, n or N
-readcnsa(): int
-{
-	if(keyring->cnsamode())
-		return 1;
-	fd := sys->open("/env/cnsamode", Sys->OREAD);
-	if(fd == nil)
-		return 0;
-	b := array[8] of byte;
-	n := sys->read(fd, b, len b);
-	if(n <= 0)
-		return 0;
-	c := int b[0];
-	return c != '0' && c != 'n' && c != 'N' && c != '\n';
-}
-
 # lockouts, or counted and left for the hasher
 ask(user, pass, ip: string, rc: chan of int)
 {

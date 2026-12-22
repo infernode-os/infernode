@@ -36,6 +36,7 @@ extern Dev pointerdevtab;
 extern Dev sddevtab;
 extern Dev rtcdevtab;
 extern Dev uartdevtab;
+extern Dev hcidevtab;
 extern Dev gpiodevtab;
 extern Dev i2cdevtab;
 extern Dev spidevtab;
@@ -50,6 +51,7 @@ extern Dev srvdevtab;
 extern Dev ssldevtab;
 extern Dev archdevtab;
 extern Dev camdevtab;
+extern Dev audiodevtab;
 
 Dev*	devtab[] =
 {
@@ -67,7 +69,8 @@ Dev*	devtab[] =
 	&i2cdevtab,		/* 'J' -- #J, I2C on the header */
 	&spidevtab,		/* 'Q' -- #Q, SPI on the header */
 	&pwmdevtab,		/* 'W' -- #W, PWM on the header */
-	&uartdevtab,		/* 't' -- #t, serial ports: eia0 Bluetooth's */
+	&uartdevtab,		/* 't' -- #t, serial ports (none yet: the radio's is #H's) */
+	&hcidevtab,		/* 'H' -- #H, the Bluetooth controller (os/port/devhci.c) */
 	&rtcdevtab,		/* 'r' -- #r, the real-time clock */
 	&sddevtab,		/* 'S' -- #S, the SD card as a file */
 	&bootdevtab,		/* 'B' -- #B, the running kernel image */
@@ -78,5 +81,6 @@ Dev*	devtab[] =
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */
 	&archdevtab,		/* 'P' -- #P, the firmware's temperature and throttling flags (os/bcm/devarch.c) */
 	&camdevtab,		/* 'V' -- #V, the camera receiver */
+	&audiodevtab,		/* 'A' -- #A, #A1: HDMI0 and HDMI1 (../bcm/audiohdmi.c, audioout.c); a Pi 5 has no jack */
 	nil,
 };

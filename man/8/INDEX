@@ -21,6 +21,7 @@ init init
 osinit init
 kfscmd kfscmd
 logind logind
+oauth oauth
 mkext mkfs
 mkfs mkfs
 osinit osinit

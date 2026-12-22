@@ -32,7 +32,8 @@ implement VeltroSrv;
 #	        log        read: the trajectory, one line per event, in the
 #	                   form lucibridge -v has always written.  Ends as
 #	                   text does.
-#	        status     read: idle | working | blocked | <tool>
+#	        status     read: idle | working | blocked | <tool> (of
+#	                   calls running at once, the last started)
 #	        context    read: the model's history, as llmsrv's context
 #	                   file has it (JSON); write, between turns: the
 #	                   history, from a session saved that way, so it is
@@ -251,6 +252,8 @@ Session: adt {
 	unsent:		list of (string, string);	# a stopped turn's calls, answered "not run"
 	holder:		int;		# the fid that wrote hold to ctl, or -1
 	orphan:		int;		# its holder has gone: closed when the turn ends
+	stopc:		chan of int;	# the user's stop, to a turn waiting on a call
+	view:		int;		# its view of the tool server (/tool/.s/N), or -1
 };
 
 sessions: list of ref Session;
@@ -284,6 +287,10 @@ log(s: ref Session, msg: string)
 fatal(msg: string)
 {
 	sys->fprint(stderr, "veltrosrv: %s\n", msg);
+	# the effect runner, started first, goes with it: a caller whose
+	# init this fails would otherwise never end (veltro_namespace_failclosed_test)
+	if(effectpid > 0 && (fd := sys->open("/prog/" + string effectpid + "/ctl", Sys->OWRITE)) != nil)
+		sys->fprint(fd, "kill");
 	raise "fail:" + msg;
 }
 
@@ -778,6 +785,40 @@ loadeffecttools()
 	}
 }
 
+# The tools whose reading of a call needs what the call will act on: the
+# browser's, its session (what a form would post, which it is asked
+# about with).  That is reached through #s by name, which the restricted
+# name space cannot attach; so their calls are read by a process started
+# before the restriction, in a name space of its own.  The others read
+# only their arguments, where they always have.
+EFFECTSEE: con "charon";
+effectc: chan of (EffectTool, string, chan of (string, string, string));
+effectpid := 0;
+
+effectrunner(ready: chan of int)
+{
+	effectpid = sys->pctl(Sys->FORKNS, nil);
+	ready <-= 1;
+	for(;;) {
+		(m, args, rc) := <-effectc;
+		spawn effectcall(m, args, rc);
+	}
+}
+
+effectcall(m: EffectTool, args: string, rc: chan of (string, string, string))
+{
+	rc <-= m->effect(args);
+}
+
+seesmore(nm: string): int
+{
+	(nil, l) := sys->tokenize(EFFECTSEE, " ");
+	for(; l != nil; l = tl l)
+		if(hd l == nm)
+			return 1;
+	return 0;
+}
+
 # Whether nm's calls are effects, and its module; or why that cannot be
 # known.
 effecttool(nm: string): (int, EffectTool, string)
@@ -805,7 +846,12 @@ prepare(s: ref Session, id, nm, args: string): (ref Tcall, string)
 		if(m == nil)
 			return (nil, "not run: what a " + nm + " call would do cannot be checked here");
 		err: string;
-		(cargs, ask, err) = m->effect(cargs);
+		if(seesmore(nm) && effectc != nil) {
+			rc := chan of (string, string, string);
+			effectc <-= (m, cargs, rc);
+			(cargs, ask, err) = <-rc;
+		} else
+			(cargs, ask, err) = m->effect(cargs);
 		if(err != nil)
 			return (nil, err);
 	}
@@ -1088,13 +1134,14 @@ updatefailstreak(s: ref Session, tools: list of (string, string, string),
 # run concurrently inside the one call already.
 
 # args are the call's cargs: sent as they are (callraw), not read again.
-calltoolworker(s: ref Session, name, args: string, resultch: chan of string)
+calltoolworker(s: ref Session, name, args: string, resultch: chan of string, pidc: chan of ref Sys->FD)
 {
 	if(brokerc == nil) {
+		pidc <-= ownctl();
 		resultch <-= s.al->callraw(name, args);
 		return;
 	}
-	brokerc <-= (name, args, resultch);
+	brokerc <-= (s.view, name, args, resultch, pidc);
 }
 
 # The tool broker.  The agent's namespace is restricted once, at start, and
@@ -1104,7 +1151,21 @@ calltoolworker(s: ref Session, name, args: string, resultch: chan of string)
 # keeps the unrestricted view of the tool server, and does one thing: call
 # a tool the server lists as active now, by a plain name.  The tools still
 # run in the tool server's own confined workers.
-brokerc: chan of (string, string, chan of string);
+brokerc: chan of (int, string, string, chan of string, chan of ref Sys->FD);
+
+# Session views, through the broker, which sees the tool server whole:
+# (-1, r) numbers a new one (r gets it, or -1 if the server has none);
+# (n, r) lets view n go, and its stores with it (r when done).
+viewc: chan of (int, chan of int);
+activitystores := 0;	# -A: sessions keep the activity's stores
+toolctlpath := "";	# the tool server's control file, named before /tool is moved
+
+# A view's AgentLib: its tool mount is the view's.  One each, as an
+# AgentLib's tool mount is its own global, and calls run at once.
+Viewlib: adt {
+	view:	int;
+	al:	AgentLib;
+};
 
 toolbroker(ready: chan of int)
 {
@@ -1115,11 +1176,38 @@ toolbroker(ready: chan of int)
 		bal->settoolmount(toolmount);
 	}
 	ready <-= 1;
-	for(;;) {
-		(name, args, resultch) := <-brokerc;
+	vlibs: list of ref Viewlib;
+	for(;;) alt {
+	(vn, vr) := <-viewc =>
+		if(vn < 0) {
+			vr <-= newview();
+			continue;
+		}
+		nl: list of ref Viewlib;
+		for(; vlibs != nil; vlibs = tl vlibs)
+			if((hd vlibs).view != vn)
+				nl = hd vlibs :: nl;
+		vlibs = nl;
+		if(toolctlpath != "")
+			writefile(toolctlpath, "forget " + string vn);
+		vr <-= 1;
+	(view, name, args, resultch, pidc) := <-brokerc =>
 		if(resultch == nil)
 			return;		# the server is going
-		if(bal == nil) {
+		al := bal;
+		if(view >= 0) {
+			al = nil;
+			for(vl := vlibs; vl != nil; vl = tl vl)
+				if((hd vl).view == view)
+					al = (hd vl).al;
+			if(al == nil && (al = load AgentLib AgentLib->PATH) != nil) {
+				al->init();
+				al->setverbose(verbose);
+				al->settoolmount(sys->sprint("%s/.s/%d", toolmount, view));
+				vlibs = ref Viewlib(view, al) :: vlibs;
+			}
+		}
+		if(al == nil) {
 			resultch <-= "error: tool broker unavailable";
 			continue;
 		}
@@ -1127,12 +1215,28 @@ toolbroker(ready: chan of int)
 			resultch <-= sys->sprint("error: tool not found: %s", name);
 			continue;
 		}
-		spawn brokered(bal, name, args, resultch);
+		spawn brokered(al, name, args, resultch, pidc);
 	}
 }
 
-brokered(bal: AgentLib, name, args: string, resultch: chan of string)
+# A view of the tool server numbered for a session (its .s/new), or -1:
+# a server that has none (an older one) keeps the activity's stores.
+newview(): int
 {
+	s := strip(readfile(toolmount + "/.s/new"));
+	(n, rest) := str->toint(s, 10);
+	if(s == "" || rest != "" || n < 0)
+		return -1;
+	return n;
+}
+
+# The proc that makes the call: killed, its write to the tool is flushed,
+# and tools9p ends the call.  Its ctl file is opened here, where /prog
+# is: the turn that stops it is in the agent's name space, which has none
+# (a kill by name went nowhere, and the call ran on).
+brokered(bal: AgentLib, name, args: string, resultch: chan of string, pidc: chan of ref Sys->FD)
+{
+	pidc <-= ownctl();
 	resultch <-= bal->callraw(name, args);
 }
 
@@ -1161,20 +1265,63 @@ Call: adt {
 	id, name, args: string;
 	resultch: chan of string;
 	timeoutch: chan of int;
-	timer: ref Deadline;
+	timer:	ref Deadline;
+	pidc:	chan of ref Sys->FD;	# the ctl file of the proc making the call
+	s:	ref Session;
 };
 
 launch(s: ref Session, tc: ref Tcall): ref Call
 {
-	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil);
-	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch);
+	c := ref Call(tc.id, tc.name, tc.args, chan[1] of string, chan[1] of int, nil, chan[1] of ref Sys->FD, s);
+	spawn calltoolworker(s, tc.name, tc.cargs, c.resultch, c.pidc);
 	c.timer = after(c.timeoutch, tooltimeout(tc.name));
 	return c;
 }
 
-collect(c: ref Call): string
+ownctl(): ref Sys->FD
+{
+	return sys->open(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+}
+
+# A read-only call (spawn among them) is stopped when the user stops the
+# turn: its proc is killed, which flushes its write to the tool server,
+# and tools9p ends the call (a spawn's subagents with it).  The user
+# waited for a cancelled spawn's subagents to finish, minutes; read-only,
+# a call stopped half way leaves nothing half done.  Others are waited
+# for, as before.
+stoppable(c: ref Call): int
+{
+	return c.s.al->readonlytool(c.name);
+}
+
+stopped(c: ref Call): string
 {
 	alt {
+	r := <-c.resultch =>
+		return r;
+	* =>
+		;
+	}
+	alt {
+	fd := <-c.pidc =>
+		if(fd != nil)
+			sys->fprint(fd, "kill");
+	* =>
+		;
+	}
+	return "error: stopped: the user stopped the turn";
+}
+
+collect(c: ref Call): string
+{
+	if(c.s.cancel && stoppable(c))
+		return stopped(c);
+	stopc := c.s.stopc;
+	if(!stoppable(c))
+		stopc = chan of int;	# never sent to
+	alt {
+	<-stopc =>
+		return stopped(c);
 	result := <-c.resultch =>
 		cancel(c.timer);
 		return result;
@@ -1428,6 +1575,7 @@ exectools(s: ref Session, calls: list of (string, string, string), step: int): l
 				r := collect(c);
 				ran = (c.id, finish(s, step, c.name, c.args, r)) :: ran;
 			}
+			setstatus(s, "working");
 			if(pc == nil)
 				break;
 			tc := hd pc;
@@ -1449,7 +1597,11 @@ exectools(s: ref Session, calls: list of (string, string, string), step: int): l
 			ran = (tc.id, "error: not run: the user stopped the turn") :: ran;
 			continue;
 		}
-		setstatus(s, "working");
+		# The name of the tool running, as status promises: of a group
+		# running at once, the last started.  (It said "working" for the
+		# whole of a group: a spawn of subagents at work for minutes
+		# could not be told from the model thinking.)
+		setstatus(s, tc.name);
 		log(s, "tool " + tc.name + ": args " + tc.args);
 		log(s, "tool " + tc.name + ": calling with " + string len tc.args + " bytes");
 		group = launch(s, tc) :: group;
@@ -1619,7 +1771,7 @@ turn1(s: ref Session, input: string)
 				proj = "\n\n" + proj;
 			changeprompt(s, "your namespace has changed since this conversation began.  " +
 				"It is now as follows, and this replaces == Your Namespace == in your " +
-				"instructions:\n\n" + s.al->discovernamespace() + proj);
+				"instructions:\n\n" + s.al->discovernamespace() + proj, 0);
 			log(s, "namespace changed: the model is told");
 		}
 	}
@@ -1958,15 +2110,59 @@ setsystemprompt(s: ref Session): string
 # the system prompt is a new prefix: the cache of everything after it is
 # lost, and a current Claude refuses the thinking it wrote under the old
 # one.
-changeprompt(s: ref Session, note: string)
+#
+# Instructions changed (persona, role, brief) with no thinking in the
+# session's history are the exception: there is nothing to refuse, and
+# the prompt is rewritten, as instructions given in a note were not taken
+# by a model that ranks the system prompt above the conversation (GPT's,
+# under codex-gate, kept the plan role's "Do NOT implement" when made a
+# coder, and said so; given a brief to end each reply with a line, it
+# answered the next "reply with one word" without it; a gate's history
+# never holds thinking).  The cache of what follows the prompt is lost,
+# once.  A namespace change, which tells rather than instructs and comes
+# with every bind, always goes as a note.
+changeprompt(s: ref Session, note: string, instructs: int)
 {
-	if(!s.frozen) {
+	if(!s.frozen || (instructs && !hasthinking(s))) {
 		setsystemprompt(s);
 		return;
 	}
 	if(s.pending != "")
 		s.pending += "\n\n";
 	s.pending += "[harness: " + note + "]";
+}
+
+# Whether the session's history holds a thinking block: llmsrv's context
+# file read to its end (it is often many messages long), its structured
+# content escaped or not, a piece of each read kept for a name that a
+# read's end cut.
+hasthinking(s: ref Session): int
+{
+	if(s.llmid == "")
+		return 0;
+	fd := sys->open("/mnt/llm/" + s.llmid + "/context", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[Sys->ATOMICIO] of byte;
+	tail := "";
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		c := tail + string buf[0:n];
+		if(has(c, "\\\"type\\\":\\\"thinking") || has(c, "\"type\":\"thinking") ||
+		   has(c, "redacted_thinking"))
+			return 1;
+		tail = c;
+		if(len tail > 40)
+			tail = tail[len tail - 40:];
+	}
+	return 0;
+}
+
+has(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
 }
 
 llmstart(s: ref Session): string
@@ -2043,8 +2239,19 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0);
+		-1, 0, chan[1] of int, -1);
 	s.persona = defpersona;
+	# A session keeps a todo list, plans and memory of its own (#1403):
+	# its calls are made through a view of the tool server numbered for
+	# it, whose /tool/store is its own.  -A keeps the activity's, for a
+	# harness whose one session is the activity's agent (lucibridge).
+	if(!activitystores && viewc != nil) {
+		r := chan of int;
+		viewc <-= (-1, r);
+		s.view = <-r;
+		if(s.view < 0 && verbose)
+			sys->fprint(stderr, "veltrosrv: session %d: no view of its own: the activity's stores\n", s.id);
+	}
 	sessions = s :: sessions;
 	vers++;
 	return s;
@@ -2343,10 +2550,24 @@ stopturn(s: ref Session)
 		s.approval.reply <-= 3;
 		s.approval = nil;
 	}
+	# A read-only call the turn waits on is stopped (see collect).
+	alt {
+	s.stopc <-= 1 =>
+		;
+	* =>
+		;
+	}
 }
 
 closesession(s: ref Session)
 {
+	# its stores go with it
+	if(s.view >= 0 && viewc != nil) {
+		r := chan of int;
+		viewc <-= (s.view, r);
+		<-r;
+		s.view = -1;
+	}
 	llmstop(s);
 	if(!s.closed)
 		tell(s, "closed");
@@ -2415,7 +2636,7 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 			if(rest != "")
 				persona = readfile("/lib/veltro/agents/" + rest + ".txt");
 			changeprompt(s, "from here on, take this role, in place of any role given " +
-				"before:\n\n" + strip(persona));
+				"before:\n\n" + strip(persona), 1);
 		}
 	"role" =>
 		if(rest != "" && !safename(rest))
@@ -2425,7 +2646,7 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 		s.role = rest;
 		if(s.llmid != "")
 			changeprompt(s, "from here on, follow these instructions, in place of any " +
-				"role instructions given before:" + rolesuffix(s));
+				"role instructions given before:" + rolesuffix(s), 1);
 	"brief" =>
 		# Bounded: the system prompt has room for so much, and a brief of
 		# any length took it from the policies before it.
@@ -2439,7 +2660,7 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 		}
 		s.brief += "\n\n" + rest;
 		if(s.llmid != "")
-			changeprompt(s, "an addition to your instructions:\n\n" + rest);
+			changeprompt(s, "an addition to your instructions:\n\n" + rest, 1);
 		prov("task", sys->sprint("agent=%s", s.llmid), array of byte rest);
 	"think" =>
 		(n, r) := str->toint(rest, 10);
@@ -2636,6 +2857,12 @@ beginturn(s: ref Session, q: list of (int, string))
 	s.busy = 1;
 	s.running = 1;
 	s.cancel = 0;
+	alt {	# an old stop, not this turn's
+	<-s.stopc =>
+		;
+	* =>
+		;
+	}
 	s.status = "working";
 	tell(s, "working");
 	spawn turn(s, joinframed(q));
@@ -2811,7 +3038,7 @@ serverdown()
 
 brokerbye()
 {
-	brokerc <-= (nil, nil, nil);
+	brokerc <-= (-1, nil, nil, nil, nil);
 }
 
 serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsConstruct->Capabilities)
@@ -2839,7 +3066,8 @@ serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsCo
 		toolmount = "/tool";
 	}
 	if(exists(toolmount + "/tools")) {
-		brokerc = chan of (string, string, chan of string);
+		brokerc = chan of (int, string, string, chan of string, chan of ref Sys->FD);
+		viewc = chan of (int, chan of int);
 		bready := chan of int;
 		spawn toolbroker(bready);
 		<-bready;
@@ -3258,7 +3486,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-v] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]\n");
+	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]\n");
 	raise "fail:usage";
 }
 
@@ -3277,6 +3505,10 @@ init(nil: ref Draw->Context, args: list of string)
 	styxservers->init(styx);
 	nsconstruct->init();
 	loadeffecttools();
+	effectc = chan of (EffectTool, string, chan of (string, string, string));
+	eready := chan of int;
+	spawn effectrunner(eready);
+	<-eready;
 
 	toolargs, pathargs: list of string;
 	arg->init(args);
@@ -3299,6 +3531,7 @@ init(nil: ref Draw->Context, args: list of string)
 		't' =>	(nil, toolargs) = sys->tokenize(arg->earg(), ",");
 		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
 		'M' =>	mountpt = arg->earg();
+		'A' =>	activitystores = 1;
 		'c' =>	clientpt = arg->earg();
 		* =>	usage();
 		}
@@ -3318,6 +3551,9 @@ init(nil: ref Draw->Context, args: list of string)
 		osname = on;
 	ndbtemp = readndbfield("/lib/ndb/llm", "temperature");
 
+	# The broker writes forget there when a session closes; serveloop
+	# moves a child's /tool.N to /tool, whose control tree is another's.
+	toolctlpath = toolctlmount(toolmount) + "/ctl";
 	if(!exists(toolmount) || !exists(toolmount + "/tools"))
 		sys->fprint(stderr, "veltrosrv: warning: %s not mounted (run tools9p first); chat only\n", toolmount);
 
@@ -3357,8 +3593,8 @@ init(nil: ref Draw->Context, args: list of string)
 			xgrant = 1;
 
 	# The agent's name, readable by the user process after FORKNS.
-	sys->create("/tmp/veltro", Sys->OREAD, 8r700 | Sys->DMDIR);
-	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r700 | Sys->DMDIR);
+	sys->create("/tmp/veltro", Sys->OREAD, 8r755 | Sys->DMDIR);
+	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r755 | Sys->DMDIR);
 	afd := sys->create("/tmp/veltro/.ns/agentname", Sys->OWRITE, 8r644);
 	if(afd != nil)
 		sys->fprint(afd, "%s", agentname);

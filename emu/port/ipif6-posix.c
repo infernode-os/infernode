@@ -447,13 +447,38 @@ so_accept(int fd, uchar *raddr, ushort *rport)
 	int nfd, len;
 	struct sockaddr_storage sa;
 
-	len = sizeof(sa);
 	osenter();
-	do {
+	for(;;){
 		nfd = acceptwait(fd);
-		if(nfd >= 0)
+		if(nfd >= 0){
+			len = sizeof(sa);
+			memset(&sa, 0, sizeof(sa));
 			nfd = accept(fd, (struct sockaddr*)&sa, &len);
-	} while(nfd < 0 && errno == EINTR && !up->swipend);	/* swipend: swiproc's, osleave raises it */
+		}
+		if(nfd < 0){
+			if(errno == EINTR && !up->swipend)	/* swipend: swiproc's, osleave raises it */
+				continue;
+			/*
+			 * A call that ended while it waited to be accepted
+			 * is no error of the listener's: accept the next.
+			 * BSD gives ECONNABORTED for one, or (iOS, below)
+			 * the socket with no address.
+			 */
+			if(errno == ECONNABORTED)
+				continue;
+			break;
+		}
+		if(sa.ss_family == AF_INET || sa.ss_family == AF_INET6)
+			break;
+		/*
+		 * No address: the call ended before it was accepted. An
+		 * iOS app suspended while the phone is locked resumes with
+		 * each call made meanwhile so (len 0, family 0, getpeername
+		 * EINVAL, the listener's SO_ERROR 0); listen(1) took it for
+		 * its own error and exited, its address then refused.
+		 */
+		close(nfd);
+	}
 	osleave();
 	if(nfd < 0)
 		oserror();
@@ -555,9 +580,10 @@ so_hangup(int fd, int nolinger)
 	osenter();
 	if(nolinger)
 		setsockopt(fd, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof(l));
-	r = shutdown(fd, 2);
-	if(r >= 0)
-		r = close(fd);
+	/* shutdown can reject an announced socket with ENOTCONN; close still owns
+	 * the actual teardown and must not be skipped. */
+	shutdown(fd, 2);
+	r = close(fd);
 	osleave();
 	return r;
 }

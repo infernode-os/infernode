@@ -9,8 +9,10 @@ TARG=\
 	btltk.dis\
 	p9any.dis\
 	dp9ik.dis\
+	oauth.dis\
 
 SYSMODULES=\
+	oauth.m\
 	factotum.m\
 	keyring.m\
 	security.m\
@@ -22,6 +24,7 @@ SYSMODULES=\
 	daytime.m\
 	encoding.m\
 	dp9ik.m\
+	legacy.m\
 
 MODULES=\
 	../authio.m\

@@ -145,6 +145,15 @@ init()
 	sys->bind("#l3", "/net", Sys->MAFTER);
 
 	#
+	# And the Wi-Fi radio, #l1, for the same reason: everything that
+	# forks from here -- the console, the desktop, Settings, wifi(1) --
+	# finds the radio as /net/ether1. Bound only in the boot join's own
+	# namespace, it was in none of theirs: Settings said there was no
+	# Wi-Fi radio and wifi(1) could not join. No radio, no bind.
+	#
+	sys->bind("#l1", "/net", Sys->MAFTER);
+
+	#
 	# And the process device on /prog. sh reaches it as #p directly
 	# for its wait file, so nothing has needed the conventional path
 	# until now -- but a system you cannot list the processes of is
@@ -295,13 +304,6 @@ init()
 	spawn tcpecho();
 	sdsetup();
 
-	#
-	# CNSA 2.0 strict authentication, if the card asks for it: straight
-	# after the card, before anything that could authenticate (the Wi-Fi
-	# join's factotum, Bluetooth, the network console, the desktop's cpu
-	# listener) has had the chance to.
-	#
-	cnsasetup();
 
 	#
 	# Strict linking, if the card asks for it (strictlinksetup).
@@ -357,6 +359,20 @@ init()
 	#
 	tmpsetup();
 	mntsetup();
+
+	#
+	# One factotum for the machine, as Plan 9's boot program starts one
+	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
+	# radio's keys from the card go in it, the login screen loads the
+	# user's from secstore into it and saves through it, and every
+	# program started from here -- the shell, the network console, the
+	# desktop -- finds it at /mnt/factotum.  After mntsetup, which makes
+	# that name.  (The Wi-Fi join started one of its own, in a name
+	# space of its own, for "the desktop's own after login", which
+	# nothing ever started: the login screen found no factotum, and a
+	# board's keys were never saved.)
+	#
+	factotumsetup();
 
 	#
 	# After tmpsetup, not before: the join needs a writable directory
@@ -1723,6 +1739,18 @@ netshell(fd: ref Sys->FD, tok, remote: string)
 	sys->dup(fd.fd, 1);
 	sys->dup(fd.fd, 2);
 
+	#
+	# The connection server and DNS, which the boot's shell starts
+	# (lib/sh/profile's ndb/cs) and which post themselves in #s, bound
+	# in /net as that shell has them. The session's namespace is a copy
+	# of init's, made before them: without /net/cs a dial of a name
+	# (getauthinfo's net!signer!inflogin) went to /net/net/clone, and
+	# enrolment from the console failed. Neither is there yet early in
+	# a boot: then the session is as it was.
+	#
+	sys->bind("#scs", "/net", Sys->MBEFORE);
+	sys->bind("#sdns", "/net", Sys->MBEFORE);
+
 	sh := load Command "/dis/sh.dis";
 	if(sh == nil){
 		sys->fprint(fd, "cannot load /dis/sh.dis: %r\n");
@@ -1917,11 +1945,8 @@ wifisetup()
 #
 # In THIS namespace, not a forked one, unlike the WiFi join: /net/bt
 # is for every session, and the network console forks from here.
-# factotum is the one WiFi started, reached through its global srv
-# entry, or one started here if there is none; either way its files
-# are under /tmp, which is a memory filesystem by now, because /mnt is
-# compiled in read-only and the desktop puts its own factotum under
-# /mnt/factotum after login.
+# factotum is the machine's (factotumsetup), reached through its global
+# srv entry under /tmp as bt9p was given it.
 #
 #
 # The mount is made HERE, before the shell, in milliseconds: bt9p's
@@ -1938,13 +1963,19 @@ btsetup()
 	(txt, found) := slurp(Btfile);
 	if(!found)
 		return;
-	if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
-		sys->print("init: bt: no serial ports (#t): %r\n");
+	btradiopm();
+	# the radio's own device where the board has one (#H, #1330), its
+	# UART as a serial port where it has not yet
+	transport := "/dev/eia0";
+	if(sys->bind("#H", "/dev", Sys->MAFTER) >= 0 && sys->stat("/dev/hci0/data").t0 == 0)
+		transport = "/dev/hci0/data";
+	else if(sys->bind("#t", "/dev", Sys->MAFTER) < 0){
+		sys->print("init: bt: no radio (#H) and no serial ports (#t): %r\n");
 		return;
 	}
 	# the srv entry binds whether or not factotum has posted to it yet;
-	# bt9p reads the keys at its first up, and btjoin waits for the
-	# WiFi join's factotum -- or starts one -- before asking for that
+	# bt9p reads the keys at its first up, and btjoin asks the
+	# machine's factotum (factotumsetup) for that
 	sys->create(Btfactotum, Sys->OREAD, Sys->DMDIR|8r700);
 	sys->bind("#sfactotum", Btfactotum, Sys->MREPL);
 	bt := load Command "/dis/bt9p.dis";
@@ -1953,7 +1984,7 @@ btsetup()
 		return;
 	}
 	{
-		bt->init(nil, "bt9p" :: "-t" :: "/dev/eia0" :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
+		bt->init(nil, "bt9p" :: "-t" :: transport :: "-k" :: Btkeys :: "-f" :: Btfactotum :: nil);
 	} exception e {
 	"fail:*" =>
 		sys->print("init: bt: bt9p: %s\n", e[5:]);
@@ -1962,24 +1993,58 @@ btsetup()
 	spawn btjoin(txt);
 }
 
+#
+# A board using Bluetooth has its Wi-Fi's power save on, if its radio
+# needs it (below). The two share
+# one antenna, and with power save off the Wi-Fi half never yields it:
+# every LE connection failed to be established while Wi-Fi was
+# associated (a Pi 5, 0 of 4; on, 4 of 4). Off is the driver's default
+# for its latency, so only a board whose card configures Bluetooth pays
+# it. The driver keeps the setting for the radio's bring-up, whenever
+# that comes; no radio, nothing done.
+#
+# Its coexistence mode is 4 as well: with the firmware's own, under
+# heavy Wi-Fi traffic an LE connection was made 1 time in 11; with 4,
+# 6 in 7. It costs about half the Wi-Fi's receive rate while a
+# Bluetooth link is up (31 Mbit/s to 16 on a Pi 5), nothing while none
+# is (#1401).
+#
+# Both are the CYW43455's alone (the 3B+, Pi 4 and Pi 5), where LE
+# needs them. The Zero 2 W's CYW43436 makes its LE connections with the
+# firmware's own settings, and each of these costs it its Wi-Fi under
+# load (2026-12-12): with power save 2 it lost its association 8 times
+# in two hours (17 failed reassociations, TCP stalled up to three
+# minutes); with coexistence mode 4, while Bluetooth scanned, TCP fell
+# to 2-3.6 Mbit/s with gaps up to 84 s (mode 1: 5.5-7.5, none). So there
+# the firmware's are left alone.
+#
+btradiopm()
+{
+	if(radiochip() != "0x4345")
+		return;
+	fd := sys->open("#l1/ether1/clone", Sys->OWRITE);
+	if(fd != nil){
+		sys->fprint(fd, "pm 2");
+		sys->fprint(fd, "btcmode 4");
+	}
+}
+
+# the radio's chip id as ifstats gives it ("0x4345", "0xa9a6"), or nil
+radiochip(): string
+{
+	(st, nil) := slurp("#l1/ether1/ifstats");
+	(nil, ws) := sys->tokenize(st, " \t\n");
+	for(; ws != nil && tl ws != nil; ws = tl ws)
+		if(hd ws == "chip:")
+			return hd tl ws;
+	return nil;
+}
+
 btjoin(txt: string)
 {
 	if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-		(nil, wifi) := slurp(Wififile);
-		for(i := 0; wifi && i < 60 && sys->stat(Btfactotum + "/ctl").t0 < 0; i++)
-			sys->sleep(500);
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			fact := load Command "/dis/auth/factotum.dis";
-			if(fact == nil){
-				sys->print("init: bt: cannot load factotum: %r\n");
-				return;
-			}
-			fact->init(nil, "factotum" :: "-m" :: Btfactotum :: nil);
-		}
-		if(sys->stat(Btfactotum + "/ctl").t0 < 0){
-			sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
-			return;
-		}
+		sys->print("init: bt: no factotum at %s: %r\n", Btfactotum);
+		return;
 	}
 	fd := sys->open("/net/bt/ctl", Sys->OWRITE);
 	if(fd == nil){
@@ -2140,31 +2205,14 @@ wifikey(txt: string): (string, string)
 wifijoin(essid, pass: string)
 {
 	#
-	# A namespace of its own: factotum binds itself on /mnt/factotum,
-	# and doing that in the shared namespace would put this factotum
-	# where the desktop expects to put its own after login. The mount
-	# point itself appears on reference: mntsetup() put mntgen after
-	# /mnt.
+	# A namespace of its own, for the radio's interface and the
+	# supplicant.  The key goes in the machine's factotum
+	# (factotumsetup), which ip/wpa asks at /mnt/factotum.
 	#
 	sys->pctl(Sys->FORKNS, nil);
-	d := sys->create("/mnt/factotum", Sys->OREAD, Sys->DMDIR|8r700);
-	if(d == nil){
-		(ok, nil) := sys->stat("/mnt/factotum");
-		if(ok < 0){
-			sys->print("init: wifi: no /mnt/factotum: %r\n");
-			return;
-		}
-	}
-	d = nil;
-	fact := load Command "/dis/auth/factotum.dis";
-	if(fact == nil){
-		sys->print("init: wifi: cannot load factotum: %r\n");
-		return;
-	}
-	fact->init(nil, "factotum" :: nil);
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
 	if(fd == nil){
-		sys->print("init: wifi: factotum did not start: %r\n");
+		sys->print("init: wifi: no factotum: %r\n");
 		return;
 	}
 	if(sys->fprint(fd, "key proto=wpapsk role=client essid=%q !password=%q", essid, pass) < 0){
@@ -2173,7 +2221,8 @@ wifijoin(essid, pass: string)
 	}
 	fd = nil;
 	pass = nil;
-	if(sys->bind("#l1", "/net", Sys->MAFTER) < 0){
+	# bound on /net before the namespace was forked; once is enough
+	if(sys->stat(Wifidev + "/clone").t0 < 0 && sys->bind("#l1", "/net", Sys->MAFTER) < 0){
 		sys->print("init: wifi: no radio: %r\n");
 		return;
 	}
@@ -2201,11 +2250,14 @@ wifijoin(essid, pass: string)
 	# one in-loop recovery, with margin.
 	#
 	pids := chan of int;
+	pid := 0;
 	for(try := 0; try < 3; try++){
 		spawn wparun(wpa, essid, pids);
-		pid := <-pids;
+		pid = <-pids;
 		for(w := 0; w < 90; w++){
 			sys->sleep(1000);
+			if(stooddown(essid))
+				return;
 			if(keyed())
 				break;
 		}
@@ -2230,10 +2282,26 @@ wifijoin(essid, pass: string)
 	# keeps re-joining by itself, at a widening interval -- and the
 	# address is asked for whenever it gets there.
 	#
+	#
+	# And if that one exits (it does when a join is refused outright,
+	# or the network is not there), another is started: waiting on
+	# keyed() alone waited for good on a supplicant that had gone,
+	# and a Pi 5 whose three had each exited, and a Pi 4 whose card
+	# named a network that had gone, had no Wi-Fi until rebooted.
+	#
 	if(!keyed()){
 		sys->print("init: wifi: %s did not authenticate yet; still trying (see %s)\n", essid, Wpalog);
-		while(!keyed())
+		gone := 0;
+		while(!keyed()){
 			sys->sleep(10*1000);
+			if(stooddown(essid))
+				return;
+			if(!running(pid) && ++gone >= 3){
+				spawn wparun(wpa, essid, pids);
+				pid = <-pids;
+				gone = 0;
+			}
+		}
 	}
 	sys->print("init: wifi: authenticated to %s\n", essid);
 	sys->sleep(1000);
@@ -2268,6 +2336,8 @@ wifiwatch(ifcno, essid: string)
 	for(;;){
 		sys->sleep(Livepoll);
 		sincejoin += Livepoll;
+		if(stooddown(essid))
+			return;
 
 		#
 		# A radio can be associated and hear nothing. An access point
@@ -2347,6 +2417,36 @@ wifistatus(): string
 			return hd tl f;
 	}
 	return nil;
+}
+
+#
+# Whether another join has the radio: its essid is set and is not the
+# one the card names. Settings' Join and wifi(1) take the radio by
+# leaving and joining their own network; the boot's join then stands
+# down. It went on restarting its supplicant for the card's network,
+# and re-joined it whenever the link went quiet, so a network chosen
+# after boot lost the radio to one that, often, was not even in range.
+#
+taken(essid: string): int
+{
+	(st, nil) := slurp(Wifidev + "/ifstats");
+	(nil, lines) := sys->tokenize(st, "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > 7 && l[0:7] == "essid: "){
+			e := l[7:];
+			return e != "" && e != essid;
+		}
+	}
+	return 0;
+}
+
+stooddown(essid: string): int
+{
+	if(!taken(essid))
+		return 0;
+	sys->print("init: wifi: another join has the radio; leaving %s to it\n", essid);
+	return 1;
 }
 
 # frames the radio has delivered: "in: n" in its stats; -1 if unreadable
@@ -2506,6 +2606,13 @@ keyed(): int
 		if(log[i:i+9] == "group key")
 			return 1;
 	return 0;
+}
+
+# whether a process is still there
+running(pid: int): int
+{
+	(ok, nil) := sys->stat("/prog/" + string pid + "/status");
+	return ok >= 0;
 }
 
 killproc(pid: int)
@@ -2826,7 +2933,26 @@ buttonwatch()
 # in front; a new name is generated behind it and is a mount point
 # the moment it is walked to. Nothing of /tmp shows through /mnt,
 # which a bind of the memory filesystem over it would have done.
-#
+factotumsetup()
+{
+	if(sys->stat("/mnt/factotum/ctl").t0 >= 0)
+		return;
+	# from the card: a machine running only the built-in root has
+	# none, and says nothing about it (as the login profile's
+	# secstored says nothing)
+	fact := load Command "/dis/auth/factotum.dis";
+	if(fact == nil)
+		return;
+	{
+		fact->init(nil, "factotum" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("init: factotum: %s\n", e);
+	}
+	if(sys->stat("/mnt/factotum/ctl").t0 < 0)
+		sys->print("init: no factotum at /mnt/factotum: %r\n");
+}
+
 mntsetup()
 {
 	mg := load Command "/dis/mntgen.dis";
@@ -3020,59 +3146,6 @@ dosmount(dos: string)
 # "local", a bench machine writes "local" and binds a development
 # server over it by hand.
 #
-#
-# CNSA 2.0 strict mode. A file /n/dos/cnsamode (its contents are not
-# read) makes every authentication on this machine use ML-KEM-1024, as
-# CNSAMODE does for the hosted emulator, so a board can be one of a
-# CNSA-mode fleet: every node must agree, and a mixed pair fails, by
-# design. The kernel's switch is what the handshake obeys (one way, for
-# the whole machine: os/port/devcons.c), and TLS too (tls(2) asks it
-# by Keyring->cnsamode); /env/cnsamode is set as well, as the hosted
-# emulator sets it, for the programs that read it there
-# (createsignerkey, signer). No file, no change: ML-KEM-768.
-#
-# A file /n/dos/cnsatlsexempt names the servers this board may reach
-# with TLS that is not the mode's (names and *.domains, as the hosted
-# emulator's CNSATLSEXEMPT): it goes to /env/cnsatlsexempt.
-#
-Cnsafile: con "/n/dos/cnsamode";
-Cnsaexemptfile: con "/n/dos/cnsatlsexempt";
-
-cnsasetup()
-{
-	if(sys->stat(Cnsafile).t0 < 0)
-		return;
-	fd := sys->open("#c/sysctl", Sys->OWRITE);
-	if(fd == nil || sys->fprint(fd, "cnsamode on") < 0){
-		sys->print("init: cnsamode: the kernel refused strict mode: %r\n");
-		return;
-	}
-	fd = sys->create("/env/cnsamode", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->fprint(fd, "1") < 0)
-		sys->print("init: cnsamode: /env/cnsamode: %r\n");
-	sys->print("init: cnsamode: CNSA 2.0 strict (ML-KEM-1024) for every authentication and TLS\n");
-	cnsaexempt();
-}
-
-cnsaexempt()
-{
-	fd := sys->open(Cnsaexemptfile, Sys->OREAD);
-	if(fd == nil)
-		return;
-	buf := array[16384] of byte;
-	n := 0;
-	while(n < len buf && (m := sys->read(fd, buf[n:], len buf - n)) > 0)
-		n += m;
-	if(n <= 0)
-		return;
-	fd = sys->create("/env/cnsatlsexempt", Sys->OWRITE, 8r664);
-	if(fd == nil || sys->write(fd, buf, n) != n) {
-		sys->print("init: cnsatlsexempt: /env/cnsatlsexempt: %r\n");
-		return;
-	}
-	sys->print("init: cnsamode: TLS exceptions from %s\n", Cnsaexemptfile);
-}
-
 #
 # The restart test of SP 800-90B (3.1.4; docs/ENTROPY-ASSESSMENT.md):
 # the first bytes the hardware generator gives after each of a thousand
@@ -3340,6 +3413,51 @@ gefsroot(part: string): int
 	return 1;
 }
 
+#
+# A root source's trees as the session has them: read-only.
+#
+# A file server knows the user of a mount, not of each program that
+# comes to use it: boot mounts the source once, as the owner, and a
+# program that has since become none (a confined agent writes that to
+# /dev/user) reaches the files through that mount, as the owner still.
+# A card's FAT has no owners to check in any case. So what a server
+# cannot tell apart, another refuses: /dis, /lib and the rest are bound
+# not from the source (/n/dos) but from the same tree through a
+# read-only export of it (/n/dos.ro; export(2), EXPREADONLY), where
+# every create, write, remove and wstat, and an open to write or
+# truncate, is answered with an error, whoever asks.
+#
+# The source keeps its own name. Its usr/ is /usr; on the card the
+# files that say what the machine does (rootpath, wifi, bt, ...) are
+# written there, and whoever updates the system writes /n/dos/dis and
+# /n/dos/lib. The session sees the change, as both names are the one
+# server's files.
+#
+# Once, for everyone: made before the shell and everything it starts,
+# which inherit the binds. A source that cannot be lent this way is
+# not used for the system's trees at all.
+#
+lend(base: string): string
+{
+	ro := base + ".ro";
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0){
+		sys->print("init: the trees of %s are not used: pipe: %r\n", base);
+		return nil;
+	}
+	if(sys->export(p[0], base, Sys->EXPASYNC|Sys->EXPREADONLY) < 0){
+		sys->print("init: the trees of %s are not used: export: %r\n", base);
+		return nil;
+	}
+	p[0] = nil;
+	if(sys->mount(p[1], nil, ro, Sys->MREPL, nil) < 0){
+		sys->print("init: the trees of %s are not used: mount %s: %r\n", base, ro);
+		return nil;
+	}
+	sys->print("init: %s lent read-only on %s\n", base, ro);
+	return ro;
+}
+
 usrbound := 0;
 
 #
@@ -3348,13 +3466,28 @@ usrbound := 0;
 # succeeds and then fails at every walk through it, which reads as a
 # corrupt filesystem rather than a missing tree.
 #
-rootbind(base: string)
+# The system's trees come from the source lent read-only (lend), and
+# /usr from the source itself. One that cannot be lent gives neither.
+#
+rootbind(usr: string)
 {
+	base := lend(usr);
+	if(base == nil)
+		return;
 	if(rootunion(base + "/dis", "/dis"))
 		sys->print("init: /dis grown from %s/dis\n", base);
 	if(rootunion(base + "/lib", "/lib"))
 		sys->print("init: /lib grown from %s/lib\n", base);
-	if(rootunion(base + "/fonts", "/fonts"))
+	#
+	# The source's fonts go before the kernel's. The kernel root has one
+	# font, the login profile's, cut down to its Latin-1 line so that a
+	# board with no source can still show a shell; it has the whole
+	# font's name, and first in the union it was the one every program
+	# opened: no bullet in a password, no dash, no script but Latin.
+	# One bind does it: each directory is the source's from here.
+	#
+	if(sys->stat(base + "/fonts").t0 >= 0 &&
+	   sys->bind(base + "/fonts", "/fonts", Sys->MBEFORE) >= 0)
 		sys->print("init: /fonts grown from %s/fonts\n", base);
 	#
 	# Artwork, and it belongs here rather than in the kernel, beside
@@ -3369,20 +3502,30 @@ rootbind(base: string)
 	#
 	if(rootunion(base + "/icons", "/icons"))
 		sys->print("init: /icons grown from %s/icons\n", base);
+	#
+	# Acme's and Xenith's own commands (win, adiff, Mail, Agent, ...):
+	# each binds /acme/dis or /xenith/dis before /dis at start, as on
+	# the hosted emulator. Without these, win was "not found" in both.
+	#
+	if(rootunion(base + "/acme", "/acme"))
+		sys->print("init: /acme grown from %s/acme\n", base);
+	if(rootunion(base + "/xenith", "/xenith"))
+		sys->print("init: /xenith grown from %s/xenith\n", base);
 
 	#
 	# /usr is not a union and not read-only: it is the machine's
 	# writable home ground -- secstore accounts, keyrings, user state
-	# all live under it. MREPL because the kernel root's /usr is an
-	# empty mount point with nothing to preserve; MCREATE because
+	# all live under it, and what the session keeps of its own over
+	# /lib (lib/sh/profile). MREPL because the kernel root's /usr is
+	# an empty mount point with nothing to preserve; MCREATE because
 	# the entire purpose is that things get created here.
 	#
-	(ok, nil) := sys->stat(base + "/usr");
+	(ok, nil) := sys->stat(usr + "/usr");
 	if(ok >= 0 && !usrbound){
-		if(sys->bind(base + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
-			sys->print("init: bind %s/usr: %r\n", base);
+		if(sys->bind(usr + "/usr", "/usr", Sys->MREPL|Sys->MCREATE) < 0)
+			sys->print("init: bind %s/usr: %r\n", usr);
 		else{
-			sys->print("init: /usr from %s/usr (writable)\n", base);
+			sys->print("init: /usr from %s/usr (writable)\n", usr);
 			usrbound = 1;
 		}
 	}

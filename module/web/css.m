@@ -88,6 +88,7 @@ Css: module
 			url:	string;
 			cond:	array of ref Tok;	# media
 			layer:	string;		# nil, or the layer (possibly "" for anonymous)
+			sup:	array of ref Tok;	# a supports() condition's insides, or nil
 		Fontface =>
 			decls:	array of ref Decl;
 		Other =>
@@ -107,5 +108,9 @@ Css: module
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid
 	tokenize:	fn(s: string): array of ref Tok;	# component values
 	tostring:	fn(v: array of ref Tok): string;
+	# a url()'s request modifiers (Values 5 §4.5.2: cross-origin(),
+	# integrity(), referrer-policy()) after its string, as the text
+	# put after the URL it fetches: "\x01cors=anonymous\x01..." or ""
+	reqmods:	fn(v: array of ref Tok): string;
 	seltostring:	fn(s: ref Sel): string;
 };

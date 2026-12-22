@@ -110,7 +110,7 @@ bind '#U*'$D/certs /lib/certs
 mount -ac {mntgen} /mnt
 auth/factotum
 echo 'key proto=pass service=imap dom=127.0.0.1 user=alice !password=x' > /mnt/factotum/ctl
-mail9p &
+mail9p -r /mnt/mailro &
 sleep 1
 
 echo '<<< 01 connect-tls >>>'
@@ -141,6 +141,45 @@ cat $B/102/flags
 echo '<<< 09 search >>>'
 echo search FROM alice > $B/ctl
 cat $B/ctl
+
+echo '<<< 20 ro-root >>>'
+ls /mnt/mailro
+echo '<<< 21 ro-account >>>'
+ls /mnt/mailro/accounts/bob
+echo '<<< 22 ro-message >>>'
+ls /mnt/mailro/accounts/bob/boxes/INBOX/101
+cat /mnt/mailro/accounts/bob/boxes/INBOX/101/subject
+echo '<<< 23 ro-refused >>>'
+sh -c 'echo To: x@example.org > /mnt/mailro/accounts/bob/compose'
+sh -c 'echo Hi. > /mnt/mailro/accounts/bob/boxes/INBOX/101/draft-reply'
+sh -c 'echo connect evil 127.0.0.1!1 > /mnt/mailro/ctl'
+echo '<<< 24 ro-search >>>'
+echo search FROM alice > /mnt/mailro/accounts/bob/boxes/INBOX/ctl
+cat /mnt/mailro/accounts/bob/boxes/INBOX/ctl
+echo '<<< 25 full-view >>>'
+ls /mnt/mail /mnt/mail/accounts/bob
+echo '<<< 26 ro-box-ctl >>>'
+sh -c 'echo move 102 Archive > /mnt/mailro/accounts/bob/boxes/INBOX/ctl'
+sh -c 'echo archive 102 > /mnt/mailro/accounts/bob/boxes/INBOX/ctl'
+echo '<<< 27 ro-flags-refused >>>'
+sh -c 'echo +Deleted > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags'
+sh -c 'echo +Draft > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags'
+sh -c 'echo +Answered > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags'
+sh -c 'echo Flagged > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags'
+sh -c 'echo +Seen +Deleted > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags'
+cat /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+echo '<<< 28 ro-flags-taken >>>'
+echo +Flagged > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+echo -Seen > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+cat /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+echo +Seen -Flagged > /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+cat /mnt/mailro/accounts/bob/boxes/INBOX/102/flags
+echo '<<< 29 ro-select >>>'
+echo select INBOX > /mnt/mailro/accounts/bob/ctl
+cat /mnt/mailro/accounts/bob/ctl
+cp '#U*'$D/tls.log '#U*'$D/tls.ro.log
+echo '<<< 30 full-move >>>'
+echo move 102 Archive > $B/ctl
 
 echo '<<< 10 archive >>>'
 echo archive 101 > $B/ctl
@@ -245,6 +284,35 @@ expect 12 "a certificate naming only localhost refused for 127.0.0.1" "connect: 
 expect 13 "a certificate from an untrusted CA refused" "connect: tlsdial: tls: certificate chain verification failed"
 expect 14 "a server declining STARTTLS refused" "connect: STARTTLS refused"
 served refuse "14 nothing sent after STARTTLS's NO" '^after NO: nothing$'
+out=$(slice 20)
+if echo "$out" | grep -q accounts && ! echo "$out" | grep -q ctl; then pass "20 the read-only view's root: accounts, no ctl"; else fail "20 read-only root: $out"; fi
+out=$(slice 21)
+if echo "$out" | grep -q boxes && ! echo "$out" | grep -q compose; then pass "21 the read-only view's account: no compose"; else fail "21 read-only account: $out"; fi
+out=$(slice 22)
+if echo "$out" | grep -q '^Lunch on Friday$' && echo "$out" | grep -q /subject && ! echo "$out" | grep -q draft-reply; then pass "22 a message read through the read-only view, no draft-reply"; else fail "22 read-only message: $out"; fi
+if [[ "$(slice 23 | grep -c "cannot open\|does not exist\|not found\|permission denied")" -ge 3 ]]; then pass "23 compose, draft-reply and ctl refused through the read-only view"; else fail "23 read-only refusals: $(slice 23)"; fi
+expect 24 "search through the read-only view" "^101$"
+out=$(slice 25)
+if echo "$out" | grep -q '/mnt/mail/ctl' && echo "$out" | grep -q compose; then pass "25 the full view still has ctl and compose"; else fail "25 full view: $out"; fi
+# The read-only view changes nothing but \\Seen and \\Flagged: what the
+# server had been sent when the view's writes were done is tls.ro.log.
+[[ -s "$D/tls.ro.log" ]] || fail "26 no copy of the server's log was made"
+if [[ "$(slice 26 | grep -c "read-only")" -ge 2 ]]; then pass "26 move and archive refused through the read-only view"; else fail "26 move and archive: $(slice 26)"; fi
+if grep -q 'UID COPY' "$D/tls.ro.log"; then fail "26 the read-only view sent a COPY: $(grep 'UID COPY' "$D/tls.ro.log")"; else pass "26 no UID COPY sent for them"; fi
+if [[ "$(slice 27 | grep -c "read-only")" -ge 5 ]]; then pass "27 +Deleted, +Draft, +Answered, a bare set and +Seen with +Deleted refused through the read-only view"; else fail "27 flags: $(slice 27)"; fi
+if grep -q 'Deleted\|Draft\|Answered' "$D/tls.ro.log"; then fail "27 the read-only view sent: $(grep 'Deleted\|Draft\|Answered' "$D/tls.ro.log")"; else pass "27 no \\Deleted, \\Draft or \\Answered sent"; fi
+if slice 27 | tail -1 | grep -q 'Flagged\|Deleted'; then fail "27 the bare set took effect: $(slice 27)"; else pass "27 the message's flags as they were"; fi
+if [[ "$(grep -c '^UID STORE 102 +FLAGS (\\Flagged)$' "$D/tls.ro.log")" = 1 && "$(grep -c '^UID STORE 102 -FLAGS (\\Seen)$' "$D/tls.ro.log")" = 1 &&
+      "$(grep -c '^UID STORE 102 -FLAGS (\\Flagged)$' "$D/tls.ro.log")" = 1 && "$(grep -c '^UID STORE 102 +FLAGS (\\Seen)$' "$D/tls.ro.log")" = 2 ]]; then
+    pass "28 +Flagged, -Seen, +Seen and -Flagged taken through the read-only view, each sent once"
+else
+    fail "28 flags taken: the server saw: $(grep 'UID STORE' "$D/tls.ro.log")"
+fi
+out=$(slice 28)
+if echo "$out" | sed -n 1p | grep -q Flagged && ! echo "$out" | sed -n 1p | grep -q Seen && echo "$out" | sed -n 2p | grep -q Seen; then pass "28 and read back"; else fail "28 read back: $out"; fi
+expect 29 "a box selected through the read-only view" "connected.*box=INBOX"
+served tls "30 the full view still moves: UID COPY 102" '^UID COPY 102 "\?Archive"\?$'
+served tls "30 and marks it: \\Deleted" '^UID STORE 102 +FLAGS (\\Deleted)$'
 expect 16 "compose over implicit TLS sent, and compose says so" "^sent to carol@example.org$"
 served smtps "16 AUTH PLAIN as the factotum key's user, inside TLS" '^user alice$'
 served smtps "16 the message sent: its Subject arrived" '^data Subject: Sent over TLS$'

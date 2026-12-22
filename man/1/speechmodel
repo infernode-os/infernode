@@ -1,0 +1,94 @@
+.TH SPEECHMODEL 1
+.SH NAME
+speechmodel \- fetch, list and remove the speech recogniser's models
+.SH SYNOPSIS
+.B speechmodel
+.br
+.B speechmodel
+[
+.B -p
+.I progressfile
+]
+.I name
+.br
+.B speechmodel -d
+.I name
+.SH DESCRIPTION
+InferNode ships no recognition model.
+The built-in engine,
+.IR speech (3),
+names a model in
+.B /lib/speech/models
+and gives
+.B "error no model"
+until one is there.
+.I Speechmodel
+puts one there.
+.PP
+With no argument it lists the catalogue,
+.BR /lib/speech/catalog :
+each model's name, its size, whether it is here, and what it is.
+Given a
+.I name
+from the catalogue it fetches that model from the https URL the
+catalogue gives, four megabytes at a time, and keeps it only if its
+length and SHA-256 are the catalogue's; a file that does not match is
+removed and the command fails.
+A model already here and whole is not fetched again.
+With
+.B -p
+it writes
+.RI ` "name got total" '
+(bytes) to
+.I progressfile
+as it goes, or
+.RB ` error
+.IR why ',
+for a program showing progress: the Speech panel of Settings fetches
+this way.
+.B -d
+removes a model.
+.PP
+The catalogue is lines of
+.IR "name bytes sha256 url description" ,
+a recognition model each, kept in
+.BR /lib/speech/models ;
+a line that begins
+.B voice
+or
+.B part
+before those is a voice, or a file every voice needs, kept in
+.BR /lib/speech/voices .
+Fetching a voice fetches the parts that are not there first.
+A line that begins
+.B with
+and a model's name is a file fetched with that model and removed with
+it (a model in several files, such as Parakeet's).
+only names of letters, digits, dot, dash and underscore and
+.B https
+URLs are taken from it.
+.SH FILES
+.TF /lib/speech/models
+.TP
+.B /lib/speech/catalog
+what can be fetched
+.TP
+.B /lib/speech/models
+where the engine looks
+.SH SOURCE
+.B /appl/cmd/speechmodel.b
+.SH SEE ALSO
+.IR speech (3),
+.IR speech (4)
+.SH BUGS
+The servers the catalogue names do not speak the core's TLS
+.RI ( tls (2)),
+so
+.I speechmodel
+is an exception to the core: it binds the legacy pieces in a name space of its own
+.RI ( legacy (2)).
+.br
+A fetch interrupted starts again from the beginning.
+.br
+The catalogue is trusted as the rest of the tree is: whoever can write
+it can name another file and its hash.

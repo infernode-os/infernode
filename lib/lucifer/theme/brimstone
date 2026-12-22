@@ -8,8 +8,8 @@ header 0A0A0A
 accent E8553A
 text CCCCCC
 text2 999999
-dim 5A5A5A
-label 333333
+dim 858585		# 4.6:1 on input, the lowest ground it is read on
+label 858585		# read as text (headings): as dim
 
 # Conversation zone
 human 1E2028
@@ -18,7 +18,7 @@ input 1C1C1C
 cursor E8553A
 
 # Status / semantic
-red AA4444
+red CC5555		# 4.8:1, read as text
 green 44AA44
 yellow AAAA44
 progbg 1A1A1A
@@ -38,11 +38,11 @@ menudim 666666
 editbg 0D0D0D
 edittext CCCCCC
 editcursor E8553A
-editlineno 444444
+editlineno 7A7A7A		# 4.5:1: line numbers are text
 editstatus 0A0A0A
 editstattext 999999
 editscroll 1A1A1A
-editthumb 444444
+editthumb 666666		# 3:1 on the bar
 editunfocused 8A8A8A		# 5.6:1 on editbg
 edithold 6FA3E0		# 7.4:1
 
@@ -51,7 +51,7 @@ diagbg 1E1E2E
 diagnode 313244
 diagborder 89B4FA
 diagtext CDD6F4
-diagtext2 8B949E
+diagtext2 9AA2AE		# 4.9:1 on diagnode
 diagacc 89B4FA
 diaggreen A6E3A1
 diagred F38BA8
@@ -65,3 +65,14 @@ pie4 CBA6F7
 pie5 94E2D5
 pie6 FAB387
 pie7 89DCEB
+
+# Interaction (lucitheme.m): as Brimstone always looked, a quiet hover
+# and the orange selection, with a press a step brighter than hover
+menuhilittext CCCCCC
+hover 1E1E1E
+hovertext CCCCCC
+press 2E2E2E
+presstext EEEEEE
+selbg E8553A
+seltext 080808
+windowborderdim 1A1A1A

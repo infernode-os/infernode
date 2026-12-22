@@ -120,7 +120,8 @@ else
 	echo "PASS: a program that ends at once is reaped, its tab with it"
 fi
 
-python3 -I - "$ROOT" "$H" "$CX" "$CY" <<'PY'
+status=0
+python3 -I - "$ROOT" "$H" "$CX" "$CY" <<'PY' || status=$?
 import sys, os, re
 root, H, cx, cy = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 sys.path.insert(0, os.path.join(root, 'tools'))
@@ -269,5 +270,19 @@ for name, th, st in apps:
     print('PASS: %s (%s)' % (what, ', '.join(['running', 'drawn'] + msg)))
 if failed == 0:
     print('ALL PASS')
+else:
+    # what each screenshot changed, on the whole screen, against the
+    # empty zone in its theme, and what the theme switch changed: the
+    # failures seen only in CI need it to be told apart
+    for name, th, st in apps:
+        if name in shots:
+            bi = os.path.join(H, 'tmp/b_%s.img' % name)
+            ba = changed(P.load(bi), shots[name][0], whole)[1] if os.path.exists(bi) else 'none'
+            print('box %s %s: shot %s, switch %s' % (name, th, shots[name][2], ba))
 sys.exit(failed)
 PY
+if [ $status != 0 ]; then
+	echo "the emulator's log, less the driver's and scap's lines:"
+	grep -v '^R \|^scap: ' "$LOG" | tail -40
+fi
+exit $status

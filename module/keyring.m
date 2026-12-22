@@ -291,14 +291,6 @@ Keyring: module
 	mlkem1024_encaps: fn(pk: array of byte): (array of byte, array of byte);	# => (ct, ss)
 	mlkem1024_decaps: fn(sk: array of byte, ct: array of byte): array of byte;	# => ss
 
-	# The machine's CNSA 2.0 switch: 1 if this machine was started in
-	# CNSA mode (the hosted emulator's CNSAMODE, a board's cnsamode
-	# card file), else 0.  It is the machine's, not the environment's:
-	# a program that makes an environment of its own (NEWENV) still
-	# has it, and nothing a program does turns it off.  login(2)'s
-	# cnsamode and tls(2) ask it beside /env/cnsamode.
-	cnsamode: fn(): int;
-
 	# RC4 is here for one thing: a PDF encrypted with it (revisions 2
 	# to 4 of the standard security handler) cannot be read without.
 	# Nothing else may use it.  DES, IDEA, Blowfish and MD4 are gone.

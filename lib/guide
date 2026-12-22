@@ -33,7 +33,7 @@ Xenith
 xenith
 xenith -t catppuccin
 xenith -t plan9
-xenith -f /fonts/vera/VeraMono/VeraMono.14.font
+xenith -f /fonts/combined/gomono.14.font
 
 # Tag commands (B2 any of these in a window tag)
 New Del Put Get Undo Redo Zerox
@@ -350,14 +350,14 @@ Files and Paths
 Fonts
 -----
 # Fixed-width
-/fonts/vera/VeraMono/VeraMono.14.font
+/fonts/combined/gomono.14.font
 /fonts/misc/unicode.6x13.font
 /fonts/misc/latin1.8x13.font
 /fonts/misc/latin1.6x13.font
 /fonts/pelm/unicode.8.font
 
 # Proportional
-/fonts/vera/Vera/unicode.14.font
+/fonts/combined/go.14.font
 /fonts/misc/infernode.font
 
 Building

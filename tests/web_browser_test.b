@@ -415,6 +415,8 @@ testNoAction(t: ref T)
 	t.assertseq(nav(t, sys->sprint("click %d", go)), "done " + DIR + "noaction.html?q=x", "submitted to the page itself");
 }
 
+Freedms: con 90*1000;	# how long a left page's cycles may wait for the collector
+
 # A page left is let go: a long page, then about:blank, and the heap
 # back near where it was.  The layout kept its last documents' boxes
 # (for frames) and its words, so a session's last pages stayed whole.
@@ -437,11 +439,25 @@ testLeftPageFreed(t: ref T)
 	t.assertseq(nav(t, "open file://" + f), "done file://" + f, "load the long page");
 	h1 := heap();
 	t.assert(prefix(nav(t, "open about:blank"), "done"), "leave it");
-	sys->sleep(3000);	# (its boxes are cycles: the collector's, when idle)
-	h2 := heap();
-	t.log(sys->sprint("heap: blank %d MB, long page %d MB, blank again %d MB", h0>>20, h1>>20, h2>>20));
+	# Its boxes are cycles, the collector's when idle: what references
+	# free goes at once, the rest when a round of it has gone over the
+	# heap.  In the suite the heap holds every test's leavings before
+	# this one, and on the slowest runner (macOS AMD64, the page laid
+	# out in 10 s, 0.3 s on Linux amd64) a round outlasted a fixed 3 s
+	# wait: 38 of 90 MB, the cycles, were still held.  Waited for, up
+	# to longer than the collector rests (Idlegcmax, 60 s, emu/port/dis.c),
+	# as gc_cycle_test does; a page still referenced is never freed.
+	h2 := 0;
+	waited := 0;
+	for(; waited < Freedms; waited += 500) {
+		sys->sleep(500);
+		h2 = heap();
+		if(h2 - h0 < (h1 - h0)/4)
+			break;
+	}
+	t.log(sys->sprint("heap: blank %d MB, long page %d MB, blank again %d MB after %d ms", h0>>20, h1>>20, h2>>20, waited+500));
 	t.assert(h1 - h0 > 20<<20, sys->sprint("the page took memory (%d MB)", (h1 - h0)>>20));
-	t.assert(h2 - h0 < (h1 - h0)/4, sys->sprint("and gave it back: %d of %d MB still held", (h2 - h0)>>20, (h1 - h0)>>20));
+	t.assert(h2 - h0 < (h1 - h0)/4, sys->sprint("and gave it back: %d of %d MB still held after %d s", (h2 - h0)>>20, (h1 - h0)>>20, Freedms/1000));
 	sys->remove(f);
 }
 
@@ -591,6 +607,43 @@ testImageBusy(t: ref T)
 	scripts(t, "off");
 }
 
+# The image of a page whose script runs short tasks one after another:
+# a paint has the session between two of them.  It asked every 10 ms
+# whether the session was free, which it is for microseconds between
+# tasks, and lost each time: the window showed nothing new (and
+# nothing of a scroll) for as long as the scripts went on, though no
+# task was long
+testImageTasks(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "tasksgreen.html", DIR + "tasksgreen.html");
+	sys->sleep(500);	# its tasks are running
+	worst := 0;
+	for(i := 0; i < 5; i++) {
+		t0 := sys->millisec();
+		fd := sys->open(MNT + "/image", Sys->OREAD);
+		if(fd == nil)
+			t.fatal(sys->sprint("open image: %r"));
+		img := disp.readimage(fd);
+		if(img == nil)
+			t.fatal(sys->sprint("read image: %r"));
+		ms := sys->millisec() - t0;
+		if(ms > worst)
+			worst = ms;
+		px := disp.newimage(Rect((0, 0), (1, 1)), Draw->RGB24, 0, Draw->White);
+		px.draw(px.r, img, nil, Point(img.r.dx()/2, img.r.dy()/2));
+		a := array[3] of byte;
+		px.readpixels(px.r, a);
+		t.assert(int a[0] == 0 && int a[1] == 255 && int a[2] == 0,
+			sys->sprint("the page's green: %d %d %d (b g r)", int a[0], int a[1], int a[2]));
+	}
+	t.log(sys->sprint("the slowest of five images: %d ms", worst));
+	t.assert(worst < 1500, sys->sprint("painted between two tasks: the slowest took %d ms", worst));
+	scripts(t, "off");
+}
+
 # An <img loading=lazy> far below the view is not sent for until the
 # view comes near it: scrolled there through ctl (no window, so nothing
 # calls viewing), it is.  Both images are missing, so each sent for is
@@ -735,6 +788,10 @@ navasync(c: chan of string, cmd, url: string)
 # without, and that is waited for (its done must not answer the next)
 scripts(t: ref T, v: string)
 {
+	# as they are already: nothing is loaded again, and no done comes
+	# (a tree whose user had saved "scripts on" waited here for ever)
+	if(contains(rd("settings"), "scripts " + v + "\n"))
+		return;
 	u := chomp(rd("url"));
 	e := navto(t, "scripts " + v, u);
 	if(e != "done " + u)
@@ -854,6 +911,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Unreachable", testUnreachable);
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
+	run("ImageTasks", testImageTasks);
 	run("Lazy", testLazy);
 	run("Select", testSelect);
 	run("Zoom", testZoom);

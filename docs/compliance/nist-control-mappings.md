@@ -32,7 +32,7 @@ and the four-family itemization in
 | Value | Meaning |
 |-------|---------|
 | **By construction** | Structural platform property; no bypass path. Evidenced by code + test + (often) formal verification. |
-| **Configurable** | The platform provides the mechanism; the integrator must enable/deploy it (e.g. bind `auditfs`, enable CNSA mode). |
+| **Configurable** | The platform provides the mechanism; the integrator must enable/deploy it (e.g. bind `auditfs`, restrict exports). |
 | **Partial** | Mechanism present but an honest gap remains (named in Notes). |
 | **N/A** | Not applicable to a platform of this type, or no applicable artifact. |
 | **Integrator** | Organizational/process control; platform gives supporting technical evidence only. |
@@ -83,7 +83,7 @@ and the four-family itemization in
 | **SC-7** / 3.13.1 | Boundary protection | Namespace boundaries + 9P as the one mediated interface; `NODEVS` gate | By construction | `emu/port/chan.c`; `SP800-53-controls.md` (SC-7) | FDP_ACF.1, FTP_ITC.1 | |
 | **SC-8** / 3.13.8 | Transmission confidentiality & integrity | TLS 1.2/1.3 (AES-256-GCM); native STS line encryption | Configurable | `appl/lib/crypt/tls.b`; `X509-mTLS.md` | FTP_ITC.1 | Client-cert mTLS open (INFR-344) |
 | **SC-8(1)** | Cryptographic protection in transit | AEAD ciphers; hybrid PQC key exchange | Configurable | `appl/lib/crypt/tls.b` | FCS_COP.1(SYM), FCS_CKM.2 | |
-| **SC-12** / 3.13.10 | Key establishment & management | Hybrid X25519+ML-KEM (TLS), DH+ML-KEM (native); SecP384r1MLKEM1024 under CNSA-strict TLS | Configurable | `appl/lib/crypt/tls.b` (`0x11EC`, `0x11ED`); `CNSA-2.0.md` | FCS_CKM.1/.2 | Default hybrid where the TLS server offers it, classical otherwise; CNSA modes off by default |
+| **SC-12** / 3.13.10 | Key establishment & management | DH+ML-KEM-1024 (native, the one form); SecP384r1MLKEM1024 alone in TLS's core; for listed exceptions the hybrids first, classical where the server offers neither | By construction | `libinterp/keyring.c` (`Keyring_auth`); `appl/lib/crypt/tls.b` (`0x11EC`, `0x11ED`); `/lib/sh/core`; `CNSA-2.0.md` | FCS_CKM.1/.2 | Exceptions to public servers are classical where the server is |
 | **SC-13** / 3.13.11 | FIPS-validated cryptography | Approved algorithms present (AES-256, SHA-384/512, FIPS 203/204/205) — **module not FIPS-validated** | Partial | `CNSA-2.0.md`; `FIPS-140-3-readiness.md` | FCS_COP.1(*) | **gap (F-2)**: algorithms ✅ / validated module ☐ |
 | **SC-13 (KAT/ACVP)** | Algorithm correctness validation | SHA-3: **NIST FIPS 202 KATs**. ML-KEM/ML-DSA/SLH-DSA: functional + constant-time CBMC harnesses only | Partial | `tests/sha3_test.b`; `formal-verification/cbmc/harness_mlkem_ct.c`, `harness_mldsa_ct.c` | FCS_COP.1(KEM/SIG) | **gap (F-3)**: no ACVP KAT for lattice/hash-DSA; **pending external cryptographic audit** |
 | **SC-23** | Session authenticity | TLS/STS session keys; transcript binding rejects MITM | Configurable | `tests/pqauth_test.b` (*TamperedEkRejected*) | FTP_ITC.1 | |
@@ -106,7 +106,7 @@ and the four-family itemization in
 |---------|--------------------------|-----------------------------|--------------------|---------------|------------------|-------|
 | **CM-2** / 3.4.1 | Baseline configuration | Reproducible Inferno-`mk` builds; tracked `dis/` runtime tree | By construction | `CLAUDE.md` ("Why Native Tools") | ALC (Part 3) | |
 | **CM-5** | Access restrictions for change | CI verifiers gate PRs; `hooks/post-merge` keeps working trees current | Configurable | `hooks/`, `.github/workflows/verify-dis-build.yml` | ALC | |
-| **CM-6** / 3.4.2 | Configuration settings | CNSA mode (one switch, `CNSAMODE`/`/env/cnsamode`, for the native transport, the authentication programs and TLS; TLS exceptions named in `CNSATLSEXEMPT`), `NODEVS`, export scope are explicit settings | Configurable | `libinterp/keyring.c` (`cnsamode`); `appl/lib/crypt/tls.b` (`cnsatls`); `CNSA-2.0.md` | FMT_SMF.1 | Secure settings are opt-in — integrator must set |
+| **CM-6** / 3.4.2 | Configuration settings | No crypto mode: InferNode's own protocols have one form, and TLS speaks what the name space holds (the core, `/dis/lib/crypt` as built, recorded in `/lib/sh/core`; exceptions listed there and checked by `tests/host/crypto_state_test.sh`). `NODEVS` and export scope are explicit settings | By construction + Configurable | `/lib/sh/core`; `appl/lib/legacy.b`; `CNSA-2.0.md` §3.9–3.11 | FMT_SMF.1 | Name-space settings are the integrator's |
 | **CM-7** / 3.4.6–3.4.7 | Least functionality | Small TCB; `NODEVS`; compose only needed file services; ring-fence guard keeps test-only harness out of releases | By construction | `CLAUDE.md` (Ring-fence rule); `.github/workflows/ci.yml`, `release.yml` | FMT_MSA.3 | |
 | **CM-14 / SR** | Signed components / provenance | SHA-pinned CI actions; Sigstore cosign; SLSA provenance; SBOM | By construction | `.github/workflows/release.yml`, `scorecard.yml`, `sbom.yml` | ALC / (SR family) | See §7 |
 
@@ -133,7 +133,7 @@ support noted. This mirrors and refines
 | **3.3 Audit & Accountability** | Tamper-evident hash-chained `auditfs` | Configurable + by construction | Bind service; AU-4/5/6/7 tooling (F-4); non-repudiation hardening (F-5) |
 | **3.4 Configuration Management** | Reproducible builds, `.dis` integrity, pinned actions, ring-fence | By construction | Org CM policy; enable secure settings |
 | **3.5 Identification & Authentication** | Factotum; FIDO2 AAL3; PKI+CRL; **failed-attempt lockout** (`secstored`) | Configurable | Deploy MFA |
-| **3.13 System & Comms Protection** | Namespace boundary; approved + hybrid-PQC crypto; AES-256 at rest | Configurable + by construction | Enable CNSA mode; **FIPS validation (F-2)**; ACVP (F-3); mTLS |
+| **3.13 System & Comms Protection** | Namespace boundary; approved + hybrid-PQC crypto; AES-256 at rest | Configurable + by construction | **FIPS validation (F-2)**; ACVP (F-3); mTLS |
 | **3.14 System & Information Integrity** | Type-/memory-safe Dis VM; CI scanning; formal verification | By construction | Flaw-remediation SLA; TCB race fix (F-1) |
 | 3.2 Awareness/Training, 3.6 Incident Response, 3.7 Maintenance, 3.8 Media Protection, 3.9 Personnel, 3.10 Physical, 3.11 Risk, 3.12 Assessment | Supporting evidence only (signed updates, audit evidence, hardware auth) | Integrator | Organizational controls |
 

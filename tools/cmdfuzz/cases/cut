@@ -1,0 +1,3 @@
+run	"cut -d: -f1,3"
+in	"a:b:c\nd\n"
+out	"a:c\nd\n"

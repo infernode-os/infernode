@@ -23,6 +23,7 @@ TARG=\
 	createuser.dis\
 	dsagen.dis\
 	rsagen.dis\
+	oauth.dis\
 
 SYSMODULES=\
 	arg.m\
@@ -42,6 +43,13 @@ SYSMODULES=\
 	msgio.m\
 	readdir.m\
 	secstore.m\
+	lucitheme.m\
+	tk.m\
+	tkclient.m\
+	env.m\
+	oauth.m\
+	plumbmsg.m\
+	legacy.m\
 
 DISBIN=$ROOT/dis/auth
 

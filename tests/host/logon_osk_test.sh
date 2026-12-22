@@ -31,7 +31,7 @@ W=800
 H=480
 T=tmp/logon_osk_test.$$
 mkdir -p "$ROOT/$T"
-trap 'rm -rf "$ROOT/$T"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
 SDL_VIDEODRIVER=dummy with_timeout 150 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g${W}x$H -r"$ROOT" \
 	/dis/sh.dis -l -c "osk=on; run /lib/lucifer/boot.sh & bind -c /$T /tmp; run /tests/logon/osk.sh" \
@@ -55,7 +55,7 @@ def status(s):
         f = l.split(None, 1)
         if len(f) == 2: st[f[0]] = f[1].strip()
     return st
-im = {s: P.load(os.path.join(d, s + '.img')) for s in ('boot', 'shown', 'typed', 'handle')}
+im = {s: P.load(os.path.join(d, s + '.img')) for s in ('boot', 'shown', 'typed', 'handle', 'machine')}
 bg = im['boot'].px(4, 4)
 def ink(i, y0, y1):	# points not the background in rows y0..y1
     return sum(1 for y in range(y0, y1, 2) for x in range(0, W, 2) if i.px(x, y) != bg)
@@ -89,6 +89,60 @@ hh = int(st.get('height', '0') or 0)
 check(st.get('state') == 'handle', 'hidden to its handle (a strip of %d)' % hh)
 back = logoink(im['handle'])
 check(back > logo * 3 // 4, 'the form has the screen back, its logo with it (%d points)' % back)
+# The field's dots, counted as dots: the band of rows and the left edge
+# the six taps drew in (what changed above the strip), their colour the
+# commonest they drew; in each screen the band where that colour is
+# densest (the form moves as the keyboard comes and goes), and in it the
+# runs of columns holding it, one a dot.  Pixel counts of that colour
+# were the measure, and do not hold for an antialiased face: Go's bullet
+# at 14 pixels has a core of four, the rest shades, and the field's
+# border is near the dots' colour.
+if h > 0:
+    ch = [(x, y) for y in range(0, top) for x in range(0, W)
+          if im['typed'].px(x, y) != im['shown'].px(x, y)]
+    # their colour: the commonest drawn there that the empty field did
+    # not have (the caret, in the border's colour, blinks, and was the
+    # commonest change in some screens: counted as a dot it gave 1, the
+    # border one long run)
+    old = set(im['shown'].px(x, y) for x, y in ch)
+    dc = Counter(im['typed'].px(x, y) for x, y in ch)
+    for c in old:
+        del dc[c]
+    dotc = dc.most_common(1)[0][0] if dc else None
+    # the dots alone, not the caret, whose blink can be either way in a
+    # screen: their left edge, the rows they take, and the field's own
+    # colour beside them (the band is looked for only in the field's
+    # rows: the hint below the field is in text near the dots' colour,
+    # and its letters were counted as dots)
+    dp = [(x, y) for x, y in ch if im['typed'].px(x, y) == dotc]
+    x0 = min(x for x, y in dp) if dp else 0
+    bh = (max(y for x, y in dp) - min(y for x, y in dp) + 3) if dp else 1
+    fx = min(W - 1, x0 + 150)
+    fbg = im['typed'].px(fx, (min(y for x, y in dp) + max(y for x, y in dp)) // 2) if dp else None
+    def near(c):
+        return c == dotc
+    def dots(i, y1):
+        cols = range(max(0, x0 - 2), min(W, x0 + 300))
+        rows = [sum(1 for x in cols if near(i.px(x, y))) if i.px(fx, y) == fbg else -W
+                for y in range(0, y1)]
+        best = max(range(0, max(1, y1 - bh)), key=lambda y: sum(rows[y:y + bh]))
+        runs, prev = 0, False
+        for x in cols:
+            on = any(near(i.px(x, y)) for y in range(best, min(y1, best + bh))
+                     if i.px(fx, y) == fbg)
+            if on and not prev:
+                runs += 1
+            prev = on
+        return runs
+    six = dots(im['typed'], top)
+    kept = dots(im['handle'], H - hh)
+    check(six == 6 and kept == six,
+          'the password kept when the keyboard hides (%d dots, %d before)' % (kept, six))
+    st = status('machine')
+    mh = int(st.get('height', '0') or 0)
+    seven = dots(im['machine'], H - mh)
+    check(seven == six + 1,
+          "a key on the machine's keyboard, the screen's shown, added to the field, not clearing it (%d dots, %d before)" % (seven, six))
 sys.exit(failed)
 PY
 echo ALL PASS

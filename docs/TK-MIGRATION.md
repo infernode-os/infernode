@@ -33,15 +33,25 @@ migrated app is dark Brimstone or light Halo (or any user theme) to match
 - `libtk/colrs.c` seeds every `TkEnv` from the **active lucitheme**. It
   reads `/lib/lucifer/theme/current` for the theme name and
   `/lib/lucifer/theme/<name>` for the palette (the same flat key/value
-  files `lucitheme` reads), mapping `bg`/`border`/`menuhilit`/`text`/
-  `accent`/`dim` onto the Tk colour slots. Brimstone (dark: surface
+  files `lucitheme` reads), mapping its roles onto the Tk colour slots:
+  `bg`, `border`, `text` and `dim` for every widget, `hover`/`hovertext`
+  for one under the pointer, `press`/`presstext` for a button held down,
+  `selbg`/`seltext` for selected text and a toggle that is on, `accent`
+  for check marks and the focus ring, `cursor` for the caret,
+  `editscroll`/`editthumb` for scroll bars, `windowborder` and
+  `windowborderdim` for a window's frame with and without the keyboard,
+  and a menu's `menubg`/`menutext`/`menuborder`/`menuhilit`/
+  `menuhilittext`/`menudim` for menus (`module/lucitheme.m` has the
+  roles; the ones a theme does not set are derived as `lucitheme.b`
+  derives them). Brimstone (dark: surface
   `#080808`, text `#cccccc`, accent `#e8553a`) and Halo (light: surface
   `#ffffea`, text `#333333`, accent `#2266cc`) both work; an unreadable
   theme falls back to the built-in Brimstone constants. The result is
   cached on the contents of `current`, so a theme switch re-seeds the
   palette for toplevels created afterward. Flat 1px borders (relief
   light/dark pinned to the one border colour) are applied for *every*
-  theme. Default font is `/fonts/combined/unicode.sans.14.font`.
+  theme. Default font is `/fonts/combined/go.14.font` (Go, as the rest of
+  the system; Go Mono, `gomono.14.font`, for code and terminals).
 - **64-bit fill bug (fixed).** `libmemdraw/memfillcolor` built a 32-bit
   pixel pattern but filled with `memsetl`, which writes native 8-byte
   words on a 64-bit host — zeroing the high half of every word, i.e.
@@ -221,7 +231,9 @@ Verified empirically and reusable:
   rows (indent with spaces, prefix an expand/collapse marker); drive
   selection with `.lb curselection` / `selection set` / `see`, expand on
   `<Double-Button-1>`, and reuse the row text for the AI-context dump;
-- menus post at the pointer via `bind <Button-3> {send act menu %X %Y}`,
+- menus post at the pointer on button 2, as in Inferno's own programs
+  and Plan 9 (`bind <ButtonPress-2> {send act menu %X %Y}`); button 3
+  is look or plumb, where there is something to look at;
   with each item carrying its own action verb (`-command {send act foo}`)
   so there is no positional index to keep in sync;
 - a status strip that doubles as a prompt: pack a hidden `entry` into the

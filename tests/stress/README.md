@@ -38,8 +38,7 @@ tests/stress/run-churn.sh 5000 mldsa65 19500
 Expected healthy output ends with `PASS: <count> cycles, RSS and fd count
 plateaued`. A leak ends with `FAIL: resource growth ...` and the RSS/fd trace.
 
-Run it across a couple of signer algorithms (e.g. `ed25519` and `mldsa65`):
-their per-connection allocation profiles differ.
+Its signer is ML-DSA-87, the only algorithm authentication takes (CNSA 2.0).
 
 ## dos_stall — slowloris / handshake-stall resistance
 

@@ -11,11 +11,13 @@ include "wmclient.m";
 include "lucitheme.m";
 
 
-# Single subdued window border, applied uniformly to focused and
-# unfocused windows so every wm app shows the same calm frame in
-# Lucifer's presentation zone.  Focus state is signalled elsewhere
-# (cursor, status, content), not by a brighter chrome line.
+# The window border: the theme's windowborder while the window has the
+# keyboard, its windowborderdim while not, as rio draws its two.  A
+# theme that sets no windowborderdim (Brimstone, Halo, Xenith: one calm
+# frame in Lucifer's presentation zone, focus shown by the content)
+# gets windowborder for both.
 windowbordercol: int = int 16r1a1a1aff;
+windowborderdimcol: int = int 16r1a1a1aff;
 screenbg:        int = int 16r000000ff;	# screen fill shown between windows
 
 # INFR-29 kbd safety net.  ctxt.kbd is unbuffered; if the wm sends
@@ -50,6 +52,7 @@ init()
 	if(lucitheme != nil) {
 		th := lucitheme->gettheme();
 		windowbordercol = th.windowborder;
+		windowborderdimcol = th.windowborderdim;
 		screenbg        = th.bg;
 	}
 }
@@ -60,6 +63,7 @@ retheme(w: ref Window)
 	if(lucitheme != nil) {
 		th := lucitheme->gettheme();
 		windowbordercol = th.windowborder;
+		windowborderdimcol = th.windowborderdim;
 		screenbg        = th.bg;
 	}
 	drawborder(w);
@@ -78,6 +82,7 @@ window(ctxt: ref Draw->Context, title: string, buts: int): ref Window
 	wmlib->setlabel(w.ctxt, title);
 	w.display = ctxt.display;
 	w.ctl = chan[2] of string;
+	w.buttons = buts;
 	readscreenrect(w);
 
 	# INFR-29 safety net: wm sends kbd events to focused windows on
@@ -179,7 +184,13 @@ putimage(w: ref Window, i: ref Image)
 	# dark, themed colour instead of undefined display memory
 	# (often white). Apps that fill w.image.r themselves overwrite
 	# this and pay nothing.
-	if(w.image != nil)
+	# A Plain window (no frame: osk, Xenith, Lucifer, a nested wm) is
+	# its app's to the last pixel, and is not filled: the fill reached
+	# the screen as soon as the app made any image before its paint
+	# was copied (an image made flushes the display's buffer), so a
+	# keyboard shown on a phone flashed dark before its keys. Not
+	# filled, it shows what the screen had there until the app paints.
+	if(w.image != nil && (w.buttons & Plain) == 0)
 		w.image.draw(w.image.r, w.display.color(screenbg), nil, (0, 0));
 	drawborder(w);
 	w.r = i.r;
@@ -204,13 +215,16 @@ Window.imager(w: self ref Window, r: Rect): Rect
 	return r;
 }
 
-# draw the frame: w.bd wide, in the theme's windowborder whatever the
-# focus, as tkclient's relief solid is.
+# draw the frame: w.bd wide, in the theme's windowborder or, without
+# the keyboard, its windowborderdim, as tkclient's relief solid is.
 drawborder(w: ref Window)
 {
 	if(w.screen == nil)
 		return;
-	col := w.display.color(windowbordercol);
+	c := windowbordercol;
+	if(!w.focused)
+		c = windowborderdimcol;
+	col := w.display.color(c);
 	i := w.screen.image;
 	r := w.screen.image.r;
 	i.draw((r.min, (r.min.x+w.bd, r.max.y)), col, nil, (0, 0));
@@ -266,6 +280,15 @@ Window.wmctl(w: self ref Window, req: string): string
 	(c, next) := qword(req, 0);
 	case c {
 	"exit" =>
+		# The window goes now: its connection is dropped here, so its
+		# FD is freed and closed at once.  Left to the group's end it
+		# went when the last FD of the program's fd table was freed,
+		# and an FD in a cycle of the program's data is freed only by
+		# the collector's sweep: the window stayed on the screen, its
+		# program gone, until a sweep (wm/man's, now and then).
+		# Before the killgrp, which kills its writer in the write.
+		if(w.ctxt != nil)
+			w.ctxt.connfd = nil;
 		sys->fprint(sys->open("/prog/" + string sys->pctl(0, nil) + "/ctl", Sys->OWRITE), "killgrp");
 		exit;
 	"rect" =>
@@ -287,6 +310,16 @@ Window.wmctl(w: self ref Window, req: string): string
 		w.saved = w.r.min;
 	"untask" =>
 		wmreq(w, req, next);
+	"delete" =>
+		# the window manager lets go of the window; so must we, or
+		# it stays on the display, over what is drawn after it
+		# (wm/osk hidden left its keys there)
+		e := wmreq(w, req, next);
+		if(e == nil){
+			w.image = nil;
+			w.screen = nil;
+		}
+		return e;
 	* =>
 		return wmreq(w, req, next);
 	}

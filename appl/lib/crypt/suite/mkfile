@@ -1,0 +1,20 @@
+<$ROOT/mkconfig
+
+# The core's pieces of this kind: CNSA 2.0's, named in /lib/sh/core, built
+# into the directory a protocol loads them from.  The others are in
+# ../legacy and are built to /dis/legacy/crypt (legacy(2)).
+
+TARG=\
+	aes-256-gcm-sha384.dis\
+
+MODULES=
+
+SYSMODULES= \
+	keyring.m\
+	sys.m\
+	tlsgcm.m\
+	tlssuite.m\
+
+DISBIN=$ROOT/dis/lib/crypt/suite
+
+<$ROOT/mkfiles/mkdis

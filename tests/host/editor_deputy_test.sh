@@ -38,7 +38,11 @@ trap 'rm -rf "$H"' EXIT
 mkdir -p "$H/tmp/veltro/scratch/7" "$H/ro"
 echo ORIGINAL > "$H/ro/target.txt"
 echo 'ACTIVITY-7 NOTE' > "$H/tmp/veltro/scratch/7/secret.txt"
-# a request whose second 9P message is a command if taken alone
+# a request whose second 9P message is a command if taken alone, written
+# in one write (as an agent's tool writes it) longer than a message of a
+# mount over a pipe (32K) and within the editor's MAXCTL (64K): cat's 8K
+# writes are requests of their own, and matched a message only while
+# servers took 8K messages
 python3 - "$H/tmp" <<'PY'
 import sys
 d = sys.argv[1]
@@ -46,7 +50,7 @@ for name, head, tail in (
 	('long.tool', 'insert 1 1 ', 'saveas /tmp/planted-by-tool'),
 	('long.ctl', 'insert 1 1 ', 'saveas /tmp/planted-direct'),
 ):
-	open(d + '/' + name, 'w').write(head + 'x' * (8192 - len(head)) + tail)
+	open(d + '/' + name, 'w').write(head + 'x' * (40000 - len(head)) + tail)
 PY
 
 RO=/n/local$H/ro/target.txt
@@ -60,8 +64,8 @@ wm/editor >[2] /tmp/editor.err &
 sleep 3
 tools9p -a 5 -p /n/local$H/ro:ro editor read write >[2] /tmp/tools9p.err &
 sleep 4
-echo '== LONG-TOOL'; cat /tmp/long.tool > /tool/editor/run; cat /tool/editor/run; echo
-echo '== LONG-CTL'; cat /tmp/long.ctl > /edit/1/ctl; echo status \$status
+echo '== LONG-TOOL'; x = "{cat /tmp/long.tool}; echo -n \$x > /tool/editor/run; cat /tool/editor/run; echo
+echo '== LONG-CTL'; x = "{cat /tmp/long.ctl}; echo -n \$x > /edit/1/ctl; echo status \$status
 echo '== LONG-BODY'; cat /edit/1/body | wc -c
 echo '== SC-DECOY'; echo $SC decoy of activity 5 > /tool/write/run; cat /tool/write/run; echo
 echo '== SC-OPEN'; echo open $SC > /tool/editor/run; cat /tool/editor/run; echo

@@ -643,6 +643,29 @@ emuinit_worker(LPVOID arg)
 }
 #endif
 
+/*
+ * A pc as the module it is in and the offset there ("o.emu.exe+0x1a2b"),
+ * for the pool's messages and panics: the image's base changes with
+ * every run (ASLR), and a bare address could not be found in the map
+ * or the .pdb afterwards (Windows CI's "alloc:D2B" panics).
+ */
+static char*
+pcwhere(ulong pc, char *buf, int n)
+{
+	HMODULE m;
+	char name[MAX_PATH], *p;
+
+	if(!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	    (LPCSTR)(uintptr)pc, &m))
+		return nil;
+	if(GetModuleFileNameA(m, name, sizeof(name)) == 0)
+		strcpy(name, "?");
+	p = strrchr(name, '\\');
+	p = p != nil ? p+1 : name;
+	snprint(buf, n, "%s+%#llux", p, (uvlong)(pc - (uintptr)m));
+	return buf;
+}
+
 void
 libinit(char *imod)
 {
@@ -652,6 +675,8 @@ libinit(char *imod)
 	char sys[64], uname[64];
 	wchar_t wuname[64];
 	char *uns;
+
+	poolpcwhere = pcwhere;
 
 	os.dwOSVersionInfoSize = sizeof(os);
 	if(!GetVersionEx(&os))
@@ -964,74 +989,6 @@ osmillisec(void)
 	return GetTickCount();
 }
 
-#define SEC2MIN 60L
-#define SEC2HOUR (60L*SEC2MIN)
-#define SEC2DAY (24L*SEC2HOUR)
-
-/*
- *  days per month plus days/year
- */
-static	int	dmsize[] =
-{
-	365, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-};
-static	int	ldmsize[] =
-{
-	366, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-};
-
-/*
- *  return the days/month for the given year
- */
-static int*
-yrsize(int yr)
-{
-	/* a leap year is a multiple of 4, excluding centuries
-	 * that are not multiples of 400 */
-	if( (yr % 4 == 0) && (yr % 100 != 0 || yr % 400 == 0) )
-		return ldmsize;
-	else
-		return dmsize;
-}
-
-static long
-tm2sec(SYSTEMTIME *tm)
-{
-	long secs;
-	int i, *d2m;
-
-	secs = 0;
-
-	/*
-	 *  seconds per year
-	 */
-	for(i = 1970; i < tm->wYear; i++){
-		d2m = yrsize(i);
-		secs += d2m[0] * SEC2DAY;
-	}
-
-	/*
-	 *  seconds per month
-	 */
-	d2m = yrsize(tm->wYear);
-	for(i = 1; i < tm->wMonth; i++)
-		secs += d2m[i] * SEC2DAY;
-
-	/*
-	 * secs in last month
-	 */
-	secs += (tm->wDay-1) * SEC2DAY;
-
-	/*
-	 * hours, minutes, seconds
-	 */
-	secs += tm->wHour * SEC2HOUR;
-	secs += tm->wMinute * SEC2MIN;
-	secs += tm->wSecond;
-
-	return secs;
-}
-
 /*
  * Return the time since the epoch in microseconds
  * The epoch is defined at 1 Jan 1970
@@ -1039,12 +996,22 @@ tm2sec(SYSTEMTIME *tm)
 vlong
 osusectime(void)
 {
-	SYSTEMTIME tm;
-	vlong secs;
+	FILETIME ft;
+	ULARGE_INTEGER u;
 
-	GetSystemTime(&tm);
-	secs = tm2sec(&tm);
-	return secs * 1000000 + tm.wMilliseconds * 1000;
+	/*
+	 * To the microsecond: GetSystemTime's milliseconds advance a
+	 * whole one (or 15.6) at a time, and the scheduler times a
+	 * slice of some tens of microseconds with this clock
+	 * (emu/port/dis.c:/^vmachine): it read 0 or 1000 and nothing
+	 * between, so a Prog's count was cut to a quarter, or a
+	 * sixtieth, whenever a tick fell inside its slice.  A FILETIME
+	 * is 100 ns units since 1601.
+	 */
+	GetSystemTimePreciseAsFileTime(&ft);
+	u.LowPart = ft.dwLowDateTime;
+	u.HighPart = ft.dwHighDateTime;
+	return (vlong)((u.QuadPart - 116444736000000000ULL) / 10);
 }
 
 vlong

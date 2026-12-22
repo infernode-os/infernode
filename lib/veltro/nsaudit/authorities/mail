@@ -1,0 +1,4 @@
+tool=mail
+	description='Read the mail of the user: accounts, listings and messages through the read-only view of mail9p'
+	authorities='reads_fs writes_fs'
+	notes='Given /mnt/mailro bound over /mnt/mail (PII: the mail of the user). Writes only to select a box, search, and add or remove the Seen and Flagged flags of a message: the view refuses every other flag (Deleted among them), a bare flag set, and move and archive in a box ctl. No compose, draft-reply or root ctl: it cannot send mail or connect accounts.'

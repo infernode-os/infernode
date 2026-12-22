@@ -9,8 +9,8 @@ implement Authproto;
 # only a SPAKE2-EE exchange made from a hash of it (dp9ik(2)).
 #
 # dp9ik is classical cryptography (Ed448, ChaCha20-Poly1305, SHA-256):
-# interoperability with 9front, and nothing of CNSA 2.0.  It is refused
-# in CNSA mode (/env/cnsamode), and does nothing unless a dp9ik key is
+# interoperability with 9front, and nothing of CNSA 2.0.  Its pieces are
+# legacy ones (/lib/sh/core), and it does nothing unless a dp9ik key is
 # given to factotum:
 #
 #	key proto=dp9ik dom=9front user=glenda !password=... [auth=host]
@@ -34,8 +34,7 @@ include "sys.m";
 
 include "keyring.m";
 
-include "security.m";
-	login: Login;
+include "legacy.m";
 
 include "dp9ik.m";
 	dp: Dp9ik;
@@ -57,16 +56,34 @@ init(f: Authio): string
 {
 	authio = f;
 	sys = load Sys Sys->PATH;
-	login = load Login Login->PATH;
-	if(login != nil && login->cnsamode())
-		return "dp9ik is not available in CNSA mode: it is 9front's classical authentication (Ed448, ChaCha20-Poly1305), not CNSA 2.0";
-	dp = load Dp9ik Dp9ik->PATH;
-	if(dp == nil)
-		return sys->sprint("cannot load %s: %r", Dp9ik->PATH);
-	if((e := dp->init()) != nil)
+	# dp9ik is a legacy piece (/lib/sh/core): factotum keeps the core,
+	# and this protocol is the exception, loading dp9ik in a process
+	# with the legacy pieces (legacy(2)).
+	r := chan of string;
+	spawn loaddp(r);
+	if((e := <-r) != nil)
 		return e;
 	base16 = load Encoding Encoding->BASE16PATH;
 	return nil;
+}
+
+loaddp(r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	dp = load Dp9ik Dp9ik->PATH;
+	if(dp == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Dp9ik->PATH);
+		return;
+	}
+	r <-= dp->init();
 }
 
 interaction(attrs: list of ref Attr, io: ref IO): string

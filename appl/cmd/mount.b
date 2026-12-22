@@ -44,7 +44,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		nomod(Arg->PATH);
 
 	arg->init(args);
-	arg->setusage("mount [-a|-b] [-cRoAP] [-C cryptoalg] [-k keyfile] [-u user] net!addr|file|{command} mountpoint [spec]");
+	arg->setusage("mount [-a|-b] [-coAP] [-C cryptoalg] [-k keyfile] [-u user] net!addr|file|{command} mountpoint [spec]");
 	flags := 0;
 	while((o := arg->opt()) != 0){
 		case o {
@@ -54,8 +54,6 @@ init(ctxt: ref Draw->Context, args: list of string)
 			flags |= Sys->MBEFORE;
 		'c' =>
 			flags |= Sys->MCREATE;
-		'R' =>
-			flags |= Sys->MREADONLY;
 		'C' =>
 			alg = arg->earg();
 		'k' or

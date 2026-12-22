@@ -31,7 +31,7 @@ ptr 400 300 0
 mark swept
 
 # Delete: the gunsight, then button 1, which cancels it
-menu 900 100 154
+menu 900 100 160
 mark delete
 ptr 600 600 1
 ptr 600 600 0

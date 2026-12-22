@@ -94,7 +94,7 @@ LOWAT:	con 1500;	# amount to reduce to after high water
 MAXHIST:	con 100;	# lines kept for ^p and ^n
 
 Name:	con "Shell";
-SHFONT:	con "/fonts/combined/unicode.14.font";
+SHFONT:	con "/fonts/combined/gomono.14.font";
 
 Rdreq: adt
 {
@@ -163,7 +163,7 @@ nhist := 0;
 histpos := -1;
 
 # the theme's colours, as Tk takes them
-c_bg, c_fg, c_hold, c_sel: string;
+c_bg, c_fg, c_hold, c_sel, c_seltext: string;
 
 lastcaret := "";
 themepgrp := -1;
@@ -252,6 +252,86 @@ usage()
 	raise "fail:usage";
 }
 
+# A key Tk acts on itself (Left, End) or a click moves the caret at
+# once, while a character comes back through the keys channel to be
+# typed: type what is queued there before Tk is given the next key or
+# click, or the caret moves before the characters typed ahead of it
+# land (echo abd, Left, c was typed as adcb when the alt took Left
+# before d).
+typeahead(t: ref Tk->Toplevel, keys: chan of string)
+{
+	for(;;) alt {
+	c := <-keys =>
+		typed(t, c);
+	* =>
+		return;
+	}
+}
+
+# A key from the text's <Key> binding.
+typed(t: ref Tk->Toplevel, c: string)
+{
+	char := c[1];
+	if(char == '\\')
+		char = c[2];
+	# a key that is not a character (an arrow, a function key)
+	# goes to a program reading raw, and otherwise types nothing
+	spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
+	# typed where the caret is, in old output too: a line there is
+	# edited in place and sent by selecting it and the menu's send.
+	# Do not move the caret to the command line here (c92b5c73 did,
+	# for a phone with no End key, and took that editing away).
+	if(char != ESC && !spec)
+		cut(t, 1);
+	if(rawon){
+		if(int cmd(t, ".ft.t compare insert >= outpoint")){
+			rawinput[len rawinput] = char;
+			sendinput(t);
+			return;
+		}
+	}
+	if(spec)
+		return;
+	case char {
+	* =>
+		cmd(t, ".ft.t insert insert "+c);
+	'\n' =>
+		addhistory(t);
+		cmd(t, ".ft.t insert insert "+c);
+		sendinput(t);
+	EOT =>
+		cmd(t, ".ft.t insert insert "+c);
+		sendinput(t);
+	'\b' or BSL or BSW =>
+		delinput(t, char);
+	ETX =>
+		cmd(t, ".ft.t delete outpoint end; .ft.t mark set insert end");
+		histpos = -1;
+	FF =>
+		cmd(t, ".ft.t delete 1.0 {outpoint linestart}");
+	DLE =>
+		if(nhist > 0){
+			if(histpos < 0)
+				histpos = nhist;
+			if(histpos > 0)
+				setinputline(t, history[--histpos]);
+		}
+	SO =>
+		if(histpos >= 0){
+			if(++histpos >= nhist){
+				histpos = -1;
+				setinputline(t, "");
+			}else
+				setinputline(t, history[histpos]);
+		}
+	ESC =>
+		setholding(t, !holding);
+	}
+	cmd(t, ".ft.t see insert;update");
+	reportcaret(t);
+	statechanged();
+}
+
 atend(t: ref Tk->Toplevel, w: string): int
 {
 	s := cmd(t, w+" yview");
@@ -325,8 +405,10 @@ main(ctxt: ref Draw->Context, argv: list of string)
 
 	for(;;) alt {
 	c := <-wm.kbd =>
+		typeahead(t, keys);
 		tk->keyboard(t, c);
 	m := <-wm.ptr =>
+		typeahead(t, keys);
 		tk->pointer(t, *m);
 		if(m.buttons)
 			reportcaret(t);
@@ -349,65 +431,7 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		statechanged();
 
 	c := <-keys =>
-		char := c[1];
-		if(char == '\\')
-			char = c[2];
-		# a key that is not a character (an arrow, a function key)
-		# goes to a program reading raw, and otherwise types nothing
-		spec := char >= Keyboard->Spec && char <= Keyboard->Specend;
-		if(char != ESC && !spec)
-			cut(t, 1);
-		if(rawon){
-			if(int cmd(t, ".ft.t compare insert >= outpoint")){
-				rawinput[len rawinput] = char;
-				sendinput(t);
-				break;
-			}
-		}
-		if(spec)
-			break;
-		case char {
-		* =>
-			cmd(t, ".ft.t insert insert "+c);
-		'\n' =>
-			addhistory(t);
-			cmd(t, ".ft.t insert insert "+c);
-			sendinput(t);
-		EOT =>
-			cmd(t, ".ft.t insert insert "+c);
-			sendinput(t);
-		'\b' =>
-			cmd(t, ".ft.t tkTextDelIns -c");
-		BSL =>
-			cmd(t, ".ft.t tkTextDelIns -l");
-		BSW =>
-			cmd(t, ".ft.t tkTextDelIns -w");
-		ETX =>
-			cmd(t, ".ft.t delete outpoint end; .ft.t mark set insert end");
-			histpos = -1;
-		FF =>
-			cmd(t, ".ft.t delete 1.0 {outpoint linestart}");
-		DLE =>
-			if(nhist > 0){
-				if(histpos < 0)
-					histpos = nhist;
-				if(histpos > 0)
-					setinputline(t, history[--histpos]);
-			}
-		SO =>
-			if(histpos >= 0){
-				if(++histpos >= nhist){
-					histpos = -1;
-					setinputline(t, "");
-				}else
-					setinputline(t, history[histpos]);
-			}
-		ESC =>
-			setholding(t, !holding);
-		}
-		cmd(t, ".ft.t see insert;update");
-		reportcaret(t);
-		statechanged();
+		typed(t, c);
 
 	c := <-but1 =>
 		button1 = (c == "pressed");
@@ -589,21 +613,22 @@ loadcolors()
 {
 	lucitheme := load Lucitheme Lucitheme->PATH;
 	if(lucitheme == nil){
-		(c_bg, c_fg, c_hold, c_sel) =
-			("#FFFDF6FF", "#333333FF", "#000099FF", "#B4D5FEFF");
+		(c_bg, c_fg, c_hold, c_sel, c_seltext) =
+			("#FFFFFFFF", "#000000FF", "#000099FF", "#CCCCCCFF", "#000000FF");
 		return;
 	}
 	th := lucitheme->gettheme();
 	c_bg = col(th.editbg);
 	c_fg = col(th.edittext);
 	c_hold = col(th.edithold);
-	c_sel = col(th.menuhilit);
+	c_sel = col(th.selbg);
+	c_seltext = col(th.seltext);
 }
 
 # The text in the theme's colours, as Xenith's body takes them: its
-# text on its background, a selection in menuhilit with the text as
-# it was, and no dimming without the keyboard; edithold while holding
-# (Xenith has no hold).  The text widget is coloured here, not left to
+# text on its background, the theme's selection (selbg, seltext), and
+# no dimming without the keyboard; edithold while holding (Xenith has
+# no hold).  The text widget is coloured here, not left to
 # Tk's defaults, as Tk keeps colours an app sets through a switch.
 setcols(t: ref Tk->Toplevel)
 {
@@ -612,10 +637,10 @@ setcols(t: ref Tk->Toplevel)
 		fgcol = c_hold;
 	cmd(t, ". configure -background "+c_bg);
 	cmd(t, ".ft.t configure -background "+c_bg+" -foreground "+fgcol+
-		" -selectbackground "+c_sel+" -selectforeground "+fgcol);
+		" -selectbackground "+c_sel+" -selectforeground "+c_seltext);
 	# the sel tag is what Tk draws a selection with, and it keeps the
 	# colours it was made with (the first theme's accent) otherwise
-	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+fgcol);
+	cmd(t, ".ft.t tag configure sel -background "+c_sel+" -foreground "+c_seltext);
 }
 
 # The window is done: the shell has gone, and everything that held its
@@ -979,6 +1004,47 @@ paste(t: ref Tk->Toplevel)
 	}else{
 		cmd(t, ".ft.t insert insert '"+snarf);
 		cmd(t, ".ft.t tag add sel insert-"+string len snarf+"chars insert");
+	}
+}
+
+# Delete, delete-line and delete-word take back what was typed, not
+# what a program wrote: they stop at outpoint.  They deleted past it,
+# into the output and the prompt: a phone's Delete pressed once too often
+# cut an error message short, and the command typed after it, glued to
+# the output's line, was never sent.
+delinput(t: ref Tk->Toplevel, char: int)
+{
+	if(cmd(t, ".ft.t compare insert > outpoint") != "1"){
+		# at the output point nothing typed is left to take back;
+		# before it (a tap put the caret in the output) the text is
+		# the user's to change, as it was
+		if(cmd(t, ".ft.t compare insert < outpoint") == "1")
+			deltk(t, char);
+		return;
+	}
+	from := "";
+	case char {
+	BSL =>
+		from = "{insert linestart}";
+	BSW =>
+		from = "{insert -1c wordstart}";
+	}
+	if(from != "" && cmd(t, ".ft.t compare "+from+" < outpoint") == "1"){
+		cmd(t, ".ft.t delete outpoint insert");
+		return;
+	}
+	deltk(t, char);
+}
+
+deltk(t: ref Tk->Toplevel, char: int)
+{
+	case char {
+	'\b' =>
+		cmd(t, ".ft.t tkTextDelIns -c");
+	BSL =>
+		cmd(t, ".ft.t tkTextDelIns -l");
+	BSW =>
+		cmd(t, ".ft.t tkTextDelIns -w");
 	}
 }
 

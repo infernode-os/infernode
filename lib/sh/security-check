@@ -42,17 +42,55 @@ fn readscalar {
 
 echo 'security-check profile='^$profile 'root='^$root
 
-# Strict crypto policy. An explicitly disabled or missing policy is unsafe for
-# a network server; desktops may legitimately operate in classical mode.
-cnsafile=$root^/env/cnsamode
-cnsa=`{readscalar $cnsafile}
-if {~ $cnsa 1 y Y yes YES on ON true TRUE} {
-	pass CRYPTO-CNSA 'strict mode enabled'
+# The crypto state: what a protocol speaks is what its name space holds,
+# and /dis/lib/crypt as built holds CNSA 2.0's pieces alone, the core
+# (/lib/sh/core names them; the legacy pieces are in /dis/legacy/crypt,
+# legacy(2)).  The name space is the setting, so that is what is
+# checked: the record is there, and on a running machine (root /) the
+# four directories hold, in this shell's name space, exactly the pieces
+# it names.
+if {! ftest -f $root^/lib/sh/core} {
+	fail CRYPTO-CNSA 'no /lib/sh/core: no record of the core'
 } {
-	if {~ $profile server agent} {
-		fail CRYPTO-CNSA 'strict mode is not enabled'
+	if {~ $root ''} {
+		corewant=`{grep '^corepieces=' /lib/sh/core | tr -d '()' | sed 's/^corepieces=//' | tr ' ' '
+' | sort}
+		corehave=`{ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto >[2] /dev/null | sed -n 's;^/dis/lib/crypt/(.*)\.dis$;\1;p' | sort}
+		if {~ $"corehave $"corewant} {
+			pass CRYPTO-CNSA '/dis/lib/crypt holds the core''s '^$#corehave^' pieces alone (/lib/sh/core)'
+		} {
+			fail CRYPTO-CNSA '/dis/lib/crypt does not hold the core alone here (/lib/sh/core): it holds '^$"corehave
+		}
 	} {
-		warn CRYPTO-CNSA 'strict mode is not enabled'
+		pass CRYPTO-CNSA 'the tree has /lib/sh/core'
+	}
+}
+
+# Every process of the running machine against the record: one in the
+# core has nothing bound or mounted on /dis/lib/crypt or beneath it;
+# one with the legacy tree's directories bound after the core's four
+# (legacy(2)) is a module /lib/sh/core lists as an exception; anything
+# else there fails.  A process can change its own name space: this is
+# what an operator reads to see that none has, beyond what the record
+# allows.
+if {~ $root '' && ftest -f /lib/sh/core} {
+	exc=`{grep '^exceptions=' /lib/sh/core | tr -d '()' | sed 's/^exceptions=//'}
+	ncore=()
+	nexc=()
+	nbad=()
+	for d in /prog/* {
+		if {ftest -f $d/ns} {
+			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
+			if {! ~ $#r 0} {
+				c=${hd $r}
+				if {~ $c core} { ncore=($ncore x) }
+				if {~ $c exception} { nexc=($nexc x) }
+				if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
+			}
+		}
+	}
+	if {~ $#nbad 0} {
+		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions'
 	}
 }
 

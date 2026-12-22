@@ -5,7 +5,6 @@ implement Wc;
 # Bugs:
 #	The only white space characters recognized are ' ', '\t' and '\n', even though
 #	ISO 10646 has many more blanks scattered through it.
-#	Should count characters that cannot occur in any rune (hex f0-ff) separately.
 #	Should count non-canonical runes (e.g. hex c1,80 instead of hex 40).
 #
 
@@ -99,12 +98,13 @@ report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
 # following table.  If we're not in statesp or statewd when done, the
 # file ends with a partial rune.
 #        |                character
-#  state |09,20| 0a  |00-7f|80-bf|c0-df|e0-ef|f0-ff
-# -------+-----+-----+-----+-----+-----+-----+-----
-# statesp|ASP  |ASPN |AWDW |AWDWX|AC2W |AC3W |AWDWX
-# statewd|ASP  |ASPN |AWD  |AWDX |AC2  |AC3  |AWDX
-# statec2|ASPX |ASPNX|AWDX |AWDR |AC2X |AC3X |AWDX
-# statec3|ASPX |ASPNX|AWDX |AC2R |AC2X |AC3X |AWDX
+#  state |09,20| 0a  |00-7f|80-bf|c0-df|e0-ef|f0-f4|f5-ff
+# -------+-----+-----+-----+-----+-----+-----+-----+-----
+# statesp|ASP  |ASPN |AWDW |AWDWX|AC2W |AC3W |AC4W |AWDWX
+# statewd|ASP  |ASPN |AWD  |AWDX |AC2  |AC3  |AC4  |AWDX
+# statec2|ASPX |ASPNX|AWDX |AWDR |AC2X |AC3X |AC4X |AWDX
+# statec3|ASPX |ASPNX|AWDX |AC2R |AC2X |AC3X |AC4X |AWDX
+# statec4|ASPX |ASPNX|AWDX |AC3R |AC2X |AC3X |AC4X |AWDX
 #
 			# actions
 	AC2,		# enter statec2
@@ -112,8 +112,12 @@ report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
 	AC2W,		# enter statec2, count a word
 	AC2X,		# enter statec2, count a bad rune
 	AC3,		# enter statec3
+	AC3R,		# enter statec3, don't count a rune
 	AC3W,		# enter statec3, count a word
 	AC3X,		# enter statec3, count a bad rune
+	AC4,		# enter statec4
+	AC4W,		# enter statec4, count a word
+	AC4X,		# enter statec4, count a bad rune
 	ASP,		# enter statesp
 	ASPN,		# enter statesp, count a newline
 	ASPNX,		# enter statesp, count a newline, count a bad rune
@@ -156,7 +160,7 @@ AC2W, AC2W, AC2W, AC2W, AC2W, AC2W, AC2W, AC2W,	# d0-d7
 AC2W, AC2W, AC2W, AC2W, AC2W, AC2W, AC2W, AC2W,	# d8-df
 AC3W, AC3W, AC3W, AC3W, AC3W, AC3W, AC3W, AC3W,	# e0-e7
 AC3W, AC3W, AC3W, AC3W, AC3W, AC3W, AC3W, AC3W,	# e8-ef
-AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,# f0-f7
+AC4W, AC4W, AC4W, AC4W, AC4W, AWDWX, AWDWX, AWDWX,	# f0-f7
 AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,AWDWX,# f8-ff
 };
 statewd := array[256] of {	# looking for the next character in a word
@@ -190,7 +194,7 @@ AC2,  AC2,  AC2,  AC2,  AC2,  AC2,  AC2,  AC2,	# d0-d7
 AC2,  AC2,  AC2,  AC2,  AC2,  AC2,  AC2,  AC2,	# d8-df
 AC3,  AC3,  AC3,  AC3,  AC3,  AC3,  AC3,  AC3,	# e0-e7
 AC3,  AC3,  AC3,  AC3,  AC3,  AC3,  AC3,  AC3,	# e8-ef
-AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f0-f7
+AC4,  AC4,  AC4,  AC4,  AC4,  AWDX, AWDX, AWDX,	# f0-f7
 AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f8-ff
 };
 statec2 := array[256] of {	# looking for 10xxxxxx to complete a rune
@@ -224,7 +228,7 @@ AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d0-d7
 AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d8-df
 AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e0-e7
 AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e8-ef
-AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f0-f7
+AC4X, AC4X, AC4X, AC4X, AC4X, AWDX, AWDX, AWDX,	# f0-f7
 AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f8-ff
 };
 statec3 := array[256] of {	# looking for 10xxxxxx,10xxxxxx to complete a rune
@@ -258,7 +262,41 @@ AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d0-d7
 AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d8-df
 AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e0-e7
 AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e8-ef
-AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f0-f7
+AC4X, AC4X, AC4X, AC4X, AC4X, AWDX, AWDX, AWDX,	# f0-f7
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f8-ff
+};
+statec4 := array[256] of {	# looking for 10xxxxxx,10xxxxxx,10xxxxxx to complete a rune
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 00-07
+AWDX, ASPX, ASPNX,AWDX, AWDX, AWDX, AWDX, AWDX,	# 08-0f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 10-17
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 18-1f
+ASPX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 20-27
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 28-2f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 30-37
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 38-3f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 40-47
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 48-4f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 50-57
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 58-5f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 60-67
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 68-6f
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 70-77
+AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# 78-7f
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# 80-87
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# 88-8f
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# 90-97
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# 98-9f
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# a0-a7
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# a8-af
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# b0-b7
+AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R, AC3R,	# b8-bf
+AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# c0-c7
+AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# c8-cf
+AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d0-d7
+AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X, AC2X,	# d8-df
+AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e0-e7
+AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X, AC3X,	# e8-ef
+AC4X, AC4X, AC4X, AC4X, AC4X, AWDX, AWDX, AWDX,	# f0-f7
 AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX, AWDX,	# f8-ff
 };
 buf := array[NBUF] of byte;
@@ -281,8 +319,12 @@ count(f: ref Sys->FD, name: string)
 			int AC2W =>  state = statec2; nword++;
 			int AC2X =>  state = statec2;          nbadr++;
 			int AC3 =>   state = statec3;
+			int AC3R =>  state = statec3; nchar--;
 			int AC3W =>  state = statec3; nword++;
 			int AC3X =>  state = statec3;          nbadr++;
+			int AC4 =>   state = statec4;
+			int AC4W =>  state = statec4; nword++;
+			int AC4X =>  state = statec4;          nbadr++;
 			int ASP =>   state = statesp;
 			int ASPN =>  state = statesp; nline++;
 			int ASPNX => state = statesp; nline++; nbadr++;

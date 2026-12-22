@@ -1,13 +1,13 @@
 implement LoginTest;
 
 #
-# login(2) against a real auth/logind over loopback TCP: the client and
-# the signer each in an environment of their own, so each can be in CNSA
-# mode (/env/cnsamode) or not. In CNSA mode the client offers suite 2
-# (AES-256-GCM's stream, SHA-384, ML-KEM-1024, a group of 3072 bits) and a signer in
-# CNSA mode refuses suite 1. The signer's files are made here, in a name
-# space of the test's own: /keydb/signerkey and /mnt/keys/<user>/secret
-# (the password's SHA-256) and expire, as keyfs(4) serves them.
+# login(2) against a real auth/logind over loopback TCP. There is one
+# suite (suite 2: AES-256-GCM's stream, SHA-384, ML-KEM-1024, a group of
+# 3072 bits) and an ML-DSA-87 signer's key: what was CNSA mode is the
+# one form, and a signer refuses suite 1 (ChaCha20, ML-KEM-768). The
+# signer's files are made here, in a name space of the test's own:
+# /keydb/signerkey and /mnt/keys/<user>/secret and expire, as keyfs(4)
+# serves them.
 #
 # The exchange is login(6)'s version 3, and the second half of this file
 # is about what the exchange before it gave away. It has clients and
@@ -110,17 +110,6 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
-setcnsa(on: int)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd == nil)
-		return;
-	if(on)
-		sys->fprint(fd, "1");
-	else
-		sys->fprint(fd, "0");
-}
-
 writefile(name: string, data: array of byte): int
 {
 	fd := sys->create(name, Sys->OWRITE, 8r600);
@@ -199,9 +188,8 @@ setup(): string
 	csk := load Command "/dis/auth/createsignerkey.dis";
 	if(csk == nil)
 		return sys->sprint("can't load createsignerkey: %r");
-	setcnsa(0);
 	{
-		csk->init(nil, "createsignerkey" :: "-a" :: "ed25519" :: "-f" :: "/keydb/signerkey" :: "signer" :: nil);
+		csk->init(nil, "createsignerkey" :: "-f" :: "/keydb/signerkey" :: "signer" :: nil);
 	} exception e {
 	"*" =>
 		return "createsignerkey: " + e;
@@ -209,24 +197,22 @@ setup(): string
 	(ok, nil) := sys->stat("/keydb/signerkey");
 	if(ok < 0)
 		return sys->sprint("no signer key made: %r");
-	# and a CNSA signer's key (ML-DSA-87, SHA-384, 3072 bits), which a
-	# logind in CNSA mode has in place of the other
-	cnsakey = d + "/cnsakey";
-	{
-		csk->init(nil, "createsignerkey" :: "-c" :: "-f" :: cnsakey :: "signer" :: nil);
-	} exception e {
-	"*" =>
-		return "createsignerkey -c: " + e;
-	}
-	(ok, nil) = sys->stat(cnsakey);
-	if(ok < 0)
-		return sys->sprint("no CNSA signer key made: %r");
+	# and an Ed25519 signer's key (SHA-256, 2048 bits), which
+	# createsignerkey no longer makes and a signer no longer signs with
+	edkey = d + "/edkey";
+	esk := kr->genSK("ed25519", "signer", 0);
+	epk := kr->sktopk(esk);
+	eb := array of byte kr->pktostr(epk);
+	(p14, nil) := xgroup(14);
+	ecert := kr->sign(esk, 0, kr->sha256(eb, len eb, nil, nil), "sha256");
+	if(kr->writeauthinfo(edkey, ref Keyring->Authinfo(esk, epk, ecert, epk, IPint.inttoip(2), p14)) < 0)
+		return sys->sprint("can't write %s: %r", edkey);
 	return nil;
 }
 
-cnsakey: string;
+edkey: string;
 
-# how a signer is run: in CNSA mode or not, and with the other mode's key
+# a signer run with the Ed25519 key in place of its own
 Otherkey: con 2;
 
 # Keyring's messages hold so much (4096 bytes, keyring.c's Maxmsg), and
@@ -248,8 +234,9 @@ bigmsgs(): int
 	return got == s;
 }
 
-# A CNSA login that got no certificate because one does not fit a
-# message is skipped, having said so; any other failure is one.
+# A login with an ML-DSA-87 signer: a CNSA key file.  One that got no
+# certificate because one does not fit a message is skipped, having
+# said so; any other failure is one.
 cnsaloggedin(t: ref T, what: string, err: string, info: ref Keyring->Authinfo)
 {
 	if(info == nil && !bigmsgs()){
@@ -264,20 +251,18 @@ cnsaloggedin(t: ref T, what: string, err: string, info: ref Keyring->Authinfo)
 }
 
 #
-# One logind, in an environment of its own with cnsamode as given, on
-# a loopback port; its address is sent on addrc, or nil and why.
+# One logind, in an environment of its own, on a loopback port (with
+# the Ed25519 key if flags has Otherkey); its address is sent on addrc,
+# or nil and why.
 #
-serve(cnsa: int, addrc: chan of string)
+serve(flags: int, addrc: chan of string)
 {
 	args := logindargs;
 	sys->pctl(Sys->FORKENV|Sys->FORKNS|Sys->NEWPGRP, nil);
-	other := cnsa & Otherkey;
-	cnsa &= 1;
-	setcnsa(cnsa);
-	if(cnsa != 0 && !other || cnsa == 0 && other)
-		if(sys->bind(cnsakey, "/keydb/signerkey", Sys->MREPL) < 0){
+	if(flags & Otherkey)
+		if(sys->bind(edkey, "/keydb/signerkey", Sys->MREPL) < 0){
 			addrc <-= nil;
-			addrc <-= sys->sprint("can't bind the CNSA key: %r");
+			addrc <-= sys->sprint("can't bind the Ed25519 key: %r");
 			return;
 		}
 	(ok, c) := sys->announce("tcp!127.0.0.1!0");
@@ -316,23 +301,27 @@ serve(cnsa: int, addrc: chan of string)
 logindargs: list of string;	# what the next logind is started with
 
 #
-# A login with cnsamode as given on each side; the error, or nil and
-# the Authinfo.
+# A login, the signer run with flags; the error, or nil and the Authinfo.
 #
-dologin(t: ref T, clientcnsa, servercnsa: int, password: string): (string, ref Keyring->Authinfo)
+dologin(t: ref T, flags: int, password: string): (string, ref Keyring->Authinfo)
 {
-	return userlogin(t, User, clientcnsa, servercnsa, password);
+	return keylogin(t, User, flags, password);
 }
 
-userlogin(t: ref T, user: string, clientcnsa, servercnsa: int, password: string): (string, ref Keyring->Authinfo)
+userlogin(t: ref T, user: string, password: string): (string, ref Keyring->Authinfo)
+{
+	return keylogin(t, user, 0, password);
+}
+
+keylogin(t: ref T, user: string, flags: int, password: string): (string, ref Keyring->Authinfo)
 {
 	addrc := chan of string;
-	spawn serve(servercnsa, addrc);
+	spawn serve(flags, addrc);
 	addr := <-addrc;
 	if(addr == nil)
 		t.fatal("serve: " + <-addrc);
 	res := chan of (string, ref Keyring->Authinfo);
-	spawn client(user, clientcnsa, password, addr, res);
+	spawn client(user, password, addr, res);
 	timeout := chan of int;
 	spawn sleeper(timeout, 30000);
 	alt {
@@ -344,10 +333,9 @@ userlogin(t: ref T, user: string, clientcnsa, servercnsa: int, password: string)
 	return (nil, nil);
 }
 
-client(user: string, cnsa: int, password, addr: string, res: chan of (string, ref Keyring->Authinfo))
+client(user: string, password, addr: string, res: chan of (string, ref Keyring->Authinfo))
 {
 	sys->pctl(Sys->FORKENV, nil);
-	setcnsa(cnsa);
 	(err, info) := login->login(user, password, addr);
 	res <-= (err, info);
 }
@@ -393,52 +381,48 @@ certsum(info: ref Keyring->Authinfo): ref Keyring->DigestState
 
 testPlain(t: ref T)
 {
-	(err, info) := dologin(t, 0, 0, Password);
-	loggedin(t, "neither in CNSA mode (ChaCha20-Poly1305)", err, info);
+	(err, info) := dologin(t, 0, Password);
+	cnsaloggedin(t, "a login (AES-256-GCM, an ML-DSA-87 signer)", err, info);
 }
 
+# What was CNSA mode is the default: both ends as they were in it.
 testCNSABoth(t: ref T)
 {
-	(err, info) := dologin(t, 1, 1, Password);
-	cnsaloggedin(t, "both in CNSA mode (AES-256-GCM, an ML-DSA-87 signer)", err, info);
+	(err, info) := dologin(t, 0, Password);
+	cnsaloggedin(t, "the one suite and an ML-DSA-87 signer", err, info);
+	if(info != nil)
+		t.asserteq(info.p.bits(), 3072, "the signer's group has 3072 bits");
 }
 
-# A client in CNSA mode takes a certificate from a CNSA signer's key
-# alone, whatever mode the signer is in: it took one from an Ed25519
-# signer, the suite being all it asked about.
+# A client takes a certificate from a CNSA signer's key alone: it took
+# one from an Ed25519 signer, the suite being all it asked about.
 testCNSAClient(t: ref T)
 {
-	(err, info) := dologin(t, 1, 0, Password);
-	t.assert(info == nil, "a CNSA client gets nothing from an Ed25519 signer not in CNSA mode");
-	t.assert(err != nil && contains(err, "ML-DSA-87"), "and says what it takes: " + err);
-	(err, info) = dologin(t, 1, 0|Otherkey, Password);
-	cnsaloggedin(t, "a CNSA client, an ML-DSA-87 signer not in CNSA mode", err, info);
+	(err, info) := dologin(t, Otherkey, Password);
+	t.assert(info == nil, "a client gets nothing from an Ed25519 signer");
+	t.assert(err != nil, "and is told why: " + err);
 }
 
-# A signer in CNSA mode signs with a CNSA key or not at all: it signed
-# with whatever /keydb/signerkey held.
+# A signer signs with a CNSA key or not at all: it signed with whatever
+# /keydb/signerkey held.
 testCNSASignerKey(t: ref T)
 {
-	(err, info) := dologin(t, 1, 1|Otherkey, Password);
-	t.assert(info == nil, "a signer in CNSA mode with an Ed25519 key gives nothing");
+	(err, info) := dologin(t, Otherkey, Password);
+	t.assert(info == nil, "a signer with an Ed25519 key gives nothing");
 	t.assert(err != nil && contains(err, "not CNSA's"), "and says its key is not CNSA's: " + err);
-	(err, info) = dologin(t, 0, 1|Otherkey, Password);
-	t.assert(info == nil, "to a client not in the mode either");
 }
 
+# A signer refuses suite 1 (ChaCha20, ML-KEM-768), saying why.
 testCNSAServerRefuses(t: ref T)
 {
-	(err, info) := dologin(t, 0, 1, Password);
-	t.assert(info == nil, "a signer in CNSA mode gives a client not in it nothing");
-	t.assert(err != nil && contains(err, "CNSA mode"), "and says why: " + err);
+	(cv, err) := begin(logind(t), User, Chacha, nil);
+	t.assert(cv == nil, "a signer gives a client offering ChaCha20 no reply");
+	t.assert(err != nil && contains(err, "ChaCha20 and ML-KEM-768 logins are refused"), "and says why: " + err);
 }
 
 testWrongPassword(t: ref T)
 {
-	(err, info) := dologin(t, 1, 1, "correct horse battery stapler");
-	t.assert(info == nil, "a wrong password in CNSA mode gives nothing");
-	t.assert(err != nil && contains(err, "incorrect"), "and says the secret is incorrect: " + err);
-	(err, info) = dologin(t, 0, 0, "correct horse battery stapler");
+	(err, info) := dologin(t, 0, "correct horse battery stapler");
 	t.assert(info == nil, "a wrong password gives nothing");
 	t.assert(err != nil && contains(err, "incorrect"), "and says the secret is incorrect: " + err);
 }
@@ -463,7 +447,7 @@ refusalwords(err: string): string
 wrongs(t: ref T, user: string, n: int, what: string)
 {
 	for(i := 0; i < n; i++){
-		(err, info) := userlogin(t, user, 0, 0, Wrong);
+		(err, info) := userlogin(t, user, Wrong);
 		if(info != nil || err == nil || throttled(err)){
 			t.fatal(sys->sprint("%s: wrong password %d of %d as %s: want it refused as wrong, got %q", what, i+1, n, user, err));
 			return;
@@ -492,7 +476,7 @@ testStaleLock(t: ref T)
 	if(sys->wstat(lf, nd) < 0)
 		t.fatal(sys->sprint("can't date %s: %r", lf));
 	t0 := sys->millisec();
-	(err, info) := userlogin(t, User, 0, 0, Password);
+	(err, info) := userlogin(t, User, Password);
 	ms := sys->millisec() - t0;
 	userloggedin(t, User, "a lock left behind, dated tomorrow", err, info);
 	t.assert(ms < 8000, sys->sprint("in %d ms", ms));
@@ -502,7 +486,7 @@ testStaleLock(t: ref T)
 	# and the form before, which held nothing
 	fd = sys->create(lf, Sys->OWRITE, 8r600);
 	fd = nil;
-	(err, info) = userlogin(t, User, 0, 0, Password);
+	(err, info) = userlogin(t, User, Password);
 	userloggedin(t, User, "an empty lock left behind", err, info);
 	sys->remove(lf);
 }
@@ -516,21 +500,21 @@ testIdle(t: ref T)
 	sys->remove("/keydb/loginfail");
 	base := loginds();
 	logindargs = "-i" :: "2" :: "-n" :: string (base+2) :: nil;
-	a1 := logind(t, 0);
-	a2 := logind(t, 0);
-	a3 := logind(t, 0);
-	a4 := logind(t, 0);
+	a1 := logind(t);
+	a2 := logind(t);
+	a3 := logind(t);
+	a4 := logind(t);
 	logindargs = nil;
 
 	# two clients that connect and then say nothing more
-	(c1, e1) := begin(a1, User, Chacha, nil);
-	(c2, e2) := begin(a2, User, Chacha, nil);
+	(c1, e1) := begin(a1, User, Aesgcm, nil);
+	(c2, e2) := begin(a2, User, Aesgcm, nil);
 	if(c1 == nil || c2 == nil)
 		t.fatal("can't begin two logins: " + e1 + " " + e2);
 	t.asserteq(loginds(), base+2, "two loginds wait for their clients");
 
 	# a third, while they wait, is refused: busy
-	(c3, e3) := begin(a3, User, Chacha, nil);
+	(c3, e3) := begin(a3, User, Aesgcm, nil);
 	t.assert(c3 == nil && contains(e3, "busy"), "a third login while two wait is told the service is busy: " + e3);
 
 	# and the two are hung up on when they have said nothing for two seconds
@@ -547,7 +531,7 @@ testIdle(t: ref T)
 		sys->sleep(100);
 	t.asserteq(loginds(), base, "their loginds are gone");
 	sys->remove("/keydb/loginfail");
-	(c4, e4) := begin(a4, User, Chacha, nil);
+	(c4, e4) := begin(a4, User, Aesgcm, nil);
 	if(c4 == nil)
 		t.fatal("a login once they are gone: " + e4);
 	(err, info) := finish(c4, Password);
@@ -600,19 +584,19 @@ carolrefusal: string;	# testLockout's refusal, for testUnknownName
 testLockout(t: ref T)
 {
 	wrongs(t, "carol", Maxfail, "to the threshold");
-	(err, info) := userlogin(t, "carol", 0, 0, Password);
+	(err, info) := userlogin(t, "carol", Password);
 	t.assert(info == nil, "past the threshold the right password gives nothing");
 	t.assert(throttled(err), "and is refused by the throttle: " + err);
 	t.assert(contains(err, "retry in "), "saying when to retry: " + err);
 	carolrefusal = err;
-	(err, info) = userlogin(t, "carol", 1, 1, Wrong);
+	(err, info) = userlogin(t, "carol", Wrong);
 	t.assert(throttled(err), "a wrong password is refused the same while locked: " + err);
 
 	# The cooldown run out (its end put in the past in logind's file):
 	# the right password works again.
 	if(expire(failkey("carol")) < 0)
 		t.fatal(sys->sprint("can't end carol's cooldown in /keydb/loginfail: %r"));
-	(err, info) = userlogin(t, "carol", 0, 0, Password);
+	(err, info) = userlogin(t, "carol", Password);
 	userloggedin(t, "carol", "the cooldown over", err, info);
 }
 
@@ -621,9 +605,9 @@ testBelowThreshold(t: ref T)
 	# Maxfail-1 wrong: the Maxfail-th attempt, the right password, works
 	# and the next is not refused.
 	wrongs(t, "dave", Maxfail-1, "below the threshold");
-	(err, info) := userlogin(t, "dave", 0, 0, Password);
+	(err, info) := userlogin(t, "dave", Password);
 	userloggedin(t, "dave", sys->sprint("after %d wrong passwords", Maxfail-1), err, info);
-	(err, info) = userlogin(t, "dave", 0, 0, Password);
+	(err, info) = userlogin(t, "dave", Password);
 	userloggedin(t, "dave", "the login after it", err, info);
 }
 
@@ -633,21 +617,21 @@ testSuccessResets(t: ref T)
 	# login that works: more than Maxfail attempts not proving the
 	# password in all, so the count must have been cleared between.
 	wrongs(t, "erin", 5, "before a login");
-	(err, info) := userlogin(t, "erin", 0, 0, Password);
+	(err, info) := userlogin(t, "erin", Password);
 	userloggedin(t, "erin", "after 5 wrong passwords", err, info);
 	wrongs(t, "erin", Maxfail-1, "after a login");
-	(err, info) = userlogin(t, "erin", 0, 0, Password);
+	(err, info) = userlogin(t, "erin", Password);
 	userloggedin(t, "erin", "the count cleared by the login before", err, info);
 }
 
 testUnknownName(t: ref T)
 {
 	for(i := 0; i < Maxfail; i++){
-		(err, info) := userlogin(t, "mallory", 0, 0, Password);
+		(err, info) := userlogin(t, "mallory", Password);
 		if(info != nil || err == nil || throttled(err))
 			t.fatal(sys->sprint("login %d of %d as a name with no account: want it refused, not by the throttle; got %q", i+1, Maxfail, err));
 	}
-	(err, info) := userlogin(t, "mallory", 0, 0, Password);
+	(err, info) := userlogin(t, "mallory", Password);
 	t.assert(info == nil, "a name with no account, past the threshold, gives nothing");
 	t.assert(throttled(err), "and is refused by the throttle: " + err);
 
@@ -658,23 +642,21 @@ testUnknownName(t: ref T)
 
 testUnknownLikeWrong(t: ref T)
 {
-	# Each AEAD: a real name with a wrong password, a name with no
+	# A real name with a wrong password, a name with no
 	# account (either password) and an expired entry (the right
 	# password) give the client the same words. frank, oscar, gwen:
 	# none of them near the throttle.
-	for(cnsa := 0; cnsa <= 1; cnsa++){
-		mode := "not in CNSA mode";
-		if(cnsa)
-			mode = "in CNSA mode";
-		(wrong, winfo) := userlogin(t, "frank", cnsa, cnsa, Wrong);
+	{
+		mode := "AES-256-GCM";
+		(wrong, winfo) := userlogin(t, "frank", Wrong);
 		t.assert(winfo == nil, mode + ": a wrong password gives nothing");
 		t.assert(wrong != nil && contains(wrong, "incorrect"), mode + ": a wrong password is incorrect: " + wrong);
-		(none, ninfo) := userlogin(t, "oscar", cnsa, cnsa, Wrong);
+		(none, ninfo) := userlogin(t, "oscar", Wrong);
 		t.assert(ninfo == nil, mode + ": a name with no account gives nothing");
 		t.assertseq(none, wrong, mode + ": a name with no account answered as a wrong password");
-		(none, ninfo) = userlogin(t, "oscar", cnsa, cnsa, Password);
+		(none, ninfo) = userlogin(t, "oscar", Password);
 		t.assertseq(none, wrong, mode + ": whatever password it is given");
-		(exp, einfo) := userlogin(t, Expired, cnsa, cnsa, Password);
+		(exp, einfo) := userlogin(t, Expired, Password);
 		t.assert(einfo == nil, mode + ": an expired entry gives nothing");
 		t.assertseq(exp, wrong, mode + ": an expired entry answered as a wrong password");
 	}
@@ -993,8 +975,12 @@ testVectors(t: ref T)
 		mrho := xkemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho);
 		t.assertseq(hex(mrho), km, what + ": the masked ML-KEM seed");
 		t.assert(eq(xkemmask(suite, gid, "alice", pw, cnonce, snonce, z, mrho), rho), what + ": masked again it is the seed");
-		# and login(2)'s own, which the signer uses
-		t.assertseq(hex(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho)), km, what + ": login(2)'s masked seed");
+		# and login(2)'s own, which the signer uses: suite 1's is refused
+		# (login has one form), the page's answer kept for the record
+		if(suite == Chacha)
+			t.assert(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho) == nil, what + ": login(2) masks nothing for suite 1");
+		else
+			t.assertseq(hex(login->kemmask(suite, gid, "alice", pw, cnonce, snonce, z, rho)), km, what + ": login(2)'s masked seed");
 		hello := xcat(array[] of {byte Version, byte suite}, cnonce);
 		reply := xcat(xcat(array[] of {byte Version, byte suite, byte gid, byte Newform}, snonce), m);
 		share := ramp(5, 3, n+eklen);
@@ -1030,10 +1016,10 @@ testGroups(t: ref T)
 #
 # One logind on a loopback port; its address.
 #
-logind(t: ref T, cnsa: int): string
+logind(t: ref T): string
 {
 	addrc := chan of string;
-	spawn serve(cnsa, addrc);
+	spawn serve(0, addrc);
 	addr := <-addrc;
 	if(addr == nil)
 		t.fatal("serve: " + <-addrc);
@@ -1055,8 +1041,11 @@ Conv: adt {
 };
 
 # A read from a signer or a client that may never answer (the code
-# before waited five minutes for a message that was not coming).
-Readwait: con 10000;
+# before waited five minutes for a message that was not coming).  It
+# bounds a hang, not an answer's time: logsigner works out five
+# 4096-bit exponentiations before it answers, which took more than ten
+# seconds on CI's Intel Macs (Login/Logarithms: "no answer").
+Readwait: con 60000;
 
 getstr(fd: ref Sys->FD): (string, string)
 {
@@ -1226,39 +1215,25 @@ finish(cv: ref Conv, password: string): (string, ref Keyring->Authinfo)
 testManual(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
-	(cv, err) := begin(logind(t, 0), User, Chacha, nil);
-	if(cv == nil)
-		t.fatal("ChaCha20: " + err);
-	t.asserteq(int cv.reply[0], Version, "ChaCha20: the reply's version");
-	t.asserteq(int cv.reply[1], Chacha, "ChaCha20: the reply's suite");
-	t.asserteq(cv.gid, 14, "ChaCha20: group 14");
-	t.asserteq(len cv.reply, 4+Noncelen+256, "ChaCha20: version, suite, group, nonce and a value of len(p) bytes: no tag");
-	t.asserteq(cv.ctlen, 1088, "ChaCha20: ML-KEM-768's ciphertext is expected");
-	info: ref Keyring->Authinfo;
-	(err, info) = finish(cv, Password);
-	loggedin(t, "a client written from login(6), ChaCha20", err, info);
-	if(info != nil && info.p != nil)
-		t.asserteq(info.p.bits(), 2048, "the signer's own p came under the session's keys");
-
-	(cv, err) = begin(logind(t, 1), User, Aesgcm, nil);
+	(cv, err) := begin(logind(t), User, Aesgcm, nil);
 	if(cv == nil)
 		t.fatal("AES-256-GCM: " + err);
+	t.asserteq(int cv.reply[0], Version, "the reply's version");
+	t.asserteq(int cv.reply[1], Aesgcm, "the reply's suite");
 	t.asserteq(cv.gid, 15, "AES-256-GCM: group 15 (3072 bits)");
-	t.asserteq(len cv.reply, 4+Noncelen+384, "AES-256-GCM: the reply's length");
+	t.asserteq(len cv.reply, 4+Noncelen+384, "version, suite, group, nonce and a value of len(p) bytes: no tag");
 	t.asserteq(cv.ctlen, 1568, "AES-256-GCM: ML-KEM-1024's ciphertext is expected (CNSA 2.0)");
-	cnsacv := cv;
-
-	# a signer not in CNSA mode gives a client offering suite 2 no less
-	(cv, err) = begin(logind(t, 0), User, Aesgcm, nil);
-	if(cv == nil)
-		t.fatal("AES-256-GCM, signer not in CNSA mode: " + err);
-	t.asserteq(cv.gid, 15, "AES-256-GCM from a signer not in CNSA mode: still group 15");
-
-	# the signer in CNSA mode has an ML-DSA-87 key (last: it may skip)
-	(err, info) = finish(cnsacv, Password);
+	info: ref Keyring->Authinfo;
+	(err, info) = finish(cv, Password);
 	if(err != nil)
 		info = nil;
 	cnsaloggedin(t, "a client written from login(6), AES-256-GCM", err, info);
+	if(info != nil && info.p != nil)
+		t.asserteq(info.p.bits(), 3072, "the signer's own p came under the session's keys");
+
+	# ChaCha20 and ML-KEM-768 are refused
+	(cv, err) = begin(logind(t), User, Chacha, nil);
+	t.assert(cv == nil && contains(err, "ChaCha20 and ML-KEM-768 logins are refused"), "a client offering ChaCha20 is refused: " + err);
 }
 
 # the count /keydb/loginfail has for name; 0 if none
@@ -1334,7 +1309,7 @@ testNoPassword(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
 	auditlines = nil;
-	(p, n) := xgroup(14);
+	(p, n) := xgroup(15);
 	one := IPint.inttoip(1);
 	vals := array[] of {
 		("0", IPint.inttoip(0), IPint.inttoip(0)),
@@ -1342,12 +1317,12 @@ testNoPassword(t: ref T)
 		("p-1", p.sub(one), one),
 		("p", p, IPint.inttoip(0)),
 		("p+1", p.add(one), one),
-		("2^2048-1", one.shl(8*n).sub(one), one),
+		("2^3072-1", one.shl(8*n).sub(one), one),
 	};
 	zeros := array[Keyring->SHA256dlen] of {* => byte 0};
 	for(i := 0; i < len vals; i++){
 		(what, v, secret) := vals[i];
-		(cv, err) := begin(logind(t, 0), "judy", Chacha, nil);
+		(cv, err) := begin(logind(t), "judy", Aesgcm, nil);
 		if(cv == nil)
 			t.fatal(what + ": " + err);
 		y := xbe(v, n);
@@ -1363,7 +1338,7 @@ testNoPassword(t: ref T)
 	t.assert(!nowaudited("authok"), "no certificate was recorded as issued");
 
 	# a message that is no value and key is refused, not left waiting
-	(cv, err) := begin(logind(t, 0), "judy", Chacha, nil);
+	(cv, err) := begin(logind(t), "judy", Aesgcm, nil);
 	if(cv == nil)
 		t.fatal("short message: " + err);
 	kr->putbytearray(cv.c.dfd, array of byte "!!!", 3);
@@ -1372,40 +1347,37 @@ testNoPassword(t: ref T)
 
 	# a value in range, its exponent known, and no password: refused as
 	# a wrong password is, with nothing made from the secret sent
-	(cv, err) = begin(logind(t, 0), "judy", Chacha, nil);
+	(cv, err) = begin(logind(t), "judy", Aesgcm, nil);
 	if(cv == nil)
 		t.fatal("2: " + err);
 	y := xbe(IPint.inttoip(2), n);
 	(msg, dk) := share(cv, zeros, y, xbe(one, n));
 	kr->putbytearray(cv.c.dfd, msg, len msg);
 	(ct, nil) := getbytes(cv.c.dfd);
-	t.asserteq(len ct, cv.ctlen, "a value in range is sent the ML-KEM ciphertext, of ML-KEM-768's length");
-	(cproof, nil, nil) := xkeys(Chacha, "judy", zeros, cv.hello, cv.reply, msg, ct, xbe(one, n), xdecaps(Chacha, dk, ct));
+	t.asserteq(len ct, cv.ctlen, "a value in range is sent the ML-KEM ciphertext, of ML-KEM-1024's length");
+	(cproof, nil, nil) := xkeys(Aesgcm, "judy", zeros, cv.hello, cv.reply, msg, ct, xbe(one, n), xdecaps(Aesgcm, dk, ct));
 	kr->putbytearray(cv.c.dfd, cproof, len cproof);
 	(b, e) = getbytes(cv.c.dfd);
 	t.assert(b == nil && e != nil && contains(e, "name or secret incorrect"), "a value in range and no password: " + e);
 	t.assert(audited("logind authfail user=judy reason=secret"), "a proof that is not one is recorded");
 	t.asserteq(counted("judy"), len vals+2, "all of them counted");
 
-	# AES-256-GCM, a signer in CNSA mode
-	(cv, err) = begin(logind(t, 1), "judy", Aesgcm, nil);
+	# the value and an ML-KEM-1024 key
+	(cv, err) = begin(logind(t), "judy", Aesgcm, nil);
 	if(cv == nil)
-		t.fatal("CNSA: " + err);
+		t.fatal("1: " + err);
 	y = xbe(one, cv.n);
 	(msg, nil) = share(cv, zeros, y, y);
-	t.asserteq(len msg, cv.n+1568, "CNSA mode: the value and an ML-KEM-1024 key");
-	kr->putbytearray(cv.c.dfd, msg, len msg);
-	(b, e) = getbytes(cv.c.dfd);
-	t.assert(b == nil && e != nil && contains(e, "bad Diffie-Hellman value"), "CNSA mode: a client sending 1 is refused: " + e);
+	t.asserteq(len msg, cv.n+1568, "the value and an ML-KEM-1024 key");
 
 	# a key that is no ML-KEM key (its coefficients at q and past it,
 	# which FIPS 203's check refuses) is refused, counted, and given no
 	# ciphertext, whatever the password
 	sys->remove("/keydb/loginfail");
 	auditlines = nil;
-	for(suite := Chacha; suite <= Aesgcm; suite++){
+	for(suite := Aesgcm; suite <= Aesgcm; suite++){
 		what := sys->sprint("suite %d", suite);
-		(cv, err) = begin(logind(t, suite-1), "judy", suite, nil);
+		(cv, err) = begin(logind(t), "judy", suite, nil);
 		if(cv == nil)
 			t.fatal("bad key, " + what + ": " + err);
 		r1 := IPint.random(0, 256).add(IPint.inttoip(2));
@@ -1438,7 +1410,7 @@ testOffline(t: ref T)
 	for(i := 0; i < N; i++){
 		if(i%8 == 0)
 			sys->remove("/keydb/loginfail");
-		(cv, err) := begin(logind(t, 0), "heidi", Chacha, nil);
+		(cv, err) := begin(logind(t), "heidi", Aesgcm, nil);
 		if(cv == nil)
 			t.fatal(sys->sprint("connection %d: %s", i, err));
 		if(len cv.reply != 4+Noncelen+cv.n)
@@ -1468,16 +1440,16 @@ testOffline(t: ref T)
 testReplay(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
-	hello := xcat(array[] of {byte Version, byte Chacha}, ramp(3, 9, Noncelen));
-	(cv1, e1) := begin(logind(t, 0), "ivan", Chacha, hello);
-	(cv2, e2) := begin(logind(t, 0), "ivan", Chacha, hello);
+	hello := xcat(array[] of {byte Version, byte Aesgcm}, ramp(3, 9, Noncelen));
+	(cv1, e1) := begin(logind(t), "ivan", Aesgcm, hello);
+	(cv2, e2) := begin(logind(t), "ivan", Aesgcm, hello);
 	if(cv1 == nil || cv2 == nil)
 		t.fatal("replay: " + e1 + " " + e2);
 	t.assert(!eq(cv1.reply[4:4+Noncelen], cv2.reply[4:4+Noncelen]), "the signer's nonce is fresh for each reply");
 	zero := array[cv1.n] of {* => byte 0};
 	pw := xsecret("ivan", Password);
-	k1 := xmask(Chacha, cv1.gid, "ivan", pw, hello[2:], cv1.reply[4:4+Noncelen], zero);
-	k2 := xmask(Chacha, cv2.gid, "ivan", pw, hello[2:], cv2.reply[4:4+Noncelen], zero);
+	k1 := xmask(Aesgcm, cv1.gid, "ivan", pw, hello[2:], cv1.reply[4:4+Noncelen], zero);
+	k2 := xmask(Aesgcm, cv2.gid, "ivan", pw, hello[2:], cv2.reply[4:4+Noncelen], zero);
 	t.assert(!eq(k1, k2), "one hello sent twice gets two keystreams");
 	# and each reply is the signer's value under its own
 	t.assert(inrange(unmask(cv1, Password), cv1.p) && inrange(unmask(cv2, Password), cv2.p), "each unmasks to a value in range");
@@ -1514,7 +1486,7 @@ testBadNames(t: ref T)
 		what := sys->sprint("%q", string names[i]);
 		if(len names[i] > 64)
 			what = sys->sprint("a name of %d bytes", len names[i]);
-		(c, err) := rawdial(logind(t, 0));
+		(c, err) := rawdial(logind(t));
 		if(c == nil)
 			t.fatal(what + ": " + err);
 		kr->putbytearray(c.dfd, names[i], len names[i]);
@@ -1525,7 +1497,7 @@ testBadNames(t: ref T)
 	t.assert(ok < 0, "and no count is made for any of them");
 	t.assert(audited("logind authfail user=carol/. reason=badname"), "each is recorded");
 	t.assert(audited("logind authfail user=carol%09x reason=badname"), "as one value of its record, whatever is in it");
-	(err, info) := userlogin(t, "carol/.", 0, 0, Password);
+	(err, info) := userlogin(t, "carol/.", Password);
 	t.assert(info == nil && err != nil && contains(err, "bad user name"), "login(2) refuses such a name itself: " + err);
 }
 
@@ -1615,8 +1587,8 @@ ownparams(c: ref Sys->Connection, arg: string): string
 		return "no hello";
 	suite := int hello[1];
 	version := Version;
-	gid := 14;
-	n := 256;
+	gid := 15;
+	n := 384;
 	form := Newform;
 	case arg {
 	"group2" =>
@@ -1636,11 +1608,12 @@ ownparams(c: ref Sys->Connection, arg: string): string
 		form = 0;
 	"form1" =>
 		form = Oldform;
-		gid = 15;	# what a CNSA client takes
-		n = 384;
 	"suite" =>
 		suite = 3 - suite;
 	"group14" =>
+		gid = 14;
+		n = 256;
+	"group15" =>
 		;
 	}
 	reply := xcat(xcat(array[] of {byte version, byte suite, byte gid, byte form}, randombytes(Noncelen)), randombytes(n));
@@ -1717,8 +1690,8 @@ pwsigner(c: ref Sys->Connection, arg: string): string
 	if(ssl->secret(c, secretin, secretout) != nil || sys->fprint(c.cfd, "alg aes_256_gcm") < 0)
 		return "can't seal";
 	keyfile := "/keydb/signerkey";
-	if(arg == "cnsakey" || arg == "cnsakey256")
-		keyfile = cnsakey;
+	if(arg == "edkey")
+		keyfile = edkey;
 	info := kr->readauthinfo(keyfile);
 	if(info == nil)
 		return "no signer key";
@@ -1748,22 +1721,22 @@ pwsigner(c: ref Sys->Connection, arg: string): string
 		kr->putstring(c.dfd, "not a certificate");
 	"othercert" =>
 		# a certificate, but by a key that is not the one just sent
-		other := kr->genSK("ed25519", "signer", 0);
-		kr->putstring(c.dfd, kr->certtostr(kr->sign(other, 0, kr->sha256(b, len b, nil, nil), "sha256")));
-	"cnsakey" =>
-		kr->putstring(c.dfd, kr->certtostr(kr->sign(info.mysk, 0, kr->sha384(b, len b, nil, nil), "sha384")));
-	* =>
+		other := kr->genSK("mldsa87", "signer", 0);
+		kr->putstring(c.dfd, kr->certtostr(kr->sign(other, 0, kr->sha384(b, len b, nil, nil), "sha384")));
+	"cert256" or "edkey" =>
 		kr->putstring(c.dfd, kr->certtostr(kr->sign(info.mysk, 0, kr->sha256(b, len b, nil, nil), "sha256")));
+	* =>
+		kr->putstring(c.dfd, kr->certtostr(kr->sign(info.mysk, 0, kr->sha384(b, len b, nil, nil), "sha384")));
 	}
 	return "sent a certificate";
 }
 
-# login(2), cnsamode as given, against a signer of the test's own
-fakelogin(t: ref T, script: ref fn(c: ref Sys->Connection, arg: string): string, arg: string, cnsa: int): (string, ref Keyring->Authinfo, string)
+# login(2) against a signer of the test's own
+fakelogin(t: ref T, script: ref fn(c: ref Sys->Connection, arg: string): string, arg: string): (string, ref Keyring->Authinfo, string)
 {
 	(addr, resc) := fakesigner(t, script, arg);
 	res := chan of (string, ref Keyring->Authinfo);
-	spawn client(User, cnsa, Password, addr, res);
+	spawn client(User, Password, addr, res);
 	timeout := chan of int;
 	spawn sleeper(timeout, 30000);
 	alt {
@@ -1785,37 +1758,34 @@ fakelogin(t: ref T, script: ref fn(c: ref Sys->Connection, arg: string): string,
 #
 # The client took alpha and p from whoever answered, with no floor: a
 # relay sent p = 2 and was the signer.  The groups are now login(6)'s,
-# named by number, and a client takes one on its list, of the size its
-# mode asks.
+# named by number, and a client takes one on its list, of 3072 bits or
+# more.
 #
 testOwnParams(t: ref T)
 {
 	cases := array[] of {
-		("group2", 0, "group 2"),
-		("group0", 0, "group 0"),
-		("p=2", 0, "length of its group"),
-		("version1", 0, "not login version 3"),
-		("version2", 0, "speaks login version 2, which has no ML-KEM"),
-		("version4", 0, "not login version 3"),
-		("form0", 0, "form of secret 0"),
-		("form1", 1, "CNSA mode: the signer holds the account's secret in the old form"),
-		("suite", 0, "suite not offered"),
-		("suite", 1, "CNSA mode"),
-		("group14", 1, "3072"),
+		("group2", "group 2"),
+		("group0", "group 0"),
+		("p=2", "length of its group"),
+		("version1", "not login version 3"),
+		("version2", "speaks login version 2, which has no ML-KEM"),
+		("version4", "not login version 3"),
+		("form0", "form of secret 0"),
+		("form1", "the signer holds the account's secret in the old form"),
+		("suite", "ChaCha20 and ML-KEM-768, which are refused"),
+		("group14", "3072"),
 	};
 	for(i := 0; i < len cases; i++){
-		(arg, cnsa, want) := cases[i];
+		(arg, want) := cases[i];
 		what := "a signer answering with " + arg;
-		if(cnsa)
-			what += " to a client in CNSA mode";
-		(err, info, did) := fakelogin(t, ownparams, arg, cnsa);
+		(err, info, did) := fakelogin(t, ownparams, arg);
 		t.assert(info == nil, what + " gives no Authinfo");
 		t.assert(err != nil && contains(err, want), what + " is refused saying why: " + err);
 		t.assert(contains(did, "nothing more"), what + ": " + did);
 	}
-	# sanity: the same script with the group a client not in CNSA mode
-	# takes gets its value and proof (and is no signer: random bytes)
-	(err, info, did) := fakelogin(t, ownparams, "group14", 0);
+	# sanity: the same script with the group a client takes gets its
+	# value and proof (and is no signer: random bytes)
+	(err, info, did) := fakelogin(t, ownparams, "group15");
 	t.assert(info == nil && err != nil, "random bytes for a reply give no Authinfo: " + err);
 	t.assert(contains(did, "bytes more"), "but the client went on: " + did);
 }
@@ -1826,7 +1796,7 @@ testSignerValues(t: ref T)
 	vals := array[] of {"0", "1", "p-1"};
 	for(i := 0; i < len vals; i++){
 		what := "a signer whose value is " + vals[i];
-		(err, info, did) := fakelogin(t, pwsigner, vals[i], 0);
+		(err, info, did) := fakelogin(t, pwsigner, vals[i]);
 		t.assert(info == nil && err != nil && contains(err, "name or secret incorrect"), what + " is refused: " + err);
 		t.assert(contains(did, "nothing more"), what + ": " + did);
 	}
@@ -1843,29 +1813,25 @@ testSignerValues(t: ref T)
 	for(i = 0; i < len cases; i++){
 		(arg, want) := cases[i];
 		what := "a signer with the password, then " + arg;
-		(err, info, nil) := fakelogin(t, pwsigner, arg, 0);
+		(err, info, nil) := fakelogin(t, pwsigner, arg);
 		t.assert(info == nil, what + " gives no Authinfo");
 		t.assert(err != nil && contains(err, want), what + " is refused saying why: " + err);
 	}
 	# a ciphertext of the right length that is not the key's: the
 	# client's KEM secret is ML-KEM's implicit rejection, its proof
 	# not the signer's, and it gets nothing
-	(err, info, did) := fakelogin(t, pwsigner, "badct", 0);
+	(err, info, did) := fakelogin(t, pwsigner, "badct");
 	t.assert(info == nil && err != nil && contains(err, "name or secret incorrect"), "a signer whose ciphertext is not for the key: " + err);
 	t.assert(contains(did, "not the proof"), "the client's proof shows it opened something else: " + did);
 	# and the script is a signer when it does nothing wrong
-	(err, info, nil) = fakelogin(t, pwsigner, "", 0);
+	(err, info, nil) = fakelogin(t, pwsigner, "");
 	loggedin(t, "a signer written from login(6)", err, info);
-	# a client in CNSA mode: refused for the Ed25519 key, and for a
-	# CNSA key whose certificate is under SHA-256
-	(err, info, nil) = fakelogin(t, pwsigner, "", 1);
-	t.assert(info == nil && err != nil && contains(err, "ML-DSA-87"), "a CNSA client refuses the script's Ed25519 key: " + err);
-	if(bigmsgs()){
-		(err, info, nil) = fakelogin(t, pwsigner, "cnsakey", 1);
-		loggedin(t, "a signer written from login(6), CNSA client", err, info);
-		(err, info, nil) = fakelogin(t, pwsigner, "cnsakey256", 1);
-		t.assert(info == nil && err != nil && contains(err, "SHA-384"), "a CNSA client refuses a certificate under SHA-256: " + err);
-	}
+	# refused for an Ed25519 key, and for an ML-DSA-87 key whose
+	# certificate is under SHA-256
+	(err, info, nil) = fakelogin(t, pwsigner, "edkey");
+	t.assert(info == nil && err != nil && contains(err, "ML-DSA-87"), "a client refuses an Ed25519 signer's key: " + err);
+	(err, info, nil) = fakelogin(t, pwsigner, "cert256");
+	t.assert(info == nil && err != nil && contains(err, "SHA-384"), "a client refuses a certificate under SHA-256: " + err);
 }
 
 #
@@ -1897,7 +1863,7 @@ relay(c: ref Sys->Connection, arg: string): string
 	"value" =>
 		reply[len reply-1] ^= byte 1;
 	"group" =>
-		reply[2] = byte 15;
+		reply[2] = byte 14;	# the signer's is 15: down to 2048 bits
 	}
 	kr->putbytearray(c.dfd, reply, len reply);
 	(msg, e3) := getbytes(c.dfd);
@@ -2010,7 +1976,7 @@ logsigner(c: ref Sys->Connection, arg: string): string
 
 testLogarithms(t: ref T)
 {
-	for(suite := Chacha; suite <= Aesgcm; suite++){
+	for(suite := Aesgcm; suite <= Aesgcm; suite++){
 		guesses := array[] of {("hunter2", "found nothing"), (Password, "found " + Password)};
 		for(i := 0; i < len guesses; i++){
 			(guess, want) := guesses[i];
@@ -2058,9 +2024,9 @@ testRelay(t: ref T)
 	sys->remove("/keydb/loginfail");
 	cases := array[] of {"cnonce", "snonce", "value", "group", "share", "key", "seed", "ct"};
 	for(i := 0; i < len cases; i++){
-		relayto = logind(t, 0);
+		relayto = logind(t);
 		what := "a relay changing the " + cases[i];
-		(err, info, did) := fakelogin(t, relay, cases[i], 0);
+		(err, info, did) := fakelogin(t, relay, cases[i]);
 		t.assert(info == nil && err != nil, what + " gets the client no Authinfo: " + err);
 		t.assert(!contains(did, "sent its proof"), what + ": " + did);
 	}
@@ -2076,7 +2042,7 @@ testOldExchange(t: ref T)
 	sys->remove("/keydb/loginfail");
 	lens := array[] of {32, 44};
 	for(i := 0; i < len lens; i++){
-		(c, err) := rawdial(logind(t, 0));
+		(c, err) := rawdial(logind(t));
 		if(c == nil)
 			t.fatal("old client: " + err);
 		kr->putstring(c.dfd, "ken");
@@ -2091,14 +2057,14 @@ testOldExchange(t: ref T)
 		t.assert(e != nil && contains(e, "login version 3"), what + " is told the signer's version: " + e);
 	}
 	# version 2's hello, which is version 3's but for its first byte
-	(c, err) := rawdial(logind(t, 0));
+	(c, err) := rawdial(logind(t));
 	if(c == nil)
 		t.fatal("version 2 client: " + err);
 	kr->putstring(c.dfd, "ken");
 	(s, why) := getstr(c.dfd);
 	if(s != "ken")
 		t.fatal("version 2 client: ack: " + why);
-	hello := xcat(array[] of {byte 2, byte Chacha}, randombytes(Noncelen));
+	hello := xcat(array[] of {byte 2, byte Aesgcm}, randombytes(Noncelen));
 	kr->putbytearray(c.dfd, hello, len hello);
 	(r, e) := getbytes(c.dfd);
 	t.assert(r == nil, "a client of version 2 gets no reply: it would answer with no ML-KEM key");
@@ -2106,7 +2072,7 @@ testOldExchange(t: ref T)
 	t.asserteq(counted("ken"), 0, "and is not counted: no password was tried");
 
 	info: ref Keyring->Authinfo;
-	(err, info, nil) = fakelogin(t, oldsigner, nil, 0);
+	(err, info, nil) = fakelogin(t, oldsigner, nil);
 	t.assert(info == nil, "a signer of the old exchange gives login(2) nothing");
 	t.assert(err != nil && contains(err, "old login exchange"), "and login(2) says which exchange it speaks: " + err);
 }
@@ -2125,58 +2091,37 @@ heldsecret(name: string): array of byte
 }
 
 #
-# Accounts of the old form (the password's SHA-256, keys(6)) are moved
+# Accounts of the old form (the password's SHA-256, keys(6)) were moved
 # to the new (PBKDF2-HMAC-SHA-384 salted by the name) by their next
-# login, which is in the old form; not by a wrong password; not in CNSA
-# mode, where one is answered as a wrong password is.  A name with no
-# account is told the new form, as an account of the new form is.
+# login.  Now the old form is not taken: an account of it is answered
+# as a wrong password is, whatever password, and is not moved (it is
+# set again with changelogin).  A name with no account is told the new
+# form, as an account of the new form is.
 #
 testMigration(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
 	auditlines = nil;
-	(cv, err) := begin(logind(t, 0), "otto", Chacha, nil);
-	if(cv == nil)
-		t.fatal("otto: " + err);
-	t.asserteq(int cv.reply[3], Oldform, "an account of the old form is told so");
-	(cv, err) = begin(logind(t, 0), "nobody-here", Chacha, nil);
+	(cv, err) := begin(logind(t), "nobody-here", Aesgcm, nil);
 	if(cv == nil)
 		t.fatal("nobody: " + err);
 	t.asserteq(int cv.reply[3], Newform, "a name with no account is told the new form");
-	(cv, err) = begin(logind(t, 0), User, Chacha, nil);
+	(cv, err) = begin(logind(t), User, Aesgcm, nil);
 	if(cv == nil)
 		t.fatal(User + ": " + err);
 	t.asserteq(int cv.reply[3], Newform, "an account of the new form is told so");
 	cv = nil;
 
-	# a wrong password moves nothing
-	(werr, winfo) := userlogin(t, "otto", 0, 0, Wrong);
+	(werr, winfo) := userlogin(t, "otto", Wrong);
 	t.assert(winfo == nil && werr != nil && contains(werr, "incorrect"), "a wrong password to an account of the old form: " + werr);
 	t.asserteq(len heldsecret("otto"), Login->Oldsecretlen, "and its secret is still of the old form");
 
-	# CNSA mode: answered as a wrong password, and not moved
-	(cerr, cinfo) := userlogin(t, "omar", 1, 1, Password);
-	t.assert(cinfo == nil && cerr != nil && contains(cerr, "incorrect"), "in CNSA mode an account of the old form is refused as a wrong password: " + cerr);
-	t.asserteq(len heldsecret("omar"), Login->Oldsecretlen, "and not moved");
-
-	# the right password: a certificate, and the new form held after
-	(err2, info) := userlogin(t, "olga", 0, 0, Password);
-	userloggedin(t, "olga", "an account of the old form logs in", err2, info);
-	held := heldsecret("olga");
-	t.asserteq(len held, Login->Secretlen, "and is given a secret of the new form");
-	t.assert(eq(held, xsecret("olga", Password)), "the password's, salted by its name");
-	t.assert(audited("logind secretchange user=olga form=new"), "the change is in the audit log");
-	(cv, err) = begin(logind(t, 0), "olga", Chacha, nil);
-	if(cv != nil)
-		t.asserteq(int cv.reply[3], Newform, "the next login is told the new form");
-	cv = nil;
-	(err2, info) = userlogin(t, "olga", 0, 0, Password);
-	userloggedin(t, "olga", "and logs in in it", err2, info);
-	# and now in CNSA mode too
-	(err2, info) = userlogin(t, "olga", 1, 1, Password);
-	t.assert(info != nil, "and in CNSA mode once moved: " + err2);
-	if(info != nil)
-		t.assertseq(info.cert.ha, "sha384", "a CNSA certificate");
+	# the right password: answered as a wrong password, and not moved
+	(cerr, cinfo) := userlogin(t, "olga", Password);
+	t.assert(cinfo == nil && cerr != nil && contains(cerr, "incorrect"), "an account of the old form is refused as a wrong password: " + cerr);
+	t.assertseq(cerr, werr, "in the same words");
+	t.asserteq(len heldsecret("olga"), Login->Oldsecretlen, "and not moved");
+	t.assert(!nowaudited("secretchange"), "nothing changed in the audit log");
 	sys->remove("/keydb/loginfail");
 }
 
@@ -2185,8 +2130,8 @@ testMigration(t: ref T)
 testSignerName(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
-	(wrong, nil) := userlogin(t, "frank", 0, 0, Wrong);
-	(err, info) := userlogin(t, "signer", 0, 0, Password);
+	(wrong, nil) := userlogin(t, "frank", Wrong);
+	(err, info) := userlogin(t, "signer", Password);
 	t.assert(info == nil, "an account with the signer's name gets no certificate");
 	t.assertseq(err, wrong, "and is answered as a wrong password");
 	sys->remove("/keydb/loginfail");
@@ -2198,16 +2143,16 @@ testAudit(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
 	auditlines = nil;
-	(err, info) := userlogin(t, User, 0, 0, Password);
+	(err, info) := userlogin(t, User, Password);
 	loggedin(t, "for the audit log", err, info);
 	t.assert(audited("logind authok user=alice exp=0"), "a certificate issued is recorded");
 	auditlines = nil;
-	(err, info) = userlogin(t, User, 0, 0, Wrong);
+	(err, info) = userlogin(t, User, Wrong);
 	t.assert(info == nil, "a wrong password");
 	t.assert(audited("logind authfail user=alice reason=secret"), "a wrong password is recorded");
 	t.assert(!nowaudited("authok"), "and nothing as issued");
 	auditlines = nil;
-	(err, info) = userlogin(t, "eve x=y", 0, 0, Password);
+	(err, info) = userlogin(t, "eve x=y", Password);
 	t.assert(audited("logind authfail user=eve%20x%3Dy reason=unusable"), "a name with a blank and an = is one value of its record");
 	sys->remove("/keydb/loginfail");
 }

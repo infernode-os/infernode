@@ -1,27 +1,29 @@
-# xcodegen spec for the InferNode iOS app (hellaphone Phase 2b, device).
+# xcodegen spec for the InferNode iOS app: the App Store / TestFlight
+# build (and an alternative device build).
 #
 # The design's "thin Xcode wrapper": this target compiles only the UIKit
 # entry point and links the pre-built libemu.a + Inferno C libs + SDL3
-# (all cross-compiled by build-ios-arm64.sh / build-sdl3-ios.sh for the
-# iphoneos slice). xcodebuild does the code-signing under the paid team,
-# which is the one thing a hand-built .app + simctl can't do for a device.
+# (all cross-compiled for the iphoneos slice). Xcode signs, adds the
+# platform keys App Store validation wants, compiles the icon, and makes
+# the archive that is uploaded.
 #
-# Generate + build + install onto Ba'al:
+# build-ios-appstore.sh does it all, from a clean tree:
+#   ./build-ios-appstore.sh            # archive (unsigned unless a key is set)
+# By hand:
+#   IOSSDK=iphoneos ./build-ios-arm64.sh
+#   IOSSDK=iphoneos ./build-sdl3-ios.sh
+#   IOSSDK=iphoneos ./build-ios-app.sh --gui --stage   # iOS/arm64/appbundle/
 #   xcodegen generate
 #   xcodebuild -project InferNode.xcodeproj -scheme InferNode \
-#     -configuration Release -destination 'id=<device-udid>' \
-#     -allowProvisioningUpdates build
-#   xcrun devicectl device install app --device <udid> <built .app>
+#     -configuration Release -destination generic/platform=iOS archive
 #
-# Prereq: ./build-ios-arm64.sh (IOSSDK=iphoneos) and ./build-sdl3-ios.sh
-# (IOSSDK=iphoneos) have produced the device-slice libs, and
-# iOS/arm64/appbundle/root holds the staged Inferno root.
+# docs/store/app-store/README.md has the signing and upload steps.
 
 name: InferNode
 options:
   bundleIdPrefix: os.infernode
   deploymentTarget:
-    iOS: "14.0"
+    iOS: "15.0"
   developmentLanguage: en
 
 targets:
@@ -34,26 +36,31 @@ targets:
       # main_ios_gui.m copies it into the writable container at launch.
       - path: iOS/arm64/appbundle/root
         type: folder
-    info:
-      path: iOS/arm64/appbundle/Info.plist
-      properties:
-        CFBundleDisplayName: InferNode
-        LSRequiresIPhoneOS: true
-        UILaunchScreen: {}
-        # SDL needs this for touch/indirect-pointer input.
-        UIApplicationSupportsIndirectInputEvents: true
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
+      # The files whose execute bits the app restores (<App>.app/root-exec).
+      - path: iOS/arm64/appbundle/root-exec
+        buildPhase: resources
+      - path: emu/iOS/app/Assets.xcassets
+      # Required-reason APIs and data use (App Store, May 2024 on).
+      - path: emu/iOS/app/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
+        # emu/iOS/app/Info.plist, staged less its simulator keys
+        # (build-ios-app.sh --stage), so the simulator, device and App
+        # Store builds declare the same usage strings and modes.
+        INFOPLIST_FILE: iOS/arm64/appbundle/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_NAME: InferNode
         PRODUCT_BUNDLE_IDENTIFIER: os.infernode.ios
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CLANG_ENABLE_OBJC_ARC: YES
+        CLANG_ENABLE_MODULES: YES
         DEVELOPMENT_TEAM: TJ448C32Q3
         CODE_SIGN_STYLE: Automatic
-        IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        ENABLE_BITCODE: false
         # libemu + the Inferno C libs are pre-built (device slice).
         HEADER_SEARCH_PATHS:
           - $(HOME)/sdks/SDL3-ios-dev-arm64/include
@@ -62,6 +69,7 @@ targets:
         OTHER_LDFLAGS:
           - $(SRCROOT)/iOS/arm64/lib/libemu.a
           - $(SRCROOT)/iOS/arm64/lib/libinterp.a
+          - $(SRCROOT)/iOS/arm64/lib/libtk.a
           - $(SRCROOT)/iOS/arm64/lib/libmath.a
           - $(SRCROOT)/iOS/arm64/lib/libdraw.a
           - $(SRCROOT)/iOS/arm64/lib/libmemlayer.a
@@ -84,6 +92,14 @@ targets:
           - -framework AVFoundation
           - -framework CoreBluetooth
           - -framework CoreMotion
+          - -framework CoreLocation
+          - -framework MessageUI
+          - -framework CallKit
+          - -framework Contacts
+          - -framework LocalAuthentication
+          - -framework Security
           - -framework GameController
           - -framework OpenGLES
           - -weak_framework CoreHaptics
+          - -lpthread
+          - -lm

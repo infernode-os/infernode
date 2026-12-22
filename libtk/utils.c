@@ -465,6 +465,7 @@ tknewenv(TkTop *t)
 
 	e->ref = 1;
 	e->top = t;
+	e->menu = 0;
 	return e;
 }
 
@@ -486,15 +487,16 @@ tkdefaultenv(TkTop *t)
 	env = t->env;
 	env->ref = 1;
 	env->top = t;
+	env->menu = 0;
 
 	/*
-	 * Default font for Tk widgets: the proportional sans face the rest
-	 * of the UI uses (the brutalist house style), not the tiny pelm
-	 * bitmap face.  If it can't be opened the fallback below drops to
-	 * the built-in *default* font.
+	 * Default font for Tk widgets: Go, the face the rest of the system
+	 * is set in (Xenith, wm/page, wm/man, Charon), with Go Mono for
+	 * code and terminals.  If it can't be opened the fallback below
+	 * drops to the built-in *default* font.
 	 */
 	if(tkfont == nil)
-		tkfont = "/fonts/combined/unicode.sans.14.font";
+		tkfont = "/fonts/combined/go.14.font";
 
 	d = t->display;
 	env->font = font_open(d, tkfont);
@@ -571,6 +573,7 @@ tkdupenv(TkEnv **env)
 	ne->own = e->own;
 	ne->font = font_open(d, e->font->name);
 	ne->wzero = e->wzero;
+	ne->menu = e->menu;
 
 	e->ref--;
 	*env = ne;
@@ -956,8 +959,12 @@ tkdrawrelief(Image *i, Tk *tk, Point o, int color, int rlf)
 		tkbevel(i, o, w, h, bd, l, d);
 		break;
 	case TKsolid:
-		/* one colour all round: a window's frame, in the theme's windowborder */
-		l = tkgc(e, TkCwinborder);
+		/*
+		 * one colour all round: a window's frame, in the theme's
+		 * windowborder while the window has the keyboard and its
+		 * windowborderdim while not, as rio draws its two borders
+		 */
+		l = tkgc(e, e->top->focused? TkCwinborder: TkCwinborderdim);
 		tkbevel(i, o, w, h, bd, l, l);
 		break;
 	case TKgroove:

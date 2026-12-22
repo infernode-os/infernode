@@ -62,6 +62,7 @@ implement Vid9p;
 #   mount {vid9p clip.y4m}                        /mnt/video   # static
 #   mount {vid9p -c vdec cam.mp4 --y4m -}         /mnt/video   # live
 #   mount {vid9p -w 10 -r clip.y4m}               /mnt/video   # a file, live
+#   mount {vid9p -w 10 -f '#Λ/y4m'}              /mnt/video   # a phone's camera
 #   mount {vid9p -w 120 -c vdec rtsp://cam --y4m -} /mnt/video # 2 min DVR
 #
 
@@ -170,6 +171,7 @@ init(nil: ref Draw->Context, args: list of string)
 	geoc = chan of (int, int, int);
 
 	# args: [-w secs] then "-c <cmd> [arg...]" for a live decoder,
+	# "-f <file>" for a live y4m stream read from a file (a camera),
 	# "-r <file.y4m>" for a file replayed as a live feed, else an
 	# optional static .y4m file.  -w bounds a live feed's retention
 	# (DVR) window; 0 = unlimited.
@@ -187,6 +189,15 @@ init(nil: ref Draw->Context, args: list of string)
 			sys->fprint(stderr, "vid9p: -c needs a command\n");
 		else
 			startstream(cmd);
+	} else if(args != nil && hd args == "-f") {
+		# a live y4m stream read from a file: a phone's camera
+		# (video(3): vid9p -f '#Λ/y4m'), a fifo, a pipe's end
+		if(tl args == nil)
+			sys->fprint(stderr, "vid9p: -f needs a file\n");
+		else if((ffd := sys->open(hd tl args, Sys->OREAD)) == nil)
+			sys->fprint(stderr, "vid9p: open %s: %r\n", hd tl args);
+		else
+			streamfrom(ffd);
 	} else if(args != nil && hd args == "-r") {
 		if(tl args == nil)
 			sys->fprint(stderr, "vid9p: -r needs a file\n");

@@ -191,6 +191,8 @@ paint(h: int, n: int, nil: int, dst: ref Image, r: Rect, org: Point): string
 	s := get(h);
 	if(s == nil || n != 0 || s.laid == nil)
 		return "no such sheet";
+	if(r.dx() <= 0 || r.dy() <= 0)
+		return nil;	# nothing to paint, and no image of no area
 	# the strip at org, the size of r, drawn where it is in the document
 	strip := Rect(org, org.add(r.size()));
 	im := display.newimage(strip, Draw->RGB24, 0, Draw->Nofill);

@@ -346,6 +346,65 @@ Examine a module reference, yielding the address of its global data or
 The
 .B text
 file is currently unimplemented.
+.SS Permissions
+A process's files belong to the user the process runs as
+.RB ( /dev/user ;
+see
+.IR cons (3)).
+.BR Status ,
+.BR pgrp ,
+.B nsgrp
+and
+.B grpwait
+can be read by anyone.
+The others take their permissions from a mode that the processes sharing a name space
+have in common, 0644 to begin with:
+.BR ns ,
+.BR stack ,
+.BR fd ,
+.B wait
+and
+.B exception
+can be read by whoever the mode lets read, which is anyone;
+.B ctl
+can be written, and
+.B dbgctl
+and
+.B heap
+opened (they are opened for reading and writing), by whoever it lets write,
+which is the owner alone.
+A
+.B wstat
+(see
+.IR sys-stat (2))
+of any of a process's files, by its owner or the host owner, sets that mode
+from the permission bits of the one given.
+.PP
+The host owner
+.RB ( /dev/hostowner )
+opens the files of any process as their owner, whatever the mode:
+a process that has become another user, as one that wrote
+.B none
+to
+.B /dev/user
+has, is still the host owner's to stop through its
+.BR ctl ,
+and cannot prevent it by changing the mode.
+Anyone else who is not a process's owner has the permissions for others:
+a process that is
+.B none
+cannot write the
+.B ctl
+of a process of the host owner's.
+Processes of one user are not protected from one another;
+every process that is
+.B none
+may control any other that is.
+What guards
+.B dbgctl
+and
+.B heap
+(above) holds for the host owner as for anyone.
 .SH SOURCE
 .B /emu/port/devprog.c
 .br

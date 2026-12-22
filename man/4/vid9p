@@ -54,6 +54,14 @@ The file is served as a live feed: its frames arrive at its rate, the
 file read round again at its end and the frames numbered on.
 It needs no host, so it stands in for a camera anywhere.
 .TP
+.BI -f " file"
+A live y4m stream is read from
+.IR file :
+a phone's camera
+.RB ( "-f '#Λ/y4m'" ,
+.IR video (3)),
+a fifo, a pipe's end.
+.TP
 .BI -c " cmd arg ..."
 A host command is run through
 .IR os (1),

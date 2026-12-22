@@ -38,7 +38,7 @@ The effective paths file uses records of the form
 .IR "path ro|rw|cow" .
 The word is what the name space does: a file tree granted
 .B ro
-is bound read-only, under
+is lent by a read-only export of it, under
 .B /tmp/veltro
 too.
 A service under
@@ -55,6 +55,47 @@ and is constructed specially. Passing that path with
 does not recursively grant or stage it. Tools and ordinary path capabilities
 are selected explicitly on the command line; child provisioning can only
 narrow the declared delegation budget.
+.SS "Where tools come from"
+A tool is a module that implements Veltro's tool interface, in
+.BR /dis/veltro/tools/\fIname\fP.dis .
+Tools9p knows the ones InferNode ships by name. Any other module there is
+a tool if its authority manifest,
+.BR /lib/veltro/nsaudit/authorities/\fIname\fP ,
+names it
+.RB ( tool=\fIname\fP );
+its documentation is
+.BR /lib/veltro/tools/\fIname\fP.txt ,
+as every tool's is.
+So a collection of tools outside InferNode is added by binding its three
+directories over these, before tools9p starts; one bound later is added
+by
+.B add
+on the control file. A module with no manifest, or whose manifest names
+another tool, is not offered, and tools9p says why on standard error.
+.PP
+A manifest's
+.B paths=
+names what each call of the tool reads beyond the agent's grants: its
+commands
+.RB ( /dis/\fIdir\fP
+or a single
+.BR /dis/\fIcmd\fP.dis ),
+its data
+.RB ( /lib/\fIdir\fP ,
+read-only), a service under
+.BR /mnt .
+Each is checked as an agent's grant is when the tool is loaded, and the
+model service
+.B /mnt/llm
+only for a tool whose
+.B authorities=
+include
+.BR sends_llm ;
+one that fails makes the tool unloadable. The agent itself is granted
+none of them. A call of a tool that sends_llm is given as long as the
+model takes, as
+.IR veltrosrv (4)
+gives limbo and spawn.
 .PP
 The control alias
 .BR /mnt/toolctl

@@ -69,7 +69,7 @@ Before this fix every load ticked unconditionally, so failed iterations counted 
 
 **I2C needs a device.** The i2c load runs only if a device acknowledges at `--i2c-addr` (0x50 by default) on i2c1. A bus with nothing on it is absent hardware, skipped with that reason. A real test needs a device fitted, such as a 24Cxx EEPROM at 0x50. The Pi 5's header buses have none: infernode-63 found nothing acknowledging from 3 to 119.
 
-**The TLS server** is shared: one CA and one certificate in `~/soak/tls`, and one `openssl s_server` on the Jetson's port 8443, started by whichever run needs it first and left up for the others. The Jetson's firewall lets the LAN reach 8443 but not other ports such as 8444 or 8460, so per-board ports failed.
+**The TLS server** is shared: one CA and one certificate in `~/soak/tls`, and one `openssl s_server` on the Jetson's port 8444, started by whichever run needs it first and left up for the others. The Jetson's firewall opens 8444 to the LAN for it alone (8443 is the TAK web API's), so per-board ports would fail.
 
 **Where the loads run.** The network sink and source, and the samplers, stay in VM 0. On a board with several VMs, the stress loops run in VM 1, once a probe shows that VM 1 sees `/tmp/soak`, `/n/dos` and `/net`. In VM 0 the loops share its interpreter with the sink. That cut a Pi 4's inbound rate from about 920 to about 150 Mbit/s on every kernel since 10-29 (infernode-e5's bisection, 2026-11-08). The old soaks' push rates therefore measured their own loops, not the network. The VM is recorded as `loopsvm`, and `--loops-vm` overrides it.
 
@@ -103,6 +103,8 @@ Core loads run on every board. Gated loads run where their resource exists.
 | **usbhid** | gadget `hid` reservation (gated) | extras | FunctionFS pointer; board must claim it | claimed every cycle |
 | **wifi** | Wi-Fi associated (gated) | radios.py, soak5 | 32 MB push to its address | no failure |
 | **bt** | `/net/bt` up + Jetson adapter reservation (gated) | radios.py, soak5 | l2ping, L2CAP 2000×600 B, RFCOMM 1000×500 B, inquiry, LE scan; links back to 0 | data intact, no leaks |
+| **bt-data** | `/net/bt` up, the board's address, Jetson adapter reservation (gated) | new | an RFCOMM echo of 512 KB from the Jetson to the board's bt9p (`listen` on `rfcomm3`, held beside the network sinks), every 10 min | every byte echoed and equal |
+| **hci** | `#H` (hci(3)) with bt9p on `/dev/hci0/data` (gated) | new | the radio line's status every 2 min | no framing, parity, overrun, dropped, bad-type or refused count risen; framing never lost; no reset; still open; rx moving while bt-scan runs |
 | **gpio** | GPIO jig (gated, probed by loopback) | gpio battery, soak5 | toggle and read back each loop pair; PWM | every read |
 | **spi / i2c** | `#Q` / `#J` with loopback/device (gated) | soak5 | SPI loopback compare; I2C reads | compare equal |
 | **draw** | a display (gated) | soak5 | drawbench every 30 s | no error |
@@ -160,14 +162,14 @@ The same intervals on every board:
 The runner stops and alarms (soakwatch's job, folded in) on:
 - a panic or a fault on serial
 - a reboot or a fallback to the old kernel
-- the board not answering three times
+- the board not answering for `--outage-max` minutes (default 120). Three samples unanswered begin an **outage**, not an alarm: the run logs it, waits, and goes on when the board answers again, checking then that it did not reboot or change kernel. A board whose only link is Wi-Fi loses it whenever the router's Wi-Fi goes, which a home router's did for 79 min (2026-12-01) while the Zero 2 W rejoined by itself; the run had given up three minutes in. The summary lists the outages and their length; failures counted during one are the outage's
 - heat past the soft limit (hard throttling, a capped clock, under-voltage, 85 °C)
 - a core load failing twice in a row
 
 A network push (net, wifi, usbnet) fails when it moves less than 1 MB in 15 s. It is followed until it moves again, or for 180 s, and then abandoned. The failure's file says which step it stopped in (connect, send, the board closing, receive), at which byte, and for how long. It also holds both ends' TCP view at 15 s and again afterwards: the host's `ss -ti` for the socket, and the board's conversations on the sink ports, `/net/tcp/stats` and `/net/ipifc/*/status`. If the board's console did not answer during the stall, the file says so and how long it waited. A single 15 s socket timeout used to end the push as `exception: timed out` and recorded nothing more.
 
 At the end it writes a **summary**:
-- **header:** board, kernel size and sha1, commit, card `/dis` state, options, host contention seen
+- **header:** board, kernel size and sha1, commit, card `/dis` state, options, host contention seen, network outages
 - one row per load: ran / skipped (why) / lost (when); passes, failures, the first failure's file
 - pool floors at the start and end, and the slope per hour
 - the ten call sites that grew most, by bytes and blocks

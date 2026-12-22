@@ -59,6 +59,7 @@ extern	char*	(*poolpcwhere)(ulong, char*, int);
 extern	void	poolinit(void);
 extern	void*	poolalloc(Pool*, ulong);
 extern	void	poolfree(Pool*, void*);
+extern	void	poolfreepc(Pool*, void*, ulong, ulong);
 extern	Bhdr*	poolchain(Pool*);
 extern	int	poolcompact(Pool*);
 extern	void	poolimmutable(void*);

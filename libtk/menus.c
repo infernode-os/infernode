@@ -363,8 +363,11 @@ mkchoicemenu(Tk *tkb)
 	menu->flag |= Tknograb;
 	menu->borderwidth = 1;
 	tkputenv(menu->env);
-	menu->env = tkb->env;
-	menu->env->ref++;
+	menu->env = tkmenuenv(tkb->env);
+	if(menu->env == nil){
+		menu->env = tkb->env;
+		menu->env->ref++;
+	}
 
 	menu->flag |= Tkwindow;
 	menu->geom = tkmoveresize;
@@ -381,7 +384,7 @@ mkchoicemenu(Tk *tkb)
 		tkc->borderwidth = 1;
 		tkc->relief = TKflat;
 		tkputenv(tkc->env);
-		tkc->env = tkb->env;
+		tkc->env = menu->env;
 		tkc->env->ref++;
 		tkcl = TKobj(TkLabel, tkc);
 		tkcl->anchor = Tkwest;
@@ -647,6 +650,20 @@ TkOption menuopt[] =
 	nil,
 };
 
+/* a menu's colours are the theme's menu colours (colrs.c) */
+static int
+menuenv(Tk *tk)
+{
+	TkEnv *e;
+
+	e = tkmenuenv(tk->env);
+	if(e == nil)
+		return -1;
+	tkputenv(tk->env);
+	tk->env = e;
+	return 0;
+}
+
 char*
 tkmenu(TkTop *t, char *arg, char **ret)
 {
@@ -665,6 +682,10 @@ tkmenu(TkTop *t, char *arg, char **ret)
 	tk->relief = TKraised;
 	tk->flag |= Tknograb;
 	tk->borderwidth = 1;
+	if(menuenv(tk) < 0){
+		tkfreeobj(tk);
+		return TkNomem;
+	}
 
 	tko[0].ptr = tk;
 	tko[0].optab = tkgeneric;

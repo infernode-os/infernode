@@ -99,6 +99,12 @@ include "arg.m";
 
 include "keyboard.m";
 
+include "bioauth.m";
+	bioauth: Bioauth;
+
+include "audit.m";
+	audit: Audit;
+
 WmLogon: module
 {
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
@@ -116,7 +122,7 @@ SECSTORE: con "tcp!127.0.0.1!5356";
 secstoreaddr := SECSTORE;
 Minpass: con 8;	# characters in a new account's password
 
-BODYFONT: con "/fonts/combined/unicode.sans.14.font";
+BODYFONT: con "/fonts/combined/go.14.font";
 SMALLFONT: con "/fonts/combined/unicode.sans.12.font";
 FIELDW:   con 300;
 # The longest password the field takes. Not a policy on passwords: a
@@ -135,6 +141,15 @@ STATE_SETUP_CONFIRM:	con 2;
 STATE_LOGIN_FAILED:	con 3;
 STATE_RECOVERY:		con 4;
 STATE_FIDOPIN:		con 5;
+STATE_BIOOFFER:		con 6;	# unlocked: the face or fingerprint for next time?
+
+# Biometric unlock of secstore (docs/PHONE-PEER-PLAN.md 1.4): the password
+# sealed in the phone's biometric store, slot BIOSLOT (bioauth(2)), never
+# in a file; the file BIOFLAG (no secret in it) says it is there.
+BIOSLOT: con "secstore";
+biopass: string;	# the password just used, while the offer is up
+biofailed := 0;		# the face or fingerprint did not unlock this time
+biochan: chan of string;
 
 display_g: ref Display;
 top: ref Tk->Toplevel;
@@ -180,6 +195,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	secstore = load Secstore Secstore->PATH;
 	factotum = load Factotum Factotum->PATH;
 	lucitheme = load Lucitheme Lucitheme->PATH;
+	bioauth = load Bioauth Bioauth->PATH;
+	if(bioauth != nil && bioauth->init() != nil)
+		bioauth = nil;
+	audit = load Audit Audit->PATH;
+	if(audit != nil)
+		audit->init();
+	biochan = chan[1] of string;
 
 	# Open display directly (no wmclient)
 	if(ctxt != nil && ctxt.display != nil)
@@ -219,6 +241,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	if(tk == nil || !buildform())
 		giveup(sys->sprint("cannot build the login form: %r"));
 	redraw();
+
+	# The face or fingerprint, if the user chose it: the password
+	# from the biometric store, and the password field if anything
+	# goes wrong.
+	if(state == STATE_LOGIN && biowanted() && biounlock()){
+		saveinterface();
+		return;
+	}
 
 	# Input straight from the devices: there is no window manager to
 	# route it yet. Enter and Escape drive the state machine here;
@@ -292,6 +322,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->cmd(top, "update");
 	h := <-kbhch =>
 		relayout(h);
+	b := <-biochan =>
+		if(state == STATE_BIOOFFER)
+			done = biodecide(b == "yes");
 	}
 	} exception e {
 	"*" =>
@@ -496,7 +529,7 @@ relayout(h: int)
 	if(tk->putimage(top, ".", win, nil) != nil)
 		return;
 	tk->cmd(top, ". configure -width " + string win.r.dx() + " -height " + string win.r.dy());
-	redraw();
+	layout();
 }
 
 # osk's status, followed: a read after the first waits for a change.
@@ -558,6 +591,102 @@ fontopt(path: string): string
 	return " -font " + path;
 }
 
+# Whether the face or fingerprint unlocks this account: chosen, and
+# the phone has them now.
+biowanted(): int
+{
+	if(bioauth == nil || bioauth->available() != Bioauth->AVAIL_OK)
+		return 0;
+	return sys->stat(bioflag()).t0 >= 0;
+}
+
+bioflag(): string
+{
+	return "/usr/" + username() + "/lib/biounlock";
+}
+
+# The password from the biometric store and secstore unlocked with it;
+# 1 if that unlocked, else 0 with the password field to say why.
+biounlock(): int
+{
+	statusmsg = "Unlocking with your face or fingerprint...";
+	redraw();
+	(pass, err) := bioauth->retrieve(BIOSLOT);
+	if(err == nil && pass != nil){
+		err = connectfactotum(pass, "", "");
+		if(err == nil){
+			unlocked(pass);
+			pass = nil;
+			auditbio("unlock", "ok");
+			finishunlock();
+			return 1;
+		}
+	}
+	pass = nil;
+	auditbio("unlock", "failed");
+	biofailed = 1;
+	statusmsg = "Not unlocked with your face or fingerprint: enter the password";
+	redraw();
+	return 0;
+}
+
+# Unlocked with the password pass: the face or fingerprint offered for
+# next time, where the phone has them and they are not already chosen
+# (or did not unlock this time).  1 if the offer is up.
+biooffer(pass: string): int
+{
+	if(bioauth == nil || bioauth->available() != Bioauth->AVAIL_OK || pass == nil)
+		return 0;
+	if(!biofailed && sys->stat(bioflag()).t0 >= 0)
+		return 0;
+	biopass = pass;
+	state = STATE_BIOOFFER;
+	statusmsg = "Unlock with face or fingerprint?";
+	redraw();
+	return 1;
+}
+
+# The offer answered; 1: the screen is done.
+biodecide(yes: int): int
+{
+	if(yes){
+		err := bioauth->store(BIOSLOT, biopass);
+		if(err == nil){
+			mkdirs("/usr/" + username() + "/lib");
+			fd := sys->create(bioflag(), Sys->OWRITE, 8r600);
+			if(fd != nil)
+				sys->fprint(fd, "slot %s\n", BIOSLOT);
+			auditbio("enrol", "ok");
+		}else
+			auditbio("enrol", "failed");
+	}
+	biopass = nil;
+	state = STATE_LOGIN;
+	statusmsg = "Starting desktop...";
+	redraw();
+	return 1;
+}
+
+mkdirs(d: string)
+{
+	if(sys->stat(d).t0 >= 0)
+		return;
+	for(i := len d - 1; i > 0 && d[i] != '/'; i--)
+		;
+	if(i > 0)
+		mkdirs(d[0:i]);
+	fd := sys->create(d, Sys->OREAD, Sys->DMDIR|8r700);
+	fd = nil;
+}
+
+# Each biometric unlock and enrolment, and their failures, recorded
+# where there is an audit log (audit(2)); none is no reason to stop.
+auditbio(event, result: string)
+{
+	if(audit != nil)
+		audit->log("logon", "biometric-" + event, "user=" + audit->value(username()) + " result=" + result);
+}
+
 fieldtext(): string
 {
 	return tk->cmd(top, ".f.pw get");
@@ -567,6 +696,9 @@ fieldtext(): string
 handleenter(): int
 {
 	case state {
+	STATE_BIOOFFER =>
+		return biodecide(1);
+
 	STATE_SETUP_PASS =>
 		if(passbuf == nil || passbuf == "") {
 			statusmsg = "Password required";
@@ -598,11 +730,12 @@ handleenter(): int
 			return 0;
 		}
 		# Passwords match — create account and unlock
+		p := passbuf;
 		err := dosetupandunlock(passbuf);
 		passbuf = "";
 		savedpass = "";
 		if(err == nil)
-			return 1;
+			return !biooffer(p);
 		# It used to exit here whatever dosetupandunlock had done,
 		# which on a first boot with no secstored running meant a
 		# desktop with no factotum and no account, two seconds after
@@ -615,9 +748,10 @@ handleenter(): int
 		return 0;
 
 	STATE_LOGIN =>
+		p := passbuf;
 		r := dounlock();
 		if(r == 1)
-			return 1;
+			return !biooffer(p);
 		if(r == 2){	# moved to the recovery-passphrase prompt
 			redraw();
 			return 0;
@@ -697,6 +831,8 @@ handleenter(): int
 handleescape(): int
 {
 	case state {
+	STATE_BIOOFFER =>
+		return biodecide(0);
 	STATE_SETUP_CONFIRM =>
 		# Go back to password entry
 		passbuf = "";
@@ -751,6 +887,7 @@ buildform(): int
 	dim := int 16r666666ff;
 	text2 := int 16rbbbbbbff;
 	red := int 16rff4444ff;
+	(selbg, seltext) := (accent, bg);
 	if(lucitheme != nil){
 		th := lucitheme->gettheme();
 		if(th != nil){
@@ -761,6 +898,7 @@ buildform(): int
 			dim = th.dim;
 			text2 = th.text2;
 			red = th.red;
+			(selbg, seltext) = (th.selbg, th.seltext);
 		}
 	}
 
@@ -799,15 +937,15 @@ buildform(): int
 		". configure -width " + string win.r.dx() + " -height " + string win.r.dy(),
 		"pack propagate . 0",
 		"frame .f -bd 0 -bg " + tkcol(bg),
-		"label .f.prompt -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
+		"label .f.prompt -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
 		"entry .f.pw -show • -width " + string FIELDW + " -bd 0 -relief flat"
 			+ " -bg " + tkcol(input) + " -fg " + tkcol(text)
 			+ " -highlightthickness 1 -highlightcolor " + tkcol(accent)
-			+ " -selectbackground " + tkcol(accent)
+			+ " -selectbackground " + tkcol(selbg) + " -selectforeground " + tkcol(seltext)
 			+ bodyf,
-		"label .f.status -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
-		"label .f.err -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,
-		"label .f.choice -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(text) + bodyf,
+		"label .f.status -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
+		"label .f.err -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,
+		"label .f.choice -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(text) + bodyf,
 		"label .f.warn1 -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + smallf
 			+ " -text {Keys and secrets will not be available.}",
 		"label .f.warn2 -bd 0 -bg " + tkcol(bg) + " -fg " + tkcol(dim) + smallf
@@ -860,6 +998,14 @@ buildform(): int
 		}
 		showabout();
 	}
+	# The offer of the face or fingerprint: two buttons, for a touch
+	# screen (Enter and Escape answer it too).
+	tk->namechan(top, biochan, "bio");
+	tk->cmd(top, "frame .f.bio -bg " + tkcol(bg));
+	tk->cmd(top, "button .f.bio.yes -text {Yes} -command {send bio yes}" + bodyf);
+	tk->cmd(top, "button .f.bio.no -text {Not now} -command {send bio no}" + bodyf);
+	tk->cmd(top, "pack .f.bio.yes .f.bio.no -side left -padx 10");
+
 	# There is no window manager to say so: this window has the keyboard.
 	tk->cmd(top, "focus -global 1");
 
@@ -875,12 +1021,75 @@ buildform(): int
 # Show the state: which widgets are packed and what they say. Every
 # state change in the handlers ends by calling this.
 #
+# The form drawn for its state, an empty password field cleared (a
+# password entered and refused, or a new state, leaves passbuf "").
 redraw()
 {
 	if(top == nil)
 		return;
+	if(state != STATE_LOGIN_FAILED && passbuf == "")
+		tk->cmd(top, ".f.pw delete 0 end");
+	layout();
+}
 
-	for(w := list of {".f.logo", ".f.prompt", ".f.pw", ".f.status", ".f.err", ".f.choice", ".f.warn1", ".f.warn2", ".f.iface", ".f.ifabout"}; w != nil; w = tl w)
+# A label given text broken between words to fit the window's width (a
+# Tk label does not wrap: on a phone a status line ran off both edges).
+# Each line is measured in the labels' font: a label's own -actwidth is
+# its size when last laid out, and layout() breaks the text while the
+# label is unpacked, so it read a stale width and broke nothing.
+fitlabel(w, text: string)
+{
+	if(win_g == nil || (f := labelfont()) == nil){
+		tk->cmd(top, w + " configure -text " + tk->quote(text));
+		return;
+	}
+	maxw := win_g.r.dx() - 4*PADDING;
+	out := "";
+	(nil, paras) := sys->tokenize(text, "\n");
+	for(; paras != nil; paras = tl paras){
+		line := "";
+		(nil, words) := sys->tokenize(hd paras, " ");
+		for(; words != nil; words = tl words){
+			cand := hd words;
+			if(line != "")
+				cand = line + " " + hd words;
+			if(line != "" && f.width(cand) > maxw){
+				out += line + "\n";
+				line = hd words;
+			}else
+				line = cand;
+		}
+		out += line;
+		if(tl paras != nil)
+			out += "\n";
+	}
+	tk->cmd(top, w + " configure -text " + tk->quote(out));
+}
+
+labelfont_g: ref Font;
+
+# The font the labels are drawn in (fontopt's choice)
+labelfont(): ref Font
+{
+	if(labelfont_g == nil && display_g != nil){
+		if(sys->stat(BODYFONT).t0 >= 0)
+			labelfont_g = Font.open(display_g, BODYFONT);
+		if(labelfont_g == nil)
+			labelfont_g = Font.open(display_g, "*default*");
+	}
+	return labelfont_g;
+}
+
+# The form laid out in its window, the field left as it is: relayout
+# calls it when the keyboard on the screen comes or goes, which a key
+# typed on the machine's keyboard does (osk hides), and redraw's clear
+# took that key out of the field.
+layout()
+{
+	if(top == nil)
+		return;
+
+	for(w := list of {".f.logo", ".f.prompt", ".f.pw", ".f.status", ".f.err", ".f.choice", ".f.warn1", ".f.warn2", ".f.iface", ".f.ifabout", ".f.bio"}; w != nil; w = tl w)
 		tk->cmd(top, "pack forget " + hd w);
 
 	# Above a keyboard on a small screen (the Pi's 800x480 panel) the
@@ -894,7 +1103,11 @@ redraw()
 	else
 		tk->cmd(top, "pack forget .b");
 
-	if(state == STATE_LOGIN_FAILED) {
+	if(state == STATE_BIOOFFER) {
+		fitlabel(".f.prompt", statusmsg);
+		tk->cmd(top, "pack .f.prompt -side top -pady 8");
+		tk->cmd(top, "pack .f.bio -side top -pady 8");
+	} else if(state == STATE_LOGIN_FAILED) {
 		# Failed state: show error and choices, no password field
 		errline := statusmsg;
 		choiceline := "";
@@ -904,10 +1117,10 @@ redraw()
 				errline = errline[0:si];
 				break;
 			}
-		tk->cmd(top, ".f.err configure -text " + tk->quote(errline));
+		fitlabel(".f.err", errline);
 		tk->cmd(top, "pack .f.err -side top -pady 8");
 		if(choiceline != "") {
-			tk->cmd(top, ".f.choice configure -text " + tk->quote(choiceline));
+			fitlabel(".f.choice", choiceline);
 			tk->cmd(top, "pack .f.choice -side top -pady 8");
 		}
 		tk->cmd(top, "pack .f.warn1 .f.warn2 -side top");
@@ -925,10 +1138,8 @@ redraw()
 		}
 		tk->cmd(top, ".f.prompt configure -text " + tk->quote(prompt));
 		tk->cmd(top, "pack .f.prompt -side top -pady 2");
-		if(passbuf == "")
-			tk->cmd(top, ".f.pw delete 0 end");
 		tk->cmd(top, "pack .f.pw -side top");
-		tk->cmd(top, ".f.status configure -text " + tk->quote(statusmsg));
+		fitlabel(".f.status", statusmsg);
 		if(statusmsg != nil && statusmsg != "")
 			tk->cmd(top, "pack .f.status -side top -pady " + string PADDING);
 		tk->cmd(top, "focus .f.pw");
@@ -1073,42 +1284,8 @@ finishunlock()
 {
 	statusmsg = "Unlocked";
 	redraw();
-	ensurellmsrv();
 	statusmsg = "Starting desktop...";
 	redraw();
-}
-
-# Start llmsrv if not already running.
-# llmsrv may have failed during profile because the API key
-# was only in secstore (not yet loaded at profile time).
-ensurellmsrv()
-{
-	(ok, nil) := sys->stat("/mnt/llm");
-	if(ok >= 0)
-		return;	# already running
-
-	sys->fprint(stderr, "logon: /mnt/llm not mounted, starting llmsrv\n");
-	done := chan of int;
-	spawn startllmsrv(done);
-	<-done;	# llmsrv's init returns once /mnt/llm is mounted
-}
-
-# In a process of its own: llmsrv's init takes a new process group.
-startllmsrv(done: chan of int)
-{
-	mod := load Command "/dis/llmsrv.dis";
-	if(mod == nil) {
-		sys->fprint(stderr, "logon: cannot load llmsrv: %r\n");
-		done <-= 0;
-		return;
-	}
-	{
-		mod->init(nil, "llmsrv" :: nil);
-	} exception e {
-	"*" =>
-		sys->fprint(stderr, "logon: llmsrv: %s\n", e);	# no key yet, say
-	}
-	done <-= 1;
 }
 
 connectfactotum(pass, recoverypass, fidopin: string): string

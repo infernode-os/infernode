@@ -10,7 +10,7 @@
 #
 # The tree is a/ (a1.txt), b/ (b1.txt) and c.txt.  wm/wm puts the
 # window at 0 0; the rows are 20 pixels apart, the tree's at y 14.
-# Button 3 posts the menu with its top left at the pointer and its
+# Button 2 posts the menu with its top left at the pointer and its
 # items 18 pixels apart, the first at y+10.
 #
 load std
@@ -21,9 +21,9 @@ fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 0; ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
 fn key { unicode -t $1 > /dev/keyboard; sleep 1 }
 fn show { sleep 1; echo R $1 `{cat /mnt/ftree/state}; echo V $1; cat /mnt/ftree/view }
-# the menu's item at y chosen (53 the first, 71, 89, 107), button 3
+# the menu's item at y chosen (53 the first, 71, 89, 107), button 2
 # held from 100 43
-fn menu { ptr 100 43 0; ptr 100 43 4; sleep 1; ptr 130 $1 4; ptr 130 $1 0; sleep 2 }
+fn menu { ptr 100 43 0; ptr 100 43 2; sleep 1; ptr 130 $1 2; ptr 130 $1 0; sleep 2 }
 fn tell { echo $* > $ctl; sleep 1 }
 
 wm/ftree $d/tree &

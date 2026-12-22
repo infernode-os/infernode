@@ -278,6 +278,25 @@ testVersionRefused(t: ref T)
 	want(t, rpc(t, fd, ref Tmsg.Attach(3, 1, Styx->NOFID, "t", "")), tagof Rmsg.Attach, "attach once a version is agreed");
 }
 
+# The size a Tversion offers is taken up to a megabyte, the most the mount
+# driver takes: it was cut to Styx->DEFMSIZE (8K) whatever was offered, so
+# a mount of any styxservers server read in 8K pieces (a 460 KB video
+# frame was 56 round trips, half a camera's rate on a phone)
+testLargeVersion(t: ref T)
+{
+	for(l := list of {(65560, 65560), (1024*1024, 1024*1024), (4*1024*1024, 1024*1024)}; l != nil; l = tl l){
+		(offer, agreed) := hd l;
+		(fd, nil) := served(t);
+		r := rpc(t, fd, ref Tmsg.Version(Styx->NOTAG, offer, "9P2000"));
+		pick v := r {
+		Version =>
+			t.asserteq(v.msize, agreed, sys->sprint("the size agreed for an offer of %d", offer));
+		* =>
+			t.error(sys->sprint("Tversion %d: %s", offer, r.text()));
+		}
+	}
+}
+
 readlen(t: ref T, fd: ref Sys->FD, fid: int, off: big, count: int, what: string): int
 {
 	r := rpc(t, fd, ref Tmsg.Read(9, fid, off, count));
@@ -420,6 +439,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("BeforeVersion", testBeforeVersion);
 	run("VersionRefused", testVersionRefused);
+	run("LargeVersion", testLargeVersion);
 	run("ReadCounts", testReadCounts);
 	run("DirOffset", testDirOffset);
 	run("Names", testNames);

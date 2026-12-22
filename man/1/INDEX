@@ -32,6 +32,7 @@ fcp cp
 cprof cprof
 cpu cpu
 date date
+dictate dictate
 dcr dcr
 dd dd
 deb deb
@@ -227,6 +228,8 @@ wm-road wm-road
 wm-shell wm-shell
 shell wm-shell
 wm-osk wm-osk
+wm-dialpad wm-dialpad
+dialpad wm-dialpad
 osk wm-osk
 post post
 xd xd
@@ -258,3 +261,14 @@ bdf2subfont bdf2subfont
 ftrans ftrans
 getkey getkey
 cddb cddb
+events nn-watch
+group nn-watch
+odd nn-watch
+pairs nn-watch
+window nn-watch
+nn-watch nn-watch
+fit nn
+apply nn
+avg nn
+loss nn
+nn nn

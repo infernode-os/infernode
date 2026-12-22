@@ -362,6 +362,24 @@ e_cmd(t: ref Text , cp: ref Cmd): int
 	samename = name == t.file.name;
 	s = name;
 	name = nil;
+	# a file that may never end or answer read for so long at most, by
+	# a proc of its own: the Edit holds the row, and read here to its
+	# end (or opened, a FIFO) it held Xenith for good
+	(sok, sd) := sys->stat(s);
+	if(sok >= 0 && utils->isstream(sd)){
+		(data, err) := utils->readlimited(s, nil, Utils->Streamwait, Utils->Streamread);
+		if(err != nil && len data == 0)
+			editerror(sys->sprint("%s: %s", s, err));
+		if(err != nil)
+			warning(nil, sys->sprint("%s: %s\n", s, err));
+		elogdelete(f, q0, q1);
+		nb := sys->utfbytes(data, len data);
+		if(nb > 0){
+			r := string data[0:nb];
+			eloginsert(f, q1, r, len r);
+		}
+		return TRUE;
+	}
 	fd = sys->open(s, Sys->OREAD);
 	if(fd == nil){
 		tmp = sprint("can't open %s: %r", s);

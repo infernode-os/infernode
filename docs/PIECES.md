@@ -36,6 +36,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 | An export nobody can write through | `post -r dir &`, mount `#sname/fs`, export the mount: post(1). `Sys->EXPREADONLY`: sys-export(2) |
 | What is mounted where | ns(1); as a diagram of machines, ns2mmd(1) |
 | A name space from a description | nsbuild(1), namespace(6), newns(2) |
+| A program run in a name space of only what it is lent | `/lib/charon/confine` (for Charon, charon(1); the same shape for another program: [CHARON-CONFINEMENT.md](CHARON-CONFINEMENT.md)) |
 | Mount points made as they are named | mntgen(4) |
 | The host's files, the host's programs | fs(3) (`#U`), `/n/local`; os(1), cmd(3). Read "What a composition trusts" first |
 | Find a service by what it is | registry(4), grid-register(1) |
@@ -108,6 +109,11 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Sound played; raw samples given a header | auplay(1) (`raw2iaf`), audio(6), audio(3) |
 | Speech out and in | speech(4) |
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
+| A function fitted to examples, and applied | nn(1) (`nn/fit`, `nn/apply`); the network a file, nn(6) |
+| How good a fitted network is on examples held back; which examples are unlike the rest | nn(1) (`nn/loss`) |
+| What is out of the ordinary in a log, any log (sessions, processes, readings): a network that says what comes next, a count of pairs to set beside it, the lines over a bar | nn-watch(1) (`nn/events`, `nn/window`, `nn/pairs`, `nn/group`, `nn/odd`) |
+| Networks trained apart made one (federated averaging) | nn(1) (`nn/avg`) |
+| The same in a Matrix composition, following their files (headless services, settings as words on the service line) | `nn-fit`, `nn-loss`, and `take` to bring outside files into Matrix's data: `lib/matrix/man`, composition `nn-judge` |
 
 
 ## Place, time, the network
@@ -121,6 +127,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Mail as files; one message sent | mail9p(4); sendmail(1) |
 | Connections made and taken from the shell | `dial`, `listen`: listen(1); netstat(1), ping(8) |
 | Names and addresses | cs(8), dns(8), ndb(6) |
+| Which hosts a name space may reach | csfilter(8) |
 | An address by DHCP; Wi-Fi | dhcp(8); wpa(8) |
 | Bluetooth | bt9p(4), bthid(1) |
 
@@ -163,11 +170,13 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 | Video frames to RGB | i420(2) |
 | Overlays | layers(2) |
 | A network's arithmetic, in C | tensor(2) |
+| A small network made and trained | nn(2) |
 | GPS and traffic sentences | nmea(2), gdl90(2), garminav(2) |
 | Markdown to HTML | mdhtml(2) |
 | Compression | filter-deflate(2) |
 | Digests, signatures, ciphers | keyring-0intro(2) and its pages |
-| TLS, client and server, under the system's CNSA policy | tls(2) |
+| TLS, client and server: what the name space holds | tls(2) |
+| The legacy cryptographic pieces, for a program that must reach peers outside the core | legacy(2) |
 | Run a command and have its output | sh(2), fdrun(2) |
 | Plumbing messages | plumbmsg(2) |
 | A window | tkclient(2), wmclient(2) |

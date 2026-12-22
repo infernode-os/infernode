@@ -24,9 +24,11 @@ cd infernode/emu/MacOSX
   sh -l /lib/lucifer/boot.sh
 ```
 
-`lib/lucifer/boot.sh` is the canonical boot sequence, and the same script
-the app bundle runs. Read it to see or modify each step; the table below
-summarises it.
+`lib/lucifer/boot.sh` is the entry every launcher names, the app bundle
+included. It runs the session, `lib/sh/session` (the login screen, the
+services every interface uses, the interface chosen); the Assistant is
+`lib/lucifer/start.sh` and the Desktop `wm/wm` with `lib/wm/desktop.sh`.
+Read them to see or modify each step; the table below summarises them.
 
 ### Breaking Down the Command
 
@@ -41,7 +43,7 @@ summarises it.
 | `-r../..` | Inferno root directory. Points to the project checkout. The path is concatenated directly to `-r` with no space. |
 | `-L` | (Optional, not in the command above.) Strict linking: refuse to link a module that has no type digests, rather than fall back to the 32-bit signatures. A running system is made strict by `echo 1 > /dev/strictlink`, which cannot be undone. See dis(6). |
 
-**Boot sequence (`lib/lucifer/boot.sh`):**
+**Boot sequence (`lib/sh/session`, then `lib/lucifer/start.sh`):**
 
 The `-l` flag loads `lib/sh/profile` which sets up networking, the host
 filesystem mount (`trfs`), the `~/.infernode` writable overlay, secstored,
@@ -50,7 +52,7 @@ and factotum. Then `boot.sh` runs, in order:
 | Step | Command | Purpose |
 |------|---------|---------|
 | 1 | `wm/logon` | Login screen. Creates secstore account on first run, unlocks and loads keys on subsequent runs. Blocks until the user enters their password. |
-| 2 | `run /lib/lucifer/llmsrv.sh` (backgrounded) | (Re-)starts the LLM service from `/lib/ndb/llm`: a local `llmsrv` at `/mnt/llm`, or a remote `/mnt/llm` mounted over 9P. |
+| 2 | `run /lib/lucifer/llmsrv.sh` (a board only) | Starts the LLM service from `/lib/ndb/llm`: a local `llmsrv` at `/mnt/llm`, or a remote `/mnt/llm` mounted over 9P. Elsewhere the login profile has started it, once. |
 | 3 | `wallet9p &` | Cryptocurrency wallet 9P server. Mounts at `/mnt/wallet`; enforces budget and approval policy on all payments. |
 | 3a | `msg9p &` | Message layer at `/mnt/msg`; registers the sms source, and email when `/lib/veltro/sources/email.conf` exists. |
 | 4 | `luciuisrv` | UI 9P server. Creates the `/mnt/ui` namespace that lucifer, lucipres, luciconv, and lucibridge all communicate through. This is the hub. |

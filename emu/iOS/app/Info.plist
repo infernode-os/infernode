@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
-	<string>14.0</string>
+	<string>15.0</string>
 	<!-- iOS 14+ blocks connections to local-network (LAN) addresses, e.g. a
 	     remote InferNode at tcp!10.x!5640, unless the app declares this
 	     purpose string; iOS then prompts for Local Network access on the
@@ -47,6 +47,15 @@
 	<!-- #o, the phone's location for gpsfs(4) (emu/iOS/locationbridge.m).
 	     Asked for the first time something reads #o/nmea; updates run only
 	     while something does. iOS shows this string in the prompt. -->
+	<!-- SDL3 links CoreBluetooth (game controllers), so App Store Connect
+	     asks for this string even though InferNode starts no Bluetooth
+	     scan of its own (ITMS-90683 on the November 2026 uploads). -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>InferNode uses Bluetooth only to talk to a game controller or other accessory you connect to it.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>InferNode reads a camera while a program you run asks for it, such as a viewer or a detector you have given its feed.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>InferNode reads the barometer for pressure altitude, and the phone's motion, when a program asks for them.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>InferNode reads your location while a program you run asks for it, such as a map or an agent you have given /mnt/gps.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -66,7 +75,34 @@
 	<array>
 		<string>audio</string>
 		<string>voip</string>
+		<string>location</string>
 	</array>
+	<!-- Sharing to InferNode (INFR-548): the share sheet offers it for
+	     text, PDFs, images and zip files (a WhatsApp chat exported is a
+	     .txt, or a .zip with its media). iOS copies what is shared into
+	     Documents/Inbox, never opening it in place; main_ios_gui.m keeps
+	     it in the home's Shared folder and the boot plumbs it. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Shared file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+				<string>public.plain-text</string>
+				<string>com.adobe.pdf</string>
+				<string>public.image</string>
+				<string>public.zip-archive</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

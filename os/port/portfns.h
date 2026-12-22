@@ -91,8 +91,6 @@ void		disinit(void*);
 void		disfault(void*, char*);
 int		domount(Chan**, Mhead**, Cname**);
 void		cnamepush(Cname*, Chan*);
-void		checkwritable(Chan*);
-int		mutatingmode(int);
 void		drawactive(int);
 void		drawcmap(void);
 void		dumpstack(void);

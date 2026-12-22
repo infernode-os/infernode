@@ -12,7 +12,8 @@ This document summarizes the cryptographic modernization work done on Inferno/in
 
 ### 1. Ed25519 Signatures (Phase 3)
 
-Ed25519 is now the default signature algorithm for all new keys.
+Ed25519 became the default signature algorithm for new keys. (It is no
+longer: since December 2026 the default is ML-DSA-87; see section 13.)
 
 | Aspect | Before | After |
 |--------|--------|-------|
@@ -199,18 +200,16 @@ HMAC-SHA1 remains where a protocol still names it (HMAC-SHA1 is still considered
 
 1. **Regenerate all keys:**
    ```sh
-   # Generate new signer key with Ed25519
-   auth/createsignerkey -a ed25519 signer_name
-   # or, in CNSA mode (ML-DSA-87, SHA-384, a 3072-bit group; -a and -b
-   # naming anything else are refused in the mode)
-   auth/createsignerkey -c signer_name
+   # Generate a new signer key: ML-DSA-87, SHA-384, a 3072-bit group,
+   # the one kind (-a and -b naming anything else are refused)
+   auth/createsignerkey signer_name
 
    # Recreate user accounts
    auth/changelogin username
    ```
-   A signer key made with `-c` before the mode was a rule has a 2048-bit
-   Diffie-Hellman group and is refused by `logind` in CNSA mode: make it
-   again. `createsignerkey -b` takes 2048 to 4096 bits (it took 32).
+   A signer key of another algorithm (Ed25519, RSA) or with a 2048-bit
+   Diffie-Hellman group is refused by `logind`, `signer`, `mkauthinfo` and
+   every authenticated connection: make it again (section 14).
 
 2. **Update client certificates:**
    - Old certificates will fail verification (SHA-1 vs SHA-256)
@@ -243,7 +242,8 @@ HMAC-SHA1 remains where a protocol still names it (HMAC-SHA1 is still considered
 
 ### For New Deployments
 
-No action needed - Ed25519, SHA-256, and login version 2 are the defaults.
+No action needed: a signer made now is ML-DSA-87 with its certificates
+over SHA-384 (section 13), and login is version 3.
 
 ## Testing
 
@@ -361,16 +361,15 @@ removed.
 #### Migration
 
 ```sh
-# Generate ML-DSA-65 signer key
-auth/createsignerkey -a mldsa65 signer_name
-
-# Generate ML-DSA-87 signer key (higher security)
-auth/createsignerkey -a mldsa87 signer_name
+# Generate an ML-DSA-87 signer key, the only kind createsignerkey makes
+# since December 2026 (section 14); -a mldsa65 is refused
+auth/createsignerkey signer_name
 ```
 
-TLS hybrid key exchange is automatic: clients offer SecP384r1MLKEM1024 first,
-then X25519MLKEM768, with X25519 as the fallback. In CNSA mode they offer
-SecP384r1MLKEM1024 alone; see "CNSA 2.0 strict mode" below and section 12.
+TLS hybrid key exchange is automatic: with every piece, clients offer
+SecP384r1MLKEM1024 first, then X25519MLKEM768, with X25519 as the fallback. In
+the core, which every name space has unless it binds more, they offer SecP384r1MLKEM1024 alone; see
+section 13.
 
 #### Testing
 
@@ -434,13 +433,9 @@ sha3_512: fn(buf: array of byte, n: int, digest: array of byte): int;
 
 #### Migration
 
-```sh
-# Generate SLH-DSA-SHAKE-192s signer key (Level 3)
-auth/createsignerkey -a slhdsa192s signer_name
-
-# Generate SLH-DSA-SHAKE-256s signer key (Level 5)
-auth/createsignerkey -a slhdsa256s signer_name
-```
+SLH-DSA keys are made with `Keyring->genSK("slhdsa192s", ...)` or
+`"slhdsa256s"`; `createsignerkey` makes ML-DSA-87 alone since December 2026
+(section 14), so a signer key of SLH-DSA is refused.
 
 #### Testing
 
@@ -478,8 +473,9 @@ code), it uses a **mutual ML-KEM-768 exchange**:
    SHA3-512("infernode-pq-sts-v2" || dh || kem_lo || kem_hi || ek_lo || ek_hi)
    ```
 
-   (in CNSA mode `SHA-512("infernode-pq-sts-v3-cnsa" || kem_lo || kem_hi || dh || ek_lo || ek_hi)`,
-   the hash CNSA 2.0 takes, the ML-KEM-1024 secrets first), where the two KEM
+   (version 2; version 3, the one form since December 2026, is
+   `SHA-512("infernode-pq-sts-v3-cnsa" || kem_lo || kem_hi || dh || ek_lo || ek_hi)`
+   with ML-KEM-1024, the hash CNSA 2.0 takes, the ML-KEM-1024 secrets first), where the two KEM
    secrets and `ek`s are ordered canonically by comparing the public keys, so both peers derive the identical 64-byte secret. That
    secret feeds the `ssl` device (since 0.10.1 split into a secret for each
    direction for AES-256-GCM; see section 11).
@@ -500,30 +496,16 @@ native transport.
 document). A v2 node refuses to authenticate with a v1 (classical-only)
 node; all nodes must be upgraded together.
 
-**CNSA 2.0 strict mode.** When the host environment variable `CNSAMODE` is
-set (any value other than empty, `0`, or one starting with `n`/`N`), the
-handshake uses ML-KEM-1024 instead of ML-KEM-768 (`cnsamode()` in
-`libinterp/keyring.c`). Every node in the fleet must agree: a 768/1024 pair
-fails the public-key length check, with no fallback, and each side's error
-says which of the two is in CNSA mode (`bad ml-kem public key length: the
-peer is in CNSA mode (ML-KEM-1024), this node is not; set CNSAMODE alike`).
-The policy is the environment of the process that started the emulator, so
-set it where every way of starting one sees it: on macOS, both launchd
-(`launchctl setenv`, which a LaunchAgent makes last) for the Dock and Finder,
-and the shell's profile for a terminal. A bare-metal board has no host
-environment: a file `cnsamode` on its card turns the mode on at boot
-([BAREMETAL.md](BAREMETAL.md) section 5), through a kernel switch that
-only turns on, and only before anything has authenticated, so no process
-can make its own connections weaker than the machine's policy. Certificates follow the
-signing key's strength (#304): `createsignerkey` and the other signer sites
-choose SHA-384 for ML-DSA and SLH-DSA keys and SHA-256 for classical keys, and
-record the choice in the certificate's `ha` field, which verifiers re-hash
-from. `tests/cnsa_nodepair_test.sh` runs two CNSA-mode nodes through the
-handshake with ML-DSA-87 certificates.
-
-`CNSAMODE` governs TLS too: it is one mode (section 12). Until November 2026
-it did not, and a CNSA node spoke classical TLS to anyone, other InferNode
-servers included.
+**Version 3, the one form (December 2026).** There was a CNSA 2.0 strict
+mode (the host's `CNSAMODE`, a board's `cnsamode` card file and the kernel's
+`cnsamode on`) under which the handshake used ML-KEM-1024 and SHA-512. It is
+gone, and that form is the protocol: version 3 sends ML-KEM-1024 keys beside a
+Diffie-Hellman group of 3072 bits or more, takes ML-DSA-87 keys and
+certificates over SHA-384 or SHA-512 alone, signs the exchange over SHA-384,
+and combines the secrets with SHA-512. A version 2 peer is refused, told to
+update; a key file of another form is refused, each end told which part.
+`tests/cnsa_nodepair_test.sh` runs two nodes through the handshake;
+`tests/cnsa_auth_test.b` the refusals.
 
 **Files modified:**
 - `libinterp/keyring.c` — `Keyring_auth` hybrid handshake (ML-KEM exchange,
@@ -633,10 +615,10 @@ Under it:
   checked against NIST's CAVP vectors before its first output. ChaCha20,
   which it replaced, is on no NIST or CNSA list. See
   [TLS-ENTROPY.md](TLS-ENTROPY.md).
-- **Login in CNSA mode** hides its Diffie-Hellman value under AES-256-GCM's
-  keystream with HKDF-SHA-384 rather than ChaCha20's with HKDF-SHA-256, in a
-  group of 3072 bits or more; a signer in CNSA mode refuses the latter and
-  says why. (See "Login: version 2".)
+- **Login** hides its Diffie-Hellman value under AES-256-GCM's
+  keystream with HKDF-SHA-384, in a group of 3072 bits or more. The suite
+  with ChaCha20 and HKDF-SHA-256 (once the default outside CNSA mode) is
+  refused by both ends, saying why. (See "Login: version 2".)
 
 Tests: `tests/ssl_record_test.b`, `tests/ssl_transport_test.b`,
 `tests/libsec_kat_test.b`, `tests/login_test.b`,
@@ -655,7 +637,7 @@ protocol's properties had been lost and one had never been there:
 | The key and nonce of that message came from the client's ivec alone | Have the signer encrypt new values under one keystream | The signer's own 32 random bytes are in the key derivation |
 | The signer spoke next, under the session's keys, to a client that had proved nothing | Choose r1 and try passwords against that message | The client sends a proof made from the secret, the password and everything said; the signer checks it before it sends anything made from the secret, then proves itself |
 | Neither end checked the other's Diffie-Hellman value | Send 0, 1 or p-1 and be issued a certificate for any account with no password | Both refuse a value outside 2..p-2 (SP 800-56A 5.6.2.3.1), and the exponents carry the cofactor 2 |
-| The client took alpha and p from whoever answered, with no floor | A relay sent p = 2 and was taken for the signer | The groups are RFC 3526's 14, 15 and 16, held by both ends and named by number; 2048 bits at least, 3072 in CNSA mode |
+| The client took alpha and p from whoever answered, with no floor | A relay sent p = 2 and was taken for the signer | The groups are RFC 3526's 14, 15 and 16, held by both ends and named by number; 3072 bits at least (2048 were taken outside CNSA mode until December 2026) |
 | A name was used as a path and as the throttle's key as it came | `carol/.` logged in as carol with a count of its own; `../../tmp/x` took its password from a file | One rule for an account name (`Login->okname`), applied before a name is acknowledged, counted, looked up or signed |
 
 The signer's key file still carries an `alpha` and `p`; they are not used by
@@ -688,8 +670,8 @@ Diffie-Hellman secret for every password it guesses, and tests each
 against the client's proof: the password, from one login. secstore's PAK
 had the same exposure from a recording alone.
 
-Version 3 runs ML-KEM beside the EKE (ML-KEM-768 in suite 1, ML-KEM-1024
-in suite 2, CNSA mode's). The client sends a fresh encapsulation key with
+Version 3 runs ML-KEM beside the EKE (ML-KEM-1024 in suite 2, the one suite
+since December 2026; suite 1, with ML-KEM-768, is refused). The client sends a fresh encapsulation key with
 its 32-byte seed under a keystream of the password and the Diffie-Hellman
 secret; the rest of the key goes in clear, and whether it goes with a seed
 is ML-KEM's own problem, so every password unmasks to a key of the right
@@ -722,14 +704,19 @@ its name (keys(6)); secstore version 6 has a root of PBKDF2-HMAC-SHA-384,
 its files SGCM3, its slots under HMAC-SHA-384; factotum's key file FKEY2;
 httpd's lines `pbkdf2-sha384`. A secret in the old form is moved the
 next time its owner gives the password, by the program that has it then
-(a login, logon, factotum, a second factor's unlock), never sooner, and
-in CNSA mode one not yet moved is refused. See
+(a login, logon, factotum, a second factor's unlock), never sooner.
+Since December 2026 an account secret of the old form, a secstore account at
+version 3 or 1 and an httpd `pbkdf2-sha256` line are refused, not moved: they
+are made again (section 14). See
 [`compliance/CNSA-2.0.md`](compliance/CNSA-2.0.md) G9.
 
 Tests: `tests/login_test.b`, `tests/host/login_test.sh`,
 `tests/signer_test.b`, `tests/passwd_test.b`.
 
 ### 12. TLS under the one CNSA mode (November 2026)
+
+*Superseded by section 14: the mode is gone, and TLS speaks what its name
+space holds. Kept as it was made.*
 
 CNSA 2.0 covers every key establishment and signature, TLS's included.
 NSA's TLS profiles say so: RFC 9151 is the CNSA 1.0 profile, and the CNSA
@@ -757,12 +744,9 @@ InferNode server at all. Now:
   P-384 (`Keyring->p384_ecdsa_sign`, RFC 6979 hedged nonces, checked
   constant time by `tests/host/ecc_test.sh`), and a server in the mode with
   a P-256 key does not start.
-- **Exceptions are named destinations.** A CNSA node reaches a public
-  server only if it is named in `/env/cnsatlsexempt` (the host's
-  `CNSATLSEXEMPT`, a board's `cnsatlsexempt` card file): host names and
-  `*.domain`s. A connection to an exception is made as one outside the mode
-  is. A server takes no exceptions; a program in an environment of its own
-  has none.
+- **No exceptions.** A CNSA node offers and accepts the mode's TLS and
+  nothing else, for every server: one that does not speak it is refused,
+  and the error says the mode is why. A server takes none either.
 - **Safer defaults outside the mode.** The client offers SecP384r1MLKEM1024
   first, with its share, then X25519MLKEM768 and X25519, and the server
   prefers them in that order: two InferNode machines agree on CNSA 2.0's key
@@ -794,6 +778,96 @@ Files: `appl/lib/crypt/tls.b`, `appl/lib/crypt/x509.b`, `module/tls.m`,
 and out of the mode), `tests/tls_cnsa_hybrid_test.sh` (OpenSSL 3.5+),
 `tests/host/tls_matrix_test.sh` (RSA key exchange refused),
 `tests/host/ecc_test.sh` (P-384 signing).
+
+### 13. ML-DSA-87 is the signer's default (December 2026)
+
+*Superseded by section 14: ML-DSA-87 is now the only kind, and ML-KEM-1024
+the only key exchange of the native transport. Kept as it was made.*
+
+`createsignerkey` made Ed25519 keys when no algorithm was asked for.
+Every connection's key exchange was already hybrid (ML-KEM beside
+Diffie-Hellman), so what is recorded today stays private; but
+authentication was classical. A quantum computer could forge an Ed25519
+signature, and with it a signer's certificates, and a signer's key lives
+for years and certifies everyone it signs for. The default is now
+ML-DSA-87 (FIPS 204, category 5), the algorithm CNSA mode requires and
+factotum's `genkey` already made; its certificates are hashed with
+SHA-384.
+
+Nothing negotiates, so nothing breaks: a signer made before goes on with
+the certificates it issued, and login(6) certifies a user's key in the
+signer's own algorithm, as before. `createsignerkey -a ed25519` still
+makes the old kind. The cost is size (a key and certificate of a few
+kilobytes, against Ed25519's hundred bytes or so) and a few milliseconds
+more for each authentication. ML-KEM-768 stays the default for key
+exchange: 768 and 1024 do not negotiate with each other, so changing it
+would break a fleet of mixed nodes, and 768 is NIST category 3.
+
+`tests/host/keytools_test.sh` checks the default and `-a ed25519`.
+
+### 14. CNSA 2.0 by name-space construction: one form, and the core (December 2026)
+
+CNSA 2.0 is now what every machine speaks by default: InferNode's own
+protocols have CNSA 2.0's form alone, and TLS takes its algorithms from the
+name space, which as built holds CNSA 2.0's pieces alone. Before
+this, CNSA 2.0 was a mode: the host's `CNSAMODE`, `CNSATLS`, `/env/cnsamode`,
+`/env/cnsatls`, a board's `/n/dos/cnsamode` and the native kernel's
+`cnsamode on`, read by `Keyring->cnsamode`, login(2)'s `cnsamode`, httpd and
+TLS's `cnsapolicy`. A machine started without it spoke the classical forms,
+and a machine started with it reached no public server. All of it is gone.
+
+- **InferNode's own protocols have one form**, the one the mode chose.
+  `Keyring->auth` is version 3: ML-KEM-1024 beside a group of 3072 bits or
+  more, ML-DSA-87 keys and certificates over SHA-384 or SHA-512, the exchange
+  signed over SHA-384, the secret from SHA-512; a version 2 peer is refused.
+  login(6) has one suite (AES-256-GCM, SHA-384, ML-KEM-1024, a group of 3072
+  bits or more); the ChaCha20 and ML-KEM-768 suite is refused, and an account
+  secret of the old form (SHA-256) is refused and set again with changelogin.
+  `createsignerkey` makes ML-DSA-87 with RFC 3526's group 15 and nothing else
+  (`-c` is taken and changes nothing). secstore speaks version 6, and version
+  5's exchange only to move an account from version 4; versions 1, 3 and 4 are
+  refused. httpd refuses `pbkdf2-sha256` password lines.
+- **TLS speaks what its name space holds.** tls(2) loads its groups, signature
+  schemes and suites from `/dis/lib/crypt/group`, `sig` and `suite` when it is
+  initialised; nothing else decides it. Those directories as built hold CNSA
+  2.0's pieces alone, the core: SecP384r1MLKEM1024; ECDSA P-384 and RSA-3072
+  with SHA-384/512; `TLS_AES_256_GCM_SHA384`. Nothing is bound at boot, so
+  every process has it from the first. The other pieces are built into a tree
+  of their own, `/dis/legacy/crypt` (their sources are in
+  `appl/lib/crypt/legacy`). `/lib/sh/core` is the record: it names the core's
+  pieces and the exceptions, and does nothing. `/prog/n/ns` shows which a
+  process is. (The core was first a view bound over directories holding
+  every piece; a confined program could unmount it, #1472.)
+- **Exceptions are listed.** A program that must reach peers that have not
+  moved calls `Legacy->bind` (legacy(2)) before it loads its protocols: in a
+  name space of its own it binds the legacy tree's directories after the
+  core's, and has every piece. A confined name space does not hold
+  `/dis/legacy`, so an agent or a tool call cannot; a tool given the network
+  is given it.
+  `/lib/sh/core` lists the exceptions with their reasons: webfs, the agents'
+  fetch tools, webget's https, llmsrv, mc9p, the mail library, slack9p,
+  wallet9p, the OAuth library and `auth/oauth`, the git library, speechmodel,
+  rcpu, rimport, factotum's p9any and brick.
+- **The record is checked.** `tests/host/crypto_state_test.sh` holds
+  `/lib/sh/core` to the build, the code and a booted machine: `dis/lib/crypt`
+  as built holds the core's pieces alone and they are CNSA 2.0's, the
+  exceptions are exactly the callers of legacy(2), nothing
+  reads a switch, every direct call of a Keyring primitive that is not CNSA's
+  outside TLS's pieces is listed with its reason
+  (`tests/host/crypto_state/primitives`), and each process of a booted login
+  shell has nothing bound on `/dis/lib/crypt` or is a listed exception with
+  the legacy binds alone.
+
+What it does not govern: Keyring's primitives are built in and any program
+can call them; the radios' ciphers are their firmware's; the random generator
+and devssl's record algorithms are fixed in C; module signing, which would
+govern which code runs, is not in this release.
+[`compliance/CNSA-2.0.md`](compliance/CNSA-2.0.md) §3.9 to §3.11 has the
+detail.
+
+Tests: `tests/legacy_test.b`, `tests/host/crypto_state_test.sh`,
+`tests/host/tls_core_test.sh`, `tests/tls_hrr_test.b` *PolicyCore*,
+`tests/tls_server_test.b` *Core* and *CoreChains*, `tests/cnsa_auth_test.b`.
 
 ## Security Properties (Updated)
 

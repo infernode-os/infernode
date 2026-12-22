@@ -1,0 +1,236 @@
+.TH SPEECH 3
+.SH NAME
+speech \- the emulator's own speech engine
+.SH SYNOPSIS
+.nf
+.B bind -a #W /mnt/speechengine
+.sp 0.3v
+.B #W/ctl
+.B #W/audio
+.B #W/text
+.B #W/tts
+.B #W/voices
+.fi
+.SH DESCRIPTION
+The device is an engine of
+.IR speech (4):
+it serves the files that interface asks of one, so
+.I speech9p
+can use it
+.RB ( "speech9p -E '#W'" ,
+or its ctl's
+.BR "engine #W" )
+on a machine with no host program to hear or speak for it, a phone
+among them.
+.TP
+.B ctl
+.BR start ,
+.B end
+and
+.B cancel
+bracket an utterance;
+.BI "voice " v
+(one of
+.BR voices ),
+.BI "lang " l\fR,
+.BI "model " m
+and
+.BI "hint " "words"
+(given to the recogniser as what was said before the utterance, so
+that it spells a name it does not know as the hint does:
+words of letters, digits and full stops, 127 bytes at most;
+.B hint
+alone for none).
+A read gives
+.BR "name native" ,
+.B "rate 16000"
+(the rate of
+.BR tts 's
+sound),
+.B stt
+and
+.BR tts ,
+each the engine built in
+.RB ( whisper ,
+.BR flite )
+or
+.BR none ,
+the model and whether it is loaded, the voice, the language, how
+many utterances and finals there have been, and the hint if there is one.
+.TP
+.B audio
+The utterance's sound, written between
+.B start
+and
+.BR end :
+16 kHz, mono, 16-bit little-endian; a minute of it at most.
+.TP
+.B text
+Records, a line each, to every reader from its open on:
+.BI "final confidence=" n " " words
+when an utterance's end has been recognised, or
+.BI "error " reason\fR.
+There are no partials.
+.TP
+.B tts
+Write text, at most 4096 bytes; then read its sound on the same open
+file to end of file: mono, 16-bit little-endian, at the rate
+.B ctl
+gives as
+.B ttsrate
+(16 kHz for flite's voices, 48 kHz for the onnx backend's).
+.B ctl
+also gives
+.B ttspace
+.IR n ,
+once a fetched voice has made a second of sound after its first utterance
+(which loads the model):
+the time it took to make what it has said, as a percentage of the
+time that takes to say (over 100, the machine does not keep up).
+The reads follow on from the write, whatever their offset.
+.TP
+.B voices
+The voices that can be set, a line each: those built in, then those
+whose files are in
+.BR /lib/speech/voices .
+.PP
+Recognition is whisper.cpp's, on the utterance once it has ended, in a
+process of its own, so
+.B end
+returns at once and its final comes when it is done.
+A model is a file of
+.B /lib/speech/models
+named by
+.BR model ,
+loaded at the first utterance after it is set
+.RB ( ggml-base.en.bin
+unless set).
+None is in the tree:
+.B tools/speech-models.sh
+fetches them, each checked against a SHA-256 it pins.
+.PP
+A model whose name ends
+.B .onnx
+is the onnx backend's
+.RB ( "stt onnx"
+in
+.BR ctl ,
+where the emulator was built with ONNX Runtime's header): NVIDIA's
+Parakeet, English only, on ONNX Runtime, which is opened when such a
+model is first used.
+It is four files of
+.BR /lib/speech/models :
+.IB name .onnx
+(the one named to
+.BR model ),
+.IB name .decoder ,
+.IB name .joiner
+and
+.IB name .tokens .
+It takes no
+.B hint
+and no
+.BR lang ,
+gives its final in a fraction of the time whisper takes, and holds
+about a gigabyte of memory while loaded: on Linux and macOS, where the
+library's memory is the emulator's main pool's, that pool's limit is
+raised to 3 GB when such a model is first wanted.
+Without the library an utterance gives
+.B "error no ONNX Runtime on this machine"
+and whisper's models work as before.
+A model is a name of letters, digits,
+.BR . ,
+.B -
+and
+.B _
+only, so whoever holds
+.B ctl
+cannot have the device read anything else.
+.PP
+Synthesis is flite's, with its voices
+.B slt
+(the default),
+.BR rms ,
+.B awb
+and
+.BR kal16 .
+.PP
+Where the emulator was built with ONNX Runtime's header
+.RB ( "tts onnx"
+in
+.BR ctl ),
+a voice may also be one of Kokoro's, each a file
+.IB name .bin
+in
+.B /lib/speech/voices
+beside the model they share,
+.BR kokoro-v1.0.onnx ,
+and a pronouncing dictionary
+.RB ( gb_gold.json
+and
+.B gb_silver.json
+for a voice whose name begins
+.BR b ,
+.B us_
+for the others);
+.IR speechmodel (1)
+fetches them.
+ONNX Runtime itself is not part of the emulator: its library is opened
+when such a voice first speaks
+.RB ( libonnxruntime.so
+in that directory, or the system's).
+If the voice set cannot speak (no library, no model, a damaged file),
+the first voice built in speaks instead and
+.B ctl
+has a line
+.RI \(lq voice
+.IR "name" :
+.IR why ;
+.B using
+.IR other \(rq
+until a voice is set again.
+Words are pronounced from the dictionary, by rules after misaki's; a
+word it lacks is sounded out by flite's rules, and a word that is said
+differently as noun and verb is taken by flite's tagger's opinion, a
+sentence's first word as a verb.
+A tense is not told: read is always the present.
+.PP
+Each half is built in only where its library is when the emulator is
+built (whisper.cpp's pkg-config file; flite's headers).
+Without one,
+.B ctl
+says
+.B none
+for it; an utterance's end gives
+.BR "error no recogniser built in" ,
+and a write of
+.B tts
+is refused.
+The boot profile makes the device
+.IR speech (4)'s
+engine when it can hear and speak; a phone's boot makes it the engine whenever
+it has either half.
+.SH SOURCE
+.B /emu/port/devspeech.c
+.br
+.B /tools/speech-models.sh
+.SH SEE ALSO
+.IR audio (3),
+.IR speech (4),
+.IR dictate (1)
+.SH BUGS
+Recognition gives finals only, after the utterance, not words as they
+are said.
+.br
+One utterance is recognised at a time; an end while one is being
+recognised gives
+.BR "error the recogniser is busy" .
+.br
+No model is shipped: until one is fetched
+.RI ( speechmodel (1),
+or the Speech panel of Settings) an utterance gives
+.BR "error no model" .
+.br
+The iOS build does not yet build whisper.cpp or flite in; Android's does
+.RI ( build-whisper-android.sh ,
+.IR build-flite-android.sh ).

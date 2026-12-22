@@ -3,19 +3,34 @@ implement NsConstruct;
 #
 # nsconstruct.b - Namespace construction for Veltro agents (v3)
 #
-# SECURITY MODEL (v3): FORKNS + bind-replace
-# ============================================
-# Replace NEWNS + sandbox with FORKNS + bind-replace (MREPL).
-# restrictdir() is the core primitive:
+# SECURITY MODEL (v3): a view built, then a name space of it alone, as none
+# ========================================================================
+# Two halves.  The name space says what a confined process reaches;
+# who it is says what it may do to that.
+#
+# restrictdir() is the view's primitive:
 #   1. Create shadow directory
 #   2. Bind allowed items from target into shadow
 #   3. Bind shadow over target (MREPL)
 # Result: target only shows allowed items. Everything else is invisible.
-#
 # This is an allowlist operation. No file copying, no sandbox directories,
-# no cleanup needed. Capability attenuation is natural: children fork an
-# already-restricted namespace and can only narrow further.
+# no cleanup needed. Capability attenuation is natural: children start
+# from an already-restricted view and can only narrow further.
 #
+# A view so made is masked, not built: what it hides is still in the
+# mount table beneath it, and an unmount shows it.  So the process is
+# not left in it.  Once the view is made the process becomes none
+# (cons(3)'s user file: one way), the view's root is exported by a
+# process that is none, and the process takes a new name space (NEWNS)
+# whose root is that export and whose mount table is empty: builtns().
+#
+# The owner's files are then what their permissions give anyone: read.
+# What it may change is a mount, served by a process that is still the
+# owner (cowfs for the scratch and a granted folder, an export for a
+# tool's own state), and what it is lent to read where permissions say
+# nothing (a path grant, /lib/veltro) is a mount too: a read-only export
+# (export(2)).
+# No bind here carries a flag that forbids writing: a server does.
 
 include "sys.m";
 	sys: Sys;
@@ -27,19 +42,28 @@ include "nsconstruct.m";
 include "cowfs.m";
 include "daytime.m";
 
+include "bufio.m";
+include "attrdb.m";
+	attrdb: Attrdb;
+	Db, Dbentry: import attrdb;
+
 include "keyring.m";
 	kr: Keyring;
 
 include "audit.m";
 	audit: Audit;
 
+include "legacy.m";
+
 # Trusted namespace construction state lives outside the agent workspace.
 # /tmp is narrowed only after all shadow-backed binds have been installed.
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
 AUDIT_DIR: con "/tmp/.veltro-ns/audit";
 
-# Directory/file permissions
-DIR_MODE: con 8r700 | Sys->DMDIR;  # rwx------ directory
+# Directory/file permissions.  The directories are walked and listed by
+# the confined process, which is none: they hold mount points, and files
+# only the owner writes.
+DIR_MODE: con 8r755 | Sys->DMDIR;  # rwxr-xr-x directory
 FILE_MODE: con 8r600;              # rw------- file
 
 # Per-process shadow sequence counter.
@@ -47,6 +71,9 @@ FILE_MODE: con 8r600;              # rw------- file
 # Limbo has no atomic increment, but the ++ is on an int in a single goroutine
 # context — callers that may race should coordinate externally.
 shadowseq := 0;
+# The shadows this instance made, by name, for shadows(): whoever
+# reclaims a call's removes those and nothing else.
+madeshadows: list of string;
 
 # Thread-safe initialization
 inited := 0;
@@ -61,50 +88,18 @@ init()
 }
 
 # Core primitive: restrict a directory to only allowed entries
-# Creates a shadow dir with only the allowed items, then replaces target
+# Creates a shadow dir with only the allowed items, then replaces target.
+# With writable, names can be made in target and in the directories it
+# shows (MCREATE); without, none can.  What may be done to an entry that
+# is there is not said here: its owner's permissions or its server say.
 restrictdir(target: string, allowed: list of string, writable: int): string
-{
-	return restrictdirx(target, allowed, writable, !writable);
-}
-
-# Filter a directory without claiming its existing entries are read-only.
-# This is for writable file protocols such as /mnt services and /tool.
-filterdir(target: string, allowed: list of string, creatable: int): string
-{
-	return restrictdirx(target, allowed, creatable, 0);
-}
-
-restrictdirx(target: string, allowed: list of string,
-	creatable, readonly: int): string
 {
 	if(sys == nil)
 		init();
 
-	# Create unique shadow dir using PID + sequence + millisec
-	# The millisec component prevents collisions from concurrent goroutines
-	pid := sys->pctl(0, nil);
-	err := mkdirp(SHADOW_BASE);
+	(shadowdir, err) := freshshadow();
 	if(err != nil)
 		return err;
-	# The shadow is made here and must be new: one that was already there
-	# was taken as it stood, with whatever an earlier call (or anyone who
-	# can write /tmp) had left in it, and became part of this view.
-	# (Names repeat: a later emulator has the same pids at the same
-	# times, and /tmp outlives it.  The next free one is taken.)
-	shadowdir := "";
-	for(try := 0; try < 100000 && shadowdir == ""; try++) {
-		name := sys->sprint("%s/%d-%d-%d", SHADOW_BASE, pid, shadowseq++, sys->millisec());
-		(sok, nil) := sys->stat(name);
-		if(sok >= 0)
-			continue;
-		sfd := sys->create(name, Sys->OREAD, DIR_MODE);
-		if(sfd != nil)
-			shadowdir = name;
-		else if(sys->stat(name).t0 < 0)
-			break;	# not a name taken meanwhile: it cannot be made
-	}
-	if(shadowdir == "")
-		return sys->sprint("cannot create a shadow directory in %s: %r", SHADOW_BASE);
 
 	for(a := allowed; a != nil; a = tl a) {
 		item := hd a;
@@ -130,11 +125,10 @@ restrictdirx(target: string, allowed: list of string,
 			if(dfd != nil)
 				dfd = nil;
 			rootflags := Sys->MREPL;
-			if(creatable)
+			if(writable)
 				rootflags |= Sys->MCREATE;
-			else if(readonly)
-				rootflags |= Sys->MREADONLY;
-			sys->bind(srcpath, dstpath, rootflags);
+			if(sys->bind(srcpath, dstpath, rootflags) < 0 && writable)
+				sys->bind(srcpath, dstpath, Sys->MREPL);
 		} else {
 			# Check if source exists and get type
 			(ok, dir) := sys->stat(srcpath);
@@ -157,23 +151,21 @@ restrictdirx(target: string, allowed: list of string,
 			# so that file creation inside subdirectories is permitted.
 			# Without MCREATE on the inner bind, the kernel returns
 			# "mounted directory forbids creation" for any create inside that subdir.
+			# An entry that is a mount made without MCREATE (one an
+			# earlier restriction emptied or cut down) cannot be bound
+			# with it: it is shown as it is, and nothing is made in it.
 			innerbindflags := Sys->MREPL;
-			if(creatable)
+			if(writable)
 				innerbindflags |= Sys->MCREATE;
-			else if(readonly)
-				innerbindflags |= Sys->MREADONLY;
-			if(sys->bind(srcpath, dstpath, innerbindflags) < 0)
+			if(sys->bind(srcpath, dstpath, innerbindflags) < 0 &&
+			   (!writable || sys->bind(srcpath, dstpath, Sys->MREPL) < 0))
 				return sys->sprint("cannot bind %s: %r", srcpath);
 		}
 	}
 
-	# MCREATE controls new directory entries; MREADONLY separately prevents
-	# mutation of existing entries reached through the restricted view.
 	bindflags := Sys->MREPL;
-	if(creatable)
+	if(writable)
 		bindflags |= Sys->MCREATE;
-	else if(readonly)
-		bindflags |= Sys->MREADONLY;
 	if(sys->bind(shadowdir, target, bindflags) < 0)
 		return sys->sprint("cannot replace %s: %r", target);
 
@@ -218,7 +210,7 @@ restrictvision(session: int): string
 			if(hold != nil && sys->dup(hold.fd, -1) >= 0) {
 				if(cfd != nil && (ctl := sys->open(d + "/ctl", Sys->OWRITE)) != nil)
 					sys->fprint(ctl, "thresh %s", Visfloor);
-				err := filterdir(d, "image" :: "detections" :: "status" :: nil, 0);
+				err := restrictdir(d, "image" :: "detections" :: "status" :: nil, 0);
 				if(err != nil)
 					return err;
 				allow = id :: allow;
@@ -226,7 +218,7 @@ restrictvision(session: int): string
 		}
 		cfd = nil;
 	}
-	return filterdir(V, allow, 0);
+	return restrictdir(V, allow, 0);
 }
 
 # The descriptors, by number, that keep alive what this restricted name
@@ -340,6 +332,12 @@ checkchildcaps(caps: ref Capabilities): string
 # process started in (an agent asked for ../file read beside its grant,
 # in the host's own tree).  It is taken again, by its name, in the
 # restricted name space, or / if that name is not there.
+#
+# The process is none from here on, and so is all it spawns: the user
+# file is opened while it is the owner's to write and written once the
+# view is made.  A caller that is none already (a subagent's, made from
+# inside its parent's name space) stays so.  Then it leaves the view's
+# name space for one that holds the view alone (builtns).
 restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 {
 	if(sys == nil)
@@ -349,15 +347,262 @@ restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 	if(dfd != nil)
 		dot = sys->fd2path(dfd);
 	dfd = nil;
-	err := restrictnsx0(caps, kind, auditreq);
+	owner := whoami() != "none";
+	ufd: ref Sys->FD;
+	if(owner) {
+		ufd = sys->open("/dev/user", Sys->OWRITE);
+		if(ufd == nil)
+			return sys->sprint("cannot become none: %r");
+	}
+	err := restrictnsx0(caps, kind, auditreq, owner);
 	if(err != nil)
 		return err;
+	if(ufd != nil && sys->fprint(ufd, "none") < 0)
+		return sys->sprint("cannot become none: %r");
+	ufd = nil;
+	return builtns(dot);
+}
+
+# The view was made by hiding: every mount of the name space it began
+# from is still in its table, under a shadow, and an unmount (of /, of
+# /n, of anything) shows what was there: the network to a call given
+# none, the host's tree, a board's card.  The process is given one that
+# holds the view and nothing under it.
+#
+# The view's root is exported, by a process that is none, so the
+# export adds no right: what it reaches through each mount in the view
+# is that mount's server's to say, as the user of its own attach.  Its
+# environment is the process's own, which a device's files (/env) are
+# read in.  A new name space (NEWNS) is made at the current directory,
+# and a directory is entered before the mount point on it, never through
+# it: so the export's root is a directory holding the view's root alone
+# (restrictnsx0 made it, as the current directory, before /tmp hid it),
+# and the process enters root there.  The new name space's root and
+# dot are that channel and its mount table is empty: there is nothing
+# to unmount.  What the process binds after is in its own table, over
+# the view: Legacy->bind's pieces, a subagent's view, made inside this
+# one.
+#
+# The name space the view was made in is left as it was, at dot, for
+# any process that shares it, and is held by the export's copy alone
+# once they go.
+builtns(dot: string): string
+{
+	(fd, err) := startexport(".", 0, Sys->FORKNS);
+	if(err != nil)
+		return "build the name space: " + err;
+	if(dot == "" || sys->chdir(dot) < 0)
+		sys->chdir("/");
+	if(sys->pctl(Sys->FORKNS, nil) < 0)
+		return sys->sprint("build the name space: pctl FORKNS: %r");
+	if(sys->mount(fd, nil, "/", Sys->MREPL, nil) < 0)
+		return sys->sprint("build the name space: mount the view on /: %r");
+	fd = nil;
+	if(sys->chdir("/root") < 0)
+		return sys->sprint("build the name space: enter the view: %r");
+	if(sys->pctl(Sys->NEWNS, nil) < 0)
+		return sys->sprint("build the name space: pctl NEWNS: %r");
 	if(dot == "" || sys->chdir(dot) < 0)
 		sys->chdir("/");
 	return nil;
 }
 
-restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
+whoami(): string
+{
+	return readfile("/dev/user");
+}
+
+# A tree lent to be read: a read-only export of src (export(2),
+# Sys->EXPREADONLY) mounted at at.  The export answers as whoever made
+# it, and refuses every change itself, whatever the files' owners or
+# their file system would allow, and wherever in the tree a walk goes:
+# mount points and unions beneath it are the export's side of the
+# connection.
+lend(src, at: string): string
+{
+	return exportat(src, at, Sys->EXPREADONLY, Sys->MREPL);
+}
+
+# A directory of the owner's that the confined process is to write is
+# mounted from a server that is still the owner: an export of it, made
+# before the process becomes none.  What is written lands in the
+# directory, and nothing is kept beside its files.
+give(dir: string): string
+{
+	return exportat(dir, dir, 0, Sys->MREPL|Sys->MCREATE);
+}
+
+exportat(src, at: string, expflag, mflag: int): string
+{
+	(fd, e) := startexport(src, expflag, Sys->FORKNS|Sys->NEWENV);
+	if(e != nil)
+		return e;
+	if(sys->mount(fd, nil, at, mflag, nil) < 0)
+		return sys->sprint("cannot export %s: mount %s: %r", src, at);
+	return nil;
+}
+
+# The client's end of an export of src, to mount, made in the name
+# space and environment groups pflag (for pctl) gives it.
+startexport(src: string, expflag, pflag: int): (ref Sys->FD, string)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return (nil, sys->sprint("cannot export %s: pipe: %r", src));
+	errc := chan of string;
+	spawn exporter(src, p[0], expflag, pflag, errc);
+	p[0] = nil;
+	e := <-errc;
+	if(e != nil)
+		return (nil, sys->sprint("cannot export %s: %s", src, e));
+	return (p[1], nil);
+}
+
+# An export holds the name space and the environment it was made in,
+# for as long as it serves.  Made in the caller's it would hold the
+# mount of itself, and neither would ever be freed: it is made in a copy
+# of the name space, taken before the mount (FORKNS), with an
+# environment of its own (NEWENV) unless it is to serve the caller's
+# (builtns).  It ends when the other end of its pipe is closed.  That
+# end is held by the mount: by every name space the mount is in (the
+# caller's, and any copy taken after it), and by every file open
+# through it or under a name that crosses a directory it serves (a
+# channel keeps the mount points on its path).  When the last of them
+# goes, the export reads end of file and lets its own copy go.
+#
+# So a server started here holds what was there when it started and
+# nothing that changes after: a copy of the name space, and descriptors
+# of its own (the kernel gives an export none of its starter's; the
+# scratch's cowfs takes its own).  The servers of a name space then
+# hold one another in the order they were made, and once its processes
+# have gone they end, the last made first.  One that kept its starter's
+# descriptors kept every file opened in them after: one under a
+# directory a later export served held that export, whose copy of the
+# name space held the first server's mount, and neither ended.
+exporter(src: string, fd: ref Sys->FD, flag, pflag: int, errc: chan of string)
+{
+	e: string;
+	if(sys->pctl(pflag, nil) < 0)
+		e = sys->sprint("%r");
+	else if(sys->export(fd, src, Sys->EXPASYNC|flag) < 0)
+		e = sys->sprint("%r");
+	fd = nil;
+	errc <-= e;
+}
+
+# A granted path lent to be read.
+lendpath(path: string): string
+{
+	return exportpath(path, Sys->EXPREADONLY, Sys->MREPL);
+}
+
+# A path as an export of it.  A directory is the export's root; a file
+# is taken from an export of its directory, mounted where the finished
+# name space has no name for it.
+exportpath(path: string, expflag, mflag: int): string
+{
+	(ok, d) := sys->stat(path);
+	if(ok < 0)
+		return nil;
+	if(d.mode & Sys->DMDIR)
+		return exportat(path, path, expflag, mflag);
+	(parent, name) := splitlast(path);
+	if(parent == "")
+		parent = "/";
+	(mnt, err) := freshshadow();
+	if(err == nil)
+		err = exportat(parent, mnt, expflag, mflag);
+	if(err == nil && sys->bind(mnt + "/" + name, path, Sys->MREPL) < 0)
+		err = sys->sprint("cannot export %s: %r", path);
+	return err;
+}
+
+# A grant is a mount.  A service's tree that is one already (9P) is its
+# server's to guard, whoever asks.  One that is not is a device's files
+# or a file2chan server's, which the kernel checks against the caller's
+# user (srv(3) keeps a server's files for its own user): none would be
+# refused what the grant is for, so it is given through an export,
+# which asks as the owner.
+notmount(path: string): int
+{
+	(ok, d) := sys->stat(path);
+	return ok >= 0 && d.dtype != 'M';
+}
+
+# True if writes to path are staged for the activity (overlaywritepaths).
+staged(path: string, caps: ref Capabilities): int
+{
+	if(caps.actid < 0)
+		return 0;
+	for(w := caps.writepaths; w != nil; w = tl w)
+		if(pathwithin(hd w, path))
+			return 1;
+	return 0;
+}
+
+# The path grants outside the system's trees (/n/local, and the roots
+# a grant adds), each lent to be read unless its writes are staged.
+lendgrants(caps: ref Capabilities, roots: list of string): string
+{
+	for(p := caps.paths; p != nil; p = tl p) {
+		path := hd p;
+		if(!prefix(path, "/n/local/")) {
+			(first, nil) := splitfirst(path[1:]);
+			if(!inlist(first, roots))
+				continue;
+		}
+		if(staged(path, caps))
+			continue;
+		err := lendpath(path);
+		if(err != nil)
+			return err;
+	}
+	return nil;
+}
+
+# A new directory under SHADOW_BASE, for a view's entries or a mount
+# point.  It must be new: one that was already there was taken as it
+# stood, with whatever an earlier call (or anyone who can write /tmp)
+# had left in it, and became part of this view.  (Names repeat: a later
+# emulator has the same pids at the same times, and /tmp outlives it.
+# The next free one is taken.)
+freshshadow(): (string, string)
+{
+	err := mkdirp(SHADOW_BASE);
+	if(err != nil)
+		return (nil, err);
+	pid := sys->pctl(0, nil);
+	for(try := 0; try < 100000; try++) {
+		name := sys->sprint("%s/%d-%d-%d", SHADOW_BASE, pid, shadowseq++, sys->millisec());
+		if(sys->stat(name).t0 >= 0)
+			continue;
+		if(sys->create(name, Sys->OREAD, DIR_MODE) != nil) {
+			madeshadows = name :: madeshadows;
+			return (name, nil);
+		}
+		if(sys->stat(name).t0 < 0)
+			break;	# not a name taken meanwhile: it cannot be made
+	}
+	return (nil, sys->sprint("cannot create a shadow directory in %s: %r", SHADOW_BASE));
+}
+
+# The directories a confined process walks were the owner's alone
+# (0700) while it ran as the owner.  One left so by that version is
+# opened; if it cannot be, the restriction says which to remove.
+opendir(path: string): string
+{
+	mkdirp(path);
+	(ok, d) := sys->stat(path);
+	if(ok < 0 || (d.mode & 8r055) == 8r055)
+		return nil;
+	nd := sys->nulldir;
+	nd.mode = d.mode | 8r055;
+	if(sys->wstat(path, nd) < 0)
+		return sys->sprint("%s is closed to an agent's user and cannot be opened (%r): remove it", path);
+	return nil;
+}
+
+restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): string
 {
 	hidemetadata := kind != Kcoord;
 	# The spawn tool's own worker: the parent of the subagents it starts.
@@ -405,21 +650,41 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		while(len childactivity > 0 && childactivity[len childactivity - 1] == '\n')
 			childactivity = childactivity[0:len childactivity - 1];
 	}
+	# Whose state this name space keeps: the store key its tool server
+	# gives /tool (an activity's, or a session's of it), read before /tool
+	# is narrowed.  A child's is its parent's.
+	storekey := toolstorekey();
+	if(storekey == nil && caps.actid >= 0)
+		storekey = string caps.actid;
+	if(storekey == nil && kind == Kchild && alldigits(childactivity))
+		storekey = string int childactivity;
 
 	# Set up infrastructure directories first (before any restrictdir calls).
 	# These must exist because: (1) restrictdir creates shadow dirs under
 	# SHADOW_BASE, and (2) after bind-replace on /tmp, the MREPL mount
 	# lacks MCREATE — new subdirectories cannot be created at the mount point.
 	# Pre-creating them here ensures they exist as real subdirectories.
-	mkdirp("/tmp/veltro");
-	mkdirp("/tmp/veltro/scratch");
-	mkdirp("/tmp/veltro/memory");
-	mkdirp("/tmp/veltro/cow");
-	mkdirp("/tmp/veltro/plans");
-	mkdirp("/tmp/veltro/tasks");
-	mkdirp("/tmp/.veltro-ns");
-	mkdirp(SHADOW_BASE);
-	mkdirp(AUDIT_DIR);
+	# A caller that is none (a subagent's) has them from its parent, or
+	# does without.
+	infra := array[] of {
+		"/tmp/veltro",
+		"/tmp/veltro/.ns",
+		"/tmp/veltro/scratch",
+		"/tmp/veltro/memory",
+		"/tmp/veltro/cow",
+		"/tmp/veltro/plans",
+		"/tmp/veltro/todo",
+		"/tmp/veltro/tasks",
+		"/tmp/.veltro-ns",
+		SHADOW_BASE,
+		AUDIT_DIR,
+	};
+	for(ii := 0; ii < len infra; ii++) {
+		if(!owner)
+			mkdirp(infra[ii]);
+		else if((derr := opendir(infra[ii])) != nil)
+			return derr;
+	}
 
 	# 1. Restrict /dis to: lib/, veltro/ (plus shell+cmd if exec tool is loaded,
 	#    plus any /dis/ subdirectories granted via caps.paths e.g. "/dis/wm")
@@ -430,12 +695,21 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		for(c := caps.shellcmds; c != nil; c = tl c)
 			disallow = (hd c) + ".dis" :: disallow;
 	}
-	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm")
+	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm"),
+	# but not the legacy pieces: those go with the network, below, and a
+	# path grant of them gives nothing
 	for(dp := filterpaths(caps.paths, "/dis/"); dp != nil; dp = tl dp) {
 		(first, nil) := splitfirst(hd dp);
-		if(first != "" && !inlist(first, disallow))
+		if(first != "" && first != "legacy" && !inlist(first, disallow))
 			disallow = first :: disallow;
 	}
+	# The legacy cryptographic pieces (legacy(2)) are a tree beside lib,
+	# so a confined name space does not hold them and speaks the core.
+	# A tool given the network is given them with it: it dials peers
+	# that have not moved, and binds them itself (Legacy->bind).
+	legacypieces := needsnet(caps.tools) && sys->stat(Legacy->TREE).t0 >= 0;
+	if(legacypieces)
+		disallow = "legacy" :: disallow;
 	err = restrictdir("/dis", disallow, 0);
 	if(err != nil)
 		return sys->sprint("restrict /dis: %s", err);
@@ -450,21 +724,33 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("restrict /dis/veltro/tools: %s", err);
 	}
 
-	# 3. Restrict /dev to: cons, null, time
-	# time is read-only clock; required by daytime->now() for TLS cert validation.
-	err = filterdir("/dev", "cons" :: "null" :: "time" :: nil, 0);
+	# What is left of /dis is lent: a read-only export of it as this
+	# name space has it.  Its files are the owner's, and none is not;
+	# but whether a file store holds none to that is the store's own
+	# affair (a Windows host's does not; nor does a FAT card, nor a
+	# memory file system), so the tree comes from a server that refuses
+	# every change, as everything else lent to be read does.
+	if(owner) {
+		err = lend("/dis", "/dis");
+		if(err != nil)
+			return sys->sprint("lend /dis: %s", err);
+	}
+
+	# 3. Restrict /dev to: cons, null, time, user
+	# time is the clock; required by daytime->now() for TLS cert validation.
+	# user says who the process is (none).  Neither is this process's
+	# to write: cons(3) keeps both for the owner.
+	err = restrictdir("/dev", "cons" :: "null" :: "time" :: "user" :: nil, 0);
 	if(err != nil)
 		return sys->sprint("restrict /dev: %s", err);
-	if(sys->bind("/dev/time", "/dev/time", Sys->MREPL|Sys->MREADONLY) < 0)
-		return sys->sprint("protect /dev/time: %r");
 
 	# 4-5. Restrict /n to explicitly granted entries only.
 	# /n is the IMPORT YARD — foreign trees imported intact (docs/NAMESPACE-LAYOUT.md).
 	# All /n/ entries are capability-driven — never auto-exposed by existence:
 	#   /n/pres-* — caps.xenith != 0
 	#   /n/local  — /n/local/ subpaths in caps.paths
-	# NB: speech9p moved to /mnt/speech (INFR-403): a "/mnt/speech" path grant is
-	# handled by the /mnt machinery in step 5b like any other.
+	# NB: speech9p moved to /mnt/speech (INFR-403); it is a fixed-function
+	# grant of the say and hear tools, narrowed in step 5b.
 	# NB: wallet9p moved to /mnt/wallet (INFR-400); its filtered view is built
 	# in step 5b.
 	# NB: the LLM (llm9p) and the UI presentation surface (luciuisrv) are no longer
@@ -472,6 +758,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# (docs/NAMESPACE-LAYOUT.md, INFR-254). Both are handled by the uniform /mnt
 	# machinery (step 5b). /n no longer special-cases the agent's services — it
 	# collapses to genuine foreign imports.
+	services: list of string;	# granted trees that are not mounts
 	(nok, nil) := sys->stat("/n");
 	if(nok >= 0) {
 		nallow: list of string;
@@ -509,7 +796,10 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		if(localpaths != nil)
 			nallow = "local" :: nallow;
 
-		err = filterdir("/n", nallow, 0);
+		for(ns := nallow; ns != nil; ns = tl ns)
+			if(hd ns != "local" && notmount("/n/" + hd ns))
+				services = "/n/" + hd ns :: services;
+		err = restrictdir("/n", nallow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /n: %s", err);
 
@@ -587,6 +877,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		   !inlist("wsys", mntpaths))
 			mntpaths = "wsys" :: mntpaths;
 	}
+	# /mnt/mail — the mail tool's, and only mail9p's read-only view
+	# (mail9p -r, /mnt/mailro) bound over it: reading, searching and
+	# marking mail, never compose, draft-reply or the root's ctl.  With no
+	# view mounted the tool gets nothing: the full tree is never given.
+	if(inlist("mail", caps.tools)) {
+		(mrok, nil) := sys->stat("/mnt/mailro");
+		if(mrok >= 0 && sys->bind("/mnt/mailro", "/mnt/mail", Sys->MREPL) >= 0 &&
+		   !inlist("mail", mntpaths))
+			mntpaths = "mail" :: mntpaths;
+	}
 	# /mnt/vision — recognition (visionfs(4)). Fixed-function service
 	# authority: the vision tool receives it per-invocation; generic path
 	# grants cannot. It is a picture's words, not a camera's frames:
@@ -615,6 +915,24 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			gpsmnt = 1;
 		}
 	}
+	# /mnt/speech — speech(4). Fixed-function: the say tool gets say and
+	# voices, the hear tool ask, which waits for the user to choose to speak
+	# and never opens the microphone itself. Never listen (everything the
+	# user says, to anything), talk (the microphone's switch) or ctl (the
+	# engine: point it elsewhere and the microphone goes there). Generic
+	# path grants cannot reach it.
+	speechallow: list of string;
+	if(inlist("say", caps.tools))
+		speechallow = "say" :: "voices" :: speechallow;
+	if(inlist("hear", caps.tools))
+		speechallow = "ask" :: speechallow;
+	if(speechallow != nil) {
+		(spok, nil) := sys->stat("/mnt/speech");
+		if(spok >= 0 && !inlist("speech", mntpaths))
+			mntpaths = "speech" :: mntpaths;
+		else if(spok < 0)
+			speechallow = nil;
+	}
 	# /mnt/git — fixed-function git service (git/fs, mounted by the git tool
 	# during trusted init; migrated from /n/git per docs/NAMESPACE-LAYOUT.md,
 	# INFR-401). Derived only from the git tool; generic path grants cannot
@@ -631,6 +949,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		(wikiaok, nil) := sys->stat("/mnt/wikia");
 		if(wikiaok >= 0 && !inlist("wikia", mntpaths))
 			mntpaths = "wikia" :: mntpaths;
+	}
+	# Calendar is a fixed-function read capability. Derive /mnt/cal from the
+	# tool name so generic filesystem and shell tools cannot request it; the
+	# subtree is narrowed below to the read-only query files.
+	if(inlist("calendar", caps.tools)) {
+		(calok, nil) := sys->stat("/mnt/cal");
+		if(calok >= 0 && !inlist("cal", mntpaths))
+			mntpaths = "cal" :: mntpaths;
 	}
 	# /mnt/ui — presentation surface (luciuisrv), granted only to fixed-function
 	# UI tools. Per-invocation caps prevent unrelated tools from inheriting it.
@@ -671,7 +997,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	if(mntpaths != nil) {
 		(mntok, nil) := sys->stat("/mnt");
 		if(mntok >= 0) {
-			err = filterpath("/mnt", mntpaths);
+			for(ms := mntpaths; ms != nil; ms = tl ms) {
+				(mfirst, nil) := splitfirst(hd ms);
+				if(!inlist("/mnt/" + mfirst, services) && notmount("/mnt/" + mfirst))
+					services = "/mnt/" + mfirst :: services;
+			}
+			err = restrictpath("/mnt", mntpaths);
 			if(err != nil)
 				return sys->sprint("restrict /mnt: %s", err);
 			keepmnt = 1;
@@ -680,11 +1011,17 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				uiallow := "activity" :: nil;
 				if(inlist("task", caps.tools))
 					uiallow = "ctl" :: uiallow;
-				uerr := filterdir("/mnt/ui", uiallow, 0);
+				uerr := restrictdir("/mnt/ui", uiallow, 0);
 				if(uerr == nil && !inlist("task", caps.tools))
 					uerr = ownactivity(caps.actid, kind);
 				if(uerr != nil)
 					return sys->sprint("restrict /mnt/ui: %s", uerr);
+			}
+			# /mnt/speech sub-restriction: the tools' files only.
+			if(speechallow != nil) {
+				serr := restrictdir("/mnt/speech", speechallow, 0);
+				if(serr != nil)
+					return sys->sprint("restrict /mnt/speech: %s", serr);
 			}
 			# /mnt/vision sub-restriction: the models, and for whoever
 			# runs the tool (a call's worker, a subagent) a session.
@@ -718,7 +1055,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				}
 				merr: string;
 				if(msgwrite)
-					merr = filterdir("/mnt/msg", msgallow, 1);
+					merr = restrictdir("/mnt/msg", msgallow, 1);
 				else
 					merr = restrictdir("/mnt/msg", msgallow, 0);
 				if(merr != nil)
@@ -730,6 +1067,18 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 				werr := restrictwallet();
 				if(werr != nil)
 					return sys->sprint("restrict /mnt/wallet: %s", werr);
+			}
+			# /mnt/cal sub-restriction: the calendar tool (the only way to
+			# /mnt/cal; a path grant of it is refused) exposes only the read-only aggregated query
+			# files and draft, where it proposes an event. Account
+			# management and event creation (ctl), the proposals and
+			# their verdicts (pending, approve, deny) and the reminder
+			# stream (alerts — msg9p's feed, not the agent's) stay with
+			# the trusted controller.
+			if(inlist("cal", mntpaths)) {
+				cerr := restrictdir("/mnt/cal", "today" :: "upcoming" :: "draft" :: nil, 0);
+				if(cerr != nil)
+					return sys->sprint("restrict /mnt/cal: %s", cerr);
 			}
 		}
 	}
@@ -744,11 +1093,23 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			return sys->sprint("deny mcp tools: %s", derr);
 	}
 
-	# 6. Restrict /lib to: veltro/, certs/
+	# 6. Restrict /lib to: veltro/, certs/, plus any /lib/ subdirectories
+	# granted via caps.paths (a tool's data, as its manifest's paths=
+	# names: /lib/<tool>), the owner's files as the rest of /lib is.
 	# certs/ is the TLS root CA store; required by x509->verify_certchain().
 	(libok, nil) := sys->stat("/lib");
 	if(libok >= 0) {
-		err = restrictdir("/lib", "veltro" :: "certs" :: nil, 0);
+		liballow := "veltro" :: "certs" :: nil;
+		for(lp := filterpaths(caps.paths, "/lib/"); lp != nil; lp = tl lp) {
+			(first, nil) := splitfirst(hd lp);
+			if(first == "" || inlist(first, liballow) || ambientauthoritypath("/lib/" + first))
+				continue;
+			(lok, nil) := sys->stat("/lib/" + first);
+			if(lok < 0)
+				continue;
+			liballow = first :: liballow;
+		}
+		err = restrictdir("/lib", liballow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /lib: %s", err);
 		# Legacy setup instructions stored API keys here. Keep the application
@@ -759,18 +1120,34 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 			if(err != nil)
 				return sys->sprint("restrict /lib/veltro/keys: %s", err);
 		}
+		# /lib is lent, as /dis is.  It holds a union besides: the
+		# user's own directories are bound before the system's at
+		# /lib/veltro (the login profile's bind -bc of lib/veltro, and
+		# of its agents), with the prompts and agent definitions every
+		# later agent is given.  The export serves the tree as this
+		# name space has it, those members included.
+		if(owner) {
+			err = lend("/lib", "/lib");
+			if(err != nil)
+				return sys->sprint("lend /lib: %s", err);
+		}
 	}
 
 	# 7. Restrict /env to the one application-owned session pointer. Environment
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
-	# captures the shared slot that plan/todo legitimately require.  The
-	# machine's CNSA policy (tls(2)) stays too, read-only like the rest: an
-	# agent's fetches are held to the node's TLS, reach the servers the node
-	# names as exceptions, and cannot name more.
+	# captures the shared slot that plan/todo legitimately require.
+	# A child's /env is empty.  Its view is made inside its spawn call's,
+	# whose /env is read through that call's export, in that call's
+	# environment: kept, it would give a subagent the call's
+	# VELTRO_SESSION to write, which the call and its other subagents
+	# then read to find their stores.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: "cnsamode" :: "cnsatls" :: "cnsatlsexempt" :: nil, 0);
+		envallow := "VELTRO_SESSION" :: nil;
+		if(kind == Kchild)
+			envallow = nil;
+		err = restrictdir("/env", envallow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -868,7 +1245,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		safe = (hd ed) :: safe;
 
 	{
-		err = filterdir("/", safe, 0);
+		err = restrictdir("/", safe, 0);
 	} exception e {
 	"*" =>
 		return sys->sprint("restrictdir / exception: %s", e);
@@ -890,12 +1267,12 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	# put in files of its own.
 	(toolok, nil) := sys->stat("/tool");
 	if(toolok >= 0 && kind == Kchild) {
-		terr := childtoolview(caps, childactivity, auditrequired);
+		terr := childtoolview(caps, childactivity, storekey, auditrequired);
 		if(terr != nil)
 			return sys->sprint("restrict /tool: %s", terr);
 	} else if(toolok >= 0) {
 		toolallow := "tools" :: "grantable" :: "help" :: "_registry" :: "paths" ::
-			"budget" :: "activity" :: nil;
+			"budget" :: "activity" :: "store" :: nil;
 		if(inlist("task", caps.tools))
 			toolallow = "provision" :: toolallow;
 		# The spawn tool asks the server whether the install audits
@@ -910,10 +1287,22 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		for(tl2 := caps.tools; tl2 != nil; tl2 = tl tl2)
 			if(!inlist(hd tl2, toolallow))
 				toolallow = hd tl2 :: toolallow;
-		terr := filterdir("/tool", toolallow, 0);
+		terr := restrictdir("/tool", toolallow, 0);
 		if(terr != nil)
 			return sys->sprint("restrict /tool: %s", terr);
 	}
+
+	# The services granted that are not mounts (the network, the phone,
+	# a file2chan server's files) are given: see notmount.
+	for(sr := "net" :: "net.alt" :: "chan" :: "phone" :: nil; sr != nil; sr = tl sr)
+		if(inlist(hd sr, safe) && notmount("/" + hd sr))
+			services = "/" + hd sr :: services;
+	if(owner)
+		for(; services != nil; services = tl services) {
+			err = exportpath(hd services, 0, Sys->MREPL|Sys->MCREATE);
+			if(err != nil)
+				return sys->sprint("serve %s: %s", hd services, err);
+		}
 
 	# Restrict each extra root-level dir to only the granted sub-paths.
 	# e.g. "/appl/veltro" → restrictpath("/appl", "veltro"::nil)
@@ -937,6 +1326,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 		if(err != nil)
 			return sys->sprint("restrict /%s credentials: %s", hd ud, err);
 	}
+
+	# What a path grant lends to be read, a server keeps so.
+	err = lendgrants(caps, extradirs);
+	if(err != nil)
+		return sys->sprint("lend paths: %s", err);
 
 	if(caps.actid >= 0 && caps.writepaths != nil) {
 		werr := overlaywritepaths(caps.writepaths, caps.actid);
@@ -976,44 +1370,52 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 
 	# Task briefs contain untrusted message bodies and user instructions. They
 	# are exchanged by trusted taskboard/lucibridge processes; ordinary tools
-	# must not read another activity's prompt or model selection.
-	if(!inlist("task", caps.tools)) {
+	# must not read another activity's prompt or model selection.  The
+	# task tool writes them: the directory is the owner's, so it is
+	# given to it by a server.
+	if(inlist("task", caps.tools)) {
+		if(owner)
+			err = give("/tmp/veltro/tasks");
+	} else if(sys->stat("/tmp/veltro/tasks").t0 >= 0)
 		err = restrictdir("/tmp/veltro/tasks", nil, 0);
-		if(err != nil)
-			return sys->sprint("restrict task metadata: %s", err);
-	}
+	if(err != nil)
+		return sys->sprint("restrict task metadata: %s", err);
 
-	# The memory and plan tools keep one store an activity
-	# (memory/<id>, plans/a<id>; the id is /tool/activity's), as the
-	# scratch is one an activity: a call of either sees its own
-	# activity's and no other's.  The directories were whole, so one
-	# task's agent read and rewrote another's memory and plans.
-	storeid := caps.actid;
-	if(kind == Kchild && storeid < 0 && alldigits(childactivity))
-		storeid = int childactivity;
-	if(storeid >= 0) {
-		if(inlist("memory", caps.tools)) {
-			own := string storeid;
-			err = mkdirp("/tmp/veltro/memory/" + own);
+	# The memory, todo and plan tools keep one store a store key
+	# (memory/<key>, todo/<key>, plans/a<key>; the key is /tool/store's:
+	# an activity's, or a session's of it), as the scratch is one an
+	# activity: a call of any sees its own key's and no other's.  The
+	# directories were whole, so one task's agent read and rewrote
+	# another's memory and plans; and keyed by activity alone, every
+	# session of the headless harness shared one list (#1403).
+	# Each store is the owner's directory, given to the tool by a server.
+	if(storekey != nil) {
+		stores := array[] of {
+			("memory", "memory", storekey),
+			("todo", "todo", storekey),
+			("plan", "plans", "a" + storekey),
+		};
+		for(si := 0; si < len stores; si++) {
+			(tool, dir, own) := stores[si];
+			if(!inlist(tool, caps.tools))
+				continue;
+			dir = "/tmp/veltro/" + dir;
+			err = mkdirp(dir + "/" + own);
 			if(err == nil)
-				err = restrictdir("/tmp/veltro/memory", own :: nil, 1);
+				err = restrictdir(dir, own :: nil, 1);
+			if(err == nil && owner)
+				err = give(dir + "/" + own);
 			if(err != nil)
-				return sys->sprint("restrict agent memory: %s", err);
-		}
-		if(inlist("plan", caps.tools)) {
-			own := "a" + string storeid;
-			err = mkdirp("/tmp/veltro/plans/" + own);
-			if(err == nil)
-				err = restrictdir("/tmp/veltro/plans", own :: nil, 1);
-			if(err != nil)
-				return sys->sprint("restrict agent plans: %s", err);
+				return sys->sprint("restrict agent %s: %s", tool, err);
 		}
 	}
 
 	err = restrictdir("/tmp/veltro", tmpveltroallow(caps), 1);
 	if(err != nil)
 		return sys->sprint("restrict /tmp/veltro: %s", err);
-	err = restricttmpveltrogrants(caps);
+	# A grant there for writing, with no activity to stage it for, is
+	# written where it is: the owner's directory, given by a server.
+	err = restricttmpveltrogrants(caps, owner && caps.actid < 0);
 	if(err != nil)
 		return sys->sprint("restrict /tmp/veltro: %s", err);
 	if(hidemetadata) {
@@ -1047,14 +1449,66 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int): string
 	auditfd = nil;
 	nsfd = nil;
 
+	# A subagent (spawn) makes its name space from inside this one, as
+	# none: its shadows, its /tool files and its scratch's base go in a
+	# /tmp/.veltro-ns that is this name space's own, a directory of the
+	# owner's given by a server.  (A subagent's own /tmp is a shadow it
+	# made there, which it can write.)
+	subfd: ref Sys->FD;
+	if(owner && inlist("spawn", caps.tools)) {
+		subdir: string;
+		(subdir, err) = freshshadow();
+		if(err == nil)
+			(subfd, err) = startexport(subdir, 0, Sys->FORKNS|Sys->NEWENV);
+		if(err != nil)
+			return sys->sprint("serve subagent name spaces: %s", err);
+	}
+
+	# Where builtns names the view's root once /tmp is narrowed: a
+	# directory holding it alone, as root, the process's dot until then.
+	(top, terr) := freshshadow();
+	if(terr == nil && sys->create(top + "/root", Sys->OREAD, DIR_MODE) == nil)
+		terr = sys->sprint("cannot create %s/root: %r", top);
+	if(terr == nil && sys->bind("/", top + "/root", Sys->MREPL) < 0)
+		terr = sys->sprint("cannot bind / on %s/root: %r", top);
+	if(terr == nil && sys->chdir(top) < 0)
+		terr = sys->sprint("cannot enter %s: %r", top);
+	if(terr != nil)
+		return "build the name space: " + terr;
+
 	# 10. Restrict /tmp last. All bind-replace shadows and COW mounts must be
 	# constructed first; their backing channels remain valid after the trusted
 	# /tmp/.veltro-ns tree is hidden. Agents retain only their workspace.
 	err = restrictdir("/tmp", "veltro" :: nil, 1);
 	if(err != nil)
 		return sys->sprint("restrict /tmp: %s", err);
+	if(subfd != nil) {
+		sys->create("/tmp/.veltro-ns", Sys->OREAD, DIR_MODE);
+		if(sys->mount(subfd, nil, "/tmp/.veltro-ns", Sys->MREPL|Sys->MCREATE, nil) < 0)
+			return sys->sprint("serve subagent name spaces: %r");
+	}
 
 	return nil;
+}
+
+# /tool/store's key, if there is a /tool with one: digits, or digits, a
+# dot and digits (activity.session).  nil otherwise.
+toolstorekey(): string
+{
+	k := readfile("/tool/store");
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	if(validstorekey(k))
+		return k;
+	return nil;
+}
+
+validstorekey(k: string): int
+{
+	for(i := 0; i < len k; i++)
+		if(k[i] == '.')
+			return alldigits(k[0:i]) && alldigits(k[i+1:]);
+	return alldigits(k);
 }
 
 alldigits(s: string): int
@@ -1098,7 +1552,7 @@ tmpveltroallow(caps: ref Capabilities): list of string
 	if(inlist("plan", caps.tools))
 		allow = "plans" :: allow;
 	if(inlist("todo", caps.tools))
-		allow = "todo.txt" :: allow;
+		allow = "todo" :: "todo.txt" :: allow;
 
 	return allow;
 }
@@ -1107,8 +1561,9 @@ tmpveltroallow(caps: ref Capabilities): list of string
 # component in the view, whole and writable, which is right for a tool's
 # own state and wrong for a grant: /tmp/veltro/proj/a showed all of proj,
 # and a grant /tool/paths called ro could be written.  Each is cut down
-# to what was granted, and bound read-only unless a write path covers it.
-restricttmpveltrogrants(caps: ref Capabilities): string
+# to what was granted, and lent to be read unless it is to be written;
+# with direct, a directory to be written is given (give), not staged.
+restricttmpveltrogrants(caps: ref Capabilities, direct: int): string
 {
 	tops: list of string;
 	for(p := filterpaths(caps.paths, "/tmp/veltro/"); p != nil; p = tl p) {
@@ -1118,7 +1573,7 @@ restricttmpveltrogrants(caps: ref Capabilities): string
 		# a tool's own state, whole, when the tool is there to use it
 		if((first == "memory" && inlist("memory", caps.tools)) ||
 		   (first == "plans" && inlist("plan", caps.tools)) ||
-		   (first == "todo.txt" && inlist("todo", caps.tools)) ||
+		   ((first == "todo" || first == "todo.txt") && inlist("todo", caps.tools)) ||
 		   (first == "tasks" && inlist("task", caps.tools)))
 			continue;
 		tops = first :: tops;
@@ -1130,9 +1585,9 @@ restricttmpveltrogrants(caps: ref Capabilities): string
 			continue;
 		err: string;
 		if(inlist(top, caps.paths))
-			err = readonlygrant(top, caps.writepaths);
+			err = tmpgrant(top, caps.writepaths, direct);
 		else
-			err = drillgrant(top, filterpaths(caps.paths, top + "/"), caps.writepaths);
+			err = drillgrant(top, filterpaths(caps.paths, top + "/"), caps.writepaths, direct);
 		if(err != nil)
 			return err;
 	}
@@ -1140,8 +1595,8 @@ restricttmpveltrogrants(caps: ref Capabilities): string
 }
 
 # dir shows only the granted names beneath it; a name granted whole is
-# read-only unless it is to be written.
-drillgrant(dir: string, subs: list of string, wpaths: list of string): string
+# lent to be read unless it is to be written.
+drillgrant(dir: string, subs: list of string, wpaths: list of string, direct: int): string
 {
 	allow: list of string;
 	for(p := subs; p != nil; p = tl p) {
@@ -1149,7 +1604,7 @@ drillgrant(dir: string, subs: list of string, wpaths: list of string): string
 		if(first != "" && !inlist(first, allow))
 			allow = first :: allow;
 	}
-	err := filterdir(dir, allow, 0);
+	err := restrictdir(dir, allow, 0);
 	if(err != nil)
 		return err;
 	for(; allow != nil; allow = tl allow) {
@@ -1158,7 +1613,7 @@ drillgrant(dir: string, subs: list of string, wpaths: list of string): string
 		if(ok < 0)
 			continue;
 		if(inlist(hd allow, subs))
-			err = readonlygrant(child, wpaths);
+			err = tmpgrant(child, wpaths, direct);
 		else {
 			rest: list of string;
 			for(q := subs; q != nil; q = tl q) {
@@ -1166,7 +1621,7 @@ drillgrant(dir: string, subs: list of string, wpaths: list of string): string
 				if(first == hd allow && more != "")
 					rest = more :: rest;
 			}
-			err = drillgrant(child, rest, wpaths);
+			err = drillgrant(child, rest, wpaths, direct);
 		}
 		if(err != nil)
 			return err;
@@ -1174,20 +1629,22 @@ drillgrant(dir: string, subs: list of string, wpaths: list of string): string
 	return nil;
 }
 
-readonlygrant(path: string, wpaths: list of string): string
+tmpgrant(path: string, wpaths: list of string, direct: int): string
 {
 	for(; wpaths != nil; wpaths = tl wpaths)
-		if(pathwithin(hd wpaths, path))
+		if(pathwithin(hd wpaths, path)) {
+			(ok, d) := sys->stat(path);
+			if(direct && ok >= 0 && (d.mode & Sys->DMDIR))
+				return give(path);
 			return nil;
-	if(sys->bind(path, path, Sys->MREPL|Sys->MREADONLY) < 0)
-		return sys->sprint("cannot protect %s: %r", path);
-	return nil;
+		}
+	return lendpath(path);
 }
 
 # A spawned child's /tool: files of its own, saying what it holds, where
 # its parent's tool server was.  Made in the trusted backing tree, which
 # the last step hides.
-childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): string
+childtoolview(caps: ref Capabilities, activity, store: string, auditrequired: int): string
 {
 	base := "/tmp/.veltro-ns/tool";
 	err := mkdirp(base);
@@ -1209,8 +1666,8 @@ childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): str
 	tools := "";
 	for(t := caps.tools; t != nil; t = tl t)
 		tools += hd t + "\n";
-	# A child writes nowhere but its scratch: its grants are bound
-	# read-only, whatever its parent may do with the same path.
+	# A child writes nowhere but its scratch: its grants are lent to
+	# be read, whatever its parent may do with the same path.
 	paths := "/tmp/veltro/scratch cow";
 	for(p := caps.paths; p != nil; p = tl p)
 		if(hd p != "/tmp/veltro/scratch" && hd p != Audit->LOGFILE)
@@ -1229,13 +1686,14 @@ childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): str
 		("budget", ""),
 		("grantable", ""),
 		("activity", activity),
+		("store", store),
 		("meta/role", "child\n"),
 		("meta/nodevs", "set\n"),
 		("meta/audit", asw),
 	};
 	for(i := 0; i < len files; i++) {
 		(name, text) := files[i];
-		if(name == "activity" && text == "")
+		if((name == "activity" || name == "store") && text == "")
 			continue;
 		fd = sys->create(dir + "/" + name, Sys->OWRITE, 8r444);
 		if(fd == nil)
@@ -1245,9 +1703,8 @@ childtoolview(caps: ref Capabilities, activity: string, auditrequired: int): str
 			return sys->sprint("cannot write %s/%s: %r", dir, name);
 		fd = nil;
 	}
-	if(sys->bind(dir, "/tool", Sys->MREPL|Sys->MREADONLY) < 0)
-		return sys->sprint("cannot replace /tool: %r");
-	return nil;
+	# The child's to read: it made these files where it can write.
+	return lend(dir, "/tool");
 }
 
 joinsp(l: list of string): string
@@ -1336,31 +1793,28 @@ ownactivity(actid, kind: int): string
 	if(sys->stat("/mnt/ui/activity").t0 < 0)
 		return nil;	# no UI served there
 	own := string actid;
-	base := "/tmp/.veltro-ns/ui";
-	err := mkdirp(base);
+	# current is a file of a directory lent to be read: the name space
+	# that follows cannot write it, whoever made it.
+	(curdir, err) := freshshadow();
 	if(err != nil)
 		return err;
-	cur := "";
-	for(try := 0; try < 100000 && cur == ""; try++) {
-		name := sys->sprint("%s/%d-%d-%d", base, sys->pctl(0, nil), shadowseq++, sys->millisec());
-		if(sys->stat(name).t0 >= 0)
-			continue;
-		fd := sys->create(name, Sys->OWRITE, 8r444);
-		if(fd == nil)
-			return sys->sprint("cannot create %s: %r", name);
-		sys->fprint(fd, "%s\n", own);
-		cur = name;
+	fd := sys->create(curdir + "/current", Sys->OWRITE, 8r444);
+	if(fd == nil)
+		return sys->sprint("cannot create %s/current: %r", curdir);
+	sys->fprint(fd, "%s\n", own);
+	fd = nil;
+	err = restrictdir("/mnt/ui/activity", own :: "current" :: nil, 0);
+	if(err != nil)
+		return err;
+	if(sys->stat("/mnt/ui/activity/current").t0 >= 0) {
+		err = lend(curdir, curdir);
+		if(err != nil)
+			return err;
+		if(sys->bind(curdir + "/current", "/mnt/ui/activity/current", Sys->MREPL) < 0)
+			return sys->sprint("cannot replace /mnt/ui/activity/current: %r");
 	}
-	if(cur == "")
-		return "cannot name the activity";
-	err = filterdir("/mnt/ui/activity", own :: "current" :: nil, 0);
-	if(err != nil)
-		return err;
-	if(sys->stat("/mnt/ui/activity/current").t0 >= 0 &&
-	   sys->bind(cur, "/mnt/ui/activity/current", Sys->MREPL|Sys->MREADONLY) < 0)
-		return sys->sprint("cannot replace /mnt/ui/activity/current: %r");
 	if(sys->stat("/mnt/ui/activity/" + own).t0 >= 0) {
-		err = filterdir("/mnt/ui/activity/" + own,
+		err = restrictdir("/mnt/ui/activity/" + own,
 			"presentation" :: "context" :: "label" :: "status" :: "urgency" :: nil, 0);
 		if(err != nil)
 			return err;
@@ -1376,7 +1830,7 @@ restrictwallet(): string
 		if(!inlist(hd a, allow))
 			allow = hd a :: allow;
 
-	err := filterdir("/mnt/wallet", allow, 0);
+	err := restrictdir("/mnt/wallet", allow, 0);
 	if(err != nil)
 		return err;
 
@@ -1443,16 +1897,6 @@ safename(s: string): int
 # then recurses for deeper components.
 restrictpath(dir: string, paths: list of string): string
 {
-	return restrictpathx(dir, paths, 1);
-}
-
-filterpath(dir: string, paths: list of string): string
-{
-	return restrictpathx(dir, paths, 0);
-}
-
-restrictpathx(dir: string, paths: list of string, readonly: int): string
-{
 	# Pass 1: collect unique first components
 	allow: list of string;
 	for(p := paths; p != nil; p = tl p) {
@@ -1461,12 +1905,7 @@ restrictpathx(dir: string, paths: list of string, readonly: int): string
 			allow = first :: allow;
 	}
 
-	# Restrict this level (read-only — /n/local paths are read-only by default)
-	err: string;
-	if(readonly)
-		err = restrictdir(dir, allow, 0);
-	else
-		err = filterdir(dir, allow, 0);
+	err := restrictdir(dir, allow, 0);
 	if(err != nil)
 		return err;
 
@@ -1480,7 +1919,7 @@ restrictpathx(dir: string, paths: list of string, readonly: int): string
 				subpaths = rest :: subpaths;
 		}
 		if(subpaths != nil) {
-			serr := restrictpathx(dir + "/" + name, subpaths, readonly);
+			serr := restrictpath(dir + "/" + name, subpaths);
 			if(serr != nil)
 				return serr;
 		}
@@ -1554,7 +1993,7 @@ restrictmcptools(toolsdir: string, deny: list of string): string
 	fd = nil;
 	if(denied == 0)
 		return nil;	# nothing denied here — leave tools/ as-is
-	return filterdir(toolsdir, allow, 0);
+	return restrictdir(toolsdir, allow, 0);
 }
 
 needsnet(tools: list of string): int
@@ -1683,6 +2122,41 @@ validatechildtools(tools: list of string): string
 	return nil;
 }
 
+TOOLMANIFESTS: con "/lib/veltro/nsaudit/authorities";
+
+toolmanifest(name: string): (string, list of string, list of string)
+{
+	if(!validcapname(name) || asciilower(name) != name)
+		return (sys->sprint("%s is not a tool name", name), nil, nil);
+	if(attrdb == nil) {
+		attrdb = load Attrdb Attrdb->PATH;
+		if(attrdb == nil)
+			return (sys->sprint("cannot load %s: %r", Attrdb->PATH), nil, nil);
+		if((e := attrdb->init()) != nil) {
+			attrdb = nil;
+			return ("attrdb: " + e, nil, nil);
+		}
+	}
+	path := TOOLMANIFESTS + "/" + name;
+	if(sys->stat(path).t0 < 0)
+		return (sys->sprint("no authority manifest %s", path), nil, nil);
+	db := Db.open(path);
+	if(db == nil)
+		return (sys->sprint("cannot read %s: %r", path), nil, nil);
+	(e, nil) := db.find(nil, "tool");
+	if(e == nil)
+		return (sys->sprint("%s has no tool= entry", path), nil, nil);
+	if(e.findfirst("tool") != name)
+		return (sys->sprint("%s describes tool %s, not %s", path, e.findfirst("tool"), name), nil, nil);
+	return (nil, manifestwords(e.findfirst("authorities")), manifestwords(e.findfirst("paths")));
+}
+
+manifestwords(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, " \t\n");
+	return l;
+}
+
 gatedtool(name: string): int
 {
 	name = asciilower(name);
@@ -1784,6 +2258,9 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -1821,6 +2298,8 @@ privilegedcontrolpath(path: string, tools: list of string): int
 	if(auditcontrolpath(path))
 		return 1;
 	if(calendarcontrolpath(path))
+		return 1;
+	if(slackcontrolpath(path))
 		return 1;
 	if(fixedservicecontrolpath(path))
 		return 1;
@@ -1981,18 +2460,37 @@ auditcontrolpath(path: string): int
 		path == "/mnt/audit/chain" || prefix(path, "/mnt/audit/chain/");
 }
 
+slackcontrolpath(path: string): int
+{
+	# slack9p(4): ctl connects workspaces with the user's tokens; a
+	# workspace's directory, its channels/ and dm/ hold every
+	# conversation's post, so a grant of one would let an agent write
+	# anywhere as the user.  A conversation's own directory, or its
+	# feed, history or post, is granted by name; event is read-only.
+	if(path == "/mnt/slack" || path == "/mnt/slack/ctl")
+		return 1;
+	if(prefix(path, "/mnt/slack/") && componentcount(path) <= 4 &&
+	   !(componentcount(path) == 4 && pathhascomponent(path, "event")))
+		return 1;
+	return 0;
+}
+
 calendarcontrolpath(path: string): int
 {
 	# Calendar depth grants may name exact read/query subtrees, but the scaffold's
 	# root and account roots include writable ctl siblings that configure CalDAV.
 	if(path == "/mnt/cal" || path == "/mnt/cal/ctl" || path == "/mnt/cal/accounts")
 		return 1;
-	if(prefix(path, "/mnt/cal/accounts/")) {
-		if(componentcount(path) <= 4)
-			return 1;
-		if(pathhascomponent(path, "ctl"))
-			return 1;
-	}
+	if(prefix(path, "/mnt/cal/accounts/") && componentcount(path) <= 4)
+		return 1;
+	# Any ctl (root, account, calendar) configures the server or creates
+	# events; alerts is the reminder stream msg9p reads, not the agent's;
+	# pending, approve and deny are the user's verdict on proposals.
+	if(prefix(path, "/mnt/cal/"))
+		return pathhascomponent(path, "ctl") ||
+			path == "/mnt/cal/alerts" || prefix(path, "/mnt/cal/alerts/") ||
+			path == "/mnt/cal/pending" || path == "/mnt/cal/approve" ||
+			path == "/mnt/cal/deny";
 	return 0;
 }
 
@@ -2004,6 +2502,7 @@ fixedservicecontrolpath(path: string): int
 		path == "/n/git" || prefix(path, "/n/git/") ||
 		path == "/mnt/vision" || prefix(path, "/mnt/vision/") ||
 		path == "/mnt/gps" || prefix(path, "/mnt/gps/") ||
+		path == "/mnt/speech" || prefix(path, "/mnt/speech/") ||
 		path == "/mnt/web" || prefix(path, "/mnt/web/") ||
 		path == "/n/web" || prefix(path, "/n/web/") ||
 		path == "/mnt/wiki" || prefix(path, "/mnt/wiki/") ||
@@ -2018,7 +2517,7 @@ fixedservicecontrolpath(path: string): int
 
 directmailsendpath(path: string): int
 {
-	if(path == "/mnt/mail")
+	if(path == "/mnt/mail" || path == "/mnt/mailro" || prefix(path, "/mnt/mailro/"))
 		return 1;
 	if(prefix(path, "/mnt/mail/")) {
 		if(pathhascomponent(path, "compose") || pathhascomponent(path, "draft-reply"))
@@ -2123,15 +2622,21 @@ bootstamp(): int
 	return daytime->now() - sys->millisec() / 1000;
 }
 
+# Rewritten only when the stamp is not already there: every call of every
+# tool of the activity stamps its overlay, at once, and a rewrite (create,
+# then write) read in between by another call's setaside had no stamp.
 markboot(overlaydir: string, boot: int)
 {
 	if(boot == 0)
 		return;
 	meta := "";
 	(nil, lines) := sys->tokenize(readfile(overlaydir + "/.cowmeta"), "\n");
-	for(; lines != nil; lines = tl lines)
+	for(; lines != nil; lines = tl lines){
+		if(hd lines == "boot=" + string boot)
+			return;
 		if(!prefix(hd lines, "boot="))
 			meta += hd lines + "\n";
+	}
 	fd := sys->create(overlaydir + "/.cowmeta", Sys->OWRITE, 8r644);
 	if(fd == nil)
 		return;
@@ -2161,6 +2666,15 @@ setaside(overlaydir: string, boot: int): (string, string)
 			was = int (hd lines)[len "boot=":];
 	if(was != 0 && was - boot <= BOOTSLACK && boot - was <= BOOTSLACK)
 		return ("", nil);
+	# No stamp, in an overlay made since this start: another call of
+	# this activity is making it, or rewriting its record, now.  An
+	# earlier start's is older than this start (an unstamped one too:
+	# made before stamps were), and is set aside as before.
+	if(was == 0){
+		(dok, dd) := sys->stat(overlaydir);
+		if(dok >= 0 && dd.mtime + BOOTSLACK >= boot)
+			return ("", nil);
+	}
 	# Nothing staged in it: nothing to keep.
 	staged := 0;
 	fd := sys->open(overlaydir, Sys->OREAD);
@@ -2416,6 +2930,9 @@ verifyns(expected: list of string): string
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",
 		"/mnt/msg/deny",
+		"/mnt/cal/pending",
+		"/mnt/cal/approve",
+		"/mnt/cal/deny",
 		"/mnt/wallet/ctl",
 		"/mnt/wallet/pending",
 		"/mnt/wallet/new",
@@ -2610,6 +3127,12 @@ readfd(fd: ref Sys->FD): string
 		result += string buf[0:n];
 	}
 	return result;
+}
+
+# The shadow directories this instance of the module has made.
+shadows(): list of string
+{
+	return madeshadows;
 }
 
 # Clean up shadow directories for the current process

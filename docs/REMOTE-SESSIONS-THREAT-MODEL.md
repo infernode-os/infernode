@@ -5,7 +5,9 @@ who might abuse it, and what each restriction is for. A restriction not
 traced to a threat here should not exist; a threat here with no control
 is a gap, listed as one.
 
-Status: **draft for decision** (2026-11-25). Each claim about present
+Status: drafted 2026-11-25; §6.2 and §6.3 decided 2026-12-04, §6.1 open
+(#1356); §7 revised 2026-12-20 for CNSA 2.0's core and its 9front
+exceptions. Each claim about present
 behaviour is marked **tested** (with the test) or **not tested**.
 
 ## 1. Scope
@@ -18,7 +20,8 @@ behaviour is marked **tested** (with the test) or **not tested**.
 
 Out of scope: the authentication protocols themselves (keyring certificates
 and devssl for `cpu`, [AUTHENTICATION.md](AUTHENTICATION.md); dp9ik and its
-TLS for `rcpu`, [9FRONT.md](9FRONT.md)); what a node protects of itself from
+TLS for `rcpu`, [9FRONT.md](9FRONT.md) and
+[compliance/CNSA-2.0.md](compliance/CNSA-2.0.md) §3.8); what a node protects of itself from
 a caller ([REMOTE-DESKTOP.md](REMOTE-DESKTOP.md) §6, `cpu_boundary_test`);
 programs on this machine (trusted, as in Plan 9; agents are confined by
 their own name spaces, a separate model).
@@ -64,7 +67,7 @@ user's explicit choice (an `-e` tree, a flag), never a default.
 | T3 | Read keystrokes meant for other programs | A2 | **Open**: a node's read of `/dev/keyboard` got keys the viewer's user typed, competing with the window manager (**tested**) | Closed: only the session window's keys are served (**tested**, live test) |
 | T4 | Inject input | A2, A3 | **Open**: `/dev/kbdin` write accepted (**tested**; what the keys reach not tested) | Closed: not served |
 | T5 | Use credentials | A4 | Closed unless `-e` names them (`cpu_boundary_test`) | Closed: not served |
-| T6 | Read or write files | A5 | Closed unless `-e` (`cpu_boundary_test`) | Closed except this machine's fonts, read-only (**tested**, write and remove refused) |
+| T6 | Read or write files | A5 | Closed unless `-e` (`cpu_boundary_test`) | Closed except this machine's fonts, read-only (**tested**, write and remove refused). The tree's own directories are a memory file system of the session's (64K at most, gone with it): they were host directories under `/tmp`, which the far end could make writable, fill and rename (`rcpu_tree_test`) |
 | T7 | Control this machine | A6 | **Open**: `halt` written to `/dev/sysctl` stopped the viewer (**tested**); writes to `/dev/hoststdout` reach the viewer's host terminal, so escape sequences too (**tested**) | Closed: not served |
 | T8 | Read the snarf buffer | A7 | **Open**: read (**tested**) | **Open by design**: `dev/snarf` is served so copy and paste work, as rio serves it to 9front's rcpu |
 | T9 | Exhaust the screen, CPU or memory | A8 | Not controlled | Not controlled beyond the scope's 4096 limit and one window at a time |
@@ -89,11 +92,15 @@ user's explicit choice (an `-e` tree, a flag), never a default.
    never `sysctl`, `kbdin`, `host*`, `kprint`, `memory` or the snarf buffer
    unless the user grants them. The documented uses (whole desktop, single
    windows with `-e`) keep working.
-2. **`rcpu` and the 9front way.** 9front's `rcpu` lends the whole name
-   space. Ours lends its own tree (§4). Whether 9front's breadth should be
-   available as an explicit opt-in is open.
-3. **T8 for `rcpu`.** Keep `dev/snarf` (copy and paste work, as on 9front),
-   or make it opt-in.
+   Open: issue #1356.
+2. **`rcpu` and the 9front way.** Decided 2026-12-04: `rcpu` is a
+   compatibility mode for 9front alone. It behaves as 9front users expect
+   where that does not change InferNode or set a convention for it: same
+   commands and flags, the profile's binds, windows, rio, DEL, the password
+   asked for. It lends its own tree (§4), not 9front's whole name space, and
+   offers no mode that does.
+3. **T8 for `rcpu`.** Decided 2026-12-04: `dev/snarf` stays, as rio serves
+   it to 9front's rcpu, so copy and paste work.
 
 ## 7. Compatibility rule
 
@@ -103,3 +110,29 @@ when that system is not in use. Of the 9front work: `rcpu`, `rimport`,
 given a `dp9ik` key; the draw device's `w` message and its scopes are
 reachable by every program that draws, so each is tested as such
 (`drawwarp_test`, `drawwarp_fuzz_test`, `drawscope_test`).
+
+**CNSA 2.0's core.** Every machine's login profile, and a board's init,
+run `/lib/sh/core`, which leaves `/dis/lib/crypt/proto` (dp9ik, TLS-PSK)
+empty and read-only, so no program started after it can load 9front's
+cryptography. Reaching 9front needs it, so three programs are exceptions,
+listed in `/lib/sh/core`; each takes the core off its own name space
+(legacy(2): `FORKNS`, then the core's binds undone) and no other's:
+
+| Exception | Without the core | Keeps the core |
+|-|-|-|
+| `rcpu` | the whole command, from its start, and the helpers serving its tree | the shell that ran it, and every other program |
+| `rimport` | the process that dials and authenticates | the caller, in whose name space the tree is mounted |
+| factotum's `p9any` | a helper process loading dp9ik, made when a session first asks for `p9any` or a `dp9ik` key is checked | factotum itself and its other protocols |
+
+So the rule holds for the core too: with no 9front session, nothing runs
+without the core on 9front's account. What the exceptions do with the
+legacy pieces is what they did before the core (§4; the far end runs
+nothing here, so it cannot load a piece through them).
+
+Evidence: `dp9ik_live_test` passes with every emulator it starts running the
+core first (`CORE=1`, `tests/host/coreemu`) and without, real 9front 11952
+under QEMU, the graphical half included (**tested**, 2026-12-20, 46 of 46
+each way); `dp9ik_core_test` (factotum's dp9ik in the core, against scripted
+9front servers); `legacy_test` (an exception has every piece, the process
+beside it the core's alone); `crypto_state_test` (the exceptions held to
+the code, and to the processes of a booted machine).

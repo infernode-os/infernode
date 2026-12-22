@@ -342,8 +342,12 @@ What each line does:
 
 This needs no `bind -a '#i' /dev` on any release: your window manager
 already has the display in `/dev`. It has been checked with the stock
-`wm/wm` as the viewer's window manager; whether it works from a shell
-inside the Lucia desktop is untested.
+`wm/wm` as the viewer's window manager.
+
+Before wmimport waited for its windows, a program whose start
+returns at once, leaving its window to a process it started (`wm/sh`,
+most `wm/` programs), never got its window: the session ended with the
+command and took the window's connection with it. `wm/clock` worked.
 
 ---
 
@@ -400,14 +404,13 @@ only other way is a new signer and new certificates for everyone.
   carries a SHA-256 MAC, so altered or cut traffic is an error, not a
   surprise. `cpu` asks for both by default; a bare-metal node refuses
   anything less.
-- **The certificates themselves are ed25519**, which is not
-  post-quantum: a future quantum computer could forge one. Post-quantum
-  signatures (`createsignerkey -a mldsa87`, with `CNSAMODE=1` on both
-  ends, which also raises the exchange to ML-KEM-1024) exist, but have
-  not yet been verified on a bare-metal node.
+- **The certificates are ML-DSA-87** (`createsignerkey` makes no other
+  kind, and the exchange is ML-KEM-1024: keyring-auth(2)). An ed25519
+  key file made before is refused; make the keys again. This has not
+  yet been verified on a bare-metal node.
 - **A desktop's powers, no more** (bare-metal node). A session can run
-  programs and use ordinary node files, but the server's `/usr` and `/n/dos`
-  mounts are absent and fresh
+  programs and use ordinary node files, but the server's `/usr`, `/n/dos`
+  and `/n/dos.ro` mounts are absent and fresh
   device attachment is disabled after the caller's `/dev` is installed.
   It therefore has no raw card, GPIO pins or kernel sysctl. The loaded
   listener key has no backing path in the session, and the server's
@@ -422,6 +425,15 @@ only other way is a new signer and new certificates for everyone.
   certificate names, as in section 5.
 - **One host cannot lock others out** by opening many connections: each
   address may hold at most four handshakes in progress (`listen -P`).
+- **Known exposure: a node reaches more of the viewer than this page
+  implies.** The `/dev` a default session lends includes the viewer's whole
+  screen, its keyboard, `kbdin`, its snarf buffer, its host terminal and
+  `/dev/sysctl`: tested, a node copied the viewer's screen, read some of its
+  keystrokes and halted it. Until
+  [#1356](https://github.com/infernode-os/infernode/issues/1356) narrows
+  what is lent, `cpu` only to nodes you trust as much as the viewer.
+  [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md) has the
+  details.
 
 ---
 

@@ -1669,15 +1669,23 @@ the convenience, do not write the file, and log in.
 
 The feature is off unless the file exists: a board nobody has
 configured behaves exactly as it did before. When it does exist, init
-starts a factotum **in a namespace of its own** -- so the desktop's
-factotum, which login puts at the same place from your secstore, is
-untouched -- hands it the key the way a person would, runs the
-supplicant, and asks for an address. The supplicant still takes its
-passphrase only from factotum; that rule is not bent here, the key
-simply arrives from the card instead of from a person.
+hands the key to the machine's one factotum -- started by init before
+anything needs it, as Plan 9's boot program does, and the same one the
+login screen later unlocks your secstore into -- the way a person
+would, runs the supplicant, and asks for an address. The supplicant
+still takes its passphrase only from factotum; that rule is not bent
+here, the key simply arrives from the card instead of from a person.
+(Until December 2026 init started a factotum of its own for this, in a
+namespace of its own, and the desktop had none.)
 
 For a machine someone logs in to, none of this is wanted: put the key
-in your secstore, where login already finds the rest of them.
+in your secstore (Settings' Network panel does, through factotum, when
+you join a network without ticking "Also join at boot"). Once the login
+screen has loaded secstore's keys, the login runs `wifi auto`, which
+joins the strongest network in range that factotum holds a key for,
+unless the radio is joined already or the card's join is still at work
+on a network in range. A key kept in secstore joined nothing, before
+that, until someone asked.
 
 ## The WiFi firmware lives on the card, not in the tree
 

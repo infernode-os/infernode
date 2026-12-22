@@ -87,6 +87,14 @@ would, with a draw context made of the two.
 A window program run so asks for its window in the usual way
 .RI ( wmlib (2))
 and gets one from the exporting window manager.
+.I Wmimport
+returns when its windows have all gone, not when
+.I cmd
+does: a program's init may return having spawned the process that owns
+its window, as
+.B wm/sh
+does, and that window is served as long as it lives.
+A command that opens no window within ten seconds ends it then.
 .I Devdir
 must hold the draw device of the screen the window manager draws on,
 since the window is passed by name: across machines,

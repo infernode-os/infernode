@@ -29,9 +29,17 @@ implement SecstoredTest;
 #     passwords against a login it had recorded.  Version 5 has the
 #     account's version 4 verifier and runs an ML-KEM-1024 encapsulation
 #     beside the PAK, its proofs and session from both secrets by
-#     SHA-384 (secstore(2)'s PAK5); version 4's exchange is not spoken,
-#     and in CNSA mode version 6, with version 5's exchange only to
-#     move an account at version 4 (one at 3 is refused, saying how).
+#     SHA-384 (secstore(2)'s PAK5); version 4's exchange is not spoken.
+#     Now version 6 alone is spoken, with version 5's exchange only to
+#     move an account at version 4 (one at 3 or 1 is refused, saying
+#     how); there is no CNSA mode, which once chose this.
+#   - an account was whatever directory the claimed name opened: on a
+#     host whose file names fold case alice, Alice and aLICE are one
+#     directory, and each spelling had its own count of attempts.  An
+#     account's name is now its directory's name as the store lists
+#     it.  Linux folds nothing, so Alias serves the store through a 9P
+#     view of the test's own that opens a name in any case, and with
+#     dots after it, and lists the names kept, as such a host does.
 #   - the lockout counted an attempt when it failed, after the reads
 #     that wait on the client: connections opened together all passed
 #     the check before any had failed, and as many guesses were had a
@@ -48,6 +56,12 @@ include "keyring.m";
 	IPint: import kr;
 include "encoding.m";
 	base64: Encoding;
+include "styx.m";
+	styx: Styx;
+	Tmsg, Rmsg: import styx;
+include "styxservers.m";
+	styxservers: Styxservers;
+	Styxserver, Navigator, Navop: import styxservers;
 include "secstore.m";
 	secstore: Secstore;
 include "testing.m";
@@ -167,8 +181,14 @@ account(t: ref T, user, pass, version: string)
 		t.fatal(sys->sprint("can't write %s's PAK: %r", user));
 }
 
-# a version 4 login (moving the account if it must be)
+# a login as clients make it (connect6, moving the account if it must be)
 login(user, pass: string): (ref Dial->Connection, string)
+{
+	return login6(user, pass);
+}
+
+# a login as a version 4 client made it: refused now
+login4(user, pass: string): (ref Dial->Connection, string)
 {
 	k := keys(user, pass);
 	(conn, nil, diag) := secstore->connect4(addr, user, k.v1, k.v3, k.v4);
@@ -210,7 +230,7 @@ get(conn: ref Dial->Connection, name: string): string
 
 testListing(t: ref T)
 {
-	account(t, "lister", "lister's password", "secstore4");
+	account(t, "lister", "lister's password", "secstore6");
 	conn := mustlogin(t, "lister", "lister's password");
 	t.assertnil(put(conn, "factotum", "key one\n"), "a file is stored");
 	t.assertnil(put(conn, "notes", "0123456789"), "and another");
@@ -236,7 +256,7 @@ testListing(t: ref T)
 
 testAbsentOrError(t: ref T)
 {
-	account(t, "reader", "reader's password", "secstore4");
+	account(t, "reader", "reader's password", "secstore6");
 	conn := mustlogin(t, "reader", "reader's password");
 	t.assertseq(get(conn, "nosuchfile"), "ABSENT", "a file the account does not have is absent");
 	# a file that is there and is not served: too long, and a directory
@@ -254,7 +274,7 @@ testAbsentOrError(t: ref T)
 
 testReserved(t: ref T)
 {
-	account(t, "owner", "owner's password", "secstore4");
+	account(t, "owner", "owner's password", "secstore6");
 	pak := readfile(store + "/owner/PAK");
 	conn := mustlogin(t, "owner", "owner's password");
 	names := array[] of {"PAK", "PAK.new", "VAULTKEY", "2fa", ".new.factotum", ".hidden"};
@@ -281,43 +301,43 @@ testReserved(t: ref T)
 
 testVersion4(t: ref T)
 {
-	# a new account is at version 4
-	account(t, "newer", "newer's password", "secstore4");
+	two := IPint.inttoip(2).iptostr(64);
+	# a new account is at version 6; a client of version 4 or older is refused
+	account(t, "newer", "newer's password", "secstore6");
 	(conn, diag) := login("newer", "newer's password");
-	t.assert(conn != nil, "a version 4 account logs in: " + diag);
+	t.assert(conn != nil, "a version 6 account logs in: " + diag);
 	secstore->bye(conn);
 	(conn, diag) = login("newer", "another password");
 	t.assert(conn == nil, "and not with another password: " + diag);
+	(conn, diag) = login4("newer", "newer's password");
+	t.assert(conn == nil && has(diag, "version 6"), "a version 4 client (connect4) is refused, saying so: " + diag);
 	(conn, diag) = oldlogin("newer", "newer's password");
-	t.assert(conn == nil && has(diag, "version"), "a client that knows nothing of version 4 is told the version: " + diag);
+	t.assert(conn == nil, "and an older one: " + diag);
+	# the server speaks none of the older exchanges
+	olds := array[] of {"secstore", "secstore3"};
+	for(i := 0; i < len olds; i++){
+		r := rawdial(t);
+		a := rawsay(r, olds[i] + "\tPAK\nC=newer\nm=" + two + "\n");
+		t.assert(has(a, "secstore6 alone") && !has(a, "mu="), "a " + olds[i] + " hello is refused: " + a);
+	}
 
-	# an account at version 3 is moved by a login
+	# an account at version 3 or 1 is not moved: its exchange is
+	# classical, and the refusal says what to do
 	vers := array[] of {"secstore3", "secstore"};
-	for(i := 0; i < len vers; i++){
+	for(i = 0; i < len vers; i++){
 		user := "mover" + string i;
 		pass := user + "'s password";
 		account(t, user, pass, vers[i]);
 		pakfile := store + "/" + user + "/PAK";
 		was := readfile(pakfile);
 		(conn, diag) = login(user, pass);
-		t.assert(conn != nil, "a " + vers[i] + " account logs in: " + diag);
-		pak := readfile(pakfile);
-		t.assert(has(pak, "secstore4 "), "and has a version 4 verifier");
-		# the old one beside it, until a version 4 login has worked:
-		# this login's second half was one
-		t.assert(!has(pak, was[0:len was-1]), "and after that login's second step, at version 4, the old verifier is gone");
-		t.assertnil(put(conn, "factotum", "moved\n"), "the session it is given stores");
-		secstore->bye(conn);
-		(conn, diag) = oldlogin(user, pass);
-		t.assert(conn == nil, "the old verifier no longer logs in: " + diag);
-		(conn, diag) = login(user, pass);
-		t.assert(conn != nil && get(conn, "factotum") == "moved\n", "and version 4 does: " + diag);
-		secstore->bye(conn);
+		t.assert(conn == nil && has(diag, "not quantum-resistant"), "a " + vers[i] + " account is not moved, saying how: " + diag);
+		t.assertseq(readfile(pakfile), was, "and its verifier is as it was");
 	}
 
 	# an account whose verifier was being replaced when its machine
 	# stopped: PAK gone, PAK.new there
-	account(t, "halfway", "halfway's password", "secstore4");
+	account(t, "halfway", "halfway's password", "secstore6");
 	nd := sys->nulldir;
 	nd.name = "PAK.new";
 	if(sys->wstat(store + "/halfway/PAK", nd) < 0)
@@ -326,18 +346,6 @@ testVersion4(t: ref T)
 	t.assert(conn != nil, "an account left with only PAK.new logs in: " + diag);
 	secstore->bye(conn);
 	t.assert(readfile(store + "/halfway/PAK") != nil && readfile(store + "/halfway/PAK.new") == nil, "its verifier is PAK again");
-
-	# a session of an older version reads, and does not store
-	account(t, "oldie", "oldie's password", "secstore3");
-	writefile(store + "/oldie/factotum", array of byte "old keys\n");
-	(conn, diag) = oldlogin("oldie", "oldie's password");
-	if(conn == nil)
-		t.fatal("an old client cannot log in to a version 3 account: " + diag);
-	t.assertseq(get(conn, "factotum"), "old keys\n", "a version 3 session reads");
-	secstore->putfile(conn, "factotum", array of byte "written by an old session\n");
-	sys->sleep(300);
-	t.assertseq(readfile(store + "/oldie/factotum"), "old keys\n", "and what it stores is not stored");
-	secstore->bye(conn);
 }
 
 # what the server answers to text written raw on a connection of its own
@@ -362,13 +370,6 @@ rawdial(t: ref T): ref Raw
 	if(c == nil)
 		t.fatal(sys->sprint("can't dial %s: %r", addr));
 	return ref Raw(c);
-}
-
-setcnsa(on: int)
-{
-	fd := sys->create("/env/cnsamode", Sys->OWRITE, 8r666);
-	if(fd != nil)
-		sys->fprint(fd, "%d", on);
 }
 
 testVersion5(t: ref T)
@@ -405,58 +406,39 @@ testVersion5(t: ref T)
 	c := rawsay(r, "k'=" + base64->enc(array[48] of {* => byte 0}) + "\n");
 	t.assert(has(c, "didn't match"), "and a proof that is none is refused: " + c);
 
-	# secstore(2) logs in at version 5, with the right password only
-	(conn, diag) := login("pq", "pq's password");
-	t.assert(conn != nil, "a version 4 account logs in at version 5: " + diag);
+	# secstore(2) moves the account to version 6 over that exchange,
+	# with the right password only
+	(conn, diag) := login("pq", "another password");
+	t.assert(conn == nil && has(diag, "didn't match"), "not with another password: " + diag);
+	(conn, diag) = login("pq", "pq's password");
+	t.assert(conn != nil, "a version 4 account is moved to version 6 and logged in to: " + diag);
 	if(conn != nil){
 		t.assertnil(put(conn, "factotum", "pq keys\n"), "and the session stores");
 		secstore->bye(conn);
 	}
-	(conn, diag) = login("pq", "another password");
-	t.assert(conn == nil && has(diag, "didn't match"), "not with another password: " + diag);
+	pak := readfile(store + "/pq/PAK");
+	t.assert(has(pak, "secstore6 ") && !has(pak, "secstore4 "), "and it is at version 6 alone: " + pak);
+	(conn, diag) = login4("pq", "pq's password");
+	t.assert(conn == nil && has(diag, "version 6"), "connect4's version 5 session is not had: " + diag);
 
-	# CNSA mode: version 5 alone, both ends
+	# version 3 is not spoken, by either end
 	account(t, "pqold", "pqold's password", "secstore3");
-	setcnsa(1);
 	r = rawdial(t);
 	a = rawsay(r, "secstore3\tPAK\nC=pqold\nm=" + two + "\n");
-	t.assert(has(a, "CNSA mode"), "in CNSA mode the server refuses secstore3: " + a);
+	t.assert(has(a, "secstore6 alone"), "the server refuses secstore3: " + a);
 	(conn, diag) = oldlogin("pqold", "pqold's password");
-	t.assert(conn == nil && has(diag, "CNSA mode"), "and the client offers no older version: " + diag);
-	(conn, diag) = login("pq", "pq's password");
-	t.assert(conn == nil && has(diag, "CNSA mode"), "in CNSA mode connect4's version 5 session is not had: " + diag);
+	t.assert(conn == nil && has(diag, "version 6"), "and the client offers no older version: " + diag);
 	# an account at version 3 is not moved: its exchange is classical,
 	# and the refusal says what to do
 	(conn, diag) = login6("pqold", "pqold's password");
-	t.assert(conn == nil && has(diag, "CNSAMODE unset") && has(diag, "not quantum-resistant"),
-		"an account at version 3 is not moved in CNSA mode, saying how to move it: " + diag);
-	# an account at version 4 is moved, over version 5's exchange
-	# (ML-KEM-1024, SHA-384, AES-256), to version 6, and its files read
-	# there: on 0.11.1 it was refused, and the login screen said "log in
-	# once outside it" to whoever had turned the mode on
-	account(t, "pqmove", "pqmove's password", "secstore4");
-	setcnsa(0);
-	(conn, diag) = login("pqmove", "pqmove's password");
-	if(conn != nil){
-		t.assertnil(put(conn, "factotum", "pqmove keys\n"), "a file stored at version 4");
-		secstore->bye(conn);
-	}
-	setcnsa(1);
-	(conn, diag) = login6("pqmove", "pqmove's password");
-	t.assert(conn != nil, "in CNSA mode an account at version 4 is moved to version 6 and logged in to: " + diag);
-	if(conn != nil){
-		t.assert(get(conn, "factotum") != "ABSENT", "its files are there at version 6");
-		secstore->bye(conn);
-	}
-	pak := readfile(store + "/pqmove/PAK");
-	t.assert(has(pak, "secstore6 ") && !has(pak, "secstore4 "), "and it is at version 6 alone: " + pak);
-	# at version 6, version 5 is not spoken to it in CNSA mode
+	t.assert(conn == nil && has(diag, "not quantum-resistant"),
+		"an account at version 3 is not moved, saying how: " + diag);
+	# at version 6, version 5 is not spoken to it
 	r = rawdial(t);
-	a = rawsay(r, "secstore5\tPAK\nC=pqmove\nm=" + two + "\n");
-	t.assert(has(a, "CNSA mode") && !has(a, "mu="), "nor is its version 5 exchange had, once at version 6: " + a);
-	(conn, diag) = login6("pqmove", "not pqmove's password");
+	a = rawsay(r, "secstore5\tPAK\nC=pq\nm=" + two + "\n");
+	t.assert(has(a, "the account is at secstore6") && !has(a, "mu="), "nor is its version 5 exchange had, once at version 6: " + a);
+	(conn, diag) = login6("pq", "not pq's password");
 	t.assert(conn == nil, "and another password is refused: " + diag);
-	setcnsa(0);
 }
 
 Maxfail: con 10;	# secstored's
@@ -465,7 +447,7 @@ Maxfail: con 10;	# secstored's
 # on its client, its count not yet taken when it was taken at failure.
 testParallel(t: ref T)
 {
-	account(t, "racer", "racer's password", "secstore4");
+	account(t, "racer", "racer's password", "secstore6");
 	two := IPint.inttoip(2).iptostr(64);
 	N := 2*Maxfail;
 	held: list of ref Raw;
@@ -473,7 +455,7 @@ testParallel(t: ref T)
 	locked := 0;
 	for(i := 0; i < N; i++){
 		r := rawdial(t);
-		a := rawsay(r, "secstore5\tPAK\nC=racer\nm=" + two + "\n");
+		a := rawsay(r, "secstore6\tPAK\nC=racer\nm=" + two + "\n");
 		if(has(a, "mu="))
 			answered++;
 		else if(has(a, "locked"))
@@ -489,11 +471,11 @@ testParallel(t: ref T)
 
 	# fewer than Maxfail abandoned, then the password proven: counted on
 	# ask and cleared by the proof, as many again are let be
-	account(t, "steady", "steady's password", "secstore4");
+	account(t, "steady", "steady's password", "secstore6");
 	for(k := 0; k < 2; k++){
 		for(i = 0; i < Maxfail-1; i++){
 			r := rawdial(t);
-			rawsay(r, "secstore5\tPAK\nC=steady\nm=" + two + "\n");
+			rawsay(r, "secstore6\tPAK\nC=steady\nm=" + two + "\n");
 		}
 		sys->sleep(200);
 		(conn, diag) = login("steady", "steady's password");
@@ -505,7 +487,7 @@ testParallel(t: ref T)
 	# a name that is no account is no guess: never locked, however often
 	for(i = 0; i < N; i++){
 		r := rawdial(t);
-		a := rawsay(r, "secstore5\tPAK\nC=nobody\nm=" + two + "\n");
+		a := rawsay(r, "secstore6\tPAK\nC=nobody\nm=" + two + "\n");
 		if(has(a, "locked")){
 			t.error(sys->sprint("a name with no account is locked after %d attempts", i));
 			break;
@@ -526,12 +508,12 @@ login6(user, pass: string): (ref Dial->Connection, string)
 # Version 6: the verifier from a root of PBKDF2-HMAC-SHA-384 (mkfilekey6,
 # mkseckey6).  An account at version 4 is given its version 6 verifier
 # by connect6, kept beside the old until a version 6 login has worked,
-# and then is at version 6 alone; one at version 3 goes through version
-# 4 on the way.  In CNSA mode an account at version 6 logs in.
+# and then is at version 6 alone.  An account at version 6 logs in.
 #
 testVersion6(t: ref T)
 {
-	vers := array[] of {"secstore4", "secstore3"};
+	# (an account at version 3 is not moved: Version4)
+	vers := array[] of {"secstore4"};
 	for(i := 0; i < len vers; i++){
 		user := "six" + string i;
 		pass := user + "'s password";
@@ -545,7 +527,7 @@ testVersion6(t: ref T)
 			t.assertnil(put(conn, "factotum", "six keys\n"), "a version 6 session stores");
 			secstore->bye(conn);
 		}
-		(conn, diag) = login(user, pass);
+		(conn, diag) = login4(user, pass);
 		t.assert(conn == nil, "the old verifier no longer logs in: " + diag);
 		(conn, diag) = login6(user, "not the password");
 		t.assert(conn == nil, "nor another password: " + diag);
@@ -554,14 +536,12 @@ testVersion6(t: ref T)
 	r := rawdial(t);
 	a := rawsay(r, "secstore6\tPAK\nC=six0\nm=" + IPint.inttoip(2).iptostr(64) + "\n");
 	t.assert(has(a, "mu=") && has(a, "S=") && !has(a, "k="), "a secstore6 hello is answered with mu and S: " + a);
-	setcnsa(1);
 	(conn, diag) := login6("six0", "six0's password");
-	t.assert(conn != nil, "in CNSA mode an account at version 6 logs in: " + diag);
+	t.assert(conn != nil, "an account at version 6 logs in again: " + diag);
 	if(conn != nil){
 		t.assertseq(get(conn, "factotum"), "six keys\n", "and reads what it stored");
 		secstore->bye(conn);
 	}
-	setcnsa(0);
 	# an account made at version 6 (secstore-setup's default)
 	account(t, "sixnew", "a new one's password", "secstore6");
 	(conn, diag) = login6("sixnew", "a new one's password");
@@ -572,18 +552,18 @@ testVersion6(t: ref T)
 
 testVerifier(t: ref T)
 {
-	account(t, "changer", "the old password", "secstore4");
+	account(t, "changer", "the old password", "secstore6");
 	conn := mustlogin(t, "changer", "the old password");
 	pak := readfile(store + "/changer/PAK");
 	bad := array[] of {"", "AA==", "not base 64 !", "AQ=="};
 	for(i := 0; i < len bad; i++)
-		t.assert(secstore->setverifier(conn, "secstore4", bad[i]) != nil, sys->sprint("a verifier of %q is refused", bad[i]));
+		t.assert(secstore->setverifier(conn, "secstore6", bad[i]) != nil, sys->sprint("a verifier of %q is refused", bad[i]));
 	k := keys("changer", "the old password");
 	t.assert(secstore->setverifier(conn, "secstore3", secstore->mkverifier("changer", "secstore3", k.v3)) != nil, "and one of an older version");
 	t.assertseq(readfile(store + "/changer/PAK"), pak, "the verifier is as it was");
 	# a new password: a new verifier, from a session that proved the old
-	nk := keys("changer", "the new password");
-	t.assertnil(secstore->setverifier(conn, "secstore4", secstore->mkverifier("changer", "secstore4", nk.v4)), "a new verifier is taken");
+	nh := secstore->mkseckey6(secstore->mkfilekey6("changer", "the new password"));
+	t.assertnil(secstore->setverifier(conn, "secstore6", secstore->mkverifier("changer", "secstore6", nh)), "a new verifier is taken");
 	secstore->bye(conn);
 	(c2, diag) := login("changer", "the old password");
 	t.assert(c2 == nil, "the old password no longer logs in: " + diag);
@@ -594,7 +574,7 @@ testVerifier(t: ref T)
 
 testVault(t: ref T)
 {
-	account(t, "twofa", "twofa's password", "secstore4");
+	account(t, "twofa", "twofa's password", "secstore6");
 	dk := array[32] of {* => byte 16r5a};
 	wk := secstore->vaultkey(dk);
 	other := secstore->vaultkey(array[32] of {* => byte 16r11});
@@ -643,6 +623,250 @@ testVault(t: ref T)
 	secstore->bye(conn);
 }
 
+# The store as a host whose file names fold case serves it (macOS,
+# Windows): a directory of the root is opened by its name in any case,
+# and with dots after it; a listing has the names as they are kept.
+# Read only.  A file's qid path is its place in foldnames.
+foldnames := array[64] of string;
+nfold := 1;	# 0 is the root, ""
+
+foldpath(rel: string): int
+{
+	for(i := 0; i < nfold; i++)
+		if(foldnames[i] == rel)
+			return i;
+	if(nfold >= len foldnames)
+		return 0;
+	foldnames[nfold] = rel;
+	return nfold++;
+}
+
+fold(s: string): string
+{
+	while(len s > 1 && s[len s-1] == '.')
+		s = s[0:len s-1];
+	r := "";
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		r[len r] = c;
+	}
+	return r;
+}
+
+listing(d: string): list of string
+{
+	l: list of string;
+	fd := sys->open(d, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	for(;;){
+		(n, dirs) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			l = dirs[i].name :: l;
+	}
+	return l;
+}
+
+folddir(idx: int): (ref Sys->Dir, string)
+{
+	(ok, d) := sys->stat(store + "/" + foldnames[idx]);
+	if(ok < 0)
+		return (nil, Styxservers->Enotfound);
+	d.qid.path = big idx;
+	if(d.mode & Sys->DMDIR)
+		d.mode = Sys->DMDIR | 8r555;
+	else
+		d.mode = 8r444;
+	return (ref d, nil);
+}
+
+foldnav(c: chan of ref Navop)
+{
+	while((m := <-c) != nil){
+		parent := foldnames[int m.path];
+		pick n := m {
+		Stat =>
+			n.reply <-= folddir(int n.path);
+		Walk =>
+			if(n.name == ".."){
+				n.reply <-= folddir(0);	# the tree is two deep
+				continue;
+			}
+			rel: string;
+			if(parent == ""){
+				for(l := listing(store); l != nil; l = tl l)
+					if(fold(hd l) == fold(n.name))
+						rel = hd l;
+			}else
+				rel = parent + "/" + n.name;
+			if(rel == nil || sys->stat(store + "/" + rel).t0 < 0)
+				n.reply <-= (nil, Styxservers->Enotfound);
+			else
+				n.reply <-= folddir(foldpath(rel));
+		Readdir =>
+			i := 0;
+			for(l := listing(store + "/" + parent); l != nil; l = tl l){
+				if(i >= n.offset && i < n.offset + n.count){
+					rel := hd l;
+					if(parent != "")
+						rel = parent + "/" + rel;
+					(d, nil) := folddir(foldpath(rel));
+					if(d != nil)
+						n.reply <-= (d, nil);
+				}
+				i++;
+			}
+			n.reply <-= (nil, nil);
+		}
+	}
+}
+
+foldserve(fd: ref Sys->FD, c: chan of int)
+{
+	c <-= sys->pctl(Sys->NEWPGRP, nil);
+	navc := chan of ref Navop;
+	spawn foldnav(navc);
+	(tc, srv) := Styxserver.new(fd, Navigator.new(navc), big 0);
+	while((gm := <-tc) != nil)
+		pick m := gm {
+		Read =>
+			f := srv.getfid(m.fid);
+			if(f == nil || (f.qtype & Sys->QTDIR)){
+				srv.default(gm);
+				continue;
+			}
+			b: array of byte;
+			fd2 := sys->open(store + "/" + foldnames[int f.path], Sys->OREAD);
+			if(fd2 != nil){
+				buf := array[8192] of byte;
+				nr := sys->read(fd2, buf, len buf);
+				if(nr > 0)
+					b = buf[0:nr];
+			}
+			srv.reply(styxservers->readbytes(m, b));
+		* =>
+			srv.default(gm);
+		}
+}
+
+killgrp(g: int)
+{
+	fd := sys->open("#p/" + string g + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killgrp");
+}
+
+# The spellings of an account's name that a folding host opens its
+# directory by are no account, and have no attempts of their own.
+# What this shows: with the store served as such a host serves it, the
+# server tells every spelling but the kept one "no account" however
+# often it is asked, the account's own count is the only one, and the
+# account still logs in.  Before, each spelling was taken into the
+# exchange with the account's verifier and locked by a count of its own
+# (ten more guesses a spelling).  What it does not show: a real macOS
+# or Windows store; that rests on their listings giving the name as it
+# was made, which devfs's directory read does.
+testAlias(t: ref T)
+{
+	if(styx == nil || styxservers == nil)
+		t.skip("no styxservers");
+	account(t, "carol", "carol's password", "secstore6");
+	mnt := store + ".fold";
+	mkdir(mnt);
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		t.fatal(sys->sprint("pipe: %r"));
+	gc := chan of int;
+	spawn foldserve(p[0], gc);
+	fgrp := <-gc;
+	p[0] = nil;
+	if(sys->mount(p[1], nil, mnt, Sys->MREPL, nil) < 0)
+		t.fatal(sys->sprint("mount: %r"));
+	p[1] = nil;
+	saved := addr;
+	sgrp := -1;
+	{
+		# the view is what it is meant to be
+		t.assert(readfile(mnt + "/CAROL/PAK") != nil, "the view opens carol's directory as CAROL");
+		t.assert(readfile(mnt + "/carol./PAK") != nil, "and as carol.");
+		t.assert(readfile(mnt + "/dave/PAK") == nil, "and not what is no directory");
+		n := 0;
+		for(l := listing(mnt); l != nil; l = tl l)
+			if(fold(hd l) == "carol"){
+				n++;
+				t.assertseq(hd l, "carol", "listed under the name kept");
+			}
+		t.asserteq(n, 1, "listed once");
+
+		a2 := freeaddr();
+		c := chan of int;
+		spawn server(c, mnt, a2);
+		sgrp = <-c;
+		sys->sleep(1000);
+		addr = a2;
+
+		(conn, diag) := login("carol", "carol's password");
+		t.assert(conn != nil, "carol logs in through the view: " + diag);
+		if(conn != nil)
+			secstore->bye(conn);
+
+		names := array[] of {"Carol", "CAROL", "cAROL", "carol.", "carol..", "Carol."};
+		for(i := 0; i < 36; i++){
+			name := names[i % len names];
+			(conn, diag) = login(name, "a guess");
+			if(i < len names)
+				t.log(name + ": " + diag);
+			t.assert(conn == nil, name + " is not logged in");
+			t.assert(has(diag, "no account"), sys->sprint("attempt %d as %s is told there is no account: %s", i, name, diag));
+			if(conn != nil)
+				secstore->bye(conn);
+		}
+		r := rawdial(t);
+		t.assert(has(rawsay(r, "secstore6\tPAK\nC=Carol\nm=0\n"), "no account"), "the probe says Carol is no account");
+		r = rawdial(t);
+		t.assert(has(rawsay(r, "secstore6\tPAK\nC=carol\nm=0\n"), "account exists"), "and carol is one");
+
+		# the account's own count is whole after them, and the only one
+		(conn, diag) = login("carol", "carol's password");
+		t.assert(conn != nil, "carol still logs in: " + diag);
+		if(conn != nil)
+			secstore->bye(conn);
+		for(i = 0; i < 10; i++){
+			(conn, diag) = login("carol", "wrong");
+			t.assert(conn == nil && !has(diag, "locked"), sys->sprint("carol's wrong attempt %d is an attempt: %s", i, diag));
+		}
+		(conn, diag) = login("carol", "carol's password");
+		t.assert(conn == nil && has(diag, "locked"), "carol is locked after ten: " + diag);
+		(conn, diag) = login("Carol", "carol's password");
+		t.assert(conn == nil && has(diag, "no account"), "and Carol is no way round the lock: " + diag);
+	} exception e {
+	"*" =>
+		addr = saved;
+		if(sgrp >= 0)
+			killgrp(sgrp);
+		sys->unmount(nil, mnt);
+		killgrp(fgrp);
+		sys->remove(mnt);
+		raise e;
+	}
+	addr = saved;
+	killgrp(sgrp);
+	sys->unmount(nil, mnt);
+	killgrp(fgrp);
+	sys->remove(mnt);
+
+	# on the store itself: names no host should be asked for
+	bad := array[] of {"carol.", "carol:x", "carol::$INDEX_ALLOCATION", "."};
+	for(i := 0; i < len bad; i++){
+		r := rawdial(t);
+		t.assert(has(rawsay(r, "secstore6\tPAK\nC=" + bad[i] + "\nm=0\n"), "no account"), bad[i] + " is no account");
+	}
+}
+
 secstorehex(a: array of byte): string
 {
 	s := "";
@@ -651,7 +875,7 @@ secstorehex(a: array of byte): string
 	return s;
 }
 
-server(c: chan of int)
+server(c: chan of int, store, addr: string)
 {
 	c <-= sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	# its log, off the console
@@ -724,6 +948,12 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:cannot load modules";
 	}
 	secstore->init();
+	styx = load Styx Styx->PATH;
+	styxservers = load Styxservers Styxservers->PATH;
+	if(styx != nil && styxservers != nil){
+		styx->init();
+		styxservers->init(styx);
+	}
 
 	sys->pctl(Sys->FORKNS, nil);
 	# the files' nonces are from /dev/random, seconds a read on some hosts
@@ -740,7 +970,7 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:no port";
 	}
 	c := chan of int;
-	spawn server(c);
+	spawn server(c, store, addr);
 	srvgrp = <-c;
 	sys->sleep(1000);
 
@@ -753,10 +983,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Verifier", testVerifier);
 	run("Vault", testVault);
 	run("Parallel", testParallel);
+	run("Alias", testAlias);
 
-	fd := sys->open("#p/" + string srvgrp + "/ctl", Sys->OWRITE);
-	if(fd != nil)
-		sys->fprint(fd, "killgrp");
+	killgrp(srvgrp);
 	rmtree(store);
 
 	if(testing->summary(passed, failed, skipped) > 0)

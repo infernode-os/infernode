@@ -110,8 +110,11 @@ drop(id: int)
 {
 	l, gone: list of ref Held;
 	pageslock <-= 1;
-	for(; pages != nil; pages = tl pages){
-		p := hd pages;
+	# walked by a local: find reads pages unlocked, and pages itself
+	# walked down to nil showed it, mid-walk, a list without the
+	# pages already passed (another window's text was lost)
+	for(all := pages; all != nil; all = tl all){
+		p := hd all;
 		if(p.id != id)
 			l = p :: l;
 		else

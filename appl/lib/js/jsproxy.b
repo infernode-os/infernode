@@ -74,7 +74,7 @@ proxygetproto(p: int): int
 	(t, h, trap) := proxytrap(p, "getPrototypeOf");
 	if(trap.t == Tundef)
 		return getproto(t);
-	r := call(trap, objv(h), array[] of {objv(t)});
+	r := call1(trap, objv(h), objv(t));
 	if(r.t != Tobj && r.t != Tnull)
 		typeerr("'getPrototypeOf' on proxy: trap returned neither object nor null");
 	rp := -1;
@@ -99,7 +99,7 @@ proxysetproto(p, v: int): int
 	(t, h, trap) := proxytrap(p, "setPrototypeOf");
 	if(trap.t == Tundef)
 		return setproto(t, v);
-	if(!truthy(call(trap, objv(h), array[] of {objv(t), protov(v)})))
+	if(!truthy(call2(trap, objv(h), objv(t), protov(v))))
 		return 0;
 	if(isext(t))
 		return 1;
@@ -113,7 +113,7 @@ proxyisext(p: int): int
 	(t, h, trap) := proxytrap(p, "isExtensible");
 	if(trap.t == Tundef)
 		return isext(t);
-	r := truthy(call(trap, objv(h), array[] of {objv(t)}));
+	r := truthy(call1(trap, objv(h), objv(t)));
 	if(r != isext(t))
 		typeerr("'isExtensible' on proxy: trap result does not reflect extensibility of proxy target");
 	return r;
@@ -124,7 +124,7 @@ proxypreventext(p: int): int
 	(t, h, trap) := proxytrap(p, "preventExtensions");
 	if(trap.t == Tundef)
 		return preventext(t);
-	r := truthy(call(trap, objv(h), array[] of {objv(t)}));
+	r := truthy(call1(trap, objv(h), objv(t)));
 	if(r && isext(t))
 		typeerr("'preventExtensions' on proxy: trap returned truish but the proxy target is extensible");
 	return r;
@@ -135,7 +135,7 @@ proxygetown(p, k: int): (int, ref Desc)
 	(t, h, trap) := proxytrap(p, "getOwnPropertyDescriptor");
 	if(trap.t == Tundef)
 		return getown(t, k);
-	r := call(trap, objv(h), array[] of {objv(t), keyval(k)});
+	r := call2(trap, objv(h), objv(t), keyval(k));
 	if(r.t != Tobj && r.t != Tundef)
 		typeerr("'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '" + keystr(k) + "'");
 	(tfound, td) := getown(t, k);
@@ -179,7 +179,7 @@ proxydefine(p, k: int, d: ref Desc): int
 	(t, h, trap) := proxytrap(p, "defineProperty");
 	if(trap.t == Tundef)
 		return defineown(t, k, d);
-	if(!truthy(call(trap, objv(h), array[] of {objv(t), keyval(k), fromdesc(d)})))
+	if(!truthy(call3(trap, objv(h), objv(t), keyval(k), fromdesc(d))))
 		return 0;
 	(tfound, td) := getown(t, k);
 	ext := isext(t);
@@ -205,7 +205,7 @@ proxyhas(p, k: int): int
 	(t, h, trap) := proxytrap(p, "has");
 	if(trap.t == Tundef)
 		return hasprop(t, k);
-	r := truthy(call(trap, objv(h), array[] of {objv(t), keyval(k)}));
+	r := truthy(call2(trap, objv(h), objv(t), keyval(k)));
 	if(!r) {
 		(tfound, td) := getown(t, k);
 		if(tfound) {
@@ -223,7 +223,7 @@ proxyget(p, k: int, recv: V): V
 	(t, h, trap) := proxytrap(p, "get");
 	if(trap.t == Tundef)
 		return get(t, k, recv);
-	v := call(trap, objv(h), array[] of {objv(t), keyval(k), recv});
+	v := call3(trap, objv(h), objv(t), keyval(k), recv);
 	(tfound, td) := getown(t, k);
 	if(tfound && (td.attrs & Aconf) == 0) {
 		if(isdatadesc(td) && (td.attrs & Awrite) == 0 && !samevalue(v, td.value))
@@ -239,7 +239,7 @@ proxyset(p, k: int, v, recv: V): int
 	(t, h, trap) := proxytrap(p, "set");
 	if(trap.t == Tundef)
 		return set(t, k, v, recv);
-	if(!truthy(call(trap, objv(h), array[] of {objv(t), keyval(k), v, recv})))
+	if(!truthy(call4(trap, objv(h), objv(t), keyval(k), v, recv)))
 		return 0;
 	(tfound, td) := getown(t, k);
 	if(tfound && (td.attrs & Aconf) == 0) {
@@ -256,7 +256,7 @@ proxydelete(p, k: int): int
 	(t, h, trap) := proxytrap(p, "deleteProperty");
 	if(trap.t == Tundef)
 		return delete(t, k);
-	if(!truthy(call(trap, objv(h), array[] of {objv(t), keyval(k)})))
+	if(!truthy(call2(trap, objv(h), objv(t), keyval(k))))
 		return 0;
 	(tfound, td) := getown(t, k);
 	if(tfound) {
@@ -273,7 +273,7 @@ proxyownkeys(p: int): array of int
 	(t, h, trap) := proxytrap(p, "ownKeys");
 	if(trap.t == Tundef)
 		return ownkeys(t);
-	r := call(trap, objv(h), array[] of {objv(t)});
+	r := call1(trap, objv(h), objv(t));
 	if(r.t != Tobj)
 		typeerr("CreateListFromArrayLike called on non-object");
 	n := lengthof(r);
@@ -345,7 +345,7 @@ proxycall(p: int, this: V, a, n: int): V
 	if(trap.t == Tundef)
 		return call(objv(t), this, args);
 	arr := arrayof(args);
-	return call(trap, objv(h), array[] of {objv(t), this, objv(arr)});
+	return call3(trap, objv(h), objv(t), this, objv(arr));
 }
 
 proxyconstruct(p, a, n: int, nt: V): V
@@ -358,7 +358,7 @@ proxyconstruct(p, a, n: int, nt: V): V
 	if(trap.t == Tundef)
 		return construct(objv(t), args, nt);
 	arr := arrayof(args);
-	r := call(trap, objv(h), array[] of {objv(t), objv(arr), nt});
+	r := call3(trap, objv(h), objv(t), objv(arr), nt);
 	if(r.t != Tobj)
 		typeerr("proxy [[Construct]] must return an object");
 	return r;

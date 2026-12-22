@@ -23,6 +23,7 @@
 | [VELTRO.md](VELTRO.md) | User and operator guide for Veltro, the AI agent system |
 | [PERSISTENCE.md](PERSISTENCE.md) | What survives updates and why: all of `/usr` is durable, snapshots add history |
 | [REMOTE-DESKTOP.md](REMOTE-DESKTOP.md) | Using a headless InferNode from another one's screen |
+| [9FRONT.md](9FRONT.md) | Working with 9front: `rimport` and `rcpu` (dp9ik), its graphical programs in windows here, rio, this machine's fonts |
 | [VOICE.md](VOICE.md) | Voice calls over 9P: each device exports `/dev/audio`, `mount` is the call |
 | [XENITH.md](XENITH.md) | Xenith AI-native text environment |
 | [XEN.md](XEN.md) | `xen`: open host files in a standalone Xenith or sam, from a shell or an agent |
@@ -39,6 +40,7 @@
 | [decisions/0001-rooted-agent-capabilities.md](decisions/0001-rooted-agent-capabilities.md) | Proposed decision: rooted 9P filesystem capabilities and atomic agent delegation |
 | [architecture-review-veltro-unification.md](architecture-review-veltro-unification.md) | Veltro architecture review |
 | [matrix-architecture.md](matrix-architecture.md) | Matrix compositional module runtime — modules, compositions, the library, 9P control namespace, and the Lucia GUI control surface |
+| [NN.md](NN.md) | Neural networks: nn(2), the nn(1) and nn-watch(1) filters, finding what is out of the ordinary in a log, the Matrix services, what it costs and what it is not |
 | [9p-data-conventions.md](9p-data-conventions.md) | Data conventions for 9P file servers — text records, hierarchy as schema, ctl files, `/mnt` placement, the no-JSON argument |
 | [OPERATIONAL-OVERVIEW.md](OPERATIONAL-OVERVIEW.md) | Operational overview of the platform and the AI stack |
 | [MESSAGE-INTEGRATION.md](MESSAGE-INTEGRATION.md) | The contract every messaging, sensor and integration feature follows |
@@ -60,6 +62,7 @@
 | [TUTORIAL-9P-SERVICE.md](TUTORIAL-9P-SERVICE.md) | **Worked tutorial** — design, build, test, and document a 9P service (`countfs`); every artifact ships in-tree |
 | [TESTING.md](TESTING.md) | Testing guide (unit tests, integration tests, CI) |
 | [NATIVE-FUZZING.md](NATIVE-FUZZING.md) | Fuzzing the native kernel (`tools/nativefuzz`) under QEMU and on a board, what it found and what is open |
+| [USERLAND-FUZZING.md](USERLAND-FUZZING.md) | Fuzzing the commands and libraries (`tools/cmdfuzz`): which matter most, what is done, found and next |
 | [SOAK.md](SOAK.md) | One soak runner for every Raspberry Pi (`tests/soak/`): design and how to run it |
 | [PERFORMANCE-SPECS.md](PERFORMANCE-SPECS.md) | Performance specifications and benchmarks |
 | [BENCHMARKS.md](BENCHMARKS.md) | Benchmark results (v1, v2, v3 suites) |
@@ -106,6 +109,7 @@
 | [InferNode Escape Room](https://github.com/infernode-os/infernode-escape-room) | External live adversarial-model protocol and campaign harness for testing namespace containment |
 | [VELTRO-ESCAPE-ROOM.md](VELTRO-ESCAPE-ROOM.md) | Where the escape-room harness lives and what InferNode still owns |
 | [security-standards-roadmap.md](security-standards-roadmap.md) | The standards InferNode aims at and the mechanism that meets each |
+| [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md) | Threat model for `cpu`, `rcpu` and `rimport`: what this machine lends another, to whom, and what each restriction is for; tested findings |
 
 ## Cryptography
 

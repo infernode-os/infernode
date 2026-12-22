@@ -37,7 +37,7 @@ enum
 
 	Statelen = 256,
 
-	Nfs=	1,
+	Nfs=	2,	/* #I0 the host's default network; #I1 another the platform binds sockets to */
 
 	Maxproto	= 4,
 	MAXCONV		= 4096
@@ -125,6 +125,16 @@ struct Fs
 };
 
 static	Fs	*ipfs[Nfs];	/* attached fs's */
+
+/*
+ * A platform with more than one network the host can reach (a phone's
+ * cellular data beside its Wi-Fi) sets this: it binds a new socket to
+ * network net (1 for #I1) at once, as it is called with devip's locks
+ * held, and gives nil, or says why it cannot; with fd -1, at attach and
+ * holding no lock, it brings the network up, waiting for it if need
+ * be.  #I1 is not attached where nothing has set it.
+ */
+char*	(*ipnetbind)(int fd, int net);
 static	char	network[] = "network";
 static	char* ipstates[] = {
 	"Closed",	/* Idle */
@@ -315,7 +325,7 @@ ipgen(Chan *c, char *name, Dirtab *tab, int x, int s, Dir *dp)
 }
 
 static void
-newproto(char *name, int type, int maxconv)
+newproto(Fs *f, char *name, int type, int maxconv)
 {
 	Proto *p;
 
@@ -324,19 +334,58 @@ newproto(char *name, int type, int maxconv)
 	p->stype = type;
 	p->ipproto = type+1;	/* temporary */
 	p->nc = maxconv;
-	if(Fsproto(ipfs[0], p))
+	if(Fsproto(f, p))
 		panic("can't newproto %s", name);
+}
+
+/* a socket for a conversation of p, on its stack's network */
+static int
+convsocket(Proto *p)
+{
+	int fd;
+	char *e;
+
+	fd = so_socket(p->stype);
+	if(p->f->dev != 0){
+		e = "no such network";
+		if(ipnetbind == nil || (e = ipnetbind(fd, p->f->dev)) != nil){
+			so_close(fd);
+			error(e);
+		}
+	}
+	return fd;
+}
+
+/*
+ * INFERNODE_NET1_FAKE set: #I1 on a host with no second network, its
+ * sockets bound to nothing (the host's default), so that a desktop can
+ * check #I1 is a stack of its own (tests/host/devip_net1_test.sh), as
+ * INFERNODE_LOCATION_FAKE stands in for a phone's location.
+ */
+static char*
+fakenetbind(int fd, int net)
+{
+	USED(fd);
+	USED(net);
+	return nil;
 }
 
 void
 ipinit(void)
 {
-	ipfs[0] = malloc(sizeof(Fs));
-	if(ipfs[0] == nil)
-		panic("no memory for IP stack");
+	int i;
 
-	newproto("udp", S_UDP, 64);
-	newproto("tcp", S_TCP, 2048);
+	if(ipnetbind == nil && getenv("INFERNODE_NET1_FAKE") != nil)
+		ipnetbind = fakenetbind;
+
+	for(i = 0; i < Nfs; i++){
+		ipfs[i] = malloc(sizeof(Fs));
+		if(ipfs[i] == nil)
+			panic("no memory for IP stack");
+		ipfs[i]->dev = i;
+		newproto(ipfs[i], "udp", S_UDP, 64);
+		newproto(ipfs[i], "tcp", S_TCP, 2048);
+	}
 
 	fmtinstall('i', eipfmt);
 	fmtinstall('I', eipfmt);
@@ -350,12 +399,23 @@ ipattach(char *spec)
 {
 	Chan *c;
 
-	if(atoi(spec) != 0)
+	char *e;
+	long n;
+
+	n = strtol(spec, &e, 10);
+	if(*e != 0 || n < 0 || n >= Nfs)
 		error("bad specification");
+	if(n != 0){
+		/* the platform brings the network up (it may wait: no lock is held) */
+		if(ipnetbind == nil)
+			error("no such network on this host");
+		if((e = ipnetbind(-1, n)) != nil)
+			error(e);
+	}
 
 	c = devattach('I', spec);
 	mkqid(&c->qid, QID(0, 0, Qtopdir), 0, QTDIR);
-	c->dev = 0;
+	c->dev = n;
 
 	return c;
 }
@@ -480,7 +540,7 @@ ipopen(Chan *c, int omode)
 			/* the socket first: if there is none to be had,
 			 * nothing has been claimed */
 			if(cv->sfd < 0)
-				cv->sfd = so_socket(p->stype);
+				cv->sfd = convsocket(p);
 			kstrdup(&cv->owner, up->env->user);
 			cv->perm = 0660;
 		}
@@ -1100,7 +1160,7 @@ protoclone(Proto *p, char *user, int nfd)
 	c->restricted = 0;
 	c->headers = 0;
 	if(nfd == -1)
-		c->sfd = so_socket(p->stype);
+		c->sfd = convsocket(p);
 	else
 		c->sfd = nfd;
 	poperror();

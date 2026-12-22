@@ -152,7 +152,7 @@ end of each machine's list.
     # 256: virt takes any size, but QEMU's SD card model (raspi3b, below)
     # refuses one that is not a power of two.
     printf 'local\n' > /tmp/rootpath;  : > /tmp/skiplogon
-    tools/mkcard.py card.img 256 /dis=dis /lib=lib /fonts=fonts /icons=icons /usr= \
+    tools/mkcard.py card.img 256 /dis=dis /acme=acme /xenith=xenith /lib=lib /fonts=fonts /icons=icons /usr= \
         /rootpath=/tmp/rootpath /skiplogon=/tmp/skiplogon
 
     qemu-system-aarch64 -M virt -cpu cortex-a53 -smp 4 -m 1024 \
@@ -309,6 +309,39 @@ keyrings). It must exist: the first boot makes its secstore account in
 plumbing and all, but not `usr/inferno/keyring/default`, which is a
 test key and would otherwise be the same key on every card.
 
+**What a running machine can change of it.** The card is FAT, which has
+no owners: `dossrv` refuses no user anything. So boot does not give the
+session the card's `dis/`, `lib/`, `fonts/`, `icons/`, `acme/` and
+`xenith/` as `dossrv` serves them, but through a read-only export of the
+card (`/n/dos.ro`; export(2)'s `EXPREADONLY`): under `/dis`, `/lib`,
+`/fonts`, `/icons`, `/acme` and `/xenith` nothing can be created,
+written, truncated, removed or renamed, by the owner or by anyone.
+
+- **The system's files are updated through `/n/dos`**, the card itself:
+  `cp new.dis /n/dos/dis/...` from the console, `disk/gefsroot` reading
+  them from there, or the card in another computer. The session sees the
+  change at once; both names are one server's files.
+- **`usr/` is what the machine writes** (`/usr`). What a session keeps of
+  its own over `/lib` is there too, in the owner's `lib`, bound before
+  the card's by the login profile as a hosted machine binds
+  `~/.infernode/lib`: the model's settings (`/lib/ndb/llm` is
+  `usr/inferno/lib/ndb/llm`), the theme chosen and themes made
+  (`lib/lucifer/theme`), the agent prompts Settings edits and the marks
+  the chat leaves (`lib/veltro`, `lib/veltro-agents`), keys
+  (`lib/keyring`, `lib/veltro-keys`) and Matrix's pinned compositions
+  (`lib/matrix/compositions`).
+- **`usr/` on FAT has no owners either.** A program running as another
+  user (a confined agent is `none`) is refused nothing there by the file
+  server. What keeps the session's own files from it is that they are
+  not in its name space, or are lent to it by a server that refuses
+  changes.
+- **The other root sources are lent the same way** (`/n/remote.ro`,
+  `/n/gefs.ro`). gefs has owners, but it knows the user of a mount, not
+  of each program that uses it: boot mounts it once, as the owner, and a
+  program that has since become `none` would be the owner to it still.
+  An update is written to `/n/gefs` (`disk/gefsroot`), or by the server
+  of a `net` root.
+
 **Radio firmware**, if you want Wi-Fi: `tools/pi-firmware.sh` fetches the
 three `brcmfmac43455-sdio.*` files, checks them against pinned SHA-256s
 (`tools/pi-firmware-manifest.txt`) and puts them in `firmware/`; their
@@ -428,6 +461,37 @@ half is not (`RAMLIMIT`). **Displays**: [below](#displays); the short
 version is that with the 7" panel attached a monitor belongs on HDMI0,
 the socket beside the USB-C.
 
+### Sound on a Pi 4: the jack and HDMI, by ear
+
+A Pi 4 has three outputs, each a device of its own (audio(3), #1216):
+`#A` the 3.5 mm jack, `#A1` HDMI0 (the socket beside the USB-C) and
+`#A2` HDMI1. Which one is `/dev/audio` is the profile's choice. Each
+`audiostat` has the jack's line; an HDMI port's adds the mode the
+firmware drives the sink in, its clocks (`hsm` is the DVP's 108 MHz,
+`pixel` read back from the HDMI PHY, `from phy`), N, CTS, and a second
+line of its registers as they stand.
+
+**Heard on a board**, a Pi 4B rev 1.5 with the 7" panel attached and an
+HDMI monitor with its own speakers, 2026-12-04, the kernel of
+`feat/hdmi-audio` by tryboot. Clips were streamed from the Jetson into
+`listen -A 'tcp!*!PORT' {cat > '#A1/audio'}`:
+
+| test | how | result |
+|-|-|-|
+| HDMI0 tones | `tone -d '#A1/audio' -s 20 both`, then `left 440` and `right 660` | heard, continuous; each ends with the click of a sine stopped dead, which is tone(1)'s |
+| HDMI0 edges | a clip of two tones, the first faded out, the second cut | the fade clean, the cut a click, nothing after it |
+| HDMI0 music and speech | Musopen's studio recordings (Borodin, String Quartet No. 2, III; Grieg, *Morning Mood*: noise floors -96 and -61 dBFS), a Spoken Wikipedia reading | clean, no hiss of its own; loud passages distorted by the monitor's speakers, less with its volume down |
+| HDMI0 at 48 kHz | `echo 'rate 48000' > '#A1/audioctl'`, then a 48 kHz recording | the right pitch; `n 6144 cts 65000`, MAI_SMP 108 MHz / 2250 |
+| HDMI0, long | 10 minutes over the network | 618 s for 600 s of sound, no underruns |
+| the jack | headphones: `tone -d '#A/audio' left`, `right` | each ear right, clean |
+| the jack's fixes | the two-tone clip; a stream sent in 1001-byte pieces (never a whole frame); `tone -r 48000` | nothing after a sound ends; the stream plays through (it stopped at the first cut frame); 48 kHz taken (the jack refused `rate 48000` alone) |
+| both at once | 440 Hz on the jack and 660 Hz on HDMI0 together | both heard |
+| **HDMI1** | the monitor moved to HDMI1, restarted | **nothing heard.** `#A2` opens, `mode hdmi`, the samples taken at 44.1 kHz and the registers as on HDMI0, but the firmware does not really drive this monitor: a blue screen with no console, and dark with `ignore_lcd=1`. Not yet heard with the panel unplugged, which is the test that says whether this is the firmware's or this tree's |
+
+`audiohdmi.c` takes the same sequence on both generations; a port's
+table entry says where its registers are, its DREQ (HDMI0 10, HDMI1 17)
+and DMA channel (4 and 6; the jack has 5), and how its clocks are found.
+
 ### And on a Raspberry Pi Zero 2 W
 
 The Zero 2 W (`rpizero2w`) is a BCM2837 with 512 MB, so it takes the
@@ -442,11 +506,13 @@ beside Raspberry Pi OS on its card:
 | Wi-Fi | `init: radio: firmware brcmfmac43436-sdio loaded`, `init: wifi: authenticated to …`, an address by DHCP, the network console on it |
 | Bluetooth | `init: bt: 98:fe:54:…` with `firmware /n/dos/firmware/SYN43430B0.hcd` in the card's `bt` file; 3 Mbaud, inquiry finds devices |
 | the camera | a Camera Module 2 (NoIR): `init: camera: /mnt/video 410 308 i420 30`, `camsrv` status `sensor=imx219`, 30 frames a second |
+| HDMI audio | `#A` is HDMI (the board has no jack: GPIO 40 and 41 are its camera's enable and its radio's power). `tone -d '#A/audio' left`, `right`, `both`, `sweep` heard from a TV's speakers; `#A/audiostat` says `mode hdmi`, `hsm 163682866`, the pixel clock, and no underruns |
 
-Not yet run: the HDMI output (no display attached; the firmware's
-656x416 without one), a device on the OTG port, HDMI audio (#1216; the
-board has no jack, and `audiopwm` refuses to start on it: the jack's
-pins, GPIO 40 and 41, are its camera's enable and its radio's power).
+HDMI audio is audio(3)'s `#A` on a Zero 2 W, `#A1` beside the jack on a
+3B+ (not yet heard: the 3B+ was off the bench), and `#A1` and `#A2` on a
+Pi 4 ([above](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)) (#1216). The firmware chooses the video mode and whether the
+sink is HDMI or DVI; a DVI sink has no sound, and `hdmi_drive=2` in
+`config.txt` forces HDMI.
 
 What differs is the radio. A Zero 2 W has a CYW43436 or a CYW43436s,
 by when it was made; `cat '#l1/ether1/ifstats'` says which (`chip:
@@ -593,13 +659,11 @@ bench machine depending on what these say. All are optional.
 
 | file | format | effect |
 |-|-|-|
-| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/` *after* the kernel's recovery root and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there. `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there; fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
+| `rootpath` | lines: `local`, `net tcp!host!port`, or `gefs part` | Where userspace comes from, applied top to bottom. `local` unions the card's `dis/ lib/ fonts/ icons/ acme/ xenith/` *after* the kernel's recovery root, from a read-only export of the card (`/n/dos.ro`: section 4), and binds `usr/` writable over `/usr`. `net …` mounts a Styx server (**no authentication**) on `/n/remote` and does the same from there (`/n/remote.ro`). `gefs nvme0p3` starts gefs(4) (in the kernel) on `#S/nvme0p3`, mounts it on `/n/gefs` (adm tree `/n/gefs.adm`, snapshots `/n/dump`) and does the same from there (`/n/gefs.ro`); fill it with `sh -n /n/dos/dis/disk/gefsroot nvme0p3`. The first source with a `usr/` has `/usr`. Absent = `local`. |
 | `skiplogon` | existence only | The desktop starts without `wm/logon`, factotum or secstore. Keys will not persist. Delete it for the login screen. |
-| `cnsamode` | existence only | CNSA 2.0 strict authentication: every authenticated connection (mount, `listen`, `cpu`, the cpu listener) uses ML-KEM-1024 instead of ML-KEM-768, as `CNSAMODE` does for the hosted emulator, so the board can be one of a CNSA-mode fleet. Every node must agree; a mixed pair fails, and the error says which side is in CNSA mode. Read straight after the card is mounted, before anything can authenticate; it throws the kernel's one-way switch (`cnsamode on` on `/dev/sysctl`) and sets `/env/cnsamode` for `createsignerkey` and `signer`. TLS follows the same switch: SecP384r1MLKEM1024, TLS 1.3 and `TLS_AES_256_GCM_SHA384` alone, with CNSA's certificate algorithms. Absent = ML-KEM-768. See [CRYPTO-MODERNIZATION.md](CRYPTO-MODERNIZATION.md). |
-| `cnsatlsexempt` | names | With `cnsamode`: the servers the board may reach with TLS that is not the mode's (public servers offer no SecP384r1MLKEM1024), as `CNSATLSEXEMPT` does for the hosted emulator. Host names and `*.domain`s, separated by blanks, commas or newlines; copied to `/env/cnsatlsexempt`. Absent = no exceptions. |
-| `strictlink` | existence only | Strict linking: the kernel refuses to link a module that has no type digests (dis(6)) instead of checking it by its 32-bit signatures, as `emu -L` does. Everything on a card built from this tree has them; a module copied on from an older build must be rebuilt. Read after `cnsamode`; it writes `1` to `/dev/strictlink`, the kernel's one-way switch. Absent = modules without digests still link. |
+| `strictlink` | existence only | Strict linking: the kernel refuses to link a module that has no type digests (dis(6)) instead of checking it by its 32-bit signatures, as `emu -L` does. Everything on a card built from this tree has them; a module copied on from an older build must be rebuilt. Read straight after the card is mounted; it writes `1` to `/dev/strictlink`, the kernel's one-way switch. Absent = modules without digests still link. |
 | `wifi` | `essid <name>` and `password <phrase>`, one per line; the value is the rest of the line | Join at boot, before anyone logs in. **The card is FAT: no permissions, and this is a passphrase in clear text.** Absent = the radio is left alone. |
-| `bt` | one `/net/bt` ctl line per line (`#` comments). Typically `firmware /n/dos/firmware/BCM4345C0.hcd`, `up`, `name …`, `pairable on`, `discoverable on`, `baud 3000000` | Bluetooth, via `bt9p` on `/dev/eia0`. `firmware` must precede `up`; `baud` follows it (115200 without it: about 94 kbit/s). Absent = no Bluetooth. See [BLUETOOTH.md](BLUETOOTH.md). |
+| `bt` | one `/net/bt` ctl line per line (`#` comments). Typically `firmware /n/dos/firmware/BCM4345C0.hcd`, `up`, `name …`, `pairable on`, `discoverable on`, `baud 3000000` | Bluetooth, via `bt9p` on `/dev/hci0/data` (`#H`, hci(3)). `firmware` must precede `up`; `baud` follows it (115200 without it: about 94 kbit/s). Absent = no Bluetooth. See [BLUETOOTH.md](BLUETOOTH.md). |
 | `btkeys` | factotum key syntax | Where `bt9p` keeps link keys so pairings survive a reboot. |
 | `camera` | one `camsrv` ctl line per line (`#` comments). Typically `rotate 90` for a camera mounted on its side; also `focus`, `fps`, `mode`, `flip` | Pi 4, Pi 5, the 3B+ and the Zero 2 W (a kernel with `#V`; run on the Pi 4, Pi 5 and Zero 2 W): `camsrv` started at boot on `/mnt/video`, for every session, and the lines written to `/mnt/video/0/ctl`, so every reader gets the picture the right way up. The sensor is powered only while something reads. Absent = nothing started; `wm/camera` starts `camsrv` itself, unturned. See camsrv(4). |
 | `netconsole` | first line: empty, or a token; a later line `interface ether0` (recommended) | A shell on **TCP 17010**, section 7. With `interface`, only connections arriving at that interface's addresses are served; without it, every interface, Wi-Fi included. Absent = off. |
@@ -638,16 +702,24 @@ the secondary cores; the Dis VM, running `/osinit.dis`.
 **`osinit`** (`os/init/osinit.b`), in order: a few more self-checks (the
 kernel image's SHA-1, GPIO, every core ticking, a JIT stress run) → bind
 `#I #p #e #u #s #A` → loopback → **read the card's partition table, name
-the partitions to `#S`, start `dossrv`, mount `/n/dos`** → `cnsamode` → `strictlink` → apply
+the partitions to `#S`, start `dossrv`, mount `/n/dos`** → `strictlink` → apply
 `rootpath` → hand the Wi-Fi firmware to the radio → an 8 MB memory
 filesystem on `/tmp` → `wifi` → `bt` → `camera` → the touch panel → a kernel network
 card, if there is one (virt) → *spawn* the USB bus walk (keyboard, mouse,
 Ethernet arrive when they arrive) → *spawn* the network console → tell
 the kernel `booted` → **`sh -l` on the serial console.**
 
-**`/lib/sh/profile`** (`os/init/profile`): `load std`; start
-`auth/secstored`; run `/lib/lucifer/boot-baremetal.sh` in the
-background, so the serial console stays an interactive shell.
+Before the shell, osinit starts the machine's one **factotum** at
+`/mnt/factotum`, as Plan 9's boot program does: the Wi-Fi and Bluetooth
+keys from the card go in it, and the login screen loads the user's keys
+into it and saves them through it.
+
+**`/lib/sh/profile`** is the login profile every InferNode runs, built
+into the kernel image: on a board it starts name service, `themefs`,
+`auth/secstored` and the model service, runs the user's profile, and
+then runs `/lib/lucifer/boot-baremetal.sh` in the background, once, so
+the serial console stays an interactive shell. With no card it loads
+the shell's control flow and stops there.
 
 **`boot-baremetal.sh`** runs **`/lib/lucifer/boot.sh`**, the boot every
 build runs (macOS, Linux, Windows, the phones), which does a board's
@@ -757,12 +829,13 @@ Inferno; `groff -man -Tutf8 man/3/gpio` on the host.)
 | `#l` | `/net/ether0` | `clone addr stats ifstats n/{data,ctl,type}` — wired Ethernet | both |
 | `#l1` | `/net/ether1` | the same, for Wi-Fi | Pi |
 | `#I` | `/net` | `tcp udp icmp ipifc iproute arp` … | both |
-| `#t` | `/dev` | `eia0 eia0ctl eia0status` (PL011), `eia1…` (mini-UART). Bound only when the card has a `bt` file. | both; virt has `eia0` only |
+| `#t` | `/dev` | `eia0 eia0ctl eia0status`: on the Pis the mini-UART, the console. | both |
+| `#H` | `/dev` | `hci0/data hci0/ctl hci0/status`: the Bluetooth controller, on the Pis' PL011 (the Pi 5's 16550). Bound when the card has a `bt` file. See hci(3). | Pi |
 | `#u` | `/usb` | USB endpoints | both; empty on virt |
 | `#seia` | `/dev` | `eiaU0 eiaU0ctl eiaU0status`, `eiaU1…`: USB serial adapters, served by `usbserial`. Bound at boot, empty until one is plugged in. | both |
 | `#G` | `/dev/gpio/N/` | `ctl` (`function in\|out\|alt0-5`, `pull up\|down\|none`, `edge rising\|falling\|both\|none`), `level`, `event` (blocks for an edge; `<µs> <level>`) | Pi |
 | `#T` | `/dev` | `touch` — the DSI panel's raw buffer; `touch.dis` turns it into pointer events | Pi |
-| `#A` | `/dev` | `audio audioctl` — the 3.5 mm jack | Pi |
+| `#A` | `/dev` | `audio audioctl audiostat` — the 3.5 mm jack; HDMI is `#A1` (and `#A2`, HDMI1, on a Pi 4); on a Zero 2 W `#A` is HDMI | Pi |
 | `#V` | `/dev/unicam/` | `ctl` (`format W H`, `power on\|off`, `stream on\|off`; read for the state), `frame` (one raw frame an open): the camera receiver and nothing beyond it; on a Pi 5 also `port 0\|1` (the connector), and a read names the sensor's bus (`i2c i2cN`) | Pi 4, Pi 5, bcm2837 (run on the Zero 2 W) |
 | `#J` | `/dev` | `i2c0ctl`, `i2c0data`: the bus on the ribbon connectors (Pi 4, bcm2837); `i2cNctl`, `i2cNdata` for the header's i2c0 and i2c1 and the camera connectors' i2c4 and i2c6 (Pi 5) | Pi 4, Pi 5, bcm2837 (run on the Zero 2 W) |
 | `#X` | `/dev/vm` | `ctl`, and `N/run`, `N/status` for each Dis VM: `vm(3)` | both |
@@ -884,20 +957,25 @@ unless `BAREMETAL_QEMU_PATCHED=1` says otherwise.
 - **Every process is the host owner.** The desktop's namespace no longer
   holds the raw card, the pins or `/dev/sysctl`, but there is no
   unprivileged user yet.
-- **`/n/dos` is read-write inside the local desktop**, because Inferno has
-  no read-only bind on this kernel: a local desktop program can still
-  overwrite the kernel it booted from through the filesystem. Authenticated
-  `cpu` sessions remove this mount and the server's `/usr` mount, mask both
-  factotum locations, then enable `NODEVS` before their command.
+- **`/n/dos` is read-write inside the local desktop**: it is the card
+  itself, where the machine's policy files and updates are written, and a
+  local desktop program can still overwrite the kernel it booted from
+  through it. (`/dis`, `/lib` and the other system trees are not: they
+  come from a read-only export of the card.) Authenticated `cpu` sessions
+  remove this mount, the read-only export of it and the server's `/usr`
+  mount, mask both factotum locations, then enable `NODEVS` before their
+  command.
 - **The network console's token is sent in clear**, and `rootpath net`
   mounts without authentication.
 - **No DHCP lease renewal** (`os/init/etherusb.b`). The link is polled:
   when it drops the address goes, and when it returns DHCP runs again;
-  the Wi-Fi supplicant stays running and re-joins.
+  the Wi-Fi supplicant stays running and re-joins, and if it exits (a
+  join refused outright, a network not there) init starts another
+  (osinit(8)).
 - **Logon and secstore are exercised only on the board** — the QEMU
   desktop check uses `skiplogon`.
 - **The tryboot firmware handshake and the watchdog's countdown** are
   things QEMU models neither of.
 - **USB storage and USB serial** (`diskusb` and `usbserial`, section 8) run only on xHCI machines (virt, Pi 4); a Pi 3 enumerates such a device and leaves it alone. **The Pi 4** (`os/bcm2711`) is built and booted under QEMU's `raspi4b` in CI; see [os/bcm2711/README.md](../os/bcm2711/README.md).
-- Not started: an audio or HDMI acceptance battery.
+- Audio and HDMI sound are checked by ear on a board, not automatically ([the Pi 4's](#sound-on-a-pi-4-the-jack-and-hdmi-by-ear)); the Pi 5 has no audio device yet.
 - On virt only: KVM untried. USB there is xHCI on the PCI bus and optional (`-device qemu-xhci`).

@@ -257,7 +257,7 @@ loop: while (argv != nil && hd argv != nil && (hd argv)[0] == '-') {
 		if (isconsole(sys->fildes(0)))
 			interactive |= ctxt.INTERACTIVE;
 		ctxt.setoptions(interactive, 1);
-		runfile(ctxt, sys->fildes(0), "stdin", nil);
+		runfile(ctxt, sys->fildes(0), "stdin", nil, 1);
 	} else {
 		ctxt.setoptions(interactive, 1);
 		runscript(ctxt, hd argv, stringlist2list(tl argv), 1);
@@ -332,20 +332,31 @@ runscript(ctxt: ref Context, path: string, args: list of ref Listnode, reporterr
 	{
 		fd := sys->open(path, Sys->OREAD);
 		if (fd != nil)
-			runfile(ctxt, fd, path, args);
+			runfile(ctxt, fd, path, args, reporterr);
 		else if (reporterr)
 			ctxt.fail("bad script path", sys->sprint("sh: cannot open %s: %r", path));
-	} exception {
+	} exception e {
 	"fail:*" =>
-		if(!reporterr)
+		if(!reporterr){
+			# The login profile: what it raised ends it, and the
+			# shell goes on; the rest of the profile is not run, so
+			# say so (it was silent, and a login with no services
+			# looked like nothing had gone wrong).
+			for(; len e > 5 && e[0:5] == "fail:"; e = e[5:])
+				;
+			sys->fprint(sys->fildes(2), "sh: %s: %s: the rest of it was not run\n", path, e);
 			return;
+		}
 		raise;
 	}
 }
 
 # run commands from the opened file fd.
 # if interactive is non-zero, print a command prompt at appropriate times.
-runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref Listnode)
+# endstatus: whether the status of the script's last command is raised
+# at its end, as a script's is; the login profile's is not (runscript):
+# it is what a raise in it that is reported is told apart from.
+runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref Listnode, endstatus: int)
 {
 	ctxt.push();
 	{
@@ -387,7 +398,7 @@ runfile(ctxt: ref Context, fd: ref Sys->FD, path: string, args: list of ref List
 					break;
 			}
 		}
-		if (laststatus != nil)
+		if (laststatus != nil && endstatus)
 			raise "fail:" + laststatus;
 		ctxt.pop();
 	}
@@ -1878,7 +1889,7 @@ quote(s: string, glob: int): string
 	for (i := 0; i < len s; i++) {
 		case s[i] {
 		'{' or '}' or '(' or ')' or '`' or '&' or ';' or '=' or '>' or '<' or '#' or
-		'|' or '*' or '[' or '?' or '$' or '^' or ' ' or '\t' or '\n' or '\r' =>
+		'|' or '*' or '[' or '?' or '$' or '^' or ' ' or '\t' or '\n' or '\r' or '"' =>
 			needquote = 1;
 		'\'' =>
 			t[len t] = '\'';

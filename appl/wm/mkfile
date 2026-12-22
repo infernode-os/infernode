@@ -33,6 +33,7 @@ TARG=\
 	matrix.dis\
 	shell.dis\
 	osk.dis\
+	dialpad.dis\
 	view.dis\
 	page.dis\
 	wm.dis\
@@ -66,6 +67,7 @@ SYSMODULES=\
 	imgload.m\
 	keyboard.m\
 	lucitheme.m\
+	dialspeech.m\
 	math.m\
 	matrix.m\
 	matrixlib.m\
@@ -121,6 +123,7 @@ SYSMODULES=\
 	layers.m\
 	parread.m\
 	visrec.m\
+	audit.m\
 
 DISBIN=$ROOT/dis/wm
 

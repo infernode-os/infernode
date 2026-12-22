@@ -98,7 +98,9 @@ Records read are checked against the same made with the incoming secret (written
 .BR secretin );
 if the comparison fails, so does the read.
 .PP
-Those are the only two, and each is named alone; both are among CNSA's.
+Besides
+.BR clear ,
+those are the only two, and each is named alone; both are among CNSA's.
 .B Secretin
 and
 .B secretout

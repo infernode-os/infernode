@@ -400,7 +400,13 @@ enum
 	TkChighlightfgnd,
 	TkCfill,
 	TkCtransparent,
-	TkCwinborder,		/* window frame (relief solid) */
+	TkCwinborder,		/* window frame (relief solid), with the keyboard */
+	TkCwinborderdim,	/* the same, without it (rio's two borders) */
+	TkCpressbgnd,		/* a button while a mouse button is held on it */
+	TkCpressfgnd,
+	TkCcursor,		/* the insertion caret */
+	TkCscroll,		/* a scroll bar's trough */
+	TkCthumb,		/* its thumb at rest */
 
 	TkNcolor,
 
@@ -419,6 +425,7 @@ struct TkEnv
 	ulong		colors[TkNcolor];	/* OPTcolr */
 	Font*		font;			/* Font description */
 	int		wzero;			/* Width of "0" in pixel */
+	int		menu;			/* a menu's: the theme's menu colours */
 };
 
 struct TkGeom
@@ -706,6 +713,7 @@ extern	void		tksetpanelimage(Tk *tk, Image*, Image*);
 
 /* General - colrs.c */
 extern	void		tksetenvcolours(TkEnv*);
+extern	TkEnv*		tkmenuenv(TkEnv*);
 
 /* General - canvs.c */
 extern	void		tkcvsretheme(Tk*);

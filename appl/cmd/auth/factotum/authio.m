@@ -72,6 +72,9 @@ Authio: module
 	eqbytes:	fn(a, b: array of byte): int;
 	netmkaddr:	fn(addr, net, svc: string): string;
 	user:	fn(): string;
+	# a protocol changed one of its keys (oauth's refreshed token):
+	# it is saved with the rest
+	keychanged:	fn();
 	lookattrval:	fn(a: list of ref Attr, n: string): string;
 	parseline:	fn(s: string): list of ref Attr;
 	attrtext:	fn(a: list of ref Attr): string;

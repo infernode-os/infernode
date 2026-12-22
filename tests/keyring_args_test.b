@@ -422,7 +422,7 @@ auth(info: ref Keyring->Authinfo): (string, string)
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
 		return (nil, "no pipe");
-	v := array of byte "0001\n2";
+	v := array of byte "0001\n3";
 	sys->write(fds[1], v, len v);
 	done := chan[1] of int;
 	spawn peer(fds[1], done);

@@ -51,6 +51,8 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -168,7 +170,13 @@ LlmSession: adt {
 	compacting:     int;     # a /compact is rewriting the history
 };
 
-stderr: ref Sys->FD;
+# Standard error as it is when a message is printed: the serve loop makes
+# a new descriptor group, which frees a copy taken at start, and its number
+# went to the next connection dialled (llmsrv_retry_fd_test.sh).
+stderr(): ref Sys->FD
+{
+	return sys->fildes(2);
+}
 user: string;
 vers: int;
 
@@ -220,13 +228,13 @@ defaultreasoning: string;  # ""|"low"|"medium"|"high" — set via -r flag at
 
 usage()
 {
-	sys->fprint(stderr, "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
+	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
 	raise "fail:usage";
 }
 
 nomod(s: string)
 {
-	sys->fprint(stderr, "llmsrv: can't load %s: %r\n", s);
+	sys->fprint(stderr(), "llmsrv: can't load %s: %r\n", s);
 	raise "fail:load";
 }
 
@@ -234,7 +242,6 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
-	stderr = sys->fildes(2);
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil) nomod(Styx->PATH);
@@ -301,23 +308,17 @@ init(nil: ref Draw->Context, args: list of string)
 	if(backend == "openai" && !modelset)
 		defaultmodel = "";
 
-	# Factotum is preferred. Environment fallback supports direct headless
-	# daemon startup where no interactive factotum/secstore unlock is possible;
-	# agent namespaces never inherit these environment variables.
-	if(apikey == "" && backend == "api") {
-		apikey = getfactotumkey("anthropic");
-		if(apikey == "")
-			apikey = readenv("ANTHROPIC_API_KEY");
-		if(apikey == "") {
-			sys->fprint(stderr, "llmsrv: no API key in factotum or ANTHROPIC_API_KEY\n");
-			raise "fail:apikey";
-		}
-	}
-	if(apikey == "" && backend == "openai") {
-		apikey = getfactotumkey("openai");
-		if(apikey == "")
-			apikey = readenv("OPENAI_API_KEY");
-	}
+	# The key is looked for now and, while there is none, again when a
+	# request needs it (key()): at a login screen's boot it is in
+	# secstore until the user unlocks it, and llmsrv is started before
+	# that.  (It was looked for here alone, and llmsrv exited without
+	# one: so it was started again after the login, by two other
+	# scripts, each start mounting over the last and leaving the server
+	# before it running.)
+	if(apikey == "")
+		apikey = findkey();
+	if(apikey == "" && backend == "api")
+		sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY yet; each request looks again\n");
 
 	# Initialize pools
 	sessions = array[16] of ref LlmSession;
@@ -333,7 +334,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0) {
-		sys->fprint(stderr, "llmsrv: can't create pipe: %r\n");
+		sys->fprint(stderr(), "llmsrv: can't create pipe: %r\n");
 		raise "fail:pipe";
 	}
 
@@ -352,7 +353,7 @@ init(nil: ref Draw->Context, args: list of string)
 	ensuredir(mountpt);
 
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL|Sys->MCREATE, nil) < 0) {
-		sys->fprint(stderr, "llmsrv: mount failed: %r\n");
+		sys->fprint(stderr(), "llmsrv: mount failed: %r\n");
 		raise "fail:mount";
 	}
 }
@@ -585,13 +586,13 @@ modelwindow(model: string, fetch: int): int
 		fallback = OPENAIWINDOW;
 	if(!fetch)
 		return fallback;
-	(w, why) := llmclient->contextwindow(backend, apiurl, apikey, model);
+	(w, why) := llmclient->contextwindow(backend, apiurl, key(), model);
 	if(w <= 0) {
-		sys->fprint(stderr, "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
+		sys->fprint(stderr(), "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
 			model, why, fallback);
 		w = fallback;
 	} else
-		sys->fprint(stderr, "llmsrv: model %#q: window %d (%s)\n", model, w, why);
+		sys->fprint(stderr(), "llmsrv: model %#q: window %d (%s)\n", model, w, why);
 	learnwindow(model, w);
 	return w;
 }
@@ -626,9 +627,12 @@ marklimit(sess: ref LlmSession, fetch: int): int
 
 callbackend(req: ref AskRequest): (ref AskResponse, string)
 {
+	k := key();
 	if(backend == "openai")
-		return llmclient->askopenai(apiurl, apikey, req);
-	return llmclient->askanthropic(apikey, apiurl, req);
+		return llmclient->askopenai(apiurl, k, req);
+	if(k == "")
+		return (nil, NOKEY);
+	return llmclient->askanthropic(k, apiurl, req);
 }
 
 # Top-level /mnt/llm/models read: the backend's available models, one id
@@ -637,7 +641,7 @@ callbackend(req: ref AskRequest): (ref AskResponse, string)
 availablemodels(): (string, string)
 {
 	if(backend == "openai")
-		return llmclient->listmodels(apiurl, apikey);
+		return llmclient->listmodels(apiurl, key());
 	return ("claude-opus-5-5\nclaude-sonnet-5-5\nclaude-haiku-5-5\n", nil);
 }
 
@@ -659,6 +663,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver,
 	pidc: chan of int, navops: chan of ref Navop)
 {
 	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	legacybind();
 
 Serve:
 	for(;;) alt {
@@ -667,7 +672,7 @@ Serve:
 			break Serve;
 		pick m := gm {
 		Readerror =>
-			sys->fprint(stderr, "llmsrv: fatal read error: %s\n", m.error);
+			sys->fprint(stderr(), "llmsrv: fatal read error: %s\n", m.error);
 			break Serve;
 
 		Open =>
@@ -1335,7 +1340,7 @@ finalizewrite(srv: ref Styxserver, fid: int)
 			# and answers no prompt until tools are written that
 			# parse: it went on with the tools before these, the
 			# writer taking it that these had been set.
-			sys->fprint(stderr, "llmsrv: tools parse on clunk: %s\n", terr);
+			sys->fprint(stderr(), "llmsrv: tools parse on clunk: %s\n", terr);
 			sess.toolserr = terr;
 			return;
 		}
@@ -1344,12 +1349,12 @@ finalizewrite(srv: ref Styxserver, fid: int)
 		sess.systemprompt = content;
 	Qcontext =>
 		if(sess.genactive) {
-			sys->fprint(stderr, "llmsrv: context on clunk: generation in progress\n");
+			sys->fprint(stderr(), "llmsrv: context on clunk: generation in progress\n");
 			return;
 		}
 		(msgs, cerr) := parsecontext(content);
 		if(cerr != nil) {
-			sys->fprint(stderr, "llmsrv: context on clunk: %s\n", cerr);
+			sys->fprint(stderr(), "llmsrv: context on clunk: %s\n", cerr);
 			return;
 		}
 		sess.messages = msgs;
@@ -1457,9 +1462,9 @@ autocompact(sess: ref LlmSession, midturn, before, mk: int): string
 {
 	err := compactnow(sess, midturn);
 	if(err != nil)
-		sys->fprint(stderr, "llmsrv: auto-compact (session %d) failed: %s\n", sess.id, err);
+		sys->fprint(stderr(), "llmsrv: auto-compact (session %d) failed: %s\n", sess.id, err);
 	else
-		sys->fprint(stderr, "llmsrv: auto-compacted session %d%s (~%d -> ~%d tokens, mark %d, window %d)\n",
+		sys->fprint(stderr(), "llmsrv: auto-compacted session %d%s (~%d -> ~%d tokens, mark %d, window %d)\n",
 			sess.id, (array[] of {"", " mid-turn"})[midturn], before, estimatedtokens(sess), mk,
 			sesswindow(sess, 0));
 	return err;
@@ -1595,7 +1600,7 @@ overflowed(sess: ref LlmSession, err: string): int
 	if(!is)
 		return 0;
 	if(w > 0) {
-		sys->fprint(stderr, "llmsrv: model %#q: window %d (the backend's refusal says)\n", sess.model, w);
+		sys->fprint(stderr(), "llmsrv: model %#q: window %d (the backend's refusal says)\n", sess.model, w);
 		# The server's word is the window, over what it was told (-C).
 		sess.window = w;
 		learnwindow(sess.model, w);
@@ -1631,7 +1636,7 @@ cancelgeneration(sess: ref LlmSession): string
 		# its absence be believed.
 		if(!exists("/prog/" + string sys->pctl(0, nil) + "/status") ||
 		   exists("/prog/" + string sess.genpid + "/status")) {
-			sys->fprint(stderr, "llmsrv: %s (process %d)\n", err, sess.genpid);
+			sys->fprint(stderr(), "llmsrv: %s (process %d)\n", err, sess.genpid);
 			return err;
 		}
 	}
@@ -2416,7 +2421,7 @@ ensuredir(path: string)
 
 	fd = sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
 	if(fd == nil)
-		sys->fprint(stderr, "llmsrv: cannot create directory %s: %r\n", path);
+		sys->fprint(stderr(), "llmsrv: cannot create directory %s: %r\n", path);
 }
 
 rf(f: string): string
@@ -2429,6 +2434,30 @@ rf(f: string): string
 	if(n < 0)
 		return nil;
 	return string b[0:n];
+}
+
+NOKEY: con "no API key: unlock the keys at the login screen, or add one to factotum (proto=pass service=anthropic) or ANTHROPIC_API_KEY";
+
+# The backend's key: factotum's first, the environment's for a headless
+# daemon with neither factotum nor secstore (an agent's name space never
+# inherits these variables).  Kept once found; looked for again while
+# there is none.
+key(): string
+{
+	if(apikey == "")
+		apikey = findkey();
+	return apikey;
+}
+
+findkey(): string
+{
+	(service, env) := ("anthropic", "ANTHROPIC_API_KEY");
+	if(backend == "openai")
+		(service, env) = ("openai", "OPENAI_API_KEY");
+	k := getfactotumkey(service);
+	if(k == "")
+		k = readenv(env);
+	return k;
 }
 
 getfactotumkey(service: string): string
@@ -2555,4 +2584,19 @@ strip(s: string): string
 jquote(s: string): string
 {
 	return "\"" + llmclient->jsonescapestr(s) + "\"";
+}
+
+# llmsrv is an exception to the core (/lib/sh/core): the LLM backends' APIs speak the public web's TLS.  The legacy
+# pieces are bound in this process's name space (legacy(2)) before any
+# protocol is loaded here; what it serves is mounted in the caller's,
+# which keeps the core.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "llmsrv: cannot load %s: %r\n", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil)
+		sys->fprint(sys->fildes(2), "llmsrv: %s\n", e);
 }

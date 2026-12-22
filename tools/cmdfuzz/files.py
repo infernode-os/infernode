@@ -170,14 +170,12 @@ def cpto(t, src, dst, rec):
 	return True
 
 
-@kind
-def cp(r):
-	"""cp(1): what was there stays, and the copy is all of it"""
+def cps(r, cmd):
 	def op(r, t):
 		n, rec = r.choice([1, 1, 1, 2, 3]), r.random() < .6
 		src = [path(r, t) for _ in range(n)]
 		dst = path(r, t, .5)
-		c = "cp %s%s %s" % ("-r " if rec else "", " ".join(spell(r, t, p) for p in src), spell(r, t, dst))
+		c = cmd + " %s%s %s" % ("-r " if rec else "", " ".join(spell(r, t, p) for p in src), spell(r, t, dst))
 		to = at(t, dst)
 		if not isinstance(to, dict):
 			if n > 1 or rec and (to is not None or not isinstance(at(t, src[0]), dict)):
@@ -185,3 +183,15 @@ def cp(r):
 			return c, cpto(t, src[0], dst, rec)
 		return c, all([norm(p) != norm(dst) and cpto(t, p, dst + "/" + split(p)[1], rec) for p in src])
 	return fileops(r, op)
+
+
+@kind
+def cp(r):
+	"""cp(1): what was there stays, and the copy is all of it"""
+	return cps(r, "cp")
+
+
+@kind
+def fcp(r):
+	"""fcp, cp by several readers and writers: the same"""
+	return cps(r, r.choice(["fcp", "fcp", "fcp -R 1", "fcp -W 1", "fcp -R 1 -W 1", "fcp -R 3 -W 2"]))

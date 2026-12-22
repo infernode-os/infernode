@@ -239,11 +239,16 @@ init(nil: ref Draw->Context, args: list of string)
 		# past the watchdog's mark, as the browser's own allocations
 		# take it (a paint, a click): it ends the realm
 		(c, x) := heap();
-		need := int (x - x/big 8 - c) + (1<<20);
-		if(need < 1<<20)
-			need = 1<<20;
-		hold := array[need] of byte;
-		hold[len hold - 1] = byte 1;
+		# (in pieces: a heap cut up by what the page freed has no
+		# one block of that size, and this program broke asking)
+		hold: list of array of byte;
+		for(k := 0; (c < x - x/big 8 + big (1<<20) || k < 32) && k < 1<<20; k++) {
+			a := grab(32<<10);
+			if(a == nil)
+				break;
+			hold = a :: hold;
+			(c, x) = heap();
+		}
 		sys->sleep(1000*wait);
 		hold = nil;
 	}

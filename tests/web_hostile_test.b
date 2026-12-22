@@ -412,6 +412,16 @@ testBidiLongLine(t: ref T)
 	ms = sys->millisec() - t0;
 	t.log(sys->sprint("bidipad.html %d ms", ms));
 	t.assert(ms < 8000, sys->sprint("a line of 10000 padded boxes took %d ms", ms));
+	# in quirks mode (no doctype) each box asked whether the line held
+	# text of its own, reading all of it: the time of the square, where
+	# with a doctype it was not; the second page is the measure of the
+	# first
+	writefile(t, "bidistrict.html", "<!DOCTYPE html>" + s + "</div>");
+	t0 = sys->millisec();
+	renderclean(t, "bidistrict.html", 800, 600);
+	strict := sys->millisec() - t0;
+	t.log(sys->sprint("bidistrict.html %d ms", strict));
+	t.assert(ms < 3*strict + 1000, sys->sprint("a quirky line of 10000 boxes took %d ms, a strict one %d", ms, strict));
 }
 
 # A table of 3000 rows whose first cell is rowspan=0 colspan=1000,

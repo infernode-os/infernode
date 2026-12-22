@@ -6,7 +6,6 @@
 # fuzzer), each time passing alone on the same tree, twice; why is not
 # known
 css/css-text/line-breaking/segment-break-transformation-punctuation-001.html
-css/css-text/line-breaking/segment-break-transformation-punctuation-001.html
 # (passes alone and with its directory; in a whole run one pixel of a
 # CJK glyph differs by one level, or the page hangs, with this tree's
 # code and with the code before the quirks-mode changes alike)

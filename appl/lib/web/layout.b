@@ -9882,6 +9882,20 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 	return (items, ncols, nrows);
 }
 
+# an item's lines in a subgrid of n tracks: none where it was placed
+# past the last (column-subgrid-auto-fit-001: it is in no track of the
+# parent's when they are sized), never a start past the end
+sublines(a0, a1, n: int): (int, int)
+{
+	if(a1 > n)
+		a1 = n;
+	if(a1 < 0)
+		a1 = 0;
+	if(a0 > a1)
+		a0 = a1;
+	return (a0, a1);
+}
+
 clamplines(a0, a1, n: int): (int, int)
 {
 	if(n < 1)
@@ -10254,13 +10268,13 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		# next level's tracks a negative count ("negative array
 		# size", page-fuzz)
 		if(ks.subcols && g.c0 >= 0) {
-			(a0, a1) := clamplines(ig.c0, ig.c1, g.c1 - g.c0);
+			(a0, a1) := sublines(ig.c0, ig.c1, g.c1 - g.c0);
 			(v.c0, v.c1) = (g.c0 + a0, g.c0 + a1);
 			if(rev)
 				(v.c0, v.c1) = (g.c1 - a1, g.c1 - a0);
 		}
 		if(ks.subrows && g.r0 >= 0) {
-			(a0, a1) := clamplines(ig.r0, ig.r1, g.r1 - g.r0);
+			(a0, a1) := sublines(ig.r0, ig.r1, g.r1 - g.r0);
 			(v.r0, v.r1) = (g.r0 + a0, g.r0 + a1);
 		}
 		if(cols) {
@@ -11534,6 +11548,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		gridabs(l, b, ptr, pos, tgap, names, n, none, nil, 0, nil, 0, nil);
 	else
 		gridabs(l, b, none, nil, 0, nil, 0, ptr, pos, tgap, names, n, nil);
+	# its tracks for getComputedStyle, as a grid's (the axis with none "none")
+	if(down)
+		gridrecord(b, ptr, names, none, nil, lastend(ptr, pos, tgap), 0);
+	else
+		gridrecord(b, none, nil, ptr, names, 0, lastend(ptr, pos, tgap));
 }
 
 # flow-start and flow-end name the ends of the flow in an axis: the
@@ -23498,6 +23517,9 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# keeps its place relative to it (CSS 2.2 §10.8.1).
 	subtrees: list of (ref Box, real, real);	# (box, above, below)
 	fms := array[len frags] of Fm;	# each fragment's metrics, for placing it below
+	direct: array of list of ref Box;
+	if(quirky)
+		direct = directtexts(frags);
 	# ::first-line aligned to the line box is an aligned subtree of
 	# the whole first line, of its own height at least (CSS 2.2 §5.12.1;
 	# first-line-pseudo-013, -016); the block is its key
@@ -23524,7 +23546,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			subtrees = extend(subtrees, anchor, a - shift, d + shift);
 			continue;
 		}
-		if(quirky && f.kind == Fspan && !vedged(f.box) && !directtext(frags, f.box))
+		if(quirky && f.kind == Fspan && !vedged(f.box) && !texted(direct, f.box))
 			continue;
 		if(quirky && f.kind == Ftext && blanks(f.text))
 			continue;	# collapsed white space is no text to the quirk
@@ -25366,6 +25388,32 @@ directtext(frags: array of ref Frag, k: ref Box): int
 		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k && !blanks(f.text))
 			return 1;
 	}
+	return 0;
+}
+
+# The boxes on the line directtext is true of, by their elements'
+# numbers: asked of each inline box in turn it read the whole line for
+# each (10000 spans on one line, 20 s interpreted)
+directtexts(frags: array of ref Frag): array of list of ref Box
+{
+	t := array[len frags + 1] of list of ref Box;
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil || blanks(f.text))
+			continue;
+		k := f.box.parent;
+		h := (k.node & 16r7fffffff) % len t;
+		if(t[h] == nil || hd t[h] != k)
+			t[h] = k :: t[h];
+	}
+	return t;
+}
+
+texted(t: array of list of ref Box, k: ref Box): int
+{
+	for(l := t[(k.node & 16r7fffffff) % len t]; l != nil; l = tl l)
+		if(hd l == k)
+			return 1;
 	return 0;
 }
 

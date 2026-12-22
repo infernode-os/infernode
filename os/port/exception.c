@@ -98,6 +98,94 @@ freeframe(uchar *fp, int setsp)
 		R.SP = fp;
 }
 
+/*
+ * "faulttrace" on the boot command line, as emu's -E: a program's own
+ * faults (a nil dereference, an index out of range), each with its stack as it is raised, whoever catches it.  A
+ * handler for "*" has the text alone, and one that says nothing hides
+ * the fault altogether; by the time a fuzzer or a person looks, the
+ * frames have gone.  The stack is as /prog/n/stack has it.  Each place
+ * is told Faulttimes times.
+ */
+extern int	progstack(REG*, int, char*, int, long);	/* devprog.c */
+
+enum
+{
+	Faultsites	= 512,
+	Faulttimes	= 3,
+};
+
+/* asked once: the command line is in hand long before any program runs */
+static int
+faulttrace(void)
+{
+	static int known, on;
+	char *p, *q;
+
+	if(known)
+		return on;
+	p = boardcmdline();
+	for(; p != nil && *p != 0; p = q){
+		while(*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			p++;
+		for(q = p; *q != 0 && *q != ' ' && *q != '\t' && *q != '\r' && *q != '\n'; q++)
+			;
+		if(q - p == 10 && memcmp(p, "faulttrace", 10) == 0)
+			on = 1;
+	}
+	known = 1;
+	return on;
+}
+
+static void
+tellfault(Prog *p, char *estr)
+{
+	static char *faults[] = {
+		exNilref, exBounds, exNegsize, exZdiv, exRange, exCrange, exInval,
+		exItype, exTcheck, exType, exOp, exMathia, exModule, nil
+	};
+	static struct {
+		uchar	*top;
+		uchar	*caller;
+		int	n;
+	} site[Faultsites];
+	static char buf[8*1024];
+	static Lock lk;	/* (each Dis VM raises its own) */
+	int i, n;
+	char *l, *q;
+	uchar *lr;
+
+	for(i = 0; faults[i] != nil; i++)
+		if(strcmp(faults[i], estr) == 0)
+			break;
+	if(faults[i] == nil)
+		return;
+	if(!canlock(&lk))
+		return;
+	lr = nil;
+	if(R.FP != nil)
+		lr = (uchar*)((Frame*)R.FP)->lr;
+	for(i = 0; i < Faultsites && site[i].n != 0; i++)
+		if(site[i].top == (uchar*)R.PC && site[i].caller == lr)
+			break;
+	if(i == Faultsites || site[i].n == Faulttimes){
+		unlock(&lk);
+		return;
+	}
+	site[i].top = (uchar*)R.PC;
+	site[i].caller = lr;
+	site[i].n++;
+	n = progstack(&R, Prelease, buf, sizeof(buf), 0);
+	/* a line at a time: print's own buffer is shorter than a deep stack */
+	print("fault: %d %s\n", p->pid, estr);
+	for(l = buf; l < buf+n; l = q+1){
+		for(q = l; q < buf+n && *q != '\n'; q++)
+			;
+		print("%.*s\n", (int)(q-l), l);
+	}
+	print("fault: end\n");
+	unlock(&lk);
+}
+
 int
 handler(char *estr)
 {
@@ -116,6 +204,8 @@ handler(char *estr)
 	p = currun();
 	if(*estr == 0 || p == nil)
 		return 0;
+	if(faulttrace())
+		tellfault(p, estr);
 	str = p->exval == H || D2H(p->exval)->t == &Tstring;
 	m = R.M;
 	if(m->compiled)

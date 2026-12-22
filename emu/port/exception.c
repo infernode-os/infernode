@@ -121,6 +121,7 @@ tellfault(Prog *p, char *estr)
 	} site[Faultsites];
 	static char buf[8*1024];	/* Flawfinder: ignore — progstack is given its size (the VM is held) */
 	int i, n;
+	char *l, *q;
 	uchar *lr;
 
 	for(i = 0; faults[i] != nil; i++)
@@ -140,7 +141,14 @@ tellfault(Prog *p, char *estr)
 	site[i].caller = lr;
 	site[i].n++;
 	n = progstack(&R, Prelease, buf, sizeof(buf), 0);
-	print("fault: %d %s\n%.*sfault: end\n", p->pid, estr, n, buf);
+	/* a line at a time: print's own buffer is shorter than a deep stack */
+	print("fault: %d %s\n", p->pid, estr);
+	for(l = buf; l < buf+n; l = q+1){
+		for(q = l; q < buf+n && *q != '\n'; q++)
+			;
+		print("%.*s\n", (int)(q-l), l);
+	}
+	print("fault: end\n");
 }
 
 int

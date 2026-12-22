@@ -835,6 +835,11 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	lines = []
 	lock = threading.Lock()
 	tee = os.environ.get('PAGEFUZZ_TEE')	# emu's output, all of it, appended there
+	def silent(res):
+		# begun, and neither its ok nor anything wrong said: no pass
+		if res.kind is None:
+			res.kind, res.exc = 'UNFINISHED', 'the page was begun and never said to be done'
+		return res
 	def reader():
 		tf = open(tee, 'ab') if tee else None
 		for raw in p.stdout:
@@ -884,13 +889,13 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 			m = re.match(r'^begin (\S+)$', l)
 			if m:
 				if cur is not None:
-					yield ('done', cur, res)
+					yield ('done', cur, silent(res))
 				cur = m.group(1)
 				res = Result()
 				continue
 			if l == 'end':
 				if cur is not None:
-					yield ('done', cur, res)
+					yield ('done', cur, silent(res))
 				cur = None
 				continue
 			# a fault of a program's own as it was raised, caught or not
@@ -1212,6 +1217,15 @@ def slug(sig):
 
 def runone(casedir, mode, asan, noscripts, limit):
 	"""a case again, alone: its result"""
+	if os.path.relpath(casedir, ROOT).startswith('..'):
+		# emu's root is the tree: a case elsewhere is copied in
+		cd = os.path.join(ROOT, 'tmp', 'page-fuzz', 'x%d' % os.getpid(), os.path.basename(casedir.rstrip('/')))
+		shutil.rmtree(cd, ignore_errors=True)
+		shutil.copytree(casedir, cd)
+		try:
+			return runone(cd, mode, asan, noscripts, limit)
+		finally:
+			shutil.rmtree(os.path.dirname(cd), ignore_errors=True)
 	lst = os.path.join(casedir, 'list')
 	id = os.path.basename(casedir.rstrip('/'))
 	f = open(os.path.join(casedir, 'page')).read().split()
@@ -1328,6 +1342,10 @@ def worker(j, seeds, args, modes, stats, lock, deadline):
 				# nothing ran at all: the first is the culprit, or emu cannot start
 				if crashed is None:
 					print('page-fuzz: emu ran none of %d pages' % len(pending), file=sys.stderr)
+					with lock:
+						stats['found'] += 1
+						if 'NOTRUN' not in stats['sigs']:
+							stats['sigs'].append('NOTRUN')
 				rest = rest[1:]
 			pending = rest
 		if not args.k:
@@ -1388,6 +1406,7 @@ def main():
 	ap.add_argument('-H', type=float, default=0.5, help='share of pages loaded over HTTP')
 	ap.add_argument('-x', default=None)
 	ap.add_argument('-r', default=None)
+	ap.add_argument('-S', default='', help='print this file (a console, an emu -E log) with its stacks as source lines, and stop')
 	ap.add_argument('-g', type=int, default=None, help='make the page of this seed in tmp/page-fuzz/cases/g<seed> and stop')
 	args = ap.parse_args()
 	modes = ['c0'] if args.i else (args.m.split(',') if args.m else ['c1'])
@@ -1397,6 +1416,11 @@ def main():
 	if not os.path.exists(emupath(args.a)):
 		print('page-fuzz: no emulator at %s' % emupath(args.a), file=sys.stderr)
 		return 2
+	if args.S:
+		# a console's text with fault traces, their stacks as source lines
+		for l in open(args.S, errors='replace'):
+			print('\n'.join('\t' + x if x != l.rstrip() else x for x in mapstack([l.rstrip()])))
+		return 0
 	if args.g is not None:
 		cd = os.path.join(CASES, 'g%d' % args.g)
 		shutil.rmtree(cd, ignore_errors=True)
@@ -1406,7 +1430,11 @@ def main():
 		return 0
 	if args.x:
 		res = runone(os.path.abspath(args.x), modes[0], args.a, args.N, args.t)
-		if res is None or res.kind is None:
+		if res is None:
+			# (this said ok, and a hang was taken for a page of 3 s)
+			print('NOTRUN: emu never began the page')
+			return 2
+		if res.kind is None:
 			print('ok')
 			return 0
 		print('%s %s' % (res.kind, res.exc))

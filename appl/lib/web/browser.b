@@ -3251,7 +3251,10 @@ Session.linkat(s: self ref Session, x, y: int): string
 	if(pg == nil)
 		return nil;
 	d := pg.doc;
-	for(m := s.nodeat(x, y); m > 1; m = d.nodes[m].parent) {
+	n := s.nodeat(x, y);
+	if(n >= d.n)
+		return nil;	# (another page's, come meanwhile)
+	for(m := n; m > 1; m = d.nodes[m].parent) {
 		nd := d.nodes[m];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && (nd.tag == Dom->Ta || nd.tag == Dom->Tarea) && d.hasattr(m, "href"))
 			return resolve(d.url, d.attr(m, "href"));
@@ -3265,7 +3268,17 @@ Session.findat(s: self ref Session, what: string, after: int): (int, Draw->Rect)
 	pg := s.pg;
 	if(pg == nil || what == "")
 		return (0, ((0, 0), (0, 0)));
-	(ok, r) := findin(pg.root, lower(what), after, 0, 0);
+	ok := 0;
+	r := Rect((0, 0), (0, 0));
+	lock(s);	# (a layout lets go of the boxes it replaces)
+	{
+		(ok, r) = findin(pg.root, lower(what), after, 0, 0);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
 	return (ok, r);
 }
 
@@ -3579,6 +3592,50 @@ Session.click(s: self ref Session, n: int): string
 		spawn picsome(s, s.gen, pg, us);
 		return nil;
 	}
+	# what the click does is found holding the lock (the page's scripts
+	# change the document holding it), and done without
+	act, m: int;
+	u: string;
+	lock(s);
+	{
+		(act, m, u) = clickdoes(d, n);
+		if(act == CLsummary) {
+			if(d.hasattr(m, "open"))
+				d.delattr(m, "open");
+			else
+				d.setattr(m, "open", "");
+			update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	case act {
+	CLlink =>
+		if(lower(scheme(u)) == "javascript")
+			return "javascript: links need a script engine";
+		return navigate(s, u, "GET", nil, nil, Hnew);
+	CLcontrol =>
+		return s.click(m);	# a label's
+	CLset =>
+		return s.set(m, u);
+	CLsummary =>
+		event(s, "update");
+	* =>
+		if(act > 0)
+			return s.submit(act, m);
+	}
+	return nil;
+}
+
+# what a click on node n does: a form's number to submit (by the button
+# m), or
+CLnone, CLlink, CLcontrol, CLset, CLsummary: con -iota;
+
+clickdoes(d: ref Doc, n: int): (int, int, string)
+{
 	# up the tree as shown: a component's text given to a slot in its
 	# shadow tree is in what holds the slot (a label, a link)
 	# A label does nothing for a click from a control in it, its own
@@ -3596,12 +3653,8 @@ Session.click(s: self ref Session, n: int): string
 			incontrol = 1;
 		case nd.tag {
 		Dom->Ta or Dom->Tarea =>
-			if(d.hasattr(m, "href")) {
-				u := resolve(d.url, d.attr(m, "href"));
-				if(lower(scheme(u)) == "javascript")
-					return "javascript: links need a script engine";
-				return navigate(s, u, "GET", nil, nil, Hnew);
-			}
+			if(d.hasattr(m, "href"))
+				return (CLlink, m, resolve(d.url, d.attr(m, "href")));
 		Dom->Tlabel =>
 			# for names an id in the label's own tree: a web
 			# component's shadow root has its own ids (JSTOR's
@@ -3609,46 +3662,37 @@ Session.click(s: self ref Session, n: int): string
 			if((id := d.attr(m, "for")) != nil) {
 				for(c := 1; c < d.n; c++)
 					if(iscontrol(d, c) && d.attr(c, "id") == id && scopeof(d, c) == scopeof(d, m))
-						return s.click(c);
+						return (CLcontrol, c, nil);
 			}
 			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
 				if(iscontrol(d, c))
-					return s.click(c);
+					return (CLcontrol, c, nil);
 		Dom->Tinput or Dom->Tbutton =>
 			if(disabled(d, m))
-				return nil;
-			(forms, nil, nil) := formnumbers(d);
+				return (CLnone, 0, nil);
 			case kindof(d, m) {
 			"submit" or "image" =>
-				if(forms[m] <= 0)
-					return nil;
-				return s.submit(forms[m], m);
+				(forms, nil, nil) := formnumbers(d);
+				if(forms[m] > 0)
+					return (forms[m], m, nil);
 			"checkbox" =>
 				if(d.hasattr(m, "checked"))
-					return s.set(m, "off");
-				return s.set(m, "on");
+					return (CLset, m, "off");
+				return (CLset, m, "on");
 			"radio" =>
-				return s.set(m, "on");
+				return (CLset, m, "on");
 			"reset" =>
-				return nil;	# a reset would need the original values
+				;	# a reset would need the original values
 			}
-			return nil;
+			return (CLnone, 0, nil);
 		Dom->Tsummary =>
 			p := d.nodes[m].parent;
-			if(p > 0 && d.nodes[p].tag == Dom->Tdetails) {
-				lock(s);
-				if(d.hasattr(p, "open"))
-					d.delattr(p, "open");
-				else
-					d.setattr(p, "open", "");
-				update(s, pg);
-				unlock(s);
-				event(s, "update");
-			}
-			return nil;
+			if(p > 0 && d.nodes[p].tag == Dom->Tdetails)
+				return (CLsummary, p, nil);
+			return (CLnone, 0, nil);
 		}
 	}
-	return nil;
+	return (CLnone, 0, nil);
 }
 
 # Popovers (HTML §6.12) without a script: a button with popovertarget
@@ -3778,9 +3822,26 @@ kindnames := array[] of {
 
 Session.dom(s: self ref Session, n: int, what: string): (string, string)
 {
+	if(what == "box")
+		freshen(s);
 	pg := s.pg;
 	if(pg == nil)
 		return (nil, "no page");
+	r, err: string;
+	lock(s);
+	{
+		(r, err) = domfile(s, pg, n, what);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	return (r, err);
+}
+
+domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
+{
 	d := pg.doc;
 	if(n <= 0 || n >= d.n)
 		return (nil, "no such node");
@@ -3819,7 +3880,6 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 			return ("", nil);
 		return (style->dump(pg.computed.st[n]), nil);
 	"box" =>
-		freshen(s);
 		r := "";
 		for(l := pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;

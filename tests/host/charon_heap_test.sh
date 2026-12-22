@@ -104,10 +104,46 @@ mkdir -p "$W/pics"
 awk 'BEGIN { printf "<html><body>"; for(i = 0; i < 3000; i++) printf "<p>line %d of the text, <b>x</b> <i>y</i></p>\n", i; print "<img loading=lazy src=p.png></body></html>" }' > "$W/pics/index.html"
 cp "$ROOT/tests/imgload/rb.png" "$W/pics/p.png"
 
+# the emulators, each on its own and at most ${JOBS:-3} at once: one after
+# another they took eight minutes
+all() {
+	with_timeout 600 "$EMU" -$1 -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
+		/dis/tests/charon_fuzz.dis -t 120000 "/$T/list" > "$W/log.$1" 2>&1 < /dev/null
+}
+memstop() {	# name mode page args
+	n=$1; m=$2; pg=$3; shift 3
+	with_timeout 300 "$EMU" -$m -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
+		/dis/tests/charon_memstop.dis "$@" "file:///$T/$pg/index.html" > "$W/$n.$m" 2>&1 < /dev/null
+}
+pids=
+start() {
+	"$@" &
+	pids="$pids $!"
+	set -- $pids
+	while [ $# -ge ${JOBS:-3} ]; do
+		sleep 1
+		pids=
+		for q in "$@"; do
+			kill -0 $q 2>/dev/null && pids="$pids $q"
+		done
+		set -- $pids
+	done
+}
+for mode in c1 c0; do
+	start all $mode
+	start memstop stop $mode full
+	start memstop spin $mode full -w 3
+	start memstop shadow $mode shadow
+	start memstop click $mode shadow -c
+	start memstop start $mode full -s
+	start memstop static $mode static -e
+	start memstop select $mode lines -p -c
+	start memstop pics $mode pics -p -i
+done
+wait
+
 fail=0
 for mode in c1 c0; do
-	with_timeout 600 "$EMU" -$mode -pheap=256m -pmain=512m -pimage=512m -r"$ROOT" \
-		/dis/tests/charon_fuzz.dis -t 120000 "/$T/list" > "$W/log.$mode" 2>&1 < /dev/null
 	f=0
 	if ! grep -q '^end' "$W/log.$mode"; then
 		echo "FAIL: -$mode: the pages did not finish"; tail -5 "$W/log.$mode"; f=1
@@ -125,24 +161,18 @@ for mode in c1 c0; do
 	if [ -n "$t" ] && [ "$t" -gt 20000 ]; then
 		echo "FAIL: -$mode: selfcopy took $t ms: the copied script ran again"; f=1
 	fi
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis "file:///$T/full/index.html" > "$W/stop.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/stop.$mode"; then
 		echo "FAIL: -$mode: zoomed at the realm's limit: $(grep -E '^fail' "$W/stop.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/stop.$mode" | grep -qv 'restricted Prog'; then
 		echo "FAIL: -$mode: zoomed at the realm's limit, memory refused to more than the realm"
 		grep 'cannot allocate' "$W/stop.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -w 3 "file:///$T/full/index.html" > "$W/spin.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/spin.$mode"; then
 		echo "FAIL: -$mode: zoomed after its realm was ended: $(grep -E '^fail' "$W/spin.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/spin.$mode" | grep -qv 'restricted Prog'; then
 		echo "FAIL: -$mode: zoomed after its realm was ended, memory refused to more than the page"
 		grep 'cannot allocate' "$W/spin.$mode" | grep -v 'restricted Prog' | head -2; f=1
 	fi
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis "file:///$T/shadow/index.html" > "$W/shadow.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/shadow.$mode"; then
 		echo "FAIL: -$mode: read whole at the realm's limit: $(grep -E '^fail' "$W/shadow.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/shadow.$mode" | grep -qv 'restricted Prog'; then
@@ -152,8 +182,6 @@ for mode in c1 c0; do
 	# the heap filled by the test itself, short of the whole, then a
 	# click and the shown text of a node: what the click looks up
 	# (the node's parent as shown) is the browser's, not restricted
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -c "file:///$T/shadow/index.html" > "$W/click.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/click.$mode"; then
 		echo "FAIL: -$mode: clicked with the heap all but full: $(grep -E '^fail' "$W/click.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/click.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
@@ -163,8 +191,6 @@ for mode in c1 c0; do
 	# the heap past the realm's share as the page opens, let go before
 	# the watchdog looks: the realm, refused, is let go, and the load
 	# and a click after it do not wait on it
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -s "file:///$T/full/index.html" > "$W/start.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/start.$mode"; then
 		echo "FAIL: -$mode: opened with the heap past the realm's share: $(grep -E '^fail' "$W/start.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/start.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
@@ -174,8 +200,6 @@ for mode in c1 c0; do
 	# a page with no scripts too large for the heap: its load is
 	# refused, and to the restricted process that parses it alone (it
 	# was parsed in the browser's loader, and took the whole heap)
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -e "file:///$T/static/index.html" > "$W/static.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/static.$mode"; then
 		echo "FAIL: -$mode: a page too large for the heap: $(grep -E '^fail' "$W/static.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/static.$mode" | grep -qv 'restricted Prog'; then
@@ -185,8 +209,6 @@ for mode in c1 c0; do
 	# the heap held by the test to its last 64K, then the whole page
 	# selected and searched: the fragments are listed restricted (they
 	# were listed in the asker's process: the browser refused, 924192)
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -p -c "file:///$T/lines/index.html" > "$W/select.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/select.$mode"; then
 		echo "FAIL: -$mode: selected with the heap all but full: $(grep -E '^fail' "$W/select.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/select.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then
@@ -196,8 +218,6 @@ for mode in c1 c0; do
 	# a picture placed with the heap just under the mark: the page laid
 	# out again restricted (it was laid out in the session's process,
 	# which took the last eighth: page-fuzz 982283)
-	with_timeout 300 "$EMU" -$mode -pheap=128m -pmain=256m -pimage=256m -r"$ROOT" \
-		/dis/tests/charon_memstop.dis -p -i "file:///$T/pics/index.html" > "$W/pics.$mode" 2>&1 < /dev/null
 	if ! grep -q '^ok ' "$W/pics.$mode"; then
 		echo "FAIL: -$mode: a picture placed with the heap at its mark: $(grep -E '^fail' "$W/pics.$mode" | head -1)"; f=1
 	elif grep 'cannot allocate' "$W/pics.$mode" | grep -v 'restricted Prog' | grep -qv 'asked by CharonMemstop'; then

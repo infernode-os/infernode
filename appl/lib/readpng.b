@@ -64,9 +64,12 @@ init(iomod: Bufio)
 		sys = load Sys Sys->PATH;
 	if(crc == nil)
 		crc =  load Crc Crc->PATH;
-	if(inflate == nil)
-		inflate = load Filter "/dis/lib/inflate.dis";
-	inflate->init();
+	if(inflate == nil) {
+		m := load Filter "/dis/lib/inflate.dis";
+		if(m != nil)
+			m->init();
+		inflate = m;
+	}
 	bufio = iomod;
 }
 

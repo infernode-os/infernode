@@ -73,13 +73,12 @@ dial(url: string, hdrs: list of ref Header): (ref Conn, string)
 	fd: ref Sys->FD;
 	if(tls){
 		if(webclient == nil){
-			webclient = load Webclient Webclient->PATH;
-			if(webclient == nil)
+			m := load Webclient Webclient->PATH;
+			if(m == nil)
 				return (nil, sys->sprint("cannot load %s: %r", Webclient->PATH));
-			if((err = webclient->init()) != nil){
-				webclient = nil;
+			if((err = m->init()) != nil)
 				return (nil, err);
-			}
+			webclient = m;
 		}
 		(fd, err) = webclient->tlsdial(addr, host);
 		if(err != nil)

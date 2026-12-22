@@ -1847,10 +1847,14 @@ woff(d: array of byte): (array of byte, string)
 unzlib(data: array of byte, size: int): array of byte
 {
 	if(inflate == nil) {
-		inflate = load Filter Filter->INFLATEPATH;
-		if(inflate == nil)
+		# given to the others only once it is ready: two of a page's
+		# fonts opened at once, the second found it loaded and its
+		# tables not made ("dereference of nil" in inflate)
+		m := load Filter Filter->INFLATEPATH;
+		if(m == nil)
 			return nil;
-		inflate->init();
+		m->init();
+		inflate = m;
 	}
 	out := array[size] of byte;
 	n := 0;

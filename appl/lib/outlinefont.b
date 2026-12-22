@@ -880,15 +880,16 @@ NCFFSTD: con 391;
 cffstd(sid: int): string
 {
 	if(stdstrings == nil){
-		stdstrings = array[NCFFSTD] of string;
+		std := array[NCFFSTD] of string;
 		s := Cffstrings;
 		n := 0;
 		for(i := 0; i < len s && n < NCFFSTD; ){
 			for(j := i; j < len s && s[j] != ' '; j++)
 				;
-			stdstrings[n++] = s[i:j];
+			std[n++] = s[i:j];
 			i = j + 1;
 		}
+		stdstrings = std;
 	}
 	if(sid < 0 || sid >= NCFFSTD)
 		return nil;

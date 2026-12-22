@@ -1329,11 +1329,12 @@ faces: array of ref Face;
 textface(st: ref Style): ref Face
 {
 	if(ofont == nil) {
-		ofont = load OutlineFont OutlineFont->PATH;
-		if(ofont == nil)
+		m := load OutlineFont OutlineFont->PATH;
+		if(m == nil)
 			return nil;
-		ofont->init(display);
+		m->init(display);
 		faces = array[len facefiles] of ref Face;
+		ofont = m;
 	}
 	i := st.family*2 + st.bold;
 	if(faces[i] != nil)

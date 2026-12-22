@@ -143,10 +143,11 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 			fail(p, p.t.pos, "unexpected " + desc(p.t));
 		prog := ref Node.Program(0, len src, body, ismod, p.strict);
 		if(jscheck == nil) {
-			jscheck = load Jscheck Jscheck->PATH;
-			if(jscheck == nil)
+			m := load Jscheck Jscheck->PATH;
+			if(m == nil)
 				return (nil, sys->sprint("cannot load %s: %r", Jscheck->PATH));
-			jscheck->init();
+			m->init();
+			jscheck = m;
 		}
 		(at, msg) := jscheck->checkeval(prog, ctx, privnames);
 		if(msg != nil)
@@ -2922,10 +2923,11 @@ primary(p: ref P): ref Node
 			p.t = r;
 			# a pattern's errors are early errors
 			if(jsre == nil) {
-				jsre = load Jsre Jsre->PATH;
-				if(jsre == nil)
+				m := load Jsre Jsre->PATH;
+				if(m == nil)
 					fail(p, pos, sys->sprint("cannot load %s: %r", Jsre->PATH));
-				jsre->init();
+				m->init();
+				jsre = m;
 			}
 			(rf, ferr) := jsre->parseflags(r.flags);
 			if(ferr == nil)

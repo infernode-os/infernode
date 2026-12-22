@@ -226,16 +226,18 @@ loadjpg(): string
 			return sys->sprint("cannot load bufio: %r");
 	}
 	if(readjpgmod == nil){
-		readjpgmod = load RImagefile RImagefile->READJPGPATH;
-		if(readjpgmod == nil)
+		m := load RImagefile RImagefile->READJPGPATH;
+		if(m == nil)
 			return sys->sprint("cannot load readjpg: %r");
-		readjpgmod->init(bufio);
+		m->init(bufio);
+		readjpgmod = m;
 	}
 	if(imageremap == nil){
-		imageremap = load Imageremap Imageremap->PATH;
-		if(imageremap == nil)
+		m := load Imageremap Imageremap->PATH;
+		if(m == nil)
 			return sys->sprint("cannot load imageremap: %r");
-		imageremap->init(display);
+		m->init(display);
+		imageremap = m;
 	}
 	return nil;
 }

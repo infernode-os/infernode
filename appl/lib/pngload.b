@@ -196,12 +196,13 @@ loadpng(fd: ref Iobuf, path: string): (ref Image, string)
 loadpngsystem(fd: ref Iobuf, path: string): (ref Image, string)
 {
 	if(readpng == nil){
-		readpng = load RImagefile RImagefile->READPNGPATH;
-		if(readpng == nil){
+		m := load RImagefile RImagefile->READPNGPATH;
+		if(m == nil){
 			fd.close();
 			return (nil, "can't load PNG reader");
 		}
-		readpng->init(bufio);
+		m->init(bufio);
+		readpng = m;
 	}
 
 	(raw, err) := readpng->read(fd);

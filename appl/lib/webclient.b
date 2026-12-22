@@ -80,12 +80,13 @@ loadtls(): string
 {
 	if(tls != nil)
 		return nil;
-	tls = load TLS TLS->PATH;
-	if(tls == nil)
+	t := load TLS TLS->PATH;
+	if(t == nil)
 		return sys->sprint("load TLS: %r");
-	err := tls->init();
+	err := t->init();
 	if(err != nil)
 		return "tls init: " + err;
+	tls = t;	# (ready: others are looking)
 	return nil;
 }
 
@@ -582,10 +583,14 @@ Ebig: con "too large";
 decompress(data: array of byte, param: string): (array of byte, string)
 {
 	if(inflate == nil) {
-		inflate = load Filter Filter->INFLATEPATH;
-		if(inflate == nil)
+		# given to the others only once it is ready: of two answers
+		# unpacked at once (a page's first few, in webfs) the second
+		# found it loaded and its tables not made, a dereference of nil
+		m := load Filter Filter->INFLATEPATH;
+		if(m == nil)
 			return (nil, sys->sprint("cannot load %s: %r", Filter->INFLATEPATH));
-		inflate->init();
+		m->init();
+		inflate = m;
 	}
 	rq := inflate->start(param);
 	out: list of array of byte;

@@ -2827,10 +2827,11 @@ ipliteral(s: string): (int, IPaddr)
 	if(!colon && !numeric || s == "")
 		return (0, IPaddr(nil));
 	if(ip == nil) {
-		ip = load IP IP->PATH;
-		if(ip == nil)
+		m := load IP IP->PATH;
+		if(m == nil)
 			return (0, IPaddr(nil));
-		ip->init();
+		m->init();
+		ip = m;	# (ready: other connections are looking)
 	}
 	(ok, a) := IPaddr.parse(s);
 	if(ok < 0)

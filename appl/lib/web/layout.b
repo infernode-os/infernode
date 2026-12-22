@@ -29946,14 +29946,13 @@ svgraster(url: string, data: array of byte, w, h: int): ref Image
 	}
 	if(readsvg == nil) {
 		bufio = load Bufio Bufio->PATH;
-		readsvg = load RImagefile RImagefile->READSVGPATH;
+		m := load RImagefile RImagefile->READSVGPATH;
 		imageremap = load Imageremap Imageremap->PATH;
-		if(bufio == nil || readsvg == nil || imageremap == nil) {
-			readsvg = nil;
+		if(bufio == nil || m == nil || imageremap == nil)
 			return nil;
-		}
-		readsvg->init(bufio);
+		m->init(bufio);
 		imageremap->init(display);
+		readsvg = m;
 	}
 	raw: ref RImagefile->Rawimage;
 	err: string;

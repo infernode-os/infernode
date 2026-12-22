@@ -149,6 +149,7 @@ TARG=\
 	draw_release_test.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\
+	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
 	alt_nilchan_test.dis\

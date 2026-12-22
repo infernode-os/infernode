@@ -3128,7 +3128,10 @@ evflush(tag: int)
 # as a call's is (asyncexec), by applynsrestriction, for read: a tool
 # that adds no paths of its own, so what is in it is the grants every
 # call has.  (exec is given only the rw grants; a few tools add their
-# own, as charon adds /mnt/charon.)  The proc is gone after the read.
+# own, as charon adds /mnt/charon.)  The call then leaves the name space
+# its view was made in for one holding the view alone, whose table is
+# empty (nsconstruct's builtns): what is read is the one it was made
+# in, kept by a proc that shares it.  The procs are gone after the read.
 #
 NSVIEWTOOL: con "read";
 
@@ -3149,14 +3152,24 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		err = sys->sprint("cannot disable device attachment: %r");
 	if(err == nil && mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0)
 		err = sys->sprint("cannot bind %s: %r", mountpt_g);
+	keep := chan of int;
+	spawn keepns(keep);
+	nsfd := sys->open(sys->sprint("/prog/%d/ns", <-keep), Sys->OREAD);
+	if(err == nil && nsfd == nil)
+		err = sys->sprint("cannot open the name space: %r");
 	if(err == nil)
 		err = applynsrestriction(NSVIEWTOOL);
-	ns: string;
+	ns := "";
 	if(err == nil) {
-		ns = readfile(sys->sprint("/prog/%d/ns", mypid));
-		if(ns == nil)
+		buf := array[Sys->ATOMICIO] of byte;
+		n: int;
+		while((n = sys->read(nsfd, buf, len buf)) > 0)
+			ns += string buf[0:n];
+		if(n < 0)
 			err = sys->sprint("cannot read the name space: %r");
 	}
+	nsfd = nil;
+	keep <-= 1;
 	if(err != nil)
 		srv.reply(ref Rmsg.Error(m.tag, err));
 	else {
@@ -3164,6 +3177,13 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
 	cleanupchan <-= ref Reclaim(mypid, 0, nil);
+}
+
+# Shares its spawner's name space until told to go.
+keepns(c: chan of int)
+{
+	c <-= sys->pctl(0, nil);
+	<-c;
 }
 
 #

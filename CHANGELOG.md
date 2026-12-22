@@ -6,6 +6,19 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **An agent's name space holds what it was given and nothing under
+  it.** A confined agent's, tool call's or subagent's name space was
+  made by hiding: every mount of the name space it began from stayed in
+  its table beneath the shadows that hid it, and an `unmount` showed it
+  again (the network to a tool call given none; on a board the card's
+  `/usr`, which `none` could write, and the whole card under `/n`).
+  Once the view is made and the process is `none`, the view is now
+  exported by a process that is `none` and the process takes a new
+  name space whose root is that export and whose mount table is empty:
+  there is nothing to unmount. What it binds afterwards (a fetch tool's
+  legacy pieces, a subagent's view) is in its own table. Each file
+  operation of a confined process crosses one more 9P connection
+  (#1485).
 - **Agents run as `none`.** A confined agent, each of its tool calls and
   every subagent ran as the session's owner, so the name space alone
   had to keep it from changing files it was only lent to read, with a

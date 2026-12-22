@@ -3665,6 +3665,153 @@ progAllowlistWorker(result: chan of string, parentpid: int)
 	result <-= "";
 }
 
+# A confined process's name space holds its view and nothing under it
+# (#1485): its mount table is empty beyond its root, so its ns lists no
+# bind or mount, an unmount of any directory finds nothing to take off,
+# and nothing the view left out is there after the attempts; above its
+# root is its root.  An agent's, a tool call's with exec, and a
+# subagent's, made inside a spawn call's.
+Bagent, Bexec, Bchild: con iota;
+builtwhats := array[] of {"an agent", "a tool call with exec", "a subagent"};
+
+testBuiltNamespace(t: ref T)
+{
+	for(k := Bagent; k <= Bchild; k++) {
+		result := chan of string;
+		spawn builtWorker(k, result);
+		r := <-result;
+		if(r != "")
+			t.error(builtwhats[k] + ": " + r);
+	}
+}
+
+builtcaps(tools: list of string): ref NsConstruct->Capabilities
+{
+	return ref NsConstruct->Capabilities(tools, nil, nil, nil, 0 :: 1 :: 2 :: nil,
+		nil, 0, 0, -1, nil, nil);
+}
+
+builtWorker(kind: int, result: chan of string)
+{
+	sys->pctl(Sys->FORKNS|Sys->FORKENV, nil);
+	mkdirp("/tmp/veltro/.ns");
+	# a variable the view leaves out
+	if((hfd := sys->create("/env/HOME", Sys->OWRITE, 8r644)) != nil)
+		sys->fprint(hfd, "/usr/inferno");
+	hfd = nil;
+	nsfd := sys->open(sys->sprint("/prog/%d/ns", sys->pctl(0, nil)), Sys->OREAD);
+	err: string;
+	case kind {
+	Bagent =>
+		err = nsconstruct->restrictns(builtcaps("read" :: nil));
+	Bexec =>
+		err = nsconstruct->restricttoolns(builtcaps("exec" :: nil));
+	Bchild =>
+		# the spawn call's worker, which makes its subagent's view
+		# inside its own; its environment holds a session pointer
+		if((sfd := sys->create("/env/VELTRO_SESSION", Sys->OWRITE, 8r644)) != nil)
+			sys->fprint(sfd, "%s", BUILTSESSION);
+		sfd = nil;
+		err = nsconstruct->restricttoolns(builtcaps("spawn" :: nil));
+		if(err == nil) {
+			cr := chan of string;
+			spawn builtChild(cr);
+			r := <-cr;
+			# what the subagent tried left the call's own as it was
+			s := readfilecontent("/env/VELTRO_SESSION");
+			if(r == "" && s != BUILTSESSION)
+				r = sys->sprint("the spawn call's VELTRO_SESSION is %#q after its subagent's, not %#q", s, BUILTSESSION);
+			result <-= r;
+			return;
+		}
+	}
+	if(err != nil)
+		result <-= "restriction failed: " + err;
+	else
+		result <-= builtcheck(nsfd);
+}
+
+BUILTSESSION: con "built-session-1";
+
+builtChild(result: chan of string)
+{
+	sys->pctl(Sys->FORKNS|Sys->NEWENV, nil);
+	nsfd := sys->open(sys->sprint("/prog/%d/ns", sys->pctl(0, nil)), Sys->OREAD);
+	if(nsfd == nil) {
+		result <-= sys->sprint("cannot open its own ns: %r");
+		return;
+	}
+	err := nsconstruct->restrictchildns(builtcaps("read" :: nil), 0);
+	if(err != nil) {
+		result <-= "restrictchildns failed: " + err;
+		return;
+	}
+	if((r := builtcheck(nsfd)) != "") {
+		result <-= r;
+		return;
+	}
+	# a subagent's /env is empty: nothing of its spawn call's
+	# environment, and nothing made or written there
+	if(sys->stat("/env").t0 < 0) {
+		result <-= "it has no /env";
+		return;
+	}
+	if((names := lsnames("/env")) != nil) {
+		result <-= "its /env holds " + hd names;
+		return;
+	}
+	if(sys->open("/env/VELTRO_SESSION", Sys->OWRITE) != nil ||
+	   sys->create("/env/VELTRO_SESSION", Sys->OWRITE, 8r666) != nil ||
+	   sys->create("/env/builtprobe", Sys->OWRITE, 8r666) != nil) {
+		result <-= "a write or a create in its /env was taken";
+		return;
+	}
+	# its own environment device is its own, not the call's
+	if(sys->bind("#e", "/env", Sys->MREPL) >= 0 &&
+	   (fd := sys->create("/env/VELTRO_SESSION", Sys->OWRITE, 8r666)) != nil)
+		sys->fprint(fd, "a subagent's");
+	result <-= "";
+}
+
+# What a confined process finds of its name space: nil if nothing but
+# its view
+builtcheck(nsfd: ref Sys->FD): string
+{
+	if(nsfd == nil)
+		return "its ns was not opened before the restriction";
+	ns := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(nsfd, buf, len buf)) > 0)
+		ns += string buf[0:n];
+	(nil, lines) := sys->tokenize(ns, "\n");
+	cd := 0;
+	for(l := lines; l != nil; l = tl l) {
+		if(contains(hd l, "bind ") || contains(hd l, "mount "))
+			return "its mount table holds " + hd l;
+		if(len hd l > 3 && (hd l)[0:3] == "cd ")
+			cd = 1;
+	}
+	if(!cd)
+		return "its ns has no cd line: " + ns;
+	root := lsnames("/");
+	if(root == nil)
+		return "its root lists nothing";
+	if(sys->chdir("/") < 0 || !samenames(lsnames(".."), root) || !samenames(lsnames("/dis/.."), root))
+		return "above its root is something else";
+	for(round := 0; round < 3; round++)
+		for(d := "/n" :: "/dis" :: "/dev" :: "/prog" :: "/env" :: "/lib" :: "/tmp" :: "/net" ::
+			"/mnt" :: "/chan" :: "/" :: nil; d != nil; d = tl d)
+			if(sys->unmount(nil, hd d) >= 0)
+				return "an unmount of " + hd d + " took something off";
+	for(p := "/net/tcp" :: "/usr" :: "/n/local" :: "/dis/wm" :: "/dev/sysctl" :: "/env/HOME" ::
+		"/lib/ndb/local" :: "/tmp/.veltro-ns" :: nil; p != nil; p = tl p)
+		if(sys->stat(hd p).t0 >= 0)
+			return "after unmounting every directory " + hd p + " is there";
+	if(!samenames(lsnames("/"), root))
+		return "its root changed";
+	return "";
+}
+
 # ============================================================================
 # Main entry point
 # ============================================================================
@@ -3720,6 +3867,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RestrictNsShell", testRestrictNsShell);
 	run("RestrictNsMnt", testRestrictNsMnt);
 	run("RestrictNsMntLlm", testRestrictNsMntLlm);
+	run("BuiltNamespace", testBuiltNamespace);
 	run("RestrictNsGitToolDerived", testRestrictNsGitToolDerived);
 	run("RestrictNsWalletGrant", testRestrictNsWalletGrant);
 	run("RestrictNsSpeechGrant", testRestrictNsSpeechGrant);

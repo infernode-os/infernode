@@ -3,27 +3,33 @@ implement NsConstruct;
 #
 # nsconstruct.b - Namespace construction for Veltro agents (v3)
 #
-# SECURITY MODEL (v3): FORKNS + bind-replace, as user none
-# ========================================================
+# SECURITY MODEL (v3): a view built, then a name space of it alone, as none
+# ========================================================================
 # Two halves.  The name space says what a confined process reaches;
 # who it is says what it may do to that.
 #
-# restrictdir() is the name space's primitive:
+# restrictdir() is the view's primitive:
 #   1. Create shadow directory
 #   2. Bind allowed items from target into shadow
 #   3. Bind shadow over target (MREPL)
 # Result: target only shows allowed items. Everything else is invisible.
 # This is an allowlist operation. No file copying, no sandbox directories,
-# no cleanup needed. Capability attenuation is natural: children fork an
-# already-restricted namespace and can only narrow further.
+# no cleanup needed. Capability attenuation is natural: children start
+# from an already-restricted view and can only narrow further.
 #
-# Once its name space is made the process becomes none (cons(3)'s user
-# file: one way).  The owner's files are then what their permissions
-# give anyone: read.  What it may change is a mount, served by a process
-# that is still the owner (cowfs for the scratch and a granted folder,
-# an export for a tool's own state), and what it is lent to read where
-# permissions say nothing (a path grant, /lib/veltro) is a mount too: a
-# read-only export (export(2)).
+# A view so made is masked, not built: what it hides is still in the
+# mount table beneath it, and an unmount shows it.  So the process is
+# not left in it.  Once the view is made the process becomes none
+# (cons(3)'s user file: one way), the view's root is exported by a
+# process that is none, and the process takes a new name space (NEWNS)
+# whose root is that export and whose mount table is empty: builtns().
+#
+# The owner's files are then what their permissions give anyone: read.
+# What it may change is a mount, served by a process that is still the
+# owner (cowfs for the scratch and a granted folder, an export for a
+# tool's own state), and what it is lent to read where permissions say
+# nothing (a path grant, /lib/veltro) is a mount too: a read-only export
+# (export(2)).
 # No bind here carries a flag that forbids writing: a server does.
 
 include "sys.m";
@@ -329,8 +335,9 @@ checkchildcaps(caps: ref Capabilities): string
 #
 # The process is none from here on, and so is all it spawns: the user
 # file is opened while it is the owner's to write and written once the
-# name space is made.  A caller that is none already (a subagent's, made
-# from inside its parent's name space) stays so.
+# view is made.  A caller that is none already (a subagent's, made from
+# inside its parent's name space) stays so.  Then it leaves the view's
+# name space for one that holds the view alone (builtns).
 restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 {
 	if(sys == nil)
@@ -353,6 +360,48 @@ restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 	if(ufd != nil && sys->fprint(ufd, "none") < 0)
 		return sys->sprint("cannot become none: %r");
 	ufd = nil;
+	return builtns(dot);
+}
+
+# The view was made by hiding: every mount of the name space it began
+# from is still in its table, under a shadow, and an unmount (of /, of
+# /n, of anything) shows what was there: the network to a call given
+# none, the host's tree, a board's card.  The process is given one that
+# holds the view and nothing under it.
+#
+# The view's root is exported, by a process that is none, so the
+# export adds no right: what it reaches through each mount in the view
+# is that mount's server's to say, as the user of its own attach.  Its
+# environment is the process's own, which a device's files (/env) are
+# read in.  A new name space (NEWNS) is made at the current directory,
+# and a directory is entered before the mount point on it, never through
+# it: so the export's root is a directory holding the view's root alone
+# (restrictnsx0 made it, as the current directory, before /tmp hid it),
+# and the process enters root there.  The new name space's root and
+# dot are that channel and its mount table is empty: there is nothing
+# to unmount.  What the process binds after is in its own table, over
+# the view: Legacy->bind's pieces, a subagent's view, made inside this
+# one.
+#
+# The name space the view was made in is left as it was, at dot, for
+# any process that shares it, and is held by the export's copy alone
+# once they go.
+builtns(dot: string): string
+{
+	(fd, err) := startexport(".", 0, Sys->FORKNS);
+	if(err != nil)
+		return "build the name space: " + err;
+	if(dot == "" || sys->chdir(dot) < 0)
+		sys->chdir("/");
+	if(sys->pctl(Sys->FORKNS, nil) < 0)
+		return sys->sprint("build the name space: pctl FORKNS: %r");
+	if(sys->mount(fd, nil, "/", Sys->MREPL, nil) < 0)
+		return sys->sprint("build the name space: mount the view on /: %r");
+	fd = nil;
+	if(sys->chdir("/root") < 0)
+		return sys->sprint("build the name space: enter the view: %r");
+	if(sys->pctl(Sys->NEWNS, nil) < 0)
+		return sys->sprint("build the name space: pctl NEWNS: %r");
 	if(dot == "" || sys->chdir(dot) < 0)
 		sys->chdir("/");
 	return nil;
@@ -385,7 +434,7 @@ give(dir: string): string
 
 exportat(src, at: string, expflag, mflag: int): string
 {
-	(fd, e) := startexport(src, expflag);
+	(fd, e) := startexport(src, expflag, Sys->FORKNS|Sys->NEWENV);
 	if(e != nil)
 		return e;
 	if(sys->mount(fd, nil, at, mflag, nil) < 0)
@@ -393,14 +442,15 @@ exportat(src, at: string, expflag, mflag: int): string
 	return nil;
 }
 
-# The client's end of an export of src, to mount.
-startexport(src: string, expflag: int): (ref Sys->FD, string)
+# The client's end of an export of src, to mount, made in the name
+# space and environment groups pflag (for pctl) gives it.
+startexport(src: string, expflag, pflag: int): (ref Sys->FD, string)
 {
 	p := array[2] of ref Sys->FD;
 	if(sys->pipe(p) < 0)
 		return (nil, sys->sprint("cannot export %s: pipe: %r", src));
 	errc := chan of string;
-	spawn exporter(src, p[0], expflag, errc);
+	spawn exporter(src, p[0], expflag, pflag, errc);
 	p[0] = nil;
 	e := <-errc;
 	if(e != nil)
@@ -411,13 +461,14 @@ startexport(src: string, expflag: int): (ref Sys->FD, string)
 # An export holds the name space and the environment it was made in,
 # for as long as it serves.  Made in the caller's it would hold the
 # mount of itself, and neither would ever be freed: it is made in a copy
-# of the name space, taken before the mount, with an environment of its
-# own.  It ends when the other end of its pipe is closed.  That end is
-# held by the mount: by every name space the mount is in (the caller's,
-# and any copy taken after it), and by every file open through it or
-# under a name that crosses a directory it serves (a channel keeps the
-# mount points on its path).  When the last of them goes, the export
-# reads end of file and lets its own copy go.
+# of the name space, taken before the mount (FORKNS), with an
+# environment of its own (NEWENV) unless it is to serve the caller's
+# (builtns).  It ends when the other end of its pipe is closed.  That
+# end is held by the mount: by every name space the mount is in (the
+# caller's, and any copy taken after it), and by every file open
+# through it or under a name that crosses a directory it serves (a
+# channel keeps the mount points on its path).  When the last of them
+# goes, the export reads end of file and lets its own copy go.
 #
 # So a server started here holds what was there when it started and
 # nothing that changes after: a copy of the name space, and descriptors
@@ -428,10 +479,10 @@ startexport(src: string, expflag: int): (ref Sys->FD, string)
 # descriptors kept every file opened in them after: one under a
 # directory a later export served held that export, whose copy of the
 # name space held the first server's mount, and neither ended.
-exporter(src: string, fd: ref Sys->FD, flag: int, errc: chan of string)
+exporter(src: string, fd: ref Sys->FD, flag, pflag: int, errc: chan of string)
 {
 	e: string;
-	if(sys->pctl(Sys->FORKNS|Sys->NEWENV, nil) < 0)
+	if(sys->pctl(pflag, nil) < 0)
 		e = sys->sprint("%r");
 	else if(sys->export(fd, src, Sys->EXPASYNC|flag) < 0)
 		e = sys->sprint("%r");
@@ -1086,9 +1137,17 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	# groups are commonly inherited from the launching shell and may contain
 	# credentials. Launchers pre-create VELTRO_SESSION before FORKNS so the bind
 	# captures the shared slot that plan/todo legitimately require.
+	# A child's /env is empty.  Its view is made inside its spawn call's,
+	# whose /env is read through that call's export, in that call's
+	# environment: kept, it would give a subagent the call's
+	# VELTRO_SESSION to write, which the call and its other subagents
+	# then read to find their stores.
 	(envok, nil) := sys->stat("/env");
 	if(envok >= 0) {
-		err = restrictdir("/env", "VELTRO_SESSION" :: nil, 0);
+		envallow := "VELTRO_SESSION" :: nil;
+		if(kind == Kchild)
+			envallow = nil;
+		err = restrictdir("/env", envallow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /env: %s", err);
 	}
@@ -1395,10 +1454,22 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		subdir: string;
 		(subdir, err) = freshshadow();
 		if(err == nil)
-			(subfd, err) = startexport(subdir, 0);
+			(subfd, err) = startexport(subdir, 0, Sys->FORKNS|Sys->NEWENV);
 		if(err != nil)
 			return sys->sprint("serve subagent name spaces: %s", err);
 	}
+
+	# Where builtns names the view's root once /tmp is narrowed: a
+	# directory holding it alone, as root, the process's dot until then.
+	(top, terr) := freshshadow();
+	if(terr == nil && sys->create(top + "/root", Sys->OREAD, DIR_MODE) == nil)
+		terr = sys->sprint("cannot create %s/root: %r", top);
+	if(terr == nil && sys->bind("/", top + "/root", Sys->MREPL) < 0)
+		terr = sys->sprint("cannot bind / on %s/root: %r", top);
+	if(terr == nil && sys->chdir(top) < 0)
+		terr = sys->sprint("cannot enter %s: %r", top);
+	if(terr != nil)
+		return "build the name space: " + terr;
 
 	# 10. Restrict /tmp last. All bind-replace shadows and COW mounts must be
 	# constructed first; their backing channels remain valid after the trusted

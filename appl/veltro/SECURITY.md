@@ -4,7 +4,7 @@
 
 Veltro confines an AI agent with what Inferno OS has, in two halves. **The name space says what the agent reaches; who the agent is says what it may do to that.**
 
-The name space's primitive is `restrictdir(target, allowed, writable)`: create a shadow directory containing only allowed items, then bind-replace the target. Anything not in the allowlist becomes invisible. A writable view uses `MCREATE`, so names can be made in it; no bind carries a flag that forbids writing.
+The name space is built, not masked. Its view is made with `restrictdir(target, allowed, writable)`: create a shadow directory containing only allowed items, then bind-replace the target. Anything not in the allowlist becomes invisible. A writable view uses `MCREATE`, so names can be made in it; no bind carries a flag that forbids writing. But a view made so hides: every mount of the name space it began from is still in its table beneath the shadows, and an `unmount` (of `/`, `/n`, `/dis`, anything) would show it again: the network to a call given none, the host's tree, a board's card (#1485). So the confined process is not left in it. Once it is `none`, the view's root is exported (export(2)) by a process that is `none`, so the export adds no right, and the process takes a new name space (`pctl(NEWNS)`) whose root is that export: its mount table is empty, there is nothing to unmount, and nothing above its root. Every mount in the view (a grant's server, a lent tree's read-only export, cowfs) is reached through the export and still answers as the user of its own attach.
 
 The user is `none`. Once its name space is made, a confined process writes `none` to `/dev/user` (cons(3): the owner may, one way), and every process it starts after is `none` too. From then on a file server checks each open, create, remove and wstat against that user:
 
@@ -29,7 +29,7 @@ What refuses a change, for everything a confined process is given:
 | A granted service that is not a 9P mount: `/net` (the IP device, and `cs` and `dns`, file2chan servers), `/phone`, `/chan`, a file2chan server's files under `/mnt` (speech, factotum) | Nothing of what the grant is for: the kernel checks a device's and a file2chan server's files against the caller's user (srv(3) keeps a server's for its own), so the tree is given through an export made as the owner, and the agent's requests are made as the owner's. The name space says which trees: `/net` only for a tool that dials |
 | `/dev/time`, `/dev/user` | cons(3): writes are the owner's (`/dev/user` once, one way) |
 | `/prog/<pid>` | prog(3): a process's files are its user's. A confined process's own `ctl` is its own (it can stop itself); the owner's processes are not its to open |
-| `/env` | Nothing: a call's environment is a copy of its own (`NEWENV`) holding `VELTRO_SESSION`, which only that call reads; names are not added (no `MCREATE`) |
+| `/env` | Nothing: a call's environment is a copy of its own (`NEWENV`) holding `VELTRO_SESSION`, which only that call reads; names are not added (no `MCREATE`). It is read through the export of the view, which serves the environment the process had when its name space was made: an agent's and a call's their own. A subagent's `/env` is empty: its view is made inside its spawn call's, where `/env` is the call's environment, and a subagent given the call's `VELTRO_SESSION` could write the pointer the call and its other subagents find their stores by |
 
 What identity does not reach, and so must not be put in an agent's name space unlent: a file anyone may write (mode o+w), and a device file made 0666.
 
@@ -254,10 +254,32 @@ Special handling for `target == "/"`:
 ### Layered Restriction
 
 ```
-tools9p call:   FORKNS + restrictns()   -- one invoked tool only
-veltrosrv:      FORKNS + restrictns()   -- restrict coordinator namespace
-subagent spawn: FORKNS + restrictns()   -- inherit + further restrict
+tools9p call:   FORKNS + restrictns() + NEWNS at the view   -- one invoked tool only
+veltrosrv:      FORKNS + restrictns() + NEWNS at the view   -- restrict coordinator namespace
+subagent spawn: FORKNS + restrictns() + NEWNS at the view   -- inherit + further restrict
 ```
+
+`restrictns()` ends in `builtns()`. The view's root is not named by its
+own name space for a new one: a directory is entered before a mount point
+on it, never through it, and `NEWNS` roots the new name space at the
+current directory. So before `/tmp` is narrowed the restriction makes a
+directory holding the view's root alone (`root`, bound to `/`) and enters
+it; as `none`, it exports that directory (sharing its own environment,
+which `/env` is read in), mounts the export on `/` in a copy of its name
+space, enters `/root` (a directory the export walked to, the view's root)
+and takes `NEWNS` there. The name space the view was made in is left as
+it was for whatever shares it, and is held only by the export's copy once
+they have gone.
+
+What a confined process binds afterwards is in its own new table, over the
+view, and uncovers nothing: `Legacy->bind`'s pieces after the core's in a
+fetch tool, a subagent's view made inside a spawn call's. Its descriptors
+(`/dev/cons`, a tool's reply channel, a wait file) are kept; `/prog/<pid>`
+is still its own. Every operation of a confined process crosses one more
+9P hop, the export: a `read` call through `/tool`, from the call's request
+to its result (its name space made and gone with it), took a median of
+about 11.2 ms before and 11.7 ms after (200 calls a run, four runs each,
+macOS arm64, `-c1`).
 
 All layers use the same `restrictdir()` primitive. Capability attenuation is
 natural: children fork an already-restricted namespace and can only narrow
@@ -429,7 +451,8 @@ asyncexec(tool):
   2. pctl(NEWENV), then copy only VELTRO_SESSION
   3. pctl(NODEVS)
   4. bind /tool.N over /tool
-  5. restricttoolns(Capabilities(tools = [tool], ...))  -- and become none
+  5. restricttoolns(Capabilities(tools = [tool], ...))  -- and become none, in a
+     new name space holding the view alone (NEWNS at its export)
   6. (spawn only) pctl(NEWPGRP)
   7. execute only that tool module
 ```
@@ -466,7 +489,8 @@ their tool/path grants but before creating the LLM session:
 2. Read /tool/tools -- get live tool list before restriction
 3. pctl(FORKNS)
 4. pctl(NODEVS)
-5. restrictns(caps)   -- includes internal /mnt/llm grant; the server is none from here
+5. restrictns(caps)   -- includes internal /mnt/llm grant; the server is none from here,
+                         in a new name space holding the view alone
 6. Create LLM session
 7. Enter model loop
 ```
@@ -498,7 +522,8 @@ The child process applies the full isolation sequence:
 2. pctl(FORKNS)          -- Fork parent's restricted namespace
 3. pctl(NEWENV)          -- Empty environment (NOT FORKENV!)
 5. restrictchildns(caps) -- Further bind-replace restrictions; no tool
-                            server, no model service; none, as its parent is
+                            server, no model service; none, as its parent is;
+                            then a new name space holding its view alone
 6. verifysafefds()       -- Redirect FDs 0-2 to /dev/null if nil
 7. pctl(NEWFD, keepfds)  -- Prune all other FDs (llm ask, log, pipe, provenance store)
 8. pctl(NODEVS)          -- Block #U/#p/#c device naming

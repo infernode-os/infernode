@@ -32,6 +32,9 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	readonce, stripquotes, validaccount: import toollib;
 
 ToolWallet: module {
 	init: fn(): string;
@@ -48,6 +51,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -165,17 +172,6 @@ exec(args: string): string
 	}
 }
 
-# Strip wrapping double or single quotes from a string
-stripquotes(s: string): string
-{
-	if(s == nil || len s < 2)
-		return s;
-	if((s[0] == '"' && s[len s - 1] == '"') ||
-	   (s[0] == '\'' && s[len s - 1] == '\''))
-		return s[1:len s - 1];
-	return s;
-}
-
 # Focused help for a specific command
 cmdhelp(cmd: string): string
 {
@@ -208,7 +204,7 @@ doaccounts(): string
 	if(fd == nil)
 		return sys->sprint("error: the wallet is not available (%s/accounts: %r)", WALLET_MOUNT);
 	fd = nil;
-	s := readfile(WALLET_MOUNT + "/accounts");
+	s := readonce(WALLET_MOUNT + "/accounts");
 	if(s == nil || s == "")
 		return "no accounts configured. Use 'keyring' to add wallet credentials.";
 	return s;
@@ -219,7 +215,7 @@ doread(acct: string, file: string): string
 	if(!validaccount(acct))
 		return "error: unsafe account name";
 	path := WALLET_MOUNT + "/" + acct + "/" + file;
-	s := readfile(path);
+	s := readonce(path);
 	if(s == nil) {
 		if(file == "history" && exists(path))
 			return "no transactions";
@@ -281,40 +277,14 @@ dopay(acct: string, args: list of string): string
 
 donetwork(): string
 {
-	s := readfile(WALLET_MOUNT + "/network");
+	s := readonce(WALLET_MOUNT + "/network");
 	if(s == nil)
 		return "cannot read wallet network";
 	return s;
-}
-
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return nil;
-	buf := array[8192] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return nil;
-	return string buf[0:n];
 }
 
 exists(path: string): int
 {
 	(ok, nil) := sys->stat(path);
 	return ok >= 0;
-}
-
-validaccount(s: string): int
-{
-	if(s == "" || s == "." || s == "..")
-		return 0;
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		   (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')
-			continue;
-		return 0;
-	}
-	return 1;
 }

@@ -173,6 +173,17 @@ NsConstruct: module {
 	# root. A bare grant authorises only that root when delegating to a child.
 	policyroot: fn(path: string): int;
 
+	# The rules on names and paths, for tools9p and spawn to refuse a
+	# grant by the same ones it would be refused by here.
+	validatepath:	fn(p: string): string;	# nil, or why not
+	validcapname:	fn(n: string): int;
+	ambientauthoritypath:	fn(path: string): int;
+	mailaccountancestor:	fn(path: string): int;
+	pathwithin:	fn(grant, want: string): int;
+	pathhascomponent:	fn(path, want: string): int;
+	prefix:	fn(s, p: string): int;
+	asciilower:	fn(s: string): string;
+
 	# Clean up shadow directories for the current process: what is
 	# bound on each placeholder is unmounted in the caller's name space
 	# and the placeholders removed.  Nothing below a placeholder is

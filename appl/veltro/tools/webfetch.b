@@ -37,6 +37,9 @@ include "webclient.m";
 	webclient: Webclient;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	findstr, hasprefix, stripcr: import toollib;
 
 ToolWebfetch: module {
 	init: fn(): string;
@@ -60,6 +63,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -128,7 +135,7 @@ exec(args: string): string
 		return "error: webfetch: " + ierr;
 
 	# Parse: first token is URL, rest is optional prompt
-	s := strip(args);
+	s := stripcr(args);
 	if(s == "")
 		return "error: usage: webfetch <url> [prompt]";
 
@@ -146,8 +153,8 @@ exec(args: string): string
 		return "error: URL must start with http:// or https://";
 
 	# SSRF protection: block requests to internal/private network addresses
-	host := extracthost(url);
-	if(isblocked(host))
+	host := publicnet->urlhost(url);
+	if(publicnet->hostblocked(host))
 		return "error: requests to internal/private network addresses are not allowed";
 
 	# Fetch with timeout
@@ -344,7 +351,7 @@ convertlinks(s: string): string
 		i = j + 1;
 
 		# Emit: "text (url)" or just "text" if no href
-		lt := strip(striptags(linktext));
+		lt := stripcr(striptags(linktext));
 		if(lt == "")
 			continue;
 		if(href != "" && href != "#" && !hasprefix(href, "javascript:"))
@@ -611,12 +618,12 @@ cleanwhitespace(s: string): string
 	lines := splitlines(s);
 	result = "";
 	for(; lines != nil; lines = tl lines) {
-		line := strip(hd lines);
+		line := stripcr(hd lines);
 		if(result != "" || line != "")
 			result += line + "\n";
 	}
 
-	return strip(result);
+	return stripcr(result);
 }
 
 # Split string into lines
@@ -641,39 +648,7 @@ splitlines(s: string): list of string
 
 # ---- SSRF protection (same as http.b) ----
 
-# The URL host extractor and the SSRF blocklist live in publicnet,
-# the same module that re-checks the address at dial time. Local
-# copies of these two functions drifted apart across the fetch
-# tools; there is now one definition.
-extracthost(url: string): string
-{
-	return publicnet->urlhost(url);
-}
-
-isblocked(host: string): int
-{
-	return publicnet->hostblocked(host);
-}
-
 # ---- Utility functions ----
-
-findstr(s, sub: string): int
-{
-	if(len sub > len s)
-		return -1;
-	for(i := 0; i <= len s - len sub; i++) {
-		match := 1;
-		for(j := 0; j < len sub; j++) {
-			if(s[i+j] != sub[j]) {
-				match = 0;
-				break;
-			}
-		}
-		if(match)
-			return i;
-	}
-	return -1;
-}
 
 findchar(s: string, c: int, start: int): int
 {
@@ -687,24 +662,6 @@ findchar(s: string, c: int, start: int): int
 hassubstr(s, sub: string): int
 {
 	return findstr(s, sub) >= 0;
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 # This tool is an exception to the core (/lib/sh/core): the public web

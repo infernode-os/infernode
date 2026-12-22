@@ -52,7 +52,7 @@ says so.
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
 | `ar` `archfs` `9660srv` `install/*` | next |
-| `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
+| `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
 ### 3. Readers of a stranger's bytes: libraries
@@ -83,6 +83,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `dossrv` | a long name's runes were cut to bytes for its short one, so a name in Ā ended its directory there and one in ǥ was a removed entry; an entry with no date, or one past the 12th month, ended the server when listed; `>>` to a file of 2GB or more cut it to what was added; a file removed or truncated while open was written on, in the next file's entry and clusters; removing a file took its neighbour's long name; runes past U+FFFF were kept as others; names over 195 characters lost entries; `..` failed past a directory's first cluster; four hundred like names took 22 s to make (now 2) |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

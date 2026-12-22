@@ -1,0 +1,2 @@
+# A volume is too long to keep here: this is so that CI runs the kind (cmdfuzz
+# -G), which met a fault in five cases of six.

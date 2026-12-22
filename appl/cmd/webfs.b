@@ -246,16 +246,11 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:pipe";
 	}
 
-	navops := chan of ref Navop;
-	spawn navigator(navops);
-
-	(tchan, srv) := Styxserver.new(fds[0], Navigator.new(navops), big Qroot);
-	fds[0] = nil;
-
 	# the serve loop loads the HTTP client, in a name space of its own
 	# (see loadweb), and says whether it could
 	errc := chan of string;
-	spawn serveloop(tchan, srv, errc, navops);
+	spawn server(fds[0], errc);
+	fds[0] = nil;
 	if((e := <-errc) != nil) {
 		sys->fprint(stderr, "webfs: webclient init: %s\n", e);
 		raise "fail:init";
@@ -465,6 +460,25 @@ flushpending(tag: int)
 		for(; keep != nil; keep = tl keep)
 			c.pending = hd keep :: c.pending;
 	}
+}
+
+# The processes that serve, in a name space of their own, taken before
+# the mount is made.  The navigator and the reader of requests ran in
+# the caller's, and kept it for as long as they lived, this server's
+# own mount in it: so the server never saw its last client go, and
+# whatever else that name space held was held too.  /lib/charon/confine
+# starts a webfs for each browser, and each stayed when its browser
+# left, with the launcher's name space, the export behind it and that
+# export's servers: sixteen processes a visit.  A server whose mount no
+# name space has any more ends, as its serve loop always meant it to.
+server(fd: ref Sys->FD, errc: chan of string)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	navops := chan of ref Navop;
+	spawn navigator(navops);
+	(tchan, srv) := Styxserver.new(fd, Navigator.new(navops), big Qroot);
+	fd = nil;
+	serveloop(tchan, srv, errc, navops);
 }
 
 serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, errc: chan of string, navops: chan of ref Navop)

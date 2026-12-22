@@ -197,6 +197,25 @@ test('style sheets', () => {
 	s2.sheet.insertRule('#box { padding: 1px }', 0);
 	check('a new style', s2.textContent, '#box { padding: 1px }');
 	s2.remove();
+	// rules inserted one after another are the sheet at once, for the
+	// rules, the element's text and what is computed from them
+	const s3 = document.createElement('style');
+	document.head.appendChild(s3);
+	const e3 = document.createElement('i');
+	e3.className = 'r299';
+	document.body.appendChild(e3);
+	for (let k = 0; k < 300; k++)
+		s3.sheet.insertRule('.r' + k + ' { margin-left: ' + k + 'px }', s3.sheet.cssRules.length);
+	check('300 rules', s3.sheet.cssRules.length, 300);
+	check('the last computed', getComputedStyle(e3).marginLeft, '299px');
+	check('the last in the text', s3.textContent.includes('.r299 { margin-left: 299px }'), true);
+	s3.sheet.deleteRule(299);
+	check('deleted, computed', getComputedStyle(e3).marginLeft, '0px');
+	s3.sheet.cssRules[0].style.color = 'red';
+	check('a rule changed, in the markup', s3.outerHTML.includes('color: red'), true);
+	s3.sheet.insertRule('.r299 { margin-left: 7px }', 0);
+	s3.remove();
+	e3.remove();
 });
 test('custom property', () => {
 	const d = document.createElement('div');

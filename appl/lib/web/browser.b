@@ -2714,22 +2714,37 @@ freshen(s: ref Session)
 	unlock(s);
 }
 
-# the lock, if it can be had within ms milliseconds
+# The lock, if it can be had within ms milliseconds.  It waits in the
+# lock's queue, as lock does: asking every 10 ms whether it was free
+# lost to a page's scripts, which take it again the moment they let it
+# go, task after task (BBC News: no paint for six seconds at a time
+# while its scripts ran, though no task was that long, and a scroll
+# then showed nothing).
 trylock(s: ref Session, ms: int): int
 {
-	for(t := 0; ; t += 10) {
-		alt {
-		s.lk <-= 1 =>
-			s.lkpid = sys->pctl(0, nil);
-			return 1;
-		* =>
-			;
-		}
-		if(t >= ms)
-			return 0;
-		takeback(s);
-		sys->sleep(10);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	* =>
+		;
 	}
+	takeback(s);
+	t := chan[1] of int;
+	spawn after(t, ms);
+	alt {
+	s.lk <-= 1 =>
+		s.lkpid = sys->pctl(0, nil);
+		return 1;
+	<-t =>
+		return 0;
+	}
+}
+
+after(t: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	t <-= 1;
 }
 
 Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
@@ -4236,34 +4251,105 @@ hfocus(id, n: int)
 }
 
 # Element n's image as the page has it: 0, not here yet; 1, here, with
-# its natural size; 2, it failed.  From the tree as last laid out, and
-# not yet when the document has changed since (the element's source may
-# have: the helper lays the page out after each task that changed it,
-# and sends for what is new).  A page's scripts wait for an image's load
-# event, or look at its complete and naturalWidth, before they show it:
-# BBC lays a grey placeholder over each picture until then, and with
-# complete true and a natural width of 0, which is a broken image's,
-# left it there.
+# its natural size; 2, it failed.  A page's scripts wait for an image's
+# load event, or look at its complete and naturalWidth, before they
+# show it: BBC lays a grey placeholder over each picture until then,
+# and with complete true and a natural width of 0, which is a broken
+# image's, left it there.
+#
+# From the tree as last laid out when the document is as it was then.
+# When it has changed since, which while a page's scripts build it is
+# nearly always, by the sources the element names: a picture the page
+# has for one of them is the element's.  It was "not yet" until the
+# next layout, and the answer mattered most just then: components made
+# over the server's markup ask complete as they are made, the load
+# event having come before there was anything to hear it, and BBC's
+# photographs, loaded at two seconds, stayed under their placeholders
+# for twenty more, or for good.
 himage(id, n: int): (int, int, int)
 {
 	r := realmbyid(id);
-	if(r == nil || n <= 0 || n >= r.pg.doc.n || r.pg.root == nil || r.pg.doc.gen != r.laidout)
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
-		b := hd l;
-		if(b.url == nil)
-			continue;
+	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)
+		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+			b := hd l;
+			if(b.url == nil)
+				continue;
+			for(pl := r.pg.pics; pl != nil; pl = tl pl) {
+				pic := hd pl;
+				if(pic.url != b.url)
+					continue;
+				if(pic.img != nil || pic.svg != nil)
+					return (1, pic.nw, pic.nh);
+				return (2, 0, 0);
+			}
+			return (0, 0, 0);
+		}
+	d := r.pg.doc;
+	failed := 0;
+	for(sl := imgsources(d, n); sl != nil; sl = tl sl) {
+		u := resolve(d.url, hd sl);
 		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
 			pic := hd pl;
-			if(pic.url != b.url)
+			if(pic.url != u)
 				continue;
 			if(pic.img != nil || pic.svg != nil)
 				return (1, pic.nw, pic.nh);
-			return (2, 0, 0);
+			failed = 1;
 		}
-		return (0, 0, 0);
 	}
+	if(failed)
+		return (2, 0, 0);
 	return (0, 0, 0);
+}
+
+# the URLs an <img> may show: its src, its srcset's, and the srcsets of
+# its <picture>'s sources
+imgsources(d: ref Doc, n: int): list of string
+{
+	nd := d.nodes[n];
+	if(nd.kind != Dom->Element)
+		return nil;
+	l: list of string;
+	if((src := trim(d.attr(n, "src"))) != "")
+		l = src :: l;
+	l = srcsetof(d.attr(n, "srcset"), l);
+	p := nd.parent;
+	if(p != 0 && d.nodes[p].tag == Dom->Tpicture && d.nodes[p].ns == Dom->HTML)
+		for(c := d.nodes[p].first; c != 0; c = d.nodes[c].next)
+			if(d.nodes[c].kind == Dom->Element && d.nodes[c].tag == Dom->Tsource)
+				l = srcsetof(d.attr(c, "srcset"), l);
+	return l;
+}
+
+# a srcset's URLs put before l: "a.jpg 240w, b.jpg 2x" (the words that
+# are not a width or a density)
+srcsetof(s: string, l: list of string): list of string
+{
+	(nil, w) := sys->tokenize(s, " \t\n\r");
+	for(; w != nil; w = tl w) {
+		t := hd w;
+		while(len t > 0 && t[len t - 1] == ',')
+			t = t[0:len t - 1];
+		while(len t > 0 && t[0] == ',')
+			t = t[1:];
+		if(t == "" || descriptor(t))
+			continue;
+		l = t :: l;
+	}
+	return l;
+}
+
+descriptor(t: string): int
+{
+	c := t[len t - 1];
+	if(c != 'w' && c != 'x' && c != 'h')
+		return 0;
+	for(i := 0; i < len t - 1; i++)
+		if(!(t[i] >= '0' && t[i] <= '9' || t[i] == '.'))
+			return 0;
+	return len t > 1;
 }
 
 hbox(id, n: int): (int, int, int, int, int)

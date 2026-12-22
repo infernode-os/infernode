@@ -25,7 +25,7 @@ pgt0 := 0;		# when the page started, for performance.now()
 # (parsed, compiled, run), every task, and when the last one ended
 jstime := 0;
 jsevery := 2000;
-tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
+tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, twait, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
 timerc: chan of int;
 fetchc: chan of ref Fetched;
@@ -105,7 +105,7 @@ page1(h: ref Js->Host): string
 		if(jn > 0 && int jb[0] >= '0' && int jb[0] <= '9')
 			jsevery = int string jb[0:jn];
 	}
-	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
+	tprelude = nscripts = scriptchars = tparse = tcompile = trun = tbusy = twait = ntasks = tlastbusy = treported = nselect = tselect = nbox = tbox = ncomputed = tcomputed = 0;
 	tlazy = nlazy = 0;
 	tlzparse = tlzscope = tlzcode = tlzkeep = 0;
 	# scripts' code is kept for the session's later pages (jspagecode.b)
@@ -338,8 +338,8 @@ timereport(): string
 	(nsk, nil, nil, skc) := jsparse->skimstats();
 	return sys->sprint("time: prelude %d ms%s; %d scripts, %d characters: parse %d ms, compile %d ms, run %d ms; lazy compiles %d, %d ms (parsing %d, scopes %d, code %d, keeping %d); %d bodies of %d characters passed over",
 		tprelude, how, nscripts, scriptchars, tparse, tcompile, trun, nlazy, tlazy, tlzparse, tlzscope, tlzcode, tlzkeep, nsk, skc) + kept +
-		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, last ended at %d ms",
-		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, tlastbusy);
+		sys->sprint("; querySelector %d, %d ms; boxes %d, %d ms; computed styles %d, %d ms; %d tasks, busy %d ms, %d ms more waiting for the page, last ended at %d ms",
+		nselect, tselect, nbox, tbox, ncomputed, tcomputed, ntasks, tbusy, twait, tlastbusy);
 }
 
 longreport(s: string)
@@ -378,10 +378,12 @@ rejections()
 hook(name: string, args: array of V): int
 {
 	h := pgh;
+	tw := sys->millisec();
 	h.lock(h.id);
 	gen := pgd.gen;
 	r := 0;
 	tasksince = sys->millisec();
+	twait += tasksince - tw;	# (the page was being styled, laid out or painted)
 	sp0 := sp;
 	nf := nframe;
 	{

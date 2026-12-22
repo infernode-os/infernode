@@ -802,6 +802,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/gif_test.dis
 dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis

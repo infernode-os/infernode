@@ -3478,7 +3478,16 @@ rootbind(usr: string)
 		sys->print("init: /dis grown from %s/dis\n", base);
 	if(rootunion(base + "/lib", "/lib"))
 		sys->print("init: /lib grown from %s/lib\n", base);
-	if(rootunion(base + "/fonts", "/fonts"))
+	#
+	# The source's fonts go before the kernel's. The kernel root has one
+	# font, the login profile's, cut down to its Latin-1 line so that a
+	# board with no source can still show a shell; it has the whole
+	# font's name, and first in the union it was the one every program
+	# opened: no bullet in a password, no dash, no script but Latin.
+	# One bind does it: each directory is the source's from here.
+	#
+	if(sys->stat(base + "/fonts").t0 >= 0 &&
+	   sys->bind(base + "/fonts", "/fonts", Sys->MBEFORE) >= 0)
 		sys->print("init: /fonts grown from %s/fonts\n", base);
 	#
 	# Artwork, and it belongs here rather than in the kernel, beside

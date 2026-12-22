@@ -6764,7 +6764,7 @@ PYEOF
             /rootpath="$BUILD/rootpath" > "$BUILD/mkcard-login.txt" 2>&1; then
         rm -f "$VQMP"
         python3 - "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$LCARD" "$VQMP" "$BUILD/$PLAT-login.ppm" <<'PYEOF' > "$BUILD/$PLAT-login.txt" 2>&1
-import json, os, socket, subprocess, sys, threading, time
+import json, os, re, socket, subprocess, sys, threading, time
 qemu, img, extra, sd, qmp, ppm = sys.argv[1:7]
 p = subprocess.Popen([qemu] + extra.split() + [
     "-kernel", img, "-display", "none", "-serial", "stdio",
@@ -6887,10 +6887,15 @@ try:
         key("ret")
         time.sleep(4)
     waitbuf("boot: interface", 120)
-    time.sleep(20)
-    for c in "ps\r":
-        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
-    time.sleep(8)
+    # Asked again until wm/wm is there: how long the session's services
+    # take before it depends on the host, and on secstore still at the
+    # new account's keys (one ps 20 s on was too soon on a busy machine).
+    end = time.time() + 120
+    while time.time() < end and not re.search(rb"\sWm(\[\$Sys\])?\s*$", bytes(buf), re.M):
+        time.sleep(10)
+        for c in "ps\r":
+            p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+        time.sleep(8)
     s.close()
 finally:
     p.kill(); p.communicate()
@@ -6913,6 +6918,9 @@ PYEOF
         fi
         vrefute "login: Lucifer is not started on the Desktop"  "lucifer: INIT"
         vrefute "login: logon does not fail"                    "wm/logon failed"
+        # the kernel root's font is the whole one's Latin-1 line under the
+        # same name: in front of the card's it had no bullet for the field
+        vrefute "login: the card's fonts are used, not the kernel's cut-down one" "bad character set"
         vrefute "login: nothing panics"                         "panic:"
     else
         fail "virt: mkcard could not build the login card: $(tail -2 "$BUILD/mkcard-login.txt" | tr '\n' ' ')"

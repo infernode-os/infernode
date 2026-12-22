@@ -22,6 +22,7 @@
 #	hostile.py	damaged input for the readers: nothing dies or hangs
 #	parsers.py	the libraries that read a stranger's bytes, through
 #		tests/parseprobe.b
+#	images.py	the image decoders, through tests/imgprobe.b
 #
 # A case fails when
 #
@@ -88,6 +89,7 @@ import archives  # noqa: E402,F401
 import shell  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401
+import images  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

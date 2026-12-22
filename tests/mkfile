@@ -495,6 +495,7 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	imgprobe.dis\
 	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\

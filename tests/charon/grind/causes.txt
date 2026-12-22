@@ -7,7 +7,8 @@
 #   harness   the test needs what wptrun.py cannot do (clicks, scrolling by hand, print)
 #   conflict  the test and another, or its reference, cannot both pass
 #   bug       a fault to fix; what is known of it
-css/css-overflow/scroll-markers/	harness: most need test_driver actions (a click, a key) or the scroll-marker interaction wptrun.py does not drive
+css/css-overflow/scroll-markers/scroll-marker-group-016.html	feature: anchor positioning (anchor-name, position-area)
+css/css-overflow/scroll-markers/column-scroll-marker-008.html	subpixel: one pixel at the end of the underline of a marker whose width has a fraction
 css/css-backgrounds/animations/	feature: the Web Animations API (element.animate, document.getAnimations)
 css/css-position/overlay/	feature: overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API
 css/css-sizing/responsive-iframe/	feature: responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize)
@@ -47,7 +48,6 @@ css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html	feature
 css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in another document, referenced by url() (filter: url(other.svg#f))
 css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
-css/css-overflow/before-after-pseudo-element-scrolling.html	harness: scrolls ::before and ::after with test_driver actions
 css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html	feature: a button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it
 css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
 css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
@@ -74,7 +74,6 @@ css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html	decision:
 css/css-fonts/variation-sequences.html	feature: cmap format 14 (a variation selector choosing a glyph)
 css/css-grid/alignment/grid-item-self-baseline-001.html	subpixel: glyphs of vertical text a pixel off across the line
 css/css-grid/subgrid/subgrid-baseline-004.html	bug: baselines through an orthogonal subgrid
-css/css-overflow/column-style-change-triggers-relayout.html	feature: scroll snap on ::column
 css/css-overflow/overflow-video-hidden.html	feature: video
 css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-tables/collapsed-border-fragmentation-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
@@ -82,7 +81,6 @@ css/css-tables/collapsed-border-fragmentation-002-print.html	feature: paged outp
 css/css-tables/table-cell-percent-height-row-groups-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-values/vh-update-and-transition-in-subframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-values/viewport-page-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/selectors/remove-hovered-element.html	harness: needs testdriver (a pointer moved by the test)
 quirks/class-names-across-iframes.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
 css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)

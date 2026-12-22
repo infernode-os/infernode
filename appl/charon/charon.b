@@ -878,7 +878,7 @@ action(a: string)
 				selpending = f;	# posted when the button comes up: a menu posted on the press goes with the release
 			else {
 				sess.byperson();
-				report(sess.click(n));
+				report(sess.clickat(x + scrollx, y + scroll));
 				sess.approve(nil);
 			}
 		}
@@ -1059,7 +1059,7 @@ key(k: int)
 	Kesc =>
 		if(selrects != nil)
 			clearselection();
-		else
+		else if(!sess.escape())
 			sess.stop();
 	'+' or '=' =>	zoomto(zoomi + 1);
 	'-' =>	zoomto(zoomi - 1);

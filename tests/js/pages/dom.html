@@ -732,6 +732,83 @@ test('computed values', () => {
 	st.remove();
 	o.remove();
 });
+// scroll snapping, scroll-margin and scroll-padding, and how far a
+// scroller scrolls: each as Chromium has it
+test('scroll snapping', () => {
+	const st = document.createElement('style');
+	st.textContent = '.sns{width:300px;height:120px;overflow-x:scroll;scroll-snap-type:x mandatory;white-space:nowrap;font-size:0}' +
+		'.sns div{display:inline-block;width:200px;height:100px;scroll-snap-align:center;margin:0 20px}' +
+		'.snf{display:flex;scroll-padding:0 10px}.snf div{flex:none;scroll-snap-align:start;scroll-margin:5px}' +
+		'.sxt{width:100px;height:50px;overflow:hidden;padding:3px 5px 7px 11px}' +
+		'.sxt .k{width:200px;height:80px;margin:10px 20px 30px 40px}.sxf{display:flex}.sxf .k{flex:none}.sxg{display:grid}.sxr{direction:rtl}';
+	document.head.append(st);
+	const o = document.createElement('div');
+	o.innerHTML = '<div class=sns><div></div><div></div><div></div></div><div class="sns snf"><div></div><div></div><div></div></div>' +
+		'<div class=sxt><div class=k></div></div><div class="sxt sxf"><div class=k></div></div><div class="sxt sxg"><div class=k></div></div>' +
+		'<div class="sxt sxr"><div class=k></div></div><div class=sxt><div><div class=k></div></div></div>';
+	document.body.append(o);
+	const [a, b, ...x] = o.children;
+	check('at rest', [a.scrollLeft, b.scrollLeft], [0, 5]);
+	a.scrollLeft = b.scrollLeft = 190;
+	check('snapped', [a.scrollLeft, b.scrollLeft], [210, 245]);
+	a.scrollLeft = b.scrollLeft = 1000;
+	check('snapped to the last', [a.scrollLeft, b.scrollLeft], [420, 420]);
+	a.children[1].scrollIntoView();
+	b.children[1].scrollIntoView();
+	check('shown', [a.scrollLeft, b.scrollLeft], [210, 245]);
+	const g = getComputedStyle(b), k = getComputedStyle(b.children[1]);
+	check('computed', [g.scrollSnapType, k.scrollSnapAlign, g.scrollPadding, k.scrollMargin, g.scrollPaddingLeft],
+		['x mandatory', 'start', '0px 10px', '5px', '10px']);
+	check('how far', x.map((e) => [e.scrollWidth, e.scrollHeight].join()), ['276,130', '276,130', '276,130', '276,130', '251,130']);
+	o.remove();
+	st.remove();
+	scrollTo(0, 0);
+});
+test('content-visibility', () => {
+	const o = document.createElement('div');
+	o.innerHTML = '<div style="content-visibility:hidden"><p>unseen</p></div><div style="content-visibility:auto">seen</div><span style="content-visibility:hidden">inline</span>';
+	document.body.append(o);
+	const [h, a, s] = o.children;
+	check('hidden is empty, and not of an inline', [h.offsetHeight, s.offsetWidth > 0], [0, true]);
+	h.style.contentVisibility = 'visible';
+	check('shown again', [h.offsetHeight > 0, getComputedStyle(a).contentVisibility], [true, 'auto']);
+	o.remove();
+});
+// boxes in columns are where the columns show them
+test('columns', () => {
+	const o = document.createElement('div');
+	o.style.cssText = 'columns:2;column-gap:20px;width:220px;height:50px;column-fill:auto;position:absolute;left:0;top:0';
+	o.innerHTML = '<div style="height:50px"></div><div style="height:30px"></div><div style="height:40px"></div>';
+	document.body.append(o);
+	const at = (e) => Array.from(e.getClientRects(), (r) => [r.left, r.top, r.width, r.height].join());
+	check('in columns', Array.from(o.children, at), [['0,0,100,50'], ['120,0,100,30'], ['120,30,100,20', '240,0,100,20']]);
+	check('and their extent', [o.scrollWidth, o.scrollHeight], [340, 50]);
+	o.remove();
+});
+test('a grid past its box', () => {
+	const o = document.createElement('div');
+	o.style.cssText = 'display:grid;position:absolute;left:100px;top:0;width:100px';
+	o.innerHTML = '<div style="width:140px;height:5px"></div>';
+	document.body.append(o);
+	const at = (v) => { o.style.justifyContent = v; return o.firstChild.getBoundingClientRect().left; };
+	check('over both edges, or its start', ['center', 'end', 'safe center', 'start', 'space-around'].map(at), [80, 60, 100, 100, 100]);
+	o.remove();
+});
+// a script's scroll is told to the scroller, and its end; the view is not
+// a page's to take with nobody's click (web_browser_test's Fullscreen has one)
+test('scroll events and fullscreen', () => {
+	window.told = [];
+	const o = document.createElement('div');
+	o.style.cssText = 'width:50px;height:50px;overflow:hidden';
+	o.innerHTML = '<div style="height:500px"></div>';
+	document.body.append(o);
+	for (const t of ['scroll', 'scrollend'])
+		o.addEventListener(t, () => told.push(t));
+	o.scrollTop = 40;
+	// (with no click or key before it: refused)
+	o.addEventListener('fullscreenerror', () => told.push('error'));
+	o.requestFullscreen().catch((e) => told.push(e.name));
+});
 // a promise rejected with nothing to tell of it is told to the window;
 // one that is handled, then or by the end of the task, is not
 test('unhandled rejections', () => {
@@ -759,6 +836,8 @@ window.addEventListener('load', () => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);
 		check('raf', window.raf, 'number');
+		check('told of scrolling and fullscreen', [told.filter((t) => /^scroll/.test(t)), told.filter((t) => !/^scroll/.test(t)), document.fullscreenElement],
+			[['scroll', 'scrollend'], ['error', 'TypeError'], null]);
 		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);

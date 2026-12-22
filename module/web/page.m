@@ -44,6 +44,8 @@ Page: module
 		fonts:	int;	# its set of downloaded faces (Fonts->useset)
 		fontkeys:	list of string;	# the @font-face rules those are of, the last first
 		sel:	array of (int, int, int);	# the text its scripts have selected: (text node, from, to), or (element, 0, 0) for an image
+		pins:	list of (int, int);	# its scrollers last scrolled to show a node (Layout->setpins)
+		vx, vy:	int;	# where the window has it scrolled to
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

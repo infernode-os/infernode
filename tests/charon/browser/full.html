@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<title>Fullscreen</title>
+<body style="margin:0">
+<div id=d style="width:100px;height:30px;background:#ccc" onclick="this.requestFullscreen()"></div>
+<p id=o>none</p>
+<script>
+document.addEventListener('fullscreenchange', () => {
+	const r = d.getBoundingClientRect();
+	o.textContent += document.fullscreenElement === d && d.matches(':fullscreen') ?
+		' in ' + (r.left === 0 && r.top === 0 && r.width === innerWidth && r.height === innerHeight) :
+		' out ' + r.width;
+	document.title = o.textContent;
+});
+</script>

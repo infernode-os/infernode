@@ -169,6 +169,10 @@ Style: module
 	# writing-mode
 	WMhtb, WMvrl, WMvlr, WMsrl, WMslr: con iota;
 
+	# scroll-snap-type (Scroll Snap 1 §4.1)
+	SNx, SNy, SNblock, SNinline, SNmandatory: con 1 << iota;
+	SNboth: con SNx|SNy;
+
 	St: adt {
 		display:	int;
 		position:	int;
@@ -372,6 +376,12 @@ Style: module
 		mathcompact:	int;	# math-style: compact
 		blend:	int;	# mix-blend-mode (BMnormal ...)
 		fontpalette:	string;	# font-palette (inherited): nil for normal, "light", "dark" or an @font-palette-values rule's name
+		snaptype:	int;	# scroll-snap-type: SNx, SNy, SNblock, SNinline or SNboth, | SNmandatory; 0 none
+		snapalign:	int;	# scroll-snap-align: in the block axis, | in the inline axis << 2: 0 none, 1 start, 2 end, 3 center
+		smargin:	array of int;	# scroll-margin: top, right, bottom, left; nil all 0
+		spadding:	array of Len;	# scroll-padding, the same; nil all auto
+		cvis:	int;	# content-visibility: 0 visible, 1 auto, 2 hidden (not inherited)
+		colsnap:	int;	# its ::column's scroll-snap-align (snapalign's form)
 
 		new:	fn(): ref St;		# initial values
 	};

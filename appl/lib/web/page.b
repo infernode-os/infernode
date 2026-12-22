@@ -343,7 +343,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -441,6 +441,8 @@ rebuild(p: ref Pg)
 	applypics(p, p.root);
 	phase("rebuild: images");
 	layout->setscrolls(p.scrolls);
+	layout->setpins(p.pins);
+	layout->setcolstate(p.state);
 	layout->lay(p.root, p.width, p.height);
 	phase("rebuild: laid out");
 	fitimages(p, p.root);
@@ -475,7 +477,7 @@ cqpass(p: ref Pg)
 {
 	for(pass := 0; pass < 2; pass++) {
 		cq := style->containersasked();
-		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed)) != nil &&
+		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed, p.vx, p.vy)) != nil &&
 		   !samestate(ns, p.state)) {
 			# :target-current, a scroll button's :enabled (Overflow 5 §3):
 			# where the targets are and how far it is scrolled
@@ -567,6 +569,8 @@ checklayout(p: ref Pg)
 	carryimages(p.root, fresh);
 	applypics(p, fresh);
 	layout->setscrolls(p.scrolls);
+	layout->setpins(p.pins);
+	layout->setcolstate(p.state);
 	layout->lay(fresh, p.width, p.height);
 	fitimages(p, fresh);
 	carrysvgs1(p, p.root, fresh);
@@ -1300,9 +1304,18 @@ Pg.target(p: self ref Pg, frag: string): int
 		p.update();
 	}
 	for(l := layout->boxes(p.root, n); l != nil; l = tl l) {
-		y := 0;
+		# (less its scroll-margin and the root's scroll-padding: the
+		# room pages leave for a header that stays at the top)
+		(y, nil, nil, nil) := layout->scrollmargins(hd l);
+		y = -y;
+		if(p.computed != nil && (r := d.root()) > 0 && r < len p.computed.st) {
+			(pt, nil, nil, nil) := layout->scrollpads(p.computed.st[r], p.width, p.env.height);
+			y -= pt;
+		}
 		for(b := hd l; b != nil; b = b.parent)
 			y += b.y;
+		if(y < 0)
+			y = 0;
 		return y;
 	}
 	return 0;
@@ -1343,7 +1356,8 @@ Pg.scrolled(p: self ref Pg)
 		return;
 	plockp(p);
 	{
-		ns := layout->scrollstate(p.root, p.computed);
+		layout->setpins(p.pins);
+		ns := layout->scrollstate(p.root, p.computed, p.vx, p.vy);
 		if(ns != nil && !samestate(ns, p.state)) {
 			p.state = ns;
 			style->setcontainers(p.cqs);

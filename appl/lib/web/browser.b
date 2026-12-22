@@ -91,7 +91,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0));
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -307,6 +307,22 @@ Session.stop(s: self ref Session)
 	unlock(s);
 	if(stopped)
 		event(s, "stopped");
+}
+
+Session.escape(s: self ref Session): int
+{
+	full := 0;
+	if(!trylock(s, 500))
+		return 0;
+	if((pg := s.pg) != nil && pg.doc != nil)
+		for(i := 1; i < pg.doc.n && !full; i++)
+			full = pg.doc.nodes[i].kind == Dom->Element && pg.doc.hasattr(i, Dom->FULLSCREEN);
+	unlock(s);
+	if(!full)
+		return 0;
+	reply := chan[1] of int;
+	ask(s, ref Event.Key(0, 27, reply), reply);
+	return 1;
 }
 
 # The session ends: what it was loading stops, and its page goes
@@ -2602,7 +2618,10 @@ Session.scrollto(s: self ref Session, x, y: int)
 	lock(s);
 	s.scroll = y;
 	s.scrollx = x;
+	restyled := viewat(s.pg, x, y);
 	unlock(s);
+	if(restyled)
+		event(s, "update");
 	lazynear(s, y);
 	event(s, scrollevent(x, y));
 	tellscroll(s);
@@ -2861,6 +2880,8 @@ Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
 # n's own boxes
 pseudo(pg: ref Pg, n: int, b: ref Box): int
 {
+	if(b.pse != 0)
+		return 1;
 	c := pg.computed;
 	if(c == nil || b.st == nil || n >= len c.st || b.st == c.st[n])
 		return 0;
@@ -3186,6 +3207,44 @@ Session.pinned(s: self ref Session): int
 	if(s.pg == nil)
 		return 0;
 	return s.pg.pinned();
+}
+
+Session.clickat(s: self ref Session, x, y: int): string
+{
+	n := s.nodeat(x, y);
+	pg := s.pg;
+	if(pg == nil || !trylock(s, 500))
+		return s.click(n);
+	(ok, tx, ty, what) := (0, 0, 0, 0);
+	sc: ref Box;
+	{
+		(nil, b) := layout->boxat(pg.root, Point(x, y));
+		(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
+		if(ok && sc != nil) {
+			(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
+			(dx, dy) := (0, 0);
+			if(what == 0)
+				(dx, dy) = (tx - ox, ty - oy);
+			(ax, ay) := layout->snapto(sc, tx, ty, dx, dy);
+			keepscroll(pg, layout->scrollkey(sc), ax, ay);
+			keeppin(pg, layout->scrollkey(sc), what);
+			pg.scrolled();
+		} else if(ok)
+			keeppin(pg, 0, what);
+	} exception e {
+	"*" =>
+		fault(s, "a scroll marker", e);
+	}
+	unlock(s);
+	if(!ok)
+		return s.click(n);
+	if(sc == nil) {
+		s.scrollto(tx, ty);
+		keeppin(pg, 0, what);
+		pg.scrolled();
+	}
+	event(s, "update");
+	return nil;
 }
 
 Session.click(s: self ref Session, n: int): string
@@ -4520,12 +4579,13 @@ hrects(id, n: int): array of int
 			sx = sy = 0;
 		if(b.kind == Layout->Kinline)
 			for(fr := inlinerects(b); fr != nil; fr = tl fr) {
-				u := pagerect(r.pg.root, b, hd fr);
-				l = (u.min.x + sx, u.min.y + sy, u.dx(), u.dy()) :: l;
+				for(pr := physrects(r.pg.root, b, hd fr); pr != nil; pr = tl pr)
+					l = ((hd pr).min.x + sx, (hd pr).min.y + sy, (hd pr).dx(), (hd pr).dy()) :: l;
 			}
 		else {
-			(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
-			l = (x + sx, y + sy, w, h) :: l;
+			(x, y) := (absx(b), absy(b));
+			for(pr := physrects(r.pg.root, b, ((x, y), (x + b.w, y + b.h))); pr != nil; pr = tl pr)
+				l = ((hd pr).min.x + sx, (hd pr).min.y + sy, (hd pr).dx(), (hd pr).dy()) :: l;
 		}
 	}
 	layout->unstick();
@@ -4552,10 +4612,9 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
 			sx = sy = 0;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
-			u := hd fr;
+			u := pagerect(r.pg.root, b, hd fr);	# (in vertical text: position-sticky-writing-modes)
 			for(fr = tl fr; fr != nil; fr = tl fr)
-				u = u.combine(hd fr);
-			u = pagerect(r.pg.root, b, u);	# (in vertical text: position-sticky-writing-modes)
+				u = u.combine(pagerect(r.pg.root, b, hd fr));
 			return (1, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
@@ -4586,24 +4645,47 @@ pagerect(root, b: ref Layout->Box, q: Draw->Rect): Draw->Rect
 # paints it, out through each shell it is in
 physrect(root, b: ref Layout->Box, x, y, w, h: int): (int, int, int, int)
 {
+	l := physrects(root, b, Draw->Rect((x, y), (x + w, y + h)));
+	u := hd l;
+	for(l = tl l; l != nil; l = tl l)
+		u = u.combine(hd l);
+	return (u.min.x, u.min.y, u.dx(), u.dy());
+}
+
+# the same, a rectangle for each column it is in
+physrects(root, b: ref Layout->Box, q: Draw->Rect): list of Draw->Rect
+{
+	l := q :: nil;
 	for(;;) {
+		o: list of Draw->Rect;
+		for(; l != nil; l = tl l)
+			for(m := layout->incolumns(b, hd l); m != nil; m = tl m)
+				o = hd m :: o;
 		t := b;
 		while(t.parent != nil)
 			t = t.parent;
-		if(t == root)
-			break;
-		s := shellof(root, t);
+		s: ref Layout->Box;
+		if(t != root)
+			s = shellof(root, t);
+		for(; o != nil; o = tl o)
+			if(s == nil)
+				l = hd o :: l;
+			else
+				l = turnedout(s, t, hd o) :: l;
 		if(s == nil)
-			break;
-		ox := absx(s) + s.bl + s.pl;
-		oy := absy(s) + s.bt + s.pt;
-		if(t.st.wmode != Style->WMhtb)
-			(x, y, w, h) = (ox + t.h - (y + h), oy + x, h, w);
-		else
-			(x, y, w, h) = (ox + y, oy + t.w - (x + w), h, w);
+			return l;
 		b = s;
 	}
-	return (x, y, w, h);
+}
+
+# u of t's, laid out turned in the shell s, as it is on the page
+turnedout(s, t: ref Layout->Box, u: Draw->Rect): Draw->Rect
+{
+	ox := absx(s) + s.bl + s.pl;
+	oy := absy(s) + s.bt + s.pt;
+	if(t.st.wmode != Style->WMhtb)
+		return ((ox + t.h - u.max.y, oy + u.min.x), (ox + t.h - u.min.y, oy + u.max.x));
+	return ((ox + u.min.y, oy + t.w - u.max.x), (ox + u.max.y, oy + t.w - u.min.x));
 }
 
 # the shell whose content is the tree t
@@ -4818,7 +4900,15 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string): string
 	"width" or "height" =>
 		if(b.kind == Layout->Kinline)
 			return nil;	# (they do not apply to one)
-		(nil, nil, v, vh) := physrect(r.pg.root, b, 0, 0, b.w, b.h);
+		(v, vh) := (b.w, b.h);
+		for(t := b; t != nil; t = shellof(r.pg.root, t)) {	# turned as often as what it is in is
+			while(t.parent != nil)
+				t = t.parent;
+			if(t == r.pg.root)
+				break;
+			if(shellof(r.pg.root, t) != nil)
+				(v, vh) = (vh, v);
+		}
 		if(prop == "height")
 			v = vh;
 		if(!st.borderbox) {
@@ -4993,6 +5083,7 @@ hviewport(id: int): (int, int, int, int)
 # (n the root: the viewport's)
 # element n's scroll container (CSSOM View's scrollTop and the like):
 # its box scrolled now, and the offset kept for the next layout
+# (set: 1, with twice the node it is scrolled to show, if it is for one)
 helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 {
 	r := realmbyid(id);
@@ -5027,8 +5118,13 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		if(!isscrollbox(b) && fcw == 0)	# (a text field scrolls its value)
 			return (-1, -1, -1, -1, -1, -1);
 		# (negative where its origin is at its right or bottom: rtl)
-		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
-		keepscroll(r.pg, n, ax, ay);
+		k: ref Layout->Box;
+		for(kl := layout->boxes(r.pg.root, set >> 1); kl != nil && set > 1; kl = tl kl)
+			if(k == nil && !pseudo(r.pg, set >> 1, hd kl))
+				k = hd kl;
+		(ax, ay) := layout->snapfor(b, k, int (real x * d), int (real y * d));
+		keepscroll(r.pg, layout->scrollkey(b), ax, ay);
+		keeppin(r.pg, layout->scrollkey(b), set >> 1);
 		if(b.st.ellipsis)
 			r.pg.doc.gen++;	# its text-overflow is where its lines end as scrolled: laid out again (text-overflow-string-in-textarea-scrolled)
 		r.pg.scrolled();
@@ -5040,9 +5136,36 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
 }
 
+# the window has pg scrolled to x, y: which of the viewport's scroll
+# targets is current, where the page's styles ask
+viewat(pg: ref Pg, x, y: int): int
+{
+	if(pg == nil || pg.vx == x && pg.vy == y)
+		return 0;
+	(pg.vx, pg.vy) = (x, y);
+	keeppin(pg, 0, 0);
+	if(pg.state == nil)
+		return 0;
+	pg.scrolled();
+	return 1;
+}
+
+# scroller n (0: the page) was scrolled to show what (0: nothing by name)
+keeppin(pg: ref Pg, n, what: int)
+{
+	l: list of (int, int);
+	for(o := pg.pins; o != nil; o = tl o)
+		if((hd o).t0 != n)
+			l = hd o :: l;
+	if(what != 0)
+		l = (n, what) :: l;
+	pg.pins = l;
+}
+
 # where n's box was scrolled to, for the layouts to come
 keepscroll(pg: ref Pg, n, x, y: int)
 {
+	keeppin(pg, n, 0);
 	sl: list of (int, int, int);
 	for(o := pg.scrolls; o != nil; o = tl o)
 		if((hd o).t0 != n)
@@ -5068,7 +5191,7 @@ Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 	took := 0;
 	{
 		if(pg != nil && pg.computed != nil)
-			took = wheel1(pg, n, dx, dy);
+			took = wheel1(s, pg, n, x, y, dx, dy);
 	} exception e {
 	"*" =>
 		fault(s, "scrolling", e);
@@ -5086,19 +5209,27 @@ Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 }
 
 # the node scrolled: the nearest around n, as shown, with room to go
-wheel1(pg: ref Pg, n, dx, dy: int): int
+wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 {
 	d := pg.doc;
 	f := dom->flat(d);
 	st := pg.computed.st;
 	root := d.root();
 	for(; n > 1 && n < d.n; n = shownparent(d, f, n)) {
-		if(n == root || n >= len st || !userscrolls(st[n]) || d.nodes[n].kind != Dom->Element)
+		if(n == root || n >= len st || d.nodes[n].kind != Dom->Element)
+			continue;
+		c := pg.computed;
+		if(!userscrolls(st[n]) && (c.before == nil || !userscrolls(c.before[n])) && (c.after == nil || !userscrolls(c.after[n])) && (c.smgroup == nil || !userscrolls(c.smgroup[n])))
 			continue;
 		for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
 			b := hd l;
 			if(!isscrollbox(b) || !userscrolls(b.st) || b.kind == Layout->Kinline)
 				continue;
+			if(b.pse != 0) {	# a ::before that scrolls: only under the pointer
+				(bx, by, bw, bh) := physrect(pg.root, b, absx(b), absy(b), b.w, b.h);
+				if(!Draw->Point(px, py).in(((bx, by), (bx + bw, by + bh))))
+					continue;
+			}
 			(ox, oy, cw, nil, sw, nil) := layout->scrollof(b);
 			if(cw == 0 && sw == 0)
 				continue;
@@ -5110,12 +5241,61 @@ wheel1(pg: ref Pg, n, dx, dy: int): int
 			(ax, ay) := layout->scrollto(b, tx, ty);
 			if(ax == ox && ay == oy)
 				continue;	# at its end: what holds it
-			keepscroll(pg, n, ax, ay);
+			if(b.st.snaptype != 0) {
+				key := layout->scrollkey(b);
+				if(s.wheelbox.t0 != key)
+					s.wheelbox = (key, ox, oy);
+				spawn settle(s, pg, ++s.wheeled);
+			}
+			keepscroll(pg, layout->scrollkey(b), ax, ay);
 			pg.scrolled();
 			return n;
 		}
 	}
 	return 0;
+}
+
+# a scroller that snaps, once the wheel has been still a moment: to
+# the snap position nearest where it was left, past the one it began
+# at (a notch is less than half a slide, and would go nowhere)
+settle(s: ref Session, pg: ref Pg, turn: int)
+{
+	sys->sleep(200);
+	if(s.wheeled != turn || s.pg != pg || !trylock(s, 1000))
+		return;
+	moved := 0;
+	(key, x0, y0) := s.wheelbox;
+	s.wheelbox = (0, 0, 0);
+	{
+		n := key;
+		if(n < 0)
+			n = -n / 8;
+		for(l := layout->boxes(pg.root, n); key != 0 && l != nil; l = tl l) {
+			b := hd l;
+			if(layout->scrollkey(b) != key || !isscrollbox(b) || b.kind == Layout->Kinline)
+				continue;
+			(x, y, nil, nil, nil, nil) := layout->scrollof(b);
+			(ax, ay) := layout->snapto(b, x, y, x - x0, y - y0);
+			if(ax != x || ay != y) {
+				keepscroll(pg, key, ax, ay);
+				pg.scrolled();
+				moved = n;
+			}
+			break;
+		}
+	} exception e {
+	"*" =>
+		fault(s, "scrolling", e);
+	}
+	unlock(s);
+	if(moved == 0)
+		return;
+	event(s, "update");
+	r := realmof(s);
+	if(r != nil && r.pg == pg && !r.scrolling) {
+		r.scrolling = 1;
+		telling(r, moved);
+	}
 }
 
 isscrollbox(b: ref Layout->Box): int
@@ -5171,6 +5351,7 @@ hscroll(id, x, y: int)
 		return;
 	r.s.scroll = py;
 	r.s.scrollx = px;
+	viewat(r.pg, px, py);
 	alt {
 	r.reqs <-= ref Req.Scroll(px, py) =>
 		;

@@ -2,15 +2,15 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 4 | 4 |
-| Features Charon lacks | 53 | 48 |
+| Features Charon lacks | 50 | 47 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
-| Needs more of the test harness | 21 | 21 |
-| Sub-pixel placement (held) | 26 | 26 |
+| Needs more of the test harness | 3 | 3 |
+| Sub-pixel placement (held) | 27 | 27 |
 | Cannot pass with the tests beside them | 14 | 14 |
 | Failing in Chromium too | 199 | 0 |
 
@@ -36,13 +36,12 @@ Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (*
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-use-credentials.sub.html`
 - An SVG image's view fragment (#view) choosing its viewBox (1)
   - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
+- Anchor positioning (anchor-name, position-area) (1)
+  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
 - Classic scrollbars that take room (1)
   - **C** `css/css-flexbox/content-height-with-scrollbars.html`
-- Classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear) (5)
+- Classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear) (2)
   - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
-  - `css/css-overflow/scrollbar-gutter-fullscreen-001.html`
-  - **C** `css/css-overflow/scrollbar-gutter-fullscreen-002.html`
-  - `css/css-overflow/scrollbar-gutter-fullscreen-004.html`
   - **C** `css/css-overflow/scrollbar-gutter-root-both-edges.html`
 - Classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design) (3)
   - **C** `css/css-flexbox/scrollbars-auto.html`
@@ -73,8 +72,6 @@ Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (*
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
 - Ruby layout (Charon draws an annotation inline at full size) (1)
   - **C** `css/css-text/letter-spacing/letter-spacing-212.html`
-- Scroll snap on ::column (1)
-  - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
 - Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (6)
   - **C** `css/css-text/text-autospace/text-autospace-004.html`
   - `css/css-text/text-autospace/text-autospace-elements-007.html`
@@ -132,27 +129,6 @@ Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (*
 - An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
-- Most need test_driver actions (a click, a key) or the scroll-marker interaction wptrun.py does not drive (16)
-  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-002.html`
-  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-004.html`
-  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
-  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-activation-target-current.html`
-  - **C** `css/css-overflow/scroll-markers/nested-scroll-markers-under-content-visibility-auto.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-buttons-contents-appearance.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-buttons-counter-appearance.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-keeps-active-in-view.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-snap-aligns-to-active.tentative.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-marker-selection-in-2d.html`
-  - **C** `css/css-overflow/scroll-markers/scroll-target-group-012.html`
-  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-001.html`
-  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-002.html`
-  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-003.html`
-  - **C** `css/css-overflow/scroll-markers/targeted-column-scroll-marker-selection-004.html`
-- Needs testdriver (a pointer moved by the test) (1)
-  - **C** `css/selectors/remove-hovered-element.html`
-- Scrolls ::before and ::after with test_driver actions (1)
-  - **C** `css/css-overflow/before-after-pseudo-element-scrolling.html`
 - The runner's server has no trickle pipe, so the late font comes at once (and font-display: optional is not applied) (1)
   - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
 
@@ -199,6 +175,8 @@ Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (*
 - Lanes of half a pixel (33.5 and 41.5) (2)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
+- One pixel at the end of the underline of a marker whose width has a fraction (1)
+  - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
 

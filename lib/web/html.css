@@ -47,6 +47,11 @@ dialog:modal { position: fixed; overflow: auto; inset-block: 0;
 dialog::backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.1); }
 [popover]:popover-open::backdrop { display: block; position: fixed; inset: 0;
 	pointer-events: none; background: transparent; }
+/* Fullscreen §7 */
+:fullscreen:not(:root) { position: fixed !important; inset: 0 !important; margin: 0 !important; box-sizing: border-box !important;
+	min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
+	width: 100% !important; height: 100% !important; transform: none !important; object-fit: contain; }
+:fullscreen:not(:root)::backdrop { display: block; position: fixed; inset: 0; background: black; }
 /* §6.12 the popover attribute: hidden until its invoker opens it */
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content;
 	margin: auto; border: solid; padding: 0.25em; overflow: auto;

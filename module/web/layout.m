@@ -107,6 +107,8 @@ Layout: module
 		subcn:	int;	# a subgrid written across its parent: how many of its rows it spans, its columns before those are sized
 		shell:	cyclic ref Box;	# the box orth is of: an orthogonal shell's inner box's
 		absof:	cyclic ref Box;	# an absolutely positioned box stretched across its containing block: that box (layout.b's own)
+		pse:	int;		# which of node's pseudo-elements' box it is: 0 its own, 1 ::before, 2 ::after, 3 ::scroll-marker-group, 4 another's
+		inend:	int;	# a scroll container of blocks: where its in-flow content ends, down, the last margin in it (layout.b's own)
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -176,6 +178,8 @@ Layout: module
 	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
+	scrollkey:	fn(b: ref Box): int;	# what setscrolls names b by: its node, or below 0 for a pseudo-element's
+	incolumns:	fn(b: ref Box, r: Draw->Rect): list of Draw->Rect;	# where r of b's (in the flow: the sums of the boxes' places) is shown by the columns b is in, a piece a column
 	discard:	fn(old, new: ref Box);	# the tree a build replaced (new: what replaced it, nil for none), cut loose so that it is freed now
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
 	dump:	fn(root: ref Box): string;
@@ -184,12 +188,19 @@ Layout: module
 	# container); scrollof says where one is (x, y), its client size and
 	# its scroll size (CSSOM View's scrollWidth and scrollHeight)
 	setscrolls:	fn(l: list of (int, int, int));
+	setcolstate:	fn(a: array of int);	# scrollstate's last answer: whether a column's marker or an element's is a group's current one
+	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
+	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled
-	scrollstate:	fn(root: ref Box, c: ref Style->Computed): array of int;
+	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
+	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
+	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
+	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same
+	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
 	# gives it, in CSS px at dpr device px each; nil for no grid laid out
 	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;

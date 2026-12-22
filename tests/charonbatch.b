@@ -9,7 +9,9 @@ implement CharonBatch;
 # the page's box tree on stderr too (to compare a page laid out after
 # others with the same page alone), or "url outimg -s" to load it in a
 # browser session with its scripts run: painted once it has loaded and
-# its root has no class reftest-wait (WPT's signal), or after 3 s.  Each page is laid out for a
+# its root has no class reftest-wait (WPT's signal), or after 3 s;
+# what it asks of the user's hand meanwhile (WPT's test_driver, by
+# tools/ref/testdriver-vendor.js) is done to it.  Each page is laid out for a
 # width x height viewport and that viewport is written to outimg as an
 # image(6).  One line goes to stdout per page, "ok outimg <ms>" or
 # "fail outimg <reason>", so a driver can resume after a crash or a
@@ -172,6 +174,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		if(last[1] == 0)
 			sys->fprint(sys->fildes(2), "charonbatch: %s: no load event in 15 s\n", url);
 		# WPT's reftest-wait: the test says when it is ready
+		handled := 0;
 		for(t = 0; t < 3000; t += 20) {
 			p := s.pg;
 			if(p == nil || p.doc == nil)
@@ -179,6 +182,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 			r := p.doc.root();
 			if(r == 0 || !hasword(p.doc.attr(r, "class"), "reftest-wait"))
 				break;
+			handled = hand(s, url, handled);
 			sys->sleep(20);
 		}
 		# images its scripts asked for, come (a browser's load event
@@ -209,6 +213,63 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		page->set("scripts off");
 		return "exception: " + x;
 	}
+}
+
+# what the page's console has asked for since n were done ("TESTDRIVER
+# key op x y ...", viewport coordinates): done, and the page told so by
+# its server; how many are done now
+hand(s: ref Session, url: string, n: int): int
+{
+	todo: list of list of string;
+	i := 0;
+	asked := 0;
+	for(l := s.pg.console; l != nil; l = tl l) {
+		(nf, f) := sys->tokenize(hd l, " ");
+		if(nf >= 5 && hd f == "TESTDRIVER") {
+			todo = tl f :: todo;
+			asked++;
+		}
+	}
+	for(; todo != nil; todo = tl todo) {
+		if(i++ < n)
+			continue;
+		(key, f) := (hd hd todo, tl hd todo);
+		op := hd f;
+		x := int hd tl f + s.scrollx;
+		y := int hd tl tl f + viewy(s, s.height);
+		f = tl tl tl f;
+		case op {
+		"hover" =>
+			s.hover(x, y);
+		"click" =>
+			s.hover(x, y);
+			s.clickat(x, y);
+		"wheel" =>
+			if(len f == 2 && !s.wheel(x, y, int hd f, int hd tl f))
+				s.scrollto(s.scrollx + int hd f, viewy(s, s.height) + int hd tl f);
+		}
+		told(url, "/_testdriver/done/" + key);
+	}
+	return asked;
+}
+
+# path fetched from url's server, its answer let go
+told(url, path: string)
+{
+	for(i := 0; i < len url && (i < 8 || url[i] != '/'); i++)
+		;
+	fd := sys->open("/mnt/web/clone", Sys->OREAD);
+	buf := array[128] of byte;
+	if(fd == nil || (n := sys->read(fd, buf, len buf)) <= 0)
+		return;
+	(nil, l) := sys->tokenize(string buf[0:n], " \n");
+	dir := "/mnt/web/" + hd l;
+	ctl := sys->open(dir + "/ctl", Sys->OWRITE);
+	if(ctl == nil || sys->fprint(ctl, "url %s", url[0:i] + path) < 0)
+		return;
+	b := sys->open(dir + "/body", Sys->OREAD);
+	if(b != nil)
+		sys->read(b, buf, len buf);
 }
 
 # the session let go, its listener stopped, and the pages after

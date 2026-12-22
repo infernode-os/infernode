@@ -88,7 +88,8 @@ zoom in, out, and back to the actual size
 the next text field
 .TP
 .B Escape
-clear the selection, or stop
+clear the selection, take the view back from an element the page made
+fullscreen, or stop
 .TP
 .B Ctrl-Q
 quit

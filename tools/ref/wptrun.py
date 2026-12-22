@@ -389,7 +389,28 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return runpy(self, path)
         self.send_error(405)
 
+    def testdriver(self, what, key):
+        """tools/ref/testdriver-vendor.js waits here for charonbatch to
+        have done what the page asked for"""
+        with TDLOCK:
+            ev = TESTDRIVER.setdefault(key, threading.Event())
+        if what == 'done':
+            ev.set()
+        else:
+            ev.wait(10)
+            with TDLOCK:
+                TESTDRIVER.pop(key, None)
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', '3')
+        self.end_headers()
+        self.wfile.write(b'ok\n')
+
     def do_GET(self):
+        m = re.match(r'/_testdriver/(wait|done)/([\w-]+)$', self.path)
+        if m:
+            return self.testdriver(m.group(1), m.group(2))
         # wptserve's ?pipe=status(N) and pipe=header(Name,Value): the
         # file, with that status and those headers; its FILE.headers
         # sidecars: the file, with those headers; a .sub. file with its
@@ -412,7 +433,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         sub = '.sub.' in os.path.basename(path)
         rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
             b'TestRendered' in open(path, 'rb').read()
-        if not m and not hdrs and not rendered and not sub:
+        vendor = self.path.split('?')[0] == '/resources/testdriver-vendor.js'
+        if vendor:
+            path = os.path.join(ROOT, 'tools/ref/testdriver-vendor.js')
+        elif not m and not hdrs and not rendered and not sub:
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
@@ -433,6 +457,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+TESTDRIVER = {}	# what pages wait to have done, by key
+TDLOCK = threading.Lock()
 
 
 def serve(root):

@@ -805,6 +805,50 @@ testHover(t: ref T)
 
 # the wheel over a box that scrolls scrolls it, to its end and then the
 # page; over one whose overflow is hidden, the page
+# a click on a scroll marker shows what it marks, and the wheel, once it
+# has stopped, leaves a snapping scroller at a snap position
+testMarkers(t: ref T)
+{
+	u := DIR + "marker.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.asserteq(across(), 0, "at its start");
+	sess.clickat(50, 10);
+	t.asserteq(across(), 400, "the third marker shows the third");
+	sess.clickat(30, 10);
+	t.asserteq(across(), 200, "the second the second");
+	t.assertnil(wr("ctl", "wheel 50 50 130 0"), "wheel");
+	for(i := 0; i < 40 && across() != 400; i++)
+		sys->sleep(50);
+	t.asserteq(across(), 400, "snapped to the nearer when the wheel stops");
+}
+
+# an element a click makes fullscreen fills the view, and Escape is the
+# person's way out, whatever the page would have
+testFullscreen(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "full.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	sess.clickat(50, 10);
+	for(i := 0; i < 60 && !contains(rd("title"), " in "); i++)
+		sys->sleep(50);
+	t.assert(contains(rd("title"), "none in true"), "fills the view: " + rd("title"));
+	t.asserteq(sess.escape(), 1, "Escape is the view's");
+	for(i = 0; i < 60 && !contains(rd("title"), " out "); i++)
+		sys->sleep(50);
+	t.assert(contains(rd("title"), "none in true out 100"), "left by Escape: " + rd("title"));
+	t.asserteq(sess.escape(), 0, "and then nobody's");
+	nav(t, "scripts off");
+}
+
+across(): int
+{
+	if(sess.pg.scrolls == nil)
+		return 0;
+	return (hd sess.pg.scrolls).t1;
+}
+
 testWheel(t: ref T)
 {
 	u := DIR + "wheel.html";
@@ -1045,6 +1089,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("PointerEvents", testPointerEvents);
 	run("Target", testTarget);
 	run("Wheel", testWheel);
+	run("Markers", testMarkers);
+	run("Fullscreen", testFullscreen);
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);
 	run("VerticalBox", testVerticalBox);

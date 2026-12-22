@@ -71,6 +71,8 @@ Browser: module
 		chosen:	list of (int, string);	# file inputs set to a file of Uploads (node, name), on chosenpg
 		chosenpg:	ref Page->Pg;
 		fetching:	int;	# image fetches under way (a load waits for them)
+		wheeled:	int;	# wheel turns so far; the last box they scrolled, and from where: it snaps once they stop
+		wheelbox:	(int, int, int);
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -137,6 +139,8 @@ Browser: module
 		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates
+		clickat:	fn(s: self ref Session, x, y: int): string;	# click what is there: a ::scroll-marker or ::scroll-button, or as click does the node
+		escape:	fn(s: self ref Session): int;	# an element of the page's that has the whole view gives it back: 1, or 0 if there is none
 		# the viewport drawn into dst; 0, dst untouched, when a page's
 		# script holds the page (the window keeps what it shows: the
 		# session says "update" when the script is done)

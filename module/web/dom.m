@@ -31,6 +31,7 @@ Dom: module
 	# and a dialog showModal opened (:modal); of either, the value is
 	# when it was opened, a number: the top layer's order
 	MODAL: con "\u0000modal";
+	FULLSCREEN: con "\u0000fullscreen";	# likewise, by requestFullscreen: it fills the view
 	# an XML element's namespace where it is none the parser knows
 	XMLNS: con "\u0000xmlns";
 

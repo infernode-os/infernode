@@ -189,7 +189,7 @@ click(id: int, x, y: int): (int, string)
 	# every click goes to the page: its scripts may act on any element
 	# (a cookie banner's button, a menu, a div made a button), and
 	# those clicks went nowhere; a link or a control is a hit as before
-	return (hit, s.click(n));
+	return (hit, s.clickat(x, y));
 }
 
 # A form control under x, y: a click on one acts (the engine's click

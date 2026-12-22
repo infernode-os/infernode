@@ -272,3 +272,7 @@ css/CSS2/tables/table-anonymous-objects-108.xht
 css/css-color/color-mix-non-srgb-001.html
 # 2026-12-22: failed under the full run's load, passed alone 3x on the gated build
 css/css-grid/table-grid-item-dynamic-002.html
+# 2026-12-22: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/backgrounds/background-root-101.xht
+# 2026-12-22: failed under the full run's load, passed alone 3x on the gated build
+css/CSS2/backgrounds/background-root-103.xht

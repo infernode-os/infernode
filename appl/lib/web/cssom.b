@@ -561,6 +561,16 @@ four(a, b, c, d: string): string
 	return a;
 }
 
+sideof(p: string): int
+{
+	case p[len p - 3:] {
+	"top" =>	return 0;
+	"ght" =>	return 1;
+	"tom" =>	return 2;
+	}
+	return 3;
+}
+
 two(a, b: string): string
 {
 	if(a == b)
@@ -853,6 +863,32 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"flex-shrink" =>	return num(st.shrink);
 	"flex-basis" =>	return lenstr(st.basis);
 	"order" =>	return string st.order;
+	"content-visibility" =>
+		cvs := array[] of {"visible", "auto", "hidden"};
+		return cvs[st.cvis];
+	"scroll-snap-type" =>
+		axis := "none";
+		case st.snaptype & ~Style->SNmandatory {
+		Style->SNx =>	axis = "x";
+		Style->SNy =>	axis = "y";
+		Style->SNblock =>	axis = "block";
+		Style->SNinline =>	axis = "inline";
+		Style->SNboth =>	axis = "both";
+		}
+		if(st.snaptype & Style->SNmandatory)
+			axis += " mandatory";
+		return axis;
+	"scroll-snap-align" =>
+		snaps := array[] of {"none", "start", "end", "center"};
+		return two(snaps[st.snapalign & 3], snaps[st.snapalign >> 2 & 3]);
+	"scroll-margin-top" or "scroll-margin-right" or "scroll-margin-bottom" or "scroll-margin-left" =>
+		if(st.smargin == nil)
+			return "0px";
+		return length(real st.smargin[sideof(p)]);
+	"scroll-padding-top" or "scroll-padding-right" or "scroll-padding-bottom" or "scroll-padding-left" =>
+		if(st.spadding == nil)
+			return "auto";
+		return lenstr(st.spadding[sideof(p)]);
 	"justify-content" =>	return alignment(st, st.justifycontent, 2);
 	"align-content" =>	return alignment(st, st.aligncontent, 1);
 	"align-items" =>	return alignment(st, st.alignitems, 4);
@@ -1046,7 +1082,7 @@ subnames(v: array of ref Css->Tok): string
 shorthand(st: ref St, p: string, w, h, ps: int): string
 {
 	case p {
-	"margin" or "padding" or "inset" =>
+	"margin" or "padding" or "inset" or "scroll-margin" or "scroll-padding" =>
 		pre := p + "-";
 		if(p == "inset")
 			pre = "";
@@ -1150,6 +1186,7 @@ longhands := array[] of {
 	"border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width",
 	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
 	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap",
+	"content-visibility",
 	"column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "contain",
 	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
 	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
@@ -1168,7 +1205,9 @@ longhands := array[] of {
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
 	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",
-	"right", "row-gap", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
+	"right", "row-gap", "scroll-margin-bottom", "scroll-margin-left", "scroll-margin-right", "scroll-margin-top",
+	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
+	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
 	"text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
 	"transform", "transform-origin", 	"unicode-bidi", "vertical-align", "visibility",

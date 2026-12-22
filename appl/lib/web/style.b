@@ -3372,7 +3372,9 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		# opened by its invoker (browser.b): a mark markup cannot make
 		return d.hasattr(n, "popover") && d.hasattr(n, Dom->POPOPEN);
 	"modal" =>
-		return ismodal(d, n);
+		return ismodal(d, n) || d.hasattr(n, Dom->FULLSCREEN);
+	"fullscreen" =>
+		return d.hasattr(n, Dom->FULLSCREEN);
 	"open" =>
 		return d.hasattr(n, "open");
 	"closed" =>
@@ -4641,7 +4643,7 @@ St.new(): ref St
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
-		0, nil, nil, 0, 0, 0, nil);
+		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -6179,6 +6181,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			c.smgroup[n] = g;
 		} else
 			c.smgroup[n] = nil;
+		if((cs := pseudostyle(pse, "column", st, ctx)) != nil)
+			st.colsnap = cs.snapalign;
 		c.colmarker[n] = nil;
 		if(st.smgroup && (cm := pseudostyle(pse, "column::scroll-marker", st, ctx)) != nil) {
 			# ::column::scroll-marker (Multicol 2 §5): a marker in the
@@ -6407,6 +6411,8 @@ toplayer(d: ref Doc, n: int): int
 {
 	if(ismodal(d, n))
 		return 1 + int d.attr(n, Dom->MODAL);
+	if(d.hasattr(n, Dom->FULLSCREEN) && !isroot(d, n))
+		return 1 + int d.attr(n, Dom->FULLSCREEN);
 	if(d.hasattr(n, "popover") && d.hasattr(n, Dom->POPOPEN))
 		return 1 + int d.attr(n, Dom->POPOPEN);
 	return 0;
@@ -6438,7 +6444,7 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
-	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
+	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
 		return nil;	# content: normal/none generates no box
 	if(st.display == Dnone && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
 		return nil;	# not generated: its counters do not count either
@@ -7393,6 +7399,16 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.display = Dtable;
 		}
 	}
+	if(st.cvis != 0 && !(st.display == Dinline || st.display == Dcontents || st.display == Dnone ||
+	   st.display >= Dtablerowgroup && st.display <= Dtablecaption && st.display != Dtablecell && st.display != Dtablecaption)) {
+		# content-visibility (Contain 2 §4): auto contains its layout,
+		# style and paint, and is always taken as near the view;
+		# hidden skips its contents and is sized without them
+		st.contain |= CTlayout|CTstyle|CTpaint;
+		if(st.cvis == 2)
+			st.contain |= CTsize;
+	} else
+		st.cvis = 0;
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
 		st.display = Dblock;
 	# a -webkit-box not oriented vertically is the legacy flexible box,
@@ -9480,7 +9496,8 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	}
 	x := nows(v);
 	case nm {
-	"margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color" or "border-radius" =>
+	"margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color" or "border-radius" or
+	"scroll-margin" or "scroll-padding" =>
 		if(nm == "border-radius") {
 			# horizontal radii only
 			for(k := 0; k < len x; k++)
@@ -9489,6 +9506,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		}
 		return box(sub, x);
 	"margin-block" or "margin-inline" or "padding-block" or "padding-inline" or
+	"scroll-margin-block" or "scroll-margin-inline" or "scroll-padding-block" or "scroll-padding-inline" or
 	"inset-block" or "inset-inline" or "border-block-width" or "border-inline-width" or
 	"border-block-style" or "border-inline-style" or "border-block-color" or "border-inline-color" =>
 		if(len x == 1)
@@ -9694,8 +9712,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		if(len parts == 2)
 			ty = nows(parts[1]);
 		return ("container-name", nows(parts[0])) :: ("container-type", ty) :: nil;
-	"transition" or "animation" or "text-emphasis" or "offset" or
-	"scroll-margin" or "scroll-padding" or "font-variant" =>
+	"transition" or "animation" or "text-emphasis" or "offset" or "font-variant" =>
 		return nil;
 	}
 	return nil;
@@ -9788,6 +9805,12 @@ alias(nm: string): string
 	"-webkit-mask-size" => return "mask-size";
 	"-webkit-mask-origin" => return "mask-origin";
 	"-webkit-mask-clip" => return "mask-clip";
+	}
+	# (scroll-margin and scroll-padding have the logical sides margin has)
+	if(prefix(nm, "scroll-margin-") || prefix(nm, "scroll-padding-")) {
+		a := alias(nm[7:]);
+		if(a != nm[7:])
+			return "scroll-" + a;
 	}
 	return nm;
 }
@@ -9904,8 +9927,13 @@ shorthand(nm: string): list of string
 	"border-image" => return list of {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"};
 	"mask" => return list of {"mask-image", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip"};
 	"container" => return list of {"container-name", "container-type"};
-	"transition" or "animation" or "text-emphasis" or "offset" or
-	"scroll-margin" or "scroll-padding" =>
+	"scroll-margin" => return list of {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"};
+	"scroll-padding" => return list of {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"};
+	"scroll-margin-block" => return list of {"scroll-margin-block-start", "scroll-margin-block-end"};
+	"scroll-margin-inline" => return list of {"scroll-margin-inline-start", "scroll-margin-inline-end"};
+	"scroll-padding-block" => return list of {"scroll-padding-block-start", "scroll-padding-block-end"};
+	"scroll-padding-inline" => return list of {"scroll-padding-inline-start", "scroll-padding-inline-end"};
+	"transition" or "animation" or "text-emphasis" or "offset" =>
 		return "-x-ignored" :: nil;
 	}
 	return nil;
@@ -9938,6 +9966,17 @@ bimageof(st: ref St): ref Bimage
 	return ref Bimage(nil, array[] of {Len(Lpx, 0.0, 100.0, nil), Len(Lpx, 0.0, 100.0, nil), Len(Lpx, 0.0, 100.0, nil), Len(Lpx, 0.0, 100.0, nil)}, 0,
 		array[] of {Len(Lnum, 1.0, 0.0, nil), Len(Lnum, 1.0, 0.0, nil), Len(Lnum, 1.0, 0.0, nil), Len(Lnum, 1.0, 0.0, nil)},
 		array[] of {px(0.0), px(0.0), px(0.0), px(0.0)}, BIstretch, BIstretch);
+}
+
+# which side the property names: top, right, bottom or left
+sideof(nm: string): int
+{
+	case nm[len nm - 3:] {
+	"top" =>	return 0;
+	"ght" =>	return 1;
+	"tom" =>	return 2;
+	}
+	return 3;
 }
 
 # one to four values, in reverse, to top, right, bottom, left
@@ -12702,6 +12741,74 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"after" => st.smgroup = 2;
 		* => return 0;
 		}
+	"content-visibility" =>
+		case id {
+		"visible" => st.cvis = 0;
+		"auto" => st.cvis = 1;
+		"hidden" => st.cvis = 2;
+		* => return 0;
+		}
+	"scroll-snap-type" =>
+		x := nows(v);
+		if(len x < 1 || len x > 2 || x[0].kind != Kident)
+			return 0;
+		t := 0;
+		case lower(x[0].s) {
+		"none" =>
+			if(len x > 1)
+				return 0;
+		"x" => t = SNx;
+		"y" => t = SNy;
+		"block" => t = SNblock;
+		"inline" => t = SNinline;
+		"both" => t = SNboth;
+		* => return 0;
+		}
+		if(len x == 2)
+			case lower(x[1].s) {
+			"mandatory" => t |= SNmandatory;
+			"proximity" => ;
+			* => return 0;
+			}
+		st.snaptype = t;
+	"scroll-snap-align" =>
+		x := nows(v);
+		if(len x < 1 || len x > 2)
+			return 0;
+		t := 0;
+		for(i := 0; i < 2; i++) {
+			j := i;
+			if(j >= len x)
+				j = 0;
+			a := 0;
+			case lower(x[j].s) {
+			"none" => ;
+			"start" => a = 1;
+			"end" => a = 2;
+			"center" => a = 3;
+			* => return 0;
+			}
+			t |= a << 2*i;
+		}
+		st.snapalign = t;
+	"scroll-margin-top" or "scroll-margin-right" or "scroll-margin-bottom" or "scroll-margin-left" =>
+		(ok, l) := length(v, ctx);
+		if(!ok || l.kind != Lpx || l.pct != 0.0)
+			return 0;
+		a := array[4] of {* => 0};
+		if(st.smargin != nil)
+			a[0:] = st.smargin;
+		a[sideof(nm)] = int l.px;
+		st.smargin = a;
+	"scroll-padding-top" or "scroll-padding-right" or "scroll-padding-bottom" or "scroll-padding-left" =>
+		(ok, l) := lenauto(v, ctx);
+		if(!ok || l.kind != Lpx && l.kind != Lauto && l.kind != Lcalc || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
+			return 0;
+		a := array[4] of {* => kw(Lauto)};
+		if(st.spadding != nil)
+			a[0:] = st.spadding;
+		a[sideof(nm)] = l;
+		st.spadding = a;
 	"scroll-target-group" =>
 		case id {
 		"none" => st.stgroup = 0;
@@ -13733,6 +13840,25 @@ copyprop(d, s: ref St, nm: string)
 	"appearance" => d.appearance = s.appearance;
 	"scroll-marker-group" => d.smgroup = s.smgroup;
 	"scroll-target-group" => d.stgroup = s.stgroup;
+	"scroll-snap-type" => d.snaptype = s.snaptype;
+	"content-visibility" => d.cvis = s.cvis;
+	"scroll-snap-align" => d.snapalign = s.snapalign;
+	"scroll-margin-top" or "scroll-margin-right" or "scroll-margin-bottom" or "scroll-margin-left" =>
+		a := array[4] of {* => 0};
+		if(d.smargin != nil)
+			a[0:] = d.smargin;
+		a[sideof(nm)] = 0;
+		if(s.smargin != nil)
+			a[sideof(nm)] = s.smargin[sideof(nm)];
+		d.smargin = a;
+	"scroll-padding-top" or "scroll-padding-right" or "scroll-padding-bottom" or "scroll-padding-left" =>
+		a := array[4] of {* => kw(Lauto)};
+		if(d.spadding != nil)
+			a[0:] = d.spadding;
+		a[sideof(nm)] = kw(Lauto);
+		if(s.spadding != nil)
+			a[sideof(nm)] = s.spadding[sideof(nm)];
+		d.spadding = a;
 	"accent-color" => d.accent = s.accent;
 	"caret-color" => d.caret = s.caret;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;

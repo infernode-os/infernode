@@ -16,6 +16,12 @@ tools/ref/wptgate.py --flaky tools/ref/baseline/wpt-flaky.txt \
 	tools/ref/baseline/wpt-results.txt.gz tmp/wpt/results.txt
 ```
 
+A test that needs a person's hand (`test_driver.click`, `bless`, and
+`Actions` of the pointer and the wheel) has one: `testdriver-vendor.js`
+asks wptrun for it, `tests/charonbatch.b` does it to the session
+(`clickat`, `hover`, `wheel`) and says when it is done. Keys are not
+typed.
+
 **The gate.** WPT is pinned: `wpt-commit` is the commit, `wpt-suites`
 the directories held to (about 14,000 reftests), `wpt-paths` what their
 tests load, and `wpt-fetch.sh` checks out exactly that (by the commit's

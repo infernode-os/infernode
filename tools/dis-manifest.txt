@@ -864,6 +864,7 @@ dis/tests/keyring_degenerate_test.dis
 dis/tests/keyring_sweep_test.dis
 dis/tests/layers_test.dis
 dis/tests/login_test.dis
+dis/tests/mermaid_charts_test.dis
 dis/tests/mermaid_flow_test.dis
 dis/tests/mnt_smallmsize_test.dis
 dis/tests/nan_test.dis

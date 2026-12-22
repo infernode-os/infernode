@@ -369,9 +369,7 @@ need their text on the following line (there is no one-line form), and
 when the text is several lines the backslashes that continue it are
 printed.
 .B c
-takes one address, and prints nothing when that address is
-.B $
-or absent.
+takes one address, not two.
 .PP
 .B G
 and
@@ -381,18 +379,11 @@ append with no newline between.
 .B s//x/
 with an empty expression replaces nothing.
 .PP
-With several input files
-.B $
-selects the last line of the first file and every line after it.
-.PP
 A blank before a semicolon, or after
 .BR s 's
 flags, is an error
 .RB ( "leftover junk" ).
 A semicolon between two addresses separates them as a comma does.
-.PP
-.B w
-files are not truncated: a shorter result leaves the old tail.
 .PP
 Input that does not end in a newline is given one.
 An option

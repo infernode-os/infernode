@@ -1,0 +1,314 @@
+#
+# shell.py -- sh(1), its loadable modules, test and expr.
+#
+
+from common import Case, Skip, kind, line, q, word
+
+
+def ansi(v):
+	v &= (1 << 64) - 1
+	return v - (1 << 64) if v >> 63 else v
+
+
+@kind
+def expr(r):
+	"""${expr}: 64-bit integers in reverse Polish, sh-expr(1)"""
+	return polish(r, "expr", ansi)
+
+
+@kind
+def mpexpr(r):
+	"""${expr} from mpexpr: integers of any size, sh-expr(1)"""
+	return polish(r, "mpexpr", lambda v: v)
+
+
+def polish(r, mod, ansi):
+	st, l = [], []
+
+	def num():
+		v = r.choice([0, 1, 2, 3, 10, -1, -7, 2147483647, -2147483648, 1 << 40, r.randint(-99, 99)] + [(1 << 90) + 7, -(1 << 90)] * (mod == "mpexpr"))
+		if r.random() < .15:
+			b = r.choice([2, 8, 16, 36])
+			d, x = "", abs(v)
+			while x or not d:
+				d = "0123456789abcdefghijklmnopqrstuvwxyz"[x % b] + d
+				x //= b
+			return v, ("-" if v < 0 else "") + "%dr%s" % (b, d)
+		return v, str(v)
+	bad = False
+	for _ in range(r.randint(1, 9)):
+		if len(st) < 2 or r.random() < .4:
+			v, s = num()
+			st.append(v)
+			l.append(s)
+			continue
+		op = r.choice(["+", "-", "x", "*", "/", "%", "and", "or", "xor", "~", "_", "<<", "shl", ">>", "=", "==", "eq", "!=", "neq",
+			">", "gt", "<", "lt", "<=", "le", ">=", "ge", "!", "not"])
+		l.append(op)
+		b = st.pop()
+		if op in ("~", "_", "!", "not"):
+			st.append({"~": ~b, "_": ansi(-b)}.get(op, int(b == 0)))
+			continue
+		a = st.pop()
+		if op in "/%" and b == 0:
+			bad = True
+			break
+		if op in ("<<", "shl", ">>") and not 0 <= b < 64:
+			return None
+		if op in "/%":
+			d = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+			st.append(ansi(d if op == "/" else a - d * b))
+			continue
+		st.append(ansi({"+": lambda: a + b, "-": lambda: a - b, "x": lambda: a * b, "*": lambda: a * b, "and": lambda: a & b,
+			"or": lambda: a | b, "xor": lambda: a ^ b, "<<": lambda: a << b, "shl": lambda: a << b, ">>": lambda: a >> b,
+			"=": lambda: a == b, "==": lambda: a == b, "eq": lambda: a == b, "!=": lambda: a != b, "neq": lambda: a != b,
+			">": lambda: a > b, "gt": lambda: a > b, "<": lambda: a < b, "lt": lambda: a < b, "<=": lambda: a <= b,
+			"le": lambda: a <= b, ">=": lambda: a >= b, "ge": lambda: a >= b}[op]()))
+	return Case("load %s; echo ${expr %s}" % (mod, " ".join(q(x) for x in l)),
+		want=None if bad else (" ".join(str(int(v)) for v in st) + "\n").encode(), ok=not bad)
+
+
+@kind
+def test(r):
+	"""test(1)'s expressions over strings, integers and files that are there or not"""
+	def e(d):
+		k = r.random()
+		if d and k < .2:
+			a, b = e(d - 1), e(d - 1)
+			return ["("] + a[0] + ["-a"] + b[0] + [")"], a[1] and b[1]
+		if d and k < .4:
+			a, b = e(d - 1), e(d - 1)
+			return ["("] + a[0] + ["-o"] + b[0] + [")"], a[1] or b[1]
+		if d and k < .5:
+			a = e(d - 1)
+			return ["!"] + a[0], not a[1]
+		k = r.randrange(5)
+		if k == 0:
+			a, b = r.choice(["a", "b", "", "é"]), r.choice(["a", "b", "", "é"])
+			return ([a, "=", b], a == b) if r.random() < .5 else ([a, "!=", b], a != b)
+		if k == 1:
+			a, b = r.choice([0, 1, 7, -1, -20, 100]), r.choice([0, 1, 7, -1, -20, 100])
+			o, v = r.choice([("-eq", a == b), ("-ne", a != b), ("-gt", a > b), ("-lt", a < b), ("-ge", a >= b), ("-le", a <= b)])
+			return [str(a), o, str(b)], v
+		if k == 2:
+			a = r.choice(["", "x"])
+			return (["-n", a], a != "") if r.random() < .5 else (["-z", a], a == "")
+		f = r.choice(["file", "empty", "dir", "none"])
+		o, v = r.choice([("-f", f in ("file", "empty")), ("-d", f == "dir"), ("-e", f != "none"), ("-s", f == "file"), ("-r", f != "none")])
+		if f == "dir" and o == "-s":
+			return ["-n", "x"], True
+		return [o, f], v
+	l, v = e(3)
+	return Case("test " + " ".join(q(x) for x in l), {"file": b"x", "empty": b"", "dir/": None}, ok=v)
+
+
+class Sh:
+	"""A small sh(1): random programs whose output the model knows."""
+
+	def __init__(self, r):
+		self.r = r
+		self.v = {}		# variables: lists
+		self.out = []
+		self.n = 0
+
+	def words(self, k=3):
+		"""(written, list)"""
+		r = self.r
+		s, l = [], []
+		for _ in range(r.randint(1, k)):
+			a, b = self.word()
+			s.append(a)
+			l += b
+		return " ".join(s), l
+
+	def word(self):
+		r = self.r
+		k = r.random()
+		names = list(self.v)
+		if names and k < .25:
+			n = r.choice(names)
+			return "$" + n, self.v[n]
+		if names and k < .33:
+			n = r.choice(names)
+			return "$#" + n, [str(len(self.v[n]))]
+		if names and k < .4:
+			n = r.choice(names)
+			return '$"' + n, [" ".join(self.v[n])]
+		if names and k < .5:
+			n = r.choice(names)
+			w = r.choice(["a", "é", "x.b"])
+			if self.v[n]:
+				return "$" + n + "^" + w, [x + w for x in self.v[n]]
+		if k < .56:
+			a = [word(r, 3, .1, 0) for _ in range(2)]
+			w = r.choice(["p", "q"])
+			return "(" + " ".join(a) + ")^" + w, [x + w for x in a]
+		w = word(r, 5, .08, .25)
+		if r.random() < .1:
+			w = r.choice(["", "a b", "it's", "''", "a\nb", "$x", "{}", "=", "`"])
+		return q(w), [w]
+
+	def glob(self, s):
+		"""a pattern of sh(1), and whether s matches it"""
+		r = self.r
+		p, i, ok = "", 0, True
+		while i < len(s):
+			c = s[i]
+			k = r.random()
+			if k < .15:
+				p += "?"
+			elif k < .3:
+				p += "*"
+				i += r.randint(0, len(s) - i)
+				continue
+			elif k < .35 and c.isalnum() and c.isascii():
+				p += "[" + r.choice(["a-z0-9", c, "x" + c]) + "]"
+				ok = ok and (True)
+				if p.endswith("[a-z0-9]"):
+					ok = ok and (c.isdigit() or c.islower())
+			elif k < .4:
+				p += "Q"
+				ok = False
+			elif not (c.isalnum() and c.isascii()):
+				p += "?"
+			else:
+				p += c
+			i += 1
+		if not ok and "*" in p:
+			raise Skip()
+		if r.random() < .1:
+			return p + "*", ok
+		return p, ok
+
+	def cond(self):
+		r = self.r
+		k = r.randrange(3)
+		if k == 0:
+			b = r.random() < .5
+			return ("{~ a a}" if b else "{~ a b}"), b
+		if k == 1:
+			s = word(r, 5, 0, 0)
+			p, ok = self.glob(s)
+			# as it stands where no file here can match it, or sh
+			# puts their names in its place
+			if p[0] in "*?[" or p[0] in "inoteu" or r.random() < .3:
+				p = q(p)
+			return "{~ %s %s}" % (q(s), p), ok
+		a, b = self.word(), self.word()
+		if len(a[1]) != 1 or len(b[1]) != 1 or any(c in b[1][0] for c in "*?[\\") or b[0][0] not in "'" and not b[1][0].isalnum():
+			return "{! {~ x y}}", True
+		return "{~ %s %s}" % (a[0], b[0]), a[1] == b[1]
+
+	def stmt(self, d):
+		r = self.r
+		self.n += 1
+		if self.n > 60:
+			raise Skip()
+		k = r.random()
+		if d == 0 or k < .4:
+			s, l = self.words()
+			if l and l[0] == "-n":
+				raise Skip()
+			self.out.append(" ".join(l) + "\n")
+			return r.choice(["echo %s", "{echo %s}", "echo %s | cat", "echo %s | cat | cat"]) % s
+		if k < .65:
+			n = r.choice(["u", "v", "w"])
+			s, l = self.words()
+			self.v[n] = l
+			return "%s=%s" % (n, s if s.startswith("(") and s.endswith(")") and s.count("(") == 1 else "(" + s + ")")
+		if k < .8:
+			c, v = self.cond()
+			save, o = dict(self.v), len(self.out)
+			a = self.block(d - 1)
+			if not v:
+				self.v, self.out = save, self.out[:o]
+			save, o = dict(self.v), len(self.out)
+			b = self.block(d - 1)
+			if v:
+				self.v, self.out = save, self.out[:o]
+			return "if %s %s %s" % (c, a, b)
+		if k < .92:
+			s, l = self.words()
+			w, x = self.words(2)
+			if "$i" in w:
+				raise Skip()
+			for i in l:
+				self.out.append(" ".join([i] + x) + "\n" if True else "")
+			if any(i == "-n" for i in l):
+				raise Skip()
+			return "for i in %s {echo $i %s}" % (s, w)
+		s, l = self.words()
+		t = " ".join(l) + "\n"
+		n = r.choice(["u", "v"])
+		self.v[n] = t.split()
+		return "%s=`{echo %s}" % (n, s)
+
+	def block(self, d):
+		return "{" + self.r.choice([";", "\n"]).join(self.stmt(d) for _ in range(self.r.randint(1, 3))) + "}"
+
+
+@kind
+def sh(r):
+	"""programs run as written, and again after sh has made text of them and
+	read it back: the two print the same"""
+	s = Sh(r)
+	try:
+		p = "\n".join(s.stmt(2) for _ in range(r.randint(1, 6)))
+	except Skip:
+		return None
+	w = "".join(s.out).encode()
+	if r.random() < .5:
+		return Case("load std\nu=();v=();w=()\n" + p, want=w)
+	return Case("load std\nu=();v=();w=()\nb={%s}\necho $b > text\n$b > o1\nc=\"{cat text}\n$c > o2\ncat o2\ncmp o1 o2" % p, want=w, ok=True)
+
+
+@kind
+def quote(r):
+	"""${quote} gives one line that reads back as the same list; echo gives
+	its words as they are"""
+	l = [r.choice([word(r, 8, .1, .5), line(r, punct=.4), "", "a\nb", " ", "it''s", "\\", "=x", "a\"b", "-n"]) for _ in range(r.randint(1, 5))]
+	return Case("load std; x=(%s); echo ${quote x $x} > t; (nil y)=${unquote \"{cat t}}; for i in $y {echo '<'^$i^'>'}" % " ".join(q(w) for w in l),
+		want="".join("<%s>\n" % w for w in l).encode(), ok=True)
+
+
+@kind
+def shstring(r):
+	"""sh-string(1)"""
+	s = line(r, 3)
+	cl = r.choice([" \t", "a-z", "^a-z", ":", "0-9", "xyz"])
+
+	def inn(c):
+		neg = cl[0] == "^"
+		b = cl[1:] if neg else cl
+		if "-" in b:
+			hit = b[0] <= c <= b[2]
+		else:
+			hit = c in b
+		return hit != neg
+
+	def split(l):
+		i = 0
+		while i < len(s) and not inn(s[i]):
+			i += 1
+		return [s[:i], s[i:]]
+	k = r.randrange(9)
+	a, b = r.randint(0, 12), r.randint(0, 12)
+	low = "".join(c.lower() if c.isascii() else c for c in s)
+	up = "".join(c.upper() if c.isascii() else c for c in s)
+	i = 0
+	while i < len(s) and inn(s[i]):
+		i += 1
+	j = len(s)
+	while j > 0 and not inn(s[j - 1]):
+		j -= 1
+	f = [""]
+	for c in s:
+		if inn(c):
+			f.append("")
+		else:
+			f[-1] += c
+	e, w = [("splitl %s %s" % (q(s), q(cl)), split(s)), ("splitr %s %s" % (q(s), q(cl)), [s[:j], s[j:]]),
+		("drop %s %s" % (q(s), q(cl)), [s[i:]]), ("take %s %s" % (q(s), q(cl)), [s[:i]]),
+		("tolower " + q(s), [low]), ("toupper " + q(s), [up]), ("len " + q(s), [str(len(s))]),
+		("slice %d %d %s" % (a, b, q(s)), [s[a:b] if a < b else ""]), ("fields %s %s" % (q(cl), q(s)), f)][k]
+	return Case("load std string; for i in ${%s} {echo '<'^$i^'>'}" % e, want="".join("<%s>\n" % x for x in w).encode(), ok=True)

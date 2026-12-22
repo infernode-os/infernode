@@ -61,6 +61,7 @@
 | [TUTORIAL-9P-SERVICE.md](TUTORIAL-9P-SERVICE.md) | **Worked tutorial** — design, build, test, and document a 9P service (`countfs`); every artifact ships in-tree |
 | [TESTING.md](TESTING.md) | Testing guide (unit tests, integration tests, CI) |
 | [NATIVE-FUZZING.md](NATIVE-FUZZING.md) | Fuzzing the native kernel (`tools/nativefuzz`) under QEMU and on a board, what it found and what is open |
+| [USERLAND-FUZZING.md](USERLAND-FUZZING.md) | Fuzzing the commands and libraries (`tools/cmdfuzz`): which matter most, what is done, found and next |
 | [SOAK.md](SOAK.md) | One soak runner for every Raspberry Pi (`tests/soak/`): design and how to run it |
 | [PERFORMANCE-SPECS.md](PERFORMANCE-SPECS.md) | Performance specifications and benchmarks |
 | [BENCHMARKS.md](BENCHMARKS.md) | Benchmark results (v1, v2, v3 suites) |

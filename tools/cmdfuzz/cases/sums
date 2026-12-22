@@ -1,0 +1,3 @@
+run	"sha1sum"
+in	"abc"
+out	"a9993e364706816aba3e25717850c26c9cd0d89d\n"

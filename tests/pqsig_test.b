@@ -102,14 +102,6 @@ state(msg: string): ref Keyring->DigestState
 	return kr->sha256(a, len a, nil, nil);
 }
 
-hex(a: array of byte): string
-{
-	s := "";
-	for(i := 0; i < len a; i++)
-		s += sys->sprint("%.2x", int a[i]);
-	return s;
-}
-
 
 # the certificate's text with one character of its signature changed
 # (to another character of base64, so that it is still a signature's text)

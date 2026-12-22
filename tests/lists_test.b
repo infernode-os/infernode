@@ -83,7 +83,6 @@ toupper(x: string): string
 
 startswitha(x: string): int { return len x > 0 && x[0] == 'a'; }
 notempty(x: string): int { return len x > 0; }
-islong(x: string): int { return len x > 3; }
 
 # ── reverse tests ────────────────────────────────────────────────────────────
 

@@ -905,12 +905,6 @@ exits(s: string)
 	exit;
 }
 
-assert(i: int)
-{
-	if(!i)
-		raise "assertion failed";
-}
-
 wrtentry(disk: ref Disk, entry: array of byte, active: int, ptype: int, xbase: big, lba: big, end: big): int
 {
 	pc: PCpart;

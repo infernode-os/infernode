@@ -168,19 +168,6 @@ init(ctxt : ref Context, args : list of string)
 dlock : ref Lock;
 dfd : ref Sys->FD;
 
-debug(s : string)
-{
-	if (dfd == nil) {
-		dfd = sys->create("/usr/jrf/xenith/debugmail", Sys->OWRITE, 8r600);
-		dlock = Lock.init();
-	}
-	if (dfd == nil)
-		return;
-	dlock.lock();
-	sys->fprint(dfd, "%s", s);	
-	dlock.unlock();
-}
-
 postnote(t : int, pid : int, note : string) : int
 {
 	fd := open("#p/" + string pid + "/ctl", OWRITE);
@@ -234,14 +221,6 @@ strchr(s : string, c : int) : int
 			return i;
 	return -1;
 } 
-
-strrchr(s : string, c : int) : int
-{
-	for (i := len s - 1; i >= 0; i--)
-		if (s[i] == c)
-			return i;
-	return -1;
-}
 
 strtoi(s : string) : (int, int)
 {

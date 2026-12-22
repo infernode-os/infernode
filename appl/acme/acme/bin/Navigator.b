@@ -189,13 +189,6 @@ max(x : int, y : int) : int
 	return y;
 }
 
-min(x : int, y : int) : int
-{
-	if (x < y)
-		return x;
-	return y;
-}
-
 columnate(win: ref Win, dlp : array of ref Dirlist, ndl : int)
 {
 	i, j, w, colw, mint, maxt, ncol, nrow: int;

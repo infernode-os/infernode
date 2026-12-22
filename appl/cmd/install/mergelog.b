@@ -172,14 +172,6 @@ update(db: ref Db, e: ref Entry, log: ref Entry)
 	e.update(log);
 }
 
-rev[T](l: list of T): list of T
-{
-	rl: list of T;
-	for(; l != nil; l = tl l)
-		rl = hd l :: rl;
-	return rl;
-}
-
 ensure[T](m: T, path: string)
 {
 	if(m == nil)
@@ -195,38 +187,6 @@ error(s: string)
 note(s: string)
 {
 	sys->fprint(sys->fildes(2), "applylog: note: %s\n", s);
-}
-
-warn(s: string)
-{
-	sys->fprint(sys->fildes(2), "applylog: warning: %s\n", s);
-	nerror++;
-}
-
-samestat(a: Sys->Dir, b: Sys->Dir): int
-{
-	# doesn't check permission/ownership, does check QTDIR/QTFILE
-	if(a.mode & Sys->DMDIR)
-		return (b.mode & Sys->DMDIR) != 0;
-	return a.length == b.length && a.mtime == b.mtime && a.qid.qtype == b.qid.qtype;	# TO DO: a.name==b.name?
-}
-
-samemeta(a: Sys->Dir, b: Sys->Dir): int
-{
-	return a.mode == b.mode && (!setuid || a.uid == b.uid) && (!setgid || a.gid == b.gid) && samestat(a, b);
-}
-
-bigof(s: string, base: int): big
-{
-	(b, r) := str->tobig(s, base);
-	if(r != nil)
-		error("cruft in integer field in log entry: "+s);
-	return b;
-}
-
-intof(s: string, base: int): int
-{
-	return int bigof(s, base);
 }
 
 dumpdb(db: ref Db)

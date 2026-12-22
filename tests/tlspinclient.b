@@ -142,15 +142,6 @@ hex(a: array of byte): string
 	return string s;
 }
 
-readfile(f: string): string
-{
-	b := readbin(f);
-	s := string b;
-	while(len s > 0 && s[len s - 1] == '\n')
-		s = s[0:len s - 1];
-	return s;
-}
-
 readbin(f: string): array of byte
 {
 	fd := sys->open(f, Sys->OREAD);

@@ -113,12 +113,6 @@ List.end(l: self ref List): array of Element
 	return a;
 }
 
-usage()
-{
-	sys->fprint(stderr, "Usage: wrap2list [ file ... ]\n");
-	exit;
-}
-
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;

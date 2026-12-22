@@ -1992,11 +1992,6 @@ cmapint(s: string, p: int): (int, int)
 	return (v, p);
 }
 
-strindex(s, t: string): int
-{
-	return strindexfrom(s, t, 0);
-}
-
 strindexfrom(s, t: string, from: int): int
 {
 	for(i := from; i + len t <= len s; i++)
@@ -6602,16 +6597,6 @@ parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 	}
 
 	return widths;
-}
-
-cmaplookup(entries: list of ref CMapEntry, cid: int): int
-{
-	for(; entries != nil; entries = tl entries){
-		e := hd entries;
-		if(cid >= e.lo && cid <= e.hi)
-			return e.unicode + (cid - e.lo);
-	}
-	return cid;
 }
 
 decodecidstr(s: string, e: ref FontMapEntry): string

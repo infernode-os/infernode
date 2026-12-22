@@ -545,12 +545,6 @@ Client.contains(c: self ref Client, p: Point): int
 	return 0;
 }
 
-r2s(r: Rect): string
-{
-	return string r.min.x + " " + string r.min.y + " " +
-			string r.max.x + " " + string r.max.y;
-}
-
 newwmcontext(): ref Wmcontext
 {
 	return ref Wmcontext(

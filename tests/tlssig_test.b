@@ -181,16 +181,6 @@ hexval(c: int): int
 	return c - 'A' + 10;
 }
 
-eq(a, b: array of byte): int
-{
-	if(a == nil || b == nil || len a != len b)
-		return 0;
-	for(i := 0; i < len a; i++)
-		if(a[i] != b[i])
-			return 0;
-	return 1;
-}
-
 copy(a: array of byte): array of byte
 {
 	b := array[len a] of byte;

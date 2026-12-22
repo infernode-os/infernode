@@ -305,15 +305,6 @@ exists(path: string): int
 	return ok >= 0;
 }
 
-writefile(path: string, data: string): int
-{
-	fd := sys->open(path, Sys->OWRITE);
-	if(fd == nil)
-		return -1;
-	b := array of byte data;
-	return sys->write(fd, b, len b);
-}
-
 validaccount(s: string): int
 {
 	if(s == "" || s == "." || s == "..")
@@ -326,13 +317,4 @@ validaccount(s: string): int
 		return 0;
 	}
 	return 1;
-}
-
-validnetwork(s: string): int
-{
-	case s {
-	"Ethereum Sepolia" or "Base Sepolia" or "Ethereum Mainnet" or "Base" =>
-		return 1;
-	}
-	return 0;
 }

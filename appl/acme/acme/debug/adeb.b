@@ -98,12 +98,6 @@ dbpid:		int;
 stderr: ref Sys->FD;
 plumbed := 0;
 
-badmodule(p: string)
-{
-	sys->fprint(sys->fildes(2), "deb: cannot load %s: %r\n", p);
-	raise "fail:bad module";
-}
-
 init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -713,12 +707,6 @@ freekids(): int
 		}
 	}
 	return r;
-}
-
-detachkids()
-{
-	for(kl := kids; kl != nil; kl = tl kl)
-		detachkid(hd kl);
 }
 
 detachkid(k: ref Kid)

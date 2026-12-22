@@ -98,13 +98,6 @@ readfile(path: string): string
 	return string buf[0:n];
 }
 
-strip(s: string): string
-{
-	while(len s > 0 && (s[len s - 1] == '\n' || s[len s - 1] == ' ' || s[len s - 1] == '\t'))
-		s = s[0:len s - 1];
-	return s;
-}
-
 hasprefix(s, pfx: string): int
 {
 	return len s >= len pfx && s[0:len pfx] == pfx;

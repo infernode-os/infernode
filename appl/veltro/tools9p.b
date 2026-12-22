@@ -529,15 +529,6 @@ provisioned(args: list of string, ready: chan of string)
 	init(nil, args);
 }
 
-# Look up tool path by name: the table's, or one the name space offers
-toolpath(name: string): string
-{
-	p := tablepath(name);
-	if(p == nil)
-		(p, nil) = foundtool(str->tolower(name));
-	return p;
-}
-
 tablepath(name: string): string
 {
 	lname := str->tolower(name);
@@ -1208,12 +1199,6 @@ execwritepaths(): list of string
 	paths = addpath(paths, "/lib/certs");
 	paths = addpath(paths, "/dis/veltro");
 	return paths;
-}
-
-# Check if any BoundPath has the given path string.
-boundpath_contains(path: string): int
-{
-	return findboundpath(path) != nil;
 }
 
 # Generate list of delegatable budget tools (newline-separated for /tool/budget)

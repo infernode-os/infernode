@@ -97,14 +97,6 @@ hex(s: string): string
 # "sk_test_nokey": wallet9p keeps a Stripe secret's text as given
 FAKESECRET: con "sk_test_nokey:cus_test1:pm_test1";
 
-count(s, sub: string): int
-{
-	c := 0;
-	for(i := 0; (k := find(s[i:], sub)) >= 0; i += k + len sub)
-		c++;
-	return c;
-}
-
 prefix(s, p: string): int
 {
 	return len s >= len p && s[0:len p] == p;

@@ -64,16 +64,6 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
-byteseq(a, b: array of byte): int
-{
-	if(len a != len b)
-		return 0;
-	for(i := 0; i < len a; i++)
-		if(a[i] != b[i])
-			return 0;
-	return 1;
-}
-
 readn(fd: ref Sys->FD, buf: array of byte, n: int): int
 {
 	tot := 0;

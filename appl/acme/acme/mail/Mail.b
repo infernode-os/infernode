@@ -138,19 +138,6 @@ init(ctxt : ref Context, argl : list of string)
 dlock : ref Lock;
 dfd : ref Sys->FD;
 
-debug(s : string)
-{
-	if (dfd == nil) {
-		dfd = sys->create("/usr/jrf/acme/debugmail", Sys->OWRITE, 8r600);
-		dlock = Lock.init();
-	}
-	if (dfd == nil)
-		return;
-	dlock.lock();
-	sys->fprint(dfd, "%s", s);	
-	dlock.unlock();
-}
-
 postnote(t : int, pid : int, note : string) : int
 {
 	fd := open("#p/" + string pid + "/ctl", OWRITE);

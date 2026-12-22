@@ -1963,13 +1963,6 @@ removetool(name: string)
 	redrawctx();
 }
 
-resolvegap(desc: string)
-{
-	writetofile(sys->sprint("%s/activity/%d/context/ctl", mountpt_g, actid_g), "gap resolve desc=" + safeattrtext(desc));
-	loadcontext();
-	redrawctx();
-}
-
 openpath(path: string)
 {
 	if(path == nil || path == "")
@@ -2369,14 +2362,6 @@ revbg(l: list of ref BgTask): list of ref BgTask
 revcat(l: list of ref CatalogEntry): list of ref CatalogEntry
 {
 	r: list of ref CatalogEntry;
-	for(; l != nil; l = tl l)
-		r = hd l :: r;
-	return r;
-}
-
-revstrlist(l: list of string): list of string
-{
-	r: list of string;
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;

@@ -45,26 +45,6 @@ checkbyte(name: string, got, expected: byte)
 	}
 }
 
-#
-# Real comparison via integer conversion.
-# sys->print("%g") is broken on ARM64 Linux — produces garbled output
-# for floating-point values. Work around by comparing via int conversion.
-# Scale to integer with given precision (e.g. scale=1000 for 3 decimal places).
-#
-checkreal_scaled(name: string, got, expected: real, scale: int)
-{
-	total++;
-	igot := int (got * real scale);
-	iexp := int (expected * real scale);
-	if (igot == iexp) {
-		passed++;
-	} else {
-		failed++;
-		sys->print("FAIL: %s: got %d, expected %d (scale %d)\n",
-			name, igot, iexp, scale);
-	}
-}
-
 checkreal_exact(name: string, got, expected: real)
 {
 	total++;

@@ -181,45 +181,6 @@ invQ_nintra(a: array of Pair, q: int, b: array of int)
 	}
 }
 
-yzero(v: array of byte, base: int)
-{
-	x := 0;
-	i := 8;
-	do {
-		n := base;
-		j := 8;
-		do
-			v[n++] = byte 0;
-		while (--j > 0);
-		base += width;
-	} while (--i > 0);
-}
-
-czero(v: array of byte, base: int)
-{
-	x := 0;
-	i := 8;
-	do {
-		n := base;
-		j := 8;
-		do
-			v[n++] = byte 128;
-		while (--j > 0);
-		base += w2;
-	} while (--i > 0);
-
-}
-
-blockzero(d: ref YCbCr)
-{
-	yzero(d.Y, ybase);
-	yzero(d.Y, ybase + 8);
-	yzero(d.Y, ybase + yskip);
-	yzero(d.Y, ybase + 8 + yskip);
-	czero(d.Cb, cbase);
-	czero(d.Cr, cbase);
-}
-
 ydistr(a: array of int, v: array of byte, base: int)
 {
 	x := 0;

@@ -750,15 +750,6 @@ progctl(pid: int, s: string)
 		sys->fprint(fd, "%s", s);
 }
 
-killgrp(pid: int)
-{
-	fd := sys->open(sys->sprint("#p/%d/ctl", pid), Sys->OWRITE);
-	if(fd == nil)
-		fd = sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
-	if(fd != nil)
-		sys->fprint(fd, "killgrp");
-}
-
 # the helpers below, with what they raise (a write on a closed pipe,
 # being killed) caught: expected, and not what is looked for
 quiet(fio: ref Sys->FileIO, lfd: ref FD, ex: (ref FD, string), r: ref Rng)

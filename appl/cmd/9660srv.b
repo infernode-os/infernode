@@ -505,11 +505,8 @@ Xfile:	adt {
 	create:	fn(nil: self ref Xfile, nil: string, nil: int, nil: int): string;
 	readdir:	fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
 	read:		fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
-	write:	fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
 	clunk:	fn(nil: self ref Xfile);
-	remove:	fn(nil: self ref Xfile): string;
 	stat:		fn(nil: self ref Xfile): (ref Sys->Dir, string);
-	wstat:	fn(nil: self ref Xfile, nil: ref Sys->Dir): string;
 };
 
 Oread, Owrite, Orclose: con 1<<iota;
@@ -858,19 +855,9 @@ Xfile.read(f: self ref Xfile, buf: array of byte, offset: int, count: int): (int
 	return (rcnt, nil);
 }
 
-Xfile.write(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string)
-{
-	return (-1, Eperm);
-}
-
 Xfile.clunk(f: self ref Xfile)
 {
 	f.ptr = nil;
-}
-
-Xfile.remove(nil: self ref Xfile): string
-{
-	return Eperm;
 }
 
 Xfile.stat(f: self ref Xfile): (ref Dir, string)
@@ -884,11 +871,6 @@ Xfile.stat(f: self ref Xfile): (ref Dir, string)
 		d.qid.qtype = QTDIR;
 	}
 	return (d, nil);
-}
-
-Xfile.wstat(nil: self ref Xfile, nil: ref Dir): string
-{
-	return Eperm;
 }
 
 Xfs.new(d: ref Device): ref Xfs

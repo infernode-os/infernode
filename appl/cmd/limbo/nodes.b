@@ -299,60 +299,6 @@ initable(v, n: ref Node, allocdep: int): int
 	return 0;
 }
 
-#
-# merge together two sorted lists, yielding a sorted list
-#
-elemmerge(e, f: ref Node): ref Node
-{
-	r := rock := ref Node;
-	while(e != nil && f != nil){
-		if(e.left.left.c.val <= f.left.left.c.val){
-			r.right = e;
-			e = e.right;
-		}else{
-			r.right = f;
-			f = f.right;
-		}
-		r = r.right;
-	}
-	if(e != nil)
-		r.right = e;
-	else
-		r.right = f;
-	return rock.right;
-}
-
-#
-# recursively split lists and remerge them after they are sorted
-#
-recelemsort(e: ref Node, n: int): ref Node
-{
-	if(n <= 1)
-		return e;
-	m := n / 2 - 1;
-	ee := e;
-	for(i := 0; i < m; i++)
-		ee = ee.right;
-	r := ee.right;
-	ee.right = nil;
-	return elemmerge(recelemsort(e, n / 2),
-			recelemsort(r, (n + 1) / 2));
-}
-
-#
-# sort the elems by index; wild card is first
-#
-elemsort(e: ref Node): ref Node
-{
-	n := 0;
-	for(ee := e; ee != nil; ee = ee.right){
-		if(ee.left.left.op == Owild)
-			ee.left.left.c = ref Const(big -1, 0.);
-		n++;
-	}
-	return recelemsort(e, n);
-}
-
 sametree(n1: ref Node, n2: ref Node): int
 {
 	if(n1 == n2)

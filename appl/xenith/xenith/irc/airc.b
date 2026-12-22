@@ -260,19 +260,6 @@ fixhostpt(w: ref Win, hostpt: int): int
 	return hostpt;
 }
 
-getdot(w: ref Win): (int, int, int)
-{
-	buf := array[24] of byte;
-
-	w.ctlwrite("addr=dot\n");
-	if(pread(w.addr, buf, 24, big 0) != 24)
-		return (-1, 0, 0);
-	(n, nil) := str->toint(string buf[:12], 10);
-	(m, nil) := str->toint(string buf[12:], 10);
-	if(debug)
-		sys->print("getdot: %d %d from %s \n", n, m, string buf);
-	return (0, n, m);
-}
 	
 
 doline(w: ref Win, name, line: string, q0, q1:int): int

@@ -128,12 +128,6 @@ kill(pid: int)
 }
 
 
-exists(f: string): int
-{
-	(ok, nil) := sys->stat(f);
-	return ok != -1;
-}
-
 user(): string
 {
 	u := readfile("/dev/user");

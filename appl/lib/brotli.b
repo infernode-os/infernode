@@ -402,13 +402,6 @@ Out: adt {
 	lim:	int;		# the most it may come to, else -1
 };
 
-put(o: ref Out, c: int)
-{
-	if(o.n >= len o.d)
-		grow(o, 1);
-	o.d[o.n++] = byte c;
-}
-
 # Room for k more bytes.  A caller that has no size to expect names a
 # limit, and the output is not grown past it: the size argument means
 # "exactly", so a stream of no stated length had no bound at all, and

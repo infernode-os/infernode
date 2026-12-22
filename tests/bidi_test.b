@@ -75,17 +75,6 @@ hex(s: string): int
 	return v;
 }
 
-join(a: array of int): string
-{
-	s := "";
-	for(i := 0; i < len a; i++) {
-		if(i > 0)
-			s += " ";
-		s += string a[i];
-	}
-	return s;
-}
-
 # BidiCharacterTest.txt: codepoints; dir; paragraph level; levels; order
 testConformance(t: ref T)
 {

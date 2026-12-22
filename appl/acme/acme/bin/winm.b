@@ -90,18 +90,6 @@ debuginit()
 	# dlock = Lock.init();
 }
 
-debugpr(nil : string)
-{
-	# fprint(debfd, "%s", s);
-}
-
-debug(nil : string)
-{
-	# dlock.lock();
-	# fprint(debfd, "%s", s);	
-	# dlock.unlock();
-}
-
 exec(cmd : string, argl : list of string)
 {
 	file := cmd;

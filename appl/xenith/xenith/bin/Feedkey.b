@@ -181,14 +181,6 @@ mainwin(w: ref Win)
 	exit;
 }
 
-reverse[T](l: list of T): list of T
-{
-	rl: list of T;
-	for(; l != nil; l = tl l)
-		rl = hd l :: rl;
-	return rl;
-}
-
 needy(fd: ref Sys->FD, needs: chan of list of ref Attr, acks: chan of int)
 {
 	if(Debug){

@@ -59,67 +59,6 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
-# Build a minimal valid CFF font program.
-# Contains: header, Name INDEX ("Test"), Top DICT, String INDEX (empty),
-# Global Subr INDEX (empty), CharStrings INDEX with 2 glyphs (.notdef + "A"),
-# Private DICT.
-makeminicff(): array of byte
-{
-	b: list of byte;
-
-	# Helper: append bytes
-	# We'll build a byte list and convert at the end
-
-	# CFF Header: major=1, minor=0, hdrSize=4, offSize=1
-	b = byte 1 :: b;	# offSize
-	b = byte 4 :: b;	# hdrSize
-	b = byte 0 :: b;	# minor
-	b = byte 1 :: b;	# major
-
-	# Name INDEX: 1 entry "Test"
-	# count=1, offSize=1, offsets=[1, 5], data="Test"
-	b = byte 5 :: b;	# offset[1] = 5 (end of "Test")
-	b = byte 1 :: b;	# offset[0] = 1 (start)
-	b = byte 1 :: b;	# offSize
-	b = byte 0 :: b;	# count high
-	b = byte 1 :: b;	# count low
-	b = byte 't' :: b;
-	b = byte 's' :: b;
-	b = byte 'e' :: b;
-	b = byte 'T' :: b;
-
-	# Top DICT INDEX: 1 entry
-	# We need to encode: CharStrings offset and Private size/offset
-	# These values depend on where things end up.
-	# For simplicity, hardcode offsets:
-	# Top DICT data: CharStrings at offset X, Private(size, offset) at Y
-	# We'll fill in offsets after computing them.
-
-	# Let's compute sizes:
-	# Header: 4 bytes
-	# Name INDEX: 5 (header) + 4 (data) = 9 bytes -> ends at 13
-	# Top DICT INDEX: variable
-	# String INDEX: 3 bytes (count=0, offSize implied)... actually just 2 bytes (count=0)
-	# Global Subr INDEX: 2 bytes (count=0)
-	# CharStrings INDEX: 2 (count) + 1 (offsize) + 3 (offsets) + data
-	# Private DICT: small
-
-	# Since computing exact offsets is complex, let's use a different approach:
-	# Build a known-good CFF with fixed offsets.
-	# Actually, for the test, let's just test module loading and basic API.
-	# If the CFF parser fails on our synthetic font, we'll test with
-	# a fallback approach.
-
-	# Reverse and convert to array
-	n := 0;
-	for(bl := b; bl != nil; bl = tl bl) n++;
-	result := array[n] of byte;
-	i := n - 1;
-	for(bl = b; bl != nil; bl = tl bl)
-		result[i--] = hd bl;
-	return result;
-}
-
 testModuleLoad(t: ref T)
 {
 	t.assert(outlinefont != nil, "outlinefont module loaded");

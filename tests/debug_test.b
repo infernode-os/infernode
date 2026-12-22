@@ -114,27 +114,6 @@ conter(p: ref Prog, c: chan of string)
 	c <-= p.cont();
 }
 
-# Wait for the Prog's next debug event, for at most ms.
-event(t: ref T, p: ref Prog, ms: int): string
-{
-	c := chan of string;
-	spawn waitevent(p, c);
-	tick := chan of int;
-	spawn timer(tick, ms);
-	alt{
-	e := <-c =>
-		return e;
-	<-tick =>
-		t.fatal(sys->sprint("no debug event in %d ms", ms));
-	}
-	return nil;
-}
-
-waitevent(p: ref Prog, c: chan of string)
-{
-	c <-= p.event();
-}
-
 timer(c: chan of int, ms: int)
 {
 	sys->sleep(ms);

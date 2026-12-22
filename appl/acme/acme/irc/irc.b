@@ -263,24 +263,6 @@ login(fullname: string, nicks: list of string, passwd: string): int
 	return 0;
 }
 
-printmopthread(s: string)
-{
-	sub := ref blankisub;
-	if(s == "mop")
-		sub.mop = 1;
-	else if(s == "snoop")
-		sub.snoop = 1;
-	else
-		return;
-	sub.ml = chan[10] of ref Imsg;
-	subchan <-= sub;
-	
-	for(;;){
-		m :=<- sub.ml;
-		print("mop: %s\n", imsgfmt(m));
-	}
-}
-
 mux()
 {
 	sub : list of ref Isub;

@@ -1093,11 +1093,6 @@ isnan(n: ref Node): int
 	return iscon(n) && maths->isnan(eval(n));
 }
 
-isinf(n: ref Node): int
-{
-	return iscon(n) && (v := eval(n)) == Infinity || v == -Infinity;
-}
-
 stat(scope: int): ref Node
 {
 	e1, e2, e3, e4: ref Node;
@@ -2010,15 +2005,6 @@ R2D(a: real): real
 	if(deg.val != 0.0)
 		a /= Pi/180.0;
 	return a;
-}
-
-side(n: ref Node): int
-{
-	if(n == nil)
-		return 0;
-	if(asop(n.op) || n.op == Ofun)
-		return 1;
-	return side(n.left) || side(n.right);
 }
 
 sametree(n1: ref Node, n2: ref Node): int

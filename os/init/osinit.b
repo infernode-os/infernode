@@ -2669,15 +2669,6 @@ ifcaddr(ifcno: string): string
 	return "none";
 }
 
-associated(): int
-{
-	(st, nil) := slurp("/net/ether1/ifstats");
-	for(i := 0; i + 11 <= len st; i++)
-		if(st[i:i+11] == "associated\n")
-			return 1;
-	return 0;
-}
-
 #
 # A whole small file, and whether it was there at all -- the two are
 # different questions and an empty file answers only the second.

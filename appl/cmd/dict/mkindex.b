@@ -101,28 +101,3 @@ init(nil: ref Draw->Context, argl: list of string)
 	bout.flush();
 	exit;
 }
-
-getentry(b: big): Entry
-{
-	dtop: big;
-	ans : Entry;
-	e := dict->nextoff(b+ big 1);
-	ans.doff = big b;
-	if(e < big 0) {
-		dtop = bdict.seek(big 0, 2);
-		if(b < dtop){
-			e = dtop;
-		}else{
-			err("couldn't seek to entry");
-			ans.start = nil;
-		}
-	}
-	n := int (e-b);
-	if(n != 0){
-		ans.start = array[n] of byte;
-		bdict.seek(big b, 0);
-		n = bdict.read(ans.start, n);
-		ans.start = ans.start[:n];
-	}
-	return ans;
-}

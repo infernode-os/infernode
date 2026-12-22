@@ -427,12 +427,3 @@ concat(argv: list of ref Listnode): string
 		s += " " + word(hd argv);
 	return s;
 }
-
-lockproc(c: chan of int)
-{
-	sys->pctl(Sys->NEWFD|Sys->NEWNS, nil);
-	for(;;){
-		c <-= 1;
-		<-c;
-	}
-}

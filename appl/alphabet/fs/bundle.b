@@ -62,15 +62,6 @@ run(nil: ref Draw->Context, r: ref Report,
 	return ref Value.Vf(f);
 }
 
-#bundle(r: ref Report, iob: ref Iobuf, c: Fschan): chan of string
-bundle(nil: ref Report, nil: ref Iobuf, nil: Fschan): chan of string
-{
-	return nil;
-#	sync := chan[1] of string;
-#	spawn bundleproc(c, sync, iob, r.start("bundle"));
-#	return sync;
-}
-
 bundleproc(c: Fschan, f: chan of ref Sys->FD, errorc: chan of string)
 {
 	f <-= nil;

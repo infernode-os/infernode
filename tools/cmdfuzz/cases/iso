@@ -1,0 +1,2 @@
+# An image is too long to keep here: this is so that CI runs the kind (cmdfuzz
+# -G), which met a listing that lost files in one case of three.

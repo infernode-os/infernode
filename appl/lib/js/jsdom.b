@@ -224,10 +224,12 @@ page1(h: ref Js->Host): string
 			ev.reply <-= hook("event", array[] of {strv("submit"), num(real ev.form), num(real ev.submitter), undef, undef});
 		Key =>
 			ev.reply <-= hook("event", array[] of {strv("key"), num(real ev.node), undef, undef, num(real ev.key)});
+		Move =>
+			hook("event", array[] of {strv("move"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
 		Resize =>
 			hook("event", array[] of {strv("resize"), undef, undef, undef, undef});
 		Scroll =>
-			hook("event", array[] of {strv("scroll"), undef, undef, undef, undef});
+			hook("event", array[] of {strv("scroll"), num(real ev.node), undef, undef, undef});
 		}
 	id := <-timerc =>
 		hook("timer", array[] of {num(real id)});
@@ -737,7 +739,10 @@ domnatives(): int
 	method(o, "loaded", 0, dn_loaded);
 	method(o, "focus", 1, dn_focus);
 	method(o, "textrects", 2, dn_textrects);
+	method(o, "nodeat", 2, dn_nodeat);
+	method(o, "rects", 1, dn_rects);
 	value(o, "url", strv(tojs(pgh.url)));
+	value(o, "quirks", bool(pgh.doc.quirks == 1));
 	return o;
 }
 
@@ -1314,6 +1319,27 @@ dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
 	if(cw < 0)
 		return null;	# (sx is negative scrolled from a right-hand origin: rtl)
 	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
+}
+
+# nodeat(x, y): the element at a point of the page, 0 for none
+dn_nodeat(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(pgh.nodeat == nil)
+		return inum(0);
+	return inum(pgh.nodeat(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1))));
+}
+
+# rects(n): the element's boxes, four numbers each
+dn_rects(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	v: array of int;
+	if(pgh.rects != nil)
+		v = pgh.rects(pgh.id, x);
+	r := array[len v] of V;
+	for(i := 0; i < len v; i++)
+		r[i] = inum(v[i]);
+	return objv(arrayof(r));
 }
 
 dn_now(nil: V, nil, nil: int, nil: V, nil: int): V

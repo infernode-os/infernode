@@ -360,6 +360,12 @@ changedfrom(d: ref Doc, n: int)
 		kidschanged(d, d.nodes[n].parent, n);
 }
 
+statechanged(d: ref Doc, n: int)
+{
+	d.gen++;
+	changedfrom(d, n);
+}
+
 Doc.attachshadow(d: self ref Doc, host, root: int)
 {
 	for(l := d.shadows; l != nil; l = tl l)

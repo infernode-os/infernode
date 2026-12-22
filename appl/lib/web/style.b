@@ -284,7 +284,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 	csalias = nil;
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -588,6 +588,7 @@ scopeuses(idx: ref Index, l: array of ref Sel)
 {
 	for(i := 0; i < len l; i++) {
 		idx.sibs |= selsibs(l[i]);
+		hoverrules(idx, l[i]);
 		if(selhas(l[i]))
 			idx.hashas = 2;
 	}
@@ -2142,6 +2143,114 @@ hasonsubject(x: ref Simple): int
 	return 1;
 }
 
+# Where a rule's :hover is: the compounds with one, less what asks it.
+# An element entered or left that matches none of them has the styles it
+# had, and so has everything else (hovered).
+hoverrules(idx: ref Index, s: ref Sel)
+{
+	for(k := 0; k < len s.parts; k++) {
+		c := s.parts[k];
+		rest: list of ref Simple;
+		found := 0;
+		for(i := 0; i < len c; i++) {
+			x := c[i];
+			if(!simplehover(x)) {
+				rest = x :: rest;
+				continue;
+			}
+			# inside a :has(), or on an ancestor in an :is(): of other
+			# elements than the compound's
+			for(j := 0; j < len x.sub; j++)
+				if(x.name == "has" || len x.sub[j].parts > 1)
+					hoverrules(idx, x.sub[j]);
+			if(x.name != "has")
+				found = 1;
+		}
+		if(found)
+			idx.hovers = listsimple(rest) :: idx.hovers;
+	}
+}
+
+simplehover(x: ref Simple): int
+{
+	if(x.kind != Css->Spseudo)
+		return 0;
+	if(x.name == "hover")
+		return 1;
+	for(j := 0; j < len x.sub; j++)
+		for(k := 0; k < len x.sub[j].parts; k++) {
+			c := x.sub[j].parts[k];
+			for(i := 0; i < len c; i++)
+				if(simplehover(c[i]))
+					return 1;
+		}
+	return 0;
+}
+
+hovered(d: ref Doc, s: ref Styles, env: ref Env, old, new: int): list of int
+{
+	if(old == new || s == nil || s.idx == nil)
+		return nil;
+	m := matcher(d, env);
+	idxs := (d.root(), s.idx, m) :: nil;
+	if(d.shadows != nil) {
+		m.flat = dom->flat(d);
+		if(m.flat != nil)
+			for(l := scopeindexes(d, m.flat, s, env); l != nil; l = tl l) {
+				(n, idx, nil) := hd l;
+				if(idx != nil)
+					idxs = (n, idx, nil) :: idxs;
+			}
+	}
+	any := 0;
+	for(t := idxs; t != nil; t = tl t)
+		any |= (hd t).t1.hovers != nil;
+	if(!any)
+		return nil;
+	r: list of int;
+	for(k := 0; k < 2; k++) {
+		(from, other) := (new, old);
+		if(k)
+			(from, other) = (old, new);
+		for(n := from; n != 0; n = composedparent(d, n)) {
+			if(n >= d.n || d.nodes[n].kind != Dom->Element)
+				continue;
+			if(other != 0 && composedcontains(d, n, other))
+				break;	# (it and its ancestors are over both)
+			for(t = idxs; t != nil; t = tl t)
+				if(hoveranchor(d, m, hd t, n)) {
+					r = n :: r;
+					break;
+				}
+		}
+	}
+	return r;
+}
+
+# n's parent; a shadow root's, its host
+composedparent(d: ref Doc, n: int): int
+{
+	p := d.nodes[n].parent;
+	if(p == 0)
+		for(l := d.shadows; l != nil; l = tl l)
+			if((hd l).t1 == n)
+				return (hd l).t0;
+	return p;
+}
+
+# whether n can be the element of one of an index's :hover; one of a
+# shadow tree's own is taken to be if its scope has any
+hoveranchor(nil: ref Doc, m: ref M, x: (int, ref Index, ref M), n: int): int
+{
+	(nil, idx, own) := x;
+	if(own == nil)
+		return idx.hovers != nil;
+	for(l := idx.hovers; l != nil; l = tl l)
+		if(len hd l == 0 || compound(m, hd l, n))
+			return 1;
+	return 0;
+}
+
 # Where a rule's :has() is: the compounds with one, less it, kept as the
 # elements whose :has() a change can turn (restyle); a :has() elsewhere
 # (deeper in another selector), or a compound of nothing else, makes
@@ -2272,6 +2381,7 @@ selsibs(s: ref Sel): int
 addentry(idx: ref Index, e: ref Entry)
 {
 	idx.sibs |= selsibs(e.sel);
+	hoverrules(idx, e.sel);
 	if(idx.hashas != 2 && selhas(e.sel)) {
 		idx.hashas = 1;
 		hasanchors(idx, e.sel);
@@ -3215,7 +3325,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"visited" =>
 		return visitmode && islink(nd) && selflink(d, n) && seenlink(d, n);
 	"hover" =>
-		return contains(d, n, m.env.hover);
+		return composedcontains(d, n, m.env.hover);
 	"active" =>
 		return contains(d, n, m.env.active);
 	"focus" or "focus-visible" =>
@@ -4531,7 +4641,7 @@ St.new(): ref St
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
-		0, nil, nil, 0, 0);
+		0, nil, nil, 0, 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4593,6 +4703,7 @@ inherit(p: ref St): ref St
 	s.fvalt = p.fvalt;
 	s.ffs = p.ffs;
 	s.langover = p.langover;
+	s.fontpalette = p.fontpalette;
 	s.fontvars = p.fontvars;
 	s.wordspacing = p.wordspacing;
 	s.wsabs = p.wsabs;
@@ -4664,7 +4775,7 @@ isinherited(nm: string): int
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
-	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "image-orientation" or "block-ellipsis" or
+	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "block-ellipsis" or
 	"font-size-adjust" or "math-depth" or "math-style" =>
 		return 1;
 	}
@@ -7920,6 +8031,24 @@ integer(v: array of ref Tok, ctx: ref Ctx): (int, int)
 	return (1, clampint(math->floor(n + 0.5)));
 }
 
+wholenum(v: array of ref Tok): (int, int)
+{
+	return integer(v, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
+}
+
+blendmodes := array[] of {
+	"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+	"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
+};
+
+blendmode(s: string): int
+{
+	for(i := 0; i < len blendmodes; i++)
+		if(blendmodes[i] == s)
+			return i;
+	return -1;
+}
+
 clampint(n: real): int
 {
 	if(n >= 2147483647.0)
@@ -8296,6 +8425,50 @@ featuretag(s: string): int
 		if(s[i] < 16r20 || s[i] > 16r7E)
 			return 0;
 	return 1;
+}
+
+# whether t is a palette-mix() (Fonts 4 §9.1): a color-mix() of
+# palettes, each normal, light, dark, a rule's name or another mix, a
+# percentage before or after it
+palettemix(t: ref Tok): int
+{
+	if(lower(t.s) != "palette-mix")
+		return 0;
+	n := 0;
+	st := 0;
+	for(i := 0; i <= len t.kids; i++) {
+		if(i < len t.kids && t.kids[i].kind != Kcomma)
+			continue;
+		x := nows(t.kids[st:i]);
+		if(st == 0 && len x > 1 && x[0].kind == Kident && lower(x[0].s) == "in") {
+			st = i + 1;
+			continue;
+		}
+		st = i + 1;
+		(pal, pct) := (0, 0);
+		for(j := 0; j < len x; j++)
+			if(x[j].kind == Kident) {
+				case lower(x[j].s) {
+				"normal" or "light" or "dark" =>
+					;
+				* =>
+					if(len x[j].s < 3 || x[j].s[0:2] != "--")
+						return 0;
+				}
+				pal++;
+			} else if(x[j].kind == Kfunction && lower(x[j].s) == "palette-mix") {
+				if(!palettemix(x[j]))
+					return 0;
+				pal++;
+			} else if(x[j].kind == Kpercent || x[j].kind == Kfunction)
+				pct++;
+			else
+				return 0;
+		if(pal != 1 || pct > 1)
+			return 0;
+		n++;
+	}
+	return n > 0;
 }
 
 # ---- colours (CSS Color 4) ----
@@ -9605,6 +9778,7 @@ alias(nm: string): string
 	"-webkit-appearance" or "-moz-appearance" => return "appearance";
 	"-webkit-flex" => return "flex";
 	"-webkit-box-shadow" => return "box-shadow";
+	"-webkit-box-decoration-break" => return "box-decoration-break";
 	"-webkit-border-radius" => return "border-radius";
 	"-webkit-transform" => return "transform";
 	"-webkit-mask" => return "mask";
@@ -9751,7 +9925,7 @@ allprops := array[] of {
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
 	"letter-spacing", "word-spacing", "font-variant", "text-decoration-style", "text-decoration-color",
 	"list-style-type", "list-style-position", "list-style-image", "background-repeat", "background-position",
-	"background-size", "background-attachment", "background-origin", "background-clip",
+	"background-size", "background-attachment", "background-origin", "background-clip", "background-blend-mode",
 	"outline-width", "outline-style", "outline-color", "outline-offset",	# (all: initial takes a focus ring away: text-overflow-ellipsis-editing-input)
 };
 
@@ -11164,13 +11338,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"mix-blend-mode" =>
-		# painted as normal; any other blend groups what is under it
-		if(id == "normal")
-			st.ctx &= ~SCblend;
-		else if(id != nil)
-			st.ctx |= SCblend;
-		else
+		bm := blendmode(id);
+		if(bm < 0)
 			return 0;
+		st.blend = bm;
+		st.ctx &= ~SCblend;
+		if(bm != BMnormal)
+			st.ctx |= SCblend;
 	"container-type" =>
 		case id {
 		"normal" => st.cqtype = 0;
@@ -11411,7 +11585,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.bgexpr = v;	# currentcolor in a function: the computed value keeps it (Color 5 §4.1)
 	"background-image" or "background-repeat" or "background-position" or "background-size" or
 	"background-attachment" or "background-origin" or "background-clip" or "background-position-x" or
-	"background-position-y" =>
+	"background-position-y" or "background-blend-mode" =>
 		return bglonghand(st, nm, v, ctx);
 	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
 		return masklonghand(st, nm, v, ctx);
@@ -11841,6 +12015,22 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"auto" => st.noopsz = 0;
 		* => return 0;
 		}
+	"font-palette" =>
+		x := nows(v);
+		if(len x == 1 && x[0].kind == Kfunction && palettemix(x[0])) {
+			st.fontpalette = css->tostring(x);
+			return 1;
+		}
+		if(len x != 1 || x[0].kind != Kident)
+			return 0;
+		case id {
+		"normal" =>	st.fontpalette = nil;
+		"light" or "dark" =>	st.fontpalette = id;
+		* =>
+			if(len x[0].s < 3 || x[0].s[0:2] != "--")
+				return 0;
+			st.fontpalette = x[0].s;
+		}
 	"font-language-override" =>
 		x := nows(v);
 		if(id == "normal")
@@ -11956,6 +12146,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"column" or "always" => st.brkcol |= bit;
 		"auto" or "avoid" or "avoid-page" or "page" or "left" or "right" or "recto" or "verso" or "avoid-column" or "region" or "avoid-region" =>
 			st.brkcol &= ~bit;
+		* => return 0;
+		}
+	"box-decoration-break" =>
+		case id {
+		"slice" => st.wbox &= ~WBclone;
+		"clone" => st.wbox |= WBclone;
 		* => return 0;
 		}
 	"wrap-inside" =>
@@ -13040,8 +13236,8 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		if(d != nil)
 			r[k] = ref *d[k % len d];
 		else
-			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
-		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
+			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
+		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
 		if(s != nil)
 			f = s[k % len s];
 		b := r[k];
@@ -13055,6 +13251,7 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		"background-attachment" => b.attfixed = f.attfixed; b.attlocal = f.attlocal;
 		"background-origin" => b.origin = f.origin;
 		"background-clip" => b.clip = f.clip;
+		"background-blend-mode" => b.blend = f.blend;
 		}
 	}
 	return r;
@@ -13076,7 +13273,7 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 		if(st.bg != nil)
 			nb[k] = ref *st.bg[k % len st.bg];	# the lists set so far repeat
 		else
-			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0);
+			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
 	}
 	st.bg = nb;
 	layers := array[n] of array of ref Tok;
@@ -13164,6 +13361,10 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 					b.sizey = l;
 				}
 			}
+		"background-blend-mode" =>
+			if(len x != 1 || x[0].kind != Kident || (bm := blendmode(lower(x[0].s))) < 0 || bm == BMplus)
+				return 0;
+			b.blend = bm;
 		"background-attachment" =>
 			b.attfixed = lower(x[0].s) == "fixed";
 			b.attlocal = lower(x[0].s) == "local";
@@ -13348,7 +13549,7 @@ copyprop(d, s: ref St, nm: string)
 	"opacity" => d.opacity = s.opacity;
 	"filter" => d.filter = s.filter;
 	"isolation" => d.ctx = d.ctx & ~SCisolate | s.ctx & SCisolate;
-	"mix-blend-mode" => d.ctx = d.ctx & ~SCblend | s.ctx & SCblend;
+	"mix-blend-mode" => d.ctx = d.ctx & ~SCblend | s.ctx & SCblend; d.blend = s.blend;
 	"clip-path" =>
 		d.ctx = d.ctx & ~SCclippath | s.ctx & SCclippath;
 		d.clipinset = s.clipinset;
@@ -13371,7 +13572,7 @@ copyprop(d, s: ref St, nm: string)
 		d.bgexpr = s.bgexpr;
 	"background-image" or "background-repeat" or "background-position" or "background-size" or
 	"background-attachment" or "background-origin" or "background-clip" or
-	"background-position-x" or "background-position-y" =>
+	"background-position-x" or "background-position-y" or "background-blend-mode" =>
 		d.bg = bgcopy(d.bg, s.bg, nm);
 	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
 		d.mask = s.mask;
@@ -13433,6 +13634,7 @@ copyprop(d, s: ref St, nm: string)
 	"math-style" => d.mathcompact = s.mathcompact;
 	"font-feature-settings" => d.ffs = s.ffs;
 	"font-language-override" => d.langover = s.langover;
+	"font-palette" => d.fontpalette = s.fontpalette;
 	"font-variation-settings" => d.fontvars = s.fontvars;
 	"word-spacing" =>
 		d.wsabs = s.wsabs;
@@ -13454,6 +13656,7 @@ copyprop(d, s: ref St, nm: string)
 		d.keepall = d.keepall & 7 | s.keepall & ~7;
 		wrapany(d);
 	"wrap-inside" => d.wrapavoid = s.wrapavoid;
+	"box-decoration-break" => d.wbox = d.wbox & ~WBclone | s.wbox & WBclone;
 	"break-inside" or "page-break-inside" => d.brkavoid = s.brkavoid;
 	"break-before" => d.brkcol = d.brkcol & ~1 | s.brkcol & 1;
 	"break-after" => d.brkcol = d.brkcol & ~2 | s.brkcol & 2;
@@ -13692,8 +13895,15 @@ hints(d: ref Doc, n: int): list of ref Decl
 		"right" => s += "margin-right:0;";
 		}
 	Dom->Tdiv or Dom->Tp or Dom->Th1 or Dom->Th2 or Dom->Th3 or Dom->Th4 or Dom->Th5 or
-	Dom->Th6 or Dom->Tcaption or Dom->Tlegend =>
+	Dom->Th6 or Dom->Tcaption =>
 		s += alignhint(d, n);
+	Dom->Tlegend =>
+		# the legend itself is moved, not its text (HTML §15.3.13)
+		case lower(d.attr(n, "align")) {
+		"left" => s += "justify-self:left;";
+		"right" => s += "justify-self:right;";
+		"center" => s += "justify-self:center;";
+		}
 	Dom->Tul or Dom->Tol or Dom->Tli =>
 		if((t := d.attr(n, "type")) != nil)
 			case t {

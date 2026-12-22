@@ -27,7 +27,9 @@ Layout: module
 	# (node, Osized, height) is an <iframe> with frame-sizing whose
 	# document asked to be sized by its content: its natural height in
 	# pixels, as decimal text.
-	Oimage, Odoc, Osized: con 1+iota;
+	# (0, Obroken, url) is a picture that cannot be shown: an <img> of
+	# it is its alt text, inline.
+	Oimage, Odoc, Osized, Obroken: con 1+iota;
 	setobjects:	fn(objs: list of (int, int, string));
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the
@@ -160,16 +162,18 @@ Layout: module
 	lay:	fn(root: ref Box, width, height: int);
 	paint:	fn(root: ref Box, dst: ref Draw->Image, origin: Draw->Point, clip: Draw->Rect);
 	height:	fn(root: ref Box): int;		# the page's height, for scrolling
+	width:	fn(root: ref Box): (int, int);	# how far it reaches across, and whether the user may scroll there (overflow-x: hidden on the root: only its scripts)
 	pinned:	fn(root: ref Box): int;		# 1 if a box stays where it is in the window as the page scrolls (fixed, sticky)
-	# the viewport's sticky boxes where the page scrolled to y shows them,
+	# the viewport's sticky boxes where the page scrolled to x, y shows them,
 	# for measuring; and put back as laid out
-	stickscroll:	fn(y: int);
+	stickscroll:	fn(x, y: int);
 	unstick:	fn();
 	# text by its nodes, (text node, from, to) or (element, 0, 0) for a
 	# replaced one: where it is drawn, a rectangle a line; and painted
 	# selected by the next paint (nil: none)
 	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int));
+	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	discard:	fn(old, new: ref Box);	# the tree a build replaced (new: what replaced it, nil for none), cut loose so that it is freed now
@@ -181,6 +185,7 @@ Layout: module
 	# its scroll size (CSSOM View's scrollWidth and scrollHeight)
 	setscrolls:	fn(l: list of (int, int, int));
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled

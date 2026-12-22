@@ -113,6 +113,15 @@ OutlineFont: module {
 				   dst: ref Draw->Image, x, y: real,
 				   src: ref Draw->Image);
 
+		# Colour (COLR version 0, CPAL).  layers() gives the glyphs gid
+		# is drawn as, the first underneath, each with its entry in
+		# the palette (16rFFFF: the text's own colour); nil where it
+		# is drawn as itself.  palettes() gives the font's palettes,
+		# RGBA, and CPAL version 1's type of each (bit 0: for a light
+		# background, 1: for a dark one).
+		layers:	fn(f: self ref Face, gid: int): array of (int, int);
+		palettes:	fn(f: self ref Face): (array of array of int, array of int);
+
 		# A glyph's name (CFF, Type 1), or nil; the glyph with a
 		# name, or -1.
 		glyphname:	fn(f: self ref Face, gid: int): string;

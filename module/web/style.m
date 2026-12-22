@@ -77,7 +77,7 @@ Style: module
 	Ovisible, Ohidden, Oclip, Oscroll, Oauto: con iota;	# overflow
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
-	WBbox, WBvert, WBclamp, WBclampht, WBdiscard, WBcollapse: con 1 << iota;
+	WBbox, WBvert, WBclamp, WBclampht, WBdiscard, WBcollapse, WBclone: con 1 << iota;
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
@@ -119,7 +119,7 @@ Style: module
 	};
 
 	# what else makes a box a stacking context (St.ctx)
-	SCisolate, SCblend, SCclippath, SCwillchange: con 1 << iota;
+	SCisolate, SCblend, SCclippath, SCwillchange, SCgroup: con 1 << iota;	# SCgroup is layout's: a context painted apart, as something in it blends
 
 	# the colour spaces colours mix in (Color 4 §12), and how a hue goes round
 	CSsrgb, CSsrgblinear, CSoklab, CSoklch, CSlab, CSlch, CShsl, CShwb, CSxyz, CSxyzd50: con iota;
@@ -140,7 +140,11 @@ Style: module
 		clip, origin:	int;	# BOXborder etc.
 		attfixed:	int;	# background-attachment: fixed
 		attlocal:	int;	# background-attachment: local
+		blend:	int;	# background-blend-mode (BMnormal ...)
 	};
+	# blend modes (Compositing 1 §10), the last mix-blend-mode's alone
+	BMnormal, BMmultiply, BMscreen, BMoverlay, BMdarken, BMlighten, BMdodge, BMburn,
+	BMhardlight, BMsoftlight, BMdifference, BMexclusion, BMhue, BMsaturation, BMcolor, BMluminosity, BMplus: con iota;
 	Rrepeat, Rnorepeat, Rspace, Rround: con iota;
 
 	# border-image (Backgrounds 3 §6)
@@ -326,7 +330,7 @@ Style: module
 		langover:	string;	# font-language-override: an OpenType language system tag, four characters ("TRK "); nil for normal
 		uamargin:	int;	# 1: margin-top, 2: margin-bottom is the UA style sheet's (quirks mode drops them at a body's or cell's edge)
 		clamp:	int;	# line-clamp, -webkit-line-clamp: the lines kept, 0 none
-		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's, WBclampht its count is with auto (a height clamps too), WBdiscard continue: discard, WBcollapse continue: collapse
+		wbox:	int;	# WBbox display: -webkit-box, WBvert -webkit-box-orient: vertical, WBclamp clamp is line-clamp's, WBclampht its count is with auto (a height clamps too), WBdiscard continue: discard, WBcollapse continue: collapse, WBclone box-decoration-break: clone
 		ellipsistext:	string;	# text-overflow: <string>, the ellipsis's text in its place
 		clipmargin:	int;	# overflow-clip-margin: how far past its box overflow: clip clips, px
 		clipbox:	int;	# overflow-clip-margin: the box that is from, CBpadding, CBcontent or CBborder
@@ -366,6 +370,8 @@ Style: module
 		selst:	cyclic ref St;	# its ::selection's, or the nearest ancestor's, nil for none (Pseudo 4 §3.6)
 		mathdepth:	int;	# math-depth (MathML Core §4), by which font-size: math scales
 		mathcompact:	int;	# math-style: compact
+		blend:	int;	# mix-blend-mode (BMnormal ...)
+		fontpalette:	string;	# font-palette (inherited): nil for normal, "light", "dark" or an @font-palette-values rule's name
 
 		new:	fn(): ref St;		# initial values
 	};
@@ -400,6 +406,7 @@ Style: module
 		props:	list of ref Prop;	# @property registrations, the last first
 		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
+		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
 	};
 	Entry: adt {
 		sel:	ref Css->Sel;
@@ -447,6 +454,9 @@ Style: module
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
+	# the elements whose styles may differ, or others' by them, once the
+	# pointer is over node new and not over old (Env.hover; 0: none)
+	hovered:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, old, new: int): list of int;
 	restyle:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Computed;	# compute's, from prev and what d says changed since (Doc.changed)
 	match:	fn(d: ref Dom->Doc, n: int, sel: ref Css->Sel, env: ref Env, scope: int): int;	# scope: the :scope element, or 0 for the root
 	# a document shown no more: what was kept to answer about it (the
@@ -455,6 +465,7 @@ Style: module
 	mediamatch:	fn(q: array of ref Css->Tok, env: ref Env): int;
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
+	wholenum:	fn(v: array of ref Css->Tok): (int, int);	# (ok, an <integer>, a calculation's rounded)
 	colorin:	fn(v: array of ref Css->Tok, cur: int): (int, int);	# the same, currentcolor in a function of it cur
 	# two colours mixed f of the way in a colour space, a hue going round
 	# as asked; a space's and a hue method's names (-1 unknown); whether

@@ -1283,12 +1283,25 @@ ecom(src: Src, nto, n: ref Node): ref Node
 	Oarray =>
 		if(left.addable >= Rcant)
 			(left, tleft) = eacom(left, nto);
+		#
+		# the new array is in place before its elements are
+		# computed, and they can want what was there:
+		# a = array[] of {a[1], a[0]} read the new one, zeros.
+		# So where they name the destination, or a call among
+		# them can reach it, it is built in a temporary.
+		#
+		dst := nto;
+		if(right != nil && (nto.op != Oname || tupaliased(nto, right) || globalcall(nto, right)))
+			dst = tright = talloc(n.ty, nil);
 		if(arrayz)
-			genrawop(esrc(src, left.src, nto), INEWAZ, left, mktn(n.ty.tof), nto);
+			genrawop(esrc(src, left.src, nto), INEWAZ, left, mktn(n.ty.tof), dst);
 		else
-			genrawop(esrc(src, left.src, nto), INEWA, left, mktn(n.ty.tof), nto);
+			genrawop(esrc(src, left.src, nto), INEWA, left, mktn(n.ty.tof), dst);
 		if(right != nil)
-			arraycom(nto, right);
+			arraycom(dst, right);
+		if(dst != nto)
+			genmove(src, Mas, n.ty, dst, nto);
+		tfree(tright);
 		tfree(tleft);
 	Oslice =>
 		tn := right.right;

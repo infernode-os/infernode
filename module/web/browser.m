@@ -51,10 +51,11 @@ Browser: module
 		url:	string;
 		title:	string;
 		status:	string;	# "", "loading <url>", "loading images <url>", "done", "error <msg>"
-		back, fwd:	list of (string, int);	# the pages before and after, each with where its view was
+		back, fwd:	list of (string, Draw->Point);	# the pages before and after, each with where its view was
 		width, height:	int;
 		scroll:	int;	# where the last navigation asks the view to be (a #fragment, or where Back left it)
-		at:	int;	# where the view shows the page from (viewing)
+		scrollx:	int;	# and across
+		at:	Draw->Point;	# where the view shows the page from (viewing)
 		gen:	int;
 		lk:	chan of int;
 		listeners:	list of chan of string;
@@ -88,11 +89,11 @@ Browser: module
 		stop:	fn(s: self ref Session);
 		close:	fn(s: self ref Session);	# stopped, and its page let go: done with
 		# show the page from y down: the view a window has follows
-		# (its listeners hear "scroll y")
-		scrollto:	fn(s: self ref Session, y: int);
+		# (its listeners hear "scroll y", "scroll y x" if x is not 0)
+		scrollto:	fn(s: self ref Session, x, y: int);
 		# the view shows the page from y down: kept with the page when
 		# it is left, so Back and Fwd come back to it there
-		viewing:	fn(s: self ref Session, y: int);
+		viewing:	fn(s: self ref Session, x, y: int);
 		resize:	fn(s: self ref Session, width, height: int);
 		zoom:	fn(s: self ref Session, dpr: real): real;	# device pixels to the CSS px, this page and the next: the ratio taken (0 or less: asked, not changed)
 		listen:	fn(s: self ref Session): chan of string;
@@ -133,6 +134,8 @@ Browser: module
 		# page with it: images on loads what it lacks, fonts loads it
 		# again, effects draws it again
 		configure:	fn(s: self ref Session, line: string): string;
+		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
+		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates
 		# the viewport drawn into dst; 0, dst untouched, when a page's
 		# script holds the page (the window keeps what it shows: the
@@ -146,6 +149,10 @@ Browser: module
 		# words at either end (p0 == p1: the word at it); every: all of it
 		selection:	fn(s: self ref Session, p0, p1: Draw->Point, words, every: int): (string, list of Draw->Rect);
 		pageheight:	fn(s: self ref Session): int;
+		# how wide the page is, for a view to scroll across it: the
+		# session's own width where nothing is past that, or the page
+		# keeps the user from it (overflow-x: hidden)
+		pagewidth:	fn(s: self ref Session): int;
 		pinned:	fn(s: self ref Session): int;	# a box of the page stays put in the window as it scrolls
 		dom:	fn(s: self ref Session, n: int, what: string): (string, string);	# tag attrs text style box children
 	};

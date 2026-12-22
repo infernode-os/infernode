@@ -81,6 +81,7 @@ TARG=\
 	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	icc.dis\
 	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
@@ -274,6 +275,7 @@ SYSMODULES=\
 	html.m\
 	imap.m\
 	icon.m\
+	icc.m\
 	touchgest.m\
 	imagefile.m\
 	imgload.m\

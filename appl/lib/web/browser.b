@@ -18,6 +18,7 @@ include "web/html.m";
 	html: Html;
 include "web/style.m";
 	style: Style;
+	Len: import style;
 	Vars: import style;
 include "outlinefont.m";
 include "web/fonts.m";
@@ -28,6 +29,8 @@ include "web/page.m";
 	page: Page;
 	Pg: import page;
 include "web/browser.m";
+include "web/cssom.m";
+	cssom: Cssom;
 include "js.m";
 	js: Js;	# a type only: each page loads its own
 include "keyring.m";
@@ -49,7 +52,8 @@ init(d: ref Draw->Display): string
 	page = load Page Page->PATH;
 	css = load Css Css->PATH;
 	html = load Html Html->PATH;
-	if(dom == nil || style == nil || page == nil || css == nil || html == nil)
+	cssom = load Cssom Cssom->PATH;
+	if(dom == nil || cssom == nil || style == nil || page == nil || css == nil || html == nil)
 		return sys->sprint("cannot load modules: %r");
 	realmlk = chan[1] of int;
 	stlk = chan[1] of int;
@@ -87,7 +91,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -408,12 +412,13 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 	if(s.pg != nil && method == "GET" && hist != Hreload &&
 	   (frag := fragment(url)) != nil && unfrag(url) == unfrag(s.url)) {
 		prev := s.url;
-		y := wasat(s, hist);
+		at := wasat(s, hist);
 		history(s, prev, hist);
 		s.url = url;
-		if(y < 0)
-			y = target1(s, s.pg, frag);
-		s.scroll = s.at = y;
+		if(at.y < 0)
+			at = Point(0, target1(s, s.pg, frag));
+		s.at = at;
+		(s.scrollx, s.scroll) = (at.x, at.y);
 		s.status = "done";
 		unlock(s);
 		event(s, "shown " + url);
@@ -458,20 +463,21 @@ history(s: ref Session, prev: string, hist: int)
 }
 
 # where the view was on the page Back or Fwd goes to, as history has it
-wasat(s: ref Session, hist: int): int
+# (y -1 when it is neither)
+wasat(s: ref Session, hist: int): Point
 {
-	h: list of (string, int);
+	h: list of (string, Point);
 	case hist {
 	Hback =>	h = s.back;
 	Hforward =>	h = s.fwd;
-	* =>	return -1;
+	* =>	return Point(0, -1);
 	}
 	for(i := 1; i < s.hops && h != nil; i++)
 		h = tl h;
 	if(h == nil)
-		return -1;
-	(nil, y) := hd h;
-	return y;
+		return Point(0, -1);
+	(nil, at) := hd h;
+	return at;
 }
 
 loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, hist: int)
@@ -515,7 +521,8 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 			s.pg = ep;
 			s.url = url;	# so that reload tries it again
 			s.title = ep.title;
-			s.scroll = s.at = 0;
+			s.scroll = s.scrollx = 0;
+			s.at = Point(0, 0);
 		}
 		s.status = "error " + err;
 		unlock(s);
@@ -523,7 +530,7 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 		event(s, "error " + err);
 		return;
 	}
-	y := wasat(s, hist);
+	at := wasat(s, hist);
 	history(s, s.url, hist);
 	old := s.pg;
 	s.pg = pg;
@@ -531,13 +538,14 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	if((frag := fragment(url)) != nil && fragment(s.url) == nil)
 		s.url += "#" + frag;
 	s.title = pg.title;
-	if(y < 0 && frag != nil)
-		y = target1(s, pg, frag);
-	if(y < 0)
-		y = 0;
-	s.scroll = s.at = y;
+	if(at.y < 0 && frag != nil)
+		at = Point(0, target1(s, pg, frag));
+	if(at.y < 0)
+		at = Point(0, 0);
+	s.at = at;
+	(s.scrollx, s.scroll) = (at.x, at.y);
 	pg.lazy = 1;	# its lazy images as the view comes near them
-	pg.view = y;
+	pg.view = at.y;
 	u := s.url;
 	s.status = "loading images " + u;
 	unlock(s);
@@ -2585,23 +2593,34 @@ formencode(s: string): string
 	return r;
 }
 
-Session.scrollto(s: self ref Session, y: int)
+Session.scrollto(s: self ref Session, x, y: int)
 {
 	if(y < 0)
 		y = 0;
+	if(x < 0)
+		x = 0;
 	lock(s);
 	s.scroll = y;
+	s.scrollx = x;
 	unlock(s);
 	lazynear(s, y);
-	event(s, "scroll " + string y);
+	event(s, scrollevent(x, y));
 	tellscroll(s);
 }
 
-Session.viewing(s: self ref Session, y: int)
+scrollevent(x, y: int): string
 {
-	s.at = y;	# (one word: read under the lock when the page is left)
+	if(x != 0)
+		return sys->sprint("scroll %d %d", y, x);
+	return "scroll " + string y;
+}
+
+Session.viewing(s: self ref Session, x, y: int)
+{
+	s.at = Point(x, y);	# (not under the lock, which a busy page may hold: the window's to scroll)
 	lazynear(s, y);
-	if(s.scroll != y) {
+	if(s.scroll != y || s.scrollx != x) {
+		s.scrollx = x;
 		s.scroll = y;	# what its scripts see: window.scrollY, where things are in the view
 		tellscroll(s);
 	}
@@ -2617,15 +2636,15 @@ tellscroll(s: ref Session)
 	if(r == nil || r.scrolling)
 		return;
 	r.scrolling = 1;
-	spawn telling(r);
+	spawn telling(r, 0);
 }
 
-telling(r: ref Realm)
+telling(r: ref Realm, n: int)
 {
 	t := chan of int;
 	spawn timeout(t, 5000);	# (a realm in a long task, or gone)
 	alt {
-	r.events <-= ref Event.Scroll =>
+	r.events <-= ref Event.Scroll(n) =>
 		;
 	<-t =>
 		;
@@ -2703,6 +2722,45 @@ Session.nodeat(s: self ref Session, x, y: int): int
 	if(locked)
 		unlock(s);
 	return n;
+}
+
+Session.hover(s: self ref Session, x, y: int)
+{
+	n := 0;
+	if(x >= 0 && y >= 0)
+		n = s.nodeat(x, y);
+	if(!trylock(s, 1000))
+		return;
+	pg := s.pg;
+	changed := 0;
+	r := realmof(s);
+	if(r != nil && r.pg != pg)
+		r = nil;
+	if(pg != nil) {
+		{
+			while(n > 0 && n < pg.doc.n && pg.doc.nodes[n].kind != Dom->Element)
+				n = pg.doc.nodes[n].parent;
+			changed = pg.hover(n);
+			if(changed && r == nil)
+				pg.update();	# (with scripts, laid out when next drawn or asked of)
+		} exception e {
+		"*" =>
+			fault(s, "the pointer", e);
+		}
+	}
+	unlock(s);
+	if(changed)
+		event(s, "update");
+	if(r == nil)
+		return;
+	t := chan of int;
+	spawn timeout(t, 2000);
+	alt {
+	r.events <-= ref Event.Move(n, x, y) =>
+		;
+	<-t =>
+		;
+	}
 }
 
 Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
@@ -3109,6 +3167,17 @@ Session.pageheight(s: self ref Session): int
 	if(s.pg == nil)
 		return 0;
 	return s.pg.pageheight();
+}
+
+Session.pagewidth(s: self ref Session): int
+{
+	freshen(s);
+	if(s.pg == nil)
+		return s.width;
+	(w, may) := s.pg.pagewidth();
+	if(!may || w <= s.width + 1)	# (a pixel: rounding's)
+		return s.width;
+	return w;
 }
 
 Session.pinned(s: self ref Session): int
@@ -3567,7 +3636,7 @@ Req: adt {
 		ctype:	string;
 		body:	array of byte;
 	Scroll =>
-		y:	int;
+		x, y:	int;
 	Loaded =>
 	Quit =>
 	}
@@ -3685,7 +3754,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, jsshared);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -4109,11 +4178,13 @@ realmhelper(r: ref Realm)
 			if(e != nil)
 				toconsole(r.pg, "navigation to " + rq.url + " refused: " + e);
 		Scroll =>
+			# where it is now: a script that scrolls twice in a task
+			# has moved it on since (its last place was lost to its first)
 			lock(s);
-			s.scroll = rq.y;
+			(sx, sy) := (s.scrollx, s.scroll);
 			unlock(s);
-			lazynear(s, rq.y);
-			event(s, "scroll " + string rq.y);
+			lazynear(s, sy);
+			event(s, scrollevent(sx, sy));
 			tellscroll(s);
 		}
 	}
@@ -4241,28 +4312,6 @@ envstr(name: string): string
 cssn(n: int): int
 {
 	return int (real n / page->dpr());
-}
-
-# a computed value's px lengths in CSS px
-csspx(v: string): string
-{
-	if(page->dpr() == 1.0)
-		return v;
-	r := "";
-	for(i := 0; i < len v; ) {
-		j := i;
-		while(j < len v && (v[j] >= '0' && v[j] <= '9' || v[j] == '.' || v[j] == '-' && j == i))
-			j++;
-		if(j > i && j + 2 <= len v && v[j:j+2] == "px" && (i == 0 || !isalnum(v[i-1]))) {
-			r += sys->sprint("%g", real v[i:j] / page->dpr()) + "px";
-			i = j + 2;
-		} else if(j > i) {
-			r += v[i:j];
-			i = j;
-		} else
-			r[len r] = v[i++];
-	}
-	return r;
 }
 
 isalnum(c: int): int
@@ -4436,14 +4485,60 @@ hbox(id, n: int): (int, int, int, int, int)
 	laidout(r);
 	# as the window shows it, scrolled: a sticky box where it is stuck
 	# (position-sticky-fixed-ancestor's indicator)
-	sy := r.s.scroll;
-	layout->stickscroll(sy);
-	b := hbox1(r, n, sy);
+	(sx, sy) := (r.s.scrollx, r.s.scroll);
+	layout->stickscroll(sx, sy);
+	b := hbox1(r, n, sx, sy);
 	layout->unstick();
 	return b;
 }
 
-hbox1(r: ref Realm, n, sy: int): (int, int, int, int, int)
+hnodeat(id, x, y: int): int
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return 0;
+	laidout(r);
+	layout->scrolledto(Point(r.s.scrollx, r.s.scroll));
+	(n, nil) := layout->boxat(r.pg.root, Point(int (real x * page->dpr()), int (real y * page->dpr())));
+	return n;
+}
+
+hrects(id, n: int): array of int
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
+		return nil;
+	laidout(r);
+	(sx, sy) := (r.s.scrollx, r.s.scroll);
+	layout->stickscroll(sx, sy);
+	l: list of (int, int, int, int);
+	for(bl := layout->boxes(r.pg.root, n); bl != nil; bl = tl bl) {
+		b := hd bl;
+		if(pseudo(r.pg, n, b))
+			continue;
+		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
+			sx = sy = 0;
+		if(b.kind == Layout->Kinline)
+			for(fr := inlinerects(b); fr != nil; fr = tl fr) {
+				u := pagerect(r.pg.root, b, hd fr);
+				l = (u.min.x + sx, u.min.y + sy, u.dx(), u.dy()) :: l;
+			}
+		else {
+			(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
+			l = (x + sx, y + sy, w, h) :: l;
+		}
+	}
+	layout->unstick();
+	a := array[4 * len l] of int;
+	for(i := len a - 4; i >= 0; i -= 4) {
+		(x, y, w, h) := hd l;
+		l = tl l;
+		a[i:] = array[] of {cssn(x), cssn(y), cssn(w), cssn(h)};
+	}
+	return a;
+}
+
+hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 {
 	# the element's own box, not its ::before's or ::after's (which carry
 	# its node, and came first: Modernizr's test for generated content
@@ -4454,17 +4549,17 @@ hbox1(r: ref Realm, n, sy: int): (int, int, int, int, int)
 		b := hd l;
 		if(pseudo(r.pg, n, b))
 			continue;
-		if(sy != 0 && !fixedbox(r.pg.root, b))
-			sy = 0;
+		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
+			sx = sy = 0;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
 			u := hd fr;
 			for(fr = tl fr; fr != nil; fr = tl fr)
 				u = u.combine(hd fr);
 			u = pagerect(r.pg.root, b, u);	# (in vertical text: position-sticky-writing-modes)
-			return (1, cssn(u.min.x), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
+			return (1, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
-		return (1, cssn(x), cssn(y + sy), cssn(w), cssn(h));
+		return (1, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
 }
@@ -4534,7 +4629,34 @@ hcomputed(id, n: int, prop: string): string
 	if(n <= 0 || n >= d.n)
 		return "";
 	st: ref Style->St;
-	if(d.gen == r.styled || d.gen == r.laidout) {
+	ps := 0;
+	if(prefix(prop, "::")) {	# a pseudo-element's: its name, a blank, the property
+		for(i := 2; i < len prop && prop[i] != ' '; i++)
+			;
+		which := prop[2:i];
+		if(i < len prop)
+			i++;
+		prop = prop[i:];
+		laidout(r);
+		a: array of ref Style->St;
+		if((c := r.pg.computed) != nil)
+			case which {
+			"before" =>	a = c.before;
+			"after" =>	a = c.after;
+			"marker" =>	a = c.marker;
+			"first-letter" =>	a = c.firstletter;
+			"first-line" =>	a = c.firstline;
+			"placeholder" =>	a = c.placeholder;
+			}
+		if(n < len a)
+			st = a[n];
+		if(st == nil) {
+			if(prop == "content" && (which == "before" || which == "after"))
+				return "none";
+			return "";
+		}
+		ps = 1;
+	} else if(d.gen == r.styled || d.gen == r.laidout) {
 		c := r.pg.computed;
 		if(c != nil && n < len c.st)
 			st = c.st[n];
@@ -4552,7 +4674,7 @@ hcomputed(id, n: int, prop: string): string
 	if(prefix(prop, "--"))
 		return css->tostring(st.vars.get(prop));
 	# a grid's track listing is its used one (Grid 2 §7.2.6)
-	if(prop == "grid-template-columns" || prop == "grid-template-rows") {
+	if(!ps && (prop == "grid-template-columns" || prop == "grid-template-rows")) {
 		laidout(r);
 		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
 			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
@@ -4562,120 +4684,218 @@ hcomputed(id, n: int, prop: string): string
 				break;
 			}
 	}
-	# a side's margin, padding or border width: one of the dump's four
-	# (top, right, bottom, left)
-	short := prop;
-	side := -1;
-	for(i := 0; i < len sides; i++) {
-		(pre, post) := (sides[i].t0, sides[i].t1);
-		if(prefix(prop, pre) && len prop > len pre + len post && prop[len prop - len post:] == post) {
-			for(k := 0; k < 4; k++)
-				if(prop[len pre:len prop - len post] == sidenames[k]) {
-					short = sides[i].t2;
-					side = k;
-				}
-		}
+	cssom->init(style, css, page->dpr());
+	if(prop == "") {	# their names
+		a := cssom->names();
+		v := "";
+		for(i := 0; i < len a; i++)
+			v += " " + a[i];
+		return v[1:];
 	}
-	(nil, lines) := sys->tokenize(style->dump(st), "\n");
-	for(; lines != nil; lines = tl lines) {
-		ln := hd lines;
-		if(prefix(ln, short + " ")) {
-			v := ln[len short + 1:];
-			if(side < 0)
-				return csspx(cssrgb(v));
-			(nv, vl) := sys->tokenize(v, " ");
-			if(nv != 4)
-				return "";
-			for(k := 0; k < side; k++)
-				vl = tl vl;
-			x := hd vl;
-			if(short == "margin" && (len x < 2 || x[len x - 2:] != "px") && (u := usedmargin(r, n, side)) != nil)
-				return u;	# auto or a percentage: the used value (CSSOM �9's resolved value; auto-margins-001)
-			if(short == "border-width")
-				x += "px";
-			return csspx(x);
+	(w, h) := (0, 0);
+	if(!ps && haslayout(prop) && (u := used(r, n, st, prop)) != nil)
+		return u;
+	case prop {
+	"appearance" =>
+		case dom->tagname(d.nodes[n].tag) {
+		"input" or "button" or "select" or "textarea" or "meter" or "progress" =>
+			;
+		* =>
+			return "none";
 		}
+	"min-width" or "min-height" or "min-inline-size" or "min-block-size" =>
+		# auto is a flex or grid item's; anything else's comes to nothing
+		if((u := cssom->value(st, prop, 0, 0, ps)) != "auto")
+			return u;
+		c := r.pg.computed;
+		if(!ps && c != nil && (q := d.nodes[n].parent) > 0 && q < len c.st && c.st[q] != nil)
+			case c.st[q].display {
+			Style->Dflex or Style->Dinlineflex or Style->Dgrid or Style->Dinlinegrid or Style->Dgridlanes or Style->Dinlinegridlanes =>
+				return u;
+			}
+		return "0px";
 	}
-	return "";
+	if(prop == "transform" && st.translated || prop == "transform-origin" || prop == "translate")
+		(w, h) = borderbox(r, n);
+	return cssom->value(st, prop, w, h, ps);
 }
 
-# element n's used margin on a side, nil when it has no box
-usedmargin(r: ref Realm, n, side: int): string
+haslayout(prop: string): int
+{
+	case prop {
+	"width" or "height" or "inline-size" or "block-size" or "top" or "right" or "bottom" or "left" or
+	"margin-top" or "margin-right" or "margin-bottom" or "margin-left" or "margin" or "inset" or
+	"padding-top" or "padding-right" or "padding-bottom" or "padding-left" or "padding" =>
+		return 1;
+	}
+	return 0;
+}
+
+borderbox(r: ref Realm, n: int): (int, int)
 {
 	laidout(r);
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
-		b := hd l;
-		if(pseudo(r.pg, n, b))
-			continue;
-		m := array[] of {b.mt, b.mr, b.mb, b.ml};
-		return csspx(sys->sprint("%dpx", m[side]));
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		if(!pseudo(r.pg, n, hd l))
+			return ((hd l).w, (hd l).h);
+	return (0, 0);
+}
+
+# whether a length is one without layout
+absolute(l: Style->Len): int
+{
+	return l.kind == Style->Lpx && l.pct == 0.0;
+}
+
+# A property whose resolved value is the used one while the element has
+# a box (CSSOM 1 §9): its size, its margins and padding, and a
+# positioned box's insets.  nil when the computed value will do.
+used(r: ref Realm, n: int, st: ref Style->St, prop: string): string
+{
+	if(prop == "margin" || prop == "padding" || prop == "inset") {
+		a := array[4] of string;
+		for(i := 0; i < 4; i++) {
+			p := prop + "-" + sidenames[i];
+			if(prop == "inset")
+				p = sidenames[i];
+			if((a[i] = used(r, n, st, p)) == nil)
+				a[i] = cssom->value(st, p, 0, 0, 0);
+		}
+		if(a[3] != a[1])
+			return a[0] + " " + a[1] + " " + a[2] + " " + a[3];
+		if(a[2] != a[0])
+			return a[0] + " " + a[1] + " " + a[2];
+		if(a[1] != a[0])
+			return a[0] + " " + a[1];
+		return a[0];
 	}
-	return nil;
+	case prop {
+	"inline-size" =>
+		prop = "width";
+		if(st.wmode != Style->WMhtb)
+			prop = "height";
+	"block-size" =>
+		prop = "height";
+		if(st.wmode != Style->WMhtb)
+			prop = "width";
+	"margin-top" =>
+		if(absolute(st.mt))
+			return nil;
+	"margin-right" =>
+		if(absolute(st.mr))
+			return nil;
+	"margin-bottom" =>
+		if(absolute(st.mb))
+			return nil;
+	"margin-left" =>
+		if(absolute(st.ml))
+			return nil;
+	"padding-top" =>
+		if(absolute(st.pt))
+			return nil;
+	"padding-right" =>
+		if(absolute(st.pr))
+			return nil;
+	"padding-bottom" =>
+		if(absolute(st.pb))
+			return nil;
+	"padding-left" =>
+		if(absolute(st.pl))
+			return nil;
+	"top" or "right" or "bottom" or "left" =>
+		if(st.position == Style->Pstatic || st.position == Style->Psticky)
+			return nil;
+	}
+	laidout(r);
+	b: ref Box;
+	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		if(!pseudo(r.pg, n, hd l)) {
+			b = hd l;
+			break;
+		}
+	if(b == nil)
+		return nil;
+	case prop {
+	"width" or "height" =>
+		if(b.kind == Layout->Kinline)
+			return nil;	# (they do not apply to one)
+		(nil, nil, v, vh) := physrect(r.pg.root, b, 0, 0, b.w, b.h);
+		if(prop == "height")
+			v = vh;
+		if(!st.borderbox) {
+			(pt, pr, pb, pl) := (b.pt, b.pr, b.pb, b.pl);
+			if(b.st.xposed || st.wmode != Style->WMhtb)	# laid out turned: its sides are not the page's
+				(pt, pr, pb, pl) = (int st.pt.resolve(0.0), int st.pr.resolve(0.0), int st.pb.resolve(0.0), int st.pl.resolve(0.0));
+			if(prop == "height")
+				v -= pt + pb + st.bt + st.bb;
+			else
+				v -= pl + pr + st.bl + st.br;
+			if(v < 0)
+				v = 0;
+		}
+		return cssom->length(real v);
+	"margin-top" =>	return cssom->length(real b.mt);
+	"margin-right" =>	return cssom->length(real b.mr);
+	"margin-bottom" =>	return cssom->length(real b.mb);
+	"margin-left" =>	return cssom->length(real b.ml);
+	"padding-top" =>	return cssom->length(real b.pt);
+	"padding-right" =>	return cssom->length(real b.pr);
+	"padding-bottom" =>	return cssom->length(real b.pb);
+	"padding-left" =>	return cssom->length(real b.pl);
+	}
+	# the insets
+	me := st.top;
+	other := st.bottom;
+	case prop {
+	"bottom" =>
+		(me, other) = (other, me);
+	"left" =>
+		(me, other) = (st.left, st.right);
+	"right" =>
+		(me, other) = (st.right, st.left);
+	}
+	if(absolute(me))
+		return nil;
+	horiz := prop == "left" || prop == "right";
+	if(st.position == Style->Prelative) {
+		cb := b.parent;
+		if(cb == nil)
+			return nil;
+		basis := cb.h - cb.pt - cb.pb;
+		if(horiz)
+			basis = cb.w - cb.pl - cb.pr;
+		if(cb.st != nil) {
+			if(horiz)
+				basis -= cb.st.bl + cb.st.br;
+			else
+				basis -= cb.st.bt + cb.st.bb;
+		}
+		if(!me.isauto())
+			return cssom->length(me.resolve(real basis));
+		if(!other.isauto())
+			return cssom->length(-other.resolve(real basis));
+		return "0px";
+	}
+	# absolute or fixed: from the containing block's padding box
+	(x, y) := (absx(b), absy(b));
+	cr := Draw->Rect((0, 0), (0, 0));
+	(vw, vh) := (r.pg.env.width, r.pg.env.height);
+	cr.max = (vw, vh);
+	if(st.position == Style->Pabsolute)
+		for(p := b.parent; p != nil; p = p.parent)
+			if(p.st != nil && p.node != 0 && (p.st.position != Style->Pstatic || p.st.translated)) {
+				(px, py) := (absx(p), absy(p));
+				cr = Draw->Rect((px + p.st.bl, py + p.st.bt), (px + p.w - p.st.br, py + p.h - p.st.bb));
+				break;
+			}
+	case prop {
+	"top" =>	return cssom->length(real (y - b.mt - cr.min.y));
+	"left" =>	return cssom->length(real (x - b.ml - cr.min.x));
+	"bottom" =>	return cssom->length(real (cr.max.y - (y + b.h + b.mb)));
+	}
+	return cssom->length(real (cr.max.x - (x + b.w + b.mr)));
 }
 
 sidenames := array[] of {"top", "right", "bottom", "left"};
-sides := array[] of {("margin-", "", "margin"), ("padding-", "", "padding"), ("border-", "-width", "border-width")};
-
-# The dump writes colours #rrggbbaa; a computed value serializes them
-# rgb(r, g, b), or rgba() when not opaque (CSSOM §6.7.2).
-cssrgb(s: string): string
-{
-	r := "";
-	for(i := 0; i < len s; ) {
-		if(s[i] == '#' && i+9 <= len s && (i+9 == len s || s[i+9] == ' ') && ishex(s[i+1:i+9])) {
-			v := array[4] of int;
-			for(k := 0; k < 4; k++)
-				v[k] = hexval(s[i+1+2*k:i+3+2*k]);
-			if(v[3] == 255)
-				r += sys->sprint("rgb(%d, %d, %d)", v[0], v[1], v[2]);
-			else
-				r += sys->sprint("rgba(%d, %d, %d, %s)", v[0], v[1], v[2], alphastr(v[3]));
-			i += 9;
-		} else
-			r[len r] = s[i++];
-	}
-	return r;
-}
-
-ishex(s: string): int
-{
-	for(i := 0; i < len s; i++)
-		if(!(s[i] >= '0' && s[i] <= '9' || s[i] >= 'a' && s[i] <= 'f' || s[i] >= 'A' && s[i] <= 'F'))
-			return 0;
-	return 1;
-}
-
-hexval(s: string): int
-{
-	v := 0;
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if(c >= 'a')
-			c -= 'a' - 10;
-		else if(c >= 'A')
-			c -= 'A' - 10;
-		else
-			c -= '0';
-		v = v*16 + c;
-	}
-	return v;
-}
-
-# the shortest decimal that rounds back to this alpha byte
-alphastr(a: int): string
-{
-	if(a == 0)
-		return "0";
-	for(p := 1; p <= 3; p++) {
-		t := sys->sprint("%.*f", p, real a / 255.0);
-		if(int (real t * 255.0 + 0.5) == a) {
-			while(t[len t - 1] == '0')
-				t = t[0:len t - 1];
-			return t;
-		}
-	}
-	return sys->sprint("%.3f", real a / 255.0);
-}
 
 hmedia(id: int, query: string): int
 {
@@ -4767,9 +4987,10 @@ hviewport(id: int): (int, int, int, int)
 	r := realmbyid(id);
 	if(r == nil)
 		return (0, 0, 0, 0);
-	return (cssn(r.s.width), cssn(r.s.height), 0, cssn(r.s.scroll));
+	return (cssn(r.s.width), cssn(r.s.height), cssn(r.s.scrollx), cssn(r.s.scroll));
 }
 
+# (n the root: the viewport's)
 # element n's scroll container (CSSOM View's scrollTop and the like):
 # its box scrolled now, and the offset kept for the next layout
 helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
@@ -4778,6 +4999,15 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (-1, -1, -1, -1, -1, -1);
 	laidout(r);
+	if(n == r.pg.doc.root() && !set) {	# the viewport's
+		(pw, nil) := r.pg.pagewidth();
+		ph := r.pg.pageheight();
+		if(pw < r.s.width)
+			pw = r.s.width;
+		if(ph < r.s.height)
+			ph = r.s.height;
+		return (cssn(r.s.scrollx), cssn(r.s.scroll), cssn(r.s.width), cssn(r.s.height), cssn(pw), cssn(ph));
+	}
 	b: ref Layout->Box;
 	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
@@ -4798,13 +5028,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 			return (-1, -1, -1, -1, -1, -1);
 		# (negative where its origin is at its right or bottom: rtl)
 		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
-		sl: list of (int, int, int);
-		for(o := r.pg.scrolls; o != nil; o = tl o)
-			if((hd o).t0 != n)
-				sl = hd o :: sl;
-		if(ax != 0 || ay != 0)
-			sl = (n, ax, ay) :: sl;
-		r.pg.scrolls = sl;
+		keepscroll(r.pg, n, ax, ay);
 		if(b.st.ellipsis)
 			r.pg.doc.gen++;	# its text-overflow is where its lines end as scrolled: laid out again (text-overflow-string-in-textarea-scrolled)
 		r.pg.scrolled();
@@ -4812,8 +5036,86 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	}
 	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
 	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
-		return (-1, -1, -1, -1, -1, -1);
+		(cw, ch, sw, sh) = layout->areaof(b);	# it does not scroll, but has the sizes
 	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
+}
+
+# where n's box was scrolled to, for the layouts to come
+keepscroll(pg: ref Pg, n, x, y: int)
+{
+	sl: list of (int, int, int);
+	for(o := pg.scrolls; o != nil; o = tl o)
+		if((hd o).t0 != n)
+			sl = hd o :: sl;
+	if(x != 0 || y != 0)
+		sl = (n, x, y) :: sl;
+	pg.scrolls = sl;
+}
+
+# whether the user can scroll it: overflow: hidden is its scripts' alone
+userscrolls(st: ref Style->St): int
+{
+	return st != nil && (st.overflowx == Style->Oauto || st.overflowx == Style->Oscroll ||
+		st.overflowy == Style->Oauto || st.overflowy == Style->Oscroll);
+}
+
+Session.wheel(s: self ref Session, x, y, dx, dy: int): int
+{
+	n := s.nodeat(x, y);
+	if(n == 0 || !trylock(s, 200))
+		return 0;
+	pg := s.pg;
+	took := 0;
+	{
+		if(pg != nil && pg.computed != nil)
+			took = wheel1(pg, n, dx, dy);
+	} exception e {
+	"*" =>
+		fault(s, "scrolling", e);
+	}
+	unlock(s);
+	if(took == 0)
+		return 0;
+	event(s, "update");
+	r := realmof(s);
+	if(r != nil && r.pg == pg && !r.scrolling) {
+		r.scrolling = 1;
+		spawn telling(r, took);
+	}
+	return 1;
+}
+
+# the node scrolled: the nearest around n, as shown, with room to go
+wheel1(pg: ref Pg, n, dx, dy: int): int
+{
+	d := pg.doc;
+	f := dom->flat(d);
+	st := pg.computed.st;
+	root := d.root();
+	for(; n > 1 && n < d.n; n = shownparent(d, f, n)) {
+		if(n == root || n >= len st || !userscrolls(st[n]) || d.nodes[n].kind != Dom->Element)
+			continue;
+		for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+			b := hd l;
+			if(!isscrollbox(b) || !userscrolls(b.st) || b.kind == Layout->Kinline)
+				continue;
+			(ox, oy, cw, nil, sw, nil) := layout->scrollof(b);
+			if(cw == 0 && sw == 0)
+				continue;
+			(tx, ty) := (ox, oy);
+			if(b.st.overflowx != Style->Ohidden)
+				tx += dx;
+			if(b.st.overflowy != Style->Ohidden)
+				ty += dy;
+			(ax, ay) := layout->scrollto(b, tx, ty);
+			if(ax == ox && ay == oy)
+				continue;	# at its end: what holds it
+			keepscroll(pg, n, ax, ay);
+			pg.scrolled();
+			return n;
+		}
+	}
+	return 0;
 }
 
 isscrollbox(b: ref Layout->Box): int
@@ -4846,7 +5148,7 @@ sendloaded(r: ref Realm)
 	r.reqs <-= ref Req.Loaded;
 }
 
-hscroll(id, nil, y: int)
+hscroll(id, x, y: int)
 {
 	r := realmbyid(id);
 	if(r == nil)
@@ -4859,11 +5161,18 @@ hscroll(id, nil, y: int)
 		py = m;
 	if(py < 0)
 		py = 0;
-	if(py == r.s.scroll)
+	px := int (real x * page->dpr());
+	(w, nil) := r.pg.pagewidth();
+	if(px > w - r.s.width)
+		px = w - r.s.width;
+	if(px < 0)
+		px = 0;
+	if(py == r.s.scroll && px == r.s.scrollx)
 		return;
 	r.s.scroll = py;
+	r.s.scrollx = px;
 	alt {
-	r.reqs <-= ref Req.Scroll(py) =>
+	r.reqs <-= ref Req.Scroll(px, py) =>
 		;
 	* =>
 		;

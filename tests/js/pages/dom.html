@@ -675,6 +675,63 @@ test('modal dialogs', () => {
 	check('not modal', [g.open, g.matches(':modal')], [true, false]);
 	g.remove();
 });
+// geometry: boxes where they are, what is at a point, what scrolls
+test('geometry', () => {
+	const h = document.createElement('div');
+	h.style.cssText = 'position:absolute;left:3000px;top:4000px;width:300px;height:200px';
+	h.innerHTML = '<div id=gsc style="box-sizing:border-box;width:120px;height:80px;border:5px solid;padding:3px;overflow:auto">' +
+		'<div style="width:400px;height:300px"></div><b id=gin style="display:block;width:20px;height:10px;margin-left:200px"></b></div>' +
+		'<div id=gov style="position:absolute;left:10px;top:10px;width:30px;height:30px"></div>' +
+		'<p id=gsp style="font:10px/20px monospace;width:3ch;margin:0">ab <i id=gi>cd ef</i></p>';
+	document.body.append(h);
+	const $ = (i) => document.getElementById(i);
+	const sc = $('gsc');
+	check('client sizes', [sc.offsetWidth, sc.offsetHeight, sc.clientLeft, sc.clientTop], [120, 80, 5, 5]);
+	check('scroll sizes', [sc.scrollWidth, sc.scrollHeight], [406, 316]);
+	check('a rect a line', $('gi').getClientRects().length, 2);
+	check('none for none', document.createElement('i').getClientRects().length, 0);
+	h.scrollIntoView();
+	const r = h.getBoundingClientRect();
+	check('scrolled into view', [Math.round(r.top) >= 0 && r.bottom <= innerHeight + 1, r.left >= 0 && r.right <= innerWidth + 1, scrollX > 0, scrollY > 0], [true, true, true, true]);
+	const at = (x, y) => document.elementFromPoint(r.left + x, r.top + y);
+	check('elementFromPoint', [at(20, 20) === $('gov'), at(100, 60) !== $('gov'), at(290, 190) === h], [true, true, true]);
+	check('elementsFromPoint', document.elementsFromPoint(r.left + 20, r.top + 20).slice(0, 1).map((e) => e.id), ['gov']);
+	check('outside the window', document.elementFromPoint(-1, 5), null);
+	$('gin').scrollIntoView({block: 'nearest', inline: 'nearest'});
+	check('a scroller scrolled', [sc.scrollLeft > 0, sc.scrollTop > 0], [true, true]);
+	h.remove();
+	scrollTo(0, 0);
+	check('back', [scrollX, scrollY], [0, 0]);
+});
+// what getComputedStyle gives, as CSSOM has it
+test('computed values', () => {
+	const e = document.createElement('div');
+	e.style.cssText = 'width:200px;margin:1em 10%;font:20px/1.5 serif;color:#f008;transform:rotate(90deg);' +
+		'background:url(x.png) no-repeat right 10px top;border:2px dashed;box-shadow:1px 2px 3px red;display:grid;' +
+		'grid-template-columns:[a] 50px [b c] 1fr;box-decoration-break:clone';
+	const o = document.createElement('div');
+	o.style.width = '500px';
+	o.append(e);
+	document.body.append(o);
+	const c = getComputedStyle(e);
+	check('used margin', [c.marginTop, c.marginLeft], ['20px', '50px']);
+	check('line height', c.lineHeight, '30px');
+	check('colour with alpha', c.color, 'rgba(255, 0, 0, 0.533)');
+	check('transform', c.transform, 'matrix(0, 1, -1, 0, 0, 0)');
+	check('background position', c.backgroundPosition, 'calc(100% - 10px) 0%');
+	check('shorthand', c.borderTop, '2px dashed rgba(255, 0, 0, 0.533)');
+	check('shadow', c.boxShadow, 'rgb(255, 0, 0) 1px 2px 3px 0px');
+	check('used tracks', c.gridTemplateColumns, '[a] 50px [b c] 150px');
+	check('clone', c.boxDecorationBreak, 'clone');
+	check('by name and by number', [c.getPropertyValue('width'), c.length > 200, typeof c[0]], ['200px', true, 'string']);
+	const st = document.createElement('style');
+	st.textContent = '#cvb::before{content:"x";color:rgb(1,2,3)}';
+	document.head.append(st);
+	e.id = 'cvb';
+	check('a pseudo-element', [getComputedStyle(e, '::before').color, getComputedStyle(e, '::before').content, getComputedStyle(e, '::after').content], ['rgb(1, 2, 3)', '"x"', 'none']);
+	st.remove();
+	o.remove();
+});
 // a promise rejected with nothing to tell of it is told to the window;
 // one that is handled, then or by the end of the task, is not
 test('unhandled rejections', () => {

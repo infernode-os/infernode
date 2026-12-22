@@ -51,9 +51,11 @@ Page: module
 		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
+		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
 		pageheight:	fn(p: self ref Pg): int;
+		pagewidth:	fn(p: self ref Pg): (int, int);	# Layout->width
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them

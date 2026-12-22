@@ -2,25 +2,20 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14554 of 14887. Of the 333 it fails, 129 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 7 | 7 |
-| Features Charon lacks | 65 | 59 |
-| Needs the user's decision (data, fonts) | 34 | 34 |
+| Bugs, known | 4 | 4 |
+| Features Charon lacks | 53 | 48 |
+| Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 21 | 21 |
 | Sub-pixel placement (held) | 26 | 26 |
 | Cannot pass with the tests beside them | 14 | 14 |
-| Failing in Chromium too | 200 | 0 |
+| Failing in Chromium too | 199 | 0 |
 
 ## Bugs, known
 
-- An absolutely positioned box whose containing block is an inline box broken over columns, in vertical text (2)
-  - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
-  - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
-- An abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left (1)
-  - **C** `css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html`
 - Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
@@ -33,8 +28,6 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
 
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
-- A vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it (1)
-  - **C** `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html`
 - An SVG filter in another document, referenced by url() (2)
   - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
   - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
@@ -43,29 +36,20 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
   - **C** `css/css-values/urls/cross-origin/url-svg-filter-cross-origin-use-credentials.sub.html`
 - An SVG image's view fragment (#view) choosing its viewBox (1)
   - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
-- An image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred) (1)
-  - **C** `css/css-overflow/overflow-img-scroll-non-replaced.html`
-- Background-blend-mode (1)
-  - **C** `css/css-backgrounds/background-clip/clip-text-blend-mode.html`
-- Background-blend-mode (and mix-blend-mode: neither blends; mix-blend-mode only makes a stacking context) (1)
-  - **C** `css/css-backgrounds/background-clip-border-area-and-blend-mode.html`
-- Box-decoration-break: clone (2)
-  - **C** `css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html`
-  - `css/css-color/currentcolor-003.html`
 - Classic scrollbars that take room (1)
   - **C** `css/css-flexbox/content-height-with-scrollbars.html`
+- Classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear) (5)
+  - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
+  - `css/css-overflow/scrollbar-gutter-fullscreen-001.html`
+  - **C** `css/css-overflow/scrollbar-gutter-fullscreen-002.html`
+  - `css/css-overflow/scrollbar-gutter-fullscreen-004.html`
+  - **C** `css/css-overflow/scrollbar-gutter-root-both-edges.html`
 - Classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design) (3)
   - **C** `css/css-flexbox/scrollbars-auto.html`
   - **C** `css/css-flexbox/scrollbars-no-margin.html`
   - **C** `css/css-flexbox/scrollbars.html`
 - Cmap format 14 (a variation selector choosing a glyph) (1)
   - **C** `css/css-fonts/variation-sequences.html`
-- Colour management of images (1)
-  - **C** `css/css-color/untagged-images-001.html`
-- Colour management: an image's embedded ICC profile (iCCP) applied (3)
-  - **C** `css/css-color/tagged-images-001.html`
-  - **C** `css/css-color/tagged-images-003.html`
-  - **C** `css/css-color/tagged-images-004.html`
 - Hanging-punctuation with CJK fonts (decision: the fonts) (1)
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
 - Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (3)
@@ -91,14 +75,6 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
   - **C** `css/css-text/letter-spacing/letter-spacing-212.html`
 - Scroll snap on ::column (1)
   - **C** `css/css-overflow/column-style-change-triggers-relayout.html`
-- Scrollbar-gutter (5)
-  - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
-  - `css/css-overflow/scrollbar-gutter-fullscreen-001.html`
-  - **C** `css/css-overflow/scrollbar-gutter-fullscreen-002.html`
-  - `css/css-overflow/scrollbar-gutter-fullscreen-004.html`
-  - **C** `css/css-overflow/scrollbar-gutter-scroll-into-view.html`
-- Scrollbar-gutter (stable both-edges on the root) (1)
-  - **C** `css/css-overflow/scrollbar-gutter-root-both-edges.html`
 - Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (6)
   - **C** `css/css-text/text-autospace/text-autospace-004.html`
   - `css/css-text/text-autospace/text-autospace-elements-007.html`
@@ -113,8 +89,6 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
   - **C** `css/css-backgrounds/animations/background-color-animation-pseudo-element.html`
   - **C** `css/css-backgrounds/animations/background-color-animation-will-change-contents.html`
   - **C** `css/css-backgrounds/animations/background-color-transition-currentcolor.html`
-- The page scrolled sideways (window.scrollTo's x) (1)
-  - **C** `css/css-position/sticky/position-sticky-on-minimum-scale.html`
 - Variable fonts' avar 2 and GPOS variation in the font engine (3)
   - **C** `css/css-fonts/variations/variable-avar2-rvrn.html`
   - **C** `css/css-fonts/variations/variable-avar2-warp.html`
@@ -149,25 +123,6 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
   - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
   - **C** `quirks/class-names-across-iframes.html`
-- Color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine (18)
-  - **C** `css/css-fonts/font-palette-13.html`
-  - **C** `css/css-fonts/font-palette-16.html`
-  - **C** `css/css-fonts/font-palette-17.html`
-  - **C** `css/css-fonts/font-palette-18.html`
-  - **C** `css/css-fonts/font-palette-19.html`
-  - **C** `css/css-fonts/font-palette-22.html`
-  - **C** `css/css-fonts/font-palette-3.html`
-  - **C** `css/css-fonts/font-palette-4.html`
-  - **C** `css/css-fonts/font-palette-5.html`
-  - **C** `css/css-fonts/font-palette-6.html`
-  - **C** `css/css-fonts/font-palette-7.html`
-  - **C** `css/css-fonts/font-palette-8.html`
-  - **C** `css/css-fonts/font-palette-9.html`
-  - **C** `css/css-fonts/font-palette-add.html`
-  - **C** `css/css-fonts/font-palette-modify.html`
-  - **C** `css/css-fonts/font-palette-remove.html`
-  - **C** `css/css-fonts/palette-values-rule-add.html`
-  - **C** `css/css-fonts/palette-values-rule-delete.html`
 - The shipped fonts have one form of each Han character, so lang changes nothing (2)
   - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
   - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
@@ -272,7 +227,7 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (200)
+- Fails in Chrome and Edge too; not looked into (199)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -315,7 +270,6 @@ Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (*
   - `css/CSS2/visudet/inline-block-baseline-006.xht`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-6.html`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html`
-  - `css/css-backgrounds/background-clip-text-and-blend-mode.html`
   - `css/css-backgrounds/background-clip/clip-border-area-complex-color.html`
   - `css/css-backgrounds/background-origin/origin-padding-box_with_radius.html`
   - `css/css-color/at-color-profile-001.html`

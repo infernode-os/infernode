@@ -136,6 +136,11 @@ Js: module
 		# coordinates.  With show, it is the page's selection, drawn as
 		# one from now on
 		textrects:	ref fn(id: int, sel: string, show: int): array of int;
+		# called with the lock held: the element at a point of the page (0 none)
+		nodeat:	ref fn(id, x, y: int): int;
+		# called with the lock held: element n's border boxes, an
+		# inline one's a line each, as box has them: x, y, width, height
+		rects:	ref fn(id, n: int): array of int;
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by
@@ -226,8 +231,12 @@ Js: module
 			node:	int;
 			key:	int;
 			reply:	chan of int;
+		Move =>		# the pointer moved, with no button held, to node n (0: off the page)
+			node:	int;
+			x, y:	int;	# page coordinates
 		Resize =>
 		Scroll =>
+			node:	int;	# what scrolled (0: the page)
 		Quit =>
 		}
 	};

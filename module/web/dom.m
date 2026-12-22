@@ -122,4 +122,7 @@ Dom: module
 
 	atom:	fn(name: string): int;		# lower-case name -> tag, or Tnone
 	tagname:	fn(tag: int): string;
+	# element n's state changed (:hover, :target), which is in no
+	# attribute: it, and what can match by it, may style differently
+	statechanged:	fn(d: ref Doc, n: int);
 };

@@ -14,6 +14,8 @@ include "bufio.m";
 	Iobuf: import bufio;
 include "imagefile.m";
 	imageremap: Imageremap;
+include "icc.m";
+	icc: Icc;
 include "imgload.m";
 	imgload: Imgload;
 	jpegscaled: Jpegscaled;
@@ -151,6 +153,7 @@ init(d: ref Display): string
 	style = load Style Style->PATH;
 	layout = load Layout Layout->PATH;
 	imgload = load Imgload Imgload->PATH;
+	icc = load Icc Icc->PATH;	# (without it, images are shown as sRGB)
 	imageremap = load Imageremap Imageremap->PATH;
 	jpegscaled = load Jpegscaled Jpegscaled->PATH;	# (without it, JPEGs decode whole)
 	base64 = load Encoding Encoding->BASE64PATH;
@@ -425,7 +428,11 @@ rebuild(p: ref Pg)
 	bgpage = nil;	# its background images, again with any new ones
 	usebg(p);
 	old := p.root;
-	layout->setobjects(p.objects);
+	objs := p.objects;
+	for(pl := p.pics; pl != nil; pl = tl pl)
+		if((hd pl).img == nil && (hd pl).svg == nil)
+			objs = (0, Layout->Obroken, (hd pl).url) :: objs;
+	layout->setobjects(objs);
 	layout->setenv(p.env);
 	p.root = layout->build(p.doc, p.computed);
 	phase("rebuild: boxes built");
@@ -908,6 +915,11 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 			if(b.url != pic.url)
 				continue;
 			shown = 1;
+			if(pic.img == nil && pic.svg == nil) {
+				if(b.node > 0 && p.doc.attr(b.node, "alt") != nil)
+					return 0;	# it will not be shown: its alt text is, in lines
+				continue;
+			}
 			st := b.st;
 			if(!fixedlen(st.width) || !fixedlen(st.height) || st.imgorient == 1)
 				return 0;
@@ -1246,6 +1258,24 @@ Pg.relayout(p: self ref Pg, width, height: int)
 	p.update();
 }
 
+Pg.hover(p: self ref Pg, n: int): int
+{
+	if(n < 0 || n >= p.doc.n)
+		n = 0;
+	old := p.env.hover;
+	if(old >= p.doc.n)
+		old = 0;
+	if(n == old)
+		return 0;
+	p.env.hover = n;
+	l := style->hovered(p.doc, p.styles, p.env, old, n);
+	if(l == nil)
+		return 0;
+	for(; l != nil; l = tl l)
+		dom->statechanged(p.doc, hd l);
+	return 1;
+}
+
 Pg.target(p: self ref Pg, frag: string): int
 {
 	frag = pctdecode(frag);
@@ -1261,7 +1291,12 @@ Pg.target(p: self ref Pg, frag: string): int
 	if(n == 0)
 		return 0;
 	if(p.env.target != n) {
+		# both restyled: a change of target alone restyled nothing
+		# once the page had been laid out
+		if(p.env.target > 0 && p.env.target < d.n)
+			dom->statechanged(d, p.env.target);
 		p.env.target = n;
+		dom->statechanged(d, n);
 		p.update();
 	}
 	for(l := layout->boxes(p.root, n); l != nil; l = tl l) {
@@ -1386,6 +1421,11 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 Pg.pageheight(p: self ref Pg): int
 {
 	return layout->height(p.root);
+}
+
+Pg.pagewidth(p: self ref Pg): (int, int)
+{
+	return layout->width(p.root);
 }
 
 Pg.pinned(p: self ref Pg): int
@@ -1884,6 +1924,11 @@ loadfonts(p: ref Pg, locked: int)
 		p.fonts = fm->newset();
 	fm->useset(p.fonts);
 	featurevalues(p, fm);
+	fm->nopalettes();
+	for(ps := p.styles.sheets; ps != nil; ps = tl ps) {
+		(psh, nil, nil, nil) := hd ps;
+		palettevalues(p, psh.rules, fm);
+	}
 	if(!locked)
 		punlock();
 	# (the last rule first here, as srcs is)
@@ -1967,6 +2012,99 @@ featuresettings(x: array of ref Css->Tok): list of (string, int)
 	for(; r != nil; r = tl r)
 		o = hd r :: o;
 	return o;
+}
+
+# ---- @font-palette-values (Fonts 4 §9.2) ----
+
+# the document's, in its order: the last of a name and family counts
+palettevalues(p: ref Pg, rs: array of ref Css->Rule, fm: Fonts)
+{
+	for(i := 0; i < len rs; i++)
+		pick r := rs[i] {
+		Media =>
+			if(style->mediamatch(r.cond, p.env))
+				palettevalues(p, r.rules, fm);
+		Supports =>
+			if(style->supports(r.cond))
+				palettevalues(p, r.rules, fm);
+		Scope =>
+			palettevalues(p, r.rules, fm);
+		Layer =>
+			palettevalues(p, r.rules, fm);
+		Other =>
+			if(r.name != "font-palette-values")
+				continue;
+			nm := "";
+			for(k := 0; k < len r.prelude; k++)
+				case r.prelude[k].kind {
+				Css->Kws =>
+					;
+				Css->Kident =>
+					if(nm != "")
+						nm = "?";
+					else
+						nm = r.prelude[k].s;
+				* =>
+					nm = "?";
+				}
+			if(len nm < 3 || nm[0:2] != "--")
+				continue;
+			base := 0;
+			fams: list of string;
+			over: list of (int, int);
+			ds := css->parsedecls(css->tostring(r.block));
+			for(k = 0; k < len ds; k++) {
+				v := ds[k].val;
+				case ds[k].name {
+				"font-family" =>
+					fams = ffvfamilies(v);
+				"base-palette" =>
+					if(len v != 1)
+						break;
+					if(v[0].kind == Css->Knumber && v[0].flag & 1 && v[0].n >= 0.0 && v[0].n < 65536.0)
+						base = int v[0].n;
+					else if(v[0].kind == Css->Kident && lower(v[0].s) == "light")
+						base = Fonts->Plight;
+					else if(v[0].kind == Css->Kident && lower(v[0].s) == "dark")
+						base = Fonts->Pdark;
+				"override-colors" =>
+					(ok, o) := overcolors(v);
+					if(ok)
+						over = o;
+				}
+			}
+			for(; fams != nil; fams = tl fams)
+				fm->addpalette(nm, hd fams, base, over);
+		}
+}
+
+# override-colors: an entry's number and a colour, between commas; one
+# that is not leaves the whole declaration out
+overcolors(v: array of ref Css->Tok): (int, list of (int, int))
+{
+	r: list of (int, int);
+	st := 0;
+	for(i := 0; i <= len v; i++) {
+		if(i < len v && v[i].kind != Css->Kcomma)
+			continue;
+		x := v[st:i];
+		st = i + 1;
+		while(len x > 0 && x[0].kind == Css->Kws)
+			x = x[1:];
+		if(len x < 2)
+			return (0, nil);
+		(iok, e) := style->wholenum(x[0:1]);
+		if(!iok || e < 0)
+			return (0, nil);
+		(ok, c) := style->color(x[1:]);
+		if(!ok || c == Style->Ccurrent)
+			return (0, nil);
+		r = (e, c) :: r;
+	}
+	o: list of (int, int);
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return (1, o);
 }
 
 # ---- @font-feature-values (Fonts 4 §6.9) ----
@@ -2078,6 +2216,8 @@ ffvfamilies(v: array of ref Css->Tok): list of string
 		case v[i].kind {
 		Css->Kstring =>
 			cur = v[i].s;
+			if(cur == "")
+				cur = "\u0001";	# the empty name (style.b's families())
 		Css->Kident =>
 			if(cur != "")
 				cur += " ";
@@ -3241,6 +3381,7 @@ decodeimage1(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 		{
 			(raw, w, h, err) := jpegscaled->scaled(data, minw, minh);
 			if(raw != nil && err == nil) {
+				tosrgb(data, raw);
 				(img, nil) := imageremap->remap(raw, display, 0);
 				if(img != nil)
 					return (img, w, h);
@@ -3255,6 +3396,14 @@ decodeimage1(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 	if(img == nil)
 		return (nil, 0, 0);
 	return (img, img.r.dx(), img.r.dy());
+}
+
+# a picture whose file has a colour profile (a phone's photograph is
+# Display P3's), as sRGB
+tosrgb(data: array of byte, raw: ref RImagefile->Rawimage)
+{
+	if(icc != nil && (p := icc->profile(data)) != nil && (x := icc->tosrgb(p)) != nil)
+		icc->apply(x, raw);
 }
 
 decodeimage0(data: array of byte, ctype, url: string): ref Image
@@ -3283,6 +3432,7 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 		(raw, err) := rd->read(bufio->aopen(data));
 		if(raw == nil || err != nil)
 			return nil;
+		tosrgb(data, raw);
 		(img, nil) := imageremap->remap(raw, display, 0);
 		return img;
 	} exception e {

@@ -122,8 +122,12 @@ placeholder(b: ref B, n: int): int
 	return c & ~255 | int a;
 }
 
+mixes := 0;	# a box with a mix-blend-mode has been made: paint looks for them
+
 newbox(kind, inl, node: int, st: ref St): ref Box
 {
+	if(st != nil && st.blend != 0)
+		mixes = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
 		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil);
@@ -375,6 +379,8 @@ unchanged(b: ref B, n: int): int
 			return 0;
 		if(c.st[n] != nil && c.st[n].listimage != nil)
 			return 0;	# its marker is its image once that has come
+		if(nd.tag == Dom->Timg && nd.ns == Dom->HTML && altshown(b.d, n, c.st[n]))
+			return 0;	# an image before that is its alt text now
 		if(c.st[n] != nil && c.st[n].smgroup)
 			return 0;	# its scroll markers are its descendants'
 		if(c.dcontent != nil && c.dcontent[n] != nil)
@@ -1064,7 +1070,17 @@ element1a(b: ref B, n: int): list of ref Box
 		st = ref *st;
 		st.display = Style->Dblock;
 	}
-	if((r := replaced(b, n, st)) != nil) {
+	alttext: string;
+	if(nd.tag == Dom->Timg && nd.ns == Dom->HTML && altshown(b.d, n, st)) {
+		# an image that cannot be shown: its alt text, as an inline
+		# element's, with no size of the image's (HTML §15.4.2)
+		alttext = b.d.attr(n, "alt");
+		if(st.display == Style->Dinline) {
+			st = ref *st;
+			st.width = st.height = Style->Len(Style->Lauto, 0.0, 0.0, nil);
+			st.aspect = 0.0;
+		}
+	} else if((r := replaced(b, n, st)) != nil) {
 		# its counters count, a list item's too, though it has no
 		# marker (list-item-definition)
 		ctrprops(b, n, st, islistitem(st));
@@ -1129,6 +1145,11 @@ element1a(b: ref B, n: int): list of ref Box
 		kids = gb :: kids;
 	for(l := children(b, n, st); l != nil; l = tl l)
 		kids = hd l :: kids;
+	if(alttext != nil) {
+		t := newbox(Ktext, 1, n, st);
+		t.text = alttext;
+		kids = t :: kids;
+	}
 	if((as := b.c.after[n]) != nil && (ga := generated(b, n, as)) != nil)
 		kids = ga :: kids;
 	b.noreuse -= nr;
@@ -1191,6 +1212,27 @@ element1a(b: ref B, n: int): list of ref Box
 		return box :: r;
 	}
 	return box :: after;
+}
+
+# whether an <img> is its alt text, in lines: there is some, and no
+# picture, or one that failed.  In quirks mode one given both its
+# dimensions keeps them, as the picture would have (HTML §15.4.2)
+altshown(d: ref Dom->Doc, n: int, st: ref St): int
+{
+	if(st == nil || d.attr(n, "alt") == nil)
+		return 0;
+	if(d.quirks == 1 && st.width.kind != Style->Lauto && st.height.kind != Style->Lauto)
+		return 0;
+	src := imgsrc(d, n);
+	if(src == nil)
+		return 1;
+	url := style->resolveurl(d.url, src);
+	for(l := objects; l != nil; l = tl l) {
+		(nil, kind, u) := hd l;
+		if(kind == Obroken && u == url)
+			return 1;
+	}
+	return 0;
 }
 
 unboxable(d: ref Dom->Doc, nd: ref Dom->Node): int
@@ -1777,7 +1819,7 @@ zwahead(il: list of ref Item): real
 		Iword =>
 			return w + it.w;
 		Iopen or Iclose =>
-			w += it.w;	# an inline's edges between them
+			w += edgew(it);	# an inline's edges between them
 		* =>
 			return 0.0;
 		}
@@ -2922,7 +2964,7 @@ marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 		} else if(st.listimage != nil && st.listimage.kind == Css->Kfunction && st.listimage.s != "url" && dsz > 0 && display != nil) {
 			gi := display.newimage(Rect((0, 0), (dsz, dsz)), Draw->RGBA32, 0, Draw->Transparent);
 			if(gi != nil) {
-				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0, 0));
+				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0, 0, 0));
 				m.img = gi;
 				(m.iw, m.ih) = (dsz, dsz);
 				m.text = "";
@@ -3783,13 +3825,14 @@ Fsleg: adt {
 	fs, leg:	ref Box;
 	bt:	int;	# the border's own width
 	off:	int;	# where it is drawn
+	over:	int;	# turned over (vertical-lr): the legend is in its bottom border
 };
 fslegs: list of ref Fsleg;
 fsbusy: ref Box;
 
 legendof(b: ref Box): int
 {
-	if(b.orth != nil || vert(b.st.wmode))
+	if(b.orth != nil)
 		return -1;
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -3854,11 +3897,31 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 		else if(k.st.ml.kind == Style->Lauto)
 			x += room;
 	}
-	if(b.st.dirrtl && k.st.ml.kind != Style->Lauto && k.st.mr.kind != Style->Lauto)
-		x = b.w - b.br - b.pr - k.mr - k.w;
+	if(k.st.ml.kind != Style->Lauto && k.st.mr.kind != Style->Lauto) {
+		# justify-self, which the legend's align sets (left the
+		# line's left in vertical text: its top)
+		(end, mid) := (b.st.dirrtl, 0);
+		case k.st.justifyself {
+		Style->ALleft =>	end = 0;
+		Style->ALright =>	end = 1;
+		Style->ALcenter =>	mid = 1;
+		Style->ALend =>	end = !end;
+		}
+		if(mid)
+			x += room / 2;
+		else if(end)
+			x += room;
+	}
 	(k.x, k.y) = (x, y);
-	fslegs = ref Fsleg(b, k, bt0, off) :: fslegs;
+	fslegs = ref Fsleg(b, k, bt0, off, 0) :: fslegs;
 	return (r1, r2, r3);
+}
+
+# whether a fieldset's content is scrolled, and so clipped at the
+# legend, which is painted with the border: it does not scroll
+legscrolled(b: ref Box): int
+{
+	return scrolledl != nil && (s := scrolledof(b)) != nil && (s.x != 0 || s.y != 0);
 }
 
 fslegof(b: ref Box): ref Fsleg
@@ -3873,10 +3936,15 @@ fslegof(b: ref Box): ref Fsleg
 # and its border with a gap for the legend
 paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
 {
-	obt := b.bt;
+	(obt, obb) := (b.bt, b.bb);
 	rr := r;
-	rr.min.y += f.off;
-	b.bt = f.bt;
+	if(f.over) {
+		rr.max.y -= f.off;
+		b.bb = f.bt;
+	} else {
+		rr.min.y += f.off;
+		b.bt = f.bt;
+	}
 	{
 		paintbackground(dst, b, rr);
 		k := f.leg;
@@ -3891,6 +3959,8 @@ paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
 			# (fieldset-border-gap-negative-margin)
 			Rect((gx0, r.min.y + max(k.y + k.h, f.off + f.bt)), (gx1, rr.max.y)),
 		};
+		if(f.over)
+			clips[2] = Rect((gx0, rr.min.y), (gx1, r.min.y + min(k.y, b.h - f.off - f.bt)));
 		for(i := 0; i < len clips; i++) {
 			c := intersect(oc, clips[i]);
 			if(!rectok(c))
@@ -3901,10 +3971,10 @@ paintfieldset(dst: ref Image, b: ref Box, r: Rect, f: ref Fsleg)
 		dst.clipr = oc;
 	} exception e {
 	"*" =>
-		b.bt = obt;
+		(b.bt, b.bb) = (obt, obb);
 		raise e;
 	}
-	b.bt = obt;
+	(b.bt, b.bb) = (obt, obb);
 }
 
 # the root element's own insets: positioned absolutely or fixed, it is
@@ -4204,29 +4274,33 @@ mirror(b: ref Box)
 	(b.mt, b.mb) = (b.mb, b.mt);
 	if(b.orth != nil)
 		return;
-	mc := mcof(b);
-	if(mc != nil && (mc.n < 2 || specheight(b, -1) >= 0))
-		mc = nil;	# (balanced columns, of an auto block size, alone: one of a definite size is turned over whole, vlr-ltr-ltr-in-multicol)
+	if((mc := mcof(b)) != nil) {	# its columns cut the flow from its other end
+		if(mc.over >= 0)
+			mc.over = -1;
+		else
+			mc.over = b.h;
+	}
+	if(fslegs != nil && (fl := fslegof(b)) != nil)
+		fl.over = !fl.over;
 	for(i := 0; i < len b.kids; i++) {
 		# (atomic inlines are turned over with their lines' fragments)
 		k := b.kids[i];
 		if(k.inl && k.kind != Kinline && k.kind != Ktext && !isabs(k))
 			continue;
 		if(!isabs(k) && !k.inl)
-			k.y = b.h - k.y - k.h + mcturn(mc, k.y, k.h);
+			k.y = b.h - k.y - k.h;
 		if(k.orth == nil && k.st.xposed && vert(k.st.wmode) && !lrmode(k.st.wmode) && k.kind != Kinline && k.kind != Ktext)
 			continue;	# vertical-rl inside: laid out as it is drawn, only moved
 		mirror(k);
 	}
 	for(pl := b.pos; pl != nil; pl = tl pl)
-		(hd pl).y = b.h - (hd pl).y - (hd pl).h + mcturn(mc, (hd pl).y, (hd pl).h);
+		(hd pl).y = b.h - (hd pl).y - (hd pl).h;
 	for(i = 0; i < len b.lines; i++) {
 		ln := b.lines[i];
-		lt := mcturn(mc, ln.y, ln.h);
-		ln.y = b.h - ln.y - ln.h + lt;
+		ln.y = b.h - ln.y - ln.h;
 		for(j := 0; j < len ln.frags; j++) {
 			f := ln.frags[j];
-			ny := b.h - f.y - f.h + lt;
+			ny := b.h - f.y - f.h;
 			f.base += ny - f.y;
 			f.y = ny;
 			if(f.kind == Fatomic && f.box != nil) {
@@ -4235,30 +4309,6 @@ mirror(b: ref Box)
 			}
 		}
 	}
-}
-
-# a multicol's content turned over: each column's within the column,
-# so that what was in a column stays in it (its range in the flow is
-# what painting cuts it by): what is in one column (most of it: a box
-# a pixel over its start is in the next) moves by twice that column's
-# distance down the flow; what columns cut, as it is (vertical-lr
-# multicol, column-grid-lanes-container-baseline-004a-ref)
-mcturn(mc: ref Mc, y, h: int): int
-{
-	if(mc == nil)
-		return 0;
-	ca := mccol(mc, y + h / 4);
-	if(mccol(mc, y + h - 1 - h / 4) != ca)
-		return 0;
-	return 2 * (mc.starts[ca] - mc.starts[0]);
-}
-
-mccol(mc: ref Mc, y: int): int
-{
-	c := 0;
-	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && y >= mc.starts[c+1])
-		c++;
-	return c;
 }
 
 # once laid out: each shell's content laid out again at the size the
@@ -4322,9 +4372,12 @@ setscrolls(l: list of (int, int, int))
 
 scrollshift(b: ref Box, dx, dy: int)
 {
+	leg := -1;	# a fieldset's legend is in its border, and stays
+	if(istag(b, Dom->Tfieldset))
+		leg = legendof(b);
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
-		if(isabs(k))
+		if(isabs(k) || i == leg)
 			continue;	# moved by its containing block's pos list, if that is b
 		k.x += dx;
 		k.y += dy;
@@ -4397,7 +4450,29 @@ overflowmax(b: ref Box, ox, oy: int): (int, int)
 		return (0, 0);	# hidden by line-clamp: ink overflow at most (line-clamp-021)
 	if(isscroller(b) || b.clip || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
 		return (mx, my);
+	if(b.orth != nil) {
+		r := orthreach(b, x, y);
+		return (max(mx, r.max.x), max(my, r.max.y));
+	}
 	return descmax(b, x, y, mx, my);
+}
+
+# how far the content of a shell at x, y reaches: its inner box's, turned
+# as orthpaint turns it
+orthreach(b: ref Box, x, y: int): Rect
+{
+	in := b.orth;
+	r := Rect((0, 0), (in.w, in.h));
+	# (the root's overflow is the viewport's: it clips nothing itself)
+	if(istag(in, Dom->Thtml) || !isscroller(in) && !(in.st.overflowx == Style->Oclip && in.st.overflowy == Style->Oclip)) {
+		(r.max.x, r.max.y) = descmax(in, 0, 0, in.w, in.h);
+		(r.min.x, r.min.y) = descmin(in, 0, 0, 0, 0);
+	}
+	x += b.bl + b.pl;
+	y += b.bt + b.pt;
+	if(vert(in.st.wmode))
+		return Rect((x + in.h - r.max.y, y + r.min.x), (x + in.h - r.min.y, y + r.max.x));
+	return Rect((x + r.min.y, y + in.w - r.max.x), (x + r.max.y, y + in.w - r.min.x));
 }
 
 # the least x, y b's content reaches from its border box at ox, oy
@@ -4413,6 +4488,10 @@ overflowmin(b: ref Box, ox, oy: int): (int, int)
 		return (16r3fffffff, 16r3fffffff);	# the viewport's, not its container's
 	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
 		return (x, y);
+	if(b.orth != nil) {
+		r := orthreach(b, x, y);
+		return (min(x, r.min.x), min(y, r.min.y));
+	}
 	return descmin(b, x, y, x, y);
 }
 
@@ -4423,6 +4502,13 @@ descmin(b: ref Box, x, y, mx, my: int): (int, int)
 		if(isabs(k) || k.kind == Ktext || k.inl)
 			continue;
 		(ex, ey) := overflowmin(k, x, y);
+		if(ex < mx)
+			mx = ex;
+		if(ey < my)
+			my = ey;
+	}
+	for(pl := b.pos; pl != nil; pl = tl pl) {
+		(ex, ey) := overflowmin(hd pl, x, y);
 		if(ex < mx)
 			mx = ex;
 		if(ey < my)
@@ -4557,6 +4643,12 @@ descmax(b: ref Box, x, y, mx, my: int): (int, int)
 # with it), whatever it is scrolled to
 scrollsize(b: ref Box): (int, int, int, int)
 {
+	return areasize(b, 1);
+}
+
+# pad: with the end padding, which only a scroller's area has
+areasize(b: ref Box, pad: int): (int, int, int, int)
+{
 	cw := b.w - b.bl - b.br;
 	ch := b.h - b.bt - b.bb;
 	(sx, sy) := (0, 0);
@@ -4580,8 +4672,12 @@ scrollsize(b: ref Box): (int, int, int, int)
 	# (column-scroll-marker-007, scrolled to its last)
 	if((mc := mcof(b)) != nil && mc.n > 1 && (e := b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g) > mx)
 		mx = e;
-	sw := mx - b.bl + b.pr;
-	sh := my - b.bt + b.pb;
+	sw := mx - b.bl;
+	sh := my - b.bt;
+	if(pad) {
+		sw += b.pr;
+		sh += b.pb;
+	}
 	# boxes positioned in it take in their margin boxes, not its end
 	# padding, which is the in-flow content's (position-sticky-padding-001)
 	for(pl := opos; pl != nil; pl = tl pl) {
@@ -4715,6 +4811,11 @@ scrollof(b: ref Box): (int, int, int, int, int, int)
 	(cw, ch, sw, sh) := scrollsize(b);
 	(rx, ry) := scrollrev(b);
 	(lx, ly) := scrollback(b);
+	if(fslegs != nil && (fl := fslegof(b)) != nil)
+		if(fl.over)
+			ch = b.h - fl.bt - b.bt;	# (the legend is not in clientHeight's border)
+		else
+			ch = b.h - fl.bt - b.bb;
 	if(rx)
 		sw = cw - lx;	# what lies to its left (a reversed origin's overflow)
 	if(ry)
@@ -4722,6 +4823,23 @@ scrollof(b: ref Box): (int, int, int, int, int, int)
 	for(l = stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
 	return (sx, sy, cw, ch, sw, sh);
+}
+
+areaof(b: ref Box): (int, int, int, int)
+{
+	turned := 0;
+	if(b.orth != nil) {
+		b = b.orth;
+		turned = b.st != nil && vert(b.st.wmode);
+	}
+	for(l := stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
+	(cw, ch, sw, sh) := areasize(b, 0);
+	for(l = stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
+	if(turned)
+		return (ch, cw, sh, sw);
+	return (cw, ch, sw, sh);
 }
 
 laying := 0;	# in lay(): it sticks them once all are scrolled
@@ -4882,16 +5000,20 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 	up := (ky - mt) - cb.min.y;
 	right := cb.max.x - (kx + k.w + mr);
 	left := (kx - ml) - cb.min.x;
-	s := ref Stuck(k, k.x, k.y, k.x, k.y, y, down, -1, -1, up, k.h, vh, port != nil);
+	s := ref Stuck(k, k.x, k.y, k.x, k.y, y, down, -1, -1, up, k.h, vh, port != nil, x, right, left, k.w, vw, -1, -1);
 	stuck = s :: stuck;
 	if(port == nil) {
 		if(sttop.kind != Style->Lauto)
 			s.top = res(sttop, vh);
 		if(stbot.kind != Style->Lauto)
 			s.bottom = res(stbot, vh);
-		stickone(s, 0);
-		pr := Rect((0, 0), (vw, vh));
-		port = ref pr;
+		if(st.left.kind != Style->Lauto)
+			s.linset = res(st.left, vw);
+		if(st.right.kind != Style->Lauto)
+			s.rinset = res(st.right, vw);
+		stickone(s, 0, 0);
+		(s.laidx, s.laidy) = (k.x, k.y);
+		return;
 	} else {
 		pw := port.max.y - port.min.y;
 		d := 0;
@@ -5050,15 +5172,33 @@ Stuck: adt {
 	h:	int;
 	vh:	int;	# the viewport's height
 	inner:	int;	# in a scroll container: not moved as the page scrolls
+	# the same across: its parent's border box's x, how far right and
+	# left it may go, its width, the viewport's, its insets
+	px, right, left, w, vw, linset, rinset:	int;
 };
 
 stuck: list of ref Stuck;
 lastroot: ref Box;	# the tree last laid out, and its viewport
 lastvw, lastvh: int;
 
-stickone(s: ref Stuck, sy: int)
+stickone(s: ref Stuck, sx, sy: int)
 {
-	if(s.inner || s.top < 0 && s.bottom < 0)
+	if(s.inner)
+		return;
+	if(s.linset >= 0 || s.rinset >= 0) {
+		d := 0;
+		kx := s.px + s.flowx;
+		if(s.linset >= 0 && kx < sx + s.linset)
+			d = sx + s.linset - kx;
+		if(s.rinset >= 0 && kx + d + s.w > (lim := sx + s.vw - s.rinset))
+			d = lim - (kx + s.w);
+		if(d > 0 && d > s.right)
+			d = max(s.right, 0);
+		if(d < 0 && d < -s.left)
+			d = -max(s.left, 0);
+		s.box.x = s.flowx + d;
+	}
+	if(s.top < 0 && s.bottom < 0)
 		return;
 	d := 0;
 	if(s.top >= 0) {
@@ -5080,10 +5220,10 @@ stickone(s: ref Stuck, sy: int)
 	s.box.y = s.flowy + d;
 }
 
-stickscroll(sy: int)
+stickscroll(sx, sy: int)
 {
 	for(l := stuck; l != nil; l = tl l)
-		stickone(hd l, sy);
+		stickone(hd l, sx, sy);
 }
 
 # the sticky boxes put back in the flow, as scrollable overflow and
@@ -11421,6 +11561,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		(tr, names, tgap, nil) = subowntracks(b, 1);
 	else if(!down && b.subrh != nil)
 		(tr, names, tgap, nil) = subowntracks(b, 0);
+	onames := names;	# its own, for getComputedStyle
 	# the areas' lines in the grid axis: their names, and tracks to
 	# reach them (as a grid's; grid-lanes-grid-placement-named-lines-001)
 	lars := areas(st.gridareas);
@@ -11508,6 +11649,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			lead = MAXTRACKS;
 		tr = leadtracks(tr, lead, auto, avail);
 		names = leadnames(names, lead);
+		onames = leadnames(onames, lead);
 		for(gl := gi; gl != nil; gl = tl gl) {
 			(a0, a1) := glines(hd gl, down);
 			if(a0 != -1 || a1 != -1)
@@ -11708,6 +11850,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 	if(!down)
 		talign = st.aligncontent;
 	pos := trackpos(ptr, tgap, tavail, flowal(talign, trackrev));
+	if(down)
+		gridrecord(b, ptr, onames, nil, nil, 0, 0);
+	else
+		gridrecord(b, nil, nil, ptr, onames, 0, 0);
 	tclip := st.overflowy == Style->Oclip;
 	if(down)
 		tclip = st.overflowx == Style->Oclip;
@@ -16138,6 +16284,16 @@ inlinearea(cb, p: ref Box): ref Rect
 	(ok, r) := spanextent(cb, p, 0, 0, 0, Rect((0, 0), (0, 0)));
 	if(!ok)
 		return nil;
+	# its end before its start (it wraps to the start of the next
+	# line): empty, at its start
+	for(q := p.parent; q != nil && q.kind == Kinline; q = q.parent)
+		;
+	if(r.max.x < r.min.x) {
+		if(q != nil && q.st.dirrtl)
+			r.min.x = r.max.x;
+		else
+			r.max.x = r.min.x;
+	}
 	return ref r;
 }
 
@@ -16219,12 +16375,14 @@ spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
 				x1 -= p.mr + p.br;
 			fr := Rect((x0, oy + f.y + p.bt), (x1, oy + f.y + f.h - p.bb));
 			# the top and start edge of the first fragment, the bottom
-			# and end edge of the last (CSS 2.1 §10.1, position-absolute-in-inline-005)
+			# and end edge of the last (CSS 2.1 §10.1, position-absolute-in-inline-005),
+			# in the direction of the block, not of the inline box, as
+			# Chromium has it (vrl-ltr-rtl-in-multicols)
 			if(!ok)
 				r = fr;
 			else {
 				r.max.y = fr.max.y;
-				if(p.st.dirrtl)
+				if(b.st.dirrtl)
 					r.min.x = fr.min.x;
 				else
 					r.max.x = fr.max.x;
@@ -19172,6 +19330,7 @@ inlineintrinsic(b: ref Box): (int, int)
 	shy := 0;		# a soft hyphen came between: still one word for the min-content size
 	trail := 0.0;	# the letter spacing after the line's last character so far: trimmed at a line's end
 	edge := 0.0;	# inline box edges since the last opportunity: part of the word that follows
+	(cs, ce) := (0.0, 0.0);	# the start and end edges of the boxes open that clone them on each line: on every piece
 	afsp := 0;	# just past a breaking space: a box's closing edge here ends the line before
 	held := 0.0;	# the word before that space, with the closing edges after it
 	nsp := 0.0;	# collapsible unbreakable spaces at the word's end: counted once content follows
@@ -19199,7 +19358,7 @@ inlineintrinsic(b: ref Box): (int, int)
 				word = edge + w;	# with the padding of a link it starts
 			word += pre;
 			pre = 0.0;
-			edge = 0.0;
+			edge = cs;
 			shy = 0;
 			hw := gluetail(l);	# hangs at the line's end
 			if(hw > w)
@@ -19224,8 +19383,8 @@ inlineintrinsic(b: ref Box): (int, int)
 					if(c > mn)
 						mn = c;
 				}
-			} else if(word - it.tls > mn)
-				mn = word - it.tls;
+			} else if(word - it.tls + ce > mn)
+				mn = word - it.tls + ce;
 			if(hw >= w && content) {
 				sp += w;
 				continue;
@@ -19253,12 +19412,12 @@ inlineintrinsic(b: ref Box): (int, int)
 				if(word > mn)
 					mn = word;
 				word = 0.0;
-				edge = 0.0;
+				edge = cs;
 			} else {
 				held = word;
 				afsp = 1;
 				word = 0.0;
-				edge = 0.0;
+				edge = cs;
 			}
 			if(it.text == " " && collapsible(it.box.st) || hangsep(it.text) && hangable(it.box.st)) {
 				if(content)
@@ -19271,6 +19430,13 @@ inlineintrinsic(b: ref Box): (int, int)
 			}
 		Iopen or Iclose =>
 			line += it.w;
+			if(clones(it.box)) {
+				(sw, ew) := inedges(it.box);
+				if(it.kind == Iopen)
+					(cs, ce) = (cs + sw, ce + ew);
+				else
+					(cs, ce, edge) = (cs - sw, ce - ew, rmax(0.0, edge - sw));
+			}
 			if(afsp && it.kind == Iclose) {
 				# a box closing after a space ends on the line the
 				# space ends: its edge is the word's before it
@@ -19309,20 +19475,20 @@ inlineintrinsic(b: ref Box): (int, int)
 			trail = 0.0;
 			sp = 0.0;
 			word = 0.0;
-			edge = 0.0;
+			edge = cs;
 			content = 1;
 		Ibreak =>
-			if(line - trail > mx)
-				mx = line - trail;
-			line = 0.0;
+			if(line - trail + ce > mx)
+				mx = line - trail + ce;
+			line = cs;
 			pre = 0.0;
 			if((b.st.indenteach & 1) != ((b.st.indenteach & 2) >> 1)) {	# each-line, or hanging alone; not both
-				line = ind;
+				line = ind + cs;
 				pre = ind;
 			}
 			trail = 0.0;
 			word = 0.0;
-			edge = 0.0;
+			edge = cs;
 			sp = 0.0;
 			content = 0;
 		Ifloat =>
@@ -20902,7 +21068,7 @@ shywidth(il: list of ref Item, x0, avail: real): real
 			rest += x.w;
 			at = 1;
 		Iopen or Iclose =>
-			rest += x.w;
+			rest += edgew(x);
 		Ifloat or Iabs =>
 			;
 		Ispace =>
@@ -21303,6 +21469,7 @@ Ln: adt {
 	phase:	real;		# the fraction of a pixel the line's left edge is past ln.left: a float's (bandfrac)
 	spwrap:	int;		# the last space placed may break: its own white-space, or one collapsed into it, allows it
 	mshift:	int;		# how far an outside marker on it was moved back past the line's own floats
+	endw:	real;		# the end edges of the boxes open on it that box-decoration-break: clone closes at its end
 };
 
 Nostart: con -1.0e9;
@@ -21706,8 +21873,53 @@ keptsig(b: ref Box): int
 cutavail(ln: ref Ln): real
 {
 	if(balancecuts != nil && balancegroup < len balancecuts)
-		return real (ln.avail - balancecuts[balancegroup]);
-	return real ln.avail;
+		return real (ln.avail - balancecuts[balancegroup]) - ln.endw;
+	return real ln.avail - ln.endw;
+}
+
+# nothing on the line yet but the start edges of inline boxes: a word
+# too long for it is broken there as at a bare line's start
+onlyedges(ln: ref Ln): int
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl)
+		if(!isabsmark(hd fl))
+			return 0;
+	return 1;
+}
+
+# the width it may fill with what is in the boxes open on it
+room(ln: ref Ln): real
+{
+	return real ln.avail - ln.endw;
+}
+
+# box-decoration-break: clone (Fragmentation 3 §5.4): each line's
+# fragment of the inline box has both its edges, margin, border and
+# padding
+clones(b: ref Box): int
+{
+	return (b.st.wbox & Style->WBclone) != 0 && b.kind == Kinline;
+}
+
+# an inline box's start edge and its end edge
+inedges(b: ref Box): (real, real)
+{
+	(s, e) := (b.ml + b.bl + b.pl, b.mr + b.br + b.pr);
+	if(b.st.dirrtl)
+		return (real e, real s);
+	return (real s, real e);
+}
+
+# the edge at x on the line, in what is measured before it is placed: a
+# clone's end goes with its start, for wherever the line breaks it ends
+# there
+edgew(x: ref Item): real
+{
+	if(!clones(x.box))
+		return x.w;
+	if(x.kind == Iclose)
+		return 0.0;
+	return x.w + inedges(x.box).t1;
 }
 
 # The items of b's lines: its inline content flattened and passed
@@ -21910,7 +22122,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	joinruns(items);
 	(items, para) = bidiitems(b, items);
 	items = closesbeforebreak(items);
-	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0, 0, 0);
+	ln := ref Ln(para, nil, 0.0, cw, 0, 0, nil, real res(st.indent, cw), nil, nil, 0, Nostart, 0.0, 0, 0, 0.0);
 	if(anonafter(b) || st.indenteach & 2)
 		ln.indent = 0.0;	# (hanging: the first line is not indented, the rest are)
 	linestart(f, ln);
@@ -21943,10 +22155,14 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			ln.open = (it.box, ln.x, 1, it.level) :: ln.open;
 			opened = it.box :: opened;
 			ln.x += it.w;
+			if(clones(it.box))
+				ln.endw += inedges(it.box).t1;
 			if(it.w > 0.0 || it.box.bl + it.box.pl > 0)
 				ln.content = 1;	# margin, border or padding: not a phantom line (CSS 2.2 §9.4.2), even with a negative margin taking the width back (margin-right-114)
 		Iclose =>
 			ln.x += it.w;
+			if(clones(it.box))
+				ln.endw -= it.w;
 			if(it.w > 0.0 || it.box.br + it.box.pr > 0)
 				ln.content = 1;
 			fr := span(ln, it.box, 1);
@@ -22069,13 +22285,13 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				first = 0;
 				ln = newline(f, ln, opened);
 				putopens(ln, mv, l, f.y);
-			} else if(ln.content && !it.nowrap && it.face != nil && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && !canbreak(ln, it)) {
+			} else if(ln.content && !it.nowrap && it.face != nil && ln.x + it.w > room(ln) + rmax(0.01, f.slack) && !onlyedges(ln) && !canbreak(ln, it)) {
 				# a word that runs on from what is on the line, with no
 				# break between them, overflows: overflow-wrap breaks it
 				# where it must, filling the line, or, ending a run that
 				# may break anywhere, before it (Text 3 §5.5;
 				# overflow-wrap-anywhere-010, -span-001, -inline-004)
-				room := real ln.avail + rmax(0.01, f.slack) - ln.x;
+				room := room(ln) + rmax(0.01, f.slack) - ln.x;
 				if(it.box.st.anywhere && (c1 := clusterend(it.text, 0)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
 					(head, tail) := splitword(it, room);
 					flbad = 1;
@@ -22099,24 +22315,24 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			# hyphen too must fit beside the floats, or the line goes
 			# below them (hyphens-vs-float-clearance-001)
 			hw := 0.0;
-			if(!ln.content && tl il != nil && (sh := hd tl il).text == "\u00AD" && sh.face != nil && sh.box.st.hyphens != 0 && ln.x + it.w <= real ln.avail + rmax(0.01, f.slack)) {
+			if(!ln.content && tl il != nil && (sh := hd tl il).text == "\u00AD" && sh.face != nil && sh.box.st.hyphens != 0 && ln.x + it.w <= room(ln) + rmax(0.01, f.slack)) {
 				hc := sh.box.st.hyphenchar;
 				if(hc == nil)
 					hc = "-";
 				hw = sh.face.width(hc);
 			}
-			while(!ln.content && ln.x + it.w + hw > real ln.avail + rmax(0.01, f.slack) && !preline(it) && movedown(f, ln))
+			while(!ln.content && ln.x + it.w + hw > room(ln) + rmax(0.01, f.slack) && !preline(it) && movedown(f, ln))
 				;
 			# (with the slack the breaking above has: a box shrunk to its
 			# text fits it; rustdoc's Option<T>, 86.4px in an inline-block
 			# of 86 under overflow-wrap: anywhere, was split before >)
-			if(!ln.content && ln.x + it.w > real ln.avail + rmax(0.01, f.slack) && (it.box.st.anywhere || keptall(it) && (relaxed || first && !laterbreak(tl il))) && len it.text > 1 && !it.nowrap) {
+			if((!ln.content || onlyedges(ln)) && ln.x + it.w > room(ln) + rmax(0.01, f.slack) && (it.box.st.anywhere || keptall(it) && (relaxed || first && !laterbreak(tl il))) && len it.text > 1 && !it.nowrap) {
 				# (keep-all is relaxed to normal breaking when the text has no
 				# other opportunity, as browsers do: overflow-wrap-normal-keep-all-001;
 				# not for the last phrase of text that had: word-break-keep-all-001)
 				# overflow-wrap: break the word where it must, if the
 				# text wraps at all (Text 3 §5.5)
-				(head, tail) := splitword(it, real ln.avail + rmax(0.01, f.slack) - ln.x);
+				(head, tail) := splitword(it, room(ln) + rmax(0.01, f.slack) - ln.x);
 				if(head != nil) {
 					flbad = 1;
 					relaxed = keptall(it);
@@ -22156,7 +22372,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				putopens(ln, mv, l, f.y);
 				tallband(f, ln, ah);
 			}
-			while(!ln.content && ln.x + wr > real ln.avail + rmax(0.01, f.slack) && movedown(f, ln))
+			while(!ln.content && ln.x + wr > room(ln) + rmax(0.01, f.slack) && movedown(f, ln))
 				tallband(f, ln, ah);
 			runstart(ln);
 			px := ln.x + real k.ml + mlf;	# its border box's left edge, unrounded, rounded once
@@ -22175,7 +22391,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			tx := ln.x;
 			if(ln.frags != nil && (hd ln.frags).kind == Ftext && (hd ln.frags).text == " " && collapsible((hd ln.frags).box.st))
 				tx = real (hd ln.frags).x;	# a trailing space goes at the line's end: the float may have its room
-			if(ln.floats == nil && (!ln.content || real floatwidth(it.box, cw, f.ch) + gluedafter(tl il) <= real ln.avail - tx + 0.01)) {
+			if(ln.floats == nil && (!ln.content || real floatwidth(it.box, cw, f.ch) + gluedafter(tl il) <= room(ln) - tx + 0.01)) {
 				# on this line: at its top, beside what is on it already
 				# (CSS 2.2 §9.5.1 rules 4 and 7); not when an earlier one
 				# went below the line, which it may not be above (rule 5;
@@ -23710,7 +23926,7 @@ canbreak(ln: ref Ln, it: ref Item): int
 			return 1;
 		}
 		if(f.kind == Ftext && f.text == "\u00AD")	# a soft hyphen: if its hyphen has room, or nothing else on the line could break (shy-styling-001)
-			return f.face == nil || ln.x + f.face.width(hyphenchar(f)) <= real ln.avail + 0.5 || !earlierbreak(ln, f);
+			return f.face == nil || ln.x + f.face.width(hyphenchar(f)) <= room(ln) + 0.5 || !earlierbreak(ln, f);
 		if(f.kind != Ftext || f.text == "" || f.text == " " || isblankrun(f.text) || hangsep(f.text))
 			return 1;	# a space, a zero-width one
 		return wordgap(f.box, f.text, it, 0);
@@ -24075,11 +24291,12 @@ segwidth(il: list of ref Item): real
 			tailneg = 0.0;
 			prev = x;
 		Iopen or Iclose =>
-			pos += x.w;
-			if(x.w > 0.0)
+			ew := edgew(x);
+			pos += ew;
+			if(ew > 0.0)
 				trail = 0.0;
 			else
-				tailneg += x.w;
+				tailneg += ew;
 		Ifloat or Iabs =>
 			;
 		Ispace =>
@@ -24139,7 +24356,7 @@ newline(f: ref Ifc, old: ref Ln, opened: list of ref Box): ref Ln
 # a first line (and each-line hanging leaves as one)
 newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
 {
-	ln := ref Ln(old.para, nil, 0.0, f.cw, 0, 0, nil, 0.0, nil, nil, 0, Nostart, 0.0, 0, 0);
+	ln := ref Ln(old.para, nil, 0.0, f.cw, 0, 0, nil, 0.0, nil, nil, 0, Nostart, 0.0, 0, 0, 0.0);
 	ie := f.b.st.indenteach;
 	if(forced && ie & 1) {
 		if(!(ie & 2))
@@ -24151,8 +24368,16 @@ newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
 	r: list of ref Box;
 	for(l := opened; l != nil; l = tl l)
 		r = hd l :: r;
-	for(; r != nil; r = tl r)
-		ln.open = (hd r, ln.x, 0, -1) :: ln.open;
+	for(; r != nil; r = tl r) {
+		b := hd r;
+		c := clones(b);
+		ln.open = (b, ln.x, c, -1) :: ln.open;
+		if(c) {
+			(sw, ew) := inedges(b);
+			ln.x += sw;
+			ln.endw += ew;
+		}
+	}
 	return ln;
 }
 
@@ -24312,6 +24537,9 @@ takeopens(ln: ref Ln): list of (ref Box, real, int)
 		return nil;	# nothing else on the line: they stay, and their content overflows
 	ln.open = l;
 	ln.x = x;
+	for(cl := r; cl != nil; cl = tl cl)
+		if(clones((hd cl).t0))
+			ln.endw -= inedges((hd cl).t0).t1;
 	# the static places of absolutely positioned boxes in them go
 	# with them (line-breaking-018)
 	keep: list of ref Frag;
@@ -24379,17 +24607,24 @@ putopens(ln: ref Ln, mv: list of (ref Box, real, int), l: ref L, y: int)
 	}
 	for(; mv != nil; mv = tl mv) {
 		(mb, w, level) := hd mv;
+		c := clones(mb);	# (its start edge is on the line already: newline1)
 		r: list of (ref Box, real, int, int);
 		for(l := ln.open; l != nil; l = tl l) {
-			if((hd l).t0 == mb)
+			(ob, ox, ofirst, olevel) := hd l;
+			if(ob == mb && c)
+				r = (mb, ox, 1, level) :: r;
+			else if(ob == mb)
 				r = (mb, ln.x, 1, level) :: r;
+			else if(!c && inbox(ob, mb))
+				r = (ob, ox + w, ofirst, olevel) :: r;
 			else
 				r = hd l :: r;
 		}
 		ln.open = nil;
 		for(; r != nil; r = tl r)
 			ln.open = hd r :: ln.open;
-		ln.x += w;
+		if(!c)
+			ln.x += w;
 		if(w > 0.0 || mb.bl + mb.pl > 0)
 			ln.content = 1;
 	}
@@ -24596,8 +24831,13 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 		break;
 	}
-	for(; ln.open != nil; )
-		ln.frags = span(ln, (hd ln.open).t0, 0) :: ln.frags;
+	while(ln.open != nil) {
+		ob := (hd ln.open).t0;
+		c := clones(ob);
+		if(c)
+			ln.x += inedges(ob).t1;
+		ln.frags = span(ln, ob, c) :: ln.frags;
+	}
 	frags := array[len ln.frags] of ref Frag;
 	i := len frags - 1;
 	for(fl = ln.frags; fl != nil; fl = tl fl)
@@ -26678,6 +26918,8 @@ face(st: ref St): ref Typeface
 	if(f != nil && (st.nokern || st.fvlig != nil || st.fvcaps != nil || st.fvnum != nil ||
 	   st.fvea != nil || st.fvpos != nil || st.fvalt != nil || st.ffs != nil || st.langover != nil || spaced(st) || vertupright(st)))
 		f = fonts->features(f, fontfeats(st), st.nokern, st.langover);
+	if(st.fontpalette != nil)
+		f = fonts->palette(f, st.fontpalette);
 	faces[h] = (st, f) :: faces[h];
 	return f;
 }
@@ -26889,6 +27131,26 @@ height(root: ref Box): int
 	return h;
 }
 
+# how far it reaches to the right, and whether the user scrolls there
+width(root: ref Box): (int, int)
+{
+	st := root.st;
+	may := st.overflowx != Style->Ohidden && st.overflowx != Style->Oclip;
+	if(root == wroot && laygen == wgen)
+		return (wval, may);
+	setdoc(root);
+	w := root.x + root.w + root.mr;
+	(ex, nil) := descmax(root, root.x, root.y, 0, 0);
+	if(ex > w)
+		w = ex;
+	(wroot, wgen, wval) = (root, laygen, w);
+	return (w, may);
+}
+
+wroot: ref Box;
+wgen := -1;
+wval := 0;
+
 hroot: ref Box;	# the last answer, until the next lay()
 hgen := -1;
 hval := 0;
@@ -26938,6 +27200,8 @@ overflowbottom(b: ref Box, oy: int): int
 	r := Rect((0, y), (b.w, m));
 	if(innerclip(b, r, noclip).max.y != noclip.max.y)
 		return m;
+	if(b.orth != nil)
+		m = max(m, orthreach(b, 0, y).max.y);
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
 		if(isabs(k) || k.kind == Ktext)
@@ -27031,11 +27295,18 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 		r := Rect((origin.x + root.x, origin.y + root.y), (origin.x + root.x + root.w, origin.y + root.y + root.h));
 		oncanvas = 1;
 		for(i := len bgbox.st.bg - 1; i >= 0; i--)
-			if(bgbox.st.bg[i].img != nil)
-				paintbg(dst, root, r, bgbox.st.bg[i]);
+			if(bgbox.st.bg[i].img != nil) {
+				if(bgbox.st.bg[i].blend != 0 && (bl := maskedlayer(dst, clip)) != nil) {
+					paintbg(bl, root, r, bgbox.st.bg[i]);
+					blendonto(dst, bl.r, bl, 255, bgbox.st.bg[i].blend);
+				} else
+					paintbg(dst, root, r, bgbox.st.bg[i]);
+			}
 		oncanvas = 0;
 	}
 	painted = root;
+	if(mixes)
+		markgroups(root, nil);
 	# fixed boxes inside a stacking context below the root are its
 	# layers, not the root's, though the root is their containing block
 	rootorg = origin.add(Point(root.x, root.y));
@@ -27046,7 +27317,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	absfade = nil;
 	ctxclip = noclip;
 	claimfixed(root, root);
-	stickscroll(scrolled.y);
+	stickscroll(scrolled.x, scrolled.y);
 	{
 		paintctx(dst, root, origin, clip, bgbox);
 	} exception e {
@@ -27506,7 +27777,11 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	if(math->fabs(det) < 1e-9)
 		return;	# flattened to nothing
 	# the box's picture, untransformed
-	src := inkbounds(b, r);
+	# of it, what can land inside clip: a page's worth, however far
+	# what overflows it goes
+	(src, ok) := layerbounds(b, r).clip(unwarp(m, det, clip.inset(-2)));
+	if(!ok)
+		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
@@ -27531,7 +27806,8 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		lo = Point(min(lo.x, int math->floor(qx)), min(lo.y, int math->floor(qy)));
 		hi = Point(max(hi.x, int math->ceil(qx)), max(hi.y, int math->ceil(qy)));
 	}
-	(dr, ok) := Rect(lo, hi).clip(clip);
+	dr: Rect;
+	(dr, ok) = Rect(lo, hi).clip(clip);
 	if(!ok || !rectok(dr))
 		return;
 	sw := src.dx();
@@ -27566,6 +27842,34 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	out.writepixels(dr, dp);
 	dst.draw(dr, out, nil, dr.min);
+}
+
+# the bounds of what the matrix m (its determinant det) maps into r
+unwarp(m: array of real, det: real, r: Rect): Rect
+{
+	(x0, y0, x1, y1) := (1e30, 1e30, -1e30, -1e30);
+	for(k := 0; k < 4; k++) {
+		px := real r.min.x - m[4];
+		py := real r.min.y - m[5];
+		if(k & 1)
+			px = real r.max.x - m[4];
+		if(k & 2)
+			py = real r.max.y - m[5];
+		qx := (m[3]*px - m[2]*py) / det;
+		qy := (m[0]*py - m[1]*px) / det;
+		(x0, y0) = (math->fmin(x0, qx), math->fmin(y0, qy));
+		(x1, y1) = (math->fmax(x1, qx), math->fmax(y1, qy));
+	}
+	return Rect((inrange(math->floor(x0)), inrange(math->floor(y0))), (inrange(math->ceil(x1)), inrange(math->ceil(y1))));
+}
+
+inrange(v: real): int
+{
+	if(v > real NOCLIP)
+		return NOCLIP;
+	if(v < real -NOCLIP)
+		return -NOCLIP;
+	return int v;
 }
 
 # a shell's content, painted in its own frame into an image of its
@@ -27649,24 +27953,48 @@ rotimg(img: ref Image, k: int): ref Image
 	return out;
 }
 
+# a rectangle of the page in the frame of in, which is turned to be
+# painted with its corner at o
+unturn(cw: int, in: ref Box, o: Point, r: Rect): Rect
+{
+	if(r.dx() >= NOCLIP || r.dy() >= NOCLIP)
+		return noclip;
+	if(cw)
+		return Rect((r.min.y - o.y, o.x + in.h - r.max.x), (r.max.y - o.y, o.x + in.h - r.min.x));
+	return Rect((o.y + in.w - r.max.y, r.min.x - o.x), (o.y + in.w - r.min.y, r.max.x - o.x));
+}
+
 orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 {
 	in := b.orth;
-	src := inkbounds(in, Rect((in.x, in.y), (in.x + in.w, in.y + in.h)));
+	src := layerbounds(in, Rect((in.x, in.y), (in.x + in.w, in.y + in.h)));
 	if(mcs != nil && (mx := mcreach(in, in.x, src.max.x)) > src.max.x)
 		src.max.x = mx + 64;	# a multicol's columns past its end (vrl-in-multicol-ref)
+	cw := vert(in.st.wmode);
+	# (of it, what clip shows)
+	src = intersect(src, unturn(cw, in, Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), clip));
 	if(!rectok(src))
 		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
-	cw := vert(in.st.wmode);
 	ot := turn;
 	if(cw)
 		turn = (turn + 1) % 4;
 	else
 		turn = (turn + 3) % 4;
+	# the viewport, how far it is scrolled and what clips fixed boxes,
+	# as this frame has them
+	(oview, oscrolled, octx) := (viewport, scrolled, ctxclip);
+	uo := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
+	viewport = unturn(cw, in, uo, viewport);
+	ctxclip = unturn(cw, in, uo, ctxclip);
+	if(cw)
+		scrolled = Point(scrolled.y, -scrolled.x);
+	else
+		scrolled = Point(-scrolled.y, scrolled.x);
 	paintctx(img, in, Point(0, 0), src, canvasbg);
+	(viewport, scrolled, ctxclip) = (oview, oscrolled, octx);
 	turn = ot;
 	W := in.w;
 	H := in.h;
@@ -27774,8 +28102,11 @@ innerclip(b: ref Box, r, clip: Rect): Rect
 	   b.parent.st.overflowx == Style->Ovisible && b.parent.st.overflowy == Style->Ovisible)
 		return clip;	# the root's overflow, or the body's when the root's is visible, is the viewport's, not a clip of its own (Overflow 3 §3.3)
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-	if(fslegs != nil && fslegof(b) != nil)
-		pr.min.y = r.min.y;	# a fieldset's rendered legend, in its border, is not clipped (legend-position-relative-2)
+	if(fslegs != nil && (fl := fslegof(b)) != nil && !legscrolled(b))
+		if(fl.over)
+			pr.max.y = r.max.y;
+		else
+			pr.min.y = r.min.y;	# a fieldset's rendered legend, in its border, is not clipped (legend-position-relative-2)
 	# (paint containment's margin only where nothing scrolls, overflow-clip-margin-008)
 	# (a replaced element's hidden, scroll or auto is clip: it does not scroll, overflow-clip-margin-svg)
 	rep := b.kind == Kreplaced;
@@ -27899,6 +28230,8 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 # position-absolute-in-inline-007a)
 mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, acc: list of ref Lyr): list of ref Lyr
 {
+	if(mc.over >= 0)
+		(y, y1) = (mc.over - y1, mc.over - y);
 	if(mc.end >= 0 && y >= mc.end)
 		return acc;	# discarded (continue: discard)
 	c := 0;
@@ -27913,10 +28246,11 @@ mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, acc: list of ref Lyr): li
 	}
 	for(; c <= c1; c++) {
 		cr := noclip;
-		if(c > 0)
-			cr.min.y = o.y + mc.starts[0];
-		if(c + 1 < mc.n)
-			cr.max.y = o.y + mc.starts[0] + mc.starts[c+1] - mc.starts[c];
+		(t, t1) := mcrange(mc, c);
+		if(t > -NOCLIP)
+			cr.min.y = o.y + t;
+		if(t1 < NOCLIP)
+			cr.max.y = o.y + t1;
 		acc = ref Lyr(ly.box, ly.o.add(mcoff(mc, c)), ly.z, intersect(ly.clip, cr), ly.lb, ly.rc) :: acc;
 	}
 	return acc;
@@ -28186,6 +28520,8 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 		return;	# empty-cells: hide, in the separated model: neither background nor borders (CSS 2.2 §17.6.1.1)
 	if(b != canvasbg && fslegs != nil && (f := fslegof(b)) != nil) {
 		paintfieldset(dst, b, r, f);
+		if(legscrolled(b))
+			paintctx(dst, f.leg, r.min, dst.clipr, canvasbg);
 		return;
 	}
 	if(b == canvasbg)
@@ -28678,14 +29014,24 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	oclip := dst.clipr;
 	if(!ext.eq(clip))
 		dst.clipr = ext;
-	dst.draw(lr, img, mask, lr.min);
+	if(b.st.blend != 0 && !noeffects) {
+		if(hasmask(b.st)) {
+			im := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+			if(im != nil) {
+				im.draw(lr, img, mask, lr.min);
+				blendonto(dst, lr, im, 255, b.st.blend);
+			}
+		} else
+			blendonto(dst, lr, img, a, b.st.blend);
+	} else
+		dst.draw(lr, img, mask, lr.min);
 	dst.clipr = oclip;
 }
 
 # painted into a layer of its own: translucent, masked or filtered
 ownlayer(st: ref St): int
 {
-	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || st.clippoly != nil;
+	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || st.clippoly != nil || st.blend != 0 || st.ctx & Style->SCgroup;
 }
 
 # a stacking context though not positioned: a layer of its own, or
@@ -28991,22 +29337,17 @@ ctxinner(inner, clip: Rect, l: ref Lyr): Rect
 	return inner;
 }
 
-# a generous bound on what b paints: its box, its descendants' boxes
-inkbounds(b: ref Box, r: Rect): Rect
-{
-	return r.inset(-64);
-}
-
-# what an opacity layer of b must hold: inkbounds, and what overflows
-# b further than that
+# what an image of b must hold (an opacity layer, one to be turned or
+# transformed): its box with room for its shadows and outline, and what
+# overflows b further than that
 layerbounds(b: ref Box, r: Rect): Rect
 {
 	e := r.inset(-64);
 	for(cl := claimedabs; cl != nil; cl = tl cl)	# (one it claims is anywhere its containing block puts it)
 		if((hd cl).t2 == b)
 			return r.inset(-NOCLIP/2);
-	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
-		return e;
+	if(!istag(b, Dom->Thtml) && (isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip))
+		return e;	# (not the root, whose overflow is the viewport's)
 	# what overflows it, further than that (a box of no height whose
 	# content shows: position-absolute-under-non-containing-stacking-context-ref)
 	(mx, my) := descmax(b, r.min.x, r.min.y, e.max.x, e.max.y);
@@ -29163,7 +29504,9 @@ paintbackground(dst: ref Image, b: ref Box, r: Rect)
 {
 	paintshadows(dst, b, r);
 	ck := bgclip(b.st);
-	if(mixedclips(b.st))
+	if(blends(b.st))
+		blendedbackground(dst, b, r);
+	else if(mixedclips(b.st))
 		mixedbackground(dst, b, r);
 	else if(ck == Style->BOXtext || ck == Style->BOXborderarea || ck == Style->BOXareatext)
 		maskedbackground(dst, b, r, ck);
@@ -29218,6 +29561,268 @@ mixedbackground(dst: ref Image, b: ref Box, r: Rect)
 			}
 		} else
 			paintbg(dst, b, r, st.bg[i]);
+	}
+}
+
+# whether a background layer is blended with what is under it
+blends(st: ref St): int
+{
+	for(i := 0; i < len st.bg; i++)
+		if(st.bg[i].blend != 0 && st.bg[i].img != nil)
+			return 1;
+	return 0;
+}
+
+# A background whose layers blend (Compositing 1 §8): each with those
+# under it and the colour, and with nothing behind the element, so all
+# of it into a group of its own
+blendedbackground(dst: ref Image, b: ref Box, r: Rect)
+{
+	st := b.st;
+	all := maskedlayer(dst, r);
+	if(all == nil)
+		return;
+	ck := bgclip(st);
+	# one text or border-area clip for all: through it once, at the end
+	# (an edge's coverage would count at each layer)
+	once := masked(ck) && !mixedclips(st);
+	for(i := 0; i < len st.bg; i++)
+		if(st.bg[i].img != nil && st.bg[i].clip != ck)
+			once = 0;
+	round := !once && hasradius(b) && b.kind != Kinline;
+	c := bcolor(st, st.bgcolor);
+	if(visible(c)) {
+		if(once)
+			all.draw(all.r, colorimg(c), nil, (0, 0));
+		else if(masked(ck)) {
+			l := maskedlayer(dst, r);
+			if(l != nil) {
+				l.draw(l.r, colorimg(c), nil, (0, 0));
+				throughmask(all, l, b, r, ck);
+			}
+		} else if(b.kind == Kinline || round && ck == Style->BOXborder)
+			all.draw(r, colorimg(c), nil, (0, 0));
+		else
+			fillboxin(all, b, bgcliprect(b, r, ck, bglocal(st)), r, c);
+	}
+	for(i = len st.bg - 1; i >= 0; i--) {
+		bg := st.bg[i];
+		if(bg.img == nil)
+			continue;
+		l := maskedlayer(dst, r);
+		if(l == nil)
+			return;
+		paintbg(l, b, r, bg);
+		if(!once && masked(bg.clip)) {
+			m := maskedlayer(dst, r);
+			if(m == nil)
+				return;
+			throughmask(m, l, b, r, bg.clip);
+			l = m;
+		}
+		blendonto(all, l.r, l, 255, bg.blend);
+	}
+	if(once)
+		throughmask(dst, all, b, r, ck);
+	else if(round) {
+		(rtl, rtr, rbr, rbl) := radii(b);
+		roundeddraw(dst, all.r, all, all.r.min, rrect(r, rtl, rtr, rbr, rbl));
+	} else
+		dst.draw(all.r, all, nil, all.r.min);
+}
+
+# The contexts something blends in are painted apart, each a group what
+# is in it is blended within (Compositing 1 §3.2); in the page's own,
+# it blends with the page.  ctx is the context b is in, nil the page's.
+markgroups(b: ref Box, ctx: ref Box)
+{
+	if(b.st.blend != 0 && ctx != nil && !(ctx.st.ctx & Style->SCgroup)) {
+		ctx.st = ref *ctx.st;
+		ctx.st.ctx |= Style->SCgroup;
+	}
+	if(b != painted && b.kind != Ktext && isctx(b))
+		ctx = b;
+	for(i := 0; i < len b.kids; i++)
+		markgroups(b.kids[i], ctx);
+	if(b.orth != nil)
+		markgroups(b.orth, ctx);
+}
+
+# src's pixels in r, premultiplied, times a (of 255), drawn over dst
+# through a blend mode (Compositing 1 §5, §10):
+#	co = cs(1 - ab) + cb(1 - as) + as ab B(cb, cs)
+blendonto(dst: ref Image, r: Rect, src: ref Image, a, mode: int)
+{
+	(cr, ok) := dst.clipr.clip(r);
+	if(!ok || !rectok(cr))
+		return;
+	r = cr;
+	if(mode == Style->BMnormal || textmask) {
+		m: ref Image;
+		if(a < 255)
+			m = display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, (a << 24) | (a << 16) | (a << 8) | 255);
+		dst.draw(r, src, m, r.min);
+		return;
+	}
+	under := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	if(under == nil)
+		return;
+	under.draw(r, dst, nil, r.min);
+	n := r.dx() * r.dy() * 4;
+	d := array[n] of byte;
+	s := array[n] of byte;
+	if(under.readpixels(r, d) != n || src.readpixels(r, s) != n)
+		return;
+	(cs, cb, o) := (array[3] of int, array[3] of int, array[3] of int);
+	last := -1;	# the pixels before, and what they made: most runs are of one colour
+	ld0, ld1, ls0, ls1: int;
+	for(k := 0; k < n; k += 4) {
+		if(s[k] == byte 0)
+			continue;
+		d0 := int d[k] << 8 | int d[k+1];
+		d1 := int d[k+2] << 8 | int d[k+3];
+		s0 := int s[k] << 8 | int s[k+1];
+		s1 := int s[k+2] << 8 | int s[k+3];
+		if(last >= 0 && d0 == ld0 && d1 == ld1 && s0 == ls0 && s1 == ls1) {
+			d[k:] = d[last:last+4];
+			continue;
+		}
+		(ld0, ld1, ls0, ls1, last) = (d0, d1, s0, s1, k);
+		sa := int s[k] * a / 255;
+		ba := int d[k];
+		if(sa == 0)
+			continue;
+		if(mode == Style->BMplus) {
+			d[k] = byte min(255, sa + ba);
+			for(i := 1; i < 4; i++)
+				d[k+i] = byte min(255, int s[k+i] * a / 255 + int d[k+i]);
+			continue;
+		}
+		for(i := 0; i < 3; i++) {	# red, green, blue
+			cs[i] = min(255, int s[k+3-i] * 255 / int s[k]);
+			cb[i] = 0;
+			if(ba > 0)
+				cb[i] = min(255, int d[k+3-i] * 255 / ba);
+		}
+		blendcolour(mode, cb, cs, o);
+		for(i = 0; i < 3; i++) {
+			v := sa*(255 - ba)*cs[i] + ba*(255 - sa)*cb[i] + sa*ba*o[i];
+			d[k+3-i] = byte ((v + 32512) / 65025);
+		}
+		d[k] = byte (sa + ba - (sa*ba + 127) / 255);
+	}
+	under.writepixels(r, d);
+	dst.drawop(r, under, nil, r.min, Draw->S);
+}
+
+# B(cb, cs), each a colour of 0 to 255
+blendcolour(mode: int, cb, cs, o: array of int)
+{
+	case mode {
+	Style->BMhue =>
+		setlum(setsat(cs, sat(cb)), lum(cb), o);
+	Style->BMsaturation =>
+		setlum(setsat(cb, sat(cs)), lum(cb), o);
+	Style->BMcolor =>
+		setlum(array[] of {real cs[0], real cs[1], real cs[2]}, lum(cb), o);
+	Style->BMluminosity =>
+		setlum(array[] of {real cb[0], real cb[1], real cb[2]}, lum(cs), o);
+	* =>
+		for(i := 0; i < 3; i++)
+			o[i] = blendone(mode, cb[i], cs[i]);
+	}
+}
+
+blendone(mode, b, s: int): int
+{
+	case mode {
+	Style->BMmultiply =>
+		return (b*s + 127) / 255;
+	Style->BMscreen =>
+		return b + s - (b*s + 127) / 255;
+	Style->BMoverlay =>
+		return blendone(Style->BMhardlight, s, b);
+	Style->BMdarken =>
+		return min(b, s);
+	Style->BMlighten =>
+		return max(b, s);
+	Style->BMdodge =>
+		if(b == 0)
+			return 0;
+		if(s == 255)
+			return 255;
+		return min(255, b*255 / (255 - s));
+	Style->BMburn =>
+		if(b == 255)
+			return 255;
+		if(s == 0)
+			return 0;
+		return 255 - min(255, (255 - b)*255 / s);
+	Style->BMhardlight =>
+		if(s <= 127)
+			return (b*2*s + 127) / 255;
+		return blendone(Style->BMscreen, b, 2*s - 255);
+	Style->BMsoftlight =>
+		(x, y) := (real b / 255.0, real s / 255.0);
+		if(y <= 0.5)
+			x -= (1.0 - 2.0*y) * x * (1.0 - x);
+		else {
+			t := math->sqrt(x);
+			if(x <= 0.25)
+				t = ((16.0*x - 12.0)*x + 4.0)*x;
+			x += (2.0*y - 1.0) * (t - x);
+		}
+		return int (x * 255.0);
+	Style->BMdifference =>
+		if(b > s)
+			return b - s;
+		return s - b;
+	Style->BMexclusion =>
+		return b + s - (2*b*s + 127) / 255;
+	}
+	return s;
+}
+
+lum(c: array of int): real
+{
+	return 0.3*real c[0] + 0.59*real c[1] + 0.11*real c[2];
+}
+
+sat(c: array of int): real
+{
+	return real (max(c[0], max(c[1], c[2])) - min(c[0], min(c[1], c[2])));
+}
+
+# c with saturation s
+setsat(c: array of int, s: real): array of real
+{
+	lo := min(c[0], min(c[1], c[2]));
+	hi := max(c[0], max(c[1], c[2]));
+	r := array[3] of {* => 0.0};
+	if(hi > lo)
+		for(i := 0; i < 3; i++)
+			r[i] = real (c[i] - lo) * s / real (hi - lo);
+	return r;
+}
+
+# c moved to luminosity l and brought back into range, in o
+setlum(c: array of real, l: real, o: array of int)
+{
+	d := l - (0.3*c[0] + 0.59*c[1] + 0.11*c[2]);
+	(lo, hi) := (1000.0, -1000.0);
+	for(i := 0; i < 3; i++) {
+		c[i] += d;
+		if(c[i] < lo)
+			lo = c[i];
+		if(c[i] > hi)
+			hi = c[i];
+	}
+	for(i = 0; i < 3; i++) {
+		if(lo < 0.0)
+			c[i] = l + (c[i] - l) * l / (l - lo);
+		if(hi > 255.0)
+			c[i] = l + (c[i] - l) * (255.0 - l) / (hi - l);
+		o[i] = max(0, min(255, int c[i]));
 	}
 }
 
@@ -29540,7 +30145,7 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		if(img == nil)
 			return 0;
 		paintgradient(img, b, img.r, ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0));
+			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0));
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -32148,9 +32753,7 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		fadeonly = g;
 		paintlines1(img, b, o, lr, canvasbg);
 		a := int (g.st.opacity * 255.0);
-		mask := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, (a << 24) | (a << 16) | (a << 8) | 255);
-		if(mask != nil)
-			dst.draw(lr, img, mask, lr.min);
+		blendonto(dst, lr, img, a, g.st.blend);
 	}
 	fadeonly = ofade;
 }
@@ -32162,7 +32765,7 @@ fadeof(f: ref Frag, b: ref Box): ref Box
 {
 	r: ref Box;
 	for(p := f.box; p != nil && p != b; p = p.parent)
-		if(p.kind == Kinline && p.st.opacity < 1.0)
+		if(p.kind == Kinline && (p.st.opacity < 1.0 || p.st.blend != 0 || p.st.ctx & Style->SCgroup))
 			r = p;
 	return r;
 }
@@ -32406,6 +33009,10 @@ paintspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line)
 spanbackground(dst: ref Image, b: ref Box, r: Rect)
 {
 	st := b.st;
+	if(blends(st)) {
+		blendedbackground(dst, b, r);
+		return;
+	}
 	if(visible(st.bgcolor))
 		dst.draw(r, colorimg(st.bgcolor), nil, (0, 0));
 	for(i := len st.bg - 1; i >= 0; i--)
@@ -33017,12 +33624,17 @@ decolines2(dst: ref Image, fc, pf: ref Typeface, c, x0, x1, base, d: int)
 
 # ---- finding things ----
 
+scrolledto(p: Point)
+{
+	scrolled = p;
+}
+
 boxat(root: ref Box, p: Point): (int, ref Box)
 {
 	setdoc(root);
 	# sticky boxes where the last paint showed them: a click on BBC's
 	# header, stuck at the top, was taken for what scrolled under it
-	stickscroll(scrolled.y);
+	stickscroll(scrolled.x, scrolled.y);
 	painted = root;
 	rootorg = Point(root.x, root.y);
 	claimed = nil;
@@ -33349,6 +33961,7 @@ Mc: adt {
 	starts:	array of int;	# where in the flow (b's border box) each column begins
 	colh:	int;		# the columns' height
 	end:	int;		# where in the flow continue: discard ends it (past the last column), or -1
+	over:	int;		# turned over (vertical-lr): b's height then, which what is at y in the flow is now that much less y from; or -1
 };
 mcs: list of ref Mc;
 mcbusy: ref Box;
@@ -33762,7 +34375,7 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 				}
 	}
 	mcdrop(b);
-	mcs = ref Mc(b, nc, w, g, starts, colh, end) :: mcs;
+	mcs = ref Mc(b, nc, w, g, starts, colh, end, -1) :: mcs;
 	if(specheight(b, cbh) < 0)
 		b.h = clamph(b, colh + vextra(b), cbh);
 }
@@ -33774,7 +34387,32 @@ mcoff(mc: ref Mc, c: int): Point
 	cx := c;
 	if(b.st.dirrtl)
 		cx = mc.n - 1 - c;
-	return Point(cx * (mc.w + mc.g), mc.starts[0] - mc.starts[c]);
+	y := mc.starts[0] - mc.starts[c];
+	if(mc.over >= 0)
+		y = -y;
+	return Point(cx * (mc.w + mc.g), y);
+}
+
+# what column c shows, once there: from y to y1 of its box's border
+# box.  The first shows what comes before the flow too, and the last
+# what comes after
+mcrange(mc: ref Mc, c: int): (int, int)
+{
+	(y, y1) := (-NOCLIP, NOCLIP);
+	if(c > 0)
+		y = mc.starts[0];
+	if(c + 1 < mc.n)
+		y1 = mc.starts[0] + mc.starts[c+1] - mc.starts[c];
+	else if(mc.end >= 0)
+		y1 = mc.starts[0] + mc.end - mc.starts[c];
+	if(mc.over < 0)
+		return (y, y1);
+	(t, t1) := (-NOCLIP, NOCLIP);
+	if(y1 < NOCLIP)
+		t = mc.over - y1;
+	if(y > -NOCLIP)
+		t1 = mc.over - y;
+	return (t, t1);
 }
 
 # Lanes running down: their first baseline the highest of each lane's
@@ -33896,11 +34534,14 @@ mcbaseline(b: ref Box, mc: ref Mc, last: int): (int, int)
 	for(; r != nil; r = tl r) {
 		y := hd r;
 		c := 0;
-		while(c + 1 < mc.n && y >= mc.starts[c+1])
+		f := y;
+		if(mc.over >= 0)
+			f = mc.over - y;
+		while(c + 1 < mc.n && f >= mc.starts[c+1])
 			c++;
 		if(seen[c]++)
 			continue;
-		y -= mc.starts[c] - mc.starts[0];
+		y += mcoff(mc, c).y;
 		if(!ok || last && y > best || !last && y < best)
 			best = y;
 		ok = 1;
@@ -33931,12 +34572,9 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 	oc := dst.clipr;
 	for(c := 0; c < mc.n; c++) {
 		cc := clip;
-		if(c > 0)
-			cc.min.y = max(cc.min.y, r.min.y + mc.starts[0]);
-		if(c + 1 < mc.n)
-			cc.max.y = min(cc.max.y, r.min.y + mc.starts[0] + mc.starts[c+1] - mc.starts[c]);
-		else if(mc.end >= 0)
-			cc.max.y = min(cc.max.y, r.min.y + mc.starts[0] + mc.end - mc.starts[c]);
+		(y, y1) := mcrange(mc, c);
+		cc.min.y = max(cc.min.y, r.min.y + y);
+		cc.max.y = min(cc.max.y, r.min.y + y1);
 		if(!rectok(cc))
 			continue;
 		dst.clipr = intersect(oc, cc);
@@ -33949,6 +34587,8 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		return;
 	x0 := r.min.x + b.bl + b.pl;
 	y0 := r.min.y + mc.starts[0];
+	if(mc.over >= 0)
+		y0 = r.min.y + mc.over - mc.starts[0] - mc.colh;
 	for(c = 1; c < mc.n; c++) {
 		x := x0 + c * (mc.w + mc.g) - mc.g / 2 - st.colrulew / 2;
 		rr := Rect((x, y0), (x + st.colrulew, y0 + mc.colh));

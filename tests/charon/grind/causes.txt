@@ -11,7 +11,6 @@ css/css-overflow/scroll-markers/	harness: most need test_driver actions (a click
 css/css-backgrounds/animations/	feature: the Web Animations API (element.animate, document.getAnimations)
 css/css-position/overlay/	feature: overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API
 css/css-sizing/responsive-iframe/	feature: responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize)
-css/css-fonts/font-palette-	decision: color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine
 css/css-fonts/palette-values-	decision: color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine
 css/css-fonts/font-variant-emoji-	decision: a color emoji font (Noto Color Emoji) and its renderer
 css/css-overflow/text-overflow-string-003.html	decision: a color emoji font (Noto Color Emoji subset) for the ellipsis string
@@ -24,7 +23,7 @@ css/css-text/word-break/word-break-normal-km-000.html	decision: Khmer line break
 css/css-text/word-break/word-break-normal-my-000.html	decision: Myanmar line breaking needs a dictionary
 css/css-flexbox/scrollbars	feature: classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design)
 css/css-flexbox/content-height-with-scrollbars.html	feature: classic scrollbars that take room
-css/css-overflow/scrollbar-gutter-	feature: scrollbar-gutter
+css/css-overflow/scrollbar-gutter-	feature: classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear)
 css/CSS2/generated-content/content-counter-006.xht	conflict: CSS 2's counter scoping, which css-lists counter-001 (passing) contradicts at the pinned commit
 css/CSS2/generated-content/content-counter-007.xht	conflict: CSS 2's counter scoping, against css-lists counter-001
 css/CSS2/generated-content/content-counter-008.xht	conflict: CSS 2's counter scoping, against css-lists counter-001
@@ -43,19 +42,11 @@ css/css-text/text-stroke-width-subpixel.html	subpixel: a stroke of a fraction of
 css/css-text/text-transform/text-transform-cap-003.xht	subpixel
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html	bug: safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html	bug: safe center of an abspos against its inset-modified containing block, as -001
-css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html	bug: an abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left
-css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html	feature: box-decoration-break: clone
-css/css-color/currentcolor-003.html	feature: box-decoration-break: clone
 css/css-text/letter-spacing/letter-spacing-212.html	feature: ruby layout (Charon draws an annotation inline at full size)
 css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html	feature: ruby layout
-css/css-color/tagged-images-	feature: colour management: an image's embedded ICC profile (iCCP) applied
-css/css-color/untagged-images-001.html	feature: colour management of images
 css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in another document, referenced by url() (filter: url(other.svg#f))
 css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
-css/css-overflow/scrollbar-gutter-root-both-edges.html	feature: scrollbar-gutter (stable both-edges on the root)
-css/css-overflow/overflow-img-scroll-non-replaced.html	feature: an image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred)
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html	feature: a vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it
 css/css-overflow/before-after-pseudo-element-scrolling.html	harness: scrolls ::before and ::after with test_driver actions
 css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html	feature: a button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it
 css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
@@ -64,8 +55,6 @@ css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/	subpixel
 css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	subpixel: an item centred in its lane a pixel apart
 css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html	subpixel: anti-aliased edges, 8 pixels
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html	subpixel: one row of pixels, gaps of a pixel rounded
-css/css-backgrounds/background-clip-border-area-and-blend-mode.html	feature: background-blend-mode (and mix-blend-mode: neither blends; mix-blend-mode only makes a stacking context)
-css/css-backgrounds/background-clip/clip-text-blend-mode.html	feature: background-blend-mode
 css/css-backgrounds/background-rounded-image-clip-001.html	subpixel: a rounded content-box clip's curve, anti-aliased differently
 css/css-backgrounds/background-size/background-size-cover-svg-view.html	feature: an SVG image's view fragment (#view) choosing its viewBox
 css/CSS2/generated-content/content-177.xht	harness: an antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here)
@@ -87,10 +76,7 @@ css/css-grid/alignment/grid-item-self-baseline-001.html	subpixel: glyphs of vert
 css/css-grid/subgrid/subgrid-baseline-004.html	bug: baselines through an orthogonal subgrid
 css/css-overflow/column-style-change-triggers-relayout.html	feature: scroll snap on ::column
 css/css-overflow/overflow-video-hidden.html	feature: video
-css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html	bug: an absolutely positioned box whose containing block is an inline box broken over columns, in vertical text
-css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html	bug: an absolutely positioned box whose containing block is an inline box broken over columns, in vertical text
 css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
-css/css-position/sticky/position-sticky-on-minimum-scale.html	feature: the page scrolled sideways (window.scrollTo's x)
 css/css-tables/collapsed-border-fragmentation-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/collapsed-border-fragmentation-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/table-cell-percent-height-row-groups-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages

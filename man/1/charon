@@ -59,8 +59,12 @@ Keys, when the page has the focus:
 .B "Up Down PgUp PgDn space Home End"
 scroll
 .TP
-.B "Backspace Left Right"
-back, forward
+.B "Left Right"
+scroll sideways, where the page is wider than the window (it has a bar
+along the bottom then); else back, forward
+.TP
+.B Backspace
+back
 .TP
 .B Ctrl-L
 edit the location
@@ -173,7 +177,19 @@ Commands:
 .BI signin " form" " \fR[\fPuser\fR]\fP"\f1,
 .BI size " w" x h\f1,
 .BI width " w"\f1,
-.BI scroll " y"\f1,
+.BI scroll " y" " \fR[\fPx\fR]\fP"\f1,
+.BI wheel " x y dx dy"
+(scroll by
+.I dx
+and
+.I dy
+the box at a point that scrolls that way, or the page),
+.BI hover " x y"
+(the pointer at a point in page coordinates, for the page's
+.B :hover
+rules and its scripts;
+.B "\-1 \-1"
+is off the page),
 .BI select " x0 y0 x1 y1"
 (the text from one point to another in page coordinates, as a drag
 selects it),

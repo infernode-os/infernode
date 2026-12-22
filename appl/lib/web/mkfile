@@ -12,6 +12,7 @@ TARG=\
 	charonfs.dis\
 	wordbreak.dis\
 	hyphen.dis\
+	cssom.dis\
 	originfs.dis\
 
 MODULES=
@@ -32,6 +33,7 @@ SYSMODULES=\
 	web/charonfs.m\
 	web/wordbreak.m\
 	web/hyphen.m\
+	web/cssom.m\
 	web/originfs.m\
 	styx.m\
 	styxservers.m\
@@ -50,6 +52,7 @@ SYSMODULES=\
 	keyring.m\
 	security.m\
 	factotum.m\
+	icc.m\
 
 DISBIN=$ROOT/dis/lib/web
 

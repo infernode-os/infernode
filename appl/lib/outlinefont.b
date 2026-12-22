@@ -152,6 +152,7 @@ FaceData: adt {
 	t1subrs:	array of array of byte;
 	# a format 12 cmap's groups past U+FFFF, sorted: (first, last, its GID)
 	cmap32:	array of (int, int, int);
+	colr, cpal:	int;	# the COLR and CPAL tables' offsets in ttfdata; 0 for none, -1 not looked for yet
 };
 
 Axis: adt {
@@ -249,6 +250,123 @@ getfacedata(f: ref Face): ref FaceData
 	if(idx >= 0 && idx < nfaces)
 		return facetab[idx];
 	return nil;
+}
+
+# ---- colour (COLR version 0, CPAL) ----
+
+# the tables found, once, each only if its header is there; the glyphs
+# of a font with no COLR are drawn as they are
+findcolour(fd: ref FaceData)
+{
+	if(fd.colr != -1)
+		return;
+	fd.colr = fd.cpal = 0;
+	d := fd.ttfdata;
+	if(len d < 12)
+		return;
+	(co, cp) := (0, 0);
+	n := getu16be(d, 4);
+	for(i := 0; i < n && 12 + i*16 + 16 <= len d; i++) {
+		e := 12 + i*16;
+		off := getu32be(d, e + 8);
+		if(off <= 0 || off > len d - 14)
+			continue;
+		case string d[e:e+4] {
+		"COLR" =>	co = off;
+		"CPAL" =>	cp = off;
+		}
+	}
+	if(co != 0 && cp != 0)
+		(fd.colr, fd.cpal) = (co, cp);
+}
+
+# whether n bytes at off, from a table at base, are in the file (each
+# number the font's own, any of 32 bits)
+infile(d: array of byte, base, off, n: int): int
+{
+	return base >= 0 && off >= 0 && n >= 0 && base <= len d && off <= len d - base && n <= len d - base - off;
+}
+
+Face.layers(f: self ref Face, gid: int): array of (int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return nil;
+	findcolour(fd);
+	if(fd.colr <= 0)
+		return nil;
+	d := fd.ttfdata;
+	c := fd.colr;
+	nb := getu16be(d, c + 2);
+	boff := getu32be(d, c + 4);
+	loff := getu32be(d, c + 8);
+	nl := getu16be(d, c + 12);
+	if(!infile(d, c, boff, nb*6) || !infile(d, c, loff, nl*4))
+		return nil;
+	# base glyphs, sorted by glyph
+	(lo, hi) := (0, nb);
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		r := c + boff + m*6;
+		g := getu16be(d, r);
+		if(g < gid)
+			lo = m + 1;
+		else if(g > gid)
+			hi = m;
+		else {
+			first := getu16be(d, r + 2);
+			cnt := getu16be(d, r + 4);
+			if(cnt == 0 || first + cnt > nl)
+				return nil;
+			a := array[cnt] of (int, int);
+			for(i := 0; i < cnt; i++) {
+				p := c + loff + (first + i)*4;
+				a[i] = (getu16be(d, p), getu16be(d, p + 2));
+			}
+			return a;
+		}
+	}
+	return nil;
+}
+
+Face.palettes(f: self ref Face): (array of array of int, array of int)
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return (nil, nil);
+	findcolour(fd);
+	if(fd.cpal <= 0)
+		return (nil, nil);
+	d := fd.ttfdata;
+	c := fd.cpal;
+	ne := getu16be(d, c + 2);
+	np := getu16be(d, c + 4);
+	nr := getu16be(d, c + 6);
+	roff := getu32be(d, c + 8);
+	if(!infile(d, c, 12, np*2) || !infile(d, c, roff, nr*4))
+		return (nil, nil);
+	pals := array[np] of array of int;
+	for(i := 0; i < np; i++) {
+		first := getu16be(d, c + 12 + i*2);
+		if(first + ne > nr)
+			return (nil, nil);
+		p := array[ne] of int;
+		for(j := 0; j < ne; j++) {
+			r := c + roff + (first + j)*4;	# blue, green, red, alpha
+			p[j] = int d[r+2] << 24 | int d[r+1] << 16 | int d[r] << 8 | int d[r+3];
+		}
+		pals[i] = p;
+	}
+	types: array of int;
+	if(getu16be(d, c) >= 1 && infile(d, c, 12 + np*2, 4)) {
+		toff := getu32be(d, c + 12 + np*2);
+		if(toff != 0 && infile(d, c, toff, np*4)) {
+			types = array[np] of int;
+			for(i = 0; i < np; i++)
+				types[i] = getu32be(d, c + toff + i*4);
+		}
+	}
+	return (pals, types);
 }
 
 # ---- variations ----
@@ -3649,7 +3767,8 @@ parsecff(data: array of byte): (ref FaceData, string)
 		nil, 0, 0, nil, nil,	# no variations
 		sids, strings, nil, nil,
 		nil, nil,
-		nil			# cmap32
+		nil,			# cmap32
+		-1, 0
 	);
 
 	return (fd, nil);
@@ -4108,6 +4227,14 @@ getu16be(data: array of byte, off: int): int
 	return (int data[off] << 8) | int data[off+1];
 }
 
+# a descent, which is below the baseline whatever its sign
+below(v: int): int
+{
+	if(v > 0)
+		return -v;
+	return v;
+}
+
 geti16be(data: array of byte, off: int): int
 {
 	v := (int data[off] << 8) | int data[off+1];
@@ -4228,7 +4355,7 @@ parsettf(data: array of byte): (ref FaceData, string)
 	descent := 0;
 	if(hheaoff != 0 && hheaoff + 36 <= len data){
 		ascent = geti16be(data, hheaoff + 4);
-		descent = geti16be(data, hheaoff + 6);
+		descent = below(geti16be(data, hheaoff + 6));	# (given above the baseline in some fonts, by a wrong sign: Revalia's, line-height-204)
 		numhmetrics = getu16be(data, hheaoff + 34);
 	}
 	if(ascent == 0) ascent = int (real upem * 0.8);
@@ -4328,7 +4455,8 @@ parsettf(data: array of byte): (ref FaceData, string)
 		nil,
 		nil, nil, nil, nil,	# no glyph names
 		nil, nil,
-		cmap32			# cmap32
+		cmap32,			# cmap32
+		-1, 0
 	);
 
 	return (fd, nil);
@@ -4375,7 +4503,7 @@ parseotf(data: array of byte): (ref FaceData, string)
 			# is 1/unitsPerEm), not the 1000 a bare CFF program assumes
 			fd.upem = upem;
 			fd.ascent = geti16be(data, hheaoff + 4);
-			fd.descent = geti16be(data, hheaoff + 6);
+			fd.descent = below(geti16be(data, hheaoff + 6));
 		}
 	}
 	return (fd, nil);

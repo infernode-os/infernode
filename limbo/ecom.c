@@ -1437,6 +1437,22 @@ ecom(Src *src, Node *nto, Node *n)
 	case Oarray:
 		if(left->addable >= Rcant)
 			left = eacom(left, &tl, nto);
+		/*
+		 * the new array is in place before its elements are
+		 * computed, and they can want what was there:
+		 * a = array[] of {a[1], a[0]} read the new one, zeros.
+		 * So where they name the destination, or a call among
+		 * them can reach it, it is built in a temporary.
+		 */
+		if(right != nil && (nto->op != Oname || tupaliased(nto, right) || globalcall(nto, right))){
+			talloc(&tr, n->ty, nil);
+			genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), &tr);
+			arraycom(&tr, right);
+			genmove(src, Mas, n->ty, &tr, nto);
+			tfree(&tr);
+			tfree(&tl);
+			break;
+		}
 		genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), nto);
 		if(right != nil)
 			arraycom(nto, right);

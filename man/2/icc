@@ -1,0 +1,51 @@
+.TH ICC 2
+.SH NAME
+icc \- the colours of an image with a colour profile, as sRGB
+.SH SYNOPSIS
+.EX
+include "bufio.m";
+include "imagefile.m";
+include "icc.m";
+icc := load Icc Icc->PATH;
+
+Xform: adt { ... };
+
+profile: fn(file: array of byte): array of byte;
+tosrgb:  fn(profile: array of byte): ref Xform;
+apply:   fn(x: ref Xform, raw: ref RImagefile->Rawimage);
+.EE
+.SH DESCRIPTION
+A photograph is often in a wider colour space than sRGB, and says so in
+an ICC profile inside its file; its numbers shown as sRGB's are dull or
+wrong.
+.PP
+.B Profile
+returns the profile in the bytes of a PNG, JPEG or WebP file, or nil if
+it has none.
+.B Tosrgb
+returns the way from a profile's colours to sRGB's, relative
+colorimetric, or nil if there is nothing to do: the profile is sRGB's,
+to within two levels, or is not of the kind read, which is RGB by three
+curves and a matrix.
+.B Apply
+converts the samples of a decoded image
+(see
+.IR imagefile (2)),
+or its colour map, in place.
+.SH EXAMPLE
+An image file's bytes,
+.BR data ,
+decoded to
+.BR raw :
+.IP
+.EX
+if((x := icc->tosrgb(icc->profile(data))) != nil)
+	icc->apply(x, raw);
+.EE
+.SH SOURCE
+.B /appl/lib/icc.b
+.SH SEE ALSO
+.IR imagefile (2)
+.SH BUGS
+Profiles made of lookup tables (printers', some cameras'), grey ones and
+those in AVIF files are not read.

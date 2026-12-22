@@ -18,6 +18,11 @@ include "woff2.m";
 	woff2: Woff2;
 include "bidi.m";
 	bidi: Bidi;
+include "web/dom.m";
+include "web/css.m";
+	css: Css;	# (with style, for a palette-mix(): loaded at the first)
+include "web/style.m";
+	style: Style;
 include "web/fonts.m";
 
 # bitmap fallbacks for what the outlines lack (CJK, symbols), by size
@@ -290,7 +295,7 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 			desc = next.descent;
 			nrm = next.normal;
 		}
-		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil);
+		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil, nil);
 		f.next = next;
 		f.own = own;
 		for(i = 0; i < len parts; i++)
@@ -474,7 +479,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			desc = vd * size;
 			gap = real int (vg * size);	# (int rounds)
 		}
-		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil);
+		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil, nil);
 		if((bf := behind(fam)) >= 0)
 			f.next = shipped1(bf, weight, italic, size);
 	} else {
@@ -486,7 +491,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			asc = real fb.ascent;
 			desc = real (fb.height - fb.ascent);
 		}
-		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil);
+		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil, nil);
 	}
 	f.space = advance(f, ' ');
 	cache[h] = f :: cache[h];
@@ -869,6 +874,197 @@ features(f: ref Typeface, feats: list of (string, int), nokern: int, lang: strin
 	return n;
 }
 
+palette(f: ref Typeface, name: string): ref Typeface
+{
+	if(f == nil || name == nil)
+		return f;
+	key := "pal=" + name;
+	h := (hashstr(key) & 16r7FFFFFFF) % Nfcache;
+	if(fcache == nil)
+		fcache = array[Nfcache] of list of ref Fcache;
+	for(cl := fcache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.base == f && c.key == key)
+			return c.f;
+	}
+	n := ref *f;
+	n.pal = name;
+	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
+	return n;
+}
+
+# @font-palette-values: name, family, base-palette, override-colors
+pvalues: list of (string, string, int, list of (int, int));
+# palettes made from them: face, name, colours
+pmade: list of (ref OutlineFont->Face, string, array of int);
+# an image of each colour a glyph's layers were drawn in
+Pimgs: con 64;
+pimgs: list of (int, ref Image);
+npimgs := 0;
+
+addpalette(name, family: string, base: int, over: list of (int, int))
+{
+	pvalues = (name, lowerstr(family), base, over) :: pvalues;
+	pmade = nil;
+}
+
+nopalettes()
+{
+	pvalues = nil;
+	pmade = nil;
+}
+
+# the colours face o is drawn in under font-palette name (nil normal):
+# its palette the name chooses, the rule's own colours over it
+colours(o: ref OutlineFont->Face, name: string): array of int
+{
+	for(l := pmade; l != nil; l = tl l) {
+		(mo, mn, mp) := hd l;
+		if(mo == o && mn == name)
+			return mp;
+	}
+	r: array of int;
+	(pals, types) := o.palettes();
+	if(len name > 12 && lowerstr(name[0:12]) == "palette-mix(")
+		r = mixed(o, name);
+	else if(len pals > 0) {
+		base := 0;
+		over: list of (int, int);
+		case name {
+		"light" =>	base = Plight;
+		"dark" =>	base = Pdark;
+		"" =>	;
+		* =>
+			fam := "";
+			for(w := webfaces; w != nil; w = tl w)
+				if((hd w).part.outline == o)
+					fam = lowerstr((hd w).family);
+			for(pl := pvalues; pl != nil; pl = tl pl) {
+				(pn, pf, pb, po) := hd pl;
+				if(pn == name && pf == fam) {
+					(base, over) = (pb, po);
+					break;
+				}
+			}
+		}
+		if(base < 0) {
+			bit := 1;
+			if(base == Pdark)
+				bit = 2;
+			base = 0;
+			for(i := 0; i < len types; i++)
+				if(types[i] & bit) {
+					base = i;
+					break;
+				}
+		}
+		if(base >= len pals)
+			base = 0;
+		r = array[len pals[base]] of int;
+		r[0:] = pals[base];
+		for(; over != nil; over = tl over) {
+			(e, c) := hd over;
+			if(e >= 0 && e < len r)
+				r[e] = c;
+		}
+	}
+	pmade = (o, name, r) :: pmade;
+	return r;
+}
+
+# the colours of a palette-mix(): each entry the color-mix() of its
+# palettes' (Fonts 4 §9.1)
+mixed(o: ref OutlineFont->Face, name: string): array of int
+{
+	if(style == nil) {
+		css = load Css Css->PATH;
+		style = load Style Style->PATH;
+		if(css == nil || style == nil) {
+			style = nil;
+			return colours(o, nil);
+		}
+		css->init();
+	}
+	v := css->tokenize(name);
+	if(len v == 0 || v[0].kind != Css->Kfunction)
+		return colours(o, nil);
+	k := v[0].kids;
+	pal := array[len k] of array of int;
+	n := -1;
+	for(i := 0; i < len k; i++) {
+		if(k[i].kind == Css->Kfunction && lowerstr(k[i].s) == "palette-mix")
+			pal[i] = colours(o, css->tostring(k[i:i+1]));
+		else if(k[i].kind == Css->Kident)
+			case lowerstr(k[i].s) {
+			"normal" =>	pal[i] = colours(o, nil);
+			"light" or "dark" =>	pal[i] = colours(o, lowerstr(k[i].s));
+			* =>
+				if(len k[i].s > 2 && k[i].s[0:2] == "--")
+					pal[i] = colours(o, k[i].s);
+			}
+		if(pal[i] != nil && (n < 0 || len pal[i] < n))
+			n = len pal[i];
+	}
+	if(n < 0)
+		return nil;
+	r := array[n] of int;
+	for(e := 0; e < n; e++) {
+		s := "color-mix(";
+		first := 0;
+		for(i = 0; i < len k; i++)
+			if(pal[i] != nil) {
+				if(first == 0)
+					first = pal[i][e];
+				s += sys->sprint(" #%.8ux ", pal[i][e]);
+			} else
+				s += css->tostring(k[i:i+1]);
+		(ok, c) := style->color(css->tokenize(s + ")"));
+		if(!ok)
+			c = first;
+		r[e] = c;
+	}
+	return r;
+}
+
+palimg(c: int): ref Image
+{
+	for(l := pimgs; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	if(npimgs >= Pimgs) {
+		pimgs = nil;
+		npimgs = 0;
+	}
+	# (images are premultiplied, as newimage's colour is not)
+	a := c & 16rFF;
+	pc := ((c >> 24 & 16rFF) * a / 255) << 24 | ((c >> 16 & 16rFF) * a / 255) << 16 | ((c >> 8 & 16rFF) * a / 255) << 8 | a;
+	i := display.newimage(((0, 0), (1, 1)), Draw->RGBA32, 1, pc);
+	if(i != nil) {
+		pimgs = (c, i) :: pimgs;
+		npimgs++;
+	}
+	return i;
+}
+
+# glyph g of o drawn: a colour font's as its layers, each in its colour
+drawone(f: ref Typeface, o: ref OutlineFont->Face, g: int, gs: real, dst: ref Image, p: Point, src: ref Image)
+{
+	a := o.layers(g);
+	if(a == nil) {
+		o.drawglyph(g, gs, dst, p, src);
+		return;
+	}
+	cs := colours(o, f.pal);
+	for(i := 0; i < len a; i++) {
+		(lg, e) := a[i];
+		img := src;
+		if(e < len cs)
+			img = palimg(cs[e]);
+		if(img != nil)
+			o.drawglyph(lg, gs, dst, p, img);
+	}
+}
+
 fvalues: list of (string, string, string, array of int);
 
 addfeaturevalues(family, kind, name: string, vals: array of int)
@@ -1212,9 +1408,9 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 		}
 		if(c != ' ' && c != ' ' && c != 16rAD) {	# a soft hyphen shows nothing (Text 3 §6.1: not taken as a break)
 			gs := gsize(f, o);
-			o.drawglyph(g, gs, dst, Point(int gx, gy), src);
+			drawone(f, o, g, gs, dst, Point(int gx, gy), src);
 			for(k := 1; k <= f.embolden; k++)	# synthetic bold: smeared to the right
-				o.drawglyph(g, gs, dst, Point(int gx + k, gy), src);
+				drawone(f, o, g, gs, dst, Point(int gx + k, gy), src);
 		}
 	}
 	return w;
@@ -1292,6 +1488,7 @@ facesof(): list of ref OutlineFont->Face
 	webfaces = nil;
 	made = partsgone(made);
 	fvalues = nil;
+	nopalettes();
 	partfeats = 0;
 	ahemloaded = 0;
 	fcache = nil;
@@ -1331,6 +1528,7 @@ Set: adt {
 	web:	list of ref Web;
 	made:	list of (string, string, array of ref Part, int);
 	vals:	list of (string, string, string, array of int);
+	pals:	list of (string, string, int, list of (int, int));
 	feats, ahem:	int;
 	gone:	list of ref OutlineFont->Face;
 };
@@ -1349,15 +1547,16 @@ useset(id: int)
 	if(id == curset)
 		return;
 	r: list of ref Set;
-	n := ref Set(id, nil, nil, nil, 0, 0, nil);
+	n := ref Set(id, nil, nil, nil, nil, 0, 0, nil);
 	for(l := sets; l != nil; l = tl l)
 		if((hd l).id == id)
 			n = hd l;
 		else
 			r = hd l :: r;
-	sets = ref Set(curset, webfaces, partsmade, fvalues, partfeats, ahemloaded, gone) :: r;
+	sets = ref Set(curset, webfaces, partsmade, fvalues, pvalues, partfeats, ahemloaded, gone) :: r;
 	curset = id;
 	(webfaces, partsmade, fvalues) = (n.web, n.made, n.vals);
+	(pvalues, pmade) = (n.pals, nil);
 	(partfeats, ahemloaded, gone) = (n.feats, n.ahem, n.gone);
 }
 

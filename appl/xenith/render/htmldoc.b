@@ -283,7 +283,7 @@ viewing(id: int, y: int)
 {
 	s := find(id);
 	if(s != nil)
-		s.viewing(y);
+		s.viewing(0, y);
 }
 
 resize(id: int, width, height: int)

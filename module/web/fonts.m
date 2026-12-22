@@ -31,6 +31,7 @@ Fonts: module
 		lang:	string;		# font-language-override: the OpenType language system ("TRK "), or nil
 		own:	array of real;		# where the metrics above are the next family's (this one's ranges lack the space): its own ascent, descent and normal
 		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
+		pal:	string;		# font-palette, or nil for normal: which of a colour font's palettes it is drawn in
 
 		width:	fn(f: self ref Typeface, s: string): real;
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
@@ -66,6 +67,16 @@ Fonts: module
 	# replaces what was there; clearfaces forgets them all
 	addfeaturevalues:	fn(family, kind, name: string, vals: array of int);
 	featurevalues:	fn(family, kind, name: string): array of int;
+	# font-palette (Fonts 4 §9): f drawn in the palette named, "light",
+	# "dark" or an @font-palette-values rule's name; the same Typeface
+	# for the same arguments
+	palette:	fn(f: ref Typeface, name: string): ref Typeface;
+	# such a rule's values for a family: its base-palette (a number, or
+	# Plight, Pdark) and the (entry, RGBA) it replaces, the last rule
+	# added for a name and family the one used; nopalettes forgets them
+	Plight, Pdark: con -1 - iota;
+	addpalette:	fn(name, family: string, base: int, over: list of (int, int));
+	nopalettes:	fn();
 	# the same with what a variable web face's axes take besides the
 	# weight (Fonts 4 §7.2): style (0 normal, 1 italic, 2 oblique) and
 	# oblique's angle in degrees, font-stretch (a percentage), and

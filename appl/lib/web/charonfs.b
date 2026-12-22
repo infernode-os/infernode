@@ -449,7 +449,26 @@ ctl(s: string): string
 			return sys->sprint("size: %d pixels a side at most", Maxside);
 		sess.resize(num(hd l), num(hd tl l));
 	"scroll" =>
-		sess.scrollto(num(arg));
+		(nil, sl) := sys->tokenize(arg, " ");
+		x := 0;
+		if(len sl == 2)
+			x = num(hd tl sl);
+		if(sl == nil || len sl > 2)
+			return "usage: scroll <y> [<x>]";
+		sess.scrollto(x, num(hd sl));
+	"wheel" =>
+		(nil, wl) := sys->tokenize(arg, " ");
+		if(len wl != 4)
+			return "usage: wheel <x> <y> <dx> <dy>";
+		(wx, wy) := (int hd wl, int hd tl wl);
+		wl = tl tl wl;
+		if(!sess.wheel(wx, wy, int hd wl, int hd tl wl))
+			sess.scrollto(sess.scrollx + int hd wl, sess.scroll + int hd tl wl);
+	"hover" =>
+		(nil, hl) := sys->tokenize(arg, " ");
+		if(len hl != 2)
+			return "usage: hover <x> <y>";
+		sess.hover(int hd hl, int hd tl hl);
 	"select" =>
 		return select(arg);
 	"zoom" =>

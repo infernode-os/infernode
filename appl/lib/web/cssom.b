@@ -1,0 +1,1181 @@
+implement Cssom;
+
+#
+# Computed values in CSS's own syntax, for getComputedStyle.  Each
+# property is written from the field of the style it is kept in; what
+# only layout knows (a used width, an inset, a margin) is the
+# caller's, browser.b's.  A property the engine does not have is nil,
+# so that a script asking whether it is supported is told no:
+# animations and transitions among them.
+#
+
+include "sys.m";
+	sys: Sys;
+include "draw.m";
+include "math.m";
+	math: Math;
+include "web/dom.m";
+include "web/css.m";
+	css: Css;
+include "web/style.m";
+	style: Style;
+	St, Len, Bg: import style;
+include "web/cssom.m";
+
+dpr := 1.0;
+
+init(s: Style, c: Css, r: real)
+{
+	if(sys == nil) {
+		sys = load Sys Sys->PATH;
+		math = load Math Math->PATH;
+	}
+	style = s;
+	css = c;
+	dpr = r;
+}
+
+# a number as CSS writes one: six figures, no exponent
+num(r: real): string
+{
+	if(r == math->floor(r) && r < 1e9 && r > -1e9)
+		return string int r;
+	s := sys->sprint("%.6g", r);
+	for(i := 0; i < len s; i++)
+		if(s[i] == 'e') {
+			s = sys->sprint("%.6f", r);
+			while(s[len s - 1] == '0')
+				s = s[0:len s - 1];
+			if(s[len s - 1] == '.')
+				s = s[0:len s - 1];
+			break;
+		}
+	if(s == "-0")
+		s = "0";
+	return s;
+}
+
+length(r: real): string
+{
+	return num(r / dpr) + "px";
+}
+
+expr(e: ref Style->Expr): string
+{
+	if(e == nil)
+		return "0px";
+	case e.op {
+	'n' =>
+		if(e.pct == 0.0)
+			return length(e.px);
+		if(e.px == 0.0)
+			return num(e.pct) + "%";
+		return "(" + num(e.pct) + "% + " + length(e.px) + ")";
+	'+' or '-' or '*' or '/' =>
+		s := "(";
+		for(i := 0; i < len e.kids; i++) {
+			if(i > 0)
+				s += sys->sprint(" %c ", e.op);
+			s += expr(e.kids[i]);
+		}
+		return s + ")";
+	}
+	fnm := "";
+	case e.op {
+	'm' =>	fnm = "min";
+	'M' =>	fnm = "max";
+	'c' =>	fnm = "clamp";
+	'o' =>	fnm = "mod";
+	'e' =>	fnm = "rem";
+	'a' =>	fnm = "abs";
+	's' =>	fnm = "sign";
+	* =>	fnm = "round";
+	}
+	s := fnm + "(";
+	for(i := 0; i < len e.kids; i++) {
+		if(i > 0)
+			s += ", ";
+		k := expr(e.kids[i]);
+		if(len k > 1 && k[0] == '(')
+			k = k[1:len k - 1];
+		s += k;
+	}
+	return s + ")";
+}
+
+lenstr(l: Len): string
+{
+	case l.kind {
+	Style->Lpx =>
+		if(l.pct == 0.0)
+			return length(l.px);
+		if(l.px == 0.0)
+			return num(l.pct) + "%";
+		if(l.px < 0.0)
+			return "calc(" + num(l.pct) + "% - " + length(-l.px) + ")";
+		return "calc(" + num(l.pct) + "% + " + length(l.px) + ")";
+	Style->Lauto =>	return "auto";
+	Style->Lnone =>	return "none";
+	Style->Lnormal =>	return "normal";
+	Style->Lnum =>	return num(l.px);
+	Style->Lmin =>	return "min-content";
+	Style->Lmax =>	return "max-content";
+	Style->Lfit =>	return "fit-content";
+	Style->Lstretch =>	return "stretch";
+	Style->Lcontent =>	return "content";
+	Style->Lcalc =>
+		s := expr(l.e);
+		if(len s > 0 && s[0] == '(')
+			return "calc" + s;
+		return s;
+	}
+	return "auto";
+}
+
+colour(st: ref St, c: int): string
+{
+	if(c == Style->Ccurrent)
+		c = st.color;
+	(r, g, b, a) := (c >> 24 & 255, c >> 16 & 255, c >> 8 & 255, c & 255);
+	if(a == 255)
+		return sys->sprint("rgb(%d, %d, %d)", r, g, b);
+	return sys->sprint("rgba(%d, %d, %d, %s)", r, g, b, alpha(a));
+}
+
+# the shortest decimal that rounds back to this alpha
+alpha(a: int): string
+{
+	for(p := 1; p <= 3; p++) {
+		t := sys->sprint("%.*f", p, real a / 255.0);
+		if(int (real t * 255.0) == a)
+			return num(real t);
+	}
+	return num(real a / 255.0);
+}
+
+pick1(names: array of string, i: int): string
+{
+	if(i < 0 || i >= len names)
+		return names[0];
+	return names[i];
+}
+
+displays := array[] of {
+	"none", "contents", "block", "inline", "inline-block", "flow-root", "list-item",
+	"flex", "inline-flex", "grid", "inline-grid", "table", "inline-table",
+	"table-row-group", "table-header-group", "table-footer-group", "table-row",
+	"table-cell", "table-column-group", "table-column", "table-caption",
+	"grid-lanes", "inline-grid-lanes",
+};
+positions := array[] of {"static", "relative", "absolute", "fixed", "sticky"};
+floats := array[] of {"none", "left", "right"};
+clears := array[] of {"none", "left", "right", "both"};
+borders := array[] of {"none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"};
+overflows := array[] of {"visible", "hidden", "clip", "scroll", "auto"};
+visibilities := array[] of {"visible", "hidden", "collapse"};
+aligns := array[] of {"start", "end", "left", "right", "center", "justify", "auto"};
+valigns := array[] of {"baseline", "top", "middle", "bottom", "text-top", "text-bottom", "sub", "super"};
+bidis := array[] of {"normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext"};
+fontstyles := array[] of {"normal", "italic", "oblique"};
+fits := array[] of {"fill", "contain", "cover", "none", "scale-down"};
+modes := array[] of {"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"};
+repeats := array[] of {"repeat", "no-repeat", "space", "round"};
+bgboxes := array[] of {"border-box", "padding-box", "content-box", "text", "border-area", "border-area text"};
+bistyles := array[] of {"stretch", "repeat", "round", "space"};
+flexdirs := array[] of {"row", "row-reverse", "column", "column-reverse"};
+flexwraps := array[] of {"nowrap", "wrap", "wrap-reverse"};
+blends := array[] of {
+	"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+	"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
+};
+alignments := array[] of {
+	"normal", "stretch", "flex-start", "flex-end", "center", "baseline", "space-between",
+	"space-around", "space-evenly", "left", "right", "auto", "flex-start", "flex-end", "last baseline",
+};
+
+# an alignment; bit: its place in St.safe
+alignment(st: ref St, a, bit: int): string
+{
+	s := pick1(alignments, a);
+	if(a == Style->ALstart || a == Style->ALend) {
+		side := "start";
+		if(a == Style->ALend)
+			side = "end";
+		if(st.safe & bit << 8)
+			s = "self-" + side;
+		else if(st.safe & bit << 4 || bit == 8)
+			s = side;
+	}
+	if(st.safe & bit)
+		s = "safe " + s;
+	return s;
+}
+
+toks(v: array of ref Css->Tok, none: string): string
+{
+	if(len v == 0)
+		return none;
+	return css->tostring(v);
+}
+
+family(st: ref St): string
+{
+	s := "";
+	for(l := st.family; l != nil; l = tl l) {
+		f := hd l;
+		if(s != "")
+			s += ", ";
+		q := f == "";
+		for(i := 0; i < len f; i++)
+			if(!(f[i] >= 'a' && f[i] <= 'z' || f[i] >= 'A' && f[i] <= 'Z' || f[i] >= '0' && f[i] <= '9' && i > 0 || f[i] == '-' || f[i] == '_' || f[i] >= 16r80))
+				q = 1;
+		if(f == "\u0001")
+			(f, q) = ("", 1);	# the empty name
+		if(q)
+			s += "\"" + f + "\"";
+		else
+			s += f;
+	}
+	return s;
+}
+
+# an image: its url, or its function with the colours in it computed
+image(st: ref St, t: ref Css->Tok): string
+{
+	if(t.kind == Css->Kurl)
+		return "url(\"" + t.s + "\")";
+	if(t.kind != Css->Kfunction)
+		return css->tostring(array[] of {t});
+	s := "";
+	for(i := 0; i < len t.kids; i++) {
+		k := t.kids[i];
+		case k.kind {
+		Css->Kws =>
+			if(i + 1 < len t.kids && t.kids[i+1].kind != Css->Kcomma && s != "" && s[len s - 1] != ' ')
+				s += " ";
+		Css->Kcomma =>
+			s += ", ";
+		Css->Kident or Css->Khash or Css->Kfunction =>
+			(ok, c) := style->color(array[] of {k});
+			if(ok)
+				s += colour(st, c);
+			else
+				s += image(st, k);
+		* =>
+			s += css->tostring(array[] of {k});
+		}
+	}
+	return t.s + "(" + s + ")";
+}
+
+# a list of background layers' values, nil for a property that is none
+layers(st: ref St, bg: array of ref Bg, prop: string): string
+{
+	if(len bg == 0)
+		bg = array[] of {ref Bg(nil, Style->Rrepeat, Style->Rrepeat, Len(Style->Lpx, 0.0, 0.0, nil), Len(Style->Lpx, 0.0, 0.0, nil),
+			Len(Style->Lauto, 0.0, 0.0, nil), Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0)};
+	s := "";
+	for(i := 0; i < len bg; i++) {
+		b := bg[i];
+		if(i > 0)
+			s += ", ";
+		case prop {
+		"image" =>
+			if(b.img == nil)
+				s += "none";
+			else
+				s += image(st, b.img);
+		"position" =>
+			s += bgpos(b.posx) + " " + bgpos(b.posy);
+		"position-x" =>
+			s += bgpos(b.posx);
+		"position-y" =>
+			s += bgpos(b.posy);
+		"size" =>
+			if(b.sizex.kind == Style->Lcontent) {
+				if(b.sizex.px == -2.0)
+					s += "contain";
+				else
+					s += "cover";
+			} else if(b.sizex.kind == Style->Lauto && b.sizey.kind == Style->Lauto)
+				s += "auto";
+			else {
+				s += lenstr(b.sizex);
+				if(b.sizey.kind != Style->Lauto)
+					s += " " + lenstr(b.sizey);
+			}
+		"repeat" =>
+			if(b.rx == b.ry)
+				s += pick1(repeats, b.rx);
+			else if(b.rx == Style->Rrepeat && b.ry == Style->Rnorepeat)
+				s += "repeat-x";
+			else if(b.rx == Style->Rnorepeat && b.ry == Style->Rrepeat)
+				s += "repeat-y";
+			else
+				s += pick1(repeats, b.rx) + " " + pick1(repeats, b.ry);
+		"attachment" =>
+			if(b.attfixed)
+				s += "fixed";
+			else if(b.attlocal)
+				s += "local";
+			else
+				s += "scroll";
+		"origin" =>
+			s += pick1(bgboxes, b.origin);
+		"clip" =>
+			s += pick1(bgboxes, b.clip);
+		"blend-mode" =>
+			s += pick1(blends, b.blend);
+		* =>
+			return nil;
+		}
+	}
+	return s;
+}
+
+bgpos(l: Len): string
+{
+	if(l.kind == Style->Lpx && l.px == 0.0)
+		return num(l.pct) + "%";
+	return lenstr(l);
+}
+
+shadows(st: ref St, a: array of ref Style->Shadow, box: int): string
+{
+	if(len a == 0)
+		return "none";
+	s := "";
+	for(i := 0; i < len a; i++) {
+		if(i > 0)
+			s += ", ";
+		s += colour(st, a[i].color) + " " + length(a[i].x) + " " + length(a[i].y) + " " + length(a[i].blur);
+		if(box)
+			s += " " + length(a[i].spread);
+		if(a[i].inset)
+			s += " inset";
+	}
+	return s;
+}
+
+matrix(st: ref St, w, h: int): string
+{
+	if(!st.translated)
+		return "none";
+	m := array[] of {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+	if(st.tfs == nil)
+		(m[4], m[5]) = (st.tx.resolve(real w), st.ty.resolve(real h));
+	for(i := 0; i < len st.tfs; i++) {
+		t := st.tfs[i];
+		n := array[] of {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+		case t.kind {
+		Style->TFtranslate =>
+			(n[4], n[5]) = (t.x.resolve(real w), t.y.resolve(real h));
+		Style->TFrotate =>
+			(n[0], n[1]) = (math->cos(t.v[0]), math->sin(t.v[0]));
+			(n[2], n[3]) = (-n[1], n[0]);
+		Style->TFscale =>
+			(n[0], n[3]) = (t.v[0], t.v[1]);
+		Style->TFskew =>
+			(n[2], n[1]) = (math->tan(t.v[0]), math->tan(t.v[1]));
+		Style->TFmatrix =>
+			n[0:] = t.v[0:6];
+		}
+		m = array[] of {
+			m[0]*n[0] + m[2]*n[1], m[1]*n[0] + m[3]*n[1],
+			m[0]*n[2] + m[2]*n[3], m[1]*n[2] + m[3]*n[3],
+			m[0]*n[4] + m[2]*n[5] + m[4], m[1]*n[4] + m[3]*n[5] + m[5]};
+	}
+	return sys->sprint("matrix(%s, %s, %s, %s, %s, %s)", num(m[0]), num(m[1]), num(m[2]), num(m[3]), num(m[4]/dpr), num(m[5]/dpr));
+}
+
+filters(st: ref St): string
+{
+	if(len st.filter == 0)
+		return "none";
+	fnames := array[] of {"blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia"};
+	s := "";
+	for(i := 0; i < len st.filter; i++) {
+		f := st.filter[i];
+		if(i > 0)
+			s += " ";
+		s += pick1(fnames, f.op) + "(";
+		case f.op {
+		Style->Fblur =>	s += length(f.v);
+		Style->Fhuerotate =>	s += num(f.v * 180.0 / Math->Pi) + "deg";
+		* =>	s += num(f.v);
+		}
+		s += ")";
+	}
+	return s;
+}
+
+gridline(g: Style->Gline): string
+{
+	s := "";
+	if(g.span) {
+		s = "span";
+		if(g.span > 1 || g.name == nil)
+			s += " " + string g.span;
+	} else if(g.n != 0)
+		s = string g.n;
+	if(g.name != nil) {
+		if(s != "")
+			s += " ";
+		s += g.name;
+	}
+	if(s == "")
+		return "auto";
+	return s;
+}
+
+decostyle(d: int): string
+{
+	case d {
+	Style->Bnone =>	return "solid";
+	Style->Bgroove =>	return "wavy";	# (as style.b keeps it)
+	}
+	return pick1(borders, d);
+}
+
+decoline(d: int): string
+{
+	s := "";
+	if(d & Style->TDunder)
+		s += " underline";
+	if(d & Style->TDover)
+		s += " overline";
+	if(d & Style->TDthrough)
+		s += " line-through";
+	if(s == "")
+		return "none";
+	return s[1:];
+}
+
+contains(c: int): string
+{
+	s := "";
+	if(c & Style->CTsize)
+		s += " size";
+	if(c & Style->CTinlinesize)
+		s += " inline-size";
+	if(c & Style->CTlayout)
+		s += " layout";
+	if(c & Style->CTstyle)
+		s += " style";
+	if(c & Style->CTpaint)
+		s += " paint";
+	if(s == "")
+		return "none";
+	return s[1:];
+}
+
+# the physical side (0 top, 1 right, 2 bottom, 3 left) of a logical
+# one: block or inline, its start or end
+side(st: ref St, block, end: int): int
+{
+	if(!block) {
+		rtl := st.dirrtl;
+		if(st.wmode == Style->WMhtb) {
+			if(rtl ^ end)
+				return 1;
+			return 3;
+		}
+		if(st.wmode == Style->WMslr)
+			rtl = !rtl;
+		if(rtl ^ end)
+			return 2;
+		return 0;
+	}
+	case st.wmode {
+	Style->WMhtb =>	return end * 2;
+	Style->WMvlr or Style->WMslr =>
+		if(end)
+			return 1;
+		return 3;
+	}
+	if(end)
+		return 3;
+	return 1;
+}
+
+sidenames := array[] of {"top", "right", "bottom", "left"};
+
+prefix(s, p: string): int
+{
+	return len s >= len p && s[0:len p] == p;
+}
+
+suffix(s, p: string): int
+{
+	return len s >= len p && s[len s - len p:] == p;
+}
+
+# a flow-relative property's physical one, or the name itself
+physical(st: ref St, p: string): string
+{
+	vert := st.wmode != Style->WMhtb;
+	case p {
+	"inline-size" or "block-size" or "min-inline-size" or "min-block-size" or "max-inline-size" or "max-block-size" or
+	"contain-intrinsic-inline-size" or "contain-intrinsic-block-size" =>
+		for(i := 0; i + 6 <= len p && p[i:i+6] != "inline" && p[i:i+5] != "block"; i++)
+			;
+		inl := p[i] == 'i';
+		if(inl ^ vert)
+			return p[0:i] + "width";
+		return p[0:i] + "height";
+	"overflow-inline" or "overflow-block" =>
+		if((p == "overflow-inline") ^ vert)
+			return "overflow-x";
+		return "overflow-y";
+	}
+	for(k := 0; k < 4; k++) {
+		w := array[] of {"block-start", "block-end", "inline-start", "inline-end"};
+		for(i := 0; i + len w[k] <= len p; i++)
+			if(p[i:i+len w[k]] == w[k]) {
+				s := sidenames[side(st, k < 2, k & 1)];
+				if(prefix(p, "inset-"))
+					return s;
+				return p[0:i] + s + p[i+len w[k]:];
+			}
+	}
+	# border-start-end-radius: the block side, then the inline
+	if(prefix(p, "border-") && suffix(p, "-radius") && (prefix(p, "border-start-") || prefix(p, "border-end-"))) {
+		be := prefix(p, "border-end-");
+		ie := suffix(p, "-end-radius");
+		(a, b) := (side(st, 1, be), side(st, 0, ie));
+		if(a & 1)
+			(a, b) = (b, a);
+		return "border-" + sidenames[a] + "-" + sidenames[b] + "-radius";
+	}
+	return p;
+}
+
+four(a, b, c, d: string): string
+{
+	if(d != b)
+		return a + " " + b + " " + c + " " + d;
+	if(c != a)
+		return a + " " + b + " " + c;
+	if(b != a)
+		return a + " " + b;
+	return a;
+}
+
+two(a, b: string): string
+{
+	if(a == b)
+		return a;
+	return a + " " + b;
+}
+
+fourof(st: ref St, pre, post: string, w, h, ps: int): string
+{
+	return four(value(st, pre + "top" + post, w, h, ps), value(st, pre + "right" + post, w, h, ps),
+		value(st, pre + "bottom" + post, w, h, ps), value(st, pre + "left" + post, w, h, ps));
+}
+
+value(st: ref St, prop: string, w, h, ps: int): string
+{
+	p := physical(st, prop);
+	if(prefix(p, "background-") && p != "background-color")
+		return layers(st, st.bg, p[11:]);
+	if(prefix(p, "mask-") && (v := layers(st, st.mask, p[5:])) != nil) {
+		if(p == "mask-origin" && len st.mask == 0)
+			return "border-box";
+		return v;
+	}
+	case p {
+	"display" =>
+		return pick1(displays, st.display);
+	"position" =>	return pick1(positions, st.position);
+	"float" =>	return pick1(floats, st.float);
+	"clear" =>	return pick1(clears, st.clear);
+	"box-sizing" =>
+		if(st.borderbox)
+			return "border-box";
+		return "content-box";
+	"width" =>	return lenstr(st.width);
+	"height" =>	return lenstr(st.height);
+	"min-width" =>	return lenstr(st.minwidth);
+	"min-height" =>	return lenstr(st.minheight);
+	"max-width" =>	return lenstr(st.maxwidth);
+	"max-height" =>	return lenstr(st.maxheight);
+	"aspect-ratio" =>
+		if(st.aspect == 0.0)
+			return "auto";
+		s := num(st.aspect) + " / 1";
+		if(st.aspectauto)
+			s = "auto " + s;
+		return s;
+	"margin-top" =>	return lenstr(st.mt);
+	"margin-right" =>	return lenstr(st.mr);
+	"margin-bottom" =>	return lenstr(st.mb);
+	"margin-left" =>	return lenstr(st.ml);
+	"padding-top" =>	return lenstr(st.pt);
+	"padding-right" =>	return lenstr(st.pr);
+	"padding-bottom" =>	return lenstr(st.pb);
+	"padding-left" =>	return lenstr(st.pl);
+	"border-top-width" =>	return length(real st.bt);
+	"border-right-width" =>	return length(real st.br);
+	"border-bottom-width" =>	return length(real st.bb);
+	"border-left-width" =>	return length(real st.bl);
+	"border-top-style" =>	return pick1(borders, st.bst);
+	"border-right-style" =>	return pick1(borders, st.bsr);
+	"border-bottom-style" =>	return pick1(borders, st.bsb);
+	"border-left-style" =>	return pick1(borders, st.bsl);
+	"border-top-color" =>	return colour(st, st.bct);
+	"border-right-color" =>	return colour(st, st.bcr);
+	"border-bottom-color" =>	return colour(st, st.bcb);
+	"border-left-color" =>	return colour(st, st.bcl);
+	"border-top-left-radius" =>	return lenstr(st.rtl);
+	"border-top-right-radius" =>	return lenstr(st.rtr);
+	"border-bottom-right-radius" =>	return lenstr(st.rbr);
+	"border-bottom-left-radius" =>	return lenstr(st.rbl);
+	"border-collapse" =>
+		if(st.collapse)
+			return "collapse";
+		return "separate";
+	"border-spacing" =>	return length(st.spacingx) + " " + length(st.spacingy);
+	"border-image-source" =>
+		if(st.bimage == nil || st.bimage.src == nil)
+			return "none";
+		return image(st, st.bimage.src);
+	"border-image-slice" or "border-image-width" or "border-image-outset" =>
+		if(st.bimage == nil) {
+			case p {
+			"border-image-slice" =>	return "100%";
+			"border-image-width" =>	return "1";
+			}
+			return "0";
+		}
+		a := st.bimage.slice;
+		if(p == "border-image-width")
+			a = st.bimage.width;
+		else if(p == "border-image-outset")
+			a = st.bimage.outset;
+		v := array[4] of string;
+		for(i := 0; i < 4; i++) {
+			v[i] = lenstr(a[i]);
+			if(a[i].kind == Style->Lpx && a[i].pct == 0.0 && (p == "border-image-slice" || p == "border-image-outset" && a[i].px == 0.0))
+				v[i] = num(a[i].px);
+		}
+		s := four(v[0], v[1], v[2], v[3]);
+		if(p == "border-image-slice" && st.bimage.fill)
+			s += " fill";
+		return s;
+	"border-image-repeat" =>
+		if(st.bimage == nil)
+			return "stretch";
+		return two(pick1(bistyles, st.bimage.repx), pick1(bistyles, st.bimage.repy));
+	"top" =>	return lenstr(st.top);
+	"right" =>	return lenstr(st.right);
+	"bottom" =>	return lenstr(st.bottom);
+	"left" =>	return lenstr(st.left);
+	"z-index" =>
+		if(st.zauto)
+			return "auto";
+		return string st.z;
+	"overflow-x" =>	return pick1(overflows, st.overflowx);
+	"overflow-y" =>	return pick1(overflows, st.overflowy);
+	"overflow-clip-margin" =>	return length(real st.clipmargin);
+	"visibility" =>	return pick1(visibilities, st.visibility);
+	"opacity" =>	return num(st.opacity);
+	"color" =>	return colour(st, st.color);
+	"background-color" =>	return colour(st, st.bgcolor);
+	"box-shadow" =>	return shadows(st, st.shadows, 1);
+	"text-shadow" =>	return shadows(st, st.textshadows, 0);
+	"outline-width" =>	return length(real st.outlinew);
+	"outline-style" =>	return pick1(borders, st.outlines);
+	"outline-color" =>	return colour(st, st.outlinec);
+	"outline-offset" =>	return length(real st.outlineoff);
+	"font-family" =>	return family(st);
+	"font-size" =>	return length(st.fontsize);
+	"font-weight" =>	return string st.weight;
+	"font-style" =>
+		if(st.fontstyle == Style->FSoblique && st.slant != 14.0)
+			return "oblique " + num(st.slant) + "deg";
+		return pick1(fontstyles, st.fontstyle);
+	"font-stretch" =>	return num(st.stretch) + "%";
+	"font-kerning" =>
+		if(st.nokern)
+			return "none";
+		return "auto";
+	"font-optical-sizing" =>
+		if(st.noopsz)
+			return "none";
+		return "auto";
+	"font-palette" =>
+		if(st.fontpalette == nil)
+			return "normal";
+		return st.fontpalette;
+	"font-language-override" =>
+		if(st.langover == nil)
+			return "normal";
+		return "\"" + st.langover + "\"";
+	"font-variant-caps" =>
+		if(st.fvcaps == nil && !st.smallcaps)
+			return "normal";
+		if(st.smallcaps)
+			return "small-caps";
+		return nil;
+	"font-feature-settings" =>
+		if(st.ffs == nil)
+			return "normal";
+		s := "";
+		for(l := st.ffs; l != nil; l = tl l) {
+			(t, v) := hd l;
+			s += ", \"" + t + "\"";
+			if(v != 1)
+				s += " " + string v;
+		}
+		return s[2:];
+	"font-variation-settings" =>
+		if(st.fontvars == nil)
+			return "normal";
+		s := "";
+		for(l := st.fontvars; l != nil; l = tl l) {
+			(t, v) := hd l;
+			s += ", \"" + t + "\" " + num(v);
+		}
+		return s[2:];
+	"line-height" =>
+		if(st.lineheight.kind == Style->Lnum)
+			return length(st.lineheight.px * st.fontsize);
+		return lenstr(st.lineheight);
+	"text-align" =>	return pick1(aligns, st.align);
+	"text-align-last" =>	return pick1(aligns, st.alignlast);
+	"text-indent" =>	return lenstr(st.indent);
+	"text-transform" =>
+		s := pick1(array[] of {"", "uppercase", "lowercase", "capitalize"}, st.transform & Style->TTcase);
+		if(st.transform & Style->TTfull)
+			s += " full-width";
+		if(st.transform & Style->TTkana)
+			s += " full-size-kana";
+		if(st.transform & Style->TTmath)
+			s = "math-auto";
+		if(s == "")
+			return "none";
+		if(s[0] == ' ')
+			s = s[1:];
+		return s;
+	"letter-spacing" =>
+		if(st.letterspacing == 0.0)
+			return "normal";
+		return length(st.letterspacing);
+	"word-spacing" =>	return length(st.wordspacing);
+	"white-space" =>
+		return pick1(array[] of {"normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-spaces"}, st.whitespace);
+	"white-space-collapse" =>
+		return pick1(array[] of {"collapse", "preserve", "collapse", "preserve", "preserve-breaks", "break-spaces"}, st.whitespace);
+	"text-wrap-mode" =>
+		if(st.whitespace == Style->Wpre || st.whitespace == Style->Wnowrap)
+			return "nowrap";
+		return "wrap";
+	"text-wrap-style" =>	return pick1(array[] of {"auto", "balance", "stable", "pretty"}, st.textwrap);
+	"word-break" =>
+		if(st.breakall == 1)
+			return "break-all";
+		return pick1(array[] of {"normal", "keep-all", "manual"}, st.keepall & 7);
+	"overflow-wrap" =>	return pick1(array[] of {"normal", "break-word", "anywhere"}, st.keepall >> 3);
+	"line-break" =>
+		if(st.breakall == 2)
+			return "anywhere";
+		return pick1(array[] of {"auto", "loose", "strict"}, st.lbmode);
+	"hyphens" =>	return pick1(array[] of {"none", "manual", "auto"}, st.hyphens);
+	"hyphenate-character" =>
+		if(st.hyphenchar == "\u2010")
+			return "auto";
+		return "\"" + st.hyphenchar + "\"";
+	"text-overflow" =>
+		if(st.ellipsistext != nil && st.ellipsistext != "\u2026")
+			return "\"" + st.ellipsistext + "\"";
+		if(st.ellipsis)
+			return "ellipsis";
+		return "clip";
+	"text-decoration-line" =>	return decoline(st.decoration);
+	"text-decoration-style" =>	return decostyle(st.decorationstyle);
+	"text-decoration-color" =>	return colour(st, st.decorationcolor);
+	"text-justify" =>	return pick1(array[] of {"auto", "none", "inter-word", "inter-character"}, st.textjustify);
+	"text-orientation" =>	return pick1(array[] of {"mixed", "upright", "sideways"}, st.torient);
+	"writing-mode" =>	return pick1(modes, st.wmode);
+	"direction" =>
+		if(st.dirrtl)
+			return "rtl";
+		return "ltr";
+	"unicode-bidi" =>	return pick1(bidis, st.unicodebidi);
+	"tab-size" =>
+		if(st.tabsize < 0.0)
+			return length(-st.tabsize);
+		return num(st.tabsize);
+	"vertical-align" =>
+		if(st.valign == Style->VAlen)
+			return lenstr(st.valignlen);
+		return pick1(valigns, st.valign);
+	"list-style-type" =>
+		return st.liststyle;
+	"list-style-position" =>
+		if(st.listinside)
+			return "inside";
+		return "outside";
+	"list-style-image" =>
+		if(st.listimage == nil)
+			return "none";
+		return image(st, st.listimage);
+	"content" =>
+		if(st.content == nil) {
+			if(ps)
+				return "none";
+			return "normal";
+		}
+		return css->tostring(st.content);
+	"quotes" =>
+		if(st.quotes == nil)
+			return "auto";
+		s := "";
+		for(i := 0; i < len st.quotes; i++)
+			s += " \"" + st.quotes[i] + "\"";
+		if(s == "")
+			return "none";
+		return s[1:];
+	"counter-reset" =>	return toks(st.counterreset, "none");
+	"counter-increment" =>	return toks(st.counterincrement, "none");
+	"counter-set" =>	return toks(st.counterset, "none");
+	"flex-direction" =>	return pick1(flexdirs, st.flexdir);
+	"flex-wrap" =>
+		s := pick1(flexwraps, st.flexwrap);
+		if(st.flexbalance) {
+			if(s == "wrap")
+				return "balance";
+			return s + " balance";
+		}
+		return s;
+	"flex-grow" =>	return num(st.grow);
+	"flex-shrink" =>	return num(st.shrink);
+	"flex-basis" =>	return lenstr(st.basis);
+	"order" =>	return string st.order;
+	"justify-content" =>	return alignment(st, st.justifycontent, 2);
+	"align-content" =>	return alignment(st, st.aligncontent, 1);
+	"align-items" =>	return alignment(st, st.alignitems, 4);
+	"align-self" =>	return alignment(st, st.alignself, 4);
+	"justify-items" =>	return alignment(st, st.justifyitems, 8);
+	"justify-self" =>	return alignment(st, st.justifyself, 8);
+	"row-gap" =>	return lenstr(st.rowgap);
+	"column-gap" =>	return lenstr(st.colgap);
+	"grid-template-columns" =>
+		if(st.subcols)
+			return "subgrid" + subnames(st.gridcols);
+		return toks(st.gridcols, "none");
+	"grid-template-rows" =>
+		if(st.subrows)
+			return "subgrid" + subnames(st.gridrows);
+		return toks(st.gridrows, "none");
+	"grid-template-areas" =>
+		s := "";
+		for(i := 0; i < len st.gridareas; i++)
+			s += " \"" + st.gridareas[i] + "\"";
+		if(s == "")
+			return "none";
+		return s[1:];
+	"grid-auto-columns" =>	return toks(st.autocols, "auto");
+	"grid-auto-rows" =>	return toks(st.autorows, "auto");
+	"grid-auto-flow" =>	return pick1(array[] of {"row", "column", "row dense", "column dense"}, st.autoflow);
+	"grid-column-start" =>	return gridline(st.colstart);
+	"grid-column-end" =>	return gridline(st.colend);
+	"grid-row-start" =>	return gridline(st.rowstart);
+	"grid-row-end" =>	return gridline(st.rowend);
+	"table-layout" =>
+		if(st.tablefixed)
+			return "fixed";
+		return "auto";
+	"caption-side" =>
+		if(st.captionbottom)
+			return "bottom";
+		return "top";
+	"empty-cells" =>
+		if(st.hideempty)
+			return "hide";
+		return "show";
+	"column-count" =>
+		if(st.colcount == 0)
+			return "auto";
+		return string st.colcount;
+	"column-width" =>	return lenstr(st.colwidth);
+	"column-span" =>
+		if(st.colspan)
+			return "all";
+		return "none";
+	"column-fill" =>
+		if(st.colfill)
+			return "auto";
+		return "balance";
+	"column-rule-width" =>	return length(real st.colrulew);
+	"column-rule-style" =>	return pick1(borders, st.colrules);
+	"column-rule-color" =>	return colour(st, st.colrulec);
+	"break-before" =>
+		if(st.brkcol & 1)
+			return "column";
+		return "auto";
+	"break-after" =>
+		if(st.brkcol & 2)
+			return "column";
+		return "auto";
+	"box-decoration-break" =>
+		if(st.wbox & Style->WBclone)
+			return "clone";
+		return "slice";
+	"break-inside" =>
+		if(st.brkavoid)
+			return "avoid";
+		return "auto";
+	"object-fit" =>	return pick1(fits, st.objectfit);
+	"object-position" =>	return bgpos(st.objx) + " " + bgpos(st.objy);
+	"image-orientation" =>
+		if(st.imgorient)
+			return "none";
+		return "from-image";
+	"cursor" =>
+		if(st.cursor == nil)
+			return "auto";
+		return st.cursor;
+	"pointer-events" =>
+		if(st.pointer)
+			return "auto";
+		return "none";
+	"appearance" =>
+		if(st.appearance)
+			return "auto";
+		return "none";
+	"accent-color" =>
+		if(st.accent == Style->Ccurrent || st.accent == 0)
+			return "auto";
+		return colour(st, st.accent);
+	"caret-color" =>	return colour(st, st.caret);
+	"color-scheme" =>
+		if(st.dark)
+			return "dark";
+		return "normal";
+	"transform" =>	return matrix(st, w, h);
+	"transform-origin" =>
+		return length(st.tox.resolve(real w)) + " " + length(st.toy.resolve(real h));
+	"filter" =>	return filters(st);
+	"isolation" =>
+		if(st.ctx & Style->SCisolate)
+			return "isolate";
+		return "auto";
+	"mix-blend-mode" =>	return pick1(blends, st.blend);
+	"clip" =>
+		if(st.cliprect == nil)
+			return "auto";
+		return "rect(" + lenstr(st.cliprect[0]) + ", " + lenstr(st.cliprect[1]) + ", " + lenstr(st.cliprect[2]) + ", " + lenstr(st.cliprect[3]) + ")";
+	"clip-path" =>
+		if(st.clipinset != nil)
+			return "inset(" + four(lenstr(st.clipinset[0]), lenstr(st.clipinset[1]), lenstr(st.clipinset[2]), lenstr(st.clipinset[3])) + ")";
+		if(st.clippoly != nil) {
+			s := "";
+			for(i := 0; i + 1 < len st.clippoly; i += 2)
+				s += ", " + lenstr(st.clippoly[i]) + " " + lenstr(st.clippoly[i+1]);
+			if(st.clipwind == 1)
+				return "polygon(evenodd" + s + ")";
+			return "polygon(" + s[2:] + ")";
+		}
+		if(st.ctx & Style->SCclippath)
+			return nil;	# (a shape not kept)
+		return "none";
+	"contain" =>	return contains(st.contain);
+	"contain-intrinsic-width" =>	return lenstr(st.cisw);
+	"contain-intrinsic-height" =>	return lenstr(st.cish);
+	"container-type" =>	return pick1(array[] of {"normal", "inline-size", "size"}, st.cqtype);
+	"container-name" =>
+		s := "";
+		for(l := st.cqnames; l != nil; l = tl l)
+			s += " " + hd l;
+		if(s == "")
+			return "none";
+		return s[1:];
+	"fill" or "stroke" =>
+		c := st.svgfill;
+		if(p == "stroke")
+			c = st.svgstroke;
+		if(c == nil) {
+			if(p == "stroke")
+				return "none";
+			return "rgb(0, 0, 0)";
+		}
+		if(c == "currentcolor")
+			return colour(st, st.color);
+		if(len c == 7 && c[0] == '#')
+			return sys->sprint("rgb(%d, %d, %d)", hex(c[1:3]), hex(c[3:5]), hex(c[5:7]));
+		return c;
+	"math-depth" =>	return string st.mathdepth;
+	"math-style" =>
+		if(st.mathcompact)
+			return "compact";
+		return "normal";
+	"-webkit-text-fill-color" =>	return colour(st, st.textfill);
+	"-webkit-line-clamp" =>
+		if(st.clamp == 0)
+			return "none";
+		return string st.clamp;
+	}
+	return shorthand(st, p, w, h, ps);
+}
+
+hex(s: string): int
+{
+	v := 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c >= 'a')
+			c -= 'a' - 10;
+		else if(c >= 'A')
+			c -= 'A' - 10;
+		else
+			c -= '0';
+		v = v*16 + c;
+	}
+	return v;
+}
+
+subnames(v: array of ref Css->Tok): string
+{
+	if(len v == 0)
+		return "";
+	return " " + css->tostring(v);
+}
+
+shorthand(st: ref St, p: string, w, h, ps: int): string
+{
+	case p {
+	"margin" or "padding" or "inset" =>
+		pre := p + "-";
+		if(p == "inset")
+			pre = "";
+		return fourof(st, pre, "", w, h, ps);
+	"border-width" =>	return fourof(st, "border-", "-width", w, h, ps);
+	"border-style" =>	return fourof(st, "border-", "-style", w, h, ps);
+	"border-color" =>	return fourof(st, "border-", "-color", w, h, ps);
+	"border-radius" =>
+		return four(lenstr(st.rtl), lenstr(st.rtr), lenstr(st.rbr), lenstr(st.rbl));
+	"border-top" or "border-right" or "border-bottom" or "border-left" or "outline" or "column-rule" =>
+		(a, b, c) := (value(st, p + "-width", w, h, ps), value(st, p + "-style", w, h, ps), value(st, p + "-color", w, h, ps));
+		if(p == "outline")
+			return c + " " + b + " " + a;
+		return a + " " + b + " " + c;
+	"border" =>
+		s := value(st, "border-top", w, h, ps);
+		if(s != value(st, "border-right", w, h, ps) || s != value(st, "border-bottom", w, h, ps) || s != value(st, "border-left", w, h, ps))
+			return "";
+		return s;
+	"overflow" =>	return two(value(st, "overflow-x", w, h, ps), value(st, "overflow-y", w, h, ps));
+	"flex" =>	return value(st, "flex-grow", w, h, ps) + " " + value(st, "flex-shrink", w, h, ps) + " " + value(st, "flex-basis", w, h, ps);
+	"flex-flow" =>	return value(st, "flex-direction", w, h, ps) + " " + value(st, "flex-wrap", w, h, ps);
+	"gap" =>	return two(value(st, "row-gap", w, h, ps), value(st, "column-gap", w, h, ps));
+	"grid-column" or "grid-row" =>
+		(a, b) := (value(st, p + "-start", w, h, ps), value(st, p + "-end", w, h, ps));
+		if(b == "auto")
+			return a;
+		return a + " / " + b;
+	"grid-area" =>
+		return value(st, "grid-row-start", w, h, ps) + " / " + value(st, "grid-column-start", w, h, ps) + " / " +
+			value(st, "grid-row-end", w, h, ps) + " / " + value(st, "grid-column-end", w, h, ps);
+	"place-content" =>	return two(value(st, "align-content", w, h, ps), value(st, "justify-content", w, h, ps));
+	"place-items" =>	return two(value(st, "align-items", w, h, ps), value(st, "justify-items", w, h, ps));
+	"place-self" =>	return two(value(st, "align-self", w, h, ps), value(st, "justify-self", w, h, ps));
+	"columns" =>	return value(st, "column-width", w, h, ps) + " " + value(st, "column-count", w, h, ps);
+	"list-style" =>
+		return value(st, "list-style-position", w, h, ps) + " " + value(st, "list-style-image", w, h, ps) + " " + value(st, "list-style-type", w, h, ps);
+	"text-decoration" =>
+		s := decoline(st.decoration);
+		if(st.decorationstyle != Style->Bsolid && st.decorationstyle != 0)
+			s += " " + decostyle(st.decorationstyle);
+		if(st.decorationcolor != Style->Ccurrent && st.decorationcolor != st.color)
+			s += " " + colour(st, st.decorationcolor);
+		return s;
+	"text-wrap" =>
+		if(st.textwrap == 0 || value(st, "text-wrap-mode", w, h, ps) == "nowrap")
+			return value(st, "text-wrap-mode", w, h, ps);
+		return value(st, "text-wrap-style", w, h, ps);
+	"font-variant" =>
+		if(st.fvlig == nil && st.fvcaps == nil && st.fvnum == nil && st.fvea == nil && st.fvpos == nil && st.fvalt == nil && !st.smallcaps)
+			return "normal";
+		if(st.smallcaps)
+			return "small-caps";
+		return nil;
+	"font" =>
+		s := "";
+		if(st.fontstyle != 0)
+			s += value(st, "font-style", w, h, ps) + " ";
+		if(st.smallcaps)
+			s += "small-caps ";
+		if(st.weight != 400)
+			s += string st.weight + " ";
+		s += length(st.fontsize);
+		if(st.lineheight.kind != Style->Lnormal)
+			s += " / " + value(st, "line-height", w, h, ps);
+		return s + " " + family(st);
+	"background" =>
+		n := len st.bg;
+		if(n == 0)
+			n = 1;
+		s := "";
+		for(i := 0; i < n; i++) {
+			b: array of ref Bg;
+			if(i < len st.bg)
+				b = st.bg[i:i+1];
+			if(i > 0)
+				s += ", ";
+			c := "rgba(0, 0, 0, 0)";	# (as Chromium writes them: the last layer has the color)
+			if(i == n - 1)
+				c = colour(st, st.bgcolor);
+			s += c + " " + layers(st, b, "image") + " " + layers(st, b, "repeat") + " " +
+				layers(st, b, "attachment") + " " + layers(st, b, "position") + " / " + layers(st, b, "size") + " " +
+				layers(st, b, "origin") + " " + layers(st, b, "clip");
+		}
+		return s;
+	}
+	return nil;
+}
+
+longhands := array[] of {
+	"accent-color", "align-content", "align-items", "align-self", 		"appearance", "aspect-ratio", "background-attachment", "background-blend-mode",
+	"background-clip", "background-color", "background-image", "background-origin", "background-position",
+	"background-repeat", "background-size", "block-size", "border-block-end-color", "border-block-end-style",
+	"border-block-end-width", "border-block-start-color", "border-block-start-style", "border-block-start-width",
+	"border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style",
+	"border-bottom-width", "border-collapse", "border-end-end-radius", "border-end-start-radius", "border-image-outset",
+	"border-image-repeat", "border-image-slice", "border-image-source", "border-image-width", "border-inline-end-color",
+	"border-inline-end-style", "border-inline-end-width", "border-inline-start-color", "border-inline-start-style",
+	"border-inline-start-width", "border-left-color", "border-left-style", "border-left-width", "border-right-color",
+	"border-right-style", "border-right-width", "border-spacing", "border-start-end-radius", "border-start-start-radius",
+	"border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width",
+	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
+	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap",
+	"column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "contain",
+	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
+	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
+	"filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",
+	"font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette", "font-size",
+	"font-stretch", "font-style", "font-variant", "font-variation-settings", "font-weight", "grid-auto-columns",
+	"grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start", "grid-row-end", "grid-row-start",
+	"grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphenate-character", "hyphens",
+	"image-orientation", "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
+	"isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
+	"line-height", "list-style-image", "list-style-position", "list-style-type", "margin-block-end", "margin-block-start",
+	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip",
+	"mask-image", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
+	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
+	"mix-blend-mode", "object-fit", "object-position", "opacity", "order", "outline-color", "outline-offset",
+	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
+	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
+	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",
+	"right", "row-gap", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
+	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
+	"text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
+	"transform", "transform-origin", 	"unicode-bidi", "vertical-align", "visibility",
+	"white-space-collapse", "width", "word-break", "word-spacing", "writing-mode", "z-index",
+};
+
+names(): array of string
+{
+	return longhands;
+}

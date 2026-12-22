@@ -317,17 +317,17 @@ testScroll(t: ref T)
 testBackPlace(t: ref T)
 {
 	t.assertseq(nav(t, "open " + DIR + "a.html"), "done " + DIR + "a.html", "open A");
-	sess.viewing(137);
+	sess.viewing(0, 137);
 	t.assertseq(nav(t, "follow 1"), "done " + DIR + "b.html", "follow to B");
 	t.asserteq(sess.scroll, 0, "a new page from its top");
-	sess.viewing(55);
+	sess.viewing(0, 55);
 	t.assertseq(nav(t, "back"), "done " + DIR + "a.html", "back to A");
 	t.asserteq(sess.scroll, 137, "A where it was left");
 	t.assertseq(nav(t, "forward"), "done " + DIR + "b.html", "forward to B");
 	t.asserteq(sess.scroll, 55, "B where it was left");
 	t.assertseq(nav(t, "back"), "done " + DIR + "a.html", "back to A again");
 	t.asserteq(sess.scroll, 137, "A where it was left, again");
-	sess.viewing(0);
+	sess.viewing(0, 0);
 }
 
 testImage(t: ref T)
@@ -756,6 +756,111 @@ testZoom(t: ref T)
 	t.asserteq(sess.pageheight(), h, "the page's height as it was");
 }
 
+# a page wider than the window: scrolled across through ctl, held to
+# the page's edges, where it was when come back to, and painted from
+# there: what is far to the right shows, a fixed box stays put
+testSideways(t: ref T)
+{
+	w := DIR + "wide.html";
+	t.assertseq(nav(t, "open " + w), "done " + w, "load");
+	t.assert(sess.pagewidth() >= 3000, sys->sprint("the page %d wide", sess.pagewidth()));
+	(ok, r) := sess.findat("corner", -1);
+	t.assert(ok, "corner found");
+	t.asserteq(r.min.x, 2500, "corner where it was put");
+	t.assertnil(wr("ctl", "scroll 1400 2300"), "scroll down and across");
+	t.asserteq(sess.scrollx, 2300, "across");
+	t.asserteq(sess.scroll, 1400, "down");
+	t.assertsne(wr("ctl", "scroll"), nil, "no place refused");
+	t.assertsne(wr("ctl", "scroll 1 2 3"), nil, "three refused");
+	sess.viewing(2300, 1400);	# as the window says
+	b := DIR + "b.html";
+	t.assertseq(nav(t, "open " + b), "done " + b, "another page");
+	t.asserteq(sess.scrollx, 0, "from its left");
+	t.assertseq(nav(t, "back"), "done " + w, "back");
+	t.asserteq(sess.scrollx, 2300, "where it was left, across");
+	t.asserteq(sess.scroll, 1400, "and down");
+	t.assertnil(wr("ctl", "scroll 0"), "a scroll with no x");
+	t.asserteq(sess.scrollx, 0, "goes to the left");
+}
+
+# the pointer over an element: its :hover rules, a sibling's and what is
+# in it; off it, as before; over what no rule asks of, nothing laid out
+testHover(t: ref T)
+{
+	u := DIR + "hover.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assert(!contains(rd("text"), "submenu"), "a submenu not shown");
+	t.assertnil(wr("ctl", "hover 20 8"), "over the first item");
+	t.assert(contains(rd("text"), "submenu"), "its submenu shown");
+	root := sess.pg.root;
+	t.assertnil(wr("ctl", "hover 25 10"), "moved within it");
+	t.assert(sess.pg.root == root, "not laid out again");
+	t.assertnil(wr("ctl", "hover 450 50"), "over a plain box");
+	t.assert(!contains(rd("text"), "submenu"), "the submenu gone");
+	root = sess.pg.root;
+	t.assertnil(wr("ctl", "hover -1 -1"), "off the page");
+	t.assert(sess.pg.root == root, "from a box no rule asks of, not laid out again");
+	t.assertsne(wr("ctl", "hover 3"), nil, "one number refused");
+}
+
+# the wheel over a box that scrolls scrolls it, to its end and then the
+# page; over one whose overflow is hidden, the page
+testWheel(t: ref T)
+{
+	u := DIR + "wheel.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assertnil(wr("ctl", "wheel 50 50 0 250"), "over the box");
+	t.asserteq(sess.scroll, 0, "the page stays");
+	t.asserteq(len sess.pg.scrolls, 1, "the box scrolled");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 250, "by that much");
+	t.assertnil(wr("ctl", "wheel 50 50 0 250"), "on");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 300, "to its end");
+	t.assertnil(wr("ctl", "wheel 50 50 0 70"), "past its end");
+	t.asserteq(sess.scroll, 70, "the page's turn");
+	t.assertnil(wr("ctl", "wheel 50 150 0 -30"), "over hidden overflow");
+	t.asserteq(sess.scroll, 40, "the page");
+}
+
+# a page's scripts told of the pointer: over, out, enter and leave with
+# what it came from, moves, and a box scrolled by the wheel
+testPointerEvents(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "pointer.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	sys->sleep(300);
+	t.assertnil(wr("ctl", "hover 50 10"), "over bold");
+	t.assertnil(wr("ctl", "hover 300 10"), "over the div");
+	t.assertnil(wr("ctl", "hover 300 50"), "over the second");
+	t.assertnil(wr("ctl", "wheel 20 100 0 60"), "a box scrolled");
+	want := array[] of {"ab:mouseover", "a:mouseenter", "ab:mouseenter", "ab:mouseout<a", "ab:mouseleave<a",
+		"a:mouseover<ab", "a:mouseleave<b", "b:mouseenter<a", "at300,50", "scrolled60"};
+	s := "";
+	for(i := 0; i < 50 && !contains(s, "scrolled"); i++) {
+		sys->sleep(50);
+		s = rd("text");
+	}
+	for(i = 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+	t.assert(!contains(s, "a:mouseleave<ab"), "not left for what is in it");
+	nav(t, "scripts off");
+}
+
+# :target follows a #fragment within a page shown already
+testTarget(t: ref T)
+{
+	u := DIR + "target.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assert(!contains(rd("text"), "one here"), "neither shown");
+	t.assertseq(nav(t, "open " + u + "#one"), "done " + u + "#one", "to the first");
+	t.assert(contains(rd("text"), "one here"), "the first shown");
+	t.assertseq(nav(t, "open " + u + "#two"), "done " + u + "#two", "to the second");
+	t.assert(contains(rd("text"), "two here") && !contains(rd("text"), "one here"), "the second alone");
+}
+
 # ctl's history n and the history file: three pages opened, two back
 # in one step to the first, the two after it forward of it in the
 # order they were opened; two forward again; too far refused
@@ -935,6 +1040,11 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Select", testSelect);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
+	run("Sideways", testSideways);
+	run("Hover", testHover);
+	run("PointerEvents", testPointerEvents);
+	run("Target", testTarget);
+	run("Wheel", testWheel);
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);
 	run("VerticalBox", testVerticalBox);

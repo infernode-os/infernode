@@ -1,0 +1,6 @@
+run	"cat f1 f2 - | tee o"
+in	"c"
+file f1	"a"
+file f2	"b"
+out	"abc"
+status	ok

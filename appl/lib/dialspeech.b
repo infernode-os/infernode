@@ -325,6 +325,45 @@ lookup(contacts: string, name, kind: string): (string, string, string, string)
 	return (num, n, k, nil);
 }
 
+whose(contacts, number: string): string
+{
+	who := "";
+	last := "";
+	(nil, lines) := sys->tokenize(contacts, "\n");
+	for(; lines != nil; lines = tl lines){
+		if((hd lines)[0] == '#')
+			continue;
+		(nf, f) := sys->tokenize(hd lines, "\t");
+		if(nf < 3 || hd f == last || !samenumber(hd tl tl f, number))
+			continue;
+		last = hd f;
+		if(who != "")
+			who += " or ";
+		who += last;
+	}
+	return who;
+}
+
+samenumber(a, b: string): int
+{
+	a = digits(a);
+	b = digits(b);
+	if(len a > len b)
+		(a, b) = (b, a);
+	return len a >= 7 && b[len b - len a:] == a;
+}
+
+# s's digits, without the zeros of a national (0) or international (00)
+# prefix, which the same number written the other way does not have
+digits(s: string): string
+{
+	d := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] >= '0' && s[i] <= '9' && (d != "" || s[i] != '0'))
+			d[len d] = s[i];
+	return d;
+}
+
 # whether name is a whole word (or words) of s
 hasword(s, name: string): int
 {

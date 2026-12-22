@@ -18,6 +18,8 @@ Said: adt {
 init:	fn();
 parse:	fn(text: string): ref Said;
 lookup:	fn(contacts, name, kind: string): (string, string, string, string);
+whose:	fn(contacts, number: string): string;
+samenumber:	fn(a, b: string): int;
 .EE
 .SH DESCRIPTION
 .I Dialspeech
@@ -123,6 +125,14 @@ or
 .B "contacts: permission not given yet"
 so that is not told as no such name.
 With no kind asked, a mobile number is taken first.
+.PP
+.I Whose
+gives the name an address book has for a number, two joined by
+.B or
+if they share it, and nil if none has.
+.I Samenumber
+is whether two are one number, however each is written: with marks
+between its digits or none, its country or area code there or not.
 .SH SOURCE
 .B /appl/lib/dialspeech.b
 .SH SEE ALSO

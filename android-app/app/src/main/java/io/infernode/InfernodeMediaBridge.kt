@@ -42,9 +42,25 @@ object InfernodeMediaBridge {
     private val handler by lazy { Handler(worker.looper) }
 
     // the call's state, by the phone's audio: it needs no permission,
-    // and says nothing of who is calling
+    // and says nothing of who is calling, which is InfernodeCallScreen's
     @Volatile private var callState = "idle"
     @Volatile private var callSince = 0L
+    @Volatile private var caller = "-"
+
+    /**
+     * A call is coming in, which Android says before the phone rings:
+     * its number, or null if it was withheld. Kept until the call is
+     * over; one that comes during another is not taken for it.
+     */
+    fun calledBy(number: String?) {
+        val n = number?.filter { it.isDigit() || it in "+*#" }.orEmpty().ifEmpty { "withheld" }
+        handler.post {
+            if (callState == "active") return@post
+            caller = n
+            // a call that never rang here (turned away by another app)
+            handler.postDelayed({ if (callState == "idle" && caller == n) caller = "-" }, 15_000)
+        }
+    }
 
     private val streams = linkedMapOf(
         "media" to AudioManager.STREAM_MUSIC,
@@ -87,10 +103,11 @@ object InfernodeMediaBridge {
         val say = if (s == "idle") "ended" else s
         Log.i(TAG, "call: $was -> $s")
         try {
-            InfernodePhoneBridge.postCall("$say - ${iso(callSince)}\n")
+            InfernodePhoneBridge.postCall("$say $caller ${iso(callSince)}\n")
         } catch (e: UnsatisfiedLinkError) {
             Log.w(TAG, "call event before libemu.so")
         }
+        if (s == "idle") caller = "-"
     }
 
     private fun iso(ms: Long): String =
@@ -125,12 +142,14 @@ object InfernodeMediaBridge {
                 }
                 "call" -> call(a, arg)
                 "calls" -> calls(a)
-                "dial" -> InfernodePhoneBridge.dial(arg)?.let { "-$it" } ?: "+"
+                "dial" -> InfernodePhoneBridge.dial(arg)?.let { "-$it" } ?: "+".also { calledBy(arg) }
                 "sms" -> InfernodePhoneBridge.sendSms(arg.substringBefore(' '), arg.substringAfter(' '))
                     ?.let { "-$it" } ?: "+"
                 "contacts" -> "+" + (appContext?.let { InfernodeContacts.list(it, arg.toInt()) } ?: "")
                 "wake" -> wake(arg.trim().toLongOrNull() ?: return "-usage: wake seconds-since-the-epoch|0")
-                "wakes" -> "+wake=$wakeAt held=${if (lock?.isHeld == true) "yes" else "no"}\n"
+                "wakes" -> "+wake=$wakeAt held=${if (lock?.isHeld == true) "yes" else "no"}\n" +
+                    "callerid=${appContext?.let { InfernodeCallScreen.state(it) }}\n"
+                "callerid" -> (appContext?.let { InfernodeCallScreen.set(it, arg.trim()) })?.let { "-$it" } ?: "+"
                 else -> "-unknown request $op"
             }
         } catch (e: SecurityException) {
@@ -254,7 +273,7 @@ object InfernodeMediaBridge {
         val s = stateOf(a.mode)
         if (s == "idle") return "+"
         val since = if (s == callState && callSince != 0L) iso(callSince) else "-"
-        return "+$s\t-\t$since\t-\n"
+        return "+$s\t$caller\t$since\t-\n"
     }
 }
 

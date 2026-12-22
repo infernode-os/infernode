@@ -238,6 +238,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- who is calling, if the user makes InferNode the phone's call
+             screening app (InfernodeCallScreen); it blocks none -->
+        <service
+            android:name=".InfernodeCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Android waking the app for an alarm of alarmfs(4) -->
         <receiver android:name=".InfernodeWakeReceiver" android:exported="false" />
 

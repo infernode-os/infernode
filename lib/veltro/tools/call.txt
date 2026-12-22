@@ -3,7 +3,8 @@ call - answer or end the phone call in hand
 Usage:
   call answer    answer the call that is ringing
   call hangup    end the call, or turn away one that is ringing
-  call status    whether a call is ringing or active
+  call status    whether a call is ringing or active, and who is calling
 
-Only when the user asks for it. It does not say who is calling, and it
-places no call: that is dial.
+Only when the user asks for it. It places no call: that is dial. Who is
+calling is known only if the user has allowed it (Settings, Messaging,
+Calls), and by name if they are in the contacts.

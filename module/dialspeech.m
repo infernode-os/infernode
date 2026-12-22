@@ -38,4 +38,12 @@ Dialspeech: module
 	# whole beats a word of one (mom, Mom); with no kind said, a
 	# mobile is taken first.
 	lookup:	fn(contacts: string, name, kind: string): (string, string, string, string);
+
+	# Whose number it is: the names the address book has for it,
+	# "Ann or Bob" if two share it, or nil.
+	whose:	fn(contacts, number: string): string;
+
+	# Whether two are one number, however each is written: its marks,
+	# and its country or area code there or not.  Seven digits at least.
+	samenumber:	fn(a, b: string): int;
 };

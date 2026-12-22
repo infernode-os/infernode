@@ -191,6 +191,19 @@ testLookup(t: ref T)
 	t.assertseq(err, "no contact called mom", "an empty book");
 }
 
+# a number's name, however the number is written
+testWhose(t: ref T)
+{
+	book := "# contacts: a line of its own\n" +
+		"Ann Lee\tmobile\t+44 7700 900100\nAnn Lee\twork\t+447700900100\n" +
+		"Zoë Müller\thome\t(555) 123-0005\nBob\thome\t+15551230005\nCab\tmain\t12345\n";
+	t.assertseq(ds->whose(book, "07700900100"), "Ann Lee", "national form; once, though two entries");
+	t.assertseq(ds->whose(book, "+15551230005"), "Zoë Müller or Bob", "a number shared");
+	t.assertseq(ds->whose(book, "+15551230006"), "", "a number not there");
+	t.assertseq(ds->whose(book, "12345"), "", "too short to tell");
+	t.assertseq(ds->whose("", "+15551230005"), "", "no book");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -206,6 +219,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(hd a == "-v")
 			testing->verbose(1);
 
+	run("Whose", testWhose);
 	run("DigitsSaid", testDigitsSaid);
 	run("DigitsWritten", testDigitsWritten);
 	run("NotNumbers", testNotNumbers);

@@ -313,6 +313,10 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_ASSISTANT_ROLE) return   // see onResume
+        if (requestCode == InfernodeCallScreen.REQ_CALLERID) {
+            InfernodeCallScreen.answered(this)
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 

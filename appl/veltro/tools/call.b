@@ -14,6 +14,8 @@ include "sys.m";
 
 include "draw.m";
 
+include "dialspeech.m";
+
 include "../tool.m";
 
 ToolCall: module {
@@ -34,6 +36,7 @@ init(): string
 
 PHONE: con "/phone/phone";
 CALLS: con "/phone/calls";
+CONTACTS: con "/phone/contacts";
 
 name(): string
 {
@@ -46,7 +49,7 @@ doc(): string
 		"Usage:\n" +
 		"  call answer    answer the call that is ringing\n" +
 		"  call hangup    end the call, or turn away one that is ringing\n" +
-		"  call status    whether a call is ringing or active\n\n" +
+		"  call status    whether a call is ringing or active, and who is calling\n\n" +
 		"Only when the user asks for it.  To place a call, use dial.\n\n" +
 		"Requires /phone.";
 }
@@ -54,7 +57,7 @@ doc(): string
 schema(): string
 {
 	return "{\"name\":\"call\"," +
-		"\"description\":\"Answer or end the phone call in hand, or say whether there is one. " +
+		"\"description\":\"Answer or end the phone call in hand, or say whether there is one and who is calling. " +
 			"Only when the user asks. Placing a call is the dial tool's.\"," +
 		"\"parameters\":{\"type\":\"object\",\"properties\":{" +
 			"\"command\":{\"type\":\"string\",\"description\":\"answer, hangup or status\"}" +
@@ -87,8 +90,23 @@ status(): string
 		return "error: " + e;
 	if(s == "")
 		return "no call";
-	(nil, l) := sys->tokenize(s, "\t\n");
-	return "a call is " + hd l;
+	(n, l) := sys->tokenize(s, "\t\n");
+	r := "a call is " + hd l;
+	if(n < 2 || hd tl l == "-")
+		return r + "; who it is with is not known (the user can let InferNode know who is calling: Settings, Messaging, Calls)";
+	number := hd tl l;
+	if(number == "withheld")
+		return r + ", from a caller who withholds their number";
+	who := "";
+	ds := load Dialspeech Dialspeech->PATH;
+	if(ds != nil) {
+		ds->init();
+		(book, nil) := readall(CONTACTS);
+		who = ds->whose(book, number);
+	}
+	if(who == "")
+		return r + ", from " + number + ", which is not in the contacts read";
+	return r + ", from " + who + " (" + number + ")";
 }
 
 readall(f: string): (string, string)
@@ -96,13 +114,20 @@ readall(f: string): (string, string)
 	fd := sys->open(f, Sys->OREAD);
 	if(fd == nil)
 		return (nil, sys->sprint("%s: %r", f));
-	s := "";
-	buf := array[4096] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		s += string buf[0:n];
-	if(n < 0)
+	# made a string only when whole: a read can end inside a letter
+	b := array[8192] of byte;
+	n := 0;
+	while((r := sys->read(fd, b[n:], len b - n)) > 0) {
+		n += r;
+		if(n == len b) {
+			nb := array[2 * n] of byte;
+			nb[0:] = b;
+			b = nb;
+		}
+	}
+	if(r < 0)
 		return (nil, sys->sprint("%s: %r", f));
-	return (s, nil);
+	return (string b[0:n], nil);
 }
 
 tell(f, s: string): string

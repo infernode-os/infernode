@@ -848,6 +848,16 @@ panelmessaging()
 		lbl("msgwl", "Veltro is not told of new mail and texts. If it is, the AI service you have chosen reads them.");
 		btn("msgwb", "Tell Veltro", "msgwatch");
 	}
+	case confval(readfile1("/phone/ctl"), "callerid") {
+	"on" =>
+		hdr("msgi", "Calls");
+		lbl("msgil", "InferNode is the phone's call screening app: it knows who is calling, and lets every call through.");
+		btn("msgib", "Change in Android", "calleridoff");
+	"off" =>
+		hdr("msgi", "Calls");
+		lbl("msgil", "Veltro cannot tell who is calling. Android tells that to the phone's call screening app, which InferNode can be; it blocks no calls.");
+		btn("msgib", "Say who is calling", "calleridon");
+	}
 	hdr("msgh", "Registered sources:");
 	lbl("msgs", readmsgstatus());
 }
@@ -2119,6 +2129,8 @@ handleaction(a: string)
 	"msgedit" =>	openineditor(EMAILCONF, 1);
 	"msgregister" =>	domail();
 	"msgwatch" =>	dowatch();
+	"calleridon" =>	docallerid("on");
+	"calleridoff" =>	docallerid("off");
 	"auditenable" =>	doauditenable();
 	"auditdisable" =>	doauditdisable();
 	"auditck" =>	doauditck();
@@ -2976,6 +2988,15 @@ domail()
 		flashstatus("saved; not connected: " + e);
 	else
 		flashstatus("mail connected");
+}
+
+# asked of the user by Android, over this window
+docallerid(want: string)
+{
+	if((e := twrite("/phone/ctl", "callerid " + want, Waitctl)) != nil)
+		flashstatus(e);
+	else
+		flashstatus("answer on the phone's own screen");
 }
 
 doregisteremail()

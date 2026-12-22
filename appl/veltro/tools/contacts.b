@@ -36,6 +36,9 @@ include "draw.m";
 include "string.m";
 	str: String;
 
+include "dialspeech.m";
+	ds: Dialspeech;
+
 include "../tool.m";
 
 ToolContacts: module {
@@ -64,6 +67,10 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
+	ds = load Dialspeech Dialspeech->PATH;
+	if(ds == nil)
+		return "cannot load Dialspeech";
+	ds->init();
 	return nil;
 }
 
@@ -156,9 +163,7 @@ filter(body, query: string): string
 	ql := str->tolower(q);
 
 	# a number, to find whose it is
-	qn := "";
-	if(isnumber(q))
-		qn = digits(q);
+	qn := isnumber(q);
 
 	out := "name\tkind\tnumber\n";
 	matched := 0;
@@ -191,7 +196,7 @@ filter(body, query: string): string
 		number := line[tab+1:];
 		for(k = 0; k < len number; k++)
 			if(number[k] == '\t') { number = number[k+1:]; break; }
-		if(ql == "" || qn == "" && contains_lower(name, ql) || qn != "" && samenumber(qn, digits(number))) {
+		if(ql == "" || !qn && contains_lower(name, ql) || qn && ds->samenumber(q, number)) {
 			out += line + "\n";
 			matched++;
 			if(matched >= MAX_RESULTS) {
@@ -211,33 +216,17 @@ filter(body, query: string): string
 # nothing else but the marks people put between them.
 isnumber(s: string): int
 {
+	n := 0;
 	for(i := 0; i < len s; i++)
 		case s[i] {
-		'0' to '9' or '+' or ' ' or '(' or ')' or '.' or '-' =>
+		'0' to '9' =>
+			n++;
+		'+' or ' ' or '(' or ')' or '.' or '-' =>
 			;
 		* =>
 			return 0;
 		}
-	return len digits(s) >= 7;
-}
-
-# s's digits, without the zeros of a national (0) or international (00)
-# prefix, which the same number written the other way does not have
-digits(s: string): string
-{
-	d := "";
-	for(i := 0; i < len s; i++)
-		if(s[i] >= '0' && s[i] <= '9' && (d != "" || s[i] != '0'))
-			d[len d] = s[i];
-	return d;
-}
-
-# One number, perhaps with its country or area code and perhaps not.
-samenumber(a, b: string): int
-{
-	if(len a > len b)
-		(a, b) = (b, a);
-	return len a >= 7 && b[len b - len a:] == a;
+	return n >= 7;
 }
 
 # Case-insensitive substring search. Both args are tolower'd at the

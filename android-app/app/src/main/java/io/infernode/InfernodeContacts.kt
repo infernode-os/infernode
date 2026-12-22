@@ -21,7 +21,8 @@ import java.lang.ref.WeakReference
  */
 object InfernodeContacts {
     const val REQ_CONTACTS = 1003
-    private var front = WeakReference<Activity>(null)
+    @Volatile internal var front = WeakReference<Activity>(null)
+        private set
     private var asked = false
     @Volatile private var asking = false
 

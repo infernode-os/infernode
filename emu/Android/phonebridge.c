@@ -35,6 +35,9 @@ phonebridge_ctl(const char *verb, const char *rest, char *err, int errlen)
 	/* "wake <seconds since the epoch>|0": be awake then (alarmfs(4)) */
 	if(verb != NULL && strcmp(verb, "wake") == 0)
 		return mediabridge_ask("wake", rest ? rest : "", err, errlen) < 0 ? -1 : 0;
+	/* the user asked, on the phone, to let InferNode know who calls */
+	if(verb != NULL && strcmp(verb, "callerid") == 0)
+		return mediabridge_ask("callerid", rest ? rest : "", err, errlen) < 0 ? -1 : 0;
 	snprintf(err, errlen, "phone_ctl: unknown verb '%s'", verb ? verb : "");
 	return -1;
 }
@@ -158,7 +161,7 @@ Java_io_infernode_InfernodePhoneBridge_postSms(JNIEnv *env, jclass cls,
 	free(bytes);
 }
 
-/* a call begun, answered or ended: "<state> - <iso-ts>\n" */
+/* a call begun, answered or ended: "<state> <number, or -> <iso-ts>\n" */
 JNIEXPORT void JNICALL
 Java_io_infernode_InfernodePhoneBridge_postCall(JNIEnv *env, jclass cls, jstring jrecord)
 {
@@ -223,7 +226,7 @@ phonebridge_status(char *buf, int buflen)
 int
 phonebridge_calls(char *buf, int buflen)
 {
-	/* "<state>\t<remote>\t<since>\t<id>", as iOS; who is calling is not known here */
+	/* "<state>\t<remote>\t<since>\t<id>", as iOS; "-" if not known who, "withheld" */
 	return mediabridge_ask("calls", "", buf, buflen);
 }
 

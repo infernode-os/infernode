@@ -1,0 +1,16 @@
+# the newline was compared, and sorted after a tab
+run	"sort"
+in	"a\tb\na\n"
+out	"a\na\tb\n"
+# a last line with no newline ran into the next
+run	"sort"
+in	"b\na"
+out	"a\nb\n"
+# -r is stable too
+run	"sort -nr"
+in	"1 x\n1 y\n2\n"
+out	"2\n1 x\n1 y\n"
+# -n past 32 bits
+run	"sort -n"
+in	"9999999999\n4294967297\n2\n-3000000000\n-4000000000\n"
+out	"-4000000000\n-3000000000\n2\n4294967297\n9999999999\n"

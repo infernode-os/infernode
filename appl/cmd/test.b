@@ -32,7 +32,10 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(gargs == nil)
 		raise "fail:usage";
-	if(!e())
+	v := e();
+	if(gargs != nil)
+		synbad("unexpected " + hd gargs);
+	if(!v)
 		raise "fail:false";
 }
 
@@ -67,16 +70,22 @@ isnextarg(s: string): int
 e(): int
 {
 	p1 := e1();
-	if(isnextarg("-o"))
-		return p1 || e();
+	if(isnextarg("-o")){
+		# read whatever p1 is: || left it unread, and ( a -o b ) with
+		# a true ended in "expected )"
+		p2 := e();
+		return p1 || p2;
+	}
 	return p1;
 }
 
 e1(): int
 {
 	p1 := e2();
-	if(isnextarg("-a"))
-		return p1 && e1();
+	if(isnextarg("-a")){
+		p2 := e1();
+		return p1 && p2;
+	}
 	return p1;
 }
 
@@ -136,9 +145,12 @@ e3(): int
 	"-z" =>
 		return nextarg(0) == "";
 	* =>
-		p2 := nextarg(1);
-		if(p2 == nil)
+		if(gargs == nil)
 			return a != nil;
+		p2 := hd gargs;
+		if(p2 == "-a" || p2 == "-o" || p2 == ")")
+			return a != nil;	# a string alone
+		gargs = tl gargs;
 		case p2 {
 		"=" =>
 			return nextarg(0) == a;
@@ -152,12 +164,15 @@ e3(): int
 			return isnewerthan(a, nextarg(0));
 		}
 
-		if(!isint(a))
-			return a != nil;
-
-		int1 := int a;
-		(ok, int2) := nextintarg();
-		if(ok){
+		case p2 {
+		"-eq" or "-ne" or "-gt" or "-lt" or "-ge" or "-le" =>
+			b := nextarg(0);
+			if(!isint(a))
+				synbad(a + " is not an integer");
+			if(!isint(b))
+				synbad(b + " is not an integer");
+			int1 := big a;
+			int2 := big b;
 			case p2 {
 			"-eq" =>
 				return int1 == int2;
@@ -187,6 +202,8 @@ synbad(s: string)
 
 isint(s: string): int
 {
+	if(s != nil && (s[0] == '-' || s[0] == '+'))
+		s = s[1:];
 	if(s == nil)
 		return 0;
 	for(i := 0; i < len s; i++)

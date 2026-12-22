@@ -13,7 +13,7 @@ TBLOCK: con 512;	# tar logical blocksize
 
 Header: adt{
 	name: string;
-	size: int;
+	size: big;
 	mode: int;
 	mtime: int;
 	skip: int;
@@ -39,13 +39,14 @@ recno := NBLOCK;			# how many blocks in tarbuf have been consumed
 getblock(): array of byte
 {
 	if(recno>=nblock){
-		i := sys->read(stdin,tarbuf,TBLOCK*NBLOCK);
+		# all there is up to the buffer's size: a pipe gives less
+		i := sys->readn(stdin,tarbuf,TBLOCK*NBLOCK);
 		if(i==0)
 			return nil;
 		if(i<0)
 			error(sys->sprint("read error: %r"));
 		if(i%TBLOCK!=0)
-			error("blocksize error");
+			error("archive ends within a block");
 		nblock = i/TBLOCK;
 		recno = 0;
 	}
@@ -54,14 +55,18 @@ getblock(): array of byte
 }
 
 
-octal(b:array of byte): int
+octal(b:array of byte): big
 {
-	sum := 0;
+	# a number that is not one, and one past any file's size, was a
+	# length to read by all the same
+	sum := big 0;
 	for(i:=0; i<len b; i++){
 		bi := int b[i];
 		if(bi==' ') continue;
 		if(bi==0) break;
-		sum = 8*sum + bi-'0';
+		if(bi<'0' || bi>'7')
+			error("bad number in header");
+		sum = big 8*sum + big (bi-'0');
 	}
 	return sum;
 }
@@ -82,8 +87,11 @@ getdir(): ref Header
 		return nil;
 
 	name := nullterm(dblock[0:100]);
-	if(int dblock[345]!=0)
+	# the prefix is ustar's: GNU's own format keeps times there
+	if(string dblock[257:262]=="ustar" && dblock[262]==byte 0 && int dblock[345]!=0)
 		name = nullterm(dblock[345:500])+"/"+name;
+	if(name==nil)
+		error("file with no name");
 	if(!absolute){
 		if(name[0] == '#')
 			name = "./"+name;
@@ -92,9 +100,9 @@ getdir(): ref Header
 	}
 
 	magic := string(dblock[257:262]);
-	if(magic[0]!=0 && magic!="ustar")
+	if(magic != nil && magic!="ustar")
 		error("bad magic "+name);
-	chksum := octal(dblock[148:156]);
+	chksum := int octal(dblock[148:156]);
 	for(ci:=148; ci<156; ci++)
 		dblock[ci] = byte ' ';
 	for(i:=0; i<TBLOCK; i++)
@@ -103,15 +111,15 @@ getdir(): ref Header
 		error("directory checksum error "+name);
 
 	skip := 1;
-	size := 0;
+	size := big 0;
 	mode := 0;
 	mtime := 0;
 	case int dblock[156]{
 	'0' or '7' or 0 =>
 		skip = 0;
 		size = octal(dblock[124:136]);
-		mode = 8r777 & octal(dblock[100: 108]);
-		mtime = octal(dblock[136:148]);
+		mode = 8r777 & int octal(dblock[100: 108]);
+		mtime = int octal(dblock[136:148]);
 	'1' =>
 		fprint(stderr,"gettar: skipping link %s -> %s\n",name,string(dblock[157:257]));
 	'2' or 's' =>
@@ -167,21 +175,24 @@ init(nil: ref Draw->Context, args: list of string)
 				file.skip = 1;
 		}
 		bytes := file.size;
-		blocks := (bytes+TBLOCK-1)/TBLOCK;
+		blocks := (bytes+big TBLOCK-big 1)/big TBLOCK;
 		if(file.skip){
-			for(; blocks>0; blocks--)
-				getblock();
+			for(; blocks>big 0; blocks--)
+				if(getblock()==nil)
+					error("archive ends within "+file.name);
 			continue;
 		}
 
-		for(; blocks>0; blocks--){
+		for(; blocks>big 0; blocks--){
 			buf := getblock();
-			nwrite := bytes;
-			if(nwrite>TBLOCK)
-				nwrite = TBLOCK;
+			if(buf==nil)
+				error("archive ends within "+file.name);
+			nwrite := TBLOCK;
+			if(bytes<big TBLOCK)
+				nwrite = int bytes;
 			if(sys->write(ofile,buf,nwrite)!=nwrite)
 				error(sprint("write error for %s: %r",file.name));
-			bytes -= nwrite;
+			bytes -= big nwrite;
 		}
 		ofile = nil;
 		stat := sys->nulldir;
@@ -202,13 +213,15 @@ checkdir(name: string)
 {
 	(nc,compl) := sys->tokenize(name,"/");
 	path := "";
+	if(name[0]=='/')
+		path = "/";	# -R: it was looked for, and made, below here
 	while(compl!=nil){
 		comp := hd compl;
 		if(comp=="..")
 			error(".. pathnames forbidden");
 		if(nc>1){
-			if(path=="")
-				path = comp;
+			if(path=="" || path=="/")
+				path += comp;
 			else
 				path += "/"+comp;
 			(rc,stat) := sys->stat(path);

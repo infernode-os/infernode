@@ -1,0 +1,44 @@
+# a group that took no part: array bounds error
+run	"sed 's/(a)|b/[\\1]/g'"
+in	"ab\n"
+out	"[a][]\n"
+# what y made of a character was looked for again
+run	"sed y/ab/ba/"
+in	"aabb\n"
+out	"bbaa\n"
+# ^ is the start of the line, not of what is left of it
+run	"sed 's/^a/b/g'"
+in	"aaa\n"
+out	"baa\n"
+# an empty match where the last one ended is none
+run	"sed 's/b*/x/g'"
+in	"abc\n"
+out	"xaxcx\n"
+# $ is the last line of all the files
+run	"sed -n '$p' f1 f2 f3"
+file f1	"a\nb\n"
+file f2	"c\n"
+file f3	""
+out	"c\n"
+# a w file is made empty, and is one file to every command that names it
+run	"sed -n 's/a/1/w o\n/b/w o'; cat o"
+in	"a\nb\n"
+file o	"what was there before\n"
+out	"1\nb\n"
+# c prints its text with $, and with no address
+run	"sed '$c\\\nend'"
+in	"a\nb\n"
+out	"a\nend\n"
+# the line after a range that ended out of sight may begin another
+run	"sed -n '/a/,2p'"
+in	"a\na\na\na\n"
+out	"a\na\na\na\n"
+# a missing file is reported after the lines before it are done
+run	"sed s/a/b/ f1 none"
+file f1	"a\n"
+out	"b\n"
+status	fail
+# groups past 20 deep: array bounds error
+run	"sed '{{{{{{{{{{{{{{{{{{{{{p'"
+status	fail
+err	"too many {"

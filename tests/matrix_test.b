@@ -444,6 +444,41 @@ testMaxDepth(t: ref T)
 	t.assertseq(err, "left/top/left/top: max layout depth exceeded", "depth cap enforced");
 }
 
+# Words after a service's mount are its parameters, kept in order with
+# one blank between; a control character or a step up a path refuses
+# the line; a service whose parameters changed is not the same service.
+testServiceParams(t: ref T)
+{
+	(c, err) := matrixlib->parsecomposition("service fit /tmp/matrix  layers=4,8,1\tepochs=30   in=a/b.ex\nservice plain /mnt/x\n");
+	t.assertnil(err, "service with parameters parses");
+	if(c == nil)
+		t.fatal("nil composition");
+	se := servicebyname(c, "fit");
+	if(se == nil)
+		t.fatal("fit service missing");
+	t.assertseq(se.mount, "/tmp/matrix", "mount kept");
+	t.assertseq(se.params, "layers=4,8,1 epochs=30 in=a/b.ex", "parameters joined by one blank");
+	t.assertnil(servicebyname(c, "plain").params, "no words, no parameters");
+
+	(nil, e1) := matrixlib->parsecomposition("service fit /tmp/matrix in=../../etc\n");
+	t.assertseq(e1, "service: unsafe parameter", "a step up a path refused");
+	(nil, e2) := matrixlib->parsecomposition("service fit /tmp/matrix a\u0001b\n");
+	t.assertseq(e2, "service: unsafe parameter", "a control character refused");
+
+	sm := load MatrixService "/dis/matrix/sysmon-svc.dis";
+	if(sm == nil)
+		t.fatal(sys->sprint("cannot load sysmon-svc: %r"));
+	(old, nil) := matrixlib->parsecomposition("service sysmon-svc /tmp/matrix every=5\n");
+	(same, nil) := matrixlib->parsecomposition("service sysmon-svc /tmp/matrix every=5\n");
+	(other, nil) := matrixlib->parsecomposition("service sysmon-svc /tmp/matrix every=9\n");
+	servicebyname(old, "sysmon-svc").mod = sm;
+	matrixlib->transplant(old, other);
+	t.assert(servicebyname(other, "sysmon-svc").mod == nil, "changed parameters: not adopted");
+	t.assert(servicebyname(old, "sysmon-svc").mod != nil, "and left in old for shutdown");
+	matrixlib->transplant(old, same);
+	t.assert(servicebyname(same, "sysmon-svc").mod != nil, "same parameters: adopted");
+}
+
 testServiceNeedsMount(t: ref T)
 {
 	(nil, err) := matrixlib->parsecomposition("service lonely\n");
@@ -461,8 +496,11 @@ testUnsafeCompositionTokens(t: ref T)
 	(nil, err) = matrixlib->parsecomposition("service svc /m,secret\n");
 	t.assertseq(err, "service: unsafe mount path", "unsafe service delimiter rejected");
 
+	# a word after the mount is a parameter now; one that is unsafe is refused
 	(nil, err) = matrixlib->parsecomposition("service svc /m extra\n");
-	t.assertseq(err, "service needs: name mount", "extra service token rejected");
+	t.assertnil(err, "a word after a service's mount is its parameter");
+	(nil, err) = matrixlib->parsecomposition("service svc /m ok ../up\n");
+	t.assertseq(err, "service: unsafe parameter", "unsafe service parameter rejected");
 
 	(nil, err) = matrixlib->parsecomposition("layout hsplit 1 1\nleft ../owned /m\n");
 	t.assertseq(err, "left: unsafe module name", "unsafe display module rejected");
@@ -509,6 +547,24 @@ nwatches(c: ref Composition): int
 	for(wl := c.watches; wl != nil; wl = tl wl)
 		n++;
 	return n;
+}
+
+# the shipped composition over nn(2): three services with their
+# parameters and two watches, no layout
+testNnJudgeComposition(t: ref T)
+{
+	(c, err) := matrixlib->parsecomposition(readfile("/lib/matrix/compositions/nn-judge"));
+	t.assertnil(err, "nn-judge parses");
+	if(c == nil)
+		t.fatal("nil composition");
+	t.assert(c.layout == nil, "headless");
+	t.asserteq(nservices(c), 3, "three services");
+	t.asserteq(nwatches(c), 2, "two watches");
+	t.assertseq(servicebyname(c, "take").params, "fit.ex new.ex", "take's files");
+	t.assertseq(servicebyname(c, "nn-loss").mount, "/tmp/matrix", "nn-loss reads Matrix's data");
+	t.assertseq(servicebyname(c, "nn-loss").params, "net=nn-fit/net.nn in=take/new.ex", "nn-loss's parameters");
+	for(sl := c.services; sl != nil; sl = tl sl)
+		t.assert(readfile("/lib/matrix/man/" + (hd sl).name) != "", (hd sl).name + " has a contract");
 }
 
 testWatchGrammar(t: ref T)
@@ -1273,10 +1329,12 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SplitConsumedRegion", testSplitConsumedRegion);
 	run("MaxDepth", testMaxDepth);
 	run("ServiceNeedsMount", testServiceNeedsMount);
+	run("ServiceParams", testServiceParams);
 	run("UnsafeCompositionTokens", testUnsafeCompositionTokens);
 	run("UnrecognizedLine", testUnrecognizedLine);
 	run("CommentsAndBlanks", testCommentsAndBlanks);
 	run("TextRoundTrip", testTextRoundTrip);
+	run("NnJudgeComposition", testNnJudgeComposition);
 	run("WatchGrammar", testWatchGrammar);
 	run("WatchTerminator", testWatchTerminator);
 	run("WatchErrors", testWatchErrors);

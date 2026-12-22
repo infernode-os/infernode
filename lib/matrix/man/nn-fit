@@ -1,0 +1,44 @@
+NAME
+	nn-fit (service) - fit a neural network to a file of examples, again whenever the file changes, and write the network, each pass's loss and a status line
+
+INTERFACE
+	service (MatrixService)
+
+PARAMETERS
+	in=<file>		the examples, a name under the mount (needed)
+	layers=<n,n,...>	the layers' sizes: inputs first, outputs last
+				(needed); two sizes alone is a linear fit
+	act=<name>		hidden layers: tanh (default), relu, sigmoid,
+				linear
+	out=<name>		last layer: linear (default), sigmoid, softmax
+	epochs=<n>		passes through the examples (100)
+	batch=<n>		examples to a step (32)
+	rate=<r>		size of a step (0.001)
+	seed=<n>		for the first weights and the order (1)
+	every=<seconds>		how often to look at the file (5)
+
+READS
+	<in>			examples as nn(1) has them: a line of numbers,
+				the inputs then the outputs wanted; after a #
+				the example's name
+
+WRITES
+	net.nn			the network, nn(6); whole or not at all
+	loss			a line for each pass: its number, its mean loss
+	status			one line: "waiting for <file>", "fitting pass
+				N of M loss L", "fitted N examples M passes
+				loss L", or "error: <why>"
+
+DESCRIPTION
+	A face on nn(2): the same network, byte for byte, that nn(1)'s
+	nn/fit makes from the same examples and settings.  It starts a
+	new network each time the examples change.  Fit the simplest
+	thing first and set this beside it on examples neither was
+	fitted to (nn-loss): keep the network only if it wins.
+
+EXAMPLE
+	service take /usr/me/cam fit.ex new.ex
+	service nn-fit /tmp/matrix in=take/fit.ex layers=4,32,32,36 act=relu epochs=30 rate=0.002
+
+SEE ALSO
+	nn-loss, take; nn(1), nn(2), nn(6)

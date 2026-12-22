@@ -1,0 +1,10 @@
+# a last line with no newline is the same line
+run	"comm f1 f2"
+file f1	"a\nb"
+file f2	"b\nc"
+out	"a\n\t\tb\n\tc\n"
+# the newline was compared: a then a-tab-b is in order
+run	"comm f1 f2"
+file f1	"a\na\tb\n"
+file f2	"a\tb\n"
+out	"a\n\t\ta\tb\n"

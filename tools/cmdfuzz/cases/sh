@@ -1,0 +1,3 @@
+# a block made text and read again: a word with " in it was not quoted
+run	"b={echo 'x\"y' '\"'}; c=\"{echo $b}; $b; $c"
+out	"x\"y \"\nx\"y \"\n"

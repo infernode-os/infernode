@@ -58,7 +58,9 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 			# seen a font spec
 			if (c >= 16rA1) {
 				ix := (font - 16rA0)*100 + (c-16rA0);
-				ch = gbmap[ix];
+				# the map ends before a last byte of FE and FF do
+				if (ix < len gbmap)
+					ch = gbmap[ix];
 			}
 			font = -1;
 		}

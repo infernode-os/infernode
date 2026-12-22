@@ -159,6 +159,7 @@ running it, the card image, the QEMU flags that fail silently, what controls it:
 - [docs/BAREMETAL.md](docs/BAREMETAL.md) — running InferNode as the operating system, on Raspberry Pi 3B+, 4B and 5, and QEMU
 - [docs/XENITH.md](docs/XENITH.md) — AI-native text environment
 - [docs/matrix-architecture.md](docs/matrix-architecture.md) — Matrix compositional module runtime
+- [docs/NN.md](docs/NN.md) — Small neural networks in Limbo, as files and filters: fitting, applying, and finding what is out of the ordinary in a log
 - [docs/WALLET-AND-PAYMENTS.md](docs/WALLET-AND-PAYMENTS.md) — wallet, x402, secstore, key management
 - [appl/veltro/SECURITY.md](appl/veltro/SECURITY.md) — Veltro agent security model
 - [docs/WINDOWS-BUILD.md](docs/WINDOWS-BUILD.md) — Windows build and SDL3 GUI

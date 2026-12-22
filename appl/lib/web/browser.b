@@ -2789,10 +2789,10 @@ Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
 		if(pseudo(pg, n, b))
 			continue;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil)
-			return (1, hd fr);	# where it starts
+			return (1, pagerect(pg.root, b, hd fr));	# where it starts
 		x := absx(b);
 		y := absy(b);
-		return (1, ((x, y), (x + b.w, y + b.h)));
+		return (1, pagerect(pg.root, b, ((x, y), (x + b.w, y + b.h))));
 	}
 	return (0, ((0, 0), (0, 0)));
 }
@@ -3363,11 +3363,14 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 			if(b.kind >= 0 && b.kind < len kindnames)
 				k = kindnames[b.kind];
 			if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
-				for(; fr != nil; fr = tl fr)
-					r += sys->sprint("%s %d %d %d %d\n", k, (hd fr).min.x, (hd fr).min.y, (hd fr).max.x - (hd fr).min.x, (hd fr).max.y - (hd fr).min.y);
+				for(; fr != nil; fr = tl fr) {
+					fq := pagerect(pg.root, b, hd fr);
+					r += sys->sprint("%s %d %d %d %d\n", k, fq.min.x, fq.min.y, fq.dx(), fq.dy());
+				}
 				continue;
 			}
-			r += sys->sprint("%s %d %d %d %d\n", k, absx(b), absy(b), b.w, b.h);
+			(bx, by, bw, bh) := physrect(pg.root, b, absx(b), absy(b), b.w, b.h);
+			r += sys->sprint("%s %d %d %d %d\n", k, bx, by, bw, bh);
 		}
 		return (r, nil);
 	"children" =>
@@ -4457,6 +4460,7 @@ hbox1(r: ref Realm, n, sy: int): (int, int, int, int, int)
 			u := hd fr;
 			for(fr = tl fr; fr != nil; fr = tl fr)
 				u = u.combine(hd fr);
+			u = pagerect(r.pg.root, b, u);	# (in vertical text: position-sticky-writing-modes)
 			return (1, cssn(u.min.x), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
@@ -4473,6 +4477,12 @@ fixedbox(root, b: ref Layout->Box): int
 		if(b.st != nil && b.st.position == Style->Pfixed && b.parent == root)
 			return 1;
 	return 0;
+}
+
+pagerect(root, b: ref Layout->Box, q: Draw->Rect): Draw->Rect
+{
+	(x, y, w, h) := physrect(root, b, q.min.x, q.min.y, q.dx(), q.dy());
+	return ((x, y), (x + w, y + h));
 }
 
 # a rectangle of a box's tree in the page's coordinates: a box inside an
@@ -4783,7 +4793,8 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		return (-1, -1, -1, -1, -1, -1);
 	if(set) {
 		d := page->dpr();
-		if(!isscrollbox(b))
+		(nil, nil, fcw, nil, nil, nil) := layout->scrollof(b);
+		if(!isscrollbox(b) && fcw == 0)	# (a text field scrolls its value)
 			return (-1, -1, -1, -1, -1, -1);
 		# (negative where its origin is at its right or bottom: rtl)
 		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));

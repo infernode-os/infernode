@@ -44,13 +44,8 @@ css/css-text/text-transform/text-transform-cap-003.xht	subpixel
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html	bug: safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html	bug: safe center of an abspos against its inset-modified containing block, as -001
 css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html	bug: an abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left
-css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-007.html	bug: the clamp ellipsis cuts a right-to-left override run from its visual end, not its logical one
-css/css-overflow/scrollable-overflow-input-001.html	bug: scrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only)
 css/css-backgrounds/box-shadow/inset-shadow-large-spread-cloned-inline.html	feature: box-decoration-break: clone
 css/css-color/currentcolor-003.html	feature: box-decoration-break: clone
-css/css-grid/grid-lanes/subgrid/	bug: subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps)
-css/css-grid/subgrid/orthogonal-writing-mode-	bug: orthogonal subgrids
-css/css-grid/subgrid/grid-gap-00	bug: orthogonal subgrid gaps
 css/css-text/letter-spacing/letter-spacing-212.html	feature: ruby layout (Charon draws an annotation inline at full size)
 css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html	feature: ruby layout
 css/css-color/tagged-images-	feature: colour management: an image's embedded ICC profile (iCCP) applied
@@ -59,19 +54,13 @@ css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in anoth
 css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-overflow/scrollbar-gutter-root-both-edges.html	feature: scrollbar-gutter (stable both-edges on the root)
-css/css-grid/subgrid/repeat-auto-fill-00	bug: an orthogonal subgrid's line names (repeat(auto-fill) of names in a subgrid of another writing mode)
-css/css-text/overflow-wrap/overflow-wrap-shaping-	bug: a word of a joining script broken by overflow-wrap or line-break: anywhere keeps its letters' joined forms on either side of the break, as one shaping would give them
-css/css-text/line-break/line-break-shaping-001.html	bug: a word of a joining script broken by line-break: anywhere keeps its joined forms (as overflow-wrap-shaping)
 css/css-overflow/overflow-img-scroll-non-replaced.html	feature: an image that cannot be shown laid out as its alt text, flowing as inline content in a box of its own (Charon draws the alt text as one line, centred)
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html	feature: a vertical fieldset's legend placed in its block-start border (left for vertical-lr, right for vertical-rl), the border broken round it
 css/css-overflow/before-after-pseudo-element-scrolling.html	harness: scrolls ::before and ::after with test_driver actions
 css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html	feature: a button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it
 css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
 css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
-css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html	bug: dense packing under track-reverse: which gap of the same size is taken first
 css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/	subpixel: images of fractional heights stacked in lanes, their edges anti-aliased
-css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html	bug: dense packing with negative margins: an item's margins in the opening it is packed into, and explicitly placed items kept below a spanner
-css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html	bug: dense packing with negative margins (as column-negative-margin-004)
 css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	subpixel: an item centred in its lane a pixel apart
 css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html	subpixel: anti-aliased edges, 8 pixels
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html	subpixel: one row of pixels, gaps of a pixel rounded
@@ -79,7 +68,6 @@ css/css-backgrounds/background-clip-border-area-and-blend-mode.html	feature: bac
 css/css-backgrounds/background-clip/clip-text-blend-mode.html	feature: background-blend-mode
 css/css-backgrounds/background-rounded-image-clip-001.html	subpixel: a rounded content-box clip's curve, anti-aliased differently
 css/css-backgrounds/background-size/background-size-cover-svg-view.html	feature: an SVG image's view fragment (#view) choosing its viewBox
-css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-	bug: nested subgrids of row lanes: the outer subgrid's contribution to the root's intrinsic width
 css/CSS2/generated-content/content-177.xht	harness: an antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here)
 css/CSS2/pagination/float-page-break-inside-avoid-2-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/CSS2/pagination/float-page-break-inside-avoid-8-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
@@ -96,7 +84,6 @@ css/css-fonts/lang-attribute-affects-rendering-001.html	decision: the shipped fo
 css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html	decision: the shipped fonts have one form of each Han character, so lang changes nothing
 css/css-fonts/variation-sequences.html	feature: cmap format 14 (a variation selector choosing a glyph)
 css/css-grid/alignment/grid-item-self-baseline-001.html	subpixel: glyphs of vertical text a pixel off across the line
-css/css-grid/subgrid/subgrid-baseline-002.html	bug: baselines through an orthogonal subgrid, and text decoration into it
 css/css-grid/subgrid/subgrid-baseline-004.html	bug: baselines through an orthogonal subgrid
 css/css-overflow/column-style-change-triggers-relayout.html	feature: scroll snap on ::column
 css/css-overflow/overflow-video-hidden.html	feature: video
@@ -104,7 +91,6 @@ css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html	bug: an absolu
 css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html	bug: an absolutely positioned box whose containing block is an inline box broken over columns, in vertical text
 css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-position/sticky/position-sticky-on-minimum-scale.html	feature: the page scrolled sideways (window.scrollTo's x)
-css/css-position/sticky/position-sticky-writing-modes.html	bug: an inline sticky box in a scroller of vertical text does not stick
 css/css-tables/collapsed-border-fragmentation-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/collapsed-border-fragmentation-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/table-cell-percent-height-row-groups-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
@@ -112,3 +98,14 @@ css/css-values/vh-update-and-transition-in-subframe.html	decision: a page's scri
 css/css-values/viewport-page-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/selectors/remove-hovered-element.html	harness: needs testdriver (a pointer moved by the test)
 quirks/class-names-across-iframes.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
+css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html	conflict: the reference has direction: rtl reverse the names of a subgrid's rows, as Chromium does; direction does not touch the block axis (Writing Modes 4 §2.1), and Charon does not copy it
+css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html	subpixel: lanes of half a pixel (33.5 and 41.5)
+css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html	subpixel: lanes of half a pixel (33.5 and 41.5)
+css/css-grid/subgrid/subgrid-baseline-002.html	bug: baselines through an orthogonal subgrid

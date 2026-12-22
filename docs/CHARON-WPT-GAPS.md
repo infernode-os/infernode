@@ -2,109 +2,32 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14470 of 14887. Of the 417 it fails, 211 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 14520 of 14887. Of the 367 it fails, 161 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 70 | 67 |
+| Bugs, known | 7 | 7 |
 | Features Charon lacks | 65 | 59 |
 | Needs the user's decision (data, fonts) | 34 | 34 |
 | Needs more of the test harness | 21 | 21 |
-| Sub-pixel placement (held) | 24 | 24 |
-| Cannot pass with the tests beside them | 6 | 6 |
-| Failing in Chromium too | 197 | 0 |
+| Sub-pixel placement (held) | 26 | 26 |
+| Cannot pass with the tests beside them | 14 | 14 |
+| Failing in Chromium too | 200 | 0 |
 
 ## Bugs, known
 
-- A word of a joining script broken by line-break: anywhere keeps its joined forms (as overflow-wrap-shaping) (1)
-  - **C** `css/css-text/line-break/line-break-shaping-001.html`
-- A word of a joining script broken by overflow-wrap or line-break: anywhere keeps its letters' joined forms on either side of the break, as one shaping would give them (2)
-  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-001.html`
-  - **C** `css/css-text/overflow-wrap/overflow-wrap-shaping-002.html`
 - An absolutely positioned box whose containing block is an inline box broken over columns, in vertical text (2)
   - **C** `css/css-position/multicol/vlr-rtl-ltr-in-multicols.tentative.html`
   - **C** `css/css-position/multicol/vrl-rtl-ltr-in-multicols.tentative.html`
 - An abspos whose containing block is an rtl relpos inline split across columns sits at its last line's left (1)
   - **C** `css/css-position/multicol/vrl-ltr-rtl-in-multicols.tentative.html`
-- An inline sticky box in a scroller of vertical text does not stick (1)
-  - **C** `css/css-position/sticky/position-sticky-writing-modes.html`
-- An orthogonal subgrid's line names (repeat(auto-fill) of names in a subgrid of another writing mode) (3)
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-003.html`
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-006.html`
-  - **C** `css/css-grid/subgrid/repeat-auto-fill-007.html`
-- Baselines through an orthogonal subgrid (1)
-  - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
-- Baselines through an orthogonal subgrid, and text decoration into it (1)
+- Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
-- Dense packing under track-reverse: which gap of the same size is taken first (1)
-  - **C** `css/css-grid/grid-lanes/tentative/item-placement/row-reverse-dense-packing-001.html`
-- Dense packing with negative margins (as column-negative-margin-004) (1)
-  - **C** `css/css-grid/grid-lanes/item-placement/row-negative-margin-004.html`
-- Dense packing with negative margins: an item's margins in the opening it is packed into, and explicitly placed items kept below a spanner (1)
-  - **C** `css/css-grid/grid-lanes/item-placement/column-negative-margin-004.html`
-- Nested subgrids of row lanes: the outer subgrid's contribution to the root's intrinsic width (7)
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-003.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-004.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-005.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-007.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-008.html`
-- Orthogonal subgrid gaps (3)
-  - **C** `css/css-grid/subgrid/grid-gap-007.html`
-  - **C** `css/css-grid/subgrid/grid-gap-008.html`
-  - **C** `css/css-grid/subgrid/grid-gap-009.html`
-- Orthogonal subgrids (5)
-  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-001.html`
-  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-002.html`
-  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-003.html`
-  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-004.html`
-  - **C** `css/css-grid/subgrid/orthogonal-writing-mode-005.html`
+  - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
 - Safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
-- ScrollLeft on an input does not reach layout (the DOM's elscroll is for scrollers only) (1)
-  - **C** `css/css-overflow/scrollable-overflow-input-001.html`
-- Subgrids in grid lanes (implicit lanes past a subgrid, orthogonal subgrids, gaps) (36)
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-004a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-004a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-004.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-standalone-rows-005.html`
-  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html`
-  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-different-borders-padding-and-gaps-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-subgrid-orthogonal-writing-mode-004.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-013.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-015.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-013.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-015.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-006.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-005.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-012.html`
-  - `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-003.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-001.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-003.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-track-sizing-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-track-sizing-002.html`
-  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
-- The clamp ellipsis cuts a right-to-left override run from its visual end, not its logical one (1)
-  - **C** `css/css-overflow/line-clamp/line-clamp-with-text-overflow-string-007.html`
 
 ## Features Charon lacks
 
@@ -318,6 +241,9 @@ Charon passes 14470 of 14887. Of the 417 it fails, 211 pass in Chrome or Edge (*
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-023.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-024.html`
   - **C** `css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/row-auto-repeat-auto-027.html`
+- Lanes of half a pixel (33.5 and 41.5) (2)
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
 
@@ -333,10 +259,20 @@ Charon passes 14470 of 14887. Of the 417 it fails, 211 pass in Chrome or Edge (*
   - **C** `css/css-lists/counter-reset-reversed-siblings-003.html`
 - Test and reference differ at the pinned commit (1)
   - **C** `css/css-text/line-breaking/line-breaking-text-001.html`
+- The reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61) (7)
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/column/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/row/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/column/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002a.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html`
+- The reference has direction: rtl reverse the names of a subgrid's rows, as Chromium does; direction does not touch the block axis (Writing Modes 4 §2.1), and Charon does not copy it (1)
+  - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html`
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (197)
+- Fails in Chrome and Edge too; not looked into (200)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -450,6 +386,9 @@ Charon passes 14470 of 14887. Of the 417 it fails, 211 pass in Chrome or Edge (*
   - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-002.html`
   - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-indefinite-size-002.html`
   - `css/css-grid/grid-lanes/grid-placement/row-explicit-placement-005.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-flex.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
+  - `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.html`
   - `css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html`
   - `css/css-lists/counter-list-item-2.html`
   - `css/css-lists/marker-counter.html`

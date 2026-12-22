@@ -268,3 +268,5 @@ css/CSS2/tables/table-anonymous-objects-171.xht
 css/selectors/invalidation/nth-last-child-of-attr.html
 # 2026-12-22: failed under the full run's load, passed alone 3x on the gated build
 css/CSS2/tables/table-anonymous-objects-108.xht
+# 2026-12-22: failed under the full run's load, passed alone 3x on the gated build
+css/css-color/color-mix-non-srgb-001.html

@@ -102,6 +102,9 @@ Layout: module
 		subbown:	array of int;	# and whether an item with a baseline of its own is among them
 		gbase:	cyclic ref Box;	# a grid: the item its first baseline is its, nil for none (layout.b's own)
 		icbsplit:	cyclic ref Box;	# a block-level box a positioned inline box held, split out of it: that box is its descendants' containing block (layout.b's own)
+		subcn:	int;	# a subgrid written across its parent: how many of its rows it spans, its columns before those are sized
+		shell:	cyclic ref Box;	# the box orth is of: an orthogonal shell's inner box's
+		absof:	cyclic ref Box;	# an absolutely positioned box stretched across its containing block: that box (layout.b's own)
 	};
 
 	# one border of a table's collapsed model: what won at a grid

@@ -126,7 +126,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -283,6 +283,8 @@ cutbox(b: ref Box)
 	}
 	if(b.orth != nil)
 		cutbox(b.orth);
+	b.shell = nil;
+	b.absof = nil;
 	b.pos = nil;
 	b.gbase = nil;
 	b.icbsplit = nil;
@@ -644,6 +646,7 @@ setparents(b: ref Box, fcb: int)
 	if(b.orth != nil) {
 		# its content: a tree of its own, laid out by itself
 		b.orth.parent = nil;
+		b.orth.shell = b;
 		setparents(b.orth, fcb);
 	}
 	for(i := 0; i < len b.kids; i++) {
@@ -3993,6 +3996,8 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 			g = res(p.st.rowgap, a);
 		a = (a - g * (p.st.flexlines - 1)) / p.st.flexlines;
 	}
+	if(a < 0 && b.parent != nil && islanes(b.parent) && lanesdown(b.parent) && orthsub(b, 1) != nil)
+		a = 0;	# a subgrid of column lanes, down them: its min-content (column-subgrid-orthogonal-writing-mode-001)
 	if(a < 0)
 		a = layvh;
 	# measured for its content's width: its own width (its inner box's
@@ -4039,12 +4044,18 @@ synthbase(k: ref Box): int
 	return k.h;
 }
 
+# are b's lines vertical, their baseline central?
+centralbase(b: ref Box): int
+{
+	return b != nil && vert(b.st.wmode) && b.st.torient != 2 && b.st.wmode != Style->WMsrl && b.st.wmode != Style->WMslr;
+}
+
 # how far a vertical line's baseline is above a font's alphabetic one:
 # its central baseline, but for sideways text (Writing Modes 4 4.2,
 # dominant-baseline: auto; grid-self-baseline-changes-grid-area-size-007)
 central(b: ref Box, f: ref Typeface): real
 {
-	if(b == nil || !vlines || !vert(b.st.wmode) || b.st.torient == 2 || b.st.wmode == Style->WMsrl || b.st.wmode == Style->WMslr)
+	if(!vlines || !centralbase(b))
 		return 0.0;
 	return real ((ir(f.ascent) - ir(f.descent)) / 2);	# (whole pixels: stretch-obeys-min-max-002)
 }
@@ -4446,12 +4457,12 @@ scrollrev(b: ref Box): (int, int)
 {
 	st := b.st;
 	rx := st.dirrtl;
-	ry := 0;
+	ry := st.xposed && lrmode(st.wmode);	# (turned over once laid out: its blocks go on up in its frame, right as painted; position-sticky-writing-modes)
 	if(b.kind == Kflex) {
 		if(st.flexdir == 1)
 			rx = !rx;
 		else if(st.flexdir == 3)
-			ry = 1;
+			ry = !ry;
 	}
 	return (rx, ry);
 }
@@ -4480,6 +4491,8 @@ scrollback(b: ref Box): (int, int)
 			g := hd gl;
 			if(rx && len g.cw > 0 && (ex := b.w - b.br - b.pr - g.cend) < mx)
 				mx = ex;
+			if(ry && len g.rh > 0 && (ey := b.h - b.bb - b.pb - g.rend) < my)
+				my = ey;	# (and its rows, turned over: grid-overflow-001)
 			break;
 		}
 	(lx, ly) := (0, 0);
@@ -4585,6 +4598,17 @@ scrollsize(b: ref Box): (int, int, int, int)
 	return (cw, ch, sw, sh);
 }
 
+# how far a text field's value goes past its content box, which is how
+# far it scrolls (scrollable-overflow-input-001); -1 if b is no such
+# field
+fieldover(b: ref Box): int
+{
+	if(b == nil || b.kind != Kreplaced || b.orth != nil || b.node == 0 || b.text == nil || b.hint != 0 || b.st.dirrtl ||
+	   curdoc == nil || b.node >= curdoc.n || curdoc.nodes[b.node].tag != Dom->Tinput || !textfield(curdoc, b.node))
+		return -1;
+	return max(0, ir(face(b.st).width(b.text)) - (b.w - hextra(b)));
+}
+
 # scroll b to x, y (clamped); where it is now, or -1s if it is not a
 # scroll container
 scrollto(b: ref Box, x, y: int): (int, int)
@@ -4600,6 +4624,18 @@ scrollto(b: ref Box, x, y: int): (int, int)
 		}
 		(ax, ay) = scrollto(in, -y, x);
 		return (ay, -ax);
+	}
+	if((fw := fieldover(b)) >= 0) {
+		# a text field: its line, along itself
+		x = max(0, min(x, fw));
+		s := scrolledof(b);
+		if(s == nil && x != 0) {
+			s = ref Scrolled(b, curdoc, 0, 0);
+			scrolledl = s :: scrolledl;
+		}
+		if(s != nil)
+			s.x = x;
+		return (x, 0);
 	}
 	if(b == nil || !isscroller(b) || b.kind == Kinline || b.kind == Ktext)
 		return (-1, -1);
@@ -4663,6 +4699,12 @@ scrollof(b: ref Box): (int, int, int, int, int, int)
 			return (-sy, sx, ch, cw, sh, sw);
 		return (sy, -sx, ch, cw, sh, sw);
 	}
+	if((fw := fieldover(b)) >= 0) {
+		x := 0;
+		if((fs := scrolledof(b)) != nil)
+			x = fs.x;
+		return (x, 0, b.w - b.bl - b.br, b.h - b.bt - b.bb, b.w - b.bl - b.br + fw, b.h - b.bt - b.bb);
+	}
 	if(b == nil || !isscroller(b))
 		return (0, 0, 0, 0, 0, 0);
 	(sx, sy) := (0, 0);
@@ -4690,7 +4732,7 @@ applyscrolls(root: ref Box)
 	for(l := scrollset; l != nil; l = tl l) {
 		(n, x, y) := hd l;
 		for(bl := boxes(root, n); bl != nil; bl = tl bl)
-			if(isscroller(hd bl) && (hd bl).kind != Kinline) {
+			if(isscroller(hd bl) && (hd bl).kind != Kinline || fieldover(hd bl) >= 0) {
 				scrollto(hd bl, x, y);
 				break;
 			}
@@ -4698,6 +4740,10 @@ applyscrolls(root: ref Box)
 	scrollset = nil;
 	laying = 0;
 }
+
+# the scrollport of what is in no scroller it can be stuck in
+noport: ref Rect;
+stickover := 0;	# in a tree turned over once laid out (mirror): its styles' top is its bottom
 
 # A sticky box keeps its place in the flow unless that place is outside
 # its scrollport inset by its insets (Position 3 §3.4): the viewport's,
@@ -4712,7 +4758,30 @@ stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
 {
 	x := ox + b.x;
 	y := oy + b.y;
-	if(port != nil && !isscroller(b))
+	if((in := b.orth) != nil) {
+		# written across its parent, in a frame of its own: the
+		# scrollport turned into that (orthpaint), its own if it
+		# scrolls; the viewport's page scrolling, down the page, is
+		# along its lines, which stickscroll does not move
+		# (position-sticky-writing-modes)
+		if(noport == nil)
+			noport = ref Rect((0, 0), (0, 0));
+		op := noport;
+		if(isscroller(in) && in.kind != Kinline)
+			op = ref Rect((in.x + in.bl + in.pl, in.y + in.bt + in.pt), (in.x + in.w - in.br - in.pr, in.y + in.h - in.bb - in.pb));
+		else if(port != nil && port != noport) {
+			q := (*port).subpt((x + b.bl + b.pl, y + b.bt + b.pt));
+			if(vert(in.st.wmode))
+				op = ref Rect((q.min.y, in.h - q.max.x), (q.max.y, in.h - q.min.x));
+			else
+				op = ref Rect((in.w - q.max.y, q.min.x), (in.w - q.min.y, q.max.x));
+		}
+		oso := stickover;
+		stickover = lrmode(in.st.wmode);
+		stickies(in, 0, 0, op, vw, vh);
+		stickover = oso;
+	}
+	if(port != nil && port != noport && !isscroller(b))
 		for(li := 0; li < len b.lines; li++) {
 			fr := b.lines[li].frags;
 			# outer boxes first: an inner one sticks from where the
@@ -4762,7 +4831,10 @@ stickies(b: ref Box, ox, oy: int, port: ref Rect, vw, vh: int)
 stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 {
 	st := k.st;
-	if(st.top.kind == Style->Lauto && st.bottom.kind == Style->Lauto &&
+	(sttop, stbot) := (st.top, st.bottom);
+	if(stickover)
+		(sttop, stbot) = (stbot, sttop);
+	if(port != nil && port == noport || sttop.kind == Style->Lauto && stbot.kind == Style->Lauto &&
 	   st.left.kind == Style->Lauto && st.right.kind == Style->Lauto)
 		return;
 	cb := Rect((x + b.bl + b.pl, y + b.bt + b.pt), (x + b.w - b.br - b.pr, y + b.h - b.bb - b.pb));
@@ -4813,23 +4885,23 @@ stick(b, k: ref Box, x, y: int, port: ref Rect, vw, vh: int)
 	s := ref Stuck(k, k.x, k.y, k.x, k.y, y, down, -1, -1, up, k.h, vh, port != nil);
 	stuck = s :: stuck;
 	if(port == nil) {
-		if(st.top.kind != Style->Lauto)
-			s.top = res(st.top, vh);
-		if(st.bottom.kind != Style->Lauto)
-			s.bottom = res(st.bottom, vh);
+		if(sttop.kind != Style->Lauto)
+			s.top = res(sttop, vh);
+		if(stbot.kind != Style->Lauto)
+			s.bottom = res(stbot, vh);
 		stickone(s, 0);
 		pr := Rect((0, 0), (vw, vh));
 		port = ref pr;
 	} else {
 		pw := port.max.y - port.min.y;
 		d := 0;
-		if(st.top.kind != Style->Lauto) {
-			t := port.min.y + res(st.top, pw);
+		if(sttop.kind != Style->Lauto) {
+			t := port.min.y + res(sttop, pw);
 			if(ky < t)
 				d = t - ky;
 		}
-		if(st.bottom.kind != Style->Lauto) {
-			lim := port.max.y - res(st.bottom, pw);
+		if(stbot.kind != Style->Lauto) {
+			lim := port.max.y - res(stbot, pw);
 			if(ky + d + k.h > lim)
 				d = lim - (ky + k.h);
 		}
@@ -4878,6 +4950,9 @@ stickfrag(b: ref Box, fr: array of ref Frag, i, x, y: int, port: ref Rect)
 {
 	f := fr[i];
 	st := f.box.st;
+	(sttop, stbot) := (st.top, st.bottom);
+	if(stickover)
+		(sttop, stbot) = (stbot, sttop);
 	# the containing block is the nearest block container's: through the
 	# anonymous block its lines are in (position-sticky-inline)
 	(cx, cy, c) := (x, y, b);
@@ -4904,9 +4979,9 @@ stickfrag(b: ref Box, fr: array of ref Frag, i, x, y: int, port: ref Rect)
 	fy := y + f.y;
 	ph := port.max.y - port.min.y;
 	dy := 0;
-	if(st.top.kind != Style->Lauto && fy < (t := port.min.y + res(st.top, ph)))
+	if(sttop.kind != Style->Lauto && fy < (t := port.min.y + res(sttop, ph)))
 		dy = t - fy;
-	if(st.bottom.kind != Style->Lauto && fy + dy + f.h > (lim := port.max.y - res(st.bottom, ph)))
+	if(stbot.kind != Style->Lauto && fy + dy + f.h > (lim := port.max.y - res(stbot, ph)))
 		dy = lim - (fy + f.h);
 	down := cb.max.y - (fy + f.h);
 	up := fy - cb.min.y;
@@ -6578,7 +6653,7 @@ gridbaseline(g: ref Gi, st: ref Style->St): int
 	as := ks.alignself;
 	if(as == Style->ALauto)
 		as = st.alignitems;
-	if(g.empty || g.r1 <= g.r0 || ks.mt.kind == Style->Lauto || ks.mb.kind == Style->Lauto)
+	if(g.empty || g.turn || g.r1 <= g.r0 || ks.mt.kind == Style->Lauto || ks.mb.kind == Style->Lauto)
 		return 0;
 	# a height of its track's is cyclic with the track's baseline:
 	# such an item does not take part (Align 3 §9.3)
@@ -6607,7 +6682,7 @@ colbaseside(g: ref Gi, st: ref Style->St): int
 	js := ks.justifyself;
 	if(js == Style->ALauto)
 		js = st.justifyitems;
-	if(js != Style->ALbaseline || g.empty || g.c1 != g.c0 + 1 || ks.ml.kind == Style->Lauto || ks.mr.kind == Style->Lauto || issubgrid(k, 1))
+	if(js != Style->ALbaseline || g.empty || g.turn || g.c1 != g.c0 + 1 || ks.ml.kind == Style->Lauto || ks.mr.kind == Style->Lauto || issubgrid(k, 1))
 		return 0;
 	if(ks.width.pct != 0.0 || ks.minwidth.pct != 0.0 || ks.maxwidth.pct != 0.0)
 		return 0;
@@ -6807,7 +6882,7 @@ lanebaseline(g: ref Gi, st: ref Style->St, down: int): int
 	(a0, a1) := glines(g, down);
 	if(a1 <= a0)
 		return 0;
-	return gridbaseline(ref Gi(g.box, 0, 1, 0, 1, 0, 0, 0, 0), st);
+	return gridbaseline(ref Gi(g.box, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0), st);
 }
 
 # an item's first (bk 1) or last (2) baseline from its margin box's
@@ -8360,6 +8435,9 @@ Gi: adt {
 	extra:	int;		# added to its contribution: a subgrid's edges, for the items at them
 	empty:	int;		# contributes nothing but extra: a subgrid's edge with no item in that track
 	lead, trail:	int;	# of a subgrid's item, rows: the subgrids' edges between its parent's area and its own
+	turn:	int;		# the item of a subgrid written across the grid sized (in its frame the axes change places)
+	rev:	int;		# whose parent's lines run the other way to that grid's: 1 rows, 2 columns
+	tmn, tmx:	int;	# turned: its contributions, measured beforehand (turnmeasure)
 };
 
 # the size a track function names, or Tauto if it is not one
@@ -9073,6 +9151,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			ch += own[i];
 		sh = ch + vextra(b);
 	}
+	if(st.subcols && b.subcw == nil && b.subcn > 0)
+		cols = growtracks(cols, b.subcn, nil, cw);	# as many as it spans, sized by its items until its parent's are
 	ncexp := len cols;
 	nrexp := len rows;
 	rowpct := anypct(rows) && b.subrh == nil;
@@ -9120,11 +9200,25 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k := items[i].box;
 		k.subcw = nil;
 		k.subrh = nil;
+		orthspan(k, items[i].r1 - items[i].r0);
 		edges(k, 0);	# its margins are part of what it contributes, negative ones too (grid-items-contribution-negative-margins); percentages of an area not yet sized are 0
+		g := items[i];
+		if(issubgrid(k, 0) && g.r0 >= 0 && lanesheight(rows, g.r0, g.r1, rowgap) >= 0 && ratioin(k, 1)) {
+			# rows of fixed sizes are known before the columns, which
+			# items with ratios take their widths from
+			# (row-subgrid-with-scrollbar-001-ref)
+			for(j := g.r0; j < g.r1; j++)
+				rows[j].base = rows[j].hi.v;
+			k.subrh = subtracks(tracksizes(rows, g.r0, g.r1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
+			k.subrnames = mergenames(rownames, g.r0, g.r1, sublisting(k.st.gridrows, g.r1 - g.r0 + 1));
+			k.subrgap = rowgap;
+			k.igen = -1;
+		}
 	}
 	colsizing := subgridded(items, 1, colgap);
 	(orows, orowsh, orowsgap) := (sizerows, sizerowsh, sizerowsgap);
 	(sizerows, sizerowsh, sizerowsgap) = (rows, ch, rowgap);
+	turnmeasure(l, colsizing, 1);
 	(nil, cshim) := colbaseshims(colsizing, len cols, st, 1, b.subbase, b.subbown);
 	(smx, sown) := (cbmx, cbown);
 	for(i = 0; i < len colsizing; i++)
@@ -9149,7 +9243,9 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			k.subcw = subtracks(tracksizes(cols, g.c0, g.c1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 			k.subcnames = mergenames(colnames, g.c0, g.c1, sublisting(k.st.gridcols, g.c1 - g.c0 + 1));
 			k.subcgap = colgap;
-			k.subcrev = k.st.dirrtl != effrtl(b) && !islanes(k) && !islanes(b);	# (grid lanes mirror their own)
+			if(k.st.dirrtl)
+				k.subcw = subtracks(tracksizes(cols, g.c0, g.c1), k.mr + k.br + k.pr, k.ml + k.bl + k.pl);
+			k.subcrev = k.st.dirrtl != st.dirrtl;
 			if(k.subcrev) {
 				# its columns run the other way: its own order is the
 				# parent's reversed, its start the parent's end (line-names-008)
@@ -9161,7 +9257,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				k.subcnames = mergenames(revnames(colnames, nl), nl - 1 - g.c1, nl - 1 - g.c0, sublisting(k.st.gridcols, g.c1 - g.c0 + 1));
 			}
 			(k.subbase, k.subbown) = subbaselines(k, g.c0, g.c1, smx, sown);
-		}
+		} else if(k.orth != nil)
+			orthgive(k, st, 1, cols, colnames, g.c0, g.c1, colgap, 0);
 	}
 	# items' heights at their widths
 	for(i = 0; i < len items; i++) {
@@ -9181,6 +9278,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	# by what it lacks of the row's, and its row is that much taller
 	# (Grid 2 §11.8; grid-self-baseline-changes-grid-area-size-*)
 	rowsizing := subgridded(items, 0, rowgap);
+	turnmeasure(l, rowsizing, 0);
 	(rbase, nbase, rabove, shim) := baseshims(rowsizing, len rows, st);
 	opshims := pshims;
 	for(i = 0; i < len rowsizing; i++)
@@ -9244,7 +9342,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		for(i = 0; i < len items; i++) {
 			g := items[i];
 			k := g.box;
-			if(g.empty || issubgrid(k, 0) || issubgrid(k, 1) || !intrinsiccol(cols, g.c0, g.c1) || g.r0 < 0 || g.r1 > len rows)
+			if(g.empty || sgrid(k, 0) || sgrid(k, 1) || !intrinsiccol(cols, g.c0, g.c1) || g.r0 < 0 || g.r1 > len rows)
 				continue;
 			ah := trackend(rows, rp, g.r1 - 1, rowgap) - rp[g.r0];
 			(h, v) := secondh(b, k, ah);
@@ -9281,7 +9379,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			for(i = 0; i < len items; i++) {
 				g := items[i];
 				k := g.box;
-				if(issubgrid(k, 1))
+				if(sgrid(k, 1))
 					continue;
 				aw := areaw(cols, cpos, g.c0, g.c1, colgap);
 				sec2 := seconds;
@@ -9324,7 +9422,8 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			k.subrh = subtracks(tracksizes(rows, g.r0, g.r1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
 			k.subrnames = mergenames(rownames, g.r0, g.r1, sublisting(k.st.gridrows, g.r1 - g.r0 + 1));
 			k.subrgap = rowgap;
-		}
+		} else if(k.orth != nil)
+			orthgive(k, st, 0, rows, rownames, g.r0, g.r1, rowgap, 0);
 	}
 
 	# a column as wide as its item's text rounded is that much wider or
@@ -9478,11 +9577,11 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			x = ax + aw - k.mr - k.w - bshim[i];
 		if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
 			x = ax + max(0, (aw - k.w)/2);	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
-		if(st.dirrtl && (!issubgrid(b, 1) || b.subcrev) && !islanes(b)) {
+		if(st.dirrtl && !islanes(b)) {
 			# the columns run from the right (Grid 2 §7.1): the area
 			# is mirrored, start being its right edge; left and right
-			# stay physical (a subgrid's tracks are its parent's, in
-			# the parent's order; grid lanes mirror their own)
+			# stay physical (a subgrid's tracks are in its own order;
+			# grid lanes mirror their own)
 			x = cw - ax - aw + k.ml + (aw - k.w - k.ml - k.mr) - crossoff(js, aw, k.w + k.ml + k.mr);
 			if(js == Style->ALleft || js == Style->ALright)
 				x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
@@ -9589,6 +9688,8 @@ gridlisting(b: ref Box, cols: int, dpr: real): string
 {
 	if(b == nil)
 		return nil;
+	if(b.orth != nil)
+		b = b.orth;	# (written across its parent)
 	# a subgrid lists the names of the lines it spans, its own (§9.1)
 	sub := b.st.subrows;
 	tr := b.subrh;
@@ -9603,6 +9704,8 @@ gridlisting(b: ref Box, cols: int, dpr: real): string
 			r += " " + namelist(names[i]);
 		return r;
 	}
+	if(sub)
+		return "none";	# no grid's in this axis (row-line-names-005)
 	g: ref Gridrec;
 	for(l := gridrecs; l != nil; l = tl l)
 		if((hd l).box == b) {
@@ -9807,7 +9910,7 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 		if(isabs(k))
 			continue;	# placed once the tracks are: gridabs
 		ks := k.st;
-		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
+		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
 		if(ks.gridarea != nil) {
 			for(a := ars; a != nil; a = tl a) {
 				(an, r0, r1, c0, c1) := hd a;
@@ -9899,7 +10002,9 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 		ks := g.box.st;
 		if(!colflow && g.r0 >= 0 && g.c0 < 0) {
 			cs := spanof(g.c0, g.c1, ks.colstart, ks.colend);
-			c := rcur[g.r0];
+			c := 0;
+			if(!dense)
+				c = rcur[g.r0];	# (packing densely, the first that is free)
 			while(!occ.free(g.r0, g.r1, c, c + cs))
 				c++;
 			g.c0 = c;
@@ -9910,7 +10015,9 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 			occ.mark(g.r0, g.r1, g.c0, g.c1);
 		} else if(colflow && g.c0 >= 0 && g.r0 < 0) {
 			rs := spanof(g.r0, g.r1, ks.rowstart, ks.rowend);
-			r := ccur[g.c0];
+			r := 0;
+			if(!dense)
+				r = ccur[g.c0];
 			while(!occ.free(r, r + rs, g.c0, g.c1))
 				r++;
 			g.r0 = r;
@@ -9942,7 +10049,8 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 				if(dense) {
 					c = 0;
 					r = 0;
-				}
+				} else if(g.r0 >= 0 && g.r0 < cr)
+					c++;	# a definite row before the cursor: the next column (repeat-auto-fill-003)
 				for(;; ) {
 					if(g.r0 >= 0)
 						r = g.r0;
@@ -10008,6 +10116,16 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 		occ.mark(g.r0, g.r1, g.c0, g.c1);
 	}
 	nrows = lenrows;
+	if(clampr || clampc)
+		for(i = 0; i < len items; i++) {
+			# placed automatically past a subgrid's last line: back
+			# within it, whole (row-auto-track-sizing-002)
+			g := items[i];
+			if(clampr && g.r1 > lenrows)
+				(g.r0, g.r1) = (max(0, lenrows - (g.r1 - g.r0)), lenrows);
+			if(clampc && g.c1 > lencols)
+				(g.c0, g.c1) = (max(0, lencols - (g.c1 - g.c0)), lencols);
+		}
 	for(i = 0; i < len items; i++) {
 		# every item spans at least one track: a negative index later
 		# is a crash under the JIT
@@ -10269,13 +10387,221 @@ endswith(s, t: string): int
 # the items that size an axis: a subgrid in it stands aside for its
 # items, which take the lines it spans and, at its edges, its margin,
 # border and padding (Grid 2 §9.5); so on down through nested subgrids
+# how many explicit rows the grid b has before it is laid out, and
+# their lines' names: a subgrid's those it spans in its parent
+rowlines(b: ref Box): (int, array of list of string)
+{
+	st := b.st;
+	p := b.parent;
+	if(!issubgrid(b, 0) || p == nil || p.st == nil || p.kind != Kgrid) {
+		(t, nm) := tracks(st.gridrows, -1, 0);
+		if((a := areas(st.gridareas)) != nil)
+			nm = areanames(nm, a, 0);
+		return (max(len t, len nm - 1), nm);
+	}
+	if(b.subrh != nil)
+		return (len b.subrh, b.subrnames);
+	(pn, prn) := rowlines(p);
+	(r0, r1) := gridspan(st.rowstart, st.rowend, prn, pn, nil, 0);
+	n := spanof(r0, r1, st.rowstart, st.rowend);
+	pg: ref Gi;
+	if(r0 >= 0)
+		pg = ref Gi(b, r0, r0 + n, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+	return (n, heldnames(b, st, 0, n, pg, nil, prn));
+}
+
+# whether every item of b names its row
+rowsgiven(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]) && !definite(b.kids[i].st.rowstart, b.kids[i].st.rowend))
+			return 0;
+	return 1;
+}
+
+# whether a grid is an item of row lanes, whose subgrids are measured
+# before their items' lines are known (Grid 3 §5;
+# grid-subgridded-to-grid-lanes/row/grid-lanes-subgrid-001c)
+inrowlanes(b: ref Box): int
+{
+	for(;;) {
+		p := b.parent;
+		if(p != nil && p.orth == b)
+			p = p.parent;
+		if(p == nil || p.kind != Kgrid)
+			return 0;
+		if(islanes(p))
+			return !lanesdown(p);
+		b = p;
+	}
+}
+
+# a shell's inner box where that is a subgrid whose tracks in its
+# parent's axis cols (its columns, or 0 its rows) are its parent's:
+# written across it, its own rows its parent's columns
+orthsub(k: ref Box, cols: int): ref Box
+{
+	in := k.orth;
+	if(in == nil || in.kind != Kgrid || isabs(k) || !issubgrid(in, !cols))
+		return nil;
+	return in;
+}
+
+# whether k is a subgrid in its parent's axis cols, its own writing
+# mode the parent's or not
+sgrid(k: ref Box, cols: int): int
+{
+	return issubgrid(k, cols) || orthsub(k, cols) != nil;
+}
+
+# which way a grid's columns, or rows, run: 1 rightward or down
+sense(st: ref St, cols: int): int
+{
+	d := 1;
+	if(cols) {
+		if(st.dirrtl)
+			d = -d;
+		if(st.wmode == Style->WMslr)
+			d = -d;
+	} else if(st.wmode == Style->WMvrl || st.wmode == Style->WMsrl)
+		d = -d;
+	return d;
+}
+
+# k's margins where its parent's columns (or rows) start and end
+axismargins(k: ref Box, pst: ref St, cols: int): (int, int)
+{
+	if(!cols)
+		return (k.mt, k.mb);
+	if(pst.dirrtl)
+		return (k.mr, k.ml);
+	return (k.ml, k.mr);
+}
+
+# in's border and padding where its own columns (or rows) start and end
+axisedges(in: ref Box, cols: int): (int, int)
+{
+	if(!cols)
+		return (in.bt + in.pt, in.bb + in.pb);
+	if(in.st.dirrtl)
+		return (in.br + in.pr, in.bl + in.pl);
+	return (in.bl + in.pl, in.br + in.pr);
+}
+
+# the shell k's content must be laid out anew
+orthforget(k: ref Box)
+{
+	r: list of (ref Box, int, int, int, int, int);
+	for(l := orthc; l != nil; l = tl l)
+		if((hd l).t0 != k)
+			r = hd l :: r;
+	orthc = r;
+	unmirror(k.orth);
+	k.orth.w = -1;
+}
+
+# before a grid sizes its tracks: its item k, a subgrid written across
+# it, has none of them, and spans nr of its rows
+orthspan(k: ref Box, nr: int)
+{
+	in := k.orth;
+	if(in == nil || in.kind != Kgrid || !in.st.subcols && !in.st.subrows)
+		return;
+	(in.subcw, in.subrh, in.subcn) = (nil, nil, nr);
+	orthforget(k);
+}
+
+# a subgrid written across its parent (of style pst) gets the tracks
+# a0..a1 of the parent's columns (cols) or rows it spans, as its own
+# rows or columns; phys: they are in their physical order, whatever
+# the parent's direction (grid lanes)
+orthgive(k: ref Box, pst: ref St, cols: int, tr: array of ref Track, names: array of list of string, a0, a1, gap, phys: int)
+{
+	in := orthsub(k, cols);
+	if(in == nil || a0 < 0)
+		return;
+	orthforget(k);
+	edges(in, 0);
+	ps := sense(pst, cols);
+	(ml, mr) := axismargins(k, pst, cols);
+	if(phys && cols && pst.dirrtl) {
+		ps = -ps;
+		(ml, mr) = (mr, ml);
+	}
+	(lead, trail) := axisedges(in, !cols);
+	sz := tracksizes(tr, a0, a1);
+	own := in.st.gridcols;
+	if(cols)
+		own = in.st.gridrows;
+	ol := sublisting(own, a1 - a0 + 1);
+	nm: array of list of string;
+	if(sense(in.st, !cols) != ps) {
+		sz = revints(sz);
+		(ml, mr) = (mr, ml);
+		nl := max(len names, len tr + 1);
+		nm = mergenames(revnames(names, nl), nl - 1 - a1, nl - 1 - a0, ol);
+	} else
+		nm = mergenames(names, a0, a1, ol);
+	sz = subtracks(sz, lead + ml, trail + mr);
+	if(cols)
+		(in.subrh, in.subrnames, in.subrgap) = (sz, nm, gap);
+	else {
+		(in.subcw, in.subcnames, in.subcgap) = (sz, nm, gap);
+		in.subcrev = in.st.dirrtl;
+		(in.subbase, in.subbown) = (nil, nil);
+	}
+}
+
+# the contributions of a turned subgrid's items to the columns (cols)
+# or rows of the grid sized: across an item written as the subgrid is,
+# its height as laid out in a line of the room it has; of one written
+# as the grid, its own there
+turnmeasure(l: ref L, items: array of ref Gi, cols: int)
+{
+	for(i := 0; i < len items; i++) {
+		g := items[i];
+		if(!g.turn || g.empty)
+			continue;
+		k := g.box;
+		mn, mx: int;
+		if(cols && k.orth != nil) {
+			edges(k, 0);
+			unmirror(k.orth);
+			(mn, mx) = contribution(k.orth);
+			mn += k.mt + k.mb;
+			mx += k.mt + k.mb;
+		} else if(cols) {
+			(oturn, ovl) := (turning, vlines);
+			(turning, vlines) = (lrmode(k.st.wmode), vert(k.st.wmode));
+			edges(k, 0);
+			ra := -1;
+			if(g.r0 >= 0)
+				ra = rowarea(g.r0, g.r1);
+			if(ra >= 0) {
+				w := specw(k, k.st.width, ra);
+				if(w < 0)
+					w = ra - k.ml - k.mr;
+				k.w = clampw(k, w, ra);
+			}	# else as wide as the subgrid, laid out by itself, has it (subitems)
+			layblock(l, k, max(ra, k.w + k.ml + k.mr), -1, ref Fctx(nil, nil, nil, nil), 0, 0);
+			mn = mx = k.h + k.mt + k.mb;
+			(turning, vlines) = (oturn, ovl);
+		} else if(k.orth != nil) {
+			orthlay(k.orth, k.h, -1, 1, -1);
+			mn = mx = k.orth.h + k.ml + k.mr;
+		} else
+			(mn, mx) = contribution(k);
+		(g.tmn, g.tmx) = (mn, mx);
+	}
+}
+
 subgridded(items: array of ref Gi, cols, pgap: int): array of ref Gi
 {
 	l: list of ref Gi;
 	n := 0;
 	for(i := 0; i < len items; i++) {
 		g := items[i];
-		if(issubgrid(g.box, cols)) {
+		if(sgrid(g.box, cols)) {
 			for(sl := subitems(g.box, g, cols, pgap); sl != nil; sl = tl sl) {
 				l = hd sl :: l;
 				n++;
@@ -10317,13 +10643,6 @@ pctgap(ks: ref St, cols: int): int
 	return g.kind != Style->Lnormal && res(g, 0) != res(g, 1000);
 }
 
-# whether a grid's columns run from the right: a subgrid of grid lanes
-# has their tracks in their physical order, from the left
-effrtl(b: ref Box): int
-{
-	return b.st.dirrtl;
-}
-
 # whether a subgrid's columns run the other way to those of the grid
 # its column tracks come from
 subreversed(k: ref Box): int
@@ -10331,17 +10650,113 @@ subreversed(k: ref Box): int
 	p := k.parent;
 	while(p != nil && issubgrid(p, 1))
 		p = p.parent;
-	if(p == nil || islanes(k))
+	if(p == nil)
 		return 0;
 	return k.st.dirrtl != p.st.dirrtl;
 }
 
-subinh := -1;	# the gap of the subgrid subitems is inside, for one whose gap is normal
-subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
+# v's lines in the sized grid's axis ax, those ig has in its subgrid's
+# axis kx, which runs against it if rev; whether it is at the
+# subgrid's first and last there
+turnlines(v, g, ig: ref Gi, ax, kx, rev: int): (int, int)
 {
+	(g0, g1) := glines(g, ax);
+	(i0, i1) := glines(ig, kx);
+	if(g0 < 0) {
+		setlines(v, ax, -1, -1);
+		return (0, 0);
+	}
+	(v0, v1) := (g0 + i0, min(g0 + i1, g1));
+	if(rev)
+		(v0, v1) = (max(g1 - i1, g0), g1 - i0);
+	setlines(v, ax, v0, v1);
+	return (v0 == g0, v1 == g1);
+}
+
+TRIALW: con 1<<16;	# the width of a row of lanes laid out to measure it
+lanestrial := 0;	# that is being done
+anylane := 0;	# subitems is of a subgrid of lanes placed automatically
+subinh := -1;	# the gap of the subgrid subitems is inside, for one whose gap is normal
+# a subgrid of lanes' items: one placed automatically may land in any of
+# its n tracks, and counts in each (Grid 3 §5;
+# column-auto-placed-subgrid-standalone-rows-005)
+anywhere(items: array of ref Gi, cols, n: int): array of ref Gi
+{
+	r: list of ref Gi;
+	nr := 0;
+	for(i := 0; i < len items; i++) {
+		g := items[i];
+		st := g.box.st;
+		(a0, a1) := glines(g, cols);
+		if(cols && definite(st.colstart, st.colend) || !cols && definite(st.rowstart, st.rowend) || a1 - a0 >= n || n > MAXTRACKS) {
+			r = g :: r;
+			nr++;
+			continue;
+		}
+		for(t := 0; t + a1 - a0 <= n; t++) {
+			v := ref *g;
+			setlines(v, cols, t, t + a1 - a0);
+			v.empty = -1;	# with both the subgrid's edges, as it may have either
+			r = v :: r;
+			nr++;
+		}
+	}
+	a := array[nr] of ref Gi;
+	for(; r != nil; r = tl r)
+		a[--nr] = hd r;
+	return a;
+}
+
+subpg: ref Gi;	# for a subgrid inside another being listed by subitems: its place there,
+subpcn, subprn: array of list of string;	# and the names of that one's lines
+
+# the names of the n+1 lines of the subgrid k0, of style ks, in its axis
+# cols: its own, and those of the lines it takes (pg) in the grid it is
+# in, whose names are pcn and prn (row-line-names-012)
+heldnames(k0: ref Box, ks: ref Style->St, cols, n: int, pg: ref Gi, pcn, prn: array of list of string): array of list of string
+{
+	if(n < 1)
+		n = 1;
+	if(cols)
+		own := sublisting(ks.gridcols, n + 1);
+	else
+		own = sublisting(ks.gridrows, n + 1);
+	if(pg == nil)
+		return own;
+	px := cols;
+	if(k0.orth != nil)
+		px = !cols;
+	(a0, a1) := glines(pg, px);
+	if(a0 < 0 || a1 - a0 != n)
+		return own;
+	names := prn;
+	if(px)
+		names = pcn;
+	if(k0.parent == nil || k0.parent.st == nil || sense(ks, cols) == sense(k0.parent.st, px))
+		return mergenames(names, a0, a1, own);
+	nl := max(len names, a1 + 1);
+	return mergenames(revnames(names, nl), nl - 1 - a1, nl - 1 - a0, own);
+}
+
+subitems(k0: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
+{
+	k := k0;
+	turn := g.turn;
+	if(k0.orth != nil) {	# written across its parent: its rows are the parent's columns
+		k = k0.orth;
+		turn = !turn;
+		if(cols && turn && k.subrh == nil)
+			orthsize(k0, -1, -1);	# its items as wide as it has them (turnmeasure)
+		unmirror(k);
+		edges(k, 0);
+	}
+	across := turn || g.turn || g.rev != 0;	# a chain with such a one in it
+	kc := cols;	# the axis sized, as its own
+	if(turn)
+		kc = !cols;
 	ks := k.st;
 	gd := 0;	# the gap difference items beside a gutter carry, half each
-	gs := subgap(k, cols, pgap);
+	gs := subgap(k, kc, pgap);
 	if(gs < 0)
 		gs = subinh;	# normal: the enclosing subgrid's
 	if(gs >= 0)
@@ -10350,10 +10765,31 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	(krows, krn) := tracks(ks.gridrows, -1, 0);
 	nc := len kcols;
 	nr := len krows;
+	(pg, pcn, prn) := (subpg, subpcn, subprn);
+	(subpg, subpcn, subprn) = (nil, nil, nil);
+	if(pg == nil && k0.parent != nil && k0.parent.st != nil) {
+		pg = g;
+		(nil, pcn) = tracks(k0.parent.st.gridcols, -1, 0);
+		(nil, prn) = tracks(k0.parent.st.gridrows, -1, 0);
+		if((pa := areas(k0.parent.st.gridareas)) != nil) {
+			pcn = areanames(pcn, pa, 1);
+			prn = areanames(prn, pa, 0);
+		}
+	}
 	if(ks.subcols)
 		nc = g.c1 - g.c0;
 	if(ks.subrows)
 		nr = g.r1 - g.r0;
+	if(turn) {
+		if(ks.subcols)
+			nc = g.r1 - g.r0;
+		if(ks.subrows)
+			nr = g.c1 - g.c0;
+	}
+	if(ks.subcols)
+		kcn = heldnames(k0, ks, 1, nc, pg, pcn, prn);
+	if(ks.subrows)
+		krn = heldnames(k0, ks, 0, nr, pg, pcn, prn);
 	# placed as a subgrid would place them (lines past its own clamped)
 	ocw := k.subcw;
 	orh := k.subrh;
@@ -10364,19 +10800,43 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	(inner, nil, nil) := gridplace(k, nc, nr, kcn, krn, areas(ks.gridareas));
 	k.subcw = ocw;
 	k.subrh = orh;
-	if(k.ml == 0 && k.mr == 0 && k.bl == 0 && k.pl == 0)
+	if(islanes(k) && lanesdown(k) == kc && (kc && ks.subcols || !kc && ks.subrows))
+		inner = anywhere(inner, kc, kc * nc + !kc * nr);
+	if(k.orth == nil && k == k0 && k.ml == 0 && k.mr == 0 && k.bl == 0 && k.pl == 0)
 		edges(k, 0);
 	span := nc;
 	lead := k.ml + k.bl + k.pl;
 	trail := k.mr + k.br + k.pr;
-	if(!cols) {
+	if(!kc) {
 		span = nr;
 		lead = k.mt + k.bt + k.pt;
 		trail = k.mb + k.bb + k.pb;
 	}
 	# its columns running the other way to the grid's: its first the
 	# grid's last, its start edge its physical one (writing-directions-002)
-	rev := cols && ks.subcols && subreversed(k);
+	rev := !across && k == k0 && cols && ks.subcols && subreversed(k);
+	crev := g.rev;	# across: whether each of its axes runs against the sized grid's
+	if(across || k != k0) {
+		pst := k0.parent.st;
+		for(ax := 0; ax < 2; ax++) {
+			kx := ax;
+			px := ax;
+			if(turn)
+				kx = !ax;
+			if(g.turn)
+				px = !ax;
+			if(sense(ks, kx) != sense(pst, px))
+				crev ^= 1 << ax;
+		}
+		(ml, mr) := axismargins(k0, pst, cols ^ g.turn);
+		if(g.rev & (1 << cols))
+			(ml, mr) = (mr, ml);
+		(lead, trail) = axisedges(k, kc);
+		if(crev & (1 << cols))
+			(lead, trail) = (trail, lead);
+		lead += ml;
+		trail += mr;
+	}
 	if(rev) {
 		# lead and trail are the grid's low and high side: the left
 		# under a grid of ltr, the right under one of rtl (it is ltr)
@@ -10388,12 +10848,21 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	r: list of ref Gi;
 	for(i := 0; i < len inner; i++) {
 		ig := inner[i];
-		v := ref Gi(ig.box, g.r0, g.r1, g.c0, g.c1, 0, 0, 0, 0);
+		v := ref Gi(ig.box, g.r0, g.r1, g.c0, g.c1, 0, 0, 0, 0, 0, 0, 0, 0);
 		first := 0;
 		last := 0;
 		# its lines in both axes where it is subgridded in them,
 		# so a nested subgrid places its own items in its own
 		# tracks (subgrid-no-items-on-edges-002)
+		(v.turn, v.rev) = (turn, crev);
+		if(across || k != k0) {
+			if((kc && ks.subcols || !kc && ks.subrows))
+				(first, last) = turnlines(v, g, ig, cols, kc, crev & (1 << cols));
+			if(kc && ks.subrows || !kc && ks.subcols)
+				turnlines(v, g, ig, !cols, !kc, crev & (1 << !cols));
+			else
+				setlines(v, !cols, -1, -1);
+		} else {
 		if(ks.subcols && g.c0 >= 0) {
 			v.c0 = g.c0 + ig.c0;
 			v.c1 = g.c0 + ig.c1;
@@ -10421,6 +10890,9 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			first = ig.r0 == 0;
 			last = ig.r1 >= span;
 		}
+		}
+		if(ig.empty < 0)
+			(first, last) = (1, 1);
 		if(first)
 			v.extra += lead;
 		else
@@ -10441,13 +10913,14 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 			else
 				v.trail = gd/2;
 		}
-		if(issubgrid(ig.box, cols)) {
+		if(sgrid(ig.box, kc)) {
 			# its items beside its edges carry what this subgrid
 			# puts there: its own edge, or half its gutter
 			# (subgrid-no-items-on-edges-002); a gap of normal
 			# is this subgrid's gap, not the outer grid's
 			oinh := subinh;
 			subinh = gs;
+			(subpg, subpcn, subprn) = (ig, kcn, krn);
 			sl := subitems(ig.box, v, cols, pgap);
 			subinh = oinh;
 			for(; sl != nil; sl = tl sl) {
@@ -10477,12 +10950,12 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	}
 	if(!seenfirst && !seenlast && span == 1 && lead + trail > 0) {
 		# one track, both edges in it: one empty item, both its edges
-		e := ref Gi(k, g.r0, g.r1, g.c0, g.c1, lead + trail, 1, lead, trail);
+		e := ref Gi(k, g.r0, g.r1, g.c0, g.c1, lead + trail, 1, lead, trail, 0, 0, 0, 0);
 		r = e :: r;
 		(seenfirst, seenlast) = (1, 1);
 	}
 	if(!seenfirst && lead > 0) {
-		e := ref Gi(k, g.r0, g.r0 + 1, g.c0, g.c0 + 1, lead, 1, 0, 0);
+		e := ref Gi(k, g.r0, g.r0 + 1, g.c0, g.c0 + 1, lead, 1, 0, 0, 0, 0, 0, 0);
 		if(!cols)
 			(e.c0, e.c1) = (g.c0, g.c1);
 		else
@@ -10490,7 +10963,7 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 		r = e :: r;
 	}
 	if(!seenlast && trail > 0) {
-		e := ref Gi(k, g.r1 - 1, g.r1, g.c1 - 1, g.c1, trail, 1, 0, 0);
+		e := ref Gi(k, g.r1 - 1, g.r1, g.c1 - 1, g.c1, trail, 1, 0, 0, 0, 0, 0, 0);
 		if(!cols)
 			(e.c0, e.c1) = (g.c0, g.c1);
 		else
@@ -10502,8 +10975,24 @@ subitems(k: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 	# item spanning them (row-subgrid-grid-gap-014; an empty track
 	# not made wider where the others have room, grid-gap-010)
 	if(gd > 0 && span > 1 && (cols && ks.subcols || !cols && ks.subrows)) {
-		e := ref Gi(k, g.r0, g.r1, g.c0, g.c1, lead + trail + (span - 1) * gd, 1, 0, 0);
+		e := ref Gi(k, g.r0, g.r1, g.c0, g.c1, lead + trail + (span - 1) * gd, 1, 0, 0, 0, 0, 0, 0);
 		r = e :: r;
+		(e0, e1) := glines(g, cols);
+		if(anylane && e0 >= 0 && e1 - e0 <= MAXTRACKS)
+			# which lanes it takes not yet known: what each of its
+			# tracks would hold, edge or half gutters, as any lane
+			# may be that one (column-subgrid-grid-gap-013, -015)
+			for(t := e0; t < e1; t++) {
+				ex := gd;
+				if(t == e0)
+					ex += lead - (gd - gd/2);
+				if(t == e1 - 1)
+					ex += trail - gd/2;
+				e = ref *g;
+				(e.box, e.extra, e.empty, e.lead, e.trail) = (k, ex, 1, 0, 0);
+				setlines(e, cols, t, t + 1);
+				r = e :: r;
+			}
 	}
 	return r;
 }
@@ -10892,6 +11381,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			(ka0, ka1) := gridspan(k.st.colstart, k.st.colend, nil, 0, nil, 1);
 			span = spanof(ka0, ka1, k.st.colstart, k.st.colend);
 		} else {
+			if(issubgrid(k, 0)) {
+				k.subrh = nil;	# not what an earlier layout gave it
+				k.igen = -1;
+			}
 			# (a percentage height is of a lane not yet sized: auto,
 			# row-auto-repeat-auto-002)
 			kmn = specheight(k, -1);
@@ -10969,7 +11462,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		if(isabs(k))
 			continue;	# placed once the tracks are: gridabs
 		ks := k.st;
-		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0);
+		g := ref Gi(k, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
 		gridraw = raw;
 		# (negative lines count from the explicit grid's end, not
 		# from the implicit lanes items before made: named-lines-001)
@@ -10979,6 +11472,12 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			(g.r0, g.r1) = gridspan(ks.rowstart, ks.rowend, names, nexp, lars, 0);
 		gridraw = 0;
 		(a0, a1) := glines(g, down);
+		if((down && b.subcw != nil || !down && b.subrh != nil) && a0 >= 0) {
+			# a subgrid has no implicit lanes: clamped to its own
+			# (Grid 2 §9.4; grid-lanes-subgrid-004a)
+			(a0, a1) = clamplines(a0, a1, nexp);
+			setlines(g, down, a0, a1);
+		}
 		if(a0 == AUTO) {
 			setlines(g, down, -1, -1);
 			(a0, a1) = (-1, -1);
@@ -10998,7 +11497,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			sp := spanof(g.r0, g.r1, ks.rowstart, ks.rowend);
 			if(down)
 				sp = spanof(g.c0, g.c1, ks.colstart, ks.colend);
-			if(sp > len tr && sp <= MAXTRACKS)
+			if(sp > len tr && sp <= MAXTRACKS && !(down && b.subcw != nil || !down && b.subrh != nil))
 				tr = growtracks(tr, sp, auto, avail);
 		}
 		gi = g :: gi;
@@ -11085,9 +11584,10 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		g := items[i];
 		g.box.subcw = nil;
 		g.box.subrh = nil;
+		orthspan(g.box, (!down) * spans[i]);
 		(a0, nil) := glines(g, down);
 		if(a0 >= 0) {
-			if(issubgrid(g.box, down)) {
+			if(sgrid(g.box, down)) {
 				if(g.box.ml == 0 && g.box.mr == 0)
 					edges(g.box, cw);
 				for(sl := subitems(g.box, g, down, tgap); sl != nil; sl = tl sl)
@@ -11102,10 +11602,13 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		for(t := 0; t + spans[i] <= n; t++) {
 			if(anyshut(shut, t, t + spans[i]))
 				continue;	# not in a collapsed lane, where it cannot go (column-auto-repeat-auto-017)
-			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0, 0, 0);
+			v := ref Gi(g.box, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0);
 			setlines(v, down, t, t + spans[i]);
-			if(issubgrid(g.box, down)) {
-				for(sl := subitems(g.box, v, down, tgap); sl != nil; sl = tl sl) {
+			if(sgrid(g.box, down)) {
+				anylane = 1;
+				sl := subitems(g.box, v, down, tgap);
+				anylane = 0;
+				for(; sl != nil; sl = tl sl) {
 					u := hd sl;
 					sz = u :: sz;
 					(u0, u1) := glines(u, down);
@@ -11151,6 +11654,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			layblock(l, k, cw, -1, nil, 0, 0);	# (a percentage height of a lane not sized yet: auto)
 		}
 	}
+	turnmeasure(l, sizing, down);
 	lsh: array of int;
 	if(!down)	# a lane's items aligned by baselines are that much taller
 		(nil, nil, nil, lsh) = baseshims(sizing, n, st);
@@ -11283,6 +11787,16 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					(rw, nil) := replacedsize(k, cw, ah - k.mt - k.mb);
 					k.w = clampw(k, rw + hextra(k), cw);
 				}
+			} else if(k.kind != Kreplaced && ks.aspect > 0.0) {
+				# stretched to its lane, its ratio gives its width
+				# (row-auto-placed-subgrid-standalone-columns-008)
+				(a0, a1) := glines(g, down);
+				if(a0 < 0)
+					for(t := 0; t + spans[i] <= n && a0 < 0; t++)
+						if(!anyshut(shut, t, t + spans[i]))
+							(a0, a1) = (t, t + spans[i]);
+				if(a0 >= 0)
+					lanesratiow(b, k, ptr, pos, a0, a1, n, trackrev, tgap);
 			} else if(issubgrid(k, 0) && ks.width.kind == Style->Lauto) {
 				# a subgrid's rows are its lane's, sized now: its
 				# width is its content's in them (its items' percentage
@@ -11317,6 +11831,14 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					}
 				if(ah >= 0) {
 					(ahat[i], orw[i]) = (ah, k.w);
+					if(orthsub(k, 0) != nil) {
+						# a subgrid of them, in the first it might take
+						# (row-auto-placed-subgrid-standalone-columns-004)
+						for(t := 0; a0 < 0 && t + spans[i] <= n; t++)
+							if(!anyshut(shut, t, t + spans[i]))
+								(a0, a1) = (t, t + spans[i]);
+						lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
+					}
 					lanesorth(l, k, cw, ah);
 				}
 			}
@@ -11358,7 +11880,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			# differ from the narrowest it was measured at
 			(p0, p1) := phys(a0, a1, n, trackrev);
 			aw := areaw(ptr, pos, p0, p1, tgap);
-			if(aw != awat[i] || issubgrid(g.box, 1) && g.box.subcw == nil) {
+			if(aw != awat[i] || issubgrid(g.box, 1) && g.box.subcw == nil || orthsub(g.box, 1) != nil) {
 				k := g.box;
 				edges(k, aw);
 				lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
@@ -11375,12 +11897,17 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			# (grid-lanes rows-003-mix1)
 			(p0, p1) := phys(a0, a1, n, trackrev);
 			ah := areaw(ptr, pos, p0, p1, tgap);
-			if(ah != ahat[i]) {
+			if(ah != ahat[i] || orthsub(g.box, 0) != nil) {
 				k := g.box;
 				k.w = orw[i];
+				if(orthsub(k, 0) != nil)
+					lanessubp(k, ptr, names, a0, a1, n, trackrev, tgap, down);
 				lanesorth(l, k, cw, ah);
 				o[i] = k.w + k.ml + k.mr;
 			}
+		} else if(g.box.kind != Kreplaced && g.box.st.aspect > 0.0) {
+			lanesratiow(b, g.box, ptr, pos, a0, a1, n, trackrev, tgap);
+			o[i] = g.box.w + g.box.ml + g.box.mr;
 		} else if(issubgrid(g.box, 0) && g.box.st.width.kind == Style->Lauto) {
 			# a subgrid measured in a lane it might take: again in
 			# the one it took
@@ -11579,7 +12106,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		tg := array[len items] of ref Gi;
 		for(i = 0; i < len items; i++) {
 			(a0, a1) := glines(items[i], down);
-			tg[i] = ref Gi(items[i].box, 0, 1, a0, a1, 0, items[i].empty, 0, 0);
+			tg[i] = ref Gi(items[i].box, 0, 1, a0, a1, 0, items[i].empty, 0, 0, 0, 0, 0, 0);
 		}
 		(lbside, lbshim) = colbaseshims(tg, n, st, 0, lmx, lown);
 	}
@@ -11831,6 +12358,7 @@ Lanes.take(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int)
 {
 	sgap := s.sgap;
 	end := y + o;
+	next := y + max(0, o + sgap);	# negative margins past its size and the gutter: it takes no room (row-negative-margin-004)
 	for(t := a0; t < a1; t++) {
 		if(y >= s.run[t]) {
 			if(y - sgap > s.run[t])
@@ -11846,13 +12374,13 @@ Lanes.take(s: self ref Lanes, i, a0, a1, y, o: int, ext: array of int)
 		left: list of ref Gap;
 		for(gl := s.gaps[t]; gl != nil; gl = tl gl) {
 			gp := hd gl;
-			if(gp.a <= y && end <= gp.e) {
+			if(gp.a <= y && y <= gp.e && end <= gp.e) {
 				if(y - sgap > gp.a)
 					left = ref Gap(gp.a, y - sgap, gp.prev) :: left;
 				if(gp.prev >= 0)
 					ext[gp.prev] = minext(ext[gp.prev], y - sgap);
-				if(end + sgap < gp.e)
-					left = ref Gap(end + sgap, gp.e, i) :: left;
+				if(next < gp.e)
+					left = ref Gap(next, gp.e, i) :: left;
 				ext[i] = minext(ext[i], gp.e);
 			} else
 				left = gp :: left;
@@ -11906,11 +12434,16 @@ lanessub(k: ref Box, tr: array of ref Track, names: array of list of string, a0,
 		k.subcw = subtracks(tracksizes(tr, a0, a1), k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 		k.subcnames = mergenames(names, a0, a1, sublisting(k.st.gridcols, a1 - a0 + 1));
 		k.subcgap = gap;
-		# the lanes in their physical order: one of rtl takes them
-		# reversed, as its own, and mirrors them (column-subgrid-writing-direction-001)
-		k.subcrev = k.st.dirrtl && !islanes(k);
+		# one running the other way to the lanes takes them reversed
+		# (column-subgrid-writing-direction-001)
+		k.subcrev = k.parent != nil && k.st.dirrtl != k.parent.st.dirrtl;
+		if(k.st.dirrtl)
+			k.subcw = subtracks(tracksizes(tr, a0, a1), k.mr + k.br + k.pr, k.ml + k.bl + k.pl);
 		if(k.subcrev) {
-			k.subcw = subtracks(revints(tracksizes(tr, a0, a1)), k.mr + k.br + k.pr, k.ml + k.bl + k.pl);
+			(sl, sr) := (k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
+			if(k.st.dirrtl)
+				(sl, sr) = (sr, sl);
+			k.subcw = subtracks(revints(tracksizes(tr, a0, a1)), sl, sr);
 			nl := max(len names, len tr + 1);
 			k.subcnames = mergenames(revnames(names, nl), nl - 1 - a1, nl - 1 - a0, sublisting(k.st.gridcols, a1 - a0 + 1));
 		}
@@ -11918,7 +12451,8 @@ lanessub(k: ref Box, tr: array of ref Track, names: array of list of string, a0,
 		k.subrh = subtracks(tracksizes(tr, a0, a1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
 		k.subrnames = mergenames(names, a0, a1, sublisting(k.st.gridrows, a1 - a0 + 1));
 		k.subrgap = gap;
-	}
+	} else if(k.orth != nil)
+		orthgive(k, k.parent.st, down, tr, names, a0, a1, gap, 1);
 }
 
 # whether a placement names a line
@@ -11946,6 +12480,16 @@ lanessubw(k: ref Box, ptr: array of ref Track, pos: array of int, names: array o
 	(pcthbox, pcthval) = (k, pcth);
 	k.w = lanesw(k, cw);
 	(pcth, pcthbox, pcthval) = (opcth, opb, opv);
+}
+
+# k, an item of the row of lanes b with a ratio, as wide as that makes
+# it in lanes a0..a1 if it is stretched to them
+lanesratiow(b, k: ref Box, ptr: array of ref Track, pos: array of int, a0, a1, n, rev, tgap: int)
+{
+	(p0, p1) := phys(a0, a1, n, rev);
+	w := stretchratio(b, k, areaw(ptr, pos, p0, p1, tgap));
+	if(w >= 0)
+		k.w = w - mgs(k);
 }
 
 phys(a0, a1, n, rev: int): (int, int)
@@ -12201,8 +12745,58 @@ growfill(sz, set: array of int, vt: list of int, need: int)
 	}
 }
 
+# the height of lanes a0..a1 of a row of them, every one of a fixed
+# size; -1 otherwise
+lanesheight(rows: array of ref Track, a0, a1, gap: int): int
+{
+	h := gap * (a1 - a0 - 1);
+	for(i := a0; i < a1; i++) {
+		if(i >= len rows || !fixedtrack(rows[i]))
+			return -1;
+		h += int rows[i].hi.v;
+	}
+	return h;
+}
+
+# whether a subgrid in b, a row of lanes, has an item whose ratio gives
+# its width from its rows
+ratioin(b: ref Box, sub: int): int
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k))
+			continue;
+		if(sub && k.kind != Kreplaced && k.st.aspect > 0.0 || k.kind == Kgrid && issubgrid(k, 0) && ratioin(k, 1))
+			return 1;
+	}
+	return 0;
+}
+
+# what k, a subgrid of a row of lanes, contributes in lanes a0..a1:
+# their rows its own where every one of them is of a fixed size, none
+# known otherwise
+lanehanded(k: ref Box, rows: array of ref Track, names: array of list of string, a0, a1, gap: int): (int, int)
+{
+	k.igen = -1;
+	k.subrh = nil;
+	h := lanesheight(rows, a0, a1, gap);
+	if(h < 0)
+		return contribution(k);
+	for(i := a0; i < a1; i++)
+		rows[i].base = rows[i].hi.v;
+	lanessub(k, rows, names, a0, a1, gap, 0);
+	(opcth, opb, opv) := (pcth, pcthbox, pcthval);
+	pcth = max(0, h - k.mt - k.mb - vextra(k));
+	(pcthbox, pcthval) = (k, pcth);
+	(mn, mx) := contribution(k);
+	(pcth, pcthbox, pcthval) = (opcth, opb, opv);
+	k.igen = -1;
+	return (mn, mx);
+}
+
 lanesintrinsic(b: ref Box): (int, int)
 {
+	subspans: list of (int, int, int, int);	# the items of placed subgrids that span lanes
 	st := b.st;
 	down := lanesdown(b);
 	gap := 0;
@@ -12263,6 +12857,27 @@ lanesintrinsic(b: ref Box): (int, int)
 		}
 		if(len rows == 0)
 			rows = growtracks(rows, 1, st.autorows, 0);
+		if(!lanestrial && !issubgrid(b, 0) && lanesheight(rows, 0, len rows, rgap) < 0 && ratioin(b, 0)) {
+			# lanes sized by their items, whose heights then give
+			# widths: as laid out with room for them all
+			# (row-auto-placed-subgrid-standalone-columns-005)
+			lanestrial = 1;
+			(ow, oh) := (b.w, b.h);
+			b.w = TRIALW + hextra(b);
+			layblock(ref L(layvw, layvh, b, nil), b, b.w, -1, nil, 0, 0);
+			(x0, x1) := (TRIALW, 0);
+			for(ti := 0; ti < len b.kids; ti++) {
+				k := b.kids[ti];
+				if(!isabs(k)) {
+					x0 = min(x0, k.x - k.ml);
+					x1 = max(x1, k.x + k.w + k.mr);
+				}
+			}
+			(b.w, b.h) = (ow, oh);
+			lanestrial = 0;
+			if(x1 > x0)
+				return (x1 - x0, x1 - x0);
+		}
 		nk := 0;
 		for(i := 0; i < len b.kids; i++)
 			if(!isabs(b.kids[i]))
@@ -12271,18 +12886,31 @@ lanesintrinsic(b: ref Box): (int, int)
 		kmx := array[nk] of int;
 		ka0 := array[nk] of int;
 		kspan := array[nk] of int;
+		ksub := array[nk] of ref Box;
 		j := 0;
 		for(i = 0; i < len b.kids; i++) {
 			k := b.kids[i];
 			if(isabs(k))
 				continue;
 			edges(k, 0);
-			(kmn[j], kmx[j]) = contribution(k);
 			(a0, a1) := gridspan(k.st.rowstart, k.st.rowend, names, len rows, nil, 0);
 			if(a1 > len rows)
 				rows = growtracks(rows, a1, st.autorows, 0);
 			ka0[j] = a0;
 			kspan[j] = spanof(a0, a1, k.st.rowstart, k.st.rowend);
+			if(sgrid(k, 0)) {
+				ksub[j] = k;
+				h0 := max(a0, 0);
+				(kmn[j], kmx[j]) = lanehanded(k, rows, names, h0, h0 + kspan[j], rgap);
+			} else {
+				(kmn[j], kmx[j]) = contribution(k);
+				if(k.kind != Kreplaced && k.st.aspect > 0.0) {
+					ksub[j] = k;
+					h0 := max(a0, 0);
+					if((tw := stretchratio(b, k, lanesheight(rows, h0, h0 + kspan[j], rgap))) >= 0)
+						kmn[j] = kmx[j] = tw;
+				}
+			}
 			j++;
 		}
 		n := len rows;
@@ -12305,6 +12933,11 @@ lanesintrinsic(b: ref Box): (int, int)
 				a1 := a0 + span;
 				if(a1 > n)
 					a1 = n;
+				if(ka0[j] < 0 && ksub[j] != nil && a0 > 0 && !sgrid(ksub[j], 0)) {
+					if((tw := stretchratio(b, ksub[j], lanesheight(rows, a0, a1, rgap))) >= 0)
+						o = tw;
+				} else if(ka0[j] < 0 && ksub[j] != nil && a0 > 0)
+					(nil, o) = lanehanded(ksub[j], rows, names, a0, a1, rgap);	# in the lane it takes, as laid out (row-auto-placed-subgrid-standalone-columns-001)
 				y := fitsat(a0, a1, o, ls.run, ls.gaps, st.lanespack);
 				ls.take(j, a0, a1, y, o, ext);
 				if(y + o > rng[pass])
@@ -12397,7 +13030,7 @@ lanesintrinsic(b: ref Box): (int, int)
 				if(tmx > kmx)
 					tmx = max(m, kmx);
 			}
-			if(!issubgrid(k, 1)) {
+			if(!sgrid(k, 1)) {
 				if(span > 1 && anyfr(cols, t, t + span)) {	# sized by the fr it needs (Grid §12.7.1)
 					spreadspan(cols, fmn, cmx, t, t + span, kmn, 0, gap);
 					frspans = (t, t + span, kmx) :: frspans;
@@ -12420,13 +13053,19 @@ lanesintrinsic(b: ref Box): (int, int)
 				smn = array[n] of {* => 0};
 				smx = array[n] of {* => 0};
 			}
-			sg := ref Gi(k, 0, 1, t, t + span, 0, 0, 0, 0);
-			for(sl := subitems(k, sg, 1, gap); sl != nil; sl = tl sl) {
+			sg := ref Gi(k, 0, 1, t, t + span, 0, 0, 0, 0, 0, 0, 0, 0);
+			anylane = a0 < 0;
+			sl := subitems(k, sg, 1, gap);
+			anylane = 0;
+			for(; sl != nil; sl = tl sl) {
 				v := hd sl;
 				if(isabs(v.box))
 					continue;
 				(vmn, vmx) := (0, 0);
-				if(!v.empty) {
+				if(v.turn) {
+					turnmeasure(ref L(layvw, layvh, b, nil), array[] of {v}, 1);
+					(vmn, vmx) = (v.tmn, v.tmx);
+				} else if(!v.empty) {
 					edges(v.box, 0);
 					(opcth, osb, osh) := (pcth, stretchbox, stretchbh);
 					if(v.box.orth != nil && (ra := subrowh(v.box, b)) >= 0)
@@ -12434,7 +13073,10 @@ lanesintrinsic(b: ref Box): (int, int)
 					(vmn, vmx) = contribution(v.box);
 					(pcth, stretchbox, stretchbh) = (opcth, osb, osh);
 				}
-				spreadspan(cols, smn, smx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
+				if(a0 >= 0 && v.c1 - v.c0 > 1 && !anyfr(cols, v.c0, v.c1))
+					subspans = (v.c0, v.c1, vmn + v.extra, vmx + v.extra) :: subspans;	# the fewest spanned first, as a grid's (column-auto-track-sizing-002)
+				else
+					spreadspan(cols, smn, smx, v.c0, v.c1, vmn + v.extra, vmx + v.extra, gap);
 			}
 			if(a0 < 0) {
 				(bmn, bmx) := (0, 0);
@@ -12453,6 +13095,7 @@ lanesintrinsic(b: ref Box): (int, int)
 			}
 		}
 	}
+	growspans(cols, cmn, cmx, subspans, gap);
 	if(anyfr(cols, 0, n))
 		lanesfr(cols, cmx, frspans, gap);
 	wmn := gap * (n - 1);
@@ -12472,6 +13115,8 @@ lanesintrinsic(b: ref Box): (int, int)
 			if(cols[i].lo.kind == Tmax)
 				mn = max(mn, cmx[i]);
 			wmn += max(mn, fmn[i]);
+			if(cols[i].hi.kind == Tmin)
+				cmx[i] = mn;	# grows no further than its items' min-content (column-auto-placed-subgrid-standalone-rows-005)
 			wmx += max(cmx[i], mn);
 			if(cmx[i] >= mn && cfx[i] >= 0.0 && ir(cfx[i]) == cmx[i])
 				rf += cfx[i] - real cmx[i];
@@ -12762,6 +13407,28 @@ gridstretchgrid(b, k: ref Box): int
 	return al == Style->ALstretch || al == Style->ALnormal;
 }
 
+# the width k, an item of the grid b, contributes stretched to rows ra
+# high that are already sized: its ratio's
+# (column-auto-placed-subgrid-inherited-tracks-001); -1 if it is not so
+stretchratio(b, k: ref Box, ra: int): int
+{
+	if(ra < 0 || k.kind == Kreplaced || !(k.st.aspect > 0.0) || k.st.height.kind != Style->Lauto ||
+	   k.st.width.kind != Style->Lauto && k.st.width.pct == 0.0 || !gridstretchnormal(b, k))
+		return -1;
+	w := ratiow(k, clamph(k, ra - k.mt - k.mb, ra));
+	if(w < 0)
+		return -1;
+	return clampw(k, w, -1) + mgs(k);
+}
+
+gridstretchnormal(b, k: ref Box): int
+{
+	al := k.st.alignself;
+	if(al == Style->ALauto)
+		al = b.st.alignitems;
+	return (al == Style->ALstretch || al == Style->ALnormal) && k.st.mt.kind != Style->Lauto && k.st.mb.kind != Style->Lauto;
+}
+
 gridstretchy(b, k: ref Box): int
 {
 	al := k.st.alignself;
@@ -12982,13 +13649,65 @@ kidrowarea(b, k: ref Box, auto: int): int
 	return kidrowareah(b, k, auto, definiteh(b));
 }
 
+# the rows k takes in b, a subgrid that has been handed its rows; -1 if
+# only placing its items would say
+handedrows(b, k: ref Box, auto: int): (int, int)
+{
+	n := len b.subrh;
+	(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, b.subrnames, n, nil, 0);
+	if(r0 < 0) {
+		sp := spanof(-1, -1, k.st.rowstart, k.st.rowend);
+		if(sp >= n)
+			(r0, r1) = (0, n);
+		else if(auto >= 0)
+			(r0, r1) = (auto, auto + sp);
+		else
+			return (-1, -1);
+	}
+	return clamplines(r0, r1, n);
+}
+
+# measuring such a b: its item k, a subgrid of its rows in turn, handed
+# those it spans (column-auto-placed-subgrid-nested-subgrid-inherited-tracks-001)
+handrows(b, k: ref Box, auto: int)
+{
+	if(!issubgrid(k, 0))
+		return;
+	if(b.subrh == nil) {
+		k.subrh = nil;	# not what an earlier layout gave it
+		k.igen = -1;
+		return;
+	}
+	(r0, r1) := handedrows(b, k, auto);
+	if(r0 < 0)
+		return;
+	(rows, names, gap, nil) := subowntracks(b, 0);
+	for(i := 0; i < len rows; i++)
+		rows[i].base = rows[i].lo.v;
+	k.subrh = subtracks(tracksizes(rows, r0, r1), k.mt + k.bt + k.pt, k.mb + k.bb + k.pb);
+	k.subrnames = mergenames(names, r0, r1, sublisting(k.st.gridrows, r1 - r0 + 1));
+	k.subrgap = gap;
+	k.igen = -1;
+}
+
 kidrowareah(b, k: ref Box, auto, h: int): int
 {
+	if(b.kind == Kgrid && b.subrh != nil && issubgrid(b, 0)) {
+		# a subgrid that has been handed its rows
+		(r0, r1) := handedrows(b, k, auto);
+		if(r0 < 0)
+			return -1;
+		(nil, nil, sgap, own) := subowntracks(b, 0);
+		a := sgap * (r1 - r0 - 1);
+		for(; r0 < r1; r0++)
+			a += own[r0];
+		return a;
+	}
 	if(b.kind == Kgrid && issubgrid(b, 0) && h >= 0) {
 		# a subgrid in one of its parent's rows: each of its items
 		# in that row, as tall as it is (standalone-axis-size-013)
 		(r0, r1) := gridspan(b.st.rowstart, b.st.rowend, nil, 0, nil, 0);
-		if(spanof(r0, r1, b.st.rowstart, b.st.rowend) == 1)
+		if(b.st.rowstart.n >= 0 && b.st.rowend.n >= 0 && spanof(r0, r1, b.st.rowstart, b.st.rowend) == 1)	# (1 / -1: its parent's count, not known here)
 			return h;
 		return -1;
 	}
@@ -13137,6 +13856,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 			mnf := 0.0;	# rows: the fraction the contribution was rounded by
 			if(g.empty)
 				mn = mx = 0;
+			else if(g.turn)
+				(mn, mx) = (g.tmn, g.tmx);
 			else if(cols) {
 				opcth := pcth;
 				(osb, osh) := (stretchbox, stretchbh);
@@ -13156,6 +13877,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				} else if(k.orth != nil && k.parent != b && (ra = subrowh(k, b)) >= 0)
 					subrowstretch(k, ra);
 				(mn, mx) = contribution(k);
+				if(sh < 0 && pcth != opcth && (tw := stretchratio(b, k, pcth)) >= 0)
+					mn = mx = tw;
 				pcth = opcth;
 				pcthbox = opb;
 				pcthval = opv;
@@ -13238,7 +13961,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				if(mx < g.extra - g.trail)
 					mx = g.extra - g.trail;
 			}
-			if(b.st.margintrim != 0 && !g.empty) {
+			if(b.st.margintrim != 0 && !g.empty && !g.turn) {
 				# margin-trim: the margins at the grid's edges are not part of the contribution (grid-inline)
 				tr := 0;
 				if(cols) {
@@ -13742,7 +14465,7 @@ trackend(t: array of ref Track, pos: array of int, i, gap: int): int
 gridw(k: ref Box, aw: int, b: ref Box): int
 {
 	ks := k.st;
-	if(issubgrid(k, 1))	# a subgrid's width is its tracks' (§9.3)
+	if(sgrid(k, 1))	# a subgrid's width is its tracks' (§9.3)
 		return aw - k.ml - k.mr;
 	# stretched to rows of a definite height: that height is its own
 	# while a keyword width is measured (row-explicit-placement-008-ref),
@@ -15797,6 +16520,7 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 {
 	k := a.box;
 	toplayer(k);
+	k.absof = nil;
 	st := k.st;
 	cbr := pr;	# the containing block's padding box, a grid area's grid's
 	sr := pr;	# the static position rectangle: the containing block's padding box, a grid area, or a flex or grid container's content box
@@ -15890,9 +16614,13 @@ layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		# both insets set: the width is what they leave, except for a
 		# table, whose auto width is always its own (CSS 2.1 §17.5.2);
 		# auto margins then centre it (position-absolute-center-006)
-		if(!lauto && !rauto && k.kind != Ktable)
+		if(!lauto && !rauto && k.kind != Ktable) {
 			w = cbw - left - right - k.ml - k.mr;
-		else {
+			# its lines in the containing block's width unrounded
+			# (overflow-wrap-shaping-001)
+			if(cb != nil && cb.kind == Kblock && a.area == nil && a.icb == nil)
+				k.absof = cb;
+		} else {
 			if((ih := spech(k, st.height, cbh)) >= 0) {
 				# its height is known before its width: its children's
 				# percentage heights see it while it is measured
@@ -17703,7 +18431,28 @@ intrinsic1(b: ref Box): (int, int)
 		gspans: list of (int, int, int, int);	# items spanning other columns
 		gbase: list of (int, int, int, int, int, int);	# items aligned by baselines in a column: its column, group, offset, contributions
 		colflow := len cols == 0 && st.autoflow & 1;	# placed here, below not
-		if(len cols == 0 && st.autoflow & 1) {
+		placedrows := b.subrh != nil && (!inrowlanes(b) || rowsgiven(b));
+		(osubrh, osubrn) := (b.subrh, b.subrnames);
+		if(b.subrh == nil && issubgrid(b, 0) && rowsgiven(b) && b.parent != nil && b.parent.st != nil) {
+			# its rows not sized yet, but its items' places in them
+			# known (row-subgrid-auto-fill-001-ref)
+			nh: int;
+			(nh, b.subrnames) = rowlines(b);
+			b.subrh = array[nh] of {* => 0};
+			placedrows = 1;
+		}
+		if(colflow && placedrows) {
+			# a subgrid that has been handed its rows: placed in
+			# them, by their names (orthogonal-writing-mode-005)
+			(gis, ncols, nil) := gridplace(b, 0, len b.subrh, nil, b.subrnames, areas(st.gridareas));
+			cols = growtracks(cols, ncols, st.autocols, 0);
+			for(j := 0; j < len gis; j++)
+				for(i := 0; i < len b.kids; i++)
+					if(b.kids[i] == gis[j].box) {
+						kcol[i] = gis[j].c0;
+						break;
+					}
+		} else if(len cols == 0 && st.autoflow & 1) {
 			# flowing by column with no template: as many implicit
 			# columns as placing the items down the rows takes (an
 			# item given a row takes the first free cell in it); as
@@ -17805,18 +18554,21 @@ intrinsic1(b: ref Box): (int, int)
 		}
 		# (with no template too: an item auto-placed beside one in its
 		# row makes a column, grid-lanes cyclic-dependency-003-ref)
-		if(!colflow && len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && !issubgrid(b, 0) && !issubgrid(b, 1) && !subgridkids(b)) {
+		if(!colflow && len cols > 0 && (!(st.autoflow & 1) || st.gridrows != nil) && (!issubgrid(b, 0) || placedrows) && !issubgrid(b, 1) && !subgridkids(b)) {
 			# each item where auto-placement puts it, past the cells
 			# that items spanning rows hold (grid-lanes cols-003-mix1-ref),
 			# down the rows when flowing by column (rows-003-mix1-ref)
 			(rws, rnames) := tracksmin(st.gridrows, 0, 0, repfloor(b, 0, pcth));
 			ars := areas(st.gridareas);
 			(cn, rn) := (names, rnames);
+			nrw := len rws;
+			if(b.subrh != nil)	# its rows its parent's (orthogonal-writing-mode-002)
+				(nrw, rn) = (len b.subrh, b.subrnames);
 			if(ars != nil) {
 				cn = areanames(names, ars, 1);
 				rn = areanames(rnames, ars, 0);
 			}
-			(gis, ncols, nil) := gridplace(b, len cols, len rws, cn, rn, ars);
+			(gis, ncols, nil) := gridplace(b, len cols, nrw, cn, rn, ars);
 			if(ncols > len cols)
 				cols = growtracks(cols, ncols, st.autocols, 0);
 			for(j := 0; j < len gis; j++)
@@ -17826,6 +18578,7 @@ intrinsic1(b: ref Box): (int, int)
 						break;
 					}
 		}
+		(b.subrh, b.subrnames) = (osubrh, osubrn);
 		if(len cols > 0) {
 			cmn := array[len cols] of {* => 0};
 			cmx := array[len cols] of {* => 0};
@@ -17838,6 +18591,7 @@ intrinsic1(b: ref Box): (int, int)
 				if(isabs(k))
 					continue;
 				edges(k, 0);
+				handrows(b, k, -1);
 				kp := pcth;
 				if((ra := kidrowareah(b, k, -1, gbh)) >= 0)
 					{
@@ -17846,6 +18600,9 @@ intrinsic1(b: ref Box): (int, int)
 					(stretchbox, stretchbh) = (k, ra - k.mt - k.mb);
 			}
 				(kmn, kmx) := contribution(k);
+				tw := stretchratio(b, k, ra);
+				if(tw >= 0)
+					kmn = kmx = tw;
 				pcth = kp;
 			stretchbox = nil;
 				(a0, a1) := gridspan(k.st.colstart, k.st.colend, names, len cols, nil, 1);
@@ -17879,7 +18636,7 @@ intrinsic1(b: ref Box): (int, int)
 				# beside the page's contents in a 4fr 1fr grid, itself in
 				# 1fr 5fr; a 1399px line of code took the grid's
 				# min-content past the row and the sidebar was 4px wide
-				if((span == 1 && cols[a0].lo.kind == Tauto || autofixed(cols, a0, a0 + span)) && k.st.width.kind == Style->Lauto && !issubgrid(k, 1)) {
+				if(tw < 0 && (span == 1 && cols[a0].lo.kind == Tauto || autofixed(cols, a0, a0 + span)) && k.st.width.kind == Style->Lauto && !issubgrid(k, 1)) {
 					if(k.st.minwidth.kind == Style->Lpx || k.st.minwidth.kind == Style->Lcalc) {
 						m := specw(k, k.st.minwidth, -1);
 						if(m < hextra(k))
@@ -17893,19 +18650,23 @@ intrinsic1(b: ref Box): (int, int)
 					   (!(k.kind == Kreplaced && hasratio(k) || k.st.aspect > 0.0) || rowsautofixed(b)))
 						kmn = max(int cols[a0].hi.v, mgs(k) + hextra(k));	# clamped by a fixed max track size (§6.6), as laying out does (an item with a ratio only if its rows are clamped too: its height, through the ratio, is a minimum; column-item-minmax-img-002-ref)
 				}
-				if(issubgrid(k, 1) && (k.st.width.kind != Style->Lauto || !issubgrid(b, 1))) {
+				if(issubgrid(k, 1) && (k.st.width.kind != Style->Lauto || !issubgrid(b, 1)) || orthsub(k, 1) != nil) {
 					# a subgrid stands aside for its items, in the
 					# columns they take (Grid 2 §9.5; its width is
 					# not its contribution: contribution-size-flex-tracks-001)
 					(r0, r1) := gridspan(k.st.rowstart, k.st.rowend, nil, 0, nil, 0);
 					rs := spanof(r0, r1, k.st.rowstart, k.st.rowend);
-					sg := ref Gi(k, 0, rs, a0, a0 + span, 0, 0, 0, 0);
+					orthspan(k, rs);
+					sg := ref Gi(k, 0, rs, a0, a0 + span, 0, 0, 0, 0, 0, 0, 0, 0);
 					for(sl := subitems(k, sg, 1, gap); sl != nil; sl = tl sl) {
 						v := hd sl;
 						if(isabs(v.box))
 							continue;
 						(vmn, vmx) := (0, 0);
-						if(!v.empty) {
+						if(v.turn) {
+							turnmeasure(ref L(layvw, layvh, b, nil), array[] of {v}, 1);
+							(vmn, vmx) = (v.tmn, v.tmx);
+						} else if(!v.empty) {
 							edges(v.box, 0);
 							(vmn, vmx) = contribution(v.box);
 						}
@@ -17919,7 +18680,7 @@ intrinsic1(b: ref Box): (int, int)
 					gfrspans = (a0, a0 + span, kmx) :: gfrspans;	# (lanesfr)
 				} else if(span > 1)
 					gspans = (a0, a0 + span, kmn, kmx) :: gspans;	# after the single ones (Grid 11.5)
-				else if(!st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, a0, a0 + 1, 0, 0, 0, 0), st)) != 0 &&
+				else if(!st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, a0, a0 + 1, 0, 0, 0, 0, 0, 0, 0, 0), st)) != 0 &&
 				   (bo := colbaseoff(k, st.xposed, kmx - k.ml - k.mr)) >= 0) {
 					# its column given what it lacks of its baseline group's
 					if(bs == 2)
@@ -17987,6 +18748,8 @@ intrinsic1(b: ref Box): (int, int)
 				Tfit =>
 					if(x > int tr.hi.v)
 						x = int tr.hi.v;	# fit-content: no wider than its argument
+				Tmin =>
+					x = mn;		# grows no further than its items' min-content
 				}
 				if(x < mn)
 					x = mn;
@@ -18212,7 +18975,10 @@ intrinsic1(b: ref Box): (int, int)
 				continue;	# out of flow: github.com's nav dropdown made each item as wide as itself
 			edges(k, 0);
 			kp := pcth;
-			if(b.kind == Kgrid && (ra := kidrowareah(b, k, nrow, gbh)) >= 0)
+			if(b.kind == Kgrid)
+				handrows(b, k, nrow);
+			ra := -1;
+			if(b.kind == Kgrid && (ra = kidrowareah(b, k, nrow, gbh)) >= 0)
 				{
 				pcth = ra;
 				if(gridstretchy(b, k) || gridstretchgrid(b, k))
@@ -18220,9 +18986,11 @@ intrinsic1(b: ref Box): (int, int)
 			}
 			nrow++;
 			(kmn, kmx) := contribution(k);
+			if(ra >= 0 && (tw := stretchratio(b, k, ra)) >= 0)
+				kmn = kmx = tw;
 			pcth = kp;
 			stretchbox = nil;
-			if(b.kind == Kgrid && !b.st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, 0, 1, 0, 0, 0, 0), b.st)) != 0 &&
+			if(b.kind == Kgrid && !b.st.dirrtl && (bs := colbaseside(ref Gi(k, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0), b.st)) != 0 &&
 			   (bo := colbaseoff(k, b.st.xposed, kmx - k.ml - k.mr)) >= 0) {
 				# given what it lacks of its baseline group's, below
 				if(bs == 2)
@@ -18609,6 +19377,8 @@ FITSLACK: con 0.3;
 # that: its lines break at it (a 40px box's 40.3px of text wraps)
 fitfrac(b: ref Box, cw: int): real
 {
+	if(b.absof != nil && cw == b.w - hextra(b))
+		return boxfrac(b.absof);	# (stretched across it: its fraction)
 	if(b.fgen != laygen || cw != ir(b.fmx))
 		return 0.0;
 	wv := b.st.width;
@@ -18978,7 +19748,8 @@ trimatomic(b: ref Box): int
 # The text decorations of the block container b's inline content: its
 # own and those propagated to it from its ancestors, down through
 # in-flow boxes (blocks, table parts, anonymous boxes) but not into
-# floats, absolutes or atomic inlines (CSS 2.2 §16.3.1); the colour is
+# floats, absolutes or atomic inlines (CSS 2.2 §16.3.1), and into a
+# block written across them (its shell says which it is); the colour is
 # the nearest decorated box's.
 flowdeco(b: ref Box): (int, int)
 {
@@ -18992,6 +19763,11 @@ flowdeco(b: ref Box): (int, int)
 		}
 		if(k.inl || isoof(k) || quirktable(k))
 			break;
+		if(k.shell != nil) {
+			k = k.shell;	# (its decoration the element's too)
+			if(k.inl || isoof(k))
+				break;
+		}
 	}
 	return (d, c);
 }
@@ -22238,6 +23014,65 @@ blanked(s: string): string
 	return r;
 }
 
+# A block ellipsis's line, left to right, with a run set right to left
+# that reaches past lim, where the ellipsis is to go: the run's logical
+# end, its left, gives up whole words until the rest fits, moved to
+# where the run starts (line-clamp-with-text-overflow-string-007).  A
+# run that would leave nothing is as it was.
+cutrtlruns(ln: ref Line, lim: int)
+{
+	fr := ln.frags;	# (in logical order, not as they are drawn)
+	x0 := 16r7fffffff;
+	x1 := -1;
+	for(i := 0; i < len fr; i++) {
+		f := fr[i];
+		if(f.kind == Ftext && f.level % 2 && f.w > 0) {
+			x0 = min(x0, f.x);
+			x1 = max(x1, f.x + f.w);
+		}
+	}
+	if(x1 <= lim)
+		return;
+	for(i = 0; i < len fr; i++) {
+		f := fr[i];
+		if(f.kind != Fspan && f.w > 0 && f.level % 2 == 0 && f.x + f.w > x0)
+			return;	# something drawn in the run or after it: it is not the line's end
+	}
+	# up to the nearest space the rest fits after
+	cut := x1;
+	for(i = 0; i < len fr; i++) {
+		f := fr[i];
+		if(f.kind == Ftext && f.w > 0 && f.text == " " && f.x + f.w - x0 >= x1 - lim)
+			cut = min(cut, f.x + f.w);
+	}
+	if(cut >= x1)
+		return;
+	d := cut - x0;
+	a: list of ref Frag;
+	for(i = 0; i < len fr; i++) {
+		f := fr[i];
+		e := f.x + f.w;
+		if(f.kind == Fspan && e > x0) {
+			if(e <= cut && f.x >= x0)
+				continue;
+			if(f.x >= x0)
+				f.x = max(f.x, cut) - d;
+			f.w = e - d - f.x;
+		} else if(f.kind != Fspan && f.x >= x0) {
+			if(f.x < cut)
+				continue;
+			f.x -= d;
+		}
+		a = f :: a;
+	}
+	fr = array[len a] of ref Frag;
+	for(i = len fr - 1; i >= 0; i--) {
+		fr[i] = hd a;
+		a = tl a;
+	}
+	ln.frags = fr;
+}
+
 # a line that overflows its block's content edge at right, or one that
 # must show more follows (force), ends with an ellipsis in the block's
 # font: what does not fit before it is cut, a character at a time
@@ -22330,6 +23165,8 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	if(force && b.st.hangpunct & 2 && len e > 0 && hangclose(e[len e - 1]))
 		hw = fc.width(e[len e - 1:]);
 	lim := right - ir(fc.width(e) - hw);
+	if(force)
+		cutrtlruns(ln, right - ir(fc.width(e) - hw));
 	limr := real right - fc.width(e) + hw;	# (unrounded, and what passes it by less than half a pixel kept, as the box's width was rounded: "very long" and an ellipsis fill 10ch, line-clamp-text-overflow-001)
 	kept: list of ref Frag;
 	end = b.bl + b.pl;
@@ -31085,7 +31922,8 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 				while(k > 0 && f.width(t[0:k]) > lim)
 					k--;
 				t = t[0:k] + e;
-			}
+			} else if((sc := scrolledof(b)) != nil)
+				x -= sc.x;	# (a text field scrolled by a script)
 			f.draw(dst, Point(x, y), t, colorimg(c), 0);
 			dst.clipr = oc;
 		}
@@ -32102,10 +32940,46 @@ paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
 		if(r0 - x0 <= 1 && x0 - r0 <= 1 && r1 - x1 <= 1 && x1 - r1 <= 1)
 			(x0, x1) = (r0, r1);
 	}
-	if(d != 0)
-		decolines(dst, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
-	if(bd != 0)
-		decolines2(dst, fc, decoface, c, o.x + x0, o.x + x1, decobase, bd);
+	# in a vertical line, whose baseline is central, by the edges and
+	# middle of the content area (Blink's kUnder: an underline is below
+	# it, to its left, not through the descenders)
+	if(d != 0) {
+		if(centralbase(f.box))
+			decolinesv(dst, fc, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
+		else
+			decolines(dst, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
+	}
+	if(bd != 0) {
+		pf := decoface;
+		if(pf == nil)
+			pf = fc;
+		if(centralbase(f.box))
+			decolinesv(dst, fc, pf, c, o.x + x0, o.x + x1, decobase + (ir(pf.ascent) - ir(pf.descent)) / 2, bd);
+		else
+			decolines2(dst, fc, pf, c, o.x + x0, o.x + x1, decobase, bd);
+	}
+}
+
+# decolines2 in a vertical line, base being pf's alphabetic baseline
+decolinesv(dst: ref Image, fc, pf: ref Typeface, c, x0, x1, base, d: int)
+{
+	t := max(1, int (fc.size / 14.0));
+	img := colorimg(c);
+	if(textmask)
+		img = display.white;
+	h := pf.ascent + pf.descent;
+	if(d & Style->TDunder) {
+		y := base + ir(pf.descent);
+		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	}
+	if(d & Style->TDover) {
+		y := base - ir(pf.ascent);
+		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	}
+	if(d & Style->TDthrough) {
+		y := base - ir(pf.ascent) + ir(h / 2.0) - (t + 1) / 2;
+		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	}
 }
 
 decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)

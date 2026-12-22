@@ -212,6 +212,25 @@ testInlineBox(t: ref T)
 	}
 }
 
+# Boxes in vertical text are where the page shows them, not where the
+# frame they are laid out in has them: an inline box and a block in
+# vertical-rl, 100 from the page's left, are taller than wide
+testVerticalBox(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "vertical.html"), "done " + DIR + "vertical.html", "open");
+	for(l := "word" :: "block" :: nil; l != nil; l = tl l) {
+		b := chomp(rd(sys->sprint("dom/%d/box", byid(hd l))));
+		t.log(hd l + ": " + b);
+		(n, f) := sys->tokenize(b, " ");
+		t.asserteq(n, 5, hd l + ": one box");
+		if(n != 5)
+			continue;
+		(x, w, h) := (int hd tl f, int hd tl tl tl f, int hd tl tl tl tl f);
+		t.assert(x >= 100 && x + w <= 200, hd l + ": inside its container: " + b);
+		t.assert(h > w, hd l + ": taller than wide: " + b);
+	}
+}
+
 # the node whose attrs include this line
 byattr(line: string): int
 {
@@ -918,6 +937,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);
+	run("VerticalBox", testVerticalBox);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
 

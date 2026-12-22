@@ -49,8 +49,8 @@ BITSET(a: array of byte, c: int): int
 
 MAXRUNE: con Sys->Runemax;
 
-f := array[(MAXRUNE+1)/8] of byte;
-t := array[(MAXRUNE+1)/8] of byte;
+f := array[(MAXRUNE+8)/8] of byte;
+t := array[(MAXRUNE+8)/8] of byte;
 
 pto, pfrom: ref Pcb;
 
@@ -152,35 +152,37 @@ complement()
 		SETBIT(t,cto);
 	}
 	pto.rewind();
+	# the characters not in from, in order, to those of to; when to
+	# runs out, its last.  high goes on until to has run out, so that
+	# past it every character is that last one
 	p := array[high+1] of int;
-	for (i := 0; i <= high; i++){
+	more := 1;
+	for (i := 0; more || i <= high; i++){
+		if (i > MAXRUNE)
+			break;
+		if (i >= len p) {
+			q := array[2*len p] of int;
+			q[0:] = p;
+			p = q;
+		}
 		if (!BITSET(f,i)) {
-			if ((cto = pto.canon()) < 0)
-				cto = lastc;
-			else
+			if (more && (cto = pto.canon()) >= 0)
 				lastc = cto;
-			p[i] = cto;
+			else
+				more = 0;
+			p[i] = lastc;
 		} else
 			p[i] = i;
 	}
-	if (sflag){
-		lastc = MAXRUNE+1;
-		while ((from = ib.getc()) >= 0) {
-			if (from > high)
-				from = cto;
-			else
-				from = p[from];
-			if (from != lastc || !BITSET(t,from)) {
-				lastc = from;
-				ob.putc(from);
-			}
-		}
-	} else {
-		while ((from = ib.getc()) >= 0){
-			if (from > high)
-				from = cto;
-			else
-				from = p[from];
+	high = i-1;
+	last := MAXRUNE+1;
+	while ((from = ib.getc()) >= 0) {
+		if (from > high)
+			from = lastc;
+		else
+			from = p[from];
+		if (!sflag || from != last || !BITSET(t,from)) {
+			last = from;
 			ob.putc(from);
 		}
 	}
@@ -245,49 +247,51 @@ Pcb.getc(p: self ref Pcb): int
 {
 	if(p.current >= p.end)
 		return -1;
-	s := p.current;
-	r := p.spec[s++];
-	if(r == '\\' && s < p.end){
-		n := 0;
-		if ((r = p.spec[s]) == 'x') {
-			s++;
-			for (i := 0; i < 6 && s < p.end; i++) {
-				p.current = s;
-				r = p.spec[s++];
-				if ('0' <= r && r <= '9')
-					n = 16*n + r - '0';
-				else if ('a' <= r && r <= 'f')
-					n = 16*n + r - 'a' + 10;
-				else if ('A' <= r && r <= 'F')
-					n = 16*n + r - 'A' + 10;
-				else {
-					if (i == 0)
-						return 'x';
-					return n;
-				}
-			}
-			if(n > MAXRUNE)
-				error(sys->sprint("\\x%x is beyond the largest rune", n));
-			r = n;
-		} else {
-			for(i := 0; i < 3 && s < p.end; i++) {
-				p.current = s;
-				r = p.spec[s++];
-				if('0' <= r && r <= '7')
-					n = 8*n + r - '0';
-				else {
-					if (i == 0)
-						return r;
-					return n;
-				}
-			}
-			if(n > 0377)
-				error("char>0377");
-			r = n;
+	r := p.spec[p.current++];
+	if(r != '\\' || p.current >= p.end)
+		return r;
+	# up to six hexadecimal digits after \x, or three octal; what is no
+	# digit is the next character's, and is left for it
+	n := 0;
+	if(p.spec[p.current] == 'x'){
+		p.current++;
+		for(i := 0; i < 6 && p.current < p.end; i++){
+			if((d := digit(p.spec[p.current], 16)) < 0)
+				break;
+			n = 16*n + d;
+			p.current++;
 		}
+		if(i == 0)
+			return 'x';
+		if(n > MAXRUNE)
+			error(sys->sprint("\\x%x is beyond the largest rune", n));
+		return n;
 	}
-	p.current = s;
-	return r;
+	for(i := 0; i < 3 && p.current < p.end; i++){
+		if((d := digit(p.spec[p.current], 8)) < 0)
+			break;
+		n = 8*n + d;
+		p.current++;
+	}
+	if(i == 0)
+		return p.spec[p.current++];
+	if(n > 8r377)
+		error("char>0377");
+	return n;
+}
+
+digit(c, base: int): int
+{
+	d := -1;
+	if('0' <= c && c <= '9')
+		d = c - '0';
+	else if('a' <= c && c <= 'f')
+		d = c - 'a' + 10;
+	else if('A' <= c && c <= 'F')
+		d = c - 'A' + 10;
+	if(d >= base)
+		return -1;
+	return d;
 }
 
 Pcb.canon(p: self ref Pcb): int
@@ -308,6 +312,7 @@ Pcb.canon(p: self ref Pcb): int
 			p.final = r;
 			return ++p.last;
 		}
+		return p.canon();	# nothing in it; a - may still follow
 	}
 	r := p.getc();
 	p.last = r;

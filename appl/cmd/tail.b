@@ -61,12 +61,26 @@ init(nil: ref Draw->Context, argv: list of string)
 		seekable = sys->seek(file,big 0,sys->SEEKSTART) == big 0 && stat.length > big 0;
 	}
 
-	if(!seekable && origin==END)
+	if(origin==END && count==0){
+		# nothing yet, and what is added after it with f
+		if(seekable)
+			tseek(big 0, Sys->SEEKEND);
+		else {
+			buf := array[BSize] of byte;
+			while(tread(buf, BSize) > 0)
+				;
+		}
+	}
+	else if(!seekable && origin==END)
 		keep();
 	else if(!seekable && origin==BEG)
 		skip();
 	else if(units==CHARS && origin==END){
-		tseek(big -count, Sys->SEEKEND);
+		# all of a file shorter than that
+		if(tseek(big 0, Sys->SEEKEND) <= big count)
+			tseek(big 0, Sys->SEEKSTART);
+		else
+			tseek(big -count, Sys->SEEKEND);
 		copy();
 	}
 	else if(units==CHARS && origin==BEG){
@@ -235,10 +249,12 @@ reverse()	# count backward and print tail of file
 			}
 	}
 	if(dir == FWD) {
-		if (n==0)
+		# length is where the last line found begins. Told by n, a
+		# newline that is a block's first byte gave the whole file
+		if (count > 0)
 			tseek(big 0 , sys->SEEKSTART);
 		else
-			tseek(pos+big n+big 1, sys->SEEKSTART);
+			tseek(pos+big length, sys->SEEKSTART);
 			
 		copy();
 	} else if(count > 0)
@@ -267,8 +283,9 @@ tread(buf: array of byte, n: int): int
 
 twrite(buf:array of byte)
 {
-	str1:= string buf;
-	if(bout.puts(str1)!=len str1)
+	# the bytes as they are: as a string, what is no UTF-8, and a
+	# character cut by the end of a read, were written changed
+	if(bout.write(buf, len buf) != len buf)
 		fatal("");
 }
 

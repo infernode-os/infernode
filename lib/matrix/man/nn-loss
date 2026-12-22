@@ -1,0 +1,41 @@
+NAME
+	nn-loss (service) - write a neural network's loss on each example of a file, again whenever the network or the file changes, and a status line with the mean and the greatest
+
+INTERFACE
+	service (MatrixService)
+
+PARAMETERS
+	net=<file>		the network, a name under the mount (needed)
+	in=<file>		the examples, a name under the mount (needed)
+	each=1			each output's squared error in place of the
+				one loss
+	every=<seconds>		how often to look at the two files (5)
+
+READS
+	<net>			a network, nn(6)
+	<in>			examples as nn(1) has them, of the network's
+				inputs and outputs
+
+WRITES
+	loss			a line for each example, in the file's order:
+				its loss (or with each=1 each output's squared
+				error), then "# name" where the example has
+				one; replaced whole
+	status			one line: "waiting for <net> and <in>",
+				"judged N examples mean M greatest G <name>"
+				(the name of the example with the greatest
+				loss), or "error: <why>"
+
+DESCRIPTION
+	A face on nn(2): the lines nn(1)'s nn/loss prints.  The mean
+	over examples the network was not fitted to says how good it
+	is; an example whose loss is far above the others' is unlike
+	what the network was fitted to.  It advises: nothing here
+	grants or refuses anything.  A watch on status or loss can
+	notify.
+
+EXAMPLE
+	service nn-loss /tmp/matrix net=nn-fit/net.nn in=take/new.ex
+
+SEE ALSO
+	nn-fit, take; nn(1), nn(2)

@@ -1,0 +1,4 @@
+run	"ls d | sort | sed 's/^/x /' | grep a"
+file d/a	""
+file d/b	""
+out	"x d/a\n"

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  InferNode's privacy manifest (App Store, required since May 2024).
+
+  Tracking: none. No advertising, analytics or developer-run server.
+
+  Required-reason APIs: the file-timestamp family only. devfs-posix.c
+  stats files to give the Inferno name space its dirs: mtime and atime,
+  shown by ls and the file managers (DDA9.1), for files in the app's
+  container (C617.1) and for files the user shares in from other apps
+  (3B52.1). Nothing else in emu/ or the bridges calls a listed API
+  (grep for mach_absolute_time, systemUptime, statfs, NSUserDefaults,
+  activeInputModes finds none). Add the reason here in the commit that
+  adds such a call.
+
+  Collected data types: none collected by the developer. What the user
+  sends to a model endpoint or another machine they choose is answered
+  in App Store Connect's App Privacy form (docs/store/app-store/listing.md).
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>DDA9.1</string>
+				<string>C617.1</string>
+				<string>3B52.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

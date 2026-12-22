@@ -1,0 +1,82 @@
+.TH NN 6
+.SH NAME
+nn \- neural network file
+.SH DESCRIPTION
+A network made by
+.IR nn (2)
+is kept as text.
+The first line is
+.IP
+.EX
+nn 1
+.EE
+.PP
+then
+.BI inputs " n"R,
+the number of values the network takes, and then its layers in
+order, each a line:
+.TP
+.BI dense " units act"
+.I Units
+units each joined to every value before.
+.TP
+.BI conv " h w c kh kw filters act"
+The values before as a grid
+.I h
+by
+.I w
+of
+.I c
+values, seen through a window
+.I kh
+by
+.IR kw .
+.TP
+.BI pool " h w c kh kw"
+The grid's tiles
+.I kh
+by
+.I kw
+averaged.
+.PP
+.I Act
+is what the layer does to its sums:
+.BR linear ,
+.BR tanh ,
+.BR relu ,
+.B sigmoid
+or (a dense layer only)
+.BR softmax .
+A dense layer or a convolution is followed by a line
+.B w
+and its weights, then a line
+.B b
+and its biases, as numbers separated by blanks or newlines, in the
+order
+.IR nn (2)
+keeps them in.
+Numbers are written with 17 significant digits, so a net read back
+is the net written, bit for bit.
+.PP
+Nothing else is in the file: not how the net was trained, nor what
+its inputs and outputs mean.
+.SH EXAMPLE
+A net of two inputs, three hidden units and one output:
+.IP
+.EX
+nn 1
+inputs 2
+dense 3 tanh
+w
+0.5 -1.2 0.3 0.8 0.1 -0.4
+b
+0 0 0
+dense 1 linear
+w
+1.5 -0.7 0.2
+b
+0.1
+.EE
+.SH SEE ALSO
+.IR nn (1),
+.IR nn (2)

@@ -1,0 +1,12 @@
+# a file of two members is both; the second was left out with nothing said
+run	"{echo -n one | gzip; echo -n two | gzip} | gunzip"
+out	"onetwo"
+status	ok
+# zeros after the end are a tape's padding
+run	"{echo -n one | gzip; cat z} | gunzip"
+file z	b"\0\0\0\0\0\0\0\0\0\0\0\0"
+out	"one"
+status	ok
+# what follows and is no member is said
+run	"{echo -n one | gzip; echo junk} | gunzip"
+status	fail

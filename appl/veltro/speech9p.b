@@ -16,7 +16,7 @@ implement Speech9p;
 #		say	write text: queued and spoken; read: speaking <text>
 #			or idle
 #		cancel	any write: stop speaking now, the queue dropped
-#		chime	start, stop, done, error: an earcon
+#		chime	start, stop, done, error, alarm: an earcon
 #		voices	the engine's voices
 #		ctl	engine <dir>, voice <v>, lang <l>, duplex half|full,
 #			agentmic off|on; read: the settings, whether the
@@ -345,7 +345,7 @@ serve(f: array of ref Sys->FileIO)
 			continue;
 		c := word(string data);
 		case c {
-		"start" or "stop" or "done" or "error" =>
+		"start" or "stop" or "done" or "error" or "alarm" =>
 			alt {
 			chimec <-= c =>
 				;
@@ -354,7 +354,7 @@ serve(f: array of ref Sys->FileIO)
 			}
 			wc <-= (len data, nil);
 		* =>
-			wc <-= (0, "chime is start, stop, done or error");
+			wc <-= (0, "chime is start, stop, done, error or alarm");
 		}
 
 	(off, nil, nil, rc) := <-voices.read =>
@@ -2040,6 +2040,9 @@ chimeproc()
 		"stop" =>	b = cat(beep(880.0, 70), beep(660.0, 90));
 		"done" =>	b = beep(880.0, 120);
 		"error" =>	b = cat(beep(330.0, 120), beep(262.0, 180));
+		"alarm" =>
+			for(i := 0; i < 3; i++)
+				b = cat(b, cat(beep(988.0, 110), beep(1319.0, 160)));
 		}
 		sys->write(fd, b, len b);
 	}

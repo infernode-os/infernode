@@ -915,6 +915,23 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 			gpsmnt = 1;
 		}
 	}
+	# /mnt/alarm — timers and alarms (alarmfs(4)): the alarm tool's, less
+	# event, which is for what sounds them.
+	alarmmnt := 0;
+	if(inlist("alarm", caps.tools)) {
+		(almok, nil) := sys->stat("/mnt/alarm");
+		if(almok >= 0 && !inlist("alarm", mntpaths)) {
+			mntpaths = "alarm" :: mntpaths;
+			alarmmnt = 1;
+		}
+	}
+	# /mnt/media — the host's volume and media keys (media(3)): the media
+	# tool's alone.
+	if(inlist("media", caps.tools)) {
+		(medok, nil) := sys->stat("/mnt/media");
+		if(medok >= 0 && !inlist("media", mntpaths))
+			mntpaths = "media" :: mntpaths;
+	}
 	# /mnt/speech — speech(4). Fixed-function: the say tool gets say and
 	# voices, the hear tool ask, which waits for the user to choose to speak
 	# and never opens the microphone itself. Never listen (everything the
@@ -1029,6 +1046,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 				verr := restrictvision(kind != Kcoord);
 				if(verr != nil)
 					return sys->sprint("restrict /mnt/vision: %s", verr);
+			}
+			if(alarmmnt) {
+				aerr := restrictdir("/mnt/alarm", "ctl" :: "new" :: "list" :: nil, 1);
+				if(aerr != nil)
+					return sys->sprint("restrict /mnt/alarm: %s", aerr);
 			}
 			# /mnt/gps sub-restriction: the read files only.
 			if(gpsmnt) {
@@ -2013,7 +2035,7 @@ needsui(tools: list of string): int
 
 needsphone(tools: list of string): int
 {
-	phone := "sms" :: "dial" :: "contacts" :: nil;
+	phone := "sms" :: "dial" :: "contacts" :: "call" :: nil;
 	for(; tools != nil; tools = tl tools)
 		if(inlist(hd tools, phone))
 			return 1;
@@ -2497,6 +2519,8 @@ fixedservicecontrolpath(path: string): int
 		path == "/n/git" || prefix(path, "/n/git/") ||
 		path == "/mnt/vision" || prefix(path, "/mnt/vision/") ||
 		path == "/mnt/gps" || prefix(path, "/mnt/gps/") ||
+		path == "/mnt/alarm" || prefix(path, "/mnt/alarm/") ||
+		path == "/mnt/media" || prefix(path, "/mnt/media/") ||
 		path == "/mnt/speech" || prefix(path, "/mnt/speech/") ||
 		path == "/mnt/web" || prefix(path, "/mnt/web/") ||
 		path == "/n/web" || prefix(path, "/n/web/") ||
@@ -2813,6 +2837,8 @@ emitmanifest(caps: ref Capabilities, fd: ref Sys->FD)
 		("/mnt/wsys", "Window Pictures", "ro"),
 		("/mnt/vision", "Vision Service", "rw"),
 		("/mnt/gps", "GPS Receiver", "ro"),
+		("/mnt/alarm", "Timers and Alarms", "rw"),
+		("/mnt/media", "Volume and Player", "rw"),
 		("/mnt/git", "Git", "rw"),
 		("/mnt/web", "Web Service", "rw"),
 		("/mnt/wiki", "Wiki Store", "rw"),

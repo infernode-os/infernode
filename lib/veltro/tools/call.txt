@@ -1,0 +1,9 @@
+call - answer or end the phone call in hand
+
+Usage:
+  call answer    answer the call that is ringing
+  call hangup    end the call, or turn away one that is ringing
+  call status    whether a call is ringing or active
+
+Only when the user asks for it. It does not say who is calling, and it
+places no call: that is dial.

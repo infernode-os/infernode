@@ -47,6 +47,12 @@ if {ftest -d '#f'} {
 	bind -a '#f' /phone >[2] /dev/null
 }
 
+# The host's volume and media keys (#Ω, media(3)), where it has them.
+if {cat '#Ω/volume' > /dev/null >[2] /dev/null} {
+	mkdir -p /mnt/media >[2] /dev/null
+	bind '#Ω' /mnt/media >[2] /dev/null
+}
+
 # ── Host filesystem + home directory (early — needed for overlays) ──
 # /n/local is the user-visible root of the host filesystem on every
 # platform. Wiring to get there differs (POSIX has a single root;

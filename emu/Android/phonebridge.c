@@ -1,32 +1,11 @@
 /*
- * phonebridge — Android stub.
+ * phonebridge — Android.
  *
- * Today: logging stub so the devphone namespace mounts cleanly on
- * Android builds (Termux, the SDL Activity APK) — Veltro tools / msg9p
- * plumbing can be exercised end-to-end against this stub, nothing real
- * goes over the air yet.
- *
- * INFR-182 fills in the real bodies, mapping to modern Android
- * telephony APIs (the original Hellaphone's RIL parcel impl in
- * Plan9-Archive/hellaphone is a structural reference, ~13 years old):
- *
- *   send_sms     → SmsManager.sendTextMessage (CALL_PHONE / SEND_SMS)
- *   inbound SMS  → ContentResolver observer on content://sms/inbox
- *                  (READ_SMS + RECEIVE_SMS). The observer callback
- *                  formats the canonical wire record and calls
- *                  phonebridge_post_sms(line, len) — devphone fans
- *                  it out to every open reader of /phone/sms.
- *   dial         → TelecomManager.placeCall (CALL_PHONE)
- *   answer / hangup → TelecomManager.acceptRingingCall /
- *                  endCall (ANSWER_PHONE_CALLS, API 26+)
- *   call events  → TelephonyManager TelephonyCallback for
- *                  STATE_RINGING / STATE_OFFHOOK / STATE_IDLE;
- *                  callback formats and calls
- *                  phonebridge_post_call_event().
- *
- * Wiring lives in android-app/.../InfernodeService.kt (the existing
- * JNI surface — see the SDL Activity's JNI bridge for the pattern;
- * INFR-182 documents the two options [direct JNI vs unix socket]).
+ * Texts and calls go to InfernodePhoneBridge.kt (send, dial) and
+ * InfernodeMediaBridge.kt (answer, hang up, the call in hand, waking the
+ * phone; by mediabridge_ask).  Texts come from InfernodeSmsReceiver.kt
+ * while InferNode is the phone's assistant app.  The address book and the
+ * signal are not wired (INFR-182).
  */
 
 #include <stdio.h>
@@ -34,6 +13,9 @@
 #include <string.h>
 #include <jni.h>
 #include "phonebridge.h"
+
+/* mediabridge.c: a request of the app, its answer or why not in buf */
+extern int	mediabridge_ask(const char *op, const char *arg, char *buf, int n);
 
 /* Owns the JavaVM* used by both the JNI bridge and our dial path.
  * jni-emu.c (built into libemu.so) extern-declares this and assigns
@@ -173,22 +155,23 @@ android_dial(const char *number, char *err, int errlen)
 void
 phonebridge_init(void)
 {
-	fprintf(stderr, "phone: bridge=Android-stub (Telephony not yet wired — INFR-182)\n");
+	fprintf(stderr, "phone: bridge=Android\n");
 }
 
 int
 phonebridge_ctl(const char *verb, const char *rest, char *err, int errlen)
 {
-	fprintf(stderr, "phone: Android ctl %s%s%s (stub)\n",
-		verb ? verb : "", rest ? " " : "", rest ? rest : "");
-	(void)err; (void)errlen;
-	return 0;
+	/* "wake <seconds since the epoch>|0": be awake then (alarmfs(4)) */
+	if(verb != NULL && strcmp(verb, "wake") == 0)
+		return mediabridge_ask("wake", rest ? rest : "", err, errlen) < 0 ? -1 : 0;
+	snprintf(err, errlen, "phone_ctl: unknown verb '%s'", verb ? verb : "");
+	return -1;
 }
 
 int
 phonebridge_ctl_status(char *buf, int buflen)
 {
-	return snprintf(buf, buflen, "stub (Telephony not wired)\n");
+	return mediabridge_ask("wakes", "", buf, buflen);
 }
 
 /*
@@ -359,6 +342,21 @@ Java_io_infernode_InfernodePhoneBridge_postSms(JNIEnv *env, jclass cls,
 	free(bytes);
 }
 
+/* a call begun, answered or ended: "<state> - <iso-ts>\n" */
+JNIEXPORT void JNICALL
+Java_io_infernode_InfernodePhoneBridge_postCall(JNIEnv *env, jclass cls, jstring jrecord)
+{
+	char *bytes;
+	int n;
+
+	(void)cls;
+	if(jrecord == NULL || (bytes = jstrutf8(env, jrecord, &n)) == NULL)
+		return;
+	if(n > 0)
+		phonebridge_post_call_event(bytes, n);
+	free(bytes);
+}
+
 /* Inbound paths land via phonebridge_post_sms / phonebridge_post_call_event
  * once INFR-182 wires the ContentObserver + TelephonyCallback through the
  * JNI surface. Stub does nothing — readers of /phone/sms and /phone/phone
@@ -367,9 +365,6 @@ Java_io_infernode_InfernodePhoneBridge_postSms(JNIEnv *env, jclass cls,
 int
 phonebridge_phone_ctl(const char *verb, const char *rest, char *err, int errlen)
 {
-	/* INFR-201: dial is the only verb wired today. answer / hangup
-	 * need TelecomManager.acceptRingingCall + endCall (API 26+,
-	 * ANSWER_PHONE_CALLS perm) and live with the rest of INFR-182. */
 	if(verb != NULL && strcmp(verb, "dial") == 0){
 		if(rest == NULL || rest[0] == 0){
 			snprintf(err, errlen, "phone: dial: missing number");
@@ -378,6 +373,8 @@ phonebridge_phone_ctl(const char *verb, const char *rest, char *err, int errlen)
 		fprintf(stderr, "phone: Android dial %s\n", rest);
 		return android_dial(rest, err, errlen);
 	}
+	if(verb != NULL && (strcmp(verb, "answer") == 0 || strcmp(verb, "hangup") == 0))
+		return mediabridge_ask("call", verb, err, errlen) < 0 ? -1 : 0;
 	/*
 	 * Everything else is refused with its reason, as iOS refuses: a
 	 * write that "succeeds" with nothing done is worse than an error
@@ -390,9 +387,6 @@ phonebridge_phone_ctl(const char *verb, const char *rest, char *err, int errlen)
 		snprintf(err, errlen,
 			"Android: tones in a call are sent by the default phone app "
 			"(an InCallService); use its keypad");
-	else if(verb != NULL && (strcmp(verb, "answer") == 0 || strcmp(verb, "hangup") == 0))
-		snprintf(err, errlen,
-			"Android: %s is not wired yet (INFR-182); use the call screen", verb);
 	else
 		snprintf(err, errlen, "phone_ctl: unknown verb %s", verb ? verb : "");
 	return -1;
@@ -407,14 +401,14 @@ phonebridge_signal(void)
 int
 phonebridge_status(char *buf, int buflen)
 {
-	return snprintf(buf, buflen, "Android stub — Telephony not wired (INFR-182)\n");
+	return snprintf(buf, buflen, "Android: calls; texts while InferNode is the phone's assistant app\n");
 }
 
 int
 phonebridge_calls(char *buf, int buflen)
 {
-	(void)buf; (void)buflen;
-	return 0;
+	/* "<state>\t<remote>\t<since>\t<id>", as iOS; who is calling is not known here */
+	return mediabridge_ask("calls", "", buf, buflen);
 }
 
 int

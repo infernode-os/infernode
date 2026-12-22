@@ -43,6 +43,8 @@
       no-ops, which is the expected outcome on a tablet etc.
     -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- /phone/phone's "answer" and "hangup" (InfernodeMediaBridge) -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
 
     <!--
       SEND_SMS — INFR-182 SMS send slice. Lets `/phone/sms` "send"
@@ -231,6 +233,9 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <!-- Android waking the app for an alarm of alarmfs(4) -->
+        <receiver android:name=".InfernodeWakeReceiver" android:exported="false" />
 
     </application>
 

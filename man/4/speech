@@ -138,9 +138,10 @@ Any write stops speech now: what is playing and what is queued.
 .B chime
 .BR start ,
 .BR stop ,
-.B done
+.BR done ,
+.B error
 or
-.BR error :
+.BR alarm :
 a short sound, made here, as a stream with the role
 .BR tone .
 .B Speech9p

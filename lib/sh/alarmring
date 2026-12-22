@@ -1,0 +1,64 @@
+#!/dis/sh.dis
+#
+# alarmring — sound the alarms of alarmfs(4) as they come due: a chime
+# and the alarm's words, by speech9p(4), again and again until it is done
+# (echo done > /mnt/alarm/ctl) or cancelled, or for a minute and a half;
+# it is then left in the list, due.  With nothing to say it, a tone on
+# /dev/audio (tone(1)).
+#
+# On a phone it sounds at the phone's alarm volume, where that is louder
+# than the media volume InferNode's sound has, which is put back after
+# unless it was changed meanwhile.
+#
+# It only reads /mnt/alarm/event: another program may tell the user in
+# another way, beside this or instead.  The words are what somebody
+# wrote: an argument here, never a command.
+#
+load std expr
+
+# a volume of media(3), or nothing
+fn level {
+	what=$1
+	getlines {(s n)=${split ' ' $line}; if {~ $s $what} {echo $n}} < /mnt/media/volume >[2] /dev/null
+}
+
+fn isdue {
+	grep -s '^'^$1^' [0-9]+ -?[0-9]+ due' /mnt/alarm/list >[2] /dev/null
+}
+
+fn sound {
+	if {ftest -e /mnt/speech/chime} {
+		echo alarm > /mnt/speech/chime
+	} {
+		tone -s 1 both 880
+	}
+}
+
+fn ring {
+	(id due late words)=$*
+	text=$"words
+	if {~ $text ''} {text='Your alarm.'}
+	if {! ~ ${expr $late 90 gt} 0} {
+		text=$text^', due '^${expr $late 60 /}^' minutes ago.'
+	}
+	was=`{level media}
+	loud=`{level alarm}
+	raised=0
+	if {! ~ $#was 0 && ! ~ $#loud 0 && ! ~ ${expr $loud $was gt} 0} {
+		echo media $loud > /mnt/media/volume
+		raised=`{level media}
+	}
+	# said at once, then every fourth time
+	for i in 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 0 1 2 3 {
+		if {isdue $id} {
+			sound
+			if {~ $i 0 && ftest -e /mnt/speech/say} {echo $text > /mnt/speech/say}
+			sleep 4
+		}
+	}
+	if {! ~ $raised 0 && ~ `{level media} $raised} {
+		echo media $was > /mnt/media/volume
+	}
+}
+
+getlines {ring ${split ' ' $line} >[2] /dev/null &} < /mnt/alarm/event

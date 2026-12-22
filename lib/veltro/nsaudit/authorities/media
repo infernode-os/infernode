@@ -1,0 +1,4 @@
+tool=media
+	description='The volume of the host and its media keys, by media(3) at /mnt/media'
+	authorities='reads_fs writes_fs'
+	notes='Writes only /mnt/media/volume and ctl: loudness, and play, pause, next, previous, stop. Reads no title or player name. Undone by the opposite command.'

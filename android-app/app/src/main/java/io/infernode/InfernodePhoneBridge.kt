@@ -191,6 +191,10 @@ object InfernodePhoneBridge {
     @JvmStatic
     external fun postSms(record: String)
 
+    /** A call begun, answered or ended, to every reader of /phone/phone. */
+    @JvmStatic
+    external fun postCall(record: String)
+
     init {
         // libemu.so is loaded by SDLActivity.loadLibraries() during the
         // Activity bring-up, before InfernodePhoneBridge.attach() runs.

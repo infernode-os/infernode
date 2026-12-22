@@ -1,0 +1,164 @@
+.TH ALARMFS 4
+.SH NAME
+alarmfs, alarmring \- timers and one-off alarms as files
+.SH SYNOPSIS
+.B alarmfs
+[
+.B -S
+] [
+.B -m
+.I mountpoint
+] [
+.B -s
+.I spec
+] [
+.B -f
+.I file
+] [
+.B -w
+.I wakefile
+]
+.PP
+.B sh /lib/sh/alarmring
+.SH DESCRIPTION
+.I Alarmfs
+keeps alarms that sound once and serves them, by default at
+.BR /mnt/alarm .
+It keeps the time and makes no sound: what reads
+.B event
+does that.
+What repeats, and what belongs in a diary, is
+.IR calendar9p (4)'s.
+.TP
+.B new
+An alarm is written,
+.IR "when words" ,
+and the next read of the same open gives its line, as
+.B list
+has it.
+.I When
+is
+.BR +10m ,
+.B +1h30m
+or
+.B +45s
+from now (units
+.BR d ,
+.BR h ,
+.B m
+and
+.BR s );
+.B 17:00
+or
+.BR 17:00:30 ,
+the next there is; or
+.BR 2026-12-23T09:00 ,
+local time, at most a year away.
+The
+.I words
+are the user's, and may be none.
+.TP
+.B ctl
+.BI add " when words"
+as
+.BR new ;
+.BI cancel " id"
+or
+.BR "cancel all" ;
+.B done
+takes away those that have come due: heard.
+.TP
+.B list
+A line an alarm, the soonest first:
+.IP
+.EX
+3 1766412000 595 set tea
+.EE
+.IP
+its number, when it is due in seconds since the epoch, the seconds left
+(less than none once it has come due),
+.B set
+or
+.BR due ,
+and its words.
+.TP
+.B event
+A read waits for an alarm to come due and gives
+.IP
+.EX
+3 1766412000 0 tea
+.EE
+.IP
+its number, when it was due, how many seconds late this is, and its
+words.
+Every open has each alarm that comes due while it is open; one that
+comes due while nobody has it open waits for the first that does.
+.PP
+An alarm that has come due stays in the list, due, until it is done or
+cancelled.
+.PP
+The alarms are kept in
+.IR file ,
+by default
+.BR $home/lib/alarms ,
+and outlive a restart.
+One that came due meanwhile, or had and was not done, is told at once,
+late.
+.PP
+The files are also posted as
+.B #salarm/fs
+.RI ( post9p (2));
+.B -s
+names another
+.IR spec ,
+.B -S
+none.
+.PP
+With
+.BR -w ,
+.I wakefile
+is told when the machine must be awake for the next alarm:
+.BI "wake " seconds
+since the epoch, or
+.B "wake 0"
+when there is none.
+A phone's
+.B /phone/ctl
+takes it, and a session on a phone gives it.
+.PP
+.I Alarmring
+sounds them: the
+.B alarm
+chime and the words, by
+.IR speech9p (4),
+every four seconds for a minute and a half or until the alarm is done or
+cancelled; with no speech, a tone
+.RI ( tone (1)).
+Where the host has
+.IR media (3)
+and its alarm volume is louder than its media volume, it sounds at
+that, and puts the other back.
+A session starts both.
+There is nothing to set, and so no panel in
+.IR wm-settings (1):
+its loudness is the phone's own alarm volume.
+.SH EXAMPLES
+.EX
+; echo add +10m Your tea is ready. > /mnt/alarm/ctl
+; cat /mnt/alarm/list
+1 1766412000 598 set Your tea is ready.
+; echo done > /mnt/alarm/ctl
+.EE
+.SH SOURCE
+.B /appl/cmd/alarmfs.b
+.br
+.B /lib/sh/alarmring
+.SH BUGS
+An alarm is as punctual as the machine is awake: a computer that sleeps
+sounds it, late, when it wakes.
+An Android phone is kept awake for it; one switched off, or with
+InferNode closed, sounds nothing until InferNode is started.
+.SH SEE ALSO
+.IR media (3),
+.IR calendar9p (4),
+.IR speech9p (4)

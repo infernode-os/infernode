@@ -53,6 +53,7 @@ dis/acme/util.dis
 dis/acme/wind.dis
 dis/acme/xfid.dis
 dis/acmeevent.dis
+dis/alarmfs.dis
 dis/ar.dis
 dis/archfs.dis
 dis/audiotone.dis
@@ -1130,8 +1131,10 @@ dis/veltro/speech9p.dis
 dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
+dis/veltro/tools/alarm.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/calendar.dis
+dis/veltro/tools/call.dis
 dis/veltro/tools/charon.dis
 dis/veltro/tools/contacts.dis
 dis/veltro/tools/dial.dis
@@ -1155,6 +1158,7 @@ dis/veltro/tools/list.dis
 dis/veltro/tools/mail.dis
 dis/veltro/tools/man.dis
 dis/veltro/tools/matrix.dis
+dis/veltro/tools/media.dis
 dis/veltro/tools/memory.dis
 dis/veltro/tools/mount.dis
 dis/veltro/tools/payfetch.dis

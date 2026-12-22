@@ -132,6 +132,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `Θ` | sensor (hosted) |  |  |  | in use | the phone's sensors that are not a position (sensor(3)): compass, barometer, motion, power. No ASCII letter is free in all three |
 | `Σ` |  |  |  | sign | free here | Inferno's sign (man/3/sign, no source here) |
 | `Φ` |  |  | mii |  | free here |  |
+| `Ω` | media (hosted) |  |  |  | in use | the host's volume and media keys (media(3), #1492); free in all three |
 | `Ψ` | codec (hosted) |  |  |  | in use | codec(3), the host's video hardware (#1345); free in all three |
 | `κ` |  | kbmap |  |  | free here |  |
 | `λ` |  |  | loopback |  | free here |  |

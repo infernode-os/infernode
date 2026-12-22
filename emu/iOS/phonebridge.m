@@ -326,10 +326,9 @@ phonebridge_send_sms(const char *number, const char *body, char *err, int errlen
 int
 phonebridge_ctl(const char *verb, const char *rest, char *err, int errlen)
 {
-	fprintf(stderr, "phone: iOS ctl %s%s%s (stub)\n",
-		verb ? verb : "", rest ? " " : "", rest ? rest : "");
-	(void)err; (void)errlen;
-	return 0;
+	(void)rest;
+	snprintf(err, errlen, "phone_ctl: unknown verb '%s'", verb ? verb : "");
+	return -1;
 }
 
 int

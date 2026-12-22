@@ -98,6 +98,7 @@ TARG=\
 	gettar.dis\
 	gif2bit.dis\
 	gpsfs.dis\
+	alarmfs.dis\
 	sdrfs.dis\
 	llmctl9p.dis\
 	llmsrv.dis\

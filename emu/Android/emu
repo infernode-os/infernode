@@ -26,6 +26,7 @@ dev
 	phone	phonebridge
 	location	locationbridge
 	sensor	sensorbridge
+	media	mediabridge
 	video	videobridge
 	codec	codecbridge-mc
 	speech

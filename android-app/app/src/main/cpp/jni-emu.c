@@ -53,6 +53,7 @@ extern void phonebridge_jni_init(JNIEnv *env);
 /* emu/Android/locationbridge.c: the same, for InfernodeLocationBridge (#o). */
 extern void biobridge_jni_init(JNIEnv *env);
 extern void sensorbridge_jni_init(JNIEnv *env);
+extern void mediabridge_jni_init(JNIEnv *env);
 extern void videobridge_jni_init(JNIEnv *env);
 extern void locationbridge_jni_init(JNIEnv *env);
 /* emu/Android/netbridge.c: the cellular network for #I1 (InfernodeNetBridge). */
@@ -335,6 +336,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 		phonebridge_jni_init(env);
 		biobridge_jni_init(env);
 		sensorbridge_jni_init(env);
+		mediabridge_jni_init(env);
 		videobridge_jni_init(env);
 		locationbridge_jni_init(env);
 		netbridge_jni_init(env);

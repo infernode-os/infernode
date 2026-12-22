@@ -1,0 +1,18 @@
+media - the phone's volume, and its player
+
+Turns the phone up or down, and plays, pauses or skips what it plays, by
+the files at /mnt/media (media(3)).
+
+Usage:
+  media volume                      every stream's level, 0 to 100
+  media volume <stream> <change>    a level (40), a change (+15, -15), mute or unmute
+  media play|pause|next|previous|stop
+  media playing                     whether anything plays
+
+Streams: media (music, video, and what you say), ring, call, alarm,
+notification. "Turn it down" with nothing named is media -15.
+
+Examples:
+  media volume media -15
+  media volume ring mute
+  media pause

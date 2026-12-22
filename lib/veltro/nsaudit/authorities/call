@@ -1,0 +1,5 @@
+tool=call
+	description='Answer or end the phone call in hand, by /phone/phone, and say whether there is one'
+	authorities='reads_fs writes_fs'
+	irreversible='writes_fs'
+	notes='Writes only the words answer and hangup to /phone/phone; it cannot place a call (dial, which the user must allow). Answering opens the line to the caller. Does not say who is calling.'

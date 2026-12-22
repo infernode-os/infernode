@@ -168,6 +168,8 @@ There is no single guide yet; the manual pages are the reference.
 | [layerfs(4)](../man/4/layerfs) | What is drawn over a video, composed by the name space |
 | [post(1)](../man/1/post) | A mounted directory offered to other name spaces and Dis VMs |
 | [gpsfs(4)](../man/4/gpsfs), [wm-road(1)](../man/1/wm-road), [timesync(8)](../man/8/timesync) | GPS, AIS and ADS-B as files at `/mnt/gps`, a moving map, the GPS as a clock |
+| [alarmfs(4)](../man/4/alarmfs) | Timers and one-off alarms as files at `/mnt/alarm`; `/lib/sh/alarmring` sounds them |
+| [media(3)](../man/3/media) | A phone's own volume and media keys as files at `/mnt/media` |
 | [SDR.md](SDR.md), [sdrfs(4)](../man/4/sdrfs), [sdr(1)](../man/1/sdr) | An RTL-SDR as files at `/mnt/sdr`, FM and AM demodulation |
 | [ns2mmd(1)](../man/1/ns2mmd) | The machines a name space reaches, drawn from it as a Mermaid flowchart |
 

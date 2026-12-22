@@ -421,6 +421,13 @@ if {ftest -f '#o/status'} {
 	}
 }
 
+# Timers and one-off alarms — alarmfs(4) at /mnt/alarm, sounded by
+# /lib/sh/alarmring; those of the last session are kept.
+mkdir -p $home/lib >[2] /dev/null
+wake=()
+if {ftest -f /phone/ctl} {wake=(-w /phone/ctl)}
+alarmfs $wake >[2] /tmp/alarmfs.log && {sh /lib/sh/alarmring >[2] /tmp/alarmring.log &}
+
 # Calendar reminders — bridge /mnt/cal/alerts into /mnt/msg via the generic
 # 9P event source. Lines calendar9p prefixes with '!' (imminent start) become
 # FURGENT so msg9p triages them as preempt.  ninepsrc reads only under /n

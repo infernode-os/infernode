@@ -1,0 +1,4 @@
+tool=alarm
+	description='Timers and one-off alarms, by alarmfs(4) at /mnt/alarm'
+	authorities='reads_fs writes_fs'
+	notes='Writes only /mnt/alarm/new and ctl: an alarm set, cancelled or stopped. Its words are said aloud by /lib/sh/alarmring when due, and are never run as a command.'

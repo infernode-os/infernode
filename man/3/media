@@ -1,0 +1,92 @@
+.TH MEDIA 3
+.SH NAME
+media \- the host's volume and media keys
+.SH SYNOPSIS
+.EX
+bind '#Ω' /mnt/media
+
+/mnt/media/volume
+/mnt/media/playing
+/mnt/media/ctl
+.EE
+.SH DESCRIPTION
+The media device serves the volume of the machine the emulator runs on,
+and the keys a headset has for its player.
+InferNode's own mixer is
+.IR audio (3)'s.
+.TP
+.B volume
+A line a stream, its name and its level, 0 to 100:
+.IP
+.EX
+media 40
+ring 60
+call 50
+alarm 70
+notification 60
+.EE
+.IP
+Written, a line changes one:
+.BI media " n"
+sets it,
+.BI "media +" n
+and
+.BI "media -" n
+change it, and
+.B media mute
+and
+.B media unmute
+silence it and bring it back.
+A phone has few steps (often 15 for
+.BR media ):
+a level is the nearest it has, a change is at least one step, and only
+0 is silence.
+A write fails if the phone did not take it, as it may not while its
+owner has asked not to be disturbed.
+.TP
+.B playing
+.B playing
+if anything on the machine sounds as music does, InferNode among them;
+otherwise
+.BR stopped .
+.TP
+.B ctl
+write-only:
+.BR play ,
+.BR pause ,
+.BR next ,
+.B previous
+or
+.BR stop .
+The host gives the key to the player it would give a headset's to: the
+one playing, or the last that did.
+That a key was given is all a write says; whether there was a player to
+take it,
+.B playing
+may show.
+.PP
+Android has them all.
+Elsewhere, the device absent or each file refused with the reason.
+For tests,
+.B $INFERNODE_MEDIA_FAKE
+set to a level when the emulator starts gives a
+.B media
+at that level, a
+.B ring
+at 50, an
+.B alarm
+at 60, and a player.
+.SH EXAMPLES
+.EX
+; echo media 20 > /mnt/media/volume
+; echo pause > /mnt/media/ctl
+.EE
+.SH SOURCE
+.B /emu/port/devmedia.c
+.br
+.B /emu/port/mediabridge-stub.c
+.br
+.B /emu/Android/mediabridge.c
+.SH SEE ALSO
+.IR audio (3),
+.IR sensor (3)

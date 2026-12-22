@@ -26,6 +26,7 @@ dev
 	tfa	fido2bridge
 	location	locationbridge-stub
 	sensor	sensorbridge-stub
+	media	mediabridge-stub
 	video	videobridge-stub
 	codec	codecbridge-stub
 	speech

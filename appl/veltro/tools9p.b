@@ -208,6 +208,10 @@ TOOL_PATHS := array[] of {
 	("charon",    "/dis/veltro/tools/charon.dis"),
 	# Where this machine is (requires gpsfs at /mnt/gps; read only)
 	("gps",     "/dis/veltro/tools/gps.dis"),
+	# Timers and one-off alarms (requires alarmfs at /mnt/alarm)
+	("alarm",   "/dis/veltro/tools/alarm.dis"),
+	# The host's volume and media keys (requires media(3) at /mnt/media)
+	("media",   "/dis/veltro/tools/media.dis"),
 	# Speech tools (require /mnt/speech via speech9p)
 	("say",     "/dis/veltro/tools/say.dis"),
 	("hear",    "/dis/veltro/tools/hear.dis"),
@@ -246,6 +250,7 @@ TOOL_PATHS := array[] of {
 	("sms",      "/dis/veltro/tools/sms.dis"),
 	("dial",     "/dis/veltro/tools/dial.dis"),
 	("contacts", "/dis/veltro/tools/contacts.dis"),
+	("call",     "/dis/veltro/tools/call.dis"),
 };
 
 # Built here and not offered: http dials any host and method, which the
@@ -1685,6 +1690,9 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: s
 		# gpsfs mounted where tools9p was started, or posted
 		if(sys->stat("/mnt/gps/position").t0 < 0)
 			mountposted("#sgps/fs", "/mnt/gps");
+	"alarm" =>
+		if(sys->stat("/mnt/alarm/list").t0 < 0)
+			mountposted("#salarm/fs", "/mnt/alarm");
 	}
 	# Exec opens only its own wait descriptor inside the trusted wrapper, then
 	# applies NODEVS before parsing or running model-supplied shell text.

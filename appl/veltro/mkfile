@@ -60,6 +60,9 @@ TOOLS=\
     tools/browse.dis\
     tools/charon.dis\
     tools/gps.dis\
+    tools/media.dis\
+    tools/alarm.dis\
+    tools/call.dis\
     tools/vision.dis\
     tools/fractal.dis\
     tools/task.dis\
@@ -224,6 +227,15 @@ tools/charon.dis: tools/charon.b tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/
 	limbo $LIMBOFLAGS -gw -o tools/charon.dis tools/charon.b
 
 # GPS tool
+tools/alarm.dis: tools/alarm.b tool.m $MODDIR/daytime.m $MODDIR/draw.m $MODDIR/sys.m
+	limbo $LIMBOFLAGS -gw -o tools/alarm.dis tools/alarm.b
+
+tools/media.dis: tools/media.b tool.m $MODDIR/draw.m $MODDIR/sys.m
+	limbo $LIMBOFLAGS -gw -o tools/media.dis tools/media.b
+
+tools/call.dis: tools/call.b tool.m $MODDIR/draw.m $MODDIR/sys.m
+	limbo $LIMBOFLAGS -gw -o tools/call.dis tools/call.b
+
 tools/gps.dis: tools/gps.b tool.m $MODDIR/draw.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/gps.dis tools/gps.b
 

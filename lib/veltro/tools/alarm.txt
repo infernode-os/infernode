@@ -1,0 +1,17 @@
+alarm - timers, alarms and reminders that sound once
+
+Usage:
+  alarm set <when> [words]    when: +10m, +1h30m, +45s; 17:00 (the next);
+                              2026-12-23T09:00 (local time)
+  alarm list                  those set, and those sounding
+  alarm cancel <id>|all
+  alarm stop                  silence what is sounding
+
+The words are said aloud when it is due, so write them as said to the
+user: "Your tea is ready." Sounds once, on this machine; what belongs in
+a diary is the calendar's.
+
+Examples:
+  alarm set +10m Your tea is ready.
+  alarm set 07:00 Good morning.
+  alarm stop

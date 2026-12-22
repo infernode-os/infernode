@@ -161,6 +161,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         InfernodeBiometric.attach(this)
         InfernodeSensorBridge.attach(this)
         InfernodeVideoBridge.attach(this)
+        InfernodeMediaBridge.attach(this)
         super.onCreate(savedInstanceState)
         // Serving on while the phone is locked: InfernodeService.
         InfernodeService.start(this)
@@ -286,6 +287,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         val wanted = arrayOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CALL_PHONE,
+            Manifest.permission.ANSWER_PHONE_CALLS,
         ) + sms + arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,

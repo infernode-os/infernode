@@ -159,6 +159,27 @@ LENPROPS = ('width height min-width min-height max-width max-height margin margi
 	'border-top-left-radius translate perspective inset-inline-start').split()
 COLORPROPS = 'color background-color border-color outline-color text-decoration-color caret-color accent-color'.split()
 
+# What the engine itself knows, from its source, so that what is added to
+# it is ground without this file being told: the words its style system
+# matches (properties and keywords are not told apart: each is tried as
+# both, and either may be refused), and the names its DOM has
+ENGINEWORDS = None
+def engine():
+	global ENGINEWORDS
+	if ENGINEWORDS is None:
+		words, names = set(), set()
+		s = open(os.path.join(ROOT, 'appl/lib/web/style.b'), encoding='utf-8', errors='replace').read()
+		for m in re.finditer(r'^\s*((?:"[a-z-]+"\s*(?:or\s*)?)+)=>', s, re.M):
+			words |= set(re.findall(r'"([a-z-]+)"', m.group(1)))
+		s = open(os.path.join(ROOT, 'lib/js/dom.js'), encoding='utf-8', errors='replace').read()
+		for m in re.finditer(r'^\s*(?:get |set |)([a-zA-Z]\w+)\([^)]*\)\s*\{', s, re.M):
+			names.add(m.group(1))
+		names -= set('if for while switch function constructor catch'.split())
+		words = sorted(words)
+		props = [w for w in words if '-' in w or w in LENPROPS or w in CSSPROPS]
+		ENGINEWORDS = (props, words, sorted(names))
+	return ENGINEWORDS
+
 class Gen:
 	def __init__(self, seed, assets):
 		self.r = random.Random(seed)
@@ -225,7 +246,27 @@ class Gen:
 			return ' '.join(self.pick(['1fr', '100px', 'auto', '[a] 10%', 'min-content', 'minmax(auto, 2fr)', '0fr', '1e9fr', 'subgrid', '[b]']) for _ in range(self.r.randint(1, 7)))
 		return self.pick(['none', 'masonry', '"a b" "c d"', '"a a" "a ."', '"a b" "b a"', 'subgrid'])
 
+	def engdecl(self):
+		"""a property the engine has, with what it may or may not take"""
+		(props, words, _) = engine()
+		p = self.pick(props)
+		v = []
+		for _ in range(self.r.choice([1, 1, 1, 1, 2, 2, 3, 5])):
+			k = self.r.random()
+			if k < 0.5:
+				v.append(self.pick(words))
+			elif k < 0.8:
+				v.append(self.length())
+			else:
+				v.append(self.pick(['red', '#1234', '/', ',', '"x"', 'url(i0.png)', 'span 3', 'a', '--a', 'var(--a)', 'subgrid', 'repeat(auto-fill, 10px)', 'repeat(3, [x] 1fr)', 'minmax(0, 1fr)',
+					'counter(a)', 'attr(id)', 'calc(1px * 1e9)', 'min(1px, 50%)', 'clamp(1px, 5%, 2em)', 'linear-gradient(red, blue)', 'conic-gradient(red 0deg, blue 1e9deg)', 'color-mix(in srgb, red, blue)',
+					'anchor(--x bottom)', 'fit-content(20px)', 'shape(from 0 0, line to 50% 50%)', 'image-set("i0.png" 2x)', 'env(x, 1px)']))
+		return '%s: %s' % (p, ' '.join(v))
+
 	def decl(self):
+		k = self.r.random()
+		if k < 0.25:
+			return self.engdecl()
 		k = self.r.random()
 		if k < 0.32:
 			p = self.pick(list(CSSPROPS))
@@ -530,8 +571,19 @@ class Gen:
 	def script(self):
 		lines = ['function el() { var a = document.querySelectorAll("*"); return a[Math.floor(Math.random() * a.length)] || document.body; }']
 		for _ in range(self.r.randint(1, 30)):
-			lines.append(self.stmt0())
+			lines.append(self.engstmt() if self.r.random() < 0.3 else self.stmt0())
 		return '\n'.join(lines)
+
+	def engstmt(self):
+		"""something the engine's DOM has, called or set on something"""
+		names = engine()[2]
+		o = self.pick(['el()', 'el()', 'el()', 'document', 'window', 'document.body', 'el().style', 'el().firstChild', 'el().parentNode', 'getSelection()', 'document.createRange()',
+			'document.styleSheets[0]', 'el().classList', 'el().attributes', 'el().childNodes', 'location', 'history', 'new DOMParser()', 'el().shadowRoot', 'el().attachShadow({mode: "open"})', 'document.createTreeWalker(document)'])
+		arg = lambda: self.pick(['el()', 'el().firstChild', 'null', 'undefined', '0', '-1', '1e9', '"x"', '"div"', '"i1"', '{}', '[]', 'true', 'document', 'function(){ el().remove(); }', '"<p>x<b>y"', 'document.createTextNode("t")', '"beforeend"', 'NaN'])
+		n = self.pick(names)
+		if self.r.random() < 0.75:
+			return 'try { %s.%s(%s); } catch(e) {}' % (o, n, ', '.join(arg() for _ in range(self.r.randint(0, 4))))
+		return 'try { %s.%s%s; } catch(e) {}' % (o, n, self.pick(['', ' = ' + arg()]))
 
 	def mangle(self, s):
 		# a few byte-level changes to text
@@ -630,9 +682,31 @@ def seedfiles():
 			for f in fn:
 				if f.endswith(('.html', '.htm', '.svg', '.xhtml')):
 					pages.append(os.path.join(dp, f))
+	pages.sort()
+	# web-platform-tests' own (tools/ref/wpt-fetch.sh) where they are:
+	# each is made to reach one part of the engine
+	global WPTPAGES
+	for dp, dn, fn in os.walk(os.path.join(ROOT, 'tmp', 'wptsrc')):
+		for f in fn:
+			if f.endswith(('.html', '.htm', '.xht', '.svg')):
+				WPTPAGES.append(os.path.join(dp, f))
+	WPTPAGES.sort()
+	# and sites' pages, as tools/ref/mirror.py kept them
+	for dp, dn, fn in os.walk(os.path.join(ROOT, 'tmp', 'mirror')):
+		for f in fn:
+			p = os.path.join(dp, f)
+			try:
+				b = open(p, 'rb').read(400).lower()
+			except OSError:
+				continue
+			if (b'<!doctype html' in b or b'<html' in b) and os.path.getsize(p) < 600000:
+				SITEPAGES.append(p)
+	SITEPAGES.sort()
 	return sorted(imgs), sorted(fonts)[:40], sorted(pages)
 
 SEEDS = None
+WPTPAGES = []
+SITEPAGES = []
 
 def makecase(seed, d):
 	global SEEDS
@@ -671,10 +745,18 @@ def makecase(seed, d):
 	open(os.path.join(d, 's.js'), 'w').write(g.script())
 	open(os.path.join(d, 'frame.html'), 'w').write(Gen(seed + 1, assets).page() if r.random() < 0.7 else '<iframe src="frame.html"></iframe><iframe src="index.html"></iframe>')
 	k = r.random()
-	if k < 0.25 and pages:
-		# a test page of the tree's, changed
+	if k < 0.45 and pages:
+		# a test page of the tree's, or of web-platform-tests, or a
+		# site's, changed
 		src = r.choice(pages)
+		if k < 0.25 and WPTPAGES:
+			src = r.choice(WPTPAGES)
+		elif k < 0.30 and SITEPAGES:
+			src = r.choice(SITEPAGES)
 		text = open(src, encoding='utf-8', errors='replace').read()
+		# nothing of a page's is fetched from where it says: a fuzzer
+		# asks nothing of anyone
+		text = re.sub(r'(?i)(https?:)?//(?=[a-z0-9])(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}(:\d+)?', 'http://127.0.0.1:9', text)
 		for _ in range(r.randint(1, 6)):
 			j = r.random()
 			if j < 0.4 and text:
@@ -689,7 +771,8 @@ def makecase(seed, d):
 		html = text
 		# its own assets beside it
 		sd = os.path.dirname(src)
-		for f in os.listdir(sd):
+		beside = os.listdir(sd) if src in pages else [f for f in os.listdir(sd) if f in text]
+		for f in beside:
 			p = os.path.join(sd, f)
 			if os.path.isfile(p) and not os.path.exists(os.path.join(d, f)) and os.path.getsize(p) < 2000000:
 				shutil.copy(p, os.path.join(d, f))
@@ -724,12 +807,13 @@ class Result:
 		self.exc = ''
 		self.lines = []
 		self.stack = []
+		self.faults = []	# emu -E's: (text, stack), caught or not
 		self.raised = None	# (module, pc) where a Broken Prog's exception was raised
 
 def runlist(listfile, mode, asan, noscripts, limit, total):
 	"""run emu on a list; yield (event, id, result) as pages finish"""
 	emu = emupath(asan)
-	args = [emu, '-D', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
+	args = [emu, '-D', '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit)]
 	if noscripts:
 		args.append('-n')
 	args.append('/' + os.path.relpath(listfile, ROOT))
@@ -744,6 +828,9 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 		except OSError:
 			pass
 	env.setdefault('SDL_VIDEODRIVER', 'dummy')
+	for k in list(env):	# (and no proxy to reach anyone by)
+		if k.lower() in ('http_proxy', 'https_proxy', 'all_proxy'):
+			del env[k]
 	p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, start_new_session=True)
 	lines = []
 	lock = threading.Lock()
@@ -761,6 +848,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	t.start()
 	cur = None
 	brokentext = ""
+	infault = None
 	res = None
 	last = time.time()
 	start = time.time()
@@ -805,6 +893,24 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 					yield ('done', cur, res)
 				cur = None
 				continue
+			# a fault of a program's own as it was raised, caught or not
+			# (emu -E): with its stack, whatever became of it
+			m = re.match(r'^fault: \d+ (.*)$', l)
+			if m:
+				infault = (m.group(1), [])
+				continue
+			if l == 'fault: end' or (infault and not re.match(r'^[0-9a-f]+ [0-9a-f]{8} ', l)):
+				if infault and cur is not None:
+					res.faults.append(infault)
+					if res.kind is None or res.kind == 'CAUGHT':
+						res.kind = 'FAULT'
+						res.exc, res.stack = infault
+				infault = None
+				if l == 'fault: end':
+					continue
+			if infault:
+				infault[1].append(l)
+				continue
 			if cur is None:
 				continue
 			res.lines.append(l)
@@ -829,6 +935,8 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 			m = re.match(r'^broken \S+ (\d+) (\S+) "(.*)"$', l)
 			if m:
 				if res.kind != 'BROKEN':
+					if res.kind == 'FAULT':
+						res.stack = []
 					res.kind = 'BROKEN'
 					exc = m.group(3)
 					# /prog/n/exception: "pc Module text", where it was raised

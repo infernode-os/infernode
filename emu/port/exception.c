@@ -90,6 +90,59 @@ freeframe(uchar *fp, int setsp)
 		R.SP = fp;
 }
 
+/*
+ * emu -E: a program's own faults (a nil dereference, an index out of
+ * range), each with its stack as it is raised, whoever catches it.  A
+ * handler for "*" has the text alone, and one that says nothing hides
+ * the fault altogether; by the time a fuzzer or a person looks, the
+ * frames have gone.  The stack is as /prog/n/stack has it.  Each place
+ * is told Faulttimes times.
+ */
+int	faulttrace;
+extern int	progstack(REG*, int, char*, int, long);	/* devprog.c */
+
+enum
+{
+	Faultsites	= 512,
+	Faulttimes	= 3,
+};
+
+static void
+tellfault(Prog *p, char *estr)
+{
+	static char *faults[] = {	/* Flawfinder: ignore — a table of constant strings */
+		exNilref, exBounds, exNegsize, exZdiv, exRange, exCrange, exInval,
+		exItype, exTcheck, exType, exOp, exMathia, exModule, nil
+	};
+	static struct {
+		uchar	*top;
+		uchar	*caller;
+		int	n;
+	} site[Faultsites];
+	static char buf[8*1024];	/* Flawfinder: ignore — progstack is given its size (the VM is held) */
+	int i, n;
+	uchar *lr;
+
+	for(i = 0; faults[i] != nil; i++)
+		if(strcmp(faults[i], estr) == 0)
+			break;
+	if(faults[i] == nil)
+		return;
+	lr = nil;
+	if(R.FP != nil)
+		lr = (uchar*)((Frame*)R.FP)->lr;
+	for(i = 0; i < Faultsites && site[i].n != 0; i++)
+		if(site[i].top == (uchar*)R.PC && site[i].caller == lr)
+			break;
+	if(i == Faultsites || site[i].n == Faulttimes)
+		return;
+	site[i].top = (uchar*)R.PC;
+	site[i].caller = lr;
+	site[i].n++;
+	n = progstack(&R, Prelease, buf, sizeof(buf), 0);
+	print("fault: %d %s\n%.*sfault: end\n", p->pid, estr, n, buf);
+}
+
 int
 handler(char *estr)
 {
@@ -108,6 +161,8 @@ handler(char *estr)
 	p = currun();
 	if(*estr == 0 || p == nil)
 		return 0;
+	if(faulttrace)
+		tellfault(p, estr);
 	str = p->exval == H || D2H(p->exval)->t == &Tstring;
 	m = R.M;
 	if(m->compiled)

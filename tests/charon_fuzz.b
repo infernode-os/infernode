@@ -384,8 +384,17 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	sys->sleep(rand(settle + 1));
 	s.paint(img, Point(0, 0));
 	nops := 4 + rand(12);
-	for(i := 0; i < nops; i++)
+	# others at the same page meanwhile, as an agent reading a window's
+	# files is, and the window's own loops: each reads or changes it
+	# while its scripts, its pictures and this process lay it out
+	crowd := rand(4);
+	left := chan[8] of int;
+	for(i := 0; i < crowd; i++)
+		spawn other(s, seed * 31 + i, w, h, nops * 2, left);
+	for(i = 0; i < nops; i++)
 		act(s, img, url, w, h);
+	for(i = 0; i < crowd; i++)
+		<-left;
 	s.paint(img, Point(0, 0));
 	if(rand(3) == 0) {
 		s.open(url + "#" + string rand(5));
@@ -396,6 +405,44 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	s.stop();
 	s.close();
 	done <-= 1;
+}
+
+# (its choices from a generator of its own: act's are the page's seed's)
+other(s: ref Session, r, w, h, n: int, left: chan of int)
+{
+	for(i := 0; i < n; i++) {
+		r = r * 1103515245 + 12345;
+		k := (r >> 8) & 16r7fffff;
+		ph := s.pageheight();
+		if(ph < 1)
+			ph = 1;
+		nd := 1 + k / 16 % nodes(s);
+		case k % 16 {
+		0 =>	s.text();
+		1 =>	s.hidden();
+		2 =>	browser->linkstext(s.links());
+		3 =>	browser->fieldstext(s.fields());
+		4 =>	s.request("submit " + string (1 + k % 3));
+		5 =>	s.request("click " + string nd);
+		6 =>	s.signin(1 + k % 2, "u");
+		7 =>	s.boxof(nd);
+		8 =>	s.selection(Point(k % w, k % ph), Point(k / 7 % w, k / 3 % ph), k & 1, k >> 4 & 1);
+		9 =>	s.findat("a", k % ph);
+		10 =>	s.nodeat(k % w, k / 5 % ph);
+			s.linkat(k % w, k / 5 % ph);
+		11 =>
+			for(l := "tag" :: "attrs" :: "text" :: "style" :: "box" :: "children" :: nil; l != nil; l = tl l)
+				s.dom(nd, hd l);
+		12 =>	s.click(nd);
+		13 =>	s.resize(w - k % 50, h);
+		14 =>	s.find("e");
+			s.pinned();
+		15 =>	s.set(nd, "x");
+			s.viewing(k % ph);
+		}
+		sys->sleep(k / 11 % 20);
+	}
+	left <-= 1;
 }
 
 act(s: ref Session, img: ref Image, nil: string, w, h: int)

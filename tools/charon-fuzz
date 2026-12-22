@@ -19,6 +19,11 @@
 #	GONE	the window or Charon left, with a process dead or an
 #		allocation refused (its own menu has Quit, and random
 #		clicks find it: that alone is said and not a failure)
+#	FAULT	a process raised a fault of its own (dereference of nil,
+#		array bounds error, ...), caught or not (emu's -E): its stack
+#		is in the log.  A handler that says "internal error", or
+#		nothing, hid these: Charon catches nearly all of its own
+#	NOTOPENED	the session refused the URL: nothing was tested
 #	NOMEM	the pool refused an allocation (a page's scripts stopped for
 #		want of memory is not a failure: the log says so)
 #
@@ -60,7 +65,7 @@ keep=0
 urls=$ROOT/tools/charon-fuzz.urls
 mirror=
 pool=1024m
-while getopts n:s:t:p:j:iokmu:m:P: c; do
+while getopts n:s:t:p:j:ioku:m:P: c; do
 	case $c in
 	n)	runs=$OPTARG ;;
 	s)	seed=$OPTARG ;;
@@ -175,9 +180,12 @@ fn check {
 	}
 }
 # an open the session does not take is a session that has stopped
+# (the URL in a variable of its own: a block run beside has no \$1, and
+# every open was "usage: open <url>": no page was ever fuzzed)
 fn nav {
+	navurl=\$1
 	rm -f $R/opened
-	{echo open \$1 > /n/cc/ctl; echo y > $R/opened} &
+	{if {echo open \$navurl > /n/cc/ctl} {echo y > $R/opened} {echo 'fuzz: NOTOPENED' \$navurl; echo y > $R/opened}} &
 	n=x
 	while {! ftest -e $R/opened && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
 	if {! ftest -e $R/opened && ftest -e '#scharon/fs'} {
@@ -189,13 +197,16 @@ fn nav {
 		echo halt > /dev/sysctl
 	}
 }
-wm/charon about:blank >[2=1] &
-n=x
-while {! ftest -e '#scharon/fs' && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
+fn start {
+	wm/charon about:blank >[2=1] &
+	n=x
+	while {! ftest -e '#scharon/fs' && ! ~ \$n xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx} {sleep 1; n=\$n^x}
+	mount -A '#scharon/fs' /n/cc
+	echo scripts $scripts > /n/cc/ctl
+	sleep 2
+}
 mkdir -p /n/cc
-mount -A '#scharon/fs' /n/cc
-echo scripts $scripts > /n/cc/ctl
-sleep 2
+start
 (id x0 y0 x1 y1) := \`{sed 1q /chan/wmwindows}
 echo 'fuzz: window' \$x0 \$y0 \$x1 \$y1
 SH
@@ -203,6 +214,8 @@ SH
 		for u in $list; do
 			i=$((i+1))
 			cat <<SH
+# left by its own menu's Quit on the page before: another
+if {! ftest -e '#scharon/fs'} {unmount /n/cc >[2] /dev/null; start; (id x0 y0 x1 y1) = \`{sed 1q /chan/wmwindows}}
 echo 'fuzz: open' '$u'
 nav '$u'
 sleep 6
@@ -217,7 +230,7 @@ SH
 		echo "echo halt > /dev/sysctl"
 	} > "$r/run"
 	log=$logs/$s.log
-	SDL_VIDEODRIVER=dummy with_timeout $((pages * (secs + 40) + 120)) "$EMU" $flag \
+	SDL_VIDEODRIVER=dummy with_timeout $((pages * (secs + 40) + 120)) "$EMU" $flag -E \
 		-pheap=$pool -pmain=1024m -pimage=1024m -g1280x900 -r"$ROOT" /dis/sh.dis -c "load std
 bind -a '#I' /net
 ndb/cs
@@ -231,7 +244,7 @@ wm/wm sh $R/run" </dev/null > "$log" 2>&1
 		gone=
 		left=', left by its own Quit'
 	fi
-	bad=$(grep -E "^fuzz: (HUNG|BROKEN$gone)|^pool [a-z]+: cannot allocate|Broken: " "$log" | sed 's/^pool .*/fuzz: NOMEM &/' | sort | uniq -c | sort -rn | head -6)
+	bad=$(grep -E "^fuzz: (HUNG|BROKEN|NOTOPENED$gone)|^fault: [0-9]+ |^pool [a-z]+: cannot allocate|Broken: " "$log" | sed 's/^pool .*/fuzz: NOMEM &/; s/^fault: [0-9]*/fuzz: FAULT/' | sort | uniq -c | sort -rn | head -6)
 	if [ -z "$bad" ] && ! grep -q '^fuzz: DONE' "$log"; then
 		bad="no outcome: $(grep -v '^fs: fsqid' "$log" | tail -2 | tr '\n' ' ')"
 	fi

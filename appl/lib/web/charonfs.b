@@ -701,6 +701,10 @@ navigator(navops: chan of ref Navop)
 				o.reply <-= (nil, "not a directory");
 			}
 		Readdir =>
+			# (an entry is never answered nil but as the end: a node
+			# gone since, its page left for a smaller one, was, and
+			# whoever listed dom stopped there, with the next sent to
+			# nobody and every file of the session waiting for ever)
 			t := ftype(o.path);
 			case t {
 			Qroot =>
@@ -713,7 +717,10 @@ navigator(navops: chan of ref Navop)
 				if(sess.pg != nil)
 					nn = sess.pg.doc.n;
 				for(i := o.offset + 1; i < nn && o.count > 0; i++) {
-					o.reply <-= dirgen(path(i, Qnode));
+					(d, nil) := dirgen(path(i, Qnode));
+					if(d == nil)
+						break;
+					o.reply <-= (d, nil);
 					o.count--;
 				}
 			Qnode =>

@@ -385,6 +385,27 @@ testLongWordBreak(t: ref T)
 	t.assert(ms < 3000, sys->sprint("a long word took %d ms", ms));
 }
 
+# Words whose letters join, cut in boxes narrower than a letter: what
+# was left of an Arabic word began with a joiner, taken for a letter that
+# fitted, so it was cut again no shorter, and the layout made lines until
+# the heap was full (Wikivoyage's list of languages, page-fuzz 2601072).
+testNarrowJoined(t: ref T)
+{
+	words := "\u067e\u069a\u062a\u0648" :: "\u0628\u0628\u0628\u0628" :: "\u200d\u200d\u200d" ::
+		"\u200d\u0628\u200d\u200d\u0628" :: "\u0723\u0718\u072a\u071d" :: "\u0915\u094d\u200d\u0937" :: nil;
+	how := "overflow-wrap: break-word" :: "overflow-wrap: anywhere" :: "word-break: break-all" :: "line-break: anywhere" :: nil;
+	s := "<!DOCTYPE html><meta charset=utf-8>";
+	for(w := 0; w < 24; w += 3)
+		for(h := how; h != nil; h = tl h)
+			for(l := words; l != nil; l = tl l)
+				s += sys->sprint("<div style='width: %dpx; %s'>%s a<b>%s</b></div>", w, hd h, hd l, hd l);
+	writefile(t, "joined.html", s);
+	t0 := sys->millisec();
+	renderclean(t, "joined.html", 300, 600);
+	ms := sys->millisec() - t0;
+	t.assert(ms < 8000, sys->sprint("joined words in narrow boxes took %d ms", ms));
+}
+
 # One line of 4000 inline boxes, right to left: bidi's
 # reordering asked, for each pair of runs, which box edges lie between
 # them by walking every fragment of the line, the square of them (a
@@ -855,6 +876,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WarpUpscale", testWarpUpscale);
 	run("SvgArcNaN", testSvgArcNaN);
 	run("LongWordBreak", testLongWordBreak);
+	run("NarrowJoined", testNarrowJoined);
 	run("BidiLongLine", testBidiLongLine);
 	run("TableSpans", testTableSpans);
 	run("BorderGradient", testBorderGradient);

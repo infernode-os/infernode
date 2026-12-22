@@ -90,7 +90,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, nil, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -253,7 +253,7 @@ Session.show(s: self ref Session, data: array of byte, ctype, url: string): stri
 	}
 	endrealm(s);
 	lock(s);
-	s.gen++;	# whatever was loading is superseded
+	supersede(s);	# whatever was loading
 	if(unfrag(pg.url) != unfrag(s.url))
 		history(s, s.url, Hnew);
 	old := s.pg;
@@ -262,6 +262,7 @@ Session.show(s: self ref Session, data: array of byte, ctype, url: string): stri
 	s.title = pg.title;
 	s.status = "done";
 	unlock(s);
+	endrealm(s);	# one that started since (startrealm)
 	left(old, pg);
 	event(s, "done " + s.url);
 	return nil;
@@ -302,7 +303,7 @@ Session.gohistory(s: self ref Session, n: int): string
 		hist = Hback;
 		n = -n;
 	}
-	if(n == 0 || len h < n) {
+	if(n <= 0 || len h < n) {	# (the most negative int is its own negation)
 		unlock(s);
 		if(hist == Hback)
 			return "no previous page";
@@ -323,10 +324,20 @@ Session.reload(s: self ref Session)
 		navto(s, s.url, "GET", nil, nil, Hreload);
 }
 
+# Whatever is loading is not to be the page any more, and need not be
+# laid out (the session's lock held)
+supersede(s: ref Session)
+{
+	s.gen++;
+	if(s.want != nil)
+		s.want.on = 0;
+	s.want = ref Page->Want(1);
+}
+
 Session.stop(s: self ref Session)
 {
 	lock(s);
-	s.gen++;
+	supersede(s);
 	stopped := prefix(s.status, "loading");
 	if(stopped)
 		s.status = "done";
@@ -427,8 +438,32 @@ navigate(s: ref Session, url, method, ctype: string, body: array of byte, hist: 
 	return nil;
 }
 
+# A URL's tabs and line ends taken out, as the URL Standard has it, and
+# its other control characters escaped: url and history are files with
+# a line for a URL, and one with a newline wrote a line of its own.
+nobreaks(u: string): string
+{
+	for(i := 0; i < len u; i++)
+		if(u[i] < ' ' || u[i] == 16r7f)
+			break;
+	if(i == len u)
+		return u;
+	r := u[0:i];
+	for(; i < len u; i++) {
+		c := u[i];
+		if(c == '\t' || c == '\n' || c == '\r')
+			continue;
+		if(c < ' ' || c == 16r7f)
+			r += sys->sprint("%%%.2X", c);
+		else
+			r[len r] = c;
+	}
+	return r;
+}
+
 navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int)
 {
+	url = nobreaks(url);
 	if(url == "about:blank")
 		url = "data:text/html,";
 	# (the page's realm may be stuck holding the lock: it goes first,
@@ -437,7 +472,7 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 	   hasfrag(url) && unfrag(url) == unfrag(s.url)))
 		endrealm(s);
 	lock(s);
-	s.gen++;
+	supersede(s);
 	g := s.gen;
 	if(s.pg != nil && (r := realmof(s)) != nil)
 		r.g = g;	# a fragment keeps the page and its scripts
@@ -459,9 +494,11 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 		return;
 	}
 	s.status = "loading " + url;
+	want := s.want;
 	unlock(s);
+	endrealm(s);	# one that started since (startrealm)
 	event(s, "loading " + url);
-	spawn loader(s, g, url, method, ctype, body, hist);
+	spawn loader(s, g, want, url, method, ctype, body, hist);
 }
 
 history(s: ref Session, prev: string, hist: int)
@@ -512,12 +549,12 @@ wasat(s: ref Session, hist: int): int
 	return y;
 }
 
-loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, hist: int)
+loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string, body: array of byte, hist: int)
 {
-	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0);
+	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0, want);
 	ep: ref Pg;
-	if(pg == nil)	# a page saying so, where the page would have been
-		(ep, nil) = gorestricted(errorpage(url, err), "GET", nil, nil, s.width, s.height, 1);
+	if(pg == nil && want.on)	# a page saying so, where the page would have been
+		(ep, nil) = gorestricted(errorpage(url, err), "GET", nil, nil, s.width, s.height, 1, nil);
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
@@ -889,10 +926,10 @@ picmarked(s: ref Session, g: int, work: chan of string, res: chan of ref Page->P
 # the realm is.  A page with no scripts is as large as its source makes
 # it: 200000 divs took the whole of a 128MB heap in the loader, which
 # is the browser's, and what refused it was whatever asked next.
-gorestricted(url, method, ctype: string, body: array of byte, w, h, req: int): (ref Pg, string)
+gorestricted(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want): (ref Pg, string)
 {
 	reply := chan[1] of (ref Pg, string, int);
-	spawn gomarked(url, method, ctype, body, w, h, req, reply);
+	spawn gomarked(url, method, ctype, body, w, h, req, want, reply);
 	(pg, err, raised) := <-reply;
 	# the error made here, not restricted: in the restricted process a
 	# handler that made a string was refused again and broke, and the
@@ -902,11 +939,11 @@ gorestricted(url, method, ctype: string, body: array of byte, w, h, req: int): (
 	return (pg, err);
 }
 
-gomarked(url, method, ctype: string, body: array of byte, w, h, req: int, reply: chan of (ref Pg, string, int))
+gomarked(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want, reply: chan of (ref Pg, string, int))
 {
 	markrestricted();
 	{
-		spawn goone(url, method, ctype, body, w, h, req, reply);
+		spawn goone(url, method, ctype, body, w, h, req, want, reply);
 	} exception {
 	"*" =>
 		reply <-= (nil, "out of memory: the page's loader could not be started", 1);
@@ -914,7 +951,7 @@ gomarked(url, method, ctype: string, body: array of byte, w, h, req: int, reply:
 }
 
 # its handlers allocate nothing: it is restricted, and refused
-goone(url, method, ctype: string, body: array of byte, w, h, req: int, reply: chan of (ref Pg, string, int))
+goone(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want, reply: chan of (ref Pg, string, int))
 {
 	pg: ref Pg;
 	err: string;
@@ -923,7 +960,7 @@ goone(url, method, ctype: string, body: array of byte, w, h, req: int, reply: ch
 		# (a fuzzer's: the raise breaks here, its stack whole; a
 		# refusal of memory is the page's, as below)
 		{
-			(pg, err) = page->go(url, method, ctype, body, w, h);
+			(pg, err) = page->go(url, method, ctype, body, w, h, want);
 		} exception e {
 		"out of memory*" =>
 			pg = nil;
@@ -937,7 +974,7 @@ goone(url, method, ctype: string, body: array of byte, w, h, req: int, reply: ch
 		if(req)
 			(pg, err) = page->request(url, method, ctype, body, w, h);
 		else
-			(pg, err) = page->go(url, method, ctype, body, w, h);
+			(pg, err) = page->go(url, method, ctype, body, w, h, want);
 	} exception e {
 	"*" =>
 		pg = nil;
@@ -4204,6 +4241,16 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, chan of ref Lay, 0, nil, 0, nil);
 	realms = r :: realms;
 	unlockrealms();
+	# The page may have been left since it was shown.  Whoever left it
+	# says so (gen) and then ends the realm there is: in the list first
+	# and asked after second, this one is ended by one or the other.  It
+	# was neither, and ran on with its page closed: its scripts, its
+	# layouts and all they made, for as long as emu did.
+	if(g != s.gen) {
+		r.laygone = 1;	# (it has no layouter to tell)
+		dropealm(r);
+		return;
+	}
 	pidc := chan[1] of int;	# (the loader may be killed waiting for it)
 	charonbreak = envint("/env/charonbreak");	# here: the realm allocates nothing outside its handler
 	spawn realmhelper(r);

@@ -163,6 +163,30 @@ COLORPROPS = 'color background-color border-color outline-color text-decoration-
 # it is ground without this file being told: the words its style system
 # matches (properties and keywords are not told apart: each is tried as
 # both, and either may be refused), and the names its DOM has
+# Words as they are written in scripts whose letters join, stack or
+# combine, or are written with no spaces: cut in a box narrower than a
+# letter, an Arabic one made lines until the heap was full (2601072).
+SCRIPTWORDS = [
+	'\u067e\u069a\u062a\u0648', '\u0627\u0644\u0639\u0631\u0628\u064a\u0629', '\u0627\u0644\u0644\u0651\u064e\u0647\u200d', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u0627\u0631\u062f\u0648',	# Pashto, Arabic, Persian (ZWNJ), Urdu
+	'\u0723\u0718\u072a\u071d\u071d\u0710', '\u07d2\u07de\u07cf', '\u182e\u1823\u1829\u182d\u1823\u182f',	# Syriac, N'Ko, Mongolian
+	'\u05e2\u05b4\u05d1\u05b0\u05e8\u05b4\u05d9\u05ea', '\u0939\u093f\u0928\u094d\u0926\u0940', '\u0915\u094d\u200d\u0937', '\u09ac\u09be\u0982\u09b2\u09be', '\u0ba4\u0bae\u0bbf\u0bb4\u0bcd',	# Hebrew, Devanagari, Bengali, Tamil
+	'\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22\u0e20\u0e32\u0e29\u0e32', '\u1019\u103c\u1014\u103a\u1019\u102c', '\u1797\u17b6\u179f\u17b6\u1781\u17d2\u1798\u17c2\u179a', '\u0f56\u0f7c\u0f51\u0f0b\u0f61\u0f72\u0f42',	# Thai, Burmese, Khmer, Tibetan
+	'\ud55c\uad6d\uc5b4', '\u1112\u1161\u11ab', '\u65e5\u672c\u8a9e\u3001\u3002', '\u4e2d\u6587', 'e\u0301\u0323\u0308', 'Stra\u00dfe', '\U0001f468\u200d\U0001f469\u200d\U0001f467', '\U0001f1e8\U0001f1ed\U0001f1e8',	# Hangul, jamo, Japanese, Chinese, marks, emoji
+	'\u200d', '\u0640\u0640\u0640', '\u202e\u0627\u0628\u202c',
+]
+
+# how sites have long words cut, on everything
+WRAPPING = ['* { overflow-wrap: break-word }', '* { overflow-wrap: anywhere }', '* { word-break: break-all }', '* { word-break: break-word }',
+	'* { line-break: anywhere }', '* { hyphens: auto }', 'p, div, li, td, a { width: min-content }', 'li, td, a, span { display: inline-block; width: 1px }',
+	'p, li, td { letter-spacing: 5px; overflow-wrap: anywhere }', '* { writing-mode: vertical-rl; overflow-wrap: break-word }', '* { text-align: justify; word-break: break-word }']
+
+def foreign(r, html):
+	"""some of a page's words in scripts of SCRIPTWORDS"""
+	k = r.choice([0.05, 0.3, 1])
+	word = lambda w: r.choice(SCRIPTWORDS) if r.random() < k else w.group(0)
+	parts = re.split(r'(?is)(<(?:script|style)\b.*?</(?:script|style)\s*>)', html)	# (code left as it is)
+	return ''.join(x if i % 2 else re.sub(r'>[^<>]+<', lambda m: re.sub(r'[A-Za-z]{2,}', word, m.group(0)), x) for i, x in enumerate(parts))
+
 ENGINEWORDS = None
 def engine():
 	global ENGINEWORDS
@@ -355,6 +379,8 @@ class Gen:
 		if k < 0.4:
 			words = ['lorem', 'ipsum', 'dolor', 'a', 'antidisestablishmentarianism', 'hy­phen', 'x', 'WWWWWW', 'il1', 'the', 'quick']
 			return ' '.join(self.pick(words) for _ in range(self.r.randint(1, 30)))
+		if k < 0.5:
+			return ' '.join(self.pick(SCRIPTWORDS) for _ in range(self.r.randint(1, 20)))
 		if k < 0.7:
 			return ''.join(self.pick(UNI) + self.pick(['', 'a', ' ', 'b c', '1']) for _ in range(self.r.randint(1, 20)))
 		if k < 0.85:
@@ -788,6 +814,10 @@ def makecase(seed, d):
 		ext = r.choice(['.xhtml', '.svg', '.txt', '.xml'])
 	name = 'index' + ext
 	enc = 'utf-8'
+	if r.random() < 0.15:
+		html = foreign(r, html)
+	if r.random() < 0.15:
+		html = html.replace('</head>', '<style>%s</style></head>' % r.choice(WRAPPING), 1)
 	data = html.encode(enc, errors='surrogatepass')
 	if r.random() < 0.05:
 		data = mutbytes(r, data)
@@ -795,7 +825,7 @@ def makecase(seed, d):
 	frag = ''
 	if r.random() < 0.2:
 		frag = '#i%d' % r.randint(0, 9)
-	w = r.choice([800, 800, 1024, 1280, 320, 360, 1920, 100, 37, 2000])
+	w = r.choice([800, 800, 1024, 1280, 320, 360, 1920, 100, 37, 2000, 5])
 	h = r.choice([600, 600, 768, 800, 640, 100, 30, 1200])
 	return name + frag, w, h
 

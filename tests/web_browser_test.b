@@ -1297,12 +1297,18 @@ testLeaveStarting(t: ref T)
 	old := sys->dup(2, -1);
 	sys->dup(fd.fd, 2);
 	left := chan of int;
+	had := realmprocs();
 	Many: con 4;
 	for(i := 0; i < Many; i++)
 		spawn leaver(b, i, 40, left);
 	for(i = 0; i < Many; i++)
 		<-left;
-	sys->sleep(500);
+	# and with every page closed nothing of one is left: a page left
+	# between being shown and its engine starting had it started after,
+	# ended by nobody, laying out and making objects for ever
+	for(i = 0; i < 100 && realmprocs() > had; i++)
+		sys->sleep(200);
+	t.assert(realmprocs() <= had, sys->sprint("%d processes of pages left are running, %d before", realmprocs(), had));
 	sys->dup(old, 2);
 	sys->fildes(old);
 	sys->seek(fd, big 0, Sys->SEEKSTART);
@@ -1313,6 +1319,24 @@ testLeaveStarting(t: ref T)
 		for(l := lines(string buf[0:n]); l != nil; l = tl l)
 			if(prefix(hd l, "charon: "))
 				t.error("an engine ended under its realm: " + hd l);
+}
+
+# the origin filters running, one a page with an engine
+realmprocs(): int
+{
+	n := 0;
+	fd := sys->open("/prog", Sys->OREAD);
+	for(;;) {
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			return n;
+		for(i := 0; i < k; i++) {
+			f := sys->open("/prog/" + d[i].name + "/status", Sys->OREAD);
+			b := array[256] of byte;
+			if(f != nil && (m := sys->read(f, b, len b)) > 0 && contains(string b[0:m], "Originfs"))
+				n++;
+		}
+	}
 }
 
 leaver(b: Browser, k, n: int, left: chan of int)
@@ -1331,6 +1355,72 @@ leaver(b: Browser, k, n: int, left: chan of int)
 		s.close();
 	}
 	left <-= 1;
+}
+
+# dom listed while its page is left for a smaller one: a node gone
+# since was answered as the list's end, the rest of the list was sent
+# to nobody, and every file of the session waited for ever.  Commands
+# at the ends of the numbers: history of the most negative int was "back
+# -2147483648" pages (dereference of nil); a URL with a newline was two
+# lines of history.
+testFilesMisused(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<p>para <b>%d</b></p>", i);
+	little := "<html><body><p>small</p></body></html>";
+	stop := chan[4] of int;
+	for(i = 0; i < 4; i++)
+		spawn domlister(stop);
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 3000; k++) {
+		data := little;
+		if(k % 2 == 0)
+			data = large;
+		sess.show(array of byte data, "text/html", DIR + "laid.html");
+	}
+	for(i = 0; i < 4; i++)
+		stop <-= 1;
+	c := chan of string;
+	spawn readtitle(c);
+	tick := chan of int;
+	spawn ticker(tick, 10000);
+	alt {
+	<-c =>
+		;
+	<-tick =>
+		t.fatal("the files do not answer after dom was listed as its page changed");
+	}
+	t.assert(wr("ctl", "history -2147483648") != nil, "the most negative history refused");
+	wr("ctl", "history 2147483647");
+	wr("ctl", "open " + DIR + "a.html\nforged line");
+	for(i = 0; i < 100 && prefix(rd("status"), "loading"); i++)
+		sys->sleep(50);
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");
+	for(l := lines(rd("history")); l != nil; l = tl l)
+		if(hd l != "" && (hd l)[0] != '-' && !((hd l)[0] >= '0' && (hd l)[0] <= '9'))
+			t.error("a line of history that is none: " + hd l);
+	t.assertseq(rd("title"), "Page B\n", "the files still answer");
+}
+
+domlister(stop: chan of int)
+{
+	for(;;) {
+		alt {
+		<-stop =>
+			return;
+		* =>
+			;
+		}
+		fd := sys->open(MNT + "/dom", Sys->OREAD);
+		while(fd != nil && (sys->dirread(fd)).t0 > 0)
+			;
+	}
+}
+
+readtitle(c: chan of string)
+{
+	c <-= rd("title");
 }
 
 testPosted(t: ref T)
@@ -1426,6 +1516,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
 	run("RelayoutWords", testRelayoutWords);
+	run("FilesMisused", testFilesMisused);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -116,6 +116,13 @@ Page: module
 		ctype:	string;
 	};
 
+	# Whether a page being loaded is still wanted: its loader's, who
+	# clears on when another takes its place.  Loads have the layout in
+	# turn, and one no longer wanted gives its up (nil: always wanted).
+	Want: adt {
+		on:	int;
+	};
+
 	open:	fn(url: string, width, height: int): (ref Pg, string);
 	# a form submission: method "GET" or "POST", body sent with ctype
 	request:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
@@ -125,7 +132,7 @@ Page: module
 	# begin, for a page navigated to: what Charon does not show (a PDF)
 	# is saved, in $home/Downloads (or /tmp), and plumbed to be opened;
 	# the page is one saying where it went
-	go:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
+	go:	fn(url, method, ctype: string, body: array of byte, width, height: int, want: ref Want): (ref Pg, string);
 	# a document already in hand, as if fetched from url with content type ctype
 	parse:	fn(data: array of byte, ctype, url: string, width, height: int): ref Pg;
 	picture:	fn(url: string, data: array of byte, ctype, err: string): ref Pic;

@@ -52,10 +52,18 @@ include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
 	Session: import browser;
+include "web/charonfs.m";
 
 CharonFuzz: module
 {
 	init:	fn(nil: ref Draw->Context, args: list of string);
+};
+
+# the Veltro charon tool, as tools9p and veltrosrv's gate load it
+Tool: module {
+	init: fn(): string;
+	exec: fn(args: string): string;
+	effect: fn(args: string): (string, string, string);
 };
 
 Command: module
@@ -389,11 +397,15 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	# while its scripts, its pictures and this process lay it out
 	crowd := rand(4);
 	left := chan[8] of int;
+	# half the pages through their files too, as an agent has them
+	agents := 0;
+	if((seed >> 1) % 2 == 0)
+		agents = serveagents(s, url, seed, left);
 	for(i := 0; i < crowd; i++)
 		spawn other(s, seed * 31 + i, w, h, nops * 2, left);
 	for(i = 0; i < nops; i++)
 		act(s, img, url, w, h);
-	for(i = 0; i < crowd; i++)
+	for(i = 0; i < crowd + agents; i++)
 		<-left;
 	s.paint(img, Point(0, 0));
 	if(rand(3) == 0) {
@@ -405,6 +417,310 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	s.stop();
 	s.close();
 	done <-= 1;
+}
+
+# ---- the session as files (charonfs(2)), used by agents: badly ----
+
+FMNT: con "/mnt/charon";
+# (they begin nothing after this: some of what they do waits, image 10 s
+# for a page's scripts and the tool 30 s for a load, and enough of those
+# was taken for a hang)
+agentend := 0;
+
+Rnd: adt {
+	r:	int;
+	n:	fn(g: self ref Rnd, n: int): int;
+	any:	fn(g: self ref Rnd, a: array of string): string;
+	two:	fn(g: self ref Rnd, a, b: int): int;
+};
+
+Rnd.n(g: self ref Rnd, n: int): int
+{
+	g.r = g.r * 1103515245 + 12345;
+	if(n <= 0)
+		return 0;
+	k := (g.r >> 8) & 16r7fffff;
+	return k % n;
+}
+
+Rnd.any(g: self ref Rnd, a: array of string): string
+{
+	k := g.n(len a);
+	return a[k];
+}
+
+serveagents(s: ref Session, url: string, seed: int, left: chan of int): int
+{
+	fs := load Charonfs Charonfs->PATH;
+	if(fs == nil || fs->init() != nil)
+		raise "fail:charonfs";
+	sys->pctl(Sys->FORKNS, nil);
+	if((e := fs->serve(browser, s, disp, FMNT)) != nil) {
+		sys->fprint(stderr, "noserve %s\n", e);
+		return 0;
+	}
+	g := ref Rnd(seed ^ 16r5bd1e995);
+	agentend = sys->millisec() + 8000;
+	n := 1 + g.n(3);
+	for(i := 0; i < n; i++)
+		spawn agent(s, ref Rnd(seed * 131 + i), url, 10 + g.n(30), left);
+	spawn victims(s, ref Rnd(seed * 137), url);
+	if(g.n(2) == 0) {
+		n++;
+		spawn tooluser(s, ref Rnd(seed * 139), url, 3 + g.n(6), left);
+	}
+	return n;
+}
+
+agent(s: ref Session, g: ref Rnd, url: string, n: int, left: chan of int)
+{
+	for(; n > 0 && sys->millisec() - agentend < 0; n--) {
+		fileop(s, g, url);
+		sys->sleep(g.n(20));
+	}
+	left <-= 1;
+}
+
+# clients killed wherever they are: in a read, a write, an open
+victims(s: ref Session, g: ref Rnd, url: string)
+{
+	for(;;) {
+		pidc := chan of int;
+		spawn victim(s, ref Rnd(g.n(1<<22)), url, pidc);
+		pid := <-pidc;
+		sys->sleep(g.n(120));
+		fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+		if(fd != nil)
+			sys->fprint(fd, "kill");
+	}
+}
+
+victim(s: ref Session, g: ref Rnd, url: string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(;;) {
+		if(g.n(6) == 0) {	# event's reads wait
+			fd := sys->open(FMNT + "/event", Sys->OREAD);
+			b := array[1 + g.n(200)] of byte;
+			while(fd != nil && sys->read(fd, b, len b) > 0)
+				;
+		}
+		fileop(s, g, url);
+	}
+}
+
+# a number as an agent gives one: mostly a node there is
+anum(s: ref Session, g: ref Rnd): string
+{
+	case g.n(12) {
+	0 =>	return "-1";
+	1 =>	return "0";
+	2 =>	return "2147483647";
+	3 =>	return "-2147483648";
+	4 =>	return "99999999999999999999";
+	5 =>	return g.any(array[] of {"", "x", "1e9", "0x10", "1.5", "NaN", "+3", " 7", "\u0664", "--2"});
+	6 or 7 or 8 =>	return string (1 + g.n(6));
+	}
+	return string (1 + g.n(nodes(s)));
+}
+
+atext(g: ref Rnd): string
+{
+	case g.n(8) {
+	0 =>	return "";
+	1 =>	return "a";
+	2 =>	return "<b>&amp;\"'\n1 2 text forged value\n\toption x y";
+	3 =>	return "\u0000\u00ff\ufffd\u202e\u2028\r";
+	4 =>	return "\u067e\u069a\u062a\u0648 \U0001f600\u200d";
+	5 or 6 =>
+		n := g.n(400);
+		if(g.n(3) == 0)
+			n = 7900 + g.n(12000);
+		t := "";
+		for(; n > 0; n--)
+			t[len t] = ' ' + g.n(95);
+		return t;
+	}
+	return "e";
+}
+
+actl(s: ref Session, g: ref Rnd, url: string): string
+{
+	case g.n(26) {
+	0 =>	return "open " + url;
+	1 =>	return "open " + g.any(array[] of {"", "about:blank", "x", "http://127.0.0.1:9/", "data:text/html,<input name=a>", "javascript:1", "file:///nonesuch", "http://", "://", "http://[::1", "http://127.0.0.1:99999/"});
+	2 =>	return "back";
+	3 =>	return "forward";
+	4 =>	return "history " + anum(s, g);
+	5 =>	return "reload";
+	6 =>	return "stop";
+	7 =>	return "follow " + anum(s, g);
+	8 or 9 =>	return "click " + anum(s, g) + g.any(array[] of {"", "", " x", " 0123456789abcdef"});
+	10 or 11 or 12 =>	return "set " + anum(s, g) + " " + atext(g);
+	13 =>	return "submit " + anum(s, g) + " " + anum(s, g);
+	14 =>	return "signin " + anum(s, g) + " " + atext(g);
+	15 =>	return "width " + anum(s, g);
+	16 =>	return "size " + g.any(array[] of {"1x1", "4096x1", "5x4096", "37x600", "800x600", "0x0", "x", "9999x9999", "800x600x2", "-5x5"});
+	17 =>	return "scroll " + anum(s, g);
+	18 =>	return "select " + g.any(array[] of {"all", "none", "word", "word 5 5", "word -5 99999999", "0 0 300 300", "300 300 0 0", "1 2 3", "-9 -9 2147483647 2147483647", ""});
+	19 =>	return "zoom " + g.any(array[] of {"1", "2", "0.25", "0", "-1", "NaN", "1e308", "1e-308", "Infinity", "x"});
+	20 =>	return g.any(array[] of {"images ", "fonts ", "effects ", "scripts "}) + g.any(array[] of {"on", "off", "click", "web", "system", "", "x"});
+	21 =>	return "loadimages";
+	22 =>	return "gate " + g.any(array[] of {"off", "", "on"});
+	23 =>	return atext(g);
+	}
+	return g.any(array[] of {"\n", " ", "open\nopen", "stop\nreload\nback", "OPEN x", "set", "set 5", "submit", "click"});
+}
+
+files := array[] of {"url", "title", "status", "text", "links", "forms", "find", "image", "settings", "console", "errors", "selection", "history", "request", "hidden", "ctl"};
+nodefiles := array[] of {"tag", "attrs", "text", "style", "box", "children"};
+
+fileop(s: ref Session, g: ref Rnd, url: string)
+{
+	case g.n(16) {
+	0 or 1 or 2 or 3 =>
+		fd := sys->open(FMNT + "/ctl", g.two(Sys->OWRITE, Sys->ORDWR|Sys->OTRUNC));
+		if(fd == nil)
+			return;
+		b := array of byte actl(s, g, url);
+		if(g.n(6) == 0 && len b > 0)	# bytes changed
+			b[g.n(len b)] = byte g.n(256);
+		if(g.n(5) == 0 && len b > 1) {	# in two writes
+			k := g.n(len b);
+			sys->write(fd, b[0:k], k);
+			sys->write(fd, b[k:], len b - k);
+		} else if(g.n(8) == 0)
+			sys->pwrite(fd, b, len b, big g.n(1<<22) * big 4096);
+		else
+			sys->write(fd, b, len b);
+	4 or 5 or 6 =>
+		f := g.any(files);
+		shape(f, slurp(FMNT + "/" + f));
+	7 =>	# odd offsets and lengths
+		fd := sys->open(FMNT + "/" + g.any(files), Sys->OREAD);
+		if(fd == nil)
+			return;
+		for(i := 0; i < 5; i++) {
+			b := array[g.n(3) * g.n(5000) + g.n(4)] of byte;
+			o := big g.n(3000);
+			if(g.n(4) == 0)
+				o = big g.n(1<<22) << g.n(40);
+			sys->pread(fd, b, len b, o);
+		}
+	8 or 9 or 10 =>
+		slurp(FMNT + "/dom/" + anum(s, g) + "/" + g.any(nodefiles));
+	11 or 12 =>	# written and read back on one descriptor
+		f := "request";
+		w := g.any(array[] of {"submit ", "click ", "signin "}) + anum(s, g) + " " + anum(s, g);
+		if(g.n(2) == 0) {
+			f = "find";
+			w = atext(g);
+		}
+		fd := sys->open(FMNT + "/" + f, Sys->ORDWR);
+		if(fd == nil)
+			return;
+		for(i := g.n(3); i >= 0; i--) {
+			b := array of byte w;
+			sys->write(fd, b, len b);
+			sys->seek(fd, big 0, Sys->SEEKSTART);
+			r := array[8192] of byte;
+			for(k := 0; k < 20 && sys->read(fd, r, len r) > 0; k++)
+				;
+		}
+	13 =>
+		fd := sys->open(FMNT + g.any(array[] of {"", "/dom", "/dom/1", "/dom/3"}), Sys->OREAD);
+		for(i := 0; fd != nil && i < 30; i++) {
+			(n, nil) := sys->dirread(fd);
+			if(n <= 0)
+				break;
+		}
+	14 =>	# what no client may do
+		f := FMNT + "/" + g.any(files);
+		d := sys->nulldir;
+		d.name = "x";
+		d.length = big 0;
+		sys->wstat(f, d);
+		sys->remove(f);
+		sys->create(FMNT + "/dom/" + anum(s, g), Sys->ORDWR, Sys->DMDIR|8r777);
+		sys->open(f, Sys->ORDWR|Sys->ORCLOSE);
+	15 =>
+		sys->stat(FMNT + "/dom/" + anum(s, g) + g.any(array[] of {"", "/..", "/../..", "/text/x", "/nonesuch"}));
+	}
+}
+
+Rnd.two(g: self ref Rnd, a, b: int): int
+{
+	if(g.n(4) == 0)
+		return b;
+	return a;
+}
+
+slurp(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[8192] of byte;
+	a := array[65536] of byte;
+	n := 0;
+	while((k := sys->read(fd, buf, len buf)) > 0) {
+		if(n + k > len a)
+			return nil;	# (long: read far enough)
+		a[n:] = buf[0:k];
+		n += k;
+	}
+	return string a[0:n];
+}
+
+# What an agent takes a line for, a page must not be able to write: a
+# line of forms, links or history that is none of theirs is a fault
+shape(f, s: string)
+{
+	if(s == nil)
+		return;
+	case f {
+	"url" or "title" or "status" =>
+		for(i := 0; i < len s - 1; i++)
+			if(s[i] == '\n')
+				raise "charonfs: " + f + " is more than a line";
+	"forms" or "links" or "history" =>
+		start := 1;
+		for(i := 0; i < len s; i++) {
+			c := s[i];
+			if(start && !(c >= '0' && c <= '9' || c == '-' || c == '\t' && f == "forms"))
+				raise "charonfs: a line of " + f + " that is none";
+			start = c == '\n';
+		}
+	}
+}
+
+# the agent's own tool, its calls read first by the gate, as veltrosrv does
+tooluser(s: ref Session, g: ref Rnd, url: string, n: int, left: chan of int)
+{
+	tool := load Tool "/dis/veltro/tools/charon.dis";
+	if(tool != nil && tool->init() == nil)
+		for(; n > 0 && sys->millisec() - agentend < 0; n--) {
+			a := "";
+			case g.n(12) {
+			0 =>	a = "navigate " + g.any(array[] of {url, "http://127.0.0.1:9/", "file:///etc", "", "http://"});
+			1 or 2 =>	a = "read " + g.any(array[] of {"", "body", "hidden", "url", "title", "links", "forms", "x", "../ctl"});
+			3 =>	a = "search " + atext(g);
+			4 =>	a = "status";
+			5 or 6 =>	a = "set " + anum(s, g) + " " + atext(g);
+			7 =>	a = "click " + anum(s, g);
+			8 =>	a = "submit " + anum(s, g) + " " + anum(s, g);
+			9 =>	a = "signin " + anum(s, g) + " u";
+			10 =>	a = g.any(array[] of {"back", "forward", "reload", "stop", "follow 1", "follow -1", "follow x"});
+			11 =>	a = atext(g);
+			}
+			if(g.n(2) == 0) {
+				(b, nil, nil) := tool->effect(a);
+				if(b != nil && g.n(3) != 0)
+					a = b;
+			}
+			tool->exec(a);
+		}
+	left <-= 1;
 }
 
 # (its choices from a generator of its own: act's are the page's seed's)
@@ -589,7 +905,7 @@ direct(url: string, w, h: int)
 	p.close();
 	# and as the session's loader has a page (go: a refresh followed,
 	# what is not a page saved), which it runs inside a handler
-	(p, nil) = page->go(url, "GET", nil, nil, w, h);
+	(p, nil) = page->go(url, "GET", nil, nil, w, h, nil);
 	if(p != nil) {
 		p.paint(img, Point(0, 0));
 		p.close();

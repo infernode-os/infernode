@@ -463,6 +463,26 @@ testEmptyError(t: ref T)
 		}
 }
 
+# an error whose text has a NUL in it (a server quoting what it was
+# sent) is packed as a string 9P has: with it, the client's kernel
+# dropped the reply and its caller waited for ever
+testNulError(t: ref T)
+{
+	b := (ref Rmsg.Error(7, "unknown command x\u0000y\u0000")).pack();
+	for(i := 9; i < len b; i++)
+		if(b[i] == byte 0)
+			t.fatal(sys->sprint("a NUL in the packed text, at byte %d", i));
+	(nil, r) := Rmsg.unpack(b);
+	if(r == nil)
+		t.fatal("it does not unpack");
+	pick e := r {
+	Error =>
+		t.assertseq(e.ename, "unknown command x\ufffdy\ufffd", "its text");
+	* =>
+		t.error("no Error");
+	}
+}
+
 # A string too long for its 16-bit count is not packed with the count
 # cut and all of its bytes after it; an error's text is cut instead.
 testLongStrings(t: ref T)
@@ -660,6 +680,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("WalkCount", testWalkCount);
 	run("NulInStrings", testNulInStrings);
 	run("EmptyError", testEmptyError);
+	run("NulError", testNulError);
 	run("LongStrings", testLongStrings);
 	run("TextOneLine", testTextOneLine);
 	run("Quiet", testQuiet);

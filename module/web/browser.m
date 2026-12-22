@@ -56,6 +56,7 @@ Browser: module
 		scroll:	int;	# where the last navigation asks the view to be (a #fragment, or where Back left it)
 		at:	int;	# where the view shows the page from (viewing)
 		gen:	int;
+		want:	ref Page->Want;	# the load under way's
 		lk:	chan of int;
 		listeners:	list of chan of string;
 		lkpid:	int;	# the process holding lk (one that died holding it is taken back from)

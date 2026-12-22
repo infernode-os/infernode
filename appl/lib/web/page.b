@@ -214,7 +214,7 @@ request(url, method, reqctype: string, body: array of byte, width, height: int):
 # request, on behalf of the page at from (its frame)
 requestfrom(from, url, method, reqctype: string, body: array of byte, width, height: int): (ref Pg, string)
 {
-	(p, err) := begin0(from, url, method, reqctype, body, width, height, 1);
+	(p, err) := begin0(from, url, method, reqctype, body, width, height, 1, nil);
 	if(p == nil)
 		return (nil, err);
 	images(p);
@@ -240,12 +240,12 @@ phase(what: string)
 
 begin(url, method, reqctype: string, body: array of byte, width, height: int): (ref Pg, string)
 {
-	return begin0(nil, url, method, reqctype, body, width, height, 1);
+	return begin0(nil, url, method, reqctype, body, width, height, 1, nil);
 }
 
-go(url, method, reqctype: string, body: array of byte, width, height: int): (ref Pg, string)
+go(url, method, reqctype: string, body: array of byte, width, height: int, want: ref Want): (ref Pg, string)
 {
-	return begin0(nil, url, method, reqctype, body, width, height, 2);
+	return begin0(nil, url, method, reqctype, body, width, height, 2, want);
 }
 
 # ---- what a page may have loaded ----
@@ -281,7 +281,7 @@ notallowed(url: string): string
 
 # page is 1 for a page (a frame's too), 2 for one navigated to; from
 # is the page that asks for it, nil if none does
-begin0(from, url, method, reqctype: string, body: array of byte, width, height: int, page: int): (ref Pg, string)
+begin0(from, url, method, reqctype: string, body: array of byte, width, height: int, page: int, want: ref Want): (ref Pg, string)
 {
 	if(!mayload(from, url))
 		return (nil, notallowed(url));
@@ -320,7 +320,10 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	if(err != nil && len data == 0)
 		return (nil, err);	# (webfs gives a failed dial an empty body, not none)
 	# a redirected page's links are relative to where it is
-	return (document1(data, ctype, final, width, height, hdrfield(header, "content-language")), nil);
+	p := document1(data, ctype, final, width, height, hdrfield(header, "content-language"), want);
+	if(p == nil)
+		return (nil, "superseded");
+	return (p, nil);
 }
 
 # a header's value, or nil
@@ -367,13 +370,16 @@ images(p: ref Pg)
 # the document and its style sheets, laid out with no images yet
 document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 {
-	return document1(data, ctype, url, width, height, nil);
+	return document1(data, ctype, url, width, height, nil, nil);
 }
 
 # lang: the Content-Language the server gave, the document's language
 # where no <meta> gives one (lang-selector-005)
-document1(data: array of byte, ctype, url: string, width, height: int, lang: string): ref Pg
+# want: nil is returned once it is no longer wanted
+document1(data: array of byte, ctype, url: string, width, height: int, lang: string, want: ref Want): ref Pg
 {
+	if(unwanted(want))
+		return nil;
 	charset := param(ctype, "charset");
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
@@ -407,14 +413,16 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 		d.url = style->resolveurl(url, h);
 	if((t := d.find(1, Dom->Ttitle)) != 0)
 		p.title = squash(d.textof(t));
+	if(unwanted(want))
+		return nil;
 	declarative(d);
 	loadsheets(p);
 	phase("style sheets");
 	if(breaking())	# (a fuzzer's: the raise keeps its frames, and the lock)
-		dress(p);
+		dress(p, want);
 	else {
 		{
-			dress(p);
+			dress(p, want);
 		} exception e {
 		"*" =>
 			# A page that could not be made (no memory to style it or
@@ -433,17 +441,35 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 			raise e;
 		}
 	}
+	if(unwanted(want)) {
+		p.close();
+		return nil;
+	}
 	return p;
 }
 
-# a document's fonts, objects, styles and boxes, made
-dress(p: ref Pg)
+unwanted(want: ref Want): int
 {
+	return want != nil && !want.on;
+}
+
+# a document's fonts, objects, styles and boxes, made
+dress(p: ref Pg, want: ref Want)
+{
+	if(unwanted(want))
+		return;
 	loadfonts(p);
 	phase("fonts");
 	findobjects(p);
 	phase("objects");
 	plock();
+	# Its turn has come, perhaps long after another page took its place:
+	# one left meanwhile was laid out all the same, for nobody, and a
+	# page asked for after ten others waited for the ten.
+	if(unwanted(want)) {
+		punlock();
+		return;
+	}
 	if(breaking())
 		dress1(p);
 	else {

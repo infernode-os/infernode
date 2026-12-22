@@ -21023,7 +21023,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# may break anywhere, before it (Text 3 §5.5;
 				# overflow-wrap-anywhere-010, -span-001, -inline-004)
 				room := real ln.avail + rmax(0.01, f.slack) - ln.x;
-				if(it.box.st.anywhere && (c1 := clusterend(it.text, 0)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
+				if(it.box.st.anywhere && (c1 := firstcluster(it.text)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
 					(head, tail) := splitword(it, room);
 					flbad = 1;
 					ln.frags = textfrag(ln, head) :: ln.frags;
@@ -23031,13 +23031,31 @@ newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
 	return ln;
 }
 
+# The end of the first letter of s, with the joiners before it.  What
+# is left of a word cut between letters that join begins with a joiner
+# (splitword): taken for a letter, it fitted a line the next letter did
+# not, the word was cut after it, and what was left began with another,
+# no shorter: an Arabic word under overflow-wrap: break-word in a box
+# narrower than a letter made lines until the heap was full.
+firstcluster(s: string): int
+{
+	k := 0;
+	while(k < len s && s[k] == 16r200D)
+		k++;
+	if(k >= len s)
+		return len s;
+	return clusterend(s, k);
+}
+
 splitword(it: ref Item, avail: real): (ref Item, ref Item)
 {
 	s := it.text;
 	w := 0.0;
 	k := 0;
 	while(k < len s) {
-		ke := clusterend(s, k);	# (whole grapheme clusters)
+		ke := firstcluster(s);
+		if(k > 0)
+			ke = clusterend(s, k);	# (whole grapheme clusters)
 		if(ke >= len s)
 			break;
 		cw := it.face.width(s[k:ke]);
@@ -23049,7 +23067,7 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 		k = ke;
 	}
 	if(k == 0)
-		k = clusterend(s, 0);
+		k = firstcluster(s);
 	if(k >= len s)
 		return (nil, nil);
 	# letters that join either side of the break keep their joining

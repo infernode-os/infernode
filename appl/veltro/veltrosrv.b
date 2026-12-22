@@ -1127,7 +1127,7 @@ updatefailstreak(s: ref Session, tools: list of (string, string, string),
 # ---- Tool execution ----
 
 # A batch is the tool calls of one model response.  Every call is gated,
-# intercepted (say) and checked against the read cache first, in the
+# intercepted (say) and looked for twice in the batch first, in the
 # model's order; then read-only calls that come together run
 # concurrently, and a call that changes something runs alone, after
 # those before it (exectools).  spawn is read-only here: its children
@@ -1405,8 +1405,10 @@ finish(s: ref Session, step: int, name, args, result: string): string
 	nm := name;
 	prov("toolres", sys->sprint("agent=%s step=%d tool=%s status=%s",
 		s.llmid, step + 1, name, toolresultstatus(s, nm, result)), array of byte result);
-	s.al->deduprecord(nm, args, result, step);
 	log(s, "tool " + name + ": done, " + s.al->truncate(result, 100));
+	same := s.al->dedupresult(nm, args, result);
+	if(same != "")
+		return same;
 	result += samefailure(s, nm, args, result);
 	if(len result > INLINEMAX) {
 		# Never re-scratch a read of a scratch file: each read would
@@ -1483,7 +1485,7 @@ refuse(s: ref Session, step: int, nm, args, why, status: string): string
 
 exectools(s: ref Session, calls: list of (string, string, string), step: int): list of (string, string)
 {
-	# Pass 1, in order: the call read, say, the gate, the read cache.
+	# Pass 1, in order: the call read, say, the gate, a repeat in the batch.
 	results: list of (string, string);	# reversed
 	torun: list of ref Tcall;	# reversed
 	for(cl := calls; cl != nil; cl = tl cl) {
@@ -1543,18 +1545,9 @@ exectools(s: ref Session, calls: list of (string, string, string), step: int): l
 				s.llmid, step + 1, nm, status), array of byte denied);
 			continue;
 		}
-		# Read cache: identical read-only repeats are answered from the
-		# earlier result; a mutating tool invalidates it.
-		dcskip := s.al->dedupcheck(nm, args);
-		if(dcskip != "") {
-			results = (id, dcskip) :: results;
-			prov("toolres", sys->sprint("agent=%s step=%d tool=%s status=cached",
-				s.llmid, step + 1, nm), array of byte dcskip);
-			continue;
-		}
 		# An identical read-only call earlier in this same batch, with
-		# no mutating call between them: the sequential loop answered
-		# the repeat from the cache, so this does too.
+		# no mutating call between them: they run together, so one is
+		# made and the other says so.
 		dup := 0;
 		for(tr := torun; tr != nil; tr = tl tr) {
 			p := hd tr;

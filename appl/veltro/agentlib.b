@@ -92,14 +92,16 @@ settoolmount(path: string)
 #
 # ==================== Read-cache (dedup) ====================
 #
-# Short-circuits identical read-only tool calls within a turn so the model
-# cannot burn its step budget re-reading content already in its context (a
-# measured failure mode — up to 21 identical reads of one file). Keyed on
-# "name args"; a mutating tool invalidates it, so read->edit->read still
-# re-reads the changed file. State is per agentlib instance (one per agent
-# process), so each loop has its own cache. Shared by veltro.b and
-# lucibridge.b — call dedupreset() at the start of each run/turn.
-readcache: list of (string, int);   # (name+args key, step first served)
+# A read-only call the model repeats in a turn, giving what it gave before,
+# is answered with a line saying so and not with the content again (a
+# measured failure mode: up to 21 identical reads of one file).  The call
+# is made each time and its result compared: a file may be changed by a job,
+# the user or another agent as well as by this agent's calls.  Answered
+# unmade, "its output is the same as then", an agent waiting for a status
+# file to change could not see it change.  Keyed on "name args"; a mutating
+# tool empties it.  State is per agentlib instance (veltrosrv has one a
+# session); dedupreset() at the start of each turn.
+readcache: list of (string, string);   # (name+args key, its result)
 
 dedupisreadonly(name: string): int
 {
@@ -124,44 +126,36 @@ dedupreset()
 	readcache = nil;
 }
 
-# Pre-execution check. A mutating tool invalidates the cache and returns "".
-# A read-only call whose identical args already ran returns a skip annotation
-# (caller should short-circuit with it instead of re-executing). Otherwise "".
-dedupcheck(name, args: string): string
+# After a call: "", or what to give the model in place of its result.
+dedupresult(name, args, result: string): string
 {
 	if(dedupismutating(name)) {
 		readcache = nil;
 		return "";
 	}
-	if(!dedupisreadonly(name))
+	if(len result >= 6 && result[0:6] == "error:")
 		return "";
+	k := name + " " + args;
+	old: list of (string, string);
+	seen := "";
 	for(c := readcache; c != nil; c = tl c) {
-		(k, s) := hd c;
-		if(k == name + " " + args) {
-			if(verbose)
-				sys->fprint(stderr(), "agentlib: dedup skip %s (identical call first ran at step %d)\n", name, s);
-			# No step number: the model's count is not this one, and told
-			# "step 12" it took the result from before its own edit for
-			# this one, and said the file had read stale.
-			return sys->sprint("(skipped: you already made the call `%s %s` in this turn, and no call of yours since has changed anything, so its output is the same as then)",
-				name, truncate(args, 120));
-		}
+		(ck, cr) := hd c;
+		if(ck == k)
+			seen = cr;
+		else
+			old = hd c :: old;
 	}
-	return "";
-}
-
-# Post-execution record. A mutating tool invalidates the cache (covers callers
-# that did not pre-check, e.g. parallel batches). A successful read-only result
-# is remembered; errors are not cached (a retry may succeed).
-deduprecord(name, args, result: string, step: int)
-{
-	if(dedupismutating(name)) {
-		readcache = nil;
-		return;
-	}
-	if(!dedupisreadonly(name) || (len result >= 6 && result[0:6] == "error:"))
-		return;
-	readcache = (name + " " + args, step) :: readcache;
+	readcache = (k, result) :: old;
+	if(seen == "" || seen != result)
+		return "";
+	# No step number: the model's count is not this one, and told
+	# "step 12" it took the result from before its own edit for
+	# this one, and said the file had read stale.
+	note := sys->sprint("(the output of `%s %s` is the same as when you made the call before in this turn: nothing in it has changed since)",
+		name, truncate(args, 120));
+	if(len result <= len note)
+		return "";	# shorter said again
+	return note;
 }
 
 #

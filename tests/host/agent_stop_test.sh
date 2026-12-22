@@ -58,8 +58,9 @@ V=/mnt/veltro
 A=/mnt/toolctl/agents/ctl
 fn settle {
 	# settle <n>: until n agents are listed ready
+	n=\$1
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {
-		if {! ~ \`{grep ' ready ' \$A | wc -l} \$1} {sleep 1}
+		if {! ~ \`{grep ' ready ' \$A | wc -l} \$n} {sleep 1}
 	}
 }
 fn kids {

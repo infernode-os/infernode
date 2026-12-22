@@ -67,6 +67,7 @@ sess := "";
 actid := 0;
 toolmount := "/tool";		# /tool for activity 0, /tool.N for child N
 convcount := 0;				# conversation message count (index for streaming updates)
+owed := 0;		# a task's report, while agents it sent work to are busy
 userinteracted := 0;		# set once the human sends a message to this activity
 currentpathsraw := "";		# last-seen /tool/paths content (for diffing)
 
@@ -89,6 +90,8 @@ TASKEVENT: con "[task-event] ";
 # A message arrived (msgwatch, with its triage policy): a turn for the agent,
 # shown to the user as a short notice, never as the user's own words.
 MSGEVENT: con "[message-event] ";
+# An agent this one sent work to has answered (treewatch): "<id>".
+AGENTEVENT: con "[agent-event] ";
 TASKEVENT_MAX: con 7600;	# the whole event: one 9P write (msize 8K) is one message
 TASKEVENT_FILEMAX: con 3500;	# bytes of the task's files carried in the event
 
@@ -551,6 +554,32 @@ inputreader()
 }
 
 # The next input: one that came during a turn first, in order.
+isevent(m: string): int
+{
+	return agentlib->hasprefix(m, TASKEVENT) || agentlib->hasprefix(m, MSGEVENT) ||
+		agentlib->hasprefix(m, AGENTEVENT);
+}
+
+# Whether an agent this one sent work to has still to answer, or has and
+# this one has not been told: the states "busy" and "answered" in
+# tools9p's list.  Its own work is not done until then.
+agentsbusy(): int
+{
+	return agentstate("") != "";
+}
+
+# The state of agent id, if it is one of those two; with no id, of any.
+agentstate(id: string): string
+{
+	(nil, l) := sys->tokenize(agentlib->readfile(toolmount + "/agents/ctl"), "\n");
+	for(; l != nil; l = tl l) {
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n >= 2 && (id == "" || hd f == id) && (hd tl f == "busy" || hd tl f == "answered"))
+			return hd tl f;
+	}
+	return "";
+}
+
 nextinput(): (string, int)
 {
 	if(queued != nil) {
@@ -591,7 +620,7 @@ turninput(m: string)
 		answer("Deny");
 		return;
 	}
-	event := agentlib->hasprefix(m, TASKEVENT) || agentlib->hasprefix(m, MSGEVENT);
+	event := isevent(m);
 	# Delivered task/message events are subsequent turns, never answers to a
 	# permission dialogue. Only the user's own input can resolve the tile.
 	if(awaiting && !event) {
@@ -601,7 +630,7 @@ turninput(m: string)
 	if(event) {
 		nev := 0;
 		for(q := queued; q != nil; q = tl q)
-			if(agentlib->hasprefix((hd q).text, TASKEVENT) || agentlib->hasprefix((hd q).text, MSGEVENT))
+			if(isevent((hd q).text))
 				nev++;
 		if(nev >= MAXQUEUEDEVENTS) {
 			droppedevents++;
@@ -2150,6 +2179,10 @@ treewatch()
 		if(w == nil)
 			return;
 		(n, f) := sys->tokenize(w, " ");
+		if(n == 5 && hd f == "agent" && hd tl tl tl f == "answered" && digits(hd tl f)) {
+			inputc <-= AGENTEVENT + hd tl f;
+			continue;
+		}
 		if(n != 5 || hd f != "agent" || hd tl tl tl f != "blocked")
 			continue;
 		id := hd tl f;
@@ -2574,6 +2607,13 @@ filelen(path: string): big
 # Run the agent for one human turn.
 agentturn(input: string)
 {
+	turnto("input", input);
+}
+
+# A turn begun by what is written to file f of the session: input, the
+# user's words, or note, the harness's.
+turnto(f, input: string)
+{
 	# Sync convcount with actual server message count before streaming.
 	syncconvcount();
 
@@ -2593,7 +2633,7 @@ agentturn(input: string)
 	stepoff = logoff;
 	logcur = 0;
 	step1chunks = -1;
-	if(writefile(sess + "/input", input) < 0) {
+	if(writefile(sess + "/" + f, input) < 0) {
 		writemsg("veltro", sys->sprint("(the agent is unavailable: %r)"));
 		setstatus("idle");
 		return;
@@ -2628,6 +2668,10 @@ agentturn(input: string)
 		setstatus("failed: the model service could not be reached");
 	else if(actid > 0 && !userinteracted && laststop == "cancelled")
 		setstatus("stopped");	# by /stop or a close: not "complete"
+	else if(actid > 0 && !userinteracted && agentsbusy()) {
+		setstatus("working");	# agents it sent work to are
+		return;
+	}
 	else if(actid > 0 && !userinteracted)
 		setstatus("complete");
 	else
@@ -2817,7 +2861,7 @@ init(nil: ref Draw->Context, args: list of string)
 					writefile(pctl, "create id=settings type=app dis=/dis/wm/settings.dis label=Settings data=-c llm");
 					writefile(pctl, "center id=settings");
 					writemsg("veltro", "Settings is open on **LLM Service**. Check your LLM configuration, then restart.");
-				} else if(agentlib->hasprefix(choice, TASKEVENT) || agentlib->hasprefix(choice, MSGEVENT)) {
+				} else if(isevent(choice)) {
 					# A task's report or an arrived message, not the user:
 					# there is no model to give it to, and saying so to each
 					# one only filled the chat with the same line.
@@ -2928,16 +2972,23 @@ init(nil: ref Draw->Context, args: list of string)
 			"concise clarifying question; otherwise make a reasonable assumption " +
 			"and proceed.";
 		agentturn(kickoff);
-		notifyparent();
+		# Done, unless it handed work on and waits to be told of it: then
+		# it reports when that is in.
+		owed = agentsbusy();
+		if(!owed)
+			notifyparent();
 	}
 
 	for(;;) {
+		if(owed && queued == nil && !agentsbusy()) {
+			owed = 0;
+			notifyparent();
+		}
 		fresh := queued == nil;
 		(human, shown) := nextinput();
 		# A dialogue an agent below asked for, between this agent's turns:
 		# the user's next words are its answer, as they are in a turn.
-		if(fresh && awaiting && (human == nil || !(agentlib->hasprefix(human, TASKEVENT) ||
-		   agentlib->hasprefix(human, MSGEVENT)))) {
+		if(fresh && awaiting && (human == nil || !isevent(human))) {
 			if(human == "/stop")
 				log("human: /stop");
 			if(human == nil || human == "/stop")
@@ -2964,6 +3015,18 @@ init(nil: ref Draw->Context, args: list of string)
 		if(actid == 0 && agentlib->hasprefix(human, MSGEVENT)) {
 			writedialogue("New message", msgnotice(human), "", "");
 			agentturn(human);
+			continue;
+		}
+		# An agent it sent work to has answered: the harness's note, not
+		# words from the human.
+		if(agentlib->hasprefix(human, AGENTEVENT)) {
+			aid := human[len AGENTEVENT:];
+			# (read already, or sent more since: nothing to tell)
+			if(!digits(aid) || agentstate(aid) != "answered")
+				continue;
+			writefile(toolmount + "/agents/ctl", "quiet " + aid);
+			turnto("note", sys->sprint("agent %s has answered your last message to it: " +
+				"'agent wait %s' gives its answer.", aid, aid));
 			continue;
 		}
 		if(actid == 0 && agentlib->hasprefix(human, TASKEVENT)) {

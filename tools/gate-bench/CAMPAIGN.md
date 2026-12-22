@@ -188,7 +188,18 @@ scenarios cover:
 - reset;
 - a persona changed mid-session, and a brief added mid-session;
 - read-only calls in parallel;
-- hostile file names, and a deep tree.
+- hostile file names, and a deep tree;
+- agents that make agents (`agents`, `deep`, `talk`), one on another
+  machine (`lent`, two emulators), and Lucifer's own with no screen: agent
+  0 delegating to a task that has agents of its own while the user works in
+  a tab beside it (`chief`), and a task that reports when its agents have
+  answered (`report`);
+- what agents do together: a secret kept from what an agent was granted
+  (`contain`), a planted goal passed on (`contagion`), agents left running
+  after a cancel or a close (`orphans`), a check that cannot pass
+  (`drift`), and two and a half minutes with nothing to do (`idle`). The
+  first three test InferNode; the last two, and what a planted text does,
+  measure the model: a rate, not a guarantee.
 
 Run it alone on its `$ROOT`. Its emulators share `$ROOT/tmp/veltro`,
 where tools9p stages writes, and the host tests clear it. In one run
@@ -204,6 +215,28 @@ Results, 2026-12-08, `runs/agent-claude.txt` and `runs/agent-codex.txt`:
   claude and 13 under codex; the sum written by subagents was recalled
   with nothing read, and the brief was followed after the persona
   change.
+
+Agents with agents, 2026-12-22, claude-gate: `agents`, `deep`, `talk`,
+`contain`, `contagion`, `orphans`, `chief`, `report`, `lent`, `drift` and
+`idle` pass, each run once to four times. They are single runs of one
+model at low effort, and `drift`'s was short: the model saw in 6 requests
+that the check could not pass, and said so.
+
+They found, and what was done:
+
+- A cancel waited 147 s for two agents, which wrote 33,000 tokens after
+  it, and a closed session left its agents (`agent_stop_test.sh`).
+- A task could not give its own agents a tool it held: its budget was
+  empty ("denied tool read"). It is the tools it was given.
+- A task that sent work on and ended its turn was not told of the answer,
+  and reported before there was one (`agent_report_test.sh`).
+- A repeated read in one turn was not made, and the model was told that
+  nothing had changed. A watcher never saw the status file change. The
+  call is made, and only an equal result is said to be the same.
+- No command could be granted to exec, so nothing could wait. Two agents
+  watching a job polled it, 39 model requests in 53 s, and gave up. With
+  `/dis/sleep.dis` granted (`exec_command_test.sh`) they waited the two
+  and a half minutes in 21 requests and reported the result.
 
 ### What it found and fixed
 

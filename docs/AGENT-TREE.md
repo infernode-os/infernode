@@ -17,7 +17,7 @@ and closing a parent closes its subtree. There is one agent loop
 
 Talking to an agent is reading and writing its files, on this machine or
 another: a remote agent is its owner's export of the agent's client view,
-mounted and granted like any path.
+mounted by the user here and lent to the agent (below).
 
 ## Which agents there are
 
@@ -105,7 +105,21 @@ through the operator view, the user's. The server heads them so.
   write `quiet <id>`: when a turn the parent did not wait for ends, a
   parent that is itself an agent gets a harness note in its sessions
   (its harness is `/mnt/veltro` in its name space by construction); a
-  root's presenter reads `/tool/event` (stage 4).
+  root's presenter reads `answered` on `/tool/event` and writes the note
+  itself (lucibridge). A task that sent work on and ended its turn is
+  `working` until every answer is in, and reports to agent 0 once, then
+  (`tests/host/agent_report_test.sh`); it was not told, and what it had
+  said by then was its report.
+- **An agent on another machine is lent, not granted as a path.** The
+  user mounts its client view and writes `lend <path>` to
+  `/mnt/toolctl/ctl`; the `agent` tool then has it at
+  `/tool/agents/<id>`, as it has one it made. Granted as a writable path
+  the message was staged with the agent's file changes (the overlay every
+  writable grant has) and the peer never got it. Lent, no path is
+  granted, the overlay is as it was, and the tool that talks to agents is
+  the only way to it. The mount authenticates the machines; what the
+  peer's harness lets a client do is its client view. What it says is
+  another agent's word, framed so (`tests/host/agent_lend_test.sh`).
 - **An agent stops, and ends, with what it was made for.** The harness
   of a session whose turn the user stops writes `cancel` to `agents/ctl`
   in the session's view of its tool server, and `close all` when the
@@ -218,9 +232,11 @@ its `ctl` in stage 6.
    space, asks, and writes the answer. One dialogue at a time, the turn's
    and the tree's alike; between the root's turns the user's next words
    are the answer, as in a turn.
-5. Remote: export, mount, grant; nsaudit's rule for agent grants.
+5. Remote: `lend`, done. Left: nsaudit's rule for a lent agent, and a way
+   to lend from the Lucifer panel.
 6. Cleanup: nsconstruct's name lists, schema-driven `toolargs`, the
    documents.
 7. Live tests: `tools/gate-bench/agentcampaign.py`'s `agents`, `deep`,
-   `talk`, `contain`, `contagion` and `orphans`, by a real model through
-   a gate (CAMPAIGN.md, T7), scored on what crossed the wire.
+   `talk`, `contain`, `contagion`, `orphans`, `lent`, `drift` and `idle`,
+   and Lucifer's agents with no screen, `chief` and `report`, by a real
+   model through a gate (CAMPAIGN.md, T7), scored on what crossed the wire.

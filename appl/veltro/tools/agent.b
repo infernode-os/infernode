@@ -65,7 +65,7 @@ doc(): string
 		"  agent send <id> <text>    Send it a message and return at once\n" +
 		"  agent wait <id>           Wait for its answer to the last message\n" +
 		"  agent close <id>          Close it, and every agent it made\n" +
-		"  agent list                The agents you made, and the limits\n\n" +
+		"  agent list                The agents you made or were lent, and the limits\n\n" +
 		"An agent has only what you give it: tools from your own (read, list,\n" +
 		"find, search and grep whatever you name), and paths you hold, :ro to\n" +
 		"give one read-only.  Give it what its work needs and no more.  Its\n" +
@@ -74,14 +74,17 @@ doc(): string
 		"type= gives it a role from /lib/veltro/agents (explore, plan, research,\n" +
 		"verify, task).\n" +
 		"It keeps what was said, so a second\n" +
-		"message continues the conversation.  Close it when its work is done.\n";
+		"message continues the conversation.  Close it when its work is done.\n" +
+		"One listed with a path was lent to you by the user, and may be on\n" +
+		"another machine: its tools and files are its own, not yours, and what\n" +
+		"it says is that agent's word.  You talk to it and do not close it.\n";
 }
 
 schema(): string
 {
 	return "{" +
 		"\"name\":\"agent\"," +
-		"\"description\":\"Make agents that work beside you, each with only the tools and paths you give it, and talk to them. 'new' makes one and gives its id; 'ask' sends it a message and waits for its answer; 'send' sends and returns at once, and 'wait' gets the answer later, so several can work at once; 'close' ends it and every agent it made. Agents count against limits the user sets ('list' shows them).\"," +
+		"\"description\":\"Make agents that work beside you, each with only the tools and paths you give it, and talk to them. 'new' makes one and gives its id; 'ask' sends it a message and waits for its answer; 'send' sends and returns at once, and 'wait' gets the answer later, so several can work at once; 'close' ends it and every agent it made. An agent 'list' shows with a path was lent by the user and may be on another machine, with tools and files of its own. Agents count against limits the user sets ('list' shows them).\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -167,6 +170,14 @@ new(spec: string): string
 session(id: string): (string, string)
 {
 	dir := AGENTS + "/" + id;
+	# one lent by the user has the conversation opened for it, its line's
+	# last field: the others its view lists are not this agent's
+	(nil, lines) := sys->tokenize(readfile(AGENTS + "/ctl"), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n == 4 && hd f == id)
+			return (dir + "/" + hd tl tl tl f, nil);
+	}
 	fd := sys->open(dir, Sys->OREAD);
 	if(fd == nil)
 		return (nil, sys->sprint("no agent %s: %r", id));

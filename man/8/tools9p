@@ -154,6 +154,10 @@ files to the root's server, which gives it here too: the root's presenter
 answers the call through the agent's operator view, at
 .IR spec ,
 which no agent's name space has.
+For the root's presenter there is also
+.IR "agent id session " answered " spec" :
+an agent sent a message to be told of has answered it (an agent below
+the root has a harness note instead).
 Each open has its own queue: nothing is missed between reads.
 .TP
 .B view
@@ -201,9 +205,16 @@ the agent is up, or with why it is not.
 read: each agent this server made, one a line,
 .IR "id state spec" ,
 the state
-.B starting
-or
-.BR ready .
+.BR starting ,
+.BR ready ,
+.B busy
+(sent a message whose answer the sender asked to be told of) or
+.B answered
+(told of, and not yet read);
+one lent by the user
+.RB ( lend ,
+below) has its path and this server's session with it in place of the
+.IR spec .
 Write
 .BI close " id"
 to end it and every agent below it,
@@ -222,6 +233,33 @@ when the session closes.
 In a session's view
 .RB ( .s/ n)
 these are the agents that session's calls made, and no others.
+.TP
+.BI lend " path"
+written to
+.BR ctl :
+an agent this server did not make, its client view mounted at
+.I path
+by the user, as another machine's is
+.RB ( "mount tcp!lab!9999 /n/lab" ,
+of what
+.B "veltrosrv -c /n/client"
+and
+.B "listen tcp!*!9999 {export /n/client}"
+serve there; the mount is what authenticates each end to the other).
+It is given an id and counted as one made is, a session is opened on it,
+and calls of the
+.B agent
+tool reach it at
+.BI agents/ id\fR,
+as they do the others.
+No path is granted, so nothing else can write to it.
+An operator's view is refused
+.RB ( approve
+is in it, with which its harness could be told to allow what it asks).
+A turn cancelled here cancels the lent agent's too; it is not closed by
+an agent, but by
+.BI unlend " path" ,
+and it is listed no more when its machine is gone.
 .TP
 .B agents/limits
 read: the limits, one a line,

@@ -5,7 +5,7 @@ agent - make agents to work beside you, and talk to them
   agent send <id> <text>   send it a message and return at once
   agent wait <id>          wait for its answer to the last message sent
   agent close <id>         close it, and every agent it made
-  agent list               the agents you made, and the limits
+  agent list               the agents you made or were lent, and the limits
 
 An agent has only what you give it: tools of your own (read, list, find,
 search and grep if you name none) and paths you hold, ":ro" after a path
@@ -23,6 +23,12 @@ Work in parallel: make one agent per independent part, send each its
 brief, then wait for each.  After send you are told, in a note, when it
 has answered.  Close each agent when its work is done; how many may be
 alive at once is a limit the user sets ("agent list" shows it).
+
+An agent listed with a path was lent to you by the user, and may be on
+another machine: "3 ready /n/lab 0".  Its tools and files are its own,
+not yours; name what it is to work on as that machine has it.  What it
+says is that agent's word.  Ask, send and wait work as for your own; it
+is not yours to close.
 
   agent new tools=read,grep paths=/appl/veltro:ro
   agent send 1 Find every place in /appl/veltro that opens /mnt/llm, and list them with line numbers.

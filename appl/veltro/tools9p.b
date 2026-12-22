@@ -89,6 +89,8 @@ Tools9p: module {
 		up:	int;			# its views are posted
 		session: int;			# whose it is: its maker's (sessionkey)
 		stop:	chan of int;		# to its process: stop its turns
+		at:	string;			# not made here: where the user mounted it (lend)
+		sess:	string;			# and this server's conversation with it
 	};
 	# An account on the tree file: the agents alive below its holder.
 	Account: adt {
@@ -1249,12 +1251,32 @@ execpaths(): list of string
 {
 	# Raw shell execution can write through the filesystem directly, bypassing
 	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths().
+	# restrictns stages through cowfs via genwritepaths(), and the commands
+	# granted by name: what is given of /dis is an export that refuses every
+	# write (nsconstruct's lend), so a shell cannot change them.  (They were
+	# left out with the rest: no command could be granted, whatever
+	# exec's documentation said.)
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw")
+		if((hd bp).perm == "rw" || iscommand((hd bp).path))
 			paths = (hd bp).path :: paths;
+	for(ep := extpaths; ep != nil; ep = tl ep)
+		if(iscommand(hd ep))
+			paths = addpath(paths, hd ep);
 	return paths;
+}
+
+# A command granted by name: /dis/<name>.dis.  Not one in a directory of
+# /dis, for which the whole directory would be shown.
+iscommand(path: string): int
+{
+	n := len path;
+	if(n <= len "/dis/.dis" || path[0:5] != "/dis/" || path[n-4:] != ".dis")
+		return 0;
+	for(i := 5; i < n; i++)
+		if(path[i] == '/')
+			return 0;
+	return 1;
 }
 
 execwritepaths(): list of string
@@ -2161,14 +2183,10 @@ delegation(toks: list of string): (list of string, list of ref BoundPath, string
 }
 
 # The argument list of a child's tools9p, mounted at mpt.
+# Its budget is what it was given: a task agent, or one agent made, may give a
+# part of it on, if it was given a delegation tool.  (A task had none: it
+# was refused "tools=read" for its own agent, holding read.)
 childargs(mpt: string, id: int, toollist: list of string, pathcaps: list of ref BoundPath): list of string
-{
-	return childargs1(mpt, id, toollist, pathcaps, 0);
-}
-
-# An agent's tools9p has what it was given as its budget: it may give a
-# part of it on, if it was given the delegation tool.
-childargs1(mpt: string, id: int, toollist: list of string, pathcaps: list of ref BoundPath, isagent: int): list of string
 {
 	# Build tools9p args list (reversed, then flip at end)
 	rargs: list of string;
@@ -2196,7 +2214,7 @@ childargs1(mpt: string, id: int, toollist: list of string, pathcaps: list of ref
 	# nsaudit (INFR-18).
 	rargs = "child" :: rargs;
 	rargs = "-r" :: rargs;
-	if(isagent && toollist != nil) {
+	if(toollist != nil) {
 		b := "";
 		for(t := toollist; t != nil; t = tl t) {
 			if(b != "")
@@ -2708,7 +2726,7 @@ mychildren(session: int): list of ref Agent
 		return agents;
 	own: list of ref Agent;
 	for(l := agents; l != nil; l = tl l)
-		if((hd l).session == session)
+		if((hd l).session == session || (hd l).at != nil)
 			own = hd l :: own;
 	return own;
 }
@@ -2725,10 +2743,18 @@ genagents(session: int): string
 {
 	out := "";
 	for(l := mychildren(session); l != nil; l = tl l) {
+		a := hd l;
 		st := "starting";
-		if((hd l).up)
+		if(a.up)
 			st = "ready";
-		out += sys->sprint("%d %s #s%s\n", (hd l).id, st, agentspec((hd l).id));
+		if(intlist_contains(notify, a.id))
+			st = "busy";		# its answer is still to be told of
+		else if(intlist_contains(answered, a.id))
+			st = "answered";	# told of, and not read yet
+		if(a.at != nil)
+			out += sys->sprint("%d %s %s %s\n", a.id, st, a.at, a.sess);
+		else
+			out += sys->sprint("%d %s #s%s\n", a.id, st, agentspec(a.id));
 	}
 	return out;
 }
@@ -2752,7 +2778,7 @@ agentreserve(session: int): (int, string)
 	if(id <= 0)
 		return (0, "the tree's answer is no id: " + ans);
 	agl <-= 1;
-	agents = ref Agent(id, 0, 0, session, chan[1] of int) :: agents;
+	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil) :: agents;
 	<-agl;
 	return (id, nil);
 }
@@ -2806,10 +2832,19 @@ agentsstop(session, close: int)
 {
 	for(l := agents; l != nil; l = tl l) {
 		a := hd l;
+		if(a.at != nil) {
+			# lent, for as long as the user likes: only stopped
+			if(!close)
+				spawn writenote(a.at + "/" + a.sess + "/ctl", "cancel");
+			notify = intlist_remove(notify, a.id);
+			answered = intlist_remove(answered, a.id);
+			continue;
+		}
 		if(a.session != session)
 			continue;
 		# its answer is no news now: it would begin a turn
 		notify = intlist_remove(notify, a.id);
+		answered = intlist_remove(answered, a.id);
 		if(close)
 			killtree(agentdrop(a.id));
 		else
@@ -2822,6 +2857,100 @@ agentsstop(session, close: int)
 	}
 }
 
+# "lend <path>", from ctl: an agent this server did not make, at the
+# client view the user has mounted (another machine's, say, exported
+# there and authenticated by the mount).  It is given an id as one made
+# is, and the delegation tool reaches it the same way, at
+# /tool/agents/<id>; no path is granted, so nothing else can write to it,
+# and a write to it is a message sent, never staged with the agent's
+# changes.  The conversation is one, opened here: what the far harness
+# lists of others' is not chosen from.
+lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
+{
+	err := validatepath(path);
+	for(l := agents; err == nil && l != nil; l = tl l)
+		if((hd l).at == path)
+			err = sys->sprint("lent already: agent %d", (hd l).id);
+	id := 0;
+	if(err == nil)
+		(id, err) = agentreserve(-1);
+	if(err != nil) {
+		srv.reply(ref Rmsg.Error(m.tag, "lend refused: " + err));
+		return;
+	}
+	c.data = nil;
+	callstart(m.tag);
+	spawn lendproc(ref Callreply(m.tag, len m.data, nil, 0), c, id, path);
+}
+
+lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
+{
+	pid := sys->pctl(Sys->NEWPGRP, nil);
+	why, sess: string;
+	fd := sys->open(path + "/new", Sys->OREAD);
+	b := array[64] of byte;
+	n := 0;
+	if(fd == nil || (n = sys->read(fd, b, len b)) <= 0)
+		why = sys->sprint("%s is no agent: %r", path);
+	else {
+		(nil, w) := sys->tokenize(string b[0:n], " \n");
+		if(w == nil || limitnum(hd w) < 0)
+			why = path + " gave no conversation";
+		else
+			sess = hd w;
+	}
+	if(why == nil && sys->stat(path + "/" + sess + "/approve").t0 >= 0)
+		why = path + " is an operator's view, which may allow what its agent asks: lend the client view (veltrosrv -c)";
+	ev: ref Sys->FD;
+	if(why == nil && (ev = sys->open(path + "/event", Sys->OREAD)) == nil)
+		why = sys->sprint("%s/event: %r", path);
+	agl <-= 1;
+	a := findchild(id, 0);
+	if(why == nil && a != nil) {
+		a.at = path;
+		a.sess = sess;
+		a.pid = pid;
+		a.up = 1;
+	}
+	<-agl;
+	if(why != nil) {
+		agentdrop(id);
+		replyerr(cr, "not lent: " + why);
+		return;
+	}
+	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+	evpostc <-= "agents";
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n = sys->read(ev, buf, len buf)) > 0) {
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(k, w) := sys->tokenize(hd lines, " ");
+			if(k >= 2 && hd w == sess && hd tl w == "done")
+				evpostc <-= sys->sprint("agent %d %s done %s", id, sess, path);
+		}
+	}
+	# the far end has gone, and with it the conversation
+	sys->fprint(stderr, "tools9p: agent %d (%s) has gone\n", id, path);
+	agentdrop(id);
+	evpostc <-= "agents";
+}
+
+# "unlend <path>", from ctl.
+unlend(path: string): string
+{
+	for(l := agents; l != nil; l = tl l)
+		if((hd l).at == path) {
+			a := hd l;
+			agentdrop(a.id);
+			fd := sys->open(sys->sprint("/prog/%d/ctl", a.pid), Sys->OWRITE);
+			if(fd != nil)
+				sys->fprint(fd, "killgrp");
+			spawn writenote(path + "/" + a.sess + "/ctl", "close");
+			return nil;
+		}
+	return "not lent: " + path;
+}
+
 # "close <id>", from agents/ctl: a child of this agent and all below it.
 agentclose(args: string, session: int): string
 {
@@ -2831,6 +2960,8 @@ agentclose(args: string, session: int): string
 	id := limitnum(hd w);
 	if(id <= 0 || findchild(id, session) == nil)
 		return "no agent " + hd w + " of this agent";
+	if(findchild(id, 0).at != nil)
+		return sys->sprint("agent %d was lent by the user, who ends that (unlend)", id);
 	killtree(agentdrop(id));
 	return nil;
 }
@@ -2867,7 +2998,7 @@ agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 		return;
 	}
 	c.data = nil;
-	rargs := childargs1("/tool", activityid, toollist, pathcaps, 1);
+	rargs := childargs("/tool", activityid, toollist, pathcaps);
 	callstart(m.tag);
 	spawn agentstart(ref Callreply(m.tag, len m.data, nil, 0), c, id, rargs, persona);
 }
@@ -2991,21 +3122,26 @@ agentwatch(id: int)
 # Whom to tell when a child's turn ends: the children the agent said it
 # is not waiting for ("notify <id>", from the delegation tool's send).
 notify: list of int;
+answered: list of int;		# and of those, whose answer it has not taken up
 
 # A child's event, in the serve loop.  A turn's end the agent asked to
 # be told of is told to it as a harness note, in each of its sessions;
 # its own harness is at /mnt/veltro in this name space (agentup).  A
-# root's harness is its presenter's: it reads event.
-agentevent(w: string)
+# root's harness is its presenter's, which is told on event: "agent <id>
+# <session> answered <spec>".
+agentevent(srv: ref Styxserver, w: string)
 {
 	(n, f) := sys->tokenize(w, " ");
-	if(n < 4 || hd tl tl tl f != "done")
+	if(n != 5 || hd tl tl tl f != "done")
 		return;
 	id := limitnum(hd tl f);
 	if(!intlist_contains(notify, id))
 		return;
 	notify = intlist_remove(notify, id);
-	if(myid != 0)
+	if(myid == 0) {
+		answered = id :: intlist_remove(answered, id);
+		postevent(srv, sys->sprint("agent %d %s answered %s", id, hd tl tl f, hd tl tl tl tl f));
+	} else
 		spawn note(sys->sprint("agent %d has answered your last message to it: 'agent wait %d' gives its answer.", id, id));
 }
 
@@ -3093,6 +3229,11 @@ mountchildren(session: int)
 		a := hd l;
 		if(!a.up)
 			continue;
+		if(a.at != nil) {
+			if(sys->bind(a.at, sys->sprint("%s/agents/%d", tool, a.id), Sys->MREPL) < 0)
+				sys->fprint(stderr, "tools9p: agent %d: %s: %r\n", a.id, a.at);
+			continue;
+		}
 		fd := sys->open("#s" + agentspec(a.id) + "/fs", Sys->ORDWR);
 		if(fd == nil || sys->mount(fd, nil, sys->sprint("%s/agents/%d", tool, a.id), Sys->MREPL, nil) < 0)
 			sys->fprint(stderr, "tools9p: agent %d: cannot mount its view: %r\n", a.id);
@@ -3350,7 +3491,7 @@ Serve:
 			;
 		w := <-evpostc =>
 			if(len w > 6 && w[0:6] == "agent ")
-				agentevent(w);
+				agentevent(srv, w);
 			if(up != nil && blockedline(w))
 				spawn treeup("event " + w);
 			postevent(srv, w);
@@ -3689,6 +3830,15 @@ Serve:
 					budget = nbl;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					postevent(srv, "budget");
+				} else if(len data > 5 && data[0:5] == "lend ") {
+					lend(c, m, srv, data[5:]);
+				} else if(len data > 7 && data[0:7] == "unlend ") {
+					if((e := unlend(data[7:])) != nil)
+						srv.reply(ref Rmsg.Error(m.tag, e));
+					else {
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
+						postevent(srv, "agents");
+					}
 				} else if(len data > 6 && data[0:6] == "limit ") {
 					if((e := setlimit(data[6:])) != nil)
 						srv.reply(ref Rmsg.Error(m.tag, e));
@@ -3726,7 +3876,7 @@ Serve:
 					removestores(storekey(fid0+1));
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
-					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or limit <name> <n> or provision <id> or forget <session>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or limit <name> <n> or lend|unlend <path> or provision <id> or forget <session>"));
 				}
 
 			Qagentnew =>
@@ -3747,6 +3897,7 @@ Serve:
 						break;
 					}
 					notify = intlist_remove(notify, id);
+					answered = intlist_remove(answered, id);
 					if(hd w == "notify")
 						notify = id :: notify;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));

@@ -159,6 +159,8 @@ echo 'SCENARIO:delegate go' > /mnt/ui/activity/0/conversation/input
 waitfor 0 'Reported the child'
 sleep 2
 echo 'create id=notes type=markdown label=Notes' > /mnt/ui/activity/1/presentation/ctl
+echo '@@ task budget'
+cat /tool.1/budget; echo
 echo '@@ task status'
 echo 'status 1' > /tool/task/run
 cat /tool/task/run
@@ -425,6 +427,7 @@ ok = back is not None and "whole output is at" not in back and (
 sys.exit(0 if ok else 1)' "$WORK/req.log" && ok "reading it back is not kept again, and says where to go on" || bad "reading it back is not kept again, and says where to go on"
 n=$(section doubled | grep -o 'came twice from the backend' | wc -l)
 [ "$n" -eq 1 ] && ok "a reply the backend sends twice is shown once" || bad "a reply the backend sends twice is shown once ($n times)"
+[ "$(section "task budget" | sort | tr -s "\n" " " | sed "s/^ //;s/ $//")" = "list read" ] && ok "a task may hand on the tools it holds, and no others" || bad "a task may hand on the tools it holds, and no others ($(section "task budget" | tr "\n" " "))"
 section "task status" | grep -q '^recently used (latest first): /lib/veltro/system.txt (via read)' && ok "task status says what the task has used" || bad "task status says what the task has used"
 section "task status" | grep -q '^documents, in its own tab (task 1), not yours: notes "Notes"' && ok "task status says where the task's documents are" || bad "task status says where the task's documents are"
 section "task status" | grep -q '^last said: Child is done' && ok "task status says what the task last said" || bad "task status says what the task last said"

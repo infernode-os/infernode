@@ -72,7 +72,8 @@ slow or deep (`bigparse`).
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
 | `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
-| `brotli` `woff2` `outlinefont` | web | next |
+| `brotli` | web | fuzzed against Python's |
+| `woff2` `outlinefont` (TrueType, CFF, Type 1) | web, `pdf` | fuzzed: a sound font's glyphs and widths by its own tables; fonts damaged inside their tables, glyph programs made at random, and fonts that ask for more than there is (`bigfont`) |
 | `pdf` | web, documents | next |
 | `mdhtml` `mermaid` `parseman` | documents | next |
 | `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
@@ -82,6 +83,9 @@ slow or deep (`bigparse`).
 `tools/cmdfuzz/images.py`: it gives a file's pixels, loads it as a program
 does, and counts the processes a decoder leaves. The JPEG and WebP kinds
 make no case where Python has no Pillow.
+
+`tests/fontprobe.b` and `tools/cmdfuzz/fonts.py` do so for Brotli and the
+fonts. The Brotli kind makes no case where Python has no `brotli`.
 
 ## What it has found
 
@@ -118,6 +122,8 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `imgload` | most forms of a PPM's header refused, and samples not scaled to its maximum |
 | `readxbitmap` | `0X01` and `0x1` refused |
 | `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
+| `brotli` | data without its last bytes came back whole, the end made up |
+| `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`) |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
@@ -126,7 +132,8 @@ The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 `bigparse` follow, with a file in `cases/`, once their fixes are in. Of the
 images' kinds `jpeg`, `webp` and `svg`, which found nothing, are in CI; the
 others follow in the same way (`gif_test`, `png_hostile_test` and
-`imgload_test` hold their faults).
+`imgload_test` hold their faults). Of the fonts' kinds `ttfcmap` and `cff`
+are in CI (`font_hostile_test` and `brotli_test` hold the others' faults).
 
 ## Known and left
 

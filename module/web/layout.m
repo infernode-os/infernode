@@ -142,6 +142,7 @@ Layout: module
 		masks:	list of (string, ref Draw->Image);	# what the document's <mask>s and <clipPath>s its style names give over its border box, by url, set by whoever has the document
 		gd:	ref Gdec;	# the gaps between its items, if rules are drawn in them
 		fcol:	int;	# not to be broken, and taller than its column has room for: that column + 1, which it is drawn past the end of; else 0
+		cellfill:	int;	# a table cell's content in a writing mode across the table's, which fills the cell; 2: text-combine-upright's em square
 	};
 
 	# one border of a table's collapsed model: what won at a grid

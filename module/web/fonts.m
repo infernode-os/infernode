@@ -32,6 +32,7 @@ Fonts: module
 		own:	array of real;		# where the metrics above are the next family's (this one's ranges lack the space): its own ascent, descent and normal
 		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
 		pal:	string;		# font-palette, or nil for normal: which of a colour font's palettes it is drawn in
+		vert:	int;		# for a vertical line, laid out along x and turned a quarter clockwise when it is shown: 1 characters that stand upright in one (UAX #50) drawn so, on the line's middle, and as far on as they are high; 2 all of them; 0 none
 
 		width:	fn(f: self ref Typeface, s: string): real;
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
@@ -71,6 +72,8 @@ Fonts: module
 	# "dark" or an @font-palette-values rule's name; the same Typeface
 	# for the same arguments
 	palette:	fn(f: ref Typeface, name: string): ref Typeface;
+	# f for a vertical line, text-orientation upright or mixed
+	vertical:	fn(f: ref Typeface, upright: int): ref Typeface;
 	# such a rule's values for a family: its base-palette (a number, or
 	# Plight, Pdark) and the (entry, RGBA) it replaces, the last rule
 	# added for a name and family the one used; nopalettes forgets them
@@ -109,7 +112,8 @@ Fonts: module
 	xmetrics:	fn(f: ref Typeface): (real, real);
 
 	# the vertical advance of c's glyph in the face that has it, in
-	# pixels; -1.0 where that font has no vertical metrics
+	# pixels (its font's height where that has no vertical metrics);
+	# -1.0 where no face has it
 	vadvance:	fn(f: ref Typeface, c: int): real;
 
 	# @font-face: register a downloaded face (TrueType, OpenType or WOFF;

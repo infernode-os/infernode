@@ -90,6 +90,10 @@ OutlineFont: module {
 		ymax:	fn(f: self ref Face, gid: int): int;
 		# the glyph's vertical advance (vmtx) in pixels; -1.0 where the font has no vertical metrics
 		vadvance:	fn(f: self ref Face, gid: int, size: real): real;
+		# how far above its baseline the glyph's vertical origin is (VORG, or vmtx's bearing and its top), in pixels; -1.0 where the font does not say
+		vorigin:	fn(f: self ref Face, gid: int, size: real): real;
+		# the gap between lines the font asks for, in its units (hhea's or OS/2's)
+		linegap:	fn(f: self ref Face): int;
 
 		# OS/2 xAvgCharWidth and the width of head's bounding box
 		# (xMax - xMin), in font units; 0 where the font has none (CFF)

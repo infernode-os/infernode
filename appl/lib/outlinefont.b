@@ -1100,6 +1100,45 @@ Face.vadvance(f: self ref Face, gid: int, size: real): real
 	return real getu16be(d, vm + i*4) * size / real fd.upem;
 }
 
+Face.vorigin(f: self ref Face, gid: int, size: real): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil || gid < 0 || gid >= fd.nglyphs || fd.upem <= 0)
+		return -1.0;
+	d := fd.ttfdata;
+	k := size / real fd.upem;
+	if((vo := sfnttable(d, "VORG")) > 0 && vo + 8 <= len d) {
+		(lo, hi) := (0, getu16be(d, vo + 6));
+		while(lo < hi) {
+			m := (lo + hi) / 2;
+			r := vo + 8 + 4*m;
+			if(r + 4 > len d)
+				break;
+			x := getu16be(d, r);
+			if(x == gid)
+				return real geti16be(d, r + 2) * k;
+			if(x < gid)
+				lo = m + 1;
+			else
+				hi = m;
+		}
+		return real geti16be(d, vo + 4) * k;
+	}
+	vh := sfnttable(d, "vhea");
+	vm := sfnttable(d, "vmtx");
+	if(!fd.isttf || vh <= 0 || vm <= 0 || vh + 36 > len d)
+		return -1.0;
+	n := getu16be(d, vh + 34);
+	if(n <= 0)
+		return -1.0;
+	o := vm + gid*4 + 2;
+	if(gid >= n)
+		o = vm + n*4 + (gid - n)*2;
+	if(o + 2 > len d)
+		return -1.0;
+	return real (geti16be(d, o) + f.ymax(gid)) * k;
+}
+
 Face.ymax(f: self ref Face, gid: int): int
 {
 	fd := getfacedata(f);
@@ -1125,6 +1164,45 @@ Face.xmetrics(f: self ref Face): (int, int)
 	if((h := sfnttable(d, "head")) > 0 && h + 44 <= len d)
 		bbox = geti16be(d, h + 40) - geti16be(d, h + 36);
 	return (avg, bbox);
+}
+
+Face.linegap(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	h := sfnttable(fd.ttfdata, "hhea");
+	if(h <= 0 || h + 10 > len fd.ttfdata)
+		return 0;
+	(nil, nil, g) := linemetrics(fd.ttfdata, h);
+	return g;
+}
+
+# a font's ascent, descent (below the baseline, negative) and line gap:
+# hhea's, or OS/2's typographic ones where its USE_TYPO_METRICS bit asks
+# for them or hhea has none, then the Windows ones (as FreeType and Skia
+# have them)
+linemetrics(d: array of byte, hhea: int): (int, int, int)
+{
+	a := geti16be(d, hhea + 4);
+	b := below(geti16be(d, hhea + 6));	# (given above the baseline in some fonts, by a wrong sign: Revalia's, line-height-204)
+	g := 0;
+	if(hhea + 10 <= len d)
+		g = geti16be(d, hhea + 8);
+	o := sfnttable(d, "OS/2");
+	if(o > 0 && o + 78 <= len d && getu16be(d, o) != 16rFFFF) {
+		typo := getu16be(d, o + 62) & (1<<7);
+		if(typo || a == 0 && b == 0) {
+			(ta, tb, tg) := (geti16be(d, o + 68), below(geti16be(d, o + 70)), geti16be(d, o + 72));
+			if(typo || ta != 0 || tb != 0)
+				(a, b, g) = (ta, tb, tg);
+			else
+				(a, b, g) = (getu16be(d, o + 74), -getu16be(d, o + 76), 0);
+		}
+	}
+	if(g < 0)
+		g = 0;
+	return (a, b, g);
 }
 
 Face.sxheight(f: self ref Face): int
@@ -4354,8 +4432,7 @@ parsettf(data: array of byte): (ref FaceData, string)
 	ascent := 0;
 	descent := 0;
 	if(hheaoff != 0 && hheaoff + 36 <= len data){
-		ascent = geti16be(data, hheaoff + 4);
-		descent = below(geti16be(data, hheaoff + 6));	# (given above the baseline in some fonts, by a wrong sign: Revalia's, line-height-204)
+		(ascent, descent, nil) = linemetrics(data, hheaoff);
 		numhmetrics = getu16be(data, hheaoff + 34);
 	}
 	if(ascent == 0) ascent = int (real upem * 0.8);
@@ -4502,8 +4579,7 @@ parseotf(data: array of byte): (ref FaceData, string)
 			# head's units are the outlines' (an OpenType CFF's FontMatrix
 			# is 1/unitsPerEm), not the 1000 a bare CFF program assumes
 			fd.upem = upem;
-			fd.ascent = geti16be(data, hheaoff + 4);
-			fd.descent = below(geti16be(data, hheaoff + 6));
+			(fd.ascent, fd.descent, nil) = linemetrics(data, hheaoff);
 		}
 	}
 	return (fd, nil);

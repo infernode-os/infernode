@@ -5119,7 +5119,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil, 2, 2, kw(Lauto), 0, 0);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5203,6 +5203,7 @@ inherit(p: ref St): ref St
 	s.dirrtl = p.dirrtl;
 	s.wmode = p.wmode;
 	s.torient = p.torient;
+	s.tcombine = p.tcombine;
 	s.tabsize = p.tabsize;
 	s.orphans = p.orphans;
 	s.widows = p.widows;
@@ -5250,7 +5251,7 @@ isinherited(nm: string): int
 	"word-spacing" or "white-space" or "white-space-collapse" or "text-wrap" or
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
 	"hyphens" or "hyphenate-character" or "hyphenate-limit-chars" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
-	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "tab-size" or "visibility" or "orphans" or "widows" or
+	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "text-combine-upright" or "-webkit-text-combine" or "tab-size" or "visibility" or "orphans" or "widows" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
@@ -5272,7 +5273,7 @@ Ctx: adt {
 	fam:	list of string;	# the font, for ex and ch units
 	weight, italic:	int;
 	mscale:	real;	# what font-size-adjust scales the font by, for ex and ch units
-	upright:	int;	# vertical with text-orientation upright: ch is the vertical advance, an em (Values 4 §6.1.1)
+	upright:	int;	# 1: vertical with text-orientation upright: ch is the vertical advance, an em (Values 4 §6.1.1); 2: vertical, ideographs alone upright (ic)
 	root:	ref St;	# the root's, for rex, rch, ric and rcap
 };
 
@@ -5296,9 +5297,9 @@ fontic: ref fn(family: list of string, weight, italic: int, size: real): real;
 # the vertical advance of "0" in px for a font, for the ch unit in
 # upright text (Values 4 §6.1.1), -1.0 where the font has no vertical
 # metrics, from whoever lays the text out
-fontvch: ref fn(family: list of string, weight, italic: int, size: real): real;
+fontvch: ref fn(family: list of string, weight, italic: int, size: real, c: int): real;
 
-setvch(f: ref fn(family: list of string, weight, italic: int, size: real): real)
+setvch(f: ref fn(family: list of string, weight, italic: int, size: real, c: int): real)
 {
 	fontvch = f;
 }
@@ -7115,7 +7116,9 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	for(i = 0; i < len mds; i++)
 		if(mds[i].decl.name == "writing-mode" || mds[i].decl.name == "direction" || mds[i].decl.name == "text-orientation")
 			applydecl(st, mds[i].decl, parent, ctx);
-	ctx.upright = st.wmode != WMhtb && st.torient == 1;
+	ctx.upright = uprightic(st);
+	if(ctx.upright && st.torient == 1)
+		ctx.upright = 1;
 	# vi and vb are the element's own axes (viewport-units-writing-mode-font-size)
 	if(st.wmode != WMhtb)
 		ctx.pct |= 2;
@@ -7900,7 +7903,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		}
 	}
 	if(st.cvis != 0 && !(st.display == Dinline || st.display == Dcontents || st.display == Dnone ||
-	   st.display >= Dtablerowgroup && st.display <= Dtablecaption && st.display != Dtablecell && st.display != Dtablecaption)) {
+	   st.display == Dtable || st.display == Dinlinetable ||	# (content-visibility-094)
+	   st.display >= Dtablerowgroup && st.display <= Dtablecaption && st.display != Dtablecaption)) {
 		# content-visibility (Contain 2 §4): auto contains its layout,
 		# style and paint, and is always taken as near the view;
 		# hidden skips its contents and is sized without them
@@ -8981,6 +8985,14 @@ tokpct(v: array of ref Tok): int
 	return 0;
 }
 
+# 2 where 水 stands upright in st's lines, which ic then measures down them
+uprightic(st: ref St): int
+{
+	if((st.wmode == WMvrl || st.wmode == WMvlr) && st.torient != 2)
+		return 2;
+	return 0;
+}
+
 unit(n: real, u: string, ctx: ref Ctx): (int, real)
 {
 	case u {
@@ -8993,12 +9005,12 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 			if(u == "ch" && zw < 0.0) {
 				# no "0" in the fonts named: half an em, an em
 				# upright (Values 4 §6.1.1; ch-unit-019)
-				if(ctx.upright)
+				if(ctx.upright == 1)
 					return (1, n*ctx.fs*ctx.mscale);
 				return (1, n*ctx.fs*0.5*ctx.mscale);
 			}
-			if(u == "ch" && ctx.upright && fontvch != nil &&
-			   (va := fontvch(ctx.fam, ctx.weight, ctx.italic, ctx.fs)) >= 0.0)
+			if(u == "ch" && ctx.upright == 1 && fontvch != nil &&
+			   (va := fontvch(ctx.fam, ctx.weight, ctx.italic, ctx.fs, '0')) >= 0.0)
 				return (1, n*va*ctx.mscale);	# its vertical advance (ch-unit-017)
 			if(u == "ch")
 				return (1, n*zw*ctx.mscale);
@@ -9018,10 +9030,16 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 		return (1, n*ctx.rootfs*0.5);
 	"ric" =>
 		r := ctx.root;
+		if(r != nil && uprightic(r) && fontvch != nil &&
+		   (va := fontvch(r.family, r.weight, r.fontstyle != FSnormal, r.fontsize, 16r6C34)) >= 0.0)
+			return (1, n*va);
 		if(fontic != nil && r != nil)
 			return (1, n*fontic(r.family, r.weight, r.fontstyle != FSnormal, r.fontsize));
 		return (1, n*ctx.rootfs);
 	"ic" =>
+		if(ctx.upright && fontvch != nil &&
+		   (va := fontvch(ctx.fam, ctx.weight, ctx.italic, ctx.fs, 16r6C34)) >= 0.0)
+			return (1, n*va);	# (ic-unit-009)
 		if(fontic != nil)
 			return (1, n*fontic(ctx.fam, ctx.weight, ctx.italic, ctx.fs));	# (ic-unit-013 to -015)
 		return (1, n*ctx.fs);
@@ -14719,6 +14737,19 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"sideways-lr" => st.wmode = WMslr;
 		* => return 0;
 		}
+	"text-combine-upright" or "-webkit-text-combine" =>
+		case id {
+		"none" => st.tcombine = 0;
+		"all" =>
+			if(nm != "text-combine-upright")
+				return 0;
+			st.tcombine = 1;
+		"horizontal" =>
+			if(nm == "text-combine-upright")
+				return 0;
+			st.tcombine = 1;
+		* => return 0;
+		}
 	"text-orientation" =>
 		case id {
 		"mixed" => st.torient = 0;
@@ -16255,6 +16286,7 @@ copyprop(d, s: ref St, nm: string)
 	"direction" => d.dirrtl = s.dirrtl;
 	"writing-mode" => d.wmode = s.wmode;
 	"text-orientation" => d.torient = s.torient;
+	"text-combine-upright" or "-webkit-text-combine" => d.tcombine = s.tcombine;
 	"unicode-bidi" => d.unicodebidi = s.unicodebidi;
 	"tab-size" => d.tabsize = s.tabsize;
 	"list-style-type" => (d.liststyle, d.listglyph) = (s.liststyle, s.listglyph);

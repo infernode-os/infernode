@@ -2,21 +2,30 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 20422 of 21617. Of the 1195 it fails, 920 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 364 | 349 |
-| Not looked into yet (Chromium passes) | 257 | 257 |
-| Features Charon lacks | 190 | 183 |
+| Bugs, known | 380 | 365 |
+| Not looked into yet (Chromium passes) | 309 | 309 |
+| Features Charon lacks | 194 | 187 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
-| Needs more of the test harness | 3 | 3 |
+| Needs more of the test harness | 7 | 4 |
 | Sub-pixel placement (held) | 25 | 25 |
 | Cannot pass with the tests beside them | 14 | 14 |
-| Failing in Chromium too | 223 | 0 |
+| Failing in Chromium too | 250 | 0 |
 
 ## Bugs, known
 
+- A range input in a sideways-lr line, drawn from its other end (4)
+  - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr-rtl.optional.html`
+  - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr.optional.html`
+  - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr-rtl.optional.html`
+  - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr.optional.html`
+- A table caption with contain: size (3)
+  - **C** `css/css-contain/contain-paint-size-001.html`
+  - **C** `css/css-contain/contain-paint-size-002.html`
+  - **C** `css/css-contain/contain-paint-size-003.html`
 - A transformed box is turned whole, not each of its pieces (17)
   - **C** `css/css-break/transform-001.html`
   - **C** `css/css-break/transform-002.html`
@@ -333,6 +342,18 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - **C** `css/css-break/table/table-grid-paint-htb-ltr.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
   - **C** `css/css-break/table/table-grid-paint-vrl-rtl.html`
+- The baseline of a checkbox in a vertical line (2)
+  - **C** `css/css-writing-modes/forms/checkbox-appearance-native-vertical-lr-baseline.optional.html`
+  - **C** `css/css-writing-modes/forms/checkbox-appearance-native-vertical-rl-baseline.optional.html`
+- The baseline of a radio button in a vertical line (2)
+  - **C** `css/css-writing-modes/forms/radio-appearance-native-vertical-lr-baseline.optional.html`
+  - **C** `css/css-writing-modes/forms/radio-appearance-native-vertical-rl-baseline.optional.html`
+- The size of a horizontal box in a vertical one, when neither its height nor its container's is given (5)
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-008.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-020.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-008.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-013.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
 - What is left of multi-column layout, not yet sorted by cause (60)
   - **C** `css/css-multicol/balance-break-avoidance-002.html`
   - **C** `css/css-multicol/baseline-002.html`
@@ -397,7 +418,7 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (257)
+- Not looked into yet (309)
   - **C** `css/css-borders/border-image-color-scheme.html`
   - **C** `css/css-borders/border-image-slice-005.htm`
   - **C** `css/css-borders/border-image-slice-007.htm`
@@ -423,6 +444,46 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave-outset.html`
   - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave.html`
   - **C** `css/css-borders/corner-shape/corner-shape-superellipse-convex-outset.html`
+  - **C** `css/css-contain/contain-animation-001.html`
+  - **C** `css/css-contain/contain-body-overflow-002.html`
+  - **C** `css/css-contain/contain-inline-size-grid-indefinite-height-min-height-flex-row.html`
+  - **C** `css/css-contain/contain-layout-017.html`
+  - **C** `css/css-contain/contain-layout-018.html`
+  - **C** `css/css-contain/contain-layout-baseline-005.html`
+  - **C** `css/css-contain/contain-layout-breaks-002.html`
+  - **C** `css/css-contain/contain-layout-button-001.tentative.html`
+  - **C** `css/css-contain/contain-layout-size-003.html`
+  - **C** `css/css-contain/contain-paint-021.html`
+  - **C** `css/css-contain/contain-paint-025.html`
+  - **C** `css/css-contain/contain-paint-clip-005.html`
+  - **C** `css/css-contain/contain-paint-stacking-context-001b.html`
+  - **C** `css/css-contain/contain-size-014.html`
+  - **C** `css/css-contain/contain-size-breaks-001.html`
+  - **C** `css/css-contain/contain-size-fieldset-002.html`
+  - **C** `css/css-contain/contain-size-fieldset-003.html`
+  - **C** `css/css-contain/contain-size-flexbox-002.html`
+  - **C** `css/css-contain/contain-size-grid-002.html`
+  - **C** `css/css-contain/contain-size-multicol-001.html`
+  - **C** `css/css-contain/contain-size-multicol-002.html`
+  - **C** `css/css-contain/contain-size-multicol-003.html`
+  - **C** `css/css-contain/contain-size-scrollbars-002.html`
+  - **C** `css/css-contain/contain-size-scrollbars-003.html`
+  - **C** `css/css-contain/contain-size-select-001.html`
+  - **C** `css/css-contain/contain-size-select-002.html`
+  - **C** `css/css-contain/contain-size-select-elem-002.html`
+  - **C** `css/css-contain/contain-style-ol-ordinal-reversed.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-020.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-021.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-022.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-032.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-095.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-099.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-auto-svg-text.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-canvas.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-on-root-svg.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-paint-containment-001.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-video.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html`
   - **C** `css/css-counter-styles/cjk-ideographic/counter-cjk-ideographic-extended-range.optional.html`
   - **C** `css/css-counter-styles/counter-style-at-rule/descriptor-pad.html`
   - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-001.html`
@@ -655,11 +716,25 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - **C** `css/css-ui/outline-with-padding-001.html`
   - **C** `css/css-ui/transparent-accent-color-001.html`
   - **C** `css/css-ui/transparent-accent-color-002.html`
+  - **C** `css/css-writing-modes/abs-pos-vlr-border-001.html`
+  - **C** `css/css-writing-modes/abs-pos-vlr-padding-001.html`
+  - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
+  - **C** `css/css-writing-modes/margin-collapse-vlr-023.xht`
+  - **C** `css/css-writing-modes/margin-collapse-vrl-022.xht`
+  - **C** `css/css-writing-modes/normal-flow-overconstrained-vlr-003.xht`
+  - **C** `css/css-writing-modes/normal-flow-overconstrained-vrl-002.xht`
+  - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
+  - **C** `css/css-writing-modes/slr-alongside-vlr-floats.html`
+  - **C** `css/css-writing-modes/srl-alongside-vrl-floats.html`
+  - **C** `css/css-writing-modes/text-orientation-upright-vlr-100.html`
+  - **C** `css/css-writing-modes/text-orientation-upright-vrl-100.html`
 
 ## Features Charon lacks
 
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
+- A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
+  - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
 - An SVG filter in another document, referenced by url() (2)
   - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
   - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
@@ -719,6 +794,10 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - **C** `css/css-flexbox/scrollbars.html`
 - Cmap format 14 (a variation selector choosing a glyph) (1)
   - **C** `css/css-fonts/variation-sequences.html`
+- Content-visibility on SVG content (3)
+  - **C** `css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-svg-gradient.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-svg-resources.html`
 - Gap rules in the pieces of a flex container broken between columns (22)
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-003.html`
@@ -849,15 +928,16 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - **C** `css/css-break/table/repeated-section/tall-monolithic-after-repeated-header.tentative.html`
   - **C** `css/css-break/table/repeated-section/text-in-nested-multicol.html`
   - **C** `css/css-break/table/repeated-section/variable-fragmentainer-size-001.html`
-- Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (6)
-  - **C** `css/css-text/text-autospace/text-autospace-004.html`
+- Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (4)
   - `css/css-text/text-autospace/text-autospace-elements-007.html`
   - `css/css-text/text-autospace/text-autospace-preformatted-001.html`
   - `css/css-text/text-autospace/text-autospace-size-001.html`
-  - **C** `css/css-text/text-autospace/text-autospace-vertical-combine-001.html`
   - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
 - Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
   - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
+- The Web Animations API (2)
+  - **C** `css/css-contain/content-visibility/content-visibility-animation-and-scroll.html`
+  - **C** `css/css-contain/content-visibility/content-visibility-animation-becomes-visible.html`
 - The Web Animations API (element.animate, document.getAnimations) (4)
   - **C** `css/css-backgrounds/animations/background-color-animation-fallback-additive-keyframe.html`
   - **C** `css/css-backgrounds/animations/background-color-animation-pseudo-element.html`
@@ -906,6 +986,13 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
 - An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
+- The Chromium installed here fails it too (1)
+  - **C** `css/css-writing-modes/text-combine-upright-shadow.html`
+- The Chromium installed here fails it too, with the same picture (2)
+  - `css/css-writing-modes/ch-units-vrl-007.html`
+  - `css/css-writing-modes/ch-units-vrl-008.html`
+- The Chromium installed here fails it too: ::after keeps the root's own sideways-rl, whose letters are never upright (1)
+  - `css/css-writing-modes/wm-propagation-body-049.html`
 - The runner's server has no trickle pipe, so the late font comes at once (and font-display: optional is not applied) (1)
   - **C** `css/css-fonts/font-display/font-display-feature-policy-02.tentative.html`
 
@@ -978,7 +1065,7 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (223)
+- Fails in Chrome and Edge too; not looked into (250)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1031,6 +1118,7 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - `css/css-borders/tentative/border-radius-side-shorthands/border-radius-side-shorthands-002.html`
   - `css/css-color/at-color-profile-001.html`
   - `css/css-color/color-layers-no-blend-mode.html`
+  - `css/css-contain/contain-layout-select-001.tentative.html`
   - `css/css-counter-styles/counter-style-at-rule/disclosure-styles.html`
   - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended-range.optional.html`
   - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended.html`
@@ -1198,6 +1286,32 @@ Charon passes 18922 of 20014. Of the 1092 it fails, 847 pass in Chrome or Edge (
   - `css/css-ui/caret-eol-004.tentative.html`
   - `css/css-values/attr-namespace-case-sensitivity.xhtml`
   - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
+  - `css/css-writing-modes/available-size-003.html`
+  - `css/css-writing-modes/available-size-005.html`
+  - `css/css-writing-modes/available-size-013.html`
+  - `css/css-writing-modes/available-size-014.html`
+  - `css/css-writing-modes/available-size-022.html`
+  - `css/css-writing-modes/available-size-023.html`
+  - `css/css-writing-modes/direction-upright-001.html`
+  - `css/css-writing-modes/direction-upright-002.html`
+  - `css/css-writing-modes/full-width-003.html`
+  - `css/css-writing-modes/sideways-inline-002.html`
+  - `css/css-writing-modes/table-progression-vlr-003.html`
+  - `css/css-writing-modes/table-progression-vlr-004.html`
+  - `css/css-writing-modes/table-progression-vrl-003.html`
+  - `css/css-writing-modes/table-progression-vrl-004.html`
+  - `css/css-writing-modes/text-combine-upright-value-all-001.html`
+  - `css/css-writing-modes/text-combine-upright-value-all-002.html`
+  - `css/css-writing-modes/text-combine-upright-value-all-003.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits2-001.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits2-002.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits3-001.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits3-002.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits4-001.html`
+  - `css/css-writing-modes/text-combine-upright-value-digits4-002.html`
+  - `css/css-writing-modes/text-shadow-sideways-001.html`
+  - `css/css-writing-modes/wm-propagation-body-042.html`
+  - `css/css-writing-modes/wm-propagation-body-054.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`
   - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html`
   - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-2.html`

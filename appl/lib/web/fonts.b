@@ -266,7 +266,8 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 		# Chromium does; rounded again, Python's text moved off its.)
 		asc := real int (real o.ascent * size / real o.upem);	# (int rounds)
 		desc := real int (real -o.descent * size / real o.upem);
-		nrm := normal(asc, desc);
+		gap := real o.linegap() / real o.upem;
+		nrm := normal(asc, desc) + real int (gap * size);	# (int rounds)
 		if(ov != nil) {
 			# @font-face's metric overrides, of the size (Fonts 5
 			# §11.1); a line gap is part of a normal line's height,
@@ -277,7 +278,7 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 			sz := size;
 			if(ov[3] >= 0.0)
 				sz = size * ov[3];
-			(a, d, g) := (real o.ascent * sz / real o.upem, real -o.descent * sz / real o.upem, 0.0);
+			(a, d, g) := (real o.ascent * sz / real o.upem, real -o.descent * sz / real o.upem, gap * sz);
 			if(ov[0] >= 0.0)
 				a = ov[0] * sz;
 			if(ov[1] >= 0.0)
@@ -295,7 +296,7 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 			desc = next.descent;
 			nrm = next.normal;
 		}
-		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil, nil);
+		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil, nil, 0);
 		f.next = next;
 		f.own = own;
 		for(i = 0; i < len parts; i++)
@@ -356,7 +357,7 @@ adjust1(f: ref Typeface, kind: int, aspect, size: real): ref Typeface
 	if(f.parts != nil) {	# (whole pixels, as facevar has a web font's)
 		n.ascent = real int n.ascent;	# (int rounds)
 		n.descent = real int n.descent;
-		n.normal = normal(n.ascent, n.descent);
+		n.normal = normal(n.ascent, n.descent) + real int ((f.normal - normal(f.ascent, f.descent)) * r);
 	}
 	n.fallback = fallback(ns);
 	if(f.next != nil)
@@ -436,7 +437,7 @@ vadvance(f: ref Typeface, c: int): real
 	(o, g) := glyph(f, c);
 	if(o == nil || g < 0)
 		return -1.0;
-	return o.vadvance(g, f.size);
+	return upadvance(f, o, g, c);
 }
 
 shipped(families: list of string, weight, italic: int, size: real): ref Typeface
@@ -479,7 +480,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			desc = vd * size;
 			gap = real int (vg * size);	# (int rounds)
 		}
-		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil, nil);
+		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0);
 		if((bf := behind(fam)) >= 0)
 			f.next = shipped1(bf, weight, italic, size);
 	} else {
@@ -491,7 +492,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			asc = real fb.ascent;
 			desc = real (fb.height - fb.ascent);
 		}
-		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil, nil);
+		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0);
 	}
 	f.space = advance(f, ' ');
 	cache[h] = f :: cache[h];
@@ -733,6 +734,8 @@ Slot: adt {
 	c:	int;		# the character, 0 for a ligature of several
 	n:	int;		# how many characters it stands for
 	at:	int;		# the index of its first character in the string shaped
+	up:	int;		# upright in a vertical line
+	mx, my:	real;		# and a mark there: how far its origin is right of and above its base's
 };
 
 # The features every run takes (Fonts 4 §7.1, as HarfBuzz enables
@@ -889,6 +892,29 @@ palette(f: ref Typeface, name: string): ref Typeface
 	}
 	n := ref *f;
 	n.pal = name;
+	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
+	return n;
+}
+
+vertical(f: ref Typeface, upright: int): ref Typeface
+{
+	if(f == nil)
+		return f;
+	key := sys->sprint("vert=%d", upright);
+	h := (hashstr(key) & 16r7FFFFFFF) % Nfcache;
+	if(fcache == nil)
+		fcache = array[Nfcache] of list of ref Fcache;
+	for(cl := fcache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.base == f && c.key == key)
+			return c.f;
+	}
+	n := ref *f;
+	n.vert = 1 + (upright != 0);
+	n.space = advance(n, ' ');
+	(o, g) := glyph(n, ' ');
+	if(upright && o != nil && g >= 0)
+		n.space = upadvance(n, o, g, ' ');
 	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
 	return n;
 }
@@ -1122,16 +1148,22 @@ shape(f: ref Typeface, s: string): array of ref Slot
 			slot[i] = -1;
 			nc++;
 		}
-		a[n++] = ref Slot(o, g, c, nc, at);
+		a[n++] = ref Slot(o, g, c, nc, at, 0, 0.0, 0.0);
 	}
 	a = a[0:n];
+	if(f.vert)
+		for(i = 0; i < n; i++)
+			if(i > 0 && bidi != nil && bidi->joining(a[i].c) == Bidi->JT)
+				a[i].up = a[i-1].up;
+			else
+				a[i].up = f.vert == 2 && !(a[i].c >= 16r1800 && a[i].c <= 16r18AF) || isupright(a[i].c);	# (Mongolian lies along the line whatever is asked, as Blink has it: mongolian-orientation-001)
 	joinforms(s, slot, a);
 	# the font's substitutions (single, alternate, ligature), over
 	# runs of one outline face
 	for(i = 0; i < n; ) {
 		o := a[i].o;
 		j := i + 1;
-		while(j < n && a[j].o == o)
+		while(j < n && a[j].o == o && a[j].up == a[i].up)
 			j++;
 		if(o != nil) {
 			gids := array[j - i] of int;
@@ -1141,6 +1173,8 @@ shape(f: ref Typeface, s: string): array of ref Slot
 			for(k = i; k < j && sc == nil; k++)
 				sc = scripttag(a[k].c);
 			(feats, key) := featset(f, o, sc);
+			if(a[i].up)
+				(feats, key) = (vertfeats(feats), key + "|up");
 			(r, cnt) := o.substitute(gids, feats, sc, f.lang, key);
 			if(cnt == nil) {
 				if(r != gids)
@@ -1156,7 +1190,7 @@ shape(f: ref Typeface, s: string): array of ref Slot
 					c := 0;
 					if(cnt[k] == 1)
 						c = a[at].c;
-					b[i + k] = ref Slot(o, r[k], c, cnt[k], a[at].at);
+					b[i + k] = ref Slot(o, r[k], c, cnt[k], a[at].at, a[at].up, 0.0, 0.0);
 					at += cnt[k];
 				}
 				b[i + len r:] = a[j:];
@@ -1168,6 +1202,228 @@ shape(f: ref Typeface, s: string): array of ref Slot
 		i = j;
 	}
 	return a;
+}
+
+# the features of upright text: those for horizontal text alone, which
+# are the first of their names in the list (defaults), are not on, and
+# the vertical forms are
+vertfeats(l: list of (string, int)): list of (string, int)
+{
+	r: list of (string, int);
+	seen := 0;
+	for(; l != nil; l = tl l) {
+		b := 0;
+		case (hd l).t0 {
+		"calt" =>	b = 1;
+		"clig" =>	b = 2;
+		"liga" =>	b = 4;
+		"kern" =>	b = 8;
+		}
+		if(b != 0 && !(seen & b)) {
+			seen |= b;
+			continue;
+		}
+		r = hd l :: r;
+	}
+	return ("vert", 1) :: rev(r);	# (before the page's own: font-default-04)
+}
+
+# what stands upright in a vertical line of mixed orientation: those
+# of Vertical_Orientation U, Tu and Tr (UAX #50, Unicode 15), as Blink
+# has it; the font's vertical forms turn the last (brackets, the
+# prolonged sound mark)
+uprights := array[] of {
+	16rA7, 16rA7, 16rA9, 16rA9, 16rAE, 16rAE, 16rB1, 16rB1, 16rBC, 16rBE,
+	16rD7, 16rD7, 16rF7, 16rF7, 16r2EA, 16r2EB, 16r1100, 16r11FF, 16r1401, 16r167F,
+	16r18B0, 16r18FF, 16r2016, 16r2016, 16r2020, 16r2021, 16r2030, 16r2031, 16r203B, 16r203C,
+	16r2042, 16r2042, 16r2047, 16r2049, 16r2051, 16r2051, 16r2065, 16r2065, 16r20DD, 16r20E0,
+	16r20E2, 16r20E4, 16r2100, 16r2101, 16r2103, 16r2109, 16r210F, 16r210F, 16r2113, 16r2114,
+	16r2116, 16r2117, 16r211E, 16r2123, 16r2125, 16r2125, 16r2127, 16r2127, 16r2129, 16r2129,
+	16r212E, 16r212E, 16r2135, 16r213F, 16r2145, 16r214A, 16r214C, 16r214D, 16r214F, 16r2189,
+	16r218C, 16r218F, 16r221E, 16r221E, 16r2234, 16r2235, 16r2300, 16r2307, 16r230C, 16r231F,
+	16r2324, 16r232B, 16r237D, 16r239A, 16r23BE, 16r23CD, 16r23CF, 16r23CF, 16r23D1, 16r23DB,
+	16r23E2, 16r2422, 16r2424, 16r24FF, 16r25A0, 16r2619, 16r2620, 16r2767, 16r2776, 16r2793,
+	16r2B12, 16r2B2F, 16r2B50, 16r2B59, 16r2B97, 16r2B97, 16r2BB8, 16r2BD1, 16r2BD3, 16r2BEB,
+	16r2BF0, 16r2BFF, 16r2E50, 16r2E51, 16r2E80, 16rA4CF, 16rA960, 16rA97F, 16rAC00, 16rD7FF,
+	16rE000, 16rFAFF, 16rFE10, 16rFE1F, 16rFE30, 16rFE48, 16rFE50, 16rFE57, 16rFE59, 16rFE62,
+	16rFE67, 16rFE6F, 16rFF01, 16rFF0C, 16rFF0E, 16rFF1B, 16rFF1F, 16rFF60, 16rFFE0, 16rFFE7,
+	16rFFF0, 16rFFF8, 16rFFFC, 16rFFFD, 16r10980, 16r1099F, 16r11580, 16r115FF, 16r11A00, 16r11ABF,
+	16r13000, 16r1345F, 16r14400, 16r1467F, 16r16FE0, 16r18D7F, 16r1AFF0, 16r1B2FF, 16r1CF00, 16r1CFCF,
+	16r1D000, 16r1D1FF, 16r1D2E0, 16r1D37F, 16r1D800, 16r1DAAF, 16r1F000, 16r1F7FF, 16r1F900, 16r1FAFF,
+	16r20000, 16r2FFFD, 16r30000, 16r3FFFD, 16rF0000, 16rFFFFD, 16r100000, 16r10FFFD
+};
+
+isupright(c: int): int
+{
+	(lo, hi) := (0, len uprights / 2);
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(c < uprights[2*m])
+			hi = m;
+		else if(c > uprights[2*m+1])
+			lo = m + 1;
+		else
+			return 1;
+	}
+	return 0;
+}
+
+# how far on an upright glyph takes the line: its vertical advance, or
+# where its font has none, its font's height
+upadvance(f: ref Typeface, o: ref OutlineFont->Face, g, c: int): real
+{
+	if(defignorable(c))
+		return 0.0;
+	if(o == nil) {
+		if(widechar(c))
+			return f.size;
+		return f.ascent + f.descent;
+	}
+	gs := gsize(f, o);
+	if((a := o.vadvance(g, gs)) >= 0.0)
+		return a;
+	if(o == f.outline)
+		return real (ir(f.ascent) + ir(f.descent));
+	k := gs / real o.upem;
+	return real (ir(real o.ascent * k) + ir(real -o.descent * k));
+}
+
+# An upright glyph's mask, as it is in the line's frame: turned a
+# quarter back, for the line's turning to stand it up
+Umask: adt {
+	o:	ref OutlineFont->Face;
+	ft:	ref Font;	# the bitmap font's, where o is nil
+	g:	int;		# or its character
+	gs:	real;
+	m:	ref Image;	# nil: no ink
+	x, y:	int;		# where its corner is from the glyph's origin
+};
+Nuhash: con 512;
+Umax: con 4096;
+umasks: array of list of ref Umask;
+numasks := 0;
+
+umask(o: ref OutlineFont->Face, ft: ref Font, g: int, gs: real): ref Umask
+{
+	h := (g * 31 + int (gs * 8.0)) & 16r7FFFFFFF;
+	h %= Nuhash;
+	if(umasks == nil || numasks >= Umax) {
+		umasks = array[Nuhash] of list of ref Umask;
+		numasks = 0;
+	}
+	for(l := umasks[h]; l != nil; l = tl l) {
+		u := hd l;
+		if(u.o == o && u.ft == ft && u.g == g && u.gs == gs)
+			return u;
+	}
+	u := ref Umask(o, ft, g, gs, nil, 0, 0);
+	umasks[h] = u :: umasks[h];
+	numasks++;
+	if(gs > 2000.0 || display == nil)
+		return u;
+	e := int gs + 4;
+	(w, ht) := (4*e, 4*e);
+	org := Point(3*e/2, 5*e/2);
+	im := display.newimage(((0, 0), (w, ht)), Draw->GREY8, 0, Draw->Black);
+	if(im == nil)
+		return u;
+	if(o != nil)
+		o.drawglyph(g, gs, im, org, display.white);
+	else {
+		t := "";
+		t[0] = g;
+		im.text(Point(org.x, org.y - ft.ascent), display.white, (0, 0), ft, t);
+	}
+	buf := array[w * ht] of byte;
+	if(im.readpixels(im.r, buf) != len buf)
+		return u;
+	r := Rect((w, ht), (-1, -1));
+	for(y := 0; y < ht; y++)
+		for(x := 0; x < w; x++)
+			if(buf[y*w + x] != byte 0) {
+				if(x < r.min.x)
+					r.min.x = x;
+				if(x > r.max.x)
+					r.max.x = x;
+				if(y < r.min.y)
+					r.min.y = y;
+				r.max.y = y;
+			}
+	if(r.max.x < 0)
+		return u;
+	r.max = r.max.add((1, 1));
+	(rw, rh) := (r.dy(), r.dx());
+	m := display.newimage(((0, 0), (rw, rh)), Draw->GREY8, 0, Draw->Black);
+	if(m == nil)
+		return u;
+	b := array[rw * rh] of byte;
+	for(y = 0; y < rh; y++)
+		for(x = 0; x < rw; x++)
+			b[y*rw + x] = buf[(r.min.y + x)*w + r.max.x - 1 - y];
+	m.writepixels(m.r, b);
+	u.m = m;
+	u.x = r.min.y - org.y;
+	u.y = org.x - r.max.x;
+	return u;
+}
+
+# upright: slot s at x along the line, whose middle is at yc
+drawup(f: ref Typeface, dst: ref Image, s: ref Slot, x, yc: real, src: ref Image)
+{
+	(o, g, c) := (s.o, s.g, s.c);
+	if((c == ' ' || c == 16rA0) && (f.parts == nil || o == nil))
+		return;
+	vo, w: real;
+	gs := f.size;
+	ft: ref Font;
+	if(o == nil && f.fallback != nil) {
+		ft = f.fallback;
+		g = c;
+		t := "";
+		t[0] = c;
+		w = real ft.width(t);
+		# (in the middle of its em)
+		vo = (upadvance(f, o, g, c) - real ft.height)/2.0 + real ft.ascent;
+	} else {
+		if(o == nil)
+			(o, g) = (f.outline, 0);
+		if(o == nil)
+			return;
+		gs = gsize(f, o);
+		w = o.advance(g, gs);
+		vo = o.vorigin(g, gs);
+		if(vo < 0.0 && o == f.outline)
+			vo = f.ascent;
+		else if(vo < 0.0)
+			vo = real o.ascent * gs / real o.upem;
+	}
+	p := Point(ir(x + vo - s.my), ir(yc + w/2.0 - s.mx));
+	layers: array of (int, int);
+	if(o != nil)
+		layers = o.layers(g);
+	if(layers == nil)
+		layers = array[] of {(g, 16rFFFF)};
+	cs: array of int;
+	if(len layers > 1 || layers[0].t1 != 16rFFFF)
+		cs = colours(o, f.pal);
+	for(i := 0; i < len layers; i++) {
+		(lg, e) := layers[i];
+		img := src;
+		if(e < len cs)
+			img = palimg(cs[e]);
+		u := umask(o, ft, lg, gs);
+		if(img == nil || u.m == nil)
+			continue;
+		for(k := 0; k <= f.embolden; k++) {
+			q := Point(p.x + u.x, p.y + u.y - k);
+			dst.gendraw((q, q.add(u.m.r.max)), img, (0, 0), u.m, (0, 0));
+		}
+	}
+}
+
+ir(v: real): int
+{
+	return int v;	# (to the nearest)
 }
 
 # Cursive joining (Unicode chapter 9): each letter takes its initial,
@@ -1238,6 +1494,25 @@ positions(f: ref Typeface, a: array of ref Slot): (array of real, array of real,
 		(o, g, c) := (a[i].o, a[i].g, a[i].c);
 		ys[i] = 0.0;
 		on[i] = -1;
+		if(a[i].up) {
+			if(base >= 0 && a[base].up && o != nil && a[base].o == o && bidi != nil && bidi->joining(c) == Bidi->JT) {
+				(ok, dx, dy) := o.markanchor(a[base].g, g);
+				if(ok) {
+					# (its cell is its base's, its glyph centred there by its own width)
+					k := gsize(f, o) / real o.upem;
+					w := o.advance(a[base].g, gsize(f, o)) - o.advance(g, gsize(f, o));
+					(a[i].mx, a[i].my) = (real dx * k - w/2.0, real dy * k);
+					(xs[i], adv[i], on[i]) = (xs[base], 0.0, base);
+					continue;
+				}
+			}
+			(po, pg, pc) = (nil, -1, ' ');
+			xs[i] = x;
+			adv[i] = upadvance(f, o, g, c);
+			x += adv[i];
+			base = i;
+			continue;
+		}
 		if(o != nil && base >= 0 && a[base].o == o && bidi != nil && bidi->joining(c) == Bidi->JT) {
 			(ok, dx, dy) := o.markanchor(a[base].g, g);
 			if(ok) {
@@ -1361,6 +1636,10 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 		gy := p.y - int ys[i];
 		if(defignorable(c))
 			continue;
+		if(a[i].up) {
+			drawup(f, dst, a[i], gx, real (p.y - (ir(f.ascent) - ir(f.descent)) / 2), src);
+			continue;
+		}
 		if(o == nil && c >= 16rFF01 && c <= 16rFF5E) {
 			# a fullwidth form the face lacks: its ASCII letter's glyph
 			# in an em, placed as a fullwidth font places it (the
@@ -1406,7 +1685,7 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 			if(o == nil)
 				continue;
 		}
-		if(c != ' ' && c != ' ' && c != 16rAD) {	# a soft hyphen shows nothing (Text 3 §6.1: not taken as a break)
+		if((c != ' ' && c != 16rA0 || f.parts != nil) && c != 16rAD) {	# a soft hyphen shows nothing (Text 3 §6.1: not taken as a break)
 			gs := gsize(f, o);
 			drawone(f, o, g, gs, dst, Point(int gx, gy), src);
 			for(k := 1; k <= f.embolden; k++)	# synthetic bold: smeared to the right

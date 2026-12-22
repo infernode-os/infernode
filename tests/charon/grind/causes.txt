@@ -183,3 +183,15 @@ css/css-multicol/auto-fill-auto-size-001-print.html	feature: paged output: the r
 css/css-multicol/auto-fill-auto-size-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-multicol/column-balancing-paged-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-multicol/crashtests/multicol-at-page-boundary-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-writing-modes/ch-units-vrl-007.html	harness: the Chromium installed here fails it too, with the same picture
+css/css-writing-modes/ch-units-vrl-008.html	harness: the Chromium installed here fails it too, with the same picture
+css/css-writing-modes/wm-propagation-body-049.html	harness: the Chromium installed here fails it too: ::after keeps the root's own sideways-rl, whose letters are never upright
+css/css-writing-modes/text-combine-upright-shadow.html	harness: the Chromium installed here fails it too
+css/css-writing-modes/forms/range-input-appearance-	bug: a range input in a sideways-lr line, drawn from its other end
+css/css-writing-modes/forms/checkbox-appearance-native-vertical-	bug: the baseline of a checkbox in a vertical line
+css/css-writing-modes/forms/radio-appearance-native-vertical-	bug: the baseline of a radio button in a vertical line
+css/css-writing-modes/sizing-orthog-	bug: the size of a horizontal box in a vertical one, when neither its height nor its container's is given
+css/css-writing-modes/bidi-dynamic-iframe-001.html	feature: a frame's document changed by its parent's script (docs/CHARON-FRAMES.md)
+css/css-contain/content-visibility/content-visibility-svg-	feature: content-visibility on SVG content
+css/css-contain/content-visibility/content-visibility-animation-	feature: the Web Animations API
+css/css-contain/contain-paint-size-	bug: a table caption with contain: size

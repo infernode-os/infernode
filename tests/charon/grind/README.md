@@ -97,3 +97,8 @@ Chrome's and Edge's results for every test in the baseline, from
 wpt.fyi's latest stable runs (the header names each run and its WPT
 revision). Remake it with `browsers.py fetch` then `browsers.py make`;
 the raw summaries (14 MB each) stay in `tmp/grind`.
+
+`node tests/charon/grind/chromium.js css/DIR/test.html ...` asks the
+Chromium installed here whether it passes each test, pixel for pixel,
+served from `tmp/wptmore` (or `$W`): a test wpt.fyi's Chromium passes and
+this one does not is no gap to close.

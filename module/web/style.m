@@ -23,7 +23,7 @@ Style: module
 	# how ex and ch are measured: (x-height, width of "0") in px
 	setmetrics:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): (real, real));
 	setnormal:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);
-	setvch:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);	# the vertical advance of "0" in px, -1.0 where the font has none
+	setvch:	fn(f: ref fn(family: list of string, weight, italic: int, size: real, c: int): real);	# the vertical advance of "0" in px, -1.0 where the font has none
 	setic:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): real);	# the ic unit's advance in px
 
 	# the media and environment a document is styled for
@@ -204,7 +204,7 @@ Style: module
 	};
 
 	# writing-mode
-	WMhtb, WMvrl, WMvlr, WMsrl, WMslr: con iota;
+	WMhtb, WMvrl, WMvlr, WMsrl, WMslr, WMslrin: con iota;	# (WMslrin: layout's own, sideways-lr inside another vertical mode)
 
 	# scroll-snap-type (Scroll Snap 1 §4.1)
 	SNx, SNy, SNblock, SNinline, SNmandatory: con 1 << iota;
@@ -451,6 +451,7 @@ Style: module
 		colheight:	Len;	# column-height: Lauto or a length
 		colwrap:	int;	# column-wrap: 0 auto, 1 wrap, 2 nowrap
 		fixedin:	int;	# a fixed box laid out as an absolutely positioned one, in an ancestor that holds fixed boxes (layout.b's setparents)
+		tcombine:	int;	# text-combine-upright: all (inherited)
 	};
 	Square:	con 1e6;
 

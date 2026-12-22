@@ -1844,16 +1844,16 @@ fontmetrics(family: list of string, weight, italic: int, size: real): (real, rea
 	return (f.xheight(), f.width("0"));
 }
 
-# the ch unit upright: the vertical advance of "0" in the first font
-# named that has it, -1.0 where that font has no vertical metrics
-fontvch(family: list of string, weight, italic: int, size: real): real
+# the ch unit upright, and ic in vertical lines: the vertical advance
+# of c ("0", 水) in the first font named that has it, -1.0 where none has
+fontvch(family: list of string, weight, italic: int, size: real, c: int): real
 {
 	if(fontsm == nil)
 		fontsm = layout->fontmod();
 	f := fontsm->face(family, weight, italic, size);
-	if(f == nil || !f.has('0'))
+	if(f == nil || !f.has(c))
 		return -1.0;
-	return fontsm->vadvance(f, '0');
+	return fontsm->vadvance(f, c);
 }
 
 # the ic unit: the advance of 水 in the first font named that has it,

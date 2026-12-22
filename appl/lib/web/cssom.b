@@ -1055,6 +1055,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"text-decoration-style" =>	return decostyle(st.decorationstyle);
 	"text-decoration-color" =>	return colour(st, st.decorationcolor);
 	"text-justify" =>	return pick1(array[] of {"auto", "none", "inter-word", "inter-character"}, st.textjustify);
+	"text-combine-upright" =>	return pick1(array[] of {"none", "all"}, st.tcombine);
 	"text-orientation" =>	return pick1(array[] of {"mixed", "upright", "sideways"}, st.torient);
 	"writing-mode" =>	return pick1(modes, st.wmode);
 	"direction" =>
@@ -1550,7 +1551,7 @@ longhands := array[] of {
 	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
 	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
-	"text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
+	"text-combine-upright", "text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
 	"transform", "transform-box", "transform-origin", "transform-style", "translate", "unicode-bidi", "vertical-align", "visibility",
 	"white-space-collapse", "width", "word-break", "word-spacing", "writing-mode", "z-index",
 };

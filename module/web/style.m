@@ -413,7 +413,7 @@ Style: module
 		noopsz:	int;	# font-optical-sizing: none
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
 		brkavoid:	int;	# break-inside: avoid (avoid-column, avoid-page; page-break-inside: avoid) (not inherited)
-		brkcol:	int;	# break-before (1), break-after (2): column or always, a column break forced (not inherited)
+		brkcol:	int;	# break-before (1), break-after (2): column or always, a column break forced; 4 and 8: avoid (not inherited)
 		hyphlim:	array of int;	# hyphenate-limit-chars: the letters of a word, before a break, after it; 0 auto; nil all auto (inherited)
 		tgalign:	int;	# text-group-align: 0 none, else 1 + Astart, Aend, Aleft, Aright or Acenter: a block's lines aligned as one group (not inherited)
 		toplayer:	int;	# in the top layer (an open popover, a modal dialog; Position 4 §3): 1 + when it was put there; 0 not (not inherited)
@@ -447,6 +447,10 @@ Style: module
 		ry:	array of Len;	# corner radii, vertical, in that order; nil: the horizontal ones
 		corner:	array of real;	# corner-shape's superellipse parameters, in that order, Square and -Square for infinities; nil: round, 1
 		bshape:	array of ref Bshape;	# border-shape: the line its border is drawn along, or its outer and inner edges; nil for none
+		orphans, widows:	int;	# lines kept together before and after a column's end (inherited)
+		colheight:	Len;	# column-height: Lauto or a length
+		colwrap:	int;	# column-wrap: 0 auto, 1 wrap, 2 nowrap
+		fixedin:	int;	# a fixed box laid out as an absolutely positioned one, in an ancestor that holds fixed boxes (layout.b's setparents)
 	};
 	Square:	con 1e6;
 

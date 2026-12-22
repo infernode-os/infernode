@@ -162,6 +162,30 @@ breaking), flex, grid, grid lanes (Grid 3: tracks in one axis, items
 stacked into the shortest lane in the other), table. Positioned boxes are
 laid out after their containing block is sized.
 
+#### Columns, and breaking between them
+
+A multicol container's content is laid out once, as one column of a
+column's width, and then cut: a walk of the laid-out boxes (`fgwalk` in
+`layout.b`) goes down the flow and moves each box, line or row that may
+not be cut to the start of the next column, following css-break: breaks
+forced and avoided, `orphans` and `widows`, margins dropped at a break,
+floats and absolutely positioned boxes as flows of their own, flex lines
+and grid and table rows each as a band whose items are broken side by
+side. The flow stays one tall strip; a list of where each column starts
+in it (`Mc`) is all that painting, hit-testing and `getClientRects` need
+to put a piece in its column. Balancing runs the walk again at a taller
+height until the content fits the columns asked for.
+
+A box with `column-span: all` ends the columns there: it is laid out at
+the container's width, takes a row to itself, and columns begin again
+below it. `column-height` and `column-wrap` give rows of columns the same
+way. Columns within columns are cut to what the outer column has left,
+row by row.
+
+Not done: `box-decoration-break: clone`, table headers repeated in each
+column, transforms applied to each piece, gap rules in a broken flex
+container or grid, and pages (nothing prints).
+
 ### The display list
 
 An array of drawing operations in paint order: fill rect, fill/stroke

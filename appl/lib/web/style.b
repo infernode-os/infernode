@@ -5119,7 +5119,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5204,6 +5204,8 @@ inherit(p: ref St): ref St
 	s.wmode = p.wmode;
 	s.torient = p.torient;
 	s.tabsize = p.tabsize;
+	s.orphans = p.orphans;
+	s.widows = p.widows;
 	s.visibility = p.visibility;
 	s.liststyle = p.liststyle;
 	s.listinside = p.listinside;
@@ -5248,7 +5250,7 @@ isinherited(nm: string): int
 	"word-spacing" or "white-space" or "white-space-collapse" or "text-wrap" or
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
 	"hyphens" or "hyphenate-character" or "hyphenate-limit-chars" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
-	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "tab-size" or "visibility" or
+	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "tab-size" or "visibility" or "orphans" or "widows" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
@@ -11117,6 +11119,20 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 				r = ("column-count", x[k:k+1]) :: r;
 			else if(x[k].kind != Kident || lower(x[k].s) != "auto")
 				r = ("column-width", x[k:k+1]) :: r;
+		for(k = 0; k < len x; k++)
+			if(x[k].kind == Kdelim && x[k].s == "/") {
+				# / column-height
+				if(k + 2 != len x)
+					return nil;
+				r = ("column-height", x[k+1:]) :: nil;
+				(cc, cw) := (0, 0);
+				for(m := 0; m < k; m++)
+					if(x[m].kind == Knumber && !cc++)
+						r = ("column-count", x[m:m+1]) :: r;
+					else if((x[m].kind != Kident || lower(x[m].s) != "auto") && !cw++)
+						r = ("column-width", x[m:m+1]) :: r;
+				return fill(sub, r);
+			}
 		return fill(sub, r);
 	"grid-row" or "grid-column" =>
 		for(k := 0; k < len x; k++)
@@ -11590,7 +11606,7 @@ shorthand(nm: string): list of string
 	"overflow" => return list of {"overflow-x", "overflow-y"};
 	"list-style" => return list of {"list-style-type", "list-style-position", "list-style-image"};
 	"text-decoration" => return list of {"text-decoration-line", "text-decoration-style", "text-decoration-color"};
-	"columns" => return list of {"column-width", "column-count"};
+	"columns" => return list of {"column-width", "column-count", "column-height"};
 	"grid-row" => return list of {"grid-row-start", "grid-row-end"};
 	"grid-column" => return list of {"grid-column-start", "grid-column-end"};
 	"grid-area" => return list of {"grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"};
@@ -14520,11 +14536,21 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(nm == "break-after")
 			bit = 2;
 		case id {
-		"column" or "always" => st.brkcol |= bit;
-		"auto" or "avoid" or "avoid-page" or "page" or "left" or "right" or "recto" or "verso" or "avoid-column" or "region" or "avoid-region" =>
-			st.brkcol &= ~bit;
+		"column" or "always" => st.brkcol = st.brkcol & ~(5 * bit) | bit;
+		"avoid" or "avoid-column" => st.brkcol = st.brkcol & ~(5 * bit) | 4 * bit;
+		"auto" or "avoid-page" or "page" or "left" or "right" or "recto" or "verso" or "region" or "avoid-region" =>
+			st.brkcol &= ~(5 * bit);
 		* => return 0;
 		}
+	"orphans" or "widows" =>
+		# lines kept together either side of a break (Fragmentation 3 §3.3)
+		(ok, n) := number(v, ctx);
+		if(!ok || n < 1.0)
+			return 0;
+		if(nm == "orphans")
+			st.orphans = int n;
+		else
+			st.widows = int n;
 	"box-decoration-break" =>
 		case id {
 		"slice" => st.wbox &= ~WBclone;
@@ -15039,6 +15065,18 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		case id {
 		"all" => st.colspan = 1;
 		"none" => st.colspan = 0;
+		* => return 0;
+		}
+	"column-height" =>
+		(ok, l) := lenauto(v, ctx);
+		if(!ok || l.kind == Style->Lpx && (l.px < 0.0 || l.pct != 0.0))
+			return 0;
+		st.colheight = l;
+	"column-wrap" =>
+		case id {
+		"auto" => st.colwrap = 0;
+		"wrap" => st.colwrap = 1;
+		"nowrap" => st.colwrap = 2;
 		* => return 0;
 		}
 	"column-width" =>
@@ -16202,8 +16240,10 @@ copyprop(d, s: ref St, nm: string)
 	"wrap-inside" => d.wrapavoid = s.wrapavoid;
 	"box-decoration-break" => d.wbox = d.wbox & ~WBclone | s.wbox & WBclone;
 	"break-inside" or "page-break-inside" => d.brkavoid = s.brkavoid;
-	"break-before" => d.brkcol = d.brkcol & ~1 | s.brkcol & 1;
-	"break-after" => d.brkcol = d.brkcol & ~2 | s.brkcol & 2;
+	"break-before" => d.brkcol = d.brkcol & ~5 | s.brkcol & 5;
+	"break-after" => d.brkcol = d.brkcol & ~10 | s.brkcol & 10;
+	"orphans" => d.orphans = s.orphans;
+	"widows" => d.widows = s.widows;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
 	"overflow-clip-margin" => d.clipmargin = s.clipmargin; d.clipbox = s.clipbox;
 	"text-decoration-line" => d.decoration = s.decoration;
@@ -16264,6 +16304,8 @@ copyprop(d, s: ref St, nm: string)
 	"column-fill" => d.colfill = s.colfill;
 	"column-span" => d.colspan = s.colspan;
 	"column-width" => d.colwidth = s.colwidth;
+	"column-height" => d.colheight = s.colheight;
+	"column-wrap" => d.colwrap = s.colwrap;
 	"column-rule-width" or "row-rule-width" or "column-rule-style" or "row-rule-style" or
 	"column-rule-color" or "row-rule-color" or "column-rule-break" or "row-rule-break" or
 	"column-rule-visibility-items" or "row-rule-visibility-items" or

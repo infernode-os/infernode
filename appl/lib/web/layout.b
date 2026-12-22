@@ -138,7 +138,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -675,6 +675,7 @@ setparents(b: ref Box, fcb: int)
 		if(fcb && k.st.position == Style->Pfixed) {
 			st := ref *k.st;
 			st.position = Style->Pabsolute;
+			st.fixedin = 1;
 			k.st = st;
 		}
 		setparents(k, fcb);
@@ -2309,7 +2310,7 @@ fixkids(box: ref Box, kids: list of ref Box): array of ref Box
 	if(nblock == 0 && box.kind != Kflex && box.kind != Kgrid)
 		return toarray(kids);
 	if(ninline == 0)
-		return colsets(box, toarray(kids));
+		return toarray(kids);
 	# out-of-flow boxes go with an inline run they sit in, else stand
 	# alone; in a flex or grid container one ends the run, so the text
 	# either side is two items (anonymous-flex-item-004)
@@ -2326,44 +2327,6 @@ fixkids(box: ref Box, kids: list of ref Box): array of ref Box
 			run = k :: run;
 	}
 	r = flushrun(box, run, r);
-	return colsets(box, toarray(rev(r)));
-}
-
-# a multicol container's spanners (column-span: all) between column
-# sets: each run of its other children in an anonymous multicol box
-# of its columns, balanced on its own (Multicol 1 §6.1;
-# margin-trim/multicol-spanner-005)
-colsets(box: ref Box, a: array of ref Box): array of ref Box
-{
-	if(box.kind != Kblock || !ismc0(box) || box.st.wbox & Style->WBdiscard)
-		return a;
-	n := 0;
-	for(i := 0; i < len a; i++)
-		if(isspanner(a[i]))
-			n++;
-	if(n == 0)
-		return a;
-	r: list of ref Box;
-	run: list of ref Box;
-	for(i = 0; i <= len a; i++) {
-		if(i < len a && !isspanner(a[i])) {
-			run = a[i] :: run;
-			continue;
-		}
-		if(run != nil) {
-			c := anonblock(box, rev(run));
-			c.st = ref *c.st;
-			c.st.colcount = box.st.colcount;
-			c.st.colwidth = box.st.colwidth;
-			c.st.colgap = box.st.colgap;
-			c.st.colfill = box.st.colfill;
-			(c.st.rules, c.st.ruleover) = (box.st.rules, box.st.ruleover);
-			r = c :: r;
-			run = nil;
-		}
-		if(i < len a)
-			r = a[i] :: r;
-	}
 	return toarray(rev(r));
 }
 
@@ -3956,6 +3919,7 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 	# fieldset-element-002, contain-intrinsic-size-014)
 	sp := newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
 	sp.st.height = Style->Len(Style->Lpx, real (nbt - bt0), 0.0, nil);
+	sp.st.colspan = ismc0(b);	# (above all its columns)
 	sp.parent = b;
 	kids := b.kids;
 	nk := array[len kids] of ref Box;
@@ -4755,7 +4719,7 @@ descmax(b: ref Box, x, y, mx, my: int): (int, int)
 		# its content is in its columns, not one under another
 		if((sc := scrolledof(b)) != nil)
 			(x, y) = (x - sc.x, y - sc.y);	# (as many as there are, however it is scrolled)
-		mx = max(mx0, x + b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g);
+		mx = max(mx0, x + b.bl + b.pl + mc.nc * mc.w + (mc.nc - 1) * mc.g);
 		my = my0;
 		if(mc.over < 0)
 			my = max(my0, y + mc.starts[0] + mc.colh);
@@ -4907,7 +4871,7 @@ areasize(b: ref Box, pad: int): (int, int, int, int)
 		}
 	# a multicol box's, its columns: those that overflow it inline
 	# (column-scroll-marker-007, scrolled to its last)
-	if((mc := mcof(b)) != nil && mc.n > 1 && (e := b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g) > ix)
+	if((mc := mcof(b)) != nil && mc.n > 1 && (e := b.bl + b.pl + mc.nc * mc.w + (mc.nc - 1) * mc.g) > ix)
 		ix = e;
 	if(pad) {
 		ix += b.pr;
@@ -6352,8 +6316,10 @@ isbfc(b: ref Box): int
 	# kept its button's margin (Charon let it through, 8px short)
 	if(st.contain & (Style->CTlayout | Style->CTpaint) || st.cqtype != 0)
 		return 1;
-	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto)
+	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto || st.colheight.kind != Style->Lauto)
 		return 1;	# a multicol container (Multicol 1 §2)
+	if(st.colspan && mcbusy != nil && spans(b, mcbusy))
+		return 1;
 	# a -webkit-box, and a line-clamp container, holds its content's
 	# margins (Overflow 4 §4.1; line-clamp-auto-027)
 	if(st.wbox & Style->WBbox || st.clamp != 0 && st.wbox & Style->WBclamp)
@@ -6665,16 +6631,30 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 {
 	if(b.kind == Kblock && b != mcbusy && ismc(b)) {
 		(n, w, g) := mccols(b, b.w - hextra(b));
-		if(n > 1 || n == 1 && specheight(b, cbh) >= 0) {	# one column of a fixed height: what does not fit, in columns beyond it (column-scroll-marker-013)
+		if(n > 1 || n == 1 && (specheight(b, cbh) >= 0 || b.st.colheight.kind == Style->Lpx || hasspanner(b, b))) {	# one column of a fixed height: what does not fit, in columns beyond it (column-scroll-marker-013)
 			# laid out as one column as wide as a column, then cut
 			full := b.w;
-			ob := mcbusy;
-			mcbusy = b;
+			(ob, obw) := (mcbusy, mcfull);
+			(mcbusy, mcfull) = (b, max(0, full - hextra(b)));
 			b.w = w + hextra(b);
 			(r1, r2, r3) := layblock1(l, b, cbw, cbh, fc, ox, oy);
-			mcbusy = ob;
+			(mcbusy, mcfull) = (ob, obw);
 			b.w = full;
-			mcbalance(b, n, w, g, cbh);
+			mcbalance(l, b, n, w, g, cbh);
+			positioned(l, b);
+			if(mcbusy != nil && b.pos != nil && (mc := mcof(b)) != nil) {
+				# broken again with what is round it: what it holds
+				# is then as it has just been laid out
+				late: list of ref Fgwas;
+				for(pl := b.pos; pl != nil; pl = tl pl)
+					late = fgsave(l, hd pl, ref Fgwas(hd pl, 0, 0, -1, 0, nil) :: late);
+				early: list of ref Fgwas;
+				for(wl := mc.was; wl != nil; wl = tl wl)
+					early = hd wl :: early;
+				for(; early != nil; early = tl early)
+					late = hd early :: late;
+				mc.was = late;
+			}
 			return (r1, r2, r3);
 		}
 		mcdrop(b);
@@ -6770,6 +6750,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		fc = ref Fctx(nil, nil, nil, nil, nil);
 		ox = oy = 0;
 	}
+	colw := cw;
 	cx := ox + b.bl + b.pl;	# content box, in fc
 	cy := oy + b.bt + b.pt;
 	passtop := !bfc && b.bt == 0 && b.pt == 0 && nopad(b.st.pt);
@@ -6882,6 +6863,11 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				if(adjoining)
 					adjfloat = 1;
 				continue;
+			}
+			cw = colw;
+			if(k.st.colspan && mcbusy != nil && spans(k, mcbusy)) {
+				cw = mcfull;	# across the columns, which end above it
+				fc.left = fc.right = nil;
 			}
 			edges(k, cw);
 			trimtop := (b.st.margintrim & 1) && firstflow;
@@ -16926,10 +16912,52 @@ cbof(l: ref L, k: ref Box): ref Box
 	# A positioned inline box's padding box would be the containing
 	# block (CSS 2.2 §10.1); its block container stands in for it,
 	# which places the box rather than never laying it out.
-	for(p := k.parent; p != nil; p = p.parent)
-		if(isabscb(p) && p.kind != Kinline)
-			return p;
+	for(p := k.parent; p != nil; p = p.parent) {
+		if(holdsabs(p, k)) {
+			if(p.kind != Kinline)
+				return p;
+			if(mcbusy != nil)
+				return blockabove(p);
+		}
+		if(mcbusy != nil && p.icbsplit != nil && holdsabs(p.icbsplit, k))
+			return blockabove(p);
+		if(p.st.colspan && (m := spannedby(p)) != nil) {
+			if(holdsabs(m, k))
+				return m;
+			p = m;	# what a spanner is in, in the columns, does not hold it (abspos-containing-block-outside-spanner)
+		}
+	}
 	return nil;
+}
+
+# the multicol container k spans, if it does
+spannedby(k: ref Box): ref Box
+{
+	for(m := k.parent; m != nil && m.kind == Kblock; m = m.parent)
+		if(ismc0(m)) {
+			if(spans(k, m))
+				return m;
+			return nil;
+		}
+	return nil;
+}
+
+# whether p is the containing block of k, an absolutely positioned box
+# in it, or a fixed one, which only a transform and its kin hold
+holdsabs(p, k: ref Box): int
+{
+	if(k.st.fixedin)
+		return isfixedcb(p.st) && p.kind != Ktext;
+	return isabscb(p);
+}
+
+# in columns, what a positioned inline box holds is held by the block
+# its lines are in, and so broken with them
+blockabove(p: ref Box): ref Box
+{
+	for(q := p.parent; q != nil && (q.kind == Kinline || q.node == 0 && q.kind == Kblock && q.parent != nil && q != mcbusy); q = q.parent)
+		;
+	return q;
 }
 
 # the positioned inline box that is k's containing block, if the
@@ -16939,12 +16967,12 @@ icbof(k: ref Box): ref Box
 	if(k.st.position == Style->Pfixed)
 		return nil;
 	for(p := k.parent; p != nil; p = p.parent) {
-		if(isabscb(p)) {
+		if(holdsabs(p, k)) {
 			if(p.kind == Kinline)
 				return p;
 			return nil;
 		}
-		if(p.icbsplit != nil)
+		if(p.icbsplit != nil && holdsabs(p.icbsplit, k))
 			return p.icbsplit;	# a block the positioned inline held
 	}
 	return nil;
@@ -17071,7 +17099,20 @@ spanextent(b, p: ref Box, ox, oy, ok: int, r: Rect): (int, Rect)
 			k := b.kids[i];
 			if(k.kind == Kinline || k.kind == Ktext)
 				continue;
+			in := 0;
+			for(q := k.icbsplit; !in && q != nil && q.kind == Kinline; q = q.parent)
+				in = q == p || p.node != 0 && q.node == p.node;
+			if(in && !ok) {
+				# a block it holds with nothing before it: the empty
+				# piece of it there is its first (out-of-flow-in-multicolumn-116)
+				r = Rect((ox + k.x, oy + k.y), (ox + k.x, oy + k.y));
+				if(b.st.dirrtl)
+					r = r.addpt((k.w, 0));
+				ok = 1;
+			}
 			(ok, r) = spanextent(k, p, ox + k.x, oy + k.y, ok, r);
+			if(in)
+				r.max.y = max(r.max.y, oy + k.y + k.h);
 		}
 	return (ok, r);
 }
@@ -17254,23 +17295,31 @@ relative(k: ref Box, cbw, cbh: int)
 # b is laid out: lay out the absolutely positioned boxes it contains
 positioned(l: ref L, b: ref Box)
 {
-	if(!isabscb(b) || l.pending == nil)
-		return;
+	# again for a fixed box inside an absolutely positioned one, which
+	# is pending once that is laid out
+	for(n := 0; n < 100 && positioned1(l, b); n++)
+		;
+}
+
+positioned1(l: ref L, b: ref Box): int
+{
+	if(l.pending == nil || !isabscb(b) && mcbusy == nil)
+		return 0;
 	# (most positioned boxes contain none of those pending: found with
 	# no list made, as it is asked of every one, on every pass)
 	for(q := l.pending; q != nil; q = tl q)
 		if((hd q).cb == b)
 			break;
 	if(q == nil)
-		return;
+		return 0;
 	mine, rest: list of ref Abs;
 	for(p := l.pending; p != nil; p = tl p)
-		if((hd p).cb == b)
+		if((hd p).cb == b && (b != mcbusy || (hd p).icb != nil))	# (a multicol container's own: once it has its columns)
 			mine = hd p :: mine;
 		else
 			rest = hd p :: rest;
 	if(mine == nil)
-		return;
+		return 0;
 	l.pending = nil;
 	for(; rest != nil; rest = tl rest)
 		l.pending = hd rest :: l.pending;
@@ -17291,6 +17340,7 @@ positioned(l: ref L, b: ref Box)
 		if(a.icb != nil && a.area == nil && underclamp(a.icb))
 			clamphide(a.box);	# its inline containing block is after line-clamp's last line (line-clamp-with-abspos-015, -017)
 	}
+	return 1;
 }
 
 # b is inside a line-clamp container
@@ -17351,6 +17401,43 @@ toplayer(k: ref Box)
 }
 
 layabs(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
+{
+	layabs1(l, a, cb, pr);
+	k := a.box;
+	sx := k.st.left.kind == Style->Lauto && k.st.right.kind == Style->Lauto;
+	sy := k.st.top.kind == Style->Lauto && k.st.bottom.kind == Style->Lauto;
+	if(mcs == nil || !sx && !sy || a.icb != nil)
+		return;
+	# in columns its containing block is not in: a static position goes
+	# where its place in the flow is shown
+	y := k.y;
+	if(!sy) {
+		y = a.sy;
+		for(p := a.sparent; p != nil && p != cb; p = p.parent)
+			y += p.y;
+	}
+	for(p := a.sparent; p != nil; p = p.parent) {
+		mc := mcof(p);
+		if(mc != nil && mc.n > 1) {
+			top := 0;
+			for(q := p; q != nil && q != cb; q = q.parent)
+				top += q.y;
+			at := y - top + (a.flexsp != 0);
+			for(c := 0; c + 1 < mc.n && mc.starts[c+1] < at; c++)
+				;
+			o := mcoff(mc, c);
+			if(sx)
+				k.x += o.x;
+			if(sy)
+				k.y += o.y;
+			y += o.y;
+		}
+		if(p == cb)
+			break;
+	}
+}
+
+layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 {
 	k := a.box;
 	toplayer(k);
@@ -19169,6 +19256,16 @@ intrinsic(b: ref Box): (int, int)
 	ex := hextra(b) + mgs(b) + (pcth + 1) * 131072;	# the height its percentages see is part of the answer
 	if(b.igen == laygen && b.iex == ex && b != pcthbox && b != stretchbox)
 		return (b.imn, b.imx);
+	if(b.st.colspan && mcmeasure != nil && spans(b, mcmeasure)) {
+		# across the columns
+		m := mcmeasure;
+		(n0, x0) := (spanmn, spanmx);
+		mcmeasure = nil;
+		(n1, x1) := intrinsic(b);
+		mcmeasure = m;
+		(spanmn, spanmx) = (max(n0, n1), max(x0, x1));
+		return (0, 0);
+	}
 	(mn, mx) := intrinsic1(b);
 	# a keyword width is that size, whatever is inside
 	wv := b.st.width;
@@ -19293,6 +19390,7 @@ sizekw(l: Style->Len): int
 	return l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit && (l.px != 0.0 || l.pct != 0.0);
 }
 
+spanmn, spanmx: int;	# the largest of its spanners
 mcmeasure: ref Box;	# a multicol container whose content is being measured
 nowidth: ref Box;	# being measured for its content's width: its width property is ignored
 
@@ -19482,8 +19580,12 @@ intrinsic1(b: ref Box): (int, int)
 		# wide (column-grid-lanes-container-baseline-*'s references)
 		omm := mcmeasure;
 		mcmeasure = b;
+		(osn, osx) := (spanmn, spanmx);
+		(spanmn, spanmx) = (0, 0);
 		(cmn, cmx) := intrinsic1(b);
 		mcmeasure = omm;
+		(smn, smx) := (spanmn, spanmx);
+		(spanmn, spanmx) = (osn, osx);
 		cmn -= ex;
 		cmx -= ex;
 		n := st.colcount;
@@ -19521,6 +19623,7 @@ intrinsic1(b: ref Box): (int, int)
 			cmn = max(cmn, lmn);
 			cmx = max(cmx, lmx);
 		}
+		(cmn, cmx) = (max(cmn, smn), max(cmx, smx));
 		if(cmx < cmn)
 			cmx = cmn;
 		return (cmn + ex, cmx + ex);
@@ -23707,7 +23810,7 @@ autoclampavail(b: ref Box, sh, cbh: int): int
 clampof(b: ref Box): int
 {
 	st := b.st;
-	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto)
+	if(st.colcount > 0 || st.colwidth.kind != Style->Lauto || st.colheight.kind != Style->Lauto)
 		return 0;	# not a multicol container's (line-clamp-039)
 	# not a form control's or a fieldset's lines (line-clamp-form-*)
 	if(istag(b, Dom->Ttextarea) || istag(b, Dom->Tinput) || istag(b, Dom->Tselect) ||
@@ -25945,7 +26048,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		base = int ta;
 		h = int (ta + td);
 	}
-	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0);
+	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0, 0);
 	if(dbgline) sys->fprint(sys->fildes(2), "LINE y=%d h=%d base=%d lf=%g above=%g below=%g finishh=%g\n", y, h, base, linefrac, above, below, finishh);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);
@@ -28474,6 +28577,8 @@ Lyr: adt {
 	clip:	Rect;		# what the overflow of the boxes between it and the context allows
 	lb:	ref Box;	# a positioned inline box's: the block whose lines it is in (o is that block's origin)
 	rc:	list of (ref Box, Rect);	# the rounded overflow clips between it and the context: each box and its border box
+	col:	int;	# the column of the multicol container round it that this is its part in, -1 for none
+	cclip:	Rect;	# and what is clipped there but for the column's own ends
 };
 rcs: list of (ref Box, Rect);	# collecting layers: the rounded overflow clips descended through
 
@@ -28651,7 +28756,12 @@ paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 paintlayer1(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 {
 	if(ly.lb == nil) {
+		(opc, opcc) := (paintcol, paintcolclip);
+		(paintcol, paintcolclip) = (-1, ly.cclip);
+		if(ly.box.fcol == 0)
+			paintcol = ly.col;
 		paintctx(dst, ly.box, ly.o, clip, canvasbg);
+		(paintcol, paintcolclip) = (opc, opcc);
 		return;
 	}
 	# a positioned inline box: its fragments of its block's lines
@@ -29518,13 +29628,20 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 		# its place in the flow falls in
 		mc := mcof(b);
 		rev: list of ref Lyr;
-		for(mine := collectlayers0(b, o, clip, nil); mine != nil; mine = tl mine)
+		(own, kept) := (b.pos, b.pos);
+		b.pos = nil;
+		for(mine := collectlayers0(b, o, noclip, nil); mine != nil; mine = tl mine)
 			rev = hd mine :: rev;
+		b.pos = kept;
 		for(mine = rev; mine != nil; mine = tl mine) {
 			ly := hd mine;
 			(y, y1) := lyrextent(ly, o);
-			acc = mclayer(ly, mc, o, y, y1, acc);
+			acc = mclayer(ly, mc, o, y, y1, clip, acc);
 		}
+		# those it holds itself are in no column
+		for(own = revboxes(own); own != nil; own = tl own)
+			if(!isclaimed(hd own))
+				acc = addabs(hd own, o, clip, acc);
 		return acc;
 	}
 	return collectlayers0(b, o, clip, acc);
@@ -29534,30 +29651,51 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 # into the column that holds it, or if it crosses columns, in each the
 # part of it its piece of the flow holds (CSS Fragmentation 3;
 # position-absolute-in-inline-007a)
-mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, acc: list of ref Lyr): list of ref Lyr
+mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 {
 	if(mc.over >= 0)
 		(y, y1) = (mc.over - y1, mc.over - y);
 	if(mc.end >= 0 && y >= mc.end)
 		return acc;	# discarded (continue: discard)
+	rel := 0;
+	if(mc.over < 0) {
+		(nil, rel) = relmoved(ly.box, mc.box);
+		(y, y1) = (y - rel, y1 - rel);
+	}
 	c := 0;
 	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
 		c++;
 	c1 := c;
-	while(c1 + 1 < mc.n && mc.starts[c1+1] >= 0 && mc.starts[c1+1] < y1)
-		c1++;
-	if(c1 == c) {
-		ly.o = ly.o.add(mcoff(mc, c));
-		return ly :: acc;
-	}
+	if(ly.box.fcol <= 0)	# (else past its column's end)
+		while(c1 + 1 < mc.n && mc.starts[c1+1] >= 0 && mc.starts[c1+1] < y1)
+			c1++;
+	one := c1 == c;
 	for(; c <= c1; c++) {
 		cr := noclip;
 		(t, t1) := mcrange(mc, c);
-		if(t > -NOCLIP)
-			cr.min.y = o.y + t;
-		if(t1 < NOCLIP)
-			cr.max.y = o.y + t1;
-		acc = ref Lyr(ly.box, ly.o.add(mcoff(mc, c)), ly.z, intersect(ly.clip, cr), ly.lb, ly.rc) :: acc;
+		if(t > -NOCLIP && !one)
+			cr.min.y = o.y + t + rel;
+		if(t1 < NOCLIP && !one)
+			cr.max.y = o.y + t1 + rel;
+		d := mcoff(mc, c);
+		n := ref *ly;
+		n.o = ly.o.add(d);
+		if(mc.span != nil && (sp := mc.span[c]) != nil && sp != ly.box && within(sp, ly.box)) {
+			# of a box a spanner is in, the spanner alone is there
+			if(islayer(sp))
+				continue;
+			n.box = sp;
+			n.o = o.add(parentat(sp, mc.box)).add(d);
+		}
+		k := intersect(ly.clip.addpt(d), clip);	# (what clips it in the flow moves with it)
+		n.clip = intersect(k, cr);
+		n.cclip = intersect(ly.cclip.addpt(d), clip);
+		if(ly.col < 0)
+			n.col = c;
+		n.rc = nil;
+		for(l := ly.rc; l != nil; l = tl l)
+			n.rc = ((hd l).t0, (hd l).t1.addpt(d)) :: n.rc;
+		acc = n :: acc;
 	}
 	return acc;
 }
@@ -29599,11 +29737,57 @@ addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 	z := 0;
 	if(!k.st.zauto)
 		z = k.st.z;
-	y := o.y + k.y - mo.y;
-	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip)), mcof(m), mo, y, y + k.h, acc);
+	(y, y1) := layreach(k, o.y - mo.y, isctx(k));
+	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip), mcof(m), mo, y, y1, clip, acc);
 	if(!isctx(k))
 		acc = collectin(k, o, clip, acc);
 	return acc;
+}
+
+# how far down, and up, what is in b (its parent at y) and painted with
+# it goes; its layers too, if it holds them
+layreach(b: ref Box, y, ctx: int): (int, int)
+{
+	y += b.y;
+	(t, e) := (y, y + b.h);
+	if(b.fcol)
+		return (y, y);	# (past its own column's end, in no other)
+	if(b.kind == Kreplaced || b.clip || b.st.overflowy != Style->Ovisible)
+		return (t, e);
+	if(ctx)
+		for(pl := b.pos; pl != nil; pl = tl pl) {
+			(a, c) := layreach(hd pl, y, ctx);
+			(t, e) = (min(t, a), max(e, c));
+		}
+	if(mcon(b))
+		return (t, e);
+	for(i := 0; i < len b.lines; i++)
+		if(b.lines[i].fcol == 0)
+			e = max(e, y + b.lines[i].y + b.lines[i].h);
+	for(i = 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Ktext || k.kind == Kinline || k.inl || isabs(k) || !ctx && islayer(k))
+			continue;
+		(a, c) := layreach(k, y, ctx);
+		(t, e) = (min(t, a), max(e, c));
+	}
+	return (t, e);
+}
+
+# how far relative positioning moves k and the boxes round it in b: done
+# once they are broken (Fragmentation 3 §5)
+relmoved(k, b: ref Box): (int, int)
+{
+	(x, y) := (0, 0);
+	for(; k != nil && k != b; k = k.parent)
+		if(k.st.position == Style->Prelative && k.kind != Kinline && !k.inl) {
+			w := 0;
+			if(k.parent != nil)
+				w = k.parent.w - hextra(k.parent);
+			(dx, dy) := reloffset(k, w, -1);
+			(x, y) = (x + dx, y + dy);
+		}
+	return (x, y);
 }
 
 # a layer's top and bottom in the flow of the box whose border box is at o
@@ -29611,7 +29795,9 @@ lyrextent(ly: ref Lyr, o: Point): (int, int)
 {
 	if(ly.lb == nil) {
 		y := ly.o.y + ly.box.y - o.y;
-		return (y, y + ly.box.h);
+		if(ly.box.fcol)
+			return (y, y + ly.box.h);
+		return layreach(ly.box, y - ly.box.y, isctx(ly.box));
 	}
 	(y0, y1) := (0, 0);
 	ok := 0;
@@ -29658,7 +29844,7 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 					z := 0;
 					if(!g.st.zauto)
 						z = g.st.z;
-					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip)) :: acc;
+					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip), -1, clip) :: acc;
 					inlayers = g :: inlayers;
 				}
 				if(f.kind != Fatomic)
@@ -29748,7 +29934,7 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	z := 0;
 	if(!k.st.zauto && (ispositioned(k) || zitem(k)))	# (z-index applies to nothing else)
 		z = k.st.z;
-	acc = ref Lyr(k, o, z, clip, nil, rcsfor(clip)) :: acc;
+	acc = ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip) :: acc;
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectin(k, o, clip, acc);
 	return acc;
@@ -29897,6 +30083,19 @@ paintcontent1(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 # (column-fill-reverse-definite-size-001)
 # an in-flow block whose overflow clip has rounded corners: what it
 # holds is painted whole in the inline content pass, through the curve
+fragclip(k: ref Box, r, pcc, clip: Rect): Rect
+{
+	c := innerclip(k, r, pcc);
+	if(k.st.overflowy != Style->Ovisible) {
+		# broken where the column (clip) starts or ends, it clips there
+		if(r.min.y < clip.min.y)
+			c.min.y = max(c.min.y, clip.min.y);
+		if(r.max.y > clip.max.y)
+			c.max.y = min(c.max.y, clip.max.y);
+	}
+	return c;
+}
+
 roundclip(k: ref Box): int
 {
 	st := k.st;
@@ -29952,24 +30151,47 @@ flowbgs(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		paintcolumns(dst, b, o);	# (separated, each cell has them under it: table-backgrounds-bs-column-001)
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
-		if(!inflowblock(k))
-			continue;
-		r := kidrect(k, o);
-		if(offscreen(k, r, clip))
-			continue;
-		if(k.st.visibility == Style->Vvisible)
-			paintself(dst, k, r, canvasbg);
-		if(k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
-			continue;	# (a multicol container's content painted whole in the inline pass, column by column; a rounded clip's through it, there)
-		inner := innerclip(k, r, clip);
-		if(rectok(inner)) {
-			oc := withclip(dst, inner);
-			flowbgs(dst, k, r.min, inner, canvasbg);
-			dst.clipr = oc;
-		}
+		if(k.fcol && paintcol >= 0) {
+			# past its column's end, and in no other
+			(c, cl, oc) := (paintcol, clip, dst.clipr);
+			if(k.fcol - 1 == c) {
+				dst.clipr = paintcolclip;
+				(cl.min.y, cl.max.y) = (paintcolclip.min.y, paintcolclip.max.y);
+				paintcol = -1;
+				flowbg(dst, k, o, cl, canvasbg);
+				paintcol = c;
+				dst.clipr = oc;
+			}
+		} else
+			flowbg(dst, k, o, clip, canvasbg);
 	}
+
 	if(b.tb != nil && b.tb.v != nil && b.st.visibility == Style->Vvisible)
 		paintcollapsed(dst, b, Rect(o, (o.x + b.w, o.y + b.h)));	# over the cells' backgrounds, under their content
+}
+
+# one of those
+flowbg(dst: ref Image, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	if(!inflowblock(k))
+		return;
+	r := kidrect(k, o);
+	if(offscreen(k, r, clip))
+		return;
+	if(k.st.visibility == Style->Vvisible)
+		paintself(dst, k, r, canvasbg);
+	if(k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
+		return;	# (a multicol container's content painted whole in the inline pass, column by column; a rounded clip's through it, there)
+	inner := innerclip(k, r, clip);
+	if(rectok(inner)) {
+		oc := withclip(dst, inner);
+		pcc := paintcolclip;
+		if(paintcol >= 0)
+			paintcolclip = fragclip(k, r, pcc, clip);
+		flowbgs(dst, k, r.min, inner, canvasbg);
+		dst.clipr = oc;
+		paintcolclip = pcc;
+	}
 }
 
 # A table's columns' and column groups' backgrounds, over its own and
@@ -29995,28 +30217,50 @@ flowfloats(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
-		if(isabs(k) || islayer(k))
-			continue;
-		if(isfloat(k)) {
-			paintflow(dst, k, o, clip, canvasbg);
-			continue;
-		}
-		if(k.kind == Kinline) {
-			# a float inside an inline box; an invisible box hides it
-			# (translucent ones are not composited yet)
-			if(k.st.opacity > 0.0)
-				flowfloats(dst, k, o, clip, canvasbg);
-			continue;
-		}
-		if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
-			continue;
-		r := kidrect(k, o);
-		inner := innerclip(k, r, clip);
-		if(rectok(inner)) {
-			oc := withclip(dst, inner);
-			flowfloats(dst, k, r.min, inner, canvasbg);
-			dst.clipr = oc;
-		}
+		if(k.fcol && paintcol >= 0) {
+			# past its column's end, and in no other
+			(c, cl, oc) := (paintcol, clip, dst.clipr);
+			if(k.fcol - 1 == c) {
+				dst.clipr = paintcolclip;
+				(cl.min.y, cl.max.y) = (paintcolclip.min.y, paintcolclip.max.y);
+				paintcol = -1;
+				flowfloat(dst, k, o, cl, canvasbg);
+				paintcol = c;
+				dst.clipr = oc;
+			}
+		} else
+			flowfloat(dst, k, o, clip, canvasbg);
+	}
+}
+
+# those in one of b's boxes
+flowfloat(dst: ref Image, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	if(isabs(k) || islayer(k))
+		return;
+	if(isfloat(k)) {
+		paintflow(dst, k, o, clip, canvasbg);
+		return;
+	}
+	if(k.kind == Kinline) {
+		# a float inside an inline box; an invisible box hides it
+		# (translucent ones are not composited yet)
+		if(k.st.opacity > 0.0)
+			flowfloats(dst, k, o, clip, canvasbg);
+		return;
+	}
+	if(!inflowblock(k) || k.kind == Kreplaced || hasitems(k) || mcon(k) || roundclip(k))
+		return;
+	r := kidrect(k, o);
+	inner := innerclip(k, r, clip);
+	if(rectok(inner)) {
+		oc := withclip(dst, inner);
+		pcc := paintcolclip;
+		if(paintcol >= 0)
+			paintcolclip = fragclip(k, r, pcc, clip);
+		flowfloats(dst, k, r.min, inner, canvasbg);
+		dst.clipr = oc;
+		paintcolclip = pcc;
 	}
 }
 
@@ -30039,41 +30283,63 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
-		if(islayer(k) && !k.inl && !isabs(k) && !isfloat(k))
-			layermarkers(dst, k, k, o.add(Point(k.x, k.y)));
-		if(k.inl || isabs(k) || islayer(k) || isfloat(k))
-			continue;
-		if(ownctx(k.st)) {
-			paintctx(dst, k, o, clip, canvasbg);	# a stacking context of its own
-			continue;
-		}
-		r := kidrect(k, o);
-		if(offscreen(k, r, clip))
-			continue;
-		if(k.kind == Kreplaced) {
-			if(k.st.visibility == Style->Vvisible)
-				paintreplaced(dst, k, r);
-		} else if(roundclip(k) && !hasitems(k) && !mcon(k)) {
-			# its content, backgrounds and floats too, through its
-			# rounded clip (overflow-clip-margin-border-radius)
-			inner := innerclip(k, r, clip);
-			if(rectok(inner))
-				clippedcontent(dst, k, r, inner, clip, canvasbg);
-		} else {
-			inner := innerclip(k, r, clip);
-			if(rectok(inner)) {
-				oc := withclip(dst, inner);
-				if(hasitems(k))
-					paintitems(dst, k, r.min, inner, canvasbg);
-				else if(mcon(k))
-					paintcolumnsmc(dst, k, mcof(k), r, inner, canvasbg);
-				else
-					flowinline(dst, k, r.min, inner, canvasbg);
+		if(k.fcol && paintcol >= 0) {
+			# past its column's end, and in no other
+			(c, cl, oc) := (paintcol, clip, dst.clipr);
+			if(k.fcol - 1 == c) {
+				dst.clipr = paintcolclip;
+				(cl.min.y, cl.max.y) = (paintcolclip.min.y, paintcolclip.max.y);
+				paintcol = -1;
+				flowinl(dst, k, o, cl, canvasbg);
+				paintcol = c;
 				dst.clipr = oc;
 			}
-		}
-		flowoutline(dst, k, r, clip);
+		} else
+			flowinl(dst, k, o, clip, canvasbg);
 	}
+}
+
+# one of b's boxes in the inline pass
+flowinl(dst: ref Image, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	if(islayer(k) && !k.inl && !isabs(k) && !isfloat(k))
+		layermarkers(dst, k, k, o.add(Point(k.x, k.y)));
+	if(k.inl || isabs(k) || islayer(k) || isfloat(k))
+		return;
+	if(ownctx(k.st)) {
+		paintctx(dst, k, o, clip, canvasbg);	# a stacking context of its own
+		return;
+	}
+	r := kidrect(k, o);
+	if(offscreen(k, r, clip))
+		return;
+	if(k.kind == Kreplaced) {
+		if(k.st.visibility == Style->Vvisible)
+			paintreplaced(dst, k, r);
+	} else if(roundclip(k) && !hasitems(k) && !mcon(k)) {
+		# its content, backgrounds and floats too, through its
+		# rounded clip (overflow-clip-margin-border-radius)
+		inner := innerclip(k, r, clip);
+		if(rectok(inner))
+			clippedcontent(dst, k, r, inner, clip, canvasbg);
+	} else {
+		inner := innerclip(k, r, clip);
+		if(rectok(inner)) {
+			oc := withclip(dst, inner);
+			pcc := paintcolclip;
+			if(paintcol >= 0)
+				paintcolclip = fragclip(k, r, pcc, clip);
+			if(hasitems(k))
+				paintitems(dst, k, r.min, inner, canvasbg);
+			else if(mcon(k))
+				paintcolumnsmc(dst, k, mcof(k), r, inner, canvasbg);
+			else
+				flowinline(dst, k, r.min, inner, canvasbg);
+			dst.clipr = oc;
+			paintcolclip = pcc;
+		}
+	}
+	flowoutline(dst, k, r, clip);
 }
 
 # An outside marker its item has put on the first line of a positioned
@@ -30149,6 +30415,19 @@ clampclip(k: ref Box, o: Point, clip: Rect): Rect
 
 paintflow(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
+	if(b.fcol && paintcol >= 0) {
+		# past its column's end, and in no other (Fragmentation 3 §4.4)
+		if(b.fcol - 1 != paintcol)
+			return;
+		(c, k) := (paintcol, clip);
+		oc := withclip(dst, paintcolclip);
+		paintcol = -1;
+		(k.min.y, k.max.y) = (paintcolclip.min.y, paintcolclip.max.y);
+		paintflow(dst, b, o, k, canvasbg);
+		paintcol = c;
+		dst.clipr = oc;
+		return;
+	}
 	if(b.pfx == 0.0 || b == pfxbox)
 		return paintflow1(dst, b, o, clip, canvasbg);
 	(opfx, obox) := (paintfx, pfxbox);
@@ -30182,7 +30461,11 @@ paintflow2(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	if(st.visibility == Style->Vvisible)
 		paintself(dst, b, r, canvasbg);
 	inner := innerclip(b, r, clip);
+	pcc := paintcolclip;
+	if(paintcol >= 0)
+		paintcolclip = innerclip(b, r, pcc);
 	clippedcontent(dst, b, r, inner, clip, canvasbg);
+	paintcolclip = pcc;
 	flowoutline(dst, b, r, clip);
 }
 
@@ -36258,8 +36541,20 @@ fadeok(f: ref Frag, b: ref Box): int
 
 paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
+	oc := dst.clipr;
+	oclip := clip;
 	for(i := 0; i < len b.lines; i++) {
 		ln := b.lines[i];
+		if(paintcol >= 0) {
+			(dst.clipr, clip) = (oc, oclip);
+			if(ln.fcol) {
+				# taller than its column: past its end, and in no other
+				if(ln.fcol - 1 != paintcol)
+					continue;
+				dst.clipr = paintcolclip;
+				clip.max.y = paintcolclip.max.y;
+			}
+		}
 		if(o.y + ln.y > clip.max.y && posonly == nil)
 			break;
 		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln) && posonly == nil)
@@ -36326,6 +36621,7 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		lineflbase = obase;
 		(decobase, decoface) = (odb, odf);
 	}
+	dst.clipr = oc;
 }
 
 # the ::first-line's background: an inline box round the line's
@@ -37429,10 +37725,21 @@ Mc: adt {
 	starts:	array of int;	# where in the flow (b's border box) each column begins
 	colh:	int;		# the columns' height
 	end:	int;		# where in the flow continue: discard ends it (past the last column), or -1
+	at:	array of int;	# where each is shown, down b's border box
+	cx:	array of int;	# and across: which it is in its row of columns
+	nc:	int;		# the columns in the longest row
+	was:	list of ref Fgwas;	# what is in them as one column, to be broken again
+	wasp:	list of (ref Abs, int);
+	want:	int;	# the columns it is to have
+	lim:	int;	# their height, if it is given; -1
+	fixh:	int;	# it has a height of its own
+	cbh:	int;
+	span:	array of ref Box;	# the spanner a column is, across the others; nil with none
 	over:	int;		# turned over (vertical-lr): b's height then, which what is at y in the flow is now that much less y from; or -1
 };
 mcs: list of ref Mc;
-mcbusy: ref Box;
+mcbusy: ref Box;	# the multicol container being laid out as one column,
+mcfull: int;	# and how wide its content box is
 
 # Where r, a rectangle of b's in its flow (the sums of the boxes'
 # places), is shown: a piece for each column it is in, of each multicol
@@ -37486,19 +37793,26 @@ incols(b: ref Box, r: Rect, top: ref Box): list of Rect
 ismc(b: ref Box): int
 {
 	st := b.st;
-	return b.kind == Kblock && (st.colcount > 0 || st.colwidth.kind != Style->Lauto) && !hasspanner(b);
+	return b.kind == Kblock && (st.colcount > 0 || st.colwidth.kind != Style->Lauto || st.colheight.kind != Style->Lauto);
 }
 
-# a spanner in b's flow (column-span: all): not cut into columns
-hasspanner(b: ref Box): int
+# is k a spanner in the columns of m: is all between them blocks of one
+# formatting context (Multicol 1 §6.1)?
+spans(k, m: ref Box): int
 {
-	if(b.st.wbox & Style->WBdiscard)
-		return 0;	# what follows its last column goes, spanners with it (discard-multicol-003)
+	if(m == nil || !isspanner(k) || k.kind == Ktext || m.st.wbox & Style->WBdiscard)
+		return 0;	# (what follows continue: discard's last column goes, spanners with it: discard-multicol-003)
+	for(p := k.parent; p != m; p = p.parent)
+		if(p == nil || p.kind != Kblock || p.st.overflowy != Style->Ovisible || p.st.translated || p.st.filter != nil || p.st.position == Style->Pabsolute || p.st.position == Style->Pfixed || isfloat(p) || isbfc(p))
+			return 0;
+	return 1;
+}
+
+hasspanner(b, m: ref Box): int
+{
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
-		if(k.inl || isabs(k) || isfloat(k))
-			continue;
-		if(k.st.colspan || k.kind == Kblock && !ismc0(k) && k.st.overflowy == Style->Ovisible && hasspanner(k))
+		if(spans(k, m) || k.kind == Kblock && !k.inl && !isbfc(k) && hasspanner(k, m))
 			return 1;
 	}
 	return 0;
@@ -37506,7 +37820,7 @@ hasspanner(b: ref Box): int
 
 ismc0(b: ref Box): int
 {
-	return b.st.colcount > 0 || b.st.colwidth.kind != Style->Lauto;
+	return b.st.colcount > 0 || b.st.colwidth.kind != Style->Lauto || b.st.colheight.kind != Style->Lauto;
 }
 
 # is b a multicol container cut into columns?
@@ -37529,7 +37843,7 @@ mcof(b: ref Box): ref Mc
 # reach, or mx if not past it
 mcreach(b: ref Box, x, mx: int): int
 {
-	if((mc := mcof(b)) != nil && mc.n > 1 && (e := x + b.bl + b.pl + mc.n * mc.w + (mc.n - 1) * mc.g) > mx)
+	if((mc := mcof(b)) != nil && mc.n > 1 && (e := x + b.bl + b.pl + mc.nc * mc.w + (mc.nc - 1) * mc.g) > mx)
 		mx = e;
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -37580,223 +37894,1257 @@ mccols(b: ref Box, u: int): (int, int, int)
 	return (n, w, g);
 }
 
-# does k draw anything of its own (and so goes to a column whole)?
-mcdecorated(k: ref Box): int
+# ---- fragmentation (CSS Fragmentation 3) ----
+#
+# A multicol container's content is laid out as one column, and then
+# walked: columns g.h high follow one another down that flow, from
+# g.top, and what may not be broken where one ends is moved down to the
+# next, with what follows it.  A box grows by what is moved in it unless
+# its height is its own, when the space left behind uses the height up.
+Fg: adt {
+	top, h:	int;	# where the first column of the last row starts in the flow, and the height of that row's
+	rows:	list of ref Fgr;	# the rows before it, the last first
+	c0:	int;	# the columns in them
+	last:	int;	# the column content was last put in, -1 for none: nothing is moved out of a column with nothing in it
+	short:	int;	# the least height more that would have kept something in its column, -1 for none
+	tall:	int;	# the tallest thing not to be broken
+	ends:	array of int;	# where the content of each column ends, from the column's start
+	n:	int;	# how many columns hold any
+	oof:	int;	# in an absolutely positioned box: it makes columns, not height
+	oends:	array of int;	# ends, for what is in those
+	on:	int;	# how many hold any of the flow itself
+	forced:	int;	# breaks forced
+	tail:	int;	# padding and border of the boxes the content being placed ends, which stay with it
+	loose:	int;	# orphans may be broken, to keep boxes together
+	fl:	list of ref Fgf;	# the block formatting context's floats so far
+	ft:	int;	# the top of the lowest: the next go no higher
+	x:	int;	# across, where the box being broken is
+	dk, sh:	int;	# how far the box about to be broken has been moved in its parent, and the one being broken in all
+	stat:	list of (ref Box, int);	# absolutely positioned boxes with a static position, and how far that has moved in all
+	lim:	int;	# where what is being broken is clipped: past it, content makes no columns
+	mc:	ref Box;	# the container
+	span:	ref Box;	# the next, which ends these columns: nothing past it counts
+	after:	int;	# where the last spanner passed ends, -1 for none
+	spy:	int;	# space only a spanner takes up, in the flow so far
+	over:	int;	# an absolutely positioned one that may not be broken runs past its column's end
+	ovy, ovend:	int;	# the last thing not to be broken that ran past its column's end: its bottom, and that end
+};
+
+# a float broken: across, where it ended before and where it does now
+Fgf: adt {
+	x, x1:	int;
+	was, end:	int;
+	top:	int;	# now
+	right:	int;
+	put:	int;	# moved to the next column's start
+};
+
+# a row of columns before the last: where its first starts in the flow,
+# their height and number, and where it is shown in the container
+Fgr: adt {
+	y, h, n, at:	int;
+	span:	ref Box;	# a spanner's: one column, across them all
+	mt, room, oh:	int;	# above it; where the outer column ends, and the next's height
+};
+
+Fgmaxcol: con 10000;
+Fgfree: con 1 << 20;	# a column's height when none is wanted yet
+
+fgcol(g: ref Fg, y: int): int
 {
-	if(k.bt + k.bb + k.bl + k.br > 0)
+	if(y < g.top) {
+		c := g.c0;
+		for(r := g.rows; r != nil; r = tl r) {
+			c -= (hd r).n;
+			if(y >= (hd r).y)
+				return c + (y - (hd r).y) / (hd r).h;
+		}
+		return 0;
+	}
+	return g.c0 + (y - g.top) / g.h;
+}
+
+# where column c starts in the flow
+fgstart(g: ref Fg, c: int): int
+{
+	n := g.c0;
+	if(c < n)
+		for(r := g.rows; r != nil; r = tl r) {
+			n -= (hd r).n;
+			if(c >= n)
+				return (hd r).y + (c - n) * (hd r).h;
+		}
+	return g.top + (c - g.c0) * g.h;
+}
+
+fgat(g: ref Fg, y: int): int
+{
+	return y == fgstart(g, fgcol(g, y));
+}
+
+# where the column after y's starts
+fgnext(g: ref Fg, y: int): int
+{
+	return fgstart(g, fgcol(g, y) + 1);
+}
+
+# where the column after what ends at y starts: y itself if it ends its column
+fgafter(g: ref Fg, y: int): int
+{
+	if(fgcol(g, y) > 0 && fgat(g, y))
+		return y;
+	return fgnext(g, y);
+}
+
+# content from y to y1 put there
+fgput(g: ref Fg, y, y1: int)
+{
+	if(g.span != nil)
+		return;
+	if(y1 > g.lim)
+		y1 = g.lim;
+	if(y > g.lim)
+		y = g.lim;
+	if(y1 < y)
+		y1 = y;
+	c := fgcol(g, y);
+	if(y == g.lim && c > 0 && fgat(g, y))
+		return;
+	c1 := c;
+	if(y1 > y)
+		c1 = fgcol(g, y1 - 1);
+	if(c1 > Fgmaxcol)
+		c1 = Fgmaxcol;
+	if(c1 >= len g.ends) {
+		a := array[2 * c1 + 8] of {* => 0};
+		a[0:] = g.ends;
+		g.ends = a;
+		a = array[2 * c1 + 8] of {* => 0};
+		a[0:] = g.oends;
+		g.oends = a;
+	}
+	ends := g.ends;
+	if(g.oof)
+		ends = g.oends;
+	for(i := c; i < c1; i++)
+		ends[i] = fgstart(g, i + 1) - fgstart(g, i);
+	if(c1 >= c && (e := y1 - fgstart(g, c1)) > ends[c1])
+		ends[c1] = min(e, fgstart(g, c1 + 1) - fgstart(g, c1));
+	if(c1 + 1 > g.n)
+		g.n = c1 + 1;
+	if(!g.oof && c1 + 1 > g.on)
+		g.on = c1 + 1;
+	g.last = c1;
+}
+
+fgshort(g: ref Fg, d: int)
+{
+	if(d > 0 && (g.short < 0 || d < g.short))
+		g.short = d;
+}
+
+# may k not be broken at all (§4.4: monolithic)?
+fgmono(k: ref Box): int
+{
+	if(k.kind == Kreplaced || k.inl || isscroller(k) || k.st.contain & Style->CTsize)
 		return 1;
-	if(visible(k.st.bgcolor))
-		return 1;
-	for(i := 0; i < len k.st.bg; i++)
-		if(k.st.bg[i] != nil && k.st.bg[i].img != nil)
+	return k.kind == Kblock && k.st.wbox & Style->WBbox && clampof(k) != 0;
+}
+
+# a box in the flow of its parent
+fgflow(k: ref Box): int
+{
+	if(k.kind == Ktext || k.inl || isabs(k) || isfloat(k) || iscolumn(k))
+		return 0;
+	# (white space between blocks is nothing)
+	return !(k.node == 0 && k.kind == Kblock && k.h == 0 && len k.lines == 0 && !hasflow(k));
+}
+
+hasflow(k: ref Box): int
+{
+	for(i := 0; i < len k.kids; i++)
+		if(!k.kids[i].inl && k.kids[i].kind != Ktext && !isabs(k.kids[i]))
 			return 1;
 	return 0;
 }
 
-# the pieces the flow may be cut between, each (top, bottom, cut) in
-# b's border box, in order; cut is 1 for a block that may itself be cut
-# where a column ends (a block box with nothing in it to keep whole:
-# CSS Fragmentation 3 §4.4), 0 for a line or a monolithic box
-mcatoms(p: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
+# p's children in the flow, down it (a table's parts are not in order)
+fgkids(p: ref Box): array of ref Box
 {
-	if(len p.lines > 0) {
-		# its lines, and the floats among them, in order of their tops
-		fl: list of ref Box;
-		for(i := 0; i < len p.kids; i++)
-			if((k := p.kids[i]).kind == Kblock && isfloat(k) && !isabs(k))
-				fl = k :: fl;
-		fl = revboxes(fl);
-		for(i = 0; i < len p.lines; i++) {
-			ln := p.lines[i];
-			for(; fl != nil && (hd fl).y <= ln.y; fl = tl fl)
-				acc = mcfloat(hd fl, oy, acc);
-			acc = mcat(oy + ln.y, oy + ln.y + ln.h, 0, acc);
-		}
-		for(; fl != nil; fl = tl fl)
-			acc = mcfloat(hd fl, oy, acc);
-		return acc;
-	}
-	for(i := 0; i < len p.kids; i++) {
-		k := p.kids[i];
-		if(k.inl || isabs(k))
+	n := 0;
+	for(i := 0; i < len p.kids; i++)
+		if(fgflow(p.kids[i]))
+			n++;
+	a := array[n] of ref Box;
+	n = 0;
+	for(i = 0; i < len p.kids; i++) {
+		if(!fgflow(k := p.kids[i]))
 			continue;
-		acc = mckid(k, oy, acc);
+		j := n++;
+		if(p.kind != Kblock && p.kind != Kcell)
+			for(; j > 0 && a[j-1].y > k.y; j--)
+				a[j] = a[j-1];
+		a[j] = k;
 	}
-	return acc;
+	return a;
 }
 
-# as mcatoms, a box k in the flow of one at oy
-mckid(k: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
+# is a break forced before k, or before its first child (§3.1: it propagates)?
+fgbefore(k: ref Box): int
 {
-		y0 := oy + k.y;
-		if(k.st.brkcol & 1 && !isfloat(k))
-			mcforce = 1;	# break-before: column (discard-multicol-003)
-		vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
-			(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
-		# a block with lines or blocks in it is cut between them, one
-		# with nothing in it anywhere (CSS Fragmentation 3 §4.4); its
-		# decorations are cut with it (box-decoration-break: slice)
-		blk := k.kind == Kblock && !isfloat(k) && !ismc(k) && vis && !k.st.brkavoid;
-		inflow := 0;	# blocks or floats in it
-		for(j := 0; j < len k.kids && !inflow; j++)
-			inflow = !k.kids[j].inl && !isabs(k.kids[j]);
-		if(blk && (len k.lines > 1 || len k.lines == 1 && (mcdecorated(k) || inflow) || len k.lines == 0 && inflow)) {
-			acc = mcatoms(k, y0, acc);
-			# its bottom padding and border, after its content, in
-			# the column with its end (floats-clear-multicol-balancing-000)
-			e := k.pb + k.bb;
-			if(acc != nil && (hd acc).t1 < y0 + k.h - e)
-				acc = mcat(max(y0, (hd acc).t1), y0 + k.h - e, 1, acc);	# (its height past what is in it: cut anywhere)
-			if(e > 0)
-				acc = mcat(y0 + k.h - e, y0 + k.h, 0, acc);
-		} else if((k.kind == Kgrid || k.kind == Kflex || k.kind == Ktable) && !isfloat(k) && vis && !k.st.brkavoid && len (bl := mcbands(k, y0, nil)) > 1) {
-			# a grid's, a flexbox's or a table's rows: between them
-			# (Grid 2 §12, Flexbox 1 §10; grid-item-mixed-baseline-004)
-			for(; bl != nil; bl = tl bl) {
-				(b0, b1, one) := hd bl;
-				if(one != nil && k.kind != Ktable)
-					acc = mckid(one, b0 - one.y, acc);
-				else
-					acc = mcat(b0, b1, 0, acc);
-			}
-			if((e := k.pb + k.bb) > 0)
-				acc = mcat(y0 + k.h - e, y0 + k.h, 0, acc);
-		} else
-			acc = mcat(y0, y0 + k.h, (blk || isfloat(k) && k.kind == Kblock && vis) && len k.lines == 0 && !inflow, acc);	# an empty float cut too (floats-clear-multicol-000)
-		if(k.st.brkcol & 2 && !isfloat(k))
-			mcforce = 1;	# break-after: column
-	return acc;
+	return fgedge(k, 0) & 1;
 }
 
-# the bands of p's items (p a grid, flexbox or table at oy) that none
-# crosses the edge of, in order: (top, bottom, the item if it has but one)
-mcbands(p: ref Box, oy: int, acc: list of (int, int, ref Box)): list of (int, int, ref Box)
+fgaftr(k: ref Box): int
 {
-	l := mcitems(p, oy, nil);
-	a := array[len l] of (int, int, ref Box);
-	for(i := 0; i < len a; i++) {
-		x := hd l;
-		l = tl l;
-		for(j := i; j > 0 && a[j-1].t0 > x.t0; j--)
-			a[j] = a[j-1];
-		a[j] = x;
+	return fgedge(k, 1) & 1;
+}
+
+# is a break between k and k1 to be avoided?
+fgkeep(k, k1: ref Box): int
+{
+	return fgedge(k, 1) & 2 || fgedge(k1, 0) & 2;
+}
+
+# the breaks before (after) k, its first (last) children's too: 1
+# forced, 2 to be avoided
+fgedge(k: ref Box, end: int): int
+{
+	v := k.st.brkcol >> end;
+	v = v & 1 | (v >> 1) & 2;
+	if(v & 1 || k.kind == Kreplaced || k.inl || isscroller(k) || len k.lines > 0)
+		return v;
+	a := fgkids(k);
+	n := len a;
+	if(n == 0)
+		return v;
+	if(k.kind != Krow && k.kind != Kflex && k.kind != Kgrid) {
+		if(end)
+			return v | fgedge(a[n-1], end);
+		return v | fgedge(a[0], end);
 	}
-	for(i = 0; i < len a; ) {
-		(y0, y1, one) := a[i];
-		for(i++; i < len a && a[i].t0 < y1; i++) {
-			one = nil;
-			y1 = max(y1, a[i].t1);
+	for(i := 0; i < n; i++) {
+		if(k.kind == Krow ||
+		   !end && a[i].y - a[i].mt <= a[0].y - a[0].mt ||
+		   end && a[i].y + a[i].h + a[i].mb >= a[n-1].y + a[n-1].h + a[n-1].mb)
+			v |= fgedge(a[i], end);
+	}
+	return v;
+}
+
+# how much of k, from its top, must be in a column for it to begin
+# there: to its first place for a break
+fgneed(g: ref Fg, k: ref Box): int
+{
+	n := fgneed1(g, k);
+	if(n > k.h && k.h > 0 && len k.lines == 0 && fgfixed(k))
+		return k.h;	# (what is in it runs past its end)
+	return n;
+}
+
+fgneed1(g: ref Fg, k: ref Box): int
+{
+	if(fgmono(k))
+		return k.h;
+	if(k.st.brkavoid)
+		return k.h;	# (one taller than a column begins at a column's start all the same)
+	if((n := len k.lines) > 0) {
+		(o, widows) := linesapart(g, k);
+		if(o > n)
+			o = n;
+		if(n > 1 && n - o < widows && k.lines[n-1].y + k.lines[n-1].h - k.lines[0].y <= g.h)
+			o = n;
+		if(g.loose)
+			o = 1;
+		while(o > 1 && k.lines[o-1].y + k.lines[o-1].h > g.h)
+			o--;
+		if(k.lines[0].y > k.bt + k.pt)
+			return 0;	# (a break may come in the clearance above them)
+		m := k.lines[o-1].y + k.lines[o-1].h;
+		if(o == n && (e := fgtail(k)) > 0 && m + e <= g.h)
+			m += e;
+		return m;
+	}
+	a := fgkids(k);
+	if(len a == 0)
+		return 0;
+	if(k.kind == Kflex || k.kind == Kgrid || k.kind == Krow) {
+		m := 0;
+		if(k.kind != Krow && a[0].y - max(0, a[0].mt) > k.bt + k.pt)
+			return 0;	# (nor in the space above the first)
+		y1 := a[0].y + a[0].h;
+		for(i := 0; i < len a && (i == 0 || a[i].y < y1); i++) {
+			if((nd := fgneed(g, a[i])) > 0)
+				m = max(m, a[i].y + nd);
+			y1 = max(y1, a[i].y + a[i].h);
 		}
-		acc = (y0, y1, one) :: acc;
+		return m;
 	}
-	r: list of (int, int, ref Box);
-	for(; acc != nil; acc = tl acc)
-		r = hd acc :: r;
+	if(a[0].st.clear != Style->Cnone && a[0].y - a[0].mt > k.bt + k.pt)
+		return 0;	# a break may come in the clearance before it (§4.1, class C)
+	return a[0].y + fgchain(g, a, 0);
+}
+
+# the padding and border at k's end, if they come right after its content
+fgtail(k: ref Box): int
+{
+	if(fgfixed(k))
+		return 0;
+	return k.pb + k.bb;
+}
+
+# is k's height not its content's?
+fgfixed(k: ref Box): int
+{
+	if(k.kind == Kcell || k.kind == Krow || k.kind == Ktable)
+		return 0;
+	if(k.st.height.kind == Style->Lpx && k.st.height.pct == 0.0)
+		return 1;
+	return k.kind == Kblock && k.st.maxheight.kind != Style->Lnone && k.h < k.inend + k.pb + k.bb;
+}
+
+# what a[i] needs, with those after it no break should come before
+fgchain(g: ref Fg, a: array of ref Box, i: int): int
+{
+	n := fgneed(g, a[i]);
+	if(g.loose)
+		return n;
+	for(j := i; j + 1 < len a && fgkeep(a[j], a[j+1]) && !fgaftr(a[j]) && !fgbefore(a[j+1]) && (fgwhole(a[j]) || n >= a[j].y + a[j].h - a[i].y); j++) {
+		m := a[j+1].y - a[i].y + fgneed(g, a[j+1]);
+		if(m > g.h && len a[i].kids == 0 && len a[i].lines == 0 && !fgmono(a[i]) && !a[i].st.brkavoid)
+			return n;	# (a break can come in it)
+		if(m > g.h)
+			return max(n, g.h);
+		n = max(n, m);
+	}
+	return n;
+}
+
+fgwhole(k: ref Box): int
+{
+	return fgmono(k) || k.st.brkavoid || len k.lines == 1 || k.kind == Kblock && len k.lines == 0 && len k.kids == 0;
+}
+
+# k in the flow at y: moved to the next column if what it needs is past
+# this one's end
+fgfit(g: ref Fg, y, need: int): int
+{
+	b := fgnext(g, y);
+	if(g.span != nil || y + need <= b || fgcol(g, y) != g.last || fgat(g, y))
+		return y;
+	fgshort(g, y + need - b);
+	return b;
+}
+
+# b, its border box at oy, broken where columns end
+fgwalk(g: ref Fg, l: ref L, b: ref Box, oy: int)
+{
+	sh := g.sh;
+	g.sh += g.dk;
+	g.dk = 0;
+	oh := b.h;
+	(lim, spy, last) := (g.lim, g.spy, g.last);
+	if(b.st.overflowy == Style->Oclip && b.st.clipmargin == 0 && b.st.clipbox != Style->CBborder && fgfixed(b))
+		g.lim = min(lim, oy + b.h);
+	clips := b.st.overflowy == Style->Oclip && b.st.clipmargin == 0 && b.st.clipbox != Style->CBborder && g.span == nil && !fgmono(b);
+	(gn, gon, ge, goe) := (g.n, g.on, g.ends, g.oends);
+	if(clips) {
+		g.ends = array[len ge] of int;
+		g.ends[0:] = ge;
+		g.oends = array[len goe] of int;
+		g.oends[0:] = goe;
+	}
+	fgwalk1(g, l, b, oy);
+	g.lim = lim;
+	if(clips && b.kind == Kblock || clips && (b.kind == Kflex || b.kind == Kgrid)) {
+		# what it clips makes no columns
+		if(!(b.kind == Kreplaced || b.inl))
+			fgposd(g, l, b, oy, b.h - oh);
+		c := fgcol(g, oy + max(0, b.h - 1));
+		for(i := c + 1; i < len g.ends; i++) {
+			g.ends[i] = g.oends[i] = 0;
+			if(i < len ge)
+				(g.ends[i], g.oends[i]) = (ge[i], goe[i]);
+		}
+		g.n = max(gn, min(g.n, c + 1));
+		g.on = max(gon, min(g.on, c + 1));
+		if(g.last > c)
+			g.last = max(last, c);
+	} else
+		clips = 0;
+	if(g.last > last && b.kind == Kblock && fgfixed(b)) {
+		# what went past its end is beside what follows it
+		c := fgcol(g, oy + b.h);
+		if(g.last > c)
+			g.last = max(last, c);
+		if(g.last == c && fgat(g, oy + b.h))
+			g.last--;
+	}
+	if(!clips && !(b.kind == Kreplaced || b.inl))
+		fgposd(g, l, b, oy, b.h - oh);
+	g.sh = sh;
+}
+
+# the absolutely positioned boxes b (at oy) holds, each broken where it is
+fgposd(g: ref Fg, l: ref L, b: ref Box, oy, dh: int)
+{
+	for(pl := b.pos; pl != nil; pl = tl pl) {
+		k := hd pl;
+		if(k.st.top.kind == Style->Lauto && k.st.bottom.kind != Style->Lauto)
+			k.y += dh;	# held by its bottom edge
+		else if(k.st.top.kind == Style->Lauto)
+			for(sl := g.stat; sl != nil; sl = tl sl)
+				if((hd sl).t0 == k) {
+					k.y += (hd sl).t1 - g.sh;
+					break;
+				}
+		y := oy + k.y;
+		(last, tail, fl, ft, x) := (g.last, g.tail, g.fl, g.ft, g.x);
+		(g.last, g.tail, g.fl, g.ft) = (-1, 0, nil, -1);
+		g.oof++;
+		if(fgmono(k) && !fgat(g, y) && y + k.h > fgnext(g, y)) {
+			g.over = 1;
+			fgshort(g, y + k.h - fgnext(g, y));
+		}
+		fgwalk(g, l, k, y);
+		g.oof--;
+		(g.last, g.tail, g.fl, g.ft, g.x) = (last, tail, fl, ft, x);
+	}
+}
+
+fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
+{
+	forget(b);
+	b.fcol = 0;
+	if(fgmono(b)) {
+		if(g.span == nil)
+			g.tall = max(g.tall, b.h);
+		if(oy + b.h > fgnext(g, oy)) {
+			b.fcol = fgcol(g, oy) + 1;	# past its column's end, not into the next
+			(g.ovy, g.ovend) = (oy + b.h, fgnext(g, oy));
+			fgput(g, oy, g.ovend);
+		} else
+			fgput(g, oy, oy + b.h);
+		return;
+	}
+	if(b.st.brkavoid)
+		if(g.span == nil)
+			g.tall = max(g.tall, b.h);
+	if(mcs != nil && ismc(b) && (mc := mcof(b)) != nil) {
+		# a multicol container: a row of its columns in each of g's
+		oh := b.h;
+		mcrows(l, b, mc, g, oy);
+		fgput(g, oy, oy + b.h);
+		return;
+	}
+	oh := b.h;
+	e := b.pb + b.bb;
+	d := 0;
+	end := oy;
+	fixh := fgfixed(b);
+	spy := g.spy;
+	(tail, x, fl, ft) := (g.tail, g.x, g.fl, g.ft);
+	g.x += b.x;
+	if(isbfc(b))
+		(g.fl, g.ft) = (nil, -1);
+	if(fixh || b.st.minheight.kind != Style->Lauto)
+		g.tail = 0;
+	else
+		g.tail += e;
+	if(len b.lines > 0)
+		(d, end) = fglines(g, l, b, oy);
+	else if(b.kind == Kflex || b.kind == Kgrid || b.kind == Krow)
+		(d, end) = fgrows(g, l, b, oy);
+	else
+		(d, end) = fgblocks(g, l, b, oy);
+	g.tail = tail;
+	g.x = x;
+	if(isbfc(b)) {
+		if(!fixh && b.kind == Kblock && g.fl != nil) {
+			# its floats are in its height
+			(w, fe) := (-1, -1);
+			for(f := g.fl; f != nil; f = tl f) {
+				w = max(w, (hd f).was - oy);
+				fe = max(fe, (hd f).end - oy);
+			}
+			c := b.inend + d;
+			if(b.inend <= w)
+				c = end - oy;
+			d = max(c, fe) - b.inend;
+		}
+		(g.fl, g.ft) = (fl, ft);
+	}
+	if(fixh)
+		b.h += g.spy - spy;	# (a spanner takes up none of its height)
+	if(g.ovend > oy && end == g.ovend && fgcol(g, oy) == fgcol(g, g.ovend) - 1) {
+		# what is in it runs past its column's end: it does too, if
+		# nothing of it is left after that
+		if(!fixh)
+			b.h = g.ovy - oy + e;
+		if(oy + b.h - e <= g.ovy && (!fixh || oy + b.h > g.ovend)) {
+			b.fcol = fgcol(g, oy) + 1;
+			g.ovy = max(g.ovy, oy + b.h);
+			fgput(g, oy, g.ovend);
+			return;
+		}
+	}
+	if(!fixh && d != 0) {
+		c := oh - e;	# where its content ended
+		if(b.kind == Kblock && b.inend > 0 && (b.inend < c || d > 0 && b.inend > c && b.parent != nil && b.parent.kind == Kflex && b.parent.st.height.kind == Style->Lauto))
+			b.h = max(oh, b.inend + d + e);	# a min-height takes some of it up
+		else
+			b.h = oh + d;
+	}
+	b.inend += d;
+	if(b.h > e) {
+		# its last child's margin does not go past the column's end,
+		# and its bottom padding and border stay whole
+		ce := oy + b.h - e;
+		m := fgmargin(b);
+		if(!fixh && m > 0 && ce - end <= m && end > oy && fgafter(g, end) < ce && b.st.minheight.kind == Style->Lauto) {
+			b.h -= ce - fgafter(g, end);
+			ce = fgafter(g, end);
+		}
+		if(!fixh && e > 0 && e <= g.h && (n := fgnext(g, ce)) < ce + e) {
+			fgshort(g, ce + e - n);
+			b.h += n - ce;
+		}
+	}
+	if(b.h > 0)
+		fgput(g, oy, oy + b.h);
+}
+
+# the margin of b's last child, if that is what ends it
+fgmargin(b: ref Box): int
+{
+	if(b.kind != Kblock && b.kind != Kcell || len b.lines > 0)
+		return 0;
+	a := fgkids(b);
+	if(len a == 0)
+		return 0;
+	return max(0, a[len a - 1].mb);
+}
+
+# an absolutely positioned box k in what moved d: broken where its
+# containing block is
+fgabs(g: ref Fg, l: ref L, k: ref Box, d: int)
+{
+	for(p := l.pending; p != nil; p = tl p)
+		if((hd p).box == k) {
+			(hd p).sy += d;	# not placed yet
+			return;
+		}
+	if(k.st.top.kind == Style->Lauto && k.st.bottom.kind == Style->Lauto)
+		g.stat = (k, g.sh + d) :: g.stat;
+}
+
+# what was at was, and would now be at y, from x to x1: below the floats
+# that it was below
+fgbelow(g: ref Fg, x, x1, was, y: int): int
+{
+	for(f := g.fl; f != nil; f = tl f)
+		if(was >= (hd f).was && x < (hd f).x1 && x1 > (hd f).x)
+			y = max(y, (hd f).end);
+	return y;
+}
+
+# is what was at was, from x to x1, there because of floats that have
+# all gone to another column, past y?
+fgbeside(g: ref Fg, x, x1, was, y: int): int
+{
+	n := 0;
+	for(f := g.fl; f != nil; f = tl f)
+		if(was >= (hd f).was && x < (hd f).x1 && x1 > (hd f).x && (hd f).end > y) {
+			if((hd f).top <= y || !(hd f).put)
+				return 0;
+			n++;
+		}
+	return n;
+}
+
+# a float k in what moved d: a flow of its own beside its parent's
+fgfloat(g: ref Fg, l: ref L, k: ref Box, oy, d: int)
+{
+	y := oy + k.y - k.mt;
+	ob := y + k.mt + k.h + k.mb;
+	y0 := y;
+	y += d;
+	if(y < g.ft)
+		y = g.ft;	# no higher than one before it (CSS 2.2 §9.5.1)
+	(x, x1) := (g.x + k.x - k.ml, g.x + k.x + k.w + k.mr);
+	y = fgbelow(g, x, x1, y0, y);
+	(last, tail) := (g.last, g.tail);
+	g.tail = 0;
+	need := k.mt + fgneed(g, k);
+	if(fgmono(k) || k.st.brkavoid) {
+		need += k.mb;
+		if(g.span == nil)
+			g.tall = max(g.tall, need);
+	}
+	n := fgfit(g, y, need);
+	if(fgbefore(k) && g.last >= 0)
+		n = fgnext(g, y);
+	k.y += n - y0;
+	g.dk = n - y0;
+	rel := 0;
+	if(k.st.position == Style->Prelative)
+		(nil, rel) = reloffset(k, 0, -1);
+	fgwalk(g, l, k, oy + k.y - rel);
+	(g.last, g.tail) = (last, tail);
+	g.ft = max(g.ft, n);
+	h := k.h;
+	if(k.fcol)
+		h = fgnext(g, oy + k.y) - oy - k.y;
+	else if(k.mb > 0) {
+		ol := g.last;
+		fgput(g, oy + k.y + h, min(oy + k.y + h + k.mb, fgafter(g, oy + k.y + h)));
+		g.last = ol;
+	}
+	g.fl = ref Fgf(x, x1, ob, oy + k.y + h + k.mb, n, k.st.float == Style->Fright, n > y) :: g.fl;
+}
+
+# what must stay with the end of k, not to be broken
+fgend(g: ref Fg, k: ref Box): int
+{
+	if(g.tail == 0 || !fgmono(k) && !(k.st.brkavoid && k.h <= g.h) || k.h + g.tail > g.h)
+		return 0;
+	return g.tail;
+}
+
+# a spanner k of b's (at oy), what is above it moved d and ending at
+# end: in its row, if it has one yet, or else where the columns end
+fgspan(g: ref Fg, l: ref L, k, b: ref Box, oy, d, end: int): (int, int)
+{
+	if(g.span != nil)
+		return (d, end);
+	if(end == oy && b.bt + b.pt > 0)
+		end += b.bt + b.pt;
+	n := 0;
+	r: ref Fgr;
+	for(rl := g.rows; rl != nil; rl = tl rl)
+		if((hd rl).span == k) {
+			r = hd rl;	# (the first of them, last)
+			n++;
+		}
+	if(r == nil) {
+		if(end > g.top) {
+			y := fgstart(g, fgcol(g, end - 1));
+			if(oy + k.y >= 0 && end > y)
+				fgput(g, max(y, g.top), end);
+		}
+		g.span = k;
+		return (d, end);
+	}
+	oh := k.h;
+	y0 := oy + k.y;
+	k.x += g.mc.bl + g.mc.pl - g.x - b.bl - b.pl;
+	y := r.y + r.mt;
+	k.y = y - oy;
+	rel := 0;
+	if(k.st.position == Style->Prelative)
+		(nil, rel) = reloffset(k, mcofw(g.mc), -1);
+	k.y += rel;
+	if(r.room > 0)
+		fgwalk(fgspanner(g, r), l, k, y);
+	else
+		forget(k);
+	c := fgcol(g, r.y);
+	if(n == 1)
+		k.fcol = c + 1;
+	else
+		k.fcol = -1;	# (in more than one)
+	e := r.y;
+	for(rl = g.rows; rl != nil; rl = tl rl)
+		if((hd rl).span == k)
+			e = max(e, (hd rl).y + (hd rl).h);
+	fgput(g, r.y, e);
+	g.spy += e - end;
+	g.after = e;
+	g.last = -1;
+	(g.fl, g.ft) = (nil, -1);
+	return (e - (y0 - rel) - oh, e);
+}
+
+mcofw(b: ref Box): int
+{
+	return max(0, b.w - hextra(b));
+}
+
+# the outer container's columns, as a spanner in row r is broken by them
+fgspanner(g: ref Fg, r: ref Fgr): ref Fg
+{
+	return ref Fg(r.y + r.room, r.oh, ref Fgr(r.y, r.room, 1, 0, nil, 0, 0, 0) :: nil, 1, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, g.mc, nil, -1, 0, 0, -1, -1);
+}
+
+revfl(l: list of ref Fgf): list of ref Fgf
+{
+	r: list of ref Fgf;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
 	return r;
 }
 
-mcitems(p: ref Box, oy: int, acc: list of (int, int, ref Box)): list of (int, int, ref Box)
+fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 {
-	for(i := 0; i < len p.kids; i++) {
-		k := p.kids[i];
-		if(k.kind == Ktext || isabs(k) || iscolumn(k) || k.h <= 0)
+	a := fgkids(b);
+	cw := b.w - hextra(b);
+	d := 0;
+	end := oy + b.bt + b.pt;
+	prev: ref Box;
+	n := 0;
+	empty := 0;
+	tail := g.tail;
+	(oend, pmb) := (end, 0);	# where the last one ended before, and its margin
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Kinline)
+			fginl(g, l, k, oy, array[] of {0}, array[] of {d});
+		if(k.kind == Ktext || k.inl || iscolumn(k))
 			continue;
-		if(k.kind == Krow || isrowgroup(k))
-			acc = mcitems(k, oy + k.y, acc);
-		else
-			acc = (oy + k.y, oy + k.y + k.h, k) :: acc;
+		if(isabs(k)) {
+			fgabs(g, l, k, d);
+			continue;
+		}
+		if(isfloat(k)) {
+			fgfloat(g, l, k, oy, d);
+			continue;
+		}
+		if(n >= len a || k != a[n]) {
+			k.y += d;
+			if(len k.kids > 0) {
+				g.dk = d;
+				last := g.last;
+				fgwalk(g, l, k, oy + k.y);
+				g.last = last;
+			}
+			continue;
+		}
+		if(k.st.colspan && spans(k, g.mc)) {
+			(d, end) = fgspan(g, l, k, b, oy, d, end);
+			n++;
+			(prev, empty, oend, pmb) = (k, 0, end - d, 0);
+			continue;
+		}
+		rel := 0;
+		if(k.st.position == Style->Prelative)
+			(nil, rel) = reloffset(k, cw, -1);
+		y0 := oy + k.y - rel;
+		y := y0 + d;
+		if(k.st.clear != Style->Cnone) {
+			for(f := g.fl; f != nil; f = tl f)
+				if(k.st.clear == Style->Cboth || (hd f).right == (k.st.clear == Style->Cright))
+					y = max(y, (hd f).end);
+		}
+		skip := 0;
+		if(g.fl != nil && isbfc(k)) {
+			(x, x1) := (g.x + k.x, g.x + k.x + k.w);
+			ny := end + max(pmb, k.mt);
+			if(y0 > oend + max(pmb, k.mt) && k.st.clear == Style->Cnone && fgbeside(g, x, x1, y0, ny)) {
+				# the float it was below has gone to the next
+				# column: it begins here, and goes on after it there
+				y = ny;
+				skip = 1;
+			} else
+				y = fgbelow(g, x, x1, y0, y);
+		}
+		g.tail = 0;
+		if(n == len a - 1)
+			g.tail = tail;
+		else if(fgkeep(k, a[n+1]) && !fgwhole(k) && !fgaftr(k) && !fgbefore(a[n+1]) && !fgfixed(k))
+			g.tail = a[n+1].y - (k.y + k.h) + fgneed(g, a[n+1]);	# (its end is kept with what comes next)
+		brk := prev != nil && (fgaftr(prev) || fgbefore(k));
+		if(prev != nil && g.span == nil) {
+			if(g.after >= 0 && end <= g.after && k.st.clear == Style->Cnone)
+				y = g.after + max(0, msum(topmargin(k, cw)));	# after a spanner, columns of their own
+			else if(brk) {
+				# a break forced: its own margin is kept after it
+				g.forced++;
+				y = fgafter(g, end);
+				if(y == end && empty)
+					y = fgnext(g, y);	# (a column with an empty box in it alone)
+				y += max(0, msum(topmargin(k, cw)));
+			} else {
+				if(y > end && k.st.clear == Style->Cnone && (m := fgafter(g, end)) <= y)
+					y = m;	# the margins between them end with the column (§5.2)
+				if(fgkeep(prev, k)) {
+					# orphans rather than a break here
+					ol := g.loose;
+					g.loose = 1;
+					y = fgfit(g, y, fgneed(g, k) + fgend(g, k));
+					g.loose = ol;
+				} else
+					y = fgfit(g, y, fgchain(g, a, n) + fgend(g, k));
+			}
+		} else if(g.span == nil && !(fgfixed(b) && b.h > 0 && oy + b.h <= fgnext(g, oy) && y <= end + k.mt))
+			y = fgfit(g, y, fgneed(g, k) + fgend(g, k));
+		if(g.h >= Fgfree && g.span == nil)
+			g.tall = max(g.tall, min(Fgfree / 2, fgchain(g, a, n)));	# (what is to be kept together)
+		n++;
+		k.y += y - y0;
+		empty = k.h == 0 && brk;
+		if(prev != nil && g.span == nil && !brk && k.h > 0 && fgcol(g, end) > fgcol(g, y) && fgcol(g, end) == g.last && y + k.h <= fgstart(g, g.last)) {
+			# a negative margin takes it above where this column
+			# starts, not into the one before
+			k.fcol = g.last + 1;
+			oend = y0 + k.h;
+			pmb = k.mb;
+			d = y - y0;
+			end = y + k.h;
+			prev = k;
+			continue;
+		}
+		oh := k.h;
+		oend = y0 + oh;
+		pmb = k.mb;
+		g.dk = y - y0;
+		fgwalk(g, l, k, y);
+		if(skip && k.fcol == 0)
+			for(rl := revfl(g.fl); rl != nil; rl = tl rl)
+				if((hd rl).put && (hd rl).top > y && (hd rl).top < y + k.h && len fgkids(k) == 0)
+					fgput(g, y, y + (k.h += (hd rl).end - (hd rl).top));
+		h := k.h;
+		if(k.fcol)
+			h = fgnext(g, y) - y;
+		d = y - y0 + h - oh;
+		end = y + h;
+		prev = k;
 	}
+	return (d, end);
+}
+
+# b's items in rows: each a flow of its own beside the others of its row
+Fgband: adt {
+	i, j:	int;	# its items, those from i to j
+	y0, y1:	int;	# in the container
+	need:	int;
+	before, after:	int;	# fgedge's
+	whole:	int;
+};
+
+fgrows(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
+{
+	a := fgkids(b);
+	if(b.kind == Kflex && b.st.flexdir >= 2 || b.kind == Kgrid && islanes(b) && lanesdown(b))
+		return fgstacks(g, l, b, a, oy);
+	flex := b.kind == Kflex;
+	full := array[len a] of int;	# as tall as their row
+	line := b.kind == Krow || flex && !b.st.flexwrap;	# one row, wherever they are in it
+	bl: list of ref Fgband;
+	for(i := 0; i < len a; ) {
+		r := ref Fgband(i, i, a[i].y - max(0, a[i].mt), a[i].y + a[i].h, 0, 0, 0, 0);
+		if(line)
+			for(m0 := i; m0 < len a; m0++)
+				r.y0 = min(r.y0, a[m0].y - max(0, a[m0].mt));
+		for(j := i; j < len a && (j == i || line || a[j].y - max(0, a[j].mt) < r.y1); j++) {
+			r.y1 = max(r.y1, a[j].y + a[j].h + max(0, a[j].mb));
+			nd := fgneed(g, a[j]);
+			if(nd > 0)
+				nd += a[j].y - r.y0;
+			r.need = max(r.need, nd);
+			r.before |= fgedge(a[j], 0);
+			r.after |= fgedge(a[j], 1);
+			r.whole = r.whole || fgwhole(a[j]);
+		}
+		r.j = j;
+		for(k := i; k < j; k++)
+			full[k] = a[k].y + a[k].h + max(0, a[k].mb) == r.y1;
+		bl = r :: bl;
+		i = j;
+	}
+	rows := array[len bl] of ref Fgband;
+	for(i = len rows - 1; i >= 0; i--) {
+		rows[i] = hd bl;
+		bl = tl bl;
+	}
+	d := 0;
+	end := oy;
+	for(ri := 0; ri < len rows; ri++) {
+		r := rows[ri];
+		y := oy + r.y0 + d;
+		kept := ri > 0 && ((rows[ri-1].after | r.before) & 3) == 2;
+		if(ri > 0 && (rows[ri-1].after | r.before) & 1) {
+			g.forced++;
+			y = fgafter(g, end);
+		} else {
+			if(ri > 0 && y > end && (m := fgafter(g, end)) <= y)
+				y = m;	# the gap ends with the column
+			need := r.need;
+			if(!kept)
+				for(q := ri; q + 1 < len rows && ((rows[q].after | rows[q+1].before) & 3) == 2 && (rows[q].whole || need >= rows[q].y1 - r.y0); q++) {
+					m := rows[q+1].y0 - r.y0 + rows[q+1].need;
+					if(m > g.h) {
+						need = max(need, g.h);
+						break;
+					}
+					need = max(need, m);
+				}
+			if(!flex || need != r.need || r.j - r.i == 1 && a[r.i].mt <= 0)
+				y = fgfit(g, y, need);
+		}
+		if(b.kind == Krow)
+			y = oy + r.y0;
+		last := g.last;
+		most := last;
+		tail := g.tail;
+		g.tail = 0;
+		e := y;
+		for(k := r.i; k < r.j; k++) {
+			g.last = last;
+			c := a[k];
+			cy := y + c.y - r.y0;
+			if(flex) {
+				if(g.last < 0 || c.mt > 0)
+					g.last = fgcol(g, cy);	# (its margin comes before it)
+				if(g.last == 0 && cy == g.top)
+					g.last = -1;
+				cy = fgfit(g, cy, fgneed(g, c));
+			}
+			g.dk = cy - oy - c.y;
+			c.y = cy - oy;
+			fgwalk(g, l, c, oy + c.y);
+			h := c.h;
+			if(c.fcol)
+				h = fgnext(g, oy + c.y) - oy - c.y;
+			if(b.kind != Krow || c.h <= b.h)
+				e = max(e, oy + c.y + h + max(0, c.mb));
+			most = max(most, g.last);
+		}
+		g.last = most;
+		g.tail = tail;
+		# those that filled the row fill it as it is now
+		for(k = r.i; k < r.j; k++) {
+			c := a[k];
+			if(full[k] && !fgmono(c) && c.st.height.kind != Style->Lpx && c.y + c.h + max(0, c.mb) < e - oy)
+				c.h = e - oy - c.y - max(0, c.mb);
+		}
+		d = e - oy - r.y1;
+		if(b.kind == Krow)
+			d = max(0, e - oy - b.h);
+		end = e;
+	}
+	for(i = 0; i < len b.kids; i++)
+		if(isabs(b.kids[i]))
+			fgabs(g, l, b.kids[i], 0);
+	return (d, end);
+}
+
+# items one under another in lines side by side (a column flexbox's, or
+# lanes running down): each moved by those above it alone
+fgstacks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, int)
+{
+	n := len a;
+	was0 := array[n] of int;	# their margin boxes
+	was1 := array[n] of int;
+	end := array[n] of int;
+	lst := array[n] of int;
+	up := array[n] of int;	# the one above each, -1 none
+	down := array[n] of {* => -1};
+	bot := 0;
+	for(i := 0; i < n; i++) {
+		k := a[i];
+		(was0[i], was1[i]) = (k.y - max(0, k.mt), k.y + k.h + max(0, k.mb));
+		bot = max(bot, was1[i]);
+		up[i] = -1;
+		for(j := 0; j < i; j++)
+			if(k.x < a[j].x + a[j].w && k.x + k.w > a[j].x && was0[i] >= was1[j] && (up[i] < 0 || was1[j] >= was1[up[i]]))
+				up[i] = j;
+		if(up[i] >= 0 && down[up[i]] < 0)
+			down[up[i]] = i;
+	}
+	(last0, most, tail) := (g.last, g.last, g.tail);
+	g.tail = 0;
+	e := oy;
+	for(i = 0; i < n; i++) {
+		k := a[i];
+		(j, d) := (up[i], 0);
+		for(q := 0; q < i; q++)
+			if(k.x < a[q].x + a[q].w && k.x + k.w > a[q].x && was0[i] >= was1[q])
+				d = max(d, end[q] - oy - was1[q]);
+		if(j >= 0 && n > 1 && d == 0)
+			d = end[j] - oy - was1[j];
+		y := oy + k.y + d;
+		g.last = last0;
+		if(j >= 0)
+			g.last = lst[j];
+		if(j >= 0 && (fgaftr(a[j]) || fgbefore(k))) {
+			g.forced++;
+			y = fgafter(g, end[j]) + max(0, k.mt);
+		} else {
+			if(j >= 0 && was0[i] > was1[j] && y - max(0, k.mt) > end[j] && (m := fgafter(g, end[j])) <= y - max(0, k.mt))
+				y = m + max(0, k.mt);	# the gap ends with the column
+			need := fgneed(g, k);
+			if(j < 0 || !fgkeep(a[j], k)) {
+				(q, nx) := (i, down[i]);
+				for(; nx >= 0 && fgkeep(a[q], a[nx]) && !fgaftr(a[q]) && !fgbefore(a[nx]) && (fgwhole(a[q]) || need >= a[q].y + a[q].h - k.y); (q, nx) = (nx, down[nx])) {
+					m := a[nx].y - k.y + fgneed(g, a[nx]);
+					if(m > g.h) {
+						need = max(need, g.h);
+						break;
+					}
+					need = max(need, m);
+				}
+			}
+			if(k.mt > 0)
+				g.last = fgcol(g, y);
+			y = fgfit(g, y, need);
+		}
+		g.dk = y - oy - k.y;
+		k.y = y - oy;
+		fgwalk(g, l, k, y);
+		h := k.h;
+		if(k.fcol)
+			h = fgnext(g, y) - y;
+		end[i] = y + h + max(0, k.mb);
+		lst[i] = g.last;
+		most = max(most, g.last);
+		e = max(e, end[i]);
+	}
+	(g.last, g.tail) = (most, tail);
+	for(i = 0; i < len b.kids; i++)
+		if(isabs(b.kids[i]))
+			fgabs(g, l, b.kids[i], 0);
+	if(n == 0)
+		return (0, oy);
+	return (e - oy - bot, e);
+}
+
+# b's lines, broken between them with orphans before the break and
+# widows after it (§3.3), and the floats among them
+# the lines of b to be kept together at a column's end and start
+linesapart(g: ref Fg, b: ref Box): (int, int)
+{
+	if(g.mc.st.wbox & Style->WBdiscard)
+		return (1, 1);	# (the lines that fit are kept: discard-multicol-001)
+	(o, w) := (b.st.orphans, b.st.widows);
+	if(b.node == 0 && b.parent != nil && len b.kids > 0) {
+		# lines before or after a block an inline box holds go on past
+		# it: they are not the first, or the last
+		if(inlinegoes(b, b.kids[0], -1))
+			o = 1;
+		if(inlinegoes(b, b.kids[len b.kids - 1], 1))
+			w = 1;
+	}
+	return (o, w);
+}
+
+inlinegoes(b, k: ref Box, d: int): int
+{
+	if(k.kind != Kinline || k.node == 0)
+		return 0;
+	a := b.parent.kids;
+	for(i := 0; i < len a && a[i] != b; i++)
+		;
+	for(i += d; i >= 0 && i < len a; i += d)
+		if(a[i].node == 0)
+			for(j := 0; j < len a[i].kids; j++)
+				if(a[i].kids[j].kind == Kinline && a[i].kids[j].node == k.node)
+					return 1;
+	return 0;
+}
+
+fglines(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
+{
+	n := len b.lines;
+	ys := array[n] of int;	# where each line was
+	ds := array[n] of {* => 0};
+	d := 0;
+	s := 0;		# the first line in this column
+	for(i := 0; i < n; i++) {
+		ln := b.lines[i];
+		ys[i] = ln.y;
+		if(g.span == nil)
+			g.tall = max(g.tall, ln.h);
+	}
+	bs := -1;
+	moved := 0;
+	(orphans, widows) := linesapart(g, b);
+	for(i = 0; i < n; i++) {
+		ln := b.lines[i];
+		ln.fcol = 0;
+		y := oy + ys[i] + d;
+		if(g.fl != nil) {
+			(x, x1) := (g.x + b.bl + b.pl, g.x + b.w);
+			ye := b.bt + b.pt;	# where it would be with no float
+			if(i > 0)
+				ye = ys[i-1] + b.lines[i-1].h;
+			yf := y;
+			if(ys[i] > ye) {
+				if(fgbeside(g, x, x1, oy + ys[i], oy + ye + d))
+					yf = oy + ye + d;
+				else
+					yf = fgbelow(g, x, x1, oy + ys[i], y);
+				if(yf != y)
+					moved = 1;
+			}
+			if(moved)
+				for(f := revfl(g.fl); f != nil; f = tl f)
+					if(yf < (hd f).end && yf + ln.h > (hd f).top && x < (hd f).x1 && x1 > (hd f).x && ((hd f).top <= yf || yf + ln.h <= fgnext(g, yf)))
+						yf = (hd f).end;
+			d += yf - y;
+			y = yf;
+		}
+		e := fgnext(g, oy + ys[s] + ds[s]);
+		if(i == s)
+			e = fgnext(g, y);
+		h := ln.h;
+		if(i == n - 1 && h + g.tail <= g.h)
+			h += g.tail;
+		if(y + h > e && (i > s || fgcol(g, y) == g.last && !fgat(g, y))) {
+			j := i;
+			if((w := n - widows) < i && w >= 0 && ys[n-1] + b.lines[n-1].h - ys[w] <= g.h)
+				j = w;
+			if(i > s && j < s + orphans)
+				j = min(i, s + orphans);
+			if(j != bs) {
+				if(j == i)
+					fgshort(g, y + h - e);
+				else
+					fgshort(g, oy + ys[n-1] + d + b.lines[n-1].h - e);
+				bs = j;
+				d += e - (oy + ys[j] + d);
+				for(k := j; k <= i; k++)
+					ds[k] = d;
+				s = j;
+				i = j - 1;	# from there again
+				continue;
+			}
+		}
+		if(i > s && y >= e) {
+			d += e - y;
+			s = i;
+			y = e;
+		}
+		ds[i] = d;
+		if(y + ln.h > (e = fgnext(g, y))) {
+			ln.fcol = fgcol(g, y) + 1;
+			(g.ovy, g.ovend) = (y + ln.h, e);
+			d -= y + ln.h - e;	# what follows goes in the next column
+		}
+	}
+	end := oy;
+	for(i = 0; i < n; i++) {
+		ln := b.lines[i];
+		dy := ds[i];
+		y := oy + ys[i] + dy;
+		e := y + ln.h;
+		if(ln.fcol)
+			e = fgnext(g, y);
+		fgput(g, y, e);
+		end = max(end, e);
+		if(dy == 0)
+			continue;
+		ln.y += dy;
+		ln.base += dy;
+		for(j := 0; j < len ln.frags; j++) {
+			f := ln.frags[j];
+			f.y += dy;
+			f.base += dy;
+			if(f.kind == Fatomic)
+				f.box.y += dy;
+		}
+	}
+	last := g.last;
+	fginl(g, l, b, oy, ys, ds);
+	g.last = last;
+	return (d, end);
+}
+
+# the floats and absolutely positioned boxes among b's lines
+fginl(g: ref Fg, l: ref L, b: ref Box, oy: int, ys, ds: array of int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Kinline) {
+			fginl(g, l, k, oy, ys, ds);
+			continue;
+		}
+		a := isabs(k);
+		if(!a && !isfloat(k))
+			continue;
+		y := k.y;
+		if(a)
+			for(p := l.pending; p != nil; p = tl p)
+				if((hd p).box == k)
+					y = (hd p).sy;
+		for(j := 0; j + 1 < len ys && ys[j+1] <= y; j++)
+			;
+		if(a)
+			fgabs(g, l, k, ds[j]);
+		else
+			fgfloat(g, l, k, oy, ds[j]);
+	}
+}
+
+# where a box's content is, to lay it out in columns of another height
+Fgwas: adt {
+	b:	ref Box;
+	x, y, h, inend:	int;
+	ly:	array of int;
+};
+
+fgsave(l: ref L, b: ref Box, acc: list of ref Fgwas): list of ref Fgwas
+{
+	w := ref Fgwas(b, b.x, b.y, b.h, b.inend, nil);
+	if(acc == nil)
+		w.h = -1;	# the container: its lines alone
+	if(len b.lines > 0) {
+		w.ly = array[len b.lines] of int;
+		for(i := 0; i < len b.lines; i++)
+			w.ly[i] = b.lines[i].y;
+	}
+	acc = w :: acc;
+	if(b.kind != Kreplaced)
+		for(i := 0; i < len b.kids; i++)
+			if(b.kids[i].kind != Ktext)
+				acc = fgsave(l, b.kids[i], acc);
 	return acc;
 }
 
-# a column break is forced before the next piece of the flow
-mcforce := 0;
-
-# a piece of the flow, y0 to y1, cut if it may be cut where a column
-# ends, marked (2) if a column must begin with it
-mcat(y0, y1, cut: int, acc: list of (int, int, int)): list of (int, int, int)
+fgback(w: list of ref Fgwas)
 {
-	if(mcforce) {
-		mcforce = 0;
-		cut |= 2;
+	for(; w != nil; w = tl w) {
+		x := hd w;
+		b := x.b;
+		for(i := 0; i < len x.ly; i++) {
+			ln := b.lines[i];
+			if((dy := x.ly[i] - ln.y) == 0)
+				continue;
+			ln.y += dy;
+			ln.base += dy;
+			for(j := 0; j < len ln.frags; j++) {
+				ln.frags[j].y += dy;
+				ln.frags[j].base += dy;
+			}
+		}
+		if(x.h >= 0)
+			(b.x, b.y, b.h, b.inend) = (x.x, x.y, x.h, x.inend);
 	}
-	return (y0, y1, cut) :: acc;
 }
 
-# a float among lines, its border box at oy + k.y: cut if there is nothing in it
-mcfloat(k: ref Box, oy: int, acc: list of (int, int, int)): list of (int, int, int)
+fgrun(l: ref L, b: ref Box, mc: ref Mc, rows: list of ref Fgr, h: int): ref Fg
 {
-	vis := (k.st.overflowy == Style->Ovisible || k.st.overflowy == Style->Oclip) &&
-		(k.st.overflowx == Style->Ovisible || k.st.overflowx == Style->Oclip);
-	return mcat(oy + k.y, oy + k.y + k.h, vis && len k.lines == 0 && len k.kids == 0, acc);
-}
-
-# where each column starts if they are h high, at most n of them (any
-# number if n < 0), and the height the tallest needs
-mcfill(top, h, n: int, a0, a1, cut, forced: array of int): (list of int, int)
-{
-	s := top;
-	sl := top :: nil;
-	c := 1;
-	colh := 0;
-	for(i := 0; i < len a0; i++) {
-		if(forced[i] && a0[i] > s && (n < 0 || c < n)) {
-			# a column break forced: the next column begins here
-			s = a0[i];
-			sl = s :: sl;
-			c++;
-		}
-		while(a1[i] - s > h && (n < 0 || c < n)) {
-			if(cut[i])
-				s += h;	# a piece that may be cut is cut where the column ends
-			else if(a0[i] > s)
-				s = a0[i];
-			else
-				break;
-			sl = s :: sl;
-			c++;
-		}
-		if(a1[i] - s > colh)
-			colh = a1[i] - s;
-	}
-	return (sl, colh);
+	fgback(mc.was);
+	for(pl := mc.wasp; pl != nil; pl = tl pl)
+		(hd pl).t0.sy = (hd pl).t1;
+	g := ref Fg(b.bt + b.pt, h, rows, 0, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, b, nil, -1, 0, 0, -1, -1);
+	if(rows != nil)
+		g.top = (hd rows).y + (hd rows).n * (hd rows).h;
+	for(; rows != nil; rows = tl rows)
+		g.c0 += (hd rows).n;
+	if(len b.lines > 0)
+		fglines(g, l, b, 0);
+	else
+		fgblocks(g, l, b, 0);
+	fgposd(g, l, b, 0, 0);
+	return g;
 }
 
 # cut the flow into at most n columns of the least height that holds
-# them: each column starts at the top of the piece that did not fit.
-# A height of its own (or a max-height) caps the columns, and with
-# column-fill: auto fills them in turn to it; what does not fit then
-# goes to columns past the last (Multicol 1 §7, §8.2)
-mcbalance(b: ref Box, n, w, g, cbh: int)
+# them.  A height of its own (or a max-height) caps the columns, and
+# with column-fill: auto fills them in turn to it; what does not fit
+# then goes to columns past the last (Multicol 1 §7, §8.2)
+mcbalance(l: ref L, b: ref Box, n, w, g, cbh: int)
 {
-	top := b.bt + b.pt;
-	mcforce = 0;
-	rl := mcatoms(b, 0, nil);
-	mcforce = 0;
-	na := 0;
-	for(l := rl; l != nil; l = tl l)
-		na++;
-	a0 := array[na] of int;
-	a1 := array[na] of int;
-	cut := array[na] of int;
-	forced := array[na] of int;
-	nforced := 0;
-	for(i := na - 1; i >= 0; i--) {
-		(a0[i], a1[i], cut[i]) = hd rl;
-		rl = tl rl;
-		forced[i] = cut[i] & 2;
-		cut[i] &= 1;
-		if(forced[i])
-			nforced++;
-	}
-	bot := top;
-	tall := 0;
-	for(i = 0; i < na; i++) {
-		if(a1[i] > bot)
-			bot = a1[i];
-		if(!cut[i] && a1[i] - a0[i] > tall)
-			tall = a1[i] - a0[i];
-	}
 	lim := -1;
 	sh := specheight(b, cbh);
 	if(sh < 0 && b.st.maxheight.kind != Style->Lnone)
@@ -37805,106 +39153,309 @@ mcbalance(b: ref Box, n, w, g, cbh: int)
 		lim = clamph(b, sh, cbh) - vextra(b);
 	if(lim == 0)
 		lim = 1;
-	t := bot - top;
-	h := (t + n - 1) / n;
-	if(h < tall)
-		h = tall;
-	if(h < 1)
-		h = 1;
-	if(lim > 0 && (b.st.colfill || h > lim))
-		h = lim;
-	else {
-		for(iter := 0; iter < 2000; iter++) {
-			(cl, nil) := mcfill(top, h, -1, a0, a1, cut, forced);
-			if(len cl <= n)
-				break;
-			# grow to the least height that moves a column's start
-			need := -1;
-			s := top;
-			for(i = 0; i < na; i++) {
-				if(forced[i] && a0[i] > s)
-					s = a0[i];
-				while(a1[i] - s > h) {
-					d := a1[i] - s - h;
-					if(need < 0 || d < need)
-						need = d;
-					if(cut[i])
-						s += h;
-					else if(a0[i] > s)
-						s = a0[i];
-					else
-						break;
-				}
-			}
-			if(need <= 0)
-				break;
-			h += need;
-			if(lim > 0 && h >= lim) {
-				h = lim;
-				break;
+	wasp: list of (ref Abs, int);
+	for(p := l.pending; p != nil; p = tl p)
+		wasp = (hd p, (hd p).sy) :: wasp;
+	mcdrop(b);
+	mc := ref Mc(b, 1, w, g, nil, 0, -1, nil, nil, 1, fgsave(l, b, nil), wasp, n, lim, specheight(b, cbh) >= 0, cbh, nil, -1);
+	mcs = mc :: mcs;
+	mcrows(l, b, mc, nil, 0);
+}
+
+# b's columns: one row of them, or in the columns of an outer container
+# (og, b's border box at oy in its flow) one in each it is in
+mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
+{
+	n := mc.want;
+	lim := mc.lim;
+	top := b.bt + b.pt;
+	at := top;
+	rows: list of ref Fgr;
+	f: ref Fg;
+	h := 0;
+	c0 := 0;
+	ch := -1;	# column-height
+	ch0 := -1;
+	rg := 0;
+	if(b.st.colheight.kind == Style->Lpx) {
+		ch0 = res(b.st.colheight, 0);
+		ch = max(1, ch0);
+	} else if(b.st.colwrap == 1 && lim > 0)
+		ch0 = ch = lim;
+	if(ch > 0) {
+		if(b.st.rowgap.kind != Style->Lnormal)
+			rg = max(0, res(b.st.rowgap, 0));
+		else
+			rg = ir(b.st.fontsize);
+	}
+	wrap := ch > 0 && b.st.colwrap != 2;
+	rtop := at;	# where the rows of columns begin: each ch0 high, rg apart
+	pmb := 0;
+	for(;;) {
+		cap := lim;
+		if(ch > 0) {
+			cap = ch;
+			if(wrap && (o := (at - rtop) % (ch0 + rg + (ch0 + rg == 0))) > 0) {
+				if(o >= ch0)
+					at += ch0 + rg - o;	# in the gap: the next row
+				else
+					cap = ch0 - o;	# what a spanner left of the row
 			}
 		}
+		room := -1;	# what the outer column has left
+		if(og != nil && og.h < Fgfree) {
+			room = fgnext(og, oy + at) - oy - at;
+			if(room >= Fgfree / 2)
+				room = -1;
+			else {
+				if(ch > room && at > top && !fgat(og, oy + at)) {
+					at += room;	# a row of columns is not begun where it does not fit
+					rtop = at;
+					continue;
+				}
+				if(cap <= 0 || room < cap)
+					cap = room;
+			}
+		}
+		h = cap;
+		bal := cap <= 0 || !b.st.colfill;
+		if(!bal)
+			bal = fgrun(l, b, mc, rows, h).span != nil;	# (before a spanner they are balanced)
+		if(bal) {
+			# the runs between forced breaks, each in as many columns
+			# as make the tallest least
+			f = fgrun(l, b, mc, rows, Fgfree);
+			nr := f.n - c0;
+			if(nr < 1)
+				nr = 1;
+			k := array[nr + 1] of {* => 1};
+			for(m := n - nr; m > 0; m--) {
+				t := 0;
+				for(i := 1; i < nr; i++)
+					if(f.ends[c0 + i] / k[i] > f.ends[c0 + t] / k[t])
+						t = i;
+				k[t]++;
+			}
+			h = max(f.tall, 1);
+			for(i := 0; i < len f.ends; i++)
+				f.ends[i] = max(f.ends[i], f.oends[i]);
+			if(b.st.wbox & Style->WBdiscard && nr > n)
+				nr = n;	# (the rest go)
+			for(i = 0; i < nr && c0 + i < len f.ends; i++)
+				h = max(h, (f.ends[c0 + i] + k[i] - 1) / k[i]);
+			if(cap > 0 && h > cap)
+				h = cap;
+		}
+		for(iter := 0; ; iter++) {
+			f = fgrun(l, b, mc, rows, h);
+			if(f.n - c0 <= n && !f.over || b.st.wbox & Style->WBdiscard || h == cap || f.short <= 0 || iter > 500)
+				break;
+			h += f.short;
+			if(cap > 0 && h > cap)
+				h = cap;
+		}
+		nr := f.n - c0;
+		if(nr > n && wrap && len rows < 1000) {
+			t := h;
+			if(!b.st.colfill) {
+				t = 1;	# no longer than what is in them
+				for(i := c0; i < c0 + n; i++)
+					t = max(t, f.ends[i]);
+			}
+			rows = ref Fgr(fgstart(f, c0), t, n, at, nil, 0, 0, 0) :: rows;
+			c0 += n;
+			at0 := at;
+			per := ch0 + rg;
+			if(per > 0)
+				at = rtop + ((at - rtop) / per + 1) * per;
+			if(room >= 0 && at - at0 > room) {
+				at = at0 + room;
+				rtop = at;
+			}
+			pmb = 0;
+			continue;
+		}
+		if(!(room < 0 || nr <= n || ch < 0 && lim > 0 && lim <= room || len rows > 200)) {
+			# more than this row holds: it goes on in the next outer column
+			rows = ref Fgr(fgstart(f, c0), room, n, at, nil, 0, 0, 0) :: rows;
+			c0 += n;
+			at += room;
+			if(lim > 0)
+				lim -= room;
+			pmb = 0;
+			continue;
+		}
+		if(f.span == nil || len rows > 1000)
+			break;
+		# a spanner ends them (Multicol 1 §6)
+		k := f.span;
+		if(nr > 0) {
+			t := 0;
+			for(i := c0; i < f.n; i++)
+				t = max(t, f.ends[i]);
+			rows = ref Fgr(fgstart(f, c0), h, nr, at, nil, 0, 0, 0) :: rows;
+			c0 += nr;
+			at += t;
+			if(lim > 0)
+				lim = max(1, lim - t);
+			if(t > 0)
+				pmb = 0;
+		}
+		(mt, mb) := (k.mt, k.mb);
+		if(pmb > 0 && mt > 0)
+			mt = max(0, mt - pmb);	# collapsed with that of a spanner right above
+		else {
+			# (their fractions add up)
+			cw := mcofw(b);
+			mb += ir(mfrac(k.st.mt, k.mt, cw) + mfrac(k.st.mb, k.mb, cw));
+		}
+		room = -1;
+		if(og != nil && og.h < Fgfree) {
+			if((fgbefore(k) || rows != nil && (hd rows).span != nil && fgaftr((hd rows).span)) && !(oy + at > 0 && fgat(og, oy + at))) {
+				at = fgnext(og, oy + at) - oy;	# a break of the outer columns
+				mt = k.mt;
+			}
+			room = fgnext(og, oy + at) - oy - at;
+			if(room >= Fgfree / 2)
+				room = -1;
+			else if(room < mt + k.h && (fgmono(k) || k.st.brkavoid) && !fgat(og, oy + at)) {
+				at += room;	# whole in the next column
+				mt = k.mt;
+				room = og.h;
+			}
+		}
+		y := fgtop(b, rows);
+		t := mt + k.h + mb;
+		sr := ref Fgr(y, max(1, t), 1, at, k, mt, 0, 0);
+		rows = sr :: rows;
+		c0++;
+		if(room > 0) {
+			# in pieces, one in each outer column
+			(sr.room, sr.oh) = (room, og.h);
+			sg := fgspanner(f, sr);
+			w := fgsave(l, k, nil);
+			(kx, ky, kh, ki) := (k.x, k.y, k.h, k.inend);
+			fgwalk(sg, l, k, y + mt);
+			t = mt + k.h + mb;
+			fgback(w);
+			(k.x, k.y, k.h, k.inend) = (kx, ky, kh, ki);
+			if(sg.n <= 1 && t <= room)
+				sr.room = 0;
+			else {
+				sr.h = room;
+				(yy, a) := (y + room, at + room);
+				for(i := 1; i < sg.n; i++) {
+					rows = ref Fgr(yy, og.h, 1, a, k, 0, 0, 0) :: rows;
+					c0++;
+					(yy, a) = (yy + og.h, a + og.h);
+				}
+				last := og.last;
+				fgput(og, oy + a - og.h, oy + a - og.h + max(1, sg.ends[sg.n-1]));
+				og.last = last;
+			}
+		}
+		at += t;
+		if(fgaftr(k) && room > 0 && !fgat(og, oy + at))
+			at = fgnext(og, oy + at) - oy;
+		if(lim > 0)
+			lim = max(1, lim - t);
+		pmb = max(0, mb);
 	}
-	maxn := n;
-	if(lim > 0 || nforced > 0)
-		maxn = -1;	# a height caps them, or breaks force more: the rest overflows into more columns
-	(sl, colh) := mcfill(top, h, maxn, a0, a1, cut, forced);
-	nc := 0;
-	for(ll := sl; ll != nil; ll = tl ll)
-		nc++;
-	starts := array[nc] of int;
-	for(i = nc - 1; i >= 0; i--) {
-		starts[i] = hd sl;
-		sl = tl sl;
+	nc := max(f.n, 1);
+	if(rows != nil)
+		nc = max(nc, c0);
+	(colh, ocolh) := (0, 0);
+	for(i := c0; i < nc && i < len f.ends; i++) {
+		colh = max(colh, f.ends[i]);
+		ocolh = max(ocolh, f.oends[i]);
 	}
-	if(lim > 0 && colh > h)
-		colh = h;
-	end := -1;
-	if(b.st.wbox & Style->WBdiscard && (lim > 0 || nforced > 0) && nc > n) {
+	if(!b.st.colfill)
+		colh = max(colh, ocolh);
+	if(ch > 0 && f.n > c0)
+		colh = max(min(colh, ch0), ch0 - (at - rtop) % (ch0 + rg + (ch0 + rg == 0)));
+	else if(rows != nil && f.n <= c0 && ch > 0 && (hd rows).span == nil)
+		at = (hd rows).at + (hd rows).h;	# (no gap after the last)
+	if(mc.fixh && f.n > c0 && rows != nil && (hd rows).span != nil && ch < 0)
+		colh = max(colh, lim);	# (its rules as long)
+	bh := at - top + colh;
+	if(b.st.colfill && f.on <= c0 && f.n > c0 && rows != nil) {
+		# the last rows hold absolutely positioned boxes alone, which
+		# give it no height
+		bh = 0;
+		c := c0;
+		for(r := rows; r != nil && f.on <= c; r = tl r) {
+			c -= (hd r).n;
+			bh = (hd r).at - top;
+			if(f.on > c)
+				for(i = c; i < c + (hd r).n; i++)
+					bh = max(bh, (hd r).at - top + f.ends[i]);
+		}
+	}
+	if(og != nil && at - top + max(colh, ocolh) > bh) {
+		og.oof++;
+		fgput(og, oy, oy + at + max(colh, ocolh));
+		og.oof--;
+	}
+	mc.end = -1;
+	if(b.st.wbox & Style->WBdiscard && (lim > 0 || f.forced > 0) && nc > n) {
 		# continue: discard: the columns past the first row go, and
 		# what they hold (Overflow 4 §4.3; discard-multicol-001)
-		end = starts[n-1] + h;
-		if(starts[n] < end)
-			end = starts[n];	# (where a forced break began the next: discard-multicol-003)
-		starts = starts[0:n];
 		nc = n;
+		mc.end = fgstart(f, nc);
 		if(lim <= 0) {
-			# as tall as what the columns kept hold
-			colh = 0;
-			for(i = 0; i < na && a0[i] < end; i++) {
-				c := nc - 1;
-				while(c > 0 && starts[c] > a0[i])
-					c--;
-				e := a1[i];
-				if(e > end)
-					e = end;
-				if(e - starts[c] > colh)
-					colh = e - starts[c];
-			}
+			colh = 0;	# as tall as what the columns kept hold
+			for(i = 0; i < nc; i++)
+				colh = max(colh, f.ends[i]);
 		}
 		# the last line kept ends with the block ellipsis
 		# (discard-multicol-002)
 		if(b.st.bellipsis != nil)
 			for(i = len b.lines - 1; i >= 0; i--)
-				if(b.lines[i].y + b.lines[i].h <= end) {
+				if(b.lines[i].y + b.lines[i].h <= mc.end) {
 					ellipsize(b, b.lines[i], b.lines[i].right, 2);
 					break;
 				}
 	}
-	mcdrop(b);
-	mcs = ref Mc(b, nc, w, g, starts, colh, end, -1) :: mcs;
-	if(specheight(b, cbh) < 0)
-		b.h = clamph(b, colh + vextra(b), cbh);
+	(mc.starts, mc.at, mc.cx) = (array[nc] of int, array[nc] of int, array[nc] of int);
+	mc.span = nil;
+	mc.nc = nc - c0;
+	for(i = 0; i < nc; i++) {
+		mc.starts[i] = fgstart(f, i);
+		(mc.at[i], mc.cx[i]) = (at, i - c0);
+	}
+	c := c0;
+	for(; rows != nil; rows = tl rows) {
+		r := hd rows;
+		mc.nc = max(mc.nc, r.n);
+		c -= r.n;
+		if(r.span != nil && c < nc) {
+			if(mc.span == nil)
+				mc.span = array[nc] of ref Box;
+			mc.span[c] = r.span;
+		}
+		for(i = 0; i < r.n && c + i < nc; i++)
+			(mc.at[c+i], mc.cx[c+i]) = (r.at, i);
+	}
+	(mc.n, mc.colh) = (nc, colh);
+	if(!mc.fixh)
+		b.h = clamph(b, bh + vextra(b), mc.cbh);
+}
+
+fgtop(b: ref Box, rows: list of ref Fgr): int
+{
+	if(rows == nil)
+		return b.bt + b.pt;
+	return (hd rows).y + (hd rows).n * (hd rows).h;
 }
 
 # column c's offset from where the flow put its content
 mcoff(mc: ref Mc, c: int): Point
 {
 	b := mc.box;
-	cx := c;
+	cx := mc.cx[c];
 	if(b.st.dirrtl)
-		cx = mc.n - 1 - c;
-	y := mc.starts[0] - mc.starts[c];
+		cx = mc.nc - 1 - cx;
+	y := mc.at[c] - mc.starts[c];
 	if(mc.over >= 0)
 		y = -y;
 	return Point(cx * (mc.w + mc.g), y);
@@ -37917,11 +39468,11 @@ mcrange(mc: ref Mc, c: int): (int, int)
 {
 	(y, y1) := (-NOCLIP, NOCLIP);
 	if(c > 0)
-		y = mc.starts[0];
+		y = mc.at[c];
 	if(c + 1 < mc.n)
-		y1 = mc.starts[0] + mc.starts[c+1] - mc.starts[c];
+		y1 = mc.at[c] + mc.starts[c+1] - mc.starts[c];
 	else if(mc.end >= 0)
-		y1 = mc.starts[0] + mc.end - mc.starts[c];
+		y1 = mc.at[c] + mc.end - mc.starts[c];
 	if(mc.over < 0)
 		return (y, y1);
 	(t, t1) := (-NOCLIP, NOCLIP);
@@ -38076,11 +39627,43 @@ mcmap(mc: ref Mc, org, p: Point): Point
 		c = x / (mc.w + mc.g);
 	if(x < 0)
 		c = 0;
-	if(c >= mc.n)
-		c = mc.n - 1;
+	if(c >= mc.nc)
+		c = mc.nc - 1;
 	if(b.st.dirrtl)
-		c = mc.n - 1 - c;
+		c = mc.nc - 1 - c;
+	# the piece there in the last row begun above it
+	y := p.y - org.y;
+	if(mc.over >= 0)
+		y = mc.over - y;
+	best := -1;
+	for(i := 0; i < mc.n; i++)
+		if(best < 0 || mc.at[i] <= y && (mc.at[i] > mc.at[best] || mc.cx[i] <= c))
+			best = i;
+	c = best;
 	return p.sub(mcoff(mc, c));
+}
+
+paintcol := -1;	# the column being painted, and what its container clips to
+paintcolclip: Rect;
+
+# a spanner k in b's columns (b at o in the column that is k's)
+paintspanner(dst: ref Image, b, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
+{
+	if(islayer(k) || !rectok(clip))
+		return;
+	c := paintcol;
+	paintcol = -1;
+	paintflow(dst, k, o.add(parentat(k, b)), clip, canvasbg);
+	paintcol = c;
+}
+
+# where the border box of k's parent is in b's
+parentat(k, b: ref Box): Point
+{
+	o := Point(0, 0);
+	for(p := k.parent; p != nil && p != b; p = p.parent)
+		o = o.add(Point(p.x, p.y));
+	return o;
 }
 
 # b's content painted column by column, each its piece of the flow
@@ -38092,10 +39675,20 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		(y, y1) := mcrange(mc, c);
 		cc.min.y = max(cc.min.y, r.min.y + y);
 		cc.max.y = min(cc.max.y, r.min.y + y1);
-		if(!rectok(cc))
+		if(!rectok(cc) && (mc.span == nil || mc.span[c] == nil))
 			continue;
+		if(mc.span != nil && mc.span[c] != nil) {
+			if(mc.span[c].fcol >= 0)
+				cc = clip;	# (whole in it)
+			dst.clipr = intersect(oc, cc);
+			paintspanner(dst, b, mc.span[c], r.min.add(mcoff(mc, c)), cc, canvasbg);
+			continue;
+		}
 		dst.clipr = intersect(oc, cc);
+		(opc, opcc) := (paintcol, paintcolclip);
+		(paintcol, paintcolclip) = (c, intersect(oc, clip));
 		paintcontent1(dst, b, r.addpt(mcoff(mc, c)), cc, canvasbg);
+		(paintcol, paintcolclip) = (opc, opcc);
 	}
 	dst.clipr = oc;
 	# the rules between them (Multicol 1 §4)
@@ -38103,11 +39696,24 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 	if(textmask || !ruled(st) || st.rules[0] == nil)
 		return;
 	x0 := r.min.x + b.bl + b.pl;
-	y0 := r.min.y + mc.starts[0];
-	if(mc.over >= 0)
-		y0 = r.min.y + mc.over - mc.starts[0] - mc.colh;
-	for(c = 1; c < mc.n; c++)
-		ruleline(dst, st, st.rules[0], 0, c - 1, mc.n - 1, real (x0 + c * (mc.w + mc.g)) - real mc.g / 2.0, real y0, real (y0 + mc.colh));
+	for(i := 0; i < mc.n; ) {
+		# a row of them
+		for(j := i + 1; j < mc.n && mc.cx[j] > 0; j++)
+			;
+		if(mc.span != nil && mc.span[i] != nil) {
+			i = j;
+			continue;
+		}
+		h := mc.colh;	# the last row's
+		if(j < mc.n)
+			h = mc.starts[i+1] - mc.starts[i];
+		y0 := r.min.y + mc.at[i];
+		if(mc.over >= 0)
+			y0 = r.min.y + mc.over - mc.at[i] - h;
+		for(c = 1; c < j - i; c++)
+			ruleline(dst, st, st.rules[0], 0, c - 1, j - i - 1, real (x0 + c * (mc.w + mc.g)) - real mc.g / 2.0, real y0, real (y0 + h));
+		i = j;
+	}
 }
 
 # ---- state only a layout knows (Overflow 5 �§3; Style->setstate) ----

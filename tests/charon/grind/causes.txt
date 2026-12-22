@@ -93,7 +93,93 @@ css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-lin
 css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html	subpixel: lanes of half a pixel (33.5 and 41.5)
 css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html	subpixel: lanes of half a pixel (33.5 and 41.5)
 css/css-grid/subgrid/subgrid-baseline-002.html	bug: baselines through an orthogonal subgrid
-css/css-gaps/multicol/	feature: column-height and column-wrap, and columns either side of a spanner
-css/css-gaps/flex/fragmentation/	feature: a flex container broken between columns
-css/css-gaps/grid/fragmentation/	feature: a grid broken between columns
-css/css-gaps/grid/subgrid/fragmentation/	feature: a grid broken between columns
+css/css-gaps/multicol/	bug: column rules beside spanners and in the rows of column-height, by fractions and at the ends
+css/css-gaps/flex/fragmentation/	feature: gap rules in the pieces of a flex container broken between columns
+css/css-gaps/grid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
+css/css-gaps/grid/subgrid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
+css/css-break/	bug: breaking between columns: what is left of it, not yet sorted by cause
+css/css-break/box-decoration-break-clone-	feature: box-decoration-break: clone (borders and padding again in each piece)
+css/css-break/borders-	feature: box-decoration-break: clone, and corners by a pixel's antialiasing
+css/css-break/out-of-flow-in-multicolumn-	bug: absolutely positioned and fixed boxes broken between columns: inline containing blocks with a filter, and static positions through nested columns
+css/css-break/transform-	bug: a transformed box is turned whole, not each of its pieces
+css/css-break/flexbox/	bug: flex containers broken between columns: lines beside each other and what an item grows by
+css/css-break/grid/	bug: grids broken between columns: spanning items, and rows made taller by a break
+css/css-break/table/	bug: tables broken between columns: cells made taller by a break, borders
+css/css-break/table/repeated-section/	feature: table headers and footers repeated in each piece
+css/css-break/ruby-	feature: ruby layout
+css/css-multicol/	bug: what is left of multi-column layout, not yet sorted by cause
+css/css-multicol/multicol-span-all-	bug: margins and heights round a spanner
+css/css-multicol/multicol-nested-	bug: columns in columns: balancing and margins at a break
+css/css-break/abspos-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/abspos-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/abspos-in-clipped-overflow-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/abspos-overflow-hidden-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/block-001-wm-vlr-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/block-001-wm-vrl-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/block-002-wm-vlr-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/block-002-wm-vrl-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/block-in-inline-015-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/break-inside-avoid-multicol-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/break-inside-avoid-multicol-iframe-crash-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/break-nested-float-in-table-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/firefox-bug-2026295-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-063-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-080-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-060-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-065-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-066-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-068a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-068b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-068c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-068d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-069a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-069b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-069c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-column-flex-fragmentation-069d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/flexbox/single-line-row-flex-fragmentation-046-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/float-with-large-margin-bottom-cross-page-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/float-with-large-margin-bottom-cross-page-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/grid/monolithic-overflow-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/ink-overflow-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/overflowed-abs-pos-with-percentage-height-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/overflowing-block-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/overflowing-block-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/root-margin-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-001a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-001b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-001c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-001d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-002a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-002b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-002c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-002d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-003a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-003b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-003c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-fragmentation-003d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-row-break-inside-avoid-later-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-row-group-break-inside-avoid-forced-break-moved-by-rowspan-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/table/table-row-group-break-inside-avoid-later-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/transform-022-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/transform-023-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/transform-024-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/underflow-from-next-page-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-break/zero-height-page-break-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-multicol/auto-fill-auto-size-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-multicol/auto-fill-auto-size-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-multicol/column-balancing-paged-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
+css/css-multicol/crashtests/multicol-at-page-boundary-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages

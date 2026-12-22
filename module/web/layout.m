@@ -141,6 +141,7 @@ Layout: module
 		inend:	int;	# a scroll container of blocks: where its in-flow content ends, down, the last margin in it (layout.b's own)
 		masks:	list of (string, ref Draw->Image);	# what the document's <mask>s and <clipPath>s its style names give over its border box, by url, set by whoever has the document
 		gd:	ref Gdec;	# the gaps between its items, if rules are drawn in them
+		fcol:	int;	# not to be broken, and taller than its column has room for: that column + 1, which it is drawn past the end of; else 0
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -167,6 +168,7 @@ Layout: module
 		frags:	cyclic array of ref Frag;
 		fl:	ref Style->St;	# the ::first-line style that applies to it, if any
 		right:	int;	# where it ends at right, the floats beside it taken off, in the border box
+		fcol:	int;	# as Box.fcol
 		cutend:	int;	# where its content ended before text-overflow cut it, 0 if it did not: still scrollable overflow
 	};
 

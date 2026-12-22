@@ -1185,6 +1185,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return string st.colcount;
 	"column-width" =>	return lenstr(st.colwidth);
+	"column-height" =>	return lenstr(st.colheight);
+	"column-wrap" =>
+		case st.colwrap {
+		1 =>	return "wrap";
+		2 =>	return "nowrap";
+		}
+		return "auto";
 	"column-span" =>
 		if(st.colspan)
 			return "all";
@@ -1515,11 +1522,11 @@ longhands := array[] of {
 	"border-right-style", "border-right-width", "border-spacing", "border-start-end-radius", "border-start-start-radius",
 	"border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width",
 	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
-	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap",
+	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap", "column-height",
 	"content-visibility", "shape-image-threshold", "shape-margin", "shape-outside",
 	"column-rule-break", "column-rule-color", "column-rule-inset-cap-end", "column-rule-inset-cap-start",
 	"column-rule-inset-junction-end", "column-rule-inset-junction-start", "column-rule-style",
-	"column-rule-visibility-items", "column-rule-width", "column-span", "column-width", "contain",
+	"column-rule-visibility-items", "column-rule-width", "column-span", "column-width", "column-wrap", "contain",
 	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
 	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
 	"filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",

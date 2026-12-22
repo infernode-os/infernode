@@ -4,6 +4,7 @@
 css/css-backgrounds
 css/css-borders
 css/css-box
+css/css-break
 css/css-cascade
 css/css-color
 css/css-counter-styles
@@ -14,6 +15,7 @@ css/css-fonts
 css/css-grid
 css/css-lists
 css/css-masking
+css/css-multicol
 css/css-nesting
 css/css-overflow
 css/css-position

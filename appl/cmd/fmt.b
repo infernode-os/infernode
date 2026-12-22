@@ -168,7 +168,7 @@ printwords(words: chan of ref Word)
 			if(nw.indent != w.indent)
 				break;	# indent change
 			nsp := nspaceafter(w.text);
-			if(col+nsp+len nw.text > extraindent+length)
+			if(col+nsp+len nw.text > length)
 				break;	# fold line
 			if(!join && nw.bol)
 				break;

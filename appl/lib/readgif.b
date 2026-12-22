@@ -23,7 +23,11 @@ Header: adt
 	aspect: int;
 	transp: int;
 	trindex: byte;
+	short: int;	# the file ended within a data sub-block
 };
+
+# The largest picture read, a byte a pixel (readpng.b has the same)
+MAXPIXELS: con 64 * 1024 * 1024;
 
 Entry: adt
 {
@@ -52,7 +56,18 @@ readmulti(fd: ref Iobuf): (array of ref Rawimage, string)
 	return readarray(fd, 1);
 }
 
+# What the file says can still ask for more memory than there is.
 readarray(fd: ref Iobuf, multi: int): (array of ref Rawimage, string)
+{
+	{
+		return readarray0(fd, multi);
+	} exception e {
+	"*" =>
+		return (nil, "ReadGIF: " + e);
+	}
+}
+
+readarray0(fd: ref Iobuf, multi: int): (array of ref Rawimage, string)
 {
 	inittbl();
 
@@ -108,6 +123,7 @@ readarray(fd: ref Iobuf, multi: int): (array of ref Rawimage, string)
 				interlace(new);
 			new.transp = header.transp;
 			new.trindex = header.trindex;
+			header.transp = 0;	# a graphic control is for one picture (GIF89a §23)
 			nimages := array[len images+1] of ref Rawimage;
 			nimages[0:] = images[0:];
 			nimages[len images] = new;
@@ -185,6 +201,8 @@ readimage(h: ref Header): (ref Rawimage, string)
 	top := int h.buf[2]+(int h.buf[3]<<8);
 	width := int h.buf[4]+(int h.buf[5]<<8);
 	height := int h.buf[6]+(int h.buf[7]<<8);
+	if(big width*big height > big MAXPIXELS)
+		return (nil, sys->sprint("ReadGIF: picture too large: %dx%d", width, height));
 	i.fields = int h.buf[8];
 	i.r.min.x = left;
 	i.r.min.y = top;
@@ -196,34 +214,23 @@ readimage(h: ref Header): (ref Rawimage, string)
 	return (i, "");
 }
 
-readdata(h: ref Header, ch: chan of (array of byte, string))
+# The next data sub-block: nil for an error, of length 0 at the end.
+readdata(h: ref Header): (array of byte, string)
 {
-	err: string;
-
-	# send nil for error, buffer of length 0 for EOF
-	for(;;){
-		nbytes := h.fd.getb();
-		if(nbytes < 0){
-			err = sys->sprint("ReadGIF: can't read data: %r");
-			ch <-= (nil, err);
-			return;
-		}
-		d := array[nbytes] of byte;
-		if(nbytes == 0){
-			ch <-= (d, "");
-			return;
-		}
-		n := h.fd.read(d, nbytes);
-		if(n != nbytes){
-			if(n > 0){
-				ch <-= (d[0:n], nil);
-				ch <-= (d[0:0], "ReadGIF: short data subblock");
-			}else
-				ch <-= (nil, sys->sprint("ReadGIF: can't read data: %r"));
-			return;
-		}
-		ch <-= (d, "");
-	}
+	if(h.short)
+		return (array[0] of byte, "ReadGIF: short data subblock");
+	nbytes := h.fd.getb();
+	if(nbytes < 0)
+		return (nil, sys->sprint("ReadGIF: can't read data: %r"));
+	d := array[nbytes] of byte;
+	if(nbytes == 0)
+		return (d, "");
+	n := h.fd.read(d, nbytes);
+	if(n <= 0)
+		return (nil, sys->sprint("ReadGIF: can't read data: %r"));
+	if(n != nbytes)
+		h.short = 1;
+	return (d[0:n], "");
 }
 
 readerr: con "ReadGIF: can't read extension: %r";
@@ -259,10 +266,8 @@ skipextension(h: ref Header): string
 		if(int h.buf[hsize-1] != 0)
 			return fmterr;
 	}else{
-		ch := chan of (array of byte, string);
-		spawn readdata(h, ch);
 		for(;;){
-			(data, err) := <-ch;
+			(data, err) := readdata(h);
 			if(data == nil)
 				return err;
 			if(len data == 0)
@@ -276,10 +281,8 @@ graphiccontrol(h: ref Header): string
 {
 	if(h.fd.read(h.buf, 5+1) != 5+1)
 		return sys->sprint(readerr);
-	if(int h.buf[1] & 1){
-		h.transp = 1;
-		h.trindex = h.buf[4];
-	}
+	h.transp = int h.buf[1] & 1;
+	h.trindex = h.buf[4];
 	return "";
 }
 
@@ -311,9 +314,6 @@ decode(h: ref Header, i: ref Rawimage): (array of byte, string)
 	  && (codesize!=2 || len i.cmap!=3*2)) # peculiar GIF bitmap files...
 		err1 = sys->sprint("ReadGIF: codesize %d doesn't match color map 3*%d", codesize, len i.cmap/3);
 
-	ch := chan of (array of byte, string);
-
-	spawn readdata(h, ch);
 
 	CTM :=1<<codesize;
 	EOD := CTM+1;
@@ -340,7 +340,7 @@ Init:
 		for(;; ocode = incode) {
 			while(nbits < csize) {
 				if(datai == len data){
-					(data, err) = <-ch;
+					(data, err) = readdata(h);
 					if(data == nil)
 						return (nil, err);
 					if(err!="" && err1=="")
@@ -358,9 +358,12 @@ Init:
 			nbits -= csize;
 
 			if(code == EOD){
-				(data, err) = <-ch;
-				if(len data != 0)
+				(data, err) = readdata(h);
+				if(len data != 0){
 					err = "ReadGIF: unexpected data past EOD";
+					while(len readdata(h).t0 != 0)
+						;
+				}
 				if(err!="" && err1=="")
 					err1 = err;
 				break Init;
@@ -424,29 +427,30 @@ interlace(image: ref Rawimage)
 	pic := image.chans[0];
 	r := image.r;
 	dx := r.max.x-r.min.x;
-	ipic := array[dx*(r.max.y-r.min.y)] of byte;
+	dy := r.max.y-r.min.y;
+	ipic := array[dx*dy] of byte;
 
 	# Group 1: every 8th row, starting with row 0
 	yy := 0;
-	for(y:=r.min.y; y<r.max.y; y+=8){
+	for(y:=0; y<dy; y+=8){
 		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 2: every 8th row, starting with row 4
-	for(y=r.min.y+4; y<r.max.y; y+=8){
+	for(y=4; y<dy; y+=8){
 		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 3: every 4th row, starting with row 2
-	for(y=r.min.y+2; y<r.max.y; y+=4){
+	for(y=2; y<dy; y+=4){
 		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}
 
 	# Group 4: every 2nd row, starting with row 1
-	for(y=r.min.y+1; y<r.max.y; y+=2){
+	for(y=1; y<dy; y+=2){
 		ipic[y*dx:] = pic[yy*dx:(yy+1)*dx];
 		yy++;
 	}

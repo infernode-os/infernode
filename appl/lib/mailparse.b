@@ -233,42 +233,10 @@ dropheader(body, field: string): string
 parseaddrlist(s: string): list of string
 {
 	out: list of string;
-	start := 0;
-	inq := 0;
-	depth := 0;	# of ( )
-	angle := 0;
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if(inq) {
-			if(c == '\\' && i + 1 < len s)
-				i++;
-			else if(c == '"')
-				inq = 0;
-			continue;
-		}
-		case c {
-		'"' =>
-			inq = 1;
-		'(' =>
-			depth++;
-		')' =>
-			if(depth > 0)
-				depth--;
-		'<' =>
-			angle = 1;
-		'>' =>
-			angle = 0;
-		',' =>
-			if(depth == 0 && !angle) {
-				a := trimaddr(s[start:i]);
-				if(a != "")
-					out = a :: out;
-				start = i + 1;
-			}
-		}
-	}
-	if(start < len s) {
-		a := trimaddr(s[start:]);
+	i := 0;
+	while(i < len s) {
+		a: string;
+		(a, i) = oneaddr(s, i, ',');
 		if(a != "")
 			out = a :: out;
 	}
@@ -277,6 +245,69 @@ parseaddrlist(s: string): list of string
 	for(; out != nil; out = tl out)
 		rev = hd out :: rev;
 	return rev;
+}
+
+# The address that begins at s[i], up to sep, and where the next does.
+# It is what is between < and >, or else all of it but the comments.  A <
+# inside a comment or a quoted name is neither: Ann <a@x> (was <b@y>) went
+# to b@y.
+oneaddr(s: string, i, sep: int): (string, int)
+{
+	all := "";	# without its comments
+	route := "";	# between < and >
+	hasroute := 0;
+	inq := 0;
+	depth := 0;	# of ( )
+	lt := -1;	# where < is in all
+Scan:
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c == '\\' && (inq || depth > 0) && i + 1 < len s) {
+			i++;
+			if(depth == 0) {
+				all[len all] = c;
+				all[len all] = s[i];
+			}
+			continue;
+		}
+		if(inq) {
+			if(c == '"')
+				inq = 0;
+			all[len all] = c;
+			continue;
+		}
+		if(depth > 0) {
+			if(c == '(')
+				depth++;
+			else if(c == ')')
+				depth--;
+			continue;
+		}
+		case c {
+		'(' =>
+			depth++;
+			continue;
+		'"' =>
+			inq = 1;
+		'<' =>
+			lt = len all;
+		'>' =>
+			if(lt >= 0) {
+				route = all[lt+1:];
+				hasroute = 1;
+				lt = -1;
+			}
+		* =>
+			if(c == sep && lt < 0) {
+				i++;
+				break Scan;
+			}
+		}
+		all[len all] = c;
+	}
+	if(hasroute)
+		return (trim(route), i);
+	return (trim(all), i);
 }
 
 smtpkeys(imaphost, smtphost: string, named: int): list of string
@@ -289,24 +320,19 @@ smtpkeys(imaphost, smtphost: string, named: int): list of string
 
 trimaddr(s: string): string
 {
-	# Trim whitespace.
+	(a, nil) := oneaddr(s, 0, -1);
+	return a;
+}
+
+trim(s: string): string
+{
 	i := 0;
 	while(i < len s && (s[i] == ' ' || s[i] == '\t'))
 		i++;
 	j := len s;
 	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t'))
 		j--;
-	s = s[i:j];
-	# If there's a `<...>`, pull out the inside.
-	lt := -1;
-	gt := -1;
-	for(k := 0; k < len s; k++) {
-		if(s[k] == '<') lt = k;
-		else if(s[k] == '>') gt = k;
-	}
-	if(lt >= 0 && gt > lt)
-		return s[lt+1:gt];
-	return s;
+	return s[i:j];
 }
 
 strtobig(s: string): big

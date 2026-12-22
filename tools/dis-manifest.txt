@@ -483,6 +483,7 @@ dis/lib/scene.dis
 dis/lib/scoretable.dis
 dis/lib/sdp.dis
 dis/lib/sdrdsp.dis
+dis/lib/nn.dis
 dis/lib/secstore.dis
 dis/lib/selectfile.dis
 dis/lib/sets.dis
@@ -609,6 +610,8 @@ dis/matrix/llm-recorder.dis
 dis/matrix/llm-sessions.dis
 dis/matrix/mem-gauge.dis
 dis/matrix/net-gauge.dis
+dis/matrix/nn-fit.dis
+dis/matrix/nn-loss.dis
 dis/matrix/position-table.dis
 dis/matrix/proc-list.dis
 dis/matrix/risk-gauge.dis
@@ -616,6 +619,7 @@ dis/matrix/scene-fixture.dis
 dis/matrix/signal-feed.dis
 dis/matrix/sparkline.dis
 dis/matrix/sysmon-svc.dis
+dis/matrix/take.dis
 dis/matrix/tk-notes.dis
 dis/matrix/video-ctl.dis
 dis/matrix/video-pane.dis
@@ -684,6 +688,15 @@ dis/scap.dis
 dis/scenedemo.dis
 dis/scenefs.dis
 dis/scenereplay.dis
+dis/nn/apply.dis
+dis/nn/avg.dis
+dis/nn/events.dis
+dis/nn/fit.dis
+dis/nn/group.dis
+dis/nn/loss.dis
+dis/nn/odd.dis
+dis/nn/pairs.dis
+dis/nn/window.dis
 dis/sdr/am.dis
 dis/sdr/fm.dis
 dis/sdr/iqhdr.dis
@@ -790,6 +803,7 @@ dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
 dis/tests/imgprobe.dis
+dis/tests/gif_test.dis
 dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
@@ -887,6 +901,7 @@ dis/tests/kill_deadserver_test.dis
 dis/tests/kill_uncalled_test.dis
 dis/tests/killblocked_test.dis
 dis/tests/l2cap_test.dis
+dis/tests/limbo_arrayinit_test.dis
 dis/tests/limbo_asgcall_test.dis
 dis/tests/limbo_fold_test.dis
 dis/tests/limbo_globalcall_test.dis
@@ -987,6 +1002,8 @@ dis/tests/sam_test.dis
 dis/tests/scene_test.dis
 dis/tests/sdl3_test.dis
 dis/tests/sdrdsp_test.dis
+dis/tests/nn_bench.dis
+dis/tests/nn_test.dis
 dis/tests/sdp_test.dis
 dis/tests/sdg_test.dis
 dis/tests/sdgsrv_test.dis
@@ -1530,3 +1547,4 @@ dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
 dis/tests/parseprobe.dis
+dis/tests/sexprs_test.dis

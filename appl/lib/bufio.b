@@ -370,17 +370,29 @@ Iobuf.gets(b: self ref Iobuf, term: int): string
 	for (;;) {
 		start := b.index;
 		n := 0;
-		while(b.index < b.size){
-			(ch, i, nil) = sys->byte2char(b.buffer[0:b.size], b.index);
-			if(i == 0)	# too few bytes for full Rune
-				break;
+		buf := b.buffer;
+		size := b.size;
+		idx := b.index;
+		while(idx < size){
+			# a byte below 16r80 is its own character: no call
+			# for it (a call a byte was most of the cost of
+			# reading a line)
+			ch = int buf[idx];
+			if(ch < 16r80)
+				i = 1;
+			else{
+				(ch, i, nil) = sys->byte2char(buf[0:size], idx);
+				if(i == 0)	# too few bytes for full Rune
+					break;
+			}
 			n += i;
-			b.index += i;
+			idx += i;
 			if(ch == term)
 				break;
 		}
+		b.index = idx;
 		if(n > 0)
-			str += string b.buffer[start:start+n];
+			str += string buf[start:start+n];
 		if(ch == term)
 			return str;
 		b.buffer[0:] = b.buffer[b.index:b.size];

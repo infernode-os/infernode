@@ -40,6 +40,7 @@
 | [decisions/0001-rooted-agent-capabilities.md](decisions/0001-rooted-agent-capabilities.md) | Proposed decision: rooted 9P filesystem capabilities and atomic agent delegation |
 | [architecture-review-veltro-unification.md](architecture-review-veltro-unification.md) | Veltro architecture review |
 | [matrix-architecture.md](matrix-architecture.md) | Matrix compositional module runtime — modules, compositions, the library, 9P control namespace, and the Lucia GUI control surface |
+| [NN.md](NN.md) | Neural networks: nn(2), the nn(1) and nn-watch(1) filters, finding what is out of the ordinary in a log, the Matrix services, what it costs and what it is not |
 | [9p-data-conventions.md](9p-data-conventions.md) | Data conventions for 9P file servers — text records, hierarchy as schema, ctl files, `/mnt` placement, the no-JSON argument |
 | [OPERATIONAL-OVERVIEW.md](OPERATIONAL-OVERVIEW.md) | Operational overview of the platform and the AI stack |
 | [MESSAGE-INTEGRATION.md](MESSAGE-INTEGRATION.md) | The contract every messaging, sensor and integration feature follows |

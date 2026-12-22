@@ -664,19 +664,20 @@ testPublished(t: ref T)
 	works(t, display, "after making them");
 }
 
-# a blank with no ink the first character asked of a font: a glyph
-# cache of no width was refused, and the whole string measured nothing
+# A blank, which has no ink, the first character asked of a font: a
+# glyph cache of no width was refused and the blank measured nothing.
+# (A display of its own for each: a font opened again is the same one.)
 testBlankFirst(t: ref T)
 {
 	name := "/fonts/combined/unicode.sans.14.font";
-	f := Font.open(display, name);
-	g := Font.open(display, name);
-	if(f == nil || g == nil)
-		t.fatal(sys->sprint("open %s: %r", name));
-	want := g.width("AB\u2000");
-	got := f.width("\u2000AB");
-	t.assert(want > 0, "the blank last measures");
-	t.asserteq(got, want, "the blank first measures the same");
+	blanks := array[] of {" ", "\u00a0", "\u2000", "\u3000"};
+	for(i := 0; i < len blanks; i++) {
+		d := Display.allocate(nil);
+		if(d == nil || (f := Font.open(d, name)) == nil)
+			t.fatal(sys->sprint("open %s: %r", name));
+		first := f.width(blanks[i] + "AB");
+		t.asserteq(first, f.width("AB" + blanks[i]), sys->sprint("U+%.4X first measures as last", blanks[i][0]));
+	}
 }
 
 init(nil: ref Draw->Context, args: list of string)

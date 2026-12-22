@@ -355,9 +355,9 @@ fontresize(Font *f, int wid, int ncache, int depth)
 	if(depth <= 0)
 		depth = 1;
 	/*
-	 * A blank with no ink (an en space) the first character asked of
-	 * the font: a cache of no width was refused, and the whole string
-	 * measured nothing and was not drawn.
+	 * A blank has no ink: the first character asked of the font, it
+	 * had a cache of no width asked for, which was refused, and it
+	 * measured nothing.
 	 */
 	if(wid <= 0)
 		wid = 1;

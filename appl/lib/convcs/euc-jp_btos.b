@@ -130,7 +130,11 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 			# double byte encoding
 			page := bytes[0] - G1PAGE0;
 			char := bytes[1] - G1CHAR0;
-			str[len str] = g1map[(page * G1PAGESZ) + char];
+			# any byte may follow: g1map was read outside itself
+			if (page >= G1NPAGES || char < 0 || char >= G1PAGESZ)
+				str[len str] = BADCHAR;
+			else
+				str[len str] = g1map[(page * G1PAGESZ) + char];
 		G2 =>
 			# single byte encoding (byte 0 == SS2)
 			char := bytes[1] - G2CHAR0;
@@ -147,7 +151,7 @@ btos(nil : Convcs->State, b : array of byte, n : int) : (Convcs->State, string, 
 				# first byte is wrong - backup
 				i--;
 				str[len str] = BADCHAR;
-			} else if (char >= G3PAGESZ)
+			} else if (char < 0 || char >= G3PAGESZ)
 				str[len str] = BADCHAR;
 			else
 				str[len str] = g3map[(page * G3PAGESZ)+char];

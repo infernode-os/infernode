@@ -899,6 +899,7 @@ dis/tests/kill_deadserver_test.dis
 dis/tests/kill_uncalled_test.dis
 dis/tests/killblocked_test.dis
 dis/tests/l2cap_test.dis
+dis/tests/limbo_arrayinit_test.dis
 dis/tests/limbo_asgcall_test.dis
 dis/tests/limbo_fold_test.dis
 dis/tests/limbo_globalcall_test.dis

@@ -1,0 +1,28 @@
+#!/dis/sh.dis
+#
+# mailconnect — connect mail9p(4) to the account that Settings
+# (Messaging) keeps in /lib/veltro/sources/email.conf, "server=host
+# smtpserver=host": /mnt/mail/accounts/mail.  A session runs it once
+# mail9p is started; with no such file it does nothing.  The password is
+# factotum's (Keyring, Add Email Account).
+#
+#	mailconnect [conf]
+#
+load std string
+conf=/lib/veltro/sources/email.conf
+if {! ~ $#* 0} {conf=$1}
+if {ftest -f $conf} {
+	server=()
+	smtp=()
+	for kv in `{cat $conf} {
+		(k v)=${split '=' $kv}
+		if {~ $k server} {server=$v}
+		if {~ $k smtpserver} {smtp='smtp='^$v}
+	}
+	for i in 1 2 3 4 5 6 7 8 9 10 {
+		if {! ftest -e /mnt/mail/ctl} {sleep 1}
+	}
+	if {! ~ $#server 0} {
+		echo connect mail $server $smtp > /mnt/mail/ctl
+	}
+}

@@ -52,7 +52,7 @@ step theme2 348 626 254
 step meta 172 613 115
 step task 172 613 171
 step profile 194 613 114
-step email 216 627 96
+step email 216 627 260
 echo 'center id=editor' > $ui
 sleep 2
 click 670 400

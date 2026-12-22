@@ -10,3 +10,11 @@
  * level (android-app manifest); no run-time C-side hook needed.
  */
 #include "../MacOSX/audio-sdl3.c"
+
+/* whether InferNode has the speaker open: Android lists its stream with
+ * every other player's (mediabridge.c) */
+int
+audio_playing(void)
+{
+	return out_stream != NULL;
+}

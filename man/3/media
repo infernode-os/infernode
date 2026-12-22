@@ -46,7 +46,7 @@ owner has asked not to be disturbed.
 .TP
 .B playing
 .B playing
-if anything on the machine sounds as music does, InferNode among them;
+if anything on the machine other than InferNode sounds as music does;
 otherwise
 .BR stopped .
 .TP

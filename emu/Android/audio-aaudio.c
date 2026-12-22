@@ -138,6 +138,14 @@ closestream(AAudioStream **sp)
 	AAudioStream_close(s);
 }
 
+/* whether InferNode has the speaker open: Android lists its stream with
+ * every other player's (mediabridge.c) */
+int
+audio_playing(void)
+{
+	return aa.out != nil;
+}
+
 void
 audio_file_open(Chan *c, int omode)
 {

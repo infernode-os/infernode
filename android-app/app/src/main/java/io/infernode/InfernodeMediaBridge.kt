@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -111,7 +112,7 @@ object InfernodeMediaBridge {
             when (op) {
                 "volumes" -> "+" + streams.entries.joinToString("") { (n, s) -> "$n ${percent(a, s)}\n" }
                 "volume" -> volume(a, arg)
-                "playing" -> if (a.isMusicActive) "+1" else "+0"
+                "playing" -> if (players(a) > arg.toInt()) "+1" else "+0"
                 "key" -> {
                     val k = keys[arg] ?: return "-no such key: $arg"
                     a.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, k))
@@ -131,6 +132,15 @@ object InfernodeMediaBridge {
         } catch (e: RuntimeException) {
             Log.w(TAG, "$op $arg", e)
             "-$op: ${e.javaClass.simpleName}"
+        }
+    }
+
+    // those sounding now, but not whose: isMusicActive is true of
+    // InferNode's own voice, whose stream stays open after it
+    private fun players(a: AudioManager) = a.activePlaybackConfigurations.count {
+        when (it.audioAttributes.usage) {
+            AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN -> true
+            else -> false
         }
     }
 

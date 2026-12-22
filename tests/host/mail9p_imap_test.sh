@@ -102,6 +102,7 @@ for p in "$P_TLS" "$P_ST" "$P_NAME" "$P_CA" "$P_NO" "$S_TLS" "$S_ST" "$S_NO" "$S
     [[ -n "$p" ]] || { echo "FAIL: a fake server did not start"; cat "$D"/*.err; exit 1; }
 done
 
+echo "server=127.0.0.1!$P_TLS smtpserver=127.0.0.1!$S_TLS folder=INBOX" > "$D/email.conf"
 A=/mnt/mail/accounts/bob
 B=$A/boxes/INBOX
 T=$D/transcript
@@ -239,6 +240,12 @@ echo disconnect sref > /mnt/mail/ctl
 sleep 1
 ls /mnt/mail/accounts
 
+echo '<<< 40 mailconnect >>>'
+sh /lib/sh/mailconnect '#U*'$D/email.conf
+cat /mnt/mail/accounts/mail/ctl
+echo '<<< 41 mailconnect-none >>>'
+sh /lib/sh/mailconnect '#U*'$D/no.conf
+echo quiet
 echo '<<< end >>>'
 " </dev/null >"$T" 2>&1
 info "$(cat "$T")"
@@ -291,6 +298,8 @@ if echo "$out" | grep -q boxes && ! echo "$out" | grep -q compose; then pass "21
 out=$(slice 22)
 if echo "$out" | grep -q '^Lunch on Friday$' && echo "$out" | grep -q /subject && ! echo "$out" | grep -q draft-reply; then pass "22 a message read through the read-only view, no draft-reply"; else fail "22 read-only message: $out"; fi
 if [[ "$(slice 23 | grep -c "cannot open\|does not exist\|not found\|permission denied")" -ge 3 ]]; then pass "23 compose, draft-reply and ctl refused through the read-only view"; else fail "23 read-only refusals: $(slice 23)"; fi
+expect 40 "the account Settings keeps, connected by mailconnect" '^connected'
+expect 41 "with none kept, nothing is done or said" '^quiet$'
 expect 24 "search through the read-only view" "^101$"
 out=$(slice 25)
 if echo "$out" | grep -q '/mnt/mail/ctl' && echo "$out" | grep -q compose; then pass "25 the full view still has ctl and compose"; else fail "25 full view: $out"; fi

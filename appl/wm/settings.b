@@ -831,9 +831,15 @@ panelmessaging()
 {
 	# the buttons first: the list of sources grows with each one
 	# registered (calendar's at boot), and would move them
+	hdr("msgm", "Mail");
+	lbl("msgc", "First the password: in the Keyring app, Add Email Account, with the same incoming server.");
+	conf := readfile1(EMAILCONF);
+	lbl("msgsl", "Incoming mail server (imap.example.com):");
+	entryrow("msgsrv", confval(conf, "server"));
+	lbl("msgol", "Outgoing mail server (smtp.example.com):");
+	entryrow("msgsmtp", confval(conf, "smtpserver"));
+	btn("msgr", "Save and connect", "msgregister");
 	btn("msge", "Edit Email Account", "msgedit");
-	btn("msgr", "Register Email Now", "msgregister");
-	lbl("msgc", "Credentials: add an Email Account in the Keyring app.");
 	hdr("msgh", "Registered sources:");
 	lbl("msgs", readmsgstatus());
 }
@@ -2102,8 +2108,8 @@ handleaction(a: string)
 	"profile" =>
 		openineditor("/lib/sh/profile", 0);
 		flashstatus("restart required for profile changes");
-	"msgedit" =>	openineditor("/lib/veltro/sources/email.conf", 1);
-	"msgregister" =>	doregisteremail();
+	"msgedit" =>	openineditor(EMAILCONF, 1);
+	"msgregister" =>	domail();
 	"auditenable" =>	doauditenable();
 	"auditdisable" =>	doauditdisable();
 	"auditck" =>	doauditck();
@@ -2863,11 +2869,81 @@ readmsgstatus(): string
 # Register the email source live from /lib/veltro/sources/email.conf — the same
 # line boot replays at startup. Credentials come from the keyring Email Account;
 # a missing-creds register fails softly and is reported in the status bar.
+EMAILCONF: con "/lib/veltro/sources/email.conf";
+
+# the value of key in "key=value ..."
+confval(conf, key: string): string
+{
+	(nil, l) := sys->tokenize(conf, " \t\r\n");
+	for(; l != nil; l = tl l)
+		if(len hd l > len key && (hd l)[0:len key + 1] == key + "=")
+			return (hd l)[len key + 1:];
+	return "";
+}
+
+# a host, or host!port: it becomes a word of a file and of two ctl lines
+mailserver(s: string): int
+{
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		   c == '.' || c == '-' || c == '!' || c == ':'))
+			return 0;
+	}
+	return len s > 0;
+}
+
+# The two servers kept in email.conf, where a session finds them at its
+# start (/lib/sh/mailconnect); then the account is made a source of
+# messages (msg9p) and connected for reading (mail9p).
+domail()
+{
+	server := strip(eget(".content.msgsrv"));
+	smtp := strip(eget(".content.msgsmtp"));
+	if(!mailserver(server)) {
+		flashstatus("the incoming mail server is a name like imap.example.com");
+		return;
+	}
+	if(smtp != "" && !mailserver(smtp)) {
+		flashstatus("the outgoing mail server is a name like smtp.example.com");
+		return;
+	}
+	# anything else in the file (folder=) stays
+	conf := "server=" + server;
+	if(smtp != "")
+		conf += " smtpserver=" + smtp;
+	(nil, l) := sys->tokenize(readfile1(EMAILCONF), " \t\r\n");
+	for(; l != nil; l = tl l)
+		if(confval(hd l, "server") == "" && confval(hd l, "smtpserver") == "")
+			conf += " " + hd l;
+	if(sys->stat(EMAILCONF).t0 < 0 && mkfile(EMAILCONF) < 0) {
+		flashstatus(sys->sprint("cannot make %s: %r", EMAILCONF));
+		return;
+	}
+	fd := sys->open(EMAILCONF, Sys->OWRITE|Sys->OTRUNC);
+	if(fd == nil || sys->fprint(fd, "%s\n", conf) < 0) {
+		flashstatus(sys->sprint("cannot write %s: %r", EMAILCONF));
+		return;
+	}
+	fd = nil;
+	doregisteremail();
+	if(!texists("/mnt/mail/ctl"))
+		return;
+	twrite("/mnt/mail/ctl", "disconnect mail", Waitctl);	# there may be none
+	c := "connect mail " + server;
+	if(smtp != "")
+		c += " smtp=" + smtp;
+	if((e := twrite("/mnt/mail/ctl", c, Waitctl)) != nil)
+		flashstatus("saved; not connected: " + e);
+	else
+		flashstatus("mail connected");
+}
+
 doregisteremail()
 {
-	cfd := sys->open("/lib/veltro/sources/email.conf", Sys->OREAD);
+	cfd := sys->open(EMAILCONF, Sys->OREAD);
 	if(cfd == nil) {
-		flashstatus("no email.conf — use Edit Email Account first");
+		flashstatus("no mail server has been saved");
 		return;
 	}
 	cbuf := array[1024] of byte;

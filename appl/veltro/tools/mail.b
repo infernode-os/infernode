@@ -151,7 +151,7 @@ cmdaccounts(): string
 		return "error: " + err;
 	if(names == nil)
 		return "no mail accounts configured\n" +
-			"(add one in the Keyring app, then connect it via /mnt/mail/ctl)";
+			"(the user adds one: its password in the Keyring app, Add Email Account; then its servers in Settings, Messaging, Save and connect)";
 	out := "";
 	for(; names != nil; names = tl names) {
 		nm := hd names;
@@ -371,7 +371,7 @@ firstaccount(): (string, string)
 		return ("", "cannot read mail accounts: " + err);
 	if(names == nil)
 		return ("", "no mail accounts configured " +
-			"(add one in Keyring, then connect via /mnt/mail/ctl)");
+			"(the user adds one: its password in the Keyring app, Add Email Account; then its servers in Settings, Messaging, Save and connect)");
 	return (hd names, nil);
 }
 

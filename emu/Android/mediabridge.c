@@ -13,6 +13,7 @@
 #include "mediabridge.h"
 
 extern JavaVM *g_vm;	/* phonebridge.c */
+extern int	audio_playing(void);	/* audio-aaudio.c */
 
 static jclass	g_media_class;
 static jmethodID	g_media_ask;
@@ -148,7 +149,7 @@ mediabridge_volume(const char *stream, int how, int n, char *err, int errlen)
 int
 mediabridge_playing(char *err, int errlen)
 {
-	if(mediabridge_ask("playing", "", err, errlen) < 0)
+	if(mediabridge_ask("playing", audio_playing() ? "1" : "0", err, errlen) < 0)
 		return -1;
 	return err[0] == '1';
 }

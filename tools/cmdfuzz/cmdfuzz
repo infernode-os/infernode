@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+#
+# cmdfuzz -- the commands of section 1 that scripts, the boot and the agent's
+# tools rely on, run on random input and held to what their manual pages say.
+#
+#	cmdfuzz [-n count] [-s seed] [-b batch] [-j jobs] [-t secs] [-T secs]
+#		[-m modes] [-K kinds] [-G] [-k] [-q] [-l]
+#	cmdfuzz -x SEED:KIND	run one case again and show it
+#	cmdfuzz -r SEED:KIND	cut one down first
+#	cmdfuzz -c [-K kinds]	run the cases kept in cases/
+#
+# A case is a line for sh(1) in a directory of its own, made by a kind (-l
+# lists them) from one seed: the same seed and kind give the same case on any
+# host. Four families:
+#
+#	filters.py, sedmodel.py	the text filters: the output and the exit status
+#		against a model written from the manual page, regular expressions by
+#		rx.py's plain matcher
+#	archives.py	tar, gzip, uuencode: both ways against Python's libraries;
+#		damaged archives, and names that lead out of the directory
+#	shell.py	sh's own language, quoting, expr, test, sh-string
+#	hostile.py	damaged input for the readers: nothing dies or hangs
+#
+# A case fails when
+#
+#	differ	the output or status is not the model's, or the case's own
+#		check says what is wrong
+#	crash	a program died of an exception (Broken, or a status that is the
+#		Dis VM's and no "fail:")
+#	hang	it ran past the limit (-T)
+#
+# Cases run in batches, an emulator to a batch, one after another in its
+# shell; a batch that runs out of time or ends early runs again a case at a
+# time to find which. A failure is kept in $ROOT/tmp/cmdfuzz/fail/SEED-KIND/.
+#
+# A fault mended is kept as a case in cases/KIND, a line of comment saying what
+# was wrong and then fields, each value a Python literal:
+#	run	the line for sh(1)
+#	in	its standard input; file NAME, another file
+#	out	the output there must be; status, ok or fail
+#	err	what the diagnostics have in them
+# -G takes the kinds that have such a file: those whose faults are mended, which
+# CI runs on fixed seeds and which must all pass.
+#
+#	-n	cases (400); 0 for no end
+#	-s	first seed (the time)
+#	-S	stop after this many seconds
+#	-b	cases a batch (40)
+#	-j	batches at once (the CPUs)
+#	-t	seconds a batch may take (40)
+#	-T	seconds one case may take alone (8)
+#	-m	emu flags, ';'-separated ("-c1")
+#	-K	kinds, ','-separated; -name leaves one out
+#	-G	the kinds with a file in cases/
+#	-k	go on after a failure
+#
+# Exit status: 0 no failure, 1 a failure, 2 usage, 77 no emulator or no dis.
+#
+# Examples:
+#	tools/cmdfuzz/cmdfuzz -n 5000 -k
+#	tools/cmdfuzz/cmdfuzz -K sed,grep -S 60 -n 0 -k
+#	tools/cmdfuzz/cmdfuzz -r 1234:sed
+#
+
+import argparse
+import ast
+import atexit
+import collections
+import concurrent.futures
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import common  # noqa: E402
+import filters  # noqa: E402,F401
+import archives  # noqa: E402,F401
+import shell  # noqa: E402,F401
+import hostile  # noqa: E402,F401
+try:
+	import parsers  # noqa: E402,F401
+except ImportError:
+	pass
+
+WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
+# the VM's own exceptions, as sh gives them in a status or a dying Prog prints
+VMEXC = (r"array bounds error|dereference of nil|negative array size|zero divide|out of memory|module not loaded|"
+	r"alt send/recv on same chan|stack overflow|invalid math argument|illegal dis instruction|link typecheck|null list in|segmentation violation")
+CRASH = re.compile(r"Broken: |SEGV|BUS: addr|panic|sys: trap|^(sh: )?(%s)$" % VMEXC, re.M)
+
+Result = collections.namedtuple("Result", "out err status files")
+
+
+def make(seed, name):
+	# a string seeds random.Random by SHA-512, the same on every host
+	r = random.Random("%d %s" % (seed, name))
+	try:
+		return common.KINDS[name](r)
+	except common.Skip:
+		return None
+
+
+def pick(seed, kinds):
+	return kinds[seed % len(kinds)]
+
+
+def put(d, c):
+	os.makedirs(d)
+	for n, b in c.files.items():
+		p = os.path.join(d, n)
+		if b is None:
+			os.makedirs(p, exist_ok=True)
+			continue
+		os.makedirs(os.path.dirname(p), exist_ok=True)
+		with open(p, "wb") as f:
+			f.write(b)
+
+
+def gather(d):
+	fs = {}
+	for top, _, names in os.walk(d):
+		for n in names:
+			p = os.path.join(top, n)
+			if os.path.islink(p) or os.path.getsize(p) > 50000000:
+				continue
+			try:
+				with open(p, "rb") as f:
+					fs[os.path.relpath(p, d)] = f.read()
+			except OSError:
+				pass
+	return fs
+
+
+def run(emu, mode, cases, wd, timeout):
+	"""key -> Result, or None for one that was not finished"""
+	shutil.rmtree(wd, ignore_errors=True)
+	os.makedirs(wd)
+	iwd = "/" + os.path.relpath(wd, ROOT)
+	ls = []
+	for i, (_, c) in enumerate(cases):
+		put(os.path.join(wd, "c%d" % i), c)
+		with open(os.path.join(wd, "s%d" % i), "w", encoding="utf-8", newline="\n") as f:
+			f.write(c.line + "\n")
+		# each in a shell of its own, so nothing one defines or loads is the next's
+		ls.append("cd %s/c%d; sh ../s%d < in > ../o%d >[2] ../e%d; echo -n $status > ../t; mv ../t ../st%d" % ((iwd,) + (i,) * 5))
+	ls.append("echo halt > /dev/sysctl")
+	with open(os.path.join(wd, "run"), "w") as f:
+		f.write("\n".join(ls) + "\n")
+	p = subprocess.Popen([emu] + mode.split() + ["-r" + ROOT, "/dis/sh.dis", iwd + "/run"],
+		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+	try:
+		o, _ = p.communicate(timeout=timeout)
+	except subprocess.TimeoutExpired:
+		os.killpg(p.pid, signal.SIGKILL)
+		o, _ = p.communicate()
+	try:
+		os.killpg(p.pid, signal.SIGKILL)
+	except OSError:
+		pass
+
+	def rd(n):
+		try:
+			with open(os.path.join(wd, n), "rb") as f:
+				return f.read()
+		except OSError:
+			return None
+	res = {}
+	for i, (key, _) in enumerate(cases):
+		st = rd("st%d" % i)
+		if st is None:
+			res[key] = None
+			continue
+		res[key] = Result(rd("o%d" % i) or b"", (rd("e%d" % i) or b""), st.decode("utf-8", "replace"), gather(os.path.join(wd, "c%d" % i)))
+	if len(cases) == 1 and res[cases[0][0]] is None and p.returncode not in (-signal.SIGKILL,):
+		# emu itself ended
+		res[cases[0][0]] = Result(b"", b"panic: emu ended: " + (o or b""), "emu", {})
+	# a dying Prog prints on the emulator's console, not the case's err
+	if len(cases) == 1 and o and res[cases[0][0]] is not None:
+		x = res[cases[0][0]]
+		res[cases[0][0]] = x._replace(err=x.err + o)
+	return res, o or b""
+
+
+def judge(c, x):
+	"""(kind of failure, what) or None"""
+	if x is None:
+		return "hang", ""
+	e = x.err.decode("utf-8", "replace")
+	m = CRASH.search(e) or CRASH.search(x.status)
+	if m:
+		return "crash", (e.strip().split("\n") or [""])[0][:200] + " / " + x.status[:100]
+	if c.want is not None and x.out != c.want:
+		return "differ", "output"
+	if c.ok is not None and c.ok != (x.status == ""):
+		return "differ", "status %r, wanted %s" % (x.status[:100], "none" if c.ok else "one")
+	if c.check is not None:
+		try:
+			w = c.check(x)
+		except Exception as ex:
+			w = "the output could not be read: %r" % ex
+		if w:
+			return "differ", w[:600]
+	return None
+
+
+def show(b, n=1500):
+	s = b.decode("utf-8", "backslashreplace") if isinstance(b, bytes) else str(b)
+	return s[:n] + ("..." if len(s) > n else "")
+
+
+def report(key, c, x, why):
+	l = ["%s:%s %s: %s" % (key[0], key[1], why[0], why[1]), "  line   " + show(c.line).replace("\n", "\n         ")]
+	for n, b in c.files.items():
+		if b:
+			l.append("  %-6s %s" % (n, show(repr(b)[2:-1], 300)))
+	if c.want is not None:
+		l.append("  want   " + show(repr(c.want)[2:-1], 400))
+	if x is not None:
+		l.append("  got    " + show(repr(x.out)[2:-1], 400))
+		l.append("  status %r  err %s" % (x.status[:200], show(repr(re.sub(rb"fs: fsqid.*\n", b"", x.err))[2:-1], 300)))
+	return "\n".join(l)
+
+
+def keep(key, c, x, why):
+	d = os.path.join(WORK, "fail", "%d-%s" % key)
+	shutil.rmtree(d, ignore_errors=True)
+	put(os.path.join(d, "files"), c)
+	with open(os.path.join(d, "report"), "w", encoding="utf-8", errors="backslashreplace") as f:
+		f.write(report(key, c, x, why) + "\n")
+
+
+def fuzz(a, emu, kinds, modes):
+	seed0 = a.s if a.s is not None else int(time.time()) % 1000000000
+	mine = os.path.join(WORK, "run%d" % os.getpid())
+	os.makedirs(mine)
+	if len([d for d in os.listdir(WORK) if d.startswith("run")]) == 1:
+		shutil.rmtree(os.path.join(WORK, "fail"), ignore_errors=True)
+	atexit.register(shutil.rmtree, mine, ignore_errors=True)
+	count = collections.Counter()
+	perkind = collections.defaultdict(collections.Counter)
+	t0 = time.time()
+
+	def batches():
+		s = seed0
+		while a.n == 0 or s < seed0 + a.n:
+			b = []
+			while len(b) < a.b and (a.n == 0 or s < seed0 + a.n):
+				k = pick(s, kinds)
+				c = make(s, k)
+				if c is None:
+					count["none"] += 1
+				else:
+					b.append(((s, k), c))
+				s += 1
+			if b:
+				yield b
+
+	def work(j, batch):
+		got = []
+		for m in modes:
+			wd = os.path.join(mine, "w%d" % j)
+			res, o = run(emu, m, batch, wd, a.t)
+			suspect = bool(CRASH.search(o.decode("utf-8", "replace")))
+			for key, c in batch:
+				x = res[key]
+				w = judge(c, x)
+				if x is None or w or suspect:
+					# alone: to say which hung or died, and that it does so again
+					r1, _ = run(emu, m, [(key, c)], wd + "x", a.T)
+					x = r1[key]
+					w = judge(c, x)
+				got.append((key, c, x, w))
+		return got
+
+	stop = False
+	failed = 0
+	with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
+		it, free, slot, pend = batches(), list(range(a.j)), {}, set()
+		while True:
+			while free and not stop:
+				if a.S and time.time() - t0 > a.S:
+					stop = True
+					break
+				b = next(it, None)
+				if b is None:
+					break
+				j = free.pop()
+				f = ex.submit(work, j, b)
+				slot[f] = j
+				pend.add(f)
+			if not pend:
+				break
+			fin, pend = concurrent.futures.wait(pend, return_when=concurrent.futures.FIRST_COMPLETED)
+			for f in fin:
+				free.append(slot.pop(f))
+				for key, c, x, w in f.result():
+					r = w[0] if w else "pass"
+					count[r] += 1
+					perkind[key[1]][r] += 1
+					if w:
+						failed += 1
+						keep(key, c, x, w)
+						if perkind[key[1]].total() - perkind[key[1]]["pass"] <= a.show:
+							print("FAIL " + report(key, c, x, w), flush=True)
+						if not a.k:
+							stop = True
+	for k in sorted(perkind):
+		if not a.q or len(perkind[k]) > 1 or "pass" not in perkind[k]:
+			print("  %-10s %s" % (k, ", ".join("%d %s" % (v, n) for n, v in perkind[k].most_common())))
+	print("cmdfuzz: seeds %d.. in %.0fs: %s" % (seed0, time.time() - t0, ", ".join("%d %s" % (v, k) for k, v in count.most_common())))
+	return 1 if failed else 0
+
+
+def one(a, emu, spec, mode):
+	s, k = spec.split(":")
+	key = (int(s), k)
+	c = make(*key)
+	if c is None:
+		print("cmdfuzz: that seed makes no case")
+		return 2
+	wd = os.path.join(WORK, "one%d" % os.getpid())
+
+	def try_(c):
+		x = run(emu, mode, [(key, c)], wd, a.T)[0][key]
+		return x, judge(c, x)
+	x, w = try_(c)
+	if a.r and w and c.remake:
+		again = True
+		while again:
+			again = False
+			for n in list(c.files):
+				ls = c.files[n].split(b"\n")
+				i = 0
+				while i < len(ls) and len(ls) > 1:
+					f = dict(c.files)
+					f[n] = b"\n".join(ls[:i] + ls[i + 1:])
+					try:
+						d = common.Case(c.line, f, remake=c.remake)
+					except Exception:
+						i += 1
+						continue
+					y, v = try_(d)
+					if v and v[0] == w[0]:
+						c, x, w, ls, again = d, y, v, f[n].split(b"\n"), True
+					else:
+						i += 1
+	shutil.rmtree(wd, ignore_errors=True)
+	print(report(key, c, x, w or ("pass", "")))
+	return 1 if w else 0
+
+
+def kept(name):
+	"""the cases of cases/name: (line number, Case)"""
+	got, cur, line, why = [], None, 0, ""
+
+	def done():
+		if cur:
+			want, err = cur.get("out"), cur.get("err")
+			got.append((line, common.Case(cur["run"], cur["files"], want, {"ok": True, "fail": False}.get(cur.get("status")),
+				check=(lambda x, err=err: None if err in x.err.decode("utf-8", "replace") else "the diagnostics have no %r" % err) if err else None)))
+	with open(os.path.join(HERE, "cases", name), encoding="utf-8") as f:
+		for n, l in enumerate(f, 1):
+			l = l.rstrip("\n")
+			if not l or l.startswith("#"):
+				continue
+			k, v = l.split("\t", 1)
+			v = v if k == "status" else ast.literal_eval(v)
+			if k == "run":
+				done()
+				cur, line = {"files": {}, "run": v}, n
+			elif k == "in" or k.startswith("file "):
+				cur["files"][k.split(" ", 1)[-1]] = v.encode() if isinstance(v, str) else v
+			elif k == "out":
+				cur[k] = v.encode() if isinstance(v, str) else v
+			elif k in ("status", "err"):
+				cur[k] = v
+			else:
+				raise ValueError("cases/%s:%d: %s?" % (name, n, k))
+	done()
+	return got
+
+
+def keeps(a, emu, names, modes):
+	bad = n = 0
+	wd = os.path.join(WORK, "cases%d" % os.getpid())
+	all_ = [((l, k), c) for k in names for l, c in kept(k)]
+	for m in modes:
+		for i in range(0, len(all_), a.b):
+			b = all_[i:i + a.b]
+			res, _ = run(emu, m, b, wd, a.t)
+			for key, c in b:
+				x = res[key]
+				if x is None or judge(c, x):
+					x = run(emu, m, [(key, c)], wd, a.T)[0][key]
+				w = judge(c, x)
+				n += 1
+				if w:
+					bad += 1
+					print("FAIL cases/%s:%d (%s): %s" % (key[1], key[0], m, report(key, c, x, w)))
+	shutil.rmtree(wd, ignore_errors=True)
+	print("cmdfuzz: %d cases kept, %d failed" % (n, bad))
+	return 1 if bad else 0
+
+
+def main():
+	ap = argparse.ArgumentParser(add_help=False)
+	ap.add_argument("-n", type=int, default=400)
+	ap.add_argument("-s", type=int)
+	ap.add_argument("-S", type=float, default=0)
+	ap.add_argument("-b", type=int, default=40)
+	ap.add_argument("-j", type=int, default=os.cpu_count() or 2)
+	ap.add_argument("-t", type=float, default=40)
+	ap.add_argument("-T", type=float, default=8)
+	ap.add_argument("-m", default="-c1")
+	ap.add_argument("-K", default="")
+	ap.add_argument("-k", action="store_true")
+	ap.add_argument("-q", action="store_true")
+	ap.add_argument("-l", action="store_true")
+	ap.add_argument("-c", action="store_true")
+	ap.add_argument("-G", action="store_true")
+	ap.add_argument("-x")
+	ap.add_argument("-r")
+	ap.add_argument("--show", type=int, default=3)
+	ap.add_argument("--emu")
+	ap.add_argument("-h", "--help", action="store_true")
+	a = ap.parse_args()
+	if a.help:
+		with open(os.path.abspath(__file__)) as f:
+			for l in f.read().split("\n")[2:]:
+				if not l.startswith("#"):
+					break
+				print(l[2:])
+		return 0
+	if a.l:
+		for k, f in common.KINDS.items():
+			print("%-10s %s" % (k, " ".join((f.__doc__ or "its manual page's model").split())))
+		return 0
+	have = sorted(os.listdir(os.path.join(HERE, "cases")))
+	kinds = [k for k in a.K.split(",") if k and k[0] != "-"] or (have if a.c or a.G else list(common.KINDS))
+	kinds = [k for k in kinds if "-" + k not in a.K.split(",")]
+	for k in kinds:
+		if k not in common.KINDS:
+			print("cmdfuzz: no kind %s" % k, file=sys.stderr)
+			return 2
+	sysname = {"Darwin": "MacOSX", "Windows": "Nt"}.get(os.uname().sysname if hasattr(os, "uname") else "Windows", "Linux")
+	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", sysname, "o.emu")
+	if not os.access(emu, os.X_OK) or not os.path.exists(os.path.join(ROOT, "dis", "sed.dis")):
+		print("cmdfuzz: SKIP: no emulator at %s, or dis not built" % emu)
+		return 77
+	modes = [m.strip() for m in a.m.split(";") if m.strip()]
+	if a.c:
+		return keeps(a, emu, [k for k in kinds if k in have], modes)
+	if a.x or a.r:
+		return one(a, emu, a.x or a.r, modes[0])
+	return fuzz(a, emu, kinds, modes)
+
+
+if __name__ == "__main__":
+	sys.exit(main())

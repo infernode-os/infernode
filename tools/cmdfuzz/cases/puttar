@@ -1,0 +1,3 @@
+# the last 10K kept bytes of the one before, after the archive's end
+run	"load std; for i in `{seq 1 1280} {echo QQQQQQQ} > f; puttar f | tr -cd Q | wc -b"
+out	"   8960\n"

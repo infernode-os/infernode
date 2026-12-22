@@ -1,0 +1,14 @@
+# a line's own newline is no character of it: [^a] matched it
+run	"grep '[^a]'"
+in	"aaa\n"
+out	""
+status	fail
+# the last line, with no newline: its last character was not looked at, and it was written without one
+run	"grep 'oo$'"
+in	"foo"
+out	"foo\n"
+status	ok
+run	"grep o f1 f2"
+file f1	"foo"
+file f2	"boo\n"
+out	"f1: foo\nf2: boo\n"

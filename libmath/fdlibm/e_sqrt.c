@@ -85,7 +85,79 @@
 
 static	const double	one	= 1.0, tiny=1.0e-300;
 
+/*
+ * Where the processor has a square root of doubles, it is used: it is
+ * IEEE 754's, correctly rounded, so the answer is the one the code
+ * below works out bit by bit, and raises the same flags (invalid for
+ * a negative number, inexact), at a hundredth of the cost.  The code
+ * below took 80 to 370 ns a call on an x86-64; a loop over a million
+ * numbers that takes each one's root (an optimiser's step over a
+ * network's weights, for one) spent nearly all its time here.
+ * Written as the instruction, not as a call of the compiler's sqrt,
+ * which may become a call to a C library's sqrt a kernel has not got.
+ */
+#if defined(__GNUC__) && defined(__x86_64__)
+#define	HWSQRT
+static double
+hwsqrt(double x)
+{
+	double r;
+
+	__asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+	return r;
+}
+#elif defined(__GNUC__) && defined(__aarch64__)
+#define	HWSQRT
+static double
+hwsqrt(double x)
+{
+	double r;
+
+	__asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x));
+	return r;
+}
+#elif defined(__GNUC__) && defined(__riscv) && defined(__riscv_flen) && __riscv_flen >= 64
+#define	HWSQRT
+static double
+hwsqrt(double x)
+{
+	double r;
+
+	__asm__("fsqrt.d %0, %1" : "=f"(r) : "f"(x));
+	return r;
+}
+#elif defined(_MSC_VER) && defined(_M_X64)
+#include <emmintrin.h>
+#define	HWSQRT
+static double
+hwsqrt(double x)
+{
+	__m128d v;
+
+	v = _mm_set_sd(x);
+	return _mm_cvtsd_f64(_mm_sqrt_sd(v, v));
+}
+#endif
+
+#ifdef HWSQRT
+static double softsqrt(double);
+
 	double __ieee754_sqrt(double x)
+{
+	return hwsqrt(x);
+}
+
+/* kept for the test that sets the two side by side */
+	double __ieee754_softsqrt(double x)
+{
+	return softsqrt(x);
+}
+
+static double
+softsqrt(double x)
+#else
+	double __ieee754_sqrt(double x)
+#endif
 {
 	double z;
 	int 	sign = (int)0x80000000; 

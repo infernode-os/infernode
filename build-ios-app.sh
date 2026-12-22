@@ -29,15 +29,28 @@
 #   ./build-sdl3-ios.sh           # once, for the GUI
 #   ./build-ios-app.sh --gui      # GUI: build, install, launch, screenshot
 #
+# App Store (build-ios-appstore.sh): --stage builds libemu and stages the
+# bundle's root, root-exec and Info.plist under iOS/arm64/appbundle/ for
+# the xcodegen target in project.yml, then stops: Xcode compiles, links,
+# signs and archives. Nothing is installed.
+#   IOSSDK=iphoneos ./build-ios-app.sh --gui --stage
+#
 
 set -eu
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export ROOT
-export PATH="$ROOT/MacOSX/arm64/bin:$PATH"
+# The host tools (mk, limbo) are built for the Mac this runs on: an
+# Apple silicon or an Intel Mac both cross-build the arm64 iOS app.
+# macOS's bash 3.2 can't parse a case pattern's ")" inside $(...), so use if.
+if [ -z "${HOSTOBJ:-}" ]; then
+	if [ "$(uname -m)" = x86_64 ]; then HOSTOBJ=amd64; else HOSTOBJ=arm64; fi
+fi
+HOSTBIN="$ROOT/MacOSX/$HOSTOBJ/bin"
+export PATH="$HOSTBIN:$PATH"
 
 IOSSDK=${IOSSDK:-iphonesimulator}
-IOSMIN=${IOSMIN:-14.0}
+IOSMIN=${IOSMIN:-15.0}
 # IOS_BUNDLE_ID: the app under another id (and IOS_APP_NAME, another
 # name), beside the one a phone already has: a test build that does not
 # take the place of its owner's InferNode.  On a device it is signed
@@ -47,10 +60,12 @@ APPDIR="$ROOT/iOS/arm64/InferNode.app"
 
 VERIFY=0
 GUI=0
+STAGE=0
 for arg in "$@"; do
 	case "$arg" in
 		--verify) VERIFY=1 ;;
 		--gui) GUI=1 ;;
+		--stage) STAGE=1 ;;	# libemu + staged root for project.yml, then stop
 		--device) IOSSDK=iphoneos ;;	# real hardware (signed); else simulator
 		*) echo "unknown arg: $arg" >&2; exit 1 ;;
 	esac
@@ -148,6 +163,63 @@ mk -f mkfile-g IOSSDK="$IOSSDK" IOSTRIPLE="$IOSTRIPLE" IOSMIN="$IOSMIN" \
 	EMUOPTIONS=-DEMU_NO_MAIN libemu >/dev/null || {
 		echo "ERROR: libemu.a build failed" >&2; exit 1; }
 
+# --- stage for Xcode (--stage) -----------------------------------------
+# What the xcodegen target in project.yml bundles: the Inferno root, the
+# list of files that need their execute bits back, and Info.plist (this
+# directory's, less the keys that name the simulator; Xcode writes the
+# platform, SDK and DT* keys itself and takes the version and build
+# number from MARKETING_VERSION and CURRENT_PROJECT_VERSION).
+STAGEDIR="$ROOT/iOS/arm64/appbundle"
+stage_root() {	# $1 = the directory to hold root/ and root-exec
+	mkdir -p "$1/root"
+	for d in $STAGE_DIRS; do
+		[ -d "$ROOT/$d" ] && cp -R "$ROOT/$d" "$1/root/$d"
+	done
+	# No model and no voice is shipped: what the builder fetched for itself
+	# (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
+	# fetches theirs from Settings > Speech, as on Android.
+	rm -f "$1"/root/lib/speech/models/*.bin "$1"/root/lib/speech/models/.*.part 2>/dev/null || true
+	rm -f "$1"/root/lib/speech/models/*.onnx "$1"/root/lib/speech/models/*.decoder \
+		"$1"/root/lib/speech/models/*.joiner "$1"/root/lib/speech/models/*.tokens 2>/dev/null || true
+	rm -rf "$1"/root/lib/speech/voices
+	# Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
+	# /mnt). macOS gets these from the full repo it boots from; the bundle
+	# must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail
+	# and the GUI never comes up. Empty is fine — they're mounted/written over.
+	for d in n tmp usr mnt; do
+		mkdir -p "$1/root/$d"
+	done
+	# and the mount points beneath them (mnt/xenith, mnt/acme, n/client, ...):
+	# without /mnt/xenith, Xenith cannot mount its file system.
+	(cd "$ROOT" && find mnt n -type d) | while read -r d; do
+		mkdir -p "$1/root/$d"
+	done
+	# Installing the app clears the execute bits on every bundle file but the
+	# binary, and scripts the boot runs directly (lib/sh/plumbrules) then fail
+	# "not executable". List them; the app restores the bits on its copy.
+	(cd "$1/root" && find . -type f -perm -u+x | sed 's|^\./||') >"$1/root-exec"
+}
+if [ "$STAGE" -eq 1 ]; then
+	echo "=== staging $STAGEDIR (root: $STAGE_DIRS) ==="
+	rm -rf "$STAGEDIR"
+	stage_root "$STAGEDIR"
+	cp "$ROOT/emu/iOS/app/Info.plist" "$STAGEDIR/Info.plist"
+	# UIDeviceFamily comes from TARGETED_DEVICE_FAMILY in project.yml.
+	for k in CFBundleSupportedPlatforms DTPlatformName MinimumOSVersion UIDeviceFamily; do
+		/usr/libexec/PlistBuddy -c "Delete :$k" "$STAGEDIR/Info.plist" >/dev/null 2>&1 || true
+	done
+	/usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable $(EXECUTABLE_NAME)' \
+		-c 'Set :CFBundleShortVersionString $(MARKETING_VERSION)' \
+		-c 'Set :CFBundleVersion $(CURRENT_PROJECT_VERSION)' "$STAGEDIR/Info.plist"
+	# With our own Info.plist, Xcode does not add the asset catalog's icon
+	# name, and App Store validation rejects a bundle without it.
+	/usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$STAGEDIR/Info.plist" >/dev/null 2>&1 || true
+	/usr/libexec/PlistBuddy -c 'Add :CFBundleIconName string AppIcon' "$STAGEDIR/Info.plist"
+	plutil -lint "$STAGEDIR/Info.plist"
+	echo "staged: $STAGEDIR ($(du -sh "$STAGEDIR" | cut -f1)); now xcodegen generate + xcodebuild archive"
+	exit 0
+fi
+
 # --- 2. compile the app entry point ------------------------------------
 echo "=== compiling $APPSRC ==="
 cd "$ROOT/emu/iOS/app"
@@ -181,6 +253,7 @@ mkdir -p "$APPDIR"
 # --- 4. assemble the bundle --------------------------------------------
 echo "=== assembling $APPDIR (root: $STAGE_DIRS) ==="
 cp "$ROOT/emu/iOS/app/Info.plist" "$APPDIR/Info.plist"
+cp "$ROOT/emu/iOS/app/PrivacyInfo.xcprivacy" "$APPDIR/PrivacyInfo.xcprivacy"
 if [ "$BUNDLE_ID" != os.infernode.ios ]; then
 	/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APPDIR/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${IOS_APP_NAME:-InferNode test}" "$APPDIR/Info.plist"
@@ -211,17 +284,7 @@ fi
 # Stage the Inferno root the app boots from (<App>.app/root). dis/ is the
 # runtime (emuinit, sh, modules); tests/ has the compiled *_test.dis;
 # lib/ carries the shell profile + lucifer boot; fonts/ feeds the GUI.
-mkdir -p "$APPDIR/root"
-for d in $STAGE_DIRS; do
-	[ -d "$ROOT/$d" ] && cp -R "$ROOT/$d" "$APPDIR/root/$d"
-done
-# No model and no voice is shipped: what the builder fetched for itself
-# (tools/speech-models.sh, speechmodel(1)) stays here.  The iPhone's user
-# fetches theirs from Settings > Speech, as on Android.
-rm -f "$APPDIR"/root/lib/speech/models/*.bin "$APPDIR"/root/lib/speech/models/.*.part 2>/dev/null || true
-rm -f "$APPDIR"/root/lib/speech/models/*.onnx "$APPDIR"/root/lib/speech/models/*.decoder \
-	"$APPDIR"/root/lib/speech/models/*.joiner "$APPDIR"/root/lib/speech/models/*.tokens 2>/dev/null || true
-rm -rf "$APPDIR"/root/lib/speech/voices
+stage_root "$APPDIR"
 # ONNX Runtime, for the speech engine's onnx voices and recogniser: the
 # framework inside the app, which the engine opens at first use.
 if [ -n "$ONNX_FRAMEWORK" ]; then
@@ -240,22 +303,6 @@ if [ -n "${IOS_RIG_HOOK:-}" ] && [ -f "$IOS_RIG_HOOK" ] && [ -n "${IOS_RIG_ADDR:
 		mv "$APPDIR/root/lib/lucifer/boot-mobile.sh.new" "$APPDIR/root/lib/lucifer/boot-mobile.sh"
 	echo "    a rig's hook is in this app ($IOS_RIG_ADDR): a test build"
 fi
-# Mountpoint dirs the boot mounts/binds onto (/n via mntgen, /tmp, /usr,
-# /mnt). macOS gets these from the full repo it boots from; the bundle
-# must supply them or `mount {mntgen} /n` (and the /usr,/tmp binds) fail
-# and the GUI never comes up. Empty is fine — they're mounted/written over.
-for d in n tmp usr mnt; do
-	mkdir -p "$APPDIR/root/$d"
-done
-# and the mount points beneath them (mnt/xenith, mnt/acme, n/client, ...):
-# without /mnt/xenith, Xenith cannot mount its file system.
-(cd "$ROOT" && find mnt n -type d) | while read -r d; do
-	mkdir -p "$APPDIR/root/$d"
-done
-# Installing the app clears the execute bits on every bundle file but the
-# binary, and scripts the boot runs directly (lib/sh/plumbrules) then fail
-# "not executable". List them; the app restores the bits on its copy.
-(cd "$APPDIR/root" && find . -type f -perm -u+x | sed 's|^\./||') >"$APPDIR/root-exec"
 
 # --- 5. codesign -------------------------------------------------------
 # Simulator: ad-hoc (no identity). Device: real Apple Development cert +

@@ -1,0 +1,5 @@
+# an archive that ends within a file: gettar said nothing, lstar did not end
+run	"puttar f | read 700 | lstar"
+file f	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+status	fail
+err	"archive ends within"

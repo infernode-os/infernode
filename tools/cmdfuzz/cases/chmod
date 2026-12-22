@@ -1,0 +1,6 @@
+# bits past the permissions, which took them all away
+run	"load std; echo > f; chmod 644 f; if {chmod 1000 f} {echo yes} {echo no}; ls -l f | sed 's/ .*//'"
+out	"no\n--rw-r--r--\n"
+# what is not there
+run	"load std; if {chmod 644 nofile} {echo yes} {echo no}"
+out	"no\n"

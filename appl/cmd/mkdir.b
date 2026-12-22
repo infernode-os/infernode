@@ -48,14 +48,26 @@ mkpath(dir: string): int
 {
 	(nil, flds) := sys->tokenize(dir, "/");
 	s := "";
-	if(dir != "" && dir[0] != '/')
+	if(dir != "" && dir[0] != '/'){
 		s = ".";
+		if(dir[0] == '#'){	# a device's
+			s = hd flds;
+			flds = tl flds;
+		}
+	}
 	for(; flds != nil; flds = tl flds){
 		s += "/"+hd flds;
 		(ok, d) := sys->stat(s);
 		if(ok < 0){
-			if(mkdir(s) < 0)
-				return -1;
+			fd := sys->create(s, Sys->OREAD, Sys->DMDIR + 8r777);
+			if(fd == nil){
+				e := sys->sprint("%r");
+				(ok, d) = sys->stat(s);	# another may just have made it
+				if(ok < 0 || (d.mode & Sys->DMDIR) == 0){
+					sys->fprint(stderr, "mkdir: can't create %s: %s\n", s, e);
+					return -1;
+				}
+			}
 		}else if((d.mode & Sys->DMDIR) == 0){
 			sys->fprint(stderr, "mkdir: can't create %s: %s not a directory\n", dir, s);
 			return -1;

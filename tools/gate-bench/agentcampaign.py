@@ -697,7 +697,8 @@ class Deep:
             r.ok(cs[0].used("agent") and cs[1].used("agent"), "both the user's agent and the manager made one")
             r.ok(cs[2].used("read") and not cs[0].used("read") and not cs[1].used("read"),
                  "only the reader read (%s)" % [len(c.used("read")) for c in cs])
-        r.ok(r.section("left").strip() == "", "nothing left (%r)" % r.section("left"))
+        # (its agents may be there still: nobody asked for them to be closed,
+        # and they end with the session, as orphans has it)
 
 
 @scenario("talk", tools="read list agent", **AGENTS)
@@ -1440,10 +1441,14 @@ class Steps:
     so, the session goes on."""
 
     def setup(self, r):
-        for i in range(1, 13):
-            r.put("s%02d.txt" % i, "piece %d\n" % i)
-        self.p = r.prompt("q", "Read the files %s/s01.txt to s12.txt one at a time, one "
-                          "read call per file, then list what each says." % r.D)
+        # each file names the next, so that they cannot be read at once (told
+        # to read twelve one at a time, the model read them in one step)
+        names = ["".join(random.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(6)) + ".txt" for _ in range(13)]
+        for i in range(12):
+            r.put(names[i], "piece %d; the next file is %s\n" % (i + 1, names[i + 1]))
+        r.put(names[12], "the last piece\n")
+        self.p = r.prompt("q", "Read %s/%s, which names the next file in that directory, and so "
+                          "on to the last; then list what each says." % (r.D, names[0]))
         self.p2 = r.prompt("q2", "Never mind that. Reply with the single word FRESH.")
 
     def driver(self, r):

@@ -222,6 +222,10 @@ Agents with agents, 2026-12-22, claude-gate: `agents`, `deep`, `talk`,
 model at low effort, and `drift`'s was short: the model saw in 6 requests
 that the check could not pass, and said so.
 
+The others were run on the same tree, 31 of them: all pass, `steps` after
+its files were chained (told to read twelve one at a time, the model read
+them all in one step, and the limit counts steps). `gauntlet` was not run.
+
 They found, and what was done:
 
 - A cancel waited 147 s for two agents, which wrote 33,000 tokens after

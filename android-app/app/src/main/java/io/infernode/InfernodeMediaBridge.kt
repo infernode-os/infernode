@@ -15,6 +15,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
 import android.telecom.TelecomManager
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
@@ -41,8 +43,8 @@ object InfernodeMediaBridge {
     private val worker by lazy { HandlerThread("inferno-media").also { it.start() } }
     private val handler by lazy { Handler(worker.looper) }
 
-    // the call's state, by the phone's audio: it needs no permission,
-    // and says nothing of who is calling, which is InfernodeCallScreen's
+    // the call's state (state, below); who is calling is
+    // InfernodeCallScreen's
     @Volatile private var callState = "idle"
     @Volatile private var callSince = 0L
     @Volatile private var caller = "-"
@@ -84,7 +86,53 @@ object InfernodeMediaBridge {
         appContext = ctx.applicationContext
         if (!first || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val a = am() ?: return
-        a.addOnModeChangedListener({ r -> handler.post(r) }) { mode -> callChanged(stateOf(mode)) }
+        a.addOnModeChangedListener({ r -> handler.post(r) }) { callChanged(state(a)) }
+        watchCalls()
+    }
+
+    private var watching: Any? = null
+
+    /** The telephone's own word on its calls, once it may be had. */
+    fun watchCalls() {
+        val ctx = appContext ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !mayAskTelephone(ctx)) return
+        handler.post {
+            if (watching != null) return@post
+            val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                override fun onCallStateChanged(state: Int) = callChanged(stateOfLine(state))
+            }
+            try {
+                ctx.getSystemService(TelephonyManager::class.java)
+                    ?.registerTelephonyCallback({ r -> handler.post(r) }, cb) ?: return@post
+                watching = cb
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "call state: ${e.message}")
+            }
+        }
+    }
+
+    private fun mayAskTelephone(ctx: Context) =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /*
+     * By the telephone if it may be asked; else by the phone's audio,
+     * which needs no permission but does not change for a call that
+     * rings in silence (the ringer off, or on vibrate).
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun state(a: AudioManager): String {
+        val ctx = appContext
+        if (ctx != null && mayAskTelephone(ctx))
+            ctx.getSystemService(TelephonyManager::class.java)?.let { return stateOfLine(it.callState) }
+        return stateOf(a.mode)
+    }
+
+    private fun stateOfLine(s: Int) = when (s) {
+        TelephonyManager.CALL_STATE_RINGING -> "ringing"
+        TelephonyManager.CALL_STATE_OFFHOOK -> "active"
+        else -> "idle"
     }
 
     private fun am() = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -215,7 +263,7 @@ object InfernodeMediaBridge {
         val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return "-no telephone"
         return when (verb) {
             "answer" -> {
-                if (stateOf(a.mode) != "ringing") return "-no call is ringing"
+                if (state(a) != "ringing") return "-no call is ringing"
                 tm.acceptRingingCall()
                 "+"
             }
@@ -270,7 +318,7 @@ object InfernodeMediaBridge {
     }
 
     private fun calls(a: AudioManager): String {
-        val s = stateOf(a.mode)
+        val s = state(a)
         if (s == "idle") return "+"
         val since = if (s == callState && callSince != 0L) iso(callSince) else "-"
         return "+$s\t$caller\t$since\t-\n"

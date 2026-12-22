@@ -288,6 +288,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CALL_PHONE,
             Manifest.permission.ANSWER_PHONE_CALLS,
+            Manifest.permission.READ_PHONE_STATE,   // whether a call rings
         ) + sms + arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -394,6 +395,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         }
         if (requestCode == REQ_RUNTIME_PERMS) {
             InfernodeService.refresh(this)
+            InfernodeMediaBridge.watchCalls()
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

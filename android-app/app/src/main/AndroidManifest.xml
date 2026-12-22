@@ -45,6 +45,9 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- /phone/phone's "answer" and "hangup" (InfernodeMediaBridge) -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- whether a call rings or is in hand: a phone on vibrate does not
+         say so by its audio (InfernodeMediaBridge.state) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- /phone/contacts (InfernodeContacts): asked for when it is first read -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- awake for an alarm of alarmfs(4) (/phone/ctl's "wake"); granted on install -->

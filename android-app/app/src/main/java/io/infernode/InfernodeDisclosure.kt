@@ -28,7 +28,7 @@ object InfernodeDisclosure {
         "• Your texts (SMS), only if you make InferNode your digital assistant " +
         "app: it sends the texts you ask it to and receives incoming texts so it " +
         "can act on them for you.\n\n" +
-        "• Phone calls that you ask it to place.\n\n" +
+        "• Phone calls that you ask it to place, answer or end, and whether one is ringing.\n\n" +
         "This data stays on your phone. It goes only to machines you have " +
         "authorised, and to an AI service only when you choose to use one. " +
         "You can change each permission in Settings at any time."

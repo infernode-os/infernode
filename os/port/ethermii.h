@@ -150,11 +150,14 @@ struct MiiPhy {
 };
 
 extern uint mii(Mii*, uint);
+extern MiiPhy* miiphy(Mii*, int);
 extern int miiane(MiiPhy*, int, int, int);
+extern int miianec45(MiiPhy*, int);
 extern int miimir(MiiPhy*, int);
 extern int miimiw(MiiPhy*, int, int);
 extern int miireset(MiiPhy*);
 extern int miistatus(MiiPhy*);
+extern int miistatusc45(MiiPhy*);
 extern int miimmdr(MiiPhy*, int, int);
 extern int miimmdw(MiiPhy*, int, int, int);
 

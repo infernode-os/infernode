@@ -208,8 +208,27 @@ if(x > 30000000000ULL) print("todfix %llud\n", x);
 	}
 }
 
+long
+tseconds(void)
+{
+	vlong x;
+	int i;
+
+	x = todget(nil);
+	x = x/TODFREQ;
+	i = x;
+	return i;
+}
+
 //  convert milliseconds to fast ticks
 //
+uvlong
+ms2fastticks(ulong ms)
+{
+	if(!tod.init)
+		todinit();
+	return (tod.hz*ms)/1000ULL;
+}
 
 /*
  *  convert nanoseconds to fast ticks

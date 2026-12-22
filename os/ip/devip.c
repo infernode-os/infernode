@@ -1368,6 +1368,16 @@ Fsproto(Fs *f, Proto *p)
 }
 
 /*
+ *  return true if this protocol is
+ *  built in
+ */
+int
+Fsbuiltinproto(Fs* f, uchar proto)
+{
+	return f->t2p[proto] != nil;
+}
+
+/*
  *  called with protocol locked
  */
 Conv*

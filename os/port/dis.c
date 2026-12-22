@@ -186,6 +186,12 @@ vmdump(void)
 	}
 }
 
+int
+vmcount(void)
+{
+	return nvms;
+}
+
 Vm*
 vmn(int n)
 {

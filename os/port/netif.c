@@ -632,6 +632,21 @@ hash(uchar *a, int len)
 	return sum%Nmhash;
 }
 
+int
+activemulti(Netif *nif, uchar *addr, int alen)
+{
+	Netaddr *hp;
+
+	for(hp = nif->mhash[hash(addr, alen)]; hp; hp = hp->hnext)
+		if(memcmp(addr, hp->addr, alen) == 0){
+			if(hp->ref)
+				return 1;
+			else
+				break;
+		}
+	return 0;
+}
+
 static int
 parseaddr(uchar *to, char *from, int alen)
 {

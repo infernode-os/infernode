@@ -276,6 +276,12 @@ mouseconsume(void)
 	return e;
 }
 
+Point
+mousexy(void)
+{
+	return Pt(mouse.v.x, mouse.v.y);
+}
+
 
 static Chan*
 pointerattach(char* spec)

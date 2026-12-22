@@ -129,6 +129,23 @@ timeradd(Timer *nt)
 
 
 void
+timerdel(Timer *dt)
+{
+	Timers *tt;
+	uvlong when;
+
+	ilock(&dt->l);
+	if(tt = dt->tt){
+		ilock(&tt->l);
+		when = tdel(dt);
+		if(when && tt == &timers[m->machno])
+			timerset(tt->head->twhen);
+		iunlock(&tt->l);
+	}
+	iunlock(&dt->l);
+}
+
+void
 hzclock(Ureg *ur)
 {
 	m->ticks++;
@@ -298,4 +315,31 @@ addclock0link(void (*f)(void), int ms)
 		timerset(when);
 	iunlock(&timers[0].l);
 	return nt;
+}
+
+/*
+ *  This tk2ms avoids overflows that the macro version is prone to.
+ *  It is a LOT slower so shouldn't be used if you're just converting
+ *  a delta.
+ */
+ulong
+tk2ms(ulong ticks)
+{
+	uvlong t, hz;
+
+	t = ticks;
+	hz = HZ;
+	t *= 1000L;
+	t = t/hz;
+	ticks = t;
+	return ticks;
+}
+
+ulong
+ms2tk(ulong ms)
+{
+	/* avoid overflows at the cost of precision */
+	if(ms >= 1000000000/HZ)
+		return (ms/1000)*HZ;
+	return (ms*HZ+500)/1000;
 }

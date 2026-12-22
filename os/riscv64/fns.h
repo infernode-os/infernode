@@ -63,6 +63,7 @@ void	sbiremotefencei(void);
 int	sbihartstart(ulong hartid, uintptr entry, uintptr opaque);
 int	sbihartstatus(ulong hartid);
 void	sbireset(int type);
+void	sbiputc(int);
 char*	sbidescribe(void);
 
 /* ../port/xalloc.c, which this kernel extends */
@@ -70,6 +71,7 @@ void	ixsummary(void);
 void*	xspanalloc(ulong, int, ulong);
 extern uintptr	xallocpref;
 void	xhole(uintptr, uintptr);
+int	xmerge(void*, void*);
 
 /* the clock: clock.c */
 void	clockinit(void);

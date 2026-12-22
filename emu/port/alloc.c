@@ -741,6 +741,18 @@ poolmax(Pool *p)
 	return size;
 }
 
+ulong
+poolmaxsize(void)
+{
+	int i;
+	ulong total;
+
+	total = 0;
+	for(i = 0; i < nelem(table.pool); i++)
+		total += table.pool[i].maxsize;
+	return total;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {

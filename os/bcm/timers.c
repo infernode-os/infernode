@@ -63,3 +63,20 @@ struct Armtimer
 
 /* volatile: Device memory, and adjacent stores must not be merged. */
 #define ARMTIMER	((volatile Armtimer*)(uintptr)ARMTIMERREGS)
+
+void
+armtimerset(int n)
+{
+	volatile Armtimer *tm;
+
+	tm = ARMTIMER;
+	if(n > 0){
+		tm->ctl |= TmrEnable|TmrIntEnable;
+		tm->load = n;
+	}else{
+		tm->load = 0;
+		tm->ctl &= ~(TmrEnable|TmrIntEnable);
+		tm->irqack = 1;
+	}
+	coherence();
+}

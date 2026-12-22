@@ -153,9 +153,26 @@ dmastop(int c)
 	DREG(c, Cs) = Int | End;
 }
 
+int
+dmaactive(int c)
+{
+	return (DREG(c, Cs) & Active) != 0;
+}
+
 /* which control block the channel is on, as the bus address it was given */
 u32int
 dmawhere(int c)
 {
 	return DREG(c, Conblkad);
+}
+
+void
+dmadisable(int c)
+{
+	if(c < 0 || c >= Nchan || chans[c].owner == nil)
+		return;
+	dmastop(c);
+	chans[c].intr = nil;
+	chans[c].arg = nil;
+	chans[c].owner = nil;
 }

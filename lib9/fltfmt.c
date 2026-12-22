@@ -313,3 +313,12 @@ _floatfmt(Fmt *fmt, double f)
 	_fmtcpy(fmt, s, strlen(s), strlen(s));
 	return 0;
 }
+
+int
+_efgfmt(Fmt *f)
+{
+	double d;
+
+	d = va_arg(f->args, double);
+	return _floatfmt(f, d);
+}

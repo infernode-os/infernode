@@ -36,6 +36,12 @@ enum
 	Imagexrgb8888	= 44,
 };
 
+int
+fbinit(Fbinfo *fb)
+{
+	return fbinitdisp(0, fb);
+}
+
 /*
  * Bring up one display's framebuffer.
  *

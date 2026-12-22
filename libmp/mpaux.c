@@ -38,6 +38,15 @@ mpint *mpzero = &_mpzero;
 static int mpmindigits = 33;
 
 // set minimum digit allocation
+void
+mpsetminbits(int n)
+{
+	if(n < 0)
+		sysfatal("mpsetminbits: n < 0");
+	if(n == 0)
+		n = 1;
+	mpmindigits = DIGITS(n);
+}
 
 // allocate an n bit 0'd number, or nil if there is no memory
 mpint*

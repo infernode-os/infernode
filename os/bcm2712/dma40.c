@@ -158,9 +158,26 @@ dmastop(int c)
 	DREG(c, Cs) = Int | End | Prot;
 }
 
+int
+dmaactive(int c)
+{
+	return (DREG(c, Cs) & Active) != 0;
+}
+
 /* which control block the channel is on, as the CB register holds it (address over 32) */
 u32int
 dmawhere(int c)
 {
 	return DREG(c, Cb);
+}
+
+void
+dmadisable(int c)
+{
+	if(c < Chan0 || c >= Nchan || chans[c].owner == nil)
+		return;
+	dmastop(c);
+	chans[c].intr = nil;
+	chans[c].arg = nil;
+	chans[c].owner = nil;
 }

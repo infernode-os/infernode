@@ -21,6 +21,7 @@
 ulong	miniconsinit(void);
 void	miniputc(int);
 int	minigetc(void);
+int	minitxidle(void);
 int	minitxrdy(void);
 
 /* uart.c: console policy over it */
@@ -38,6 +39,8 @@ void	gpioclaim(int, char*);
 int	dmaenable(int, void (*)(void*), void*, char*);
 void	dmastart(int, void*);
 void	dmastop(int);
+void	dmadisable(int);
+int	dmaactive(int);
 u32int	dmawhere(int);
 char*	gpioclaimed(int);
 
@@ -144,6 +147,7 @@ int	mboxfbvoff(u32int, u32int);
 int	mboxfbgetvoff(void);
 
 /* fb.c */
+int	fbinit(Fbinfo*);
 int	fbinitdisp(u32int, Fbinfo*);
 ulong	fbpixelkhz(int);	/* FWRTC: the clock fb.c set a display to, kHz; 0 if none */
 void	fbfill(Fbinfo*, u32int);

@@ -673,6 +673,18 @@ topbit(Bits b)
 	return -1;
 }
 
+static int
+lowbit(Bits b)
+{
+	int i, n;
+
+	n = b.n;
+	for(i = 0; i < n; i++)
+		if(b.b[i] != 0)
+			return (i<<BSHIFT)+lowb(b.b[i]);
+	return -1;
+}
+
 static void
 pbits(Bits b)
 {

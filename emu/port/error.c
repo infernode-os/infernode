@@ -117,3 +117,15 @@ waserr(void)
 	up->nerr++;
 	return up->estack[up->nerr-1];
 }
+
+void
+poperr(void)
+{
+	up->nerr--;
+}
+
+char*
+enverror(void)
+{
+	return up->env->errstr;
+}

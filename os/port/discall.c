@@ -146,6 +146,15 @@ libqlfree(void *l)
 	free(l);
 }
 
+vlong
+libseek(int fd, vlong off, int whence)
+{
+	release();
+	off = kseek(fd, off, whence);
+	acquire();
+	return off;
+}
+
 int
 libread(int fd, void *buf, int n)
 {

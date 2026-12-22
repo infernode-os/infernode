@@ -61,12 +61,33 @@ isdotdot(char *p)
 }
 
 void
+chandevreset(void)
+{
+	int i;
+
+	for(i=0; devtab[i] != nil; i++)
+		devtab[i]->reset();
+}
+
+void
 chandevinit(void)
 {
 	int i;
 
 	for(i=0; devtab[i] != nil; i++)
 		devtab[i]->init();
+}
+
+void
+chandevshutdown(void)
+{
+	int i;
+	
+	/* shutdown in reverse order */
+	for(i=0; devtab[i] != nil; i++)
+		;
+	for(i--; i >= 0; i--)
+		devtab[i]->shutdown();
 }
 
 /*

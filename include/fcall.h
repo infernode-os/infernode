@@ -135,6 +135,7 @@ uint	convD2M(Dir*, uchar*, uint);
 uint	sizeD2M(Dir*);
 
 int	fcallfmt(Fmt*);
+int	dirfmt(Fmt*);
 int	dirmodefmt(Fmt*);
 
 int	read9pmsg(int, void*, uint);

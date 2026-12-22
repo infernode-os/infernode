@@ -104,6 +104,7 @@ void	ixsummary(void);
 void*	xspanalloc(ulong, int, ulong);
 extern uintptr	xallocpref;	/* ../port/xalloc.c: holes at or above this are tried first */
 void	xhole(uintptr, uintptr);
+int	xmerge(void*, void*);
 
 /* clock.c */
 void	clockinit(void);
@@ -138,6 +139,7 @@ void	gicppienable(int);	/* a per-processor interrupt, for the calling core */
 void	gicedge(int);		/* a shared interrupt that is pulsed, not held: an MSI */
 void	gicintrprobe(void);	/* a boardintrprobe for a board with nothing better */
 void	intrsummary(void);
+void	armtimerset(int);
 void	usbdwclink(void);
 int	intrgpu(Ureg*);
 

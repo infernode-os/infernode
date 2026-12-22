@@ -1584,3 +1584,15 @@ qfull(Queue *q)
 {
 	return q->state & Qflow;
 }
+
+int
+qstate(Queue *q)
+{
+	return q->state;
+}
+
+int
+qclosed(Queue *q)
+{
+	return q->state & Qclosed;
+}

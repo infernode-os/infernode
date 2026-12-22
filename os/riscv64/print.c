@@ -44,6 +44,17 @@ _fmtunlock(void)
 }
 
 /*
+ * %e, %f and %g. Returning -1 makes dofmt emit its error marker rather
+ * than pretending to format a value it cannot.
+ */
+int
+_efgfmt(Fmt *f)
+{
+	USED(f);
+	return -1;
+}
+
+/*
  * %r -- the system error string. There is no error string mechanism yet
  * (that arrives with os/port's error.h and up->env), so report failure
  * rather than print something misleading.

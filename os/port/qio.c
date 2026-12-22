@@ -1604,6 +1604,12 @@ qfull(Queue *q)
 	return q->state & Qflow;
 }
 
+int
+qstate(Queue *q)
+{
+	return q->state;
+}
+
 void
 qdump(Queue *q)
 {

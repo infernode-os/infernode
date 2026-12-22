@@ -68,3 +68,17 @@ stderr(): ref Sys->FD
 {
 	return sys->fildes(2);
 }
+
+user(): string
+{
+	fd := sys->open("/dev/user", sys->OREAD);
+	if(fd == nil)
+		return "inferno";
+
+	buf := array[64] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "inferno";
+
+	return string buf[0:n];
+}

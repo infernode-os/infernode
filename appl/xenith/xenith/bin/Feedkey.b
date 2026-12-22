@@ -6,8 +6,8 @@ include "sys.m";
 	OREAD, OWRITE: import sys;
 include "draw.m";
 include "bufio.m";
-include "acmewin.m";
-	win: Acmewin;
+include "xenithwin.m";
+	win: Xenithwin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -27,7 +27,7 @@ acks: chan of int;
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
-	win = load Acmewin Acmewin->PATH;
+	win = load Xenithwin Xenithwin->PATH;
 	win->init();
 	str = load String String->PATH;
 	stderr = fildes(2);
@@ -179,6 +179,14 @@ mainwin(w: ref Win)
 	postnote(1, pctl(0, nil), "kill");
 	w.wdel(1);
 	exit;
+}
+
+reverse[T](l: list of T): list of T
+{
+	rl: list of T;
+	for(; l != nil; l = tl l)
+		rl = hd l :: rl;
+	return rl;
 }
 
 needy(fd: ref Sys->FD, needs: chan of list of ref Attr, acks: chan of int)

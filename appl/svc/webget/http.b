@@ -439,6 +439,22 @@ htmlok(accept: string) : int
 	return (y != "");
 }
 
+mkhtml(msg: string) : ref Msg
+{
+	m := Msg.newmsg();
+	m.body = array of byte sys->sprint("<HTML>\n"+
+			"<BODY>\n"+
+			"<H1>HTTP Reported Error</H1>\n"+
+			"<P>\n"+
+			"The server reported an error: %s\n"+
+			"</BODY>\n"+
+			"</HTML>\n", msg);
+	m.bodylen = len m.body;
+	m.update("content-type", "text/html");
+	m.update("content-location", "webget-internal-message");
+	return m;
+}
+
 cacheread(c: ref Fid, u: ref Url->ParsedUrl, r: ref Req) : (ref Msg, string)
 {
 	ctl := r.cachectl;

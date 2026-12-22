@@ -1338,6 +1338,21 @@ cpres()
 	}
 }
 
+dumppres()
+{
+	for(i := 0; i <= nnonter; i++){
+		print("nonterm %d\n", i);
+		curres := pres[i];
+		for(j := 0; j < len curres; j++){
+			print("\tproduction %d:", j);
+			prd := curres[j];
+			for(k := 0; k < len prd; k++)
+				print(" %d", prd[k]);
+			print("\n");
+		}
+	}
+}
+
 #
 # mark nonterminals which derive the empty string
 # also, look for nonterminals which don't derive any token strings
@@ -1412,6 +1427,13 @@ again:	for(;;){
 		}
 		return;
 	}
+}
+
+dumpempty()
+{
+	for(i := 0; i <= nnonter; i++)
+		if(pempty[i] == EMPTY)
+			print("non-term %d %s matches empty\n", i, symnam(i+NTBASE));
 }
 
 #
@@ -2735,6 +2757,11 @@ isdigit(c: int): int
 isword(c: int): int
 {
 	return c >= 16ra0 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+}
+
+mktemp(t: string): string
+{
+	return t;
 }
 
 #

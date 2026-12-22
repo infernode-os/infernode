@@ -1219,6 +1219,15 @@ debugid(ss: ref SrcState, buf: array of byte, p: int): (array of ref Id, int)
 	return (d, p);
 }
 
+idlist(a: array of ref Id): list of ref Id
+{
+	n := len a;
+	ids : list of ref Id = nil;
+	while(n-- > 0)
+		ids = a[n] :: ids;
+	return ids;
+}
+
 #
 # parse a type description
 #

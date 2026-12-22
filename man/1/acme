@@ -1185,7 +1185,7 @@ dis files for applications
 .SH SOURCE
 .B /appl/acme
 .br
-.B /appl/editor/win.b
+.B /appl/acme/acme/bin/win.b
 .SH SEE ALSO
 .IR acme (4)
 .br

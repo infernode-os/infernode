@@ -257,3 +257,11 @@ fatal(s: string)
 	sys->fprint(stderr, "fatal: %s\n", s);
 	exit;
 }
+
+ckexists(path: string)
+{
+	s := mkpath(root, path);
+	(ok, nil) := sys->stat(s);
+	if(ok < 0)
+		sys->print("%s does not exist\n", s);
+}

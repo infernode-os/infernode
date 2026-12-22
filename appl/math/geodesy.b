@@ -644,6 +644,20 @@ matrix(rows: int, cols: int): array of array of real
 	return m;
 }
 
+vprint(v: Vector)
+{
+	sys->print("	%f	%f	%f\n", v.x, v.y, v.z);
+}
+
+mprint(m: array of array of real)
+{
+	for(i := 0; i < len m; i++){
+		for(j := 0; j < len m[i]; j++)
+			sys->print("	%f", m[i][j]);
+		sys->print("\n");
+	}
+}
+
 # lalo2xy(la: real, lo: real, lalo: ref Latlong): Eano
 # {
 # 	x, y: real;
@@ -825,4 +839,11 @@ trunc(r: real): int
 	if(real i > r)
 		i--;
 	return i;
+}
+
+abs(x: int): int
+{
+	if(x < 0)
+		return -x;
+	return x;
 }

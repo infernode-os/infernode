@@ -2473,6 +2473,27 @@ globalsconst(n: ref Node): ref Decl
 	return d;
 }
 
+#
+# make a global of type t
+# used to make initialized data
+#
+globalztup(t: ref Type): ref Decl
+{
+	z := ".z." + string t.size + ".";
+	desc := t.decl.desc;
+	for(i := 0; i < desc.nmap; i++)
+		z += hex(int desc.map[i], 2);
+	s := enter(z, 0);
+	d := s.decl;
+	if(d == nil){
+		d = mkids(t.src, s, t, nil);
+		installids(Dglobal, d);
+		d.init = nil;
+	}
+	d.refs++;
+	return d;
+}
+
 subst(d: ref Decl, e: ref Node, n: ref Node): ref Node
 {
 	if(n == nil)

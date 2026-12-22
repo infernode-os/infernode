@@ -208,6 +208,16 @@ Vars.get(v: self ref Vars, name: string): array of ref Tok
 	return nil;
 }
 
+varset(v: ref Vars, name: string, val: array of ref Tok): ref Vars
+{
+	n := ref Vars(array[Nvars] of list of (string, array of ref Tok));
+	if(v != nil)
+		n.tab[0:] = v.tab;
+	h := strhash(name, Nvars);
+	n.tab[h] = (name, val) :: n.tab[h];
+	return n;
+}
+
 # ---- sheets and the rule index ----
 
 Styles.new(): ref Styles
@@ -2591,6 +2601,14 @@ hasclassx(m: ref M, n: int, x: ref Simple): int
 	c := clsof(m, n);
 	for(i := 0; i < len c; i++)
 		if(c[i] == id)
+			return 1;
+	return 0;
+}
+
+hasclass(m: ref M, n: int, cl: string): int
+{
+	for(l := classesof(m, n); l != nil; l = tl l)
+		if(hd l == cl)
 			return 1;
 	return 0;
 }
@@ -8267,6 +8285,14 @@ clampl(l, top: real): real
 	if(l > top)
 		return top;
 	return l;
+}
+
+# white or black with the alpha: the ends of the lightness range
+lend(l: real, al: int): int
+{
+	if(l > 0.0)
+		return rgba(255, 255, 255, al);
+	return rgba(0, 0, 0, al);
 }
 
 lab2rgb(l, a, b: real, al: int): int

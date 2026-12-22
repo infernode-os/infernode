@@ -63,7 +63,6 @@ include "tool.m";
 
 include "nsconstruct.m";
 	nsc: NsConstruct;
-	ambientauthoritypath, asciilower, mailaccountancestor, pathhascomponent, pathwithin, prefix, validatepath: import nsc;
 
 include "audit.m";
 
@@ -271,6 +270,12 @@ foundtool(name: string): (string, string)
 	path := "/dis/veltro/tools/" + name + ".dis";
 	if(sys->stat(path).t0 < 0)
 		return (nil, "no " + path);
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			return (nil, sys->sprint("cannot load %s: %r", NsConstruct->PATH));
+		nsc->init();
+	}
 	(err, nil, nil) := nsc->toolmanifest(name);
 	if(err != nil)
 		return (nil, err);
@@ -374,10 +379,6 @@ init(nil: ref Draw->Context, args: list of string)
 	daytime = load Daytime Daytime->PATH;
 	if(str == nil)
 		nomod(String->PATH);
-	nsc = load NsConstruct NsConstruct->PATH;
-	if(nsc == nil)
-		nomod(NsConstruct->PATH);
-	nsc->init();
 
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -526,6 +527,15 @@ provisioned(args: list of string, ready: chan of string)
 {
 	provready = ready;
 	init(nil, args);
+}
+
+# Look up tool path by name: the table's, or one the name space offers
+toolpath(name: string): string
+{
+	p := tablepath(name);
+	if(p == nil)
+		(p, nil) = foundtool(str->tolower(name));
+	return p;
 }
 
 tablepath(name: string): string
@@ -771,6 +781,12 @@ loadtool(ti: ref ToolInfo): string
 # run without what it was reviewed as reading is not offered.
 manifestpaths(name: string): (list of string, string)
 {
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			return (nil, sys->sprint("cannot load %s: %r", NsConstruct->PATH));
+		nsc->init();
+	}
 	(err, auths, paths) := nsc->toolmanifest(name);
 	if(err != nil)
 		return (nil, nil);	# the table's tools are not all required to have one
@@ -901,6 +917,42 @@ baselinepath(p: string): int
 	return 0;
 }
 
+pathwithin(grant, want: string): int
+{
+	if(grant == want)
+		return 1;
+	if(len want > len grant && want[0:len grant] == grant && want[len grant] == '/')
+		return 1;
+	return 0;
+}
+
+validatepath(p: string): string
+{
+	if(p == nil || len p == 0)
+		return "empty path";
+	if(p[0] != '/')
+		return "path must be absolute";
+	if(p == "/")
+		return "root path is not grantable";
+	for(ci := 0; ci < len p; ci++)
+		if(p[ci] == ' ' || p[ci] == '\n' || p[ci] == '\r' ||
+		   p[ci] == '\t' || p[ci] == ',' || p[ci] == '=')
+			return "path contains control delimiter";
+
+	start := 1;
+	for(i := 1; i <= len p; i++) {
+		if(i == len p || p[i] == '/') {
+			comp := p[start:i];
+			if(comp == "")
+				return "empty path component";
+			if(comp == "." || comp == "..")
+				return "dot path component";
+			start = i + 1;
+		}
+	}
+	return nil;
+}
+
 childbudget(): list of string
 {
 	ok: list of string;
@@ -957,6 +1009,28 @@ bindpathallowed(path: string): int
 	return 1;
 }
 
+asciilower(s: string): string
+{
+	r := s;
+	for(i := 0; i < len r; i++)
+		if(r[i] >= 'A' && r[i] <= 'Z')
+			r[i] += 'a' - 'A';
+	return r;
+}
+
+ambientauthoritypath(path: string): int
+{
+	if(path == "/chan" || prefix(path, "/chan/") ||
+	   path == "/fd" || prefix(path, "/fd/"))
+		return 1;
+	if(path == "/usr")
+		return 1;
+	return (pathhascomponent(path, "keyring") || pathhascomponent(path, "secstore")) &&
+		(path == "/keyring" || prefix(path, "/keyring/") ||
+		 path == "/secstore" || prefix(path, "/secstore/") ||
+		 prefix(path, "/usr/") || prefix(path, "/mnt/"));
+}
+
 directmailsendpath(path: string): int
 {
 	if(path == "/mnt/mail")
@@ -970,8 +1044,67 @@ directmailsendpath(path: string): int
 	return 0;
 }
 
+prefix(s, p: string): int
+{
+	if(len s < len p)
+		return 0;
+	return s[0:len p] == p;
+}
+
+mailaccountancestor(path: string): int
+{
+	# /mnt/mail/accounts/<acct> exposes compose.
+	if(prefix(path, "/mnt/mail/accounts/") && componentcount(path) <= 4)
+		return 1;
+	# /mnt/mail/accounts/<acct>/boxes/<box>/<uid> exposes draft-reply.
+	if(prefix(path, "/mnt/mail/accounts/") && pathhascomponent(path, "boxes") &&
+	   componentcount(path) <= 7)
+		return 1;
+	return 0;
+}
+
+pathhascomponent(path, want: string): int
+{
+	i := 0;
+	n := len path;
+	while(i < n) {
+		while(i < n && path[i] == '/')
+			i++;
+		j := i;
+		while(j < n && path[j] != '/')
+			j++;
+		if(j > i && path[i:j] == want)
+			return 1;
+		i = j;
+	}
+	return 0;
+}
+
+componentcount(path: string): int
+{
+	nc := 0;
+	i := 0;
+	n := len path;
+	while(i < n) {
+		while(i < n && path[i] == '/')
+			i++;
+		if(i >= n)
+			break;
+		nc++;
+		while(i < n && path[i] != '/')
+			i++;
+	}
+	return nc;
+}
+
 privilegedcontrolpath(path: string): int
 {
+	if(nsc == nil) {
+		nsc = load NsConstruct NsConstruct->PATH;
+		if(nsc == nil)
+			return 1;
+		nsc->init();
+	}
 	return nsc->privilegedcontrolpath(path, nil);
 }
 
@@ -979,8 +1112,16 @@ grantcovers(grant, path: string): int
 {
 	if(!pathwithin(grant, path))
 		return 0;
-	if(grant != path && nsc->policyroot(grant))
-		return 0;
+	if(grant != path) {
+		if(nsc == nil) {
+			nsc = load NsConstruct NsConstruct->PATH;
+			if(nsc == nil)
+				return 0;
+			nsc->init();
+		}
+		if(nsc->policyroot(grant))
+			return 0;
+	}
 	# A lexical ancestor is not authority to invent a child the parent cannot
 	# currently name. This also preserves attenuation for non-policy roots.
 	(ok, nil) := sys->stat(path);
@@ -1067,6 +1208,12 @@ execwritepaths(): list of string
 	paths = addpath(paths, "/lib/certs");
 	paths = addpath(paths, "/dis/veltro");
 	return paths;
+}
+
+# Check if any BoundPath has the given path string.
+boundpath_contains(path: string): int
+{
+	return findboundpath(path) != nil;
 }
 
 # Generate list of delegatable budget tools (newline-separated for /tool/budget)

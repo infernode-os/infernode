@@ -70,6 +70,19 @@ writetemp(content: string, suffix: string): string
 	return path;
 }
 
+# Helper: read file content
+readfile(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	return string buf[:n];
+}
+
 # Helper: run cut command, capturing output
 # Creates input file, redirects stdout to output file,
 # runs cut, returns output

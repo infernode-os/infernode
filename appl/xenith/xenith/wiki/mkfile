@@ -3,10 +3,9 @@
 TARG=Wiki.dis
 
 MODULES=\
-	../editor.m\
 
 SYSMODULES=\
-	acmewin.m\
+	xenithwin.m\
 	arg.m\
 	bufio.m\
 	draw.m\
@@ -17,4 +16,3 @@ SYSMODULES=\
 
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
-<$ROOT/mkfiles/mkeditor

@@ -55,6 +55,34 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
+# Build a minimal valid PDF in memory
+# This is the simplest possible PDF: one page, one text string
+makeminipdf(): array of byte
+{
+	s := "%PDF-1.4\n";
+	s += "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+	s += "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+	s += "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n";
+	s += "4 0 obj\n<< /Length 44 >>\nstream\nBT /F1 12 Tf 100 700 Td (Hello World) Tj ET\nendstream\nendobj\n";
+	s += "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n";
+	s += "xref\n0 6\n";
+	s += "0000000000 65535 f \n";
+
+	# Calculate offsets manually
+	# obj 1 starts at offset 10 (%PDF-1.4\n)
+	s += "0000000010 00000 n \n";
+	# These offsets don't need to be exact for our parser since we test via open()
+	s += "0000000063 00000 n \n";
+	s += "0000000120 00000 n \n";
+	s += "0000000300 00000 n \n";
+	s += "0000000400 00000 n \n";
+	s += "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n";
+
+	# We need to put the actual xref offset here
+	# For testing, we'll build the PDF more carefully
+	return nil;
+}
+
 # Build a minimal PDF with correct offsets
 buildtestpdf(): array of byte
 {

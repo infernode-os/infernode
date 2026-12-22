@@ -951,6 +951,11 @@ phase(rpc: ref Rpc, s: string)
 	reply(rpc, "phase "+s);
 }
 
+needkey(rpc: ref Rpc, attrs: list of ref Attr)
+{
+	reply(rpc, "needkey "+attrtext(attrs));
+}
+
 reply(rpc: ref Rpc, s: string)
 {
 	rpc.rc <-= reads(s, 0, rpc.nbytes);
@@ -1147,12 +1152,47 @@ lookattrval(attrs: list of ref Attr, n: string): string
 	return nil;
 }
 
+anyattr(attrs: list of ref Attr, n: string): ref Attr
+{
+	for(; attrs != nil; attrs = tl attrs)
+		if((a := hd attrs).name == n)
+			return a;
+	return nil;
+}
+
 reverse[T](l: list of T): list of T
 {
 	r: list of T;
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
+}
+
+setattrs(lv: list of ref Attr, rv: list of ref Attr): list of ref Attr
+{
+	# new attributes
+	nl: list of ref Attr;
+	for(rl := rv; rl != nil; rl = tl rl)
+		if(anyattr(lv, (hd rl).name) == nil)
+			nl = ref(*hd rl) :: nl;
+
+	# new values
+	for(; lv != nil; lv = tl lv){
+		a := lookattr(rv, (hd lv).name);	# won't take queries
+		if(a != nil)
+			nl = ref *a :: nl;
+	}
+
+	return reverse(nl);
+}
+
+delattrs(lv: list of ref Attr, rv: list of ref Attr): list of ref Attr
+{
+	nl: list of ref Attr;
+	for(; lv != nil; lv = tl lv)
+		if(anyattr(rv, (hd lv).name) == nil)
+			nl = hd lv :: nl;
+	return reverse(nl);
 }
 
 ignored(s: string): int

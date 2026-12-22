@@ -3183,3 +3183,15 @@ rmshadow(path: string)
 	}
 	sys->remove(path);
 }
+
+# Helper: check if string contains substring
+contains(s, sub: string): int
+{
+	if(len sub > len s)
+		return 0;
+	for(i := 0; i <= len s - len sub; i++) {
+		if(s[i:i+len sub] == sub)
+			return 1;
+	}
+	return 0;
+}

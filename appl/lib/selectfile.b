@@ -495,6 +495,11 @@ makepats(pats: list of string): (list of string, string)
 	return (np, s);
 }
 
+widgetwidth(top: ref Tk->Toplevel, w: string): int
+{
+	return int cmd(top, w + " cget -width") + 2 * int cmd(top, w + " cget -bd");
+}
+
 skipslash(path: string): string
 {
 	for (i := 0; i < len path; i++)
@@ -573,6 +578,18 @@ topopts := array[] of {
 #	, "relief"		# Note: colors aren't inherited, it seems
 };
 
+opts(top: ref Tk->Toplevel) : string
+{
+	if (top == nil)
+		return nil;
+	opts := "";
+	for ( i := 0; i < len topopts; i++ ) {
+		cfg := tk->cmd(top, ". cget " + topopts[i]);
+		if ( cfg != "" && cfg[0] != '!' )
+			opts += " -" + topopts[i] + " " + tk->quote(cfg);
+	}
+	return opts;
+}
  
 kill(pid: int): int
 {

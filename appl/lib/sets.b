@@ -318,3 +318,12 @@ topbit(v: int): int
 	}
 	return b;
 }
+
+nbits(n: int): int
+{
+	n = ((n >> 1) & 16r55555555) + (n & 16r55555555) ;
+	n = ((n >> 2) & 16r33333333) + (n & 16r33333333) ;
+	n = ((n >> 4) + n) & 16r0F0F0F0F ;
+	n = ((n >> 8) + n) ;
+	return ((n >> 16) + n) & 16rFF ;
+}

@@ -192,6 +192,18 @@ printkey()
 #  Accumulate the special name, starting after the &
 #  and continuing until the next ';'.
 
+getspec(f: string): (string, string)
+{
+	for(i := 0; i < len f; i++){
+		if(f[i] == ';')
+			break;
+	}
+	if(i == len f)
+		return (f, nil);
+	else
+		return (f[:i], f[i+1:]);
+}
+
 #  * f points just after '<'; fe points at end of entry.
 #  * Expect next characters from bin to match:
 #  *  [/][^ >]+( [^>=]+=[^ >]+)*>

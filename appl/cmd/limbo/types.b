@@ -381,6 +381,31 @@ pickdecled(n: ref Node): int
 }
 
 #
+# make the tuple type used to initialize adt t
+#
+mkadtcon(t: ref Type): ref Type
+{
+	last: ref Decl;
+
+	nt := ref *t;
+	nt.ids = nil;
+	nt.kind = Ttuple;
+	for(id := t.ids; id != nil; id = id.next){
+		if(id.store != Dfield)
+			continue;
+		new := ref *id;
+		new.cyc = byte 0;
+		if(last == nil)
+			nt.ids = new;
+		else
+			last.next = new;
+		last = new;
+	}
+	last.next = nil;
+	return nt;
+}
+
+#
 # make the tuple type used to initialize t,
 # an adt with pick fields tagged by tg
 #

@@ -360,6 +360,14 @@ rf(name: string): string
 	return string buf[0:n];
 }
 
+samefile(d1, d2: Sys->Dir): int
+{
+	# ``it was black ... it was white!  it was dark ...  it was light! ah yes, i remember it well...''
+	return d1.dev==d2.dev && d1.dtype==d2.dtype &&
+			d1.qid.path==d2.qid.path && d1.qid.vers==d2.qid.vers &&
+			d1.mtime==d2.mtime;
+}
+
 #
 # database
 #	dnsdomain=	suffix to add to unqualified unrooted names
@@ -659,6 +667,7 @@ RR: adt {
 
 	islive:	fn(r: self ref RR): int;
 	outlives:	fn(a: self ref RR, b: ref RR): int;
+	match:	fn(a: self ref RR, b: ref RR): int;
 	text:	fn(a: self ref RR): string;
 };
 
@@ -750,6 +759,15 @@ partrrl(rr: ref RR, rrl: list of ref RR): (list of ref RR, list of ref RR)
 			nm = t :: nm;
 	}
 	return (m, nm);
+}
+
+copyrrl(rrl: list of ref RR): list of ref RR
+{
+	nl: list of ref RR;
+	for(; rrl != nil; rrl = tl rrl)
+		nl = ref *hd rrl :: nl;
+#	return revrrl(rrl);
+	return rrl;	# probably don't care about order
 }
 
 dnscache(sync: chan of int)
@@ -882,6 +900,12 @@ RR.islive(rr: self ref RR): int
 RR.outlives(a: self ref RR, b: ref RR): int
 {
 	return a.ttl > b.ttl;
+}
+
+RR.match(a: self ref RR, b: ref RR): int
+{
+	# compare content, not ttl
+	return a.rtype == b.rtype && a.class == b.class && a.name == b.name;
 }
 
 RR.text(rr: self ref RR): string

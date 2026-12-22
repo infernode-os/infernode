@@ -2599,6 +2599,13 @@ parse_length(s: string, dflt: real): real
 	return real s[0:n];
 }
 
+parse_real(s: string, dflt: real): real
+{
+	if(s == nil || len s == 0)
+		return dflt;
+	return real s;
+}
+
 hexdigit(c: int): int
 {
 	if(c >= '0' && c <= '9')
@@ -2738,6 +2745,13 @@ abs_real(v: real): real
 {
 	if(v < 0.0) return -v;
 	return v;
+}
+
+if_upper(c, upper, lower: int): int
+{
+	if(c >= 'A' && c <= 'Z')
+		return upper;
+	return lower;
 }
 
 # Math functions

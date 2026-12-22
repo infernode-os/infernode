@@ -3,7 +3,6 @@ implement Awd;
 include "sys.m";
 include "draw.m";
 include "workdir.m";
-include "editor.m";
 
 Awd : module {
 	init : fn(ctxt : ref Draw->Context, argl : list of string);
@@ -23,7 +22,7 @@ init(nil : ref Draw->Context, argl : list of string)
 
 	sys = load Sys Sys->PATH;
 	workdir = load Workdir Workdir->PATH;
-	fd = open("/dev/"+EDITOR+"/ctl", OWRITE);
+	fd = open("/dev/xenith/ctl", OWRITE);
 	if(fd == nil)
 		exit;
 	dir = workdir->init();

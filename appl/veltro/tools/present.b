@@ -39,9 +39,6 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
-include "../toollib.m";
-	toollib: ToolLib;
-	readonce, safeattrtext, splitfirst, strip, unescape: import toollib;
 
 ToolPresent: module {
 	init: fn(): string;
@@ -58,10 +55,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		return "cannot load ToolLib";
-	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -124,9 +117,9 @@ doc(): string
 # Falls back to the globally focused activity if unavailable.
 currentactid(): int
 {
-	s := readonce("/tool/activity");
+	s := readfile("/tool/activity");
 	if(s == nil)
-		s = readonce(UI_MOUNT + "/activity/current");
+		s = readfile(UI_MOUNT + "/activity/current");
 	if(s == nil)
 		return -1;
 	s = strip(s);
@@ -453,7 +446,7 @@ dolist(): string
 		return "error: cannot open presentation dir (is luciuisrv running?)";
 
 	# Read currently centered artifact
-	centered := readonce(presdir + "/current");
+	centered := readfile(presdir + "/current");
 	if(centered != nil)
 		centered = strip(centered);
 	else
@@ -471,10 +464,10 @@ dolist(): string
 			if(!(dirs[di].mode & Sys->DMDIR))
 				continue;
 			# Read type and label
-			atype := readonce(presdir + "/" + nm + "/type");
+			atype := readfile(presdir + "/" + nm + "/type");
 			if(atype != nil) atype = strip(atype);
 			else atype = "?";
-			label := readonce(presdir + "/" + nm + "/label");
+			label := readfile(presdir + "/" + nm + "/label");
 			if(label != nil) label = strip(label);
 			else label = nm;
 			marker := "";
@@ -498,15 +491,15 @@ dostatus(): string
 	if(actid < 0)
 		return "error: no active activity";
 
-	label := readonce(sys->sprint("%s/activity/%d/label", UI_MOUNT, actid));
+	label := readfile(sys->sprint("%s/activity/%d/label", UI_MOUNT, actid));
 	if(label != nil) label = strip(label);
 	else label = "(no label)";
 
-	status := readonce(sys->sprint("%s/activity/%d/status", UI_MOUNT, actid));
+	status := readfile(sys->sprint("%s/activity/%d/status", UI_MOUNT, actid));
 	if(status != nil) status = strip(status);
 	else status = "?";
 
-	centered := readonce(sys->sprint("%s/activity/%d/presentation/current", UI_MOUNT, actid));
+	centered := readfile(sys->sprint("%s/activity/%d/presentation/current", UI_MOUNT, actid));
 	if(centered != nil) centered = strip(centered);
 	else centered = "(none)";
 
@@ -564,6 +557,36 @@ readall(path: string): (array of byte, string)
 
 MAXDATA: con 1024*1024;	# luciuisrv's limit on an artifact's data
 
+readfile(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}
+
+# Text written into luciuisrv ctl attributes must stay inert display text.
+# The ctl parser treats any whitespace-delimited word ending in '=' as a new
+# attribute, so collapse controls and replace '=' before embedding labels.
+safeattrtext(s: string): string
+{
+	out := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '=')
+			out[len out] = ':';
+		else if(c == '\n' || c == '\r' || c == '\t')
+			out[len out] = ' ';
+		else
+			out[len out] = c;
+	}
+	return strip(out);
+}
+
 validid(id: string): int
 {
 	if(id == nil || len id == 0 || len id > 128)
@@ -580,6 +603,54 @@ validid(id: string): int
 		return 0;
 	}
 	return 1;
+}
+
+# Process escape sequences in content (\\n → newline, \\t → tab, etc.)
+unescape(s: string): string
+{
+	result := "";
+	i := 0;
+	while(i < len s) {
+		if(s[i] == '\\' && i + 1 < len s) {
+			case s[i+1] {
+			'n'  => result[len result] = '\n';
+			't'  => result[len result] = '\t';
+			'r'  => result[len result] = '\r';
+			'\\' => result[len result] = '\\';
+			'"'  => result[len result] = '"';
+			'\'' => result[len result] = '\'';
+			*    => result[len result] = s[i+1];
+			}
+			i += 2;
+		} else {
+			result[len result] = s[i];
+			i++;
+		}
+	}
+	return result;
+}
+
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
+}
+
+splitfirst(s: string): (string, string)
+{
+	s = strip(s);
+	for(i := 0; i < len s; i++) {
+		if(s[i] == ' ' || s[i] == '\t')
+			return (s[0:i], strip(s[i:]));
+	}
+	return (s, "");
 }
 
 # Parse "key=val key2=val2 ..." attribute string

@@ -256,6 +256,19 @@ call(c: ref Conn, op: int, params: array of byte, ms: int): (array of byte, stri
 	return expect(c, op, ms);
 }
 
+drain(c: ref Conn, ms: int)
+{
+	t := chan[1] of int;
+	spawn timer(ms, t);
+	for(;;) alt {
+	p := <-c.c =>
+		if(p == nil)
+			return;
+	<-t =>
+		return;
+	}
+}
+
 hcistatus(): string
 {
 	return slurp(D+"status");
@@ -314,6 +327,18 @@ churn(n: int)
 	say(summary(hcistatus()));
 	if(fails)
 		raise "fail:churn";
+}
+
+le32(n: int): array of byte
+{
+	a := array[6] of byte;
+	a[0] = byte 0;
+	a[1] = byte 0;
+	a[2] = byte n;
+	a[3] = byte (n>>8);
+	a[4] = byte (n>>16);
+	a[5] = byte (n>>24);
+	return a;
 }
 
 #

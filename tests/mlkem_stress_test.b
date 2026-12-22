@@ -72,6 +72,16 @@ bytescmp(a: array of byte, b: array of byte): int
 	return 1;
 }
 
+# Count differing bytes between two arrays of equal length
+bytesdiff(a: array of byte, b: array of byte): int
+{
+	n := 0;
+	for(i := 0; i < len a && i < len b; i++)
+		if(a[i] != b[i])
+			n++;
+	return n;
+}
+
 # Compute simple byte histogram entropy estimate (0-255)
 byteentropy(buf: array of byte): int
 {

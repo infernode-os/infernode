@@ -95,7 +95,6 @@ DISBIN=$ROOT/dis/xenith
 all:V:	xenith.dis
 
 <$ROOT/mkfiles/mkdis
-<$ROOT/mkfiles/mkeditor
 <$ROOT/mkfiles/mksubdirs
 
 install:V:	$ROOT/dis/xenith.dis

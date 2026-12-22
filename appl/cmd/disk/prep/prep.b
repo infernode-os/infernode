@@ -325,6 +325,13 @@ rdpart(edit: ref Edit)
 		sys->fprint(stderr, "syntax error reading partition\n");
 }
 
+min(a, b: big): big
+{
+	if(a < b)
+		return a;
+	return b;
+}
+
 autopart(edit: ref Edit)
 {
 	if(len edit.part > 0) {

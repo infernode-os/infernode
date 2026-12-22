@@ -6,8 +6,8 @@ include "sys.m";
 	OREAD, OWRITE: import sys;
 include "draw.m";
 include "bufio.m";
-include "acmewin.m";
-	win: Acmewin;
+include "xenithwin.m";
+	win: Xenithwin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -22,7 +22,7 @@ pwd: string;
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
-	win = load Acmewin Acmewin->PATH;
+	win = load Xenithwin Xenithwin->PATH;
 	win->init();
 	str = load String String->PATH;
 	stderr = fildes(2);

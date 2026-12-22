@@ -786,6 +786,16 @@ altattr[T](state: ref ParseState[T], f1, f2: int, strs: list of string)
 	state.curfont = prevfont;
 }
 
+dumptextlist(t: list of Text)
+{
+	sys->print("textlist[");
+	for (; t != nil; t = tl t) {
+		s := hd t;
+		sys->print("(%s)", s.text);
+	}
+	sys->print("]\n");
+}
+
 convlink(params: list of string): string
 {
 	# merge the texts

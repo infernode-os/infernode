@@ -211,3 +211,10 @@ init4(lim: int): int
 	}
 	return np;
 }
+
+init5(lim: int): int
+{
+	# you must be joking
+	lim = 0;
+	return 0;
+}

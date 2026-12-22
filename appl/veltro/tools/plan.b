@@ -39,9 +39,6 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
-include "../toollib.m";
-	toollib: ToolLib;
-	readtext, splitfirst, spliton, storedir, strip, toolstore: import toollib;
 
 ToolPlan: module {
 	init: fn(): string;
@@ -81,10 +78,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		return "cannot load ToolLib";
-	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -213,7 +206,7 @@ docreate(title: string): string
 	if(title == "")
 		return "error: usage: plan create <title>";
 
-	err := storedir(plandir);
+	err := ensuredir(plandir);
 	if(err != nil)
 		return "error: " + err;
 
@@ -221,7 +214,7 @@ docreate(title: string): string
 	id := nextid();
 	pdir := plandir + "/" + string id;
 
-	err = storedir(pdir);
+	err = ensuredir(pdir);
 	if(err != nil)
 		return "error: " + err;
 
@@ -320,7 +313,7 @@ docontext(text: string): string
 
 	# Append to existing context
 	existing := "";
-	(content, rerr) := readtext(pdir + "/context");
+	(content, rerr) := readfile(pdir + "/context");
 	if(rerr == nil && content != "")
 		existing = content + "\n";
 
@@ -339,7 +332,7 @@ doshow(): string
 		return err;
 
 	# Read metadata
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -349,17 +342,17 @@ doshow(): string
 	result := sys->sprint("Plan %s: %s [%s]\n", idstr, title, status);
 
 	# Goal
-	(goal, nil) := readtext(pdir + "/goal");
+	(goal, nil) := readfile(pdir + "/goal");
 	if(goal != "" && goal != nil)
 		result += "\nGoal: " + goal + "\n";
 
 	# Approach
-	(approach, nil) := readtext(pdir + "/approach");
+	(approach, nil) := readfile(pdir + "/approach");
 	if(approach != "" && approach != nil)
 		result += "\nApproach: " + approach + "\n";
 
 	# Context
-	(context, nil) := readtext(pdir + "/context");
+	(context, nil) := readfile(pdir + "/context");
 	if(context != "" && context != nil)
 		result += "\nContext:\n" + context + "\n";
 
@@ -412,7 +405,7 @@ doapprove(): string
 	if(err != nil)
 		return err;
 
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -434,7 +427,7 @@ doapprove(): string
 	if(werr != nil)
 		return "error: " + werr;
 
-	nsteps := len steps;
+	nsteps := listlen(steps);
 	return sys->sprint("plan %s approved with %d steps — ready to execute", idstr, nsteps);
 }
 
@@ -454,7 +447,7 @@ doprogress(nstr: string): string
 		return err;
 
 	# Ensure plan is approved or active
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 	(idstr, rest) := spliton(meta, '|');
@@ -674,7 +667,7 @@ docomplete(): string
 	if(err != nil)
 		return err;
 
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -721,7 +714,7 @@ doabandon(reason: string): string
 	if(err != nil)
 		return err;
 
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -735,7 +728,7 @@ doabandon(reason: string): string
 	if(reason != "") {
 		# Save abandonment reason in context
 		existing := "";
-		(content, nil) := readtext(pdir + "/context");
+		(content, nil) := readfile(pdir + "/context");
 		if(content != "")
 			existing = content + "\n";
 		writefile(pdir + "/context", existing + "[ABANDONED] " + reason);
@@ -761,7 +754,7 @@ dolist(): string
 
 	# Read current active plan id
 	currentid := "";
-	(cid, nil) := readtext(plandir + "/current");
+	(cid, nil) := readfile(plandir + "/current");
 	if(cid != nil)
 		currentid = strip(cid);
 
@@ -779,7 +772,7 @@ dolist(): string
 			if(!(dirs[i].mode & Sys->DMDIR))
 				continue;
 
-			(meta, merr) := readtext(plandir + "/" + dname + "/meta");
+			(meta, merr) := readfile(plandir + "/" + dname + "/meta");
 			if(merr != nil)
 				continue;
 
@@ -816,7 +809,7 @@ doswitch(idstr: string): string
 		return "error: invalid plan id";
 
 	pdir := plandir + "/" + string id;
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return sys->sprint("error: plan %d not found", id);
 
@@ -840,7 +833,7 @@ doexporttodo(): string
 	if(err != nil)
 		return err;
 
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -881,7 +874,7 @@ doexportmemory(key: string): string
 	if(err != nil)
 		return err;
 
-	(meta, merr) := readtext(pdir + "/meta");
+	(meta, merr) := readfile(pdir + "/meta");
 	if(merr != nil)
 		return "error: cannot read plan metadata";
 
@@ -890,11 +883,11 @@ doexportmemory(key: string): string
 
 	summary := "Plan: " + title + " [" + status + "]\n";
 
-	(goal, nil) := readtext(pdir + "/goal");
+	(goal, nil) := readfile(pdir + "/goal");
 	if(goal != "")
 		summary += "Goal: " + goal + "\n";
 
-	(approach, nil) := readtext(pdir + "/approach");
+	(approach, nil) := readfile(pdir + "/approach");
 	if(approach != "")
 		summary += "Approach: " + approach + "\n";
 
@@ -1034,7 +1027,7 @@ oneline(s: string): string
 # Get the active plan directory, or error
 activedir(): (string, string)
 {
-	(cid, cerr) := readtext(plandir + "/current");
+	(cid, cerr) := readfile(plandir + "/current");
 	if(cerr != nil || strip(cid) == "")
 		return ("", "error: no active plan — use 'plan create' or 'plan switch'");
 
@@ -1082,7 +1075,7 @@ nextid(): int
 # Load steps from plan directory
 loadsteps(pdir: string): list of string
 {
-	(content, err) := readtext(pdir + "/steps");
+	(content, err) := readfile(pdir + "/steps");
 	if(err != nil)
 		return nil;
 
@@ -1131,7 +1124,7 @@ writefile(path, data: string): string
 		}
 	}
 	if(parent != "") {
-		err := storedir(parent);
+		err := ensuredir(parent);
 		if(err != nil)
 			return err;
 	}
@@ -1145,6 +1138,49 @@ writefile(path, data: string): string
 		fd = nil;
 		return sys->sprint("write failed: %r");
 	}
+	fd = nil;
+	return nil;
+}
+
+# Read entire file
+readfile(path: string): (string, string)
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return ("", sys->sprint("cannot open %s: %r", path));
+
+	content := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		content += string buf[0:n];
+
+	fd = nil;
+	return (content, nil);
+}
+
+# Ensure directory exists
+ensuredir(path: string): string
+{
+	(ok, nil) := sys->stat(path);
+	if(ok >= 0)
+		return nil;
+
+	parent := "";
+	for(i := len path - 1; i > 0; i--) {
+		if(path[i] == '/') {
+			parent = path[0:i];
+			break;
+		}
+	}
+	if(parent != "" && parent != "/") {
+		err := ensuredir(parent);
+		if(err != nil)
+			return err;
+	}
+
+	fd := sys->create(path, Sys->OREAD, 8r700 | Sys->DMDIR);
+	if(fd == nil)
+		return sys->sprint("cannot create %s: %r", path);
 	fd = nil;
 	return nil;
 }
@@ -1164,6 +1200,76 @@ reverselist(l: list of string): list of string
 	for(; l != nil; l = tl l)
 		rev = hd l :: rev;
 	return rev;
+}
+
+# Count list length
+listlen(l: list of string): int
+{
+	n := 0;
+	for(; l != nil; l = tl l)
+		n++;
+	return n;
+}
+
+# Split on first character
+spliton(s: string, c: int): (string, string)
+{
+	for(i := 0; i < len s; i++) {
+		if(s[i] == c)
+			return (s[0:i], s[i+1:]);
+	}
+	return (s, "");
+}
+
+# Strip whitespace
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
+}
+
+# Split on first whitespace
+splitfirst(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++) {
+		if(s[i] == ' ' || s[i] == '\t')
+			return (s[0:i], strip(s[i:]));
+	}
+	return (s, "");
+}
+
+# /tool/store's key: whose state this call keeps (an activity's, or a
+# session's of it: digits, or digits, a dot and digits).  "" if none.
+toolstore(): string
+{
+	fd := sys->open("/tool/store", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[32] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	k := string buf[0:n];
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	dot := -1;
+	for(i := 0; i < len k; i++) {
+		c := k[i];
+		if(c == '.' && dot < 0 && i > 0)
+			dot = i;
+		else if(c < '0' || c > '9')
+			return "";
+	}
+	if(k == "" || dot == len k - 1 || len k > 19)
+		return "";
+	return k;
 }
 
 hasdot(s: string): int

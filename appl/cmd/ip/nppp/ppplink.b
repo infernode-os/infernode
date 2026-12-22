@@ -683,6 +683,28 @@ configinit(): string
 	return nil;
 }
 
+isipaddr(a: string): int
+{
+	i, c, ac, np : int = 0;
+ 
+	for(i = 0; i < len a; i++) {
+		c = a[i];
+		if(c >= '0' && c <= '9') {
+			np = 10*np + c - '0';
+			continue;
+		}
+		if(c == '.' && np) {
+			ac++;
+	 		if(np > 255)
+				return 0;
+			np = 0;
+			continue;
+		}
+		return 0;
+	}
+	return np && np < 256 && ac == 3;
+}
+
 userinterface(sync: chan of int)
 {
 	pppgui := load Command "pppchat.dis";
@@ -721,6 +743,28 @@ pppconnect(result: chan of (string, string), sync: chan of int, status: chan of 
 	}
 	status <-= (Error, err);
 	result <-= (err, nil);
+}
+
+getspeed(file: string): string
+{
+	return findrate("/dev/modemstat", "rcvrate" :: "baud" :: nil);
+}
+
+findrate(file: string, opt: list of string): string
+{
+	fd := sys->open(file, sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array [1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 1)
+		return nil;
+	(nil, flds) := sys->tokenize(string buf[0:n], " \t\r\n");
+	for(; flds != nil; flds = tl flds)
+		for(l := opt; l != nil; l = tl l)
+			if(hd flds == hd l)
+				return hd tl flds;
+	return nil;
 }
 
 samefile(d1, d2: Sys->Dir): int

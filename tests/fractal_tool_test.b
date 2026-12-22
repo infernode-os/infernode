@@ -91,6 +91,11 @@ hassubstr(s, sub: string): int
 	return 0;
 }
 
+hasprefix(s, prefix: string): int
+{
+	return len s >= len prefix && s[0:len prefix] == prefix;
+}
+
 boolstr(b: int): string
 {
 	if(b) return "on";

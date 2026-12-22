@@ -69,3 +69,10 @@ timer(c: chan of int)
 		sys->sleep(1000);
 	}
 }
+
+kill(pid: int)
+{
+	fd := sys->open("#p/"+string pid+"/ctl", sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}

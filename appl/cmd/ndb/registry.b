@@ -950,3 +950,28 @@ dbload(db: ref Db)
 		}
 	}
 }
+
+# return index i >= start such that
+# s[i-1] == eoc, or len s if no such index exists.
+# eoc shouldn't be '
+qsplit(s: string, start: int, eoc: int): int
+{
+	inq := 0;
+	for(i := start; i < len s;){
+		c := s[i++];
+		if(inq){
+			if(c == '\'' && i < len s){
+				if(s[i] == '\'')
+					i++;
+				else
+					inq = 0;
+			}
+		}else{
+			if(c == eoc)
+				return i;
+			if(c == '\'')
+				inq = 1;
+		}
+	}
+	return i;
+}

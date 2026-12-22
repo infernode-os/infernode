@@ -14,9 +14,9 @@ include "readdir.m";
 include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
-include "acmewin.m";
-	acmewin: Acmewin;
-	Win, Event: import acmewin;
+include "xenithwin.m";
+	xenithwin: Xenithwin;
+	Win, Event: import xenithwin;
 include "debug.m";
 	debug: Debug;
 	Prog, Exp, Module, Src, Sym: import debug;
@@ -98,6 +98,12 @@ dbpid:		int;
 stderr: ref Sys->FD;
 plumbed := 0;
 
+badmodule(p: string)
+{
+	sys->fprint(sys->fildes(2), "deb: cannot load %s: %r\n", p);
+	raise "fail:bad module";
+}
+
 init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -116,8 +122,8 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		plumbed = 1;
 		workdir = load Workdir Workdir->PATH;
 	}
-	acmewin = load Acmewin Acmewin->PATH;
-	acmewin->init();
+	xenithwin = load Xenithwin Xenithwin->PATH;
+	xenithwin->init();
 	opts = ref Options;
 	opts.nrun = 0;
 	opts.xkill = 1;
@@ -709,6 +715,12 @@ freekids(): int
 	return r;
 }
 
+detachkids()
+{
+	for(kl := kids; kl != nil; kl = tl kl)
+		detachkid(hd kl);
+}
+
 detachkid(k: ref Kid)
 {
 	if(k == nil){
@@ -926,9 +938,9 @@ alert(m: string)
 
 findwin(f: string): int
 {
-	io := bufio->open("/chan/index", Sys->OREAD);
+	io := bufio->open("/mnt/xenith/index", Sys->OREAD);
 	if(io == nil){
-		fprint(sys->fildes(2), "couldn't open /chan/index\n");
+		fprint(sys->fildes(2), "couldn't open xenith/index\n");
 		return 0;
 	}
 	while((s := io.gets('\n')) != nil){
@@ -958,8 +970,8 @@ highlight(f: string, addr: string): int
 		}
 		return 0;
 	}
-	afd := open(sprint("/chan/%d/addr", win), Sys->OWRITE);
-	cfd := open(sprint("/chan/%d/ctl", win), Sys->OWRITE);
+	afd := open(sprint("/mnt/xenith/%d/addr", win), Sys->OWRITE);
+	cfd := open(sprint("/mnt/xenith/%d/ctl", win), Sys->OWRITE);
 	if(afd == nil || cfd == nil)
 		return 0;
 	fprint(afd, "%s", addr);

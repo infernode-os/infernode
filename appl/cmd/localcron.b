@@ -308,3 +308,9 @@ getuser(): string
 	return string buf[0:n];	
 }
 
+error(fmt: string)
+{
+	sys->fprint(sys->fildes(2), "%s", fmt);
+	exit;
+}
+

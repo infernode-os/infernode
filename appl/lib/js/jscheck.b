@@ -377,6 +377,18 @@ exprs(a: array of ref Node, c: ref Ctx)
 			walk(a[i], c);
 }
 
+isloop(n: ref Node): int
+{
+	t := tagof n;
+	if(t == tagof Node.While || t == tagof Node.DoWhile || t == tagof Node.For || t == tagof Node.ForIn || t == tagof Node.ForOf)
+		return 1;
+	pick x := n {
+	Labeled =>
+		return isloop(x.body);
+	}
+	return 0;
+}
+
 loopctx(c: ref Ctx): ref Ctx
 {
 	d := ref *c;

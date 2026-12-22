@@ -121,6 +121,15 @@ procpexec(argl: list of string)
 	c->init(nil, argl);
 }
 
+l2s(l: list of string): string
+{
+	s := "";
+	for(; l != nil; l = tl l)
+		s += " " + hd l;
+#	print("%s\n", s);
+	return  s;
+}
+
 getaddr(pattern: string): int
 {
 	if(pattern == nil || pattern == ""){

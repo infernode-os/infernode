@@ -201,6 +201,13 @@ proxy(sync: chan of int, dfd, mountfd: ref sys->FD, nil: string)
 }
 
 nusers := 0;
+clock(tick: chan of int)
+{
+	for (;;) {
+		sys->sleep(2000);
+		tick <-= 1;
+	}
+}
 
 exportit(dfd: ref sys->FD, done: chan of int)
 {
@@ -264,6 +271,14 @@ badmod(path: string)
 {
 	sys->fprint(stderr(), "Register: cannot load %s: %r\n", path);
 	exit;
+}
+
+killg(pid: int)
+{
+	if ((fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE)) != nil) {
+		sys->fprint(fd, "killgrp");
+		fd = nil;
+	}
 }
 
 memory(): string

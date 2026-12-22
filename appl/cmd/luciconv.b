@@ -1530,6 +1530,14 @@ hasprefix(s, prefix: string): int
 	return len s >= len prefix && s[0:len prefix] == prefix;
 }
 
+listlen(l: list of string): int
+{
+	n := 0;
+	for(; l != nil; l = tl l)
+		n++;
+	return n;
+}
+
 # --- Message store ---
 
 appendmsg(m: ref ConvMsg)

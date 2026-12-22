@@ -797,3 +797,16 @@ allocrec(db: ref Database, nb: int): int
 	db.records = a;
 	return nr;
 }
+
+now(fd: ref Sys->FD): int
+{
+	if(fd == nil)
+		return 0;
+	buf := array[128] of byte;
+	sys->seek(fd, big 0, 0);
+	n := sys->read(fd, buf, len buf);
+	if(n < 0)
+		return 0;
+	t := (big string buf[0:n]) / big 1000000;
+	return int t;
+}

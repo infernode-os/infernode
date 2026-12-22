@@ -1,16 +1,24 @@
 <$ROOT/mkconfig
 
 TARG=\
+	Dict.dis\
+	Ctag.dis\
+	Feedkey.dis\
 	Jwin.dis\
+	Navigator.dis\
+	Prompt.dis\
+	Sql.dis\
+	adiff.dis\
+	agrep.dis\
 	awd.dis\
 	cd.dis\
 	rect.dis\
+	spout.dis\
 	win.dis\
 	winm.dis\
 
 
 MODULES=\
-	../editor.m\
 
 SYSMODULES=\
 	acmewin.m\
@@ -22,6 +30,10 @@ SYSMODULES=\
 	jslex.m\
 	jsparse.m\
 	env.m\
+	names.m\
+	plumbmsg.m\
+	readdir.m\
+	regex.m\
 	sh.m\
 	string.m\
 	sys.m\
@@ -30,5 +42,4 @@ SYSMODULES=\
 
 DISBIN=$ROOT/acme/dis
 <$ROOT/mkfiles/mkdis
-<$ROOT/mkfiles/mkeditor
 

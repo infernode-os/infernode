@@ -561,6 +561,11 @@ loadpath(path: big): array of byte
 	return array of byte s;
 }
 
+qid(path: big): Sys->Qid
+{
+	return dirgen(path).t0.qid;
+}
+
 navigator(navops: chan of ref Navop)
 {
 	while((m := <-navops) != nil){

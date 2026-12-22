@@ -2723,6 +2723,18 @@ relexpr(): ref Node
 	}
 }
 
+startsconcat(): int
+{
+	case lx.tok {
+	TNUMBER or TSTRING or TERE or TNAME or TFUNCNAME or TBUILTIN or
+	TDOLLAR or TNOT or TLPAREN or TMINUS or TPLUS or TINCR or TDECR =>
+		return 1;
+	TDIV or TDIVASSIGN =>
+		return 0;
+	}
+	return 0;
+}
+
 concat(): ref Node
 {
 	l := additive();
@@ -3322,6 +3334,14 @@ subscript(subs: list of ref Node): string
 	for(subs = tl subs; subs != nil; subs = tl subs)
 		s += subsep + tostr(eval(hd subs));
 	return s;
+}
+
+getlvar(slot: int): Val
+{
+	v := frame[slot];
+	if(v.kind == ARRAY)
+		fatal("can't use array in scalar context");
+	return v.v;
 }
 
 setlvar(slot: int, val: Val)

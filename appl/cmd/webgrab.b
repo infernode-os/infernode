@@ -298,6 +298,18 @@ subfix(a: array of byte, stem: string) : (array of byte, list of (string, string
 	return (ans, anssubs);
 }
 
+# add c after all f's in a
+fixnames(a: array of byte, f: string, c: byte)
+{
+	alen := len a;
+	n := alen - len f;
+	for(i := 0; i < n; i++) {
+		if(amatch(a, i, alen, f)) {
+			a[i+len f] = c;
+		}
+	}
+}
+
 amatch(a: array of byte, i, alen: int, s: string) : int
 {
 	slen := len s;

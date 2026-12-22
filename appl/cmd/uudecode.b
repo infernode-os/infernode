@@ -20,6 +20,11 @@ fatal(s : string)
 	exit;
 }
 
+usage()
+{
+	fatal("usage: uudecode [ -p ] [ encodedfile... ]");
+}
+
 init(nil : ref Draw->Context, argv : list of string)
 {
 	fd : ref Sys->FD;

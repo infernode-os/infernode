@@ -43,6 +43,19 @@ newframe() : ref Frame
 	return f;
 }
 
+frdump(f : ref Frame)
+{
+	utils->debug(sprint("nchars=%d\n", f.nchars));
+	for (i := 0; i < f.nbox; i++) {
+		utils->debug(sprint("box %d : ", i));
+		fb := f.box[i];
+		if (fb.nrune >= 0)
+			utils->debug(sprint("%d %d %s\n", fb.nrune, len fb.ptr, fb.ptr));
+		else
+			utils->debug(sprint("%d\n", fb.nrune));
+	}
+}
+
 # debugcheck(f : ref Frame, n : int)
 # {
 # 	if (f.nchars != xfrstrlen(f, 0)) {
@@ -1100,6 +1113,15 @@ xfrcklinewrap(f : ref Frame, p : Point, b : ref Frbox) : Point
 xfrcklinewrap0(f : ref Frame, p : Point, b : ref Frbox) : Point
 {
 	if(xfrcanfit(f, p, b) == 0){
+		p.x = f.r.min.x;
+		p.y += f.font.height;
+	}
+	return p;
+}
+
+xfrcklinewrap1(f : ref Frame, p : Point, wid : int) : Point
+{
+	if(wid > f.r.max.x-p.x){
 		p.x = f.r.min.x;
 		p.y += f.font.height;
 	}

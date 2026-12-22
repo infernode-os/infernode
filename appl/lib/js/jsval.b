@@ -36,6 +36,11 @@ objv(h: int): V
 	return V(Tobj, h, 0.0);
 }
 
+isobj(v: V): int
+{
+	return v.t == Tobj;
+}
+
 # (not x != x: the Limbo compiler folds that to 0, and turns ordered
 # comparisons into their inverse for branches, which is wrong for a NaN;
 # so a NaN is tested for before any ordered comparison that may meet one.
@@ -155,6 +160,11 @@ cpat(s: string, i: int): (int, int)
 	if(c >= 16rD800 && c <= 16rDBFF && i + 1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF)
 		return (16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00), 2);
 	return (c, 1);
+}
+
+vstr(v: V): string
+{
+	return str(v.x);
 }
 
 concat(a, b: int): int

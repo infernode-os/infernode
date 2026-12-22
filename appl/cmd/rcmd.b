@@ -177,6 +177,12 @@ rmexportroot(root: string)
 	sys->remove(root);
 }
 
+exists(f: string): int
+{
+	(ok, nil) := sys->stat(f);
+	return ok >= 0;
+}
+
 user(): string
 {
 	sys = load Sys Sys->PATH;

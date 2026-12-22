@@ -182,6 +182,66 @@ nSrmax(n: int, i: int, m: int): int
 	return k;
 }
 
+kth(c: array of int, n: int, i: int, j: int, k: int)
+{
+	l, u: int;
+
+	m := nSr(n, i, j);
+	if(k < 0)
+		k = 0;
+	if(k >= m)
+		k = m-1;
+	p := 0;
+	for(q := 0; q < n; q++){
+		if(q == 0){
+			l = i;
+			u = j-1;
+		}
+		else{
+			l = 0;
+			u = c[q-1];
+		}
+		for(x := l; x <= u; x++){
+			m = nHr(x+1, n-q-1);
+			p += m;
+			if(p > k){
+				p -= m;
+				break;
+			}
+		}
+		c[q] = x;
+	}	
+}
+
+pos(c: array of int, n: int): int
+{
+	p := 0;
+	for(q := 0; q < n; q++)
+		p += nSr(n-q, 0, c[q]);
+	return p;
+}
+
+min(c: array of int, n: int, p: int): big
+{
+	s := big(0);
+	for(i := 0; i < n; i++)
+		s += big(c[i])**p;
+	m := s;
+	for(i = n-1; i > 0; i--){
+		s -= big(c[i])**p;
+		s -= big(c[i-1])**p;
+		c[i]--;
+		c[i-1]++;
+		s += big(c[i-1])**p;
+		if(s < m)
+			m = s;
+	}
+	c[0]--;
+	c[n-1]++;
+	# m--;
+	return m;
+}
+
 hcf(a, b: int): int
 {
 	if(b == 0)
@@ -322,6 +382,16 @@ addsum(s: big, root: ref Btree, root1: ref Dtree): int
 	else
 		lp.right = n;
 	return 1;
+}
+
+oiroot(x: big, p: int): int
+{
+	for(i := 0; ; i++){
+		n := big(i)**p;
+		if(n > x)
+			break;
+	}
+	return i-1;
 }
 
 iroot(x: big, p: int): int

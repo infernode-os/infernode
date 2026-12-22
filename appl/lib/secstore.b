@@ -449,6 +449,11 @@ dial(netaddr: string): ref Dial->Connection
 	return sslconn;
 }
 
+authprecomp(conn: ref Dial->Connection, user: string, hexHi: string, x: ref IPint, hexm: string): (string, string)
+{
+	return authprecompver(conn, user, VERSION1, hexHi, x, hexm);
+}
+
 authprecompver(conn: ref Dial->Connection, user: string, version: string, hexHi: string, x: ref IPint, hexm: string): (string, string)
 {
 	sname := PAKclientprecompver(conn, user, version, hexHi, x, hexm);
@@ -1215,6 +1220,11 @@ writerr(fd: ref Sys->FD, s: string)
 	sys->werrstr(s);
 }
 
+setsecret(conn: ref Dial->Connection, sigma: array of byte, direction: int): string
+{
+	return setsecretver(conn, sigma, direction, VERSION1);
+}
+
 #
 # The session's secrets each way, HMAC-SHA-384 of the session key, for
 # every version: ssl(3)'s aes_256_gcm takes 32 bytes each way at the
@@ -1243,6 +1253,15 @@ erasekey(a: array of byte)
 {
 	for(i := 0; i < len a; i++)
 		a[i] = byte 0;
+}
+
+#
+# PAKclient with pre-computed values — sends hello immediately after connect
+# without blocking on expensive crypto while holding an open connection.
+#
+PAKclientprecomp(conn: ref Dial->Connection, C: string, hexHi: string, x: ref IPint, hexm: string): string
+{
+	return PAKclientprecompver(conn, C, VERSION1, hexHi, x, hexm);
 }
 
 PAKclientprecompver(conn: ref Dial->Connection, C: string, version: string, hexHi: string, x: ref IPint, hexm: string): string
@@ -1424,6 +1443,11 @@ exponentbits(version: string): int
 # H = (sha(ver,C,sha(passphrase)))^r mod p,
 # a hash function expensive to attack by brute force.
 
+longhash(ver: string, C: string, passwd: array of byte): ref IPint
+{
+	return longhashver(ver, C, passwd);
+}
+
 longhashver(ver: string, C: string, passwd: array of byte): ref IPint
 {
 	params := pakparams(ver);
@@ -1485,6 +1509,12 @@ shaz256(s: string, digest: array of byte, state: ref DigestState): ref DigestSta
 	return state;
 }
 
+# Hi = H^-1 mod p
+PAK_Hi(C: string, passhash: array of byte): (string, ref IPint, ref IPint)
+{
+	return PAK_Hiver(VERSION1, C, passhash);
+}
+
 PAK_Hiver(version: string, C: string, passhash: array of byte): (string, ref IPint, ref IPint)
 {
 	params := pakparams(version);
@@ -1499,6 +1529,11 @@ PAK_Hiver(version: string, C: string, passhash: array of byte): (string, ref IPi
 
 # another, faster, hash function for each party to
 # confirm that the other has the right secrets.
+
+shorthash(mess: string, C: string, S: string, m: string, mu: string, sigma: string, Hi: string): array of byte
+{
+	return shorthashver(VERSION1, mess, C, S, m, mu, sigma, Hi);
+}
 
 shorthashver(version: string, mess: string, C: string, S: string, m: string, mu: string, sigma: string, Hi: string): array of byte
 {
@@ -1537,6 +1572,99 @@ shorthashver(version: string, mess: string, C: string, S: string, m: string, mu:
 	digest := array[Keyring->SHA1dlen] of byte;
 	shaz(Hi, digest, state);
 	return digest;
+}
+
+#
+# On input, conn provides an open channel to the server;
+#	C is the name this client calls itself;
+#	pass is the user's passphrase
+# On output, session secret has been set in conn
+#	(unless return code is negative, which means failure).
+#
+PAKclient(conn: ref Dial->Connection, C: string, pwhash: array of byte): string
+{
+	return PAKclientver(conn, C, VERSION1, pwhash);
+}
+
+PAKclientver(conn: ref Dial->Connection, C: string, version: string, pwhash: array of byte): string
+{
+	params := pakparams(version);
+	if(params == nil){
+		sys->werrstr("unsupported verifier version");
+		return nil;
+	}
+	dfd := conn.dfd;
+
+	(hexHi, H, nil) := PAK_Hiver(version, C, pwhash);
+
+	# random 1<=x<=q-1; send C, m=g**x H
+	x := mod(IPint.random(exponentbits(version), exponentbits(version)), params.q);
+	if(x.eq(IPint.inttoip(0)))
+		x = IPint.inttoip(1);
+	m := mod(params.g.expmod(x, params.p).mul(H), params.p);
+	hexm := m.iptostr(64);
+
+	if(sys->fprint(dfd, "%s\tPAK\nC=%s\nm=%s\n", version, C, hexm) < 0){
+		sys->fprint(sys->fildes(2), "secstore: PAKclient hello write failed: %r\n");
+		return nil;
+	}
+
+	# recv g**y, S, check hash1(g**xy)
+	s := readstr(dfd);
+	if(s == nil){
+		e := sys->sprint("%r");
+		writerr(dfd, "couldn't read g**y");
+		sys->werrstr(e);
+		return nil;
+	}
+	# should be: "mu=%s\nk=%s\nS=%s\n"
+	(nf, flds) := sys->tokenize(s, "\n");
+	if(nf != 3){
+		writerr(dfd, "verifier syntax  error");
+		return nil;
+	}
+	hexmu := ex("mu=", hd flds); flds = tl flds;
+	ks := ex("k=", hd flds); flds = tl flds;
+	S := ex("S=", hd flds);
+	if(hexmu == nil || ks == nil || S == nil){
+		writerr(dfd, "verifier syntax error");
+		return nil;
+	}
+	mu := IPint.strtoip(hexmu, 64);
+	if(!goodmu(mu, params)){
+		writerr(dfd, "bad mu");
+		sys->werrstr("secstore: server's mu is outside the group");
+		return nil;
+	}
+	sigma := mu.expmod(x, params.p);
+	hexsigma := sigma.iptostr(64);
+	digest := shorthashver(version, "server", C, S, hexm, hexmu, hexsigma, hexHi);
+	kc := base64->enc(digest);
+	if(ks != kc){
+		writerr(dfd, "verifier didn't match");
+		return nil;
+	}
+
+	# send hash2(g**xy)
+	digest = shorthashver(version, "client", C, S, hexm, hexmu, hexsigma, hexHi);
+	kc = base64->enc(digest);
+	if(sys->fprint(dfd, "k'=%s\n", kc) < 0)
+		return nil;
+
+	# set session key
+	digest = shorthashver(version, "session", C, S, hexm, hexmu, hexsigma, hexHi);
+	for(i := 0; i < len hexsigma; i++)
+		hexsigma[i] = 0;
+
+	err := setsecretver(conn, digest, 0, version);
+	erasekey(digest);
+	if(err != nil){
+		sys->werrstr("can't set the session's secrets: " + err);
+		return nil;
+	}
+	if(sys->fprint(conn.cfd, "alg aes_256_gcm") < 0)
+		return nil;
+	return S;
 }
 
 #

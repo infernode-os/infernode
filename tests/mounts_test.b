@@ -200,6 +200,16 @@ gone(mod: string, before: list of int, ms: int): int
 	return fresh(progs(mod), before) == nil;
 }
 
+appear(mod: string, before: list of int, ms: int): list of int
+{
+	for(e := 0; e < ms; e += 50){
+		if((l := fresh(progs(mod), before)) != nil)
+			return l;
+		sys->sleep(50);
+	}
+	return nil;
+}
+
 # a command's init in this process: what it raised, or nil
 call(path: string, args: list of string): string
 {

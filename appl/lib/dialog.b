@@ -93,6 +93,16 @@ localgeom(im: ref Draw->Image): string
 	return sys->sprint("-x %d -y %d", im.r.min.x+STEP, im.r.min.y+STEP);
 }
 
+centre(t: ref Toplevel)
+{
+	org: Point;
+	org.x = t.image.screen.image.r.dx() / 2 - t.image.r.dx() / 2;
+	org.y = t.image.screen.image.r.dy() / 3 - t.image.r.dy() / 2;
+	if (org.y < 0)
+		org.y = 0;
+	cmd(t, ". configure -x " + string org.x + " -y " + string org.y);
+}
+
 tkcmds(top: ref Tk->Toplevel, a: array of string)
 {
 	n := len a;

@@ -99,6 +99,18 @@ writefile(f, s: string): int
 	return sys->write(fd, b, len b);
 }
 
+readfile(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	return string buf[0:n];
+}
+
 exists(f: string): int
 {
 	(ok, nil) := sys->stat(f);

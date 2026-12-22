@@ -27,9 +27,6 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
-include "../toollib.m";
-	toollib: ToolLib;
-	readtext, splitfirst, spliton, storedir, strip, toolstore: import toollib;
 
 ToolTodo: module {
 	init: fn(): string;
@@ -51,10 +48,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		return "cannot load ToolLib";
-	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -360,7 +353,7 @@ dodelete(nstr: string): string
 doclear(): string
 {
 	items := loaditems();
-	n := len items;
+	n := listlen(items);
 	if(n == 0)
 		return "cleared 0 items";
 
@@ -401,7 +394,7 @@ dostatus(): string
 # Load items from file; returns list of "n|status|text" strings in order
 loaditems(): list of string
 {
-	(content, err) := readtext(todofile);
+	(content, err) := readfile(todofile);
 	if(err != nil)
 		return nil;
 
@@ -424,7 +417,7 @@ loaditems(): list of string
 # Write items list back to file; nil list removes the file
 writeitems(items: list of string): string
 {
-	err := storedir(tododir());
+	err := ensuredir(tododir());
 	if(err != nil)
 		return err;
 
@@ -468,6 +461,120 @@ reverselist(l: list of string): list of string
 	for(; l != nil; l = tl l)
 		rev = hd l :: rev;
 	return rev;
+}
+
+# Count list length
+listlen(l: list of string): int
+{
+	n := 0;
+	for(; l != nil; l = tl l)
+		n++;
+	return n;
+}
+
+# Split s on first occurrence of character c
+# Returns (before, after) where after does not include c
+spliton(s: string, c: int): (string, string)
+{
+	for(i := 0; i < len s; i++) {
+		if(s[i] == c)
+			return (s[0:i], s[i+1:]);
+	}
+	return (s, "");
+}
+
+# Ensure directory exists, creating parents as needed
+ensuredir(path: string): string
+{
+	(ok, nil) := sys->stat(path);
+	if(ok >= 0)
+		return nil;
+
+	parent := "";
+	for(i := len path - 1; i > 0; i--) {
+		if(path[i] == '/') {
+			parent = path[0:i];
+			break;
+		}
+	}
+	if(parent != "" && parent != "/") {
+		err := ensuredir(parent);
+		if(err != nil)
+			return err;
+	}
+
+	fd := sys->create(path, Sys->OREAD, 8r700 | Sys->DMDIR);
+	if(fd == nil)
+		return sys->sprint("cannot create %s: %r", path);
+	fd = nil;
+	return nil;
+}
+
+# Read entire file contents; returns ("", error) on failure
+readfile(path: string): (string, string)
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return ("", sys->sprint("cannot open %s: %r", path));
+
+	content := "";
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		content += string buf[0:n];
+
+	fd = nil;
+	return (content, nil);
+}
+
+# Strip leading and trailing whitespace
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
+}
+
+# Split on first whitespace; strips leading whitespace from the second part
+splitfirst(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++) {
+		if(s[i] == ' ' || s[i] == '\t')
+			return (s[0:i], strip(s[i:]));
+	}
+	return (s, "");
+}
+
+# /tool/store's key: whose state this call keeps (an activity's, or a
+# session's of it: digits, or digits, a dot and digits).  "" if none.
+toolstore(): string
+{
+	fd := sys->open("/tool/store", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[32] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	k := string buf[0:n];
+	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
+		k = k[0:len k - 1];
+	dot := -1;
+	for(i := 0; i < len k; i++) {
+		c := k[i];
+		if(c == '.' && dot < 0 && i > 0)
+			dot = i;
+		else if(c < '0' || c > '9')
+			return "";
+	}
+	if(k == "" || dot == len k - 1 || len k > 19)
+		return "";
+	return k;
 }
 
 hasdot(s: string): int

@@ -97,6 +97,13 @@ setstatenv(ctxt: ref Context, dir: ref Sys->Dir, pflag: int)
 	}
 }
 
+start(startc: chan of (string, chan of string), name: string): chan of string
+{
+	c := chan of string;
+	startc <-= (name, c);
+	return c;
+}
+
 mtab := array[] of {
 	"---",	"--x",	"-w-",	"-wx",
 	"r--",	"r-x",	"rw-",	"rwx"

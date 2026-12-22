@@ -61,6 +61,12 @@ List.end(l: self ref List): array of Element
 	return l.as[0: l.n];
 }
 
+usage()
+{
+	sys->fprint(stderr, "Usage: proto2list protofile ...\n");
+	exit;
+}
+
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;

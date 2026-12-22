@@ -321,6 +321,11 @@ note(s: string)
 	sys->fprint(sys->fildes(2), "updatelog: note: %s\n", s);
 }
 
+contains(s: string, sub: string): int
+{
+	return str->splitstrl(s, sub).t1 != nil;
+}
+
 isprefix(a, b: string): int
 {
 	la := len a;

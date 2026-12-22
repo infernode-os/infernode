@@ -36,9 +36,6 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
-include "../toollib.m";
-	toollib: ToolLib;
-	hasprefix, splitfirst, strip: import toollib;
 
 ToolCharon: module {
 	init: fn(): string;
@@ -64,10 +61,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		return "cannot load ToolLib";
-	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -596,6 +589,34 @@ writefile(path, data: string): string
 }
 
 # --- String helpers ---
+
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
+}
+
+splitfirst(s: string): (string, string)
+{
+	s = strip(s);
+	for(i := 0; i < len s; i++) {
+		if(s[i] == ' ' || s[i] == '\t')
+			return (s[0:i], strip(s[i:]));
+	}
+	return (s, "");
+}
+
+hasprefix(s, prefix: string): int
+{
+	return len s >= len prefix && s[0:len prefix] == prefix;
+}
 
 isallowedurl(url: string): int
 {

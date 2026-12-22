@@ -689,6 +689,13 @@ testExtensions(t: ref T)
 	t.assertseq(dns, "a.exampl", "and its dNSName");
 }
 
+chainof(a, b: array of byte): list of array of byte
+{
+	if(b == nil)
+		return a :: nil;
+	return a :: b :: nil;
+}
+
 testFixturesVerify(t: ref T)
 {
 	root := fixture(t, "root");

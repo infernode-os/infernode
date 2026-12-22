@@ -2991,6 +2991,13 @@ clust2sect(bp: ref Dosbpb, clust: int): int
 	return bp.dataaddr + (clust - FATRESRV)*bp.clustsize;
 }
 
+sect2clust(bp: ref Dosbpb, sect: int): int
+{
+	c := (sect - bp.dataaddr) / bp.clustsize + FATRESRV;
+	# assert(sect == clust2sect(bp, c));
+	return c;
+}
+
 bootdump(b: ref Dosboot)
 {
 	chat(sys->sprint("magic: 0x%2.2x 0x%2.2x 0x%2.2x\n",

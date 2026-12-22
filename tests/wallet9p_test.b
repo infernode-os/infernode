@@ -53,6 +53,32 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
+hexdecode(s: string): array of byte
+{
+	if(len s % 2 != 0)
+		return nil;
+	buf := array[len s / 2] of byte;
+	for(i := 0; i < len buf; i++) {
+		hi := hexval(s[2*i]);
+		lo := hexval(s[2*i+1]);
+		if(hi < 0 || lo < 0)
+			return nil;
+		buf[i] = byte (hi * 16 + lo);
+	}
+	return buf;
+}
+
+hexval(c: int): int
+{
+	if(c >= '0' && c <= '9')
+		return c - '0';
+	if(c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if(c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
 readfile(path: string): string
 {
 	fd := sys->open(path, Sys->OREAD);

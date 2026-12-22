@@ -39,9 +39,6 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
-include "../toollib.m";
-	toollib: ToolLib;
-	splitfirst, strip, validatepath: import toollib;
 
 ToolEditor: module {
 	init: fn(): string;
@@ -58,10 +55,6 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		return "cannot load ToolLib";
-	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -535,7 +528,55 @@ checkwritable(path: string): string
 	return sys->sprint("error: %s is not covered by an rw path grant", path);
 }
 
+# Reject path forms whose lexical spelling can escape a namespace grant.
+validatepath(path: string): string
+{
+	if(path == nil || len path == 0)
+		return "empty path";
+	if(path[0] != '/')
+		return "path must be absolute";
+	for(i := 0; i < len path; i++)
+		if(path[i] == ' ' || path[i] == '\n' || path[i] == '\r' ||
+		   path[i] == '\t' || path[i] == ',' || path[i] == '=')
+			return "path contains control delimiter";
+	start := 1;
+	for(i = 1; i <= len path; i++) {
+		if(i == len path || path[i] == '/') {
+			comp := path[start:i];
+			if(comp == "")
+				return "empty path component";
+			if(comp == "." || comp == "..")
+				return "dot path component";
+			start = i + 1;
+		}
+	}
+	return nil;
+}
+
 # --- String helpers ---
+
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
+}
+
+splitfirst(s: string): (string, string)
+{
+	s = strip(s);
+	for(i := 0; i < len s; i++) {
+		if(s[i] == ' ' || s[i] == '\t')
+			return (s[0:i], strip(s[i:]));
+	}
+	return (s, "");
+}
 
 contains(s, sub: string): int
 {

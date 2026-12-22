@@ -86,6 +86,14 @@ hash(s: string, n: int): int
 	return (h & 16r7fffffff) % n;
 }
 
+rev[T](x: list of T): list of T
+{
+	l: list of T;
+	for(; x != nil; x = tl x)
+		l = hd x :: l;
+	return l;
+}
+
 # join x to y, leaving result in arbitrary order.
 joinip[T](x, y: list of (int, T)): list of (int, T)
 {

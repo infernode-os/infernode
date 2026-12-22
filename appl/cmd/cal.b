@@ -185,6 +185,11 @@ number(s: string): int
 	return n;
 }
 
+pstr(str: string, n: int)
+{
+	bout.puts(sys->sprint("%-*.*s\n", n, n, str));
+}
+
 cal(m: int, y: int): array of string
 {
 	d := jan1(y);

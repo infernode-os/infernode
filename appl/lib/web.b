@@ -16,6 +16,25 @@ include "webget.m";
 webio:	ref Sys->FD;
 DEBUG: con 0;
 
+init(nil: ref Draw->Context, args: list of string)
+{
+	sys = load Sys Sys->PATH;
+	stringmod = load String String->PATH;
+	urlmod = load Url Url->PATH;
+	urlmod->init();
+	webstart();
+	url := "http://google.com";
+	
+	args = tl args;
+	if(len args >= 1)
+		url = hd args;
+	(doctype, nil, clen) := webget(url, url, "text/html,text/plain,image/x-compressed,*/*");
+	if(doctype==nil)
+		error("no page '"+doctype+"'", url);
+	b := webcontents(clen);
+	sys->print("%s", string b);
+}
+
 init0()
 {
 	sys = load Sys Sys->PATH;

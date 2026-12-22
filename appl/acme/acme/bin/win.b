@@ -3,7 +3,6 @@ implement Win;
 include "sys.m";
 include "draw.m";
 include "workdir.m";
-include "editor.m";
 include "sh.m";
 include "env.m";
 
@@ -70,6 +69,18 @@ debuginit()
 {
 	# debfd = sys->create("./debugwin", Sys->OWRITE, 8r600);
 	# dlock = Lock.init();
+}
+
+debugpr(nil : string)
+{
+	# fprint(debfd, "%s", s);
+}
+
+debug(nil : string)
+{
+	# dlock.lock();
+	# fprint(debfd, "%s", s);	
+	# dlock.unlock();
 }
 
 exec(cmd : string, argl : list of string)
@@ -207,7 +218,7 @@ main(argv : list of string)
 				name += "_" + hd argl;
 		}
 	}
-	if(bind("#|", "/dev/"+EDITOR, MREPL) < 0)
+	if(bind("#|", "/dev/acme", MREPL) < 0)
 		error("pipe");
 	ctlfd = open("/chan/new/ctl", ORDWR);
 	buf := array[12] of byte;
@@ -215,7 +226,7 @@ main(argv : list of string)
 		error("ctl");
 	id = int string buf;
 	buf = nil;
-	env->setenv(EDITOR+"win", string id);
+	env->setenv("acmewin", string id);
 	b := sprint("/chan/%d/tag", id);
 	fd = open(b, OWRITE);
 	write(fd, array of byte " Send Delete", 12);
@@ -236,9 +247,9 @@ main(argv : list of string)
 	# if(pgrpfd == nil)
 	#	fprint(stdout, "warning: win can't open notepg: %r\n");
 	c <-= 1;
-	fd = open("/dev/"+EDITOR+"/data", ORDWR);
+	fd = open("/dev/acme/data", ORDWR);
 	if(fd == nil)
-		error("/dev/"+EDITOR+"/data");
+		error("/dev/acme/data");
 	wd  := workdir->init();
 	# b = sprint("name %s/-%s\n0\n", wd, name);
 	b = sprint("name %s/-%s\n", wd, name);
@@ -263,7 +274,7 @@ run(argv : list of string, id : int, c : chan of int)
 	c <-= pctl(0, nil);
 	<-c;
 	pctl(FORKNS, nil);
-	if(bind("/dev/"+EDITOR+"/data1", "/dev/cons", MREPL) < 0){
+	if(bind("/dev/acme/data1", "/dev/cons", MREPL) < 0){
 		fprint(stderr, "can't bind /dev/cons: %r\n");
 		exit;
 	}
@@ -278,8 +289,8 @@ run(argv : list of string, id : int, c : chan of int)
 	dup(fd1.fd, 2);
 	fd0 = fd1 = nil;
 	b := sprint("/chan/%d", id);
-	if(bind(b, "/dev/"+EDITOR, MREPL) < 0)
-		error("bind /dev/"+EDITOR);
+	if(bind(b, "/dev/acme", MREPL) < 0)
+		error("bind /dev/acme");
 	if(bind(sprint("/chan/%d/consctl", id), "/dev/consctl", MREPL) < 0)
 	 	error("bind /dev/consctl");
 	exec(hd argv, argv);

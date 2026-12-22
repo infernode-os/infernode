@@ -5,7 +5,7 @@ include "draw.m";
 include "bufio.m";
 include "daytime.m";
 include "sh.m";
-include "acmewin.m";
+include "xenithwin.m";
 include "arg.m";
 include "imap.m";
 include "factotum.m";
@@ -18,8 +18,8 @@ sys : Sys;
 bufio : Bufio;
 daytime : Daytime;
 imap : Imap;
-acmewin: Acmewin;
-Win, Event: import acmewin;
+xenithwin: Xenithwin;
+Win, Event: import xenithwin;
 
 OREAD, OWRITE, ORDWR, FORKENV, NEWFD, FORKFD, NEWPGRP, UTFmax : import Sys;
 FD, Dir : import sys;
@@ -111,12 +111,12 @@ init(ctxt : ref Context, argl : list of string)
 	bufio = load Bufio Bufio->PATH;
 	daytime = load Daytime Daytime->PATH;
 	imap = load Imap Imap->PATH;
-	acmewin = load Acmewin Acmewin->PATH;
+	xenithwin = load Xenithwin Xenithwin->PATH;
 	if(imap == nil){
 		sys->fprint(sys->fildes(2), "MailIMAP: can't load imap: %r\n");
 		raise "fail:load imap";
 	}
-	acmewin->init();
+	xenithwin->init();
 	stdout = fildes(1);
 	stderr = fildes(2);
 	main(argl);

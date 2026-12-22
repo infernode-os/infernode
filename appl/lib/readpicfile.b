@@ -69,6 +69,11 @@ readslave(fd: ref Iobuf, ch: chan of (ref Rawimage, string))
 	ch <-= image(header);
 }
 
+readerror(): string
+{
+	return sys->sprint("ReadPIC: read error: %r");
+}
+
 header(fd: ref Iobuf, ch: chan of (ref Rawimage, string)): (ref Header, string)
 {
 	h := ref Header;

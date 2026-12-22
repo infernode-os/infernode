@@ -4,7 +4,6 @@ include "sys.m";
 include "draw.m";
 include "env.m";
 include "string.m";
-include "editor.m";
 
 sys: Sys;
 open, pread, pwrite, print, fprint, sprint, fildes, FD, ORDWR, OREAD,OWRITE: import sys;
@@ -38,18 +37,18 @@ init(nil: ref Draw->Context, argv: list of string)
 		fatal("can't load " + String->PATH);
 
 	case len argv {
-	* =>	fprint(fildes(2), "usage: rect [replacement] (in an "+EDITOR+" text window)\n");
+	* =>	fprint(fildes(2), "usage: rect [replacement] (in an xenith text window)\n");
 		exit;
 	1 =>	replace = "";
 	2 => replace = hd tl argv;
 	}
 
-	s := env->getenv(EDITOR+"win");
+	s := env->getenv("xenithwin");
 	if(s == nil)
-		fatal("$"+EDITOR+"win not set");
+		fatal("$xenithwin not set");
 	id := int s;
 	if(id == 0)
-		fatal("bad $"+EDITOR+"win: " + s);
+		fatal("bad $xenithwin: " + s);
 	w := Win.wopen(id);
 	
 	# get current selection

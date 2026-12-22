@@ -172,6 +172,17 @@ want(t: ref T, r: ref Rmsg, kind: int, what: string)
 		t.fatal(what + ": got " + r.text());
 }
 
+refused(t: ref T, r: ref Rmsg, why: string, what: string)
+{
+	e := ename(r);
+	if(e == nil){
+		t.error(what + ": not refused: " + r.text());
+		return;
+	}
+	if(!contains(e, why))
+		t.error(what + ": refused with \"" + e + "\", want \"" + why + "\"");
+}
+
 contains(s, sub: string): int
 {
 	for(i := 0; i + len sub <= len s; i++)

@@ -234,6 +234,14 @@ readfd(fd: ref Sys->FD): string
 	return s;
 }
 
+zeros(n: int): string
+{
+	s := "";
+	while(n-- > 0)
+		s += "0";
+	return s;
+}
+
 prefix(s, p: string): int
 {
 	return len s >= len p && s[0:len p] == p;

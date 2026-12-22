@@ -9,7 +9,7 @@ MODULES=\
 	irc.m\
 
 SYSMODULES=\
-	acmewin.m\
+	xenithwin.m\
 	arg.m\
 	bufio.m\
 	draw.m\
@@ -19,5 +19,3 @@ SYSMODULES=\
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
 
-ACME=Chat.dis airc.dis irc.dis
-<$ROOT/mkfiles/mkacme

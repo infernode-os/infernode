@@ -181,6 +181,11 @@ init(ctxt: ref Context, argv: list of string)
 	spawn main(ctxt, argv);
 }
 
+task(t: ref Tk->Toplevel)
+{
+	tkclient->wmctl(t, "task");
+}
+
 atend(t: ref Tk->Toplevel, w: string): int
 {
 	s := cmd(t, w+" yview");
@@ -645,6 +650,36 @@ deltk(t: ref Tk->Toplevel, char: int)
 	BSW =>
 		cmd(t, ".ft.t tkTextDelIns -w");
 	}
+}
+
+insat(t: ref Tk->Toplevel, mark: string): int
+{
+	return cmd(t, ".ft.t compare insert == "+mark) == "1";
+}
+
+insininput(t: ref Tk->Toplevel): int
+{
+	if(cmd(t, ".ft.t compare insert >= outpoint") != "1")
+		return 0;
+	return cmd(t, ".ft.t compare {insert linestart} == {outpoint linestart}") == "1";
+}
+
+isalnum(s: string): int
+{
+	if(s == "")
+		return 0;
+	c := s[0];
+	if('a' <= c && c <= 'z')
+		return 1;
+	if('A' <= c && c <= 'Z')
+		return 1;
+	if('0' <= c && c <= '9')
+		return 1;
+	if(c == '_')
+		return 1;
+	if(c > 16rA0)
+		return 1;
+	return 0;
 }
 
 cursorcontrol(t: ref Tk->Toplevel, s: string): string

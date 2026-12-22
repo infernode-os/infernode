@@ -8,8 +8,8 @@ include "draw.m";
 include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
-include "acmewin.m";
-	win: Acmewin;
+include "xenithwin.m";
+	win: Xenithwin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -63,7 +63,7 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
-	win = load Acmewin Acmewin->PATH;
+	win = load Xenithwin Xenithwin->PATH;
 	win->init();
 	str = load String String->PATH;
 	stderr = fildes(2);
@@ -387,9 +387,9 @@ fixpattern(s: string): string
 
 findwin(f: string): int
 {
-	io := bufio->open("/chan/index", Sys->OREAD);
+	io := bufio->open("/mnt/xenith/index", Sys->OREAD);
 	if(io == nil){
-		fprint(sys->fildes(2), "couldn't open /chan/index\n");
+		fprint(sys->fildes(2), "couldn't open xenith/index\n");
 		return 0;
 	}
 	while((s := io.gets('\n')) != nil){
@@ -422,8 +422,8 @@ highlight(f: string, addr: string): int
 		if(fwin == 0)
 			return 0;
 	}
-	afd := open(sprint("/chan/%d/addr", fwin), Sys->OWRITE);
-	cfd := open(sprint("/chan/%d/ctl", fwin), Sys->OWRITE);
+	afd := open(sprint("/mnt/xenith/%d/addr", fwin), Sys->OWRITE);
+	cfd := open(sprint("/mnt/xenith/%d/ctl", fwin), Sys->OWRITE);
 	if(afd == nil || cfd == nil)
 		return 0;
 	fprint(afd, "%s", addr);

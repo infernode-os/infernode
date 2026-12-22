@@ -137,6 +137,8 @@ AV1Bits: adt {
 	readbits:	fn(b: self ref AV1Bits, n: int): int;
 	readbit:	fn(b: self ref AV1Bits): int;
 	readuvlc:	fn(b: self ref AV1Bits): int;
+	readleb128:	fn(b: self ref AV1Bits): int;
+	bytealign:	fn(b: self ref AV1Bits);
 };
 
 init(iomod: Bufio)
@@ -1264,4 +1266,22 @@ AV1Bits.readuvlc(b: self ref AV1Bits): int
 	if(leading_zeros >= 32)
 		return 0;
 	return b.readbits(leading_zeros) + (1 << leading_zeros) - 1;
+}
+
+AV1Bits.readleb128(b: self ref AV1Bits): int
+{
+	value := 0;
+	for(i := 0; i < 8; i++) {
+		byte_val := b.readbits(8);
+		value |= (byte_val & 16r7F) << (i * 7);
+		if((byte_val & 16r80) == 0)
+			break;
+	}
+	return value;
+}
+
+AV1Bits.bytealign(b: self ref AV1Bits)
+{
+	if(b.pos % 8 != 0)
+		b.pos += 8 - (b.pos % 8);
 }

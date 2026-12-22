@@ -1623,6 +1623,16 @@ rev[T](x: list of T): list of T
 }
 
 # join x to y, leaving result in arbitrary order.
+join[T](x, y: list of T): list of T
+{
+	if(len x > len y)
+		(x, y) = (y, x);
+	for(; x != nil; x = tl x)
+		y = hd x :: y;
+	return y;
+}
+
+# join x to y, leaving result in arbitrary order.
 joinip[T](x, y: list of (int, T)): list of (int, T)
 {
 	if(len x > len y)

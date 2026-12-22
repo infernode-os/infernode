@@ -520,6 +520,33 @@ doflush(tag: int, pid: int, done: chan of int)
 	done <-= 1;
 }
 
+# return number of characters from s that will fit into
+# max bytes when encoded as utf-8.
+fullutf(s: string, max: int): int
+{
+	Bit1:	con 7;
+	Bitx:	con 6;
+	Bit2:	con 5;
+	Bit3:	con 4;
+	Bit4:	con 3;
+	Rune1:	con (1<<(Bit1+0*Bitx))-1;		# 0000 0000 0111 1111
+	Rune2:	con (1<<(Bit2+1*Bitx))-1;		# 0000 0111 1111 1111
+	Rune3:	con (1<<(Bit3+2*Bitx))-1;		# 1111 1111 1111 1111
+	nb := 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(c <= Rune1)
+			nb += 1;
+		else if(c <= Rune2)
+			nb += 2;
+		else
+			nb += 3;
+		if(nb > max)
+			break;
+	}
+	return i;
+}
+
 kill(pid: int, note: string): int
 {
 	fd := sys->open("/prog/"+string pid+"/ctl", Sys->OWRITE);

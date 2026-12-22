@@ -77,10 +77,6 @@ include "daytime.m";
 include "readdir.m";
 	readdir: Readdir;
 
-include "toollib.m";
-	toollib: ToolLib;
-	hasprefix, readfile, stripcr: import toollib;
-
 Wiki9p: module {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
@@ -154,11 +150,6 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
 	stderr = sys->fildes(2);
-
-	toollib = load ToolLib ToolLib->PATH;
-	if(toollib == nil)
-		nomod(ToolLib->PATH);
-	toollib->init();
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -247,7 +238,7 @@ llmask(systemprompt, prompt: string): string
 		if(s == nil)
 			return "error: cannot open LLM session (is llmsrv mounted at " + llmdir + "?)";
 		# llmsrv names sessions with hex strings, not numbers.
-		llmsession = stripcr(s);
+		llmsession = strip(s);
 
 		# Configure session
 		sdir := llmdir + "/" + llmsession;
@@ -584,7 +575,7 @@ writepages(resp, source: string): (int, list of string)
 			} else if(line == "---") {
 				inbody = 1;
 			} else if(hasprefix(line, "TITLE: ")) {
-				title = stripcr(line[7:]);
+				title = strip(line[7:]);
 			} else if(hasprefix(line, "COMMENT: ")) {
 				comment = line[9:];
 			}
@@ -635,7 +626,7 @@ oneline(s: string, max: int): string
 		else
 			o[len o] = s[i];
 	}
-	return stripcr(o);
+	return strip(o);
 }
 
 badtitle(title: string): int
@@ -680,7 +671,7 @@ lastwriter(title: string): string
 		for(e := 0; e < len c; e++)
 			if(c[e] == ':' || (c[e] == ' ' && e + 1 < len c && c[e+1] == '('))
 				break;
-		return stripcr(c[0:e]);
+		return strip(c[0:e]);
 	}
 	return "another writer";
 }
@@ -953,7 +944,7 @@ appendlog(op, msg: string)
 
 handlectl(cmd: string): string
 {
-	cmd = stripcr(cmd);
+	cmd = strip(cmd);
 	if(cmd == "")
 		return "error: empty command";
 
@@ -1191,7 +1182,7 @@ Serve:
 				fs := getfidstate(m.fid);
 				j := ref Job(fs, path == Qquery, string m.data);
 				if(j.query)
-					j.arg = stripcr(j.arg);
+					j.arg = strip(j.arg);
 				# The last result is cleared before the worker has the
 				# job: cleared after, a job that finished at once (a lint
 				# with no model) had its answer erased, and the read got
@@ -1319,6 +1310,23 @@ rf(f: string): string
 	return result;
 }
 
+# Read a potentially large file
+readfile(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	result := "";
+	buf := array[8192] of byte;
+	for(;;) {
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		result += string buf[0:n];
+	}
+	return result;
+}
+
 # Write a string to a file
 wf(path, data: string): int
 {
@@ -1335,6 +1343,24 @@ ensuredir(path: string)
 	if(fd != nil)
 		return;
 	fd = sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
+}
+
+hasprefix(s, prefix: string): int
+{
+	return len s >= len prefix && s[0:len prefix] == prefix;
+}
+
+strip(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
+		i++;
+	j := len s;
+	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
+		j--;
+	if(i >= j)
+		return "";
+	return s[i:j];
 }
 
 # Find substring index

@@ -78,7 +78,6 @@ DISBIN=$ROOT/dis/acme
 all:V:	acme.dis
 
 <$ROOT/mkfiles/mkdis
-<$ROOT/mkfiles/mkeditor
 <$ROOT/mkfiles/mksubdirs
 
 install:V:	$ROOT/dis/acme.dis

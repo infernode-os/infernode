@@ -716,6 +716,13 @@ g48(f: array of byte, i: int): big
 	return (big b1 << 16) | big b0;
 }
 
+g64(f: array of byte, i: int): big
+{
+	b0 := (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
+	b1 := (((((int f[i+4] << 8) | int f[i+5]) << 8) | int f[i+6]) << 8) | int f[i+7];
+	return (big b0 << 32) | (big b1 & 16rFFFFFFFF);
+}
+
 p16(d: array of byte, i: int, v: int): int
 {
 	d[i+0] = byte (v>>8);

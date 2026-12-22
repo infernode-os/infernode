@@ -996,6 +996,11 @@ altfont(g: ref Global, f1, f2: string, argl: list of string, newline: int)
 	g.prevfont = f;
 }
 
+# not yet implemented
+map_font(nil: ref Global, nil: string)
+{
+}
+
 reset_font(g: ref Global)
 {
 	if (g.curfont != nil) {
@@ -1012,6 +1017,19 @@ printargs(g: ref Global, argl: list of string)
 			g.print(hd argl + " ");
 		else
 			g.print(hd argl);
+}
+
+# any parameter can be nil
+addhit(g: ref Global, chap, mtype, page: string)
+{
+	# g.print(sprint("Adding %s / %s (%s) . . .", chap, page, mtype));		# debug
+	# always keep a spare slot at the end
+	if (g.nhits >= len g.hits - 1)
+		g.hits = (array[len g.hits + 32] of Hit)[0:] = g.hits;
+	g.hits[g.nhits].glob = chap + " " + mtype + " " + page;
+	g.hits[g.nhits].chap = chap;
+	g.hits[g.nhits].mtype = mtype;
+	g.hits[g.nhits++].page = page;
 }
 
 Global.dobreak(g: self ref Global)

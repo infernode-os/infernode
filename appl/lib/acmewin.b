@@ -340,6 +340,18 @@ error(s : string)
 #	exit;
 }
 
+postnote(t : int, pid : int, note : string) : int
+{
+	fd := open("#p/" + string pid + "/ctl", OWRITE);
+	if (fd == nil)
+		return -1;
+	if (t == PNGROUP)
+		note += "grp";
+	fprint(fd, "%s", note);
+	fd = nil;
+	return 0;
+}
+
 swrite(fd : ref FD, s : string) : int
 {
 	ab := array of byte s;

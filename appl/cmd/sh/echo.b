@@ -45,6 +45,11 @@ runsbuiltin(nil: ref Sh->Context, nil: Sh,
 	return nil;
 }
 
+argusage(ctxt: ref Context)
+{
+	ctxt.fail("usage", "usage: arg [opts {command}]... - args");
+}
+
 # converted from /appl/cmd/echo.b.
 # should have exactly the same semantics.
 builtin_echo(nil: ref Context, argv: list of ref Listnode, nil: int): string

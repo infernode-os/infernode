@@ -289,6 +289,19 @@ setspeed(d: ref Device, baud: int)
 	}
 }
 
+dumpa(a: array of byte): string
+{
+	s := "";
+	for(i:=0; i<len a; i++){
+		b := int a[i];
+		if(b >= ' ' && b < 16r7f)
+			s[len s] = b;
+		else
+			s += sys->sprint("\\%.2x", b);
+	}
+	return s;
+}
+
 monitoring(d: ref Device)
 {
 	# if no monitor then spawn one

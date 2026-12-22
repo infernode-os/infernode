@@ -65,7 +65,7 @@ for f in $CHANGED; do
         appl/wm/*.b)         WM_CHANGED=1 ;;
         appl/veltro/*.b|appl/veltro/*.m|appl/veltro/tools/*.b) VELTRO_CHANGED=1 ;;
         appl/charon/*.b|appl/charon/*.m) CHARON_CHANGED=1 ;;
-        appl/xenith/*.b|appl/xenith/*.m|appl/acme/*.b|appl/acme/*.m|appl/editor/*.b) XENITH_CHANGED=1 ;;
+        appl/xenith/*.b|appl/xenith/*.m) XENITH_CHANGED=1 ;;
         tests/*.b|tests/*.m) TESTS_CHANGED=1 ;;
     esac
 done
@@ -126,8 +126,7 @@ if [ $CHARON_CHANGED -eq 1 ]; then
 fi
 
 if [ $XENITH_CHANGED -eq 1 ]; then
-    echo "post-merge: rebuilding appl/acme and appl/xenith..."
-    (cd "$ROOT/appl/acme" && "$MK" -k install 2>&1) || FAILURES=$((FAILURES + 1))
+    echo "post-merge: rebuilding appl/xenith..."
     (cd "$ROOT/appl/xenith" && "$MK" -k install 2>&1) || FAILURES=$((FAILURES + 1))
 fi
 

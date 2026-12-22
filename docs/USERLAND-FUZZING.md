@@ -38,7 +38,7 @@ says so.
 | `sed` `grep` `tr` `sort` `uniq` `comm` `wc` `cmp` `tail` `cut` `fmt` | boot, `lib/sh`, the agent's `exec` | fuzzed against models |
 | `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
-| `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `test` | everything | fuzzed |
+| `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `sh-csv`, `test` | everything | fuzzed |
 | `cp` `mv` `rm` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
 | `read` `getlines` `sh-std`'s other builtins, `sh-regex` `sh-file2chan` | `lib/sh` | next |
 | `p` `dd` `sum` | few | next |
@@ -84,6 +84,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
+| `sh-csv` `csv(2)` | the carriage return of a line's end kept in its last item; a last line of `""` lost; a carriage return in quotes read as a newline, and written unquoted |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |

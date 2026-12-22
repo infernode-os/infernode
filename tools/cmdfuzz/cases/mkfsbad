@@ -1,0 +1,8 @@
+# .. in a name led out of the directory given, and so did one with no / first.
+run	"mkdir -p out; disk/mkext -d out < in; ls; ls out"
+in	"/../up 644 u g 1 3\nabcx 644 u g 1 2\nhi/ok 644 u g 1 0\nend of archive\n"
+out	"in\nout\nout/ok\nout/x\n"
+# A length below nothing went back over the archive for ever.
+run	"mkdir m; archfs -m m in; echo $status"
+in	"/a 644 u g 1 -17\nend of archive\n"
+out	"error\n"

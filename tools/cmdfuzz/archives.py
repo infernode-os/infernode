@@ -90,6 +90,44 @@ def evilname(r):
 		"#/x", "#U/x", "//../canary", "x/", "/", ".", "a//b", "a/./b", "~/x", "..\\canary"])
 
 
+UNARCH = "archfs -m m in; for i in `{du -na m | sed 's/ [0-9]*$//;s/^m\\///'} {if {ftest -f m/^$i} {mkdir -p out/^`{basename -d $i}; cp m/^$i out/^$i}}; unmount m"
+
+
+@kind
+def mkfs(r):
+	"""a tree archived by disk/mkfs, and unpacked by disk/mkext or served by
+	archfs(4)"""
+	t = {"t/" + n: v for n, v in tree(r).items()}
+
+	def check(res):
+		got = {n[4:]: v for n, v in res.files.items() if n.startswith("out/") and n != "out/"}
+		want = {n[2:]: v for n, v in t.items()}
+		if got != want:
+			return "gave %r, want %r" % ({n: v and len(v) for n, v in got.items()}, {n: v and len(v) for n, v in want.items()})
+	how = r.choice(["disk/mkext -d out < in", "load std; mkdir m; " + UNARCH])
+	return Case("mkdir -p t; echo + > proto; disk/mkfs -a -s t proto > in; " + how, dict(t, **{"out/": None}), check=check)
+
+
+@kind
+def mkfsbad(r):
+	"""mkfs archives from a stranger: archfs and mkext say what is wrong, end,
+	and write nowhere else"""
+	b = b""
+	for _ in range(r.randint(1, 5)):
+		n = r.choice(["/a", "/a/b", "/b", "/a/", "//a", "/", "", "a", "/a/./b", "/x y", "/" + "n" * 300] + ["/" + evilname(r)] * 4)
+		d = data(r) if r.random() < .8 else b""
+		f = [q(n) or "''", r.choice(["644", "644", "644", "20000000755", "777", "-1", "zz", "77777777777"]), "u", "g", r.choice(["1", "-5", "99999999999"]),
+			r.choice([str(len(d))] * 5 + ["-1", "-60", "0", "99999999", "4294967296", "9223372036854775807", "9223372036854775808", "x", ""])]
+		if r.random() < .05:
+			f.pop(r.randrange(6))
+		b += " ".join(f).encode() + b"\n" + d
+	b += b"end of archive\n" * (r.random() < .8)
+	if r.random() < .2:
+		b = mutate(r, b)
+	how = r.choice(["disk/mkext -d out < in", "disk/mkext -d out /a < in", "disk/mkext -h < in", "load std; mkdir out/m; archfs -m out/m in; du -a out/m; cat out/m/a out/m/b; unmount out/m"])
+	return Case(how, {"in": b, "out/": None, "canary": b"keep\n"}, check=canary)
+
+
 @kind
 def tarbad(r):
 	"""archives from a stranger: gettar and lstar say what is wrong, end, and

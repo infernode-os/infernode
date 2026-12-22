@@ -51,7 +51,8 @@ says so.
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
-| `ar` `archfs` `9660srv` `install/*` | next |
+| `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
+| `ar` `9660srv` `install/*` | next |
 | `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
@@ -83,6 +84,8 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |
+| `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

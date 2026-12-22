@@ -3217,8 +3217,11 @@ Session.clickat(s: self ref Session, x, y: int): string
 		return s.click(n);
 	(ok, tx, ty, what) := (0, 0, 0, 0);
 	sc: ref Box;
+	slider: ref Box;
 	{
 		(nil, b) := layout->boxat(pg.root, Point(x, y));
+		if(b != nil && b.node == n && n > 0 && b.kind == Layout->Kreplaced && kindof(pg.doc, n) == "range" && !disabled(pg.doc, n))
+			slider = b;
 		(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
 		if(ok && sc != nil) {
 			(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
@@ -3236,6 +3239,19 @@ Session.clickat(s: self ref Session, x, y: int): string
 		fault(s, "a scroll marker", e);
 	}
 	unlock(s);
+	if(slider != nil) {
+		# a slider goes to where it is clicked, along the line it is in
+		(got, r) := s.boxof(n);
+		if(!got)
+			return nil;
+		at := x - r.min.x;
+		if(slider.w == r.dy() && slider.w != r.dx()) {
+			at = y - r.min.y;
+			if(slider.st.wmode == Style->WMslr)
+				at = r.max.y - y;
+		}
+		return s.set(n, layout->slideto(slider, at));
+	}
 	if(!ok)
 		return s.click(n);
 	if(sc == nil) {
@@ -3308,6 +3324,18 @@ Session.click(s: self ref Session, n: int): string
 			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
 				if(iscontrol(d, c))
 					return s.click(c);
+		Dom->Toption =>
+			# one of a list box's (one that drops down has no boxes for them)
+			for(sel := d.nodes[m].parent; sel > 0 && d.nodes[sel].tag != Dom->Tselect; sel = d.nodes[sel].parent)
+				;
+			if(sel <= 0 || disabled(d, sel) || disabled(d, m) || layout->listrows(d, sel) == 0)
+				return nil;
+			v := squash(d.textof(m));
+			if(d.hasattr(m, "value"))
+				v = d.attr(m, "value");
+			if(d.hasattr(sel, "multiple") && (err := s.set(sel, "")) != nil)
+				return err;
+			return s.set(sel, v);
 		Dom->Tinput or Dom->Tbutton =>
 			if(disabled(d, m))
 				return nil;
@@ -3683,6 +3711,7 @@ Realm: adt {
 	pics:	list of string;	# the images fetched or being fetched for it
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	scrolling:	int;	# it is being told of a scroll
+	shadow:	string;	# where its name space is made
 };
 
 Req: adt {
@@ -3758,12 +3787,33 @@ hasscripts(d: ref Doc): int
 	return 0;
 }
 
+# What this browser's realms' directories are named by.  /tmp may be
+# shared: two emulators with one root have the same process ids, and
+# each removed the other's, a page at a time left with no scripts.
+shadowname: string;
+
+shadowtag(): string
+{
+	if(shadowname == nil) {
+		b := array[8] of byte;
+		fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+		if(fd == nil || sys->read(fd, b, len b) != len b)
+			return sys->sprint("%d.%d", sys->pctl(0, nil), sys->millisec());
+		n := "";
+		for(i := 0; i < len b; i++)
+			n += sys->sprint("%.2x", int b[i]);
+		shadowname = n;
+	}
+	return shadowname;
+}
+
 startrealm(s: ref Session, g: int, pg: ref Pg)
 {
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil, 0);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil, 0, nil);
+	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -3813,7 +3863,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, jsshared);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, jsshared, r.shadow);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -4020,7 +4070,7 @@ dropealm(r: ref Realm)
 	* =>
 		;
 	}
-	sys->remove(sys->sprint("/tmp/.js/%d", r.pid));
+	sys->remove(r.shadow);
 }
 
 realmof(s: ref Session): ref Realm
@@ -4091,7 +4141,7 @@ reap(r: ref Realm)
 		if(m > 0)
 			killgrp(m);
 	}
-	rmshadow(g);
+	rmtree(r.shadow);	# the empty tree its name space was made in (its mount points)
 	# Whatever was left of it was killed just now, and a killed process
 	# runs no more of the engine: it is gone, or it is in a system call
 	# (a fetch waiting on the network, for as long as that takes) and
@@ -4138,12 +4188,6 @@ killgrp(pid: int)
 	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "killgrp");
-}
-
-# the empty tree the realm's namespace was made in (its mount points)
-rmshadow(pid: int)
-{
-	rmtree(sys->sprint("/tmp/.js/%d", pid));
 }
 
 rmtree(path: string)

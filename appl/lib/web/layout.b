@@ -795,9 +795,49 @@ element1(b: ref B, n: int): list of ref Box
 		k := hd l;
 		if(k.node == n && (k.kind == Kblock || k.kind == Kflex || k.kind == Kgrid || k.kind == Ktable))
 			k = orthshell(k, pwm);
+		else if(k.node == n && k.kind == Kreplaced && k.orth == nil && ctlkind(b.d, n)) {
+			k = orthshell(orthwrap(k), pwm);
+			k.node = n;
+		}
 		r = k :: r;
 	}
 	return rev(r);
+}
+
+# A form control across its parent's lines: in a block of its own that
+# has its place, its margins, position and float, and nothing else.
+orthwrap(k: ref Box): ref Box
+{
+	st := k.st;
+	init := St.new();
+	ws := ref *init;
+	(ws.mt, ws.mr, ws.mb, ws.ml) = (st.mt, st.mr, st.mb, st.ml);
+	(ws.top, ws.right, ws.bottom, ws.left) = (st.top, st.right, st.bottom, st.left);
+	ws.position = st.position;
+	ws.float = st.float;
+	ws.clear = st.clear;
+	ws.z = st.z;
+	ws.zauto = st.zauto;
+	ws.valign = st.valign;
+	ws.valignlen = st.valignlen;
+	(ws.alignself, ws.justifyself, ws.order) = (st.alignself, st.justifyself, st.order);
+	(ws.fontsize, ws.family, ws.lineheight) = (st.fontsize, st.family, st.lineheight);
+	ws.visibility = st.visibility;
+	ws.wmode = st.wmode;
+	ws.dirrtl = st.dirrtl;
+	ws.display = Style->Dinlineblock;
+	if(!k.inl)
+		ws.display = Style->Dblock;
+	w := newbox(Kblock, k.inl, 0, ws);
+	ks := ref *st;
+	(ks.mt, ks.mr, ks.mb, ks.ml) = (init.mt, init.mt, init.mt, init.mt);
+	ks.position = Style->Pstatic;
+	ks.float = Style->Fnone;
+	ks.display = Style->Dblock;
+	k.st = ks;
+	k.inl = 0;
+	w.kids = array[] of {k};
+	return w;
 }
 
 vert(wm: int): int
@@ -1998,10 +2038,13 @@ children(b: ref B, n: int, st: ref St): list of ref Box
 		c = b.f.first[n];
 	if(reuse != nil)
 		reusekids(b, n, c);
+	inselect := b.d.nodes[n].ns == Dom->HTML && b.d.nodes[n].tag == Dom->Tselect;
 	for(; c != 0; c = nextkid(b, c)) {
 		cn := b.d.nodes[c];
 		case cn.kind {
 		Dom->Text =>
+			if(inselect)
+				continue;	# a list box shows its options alone (select-4-option-optgroup-display-none)
 			t := newbox(Ktext, 1, c, st);
 			t.text = cn.text;
 			r = t :: r;
@@ -3194,6 +3237,11 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 	}
 	if(nd.ns != Dom->HTML)
 		return nil;
+	if(nd.ns != Dom->HTML)
+		case nd.tag {
+		Dom->Tinput or Dom->Tselect or Dom->Ttextarea or Dom->Tmeter or Dom->Tprogress =>
+			return nil;	# an element of that name in another namespace is no control
+		}
 	case nd.tag {
 	Dom->Timg =>
 		r := newbox(Kreplaced, inl, n, st);
@@ -3274,10 +3322,14 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			r.iw = dp(129);
 			r.ih = dp(16);
 		"color" =>
-			r.iw = dp(50);
-			r.ih = dp(27);
+			r.iw = dp(44);	# (the UA sheet gives it 50 by 27, border and padding in)
+			r.ih = dp(23);
+		"file" =>
+			r.text = "No file chosen";
 		* =>
 			r.text = b.d.attr(n, "value");
+			if((dt := datetext(t, r.text)) != nil)
+				r.text = dt;
 			if(t == "password" && r.text != "") {
 				# drawn masked: a page painted (Xenith, a
 				# screenshot) never shows what was typed
@@ -3300,14 +3352,25 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	Dom->Ttextarea =>
 		return nil;	# a block of its text, laid out as pre-wrap (the UA sheet); sized by cols and rows
+	Dom->Tmeter or Dom->Tprogress =>
+		if(nd.ns != Dom->HTML)
+			return nil;
+		r := newbox(Kreplaced, inl, n, st);
+		r.iw = ir(5.0 * st.fontsize);
+		if(nd.tag == Dom->Tprogress)
+			r.iw = ir(10.0 * st.fontsize);
+		r.ih = ir(st.fontsize);
+		return r;
 	Dom->Tselect =>
+		if(listrows(b.d, n) > 0)
+			return nil;	# a list box: a block of its options, which scrolls
 		r := newbox(Kreplaced, inl, n, st);
 		# the first selected option, else the first
 		sel := "";
 		for(o := nd.first; o != 0; o = next(b.d, o, n))
 			if(b.d.nodes[o].tag == Dom->Toption && !undisplayed(b, o, n)) {
 				if(sel == "" || b.d.hasattr(o, "selected"))
-					sel = b.d.textof(o);
+					sel = optiontext(b.d, o);
 				if(b.d.hasattr(o, "selected"))
 					break;
 			}
@@ -3320,6 +3383,65 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	}
 	return nil;
+}
+
+# The rows a select shows as a list box (HTML §15.5.16), 0 for one that
+# drops down: its size attribute, or 4 when several may be chosen.
+listrows(d: ref Doc, n: int): int
+{
+	size := int d.attr(n, "size");
+	if(size < 0)
+		size = 0;
+	if(d.hasattr(n, "multiple")) {
+		if(size == 0)
+			return 4;
+		return size;
+	}
+	if(size > 1)
+		return size;
+	return 0;
+}
+
+# what a date or time input shows: its value as a person reads it, or
+# where the digits go; nil for another type
+datetext(t, v: string): string
+{
+	case t {
+	"date" =>
+		if(len v == 10)
+			return v[5:7] + "/" + v[8:10] + "/" + v[0:4];
+		return "mm/dd/yyyy";
+	"time" =>
+		if(len v >= 5)
+			return clock(v);
+		return "--:-- --";
+	"datetime-local" =>
+		if(len v >= 16)
+			return v[5:7] + "/" + v[8:10] + "/" + v[0:4] + ", " + clock(v[11:]);
+		return "mm/dd/yyyy, --:-- --";
+	"month" =>
+		names := array[] of {"January", "February", "March", "April", "May", "June", "July",
+			"August", "September", "October", "November", "December"};
+		if(len v == 7 && (m := int v[5:7]) >= 1 && m <= 12)
+			return names[m-1] + " " + v[0:4];
+		return "--------- ----";
+	"week" =>
+		if(len v == 8)
+			return "Week " + v[6:8] + ", " + v[0:4];
+		return "Week --, ----";
+	}
+	return nil;
+}
+
+# hh:mm as a twelve-hour clock has it
+clock(v: string): string
+{
+	h := int v[0:2];
+	ap := " AM";
+	if(h >= 12)
+		ap = " PM";
+	h = (h + 11) % 12 + 1;
+	return sys->sprint("%.2d%s%s", h, v[2:5], ap);
 }
 
 # is node o, or one of its ancestors below top, display: none?  (an
@@ -7238,6 +7360,14 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		(nil, rows) := textarea(b);
 		if(rows > 0)
 			h = ir(real rows * lineheight(b.st, face(b.st))) + vextra(b);	# rows lines, whatever it holds
+		else if(islistbox(b)) {
+			# as many rows as it shows, each an option's line and the pixel under it
+			f := face(b.st);
+			r := ir(lineheight(b.st, f));
+			if((mr := ir(1.2 * b.st.fontsize)) > r)
+				r = mr;
+			h = listrows(curdoc, b.node) * (r + dp(1)) + vextra(b);
+		}
 		if((ah := ratioh(b, b.w)) >= 0) {
 			# from its width; an auto min-height keeps the content in
 			# (the automatic minimum, Sizing 4 §5.2.2)
@@ -18035,12 +18165,23 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		# in from each side otherwise)
 		f := face(b.st);
 		iw = ir(f.width(b.text));
+		if(istag(b, Dom->Tselect)) {
+			# as wide as its widest option, whichever is chosen
+			arrow := "";
+			if(b.st.appearance)
+				arrow = " ▾";
+			for(o := curdoc.nodes[b.node].first; o != 0; o = next(curdoc, o, b.node))
+				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(optiontext(curdoc, o) + arrow))) > iw)
+					iw = ow;
+		}
+		if(isfile(b))
+			iw = filebutton(b).t0 + dp(4) + ir(f.width("No file chosen no"));
 		if(!isbutton(b))
 			iw += dp(2);
 		ih = ir(lineheight(b.st, f));
 	}
 	st := b.st;
-	if(st.xposed)
+	if(st.xposed && !flowcontrol(b))
 		(iw, ih) = (ih, iw);	# laid out across: its natural size turned
 	cont := st.contain & Style->CTsize && !b.svg;
 	if(cont) {
@@ -18946,6 +19087,12 @@ textarea(b: ref Box): (int, int)
 	if((s = curdoc.attr(b.node, "rows")) != nil && int s > 0)
 		rows = int s;
 	return (cols, rows);
+}
+
+# is b a select shown as a list box?
+islistbox(b: ref Box): int
+{
+	return b.kind == Kblock && b.node > 0 && istag(b, Dom->Tselect);
 }
 
 # A replaced box sized by a percentage (its width or max-width): its
@@ -28190,13 +28337,13 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		# 10; z-index-020), as a layer of its own paints them: a positioned
 		# box's under the layers its context paints after it
 		# (positioned-grid-descendant-containing-block-008)
-		q: list of (ref Image, ref Box, Rect, Rect);
+		q: list of (ref Image, ref Box, list of Rect, Rect);
 		for(; outq != nil; outq = tl outq)
 			q = hd outq :: q;
 		(outq, outdefer) = (ooq, ood);
 		for(; q != nil; q = tl q) {
 			(qd, qb, qr, qc) := hd q;
-			paintoutline(qd, qb, qr, qc);
+			paintoutlines(qd, qb, qr, qc);
 		}
 	}
 	paintoutline(dst, b, r, clip);
@@ -29485,7 +29632,7 @@ paintflow2(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	flowoutline(dst, b, r, clip);
 }
 
-outq: list of (ref Image, ref Box, Rect, Rect);	# the outlines a stacking context paints last
+outq: list of (ref Image, ref Box, list of Rect, Rect);	# the outlines a stacking context paints last
 outdefer := 0;
 
 flowoutline(dst: ref Image, b: ref Box, r, clip: Rect)
@@ -29494,7 +29641,7 @@ flowoutline(dst: ref Image, b: ref Box, r, clip: Rect)
 	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone)
 		return;
 	if(outdefer)
-		outq = (dst, b, r, clip) :: outq;
+		outq = (dst, b, r :: nil, clip) :: outq;
 	else
 		paintoutline(dst, b, r, clip);
 }
@@ -29507,18 +29654,124 @@ overflows(b: ref Box): int
 
 paintoutline(dst: ref Image, b: ref Box, r, clip: Rect)
 {
+	paintoutlines(dst, b, r :: nil, clip);
+}
+
+# The outline round b's rectangles: one, or an inline box's in each of
+# its lines, round what they cover together.
+paintoutlines(dst: ref Image, b: ref Box, rl: list of Rect, clip: Rect)
+{
 	st := b.st;
-	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone)
+	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone || rl == nil)
 		return;
 	if(iscolumn(b))
 		return;	# columns and column groups are not rendered boxes (outline-applies-to-005)
 	oclip := dst.clipr;
 	dst.clipr = clip;
 	w := st.outlinew;
-	orect := r.inset(-(st.outlineoff + w));
-	edge(dst, orect, w, st.outlinec, st.outlines);
+	off := st.outlineoff;
+	if(off == Style->Oinset)
+		off = -w;
+	sty := st.outlines;
+	if(sty == Style->Bauto)
+		sty = Style->Bsolid;
+	if(tl rl != nil && sty == Style->Bsolid) {
+		all := outlinerect(hd rl, off).inset(-w);
+		for(l := tl rl; l != nil; l = tl l)
+			all = all.combine(outlinerect(hd l, off).inset(-w));
+		all = intersect(all, intersect(clip, oclip));
+		if(rectok(all) && (m := display.newimage(all, Draw->GREY8, 0, Draw->Black)) != nil) {
+			for(l = rl; l != nil; l = tl l)
+				m.draw(outlinerect(hd l, off).inset(-w), display.white, nil, (0, 0));
+			for(l = rl; l != nil; l = tl l)
+				m.draw(outlinerect(hd l, off), display.black, nil, (0, 0));
+			dst.draw(all, colorimg(st.outlinec), m, all.min);
+		}
+	} else
+		for(l := rl; l != nil; l = tl l) {
+			in := outlinerect(hd l, off);
+			if(sty == Style->Bsolid && b.kind != Kinline && hasradius(b)) {
+				# round where the border is (UI 4 §3: "should follow the border edge")
+				a := radii(b);
+				rs := array[] of {a.t0, a.t1, a.t2, a.t3};
+				ro := array[4] of {* => 0};
+				ri := array[4] of {* => 0};
+				for(i := 0; i < 4; i++)
+					if(rs[i] > 0) {
+						ri[i] = max(0, rs[i] + off);
+						ro[i] = max(0, rs[i] + off + w);
+					}
+				path := rrect(in.inset(-w), ro[0], ro[1], ro[2], ro[3]);
+				if(rectok(in))
+					path = addrrect(path, in, ri[0], ri[1], ri[2], ri[3]);
+				dst.fillpath(path, 1, colorimg(st.outlinec), (0, 0));
+			} else
+				edge(dst, in.inset(-w), w, st.outlinec, sty);
+		}
 	dst.clipr = oclip;
 }
+
+# r moved out by off: a negative one no further than its middle (UI 4 §3.5)
+outlinerect(r: Rect, off: int): Rect
+{
+	(ox, oy) := (off, off);
+	if(2*ox < -r.dx())
+		ox = -(r.dx()/2);
+	if(2*oy < -r.dy())
+		oy = -(r.dy()/2);
+	return Rect((r.min.x - ox, r.min.y - oy), (r.max.x + ox, r.max.y + oy));
+}
+
+# the outlines of the inline boxes in b's lines
+spanoutlines(dst: ref Image, b: ref Box, o: Point, clip: Rect)
+{
+	if(textmask)
+		return;
+	seen: list of ref Box;
+	for(i := 0; i < len b.lines; i++) {
+		ln := b.lines[i];
+		for(k := 0; k < len ln.frags; k++) {
+			f := ln.frags[k];
+			x := f.box;
+			if(f.kind != Fspan || x.st.outlinew <= 0 || x.st.outlines == Style->Bnone || !fadeok(f, b) || !posok(f, b) || inlist(x, seen))
+				continue;
+			own := ln.fl != nil && x.st.color == b.st.color && ln.fl.color != x.st.color && (bk := x.st.bkeep) != nil && len bk > 8 && bk[8] == Style->Ccurrent;
+			end := len b.lines;
+			if(own)
+				end = i + 1;	# currentcolor in the first line is the line's: its part drawn apart (currentcolor-003)
+			else
+				seen = x :: seen;
+			rl: list of Rect;
+			for(j := i; j < end; j++) {
+				lj := b.lines[j];
+				for(m := 0; m < len lj.frags; m++) {
+					g := lj.frags[m];
+					if(g.kind == Fspan && g.box == x) {
+						r := Rect((o.x + g.x, o.y + g.y), (o.x + g.x + g.w, o.y + g.y + g.h));
+						if(leftedge(g))
+							r.min.x += x.ml;
+						if(rightedge(g))
+							r.max.x -= x.mr;
+						rl = r :: rl;
+					} else if(g.kind == Fatomic && !isoof(g.box) && within(g.box, x)) {
+						y := g.box;
+						rl = Rect((o.x + y.x, o.y + y.y), (o.x + y.x + y.w, o.y + y.y + y.h)) :: rl;
+					}
+				}
+			}
+			if(own) {
+				x = ref *x;
+				x.st = ref *x.st;
+				x.st.outlinec = ln.fl.color;
+			}
+			if(outdefer)
+				outq = (dst, x, rl, clip) :: outq;
+			else
+				paintoutlines(dst, x, rl, clip);
+		}
+	}
+}
+
 
 rectok(r: Rect): int
 {
@@ -31127,13 +31380,9 @@ radclamp(r, m: int): int
 nativelook(b: ref Box): int
 {
 	st := b.st;
-	if(b.node == 0 || curdoc == nil || !st.appearance)
+	if(b.node == 0 || curdoc == nil || !st.appearance || st.authored || st.appearance == 3 && b.kind == Kreplaced && istag(b, Dom->Tselect))
 		return 0;
 	if(b.bt != 1 || b.br != 1 || b.bb != 1 || b.bl != 1)
-		return 0;
-	grey := int 16r767676FF;
-	if(st.bct != grey || st.bcr != grey || st.bcb != grey || st.bcl != grey ||
-	   st.bst != Style->Bsolid || st.bsr != Style->Bsolid || st.bsb != Style->Bsolid || st.bsl != Style->Bsolid)
 		return 0;
 	if(st.appearance == 2)
 		return 3;	# a ::scroll-button()
@@ -31149,7 +31398,7 @@ nativelook(b: ref Box): int
 		case lower(curdoc.attr(b.node, "type")) {
 		"submit" or "reset" or "button" =>
 			return 3;
-		"checkbox" or "radio" or "image" or "hidden" =>
+		"checkbox" or "radio" or "image" or "hidden" or "range" or "file" =>
 			return 0;
 		}
 		return 2;
@@ -32963,6 +33212,330 @@ nows(v: array of ref Tok): array of ref Tok
 	return r;
 }
 
+# what an option shows: its label attribute, or its text
+optiontext(d: ref Doc, o: int): string
+{
+	if((s := d.attr(o, "label")) != nil)
+		return s;
+	return squash(d.textof(o));
+}
+
+inputtype(b: ref Box): string
+{
+	if(b.node <= 0 || curdoc == nil || curdoc.nodes[b.node].tag != Dom->Tinput || curdoc.nodes[b.node].ns != Dom->HTML)
+		return nil;
+	return lower(curdoc.attr(b.node, "type"));
+}
+
+isfile(b: ref Box): int
+{
+	return b.kind == Kreplaced && inputtype(b) == "file";
+}
+
+# a form control laid out along its line, whichever way that runs: all
+# but a picture and the square ones
+flowcontrol(b: ref Box): int
+{
+	return b.node > 0 && curdoc != nil && ctlkind(curdoc, b.node);
+}
+
+ctlkind(d: ref Doc, n: int): int
+{
+	if(d.nodes[n].ns != Dom->HTML)
+		return 0;
+	case d.nodes[n].tag {
+	Dom->Tselect or Dom->Tmeter or Dom->Tprogress =>
+		return 1;
+	Dom->Tinput =>
+		return lower(d.attr(n, "type")) != "image";
+	}
+	return 0;
+}
+
+# a disabled control, itself or by a fieldset it is in
+isoff(b: ref Box): int
+{
+	d := curdoc;
+	if(d.hasattr(b.node, "disabled"))
+		return 1;
+	for(p := d.nodes[b.node].parent; p > 0; p = d.nodes[p].parent)
+		if(d.nodes[p].tag == Dom->Tfieldset && d.hasattr(p, "disabled"))
+			return 1;
+	return 0;
+}
+
+# the size of a file input's button
+filebutton(b: ref Box): (int, int)
+{
+	f := face(b.st);
+	return (ir(f.width("Choose File")) + dp(16), ir(lineheight(b.st, f)) + dp(6));
+}
+
+realattr(n: int, name: string, def: real): real
+{
+	s := curdoc.attr(n, name);
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
+		i++;
+	if(i < len s && (s[i] == '-' || s[i] == '+'))
+		i++;
+	if(i < len s && s[i] == '.')
+		i++;
+	if(i >= len s || s[i] < '0' || s[i] > '9')
+		return def;
+	return real s;
+}
+
+# How full b, a range, meter or progress, is, from 0 to 1; negative for
+# a progress bar that does not know.
+fraction(b: ref Box): real
+{
+	n := b.node;
+	(lo, hi) := (0.0, 1.0);
+	if(isrange(b))
+		hi = 100.0;
+	if(!istag(b, Dom->Tprogress))
+		lo = realattr(n, "min", lo);
+	hi = realattr(n, "max", hi);
+	if(istag(b, Dom->Tprogress)) {
+		if(!curdoc.hasattr(n, "value"))
+			return -1.0;
+		if(hi <= 0.0)
+			hi = 1.0;
+	}
+	if(hi <= lo) {
+		if(!isrange(b) && !istag(b, Dom->Tmeter) || hi < lo)
+			hi = lo;
+		return 0.0;
+	}
+	def := 0.0;
+	if(isrange(b))
+		def = (lo + hi) / 2.0;
+	v := (realattr(n, "value", def) - lo) / (hi - lo);
+	if(v < 0.0)
+		v = 0.0;
+	if(v > 1.0)
+		v = 1.0;
+	return v;
+}
+
+# accent-color as a control is drawn with it
+accentof(st: ref St): int
+{
+	case st.accent {
+	0 =>
+		return int 16r0075FFFF;
+	Style->Ccurrent =>
+		return st.color;
+	}
+	return st.accent;
+}
+
+# A meter's colour: green where its value is in the region it is best
+# in, yellow in the one beside it, red past that (HTML §4.10.14).
+metercolour(n: int): int
+{
+	lo := realattr(n, "min", 0.0);
+	hi := maxf(lo, realattr(n, "max", 1.0));
+	v := minf(hi, maxf(lo, realattr(n, "value", 0.0)));
+	low := minf(hi, maxf(lo, realattr(n, "low", lo)));
+	high := minf(hi, maxf(low, realattr(n, "high", hi)));
+	opt := minf(hi, maxf(lo, realattr(n, "optimum", (lo + hi) / 2.0)));
+	bad := 0;
+	if(opt < low) {
+		if(v > high)
+			bad = 2;
+		else if(v > low)
+			bad = 1;
+	} else if(opt > high) {
+		if(v < low)
+			bad = 2;
+		else if(v < high)
+			bad = 1;
+	} else if(v < low || v > high)
+		bad = 1;
+	case bad {
+	0 =>	return int 16r107C10FF;
+	1 =>	return int 16rFFB900FF;
+	}
+	return int 16rD83B01FF;
+}
+
+# A control's bar: a rounded track 8 pixels thick, filled from x0 to x1
+paintbar(dst: ref Image, r: Rect, x0, x1: int, fill, line, edgec: int)
+{
+	h := dp(8);
+	if(h > r.dy())
+		h = r.dy();
+	y := r.min.y + (r.dy() - h) / 2;
+	t := Rect((r.min.x, y), (r.max.x, y + h));
+	rad := h / 2;
+	dst.fillpath(rrect(t, rad, rad, rad, rad), ~0, colorimg(edgec), (0, 0));
+	in := t.inset(1);
+	rad = in.dy() / 2;
+	dst.fillpath(rrect(in, rad, rad, rad, rad), ~0, colorimg(int 16rEFEFEFFF), (0, 0));
+	(c, ok) := Rect((x0, t.min.y), (x1, t.max.y)).clip(dst.clipr);
+	if(x1 <= x0 || !ok)
+		return;
+	oc := dst.clipr;
+	dst.clipr = c;
+	dst.fillpath(rrect(t, h/2, h/2, h/2, h/2), ~0, colorimg(line), (0, 0));
+	dst.fillpath(rrect(in, rad, rad, rad, rad), ~0, colorimg(fill), (0, 0));
+	dst.clipr = oc;
+}
+
+# A slider, meter, progress bar, colour well or file input, drawn as
+# Chromium draws them, in its content box r.  They follow the line they
+# are in, so a vertical one is drawn along it and turned with it.
+# Returns 0 for any other box.
+paintwidget(dst: ref Image, b: ref Box, r: Rect): int
+{
+	if(b.node <= 0 || curdoc == nil || curdoc.nodes[b.node].ns != Dom->HTML)
+		return 0;
+	st := b.st;
+	kind := inputtype(b);
+	case curdoc.nodes[b.node].tag {
+	Dom->Tinput =>	;
+	Dom->Tmeter =>	kind = "meter";
+	Dom->Tprogress =>	kind = "progress";
+	* =>	return 0;
+	}
+	case kind {
+	"range" or "meter" or "progress" or "color" or "file" =>	;
+	* =>	return 0;
+	}
+	if(!rectok(r))
+		return 1;
+	off := isoff(b);
+	accent := accentof(st);
+	line := mix(accent, int 16r767676FF, 0.5);
+	edgec := int 16rB2B2B2FF;
+	f := fraction(b);
+	case kind {
+	"range" =>
+		d := dp(16);
+		if(d > r.dx())
+			d = r.dx();
+		if(st.dirrtl)
+			f = 1.0 - f;
+		cx := r.min.x + d/2 + int (f * real (r.dx() - d));
+		(x0, x1) := (r.min.x, cx);
+		if(st.dirrtl)
+			(x0, x1) = (cx, r.max.x);
+		if(off) {
+			accent = int 16rCBCBCBFF;
+			line = accent;
+			edgec = int 16rD9D9D9FF;
+		}
+		if(st.appearance)
+			paintbar(dst, r, x0, x1, accent, line, edgec);
+		t := Rect((cx - d/2, r.min.y + (r.dy() - d)/2), (0, 0));
+		t.max = t.min.add(Point(d, d));
+		dst.fillpath(rrect(t, d/2, d/2, d/2, d/2), ~0, colorimg(accent), (0, 0));
+	"meter" or "progress" =>
+		(x0, x1) := (r.min.x, r.min.x + int (f * real r.dx()));
+		if(f < 0.0)	# at work, with no end in sight
+			(x0, x1) = (r.min.x + r.dx() * 15 / 100, r.min.x + r.dx() * 35 / 100);
+		if(st.dirrtl)
+			(x0, x1) = (r.min.x + r.max.x - x1, r.min.x + r.max.x - x0);
+		(fill, back) := (accent, int 16r808080FF);
+		if(kind == "meter") {
+			fill = metercolour(b.node);
+			line = edgec = int 16rCBCBCBFF;
+			back = int 16rDDDDDDFF;
+		}
+		if(st.appearance && !st.authored)
+			paintbar(dst, r, x0, x1, fill, line, edgec);
+		else {
+			if(kind == "progress")
+				fill = int 16r008000FF;
+			dst.draw(r, colorimg(back), nil, (0, 0));
+			if(f > 0.0)
+				dst.draw(Rect((x0, r.min.y), (x1, r.max.y)), colorimg(fill), nil, (0, 0));
+		}
+	"color" =>
+		c := int 16r000000FF;
+		v := curdoc.attr(b.node, "value");
+		if(len v == 7 && v[0] == '#') {
+			x := 0;
+			for(i := 1; i < 7; i++) {
+				k := v[i];
+				if(k >= '0' && k <= '9')
+					k -= '0';
+				else if(k >= 'a' && k <= 'f')
+					k -= 'a' - 10;
+				else if(k >= 'A' && k <= 'F')
+					k -= 'A' - 10;
+				else
+					break;
+				x = x << 4 | k;
+			}
+			if(i == 7)
+				c = x << 8 | 255;
+		}
+		w := Rect((r.min.x + dp(2), r.min.y + dp(4)), (r.max.x - dp(2), r.max.y - dp(4)));
+		if(rectok(w)) {
+			dst.draw(w, colorimg(int 16r777777FF), nil, (0, 0));
+			if(rectok(w.inset(1)))
+				dst.draw(w.inset(1), colorimg(c), nil, (0, 0));
+		}
+	"file" =>
+		(w, h) := filebutton(b);
+		bx := r.min.x;
+		if(st.dirrtl)
+			bx = r.max.x - w;
+		t := Rect((bx, r.min.y), (bx + w, r.min.y + h));
+		fc := face(st);
+		rad := dp(3);
+		dst.fillpath(rrect(t, rad, rad, rad, rad), ~0, colorimg(int 16r767676FF), (0, 0));
+		dst.fillpath(rrect(t.inset(1), rad-1, rad-1, rad-1, rad-1), ~0, colorimg(int 16rEFEFEFFF), (0, 0));
+		y := t.min.y + (h - ir(fc.ascent + fc.descent)) / 2 + ir(fc.ascent);
+		c := int 16r000000FF;
+		if(off)
+			c = int 16r767676FF;
+		oc := dst.clipr;
+		dst.clipr = intersect(oc, r);
+		fc.draw(dst, Point(t.min.x + dp(8), y), "Choose File", colorimg(c), 0);
+		x := t.max.x + dp(4);
+		if(st.dirrtl)
+			x = t.min.x - dp(4) - ir(fc.width(b.text));
+		if(off)
+			c = int 16r767676FF;
+		else
+			c = st.color;
+		fc.draw(dst, Point(x, y), b.text, colorimg(c), 0);
+		dst.clipr = oc;
+	}
+	return 1;
+}
+
+# The value a click at x, y (in b's border box, as its line runs) gives
+# a slider: the step nearest to it.
+slideto(b: ref Box, x: int): string
+{
+	n := b.node;
+	d := dp(16);
+	r := b.w - hextra(b) - d;
+	if(r <= 0)
+		return curdoc.attr(n, "value");
+	f := real (x - b.bl - b.pl - d/2) / real r;
+	f = minf(1.0, maxf(0.0, f));
+	if(b.st.dirrtl)
+		f = 1.0 - f;
+	lo := realattr(n, "min", 0.0);
+	hi := realattr(n, "max", 100.0);
+	if(hi < lo)
+		hi = lo;
+	v := lo + f * (hi - lo);
+	step := realattr(n, "step", 1.0);
+	if(lower(curdoc.attr(n, "step")) != "any" && step > 0.0) {
+		v = lo + math->floor((v - lo) / step + 0.5) * step;
+		if(v > hi)
+			v -= step;
+	}
+	return sys->sprint("%.12g", v);
+}
+
 # an input of type checkbox or radio
 isrange(b: ref Box): int
 {
@@ -32987,9 +33560,7 @@ paintcheck(dst: ref Image, b: ref Box, r: Rect)
 		return;
 	radio := lower(curdoc.attr(b.node, "type")) == "radio";
 	on := curdoc.hasattr(b.node, "checked");
-	accent := b.st.accent;
-	if(accent == 0 || accent == Style->Ccurrent)
-		accent = int 16r0075FFFF;
+	accent := accentof(b.st);
 	grey := colorimg(int 16r767676FF);
 	white := colorimg(int 16rFFFFFFFF);
 	fill := colorimg(accent);
@@ -33000,6 +33571,8 @@ paintcheck(dst: ref Image, b: ref Box, r: Rect)
 			rad = r.dy();
 		rad = rad / 2 - 1;
 		if(on) {
+			if((accent & 255) != 255)
+				dst.fillellipse(c, rad, rad, white, (0, 0));	# seen through to white, not to the page
 			dst.fillellipse(c, rad, rad, fill, (0, 0));
 			dst.fillellipse(c, rad - 1, rad - 1, white, (0, 0));
 			dst.fillellipse(c, rad - 3, rad - 3, fill, (0, 0));
@@ -33010,6 +33583,8 @@ paintcheck(dst: ref Image, b: ref Box, r: Rect)
 		return;
 	}
 	if(on) {
+		if((accent & 255) != 255)
+			dst.draw(r.inset(1), white, nil, (0, 0));	# seen through to white, not to the page (transparent-accent-color-001)
 		dst.draw(r.inset(1), fill, nil, (0, 0));
 		dst.draw(Rect((r.min.x + 1, r.min.y), (r.max.x - 1, r.min.y + 1)), fill, nil, (0, 0));
 		dst.draw(Rect((r.min.x + 1, r.max.y - 1), (r.max.x - 1, r.max.y)), fill, nil, (0, 0));
@@ -33089,9 +33664,21 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		dst.border(cr, 1, c, cr.min);
 	}
 	if(checkable(b)) {
+		if(turn != 0 && rectok(cr)) {
+			# its tick upright however the line it is in runs
+			img := display.newimage(Rect((0, 0), (cr.dx(), cr.dy())), Draw->RGBA32, 0, Draw->Transparent);
+			if(img == nil)
+				return;
+			paintcheck(img, b, img.r);
+			if((img = rotimg(img, 4 - turn)) != nil)
+				dst.draw(cr, img, nil, img.r.min);
+			return;
+		}
 		paintcheck(dst, b, cr);
 		return;
 	}
+	if(paintwidget(dst, b, cr))
+		return;
 	if(b.text != nil) {
 		# alt text, or a form control's value, label or placeholder:
 		# one line, centred in the box, cut off at its edge
@@ -33327,11 +33914,13 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 	if(groups == nil) {
 		paintlines1(dst, b, o, clip, canvasbg);
+		spanoutlines(dst, b, o, clip);
 		return;
 	}
 	ofade := fadeonly;
 	fadeonly = b;	# (b: those in no group)
 	paintlines1(dst, b, o, clip, canvasbg);
+	spanoutlines(dst, b, o, clip);
 	for(gl := rev(groups); gl != nil; gl = tl gl) {
 		g := hd gl;
 		if(g.st.opacity <= 0.0)
@@ -33358,6 +33947,10 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			continue;
 		fadeonly = g;
 		paintlines1(img, b, o, lr, canvasbg);
+		od := outdefer;
+		outdefer = 0;	# (in the layer, not after it)
+		spanoutlines(img, b, o, lr);
+		outdefer = od;
 		a := int (g.st.opacity * 255.0);
 		blendonto(dst, lr, img, a, g.st.blend);
 	}
@@ -35311,6 +35904,12 @@ scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 	(sttargets, stlinks, stids) = (nil, nil, nil);
 	stseen = array[d.n] of {* => 0};
 	stwalk(root, nil, 0, 0, 0, c, d, r);
+	n := d.root();
+	if(n > 0 && n < len c.sbutton && c.sbutton[n] != nil && c.st[n] != nil) {
+		# the root's scroll the viewport (root-scroll-button)
+		(sx, sy, sw, sh, w, h) := stview;
+		r[n] |= waysof(c.st[n], c.st[n].dirrtl, (sx > 0, sx + sw < w, sy > 0, sy + sh < h));
+	}
 	# the scroll markers' targets: an element with one, current
 	# among those of its scroller
 	ml: list of ref Sttarget;
@@ -35470,34 +36069,7 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 			ws := b.st;
 			if(b.orth != nil)
 				ws = b.orth.st;	# (a vertical box's own, in its horizontal shell)
-			if((wm := ws.wmode) != Style->WMhtb) {
-				# the buttons are logical: in a vertical mode the
-				# block axis is across and the inline axis down
-				# (scroll-buttons-enabled-vertical-ltr)
-				(cl, cr, cu, cd) := (sx > x0, sx < x1, sy > y0, sy < y1);
-				(bs, be) := (cl, cr);
-				if(wm == Style->WMvrl || wm == Style->WMsrl)
-					(bs, be) = (cr, cl);
-				(is, ie) := (cu, cd);
-				if((wm == Style->WMslr) != (ws.dirrtl != 0))
-					(is, ie) = (cd, cu);
-				if(bs) r[n] |= Style->Stbs;
-				if(be) r[n] |= Style->Stbe;
-				if(is) r[n] |= Style->Stis;
-				if(ie) r[n] |= Style->Stie;
-			} else {
-			if(sy > y0)
-				r[n] |= Style->Stbs;
-			if(sy < y1)
-				r[n] |= Style->Stbe;
-			(lo, hi) := (sx > x0, sx < x1);
-			if(rx)
-				(lo, hi) = (sx < x1, sx > x0);
-			if(lo)
-				r[n] |= Style->Stis;
-			if(hi)
-				r[n] |= Style->Stie;
-			}
+			r[n] |= waysof(ws, rx, (sx > x0, sx < x1, sy > y0, sy < y1));
 		}
 		if(b.pse == 3)
 			smgroups = b :: smgroups;
@@ -35522,6 +36094,31 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 		stwalk(b.kids[i], scroller, x, y, group, c, d, r);
 	if(b.orth != nil && isscroller(b.orth))	# (its places are its own: x down the page, scroll-marker-selection-in-2d)
 		stwalk(b.orth, nil, 0, 0, group, c, d, r);
+}
+
+# the logical ways (Stbs ...) of the physical ones a scroller styled ws
+# can be scrolled: left, right, up, down; rx: its x runs from the right
+waysof(ws: ref St, rx: int, can: (int, int, int, int)): int
+{
+	(cl, cr, bs, be) := can;
+	(is, ie) := (cl, cr);
+	if((wm := ws.wmode) != Style->WMhtb) {
+		# in a vertical mode the block axis is across and the inline
+		# axis down (scroll-buttons-enabled-vertical-ltr)
+		(is, ie) = (bs, be);
+		(bs, be) = (cl, cr);
+		if(wm == Style->WMvrl || wm == Style->WMsrl)
+			(bs, be) = (cr, cl);
+		if((wm == Style->WMslr) != (ws.dirrtl != 0))
+			(is, ie) = (ie, is);
+	} else if(rx)
+		(is, ie) = (cr, cl);
+	w := 0;
+	if(bs) w |= Style->Stbs;
+	if(be) w |= Style->Stbe;
+	if(is) w |= Style->Stis;
+	if(ie) w |= Style->Stie;
+	return w;
 }
 
 scrollxy(b: ref Box): (int, int)

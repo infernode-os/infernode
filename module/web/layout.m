@@ -173,6 +173,8 @@ Layout: module
 	# text by its nodes, (text node, from, to) or (element, 0, 0) for a
 	# replaced one: where it is drawn, a rectangle a line; and painted
 	# selected by the next paint (nil: none)
+	slideto:	fn(b: ref Box, x: int): string;	# the value of the slider b at x in its border box
+	listrows:	fn(d: ref Dom->Doc, n: int): int;	# the rows of a select shown as a list box, 0 for one that drops down
 	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int));
 	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted

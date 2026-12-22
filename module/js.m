@@ -147,6 +147,7 @@ Js: module
 		# the rest in place of parsing and compiling them again.  nil:
 		# each realm compiles its own.
 		shared:	ref Shared;
+		shadow:	string;	# the directory the page's name space is made in, which the host names and removes
 	};
 
 	Shared: adt {

@@ -56,6 +56,9 @@ test('traversal', () => {
 test('selectors', () => {
 	check('qsa', document.querySelectorAll('p.x').length, 2);
 	check('qsa y', document.querySelectorAll('.x.y').length, 1);
+	check('qsa *', document.querySelectorAll('*').length > 5 && document.querySelector('*') === document.documentElement, true);
+	check('qsa > *', document.querySelectorAll('html > *').length, 2);
+	check('ns', document.createElementNS('urn:x', 'select').namespaceURI, 'urn:x');
 	check('qs descendant', document.querySelector('#main > span').textContent, 'three');
 	check('getElementsByClassName', document.getElementsByClassName('x').length, 2);
 	check('getElementsByTagName', document.getElementsByTagName('p').length, 2);

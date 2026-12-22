@@ -22,7 +22,7 @@ Dom: module
 	Document, Doctype, Element, Text, Comment: con 1+iota;
 
 	# namespaces
-	HTML, SVG, MathML: con iota;
+	HTML, SVG, MathML, OtherNS: con iota;	# (OtherNS: any other, or none; dom.js keeps its name)
 
 	# the attribute marking a popover its invoker has opened (:popover-open):
 	# a NUL begins it, which no attribute from markup can (the parser

@@ -143,7 +143,7 @@ page1(h: ref Js->Host): string
 	modfetches = nil;
 	modlk = chan[1] of int;
 	setoutput(pageconsole);
-	if((err = confine(h.grants, originfs->origin(h.url))) != nil)
+	if((err = confine(h.grants, originfs->origin(h.url), h.shadow)) != nil)
 		return err;
 	if(h.stress > 0)
 		stress(h.stress);
@@ -461,7 +461,7 @@ pageconsole(s: string)
 # ---- confinement (§6.1) ----
 #
 # A new process group and namespace holding only the grants, in an
-# empty tree (/tmp/.js/<pid>, which the host removes when the page is
+# empty tree (Host.shadow, which the host removes when the page is
 # gone) that then replaces the root; no file descriptors but standard
 # error; no devices.  What is granted to be read is bound into the
 # tree, and the tree is mounted from a read-only export of itself
@@ -471,12 +471,12 @@ pageconsole(s: string)
 # origin filter in front of it (originfs.b, §6.2), in its process group,
 # so it ends with the page.
 
-confine(grants: list of (string, string, int), origin: string): string
+confine(grants: list of (string, string, int), origin, shadow: string): string
 {
-	pid := sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWENV, nil);
-	top := "/tmp/.js";
-	sys->create(top, Sys->OREAD, Sys->DMDIR|8r700);
-	shadow := sys->sprint("%s/%d", top, pid);
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWENV, nil);
+	for(i := len shadow - 1; i > 0 && shadow[i] != '/'; i--)
+		;
+	sys->create(shadow[0:i], Sys->OREAD, Sys->DMDIR|8r700);
 	if(mkdirs(shadow) < 0)
 		return sys->sprint("confine: %s: %r", shadow);
 	for(l := grants; l != nil; l = tl l) {

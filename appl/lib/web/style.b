@@ -4643,7 +4643,8 @@ St.new(): ref St
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
-		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0);
+		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
+		0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -6368,6 +6369,14 @@ tierof(tier, important, unlayered: int): int
 # content: each takes its own rules and those for every button
 scrollbuttons(pse: list of (string, ref Md), st, bp: ref St, ctx: ref Ctx): array of ref St
 {
+	# none without content of its own: the UA sheet's rules for every
+	# element's ask nothing of the page (:disabled is a layout's to
+	# say, and asking costs another)
+	for(l := pse; l != nil; l = tl l)
+		if((hd l).t1.decl.name == "content" && prefix((hd l).t0, "scroll-button("))
+			break;
+	if(l == nil)
+		return nil;
 	r: array of ref St;
 	dirs := array[] of {"block-start", "inline-start", "inline-end", "block-end"};
 	for(i := 0; i < len dirs; i++)
@@ -6696,8 +6705,14 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	}
 	# whose the margins are: the last of each wins
 	st.uamargin = 0;
+	st.authored = 0;
 	for(i = 0; i < len mds; i++) {
 		bits := 0;
+		if(mds[i].decl.name == "all")
+			st.authored = 0;
+		else if(mds[i].tier != Tua && (prefix(nm := mds[i].decl.name, "background") || prefix(nm, "border")) &&
+		   nm != "border-collapse" && nm != "border-spacing" && nm != "border-shape" && nm != "background-blend-mode" && nm != "background-repeat")
+			st.authored = !(len mds[i].decl.val == 1 && mds[i].decl.val[0].s == "revert");
 		case mds[i].decl.name {
 		"margin" or "margin-block" or "all" =>	bits = 3;
 		"margin-top" or "margin-block-start" =>	bits = 1;
@@ -7341,15 +7356,22 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	# (Backgrounds 3: the used width is 0, not the computed;
 	# border-width-011) and currentcolor as itself (border-color-011)
 	st.bkeep = nil;
-	if(st.bct == Ccurrent || st.bcr == Ccurrent || st.bcb == Ccurrent || st.bcl == Ccurrent ||
+	oc := st.outlines != Bnone && st.outlinec == Ccurrent;
+	if(oc || st.bct == Ccurrent || st.bcr == Ccurrent || st.bcb == Ccurrent || st.bcl == Ccurrent ||
 	   st.bt != 0 && (st.bst == Bnone || st.bst == Bhidden) || st.br != 0 && (st.bsr == Bnone || st.bsr == Bhidden) ||
 	   st.bb != 0 && (st.bsb == Bnone || st.bsb == Bhidden) || st.bl != 0 && (st.bsl == Bnone || st.bsl == Bhidden))
-		st.bkeep = array[] of {st.bt, st.br, st.bb, st.bl, st.bct, st.bcr, st.bcb, st.bcl};
+		st.bkeep = array[] of {st.bt, st.br, st.bb, st.bl, st.bct, st.bcr, st.bcb, st.bcl, st.outlinec};
 	if(st.bct == Ccurrent) st.bct = st.color;
 	if(st.bcr == Ccurrent) st.bcr = st.color;
 	if(st.bcb == Ccurrent) st.bcb = st.color;
 	if(st.bcl == Ccurrent) st.bcl = st.color;
-	if(st.outlinec == Ccurrent) st.outlinec = st.color;
+	if(oc) {
+		# (with no style it stays the keyword, for a child to inherit;
+		# an auto outline is the accent colour's: UI 4 §3.3)
+		st.outlinec = st.color;
+		if(st.outlines == Bauto && st.accent != 0 && st.accent != Ccurrent)	# (currentcolor is that already)
+			st.outlinec = st.accent;
+	}
 	if(st.decorationcolor == Ccurrent) st.decorationcolor = st.color;
 	if(st.colrulec == Ccurrent) st.colrulec = st.color;
 	if(st.bst == Bnone || st.bst == Bhidden) st.bt = 0;
@@ -10883,7 +10905,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"outline-style" or "column-rule-style" =>
 		b := isbstyle(id);
 		if(nm == "outline-style" && id == "auto")
-			b = Bsolid;
+			b = Bauto;
 		if(b < 0)
 			return 0;
 		case nm {
@@ -10903,6 +10925,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				c = Ccurrent;
 			else
 				return 0;
+			if(nm == "accent-color")
+				c = 0;
 		}
 		setcolour(st, nm, c);
 		st.colexprs = colxset(st.colexprs, nm, nil);
@@ -11036,6 +11060,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		bi.repy = ry;
 		st.bimage = bi;
 	"outline-offset" =>
+		if(id == "inset") {
+			st.outlineoff = Oinset;
+			break;
+		}
 		(ok, l) := length(v, ctx);
 		if(!ok)
 			return 0;
@@ -12734,6 +12762,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.pointer = id != "none";
 	"appearance" =>
 		st.appearance = id != "none";
+		if(id == "menulist-button")
+			st.appearance = 3;	# a select's arrow, but not its look
 	"scroll-marker-group" =>
 		case id {
 		"none" => st.smgroup = 0;
@@ -13687,7 +13717,7 @@ copyprop(d, s: ref St, nm: string)
 	"text-shadow" => d.textshadows = s.textshadows;
 	"outline-width" => d.outlinew = s.outlinew;
 	"outline-style" => d.outlines = s.outlines;
-	"outline-color" => d.outlinec = s.outlinec;
+	"outline-color" => d.outlinec = s.outlinec; if(s.bkeep != nil && len s.bkeep > 8) d.outlinec = s.bkeep[8];
 	"outline-offset" => d.outlineoff = s.outlineoff;
 	"border-image-source" or "border-image-slice" or "border-image-width" or "border-image-outset" or "border-image-repeat" => d.bimage = s.bimage;
 	"font-family" => d.family = s.family;

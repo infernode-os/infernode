@@ -73,7 +73,7 @@ Style: module
 	Pstatic, Prelative, Pabsolute, Pfixed, Psticky: con iota;	# position
 	Fnone, Fleft, Fright: con iota;			# float
 	Cnone, Cleft, Cright, Cboth: con iota;			# clear
-	Bnone, Bhidden, Bsolid, Bdashed, Bdotted, Bdouble, Bgroove, Bridge, Binset, Boutset: con iota;	# border-style
+	Bnone, Bhidden, Bsolid, Bdashed, Bdotted, Bdouble, Bgroove, Bridge, Binset, Boutset, Bauto: con iota;	# border-style
 	Ovisible, Ohidden, Oclip, Oscroll, Oauto: con iota;	# overflow
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
@@ -107,6 +107,8 @@ Style: module
 		color:	int;
 		inset:	int;
 	};
+
+	Oinset:	con -(1<<30);	# outline-offset: inset (St.outlineoff)
 
 	# one transform function (CSS Transforms 1 §7); for translate the
 	# lengths x and y, for the rest the numbers v (angles in radians)
@@ -275,7 +277,7 @@ Style: module
 		objectfit:	int;	# 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down
 		cursor:	string;
 		pointer:	int;	# pointer-events not none
-		appearance:	int;	# appearance not none
+		appearance:	int;	# appearance not none: 1 auto, 2 a scroll button's, 3 menulist-button
 		accent:	int;	# accent-color
 		caret:	int;
 		vars:	ref Vars;	# custom properties
@@ -384,6 +386,7 @@ Style: module
 		colsnap:	int;	# its ::column's scroll-snap-align (snapalign's form)
 
 		new:	fn(): ref St;		# initial values
+		authored:	int;	# the page set a background or border property: a control does not have its own look (UI 4 §7.2)
 	};
 
 	# custom properties: copy on write, shared with the parent when unchanged

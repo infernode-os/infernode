@@ -170,7 +170,7 @@ displays := array[] of {
 positions := array[] of {"static", "relative", "absolute", "fixed", "sticky"};
 floats := array[] of {"none", "left", "right"};
 clears := array[] of {"none", "left", "right", "both"};
-borders := array[] of {"none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"};
+borders := array[] of {"none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "auto"};
 overflows := array[] of {"visible", "hidden", "clip", "scroll", "auto"};
 visibilities := array[] of {"visible", "hidden", "collapse"};
 aligns := array[] of {"start", "end", "left", "right", "center", "justify", "auto"};
@@ -697,7 +697,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"outline-width" =>	return length(real st.outlinew);
 	"outline-style" =>	return pick1(borders, st.outlines);
 	"outline-color" =>	return colour(st, st.outlinec);
-	"outline-offset" =>	return length(real st.outlineoff);
+	"outline-offset" =>
+		if(st.outlineoff == Style->Oinset)
+			return "inset";
+		return length(real st.outlineoff);
 	"font-family" =>	return family(st);
 	"font-size" =>	return length(st.fontsize);
 	"font-weight" =>	return string st.weight;
@@ -978,6 +981,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return "none";
 	"appearance" =>
+		if(st.appearance == 3)
+			return "menulist-button";
 		if(st.appearance)
 			return "auto";
 		return "none";

@@ -143,15 +143,30 @@ input, button { display: inline-block; }
    border, the border box the size of the 2px inset one the standard's
    sheet gives (the other pixel is padding); the slight rounding is
    layout.b's nativelook, which a page's own border turns off */
-input, textarea, select, button { margin: 0; color: FieldText; background-color: Field; border: 1px solid #767676; padding: 2px 3px; }
-input:is([type=reset i], [type=button i], [type=submit i]), button { border: 1px solid #767676; background-color: #efefef; color: ButtonText; padding: 2px 7px; box-sizing: border-box; }
+input, textarea, select, button { margin: 0; color: FieldText; background-color: Field; border: 1px solid #767676; padding-block: 2px; padding-inline: 3px; }
+input:is([type=reset i], [type=button i], [type=submit i]), button { border: 1px solid #767676; background-color: #efefef; color: ButtonText; padding-block: 2px; padding-inline: 7px; box-sizing: border-box; }
 select { background-color: #ffffff; }
+input[type=range i] { margin: 2px; padding: 0; border: 0; background-color: transparent; box-sizing: border-box; }
+input[type=color i] { inline-size: 50px; block-size: 27px; padding-block: 1px; padding-inline: 2px; background-color: #efefef; box-sizing: border-box; }
+input[type=file i] { padding: 0; border: 0; background-color: transparent; }
+input:is([type=date i], [type=time i], [type=datetime-local i], [type=month i], [type=week i]) { font-family: monospace; }
+meter, progress { display: inline-block; appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
+/* a select shown as a list box: its options, which scroll (HTML 15.5.16) */
+select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { padding: 0; overflow-x: hidden; overflow-y: auto; white-space: nowrap; }
+option { display: block; padding: 0 2px 1px; min-block-size: 1.2em; white-space: nowrap; }
+optgroup { font-weight: bolder; white-space: nowrap; }
+optgroup::before { content: attr(label); display: block; padding: 0 2px 1px; min-block-size: 1.2em; }
+optgroup > option { font-weight: normal; padding-inline-start: 20px; }
+select[multiple] option:checked, select[size]:not([size="1"]) option[selected] { background-color: #cecece; color: #101010; }
+option:disabled { color: GrayText; }
+input:disabled:not([type=checkbox i], [type=radio i], [type=range i], [type=file i]), textarea:disabled, select:disabled { color: #545454; background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
 /* a scroll container's buttons (Overflow 5 §3.2) are styled as buttons are */
 *::scroll-button(*) { letter-spacing: initial; word-spacing: initial;
 	line-height: initial; text-transform: initial; text-indent: initial;
 	text-shadow: initial; appearance: auto; font: 13.333px sans-serif;
 	display: inline-block; text-align: center; margin: 0; border: 1px solid #767676;
-	background-color: #efefef; color: ButtonText; padding: 2px 7px; box-sizing: border-box; }
+	background-color: #efefef; color: ButtonText; padding-block: 2px; padding-inline: 7px; box-sizing: border-box; }
+button:disabled, input:is([type=reset i], [type=button i], [type=submit i]):disabled, *::scroll-button(*):disabled { color: rgba(16, 16, 16, 0.3); background-color: rgba(239, 239, 239, 0.3); border-color: rgba(118, 118, 118, 0.3); }
 textarea { font-family: monospace; }
 select { box-sizing: border-box; }
 input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: 0; box-sizing: border-box; background-color: transparent; }

@@ -32,7 +32,7 @@ for f in dis/wm/matrix.dis dis/veltro/tools9p.dis dis/veltro/tools/matrix.dis di
 done
 
 H=$(mktemp -d)
-trap 'rm -rf "$H"' EXIT
+trap 'chmod -R u+rwx "$H" 2>/dev/null; rm -rf "$H"' EXIT
 mkdir -p "$H/tmp"
 printf 'service sysmon-svc /\n' > "$H/tmp/comp0"
 printf 'load std\necho ran > /tmp/app-ran\n' > "$H/tmp/app.sh"

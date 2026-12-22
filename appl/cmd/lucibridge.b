@@ -36,6 +36,7 @@ include "sys.m";
 include "draw.m";
 
 include "string.m";
+include "daytime.m";
 include "nsconstruct.m";
 	str: String;
 
@@ -2410,6 +2411,38 @@ filelen(path: string): big
 }
 
 # Run the agent for one human turn.
+# The local time, at the end of each message: a model has no clock, and
+# to give it a tool for one costs a turn of the model for "what time is
+# it".  At the end, for a message's beginning says what it is
+# (TASKEVENT, MSGEVENT); in the message and not the system prompt, which
+# a model service keeps while it does not change.  Daytime is loaded for
+# each: it reads the time zone once, and a phone's changes with where it
+# is.
+clocknote(): string
+{
+	daytime := load Daytime Daytime->PATH;
+	if(daytime == nil)
+		return "";
+	now := daytime->now();
+	if(now <= 0)
+		return "";
+	t := daytime->local(now);
+	days := array[] of {"Sunday", "Monday", "Tuesday", "Wednesday",
+		"Thursday", "Friday", "Saturday"};
+	months := array[] of {"January", "February", "March", "April", "May",
+		"June", "July", "August", "September", "October", "November",
+		"December"};
+	off := t.tzoff / 60;
+	sign := "+";
+	if(off < 0) {
+		sign = "-";
+		off = -off;
+	}
+	return sys->sprint("\n\n[now: %s %d %s %d, %.2d:%.2d, UTC%s%.2d:%.2d]",
+		days[t.wday], t.mday, months[t.mon], t.year + 1900,
+		t.hour, t.min, sign, off / 60, off % 60);
+}
+
 agentturn(input: string)
 {
 	# Sync convcount with actual server message count before streaming.
@@ -2431,7 +2464,7 @@ agentturn(input: string)
 	stepoff = logoff;
 	logcur = 0;
 	step1chunks = -1;
-	if(writefile(sess + "/input", input) < 0) {
+	if(writefile(sess + "/input", input + clocknote()) < 0) {
 		writemsg("veltro", sys->sprint("(the agent is unavailable: %r)"));
 		setstatus("idle");
 		return;

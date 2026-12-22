@@ -154,6 +154,7 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         // is not backed up (allowBackup="false").
         val home = File(filesDir, "home").apply { mkdirs() }
         android.system.Os.setenv("EMUHOME", home.absolutePath, true)
+        writeTimezone()
         InfernodePhoneBridge.attach(this)
         InfernodeLocationBridge.attach(this)
         InfernodeNetBridge.attach(this)
@@ -318,8 +319,33 @@ class InfernodeSDLActivity : SDLActivity(), InfernodeAssistantRole.Callback {
         if (awaitingAssistantSettings) leftForAssistantSettings = true
     }
 
+    /**
+     * The phone's time zone for daytime(2), which reads /locale/timezone:
+     * the tree's own is Britain's. Its name and offset now, with no
+     * daylight-saving table, as the iOS app writes it; again whenever the
+     * app comes to the front, for a phone that has travelled.
+     */
+    private fun writeTimezone() {
+        try {
+            val tz = java.util.TimeZone.getDefault()
+            val now = java.util.Date()
+            val off = tz.getOffset(now.time) / 1000
+            val name = tz.getDisplayName(tz.inDaylightTime(now),
+                java.util.TimeZone.SHORT, java.util.Locale.US)
+                .filterNot { it.isWhitespace() }.ifEmpty { "LOCAL" }
+            val dir = File(File(filesDir, "inferno-root"), "locale").apply { mkdirs() }
+            val part = File(dir, "timezone.new")
+            part.writeText("$name $off $name $off\n")
+            if (!part.renameTo(File(dir, "timezone")))
+                Log.w(TAG, "time zone not written")
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "time zone not written: $e")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        writeTimezone()
         if (awaitingAssistantSettings && leftForAssistantSettings) {
             awaitingAssistantSettings = false
             leftForAssistantSettings = false

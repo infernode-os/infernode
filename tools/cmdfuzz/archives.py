@@ -91,6 +91,45 @@ def evilname(r):
 
 
 @kind
+def bundle(r):
+	"""a tree through fs(1)'s bundle and unbundle"""
+	t = {"t/" + n: v for n, v in tree(r).items()}
+
+	def check(res):
+		got = {n[4:]: v for n, v in res.files.items() if n.startswith("out/") and n != "out/"}
+		want = {n[2:]: v for n, v in t.items()}
+		if got != want:
+			return "gave %r, want %r" % ({n: v and len(v) for n, v in got.items()}, {n: v and len(v) for n, v in want.items()})
+	how = r.choice(["fs bundle t > in; fs write out {unbundle in}", "fs bundle t | fs write out {unbundle -}", "fs bundle t | cat > in; cat in | fs write out {unbundle -}"])
+	return Case("mkdir -p t; " + how, dict(t, **{"out/": None}), check=check)
+
+
+@kind
+def bundlebad(r):
+	"""bundles from a stranger: unbundle says what is wrong, ends, and
+	writes nowhere else"""
+	b = b"out 20000000755 u g 1 0\n"
+	for _ in range(r.randint(1, 6)):
+		if r.random() < .15:
+			b += b"\n"
+			continue
+		n = r.choice(["a", "b", "x y", "", ".", "n" * 300] + [evilname(r)] * 2)
+		isdir = r.random() < .3
+		d = b"" if isdir else data(r)
+		f = [q(n) or "''", "20000000755" if isdir else r.choice(["644", "644", "777", "-1", "zz", "77777777777"]), "u", "g", r.choice(["1", "-5", "x"]),
+			r.choice([str(len(d))] * 6 + ["-1", "-60", "99999999", "4294967296", "9223372036854775807", "x"])]
+		if r.random() < .05:
+			f.pop(r.randrange(6))
+		b += " ".join(f).encode() + b"\n" + d
+	b += b"end of archive\n" * (r.random() < .8)
+	if r.random() < .2:
+		b = mutate(r, b)
+	typed = "load alphabet; typeset /fs; type /string /fd /fs/fs /status; import /fs/unbundle /fs/write /read; autoconvert string fd /read; -{unbundle in | write out}"
+	how = r.choice([typed, "fs write out {unbundle in}", "fs write out {unbundle -} < in", "fs print {unbundle in}", "fs size {unbundle in}", "fs bundle {unbundle in}"])
+	return Case(how, {"in": b, "out/": None, "canary": b"keep\n"}, check=canary)
+
+
+@kind
 def tarbad(r):
 	"""archives from a stranger: gettar and lstar say what is wrong, end, and
 	write nowhere else"""

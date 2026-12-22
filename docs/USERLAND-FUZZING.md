@@ -49,6 +49,7 @@ says so.
 |---|---|
 | `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
+| `fs`'s `bundle` and `unbundle`, the typed shell's too | fuzzed both ways; damaged bundles, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
 | `ar` `archfs` `9660srv` `install/*` | next |
@@ -83,6 +84,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `fs`: `unbundle` | made a file wherever its name said (`../up`); a directory left out by a filter ended at its first directory's end, and what followed was put in the wrong place; a bundle cut short was waited on for ever |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

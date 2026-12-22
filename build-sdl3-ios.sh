@@ -23,7 +23,7 @@ set -eu
 VERSION=${SDL3_VERSION:-3.2.26}
 SDK_HOME=${SDK_HOME:-$HOME/sdks}
 IOSSDK=${IOSSDK:-iphonesimulator}
-IOSMIN=${IOSMIN:-14.0}
+IOSMIN=${IOSMIN:-15.0}
 SRC=$SDK_HOME/SDL3-$VERSION-src
 
 case "$IOSSDK" in

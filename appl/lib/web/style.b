@@ -4073,6 +4073,8 @@ nows(v: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++)
 		if(v[i].kind != Kws)
 			n++;
+	if(n == 0)
+		return nil;	# (not an array of none: "rgb( )" passed a test for nil, and its first was asked for)
 	if(n == len v)
 		return v;
 	r := array[n] of ref Tok;

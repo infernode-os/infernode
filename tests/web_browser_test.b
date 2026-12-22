@@ -1042,6 +1042,33 @@ testLayoutWhileAsked(t: ref T)
 	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
 }
 
+# A page's script asking where its boxes are (a grid's tracks, a used
+# margin, an element's scrolling) while another session lays pages out:
+# each asked Layout without its lock, and the other layout went on in
+# the asking page's document
+testScriptAsksWhileLaying(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<div class=c%d><p>para <b>%d</b> <textarea>x</textarea></p></div>", i%7, i);
+	large += "</body></html>";
+	scripts(t, "on");
+	navto(t, "open " + DIR + "asking.html", DIR + "asking.html");
+	other := Session.new(800, 600);
+	errs := 0;
+	err := "";
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 5000; k++)
+		if((e := other.show(array of byte large, "text/html", DIR + "laid.html")) != nil) {
+			errs++;
+			err = e;
+		}
+	other.close();
+	t.assert(errs == 0, sys->sprint("%d of %d pages refused while another's script asked for its boxes: %s", errs, k, err));
+	scripts(t, "off");
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
 askmany(s: ref Session, done: chan of int)
 {
 	for(;;) alt {
@@ -1327,6 +1354,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("EmptyHash", testEmptyHash);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
+	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);

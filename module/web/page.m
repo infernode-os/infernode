@@ -56,6 +56,8 @@ Page: module
 		# (Layout keeps the document it reads in a global: asked of one
 		# page while another was laid out, it read the other's nodes)
 		boxat:	fn(p: self ref Pg, pt: Draw->Point): int;	# the node drawn at pt, or 0
+		scrollof:	fn(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int);	# Layout's, of a box of this page
+		scrollto:	fn(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int);
 		boxes:	fn(p: self ref Pg, n: int): list of ref Layout->Box;	# node n's boxes
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them

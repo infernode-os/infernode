@@ -226,6 +226,20 @@ test('custom property', () => {
 	check('computed colour', getComputedStyle(d).color, 'rgb(0, 0, 255)');
 	d.remove();
 });
+test('a host in its own shadow tree', () => {
+	// refused (DOM 4.2.3): taken, the host was its own parent as shown,
+	// and a click in it went up for ever
+	const h = document.body.appendChild(document.createElement('div')), r = h.attachShadow({mode: 'open'});
+	r.innerHTML = '<p>in<slot></slot></p>';
+	const t = document.createElement('template');
+	t.innerHTML = '<b>x</b>';
+	const no = f => { try { f(); return 'taken'; } catch (e) { return e.name; } };
+	check('in its shadow root', no(() => r.appendChild(h)), 'HierarchyRequestError');
+	check('deeper', no(() => r.firstChild.appendChild(h)), 'HierarchyRequestError');
+	check('body in it', no(() => r.insertBefore(document.body, r.firstChild)), 'HierarchyRequestError');
+	check('a template in its content', no(() => t.content.appendChild(t)), 'HierarchyRequestError');
+	h.remove();
+});
 test('shadow DOM', () => {
 	const st = document.createElement('style');
 	st.textContent = '.sdp { color: rgb(255, 0, 0); }';

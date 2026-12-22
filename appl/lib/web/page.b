@@ -1503,7 +1503,54 @@ Pg.boxes(p: self ref Pg, n: int): list of ref Layout->Box
 
 Pg.pinned(p: self ref Pg): int
 {
-	return layout->pinned(p.root);
+	if(p.root == nil)
+		return 0;
+	plock();
+	v := 0;
+	{
+		v = layout->pinned(p.root);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return v;
+}
+
+# a box's scrolling, asked and set by the page's scripts: both take the
+# boxes shown stuck back to where they were laid out and put them again,
+# which a layout or a paint beside them must not see
+Pg.scrollof(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int)
+{
+	r := (0, 0, 0, 0, 0, 0);
+	plock();
+	{
+		layout->boxes(p.root, 0);	# (its document the one read)
+		r = layout->scrollof(b);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return r;
+}
+
+Pg.scrollto(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int)
+{
+	r := (-1, -1);
+	plock();
+	{
+		layout->boxes(p.root, 0);
+		r = layout->scrollto(b, x, y);
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return r;
 }
 
 # <style> and <link rel=stylesheet>, in document order, then @imports.

@@ -3176,6 +3176,14 @@ after(t: chan of int, ms: int)
 	t <-= 1;
 }
 
+Session.boxes(s: self ref Session, n: int): list of ref Layout->Box
+{
+	pg := s.pg;
+	if(pg == nil)
+		return nil;
+	return pg.boxes(n);
+}
+
 Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
 {
 	freshen(s);
@@ -5070,7 +5078,7 @@ himage(id, n: int): (int, int, int)
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
 	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)
-		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		for(l := r.pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;
 			if(b.url == nil)
 				continue;
@@ -5246,7 +5254,7 @@ hcomputed(id, n: int, prop: string): string
 	# a grid's track listing is its used one (Grid 2 §7.2.6)
 	if(prop == "grid-template-columns" || prop == "grid-template-rows") {
 		laidout(r);
-		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		for(l := r.pg.boxes(n); l != nil; l = tl l)
 			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
 				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr());
 				if(v != nil)
@@ -5295,7 +5303,7 @@ hcomputed(id, n: int, prop: string): string
 usedmargin(r: ref Realm, n, side: int): string
 {
 	laidout(r);
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+	for(l := r.pg.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		if(pseudo(r.pg, n, b))
 			continue;
@@ -5471,11 +5479,11 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		return (-1, -1, -1, -1, -1, -1);
 	laidout(r);
 	b: ref Layout->Box;
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+	for(l := r.pg.boxes(n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
 			if(b == nil)
 				b = hd l;
-			(nil, nil, cw, nil, sw, nil) := layout->scrollof(hd l);
+			(nil, nil, cw, nil, sw, nil) := r.pg.scrollof(hd l);
 			if(cw != 0 || sw != 0) {
 				b = hd l;	# the one that scrolls, not a box around it and its ::scroll-marker-group (scroll-buttons-disabled-vertical-ltr)
 				break;
@@ -5488,7 +5496,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		if(!isscrollbox(b))
 			return (-1, -1, -1, -1, -1, -1);
 		# (negative where its origin is at its right or bottom: rtl)
-		(ax, ay) := layout->scrollto(b, int (real x * d), int (real y * d));
+		(ax, ay) := r.pg.scrollto(b, int (real x * d), int (real y * d));
 		sl: list of (int, int, int);
 		for(o := r.pg.scrolls; o != nil; o = tl o)
 			if((hd o).t0 != n)
@@ -5501,7 +5509,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		r.pg.scrolled();
 		hchanged(id);
 	}
-	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
+	(sx, sy, cw, ch, sw, sh) := r.pg.scrollof(b);
 	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
 		return (-1, -1, -1, -1, -1, -1);
 	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));

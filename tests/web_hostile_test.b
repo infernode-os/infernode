@@ -586,6 +586,67 @@ testHasSiblings(t: ref T)
 	t.assert(ms < 5000, sys->sprint("hassib.html took %d ms", ms));
 }
 
+# CSS functions with nothing in them, a blank, or commas alone: "rgb( )"
+# had its first word asked for and has none ("array bounds error" in the
+# style pass, page-fuzz)
+testEmptyFunctions(t: ref T)
+{
+	fns := array[] of {"rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "light-dark", "contrast-color",
+		"var", "calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "atan2", "pow", "hypot", "abs", "sign", "env", "attr", "if",
+		"url", "image-set", "image", "cross-fade", "element", "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient",
+		"counter", "counters", "string", "leader", "symbols", "repeat", "minmax", "fit-content", "anchor", "anchor-size", "calc-size",
+		"circle", "ellipse", "polygon", "inset", "rect", "xywh", "path", "shape", "ray", "blur", "drop-shadow", "opacity",
+		"matrix", "matrix3d", "translate", "rotate", "rotate3d", "scale", "skew", "perspective", "cubic-bezier", "steps", "linear", "format", "local"};
+	props := array[] of {"color", "background", "background-image", "border", "border-image", "width", "margin", "content", "grid-template-columns", "grid",
+		"clip-path", "shape-outside", "filter", "transform", "box-shadow", "font", "flex", "list-style", "quotes", "counter-reset", "mask", "offset-path",
+		"transition", "animation", "top", "text-shadow", "outline", "columns", "aspect-ratio", "font-feature-settings", "--x"};
+	inside := array[] of {"", " ", ",", " , ", "from", "/", "()"};
+	s := "<style>";
+	for(i := 0; i < len fns; i++)
+		for(j := 0; j < len props; j++)
+			for(k := 0; k < len inside; k++)
+				s += ".e { " + props[j] + ": " + fns[i] + "(" + inside[k] + ") }\n";
+	s += "</style><div class=e style='position: absolute; float: left'>x<p class=e>y</p></div>";
+	writefile(t, "emptyfn.html", s);
+	renderclean(t, "emptyfn.html", 400, 300);
+	# and each the one that wins
+	for(j = 0; j < len props; j++) {
+		s = "";
+		for(i = 0; i < len fns; i++)
+			for(k = 0; k < 3; k++)
+				s += "<i style='" + props[j] + ": " + fns[i] + "(" + inside[k] + ")'>x</i>";
+		writefile(t, "emptyfn.html", s);
+		renderclean(t, "emptyfn.html", 400, 300);
+	}
+}
+
+# A vertical box far larger than the window, with a gradient of its own:
+# all of it was painted and turned a pixel at a time in Limbo at each
+# paint (page-fuzz 2200177, never done), and one past 2^29 pixels had an
+# array of a negative size.  What shows of it is as it was
+testTurnedHuge(t: ref T)
+{
+	writefile(t, "turned.html", "<body style='margin: 0'><div style='writing-mode: vertical-rl; width: 100px; height: 60px; background: linear-gradient(to right, rgb(255 0 0) 50%, rgb(0 0 255) 50%)'>a</div>"+
+		"<div style='writing-mode: vertical-rl; width: 40000px; height: 30000px; background: linear-gradient(to right, rgb(0 128 0) 50px, rgb(255 0 0) 50px)'>"+
+		"<p style='background: linear-gradient(red, blue)'>text <b>bold</b></p></div>");
+	t0 := sys->millisec();
+	(p, err) := page->open("file://" + DIR + "/turned.html", 200, 200);
+	if(p == nil)
+		t.fatal("turned.html: " + err);
+	img := display.newimage(Rect((0, 0), (200, 200)), Draw->XRGB32, 0, Draw->White);
+	for(i := 0; i < 5; i++)
+		p.paint(img, Point(0, i * 4000));
+	p.paint(img, Point(0, 0));
+	p.close();
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("turned.html %d ms", ms));
+	t.assert(ms < 5000, sys->sprint("six paints took %d ms", ms));
+	t.assertseq(pixel(img, (20, 30)), "ff0000", "a vertical box's gradient: its left red");
+	t.assertseq(pixel(img, (80, 50)), "0000ff", "a vertical box's gradient: its right blue");
+	t.assertseq(pixel(img, (25, 150)), "008000", "the large box's left");
+	t.assertseq(pixel(img, (75, 150)), "ff0000", "the large box's right");
+}
+
 # Local files that are not pages: a TrueType font in a frame, and opened
 # itself.  A file: URL of a name Charon did not know was typed text/html,
 # so the font's 380K were parsed and laid out as text (15 s and 170MB in
@@ -745,6 +806,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BigGradient", testBigGradient);
 	run("NestedPositioned", testNestedPositioned);
 	run("HasSiblings", testHasSiblings);
+	run("EmptyFunctions", testEmptyFunctions);
+	run("TurnedHuge", testTurnedHuge);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);

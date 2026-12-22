@@ -20832,6 +20832,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			avoidon = 1;
 			break;
 		}
+	shys := 0;	# a soft hyphen is among them (hyphens: auto's too): with none, a segment's width is asked alone (each asked for one through all the rest of its word, page-fuzz 2200127)
+	for(al = items; al != nil; al = tl al)
+		if((hd al).kind == Ispace && (hd al).text == "\u00AD") {
+			shys = 1;
+			break;
+		}
 	opened: list of ref Box;	# inline boxes open, outermost last
 	iidx := -1;	# (::first-line's trial counts the items)
 	flbad := 0;
@@ -20975,7 +20981,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(avoidon)
 					segavoid = brkdepth(ln, it);
 				segx0 = ln.x - gt;
-				brk = gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il);
+				sgw: real;
+				if(shys)
+					sgw = shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack));
+				else
+					sgw = segwidth(il);
+				brk = gt < it.w && ln.x + sgw - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il);
 				segx0 = -1.0;
 				segavoid = -1;
 			}
@@ -26841,7 +26852,15 @@ bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	p := ref *b;
 	st := ref *b.st;
 	(w, h) := (r.dx(), r.dy());
+	# only what shows of it is made and turned: the whole of a box
+	# thousands of pixels each way was, at every paint (page-fuzz
+	# 2200177: a page never finished)
+	vr := intersect(intersect(r, dst.clipr), dst.r);
+	if(!rectok(vr))
+		return;
+	v := vr.subpt(r.min);
 	for(i := 0; i < k; i++) {
+		v = Rect((h - v.max.y, v.min.x), (h - v.min.y, v.max.x));
 		# a quarter clockwise: the top edge goes to the right, the
 		# left to the top
 		(p.bt, p.br, p.bb, p.bl) = (p.bl, p.bt, p.br, p.bb);
@@ -26852,16 +26871,16 @@ bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	}
 	p.st = st;
 	(p.w, p.h) = (w, h);
-	img := display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+	img := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
 	turn = 0;
-	paintbg(img, p, img.r, bg);
+	paintbg(img, p, Rect((0, 0), (w, h)), bg);
 	turn = k;
 	img = rotimg(img, 4 - k);
 	if(img == nil)
 		return;
-	dst.draw(r, img, nil, img.r.min);
+	dst.draw(vr, img, nil, img.r.min);
 }
 
 # an image turned k quarter turns clockwise, at the origin
@@ -26874,33 +26893,48 @@ rotimg(img: ref Image, k: int): ref Image
 	sh := img.r.dy();
 	if(sw <= 0 || sh <= 0)
 		return img;
-	sp := array[sw*sh*4] of byte;
 	src := display.newimage(Rect((0, 0), (sw, sh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(src == nil)
 		return img;
+	sp := array[sw*sh*4] of byte;	# (after: an image there is no room for has more bytes than an int)
 	src.draw(src.r, img, nil, img.r.min);
 	src.readpixels(src.r, sp);
 	(dw, dh) := (sh, sw);
 	if(k == 2)
 		(dw, dh) = (sw, sh);
-	dp := array[sw*sh*4] of byte;
-	for(sy := 0; sy < sh; sy++)
-		for(sx := 0; sx < sw; sx++) {
-			dx, dy: int;
-			case k {
-			1 => (dx, dy) = (sh - 1 - sy, sx);
-			2 => (dx, dy) = (sw - 1 - sx, sh - 1 - sy);
-			* => (dx, dy) = (sy, sw - 1 - sx);
-			}
-			si := (sy*sw + sx)*4;
-			di := (dy*dw + dx)*4;
-			dp[di:] = sp[si:si+4];
-		}
+	dp := turned(sp, sw, sh, k);
 	out := display.newimage(Rect((0, 0), (dw, dh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(out == nil)
 		return img;
 	out.writepixels(out.r, dp);
 	return out;
+}
+
+# sw by sh pixels of four bytes, turned k (1, 2 or 3) quarters clockwise
+turned(sp: array of byte, sw, sh, k: int): array of byte
+{
+	dp := array[sw*sh*4] of byte;
+	si := 0;
+	for(sy := 0; sy < sh; sy++) {
+		# where the row's first pixel goes, and the step to the next's
+		di, step: int;
+		case k {
+		1 =>	(di, step) = (sh - 1 - sy, sh);
+		2 =>	(di, step) = ((sh - 1 - sy)*sw + sw - 1, -1);
+		* =>	(di, step) = ((sw - 1)*sh + sy, -sh);
+		}
+		di *= 4;
+		step *= 4;
+		for(sx := 0; sx < sw; sx++) {
+			dp[di] = sp[si];
+			dp[di+1] = sp[si+1];
+			dp[di+2] = sp[si+2];
+			dp[di+3] = sp[si+3];
+			si += 4;
+			di += step;
+		}
+	}
+	return dp;
 }
 
 orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
@@ -26909,12 +26943,25 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	src := inkbounds(in, Rect((in.x, in.y), (in.x + in.w, in.y + in.h)));
 	if(mcs != nil && (mx := mcreach(in, in.x, src.max.x)) > src.max.x)
 		src.max.x = mx + 64;	# a multicol's columns past its end (vrl-in-multicol-ref)
+	cw := vert(in.st.wmode);
+	W := in.w;
+	H := in.h;
+	o := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
+	# only what shows: all of a vertical page was painted and turned at
+	# each paint, and one of more than 2^29 pixels had an array of a
+	# negative size
+	v := intersect(intersect(dst.clipr, clip), dst.r);
+	if(!rectok(v))
+		return;
+	if(cw)
+		src = intersect(src, Rect((v.min.y - o.y, o.x + H - v.max.x), (v.max.y - o.y, o.x + H - v.min.x)));
+	else
+		src = intersect(src, Rect((o.y + W - v.max.y, v.min.x - o.x), (o.y + W - v.min.y, v.max.x - o.x)));
 	if(!rectok(src))
 		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
-	cw := vert(in.st.wmode);
 	ot := turn;
 	if(cw)
 		turn = (turn + 1) % 4;
@@ -26922,9 +26969,6 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 		turn = (turn + 3) % 4;
 	paintctx(img, in, Point(0, 0), src, canvasbg);
 	turn = ot;
-	W := in.w;
-	H := in.h;
-	o := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
 	dr: Rect;
 	if(cw)
 		dr = Rect((o.x + H - src.max.y, o.y + src.min.x), (o.x + H - src.min.y, o.y + src.max.x));
@@ -26934,20 +26978,10 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	sh := src.dy();
 	sp := array[sw*sh*4] of byte;
 	img.readpixels(src, sp);
-	dw := dr.dx();
-	dp := array[sw*sh*4] of byte;
-	for(sy := 0; sy < sh; sy++)
-		for(sx := 0; sx < sw; sx++) {
-			# the destination pixel, from dr.min
-			dx, dy: int;
-			if(cw)
-				(dx, dy) = (sh - 1 - sy, sx);
-			else
-				(dx, dy) = (sy, sw - 1 - sx);
-			si := (sy*sw + sx)*4;
-			di := (dy*dw + dx)*4;
-			dp[di:] = sp[si:si+4];
-		}
+	q := 3;
+	if(cw)
+		q = 1;
+	dp := turned(sp, sw, sh, q);
 	out := display.newimage(dr, Draw->RGBA32, 0, Draw->Transparent);
 	if(out == nil)
 		return;
@@ -32556,6 +32590,8 @@ nbuilt := 0;	# builds so far
 boxes(root: ref Box, n: int): list of ref Box
 {
 	setdoc(root);
+	if(root == nil)
+		return nil;
 	x := index;
 	if(x == nil || x.root != root || x.gen != nbuilt){
 		x = ref Index(root, nbuilt, nil);

@@ -139,6 +139,7 @@ Browser: module
 		# session says "update" when the script is done)
 		paint:	fn(s: self ref Session, dst: ref Draw->Image, scroll: Draw->Point): int;
 		boxof:	fn(s: self ref Session, n: int): (int, Draw->Rect);	# node n's first border box, page coordinates
+		boxes:	fn(s: self ref Session, n: int): list of ref Layout->Box;	# node n's boxes: the engine's own Layout asked, under its lock (another instance of it has another's)
 		linkat:	fn(s: self ref Session, x, y: int): string;	# the URL of the link under a point
 		findat:	fn(s: self ref Session, what: string, after: int): (int, Draw->Rect);	# next text match below y=after
 		# the page's text from p0 to p1 (page coordinates, either order)

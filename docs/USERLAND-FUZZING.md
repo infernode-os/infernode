@@ -57,19 +57,24 @@ says so.
 
 ### 3. Readers of a stranger's bytes: libraries
 
-Next, by a probe in Limbo that gives each a random and a damaged
-document, with Python as the reference where it has one.
+`tests/parseprobe.b` gives one a document and prints what it made of it;
+`tools/cmdfuzz/parsers.py` makes the documents, good and damaged, with
+Python's parser as the reference where it has one, and some made to be
+slow or deep (`bigparse`).
 
-| Library | Reached from |
-|---|---|
-| `json` `xml` `csv` `sexprs` | the agent's tools, services |
-| `url` `rfc822` `mailparse` | mail, web |
-| `readgif` `readjpg` `readpng` `readwebp` `readavif` | web, mail, documents (`png_hostile_test`) |
-| `brotli` `woff2` `outlinefont` | web |
-| `pdf` | web, documents |
-| `styx` `styxservers` | `styx_pack_test`, `styxservers_hostile_test` |
-| `asn1` `x509` | `x509_total_test`, `x509_chain_test.sh` |
-| `mdhtml` `mermaid` `parseman` | documents |
+| Library | Reached from | State |
+|---|---|---|
+| `json` `csv` | the agent's tools, services | fuzzed; json against Python's |
+| `xml` | SVG pictures | fuzzed against expat |
+| `sexprs` | keys and certificates (spki) | fuzzed in every form |
+| `url` | web, git | fuzzed against urlsplit and urljoin |
+| `mailparse` `rfc822` | mail | fuzzed |
+| `readgif` `readjpg` `readpng` `readwebp` `readavif` | web, mail, documents | next (`png_hostile_test`) |
+| `brotli` `woff2` `outlinefont` | web | next |
+| `pdf` | web, documents | next |
+| `mdhtml` `mermaid` `parseman` | documents | next |
+| `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
+| `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
 
 ## What it has found
 
@@ -94,9 +99,23 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `puttar` | the last block kept bytes of an earlier one |
 | `tarfs` | files two directories deep not found |
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
+| `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
+| `url` | `http:////evil/x`, which has no host, written as `http://evil/x` |
+| `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
+| `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
+| `json` | `set` of a member there already removed it |
+
+The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
+`sexprs_test` and `mail9p_test`. Of their kinds, `json`, `csv`, `urlabs`,
+`mail` and `rfc822` are in CI; `xmldoc`, `sexprs`, `url`, `addrs` and
+`bigparse` follow, with a file in `cases/`, once their fixes are in.
 
 ## Known and left
 
+- `url` takes a scheme with nothing after it (`http:`) for a path, and
+  drops the colon of one it does not know when it writes it. A reference
+  that is a whole path keeps its `.` and `..`.
+- `xml` refuses a DOCTYPE with declarations of its own.
 - `gettar` and `tarfs` do not read pax (`x`, `g`) or GNU (`L`, `K`)
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as

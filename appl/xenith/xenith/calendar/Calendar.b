@@ -18,9 +18,9 @@ include "arg.m";
 	arg: Arg;
 include "sh.m";
 include "bufio.m";
-include "xenithwin.m";
-	xenithwin: Xenithwin;
-	Win, Event: import xenithwin;
+include "acmewin.m";
+	acmewin: Acmewin;
+	Win, Event: import acmewin;
 include "string.m";
 	str: String;
 
@@ -314,10 +314,10 @@ loadmods()
 	daytime = load Daytime Daytime->PATH;
 	if (daytime == nil)
 		nomod(Daytime->PATH);
-	xenithwin = load Xenithwin Xenithwin->PATH;
-	if (xenithwin == nil)
-		nomod(Xenithwin->PATH);
-	xenithwin->init();
+	acmewin = load Acmewin Acmewin->PATH;
+	if (acmewin == nil)
+		nomod(Acmewin->PATH);
+	acmewin->init();
 	arg = load Arg Arg->PATH;
 	if (arg == nil)
 		nomod(Arg->PATH);

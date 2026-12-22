@@ -216,7 +216,7 @@ login(fullname: string, nicks: list of string, passwd: string): int
 	if(len nicks == 0)
 		nicks = "inferno" :: nil;
 	if(fullname == nil)
-		fullname = "Xenith User";
+		fullname = "Inferno User";
 
 	buf := sprint("USER %s 0 * :%s", hd nicks, fullname);
 	writechan <-= buf;

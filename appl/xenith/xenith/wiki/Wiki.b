@@ -10,8 +10,8 @@ include "draw.m";
 include "bufio.m";
 	bufio : Bufio;
 	Iobuf: import bufio;
-include "xenithwin.m";
-	winm: Xenithwin;
+include "acmewin.m";
+	winm: Acmewin;
 	Win, Event: import winm;
 include "string.m";
 	str: String;
@@ -56,7 +56,7 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
-	winm = load Xenithwin Xenithwin->PATH;
+	winm = load Acmewin Acmewin->PATH;
 	winm->init();
 	str = load String String->PATH;
 	names = load Names Names->PATH;
@@ -555,8 +555,8 @@ expand(w: ref Win, e: ref Event, exenith: ref Event): ref Event
 newevent() : ref Event
 {
 	e := ref Event;
-	e.b = array[Xenithwin->EVENTSIZE*UTFmax+1] of byte;
-	e.r = array[Xenithwin->EVENTSIZE+1] of int;
+	e.b = array[Acmewin->EVENTSIZE*UTFmax+1] of byte;
+	e.r = array[Acmewin->EVENTSIZE+1] of int;
 	return e;
 }
 

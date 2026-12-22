@@ -8,8 +8,8 @@ include "draw.m";
 	draw: Draw;
 	Font: import draw;
 include "bufio.m";
-include "xenithwin.m";
-	win: Xenithwin;
+include "acmewin.m";
+	win: Acmewin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -44,7 +44,7 @@ init(ct: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
-	win = load Xenithwin Xenithwin->PATH;
+	win = load Acmewin Acmewin->PATH;
 	win->init();
 	str = load String String->PATH;
 	stderr = fildes(2);
@@ -156,13 +156,13 @@ getwidth(w: ref Win)
 {
 	if(ctxt == nil || draw == nil)
 		return;
-	if((fd := open(sprint("/mnt/xenith/%d/ctl", w.winid), Sys->ORDWR)) == nil){
-		sys->fprint(sys->fildes(2), "Navigator: couldn't open /dev/xenith/ctl %r\n");
+	if((fd := open(sprint("/chan/%d/ctl", w.winid), Sys->ORDWR)) == nil){
+		sys->fprint(sys->fildes(2), "Navigator: couldn't open window ctl: %r\n");
 		return;
 	}
 	buf := array[256] of byte;
 	if((n := read(fd, buf, len buf)) <= 0){
-		sys->fprint(sys->fildes(2), "Navigator: couldn't read /dev/xenith/ctl %r\n");
+		sys->fprint(sys->fildes(2), "Navigator: couldn't read window ctl: %r\n");
 		return;
 	}
 	(nf, f) := sys->tokenize(string buf[:n], " ");

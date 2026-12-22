@@ -13,8 +13,8 @@ include "irc.m";
 include "arg.m";
 	arg: Arg;
 include "bufio.m";
-include "xenithwin.m";
-	win: Xenithwin;
+include "acmewin.m";
+	win: Acmewin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -50,7 +50,7 @@ init(nil: ref Draw->Context, args: list of string)
 	irc->init();
 	irccmd := "";
 	stderr = fildes(2);
-	win = load Xenithwin Xenithwin->PATH;
+	win = load Acmewin Acmewin->PATH;
 	win->init();
 
 	str = load String String->PATH;

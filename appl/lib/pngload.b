@@ -161,48 +161,19 @@ pngdimensions(fd: ref Iobuf): (int, int, int, int, string)
 
 loadpng(fd: ref Iobuf, path: string): (ref Image, string)
 {
-	# Check dimensions BEFORE loading
-	(width, height, depth, nil, dimerr) := pngdimensions(fd);
-	if(dimerr != nil){
-		fd.close();
-		return (nil, dimerr);
-	}
-
-	if(width <= 0 || height <= 0){
-		fd.close();
-		return (nil, sys->sprint("invalid PNG dimensions: %dx%d", width, height));
-	}
-	if(width > MAXDIM || height > MAXDIM){
-		fd.close();
-		return (nil, sys->sprint("PNG too large: %dx%d", width, height));
-	}
-
-	# Calculate subsample factor
-	subsample := calcsubsample(width, height);
-
-	# Seek back to beginning for decode
-	fd.seek(big 0, Bufio->SEEKSTART);
-
-	# For small images, or non-8-bit depths, use system reader
-	# (system reader handles all PNG variants including 1/2/4/16-bit)
-	if(subsample == 1 || depth != 8)
-		return loadpngsystem(fd, path);
-
-	# Large 8-bit images: use streaming decoder with subsampling
-	return loadpngsubsample(fd, width, height, subsample);
+	return loadpngprogressive(fd, path, nil);
 }
 
 # Load PNG using the system readpng module (handles all bit depths)
-loadpngsystem(fd: ref Iobuf, path: string): (ref Image, string)
+loadpngsystem(fd: ref Iobuf): (ref Image, string)
 {
 	if(readpng == nil){
-		m := load RImagefile RImagefile->READPNGPATH;
-		if(m == nil){
+		readpng = load RImagefile RImagefile->READPNGPATH;
+		if(readpng == nil){
 			fd.close();
 			return (nil, "can't load PNG reader");
 		}
-		m->init(bufio);
-		readpng = m;
+		readpng->init(bufio);
 	}
 
 	(raw, err) := readpng->read(fd);
@@ -222,296 +193,6 @@ loadpngsystem(fd: ref Iobuf, path: string): (ref Image, string)
 			return (nil, "PNG remap: " + err2);
 		return (nil, "PNG conversion failed");
 	}
-	return (im, nil);
-}
-
-# Subsampling PNG decoder - reads full rows but only stores subsampled output
-loadpngsubsample(fd: ref Iobuf, width, height, subsample: int): (ref Image, string)
-{
-	if(crc == nil || inflate == nil){
-		fd.close();
-		return (nil, "PNG subsample: missing crc or inflate module");
-	}
-
-	# Skip PNG signature (8 bytes)
-	sig := array[8] of byte;
-	if(fd.read(sig, 8) != 8){
-		fd.close();
-		return (nil, "can't read PNG signature");
-	}
-
-	# Read IHDR chunk
-	crcstate := crc->init(0, int 16rffffffff);
-
-	chunklen := png_getint(fd, nil);
-	if(chunklen != 13){
-		fd.close();
-		return (nil, "invalid IHDR size");
-	}
-
-	chunktype := array[4] of byte;
-	if(fd.read(chunktype, 4) != 4){
-		fd.close();
-		return (nil, "can't read chunk type");
-	}
-	crc->crc(crcstate, chunktype, 4);
-
-	if(string chunktype != "IHDR"){
-		fd.close();
-		return (nil, "expected IHDR chunk");
-	}
-
-	# Read IHDR data (we already know width/height from pngdimensions)
-	ihdrdata := array[13] of byte;
-	if(fd.read(ihdrdata, 13) != 13){
-		fd.close();
-		return (nil, "can't read IHDR data");
-	}
-	crc->crc(crcstate, ihdrdata, 13);
-
-	depth := int ihdrdata[8];
-	colortype := int ihdrdata[9];
-	interlace := int ihdrdata[12];
-
-	# Skip CRC
-	fd.read(array[4] of byte, 4);
-
-	# Determine channels and bytes per pixel
-	nchans := 1;
-	alpha := 0;
-	case colortype {
-	0 =>  # Grayscale
-		nchans = 1;
-	2 =>  # RGB
-		nchans = 3;
-	3 =>  # Indexed
-		nchans = 1;
-	4 =>  # Grayscale + Alpha
-		nchans = 1;
-		alpha = 1;
-	6 =>  # RGBA
-		nchans = 3;
-		alpha = 1;
-	* =>
-		fd.close();
-		return (nil, sys->sprint("unsupported color type %d", colortype));
-	}
-
-	if(depth != 8){
-		# Non-8-bit: fall back to system reader
-		fd.seek(big 0, Bufio->SEEKSTART);
-		return loadpngsystem(fd, "");
-	}
-
-	srcbpp := nchans + alpha;  # bytes per pixel in source
-
-	# For interlaced images, we need stricter subsampling since imgbuf must fit in memory
-	if(interlace != 0){
-		while(big (width / subsample) * big (height / subsample) > big MAXPIXELS_INTERLACED && subsample < 32)
-			subsample++;
-	}
-
-	# Setup subsampling state
-	png := ref SPng;
-	png.width = width;
-	png.height = height;
-	png.dstwidth = width / subsample;
-	png.dstheight = height / subsample;
-	if(png.dstwidth < 1) png.dstwidth = 1;
-	if(png.dstheight < 1) png.dstheight = 1;
-	# what is allocated below is these, so these are what must fit: no
-	# factor may have been enough, and the two lines above make a size
-	# the factor's choice did not see
-	if(toolarge(png.dstwidth, png.dstheight, interlace)){
-		fd.close();
-		return (nil, sys->sprint("PNG too large: %dx%d", width, height));
-	}
-	png.subsample = subsample;
-	png.depth = depth;
-	png.colortype = colortype;
-	png.nchans = nchans;
-	png.alpha = alpha;
-	png.filterbpp = srcbpp;
-	png.interlaced = interlace;
-	png.done = 0;
-	png.error = nil;
-
-	png.dstrow = 0;
-	png.phaserowsprocessed = 0;
-
-	# Initialize phase for interlaced or non-interlaced
-	if(interlace != 0){
-		png.phase = 1;
-		png_initphase(png);
-		# For interlaced, we need full image buffer since rows arrive out of order
-		png.imgbuf = array[png.dstwidth * png.dstheight * 3] of { * => byte 0 };
-	} else {
-		png.phase = 0;
-		png.phaserow = 0;
-		png.phaserowstep = 1;
-		png.phasecol = 0;
-		png.phasecolstep = 1;
-		png.phasecols = width;
-		png.phaserows = height;
-		png.rowsize = width * srcbpp + 1;
-		png.imgbuf = nil;
-	}
-
-	png.rowbytessofar = 0;
-	png.thisrow = array[png.rowsize] of byte;
-	png.lastrow = array[png.rowsize] of { * => byte 0 };
-	png.srcrow = 0;
-
-	# Allocate output image
-	dstbpl := png.dstwidth * 3;  # RGB24 output
-	im := display.newimage(Rect((0,0), (png.dstwidth, png.dstheight)),
-		Draw->RGB24, 0, Draw->Black);
-	if(im == nil){
-		fd.close();
-		return (nil, "can't allocate output image");
-	}
-
-	dstrowdata := array[dstbpl] of byte;
-	palette: array of byte;
-
-	# Process chunks
-	rq: chan of ref Filter->Rq;
-	inflateStarted := 0;
-	inflateFinished := 0;
-	firstIDAT := 1;
-
-	while(png.error == nil && !png.done){
-		chunklen = png_getint(fd, nil);
-		if(chunklen < 0){
-			png.error = "unexpected EOF";
-			break;
-		}
-
-		if(fd.read(chunktype, 4) != 4){
-			png.error = "can't read chunk type";
-			break;
-		}
-
-		typename := string chunktype;
-
-		case typename {
-		"IEND" =>
-			png.done = 1;
-
-		"PLTE" =>
-			# the length is the file's: 2GB was allocated for the asking
-			if(chunklen > MAXPLTE || chunklen % 3 != 0){
-				png.error = "bad PLTE length";
-				break;
-			}
-			palette = array[chunklen] of byte;
-			if(fd.read(palette, chunklen) != chunklen){
-				png.error = "can't read PLTE";
-				break;
-			}
-			fd.read(array[4] of byte, 4);  # skip CRC
-
-		"IDAT" =>
-			remaining := chunklen;
-			if(firstIDAT && chunklen < 2){
-				# the two bytes skipped below would be the next chunk's
-				png.error = "first IDAT too short";
-				break;
-			}
-			if(firstIDAT){
-				rq = inflate->start(nil);
-				inflateStarted = 1;
-				# Skip zlib header (2 bytes)
-				fd.read(array[2] of byte, 2);
-				remaining -= 2;
-				firstIDAT = 0;
-			}
-
-			while(remaining > 0 && png.error == nil && !inflateFinished){
-				pick m := <-rq {
-				Fill =>
-					toread := len m.buf;
-					if(toread > remaining)
-						toread = remaining;
-					got := fd.read(m.buf, toread);
-					if(got <= 0){
-						m.reply <-= -1;	# (inflate ends, saying nothing)
-						inflateFinished = 1;
-						png.error = "EOF in IDAT";
-						break;
-					}
-					m.reply <-= got;
-					remaining -= got;
-
-				Result =>
-					# the reply after the bytes are used: the buffer is
-					# the inflater's, written again once it is answered
-					png_processdata(png, im, dstrowdata, palette, m.buf);
-					m.reply <-= 0;
-
-				Finished =>
-					inflateFinished = 1;
-
-				Error =>
-					# its last message: it has gone, and a wait for
-					# another (the drain below) would never end
-					png.error = "inflate error";
-					inflateFinished = 1;
-				}
-			}
-			# what the chunk has left (the stream ended before it did,
-			# or this is an IDAT after the stream's end)
-			if(remaining > 0 && png.error == nil && !png_skip(fd, remaining))
-				png.error = "EOF in IDAT";
-			fd.read(array[4] of byte, 4);  # skip CRC
-
-		* =>
-			# Skip unknown chunk
-			if(!png_skip(fd, chunklen)){
-				png.error = "unexpected EOF";
-				break;
-			}
-			fd.read(array[4] of byte, 4);  # skip CRC
-		}
-	}
-
-	# Drain inflate
-	if(inflateStarted && !inflateFinished){
-		while(!inflateFinished){
-			pick m := <-rq {
-			Fill =>
-				m.reply <-= -1;
-			Result =>
-				png_processdata(png, im, dstrowdata, palette, m.buf);
-				m.reply <-= 0;
-			Finished =>
-				inflateFinished = 1;
-			Error =>
-				inflateFinished = 1;
-				# a stream that went wrong before the image was whole:
-				# an image of what came before it was returned as the file's
-				if(png.error == nil && !png_complete(png))
-					png.error = "inflate error";
-			}
-		}
-	}
-
-	fd.close();
-
-	if(png.error != nil)
-		return (nil, "PNG: " + png.error);
-
-	# For interlaced images, write the accumulated imgbuf to the image
-	if(png.interlaced != 0 && png.imgbuf != nil){
-		rowdata := array[png.dstwidth * 3] of byte;
-		dstbpl = png.dstwidth * 3;
-		for(y := 0; y < png.dstheight; y++){
-			rowdata[0:] = png.imgbuf[y*dstbpl:(y+1)*dstbpl];
-			rowr := Rect((0, y), (png.dstwidth, y + 1));
-			im.writepixels(rowr, rowdata);
-		}
-	}
-
 	return (im, nil);
 }
 
@@ -796,7 +477,7 @@ png_initphase(png: ref SPng)
 }
 
 # Progressive PNG loading with progress updates
-loadpngprogressive(fd: ref Iobuf, path: string,
+loadpngprogressive(fd: ref Iobuf, nil: string,
                    progress: chan of ref Imgload->ImgProgress): (ref Image, string)
 {
 	# Check dimensions BEFORE loading
@@ -823,13 +504,14 @@ loadpngprogressive(fd: ref Iobuf, path: string,
 
 	# For small images or non-8-bit depths, use system reader (no progress needed)
 	if(subsample == 1 || depth != 8)
-		return loadpngsystem(fd, path);
+		return loadpngsystem(fd);
 
 	# Large 8-bit images: use subsampling decoder with progress
 	return loadpngsubsampleprogressive(fd, width, height, subsample, progress);
 }
 
-# Progressive subsampling PNG decoder
+# Subsampling PNG decoder: reads full rows and keeps what the output
+# needs of them, telling progress, if there is one, of the rows done.
 loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
                             progress: chan of ref Imgload->ImgProgress): (ref Image, string)
 {
@@ -897,7 +579,7 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 
 	if(depth != 8){
 		fd.seek(big 0, Bufio->SEEKSTART);
-		return loadpngsystem(fd, "");
+		return loadpngsystem(fd);
 	}
 
 	srcbpp := nchans + alpha;
@@ -985,7 +667,7 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 	rq: chan of ref Filter->Rq;
 	inflateStarted := 0;
 	inflateFinished := 0;
-	firstIDAT := 1;
+	zhdr := 2;
 
 	while(png.error == nil && !png.done){
 		chunklen = png_getint(fd, nil);
@@ -1020,17 +702,19 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 
 		"IDAT" =>
 			remaining := chunklen;
-			if(firstIDAT && chunklen < 2){
-				# the two bytes skipped below would be the next chunk's
-				png.error = "first IDAT too short";
-				break;
-			}
-			if(firstIDAT){
+			if(!inflateStarted){
 				rq = inflate->start(nil);
 				inflateStarted = 1;
-				fd.read(array[2] of byte, 2);
-				remaining -= 2;
-				firstIDAT = 0;
+			}
+			# the two bytes of zlib header, which may be in more
+			# chunks than one
+			while(zhdr > 0 && remaining > 0){
+				if(fd.getb() < 0){
+					png.error = "EOF in IDAT";
+					break;
+				}
+				zhdr--;
+				remaining--;
 			}
 
 			while(remaining > 0 && png.error == nil && !inflateFinished){
@@ -1041,8 +725,8 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 						toread = remaining;
 					got := fd.read(m.buf, toread);
 					if(got <= 0){
-						m.reply <-= -1;	# (inflate ends, saying nothing)
-						inflateFinished = 1;
+						m.reply <-= -1;
+						inflateFinished = 1;	# it goes, saying no more
 						png.error = "EOF in IDAT";
 						break;
 					}
@@ -1095,6 +779,9 @@ loadpngsubsampleprogressive(fd: ref Iobuf, width, height, subsample: int,
 			pick m := <-rq {
 			Fill =>
 				m.reply <-= -1;
+				inflateFinished = 1;	# it goes, saying no more
+				if(png.error == nil && !png_complete(png))
+					png.error = "EOF in IDAT";
 			Result =>
 				png_processdata(png, im, dstrowdata, palette, m.buf);
 				m.reply <-= 0;

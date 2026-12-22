@@ -36,9 +36,9 @@ Png: adt {
 	# tRNS
 	PLTEsize: int;
 	tRNS: array of byte;
-	trgb: array of int;	# truecolour tRNS: the transparent colour
+	key: array of int;	# tRNS of a grey or truecolour image: the sample or samples that are transparent
 	palpha: int;	# the palette's tRNS has more than one transparent entry, or translucent ones
-	achan: array of byte;	# grey and alpha: the alpha, as read
+	achan: array of byte;	# the alpha, of grey and alpha or of a transparent colour
 	# state for managing unpacking
 	alpha: int;
 	done: int;
@@ -64,12 +64,9 @@ init(iomod: Bufio)
 		sys = load Sys Sys->PATH;
 	if(crc == nil)
 		crc =  load Crc Crc->PATH;
-	if(inflate == nil) {
-		m := load Filter "/dis/lib/inflate.dis";
-		if(m != nil)
-			m->init();
-		inflate = m;
-	}
+	if(inflate == nil)
+		inflate = load Filter "/dis/lib/inflate.dis";
+	inflate->init();
 	bufio = iomod;
 }
 
@@ -84,6 +81,16 @@ readmulti(fd: ref Iobuf): (array of ref Rawimage, string)
 }
 
 read(fd: ref Iobuf): (ref Rawimage, string)
+{
+	{
+		return read0(fd);
+	} exception e {
+	"*" =>
+		return (nil, e);
+	}
+}
+
+read0(fd: ref Iobuf): (ref Rawimage, string)
 {
 	chunk := ref Chunk;
 	png := ref Png;
@@ -183,6 +190,7 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 	seenIEND := 0;
 	seentRNS := 0;
 	rq: chan of ref Filter->Rq;
+	zhdr := 0;	# bytes of the zlib header still to come
 
 	png.error = nil;
 	rq = nil;
@@ -250,9 +258,13 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					png.error = "eof in tRNS";
 					break;
 				}
-				if (png.depth != 16) {
+				if (png.depth == 16)
+					png.key = array[] of {level};
+				else {
+					# the sample as upconvert makes it
+					top := (1 << png.depth) - 1;
 					raw.transp = 1;
-					raw.trindex = byte level;
+					raw.trindex = byte ((level & top) * (255 / top));
 				}
 			2 =>
 				# one colour that is transparent: kept, and applied as
@@ -261,15 +273,13 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					png.error = "tRNS wrong size";
 					break;
 				}
-				png.trgb = array[3] of int;
+				png.key = array[3] of int;
 				for (k := 0; k < 3; k++) {
-					png.trgb[k] = get_ushort(fd, chunk.crc_state);
-					if (png.trgb[k] < 0) {
+					png.key[k] = get_ushort(fd, chunk.crc_state);
+					if (png.key[k] < 0) {
 						png.error = "eof in tRNS";
 						break;
 					}
-					if (png.depth == 16)
-						png.trgb[k] >>= 8;	# the channels are kept 8-bit
 				}
 			3 =>
 				if (!seenPLTE) {
@@ -319,22 +329,24 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 				png.error = "non contiguous IDATs";
 				break;
 			}
-			if (inflateFinished) {
-				png.error = "too many IDATs";
-				break;
-			}
-			remaining := 0;
+			remaining := chunk.size;
 			if (!seenIDAT) {
 				# open channel to inflate filter
 				if (!processdatainit(png, raw))
 					break;
 				rq = inflate->start(nil);
-				skip_bytes(fd, chunk.crc_state, 2);
-				remaining = chunk.size - 2;
+				zhdr = 2;
 			}
-			else
-				remaining = chunk.size;
-			while (remaining && png.error == nil) {
+			# the zlib header, which may be in more chunks than one
+			while (zhdr > 0 && remaining > 0) {
+				if (get_byte(fd, chunk.crc_state) < 0) {
+					png.error = "eof during IDAT";
+					break;
+				}
+				zhdr--;
+				remaining--;
+			}
+			while (remaining && png.error == nil && !inflateFinished) {
 				pick m := <- rq {
 				Fill =>
 #					sys->print("Fill(%d) remaining %d\n", len m.buf, remaining);
@@ -342,11 +354,8 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					if (toget > remaining)
 						toget = remaining;
 					if (!get_bytes(fd, chunk.crc_state, m.buf, toget)) {
-						# told -1, inflate ends saying nothing: waited
-						# for after, it never answered (a cut PNG hung
-						# whoever opened it)
 						m.reply <-= -1;
-						inflateFinished = 1;
+						inflateFinished = 1;	# it goes, saying no more
 						png.error = "eof during IDAT";
 						break;
 					}
@@ -362,9 +371,14 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					inflateFinished = 1;
 #					sys->print("Finished\n");
 				Error =>
-					return (nil, "inflate error\n");
+					inflateFinished = 1;
+					png.error = "inflate error";
 				}
 			}
+			# what follows the end of the stream: its checksum, commonly,
+			# which may have a chunk to itself
+			if (remaining && png.error == nil && !skip_bytes(fd, chunk.crc_state, remaining))
+				png.error = "eof during IDAT";
 			seenIDAT = 1;
 		* =>
 			# skip the blighter
@@ -373,8 +387,11 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 		}
 		if (png.error != nil)
 			break;
-		if (!get_crc_and_check(fd, chunk))
-			return (nil, "invalid CRC");
+		if (!get_crc_and_check(fd, chunk)) {
+			png.error = "invalid CRC";
+			raw = nil;
+			break;
+		}
 		if (chunk.typ != "IDAT" && seenIDAT)
 			seenLastIDAT = 1;
 	}
@@ -388,7 +405,8 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 		pick m := <-rq {
 		Fill =>
 #			sys->print("Fill(%d)\n", len m.buf);
-			png.error = "eof in zlib stream";
+			if (png.error == nil)
+				png.error = "eof in zlib stream";
 			m.reply <-= -1;
 			inflateFinished = 1;
 		Result =>
@@ -408,19 +426,23 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 			inflateFinished = 1;
 			break;
 		Error =>
-			png.error = "inflate error\n";
+			if (png.error == nil)
+				png.error = "inflate error";
 			inflateFinished = 1;
 		}
 		
 	}
 	if (png.error == nil && !png.done)
 		png.error = "insufficient data";
-	if (png.error == nil && png.trgb != nil && raw.nchans == 3)
-		addalpha(raw, png.trgb);
 	if (png.error == nil && png.achan != nil) {
-		# grey and alpha: RGBA, the grey thrice
-		y := raw.chans[0];
-		raw.chans = array[] of {y, y, y, png.achan};
+		if (raw.nchans == 3) {
+			c := raw.chans;
+			raw.chans = array[] of {c[0], c[1], c[2], png.achan};
+		} else {
+			# grey: RGBA, the grey thrice
+			y := raw.chans[0];
+			raw.chans = array[] of {y, y, y, png.achan};
+		}
 		raw.nchans = 4;
 		raw.chandesc = RImagefile->CRGBA;
 	}
@@ -459,21 +481,25 @@ palalpha(raw: ref Rawimage, trns: array of byte)
 	raw.transp = 0;
 }
 
-# RGB with a transparent colour becomes RGBA
-addalpha(raw: ref Rawimage, c: array of int)
+# the alpha of a row of grey or RGB samples, 8 or 16 bits each, one colour
+# of which is transparent
+keyrow(png: ref Png, raw: ref Rawimage, o: int, row: array of byte)
 {
-	r := raw.chans[0];
-	g := raw.chans[1];
-	b := raw.chans[2];
-	a := array[len r] of byte;
-	for (i := 0; i < len r; i++)
-		if (int r[i] == c[0] && int g[i] == c[1] && int b[i] == c[2])
-			a[i] = byte 0;
-		else
-			a[i] = byte 255;
-	raw.chans = array[] of {r, g, b, a};
-	raw.nchans = 4;
-	raw.chandesc = RImagefile->CRGBA;
+	if (png.achan == nil)
+		png.achan = array[len raw.chans[0]] of byte;
+	i := 0;
+	for (x := 0; x < png.phasecols; x++) {
+		a := byte 0;
+		for (k := 0; k < raw.nchans; k++) {
+			v := int row[i++];
+			if (png.depth == 16)
+				v = v << 8 | int row[i++];
+			if (v != png.key[k])
+				a = byte 255;
+		}
+		png.achan[o] = a;
+		o += png.colstep;
+	}
 }
 
 phase2stepping(phase: int): (int, int, int, int)
@@ -651,6 +677,8 @@ copybytes(out: array of byte, outstride: int, in: array of byte, instride: int, 
 outputrow(png: ref Png, raw: ref Rawimage, row: array of byte)
 {
 	offset := png.row * raw.r.max.x;
+	if (png.key != nil)
+		keyrow(png, raw, offset + png.colstart, row);
 	case raw.nchans {
 	1 =>
 		case (png.depth) {
@@ -834,7 +862,9 @@ processdata(png: ref Png, raw: ref Rawimage, buf: array of byte)
 			png.rowbytessofar = 0;
 		}
 	}
-	phaseendcheck(png, raw);
+	# a small image's last passes may have nothing in them
+	while (!png.done && phaseendcheck(png, raw))
+		;
 }
 
 get_signature(fd: ref Iobuf): int

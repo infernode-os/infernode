@@ -1528,3 +1528,4 @@ dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
+dis/tests/parseprobe.dis

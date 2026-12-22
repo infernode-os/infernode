@@ -574,12 +574,12 @@ def main():
         pages = {}
         for t, refs, _, _ in chunk:
             for f in [t] + [r for _, r in refs]:
-                if f not in pages and os.path.exists(f):
+                if f not in pages and os.path.exists(f.split('?')[0]):
                     pages[f] = '/' + os.path.relpath(os.path.join(out, 'img', '%05d.img' % len(pages)), ROOT)
         jobs = [(url(f), o) for f, o in pages.items()]
         if SCRIPTS:	# pages with scripts loaded with them run
             for f, o in pages.items():
-                if parse(f)[2]:
+                if parse(f.split('?')[0])[2]:
                     SCRIPTED.add((url(f), o))
         results = {}
         threads = []
@@ -619,7 +619,7 @@ def main():
                     break
                 if kind == 'match' and matched:
                     continue
-                if not os.path.exists(r):
+                if not os.path.exists(r.split('?')[0]):	# (a reference may be asked for something: ?skew)
                     status, detail = 'ERROR', 'missing reference ' + os.path.relpath(r, root)
                     break
                 ri = load(r)

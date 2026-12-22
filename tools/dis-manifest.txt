@@ -613,6 +613,7 @@ dis/lib/watchvars.dis
 dis/lib/web.dis
 dis/lib/web/browser.dis
 dis/lib/web/charonfs.dis
+dis/lib/web/counter.dis
 dis/lib/web/css.dis
 dis/lib/web/cssom.dis
 dis/lib/web/dom.dis
@@ -622,6 +623,7 @@ dis/lib/web/hyphen.dis
 dis/lib/web/layout.dis
 dis/lib/web/originfs.dis
 dis/lib/web/page.dis
+dis/lib/web/shape.dis
 dis/lib/web/style.dis
 dis/lib/web/wordbreak.dis
 dis/lib/webclient.dis

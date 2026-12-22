@@ -20,6 +20,8 @@ include "web/css.m";
 include "web/style.m";
 	style: Style;
 	St, Len, Bg: import style;
+include "web/shape.m";
+	shape: Shape;
 include "web/cssom.m";
 
 dpr := 1.0;
@@ -29,9 +31,11 @@ init(s: Style, c: Css, r: real)
 	if(sys == nil) {
 		sys = load Sys Sys->PATH;
 		math = load Math Math->PATH;
+		shape = load Shape Shape->PATH;
 	}
 	style = s;
 	css = c;
+	shape->init(s);
 	dpr = r;
 }
 
@@ -180,7 +184,7 @@ fontstyles := array[] of {"normal", "italic", "oblique"};
 fits := array[] of {"fill", "contain", "cover", "none", "scale-down"};
 modes := array[] of {"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"};
 repeats := array[] of {"repeat", "no-repeat", "space", "round"};
-bgboxes := array[] of {"border-box", "padding-box", "content-box", "text", "border-area", "border-area text"};
+bgboxes := array[] of {"border-box", "padding-box", "content-box", "text", "border-area", "border-area text", "no-clip"};
 bistyles := array[] of {"stretch", "repeat", "round", "space"};
 flexdirs := array[] of {"row", "row-reverse", "column", "column-reverse"};
 flexwraps := array[] of {"nowrap", "wrap", "wrap-reverse"};
@@ -268,12 +272,15 @@ image(st: ref St, t: ref Css->Tok): string
 	return t.s + "(" + s + ")";
 }
 
+maskmodes := array[] of {"match-source", "alpha", "luminance"};
+composites := array[] of {"add", "subtract", "intersect", "exclude"};
+
 # a list of background layers' values, nil for a property that is none
 layers(st: ref St, bg: array of ref Bg, prop: string): string
 {
 	if(len bg == 0)
 		bg = array[] of {ref Bg(nil, Style->Rrepeat, Style->Rrepeat, Len(Style->Lpx, 0.0, 0.0, nil), Len(Style->Lpx, 0.0, 0.0, nil),
-			Len(Style->Lauto, 0.0, 0.0, nil), Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0)};
+			Len(Style->Lauto, 0.0, 0.0, nil), Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0)};
 	s := "";
 	for(i := 0; i < len bg; i++) {
 		b := bg[i];
@@ -326,6 +333,10 @@ layers(st: ref St, bg: array of ref Bg, prop: string): string
 			s += pick1(bgboxes, b.clip);
 		"blend-mode" =>
 			s += pick1(blends, b.blend);
+		"mode" =>
+			s += pick1(maskmodes, b.mode);
+		"composite" =>
+			s += pick1(composites, b.comp);
 		* =>
 			return nil;
 		}
@@ -359,33 +370,147 @@ shadows(st: ref St, a: array of ref Style->Shadow, box: int): string
 
 matrix(st: ref St, w, h: int): string
 {
-	if(!st.translated)
+	if(!(st.tform & Style->TBset))
 		return "none";
-	m := array[] of {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
-	if(st.tfs == nil)
-		(m[4], m[5]) = (st.tx.resolve(real w), st.ty.resolve(real h));
-	for(i := 0; i < len st.tfs; i++) {
-		t := st.tfs[i];
-		n := array[] of {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
-		case t.kind {
+	m := shape->transform(st.tfown, real w, real h, 0.0, 0.0, 0.0);
+	deep := 0;
+	for(i := 0; i < len st.tfown; i++)
+		case (t := st.tfown[i]).kind {
+		Style->TFrotate3d or Style->TFmatrix3d or Style->TFpersp =>
+			deep = 1;
 		Style->TFtranslate =>
-			(n[4], n[5]) = (t.x.resolve(real w), t.y.resolve(real h));
-		Style->TFrotate =>
-			(n[0], n[1]) = (math->cos(t.v[0]), math->sin(t.v[0]));
-			(n[2], n[3]) = (-n[1], n[0]);
+			deep |= t.v != nil;
 		Style->TFscale =>
-			(n[0], n[3]) = (t.v[0], t.v[1]);
-		Style->TFskew =>
-			(n[2], n[1]) = (math->tan(t.v[0]), math->tan(t.v[1]));
-		Style->TFmatrix =>
-			n[0:] = t.v[0:6];
+			deep |= len t.v == 3;
 		}
-		m = array[] of {
-			m[0]*n[0] + m[2]*n[1], m[1]*n[0] + m[3]*n[1],
-			m[0]*n[2] + m[2]*n[3], m[1]*n[2] + m[3]*n[3],
-			m[0]*n[4] + m[2]*n[5] + m[4], m[1]*n[4] + m[3]*n[5] + m[5]};
+	for(i = 12; i < 15; i++)
+		m[i] /= dpr;
+	for(i = 3; i < 12; i += 4)
+		m[i] *= dpr;
+	ix := array[] of {0, 1, 4, 5, 12, 13};
+	s := "matrix(";
+	if(deep) {
+		ix = array[] of {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+		s = "matrix3d(";
 	}
-	return sys->sprint("matrix(%s, %s, %s, %s, %s, %s)", num(m[0]), num(m[1]), num(m[2]), num(m[3]), num(m[4]/dpr), num(m[5]/dpr));
+	for(i = 0; i < len ix; i++) {
+		if(i > 0)
+			s += ", ";
+		s += num(m[ix[i]]);
+	}
+	return s + ")";
+}
+
+# translate, rotate and scale, as given
+translation(t: ref Style->Tf): string
+{
+	if(t == nil)
+		return "none";
+	s := lenstr(t.x);
+	if(t.v != nil)
+		return s + " " + lenstr(t.y) + " " + length(t.v[0]);
+	if((y := lenstr(t.y)) != "0px")
+		s += " " + y;
+	return s;
+}
+
+turn(t: ref Style->Tf): string
+{
+	if(t == nil)
+		return "none";
+	d := num(t.v[len t.v - 1] * 180.0 / Math->Pi) + "deg";
+	if(t.kind == Style->TFrotate)
+		return d;
+	(x, y, z) := (t.v[0], t.v[1], t.v[2]);
+	if(y == 0.0 && z == 0.0 && x > 0.0)
+		return "x " + d;
+	if(x == 0.0 && z == 0.0 && y > 0.0)
+		return "y " + d;
+	return num(x) + " " + num(y) + " " + num(z) + " " + d;
+}
+
+scaling(t: ref Style->Tf): string
+{
+	if(t == nil)
+		return "none";
+	s := num(t.v[0]);
+	if(len t.v == 3)
+		return s + " " + num(t.v[1]) + " " + num(t.v[2]);
+	if(t.v[1] != t.v[0])
+		s += " " + num(t.v[1]);
+	return s;
+}
+
+shapeboxes := array[] of {"", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box"};
+radiuskinds := array[] of {"", "closest-side", "farthest-side", "closest-corner", "farthest-corner"};
+
+# a basic shape as getComputedStyle gives it (Shapes 1 §3.2), its box
+# left out where it is the property's own (def)
+shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
+{
+	if(sh == nil)
+		return "none";
+	b := "";
+	if(sh.box != def || sh.kind == Style->SHbox)
+		b = shapeboxes[sh.box];
+	s := "";
+	l := sh.l;
+	f := "";
+	if(sh.wind == 1)
+		f = "evenodd, ";
+	case sh.kind {
+	Style->SHbox =>
+		return b;
+	Style->SHinset or Style->SHrect or Style->SHxywh =>
+		case sh.kind {
+		Style->SHinset =>	s = "inset(" + four(lenstr(l[0]), lenstr(l[1]), lenstr(l[2]), lenstr(l[3]));
+		Style->SHrect =>	s = "rect(" + lenstr(l[0]) + " " + lenstr(l[1]) + " " + lenstr(l[2]) + " " + lenstr(l[3]);
+		* =>	s = "xywh(" + lenstr(l[0]) + " " + lenstr(l[1]) + " " + lenstr(l[2]) + " " + lenstr(l[3]);
+		}
+		if((r := sh.round) != nil) {
+			h := four(lenstr(r[0]), lenstr(r[1]), lenstr(r[2]), lenstr(r[3]));
+			v := four(lenstr(r[4]), lenstr(r[5]), lenstr(r[6]), lenstr(r[7]));
+			s += " round " + h;
+			if(v != h)
+				s += " / " + v;
+		}
+		s += ")";
+	Style->SHellipse =>
+		s = "ellipse(";
+		if(len sh.rk == 1)
+			s = "circle(";
+		dflt := 1;
+		for(i := 0; i < len sh.rk; i++)
+			if(sh.rk[i] != Style->SRclosest)
+				dflt = 0;
+		if(!dflt)
+			for(i = 0; i < len sh.rk; i++)
+				if(sh.rk[i] == Style->SRlen)
+					s += lenstr(l[i]) + " ";
+				else
+					s += radiuskinds[sh.rk[i]] + " ";
+		s += "at " + lenstr(l[2]) + " " + lenstr(l[3]) + ")";
+	Style->SHpolygon =>
+		s = "polygon(" + f;
+		for(i := 0; i + 1 < len l; i += 2) {
+			if(i > 0)
+				s += ", ";
+			s += lenstr(l[i]) + " " + lenstr(l[i+1]);
+		}
+		s += ")";
+	Style->SHpath =>
+		s = "path(" + f + "\"" + sh.d + "\")";
+	Style->SHimage or Style->SHurl =>
+		if(sh.img.kind == Css->Kurl)
+			s = "url(\"" + sh.img.s + "\")";
+		else
+			return nil;	# (an image written back: not kept)
+	* =>
+		return nil;	# (shape(): not written back)
+	}
+	if(b != "")
+		s += " " + b;
+	return s;
 }
 
 filters(st: ref St): string
@@ -637,10 +762,14 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"border-right-color" =>	return colour(st, st.bcr);
 	"border-bottom-color" =>	return colour(st, st.bcb);
 	"border-left-color" =>	return colour(st, st.bcl);
-	"border-top-left-radius" =>	return lenstr(st.rtl);
-	"border-top-right-radius" =>	return lenstr(st.rtr);
-	"border-bottom-right-radius" =>	return lenstr(st.rbr);
-	"border-bottom-left-radius" =>	return lenstr(st.rbl);
+	"corner-top-left-shape" =>	return cornershape(st, 0);
+	"corner-top-right-shape" =>	return cornershape(st, 1);
+	"corner-bottom-right-shape" =>	return cornershape(st, 2);
+	"corner-bottom-left-shape" =>	return cornershape(st, 3);
+	"border-top-left-radius" =>	return cornerstr(st, 0);
+	"border-top-right-radius" =>	return cornerstr(st, 1);
+	"border-bottom-right-radius" =>	return cornerstr(st, 2);
+	"border-bottom-left-radius" =>	return cornerstr(st, 3);
 	"border-collapse" =>
 		if(st.collapse)
 			return "collapse";
@@ -997,7 +1126,31 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return "normal";
 	"transform" =>	return matrix(st, w, h);
 	"transform-origin" =>
-		return length(st.tox.resolve(real w)) + " " + length(st.toy.resolve(real h));
+		o := length(st.tox.resolve(real w)) + " " + length(st.toy.resolve(real h));
+		if(st.toz != 0.0)
+			o += " " + length(st.toz);
+		return o;
+	"translate" =>	return translation(st.itrans);
+	"rotate" =>	return turn(st.irot);
+	"scale" =>	return scaling(st.iscale);
+	"transform-box" =>
+		if(st.tbox == Style->SBnone)
+			return "view-box";
+		return shapeboxes[st.tbox];
+	"transform-style" =>
+		if(st.tform & Style->TBpreserve)
+			return "preserve-3d";
+		return "flat";
+	"backface-visibility" =>
+		if(st.tform & Style->TBhidden)
+			return "hidden";
+		return "visible";
+	"perspective" =>
+		if(st.persp < 0.0)
+			return "none";
+		return length(st.persp);
+	"perspective-origin" =>
+		return length(st.perspx.resolve(real w)) + " " + length(st.perspy.resolve(real h));
 	"filter" =>	return filters(st);
 	"isolation" =>
 		if(st.ctx & Style->SCisolate)
@@ -1009,19 +1162,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return "rect(" + lenstr(st.cliprect[0]) + ", " + lenstr(st.cliprect[1]) + ", " + lenstr(st.cliprect[2]) + ", " + lenstr(st.cliprect[3]) + ")";
 	"clip-path" =>
-		if(st.clipinset != nil)
-			return "inset(" + four(lenstr(st.clipinset[0]), lenstr(st.clipinset[1]), lenstr(st.clipinset[2]), lenstr(st.clipinset[3])) + ")";
-		if(st.clippoly != nil) {
-			s := "";
-			for(i := 0; i + 1 < len st.clippoly; i += 2)
-				s += ", " + lenstr(st.clippoly[i]) + " " + lenstr(st.clippoly[i+1]);
-			if(st.clipwind == 1)
-				return "polygon(evenodd" + s + ")";
-			return "polygon(" + s[2:] + ")";
-		}
-		if(st.ctx & Style->SCclippath)
-			return nil;	# (a shape not kept)
-		return "none";
+		return shapestr(st, st.clip, Style->SBborder);
+	"shape-outside" =>	return shapestr(st, st.shapeout, Style->SBmargin);
+	"shape-margin" =>	return lenstr(st.shapemargin);
+	"shape-image-threshold" =>	return num(st.shapethresh);
 	"contain" =>	return contains(st.contain);
 	"contain-intrinsic-width" =>	return lenstr(st.cisw);
 	"contain-intrinsic-height" =>	return lenstr(st.cish);
@@ -1084,6 +1228,26 @@ subnames(v: array of ref Css->Tok): string
 	return " " + css->tostring(v);
 }
 
+cornershape(st: ref St, i: int): string
+{
+	k := 1.0;
+	if(st.corner != nil)
+		k = st.corner[i];
+	if(k >= Style->Square)
+		return "superellipse(infinity)";
+	if(k <= -Style->Square)
+		return "superellipse(-infinity)";
+	return sys->sprint("superellipse(%g)", k);
+}
+
+cornerstr(st: ref St, i: int): string
+{
+	x := lenstr((array[] of {st.rtl, st.rtr, st.rbr, st.rbl})[i]);
+	if(st.ry == nil || (y := lenstr(st.ry[i])) == x)
+		return x;
+	return x + " " + y;
+}
+
 shorthand(st: ref St, p: string, w, h, ps: int): string
 {
 	case p {
@@ -1095,8 +1259,16 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"border-width" =>	return fourof(st, "border-", "-width", w, h, ps);
 	"border-style" =>	return fourof(st, "border-", "-style", w, h, ps);
 	"border-color" =>	return fourof(st, "border-", "-color", w, h, ps);
+	"corner-shape" =>
+		return four(cornershape(st, 0), cornershape(st, 1), cornershape(st, 2), cornershape(st, 3));
 	"border-radius" =>
-		return four(lenstr(st.rtl), lenstr(st.rtr), lenstr(st.rbr), lenstr(st.rbl));
+		h := four(lenstr(st.rtl), lenstr(st.rtr), lenstr(st.rbr), lenstr(st.rbl));
+		if(st.ry == nil)
+			return h;
+		v := four(lenstr(st.ry[0]), lenstr(st.ry[1]), lenstr(st.ry[2]), lenstr(st.ry[3]));
+		if(v == h)
+			return h;
+		return h + " / " + v;
 	"border-top" or "border-right" or "border-bottom" or "border-left" or "outline" or "column-rule" =>
 		(a, b, c) := (value(st, p + "-width", w, h, ps), value(st, p + "-style", w, h, ps), value(st, p + "-color", w, h, ps));
 		if(p == "outline")
@@ -1191,7 +1363,7 @@ longhands := array[] of {
 	"border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width",
 	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
 	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap",
-	"content-visibility",
+	"content-visibility", "shape-image-threshold", "shape-margin", "shape-outside",
 	"column-rule-color", "column-rule-style", "column-rule-width", "column-span", "column-width", "contain",
 	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
 	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
@@ -1203,10 +1375,10 @@ longhands := array[] of {
 	"image-orientation", "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
 	"isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
 	"line-height", "list-style-image", "list-style-position", "list-style-type", "margin-block-end", "margin-block-start",
-	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip",
-	"mask-image", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
+	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip", "mask-composite",
+	"mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
 	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-	"mix-blend-mode", "object-fit", "object-position", "opacity", "order", "outline-color", "outline-offset",
+	"mix-blend-mode", "object-fit", "object-position", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
 	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",
@@ -1215,7 +1387,7 @@ longhands := array[] of {
 	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
 	"text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
-	"transform", "transform-origin", 	"unicode-bidi", "vertical-align", "visibility",
+	"transform", "transform-box", "transform-origin", "transform-style", "translate", "unicode-bidi", "vertical-align", "visibility",
 	"white-space-collapse", "width", "word-break", "word-spacing", "writing-mode", "z-index",
 };
 

@@ -32,7 +32,12 @@ include "web/css.m";
 	css: Css;
 include "web/style.m";
 	style: Style;
-	Vars: import style;
+include "web/shape.m";
+	shape: Shape;
+	Outline: import shape;
+include "math.m";
+	math: Math;
+	Vars, Len: import style;
 	Styles, Env: import style;
 include "outlinefont.m";
 include "web/fonts.m";
@@ -152,6 +157,9 @@ init(d: ref Display): string
 	css = load Css Css->PATH;
 	style = load Style Style->PATH;
 	layout = load Layout Layout->PATH;
+	math = load Math Math->PATH;
+	shape = load Shape Shape->PATH;
+	shape->init(style);
 	imgload = load Imgload Imgload->PATH;
 	icc = load Icc Icc->PATH;	# (without it, images are shown as sRGB)
 	imageremap = load Imageremap Imageremap->PATH;
@@ -969,7 +977,7 @@ islistimage(p: ref Pg, url: string): int
 {
 	c := p.computed;
 	for(i := 0; i < len c.st; i++)
-		if(c.st[i] != nil && c.st[i].listimage != nil && layout->listurl(c.st[i]) == url ||
+		if(c.st[i] != nil && c.st[i].listimage != nil && layout->listurl(c.st[i]) == url || layout->shapeurl(c.st[i]) == url ||
 		   c.before != nil && c.before[i] != nil && c.before[i].listimage != nil && layout->listurl(c.before[i]) == url)
 			return 1;
 	return 0;
@@ -2879,8 +2887,53 @@ svgdrawn(markup: string): ref Image
 	return img;
 }
 
+# what the <mask>s and <clipPath>s b's style names give over its border
+# box, each drawn as an svg of that size: a black or white rectangle
+# masked or clipped by it, whose alpha is the coverage
+elmasks(p: ref Pg, b: ref Box)
+{
+	st := b.st;
+	b.masks = nil;
+	if(st.clip != nil && st.clip.kind == Style->SHurl)
+		elmask(p, b, st.clip.d, "clipPath");
+	for(i := 0; i < len st.mask; i++)
+		if(st.mask[i].img != nil && (u := layout->bgurl(st.mask[i].img)) != nil)
+			elmask(p, b, u, "mask");
+}
+
+elmask(p: ref Pg, b: ref Box, u, name: string)
+{
+	if(u == nil || u[0] != '#' || b.w <= 0 || b.h <= 0)
+		return;
+	n := elementid(p.doc, u[1:]);
+	if(n == 0 || p.doc.nodes[n].name != name || p.doc.nodes[n].ns != Dom->SVG)
+		return;
+	z := dpr();
+	(w, h) := (real b.w / z, real b.h / z);
+	r := layout->maskbounds(b);	# (what of b is outside its border box is masked too: mask-image-3f)
+	prop := "mask";
+	if(name == "clipPath")
+		prop = "clip-path";
+	oview := svgview;
+	svgview = (w, h);
+	body := sys->sprint("<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"#fff\" data-bbox=\"0 0 %g %g\" %s=\"url(%s)\"/>",
+		real r.min.x / z, real r.min.y / z, real r.dx() / z, real r.dy() / z, w, h, prop, xmlesc(u));
+	defs := svgdefs(p.doc, p.computed, body);
+	svgview = oview;
+	img := svgdrawn(sys->sprint("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"%g %g %g %g\">",
+		r.dx(), r.dy(), real r.min.x / z, real r.min.y / z, real r.dx() / z, real r.dy() / z) + body + defs + "</svg>");
+	if(img != nil && !r.min.eq(img.r.min) && (at := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent)) != nil) {
+		at.draw(r, img, nil, img.r.min);
+		img = at;
+	}
+	if(img != nil)
+		b.masks = (u, img) :: b.masks;
+}
+
 inlinesvg(p: ref Pg, b: ref Box)
 {
+	if(b.st != nil && (b.st.mask != nil || b.st.clip != nil))
+		elmasks(p, b);
 	if(b.kind == Layout->Kreplaced && b.url == nil && b.node != 0) {
 		nd := p.doc.nodes[b.node];
 		if(nd.ns == Dom->SVG && nd.name == "svg") {
@@ -2993,8 +3046,25 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 {
 	s := "<svg xmlns=\"http://www.w3.org/2000/svg\"";
 	s += sys->sprint(" width=\"%d\" height=\"%d\"", w + 2*ex, h + 2*ey);
-	if(ex != 0 || ey != 0)
-		s += sys->sprint(" viewBox=\"%d %d %d %d\"", -ex, -ey, w + 2*ex, h + 2*ey);	# its edges moved out, in pixels (svgext)
+	if(ex != 0 || ey != 0) {
+		# its edges moved out (svgext): the view box as much larger,
+		# about its middle
+		(vx, vy, vw, vh) := (0.0, 0.0, real w, real h);
+		(ow, oh) := (d.attr(n, "width"), d.attr(n, "height"));
+		if((v := d.attr(n, "viewBox")) != nil) {
+			(k, l) := sys->tokenize(v, " ,\t\r\n");
+			if(k == 4)
+				(vx, vy, vw, vh) = (real hd l, real hd tl l, real hd tl tl l, real hd tl tl tl l);
+		} else if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
+			(vw, vh) = (real num(ow), real num(oh));
+		if(vw > 0.0 && vh > 0.0) {
+			z := real w / vw;
+			if(real h / vh < z)
+				z = real h / vh;
+			(nw, nh) := (real (w + 2*ex) / z, real (h + 2*ey) / z);
+			s += sys->sprint(" viewBox=\"%g %g %g %g\"", vx + (vw - nw)/2.0, vy + (vh - nh)/2.0, nw, nh);
+		}
+	}
 	# what CSS gives the svg element: its color (currentColor) and a
 	# fill or stroke a stylesheet set, which wins over its attributes
 	# and passes down to what it holds (an icon's svg { fill:
@@ -3008,18 +3078,22 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	for(a := d.nodes[n].attrs; a != nil; a = tl a) {
 		(k, v) := hd a;
 		case k {
-		"width" or "height" or "xmlns" =>
-			continue;
+		"width" or "height" or "xmlns" or "transform" or "transform-origin" or "clip-path" =>
+			continue;	# (its own transform is its box's)
 		"style" =>
 			css += ";" + v;	# its own style attribute still has the last word
 			continue;
 		"viewBox" =>
 			vb = 1;
+			if(ex != 0 || ey != 0)
+				continue;
 		}
 		s += " " + k + "=\"" + xmlesc(attrvars(v, st)) + "\"";
 	}
+	for(pl := st.svgp; pl != nil; pl = tl pl)
+		css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
 	s += " style=\"" + xmlesc(css) + "\"";
-	if(!vb) {
+	if(!vb && ex == 0 && ey == 0) {
 		# without a viewBox the drawing keeps its own units
 		ow := d.attr(n, "width");
 		oh := d.attr(n, "height");
@@ -3030,9 +3104,271 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	}
 	s += ">";
 	body := "";
+	oview := svgview;
+	svgview = viewport(d, n, real w, real h);
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
 		body += xmlnode(d, cs, c, st);
-	return s + body + svgdefs(d, body) + "</svg>";
+	svgview = oview;
+	return s + body + svgdefs(d, cs, body) + "</svg>";
+}
+
+# the nearest viewport of what is being written: its width and height
+# in its own units
+svgview: (real, real);
+
+viewport(d: ref Doc, n: int, w, h: real): (real, real)
+{
+	if((v := d.attr(n, "viewBox")) != nil) {
+		(k, l) := sys->tokenize(v, " ,\t\r\n");
+		if(k >= 4)
+			return (real hd tl tl l, real hd tl tl tl l);
+	}
+	ow := d.attr(n, "width");
+	oh := d.attr(n, "height");
+	if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
+		return (real num(ow), real num(oh));
+	return (w, h);
+}
+
+# What a style sheet, or its attributes, transform an element in an svg
+# by, as SVG's matrix (Transforms 1 §8); nil for nothing.
+svgmatrix(d: ref Doc, cs: ref Style->Computed, n: int): array of real
+{
+	st := cs.st[n];
+	if(st == nil || !st.translated)
+		return nil;
+	tfs := st.tfs;
+	if(tfs == nil)
+		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, st.tx, st.ty, nil, nil)};
+	(w, h) := svgview;
+	(x, y) := (0.0, 0.0);
+	if(st.tbox != Style->SBnone) {
+		b := svgbbox(d, cs, n, 0);
+		if(b != nil) {
+			if(st.tbox == Style->SBborder || st.tbox == Style->SBstroke) {
+				e := strokeof(d, cs, n) / 2.0;
+				b = array[] of {b[0] - e, b[1] - e, b[2] + e, b[3] + e};
+			}
+			(x, y, w, h) = (b[0], b[1], b[2] - b[0], b[3] - b[1]);
+		} else
+			(w, h) = (0.0, 0.0);
+	}
+	z := dpr();	# a style's lengths are in device pixels
+	(w, h) = (w*z, h*z);
+	m := shape->transform(tfs, w, h, x*z + st.tox.resolve(w), y*z + st.toy.resolve(h), st.toz);
+	return array[] of {m[0], m[1], m[4], m[5], m[12]/z, m[13]/z};
+}
+
+# a basic shape an element in an svg is clipped to, as path data in its
+# own units (Masking 1 §3.5: the CSS boxes that SVG has not are the
+# stroke's, or the fill's); nil if what it is of is not known
+svgclip(d: ref Doc, cs: ref Style->Computed, n: int): string
+{
+	c := cs.st[n].clip;
+	b := svgbbox(d, cs, n, 0);
+	case c.box {
+	Style->SBview =>
+		(w, h) := svgview;
+		b = array[] of {0.0, 0.0, w, h};
+	Style->SBfill or Style->SBcontent or Style->SBpadding =>
+		;
+	* =>
+		if(b != nil) {
+			e := strokeof(d, cs, n) / 2.0;
+			b = array[] of {b[0] - e, b[1] - e, b[2] + e, b[3] + e};
+		}
+	}
+	if(b == nil)
+		return nil;
+	z := dpr();
+	(w, h) := (b[2] - b[0], b[3] - b[1]);
+	o: ref Shape->Outline;
+	if(c.kind == Style->SHbox) {
+		o = Outline.new();
+		o.rrect(0.0, 0.0, w*z, h*z, array[8] of {* => 0.0});
+	} else
+		o = shape->outline(c, w*z, h*z);
+	if(o == nil)
+		return nil;
+	o = o.map(array[] of {1.0/z, 0.0, 0.0, 1.0/z, b[0], b[1]});
+	s := "";
+	k := 0;
+	for(i := 0; i < o.n; i++) {
+		np := 1;
+		case int o.op[i] {
+		'm' =>	s += "M";
+		'l' =>	s += "L";
+		'c' =>	s += "C"; np = 3;
+		'z' =>	s += "Z"; np = 0;
+		}
+		for(np *= 2; np > 0; np--)
+			s += sys->sprint(" %g", o.v[k++]);
+	}
+	return s;
+}
+
+# an element's clip-path or mask, as it or its style attribute says
+clipping(d: ref Doc, n: int): string
+{
+	if((v := d.attr(n, "clip-path")) != nil || (v = d.attr(n, "mask")) != nil)
+		return v;
+	if((v = d.attr(n, "style")) != nil && (index(v, "clip-path") >= 0 || index(v, "mask") >= 0))
+		return v;
+	return nil;
+}
+
+# the width of an element's stroke, 0 for none
+strokeof(d: ref Doc, cs: ref Style->Computed, n: int): real
+{
+	w := "";
+	on := 0;
+	for(; n > 0 && d.nodes[n].ns == Dom->SVG; n = d.nodes[n].parent) {
+		if((v := svgprop(d, cs, n, "stroke-width")) != nil && w == "")
+			w = v;
+		if(!on) {
+			v = d.attr(n, "stroke");
+			if(cs.st[n] != nil && cs.st[n].svgstroke != nil)
+				v = cs.st[n].svgstroke;
+			if(v == "none")
+				return 0.0;
+			on = v != nil;
+		}
+	}
+	if(!on)
+		return 0.0;
+	if(w == "")
+		return 1.0;
+	return real w;
+}
+
+# a property's value from a style sheet, else its attribute's
+svgprop(d: ref Doc, cs: ref Style->Computed, n: int, name: string): string
+{
+	if(n < len cs.st && cs.st[n] != nil)
+		for(l := cs.st[n].svgp; l != nil; l = tl l)
+			if((hd l).t0 == name)
+				return (hd l).t1;
+	return d.attr(n, name);
+}
+
+svgnum(d: ref Doc, cs: ref Style->Computed, n: int, name: string, basis: real): real
+{
+	v := svgprop(d, cs, n, name);
+	if(v == nil)
+		return 0.0;
+	if(pctattr(v))
+		return real v * basis / 100.0;
+	k := len v;
+	while(k > 0 && (v[k-1] >= 'a' && v[k-1] <= 'z' || v[k-1] >= 'A' && v[k-1] <= 'Z'))
+		k--;
+	r := real v;
+	case lower(v[k:]) {
+	"pt" =>	r *= 4.0/3.0;
+	"pc" =>	r *= 16.0;
+	"in" =>	r *= 96.0;
+	"cm" =>	r *= 96.0/2.54;
+	"mm" =>	r *= 96.0/25.4;
+	"q" =>	r *= 96.0/101.6;
+	}
+	return r;
+}
+
+# An element's bounding box, x0 y0 x1 y1, in its own units before its
+# own transform (what holds others: around them as they are
+# transformed); nil for one that has none.  Text's is not known here.
+svgbbox(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
+{
+	nd := d.nodes[n];
+	if(nd.kind != Dom->Element || depth > 32)
+		return nil;
+	st: ref Style->St;
+	if(n < len cs.st)
+		st = cs.st[n];
+	if(st != nil && st.display == Style->Dnone)
+		return nil;
+	(vw, vh) := svgview;
+	vd := math->sqrt((vw*vw + vh*vh)/2.0);
+	x := svgnum(d, cs, n, "x", vw);
+	y := svgnum(d, cs, n, "y", vh);
+	case nd.name {
+	"rect" or "image" or "foreignObject" =>
+		w := svgnum(d, cs, n, "width", vw);
+		h := svgnum(d, cs, n, "height", vh);
+		if(st != nil && st.width.kind == Style->Lpx)
+			w = st.width.resolve(vw);
+		if(st != nil && st.height.kind == Style->Lpx)
+			h = st.height.resolve(vh);
+		return array[] of {x, y, x + w, y + h};
+	"circle" or "ellipse" =>
+		cx := svgnum(d, cs, n, "cx", vw);
+		cy := svgnum(d, cs, n, "cy", vh);
+		rx := svgnum(d, cs, n, "rx", vw);
+		ry := svgnum(d, cs, n, "ry", vh);
+		if(nd.name == "circle")
+			rx = ry = svgnum(d, cs, n, "r", vd);
+		return array[] of {cx - rx, cy - ry, cx + rx, cy + ry};
+	"line" =>
+		(x0, y0) := (svgnum(d, cs, n, "x1", vw), svgnum(d, cs, n, "y1", vh));
+		(x1, y1) := (svgnum(d, cs, n, "x2", vw), svgnum(d, cs, n, "y2", vh));
+		return array[] of {math->fmin(x0, x1), math->fmin(y0, y1), math->fmax(x0, x1), math->fmax(y0, y1)};
+	"polygon" or "polyline" =>
+		(nil, l) := sys->tokenize(d.attr(n, "points"), " ,\t\r\n");
+		b: array of real;
+		for(; l != nil && tl l != nil; l = tl tl l)
+			b = around(b, real hd l, real hd tl l);
+		return b;
+	"path" =>
+		(o, nil) := shape->pathdata(d.attr(n, "d"));
+		b: array of real;
+		for(l := o.flat(); l != nil; l = tl l)
+			for(i := 0; i < len hd l; i += 2)
+				b = around(b, (hd l)[i], (hd l)[i+1]);
+		return b;
+	"g" or "svg" or "a" or "switch" =>
+		b: array of real;
+		for(c := nd.first; c != 0; c = d.nodes[c].next)
+			b = aroundkid(d, cs, c, depth, b);
+		return b;
+	"use" =>
+		h := d.attr(n, "href");
+		if(h == nil)
+			h = d.attr(n, "xlink:href");
+		if(h == nil || h[0] != '#' || (t := elementid(d, h[1:])) == 0)
+			return nil;
+		b := aroundkid(d, cs, t, depth, nil);
+		if(b == nil)
+			return nil;
+		return array[] of {b[0] + x, b[1] + y, b[2] + x, b[3] + y};
+	}
+	return nil;
+}
+
+aroundkid(d: ref Doc, cs: ref Style->Computed, c, depth: int, b: array of real): array of real
+{
+	k := svgbbox(d, cs, c, depth + 1);
+	if(k == nil)
+		return b;
+	m: array of real;
+	if(c < len cs.st)
+		m = svgmatrix(d, cs, c);
+	for(i := 0; i < 4; i++) {
+		(x, y) := (k[(i & 1) * 2], k[(i >> 1) * 2 + 1]);
+		if(m != nil)
+			(x, y) = (m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]);
+		b = around(b, x, y);
+	}
+	return b;
+}
+
+around(b: array of real, x, y: real): array of real
+{
+	if(b == nil)
+		return array[] of {x, y, x, y};
+	b[0] = math->fmin(b[0], x);
+	b[1] = math->fmin(b[1], y);
+	b[2] = math->fmax(b[2], x);
+	b[3] = math->fmax(b[3], y);
+	return b;
 }
 
 pctattr(v: string): int
@@ -3048,7 +3384,7 @@ pctattr(v: string): int
 # each svg is drawn as a document of its own.  Copied as written, so a
 # symbol's currentColor is the use's.  Its own references followed a
 # few deep.
-svgdefs(d: ref Doc, body: string): string
+svgdefs(d: ref Doc, cs: ref Style->Computed, body: string): string
 {
 	(have, want) := svgids(body);
 	if(want == nil)
@@ -3062,7 +3398,7 @@ svgdefs(d: ref Doc, body: string): string
 				continue;
 			have = id :: have;
 			if((m := elementid(d, id)) != 0 && d.nodes[m].ns == Dom->SVG)
-				more += xmlnode(d, nil, m, nil);
+				more += xmlnode(d, cs, m, nil);
 		}
 		defs += more;
 		(nil, want) = svgids(more);
@@ -3164,6 +3500,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		if(st != nil && pst != nil && st.display == Style->Dnone && nd.name != "style")
 			return "";	# not drawn (is-default-ns-003); its sheet is the drawing's
 		css := "";
+		mx: array of real;	# its transform
 		if(st != nil && pst != nil) {
 			if(st.color != pst.color)
 				css += sys->sprint(";color:#%.6x", (st.color >> 8) & 16rFFFFFF);
@@ -3171,6 +3508,9 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				css += ";fill:" + st.svgfill;
 			if(st.svgstroke != nil && st.svgstroke != pst.svgstroke)
 				css += ";stroke:" + st.svgstroke;
+			for(pl := st.svgp; pl != nil; pl = tl pl)
+				css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
+			mx = svgmatrix(d, cs, n);
 		}
 		if(st != nil && pst != nil && st.display == Style->Dcontents) {
 			# (CSS Display 3 �2.8, display-contents-svg-elements): an svg,
@@ -3198,6 +3538,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			}
 			return "";
 		}
+		if(st != nil && pst != nil && st.opacity < 1.0)
+			css += sys->sprint(";opacity:%g", st.opacity);
 		s := "<" + nd.name;
 		# width and height a stylesheet gives a rect, image or
 		# foreignObject (SVG 2's geometry properties) over its
@@ -3215,6 +3557,16 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			s += " width=\"" + gw + "\"";
 		if(gh != nil)
 			s += " height=\"" + gh + "\"";
+		if((clipping(d, n) != nil || st != nil && pst != nil && (st.clip != nil || st.mask != nil)) && cs != nil && (bb := svgbbox(d, cs, n, 0)) != nil)
+			s += sys->sprint(" data-bbox=\"%g %g %g %g\"", bb[0], bb[1], bb[2], bb[3]);	# what the units of its clip path and mask are of
+		if(mx != nil)
+			s += sys->sprint(" transform=\"matrix(%g %g %g %g %g %g)\"", mx[0], mx[1], mx[2], mx[3], mx[4], mx[5]);
+		if(st != nil && pst != nil)
+			for(gl := st.svgp; gl != nil; gl = tl gl)
+				case (hd gl).t0 {
+				"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" =>
+					s += " " + (hd gl).t0 + "=\"" + (hd gl).t1 + "\"";	# geometry: a style sheet's over the attribute
+				}
 		for(a := nd.attrs; a != nil; a = tl a) {
 			if((hd a).t0 == "style" && css != nil) {
 				css += ";" + (hd a).t1;
@@ -3222,17 +3574,43 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			}
 			if((hd a).t0 == "width" && gw != nil || (hd a).t0 == "height" && gh != nil)
 				continue;
+			if(st != nil && pst != nil) {
+				if((hd a).t0 == "transform" || (hd a).t0 == "transform-origin")
+					continue;	# in mx, if it is one
+				for(gl := st.svgp; gl != nil; gl = tl gl)
+					if((hd gl).t0 == (hd a).t0)
+						break;
+				if(gl != nil)
+					continue;
+			}
 			s += " " + (hd a).t0 + "=\"" + xmlesc(attrvars((hd a).t1, st)) + "\"";
 		}
+		def := "";
+		if(st != nil && pst != nil && st.clip != nil)
+			if(st.clip.kind == Style->SHurl)
+				css += ";clip-path:url(" + st.clip.d + ")";
+			else if((cd := svgclip(d, cs, n)) != nil) {
+				id := "_clip" + string n;
+				css += ";clip-path:url(#" + id + ")";
+				rule := "";
+				if(st.clip.wind == 1)
+					rule = " clip-rule=\"evenodd\"";
+				def = "<clipPath id=\"" + id + "\"><path" + rule + " d=\"" + cd + "\"/></clipPath>";
+			}
 		if(css != nil)
 			s += " style=\"" + xmlesc(css[1:]) + "\"";
+		s = def + s;
 		if(st == nil)
 			st = pst;
 		if(nd.first == 0)
 			return s + "/>";
 		s += ">";
+		oview := svgview;
+		if(nd.name == "svg")
+			svgview = viewport(d, n, oview.t0, oview.t1);
 		for(c := nd.first; c != 0; c = d.nodes[c].next)
 			s += xmlnode(d, cs, c, st);
+		svgview = oview;
 		return s + "</" + nd.name + ">";
 	}
 	return "";

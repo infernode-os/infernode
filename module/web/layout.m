@@ -34,8 +34,11 @@ Layout: module
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the
 	# decoded images to paint, by absolute URL
+	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
+	maskbounds:	fn(b: ref Box): Draw->Rect;	# what b paints, about its border box's corner, no further than is worth masking
 	bgurls:	fn(st: ref Style->St): list of string;
 	listurl:	fn(st: ref Style->St): string;	# its list-style-image's URL, nil for none
+	shapeurl:	fn(st: ref Style->St): string;	# its shape-outside's image
 	setbgimage:	fn(url: string, img: ref Draw->Image);
 	setbgsvg:	fn(url: string, data: array of byte);	# an SVG's source: drawn again at each size it is shown
 	clearbgimages:	fn();
@@ -109,6 +112,7 @@ Layout: module
 		absof:	cyclic ref Box;	# an absolutely positioned box stretched across its containing block: that box (layout.b's own)
 		pse:	int;		# which of node's pseudo-elements' box it is: 0 its own, 1 ::before, 2 ::after, 3 ::scroll-marker-group, 4 another's
 		inend:	int;	# a scroll container of blocks: where its in-flow content ends, down, the last margin in it (layout.b's own)
+		masks:	list of (string, ref Draw->Image);	# what the document's <mask>s and <clipPath>s its style names give over its border box, by url, set by whoever has the document
 	};
 
 	# one border of a table's collapsed model: what won at a grid

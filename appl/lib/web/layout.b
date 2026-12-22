@@ -24,6 +24,9 @@ include "web/css.m";
 include "web/style.m";
 	style: Style;
 	St, Len, Computed: import style;
+include "web/shape.m";
+	shape: Shape;
+	Outline: import shape;
 include "outlinefont.m";
 include "web/fonts.m";
 include "bidi.m";
@@ -65,6 +68,8 @@ init(d: ref Display): string
 	style = load Style Style->PATH;
 	fonts = load Fonts Fonts->PATH;
 	wordbreak = load Wordbreak Wordbreak->PATH;	# (without it, Thai breaks only at spaces)
+	shape = load Shape Shape->PATH;
+	shape->init(style);
 	hyphen = load Hyphen Hyphen->PATH;	# (without it, hyphens: auto is manual)
 	bidi = load Bidi Bidi->PATH;
 	if(bidi != nil && bidi->init() != nil)
@@ -133,7 +138,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -161,6 +166,7 @@ Reuse: adt {
 	seen:	array of byte;	# this build: 1 unchanged, 2 changed (reusable's memo)
 	objects:	list of (int, int, string);
 	envw, envh:	int;
+	counters:	ref Style->Counters;	# the counter styles it was built with
 };
 reuses: list of ref Reuse;
 reuse: ref Reuse;	# this build's, nil if nothing is to be given back or kept
@@ -187,8 +193,9 @@ reusefor(d: ref Doc, c: ref Computed)
 	if(!sameobjects(r.objects, objects) || ew != r.envw || eh != r.envh)
 		r.gen = -1;
 	(r.objects, r.envw, r.envh) = (objects, ew, eh);
-	if(r.ordered)
+	if(r.ordered || r.counters != c.counters)
 		r.gen = -1;
+	r.counters = c.counters;
 	if(len r.have < d.n) {
 		n := d.n + d.n/4 + 16;
 		r.have = growb(r.have, n);
@@ -252,8 +259,10 @@ forgetdoc(d: ref Doc)
 		index = nil;
 	if(lastroot != nil && lastroot.doc == d)
 		lastroot = nil;
-	if(curdoc == d)
+	if(curdoc == d) {
 		curdoc = nil;
+		curcomp = nil;
+	}
 	style->forgetdoc(d);	# (this module's instance of it)
 }
 
@@ -483,9 +492,11 @@ build(d: ref Doc, c: ref Computed): ref Box
 {
 	nbuilt++;
 	curdoc = d;
+	curcomp = c;
 	root := d.root();
 	if(root == 0 || c.st[root] == nil)
 		return newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
+	style->usecounters(c.counters);
 	b := ref B(d, c, nil, 0, dom->flat(d), 0, 0, Style->WMhtb, 0);	# (a vertical root: a shell in the horizontal initial containing block)
 	reusefor(d, c);
 	colgs = nil;
@@ -672,7 +683,7 @@ setparents(b: ref Box, fcb: int)
 
 isfixedcb(st: ref St): int
 {
-	return st.translated || st.filter != nil || st.contain & (Style->CTpaint|Style->CTlayout);
+	return st.translated || st.filter != nil || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
 }
 
 # whether b is the containing block of the absolutely positioned boxes
@@ -904,6 +915,9 @@ orthshell(k: ref Box, pwm: int): ref Box
 	(ss.bst, ss.bsr, ss.bsb, ss.bsl) = (init.bst, init.bst, init.bst, init.bst);
 	(ss.pt, ss.pr, ss.pb, ss.pl) = (init.pt, init.pt, init.pt, init.pt);
 	(ss.rtl, ss.rtr, ss.rbr, ss.rbl) = (init.rtl, init.rtl, init.rtl, init.rtl);
+	ss.ry = nil;
+	ss.corner = nil;
+	ss.bshape = nil;
 	# the element's sizes are its border box's, as its parent's flex or
 	# grid sees them, when that is what they say
 	if(!st.borderbox) {
@@ -954,8 +968,8 @@ orthshell(k: ref Box, pwm: int): ref Box
 	is.zauto = 0;
 	is.z = 0;
 	is.ctx = 0;
-	is.clipinset = nil;
-	is.clippoly = nil;
+	is.clip = nil;
+	is.shapeout = nil;
 	is.cliprect = nil;
 	is.mask = nil;
 	if(is.display == Style->Dinlineblock)
@@ -1052,7 +1066,7 @@ xpose(s: ref St): ref St
 		(t.bst, t.bsr, t.bsb, t.bsl) = (s.bsl, s.bsb, s.bsr, s.bst);
 		(t.bct, t.bcr, t.bcb, t.bcl) = (s.bcl, s.bcb, s.bcr, s.bct);
 		(t.top, t.right, t.bottom, t.left) = (s.left, s.bottom, s.right, s.top);
-		(t.rtl, t.rtr, t.rbr, t.rbl) = (s.rtl, s.rbl, s.rbr, s.rtr);
+		turncorners(t, s, array[] of {0, 3, 2, 1}, 1);
 		if(s.bkeep != nil) {
 			k := s.bkeep;
 			t.bkeep = array[] of {k[3], k[2], k[1], k[0], k[7], k[6], k[5], k[4]};
@@ -1065,7 +1079,7 @@ xpose(s: ref St): ref St
 		(t.bst, t.bsr, t.bsb, t.bsl) = (s.bsr, s.bsb, s.bsl, s.bst);
 		(t.bct, t.bcr, t.bcb, t.bcl) = (s.bcr, s.bcb, s.bcl, s.bct);
 		(t.top, t.right, t.bottom, t.left) = (s.right, s.bottom, s.left, s.top);
-		(t.rtl, t.rtr, t.rbr, t.rbl) = (s.rtr, s.rbr, s.rbl, s.rtl);
+		turncorners(t, s, array[] of {1, 2, 3, 0}, 1);
 		if(s.bkeep != nil) {
 			k := s.bkeep;
 			t.bkeep = array[] of {k[1], k[2], k[3], k[0], k[5], k[6], k[7], k[4]};
@@ -2933,13 +2947,13 @@ contentof(b: ref B, n: int, st: ref St, v: array of ref Css->Tok): string
 					sty := "decimal";
 					sep := "";
 					for(k := 1; k < len t.kids; k++)
-						if(t.kids[k].kind == Css->Kident)
-							sty = lower(t.kids[k].s);
+						if(t.kids[k].kind == Css->Kident || t.kids[k].kind == Css->Kfunction)
+							sty = style->counterstyle(t.kids[k]);
 						else if(t.kids[k].kind == Css->Kstring)
 							sep = t.kids[k].s;
 					ordered(b.d);
 					if(t.s == "counter")
-						s += counterrep(sty, counter(b, t.kids[0].s));
+						s += style->counterrep(sty, counter(b, t.kids[0].s));
 					else
 						s += counters(b, t.kids[0].s, sep, sty);
 				}
@@ -3004,7 +3018,7 @@ counters(b: ref B, nm, sep, sty: string): string
 		if((hd l).name == nm) {
 			if(s != nil)
 				s = sep + s;
-			s = counterrep(sty, (hd l).val) + s;
+			s = style->counterrep(sty, (hd l).val) + s;
 		}
 	return s;
 }
@@ -3025,7 +3039,7 @@ marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 		* =>
 			ordered(b.d);	# its number shows
 		}
-		m.text = markertext(st.liststyle, v);
+		m.text = style->markertext(st.liststyle, v);
 		# list-style-image, once loaded, is the marker in place of
 		# its text, whatever list-style-type (CSS Lists 3 §3.1)
 		# One with no natural size (a gradient, an SVG with no width
@@ -3047,7 +3061,7 @@ marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 		} else if(st.listimage != nil && st.listimage.kind == Css->Kfunction && st.listimage.s != "url" && dsz > 0 && display != nil) {
 			gi := display.newimage(Rect((0, 0), (dsz, dsz)), Draw->RGBA32, 0, Draw->Transparent);
 			if(gi != nil) {
-				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0, 0, 0));
+				paintgradient(gi, m, gi.r, ref Style->Bg(st.listimage, 0, 0, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXborder, 0, 0, 0, 0, 0));
 				m.img = gi;
 				(m.iw, m.ih) = (dsz, dsz);
 				m.text = "";
@@ -3065,137 +3079,9 @@ symbolmarker(b: ref Box): int
 {
 	case b.st.liststyle {
 	"disc" or "circle" or "square" or "disclosure-open" or "disclosure-closed" =>
-		return b.text == markertext(b.st.liststyle, 0);
+		return b.text == style->markertext(b.st.liststyle, 0);
 	}
 	return 0;
-}
-
-# A marker's text: the counter's representation and the style's suffix.
-markertext(ls: string, v: int): string
-{
-	if(len ls > 0 && ls[0] == '"')
-		return ls[1:];
-	case ls {
-	"none" =>
-		return "";
-	"disc" or "circle" or "square" or "disclosure-closed" or "disclosure-open" =>
-		return counterrep(ls, v) + " ";
-	}
-	return counterrep(ls, v) + ". ";
-}
-
-# A counter value in a counter style, without the suffix.
-counterrep(ls: string, v: int): string
-{
-	case ls {
-	"none" =>
-		return "";
-	"disc" =>
-		return "•";
-	"circle" =>
-		return "◦";
-	"square" =>
-		return "▪";
-	"disclosure-closed" =>
-		return "▸";
-	"disclosure-open" =>
-		return "▾";
-	"decimal-leading-zero" =>
-		if(v < 10 && v >= 0)
-			return "0" + string v;
-		if(v > -10 && v < 0)
-			return "-0" + string -v;
-		return string v;
-	"lower-alpha" or "lower-latin" =>
-		return alpha(v, 'a');
-	"upper-alpha" or "upper-latin" =>
-		return alpha(v, 'A');
-	"lower-roman" =>
-		return lower(roman(v));
-	"upper-roman" =>
-		return roman(v);
-	"lower-greek" =>
-		return alpha(v, 16r3b1);
-	"armenian" or "upper-armenian" =>
-		return armenian(v, 16r531);
-	"lower-armenian" =>
-		return armenian(v, 16r561);
-	"georgian" =>
-		return georgian(v);
-	}
-	return string v;
-}
-
-# Armenian numerals (Counter Styles 3 §6.2): additive, a letter for
-# each digit of each power of ten up to 9999, in alphabet order
-armenian(v, base: int): string
-{
-	if(v <= 0 || v >= 10000)
-		return string v;
-	s := "";
-	for(k := 0; v > 0; k++) {
-		d := v % 10;
-		v /= 10;
-		if(d > 0) {
-			c := "";
-			c[0] = base + 9*k + d - 1;
-			s = c + s;
-		}
-	}
-	return s;
-}
-
-georgianvals := array[] of {10000, 9000, 8000, 7000, 6000, 5000, 4000, 3000, 2000, 1000,
-	900, 800, 700, 600, 500, 400, 300, 200, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10,
-	9, 8, 7, 6, 5, 4, 3, 2, 1};
-georgiansyms := array[] of {16r10F5, 16r10F0, 16r10EF, 16r10F4, 16r10EE, 16r10ED, 16r10EC, 16r10EB, 16r10EA, 16r10E9,
-	16r10E8, 16r10E7, 16r10E6, 16r10E5, 16r10E4, 16r10F3, 16r10E2, 16r10E1, 16r10E0, 16r10DF, 16r10DE, 16r10DD, 16r10F2, 16r10DC, 16r10DB, 16r10DA, 16r10D9, 16r10D8,
-	16r10D7, 16r10F1, 16r10D6, 16r10D5, 16r10D4, 16r10D3, 16r10D2, 16r10D1, 16r10D0};
-
-# Georgian numerals: additive, up to 19999
-georgian(v: int): string
-{
-	if(v <= 0 || v >= 20000)
-		return string v;
-	s := "";
-	for(i := 0; i < len georgianvals; i++)
-		while(v >= georgianvals[i]) {
-			c := "";
-			c[0] = georgiansyms[i];
-			s += c;
-			v -= georgianvals[i];
-		}
-	return s;
-}
-
-alpha(v, base: int): string
-{
-	if(v <= 0)
-		return string v;
-	s := "";
-	while(v > 0) {
-		v--;
-		c := "";
-		c[0] = base + v % 26;
-		s = c + s;
-		v /= 26;
-	}
-	return s;
-}
-
-roman(v: int): string
-{
-	if(v <= 0 || v >= 4000)
-		return string v;
-	vals := array[] of {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
-	syms := array[] of {"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"};
-	s := "";
-	for(i := 0; i < len vals; i++)
-		while(v >= vals[i]) {
-			s += syms[i];
-			v -= vals[i];
-		}
-	return s;
 }
 
 # Replaced and form-control elements.
@@ -3596,6 +3482,7 @@ Fctx: adt {
 	left, right:	list of Rect;
 	fr:	list of (Rect, real);	# a float's inner edge (a left one's right, a right one's left) less where it is, to the fraction (boxfrac)
 	vf:	list of (Rect, real, real);	# a float's true top and bottom less its rectangle's, to the fraction
+	sh:	list of (Rect, array of real);	# a float with a shape-outside: how far it reaches into the lines, from its rectangle's left, at each row (Shape->None: not at all)
 };
 
 Margin: adt {
@@ -3820,7 +3707,7 @@ lay(root: ref Box, width, height: int)
 		(mn, mx) := intrinsic(root);
 		root.w = clampw(root, fit(mn, mx, width) - mgs(root), width);
 	}
-	layblock(l, root, width, height, ref Fctx(nil, nil, nil, nil), root.ml, root.mt);
+	layblock(l, root, width, height, ref Fctx(nil, nil, nil, nil, nil), root.ml, root.mt);
 	(stretchbox, stretchbh) = (osb0, osh0);
 	root.x = root.ml;
 	root.y = root.mt;
@@ -4380,7 +4267,7 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		imposed = in;
 		imposedh = bs;
 	}
-	layblock(l, in, a, cbh, ref Fctx(nil, nil, nil, nil), 0, 0);
+	layblock(l, in, a, cbh, ref Fctx(nil, nil, nil, nil, nil), 0, 0);
 	(imposed, imposedh) = (oim, oimh);
 	if(in.kind != Ktable || in.w < w)
 		in.w = w;	# (a table is never narrower than its columns)
@@ -4456,13 +4343,32 @@ unmirror(in: ref Box)
 	}
 }
 
+# t's corners, each s's one that from gives; the axes changed over if
+# turn
+turncorners(t, s: ref St, from: array of int, turn: int)
+{
+	x := array[] of {s.rtl, s.rtr, s.rbr, s.rbl};
+	(h, v) := (x, x);
+	if(s.corner != nil)
+		t.corner = array[] of {s.corner[from[0]], s.corner[from[1]], s.corner[from[2]], s.corner[from[3]]};
+	if(s.ry != nil) {
+		v = s.ry;
+		if(turn)
+			(h, v) = (v, h);
+		t.ry = array[4] of Len;
+		for(i := 0; i < 4; i++)
+			t.ry[i] = v[from[i]];
+	}
+	(t.rtl, t.rtr, t.rbr, t.rbl) = (h[from[0]], h[from[1]], h[from[2]], h[from[3]]);
+}
+
 mirror(b: ref Box)
 {
 	st := ref *b.st;
 	(st.bst, st.bsb) = (b.st.bsb, b.st.bst);
 	(st.bct, st.bcb) = (b.st.bcb, b.st.bct);
 	(st.bt, st.bb) = (b.st.bb, b.st.bt);
-	(st.rtl, st.rtr, st.rbr, st.rbl) = (b.st.rbl, b.st.rbr, b.st.rtr, b.st.rtl);
+	turncorners(st, b.st, array[] of {3, 2, 1, 0}, 0);
 	if(b.st.bkeep != nil) {
 		k := b.st.bkeep;
 		st.bkeep = array[] of {k[2], k[1], k[0], k[3], k[6], k[5], k[4], k[7]};
@@ -6859,7 +6765,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
-		fc = ref Fctx(nil, nil, nil, nil);
+		fc = ref Fctx(nil, nil, nil, nil, nil);
 		ox = oy = 0;
 	}
 	cx := ox + b.bl + b.pl;	# content box, in fc
@@ -6943,7 +6849,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					# an inline-level box's static position: on a line
 					# of its own here, aligned as text would be (Position 3 §3.1)
 					sy := cy + cury + msum(pending);
-					(lx, rx) := band(fc, sy, sy + 1, cx, cx + cw);
+					(lx, rx, nil) := lineband(fc, sy, sy + 1, cx, cx + cw);
 					sx = b.bl + b.pl + lx - cx;
 					al := b.st.align;
 					if(b.st.dirrtl && al == Style->Astart || !b.st.dirrtl && al == Style->Aend)
@@ -7434,7 +7340,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			dy = free;
 		}
 		if(dy > 0)
-			shiftcontent(b, dy);
+			shiftcontent(l, b, dy);
 	}
 	positioned(l, b);
 	return (top, bot, empty);
@@ -11404,7 +11310,7 @@ turnmeasure(l: ref L, items: array of ref Gi, cols: int)
 					w = ra - k.ml - k.mr;
 				k.w = clampw(k, w, ra);
 			}	# else as wide as the subgrid, laid out by itself, has it (subitems)
-			layblock(l, k, max(ra, k.w + k.ml + k.mr), -1, ref Fctx(nil, nil, nil, nil), 0, 0);
+			layblock(l, k, max(ra, k.w + k.ml + k.mr), -1, ref Fctx(nil, nil, nil, nil, nil), 0, 0);
 			mn = mx = k.h + k.mt + k.mb;
 			(turning, vlines) = (oturn, ovl);
 		} else if(k.orth != nil) {
@@ -16826,7 +16732,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 				dy = rowbase[c.r] - c.base;
 		}
 		if(dy > 0)
-			shiftcontent(k, dy);
+			shiftcontent(l, k, dy);
 		# coordinates relative to the cell's row
 		row := c.row;
 		rx := row.x;
@@ -16871,6 +16777,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 }
 
 curdoc: ref Doc;
+curcomp: ref Computed;	# its styles
 
 # a cell's baseline: its first in-flow line box's, from its top border
 # edge (§17.5.3); -1 for a cell with none, which is not baseline-aligned
@@ -16910,7 +16817,7 @@ laycaption(l: ref L, k, b: ref Box, cw, y: int): int
 }
 
 # move a box's content down (vertical-align in table cells)
-shiftcontent(b: ref Box, dy: int)
+shiftcontent(l: ref L, b: ref Box, dy: int)
 {
 	forget(b);
 	for(i := 0; i < len b.lines; i++) {
@@ -16925,9 +16832,27 @@ shiftcontent(b: ref Box, dy: int)
 				f.box.y += dy;
 		}
 	}
-	if(b.lines == nil)
-		for(i = 0; i < len b.kids; i++)
-			b.kids[i].y += dy;
+	for(p := l.pending; p != nil; p = tl p)
+		if((hd p).sparent == b)
+			(hd p).sy += dy;	# a static position in it, still to be used
+	shiftkids(b, dy, b.lines != nil);
+}
+
+# b's children with it, in lines (which have moved) the absolutely
+# positioned alone; one with an inset of its own stays by it
+# (position-absolute-dynamic-static-position-table-cell)
+shiftkids(b: ref Box, dy, lines: int)
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(isabs(k)) {
+			if(k.st.top.kind == Style->Lauto && k.st.bottom.kind == Style->Lauto)
+				k.y += dy;
+		} else if(!lines)
+			k.y += dy;
+		else if(k.kind == Kinline)
+			shiftkids(k, dy, 1);
+	}
 }
 
 # the content of b moved dx to the right
@@ -17772,6 +17697,242 @@ band(fc: ref Fctx, y0, y1, x0, x1: int): (int, int)
 	return (x0, x1);
 }
 
+# The band for a line: beside a float's shape-outside, not its box
+# (Shapes 1 §4), with the fraction of a pixel the left edge is past lx.
+lineband(fc: ref Fctx, y0, y1, x0, x1: int): (int, int, real)
+{
+	if(fc == nil || fc.sh == nil) {
+		(l, r) := band(fc, y0, y1, x0, x1);
+		return (l, r, bandfrac(fc, y0, y1, x0));
+	}
+	(lx, rx) := (real x0, real x1);
+	pf := 0.0;
+	for(l := fc.left; l != nil; l = tl l) {
+		r := hd l;
+		if(r.min.y >= y1 || r.max.y <= y0)
+			continue;
+		(e, got) := shapereach(fc, r, y0, y1, 1);
+		if(got) {
+			if(e != Shape->None && real r.min.x + e > lx) {
+				lx = real r.min.x + e;
+				pf = 0.0;
+			}
+		} else if(real r.max.x > lx) {
+			lx = real r.max.x;
+			pf = 0.0;
+			for(fl := fc.fr; fl != nil; fl = tl fl)
+				if((hd fl).t0.eq(r)) {
+					pf = (hd fl).t1;
+					break;
+				}
+		}
+	}
+	for(l = fc.right; l != nil; l = tl l) {
+		r := hd l;
+		if(r.min.y >= y1 || r.max.y <= y0)
+			continue;
+		(e, got) := shapereach(fc, r, y0, y1, 0);
+		if(!got)
+			e = 0.0;
+		if(e != Shape->None && real r.min.x + e < rx)
+			rx = real r.min.x + e;
+	}
+	il := int math->floor(lx + 0.001);
+	if((f := lx - real il) > 0.001)
+		pf = f;
+	return (il, int math->floor(rx + 0.001), pf);
+}
+
+# how far a float's shape reaches between y0 and y1, and whether it has one
+shapereach(fc: ref Fctx, r: Rect, y0, y1, side: int): (real, int)
+{
+	for(l := fc.sh; l != nil; l = tl l) {
+		(sr, e) := hd l;
+		if(!sr.eq(r))
+			continue;
+		x := Shape->None;
+		for(y := max(y0, r.min.y); y < y1 && y - r.min.y < len e; y++) {
+			v := e[y - r.min.y];
+			if(v != Shape->None && (x == Shape->None || side && v > x || !side && v < x))
+				x = v;
+		}
+		return (x, 1);
+	}
+	return (Shape->None, 0);
+}
+
+# How far k, a float whose margin box is r, reaches at each of its rows
+# by its shape-outside, from r's left and no further than its margin
+# box; nil where the shape cannot be had (its image has not come): the
+# margin box.  The shape is made as it is drawn, and turned as the lines
+# are where k is laid out across.
+floatshape(k: ref Box, r: Rect, cw, left: int): array of real
+{
+	st := k.st;
+	sh := st.shapeout;
+	n := r.dy();
+	if(n <= 0 || n > 100000)
+		return nil;
+	box := sh.box;
+	if(sh.kind == Style->SHimage)
+		box = Style->SBcontent;
+	else if(box == Style->SBnone)
+		box = Style->SBmargin;
+	br := Rect((k.ml, k.mt), (k.ml + k.w, k.mt + k.h));	# from r's top left
+	rr := shapebox(k, br, box);
+	e: array of real;
+	case sh.kind {
+	Style->SHbox =>
+		o := boxoutline(k, br, box);
+		e = shape->extents(o.flat(), 0, n, left);
+	Style->SHimage =>
+		e = imagereach(k, sh.img, rr, n, left);
+		if(e == nil)
+			return nil;
+	* =>
+		(w, h) := (rr.dx(), rr.dy());
+		m := array[] of {1.0, 0.0, 0.0, 1.0, real rr.min.x, real rr.min.y};
+		if(st.xposed) {
+			(w, h) = (h, w);
+			# down is along a line; its block axis from the right, or the left
+			m = array[] of {0.0, -1.0, 1.0, 0.0, real rr.min.x, real rr.max.y};
+			if(lrmode(st.wmode))
+				m = array[] of {0.0, 1.0, 1.0, 0.0, real rr.min.x, real rr.min.y};
+		}
+		o := shape->outline(sh, real w, real h);
+		if(o == nil)
+			return nil;
+		e = shape->extents(o.map(m).flat(), 0, n, left);
+	}
+	bw := real r.dx();
+	if((mg := st.shapemargin.resolve(real cw)) > 0.0)
+		e = shape->grow(e, mg, left);
+	for(i := 0; i < n; i++)
+		if(e[i] != Shape->None) {
+			if(e[i] > bw)
+				e[i] = bw;
+			if(e[i] < 0.0)
+				e[i] = 0.0;
+		}
+	return e;
+}
+
+# k's margin, padding or content box, its border box being r
+shapebox(k: ref Box, r: Rect, box: int): Rect
+{
+	case box {
+	Style->SBmargin =>
+		return Rect((r.min.x - k.ml, r.min.y - k.mt), (r.max.x + k.mr, r.max.y + k.mb));
+	Style->SBpadding =>
+		return Rect((r.min.x + k.bl, r.min.y + k.bt), (r.max.x - k.br, r.max.y - k.bb));
+	Style->SBhalf =>
+		return Rect((r.min.x + k.bl/2, r.min.y + k.bt/2), (r.max.x - k.br/2, r.max.y - k.bb/2));
+	Style->SBcontent or Style->SBfill =>
+		return Rect((r.min.x + k.bl + k.pl, r.min.y + k.bt + k.pt), (r.max.x - k.br - k.pr, r.max.y - k.bb - k.pb));
+	}
+	return r;
+}
+
+# that box as a shape, its corners as border-radius rounds it there
+# (Shapes 1 §5.1)
+boxoutline(k: ref Box, r: Rect, box: int): ref Shape->Outline
+{
+	b := shapebox(k, r, box);
+	q := fitradii(radii(k), r.dx(), r.dy());
+	if(len q == Nbshape)
+		q = array[8] of {* => 0.0};	# (border-radius is ignored)
+	if(len q == Nshaped) {
+		(l, t, rr, bo) := (b.min.x - r.min.x, b.min.y - r.min.y, r.max.x - b.max.x, r.max.y - b.max.y);
+		if(l < 0 || t < 0 || rr < 0 || bo < 0)
+			q = spreadradii(q, -l, -t, -rr, -bo, r);
+		else
+			q = innerradii(q, l, t, rr, bo);
+		p := shapedpoly(b, q);
+		o := Outline.new();
+		for(i := 0; i+1 < len p; i += 2)
+			if(i == 0)
+				o.move(p[0], p[1]);
+			else
+				o.line(p[i], p[i+1]);
+		o.close();
+		return o;
+	}
+	d := array[] of {b.min.x - r.min.x, r.max.x - b.max.x, r.max.x - b.max.x, b.min.x - r.min.x,
+		b.min.y - r.min.y, b.min.y - r.min.y, r.max.y - b.max.y, r.max.y - b.max.y};	# how far in each corner's sides are
+	for(i := 0; i < 8; i++) {
+		if(q[i] <= 0.0)
+			continue;
+		m := real -d[i];
+		if(m > 0.0) {
+			# a margin's corner: as much rounder as the margin is
+			# wide, less so where the border's is hardly round
+			if((c := q[i]/m) < 1.0)
+				m *= 1.0 + (c - 1.0)*(c - 1.0)*(c - 1.0);
+		}
+		q[i] = maxf(0.0, q[i] + m);
+	}
+	o := Outline.new();
+	o.rrect(real b.min.x, real b.min.y, real b.max.x, real b.max.y, q);
+	return o;
+}
+
+# An image as a shape: where its alpha is above the threshold, drawn
+# over rr as the float's own content would be (Shapes 1 §4.1).
+imagereach(k: ref Box, img: ref Css->Tok, rr: Rect, n, left: int): array of real
+{
+	(w, h) := (rr.dx(), rr.dy());
+	if(w <= 0 || h <= 0)
+		return array[n] of {* => Shape->None};
+	if(big w * big h > big 16000000)
+		return nil;
+	st := k.st;
+	(pw, ph) := (w, h);
+	if(st.xposed)
+		(pw, ph) = (h, w);
+	if(img.kind != Css->Kfunction || img.s == "url")
+		if((u := bgurl(img)) == nil || urlimage(u, st) == nil)
+			return nil;
+	all := Len(Style->Lpx, 0.0, 100.0, nil);
+	z := Len(Style->Lpx, 0.0, 0.0, nil);
+	bg := ref Style->Bg(img, Style->Rnorepeat, Style->Rnorepeat, z, z, all, all, Style->BOXborder, Style->BOXborder, 0, 0, Style->BMnormal, 0, 0);
+	b := newbox(Kblock, 0, 0, St.new());
+	(b.w, b.h) = (pw, ph);
+	pr := Rect((0, 0), (pw, ph));
+	m := display.newimage(pr, Draw->RGBA32, 0, Draw->Transparent);
+	if(m == nil)
+		return nil;
+	paintbg(m, b, pr, bg);
+	d := array[pw * ph * 4] of byte;
+	if(m.readpixels(pr, d) < 0)
+		return nil;
+	least := int math->floor(st.shapethresh * 255.0) + 1;	# above the threshold, not at it
+	e := array[n] of {* => Shape->None};
+	for(y := 0; y < h; y++) {
+		row := rr.min.y + y;
+		if(row < 0 || row >= n)
+			continue;
+		for(i := 0; i < w; i++) {
+			x := i;
+			if(left)
+				x = w - 1 - i;
+			o := (y*pw + x)*4;
+			if(st.xposed) {
+				px := pw - 1 - y;
+				if(lrmode(st.wmode))
+					px = y;
+				o = (x*pw + px)*4;
+			}
+			if(int d[o] >= least) {
+				if(left)
+					x++;
+				e[row] = real (rr.min.x + x);
+				break;
+			}
+		}
+	}
+	return e;
+}
+
 # the fraction of a pixel the left float bounding the band [y0, y1)
 # at x0 ends past its edge: the line beside it starts there
 bandfrac(fc: ref Fctx, y0, y1, x0: int): real
@@ -18078,6 +18239,11 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 	}
 	if(ty != real y || tbot != real (y + mh))
 		fc.vf = (r, ty - real y, tbot - real (y + mh)) :: fc.vf;
+	if(k.st.shapeout != nil) {
+		e := floatshape(k, r, cw, k.st.float == Style->Fleft);
+		if(e != nil)
+			fc.sh = (r, e) :: fc.sh;
+	}
 	k.x = r.min.x - ox + k.ml + dx;
 	k.y = r.min.y - oy + k.mt;
 	relative(k, cw, -1);
@@ -22246,12 +22412,12 @@ edgesat(f: ref Ifc, ln: ref Ln)
 {
 	cx := f.ox + f.b.bl + f.b.pl;
 	ly := f.oy + f.y;
-	(lx, rx) := band(f.fc, ly, ly + nz1(f.strut), cx, cx + f.cw);
+	(lx, rx, ph) := lineband(f.fc, ly, ly + nz1(f.strut), cx, cx + f.cw);
 	ln.left = lx - cx;
 	ln.avail = rx - cx;
 	if(ln.x < real ln.left)
 		ln.x = real ln.left;
-	ln.phase = bandfrac(f.fc, ly, ly + nz1(f.strut), cx);
+	ln.phase = ph;
 }
 
 # a line starts past the floats at its left, and its text-indent
@@ -22272,7 +22438,7 @@ tallband(f: ref Ifc, ln: ref Ln, h: int)
 		return;
 	cx := f.ox + f.b.bl + f.b.pl;
 	ly := f.oy + f.y;
-	(lx, rx) := band(f.fc, ly, ly + h, cx, cx + f.cw);
+	(lx, rx, nil) := lineband(f.fc, ly, ly + h, cx, cx + f.cw);
 	if(rx - cx < ln.avail)
 		ln.avail = rx - cx;
 	if(lx - cx > ln.left) {
@@ -22311,6 +22477,8 @@ movedown(f: ref Ifc, ln: ref Ln): int
 	n := nextfloat(f.fc, f.oy + f.y);
 	if(n < 0)
 		return 0;
+	if(f.fc.sh != nil)
+		n = f.oy + f.y + 1;	# a shape may let it fit at any row
 	f.y = n - f.oy;
 	f.frac = 0.0;
 	x := ln.x;
@@ -28266,7 +28434,8 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	st := b.st;
 	if(st.opacity == 0.0)
 		return;
-	if((ownlayer(st) || absfade != nil && absfadeof(b) < 1.0) && b.kind != Ktext && b != translucent) {
+	if((ownlayer(st) || absfade != nil && absfadeof(b) < 1.0) && b.kind != Ktext && b != translucent &&
+	   !(b != warped && scene != nil && ismapped(b))) {	# (a plane among others in space: its own layer is made as it is painted)
 		layer(dst, b, o, clip, canvasbg);
 		return;
 	}
@@ -28281,22 +28450,41 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	# line-clamp-with-floats-009)
 	if(b != warped)
 		clip = clampclip(b, o, clip);
+	if(b != warped && scene != nil && elparent(b) != scene.owner) {
+		flattened(b, o, canvasbg);
+		return;
+	}
+	if(b != warped && ismapped(b)) {
+		warp(dst, b, o, clip, canvasbg);
+		return;
+	}
 	if(st.translated) {	# moved as drawn: its place in the flow is unchanged
-		if(st.tfs != nil && b != warped) {
-			warp(dst, b, o, clip, canvasbg);
-			return;
-		}
-		if(st.tfs == nil)	# warped, its translation is in the matrix: its picture is untransformed
+		if(b != warped)	# warped, its translation is in the matrix: its picture is untransformed
 			o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 		intransform++;
 	}
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	octx := ctxclip;
-	if(st.clipinset != nil) {
-		# clip-path: inset() clips the box and all in it, fixed boxes too
-		ins := st.clipinset;
-		cr := Rect((r.min.x + ir(ins[3].resolve(real b.w)), r.min.y + ir(ins[0].resolve(real b.h))),
-			(r.max.x - ir(ins[1].resolve(real b.w)), r.max.y - ir(ins[2].resolve(real b.h))));
+	if(st.clip != nil && (cb := clippedto(b, r)).t1) {
+		# a rectangle clips the box and all in it, fixed boxes too
+		cr := cb.t0;
+		clip = intersect(clip, cr);
+		ctxclip = intersect(ctxclip, cr);
+	}
+	if((pc := st.cliprect) != nil && (st.position == Style->Pabsolute || st.position == Style->Pfixed)) {
+		# clip: rect(top, right, bottom, left): offsets from the border
+		# box's top and left edges, auto being that edge (CSS 2.2
+		# §11.1.2), moved as the box is by its transform
+		# (clip-transform-order)
+		cr := r;
+		if(pc[0].kind != Style->Lauto)
+			cr.min.y = r.min.y + ir(pc[0].px);
+		if(pc[1].kind != Style->Lauto)
+			cr.max.x = r.min.x + ir(pc[1].px);
+		if(pc[2].kind != Style->Lauto)
+			cr.max.y = r.min.y + ir(pc[2].px);
+		if(pc[3].kind != Style->Lauto)
+			cr.min.x = r.min.x + ir(pc[3].px);
 		clip = intersect(clip, cr);
 		ctxclip = intersect(ctxclip, cr);
 	}
@@ -28323,15 +28511,25 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			cbclips = (b, inner) :: cbclips;
 			break;
 		}
+	under := 0;
 	for(l := layers; l != nil; l = tl l)
-		if((hd l).z < 0)
-			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+		if((hd l).z < 0) {
+			paintlayer(dst, roundedby(hd l, b, r), layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+			under = 1;
+		}
+	if(under && scene != nil && scene.owner == b && (over := display.newimage(dst.r, Draw->RGBA32, 0, Draw->Transparent)) != nil) {
+		# in space, over what is behind its content, which are planes
+		# drawn over its background's (preserve3d-and-flattening-z-order-005)
+		dst = over;
+		if(!scene.away)
+			addplane(ref Plane(over, scene.m));
+	}
 	clippedcontent(dst, b, r, inner, clip, canvasbg);
 	if((b.kind == Kcell || b.kind == Krow) && rectok(clip))
 		layercollapsed(dst, b, r, clip);
 	for(l = layers; l != nil; l = tl l)
 		if((hd l).z >= 0)
-			paintlayer(dst, hd l, layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+			paintlayer(dst, roundedby(hd l, b, r), layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
 	{
 		# the outlines of its flow, over all it paints (Appendix E step
 		# 10; z-index-020), as a layer of its own paints them: a positioned
@@ -28353,6 +28551,17 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 }
 
 ctxclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));	# what the clip-paths of the boxes being painted allow
+
+# a layer of b's own context, its border box at r, which b's rounded
+# overflow clips too (border-radius-clipping-with-transform-001)
+roundedby(ly: ref Lyr, b: ref Box, r: Rect): ref Lyr
+{
+	if(!roundclip(b) || claimedabs != nil && claimcb(ly.box) != nil)
+		return ly;
+	l := ref *ly;
+	l.rc = (b, r) :: l.rc;
+	return l;
+}
 
 # a layer under rounded overflow clips is painted into an image of its
 # own and comes through each curve (a positioned box in a card with
@@ -28464,9 +28673,8 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 # its padding box's (Backgrounds 3 §5.3), or overflow-clip-margin's edge
 roundpath(b: ref Box, r: Rect): ref Path
 {
-	(rtl, rtr, rbr, rbl) := radii(b);
+	q := innerradii(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb);
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
-	(rtl, rtr, rbr, rbl) = (innerradius(rtl, b.bl, b.bt), innerradius(rtr, b.br, b.bt), innerradius(rbr, b.br, b.bb), innerradius(rbl, b.bl, b.bb));
 	st := b.st;
 	if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip && (st.clipmargin > 0 || st.clipbox != Style->CBpadding)) {
 		# overflow-clip-margin's edge: the padding box moved out to
@@ -28483,70 +28691,222 @@ roundpath(b: ref Box, r: Rect): ref Path
 		Style->CBcontent =>
 			(dl, dt, dr, db) = (m - b.pl, m - b.pt, m - b.pr, m - b.pb);
 		}
-		half := min(pr.dx(), pr.dy()) / 2;
-		(rtl, rtr, rbr, rbl) = (spreadrad1(rtl, dl, half), spreadrad1(rtr, dr, half), spreadrad1(rbr, dr, half), spreadrad1(rbl, dl, half));
+		q = spreadradii(q, dl, dt, dr, db, pr);
 		pr = Rect((pr.min.x - dl, pr.min.y - dt), (pr.max.x + dr, pr.max.y + db));
 	}
-	return rrect(pr, rtl, rtr, rbr, rbl);
+	return rrectv(pr, q);
 }
 
 intransform := 0;	# painting inside a transformed box: fixed backgrounds attach to it, not the viewport
 warped: ref Box;	# the box being painted for its transform (into its own image)
 
-# A box with a transform beyond translation (CSS Transforms 1): painted
-# untransformed into an image of its own, which is then mapped onto dst
-# through the transform's matrix about the transform-origin, one
-# destination pixel at a time from the nearest source pixel.
+# Boxes in space (Transforms 2 §4): what a box with transform-style:
+# preserve-3d and its children are drawn as, each a plane with a matrix
+# to the screen, collected until the outermost such box is done and then
+# drawn a pixel at a time, the farthest first.
+Plane: adt {
+	img:	ref Image;
+	m:	array of real;
+};
+Scene: adt {
+	owner:	ref Box;	# whose children's matrices m comes before
+	m:	array of real;
+	clip:	Rect;
+	planes:	array of ref Plane;	# in painting order
+	n:	int;
+	away:	int;	# the owner's own picture is not shown: its back is to us
+};
+scene: ref Scene;
+
+# another plane of the scene's; its place
+addplane(p: ref Plane): int
+{
+	if(scene.n >= len scene.planes) {
+		a := array[2 * len scene.planes] of ref Plane;
+		a[0:] = scene.planes;
+		scene.planes = a;
+	}
+	scene.planes[scene.n] = p;
+	return scene.n++;
+}
+
+# b, painted for itself in a space but not a child of the element whose
+# space it is: flat in its parent, which is drawn in that element's plane
+flattened(b: ref Box, o: Point, canvasbg: ref Box)
+{
+	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
+	m := max(b.w, b.h);
+	r = intersect(layerbounds(b, r).inset(-m), r.inset(-1024));
+	img := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	if(img == nil)
+		return;
+	outer := scene;
+	scene = nil;
+	paintctx(img, b, o, r, canvasbg);
+	scene = outer;
+	addplane(ref Plane(img, scene.m));
+}
+
+# whether b keeps its children in its own space: it asks to, and has
+# nothing that needs them flattened first
+preserves(b: ref Box): int
+{
+	st := b.st;
+	return st.tform & Style->TBpreserve && st.overflowx == Style->Ovisible && st.overflowy == Style->Ovisible && st.opacity >= 1.0 &&
+		st.filter == nil && st.clip == nil && st.cliprect == nil && !hasmask(st) && st.blend == 0 && !(st.ctx & Style->SCisolate) && !(st.contain & Style->CTpaint);
+}
+
+# the box of the element b's is a child of; nil if that has none, or
+# it is not one b is laid out in
+elparent(b: ref Box): ref Box
+{
+	pn := 0;
+	if(b.node != 0 && curdoc != nil && b.node < curdoc.n && curdoc.shadows == nil)
+		for(pn = curdoc.nodes[b.node].parent; pn != 0 && curcomp != nil && pn < len curcomp.st && curcomp.st[pn] != nil && curcomp.st[pn].display == Style->Dcontents; )
+			pn = curdoc.nodes[pn].parent;
+	for(p := b.parent; p != nil; p = p.parent)
+		if(p.node != 0 && p.node != b.node) {
+			if(pn != 0 && p.node != pn)
+				return nil;
+			return p;
+		} else if(p.node == b.node && p.node != 0)
+			return p;	# (a pseudo-element's)
+	return nil;
+}
+
+# whether b is drawn into an image of its own and mapped from there: it
+# has a transform beyond translation, or is in space
+ismapped(b: ref Box): int
+{
+	st := b.st;
+	if(b.kind == Ktext)
+		return 0;
+	if(st.tfs != nil || scene != nil)
+		return 1;	# (what is painted for itself in a space is one of its planes)
+	if(!st.translated && !(st.tform & (Style->TBpreserve|Style->TBhidden)))
+		return 0;
+	if(st.tform & Style->TBpreserve && preserves(b))
+		return 1;
+	return st.translated && (p := elparent(b)) != nil && p.st.persp >= 0.0;
+}
+
+# A box with a transform beyond translation (CSS Transforms 1 and 2):
+# painted untransformed into an image of its own, which is then mapped
+# onto dst through the transform's matrix about the transform-origin,
+# one destination pixel at a time from the nearest source pixel.
 warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	st := b.st;
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
-	# the matrix, about the origin: M = T(c) · F1 · F2 … · T(-c)
-	cx := real r.min.x + st.tox.resolve(real b.w);
-	cy := real r.min.y + st.toy.resolve(real b.h);
-	m := array[] of {1.0, 0.0, 0.0, 1.0, 0.0, 0.0};	# a b c d e f: x' = a x + c y + e, y' = b x + d y + f
-	for(i := 0; i < len st.tfs; i++) {
-		t := st.tfs[i];
-		f: array of real;
-		case t.kind {
-		Style->TFtranslate =>
-			f = array[] of {1.0, 0.0, 0.0, 1.0, t.x.resolve(real b.w), t.y.resolve(real b.h)};
-		Style->TFrotate =>
-			(sn, cs) := (math->sin(t.v[0]), math->cos(t.v[0]));
-			f = array[] of {cs, sn, -sn, cs, 0.0, 0.0};
-		Style->TFscale =>
-			f = array[] of {t.v[0], 0.0, 0.0, t.v[1], 0.0, 0.0};
-		Style->TFskew =>
-			f = array[] of {1.0, math->tan(t.v[1]), math->tan(t.v[0]), 1.0, 0.0, 0.0};
-		Style->TFmatrix =>
-			f = t.v;
-		* =>
-			continue;
-		}
-		m = mmul(m, f);
+	tfs := st.tfs;
+	if(tfs == nil && st.translated)
+		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, st.tx, st.ty, nil, nil)};
+	tb := r;
+	case st.tbox {
+	Style->SBcontent or Style->SBfill =>
+		tb = shapebox(b, r, Style->SBcontent);
 	}
-	m = mmul(array[] of {1.0, 0.0, 0.0, 1.0, cx, cy}, mmul(m, array[] of {1.0, 0.0, 0.0, 1.0, -cx, -cy}));
-	det := m[0]*m[3] - m[1]*m[2];
-	if(math->fabs(det) < 1e-9)
-		return;	# flattened to nothing
-	# the box's picture, untransformed
-	# of it, what can land inside clip: a page's worth, however far
-	# what overflows it goes
-	(src, ok) := layerbounds(b, r).clip(unwarp(m, det, clip.inset(-2)));
+	(tw, th) := (real tb.dx(), real tb.dy());
+	m := shape->transform(tfs, tw, th, real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th), st.toz);
+	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
+		pr := Rect(o, (o.x + p.w, o.y + p.h));
+		for(q := b.parent; q != nil && q != p; q = q.parent)
+			pr = pr.subpt(Point(q.x, q.y));
+		m = shape->mul(shape->perspective(maxf(p.st.persp, 1.0), real pr.min.x + p.st.perspx.resolve(real p.w), real pr.min.y + p.st.perspy.resolve(real p.h)), m);
+	}
+	if(!preserves(b) && math->fabs(shape->det(m)) < 1e-12)
+		return;	# not to be inverted: not drawn, whatever is left of it without z (individual-transform-3)
+	outerscene := scene;
+	in := scene != nil;
+	if(in) {
+		m = shape->mul(scene.m, m);
+	}
+	keep := preserves(b);
+	# as it lands on the screen: what is left without z
+	h := array[] of {m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]};
+	det := h[0]*(h[4]*h[8] - h[7]*h[5]) - h[3]*(h[1]*h[8] - h[7]*h[2]) + h[6]*(h[1]*h[5] - h[4]*h[2]);
+	flat := h[2] == 0.0 && h[5] == 0.0 && h[8] == 1.0;	# no perspective
+	away := st.tform & Style->TBhidden && det * shape->det(m) < 0.0;
+	if((math->fabs(det) < 1e-9 || away) && !keep)
+		return;	# flattened to nothing, or its back to us and not shown
+	sc: ref Scene;
+	slot := -1;
+	if(keep) {
+		if(in) {
+			sc = ref *scene;
+			sc.owner = b;
+			sc.m = m;
+		} else
+			sc = ref Scene(b, m, clip, array[8] of ref Plane, 0, 0);
+	}
+	if(sc != nil)
+		sc.away = away || math->fabs(det) < 1e-9;
+	# the box's picture, untransformed: of it, what can land inside
+	# clip, a page's worth, however far what overflows it goes
+	src := layerbounds(b, r);
+	ok := rectok(src);
+	if(in)
+		clip = scene.clip;
+	if(flat && math->fabs(det) >= 1e-9 && !keep)
+		(src, ok) = src.clip(unwarp(array[] of {h[0], h[1], h[3], h[4], h[6], h[7]}, det, clip.inset(-2)));
+	else if(ok && (src.dx() > 4096 || src.dy() > 4096))
+		(src, ok) = src.clip(r.inset(-1024));
+	if(ok && (src.dx() > 8192 || src.dy() > 8192))
+		(src, ok) = src.clip(Rect(src.min, src.min.add(Point(8192, 8192))));
 	if(!ok)
 		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
+	if(keep || in) {
+		s := sc;
+		if(in)
+			s = scene;
+		if(s.n >= len s.planes) {
+			a := array[2 * len s.planes] of ref Plane;
+			a[0:] = s.planes;
+			s.planes = a;
+		}
+		slot = s.n++;	# before its children's, which are painted over it where they meet
+		if(sc != nil && sc != s) {
+			sc.planes = s.planes;
+			sc.n = s.n;
+		}
+	}
 	outer := warped;
 	warped = b;
+	scene = sc;
 	intransform++;
 	paintctx(img, b, o, src, canvasbg);
 	intransform--;
+	scene = outerscene;
 	warped = outer;
-	# where it lands: the bounds of the mapped corners
+	if(in && sc != nil) {
+		scene.planes = sc.planes;
+		scene.n = sc.n;
+	}
+	if(slot >= 0) {
+		pl := ref Plane(img, m);
+		if(away || math->fabs(det) < 1e-9)
+			pl = nil;
+		if(in)
+			scene.planes[slot] = pl;
+		else {
+			sc.planes[slot] = pl;
+			drawplanes(dst, sc.planes[0:sc.n], clip);
+		}
+		return;
+	}
+	drawplanes(dst, array[] of {ref Plane(img, m)}, clip);
+}
+
+# where plane p can land on the screen, within clip
+planebounds(p: ref Plane, clip: Rect): (Rect, int)
+{
 	lo := Point(1 << 29, 1 << 29);
 	hi := Point(-(1 << 29), -(1 << 29));
+	src := p.img.r;
+	m := p.m;
 	for(k := 0; k < 4; k++) {
 		px := real src.min.x;
 		py := real src.min.y;
@@ -28554,47 +28914,202 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			px = real src.max.x;
 		if(k & 2)
 			py = real src.max.y;
-		qx := m[0]*px + m[2]*py + m[4];
-		qy := m[1]*px + m[3]*py + m[5];
-		lo = Point(min(lo.x, int math->floor(qx)), min(lo.y, int math->floor(qy)));
-		hi = Point(max(hi.x, int math->ceil(qx)), max(hi.y, int math->ceil(qy)));
+		w := m[3]*px + m[7]*py + m[15];
+		if(w < 1e-6)
+			return (clip, rectok(clip));	# part of it is behind the eye: anywhere
+		qx := (m[0]*px + m[4]*py + m[12]) / w;
+		qy := (m[1]*px + m[5]*py + m[13]) / w;
+		lo = Point(min(lo.x, inrange(math->floor(qx))), min(lo.y, inrange(math->floor(qy))));
+		hi = Point(max(hi.x, inrange(math->ceil(qx))), max(hi.y, inrange(math->ceil(qy))));
 	}
+	(dr, ok) := Rect(lo, hi).clip(clip);
+	return (dr, ok && rectok(dr));
+}
+
+# Draw planes onto dst: each pixel of the screen from the pixels of the
+# planes over it, the farthest first, those as far as each other in the
+# order given.
+drawplanes(dst: ref Image, pl: array of ref Plane, clip: Rect)
+{
 	dr: Rect;
-	(dr, ok) = Rect(lo, hi).clip(clip);
-	if(!ok || !rectok(dr))
+	got := 0;
+	n := 0;
+	for(i := 0; i < len pl; i++) {
+		if(pl[i] == nil)
+			continue;
+		(r, ok) := planebounds(pl[i], clip);
+		if(!ok) {
+			pl[i] = nil;
+			continue;
+		}
+		if(got)
+			dr = Rect((min(dr.min.x, r.min.x), min(dr.min.y, r.min.y)), (max(dr.max.x, r.max.x), max(dr.max.y, r.max.y)));
+		else
+			dr = r;
+		got = 1;
+		n++;
+	}
+	if(!got)
 		return;
-	sw := src.dx();
-	sh := src.dy();
+	(dr, got) = dr.clip(dst.r);
+	if(!got || !rectok(dr))
+		return;
+	(dw, dh) := (dr.dx(), dr.dy());
+	dp := array[dw*dh*4] of {* => byte 0};
+	cols: array of array of byte;	# where there are several: each one's pixels and depths
+	zs: array of array of real;
+	if(n > 1) {
+		cols = array[n] of array of byte;
+		zs = array[n] of array of real;
+	}
+	k := 0;
+	for(i = 0; i < len pl; i++) {
+		if(pl[i] == nil)
+			continue;
+		out := dp;
+		z: array of real;
+		if(n > 1) {
+			out = array[dw*dh*4] of {* => byte 0};
+			z = array[dw*dh] of real;
+			cols[k] = out;
+			zs[k] = z;
+			k++;
+		}
+		mapplane(pl[i], dr, out, z);
+	}
+	if(n > 1)
+		stack(cols, zs, dp, dw*dh);
+	pic := display.newimage(dr, Draw->RGBA32, 0, Draw->Transparent);
+	if(pic == nil)
+		return;
+	pic.writepixels(dr, dp);
+	dst.draw(dr, pic, nil, dr.min);
+}
+
+near0(r: real): int
+{
+	return math->fabs(r) < 1e-6;
+}
+
+# the plane's pixel at each of dr's, and how near it is
+mapplane(p: ref Plane, dr: Rect, out: array of byte, z: array of real)
+{
+	src := p.img.r;
+	(sw, sh) := (src.dx(), src.dy());
 	sp := array[sw*sh*4] of byte;
-	img.readpixels(src, sp);
-	dw := dr.dx();
-	dh := dr.dy();
-	dp := array[dw*dh*4] of { * => byte 0 };
+	if(p.img.readpixels(src, sp) < 0)
+		return;
+	m := p.m;
+	(a, b, c, d, e, f, g, h, i) := (m[0], m[4], m[12], m[1], m[5], m[13], m[3], m[7], m[15]);
+	det := a*(e*i - f*h) - b*(d*i - f*g) + c*(d*h - e*g);
 	# the inverse, for each destination pixel's source
-	ia := m[3]/det;
-	ib := -m[1]/det;
-	ic := -m[2]/det;
-	id := m[0]/det;
-	ie := -(ia*m[4] + ic*m[5]);
-	iff := -(ib*m[4] + id*m[5]);
+	v := array[] of {
+		(e*i - f*h)/det, (c*h - b*i)/det, (b*f - c*e)/det,
+		(f*g - d*i)/det, (a*i - c*g)/det, (c*d - a*f)/det,
+		(d*h - e*g)/det, (b*g - a*h)/det, (a*e - b*d)/det};
+	flat := g == 0.0 && h == 0.0;
+	# turned, or made smaller: each pixel from four places in it, so
+	# that an edge across one is part of it
+	fine := !flat || !(near0(v[1]) && near0(v[3]) || near0(v[0]) && near0(v[4]));
+	if(!fine)
+		fine = math->fmax(math->fabs(v[0]) + math->fabs(v[1]), math->fabs(v[3]) + math->fabs(v[4])) > 1.001;
+	(dw, dh) := (dr.dx(), dr.dy());
 	for(y := 0; y < dh; y++) {
 		dy := real (dr.min.y + y) + 0.5;
+		(ux, uy, uw) := (v[1]*dy + v[2], v[4]*dy + v[5], v[7]*dy + v[8]);
+		di := y*dw*4;
 		for(x := 0; x < dw; x++) {
 			dx := real (dr.min.x + x) + 0.5;
-			sx := int math->floor(ia*dx + ic*dy + ie) - src.min.x;
-			sy := int math->floor(ib*dx + id*dy + iff) - src.min.y;
-			if(sx < 0 || sy < 0 || sx >= sw || sy >= sh)
+			sx := v[0]*dx + ux;
+			sy := v[3]*dx + uy;
+			if(!flat || uw != 1.0) {
+				w := v[6]*dx + uw;
+				if(w <= 1e-9) {	# behind the eye
+					di += 4;
+					continue;
+				}
+				sx /= w;
+				sy /= w;
+			}
+			if(fine) {
+				# (across the pixel, the source moves evenly enough)
+				(ax, ay, bx, by) := (v[0]*0.25, v[3]*0.25, v[1]*0.25, v[4]*0.25);
+				if(!flat) {
+					w := v[6]*dx + uw;
+					(ax, ay) = ((v[0] - v[6]*sx)*0.25/w, (v[3] - v[6]*sy)*0.25/w);
+					(bx, by) = ((v[1] - v[7]*sx)*0.25/w, (v[4] - v[7]*sy)*0.25/w);
+				}
+				(t0, t1, t2, t3) := (0, 0, 0, 0);
+				for(q := 0; q < 4; q++) {
+					(qx, qy) := (sx, sy);
+					if(q & 1)
+						(qx, qy) = (qx + ax, qy + ay);
+					else
+						(qx, qy) = (qx - ax, qy - ay);
+					if(q & 2)
+						(qx, qy) = (qx + bx, qy + by);
+					else
+						(qx, qy) = (qx - bx, qy - by);
+					ix := int math->floor(qx + 1e-7) - src.min.x;
+					iy := int math->floor(qy + 1e-7) - src.min.y;
+					if(ix >= 0 && iy >= 0 && ix < sw && iy < sh) {
+						si := (iy*sw + ix)*4;
+						t0 += int sp[si];
+						t1 += int sp[si+1];
+						t2 += int sp[si+2];
+						t3 += int sp[si+3];
+					}
+				}
+				if(t0 != 0) {
+					out[di] = byte ((t0 + 2)/4);
+					out[di+1] = byte ((t1 + 2)/4);
+					out[di+2] = byte ((t2 + 2)/4);
+					out[di+3] = byte ((t3 + 2)/4);
+					if(z != nil)
+						z[y*dw + x] = (m[2]*sx + m[6]*sy + m[14]) / (m[3]*sx + m[7]*sy + m[15]);
+				}
+				di += 4;
 				continue;
-			si := (sy*sw + sx)*4;
-			di := (y*dw + x)*4;
-			dp[di:] = sp[si:si+4];
+			}
+			ix := int math->floor(sx + 1e-7) - src.min.x;
+			iy := int math->floor(sy + 1e-7) - src.min.y;
+			if(ix >= 0 && iy >= 0 && ix < sw && iy < sh) {
+				si := (iy*sw + ix)*4;
+				out[di:] = sp[si:si+4];
+				if(z != nil)
+					z[y*dw + x] = (m[2]*sx + m[6]*sy + m[14]) / (m[3]*sx + m[7]*sy + m[15]);
+			}
+			di += 4;
 		}
 	}
-	out := display.newimage(dr, Draw->RGBA32, 0, Draw->Transparent);
-	if(out == nil)
-		return;
-	out.writepixels(dr, dp);
-	dst.draw(dr, out, nil, dr.min);
+}
+
+stack(cols: array of array of byte, zs: array of array of real, out: array of byte, npix: int)
+{
+	n := len cols;
+	ord := array[n] of int;
+	for(p := 0; p < npix; p++) {
+		o := p*4;
+		k := 0;
+		for(i := 0; i < n; i++) {
+			if(int cols[i][o] == 0)	# alpha first
+				continue;
+			z := zs[i][p];
+			for(j := k; j > 0 && zs[ord[j-1]][p] > z + 0.01; j--)
+				ord[j] = ord[j-1];
+			ord[j] = i;
+			k++;
+		}
+		for(i = 0; i < k; i++) {
+			c := cols[ord[i]];
+			a := int c[o];
+			if(a == 255 || i == 0)
+				out[o:] = c[o:o+4];
+			else
+				for(j := 0; j < 4; j++)
+					out[o+j] = byte (int c[o+j] + int out[o+j]*(255 - a)/255);
+		}
+	}
 }
 
 # the bounds of what the matrix m (its determinant det) maps into r
@@ -28649,7 +29164,7 @@ bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		# left to the top
 		(p.bt, p.br, p.bb, p.bl) = (p.bl, p.bt, p.br, p.bb);
 		(p.pt, p.pr, p.pb, p.pl) = (p.pl, p.pt, p.pr, p.pb);
-		(st.rtl, st.rtr, st.rbr, st.rbl) = (st.rbl, st.rtl, st.rtr, st.rbr);
+		turncorners(st, ref *st, array[] of {3, 0, 1, 2}, 1);
 		(st.bst, st.bsr, st.bsb, st.bsl) = (st.bsl, st.bst, st.bsr, st.bsb);
 		(w, h) = (h, w);
 	}
@@ -28808,23 +29323,6 @@ layerclip(inner: Rect, l: ref Lyr): Rect
 {
 	c := intersect(inner, l.clip);	# (Rect.clip leaves a rectangle it misses as it was)
 	b := l.box;
-	cr := b.st.cliprect;
-	if(cr != nil && (b.st.position == Style->Pabsolute || b.st.position == Style->Pfixed)) {
-		# clip: rect(top, right, bottom, left): offsets from the border
-		# box's top and left edges, auto being that edge (CSS 2.2 §11.1.2)
-		x := l.o.x + b.x;
-		y := l.o.y + b.y;
-		r := Rect((x, y), (x + b.w, y + b.h));
-		if(cr[0].kind != Style->Lauto)
-			r.min.y = y + ir(cr[0].px);
-		if(cr[1].kind != Style->Lauto)
-			r.max.x = x + ir(cr[1].px);
-		if(cr[2].kind != Style->Lauto)
-			r.max.y = y + ir(cr[2].px);
-		if(cr[3].kind != Style->Lauto)
-			r.min.x = x + ir(cr[3].px);
-		c = intersect(c, r);
-	}
 	return c;
 }
 
@@ -29690,20 +30188,19 @@ paintoutlines(dst: ref Image, b: ref Box, rl: list of Rect, clip: Rect)
 	} else
 		for(l := rl; l != nil; l = tl l) {
 			in := outlinerect(hd l, off);
-			if(sty == Style->Bsolid && b.kind != Kinline && hasradius(b)) {
+			if((sty == Style->Bsolid || sty == Style->Bdouble) && b.kind != Kinline && hasradius(b)) {
 				# round where the border is (UI 4 §3: "should follow the border edge")
-				a := radii(b);
-				rs := array[] of {a.t0, a.t1, a.t2, a.t3};
-				ro := array[4] of {* => 0};
-				ri := array[4] of {* => 0};
-				for(i := 0; i < 4; i++)
-					if(rs[i] > 0) {
-						ri[i] = max(0, rs[i] + off);
-						ro[i] = max(0, rs[i] + off + w);
-					}
-				path := rrect(in.inset(-w), ro[0], ro[1], ro[2], ro[3]);
+				rs := fitradii(radii(b), in.dx() - 2*off, in.dy() - 2*off);
+				(ro, ri) := (movedradii(rs, off + w), movedradii(rs, off));
+				path := rrectv(in.inset(-w), ro);
+				if(sty == Style->Bdouble && w >= 3) {
+					# two lines, with what is between them
+					g := (w + 1)/3;
+					addrrectv(path, in.inset(g-w), movedradii(rs, off + w - g));
+					addrrectv(path, in.inset(-g), movedradii(rs, off + g));
+				}
 				if(rectok(in))
-					path = addrrect(path, in, ri[0], ri[1], ri[2], ri[3]);
+					path = addrrectv(path, in, ri);
 				dst.fillpath(path, 1, colorimg(st.outlinec), (0, 0));
 			} else
 				edge(dst, in.inset(-w), w, st.outlinec, sty);
@@ -29822,29 +30319,24 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	if(b.st.filter != nil)
 		if(!noeffects)
 			filter(img, b.st.filter);
-	if(b.st.clippoly != nil) {
-		# clip-path: polygon(), its points against the border box
-		# where it is drawn
-		br := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
-		if(b.st.translated && b.st.tfs == nil)
-			br = br.addpt(Point(res(b.st.tx, b.w), res(b.st.ty, b.h)));
-		pts := b.st.clippoly;
-		path := Path.new();
-		for(k := 0; k + 1 < len pts; k += 2) {
-			x := real br.min.x + pts[k].resolve(real b.w);
-			y := real br.min.y + pts[k+1].resolve(real b.h);
-			if(k == 0)
-				path.moveto(x, y);
-			else
-				path.lineto(x, y);
-		}
-		path.close();
+	br := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
+	if(b.st.translated && b.st.tfs == nil)
+		br = br.addpt(Point(res(b.st.tx, b.w), res(b.st.ty, b.h)));
+	if(b.st.clip != nil && !clippedto(b, br).t1 && (co := clipoutline(b, br)) != nil) {
+		# clip-path: a shape, against its box where it is drawn
+		path := co.path(0.0, 0.0);
 		pm := display.newimage(pr, Draw->GREY8, 0, Draw->Black);
 		cut := display.newimage(pr, Draw->RGBA32, 0, Draw->Transparent);
 		if(pm == nil || cut == nil)
 			return;
-		pm.fillpath(path, b.st.clipwind, display.white, (0, 0));
+		pm.fillpath(path, b.st.clip.wind, display.white, (0, 0));
 		cut.draw(pr, img, pm, pr.min);
+		img = cut;
+	} else if(clipurl(b.st) && (cm := namedmask(b, b.st.clip.d)) != nil) {
+		cut := display.newimage(pr, Draw->RGBA32, 0, Draw->Transparent);
+		if(cut == nil)
+			return;
+		cut.gendraw(pr, img, pr.min, cm, pr.min.sub(br.min));
 		img = cut;
 	}
 	a := int (b.st.opacity * absfadeof(b) * 255.0);
@@ -29855,12 +30347,9 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		# the mask layers' alpha, laid out over the border box as
 		# background layers are; an image that is not there masks
 		# all of it (Masking 1 §6.1), so a failed icon shows nothing
-		m := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+		m := maskof(b, r, lr);
 		if(m == nil)
 			return;
-		for(i := len b.st.mask - 1; i >= 0; i--)
-			if(b.st.mask[i].img != nil)
-				paintbg(m, b, r, b.st.mask[i]);
 		if(a < 255) {
 			mo := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
 			if(mo == nil)
@@ -29887,10 +30376,139 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	dst.clipr = oclip;
 }
 
+# clip-path names an element of the document's
+clipurl(st: ref St): int
+{
+	return st.clip != nil && st.clip.kind == Style->SHurl;
+}
+
+# what the mask or clip path u names gives over b's border box
+namedmask(b: ref Box, u: string): ref Image
+{
+	for(l := b.masks; l != nil; l = tl l)
+		if((hd l).t0 == u)
+			return (hd l).t1;
+	return nil;
+}
+
+# The mask layers' alpha, or luminance, over lr, b's border box at r,
+# each composited with those under it (Masking 1 §6.8)
+maskof(b: ref Box, r, lr: Rect): ref Image
+{
+	l := b.st.mask;
+	m := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+	if(m == nil)
+		return nil;
+	plain := 1;
+	for(i := 0; i < len l; i++)
+		if(l[i].mode == Style->MMluminance || i < len l - 1 && l[i].comp != Style->MCadd)
+			plain = 0;
+	if(plain) {
+		for(i = len l - 1; i >= 0; i--)
+			masklayer(m, b, r, l[i]);
+		return m;
+	}
+	n := lr.dx() * lr.dy();
+	acc := array[n] of {* => byte 0};
+	pix := array[4*n] of byte;
+	for(i = len l - 1; i >= 0; i--) {
+		m = display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+		if(m == nil)
+			return nil;
+		masklayer(m, b, r, l[i]);
+		if(m.readpixels(lr, pix) < 0)
+			return nil;
+		lum := l[i].mode == Style->MMluminance;
+		op := l[i].comp;
+		if(i == len l - 1)
+			op = Style->MCadd;	# nothing under it
+		for(k := 0; k < n; k++) {
+			a := int pix[4*k];	# alpha, blue, green, red
+			if(lum)
+				a = (int pix[4*k+3]*2126 + int pix[4*k+2]*7152 + int pix[4*k+1]*722 + 5000) / 10000;
+			u := int acc[k];
+			case op {
+			Style->MCadd =>	a += u*(255 - a)/255;
+			Style->MCsubtract =>	a = a*(255 - u)/255;
+			Style->MCintersect =>	a = a*u/255;
+			Style->MCexclude =>	a = (a*(255 - u) + u*(255 - a))/255;
+			}
+			acc[k] = byte a;
+		}
+	}
+	g := display.newimage(lr, Draw->GREY8, 0, Draw->Black);
+	if(g == nil)
+		return nil;
+	g.writepixels(lr, acc);
+	# (as the caller has it: alpha)
+	m = display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+	if(m != nil)
+		m.draw(lr, display.opaque, g, lr.min);
+	return m;
+}
+
+masklayer(m: ref Image, b: ref Box, r: Rect, l: ref Style->Bg)
+{
+	if(l.img == nil)
+		return;
+	u := bgurl(l.img);
+	if(u != nil && (im := namedmask(b, u)) != nil)
+		m.draw(im.r.addpt(r.min), im, nil, im.r.min);	# a <mask>: over the box itself
+	else
+		paintbg(m, b, r, l);
+}
+
+# whether clip-path's shape is not simply a rectangle
+clipshaped(st: ref St): int
+{
+	c := st.clip;
+	if(c == nil)
+		return 0;
+	case c.kind {
+	Style->SHinset or Style->SHrect or Style->SHxywh =>
+		return c.round != nil;
+	Style->SHurl =>
+		return 0;
+	}
+	return 1;
+}
+
+# the rectangle b, its border box at r, is clipped to, if it is one
+clippedto(b: ref Box, r: Rect): (Rect, int)
+{
+	st := b.st;
+	if(clipshaped(st) || st.clip.kind == Style->SHurl)
+		return (r, 0);
+	o := clipoutline(b, r);
+	(x0, y0, x1, y1) := (o.v[0], o.v[1], o.v[0], o.v[1]);
+	for(i := 2; i < o.nv; i += 2) {
+		x0 = minf(x0, o.v[i]);
+		x1 = maxf(x1, o.v[i]);
+		y0 = minf(y0, o.v[i+1]);
+		y1 = maxf(y1, o.v[i+1]);
+	}
+	return (Rect((ir(x0), ir(y0)), (ir(x1), ir(y1))), 1);
+}
+
+# clip-path's shape where b, its border box at r, is
+clipoutline(b: ref Box, r: Rect): ref Shape->Outline
+{
+	c := b.st.clip;
+	if(c.kind == Style->SHurl)
+		return nil;
+	if(c.kind == Style->SHbox)
+		return boxoutline(b, r, c.box);
+	rr := shapebox(b, r, c.box);
+	o := shape->outline(c, real rr.dx(), real rr.dy());
+	if(o == nil)
+		return nil;
+	return o.map(array[] of {1.0, 0.0, 0.0, 1.0, real rr.min.x, real rr.min.y});
+}
+
 # painted into a layer of its own: translucent, masked or filtered
 ownlayer(st: ref St): int
 {
-	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || st.clippoly != nil || st.blend != 0 || st.ctx & Style->SCgroup;
+	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || clipshaped(st) || clipurl(st) || st.blend != 0 || st.ctx & Style->SCgroup;
 }
 
 # a stacking context though not positioned: a layer of its own, or
@@ -29898,7 +30516,7 @@ ownlayer(st: ref St): int
 # Compositing 1 §3.2, Masking 1 §3, Containment 2 §3)
 ownctx(st: ref St): int
 {
-	return ownlayer(st) || st.ctx != 0 || st.contain & (Style->CTpaint|Style->CTlayout);
+	return ownlayer(st) || st.ctx != 0 || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
 }
 
 # Apply a filter's functions, in order, to img's pixels (Filter
@@ -30196,12 +30814,27 @@ ctxinner(inner, clip: Rect, l: ref Lyr): Rect
 	return inner;
 }
 
+maskbounds(b: ref Box): Rect
+{
+	r := Rect((0, 0), (b.w, b.h));
+	return intersect(layerbounds(b, r), r.inset(-512));
+}
+
 # what an image of b must hold (an opacity layer, one to be turned or
 # transformed): its box with room for its shadows and outline, and what
 # overflows b further than that
 layerbounds(b: ref Box, r: Rect): Rect
 {
 	e := r.inset(-64);
+	for(i := 0; i < len b.st.shadows; i++) {
+		s := b.st.shadows[i];
+		if(!s.inset) {
+			d := int s.spread + 2*int s.blur;
+			q := r.addpt(Point(int s.x, int s.y)).inset(-d);
+			if(rectok(q))
+				e = e.combine(q);
+		}
+	}
 	for(cl := claimedabs; cl != nil; cl = tl cl)	# (one it claims is anywhere its containing block puts it)
 		if((hd cl).t2 == b)
 			return r.inset(-NOCLIP/2);
@@ -30212,6 +30845,166 @@ layerbounds(b: ref Box, r: Rect): Rect
 	(mx, my) := descmax(b, r.min.x, r.min.y, e.max.x, e.max.y);
 	(nx, ny) := descmin(b, r.min.x, r.min.y, e.min.x, e.min.y);
 	return Rect((nx, ny), (mx, my));
+}
+
+# How far a shadow's blur reaches: three of the Gaussian's deviations,
+# each half the blur radius (Backgrounds 3 §7.1.1)
+blurout(blur: real): int
+{
+	return int math->ceil(1.5*blur) + 1;
+}
+
+# A blurred box: the coverage of one large enough to have each of its
+# corners and one pixel of each of its sides, where the box is larger,
+# to be stretched.  Kept: a page's cards have one shadow between them.
+Shade: adt {
+	key:	string;
+	img:	ref Image;
+	w, h:	int;	# of the box in it
+	tiles:	array of ref Image;	# its parts that stretch, by place
+};
+Nshade: con 48;
+shades: list of ref Shade;
+
+# the box r with corners q blurred, over mr
+blurred(mr, r: Rect, q: array of real, blur: real): ref Image
+{
+	e := blurout(blur);
+	(mx, my) := (0.0, 0.0);
+	for(i := 0; i < 4; i++) {
+		mx = maxf(mx, q[i]);
+		my = maxf(my, q[i+4]);
+	}
+	(w, h) := (r.dx(), r.dy());
+	(cx, cy) := (int math->ceil(mx) + e, int math->ceil(my) + e);	# a corner's part of a side
+	if(len q == 8) {
+		w = min(w, 2*cx + 1);
+		h = min(h, 2*cy + 1);
+	}
+	sh: ref Shade;
+	key := "";
+	if(len q != Nbshape) {
+		key = sys->sprint("%d %d %g", w, h, blur);
+		for(i = 0; i < len q; i++)
+			key += sys->sprint(" %g", q[i]);
+		for(l := shades; l != nil; l = tl l)
+			if((hd l).key == key) {
+				sh = hd l;
+				break;
+			}
+	}
+	if(sh == nil) {
+		br := Rect((0, 0), (w + 2*e, h + 2*e));
+		if(real br.dx() * real br.dy() > 16e6)
+			return nil;
+		m := display.newimage(br, Draw->GREY8, 0, Draw->Black);
+		if(m == nil)
+			return nil;
+		if(len q == Nbshape) {
+			# (a shape is where its box is)
+			at := display.newimage(r.inset(-e), Draw->GREY8, 0, Draw->Black);
+			if(at == nil)
+				return nil;
+			at.fillpath(rrectv(r, q), 1, display.white, (0, 0));
+			m.draw(br, at, nil, at.r.min);
+		} else
+			m.fillpath(rrectv(Rect((e, e), (e + w, e + h)), q), 1, display.white, (0, 0));
+		buf := array[br.dx()*br.dy()] of byte;
+		m.readpixels(br, buf);
+		blurgrey(buf, br.dx(), br.dy(), blur/2.0);
+		m.writepixels(br, buf);
+		sh = ref Shade(key, m, w, h, array[9] of ref Image);
+		if(key != "") {
+			l: list of ref Shade;
+			for((o, n) := (shades, 1); o != nil && n < Nshade; (o, n) = (tl o, n+1))
+				l = hd o :: l;
+			shades = nil;
+			for(; l != nil; l = tl l)
+				shades = hd l :: shades;
+			shades = sh :: shades;
+		}
+	}
+	out := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
+	if(out == nil)
+		return nil;
+	xs := stretch(r.min.x - e, r.dx() + 2*e, w + 2*e, cx + e);
+	ys := stretch(r.min.y - e, r.dy() + 2*e, h + 2*e, cy + e);
+	for(j := 0; j < len ys; j++)
+		for(i = 0; i < len xs; i++) {
+			(dx, dn, sx, sn) := xs[i];
+			(dy, dm, sy, sm) := ys[j];
+			(d, ok) := mr.clip(Rect((dx, dy), (dx + dn, dy + dm)));
+			if(!ok || !rectok(d))
+				continue;
+			if(dn == sn && dm == sm) {
+				out.draw(d, sh.img, nil, (sx + d.min.x - dx, sy + d.min.y - dy));
+				continue;
+			}
+			t := sh.tiles[3*j+i];
+			if(t == nil) {
+				t = display.newimage(Rect((0, 0), (sn, sm)), Draw->GREY8, 1, Draw->Black);
+				if(t == nil)
+					return nil;
+				t.draw(Rect((0, 0), (sn, sm)), sh.img, nil, (sx, sy));
+				sh.tiles[3*j+i] = t;
+			}
+			out.draw(d, t, nil, (d.min.x - dx, d.min.y - dy));
+		}
+	return out;
+}
+
+# where the parts of m pixels, c at each end, go in n from at: each its
+# place and length, then its place and length in the m
+stretch(at, n, m, c: int): array of (int, int, int, int)
+{
+	if(n == m)
+		return array[] of {(at, n, 0, m)};
+	return array[] of {(at, c, 0, c), (at + c, n - 2*c, c, 1), (at + n - c, c, m - c, c)};
+}
+
+# blur, of one plane
+blurgrey(buf: array of byte, w, h: int, sigma: real)
+{
+	d := 1;
+	if(sigma > 8.0)
+		d = int (sigma / 4.0);
+	(sw, sh) := ((w + d - 1) / d, (h + d - 1) / d);
+	a := array[sw*sh] of {* => 0};
+	for(y := 0; y < h; y++) {
+		o := y/d*sw;
+		k := y*w;
+		for(x := 0; x < w; x++)
+			a[o + x/d] += int buf[k+x];
+	}
+	# (sixteenths: a pass's rounding down would show)
+	dd := d*d;
+	for(i := 0; i < len a; i++)
+		a[i] = a[i]*256/dd;
+	tmp := array[len a] of int;
+	sizes := boxsizes(sigma / real d);
+	for(p := 0; p < 3; p++) {
+		boxpass(a, tmp, sw, sh, sizes[p]/2, 1);
+		boxpass(tmp, a, sw, sh, sizes[p]/2, 0);
+	}
+	if(d == 1) {
+		for(i = 0; i < len a; i++)
+			buf[i] = byte clamp8((a[i] + 128) >> 8);
+		return;
+	}
+	xs := array[w] of (int, int, int);
+	for(x := 0; x < w; x++)
+		xs[x] = upsample(x, d, sw);
+	for(y = 0; y < h; y++) {
+		(y0, y1, wy) := upsample(y, d, sh);
+		(y0, y1) = (y0*sw, y1*sw);
+		k := y*w;
+		for(x = 0; x < w; x++) {
+			(x0, x1, wx) := xs[x];
+			u := (a[y0+x0]*(256-wx) + a[y0+x1]*wx) >> 8;
+			v := (a[y1+x0]*(256-wx) + a[y1+x1]*wx) >> 8;
+			buf[k+x] = byte clamp8((((u*(256-wy) + v*wy) >> 8) + 128) >> 8);
+		}
+	}
 }
 
 paintshadows(dst: ref Image, b: ref Box, r: Rect)
@@ -30229,31 +31022,16 @@ paintshadows(dst: ref Image, b: ref Box, r: Rect)
 		if(blur <= 0)
 			shadowfill(dst, b, sr, r, s.color);
 		else {
-			# approximate the blur with a few widening translucent
-			# layers, each band's coverage a Gaussian's of sigma blur/2
-			# (Backgrounds 3 §7.1.1) and the inside as solid as the
-			# colour: z-index -1 content under it does not show
-			# through (overflow-clip-margin-003)
-			c := s.color;
-			ca := real (c & 255) / 255.0;
-			cov := array[] of {0.04, 0.11, 0.23, 0.6, 1.0};	# what has been laid down by each band, out to in
-			was := 0.0;
-			for(k := 4; k >= 0; k--) {
-				want := cov[4-k] * ca;
-				la := 1.0;
-				if(was < 1.0)
-					la = 1.0 - (1.0 - want) / (1.0 - was);
-				was = want;
-				a := int (la * 255.0 + 0.5);
-				if(a <= 0)
-					continue;
-				if(a > 255)
-					a = 255;
-				rr := sr.inset(-blur*k/4);
-				if(k == 0)
-					rr = sr.inset(blur/2);
-				shadowfill(dst, b, rr, r, (c & int 16rFFFFFF00) | a);
-			}
+			(mr, ok) := dst.clipr.clip(sr.inset(-blurout(s.blur)));
+			if(!ok || !rectok(mr) || !rectok(sr))
+				continue;
+			q := radii(b);
+			d := int s.spread;
+			m := blurred(mr, sr, fitradii(spreadradii(q, d, d, d, d, r), sr.dx(), sr.dy()), s.blur);
+			if(m == nil)
+				continue;
+			m.fillpath(rrectv(r, q), 1, display.black, (0, 0));
+			dst.draw(mr, colorimg(s.color), m, mr.min);
 		}
 	}
 }
@@ -30269,7 +31047,9 @@ painttablepart(dst: ref Image, b: ref Box, r: Rect)
 	if(!visible(st.bgcolor) && len st.bg == 0)
 		return;
 	oclip := dst.clipr;
+	shapedcells = nil;
 	cells := partcells(b, r);
+	shaped := shapedcells;
 	# a row's or row group's box, as its background is placed on, runs
 	# from its first cell's edge to its last's: the spacing outside
 	# them is the table's (Chromium; background-position-applies-to-001a)
@@ -30297,13 +31077,26 @@ painttablepart(dst: ref Image, b: ref Box, r: Rect)
 		dst.clipr = intersect(oclip, hd cl);
 		if(!rectok(dst.clipr))
 			continue;
+		on := dst;
+		shape: ref Path;
+		for(sl := shaped; sl != nil; sl = tl sl)
+			if((hd sl).t0.eq(hd cl)) {
+				# through the cell's border-shape
+				shape = rrectv(hd cl, bgradii((hd sl).t1));
+				on = display.newimage(dst.clipr, Draw->RGBA32, 0, Draw->Transparent);
+				break;
+			}
+		if(on == nil)
+			continue;
 		if(visible(st0.bgcolor))
-			dst.draw(hd cl, colorimg(st0.bgcolor), nil, (0, 0));
+			on.draw(hd cl, colorimg(st0.bgcolor), nil, (0, 0));
 		if(len st0.bg > 0) {
 			b.st = ist;
-			paintbackground(dst, b, pr);
+			paintbackground(on, b, pr);
 			b.st = st0;
 		}
+		if(shape != nil)
+			roundeddraw(dst, dst.clipr, on, dst.clipr.min, shape);
 	}
 	dst.clipr = oclip;
 }
@@ -30311,6 +31104,8 @@ painttablepart(dst: ref Image, b: ref Box, r: Rect)
 # the cells a table part's background shows through, as rectangles
 # on the canvas: a row's or row group's own, a column's those its
 # columns cross
+shapedcells: list of (Rect, ref Box);	# of those, the ones with a border-shape
+
 partcells(b: ref Box, r: Rect): list of Rect
 {
 	cl: list of Rect;
@@ -30353,8 +31148,11 @@ rowcells(row: ref Box, o: Point, cl: list of Rect): list of Rect
 {
 	for(i := 0; i < len row.kids; i++) {
 		k := row.kids[i];
-		if(k.kind == Kcell && !isoof(k))
+		if(k.kind == Kcell && !isoof(k)) {
 			cl = kidrect(k, o) :: cl;
+			if(k.st.bshape != nil)
+				shapedcells = (hd cl, k) :: shapedcells;
+		}
 	}
 	return cl;
 }
@@ -30484,8 +31282,7 @@ blendedbackground(dst: ref Image, b: ref Box, r: Rect)
 	if(once)
 		throughmask(dst, all, b, r, ck);
 	else if(round) {
-		(rtl, rtr, rbr, rbl) := radii(b);
-		roundeddraw(dst, all.r, all, all.r.min, rrect(r, rtl, rtr, rbr, rbl));
+		roundeddraw(dst, all.r, all, all.r.min, rrectv(r, radii(b)));
 	} else
 		dst.draw(all.r, all, nil, all.r.min);
 }
@@ -30725,8 +31522,7 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
 	if(!rectok(pr))
 		return;
-	(rtl, rtr, rbr, rbl) := radii(b);
-	(itl, itr, ibr, ibl) := (inner(rtl, b.bl, b.bt), inner(rtr, b.br, b.bt), inner(rbr, b.br, b.bb), inner(rbl, b.bl, b.bb));
+	q := innerradii(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb);
 	for(i := len st.shadows - 1; i >= 0; i--) {
 		s := shcol(st.shadows[i], st);
 		if(!s.inset || !visible(s.color))
@@ -30736,46 +31532,31 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 			(pr.max.x + int s.x - sp, pr.max.y + int s.y - sp));
 		blur := int s.blur;
 		if(blur <= 0)
-			insetfill(dst, pr, hr, (itl, itr, ibr, ibl), sp, s.color);
+			insetfill(dst, pr, hr, q, sp, s.color);
 		else {
-			# the outer shadows' bands (paintshadows), turned inside out
-			c := s.color;
-			ca := real (c & 255) / 255.0;
-			cov := array[] of {0.04, 0.11, 0.23, 0.6, 1.0};
-			was := 0.0;
-			for(k := 4; k >= 0; k--) {
-				want := cov[4-k] * ca;
-				la := 1.0;
-				if(was < 1.0)
-					la = 1.0 - (1.0 - want) / (1.0 - was);
-				was = want;
-				a := int (la * 255.0 + 0.5);
-				if(a <= 0)
-					continue;
-				if(a > 255)
-					a = 255;
-				if(k == 0)
-					insetfill(dst, pr, hr.inset(-blur/2), (itl, itr, ibr, ibl), sp - blur/2, (c & int 16rFFFFFF00) | a);
+			(mr, ok) := dst.clipr.clip(pr);
+			if(!ok || !rectok(mr))
+				return;
+			m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
+			if(m == nil)
+				return;
+			m.fillpath(rrectv(pr, q), 1, display.white, (0, 0));
+			if(rectok(hr)) {
+				hq: array of real;
+				if(sp < 0)
+					hq = spreadradii(q, -sp, -sp, -sp, -sp, pr);
 				else
-					insetfill(dst, pr, hr.inset(blur*k/4), (itl, itr, ibr, ibl), sp + blur*k/4, (c & int 16rFFFFFF00) | a);
+					hq = innerradii(q, sp, sp, sp, sp);
+				hole := blurred(mr, hr, fitradii(hq, hr.dx(), hr.dy()), s.blur);
+				if(hole != nil)
+					m.draw(mr, display.black, hole, mr.min);
 			}
+			dst.draw(mr, colorimg(s.color), m, mr.min);
 		}
 	}
 }
 
-# a corner's radius inside a border of those widths
-inner(rad, w1, w2: int): int
-{
-	w := w1;
-	if(w2 > w)
-		w = w2;
-	rad -= w;
-	if(rad < 0)
-		rad = 0;
-	return rad;
-}
-
-insetfill(dst: ref Image, pr, hr: Rect, rad: (int, int, int, int), sp, c: int)
+insetfill(dst: ref Image, pr, hr: Rect, q: array of real, sp, c: int)
 {
 	(mr, ok) := dst.clipr.clip(pr);
 	if(!ok || !rectok(mr))
@@ -30783,23 +31564,17 @@ insetfill(dst: ref Image, pr, hr: Rect, rad: (int, int, int, int), sp, c: int)
 	m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
 	if(m == nil)
 		return;
-	(r0, r1, r2, r3) := rad;
-	m.fillpath(rrect(pr, r0, r1, r2, r3), 1, display.white, (0, 0));
-	if(rectok(hr))
-		m.fillpath(rrect(hr, shrinkrad(r0, sp), shrinkrad(r1, sp), shrinkrad(r2, sp), shrinkrad(r3, sp)), 1, display.black, (0, 0));
+	m.fillpath(rrectv(pr, q), 1, display.white, (0, 0));
+	if(rectok(hr)) {
+		# in by the spread; out by a negative one, as an outer shadow's
+		# corner grows (Backgrounds 3 §7.2; box-shadow-radius-001)
+		if(sp < 0)
+			q = spreadradii(q, -sp, -sp, -sp, -sp, pr);
+		else
+			q = innerradii(q, sp, sp, sp, sp);
+		m.fillpath(rrectv(hr, q), 1, display.black, (0, 0));
+	}
 	dst.draw(mr, colorimg(c), m, mr.min);
-}
-
-shrinkrad(rad, sp: int): int
-{
-	if(rad <= 0)
-		return 0;
-	if(sp < 0)
-		return spreadrad(rad, -sp);	# grown as an outer shadow's corner grows (Backgrounds 3 §7.2; box-shadow-radius-001)
-	rad -= sp;
-	if(rad < 0)
-		rad = 0;
-	return rad;
 }
 
 # background-clip: text or border-area (Backgrounds 4 §2.8): the
@@ -30821,16 +31596,37 @@ textglyphs(m: ref Image, b: ref Box, r, lr: Rect)
 	textmask--;
 }
 
+squarebg: int;	# a background not clipped to its box's corners
+
+# what b's background and border are painted in: its border box at r,
+# or what its border-shape makes of it
+bshapebounds(b: ref Box, r: Rect): Rect
+{
+	if(b.st.bshape == nil)
+		return r;
+	(x0, y0, x1, y1) := (real r.max.x, real r.max.y, real r.min.x, real r.min.y);
+	for(l := bshapepolys(r, radii(b)); l != nil; l = tl l) {
+		p := hd l;
+		for(i := 0; i+1 < len p; i += 2) {
+			(x0, x1) = (minf(x0, p[i]), maxf(x1, p[i]));
+			(y0, y1) = (minf(y0, p[i+1]), maxf(y1, p[i+1]));
+		}
+	}
+	return Rect((int math->floor(x0) - 1, int math->floor(y0) - 1), (int math->ceil(x1) + 1, int math->ceil(y1) + 1));
+}
+
 maskedbackground(dst: ref Image, b: ref Box, r: Rect, ck: int)
 {
-	(lr, ok) := dst.clipr.clip(r);
+	(lr, ok) := dst.clipr.clip(bshapebounds(b, r));
 	if(!ok || !rectok(lr))
 		return;
 	layer := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
 	m := display.newimage(lr, Draw->GREY8, 0, Draw->Black);
 	if(layer == nil || m == nil)
 		return;
+	squarebg = ck == Style->BOXborderarea;	# (the mask has its corners)
 	plainbackground(layer, b, r);
+	squarebg = 0;
 	if(ck != Style->BOXtext)
 		borderareamask(m, b, r, 1, 1);
 	if(ck != Style->BOXborderarea)
@@ -30864,8 +31660,8 @@ borderareamask(m: ref Image, b: ref Box, r: Rect, left, right: int)
 		b.st = st0;
 		return;
 	}
-	(rtl, rtr, rbr, rbl) := radii(b);
-	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.white, (0, 0));
+	q := fitradii(radii(b), r.dx(), r.dy());
+	m.fillpath(rrectv(r, q), 1, display.white, (0, 0));
 	bl := b.bl;
 	br := b.br;
 	if(!left)
@@ -30873,7 +31669,7 @@ borderareamask(m: ref Image, b: ref Box, r: Rect, left, right: int)
 	if(!right)
 		br = 0;
 	pr := Rect((r.min.x + bl, r.min.y + b.bt), (r.max.x - br, r.max.y - b.bb));
-	m.fillpath(rrect(pr, innerradius(rtl, bl, b.bt), innerradius(rtr, br, b.bt), innerradius(rbr, br, b.bb), innerradius(rbl, bl, b.bb)), 1, display.black, (0, 0));
+	m.fillpath(rrectv(pr, innerradii(q, bl, b.bt, br, b.bb)), 1, display.black, (0, 0));
 }
 
 areastyle(sty: int): int
@@ -30883,17 +31679,6 @@ areastyle(sty: int): int
 		return Style->Bsolid;
 	}
 	return sty;
-}
-
-# a corner's inner radius: the outer less the wider border beside it
-innerradius(r, w1, w2: int): int
-{
-	if(w2 > w1)
-		w1 = w2;
-	r -= w1;
-	if(r < 0)
-		r = 0;
-	return r;
 }
 
 # is k the box b or inside it?
@@ -30910,21 +31695,40 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 	st := b.st;
 	if(visible(bcolor(st, st.bgcolor))) {
 		br := bgcliprect(b, r, bgclip(st), bglocal(st));
-		fillboxin(dst, b, br, r, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
+		if(squarebg)
+			dst.draw(bshapebounds(b, br), colorimg(bcolor(st, st.bgcolor)), nil, (0, 0));
+		else if(st.bshape != nil && br.eq(r))
+			dst.fillpath(rrectv(r, bgradii(b)), ~0, colorimg(bcolor(st, st.bgcolor)), (0, 0));
+		else if(br.eq(r) && hasradius(b) && covers(b) && rectok(r.inset(1)))
+			# not to show at the edge of a border that covers it, as Chromium has it
+			dst.fillpath(rrectv(r.inset(1), movedradii(fitradii(radii(b), r.dx(), r.dy()), -1)), ~0, colorimg(bcolor(st, st.bgcolor)), (0, 0));
+		else
+			fillboxin(dst, b, br, r, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
 	}
-	if(hasradius(b) && hasimage(st)) {
+	if(hasradius(b) && hasimage(st) && !squarebg) {
 		# rounded corners clip the images too (Backgrounds 3 §5.3): drawn
 		# into a layer that comes through the rounded border box
-		(lr, ok) := dst.clipr.clip(r);
+		(lr, ok) := dst.clipr.clip(bshapebounds(b, r));
 		if(!ok || !rectok(lr))
 			return;
 		layer := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
 		if(layer != nil) {
+			q := fitradii(radii(b), r.dx(), r.dy());
 			for(i := len st.bg - 1; i >= 0; i--)
-				if(st.bg[i].img != nil)
-					paintbg(layer, b, r, st.bg[i]);
-			(rtl, rtr, rbr, rbl) := radii(b);
-			if(obscured(b) && rtl <= min(b.bt, b.bl) && rtr <= min(b.bt, b.br) && rbr <= min(b.bb, b.br) && rbl <= min(b.bb, b.bl)) {
+				if(st.bg[i].img != nil) {
+					in := bgcliprect(b, r, st.bg[i].clip, st.bg[i].attlocal);
+					if(in.eq(r) || st.bshape != nil) {
+						paintbg(layer, b, r, st.bg[i]);
+						continue;
+					}
+					# (within that box's curves)
+					one := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+					if(one == nil || !rectok(in))
+						continue;
+					paintbg(one, b, r, st.bg[i]);
+					roundeddraw(layer, lr, one, lr.min, rrectv(in, innerradii(q, in.min.x - r.min.x, in.min.y - r.min.y, r.max.x - in.max.x, r.max.y - in.max.y)));
+				}
+			if(obscured(b) && !isround(innerradii(q, b.bl, b.bt, b.br, b.bb))) {
 				# an opaque border of one colour covers the background's
 				# edge: under it the layer is the border's colour, so the
 				# corners' blended pixels are the border's and the box's,
@@ -30938,7 +31742,13 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 				layer.draw(Rect(r.min, (r.min.x + b.bl, r.max.y)), c, nil, (0, 0));
 				layer.draw(Rect((r.max.x - b.br, r.min.y), r.max), c, nil, (0, 0));
 			}
-			roundeddraw(dst, lr, layer, lr.min, rrect(r, rtl, rtr, rbr, rbl));
+			if(covers(b))
+				roundeddraw(dst, lr, layer, lr.min, rrectv(r.inset(1), movedradii(q, -1)));
+			else {
+				if(st.bshape != nil)
+					q = bgradii(b);
+				roundeddraw(dst, lr, layer, lr.min, rrectv(r, q));
+			}
 			return;
 		}
 	}
@@ -30956,6 +31766,18 @@ obscured(b: ref Box): int
 	return obscures(b.bt, st.bst, c) && obscures(b.br, st.bsr, bcolor(st, st.bcr)) &&
 		obscures(b.bb, st.bsb, bcolor(st, st.bcb)) && obscures(b.bl, st.bsl, bcolor(st, st.bcl)) &&
 		bcolor(st, st.bcr) == c && bcolor(st, st.bcb) == c && bcolor(st, st.bcl) == c;
+}
+
+# whether every side of b's border hides what is under it
+covers(b: ref Box): int
+{
+	st := b.st;
+	if(st.bimage != nil && st.bimage.src != nil)
+		return 0;
+	if(st.bshape != nil)
+		return 0;
+	return obscures(b.bt, st.bst, bcolor(st, st.bct)) && obscures(b.br, st.bsr, bcolor(st, st.bcr)) &&
+		obscures(b.bb, st.bsb, bcolor(st, st.bcb)) && obscures(b.bl, st.bsl, bcolor(st, st.bcl));
 }
 
 obscures(w, style, c: int): int
@@ -31004,7 +31826,7 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		if(img == nil)
 			return 0;
 		paintgradient(img, b, img.r, ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0));
+			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0));
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -31052,12 +31874,12 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		sr = ceil(real sr * f);
 	}
 	# widths: a number is that many border widths, auto the slice, else
-	# a length or a percentage of the border box; too wide, they are
+	# a length or a percentage of the image area; too wide, they are
 	# scaled down together (§6.3)
-	wt := bimwidth(bi.width[0], b.bt, st, r.dy());
-	wr := bimwidth(bi.width[1], b.br, sr, r.dx());
-	wb := bimwidth(bi.width[2], b.bb, sb, r.dy());
-	wl := bimwidth(bi.width[3], b.bl, sl, r.dx());
+	wt := bimwidth(bi.width[0], b.bt, st, area.dy());
+	wr := bimwidth(bi.width[1], b.br, sr, area.dx());
+	wb := bimwidth(bi.width[2], b.bb, sb, area.dy());
+	wl := bimwidth(bi.width[3], b.bl, sl, area.dx());
 	f := 1.0;
 	if(wl + wr > area.dx() && wl + wr > 0)
 		f = real area.dx() / real (wl + wr);
@@ -31087,14 +31909,14 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	if(bi.fill) {
 		# the middle is scaled as the top and left edges are (§6.5)
 		fx := 1.0;
-		if(st > 0)
+		if(st > 0 && wt > 0)
 			fx = real wt / real st;
-		else if(sb > 0)
+		else if(sb > 0 && wb > 0)
 			fx = real wb / real sb;
 		fy := 1.0;
-		if(sl > 0)
+		if(sl > 0 && wl > 0)
 			fy = real wl / real sl;
-		else if(sr > 0)
+		else if(sr > 0 && wr > 0)
 			fy = real wr / real sr;
 		bimpart(dst, img, Rect((sl, st), (iw - sr, ih - sb)), Rect((x0 + wl, y0 + wt), (x1 - wr, y1 - wb)), bi.repx, bi.repy, fx, fy);
 	}
@@ -31254,42 +32076,465 @@ shadowfill(dst: ref Image, b: ref Box, sr, r: Rect, c: int)
 	(mr, ok) := dst.clipr.clip(sr);
 	if(!ok || !rectok(mr))
 		return;
-	(rtl, rtr, rbr, rbl) := radii(b);
+	q := radii(b);
 	m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
 	if(m == nil)
 		return;
 	# the shadow's corners are the box's grown by the spread, a radius
 	# smaller than the spread by less (Backgrounds 3 §7.2; css-box-shadow-001)
 	d := (sr.dx() - r.dx()) / 2;
-	# a radius that rounds the whole of a side (50%) keeps the shape
-	# whatever the spread (csswg-drafts#7103; box-shadow-border-radius-001)
-	half := min(r.dx(), r.dy()) / 2;
-	m.fillpath(rrect(sr, spreadrad1(rtl, d, half), spreadrad1(rtr, d, half), spreadrad1(rbr, d, half), spreadrad1(rbl, d, half)), 1, display.white, (0, 0));
-	m.fillpath(rrect(r, rtl, rtr, rbr, rbl), 1, display.black, (0, 0));
+	m.fillpath(rrectv(sr, spreadradii(q, d, d, d, d, r)), 1, display.white, (0, 0));
+	m.fillpath(rrectv(r, q), 1, display.black, (0, 0));
 	dst.draw(mr, colorimg(c), m, mr.min);
 }
 
-spreadrad1(r, d, half: int): int
+# radii of the box r grown out by dl, dt, dr, db: one smaller than that
+# by less, the less the less of the side it rounds, so that a square
+# corner stays square and an ellipse stays one (Backgrounds 3 §5.2.1,
+# csswg-drafts#7103; box-shadow-border-radius-001, overflow-clip-margin-010)
+spreadradii(q: array of real, dl, dt, dr, db: int, r: Rect): array of real
 {
-	if(r > 0 && d > 0 && half > 0 && r >= half)
-		return r + d;
-	return spreadrad(r, d);
+	d := array[] of {dl, dr, dr, dl, dt, dt, db, db};
+	if(len q == Nbshape) {
+		o := array[Nbshape] of real;
+		o[0:] = q;
+		for(i := 0; i < 8; i++)
+			o[12+i] -= real d[i];
+		return o;
+	}
+	if(len q == Nshaped) {
+		a := spreadradii(q[0:8], dl, dt, dr, db, r);
+		o := array[Nshaped] of real;
+		o[0:] = q;
+		for(i := 0; i < 8; i++)
+			o[12+i] -= a[i] - q[i];
+		return o;
+	}
+	(w, h) := (maxf(1.0, real r.dx()), maxf(1.0, real r.dy()));
+	o := array[8] of real;
+	for(i := 0; i < 8; i++) {
+		e := real d[i];
+		if(q[i] <= 0.0 || e == 0.0)
+			o[i] = q[i];
+		else if(e < 0.0)
+			o[i] = maxf(0.0, q[i] + e);
+		else {
+			c := 2.0 * minf(q[i%4] / w, q[i%4+4] / h);
+			t := 1.0 - q[i] / e;
+			if(t <= 0.0 || c > 1.0)
+				o[i] = q[i] + e;
+			else
+				o[i] = q[i] + e * (1.0 - t*t*t*(1.0 - c*c*c));
+		}
+	}
+	return o;
 }
 
-spreadrad(r, d: int): int
+# radii inside sides of those widths, each axis its own (Backgrounds 3 §5.2)
+innerradii(q: array of real, l, t, r, b: int): array of real
 {
-	if(r <= 0 || d == 0)
-		return r;
-	if(d < 0) {
-		if(r + d < 0)
-			return 0;
-		return r + d;
+	d := array[] of {l, r, r, l, t, t, b, b};
+	if(len q >= Nshaped) {
+		s := array[len q] of real;
+		s[0:] = q;
+		for(i := 0; i < 8; i++)
+			s[12+i] += real d[i];
+		if(len q == Nbshape)
+			s[20] = 1.0;
+		return s;
 	}
-	q := real r / real d;
-	if(q >= 1.0)
-		return r + d;
-	q -= 1.0;
-	return ir(real r + real d * (1.0 + q*q*q));
+	o := array[8] of real;
+	for(i := 0; i < 8; i++)
+		o[i] = maxf(0.0, q[i] - real d[i]);
+	for(i = 0; i < 4; i++)
+		if(o[i] == 0.0 || o[i+4] == 0.0)
+			o[i] = o[i+4] = 0.0;
+	return o;
+}
+
+# scaled down where they overlap on a box of w by h (Backgrounds 3 §5.5)
+fitradii(q: array of real, w, h: int): array of real
+{
+	f := 1.0;
+	if(len q == Nbshape)
+		return q;
+	if(len q == Nshaped) {
+		for(i := 12; i < Nshaped; i++)
+			if(q[i] != 0.0)
+				return q;	# (an inner contour's are the outer's)
+		f = oppositescale(q, real w, real h);
+	}
+	f = minf(f, real w / maxf(1.0, q[0] + q[1]));
+	f = minf(f, real w / maxf(1.0, q[3] + q[2]));
+	f = minf(f, real h / maxf(1.0, q[4] + q[7]));
+	f = minf(f, real h / maxf(1.0, q[5] + q[6]));
+	if(f >= 1.0)
+		return q;
+	if(f < 0.0)
+		f = 0.0;
+	o := array[len q] of real;
+	o[0:] = q;
+	for(i := 0; i < 8; i++)
+		o[i] = q[i] * f;
+	return o;
+}
+
+# radii of an edge d further out, those that are square staying so
+movedradii(q: array of real, d: int): array of real
+{
+	o := array[len q] of real;
+	o[0:] = q;
+	if(len q >= Nshaped) {
+		for(i := 12; i < Nshaped; i++)
+			o[i] -= real d;
+		return o;
+	}
+	for(i := 0; i < 8; i++)
+		if(q[i] > 0.0)
+			o[i] = maxf(0.0, q[i] + real d);
+	return o;
+}
+
+# ---- corner-shape (Borders 4 §3) ----
+#
+# Radii of a box with corner-shape: the border box's own eight, the four
+# corners' superellipse parameters, then how far in this contour is at
+# each corner (x, then y; negative out).
+Nshaped: con 20;
+
+halfcorner(k: real): real
+{
+	if(k >= 30.0)
+		return 1.0;
+	if(k <= -30.0)
+		return 0.0;
+	h := math->pow(0.5, 1.0/math->pow(2.0, math->fabs(k)));
+	if(k < 0.0)
+		return 1.0 - h;
+	return h;
+}
+
+# how much smaller concave corners must be not to cross those opposite
+# (Borders 4 §3.4)
+oppositescale(q: array of real, w, h: real): real
+{
+	f := 1.0;
+	for(c := 0; c < 2; c++) {
+		e := c + 2;
+		if(q[8+c] >= 0.0 && q[8+e] >= 0.0 || q[c] <= 0.0 || q[e] <= 0.0)
+			continue;
+		(lo, hi) := (0.0, 1.0);
+		if(apartat(q, c, e, 1.0, w, h))
+			continue;
+		for(i := 0; i < 24; i++) {
+			m := (lo + hi)/2.0;
+			if(apartat(q, c, e, m, w, h))
+				lo = m;
+			else
+				hi = m;
+		}
+		f = minf(f, lo);
+	}
+	return f;
+}
+
+# whether corner c's hull and the opposite corner e's, their radii
+# scaled by f, do not meet
+apartat(q: array of real, c, e: int, f, w, h: real): int
+{
+	(a, b) := (cornerhull(q, c, f, w, h), cornerhull(q, e, f, w, h));
+	return separated(a, b) || separated(b, a);
+}
+
+# points of a corner's hull: the outer corner cut off is outside
+cornerhull(q: array of real, c: int, f, w, h: real): array of real
+{
+	(rx, ry) := (q[c]*f, q[c+4]*f);
+	t := 2.0*halfcorner(q[8+c]);	# the tangent's x at y 0, from the corner's centre
+	if(q[8+c] >= 0.0)
+		t = 1.0;
+	# x and y from the centre outward, 0 to 1
+	p := array[] of {1.0, 1.0, 1.0, 0.0, t, 0.0, 0.0, t, 0.0, 1.0};
+	r := array[len p] of real;
+	for(i := 0; i < len p; i += 2) {
+		x := rx - p[i]*rx;
+		y := ry - p[i+1]*ry;
+		if(c == 1 || c == 2)
+			x = w - x;
+		if(c >= 2)
+			y = h - y;
+		(r[i], r[i+1]) = (x, y);
+	}
+	return r;
+}
+
+# whether a side of convex a has all of b beyond it
+separated(a, b: array of real): int
+{
+	n := len a;
+	for(i := 0; i < n; i += 2) {
+		j := (i + 2) % n;
+		(dx, dy) := (a[j] - a[i], a[j+1] - a[i+1]);
+		if(math->fabs(dx) + math->fabs(dy) < 1e-9)
+			continue;
+		(lo, hi) := (0.0, 0.0);
+		for(k := 0; k < n; k += 2) {
+			c := dx*(a[k+1] - a[i+1]) - dy*(a[k] - a[i]);
+			(lo, hi) = (minf(lo, c), maxf(hi, c));
+		}
+		(blo, bhi) := (1e30, -1e30);
+		for(k = 0; k < len b; k += 2) {
+			c := dx*(b[k+1] - a[i+1]) - dy*(b[k] - a[i]);
+			(blo, bhi) = (minf(blo, c), maxf(bhi, c));
+		}
+		if(blo >= hi - 1e-9 || bhi <= lo + 1e-9)
+			return 1;
+	}
+	return 0;
+}
+
+# The contour of a box whose rectangle, insets taken, is r: its corners
+# cut out of it.  Points, x and y in turn.
+shapedpoly(r: Rect, q: array of real): array of real
+{
+	(x0, y0, x1, y1) := (real r.min.x, real r.min.y, real r.max.x, real r.max.y);
+	l: list of array of real;
+	n := 0;
+	cuts := array[4] of array of real;
+	for(c := 0; c < 4; c++) {
+		p: array of real;
+		(i, k) := (12 + c, q[8+c]);
+		case c {
+		0 =>	p = cornercut(q[0], q[4], q[i], q[i+4], x0, y0, 0.0, 1.0, 1.0, 0.0, k);
+		1 =>	p = cornercut(q[5], q[1], q[i+4], q[i], x1, y0, -1.0, 0.0, 0.0, 1.0, k);
+		2 =>	p = cornercut(q[2], q[6], q[i], q[i+4], x1, y1, 0.0, -1.0, -1.0, 0.0, k);
+		3 =>	p = cornercut(q[7], q[3], q[i+4], q[i], x0, y1, 1.0, 0.0, 0.0, -1.0, k);
+		}
+		cuts[c] = p;
+	}
+	# one that crosses its neighbour ends where they meet
+	for(c = 0; c < 4; c++) {
+		(a, b) := trimcuts(cuts[c], cuts[(c+1)%4]);
+		if(a == nil)
+			continue;
+		(cuts[c], cuts[(c+1)%4]) = (a, b);
+	}
+	for(c = 0; c < 4; c++) {
+		l = cuts[c] :: l;
+		n += len cuts[c];
+	}
+	o := array[n] of real;
+	for(; l != nil; l = tl l) {
+		n -= len hd l;
+		o[n:] = hd l;
+	}
+	area := 0.0;
+	for(i := 0; i < len o; i += 2) {
+		j := (i + 2) % len o;
+		area += o[i]*o[j+1] - o[j]*o[i+1];
+	}
+	if(area <= 0.0)
+		return array[0] of real;	# the corners have taken all of it
+	# only what is in the rectangle
+	o = cutpoly(o, 1.0, 0.0, x0);
+	o = cutpoly(o, -1.0, 0.0, -x1);
+	o = cutpoly(o, 0.0, 1.0, y0);
+	o = cutpoly(o, 0.0, -1.0, -y1);
+	return o;
+}
+
+# a up to its first crossing of b, and b from there; nil if they do
+# not cross
+trimcuts(a, b: array of real): (array of real, array of real)
+{
+	for(i := 0; i+3 < len a; i += 2)
+		for(j := len b - 4; j >= 0; j -= 2) {
+			(ok, x, y) := segcross(a[i:i+4], b[j:j+4]);
+			if(!ok)
+				continue;
+			u := array[i+4] of real;
+			u[0:] = a[0:i+2];
+			(u[i+2], u[i+3]) = (x, y);
+			v := array[len b - j] of real;
+			v[0:] = b[j:];
+			(v[0], v[1]) = (x, y);
+			return (u, v);
+		}
+	return (nil, nil);
+}
+
+# where two segments cross, within both
+segcross(a, b: array of real): (int, real, real)
+{
+	(ux, uy, vx, vy) := (a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1]);
+	c := ux*vy - uy*vx;
+	if(math->fabs(c) < 1e-9)
+		return (0, 0.0, 0.0);
+	(dx, dy) := (b[0] - a[0], b[1] - a[1]);
+	t := (dx*vy - dy*vx)/c;
+	s := (dx*uy - dy*ux)/c;
+	if(t < 0.0 || t > 1.0 || s < 0.0 || s > 1.0)
+		return (0, 0.0, 0.0);
+	return (1, a[0] + ux*t, a[1] + uy*t);
+}
+
+# what of polygon p has a*x + b*y >= c
+cutpoly(p: array of real, a, b, c: real): array of real
+{
+	o := array[2*len p + 4] of real;
+	n := 0;
+	m := len p;
+	for(i := 0; i < m; i += 2) {
+		j := (i + 2) % m;
+		u := a*p[i] + b*p[i+1] - c;
+		v := a*p[j] + b*p[j+1] - c;
+		if(u >= 0.0) {
+			(o[n], o[n+1]) = (p[i], p[i+1]);
+			n += 2;
+		}
+		if(u >= 0.0 && v < 0.0 || u < 0.0 && v >= 0.0) {
+			t := u/(u - v);
+			(o[n], o[n+1]) = (p[i] + (p[j] - p[i])*t, p[i+1] + (p[j+1] - p[i+1])*t);
+			n += 2;
+		}
+	}
+	return o[0:n];
+}
+
+# One corner's edge (Borders 4 §3.3, "border-aligned corner clip-out
+# path"): sr and er the radii along v2 and v3 (which point from the
+# corner, clockwise's start being along v3), si and ei the insets, (cx,
+# cy) the corner of the contour's rectangle.
+cornercut(sr, er, si, ei, cx, cy, v3x, v3y, v2x, v2y, k: real): array of real
+{
+	corner := array[] of {cx, cy};
+	if(sr <= 0.0 || er <= 0.0 || k >= 30.0)
+		return corner;
+	# the border box's corner
+	(ox, oy) := (cx - v3x*ei - v2x*si, cy - v3y*ei - v2y*si);
+	(sx, sy) := (ox + v3x*er, oy + v3y*er);
+	(ex, ey) := (ox + v2x*sr, oy + v2y*sr);
+	cp := halfcorner(k)/(math->sqrt(2.0) - 1.0) - 1.0/math->sqrt(2.0);
+	cp = maxf(0.0, minf(1.0, cp));
+	df := maxf(-sr, minf(er, ei - si));
+	if(k <= 0.0 && (df == -sr || df == er))
+		return corner;
+	(scp, ecp) := (cp, cp);
+	if(df != 0.0) {
+		t := math->sqrt(maxf(0.0, sr*sr + er*er - df*df));
+		nx := er*df + sr*t;
+		ny := -sr*df + er*t;
+		b := (sr*ny)/(sr*ny + er*nx);
+		if(k < 0.0)
+			scp = b*2.0*cp;
+		else
+			scp = 1.0 - (1.0 - b)*2.0*(1.0 - cp);
+		ecp = 2.0*cp - scp;
+	}
+	(ux, uy) := unitv((1.0 - scp)*sr, scp*er);
+	(wx, wy) := unitv(ecp*sr, (1.0 - ecp)*er);
+	(snx, sny) := (v3x*ux + v2x*uy, v3y*ux + v2y*uy);
+	(enx, eny) := (v3x*wx + v2x*wy, v3y*wx + v2y*wy);
+	(asx, asy) := (sx + snx*si, sy + sny*si);
+	(aex, aey) := (ex + enx*ei, ey + eny*ei);
+	(stx, sty) := (sny, -snx);
+	(etx, ety) := (-eny, enx);
+	(msx, msy) := (asx, asy);
+	(mex, mey) := (aex, aey);
+	if(si < 0.0) {
+		(msx, msy) = meet(asx, asy, stx, sty, cx, cy, v3x, v3y);
+		if(k >= 0.0)
+			(asx, asy) = (msx, msy);
+	}
+	if(ei < 0.0) {
+		(mex, mey) = meet(aex, aey, etx, ety, cx, cy, v2x, v2y);
+		if(k >= 0.0)
+			(aex, aey) = (mex, mey);
+	}
+	h := (aex - asx)*v2x + (aey - asy)*v2y;
+	(aox, aoy) := (aex - v2x*h, aey - v2y*h);	# the adjusted corner's outer point
+	(acx, acy) := (asx + v2x*h, asy + v2y*h);	# and its centre
+	Nseg: con 48;
+	p := array[2*(Nseg + 4)] of real;
+	(p[0], p[1]) = (msx, msy);
+	n := 2;
+	if(k < 0.0 && si < 0.0 && ei < 0.0) {
+		(ok, ix, iy) := (0, 0.0, 0.0);
+		if(-ei >= sr)
+			(ok, ix, iy) = crossing(msx, msy, asx, asy, mex, mey, aex, aey);
+		if(!ok && -si >= er)
+			(ok, ix, iy) = crossing(mex, mey, aex, aey, msx, msy, asx, asy);
+		if(ok)
+			return array[] of {msx, msy, ix, iy, mex, mey};
+	}
+	(qx, qy) := (acx, acy);
+	if(k <= -30.0) {
+		(p[n], p[n+1], p[n+2], p[n+3], p[n+4], p[n+5]) = (asx, asy, acx, acy, aex, aey);
+		n += 6;
+	} else {
+		if(k <= -1.0)
+			(qx, qy) = (aox, aoy);
+		else if(k < 0.0)
+			(qx, qy) = meet(asx, asy, stx, sty, aex, aey, etx, ety);
+		e := 2.0/math->pow(2.0, math->fabs(k));
+		for(i := 0; i <= Nseg; i++) {
+			(sn, cs) := (real i/real Nseg, 0.0);
+			a := sn*Math->Pi/2.0;
+			(sn, cs) = (math->sin(a), math->fabs(math->cos(a)));
+			(x, y) := (0.0, 0.0);
+			if(k > -1.0 && k < 0.0) {
+				t := real i/real Nseg;
+				(x, y) = (1.0 - math->sqrt(1.0 - t), 1.0 - math->sqrt(t));
+			} else if(k == 0.0)
+				(x, y) = (real i/real Nseg, 1.0 - real i/real Nseg);
+			else
+				(x, y) = (math->pow(sn, e), math->pow(cs, e));
+			p[n] = qx + (aex - qx)*x + (asx - qx)*y;
+			p[n+1] = qy + (aey - qy)*x + (asy - qy)*y;
+			n += 2;
+		}
+	}
+	(p[n], p[n+1]) = (mex, mey);
+	return p[0:n+2];
+}
+
+unitv(x, y: real): (real, real)
+{
+	n := math->sqrt(x*x + y*y);
+	if(n == 0.0)
+		return (x, y);
+	return (x/n, y/n);
+}
+
+# where the line from p along d meets that from q along e; p if they do not
+meet(px, py, dx, dy, qx, qy, ex, ey: real): (real, real)
+{
+	c := dx*ey - dy*ex;
+	if(math->fabs(c) < 1e-9)
+		return (px, py);
+	t := ((qx - px)*ey - (qy - py)*ex)/c;
+	return (px + dx*t, py + dy*t);
+}
+
+# where the segment a b crosses the line c d
+crossing(ax, ay, bx, by, cx, cy, dx, dy: real): (int, real, real)
+{
+	(ux, uy, vx, vy) := (bx - ax, by - ay, dx - cx, dy - cy);
+	c := ux*vy - uy*vx;
+	if(math->fabs(c) < 1e-9)
+		return (0, 0.0, 0.0);
+	t := ((cx - ax)*vy - (cy - ay)*vx)/c;
+	if(t < 0.0 || t > 1.0)
+		return (0, 0.0, 0.0);
+	return (1, ax + ux*t, ay + uy*t);
+}
+
+isround(q: array of real): int
+{
+	for(i := 0; i < 4; i++)
+		if(q[i] > 0.0 && q[i+4] > 0.0)
+			return 1;
+	return 0;
 }
 
 # a scroll container's background attached to its contents
@@ -31345,30 +32590,200 @@ bgclip(st: ref St): int
 	return Style->BOXborder;
 }
 
-radii(b: ref Box): (int, int, int, int)
+# border-shape (Borders 4 §8).  The "radii" of a box with one are how far
+# in its contour is on each side (from q[12], as a cornered one's) and at
+# q[20] whether that is counted from the inner edge; the shape itself is
+# the box's radii was last asked of.
+Nbshape: con 22;	# (and at q[21], how much of q[12] moves the contour alone, not the rectangle)
+bsbox: ref Box;
+
+# the side whose border it takes: the first in block-start, inline-start,
+# block-end, inline-end order with a style (§8.6).  0 the top, clockwise
+bshapeside(st: ref St): int
+{
+	o := array[] of {0, 3, 2, 1};
+	# (a vertical box is painted turned, its block start its top, or its
+	# bottom where lines go the other way)
+	if(st.wmode == Style->WMvlr || st.wmode == Style->WMslr)
+		o = array[] of {2, 3, 0, 1};
+	if(st.dirrtl)
+		(o[1], o[3]) = (o[3], o[1]);
+	s := array[] of {st.bst, st.bsr, st.bsb, st.bsl};
+	for(i := 0; i < 4; i++)
+		if(s[o[i]] != Style->Bnone)
+			return o[i];
+	return o[0];
+}
+
+# what its background is clipped to: the shape itself where there is one,
+# not the outer edge of the border drawn along it
+bgradii(b: ref Box): array of real
+{
+	q := radii(b);
+	if(len b.st.bshape == 1) {
+		w := real (array[] of {b.bt, b.br, b.bb, b.bl})[bshapeside(b.st)] / 2.0;
+		q[12] += w;
+		q[21] = w;
+	} else if(b.st.bshape != nil)
+		q[20] = 1.0;	# (the inner one, where there are two)
+	return q;
+}
+
+# its contour, the box's border box at r moved in by q
+bshapepolys(r: Rect, q: array of real): list of array of real
+{
+	(o, d) := bshapeoutline(r, q);
+	if(o == nil)
+		return nil;
+	pl: list of array of real;
+	for(l := o.flat(); l != nil; l = tl l)
+		pl = inpoly(hd l, d) :: pl;
+	return pl;
+}
+
+# the shape, and how far in from it the contour is
+bshapeoutline(r: Rect, q: array of real): (ref Outline, real)
+{
+	b := bsbox;
+	st := b.st;
+	br := Rect((r.min.x - int (q[12] - q[21]), r.min.y - int q[16]), (r.max.x + int q[13], r.max.y + int q[18]));
+	k := 0;
+	d := q[12];
+	if(q[20] != 0.0) {
+		k = 1;
+		if(d != 0.0)
+			d -= real b.bl;
+	}
+	if(len st.bshape == 1) {
+		# half the border either side of the line
+		w := real (array[] of {b.bt, b.br, b.bb, b.bl})[bshapeside(st)];
+		if(k)
+			d += w/2.0;
+		else
+			d -= w/2.0;
+		k = 0;
+	}
+	sh := st.bshape[k];
+	rr := shapebox(b, br, sh.box);
+	o := shape->outline(sh, real rr.dx(), real rr.dy());
+	if(o == nil)
+		return (nil, 0.0);
+	return (o.map(array[] of {1.0, 0.0, 0.0, 1.0, real rr.min.x, real rr.min.y}), d);
+}
+
+# an outline's own lines and curves
+outlinepath(p: ref Path, o: ref Outline)
+{
+	k := 0;
+	for(i := 0; i < o.n; i++)
+		case int o.op[i] {
+		'm' =>
+			p.moveto(o.v[k], o.v[k+1]);
+			k += 2;
+		'l' =>
+			p.lineto(o.v[k], o.v[k+1]);
+			k += 2;
+		'c' =>
+			p.curveto(o.v[k], o.v[k+1], o.v[k+2], o.v[k+3], o.v[k+4], o.v[k+5]);
+			k += 6;
+		'z' =>
+			p.close();
+		}
+}
+
+# a closed polygon with its edges moved in by d, out if negative; sharp
+# corners mitred up to ten times as far, as a stroke's are
+inpoly(p: array of real, d: real): array of real
+{
+	# without points twice over
+	u := array[len p] of real;
+	n := 0;
+	for(i := 0; i+1 < len p; i += 2)
+		if(n == 0 || math->fabs(p[i] - u[n-2]) + math->fabs(p[i+1] - u[n-1]) > 1e-6) {
+			(u[n], u[n+1]) = (p[i], p[i+1]);
+			n += 2;
+		}
+	while(n > 2 && math->fabs(u[0] - u[n-2]) + math->fabs(u[1] - u[n-1]) <= 1e-6)
+		n -= 2;
+	if(d == 0.0 || n < 6)
+		return u[0:n];
+	area := 0.0;
+	for(i = 0; i < n; i += 2) {
+		j := (i + 2) % n;
+		area += u[i]*u[j+1] - u[j]*u[i+1];
+	}
+	if(area < 0.0)
+		d = -d;
+	o := array[2*n] of real;
+	m := 0;
+	for(i = 0; i < n; i += 2) {
+		(h, j) := ((i + n - 2) % n, (i + 2) % n);
+		(ax, ay) := unitv(u[i] - u[h], u[i+1] - u[h+1]);
+		(bx, by) := unitv(u[j] - u[i], u[j+1] - u[i+1]);
+		# inward normals (clockwise on the screen)
+		(nx, ny) := (-ay - by, ax + bx);
+		s := nx*nx + ny*ny;	# 4 cos² of half the turn
+		if(s < 4.0/100.0) {
+			(o[m], o[m+1], o[m+2], o[m+3]) = (u[i] - ay*d, u[i+1] + ax*d, u[i] - by*d, u[i+1] + bx*d);
+			m += 4;
+		} else {
+			(o[m], o[m+1]) = (u[i] + nx*2.0*d/s, u[i+1] + ny*2.0*d/s);
+			m += 2;
+		}
+	}
+	# nothing left of it once moved in past its middle
+	na := 0.0;
+	for(i = 0; i < m; i += 2) {
+		j := (i + 2) % m;
+		na += o[i]*o[j+1] - o[j]*o[i+1];
+	}
+	if(na * area <= 0.0 || area*d > 0.0 && math->fabs(na) > math->fabs(area))
+		return array[0] of real;
+	return o[0:m];
+}
+
+# b's corner radii: horizontal from the top left clockwise, then vertical
+radii(b: ref Box): array of real
 {
 	st := b.st;
-	r := (res(st.rtl, b.w), res(st.rtr, b.w), res(st.rbr, b.w), res(st.rbl, b.w));
-	if(r.t0 == 0 && r.t1 == 0 && r.t2 == 0 && r.t3 == 0 && (n := nativelook(b)) > 0)
-		return (n, n, n, n);
+	if(st.bshape != nil) {
+		bsbox = b;
+		q := array[Nbshape] of {* => 0.0};
+		for(i := 0; i < 8; i++)
+			q[i] = 1.0;	# (round, whatever its shape)
+		return q;
+	}
+	x := array[] of {st.rtl, st.rtr, st.rbr, st.rbl};
+	y := x;
+	if(st.ry != nil)
+		y = st.ry;
 	# none larger than the box: they are scaled down to fit it anyway
 	# (Backgrounds 3 §5.5), and two of 2147483647px (calc(infinity *
 	# 1px) as a minifier writes it: nodejs.org's) summed past an int,
 	# the scale went negative and the path past what the draw device
 	# takes, and the whole page was left unpainted
-	m := b.w + b.h;
-	if(m < 1)
-		m = 1;
-	return (radclamp(r.t0, m), radclamp(r.t1, m), radclamp(r.t2, m), radclamp(r.t3, m));
-}
-
-radclamp(r, m: int): int
-{
-	if(r > m)
-		return m;
-	if(r < 0)
-		return 0;
-	return r;
+	m := real (b.w + b.h);
+	if(m < 1.0)
+		m = 1.0;
+	q := array[8] of real;
+	for(i := 0; i < 4; i++) {
+		q[i] = maxf(0.0, minf(m, x[i].resolve(real b.w)));
+		q[i+4] = maxf(0.0, minf(m, y[i].resolve(real b.h)));
+		if(q[i] == 0.0 || q[i+4] == 0.0)
+			q[i] = q[i+4] = 0.0;
+	}
+	if(!isround(q) && (n := nativelook(b)) > 0)
+		return array[8] of {* => real n};
+	if(st.corner != nil && isround(q)) {
+		for(i = 0; i < 4; i++)
+			if(st.corner[i] != 1.0 && q[i] > 0.0) {
+				o := array[Nshaped] of {* => 0.0};
+				o[0:] = q;
+				o[8:] = st.corner;
+				return o;
+			}
+	}
+	return q;
 }
 
 # A form control drawn as browsers draw their own (appearance: auto):
@@ -31408,18 +32823,16 @@ nativelook(b: ref Box): int
 
 hasradius(b: ref Box): int
 {
-	(a, c, d, e) := radii(b);
-	return a > 0 || c > 0 || d > 0 || e > 0;
+	return isround(radii(b));
 }
 
 fillbox(dst: ref Image, b: ref Box, r: Rect, c: int)
 {
 	if(!rectok(r))
 		return;
-	if(hasradius(b)) {
-		(rtl, rtr, rbr, rbl) := radii(b);
-		dst.fillpath(rrect(r, rtl, rtr, rbr, rbl), ~0, colorimg(c), (0, 0));
-	} else
+	if(hasradius(b))
+		dst.fillpath(rrectv(r, radii(b)), ~0, colorimg(c), (0, 0));
+	else
 		dst.draw(r, colorimg(c), nil, (0, 0));
 }
 
@@ -31432,30 +32845,57 @@ fillboxin(dst: ref Image, b: ref Box, r, bb: Rect, c: int)
 		fillbox(dst, b, r, c);
 		return;
 	}
-	(rtl, rtr, rbr, rbl) := radii(b);
-	(l, t, rr, bo) := (r.min.x - bb.min.x, r.min.y - bb.min.y, bb.max.x - r.max.x, bb.max.y - r.max.y);
 	# overlapping radii are scaled on the border box first
-	(w, h) := (bb.dx(), bb.dy());
-	f := 1.0;
-	f = minf(f, real w / real nz1(rtl + rtr));
-	f = minf(f, real w / real nz1(rbl + rbr));
-	f = minf(f, real h / real nz1(rtl + rbl));
-	f = minf(f, real h / real nz1(rtr + rbr));
-	x := array[] of {maxf(0.0, real rtl*f - real l), maxf(0.0, real rtr*f - real rr), maxf(0.0, real rbr*f - real rr), maxf(0.0, real rbl*f - real l)};
-	y := array[] of {maxf(0.0, real rtl*f - real t), maxf(0.0, real rtr*f - real t), maxf(0.0, real rbr*f - real bo), maxf(0.0, real rbl*f - real bo)};
+	q := innerradii(fitradii(radii(b), bb.dx(), bb.dy()), r.min.x - bb.min.x, r.min.y - bb.min.y, bb.max.x - r.max.x, bb.max.y - r.max.y);
+	(x, y) := (q[0:4], q[4:8]);
 	(iw, ih) := (real r.dx() + 0.5, real r.dy() + 0.5);
-	if(x[0] + x[1] > iw || x[3] + x[2] > iw || y[0] + y[3] > ih || y[1] + y[2] > ih) {
+	if(len q == 8 && (x[0] + x[1] > iw || x[3] + x[2] > iw || y[0] + y[3] > ih || y[1] + y[2] > ih)) {
 		fillbox(dst, b, r, c);	# corners that overlap in it: as before (background-clip-content-box-with-border-radius-002)
 		return;
 	}
-	dst.fillpath(erect(r, x, y), ~0, colorimg(c), (0, 0));
+	dst.fillpath(rrectv(r, q), ~0, colorimg(c), (0, 0));
 }
 
 # a rectangle whose corners (top left, top right, bottom right,
-# bottom left) are quarter ellipses of radii x[i], y[i]
-erect(r: Rect, x, y: array of real): ref Path
+# bottom left) are quarter ellipses of radii q[i] and q[4+i]
+rrectv(r: Rect, q: array of real): ref Path
 {
-	p := Path.new();
+	return addrrectv(Path.new(), r, q);
+}
+
+addrrectv(p: ref Path, r: Rect, q: array of real): ref Path
+{
+	q = fitradii(q, r.dx(), r.dy());
+	if(len q == Nbshape) {
+		(ol, d) := bshapeoutline(r, q);
+		if(ol != nil && d == 0.0) {
+			outlinepath(p, ol);
+			return p;
+		}
+		for(l := bshapepolys(r, q); l != nil; l = tl l) {
+			o := hd l;
+			for(i := 0; i+1 < len o; i += 2)
+				if(i == 0)
+					p.moveto(o[0], o[1]);
+				else
+					p.lineto(o[i], o[i+1]);
+			if(len o > 0)
+				p.close();
+		}
+		return p;
+	}
+	if(len q == Nshaped) {
+		o := shapedpoly(r, q);
+		for(i := 0; i+1 < len o; i += 2)
+			if(i == 0)
+				p.moveto(o[0], o[1]);
+			else
+				p.lineto(o[i], o[i+1]);
+		if(len o > 0)
+			p.close();
+		return p;
+	}
+	(x, y) := (q[0:4], q[4:]);
 	x0 := real r.min.x;
 	y0 := real r.min.y;
 	x1 := real r.max.x;
@@ -31490,42 +32930,7 @@ K: con 0.5522847498;	# cubic approximation of a quarter circle
 # a rounded rectangle path
 rrect(r: Rect, rtl, rtr, rbr, rbl: int): ref Path
 {
-	return addrrect(Path.new(), r, rtl, rtr, rbr, rbl);
-}
-
-addrrect(p: ref Path, r: Rect, rtl, rtr, rbr, rbl: int): ref Path
-{
-	w := r.dx();
-	h := r.dy();
-	# scale radii down if they overlap (CSS Backgrounds 3 §5.5)
-	f := 1.0;
-	f = minf(f, real w / real nz1(rtl + rtr));
-	f = minf(f, real w / real nz1(rbl + rbr));
-	f = minf(f, real h / real nz1(rtl + rbl));
-	f = minf(f, real h / real nz1(rtr + rbr));
-	x0 := real r.min.x;
-	y0 := real r.min.y;
-	x1 := real r.max.x;
-	y1 := real r.max.y;
-	a := real rtl * f;
-	bb := real rtr * f;
-	c := real rbr * f;
-	d := real rbl * f;
-	p.moveto(x0 + a, y0);
-	p.lineto(x1 - bb, y0);
-	if(bb > 0.0)
-		p.curveto(x1 - bb + bb*K, y0, x1, y0 + bb - bb*K, x1, y0 + bb);
-	p.lineto(x1, y1 - c);
-	if(c > 0.0)
-		p.curveto(x1, y1 - c + c*K, x1 - c + c*K, y1, x1 - c, y1);
-	p.lineto(x0 + d, y1);
-	if(d > 0.0)
-		p.curveto(x0 + d - d*K, y1, x0, y1 - d + d*K, x0, y1 - d);
-	p.lineto(x0, y0 + a);
-	if(a > 0.0)
-		p.curveto(x0, y0 + a - a*K, x0 + a - a*K, y0, x0 + a, y0);
-	p.close();
-	return p;
+	return rrectv(r, array[] of {real rtl, real rtr, real rbr, real rbl, real rtl, real rtr, real rbr, real rbl});
 }
 
 nz1(x: int): int
@@ -31554,23 +32959,128 @@ paintborders(dst: ref Image, b: ref Box, r: Rect)
 	st := b.st;
 	if(paintborderimage(dst, b, r))
 		return;
-	if(b.bt == 0 && b.br == 0 && b.bb == 0 && b.bl == 0)
+	if(b.bt == 0 && b.br == 0 && b.bb == 0 && b.bl == 0 && len st.bshape != 2)
 		return;
 	c := onesolid(b);
 	if(b.bt == b.br && b.bt == b.bb && b.bt == b.bl && st.bct == st.bcr && st.bct == st.bcb && st.bct == st.bcl)
 		c = st.bct;	# (uniform, in any style: as a solid one)
+	if(st.bshape != nil) {
+		i := bshapeside(st);
+		c = (array[] of {st.bct, st.bcr, st.bcb, st.bcl})[i];
+		if((array[] of {b.bt, b.br, b.bb, b.bl})[i] == 0 && len st.bshape == 1)
+			return;
+		if(len st.bshape == 1) {
+			if(!visible(c))
+				return;
+			bsbox = b;
+			rr := shapebox(b, r, st.bshape[0].box);
+			o := shape->outline(st.bshape[0], real rr.dx(), real rr.dy());
+			if(o == nil)
+				return;
+			w := real (array[] of {b.bt, b.br, b.bb, b.bl})[i];
+			p := Path.new();
+			outlinepath(p, o.map(array[] of {1.0, 0.0, 0.0, 1.0, real rr.min.x, real rr.min.y}));
+			dst.strokepath(p, w, Draw->Capbutt, Draw->Joinmiter, colorimg(c), (0, 0));
+			return;
+		}
+	}
 	if(hasradius(b) && c != 0) {
 		# a rounded border of one colour: outer path minus inner path,
 		# the inner corners' radii less the widths beside them
-		(rtl, rtr, rbr, rbl) := radii(b);
-		p := rrect(r, rtl, rtr, rbr, rbl);
+		q := fitradii(radii(b), r.dx(), r.dy());
+		p := rrectv(r, q);
 		irect := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+		if(len q >= Nshaped && rectok(irect)) {
+			# (the inner one may cross the outer)
+			(mr, ok) := dst.clipr.clip(bshapebounds(b, r));
+			if(!ok || !visible(c) || !rectok(mr))
+				return;
+			m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
+			if(m == nil)
+				return;
+			m.fillpath(p, 1, display.white, (0, 0));
+			m.fillpath(rrectv(irect, innerradii(q, b.bl, b.bt, b.br, b.bb)), 1, display.black, (0, 0));
+			dst.draw(mr, colorimg(c), m, mr.min);
+			return;
+		}
 		if(rectok(irect))
-			addrrect(p, irect, nz(rtl - max(b.bt, b.bl)), nz(rtr - max(b.bt, b.br)), nz(rbr - max(b.bb, b.br)), nz(rbl - max(b.bb, b.bl)));
+			addrrectv(p, irect, innerradii(q, b.bl, b.bt, b.br, b.bb));
 		if(visible(c))
 			dst.fillpath(p, 1, colorimg(c), (0, 0));
 		return;
 	}
+	if(hasradius(b) && st.bshape == nil) {
+		roundedsides(dst, b, r);
+		return;
+	}
+	squaresides(dst, b, r);
+}
+
+# borders not all of one colour and solid, round their corners: the
+# sides as they are square, through what is between the two curves
+roundedsides(dst: ref Image, b: ref Box, r: Rect)
+{
+	st := b.st;
+	q := fitradii(radii(b), r.dx(), r.dy());
+	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
+	(mr, ok) := dst.clipr.clip(r);
+	if(!ok || !rectok(mr))
+		return;
+	m := display.newimage(mr, Draw->GREY8, 0, Draw->Black);
+	layer := display.newimage(mr, Draw->RGBA32, 0, Draw->Transparent);
+	if(m == nil || layer == nil) {
+		squaresides(dst, b, r);
+		return;
+	}
+	m.fillpath(rrectv(r, q), 1, display.white, (0, 0));
+	iq := innerradii(q, b.bl, b.bt, b.br, b.bb);
+	if(rectok(pr))
+		m.fillpath(rrectv(pr, iq), 1, display.black, (0, 0));
+	if(st.bst == Style->Bdouble && st.bsr == Style->Bdouble && st.bsb == Style->Bdouble && st.bsl == Style->Bdouble) {
+		# two lines, a third of the width each
+		(l, t, ri, bo) := ((b.bl + 1)/3, (b.bt + 1)/3, (b.br + 1)/3, (b.bb + 1)/3);
+		m.fillpath(rrectv(Rect((r.min.x + l, r.min.y + t), (r.max.x - ri, r.max.y - bo)), innerradii(q, l, t, ri, bo)), 1, display.black, (0, 0));
+		(l, t, ri, bo) = (b.bl - l, b.bt - t, b.br - ri, b.bb - bo);
+		m.fillpath(rrectv(Rect((r.min.x + l, r.min.y + t), (r.max.x - ri, r.max.y - bo)), innerradii(q, l, t, ri, bo)), 1, display.white, (0, 0));
+		if(rectok(pr))
+			m.fillpath(rrectv(pr, iq), 1, display.black, (0, 0));
+		s := ref *st;
+		s.bst = s.bsr = s.bsb = s.bsl = Style->Bsolid;
+		b.st = s;
+	}
+	# the sides as wide as the inner curves reach, along the same diagonals
+	(ol, ot, orr, ob) := (b.bl, b.bt, b.br, b.bb);
+	if(plainsides(b.st) && len iq == 8 && isround(iq)) {
+		k := 1e9;
+		if(ol + orr > 0)
+			k = real r.dx() / real (ol + orr);
+		if(ot + ob > 0)
+			k = minf(k, real r.dy() / real (ot + ob));
+		if(k > 1.0 && k < 1e9)
+			(b.bl, b.bt, b.br, b.bb) = (int (real ol*k), int (real ot*k), int (real orr*k), int (real ob*k));
+	}
+	squaresides(layer, b, r);
+	(b.bl, b.bt, b.br, b.bb) = (ol, ot, orr, ob);
+	b.st = st;
+	dst.draw(mr, layer, m, mr.min);
+}
+
+plainsides(st: ref St): int
+{
+	s := array[] of {st.bst, st.bsr, st.bsb, st.bsl};
+	for(i := 0; i < 4; i++)
+		case s[i] {
+		Style->Bsolid or Style->Bnone or Style->Bhidden or Style->Binset or Style->Boutset =>
+			;
+		* =>
+			return 0;
+		}
+	return 1;
+}
+
+squaresides(dst: ref Image, b: ref Box, r: Rect)
+{
+	st := b.st;
 	# solid sides are trapezoids, meeting their neighbours on the
 	# diagonal through each corner (CSS Backgrounds 3 §4.4): that is
 	# what makes a border's corners, and border triangles, look right
@@ -32138,13 +33648,23 @@ bgurls(st: ref St): list of string
 		if(st.bg[i].img != nil && (u := bgurl(st.bg[i].img)) != nil)
 			r = u :: r;
 	for(i = 0; i < len st.mask; i++)
-		if(st.mask[i].img != nil && (mu := bgurl(st.mask[i].img)) != nil)
+		if(st.mask[i].img != nil && (mu := bgurl(st.mask[i].img)) != nil && mu[0] != '#')
 			r = mu :: r;
 	if(st.listimage != nil && (lu := bgurl(st.listimage)) != nil)
 		r = lu :: r;
 	if(st.bimage != nil && st.bimage.src != nil && (bu := bgurl(st.bimage.src)) != nil)
 		r = bu :: r;
+	if((su := shapeurl(st)) != nil)
+		r = su :: r;
 	return r;
+}
+
+# the image whose shape lines run beside, if st has one
+shapeurl(st: ref St): string
+{
+	if(st == nil || st.shapeout == nil || st.shapeout.kind != Style->SHimage || st.float == Style->Fnone)
+		return nil;
+	return bgurl(st.shapeout.img);
 }
 
 paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
@@ -32184,6 +33704,8 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 			}
 	}
 	clip := bgcliprect(b, r, bg.clip, bg.attlocal);	# background-clip
+	if(bg.clip == Style->BOXnone || b.st.bshape != nil && bg.clip != Style->BOXpadding && bg.clip != Style->BOXcontent)
+		clip = dst.r;	# mask-clip: no-clip
 	if(oncanvas)
 		clip = viewport;	# the root's background covers the canvas
 	aw := area.dx();
@@ -33650,9 +35172,7 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		if(hasradius(b)) {
 			# clipped to the content box's curve: the corners' radii
 			# less the border and padding (Backgrounds 3 §5.3)
-			(rtl, rtr, rbr, rbl) := radii(b);
-			path := rrect(cr, innerradius(rtl, b.bl + b.pl, b.bt + b.pt), innerradius(rtr, b.br + b.pr, b.bt + b.pt),
-				innerradius(rbr, b.br + b.pr, b.bb + b.pb), innerradius(rbl, b.bl + b.pl, b.bb + b.pb));
+			path := rrectv(cr, innerradii(fitradii(radii(b), b.w, b.h), b.bl + b.pl, b.bt + b.pt, b.br + b.pr, b.bb + b.pb));
 			roundeddraw(dst, vis, img, sp, path);
 		} else
 			dst.draw(vis, img, nil, sp);
@@ -33745,7 +35265,7 @@ svgext(b: ref Box): (int, int)
 		return (0, 0);
 	for(a := nd.attrs; a != nil; a = tl a)
 		case (hd a).t0 {
-		"viewBox" or "width" or "height" =>
+		"preserveAspectRatio" =>
 			return (0, 0);
 		}
 	st := b.st;
@@ -34890,11 +36410,12 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 	if(st.translated && st.tfs == nil)	# drawn moved, so clicked moved (a drawer off-screen by translateX(-100%))
 		o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
-	if(st.clipinset != nil) {
-		ins := st.clipinset;
-		cr := Rect((r.min.x + ir(ins[3].resolve(real b.w)), r.min.y + ir(ins[0].resolve(real b.h))),
-			(r.max.x - ir(ins[1].resolve(real b.w)), r.max.y - ir(ins[2].resolve(real b.h))));
-		clip = intersect(clip, cr);
+	if(st.clip != nil) {
+		(cr, isr) := clippedto(b, r);
+		if(isr)
+			clip = intersect(clip, cr);
+		else if((co := clipoutline(b, r)) != nil && !shape->inside(co.flat(), real p.x + 0.5, real p.y + 0.5, st.clip.wind))
+			return (0, nil);
 	}
 	if(!p.in(clip))
 		return (0, nil);

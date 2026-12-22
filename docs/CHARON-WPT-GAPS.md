@@ -2,17 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 17201 of 17792. Of the 591 it fails, 366 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 4 | 4 |
+| Not looked into yet (Chromium passes) | 256 | 256 |
 | Features Charon lacks | 50 | 47 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 3 | 3 |
-| Sub-pixel placement (held) | 27 | 27 |
+| Sub-pixel placement (held) | 26 | 26 |
 | Cannot pass with the tests beside them | 14 | 14 |
-| Failing in Chromium too | 199 | 0 |
+| Failing in Chromium too | 222 | 0 |
 
 ## Bugs, known
 
@@ -23,6 +24,266 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
+
+## Not looked into yet (Chromium passes)
+
+- Not looked into yet (256)
+  - **C** `css/css-borders/border-image-color-scheme.html`
+  - **C** `css/css-borders/border-image-slice-005.htm`
+  - **C** `css/css-borders/border-image-slice-007.htm`
+  - **C** `css/css-borders/border-radius-clip-002.htm`
+  - **C** `css/css-borders/border-radius-greater-than-width.html`
+  - **C** `css/css-borders/border-shape/border-shape-clips-background.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-auto-forms.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-auto-with-border.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-auto.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-with-border-ellipse.html`
+  - **C** `css/css-borders/border-shape/border-shape-polygon-miter-limit.html`
+  - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
+  - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-backdrop-filter-overflow.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-backdrop-filter.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-iframe-border.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-001.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-opposite-scale-convex-inert.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave-outset.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-convex-outset.html`
+  - **C** `css/css-counter-styles/cjk-ideographic/counter-cjk-ideographic-extended-range.optional.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/descriptor-pad.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-001.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-002.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-003.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/fallbacks-in-shadow-dom.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/name-case-sensitivity.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/override-in-shadow-dom.html`
+  - **C** `css/css-counter-styles/counter-style-at-rule/system-extends-invalid.html`
+  - **C** `css/css-counter-styles/counter-suffix.html`
+  - **C** `css/css-counter-styles/hebrew/counter-hebrew-nested.html`
+  - **C** `css/css-counter-styles/korean-hangul-formal/counter-korean-hangul-formal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/korean-hangul-formal/css3-counter-styles-054.html`
+  - **C** `css/css-counter-styles/korean-hanja-formal/counter-korean-hanja-formal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/korean-hanja-formal/css3-counter-styles-064.html`
+  - **C** `css/css-counter-styles/korean-hanja-informal/css3-counter-styles-059.html`
+  - **C** `css/css-counter-styles/simp-chinese-formal/counter-simp-chinese-formal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/simp-chinese-formal/counter-simp-chinese-formal.html`
+  - **C** `css/css-counter-styles/simp-chinese-informal/counter-simp-chinese-informal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/simp-chinese-informal/counter-simp-chinese-informal.html`
+  - **C** `css/css-counter-styles/trad-chinese-formal/counter-trad-chinese-formal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/trad-chinese-formal/counter-trad-chinese-formal.html`
+  - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal-extended-range.optional.html`
+  - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal.html`
+  - **C** `css/css-masking/animations/clip-path-interpolation-shape-arc-direction-agnostic-radius.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-inherit.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-non-keyframe-timing-function.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-retarget.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-duration-animation-finish.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-path-interpolation-with-zoom.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-shape-interpolation-with-zoom.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-shape-transition-with-zoom.html`
+  - **C** `css/css-masking/clip-path/animations/clip-path-transition-allow-discrete.html`
+  - **C** `css/css-masking/clip-path/clip-path-descendant-text-mutated-001.html`
+  - **C** `css/css-masking/clip-path/clip-path-document-element-will-change.html`
+  - **C** `css/css-masking/clip-path/clip-path-document-element.html`
+  - **C** `css/css-masking/clip-path/clip-path-fillBox-1b.html`
+  - **C** `css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-001.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-002.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-003.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-006.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-007.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-008.html`
+  - **C** `css/css-masking/clip-path/clip-path-inline-010.html`
+  - **C** `css/css-masking/clip-path/clip-path-nested-clippath-zoom.html`
+  - **C** `css/css-masking/clip-path/clip-path-path-with-zoom-001.html`
+  - **C** `css/css-masking/clip-path/clip-path-path-with-zoom-002.html`
+  - **C** `css/css-masking/clip-path/clip-path-polygon-014.html`
+  - **C** `css/css-masking/clip-path/clip-path-reference-box-004.html`
+  - **C** `css/css-masking/clip-path/clip-path-reference-restore.html`
+  - **C** `css/css-masking/clip-path/clip-path-shape-007.html`
+  - **C** `css/css-masking/clip-path/clip-path-shape-010.html`
+  - **C** `css/css-masking/clip-path/clip-path-shape-foreignobject-non-zero-xy.html`
+  - **C** `css/css-masking/clip-path/clip-path-strokeBox-1c.html`
+  - **C** `css/css-masking/clip-path/clip-path-svg-text-backdrop-filter.html`
+  - **C** `css/css-masking/clip-path/clip-path-svg-text-font-loading.html`
+  - **C** `css/css-masking/clip-path/clip-path-transform-mutated-001.html`
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-data-uri-svg-element.html`
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html`
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-external-svg-element.html`
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-external.html`
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-svg-foreignobject-zoomed.html`
+  - **C** `css/css-masking/clip-path/clip-path-viewBox-1d.html`
+  - **C** `css/css-masking/clip-path/clip-path-with-transform-and-zoom.html`
+  - **C** `css/css-masking/clip-path/reference-mutated.html`
+  - **C** `css/css-masking/clip/clip-fixed-pos-transform-descendant-001.html`
+  - **C** `css/css-masking/clip/clip-rect-scroll.html`
+  - **C** `css/css-masking/mask-image/backdrop-filter-good-and-bad-mask-image.html`
+  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-multi-layer-while-loading.tentative.html`
+  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html`
+  - **C** `css/css-masking/mask-image/bad-mask-image-svg.html`
+  - **C** `css/css-masking/mask-image/mask-clip-2.html`
+  - **C** `css/css-masking/mask-image/mask-clip-4.html`
+  - **C** `css/css-masking/mask-image/mask-clip-5.html`
+  - **C** `css/css-masking/mask-image/mask-clip-6.html`
+  - **C** `css/css-masking/mask-image/mask-clip-7.html`
+  - **C** `css/css-masking/mask-image/mask-composite-2d.html`
+  - **C** `css/css-masking/mask-image/mask-image-1c.html`
+  - **C** `css/css-masking/mask-image/mask-image-3i.html`
+  - **C** `css/css-masking/mask-image/mask-image-6.html`
+  - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
+  - **C** `css/css-masking/mask-image/mask-image-ib-split-2.html`
+  - **C** `css/css-masking/mask-image/mask-image-ib-split.html`
+  - **C** `css/css-masking/mask-image/mask-image-inline-sliced-1.html`
+  - **C** `css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html`
+  - **C** `css/css-masking/mask-image/mask-image-svg-foreignobject-zoomed.html`
+  - **C** `css/css-masking/mask-image/mask-image-svg-gradient-zoomed.html`
+  - **C** `css/css-masking/mask-image/mask-image-url-local-mask-mutated.html`
+  - **C** `css/css-masking/mask-image/mask-image-url-remote-mask.html`
+  - **C** `css/css-masking/mask-image/mask-mode-a.html`
+  - **C** `css/css-masking/mask-image/mask-mode-b.html`
+  - **C** `css/css-masking/mask-image/mask-mode-c.html`
+  - **C** `css/css-masking/mask-image/mask-mode-d.html`
+  - **C** `css/css-masking/mask-image/mask-mode-e.html`
+  - **C** `css/css-masking/mask-image/mask-mode-luminance-with-mask-size.html`
+  - **C** `css/css-masking/mask-image/mask-mode-to-mask-type-svg.html`
+  - **C** `css/css-masking/mask-image/mask-mode-to-mask-type.html`
+  - **C** `css/css-masking/mask-image/mask-origin-3.html`
+  - **C** `css/css-masking/mask-image/mask-position-1a-svg.html`
+  - **C** `css/css-masking/mask-image/mask-position-8.html`
+  - **C** `css/css-masking/mask-image/mask-repeat-1-svg.html`
+  - **C** `css/css-masking/mask-image/mask-repeat-2-svg.html`
+  - **C** `css/css-masking/mask-image/mask-repeat-3-svg.html`
+  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-circle.html`
+  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-inset.html`
+  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-rect.html`
+  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-xywh.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-001.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-002.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-003.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-004.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-005.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-006.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-007.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-008.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-009.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-010.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-011.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-012.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-content-box-border-radius-001.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-content-box-border-radius-002.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-001.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-002.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-003.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-004.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-005.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-007.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-008.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-padding-box-border-radius-001.html`
+  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-padding-box-border-radius-002.html`
+  - **C** `css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-008.html`
+  - **C** `css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-014.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-034.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-036.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-037.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-038.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-042.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-043.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-044.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-048.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-049.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-050.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-051.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-052.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-053.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-054.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-055.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-034.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-036.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-037.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-038.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-039.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-046.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-047.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-048.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-049.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-050.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-051.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-053.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-020.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-021.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-022.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-023.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-024.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-025.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-026.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-027.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-020.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-021.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-022.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-023.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-024.html`
+  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-025.html`
+  - **C** `css/css-transforms/animation/rotate-transform-equivalent.html`
+  - **C** `css/css-transforms/animation/transform-additive-animation.html`
+  - **C** `css/css-transforms/animation/transform-interpolation-matrix.html`
+  - **C** `css/css-transforms/backface-visibility-hidden-004.html`
+  - **C** `css/css-transforms/css-skew-002.html`
+  - **C** `css/css-transforms/css-transforms-transformlist.html`
+  - **C** `css/css-transforms/gradientTransform/svg-gradientTransform-combination-001.html`
+  - **C** `css/css-transforms/group/svg-transform-nested-008.html`
+  - **C** `css/css-transforms/huge-length-tiny-scale.html`
+  - **C** `css/css-transforms/perspective-svg-child-001.html`
+  - **C** `css/css-transforms/perspective-svg-child-002.html`
+  - **C** `css/css-transforms/preserve-3d-flat-grouping-properties-containing-block-inline.tentative.html`
+  - **C** `css/css-transforms/rotate_45deg.html`
+  - **C** `css/css-transforms/rotate_y_45deg.html`
+  - **C** `css/css-transforms/scale-animation-with-var-001.html`
+  - **C** `css/css-transforms/transform-box/fill-box-mutation-002.html`
+  - **C** `css/css-transforms/transform-box/stroke-box-mutation-003.html`
+  - **C** `css/css-transforms/transform-box/stroke-box-mutation-004.html`
+  - **C** `css/css-transforms/transform-box/svgbox-stroke-box-003.html`
+  - **C** `css/css-transforms/transform-box/svgbox-stroke-box-004.html`
+  - **C** `css/css-transforms/transform-box/view-box-mutation-002.html`
+  - **C** `css/css-transforms/transform-box/view-box-mutation-003.html`
+  - **C** `css/css-transforms/transform-compound-001.html`
+  - **C** `css/css-transforms/transform-fixed-bg-008.tentative.html`
+  - **C** `css/css-transforms/transform-iframe-scroll-position.html`
+  - **C** `css/css-transforms/transform3d-backface-visibility-006.html`
+  - **C** `css/css-transforms/transform3d-preserve3d-006.html`
+  - **C** `css/css-transforms/transform3d-preserve3d-007.html`
+  - **C** `css/css-transforms/transform3d-preserve3d-008.html`
+  - **C** `css/css-transforms/transform3d-preserve3d-009.html`
+  - **C** `css/css-transforms/transforms-skewX.html`
+  - **C** `css/css-transforms/transforms-skewY.html`
+  - **C** `css/css-transforms/ttwf-transform-skewx-001.html`
+  - **C** `css/css-transforms/ttwf-transform-skewy-001.html`
+  - **C** `css/css-ui/caret-color-block-shape-text-color-001.html`
+  - **C** `css/css-ui/caret-color-block-shape-text-color-002.html`
+  - **C** `css/css-ui/caret-color-block-shape-text-color-003.html`
+  - **C** `css/css-ui/caret-color-block-shape-text-color-005.html`
+  - **C** `css/css-ui/caret-eol-001.html`
+  - **C** `css/css-ui/caret-eol-002.html`
+  - **C** `css/css-ui/caret-shape-block-002.html`
+  - **C** `css/css-ui/caret-shape-block-color-001.html`
+  - **C** `css/css-ui/caret-shape-block-color-002.tentative.html`
+  - **C** `css/css-ui/caret-shape-block-color-003.tentative.html`
+  - **C** `css/css-ui/caret-shape-block-color-004.tentative.html`
+  - **C** `css/css-ui/caret-shape-block-empty-001.html`
+  - **C** `css/css-ui/caret-shape-block-empty-002.html`
+  - **C** `css/css-ui/caret-shape-block-fallback-001.html`
+  - **C** `css/css-ui/caret-shape-block-zoom.html`
+  - **C** `css/css-ui/caret-shape-underscore-001.html`
+  - **C** `css/css-ui/caret-shape-underscore-empty-001.html`
+  - **C** `css/css-ui/outline-with-padding-001.html`
+  - **C** `css/css-ui/transparent-accent-color-001.html`
+  - **C** `css/css-ui/transparent-accent-color-002.html`
 
 ## Features Charon lacks
 
@@ -140,8 +401,6 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
   - **C** `css/css-backgrounds/box-shadow-radius-000.html`
 - A box between pixels, its gradient to its painted edge (1)
   - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
-- A rounded content-box clip's curve, anti-aliased differently (1)
-  - **C** `css/css-backgrounds/background-rounded-image-clip-001.html`
 - A stroke of a fraction of a pixel (1)
   - **C** `css/css-text/text-stroke-width-subpixel.html`
 - An item centred in an odd room, half a pixel rounded the other way (2)
@@ -205,7 +464,7 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (199)
+- Fails in Chrome and Edge too; not looked into (222)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -248,10 +507,25 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
   - `css/CSS2/visudet/inline-block-baseline-006.xht`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-6.html`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html`
-  - `css/css-backgrounds/background-clip/clip-border-area-complex-color.html`
   - `css/css-backgrounds/background-origin/origin-padding-box_with_radius.html`
+  - `css/css-borders/corner-shape/corner-shape-box-shadow-spread-bevel.html`
+  - `css/css-borders/corner-shape/corner-shape-box-shadow-spread-elliptical.html`
+  - `css/css-borders/corner-shape/inner-corner-intersection001.html`
+  - `css/css-borders/corner-shape/inner-corner-intersection002.html`
+  - `css/css-borders/corner-shape/inner-corner-intersection003.html`
+  - `css/css-borders/tentative/border-radius-side-shorthands/border-radius-side-shorthands-001.html`
+  - `css/css-borders/tentative/border-radius-side-shorthands/border-radius-side-shorthands-002.html`
   - `css/css-color/at-color-profile-001.html`
   - `css/css-color/color-layers-no-blend-mode.html`
+  - `css/css-counter-styles/counter-style-at-rule/disclosure-styles.html`
+  - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended-range.optional.html`
+  - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended.html`
+  - `css/css-counter-styles/japanese-informal/counter-japanese-informal-extended-range.optional.html`
+  - `css/css-counter-styles/japanese-informal/counter-japanese-informal-extended.html`
+  - `css/css-counter-styles/korean-hangul-formal/counter-korean-hangul-formal-extended.html`
+  - `css/css-counter-styles/korean-hanja-formal/counter-korean-hanja-formal-extended.html`
+  - `css/css-counter-styles/korean-hanja-informal/counter-korean-hanja-informal-extended-range.optional.html`
+  - `css/css-counter-styles/korean-hanja-informal/counter-korean-hanja-informal-extended.html`
   - `css/css-display/display-contents-text-line-height.html`
   - `css/css-display/run-in/run-in-breaking-002.xht`
   - `css/css-display/run-in/run-in-contains-inline-004.xht`
@@ -324,6 +598,8 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
   - `css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html`
   - `css/css-lists/counter-list-item-2.html`
   - `css/css-lists/marker-counter.html`
+  - `css/css-masking/clip-path/clip-path-element-userSpaceOnUse-003.html`
+  - `css/css-masking/clip-path/clip-path-element-userSpaceOnUse-004.html`
   - `css/css-overflow/line-clamp/block-ellipsis-030.html`
   - `css/css-overflow/line-clamp/block-ellipsis-bidi-004.html`
   - `css/css-overflow/line-clamp/line-clamp-auto-045.html`
@@ -399,6 +675,12 @@ Charon passes 14574 of 14887. Of the 313 it fails, 111 pass in Chrome or Edge (*
   - `css/css-text/word-space-transform/word-space-transform-019.html`
   - `css/css-text/word-space-transform/word-space-transform-030.html`
   - `css/css-text/word-spacing/word-spacing-combining-mark-002.html`
+  - `css/css-transforms/animation/translate-animation-on-svg.html`
+  - `css/css-transforms/backface-visibility-hidden-003.html`
+  - `css/css-transforms/css-transform-inherit-rotate.html`
+  - `css/css-transforms/css-transform-scale-001-manual.html`
+  - `css/css-transforms/transform-box/svgbox-stroke-box-005.html`
+  - `css/css-ui/caret-eol-004.tentative.html`
   - `css/css-values/attr-namespace-case-sensitivity.xhtml`
   - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`

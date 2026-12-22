@@ -13,6 +13,8 @@ TARG=\
 	wordbreak.dis\
 	hyphen.dis\
 	cssom.dis\
+	counter.dis\
+	shape.dis\
 	originfs.dis\
 
 MODULES=
@@ -34,6 +36,8 @@ SYSMODULES=\
 	web/wordbreak.m\
 	web/hyphen.m\
 	web/cssom.m\
+	web/counter.m\
+	web/shape.m\
 	web/originfs.m\
 	styx.m\
 	styxservers.m\

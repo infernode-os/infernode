@@ -29,6 +29,8 @@ include "web/css.m";
 	Tok, Decl, Rule, Sel, Simple, Sheet: import css;
 	Kident, Kfunction, Katkeyword, Khash, Kstring, Kurl, Kdelim, Knumber,
 	Kpercent, Kdimension, Kws, Kcolon, Ksemicolon, Kcomma, Kblock: import Css;
+include "web/counter.m";
+	cstyles: Counter;
 include "web/style.m";
 
 uasheet: ref Sheet;
@@ -52,9 +54,11 @@ init(): string
 	math = load Math Math->PATH;
 	dom = load Dom Dom->PATH;
 	css = load Css Css->PATH;
-	if(dom == nil || css == nil || math == nil)
+	cstyles = load Counter Counter->PATH;
+	if(dom == nil || css == nil || math == nil || cstyles == nil)
 		return sys->sprint("cannot load modules: %r");
 	css->init();
+	cstyles->init(css);
 	f := bufio->open(UACSS, Bufio->OREAD);
 	if(f == nil)
 		return sys->sprint("cannot open %s: %r", UACSS);
@@ -281,10 +285,9 @@ Ix: adt {
 
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
-	csalias = nil;
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -473,8 +476,11 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
 					ix.idx.keyframes = kf :: ix.idx.keyframes;
-			if(r.name == "counter-style")
-				counterstyle(r.prelude, r.block);
+			if(r.name == "counter-style") {
+				if(ix.idx.counters == nil)
+					ix.idx.counters = ref Counters(nil);
+				ix.idx.counters.l = (r.prelude, r.block) :: ix.idx.counters.l;	# the last first
+			}
 			if(r.name == "property" && origin == Author && (pr := property(r.prelude, r.block)) != nil)
 				ix.idx.props = pr :: ix.idx.props;
 			if(r.name == "namespace")
@@ -647,45 +653,73 @@ nsattr(p, local: string): (int, string)
 	return (0, nil);
 }
 
-# @counter-style name { system: extends other; ... }: of its
-# descriptors only the style it extends, which it is drawn as
-# (content-property/marker-text-matches-disc)
-csalias: list of (string, string);
+curcounters: ref Counters;
 
-counterstyle(prelude, blk: array of ref Tok)
+usecounters(c: ref Counters)
 {
-	p := trim(prelude);
-	if(len p != 1 || p[0].kind != Kident)
+	if(c == curcounters)
 		return;
-	for(i := 0; i < len blk; i++) {
-		if(blk[i].kind != Kident || lower(blk[i].s) != "system")
-			continue;
-		j := i + 1;
-		while(j < len blk && blk[j].kind == Kws)
-			j++;
-		if(j >= len blk || blk[j].kind != Kcolon)
-			continue;
-		x: list of string;
-		for(j++; j < len blk && blk[j].kind != Ksemicolon; j++)
-			if(blk[j].kind == Kident)
-				x = lower(blk[j].s) :: x;
-		if(len x == 2 && hd tl x == "extends")
-			csalias = (lower(p[0].s), hd x) :: csalias;
-	}
+	curcounters = c;
+	cstyles->reset();
+	if(c == nil)
+		return;
+	l: list of (array of ref Tok, array of ref Tok);
+	for(r := c.l; r != nil; r = tl r)
+		l = hd r :: l;
+	for(; l != nil; l = tl l)
+		cstyles->define((hd l).t0, wholecalcs((hd l).t1));
 }
 
-csresolve(nm: string): string
+# an @counter-style's block with its calculations worked out: integers,
+# none negative where that is not allowed (descriptor-calc,
+# negative-calc-to-non-negative-integer)
+wholecalcs(v: array of ref Tok): array of ref Tok
 {
-	for(n := 0; n < 8; n++) {
-		l := csalias;
-		for(; l != nil; l = tl l)
-			if((hd l).t0 == nm)
-				break;
-		if(l == nil)
-			break;
-		nm = (hd l).t1;
+	r := v;
+	nm := "";
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kident && i+1 < len v && v[i+1].kind == Kcolon)
+			nm = lower(v[i].s);
+		if(v[i].kind != Kfunction || lower(v[i].s) == "symbols")
+			continue;
+		(ok, n) := wholenum(v[i:i+1]);
+		if(!ok)
+			continue;
+		if(n < 0 && (nm == "pad" || nm == "additive-symbols"))
+			n = 0;
+		if(r == v) {
+			r = array[len v] of ref Tok;
+			r[0:] = v;
+		}
+		t := ref *v[i];
+		(t.kind, t.s, t.n, t.flag, t.kids) = (Knumber, "", real n, 1, nil);
+		r[i] = t;
 	}
-	return nm;
+	return r;
+}
+
+# a counter's value in a counter style, alone and as a list's marker
+counterrep(name: string, v: int): string
+{
+	return cstyles->represent(name, v);
+}
+
+markertext(name: string, v: int): string
+{
+	if(len name > 0 && name[0] == '"')
+		return name[1:];
+	return cstyles->marker(name, v);
+}
+
+# what counter() or list-style-type names: a style or symbols(); nil
+# for neither
+counterstyle(t: ref Tok): string
+{
+	if(t.kind == Kident)
+		return cstyles->canon(t.s);
+	if(t.kind == Kfunction && lower(t.s) == "symbols")
+		return cstyles->symbols(t.kids);
+	return nil;
 }
 
 # ---- animations (CSS Animations 1, Web Animations 1 §4) ----
@@ -784,7 +818,7 @@ keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref 
 
 # The declarations an element's animations give it now, each a Md
 # above the normal declarations.
-animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow: string): list of ref Md
+animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow, xat: string): list of ref Md
 {
 	anims := animations(mds, st);
 	# a script's animations (Element.animate, dom.js), after the
@@ -828,6 +862,16 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow: st
 			now = real xnow;	# begun after the moment asked for: as it was when its script last said
 		if(a.paused)
 			now = 0.0;	# paused from the start: its current time stays 0
+		if(xat != nil && !a.script) {
+			# what a script did with the style sheet's: cancelled it, or
+			# put it at a time (ms from its start)
+			(nil, al) := sys->tokenize(xat, " ");
+			if(hd al == a.name) {
+				if(hd tl al == "off")
+					continue;
+				now = real hd tl al / 1000.0;
+			}
+		}
 		(on, p, before) := animsample(a, now);
 		if(!on)
 			continue;
@@ -943,7 +987,7 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
 			continue;
 		}
 		(nil, p, before) := animsample(a, elapsed);
-		if((v := interpolate(t.src, t.dst, easing(t.tf, p, before))) != nil)
+		if((v := interprop(t.prop, t.src, t.dst, easing(t.tf, p, before))) != nil)
 			out = ref Md(399, 0, order++, ref Decl(pn, v, 0), 0) :: out;
 	}
 	return out;
@@ -1181,7 +1225,7 @@ animvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p:
 	q = easing(tf, q, before);
 	if(vals[i] == nil || vals[i+1] == nil)
 		return nil;
-	return interpolate(vals[i], vals[i+1], q);
+	return interprop(pn, vals[i], vals[i+1], q);
 }
 
 # what the cascade gives longhand pn without animations, or its
@@ -1208,6 +1252,8 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 				r = css->tokenize("transparent");
 			else
 				r = css->tokenize("currentcolor");
+		"transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" =>
+			r = css->tokenize("none");
 		* =>
 			r = css->tokenize("initial");
 		}
@@ -1672,6 +1718,417 @@ interpolate(a, b: array of ref Tok, q: real): array of ref Tok
 	return b;
 }
 
+# interpolate for property pn: transforms and shapes have ways of their own
+interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
+{
+	if(a == nil || b == nil)
+		return nil;
+	if(iswide(a) != nil || iswide(b) != nil || css->tostring(a) == css->tostring(b))
+		return interpolate(a, b, q);
+	(x, y) := (nows(a), nows(b));
+	r: array of ref Tok;
+	case pn {
+	"transform" =>
+		r = mixtransforms(x, y, q);
+	"rotate" =>
+		r = mixrotates(x, y, q);
+	"corner-top-left-shape" or "corner-top-right-shape" or "corner-bottom-right-shape" or "corner-bottom-left-shape" =>
+		r = mixcorner(x, y, q);
+	"translate" or "scale" =>
+		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+		if(pn == "scale")
+			zero = ref Tok(Knumber, nil, 1.0, 0, nil);
+		n := len x;
+		if(len y > n)
+			n = len y;
+		r = interplist(spaced(filled(x, n, zero)), spaced(filled(y, n, zero)), q);
+	"clip-path" or "shape-outside" =>
+		if(len x != len y)
+			break;
+		m := array[len x] of ref Tok;
+		(u, v) := (m, array[len y] of ref Tok);
+		for(i := 0; i < len x; i++) {
+			u[i] = asshape(x[i]);
+			v[i] = asshape(y[i]);
+		}
+		r = interplist(u, v, q);
+	}
+	if(r != nil)
+		return r;
+	return interpolate(a, b, q);
+}
+
+# translate's and scale's values made n of them: none is zero of each,
+# one scale is x's and y's
+filled(v: array of ref Tok, n: int, zero: ref Tok): array of ref Tok
+{
+	r := array[n] of {* => zero};
+	if(len v == 1 && v[0].kind == Kident)
+		return r;
+	r[0:] = v;
+	if(len v == 1 && n > 1 && zero.kind == Knumber)
+		r[1] = v[0];
+	return r;
+}
+
+spaced(v: array of ref Tok): array of ref Tok
+{
+	if(len v < 2)
+		return v;
+	r := array[2*len v - 1] of ref Tok;
+	for(i := 0; i < len r; i++)
+		if(i & 1)
+			r[i] = ref Tok(Kws, " ", 0.0, 0, nil);
+		else
+			r[i] = v[i/2];
+	return r;
+}
+
+# Two transforms (Transforms 1 §12, 2 §13): function by function while
+# they are of one kind, a list that ends early going on with functions
+# that do nothing; from the first pair that is not, the rest of each as
+# one matrix
+mixtransforms(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	if(len a == 1 && a[0].kind == Kident)
+		a = nil;
+	if(len b == 1 && b[0].kind == Kident)
+		b = nil;
+	n := len a;
+	if(len b > n)
+		n = len b;
+	s := "";
+	for(i := 0; i < n; i++) {
+		x, y: ref Tok;
+		if(i < len a)
+			x = a[i];
+		if(i < len b)
+			y = b[i];
+		if(x != nil && x.kind != Kfunction || y != nil && y.kind != Kfunction)
+			return nil;
+		if(x == nil)
+			x = nothing(y);
+		if(y == nil)
+			y = nothing(x);
+		t := mixfn(x, y, q);
+		if(t == nil) {
+			(ra, rb) := (array[0] of ref Tok, array[0] of ref Tok);
+			if(i < len a)
+				ra = a[i:];
+			if(i < len b)
+				rb = b[i:];
+			s += sys->sprint(" -x-mix(%s, %s, %.17g)", css->tostring(ra), css->tostring(rb), q);
+			break;
+		}
+		s += " " + css->tostring(array[] of {t});
+	}
+	return trim(css->tokenize(s));
+}
+
+# the function of t's kind that does nothing
+nothing(t: ref Tok): ref Tok
+{
+	s := "translate(0px)";
+	case lower(t.s) {
+	"rotate" or "rotatex" or "rotatey" or "rotatez" or "skewx" or "skewy" or "skew" =>
+		s = lower(t.s) + "(0deg)";
+	"rotate3d" =>
+		s = "rotate3d(0, 0, 1, 0deg)";
+	"scale" or "scalex" or "scaley" or "scalez" =>
+		s = lower(t.s) + "(1)";
+	"scale3d" =>
+		s = "scale3d(1, 1, 1)";
+	"matrix" =>
+		s = "matrix(1, 0, 0, 1, 0, 0)";
+	"matrix3d" =>
+		s = "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)";
+	"perspective" =>
+		s = "perspective(none)";
+	}
+	return trim(css->tokenize(s))[0];
+}
+
+mixfn(x, y: ref Tok, q: real): ref Tok
+{
+	(f, g) := (lower(x.s), lower(y.s));
+	k: array of ref Tok;
+	if(prefix(f, "translate") && prefix(g, "translate")) {
+		k = interplist(axes(x, "0px"), axes(y, "0px"), q);
+		if(k != nil)
+			return ref Tok(Kfunction, "translate3d", 0.0, 0, k);
+	} else if(prefix(f, "scale") && prefix(g, "scale")) {
+		k = interplist(axes(x, "1"), axes(y, "1"), q);
+		if(k != nil)
+			return ref Tok(Kfunction, "scale3d", 0.0, 0, k);
+	} else if(prefix(f, "rotate") && prefix(g, "rotate")) {
+		(ok, u) := axisangle(x);
+		(ok1, v) := axisangle(y);
+		if(ok && ok1) {
+			r := slerp(u, v, q);
+			return trim(css->tokenize(sys->sprint("rotate3d(%.17g, %.17g, %.17g, %.17grad)", r[0], r[1], r[2], r[3])))[0];
+		}
+	} else if(prefix(f, "skew") && f == g) {
+		k = interplist(axes(x, "0deg"), axes(y, "0deg"), q);
+		if(k == nil)
+			return nil;
+		k = nows(k);	# x , y , z
+		if(f == "skewx")
+			k = k[0:1];
+		else if(f == "skewy")
+			k = k[2:3];
+		else
+			k = k[0:3];
+		return ref Tok(Kfunction, f, 0.0, 0, k);
+	}
+	return nil;
+}
+
+# a function's arguments as x, y and z, those it does not give d
+axes(t: ref Tok, d: string): array of ref Tok
+{
+	dt := trim(css->tokenize(d))[0];
+	r := array[5] of {* => dt};
+	r[1] = r[3] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	nm := lower(t.s);
+	k := 0;
+	case nm[len nm - 1] {
+	'y' =>	k = 2;
+	'z' =>	k = 4;
+	}
+	n := 0;
+	for(l := commas(t.kids); l != nil && k < 5; l = tl l) {
+		v := trim(hd l);
+		if(len v == 1)
+			r[k] = v[0];
+		k += 2;
+		n++;
+	}
+	if(nm == "scale" && n == 1)
+		r[2] = r[0];
+	return r;
+}
+
+# a rotate function's axis, a unit vector, and its angle
+axisangle(t: ref Tok): (int, array of real)
+{
+	r := array[] of {0.0, 0.0, 1.0, 0.0};
+	l := commas(t.kids);
+	case lower(t.s) {
+	"rotatex" =>	(r[0], r[2]) = (1.0, 0.0);
+	"rotatey" =>	(r[1], r[2]) = (1.0, 0.0);
+	"rotate3d" =>
+		for(k := 0; k < 3; k++) {
+			if(l == nil || len (v := trim(hd l)) != 1 || v[0].kind != Knumber)
+				return (0, nil);
+			r[k] = v[0].n;
+			l = tl l;
+		}
+	}
+	if(l == nil)
+		return (0, nil);
+	(ok, a) := angle(trim(hd l), nil);
+	r[3] = a;
+	return (ok, unitaxis(r));
+}
+
+unitaxis(r: array of real): array of real
+{
+	n := math->sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2]);
+	if(n == 0.0)
+		return array[] of {0.0, 0.0, 1.0, 0.0};
+	return array[] of {r[0]/n, r[1]/n, r[2]/n, r[3]};
+}
+
+# Two turns: about one axis, the angle; about two, as quaternions
+# (Transforms 2 §13)
+slerp(a, b: array of real, q: real): array of real
+{
+	if(a[3] == 0.0)
+		a = array[] of {b[0], b[1], b[2], 0.0};
+	if(b[3] == 0.0)
+		b = array[] of {a[0], a[1], a[2], 0.0};
+	d := a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+	if(d > 1.0 - 1e-6)
+		return array[] of {a[0], a[1], a[2], a[3] + (b[3] - a[3])*q};
+	x := array[4] of real;
+	y := array[4] of real;
+	for(k := 0; k < 3; k++) {
+		x[k] = a[k]*math->sin(a[3]/2.0);
+		y[k] = b[k]*math->sin(b[3]/2.0);
+	}
+	x[3] = math->cos(a[3]/2.0);
+	y[3] = math->cos(b[3]/2.0);
+	p := x[0]*y[0] + x[1]*y[1] + x[2]*y[2] + x[3]*y[3];
+	(u, v) := (1.0 - q, q);
+	if(p < 0.0) {
+		p = -p;
+		v = -v;
+	}
+	if(p < 1.0 - 1e-9) {
+		th := math->acos(p);
+		u = math->sin(th*(1.0 - q)) / math->sin(th);
+		w := math->sin(th*q) / math->sin(th);
+		if(v < 0.0 && q > 0.0)
+			w = -w;
+		v = w;
+	}
+	for(k = 0; k < 4; k++)
+		x[k] = x[k]*u + y[k]*v;
+	s := math->sqrt(x[0]*x[0] + x[1]*x[1] + x[2]*x[2]);
+	return unitaxis(array[] of {x[0], x[1], x[2], 2.0*math->atan2(s, x[3])});
+}
+
+mixrotates(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	(ok, u) := rotatevalue(a);
+	(ok1, v) := rotatevalue(b);
+	if(!ok || !ok1)
+		return nil;
+	r := slerp(u, v, q);
+	return trim(css->tokenize(sys->sprint("%.17g %.17g %.17g %.17grad", r[0], r[1], r[2], r[3])));
+}
+
+# the rotate property's value: none, or an angle and maybe an axis
+rotatevalue(x: array of ref Tok): (int, array of real)
+{
+	r := array[] of {0.0, 0.0, 1.0, 0.0};
+	n := 0;
+	for(i := 0; i < len x; i++)
+		case x[i].kind {
+		Kident =>
+			case lower(x[i].s) {
+			"none" or "z" =>	;
+			"x" =>	(r[0], r[2]) = (1.0, 0.0);
+			"y" =>	(r[1], r[2]) = (1.0, 0.0);
+			* =>	return (0, nil);
+			}
+		Knumber =>
+			if(n > 2)
+				return (0, nil);
+			r[n++] = x[i].n;
+		* =>
+			(ok, a) := angle(x[i:i+1], nil);
+			if(!ok)
+				return (0, nil);
+			r[3] = a;
+		}
+	return (1, unitaxis(r));
+}
+
+# path() as the shape() that draws it, and shape() with its fill rule
+# written: two such mix argument by argument (Shapes 2 §3.4)
+asshape(t: ref Tok): ref Tok
+{
+	if(t.kind != Kfunction)
+		return t;
+	rule := "nonzero";
+	case lower(t.s) {
+	"path" =>
+		l := commas(t.kids);
+		if(l != nil && tl l != nil) {
+			if(len (v := nows(hd l)) != 1)
+				return t;
+			rule = lower(v[0].s);
+			l = tl l;
+		}
+		if(l == nil || len (v := nows(hd l)) != 1 || v[0].kind != Kstring || !pathok(v[0].s))
+			return t;
+		return trim(css->tokenize("shape(" + rule + " " + pathcmds(v[0].s) + ")"))[0];
+	"shape" =>
+		k := nows(t.kids);
+		if(len k > 0 && k[0].kind == Kident && lower(k[0].s) == "from")
+			return trim(css->tokenize("shape(nonzero " + css->tostring(trim(t.kids)) + ")"))[0];
+	}
+	return t;
+}
+
+# path data, well formed, as shape()'s commands
+pathcmds(d: string): string
+{
+	s := "";
+	cmd := 0;
+	v := array[7] of real;
+	n := 0;
+	for(i := 0; i < len d; ) {
+		c := d[i];
+		if(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == ',') {
+			i++;
+			continue;
+		}
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			cmd = c;
+			n = 0;
+			i++;
+			if(c == 'z' || c == 'Z')
+				s += ", close";
+			continue;
+		}
+		op := cmd | 16r20;
+		j := i;
+		if(op == 'a' && (n == 3 || n == 4))
+			j++;
+		else {
+			if(d[j] == '-' || d[j] == '+')
+				j++;
+			while(j < len d && d[j] >= '0' && d[j] <= '9')
+				j++;
+			if(j < len d && d[j] == '.')
+				for(j++; j < len d && d[j] >= '0' && d[j] <= '9'; j++)
+					;
+			if(j < len d && (d[j] == 'e' || d[j] == 'E')) {
+				j++;
+				if(j < len d && (d[j] == '-' || d[j] == '+'))
+					j++;
+				while(j < len d && d[j] >= '0' && d[j] <= '9')
+					j++;
+			}
+		}
+		v[n++] = real d[i:j];
+		i = j;
+		want := 2;
+		case op {
+		'h' or 'v' =>	want = 1;
+		's' or 'q' =>	want = 4;
+		'c' =>	want = 6;
+		'a' =>	want = 7;
+		}
+		if(n < want)
+			continue;
+		n = 0;
+		how := " to ";
+		if(cmd >= 'a')
+			how = " by ";
+		case op {
+		'm' =>
+			if(s == "")
+				s = "from " + point(v, 0);
+			else
+				s += ", move" + how + point(v, 0);
+			cmd += 'l' - 'm';	# more pairs are lines
+		'l' =>	s += ", line" + how + point(v, 0);
+		'h' =>	s += ", hline" + how + sys->sprint("%.17gpx", v[0]);
+		'v' =>	s += ", vline" + how + sys->sprint("%.17gpx", v[0]);
+		't' =>	s += ", smooth" + how + point(v, 0);
+		's' =>	s += ", smooth" + how + point(v, 2) + " with " + point(v, 0);
+		'q' =>	s += ", curve" + how + point(v, 2) + " with " + point(v, 0);
+		'c' =>	s += ", curve" + how + point(v, 4) + " with " + point(v, 0) + " / " + point(v, 2);
+		'a' =>
+			(size, dir) := ("small", "ccw");
+			if(v[3] != 0.0)
+				size = "large";
+			if(v[4] != 0.0)
+				dir = "cw";
+			s += ", arc" + how + point(v, 5) + " of " + point(v, 0) + sys->sprint(" %s %s rotate %.17gdeg", dir, size, v[2]);
+		}
+	}
+	return s;
+}
+
+point(v: array of real, i: int): string
+{
+	return sys->sprint("%.17gpx %.17gpx", v[i], v[i+1]);
+}
+
 # a and b token by token, their whitespace a's
 interplist(a, b: array of ref Tok, q: real): array of ref Tok
 {
@@ -1720,7 +2177,14 @@ interp1(x, y: ref Tok, q: real): ref Tok
 				break;
 			return ref Tok(Kfunction, x.s, 0.0, 0, k);
 		}
-	Kident or Kcomma or Kdelim =>
+	Kident =>
+		# an arc's flags (Shapes 2 §3.4)
+		if(y.kind == Kident)
+			case lower(x.s) + lower(y.s) {
+			"largesmall" or "smalllarge" =>	return ref Tok(Kident, "large", 0.0, 0, nil);
+			"cwccw" or "ccwcw" =>	return ref Tok(Kident, "cw", 0.0, 0, nil);
+			}
+	Kcomma or Kdelim =>
 		;
 	}
 	if(lengthish(x) && lengthish(y)) {
@@ -2082,10 +2546,14 @@ fixurls(v: array of ref Tok, base: string): array of ref Tok
 	r := array[len v] of ref Tok;
 	for(i := 0; i < len v; i++) {
 		t := v[i];
-		if(t.kind == Kurl)
-			t = ref Tok(Kurl, resolveurl(base, t.s), 0.0, 0, nil);
+		if(t.kind == Kurl) {
+			if(t.s == nil || t.s[0] != '#')
+				t = ref Tok(Kurl, resolveurl(base, t.s), 0.0, 0, nil);
+		}
 		else if(t.kind == Kfunction && t.s == "url" && len (uk := nows(t.kids)) > 0 && uk[0].kind == Kstring) {
-			u := resolveurl(base, uk[0].s);
+			u := uk[0].s;
+			if(u == nil || u[0] != '#')	# (a fragment alone is the document's, whatever the base: Values 4 §4.5.1)
+				u = resolveurl(base, u);
 			if((m := css->reqmods(uk[1:])) != "")
 				u += m + "\u0001base=" + base;	# (the referrer: the sheet's URL)
 			t = ref Tok(Kurl, u, 0.0, 0, nil);
@@ -4641,10 +5109,11 @@ St.new(): ref St
 		nil, 0, 0, UBnormal, 0,
 		0, z, z, nil, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0,
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
-		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, nil, Ccurrent, 0, nil, ~0, 0, nil,
+		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, Ccurrent, 0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
-		0);
+		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
+		nil, nil, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = s.colrulew = dpx(3);
 	return s;
@@ -4869,9 +5338,10 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	}
 	lastenv = ref *env;	# for light-dark() in colours parsed without a context
 	setdpr(env);
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, s.idx.counters);
 	cqcomp = c;
 	curprops = s.idx.props;
+	usecounters(s.idx.counters);
 	m := matcher(d, env);
 	root := d.root();
 	if(root == 0)
@@ -5040,7 +5510,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				scopes = scopeindexes(d, f, s, env);
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
-			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
+			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, nil);
 		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, prev.st[root]);
 		seen: list of int;
 		starts: list of int;
@@ -5095,9 +5565,10 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n));
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n), s.idx.counters);
 	cqcomp = c;
 	curprops = s.idx.props;
+	usecounters(s.idx.counters);
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
@@ -5280,9 +5751,10 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	setdpr(env);
 	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
 		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n));
+		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n), s.idx.counters);
 	cqcomp = c;
 	curprops = s.idx.props;
+	usecounters(s.idx.counters);
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
 	filters := array[d.n] of array of int;
@@ -5573,9 +6045,10 @@ element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 		chain = p :: chain;
 	if(chain == nil || hd chain != root)
 		return nil;	# not in the document's tree
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, s.idx.counters);
 	cqcomp = c;
 	curprops = s.idx.props;
+	usecounters(s.idx.counters);
 	m := matcher(d, env);
 	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
 	share := array[Nshare] of list of (string, ref Shared);
@@ -6061,7 +6534,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	smd := sortmd(mds, nmd);
 	st := cascade(smd, parent, ctx);
 	xanim := d.attr(n, "\u0000animation");
-	if((idx.keyframes != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"))) != nil) {
+	if((idx.keyframes != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"))) != nil) {
 		# animations: their values above every normal declaration
 		# and below the important ones (Cascade 5 �6.1)
 		for(; am != nil; am = tl am) {
@@ -6305,7 +6778,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
-			"start" or "reversed" =>
+			"start" or "reversed" or "transform" or "transform-origin" or "clip-path" =>
 				k += "|" + (hd l).t0 + "=" + (hd l).t1;
 			* =>
 				if(attrfns && attrnamed((hd l).t0))
@@ -7340,6 +7813,7 @@ hascurrent(v: array of ref Tok): int
 # parent, unless parent is display: contents.
 fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 {
+	settransform(st);
 	for(cl := st.colexprs; cl != nil; cl = tl cl) {
 		mixcur = st.color;
 		(ok, c) := color((hd cl).t1);
@@ -7433,6 +7907,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		st.cvis = 0;
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
 		st.display = Dblock;
+	if(boxparent != nil && boxparent.wbox & WBbox && !(boxparent.wbox & WBvert) && boxparent.display == Dflex)
+		st.alignself = ALauto;	# (legacy ones know nothing of it: flexbox-safe-overflow-position-006)
 	# a -webkit-box not oriented vertically is the legacy flexible box,
 	# laid out as a row (line-clamp-029); a vertical one is a block
 	# container, for -webkit-line-clamp
@@ -7441,6 +7917,20 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		# which never wraps (webkit-box-no-balance)
 		st.flexwrap = 0;
 		st.flexbalance = 0;
+		# aligned by its own properties, if it has them
+		case st.wbox >> WBalign & 7 {
+		1 =>	st.alignitems = ALstart;
+		2 =>	st.alignitems = ALend;
+		3 =>	st.alignitems = ALcenter;
+		4 =>	st.alignitems = ALbaseline;
+		5 =>	st.alignitems = ALstretch;
+		}
+		case st.wbox >> WBpack & 7 {
+		1 =>	st.justifycontent = ALstart;
+		2 =>	st.justifycontent = ALend;
+		3 =>	st.justifycontent = ALcenter;
+		4 =>	st.justifycontent = ALbetween;
+		}
 	}
 	else if((st.wbox & (WBbox|WBvert)) == (WBbox|WBvert)) {
 		case st.display {
@@ -7467,6 +7957,939 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 }
 
 # ---- value parsing ----
+
+# What is drawn of translate, rotate, scale and transform, in that order
+# (Transforms 2 §2): translations alone kept as one offset, the general
+# case as the list, functions that change nothing left out (Tailwind's
+# translate(...) rotate(0) skewX(0) skewY(0) scaleX(1) scaleY(1) is a
+# translation, drawn as one and not warped).
+settransform(st: ref St)
+{
+	st.translated = 0;
+	st.tform &= ~TB3d;
+	st.tx = st.ty = px(0.0);
+	st.tfs = nil;
+	if(!(st.tform & TBset) && st.itrans == nil && st.irot == nil && st.iscale == nil)
+		return;
+	st.translated = 1;
+	l: list of ref Tf;
+	for(k := len st.tfown - 1; k >= 0; k--)
+		l = st.tfown[k] :: l;
+	if(st.iscale != nil)
+		l = st.iscale :: l;
+	if(st.irot != nil)
+		l = st.irot :: l;
+	if(st.itrans != nil)
+		l = st.itrans :: l;
+	r: list of ref Tf;
+	pure := 1;
+	n := 0;
+	for(; l != nil; l = tl l) {
+		t := hd l;
+		case t.kind {
+		TFtranslate =>
+			if(t.v != nil) {
+				pure = 0;
+				st.tform |= TB3d;
+			} else if(t.x.kind != Lpx || t.y.kind != Lpx)
+				pure = 0;
+			else {
+				st.tx = Len(Lpx, st.tx.px + t.x.px, st.tx.pct + t.x.pct, nil);
+				st.ty = Len(Lpx, st.ty.px + t.y.px, st.ty.pct + t.y.pct, nil);
+			}
+		TFrotate or TFskew =>
+			if(t.v[0] == 0.0 && (len t.v < 2 || t.v[1] == 0.0))
+				continue;
+			pure = 0;
+		TFscale =>
+			if(len t.v == 3)
+				st.tform |= TB3d;
+			else if(t.v[0] == 1.0 && t.v[1] == 1.0)
+				continue;
+			pure = 0;
+		TFpersp =>
+			pure = 0;
+			st.tform |= TB3d;
+		TFrotate3d or TFmatrix3d =>
+			pure = 0;
+			st.tform |= TB3d;
+		TFmix =>
+			pure = 0;
+			if(inspace(t.a) || inspace(t.b))
+				st.tform |= TB3d;
+		* =>
+			pure = 0;
+		}
+		r = t :: r;
+		n++;
+	}
+	if(pure)
+		return;
+	st.tfs = array[n] of ref Tf;
+	for(k = n - 1; r != nil; r = tl r)
+		st.tfs[k--] = hd r;
+}
+
+# whether functions have any part out of the plane
+inspace(l: array of ref Tf): int
+{
+	for(i := 0; i < len l; i++)
+		case l[i].kind {
+		TFtranslate =>
+			if(l[i].v != nil)
+				return 1;
+		TFscale =>
+			if(len l[i].v == 3)
+				return 1;
+		TFpersp or TFrotate3d or TFmatrix3d =>
+			return 1;
+		TFmix =>
+			if(inspace(l[i].a) || inspace(l[i].b))
+				return 1;
+		}
+	return 0;
+}
+
+# a turn by a about an axis; one about z is a plain rotate
+rotation(x, y, z, a: real): ref Tf
+{
+	if(x == 0.0 && y == 0.0) {
+		if(z == 0.0)
+			a = 0.0;	# no axis: no turn
+		if(z < 0.0)
+			a = -a;
+		return ref Tf(TFrotate, array[] of {a}, px(0.0), px(0.0), nil, nil);
+	}
+	return ref Tf(TFrotate3d, array[] of {x, y, z, a}, px(0.0), px(0.0), nil, nil);
+}
+
+# a scale's factor: a number or a percentage
+factor(v: array of ref Tok, ctx: ref Ctx): (int, real)
+{
+	v = trim(v);
+	if(len v == 1 && v[0].kind == Kpercent)
+		return (1, v[0].n / 100.0);
+	return number(v, ctx);
+}
+
+# transform's functions; nil if one is not
+transforms(x: array of ref Tok, ctx: ref Ctx): array of ref Tf
+{
+	if(len x == 0)
+		return nil;
+	r := array[len x] of ref Tf;
+	z := px(0.0);
+	for(i := 0; i < len x; i++) {
+		t := x[i];
+		if(t.kind != Kfunction)
+			return nil;
+		args := commas(t.kids);
+		n := len args;
+		a := array[n] of array of ref Tok;
+		for(k := 0; k < n; k++) {
+			a[k] = hd args;
+			args = tl args;
+		}
+		nm := lower(t.s);
+		case nm {
+		"translate" or "translatex" or "translatey" or "translatez" or "translate3d" =>
+			want := 1;
+			case nm {
+			"translate" =>	want = 2;
+			"translate3d" =>	want = 3;
+			}
+			if(n < 1 || n > want || want == 3 && n != 3)
+				return nil;
+			l := array[3] of {* => z};
+			for(k = 0; k < n; k++) {
+				ax := k;
+				case nm {
+				"translatey" =>	ax = 1;
+				"translatez" =>	ax = 2;
+				}
+				ok: int;
+				(ok, l[ax]) = length(a[k], ctx);
+				if(!ok || ax == 2 && (l[ax].kind != Lpx || l[ax].pct != 0.0))
+					return nil;
+			}
+			r[i] = ref Tf(TFtranslate, nil, l[0], l[1], nil, nil);
+			if(l[2].px != 0.0)
+				r[i].v = array[] of {l[2].px};
+		"rotate" or "rotatex" or "rotatey" or "rotatez" =>
+			if(n != 1)
+				return nil;
+			(ok, d) := angle(a[0], ctx);
+			if(!ok)
+				return nil;
+			case nm {
+			"rotatex" =>	r[i] = rotation(1.0, 0.0, 0.0, d);
+			"rotatey" =>	r[i] = rotation(0.0, 1.0, 0.0, d);
+			* =>	r[i] = rotation(0.0, 0.0, 1.0, d);
+			}
+		"rotate3d" =>
+			if(n != 4)
+				return nil;
+			f := array[3] of real;
+			ok: int;
+			for(k = 0; k < 3; k++) {
+				(ok, f[k]) = number(a[k], ctx);
+				if(!ok)
+					return nil;
+			}
+			d: real;
+			(ok, d) = angle(a[3], ctx);
+			if(!ok)
+				return nil;
+			r[i] = rotation(f[0], f[1], f[2], d);
+		"scale" or "scalex" or "scaley" or "scalez" or "scale3d" =>
+			want := 1;
+			case nm {
+			"scale" =>	want = 2;
+			"scale3d" =>	want = 3;
+			}
+			if(n < 1 || n > want || want == 3 && n != 3)
+				return nil;
+			f := array[3] of {* => 1.0};
+			for(k = 0; k < n; k++) {
+				ax := k;
+				case nm {
+				"scaley" =>	ax = 1;
+				"scalez" =>	ax = 2;
+				}
+				ok: int;
+				(ok, f[ax]) = factor(a[k], ctx);
+				if(!ok)
+					return nil;
+			}
+			if(nm == "scale" && n == 1)
+				f[1] = f[0];
+			if(f[2] == 1.0)
+				f = f[0:2];
+			r[i] = ref Tf(TFscale, f, z, z, nil, nil);
+		"skew" or "skewx" or "skewy" =>
+			if(n < 1 || n > 2 || n == 2 && nm != "skew")
+				return nil;
+			f := array[2] of {* => 0.0};
+			for(k = 0; k < n; k++) {
+				ax := k;
+				if(nm == "skewy")
+					ax = 1;
+				ok: int;
+				(ok, f[ax]) = angle(a[k], ctx);
+				if(!ok)
+					return nil;
+			}
+			r[i] = ref Tf(TFskew, f, z, z, nil, nil);
+		"matrix" or "matrix3d" =>
+			want := 6;
+			if(nm == "matrix3d")
+				want = 16;
+			if(n != want)
+				return nil;
+			m := array[want] of real;
+			for(k = 0; k < want; k++) {
+				ok: int;
+				(ok, m[k]) = number(a[k], ctx);
+				if(!ok)
+					return nil;
+			}
+			if(want == 6) {
+				m[4] *= dpr;
+				m[5] *= dpr;
+				if(m[0] == 1.0 && m[1] == 0.0 && m[2] == 0.0 && m[3] == 1.0)
+					r[i] = ref Tf(TFtranslate, nil, px(m[4]), px(m[5]), nil, nil);	# a translation: what computed styles write for one
+				else
+					r[i] = ref Tf(TFmatrix, m, z, z, nil, nil);
+			} else {
+				# lengths, and one over them, in device pixels
+				for(k = 12; k < 15; k++)
+					m[k] *= dpr;
+				for(k = 3; k < 12; k += 4)
+					m[k] /= dpr;
+				r[i] = ref Tf(TFmatrix3d, m, z, z, nil, nil);
+			}
+		"-x-mix" =>
+			# between two lists, one a matrix (mixtransforms)
+			if(n != 3 || len (w := trim(a[2])) != 1 || w[0].kind != Knumber)
+				return nil;
+			r[i] = ref Tf(TFmix, array[] of {w[0].n}, z, z, array[0] of ref Tf, array[0] of ref Tf);
+			if(len nows(a[0]) > 0 && (r[i].a = transforms(nows(a[0]), ctx)) == nil)
+				return nil;
+			if(len nows(a[1]) > 0 && (r[i].b = transforms(nows(a[1]), ctx)) == nil)
+				return nil;
+		"perspective" =>
+			if(n != 1)
+				return nil;
+			w := trim(a[0]);
+			if(len w == 1 && w[0].kind == Kident && lower(w[0].s) == "none")
+				r[i] = ref Tf(TFpersp, array[] of {0.0}, z, z, nil, nil);
+			else {
+				(ok, l) := length(w, ctx);
+				if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
+					return nil;
+				if(l.px < dpr)
+					l.px = dpr;	# (Transforms 2 §12.1)
+				r[i] = ref Tf(TFpersp, array[] of {l.px}, z, z, nil, nil);
+			}
+		* =>
+			return nil;
+		}
+	}
+	return r;
+}
+
+# An svg element's transform attribute (SVG 1.1 §7.6) as CSS: numbers
+# without units, commas or blanks between, rotate about a point; nil if
+# it is not one, and the element is then not transformed at all.
+svgtransform(v: string): string
+{
+	r := "";
+	i := 0;
+	n := len v;
+	comma := 0;
+	for(;;) {
+		while(i < n && isws(v[i]))
+			i++;
+		if(i >= n)
+			break;
+		if(v[i] == ',') {
+			if(r == "" || comma++)
+				return nil;
+			i++;
+			continue;
+		}
+		b := i;
+		while(i < n && (v[i] >= 'a' && v[i] <= 'z' || v[i] >= 'A' && v[i] <= 'Z'))
+			i++;
+		nm := v[b:i];
+		while(i < n && isws(v[i]))
+			i++;
+		if(i >= n || v[i++] != '(')
+			return nil;
+		a := array[6] of string;
+		k := 0;
+		sep := 0;
+		for(;;) {
+			while(i < n && isws(v[i]))
+				i++;
+			if(i >= n)
+				return nil;
+			if(v[i] == ')') {
+				if(sep)
+					return nil;
+				i++;
+				break;
+			}
+			if(v[i] == ',') {
+				if(k == 0 || sep++)
+					return nil;
+				i++;
+				continue;
+			}
+			e := numend(v, i);
+			if(e == i || k == 6)
+				return nil;
+			a[k++] = v[i:e];
+			i = e;
+			sep = 0;
+		}
+		comma = 0;
+		case nm {
+		"translate" =>
+			if(k == 1)
+				r += " translate(" + a[0] + "px)";
+			else if(k == 2)
+				r += " translate(" + a[0] + "px," + a[1] + "px)";
+			else
+				return nil;
+		"scale" =>
+			if(k == 1)
+				r += " scale(" + a[0] + ")";
+			else if(k == 2)
+				r += " scale(" + a[0] + "," + a[1] + ")";
+			else
+				return nil;
+		"rotate" =>
+			if(k == 1)
+				r += " rotate(" + a[0] + "deg)";
+			else if(k == 3)
+				r += " translate(" + a[1] + "px," + a[2] + "px) rotate(" + a[0] + "deg) translate(calc(-1*" + a[1] + "px),calc(-1*" + a[2] + "px))";
+			else
+				return nil;
+		"skewX" or "skewY" =>
+			if(k != 1)
+				return nil;
+			r += " " + nm + "(" + a[0] + "deg)";
+		"matrix" =>
+			if(k != 6)
+				return nil;
+			r += " matrix(" + a[0];
+			for(k = 1; k < 6; k++)
+				r += "," + a[k];
+			r += ")";
+		* =>
+			return nil;
+		}
+	}
+	if(comma || r == "")
+		return nil;
+	return r[1:];
+}
+
+isws(c: int): int
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+# where the number at i ends; i itself for none
+numend(v: string, i: int): int
+{
+	n := len v;
+	b := i;
+	if(i < n && (v[i] == '+' || v[i] == '-'))
+		i++;
+	d := 0;
+	for(; i < n && v[i] >= '0' && v[i] <= '9'; i++)
+		d++;
+	if(i + 1 < n && v[i] == '.' && v[i+1] >= '0' && v[i+1] <= '9')
+		for(i++; i < n && v[i] >= '0' && v[i] <= '9'; i++)
+			d++;
+	if(d == 0)
+		return b;
+	if(i < n && (v[i] == 'e' || v[i] == 'E')) {
+		j := i + 1;
+		if(j < n && (v[j] == '+' || v[j] == '-'))
+			j++;
+		if(j < n && v[j] >= '0' && v[j] <= '9') {
+			while(j < n && v[j] >= '0' && v[j] <= '9')
+				j++;
+			i = j;
+		}
+	}
+	return i;
+}
+
+# an svg element's transform and transform-origin attributes as CSS
+svghints(d: ref Doc, n: int): string
+{
+	s := "";
+	p := d.nodes[n].parent;
+	if(p != 0 && d.nodes[p].ns == Dom->SVG && d.nodes[p].name != "foreignObject")
+		s = "transform-origin:0 0;";	# SVG's own sheet (Transforms 1 §4)
+	if((v := d.attr(n, "transform")) != nil && (t := svgtransform(v)) != nil)
+		s += "transform:" + t + ";";
+	if((v = d.attr(n, "clip-path")) != nil && index(v, ";", 0) < 0)
+		s += "clip-path:" + v + ";";
+	if((v = d.attr(n, "transform-origin")) != nil) {
+		(nil, l) := sys->tokenize(v, " \t\r\n");
+		o := "";
+		for(; l != nil; l = tl l) {
+			o += " " + hd l;
+			if(numend(hd l, 0) == len hd l)
+				o += "px";
+		}
+		s = "transform-origin:" + o + ";" + s;	# (a hint before another overrides it)
+	}
+	return s;
+}
+
+# clip-path's or shape-outside's value (Masking 1 §3.5, Shapes 1 §4): a
+# basic shape and a box in either order, or one alone; an image for
+# shape-outside, url() of a clipPath for clip-path; nil for none of these
+shapeof(x: array of ref Tok, ctx: ref Ctx, out: int): ref Bshape
+{
+	sh: ref Bshape;
+	box := SBnone;
+	for(k := 0; k < len x; k++) {
+		t := x[k];
+		b := SBnone;
+		if(t.kind == Kident) {
+			case lower(t.s) {
+			"border-box" =>	b = SBborder;
+			"padding-box" =>	b = SBpadding;
+			"content-box" =>	b = SBcontent;
+			"margin-box" =>	b = SBmargin;
+			"fill-box" =>	b = SBfill;
+			"stroke-box" =>	b = SBstroke;
+			"view-box" =>	b = SBview;
+			"half-border-box" =>	b = SBhalf;
+			}
+			if(b == SBnone || box != SBnone || out == 1 && b >= SBfill || out != 2 && b == SBhalf)
+				return nil;
+			box = b;
+			continue;
+		}
+		if(sh != nil)
+			return nil;
+		if(t.kind == Kurl || t.kind == Kfunction && t.s == "url" || t.kind == Kfunction && out == 1 && (suffix(t.s, "gradient") || t.s == "image-set" || t.s == "image")) {
+			if(len x != 1 && out)
+				return nil;
+			sh = ref Bshape(SHurl, SBnone, nil, nil, nil, ~0, nil, nil, t);
+			if(out)
+				sh.kind = SHimage;
+			else if(t.kind == Kurl)
+				sh.d = t.s;
+			else if(len (uk := nows(t.kids)) > 0)
+				sh.d = uk[0].s;
+			continue;
+		}
+		if(t.kind != Kfunction)
+			return nil;
+		sh = basicshape(lower(t.s), t.kids, ctx);
+		if(sh == nil)
+			return nil;
+	}
+	if(sh == nil) {
+		if(box == SBnone)
+			return nil;
+		sh = ref Bshape(SHbox, SBnone, nil, nil, nil, ~0, nil, nil, nil);
+	}
+	sh.box = box;
+	return sh;
+}
+
+basicshape(name: string, kids: array of ref Tok, ctx: ref Ctx): ref Bshape
+{
+	a := nows(kids);
+	sh := ref Bshape(SHinset, SBnone, nil, nil, nil, ~0, nil, nil, nil);
+	case name {
+	"inset" or "rect" or "xywh" =>
+		n := 0;
+		l := array[4] of Len;
+		for(k := 0; k < len a && !(a[k].kind == Kident && lower(a[k].s) == "round"); k++) {
+			if(n == 4)
+				return nil;
+			if(name == "rect" && a[k].kind == Kident && lower(a[k].s) == "auto") {
+				l[n++] = kw(Lauto);
+				continue;
+			}
+			(ok, v) := length(a[k:k+1], ctx);
+			if(!ok || name == "xywh" && n >= 2 && v.kind == Lpx && (v.px < 0.0 || v.pct < 0.0))
+				return nil;
+			l[n++] = v;
+		}
+		if(k < len a) {
+			(sh.round, n) = (cornerradii(a[k+1:], ctx), n);
+			if(sh.round == nil)
+				return nil;
+		}
+		case name {
+		"rect" =>
+			sh.kind = SHrect;
+			if(n != 4)
+				return nil;
+		"xywh" =>
+			sh.kind = SHxywh;
+			if(n != 4)
+				return nil;
+		* =>
+			# as margin's one to four values
+			case n {
+			0 => return nil;
+			1 => l[1] = l[2] = l[3] = l[0];
+			2 => (l[2], l[3]) = (l[0], l[1]);
+			3 => l[3] = l[1];
+			}
+		}
+		sh.l = l;
+	"circle" or "ellipse" =>
+		sh.kind = SHellipse;
+		mid := Len(Lpx, 0.0, 50.0, nil);
+		sh.l = array[] of {px(0.0), px(0.0), mid, mid};
+		n := 0;
+		rk := array[2] of {* => SRclosest};
+		for(k := 0; k < len a; k++) {
+			if(a[k].kind == Kident && lower(a[k].s) == "at") {
+				(ok, x, y) := shapeposition(a[k+1:], ctx);
+				if(!ok)
+					return nil;
+				sh.l[2] = x;
+				sh.l[3] = y;
+				break;
+			}
+			if(n == 2 || n == 1 && name == "circle")
+				return nil;
+			if(a[k].kind == Kident)
+				case lower(a[k].s) {
+				"closest-side" =>	rk[n] = SRclosest;
+				"farthest-side" =>	rk[n] = SRfarthest;
+				"closest-corner" =>	rk[n] = SRclosestcorner;
+				"farthest-corner" =>	rk[n] = SRfarthestcorner;
+				* =>	return nil;
+				}
+			else {
+				(ok, v) := length(a[k:k+1], ctx);
+				if(!ok || v.kind == Lpx && (v.px < 0.0 || v.pct < 0.0))
+					return nil;
+				rk[n] = SRlen;
+				sh.l[n] = v;
+			}
+			n++;
+		}
+		if(name == "circle")
+			sh.rk = rk[0:1];
+		else {
+			if(n == 1) {	# one keyword for both
+				if(rk[0] == SRlen)
+					return nil;
+				rk[1] = rk[0];
+			}
+			sh.rk = rk;
+		}
+	"polygon" =>
+		(pts, wind, ok) := polygon(kids, ctx);
+		if(!ok)
+			return nil;
+		sh.kind = SHpolygon;
+		sh.l = pts;
+		sh.wind = wind;
+	"path" =>
+		args := commas(kids);
+		if(args != nil && tl args != nil) {
+			f := nows(hd args);
+			if(len f != 1 || f[0].kind != Kident)
+				return nil;
+			case lower(f[0].s) {
+			"evenodd" =>	sh.wind = 1;
+			"nonzero" =>	;
+			* =>	return nil;
+			}
+			args = tl args;
+		}
+		if(args == nil || tl args != nil)
+			return nil;
+		f := nows(hd args);
+		if(len f != 1 || f[0].kind != Kstring || !pathok(f[0].s))
+			return nil;
+		sh.kind = SHpath;
+		sh.d = f[0].s;
+	"shape" =>
+		return shapefn(kids, ctx, sh);
+	* =>
+		return nil;
+	}
+	return sh;
+}
+
+# whether path data is well formed (Shapes 1 §3.1: the function is
+# invalid if not, or if it is empty)
+pathok(d: string): int
+{
+	n := 0;
+	want := -1;	# numbers the command takes
+	got := 0;
+	cmd := 0;
+	for(i := 0; i < len d; ) {
+		c := d[i];
+		case c {
+		' ' or '\t' or '\n' or '\r' or '\f' or ',' =>
+			i++;
+			continue;
+		}
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			if(want > 0 && (got == 0 || got % want != 0))
+				return 0;
+			cmd = c | 16r20;
+			case cmd {
+			'm' or 'l' or 't' =>	want = 2;
+			'h' or 'v' =>	want = 1;
+			'c' =>	want = 6;
+			's' or 'q' =>	want = 4;
+			'a' =>	want = 7;
+			'z' =>	want = 0;
+			* =>	return 0;
+			}
+			if(n++ == 0 && cmd != 'm')
+				return 0;
+			got = 0;
+			i++;
+			continue;
+		}
+		if(want <= 0)
+			return 0;
+		if(cmd == 'a' && (got % 7 == 3 || got % 7 == 4)) {
+			if(c != '0' && c != '1')
+				return 0;
+			got++;
+			i++;
+			continue;
+		}
+		if(c == '-' || c == '+')
+			i++;
+		digits := 0;
+		for(; i < len d && d[i] >= '0' && d[i] <= '9'; i++)
+			digits++;
+		if(i < len d && d[i] == '.')
+			for(i++; i < len d && d[i] >= '0' && d[i] <= '9'; i++)
+				digits++;
+		if(digits == 0)
+			return 0;
+		if(i + 1 < len d && (d[i] == 'e' || d[i] == 'E')) {
+			j := i + 1;
+			if(d[j] == '-' || d[j] == '+')
+				j++;
+			if(j < len d && d[j] >= '0' && d[j] <= '9')
+				for(i = j; i < len d && d[i] >= '0' && d[i] <= '9'; i++)
+					;
+		}
+		got++;
+	}
+	return n > 0 && !(want > 0 && (got == 0 || got % want != 0));
+}
+
+# border-radius's value: eight lengths, horizontal then vertical
+cornerradii(x: array of ref Tok, ctx: ref Ctx): array of Len
+{
+	r := array[8] of Len;
+	side := 0;
+	n := 0;
+	for(k := 0; k <= len x; k++) {
+		if(k == len x || x[k].kind == Kdelim && x[k].s == "/") {
+			o := 4*side;
+			case n {
+			0 => return nil;
+			1 => r[o+1] = r[o+2] = r[o+3] = r[o];
+			2 => (r[o+2], r[o+3]) = (r[o], r[o+1]);
+			3 => r[o+3] = r[o+1];
+			}
+			if(k == len x)
+				break;
+			if(side++)
+				return nil;
+			n = 0;
+			continue;
+		}
+		(ok, l) := length(x[k:k+1], ctx);
+		if(!ok || n == 4 || l.kind == Lpx && (l.px < 0.0 || l.pct < 0.0))
+			return nil;
+		r[4*side + n++] = l;
+	}
+	if(side == 0)
+		r[4:] = r[0:4];
+	return r;
+}
+
+# a <position>: one, two or four values (not background-position's three)
+shapeposition(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
+{
+	if(len x == 0 || len x == 3 || len x > 4)
+		return (0, px(0.0), px(0.0));
+	if(len x == 2) {
+		# a length first is x: "50% left" and "top 50%" are neither
+		(a, b) := (poskw(x[0]), poskw(x[1]));
+		if(a == 'y' && b == 0 || a == 0 && b == 'x' || a == 'x' && b == 'x' || a == 'y' && b == 'y')
+			return (0, px(0.0), px(0.0));
+	}
+	return position(x, ctx);
+}
+
+poskw(t: ref Tok): int
+{
+	if(t.kind != Kident)
+		return 0;
+	case lower(t.s) {
+	"left" or "right" =>	return 'x';
+	"top" or "bottom" =>	return 'y';
+	}
+	return 'c';
+}
+
+# shape() (Shapes 2 §3.4)
+shapefn(kids: array of ref Tok, ctx: ref Ctx, sh: ref Bshape): ref Bshape
+{
+	args := commas(kids);
+	if(args == nil)
+		return nil;
+	a := nows(hd args);
+	args = tl args;
+	if(len a > 0 && a[0].kind == Kident)
+		case lower(a[0].s) {
+		"evenodd" =>
+			sh.wind = 1;
+			a = a[1:];
+		"nonzero" =>
+			a = a[1:];
+		}
+	if(len a < 2 || !isword(a[0], "from"))
+		return nil;
+	(ok, x, y) := shapeposition(a[1:], ctx);
+	if(!ok || args == nil)
+		return nil;
+	cl := ref Shcmd('m', 0, array[] of {x, y}, nil, 0, 0, 0, 0.0) :: nil;
+	for(; args != nil; args = tl args) {
+		c := shapecmd(nows(hd args), ctx);
+		if(c == nil)
+			return nil;
+		cl = c :: cl;
+	}
+	for(; cl != nil; cl = tl cl)
+		sh.cmds = hd cl :: sh.cmds;
+	sh.kind = SHcmds;
+	return sh;
+}
+
+isword(t: ref Tok, s: string): int
+{
+	return t.kind == Kident && lower(t.s) == s;
+}
+
+shapecmd(a: array of ref Tok, ctx: ref Ctx): ref Shcmd
+{
+	if(len a == 0 || a[0].kind != Kident)
+		return nil;
+	c := ref Shcmd(0, 0, nil, nil, 0, 0, 0, 0.0);
+	op := lower(a[0].s);
+	if(op == "close") {
+		c.op = 'z';
+		if(len a != 1)
+			return nil;
+		return c;
+	}
+	if(len a < 3)
+		return nil;
+	if(isword(a[1], "by"))
+		c.by = 1;
+	else if(!isword(a[1], "to"))
+		return nil;
+	a = a[2:];
+	if(op == "hline" || op == "vline") {
+		c.op = op[0];
+		if(len a != 1)
+			return nil;
+		(ok, l) := shapelen(a[0], ctx, c.by, op[0]);
+		if(!ok)
+			return nil;
+		c.l = array[] of {l};
+		return c;
+	}
+	(n, x, y) := shapepoint(a, ctx, c.by);
+	if(n == 0)
+		return nil;
+	a = a[n:];
+	case op {
+	"move" or "line" =>
+		c.op = op[0];
+		c.l = array[] of {x, y};
+		if(len a != 0)
+			return nil;
+	"curve" or "smooth" =>
+		c.op = op[0];
+		c.l = array[6] of {* => px(0.0)};
+		c.from = array[2] of {* => 0};
+		c.l[0] = x;
+		c.l[1] = y;
+		if(len a == 0) {
+			if(op == "curve")
+				return nil;
+			return c;
+		}
+		if(!isword(a[0], "with"))
+			return nil;
+		a = a[1:];
+		for(;;) {
+			if(c.n == 2 || c.n == 1 && op == "smooth")
+				return nil;
+			(n, x, y) = shapepoint(a, ctx, c.by);
+			if(n == 0)
+				return nil;
+			c.l[2 + 2*c.n] = x;
+			c.l[3 + 2*c.n] = y;
+			a = a[n:];
+			if(len a >= 2 && isword(a[0], "from")) {
+				case lower(a[1].s) {
+				"start" =>	c.from[c.n] = 1;
+				"end" =>	c.from[c.n] = 2;
+				"origin" =>	c.from[c.n] = 3;
+				* =>	return nil;
+				}
+				a = a[2:];
+			}
+			c.n++;
+			if(len a == 0)
+				return c;
+			if(a[0].kind != Kdelim || a[0].s != "/")
+				return nil;
+			a = a[1:];
+		}
+	"arc" =>
+		c.op = 'a';
+		c.l = array[4] of {* => px(0.0)};
+		c.l[0] = x;
+		c.l[1] = y;
+		of1 := 0;
+		while(len a > 0) {
+			if(a[0].kind != Kident)
+				return nil;
+			case lower(a[0].s) {
+			"of" =>
+				if(len a < 2 || of1++)
+					return nil;
+				(ok, l) := length(a[1:2], ctx);
+				if(!ok)
+					return nil;
+				c.l[2] = c.l[3] = l;
+				a = a[2:];
+				if(len a > 0 && a[0].kind != Kident) {
+					(ok, l) = length(a[0:1], ctx);
+					if(!ok)
+						return nil;
+					c.l[3] = l;
+					a = a[1:];
+				}
+			"cw" =>	c.sweep = 1; a = a[1:];
+			"ccw" =>	c.sweep = 0; a = a[1:];
+			"large" =>	c.large = 1; a = a[1:];
+			"small" =>	c.large = 0; a = a[1:];
+			"rotate" =>
+				if(len a < 2)
+					return nil;
+				(ok, d) := angle(a[1:2], ctx);
+				if(!ok)
+					return nil;
+				c.angle = d * 180.0 / Math->Pi;
+				a = a[2:];
+			* =>
+				return nil;
+			}
+		}
+		if(!of1)
+			return nil;
+	* =>
+		return nil;
+	}
+	return c;
+}
+
+# a point: lengths, or, where it is of the box, a position's words
+shapepoint(a: array of ref Tok, ctx: ref Ctx, by: int): (int, Len, Len)
+{
+	if(len a < 2)
+		return (0, px(0.0), px(0.0));
+	(okx, x) := shapelen(a[0], ctx, by, 'h');
+	(oky, y) := shapelen(a[1], ctx, by, 'v');
+	if(!okx || !oky)
+		return (0, px(0.0), px(0.0));
+	return (2, x, y);
+}
+
+shapelen(t: ref Tok, ctx: ref Ctx, by, axis: int): (int, Len)
+{
+	if(t.kind != Kident)
+		return length(array[] of {t}, ctx);
+	if(by)
+		return (0, px(0.0));
+	p := -1.0;
+	case lower(t.s) {
+	"center" =>	p = 50.0;
+	"left" or "x-start" =>	if(axis == 'h') p = 0.0;
+	"right" or "x-end" =>	if(axis == 'h') p = 100.0;
+	"top" or "y-start" =>	if(axis == 'v') p = 0.0;
+	"bottom" or "y-end" =>	if(axis == 'v') p = 100.0;
+	}
+	if(p < 0.0)
+		return (0, px(0.0));
+	return (1, Len(Lpx, 0.0, p, nil));
+}
 
 # A <length-percentage>, or a calc() family function.
 # polygon()'s arguments: its points, x and y alternately, and its fill rule
@@ -7498,8 +8921,8 @@ polygon(v: array of ref Tok, ctx: ref Ctx): (array of Len, int, int)
 		pts = ly :: lx :: pts;
 		n += 2;
 	}
-	if(n < 6)
-		return (nil, 0, 0);	# fewer than three points: nothing shows
+	if(n < 2)
+		return (nil, 0, 0);
 	r := array[n] of Len;
 	for(k := n - 1; pts != nil; pts = tl pts)
 		r[k--] = hd pts;
@@ -9517,14 +10940,27 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		return r;
 	}
 	x := nows(v);
+	if(prefix(nm, "corner"))
+		return cornerparts(nm, x);
 	case nm {
 	"margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color" or "border-radius" or
 	"scroll-margin" or "scroll-padding" =>
 		if(nm == "border-radius") {
-			# horizontal radii only
 			for(k := 0; k < len x; k++)
-				if(x[k].kind == Kdelim && x[k].s == "/")
-					x = x[0:k];
+				if(x[k].kind == Kdelim && x[k].s == "/") {
+					# each corner's horizontal radius, then its vertical
+					(h, u) := (box(sub, x[0:k]), box(sub, x[k+1:]));
+					if(h == nil || u == nil)
+						return nil;
+					r: list of (string, array of ref Tok);
+					for(; h != nil; h = tl h) {
+						(cn, t) := hd h;
+						for(l := u; l != nil; l = tl l)
+							if((hd l).t0 == cn)
+								r = (cn, array[] of {t[0], (hd l).t1[0]}) :: r;
+					}
+					return r;
+				}
 		}
 		return box(sub, x);
 	"margin-block" or "margin-inline" or "padding-block" or "padding-inline" or
@@ -9610,7 +11046,9 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 				* =>
 					r = ("list-style-type", x[k:k+1]) :: r;
 				}
-			} else if(t.kind == Kurl || t.kind == Kfunction)
+			} else if(t.kind == Kfunction && lower(t.s) == "symbols")
+				r = ("list-style-type", x[k:k+1]) :: r;
+			else if(t.kind == Kurl || t.kind == Kfunction)
 				r = ("list-style-image", x[k:k+1]) :: r;
 			else if(t.kind == Kstring)
 				r = ("list-style-type", x[k:k+1]) :: r;
@@ -9746,8 +11184,193 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 aliasrtl := 0;
 aliaswm := WMhtb;
 
+# corners and their sides by their logical names: border-start-end-radius,
+# corner-start-end-shape, corner-inline-start (Backgrounds and Borders 4)
+corneralias(nm: string): string
+{
+	(n, l) := sys->tokenize(nm, "-");
+	if(n < 3)
+		return nm;
+	(pre, a, b) := (hd l, hd tl l, hd tl tl l);
+	post := "";
+	for(l = tl tl tl l; l != nil; l = tl l)
+		post += "-" + hd l;
+	if((a == "start" || a == "end") && (b == "start" || b == "end")) {
+		(u, v) := (alias("border-block-" + a)[7:], alias("border-inline-" + b)[7:]);
+		if(u == "left" || u == "right")
+			(u, v) = (v, u);
+		return pre + "-" + u + "-" + v + post;
+	}
+	if(pre == "corner" && (a == "block" || a == "inline") && (b == "start" || b == "end"))
+		return pre + "-" + alias("border-" + a + "-" + b)[7:] + post;
+	return nm;
+}
+
+# corner-top, corner-left-shape and the like: the corners each sets, nil
+# if nm is none, and whether shapes alone
+cornershorthand(nm: string): (list of string, int)
+{
+	shape := suffix(nm, "-shape");
+	if(shape)
+		nm = nm[0:len nm - 6];
+	r: list of string;
+	case nm {
+	"corner" =>	r = list of {"top-left", "top-right", "bottom-right", "bottom-left"};
+	"corner-top" =>	r = list of {"top-left", "top-right"};
+	"corner-right" =>	r = list of {"top-right", "bottom-right"};
+	"corner-bottom" =>	r = list of {"bottom-left", "bottom-right"};
+	"corner-left" =>	r = list of {"top-left", "bottom-left"};
+	"corner-top-left" or "corner-top-right" or "corner-bottom-right" or "corner-bottom-left" =>
+		if(shape)
+			return (nil, 0);
+		r = nm[7:] :: nil;
+	}
+	return (r, shape);
+}
+
+cornerparts(nm: string, x: array of ref Tok): list of (string, array of ref Tok)
+{
+	(cl, shape) := cornershorthand(nm);
+	n := len cl;
+	nc := n;	# values a list of them may give
+	sh, h, v: list of array of ref Tok;
+	i := 0;
+	for(; i < len x && isshapename(x[i]); i++)
+		sh = x[i:i+1] :: sh;
+	for(; i < len x && !isshapename(x[i]) && !(x[i].kind == Kdelim && x[i].s == "/"); i++)
+		h = x[i:i+1] :: h;
+	if(i < len x && x[i].kind == Kdelim) {
+		for(i++; i < len x && !isshapename(x[i]); i++)
+			v = x[i:i+1] :: v;
+		if(v == nil || h == nil)
+			return nil;
+	}
+	if(sh == nil)
+		for(; i < len x && isshapename(x[i]); i++)
+			sh = x[i:i+1] :: sh;
+	if(i < len x || shape && (h != nil || sh == nil) || sh == nil && h == nil)
+		return nil;
+	if(n == 1 && v == nil && len h == 2) {	# one corner's: a horizontal and a vertical one
+		v = hd h :: nil;
+		h = tl h;
+	}
+	if(v == nil)
+		v = h;
+	if(len sh > nc || len h > nc || len v > nc)
+		return nil;
+	(si, hi, vi) := (four4(sh, n, "round"), four4(h, n, "0px"), four4(v, n, "0px"));
+	r: list of (string, array of ref Tok);
+	for(i = 0; cl != nil; cl = tl cl) {
+		r = ("corner-" + hd cl + "-shape", si[i]) :: r;
+		if(!shape)
+			r = ("border-" + hd cl + "-radius", array[] of {hi[i][0], vi[i][0]}) :: r;
+		i++;
+	}
+	return r;
+}
+
+# values given last first, filled out to n as border-radius's are
+four4(l: list of array of ref Tok, n: int, d: string): array of array of ref Tok
+{
+	a := array[n] of array of ref Tok;
+	m := len l;
+	if(m == 0) {
+		m = 1;
+		a[0] = trim(css->tokenize(d));
+	}
+	for(i := m - 1; l != nil; l = tl l)
+		a[i--] = hd l;
+	for(i = m; i < n; i++)
+		if(i >= 2)
+			a[i] = a[i-2];
+		else
+			a[i] = a[0];
+	return a;
+}
+
+isshapename(t: ref Tok): int
+{
+	return cornerparam(t).t0;
+}
+
+# a corner-shape value's superellipse parameter
+cornerparam(t: ref Tok): (int, real)
+{
+	case t.kind {
+	Kident =>
+		case lower(t.s) {
+		"round" =>	return (1, 1.0);
+		"squircle" =>	return (1, 2.0);
+		"square" =>	return (1, Square);
+		"bevel" =>	return (1, 0.0);
+		"scoop" =>	return (1, -1.0);
+		"notch" =>	return (1, -Square);
+		}
+	Kfunction =>
+		if(lower(t.s) != "superellipse")
+			break;
+		x := nows(t.kids);
+		if(len x == 1 && x[0].kind == Kident)
+			case lower(x[0].s) {
+			"infinity" =>	return (1, Square);
+			"-infinity" =>	return (1, -Square);
+			}
+		(ok, k) := number(x, nil);
+		if(ok) {
+			if(k > Square)
+				k = Square;
+			if(k < -Square)
+				k = -Square;
+			return (1, k);
+		}
+	}
+	return (0, 0.0);
+}
+
+# half way along a superellipse, which is what goes evenly from one to
+# another (Borders 4 §3.5)
+halfcorner(k: real): real
+{
+	if(k >= 30.0)
+		return 1.0;
+	if(k <= -30.0)
+		return 0.0;
+	h := math->pow(0.5, 1.0/math->pow(2.0, math->fabs(k)));
+	if(k < 0.0)
+		return 1.0 - h;
+	return h;
+}
+
+mixcorner(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	if(len a != 1 || len b != 1)
+		return nil;
+	(ok, u) := cornerparam(a[0]);
+	(ok1, v) := cornerparam(b[0]);
+	if(!ok || !ok1)
+		return nil;
+	h := halfcorner(u) + (halfcorner(v) - halfcorner(u))*q;
+	s := "";
+	if(h >= 1.0)
+		s = "infinity";
+	else if(h <= 0.0)
+		s = "-infinity";
+	else {
+		c := h;
+		if(h < 0.5)
+			c = 1.0 - h;
+		k := math->log(math->log(0.5)/math->log(c))/math->log(2.0);
+		if(h < 0.5)
+			k = -k;
+		s = sys->sprint("%.17g", k);
+	}
+	return trim(css->tokenize("superellipse(" + s + ")"));
+}
+
 alias(nm: string): string
 {
+	if(prefix(nm, "corner-") || prefix(nm, "border-start-") || prefix(nm, "border-end-"))
+		return corneralias(nm);
 	if(aliaswm != WMhtb && (pn := valias(nm)) != nil)
 		return pn;
 	if(aliasrtl)
@@ -9805,10 +11428,6 @@ alias(nm: string): string
 	"border-block-end-style" => return "border-bottom-style";
 	"border-inline-start-style" => return "border-left-style";
 	"border-inline-end-style" => return "border-right-style";
-	"border-start-start-radius" => return "border-top-left-radius";
-	"border-start-end-radius" => return "border-top-right-radius";
-	"border-end-start-radius" => return "border-bottom-left-radius";
-	"border-end-end-radius" => return "border-bottom-right-radius";
 	"word-wrap" => return "overflow-wrap";
 	"grid-row-gap" => return "row-gap";
 	"grid-column-gap" => return "column-gap";
@@ -9820,6 +11439,12 @@ alias(nm: string): string
 	"-webkit-box-decoration-break" => return "box-decoration-break";
 	"-webkit-border-radius" => return "border-radius";
 	"-webkit-transform" => return "transform";
+	"-webkit-transform-style" => return "transform-style";
+	"-webkit-backface-visibility" => return "backface-visibility";
+	"-webkit-perspective" => return "perspective";
+	"-webkit-perspective-origin" => return "perspective-origin";
+	"-webkit-clip-path" => return "clip-path";
+	"-webkit-shape-outside" => return "shape-outside";
 	"-webkit-mask" => return "mask";
 	"-webkit-mask-image" => return "mask-image";
 	"-webkit-mask-repeat" => return "mask-repeat";
@@ -9827,6 +11452,7 @@ alias(nm: string): string
 	"-webkit-mask-size" => return "mask-size";
 	"-webkit-mask-origin" => return "mask-origin";
 	"-webkit-mask-clip" => return "mask-clip";
+	"-webkit-mask-composite" => return "mask-composite";
 	}
 	# (scroll-margin and scroll-padding have the logical sides margin has)
 	if(prefix(nm, "scroll-margin-") || prefix(nm, "scroll-padding-")) {
@@ -9893,6 +11519,16 @@ valias(nm: string): string
 
 shorthand(nm: string): list of string
 {
+	if(prefix(nm, "corner")) {
+		(cl, shape) := cornershorthand(nm);
+		r: list of string;
+		for(; cl != nil; cl = tl cl) {
+			r = "corner-" + hd cl + "-shape" :: r;
+			if(!shape)
+				r = "border-" + hd cl + "-radius" :: r;
+		}
+		return r;
+	}
 	case nm {
 	"margin" => return list of {"margin-top", "margin-right", "margin-bottom", "margin-left"};
 	"padding" => return list of {"padding-top", "padding-right", "padding-bottom", "padding-left"};
@@ -9947,7 +11583,7 @@ shorthand(nm: string): list of string
 			r = allprops[i] :: r;
 		return r;
 	"border-image" => return list of {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"};
-	"mask" => return list of {"mask-image", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip"};
+	"mask" => return list of {"mask-image", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip", "mask-mode", "mask-composite"};
 	"container" => return list of {"container-name", "container-type"};
 	"scroll-margin" => return list of {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"};
 	"scroll-padding" => return list of {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"};
@@ -9969,8 +11605,8 @@ allprops := array[] of {
 	"border-left-width", "border-top-style", "border-right-style", "border-bottom-style",
 	"border-left-style", "border-top-color", "border-right-color", "border-bottom-color",
 	"border-left-color", "top", "right", "bottom", "left", "z-index", "overflow-x",
-	"overflow-y", "visibility", "opacity", "transform", "transform-origin", "color", "background-color", "background-image",
-	"mask-image", "object-fit", "object-position", "filter", "isolation", "mix-blend-mode", "clip-path", "will-change", "container-type", "container-name",
+	"overflow-y", "visibility", "opacity", "transform", "transform-origin", "translate", "rotate", "scale", "transform-box", "transform-style", "backface-visibility", "perspective", "perspective-origin", "color", "background-color", "background-image",
+	"mask-image", "mask-type", "object-fit", "object-position", "filter", "isolation", "mix-blend-mode", "clip-path", "shape-outside", "shape-margin", "shape-image-threshold", "will-change", "container-type", "container-name",
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
 	"letter-spacing", "word-spacing", "font-variant", "text-decoration-style", "text-decoration-color",
@@ -10174,6 +11810,68 @@ fill(sub: list of string, r: list of (string, array of ref Tok)): list of (strin
 }
 
 # 1-4 values: top right bottom left
+corners(st: ref St): array of Len
+{
+	return array[] of {st.rtl, st.rtr, st.rbr, st.rbl};
+}
+
+# corner i's vertical radius (0 the top left, clockwise)
+cornery(st: ref St, i: int): Len
+{
+	if(st.ry != nil)
+		return st.ry[i];
+	return corners(st)[i];
+}
+
+# a colour as readsvg reads it
+svgcolor(c: int): string
+{
+	if((c & 255) == 255)
+		return sys->sprint("#%.6x", (c >> 8) & 16rFFFFFF);
+	return sys->sprint("#%.6x%.2x", (c >> 8) & 16rFFFFFF, c & 255);
+}
+
+cornerindex(nm: string): int
+{
+	case nm {
+	"corner-top-left-shape" =>	return 0;
+	"corner-top-right-shape" =>	return 1;
+	"corner-bottom-right-shape" =>	return 2;
+	}
+	return 3;
+}
+
+setshape(st: ref St, i: int, k: real)
+{
+	a := st.corner;
+	if(a == nil) {
+		if(k == 1.0)
+			return;
+		a = array[] of {1.0, 1.0, 1.0, 1.0};
+	}
+	st.corner = array[4] of real;
+	st.corner[0:] = a;
+	st.corner[i] = k;
+}
+
+setcorner(st: ref St, i: int, x, y: Len)
+{
+	if(st.ry != nil || x.kind != y.kind || x.px != y.px || x.pct != y.pct || x.e != y.e) {
+		a := st.ry;
+		if(a == nil)
+			a = corners(st);
+		st.ry = array[4] of Len;
+		st.ry[0:] = a;	# (another style may share it)
+		st.ry[i] = y;
+	}
+	case i {
+	0 =>	st.rtl = x;
+	1 =>	st.rtr = x;
+	2 =>	st.rbr = x;
+	3 =>	st.rbl = x;
+	}
+}
+
 box(sub: list of string, x: array of ref Tok): list of (string, array of ref Tok)
 {
 	n := len x;
@@ -10549,7 +12247,7 @@ ctrfnok(t: ref Tok): int
 	if(i + 2 != n || a[i].kind != Kcomma)
 		return 0;
 	sty := a[i+1];
-	return sty.kind == Kident || sty.kind == Kfunction && lower(sty.s) == "symbols";
+	return sty.kind == Kident || counterstyle(sty) != nil;
 }
 
 # a colour longhand's value
@@ -10641,6 +12339,22 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.wbox &= ~WBbox;
 		if(id == "-webkit-box" || id == "-webkit-inline-box")
 			st.wbox |= WBbox;
+	"-webkit-box-align" or "-webkit-box-pack" =>
+		k := 0;
+		case id {
+		"start" =>	k = 1;
+		"end" =>	k = 2;
+		"center" =>	k = 3;
+		"baseline" =>	k = 4;
+		"stretch" =>	k = 5;
+		"justify" =>	k = 4;
+		}
+		if(k == 0 || (nm == "-webkit-box-pack") != (id == "justify") && k > 3)
+			return 0;
+		if(nm == "-webkit-box-pack")
+			st.wbox = st.wbox & ~(7 << WBpack) | k << WBpack;
+		else
+			st.wbox = st.wbox & ~(7 << WBalign) | k << WBalign;
 	"-webkit-box-orient" =>
 		case id {
 		"vertical" or "block-axis" =>	st.wbox |= WBvert;
@@ -10951,7 +12665,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(c == Ccurrent)
 				pv = "currentcolor";
 			else
-				pv = sys->sprint("#%.6x", (c >> 8) & 16rFFFFFF);
+				pv = svgcolor(c);
 		}
 		if(nm == "fill")
 			st.svgfill = pv;
@@ -11068,18 +12782,37 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok)
 			return 0;
 		st.outlineoff = int l.px;
-	"border-top-left-radius" or "border-top-right-radius" or "border-bottom-right-radius" or "border-bottom-left-radius" =>
+	"corner-top-left-shape" or "corner-top-right-shape" or "corner-bottom-right-shape" or "corner-bottom-left-shape" =>
 		x := nows(v);
-		if(len x < 1)
+		if(len x != 1)
 			return 0;
-		(ok, l) := length(x[0:1], ctx);
+		(ok, k) := cornerparam(x[0]);
 		if(!ok)
 			return 0;
+		setshape(st, cornerindex(nm), k);
+	"border-top-left-radius" or "border-top-right-radius" or "border-bottom-right-radius" or "border-bottom-left-radius" =>
+		x := nows(v);
+		if(len x < 1 || len x > 2)
+			return 0;
+		(ok, l) := length(x[0:1], ctx);
+		(ok1, u) := length(x[len x - 1:], ctx);
+		if(!ok || !ok1)
+			return 0;
+		if(l.kind == Lpx && (l.px < 0.0 && l.pct <= 0.0 || l.pct < 0.0 && l.px == 0.0)) {
+			if(x[0].kind != Kfunction)
+				return 0;
+			l = Len(Lpx, 0.0, 0.0, nil);	# (a calculation's is clamped: calc-invalid-range-clamping)
+		}
+		if(u.kind == Lpx && (u.px < 0.0 && u.pct <= 0.0 || u.pct < 0.0 && u.px == 0.0)) {
+			if(x[len x - 1].kind != Kfunction)
+				return 0;
+			u = Len(Lpx, 0.0, 0.0, nil);
+		}
 		case nm {
-		"border-top-left-radius" => st.rtl = l;
-		"border-top-right-radius" => st.rtr = l;
-		"border-bottom-right-radius" => st.rbr = l;
-		"border-bottom-left-radius" => st.rbl = l;
+		"border-top-left-radius" => setcorner(st, 0, l, u);
+		"border-top-right-radius" => setcorner(st, 1, l, u);
+		"border-bottom-right-radius" => setcorner(st, 2, l, u);
+		"border-bottom-left-radius" => setcorner(st, 3, l, u);
 		}
 	"z-index" =>
 		if(id == "auto") {
@@ -11135,11 +12868,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		a := array[4] of Len;
 		k := 0;
+		nc := 0;
 		args := nows(x[0].kids);
 		for(i := 0; i < len args; i++) {
-			if(args[i].kind == Kcomma)
+			if(args[i].kind == Kcomma) {
+				if(++nc != k || k == 4)	# between every two or none
+					return 0;
 				continue;
-			if(k >= 4)
+			}
+			if(k >= 4 || nc > 0 && nc != k)
 				return 0;
 			if(args[i].kind == Kident && lower(args[i].s) == "auto")
 				a[k] = kw(Lauto);
@@ -11430,205 +13167,272 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			}
 		}
 	"clip-path" =>
-		# a stacking context; clipped to an inset() rectangle or a
-		# polygon() (other shapes are not clipped yet)
-		st.clipinset = nil;
-		st.clippoly = nil;
-		st.clipwind = ~0;
-		if(id == "none")
+		# a stacking context, clipped to its shape
+		if(id == "none") {
 			st.ctx &= ~SCclippath;
-		else if(len trim(v) > 0) {
-			st.ctx |= SCclippath;
-			x := nows(v);
-			if(len x >= 1 && x[0].kind == Kfunction && lower(x[0].s) == "inset") {
-				a := nows(x[0].kids);
-				n := 0;
-				ins := array[4] of Len;
-				for(k := 0; k < len a && n < 4; k++) {
-					if(a[k].kind == Kident)
-						break;	# round <radius>: the corners are not rounded
-					(ok, l) := length(a[k:k+1], ctx);
-					if(!ok)
-						return 0;
-					ins[n++] = l;
-				}
-				if(n == 0)
-					return 0;
-				# as margin's one to four values
-				case n {
-				1 => ins[1] = ins[2] = ins[3] = ins[0];
-				2 => (ins[2], ins[3]) = (ins[0], ins[1]);
-				3 => ins[3] = ins[1];
-				}
-				st.clipinset = ins;
-			} else if(len x >= 1 && x[0].kind == Kfunction && lower(x[0].s) == "polygon") {
-				# polygon([fill-rule,] x y, ...): Mozilla's hero ends
-				# in steps, a ::before cut to one
-				(pts, wind, ok) := polygon(x[0].kids, ctx);
-				if(!ok)
-					return 0;
-				st.clippoly = pts;
-				st.clipwind = wind;
-			}
-		} else
+			st.clip = nil;
+			return 1;
+		}
+		sh := shapeof(nows(v), ctx, 0);
+		if(sh == nil)
 			return 0;
+		st.clip = sh;
+		st.ctx |= SCclippath;
+	"border-shape" =>
+		if(id == "none") {
+			st.bshape = nil;
+			return 1;
+		}
+		# one basic shape or two, each with its box (Borders 4 §8)
+		x := nows(v);
+		cut := len x;
+		n := 0;
+		for(i := 0; i < len x; i++)
+			if(x[i].kind == Kfunction && n++ == 1) {
+				cut = i;
+				if(i > 1 && x[0].kind == Kident && x[i-1].kind == Kident)
+					cut = i - 1;	# its box before it
+			}
+		if(n < 1 || n > 2)
+			return 0;
+		a := array[n] of ref Bshape;
+		for(i = 0; i < n; i++) {
+			y := x[0:cut];
+			if(i == 1)
+				y = x[cut:];
+			a[i] = shapeof(y, ctx, 2);
+			if(a[i] == nil || a[i].kind == SHurl || a[i].kind == SHbox)
+				return 0;
+			if(a[i].box == SBnone)
+				if(n == 1)
+					a[i].box = SBhalf;
+				else if(i == 0)
+					a[i].box = SBborder;
+				else
+					a[i].box = SBpadding;
+		}
+		st.bshape = a;
+	"shape-outside" =>
+		if(id == "none") {
+			st.shapeout = nil;
+			return 1;
+		}
+		sh := shapeof(nows(v), ctx, 1);
+		if(sh == nil)
+			return 0;
+		st.shapeout = sh;
+	"shape-margin" =>
+		(ok, l) := length(v, ctx);
+		if(!ok || l.kind == Lpx && (l.px < 0.0 || l.pct < 0.0))
+			return 0;
+		st.shapemargin = l;
+	"shape-image-threshold" =>
+		x := trim(v);
+		if(len x != 1)
+			return 0;
+		(ok, f) := number(x, ctx);
+		if(!ok) {
+			if(x[0].kind != Kpercent)
+				return 0;
+			f = x[0].n / 100.0;
+		}
+		if(f < 0.0)
+			f = 0.0;
+		if(f > 1.0)
+			f = 1.0;
+		st.shapethresh = f;
 	"will-change" =>
 		# a property that would make a stacking context does (Will Change 1 §3)
 		st.ctx &= ~SCwillchange;
 		for(k := 0; k < len v; k++)
 			if(v[k].kind == Css->Kident)
 				case lower(v[k].s) {
-				"opacity" or "transform" or "filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "z-index" =>
+				"opacity" or "transform" or "translate" or "rotate" or "scale" or "perspective" or "transform-style" or "filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "z-index" =>
 					st.ctx |= SCwillchange;
 				}
 	"transform" =>
-		# a list of transform functions (the 2D ones; 3D ones are
-		# taken for their 2D part or ignored).  Translations alone
-		# are kept as one offset, the general case as the list; a
-		# function that changes nothing is left out (Tailwind's
-		# translate(...) rotate(0) skewX(0) skewY(0) scaleX(1)
-		# scaleY(1) is a translation, drawn as one and not warped)
 		if(id == "none") {
-			st.translated = 0;
-			st.tx = st.ty = px(0.0);
-			st.tfs = nil;
+			st.tform &= ~TBset;
+			st.tfown = nil;
+		} else {
+			tfl := transforms(nows(v), ctx);
+			if(tfl == nil)
+				return 0;
+			st.tform |= TBset;
+			st.tfown = tfl;
+		}
+	"translate" =>
+		if(id == "none") {
+			st.itrans = nil;
 			return 1;
 		}
 		x := nows(v);
+		if(len x < 1 || len x > 3)
+			return 0;
+		l := array[3] of {* => px(0.0)};
+		for(k := 0; k < len x; k++) {
+			ok: int;
+			(ok, l[k]) = length(x[k:k+1], ctx);
+			if(!ok || k == 2 && (l[k].kind != Lpx || l[k].pct != 0.0))
+				return 0;
+		}
+		st.itrans = ref Tf(TFtranslate, nil, l[0], l[1], nil, nil);
+		if(l[2].px != 0.0)
+			st.itrans.v = array[] of {l[2].px};
+	"rotate" =>
+		if(id == "none") {
+			st.irot = nil;
+			return 1;
+		}
+		x := nows(v);
+		a := 0.0;
+		found := 0;
+		ax: list of real;
+		for(k := 0; k < len x; k++) {
+			(ok, d) := angle(x[k:k+1], ctx);
+			if(ok && !found && x[k].kind != Knumber) {
+				if(k != 0 && k != len x - 1)
+					return 0;
+				a = d;
+				found = 1;
+				continue;
+			}
+			if(x[k].kind == Kident && ax == nil) {
+				case lower(x[k].s) {
+				"x" =>	ax = list of {0.0, 0.0, 1.0};	# last first
+				"y" =>	ax = list of {0.0, 1.0, 0.0};
+				"z" =>	ax = list of {1.0, 0.0, 0.0};
+				* =>	return 0;
+				}
+				continue;
+			}
+			(ok, d) = number(x[k:k+1], ctx);
+			if(!ok || len ax >= 3)
+				return 0;
+			ax = d :: ax;
+		}
+		if(!found || len ax != 0 && len ax != 3)
+			return 0;
+		if(ax == nil)
+			st.irot = ref Tf(TFrotate, array[] of {a}, px(0.0), px(0.0), nil, nil);
+		else
+			st.irot = rotation(hd tl tl ax, hd tl ax, hd ax, a);
+	"scale" =>
+		if(id == "none") {
+			st.iscale = nil;
+			return 1;
+		}
+		x := nows(v);
+		if(len x < 1 || len x > 3)
+			return 0;
+		f := array[3] of {* => 1.0};
+		for(k := 0; k < len x; k++) {
+			ok: int;
+			(ok, f[k]) = factor(x[k:k+1], ctx);
+			if(!ok)
+				return 0;
+		}
+		if(len x == 1)
+			f[1] = f[0];
+		if(f[2] == 1.0)
+			f = f[0:2];
+		st.iscale = ref Tf(TFscale, f, px(0.0), px(0.0), nil, nil);
+	"transform-box" =>
+		case id {
+		"content-box" =>	st.tbox = SBcontent;
+		"border-box" =>	st.tbox = SBborder;
+		"fill-box" =>	st.tbox = SBfill;
+		"stroke-box" =>	st.tbox = SBstroke;
+		"view-box" =>	st.tbox = SBnone;
+		* =>	return 0;
+		}
+	"transform-style" =>
+		case id {
+		"flat" =>	st.tform &= ~TBpreserve;
+		"preserve-3d" =>	st.tform |= TBpreserve;
+		* =>	return 0;
+		}
+	"backface-visibility" =>
+		case id {
+		"visible" =>	st.tform &= ~TBhidden;
+		"hidden" =>	st.tform |= TBhidden;
+		* =>	return 0;
+		}
+	"perspective" =>
+		if(id == "none") {
+			st.persp = -1.0;
+			return 1;
+		}
+		(ok, l) := length(v, ctx);
+		if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
+			return 0;
+		st.persp = l.px;
+	"perspective-origin" =>
+		(ok, ox, oy) := position(nows(v), ctx);
+		if(!ok)
+			return 0;
+		st.perspx = ox;
+		st.perspy = oy;
+	"stroke-width" or "stroke-linecap" or "stroke-linejoin" or "stroke-miterlimit" or "stroke-dasharray" or "stroke-dashoffset" or
+	"stroke-opacity" or "fill-opacity" or "fill-rule" or "clip-rule" or "stop-color" or "stop-opacity" or "text-anchor" or
+	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "mask-type" =>
+		# for inline svg, as readsvg reads it
+		x := nows(v);
 		if(len x == 0)
 			return 0;
-		tfl: list of ref Tf;
-		pure := 1;
-		tx := 0.0;
-		ty := 0.0;
-		ptx := 0.0;
-		pty := 0.0;
-		for(i := 0; i < len x; i++) {
-			t := x[i];
-			if(t.kind != Kfunction)
+		pv := "";
+		case nm {
+		"stop-color" =>
+			(ok, c) := color(v);
+			if(!ok)
 				return 0;
-			args := commas(t.kids);
-			n := len args;
-			case t.s {	# function names come lowercased
-			"translate" or "translatex" or "translatey" or "translate3d" =>
-				if(n < 1 || t.s == "translatey" && n > 1 || t.s == "translatex" && n > 1 || t.s == "translate" && n > 2 || t.s == "translate3d" && n != 3)
-					return 0;
-				lx := px(0.0);
-				ly := px(0.0);
-				for(k := 0; k < n && k < 2; k++) {
-					(ok, l) := length(hd args, ctx);
-					args = tl args;
-					if(!ok || l.kind != Lpx)
-						return 0;
-					if(t.s == "translatey" || k == 1)
-						ly = l;
-					else
-						lx = l;
-				}
-				tx += lx.px;
-				ptx += lx.pct;
-				ty += ly.px;
-				pty += ly.pct;
-				tfl = ref Tf(TFtranslate, nil, lx, ly) :: tfl;
-			"rotate" or "rotatez" =>
-				if(n != 1)
-					return 0;
-				(ok, a) := angle(hd args, ctx);
-				if(!ok)
-					return 0;
-				if(a != 0.0) {	# rotate(0), as Tailwind writes between every translation and scale, moves nothing
-					tfl = ref Tf(TFrotate, array[] of {a}, px(0.0), px(0.0)) :: tfl;
-					pure = 0;
-				}
-			"scale" or "scalex" or "scaley" or "scale3d" =>
-				if(n < 1 || n > 3)
-					return 0;
-				sx := 1.0;
-				sy := 1.0;
-				(ok, f) := number(hd args, ctx);
-				if(!ok)
-					return 0;
-				if(t.s == "scaley")
-					sy = f;
-				else {
-					sx = f;
-					if(t.s == "scale")
-						sy = f;
-				}
-				if(n > 1 && t.s != "scalex" && t.s != "scaley") {
-					(ok, f) = number(hd tl args, ctx);
-					if(!ok)
-						return 0;
-					sy = f;
-				}
-				if(sx != 1.0 || sy != 1.0) {
-					tfl = ref Tf(TFscale, array[] of {sx, sy}, px(0.0), px(0.0)) :: tfl;
-					pure = 0;
-				}
-			"skew" or "skewx" or "skewy" =>
-				if(n < 1 || n > 2)
-					return 0;
-				ax := 0.0;
-				ay := 0.0;
-				(ok, a) := angle(hd args, ctx);
-				if(!ok)
-					return 0;
-				if(t.s == "skewy")
-					ay = a;
+			pv = "currentcolor";
+			if(c != Ccurrent)
+				pv = svgcolor(c);
+		"stroke-linecap" or "stroke-linejoin" or "fill-rule" or "clip-rule" or "text-anchor" or "mask-type" =>
+			if(id == nil || len x != 1)
+				return 0;
+			pv = id;
+		* =>
+			for(k := 0; k < len x; k++) {
+				if(x[k].kind == Kcomma)
+					continue;
+				w: string;
+				(ok, l) := length(x[k:k+1], ctx);
+				if(x[k].kind == Knumber)
+					w = sys->sprint("%g", x[k].n);
+				else if(ok && l.kind == Lpx && l.px == 0.0)
+					w = sys->sprint("%g%%", l.pct);
+				else if(ok && l.kind == Lpx && l.pct == 0.0)
+					w = sys->sprint("%g", l.px / dpr);
+				else if(x[k].kind == Kident && (lower(x[k].s) == "none" || lower(x[k].s) == "auto"))
+					w = lower(x[k].s);
 				else
-					ax = a;
-				if(n > 1 && t.s == "skew") {
-					(ok, a) = angle(hd tl args, ctx);
-					if(!ok)
-						return 0;
-					ay = a;
-				}
-				if(ax != 0.0 || ay != 0.0) {
-					tfl = ref Tf(TFskew, array[] of {ax, ay}, px(0.0), px(0.0)) :: tfl;
-					pure = 0;
-				}
-			"matrix" =>
-				if(n != 6)
 					return 0;
-				m := array[6] of real;
-				for(k := 0; k < 6; k++) {
-					(ok, f) := number(hd args, ctx);
-					args = tl args;
-					if(!ok)
-						return 0;
-					m[k] = f;
-				}
-				if(m[0] == 1.0 && m[1] == 0.0 && m[2] == 0.0 && m[3] == 1.0) {
-					# a translation: what computed styles write for one
-					tx += m[4];
-					ty += m[5];
-					tfl = ref Tf(TFtranslate, nil, px(m[4]), px(m[5])) :: tfl;
-				} else {
-					tfl = ref Tf(TFmatrix, m, px(0.0), px(0.0)) :: tfl;
-					pure = 0;
-				}
-			"rotatex" or "rotatey" or "rotate3d" or "scalez" or "matrix3d" or "perspective" =>
-				;	# no depth here
-			* =>
-				return 0;
+				if(pv != "")
+					pv += " ";
+				pv += w;
 			}
 		}
-		st.translated = 1;
-		st.tx = Len(Lpx, tx, ptx, nil);
-		st.ty = Len(Lpx, ty, pty, nil);
-		st.tfs = nil;
-		if(!pure) {
-			st.tfs = array[len tfl] of ref Tf;
-			for(k := len tfl - 1; tfl != nil; tfl = tl tfl)
-				st.tfs[k--] = hd tfl;
-		}
+		r: list of (string, string);
+		for(l := st.svgp; l != nil; l = tl l)
+			if((hd l).t0 != nm)
+				r = hd l :: r;
+		st.svgp = (nm, pv) :: r;
 	"transform-origin" =>
 		x := nows(v);
-		if(len x == 3)
-			x = x[0:2];	# a z offset: ignored
+		z := 0.0;
+		if(len x == 3) {
+			(zok, zl) := length(x[2:3], ctx);
+			if(!zok || zl.kind != Lpx || zl.pct != 0.0)
+				return 0;
+			z = zl.px;
+			x = x[0:2];
+		}
 		(ok, ox, oy) := position(x, ctx);
 		if(!ok)
 			return 0;
+		st.toz = z;
 		st.tox = ox;
 		st.toy = oy;
 	"color" =>
@@ -11654,7 +13458,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"background-attachment" or "background-origin" or "background-clip" or "background-position-x" or
 	"background-position-y" or "background-blend-mode" =>
 		return bglonghand(st, nm, v, ctx);
-	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
+	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" or "mask-mode" or "mask-composite" =>
 		return masklonghand(st, nm, v, ctx);
 	"box-shadow" or "text-shadow" =>
 		if(id == "none" && len nows(v) == 1) {
@@ -12420,12 +14224,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.listglyph = 0;
 		if(x[0].kind == Kstring)
 			st.liststyle = "\"" + x[0].s;
-		else if(x[0].kind == Kident) {
-			nm := lower(x[0].s);
-			st.liststyle = csresolve(nm);
-			st.listglyph = st.liststyle != nm;
-		} else if(x[0].kind == Kfunction && x[0].s == "symbols")
-			(st.liststyle, st.listglyph) = ("disc", 1);
+		else if((cn := counterstyle(x[0])) != nil)
+			st.liststyle = cn;
 		else
 			return 0;
 	"list-style-position" =>
@@ -13318,38 +15118,71 @@ deforigin(): int
 }
 
 # The mask shorthand: the background shorthand's layers without a
-# colour or an attachment; mask-mode and mask-composite keywords are
-# accepted and not modelled (alpha and source-over are what icons use).
+# colour or an attachment, each with its mode and how it is composited.
 mask(v: array of ref Tok): list of (string, array of ref Tok)
 {
-	kept: list of ref Tok;
-	boxes := 0;
-	for(i := 0; i < len v; i++) {
-		t := v[i];
-		if(t.kind == Kident)
-			case lower(t.s) {
-			"alpha" or "luminance" or "match-source" or "add" or "subtract" or "intersect" or "exclude" or "no-clip" =>
-				continue;
-			"border-box" or "padding-box" or "content-box" or "fill-box" or "stroke-box" or "view-box" =>
-				boxes = 1;
-			}
-		kept = t :: kept;
+	all, modes, comps, clips: list of ref Tok;
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	for(layers := splitcommas(v); layers != nil; layers = tl layers) {
+		x := hd layers;
+		mode := "match-source";
+		comp := "add";
+		boxes: list of string;
+		noclip := 0;
+		if(all != nil)
+			all = comma :: all;
+		for(i := 0; i < len x; i++) {
+			if(x[i].kind == Kident)
+				case (k := lower(x[i].s)) {
+				"alpha" or "luminance" or "match-source" =>
+					mode = k;
+					continue;
+				"add" or "subtract" or "intersect" or "exclude" =>
+					comp = k;
+					continue;
+				"no-clip" =>
+					noclip = 1;
+					continue;
+				"border-box" or "padding-box" or "content-box" or "fill-box" or "stroke-box" or "view-box" =>
+					if(k == "fill-box")
+						k = "content-box";
+					else if(k != "padding-box" && k != "content-box")
+						k = "border-box";
+					boxes = k :: boxes;
+					continue;
+				}
+			all = x[i] :: all;
+		}
+		if(boxes == nil)
+			boxes = "border-box" :: nil;
+		if(len boxes > 2)
+			return nil;
+		for(b := boxes; b != nil; b = tl b)
+			if(tl b == nil)
+				all = ref Tok(Kident, hd b, 0.0, 0, nil) :: all;
+		cb := hd boxes;	# the last said is the clip
+		if(noclip)
+			cb = "no-clip";
+		if(modes != nil) {
+			modes = comma :: modes;
+			comps = comma :: comps;
+			clips = comma :: clips;
+		}
+		modes = ref Tok(Kident, mode, 0.0, 0, nil) :: modes;
+		comps = ref Tok(Kident, comp, 0.0, 0, nil) :: comps;
+		clips = ref Tok(Kident, cb, 0.0, 0, nil) :: clips;
 	}
-	r := background(toarray(kept));
+	r := background(toarray(all));
 	if(r == nil)
 		return nil;
-	out: list of (string, array of ref Tok);
-	for(; r != nil; r = tl r) {
-		(n, x) := hd r;
-		case n {
-		"background-color" or "background-attachment" =>
-			continue;
-		"background-origin" or "background-clip" =>
-			if(!boxes)
-				x = array[] of {ref Tok(Kident, "border-box", 0.0, 0, nil)};
+	out := ("mask-mode", toarray(modes)) :: ("mask-composite", toarray(comps)) :: ("mask-clip", toarray(clips)) :: nil;
+	for(; r != nil; r = tl r)
+		case (hd r).t0 {
+		"background-color" or "background-attachment" or "background-clip" =>
+			;
+		* =>
+			out = ("mask-" + (hd r).t0[len "background-":], (hd r).t1) :: out;
 		}
-		out = ("mask-" + n[len "background-":], x) :: out;
-	}
 	return out;
 }
 
@@ -13373,8 +15206,8 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		if(d != nil)
 			r[k] = ref *d[k % len d];
 		else
-			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
-		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
+			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
+		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
 		if(s != nil)
 			f = s[k % len s];
 		b := r[k];
@@ -13410,7 +15243,7 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 		if(st.bg != nil)
 			nb[k] = ref *st.bg[k % len st.bg];	# the lists set so far repeat
 		else
-			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0);
+			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
 	}
 	st.bg = nb;
 	layers := array[n] of array of ref Tok;
@@ -13498,6 +15331,25 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 					b.sizey = l;
 				}
 			}
+		"background-mode" =>
+			if(len x != 1 || x[0].kind != Kident)
+				return 0;
+			case lower(x[0].s) {
+			"match-source" =>	b.mode = MMmatch;
+			"alpha" =>	b.mode = MMalpha;
+			"luminance" =>	b.mode = MMluminance;
+			* =>	return 0;
+			}
+		"background-composite" =>
+			if(len x != 1 || x[0].kind != Kident)
+				return 0;
+			case lower(x[0].s) {
+			"add" =>	b.comp = MCadd;
+			"subtract" =>	b.comp = MCsubtract;
+			"intersect" =>	b.comp = MCintersect;
+			"exclude" =>	b.comp = MCexclude;
+			* =>	return 0;
+			}
 		"background-blend-mode" =>
 			if(len x != 1 || x[0].kind != Kident || (bm := blendmode(lower(x[0].s))) < 0 || bm == BMplus)
 				return 0;
@@ -13508,6 +15360,14 @@ bglonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 		"background-origin" or "background-clip" =>
 			bx: int;
 			case lower(x[0].s) {
+			"no-clip" or "fill-box" or "stroke-box" or "view-box" =>
+				if(!masking || lower(x[0].s) == "no-clip" && nm != "background-clip")
+					return 0;
+				case lower(x[0].s) {
+				"no-clip" =>	bx = BOXnone;
+				"fill-box" =>	bx = BOXcontent;	# (as SVG's boxes are CSS's: Masking 1 §6.5)
+				* =>	bx = BOXborder;
+				}
 			"border-box" => bx = BOXborder;
 			"padding-box" => bx = BOXpadding;
 			"content-box" => bx = BOXcontent;
@@ -13565,6 +15425,14 @@ position(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 				off = l;
 				k++;
 			}
+			case kwd {	# (each axis once: "left right", "top 100%" are none)
+			"left" or "right" =>
+				if(hset)
+					return (0, h, v);
+			"top" or "bottom" =>
+				if(vset)
+					return (0, h, v);
+			}
 			case kwd {
 			"left" =>
 				h = off;
@@ -13596,6 +15464,8 @@ position(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 		(ok, l) := length(x[k:k+1], ctx);
 		if(!ok)
 			return (0, h, v);
+		if(vset && len x == 2)
+			return (0, h, v);
 		if(!hset) {
 			h = l;
 			hset = 1;
@@ -13616,6 +15486,8 @@ copyprop(d, s: ref St, nm: string)
 		d.colexprs = colxset(d.colexprs, alias(nm), colxget(s.colexprs, alias(nm)));
 	case alias(nm) {
 	"display" => d.display = s.display; d.runin = s.runin; d.inlineli = s.inlineli; d.wbox = d.wbox & ~WBbox | s.wbox & WBbox;
+	"-webkit-box-align" => d.wbox = d.wbox & ~(7 << WBalign) | s.wbox & 7 << WBalign;
+	"-webkit-box-pack" => d.wbox = d.wbox & ~(7 << WBpack) | s.wbox & 7 << WBpack;
 	"-webkit-box-orient" => d.wbox = d.wbox & ~WBvert | s.wbox & WBvert;
 	"line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp; d.bellipsis = s.bellipsis;
 	"-webkit-line-clamp" => d.clamp = s.clamp; d.wbox = d.wbox & ~WBclamp | s.wbox & WBclamp;
@@ -13652,10 +15524,15 @@ copyprop(d, s: ref St, nm: string)
 	"border-right-color" => d.bcr = s.bcr; if(s.bkeep != nil) d.bcr = s.bkeep[5];
 	"border-bottom-color" => d.bcb = s.bcb; if(s.bkeep != nil) d.bcb = s.bkeep[6];
 	"border-left-color" => d.bcl = s.bcl; if(s.bkeep != nil) d.bcl = s.bkeep[7];
-	"border-top-left-radius" => d.rtl = s.rtl;
-	"border-top-right-radius" => d.rtr = s.rtr;
-	"border-bottom-right-radius" => d.rbr = s.rbr;
-	"border-bottom-left-radius" => d.rbl = s.rbl;
+	"corner-top-left-shape" or "corner-top-right-shape" or "corner-bottom-right-shape" or "corner-bottom-left-shape" =>
+		k := 1.0;
+		if(s.corner != nil)
+			k = s.corner[cornerindex(nm)];
+		setshape(d, cornerindex(nm), k);
+	"border-top-left-radius" => setcorner(d, 0, s.rtl, cornery(s, 0));
+	"border-top-right-radius" => setcorner(d, 1, s.rtr, cornery(s, 1));
+	"border-bottom-right-radius" => setcorner(d, 2, s.rbr, cornery(s, 2));
+	"border-bottom-left-radius" => setcorner(d, 3, s.rbl, cornery(s, 3));
 	"top" => d.top = s.top;
 	"right" => d.right = s.right;
 	"bottom" => d.bottom = s.bottom;
@@ -13689,20 +15566,31 @@ copyprop(d, s: ref St, nm: string)
 	"mix-blend-mode" => d.ctx = d.ctx & ~SCblend | s.ctx & SCblend; d.blend = s.blend;
 	"clip-path" =>
 		d.ctx = d.ctx & ~SCclippath | s.ctx & SCclippath;
-		d.clipinset = s.clipinset;
-		d.clippoly = s.clippoly;
-		d.clipwind = s.clipwind;
+		d.clip = s.clip;
+	"border-shape" => d.bshape = s.bshape;
+	"shape-outside" => d.shapeout = s.shapeout;
+	"shape-margin" => d.shapemargin = s.shapemargin;
+	"shape-image-threshold" => d.shapethresh = s.shapethresh;
 	"container-type" => d.cqtype = s.cqtype;
 	"container-name" => d.cqnames = s.cqnames;
 	"will-change" => d.ctx = d.ctx & ~SCwillchange | s.ctx & SCwillchange;
 	"transform" =>
-		d.translated = s.translated;
-		d.tx = s.tx;
-		d.ty = s.ty;
-		d.tfs = s.tfs;
+		d.tfown = s.tfown;
+		d.tform = d.tform & ~TBset | s.tform & TBset;
+	"translate" => d.itrans = s.itrans;
+	"rotate" => d.irot = s.irot;
+	"scale" => d.iscale = s.iscale;
+	"transform-box" => d.tbox = s.tbox;
+	"transform-style" => d.tform = d.tform & ~TBpreserve | s.tform & TBpreserve;
+	"backface-visibility" => d.tform = d.tform & ~TBhidden | s.tform & TBhidden;
+	"perspective" => d.persp = s.persp;
+	"perspective-origin" =>
+		d.perspx = s.perspx;
+		d.perspy = s.perspy;
 	"transform-origin" =>
 		d.tox = s.tox;
 		d.toy = s.toy;
+		d.toz = s.toz;
 	"color" => d.color = s.color;
 	"background-color" =>
 		d.bgcolor = s.bgcolor;
@@ -13711,7 +15599,7 @@ copyprop(d, s: ref St, nm: string)
 	"background-attachment" or "background-origin" or "background-clip" or
 	"background-position-x" or "background-position-y" or "background-blend-mode" =>
 		d.bg = bgcopy(d.bg, s.bg, nm);
-	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" =>
+	"mask-image" or "mask-repeat" or "mask-position" or "mask-size" or "mask-origin" or "mask-clip" or "mask-mode" or "mask-composite" =>
 		d.mask = s.mask;
 	"box-shadow" => d.shadows = s.shadows;
 	"text-shadow" => d.textshadows = s.textshadows;
@@ -13899,6 +15787,17 @@ copyprop(d, s: ref St, nm: string)
 
 # ---- presentational hints (HTML §15) ----
 
+declsof(s: string): list of ref Decl
+{
+	if(s == "")
+		return nil;
+	decls := css->parsedecls(s);
+	r: list of ref Decl;
+	for(k := len decls - 1; k >= 0; k--)
+		r = decls[k] :: r;
+	return r;
+}
+
 hints(d: ref Doc, n: int): list of ref Decl
 {
 	nd := d.nodes[n];
@@ -13907,16 +15806,11 @@ hints(d: ref Doc, n: int): list of ref Decl
 		# and height (SVG 2 §7.2); px or %, as img's
 		p := parentel(d, n);
 		if(p == 0 || d.nodes[p].ns != Dom->SVG) {
-			h := dimhint(d, n, "width", "width") + dimhint(d, n, "height", "height");
-			if(h == "")
-				return nil;
-			decls := css->parsedecls(h);
-			r: list of ref Decl;
-			for(k := len decls - 1; k >= 0; k--)
-				r = decls[k] :: r;
-			return r;
+			return declsof(dimhint(d, n, "width", "width") + dimhint(d, n, "height", "height") + svghints(d, n));
 		}
 	}
+	if(nd.ns == Dom->SVG)
+		return declsof(svghints(d, n));
 	if(nd.ns != Dom->HTML)
 		return nil;
 	# a cell's hints come from its table's attributes (cellpadding,

@@ -55,6 +55,7 @@ init(d: ref Draw->Display): string
 	cssom = load Cssom Cssom->PATH;
 	if(dom == nil || cssom == nil || style == nil || page == nil || css == nil || html == nil)
 		return sys->sprint("cannot load modules: %r");
+	cssom->init(style, css, 1.0);	# its modules loaded now: later it is asked in a page's name space
 	realmlk = chan[1] of int;
 	stlk = chan[1] of int;
 	if(locktick == nil) {
@@ -4841,7 +4842,7 @@ hcomputed(id, n: int, prop: string): string
 			}
 		return "0px";
 	}
-	if(prop == "transform" && st.translated || prop == "transform-origin" || prop == "translate")
+	if(prop == "transform" && st.translated || prop == "transform-origin" || prop == "perspective-origin")
 		(w, h) = borderbox(r, n);
 	return cssom->value(st, prop, w, h, ps);
 }

@@ -78,6 +78,7 @@ Style: module
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
 	WBbox, WBvert, WBclamp, WBclampht, WBdiscard, WBcollapse, WBclone: con 1 << iota;
+	WBalign, WBpack: con 8 + 3*iota;	# (where in wbox -webkit-box-align and -pack are, three bits each: 0 unset, start, end, center, then baseline and stretch, or justify)
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
@@ -112,7 +113,7 @@ Style: module
 
 	# one transform function (CSS Transforms 1 §7); for translate the
 	# lengths x and y, for the rest the numbers v (angles in radians)
-	TFtranslate, TFrotate, TFscale, TFskew, TFmatrix: con iota;
+	TFtranslate, TFrotate, TFscale, TFskew, TFmatrix, TFrotate3d, TFmatrix3d, TFpersp, TFmix: con iota;	# v: translate's z, if any; rotate's radians; scale x, y and any z; skew x, y; a matrix's 6; an axis and radians; a matrix's 16 by columns; a distance (0: none)
 	# filter functions (Filter Effects 1 §5)
 	Fblur, Fbrightness, Fcontrast, Fgrayscale, Fhuerotate, Finvert, Fopacity, Fsaturate, Fsepia: con iota;
 	Filt: adt {
@@ -131,6 +132,7 @@ Style: module
 		kind:	int;
 		v:	array of real;
 		x, y:	Len;
+		a, b:	array of ref Tf;	# a TFmix's: the matrices of a and b, v[0] of the way between (Transforms 2 §11)
 	};
 
 	# one background layer
@@ -143,11 +145,44 @@ Style: module
 		attfixed:	int;	# background-attachment: fixed
 		attlocal:	int;	# background-attachment: local
 		blend:	int;	# background-blend-mode (BMnormal ...)
+		mode:	int;	# mask-mode (MMmatch ...)
+		comp:	int;	# mask-composite: how it goes with the layers under it (MCadd ...)
 	};
+	MMmatch, MMalpha, MMluminance: con iota;
+	MCadd, MCsubtract, MCintersect, MCexclude: con iota;
 	# blend modes (Compositing 1 §10), the last mix-blend-mode's alone
 	BMnormal, BMmultiply, BMscreen, BMoverlay, BMdarken, BMlighten, BMdodge, BMburn,
 	BMhardlight, BMsoftlight, BMdifference, BMexclusion, BMhue, BMsaturation, BMcolor, BMluminosity, BMplus: con iota;
 	Rrepeat, Rnorepeat, Rspace, Rround: con iota;
+
+	TBset, TB3d, TBpreserve, TBhidden: con 1<<iota;	# transform given; something in tfs has depth; transform-style: preserve-3d; backface-visibility: hidden
+
+	# a basic shape, or a box or an image as one (clip-path, shape-outside)
+	SHbox, SHinset, SHrect, SHxywh, SHellipse, SHpolygon, SHpath, SHcmds, SHimage, SHurl: con iota;
+	# the box it is of: none said, or
+	SBnone, SBborder, SBpadding, SBcontent, SBmargin, SBfill, SBstroke, SBview, SBhalf: con iota;
+	# an ellipse's radius: a length, or as far as a side or corner
+	SRlen, SRclosest, SRfarthest, SRclosestcorner, SRfarthestcorner: con iota;
+	Bshape: adt {
+		kind:	int;	# SHbox ...
+		box:	int;	# SBnone ...
+		l:	array of Len;	# inset, rect: top right bottom left (rect's auto Lauto); xywh; an ellipse's rx ry cx cy; a polygon's points
+		rk:	array of int;	# an ellipse's radii: SRlen ...; one of them for circle()
+		round:	array of Len;	# corner radii, horizontal then vertical, from the top left; nil for none
+		wind:	int;	# the fill rule, as fillpath's: ~0 nonzero, 1 evenodd
+		d:	string;	# path()'s data; url()'s address
+		cmds:	list of ref Shcmd;	# shape()'s commands
+		img:	ref Css->Tok;	# an image's
+	};
+	Shcmd: adt {
+		op:	int;	# m l h v c s a z
+		by:	int;	# its end is from where it starts
+		l:	array of Len;	# end, then control points or radii
+		from:	array of int;	# what each control point is from: 0 what the end is, 1 the start, 2 the end, 3 the box
+		n:	int;	# control points
+		large, sweep:	int;	# an arc's
+		angle:	real;	# degrees
+	};
 
 	# border-image (Backgrounds 3 §6)
 	Bimage: adt {
@@ -159,7 +194,7 @@ Style: module
 		repx, repy:	int;	# BIstretch etc.
 	};
 	BIstretch, BIrepeat, BIround, BIspace: con iota;
-	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea, BOXareatext: con iota;	# (the last: border-area text)
+	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea, BOXareatext, BOXnone: con iota;	# (the last: border-area text)
 
 	# a grid line: a number, a span, or auto
 	Gline: adt {
@@ -188,7 +223,7 @@ Style: module
 		bt, br, bb, bl:	int;	# border widths, px (0 when style is none)
 		bst, bsr, bsb, bsl:	int;	# border styles
 		bct, bcr, bcb, bcl:	int;	# border colours
-		rtl, rtr, rbr, rbl:	Len;	# corner radii
+		rtl, rtr, rbr, rbl:	Len;	# corner radii, horizontal
 		top, right, bottom, left:	Len;	# inset
 		z:	int;
 		zauto:	int;
@@ -321,11 +356,8 @@ Style: module
 		ctx:	int;	# SC bits: isolation, mix-blend-mode, clip-path, will-change making a stacking context
 		objx, objy:	Len;	# object-position: px, and pct of the room left over
 		imgorient:	int;	# image-orientation: 0 from-image, 1 none (inherited)
-		clipinset:	array of Len;	# clip-path: inset(), top right bottom left; nil for none or another shape
 		textfill:	int;	# -webkit-text-fill-color: the glyphs' colour, Ccurrent for color's (inherited)
 		kidalign:	int;	# where block children go when their margins leave room: 0, or Aleft, Acenter, Aright, by text-align -webkit-center and kin, which <center> and align= give (inherited)
-		clippoly:	array of Len;	# clip-path: polygon(), x and y alternately, against the border box; nil for none or another shape
-		clipwind:	int;	# its fill rule, as fillpath's: ~0 nonzero, 1 evenodd
 		cqtype:	int;	# container-type: 0 normal, 1 inline-size, 2 size
 		cqnames:	list of string;	# container-name
 		# OpenType features (inherited): font-variant-ligatures, -caps,
@@ -387,7 +419,23 @@ Style: module
 
 		new:	fn(): ref St;		# initial values
 		authored:	int;	# the page set a background or border property: a control does not have its own look (UI 4 §7.2)
+		tfown:	array of ref Tf;	# transform's own functions (tfs is what is drawn: translate, rotate, scale, then these)
+		itrans, irot, iscale:	ref Tf;	# translate, rotate, scale; nil for none
+		tform:	int;	# TB bits
+		tbox:	int;	# transform-box: SBnone view-box (its initial), else SBcontent, SBborder, SBfill, SBstroke, SBview
+		toz:	real;	# transform-origin's z
+		persp:	real;	# perspective, in pixels; -1.0 for none
+		perspx, perspy:	Len;	# perspective-origin
+		svgp:	list of (string, string);	# SVG's other properties a style sheet gave this element (not inherited: the drawing passes them down)
+		clip:	ref Bshape;	# clip-path's shape; nil for none
+		shapeout:	ref Bshape;	# shape-outside; nil for none
+		shapemargin:	Len;	# shape-margin
+		shapethresh:	real;	# shape-image-threshold
+		ry:	array of Len;	# corner radii, vertical, in that order; nil: the horizontal ones
+		corner:	array of real;	# corner-shape's superellipse parameters, in that order, Square and -Square for infinities; nil: round, 1
+		bshape:	array of ref Bshape;	# border-shape: the line its border is drawn along, or its outer and inner edges; nil for none
 	};
+	Square:	con 1e6;
 
 	# custom properties: copy on write, shared with the parent when unchanged
 	Vars: adt {
@@ -420,6 +468,11 @@ Style: module
 		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
+		counters:	ref Counters;
+	};
+	# the @counter-style rules in force, first to last: each one's name and block
+	Counters: adt {
+		l:	list of (array of ref Css->Tok, array of ref Css->Tok);
 	};
 	Entry: adt {
 		sel:	ref Css->Sel;
@@ -463,6 +516,7 @@ Style: module
 		dfline:	array of ref St;	# a details element's ::details-content::first-line
 		dfletter:	array of ref St;	# and ::first-letter
 		colmarker:	array of array of ref St;	# its ::column::scroll-marker's, as a column's and the current column's
+		counters:	ref Counters;	# the counter styles its markers and counters are in
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;
@@ -488,6 +542,12 @@ Style: module
 	huemethod:	fn(name: string): int;
 	polar:	fn(space: int): int;
 	dump:	fn(st: ref St): string;	# "property value" lines
+	# counter styles, those the page defines among them: what a token
+	# names (nil for no style), a value written in one, and as a marker
+	counterstyle:	fn(t: ref Css->Tok): string;
+	counterrep:	fn(name: string, v: int): string;
+	markertext:	fn(name: string, v: int): string;
+	usecounters:	fn(c: ref Counters);	# the page's, for those that follow (an instance of this module's own)
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
 	anon:	fn(parent: ref St, display: int): ref St;	# an anonymous box's style
 	addimport:	fn(url: string, sh: ref Css->Sheet);	# the sheet fetched for an @import

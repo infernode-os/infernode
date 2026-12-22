@@ -644,6 +644,6 @@ A link, redirect, picture or script elsewhere is then not dialled at all
 .BR /docs/CHARON-ENGINE.md ,
 .B /docs/CHARON-CONFINEMENT.md
 .SH BUGS
-No frames, text selection, bookmarks or HTTP cache yet.
+No frames, bookmarks or HTTP cache yet.
 Scripts' storage and cookies last as long as the page; shadow DOM is
 not shown; there is no canvas, media or workers.

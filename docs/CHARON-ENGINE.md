@@ -303,11 +303,24 @@ in `tools/ref` (see its README):
   Chromium's, in document order, which is how most of these were found:
   the first wrong height explains the rest.
 
-Not done yet, and visible in the failures: vertical writing modes,
-Indic shaping and ligatures across inline box edges (GSUB ligatures and
-Arabic joining within a run are done), GPOS kerning and mark positioning
-(the legacy kern table is used), transforms beyond translation,
-sub-pixel layout, scrolling inside iframes, `revert-layer`.
+**Shapes, transforms and what is drawn through them.** `shape.b`
+(`module/web/shape.m`) has the geometry with no
+drawing in it: basic shapes as outlines (`clip-path`, `shape-outside`,
+`border-shape`, `offset-path`'s kind), path data, and transforms as 4 by
+4 matrices, parsed, composed and interpolated. `layout.b` paints what
+they apply to: a transformed box is painted flat and mapped through its
+matrix with its edges antialiased; `transform-style: preserve-3d` makes a
+scene of planes, cut where they cross and drawn back to front; a clip or
+a mask is a coverage image the box's layer is drawn through. A box's
+corners are a rounded rectangle's curves, or `corner-shape`'s
+superellipses, whose inner and outer contours are offset along the
+curve's normals (Borders 4 section 3.3). Shadows are a Gaussian, blurred
+once at the size that has every corner and stretched along the sides, and
+kept. Counter styles (`@counter-style`, `symbols()` and the predefined
+ones) are `counter.b`.
+
+What Charon does not do yet is listed, test by test with its cause, in
+[CHARON-WPT-GAPS.md](CHARON-WPT-GAPS.md).
 
 The live sites reachable from the development sandbox are few (its
 egress policy); the mirror replays whatever has been fetched.

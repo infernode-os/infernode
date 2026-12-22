@@ -170,6 +170,8 @@ MAXREFDEPTH: con 8;
 clipping := 0;		# drawing a clip path: geometry alone, filled white
 noclipnext := 0;	# the next element is drawn into a layer its clip or mask is applied to: not again
 
+curparser: ref Parser;	# the document being drawn: where a pattern's content is
+
 display: ref Display;
 
 init(iomod: Bufio)
@@ -253,6 +255,7 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 		Tag =>
 			if(t.name == "svg") {
 				canvas = new_canvas(t.attrs);
+				curparser = parser;
 				rules = nil;
 				nrules = 0;
 				m0 := parser.mark();
@@ -617,23 +620,71 @@ clipprop(attrs: Attributes, name: string): string
 	return urlref(v);
 }
 
+# a property of an element's, from its style attribute or its own
+style_of(r: ref Idref, name: string): string
+{
+	if((st := r.attrs.get("style")) != nil && (v := extract_style_prop(st, name)) != nil)
+		return trim(v);
+	return r.attrs.get(name);
+}
+
+# a mask's length in units of a box
+boxlen(v: string, dflt: real): real
+{
+	if(v == nil)
+		return dflt;
+	if(v[len v - 1] == '%')
+		return real v / 100.0;
+	return real v;
+}
+
+# an element's bounding box: as page.b says (data-bbox), else a
+# rectangle's or an ellipse's own
+elbox(name: string, attrs: Attributes): array of real
+{
+	if((v := attrs.get("data-bbox")) != nil) {
+		(n, l) := sys->tokenize(v, " ");
+		if(n == 4)
+			return array[] of {real hd l, real hd tl l, real hd tl tl l, real hd tl tl tl l};
+	}
+	case name {
+	"rect" or "image" =>
+		x := px(attrs.get("x"), 0.0);
+		y := py(attrs.get("y"), 0.0);
+		return array[] of {x, y, x + px(attrs.get("width"), 0.0), y + py(attrs.get("height"), 0.0)};
+	"circle" or "ellipse" =>
+		cx := px(attrs.get("cx"), 0.0);
+		cy := py(attrs.get("cy"), 0.0);
+		rx := px(attrs.get("rx"), 0.0);
+		ry := py(attrs.get("ry"), 0.0);
+		if(name == "circle")
+			rx = ry = pd(attrs.get("r"), 0.0);
+		return array[] of {cx - rx, cy - ry, cx + rx, cy + ry};
+	}
+	return nil;
+}
+
 # The coverage a clip path or a mask gives, as a GREY8 image the size of
 # the canvas: a clip path's shapes filled (clip-rule as fill-rule, their
 # paint ignored), a mask's content drawn and taken as luminance times
 # alpha (mask-type: luminance).  Both in the user space of the element
-# they apply to (clipPathUnits and maskContentUnits userSpaceOnUse);
-# nil for objectBoundingBox, which is not done, and for an id that is
-# no clip path or mask.  The parser is left where it was.
-coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Matrix, here: ref Xml->Mark): ref Image
+# they apply to, or in units of its bounding box bb (nil when it has
+# none that is known: nil then too, as for an id that is no clip path or
+# mask).  The parser is left where it was.
+coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Matrix, here: ref Xml->Mark, bb: array of real): ref Image
 {
 	ismask := ref_.name == "mask";
 	if(!ismask && ref_.name != "clipPath")
 		return nil;
+	user_ := xform;
 	units := ref_.attrs.get("clipPathUnits");
 	if(ismask)
 		units = ref_.attrs.get("maskContentUnits");
-	if(units == "objectBoundingBox")
-		return nil;
+	if(units == "objectBoundingBox") {
+		if(bb == nil)
+			return nil;
+		xform = matrix_multiply(xform, ref Matrix(bb[2] - bb[0], 0.0, 0.0, bb[3] - bb[1], bb[0], bb[1]));
+	}
 	r := canvas.img.r;
 	layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
 	cov := display.newimage(r, Draw->GREY8, 0, Draw->Black);
@@ -660,9 +711,46 @@ coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Mat
 	clipping = oclip;
 	canvas.img = saved;
 	parser.goto(here);
-	if(ismask)
-		cov.draw(r, layer, nil, r.min);	# premultiplied, over black, made grey: luminance times alpha
-	else
+	if(ismask) {
+		# where the mask reaches (Masking 1 §7.3: a tenth past the box, by default)
+		m := display.white;
+		user := ref_.attrs.get("maskUnits") == "userSpaceOnUse";
+		if(user || bb != nil) {
+			g := array[4] of real;
+			if(user) {
+				g[0] = px(ref_.attrs.get("x"), -0.1*vbw);
+				g[1] = py(ref_.attrs.get("y"), -0.1*vbh);
+				g[2] = px(ref_.attrs.get("width"), 1.2*vbw);
+				g[3] = py(ref_.attrs.get("height"), 1.2*vbh);
+			} else {
+				(bw, bh) := (bb[2] - bb[0], bb[3] - bb[1]);
+				g[0] = bb[0] + bw*boxlen(ref_.attrs.get("x"), -0.1);
+				g[1] = bb[1] + bh*boxlen(ref_.attrs.get("y"), -0.1);
+				g[2] = bw*boxlen(ref_.attrs.get("width"), 1.2);
+				g[3] = bh*boxlen(ref_.attrs.get("height"), 1.2);
+			}
+			m = display.newimage(r, Draw->GREY8, 0, Draw->Black);
+			if(m == nil)
+				return nil;
+			if(g[2] > 0.0 && g[3] > 0.0) {
+				(ax, ay) := transform_point(user_, g[0], g[1]);
+				(cx, cy) := transform_point(user_, g[0]+g[2], g[1]);
+				(dx, dy) := transform_point(user_, g[0]+g[2], g[1]+g[3]);
+				(ex, ey) := transform_point(user_, g[0], g[1]+g[3]);
+				p := Path.new();
+				p.moveto(ax, ay);
+				p.lineto(cx, cy);
+				p.lineto(dx, dy);
+				p.lineto(ex, ey);
+				p.close();
+				m.fillpath(p, 1, display.white, (0, 0));
+			}
+		}
+		if(style_of(ref_, "mask-type") == "alpha")
+			cov.draw(r, m, layer, r.min);
+		else
+			cov.draw(r, layer, m, r.min);	# premultiplied, over black, made grey: luminance times alpha
+	} else
 		cov.draw(r, display.white, layer, r.min);	# the shapes' coverage
 	return cov;
 }
@@ -716,7 +804,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		here := parser.mark();
 		for(l := "clip-path" :: "mask" :: nil; l != nil; l = tl l)
 			if((id := clipprop(attrs, hd l)) != nil && (rf := findid(canvas, id)) != nil &&
-			   (c := coverage(parser, canvas, rf, xform, here)) != nil) {
+			   (c := coverage(parser, canvas, rf, xform, here, elbox(name, attrs))) != nil) {
 				if(cov == nil)
 					cov = c;
 				else if((both := display.newimage(c.r, Draw->GREY8, 0, Draw->Black)) != nil) {
@@ -1673,6 +1761,10 @@ fill_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, styl
 		gradfill(canvas, path, xform, g, style.opacity*style.fill_opacity, style, 0, 0.0);
 		return;
 	}
+	if(style.fillurl != nil && (pt := pattern(canvas, style.fillurl)) != nil) {
+		patfill(canvas, path, xform, pt, style.opacity*style.fill_opacity, style, 0, 0.0);
+		return;
+	}
 	if(style.fill == nil)
 		return;
 	fill_path_color(canvas, path, xform, style.fill, style.opacity*style.fill_opacity, style.fill_rule);
@@ -1698,6 +1790,10 @@ stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, st
 		return;
 	if(style.strokeurl != nil && (g := gradient(canvas, style.strokeurl)) != nil) {
 		gradfill(canvas, path, xform, g, style.opacity*style.stroke_opacity, style, 1, sw);
+		return;
+	}
+	if(style.strokeurl != nil && (pt := pattern(canvas, style.strokeurl)) != nil) {
+		patfill(canvas, path, xform, pt, style.opacity*style.stroke_opacity, style, 1, sw);
 		return;
 	}
 	if(style.stroke == nil)
@@ -1774,13 +1870,11 @@ findgrad(canvas: ref Canvas, id: string): ref Gradient
 	return nil;
 }
 
-# The path filled (or stroked sw wide) with the gradient: its shape as
-# a mask, the gradient drawn through it, pixel by pixel within the
-# shape's bounds.
-gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: ref Gradient, opacity: real, style: ref Style, stroke: int, sw: real)
+# A path's bounding box in user space (x0, y0, x1, y1), and where it, or
+# its stroke of width sw, lands on the canvas; 0 when it does not.
+bounds(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, sw: real): (array of real, Rect, int)
 {
-	if(path == nil || opacity <= 0.0)
-		return;
+	r := canvas.img.r;
 	# the shape's bounding box in user space, control points and all
 	bx0 := 1e30;
 	by0 := 1e30;
@@ -1804,7 +1898,7 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 		}
 	}
 	if(bx1 < bx0)
-		return;
+		return (nil, r, 0);
 	# where it lands on the canvas
 	dx0 := 1e30;
 	dy0 := 1e30;
@@ -1820,9 +1914,203 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 		if(y > dy1) dy1 = y;
 	}
 	pad := 1.0 + sw;	# a stroke reaches beyond the outline, its miters further
-	(r, ok) := Rect((int floor(dx0 - pad), int floor(dy0 - pad)), (int floor(dx1 + pad) + 1, int floor(dy1 + pad) + 1)).clip(canvas.img.r);
+	ok: int;
+	(r, ok) = Rect((int floor(dx0 - pad), int floor(dy0 - pad)), (int floor(dx1 + pad) + 1, int floor(dy1 + pad) + 1)).clip(canvas.img.r);
 	if(!ok || r.dx() <= 0 || r.dy() <= 0)
+		return (nil, r, 0);
+	return (array[] of {bx0, by0, bx1, by1}, r, 1);
+}
+
+# ==================== Patterns (SVG 2 §14.3) ====================
+
+Pattern: adt {
+	attrs:	list of Attributes;	# its own, then those of the patterns it refers to
+	content:	ref Idref;	# the first of them that holds anything
+
+	get:	fn(p: self ref Pattern, name: string): string;
+};
+
+pattern(canvas: ref Canvas, id: string): ref Pattern
+{
+	if(curparser == nil || refdepth >= MAXREFDEPTH)
+		return nil;
+	l: list of Attributes;
+	content: ref Idref;
+	here := curparser.mark();
+	for(n := 0; id != nil && n < 8; n++) {
+		rf := findid(canvas, id);
+		if(rf == nil || rf.name != "pattern")
+			break;
+		l = rf.attrs :: l;
+		if(content == nil) {
+			curparser.goto(rf.mark);
+			curparser.down();
+			while((item := curparser.next()) != nil && content == nil)
+				if(tagof item == tagof Item.Tag)
+					content = rf;
+			curparser.up();
+		}
+		h := rf.attrs.get("href");
+		if(h == nil)
+			h = rf.attrs.get("xlink:href");
+		id = nil;
+		if(h != nil && len h > 1 && h[0] == '#')
+			id = h[1:];
+	}
+	curparser.goto(here);
+	if(l == nil || content == nil)
+		return nil;
+	p := ref Pattern(nil, content);
+	for(; l != nil; l = tl l)
+		p.attrs = hd l :: p.attrs;
+	return p;
+}
+
+Pattern.get(p: self ref Pattern, name: string): string
+{
+	for(l := p.attrs; l != nil; l = tl l)
+		if((v := (hd l).get(name)) != nil)
+			return v;
+	return nil;
+}
+
+# a fraction of the box, or for userSpaceOnUse a length
+patlen(v: string, user: int, view: real): real
+{
+	if(v == nil)
+		return 0.0;
+	v = trim(v);
+	if(len v > 0 && v[len v - 1] == '%') {
+		x := real v[0:len v - 1] / 100.0;
+		if(user)
+			x *= view;
+		return x;
+	}
+	if(user)
+		return parse_length(v, 0.0);
+	return real v;
+}
+
+# The path filled, or stroked sw wide, with the pattern: one tile drawn
+# at the size it has on the canvas, and each of the canvas's pixels in
+# the shape taken from where in the tile it falls.
+patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref Pattern, opacity: real, style: ref Style, stroke: int, sw: real)
+{
+	if(path == nil || opacity <= 0.0)
 		return;
+	(b, r, ok) := bounds(canvas, path, xform, sw);
+	if(!ok)
+		return;
+	(bw, bh) := (b[2] - b[0], b[3] - b[1]);
+	user := (u := p.get("patternUnits")) != nil && trim(u) == "userSpaceOnUse";
+	x := patlen(p.get("x"), user, vbw);
+	y := patlen(p.get("y"), user, vbh);
+	w := patlen(p.get("width"), user, vbw);
+	h := patlen(p.get("height"), user, vbh);
+	if(!user)
+		(x, y, w, h) = (b[0] + x*bw, b[1] + y*bh, w*bw, h*bh);
+	if(w <= 0.0 || h <= 0.0)
+		return;		# a tile of no area: nothing is drawn
+	m := xform;
+	if((t := p.get("patternTransform")) != nil)
+		m = matrix_multiply(m, parse_transform(t));
+	det := m.a*m.e - m.b*m.d;
+	if(det > -1e-12 && det < 1e-12)
+		return;
+	tw := int (w * sqrt(m.a*m.a + m.d*m.d));
+	th := int (h * sqrt(m.b*m.b + m.e*m.e));
+	if(tw < 1) tw = 1;
+	if(th < 1) th = 1;
+	if(tw > 4096) tw = 4096;
+	if(th > 4096) th = 4096;
+	tr := Rect((0, 0), (tw, th));
+	tile := display.newimage(tr, Draw->RGBA32, 0, Draw->Transparent);
+	if(tile == nil)
+		return;
+	(kx, ky) := (real tw / w, real th / h);
+	tm := ref Matrix(kx, 0.0, -x*kx, 0.0, ky, -y*ky);
+	if((vb := p.get("viewBox")) != nil && len (parts := split_whitespace_comma(vb)) >= 4 && real parts[2] > 0.0 && real parts[3] > 0.0) {
+		(vw, vh) := (real parts[2], real parts[3]);
+		(sx, sy) := (real tw / vw, real th / vh);
+		if((par := p.get("preserveAspectRatio")) == nil || trim(par) != "none") {
+			if(sy < sx)
+				sx = sy;
+			else
+				sy = sx;
+		}
+		tm = ref Matrix(sx, 0.0, (real tw - vw*sx)/2.0 - real parts[0]*sx, 0.0, sy, (real th - vh*sy)/2.0 - real parts[1]*sy);
+	} else if((cu := p.get("patternContentUnits")) != nil && trim(cu) == "objectBoundingBox")
+		tm = matrix_multiply(tm, ref Matrix(bw, 0.0, b[0], 0.0, bh, b[1]));
+	saved := canvas.img;
+	(oclip, onoclip) := (clipping, noclipnext);
+	here := curparser.mark();
+	canvas.img = tile;
+	(clipping, noclipnext) = (0, 0);
+	refdepth++;
+	{
+		curparser.goto(p.content.mark);
+		curparser.down();
+		render_children(curparser, canvas, tm, parse_style(p.content.attrs, default_style()));
+		curparser.up();
+	} exception {
+	"*" =>
+		;
+	}
+	refdepth--;
+	(clipping, noclipnext) = (oclip, onoclip);
+	canvas.img = saved;
+	curparser.goto(here);
+	td := array[tw*th*4] of byte;
+	if(tile.readpixels(tr, td) < 0)
+		return;
+	inv := ref Matrix(m.e/det, -m.b/det, (m.b*m.f - m.c*m.e)/det, -m.d/det, m.a/det, (m.c*m.d - m.a*m.f)/det);
+	(dw, dh) := (r.dx(), r.dy());
+	buf := array[dw*dh*4] of byte;
+	o := 0;
+	for(py := 0; py < dh; py++) {
+		Y := real (r.min.y + py) + 0.5;
+		for(px := 0; px < dw; px++) {
+			X := real (r.min.x + px) + 0.5;
+			gx := (inv.a*X + inv.b*Y + inv.c - x) / w;
+			gy := (inv.d*X + inv.e*Y + inv.f - y) / h;
+			ix := int floor((gx - floor(gx)) * real tw + 1e-6);
+			iy := int floor((gy - floor(gy)) * real th + 1e-6);
+			if(ix >= tw)
+				ix = 0;
+			if(iy >= th)
+				iy = 0;
+			q := (iy*tw + ix)*4;
+			buf[o:] = td[q:q+4];
+			o += 4;
+		}
+	}
+	gimg := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	mask := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+	if(gimg == nil || mask == nil)
+		return;
+	gimg.writepixels(r, buf);
+	if(opacity > 1.0)
+		opacity = 1.0;
+	g := int (opacity * 255.0);
+	src := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, g << 24 | g << 16 | g << 8 | 16rFF);
+	if(stroke)
+		mask.strokepath(topath(path, xform), sw, style.cap, style.join, src, (0, 0));
+	else
+		mask.fillpath(topath(path, xform), style.fill_rule, src, (0, 0));
+	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
+}
+
+# The path filled (or stroked sw wide) with the gradient: its shape as
+# a mask, the gradient drawn through it, pixel by pixel within the
+# shape's bounds.
+gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: ref Gradient, opacity: real, style: ref Style, stroke: int, sw: real)
+{
+	if(path == nil || opacity <= 0.0)
+		return;
+	(b, r, ok) := bounds(canvas, path, xform, sw);
+	if(!ok)
+		return;
+	(bx0, by0, bx1, by1) := (b[0], b[1], b[2], b[3]);
 	# device pixel -> gradient space: the inverse of
 	# xform · (the bounding box, for objectBoundingBox) · gradientTransform
 	m := xform;
@@ -2363,6 +2651,11 @@ parse_color(s: string): ref Color
 			b := hexdigit(s[3]) * 17;
 			return ref Color(r, g, b, 255);
 		}
+		if(len s == 5)	# #RGBA
+			return ref Color(hexdigit(s[1])*17, hexdigit(s[2])*17, hexdigit(s[3])*17, hexdigit(s[4])*17);
+		if(len s == 9)	# #RRGGBBAA
+			return ref Color(hexdigit(s[1])*16 + hexdigit(s[2]), hexdigit(s[3])*16 + hexdigit(s[4]),
+				hexdigit(s[5])*16 + hexdigit(s[6]), hexdigit(s[7])*16 + hexdigit(s[8]));
 		if(len s == 7) {
 			# #RRGGBB
 			r := hexdigit(s[1]) * 16 + hexdigit(s[2]);
@@ -2372,12 +2665,9 @@ parse_color(s: string): ref Color
 		}
 	}
 
-	# rgb() function
-	if(len s > 4 && s[0:4] == "rgb(") {
-		nums := parse_numbers(s[4:len s - 1]);
-		if(len nums >= 3)
-			return ref Color(int nums[0], int nums[1], int nums[2], 255);
-	}
+	for(i := 0; i < len s; i++)
+		if(s[i] == '(')
+			return colorfunc(s[0:i], s[i+1:]);
 
 	# Named colors (common ones used in Wikipedia SVGs)
 	case s {
@@ -2406,6 +2696,122 @@ parse_color(s: string): ref Color
 	"darkblue" =>		return ref Color(0, 0, 139, 255);
 	"darkgreen" =>		return ref Color(0, 100, 0, 255);
 	"darkred" =>		return ref Color(139, 0, 0, 255);
+	"aliceblue" =>	return ref Color(240, 248, 255, 255);
+	"antiquewhite" =>	return ref Color(250, 235, 215, 255);
+	"aquamarine" =>	return ref Color(127, 255, 212, 255);
+	"azure" =>	return ref Color(240, 255, 255, 255);
+	"beige" =>	return ref Color(245, 245, 220, 255);
+	"bisque" =>	return ref Color(255, 228, 196, 255);
+	"blanchedalmond" =>	return ref Color(255, 235, 205, 255);
+	"blueviolet" =>	return ref Color(138, 43, 226, 255);
+	"burlywood" =>	return ref Color(222, 184, 135, 255);
+	"cadetblue" =>	return ref Color(95, 158, 160, 255);
+	"chartreuse" =>	return ref Color(127, 255, 0, 255);
+	"chocolate" =>	return ref Color(210, 105, 30, 255);
+	"coral" =>	return ref Color(255, 127, 80, 255);
+	"cornflowerblue" =>	return ref Color(100, 149, 237, 255);
+	"cornsilk" =>	return ref Color(255, 248, 220, 255);
+	"crimson" =>	return ref Color(220, 20, 60, 255);
+	"darkcyan" =>	return ref Color(0, 139, 139, 255);
+	"darkgoldenrod" =>	return ref Color(184, 134, 11, 255);
+	"darkkhaki" =>	return ref Color(189, 183, 107, 255);
+	"darkmagenta" =>	return ref Color(139, 0, 139, 255);
+	"darkolivegreen" =>	return ref Color(85, 107, 47, 255);
+	"darkorange" =>	return ref Color(255, 140, 0, 255);
+	"darkorchid" =>	return ref Color(153, 50, 204, 255);
+	"darksalmon" =>	return ref Color(233, 150, 122, 255);
+	"darkseagreen" =>	return ref Color(143, 188, 143, 255);
+	"darkslateblue" =>	return ref Color(72, 61, 139, 255);
+	"darkslategray" =>	return ref Color(47, 79, 79, 255);
+	"darkslategrey" =>	return ref Color(47, 79, 79, 255);
+	"darkturquoise" =>	return ref Color(0, 206, 209, 255);
+	"darkviolet" =>	return ref Color(148, 0, 211, 255);
+	"deeppink" =>	return ref Color(255, 20, 147, 255);
+	"deepskyblue" =>	return ref Color(0, 191, 255, 255);
+	"dimgray" =>	return ref Color(105, 105, 105, 255);
+	"dimgrey" =>	return ref Color(105, 105, 105, 255);
+	"dodgerblue" =>	return ref Color(30, 144, 255, 255);
+	"firebrick" =>	return ref Color(178, 34, 34, 255);
+	"floralwhite" =>	return ref Color(255, 250, 240, 255);
+	"forestgreen" =>	return ref Color(34, 139, 34, 255);
+	"gainsboro" =>	return ref Color(220, 220, 220, 255);
+	"ghostwhite" =>	return ref Color(248, 248, 255, 255);
+	"goldenrod" =>	return ref Color(218, 165, 32, 255);
+	"greenyellow" =>	return ref Color(173, 255, 47, 255);
+	"honeydew" =>	return ref Color(240, 255, 240, 255);
+	"hotpink" =>	return ref Color(255, 105, 180, 255);
+	"indianred" =>	return ref Color(205, 92, 92, 255);
+	"indigo" =>	return ref Color(75, 0, 130, 255);
+	"ivory" =>	return ref Color(255, 255, 240, 255);
+	"khaki" =>	return ref Color(240, 230, 140, 255);
+	"lavender" =>	return ref Color(230, 230, 250, 255);
+	"lavenderblush" =>	return ref Color(255, 240, 245, 255);
+	"lawngreen" =>	return ref Color(124, 252, 0, 255);
+	"lemonchiffon" =>	return ref Color(255, 250, 205, 255);
+	"lightcoral" =>	return ref Color(240, 128, 128, 255);
+	"lightcyan" =>	return ref Color(224, 255, 255, 255);
+	"lightgoldenrodyellow" =>	return ref Color(250, 250, 210, 255);
+	"lightpink" =>	return ref Color(255, 182, 193, 255);
+	"lightsalmon" =>	return ref Color(255, 160, 122, 255);
+	"lightseagreen" =>	return ref Color(32, 178, 170, 255);
+	"lightskyblue" =>	return ref Color(135, 206, 250, 255);
+	"lightslategray" =>	return ref Color(119, 136, 153, 255);
+	"lightslategrey" =>	return ref Color(119, 136, 153, 255);
+	"lightsteelblue" =>	return ref Color(176, 196, 222, 255);
+	"lightyellow" =>	return ref Color(255, 255, 224, 255);
+	"limegreen" =>	return ref Color(50, 205, 50, 255);
+	"linen" =>	return ref Color(250, 240, 230, 255);
+	"mediumaquamarine" =>	return ref Color(102, 205, 170, 255);
+	"mediumblue" =>	return ref Color(0, 0, 205, 255);
+	"mediumorchid" =>	return ref Color(186, 85, 211, 255);
+	"mediumpurple" =>	return ref Color(147, 112, 219, 255);
+	"mediumseagreen" =>	return ref Color(60, 179, 113, 255);
+	"mediumslateblue" =>	return ref Color(123, 104, 238, 255);
+	"mediumspringgreen" =>	return ref Color(0, 250, 154, 255);
+	"mediumturquoise" =>	return ref Color(72, 209, 204, 255);
+	"mediumvioletred" =>	return ref Color(199, 21, 133, 255);
+	"midnightblue" =>	return ref Color(25, 25, 112, 255);
+	"mintcream" =>	return ref Color(245, 255, 250, 255);
+	"mistyrose" =>	return ref Color(255, 228, 225, 255);
+	"moccasin" =>	return ref Color(255, 228, 181, 255);
+	"navajowhite" =>	return ref Color(255, 222, 173, 255);
+	"oldlace" =>	return ref Color(253, 245, 230, 255);
+	"olivedrab" =>	return ref Color(107, 142, 35, 255);
+	"orangered" =>	return ref Color(255, 69, 0, 255);
+	"orchid" =>	return ref Color(218, 112, 214, 255);
+	"palegoldenrod" =>	return ref Color(238, 232, 170, 255);
+	"palegreen" =>	return ref Color(152, 251, 152, 255);
+	"paleturquoise" =>	return ref Color(175, 238, 238, 255);
+	"palevioletred" =>	return ref Color(219, 112, 147, 255);
+	"papayawhip" =>	return ref Color(255, 239, 213, 255);
+	"peachpuff" =>	return ref Color(255, 218, 185, 255);
+	"peru" =>	return ref Color(205, 133, 63, 255);
+	"plum" =>	return ref Color(221, 160, 221, 255);
+	"powderblue" =>	return ref Color(176, 224, 230, 255);
+	"rebeccapurple" =>	return ref Color(102, 51, 153, 255);
+	"rosybrown" =>	return ref Color(188, 143, 143, 255);
+	"royalblue" =>	return ref Color(65, 105, 225, 255);
+	"saddlebrown" =>	return ref Color(139, 69, 19, 255);
+	"salmon" =>	return ref Color(250, 128, 114, 255);
+	"sandybrown" =>	return ref Color(244, 164, 96, 255);
+	"seagreen" =>	return ref Color(46, 139, 87, 255);
+	"seashell" =>	return ref Color(255, 245, 238, 255);
+	"sienna" =>	return ref Color(160, 82, 45, 255);
+	"skyblue" =>	return ref Color(135, 206, 235, 255);
+	"slateblue" =>	return ref Color(106, 90, 205, 255);
+	"slategray" =>	return ref Color(112, 128, 144, 255);
+	"slategrey" =>	return ref Color(112, 128, 144, 255);
+	"snow" =>	return ref Color(255, 250, 250, 255);
+	"springgreen" =>	return ref Color(0, 255, 127, 255);
+	"steelblue" =>	return ref Color(70, 130, 180, 255);
+	"tan" =>	return ref Color(210, 180, 140, 255);
+	"thistle" =>	return ref Color(216, 191, 216, 255);
+	"tomato" =>	return ref Color(255, 99, 71, 255);
+	"turquoise" =>	return ref Color(64, 224, 208, 255);
+	"violet" =>	return ref Color(238, 130, 238, 255);
+	"wheat" =>	return ref Color(245, 222, 179, 255);
+	"whitesmoke" =>	return ref Color(245, 245, 245, 255);
+	"yellowgreen" =>	return ref Color(154, 205, 50, 255);
 	"lightblue" =>		return ref Color(173, 216, 230, 255);
 	"lightgreen" =>		return ref Color(144, 238, 144, 255);
 	"none" or "transparent" => return ref Color(0, 0, 0, 0);
@@ -2596,7 +3002,16 @@ parse_length(s: string, dflt: real): real
 		n--;
 	if(n == 0)
 		return dflt;
-	return real s[0:n];
+	v := real s[0:n];
+	case s[n:] {
+	"pt" =>	v *= 4.0/3.0;
+	"pc" =>	v *= 16.0;
+	"in" =>	v *= 96.0;
+	"cm" =>	v *= 96.0/2.54;
+	"mm" =>	v *= 96.0/25.4;
+	"q" =>	v *= 96.0/101.6;
+	}
+	return v;
 }
 
 parse_real(s: string, dflt: real): real
@@ -2615,6 +3030,93 @@ hexdigit(c: int): int
 	if(c >= 'A' && c <= 'F')
 		return c - 'A' + 10;
 	return 0;
+}
+
+# rgb(), rgba(), hsl() and hsla(), either way they are written
+# (CSS Color 4 §5.1, §7); black for any other
+colorfunc(name, s: string): ref Color
+{
+	black := ref Color(0, 0, 0, 255);
+	v := array[4] of {* => 0.0};
+	pc := array[4] of {* => 0};
+	n := 0;
+	for(i := 0; i < len s && s[i] != ')' && n < 4; ) {
+		if(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == ',' || s[i] == '/') {
+			i++;
+			continue;
+		}
+		if(len s - i >= 4 && s[i:i+4] == "none") {
+			n++;
+			i += 4;
+			continue;
+		}
+		(x, ni) := parse_path_number(s, i, len s);
+		if(ni == i)
+			return black;
+		(i, v[n]) = (ni, x);
+		if(i < len s && s[i] == '%')
+			pc[n] = 1;
+		unit := i;
+		while(i < len s && (s[i] >= 'a' && s[i] <= 'z' || s[i] == '%'))
+			i++;
+		case s[unit:i] {
+		"turn" =>	v[n] *= 360.0;
+		"rad" =>	v[n] *= 57.29577951308232;
+		"grad" =>	v[n] *= 0.9;
+		}
+		n++;
+	}
+	if(n < 3)
+		return black;
+	a := 255;
+	if(n > 3) {
+		if(pc[3])
+			v[3] /= 100.0;
+		a = channel(v[3]*255.0);
+	}
+	case name {
+	"rgb" or "rgba" =>
+		for(i = 0; i < 3; i++)
+			if(pc[i])
+				v[i] *= 2.55;
+		return ref Color(channel(v[0]), channel(v[1]), channel(v[2]), a);
+	"hsl" or "hsla" =>
+		(h, sat, l) := (real (int v[0] % 360)/30.0, v[1]/100.0, v[2]/100.0);
+		if(sat < 0.0)
+			sat = 0.0;
+		m := l;
+		if(1.0 - l < m)
+			m = 1.0 - l;
+		m *= sat;
+		o := array[3] of int;
+		off := array[] of {0.0, 8.0, 4.0};
+		for(i = 0; i < 3; i++) {
+			k := off[i] + h;
+			while(k < 0.0)
+				k += 12.0;
+			while(k >= 12.0)
+				k -= 12.0;
+			t := k - 3.0;
+			if(9.0 - k < t)
+				t = 9.0 - k;
+			if(t > 1.0)
+				t = 1.0;
+			if(t < -1.0)
+				t = -1.0;
+			o[i] = channel((l - m*t)*255.0);
+		}
+		return ref Color(o[0], o[1], o[2], a);
+	}
+	return black;
+}
+
+channel(v: real): int
+{
+	if(v <= 0.0)
+		return 0;
+	if(v >= 255.0)
+		return 255;
+	return int v;
 }
 
 parse_numbers(s: string): array of real

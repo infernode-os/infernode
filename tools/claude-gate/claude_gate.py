@@ -297,6 +297,7 @@ class Turn:
         self.usage = Usage()               # API calls since the last emit
         self.conv = None                   # the kept conversation it runs in
         self.effort = ""                   # the SDK's effort, "" the CLI's
+        self.given = None                  # hashes of the messages last sent for it
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -1111,6 +1112,7 @@ async def chat_completions(request):
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
     model = body.get("model") or DEFAULT_MODEL
+    MODELS_ASKED.add(model)
     effort = effort_for(body)
 
     system_prompt, history, trailing_tools = split_messages(messages)
@@ -1123,8 +1125,23 @@ async def chat_completions(request):
             turn = TURNS.find(tm.get("tool_call_id", ""))
             if turn is not None:
                 break
+        # (A client may send the results alone; then there is none to compare.)
+        if turn is not None and history and \
+                turn.given != answered[:len(turn.given or [])]:
+            # The history before these results is not the one this turn was
+            # given: llmsrv has compacted it, to make the context smaller.
+            # The CLI's session still holds all of it, so continuing there
+            # would undo the compaction, and be asked for another at every
+            # step: a long turn paid for a summary, longer each time, with
+            # each of its calls.  The history as it now is starts afresh.
+            log.info("%s: its history was rewritten; replaying it as given", turn.id)
+            abandon(turn)
+            turn = None
+        elif turn is None:
+            log.warning("tool results with no held turn — replaying as fresh query")
         if turn is not None:
             turn.touch()
+            turn.given = answered
             for tm in trailing_tools:
                 content = plain(tm.get("content"))
                 is_error = content.startswith("Error:") or content.startswith("error:")
@@ -1136,7 +1153,6 @@ async def chat_completions(request):
                 log.warning("tool call %s given no result: refused", tid)
                 turn.deliver_result(tid, "Error: no result was given for this call", True)
             return await answer_turn(request, turn, answered, stream)
-        log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools
 
     if SESSIONS:
@@ -1146,6 +1162,7 @@ async def chat_completions(request):
     # Fresh turn.
     turn = Turn(model)
     turn.effort = effort
+    turn.given = answered
     prompt = render_transcript(history)
     if not prompt:
         turn.close()
@@ -1217,6 +1234,7 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     conv, rest = find_conversation(sig, hashes, history)
     turn = Turn(model, workdir=False)
     turn.effort = effort
+    turn.given = answered
     if conv is not None:
         prompt = "\n\n".join(plain(m.get("content")) for m in rest)
         log.debug("%s continues %s (%d messages kept)", turn.id, conv.id,
@@ -1246,9 +1264,46 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     return await answer_turn(request, turn, answered, stream)
 
 
+# The models requests have named, beside those advertised: llmsrv asks for
+# claude-sonnet-5-5 where the picker showed sonnet, and looks here for its
+# window.
+MODELS_ASKED = set()
+WINDOWS = {}        # model -> its context window, in tokens, as the CLI has it
+WINDOW_WAIT = 10    # seconds the CLI is given to say
+
+
+async def window(model):
+    """The model's context window, or None.  The CLI knows it, and says so
+    without an API call.  Not told, llmsrv takes 131072 for every model, and
+    compacts a session of a 1M one at a tenth of its room."""
+    if model in WINDOWS:
+        return WINDOWS[model]
+    try:
+        n = await asyncio.wait_for(ask_window(model), WINDOW_WAIT)
+    except Exception as e:
+        log.warning("model %r: context window not known: %s", model, e or type(e).__name__)
+        return None
+    if isinstance(n, int) and n > 0:
+        WINDOWS[model] = n
+        return n
+    return None
+
+
+async def ask_window(model):
+    if MOCK:
+        return int(os.environ.get("CLAUDE_GATE_MOCK_WINDOW", "0"))
+    with tempfile.TemporaryDirectory(prefix="claude-gate-") as cwd:
+        options = sdk_options(model, "", [], cwd, None, "")
+        async with ClaudeSDKClient(options) as client:
+            return (await client.get_context_usage()).get("rawMaxTokens")
+
+
 async def models(request):
-    data = [{"id": m, "object": "model", "owned_by": "anthropic"}
-            for m in ADVERTISED_MODELS]
+    ids = ADVERTISED_MODELS + sorted(MODELS_ASKED - set(ADVERTISED_MODELS))
+    windows = await asyncio.gather(*(window(m) for m in ids))
+    data = [{"id": m, "object": "model", "owned_by": "anthropic",
+             **({"context_window": w} if w else {})}
+            for m, w in zip(ids, windows)]
     return web.json_response({"object": "list", "data": data})
 
 

@@ -161,7 +161,7 @@ execatidle(void)
 			gcpartial++;
 			break;
 		}
-		rungc(isched.head);
+		rungc(&isched.head);
 		gcidlepass++;
 		if(((ulong)gcidlepass&0xFF) == 0)
 			osyield();
@@ -1886,7 +1886,7 @@ vmachine(void *a)
 			gcbusy++;
 			up->type = BusyGC;
 			pushrun(up->prog);
-			rungc(isched.head);
+			rungc(&isched.head);
 			up->type = Interp;
 			delrunq(up->prog);
 		}

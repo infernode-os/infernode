@@ -685,7 +685,7 @@ extern	void		release(void);
 extern	void		releasex(void);
 extern	void		retnstr(char*, int, String**);
 extern	void		retstr(char*, String**);
-extern	void		rungc(Prog*);
+extern	void		rungc(Prog**);
 extern	void		runtime(Module*, Link*, char*, int, uchar*, void(*)(void*), Type*);
 extern	void		safemem(void*, Type*, void (*)(void*));
 extern	int		segflush(void *, ulong);

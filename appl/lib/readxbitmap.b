@@ -12,6 +12,9 @@ include "bufio.m";
 
 include "imagefile.m";
 
+# The largest picture read, a byte a pixel (readpng.b has the same)
+MAXPIXELS: con 64 * 1024 * 1024;
+
 init(iomod: Bufio)
 {
 	if(sys == nil)
@@ -39,6 +42,8 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 		return (nil, "xbitmap doesn't start with width and height");
 	if(height <= 0 || width <= 0)
 		return (nil, "xbitmap has bad width or height");
+	if(big width*big height > big MAXPIXELS)
+		return (nil, sys->sprint("xbitmap too large: %dx%d", width, height));
 	# now, optional x_hot, y_hot
 	(fnd, nil) = get_define(fd);
 	if(fnd)
@@ -85,35 +90,37 @@ get_define(fd: ref Iobuf) : (int, int)
 		return (0, 0);
 	}
 	line := fd.gets('\n');
-	for(i := len line -1; i >= 0; i--)
-		if(line[i] == ' ')
-			break;
-	val := int line[i+1:];
+	(n, l) := sys->tokenize(line, " \t\r\n");
+	if(n < 3)
+		return (0, 0);
+	val := int hd tl tl l;
 	return (1, val);
 }
 
 # read fd until get char cterm; return 1 if found
 get_to_char(fd: ref Iobuf, cterm: int) : int
 {
-	for(;;) {
-		c := fd.getc();
-		if(c < 0)
-			return c;
+	while((c := fd.getc()) >= 0)
 		if(c == cterm)
 			return 1;
-	}
+	return 0;
 }
 
-# read fd until get xDD, were DD are hex digits.
-# return (found, value of DD as integer)
+# read fd until get 0xD or 0xDD, where D is a hex digit.
+# return (found, value as integer)
 get_hexbyte(fd: ref Iobuf) : (int, int)
 {
-	if(!get_to_char(fd, 'x'))
-		return (0, 0);
+	while((c := fd.getc()) != 'x' && c != 'X')
+		if(c < 0)
+			return (0, 0);
 	n1 := hexdig(fd.getc());
-	n2 := hexdig(fd.getc());
-	if(n1 < 0 || n2 < 0)
+	if(n1 < 0)
 		return (0, 0);
+	n2 := hexdig(fd.getc());
+	if(n2 < 0){
+		fd.ungetc();
+		return (1, n1);
+	}
 	return (1, (n1<<4) | n2);
 }
 

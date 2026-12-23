@@ -671,14 +671,21 @@ BATCHMS: con 250;
 
 images(s: ref Session, g: int, pg: ref Pg)
 {
+	# the images it wants, and below where it shows them, are looked for
+	# in every node: restricted, as the page's text is read (Rd).  In
+	# this process, not restricted, a document its scripts made was
+	# refused 3.8MB, with the session's lock held.
+	rd := ref Rd(Rwanted, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 	lock(s);
-	urls := pg.wanted();
+	err := readmarked(rd);
+	urls := rd.urls;
 	if((r := realmof(s)) != nil && r.pg == pg) {
 		urls = claim(r, urls);
 		r.imaging = 1;
 	}
 	urls = unsent(pg, urls);
 	unlock(s);
+	readerr(s, pg, "the images of", err);
 	fetchpics(s, g, pg, urls);
 }
 
@@ -733,13 +740,9 @@ fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 	imgtime = ok >= 0;
 	# the sizes the layout shows them at, where it knows them: each is
 	# decoded no smaller than that rather than the screen's width
-	sizes: list of (string, int, int);
-	{
-		sizes = pg.shown(urls);
-	} exception {
-	"*" =>
-		sizes = nil;
-	}
+	rd := ref Rd(Rsizes, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, urls, nil);
+	readmarked(rd);
+	sizes := rd.sizes;	# none, if refused
 	if(imgtime)
 		sys->fprint(sys->fildes(2), "page: images: %d of %d at a size the layout gives\n", len sizes, n);
 	work := chan[n] of string;
@@ -1175,7 +1178,7 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil);
+	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 	lock(s);	# a layout lets go of the boxes it replaced
 	err := readmarked(rd);
 	unlock(s);
@@ -1212,9 +1215,11 @@ Rd: adt {
 	words, every:	int;	# how it is taken,
 	rects:	list of Rect;	# and where it is drawn
 	chosen:	list of (int, string);	# Rfields': the files chosen
+	urls:	list of string;	# Rwanted's; Rsizes' are given
+	sizes:	list of (string, int, int);
 };
 
-Rtext, Rhidden, Rlinks, Rfields, Rshown, Rsel, Rfind: con iota;
+Rtext, Rhidden, Rlinks, Rfields, Rshown, Rsel, Rfind, Rwanted, Rsizes: con iota;
 
 readmarked(rd: ref Rd): string
 {
@@ -1253,6 +1258,10 @@ readone(rd: ref Rd, reply: chan of string)
 			rd.text = findlines(textof(rd.pg), rd.text);
 		Rsel =>
 			(rd.text, rd.rects) = selection1(rd.pg, rd.p0, rd.p1, rd.words, rd.every);
+		Rwanted =>
+			rd.urls = rd.pg.wanted();
+		Rsizes =>
+			rd.sizes = rd.pg.shown(rd.urls);
 		}
 	} exception e {
 	"*" =>
@@ -1287,7 +1296,7 @@ Session.hidden(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rhidden, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil);
+	rd := ref Rd(Rhidden, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 	lock(s);
 	err := readmarked(rd);
 	unlock(s);
@@ -1599,7 +1608,7 @@ Session.find(s: self ref Session, what: string): string
 	if(pg == nil)
 		return "";
 	# the page's text split and searched restricted, as it is read (Rd)
-	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil);
+	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 	err := readmarked(rd);
 	if(err != nil)
 		rd.text = nil;
@@ -1624,7 +1633,7 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil);
+	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -2093,7 +2102,7 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, chosenof(s, pg));
+	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, chosenof(s, pg), nil, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -3459,7 +3468,7 @@ Session.selection(s: self ref Session, p0, p1: Point, words, every: int): (strin
 	# read restricted, as the page's text is (Rd): the fragments of a
 	# page its scripts made large were listed in the asker's process,
 	# and it was refused (page-fuzz 924192)
-	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil, nil);
+	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil, nil, nil, nil);
 	err := readmarked(rd);
 	if(locked)
 		unlock(s);
@@ -3996,7 +4005,7 @@ domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil, nil);
+		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
 		readerr(s, pg, "the text of a node of", readmarked(rd));
 		return (rd.text, nil);
 	"style" =>

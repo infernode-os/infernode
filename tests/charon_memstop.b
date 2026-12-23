@@ -47,7 +47,9 @@ implement CharonMemstop;
 # and placing a picture whose box has no size lays the page out again.
 # That was done in the session's process, not restricted: it took the
 # last eighth (page-fuzz 982283).  The heap's high water must stay
-# at the mark.
+# at the mark.  They are then asked for with the heap all but full:
+# what the page wants was looked for in the session's process, which was
+# refused with the session's lock held.
 #
 # With -e the page has no scripts and is too large for the heap: its
 # load is waited for, and must be refused.  It was parsed in the
@@ -234,6 +236,39 @@ init(nil: ref Draw->Context, args: list of string)
 			halt();
 			return;
 		}
+		# asked for again with the heap held to its last 64K: what the
+		# page wants is looked for in every node, by a process
+		# restricted as its readers are (the session's own was refused
+		# it), and the session answers a click after
+		(c, nil) = heap();
+		for(k = 0; c < max - big (64<<10) && k < 1<<20; k++) {
+			a := grab(8<<10);
+			if(a == nil)
+				break;
+			held = a :: held;
+			(c, nil) = heap();
+		}
+		if(verbose)
+			sys->print("images: held to the last of it, %s", heapline());
+		s.images();
+		sys->sleep(2000);
+		held = nil;
+		answered := chan[1] of int;
+		spawn clicker(s, answered);
+		for(w := 0; w < 100; w++) {
+			sys->sleep(100);
+			alt {
+			<-answered =>
+				w = 1000;
+			* =>
+				;
+			}
+		}
+		if(w < 1000) {
+			sys->print("fail: the session was left locked by its pictures' refusal\n");
+			halt();
+			return;
+		}
 	}
 	if(wait > 0) {
 		# past the watchdog's mark, as the browser's own allocations
@@ -318,6 +353,12 @@ init(nil: ref Draw->Context, args: list of string)
 	s.close();
 	sys->print("end\n");
 	halt();
+}
+
+clicker(s: ref Session, answered: chan of int)
+{
+	s.click(2);
+	answered <-= 1;
 }
 
 # emu goes when its program is done

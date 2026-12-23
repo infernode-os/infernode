@@ -744,7 +744,7 @@ ownfds(c: chan of string)
 # an error
 testLazy(t: ref T)
 {
-	t.assertseq(nav(t, "open " + DIR + "lazy.html"), "done " + DIR + "lazy.html", "load");
+	t.assertseq(navto(t, "open " + DIR + "lazy.html", DIR + "lazy.html"), "done " + DIR + "lazy.html", "load");
 	errs := "";
 	for(i := 0; i < 30 && !contains(errs, "lazynear.png"); i++) {
 		sys->sleep(100);

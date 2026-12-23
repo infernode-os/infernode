@@ -197,6 +197,11 @@ one(id, url: string, w, h, seed: int)
 	killbroken(reported);
 	if(!hung && nr == 0 && len reported == 0)
 		sys->fprint(stderr, "ok %s %d\n", id, sys->millisec() - t0);
+	# what a page dropped in cycles (its boxes, and their pictures) is
+	# the collector's, a moment later
+	for(i = 0; i < 20 && inuse("image") > held + big (16*1024*1024); i++)
+		sys->sleep(100);
+	held = inuse("image");
 	sys->fprint(stderr, "mem %s%s\n", id, pools());
 }
 
@@ -229,6 +234,19 @@ loading(pg: int): int
 			}
 		}
 	}
+}
+
+held := big 0;	# the image pool's bytes in use after the last page
+
+inuse(pool: string): big
+{
+	(nil, f) := sys->tokenize(pools(), " ");
+	for(; f != nil; f = tl f) {
+		(n, kv) := sys->tokenize(hd f, "=");
+		if(n == 2 && hd kv == pool)
+			return big hd tl kv;
+	}
+	return big 0;
 }
 
 # each pool's bytes in use, from /dev/memory: what a page left behind

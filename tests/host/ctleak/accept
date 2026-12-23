@@ -30,5 +30,37 @@ mldsa87 sign: branch: .*mldsa_pack_hint
 mldsa87 sign: branch: .*lowbitsover
 mldsa87 sign: branch: sign_core at mldsa\.c
 
+# P-256 as P-384
+p256 \w+: branch: (ptaffine|ecdh|keygen|ecdsasign|ecdsasignrnd) at ecc\.c
+p256 keygen: branch: (ptload|randscalar) at ecc\.c
+
+# secp256k1, the same decisions: a result that is the identity, a key
+# or nonce out of 1..n-1 refused or drawn again, r or s of 0, and the
+# recovery bits, which are in the signature
+secp256k1 \w+: branch: (ptaffine|ptload|pubfrompriv|pubwork|rfc6979|secp256k1_sign|signwork) at secp256k1\.c
+
+# whether the tag was the message's is the answer
+chacha20poly1305 decrypt: branch: (ccpoly_decrypt|decrypt_work) at ccpoly\.c
+aes256c gcm_decrypt: branch: (aesgcm_decrypt|decrypt_work) at aesgcm\.c
+
+# RSA.  The adapter's own: it loads the key's numbers from bytes
+# (betomp skips their leading zeros) and writes the answer as bytes
+# (mptobe); a key is not loaded so in use, and Keyring's answer is an
+# mpint.  rsadecrypt's: the check that the result to the public power
+# is what was given (mpveccmp: it is, or the answer is refused), and
+# mpnorm, which trims the zero limbs at the top of a result (the
+# blinded number, the answer): how many there are is one chance in
+# 2^64 a limb, and the numbers are the blinded ones
+rsa2048 decrypt_key: branch: (betomp|mptobe|mpveccmp|mpnorm) at
+# The blinding number is given as known (decrypt_key).  It is drawn
+# afresh for each call and inverted mod n by libmp's general
+# arithmetic, whose time and sizes follow it (rsadecrypt.c says so):
+# with it secret, steptaint reports that arithmetic throughout, of a
+# number used once, multiplied in before the power and out after.
+
+# SLH-DSA: the tree's nodes are hashes on the way to the public key
+# and are in every signature
+slhdsa192s \w+: left on the stack: .*(slhdsa_treehash|sha3_squeeze_internal)
+
 # what a call leaves in the processor's registers is beyond C
 left in registers

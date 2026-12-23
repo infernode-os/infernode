@@ -458,6 +458,7 @@ ed25519_raw_sign(uchar sig[64], const uchar seed[32], const uchar *msg, ulong ms
 	ed25519_create_keypair(pk, sk, seed);
 	ed25519_sign(sig, msg, msglen, sk);
 	secureZero(sk, sizeof(sk));
+	secureZero(pk, sizeof(pk));	/* public, and all the same made from the seed: nothing of it is left */
 }
 
 int
@@ -1014,8 +1015,24 @@ static int
 ge_frombytes_negate_vartime(ge_p3 *h, const uchar *s)
 {
 	fe u, v, v3, vxx, check;
+	uchar yb[32];
+	int i, diff;
 
 	fe_frombytes(h->Y, s);
+
+	/*
+	 * RFC 8032 5.1.3: a y that is not below p is no point's
+	 * encoding (fe_frombytes takes it mod p, so the key had two
+	 * encodings), and neither is x = 0 with the sign bit set
+	 * (below).  The key is public: nothing here need hide it.
+	 */
+	fe_tobytes(yb, h->Y);
+	diff = (yb[31] ^ s[31]) & 0x7f;
+	for(i = 0; i < 31; i++)
+		diff |= yb[i] ^ s[i];
+	if(diff != 0)
+		return -1;
+
 	fe_1(h->Z);
 	fe_sq(u, h->Y);
 	fe_mul(v, u, d);
@@ -1042,6 +1059,8 @@ ge_frombytes_negate_vartime(ge_p3 *h, const uchar *s)
 		fe_mul(h->X, h->X, sqrtm1);
 	}
 
+	if(!fe_isnonzero(h->X) && (s[31] >> 7) != 0)
+		return -1;
 	if(fe_isnegative(h->X) == (s[31] >> 7))
 		fe_neg(h->X, h->X);
 
@@ -1693,7 +1712,7 @@ sc_lt_L(const uchar *s)
 }
 
 static void
-ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
+keypair_work(uchar *pk, uchar *sk, const uchar *seed)
 {
 	ge_p3 A;
 	uchar hash[SHA512dlen];
@@ -1717,8 +1736,37 @@ ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
 	secureZero(&st, sizeof(st));
 }
 
+/*
+ * The field and scalar arithmetic leaves products and reductions made
+ * from the scalar and the nonce in its frames.  The functions that work
+ * on a key call their workers through volatile pointers, so that each
+ * has a frame of its own, and clear where it ran (secureStackClear,
+ * libsec/securezero.c; tests/host/ct_leak_test.sh).
+ */
+enum { Edstack = 6144 };
+
+static void
+ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
+{
+	void (*volatile f)(uchar*, uchar*, const uchar*) = keypair_work;
+
+	f(pk, sk, seed);
+	secureStackClear(Edstack);
+}
+
+static void	sign_work(uchar*, const uchar*, ulong, const uchar*);
+
 static void
 ed25519_sign(uchar *sig, const uchar *m, ulong mlen, const uchar *sk)
+{
+	void (*volatile f)(uchar*, const uchar*, ulong, const uchar*) = sign_work;
+
+	f(sig, m, mlen, sk);
+	secureStackClear(Edstack);
+}
+
+static void
+sign_work(uchar *sig, const uchar *m, ulong mlen, const uchar *sk)
 {
 	uchar hash[SHA512dlen];
 	uchar hram[SHA512dlen];

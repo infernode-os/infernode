@@ -12,6 +12,7 @@ in the native kernel).
 | | |
 |---|---|
 | Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-1024 keygen, encaps, decaps; ML-DSA-87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
+| Second adapter (`adapter2.c`) | P-256 ECDH, ECDSA sign, keygen; secp256k1 sign, public key; Ed25519 sign, public key; ChaCha20-Poly1305 both ways; AES-256 in C (GCM and CBC, both ways) and CBC by the instructions; the HMAC DRBG; SHA-256, -384, -512, SHA3-256 and SHAKE256 of a secret; RSA-2048's private operation with the blinding number known; SLH-DSA-192s key generation (`-s`, gcc `-O` only: 3,300 million instructions) |
 | steptaint | no secret reaches a branch, an address or a variable-time instruction, but for the decisions `tests/host/ctleak/accept` lists |
 | cmov, float | no conditional move from memory, no floating point |
 | timing (`-t`, gcc `-O`) | ECDH, encaps, decaps, AES-GCM both ways, HMAC, X25519 pass. On a shared VM: ECDH's limit was 4,300 cycles in 2.6 million |
@@ -39,8 +40,12 @@ in the native kernel).
    is given a size a little over the deepest the operation's stack goes,
    measured on x86-64 (`Eccstack` 6144 for 4.8K, `Kemstack` 5632 for
    4.2K, `Dsastack` 4608 for 3.5K, `Gcmstack` and `Hmacstack` 3072 for
-   2.3K and 2.1K, `Xstack` 2048 for 1.3K). AArch64 frames are not
-   x86-64's.
+   2.3K and 2.1K, `Xstack` 2048 for 1.3K; and, set by what was left and
+   not by a scan: `K1stack` and `Edstack` 6144, `Aesstack`, `Sha512stack`
+   and `Ccpolystack` 1024, `Sha256stack`, `Keccakstack`, `Chachastack`
+   and `Polystack` 512, libmp's `mpstackclear` 1024). AArch64 frames
+   are not x86-64's, and the hashes' constants are the tightest: an
+   AArch64 block function with a larger frame leaves its top.
 
        cd crypto-notes/tools/ct && make && (cd scan && make)
        bash link.sh OUT libsec <as above>
@@ -53,15 +58,19 @@ in the native kernel).
    the most any may ask for.
 
 3. **The native kernel's stack.** A kernel process has 16K (`KSTACK`).
-   `stackclear` has a frame of `Maxclear` (6144) bytes below the function
-   that calls it, whatever is asked for. An ECDSA signature used 4.8K
-   there before and the clear's frame is no deeper than that by much, but
-   nothing has run it on a board. Boot the virt kernel and a Pi and run
+   The clearing function's frame is the smallest of 512, 1024, 2048,
+   4096 and 6144 bytes that holds what is asked for, below the function
+   that calls it. An ECDSA signature used 4.8K there before and the
+   clear's frame is no deeper than that by much; a hash called from far
+   down a stack now goes 512 or 1024 bytes below itself where its block
+   function went some 300. Nothing has run it on a board. Boot the virt kernel and a Pi and run
    `tests/host/baremetal_test.sh`'s crypto cases (`libsec_kat_test`,
    login, TLS); a stack overrun shows as the `KSTACKGUARD` canary's panic.
 
 4. **Cost on a board.** On x86-64 the clear costs some tens of
-   nanoseconds a call (384 word stores for AES-GCM and HMAC). On a Zero 2
+   nanoseconds a call (384 word stores for AES-GCM and HMAC; 64 for a
+   SHA-256, a Keccak, a ChaCha or a Poly1305 call, 128 for a SHA-512),
+   which is most of the cost of hashing a few bytes (COST, below). On a Zero 2
    W measure a small AES-GCM record and an HMAC before and after
    (`tests/host/armcrypto_test.sh` prints speeds); if it matters for 9P
    over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
@@ -78,13 +87,39 @@ in the native kernel).
    the functions that run with it clear. Deciding to set it (the kernel
    at boot; the emulator round its crypto calls) is a design question.
 
+## COST
+
+What the clears of the second round cost on x86-64, in instructions a
+call (callgrind; the C paths, gcc `-O`), before and after:
+
+| | before | after | |
+|---|---|---|---|
+| SHA-256 of 32 bytes | 5670 | 6099 | +7% |
+| SHA-256 of 4K | 338762 | 339469 | +0.2% |
+| SHA-512 of 32 bytes | 7270 | 7953 | +9% |
+| SHA3-256 of 32 bytes | 7269 | 7672 | +5% |
+| HMAC-SHA-384 of 32 bytes | 30041 | 33123 | +10% |
+| ChaCha20-Poly1305, 64 bytes | 6061 | 8528 | +40% |
+| ChaCha20-Poly1305, 4K | 181768 | 191795 | +5% |
+| AES-256 key setup and CBC of 64 bytes | 9475 | 10149 | +7% |
+| SLH-DSA-192s key generation | 3180 million | 3364 million | +5% |
+
+The cost is by the call, so it is small messages that pay. ChaCha20-
+Poly1305 pays most: each `poly1305_update` clears (five to a message)
+as well as the whole. If a board shows it matters, clear in
+`poly1305_finish` alone.
+
 ## Not covered anywhere yet
 
-- SLH-DSA (a signature is too long for a stepper; time it, and scan it),
-  RSA and libmp's `mpexp`, Ed25519 (`libkeyring/ed25519alg.c`), P-256,
-  secp256k1, ChaCha20-Poly1305, the DRBG, SHA-2 and SHA-3 on a secret
-  outside HMAC. None has `secureStackClear`; their own tests check
-  constant time with ctgrind, on x86-64.
+- SLH-DSA signing (too long for a stepper: key generation alone is
+  3,300 million instructions; time it, and scan it), RSA key
+  generation, and RSA's blinding number: it is inverted by libmp's
+  general arithmetic, whose time and sizes follow it, and the test
+  gives it as known. DSA, ElGamal and the rest of libmp are in their
+  own tests (ctgrind, x86-64).
+- Windows: `secureStackClear` covers the word under each return
+  address with `__builtin_frame_address`, which MSVC has not; there the
+  clear is as it is without it, and nothing has measured it.
 - crypto-notes' valgrind tool (a patched Valgrind 3.27.1, from
   sourceware.org) was not built; steptaint covered the same ground on
   x86-64, and on AArch64 it is a second opinion beside armtaint.

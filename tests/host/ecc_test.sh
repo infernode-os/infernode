@@ -9,6 +9,12 @@
 #   - known answers from OpenSSL (tests/host/ecc/vectors.txt, made by
 #     tests/host/ecc/gen.py): d*G for small, large and random d, ECDH,
 #     OpenSSL's ECDSA signatures verified and changed ones refused
+#   - the signatures no library makes (tests/host/ecc/edges.py): a public
+#     key with p added to a coordinate, r or s with n added, 0 or n, a
+#     nonce point whose x is between n and p, u1*G + u2*Q at infinity, a
+#     hash not below n; and key generation with the generator scripted.
+#     Mutation testing (tests/host/mutate) found each of those checks
+#     could be taken out of ecc.c with the test still passing
 #   - the complete addition formulas' edge cases, keygen and ECDH round
 #     trips, sign then verify, invalid peer points refused
 #   - constant time (ctgrind): with valgrind, each operation is run with its

@@ -47,7 +47,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 D="$ROOT/tests/host/ctleak"
 TOOLS="${CT_TOOLS:-$ROOT/../crypto-notes/tools/ct}"
 timing=0
-[ "$1" = "-t" ] && timing=1
+slh=0
+for a in "$@"; do
+	[ "$a" = "-t" ] && timing=1
+	[ "$a" = "-s" ] && slh=1
+done
 
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "SKIP: steptaint runs on x86-64 Linux"; exit 77; }
 grep -qw avx /proc/cpuinfo || { echo "SKIP: steptaint needs AVX"; exit 77; }
@@ -75,6 +79,20 @@ for f in ecc securezero nonce hmac sha2 sha256block sha256arm64 sha512block sha1
 	aes aesamd64 aesarm64 aesgcm ghashamd64 ghasharm64 x25519; do
 	SRCS="$SRCS $ROOT/libsec/$f.c"
 done
+# the second adapter: the rest of libsec, Keyring's Ed25519 and libmp's RSA
+INC2="$INC -I$ROOT/libinterp -I$ROOT/libkeyring"
+SRCS2=""
+for f in ecc securezero nonce mpnonce hmac hmacdrbg sha2 sha256block sha256arm64 sha512block sha1 sha1block md5 md5block sha3 \
+	aes aesamd64 aesarm64 aesgcm ghashamd64 ghasharm64 x25519 secp256k1 chacha poly1305 ccpoly \
+	rsaencrypt rsadecrypt rsafill rsaalloc rsagen probably_prime smallprimetest genprime \
+	slhdsa slhdsa_fors slhdsa_hash slhdsa_tree slhdsa_wots; do
+	SRCS2="$SRCS2 $ROOT/libsec/$f.c"
+done
+for f in mpaux mpadd mpsub mpcmp mpmul mpleft mpright mpvecadd mpvecsub mpvecdigmuladd mpveccmp mpdigdiv mpdiv mpmod \
+	mpexp mpextendedgcd mpinvert betomp letomp mptobe mprand mptoi mptoui; do
+	SRCS2="$SRCS2 $ROOT/libmp/$f.c"
+done
+SRCS2="$SRCS2 $ROOT/lib9/u32.c $ROOT/lib9/u64.c"
 COMMON="-fno-strict-aliasing -fcommon -w"
 HARD="-fstack-protector-strong -fstack-clash-protection"
 
@@ -106,6 +124,44 @@ for cc in $ccs; do
 			else
 				sed 's/^/  /' "$TMP/out" | tail -20
 				echo "FAIL: $name: $tool"
+				fails=$((fails+1))
+			fi
+		done
+
+		if ! CC=$cc bash "$T/link.sh" "$TMP/$name-2" libsec2 "$D/adapter2.c" $SRCS2 $INC2 $flags $COMMON >"$TMP/cc.log" 2>&1; then
+			tail -20 "$TMP/cc.log"
+			echo "FAIL: $name: the second adapter does not build"
+			fails=$((fails+1))
+			continue
+		fi
+		so="$TMP/$name-2/@/libsec2.so"
+		# RSA is 45 million instructions a call: once.  SLH-DSA is thousands of millions: with -s
+		if STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$so" --accept "$D/accept" --cleared --only '^libsec2 (?!rsa|slhdsa)' >"$TMP/out" 2>&1 &&
+		   STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$so" --accept "$D/accept" --cleared --once --only '^libsec2 rsa' >"$TMP/out2" 2>&1; then
+			echo "PASS: $name: the same of P-256, secp256k1, Ed25519, ChaCha20-Poly1305, AES in C, the DRBG, the digests and RSA ($(cat "$TMP/out" "$TMP/out2" | grep -c '^ok') operations)"
+		else
+			cat "$TMP/out" "$TMP/out2" 2>/dev/null | grep -v '^ *accepted\|^not used' | cut -c1-400 | sed 's/^/  /'
+			echo "FAIL: $name: steptaint, the second adapter"
+			fails=$((fails+1))
+		fi
+		rm -f "$TMP/out2"
+		if [ $slh = 1 ] && [ "$name" = gcc-O ]; then
+			if STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$so" --accept "$D/accept" --cleared --once --only '^libsec2 slhdsa192s keygen' >"$TMP/out" 2>&1; then
+				echo "PASS: $name: SLH-DSA-192s key generation"
+			else
+				grep -v '^ *accepted\|^not used' "$TMP/out" | cut -c1-400 | sed 's/^/  /'
+				echo "FAIL: $name: steptaint, SLH-DSA"
+				fails=$((fails+1))
+			fi
+		fi
+		for tool in cmov float; do
+			acc=""
+			[ $tool = cmov ] && acc="--accept $D/accept-cmov"
+			if python3 "$T/$tool/$tool.py" "$TMP/$name-2/0/libsec2.so" $acc >"$TMP/out" 2>&1; then
+				:
+			else
+				sed 's/^/  /' "$TMP/out" | tail -20
+				echo "FAIL: $name: $tool, the second adapter"
 				fails=$((fails+1))
 			fi
 		done

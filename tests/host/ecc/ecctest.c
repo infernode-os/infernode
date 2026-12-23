@@ -30,6 +30,8 @@
 void *mallocz(ulong n, int clr){ void *p = malloc(n); if(p != nil && clr) memset(p, 0, n); return p; }
 
 static int stuckrng;	/* every byte the same (a generator that repeats) */
+static uchar *script;	/* what the generator gives next, while there is some */
+static int nscript;
 static int secretrng;	/* mark what genrandom makes undefined (ct mode) */
 
 void
@@ -43,6 +45,11 @@ genrandom(uchar *p, int n)
 		abort();
 	if(stuckrng)
 		memset(p, 0x42, n);
+	if(nscript >= n){
+		memmove(p, script, n);
+		script += n;
+		nscript -= n;
+	}
 	if(secretrng)
 		VALGRIND_MAKE_MEM_UNDEFINED(p, n);
 }
@@ -200,6 +207,43 @@ vectors(const char *file)
 				memmove(p3.y, py, 48);
 				check(p384_ecdh(got, priv, &p3) == 0 && memcmp(got, want, 48) == 0, "p384_ecdh", line);
 			}
+		}else if(strcmp(kind, "badecdh") == 0){
+			/* tests/host/ecc/edges.py: a coordinate with p added to it */
+			sscanf(line, "%*s %*d %255s %255s %255s", a, b, c);
+			unhex(a, priv, nb);
+			unhex(b, px, nb);
+			unhex(c, py, nb);
+			if(bits == 256){
+				memmove(p2.x, px, 32);
+				memmove(p2.y, py, 32);
+				check(p256_ecdh(got, priv, &p2) != 0, "p256_ecdh refuses a coordinate not below p", line);
+			}else{
+				memmove(p3.x, px, 48);
+				memmove(p3.y, py, 48);
+				check(p384_ecdh(got, priv, &p3) != 0, "p384_ecdh refuses a coordinate not below p", line);
+			}
+		}else if(strcmp(kind, "ver") == 0){
+			/* edges.py: signatures no library makes, and whether each verifies */
+			int want, rv;
+
+			want = -1;
+			sscanf(line, "%*s %*d %255s %255s %255s %255s %255s %d", a, b, c, d, e, &want);
+			unhex(a, px, nb);
+			unhex(b, py, nb);
+			hl = strlen(c)/2;
+			unhex(c, hash, hl);
+			unhex(d, sig, nb);
+			unhex(e, sig+nb, nb);
+			if(bits == 256){
+				memmove(p2.x, px, 32);
+				memmove(p2.y, py, 32);
+				rv = p256_ecdsa_verify(sig, &p2, hash, hl);
+			}else{
+				memmove(p3.x, px, 48);
+				memmove(p3.y, py, 48);
+				rv = p384_ecdsa_verify(sig, &p3, hash, hl);
+			}
+			check(rv == want, want ? "an edge signature that is one refused" : "an edge signature that is none taken", line);
 		}else if(strcmp(kind, "sig") == 0){
 			sscanf(line, "%*s %*d %255s %255s %255s %255s %255s", a, b, c, d, e);
 			unhex(a, px, nb);
@@ -230,7 +274,7 @@ vectors(const char *file)
 		}
 	}
 	fclose(f);
-	check(n >= 100, "vectors read", file);
+	check(n >= 150, "vectors read", file);
 	printf("%d known answers\n", n);
 }
 
@@ -299,6 +343,23 @@ static void
 badkeys(void)
 {
 	uchar d[48], sig[96], hash[32];
+
+	/* ECDH with a key of 0 or n: the result is the point at infinity, which has no x */
+	{
+		uchar k[48], ss[48];
+		ECpoint A;
+		ECpoint384 A3;
+
+		p256_keygen(k, &A);
+		p384_keygen(k, &A3);
+		memset(k, 0, sizeof k);
+		check(p256_ecdh(ss, k, &A) != 0, "P-256 ECDH with a key of 0 refused", "");
+		check(p384_ecdh(ss, k, &A3) != 0, "P-384 ECDH with a key of 0 refused", "");
+		ftobytes(k, P256.q.m, 4);
+		check(p256_ecdh(ss, k, &A) != 0, "P-256 ECDH with a key of n refused", "");
+		ftobytes(k, P384.q.m, 6);
+		check(p384_ecdh(ss, k, &A3) != 0, "P-384 ECDH with a key of n refused", "");
+	}
 
 	memset(hash, 0x5a, sizeof hash);
 	memset(d, 0, sizeof d);
@@ -382,6 +443,104 @@ rfc6979(void)
  * A generator that repeats (a machine's image started twice): two
  * messages signed with it must not have one nonce, which is one r.
  */
+/*
+ * Key generation with the generator scripted: a candidate of zeros, of
+ * ones (not below n) and of n itself are passed over and the next one
+ * taken as it is, with the public key that is its multiple of G; a
+ * generator that never gives a number in 1..n-1 is a failure, and the
+ * arrays are not left with the last candidate.
+ */
+static void
+scripted(void)
+{
+	uchar buf[4*48], d[48], want[48], gx[48], gy[48];
+	ECpoint A;
+	ECpoint384 A3;
+	Pt G, R;
+	felem x, y;
+	int i;
+
+	memset(buf, 0, 32);
+	memset(buf+32, 0xff, 32);
+	ftobytes(buf+64, P256.q.m, 4);
+	for(i = 0; i < 32; i++)
+		buf[96+i] = want[i] = 0x11 + i;
+	script = buf;
+	nscript = 4*32;
+	check(p256_keygen(d, &A) == 0, "P-256 keygen with three bad candidates first", "");
+	check(nscript == 0 && memcmp(d, want, 32) == 0, "P-256 keygen takes the first candidate in 1..n-1", "");
+	ptbase(&P256, &G);
+	ptmul(&P256, &R, want, &G);
+	ptaffine(&P256, x, y, &R);
+	ftobytes(gx, x, 4);
+	ftobytes(gy, y, 4);
+	check(memcmp(A.x, gx, 32) == 0 && memcmp(A.y, gy, 32) == 0, "P-256 keygen's public key is the private key's", "");
+
+	memset(buf, 0, 48);
+	memset(buf+48, 0xff, 48);
+	ftobytes(buf+96, P384.q.m, 6);
+	for(i = 0; i < 48; i++)
+		buf[144+i] = want[i] = 0x21 + i;
+	script = buf;
+	nscript = 4*48;
+	check(p384_keygen(d, &A3) == 0, "P-384 keygen with three bad candidates first", "");
+	check(nscript == 0 && memcmp(d, want, 48) == 0, "P-384 keygen takes the first candidate in 1..n-1", "");
+	ptbase(&P384, &G);
+	ptmul(&P384, &R, want, &G);
+	ptaffine(&P384, x, y, &R);
+	ftobytes(gx, x, 6);
+	ftobytes(gy, y, 6);
+	check(memcmp(A3.x, gx, 48) == 0 && memcmp(A3.y, gy, 48) == 0, "P-384 keygen's public key is the private key's", "");
+
+	/*
+	 * Signing takes 32 bytes of the generator into the nonce
+	 * (hedged): the same bytes, key and hash give the same
+	 * signature, and other bytes another r
+	 */
+	{
+		uchar r1[32], r2[32], hash[32], s1[96], s2[96], s3[96];
+
+		memset(r1, 0x33, sizeof r1);
+		memset(r2, 0x44, sizeof r2);
+		memset(hash, 0x5a, sizeof hash);
+		for(i = 0; i < 32; i++)
+			d[i] = 0x11 + i;
+		script = r1; nscript = 32;
+		check(p256_ecdsa_sign(s1, d, hash, 32) == 0 && nscript == 0, "P-256 signing takes 32 bytes of the generator", "");
+		script = r1; nscript = 32;
+		check(p256_ecdsa_sign(s2, d, hash, 32) == 0, "P-256 signing again", "");
+		script = r2; nscript = 32;
+		check(p256_ecdsa_sign(s3, d, hash, 32) == 0, "P-256 signing with other bytes", "");
+		check(memcmp(s1, s2, 64) == 0, "P-256: the same random bytes, key and hash give the same signature", "");
+		check(memcmp(s1, s3, 32) != 0, "P-256: other random bytes give another nonce", "");
+		for(i = 0; i < 48; i++)
+			d[i] = 0x21 + i;
+		script = r1; nscript = 32;
+		check(p384_ecdsa_sign(s1, d, hash, 32) == 0 && nscript == 0, "P-384 signing takes 32 bytes of the generator", "");
+		script = r1; nscript = 32;
+		check(p384_ecdsa_sign(s2, d, hash, 32) == 0, "P-384 signing again", "");
+		script = r2; nscript = 32;
+		check(p384_ecdsa_sign(s3, d, hash, 32) == 0, "P-384 signing with other bytes", "");
+		check(memcmp(s1, s2, 96) == 0, "P-384: the same random bytes, key and hash give the same signature", "");
+		check(memcmp(s1, s3, 48) != 0, "P-384: other random bytes give another nonce", "");
+		nscript = 0;
+	}
+
+	/* nothing but ones, for longer than keygen tries */
+	{
+		static uchar ones[100*48];
+
+		memset(ones, 0xff, sizeof ones);
+		script = ones;
+		nscript = sizeof ones;
+		check(p256_keygen(d, &A) != 0, "P-256 keygen with no candidate in range is refused", "");
+		script = ones;
+		nscript = sizeof ones;
+		check(p384_keygen(d, &A3) != 0, "P-384 keygen with no candidate in range is refused", "");
+		nscript = 0;
+	}
+}
+
 static void
 stuck(void)
 {
@@ -509,6 +668,7 @@ main(int argc, char **argv)
 	badkeys();
 	rfc6979();
 	stuck();
+	scripted();
 	timing();
 	if(fails){
 		printf("%d FAILED\n", fails);

@@ -187,6 +187,7 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	dbfs_test.dis\
 	debug_test.dis\
 	debug_target.dis\
 	print_edge_test.dis\

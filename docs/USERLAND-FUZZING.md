@@ -74,8 +74,9 @@ slow or deep (`bigparse`).
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
 | `brotli` | web | fuzzed against Python's |
 | `woff2` `outlinefont` (TrueType, CFF, Type 1) | web, `pdf` | fuzzed: a sound font's glyphs and widths by its own tables; fonts damaged inside their tables, glyph programs made at random, and fonts that ask for more than there is (`bigfont`) |
-| `pdf` | web, documents | next |
-| `mdhtml` `mermaid` `parseman` | documents | next |
+| `pdf` | web, documents | fuzzed: a sound file's text must come back; files with every feature the reader has and numbers that are not what they should be |
+| `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
+| `rlayout` `mermaid` `parseman` | documents | fuzzed for crashes and time |
 | `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
 | `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
 
@@ -86,6 +87,7 @@ make no case where Python has no Pillow.
 
 `tests/fontprobe.b` and `tools/cmdfuzz/fonts.py` do so for Brotli and the
 fonts. The Brotli kind makes no case where Python has no `brotli`.
+`tests/docprobe.b` and `tools/cmdfuzz/docs.py` do so for the documents.
 
 ## What it has found
 
@@ -124,7 +126,12 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
 | `brotli` | data without its last bytes came back whole, the end made up |
 | `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
-| `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`) |
+| `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
+| `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
+| `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
+| `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
+| `libtk` | a window's image was stored before its reference was counted, and freed while still named: other programs run between |
+| the collector | it went on with its sweep while another program was part way through freeing: a fault, rarely, in whatever ran (`gc_sweep_halted_test`) |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 `sexprs_test` and `mail9p_test`. Of their kinds, `json`, `csv`, `urlabs`,
@@ -133,10 +140,17 @@ The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 images' kinds `jpeg`, `webp` and `svg`, which found nothing, are in CI; the
 others follow in the same way (`gif_test`, `png_hostile_test` and
 `imgload_test` hold their faults). Of the fonts' kinds `ttfcmap` and `cff`
-are in CI (`font_hostile_test` and `brotli_test` hold the others' faults).
+are in CI (`font_hostile_test` and `brotli_test` hold the others' faults),
+and of the documents' `mdhtml`, `rlayout`, `parseman` and `pdftext`
+(`pdf_hostile_test`, `mermaid_charts_test` and `mdhtml_test` hold those of
+`pdf`, `mermaid` and `mdsafe`).
 
 ## Known and left
 
+- `pdf` draws a very large glyph whole, though most of it is off the page:
+  the worst page found takes 9 seconds.
+- `limbo` rounds fixed-point multiplies and divides by a scale that is no
+  power of two by a shift of a negative count: the two compilers differ.
 - `url` takes a scheme with nothing after it (`http:`) for a path, and
   drops the colon of one it does not know when it writes it. A reference
   that is a whole path keeps its `.` and `..`.

@@ -504,6 +504,7 @@ TARG=\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
 	fontprobe.dis\
+	docprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
 	tlsclient.dis\
@@ -713,6 +714,7 @@ SYSMODULES=\
 	legacy.m\
 	csv.m\
 	rfc822.m\
+	man.m\
 
 DISBIN=$ROOT/dis/tests
 

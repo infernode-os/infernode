@@ -128,8 +128,11 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 				fail("usage", "-u needs an authenticated connection, not a file");
 			return fd;
 		}
-		if(dest[0] == '/')
-			fail("open failed", sys->sprint("can't open %s: %r", dest));
+		# a file that is there is no address: dialled, the error was
+		# that of a machine of its name
+		e := sys->sprint("%r");
+		if(dest[0] == '/' || sys->stat(dest).t0 >= 0)
+			fail("open failed", sys->sprint("can't open %s: %s", dest, e));
 	}
 	dest = netmkaddr(dest, "net", "styx");
 	if(persist){
@@ -298,11 +301,18 @@ include "styx.m";
 	styx: Styx;
 	Rmsg, Tmsg: import styx;
 
+# The longest message either way: what the client offers in its Tversion,
+# as the server may agree to no more.  It was 9000 whatever they agreed,
+# so -S broke the mount at the first read or write that was longer.
+msglim := 8192 + 24;
+
 styxlog(fd: ref Sys->FD): ref Sys->FD
 {
 	if(showstyx){
 		sys->pipe(p := array[2] of ref Sys->FD);
 		styx = load Styx Styx->PATH;
+		if(styx == nil)
+			nomod(Styx->PATH);
 		styx->init();
 		spawn tmsgreader(p[0], fd, p1 := chan[1] of int, p2 := chan[1] of int);
 		spawn rmsgreader(fd, p[0], p2, p1);
@@ -316,9 +326,14 @@ tmsgreader(cfd, sfd: ref Sys->FD, p1, p2: chan of int)
 	p1 <-= sys->pctl(0, nil);
 	m: ref Tmsg;
 	do{
-		m = Tmsg.read(cfd, 9000);
+		m = Tmsg.read(cfd, msglim);
 		if(m == nil)
 			break;	# the end: it was printed, through nil
+		pick v := m {
+		Version =>
+			if(v.msize > msglim)
+				msglim = v.msize;
+		}
 		sys->print("%s\n", m.text());
 		d := m.pack();
 		if(sys->write(sfd, d, len d) != len d)
@@ -332,7 +347,7 @@ rmsgreader(sfd, cfd: ref Sys->FD, p1, p2: chan of int)
 	p1 <-= sys->pctl(0, nil);
 	m: ref Rmsg;
 	do{
-		m = Rmsg.read(sfd, 9000);
+		m = Rmsg.read(sfd, msglim);
 		if(m == nil)
 			break;
 		sys->print("%s\n", m.text());

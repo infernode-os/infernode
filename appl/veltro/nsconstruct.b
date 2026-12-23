@@ -338,6 +338,9 @@ checkchildcaps(caps: ref Capabilities): string
 # view is made.  A caller that is none already (a subagent's, made from
 # inside its parent's name space) stays so.  Then it leaves the view's
 # name space for one that holds the view alone (builtns).
+#
+# That a caller is none says it is confined only where none is not the
+# host owner (ownernone).
 restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 {
 	if(sys == nil)
@@ -348,13 +351,16 @@ restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 		dot = sys->fd2path(dfd);
 	dfd = nil;
 	owner := whoami() != "none";
+	err: string;
+	if(!owner && (err = ownernone()) != nil)
+		return err;
 	ufd: ref Sys->FD;
 	if(owner) {
 		ufd = sys->open("/dev/user", Sys->OWRITE);
 		if(ufd == nil)
 			return sys->sprint("cannot become none: %r");
 	}
-	err := restrictnsx0(caps, kind, auditreq, owner);
+	err = restrictnsx0(caps, kind, auditreq, owner);
 	if(err != nil)
 		return err;
 	if(ufd != nil && sys->fprint(ufd, "none") < 0)
@@ -410,6 +416,23 @@ builtns(dot: string): string
 whoami(): string
 {
 	return readfile("/dev/user");
+}
+
+# The confinement is by identity: a confined process is none, and none
+# is nobody, refused what is the host owner's.  Where the host owner's
+# own name is none (emu takes the host account's name; /dev/hostowner
+# can be written) a process that is none is the host owner: it was taken
+# for one confined already, kept every permission the owner has (the
+# owner's files, every Prog's ctl), and nothing said so.  There is no
+# other name to give it, the user file being written once: the call is
+# refused, saying why.  A restricted name space has no hostowner file
+# (restrictdir of /dev), so a subagent's, made inside its parent's, is
+# not asked again: its parent's was refused if the owner is none.
+ownernone(): string
+{
+	if(readfile("/dev/hostowner") == "none")
+		return "cannot confine: the host owner's name is none, which is the name a confined process is given, so a confined process would be the host owner; run InferNode as a user with another name";
+	return nil;
 }
 
 # A tree lent to be read: a read-only export of src (export(2),

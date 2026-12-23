@@ -176,6 +176,7 @@ TARG=\
 	prog_user_test.dis\
 	user_race_test.dis\
 	listen_caller.dis\
+	owner_none.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\

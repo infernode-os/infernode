@@ -113,6 +113,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		'f' or
 		'k' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		'h' =>
@@ -120,21 +122,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		't' =>
 			trusted = 1;
 		'T' =>
-			authtimeout = int arg->earg();
+			authtimeout = number(arg->earg(), 0);
 			if(authtimeout < 1000)
 				authtimeout = 1000;
 		'L' =>
-			authlimit = int arg->earg();
-			if(authlimit < 1)
-				arg->usage();
+			authlimit = number(arg->earg(), 1);
 		'R' =>
-			authrate = int arg->earg();
-			if(authrate < 1)
-				arg->usage();
+			authrate = number(arg->earg(), 1);
 		'P' =>
-			perlimit = int arg->earg();
-			if(perlimit < 0)
-				arg->usage();
+			perlimit = number(arg->earg(), 0);
 		's' =>
 			synchronous = 1;
 		'A' =>
@@ -203,10 +199,24 @@ init(ctxt: ref Draw->Context, argv: list of string)
 listener(c: Sys->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, algs: list of string, lsync: chan of int)
 {
 	lsync <-= sys->pctl(0, nil);
+	statfd := sys->open(c.dir + "/status", Sys->OREAD);
+	wait := 0;
 	for (;;) {
 		(n, nc) := sys->listen(c);
-		if (n == -1)
-			error(sys->sprint("listen failed: %r"));
+		if (n == -1) {
+			e := sys->sprint("%r");
+			if (!stillannounced(statfd))
+				error("listen failed: " + e);
+			if (wait == 0) {
+				sys->fprint(stderr(), "styxlisten: cannot take a call, trying again: %s\n", e);
+				wait = 50;
+			}
+			if ((wait *= 2) > 1000)
+				wait = 1000;
+			sys->sleep(wait);
+			continue;
+		}
+		wait = 0;
 		if (verbose)
 			sys->fprint(stderr(), "styxlisten: got connection from %s",
 					readfile(nc.dir + "/remote"));
@@ -540,6 +550,42 @@ getalgs(): list of string
 	# Keep authenticated transport protected by default.  An operator who
 	# truly wants plaintext must select that policy explicitly.
 	return algs;
+}
+
+# A call that cannot be taken is not the end of the service.  While the
+# address is still announced (statfd is its status file, opened when it
+# was, as there may be no descriptor for it now) the next is tried after
+# a rest, longer each time up to a second, and what is wrong is said
+# once.  Whoever could open connections until the system had no
+# descriptors left ended the listener for good, for everybody.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
+}
+
+# an option's number: int alone took "x" for 0, which for -P is no limit
+number(s: string, least: int): int
+{
+	n := big 0;
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9' && n <= big 16r7fffffff; i++)
+		n = n * big 10 + big (s[i] - '0');
+	if(s == nil || i < len s || n < big least || n > big 16r7fffffff){
+		sys->fprint(stderr(), "%s: %#q: not a number from %d to %d\n", PROG, s, least, 16r7fffffff);
+		raise "fail:usage";
+	}
+	return int n;
 }
 
 stderr(): ref Sys->FD

@@ -52,6 +52,7 @@ says so.
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
 | `ar` `archfs` `9660srv` `install/*` | next |
+| `listen` `styxlisten` | `listeners_test`, `listen_exhausted_test.sh` |
 | `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
@@ -83,6 +84,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `listen` `styxlisten` | ended for good at the first call they had no descriptor for, which any caller could bring about; `-P x` was no limit on one address; `styxlisten -k ''` ended in an exception |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |
@@ -104,6 +106,8 @@ says what was wrong. A kind with no file there yet still has open faults.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.
+- `grid/reglisten`, `grid/regstyxlisten` and `ventisrv` still end at a call
+  they have no descriptor for, as `listen` did.
 
 ## Adding a kind
 

@@ -1,0 +1,6 @@
+# fields quoted, doubled quotes, both line ends, and an empty line
+run	'/dis/tests/parseprobe.dis csv'
+in	'a,"b ""c"",\n",\r\n\nx'
+out	'l =a =b\\20;\\22;c\\22;\\2c;\\a; =\nl =\nl =x\n'
+status	ok
+

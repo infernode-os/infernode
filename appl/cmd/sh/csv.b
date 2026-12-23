@@ -125,8 +125,8 @@ readcsvline(iob: ref Iobuf): list of string
 	sl: list of string;
 
 	for(;;) {
-		(s, eof) := readcsvword(iob);
-		if (sl == nil && s == nil && eof)
+		(s, eof, got) := readcsvword(iob);
+		if (sl == nil && !got)
 			return nil;
 
 		c := Bufio->EOF;
@@ -155,7 +155,7 @@ s2qv(s: string): string
 	needscan := 0;
 	for (i := 0; i < len s; i++) {
 		c := s[i];
-		if (c == '\n' || c == ',')
+		if (c == '\n' || c == '\r' || c == ',')
 			needquote = 1;
 		else if (c == '"') {
 			needquote = 1;
@@ -177,59 +177,48 @@ s2qv(s: string): string
 	return r;
 }
 
-readcsvword(iob: ref Iobuf): (string, int)
+# the next item, leaving the comma or newline after it unread, and
+# whether the input ended with it.  A quote in the middle of an item,
+# though illegal, begins and ends quoted text there too.  A carriage
+# return before the newline that ends a line is part of its end.
+# Nothing left to read gives (nil, 1, 0); "" is an item.
+readcsvword(iob: ref Iobuf): (string, int, int)
 {
 	s := "";
-	case c := iob.getc() {
-	'"' =>
-		for (;;) {
-			case c = iob.getc() {
-			Bufio->EOF =>
-				return (s, 1);
-			'"' =>
-				case c = iob.getc() {
-				'"' =>
-					s[len s] = '"';
-				'\n' or
-				',' =>
-					iob.ungetc();
-					return (s, 0);
-				Bufio->EOF =>
-					return (s, 1);
-				* =>
-					# illegal
-					iob.ungetc();
-					(t, eof) := readcsvword(iob);
-					return (s + t, eof);
-				}
-			* =>
+	got := 0;
+	quoted := 0;
+	for (;;) {
+		c := iob.getc();
+		if (c == Bufio->EOF)
+			return (s, 1, got);
+		got = 1;
+		if (quoted) {
+			if (c != '"')
 				s[len s] = c;
+			else if ((c = iob.getc()) == '"')
+				s[len s] = c;
+			else {
+				quoted = 0;
+				if (c != Bufio->EOF)
+					iob.ungetc();
 			}
+			continue;
 		}
-	',' or
-	'\n' =>
-		iob.ungetc();
-		return (s, 0);
-	Bufio->EOF =>
-		return (nil, 1);
-	* =>
-		s[len s] = c;
-		for (;;) {
-			case c = iob.getc() {
-			',' or
-			'\n' =>
+		case c {
+		'"' =>
+			quoted = 1;
+		',' or
+		'\n' =>
+			iob.ungetc();
+			return (s, 0, 1);
+		'\r' =>
+			c = iob.getc();
+			if (c != Bufio->EOF)
 				iob.ungetc();
-				return (s, 0);
-			'"' =>
-				# illegal
-				iob.ungetc();
-				(t, eof) := readcsvword(iob);
-				return (s + t, eof);
-			Bufio->EOF =>
-				return (s, 1);
-			* =>
-				s[len s] = c;
-			}
+			if (c != '\n')
+				s[len s] = '\r';
+		* =>
+			s[len s] = c;
 		}
 	}
 }

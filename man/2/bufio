@@ -299,6 +299,10 @@ error string, printable with the
 will usually be set as a consequence of an error in the underlying
 .B Sys
 module.
+.B Read
+returns 0 at end of file, as
+.IR sys-read (2)
+does.
 The other calls return
 .B EOF
 upon encountering end of file, and

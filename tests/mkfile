@@ -121,6 +121,7 @@ TARG=\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
 	gc_fdclose_test.dis\
+	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\

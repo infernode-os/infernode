@@ -826,6 +826,7 @@ dis/tests/factotum_test.dis
 dis/tests/fdclose_test.dis
 dis/tests/gc_cycle_test.dis
 dis/tests/gc_fdclose_test.dis
+dis/tests/gc_sweep_halted_test.dis
 dis/tests/fltfmt_test.dis
 dis/tests/font_format_test.dis
 dis/tests/formbench.dis

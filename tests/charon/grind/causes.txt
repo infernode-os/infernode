@@ -303,3 +303,20 @@ css/css-animations/translation-animation-subpixel-offset.html	subpixel: a transl
 css/css-transitions/pseudo-element-transform.html	feature: a script's animation of a pseudo-element
 css/css-scroll-snap/scroll-target-align-001.html	bug: a scroll target's snap position (Chromium fails it too)
 css/css-scroll-snap/scroll-target-align-002.html	bug: a scroll target's snap position (Chromium fails it too)
+css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-	bug: a frame's preferred scheme changed by its page's after it is loaded
+css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-	feature: the preferred color scheme taken from a page's meta (Chromium has it not either)
+css/css-highlight-api/painting/custom-highlight-painting-iframe-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
+css/css-highlight-api/highlight-image	bug: ::highlight()'s paint over images
+css/css-highlight-api/highlight-text	bug: ::highlight()'s decorations and text across elements
+css/css-highlight-api/	bug: ::highlight() details: universal rules inherited, logical metrics, overlaps
+css/css-page/margin-boxes/	bug: margin boxes' sizes a pixel off (print.b's shares of a page's side)
+css/css-page/monolithic-overflow-	bug: a table's header and footer repeated beside what is too tall for a page
+css/css-page/page-size-	feature: pages of different widths by name, each laid out at its own
+css/css-page/tentative/safe-printable-inset-	feature: safe-printable-inset (Chromium has it not either)
+css/css-page/	bug: page contexts in vertical writing, and page names' propagation
+css/css-shadow/has-slotted-	feature: :has-slotted (Chromium has it not either)
+css/css-viewport/zoom/	bug: zoom and what is measured by a script or drawn in an svg
+css/css-will-change/	bug: will-change's containing block and stacking context on inline boxes
+css/cssom/adoptedstylesheets-adopt-	feature: a style element's sheet adopted (Chromium has it not either)
+css/motion/	bug: offset-path's interpolation, and shapes in a box with a transform
+css/printing/	feature: animations and transitions on paper

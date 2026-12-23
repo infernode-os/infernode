@@ -441,7 +441,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -630,6 +630,12 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
 					ix.idx.keyframes = kf :: ix.idx.keyframes;
+			if(r.name == "page" && origin == Author) {
+				lp := ix.nlayers;
+				if(layer != nil)
+					lp = layerpos(ix, layer);
+				pagerule(ix, r.prelude, r.block, Tauthor + lp, base);
+			}
 			if(r.name == "position-try")
 				if((pt := postry(r.prelude, r.block)).t0 != nil)
 					ix.idx.tryrules = pt :: ix.idx.tryrules;
@@ -643,6 +649,217 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			if(r.name == "namespace")
 				atns(r.prelude);
 		}
+}
+
+# @page name:first, ... { declarations, @top-left { ... } ... }
+pagerule(ix: ref Ix, prelude, blk: array of ref Tok, tier: int, base: string)
+{
+	boxes: list of (string, array of ref Decl);
+	for(i := 0; i < len blk; i++)
+		if(blk[i].kind == Css->Katkeyword) {
+			nm := lower(blk[i].s);
+			for(i++; i < len blk && blk[i].kind != Css->Ksemicolon && !(blk[i].kind == Kblock && blk[i].s == "{"); i++)
+				;
+			if(i < len blk && blk[i].kind == Kblock)
+				boxes = (nm, absurls(css->parsedecls(css->tostring(blk[i].kids)), base)) :: boxes;
+		}
+	bl: list of (string, array of ref Decl);
+	for(; boxes != nil; boxes = tl boxes)
+		bl = hd boxes :: bl;
+	decls := absurls(css->parsedecls(css->tostring(blk)), base);
+	r: list of ref Pagerule;
+	sl := commas(trim(prelude));
+	if(sl == nil)
+		sl = array[0] of ref Tok :: nil;
+	for(; sl != nil; sl = tl sl) {
+		v := trim(hd sl);
+		pr := ref Pagerule(nil, 0, tier, 0, ix.order, decls, bl);
+		i = 0;
+		if(i < len v && v[i].kind == Kident) {
+			pr.name = v[i++].s;
+			pr.spec = 10000;
+		}
+		while(i < len v) {
+			if(v[i].kind != Kcolon || i + 1 >= len v || v[i+1].kind != Kident)
+				return;	# (not a selector: the rule is none)
+			case lower(v[i+1].s) {
+			"first" =>	pr.pseudo |= PGfirst; pr.spec += 100;
+			"blank" =>	pr.pseudo |= PGblank; pr.spec += 100;
+			"left" =>	pr.pseudo |= PGleft; pr.spec++;
+			"right" =>	pr.pseudo |= PGright; pr.spec++;
+			* =>	return;
+			}
+			i += 2;
+		}
+		r = pr :: r;
+	}
+	for(; r != nil; r = tl r)
+		ix.idx.pages = hd r :: ix.idx.pages;
+	ix.order++;
+}
+
+paper(s: ref Styles, env: ref Env, root: ref St, name: string, pseudo: int, ua: string): ref Paper
+{
+	idx := s.idx;
+	if(idx == nil || !sameenv(idx.env, env))
+		idx = buildindex(s, env);
+	mds: list of ref Md;
+	n := 0;
+	ud := css->parsedecls(ua);
+	for(i := 0; i < len ud; i++) {
+		mds = ref Md(Tua, 0, i, ud[i], Noscope) :: mds;
+		n++;
+	}
+	unl := Tauthor + len idx.layers;
+	bn: list of string;
+	for(l := idx.pages; l != nil; l = tl l) {
+		r := hd l;
+		if(r.name != nil && r.name != name || (r.pseudo & pseudo) != r.pseudo)
+			continue;
+		for(i = 0; i < len r.decls; i++) {
+			mds = pagemd(r, r.decls[i], i, unl) :: mds;
+			n++;
+		}
+		for(bl := r.boxes; bl != nil; bl = tl bl) {
+			for(q := bn; q != nil && hd q != (hd bl).t0; q = tl q)
+				;
+			if(q == nil)
+				bn = (hd bl).t0 :: bn;
+		}
+	}
+	odpr := dpr;
+	dpr = env.dpr;
+	rfs := 16.0*dpr;
+	fs := rfs;
+	if(root != nil)
+		rfs = fs = root.fontsize;
+	ctx := ref Ctx(fs, rfs, 1.2*fs, env, 0, nil, 400, 0, 1.0, 0, nil);
+	a := sortmd(mds, n);
+	p := ref Paper(cascade(a, root, ctx), 0.0, 0.0, 0, 0, array[n] of ref Decl, nil);
+	trimborders(p.st);
+	for(i = 0; i < n; i++) {
+		p.decls[i] = a[i].decl;
+		case a[i].decl.name {
+		"size" =>
+			pagesize(p, a[i].decl.val, ctx);
+		"page-orientation" =>
+			v := nows(a[i].decl.val);
+			if(len v == 1 && v[0].kind == Kident)
+				case lower(v[0].s) {
+				"upright" =>	p.orient = 0;
+				"rotate-right" =>	p.orient = 1;
+				"rotate-left" =>	p.orient = -1;
+				}
+		}
+	}
+	for(; bn != nil; bn = tl bn) {
+		mds = nil;
+		n = 0;
+		for(l = idx.pages; l != nil; l = tl l) {
+			r := hd l;
+			if(r.name != nil && r.name != name || (r.pseudo & pseudo) != r.pseudo)
+				continue;
+			for(bl := r.boxes; bl != nil; bl = tl bl)
+				if((hd bl).t0 == hd bn)
+					for(i = 0; i < len (hd bl).t1; i++) {
+						mds = pagemd(r, (hd bl).t1[i], i, unl) :: mds;
+						n++;
+					}
+		}
+		a = sortmd(mds, n);
+		d := array[n] of ref Decl;
+		for(i = 0; i < n; i++)
+			d[i] = a[i].decl;
+		bst := cascade(a, p.st, ctx);
+		trimborders(bst);
+		p.boxes = (hd bn, d, bst) :: p.boxes;
+	}
+	dpr = odpr;
+	return p;
+}
+
+# (as fixup has them for an element)
+trimborders(st: ref St)
+{
+	if(st.bst == Bnone || st.bst == Bhidden)
+		st.bt = 0;
+	if(st.bsr == Bnone || st.bsr == Bhidden)
+		st.br = 0;
+	if(st.bsb == Bnone || st.bsb == Bhidden)
+		st.bb = 0;
+	if(st.bsl == Bnone || st.bsl == Bhidden)
+		st.bl = 0;
+}
+
+pagemd(r: ref Pagerule, d: ref Decl, i, unlayered: int): ref Md
+{
+	return ref Md(tierof(r.tier, d.important, unlayered), r.spec, r.order<<10 | (i & 1023), d, Noscope);
+}
+
+# what a media query's width and height are: the window's, or the
+# paper's less the margins it has by default, whatever the page's own
+mediaw(env: ref Env): int
+{
+	if(env.print)
+		return env.print >> 16;
+	return env.width;
+}
+
+mediah(env: ref Env): int
+{
+	if(env.print)
+		return env.print & 16rFFFF;
+	return env.height;
+}
+
+# size: auto | <length>{1,2} | [<page-size> || [portrait | landscape]]
+pagesize(p: ref Paper, v: array of ref Tok, ctx: ref Ctx)
+{
+	v = nows(v);
+	(w, h, turn) := (0.0, 0.0, 0);
+	nl := 0;
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind != Kident) {
+			(ok, l) := length(v[i:i+1], ctx);
+			if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0 || nl == 2)
+				return;
+			if(nl++ == 0)
+				(w, h) = (l.px, l.px);
+			else
+				h = l.px;
+			continue;
+		}
+		if(nl > 0)
+			return;
+		(mw, mh) := (0.0, 0.0);
+		case lower(v[i].s) {
+		"auto" =>
+			if(len v != 1)
+				return;
+		"portrait" =>	turn = 1;
+		"landscape" =>	turn = 2;
+		"a5" =>	(mw, mh) = (148.0, 210.0);
+		"a4" =>	(mw, mh) = (210.0, 297.0);
+		"a3" =>	(mw, mh) = (297.0, 420.0);
+		"b5" =>	(mw, mh) = (176.0, 250.0);
+		"b4" =>	(mw, mh) = (250.0, 353.0);
+		"jis-b5" =>	(mw, mh) = (182.0, 257.0);
+		"jis-b4" =>	(mw, mh) = (257.0, 364.0);
+		"letter" =>	(mw, mh) = (8.5 * 25.4, 11.0 * 25.4);
+		"legal" =>	(mw, mh) = (8.5 * 25.4, 14.0 * 25.4);
+		"ledger" =>	(mw, mh) = (11.0 * 25.4, 17.0 * 25.4);
+		* =>	return;
+		}
+		if(mw > 0.0) {
+			if(w > 0.0)
+				return;
+			k := 96.0 / 25.4 * dpr;
+			(w, h) = (mw * k, mh * k);
+		}
+	}
+	if(w > 0.0 && turn == 2 && nl == 0)
+		(w, h) = (h, w);
+	(p.w, p.h, p.turn) = (w, h, turn);
 }
 
 # @property --name { syntax: "..."; inherits: ...; initial-value: ... }
@@ -962,6 +1179,11 @@ counterstyle(t: ref Tok): string
 
 animnow := 1.0e12;
 animgiven := 0;	# animnow from /env/animtime
+
+moment(): (real, int)
+{
+	return (animnow, !animgiven);
+}
 
 Anim: adt {
 	name:	string;
@@ -1563,7 +1785,7 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 				r = css->tokenize("transparent");
 			else
 				r = css->tokenize("currentcolor");
-		"transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" or "filter" or "backdrop-filter" =>
+		"offset-path" or "transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" or "filter" or "backdrop-filter" =>
 			r = css->tokenize("none");
 		"column-rule-width" or "row-rule-width" =>
 			r = css->tokenize("medium");
@@ -2120,7 +2342,7 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 		if(len y > n)
 			n = len y;
 		r = interplist(spaced(filled(x, n, zero)), spaced(filled(y, n, zero)), q);
-	"clip-path" or "shape-outside" =>
+	"clip-path" or "shape-outside" or "offset-path" =>
 		if(len x != len y)
 			break;
 		m := array[len x] of ref Tok;
@@ -3095,6 +3317,13 @@ stylequery(v: array of ref Tok, st: ref St): int
 }
 
 # Make url() values in declarations absolute against the sheet's address.
+absurl(v: array of ref Tok, base: string): array of ref Tok
+{
+	if(base == nil || !hasurl(v))
+		return v;
+	return fixurls(v, base);
+}
+
 absurls(d: array of ref Decl, base: string): array of ref Decl
 {
 	if(base == nil)
@@ -3739,6 +3968,48 @@ hostcompound(m: ref M, c: array of ref Simple, n: int): int
 	return hostcomp3(m, c, n) == 1;
 }
 
+# the element above n in the flat tree, else its parent or shadow host
+flatup(m: ref M, n: int): int
+{
+	p := 0;
+	if(m.flat != nil && n < len m.flat.parent)
+		p = m.flat.parent[n];
+	if(p == 0)
+		p = composedparent(m.d, n);
+	while(p != 0 && m.d.nodes[p].kind != Dom->Element) {
+		if(m.d.nodes[p].kind == Dom->Document && p == 1)
+			return 0;
+		p = composedparent(m.d, p);
+	}
+	return p;
+}
+
+# the element n has its directionality from: its parent, a shadow tree's
+# the host (HTML §3.2.6.4)
+dirparent(d: ref Doc, n: int): int
+{
+	for(p := composedparent(d, n); p != 0; p = composedparent(d, p))
+		if(d.nodes[p].kind == Dom->Element)
+			return p;
+	return 0;
+}
+
+# whether a compound names the shadow host, in an :is() of it too
+nameshost(c: array of ref Simple): int
+{
+	for(i := 0; i < len c; i++)
+		if(c[i].kind == Css->Spseudo)
+			case c[i].name {
+			"host" or "host-context" =>
+				return 1;
+			"is" or "where" or "not" or "matches" or "any" =>
+				for(k := 0; k < len c[i].sub; k++)
+					if(len c[i].sub[k].parts == 1 && nameshost(c[i].sub[k].parts[0]))
+						return 1;
+			}
+	return 0;
+}
+
 # 1 the compound matches the featureless host, 0 it does not, -1 it
 # cannot (it asks what a featureless element has none of): :host, and
 # :is, :where and :not of compounds that can, alone (Selectors 4 §4,
@@ -3765,6 +4036,17 @@ hostcomp3(m: ref M, c: array of ref Simple, n: int): int
 				(m.host, m.sroot) = (h, sr);
 				r = ok;
 			}
+		"host-context" =>
+			# the host or something above it (CSS Scoping §3.1.2)
+			(h, sr) := (m.host, m.sroot);
+			(m.host, m.sroot) = (0, 0);
+			r = 0;
+			for(a := n; a != 0 && !r; a = flatup(m, a))
+				for(k := 0; k < len x.sub && !r; k++)
+					r = matchsel(m, x.sub[k], a);
+			(m.host, m.sroot) = (h, sr);
+		"-ns" =>
+			r = 1;	# (the default namespace, which is not the host's)
 		"is" or "where" or "not" or "matches" or "any" =>
 			r = -1;
 			for(k := 0; k < len x.sub; k++) {
@@ -4174,11 +4456,16 @@ matchfrom(m: ref M, s: ref Sel, k, n, anchor: int): int
 			return matchfrom(m, s, k-1, p, anchor);
 	'S' =>
 		# ::slotted: from a light node to the slot of this shadow tree it is in
-		if(m.flat == nil || m.sroot == 0 || d.nodes[n].parent != m.host)
+		if(m.flat == nil || m.sroot == 0 || m.flat.parent[n] == d.nodes[n].parent)
 			return 0;	# (a light child of the host: not a slot's fallback content)
 		p := m.flat.parent[n];
-		if(p != 0 && d.nodes[p].kind == Dom->Element && d.nodes[p].name == "slot" && m.flat.scope[p] == m.sroot)
-			return matchfrom(m, s, k-1, p, anchor);
+		while(p != 0 && d.nodes[p].kind == Dom->Element && d.nodes[p].name == "slot") {
+			if(m.flat.scope[p] == m.sroot)
+				return matchfrom(m, s, k-1, p, anchor);
+			if(m.flat.parent[p] == d.nodes[p].parent)
+				break;
+			p = m.flat.parent[p];	# (a slot that is itself in a slot)
+		}
 	'P' =>
 		# ::part(): from an element to its tree's host (partrules)
 		if(parthost != 0)
@@ -4381,6 +4668,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return nth(x.a, x.b, idx);
 	"link" =>
 		return islink(nd) && !(visitmode && selflink(d, n) && seenlink(d, n));
+	"-charon-quirks" =>	# the browser's own sheet's
+		return d.quirks == 1;
 	"any-link" =>
 		return islink(nd);
 	"visited" =>
@@ -4451,7 +4740,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		# the nearest valid one, auto by the first strong character
 		# of the text, else ltr (dir-style-01a)
 		rtl := 0;
-		for(e := n; e != 0; e = parentel(d, e)) {
+		for(e := n; e != 0; e = dirparent(d, e)) {
 			case lower(d.attr(e, "dir")) {
 			"ltr" =>
 				;
@@ -4732,10 +5021,11 @@ selflink(d: ref Doc, n: int): int
 
 islink(nd: ref Node): int
 {
-	if(nd.ns != Dom->HTML || (nd.tag != Dom->Ta && nd.tag != Dom->Tarea))
+	svg := nd.ns == Dom->SVG && nd.name == "a";
+	if(!svg && (nd.ns != Dom->HTML || (nd.tag != Dom->Ta && nd.tag != Dom->Tarea)))
 		return 0;
 	for(l := nd.attrs; l != nil; l = tl l)
-		if((hd l).t0 == "href")
+		if((hd l).t0 == "href" || svg && (hd l).t0 == "xlink:href")
 			return 1;
 	return 0;
 }
@@ -4879,7 +5169,7 @@ onequery(v: array of ref Tok, env: ref Env): int
 	"screen" =>
 		ok = !env.print;
 	"print" =>
-		ok = env.print;
+		ok = env.print != 0;
 	"and" or "or" or "not" or "only" or "layer" =>
 		return 0;	# (no media type: not a query)
 	}
@@ -5143,9 +5433,9 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 	v0 := val[0];
 	case nm {
 	"width" or "height" or "device-width" or "device-height" =>
-		have := real env.width;
+		have := real mediaw(env);
 		if(nm == "height" || nm == "device-height")
-			have = real env.height;
+			have = real mediah(env);
 		(ok, l) := length(val, mctx);
 		if(!ok || l.kind != Lpx || l.pct != 0.0)
 			return Cunk;
@@ -5165,10 +5455,10 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 			return op == "<" || op == "<=";
 		}
 		r /= d;
-		return cmp(real env.width / real env.height, op, r);
+		return cmp(real mediaw(env) / real mediah(env), op, r);
 	"orientation" =>
 		o := "landscape";
-		if(env.height >= env.width)
+		if(mediah(env) >= mediaw(env))
 			o = "portrait";
 		return v0.kind == Kident && lower(v0.s) == o;
 	"prefers-color-scheme" =>
@@ -5906,7 +6196,7 @@ St.new(): ref St
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
-		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0);
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -6749,7 +7039,7 @@ othernums(a, b: ref St): int
 		otherlen(a.colgap, b.colgap) || otherlen(a.colwidth, b.colwidth) || otherlen(a.tox, b.tox) || otherlen(a.toy, b.toy) || otherlen(a.tolerance, b.tolerance) ||
 		otherlen(a.cisw, b.cisw) || otherlen(a.cish, b.cish) || otherlen(a.objx, b.objx) || otherlen(a.objy, b.objy) || otherlen(a.perspx, b.perspx) ||
 		otherlen(a.perspy, b.perspy) || otherlen(a.shapemargin, b.shapemargin) || otherlen(a.colheight, b.colheight) ||
-		!samenums(a.sbcolor, b.sbcolor) || !samenums(a.smargin, b.smargin) || len a.shadows != len b.shadows || len a.bg != len b.bg ||
+		a.motion != b.motion || a.page != b.page || !samenums(a.sbcolor, b.sbcolor) || !samenums(a.smargin, b.smargin) || len a.shadows != len b.shadows || len a.bg != len b.bg ||
 		len a.filter != len b.filter || len a.tfs != len b.tfs || (a.clip == nil) != (b.clip == nil);
 }
 
@@ -7005,11 +7295,7 @@ hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of 
 	for(el := idx.other; el != nil; el = tl el) {
 		e := hd el;
 		last := e.sel.parts[len e.sel.parts - 1];
-		ishost := 0;
-		for(i := 0; i < len last; i++)
-			if(last[i].kind == Css->Spseudo && last[i].name == "host")
-				ishost = 1;
-		if(ishost && (ne := applies(m, e, n, n)) != nil) {
+		if(nameshost(last) && (ne := applies(m, e, n, n)) != nil) {
 			ne = ref *ne;
 			if(ne.tier >= Tauthor)
 				ne.tier = hosttier(ne.tier);
@@ -7024,24 +7310,34 @@ hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of 
 # about n: as :host rules, below the document's
 slottedrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), n: int): list of ref Entry
 {
-	host := m.d.nodes[n].parent;
+	l: list of ref Entry;
+	for(q := n; q != 0 && f.parent[q] != 0 && f.parent[q] != m.d.nodes[q].parent; q = f.parent[q]) {
+		if(q != n && m.d.nodes[q].name != "slot")
+			break;
+		l = slottedrules1(m, f, scopes, n, q, l);
+	}
+	return l;
+}
+
+slottedrules1(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), n, q: int, l: list of ref Entry): list of ref Entry
+{
+	host := m.d.nodes[q].parent;
 	if(host == 0)
-		return nil;
+		return l;
 	root := 0;
 	for(rl := f.roots; rl != nil; rl = tl rl)
 		if((hd rl).t0 == host)
 			root = (hd rl).t1;
-	if(root == 0 || f.parent[n] == host)
-		return nil;	# (not a shadow host, or n is in no slot)
+	if(root == 0)
+		return l;	# (not a shadow host, or n is in no slot)
 	idx: ref Index;
 	for(sl := scopes; sl != nil; sl = tl sl)
 		if((hd sl).t0 == root)
 			idx = (hd sl).t1;
 	if(idx == nil)
-		return nil;
+		return l;
 	(h, r) := (m.host, m.sroot);
 	(m.host, m.sroot) = (host, root);
-	l: list of ref Entry;
 	for(cl := candidates(m, idx, n); cl != nil; cl = tl cl) {
 		e := hd cl;
 		k := len e.sel.combs - 1;
@@ -7259,6 +7555,44 @@ Scoped: adt {
 };
 scoped: list of ref Scoped;
 
+# the sheet of a shadow tree's <style> or <link> c, one linked as an
+# @import of it; nil if it is neither, or does not apply
+treesheet(d: ref Doc, c: int, env: ref Env): string
+{
+	nd := d.nodes[c];
+	if(nd.kind != Dom->Element || nd.name != "style" && nd.name != "link" || d.hasattr(c, "disabled"))
+		return nil;
+	if((m := d.attr(c, "media")) != nil && !mediamatch(css->tokenize(m), env))
+		return nil;
+	if(nd.name == "style")
+		return d.textof(c);
+	rel := " " + lower(d.attr(c, "rel")) + " ";
+	href := trimstr(d.attr(c, "href"));
+	if(href == "" || index(rel, " stylesheet ", 0) < 0 || index(rel, " alternate ", 0) >= 0)
+		return nil;
+	q := "";
+	for(i := 0; i < len href; i++) {
+		if(href[i] == '"' || href[i] == '\\')
+			q[len q] = '\\';
+		q[len q] = href[i];
+	}
+	return "@import \"" + q + "\";";
+}
+
+shadowimports(d: ref Doc, env: ref Env): list of string
+{
+	urls: list of string;
+	for(l := d.shadows; l != nil; l = tl l) {
+		root := (hd l).t1;
+		if(root <= 0 || root >= d.n)
+			continue;
+		for(c := d.nodes[root].first; c != 0; c = dom->within(d, c, root))
+			if((t := treesheet(d, c, env)) != nil && index(lower(t), "@import", 0) >= 0)
+				urls = importsof(css->parse(t).rules, d.url, env, urls, 0);
+	}
+	return urls;
+}
+
 scopeindexes(d: ref Doc, f: ref Dom->Flat, s: ref Styles, env: ref Env): list of (int, ref Index, array of list of (string, ref Shared))
 {
 	r: list of (int, ref Index, array of list of (string, ref Shared));
@@ -7270,8 +7604,7 @@ scopeindexes(d: ref Doc, f: ref Dom->Flat, s: ref Styles, env: ref Env): list of
 		texts: list of (string, int);
 		text := "";
 		for(c := d.nodes[root].first; c != 0; c = dom->within(d, c, root))
-			if(d.nodes[c].kind == Dom->Element && d.nodes[c].name == "style") {
-				t := d.textof(c);
+			if((t := treesheet(d, c, env)) != nil) {
 				texts = (t, c) :: texts;
 				text += t + "\n\u0000";
 				if(index(t, "@scope", 0) >= 0)
@@ -7526,6 +7859,18 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		st.vis = vst;
 		viscolours(st, vst);
 	}
+	if(d.nodes[n].ns == Dom->HTML)
+		case d.nodes[n].tag {
+		Dom->Tselect =>
+			# one drawn as browsers draw it has its own line's height
+			# (select-1-line-height)
+			if(st.appearance)
+				st.lineheight = initial.lineheight;
+		Dom->Tinput or Dom->Ttextarea =>
+			# a control's text is in no columns (textarea-multicol)
+			st.colcount = 0;
+			st.colwidth = initial.colwidth;
+		}
 	if(d.quirks == 1 && d.nodes[n].tag == Dom->Ttable && d.nodes[n].ns == Dom->HTML && !setscolor(mds)) {
 		# quirks mode: a table's colour is the body's, not its parent's
 		# (Quirks §3.10); with no body, the initial colour
@@ -7878,6 +8223,11 @@ highlight(pse: list of (string, ref Md), name: string, st, hp: ref St, ctx: ref 
 		if((hd pse).t0 == name) {
 			mds = (hd pse).t1 :: mds;
 			n++;
+		} else if((hd pse).t0 == "highlight(*)" && prefix(name, "highlight(")) {
+			m := ref *(hd pse).t1;
+			m.spec--;	# (a rule that names it comes after)
+			mds = m :: mds;
+			n++;
 		}
 	if(n == 0)
 		return hp;
@@ -7944,6 +8294,22 @@ hlprops := array[] of {
 	"background-color", "text-decoration-line", "text-decoration-color", "text-decoration-style", "text-decoration-thickness",
 };
 
+named(pse: list of (string, ref Md), nm: string): int
+{
+	for(; pse != nil; pse = tl pse)
+		if((hd pse).t0 == nm)
+			return 1;
+	return 0;
+}
+
+strin(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
 highlights(pse: list of (string, ref Md), st: ref St, ctx: ref Ctx): list of (string, ref St)
 {
 	r := st.hls;
@@ -7958,12 +8324,19 @@ highlights(pse: list of (string, ref Md), st: ref St, ctx: ref Ctx): list of (st
 		if(dl != nil)
 			continue;
 		done = nm :: done;
+		if(nm == "highlight(*)")
+			for(u := st.hls; u != nil; u = tl u)	# (it is for those named above too)
+				if((hd u).t0 != nm && prefix((hd u).t0, "highlight(") && !named(pse, (hd u).t0) && !strin((hd u).t0, done)) {
+					done = (hd u).t0 :: done;
+					r = ((hd u).t0, highlight(pse, (hd u).t0, st, (hd u).t1, ctx)) :: r;
+				}
 		hp: ref St;
 		for(h := st.hls; h != nil; h = tl h)
 			if((hd h).t0 == nm) {
 				hp = (hd h).t1;
 				break;
-			}
+			} else if((hd h).t0 == "highlight(*)" && prefix(nm, "highlight("))
+				hp = (hd h).t1;
 		r = (nm, highlight(pse, nm, st, hp, ctx)) :: r;	# (before the parent's of its name)
 	}
 	return r;
@@ -8361,6 +8734,7 @@ rezoom(st: ref St, k: real): ref St
 	s.bg = zbg(s.bg, k);
 	s.mask = zbg(s.mask, k);
 	s.clip = zshape(s.clip, k);
+	s.motion = zmotion(s.motion, k);
 	s.shapeout = zshape(s.shapeout, k);
 	s.viewbox = zshape(s.viewbox, k);
 	s.filter = zfilt(s.filter, k);
@@ -8407,6 +8781,19 @@ ztoks(a: array of ref Tok, k: real): array of ref Tok
 		r[i] = t;
 	}
 	return r;
+}
+
+zmotion(m: ref Motion, k: real): ref Motion
+{
+	if(m == nil)
+		return nil;
+	m = ref *m;
+	m.path = zshape(m.path, k);
+	m.atx = zl(m.atx, k); m.aty = zl(m.aty, k);
+	m.dist = zl(m.dist, k);
+	m.ax = zl(m.ax, k); m.ay = zl(m.ay, k);
+	m.px = zl(m.px, k); m.py = zl(m.py, k);
+	return m;
 }
 
 zshape(b: ref Bshape, k: real): ref Bshape
@@ -9468,12 +9855,15 @@ settransform(st: ref St)
 	st.tform &= ~TB3d;
 	st.tx = st.ty = px(0.0);
 	st.tfs = nil;
-	if(!(st.tform & TBset) && st.itrans == nil && st.irot == nil && st.iscale == nil)
+	moving := st.motion != nil && (st.motion.path != nil || st.motion.ray);
+	if(!(st.tform & TBset) && st.itrans == nil && st.irot == nil && st.iscale == nil && !moving)
 		return;
 	st.translated = 1;
 	l: list of ref Tf;
 	for(k := len st.tfown - 1; k >= 0; k--)
 		l = st.tfown[k] :: l;
+	if(moving)
+		l = ref Tf(TFmotion, nil, px(0.0), px(0.0), nil, nil) :: l;
 	if(st.iscale != nil)
 		l = st.iscale :: l;
 	if(st.irot != nil)
@@ -9939,6 +10329,94 @@ svghints(d: ref Doc, n: int): string
 		s = "transform-origin:" + o + ";" + s;	# (a hint before another overrides it)
 	}
 	return s;
+}
+
+# st's motion, to be changed
+motionof(st: ref St): ref Motion
+{
+	if(st.motion != nil)
+		return ref *st.motion;
+	z := px(0.0);
+	return ref Motion(nil, MRnone, 0.0, 0, 0, z, z, SBnone, z, 1, 0.0, 0, z, z, MPnormal, z, z, "none");
+}
+
+# offset-path's value into mo: a shape, a url or a ray, and a box
+motionpath(mo: ref Motion, x: array of ref Tok, ctx: ref Ctx): int
+{
+	for(k := 0; k < len x; k++)
+		if(x[k].kind == Kfunction && lower(x[k].s) == "ray")
+			break;
+	if(k == len x) {
+		sh := shapeof(x, ctx, 0);
+		if(sh == nil || sh.box == SBmargin)
+			return 0;
+		mo.path = sh;
+		mo.box = sh.box;
+		mo.at = 1;
+		for(k = 0; k < len x; k++)
+			if(x[k].kind == Kfunction && (w := lower(x[k].s)) == "circle" || w == "ellipse") {
+				mo.at = 0;
+				for(i := 0; i < len x[k].kids; i++)
+					if(ident(x[k].kids[i:i+1]) == "at")
+						mo.at = 1;
+			}
+		return 1;
+	}
+	if(len x == 2) {
+		b := shapeof(x[1-k:2-k], ctx, 0);
+		if(b == nil || b.kind != SHbox || b.box == SBmargin)
+			return 0;
+		mo.box = b.box;
+	} else if(len x != 1)
+		return 0;
+	a := nows(x[k].kids);
+	turned := 0;
+	for(i := 0; i < len a; i++) {
+		if(a[i].kind != Kident) {
+			(ok, q) := angle(a[i:i+1], ctx);
+			if(!ok || turned++)
+				return 0;
+			mo.angle = q;
+			continue;
+		}
+		size := MRnone;
+		case lower(a[i].s) {
+		"closest-side" =>	size = MRclosest;
+		"farthest-side" =>	size = MRfarthest;
+		"closest-corner" =>	size = MRclosestcorner;
+		"farthest-corner" =>	size = MRfarthestcorner;
+		"sides" =>	size = MRsides;
+		"contain" =>
+			if(mo.contain++)
+				return 0;
+			continue;
+		"at" =>
+			for(j := i + 1; j < len a && !(a[j].kind == Kident && a[j].s == "contain"); j++)
+				;
+			# (the position is up to a word or an angle of the ray's own)
+			for(n := j; n > i + 1; n--) {
+				(ok, u, v) := shapeposition(a[i+1:n], ctx);
+				if(ok) {
+					(mo.at, mo.atx, mo.aty) = (1, u, v);
+					break;
+				}
+			}
+			if(n <= i + 1)
+				return 0;
+			i = n - 1;
+			continue;
+		* =>
+			return 0;
+		}
+		if(mo.ray != MRnone)
+			return 0;
+		mo.ray = size;
+	}
+	if(!turned)
+		return 0;
+	if(mo.ray == MRnone)
+		mo.ray = MRclosest;
+	return 1;
 }
 
 # clip-path's or shape-outside's value (Masking 1 §3.5, Shapes 1 §4): a
@@ -13528,10 +14006,79 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 			r = ("text-emphasis-style", a) :: r;
 		}
 		return fill(sub, r);
-	"transition" or "animation" or "offset" or "font-variant" =>
+	"offset" =>
+		# offset-position, offset-path with a distance and a turn, and an
+		# anchor after a slash
+		r: list of (string, array of ref Tok);
+		n := len x;
+		for(k := 0; k < n; k++)
+			if(x[k].kind == Kdelim && x[k].s == "/") {
+				if(k == n - 1)
+					return nil;
+				r = ("offset-anchor", spaced(x[k+1:])) :: r;
+				n = k;
+			}
+		pos, path, turn: list of ref Tok;
+		dist: ref Tok;
+		for(k = 0; k < n; k++) {
+			t := x[k];
+			w := "";
+			if(t.kind == Kident)
+				w = lower(t.s);
+			else if(t.kind == Kfunction)
+				w = lower(t.s) + "(";
+			case w {
+			"none" or "border-box" or "padding-box" or "content-box" or "fill-box" or "stroke-box" or "view-box" or
+			"url(" or "ray(" or "path(" or "shape(" or "inset(" or "rect(" or "xywh(" or "circle(" or "ellipse(" or "polygon(" =>
+				path = t :: path;
+			"normal" or "left" or "right" or "top" or "bottom" or "center" =>
+				if(path != nil)
+					return nil;
+				pos = t :: pos;
+			"auto" or "reverse" =>
+				if(path == nil)
+					pos = t :: pos;
+				else
+					turn = t :: turn;
+			* =>
+				if(t.kind == Kurl)
+					path = t :: path;
+				else if(path == nil)
+					pos = t :: pos;
+				else if(angle(x[k:k+1], nil).t0 && t.kind != Knumber)
+					turn = t :: turn;
+				else if(dist == nil)
+					dist = t;
+				else
+					return nil;
+			}
+		}
+		if(path == nil && (pos == nil || dist != nil || turn != nil))
+			return nil;
+		if(pos != nil)
+			r = ("offset-position", listed(pos)) :: r;
+		if(path != nil)
+			r = ("offset-path", listed(path)) :: r;
+		if(dist != nil)
+			r = ("offset-distance", array[] of {dist}) :: r;
+		if(turn != nil)
+			r = ("offset-rotate", listed(turn)) :: r;
+		return fill(sub, r);
+	"transition" or "animation" or "font-variant" =>
 		return nil;
 	}
 	return nil;
+}
+
+# tokens listed last first, with spaces between them
+listed(l: list of ref Tok): array of ref Tok
+{
+	a := array[len l] of ref Tok;
+	for(k := len a - 1; k >= 0; k--) {
+		a[k] = hd l;
+		l = tl l;
+	}
+	return spaced(a);
 }
 
 # Properties that are other names for a longhand, in writing mode
@@ -13964,7 +14511,8 @@ shorthand(nm: string): list of string
 	"text-box" => return list of {"text-box-trim", "text-box-edge"};
 	"position-try" => return list of {"position-try-order", "position-try-fallbacks"};
 	"text-emphasis" => return list of {"text-emphasis-style", "text-emphasis-color"};
-	"transition" or "animation" or "offset" =>
+	"offset" => return list of {"offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"};
+	"transition" or "animation" =>
 		return "-x-ignored" :: nil;
 	}
 	return nil;
@@ -13978,7 +14526,7 @@ allprops := array[] of {
 	"border-left-width", "border-top-style", "border-right-style", "border-bottom-style",
 	"border-left-style", "border-top-color", "border-right-color", "border-bottom-color",
 	"border-left-color", "top", "right", "bottom", "left", "z-index", "overflow-x",
-	"overflow-y", "visibility", "opacity", "transform", "transform-origin", "translate", "rotate", "scale", "transform-box", "transform-style", "backface-visibility", "perspective", "perspective-origin", "color", "background-color", "background-image",
+	"overflow-y", "visibility", "opacity", "transform", "transform-origin", "translate", "rotate", "scale", "offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor", "transform-box", "transform-style", "backface-visibility", "perspective", "perspective-origin", "color", "background-color", "background-image",
 	"mask-image", "mask-type", "object-view-box", "object-fit", "object-position", "filter", "backdrop-filter", "isolation", "mix-blend-mode", "clip-path", "shape-outside", "shape-margin", "shape-image-threshold", "will-change", "container-type", "container-name",
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
@@ -16231,7 +16779,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.shapethresh = f;
 	"will-change" =>
 		# a property that would make a stacking context does (Will Change 1 §3)
-		st.ctx &= ~(SCwillchange|SCroot|SCcb);
+		st.ctx &= ~(SCwillchange|SCroot|SCcb|SCfcb|SCabs|SCzindex);
 		for(k := 0; k < len v; k++)
 			if(v[k].kind == Css->Kident) {
 				case lower(v[k].s) {
@@ -16239,11 +16787,17 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 					st.ctx |= SCroot|SCwillchange;
 				}
 				case lower(v[k].s) {
-				"transform" or "translate" or "rotate" or "scale" or "perspective" or "filter" or "backdrop-filter" =>
+				"filter" or "backdrop-filter" =>
+					st.ctx |= SCcb|SCfcb;
+				"transform" or "translate" or "rotate" or "scale" or "perspective" or "-webkit-perspective" or "transform-style" or "contain" or "offset-path" =>
 					st.ctx |= SCcb;
+				"position" =>
+					st.ctx |= SCabs;
+				"z-index" =>
+					st.ctx |= SCzindex;
 				}
 				case lower(v[k].s) {
-				"opacity" or "transform" or "translate" or "rotate" or "scale" or "perspective" or "transform-style" or "filter" or "backdrop-filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "z-index" or "contain" or "position" or "view-transition-name" =>
+				"opacity" or "transform" or "translate" or "rotate" or "scale" or "perspective" or "-webkit-perspective" or "transform-style" or "offset-path" or "filter" or "backdrop-filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "contain" or "position" or "view-transition-name" =>
 					st.ctx |= SCwillchange;
 				}
 			}
@@ -16364,6 +16918,67 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok || l.kind != Lpx || l.pct != 0.0 || l.px < 0.0)
 			return 0;
 		st.persp = l.px;
+	"offset-path" =>
+		mo := motionof(st);
+		(mo.path, mo.ray, mo.at, mo.contain, mo.box) = (nil, MRnone, 0, 0, SBnone);
+		if(id != "none" && !motionpath(mo, nows(v), ctx))
+			return 0;
+		mo.src = css->tostring(trim(v));
+		st.motion = mo;
+	"offset-distance" =>
+		(ok, l) := length(v, ctx);
+		if(!ok)
+			return 0;
+		mo := motionof(st);
+		mo.dist = l;
+		st.motion = mo;
+	"offset-rotate" =>
+		x := nows(v);
+		if(len x < 1 || len x > 2)
+			return 0;
+		mo := motionof(st);
+		(mo.along, mo.turn) = (0, 0.0);
+		(kws, angles) := (0, 0);
+		for(k := 0; k < len x; k++) {
+			if(x[k].kind == Kident) {
+				if(kws++)
+					return 0;
+				case lower(x[k].s) {
+				"auto" =>
+					mo.along = 1;
+				"reverse" =>
+					mo.along = 1;
+					mo.turn += Math->Pi;
+				* =>
+					return 0;
+				}
+				continue;
+			}
+			(ok, a) := angle(x[k:k+1], ctx);
+			if(!ok || angles++)
+				return 0;
+			mo.turn += a;
+		}
+		st.motion = mo;
+	"offset-anchor" or "offset-position" =>
+		mo := motionof(st);
+		(ok, ox, oy) := (1, px(0.0), px(0.0));
+		if(id != "auto" && (id != "normal" || nm == "offset-anchor"))
+			(ok, ox, oy) = shapeposition(nows(v), ctx);
+		if(!ok)
+			return 0;
+		if(nm == "offset-anchor") {
+			(mo.ax, mo.ay) = (ox, oy);
+			mo.anchor = id != "auto";
+		} else {
+			(mo.px, mo.py) = (ox, oy);
+			mo.pos = MPset;
+			if(id == "auto")
+				mo.pos = MPauto;
+			else if(id == "normal")
+				mo.pos = MPnormal;
+		}
+		st.motion = mo;
 	"perspective-origin" =>
 		(ok, ox, oy) := position(nows(v), ctx);
 		if(!ok)
@@ -16976,10 +17591,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(x[k].kind != Kident)
 				return 0;
 			case lower(x[k].s) {
-			"normal" or "collapse" => if(nm != "text-wrap" && nm != "text-wrap-mode") st.whitespace = Wnormal;
+			"normal" or "collapse" => if(nm == "white-space-collapse" && (st.whitespace == Wpre || st.whitespace == Wnowrap)) st.whitespace = Wnowrap;
+				else if(nm != "text-wrap" && nm != "text-wrap-mode") st.whitespace = Wnormal;
 				else if(st.whitespace == Wnowrap) st.whitespace = Wnormal;
 			"pre" or "preserve" =>
-				if(nm == "white-space") st.whitespace = Wpre;
+				if(nm == "white-space" || nm == "white-space-collapse" && (st.whitespace == Wpre || st.whitespace == Wnowrap)) st.whitespace = Wpre;	# (whether it wraps is another longhand's)
 				else st.whitespace = Wprewrap;
 			"nowrap" =>
 				if(nm == "white-space")
@@ -17010,20 +17626,41 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"avoid" or "avoid-column" or "avoid-page" or "avoid-region" => st.brkavoid = 1;
 		* => return 0;
 		}
-	"break-before" or "break-after" =>
+	"break-before" or "break-after" or "page-break-before" or "page-break-after" =>
 		# a column break forced before or after the box (Fragmentation
 		# 3 §3.1): column, or always, any fragmentainer's; page breaks
 		# none on a screen
 		bit := 1;
-		if(nm == "break-after")
+		if(nm == "break-after" || nm == "page-break-after")
 			bit = 2;
+		if(prefix(nm, "page-"))
+			case id {
+			"always" =>	id = "page";	# (§3.4: never a column's)
+			"avoid" or "auto" or "left" or "right" =>	;
+			* =>	return 0;
+			}
 		case id {
 		"column" or "always" => st.brkcol = st.brkcol & ~(5 * bit) | bit;
 		"avoid" or "avoid-column" => st.brkcol = st.brkcol & ~(5 * bit) | 4 * bit;
-		"auto" or "avoid-page" or "page" or "left" or "right" or "recto" or "verso" or "region" or "avoid-region" =>
+		"page" or "left" or "right" or "recto" or "verso" =>
+			st.brkcol &= ~(5 * bit);
+			if(ctx.env.print)
+				st.brkcol |= bit;
+		"avoid-page" =>
+			st.brkcol &= ~(5 * bit);
+			if(ctx.env.print)
+				st.brkcol |= 4 * bit;
+		"auto" or "region" or "avoid-region" =>
 			st.brkcol &= ~(5 * bit);
 		* => return 0;
 		}
+	"page" =>
+		x := nows(v);
+		if(len x != 1 || x[0].kind != Kident)
+			return 0;
+		st.page = x[0].s;
+		if(id == "auto")
+			st.page = nil;
 	"orphans" or "widows" =>
 		# lines kept together either side of a break (Fragmentation 3 §3.3)
 		(ok, n) := number(v, ctx);
@@ -19096,7 +19733,7 @@ copyprop(d, s: ref St, nm: string)
 	"shape-image-threshold" => d.shapethresh = s.shapethresh;
 	"container-type" => (d.cqtype, d.cqkinds) = (s.cqtype, s.cqkinds);
 	"container-name" => d.cqnames = s.cqnames;
-	"will-change" => d.ctx = d.ctx & ~(SCwillchange|SCroot|SCcb) | s.ctx & (SCwillchange|SCroot|SCcb);
+	"will-change" => d.ctx = d.ctx & ~(SCwillchange|SCroot|SCcb|SCfcb|SCabs|SCzindex) | s.ctx & (SCwillchange|SCroot|SCcb|SCfcb|SCabs|SCzindex);
 	"transform" =>
 		d.tfown = s.tfown;
 		d.tform = d.tform & ~TBset | s.tform & TBset;
@@ -19206,8 +19843,9 @@ copyprop(d, s: ref St, nm: string)
 	"wrap-inside" => d.wrapavoid = s.wrapavoid;
 	"box-decoration-break" => d.wbox = d.wbox & ~WBclone | s.wbox & WBclone;
 	"break-inside" or "page-break-inside" => d.brkavoid = s.brkavoid;
-	"break-before" => d.brkcol = d.brkcol & ~5 | s.brkcol & 5;
-	"break-after" => d.brkcol = d.brkcol & ~10 | s.brkcol & 10;
+	"break-before" or "page-break-before" => d.brkcol = d.brkcol & ~5 | s.brkcol & 5;
+	"page" => d.page = s.page;
+	"break-after" or "page-break-after" => d.brkcol = d.brkcol & ~10 | s.brkcol & 10;
 	"orphans" => d.orphans = s.orphans;
 	"widows" => d.widows = s.widows;
 	"text-overflow" => d.ellipsis = s.ellipsis; d.ellipsistext = s.ellipsistext;
@@ -19348,6 +19986,18 @@ copyprop(d, s: ref St, nm: string)
 	"caret-shape" => d.caretshape = s.caretshape;
 	"scrollbar-color" => d.sbcolor = s.sbcolor;
 	"scrollbar-width" => d.sbwidth = s.sbwidth;
+	"offset-path" or "offset-distance" or "offset-rotate" or "offset-anchor" or "offset-position" =>
+		(m, f) := (motionof(d), motionof(s));
+		case nm {
+		"offset-path" =>
+			(m.path, m.ray, m.angle, m.contain) = (f.path, f.ray, f.angle, f.contain);
+			(m.at, m.atx, m.aty, m.box, m.src) = (f.at, f.atx, f.aty, f.box, f.src);
+		"offset-distance" => m.dist = f.dist;
+		"offset-rotate" => (m.along, m.turn) = (f.along, f.turn);
+		"offset-anchor" => (m.anchor, m.ax, m.ay) = (f.anchor, f.ax, f.ay);
+		"offset-position" => (m.pos, m.px, m.py) = (f.pos, f.px, f.py);
+		}
+		d.motion = m;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;
 	"fill" => d.svgfill = s.svgfill;
 	"stroke" => d.svgstroke = s.svgstroke;
@@ -19367,6 +20017,124 @@ declsof(s: string): list of ref Decl
 	return r;
 }
 
+olstyle(c: int): string
+{
+	case c {
+	'a' =>	return "lower-alpha";
+	'A' =>	return "upper-alpha";
+	'i' =>	return "lower-roman";
+	'I' =>	return "upper-roman";
+	}
+	return "decimal";
+}
+
+backgroundhint(d: ref Doc, n: int): string
+{
+	b := trimstr(d.attr(n, "background"));
+	if(b == "")
+		return "";
+	return "background-image:url(\"" + b + "\");";
+}
+
+# hspace or vspace as a margin: pixels, or a percentage
+spaceof(v: string): string
+{
+	v = trimstr(v);
+	for(i := 0; i < len v && (v[i] >= '0' && v[i] <= '9' || v[i] == '.' && i > 0); i++)
+		;
+	if(i == 0)
+		return "0";
+	if(i < len v && v[i] == '%')
+		return v[0:i+1];
+	return v[0:i] + "px";
+}
+
+# a frameset (HTML §15.6): a grid of its rows and cols, over the whole
+# view, or where it is in another
+framesethint(d: ref Doc, n: int): string
+{
+	s := "display:grid;box-sizing:border-box;min-width:0;min-height:0;overflow:hidden;";
+	p := d.nodes[n].parent;
+	if(p != 0 && d.nodes[p].tag == Dom->Tframeset)
+		s += "width:100%;height:100%;";
+	else
+		s += "width:100vw;height:100vh;";
+	gap := 6;
+	for(m := n; m != 0 && d.nodes[m].tag == Dom->Tframeset; m = d.nodes[m].parent)
+		if((v := lower(d.attr(m, "frameborder"))) != nil) {
+			if(v == "0" || v == "no")
+				gap = 0;
+			break;
+		}
+	if(gap != 0)
+		for(m = n; m != 0 && d.nodes[m].tag == Dom->Tframeset; m = d.nodes[m].parent)
+			if((w := d.attr(m, "border")) != nil) {
+				gap = atoi(w);
+				break;
+			}
+	s += sys->sprint("gap:%dpx;", gap);
+	for(k := d.nodes[n].first; k != 0 && gap > 0; k = d.nodes[k].next)
+		if(d.nodes[k].tag == Dom->Tframe || d.nodes[k].tag == Dom->Tframeset) {
+			s += "background-color:#d0d0d0;";	# between its frames: one with none is blank
+			break;
+		}
+	return s + "grid-template-rows:" + frametracks(d.attr(n, "rows")) + ";grid-template-columns:" + frametracks(d.attr(n, "cols")) + ";";
+}
+
+# rows or cols: lengths, percentages and shares of what is left; the
+# percentages, then the lengths, cut to fit and, with no share, spread
+frametracks(v: string): string
+{
+	(nil, l) := sys->tokenize(v, ",");
+	if(l == nil)
+		return "minmax(0,1fr)";
+	(pct, px, rel) := (0.0, 0.0, 0.0);
+	r: list of (int, real);
+	for(; l != nil; l = tl l) {
+		w := trimstr(hd l);
+		for(i := 0; i < len w && (w[i] >= '0' && w[i] <= '9' || w[i] == '.'); i++)
+			;
+		x := real w[0:i];
+		if(i < len w && w[i] == '%') {
+			r = ('%', x) :: r;
+			pct += x;
+		} else if(i < len w && w[i] == '*' || i == 0) {
+			if(i == 0)
+				x = 1.0;
+			r = ('*', x) :: r;
+			rel += x;
+		} else {
+			r = ('p', x) :: r;
+			px += x;
+		}
+	}
+	s := "";
+	for(; r != nil; r = tl r) {
+		(k, x) := hd r;
+		t := "0px";
+		case k {
+		'%' =>
+			if(pct > 100.0)
+				t = sys->sprint("minmax(0,%gfr)", x);
+			else if(rel == 0.0 && px == 0.0)
+				t = sys->sprint("minmax(0,%gfr)", x * 100.0 / pct);
+			else
+				t = sys->sprint("%g%%", x);
+		'*' =>
+			if(pct < 100.0)
+				t = sys->sprint("minmax(0,%gfr)", x);
+		'p' =>
+			if(pct < 100.0)
+				if(rel == 0.0)
+					t = sys->sprint("minmax(0,%gfr)", x);
+				else
+					t = sys->sprint("%gpx", x);
+		}
+		s = t + " " + s;
+	}
+	return s;
+}
+
 hints(d: ref Doc, n: int): list of ref Decl
 {
 	nd := d.nodes[n];
@@ -19384,6 +20152,8 @@ hints(d: ref Doc, n: int): list of ref Decl
 		return nil;
 	# a cell's hints come from its table's attributes (cellpadding,
 	# border) whether or not it has any of its own
+	if(nd.tag == Dom->Tframeset)
+		return declsof(framesethint(d, n));
 	if(nd.attrs == nil && nd.tag != Dom->Ttd && nd.tag != Dom->Tth && !rowish(nd.tag))
 		return nil;
 	s := "";
@@ -19394,16 +20164,15 @@ hints(d: ref Doc, n: int): list of ref Decl
 		s += colorhint(d, n, "text", "color");
 		if((b := d.attr(n, "background")) != nil)
 			s += "background-image:url(\"" + b + "\");";
+		s += bodymargin(d, n, "marginheight", "topmargin", "top") + bodymargin(d, n, "marginheight", "bottommargin", "bottom") +
+			bodymargin(d, n, "marginwidth", "leftmargin", "left") + bodymargin(d, n, "marginwidth", "rightmargin", "right");
 	Dom->Ttable =>
-		s += dimhint(d, n, "width", "width") + dimhint(d, n, "height", "height");
+		s += dimhint0(d, n, "width", "width") + dimhint(d, n, "height", "height");
 		s += colorhint(d, n, "bgcolor", "background-color");
 		if(d.hasattr(n, "border")) {
-			b := d.attr(n, "border");
-			w := atoi(b);
-			if(b == "")
-				w = 1;
-			s += sys->sprint("border-width:%dpx;", w);
+			s += sys->sprint("border-width:%dpx;", borderof(d, n));
 		}
+		s += colorhint(d, n, "bordercolor", "border-color") + backgroundhint(d, n);
 		if((cs := d.attr(n, "cellspacing")) != nil)
 			s += sys->sprint("border-spacing:%dpx;", atoi(cs));
 		case lower(d.attr(n, "align")) {
@@ -19419,8 +20188,8 @@ hints(d: ref Doc, n: int): list of ref Decl
 				s += "border-style:hidden;";
 		}
 	Dom->Ttd or Dom->Tth =>
-		s += dimhint(d, n, "width", "width") + dimhint(d, n, "height", "height");
-		s += colorhint(d, n, "bgcolor", "background-color");
+		s += dimhint0(d, n, "width", "width") + dimhint0(d, n, "height", "height");
+		s += colorhint(d, n, "bgcolor", "background-color") + backgroundhint(d, n);
 		if(d.hasattr(n, "nowrap"))
 			s += "white-space:nowrap;";
 		s += alignhint(d, n) + valignhint(d, n);
@@ -19430,7 +20199,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 			if(d.nodes[t].tag == Dom->Ttable) {
 				if((cp := d.attr(t, "cellpadding")) != nil)
 					s += sys->sprint("padding:%dpx;", atoi(cp));
-				if(d.hasattr(t, "border") && (tb := d.attr(t, "border")) != "" && atoi(tb) == 0)
+				if(d.hasattr(t, "border") && borderof(d, t) == 0)
 					s += "border-width:0;";
 				break;
 			}
@@ -19441,7 +20210,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 		"none" => s += "border-style:none;";
 		}
 	Dom->Ttr or Dom->Tthead or Dom->Ttbody or Dom->Ttfoot =>
-		s += colorhint(d, n, "bgcolor", "background-color") + alignhint(d, n) + valignhint(d, n);
+		s += colorhint(d, n, "bgcolor", "background-color") + backgroundhint(d, n) + alignhint(d, n) + valignhint(d, n);
 		s += dimhint(d, n, "height", "height");
 		if(nd.tag == Dom->Ttr && (rules == "rows" || rules == "all") ||
 		   nd.tag != Dom->Ttr && rules == "groups")
@@ -19464,10 +20233,12 @@ hints(d: ref Doc, n: int): list of ref Decl
 					dn = c;
 				s += dimhint(d, dn, "width", "width") + dimhint(d, dn, "height", "height");
 			}
+			if(nd.tag == Dom->Tvideo && (aw := atoi(d.attr(n, "width"))) > 0 && (ah := atoi(d.attr(n, "height"))) > 0)
+				s += sys->sprint("aspect-ratio:auto %d/%d;", aw, ah);	# (HTML §15.4.3)
 			if((h := d.attr(n, "hspace")) != nil)
-				s += sys->sprint("margin-left:%dpx;margin-right:%dpx;", atoi(h), atoi(h));
+				s += "margin-left:" + spaceof(h) + ";margin-right:" + spaceof(h) + ";";
 			if((v := d.attr(n, "vspace")) != nil)
-				s += sys->sprint("margin-top:%dpx;margin-bottom:%dpx;", atoi(v), atoi(v));
+				s += "margin-top:" + spaceof(v) + ";margin-bottom:" + spaceof(v) + ";";
 			if((b := d.attr(n, "border")) != nil)
 				s += sys->sprint("border:%dpx solid;", atoi(b));
 			case lower(d.attr(n, "align")) {
@@ -19503,15 +20274,22 @@ hints(d: ref Doc, n: int): list of ref Decl
 		}
 	Dom->Thr =>
 		s += dimhint(d, n, "width", "width");
-		if((sz := d.attr(n, "size")) != nil)
-			s += sys->sprint("height:%dpx;border-width:0;", atoi(sz) - 2);
-		if((c := d.attr(n, "color")) != nil)
-			s += "background-color:" + c + ";border-color:" + c + ";";
-		if(d.hasattr(n, "noshade"))
-			s += "border-style:solid;background-color:gray;";
+		solid := d.hasattr(n, "color") || d.hasattr(n, "noshade");
+		if((sz := trimstr(d.attr(n, "size"))) != "" && (k := atoi(sz)) > 0) {
+			if(solid)
+				s += sys->sprint("border-width:%gpx;", real k / 2.0);
+			else if(k == 1)
+				s += "border-bottom-width:0;";
+			else
+				s += sys->sprint("height:%dpx;", k - 2);
+		}
+		if(solid)
+			s += "border-style:solid;";
+		s += colorhint(d, n, "color", "color");
 		case lower(d.attr(n, "align")) {
-		"left" => s += "margin-left:0;";
-		"right" => s += "margin-right:0;";
+		"left" => s += "margin-left:0;margin-right:auto;";
+		"right" => s += "margin-left:auto;margin-right:0;";
+		"center" => s += "margin-left:auto;margin-right:auto;";
 		}
 	Dom->Tdiv or Dom->Tp or Dom->Th1 or Dom->Th2 or Dom->Th3 or Dom->Th4 or Dom->Th5 or
 	Dom->Th6 or Dom->Tcaption =>
@@ -19526,12 +20304,15 @@ hints(d: ref Doc, n: int): list of ref Decl
 	Dom->Tul or Dom->Tol or Dom->Tli =>
 		if((t := d.attr(n, "type")) != nil)
 			case t {
-			"1" => s += "list-style-type:decimal;";
-			"a" => s += "list-style-type:lower-alpha;";
-			"A" => s += "list-style-type:upper-alpha;";
-			"i" => s += "list-style-type:lower-roman;";
-			"I" => s += "list-style-type:upper-roman;";
-			* => s += "list-style-type:" + lower(t) + ";";
+			"1" or "a" or "A" or "i" or "I" =>
+				if(nd.tag != Dom->Tul)
+					s += "list-style-type:" + olstyle(t[0]) + ";";
+			* =>
+				case w := lower(t) {
+				"none" or "disc" or "circle" or "square" =>
+					if(nd.tag != Dom->Tol)
+						s += "list-style-type:" + w + ";";
+				}
 			}
 		if(nd.tag == Dom->Tol) {
 			# start= and reversed (HTML §15.3.8): the list-item counter
@@ -19546,9 +20327,9 @@ hints(d: ref Doc, n: int): list of ref Decl
 				s += sys->sprint("counter-reset:list-item %d;", int st - 1);
 		}
 	Dom->Ttextarea =>
-		if((c := d.attr(n, "cols")) != nil)
+		if((c := d.attr(n, "cols")) != nil && atoi(c) > 0)
 			s += sys->sprint("width:%dch;", atoi(c));
-		if((r := d.attr(n, "rows")) != nil)
+		if((r := d.attr(n, "rows")) != nil && atoi(r) > 0)
 			s += sys->sprint("height:%dem;", atoi(r)+atoi(r)/5);
 	Dom->Tcenter =>
 		;
@@ -19562,21 +20343,96 @@ hints(d: ref Doc, n: int): list of ref Decl
 	return r;
 }
 
+# a colour attribute's value as CSS has it (HTML §2.4.6: a name, or
+# whatever it holds read as hexadecimal digits); "" for none
+legacyhint(v: string): string
+{
+	v = trimstr(v);
+	l := lower(v);
+	if(v == "" || l == "transparent")
+		return "";
+	if(l != "currentcolor") {
+		(ok, nil) := color(array[] of {ref Tok(Kident, l, 0.0, 0, nil)});
+		if(ok)
+			return l;
+	}
+	if(v[0] == '#') {
+		v = v[1:];
+		if(len v == 3 && hexval(v[0]) >= 0 && hexval(v[1]) >= 0 && hexval(v[2]) >= 0)
+			return "#" + v;
+	}
+	h := "";
+	for(i := 0; i < len v && len h < 128; i++)
+		if(v[i] > 16rFFFF)
+			h += "00";
+		else if(hexval(v[i]) < 0)
+			h += "0";
+		else
+			h[len h] = v[i];
+	while(len h == 0 || len h % 3 != 0)
+		h += "0";
+	n := len h / 3;
+	c := array[] of {h[0:n], h[n:2*n], h[2*n:]};
+	if(n > 8) {
+		for(i = 0; i < 3; i++)
+			c[i] = c[i][n-8:];
+		n = 8;
+	}
+	while(n > 2 && c[0][0] == '0' && c[1][0] == '0' && c[2][0] == '0') {
+		for(i = 0; i < 3; i++)
+			c[i] = c[i][1:];
+		n--;
+	}
+	r := "#";
+	for(i = 0; i < 3; i++)
+		if(n == 1)
+			r += "0" + c[i];
+		else
+			r += c[i][0:2];
+	return r;
+}
+
+# a table's border attribute (HTML §15.3.8): 1 where it holds no number
+borderof(d: ref Doc, t: int): int
+{
+	b := trimstr(d.attr(t, "border"));
+	if(b != "" && b[0] == '+')
+		b = b[1:];
+	if(b == "" || b[0] < '0' || b[0] > '9')
+		return 1;
+	return atoi(b);
+}
+
+# as dimhint, of a length that is ignored if it is zero
+dimhint0(d: ref Doc, n: int, attr, prop: string): string
+{
+	v := trimstr(d.attr(n, attr));
+	for(k := 0; k < len v && (v[k] == '0' || v[k] == '.'); k++)
+		;
+	if(k == len v || v[k] < '0' || v[k] > '9')
+		return "";
+	return dimhint(d, n, attr, prop);
+}
+
+# a margin of the body's, from the first of attributes it has
+bodymargin(d: ref Doc, n: int, a, b, side: string): string
+{
+	if(!d.hasattr(n, a))
+		a = b;
+	v := trimstr(d.attr(n, a));
+	if(v == "" || v[0] < '0' || v[0] > '9')
+		return "";
+	return sys->sprint("margin-%s:%dpx;", side, atoi(v));
+}
+
 colorhint(d: ref Doc, n: int, attr, prop: string): string
 {
 	v := d.attr(n, attr);
 	if(v == nil || v == "")
 		return "";
-	v = trimstr(v);
-	# legacy colour values: bare hex digits are hex
-	if(len v == 6 || len v == 3) {
-		allhex := 1;
-		for(k := 0; k < len v; k++)
-			if(hexval(v[k]) < 0)
-				allhex = 0;
-		if(allhex)
-			v = "#" + v;
-	}
+	v = legacyhint(v);
+	if(v == "")
+		return "";
 	return prop + ":" + v + ";";
 }
 

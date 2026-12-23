@@ -151,7 +151,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		anchseen = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1, 0);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -544,7 +544,230 @@ build(d: ref Doc, c: ref Computed): ref Box
 	setparents(hd l, 0);
 	(hd l).doc = d;
 	bodyoverflow(hd l);
+	if(pagehs != nil)
+		paginate(hd l);
 	return hd l;
+}
+
+# ---- pages (Print) ----
+
+# The root of a document for print is a multi-column container whose
+# columns are the pages' areas, one to a page.
+# Pages of one height follow each other in one row of columns, and
+# those of another are the next row, far enough apart that nothing of
+# one is seen on another.
+pagew := 0;
+pagehs: array of int;	# each page's area's height, the last for all after
+Pagegap: con 4000;
+
+paged(w, first: int, hs: array of int)
+{
+	(pagew, pagefirst, pagehs) = (w, first, hs);
+}
+
+canvason := 0;
+canvasat: Point;
+
+pagepart(on: int, at: Point)
+{
+	(canvason, canvasat) = (on, at);
+}
+
+pagefirst: int;	# the first page's width, which a fixed box is placed in on every page
+
+pageheight(k: int): int
+{
+	return pagehs[min(k, len pagehs - 1)];
+}
+
+# whether g's columns are the pages
+ispages(g: ref Fg): int
+{
+	return pagehs != nil && g.mc != nil && g.mc.parent == nil;
+}
+
+# where page k's area is on the document
+pageat(root: ref Box, k: int): Point
+{
+	mc := mcof(root);
+	if(mc == nil || k >= mc.n)
+		return Point(0, 0);
+	cx := mc.cx[k];
+	if(root.st.dirrtl)
+		cx = mc.want - 1 - cx;
+	return Point(mcx(mc, cx), (mc.at[k] + root.y + Pagegap / 2) / Pagegap * Pagegap);
+}
+
+canvas(w, h: int): ref Image
+{
+	return display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+}
+
+paginate(r: ref Box)
+{
+	if(r.kind != Kblock)
+		return;
+	st := ref *r.st;
+	st.colcount = 1;
+	st.colwidth = st.colheight = Style->Len(Style->Lauto, 0.0, 0.0, nil);
+	st.colgap = Style->Len(Style->Lpx, real Pagegap, 0.0, nil);
+	st.colfill = 1;
+	st.colwrap = 0;
+	# (a height, without which what fits one column is not cut at its breaks)
+	h := real pageheight(0) - st.mt.resolve(real pagew);
+	if(!st.borderbox)
+		h -= real (st.bt + st.bb) + st.pt.resolve(real pagew) + st.pb.resolve(real pagew);
+	if(h < 1.0)
+		h = 1.0;
+	st.height = Style->Len(Style->Lpx, h, 0.0, nil);
+	st.minheight = Style->Len(Style->Lauto, 0.0, 0.0, nil);
+	st.maxheight = Style->Len(Style->Lnone, 0.0, 0.0, nil);
+	if(st.position == Style->Pstatic)
+		st.position = Style->Prelative;	# (what is positioned on the first page is in the flow of them)
+	r.st = st;
+	pagebreaks(r, "");
+}
+
+# the pages' rows: how many are before the last, and its height
+pagerows(l: ref L, b: ref Box, mc: ref Mc): (ref Fg, list of ref Fgr, int, int, int)
+{
+	mc.g = pagew + Pagegap - mc.w;
+	top := b.bt + b.pt;
+	at := top;
+	rows: list of ref Fgr;
+	c0 := 0;
+	for(;;) {
+		h := pageheight(c0);
+		if(c0 == 0)
+			h -= b.mt + top;
+		h = max(h, 1);
+		n := 1;
+		if(c0 > 0)
+			while(c0 + n < len pagehs && pageheight(c0 + n) == h)
+				n++;
+		if(c0 + n >= len pagehs && pageheight(c0 + n) == h)
+			n = Fgmaxcol;
+		f := fgrun(l, b, mc, rows, h, 0);
+		if(f.n - c0 <= n || c0 > 2000)
+			return (f, rows, c0, at, h);
+		rows = ref Fgr(fgstart(f, c0), h, n, at, nil, 0, 0, 0, 0, fgstart(f, c0 + n) - fgstart(f, c0)) :: rows;
+		c0 += n;
+		at = len rows * Pagegap - b.mt;
+	}
+}
+
+pageofbox(b: ref Box, outer: string): string
+{
+	if(b.st.page != nil)
+		return b.st.page;
+	return outer;
+}
+
+inpage(k: ref Box): int
+{
+	return !isabs(k) && !isfloat(k) && !(k.kind == Ktext && !hasink(k.text));
+}
+
+hasink(t: string): int
+{
+	for(i := 0; i < len t; i++)
+		if(t[i] != ' ' && t[i] != '\n' && t[i] != '\t' && t[i] != '\r')
+			return 1;
+	return 0;
+}
+
+# whether b's page is its own: a box in a line is on its line's
+ownpage(k: ref Box): int
+{
+	return k.kind != Ktext && k.kind != Kinline && k.kind != Kbr && !k.inl;
+}
+
+# the page names b begins and ends on (Paged Media 3 §6)
+pageend(b: ref Box, outer: string, last: int): string
+{
+	if(!ownpage(b))
+		return outer;
+	own := pageofbox(b, outer);
+	if(b.kind != Kblock)
+		return own;
+	if(last) {
+		for(i := len b.kids - 1; i >= 0; i--)
+			if(inpage(b.kids[i]))
+				return pageend(b.kids[i], own, 1);
+	} else
+		for(i := 0; i < len b.kids; i++)
+			if(inpage(b.kids[i]))
+				return pageend(b.kids[i], own, 0);
+	return own;
+}
+
+# a break forced between two boxes whose pages are not of one name
+pagebreaks(b: ref Box, outer: string)
+{
+	own := pageofbox(b, outer);
+	prev: ref Box;
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(!inpage(k)) {
+			if(k.kind != Ktext)
+				pagebreaks(k, own);
+			continue;
+		}
+		if(prev != nil && pageend(prev, own, 1) != pageend(k, own, 0)) {
+			pk := k;
+			if(!ownpage(k))
+				pk = prev;	# (text after a box of a named page: the break is after that)
+			if(ownpage(pk)) {
+				pk.st = ref *pk.st;
+				if(pk == k)
+					pk.st.brkcol = pk.st.brkcol & ~4 | 1;
+				else
+					pk.st.brkcol = pk.st.brkcol & ~8 | 2;
+			}
+		}
+		if(ownpage(k))
+			pagebreaks(k, own);
+		prev = k;
+	}
+}
+
+pagenames(root: ref Box): array of string
+{
+	n := 1;
+	if((mc := mcof(root)) != nil)
+		n = max(mc.n, 1);
+	a := array[n] of string;
+	set := array[n] of {* => 0};
+	namepages(root, root, "", root.x, root.y, a, set);
+	for(i := 1; i < n; i++)
+		if(!set[i])
+			a[i] = a[i-1];
+	for(i = 0; i < n; i++)
+		if(a[i] == nil)
+			a[i] = "";
+	return a;
+}
+
+namepages(b, root: ref Box, outer: string, x, y: int, a: array of string, set: array of int)
+{
+	own := outer;
+	if(ownpage(b))
+		own = pageofbox(b, outer);
+	any := 0;
+	if(b.kind == Kblock && b.lines == nil)
+		for(i := 0; i < len b.kids; i++)
+			if(inpage(b.kids[i])) {
+				namepages(b.kids[i], root, own, x + b.kids[i].x, y + b.kids[i].y, a, set);
+				any = 1;
+			}
+	if(any || b == root && b.lines == nil)
+		return;
+	for(l := incolumns(b, Rect((x, y), (x + max(b.w, 1), y + max(b.h, 1)))); l != nil; l = tl l)
+		for(c := 0; c < len a; c++) {
+			p := pageat(root, c);
+			if(!set[c] && (hd l).min.x >= p.x && (hd l).min.x < p.x + Pagegap && (hd l).min.y >= p.y && (hd l).min.y < p.y + Pagegap)
+				(a[c], set[c]) = (own, 1);
+		}
 }
 
 # An svg's foreignObject, node n, w by h: its content is laid out as a
@@ -827,7 +1050,7 @@ fixedcb(b: ref Box): int
 	if(b.kind == Ktext)
 		return 0;
 	if(b.kind == Kinline)
-		return b.st.filter != nil || b.st.behind != nil;
+		return b.st.filter != nil || b.st.behind != nil || b.st.ctx & Style->SCfcb;
 	return isfixedcb(b.st) && !rootfiltered(b);
 }
 
@@ -847,7 +1070,7 @@ isfixedcb(st: ref St): int
 # in it: positioned, or one that holds fixed ones too
 isabscb(b: ref Box): int
 {
-	return ispositioned(b) || fixedcb(b);
+	return ispositioned(b) || b.st.ctx & Style->SCabs || fixedcb(b);
 }
 
 # Out of flow: floats and absolutely positioned boxes.
@@ -2380,6 +2603,7 @@ element1a(b: ref B, n: int): list of ref Box
 		st.display = Style->Dblock;
 	}
 	alttext: string;
+	own1 := 0;	# it is its label, whatever the page has in it
 	if(nd.tag == Dom->Timg && nd.ns == Dom->HTML && altshown(b.d, n, st)) {
 		# an image that cannot be shown: its alt text, as an inline
 		# element's, with no size of the image's (HTML §15.4.2)
@@ -2395,6 +2619,9 @@ element1a(b: ref B, n: int): list of ref Box
 			st.aspect = 0.0;
 			st.overflowx = st.overflowy = Style->Ovisible;
 		}
+	} else if(nd.ns == Dom->HTML && ownlabel(b.d, n)) {
+		alttext = labelof(b.d, n);
+		own1 = 1;
 	} else if((r := replaced(b, n, st)) != nil) {
 		# its counters count, a list item's too, though it has no
 		# marker (list-item-definition)
@@ -2404,7 +2631,7 @@ element1a(b: ref B, n: int): list of ref Box
 	(kind, inl) := boxkind(st);
 	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
-	if(kind == Kblock && !inl && nd.ns == Dom->HTML && nd.tag == Dom->Tbutton && st.width.kind == Style->Lauto && !st.xposed && st.position != Style->Pabsolute && st.position != Style->Pfixed &&
+	if(kind == Kblock && !inl && nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton || nd.tag == Dom->Tinput) && st.width.kind == Style->Lauto && !st.xposed && st.position != Style->Pabsolute && st.position != Style->Pfixed &&
 	   nd.parent > 0 && (ps := b.c.st[nd.parent]) != nil && (pk := boxkind(ps).t0) != Kflex && pk != Kgrid) {
 		# a button's width is its content's even made a block: it
 		# does not fill its line (HTML §15.5.4; flex-aspect-ratio-042),
@@ -2480,9 +2707,12 @@ element1a(b: ref B, n: int): list of ref Box
 	}
 	if((bs := b.c.before[n]) != nil && (gb := generated(b, n, bs)) != nil)
 		kids = gb :: kids;
-	for(l := children(b, n, st); l != nil; l = tl l)
+	l: list of ref Box;
+	if(!own1)
+		l = children(b, n, st);
+	for(; l != nil; l = tl l)
 		kids = hd l :: kids;
-	if(alttext != nil) {
+	if(alttext != nil && !(own1 && alttext == "")) {
 		t := newbox(Ktext, 1, n, st);
 		t.text = alttext;
 		kids = t :: kids;
@@ -2584,6 +2814,57 @@ altshown(d: ref Dom->Doc, n: int, st: ref St): int
 	if(d.quirks == 1 && st.width.kind != Style->Lauto && st.height.kind != Style->Lauto)
 		return 0;
 	src := imgsrc(d, n);
+	if(src == nil)
+		return 1;
+	url := style->resolveurl(d.url, src);
+	for(l := objects; l != nil; l = tl l) {
+		(nil, kind, u) := hd l;
+		if(kind == Obroken && u == url)
+			return 1;
+	}
+	return 0;
+}
+
+# an element drawn as its label, not its children: an input that is a
+# button, one of images with none to show, an option of a list box
+ownlabel(d: ref Dom->Doc, n: int): int
+{
+	nd := d.nodes[n];
+	case nd.tag {
+	Dom->Tinput =>
+		case lower(d.attr(n, "type")) {
+		"submit" or "reset" or "button" =>
+			return 1;
+		"image" =>
+			return d.attr(n, "alt") != nil && nopicture(d, d.attr(n, "src"));
+		}
+	Dom->Toption =>
+		for(p := nd.parent; p != 0; p = d.nodes[p].parent)
+			if(d.nodes[p].ns == Dom->HTML && d.nodes[p].tag == Dom->Tselect)
+				return 1;
+	}
+	return 0;
+}
+
+labelof(d: ref Dom->Doc, n: int): string
+{
+	if(d.nodes[n].tag == Dom->Toption)
+		return optiontext(d, n);
+	t := lower(d.attr(n, "type"));
+	if(t == "image")
+		return d.attr(n, "alt");
+	if((s := d.attr(n, "value")) != nil || d.hasattr(n, "value"))
+		return s;
+	case t {
+	"submit" =>	return "Submit";
+	"reset" =>	return "Reset";
+	}
+	return "";
+}
+
+# whether there is no picture at src, or it failed
+nopicture(d: ref Dom->Doc, src: string): int
+{
 	if(src == nil)
 		return 1;
 	url := style->resolveurl(d.url, src);
@@ -4749,7 +5030,18 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			r.ih = zdp(150, st);
 			return r;
 		}
-	Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe =>
+	Dom->Taudio =>
+		if(!b.d.hasattr(n, "controls"))
+			return nil;
+		if(st.aspect != 0.0) {
+			st = ref *st;
+			st.aspect = 0.0;	# (it has no shape to keep: replaced-element-035)
+		}
+		r := newbox(Kreplaced, inl, n, st);	# its controls (audio-controls-001)
+		r.iw = zdp(300, st);
+		r.ih = zdp(54, st);
+		return r;
+	Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe or Dom->Tframe =>
 		r := newbox(Kreplaced, inl, n, st);
 		r.iw = zdp(300, st);
 		r.ih = zdp(150, st);
@@ -4763,7 +5055,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		}
 		if(nd.tag == Dom->Tvideo && (p := b.d.attr(n, "poster")) != nil)
 			r.url = style->resolveurl(b.d.url, p);
-		if(nd.tag == Dom->Tiframe) {
+		if(nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe) {
 			# the document shown, fetched and rendered by page
 			if((src := b.d.attr(n, "src")) != nil)
 				r.url = style->resolveurl(b.d.url, src);
@@ -4781,17 +5073,17 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	Dom->Tinput =>
 		t := lower(b.d.attr(n, "type"));
+		case t {
+		"submit" or "reset" or "button" =>
+			return nil;	# a block of its label
+		"checkbox" or "radio" =>
+			if(!st.appearance)
+				return nil;	# a block, of what its ::before and ::after are (input-checkbox-no-centering)
+		}
 		r := newbox(Kreplaced, inl, n, st);
 		case t {
 		"checkbox" or "radio" =>
 			r.iw = r.ih = zdp(13, st);
-		"submit" or "reset" or "button" =>
-			r.text = b.d.attr(n, "value");
-			if(r.text == nil)
-				case t {
-				"submit" => r.text = "Submit";
-				"reset" => r.text = "Reset";
-				}
 		"image" =>
 			if((src := b.d.attr(n, "src")) != nil)
 				r.url = style->resolveurl(b.d.url, src);
@@ -4828,6 +5120,8 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 				r.ih = ir(lineheight(st, face(st)));	# a line
 			}	# (a text field is sized by replacedsize, by its size attribute)
 		}
+		if(t != "file")
+			r.text = textcase(st, r.text, 1, langof(n));
 		return r;
 	Dom->Ttextarea =>
 		return nil;	# a block of its text, laid out as pre-wrap (the UA sheet); sized by cols and rows
@@ -4856,7 +5150,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		# the arrow is the control's own: with appearance: none the
 		# page draws its (DuckDuckGo's chevron, an ::after), and there
 		# were two
-		r.text = squash(sel);
+		r.text = textcase(st, squash(sel), 1, langof(n));
 		if(st.appearance)
 			r.text += " ▾";
 		return r;
@@ -5233,7 +5527,7 @@ heightmatters(b: ref Box): int
 {
 	# its content aligned in it: a button's centred, align-content
 	# (position-absolute-semi-replaced-stretch-button)
-	if(b.kind == Kblock && b.orth == nil && (contentaligned(b.st.aligncontent) || b.st.aligncontent == Style->ALnormal && istag(b, Dom->Tbutton)))
+	if(b.kind == Kblock && b.orth == nil && (contentaligned(b.st.aligncontent) || b.st.aligncontent == Style->ALnormal && (istag(b, Dom->Tbutton) || isbutton(b))))
 		return 1;
 	return heightmatters1(b);
 }
@@ -5350,7 +5644,10 @@ lay(root: ref Box, width, height: int)
 				if(a.flexsp == 3 && a.garea != nil)
 					a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
 			}
-			layabs(l, a, root, Rect((-root.x, -root.y), (width - root.x, height - root.y)));
+			vw := width;
+			if(pagehs != nil && a.box.st.position == Style->Pfixed)
+				vw = pagefirst;
+			layabs(l, a, root, Rect((-root.x, -root.y), (vw - root.x, height - root.y)));
 			if(a.icb != nil && a.area == nil && underclamp(a.icb))
 				clamphide(a.box);	# (as positioned())
 			if(ancs != nil && tl vp != nil) {
@@ -6331,7 +6628,8 @@ tfreach(b: ref Box, x, y: int): Rect
 	}
 	tfnest--;
 	(tw, th) := (real b.w, real b.h);
-	m := shape->transform(b.st.tfs, tw, th, real x + b.st.tox.resolve(tw), real y + b.st.toy.resolve(th), b.st.toz);
+	(ox, oy) := (real x + b.st.tox.resolve(tw), real y + b.st.toy.resolve(th));
+	m := shape->transform(moved(b, b.st.tfs, Rect((x, y), (x + b.w, y + b.h)), ox, oy), tw, th, ox, oy, b.st.toz);
 	(x0, y0, x1, y1) := (1e30, 1e30, -1e30, -1e30);
 	for(k := 0; k < 4; k++) {
 		(px, py) := (real r.min.x, real r.min.y);
@@ -6695,7 +6993,7 @@ areasize(b: ref Box, pad: int): (int, int, int, int)
 # field
 fieldover(b: ref Box): int
 {
-	if(b == nil || b.kind != Kreplaced || b.orth != nil || b.node == 0 || b.text == nil || b.hint != 0 || b.st.dirrtl ||
+	if(b == nil || b.kind != Kreplaced || b.orth != nil || b.node == 0 || b.text == nil || b.hint != 0 ||
 	   curdoc == nil || b.node >= curdoc.n || curdoc.nodes[b.node].tag != Dom->Tinput || !textfield(curdoc, b.node))
 		return -1;
 	return max(0, ir(face(b.st).width(b.text)) - (b.w - hextra(b)));
@@ -6719,7 +7017,10 @@ scrollto(b: ref Box, x, y: int): (int, int)
 	}
 	if((fw := fieldover(b)) >= 0) {
 		# a text field: its line, along itself
-		x = max(0, min(x, fw));
+		if(b.st.dirrtl)
+			x = min(0, max(x, -fw));
+		else
+			x = max(0, min(x, fw));
 		s := scrolledof(b);
 		if(s == nil && x != 0) {
 			s = ref Scrolled(b, curdoc, 0, 0);
@@ -8843,10 +9144,13 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			if(!adjoining)
 				ky += msum(collapse(pending, mval(k.mt)));
 			cleared := 0;
-			if(k.st.clear != Style->Cnone) {
+			clr := k.st.clear;
+			if(pagehs != nil && (fc.left != nil || fc.right != nil) && pagebreak(b, i))
+				clr = Style->Cboth;	# (floats are left behind on the page before: fixedpos-010-print's reference)
+			if(clr != Style->Cnone) {
 				# the border edge goes no higher than the floats' bottom
 				# margin edges (CSS 2.2 §9.5.2)
-				cl := clearance(fc, k.st.clear) - cy;
+				cl := clearance(fc, clr) - cy;
 				# its hypothetical position: a top margin collapsing
 				# through this box still moves it down
 				hyp := ky + msum(collapse(pending, topmargin(k, cw))) - msum(collapse(pending, mval(k.mt)));
@@ -9281,7 +9585,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	# a button's content is centred in it (HTML §15.5.4: its anonymous
 	# button content box; containing-block-change-button-ref)
 	ac := b.st.aligncontent;
-	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && istag(b, Dom->Tbutton))
+	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && (istag(b, Dom->Tbutton) || isbutton(b)))
 		ac = Style->ALcenter;
 	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
 	if((free := b.h - vextra(b) - contenth) > 0 || free < 0 && b.st.safe & 16r1000) {
@@ -11787,6 +12091,19 @@ areas(rows: array of string): list of (string, int, int, int, int)
 	return r;
 }
 
+# where the one auto margin beside k puts it in an area aw wide, from
+# its left: the margin takes the room, before any alignment (Grid 2
+# §11.2); -1 with none, or both
+automx(k: ref Box, aw: int): int
+{
+	(a, c) := (k.st.ml.kind == Style->Lauto, k.st.mr.kind == Style->Lauto);
+	if(a == c)
+		return -1;
+	if(a)
+		return max(0, aw - k.mr - k.w);
+	return max(0, k.ml);
+}
+
 laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 {
 	if(islanes(b)) {
@@ -12314,6 +12631,14 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				x = cw - ax - aw + k.ml + bshim[i];
 			else if(bside[i] == 2)
 				x = cw - ax - k.mr - k.w - bshim[i];
+		}
+		if((am := automx(k, aw)) >= 0) {
+			x = ax + am;
+			if(st.dirrtl && !islanes(b))
+				x = cw - ax - aw + am;
+			js = Style->ALstart;	# (whose edges are unrounded, below)
+			if(ks.mr.kind != Style->Lauto)
+				js = Style->ALend;
 		}
 		# at its area's end: its text from its unrounded width there, as
 		# a right float's
@@ -14932,6 +15257,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 					x = cw - ax - aw + k.ml + lbshim[i];	# (physical, as a grid's)
 				else if(lbside != nil && lbside[i] == 2)
 					x = cw - ax - k.mr - k.w - lbshim[i];
+			}
+			if((am := automx(k, aw)) >= 0) {
+				x = ax + am;
+				if(st.dirrtl)
+					x = cw - ax - aw + am;
 			}
 			pf := 0.0;
 			if(p0 < len tcf)
@@ -17571,7 +17901,10 @@ collapsed(t: ref Tgrid, b: ref Box, cols: list of ref Box): ref Tb
 {
 	n := t.ncols;
 	nr := len t.rows;
-	tb := ref Tb(n, nr, nil, nil, array[nr*(n+1)] of ref Bd, array[(nr+1)*n] of ref Bd, 0);
+	tb := ref Tb(n, nr, nil, nil, array[nr*(n+1)] of ref Bd, array[(nr+1)*n] of ref Bd, b.st.dirrtl);
+	(ll, lr) := (0, n);	# the lines at its left and right: a right-to-left table's columns run back
+	if(tb.rtl)
+		(ll, lr) = (n, 0);
 	for(i := 0; i < len tb.v; i++)
 		tb.v[i] = ref Bd(0, Style->Bnone, 0, 9);
 	for(i = 0; i < len tb.h; i++)
@@ -17580,9 +17913,12 @@ collapsed(t: ref Tgrid, b: ref Box, cols: list of ref Box): ref Tb
 	for(cl := t.cells; cl != nil; cl = tl cl) {
 		c := hd cl;
 		ks := c.box.st;
+		(cl0, cr0) := (c.c, c.c + c.cs);
+		if(tb.rtl)
+			(cl0, cr0) = (cr0, cl0);
 		for(r := c.r; r < c.r + c.rs && r < nr; r++) {
-			fight(tb.v[r*(n+1) + c.c], ks.bl, ks.bsl, bcolor(ks, ks.bcl), 0, 1);
-			fight(tb.v[r*(n+1) + c.c + c.cs], ks.br, ks.bsr, bcolor(ks, ks.bcr), 0, 0);
+			fight(tb.v[r*(n+1) + cl0], ks.bl, ks.bsl, bcolor(ks, ks.bcl), 0, 1);
+			fight(tb.v[r*(n+1) + cr0], ks.br, ks.bsr, bcolor(ks, ks.bcr), 0, 0);
 		}
 		for(cc := c.c; cc < c.c + c.cs && cc < n; cc++) {
 			fight(tb.h[c.r*n + cc], ks.bt, ks.bst, bcolor(ks, ks.bct), 0, 1);
@@ -17595,8 +17931,8 @@ collapsed(t: ref Tgrid, b: ref Box, cols: list of ref Box): ref Tb
 			fight(tb.h[r*n + c], rs.bt, rs.bst, bcolor(rs, rs.bct), 1, 1);
 			fight(tb.h[(r+1)*n + c], rs.bb, rs.bsb, bcolor(rs, rs.bcb), 1, 0);
 		}
-		fight(tb.v[r*(n+1)], rs.bl, rs.bsl, bcolor(rs, rs.bcl), 1, 1);
-		fight(tb.v[r*(n+1) + n], rs.br, rs.bsr, bcolor(rs, rs.bcr), 1, 0);
+		fight(tb.v[r*(n+1) + ll], rs.bl, rs.bsl, bcolor(rs, rs.bcl), 1, 1);
+		fight(tb.v[r*(n+1) + lr], rs.br, rs.bsr, bcolor(rs, rs.bcr), 1, 0);
 		g := t.groups[r];
 		if(g == nil)
 			continue;
@@ -17607,8 +17943,8 @@ collapsed(t: ref Tgrid, b: ref Box, cols: list of ref Box): ref Tb
 		if(r == nr - 1 || t.groups[r+1] != g)
 			for(c = 0; c < n; c++)
 				fight(tb.h[(r+1)*n + c], gs.bb, gs.bsb, bcolor(gs, gs.bcb), 2, 0);
-		fight(tb.v[r*(n+1)], gs.bl, gs.bsl, bcolor(gs, gs.bcl), 2, 1);
-		fight(tb.v[r*(n+1) + n], gs.br, gs.bsr, bcolor(gs, gs.bcr), 2, 0);
+		fight(tb.v[r*(n+1) + ll], gs.bl, gs.bsl, bcolor(gs, gs.bcl), 2, 1);
+		fight(tb.v[r*(n+1) + lr], gs.br, gs.bsr, bcolor(gs, gs.bcr), 2, 0);
 	}
 	# columns and column groups: left and right on their lines, top
 	# and bottom on the outer ones; a group's columns within it
@@ -17637,8 +17973,8 @@ collapsed(t: ref Tgrid, b: ref Box, cols: list of ref Box): ref Tb
 	}
 	st := b.st;
 	for(r = 0; r < nr; r++) {
-		fight(tb.v[r*(n+1)], st.bl, st.bsl, bcolor(st, st.bcl), 5, 0);
-		fight(tb.v[r*(n+1) + n], st.br, st.bsr, bcolor(st, st.bcr), 5, 1);
+		fight(tb.v[r*(n+1) + ll], st.bl, st.bsl, bcolor(st, st.bcl), 5, 0);
+		fight(tb.v[r*(n+1) + lr], st.br, st.bsr, bcolor(st, st.bcr), 5, 1);
 	}
 	for(c = 0; c < n; c++) {
 		fight(tb.h[c], st.bt, st.bst, bcolor(st, st.bct), 5, 0);
@@ -17674,9 +18010,12 @@ colfight(tb: ref Tb, k: ref Box, c, span, origin: int)
 	n := tb.ncols;
 	nr := tb.nrows;
 	cs := k.st;
+	(ll, lr) := (c, c + span);
+	if(tb.rtl)
+		(ll, lr) = (lr, ll);
 	for(r := 0; r < nr; r++) {
-		fight(tb.v[r*(n+1) + c], cs.bl, cs.bsl, bcolor(cs, cs.bcl), origin, 1);
-		fight(tb.v[r*(n+1) + c + span], cs.br, cs.bsr, bcolor(cs, cs.bcr), origin, 0);
+		fight(tb.v[r*(n+1) + ll], cs.bl, cs.bsl, bcolor(cs, cs.bcl), origin, 1);
+		fight(tb.v[r*(n+1) + lr], cs.br, cs.bsr, bcolor(cs, cs.bcr), origin, 0);
 	}
 	for(cc := c; cc < c + span; cc++) {
 		fight(tb.h[cc], cs.bt, cs.bst, bcolor(cs, cs.bct), origin, 1);
@@ -17758,6 +18097,8 @@ cellhalves(t: ref Tgrid, c: ref Tcell)
 		cs = n - c.c;
 	wl := widest(tb.v, c.r*(n+1) + c.c, n+1, rs);
 	wr := widest(tb.v, c.r*(n+1) + c.c + cs, n+1, rs);
+	if(tb.rtl)
+		(wl, wr) = (wr, wl);
 	wt := widest(tb.h, c.r*n + c.c, 1, cs);
 	wb := widest(tb.h, (c.r + rs)*n + c.c, 1, cs);
 	k.bl = wl - bhalf(wl);
@@ -17772,8 +18113,11 @@ tablehalves(t: ref Tgrid, b: ref Box)
 	tb := t.tb;
 	n := tb.ncols;
 	nr := tb.nrows;
-	b.bl = bhalf(widest(tb.v, 0, n+1, nr));
-	w := widest(tb.v, n, n+1, nr);
+	(ll, lr) := (0, n);
+	if(tb.rtl)
+		(ll, lr) = (n, 0);
+	b.bl = bhalf(widest(tb.v, ll, n+1, nr));
+	w := widest(tb.v, lr, n+1, nr);
 	b.br = w - bhalf(w);
 	b.bt = bhalf(widest(tb.h, 0, 1, n));
 	w = widest(tb.h, nr*n, 1, n);
@@ -18785,6 +19129,12 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	if(b.tb == nil)
 		b.tb = ref Tb(n, nr, nil, nil, nil, nil, 0);	# the grid lines
 	b.tb.cols = colx;
+	if(st.dirrtl) {
+		# the grid's lines from the left
+		b.tb.cols = array[n + 1] of int;
+		for(i = 0; i <= n; i++)
+			b.tb.cols[i] = 2*(b.bl + b.pl) + cw - colx[n - i];
+	}
 	b.tb.rows = rowy;
 	b.tb.rtl = st.dirrtl;
 	placecolumns(b, cx, colw, rowy, sx, sy, st.dirrtl);
@@ -19485,7 +19835,7 @@ positioned1(l: ref L, b: ref Box): int
 		return 0;
 	mine, rest: list of ref Abs;
 	for(p := l.pending; p != nil; p = tl p)
-		if((hd p).cb == b && (b != mcbusy || (hd p).icb != nil))	# (a multicol container's own: once it has its columns)
+		if((hd p).cb == b && (b != mcbusy || (hd p).icb != nil || pagehs != nil && b.parent == nil))	# (a multicol container's own: once it has its columns)
 			mine = hd p :: mine;
 		else
 			rest = hd p :: rest;
@@ -19931,6 +20281,243 @@ clampscroll(b: ref Box): Point
 
 ancicb: ref Box;	# the inline box that is the containing block of what is being anchored
 
+# b's transforms with where offset-path puts it worked out: r is its
+# border box, and ox, oy the transform's origin, in the same space
+moved(b: ref Box, tfs: array of ref Style->Tf, r: Rect, ox, oy: real): array of ref Style->Tf
+{
+	for(k := 0; k < len tfs; k++)
+		if(tfs[k].kind == Style->TFmotion)
+			break;
+	if(k == len tfs || b.st.motion == nil)
+		return tfs;
+	a := array[len tfs] of ref Style->Tf;
+	a[0:] = tfs;
+	z := Len(Style->Lpx, 0.0, 0.0, nil);
+	a[k] = ref Style->Tf(Style->TFmatrix, onpath(b, ox - real r.min.x, oy - real r.min.y), z, z, nil, nil);
+	return a;
+}
+
+# the same for an element in an svg: a path, or an element of d's
+svgmoved(d: ref Doc, st: ref St, tfs: array of ref Style->Tf, x, y, w, h, ox, oy: real): array of ref Style->Tf
+{
+	m := st.motion;
+	if(m == nil || (sh := m.path) == nil)
+		return tfs;
+	o: ref Outline;
+	case sh.kind {
+	Style->SHurl =>
+		(od, oc) := (curdoc, d);
+		curdoc = oc;
+		o = elementpath(sh.d, sh.scale);
+		curdoc = od;
+	Style->SHpath =>
+		o = shape->outline(sh, w, h);
+	* =>
+		return tfs;
+	}
+	if(o == nil || o.n == 0)
+		return tfs;
+	(px, py, way) := shape->along(o, m.dist);
+	(ax, ay) := (ox, oy);
+	if(m.anchor)
+		(ax, ay) = (x + m.ax.resolve(w), y + m.ay.resolve(h));
+	turn := m.turn;
+	if(m.along)
+		turn += way;
+	(s, c) := (math->sin(turn), math->cos(turn));
+	(ex, ey) := (ox - ax, oy - ay);
+	a := array[len tfs] of ref Style->Tf;
+	a[0:] = tfs;
+	z := Len(Style->Lpx, 0.0, 0.0, nil);
+	for(k := 0; k < len a; k++)
+		if(a[k].kind == Style->TFmotion)
+			a[k] = ref Style->Tf(Style->TFmatrix, array[] of {c, s, -s, c, px - ox + c*ex - s*ey, py - oy + s*ex + c*ey}, z, z, nil, nil);
+	return a;
+}
+
+# the box that is b's containing block, as offset-path has it; nil for
+# the initial one
+pathbox(b: ref Box): ref Box
+{
+	if(b.st.position == Style->Pfixed || b.st.position == Style->Pabsolute) {
+		for(p := b.parent; p != nil; p = p.parent)
+			if(p.node != 0 && (b.st.position == Style->Pabsolute && isabscb(p) || fixedcb(p)))
+				return p;
+		return nil;
+	}
+	for(p := b.parent; p != nil; p = p.parent)
+		if(p.node != 0 && p.kind != Kinline && p.node != b.node)
+			return p;
+	return nil;
+}
+
+# how offset-path moves and turns b, about an origin at ox, oy of its
+# border box (Motion Path 1 §2)
+onpath(b: ref Box, ox, oy: real): array of real
+{
+	st := b.st;
+	m := st.motion;
+	cb := pathbox(b);
+	(x, y) := (0, 0);
+	for(q := b; q != nil && q != cb; q = q.parent)
+		(x, y) = (x - q.x, y - q.y);
+	cr := Rect((x, y), (x + layenv.width, y + layenv.height));
+	box := m.box;
+	if(box != Style->SBpadding && box != Style->SBcontent && box != Style->SBfill)
+		box = Style->SBborder;
+	br := cr;
+	if(cb != nil) {
+		cr = Rect((x, y), (x + cb.w, y + cb.h));
+		br = shapebox(cb, cr, box);
+	}
+	(cw, ch) := (real br.dx(), real br.dy());
+	(bx, by) := (real br.min.x, real br.min.y);
+	(sx, sy) := (bx + cw/2.0, by + ch/2.0);
+	case m.pos {
+	Style->MPauto =>	(sx, sy) = (0.0, 0.0);
+	Style->MPset =>	(sx, sy) = (bx + m.px.resolve(cw), by + m.py.resolve(ch));
+	}
+	(px, py, way) := (0.0, 0.0, 0.0);
+	if(m.ray != Style->MRnone) {
+		if(m.at)
+			(sx, sy) = (bx + m.atx.resolve(cw), by + m.aty.resolve(ch));
+		way = m.angle - Math->Pi/2.0;
+		(dx, dy) := (math->cos(way), math->sin(way));
+		if(math->fabs(dx) < 1e-9)
+			dx = 0.0;
+		if(math->fabs(dy) < 1e-9)
+			dy = 0.0;
+		(l, r, t, u) := (sx - bx, bx + cw - sx, sy - by, by + ch - sy);
+		(al, ar, at, au) := (math->fabs(l), math->fabs(r), math->fabs(t), math->fabs(u));
+		far := 0.0;
+		case m.ray {
+		Style->MRclosest =>	far = minf(minf(al, ar), minf(at, au));
+		Style->MRfarthest =>	far = maxf(maxf(al, ar), maxf(at, au));
+		Style->MRclosestcorner =>	far = math->hypot(minf(al, ar), minf(at, au));
+		Style->MRfarthestcorner =>	far = math->hypot(maxf(al, ar), maxf(at, au));
+		Style->MRsides =>
+			if(l <= 0.0 || r <= 0.0 || t <= 0.0 || u <= 0.0) {
+				# on a side or outside: what of it is still ahead is none
+				far = 0.0;
+				break;
+			}
+			far = 1e9;
+			if(dx > 0.0)
+				far = minf(far, r/dx);
+			else if(dx < 0.0)
+				far = minf(far, -l/dx);
+			if(dy > 0.0)
+				far = minf(far, u/dy);
+			else if(dy < 0.0)
+				far = minf(far, -t/dy);
+		}
+		if(m.contain)
+			far = maxf(0.0, far - real max(b.w, b.h)/2.0);
+		d := m.dist.resolve(far);
+		(px, py) = (sx + d*dx, sy + d*dy);
+	} else if((sh := m.path) != nil) {
+		o: ref Outline;
+		case sh.kind {
+		Style->SHbox =>
+			if(cb != nil)
+				o = boxoutline(cb, cr, box);
+			else {
+				o = Outline.new();
+				o.rrect(bx, by, bx + cw, by + ch, nil);
+			}
+			(bx, by) = (0.0, 0.0);
+		Style->SHurl =>
+			o = elementpath(sh.d, sh.scale);
+			(bx, by) = (0.0, 0.0);
+		Style->SHpath =>	# (from the box's own place, as browsers have it)
+			o = shape->outline(sh, cw, ch);
+			(bx, by) = (0.0, 0.0);
+		Style->SHellipse =>
+			if(!m.at) {
+				sh = ref *sh;
+				l := array[4] of Len;
+				l[0:] = sh.l;
+				l[2] = Len(Style->Lpx, sx - bx, 0.0, nil);
+				l[3] = Len(Style->Lpx, sy - by, 0.0, nil);
+				sh.l = l;
+			}
+			o = shape->outline(sh, cw, ch);
+		* =>
+			o = shape->outline(sh, cw, ch);
+		}
+		if(o != nil && o.n > 0) {
+			(px, py, way) = shape->along(o, m.dist);
+			(px, py) = (px + bx, py + by);
+		}
+	}
+	(ax, ay) := (ox, oy);
+	if(m.anchor)
+		(ax, ay) = (m.ax.resolve(real b.w), m.ay.resolve(real b.h));
+	turn := m.turn;
+	if(m.along)
+		turn += way;
+	(s, c) := (math->sin(turn), math->cos(turn));
+	if(math->fabs(s) < 1e-9)
+		(s, c) = (0.0, math->rint(c));
+	else if(math->fabs(c) < 1e-9)
+		(s, c) = (math->rint(s), 0.0);
+	(ex, ey) := (ox - ax, oy - ay);
+	return array[] of {c, s, -s, c, px - ox + c*ex - s*ey, py - oy + s*ex + c*ey};
+}
+
+# the outline of the document's element u ("#id"), in pixels of k to
+# its unit; nil if it is no shape
+elementpath(u: string, k: real): ref Outline
+{
+	if(curdoc == nil || len u < 2 || u[0] != '#')
+		return nil;
+	id := u[1:];
+	for(n := 1; n < curdoc.n; n++) {
+		nd := curdoc.nodes[n];
+		if(nd == nil || nd.kind != Dom->Element || curdoc.attr(n, "id") != id)
+			continue;
+		if(nd.ns != Dom->SVG)
+			return nil;
+		o := Outline.new();
+		case nd.name {
+		"path" =>
+			(o, nil) = shape->pathdata(curdoc.attr(n, "d"));
+		"rect" =>
+			(w, h, rx, ry) := (svgnum(n, "width"), svgnum(n, "height"), svgnum(n, "rx"), svgnum(n, "ry"));
+			if(curdoc.attr(n, "rx") == nil)
+				rx = ry;
+			else if(curdoc.attr(n, "ry") == nil)
+				ry = rx;
+			(rx, ry) = (minf(rx, w/2.0), minf(ry, h/2.0));
+			(x, y) := (svgnum(n, "x"), svgnum(n, "y"));
+			o.rrect(x, y, x + w, y + h, array[] of {rx, rx, rx, rx, ry, ry, ry, ry});
+		"circle" =>
+			r := svgnum(n, "r");
+			o.ellipse(svgnum(n, "cx"), svgnum(n, "cy"), r, r);
+		"ellipse" =>
+			o.ellipse(svgnum(n, "cx"), svgnum(n, "cy"), svgnum(n, "rx"), svgnum(n, "ry"));
+		"line" =>
+			o.move(svgnum(n, "x1"), svgnum(n, "y1"));
+			o.line(svgnum(n, "x2"), svgnum(n, "y2"));
+		"polyline" or "polygon" =>
+			(o, nil) = shape->pathdata("M" + curdoc.attr(n, "points"));
+			if(o != nil && nd.name == "polygon")
+				o.close();
+		* =>
+			return nil;
+		}
+		if(o == nil)
+			return nil;
+		return o.map(array[] of {k, 0.0, 0.0, k, 0.0, 0.0});
+	}
+	return nil;
+}
+
+svgnum(n: int, a: string): real
+{
+	return real curdoc.attr(n, a);
+}
+
 # b's transform, about its border box's corner
 tfmatrix(b: ref Box): array of real
 {
@@ -19938,7 +20525,8 @@ tfmatrix(b: ref Box): array of real
 	tfs := b.st.tfs;
 	if(tfs == nil)
 		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, b.st.tx, b.st.ty, nil, nil)};
-	m := shape->transform(tfs, tw, th, b.st.tox.resolve(tw), b.st.toy.resolve(th), b.st.toz);
+	(ox, oy) := (b.st.tox.resolve(tw), b.st.toy.resolve(th));
+	m := shape->transform(moved(b, tfs, Rect((0, 0), (b.w, b.h)), ox, oy), tw, th, ox, oy, b.st.toz);
 	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
 		(px, py) := (0, 0);
 		for(q := b; q != nil && q != p; q = q.parent)
@@ -20571,6 +21159,8 @@ layabs0(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			for(c := 0; c + 1 < mc.n && mc.starts[c+1] < at; c++)
 				;
 			o := mcoff(mc, c);
+			if(pagehs != nil && p.parent == nil && k.st.position == Style->Pfixed)	# (on each page where it would have been on the one it is on)
+				o = Point(0, mc.at[0] - mc.starts[c]);
 			if(sx)
 				k.x += o.x;
 			if(sy)
@@ -21883,8 +22473,8 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 		if((sz := curdoc.attr(b.node, "size")) != nil && int sz > 0)
 			size = int sz;
 		iw = fieldwidth(f, size);
-		ih = ir(lineheight(b.st, f));
-	} else if(b.text != nil && b.iw == 0 && b.img == nil && b.node != 0) {
+		ih = max(ir(lineheight(b.st, f)), ir(f.normal));	# (no less than the face's own: input-line-height)
+	} else if((b.text != nil || istag(b, Dom->Tselect)) && b.iw == 0 && b.img == nil && b.node != 0) {
 		# a form control or an image's alt text: size to the text (a
 		# button's label exactly, as browsers have it; text a pixel
 		# in from each side otherwise)
@@ -21896,7 +22486,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			if(b.st.appearance)
 				arrow = " ▾";
 			for(o := curdoc.nodes[b.node].first; o != 0; o = next(curdoc, o, b.node))
-				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(optiontext(curdoc, o) + arrow))) > iw)
+				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(textcase(b.st, squash(optiontext(curdoc, o)), 1, langof(o)) + arrow))) > iw)
 					iw = ow;
 		}
 		if(isfile(b))
@@ -22657,7 +23247,7 @@ truereplaced(b: ref Box): int
 	if(nd.ns == Dom->SVG)
 		return 1;
 	case nd.tag {
-	Dom->Timg or Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe or Dom->Tembed or Dom->Tobject =>
+	Dom->Timg or Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe or Dom->Tframe or Dom->Tembed or Dom->Tobject =>
 		return 1;
 	}
 	return 0;
@@ -22690,11 +23280,11 @@ hasratio(b: ref Box): int
 	if(nd.ns == Dom->SVG)
 		return curdoc.attr(b.node, "viewBox") != nil || curdoc.attr(b.node, "width") != nil && curdoc.attr(b.node, "height") != nil;
 	case nd.tag {
-	Dom->Tiframe or Dom->Tembed or Dom->Tobject =>
+	Dom->Tiframe or Dom->Tframe or Dom->Tembed or Dom->Tobject =>
 		return b.img != nil;
 	Dom->Tinput =>
 		return lower(curdoc.attr(b.node, "type")) == "image";	# a control's size is its text's, not a picture's shape
-	Dom->Tselect =>
+	Dom->Tselect or Dom->Taudio =>
 		return 0;
 	}
 	return 1;
@@ -24298,6 +24888,11 @@ boxfracw(b: ref Box, w: int): real
 
 # The fraction of a pixel an atomic inline's border box was rounded by:
 # boxfrac's, or a width of its own in pixels (width: 56.5px)
+widthfrac(b: ref Box): real
+{
+	return atomfrac(b);
+}
+
 atomfrac(k: ref Box): real
 {
 	if((d := boxfrac(k)) != 0.0)
@@ -31787,7 +32382,7 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		ibase = oib;
 		if(ok)
 			k.base = k.mt + by;
-		else if(istag(k, Dom->Tbutton))
+		else if(istag(k, Dom->Tbutton) || isbutton(k))
 			k.base = k.mt + k.h - k.bb - k.pb;	# its content box's bottom (contain-layout-button-001)
 		if(k.ruby && len k.kids == 2)
 			rubyplace(k);
@@ -32410,7 +33005,10 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	if(bgbox.st.bg != nil) {
 		# its images too, positioned as if on the root element whichever
 		# box they came from (Backgrounds 3 §2.11.2), shown over the canvas
-		r := Rect((origin.x + root.x, origin.y + root.y), (origin.x + root.x + root.w, origin.y + root.y + root.h));
+		bo := origin;
+		if(canvason)
+			bo = canvasat;	# (a page's part of it)
+		r := Rect((bo.x + root.x, bo.y + root.y), (bo.x + root.x + root.w, bo.y + root.y + root.h));
 		oncanvas = 1;
 		for(i := len bgbox.st.bg - 1; i >= 0; i--)
 			if(bgbox.st.bg[i].img != nil) {
@@ -32421,6 +33019,10 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 					paintbg(dst, root, r, bgbox.st.bg[i]);
 			}
 		oncanvas = 0;
+	}
+	if(canvason == 2) {
+		dst.clipr = oclip;
+		return;
 	}
 	dst.clipr = clip;
 	painted = root;
@@ -33119,7 +33721,8 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 	tb = cutpiece(tb);
 	(tw, th) := (real tb.dx(), real tb.dy());
-	m := shape->transform(tfs, tw, th, real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th), st.toz);
+	(ox, oy) := (real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th));
+	m := shape->transform(moved(b, tfs, r, ox, oy), tw, th, ox, oy, st.toz);
 	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
 		pr := Rect(o, (o.x + p.w, o.y + p.h));
 		for(q := b.parent; q != nil && q != p; q = q.parent)
@@ -33874,7 +34477,12 @@ islayer(k: ref Box): int
 # grid-z-axis-ordering-001)
 zitem(k: ref Box): int
 {
-	return !k.st.zauto && k.parent != nil && (k.parent.kind == Kflex || k.parent.kind == Kgrid) && !k.inl && !isabs(k);
+	return !k.st.zauto && flexitem(k);
+}
+
+flexitem(k: ref Box): int
+{
+	return k.parent != nil && (k.parent.kind == Kflex || k.parent.kind == Kgrid) && !k.inl && !isabs(k);
 }
 
 # whether k is a plane of its parent's space whose back is not shown
@@ -33892,7 +34500,7 @@ isctx(k: ref Box): int
 	if(backed(k))
 		return 1;
 	return k == painted || st.position == Style->Pfixed || ownctx(st) || st.translated ||
-		ispositioned(k) && !st.zauto || zitem(k);
+		ispositioned(k) && !st.zauto || zitem(k) || st.ctx & Style->SCzindex && (ispositioned(k) || flexitem(k));
 }
 
 painted: ref Box;	# the root being painted
@@ -33908,7 +34516,15 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 		mc := mcof(b);
 		rev: list of ref Lyr;
 		(own, kept) := (b.pos, b.pos);
+		pl: list of ref Box;
 		b.pos = nil;
+		if(pagehs != nil && b.parent == nil)	# (on pages, but for the fixed)
+			for((pl, own) = (own, nil); pl != nil; pl = tl pl)
+				if((hd pl).st.position == Style->Pfixed)
+					own = hd pl :: own;
+				else
+					b.pos = hd pl :: b.pos;
+		b.pos = revboxes(b.pos);
 		for(mine := collectlayers0(b, o, noclip, nil); mine != nil; mine = tl mine)
 			rev = hd mine :: rev;
 		b.pos = kept;
@@ -35606,7 +36222,7 @@ ownlayer(st: ref St): int
 # Compositing 1 §3.2, Masking 1 §3, Containment 2 §3)
 ownctx(st: ref St): int
 {
-	return ownlayer(st) || st.ctx != 0 || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
+	return ownlayer(st) || st.ctx & ~(Style->SCabs|Style->SCzindex) || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
 }
 
 backdst: ref Image;	# what a box with a backdrop-filter is painted onto
@@ -35648,6 +36264,10 @@ filterurls(st: ref St): list of string
 # alpha.  A url that names no filter leaves the picture alone.
 filter(img: ref Image, b: ref Box, fl: array of Style->Filt, br: Rect)
 {
+	if(b.filters != nil && alienin(b))
+		for(j := 0; j < len fl; j++)
+			if(fl[j].op == Style->Furl)
+				return;	# (what it drew could be told from how long it took)
 	for(i := 0; i < len fl; i++)
 		if(fl[i].op == Style->Furl && filterdoc(b, fl[i].u) == nil)
 			return;
@@ -35663,6 +36283,33 @@ filter(img: ref Image, b: ref Box, fl: array of Style->Filt, br: Rect)
 		if((buf = filterstep(buf, r, b, fl[i], br, 0)) == nil)
 			buf = array[w*h*4] of {* => byte 0};
 	img.writepixels(r, buf);
+}
+
+# whether b shows a frame of another origin, or is or holds one
+alienin(b: ref Box): int
+{
+	if(b == nil)
+		return 0;
+	if(b.alien)
+		return 1;
+	for(i := 0; i < len b.kids; i++)
+		if(alienin(b.kids[i]))
+			return 1;
+	for(l := b.pos; l != nil; l = tl l)
+		if(hd l != b && alienin(hd l))
+			return 1;
+	for(i = 0; i < len b.lines; i++)
+		for(j := 0; j < len b.lines[i].frags; j++)
+			if(b.lines[i].frags[j].kind == Fatomic && alienin(b.lines[i].frags[j].box))
+				return 1;
+	return alienin(b.orth);
+}
+
+textcase(st: ref St, s: string, first: int, lang: string): string
+{
+	if(st == nil || st.transform == Style->TTnone)
+		return s;
+	return transform(s, st.transform, first, lang);
 }
 
 # br, b's border box, with those of the positioned and transformed boxes
@@ -35693,7 +36340,8 @@ layersin(b: ref Box, x, y: int, acc: Rect): Rect
 transformed(k: ref Box, x, y: int): Rect
 {
 	r := Rect((x + k.x, y + k.y), (x + k.x + k.w, y + k.y + k.h));
-	m := shape->transform(k.st.tfs, real k.w, real k.h, real r.min.x + k.st.tox.resolve(real k.w), real r.min.y + k.st.toy.resolve(real k.h), k.st.toz);
+	(ox, oy) := (real r.min.x + k.st.tox.resolve(real k.w), real r.min.y + k.st.toy.resolve(real k.h));
+	m := shape->transform(moved(k, k.st.tfs, r, ox, oy), real k.w, real k.h, ox, oy, k.st.toz);
 	(x0, y0, x1, y1) := (1e9, 1e9, -1e9, -1e9);
 	for(i := 0; i < 4; i++) {
 		(px, py) := (real r.min.x, real r.min.y);
@@ -37196,7 +37844,11 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 				sih = ir(real siw / sratio);
 		}
 		if(siw > 0 && sih > 0)
-			img = svgraster(u, svg, siw, sih, b.st.dark);
+			{
+				svgzoom = b.st.zoom * layenv.dpr;
+				img = svgraster(u, svg, siw, sih, b.st.dark);
+				svgzoom = 1.0;
+			}
 	} else
 		img = urlimage(u, b.st);
 	if(img == nil)
@@ -39479,6 +40131,7 @@ clearbgimages()
 # SVG background images: their source, drawn again at each size they
 # are shown at rather than scaled (background-size-vector-*)
 bgsvgs: list of (string, array of byte);
+svgzoom := 1.0;	# device pixels to a CSS pixel of what the picture is drawn for
 svgrasters: list of (string, int, int, ref Image);
 
 setbgsvg(url: string, data: array of byte)
@@ -39552,6 +40205,18 @@ darksvg(data: array of byte): array of byte
 
 svgraster(url: string, data: array of byte, w, h, dark: int): ref Image
 {
+	if(svgzoom != 1.0 && strindex(s := string data, "non-scaling-stroke", 0) >= 0) {
+		# (what is not scaled is not by the drawing: the page's zoom
+		# is no part of it)
+		r := "";
+		at := 0;
+		for(i := strindex(s, "non-scaling-stroke", 0); i >= 0; i = strindex(s, "non-scaling-stroke", at)) {
+			r += s[at:i+18] + sys->sprint(" %g", svgzoom);
+			at = i + 18;
+		}
+		data = array of byte (r + s[at:]);
+		url = sys->sprint("\u0000stroke%g ", svgzoom) + url;
+	}
 	if(dark && (dd := darksvg(data)) != nil) {
 		data = dd;
 		url = "\u0000dark " + url;
@@ -39971,7 +40636,11 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		return;
 	if(!grad) {
 		if(svg != nil)
-			img = svgraster(u, svg, tw, th, b.st.dark);
+			{
+				svgzoom = b.st.zoom * layenv.dpr;
+				img = svgraster(u, svg, tw, th, b.st.dark);
+				svgzoom = 1.0;
+			}
 		else if(tw != img.r.dx() || th != img.r.dy())
 			img = scale(img, tw, th, b.st.imgrend);
 		if(img == nil)
@@ -41423,6 +42092,24 @@ paintbar(dst: ref Image, r: Rect, x0, x1: int, fill, line, edgec: int)
 # Chromium draws them, in its content box r.  They follow the line they
 # are in, so a vertical one is drawn along it and turned with it.
 # Returns 0 for any other box.
+# an audio element's controls, drawn as browsers draw them: a triangle
+# to play it, and how far it is through
+paintaudio(dst: ref Image, r: Rect)
+{
+	h := r.dy();
+	dst.fillpath(rrect(r, h/2, h/2, h/2, h/2), ~0, colorimg(int 16rF1F3F4FF), (0, 0));
+	(x, y) := (r.min.x + h/2, r.min.y + h/2);
+	k := h/8;
+	if(k < 1)
+		return;
+	ink := colorimg(int 16r202124FF);
+	dst.fillpoly(array[] of {Point(x, y - k), Point(x + k + k/2, y), Point(x, y + k)}, ~0, ink, (0, 0));
+	x += h;
+	e := r.max.x - h;
+	if(e > x)
+		dst.draw(Rect((x, y - max(h/30, 1)), (e, y + max(h/30, 1))), colorimg(int 16rBDC1C6FF), nil, (0, 0));
+}
+
 paintwidget(dst: ref Image, b: ref Box, r: Rect): int
 {
 	if(b.node <= 0 || curdoc == nil || curdoc.nodes[b.node].ns != Dom->HTML)
@@ -41432,6 +42119,10 @@ paintwidget(dst: ref Image, b: ref Box, r: Rect): int
 	case curdoc.nodes[b.node].tag {
 	Dom->Tinput =>	;
 	Dom->Tmeter =>	kind = "meter";
+	Dom->Taudio =>
+		if(rectok(r))
+			paintaudio(dst, r);
+		return 1;
 	Dom->Tprogress =>	kind = "progress";
 	* =>	return 0;
 	}
@@ -41763,6 +42454,8 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 				t = t[0:k] + e;
 			} else if((sc := scrolledof(b)) != nil)
 				x -= sc.x;	# (a text field scrolled by a script)
+			if(b.node != 0 && istag(b, Dom->Tinput) && textfield(curdoc, b.node))
+				x += fieldstart(b, real cr.dx() - f.width(t), cr.dx());
 			f.draw(dst, Point(x, y), t, colorimg(c), 0);
 			(sn, sb, se) := selvalue;
 			if(sn != 0 && sn == b.node && !textmask && b.hint == 0) {
@@ -41780,6 +42473,29 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			dst.clipr = oc;
 		}
 	}
+}
+
+# where a text field's text begins in its content box: free is the room
+# it leaves of w
+fieldstart(b: ref Box, free: real, w: int): int
+{
+	st := b.st;
+	in := st.indent.resolve(real w);
+	free -= in;
+	a := st.align;
+	if(a == Style->Aleft || a == Style->Astart && !st.dirrtl || a == Style->Aend && st.dirrtl || a == Style->Ajustify || free <= 0.0 && !st.dirrtl) {
+		if(st.dirrtl)
+			in = 0.0;
+		return ir(in);
+	}
+	if(a == Style->Acenter) {
+		if(st.dirrtl)
+			return ir(free / 2.0);
+		return ir(in + free / 2.0);
+	}
+	if(st.dirrtl)
+		return ir(free);
+	return ir(in + free);
 }
 
 # How far past its content box, each side, an inline <svg> is drawn:
@@ -42974,9 +43690,14 @@ hlstyle(st: ref St, nm: string): ref St
 		st = st.vis;
 	if(nm == "selection")
 		return st.selst;
+	any: ref St;
 	for(l := st.hls; l != nil; l = tl l)
 		if((hd l).t0 == nm)
 			return (hd l).t1;
+		else if(any == nil && (hd l).t0 == "highlight(*)")
+			any = (hd l).t1;
+	if(any != nil && nm[0] == 'h')
+		return any;
 	return nil;
 }
 
@@ -44866,8 +45587,8 @@ fgshort(g: ref Fg, d: int)
 # may k not be broken at all (§4.4: monolithic)?
 fgmono(k: ref Box): int
 {
-	if(k.kind == Kreplaced || k.inl || isscroller(k) || k.st.contain & Style->CTsize)
-		return 1;
+	if(k.kind == Kreplaced || k.inl || isscroller(k) && pagehs == nil || k.st.contain & Style->CTsize)
+		return 1;	# (on paper nothing scrolls: block-page-break-inside-avoid-7-print)
 	if(fslegs != nil && k.parent != nil && (fl := fslegof(k.parent)) != nil && fl.leg == k)
 		return 1;	# (a fieldset's legend: fieldset-004)
 	return k.kind == Kblock && k.st.wbox & Style->WBbox && clampof(k) != 0;
@@ -44912,6 +45633,15 @@ fgkids(p: ref Box): array of ref Box
 }
 
 # is a break forced before k, or before its first child (§3.1: it propagates)?
+# is a page forced to begin with b's child i?
+pagebreak(b: ref Box, i: int): int
+{
+	for(j := i - 1; j >= 0; j--)
+		if(fgflow(b.kids[j]))
+			return fgbefore(b.kids[i]) || fgaftr(b.kids[j]);
+	return 0;
+}
+
 fgbefore(k: ref Box): int
 {
 	return fgedge(k, 0) & 1;
@@ -44964,6 +45694,30 @@ fgneed(g: ref Fg, k: ref Box): int
 	return n;
 }
 
+# has k a <br> that clears floats?
+brclears(k: ref Box): int
+{
+	for(i := 0; i < len k.kids; i++)
+		if(k.kids[i].kind == Kbr && k.kids[i].st.clear != Style->Cnone)
+			return 1;
+	return 0;
+}
+
+# how far down k the first break forced in it is, or its height
+fguntil(k: ref Box): int
+{
+	if(fgmono(k) || k.kind == Kflex || k.kind == Kgrid || k.kind == Krow || len k.lines > 0)
+		return k.h;
+	a := fgkids(k);
+	for(i := 0; i < len a; i++) {
+		if(i > 0 && (fgbefore(a[i]) || fgaftr(a[i-1])))
+			return a[i-1].y + a[i-1].h;
+		if((h := fguntil(a[i])) < a[i].h)
+			return a[i].y + h;
+	}
+	return k.h;
+}
+
 fgneed1(g: ref Fg, k: ref Box): int
 {
 	if(k.st.colspan && g.mc != nil && spans(k, g.mc))
@@ -44971,7 +45725,7 @@ fgneed1(g: ref Fg, k: ref Box): int
 	if(fgmono(k))
 		return k.h;
 	if(k.st.brkavoid)
-		return k.h;	# (one taller than a column begins at a column's start all the same)
+		return fguntil(k);	# (one taller than a column begins at a column's start all the same)
 	if((n := len k.lines) > 0) {
 		(o, widows) := linesapart(g, k);
 		if(o > n)
@@ -44980,6 +45734,9 @@ fgneed1(g: ref Fg, k: ref Box): int
 			o = n;
 		if(g.loose)
 			o = 1;
+		for(i := 1; i < o && brclears(k); i++)
+			if(k.lines[i].y > k.lines[i-1].y + k.lines[i-1].h)
+				o = i;	# (nor kept across clearance: float-with-large-margin-bottom-cross-page-001-print)
 		while(o > 1 && k.lines[o-1].y + k.lines[o-1].h > max(g.h, g.skh))
 			o--;
 		if(k.lines[0].y > k.bt + k.pt)
@@ -45265,6 +46022,8 @@ fgposd(g: ref Fg, l: ref L, b: ref Box, oy, dh: int)
 	kn := g.kn;
 	for(pl := b.pos; pl != nil; pl = tl pl) {
 		k := hd pl;
+		if(k.st.position == Style->Pfixed && ispages(g) && b == g.mc)
+			continue;	# (on each page)
 		if(b.kind == Kgrid && kn != nil && absareas != nil && inarea(kn, k, dh))
 			;	# (with the rows it is in: grid-item-oof-007)
 		else if(k.st.top.kind == Style->Lauto && k.st.bottom.kind != Style->Lauto)
@@ -45314,6 +46073,12 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 {
 	forget(b);
 	b.fcol = 0;
+	if(b.h > g.h && ispages(g) && fgmono(b)) {
+		# taller than a page: on as many as it takes, cut where
+		# they end (css-page/monolithic-overflow-001)
+		fgput(g, oy, oy + b.h);
+		return;
+	}
 	if(fgmono(b)) {
 		if(g.span == nil)
 			g.tall = max(g.tall, b.h);
@@ -45472,7 +46237,8 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 		if(d > 0 && b.st.maxheight.kind == Style->Lpx && b.st.maxheight.pct == 0.0)
 			b.h = max(oh, min(b.h, clamph(b, b.h, -1)));	# (grown no further than its max-height)
 	}
-	b.inend += d;
+	if(!isrowgroup(b))	# (which has none: it would be added to at each breaking)
+		b.inend += d;
 	if(b.h > e) {
 		# its last child's margin does not go past the column's end,
 		# and its bottom padding and border stay whole
@@ -45909,16 +46675,34 @@ fgfloat(g: ref Fg, l: ref L, k: ref Box, oy, d: int)
 	g.tail = 0;
 	need := k.mt + fgneed(g, k);
 	if(fgmono(k) || k.st.brkavoid) {
-		need += k.mb;
+		if(!ispages(g) || k.st.brkavoid)	# (a page is not made for a margin: float-with-large-margin-bottom-cross-page-001-print)
+			need += k.mb;
 		if(g.span == nil)
 			g.tall = max(g.tall, need);
 	}
 	n := fgfit(g, y, need);
-	if(n == y && k.mb > 0 && (n1 := fgnext(g, y)) >= y + k.mt + k.h && n1 < y + k.mt + k.h + k.mb && g.span == nil)
+	if(n == y && k.mb > 0 && !ispages(g) && (n1 := fgnext(g, y)) >= y + k.mt + k.h && n1 < y + k.mt + k.h + k.mb && g.span == nil)
 		n = fgfit(g, y, k.mt + k.h + k.mb);	# all of it but its margin fits: float-014
 	if(fgbefore(k) && g.last >= 0)
 		n = fgnext(g, y);
 	k.y += n - y0;
+	if(n != y0 && g.span == nil && g.fl != nil && (p := k.parent) != nil && p.kind != Kinline) {
+		# beside a float the break has left behind: at its own edge
+		# (fixedpos-011-print's reference)
+		dx := p.bl + p.pl + k.ml - (k.x - relx);
+		if(k.st.float == Style->Fright)
+			dx = p.w - p.br - p.pr - k.mr - k.w - (k.x - relx);
+		if(dx < 0 == (k.st.float == Style->Fleft) && dx != 0) {
+			free := 1;
+			for(f := g.fl; f != nil; f = tl f)
+				if((hd f).top < n + k.mt + k.h + k.mb && (hd f).end > n)
+					free = 0;
+			if(free) {
+				k.x += dx;
+				(x, x1) = (x + dx, x1 + dx);
+			}
+		}
+	}
 	g.dk = n - y0;
 	g.par++;
 	fgwalk(g, l, k, oy + k.y - rel);
@@ -46238,8 +47022,11 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 				if(y == end && empty)
 					y = fgnext(g, y);	# (a column with an empty box in it alone)
 				y += max(0, msum(topmargin(k, cw)));
+				if(ispages(g))
+					fgput(g, y, y);	# (a page with nothing on it is one: zero-height-page-break-001-print)
 			} else {
-				if(y > end && k.st.clear == Style->Cnone && (m := fgafter(g, end)) <= y)
+				if(y > end && k.st.clear == Style->Cnone && (m := fgafter(g, end)) <= y &&
+				   !(ispages(g) && m == end && g.on > fgcol(g, end)))	# (a page begun by a break forced in the box before: details-page-break-after-2-print)
 					y = m;	# the margins between them end with the column (§5.2)
 				if(fgkeep(prev, k)) {
 					# orphans rather than a break here
@@ -46251,7 +47038,8 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 				} else
 					y = fgfit(g, y, lead + fgchain(g, a, n) + fgend(g, k));
 			}
-		} else if(g.span == nil && prev == nil && k.mt > 0 && k.st.clear == Style->Cnone && y > end && y <= end + k.mt && fgafter(g, end) < y)
+		} else if(g.span == nil && prev == nil && k.mt > 0 && k.st.clear == Style->Cnone && y > end && y <= end + k.mt && fgafter(g, end) < y &&
+			!(isbfc(b) && fgcol(g, oy) > 0 && fgat(g, oy) && fgcol(g, end) == fgcol(g, oy)))	# (all of the box in this column: the margin is within it)
 			y = fgafter(g, end);	# (its margin ends with the column: flex-container-fragmentation-006)
 		else if(g.span == nil && !(fgfixend > oy && fgfixend <= fgnext(g, oy) && y <= end + k.mt))
 			y = fgfit(g, y, lead + fgneed(g, k) + fgend(g, k));
@@ -46830,7 +47618,9 @@ fglines(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			h -= ts[i];
 		} else
 			starts[i] = 0;
-		if(y + h - te[i] > (e = fgnext(g, y))) {
+		if(y + h - te[i] > (e = fgnext(g, y)) && ispages(g))
+			s = i + 1;	# (cut where its page ends: monolithic-overflow-024-print)
+		else if(y + h - te[i] > e) {
 			ln.fcol = fgcol(g, y) + 1;
 			(g.ovy, g.ovend) = (y + h - te[i], e);
 			d -= y + h - e;	# what follows goes in the next column
@@ -47062,7 +47852,12 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 	rtop := at;	# where the rows of columns begin: each ch0 high, rg apart
 	pmb := 0;
 	per := ch0 + rg + (ch0 + rg == 0);
-	for(;;) {
+	pages := pagehs != nil && b.parent == nil && og == nil;
+	if(pages) {
+		(f, rows, c0, at, h) = pagerows(l, b, mc);
+		lim = h;
+	}
+	for(; !pages; ) {
 		cap := lim;
 		o := 0;
 		if(ch > 0) {
@@ -47287,7 +48082,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		colh = max(min(colh, ch0), ch0 - (at - rtop) % (ch0 + rg + (ch0 + rg == 0)));
 	else if(rows != nil && f.n <= c0 && ch > 0 && (hd rows).span == nil)
 		at = (hd rows).at + (hd rows).h;	# (no gap after the last)
-	if(mc.fixh && f.n > c0 && ch < 0) {
+	if((mc.fixh || pages) && f.n > c0 && ch < 0) {
 		colh = max(colh, lim);	# (its rules as long)
 		if(og != nil && og.h < Fgfree)
 			colh = min(colh, max(1, fgnext(og, oy + at) - oy - at));

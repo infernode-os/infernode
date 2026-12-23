@@ -730,7 +730,7 @@ picsome(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 			pic = page->picture(u, data, ctype, err);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil);
 		}
 		pics = pic :: pics;
 	}
@@ -829,7 +829,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 					u, t1-t0, sys->millisec()-t1, len data, ctype);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil);
 		}
 		res <-= pic;
 	* =>
@@ -4062,9 +4062,14 @@ grants(url: string): list of (string, string, int)
 	(ok, nil) := sys->stat(Page->WEBFS);
 	if(ok >= 0)
 		g = (Page->WEBFS, Page->WEBFS, 1) :: g;
-	(ok, nil) = sys->stat("/lib/js");
-	if(ok >= 0)
-		g = ("/lib/js", "/lib/js", 0) :: g;
+	# to read: the scripts' own library, and what a layout reads, which
+	# a script asking for a width has made in its name space (a face
+	# that cannot be read there is stood in for from then on)
+	for(l := "/lib/js" :: "/fonts" :: "/lib/web" :: nil; l != nil; l = tl l) {
+		(ok, nil) = sys->stat(hd l);
+		if(ok >= 0)
+			g = (hd l, hd l, 0) :: g;
+	}
 	if((sd := storedir(url)) != nil)
 		g = ("/mnt/store", sd, 1) :: g;
 	if(lower(scheme(url)) == "file") {
@@ -5121,7 +5126,10 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string): string
 			if(v < 0)
 				v = 0;
 		}
-		return cssom->length(real v);
+		f := 0.0;
+		if(prop == "width" && v > 0 && v < b.w + 1 && b.orth == nil && st.wmode == Style->WMhtb && !b.st.xposed)
+			f = layout->widthfrac(b);	# (a script that sets it again has what it had: compute-kind-widget-no-fallback-props-001)
+		return cssom->length(real v + f);
 	"margin-top" =>	return cssom->length(real b.mt);
 	"margin-right" =>	return cssom->length(real b.mr);
 	"margin-bottom" =>	return cssom->length(real b.mb);

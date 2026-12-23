@@ -84,6 +84,7 @@ SEG_LINETO:	con 1;
 SEG_CUBICTO:	con 2;
 SEG_QUADTO:	con 3;
 SEG_CLOSE:	con 4;
+SEG_PART:	con 5;	# a SEG_CUBICTO, more of the same command's to come: no vertex for a marker
 
 # Path segment
 Segment: adt {
@@ -116,6 +117,19 @@ Style: adt {
 	anchor:	int;	# text-anchor: 0 start, 1 middle, 2 end
 	hidden:	int;	# visibility: not visible (inherited)
 	nonscale:	real;	# vector-effect: non-scaling-stroke: the canvas's pixels to a user unit of the stroke's, else 0
+	dash:	array of real;	# stroke-dasharray, an even count; nil for a solid line (inherited)
+	dashoff:	real;
+	markers:	array of string;	# the ids of marker-start, marker-mid and marker-end's; nil for none (inherited)
+	order:	string;	# paint-order: "fsm", the fill, the stroke and the markers (inherited)
+	fctx, sctx:	ref Context;	# its fill or stroke is that of the element whose marker this is in
+};
+
+# the element a marker is drawn for: what context-fill and
+# context-stroke are, and where its gradients are measured
+Context: adt {
+	style:	ref Style;
+	box:	array of real;
+	xform:	ref Matrix;
 };
 
 Fsans, Fserif, Fmono: con iota;
@@ -156,6 +170,7 @@ Canvas: adt {
 	viewbox_y:	real;
 	viewbox_w:	real;
 	viewbox_h:	real;
+	blank:	int;	# its viewBox has no area
 	defs:		list of ref Gradient;
 	transform:	ref Matrix;
 	ids:		list of ref Idref;	# every element with an id, where it is
@@ -265,6 +280,8 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 		Tag =>
 			if(t.name == "svg") {
 				canvas = new_canvas(t.attrs);
+				if(canvas.blank)
+					return (canvas, "");
 				curparser = parser;
 				rules = nil;
 				nrules = 0;
@@ -311,6 +328,7 @@ new_canvas(attrs: Attributes): ref Canvas
 	height := rootlen(attrs.get("height"), real DEFAULT_HEIGHT);
 
 	c := ref Canvas;
+	c.blank = 0;
 	# Limbo's conversion rounds: adding 0.5 first made an 8 by 8 SVG 9 by 9
 	c.width = int width;
 	c.height = int height;
@@ -344,7 +362,11 @@ new_canvas(attrs: Attributes): ref Canvas
 		vb = attrs.get("viewbox");
 	if(vb != nil) {
 		parts := split_whitespace_comma(vb);
-		if(len parts >= 4) {
+		if(len parts >= 4 && (real parts[2] < 0.0 || real parts[3] < 0.0))
+			;	# (an error: as if there were none)
+		else if(len parts >= 4 && (real parts[2] == 0.0 || real parts[3] == 0.0))
+			c.blank = 1;	# (SVG 2 §8.6: nothing is drawn)
+		else if(len parts >= 4) {
 			c.viewbox_x = real parts[0];
 			c.viewbox_y = real parts[1];
 			c.viewbox_w = real parts[2];
@@ -688,8 +710,8 @@ render_image(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: re
 	h = trim(h);
 	if(len h < 5 || lower(h[0:5]) != "data:" || refdepth >= MAXREFDEPTH || style.opacity <= 0.0 || style.hidden)
 		return;
-	if(attrs.get("data-svg") != nil && (doc := svgdata(h)) != nil) {
-		render_document(canvas, doc, attrs, xform);
+	if((doc := svgdata(h)) != nil) {
+		drawdocument(canvas, doc, attrs, xform, style);
 		return;
 	}
 	img := dataimage(h);
@@ -809,6 +831,87 @@ svgdata(u: string): array of byte
 	if(i == len u || len u > MAXDATAIMAGE || !contains(lower(u[5:i]), "svg"))
 		return nil;
 	return dataof(u, i, contains(lower(u[5:i]), ";base64"));
+}
+
+# the size an svg document says it has: 300 by 150 for what it does not,
+# but for its viewBox's ratio
+docsize(doc: array of byte): (real, real)
+{
+	(w, h) := (300.0, 150.0);
+	(parser, nil) := xml->fopen(bufio->aopen(doc), "svg", nil, nil);
+	if(parser == nil)
+		return (w, h);
+	for(;;) {
+		item := parser.next();
+		if(item == nil)
+			break;
+		pick t := item {
+		Tag =>
+			if(t.name != "svg")
+				continue;
+			(iw, ih) := (rootlen(t.attrs.get("width"), 0.0), rootlen(t.attrs.get("height"), 0.0));
+			ratio := 0.0;
+			if(len (v := split_whitespace_comma(t.attrs.get("viewBox"))) >= 4 && real v[2] > 0.0 && real v[3] > 0.0)
+				ratio = real v[2] / real v[3];
+			if(iw > 0.0 && ih > 0.0)
+				return (iw, ih);
+			if(iw > 0.0)
+				(w, h) = (iw, h);
+			else if(ih > 0.0)
+				h = ih;
+			if(ratio > 0.0)
+				if(ih > 0.0)
+					w = h * ratio;
+				else
+					h = w / ratio;
+			return (w, h);
+		}
+	}
+	return (w, h);
+}
+
+# an <image> that is an svg: its document in the box it gives, nothing of
+# it outside
+drawdocument(canvas: ref Canvas, doc: array of byte, attrs: Attributes, xform: ref Matrix, style: ref Style)
+{
+	(x, y, w, h) := (px(attrs.get("x"), 0.0), py(attrs.get("y"), 0.0), px(attrs.get("width"), -1.0), py(attrs.get("height"), -1.0));
+	if(w < 0.0 || h < 0.0) {
+		(dw, dh) := docsize(doc);
+		if(w < 0.0 && h < 0.0)
+			(w, h) = (dw, dh);
+		else if(w < 0.0)
+			w = h * dw / dh;
+		else
+			h = w * dh / dw;
+	}
+	if(w <= 0.0 || h <= 0.0)
+		return;
+	box := ref Segment(SEG_MOVETO, x, y, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x + w, y, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_LINETO, x + w, y + h, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x, y + h, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: nil;
+	(nil, r, ok) := bounds(canvas, box, xform, 0.0);
+	if(!ok)
+		return;
+	layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	mask := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+	if(layer == nil || mask == nil)
+		return;
+	saved := canvas.img;
+	canvas.img = layer;
+	oc := context;
+	context = nil;
+	render_document(canvas, doc, attrsof(array[] of {("x", sys->sprint("%g", x)), ("y", sys->sprint("%g", y)),
+		("width", sys->sprint("%g", w)), ("height", sys->sprint("%g", h)), ("preserveAspectRatio", attrs.get("preserveAspectRatio"))}), xform);
+	context = oc;
+	canvas.img = saved;
+	op := style.opacity;
+	if(op > 1.0)
+		op = 1.0;
+	g := int (op * 255.0);
+	if((grey := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, g << 24 | g << 16 | g << 8 | 16rFF)) == nil)
+		return;
+	mask.fillpath(topath(box, xform), ~0, grey, (0, 0));
+	saved.gendraw(r, layer, r.min, mask, r.min);
 }
 
 # Another document drawn in feImage's x, y, width and height: its
@@ -1440,6 +1543,17 @@ filterof(parser: ref Parser, canvas: ref Canvas, id: string): ref Svgfilter->Fil
 	rf := findid(canvas, id);
 	if(rf == nil || rf.name != "filter")
 		return nil;
+	# (one that takes another's: SVG 1.1's href, as browsers still have it)
+	h := rf.attrs.get("href");
+	if(h == nil)
+		h = rf.attrs.get("xlink:href");
+	if(h != nil && len h > 1 && h[0] == '#' && h[1:] != id && refdepth < MAXREFDEPTH) {
+		refdepth++;
+		f := filterof(parser, canvas, h[1:]);
+		refdepth--;
+		if(f != nil)
+			return f;
+	}
 	here := parser.mark();
 	parser.goto(rf.mark);
 	p := filterprim(parser, rf.name, rf.attrs, default_style(), rf.attrs.get("data-srgb") == nil, 0);
@@ -1857,6 +1971,12 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 	"svg" =>
 		# an svg inside: a viewport of its own at x, y, its viewBox
 		# fitted into it (SVG 2 §8.2, §8.7); sprite sheets are made of them
+		if(len (vbp := split_whitespace_comma(attrs.get("viewBox"))) >= 4 && real vbp[2] >= 0.0 && real vbp[3] >= 0.0 && (real vbp[2] == 0.0 || real vbp[3] == 0.0)) {
+			parser.down();
+			skip_element(parser);
+			parser.up();
+			return;
+		}
 		parser.down();
 		render_children(parser, canvas, matrix_multiply(xform, nested_viewport(attrs)), style);
 		parser.up();
@@ -1924,7 +2044,23 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		parser.down();
 		skip_element(parser);
 		parser.up();
-	"switch" or "clipPath" or "mask" or
+	"switch" =>
+		# the first of its children that is for us (SVG 2 §5.9)
+		parser.down();
+		for(;;) {
+			item := parser.next();
+			if(item == nil)
+				break;
+			pick t := item {
+			Tag =>
+				if(!paints(t.name) || !spoken(t.attrs))
+					continue;
+				render_element(parser, canvas, t.name, t.attrs, xform, style);
+				skip_element(parser);
+			}
+		}
+		parser.up();
+	"clipPath" or "mask" or
 	"symbol" or "marker" or "pattern" or "filter" or
 	"title" or "desc" or "metadata" =>
 		# Skip unsupported or non-visual elements
@@ -1937,6 +2073,19 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		render_children(parser, canvas, xform, style);
 		parser.up();
 	}
+}
+
+# whether an element's systemLanguage, if it has one, is ours
+spoken(attrs: Attributes): int
+{
+	v := attrs.get("systemLanguage");
+	if(v == nil)
+		return 1;
+	(nil, l) := sys->tokenize(v, ", \t\r\n");
+	for(; l != nil; l = tl l)
+		if((w := lower(hd l)) == "en" || len w > 3 && w[0:3] == "en-")
+			return 1;
+	return 0;
 }
 
 # the transform into a nested svg's user space: to its x, y, then its
@@ -2066,8 +2215,8 @@ parse_defs(parser: ref Parser, canvas: ref Canvas)
 gradattrs(grad: ref Gradient, attrs: Attributes)
 {
 	grad.id = attrs.get("id");
-	if((h := attrs.get("xlink:href")) == nil)
-		h = attrs.get("href");
+	if((h := attrs.get("href")) == nil)
+		h = attrs.get("xlink:href");
 	if(h != nil && len h > 1 && h[0] == '#')
 		grad.href = h[1:];
 	grad.x2 = 1.0;
@@ -2236,8 +2385,7 @@ render_rect(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref
 	}
 
 	path := reverse_segments(segs);
-	fill_path(canvas, path, xform, style);
-	stroke_path(canvas, path, xform, style);
+	draw_shape(canvas, path, xform, style, attrs, 0);
 }
 
 render_circle(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
@@ -2249,8 +2397,7 @@ render_circle(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: r
 		return;
 
 	path := make_ellipse_path(cx, cy, r, r);
-	fill_path(canvas, path, xform, style);
-	stroke_path(canvas, path, xform, style);
+	draw_shape(canvas, path, xform, style, attrs, 0);
 }
 
 render_ellipse(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
@@ -2263,8 +2410,7 @@ render_ellipse(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: 
 		return;
 
 	path := make_ellipse_path(cx, cy, rx, ry);
-	fill_path(canvas, path, xform, style);
-	stroke_path(canvas, path, xform, style);
+	draw_shape(canvas, path, xform, style, attrs, 0);
 }
 
 make_ellipse_path(cx, cy, rx, ry: real): list of ref Segment
@@ -2293,7 +2439,7 @@ render_line(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref
 
 	segs := ref Segment(SEG_MOVETO, x1, y1, 0.0, 0.0, 0.0, 0.0) ::
 		ref Segment(SEG_LINETO, x2, y2, 0.0, 0.0, 0.0, 0.0) :: nil;
-	stroke_path(canvas, segs, xform, style);
+	draw_shape(canvas, segs, xform, style, attrs, 1);
 }
 
 render_polyline(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style, closed: int)
@@ -2314,9 +2460,7 @@ render_polyline(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style:
 		segs = ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: segs;
 
 	path := reverse_segments(segs);
-	if(closed)
-		fill_path(canvas, path, xform, style);
-	stroke_path(canvas, path, xform, style);
+	draw_shape(canvas, path, xform, style, attrs, 1);
 }
 
 render_path(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
@@ -2329,8 +2473,7 @@ render_path(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref
 	if(path == nil)
 		return;
 
-	fill_path(canvas, path, xform, style);
-	stroke_path(canvas, path, xform, style);
+	draw_shape(canvas, path, xform, style, attrs, 1);
 }
 
 render_text(parser: ref Parser, canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
@@ -2653,8 +2796,11 @@ parse_path_data(d: string): list of ref Segment
 				if(cmd == 'a') { x += cx; y += cy; }
 				# Convert arc to cubic beziers
 				arc_segs := arc_to_cubics(cx, cy, arx, ary, angle, int large_arc, int sweep, x, y);
-				for(as := arc_segs; as != nil; as = tl as)
+				for(as := arc_segs; as != nil; as = tl as) {
+					if(tl as != nil)
+						(hd as).stype = SEG_PART;
 					segs = hd as :: segs;
+				}
 				cx = x; cy = y;
 			}
 		'Z' or 'z' =>
@@ -2734,7 +2880,7 @@ topath(path: list of ref Segment, m: ref Matrix): ref Path
 		SEG_LINETO =>
 			(x, y) := transform_point(m, seg.x1, seg.y1);
 			p.lineto(x, y);
-		SEG_CUBICTO =>
+		SEG_CUBICTO or SEG_PART =>
 			(x1, y1) := transform_point(m, seg.x1, seg.y1);
 			(x2, y2) := transform_point(m, seg.x2, seg.y2);
 			(x3, y3) := transform_point(m, seg.x3, seg.y3);
@@ -2866,6 +3012,401 @@ fill_path_color(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix
 	canvas.img.fillpath(topath(path, xform), rule, src, (0, 0));
 }
 
+pathscale := 1.0;	# user units to one of the shape's pathLength
+context: ref Context;	# what the marker being drawn is of
+
+# a shape's fill, stroke and markers, in the order its paint-order gives
+draw_shape(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style, attrs: Attributes, marked: int)
+{
+	pathscale = 1.0;
+	if(style.dash != nil && (pl := parse_length(attrs.get("pathLength"), 0.0)) > 0.0 && (l := pathlength(path)) > 0.0)
+		pathscale = l / pl;
+	for(i := 0; i < 3; i++)
+		case style.order[i] {
+		'f' =>
+			fill_path(canvas, path, xform, style);
+		's' =>
+			stroke_path(canvas, path, xform, style);
+		'm' =>
+			if(marked && style.markers != nil && !clipping && !style.hidden)
+				markers(canvas, path, xform, style);
+		}
+	pathscale = 1.0;
+}
+
+moved(path: list of ref Segment, m: ref Matrix): list of ref Segment
+{
+	r: list of ref Segment;
+	for(; path != nil; path = tl path) {
+		g := ref *hd path;
+		if(g.stype != SEG_CLOSE) {
+			(g.x1, g.y1) = transform_point(m, g.x1, g.y1);
+			(g.x2, g.y2) = transform_point(m, g.x2, g.y2);
+			(g.x3, g.y3) = transform_point(m, g.x3, g.y3);
+		}
+		r = g :: r;
+	}
+	return reverse_segments(r);
+}
+
+# a path as lines: each subpath's points, and whether it is closed;
+# scale is pixels to its unit
+Sub: adt {
+	p:	list of (real, real);	# last first
+	closed:	int;
+};
+
+flatten(path: list of ref Segment, scale: real): list of ref Sub
+{
+	l: list of ref Sub;
+	c: ref Sub;
+	(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+	for(; path != nil; path = tl path) {
+		g := hd path;
+		if(g.stype == SEG_MOVETO) {
+			(x, y, sx, sy) = (g.x1, g.y1, g.x1, g.y1);
+			c = ref Sub((x, y) :: nil, 0);
+			l = c :: l;
+			continue;
+		}
+		if(c == nil) {
+			c = ref Sub((x, y) :: nil, 0);
+			l = c :: l;
+		}
+		case g.stype {
+		SEG_LINETO =>
+			(x, y) = (g.x1, g.y1);
+			c.p = (x, y) :: c.p;
+		SEG_CUBICTO or SEG_PART or SEG_QUADTO =>
+			(ax, ay, bx, by, ex, ey) := (g.x1, g.y1, g.x2, g.y2, g.x3, g.y3);
+			if(g.stype == SEG_QUADTO) {
+				(ex, ey) = (g.x2, g.y2);
+				(bx, by) = (ex + (ax - ex)*2.0/3.0, ey + (ay - ey)*2.0/3.0);
+				(ax, ay) = (x + (ax - x)*2.0/3.0, y + (ay - y)*2.0/3.0);
+			}
+			n := int (hyp(ax - x, ay - y) + hyp(bx - ax, by - ay) + hyp(ex - bx, ey - by)) * int (scale + 1.0) / 2;
+			if(n < 8)
+				n = 8;
+			if(n > 200)
+				n = 200;
+			for(i := 1; i <= n; i++) {
+				t := real i / real n;
+				u := 1.0 - t;
+				(q0, q1, q2, q3) := (u*u*u, 3.0*u*u*t, 3.0*u*t*t, t*t*t);
+				c.p = (q0*x + q1*ax + q2*bx + q3*ex, q0*y + q1*ay + q2*by + q3*ey) :: c.p;
+			}
+			(x, y) = (ex, ey);
+		SEG_CLOSE =>
+			if(x != sx || y != sy)
+				c.p = (sx, sy) :: c.p;
+			c.closed = 1;
+			(x, y) = (sx, sy);
+			c = nil;
+		}
+	}
+	r: list of ref Sub;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+hyp(x, y: real): real
+{
+	return sqrt(x*x + y*y);
+}
+
+pathlength(path: list of ref Segment): real
+{
+	t := 0.0;
+	for(l := flatten(path, 4.0); l != nil; l = tl l)
+		for(p := (hd l).p; tl p != nil; p = tl p)
+			t += hyp((hd p).t0 - (hd tl p).t0, (hd p).t1 - (hd tl p).t1);
+	return t;
+}
+
+MAXDASHES: con 20000;
+
+# path cut into dash's dashes, each k times as long as it says
+dashed(path: list of ref Segment, dash: array of real, off, k, scale: real): list of ref Segment
+{
+	sum := 0.0;
+	for(i := 0; i < len dash; i++)
+		sum += dash[i] * k;
+	if(sum <= 0.0)
+		return path;
+	off *= k;
+	off -= sum * floor(off / sum);
+	first := 0;
+	while(off >= dash[first]*k && first < len dash - 1) {
+		off -= dash[first]*k;
+		first++;
+	}
+	r: list of ref Segment;
+	count := 0;
+	for(l := flatten(path, scale); l != nil; l = tl l) {
+		pts: list of (real, real);
+		for(p := (hd l).p; p != nil; p = tl p)
+			pts = hd p :: pts;
+		(x, y) := hd pts;
+		(d, left) := (first, dash[first]*k - off);
+		cuts: list of list of (real, real);	# the dashes, each its points last first
+		c: list of (real, real);
+		if((d & 1) == 0)
+			c = (x, y) :: nil;
+		for(pts = tl pts; pts != nil; pts = tl pts) {
+			(ex, ey) := hd pts;
+			w := hyp(ex - x, ey - y);
+			while(w > left) {
+				if(count++ > MAXDASHES)
+					return path;
+				t := left / w;
+				(x, y) = (x + (ex - x)*t, y + (ey - y)*t);
+				w -= left;
+				if((d & 1) == 0) {
+					cuts = ((x, y) :: c) :: cuts;
+					c = nil;
+				} else
+					c = (x, y) :: nil;
+				d = (d + 1) % len dash;
+				left = dash[d]*k;
+			}
+			left -= w;
+			(x, y) = (ex, ey);
+			if((d & 1) == 0)
+				c = (x, y) :: c;
+		}
+		if(c != nil && tl c != nil)
+			if((hd l).closed && (first & 1) == 0 && cuts != nil) {
+				# round the join: the last runs into the first
+				o: list of list of (real, real);
+				for(; tl cuts != nil; cuts = tl cuts)
+					o = hd cuts :: o;
+				f: list of (real, real);
+				for(q := hd cuts; q != nil; q = tl q)
+					f = hd q :: f;
+				for(f = tl f; f != nil; f = tl f)
+					c = hd f :: c;
+				cuts = c :: o;
+			} else
+				cuts = c :: cuts;
+		for(; cuts != nil; cuts = tl cuts) {
+			# (backwards: a dash is the same either way)
+			q := hd cuts;
+			r = ref Segment(SEG_MOVETO, (hd q).t0, (hd q).t1, 0.0, 0.0, 0.0, 0.0) :: r;
+			for(q = tl q; q != nil; q = tl q)
+				r = ref Segment(SEG_LINETO, (hd q).t0, (hd q).t1, 0.0, 0.0, 0.0, 0.0) :: r;
+		}
+	}
+	return reverse_segments(r);
+}
+
+# ==================== Markers (SVG 2 §13.7) ====================
+
+Vertex: adt {
+	x, y:	real;
+	in, out:	int;	# whether it has a way in and a way out, and what they are
+	ix, iy, ox, oy:	real;
+};
+
+direction(pts: array of (real, real)): (int, real, real)
+{
+	(x, y) := pts[0];
+	for(i := 1; i < len pts; i++) {
+		(ex, ey) := pts[i];
+		d := hyp(ex - x, ey - y);
+		if(d > 1e-9)
+			return (1, (ex - x)/d, (ey - y)/d);
+	}
+	return (0, 0.0, 0.0);
+}
+
+markers(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style)
+{
+	if(refdepth >= MAXREFDEPTH || curparser == nil)
+		return;
+	vl: list of ref Vertex;
+	v, start: ref Vertex;
+	n := 0;
+	(cx, cy, fresh) := (0.0, 0.0, 0);	# the pen, and whether v ended a subpath
+	for(l := path; l != nil; l = tl l) {
+		g := hd l;
+		if(g.stype == SEG_MOVETO || v == nil) {
+			v = ref Vertex(0.0, 0.0, 0, 0, 0.0, 0.0, 0.0, 0.0);
+			if(g.stype != SEG_CLOSE)
+				(v.x, v.y) = (g.x1, g.y1);
+			(cx, cy, fresh) = (v.x, v.y, 0);
+			start = v;
+			vl = v :: vl;
+			n++;
+			if(g.stype == SEG_MOVETO)
+				continue;
+		}
+		if(start == nil)
+			start = v;
+		w := ref Vertex(g.x1, g.y1, 0, 0, 0.0, 0.0, 0.0, 0.0);
+		pts: array of (real, real);
+		case g.stype {
+		SEG_LINETO =>
+			pts = array[] of {(cx, cy), (g.x1, g.y1)};
+		SEG_QUADTO =>
+			(w.x, w.y) = (g.x2, g.y2);
+			pts = array[] of {(cx, cy), (g.x1, g.y1), (g.x2, g.y2)};
+		SEG_CLOSE =>
+			(w.x, w.y) = (start.x, start.y);
+			pts = array[] of {(cx, cy), (w.x, w.y)};
+		* =>
+			(w.x, w.y) = (g.x3, g.y3);
+			pts = array[] of {(cx, cy), (g.x1, g.y1), (g.x2, g.y2), (g.x3, g.y3)};
+		}
+		(ok, dx, dy) := direction(pts);
+		if(ok && (!v.out || fresh))
+			(v.out, v.ox, v.oy, fresh) = (1, dx, dy, 0);
+		back := array[len pts] of (real, real);
+		for(i := 0; i < len pts; i++)
+			back[i] = pts[len pts - 1 - i];
+		(ok, dx, dy) = direction(back);
+		(w.in, w.ix, w.iy) = (ok, -dx, -dy);
+		if(!ok && v.in)
+			(w.in, w.ix, w.iy) = (1, v.ix, v.iy);
+		if(g.stype == SEG_CLOSE) {
+			if(w.in)
+				(start.in, start.ix, start.iy) = (1, w.ix, w.iy);
+			(w.out, w.ox, w.oy) = (start.out, start.ox, start.oy);
+			vl = w :: vl;
+			n++;
+			(v, start, fresh) = (w, nil, 1);
+		} else if(g.stype != SEG_PART) {	# (whose end is no vertex)
+			vl = w :: vl;
+			n++;
+			(v, fresh) = (w, 0);
+		}
+		(cx, cy) = (w.x, w.y);
+	}
+	bx: array of real;
+	(bx, nil, nil) = bounds(canvas, path, xform, 0.0);
+	octx := context;
+	context = ref Context(style, bx, xform);
+	a := array[n] of ref Vertex;
+	for(; vl != nil; vl = tl vl)
+		a[--n] = hd vl;
+	for(i := 0; i < len a; i++) {
+		if(i == 0 && style.markers[0] != nil)
+			marker(canvas, style.markers[0], a[i], 1, xform, style);
+		if(i > 0 && i < len a - 1 && style.markers[1] != nil)
+			marker(canvas, style.markers[1], a[i], 0, xform, style);
+		if(i == len a - 1 && style.markers[2] != nil)
+			marker(canvas, style.markers[2], a[i], 0, xform, style);
+	}
+	context = octx;
+}
+
+marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Matrix, style: ref Style)
+{
+	rf := findid(canvas, id);
+	if(rf == nil || rf.name != "marker")
+		return;
+	attrs := sheetattrs(rf.name, rf.attrs);
+	(mw, mh) := (px(attrs.get("markerWidth"), 3.0), py(attrs.get("markerHeight"), 3.0));
+	if(mw <= 0.0 || mh <= 0.0)
+		return;
+	ang := 0.0;
+	case o := trim(attrs.get("orient")) {
+	"auto" or "auto-start-reverse" =>
+		(x, y) := (v.ox, v.oy);
+		if(v.in && v.out) {
+			(x, y) = (v.ix + v.ox, v.iy + v.oy);
+			if(hyp(x, y) < 1e-6)
+				(x, y) = (-v.iy, v.ix);	# (straight back: square to it)
+		} else if(v.in)
+			(x, y) = (v.ix, v.iy);
+		if(x != 0.0 || y != 0.0)
+			ang = atan2(y, x);
+		if(start && o == "auto-start-reverse")
+			ang += 3.14159265358979;
+	* =>
+		k := len o;
+		while(k > 0 && (o[k-1] >= 'a' && o[k-1] <= 'z'))
+			k--;
+		ang = real o[0:k];
+		case o[k:] {
+		"rad" =>	;
+		"grad" =>	ang *= 3.14159265358979 / 200.0;
+		"turn" =>	ang *= 2.0 * 3.14159265358979;
+		* =>	ang *= 3.14159265358979 / 180.0;
+		}
+	}
+	k := style.stroke_width;
+	if(trim(attrs.get("markerUnits")) == "userSpaceOnUse")
+		k = 1.0;
+	if(k <= 0.0)
+		return;
+	(co, si) := (cos(ang), sin(ang));
+	if(ang == 0.0)
+		(co, si) = (1.0, 0.0);
+	m := matrix_multiply(xform, ref Matrix(k*co, -k*si, v.x, k*si, k*co, v.y));
+	(ow, oh) := (vbw, vbh);
+	vp := nested_viewport(attrsof(array[] of {("width", sys->sprint("%g", mw)), ("height", sys->sprint("%g", mh)),
+		("viewBox", attrs.get("viewBox")), ("preserveAspectRatio", attrs.get("preserveAspectRatio"))}));
+	(x0, y0, w0, h0) := (0.0, 0.0, mw, mh);
+	if(len (vb := split_whitespace_comma(attrs.get("viewBox"))) >= 4) {
+		(x0, y0, w0, h0) = (real vb[0], real vb[1], real vb[2], real vb[3]);
+		if(w0 <= 0.0 || h0 <= 0.0)
+			return;
+	}
+	(vbw, vbh) = (w0, h0);
+	(rx, ry) := transform_point(vp, refof(attrs.get("refX"), x0, w0, vbw), refof(attrs.get("refY"), y0, h0, vbh));
+	m = matrix_multiply(m, ref Matrix(1.0, 0.0, -rx, 0.0, 1.0, -ry));
+	mst := parse_style(attrs, default_style());
+	mst.opacity = style.opacity;
+	mst.markers = nil;
+	ov := attrs.get("overflow");
+	if((st := attrs.get("style")) != nil && (sv := extract_style_prop(st, "overflow")) != nil)
+		ov = sv;
+	saved := canvas.img;
+	layer: ref Image;
+	r := saved.r;
+	clip := ref Segment(SEG_MOVETO, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, mw, 0.0, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_LINETO, mw, mh, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, 0.0, mh, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: nil;
+	seen := 1;
+	if(trim(ov) != "visible" && trim(ov) != "auto") {
+		(nil, r, seen) = bounds(canvas, clip, m, 0.0);
+		if(seen && (layer = display.newimage(r, Draw->RGBA32, 0, Draw->Transparent)) != nil)
+			canvas.img = layer;
+	}
+	if(seen) {
+		here := curparser.mark();
+		refdepth++;
+		{
+			curparser.goto(rf.mark);
+			curparser.down();
+			render_children(curparser, canvas, matrix_multiply(m, vp), mst);
+			curparser.up();
+		} exception {
+		"*" =>
+			;
+		}
+		refdepth--;
+		curparser.goto(here);
+	}
+	(canvas.img, vbw, vbh) = (saved, ow, oh);
+	if(layer != nil && (mask := display.newimage(r, Draw->GREY8, 0, Draw->Black)) != nil) {
+		mask.fillpath(topath(clip, m), ~0, display.white, (0, 0));
+		saved.draw(r, layer, mask, r.min);
+	}
+}
+
+# refX or refY: a length, or a side or the middle of the viewBox
+refof(v: string, from, size, base: real): real
+{
+	case trim(v) {
+	"left" or "top" =>	return from;
+	"center" =>	return from + size/2.0;
+	"right" or "bottom" =>	return from + size;
+	}
+	return plen(v, 0.0, base);
+}
+
 # Stroke a path, the width scaled as the transform scales area
 stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style)
 {
@@ -2879,6 +3420,18 @@ stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, st
 		sw = style.stroke_width * style.nonscale;
 	if(sw <= 0.0)
 		return;
+	if(style.dash != nil) {
+		k := pathscale;
+		if(style.nonscale > 0.0 && style.strokeurl == nil) {
+			# (measured where it is seen, as its width is)
+			path = moved(path, xform);
+			xform = ref Matrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+			k = style.nonscale;
+		}
+		path = dashed(path, style.dash, style.dashoff, k, sqrt(det));
+		if(path == nil)
+			return;
+	}
 	if(style.strokeurl != nil && (g := gradient(canvas, style.strokeurl)) != nil) {
 		gradfill(canvas, path, xform, g, style.opacity*style.stroke_opacity, style, 1, sw);
 		return;
@@ -2977,7 +3530,7 @@ bounds(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, sw: rea
 		case sg.stype {
 		SEG_MOVETO or SEG_LINETO => n = 1;
 		SEG_QUADTO => n = 2;
-		SEG_CUBICTO => n = 3;
+		SEG_CUBICTO or SEG_PART => n = 3;
 		}
 		pts := array[] of {(sg.x1, sg.y1), (sg.x2, sg.y2), (sg.x3, sg.y3)};
 		for(k := 0; k < n; k++) {
@@ -3201,10 +3754,16 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 	(b, r, ok) := bounds(canvas, path, xform, sw);
 	if(!ok)
 		return;
+	x := style.fctx;
+	if(stroke)
+		x = style.sctx;
+	base := xform;
+	if(x != nil && x.box != nil)
+		(b, base) = (x.box, x.xform);
 	(bx0, by0, bx1, by1) := (b[0], b[1], b[2], b[3]);
 	# device pixel -> gradient space: the inverse of
 	# xform · (the bounding box, for objectBoundingBox) · gradientTransform
-	m := xform;
+	m := base;
 	if(!g.user) {
 		bw := bx1 - bx0;
 		bh := by1 - by0;
@@ -3491,7 +4050,9 @@ default_style(): ref Style
 		ref Color(0, 0, 0, 255),	# color: black
 		nil, nil,			# no paint servers
 		Fsans, 0, 0,			# text: sans, normal, start
-		0, 0.0
+		0, 0.0,
+		nil, 0.0, nil, "fsm",
+		nil, nil
 	);
 }
 
@@ -3515,7 +4076,9 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 		parent.bold,
 		parent.anchor,
 		parent.hidden,
-		0.0
+		0.0,
+		parent.dash, parent.dashoff, parent.markers, parent.order,
+		parent.fctx, parent.sctx
 	);
 
 	# the color property first: currentColor in a fill or stroke below,
@@ -3598,7 +4161,8 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	return s;
 }
 
-strokeprops := array[] of {"fill-rule", "stroke-linecap", "stroke-linejoin"};
+strokeprops := array[] of {"fill-rule", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "paint-order",
+	"marker", "marker-start", "marker-mid", "marker-end"};
 textprops := array[] of {"font-family", "font-weight", "text-anchor"};
 
 settextprop(s: ref Style, name, value: string)
@@ -3653,7 +4217,83 @@ setstrokeprop(s: ref Style, name, value: string)
 		"round" =>	s.join = Draw->Joinround;
 		"bevel" =>	s.join = Draw->Joinbevel;
 		}
+	"stroke-dasharray" =>
+		s.dash = dashes(value);
+	"stroke-dashoffset" =>
+		s.dashoff = pd(value, 0.0);
+	"paint-order" =>
+		o := "";
+		(nil, l) := sys->tokenize(value, " \t\r\n");
+		for(; l != nil; l = tl l)
+			case hd l {
+			"fill" =>	o += "f";
+			"stroke" =>	o += "s";
+			"markers" =>	o += "m";
+			}
+		for(i := 0; i < 3; i++)
+			if(!contains(o, "fsm"[i:i+1]))
+				o += "fsm"[i:i+1];
+		s.order = o;
+	"marker" or "marker-start" or "marker-mid" or "marker-end" =>
+		u := urlref(value);
+		if(u == nil && lower(trim(value)) != "none")
+			return;
+		m := array[3] of string;
+		if(s.markers != nil)
+			m[0:] = s.markers;
+		case name {
+		"marker" =>	m[0] = m[1] = m[2] = u;
+		"marker-start" =>	m[0] = u;
+		"marker-mid" =>	m[1] = u;
+		"marker-end" =>	m[2] = u;
+		}
+		s.markers = m;
 	}
+}
+
+# stroke-dasharray: lengths, twice over if there is an odd number of
+# them; nil for a solid line, as none, a negative one or all zeros are
+dashes(v: string): array of real
+{
+	l: list of real;
+	n := 0;
+	sum := 0.0;
+	for(i := 0; i < len v; ) {
+		if(v[i] == ' ' || v[i] == ',' || v[i] == '\t' || v[i] == '\n' || v[i] == '\r') {
+			i++;
+			continue;
+		}
+		deep := 0;
+		for(j := i; j < len v && (deep > 0 || v[j] != ' ' && v[j] != ',' && v[j] != '\t' && v[j] != '\n' && v[j] != '\r'); j++)
+			if(v[j] == '(')
+				deep++;
+			else if(v[j] == ')')
+				deep--;
+		w := v[i:j];
+		if(w[0] != 'c' && (w[0] < '0' || w[0] > '9') && w[0] != '.' && w[0] != '+' && w[0] != '-')
+			return nil;
+		x := pd(w, 0.0);
+		if(x < 0.0)
+			return nil;
+		l = x :: l;
+		sum += x;
+		n++;
+		i = j;
+	}
+	if(n == 0 || sum <= 0.0)
+		return nil;
+	a := array[n] of real;
+	for(i = n - 1; i >= 0; i--) {
+		a[i] = hd l;
+		l = tl l;
+	}
+	if(n & 1) {
+		b := array[2*n] of real;
+		b[0:] = a;
+		b[n:] = a;
+		a = b;
+	}
+	return a;
 }
 
 apply_css_style(s: ref Style, css: string)
@@ -3683,7 +4323,7 @@ apply_css_style(s: ref Style, css: string)
 			s.stroke_opacity = real value;
 		"font-size" =>
 			s.font_size = parse_length(value, s.font_size);
-		"fill-rule" or "stroke-linecap" or "stroke-linejoin" =>
+		* =>
 			setstrokeprop(s, name, value);
 		}
 	}
@@ -3697,7 +4337,16 @@ setpaint(s: ref Style, stroke: int, v: string)
 	v = trim(v);
 	u: string;
 	c: ref Color;
-	if(lower(v) == "none")
+	x: ref Context;
+	if((lower(v) == "context-fill" || lower(v) == "context-stroke") && context != nil) {
+		o := context.style;
+		if(lower(v) == "context-fill")
+			(c, u, x) = (o.fill, o.fillurl, o.fctx);
+		else
+			(c, u, x) = (o.stroke, o.strokeurl, o.sctx);
+		if(x == nil)
+			x = context;
+	} else if(lower(v) == "none" || lower(v) == "context-fill" || lower(v) == "context-stroke")
 		c = nil;
 	else if(len v > 4 && lower(v[0:4]) == "url(") {
 		e := 4;
@@ -3718,9 +4367,11 @@ setpaint(s: ref Style, stroke: int, v: string)
 	if(stroke) {
 		s.stroke = c;
 		s.strokeurl = u;
+		s.sctx = x;
 	} else {
 		s.fill = c;
 		s.fillurl = u;
+		s.fctx = x;
 	}
 }
 
@@ -4095,9 +4746,63 @@ plen(s: string, dflt, base: real): real
 {
 	if(s == nil || len s == 0)
 		return dflt;
+	if(len s > 5 && s[0:5] == "calc(")
+		return calcsum(s, 5, base).t0;
 	if(s[len s - 1] == '%')
 		return real s[0:len s - 1] * base / 100.0;
 	return parse_length(s, dflt);
+}
+
+# a calc()'s sum from i, and where it ends
+calcsum(s: string, i: int, base: real): (real, int)
+{
+	(v, j) := calcproduct(s, i, base);
+	for(;;) {
+		while(j < len s && s[j] == ' ')
+			j++;
+		if(j >= len s || s[j] != '+' && s[j] != '-')
+			return (v, j);
+		(w, e) := calcproduct(s, j + 1, base);
+		if(s[j] == '+')
+			v += w;
+		else
+			v -= w;
+		j = e;
+	}
+}
+
+calcproduct(s: string, i: int, base: real): (real, int)
+{
+	(v, j) := calcvalue(s, i, base);
+	for(;;) {
+		while(j < len s && s[j] == ' ')
+			j++;
+		if(j >= len s || s[j] != '*' && s[j] != '/')
+			return (v, j);
+		(w, e) := calcvalue(s, j + 1, base);
+		if(s[j] == '*')
+			v *= w;
+		else if(w != 0.0)
+			v /= w;
+		j = e;
+	}
+}
+
+calcvalue(s: string, i: int, base: real): (real, int)
+{
+	while(i < len s && s[i] == ' ')
+		i++;
+	if(i + 5 <= len s && s[i:i+5] == "calc(")
+		i += 4;
+	if(i < len s && s[i] == '(') {
+		(v, e) := calcsum(s, i + 1, base);
+		return (v, e + 1);
+	}
+	for(j := i; j < len s && (j == i && (s[j] == '-' || s[j] == '+') || s[j] >= '0' && s[j] <= '9' || s[j] == '.' || s[j] >= 'a' && s[j] <= 'z' || s[j] == '%'); j++)
+		;
+	if(j == i)
+		return (0.0, len s);	# (what it cannot read ends it)
+	return (plen(s[i:j], 0.0, base), j);
 }
 
 px(s: string, dflt: real): real

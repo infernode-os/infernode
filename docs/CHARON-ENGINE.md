@@ -219,7 +219,22 @@ transform is turned with the box (`xposetfs`).
 
 Not done: a box of a set height shown the right length beside each of
 several spanners in it, a fieldset's border held with its legend, content
-that goes on under a float in the next column, and pages (nothing prints).
+that goes on under a float in the next column.
+
+#### Pages
+
+A document set for paper is cut the same way, where pages end
+(`layout->paged` gives their heights), with what only paper has. `@page`
+rules (`Pagerule` in `style.b`) give each page's size, margins and margin
+boxes, by its name, its side and whether it is the first; `print.b` works
+them out and lays out each page's margin boxes, small documents of their
+own, with the page counters. Nothing scrolls on paper, so a scroller is
+cut as any box is, and a fixed box is on every page. Only
+`tests/charonbatch.b` asks for it yet (`-p`, for WPT's `-print` reftests):
+Charon's window has no Print.
+
+Not done: a table's header repeated over a row too tall for a page, pages
+of different widths by name, page contexts in vertical writing.
 
 ### What is positioned out of a vertical box
 
@@ -405,6 +420,15 @@ curve's normals (Borders 4 section 3.3). Shadows are a Gaussian, blurred
 once at the size that has every corner and stretched along the sides, and
 kept. Counter styles (`@counter-style`, `symbols()` and the predefined
 ones) are `counter.b`.
+
+**SVG's animation elements** (`set`, `animate`, `animateTransform`,
+`animateMotion`) are `smil.b`: each one's value at a moment, worked out
+from its own attributes and put on the element's before it is styled and
+drawn. A page with no script running is drawn as it is once they are over.
+
+**What a page's scripts can read.** A script that asks for a width has the
+layout made in its own name space, so that holds, read-only, what a layout
+reads: `/fonts` and `/lib/web`, beside `/lib/js` (`grants` in `browser.b`).
 
 **Rules in gaps** (CSS Gaps 1). A grid, a flex container or grid lanes
 whose style draws a rule has, once laid out, a `Gdec` (`layout.m`): the

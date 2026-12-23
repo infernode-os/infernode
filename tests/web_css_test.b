@@ -101,7 +101,7 @@ dumprules(rs: array of ref Rule, pfx: string): string
 testTokens(t: ref T)
 {
 	v := css->tokenize("a.b #id 12px 50% -3.5e1 url( x.png ) \"s\\\"q\" rgb(1 2 3) [x=y] U+26 @media <!-- -->");
-	t.assertseq(css->tostring(v), "a.b #id 12px 50% -35 url(x.png) \"s\"q\" rgb(1 2 3) [x=y] U+26 @media <!-- -->", "round trip");
+	t.assertseq(css->tostring(v), "a.b #id 12px 50% -35 url(x.png) \"s\\\"q\" rgb(1 2 3) [x=y] U+26 @media <!-- -->", "round trip");
 	v = css->tokenize("/* c */\\31 23 \\@x");
 	t.asserteq(v[0].kind, Css->Kident, "escaped ident");
 	t.assertseq(v[0].s, "123", "escape value");

@@ -624,7 +624,9 @@ dis/lib/web/hyphen.dis
 dis/lib/web/layout.dis
 dis/lib/web/originfs.dis
 dis/lib/web/page.dis
+dis/lib/web/print.dis
 dis/lib/web/shape.dis
+dis/lib/web/smil.dis
 dis/lib/web/style.dis
 dis/lib/web/wordbreak.dis
 dis/lib/webclient.dis

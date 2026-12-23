@@ -108,8 +108,52 @@ def fuzzyrange(spec):
     return md, tp
 
 
+def pageranges(path, ref):
+    """The pages of a print test, and of its reference, that are compared:
+    <meta name=reftest-pages content="[ref:]1,3-4">, as WPT has it (with
+    no name, the test's own); None: all."""
+    src = open(path, encoding='utf-8', errors='replace').read()
+    r = [None, None]
+    for tag in METARE.findall(src):
+        if (attr(NAMERE, tag) or '').lower() != 'reftest-pages':
+            continue
+        c = attr(CONTENTRE, tag) or ''
+        which = 0
+        if ':' in c:
+            name, c = c.rsplit(':', 1)
+            if ref.endswith(name):
+                which = 1
+            elif not path.endswith(name):
+                continue
+        out = set()
+        for p in c.split(','):
+            lo, dash, hi = p.strip().partition('-')
+            out.update(range(int(lo or 1), int(hi or (1000 if dash else lo)) + 1))
+        r[which] = out
+    return r
+
+
+def comparepages(a, b, fuzzy, wa, wb):
+    """compare, a page at a time."""
+    if wa:
+        a = [p for i, p in enumerate(a) if i + 1 in wa]
+    if wb:
+        b = [p for i, p in enumerate(b) if i + 1 in wb]
+    if len(a) != len(b):
+        return False, 255, -1
+    ok, mx, n = True, 0, 0
+    for p, q in zip(a, b):
+        o, m, k = compare(p, q, fuzzy)
+        if k < 0:
+            return False, 255, -1
+        ok, mx, n = ok and o, max(mx, m), n + k
+    return ok, mx, n
+
+
 def compare(a, b, fuzzy):
     """(ok, maxdiff, npixels)."""
+    if isinstance(a, list):
+        return comparepages(a, b, fuzzy, None, None)
     if a.shape != b.shape:
         return False, 255, -1
     d = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2)
@@ -143,6 +187,18 @@ def findtests(root, paths):
             if refs:
                 tests.append((f, refs, fuzzy, js))
     return tests
+
+
+PRINT = '#print'
+
+
+def isprint(t):
+    return re.search(r'-print(\.\w+)*\.\w+$', t) is not None
+
+
+def onhost(f):
+    """The file a page is: less its query, and the mark of one printed."""
+    return f.split('#print')[0].split('?')[0]
 
 
 # WPT's runner tells a reftest-wait page it has been drawn with a
@@ -506,7 +562,7 @@ def renderbatch(jobs, workdir, shard):
         lst = os.path.join(workdir, 'list.%d' % shard)
         with open(lst, 'w') as f:
             for u, o in todo:
-                f.write('%s %s%s\n' % (u, o, ' -s' if (u, o) in SCRIPTED else ''))
+                f.write('%s %s%s\n' % (u.split('#print')[0], o, (' -s' if (u, o) in SCRIPTED else ' -') + 'p' if u.endswith('#print') else ' -s' if (u, o) in SCRIPTED else ''))
         log = os.path.join(workdir, 'log.%d' % shard)
         cmd = ['setsid', '-w', emu(), '-c1', '-pheap=512m', '-pmain=512m', '-pimage=512m',
                '-r' + ROOT, '/dis/tests/charonbatch.dis', str(W), str(H), '/' + os.path.relpath(lst, ROOT)]
@@ -586,16 +642,18 @@ def main():
     # raw images (800x600x4 bytes each) before the next chunk.
     CHUNK = 200
     for c0 in range(0, len(tests), CHUNK):
-        chunk = tests[c0:c0+CHUNK]
+        # (a page printed is another than the same shown)
+        chunk = [(t + PRINT, [(k, r + PRINT) for k, r in refs], fz, js) if isprint(t) else (t, refs, fz, js)
+                 for t, refs, fz, js in tests[c0:c0+CHUNK]]
         pages = {}
         for t, refs, _, _ in chunk:
             for f in [t] + [r for _, r in refs]:
-                if f not in pages and os.path.exists(f.split('?')[0]):
+                if f not in pages and os.path.exists(onhost(f)):
                     pages[f] = '/' + os.path.relpath(os.path.join(out, 'img', '%05d.img' % len(pages)), ROOT)
         jobs = [(url(f), o) for f, o in pages.items()]
         if SCRIPTS:	# pages with scripts loaded with them run
             for f, o in pages.items():
-                if parse(f.split('?')[0])[2]:
+                if parse(onhost(f))[2]:
                     SCRIPTED.add((url(f), o))
         results = {}
         threads = []
@@ -616,6 +674,13 @@ def main():
                 if results.get(o) is None and os.path.exists(ROOT + o):
                     try:
                         img[f] = p9img.load(ROOT + o)
+                        if f.endswith(PRINT):	# a picture a page
+                            y, pl = 0, []
+                            for l in open(ROOT + o + '.pages'):
+                                w, h = map(int, l.split())
+                                pl.append(img[f][y:y+h, :w])
+                                y += h
+                            img[f] = pl
                     except Exception:
                         pass
             return img[f]
@@ -635,14 +700,17 @@ def main():
                     break
                 if kind == 'match' and matched:
                     continue
-                if not os.path.exists(r.split('?')[0]):	# (a reference may be asked for something: ?skew)
+                if not os.path.exists(onhost(r)):	# (a reference may be asked for something: ?skew)
                     status, detail = 'ERROR', 'missing reference ' + os.path.relpath(r, root)
                     break
                 ri = load(r)
                 if ri is None:
                     status, detail = 'ERROR', 'ref: ' + (results.get(pages.get(r)) or 'no image')
                     break
-                ok, mx, n = compare(ti, ri, fuzzy)
+                if t.endswith(PRINT):
+                    ok, mx, n = comparepages(ti, ri, fuzzy, *pageranges(onhost(t), onhost(r)))
+                else:
+                    ok, mx, n = compare(ti, ri, fuzzy)
                 if kind == 'mismatch':
                     if n == 0:
                         status, detail = 'FAIL', 'mismatch maxdiff=%d pixels=%d' % (mx, n)
@@ -655,11 +723,11 @@ def main():
                     matched = False
             if status == 'PASS' and matched is False:
                 status, detail = 'FAIL', miss
-            if status == 'PASS' and ti is not None and (ti == ti[0, 0]).all():
+            if status == 'PASS' and ti is not None and not isinstance(ti, list) and (ti == ti[0, 0]).all():
                 detail = 'blank'	# a pass that shows nothing proves little
             if js and not SCRIPTS:
                 status = 'NEEDSJS'	# a pass without the script would be luck'
-            rel = os.path.relpath(t, root)
+            rel = os.path.relpath(onhost(t), root)
             rows.append((status, rel, detail))
             if status in ('FAIL', 'ERROR') and len(fails) < a.keep:
                 k = len(fails)
@@ -671,8 +739,15 @@ def main():
                         continue
                     pn = 'png/%d-%d.png' % (k, j)
                     from PIL import Image
-                    pic = Image.fromarray(im)
-                    if not os.environ.get('WPTFULL'):	# (WPTFULL=1: at full size, to count pixels)
+                    if isinstance(im, list):	# its pages one under another
+                        pic = Image.new('RGB', (max(p.shape[1] for p in im), sum(p.shape[0] + 4 for p in im)), (128, 128, 128))
+                        y = 0
+                        for p in im:
+                            pic.paste(Image.fromarray(p.copy()), (0, y))
+                            y += p.shape[0] + 4
+                    else:
+                        pic = Image.fromarray(im)
+                    if not isinstance(im, list) and not os.environ.get('WPTFULL'):	# (WPTFULL=1: at full size, to count pixels)
                         pic = pic.resize((400, 300))
                     pic.save(os.path.join(out, pn), optimize=True)
                     names.append(pn)

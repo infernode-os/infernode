@@ -1283,7 +1283,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		} else if(pseudo == "highlight") {
 			# ::highlight(<name>) (Highlight API 1 §4.1)
 			args := trim(pseudoargs);
-			if(len args != 1 || args[0].kind != Kident)
+			if(len args != 1 || args[0].kind != Kident && !(args[0].kind == Kdelim && args[0].s == "*"))
 				return nil;
 			pseudo = "highlight(" + args[0].s + ")";
 		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
@@ -1647,7 +1647,7 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"active", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
 	"future", "host", "hover", "in-range", "indeterminate", "invalid",
@@ -1799,8 +1799,10 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		}
 	"host" or "host-context" =>
 		# :host(<compound>)
+		nsdepth++;
 		s.sub = parsesellist(trim(args), nil);
-		if(s.sub == nil)
+		nsdepth--;
+		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
 	"lang" or "dir" or "state" =>
 		if(len args == 0)
@@ -2088,7 +2090,7 @@ specificity(s: ref Sel): int
 					a += m >> 20;
 					b += (m >> 10) & Cmax;
 					c += m & Cmax;
-				"nth-child" or "nth-last-child" =>
+				"nth-child" or "nth-last-child" or "host" or "host-context" =>
 					b++;
 					m := maxspec(x.sub);
 					a += m >> 20;
@@ -2124,6 +2126,23 @@ maxspec(l: array of ref Sel): int
 
 # ---- serialization (for debugging and for style files) ----
 
+# a string as CSSOM writes one
+quoted(s: string): string
+{
+	r := "\"";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'"' or '\\' =>
+			r[len r] = '\\';
+			r[len r] = s[i];
+		1 to 31 or 127 =>
+			r += sys->sprint("\\%x ", s[i]);
+		* =>
+			r[len r] = s[i];
+		}
+	return r + "\"";
+}
+
 tostring(v: array of ref Tok): string
 {
 	r := "";
@@ -2139,7 +2158,7 @@ tostring(v: array of ref Tok): string
 		Khash =>
 			r += "#" + t.s;
 		Kstring or Kbadstring =>
-			r += "\"" + t.s + "\"";
+			r += quoted(t.s);
 		Kurl =>
 			r += "url(" + t.s + ")";
 		Knumber =>

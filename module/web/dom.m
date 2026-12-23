@@ -88,6 +88,11 @@ Dom: module
 		# at the end): their other children may match otherwise (+, ~,
 		# :nth-child, :last-child), which restyle knows whether rules ask
 		kids:	list of (int, int);
+		anims:	int;	# it has had an SVG animation element
+		# attributes an SVG's animations have changed: the node, the
+		# attribute, and whether the page gives it one and what: that
+		# is what setattr and delattr change, and own gives
+		under:	list of (int, string, int, string);
 
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
@@ -101,6 +106,8 @@ Dom: module
 		adopt:	fn(d: self ref Doc, root: int, sheets: array of string);
 		adoptedof:	fn(d: self ref Doc, root: int): array of string;
 
+		own:	fn(d: self ref Doc, n: int, name: string): (int, string);	# whether it has it, and its value, not as animated
+		overlay:	fn(d: self ref Doc, vals: list of (int, string, string));	# the attributes that are animated, and as what
 		attr:	fn(d: self ref Doc, n: int, name: string): string;	# "" if absent or empty: see hasattr
 		hasattr:	fn(d: self ref Doc, n: int, name: string): int;
 		root:	fn(d: self ref Doc): int;	# the html element

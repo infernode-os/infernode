@@ -4,6 +4,7 @@ implement Page;
 # A web page.  See module/web/page.m.
 #
 
+include "bidi.m";
 include "sys.m";
 	sys: Sys;
 include "draw.m";
@@ -50,6 +51,8 @@ include "plumbmsg.m";
 	Msg: import plumbmsg;
 include "publicnet.m";
 	publicnet: Publicnet;
+include "web/smil.m";
+	smil: Smil;
 include "web/page.m";
 
 display: ref Display;
@@ -311,6 +314,11 @@ hdrfield(header, name: string): string
 	return nil;
 }
 
+mods(): (Css, Style, Layout)
+{
+	return (css, style, layout);
+}
+
 # a document already in hand, as if fetched from url: laid out with
 # every image it wants, and its frames
 parse(data: array of byte, ctype, url: string, width, height: int): ref Pg
@@ -354,7 +362,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -365,6 +373,10 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	else
 		p.doc = html->parse(data, charset, url);
 	d := p.doc;
+	(fe, fp) := (frameel, framepg);
+	(frameel, framepg) = (0, nil);
+	if(fp != nil)
+		framegives(p, fp, fe);
 	if(d.lang == nil && lang != nil) {
 		for(k := 0; k < len lang; k++)
 			if(lang[k] == ',') {
@@ -384,6 +396,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	if((t := d.find(1, Dom->Ttitle)) != 0)
 		p.title = squash(d.textof(t));
 	declarative(d);
+	animated(d);
 	loadsheets(p);
 	phase("style sheets");
 	{
@@ -895,6 +908,11 @@ Pg.shown(p: self ref Pg, urls: list of string): list of (string, int, int)
 	return r;
 }
 
+fetchwanted(p: ref Pg)
+{
+	images(p);
+}
+
 Pg.wantall(p: self ref Pg)
 {
 	p.allimages = 1;
@@ -918,12 +936,14 @@ Pg.install(p: self ref Pg, pics: list of ref Pic)
 		p.pics = pic :: p.pics;
 		fresh = pic :: fresh;
 	}
+	nexts := len p.exts;
+	extuses(p, fresh);
 	plockp(p);
 	{
 		# pictures whose boxes their pixels cannot resize go straight
 		# into them; any other is laid out with the page again (a long
 		# Wikipedia article's 15 images were five 500ms relayouts)
-		if(!placed(p, fresh))
+		if(!placed(p, fresh) || len p.exts != nexts)
 			rebuild(p);
 	} exception e {
 	"*" =>
@@ -1047,19 +1067,150 @@ picture(url: string, data: array of byte, ctype, err: string): ref Pic
 picturefor(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic
 {
 	if(err != nil)
-		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil);
-	if(len data < Maxownsvg && issvg(data, ctype, url))
+		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil, nil);
+	src: array of byte;
+	if(len data < Maxownsvg && (issvg(data, ctype, url) || isxml(lower(ctype))))
+		src = data;
+	if(len data < Maxownsvg && issvg(data, ctype, url)) {
+		for(k := 0; k < len url; k++)
+			if(url[k] == '#') {
+				data = svgfragment(data, unpct(url[k+1:]));
+				break;
+			}
 		data = svgown(data);
+	}
 	dlk <-= 1;
 	{
 		pic := picture1(url, data, ctype, minw, minh);
 		<-dlk;
+		pic.src = src;
 		return pic;
 	} exception e {
 	"*" =>
 		<-dlk;
 		raise e;
 	}
+}
+
+# An SVG image as its URL's fragment has it seen (SVG 2 §16.3): by
+# svgView(...), or the <view> of that id, whose viewBox and
+# preserveAspectRatio stand for the svg's own
+svgfragment(data: array of byte, frag: string): array of byte
+{
+	for(i := 0; i < len frag; i++)
+		if(frag[i] == '&') {	# (a media fragment: &t=0)
+			frag = frag[0:i];
+			break;
+		}
+	if(frag == nil)
+		return data;
+	(vb, par, tf) := ("", "", "");
+	s := string data;
+	if(prefix(frag, "svgView(")) {
+		(t, nil) := argsof(frag[8:]);
+		while(t != "") {
+			for(i = 0; i < len t && t[i] != '('; i++)
+				;
+			if(i == len t)
+				return data;
+			nm := squash(t[0:i]);
+			a: string;
+			(a, t) = argsof(t[i+1:]);
+			case nm {
+			"viewBox" =>	vb = a;
+			"preserveAspectRatio" =>	par = a;
+			"transform" =>	tf = a;
+			"viewTarget" or "zoomAndPan" =>	;
+			* =>	return data;
+			}
+			for(i = 0; i < len t && (t[i] == ';' || t[i] == ' '); i++)
+				;
+			t = t[i:];
+		}
+	} else {
+		if(index(s, "<view") < 0)
+			return data;
+		d := html->parsexml(data, "utf-8", SVGSELF);
+		n := 1;
+		for(; n != 0; n = preorder(d, n))
+			if(d.nodes[n].ns == Dom->SVG && d.nodes[n].name == "view" && d.attr(n, "id") == frag)
+				break;
+		if(n == 0)
+			return data;
+		(vb, par) = (d.attr(n, "viewBox"), d.attr(n, "preserveAspectRatio"));
+	}
+	if(vb != "") {
+		# four numbers, the size none below zero
+		v := "";
+		for(i = 0; i < len vb; i++)
+			if(vb[i] == ',')
+				v[len v] = ' ';
+			else
+				v[len v] = vb[i];
+		(k, l) := sys->tokenize(v, " \t\r\n");
+		if(k != 4 || real hd tl tl l < 0.0 || real hd tl tl tl l < 0.0)
+			vb = "";
+		else
+			vb = v;
+	}
+	(b, e) := layout->svgroot(s);
+	if(b < 0)
+		return data;
+	tag := s[b+4:e];
+	if(vb != "") {
+		(tag, nil) = layout->dropattr(tag, "viewBox");
+		tag = " viewBox=\"" + xmlesc(vb) + "\"" + tag;
+	}
+	if(par != "") {
+		(tag, nil) = layout->dropattr(tag, "preserveAspectRatio");
+		tag = " preserveAspectRatio=\"" + xmlesc(par) + "\"" + tag;
+	}
+	s = s[0:b+4] + tag + s[e:];
+	if(tf != "" && (e = b + 4 + len tag) < len s && s[e] == '>') {
+		for(k := len s - 6; k > e && s[k:k+6] != "</svg>"; k--)
+			;
+		if(k > e)
+			s = s[0:e+1] + "<g transform=\"" + xmlesc(tf) + "\">" + s[e+1:k] + "</g>" + s[k:];
+	}
+	return array of byte s;
+}
+
+# s to the bracket that closes one already opened, and what follows it
+argsof(s: string): (string, string)
+{
+	deep := 1;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '(')
+			deep++;
+		else if(s[i] == ')' && --deep == 0)
+			return (s[0:i], s[i+1:]);
+	return (s, "");
+}
+
+# %xx, as the bytes of UTF-8 they are
+unpct(s: string): string
+{
+	if(index(s, "%") < 0)
+		return s;
+	b := array of byte s;
+	n := 0;
+	for(i := 0; i < len b; i++)
+		if(b[i] == byte '%' && i+2 < len b && hexdigit(int b[i+1]) >= 0 && hexdigit(int b[i+2]) >= 0) {
+			b[n++] = byte (hexdigit(int b[i+1])*16 + hexdigit(int b[i+2]));
+			i += 2;
+		} else
+			b[n++] = b[i];
+	return string b[0:n];
+}
+
+hexdigit(c: int): int
+{
+	if(c >= '0' && c <= '9')
+		return c - '0';
+	c |= 16r20;
+	if(c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return -1;
 }
 
 # An SVG image with text or a foreignObject in it, drawn as an svg in a
@@ -1073,7 +1224,7 @@ SVGSELF: con "data:image/svg+xml,self";
 svgown(data: array of byte): array of byte
 {
 	s := string data;
-	if(index(s, "<foreignObject") < 0 && index(s, "<text") < 0)
+	if(index(s, "<foreignObject") < 0 && index(s, "<text") < 0 && index(s, "<animate") < 0 && index(s, "<set") < 0)
 		return data;
 	r := "";
 	sub: ref Pg;
@@ -1147,9 +1298,9 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 		}
 	}
 	if(img == nil)
-		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil);
+		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil, nil);
 	if(issvg(data, ctype, url))
-		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil);
+		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil, nil);
 	# no wider than the screen, from the start: pictures wait to be laid
 	# out in batches, several decoding at once, and GitHub's held 100M at
 	# full size.  Layout cuts each to its size (fitimages), and decodes it
@@ -1157,7 +1308,7 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 	if(raw == nil && sw > 0 && img.r.dx() > sw)
 		if((small := layout->scaleimage(img, sw, (nh*sw + nw-1)/nw)) != nil)
 			img = small;
-	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype);
+	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype, nil);
 }
 
 # ---- nested documents ----
@@ -1212,10 +1363,12 @@ loadframes1(p: ref Pg): int
 			continue;	# a relayout at the same size
 		url := b.url;
 		srcdoc := url == "about:srcdoc";
+		b.alien = p.doc.nodes[b.node].tag == Dom->Tembed || foreign(p, b.node, url);
 		if(!srcdoc && (framed(url) || unfrag(url) == unfrag(p.url)))
 			continue;
 		framedepth++;
 		framing = p.url :: framing;
+		(frameel, framepg) = (b.node, p);
 		sub: ref Pg;
 		ferr: string;
 		{
@@ -1233,6 +1386,7 @@ loadframes1(p: ref Pg): int
 		if(sub == nil && ferr != nil && !prefix(url, "data:"))
 			p.errors = url + ": " + ferr :: p.errors;
 		framing = tl framing;
+		(frameel, framepg) = (0, nil);
 		framedepth--;
 		# on no canvas, the page behind it showing, unless their colour
 		# schemes differ (Color Adjustment 1 §2.4)
@@ -1246,8 +1400,11 @@ loadframes1(p: ref Pg): int
 			closeframe(sub);
 			continue;
 		}
-		if(sub != nil)
+		if(sub != nil) {
 			sub.paint(img, Point(0, framescroll(sub, url, h)));
+			if(sub.root != nil && layout->alienin(sub.root))
+				b.alien = 1;
+		}
 		b.img = img;
 		b.iw = w;
 		b.ih = h;
@@ -1257,6 +1414,48 @@ loadframes1(p: ref Pg): int
 		closeframe(sub);
 	}
 	return resize;
+}
+
+# the frame element of the page whose document is being loaded
+frameel := 0;
+framepg: ref Pg;
+
+# what element n of fp gives the document p of its frame: its margins
+# (HTML §15.3.2), and its colour scheme as the one the user prefers
+# (Color Adjustment 1 §2.2)
+framegives(p, fp: ref Pg, n: int)
+{
+	d := p.doc;
+	if((b := d.find(1, Dom->Tbody)) != 0) {
+		if((w := fp.doc.attr(n, "marginwidth")) != nil && !d.hasattr(b, "marginwidth") && !d.hasattr(b, "leftmargin") && !d.hasattr(b, "rightmargin"))
+			d.setattr(b, "marginwidth", w);
+		if((h := fp.doc.attr(n, "marginheight")) != nil && !d.hasattr(b, "marginheight") && !d.hasattr(b, "topmargin") && !d.hasattr(b, "bottommargin"))
+			d.setattr(b, "marginheight", h);
+	}
+	if(fp.computed != nil && n < len fp.computed.st && (st := fp.computed.st[n]) != nil)
+		p.env.dark = st.dark;
+}
+
+# whether what frame n of p shows is another origin's than p
+foreign(p: ref Pg, n: int, url: string): int
+{
+	d := p.doc;
+	if(d.hasattr(n, "sandbox") && index(" " + lower(d.attr(n, "sandbox")) + " ", " allow-same-origin ") < 0)
+		return 1;
+	if(prefix(url, "about:"))
+		return 0;
+	return site(url) != site(p.url);
+}
+
+# a URL's scheme, host and port
+site(u: string): string
+{
+	i := index(u, "://");
+	if(i < 0)
+		return u;
+	for(i += 3; i < len u && u[i] != '/' && u[i] != '?' && u[i] != '#'; i++)
+		;
+	return lower(u[0:i]);
 }
 
 # how far down a frame's page is scrolled to what its URL's #fragment names
@@ -1378,7 +1577,7 @@ isframe(p: ref Pg, b: ref Box): int
 	nd := p.doc.nodes[b.node];
 	if(nd.ns != Dom->HTML)
 		return 0;
-	if(nd.tag == Dom->Tiframe)
+	if(nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe)
 		return b.url != nil;
 	if(nd.tag == Dom->Tobject)
 		for(l := p.objects; l != nil; l = tl l) {
@@ -1894,8 +2093,10 @@ loadsheets(p: ref Pg)
 resheet(p: ref Pg): int
 {
 	a := sheetsof(p);
-	if(samesheets(a, p.sheetlist))
+	if(samesheets(a, p.sheetlist)) {
+		shadowsheets(p);
 		return 0;
+	}
 	p.styles = Styles.new();
 	applysheets(p, a);
 	p.sheetlist = a;
@@ -1912,8 +2113,24 @@ pseudoname(k: int): string
 	return "after";
 }
 
+# d's attributes as its SVG animations have them at the moment drawn
+animated(d: ref Doc)
+{
+	if(!d.anims)
+		return;
+	if(smil == nil) {
+		smil = load Smil Smil->PATH;
+		if(smil == nil)
+			return;
+		smil->init(css, style, shape);
+	}
+	(now, settled) := style->moment();
+	smil->apply(d, now, settled);
+}
+
 styleagain(p: ref Pg)
 {
+	animated(p.doc);
 	style->setcontainers(p.cqs);
 	style->setstate(p.state);
 	if(resheet(p) || p.computed == nil)
@@ -2121,6 +2338,28 @@ indoc(d: ref Dom->Doc, n: int): int
 	return 0;
 }
 
+# the sheets the page's shadow trees link or import, fetched for style.b
+# to find
+shadowsheets(p: ref Pg)
+{
+	if(p.doc.shadows == nil)
+		return;
+	for(depth := 0; depth < 5; depth++) {
+		urls := style->shadowimports(p.doc, p.env);
+		if(urls == nil)
+			break;
+		got := fetchall(p.url, urls, nil);
+		for(; urls != nil; urls = tl urls) {
+			(data, ctype, err) := fetched(got, hd urls);
+			if(err != nil) {
+				p.errors = hd urls + ": " + err :: p.errors;
+				data = nil;
+			}
+			style->addimport(hd urls, css->parse(html->cssdecode(data, param(ctype, "charset"), nil, p.doc.charset)));
+		}
+	}
+}
+
 applysheets(p: ref Pg, a: array of (string, string, string, int))
 {
 	d := p.doc;
@@ -2186,6 +2425,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			}
 	}
 	p.sheetcache = keep;
+	shadowsheets(p);
 	# @import, to a depth of 4
 	for(depth := 0; depth < 4; depth++) {
 		urls = p.styles.imports(p.env);
@@ -3220,7 +3460,155 @@ drawingurls(p: ref Pg, i: int): list of string
 	if(i > 0 && i < p.doc.n && p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG && (p.doc.nodes[i].name == "feImage" || p.doc.nodes[i].name == "image") && (h := imagehref(p.doc, i)) != nil &&
 	   (p.doc.nodes[i].name == "feImage" || !prefix(h, "data:")))
 		urls = h :: urls;
+	if(i > 0 && i < p.doc.n && p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG && p.doc.nodes[i].name == "use" && (h = imagehref(p.doc, i)) != nil && useable(p.doc, h))
+		urls = h :: urls;
 	return urls;
+}
+
+# whether a <use> in d may draw what is at u: a document of its own
+# origin (SVG 2 §5.6.1), not a data: address
+useable(d: ref Doc, u: string): int
+{
+	o := urlorigin(u);
+	return o == urlorigin(d.url) && !prefix(u, "data:") && u != cutfragment(d.url).t0;
+}
+
+# what p's <use>s name in the documents that have come, as markup
+extdepth := 0;
+
+extuses(p: ref Pg, fresh: list of ref Pic)
+{
+	d := p.doc;
+	if(extdepth >= 4)
+		return;
+	any := 0;
+	for(l := fresh; l != nil; l = tl l)
+		any |= (hd l).src != nil;
+	if(!any)
+		return;
+	for(i := 1; i < d.n; i++) {
+		nd := d.nodes[i];
+		if(nd == nil || nd.kind != Dom->Element || nd.ns != Dom->SVG || nd.name != "use")
+			continue;
+		h := usehref(d, i);
+		if(h == "" || extof(p, h).t0 != "")
+			continue;
+		(at, id) := cutfragment(h);
+		for(l = fresh; l != nil && ((hd l).url != at || (hd l).src == nil); l = tl l)
+			;
+		if(l == nil)
+			continue;
+		extdepth++;
+		s := "";
+		{
+			s = extmarkup((hd l).src, at, id);
+		} exception {
+		"*" =>
+			;
+		}
+		extdepth--;
+		if(s != "") {
+			p.exts = (h, s) :: p.exts;
+			dom->statechanged(d, i);
+		}
+	}
+}
+
+# the address, whole, of what use n draws from another document; ""
+usehref(d: ref Doc, n: int): string
+{
+	h := d.attr(n, "href");
+	if(!d.hasattr(n, "href"))
+		h = d.attr(n, "xlink:href");
+	if(h == "" || h[0] == '#')
+		return "";
+	return style->resolveurl(d.url, h);
+}
+
+# what is at h: the id it is drawn under, and its markup
+extof(p: ref Pg, h: string): (string, string)
+{
+	if(p != nil)
+		for(l := p.exts; l != nil; l = tl l)
+			if((hd l).t0 == h) {
+				(at, id) := cutfragment(h);
+				if(id == "")
+					id = "_root";
+				return (extid(at, id), (hd l).t1);
+			}
+	return ("", "");
+}
+
+# element id of the document data, fetched from at, or its root: styled
+# as it is there, the ids of it and of what it refers to made its own
+extmarkup(data: array of byte, at, id: string): string
+{
+	sub := document1(data, "application/xml;charset=utf-8", at, 300, 150, nil);
+	if(id != "")
+		sub.target(id);
+	if((urls := sub.wanted()) != nil) {
+		pics: list of ref Pic;
+		for(got := fetchall(at, urls, ACCEPTIMAGE); got != nil; got = tl got)
+			pics = picture((hd got).url, (hd got).data, (hd got).ctype, (hd got).err) :: pics;
+		sub.install(pics);
+	}
+	r := "";
+	plockp(sub);
+	{
+		d := sub.doc;
+		n := d.root();
+		if(id != "")
+			n = elementid(d, id);
+		if(n != 0 && d.nodes[n].ns == Dom->SVG) {
+			(ocur, oview) := (curpg, svgview);
+			curpg = sub;
+			svgview = viewport(d, d.root(), 300.0, 150.0);
+			usebg(sub);
+			pst: ref Style->St;
+			if((q := d.nodes[n].parent) != 0 && q < len sub.computed.st)
+				pst = sub.computed.st[q];
+			r = xmlnode(d, sub.computed, n, pst);
+			if(r != "")
+				r += svgdefs(d, sub.computed, r);
+			(curpg, svgview) = (ocur, oview);
+			if(id == "" && (i := index(r, "<svg")) >= 0) {
+				if(d.hasattr(n, "id"))
+					(r, nil) = (r[0:i+4] + layout->dropattr(r[i+4:], "id").t0, "");
+				r = r[0:i+4] + " id=\"_root\"" + r[i+4:];
+			}
+		}
+	} exception {
+	"*" =>
+		r = "";
+	}
+	punlock();
+	sub.close();
+	return reid(r, at);
+}
+
+# markup from the document at, its ids and what refers to them renamed
+reid(s, at: string): string
+{
+	keys := array[] of {" id=\"", "href=\"#", "url(#"};
+	r := "";
+	from := 0;
+	for(i := 0; i < len s; i++) {
+		if(s[i] != ' ' && s[i] != 'h' && s[i] != 'u')
+			continue;
+		for(k := 0; k < len keys; k++) {
+			e := i + len keys[k];
+			if(e < len s && s[i:e] == keys[k]) {
+				if(k == 0 || !prefix(s[e:], "_ext"))
+					r += s[from:e] + extid(at, "");
+				else
+					r += s[from:e];
+				from = e;
+				i = e - 1;
+				break;
+			}
+		}
+	}
+	return r + s[from:];
 }
 
 # the picture a feImage names, but for an element of the document; ""
@@ -3840,6 +4228,19 @@ viewport(d: ref Doc, n: int, w, h: real): (real, real)
 
 # What a style sheet, or its attributes, transform an element in an svg
 # by, as SVG's matrix (Transforms 1 §8); nil for nothing.
+# whether the path st moves along is in contents that are skipped
+# (content-visibility-svg-forced-layout)
+motionhidden(d: ref Doc, cs: ref Style->Computed, st: ref Style->St): int
+{
+	sh := st.motion.path;
+	if(sh == nil || sh.kind != Style->SHurl || len sh.d < 2 || sh.d[0] != '#')
+		return 0;
+	for(p := elementid(d, sh.d[1:]); p != 0; p = d.nodes[p].parent)
+		if(p < len cs.st && cs.st[p] != nil && cs.st[p].cvis == 2)
+			return 1;
+	return 0;
+}
+
 svgmatrix(d: ref Doc, cs: ref Style->Computed, n: int): array of real
 {
 	st := cs.st[n];
@@ -3862,7 +4263,10 @@ svgmatrix(d: ref Doc, cs: ref Style->Computed, n: int): array of real
 	}
 	z := zdpr(st);	# a style's lengths are in device pixels
 	(w, h) = (w*z, h*z);
-	m := shape->transform(tfs, w, h, x*z + st.tox.resolve(w), y*z + st.toy.resolve(h), st.toz);
+	(ox, oy) := (x*z + st.tox.resolve(w), y*z + st.toy.resolve(h));
+	if(st.motion != nil && !motionhidden(d, cs, st))
+		tfs = layout->svgmoved(d, st, tfs, x*z, y*z, w, h, ox, oy);
+	m := shape->transform(tfs, w, h, ox, oy, st.toz);
 	return array[] of {m[0], m[1], m[4], m[5], m[12]/z, m[13]/z};
 }
 
@@ -4307,6 +4711,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		if(nd.name == "text")
 			s = "<g";	# (its characters are paths: settext)
 		fo := "";
+		uses := "";	# what it draws from other documents
 		if(nd.name == "foreignObject") {
 			if(st == nil || (fo = foreignpic(d, cs, n)) == "")
 				if(st == nil || st.filter == nil)
@@ -4369,7 +4774,17 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				s += " " + (hd a).t0 + "=\"" + hrefdata(d, n, st != nil && st.imgorient == 1) + "\"";
 				continue;
 			}
-			av := attrvars((hd a).t1, st);
+			if(nd.name == "use" && ((hd a).t0 == "href" || (hd a).t0 == "xlink:href") && curpg != nil && curpg.exts != nil) {
+				(xi, xm) := extof(curpg, usehref(d, n));
+				if(xi != "") {
+					s += " href=\"#" + xi + "\"";
+					uses += "<defs>" + xm + "</defs>";
+					continue;
+				}
+			}
+			av := plainurl(attrvars((hd a).t1, st));
+			if((hd a).t0 == "vector-effect" && st != nil && av == "non-scaling-stroke")
+				av += sys->sprint(" %g", zdpr(st));	# (what it is not scaled by is not the zoom)
 			if(st != nil && relunit(av)) {
 				case (hd a).t0 {
 				"x" or "y" or "x1" or "y1" or "x2" or "y2" or "cx" or "cy" or "r" or "rx" or "ry" or "width" or "height" or
@@ -4381,7 +4796,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			}
 			s += " " + (hd a).t0 + "=\"" + xmlesc(av) + "\"";
 		}
-		def := "";
+		def := uses;
 		if(st != nil && pst != nil && st.clip != nil)
 			if(st.clip.kind == Style->SHurl) {
 				cu := st.clip.d;
@@ -4425,12 +4840,15 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		if(masktype != "")
 			css += ";mask-type:" + masktype;
 		if(css != nil)
-			s += " style=\"" + xmlesc(css[1:]) + "\"";
+			s += " style=\"" + xmlesc(plainurl(css[1:])) + "\"";
 		s = def + s;
+		line := "";
+		if(st != nil && pst != nil && st.outlines != Style->Bnone && st.outlinew > 0)
+			line = svgoutline(d, cs, n, st, mx);
 		if(st == nil)
 			st = pst;
 		if(nd.first == 0 || nd.name == "foreignObject")
-			return s + "/>";
+			return s + "/>" + line;
 		s += ">";
 		oview := svgview;
 		if(nd.name == "svg")
@@ -4443,14 +4861,73 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				s += xmlnode(d, cs, c, st);
 			intext = 0;
 			svgruns = oruns;
-			return s + "</g>";
+			return s + "</g>" + line;
 		}
 		for(c := nd.first; c != 0; c = d.nodes[c].next)
 			s += xmlnode(d, cs, c, st);
 		svgview = oview;
-		return s + "</" + nd.name + ">";
+		return s + "</" + nd.name + ">" + line;
 	}
 	return "";
+}
+
+# v with the fragments its url(#...)s name decoded
+plainurl(v: string): string
+{
+	at := 0;
+	for(i := index(v, "url("); i >= 0; ) {
+		for(e := i + 4; e < len v && v[e] != ')'; e++)
+			;
+		u := v[i:e];
+		if(index(u, "#") >= 0 && index(u, "%") >= 0) {
+			u = unpct(u);
+			v = v[0:i] + u + v[e:];
+		}
+		at = i + len u;
+		if((i = index(v[at:], "url(")) >= 0)
+			i += at;
+	}
+	return v;
+}
+
+# the outline of an element of a drawing: round its bounding box, as
+# browsers have it
+svgoutline(d: ref Doc, cs: ref Style->Computed, n: int, st: ref Style->St, mx: array of real): string
+{
+	case d.nodes[n].name {
+	"rect" or "circle" or "ellipse" or "line" or "path" or "polygon" or "polyline" or "text" or "g" or "image" or "use" or "a" or "foreignObject" or "svg" =>
+		;
+	* =>
+		return "";
+	}
+	bb: array of real;
+	if(d.nodes[n].name == "svg") {
+		# one inside another: its viewport
+		(x0, y0) := (real num(d.attr(n, "x")), real num(d.attr(n, "y")));
+		(vw, vh) := svgview;
+		if((a := d.attr(n, "width")) != nil && !pctattr(a))
+			vw = real num(a);
+		if((a = d.attr(n, "height")) != nil && !pctattr(a))
+			vh = real num(a);
+		bb = array[] of {x0, y0, x0 + vw, y0 + vh};
+	} else
+		bb = svgbbox(d, cs, n, 0);
+	if(bb == nil)
+		return "";
+	z := zdpr(st);
+	c := st.outlinec;
+	if(c == Style->Ccurrent)
+		c = st.color;
+	w := real st.outlinew / z;
+	o := real st.outlineoff / z + w / 2.0;
+	tf := "";
+	if(mx != nil)
+		tf = sys->sprint(" transform=\"matrix(%g %g %g %g %g %g)\"", mx[0], mx[1], mx[2], mx[3], mx[4], mx[5]);
+	(x, y, x1, y1) := (bb[0], bb[1], bb[2], bb[3]);
+	if(d.nodes[n].name == "text")
+		(x, y, x1, y1) = (real int x, real int y, real int x1, real int y1);
+	return sys->sprint("<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\"%s style=\"fill:none;stroke:#%.6x;stroke-opacity:%g;stroke-width:%g\"/>",
+		x - o, y - o, x1 - x + 2.0*o, y1 - y + 2.0*o, tf, c >> 8 & 16rFFFFFF, real (c & 255) / 255.0, w);
 }
 
 # a length in a unit readsvg has not: the font's, the viewport's
@@ -4515,7 +4992,7 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 	textchars(d, cs, n, 0, 0);
 	while(nsvgchars > 0 && svgchars[nsvgchars-1].c == ' ' && !preserved(cs.st[svgchars[nsvgchars-1].el]))
 		nsvgchars--;
-	a := svgchars[0:nsvgchars];
+	a := visual(d, cs, svgchars[0:nsvgchars]);
 	svgchars = nil;
 	if(len a == 0)
 		return (nil, nil);
@@ -4533,6 +5010,8 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 		if(st.letterspacing == 0.0 && st.wordspacing == 0.0 && a[i].path == 0 && !(a[i].has & 16) && (tlen <= 0.0 || lad))
 			while(j < len a && a[j].node == a[i].node && a[j].has == 0 && (svgsel == nil || svgselected(a[j]) == svgselected(a[i])))
 				j++;
+		while(j < len a && a[j].node == a[i].node && layout->combining(a[j].c))
+			a[j++].has = 0;	# (a mark is one character with its letter)
 		s := "";
 		for(k := i; k < j; k++)
 			s[len s] = a[k].c;
@@ -4677,6 +5156,56 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 			runs = (a[i].node, "") :: runs;
 	}
 	return (runs, bb);
+}
+
+bidi: Bidi;
+
+textlang(d: ref Doc, n: int): string
+{
+	for(; n != 0; n = d.nodes[n].parent)
+		if((v := d.attr(n, "lang")) != nil || (v = d.attr(n, "xml:lang")) != nil)
+			return v;
+	return d.lang;
+}
+
+# the characters on paths in the order they are seen, each path's its own
+# paragraph: they are set one by one (elsewhere a run is reordered as it
+# is drawn)
+visual(d: ref Doc, cs: ref Style->Computed, a: array of ref Svgch): array of ref Svgch
+{
+	for(i := 0; i < len a; ) {
+		for(j := i + 1; j < len a && a[j].path == a[i].path; j++)
+			;
+		rtl := 0;
+		for(k := i; k < j && a[i].path != 0; k++)
+			rtl |= a[k].c >= 16r590;
+		if(rtl && bidi == nil && (bidi = load Bidi Bidi->PATH) != nil)
+			bidi->init();
+		if(rtl && bidi != nil) {
+			c := array[j - i] of int;
+			for(k = i; k < j; k++)
+				c[k-i] = a[k].c;
+			(dir, nil) := (cs.st[a[i].el].dirrtl, d);
+			o := bidi->reorder(bidi->levels(c, dir));
+			b := array[j - i] of ref Svgch;
+			n := 0;
+			for(k = 0; k < len o; k++)
+				case bidi->class(c[o[k]]) {
+				Bidi->LRE or Bidi->LRO or Bidi->RLE or Bidi->RLO or Bidi->PDF or Bidi->LRI or Bidi->RLI or Bidi->FSI or Bidi->PDI =>
+					;
+				* =>
+					b[n++] = a[i + o[k]];
+				}
+			r := array[i + n + len a - j] of ref Svgch;
+			r[0:] = a[0:i];
+			r[i:] = b[0:n];
+			r[i+n:] = a[j:];
+			a = r;
+			j = i + n;
+		}
+		i = j;
+	}
+	return a;
 }
 
 svgsel: array of (int, int, int);	# what is selected, while it is drawn so: text nodes, from and to
@@ -4957,8 +5486,11 @@ textchars(d: ref Doc, cs: ref Style->Computed, n, path, depth: int)
 			}
 		if(k.kind != Dom->Text)
 			continue;
-		for(i := 0; i < len k.text; i++) {
-			ch := k.text[i];
+		t := k.text;
+		if((ct := layout->textcase(st, t, svgblank || nsvgchars == 0, textlang(d, n))) != t)
+			t = ct;
+		for(i := 0; i < len t; i++) {
+			ch := t[i];
 			if(ch == '\n' || ch == '\t' || ch == '\r')
 				ch = ' ';
 			if(ch == ' ' && !keep && svgblank)
@@ -5021,13 +5553,18 @@ pathalong(d: ref Doc, cs: ref Style->Computed, n: int): (list of array of real, 
 	h := d.attr(n, "href");
 	if(h == nil)
 		h = d.attr(n, "xlink:href");
-	if(h == nil || h[0] != '#' || (t := elementid(d, h[1:])) == 0 || d.nodes[t].name != "path")
-		return (nil, 0.0, 0.0);
+	t := 0;
+	data := d.attr(n, "path");
+	if(data == nil) {
+		if(h == nil || h[0] != '#' || (t = elementid(d, h[1:])) == 0 || d.nodes[t].name != "path")
+			return (nil, 0.0, 0.0);
+		data = d.attr(t, "d");
+	}
 	for(p := t; p != 0; p = d.nodes[p].parent)
 		if(p < len cs.st && cs.st[p] != nil && cs.st[p].cvis == 2)
 			return (nil, 0.0, 0.0);	# skipped contents (content-visibility-svg-forced-layout)
-	(o, nil) := shape->pathdata(d.attr(t, "d"));
-	if(o != nil && t < len cs.st && cs.st[t] != nil && (m := svgmatrix(d, cs, t)) != nil)
+	(o, nil) := shape->pathdata(data);
+	if(o != nil && t != 0 && t < len cs.st && cs.st[t] != nil && (m := svgmatrix(d, cs, t)) != nil)
 		o = o.map(m);
 	if(o == nil)
 		return (nil, 0.0, 0.0);
@@ -5235,7 +5772,7 @@ xmlesc(s: string): string
 
 replacedboxes(b: ref Box, acc: list of ref Box): list of ref Box
 {
-	if(b.kind == Layout->Kreplaced && b.url != nil && !(b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tiframe))
+	if(b.kind == Layout->Kreplaced && b.url != nil && !(b.node != 0 && curdoc != nil && (curdoc.nodes[b.node].tag == Dom->Tiframe || curdoc.nodes[b.node].tag == Dom->Tframe)))
 		acc = b :: acc;
 	for(i := 0; i < len b.kids; i++)
 		acc = replacedboxes(b.kids[i], acc);

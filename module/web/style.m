@@ -31,7 +31,7 @@ Style: module
 		width, height:	int;	# viewport, px
 		dpr:	real;		# device pixels per CSS px
 		dark:	int;		# prefers-color-scheme: dark
-		print:	int;		# media type print, else screen
+		print:	int;		# not 0: media type print, and what its queries take for width<<16 | height
 		hover:	int;		# element under the pointer, 0 if none
 		focus:	int;		# focused element
 		active:	int;		# element being clicked
@@ -115,7 +115,7 @@ Style: module
 
 	# one transform function (CSS Transforms 1 §7); for translate the
 	# lengths x and y, for the rest the numbers v (angles in radians)
-	TFtranslate, TFrotate, TFscale, TFskew, TFmatrix, TFrotate3d, TFmatrix3d, TFpersp, TFmix: con iota;	# v: translate's z, if any; rotate's radians; scale x, y and any z; skew x, y; a matrix's 6; an axis and radians; a matrix's 16 by columns; a distance (0: none)
+	TFtranslate, TFrotate, TFscale, TFskew, TFmatrix, TFrotate3d, TFmatrix3d, TFpersp, TFmix, TFmotion: con iota;	# v: translate's z, if any; rotate's radians; scale x, y and any z; skew x, y; a matrix's 6; an axis and radians; a matrix's 16 by columns; a distance (0: none)
 	# filter functions (Filter Effects 1 §5)
 	Fblur, Fbrightness, Fcontrast, Fgrayscale, Fhuerotate, Finvert, Fopacity, Fsaturate, Fsepia, Fshadow, Furl: con iota;
 	Filt: adt {
@@ -127,7 +127,7 @@ Style: module
 	};
 
 	# what else makes a box a stacking context (St.ctx)
-	SCisolate, SCblend, SCclippath, SCwillchange, SCgroup, SCroot, SCcb: con 1 << iota;	# SCcb: a will-change that holds fixed boxes; SCroot: a will-change that makes a backdrop root (Filter Effects 2 §2.1); SCgroup is layout's: a context painted apart, as something in it blends
+	SCisolate, SCblend, SCclippath, SCwillchange, SCgroup, SCroot, SCcb, SCfcb, SCabs, SCzindex: con 1 << iota;	# SCfcb: SCcb of a filter's, which holds in an inline box too; SCabs: a will-change that holds absolute boxes alone; SCzindex: will-change: z-index, a context where z-index applies; SCcb: a will-change that holds fixed boxes; SCroot: a will-change that makes a backdrop root (Filter Effects 2 §2.1); SCgroup is layout's: a context painted apart, as something in it blends
 
 	# the colour spaces colours mix in (Color 4 §12), and how a hue goes round
 	CSsrgb, CSsrgblinear, CSoklab, CSoklch, CSlab, CSlch, CShsl, CShwb, CSxyz, CSxyzd50, CSp3, CSp3linear, CSa98, CSprophoto, CSrec2020: con iota;
@@ -185,6 +185,28 @@ Style: module
 		cmds:	list of ref Shcmd;	# shape()'s commands
 		img:	ref Css->Tok;	# an image's
 		scale:	real;	# path()'s units, in device pixels
+	};
+	# how long a ray()'s line is, MRnone: there is none
+	MRnone, MRclosest, MRfarthest, MRclosestcorner, MRfarthestcorner, MRsides: con iota;
+	MPnormal, MPauto, MPset: con iota;
+	# where a box is on a path (Motion Path 1): a TFmotion in its
+	# transform, worked out by the layout
+	Motion: adt {
+		path:	ref Bshape;	# a shape, an element's or a box; nil for none, or a ray
+		ray:	int;	# MRnone ...
+		angle:	real;	# the ray's, radians from up
+		contain:	int;
+		at:	int;	# the ray or ellipse says where it starts: atx, aty (a ray's)
+		atx, aty:	Len;
+		box:	int;	# SBnone ..., of its container
+		dist:	Len;
+		along:	int;	# offset-rotate: turned as the path goes
+		turn:	real;	# and by this, radians
+		anchor:	int;	# offset-anchor: ax, ay; or the transform's origin
+		ax, ay:	Len;
+		pos:	int;	# offset-position: MPnormal ..., px, py
+		px, py:	Len;
+		src:	string;	# offset-path as it was written
 	};
 	Shcmd: adt {
 		op:	int;	# m l h v c s a z
@@ -496,6 +518,8 @@ Style: module
 		cqkinds:	int;	# container-type besides a size's: 2 scroll-state, 4 anchored
 		sbcolor:	array of int;	# scrollbar-color (inherited): the thumb's and the track's; nil for auto
 		sbwidth:	int;	# scrollbar-width: 0 auto, 1 thin, 2 none
+		motion:	ref Motion;	# offset-path and what goes with it; nil for none of them
+		page:	string;	# page: the named page it is on; nil for auto
 	};
 
 	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility
@@ -580,6 +604,26 @@ Style: module
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
 		counters:	ref Counters;
 		tryrules:	list of (string, array of ref Css->Decl);	# @position-try's, the last first
+		pages:	list of ref Pagerule;	# the last first
+	};
+	# an @page rule (Paged Media 3 §4.3): the page it names, the
+	# :pseudo-classes it asks of it, its declarations and its margin boxes'
+	PGfirst, PGleft, PGright, PGblank: con 1<<iota;
+	Pagerule: adt {
+		name:	string;
+		pseudo:	int;
+		tier, spec, order:	int;
+		decls:	array of ref Css->Decl;
+		boxes:	list of (string, array of ref Css->Decl);
+	};
+	# what they make of one page
+	Paper: adt {
+		st:	ref St;
+		w, h:	real;		# its size (px); 0: the paper's
+		turn:	int;		# 1: portrait, 2: landscape, of the paper's
+		orient:	int;		# page-orientation: 1 rotate-right, -1 rotate-left
+		decls:	array of ref Css->Decl;	# the least first
+		boxes:	list of (string, array of ref Css->Decl, ref St);
 	};
 	# the @counter-style rules in force, first to last: each one's name and block
 	Counters: adt {
@@ -644,6 +688,7 @@ Style: module
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
 	wholenum:	fn(v: array of ref Css->Tok): (int, int);	# (ok, an <integer>, a calculation's rounded)
+	moment:	fn(): (real, int);	# the time of the document it is drawn at, in seconds, and whether that is only long after
 	colorin:	fn(v: array of ref Css->Tok, cur: int): (int, int);	# the same, currentcolor in a function of it cur
 	# a space's and a hue method's names (-1 unknown); a colour as it was
 	# written, in another space, mixed with one f of the way (a hue going
@@ -666,8 +711,11 @@ Style: module
 	# a length (or number) as an attribute of an element st styles has
 	# it, in its own px; 0 for a percentage or what is none
 	attrlength:	fn(v: string, st, root: ref St, env: ref Env): (int, real);
+	absurl:	fn(v: array of ref Css->Tok, base: string): array of ref Css->Tok;	# a value with its URLs whole
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
 	anon:	fn(parent: ref St, display: int): ref St;	# an anonymous box's style
+	# the sheets not yet fetched that d's shadow trees link or import
+	shadowimports:	fn(d: ref Dom->Doc, env: ref Env): list of string;
 	addimport:	fn(url: string, sh: ref Css->Sheet);	# the sheet fetched for an @import
 	# the sheet an @import rule in one at base brings in, and its URL; nil
 	# if its conditions do not hold, or it has not come
@@ -682,5 +730,6 @@ Style: module
 	Stcurrent, Stbs, Stis, Stie, Stbe:	con 1 << iota;
 	setstate:	fn(a: array of int);
 	stateasked:	fn(): int;	# whether a style asked for one since the last call
+	paper:	fn(s: ref Styles, env: ref Env, root: ref St, name: string, pseudo: int, ua: string): ref Paper;	# root: the root element's style, which it inherits; ua: declarations under them all
 	tracklen:	fn(t: ref Css->Tok): (int, Len);	# a calc(), min(), max() or clamp() kept in a track list, as a Len against the grid's width
 };

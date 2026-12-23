@@ -40,6 +40,10 @@ Layout: module
 	# s set in st's face, for an svg's text: its width, and its glyphs
 	# as path data through m (Fonts->pathdata); the face's ascent,
 	# descent and x-height: all in device pixels
+	svgmoved:	fn(d: ref Dom->Doc, st: ref Style->St, tfs: array of ref Style->Tf, x, y, w, h, ox, oy: real): array of ref Style->Tf;	# tfs with offset-path's move worked out, for an SVG element with that reference box and origin
+	combining:	fn(c: int): int;	# a combining mark
+	alienin:	fn(b: ref Box): int;	# whether it shows a frame of another origin
+	textcase:	fn(st: ref Style->St, s: string, first: int, lang: string): string;	# s as its text-transform has it; first: a word begins at its start
 	textwidth:	fn(st: ref Style->St, s: string): real;
 	textpath:	fn(st: ref Style->St, s: string, m: array of real, rtl: int): string;
 	textmetrics:	fn(st: ref Style->St): (real, real, real);
@@ -59,6 +63,8 @@ Layout: module
 	# height (-1 when it has none) and ratio (0 when none) (SVG 2 §8.6)
 	svgresize:	fn(data: array of byte, w, h: int): array of byte;
 	darksvg:	fn(data: array of byte): array of byte;	# as a dark box shows it; nil: the same
+	svgroot:	fn(s: string): (int, int);	# where its root's tag begins and its attributes end
+	dropattr:	fn(tag, nm: string): (string, string);	# a tag less an attribute, and its value
 	svgintrinsic:	fn(data: array of byte): (int, int, real, real, real);	# width, height, ratio, percentage width, percentage height
 	# a replaced box's image's size in its content box, by object-fit
 	objectbox:	fn(b: ref Box): (int, int);
@@ -176,6 +182,7 @@ Layout: module
 		ast:	ref Style->St;	# an anchor-positioned box's own style; st is it resolved for where the box is
 		inpar:	cyclic ref Box;	# an absolutely positioned box's parent as built: parent is its containing block once laid out
 		pctb:	int;	# a shell's: what the percentages of its padding and margins are of, when last known
+		alien:	int;	# a frame that shows a page of another origin
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -275,9 +282,18 @@ Layout: module
 	# its scroll size (CSSOM View's scrollWidth and scrollHeight)
 	setscrolls:	fn(l: list of (int, int, int));
 	setcolstate:	fn(a: array of int);	# scrollstate's last answer: whether a column's marker or an element's is a group's current one
+	# for print (Print): the trees built from now on are for pages with
+	# areas w wide and hs high, the last of hs for all after (nil: for a
+	# window); where page k's area is then, and the name of the page each is
+	paged:	fn(w, first: int, hs: array of int);
+	pageat:	fn(root: ref Box, k: int): Draw->Point;
+	pagepart:	fn(on: int, at: Draw->Point);	# while on, the canvas's background images are placed as if the root were at at, not where paint is told; 2: nothing but the canvas's background is painted
+	pagenames:	fn(root: ref Box): array of string;
+	canvas:	fn(w, h: int): ref Draw->Image;	# a picture with nothing on it
 	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	widthfrac:	fn(b: ref Box): real;	# the fraction of a pixel b's width was rounded by
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way

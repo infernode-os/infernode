@@ -50,6 +50,7 @@ Page: module
 		tts:	array of (int, int, int);	# the text its URL's text fragments name
 		caret:	(int, int);	# where its scripts have the caret, in what is edited: (text node or element, offset); 0 none
 		inframe:	int;	# it is a frame's: painted on no canvas of its own
+		exts:	list of (string, string);	# what its SVG <use>s draw from other documents: by address, as markup
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -119,11 +120,14 @@ Page: module
 		nw, nh:	int;		# its natural size; img may hold fewer pixels, at the size it is shown
 		data:	array of byte;	# a raster image's encoded bytes, to decode again larger
 		ctype:	string;
+		src:	array of byte;	# an SVG image's, or some other XML's, as it was fetched
 	};
 
 	open:	fn(url: string, width, height: int): (ref Pg, string);
 	# a form submission: method "GET" or "POST", body sent with ctype
 	request:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
+	fetchwanted:	fn(p: ref Pg);	# the images it wants, fetched and shown
+	mods:	fn(): (Css, Style, Layout);	# those it uses, for what lays out with them (Print)
 	# the document and its style sheets, laid out with no images yet;
 	# open and request are begin, every image wanted, then frames
 	begin:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);

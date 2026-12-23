@@ -1558,6 +1558,33 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return shapestr(st, st.clip, Style->SBborder);
 	"shape-outside" =>	return shapestr(st, st.shapeout, Style->SBmargin);
 	"shape-margin" =>	return lenstr(st.shapemargin);
+	"offset-path" =>
+		if(st.motion == nil)
+			return "none";
+		return st.motion.src;
+	"offset-distance" =>
+		if(st.motion == nil)
+			return "0px";
+		return lenstr(st.motion.dist);
+	"offset-rotate" =>
+		if(st.motion == nil)
+			return "auto";
+		a := num(st.motion.turn * 180.0 / Math->Pi) + "deg";
+		if(st.motion.along && st.motion.turn == 0.0)
+			return "auto";
+		if(st.motion.along)
+			return "auto " + a;
+		return a;
+	"offset-anchor" =>
+		if(st.motion == nil || !st.motion.anchor)
+			return "auto";
+		return lenstr(st.motion.ax) + " " + lenstr(st.motion.ay);
+	"offset-position" =>
+		if(st.motion == nil || st.motion.pos == Style->MPnormal)
+			return "normal";
+		if(st.motion.pos == Style->MPauto)
+			return "auto";
+		return lenstr(st.motion.px) + " " + lenstr(st.motion.py);
 	"shape-image-threshold" =>	return num(st.shapethresh);
 	"contain" =>	return contains(st.contain);
 	"contain-intrinsic-width" =>	return lenstr(st.cisw);
@@ -1806,7 +1833,7 @@ longhands := array[] of {
 	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip", "mask-composite",
 	"mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
 	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-	"mix-blend-mode", "object-fit", "object-position", "object-view-box", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
+	"mix-blend-mode", "object-fit", "object-position", "object-view-box", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
 	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",

@@ -583,6 +583,15 @@ test('geometry', () => {
 	check('a span has width', sp.offsetWidth > 20, true);
 	check('a span has height', sp.offsetHeight > 10, true);
 	check('and a rect', sp.getBoundingClientRect().width === sp.offsetWidth, true);
+	{
+		// a face the page has not drawn with is there to a script that is the first to want it
+		const fw = document.createElement('span');
+		fw.style.cssText = 'position:absolute;white-space:nowrap;font:italic 700 100px sans-serif';
+		fw.textContent = 'input-button';
+		document.body.append(fw);
+		check('a face first wanted by a script', Math.abs(fw.offsetWidth - 588) < 4 || fw.offsetWidth, true);
+		fw.remove();
+	}
 	d.remove();
 	p.remove();
 	st.remove();

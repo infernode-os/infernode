@@ -124,7 +124,6 @@ td, th { display: table-cell; padding: 1px; }
 th { font-weight: bold; text-align: -internal-center; }
 thead, tbody, tfoot, table > tr { vertical-align: middle; }
 tr, td, th { vertical-align: inherit; }
-table, td, th { border-color: gray; }
 thead, tbody, tfoot, tr { border-color: inherit; }
 table[rules=none i], table[rules=groups i], table[rules=rows i],
 table[rules=cols i], table[rules=all i], table[frame=void i],
@@ -140,6 +139,7 @@ input, select, button, textarea { letter-spacing: initial; word-spacing: initial
 	text-shadow: initial; appearance: auto; font: 13.333px sans-serif; }
 input, select, textarea { text-align: initial; }
 input:is([type=reset i], [type=button i], [type=submit i]), button { text-align: center; }
+input:is([type=reset i], [type=button i], [type=submit i]) { white-space: pre; }
 input, button { display: inline-block; }
 /* the controls as browsers draw them (appearance: auto): a 1px grey
    border, the border box the size of the 2px inset one the standard's
@@ -187,6 +187,11 @@ iframe { border: 2px inset; overflow: clip; overflow-clip-margin: content-box; }
 video { object-fit: contain; }
 img, video, canvas { overflow: clip; overflow-clip-margin: content-box; }	/* (its corners' curve too) */
 img, *|svg, video, canvas, audio, iframe, embed, object { display: inline; }
+frame { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: clip; }
+/* list items outside a list, in quirks mode (HTML §15.3.7) */
+li:-charon-quirks { list-style-position: inside; }
+li:-charon-quirks :is(dir, menu, ol, ul) { list-style-position: outside; }
+:is(dir, menu, ol, ul):-charon-quirks :is(dir, menu, ol, ul, li) { list-style-position: unset; }
 audio:not([controls]) { display: none !important; }
 
 /* §15.5 */

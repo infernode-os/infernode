@@ -11,7 +11,10 @@ implement CharonBatch;
 # browser session with its scripts run: painted once it has loaded and
 # its root has no class reftest-wait (WPT's signal), or after 3 s;
 # what it asks of the user's hand meanwhile (WPT's test_driver, by
-# tools/ref/testdriver-vendor.js) is done to it.  Each page is laid out for a
+# tools/ref/testdriver-vendor.js) is done to it; "-p" and "-sp" are the
+# same for print, the image its pages one under another (WPT's paper, 5
+# inches by 3 with margins of half an inch) and outimg.pages a line
+# "width height" for each.  Each page is laid out for a
 # width x height viewport and that viewport is written to outimg as an
 # image(6).  One line goes to stdout per page, "ok outimg <ms>" or
 # "fail outimg <reason>", so a driver can resume after a crash or a
@@ -38,6 +41,8 @@ include "web/layout.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
+include "web/print.m";
+	print: Print;
 include "web/browser.m";
 	browser: Browser;
 	Session: import browser;
@@ -91,16 +96,19 @@ init(nil: ref Draw->Context, args: list of string)
 	img := disp.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
 	while((l := f.gets('\n')) != nil) {
 		(n, fl) := sys->tokenize(l, " \t\n");
-		if(n != 2 && !(n == 3 && (hd tl tl fl == "-d" || hd tl tl fl == "-s")))
+		if(n != 2 && !(n == 3 && (hd tl tl fl)[0] == '-'))
 			continue;
 		url := hd fl;
 		out := hd tl fl;
 		t0 := sys->millisec();
 		e: string;
-		if(n == 3 && hd tl tl fl == "-s")
-			e = scripted(disp, img, url, out, w, h);
+		opt := "";
+		if(n == 3)
+			opt = hd tl tl fl;
+		if(opt == "-s" || opt == "-sp")
+			e = scripted(disp, img, url, out, w, h, opt == "-sp");
 		else
-			e = render(disp, img, url, out, w, h, n == 3);
+			e = render(disp, img, url, out, w, h, opt);
 		if(e != nil)
 			sys->fprint(stdout, "fail %s %s\n", out, e);
 		else
@@ -109,15 +117,54 @@ init(nil: ref Draw->Context, args: list of string)
 	halt();
 }
 
-render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, dump: int): string
+# a page printed, on WPT's paper
+printed(disp: ref Display, p: ref Pg, out: string): string
+{
+	if(print == nil) {
+		print = load Print Print->PATH;
+		if(print == nil)
+			return sys->sprint("load print: %r");
+		if((err := print->init(page)) != nil)
+			return err;
+	}
+	l := print->pages(p, 480.0, 288.0, 48.0, 100);
+	(w, h) := (1, 0);
+	s := "";
+	for(k := l; k != nil; k = tl k) {
+		r := (hd k).r;
+		if(r.dx() > w)
+			w = r.dx();
+		h += r.dy();
+		s += sys->sprint("%d %d\n", r.dx(), r.dy());
+	}
+	if(h == 0)
+		return "no pages";
+	img := disp.newimage(Rect((0, 0), (w, h)), Draw->XRGB32, 0, Draw->White);
+	if(img == nil)
+		return sys->sprint("pages: %r");
+	y := 0;
+	for(k = l; k != nil; k = tl k) {
+		r := (hd k).r;
+		img.draw(Rect((0, y), (r.dx(), y + r.dy())), hd k, nil, r.min);
+		y += r.dy();
+	}
+	fd := sys->create(out + ".pages", Sys->OWRITE, 8r644);
+	if(fd != nil)
+		sys->fprint(fd, "%s", s);
+	return writeimg(img, out);
+}
+
+render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int, opt: string): string
 {
 	{
 		(p, err) := page->open(url, w, h);
 		if(p == nil)
 			return err;
+		if(opt == "-p")
+			return printed(disp, p, out);
 		img.draw(img.r, disp.white, nil, (0, 0));
 		p.paint(img, Point(0, fragscroll(p, url)));
-		if(dump) {
+		if(opt == "-d") {
 			if(layout == nil) {
 				layout = load Layout Layout->PATH;
 				layout->init(disp);
@@ -132,7 +179,7 @@ render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, dump: in
 }
 
 # a page with its scripts, in a session of its own
-scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): string
+scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged: int): string
 {
 	if(browser == nil) {
 		browser = load Browser Browser->PATH;
@@ -195,6 +242,11 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		while(sys->millisec() - t0 < 1000 && sys->millisec() - last[0] < 50 ||
 		      s.fetching > 0 && sys->millisec() - t0 < 5000)	# (and the images of that)
 			sys->sleep(10);
+		if(paged) {
+			e = printed(disp, s.pg, out);
+			finish(s, ev, quit);
+			return e;
+		}
 		# paint gives up while a script holds the page: again, as the
 		# window would at its next update
 		painted := 0;

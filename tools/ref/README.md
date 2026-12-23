@@ -22,8 +22,11 @@ asks wptrun for it, `tests/charonbatch.b` does it to the session
 (`clickat`, `hover`, `wheel`) and says when it is done. Keys are not
 typed.
 
+A `-print` test is set for WPT's paper (5 inches by 3, margins of half an
+inch) by `charonbatch -p`, and its pages, one under another, compared.
+
 **The gate.** WPT is pinned: `wpt-commit` is the commit, `wpt-suites`
-the directories held to (about 24,000 reftests), `wpt-paths` what their
+the directories held to (about 25,000 reftests), `wpt-paths` what their
 tests load, and `wpt-fetch.sh` checks out exactly that (by the commit's
 hash, which git checks every object against).
 `baseline/wpt-results.txt.gz` is a run at that commit; `wptgate.py`

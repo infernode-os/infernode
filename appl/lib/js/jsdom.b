@@ -815,6 +815,12 @@ dn_attr(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	name := jsarg(a, n, 1);
+	if(pgd.under != nil) {
+		(has, v) := pgd.own(x, name);
+		if(has)
+			return strv(tojs(v));
+		return null;
+	}
 	for(l := pgd.nodes[x].attrs; l != nil; l = tl l)
 		if((hd l).t0 == name)
 			return strv(tojs((hd l).t1));

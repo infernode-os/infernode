@@ -557,6 +557,7 @@ SYSMODULES=\
 	web/fonts.m\
 	web/layout.m\
 	web/page.m\
+	web/print.m\
 	web/browser.m\
 	web/charonfs.m\
 	web/wordbreak.m\

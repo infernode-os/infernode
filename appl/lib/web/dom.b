@@ -193,13 +193,18 @@ tagname(tag: int): string
 
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil);
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil);
 	d.create(Document, "#document", HTML);
 	return d;
 }
 
 Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
 {
+	if(ns == SVG)
+		case name {
+		"set" or "animate" or "animateTransform" or "animateMotion" or "animateColor" =>
+			d.anims = 1;
+		}
 	if(d.n >= len d.nodes) {
 		a := array[2*len d.nodes] of ref Node;
 		a[0:] = d.nodes[0:d.n];
@@ -626,8 +631,72 @@ Doc.remove(d: self ref Doc, child: int)
 	c.mgen = d.gen;
 }
 
+# what the page gives an attribute an animation has changed, changed;
+# whether there is one
+setunder(d: ref Doc, n: int, name: string, had: int, val: string): int
+{
+	r: list of (int, string, int, string);
+	found := 0;
+	for(l := d.under; l != nil; l = tl l) {
+		(m, k, nil, nil) := hd l;
+		if(m == n && k == name) {
+			r = (n, name, had, val) :: r;
+			found = 1;
+		} else
+			r = hd l :: r;
+	}
+	if(!found)
+		return 0;
+	d.under = r;
+	d.gen++;
+	d.nodes[n].mgen = d.gen;
+	changedfrom(d, n);
+	return 1;
+}
+
+Doc.own(d: self ref Doc, n: int, name: string): (int, string)
+{
+	for(l := d.under; l != nil; l = tl l) {
+		(m, k, had, v) := hd l;
+		if(m == n && k == name)
+			return (had, v);
+	}
+	for(a := d.nodes[n].attrs; a != nil; a = tl a)
+		if((hd a).t0 == name)
+			return (1, (hd a).t1);
+	return (0, nil);
+}
+
+Doc.overlay(d: self ref Doc, vals: list of (int, string, string))
+{
+	new: list of (int, string, int, string);
+	for(l := vals; l != nil; l = tl l) {
+		(n, k, nil) := hd l;
+		(had, v) := d.own(n, k);
+		new = (n, k, had, v) :: new;
+	}
+	old := d.under;
+	d.under = nil;
+	for(; old != nil; old = tl old) {
+		(n, k, had, v) := hd old;
+		for(l = vals; l != nil; l = tl l)
+			if((hd l).t0 == n && (hd l).t1 == k)
+				break;
+		if(l == nil)
+			if(had)
+				d.setattr(n, k, v);
+			else
+				d.delattr(n, k);
+	}
+	for(l = vals; l != nil; l = tl l)
+		d.setattr((hd l).t0, (hd l).t1, (hd l).t2);
+	d.under = new;
+}
+
 Doc.setattr(d: self ref Doc, n: int, name, val: string)
 {
+	if(d.under != nil && setunder(d, n, name, 1, val))
+		return;
 	nd := d.nodes[n];
 	# the value it has already: nothing changes (scripts set the same
 	# class or attribute again and again; each was a restyle, of the
@@ -659,6 +728,8 @@ Doc.setattr(d: self ref Doc, n: int, name, val: string)
 
 Doc.delattr(d: self ref Doc, n: int, name: string)
 {
+	if(d.under != nil && setunder(d, n, name, 0, nil))
+		return;
 	nd := d.nodes[n];
 	for(l := nd.attrs; l != nil && (hd l).t0 != name; l = tl l)
 		;

@@ -317,6 +317,100 @@ copy(a: array of real, n: int): array of real
 	return b;
 }
 
+along(o: ref Outline, dist: Len): (real, real, real)
+{
+	n := 0;
+	for(i := 0; i < o.n; i++)
+		case int o.op[i] {
+		'l' or 'z' =>	n++;
+		'c' =>	n += Curvesteps;
+		}
+	seg := array[n] of array of real;	# x0 y0 x1 y1, the way at each end, its length
+	n = 0;
+	k := 0;
+	total := 0.0;
+	(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+	if(o.nv >= 2)
+		(x, y) = (o.v[0], o.v[1]);
+	(fx, fy) := (x, y);
+	for(i = 0; i < o.n; i++) {
+		op := int o.op[i];
+		case op {
+		'm' =>
+			(x, y) = (sx, sy) = (o.v[k], o.v[k+1]);
+		'l' or 'z' =>
+			(ex, ey) := (sx, sy);
+			if(op == 'l')
+				(ex, ey) = (o.v[k], o.v[k+1]);
+			d := math->hypot(ex - x, ey - y);
+			if(d > 0.0) {
+				a := math->atan2(ey - y, ex - x);
+				seg[n++] = array[] of {x, y, ex, ey, a, a, d};
+				total += d;
+			}
+			(x, y) = (ex, ey);
+		'c' =>
+			c := array[8] of real;
+			c[0:] = array[] of {x, y};
+			c[2:] = o.v[k:k+6];
+			a0 := slope(c, 0.0);
+			for(j := 1; j <= Curvesteps; j++) {
+				t := real j / real Curvesteps;
+				u := 1.0 - t;
+				(p, q, r, w) := (u*u*u, 3.0*u*u*t, 3.0*u*t*t, t*t*t);
+				ex := p*c[0] + q*c[2] + r*c[4] + w*c[6];
+				ey := p*c[1] + q*c[3] + r*c[5] + w*c[7];
+				a1 := slope(c, t);
+				d := math->hypot(ex - x, ey - y);
+				if(d > 0.0) {
+					seg[n++] = array[] of {x, y, ex, ey, a0, a1, d};
+					total += d;
+				}
+				(x, y, a0) = (ex, ey, a1);
+			}
+		}
+		k += points(op);
+	}
+	if(n == 0)
+		return (fx, fy, 0.0);
+	d := dist.resolve(total);
+	if(int o.op[o.n-1] == 'z') {
+		d = math->fmod(d, total);
+		if(d < 0.0)
+			d += total;
+	}
+	d = fmax(0.0, fmin(d, total));
+	for(i = 0; i < n - 1 && d > seg[i][6]; i++)
+		d -= seg[i][6];
+	g := seg[i];
+	t := fmin(1.0, d / g[6]);
+	turn := g[5] - g[4];
+	if(turn > Math->Pi)
+		turn -= 2.0*Math->Pi;
+	else if(turn < -Math->Pi)
+		turn += 2.0*Math->Pi;
+	return (g[0] + t*(g[2] - g[0]), g[1] + t*(g[3] - g[1]), g[4] + t*turn);
+}
+
+# which way the cubic c goes at t
+slope(c: array of real, t: real): real
+{
+	for(i := 0; i < 2; i++) {
+		u := 1.0 - t;
+		(a, b, d) := (3.0*u*u, 6.0*u*t, 3.0*t*t);
+		dx := a*(c[2] - c[0]) + b*(c[4] - c[2]) + d*(c[6] - c[4]);
+		dy := a*(c[3] - c[1]) + b*(c[5] - c[3]) + d*(c[7] - c[5]);
+		if(math->hypot(dx, dy) > 1e-9)
+			return math->atan2(dy, dx);
+		# a control point on its end: just inside it
+		if(t < .5)
+			t += 1e-3;
+		else
+			t -= 1e-3;
+	}
+	return math->atan2(c[7] - c[1], c[6] - c[0]);
+}
+
 # ---- path data (SVG 2 §9.3) ----
 
 Rd: adt {

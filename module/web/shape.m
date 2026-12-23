@@ -35,6 +35,9 @@ Shape: module
 	init:	fn(style: Style);
 	# path data; not all of it well formed: what came before, and 0
 	pathdata:	fn(d: string): (ref Outline, int);
+	# where dist along o is, and which way it goes there, in radians: round
+	# again if it is closed
+	along:	fn(o: ref Outline, dist: Style->Len): (real, real, real);
 	inside:	fn(polys: list of array of real, x, y: real, wind: int): int;	# wind: as fillpath's
 	# a shape in a reference box of w by h whose top left is 0, 0; nil
 	# for one that is no outline (an image)

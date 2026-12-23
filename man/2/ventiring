@@ -1,0 +1,52 @@
+.TH VENTIRING 2
+.SH NAME
+ventiring \- keys of sealed venti archives
+.SH SYNOPSIS
+.EX
+include "venti.m";
+include "ventiring.m";
+vr := load Ventiring Ventiring->PATH;
+
+init:	fn(): string;
+defpath:	fn(): string;
+writekey:	fn(path, class: string): (ref Venti->Sealkey, string);
+readkeys:	fn(path: string): (list of ref Venti->Sealkey, string);
+.EE
+.SH DESCRIPTION
+.I Ventiring
+gives a program that archives to
+.IR ventisrv (8)
+the keys to do it with, from a ring
+.IR ventikeys (8)
+keeps.
+.PP
+.B Init
+must be called first; it returns an error or nil.
+.B Defpath
+is the ring named by
+.BR $ventikeys ,
+nil if there is none.
+.PP
+.B Writekey
+returns the key to write an archive of
+.I class
+with now, for a session's
+.B key
+(see
+.IR venti (2)).
+It makes one, and has it on the disk before returning, if the last one's period has ended.
+.B Readkeys
+returns every key, for a session's
+.BR keys ;
+those destroyed are among them without their secret, so that reading what one sealed says when it was destroyed.
+.PP
+The other functions of
+.B ventiring.m
+are those
+.IR ventikeys (8)
+changes a ring with.
+.SH SOURCE
+.B /appl/lib/ventiring.b
+.SH "SEE ALSO"
+.IR venti (2),
+.IR ventikeys (8)

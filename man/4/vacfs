@@ -4,7 +4,7 @@ vacfs \- mount venti archive
 .SH SYNOPSIS
 .B vacfs
 [
-.B -Ddp
+.B -Ddkp
 ] [
 .B -a
 .I addr
@@ -26,6 +26,14 @@ Print styx trace messages.
 .B -d
 Print debug messages.
 .TP
+.B -k
+The archive is sealed: open it with the ring of keys
+.B $ventikeys
+(see
+.IR ventikeys (8)).
+One that is not sealed is refused.
+Keys are read once, at the start: a mount goes on reading after its key is destroyed, until it is unmounted.
+.TP
 .B -p
 Disable permission checking.
 .TP
@@ -40,6 +48,7 @@ instead of the default venti server.
 .IR vacput (1),
 .IR vcache (1),
 .IR venti (2),
+.IR ventikeys (8),
 .IR ventisrv (8)
 .PP
 Every block is checked against its score as it is read (see

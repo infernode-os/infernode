@@ -427,6 +427,7 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	hotpatch_test.dis\
+	venti_seal_test.dis\
 	venti_verify_test.dis\
 	distmod.dis\
 	distview.dis\
@@ -709,6 +710,7 @@ SYSMODULES=\
 	twofaslot.m\
 	url.m\
 	venti.m\
+	ventiring.m\
 	web/originfs.m\
 	wirefmt.m\
 	workdir.m\

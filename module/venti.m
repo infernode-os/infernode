@@ -152,9 +152,29 @@ Venti: module {
 		parse:	fn(s: string): (int, Score);
 		zero:		fn(): Score;
 	};
+	# A key blocks are sealed under before a server sees them (venti(2),
+	# "Sealed blocks"): made from 32 secret bytes, of which it keeps
+	# what it derives.  One with gone set is known only by its id.
+	Sealkeysize:	con 32;
+	Sealidsize:	con 16;
+	Sealsize:	con 8+Sealidsize+32+16;	# what sealing adds to a block
+	Sealkey: adt {
+		id:	array of byte;	# names the key in each block; no secret
+		mac, enc:	array of byte;
+		gone:	string;	# why there is no key, when there is none
+
+		new:	fn(k: array of byte): ref Sealkey;
+		lost:	fn(id: array of byte, why: string): ref Sealkey;
+		idtext:	fn(k: self ref Sealkey): string;
+	};
+	seal:	fn(k: ref Sealkey, etype: int, d: array of byte): array of byte;
+	unseal:	fn(keys: list of ref Sealkey, etype: int, d: array of byte): (array of byte, string);
+
 	Session: adt {
 		fd:		ref Sys->FD;
 		version:	string;
+		key:		ref Sealkey;	# writes are sealed under it, if set
+		keys:		list of ref Sealkey;	# reads must be sealed under one of these or key, if either is set
 
 		new:		fn(fd: ref Sys->FD): ref Session;
 		read:		fn(s: self ref Session, score: Venti->Score, etype: int, maxn: int): array of byte;

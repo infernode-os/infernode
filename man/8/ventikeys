@@ -1,0 +1,204 @@
+.TH VENTIKEYS 8
+.SH NAME
+ventikeys \- how long sealed venti archives can be read
+.SH SYNOPSIS
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B init
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B class
+.I name perioddays keepdays
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B ls
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B hold
+.I matter class\fR|\fPkey
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B release
+.I matter
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B expire
+[
+.B -y
+]
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B destroy
+.I key ...
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B recover
+.SH DESCRIPTION
+A venti store never removes a block.
+What
+.B vacput -k
+(see
+.IR vacget (1))
+writes to one is encrypted first, under a key of the archive's
+.IR class ,
+and can be read for as long as there is that key.
+.I Ventikeys
+keeps those keys, in a file, the
+.IR ring ,
+and destroys each when its time has passed: every copy of what it
+sealed, on whatever medium, is then unreadable.
+The ring is named by
+.B -f
+or by
+.BR $ventikeys ,
+which is where the archive commands look for it.
+.TP
+.B init
+Make a ring.
+The keys in it are encrypted under a secret given to
+.IR factotum (4)
+.RB ( "proto=pass service=ventikeys" ).
+The secret is printed once as a recovery key, to be written down.
+.TP
+.BI class " name perioddays keepdays"
+Make a class, or change its rule for keys not yet made.
+A class has a new key each
+.I perioddays
+days, made when it is first wanted, and a key is kept
+.I keepdays
+days after its period ends.
+An archive can so be read for at least
+.IR keepdays ,
+and at most
+.I perioddays
+more.
+.TP
+.B ls
+List the classes, the keys (each
+.BR live ,
+.BR held ,
+.B expired
+or
+.BR destroyed ,
+with when)
+and the holds.
+A key's record outlives it.
+.TP
+.BI hold " matter class\fR|\fPkey"
+Keep every key of a class, those to come too, or one key, until
+.I matter
+is released, whatever its time.
+A key may be held for several matters and is held until the last is released.
+.TP
+.BI release " matter"
+End what is held for
+.IR matter .
+.TP
+.B expire
+List the keys past their time and not held.
+With
+.BR -y ,
+destroy them.
+.TP
+.BI destroy " key ..."
+Destroy keys before their time.
+One that is held is refused.
+.TP
+.B recover
+Give a ring's secret back to factotum, from the recovery key on standard input.
+.PP
+Each change, and each key destroyed, is recorded in the audit log
+(see
+.IR auditfs (4))
+if there is one; where auditing is required and cannot be done, nothing is changed.
+.SH EXAMPLES
+Daily archives readable for 60 to 90 days, and one kept seven years:
+.IP
+.EX
+ventikeys=/n/local/home/me/.infernode/ventikeys
+ventikeys init
+ventikeys class daily 30 60
+ventikeys class accounts 365 2555
+vacput -k daily /usr/me
+vacput -k accounts /usr/me/accounts
+.EE
+.PP
+Read one back, and keep all daily ones while a dispute lasts:
+.IP
+.EX
+mount {vacfs -k vac:\fIscore\fP} /n/old
+ventikeys hold 'Smith v. Jones' daily
+.EE
+.PP
+What has expired, then the same destroyed:
+.IP
+.EX
+ventikeys expire
+ventikeys expire -y
+.EE
+.SH FILES
+.TF $ventikeys.new
+.TP
+.B $ventikeys
+the ring
+.TP
+.B $ventikeys.new
+the ring while it is being changed
+.SH SOURCE
+.B /appl/cmd/ventikeys.b
+.br
+.B /appl/lib/ventiring.b
+.SH "SEE ALSO"
+.IR vacget (1),
+.IR venti (2),
+.IR auditfs (4),
+.IR factotum (4),
+.IR vacfs (4),
+.IR ventisrv (8)
+.br
+.B /docs/VENTI-RETENTION.md
+.SH BUGS
+A key is destroyed only if every copy of the ring that has it is:
+a backup of the ring keeps what it was meant to end.
+Keep the ring out of
+.B /usr
+if that is archived, and out of any backup kept longer than the shortest class.
+.PP
+The old ring's blocks are not overwritten on the disk.
+Whoever has both them and the ring's secret can recover a destroyed key.
+.PP
+Lose the ring, or its secret and the recovery key, and everything sealed is lost.
+A copy of the ring is wanted elsewhere, made again after each new key, and the copy before it removed; nothing does this.
+.PP
+A hold is on keys, so it keeps everything in the class's period, not one person's files.

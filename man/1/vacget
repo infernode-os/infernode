@@ -4,7 +4,7 @@ vacget, vacput \- venti archive utilities
 .SH SYNOPSIS
 .B vacget
 [
-.B -vdpt
+.B -vdkpt
 ] [
 .B -a
 .I addr
@@ -31,6 +31,9 @@ vacget, vacput \- venti archive utilities
 .B -u uid
 ] [
 .B -g gid
+] [
+.B -k
+.I class
 ]
 .I path ...
 .SH DESCRIPTION
@@ -60,6 +63,23 @@ List files, do not write them.  Only for vacget.
 Dial
 .I address
 instead of the default venti server.
+.TP
+.B -k
+.I Vacget
+opens an archive sealed under a key of the ring
+.B $ventikeys
+(see
+.IR ventikeys (8)),
+and refuses one that is not sealed.
+.TP
+.BI -k " class"
+.I Vacput
+seals the archive under the ring's key for
+.IR class :
+its contents, names and structure are encrypted before the server has them, and can be read until that key is destroyed.
+Without
+.B -k
+an archive is stored as it is, readable for ever by whoever has the store.
 .TP
 .BI -b " blocksize"
 Use blocks with
@@ -98,6 +118,7 @@ Only for vacput.
 .B /appl/cmd/vacput.b
 .SH SEE ALSO
 .IR venti (2),
-.IR vacfs (4)
+.IR vacfs (4),
+.IR ventikeys (8)
 .SH BUGS
 These tools need more testing.

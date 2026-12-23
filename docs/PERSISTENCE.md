@@ -104,7 +104,9 @@ the backing Venti directories to mode 0700 and their data/index files to
 
 Capacity: `snapd` warns (status file, audit log when auditing is on)
 past 80% of the store's configured maximum. Venti is write-once —
-reclaiming space means starting a fresh store, by design.
+reclaiming space means starting a fresh store, by design. Archives can be
+made to expire by encrypting them (`vacput -k`, `ventikeys(8)`,
+[VENTI-RETENTION.md](VENTI-RETENTION.md)); `snapd` does not do so yet.
 
 ## 4. What we deliberately do not do
 

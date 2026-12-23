@@ -1,0 +1,95 @@
+#!/bin/sh
+#
+# tests/host/venti_seal_test.sh
+#
+# Venti archives sealed, kept and expired (ventikeys(8), vacput -k,
+# vacget -k, vacfs -k), with a factotum and a ventisrv, under -c1 and
+# -c0: tests/venti/seal.sh does the work with a clock of its own.
+# From outside: nothing of the files is in the store, nor any of a key
+# in the ring's file; and the sealed blocks' known answers are made
+# again in Python where it has its cryptography.
+#
+. "$(dirname "$0")/common.sh"
+
+[ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
+
+one() {
+	c=$1
+	D=$ROOT/tmp/ventiseal$c
+	rm -rf "$D"
+	mkdir -p "$D/src/sub" "$D/src2" "$D/pub"
+	echo "a sentence nobody else should read" > "$D/src/secret"
+	head -c 300000 /dev/urandom > "$D/src/big"
+	echo x > "$D/src/sub/unlikelyfilename"
+	echo public > "$D/pub/a"
+	cp -r "$D/src" "$D/src2/src"
+	: > "$D/data"; : > "$D/index"; echo -n 1800000000000000 > "$D/time"
+	echo 0000-1111 > "$D/badrecovery"
+	with_timeout 100 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "sh /tests/venti/seal.sh /tmp/ventiseal$c 1739$c; echo halt > /dev/sysctl" > "$D/log" 2>&1 < /dev/null
+	r=0
+	want() {
+		if grep -q -- "$2" "$D/log"; then echo "PASS: -c$c: $1"
+		else echo "FAIL: -c$c: $1 (wanted: $2)"; r=1; fi
+	}
+	want "a ring that is not there" '^nosecret refused .*ring'
+	want "a ring is not made over another" '^twice refused .*there already'
+	want "a class that is not in the ring" '^noclass refused .*no class weekly'
+	want "one key for a class in its period" '^keys-first 1$'
+	want "the same files again add their dates and no contents" '^grew [0-9]\{1,4\}$'
+	want "vacget -k" '^get ok'
+	diff -r "$D/src" "$D/get/src" >/dev/null && echo "PASS: -c$c: the files are the same" || { echo "FAIL: -c$c: files differ"; r=1; }
+	want "vacfs -k" '^vacfs same'
+	want "without keys, it says it is sealed" '^nokey refused .*sealed under key'
+	want "an archive not sealed is read as before" '^plain ok'
+	want "and is refused where keys are asked for" '^plainkeys refused .*not sealed'
+	want "a new key for a new period" '^keys-second 3$'
+	want "the old key reads after a new one" '^oldkey ok'
+	want "expire lists the key past its time" '^due 1$'
+	want "and only lists" '^stillreads ok'
+	want "a held key is not expired" '^due-held 0$'
+	[ "$(grep -c '^due-held 0$' "$D/log")" = 2 ] && echo "PASS: -c$c: nor while one of two matters holds it" || { echo "FAIL: -c$c: hold"; r=1; }
+	want "nor destroyed" '^destroyheld refused .*held for'
+	want "released, it is destroyed" '^destroyed 1$'
+	want "what it sealed cannot be read, and says when that was" '^expired refused .*destroyed on 2027-04-16'
+	want "what others sealed can" '^other ok'
+	want "a key kept 15 years" '^legal ok'
+	grep -q ' legal from 2027-01-15 till 2028-01-15 until 2043-02-05 live' "$D/ls" && echo "PASS: -c$c: dates past 2038" || { echo "FAIL: -c$c: dates"; cat "$D/ls"; r=1; }
+	want "a clock put back changes nothing" '^clockback refused .*set the clock'
+	want "a ring changed by hand" '^edited refused .*changed by'
+	want "one change at a time" '^locked refused .*ring.new'
+	want "no secret, no reading" '^lost refused .*recover'
+	want "a recovery key that is none" '^badcode refused'
+	want "the recovery key" '^code ok'
+	want "gives it back" '^found ok'
+	want "ran to its end" '^done$'
+	if grep -aq 'a sentence nobody\|unlikelyfilename' "$D/data"; then echo "FAIL: -c$c: plaintext in the store"; r=1
+	else echo "PASS: -c$c: no name or contents in the store"; fi
+	grep -aq public "$D/data" && echo "PASS: -c$c: (and an archive not sealed is there to be seen)" || { echo "FAIL: -c$c: control"; r=1; }
+	python3 - "$D" <<'PY' && echo "PASS: -c$c: the secret is not in the ring's file, nor a destroyed key" || { echo "FAIL: -c$c: ring's file"; r=1; }
+import sys
+d=sys.argv[1]
+sec=open(d+'/recovery').read().replace('-','').strip()[:64]
+now=open(d+'/ring').read(); was=open(d+'/ring.before').read()
+gone=[l.split() for l in now.splitlines() if l.startswith('key') and l.endswith(' -')]
+old=[l.split()[-1] for l in was.splitlines() if l.startswith('key '+gone[0][1])]
+sys.exit(not(len(sec)==64 and sec not in now and len(gone)==1 and len(old[0])==120 and old[0] not in now))
+PY
+	if [ $r = 0 ]; then rm -rf "$D"; else echo "--- $D/log"; cat "$D/log"; fi
+	return $r
+}
+
+O=$(mktemp -d)
+one 1 > "$O/1" 2>&1 & p1=$!
+one 0 > "$O/0" 2>&1 & p0=$!
+rc=0
+wait $p1 || rc=1
+wait $p0 || rc=1
+cat "$O/1" "$O/0"
+rm -rf "$O"
+if python3 -c 'import cryptography' 2>/dev/null; then
+	for v in $(python3 "$ROOT/tests/host/venti_seal/model.py"); do
+		grep -q "\"$v\"" "$ROOT/tests/venti_seal_test.b" || { echo "FAIL: a known answer is not Python's: $v"; rc=1; }
+	done
+	[ $rc = 0 ] && echo "PASS: the known answers are Python's"
+fi
+exit $rc

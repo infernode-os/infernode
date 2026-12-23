@@ -111,6 +111,63 @@ contains the Venti score for the block that has been written.
 .B Sync
 tells the Venti server to make sure that all data is committed to
 active storage.
+.SS "Sealed blocks
+A session whose
+.B key
+is set seals each block it writes: the block is encrypted, and what the server is given, and the score of, is the result.
+A session with
+.B key
+or
+.B keys
+set reads only blocks sealed under one of them, and returns what they hold; the caller sees no other difference.
+With neither, blocks are written and read as they are.
+.PP
+.B Sealkey.new
+makes a key from
+.B Sealkeysize
+secret bytes; they come from
+.IR ventiring (2).
+.B Sealkey.lost
+stands for a key there is no more, and
+.I why
+is the error of reading what it sealed.
+.B Seal
+and
+.B unseal
+are what the session uses.
+.PP
+Sealing adds
+.B Sealsize
+(72) bytes, so a sealed block holds at most
+.BR Maxlumpsize\-Sealsize .
+It is
+.IP
+.EX
+magic[8] id[16] siv[32] ciphertext[n] tag[16]
+.EE
+.PP
+where, with
+.I k
+the key,
+.I H
+HMAC-SHA-384 and
+.I type
+the block's type in a byte:
+.IP
+.EX
+magic = "vseal1" f5 "\en"
+mac   = H(k, "infernode venti seal 1 mac")
+enc   = H(k, "infernode venti seal 1 enc")
+id    = H(k, "infernode venti seal 1 id")[0:16]
+siv   = H(mac, type plaintext)[0:32]
+s     = H(enc, siv)
+ciphertext, tag = AES-256-GCM(key s[0:32], nonce s[32:44],
+	plaintext, associated data magic id siv type)
+.EE
+.PP
+The same bytes sealed under the same key are the same block, stored once.
+A server, or anyone else without the key, sees each block's length, type and key id, which blocks are the same, and when each was written.
+A block of no bytes is not sealed.
 .SH SOURCE
 .B /module/venti.m
 .br

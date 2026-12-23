@@ -519,6 +519,7 @@ dis/lib/ubfa.dis
 dis/lib/url.dis
 dis/lib/vac.dis
 dis/lib/venti.dis
+dis/lib/ventiring.dis
 dis/lib/viewport.dis
 dis/lib/visnet.dis
 dis/lib/visrec.dis
@@ -860,6 +861,7 @@ dis/tests/handshake_fuzz_test.dis
 dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
 dis/tests/hotpatch_test.dis
+dis/tests/venti_seal_test.dis
 dis/tests/venti_verify_test.dis
 dis/tests/distmod.dis
 dis/tests/distview.dis
@@ -1235,6 +1237,7 @@ dis/veltro/veltro.dis
 dis/veltro/veltrosrv.dis
 dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
+dis/ventikeys.dis
 dis/ventisrv.dis
 dis/vid9p.dis
 dis/vidcodec.dis

@@ -15,6 +15,8 @@ include "string.m";
 include "venti.m";
 	venti: Venti;
 	Root, Entry, Score, Session: import venti;
+include "ventiring.m";
+	vr: Ventiring;
 include "vac.m";
 	vac: Vac;
 	Direntry, Vacdir, Vacfile: import vac;
@@ -25,6 +27,7 @@ Vacget: module {
 
 addr := "$venti";
 dflag: int;
+kflag: int;
 vflag: int;
 pflag: int;
 tflag: int;
@@ -46,11 +49,12 @@ init(nil: ref Draw->Context, args: list of string)
 	vac->init();
 
 	arg->init(args);
-	arg->setusage(arg->progname()+" [-dtv] [-a addr] [tag:]score");
+	arg->setusage(arg->progname()+" [-dkptv] [-a addr] [tag:]score");
 	while((c := arg->opt()) != 0)
 		case c {
 		'a' =>	addr = arg->earg();
 		'd' =>	vac->dflag = dflag++;
+		'k' =>	kflag++;
 		'p' =>	pflag++;
 		't' =>	tflag++;
 		'v' =>	vflag++;
@@ -73,6 +77,10 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("bad score: "+scorestr);
 	say("have score");
 
+	ringpath: string;
+	if(kflag)
+		ringpath = ring();
+
 	addr = dial->netmkaddr(addr, "net", "venti");
 	cc := dial->dial(addr, nil);
 	if(cc == nil)
@@ -83,6 +91,14 @@ init(nil: ref Draw->Context, args: list of string)
 	session = Session.new(fd);
 	if(session == nil)
 		fail(sprint("handshake: %r"));
+	if(kflag) {
+		err: string;
+		(session.keys, err) = vr->readkeys(ringpath);
+		if(err != nil)
+			fail(err);
+		if(session.keys == nil)
+			fail(ringpath + ": no keys in the ring");
+	}
 	say("have handshake");
 
 	(vd, nil, err) := vac->vdroot(session, score);
@@ -91,6 +107,20 @@ init(nil: ref Draw->Context, args: list of string)
 
 	say("starting walk");
 	walk(".", vd);
+}
+
+# the ring of venti keys -k reads, $ventikeys
+ring(): string
+{
+	vr = load Ventiring Ventiring->PATH;
+	if(vr == nil)
+		fail(sprint("loading %s: %r", Ventiring->PATH));
+	if((err := vr->init()) != nil)
+		fail(err);
+	path := vr->defpath();
+	if(path == nil)
+		fail("-k needs $ventikeys, the ring of keys");
+	return path;
 }
 
 create(path: string, omode: int, de: ref Direntry): ref Sys->FD

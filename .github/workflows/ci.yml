@@ -1025,7 +1025,7 @@ jobs:
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
-              hotpatch_test venti_roundtrip_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
+              hotpatch_test venti_roundtrip_test venti_seal_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
               dp9ik_core_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above

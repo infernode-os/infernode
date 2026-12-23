@@ -42,6 +42,150 @@ blockscore(d: array of byte): Score
 	return Score(digest);
 }
 
+#
+# Sealed blocks.  A block is encrypted before it is written, and its
+# score is that of what is written: a server keeps and checks sealed
+# blocks as any others, and never has a key.
+#
+#	magic[8] id[16] siv[32] ciphertext[n] tag[16]
+#
+#	mac = HMAC-SHA-384(k, "infernode venti seal 1 mac"), enc and id
+#		(its first 16 bytes) likewise
+#	siv = HMAC-SHA-384(mac, type[1] plaintext)[0:32]
+#	key[32] nonce[12] = HMAC-SHA-384(enc, siv)[0:44]
+#	ciphertext, tag = AES-256-GCM(key, nonce, plaintext), with
+#		magic, id, siv and type[1] the associated data
+#
+# The same bytes under the same key are the same block, so they are
+# stored once; siv is keyed, so whoever has no key cannot try a guess
+# at what a block holds.  Each plaintext has an AES key of its own: a
+# nonce is never used twice with one, however many blocks there are.
+#
+sealmagic := array[] of {byte 'v', byte 's', byte 'e', byte 'a', byte 'l', byte '1', byte 16rf5, byte '\n'};
+Sivsize: con 32;
+Tagsize: con 16;
+Sealhdr: con 8+Sealidsize+Sivsize;
+
+hmac(key, d: array of byte): array of byte
+{
+	if(kr == nil)
+		kr = load Keyring Keyring->PATH;
+	digest := array[Keyring->SHA384dlen] of byte;
+	kr->hmac_sha384(d, len d, key, digest, nil);
+	return digest;
+}
+
+Sealkey.new(k: array of byte): ref Sealkey
+{
+	if(len k != Sealkeysize){
+		sys->werrstr(sprint("a seal key is %d bytes, not %d", Sealkeysize, len k));
+		return nil;
+	}
+	return ref Sealkey(
+		hmac(k, array of byte "infernode venti seal 1 id")[0:Sealidsize],
+		hmac(k, array of byte "infernode venti seal 1 mac"),
+		hmac(k, array of byte "infernode venti seal 1 enc"),
+		nil);
+}
+
+Sealkey.lost(id: array of byte, why: string): ref Sealkey
+{
+	return ref Sealkey(id, nil, nil, why);
+}
+
+Sealkey.idtext(k: self ref Sealkey): string
+{
+	return hex(k.id);
+}
+
+hex(d: array of byte): string
+{
+	s := "";
+	for(i := 0; i < len d; i++)
+		s += sprint("%.2ux", int d[i]);
+	return s;
+}
+
+issealed(d: array of byte): int
+{
+	return len d > Sealsize && same(d[0:len sealmagic], sealmagic);
+}
+
+same(a, b: array of byte): int
+{
+	if(len a != len b)
+		return 0;
+	v := 0;
+	for(i := 0; i < len a; i++)
+		v |= int (a[i] ^ b[i]);
+	return v == 0;
+}
+
+# the AES-GCM state for a block, and its associated data
+sealstate(k: ref Sealkey, etype: int, hdr: array of byte): (ref Keyring->AESGCMstate, array of byte)
+{
+	kn := hmac(k.enc, hdr[Sealhdr-Sivsize:Sealhdr]);
+	aad := array[Sealhdr+1] of byte;
+	aad[0:] = hdr[0:Sealhdr];
+	aad[Sealhdr] = byte etype;
+	return (kr->aesgcmsetup(kn[0:32], kn[32:44]), aad);
+}
+
+seal(k: ref Sealkey, etype: int, d: array of byte): array of byte
+{
+	if(k.gone != nil){
+		sys->werrstr("key " + k.idtext() + " is gone: " + k.gone);
+		return nil;
+	}
+	if(len d == 0 || len d > Maxlumpsize-Sealsize){
+		sys->werrstr(sprint("cannot seal a block of %d bytes: the most is %d", len d, Maxlumpsize-Sealsize));
+		return nil;
+	}
+	td := array[1+len d] of byte;
+	td[0] = byte etype;
+	td[1:] = d;
+	b := array[len d+Sealsize] of byte;
+	b[0:] = sealmagic;
+	b[len sealmagic:] = k.id;
+	b[Sealhdr-Sivsize:] = hmac(k.mac, td)[0:Sivsize];
+	(st, aad) := sealstate(k, etype, b);
+	if(st == nil){
+		sys->werrstr("cannot set up AES-GCM");
+		return nil;
+	}
+	(c, tag) := kr->aesgcmencrypt(st, d, aad);
+	if(len c != len d || len tag != Tagsize){
+		sys->werrstr("AES-GCM encryption failed");
+		return nil;
+	}
+	b[Sealhdr:] = c;
+	b[Sealhdr+len c:] = tag;
+	return b;
+}
+
+unseal(keys: list of ref Sealkey, etype: int, d: array of byte): (array of byte, string)
+{
+	if(!issealed(d))
+		return (nil, "block is not sealed");
+	id := d[len sealmagic:len sealmagic+Sealidsize];
+	for(; keys != nil; keys = tl keys)
+		if(same((hd keys).id, id))
+			break;
+	if(keys == nil)
+		return (nil, "block is sealed under key " + hex(id) + ", which is not one of those given");
+	k := hd keys;
+	if(k.gone != nil)
+		return (nil, "block is sealed under key " + hex(id) + ": " + k.gone);
+	(st, aad) := sealstate(k, etype, d);
+	if(st == nil)
+		return (nil, "cannot set up AES-GCM");
+	e := len d-Tagsize;
+	p := kr->aesgcmdecrypt(st, d[Sealhdr:e], aad, d[e:]);
+	if(p == nil)
+		return (nil, "sealed block does not open under its key " + hex(id) + ": changed, or of another type");
+	return (p, nil);
+}
+
 hdrlen := array[Tmax] of {
 Rerror =>	H+STR,							# size[2] Rerror tid[1] error[s]
 Tping =>	H,								# size[2] Tping tid[1]
@@ -333,18 +477,29 @@ Session.new(fd: ref Sys->FD): ref Session
 	version := readversion(fd, "venti-", versions);
 	if(version == nil)
 		return nil;
-	session := ref Session(fd, version);
+	session := ref Session(fd, version, nil, nil);
 	(r, e) := session.rpc(ref Vmsg.Thello(1, 0, version, nil, 0, nil, nil));
 	if(r == nil){
 		sys->werrstr("hello failed: " + e);
 		return nil;
 	}
-	return ref Session(fd, version);
+	return ref Session(fd, version, nil, nil);
 }
 
 Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of byte
 {
-	(gm, err) := s.rpc(ref Vmsg.Tread(1, 0, score, etype, maxn));
+	keys := s.keys;
+	if(s.key != nil)
+		keys = s.key :: keys;
+	# a sealed block is longer than what it holds.  A root is asked for
+	# with that room whether or not there are keys, so that one that is
+	# sealed can be told from one that is damaged.
+	n := maxn;
+	if(keys != nil || etype == Roottype)
+		n += Sealsize;
+	if(n > Maxlumpsize)
+		n = Maxlumpsize;
+	(gm, err) := s.rpc(ref Vmsg.Tread(1, 0, score, etype, n));
 	if(gm == nil){
 		sys->werrstr(err);
 		return nil;
@@ -355,13 +510,36 @@ Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of
 			sys->werrstr("venti: block is not that block: " + score.text());
 			return nil;
 		}
-		return m.data;
+		d := m.data;
+		if(len d == 0)
+			return d;
+		if(keys != nil){
+			(d, err) = unseal(keys, etype, d);
+			if(d == nil){
+				sys->werrstr("venti: " + err);
+				return nil;
+			}
+		} else if(etype == Roottype && len d > maxn && issealed(d)){
+			sys->werrstr("venti: block is sealed under key " + hex(d[len sealmagic:len sealmagic+Sealidsize]) + ", and no keys were given");
+			return nil;
+		}
+		if(len d > maxn){
+			sys->werrstr("venti: block is longer than was asked for");
+			return nil;
+		}
+		return d;
 	}
 	return nil;
 }
 
 Session.write(s: self ref Session, etype: int, data: array of byte): (int, Score)
 {
+	# nothing to hide in no bytes, and the zero score must stay itself
+	if(s.key != nil && len data > 0){
+		data = seal(s.key, etype, data);
+		if(data == nil)
+			return (-1, Score(nil));
+	}
 	(gm, err) := s.rpc(ref Vmsg.Twrite(1, 0, etype, data));
 	if(gm == nil){
 		sys->werrstr(err);

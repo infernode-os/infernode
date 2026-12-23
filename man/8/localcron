@@ -45,20 +45,21 @@ name space and its standard input, output and error.
 A line beginning with
 .B #
 is a comment.
-A line whose times do not parse is left out, silently.
+A line that is none of these is reported on standard error, with its
+number, and left out.
 .PP
-Time is kept in slots of two minutes.
-A job runs once in each slot its fields match, so minute 0 and minute 1
-are the same time, and the command starts within two minutes of the
-minute named.
+A job runs once in each minute its fields match.
 On starting,
 .I localcron
-runs the jobs of the present slot at once.
+runs the jobs of the present minute at once.
 If it falls behind (the machine was stopped), it runs the jobs of
-every slot it passed over, in order, before it waits again.
+every minute it passed over, in order, before it waits again;
+if by more than a day, it goes on from the present.
+When the clock is set back by up to ten minutes, no minute is run again;
+by more, it goes on from the new time.
 .PP
 The table is read again whenever the file has changed, looked at every
-two minutes.
+minute.
 While there is no file there are no jobs.
 .PP
 With
@@ -79,7 +80,7 @@ bind a directory of one's own there, then check the table and start:
 mkdir -p $home/cron/$user
 bind $home/cron /cron
 cat > /cron/$user/cron
-# on the hour; at 03:30 on weekdays; every two minutes
+# on the hour; at 03:30 on weekdays; every minute
 0 * * * * local date >> /tmp/hours
 30 3 * * 1-5 local sh /usr/inferno/lib/nightly
 * * * * * local echo tick > /dev/cons
@@ -97,9 +98,9 @@ prints
 .IP
 .EX
 user inferno
-	job echo tick > /dev/cons on host local
-	job sh /usr/inferno/lib/nightly on host local
 	job date >> /tmp/hours on host local
+	job sh /usr/inferno/lib/nightly on host local
+	job echo tick > /dev/cons on host local
 .EE
 .SH FILES
 .TF /cron/user/cron
@@ -112,20 +113,6 @@ the table
 .IR sh (1),
 .IR daytime (2)
 .SH BUGS
-An empty line in the table, or a job with no command after the host,
-stops
-.I localcron
-with an exception.
-.br
-The last line needs its newline: without one its last character is
-lost.
-.br
-The usage message names the program
-.B cron
-and an option
-.B -c
-it does not take.
-.br
 A command's output goes wherever
 .IR localcron 's
 does; it is not mailed or kept.

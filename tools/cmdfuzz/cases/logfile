@@ -1,0 +1,6 @@
+# After 2GB had been written it ended.
+run	"logfile -1048576 l; zeros 1048576 2050 > l; echo -n abc > l; read 5 < l | wc -c"
+out	"      5\n"
+# A size that was none was read as far as it went, and a file it could not make was success.
+run	"logfile -5x l >[2] /dev/null; echo $status; logfile /nodir/l >[2] /dev/null; echo $status"
+out	"usage\nbind\n"

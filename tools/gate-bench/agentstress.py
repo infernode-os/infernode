@@ -351,13 +351,13 @@ class Machine:
         except OSError:
             return ""
 
-    def stack(self, tools="-b read,list,write,agent read list write agent", limits=None, llmargs=""):
+    def stack(self, tools="-b read,list,write,agent read list write agent", limits=None, llmargs="", port=None, model=None, paths="-p /usr/s:ro"):
         """The agent stack: a model service, a tool server and a harness."""
         self.type("llmsrv " + llmargs + " -b openai -u http://127.0.0.1:%d/v1 -M %s >[2] /usr/s/llmsrv.err &\nsleep 1\n"
                   "/dis/veltro/tools9p.dis %s >[2] /usr/s/tools9p.err\n"
                   "mkdir -p /n/client /n/peer\n"
-                  "/dis/veltro/veltrosrv.dis -p /usr/s:ro -c /n/client >[2] /usr/s/veltrosrv.err\n"
-                  % (self.rig.model.port, self.name, tools))
+                  "/dis/veltro/veltrosrv.dis %s -c /n/client >[2] /usr/s/veltrosrv.err\n"
+                  % (port or self.rig.model.port, model or self.name, tools, paths))
         for k, v in (limits or {}).items():
             self.type("echo limit %s %d > /mnt/toolctl/ctl\n" % (k, v))
         self.type("echo STACK_UP\n")
@@ -375,11 +375,13 @@ class Machine:
         self.cmd("", 20)
         return Tap(port)
 
-    def mount(self, tap, at="/n/peer", plain=False, lend=True, secs=60):
+    def mount(self, tap, at="/n/peer", plain=False, lend=True, secs=60, create=False):
         k = "-A"
         if not plain:
             shutil.copy(self.rig.keys + "/k", self.root + "/usr/s/key")
             k = "-k /usr/s/key"
+        if create:
+            k = "-c " + k
         s = "mkdir -p %s; mount %s 'tcp!127.0.0.1!%d' %s" % (at, k, tap.port, at)
         if lend:
             s += "; echo lend %s > /mnt/toolctl/ctl" % at
@@ -387,7 +389,7 @@ class Machine:
 
     def session(self):
         self.n += 1
-        v = "s%d" % self.n
+        v = "sid"
         r = self.cmd("%s=`{cat /mnt/veltro/new}; echo gate off > /mnt/veltro/$%s/ctl; echo maxsteps 500 > /mnt/veltro/$%s/ctl; echo id $%s" % (v, v, v, v))
         m = re.search(r"id (\d+)", r or "")
         if not m:

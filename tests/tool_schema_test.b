@@ -472,6 +472,9 @@ testToolArgsByName(t: ref T)
 	t.assertseq(a("read", "{\"path\":\"/f\"}"), "/f", "read: the path alone");
 	t.assertseq(a("find", "{\"path\":\"/lib\",\"pattern\":\"*.txt\"}"), "*.txt /lib", "find: pattern first");
 	t.assertseq(a("grep", "{\"path\":\"/lib\",\"pattern\":\"x\"}"), "x /lib", "grep: no flags");
+	t.assertseq(a("grep", "{\"path\":\"/lib\",\"pattern\":\"login ada .*FAILED\",\"flags\":\"-l\"}"), "-l 'login ada .*FAILED' /lib", "grep: a pattern with blanks is one argument");
+	t.assertseq(a("grep", "{\"path\":\"/lib\",\"pattern\":\"it's a\"}"), "\"it's a\" /lib", "grep: quoted by the quote it has not");
+	t.assertseq(a("grep", "{\"path\":\"/lib\",\"pattern\":\"'a b'\"}"), "'a b' /lib", "grep: quoted already");
 	t.assertseq(a("say", "{\"text\":\"hello there\",\"voice\":\"amy\"}"), "-v amy hello there", "say: voice is a flag");
 	t.assertseq(a("say", "{\"text\":\"hello\"}"), "hello", "say: text alone");
 	t.assertseq(a("vision", "{\"thresh\":\"0.5\",\"imagepath\":\"/i.png\",\"classes\":\"person,car\"}"), "-c person,car -t 0.5 /i.png", "vision: classes and thresh are flags");

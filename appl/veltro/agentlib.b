@@ -1121,7 +1121,11 @@ positional(tool, inputjson: string): string
 			return "-o " + path + " " + jval(vals, "description");
 		return jval(vals, "description");
 	"find" or "search" => order = "pattern" :: "path" :: nil;
-	"grep" => order = "flags" :: "pattern" :: "path" :: nil;
+	"grep" =>
+		# a pattern with a blank in it was cut there, and the rest of
+		# it taken for the path ("cannot search ada")
+		return joinargs(jval(vals, "flags") :: quoted(jval(vals, "pattern")) ::
+			quoted(jval(vals, "path")) :: nil);
 	"window" => order = "op" :: "id" :: "name" :: nil;
 	"http" => order = "method" :: "url" :: "body" :: nil;
 	"webfetch" => order = "url" :: "prompt" :: nil;
@@ -1142,6 +1146,24 @@ positional(tool, inputjson: string): string
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return joinargs(r);
+}
+
+# One argument for a tool that takes a quoted one (grep): quoted if it has
+# a blank, unless the model quoted it itself, by whichever quote it has not.
+quoted(s: string): string
+{
+	blank := single := double := 0;
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		' ' or '\t' =>	blank = 1;
+		'\'' =>	single = 1;
+		'"' =>	double = 1;
+		}
+	if(!blank || s[0] == '\'' || s[0] == '"' || single && double)
+		return s;
+	if(single)
+		return "\"" + s + "\"";
+	return "'" + s + "'";
 }
 
 nospace(s: string): string

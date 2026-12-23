@@ -11,6 +11,11 @@
 #  - /tool/paths says of a grant what the name space does: a service
 #    under /mnt is not bound read-only and is not listed ro; a grant
 #    under /tmp/veltro is, and stays ro;
+#  - a call whose caller goes before its tool has begun is not run, and
+#    the next call is answered with its own answer: a call was known by
+#    its tag alone, which the mount uses again at once, so the tool ran
+#    all the same and its answer went to a stranger ("write failed", or
+#    "done" before that call's tool had run);
 #  - budget-remove takes a tool's name in any case (Exec was left in the
 #    budget, and the revocation answered as done);
 #  - cancel refuses an activity that is not being provisioned;
@@ -37,7 +42,7 @@ mkdir -p "$ROOT/$T"
 LOG="$ROOT/$T/log"
 trap '[ -n "${SPAWN_KEEP:-}" ] || rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
-with_timeout 90 "$EMU" -r"$ROOT" /dis/sh.dis -c "bind -c /$T /tmp; /tests/tools9p/call.sh" \
+with_timeout 150 "$EMU" -r"$ROOT" /dis/sh.dis -c "bind -c /$T /tmp; /tests/tools9p/call.sh" \
 	</dev/null >"$LOG" 2>&1 || true
 
 failed=0
@@ -59,6 +64,13 @@ if f r.paths | grep -qx '/mnt/acme rw' && f r.paths | grep -qx '/tmp/veltro/vpro
 	pass "/tool/paths lists a grant as the name space has it"
 else
 	fail "paths: $(f r.paths | tr '\n' '|')"
+fi
+
+set -- $(f r.giveup | tail -1)
+if [ "${1:-}" = gone ] && [ "$2" -ge 20 ] && [ "$4" -le $(($2 / 4)) ] && [ "$6" -eq 0 ]; then
+	pass "a call given up at its beginning is not run, and the next has its own answer ($*)"
+else
+	fail "calls given up: $(f r.giveup | tail -4 | tr '\n' '|')"
 fi
 
 if f r.budget.before | grep -qx exec && ! f r.budget | grep -qx exec && f r.budget | grep -qx read; then
@@ -89,7 +101,7 @@ else
 fi
 
 if f r.hold | grep -q 'hold: open' && ! f r.hold | grep -q 'hold: result' &&
-   f r.hold | grep -q 'hold: write:' && f r.list | grep -q 'entries'; then
+   f r.hold | grep -q 'hold: write:' && f r.list | grep -q '2 matches'; then
 	pass "a descriptor on a removed tool's ctl is not one on the tool added after"
 else
 	fail "held descriptor: $(f r.hold | tr '\n' '|' | cut -c1-300); list: $(f r.list | head -1)"

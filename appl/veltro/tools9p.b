@@ -206,7 +206,7 @@ evpostc: chan of string;    # events posted by procs other than serveloop
 # A call's answer goes to its caller through the serve loop, which knows
 # whether the caller has flushed it meanwhile.
 Callanswer: adt {
-	tag:	int;
+	cr:	ref Callreply;
 	r:	ref Rmsg;
 };
 answerc: chan of ref Callanswer;
@@ -1559,6 +1559,11 @@ Callreply: adt {
 	count:	int;			# Rwrite count
 	rd:	ref Tmsg.Read;		# Rread instead
 	none:	int;			# clunk: no reply
+
+	# with calllock held
+	pid:	int;			# the proc to stop, once its tool runs
+	owngroup:	int;		# it leads a group (a spawn call: its subagents' are below)
+	off:	int;			# its caller gave it up
 };
 
 # The serve loop sends a call's answer, and only while the call is still
@@ -1570,7 +1575,7 @@ answer(cr: ref Callreply, r: ref Rmsg)
 {
 	if(cr.none || !serving)
 		return;
-	answerc <-= ref Callanswer(cr.tag, r);
+	answerc <-= ref Callanswer(cr, r);
 }
 
 replyerr(cr: ref Callreply, e: string)
@@ -1592,43 +1597,56 @@ replydone(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid)
 	answer(cr, styxservers->readbytes(cr.rd, r));
 }
 
-# The calls whose answers are awaited, by tag.
-inflight: list of int;
-
-# The proc running each call, by its tag, and whether it leads a process
-# group of its own (a spawn call: its subagents are in groups below it).
-# A call whose caller gave up (its write flushed: veltrosrv's cancel kills
-# the proc waiting on it) is ended: a cancelled spawn ran its subagents
-# to the end, minutes after the user had stopped the turn.
-callprocs: list of (int, int, int);	# tag, pid, own group
+# The calls whose answers are awaited (serve loop only).  A call is known
+# by itself and not by its tag: the mount gives a flushed call's tag to
+# its next request at once, and an answer queued before the flush, or that
+# of a call flushed before it could be stopped, was the new one's (a write
+# "done", of another's length, before its tool had run).
+inflight: list of ref Callreply;
 calllock: chan of int;
 
-notecall(tag, pid, owngroup: int)
+# The tool of this call is about to run in pid: 0 if the call was given up
+# while its name space was made, and is not to run.
+notecall(cr: ref Callreply, pid, owngroup: int): int
 {
 	calllock <-= 1;
-	callprocs = (tag, pid, owngroup) :: callprocs;
+	go := !cr.off;
+	if(go) {
+		cr.pid = pid;
+		cr.owngroup = owngroup;
+	}
+	<-calllock;
+	return go;
+}
+
+# It has run: there is no more of it to stop.
+ranout(cr: ref Callreply)
+{
+	calllock <-= 1;
+	cr.pid = 0;
 	<-calllock;
 }
 
-# Take the call of tag off the list: its pid (0 if none) and whether it
-# leads its own group.
-takecall(tag: int): (int, int)
+# The caller of the call with this tag gave it up (veltrosrv's cancel
+# kills the proc waiting on its write): it is ended, or never begun.  A
+# cancelled spawn ran its subagents to the end, minutes after the user had
+# stopped the turn.
+flushcall(tag: int)
 {
-	calllock <-= 1;
-	pid := 0;
-	own := 0;
-	rest: list of (int, int, int);
-	for(l := callprocs; l != nil; l = tl l) {
-		(t, p, o) := hd l;
-		if(t == tag && pid == 0) {
-			pid = p;
-			own = o;
-		} else
-			rest = hd l :: rest;
+	for(l := inflight; l != nil; l = tl l) {
+		cr := hd l;
+		if(cr.tag != tag)
+			continue;
+		callend(cr);
+		calllock <-= 1;
+		cr.off = 1;
+		pid := cr.pid;
+		cr.pid = 0;
+		<-calllock;
+		if(pid > 0)
+			spawn stopcall(pid, cr.owngroup);
+		return;
 	}
-	callprocs = rest;
-	<-calllock;
-	return (pid, own);
 }
 
 # End a call whose answer is no longer wanted, and reclaim its shadows
@@ -1646,18 +1664,20 @@ stopcall(pid, owngroup: int)
 	cleanupchan <-= ref Reclaim(pid, 0, nil);
 }
 
-callstart(tag: int)
+callstart(tag, count: int, rd: ref Tmsg.Read): ref Callreply
 {
-	inflight = tag :: inflight;
+	cr := ref Callreply(tag, count, rd, 0, 0, 0, 0);
+	inflight = cr :: inflight;
+	return cr;
 }
 
-# Take tag off the list: 1 if it was there.
-callend(tag: int): int
+# Take a call off the list: 1 if it was there.
+callend(cr: ref Callreply): int
 {
 	found := 0;
-	nl: list of int;
+	nl: list of ref Callreply;
 	for(l := inflight; l != nil; l = tl l)
-		if(hd l == tag && !found)
+		if(hd l == cr)
 			found = 1;
 		else
 			nl = hd l :: nl;
@@ -1842,14 +1862,18 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: s
 		releasetaskcreate(locked);
 		return;
 	}
-	if(!cr.none)
-		notecall(cr.tag, mypid, linger);
-	result := exectool(ti.name, data);
-	if(!cr.none && takecall(cr.tag).t0 == 0) {
-		# given up and stopped meanwhile: stopcall reclaims
+	# (a task create, which holds taskcreatelock, is not stopped once
+	# begun: killed, it would hold it for good)
+	npid := mypid;
+	if(locked)
+		npid = 0;
+	if(!notecall(cr, npid, linger)) {
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
+	result := exectool(ti.name, data);
+	ranout(cr);
 	# Assign result before replying so it is visible for subsequent reads.
 	setresult(ti, c, result);
 	replydone(cr, ti, c);
@@ -3002,8 +3026,7 @@ lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
 		return;
 	}
 	c.data = nil;
-	callstart(m.tag);
-	spawn lendproc(ref Callreply(m.tag, len m.data, nil, 0), c, id, path);
+	spawn lendproc(callstart(m.tag, len m.data, nil), c, id, path);
 }
 
 lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
@@ -3192,8 +3215,7 @@ agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 	}
 	c.data = nil;
 	rargs := childargs("/tool", activityid, toollist, pathcaps);
-	callstart(m.tag);
-	spawn agentstart(ref Callreply(m.tag, len m.data, nil, 0), c, id, rargs, persona);
+	spawn agentstart(callstart(m.tag, len m.data, nil), c, id, rargs, persona);
 }
 
 personaname(s: string): int
@@ -3704,7 +3726,7 @@ Serve:
 			continue;
 		a := <-answerc =>
 			# not if its caller flushed it
-			if(callend(a.tag))
+			if(callend(a.cr))
 				srv.reply(a.r);
 			continue;
 		}
@@ -3890,8 +3912,7 @@ Serve:
 						srv.read(m);  # directory read via navigator
 					Qtool_ctl or Qtool_run =>
 						if((args := takeargs(c.fid)) != nil) {
-							callstart(m.tag);
-							spawn asyncexec(ref Callreply(m.tag, 0, m, 0), ti, c, sessionkey(c.path), argstring(args));
+							spawn asyncexec(callstart(m.tag, 0, m), ti, c, sessionkey(c.path), argstring(args));
 						} else if(c.data != nil)
 							srv.reply(styxservers->readbytes(m, c.data));
 						else {
@@ -4103,8 +4124,7 @@ Serve:
 					else if(ag.at == nil || findconv(ag, sessionkey(c.path)) != nil)
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					else {
-						callstart(m.tag);
-						spawn openconv(ref Callreply(m.tag, len m.data, nil, 0), ag, sessionkey(c.path));
+						spawn openconv(callstart(m.tag, len m.data, nil), ag, sessionkey(c.path));
 					}
 				} else if(nw == 2 && (hd w == "notify" || hd w == "late" || hd w == "quiet")) {
 					id := limitnum(hd tl w);
@@ -4206,8 +4226,7 @@ Serve:
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 						break;
 					}
-					callstart(m.tag);
-					spawn asyncexec(ref Callreply(m.tag, len m.data, nil, 0), ti, c, sessionkey(c.path), argstring(args));
+					spawn asyncexec(callstart(m.tag, len m.data, nil), ti, c, sessionkey(c.path), argstring(args));
 				} else {
 					srv.reply(ref Rmsg.Error(m.tag, Eperm));
 				}
@@ -4217,7 +4236,7 @@ Serve:
 			if((args := takeargs(m.fid)) != nil) {
 				f := srv.getfid(m.fid);
 				if(f != nil && (ti := findtoolbyqid(TYPE(f.path))) != nil)
-					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1), ti, nil, sessionkey(f.path), argstring(args));
+					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1, 0, 0, 0), ti, nil, sessionkey(f.path), argstring(args));
 			}
 			evclunk(m.fid);
 			viewclunk(m.fid);
@@ -4237,11 +4256,7 @@ Serve:
 		Flush =>
 			# a flushed call's answer is not sent when it comes, and the
 			# call is ended: nobody waits for it
-			if(callend(m.oldtag)) {
-				(cpid, own) := takecall(m.oldtag);
-				if(cpid > 0)
-					spawn stopcall(cpid, own);
-			}
+			flushcall(m.oldtag);
 			evflush(m.oldtag);
 			for(vl := views; vl != nil; vl = tl vl)
 				alt {

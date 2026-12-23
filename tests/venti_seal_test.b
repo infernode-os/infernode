@@ -7,6 +7,8 @@ implement VentiSealTest;
 #   Vectors       three blocks byte for byte against a model written in
 #                 Python from the manual's description
 #                 (tests/host/venti_seal/model.py)
+#   OtherSiv      a block whose tag is right and whose siv is not its
+#                 plaintext's refused (GCM alone would take it)
 #   Changed       every byte of a sealed block changed in turn, a block
 #                 cut or lengthened, or read as another type: refused
 #   Keys          the same bytes: one block under one key, another under
@@ -100,12 +102,30 @@ pattern(n: int): array of byte
 testVectors(t: ref T)
 {
 	k := Sealkey.new(K);
-	t.assertseq(hex(venti->seal(k, venti->Datatype, array of byte "hello, venti")), "767365616c31f50accef83ccfc60628c44d93b9618f8aa8bb8c57ecbeb59235c948b6efda5d4a2521284648e31aebdd15b37bb30b82717c1063527860291b373759be056b7fb80a33cf63fcf0ed21cb0f4c93365", "a data block");
-	t.assertseq(hex(venti->seal(k, venti->Roottype, array of byte "x")), "767365616c31f50accef83ccfc60628c44d93b9618f8aa8b01c4c1167072f269747068e55778ed19667e67f19251a42810afcb7508b35f45577296e8100de52263b594f68b41bf4061", "a root block of a byte");
+	t.assertseq(hex(venti->seal(k, venti->Datatype, array of byte "hello, venti")), "767365616c31f50a0ef40847f9be6e39dcbad2444d005c207a6d0d78a2cc7d3078c5326d772f3bb7b85574e3dacde20ab6286d84b09b79413015131f6b228991524d61ad769353661612cc25948632fb2e287390", "a data block");
+	t.assertseq(hex(venti->seal(k, venti->Roottype, array of byte "x")), "767365616c31f50a0ef40847f9be6e39dcbad2444d005c206d99c8d9fe9e7bf212c82e08b6964f6b9b625fdedc6dd48eb9e3e23669ab8b0381bc5308e28d3b2e553ee6cb861c774ef3", "a root block of a byte");
 	d := venti->seal(k, venti->Datatype, pattern(8192));
 	digest := array[Keyring->SHA384dlen] of byte;
 	kr->sha384(d, len d, digest, nil);
-	t.assertseq(hex(digest), "7110959d29e662685ba61ca1743454f5d0a971feceb1e29ea6e3a5fbf6552f00dc0fef6a7ca4df76afdc567e2f81e3ab", "8192 bytes");
+	t.assertseq(hex(digest), "535b6e0fb9072c57fb05d35fc47230122401447b6947267b92e5bca947e6ba6d32bb3e2f6256111dc048663da8e9cf0d", "8192 bytes");
+}
+
+# sealed with the key, its tag right, but its siv not made from what it holds
+testOtherSiv(t: ref T)
+{
+	h := "767365616c31f50a0ef40847f9be6e39dcbad2444d005c200000000000000000000000000000000000000000000000000000000000000000feeeae8957d9aca5e3177c3f203206563bd557efe0e88e2bf5fc1ba9";
+	b := array[len h/2] of byte;
+	for(i := 0; i < len b; i++)
+		b[i] = byte (nib(h[2*i])<<4 | nib(h[2*i+1]));
+	(p, err) := venti->unseal(Sealkey.new(K) :: nil, venti->Datatype, b);
+	t.assert(p == nil && contains(err, "is not what its key"), "refused: " + err);
+}
+
+nib(c: int): int
+{
+	if(c >= 'a')
+		return c-'a'+10;
+	return c-'0';
 }
 
 testChanged(t: ref T)
@@ -319,6 +339,7 @@ init(nil: ref Draw->Context, args: list of string)
 		K[i] = byte i;
 
 	run("Vectors", testVectors);
+	run("OtherSiv", testOtherSiv);
 	run("Changed", testChanged);
 	run("Keys", testKeys);
 	run("Sizes", testSizes);

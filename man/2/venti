@@ -150,20 +150,30 @@ where, with
 .I k
 the key,
 .I H
-HMAC-SHA-384 and
+HMAC-SHA-384,
+.I HKDF
+the function of RFC 5869 with SHA-384 (salt, key, info),
+.I Expand
+its second step alone, and
 .I type
 the block's type in a byte:
 .IP
 .EX
 magic = "vseal1" f5 "\en"
-mac   = H(k, "infernode venti seal 1 mac")
-enc   = H(k, "infernode venti seal 1 enc")
-id    = H(k, "infernode venti seal 1 id")[0:16]
+salt  = "infernode venti seal 1"
+mac   = HKDF(salt, k, "mac")[0:48]
+enc   = HKDF(salt, k, "enc")[0:48]
+id    = HKDF(salt, k, "id")[0:16]
 siv   = H(mac, type plaintext)[0:32]
-s     = H(enc, siv)
+s     = Expand(enc, "block" siv)[0:44]
 ciphertext, tag = AES-256-GCM(key s[0:32], nonce s[32:44],
 	plaintext, associated data magic id siv type)
 .EE
+.PP
+.B Unseal
+makes
+.I siv
+again from what it opened, and refuses a block whose own is another.
 .PP
 The same bytes sealed under the same key are the same block, stored once.
 A server, or anyone else without the key, sees each block's length, type and key id, which blocks are the same, and when each was written.

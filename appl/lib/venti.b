@@ -49,10 +49,10 @@ blockscore(d: array of byte): Score
 #
 #	magic[8] id[16] siv[32] ciphertext[n] tag[16]
 #
-#	mac = HMAC-SHA-384(k, "infernode venti seal 1 mac"), enc and id
+#	mac = HKDF-SHA-384(salt "infernode venti seal 1", k, "mac"), enc and id
 #		(its first 16 bytes) likewise
 #	siv = HMAC-SHA-384(mac, type[1] plaintext)[0:32]
-#	key[32] nonce[12] = HMAC-SHA-384(enc, siv)[0:44]
+#	key[32] nonce[12] = HKDF-Expand(enc, "block" siv)[0:44]
 #	ciphertext, tag = AES-256-GCM(key, nonce, plaintext), with
 #		magic, id, siv and type[1] the associated data
 #
@@ -75,16 +75,28 @@ hmac(key, d: array of byte): array of byte
 	return digest;
 }
 
+# HKDF-Expand (RFC 5869) with SHA-384, its first block: up to 48 bytes
+expand(prk: array of byte, info: string, more: array of byte): array of byte
+{
+	i := array of byte info;
+	d := array[len i+len more+1] of byte;
+	d[0:] = i;
+	d[len i:] = more;
+	d[len d-1] = byte 1;
+	return hmac(prk, d);
+}
+
 Sealkey.new(k: array of byte): ref Sealkey
 {
 	if(len k != Sealkeysize){
 		sys->werrstr(sprint("a seal key is %d bytes, not %d", Sealkeysize, len k));
 		return nil;
 	}
+	prk := hmac(array of byte "infernode venti seal 1", k);
 	return ref Sealkey(
-		hmac(k, array of byte "infernode venti seal 1 id")[0:Sealidsize],
-		hmac(k, array of byte "infernode venti seal 1 mac"),
-		hmac(k, array of byte "infernode venti seal 1 enc"),
+		expand(prk, "id", nil)[0:Sealidsize],
+		expand(prk, "mac", nil),
+		expand(prk, "enc", nil),
 		nil);
 }
 
@@ -124,11 +136,20 @@ same(a, b: array of byte): int
 # the AES-GCM state for a block, and its associated data
 sealstate(k: ref Sealkey, etype: int, hdr: array of byte): (ref Keyring->AESGCMstate, array of byte)
 {
-	kn := hmac(k.enc, hdr[Sealhdr-Sivsize:Sealhdr]);
+	kn := expand(k.enc, "block", hdr[Sealhdr-Sivsize:Sealhdr]);
 	aad := array[Sealhdr+1] of byte;
 	aad[0:] = hdr[0:Sealhdr];
 	aad[Sealhdr] = byte etype;
 	return (kr->aesgcmsetup(kn[0:32], kn[32:44]), aad);
+}
+
+# what a block's key is made from: the keyed hash of its type and bytes
+mksiv(k: ref Sealkey, etype: int, d: array of byte): array of byte
+{
+	td := array[1+len d] of byte;
+	td[0] = byte etype;
+	td[1:] = d;
+	return hmac(k.mac, td)[0:Sivsize];
 }
 
 seal(k: ref Sealkey, etype: int, d: array of byte): array of byte
@@ -141,13 +162,10 @@ seal(k: ref Sealkey, etype: int, d: array of byte): array of byte
 		sys->werrstr(sprint("cannot seal a block of %d bytes: the most is %d", len d, Maxlumpsize-Sealsize));
 		return nil;
 	}
-	td := array[1+len d] of byte;
-	td[0] = byte etype;
-	td[1:] = d;
 	b := array[len d+Sealsize] of byte;
 	b[0:] = sealmagic;
 	b[len sealmagic:] = k.id;
-	b[Sealhdr-Sivsize:] = hmac(k.mac, td)[0:Sivsize];
+	b[Sealhdr-Sivsize:] = mksiv(k, etype, d);
 	(st, aad) := sealstate(k, etype, b);
 	if(st == nil){
 		sys->werrstr("cannot set up AES-GCM");
@@ -183,6 +201,10 @@ unseal(keys: list of ref Sealkey, etype: int, d: array of byte): (array of byte,
 	p := kr->aesgcmdecrypt(st, d[Sealhdr:e], aad, d[e:]);
 	if(p == nil)
 		return (nil, "sealed block does not open under its key " + hex(id) + ": changed, or of another type");
+	# GCM alone would let whoever holds two keys make a block that opens
+	# to other bytes under each, and would not see a bad sealer
+	if(!same(mksiv(k, etype, p), d[Sealhdr-Sivsize:Sealhdr]))
+		return (nil, "sealed block is not what its key " + hex(id) + " makes of what it holds");
 	return (p, nil);
 }
 

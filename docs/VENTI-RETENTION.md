@@ -49,7 +49,11 @@ write it again; `tests/host/venti_seal/model.py` does, and the test's known
 answers are its. Each distinct plaintext has an AES key and nonce of its own,
 made from a keyed hash of it, so no nonce is used twice and equal blocks are
 still stored once within a key. It is our composition of standard parts,
-**not a standard mode and not independently reviewed.** The keyed hash is
+**not a standard mode and not independently reviewed** (another of our own
+sessions read the description and found no break). Keys are derived with HKDF-SHA-384
+(RFC 5869). On opening, the hash is made again and compared: GCM's tag
+alone does not tie a block to one key, so whoever held two classes' keys
+could make a block that opens to different bytes under each. The keyed hash is
 over the block's type and its whole plaintext, under a key separate from the
 encryption key, and is cut to 256 bits. The 96-bit GCM nonce is not relied on
 to be unique: two blocks could share one only if they also shared the 256-bit
@@ -61,7 +65,7 @@ AES key made beside it.
   key once. The ring's file must be kept as well, and kept current.
 - **Duplicates are stored again for each key.** A tree archived daily under
   `class daily 30 60` is stored whole once a month, not once ever.
-- 72 bytes a block, and about 34 µs to seal and 7 µs to open 8 KB (x86-64).
+- 72 bytes a block, and about 34 µs to seal and as long to open 8 KB (x86-64).
 - Sealed blocks do not compress (`ventisrv -c` gains nothing).
 
 ## Restoring on a blank machine

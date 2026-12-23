@@ -916,7 +916,10 @@ class Chief:
         makers = [c for c in cs if c.used("agent", "new")]
         r.ok(len(makers) == 1 and not makers[0].child, "the task agent made the agents (%d makers)" % len(makers))
         r.ok(len(kids) >= 3, "its agents had conversations (%d) and no tab" % len(kids))
-        r.ok(cs and cs[0].used("task"), "agent 0 used task, and not agent (%s)" % [n for n, _ in cs[0].calls][:8] if cs else "none")
+        # (the user's own tab may have begun first)
+        lead = [c for c in cs if c.used("task")]
+        r.ok(len(lead) == 1 and not lead[0].child and not lead[0].used("agent"),
+             "agent 0 used task, and not agent (%s)" % [[n for n, _ in c.calls][:8] for c in lead])
         r.ok(kids and all(k.used("read") for k in kids), "each read for itself")
 
 

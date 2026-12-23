@@ -38,8 +38,8 @@ Entry.read(in: ref Iobuf): (ref Entry, string)
 	e.x = -1;
 
 	l := str->unquoted(s);
-	fields := array[11] of string;
-	for(i := 0; l != nil; l = tl l)
+	fields := array[10] of string;
+	for(i := 0; l != nil && i < len fields; l = tl l)
 		fields[i++] = S(hd l);
 
 	#  time gen verb path serverpath mode uid gid mtime length
@@ -56,20 +56,23 @@ Entry.read(in: ref Iobuf): (ref Entry, string)
 		return (nil, sys->sprint("bad log entry: %q", s));
 	}
 
-	time := bigof(fields[0], 10);
-	sgen := bigof(fields[1], 10);
-	e.seq = (time << 32) | sgen;	# for easier comparison
-
-	# time/gen check
-	# name check
-
 	if(fields[4] == "-")	# undocumented
 		fields[4] = fields[3];
-	e.path = fields[3];
-	e.serverpath = fields[4];
+	e.path = clean(fields[3]);
+	e.serverpath = clean(fields[4]);
+	if(e.path == nil || e.serverpath == nil)
+		return (nil, sys->sprint("bad file name in log entry: %q", s));
 	e.d = sys->nulldir;
 	{
-		e.d.mode = intof(fields[5], 8);
+		time := bigof(fields[0], 10);
+		sgen := bigof(fields[1], 10);
+		if(time >> 31 != big 0 || sgen >> 32 != big 0)
+			raise "log format:time out of range";
+		e.seq = (time << 32) | sgen;	# for easier comparison
+		mode := bigof(fields[5], 8);
+		if(mode >> 32 != big 0)
+			raise "log format:mode out of range";
+		e.d.mode = int mode;
 		e.d.qid.qtype = e.d.mode>>24;
 		e.d.uid = fields[6];
 		if(e.d.uid == "-")
@@ -77,14 +80,35 @@ Entry.read(in: ref Iobuf): (ref Entry, string)
 		e.d.gid = fields[7];
 		if(e.d.gid == "-")
 			e.d.gid = "";
-		e.d.mtime = intof(fields[8], 10);
+		e.d.mtime = int bigof(fields[8], 10);
 		e.d.length = bigof(fields[9], 10);
 	}exception ex {
 	"log format:*" =>
-		return (nil, sys->sprint("%s in log entry %q", ex, s));
+		return (nil, sys->sprint("%s in log entry: %q", ex[len "log format:":], s));
 	}
-	e.contents = fields[10] :: nil;	# optional
+	for(; l != nil; l = tl l)
+		e.contents = hd l :: e.contents;	# optional
+	e.contents = rev(e.contents);
 	return (e, nil);
+}
+
+# a name in a log is one below the root it is applied to, and has nothing in
+# it that would lead out: nil if not
+clean(s: string): string
+{
+	(nil, els) := sys->tokenize(s, "/");
+	r := "";
+	for(; els != nil; els = tl els){
+		e := hd els;
+		if(e == "..")
+			return nil;
+		if(e != "."){
+			if(r != nil)
+				r += "/";
+			r += e;
+		}
+	}
+	return S(r);
 }
 
 rev[T](l: list of T): list of T
@@ -97,15 +121,12 @@ rev[T](l: list of T): list of T
 
 bigof(s: string, base: int): big
 {
+	if(s == nil || len s > 18)
+		raise "log format:bad number";
 	(b, r) := str->tobig(s, base);
-	if(r != nil)
-		raise "invalid integer field";
+	if(r != nil || b < big 0)
+		raise "log format:bad number";
 	return b;
-}
-
-intof(s: string, base: int): int
-{
-	return int bigof(s, base);
 }
 
 mkpath(root: string, name: string): string

@@ -23,12 +23,6 @@ Mkproto: module
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-usage()
-{
-	sys->fprint(sys->fildes(2), "Usage: mkproto [ file|directory ... ]\n");
-	raise "fail:usage";
-}
-
 not: list of string;
 bout: ref Iobuf;
 

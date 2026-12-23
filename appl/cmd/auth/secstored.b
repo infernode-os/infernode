@@ -1427,11 +1427,6 @@ shaz256(s: string, digest: array of byte, state: ref DigestState): ref DigestSta
 	return state;
 }
 
-shorthash(mess: string, C: string, S: string, m: string, mu: string, sigma: string, Hi: string): array of byte
-{
-	return shorthashver(VERSION1, mess, C, S, m, mu, sigma, Hi);
-}
-
 shorthashver(version: string, mess: string, C: string, S: string, m: string, mu: string, sigma: string, Hi: string): array of byte
 {
 	if(hashis256(version)){

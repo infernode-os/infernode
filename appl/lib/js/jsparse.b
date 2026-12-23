@@ -660,17 +660,6 @@ peek(p: ref P): ref Tok
 	return t;
 }
 
-is(p: ref P, s: string): int
-{
-	return p.t.kind == Tpunct && p.t.s == s;
-}
-
-# an unescaped word: a keyword or contextual keyword
-iskw(p: ref P, w: string): int
-{
-	return p.t.kind == Tident && !p.t.esc && p.t.s == w;
-}
-
 # the current token is the punctuator or the unescaped word op (Olparen..., Wawait...)
 eatop(p: ref P, op: int): int
 {
@@ -686,36 +675,6 @@ expectop(p: ref P, op: int)
 	if(p.t.op != op)
 		fail(p, p.t.pos, "expected '" + jslex->opname[op] + "', found " + desc(p.t));
 	next(p);
-}
-
-eat(p: ref P, s: string): int
-{
-	if(is(p, s)) {
-		next(p);
-		return 1;
-	}
-	return 0;
-}
-
-eatkw(p: ref P, w: string): int
-{
-	if(iskw(p, w)) {
-		next(p);
-		return 1;
-	}
-	return 0;
-}
-
-expect(p: ref P, s: string)
-{
-	if(!eat(p, s))
-		fail(p, p.t.pos, "expected '" + s + "', found " + desc(p.t));
-}
-
-expectkw(p: ref P, w: string)
-{
-	if(!eatkw(p, w))
-		fail(p, p.t.pos, "expected '" + w + "', found " + desc(p.t));
 }
 
 # a statement's end: a ; or where one may be inserted (§12.10)
@@ -2138,15 +2097,6 @@ expr(p: ref P, noin: int): ref Node
 	return ref Node.Seq(pos, p.prevend, take(base));
 }
 
-isassignop(s: string): int
-{
-	case s {
-	"=" or "+=" or "-=" or "*=" or "/=" or "%=" or "**=" or "<<=" or ">>=" or ">>>=" or "&=" or "|=" or "^=" or "&&=" or "||=" or "??=" =>
-		return 1;
-	}
-	return 0;
-}
-
 assign(p: ref P, noin: int): ref Node
 {
 	deeper(p);
@@ -2319,16 +2269,6 @@ mkprectab()
 	for(o = Wawait; o < Omax; o++)
 		if(o != Win && o != Winstanceof)
 			prectab[o] = 0;
-}
-
-binop(p: ref P): string
-{
-	t := p.t;
-	if(t.kind == Tpunct)
-		return t.s;
-	if(t.kind == Tident && !t.esc && (t.s == "in" || t.s == "instanceof"))
-		return t.s;
-	return nil;
 }
 
 binary(p: ref P, minprec, noin: int): ref Node

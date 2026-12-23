@@ -45,6 +45,9 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	readtext, splitfirst, storedir, strip, stripquotes, toolstore: import toollib;
 
 ToolMemory: module {
 	init: fn(): string;
@@ -70,6 +73,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil)
 		return "cannot load Bufio";
@@ -174,10 +181,10 @@ dosave(args: string): string
 	if(!validkey(key))
 		return "error: invalid key (use alphanumeric and underscore only)";
 
-	value = stripquotes(value);
+	value = stripquotes(strip(value));
 
 	# Ensure memory directory exists
-	err := ensuredir(memorypath());
+	err := storedir(memorypath());
 	if(err != nil)
 		return "error: " + err;
 
@@ -208,7 +215,7 @@ doload(args: string): string
 		return "error: invalid key";
 
 	path := keypath(key);
-	(value, err) := readfile(path);
+	(value, err) := readtext(path);
 	if(err != nil)
 		return "error: key not found: " + key;
 
@@ -324,12 +331,12 @@ doappend(args: string): string
 	if(!validkey(key))
 		return "error: invalid key";
 
-	value = stripquotes(value);
+	value = stripquotes(strip(value));
 
 	# Load existing value. One that is there and cannot be read is an
 	# error: read as nothing, the append replaced it.
 	path := keypath(key);
-	(existing, rerr) := readfile(path);
+	(existing, rerr) := readtext(path);
 	if(rerr != nil) {
 		(xok, nil) := sys->stat(path);
 		if(xok >= 0)
@@ -340,7 +347,7 @@ doappend(args: string): string
 	newvalue := existing + value;
 
 	# Ensure directory exists
-	err := ensuredir(memorypath());
+	err := storedir(memorypath());
 	if(err != nil)
 		return "error: " + err;
 
@@ -416,113 +423,4 @@ validkey(key: string): int
 		return 0;
 
 	return 1;
-}
-
-# Ensure directory exists (creates parents)
-ensuredir(path: string): string
-{
-	# Check if exists
-	(ok, nil) := sys->stat(path);
-	if(ok >= 0)
-		return nil;
-
-	# Create parent first
-	parent := "";
-	for(i := len path - 1; i > 0; i--) {
-		if(path[i] == '/') {
-			parent = path[0:i];
-			break;
-		}
-	}
-	if(parent != "" && parent != "/") {
-		err := ensuredir(parent);
-		if(err != nil)
-			return err;
-	}
-
-	# Create directory
-	fd := sys->create(path, Sys->OREAD, 8r700 | Sys->DMDIR);
-	if(fd == nil)
-		return sys->sprint("cannot create %s: %r", path);
-	fd = nil;
-	return nil;
-}
-
-# Read entire file contents
-readfile(path: string): (string, string)
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return ("", sys->sprint("cannot open %s: %r", path));
-
-	content := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		content += string buf[0:n];
-
-	fd = nil;
-	return (content, nil);
-}
-
-# Strip whitespace
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
-}
-
-# Strip surrounding quotes
-stripquotes(s: string): string
-{
-	s = strip(s);
-	if(len s < 2)
-		return s;
-	if((s[0] == '"' && s[len s - 1] == '"') ||
-	   (s[0] == '\'' && s[len s - 1] == '\''))
-		return s[1:len s - 1];
-	return s;
-}
-
-# Split on first whitespace
-splitfirst(s: string): (string, string)
-{
-	for(i := 0; i < len s; i++) {
-		if(s[i] == ' ' || s[i] == '\t')
-			return (s[0:i], strip(s[i:]));
-	}
-	return (s, "");
-}
-
-# /tool/store's key: whose state this call keeps (an activity's, or a
-# session's of it: digits, or digits, a dot and digits).  "" if none.
-toolstore(): string
-{
-	fd := sys->open("/tool/store", Sys->OREAD);
-	if(fd == nil)
-		return "";
-	buf := array[32] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return "";
-	k := string buf[0:n];
-	while(len k > 0 && (k[len k - 1] == '\n' || k[len k - 1] == ' '))
-		k = k[0:len k - 1];
-	dot := -1;
-	for(i := 0; i < len k; i++) {
-		c := k[i];
-		if(c == '.' && dot < 0 && i > 0)
-			dot = i;
-		else if(c < '0' || c > '9')
-			return "";
-	}
-	if(k == "" || dot == len k - 1 || len k > 19)
-		return "";
-	return k;
 }

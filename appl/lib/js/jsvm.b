@@ -406,13 +406,6 @@ unwind(entry: int): int
 	return 0;
 }
 
-# a finally entered by a generator's return: it must end by returning
-pendingreturn(fbase, reg: int)
-{
-	# the compiled finally tests its completion register (the register before the value)
-	vs[fbase+reg-1] = num(2.0);
-}
-
 genreturning := 0;
 jitany := 0;	# some Code has compiled entries: the loop looks for them
 

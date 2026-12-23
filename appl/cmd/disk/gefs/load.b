@@ -116,11 +116,6 @@ kv(k, v: array of byte): Kvp
 	return Kvp(k, v);
 }
 
-dirkv(up: big, d: ref Xdir): Kvp
-{
-	return dir2kv(up, d);
-}
-
 initadm(r, u: ref Blk, nu: int)
 {
 	# values go in in key order

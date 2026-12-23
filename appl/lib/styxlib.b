@@ -263,7 +263,14 @@ Styxserver.devdirread(srv: self ref Styxserver, m: ref Tmsg.Read,
 		return;
 	}
 	offset := int m.offset;
-	data := array[m.count] of byte;
+	count := m.count;
+	if (count < 0 || count > srv.msize)
+		count = srv.msize;
+	if (big offset != m.offset || offset < 0) {
+		srv.reply(ref Rmsg.Read(m.tag, nil));
+		return;
+	}
+	data := array[count] of byte;
 	start := 0;
 	n := 0;
 	for (k := 0;; k++) {
@@ -277,7 +284,7 @@ Styxserver.devdirread(srv: self ref Styxserver, m: ref Tmsg.Read,
 			start += size;
 			continue;
 		}
-		if(n+size > m.count)
+		if(n+size > count)
 			break;
 		data[n:] = styx->packdir(d);
 		n += size;

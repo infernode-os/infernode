@@ -85,6 +85,13 @@ The
 flag causes
 .I units
 to print its entire database.
+.PP
+An exponent is a whole number, of at most a million.
+A line with a mistake in it is reported, its first five mistakes, and asked
+for again; more than five in the
+.I file
+end
+.IR units .
 .SH EXAMPLE
 .EX
 you have: 15 pounds force/in²

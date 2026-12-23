@@ -37,6 +37,8 @@ oldw, w : ref Wrap->Wrapped;
 root := "/";
 force := 0;
 stoponerr := 1;
+nerr := 0;
+sel: list of string;	# prefixes selected
 
 # membogus(argv: list of string)
 # {
@@ -107,6 +109,8 @@ init(nil: ref Draw->Context, args: list of string)
 		fatal("no such package found");
 	if(w.nu != 1)
 		fatal("strange package: more than one piece");
+	if (hflag)
+		force = 1;	# only the names: nothing need be there
 	if (force == 0)
 		oldw = wrap->openwrap(w.name, root, 0);
 	if (force == 0 && w.u[0].utime && (oldw == nil || oldw.tfull < w.u[0].utime)){
@@ -117,22 +121,29 @@ init(nil: ref Draw->Context, args: list of string)
 			tfull = oldw.tfull;
 		fatal(sys->sprint("need %s version of %s already installed (pkg %d)", wrap->now2string(w.u[0].utime, 0), w.name, tfull));
 	}
-	args = tl args;
+	sel = tl args;
 	digest := array[Keyring->MD5dlen] of byte;
 	digest0 := array[Keyring->MD5dlen] of byte;
 	digest1 := array[Keyring->MD5dlen] of byte;
 
 	while ((a := arch->gethdr(ar)) != nil) {
+		if(sel != nil && !selected(a.name, sel) || a.name == "/")
+			continue;	# gethdr passes over its contents
+		if(hflag){
+			bout.puts(sys->sprint("%q %uo %q %q %ud %bd\n",
+				pathcat(root, a.name), a.d.mode, a.d.uid, a.d.gid, a.d.mtime, a.d.length));
+			continue;
+		}
 		why := "";
 		docopy := 0;
 		if(force)
 			docopy = 1;
 		else if(a.d.mode & Sys->DMDIR)
 			docopy = 1;
-		else if(wrap->md5file(root+a.name, digest) < 0)
+		else if(wrap->md5file(pathcat(root, a.name), digest) < 0)
 			docopy = 1;
 		else{
-			wrap->md5filea(root+a.name, digest1);
+			wrap->md5filea(pathcat(root, a.name), digest1);
 			(ok, t) := wrap->getfileinfo(oldw, a.name, digest, nil, digest1);
 			if (ok >= 0) {
 				if(t > w.u[0].time){
@@ -155,26 +166,13 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 		}
 		if(!docopy){
-			wrap->md5sum(ar.b, digest0, int a.d.length);
-			if(wrap->memcmp(digest, digest0, Keyring->MD5dlen))
+			if(wrap->md5sum(ar.b, digest0, a.d.length) < 0 || wrap->memcmp(digest, digest0, Keyring->MD5dlen))
 				skipfile(a.name, why);
 			continue;
 		}
-		if(args != nil){
-			if(!selected(a.name, args)){
-				arch->drain(ar, int a.d.length);
-				continue;
-			}
-			if (!hflag)
-				mkdirs(root, a.name);
-		}
+		if(sel != nil)
+			mkdirs(root, a.name);
 		name := pathcat(root, a.name);
-		if(hflag){
-			bout.puts(sys->sprint("%s %uo %s %s %ud %d\n",
-				name, a.d.mode, a.d.uid, a.d.gid, a.d.mtime, int a.d.length));
-			arch->drain(ar, int a.d.length);
-			continue;
-		}
 		if(a.d.mode & Sys->DMDIR)
 			mkdir(name, a.d);
 		else
@@ -186,7 +184,7 @@ init(nil: ref Draw->Context, args: list of string)
 		quit(nil);
 	}
 	else {
-		fprint(stderr, "%s\n", ar.err);
+		fprint(stderr, "%s: %s\n", argv0, ar.err);
 		quit("eof");
 	}
 }
@@ -203,27 +201,41 @@ skiprmfile(f: string, why: string)
 
 doremove(s : string)
 {
-	p := pathcat(root, s);
+	n := arch->clean(s);
+	if(n == nil || n == "/"){
+		if(s != nil)
+			werr(sys->sprint("bad file name in list to remove: %q", s));
+		return;
+	}
+	if(sel != nil && !selected(n, sel))
+		return;
+	p := pathcat(root, n);
 	digest := array[Keyring->MD5dlen] of { * => byte 0 };
 	digest1 := array[Keyring->MD5dlen] of { * => byte 0 };
 	if(wrap->md5file(p, digest) < 0)
 		;
 	else{
 		wrap->md5filea(p, digest1);
-		(ok, nil) := wrap->getfileinfo(oldw, s, digest, nil, digest1);
-		if(force == 0 && ok < 0)
+		(known, nil) := wrap->getfileinfo(oldw, n, digest, nil, digest1);
+		if(force == 0 && known < 0)
 			skiprmfile(p, "locally modified");
 		else{
 			if (vflag)
 				sys->print("rm %s\n", p);
-			remove(p);
+			if(remove(p) < 0){
+				(ok, d) := sys->stat(p);
+				if(ok >= 0 && d.mode & Sys->DMDIR)
+					skiprmfile(p, "not empty");
+				else
+					werr(sys->sprint("can't remove %s: %r", p));
+			}
 		}
 	}
 }
 
 quit(s: string)
 {
-	if (s == nil) {
+	if (s == nil && !hflag) {
 		p := w.u[0].dir + "/remove";
 		if ((b := bufio->open(p, Bufio->OREAD)) != nil) {
 			while ((t := b.gets('\n')) != nil) {
@@ -239,10 +251,10 @@ quit(s: string)
 	if(wrap != nil)
 		wrap->end();
 	if(s != nil)
-		raise "fail: "+s;
-	else
-		fprint(stderr, "done\n");
-	exit;
+		raise "fail:"+s;
+	if(nerr > 0)
+		raise "fail:errors";
+	fprint(stderr, "done\n");
 }
 
 fileprefix(prefix, s: string): int
@@ -339,22 +351,22 @@ extract(ar : ref Arch->Archive, name: string, dir : ref Sys->Dir)
 		if(!fflag || remove(name) == -1 ||
 		    (sfd = create(name, Sys->OWRITE, dir.mode)) == nil) {
 			werr(sys->sprint("can't make file %s: %r", name));
-			arch->drain(ar, int dir.length);
+			arch->drain(ar, dir.length);
 			return;
 		}
 	}
 	b := bufio->fopen(sfd, Bufio->OWRITE);
 	if (b == nil) {
-		warn(sys->sprint("can't open file %s for bufio : %r", name));
-		arch->drain(ar, int dir.length);
+		werr(sys->sprint("can't open file %s for bufio : %r", name));
+		arch->drain(ar, dir.length);
 		return;
 	}
-	err := arch->getfile(ar, b, int dir.length);
+	err := arch->getfile(ar, b, dir.length);
 	if (err != nil) {
 		if (len err >= 9 && err[0:9] == "premature")
 			fatal(err);
 		else
-			warn(err);
+			werr(sys->sprint("%s: %s", name, err));
 	}
 	(i, d) := sys->fstat(b.fd);
 	if(i < 0)
@@ -400,6 +412,7 @@ error(s: string)
 werr(s: string)
 {
 	fprint(stderr, "%s: %s\n", argv0, s);
+	nerr++;
 	if(stoponerr)
 		quit("werr");
 }
@@ -411,8 +424,8 @@ warn(s: string)
 
 usage()
 {
-	fprint(stderr, "Usage: inst [-h] [-u] [-v] [-f] [-c] [-F] [-r dest-root] [file ...]\n");
-	raise "fail: usage";
+	fprint(stderr, "Usage: inst [-h] [-t] [-u] [-v] [-f] [-c] [-F] [-r dest-root] file [prefix ...]\n");
+	raise "fail:usage";
 }
 
 fatal(s : string)
@@ -420,7 +433,7 @@ fatal(s : string)
 	sys->fprint(stderr, "inst: %s\n", s);
 	if(wrap != nil)
 		wrap->end();
-	exit;
+	raise "fail:error";
 }
 
 parent(name : string) : string

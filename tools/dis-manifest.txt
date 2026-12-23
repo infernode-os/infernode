@@ -246,7 +246,6 @@ dis/i420.dis
 dis/import.dis
 dis/install/applylog.dis
 dis/install/arch.dis
-dis/install/archfs.dis
 dis/install/ckproto.dis
 dis/install/create.dis
 dis/install/eproto.dis
@@ -554,7 +553,6 @@ dis/lib/workdir.dis
 dis/lib/wpakey.dis
 dis/lib/writegif.dis
 dis/lib/x402.dis
-dis/lib/xenithwin.dis
 dis/lib/xml.dis
 dis/limbo.dis
 dis/limbtest.dis
@@ -750,6 +748,7 @@ dis/telnet.dis
 dis/test.dis
 dis/test9p.dis
 dis/tests/9p_export_test.dis
+dis/tests/acmewin_test.dis
 dis/tests/agent_test.dis
 dis/tests/agentlib_mcp_test.dis
 dis/tests/agentlib_test.dis
@@ -794,6 +793,7 @@ dis/tests/concurrency_test.dis
 dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis
 dis/tests/cowfs_test.dis
+dis/tests/cowrevert.dis
 dis/tests/crypto_props_test.dis
 dis/tests/crypt_test.dis
 dis/tests/crypto_test.dis
@@ -816,6 +816,7 @@ dis/tests/fontprobe.dis
 dis/tests/imgprobe.dis
 dis/tests/gif_test.dis
 dis/tests/legacy_test.dis
+dis/tests/lockfs_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
@@ -855,6 +856,7 @@ dis/tests/httpd_confine_test.dis
 dis/tests/mdhtml_test.dis
 dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
+dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
@@ -940,6 +942,7 @@ dis/tests/lucifer_helpers_test.dis
 dis/tests/lucifer_winstart_test.dis
 dis/tests/lucifer_zorder_test.dis
 dis/tests/lucitheme_test.dis
+dis/tests/telnet_test.dis
 dis/tests/theme_roles_test.dis
 dis/tests/luciuisrv_test.dis
 dis/tests/mail9p_test.dis
@@ -967,6 +970,7 @@ dis/tests/os_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis
+dis/tests/nsmodel_test.dis
 dis/tests/nsreadonly_test.dis
 dis/tests/opus_test.dis
 dis/tests/originfs_test.dis
@@ -1172,6 +1176,7 @@ dis/veltro/speech9p.dis
 dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
+dis/veltro/toollib.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis

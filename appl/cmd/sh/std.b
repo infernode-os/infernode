@@ -505,24 +505,36 @@ builtin_rescue(ctxt: ref Context, args: list of ref Listnode, last: int) : strin
 	if ((hd args).word == nil && (hd args).cmd != nil)
 		ctxt.fail("usage", "rescue: bad pattern");
 	dolstar := ctxt.get("*");
+	pat := hd args;
 	handler := hd tl args :: dolstar;
 	code := hd tl tl args :: dolstar;
 	{
 		return ctxt.run(code, 0);
 	} exception e {
 	"fail:*" =>
+		if (!ematch(word(pat), e[5:]))
+			raise e;
 		ctxt.push();
-		ctxt.set("exception", ref Listnode(nil, e[5:]) :: nil);
+		ctxt.setlocal("exception", ref Listnode(nil, e[5:]) :: nil);
 		{
 			status := ctxt.run(handler, last);
 			ctxt.pop();
 			return status;
-		} exception {
+		} exception e2 {
 		"fail:*" =>
 			ctxt.pop();
-			raise e;
+			raise e2;
 		}
 	}
+}
+
+# as an exception handler's own patterns: itself, or a prefix and *
+ematch(pat, e: string): int
+{
+	n := len pat;
+	if (n > 0 && pat[n-1] == '*')
+		return len e >= n-1 && e[0:n-1] == pat[0:n-1];
+	return e == pat;
 }
 
 builtin_not(ctxt: ref Context, args: list of ref Listnode, last: int): string

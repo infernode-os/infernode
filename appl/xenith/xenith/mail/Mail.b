@@ -5,7 +5,7 @@ include "draw.m";
 include "bufio.m";
 include "daytime.m";
 include "sh.m";
-include "xenithwin.m";
+include "acmewin.m";
 
 mail : module {
 	init : fn(ctxt : ref Draw->Context, argl : list of string);
@@ -14,8 +14,8 @@ mail : module {
 sys : Sys;
 bufio : Bufio;
 daytime : Daytime;
-xenithwin: Xenithwin;
-Win, Event: import xenithwin;
+acmewin: Acmewin;
+Win, Event: import acmewin;
 
 OREAD, OWRITE, ORDWR, NEWFD, FORKFD, FORKENV, NEWPGRP, UTFmax : import Sys;
 FD, Dir : import sys;
@@ -128,8 +128,8 @@ init(ctxt : ref Context, argl : list of string)
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
 	daytime = load Daytime Daytime->PATH;
-	xenithwin = load Xenithwin Xenithwin->PATH;
-	xenithwin->init();
+	acmewin = load Acmewin Acmewin->PATH;
+	acmewin->init();
 	stdout = fildes(1);
 	stderr = fildes(2);
 	main(argl);
@@ -137,19 +137,6 @@ init(ctxt : ref Context, argl : list of string)
 
 dlock : ref Lock;
 dfd : ref Sys->FD;
-
-debug(s : string)
-{
-	if (dfd == nil) {
-		dfd = sys->create("/usr/jrf/xenith/debugmail", Sys->OWRITE, 8r600);
-		dlock = Lock.init();
-	}
-	if (dfd == nil)
-		return;
-	dlock.lock();
-	sys->fprint(dfd, "%s", s);	
-	dlock.unlock();
-}
 
 postnote(t : int, pid : int, note : string) : int
 {

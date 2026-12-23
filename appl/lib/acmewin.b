@@ -23,7 +23,6 @@ OCEXEC : con 0;
 CHEXCL : con 0; # 16r20000000;
 CHAPPEND : con 0; # 16r40000000;
 
-killing : int = 0;
 stderr : ref FD;
 
 
@@ -237,9 +236,8 @@ Win.getec(w : self ref Win) : int
 {
 	if(w.nbuf == 0){
 		w.nbuf = read(w.event, w.buf, len w.buf);
-		if(w.nbuf <= 0 && !killing) {
-			error("event read error: %r");
-		}
+		if(w.nbuf <= 0)
+			exit;	# the window has gone; going on read the last events again
 		w.bufp = 0;
 	}
 	w.nbuf--;
@@ -336,20 +334,7 @@ error(s : string)
 		fprint(stderr, "Wiki: %s\n", s);
 	sys->fprint(stderr, "okay, i'm not exiting\n");
 #	postnote(PNGROUP, pctl(0, nil), "kill");
-#	killing = 1;
 #	exit;
-}
-
-postnote(t : int, pid : int, note : string) : int
-{
-	fd := open("#p/" + string pid + "/ctl", OWRITE);
-	if (fd == nil)
-		return -1;
-	if (t == PNGROUP)
-		note += "grp";
-	fprint(fd, "%s", note);
-	fd = nil;
-	return 0;
 }
 
 swrite(fd : ref FD, s : string) : int

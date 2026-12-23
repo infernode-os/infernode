@@ -575,6 +575,12 @@ jobs:
         rc=0
         ROOT=. bash tests/host/rm_symlink_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+        # newuser(8) gives a new home none of the skeleton's keys or web
+        # sessions. 77 = skip (no emu).
+        chmod +x tests/host/newuser_test.sh
+        rc=0
+        ROOT=. bash tests/host/newuser_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
         # An allocation the pool refuses says how much, why, for whom
         # and how the pool stood (INFR-472). 77 = skip (no emu).
         chmod +x tests/host/pool_nomem_test.sh
@@ -901,7 +907,7 @@ jobs:
         # then random cases of each kind that has some, held to models of
         # the manual pages and to Python's libraries.
         python3 tools/cmdfuzz/cmdfuzz -c -m="-c0;-c1"
-        python3 tools/cmdfuzz/cmdfuzz -G -n 1000 -s 1 -j 2 -m="-c0;-c1"
+        python3 tools/cmdfuzz/cmdfuzz -G -n 2000 -s 1 -j 2 -m="-c0;-c1"
 
     - name: Keep cmdfuzz's failures
       if: failure()

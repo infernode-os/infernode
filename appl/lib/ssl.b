@@ -90,17 +90,6 @@ secrets(shared: array of byte, client: int): (array of byte, array of byte)
 	return (c2s, s2c);
 }
 
-algs(): (list of string, list of string)
-{
-	(c, nil) := sslclone();
-	if(c == nil)
-		return (nil, nil);
-	c.dfd = nil;
-	(nil, encalgs) := sys->tokenize(readstring(sys->open(c.dir+"/encalgs", Sys->OREAD)), " \t\n");
-	(nil, hashalgs) := sys->tokenize(readstring(sys->open(c.dir+"/hashalgs", Sys->OREAD)), " \t\n");
-	return (encalgs, hashalgs);
-}
-
 readstring(fd: ref Sys->FD): string
 {
 	if(fd == nil)

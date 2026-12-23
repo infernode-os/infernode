@@ -12,7 +12,7 @@ include "sys.m";
 
 include "draw.m";
 	drawm: Draw;
-	Display: import drawm;
+	Display, Image, Rect: import drawm;
 
 include "testing.m";
 	testing: Testing;
@@ -678,6 +678,76 @@ testSubstitute(t: ref T)
 	t.assert(len r == 0 && cnt == nil, "nothing to shape");
 }
 
+# A glyph too large to be worth making whole is made where it shows: the same
+# pixels as the whole one has there, and in the time a small one takes however
+# large it is (one of 8000 pixels took seconds, and a larger one was left out).
+testLargeGlyph(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/go/Go-Regular.ttf");
+	if(data == nil)
+		t.skip("no /fonts/go/Go-Regular.ttf");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, err) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open: " + err);
+	size := 2500.0;
+	o := f.chartogid('o');
+	whole := disp.newimage(((0, 0), (1600, 1600)), Draw->GREY8, 0, Draw->White);
+	if(whole == nil)
+		t.skip("no memory for an image");
+	f.drawglyph(o, size, whole, (0, 1500), disp.black);
+	wb := array[64*64] of byte;
+	pb := array[64*64] of byte;
+	inked := 0;
+	for(y := 0; y < 1600; y += 200)
+		for(x := 0; x < 1600; x += 200) {
+			r := Rect((x, y), (x + 64, y + 64));
+			part := disp.newimage(r, Draw->GREY8, 0, Draw->White);
+			f.drawglyph(o, size, part, (0, 1500), disp.black);
+			whole.readpixels(r, wb);
+			part.readpixels(r, pb);
+			for(i := 0; i < len wb; i++) {
+				if(wb[i] != byte 255)
+					inked++;
+				if(wb[i] != pb[i]) {
+					t.error(sys->sprint("at %d %d: %d, not %d", x + i%64, y + i/64, int pb[i], int wb[i]));
+					break;
+				}
+			}
+		}
+	t.assert(inked > 1000, "the glyph is drawn");
+	# only the clip rectangle, not the image, says what shows
+	whole.clipr = Rect((400, 700), (464, 764));
+	whole.draw(whole.clipr, disp.white, nil, (0, 0));
+	f.drawglyph(o, size, whole, (0, 1500), disp.black);
+	part := disp.newimage(whole.clipr, Draw->GREY8, 0, Draw->White);
+	f.drawglyph(o, size, part, (0, 1500), disp.black);
+	whole.readpixels(part.r, wb);
+	part.readpixels(part.r, pb);
+	for(i := 0; i < len wb && wb[i] == pb[i]; i++)
+		;
+	t.asserteq(i, len wb, "the same through a clip rectangle");
+
+	# inside l's stem
+	t0 := sys->millisec();
+	l := f.chartogid('l');
+	for(size = 5000.0; size < 200000.0; size *= 2.0) {
+		small := disp.newimage(((0, 0), (64, 64)), Draw->GREY8, 0, Draw->White);
+		mid := f.glyphwidth(l, size) / 2;
+		f.drawglyph(l, size, small, (32 - mid, 32 + int (size * 0.4)), disp.black);
+		small.readpixels(small.r, pb);
+		t.asserteq(int pb[32*64 + 32], 0, sys->sprint("l at %g pixels", size));
+	}
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("%d ms", ms));
+	t.assert(ms < 3000, sys->sprint("in time: %d ms", ms));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -715,6 +785,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BadLookupIndex", testBadLookupIndex);
 	run("AliasedLists", testAliasedLists);
 	run("Substitute", testSubstitute);
+	run("LargeGlyph", testLargeGlyph);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

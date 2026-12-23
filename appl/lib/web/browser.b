@@ -5010,10 +5010,14 @@ mktag(): string
 
 rmtree(path: string)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, d) := sys->stat(path);
 	if(ok < 0)
 		return;
 	if(d.mode & Sys->DMDIR) {
+		names: list of string;	# all, then remove: a directory changed as it is read skips some
 		fd := sys->open(path, Sys->OREAD);
 		if(fd != nil)
 			for(;;) {
@@ -5021,8 +5025,11 @@ rmtree(path: string)
 				if(n <= 0)
 					break;
 				for(i := 0; i < n; i++)
-					rmtree(path + "/" + dirs[i].name);
+					names = dirs[i].name :: names;
 			}
+		fd = nil;
+		for(; names != nil; names = tl names)
+			rmtree(path + "/" + hd names);
 	}
 	sys->remove(path);
 }

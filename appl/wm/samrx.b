@@ -20,7 +20,7 @@ Range: adt {
 Rangeset: type array of Range;
 
 Inst: adt {
-	typex:	int;		# < 16r10000 ==> literal, otherwise action
+	typex:	int;		# < OPERATOR ==> literal, otherwise action
 	subid:	int;
 	class:	int;
 	right:	cyclic ref Inst;
@@ -46,27 +46,27 @@ DCLASS:	con 10;
 #
 # Actions and Tokens
 #
-#	0x100xx are operators, value == precedence
-#	0x200xx are tokens, i.e. operands for operators
+#	0x10000xx are operators, value == precedence
+#	0x20000xx are tokens, i.e. operands for operators
 #
-OPERATOR:	con 16r10000;	# bitmask of all operators
-START:	con 16r10000;	# start, used for marker on stack
-RBRA:	con 16r10001;	# right bracket, )
-LBRA:	con 16r10002;	# left bracket, (
-OR:	con 16r10003;	# alternation, |
-CAT:	con 16r10004;	# concatenation, implicit operator
-STAR:	con 16r10005;	# closure, *
-PLUS:	con 16r10006;	# a+ == aa*
-QUEST:	con 16r10007;	# a? == a|nothing, i.e. 0 or 1 a's
-ANY:	con 16r20000;	# any character but newline, .
-NOP:	con 16r20001;	# no operation, internal use only
-BOL:	con 16r20002;	# beginning of line, ^
-EOL:	con 16r20003;	# end of line, $
-CCLASS:	con 16r20004;	# character class, []
-NCCLASS:	con 16r20005;	# negated character class, [^]
-END:	con 16r20077;	# terminate: match found
+OPERATOR:	con 16r1000000;	# bitmask of all operators
+START:	con 16r1000000;	# start, used for marker on stack
+RBRA:	con 16r1000001;	# right bracket, )
+LBRA:	con 16r1000002;	# left bracket, (
+OR:	con 16r1000003;	# alternation, |
+CAT:	con 16r1000004;	# concatenation, implicit operator
+STAR:	con 16r1000005;	# closure, *
+PLUS:	con 16r1000006;	# a+ == aa*
+QUEST:	con 16r1000007;	# a? == a|nothing, i.e. 0 or 1 a's
+ANY:	con 16r2000000;	# any character but newline, .
+NOP:	con 16r2000001;	# no operation, internal use only
+BOL:	con 16r2000002;	# beginning of line, ^
+EOL:	con 16r2000003;	# end of line, $
+CCLASS:	con 16r2000004;	# character class, []
+NCCLASS:	con 16r2000005;	# negated character class, [^]
+END:	con 16r2000077;	# terminate: match found
 
-ISATOR:	con 16r10000;
+ISATOR:	con 16r1000000;
 QUOTED:	con 16r40000000;	# escaped character inside []
 
 REGERR:	con "regerror";

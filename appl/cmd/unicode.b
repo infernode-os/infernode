@@ -5,9 +5,6 @@ sys: Sys;
 
 include "draw.m";
 
-include "string.m";
-	str: String;
-
 include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
@@ -28,47 +25,79 @@ stderr: ref sys->FD;
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
-	str = load String String->PATH;
 	bufio = load Bufio Bufio->PATH;
 
 	stderr = sys->fildes(2);
 
-	if(str==nil || bufio==nil){
-		sys->fprint(stderr, "unicode: can't load String or Bufio module: %r\n");
-		return;
+	if(bufio == nil){
+		sys->fprint(stderr, "unicode: can't load %s: %r\n", Bufio->PATH);
+		raise "fail:load";
 	}
 
-	if(argv == nil){
-		sys->fprint(stderr, "usage: %s\n", usage);
-		return;
-	}
-	argv = tl argv;
-	while(argv != nil) {
-		s := hd argv;
-		if(s != nil && s[0] != '-')
-			break;
-		case s{
-		"-n" =>
-			numout = 1;
-		"-t" =>
-			text = 1;
-		}
+	if(argv != nil)
 		argv = tl argv;
+	for(; argv != nil; argv = tl argv){
+		s := hd argv;
+		if(len s < 2 || s[0] != '-')
+			break;
+		if(s == "--"){
+			argv = tl argv;
+			break;
+		}
+		for(i := 1; i < len s; i++)
+			case s[i] {
+			'n' =>
+				numout = 1;
+			't' =>
+				text = 1;
+			* =>
+				badusage();
+			}
 	}
-	if(argv == nil){
-		sys->fprint(stderr, "usage: %s\n", usage);
-		return;
-	}
+	if(argv == nil || hd argv == nil)
+		badusage();
 
 	out = bufio->fopen(sys->fildes(1), Bufio->OWRITE);
 
-	if(!numout && oneof(hd argv, '-'))
+	if(!numout && len hd argv > 1 && oneof(hd argv, '-'))
 		range(argv);
 	else if(numout || oneof(hex, (hd argv)[0]) == 0)
 		nums(argv);
 	else
 		chars(argv);
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "unicode: write error: %r\n");
+		status = "write error";
+	}
+	if(status != nil)
+		raise "fail:" + status;
+}
+
+status: string;
+
+badusage()
+{
+	sys->fprint(stderr, "usage: %s\n", usage);
+	raise "fail:usage";
+}
+
+# the hexadecimal number s begins with, and the rest; -1 if it begins with none
+hexnum(s: string): (int, string)
+{
+	n := 0;
+	for(i := 0; i < len s && oneof(hex, s[i]); i++){
+		c := s[i];
+		if(c <= '9')
+			c -= '0';
+		else
+			c = (c | 16r20) - 'a' + 10;
+		n = n*16 + c;
+		if(n > Sys->Runemax)
+			return (-1, nil);
+	}
+	if(i == 0)
+		return (-1, nil);
+	return (n, s[i:]);
 }
 
 oneof(s: string, c: int): int
@@ -82,6 +111,7 @@ oneof(s: string, c: int): int
 badrange(q: string)
 {
 	sys->fprint(stderr, "unicode: bad range %s\n", q);
+	status = "bad range";
 }
 
 range(argv: list of string)
@@ -90,22 +120,14 @@ range(argv: list of string)
 
 	while(argv != nil){
 		q := hd argv;
-		if(oneof(hex, q[0]) == 0){
-			badrange(q);
-			return;
-		}
-		(min, q) = str->toint(q,16);
-		if(min<0 || min>Sys->Runemax || len q==0 || q[0]!='-'){
+		(min, q) = hexnum(q);
+		if(min<0 || len q==0 || q[0]!='-'){
 			badrange(hd argv);
 			return;
 		}
 		q = q[1:];
-		if(oneof(hex, q[0]) == 0){
-			badrange(hd argv);
-			return;
-		}
-		(max, q) = str->toint(q,16);
-		if(max<0 || max>Sys->Runemax || max<min || len q>0){
+		(max, q) = hexnum(q);
+		if(max<0 || max<min || len q>0){
 			badrange(hd argv);
 			return;
 		}
@@ -137,6 +159,7 @@ nums(argv: list of string)
 badvalue(s: string)
 {
 	sys->fprint(stderr, "unicode: bad unicode value %s\n", s);
+	status = "bad value";
 }
 
 chars(argv: list of string)
@@ -145,12 +168,8 @@ chars(argv: list of string)
 
 	while(argv != nil){
 		q := hd argv;
-		if(oneof(hex, q[0]) == 0){
-			badvalue(hd argv);
-			return;
-		}
-		(m, q) = str->toint(q, 16);
-		if(m<0 || m>Sys->Runemax || len q>0){
+		(m, q) = hexnum(q);
+		if(m<0 || len q>0){
 			badvalue(hd argv);
 			return;
 		}

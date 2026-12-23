@@ -64,6 +64,9 @@ include "json.m";
 	JValue: import json;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, inlist, readonce, safeattrtext, strip, stripquotes: import toollib;
 include "nsconstruct.m";
 	nsconstruct: NsConstruct;
 include "../subagent.m";
@@ -142,6 +145,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -170,7 +177,7 @@ init(): string
 	agentlib = load AgentLib AgentLib->PATH;
 	if(agentlib != nil)
 		agentlib->init();
-	sa := readfile("/env/auditventi");
+	sa := readonce("/env/auditventi");
 	if(sa != nil) {
 		while(len sa > 0 && (sa[len sa - 1] == '\n' || sa[len sa - 1] == 0))
 			sa = sa[0:len sa - 1];
@@ -688,7 +695,7 @@ unsched(n: int)
 # not run unrecorded is not started on a guess.
 auditswitch(): (int, string)
 {
-	s := readfile("/tool/meta/audit");
+	s := readonce("/tool/meta/audit");
 	if(s != nil)
 		return (strip(s) == "required", nil);
 	if(sys->stat(Audit->ONFILE).t0 >= 0)
@@ -715,7 +722,7 @@ newsession(cfg: ref NsConstruct->LLMConfig): (string, ref Sys->FD, ref Sys->FD, 
 		return (nil, nil, nil, sys->sprint("cannot open a model session: %r"));
 	sess := strip(string buf[0:n]);
 	# the id is a name in /mnt/llm
-	if(sess == "" || !validcapname(sess))
+	if(sess == "" || !nsconstruct->validcapname(sess))
 		return (nil, nil, nil, "cannot open a model session: the service gave no session");
 	dir := "/mnt/llm/" + sess;
 	if(cfg != nil) {
@@ -927,7 +934,7 @@ validatespecs(specs: list of ref SubSpec): string
 	for(; specs != nil; specs = tl specs) {
 		spec := hd specs;
 		for(t := spec.tools; t != nil; t = tl t) {
-			if(!validcapname(hd t))
+			if(!nsconstruct->validcapname(hd t))
 				return "invalid tool name: " + hd t;
 			# A subagent's tool calls are not seen by the
 			# coordinator, which asks the user before a call of
@@ -937,7 +944,7 @@ validatespecs(specs: list of ref SubSpec): string
 				return sys->sprint("tool %s may not be given to a subagent: what it does needs the user's approval, which only the agent's own call of it asks for", hd t);
 		}
 		for(c := spec.shellcmds; c != nil; c = tl c)
-			if(!validcapname(hd c))
+			if(!nsconstruct->validcapname(hd c))
 				return "invalid shell command name: " + hd c;
 		if(spec.paths != nil && (inlist("exec", spec.tools) || spec.shellcmds != nil))
 			return "exec/shell subagents cannot receive path grants; use read/list/find/grep for read-only inspection or write/edit with explicit staged write grants";
@@ -954,7 +961,7 @@ validatespecs(specs: list of ref SubSpec): string
 # (/tool/paths, "path perm" a line), and whether there is a list.
 heldpaths(): (list of string, int)
 {
-	s := readfile("/tool/paths");
+	s := readonce("/tool/paths");
 	if(s == nil)
 		return (nil, 0);
 	held: list of string;
@@ -1000,22 +1007,6 @@ pathwithin(grant, want: string): int
 	if(grant == want)
 		return 1;
 	return len want > len grant && want[0:len grant] == grant && want[len grant] == '/';
-}
-
-validcapname(n: string): int
-{
-	if(n == nil || n == "" || n == "." || n == "..")
-		return 0;
-	for(i := 0; i < len n; i++) {
-		c := n[i];
-		if((c >= 'a' && c <= 'z') ||
-		   (c >= 'A' && c <= 'Z') ||
-		   (c >= '0' && c <= '9') ||
-		   c == '_' || c == '-')
-			continue;
-		return 0;
-	}
-	return 1;
 }
 
 # Parse all subagent specs from the exec() args string.
@@ -1346,7 +1337,7 @@ parsespecs(s: string): (list of ref SubSpec, int, string)
 	# Split rest on " -- " to get individual section strings
 	subparts := splitonall(rest, " -- ");
 
-	if(listlen(subparts) > MAX_SUBAGENTS)
+	if(len subparts > MAX_SUBAGENTS)
 		return (nil, 0, sys->sprint("too many subagents (max %d)", MAX_SUBAGENTS));
 
 	specs: list of ref SubSpec;
@@ -1925,35 +1916,6 @@ spliton(s, sep: string): (string, string)
 	return (s, "");
 }
 
-# Strip leading and trailing whitespace.
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
-}
-
-# Return 1 if s has the given prefix, 0 otherwise.
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
-# Return 1 if needle is in the list, 0 otherwise.
-inlist(needle: string, l: list of string): int
-{
-	for(; l != nil; l = tl l)
-		if(hd l == needle)
-			return 1;
-	return 0;
-}
-
 # Remove a single item from a string list.
 dropitem(item: string, l: list of string): list of string
 {
@@ -2005,39 +1967,12 @@ reversesamods(l: list of ref SubAgentSlot): list of ref SubAgentSlot
 	return result;
 }
 
-# Count the length of a list of strings.
-listlen(l: list of string): int
-{
-	n := 0;
-	for(; l != nil; l = tl l)
-		n++;
-	return n;
-}
-
 # Return first N characters of task, truncated with "..." if longer.
 tasksummary(task: string): string
 {
 	if(len task <= 50)
 		return task;
 	return task[0:47] + "...";
-}
-
-# Text written into luciuisrv ctl attributes must stay inert display text.
-# The ctl parser treats any whitespace-delimited word ending in '=' as a new
-# attribute, so collapse controls and replace '=' before embedding task text.
-safeattrtext(s: string): string
-{
-	out := "";
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if(c == '=')
-			out[len out] = ':';
-		else if(c == '\n' || c == '\r' || c == '\t')
-			out[len out] = ' ';
-		else
-			out[len out] = c;
-	}
-	return strip(out);
 }
 
 # --- Activity / background task helpers ---
@@ -2047,9 +1982,9 @@ currentactid(): int
 {
 	# the agent's own activity, as its tool server has it; with no
 	# tool server, the one on show
-	s := readfile("/tool/activity");
+	s := readonce("/tool/activity");
 	if(s == nil)
-		s = readfile(UI_MOUNT + "/activity/current");
+		s = readonce(UI_MOUNT + "/activity/current");
 	if(s == nil)
 		return -1;
 	s = strip(s);
@@ -2065,7 +2000,7 @@ countbgtasks(actid: int): int
 {
 	base := sys->sprint("%s/activity/%d/context/background", UI_MOUNT, actid);
 	for(i := 0; ; i++) {
-		s := readfile(sys->sprint("%s/%d", base, i));
+		s := readonce(sys->sprint("%s/%d", base, i));
 		if(s == nil)
 			return i;
 	}
@@ -2101,7 +2036,7 @@ bgfinish(actid: int, marker, status: string)
 {
 	base := sys->sprint("%s/activity/%d/context/background", UI_MOUNT, actid);
 	for(i := 0; i < 256; i++) {
-		s := readfile(sys->sprint("%s/%d", base, i));
+		s := readonce(sys->sprint("%s/%d", base, i));
 		if(s == nil)
 			return;
 		for(j := 0; j + len marker <= len s; j++)
@@ -2130,29 +2065,6 @@ writefile(path, data: string): string
 	if(n < 0)
 		return sys->sprint("write to %s failed: %r", path);
 	return nil;
-}
-
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return nil;
-	buf := array[8192] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return nil;
-	return string buf[0:n];
-}
-
-# Strip surrounding single or double quotes from a string.
-stripquotes(s: string): string
-{
-	if(len s < 2)
-		return s;
-	if((s[0] == '"' && s[len s - 1] == '"') ||
-	   (s[0] == '\'' && s[len s - 1] == '\''))
-		return s[1:len s - 1];
-	return s;
 }
 
 # Open a per-subagent trajectory log fd. Best-effort: returns nil on any

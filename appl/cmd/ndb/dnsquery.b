@@ -15,6 +15,10 @@ include "bufio.m";
 
 include "arg.m";
 
+include "ip.m";
+	ip: IP;
+	IPaddr: import ip;
+
 Dnsquery: module
 {
 	init:	fn(nil: ref Draw->Context, nil: list of string);
@@ -58,8 +62,11 @@ init(nil: ref Draw->Context, args: list of string)
 	if(server == nil)
 		server = net+"/dns";
 	if(args != nil){
+		bad := 0;
 		for(; args != nil; args = tl args)
-			dnsquery(server, hd args);
+			bad += !dnsquery(server, hd args);
+		if(bad)
+			raise "fail:error";
 	}else{
 		f := bufio->fopen(sys->fildes(0), Sys->OREAD);
 		if(f == nil)
@@ -69,7 +76,9 @@ init(nil: ref Draw->Context, args: list of string)
 			s := f.gets('\n');
 			if(s == nil)
 				break;
-			dnsquery(server, s[0:len s-1]);
+			if(s[len s-1] == '\n')
+				s = s[0:len s-1];
+			dnsquery(server, s);
 		}
 	}
 }
@@ -80,14 +89,14 @@ cantload(s: string)
 	raise "fail:load";
 }
 
-dnsquery(server: string, query: string)
+# 1 if answered
+dnsquery(server: string, query: string): int
 {
 	dns := sys->open(server, Sys->ORDWR);
 	if(dns == nil){
 		sys->fprint(sys->fildes(2), "dnsquery: can't open %s: %r\n", server);
 		raise "fail:open";
 	}
-	stdout := sys->fildes(1);
 	for(i := len query; --i >= 0 && query[i] != ' ';)
 		{}
 	if(i < 0){
@@ -102,19 +111,21 @@ dnsquery(server: string, query: string)
 	if(query[i+1:] == "ptr"){
 		while(i > 0 && query[i-1] == ' ')
 			i--;
-		if(!hastail(query[0:i], ".in-addr.arpa") && !hastail(query[0:i], ".IN-ADDR.ARPA"))
+		if(!hastail(query[0:i], ".in-addr.arpa") && !hastail(query[0:i], ".IN-ADDR.ARPA") &&
+		   !hastail(query[0:i], ".ip6.arpa") && !hastail(query[0:i], ".IP6.ARPA"))
 			query = addr2arpa(query[0:i])+" ptr";
 	}
 	b := array of byte query;
 	if(sys->write(dns, b, len b) > 0){
 		sys->seek(dns, big 0, Sys->SEEKSTART);
-		buf := array[256] of byte;
+		buf := array[Sys->ATOMICIO] of byte;
 		while((n := sys->read(dns, buf, len buf)) > 0)
 			sys->print("%s\n", string buf[0:n]);
 		if(n == 0)
-			return;
+			return 1;
 	}
 	sys->print("!%r\n");
+	return 0;
 }
 
 hastail(s: string, t: string): int
@@ -126,7 +137,13 @@ hastail(s: string, t: string): int
 
 addr2arpa(a: string): string
 {
-	(nf, flds) := sys->tokenize(a, ".");
+	if(dbattr(a) == "ip" && !hastail(a, ".")){
+		for(i := 0; i < len a && a[i] != ':'; i++)
+			;
+		if(i < len a)
+			return addr2arpa6(a);
+	}
+	(nil, flds) := sys->tokenize(a, ".");
 	rl: list of string;
 	for(; flds != nil; flds = tl flds)
 		rl = hd flds :: rl;
@@ -137,6 +154,23 @@ addr2arpa(a: string): string
 		addr += hd rl;
 	}
 	return addr+".in-addr.arpa";
+}
+
+# RFC 3596: the 32 digits, last first
+addr2arpa6(a: string): string
+{
+	ip = load IP IP->PATH;
+	if(ip == nil)
+		cantload(IP->PATH);
+	ip->init();
+	(ok, addr) := IPaddr.parse(a);
+	if(ok < 0)
+		return a;
+	s := "";
+	b := addr.v6();
+	for(i := len b - 1; i >= 0; i--)
+		s += sys->sprint("%x.%x.", int b[i] & 16rF, int b[i] >> 4);
+	return s + "ip6.arpa";
 }
 
 dbattr(s: string): string

@@ -2914,11 +2914,6 @@ strindex(s: string, c: int): int
 	return -1;
 }
 
-verifycertverify(cs: ref ConnState, data: array of byte, certs: list of array of byte): string
-{
-	return verifycertverify_hash(cs, data, certs, hashcurrent(cs));
-}
-
 # certverify_fail_context — wrap a CertificateVerify failure with the
 # context users actually need to diagnose it: the negotiated version /
 # suite, the expected hostname, and the leaf cert's subject CN. When a
@@ -2989,11 +2984,6 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 	return nil;
 }
 
-
-verifyfinished13(cs: ref ConnState, data: array of byte, traffic_secret: array of byte): string
-{
-	return verifyfinished13_hash(cs, data, traffic_secret, hashcurrent(cs));
-}
 
 verifyfinished13_hash(cs: ref ConnState, data: array of byte, traffic_secret: array of byte,
 	transcript_hash: array of byte): string

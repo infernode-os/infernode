@@ -1371,20 +1371,6 @@ addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of by
 	return nil;
 }
 
-# the sfnt inside a WOFF or WOFF2, as addface unpacked it, or the data
-sfntof(data: array of byte): array of byte
-{
-	if(len data >= 4 && string data[0:4] == "wOFF") {
-		(d, nil) := woff(data);
-		return d;
-	}
-	if(len data >= 4 && string data[0:4] == "wOF2" && woff2 != nil) {
-		(d, nil) := woff2->decode(data);
-		return d;
-	}
-	return data;
-}
-
 # OS/2 usWeightClass, or 0
 weightclass(d: array of byte): int
 {

@@ -159,8 +159,8 @@ exec(args: string): string
 		return "error: invalid URL: must start with http:// or https://";
 
 	# SSRF protection: block requests to internal/private network addresses
-	host := extracthost(url);
-	if(isblocked(host))
+	host := publicnet->urlhost(url);
+	if(publicnet->hostblocked(host))
 		return "error: requests to internal/private network addresses are not allowed";
 
 	# Build headers
@@ -235,20 +235,6 @@ stripquotes(s: string): string
 	   (s[0] == '\'' && s[len s - 1] == '\''))
 		return s[1:len s - 1];
 	return s;
-}
-
-# The URL host extractor and the SSRF blocklist live in publicnet,
-# the same module that re-checks the address at dial time. Local
-# copies of these two functions drifted apart across the fetch
-# tools; there is now one definition.
-extracthost(url: string): string
-{
-	return publicnet->urlhost(url);
-}
-
-isblocked(host: string): int
-{
-	return publicnet->hostblocked(host);
 }
 
 # Check if string has prefix

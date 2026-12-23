@@ -12,11 +12,12 @@ include "sh.m";
 include "arch.m";
 	arch : Arch;
 include "wrap.m";
-include "archfs.m";
 
-archpid := -1;
-gzfd: ref Sys->FD;
-gzfile: string;
+ARCHFS : con "/dis/archfs.dis";
+MNT : con "/mnt/wrap";
+
+mounted := 0;
+gzfiles: list of string;
 
 init(bio: Bufio)
 {
@@ -32,46 +33,47 @@ init(bio: Bufio)
 
 end()
 {
-	if(gzfile != nil)
-		sys->remove(gzfile);
-	if (archpid > 0){
-		fd := sys->open("#p/" + string archpid + "/ctl", sys->OWRITE);
-		if (fd != nil)
-			sys->fprint(fd, "killgrp");
-	}
+	for(; gzfiles != nil; gzfiles = tl gzfiles)
+		sys->remove(hd gzfiles);
+	if(mounted)
+		sys->unmount(nil, MNT);	# and archfs goes
+	mounted = 0;
 }
  
-archfs(f : string, mtpt : string, all : int, c : chan of int)
+mountarch(f : string, all : int) : int
 {
-	sys->pctl(Sys->NEWPGRP, nil);
-	cmd := "/dis/install/archfs.dis";
-	m := load Archfs Archfs->PATH;
+	m := load Command ARCHFS;
 	if(m == nil) {
-		c <-= -1;
-		return;
-	}
-	ch := chan of int;
-	if (all)
-		spawn m->initc(cmd :: "-m" :: mtpt :: f :: nil, ch);
-	else
-		spawn m->initc(cmd :: "-s" :: "-m" :: mtpt :: f :: "/wrap" :: nil, ch);
-	pid := <- ch;
-	c <-= pid;
-}
-
-mountarch(f : string, mtpt : string, all : int) : int
-{
-	c := chan of int;
-	spawn archfs(f, mtpt, all, c);
-	pid := <- c;
-	if (pid < 0) {
-		if(pid == -1)
-			sys->fprint(sys->fildes(2), "fatal: cannot run archfs\n");
-		# else probably not an archive file
+		sys->fprint(sys->fildes(2), "cannot load %s: %r\n", ARCHFS);
 		return -1;
 	}
-	archpid = pid;
+	(ok, nil) := sys->stat(MNT);
+	if(ok < 0)
+		sys->create(MNT, Sys->OREAD, Sys->DMDIR|8r775);
+	args := f :: nil;
+	if(!all)
+		args = "-s" :: "-m" :: MNT :: f :: "/wrap" :: nil;
+	else
+		args = "-m" :: MNT :: args;
+	c := chan of int;
+	spawn archfs(m, "archfs" :: args, c);
+	if(<-c < 0)
+		return -1;	# probably not an archive file
+	mounted = 1;
 	return 0;
+}
+
+# in a process of its own, for its serving process keeps the caller's group
+archfs(m : Command, args : list of string, c : chan of int)
+{
+	sys->pctl(Sys->NEWPGRP, nil);
+	{
+		m->init(nil, args);
+		c <-= 0;
+	} exception {
+	"fail:*" =>
+		c <-= -1;
+	}
 }
 	
 openmount(f : string, d : string) : ref Wrapped
@@ -89,15 +91,9 @@ openmount(f : string, d : string) : ref Wrapped
 	p := pathcat(d, pathcat("wrap", f));
 	(w.u, w.nu, w.tfull) = openupdate(p);
 	if (w.nu < 0) {
-		closewrap(w);
 		return nil;
 	}
 	return w;
-}
-
-closewrap(w : ref Wrapped)
-{
-	w = nil;
 }
 
 openwraphdr(f : string, d : string, argl : list of string, all : int) : ref Wrapped
@@ -108,11 +104,11 @@ openwraphdr(f : string, d : string, argl : list of string, all : int) : ref Wrap
 		return openwrap(f, d, all);
 	(nf, fd) := arch->openarchgz(f);
 	if (nf != nil) {
-		gzfile = nf;
+		gzfiles = nf :: gzfiles;
 		f = nf;
-		gzfd = fd;
+		fd = nil;
 	}
-	return openwrap(f, "/mnt/wrap", all);
+	return openarchive(f, all);
 }
 
 openwrap(f : string, d : string, all : int) : ref Wrapped
@@ -129,7 +125,7 @@ openwrap(f : string, d : string, all : int) : ref Wrapped
 		d = f;
 		if ((i := strstr(f, "/wrap/")) >= 0) {
 			f = f[i+6:];
-			d = d[0:i+6];
+			d = d[0:i+1];
 		}
 		else
 			f = nil;
@@ -138,9 +134,14 @@ openwrap(f : string, d : string, all : int) : ref Wrapped
 	(ok, dir) = sys->stat(f);
 	if (ok < 0 || dir.mode & Sys->DMDIR)
 		return openmount(f, d);		# ?
-	if (mountarch(f, d, all) < 0)
+	return openarchive(f, all);
+}
+
+openarchive(f : string, all : int) : ref Wrapped
+{
+	if (mountarch(f, all) < 0)
 		return nil;
-	return openmount(nil, d);
+	return openmount(nil, MNT);
 }
 
 getfirstdir(d : string) : string
@@ -164,7 +165,7 @@ sniffdir(base : string, elem : string) : (int, int)
 {
 	# t := int elem;
 	t := string2now(elem, 0);
-	if (t == 0)
+	if (t <= 0)
 		return (NONE, 0);
 	# buf := sys->sprint("%ud", t);
 	# if (buf != elem)
@@ -277,17 +278,16 @@ readupdate(u : array of Update, ui : int, base : string, elem : string) : array 
 
 readfile(s : string) : string
 {
-	(ok, d) := sys->stat(s);
-	if (ok < 0)
+	fd := sys->open(s, Sys->OREAD);
+	if (fd == nil)
 		return nil;
-	buf := array[int d.length] of byte;
-	if ((fd := sys->open(s, Sys->OREAD)) == nil || sys->read(fd, buf, int d.length) != int d.length)
-		return nil;
-	s = string buf;
-	ls := len s;
-	if (s[ls-1] == '\n')
-		s = s[0:ls-1];
-	return s;
+	buf := array[Sys->ATOMICIO] of byte;
+	n := 0;
+	while (n < len buf && (m := sys->read(fd, buf[n:], len buf-n)) > 0)
+		n += m;
+	if (n > 0 && buf[n-1] == byte '\n')
+		n--;
+	return string buf[0:n];
 }
 	
 hex(c : int) : int
@@ -307,21 +307,15 @@ getfileinfo(w : ref Wrapped, f : string, rdigest : array of byte, wdigest : arra
 
 	if (w == nil)
 		return (-1, 0);
+	f = sys->sprint("%q", f);		# as it is in md5sum
 	digest := array[keyring->MD5dlen] of { * => byte 0 };
 	for (i := w.nu-1; i >= 0; i--){
 		if ((p = bsearch(w.u[i].bmd5, f)) == nil)
 			continue;
-		if (p == nil)
-			continue;
-		k := 0;
-		while (k < len p && p[k] != ' ')
-			k++;
-		if (k == len p)
-			continue;
-		q := p[k+1:];
-		if (q == nil)
-			continue;
-		if (len q != 2*Keyring->MD5dlen+1)
+		q := p[len f+1:];
+		if (q != nil && q[len q-1] == '\n')
+			q = q[0:len q-1];
+		if (len q != 2*Keyring->MD5dlen)
 			continue;
 		for (j := 0; j < Keyring->MD5dlen; j++) {
 			a := hex(q[2*j]);
@@ -340,59 +334,52 @@ getfileinfo(w : ref Wrapped, f : string, rdigest : array of byte, wdigest : arra
 	if(i < 0)
 		return (-1, 0);
 	if(wdigest != nil)
-		wdigest[0:] = rdigest;
+		wdigest[0:] = digest;
 	return (0, w.u[i].time);
-		
-	
 }
 
+# the line for p in b, whose lines are sorted: lo and hi are always where a
+# line begins (or the end), and what is between them shrinks each time
 bsearch(b : ref Bufio->Iobuf, p : string) : string
 {
 	if (b == nil)
 		return nil;
-	lo := 0;
+	p += " ";
+	lo := big 0;
 	b.seek(big 0, Bufio->SEEKEND);
-	hi := int b.offset();
-	l := len p;
+	hi := b.offset();
 	while (lo < hi) {
-		m := (lo+hi)/2;
-		b.seek(big m, Bufio->SEEKSTART);
-		b.gets('\n');
-		if (int b.offset() == hi) {
-			bgetbackc(b);
-			m = int b.offset();
-			while (m-- > lo) {
-				if (bgetbackc(b) == '\n') {
-					b.getc();
-					break;
-				}
-			}
+		m := (lo+hi)/big 2;
+		b.seek(m, Bufio->SEEKSTART);
+		if (m > lo)
+			b.gets('\n');
+		m = b.offset();
+		if (m >= hi) {
+			# the last line but those before it: look from the first
+			b.seek(lo, Bufio->SEEKSTART);
+			while (b.offset() < hi && (t := b.gets('\n')) != nil)
+				if (strprefix(t, p))
+					return t;
+			return nil;
 		}
 		s := b.gets('\n');
-		if (len s >= l+1 && s[0:l] == p && (s[l] == ' ' || s[l] == '\n'))
+		if (s == nil)
+			return nil;
+		if (strprefix(s, p))
 			return s;
 		if (s < p)
-			lo = int b.offset();
+			lo = b.offset();
 		else
-			hi = int b.offset()-len s;
+			hi = m;
 	}
 	return nil;
-}
-
-bgetbackc(b : ref Bufio->Iobuf) : int
-{
-	m := int b.offset();
-	b.seek(big (m-1), Bufio->SEEKSTART);
-	c := b.getc();
-	b.ungetc();
-	return c;
 }
 
 strstr(s : string, p : string) : int
 {
 	lp := len p;
 	ls := len s;
-	for (i := 0; i < ls-lp; i++)
+	for (i := 0; i <= ls-lp; i++)
 		if (s[i:i+lp] == p)
 			return i;
 	return -1;
@@ -436,8 +423,10 @@ md5file(file : string, digest : array of byte) : int
 	(ok, d) := sys->stat(file);
 	if (ok < 0)
 		return -1;
-	if (d.mode & Sys->DMDIR)
+	if (d.mode & Sys->DMDIR){
+		digest[0:] = array[Keyring->MD5dlen] of { * => byte 0 };	# as create says it
 		return 0;
+	}
 	bio := bufio->open(file, Bufio->OREAD);
 	if (bio == nil)
 		return -1;
@@ -446,24 +435,25 @@ md5file(file : string, digest : array of byte) : int
 	ds := keyring->md5(nil, 0, nil, nil);
 	while ((n := bio.read(buff, len buff)) > 0)
 		keyring->md5(buff, n, nil, ds);
+	if (n == Bufio->ERROR)
+		return -1;
 	keyring->md5(nil, 0, digest, ds);
 	bio = nil;
 	return 0;
 }
 
-md5sum(b : ref Iobuf, digest : array of byte, leng : int) : int
+md5sum(b : ref Iobuf, digest : array of byte, leng : big) : int
 {
 	ds := keyring->md5(nil, 0, nil, nil);
 	buff := array[Sys->ATOMICIO] of byte;
-	while (leng > 0) {
-		if (leng > len buff)
-			n := len buff;
-		else
-			n = leng;
+	while (leng > big 0) {
+		n := len buff;
+		if (leng < big n)
+			n = int leng;
 		if ((n = b.read(buff, n)) <= 0)
 			return -1;
 		keyring->md5(buff, n, nil, ds);
-		leng -= n;
+		leng -= big n;
 	}
 	keyring->md5(nil, 0, digest, ds);
 	return 0;
@@ -490,24 +480,24 @@ newd(time : int, uid : string, gid : string) : ref Sys->Dir
 	return d;
 }
 
-putwrapfile(b : ref Iobuf, name : string, time : int, elem : string, file : string, uid : string, gid : string)
+putwrapfile(b : ref Iobuf, name : string, time : int, elem : string, file : string, uid : string, gid : string) : string
 {
 	d := newd(time, uid, gid);
 	d.mode = 8r444;
 	(ok, dir) := sys->stat(file);
 	if (ok < 0)
-		sys->fprint(sys->fildes(2), "cannot stat %s: %r", file);
+		return sys->sprint("cannot stat %s: %r", file);
 	d.length = dir.length;
 	# s := "/wrap/"+name+"/"+sys->sprint("%ud", time)+"/"+elem;
 	s := "/wrap/"+name+"/"+now2string(time, 0)+"/"+elem;
 	arch->puthdr(b, s, d);
-	arch->putfile(b, file, int d.length);
+	return arch->putfile(b, file, d.length);
 }
 
 putwrap(b : ref Iobuf, name : string, time : int, desc : string, utime : int, pkg : int, uid : string, gid : string)
 {
 	if (!(utime || pkg))
-		sys->fprint(sys->fildes(2), "bad precondition in putwrap()");
+		sys->fprint(sys->fildes(2), "bad precondition in putwrap()\n");
 	d := newd(time, uid, gid);
 	d.mode = Sys->DMDIR|8r775;
 	s := "/wrap";
@@ -533,7 +523,7 @@ putwrap(b : ref Iobuf, name : string, time : int, desc : string, utime : int, pk
 	}
 	if (desc != nil) {
 		s = dir+"desc";
-		d.length = big (len desc+1);
+		d.length = big (len array of byte desc+1);
 		d.mode = 8r444;
 		arch->puthdr(b, s, d);
 		arch->putstring(b, desc+"\n");
@@ -595,8 +585,10 @@ md5filea(file : string, digest : array of byte) : int
 	(ok, d) := sys->stat(file);
 	if (ok < 0)
 		return -1;
-	if (d.mode & Sys->DMDIR)
+	if (d.mode & Sys->DMDIR){
+		digest[0:] = array[Keyring->MD5dlen] of { * => byte 0 };	# as create says it
 		return 0;
+	}
 	bio := bufio->open(file, Bufio->OREAD);
 	if (bio == nil)
 		return -1;
@@ -622,6 +614,8 @@ md5filea(file : string, digest : array of byte) : int
 		else
 			keyring->md5(buff, n0, nil, ds);
 	}
+	if(n == Bufio->ERROR)
+		return -1;
 	if(r)
 		keyring->md5(buff, 1, nil, ds);
 	keyring->md5(nil, 0, digest, ds);

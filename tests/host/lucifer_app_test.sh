@@ -9,7 +9,11 @@
 # switch, and wm/editor and wm/shell take a click and typing through
 # /dev/pointer and /dev/keyboard.  A program that ends at once is reaped
 # (its process group gone, /prog/n/grpwait), its tab with it.  The zone is found from the
-# screenshots: what the apps changed against the empty zone, together.
+# screenshots: between the lines Lucifer draws either side of it, what the
+# apps changed against the empty zone, together.  (What changed anywhere on
+# the screen was taken for the zone: on a slow machine the chat's first
+# message came after the empty zone's screenshot, the zone reached over the
+# chat, and wm/deb had no divider and centred apps were in a corner.)
 #
 # The tab above the app is not checked here: presentation_tabstrip_test.sh
 # checks the strip, which stayed blank for a whole session on boots where
@@ -156,8 +160,24 @@ def changed(im, ref, r):
                 b = [x, y, x, y] if b is None else [min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)]
     return n, b
 
+# The references are in the themes they are named for: one taken before a
+# switch was drawn, or in a theme the home already had, holds nothing.
+for t in TH:
+    im = EMPTY[t]
+    n = sum(im.px(x, y) == TH[t]['bg'] for y in range(0, im.h, 16) for x in range(0, im.w, 16))
+    if n * 4 < (im.h // 16) * (im.w // 16):
+        print('FAIL: the empty zone was not in %s when its screenshot was taken' % t); sys.exit(1)
+
+# The zone's column: between the two lines drawn down the screen.
+def lines(t):
+    im = EMPTY[t]; ys = range(im.h // 8, im.h, 4)
+    return [x for x in range(im.w // 8, im.w - im.w // 8) if sum(im.px(x, y) == TH[t]['header'] for y in ys) * 100 >= 95 * len(ys)]
+cols = sorted(set(lines('brimstone')) & set(lines('halo')))
+if len(cols) < 2 or cols[-1] - cols[0] < E.w // 4:
+    print('FAIL: no lines either side of the zone (%s)' % cols); sys.exit(1)
+
 shots = {}
-whole = (0, 0, E.w, E.h)
+whole = (cols[0] + 1, 0, cols[-1], E.h)
 boxes = []
 for name, th, st in apps:
     a = os.path.join(H, 'tmp/a_%s.img' % name)
@@ -271,7 +291,7 @@ for name, th, st in apps:
 if failed == 0:
     print('ALL PASS')
 else:
-    # what each screenshot changed, on the whole screen, against the
+    # what each screenshot changed, in the zone's column, against the
     # empty zone in its theme, and what the theme switch changed: the
     # failures seen only in CI need it to be told apart
     for name, th, st in apps:

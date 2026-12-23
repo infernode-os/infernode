@@ -1927,17 +1927,6 @@ pmd_ishrule(line: string): int
 	return count >= 3;
 }
 
-pmd_hasdotspace(line: string): int
-{
-	for(i := 0; i < len line; i++){
-		if(line[i] == '.' && i+1 < len line && line[i+1] == ' ')
-			return 1;
-		if(line[i] < '0' || line[i] > '9')
-			return 0;
-	}
-	return 0;
-}
-
 pmd_stripws(s: string): string
 {
 	i := 0;

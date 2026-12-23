@@ -27,6 +27,7 @@ and interprets the Telnet protocol.
 It reads data from its standard input
 and sends it to the remote machine, and
 copies to the standard output the data it receives from the remote machine.
+When its input ends it goes on until the remote machine closes the connection.
 .SH SOURCE
 .B /appl/cmd/telnet.b
 .SH SEE ALSO

@@ -6,7 +6,7 @@ include "bufio.m";
 include "daytime.m";
 include "sh.m";
 include "pop3.m";
-include "xenithwin.m";
+include "acmewin.m";
 include "arg.m";
 	arg: Arg;
 include "encoding.m";
@@ -21,8 +21,8 @@ sys : Sys;
 bufio : Bufio;
 daytime : Daytime;
 pop3 : Pop3;
-xenithwin: Xenithwin;
-Win, Event: import xenithwin;
+acmewin: Acmewin;
+Win, Event: import acmewin;
 
 OREAD, OWRITE, ORDWR, FORKENV, NEWFD, FORKFD, NEWPGRP, UTFmax : import Sys;
 FD, Dir : import sys;
@@ -144,9 +144,9 @@ init(ctxt : ref Context, args : list of string)
 	bufio = load Bufio Bufio->PATH;
 	daytime = load Daytime Daytime->PATH;
 	pop3 = load Pop3 Pop3->PATH;
-	xenithwin = load Xenithwin Xenithwin->PATH;
+	acmewin = load Acmewin Acmewin->PATH;
 	arg = load Arg Arg->PATH;
-	xenithwin->init();
+	acmewin->init();
 	stdout = fildes(1);
 	stderr = fildes(2);
 	arg->init(args);
@@ -167,19 +167,6 @@ init(ctxt : ref Context, args : list of string)
 
 dlock : ref Lock;
 dfd : ref Sys->FD;
-
-debug(s : string)
-{
-	if (dfd == nil) {
-		dfd = sys->create("/usr/jrf/xenith/debugmail", Sys->OWRITE, 8r600);
-		dlock = Lock.init();
-	}
-	if (dfd == nil)
-		return;
-	dlock.lock();
-	sys->fprint(dfd, "%s", s);	
-	dlock.unlock();
-}
 
 postnote(t : int, pid : int, note : string) : int
 {
@@ -234,14 +221,6 @@ strchr(s : string, c : int) : int
 			return i;
 	return -1;
 } 
-
-strrchr(s : string, c : int) : int
-{
-	for (i := len s - 1; i >= 0; i--)
-		if (s[i] == c)
-			return i;
-	return -1;
-}
 
 strtoi(s : string) : (int, int)
 {
@@ -456,7 +435,7 @@ pop3mesg(mno : int) : string
 	(ok, s, msg) := pop3->get(mno);
 	if (ok < 0 && pop3conn) {
 		fprint(stderr, "mail: could not retrieve a message from server : %s\n", s);
-		return "Xenith Mail : FAILED TO RETRIEVE MESSAGE\n";
+		return "Mail : FAILED TO RETRIEVE MESSAGE\n";
 	}
 	return msg;
 }

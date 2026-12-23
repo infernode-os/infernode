@@ -178,6 +178,7 @@ cachetab: array of list of ref CacheEntry;	# hashed on (face, gid, matrix, phase
 NCACHEHASH: con 1024;
 MAXCACHE: con 8192;
 MAXCACHEPIX: con 3*1024*1024;	# the glyphs' pixels, together
+BIGGLYPH: con 1024*1024;	# pixels: a glyph of more is made only where it shows
 ncached: int;
 cachepix: int;
 
@@ -753,11 +754,11 @@ Face.drawglyph(f: self ref Face, gid: int, size: real,
 	if(fd == nil || gid < 0 || gid >= fd.nglyphs)
 		return 0;
 	sc := size / real fd.upem;
-	ce := glyph(getfaceidx(f), fd, gid, array[] of {sc, 0.0, 0.0, -sc}, 0, 0);
+	ce := glyph(getfaceidx(f), fd, gid, array[] of {sc, 0.0, 0.0, -sc}, 0, 0, visible(dst).subpt(p));
 	if(ce == nil)
 		return 0;
 	if(ce.img != nil)
-		dst.draw(ce.img.r.addpt((p.x + ce.ox, p.y + ce.oy)), src, ce.img, Point(0, 0));
+		paint(dst, ce, p, src);
 	return ce.width;
 }
 
@@ -788,9 +789,24 @@ Face.drawglyphm(f: self ref Face, gid: int, m: array of real,
 			py = 0;
 		}
 	}
-	ce := glyph(getfaceidx(f), fd, gid, m, px, py);
+	ce := glyph(getfaceidx(f), fd, gid, m, px, py, visible(dst).subpt((ix, iy)));
 	if(ce != nil && ce.img != nil)
-		dst.draw(ce.img.r.addpt((ix + ce.ox, iy + ce.oy)), src, ce.img, Point(0, 0));
+		paint(dst, ce, (ix, iy), src);
+}
+
+# where drawing on an image shows
+visible(i: ref Image): Rect
+{
+	(r, ok) := i.r.clip(i.clipr);
+	if(!ok)
+		return Rect(i.r.min, i.r.min);
+	return r;
+}
+
+paint(dst: ref Image, ce: ref CacheEntry, p: Point, src: ref Image)
+{
+	r := ce.img.r;
+	dst.gendraw(r.addpt((p.x + ce.ox, p.y + ce.oy)), src, r.min, ce.img, r.min);
 }
 
 # not slanted, rotated or mirrored: its tops and bottoms are hinted
@@ -800,8 +816,9 @@ upright(m: array of real): int
 }
 
 # A glyph through matrix m at an origin px/4, py/4 of a pixel in, from
-# the cache or rasterised into it.
-glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int): ref CacheEntry
+# the cache or rasterised into it.  One larger than BIGGLYPH is only its
+# part in vis, about the origin, and is not kept.
+glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int, vis: Rect): ref CacheEntry
 {
 	k := matkey(m, fd.upem);
 	phase := px*4 + py;
@@ -817,8 +834,11 @@ glyph(fidx: int, fd: ref FaceData, gid: int, m: array of real, px, py: int): ref
 	advpx := int (real outline.width * m[0] + 0.5);
 	gimg: ref Image;
 	ox, oy: int;
+	whole := 1;
 	if(outline.path != nil)
-		(gimg, ox, oy) = rasterize(outline.path, m, real px / 4.0, real py / 4.0, upright(m));
+		(gimg, ox, oy, whole) = rasterize(outline.path, m, real px / 4.0, real py / 4.0, upright(m), vis);
+	if(!whole)
+		return ref CacheEntry(fidx, gid, k, phase, gimg, advpx, ox, oy);
 	return cachestore(fidx, gid, k, phase, gimg, advpx, ox, oy);
 }
 
@@ -2879,16 +2899,14 @@ fabs(x: real): real
 
 # ---- Rasterizer ----
 
-# glyph bounds, in pixels, beyond which nothing is drawn (draw(2)'s
-# paths take 2^28 / Pathunit and less; ints hold 2^31)
-Maxcoord: con 1.0e6;
-
 # A glyph's outline as a GREY8 coverage mask, filled non-zero (the
 # convention both CFF and TrueType outlines follow) by the draw device
 # (Image.fillpath), and where the mask sits relative to the glyph's
 # origin, in pixels.  The outline goes through m (see drawglyphm),
-# offset by fx, fy (the origin's fraction of a pixel).
-rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int): (ref Image, int, int)
+# offset by fx, fy (the origin's fraction of a pixel).  A large one is
+# made only where it shows (vis, about the origin), and the last result is
+# then 0: a page can ask for a glyph far larger than itself.
+rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int, vis: Rect): (ref Image, int, int, int)
 {
 	rpath := revsegs(path);	# built in reverse by the charstring interpreter
 	(a, b, c, d) := (m[0], m[1], m[2], m[3]);
@@ -2911,7 +2929,7 @@ rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int):
 			y := b*pts[i] + d*pts[i+1] + fy;
 			# far off, as a font's program may take it: no picture
 			if(!(x > -1.0e6 && x < 1.0e6 && y > -1.0e6 && y < 1.0e6))
-				return (nil, 0, 0);
+				return (nil, 0, 0, 1);
 			if(x < minx) minx = x;
 			if(x > maxx) maxx = x;
 			if(y < miny) miny = y;
@@ -2920,14 +2938,7 @@ rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int):
 		}
 	}
 	if(n == 0)
-		return (nil, 0, 0);
-	# a glyph past what a mask holds, or nowhere (a NaN), is not drawn:
-	# asked as reals, since at a size like 3.4e38em the ints below
-	# overflowed, passed the test of w and h, and the path was refused
-	# ("path coordinate out of range") with the whole page's painting
-	if(!(minx > -Maxcoord && maxx < Maxcoord && miny > -Maxcoord && maxy < Maxcoord)
-	|| maxx - minx > 8192.0 || maxy - miny > 8192.0)
-		return (nil, 0, 0);
+		return (nil, 0, 0, 1);
 	# Light hinting, for upright text: the glyph's top and bottom edges
 	# land on pixel rows (the baseline, at 0, already does), the outline
 	# stretched linearly between them.  A flat edge is then crisp, as in
@@ -2948,8 +2959,17 @@ rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int):
 	oy := int math->floor(miny) - 1;
 	w := int math->ceil(maxx) + 1 - ox;
 	h := int math->ceil(maxy) + 1 - oy;
-	if(w <= 0 || h <= 0 || w > 8192 || h > 8192)
-		return (nil, 0, 0);
+	if(w <= 0 || h <= 0)
+		return (nil, 0, 0, 1);
+	mr := Rect((0, 0), (w, h));
+	whole := 1;
+	if(big w * big h > big BIGGLYPH){
+		whole = 0;
+		ok: int;
+		(mr, ok) = mr.clip(vis.subpt((ox, oy)));
+		if(!ok)
+			return (nil, 0, 0, 0);
+	}
 
 	# device point: x = a*u + c*v + fx - ox, y = (b*u + d*v + fy)*sy + ty - oy
 	tx := fx - real ox;
@@ -2970,11 +2990,11 @@ rasterize(path: list of ref PathSeg, m: array of real, fx, fy: real, hint: int):
 			outline.close();
 		}
 	}
-	mask := display.newimage(Rect((0, 0), (w, h)), Draw->GREY8, 0, Draw->Transparent);
+	mask := display.newimage(mr, Draw->GREY8, 0, Draw->Transparent);
 	if(mask == nil)
-		return (nil, 0, 0);
+		return (nil, 0, 0, 1);
 	mask.fillpath(outline, ~0, display.opaque, (0, 0));
-	return (mask, ox, oy);
+	return (mask, ox, oy, whole);
 }
 
 revsegs(path: list of ref PathSeg): list of ref PathSeg

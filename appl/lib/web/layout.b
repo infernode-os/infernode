@@ -12772,11 +12772,6 @@ subrowh(k, top: ref Box): int
 	return -1;
 }
 
-kidrowarea(b, k: ref Box, auto: int): int
-{
-	return kidrowareah(b, k, auto, definiteh(b));
-}
-
 kidrowareah(b, k: ref Box, auto, h: int): int
 {
 	if(b.kind == Kgrid && issubgrid(b, 0) && h >= 0) {
@@ -16299,14 +16294,6 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 
 
 
-
-asblock(l: ref L, b: ref Box, cbw, cbh: int)
-{
-	k := b.kind;
-	b.kind = Kblock;
-	layblock(l, b, cbw, cbh, nil, 0, 0);
-	b.kind = k;
-}
 
 haslines(b: ref Box): int
 {
@@ -31374,19 +31361,6 @@ calcterm(c: ref Calc): real
 	return 0.0;
 }
 
-# one band of a gradient: c, or with a mask c opaque and its alpha into
-# the mask as a grey
-gradband(dst, mask: ref Image, p: ref Path, c: int)
-{
-	if(mask == nil) {
-		dst.fillpath(p, ~0, colorimg(c), (0, 0));
-		return;
-	}
-	a := c & 255;
-	dst.fillpath(p, ~0, colorimg(c | 255), (0, 0));
-	mask.fillpath(p, ~0, colorimg(a << 24 | a << 16 | a << 8 | 255), (0, 0));
-}
-
 # the colour at t along a gradient: between the stops either side,
 # bent by a hint between them, mixed in the gradient's colour space
 gradcolor(g: ref Grad, t: real): int
@@ -31435,16 +31409,6 @@ pmix(a, b: int, f: real): int
 		x := (real ((a >> sh) & 255) * aa * (1.0 - f) + real ((b >> sh) & 255) * ba * f) / al;
 		if(x > 255.0)
 			x = 255.0;
-		r |= (int x & 255) << sh;
-	}
-	return r;
-}
-
-mix(a, b: int, f: real): int
-{
-	r := 0;
-	for(sh := 24; sh >= 0; sh -= 8) {
-		x := real ((a >> sh) & 255) * (1.0 - f) + real ((b >> sh) & 255) * f;
 		r |= (int x & 255) << sh;
 	}
 	return r;

@@ -301,6 +301,7 @@ TARG=\
 	charon_heaplock.dis\
 	charon_imgmem.dis\
 	charon_memstop.dis\
+	charon_restrict.dis\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
@@ -532,7 +533,6 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
-	restrictrun.dis\
 	fontprobe.dis\
 	docprobe.dis\
 	imgprobe.dis\

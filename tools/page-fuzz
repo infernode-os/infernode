@@ -864,7 +864,7 @@ def slower(mode):
 def runlist(listfile, mode, asan, noscripts, limit, total):
 	"""run emu on a list; yield (event, id, result) as pages finish"""
 	emu = emupath(asan)
-	args = [emu, '-D', '-E', '-' + mode, *POOLS, '-r' + ROOT, *(['/dis/tests/restrictrun.dis'] if os.environ.get('RESTRICTALL') else []), '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
+	args = [emu, '-D', '-E', '-' + mode, *POOLS, '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
 	if noscripts:
 		args.append('-n')
 	args.append('/' + os.path.relpath(listfile, ROOT))

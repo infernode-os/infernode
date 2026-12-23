@@ -25,6 +25,8 @@ libsec/ecc.c fselect: barrier -> nothing in mask = barrier(mask); #1
 libsec/ecc.c fselect: mask = barrier(mask); -> nothing #1
 libsec/ecc.c keygenclear: secureStackClear(Eccstack); -> nothing #1
 libsec/ecc.c keygenclear: volatile -> nothing in int (*volatile f)(const Curve*, uchar*, uchar*, uchar*) = keygen; #1
+libsec/ecc.c ptbasemul: secureZero(&acc, sizeof acc); -> nothing #1
+libsec/ecc.c ptbasemul: secureZero(&t, sizeof t); -> nothing #1
 libsec/ecc.c ptmul: secureZero(&acc, sizeof acc); -> nothing #1
 libsec/ecc.c ptmul: secureZero(&t, sizeof t); -> nothing #1
 libsec/ecc.c ptmul: secureZero(tab, sizeof tab); -> nothing #1
@@ -54,7 +56,11 @@ libsec/ecc.c mmul: 2 -> 1 in for(i = 0; i < n + 2; i++) #1
 libsec/ecc.c mmul: 2 -> 3 in limb t[MAXLIMB + 2], s[MAXLIMB], m, c, borrow; #1
 libsec/ecc.c mmul: t[n+1] = HI128(x); -> nothing #1
 
-# equivalent: ptmul's table. The formulas are complete, so 2P by addition is 2P by doubling, and doubling the point at infinity before the first window changes nothing
+# equivalent: ptmul's table and ptbasemul's first doublings. The formulas are complete, so 2P by addition is 2P by doubling, and doubling the point at infinity before the first digits are added changes nothing
+libsec/ecc.c ptbasemul: != -> < in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: (j != COMBD-1) -> (1) in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: - -> + in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: 1 -> 0 in if(j != COMBD-1) #1
 libsec/ecc.c ptmul: != -> > in if(i != 0) #1
 libsec/ecc.c ptmul: & -> | in if(i & 1) #1
 libsec/ecc.c ptmul: (i != 0) -> (1) in if(i != 0) #1
@@ -105,7 +111,3 @@ libsec/ecc.c ecdsaverify: < -> > in if(ptaffine(C, x, nil, &p1) < 0) #1
 libsec/ecc.c ecdsaverify: < -> > in if(ptload(C, &pub, pubx, puby) < 0) #1
 libsec/ecc.c ecdsaverify: || -> && in if(fiszero(r, Q->n) || fiszero(s, Q->n) || !fless(r, Q->m, Q->n) || !f #1
 libsec/ecc.c ecdsaverify: || -> && in if(fiszero(r, Q->n) || fiszero(s, Q->n) || !fless(r, Q->m, Q->n) || !f #2
-
-# untested: memory that happens to be zero already (the identity's coordinates in a cleared Point); only a build that poisons uninitialised memory would notice
-libsec/ecc.c ptidentity: fzero(r->x, C->p.n); -> nothing #1
-libsec/ecc.c ptidentity: fzero(r->z, C->p.n); -> nothing #1

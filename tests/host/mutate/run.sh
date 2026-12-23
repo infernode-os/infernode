@@ -13,7 +13,7 @@
 #
 # mutants.toml here has the sets: the files changed, what a build and
 # the test read, and their commands.  A set takes an hour or so
-# (ecc: 748 mutants); JOBS is how many at a time.  Not a test CI runs.
+# (ecc: 869 mutants, two hours on four cores); JOBS is how many at a time.  Not a test CI runs.
 #
 # MUTATE names crypto-notes' tools/mutate (default:
 # ../crypto-notes/tools/mutate beside this tree).  Needs Python 3.11.

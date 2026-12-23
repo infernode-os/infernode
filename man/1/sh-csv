@@ -23,7 +23,7 @@ each row of which contains one or more items,
 each separated by a comma
 .RB ( , ).
 Items that contain
-a comma or a newline are surrounded with double-quotes
+a comma, a newline or a carriage return are surrounded with double-quotes
 (\f5"\fP).
 A double-quote within an item is represented by a pair
 of double-quotes.
@@ -41,6 +41,7 @@ invokes
 with
 .B $line
 set to the items found on that line (one element per item).
+A line may end with a newline, or a carriage return and a newline.
 .B Getcsv
 recognises the usual loop
 .B break

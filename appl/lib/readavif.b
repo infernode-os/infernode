@@ -161,7 +161,21 @@ readmulti(fd: ref Iobuf): (array of ref Rawimage, string)
 	return readarray(fd, 1);
 }
 
+# The largest picture decoded: an int a pixel, more than once over
+MAXPIXELS: con 16 * 1024 * 1024;
+
 readarray(fd: ref Iobuf, multi: int): (array of ref Rawimage, string)
+{
+	{
+		return readarray0(fd, multi);
+	} exception e {
+	"*" =>
+		# a box that says what is not so
+		return (nil, "AVIF: damaged file: " + e);
+	}
+}
+
+readarray0(fd: ref Iobuf, nil: int): (array of ref Rawimage, string)
 {
 	data := readall(fd);
 	if(data == nil || len data < 12)
@@ -598,6 +612,15 @@ parse_ipma(data: array of byte): list of (int, list of int)
 	return assocs;
 }
 
+# Whether an extent, added to its item's base, lies in data
+within(loc: ref ItemLoc, e: (big, big), data: array of byte): int
+{
+	(eoff, elen) := e;
+	n := big len data;
+	return loc.base_offset >= big 0 && loc.base_offset <= n && eoff >= big 0 && eoff <= n &&
+		elen > big 0 && elen <= n - loc.base_offset - eoff;
+}
+
 # Get item data from mdat using iloc info
 get_item_data(item_id: int, locs: list of ref ItemLoc, mdat_data, full_data: array of byte): array of byte
 {
@@ -606,40 +629,33 @@ get_item_data(item_id: int, locs: list of ref ItemLoc, mdat_data, full_data: arr
 		if(loc.item_id != item_id)
 			continue;
 
-		# Collect all extent data
+		if(loc.extents == nil)
+			return mdat_data;	# no extents: all there is
+
+		# from the file, or from idat (not commonly used in AVIF)
+		src := full_data;
+		if(loc.construction_method == 1)
+			src = mdat_data;
+		else if(loc.construction_method != 0)
+			continue;
+
+		# the lengths are the file's to say: those within it are taken,
+		# and no more than it holds in all
 		total := big 0;
-		for(el := loc.extents; el != nil; el = tl el) {
-			(nil, elen) := hd el;
-			total += elen;
-		}
-
-		if(total == big 0) {
-			# Use mdat_data directly if no extents
-			return mdat_data;
-		}
-
+		for(el := loc.extents; el != nil; el = tl el)
+			if(within(loc, hd el, src))
+				total += (hd el).t1;
+		if(total > big len full_data)
+			return nil;
 		result := array[int total] of byte;
 		roff := 0;
-
-		for(el = loc.extents; el != nil; el = tl el) {
-			(eoff, elen) := hd el;
-			abs_off := int (loc.base_offset + eoff);
-			ilen := int elen;
-
-			if(loc.construction_method == 0) {
-				# File offset
-				if(abs_off + ilen <= len full_data) {
-					result[roff:] = full_data[abs_off:abs_off+ilen];
-					roff += ilen;
-				}
-			} else if(loc.construction_method == 1) {
-				# idat offset (not commonly used in AVIF)
-				if(mdat_data != nil && abs_off + ilen <= len mdat_data) {
-					result[roff:] = mdat_data[abs_off:abs_off+ilen];
-					roff += ilen;
-				}
+		for(el = loc.extents; el != nil; el = tl el)
+			if(within(loc, hd el, src)) {
+				(eoff, elen) := hd el;
+				o := int (loc.base_offset + eoff);
+				result[roff:] = src[o:o + int elen];
+				roff += int elen;
 			}
-		}
 
 		if(roff > 0)
 			return result[0:roff];
@@ -783,6 +799,8 @@ decode_av1_image(data: array of byte, width, height, bit_depth: int): (ref Rawim
 
 	if(width == 0 || height == 0)
 		return (nil, "AVIF: could not determine image dimensions");
+	if(width < 0 || height < 0 || big width * big height > big MAXPIXELS)
+		return (nil, sys->sprint("AVIF: image too large: %dx%d", width, height));
 
 	# Decode the AV1 frame
 	(pixels, derr) := av1_decode_intra_frame(seq, frame_data, width, height, bit_depth);

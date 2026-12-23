@@ -680,6 +680,7 @@ extern	void		ptrdel(Heap*);
 extern	void		pushrun(Prog*);
 extern	Module*		readmod(char*, Module*, int);
 extern	void		irecv(OPARGS);
+extern	int		gccondemned(void*);
 extern	void		release(void);
 extern	void		releasex(void);
 extern	void		retnstr(char*, int, String**);

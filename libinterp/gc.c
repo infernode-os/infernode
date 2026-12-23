@@ -197,6 +197,22 @@ marklist(Type *t, void *vw)
 }
 
 
+/*
+ * Is v garbage that the sweep is about to free, or part way through
+ * freeing?  A block left the sweeper's colour was not marked in all of
+ * the last epoch: no program can reach it, and none will again.  It is
+ * for the kernel's own pointers to objects it does not keep (devsrv's
+ * to a served file's channels).  Those are told when the object is
+ * freed, but the sweep frees blocks in the order of their addresses
+ * and lets programs run in between, so what the object points to (a
+ * channel's buffer) may have gone before it.  The VM is held.
+ */
+int
+gccondemned(void *v)
+{
+	return D2H(v)->color == sweeper;
+}
+
 static void
 rootset(Prog *root)
 {

@@ -516,6 +516,21 @@ notedel(Notes *n, int i)
 	memmove(n->fid+i, n->fid+i+1, (n->nfid-i)*sizeof(int));
 }
 
+/*
+ * Has the server's channel gone, or is it going?  Its free function
+ * says when it has (notestop, sf->read, sf->write).  But where the
+ * server and its channels are garbage that the collector's sweep frees,
+ * the channel's buffer can be freed some time before the channel, and
+ * programs run in between: a close told to the server then, or a
+ * request sent to it, was put in the freed buffer, over whatever had
+ * the memory by that time.  tests/file2chan_swept_test.b.
+ */
+static int
+chgone(Channel *c)
+{
+	return c == nil || c == H || gccondemned(c);
+}
+
 /* will a send on d go at once? */
 static int
 canput(Channel *d)
@@ -617,7 +632,7 @@ notestop(Notes *n)
 static void
 noteclose(Notes *n, int fid, int opens)
 {
-	if(n->c == nil)
+	if(chgone(n->c))
 		return;
 	if(notefind(n, fid) < 0){
 		if(n->nfid >= n->mfid){
@@ -688,7 +703,7 @@ noteflush(Notes *n, int fid)
 	int i;
 	Note m;
 
-	if(n->c == nil)
+	if(chgone(n->c))
 		return;
 	notego(n);	/* what could not be queued before */
 	i = notefind(n, fid);
@@ -697,7 +712,7 @@ noteflush(Notes *n, int fid)
 	notedel(n, i);
 	mknote(n, &m, fid);
 	if(waserror()){
-		if(n->c != nil && notefind(n, fid) < 0 && n->nfid < n->mfid){
+		if(!chgone(n->c) && notefind(n, fid) < 0 && n->nfid < n->mfid){
 			n->fid[n->nfid++] = fid;
 			notego(n);
 		}
@@ -1021,7 +1036,7 @@ srvread(Chan *c, void *va, long count, vlong offset)
 		nexterror();
 	}
 
-	if(sp->read == H)
+	if(chgone(sp->read))
 		error(Ehungup);
 
 	rc = cnewc(dev.Rread, movtmp, 2);	/* the answer, and "interrupted": see gaveup */
@@ -1051,7 +1066,7 @@ srvread(Chan *c, void *va, long count, vlong offset)
 
 	noteflush(&sp->rnote, c->fid);
 	rd = sp->read;		/* noteflush can wait */
-	if(rd == H)
+	if(chgone(rd))
 		error(Ehungup);
 
 	req.t0 = srvoffset(offset);
@@ -1128,7 +1143,7 @@ srvwrite(Chan *c, void *va, long count, vlong offset)
 		nexterror();
 	}
 
-	if(sp->write == H)
+	if(chgone(sp->write))
 		error(Ehungup);
 
 	wc = cnewc(dev.Rwrite, movtmp, 2);	/* the answer, and "interrupted": see gaveup */
@@ -1166,7 +1181,7 @@ srvwrite(Chan *c, void *va, long count, vlong offset)
 
 	noteflush(&sp->wnote, c->fid);
 	wr = sp->write;		/* noteflush can wait */
-	if(wr == H)
+	if(chgone(wr))
 		error(Ehungup);
 
 	req.t0 = srvoffset(offset);

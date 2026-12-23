@@ -428,7 +428,9 @@ Beyond the record, the system is checked end to end:
   devices), `Legacy->bind` fails saying the legacy pieces are not there, and an
   unmount of `/dis` or the root brings back nothing the confinement took away
   (`tests/legacy_test.b` *ConfinedBeginsInCore*, *ConfinedStaysInCore*, for an
-  agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing.
+  agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing,
+  in any case of the name (a host that folds case has `/dis/Legacy` as the same
+  directory; *PathGrantAnyCase*).
   A tool that is given the network (`needsnet` in `appl/veltro/nsconstruct.b`,
   the predicate that gives it `/net`: the fetch tools and git) is given
   `/dis/legacy` with it and binds the pieces itself; after `Legacy->bind` no

@@ -147,7 +147,7 @@ fi
 if grep -q 'legacypieces := needsnet(caps.tools)' appl/veltro/nsconstruct.b &&
    [ "$(grep -c '"legacy" :: ' appl/veltro/nsconstruct.b)" = 1 ] &&
    grep -B1 '"legacy" :: disallow' appl/veltro/nsconstruct.b | grep -q 'if(legacypieces)' &&
-   grep -q 'first != "legacy"' appl/veltro/nsconstruct.b; then
+   grep -q 'asciilower(first) != "legacy"' appl/veltro/nsconstruct.b; then
 	pass "nsconstruct gives /dis/legacy to a tool given the network (needsnet), and nowhere else"
 else
 	fail "nsconstruct's grant of /dis/legacy is not needsnet's alone"; grep -n '"legacy"\|legacypieces' appl/veltro/nsconstruct.b | sed 's/^/    /'

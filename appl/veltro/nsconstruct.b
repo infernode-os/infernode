@@ -697,10 +697,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	}
 	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm"),
 	# but not the legacy pieces: those go with the network, below, and a
-	# path grant of them gives nothing
+	# path grant of them gives nothing.  In any case of the name: on a
+	# host whose file names fold case /dis/Legacy is the same directory.
 	for(dp := filterpaths(caps.paths, "/dis/"); dp != nil; dp = tl dp) {
 		(first, nil) := splitfirst(hd dp);
-		if(first != "" && first != "legacy" && !inlist(first, disallow))
+		if(first != "" && asciilower(first) != "legacy" && !inlist(first, disallow))
 			disallow = first :: disallow;
 	}
 	# The legacy cryptographic pieces (legacy(2)) are a tree beside lib,

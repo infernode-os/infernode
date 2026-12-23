@@ -633,18 +633,27 @@ testExifLengths(t: ref T)
 # are made of
 testBigGradient(t: ref T)
 {
+	large := gradframes(t, "biggrad", 4000, 3000);
+	small := gradframes(t, "smallgrad", 1000, 1000);
+	t.assert(large < 5*small + 1000, sys->sprint("frames with large gradients took %d ms, with small ones %d", large, small));
+}
+
+# the time to show four frames of w by h, each with a gradient of its own
+gradframes(t: ref T, name: string, w, h: int): int
+{
 	s := "";
 	cols := array[] of {"orange", "red", "blue", "green"};
 	for(i := 0; i < len cols; i++) {
-		writefile(t, "gradframe" + string i + ".html", "<style>html { height: 100%; background: radial-gradient(circle at 0 0, black 0, " + cols[i] + " 200%) }</style>x");
-		s += "<iframe style='width: 4000px; height: 3000px; border: 0' src='gradframe" + string i + ".html'></iframe>";
+		f := sys->sprint("%sframe%d.html", name, i);
+		writefile(t, f, "<style>html { height: 100%; background: radial-gradient(circle at 0 0, black 0, " + cols[i] + " 200%) }</style>x");
+		s += sys->sprint("<iframe style='width: %dpx; height: %dpx; border: 0' src='%s'></iframe>", w, h, f);
 	}
-	writefile(t, "biggrad.html", s);
+	writefile(t, name + ".html", s);
 	t0 := sys->millisec();
-	renderclean(t, "biggrad.html", 800, 600);
+	renderclean(t, name + ".html", 800, 600);
 	ms := sys->millisec() - t0;
-	t.log(sys->sprint("biggrad.html %d ms", ms));
-	t.assert(ms < 6000, sys->sprint("frames with large gradients took %d ms", ms));
+	t.log(sys->sprint("%s.html %d ms", name, ms));
+	return ms;
 }
 
 # Positioned boxes nested 40 deep, each with a sibling, and inline-blocks

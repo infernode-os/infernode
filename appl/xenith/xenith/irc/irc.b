@@ -216,7 +216,7 @@ login(fullname: string, nicks: list of string, passwd: string): int
 	if(len nicks == 0)
 		nicks = "inferno" :: nil;
 	if(fullname == nil)
-		fullname = "Xenith User";
+		fullname = "Inferno User";
 
 	buf := sprint("USER %s 0 * :%s", hd nicks, fullname);
 	writechan <-= buf;
@@ -261,24 +261,6 @@ login(fullname: string, nicks: list of string, passwd: string): int
 	}
 	unsubchan <-= sub;
 	return 0;
-}
-
-printmopthread(s: string)
-{
-	sub := ref blankisub;
-	if(s == "mop")
-		sub.mop = 1;
-	else if(s == "snoop")
-		sub.snoop = 1;
-	else
-		return;
-	sub.ml = chan[10] of ref Imsg;
-	subchan <-= sub;
-	
-	for(;;){
-		m :=<- sub.ml;
-		print("mop: %s\n", imsgfmt(m));
-	}
 }
 
 mux()

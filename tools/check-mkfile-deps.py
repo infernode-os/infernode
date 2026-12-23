@@ -130,6 +130,8 @@ def targets(env, d):
 	for t in env.get('TARG', '').split():
 		if t.endswith('.dis'):
 			b = os.path.join(d, t[:-4] + '.b')
+			if not os.path.isfile(b):	# mkfiles/mkeditor
+				b = os.path.join(ROOT, 'appl/editor', t[:-4] + '.b')
 			if os.path.isfile(b):
 				srcs.append(b)
 	return srcs

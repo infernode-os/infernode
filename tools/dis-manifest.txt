@@ -930,6 +930,7 @@ dis/tests/matrix_sysmon_test.dis
 dis/tests/matrix_test.dis
 dis/tests/mdfmt_test.dis
 dis/tests/memdraw_far_test.dis
+dis/tests/memfs_model_test.dis
 dis/tests/memfs_test.dis
 dis/tests/menu_test.dis
 dis/tests/mldsa_stress_test.dis

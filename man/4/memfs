@@ -31,6 +31,10 @@ The root of the filesystem is owned by the user who invoked memfs and
 is created with Read, Write and Execute permissions for the owner and Read and Execute
 permissions for everyone else (8r755).
 .PP
+A
+.I size
+that is not a whole number from 512 to 2147483647 is refused.
+.PP
 .SH OPTIONS
 .TP
 .B \-s
@@ -56,6 +60,14 @@ Add the root of the new filesystem to the beginning of the union directory
 represented by the
 .I mountpoint
 directory.
+.PP
+A file made for exclusive use
+.RB ( DMEXCL ,
+see
+.IR stat (5))
+is open once at a time: another open is refused until the first is closed.
+A file's version changes each time its contents or length do, and a
+directory's when a file in it is made, renamed or removed.
 .PP
 A
 .IR wstat (5)

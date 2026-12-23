@@ -52,6 +52,8 @@ says so.
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
 | `ar` `archfs` `9660srv` `install/*` | next |
+| `memfs` | `memfs_test`; `memfs_model_test`, against a model |
+| `mount` `bind` `unmount` `listen` `styxlisten` | next |
 | `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
@@ -83,6 +85,8 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `memfs` | a file's version never changed; exclusive use was not kept; a write of no bytes lengthened the file; a file ending at the end of a block was charged for the next; `-m x` was a store with no room |
+| `wikifs` | a new page waited 200 seconds for a lock it held itself, where files can be exclusive |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |
@@ -104,6 +108,9 @@ says what was wrong. A kind with no file there yet still has open faults.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.
+- A call's result assigned inside a test (`if((fd = open()) == nil)`) is kept
+  by `limbo` in a temporary of the frame too, so a later `fd = nil` does not
+  close the file until the function returns. Assign first where that matters.
 
 ## Adding a kind
 

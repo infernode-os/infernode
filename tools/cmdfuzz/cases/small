@@ -1,0 +1,9 @@
+# there is nowhere to write it
+run	"load std; if {zeros 10 >[1=0]} {echo yes} {echo no}"
+out	"no\n"
+# a number that is none, or too large
+run	"load std; for i in {zeros 1x} {date -u 99999999999} {date -u ''} {if {$i} {echo yes} {echo no}}"
+out	"no\nno\nno\n"
+# not found is not success
+run	"load std; for i in {getline nofile} {xargs nocmd} {time nocmd} {if {$i} {echo yes} {echo no}}"
+out	"no\nno\nno\n"

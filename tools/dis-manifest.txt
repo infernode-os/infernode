@@ -799,6 +799,7 @@ dis/tests/crypt_test.dis
 dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis
+dis/tests/daytime_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
@@ -860,6 +861,7 @@ dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
 dis/tests/icon_test.dis
 dis/tests/ics_test.dis
+dis/tests/idle_killed_test.dis
 dis/tests/idlepoll.dis
 dis/tests/imagpool_compact_test.dis
 dis/tests/imap_test.dis
@@ -913,6 +915,7 @@ dis/tests/keyring_test.dis
 dis/tests/keyboards_test.dis
 dis/tests/keyringinst_test.dis
 dis/tests/kill_deadserver_test.dis
+dis/tests/kill_stray_test.dis
 dis/tests/kill_uncalled_test.dis
 dis/tests/killblocked_test.dis
 dis/tests/l2cap_test.dis
@@ -946,6 +949,7 @@ dis/tests/matrix_sysmon_test.dis
 dis/tests/matrix_test.dis
 dis/tests/mdfmt_test.dis
 dis/tests/memdraw_far_test.dis
+dis/tests/memfs_model_test.dis
 dis/tests/memfs_test.dis
 dis/tests/menu_test.dis
 dis/tests/mldsa_stress_test.dis
@@ -1006,6 +1010,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/readjpg_test.dis
 dis/tests/jpeg_test.dis
+dis/tests/union_lock_test.dis
 dis/tests/vidcodec_test.dis
 dis/tests/vidjpeg_test.dis
 dis/tests/readwebp_test.dis

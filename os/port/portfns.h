@@ -200,6 +200,7 @@ void		modinit(void);
 Chan*		mntauth(Chan*, char*);
 long		mntversion(Chan*, char*, int, int);
 void		mountfree(Mount*);
+int		mountto(Mhead*, int, int, Chan**);
 void		mousetrack(int, int, int, int);
 void		pointerbounds(int, int);
 uvlong		ms2fastticks(ulong);

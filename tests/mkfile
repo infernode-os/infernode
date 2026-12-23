@@ -38,6 +38,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
 	bayer_test.dis\
@@ -73,6 +74,7 @@ TARG=\
 	cowfs_test.dis\
 	cowfs_control_test.dis\
 	cut_test.dis\
+	daytime_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
@@ -126,6 +128,7 @@ TARG=\
 	gc_fdclose_test.dis\
 	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
+	memfs_model_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
 	git_test.dis\
@@ -149,6 +152,7 @@ TARG=\
 	devip_conv_test.dis\
 	devsrv_devprog_edge_test.dis\
 	dial_edge_test.dis\
+	union_lock_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
 	touchgest_test.dis\
@@ -429,6 +433,7 @@ TARG=\
 	devprog_read_test.dis\
 	devprog_nslock_test.dis\
 	kill_deadserver_test.dis\
+	kill_stray_test.dis\
 	kill_uncalled_test.dis\
 	env_rclose_test.dis\
 	wireformat_test.dis\

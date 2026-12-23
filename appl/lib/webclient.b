@@ -1980,6 +1980,8 @@ jarset(j: ref Jar, u, sc: string)
 				tm := daytime->string2tm(v);
 				if(tm != nil)
 					c.expires = daytime->tm2epoch(tm);
+				if(tm != nil && c.expires == 0)
+					c.expires = 1;	# 1970, the usual way to delete: 0 is never
 			}
 		"secure" =>
 			c.secure = 1;

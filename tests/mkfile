@@ -42,6 +42,7 @@ TARG=\
 	camsrv_test.dis\
 	agentlib_test.dis\
 	agentlib_mcp_test.dis\
+	acmewin_test.dis\
 	agent_test.dis\
 	tooldoc_test.dis\
 	tool_schema_test.dis\
@@ -536,6 +537,7 @@ MODULES=\
 	$ROOT/appl/xenith/xfid.m
 
 SYSMODULES=\
+	acmewin.m\
 	dp9ik.m\
 	rconnect.m\
 	factotum.m\

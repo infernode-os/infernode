@@ -736,6 +736,7 @@ dis/telnet.dis
 dis/test.dis
 dis/test9p.dis
 dis/tests/9p_export_test.dis
+dis/tests/acmewin_test.dis
 dis/tests/agent_test.dis
 dis/tests/agentlib_mcp_test.dis
 dis/tests/agentlib_test.dis

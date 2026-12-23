@@ -952,6 +952,7 @@ dis/tests/msg_inject_test.dis
 dis/tests/msg_notification_escape_test.dis
 dis/tests/msg_register_test.dis
 dis/tests/msg_triage_test.dis
+dis/tests/os_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis

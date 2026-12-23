@@ -61,6 +61,20 @@ terminates when
 does, and its exit status reflects the status of
 .I cmd
 (if available).
+What
+.I cmd
+has written on its standard error is copied before
+.I os
+exits; if a process that
+.I cmd
+left running still holds that open,
+.I os
+goes once nothing new has come for half a second.
+If its output cannot be written, or no one is left to read it,
+.I os
+kills
+.I cmd
+and exits with that error.
 .PP
 If the
 .I os

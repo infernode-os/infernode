@@ -21,11 +21,16 @@ and
 .B charon
 exist.
 The contents of the skeleton's
-.B secstore
+.BR secstore ,
+.B keyring
 and
 .B tmp
 directories are not copied \(em credentials and temporary state are
-per-user, never inherited.
+per-user, never inherited \(em nor are the web browser's cookies,
+.BR charon/cookies .
+Everything else there is: where the skeleton is a home in use, look
+through it first, or give a clean one with
+.BR -s .
 .PP
 On hosted installs the whole of
 .B /usr

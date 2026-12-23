@@ -113,7 +113,10 @@ and
 .B pwrite
 in
 .IR sys-read (2)),
-which usually excludes files representing devices or services.
+which usually excludes files representing devices or services;
+one that gives its length as 0, as those do, is copied as
+.I cp
+copies it.
 When it applies, however, it is often
 much faster than
 .IR cp .

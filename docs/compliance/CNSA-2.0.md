@@ -221,7 +221,14 @@ profile, and there is no process "started before the core". The build checks
 it: `tools/verify-dis-build.sh` fails if a core directory holds a piece
 `tools/dis-manifest.txt` does not list there, and an install of the legacy
 pieces takes their old copies out of the core's directories (a tree built
-before they had a tree of their own held them there). The core is:
+before they had a tree of their own held them there). A tree that is written
+over an older one must take out what it no longer has, since the directories
+are read by listing: the Android app, which extracts its tree over the last
+one at an upgrade, removes the files the new package does not ship
+(`tests/host/android_extract_test.sh`); iOS makes its tree afresh at each
+update, a board's card is written whole, and `disk/gefsroot` removes what an
+install drops. An archive unpacked by hand over an older tree is not covered:
+security-check's `CRYPTO-CNSA` (§3.10) is what shows it. The core is:
 
 | Directory | Pieces |
 |-----------|--------|

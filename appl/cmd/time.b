@@ -24,14 +24,14 @@ init(ctxt: ref Context, argv: list of string)
 	waitfd = sys->open("#p/"+string sys->pctl(0, nil)+"/wait", sys->OREAD);
 	if(waitfd == nil){
 		sys->fprint(stderr, "time: open wait: %r\n");
-		return;
+		raise "fail:wait";
 	}
 
 	argv = tl argv;
 
 	if(argv == nil) {
 		sys->fprint(stderr, "usage: time cmd ...\n");
-		return;
+		raise "fail:usage";
 	}
 
 	file := hd argv;
@@ -51,7 +51,7 @@ init(ctxt: ref Context, argv: list of string)
 		}
 		if(c == nil) {
 			sys->fprint(stderr, "time: %s: %s\n", hd argv, err);
-			return;
+			raise "fail:load";
 		}
 	}
 

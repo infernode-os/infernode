@@ -290,6 +290,13 @@ or
 .B Sys->EXPREADONLY
 of
 .IR sys-export (2).
+.SH DIAGNOSTICS
+Each command says on standard error why it failed.
+The exit status of
+.I unmount
+is
+.B fail:unmount
+when nothing was unmounted.
 .SH SOURCE
 .B /appl/cmd/bind.b
 .br

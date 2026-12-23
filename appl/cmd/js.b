@@ -101,7 +101,7 @@ init(nil: ref Draw->Context, args: list of string)
 			args = tl args;
 			if(args == nil)
 				usage();
-			if(!run(hd args, "-e", ismod, show))
+			if(!run(jslex->utf16(array of byte hd args), "-e", ismod, show))
 				failed = 1;
 			ran = 1;
 			continue;

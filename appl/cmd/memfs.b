@@ -20,6 +20,7 @@ MemFS: module {
 blksz : con 512;
 Efull : con "filesystem full";
 Ebadoff : con "offset out of range";
+Einuse : con "file in use: exclusive use";
 Eremoved : con "file has been removed";
 Maxname : con 255;	# bytes in a file's name
 OEXEC : con 3;	# open to execute: to search, of a directory
@@ -79,7 +80,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		'b' =>
 			amode = Sys->MBEFORE;
 		'm' =>
-			maxsz = int arg->earg();
+			maxsz = size(arg->earg());
 		* =>
 			arg->usage();
 		}
@@ -114,6 +115,22 @@ init(nil: ref Draw->Context, argv: list of string)
 		if (sys->mount(mntfd, nil, mntpt, amode | Sys->MCREATE, nil) == -1)
 			error(sys->sprint("failed to mount onto %s: %r", mntpt));
 	}
+}
+
+# -m's size.  int alone took 10x for 10 and k for 0: a store with no
+# room in it, and nothing said until the first create failed.
+size(s: string): int
+{
+	n := big 0;
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9' && n <= big 16r7fffffff; i++)
+		n = n * big 10 + big (s[i] - '0');
+	if(s == nil || i < len s && n <= big 16r7fffffff)
+		error(sys->sprint("-m %#q: not a number of bytes", s));
+	if(n < big blksz)
+		error(sys->sprint("-m %s: less than one block of %d bytes", s, blksz));
+	if(n > big 16r7fffffff)
+		error(sys->sprint("-m %s: more than the most a store may hold, %d bytes", s, 16r7fffffff));
+	return int n;
 }
 
 checkload[T](x: T, p: string): T
@@ -237,6 +254,10 @@ Serve:
 				if (p == nil || !modeok(OWRITE, p.perm, c.uname, p.owner))
 					err = Styxlib->Eperm;
 			}
+			# one open at a time, as stat(5) has it: a program that
+			# keeps others out with such a file kept nobody out here
+			if (err == "" && (mf.perm & Sys->DMEXCL) && mf.nopen > 0)
+				err = Einuse;
 
 			if (err != "") {
 				srv.reply(ref Rmsg.Error(tm.tag, err));
@@ -245,7 +266,6 @@ Serve:
 
 			c.open = 1;
 			c.mode = tm.mode;
-			c.qid.vers = mf.qid.vers;
 			mf.nopen++;
 			if ((tm.mode & OTRUNC) && !(mf.perm & Sys->DMAPPEND)) {
 				# OTRUNC cannot be set for a directory
@@ -256,8 +276,9 @@ Serve:
 				mf.data = array[1] of {* => array [blksz] of byte};
 				mf.nblks = 1;
 				mf.length = 0;
-				mf.mtime = now();
+				changed(mf);
 			}
+			c.qid = mf.qid;
 			srv.reply(ref Rmsg.Open(tm.tag, mf.qid, Styx->DEFIOUNIT));
 		Create =>
 			(err, c, parent) := fidtomf(srv, qhash, tm.fid);
@@ -309,6 +330,7 @@ Serve:
 			if (parent.kids != nil)
 				parent.kids.prev = nmf;
 			parent.kids = nmf;
+			changed(parent);
 
 			c.open = 1;
 			c.mode = tm.mode;
@@ -479,16 +501,17 @@ Serve:
 			isdir := mf.perm & Sys->DMDIR;
 			if(newlen >= 0)
 				setlength(mf, newlen);
-			if(stat.name != nil)
+			if(stat.name != nil && stat.name != mf.name) {
 				mf.name = stat.name;
-			if(stat.mode != ~0)
+				changed(mf.parent);	# there is one: checked above
+			}
+			if(stat.mode != ~0) {
 				mf.perm = (stat.mode & ~Sys->DMDIR) | isdir;	# a file stays a file
+				mf.qid.qtype = qtype(mf.perm);
+			}
 			if(stat.mtime != ~0)
 				mf.mtime = stat.mtime;
-			t := now();
-			mf.atime = t;
-			if(mf.parent != nil)	# nil once removed, while a fid has it open
-				mf.parent.mtime = t;
+			mf.atime = now();
 			# not supporting group id at the moment
 			srv.reply(ref Rmsg.Wstat(tm.tag));
 		Attach =>
@@ -542,11 +565,15 @@ setlength(mf: ref Memfile, n: int)
 		for (i := short % blksz; i < len b; i++)
 			b[i] = byte 0;
 	mf.length = n;
-	mf.mtime = now();
+	changed(mf);
 }
 
 writefile(mf: ref Memfile, offset: int, data: array of byte): string
 {
+	# nothing written changes nothing: past the end, it made the file
+	# as long as the offset
+	if(len data == 0)
+		return nil;
 	if(mf.perm & Sys->DMAPPEND){
 		# the offset checked was the message's, which an append ignores
 		offset = mf.length;
@@ -554,8 +581,6 @@ writefile(mf: ref Memfile, offset: int, data: array of byte): string
 			return Ebadoff;
 	}
 	startblk := offset/blksz;
-	nblks := ((len data + offset) - (startblk * blksz))/blksz;
-	lastblk := startblk + nblks;
 
 	#
 	# The block table grows by DOUBLING, not by exactly what this
@@ -579,7 +604,11 @@ writefile(mf: ref Memfile, offset: int, data: array of byte): string
 	# its size. mf.nblks now carries what freeblks was charged, and
 	# those places return that instead.
 	#
-	nb := lastblk + 1;
+	# A write that ended at the end of a block was charged for the
+	# block after it as well: a store of 1024 bytes refused a file of
+	# 1024, and one full of small files held half of them.
+	#
+	nb := blocksfor(offset + len data);
 	if (nb > mf.nblks) {
 		if (nb - mf.nblks > freeblks)
 			return Efull;
@@ -615,7 +644,7 @@ writefile(mf: ref Memfile, offset: int, data: array of byte): string
 		mf.data[startblk++][:] = data[ix:end];
 		ix += blksz;
 	}
-	mf.mtime = now();
+	changed(mf);
 	return nil;
 }
 
@@ -707,9 +736,24 @@ newmf(qh : ref Qidhash, parent : ref Memfile, name, owner : string, perm : int) 
 	# name, owner, qid, perm, atime, mtime, nopen, data, nblks, length, ...
 	mf := ref Memfile (name, owner, Sys->Qid(big 0,0,Sys->QTFILE), perm, t, t, 0, nil, 0, 0, parent, nil, nil, nil, nil);
 	qh.add(mf);
-	if(perm & Sys->DMDIR)
-		mf.qid.qtype = Sys->QTDIR;
+	mf.qid.qtype = qtype(perm);
 	return mf;
+}
+
+# a file's qid says of it what the top byte of its mode does
+qtype(perm : int) : int
+{
+	return (perm >> 24) & (Sys->QTDIR|Sys->QTAPPEND|Sys->QTEXCL);
+}
+
+# What a file holds, or a directory's list of files, is not what it was.
+# The version was 0 for ever: a reader that looks at it (a mount with
+# MCACHE, the module loader) took a file rewritten in the same second
+# for the one it had.
+changed(mf : ref Memfile)
+{
+	mf.qid.vers++;
+	mf.mtime = now();
 }
 
 fidtomf(srv : ref Styxserver, qh : ref Qidhash, fid : int) : (string, ref Styxlib->Chan, ref Memfile)
@@ -753,6 +797,7 @@ unlink(mf : ref Memfile)
 		mf.prev.next = mf.next;
 	else
 		mf.parent.kids = mf.next;
+	changed(parent);
 	mf.parent = nil;
 	mf.prev = nil;
 	mf.next = nil;
@@ -787,7 +832,9 @@ dirlookup(dir : ref Memfile, name : string) : ref Memfile
 access := array[] of {8r400, 8r200, 8r600, 8r100};
 modeok(mode, perm : int, user, owner : string) : int
 {
-	if(mode >= (OTRUNC|ORCLOSE|OREAD|OWRITE))
+	# (compared with the sum of three of them, OTRUNC|ORCLOSE|ORDWR was
+	# refused)
+	if(mode & ~(OTRUNC|ORCLOSE|3))
 		return 0;
 
 	# not handling groups!

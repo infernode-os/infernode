@@ -3,6 +3,8 @@
 # from its manual page (not from its source).
 #
 
+import struct
+import zlib
 import rx
 from common import ALPHA, ODD, Case, Skip, data, joinlines, kind, line, q, splitlines, text, word
 
@@ -352,6 +354,46 @@ def names(r):
 
 
 @kind
+def filepat(r):
+	"""filepat(2) by sh-std's ~: patterns and names of few characters, and some that a matcher which tries every way would not finish"""
+	alpha = "ab" + r.choice(["é", "*", "[", "-", "\\", "]"])
+	els, pat = [], ""
+	for _ in range(r.randint(0, 6)):
+		k = r.random()
+		if k < .3:
+			els.append(None)
+			pat += "*"
+		elif k < .4:
+			els.append(lambda c: True)
+			pat += "?"
+		elif k < .6:
+			neg = r.random() < .3
+			rs, t = [], ""
+			for _ in range(r.randint(1, 3)):
+				a, b = r.choice("abcxé" + alpha[2] * 2), r.choice("abcxé")
+				if r.random() < .6 or a > b:
+					b = a
+				rs.append((a, b))
+				t += ("\\" + a if a in "-]\\" else a) + ("-" + b if a != b else "")
+			els.append(lambda c, rs=rs, neg=neg: any(a <= c <= b for a, b in rs) != neg)
+			pat += "[" + "^" * neg + t + "]"
+		else:
+			c = r.choice(alpha)
+			els.append(lambda x, c=c: x == c)
+			pat += "\\" + c if c in "*?[\\" or r.random() < .1 else c
+	if r.random() < .05:
+		els = [None, lambda c: c == "a"] * r.randint(6, 12) + [lambda c: c == "z"]
+		pat = "*a" * (len(els) // 2) + "z"
+		name = "a" * 60 + r.choice(["", "z"])
+	else:
+		name = "".join(r.choice(alpha) for _ in range(r.randint(0, 7)))
+	at = {0}
+	for e in els:
+		at = {j for i in at for j in range(i, len(name) + 1)} if e is None else {i + 1 for i in at if i < len(name) and e(name[i])}
+	return Case("load std; if {~ %s %s} {echo yes} {echo no}" % (q(name), q(pat)), want=b"yes\n" if len(name) in at else b"no\n", ok=True)
+
+
+@kind
 def strings(r):
 	b = b"".join(r.choice([word(r, 90, punct=0).encode(), bytes([r.choice([0, 1, 7, 10, 13, 127])]) * r.randint(1, 3), b"abc def"])
 		for _ in range(r.randint(0, 9)))
@@ -403,7 +445,12 @@ def fmt(r):
 def sums(r):
 	import hashlib
 	b = data(r, 20000)
-	k = r.choice(["md5sum", "sha1sum"])
+	k = r.choice(["md5sum", "sha1sum", "sum"])
+	if k == "sum":
+		# with its length after it
+		n = struct.pack(">I", len(b) ^ 0xCC55CC55)
+		h = ~zlib.crc32(b + n, 0xFFFFFFFF) & 0xFFFFFFFF
+		return Case("sum f", {"f": b}, want=b"%08x %6d f\n" % (h, len(b)), ok=True)
 	h = getattr(hashlib, k[:-3])(b).hexdigest()
 	return Case(k + " f", {"f": b}, want=("%s\tf\n" % h).encode(), ok=True)
 
@@ -423,6 +470,35 @@ def copies(r):
 
 
 @kind
+def read(r):
+	"""read(1): one read after another of an open file, each where it says"""
+	b = data(r, 2000)
+	at, s, want = 0, ["load std", "{"], b""
+	for _ in range(r.randint(1, 6)):
+		bad = r.random() < .1
+		n = r.choice([0, 1, 5, 100, 3000, r.randint(0, 2000)])
+		f, o = r.choice(["", "", "-o", "-e", "-r"]), r.randint(-50, 2100)
+		if f == "-e":
+			o = -r.randint(0, 2100)
+		c, to, ok = "read ", at, True
+		if f:
+			c += "%s %d " % (f, o)
+			to = {"-o": 0, "-e": len(b), "-r": at}[f] + o
+			ok = to >= 0
+		c += r.choice(["abc", "1x", "''", "-1", "3 4", "99999999999", "16r10"]) if bad else str(n)
+		s.append("if {%s} {echo Y} {echo N}" % c)
+		if bad or not ok:
+			want += b"N\n"
+			continue
+		at = to
+		got = b[at:at + n]
+		at += len(got)
+		want += got + (b"Y\n" if got or n == 0 else b"N\n")
+	s.append("} < f")
+	return Case("\n".join(s), {"f": b}, want=want)
+
+
+@kind
 def seq(r):
 	a, i, z = r.randint(0, 30), r.choice([1, 1, 2, 5, -1, -3]), r.randint(0, 30)
 	w = r.random() < .3
@@ -435,6 +511,73 @@ def seq(r):
 	else:
 		ls = [str(x) for x in l]
 	return Case("seq %s%d %d %d" % ("-w " if w else "", a, i, z), want=out(ls), ok=True)
+
+
+DDSIZES = [1, 2, 3, 7, 10, 64, 100, 512, 1000]
+
+
+@kind
+def dd(r):
+	k = r.random()
+	if k < .12:		# numbers and words that are none
+		a = r.choice(["-bs 0", "-bs -1", "-bs 2x", "-bs x2", "-bs 9999999999", "-ibs 4294967297", "-obs 65536x65536", "-bs 1z", "-count ''", "-bs 4194304k", "-count 99999999999999999999",
+			"-conv lcase,upcase", "-conv x", "-bs", "-zz 1", "-iseek 9223372036854775807", "-count 18014398509481985k"])
+		return Case("dd %s < f" % a, {"f": data(r)}, want=b"", ok=False)
+	a, kw = [], {}
+	for n in ("ibs", "obs", "bs", "cbs"):
+		if r.random() < .4:
+			kw[n] = v = r.choice(DDSIZES)
+			a.append("-%s %s" % (n, r.choice([str(v), "1x%d" % v, "1b"]) if v == 512 else v))
+	for n in ("skip", "iseek", "count"):
+		if r.random() < .3:
+			kw[n] = r.choice([0, 1, 2, 5, 40])
+			a.append("-%s %d" % (n, kw[n]))
+	conv = [c for c in ["lcase", "ucase", "swab", "sync", "noerror"] if r.random() < .2]
+	how = r.choice([None, None, "block", "unblock", "ebcdic", "ibm"])
+	back = ""
+	if how in ("ebcdic", "ibm"):
+		if how == "ibm" or "cbs" in kw:
+			how = "block"
+		else:
+			back = " | dd -conv ascii >[2] /dev/null"
+			conv = [c for c in conv if c != "swab"]
+	if how:
+		conv.append(how)
+	r.shuffle(conv)
+	if conv:
+		a.append("-conv " + ",".join(conv))
+	r.shuffle(a)
+	ibs, obs = (kw["bs"],) * 2 if "bs" in kw else (kw.get("ibs", 512), kw.get("obs", 512))
+	cbs = kw.get("cbs", 0)
+	x = text(r, nl=30) if how or r.random() < .3 else data(r)
+
+	def model(f):
+		b = f["f"][(kw.get("skip", 0) + kw.get("iseek", 0)) * ibs:]
+		recs = [b[i:i + ibs] for i in range(0, len(b), ibs)]
+		if "count" in kw:
+			recs = recs[:kw["count"]]
+		if "sync" in conv:
+			recs = [c.ljust(ibs, b"\0") for c in recs]
+		if "swab" in conv:
+			recs = [b"".join(c[i:i + 2][::-1] if i + 1 < len(c) else c[i:] for i in range(0, len(c), 2)) for c in recs]
+		b = b"".join(recs)
+		if "ucase" in conv:
+			b = b.upper()
+			if "lcase" in conv and how != "block" and how != "ebcdic":
+				b = b.lower()
+			elif "lcase" in conv:
+				b = b.lower()
+		elif "lcase" in conv:
+			b = b.lower()
+		if how == "block" and cbs:
+			ls = b.split(b"\n")
+			if ls[-1] == b"":
+				ls.pop()
+			b = b"".join(l[:cbs].ljust(cbs) for l in ls)
+		elif how == "unblock" and cbs:
+			b = b"".join(b[i:i + cbs].rstrip(b" ") + b"\n" for i in range(0, len(b), cbs))
+		return b, True
+	return Case("dd %s < f >[2] /dev/null%s" % (" ".join(a), back), {"f": x}, remake=model)
 
 
 @kind
@@ -525,3 +668,45 @@ def diff(r):
 def sed(r):
 	import sedmodel
 	return sedmodel.case(r)
+
+
+@kind
+def getline(r):
+	"""getline(1): lines of any length, of one file and several"""
+	fs = {n: b"".join((data(r, 60).replace(b"\n", b"") * r.choice([1, 1, 1, 40]))[:5000] + b"\n" for _ in range(r.randint(0, 5))) for n in ("f", "g")}
+	for n in fs:
+		if fs[n] and r.random() < .3:
+			fs[n] = fs[n][:-1]
+	l = {n: [x + b"\n" for x in fs[n].split(b"\n")[:-1]] + [x for x in fs[n].split(b"\n")[-1:] if x] for n in fs}
+	names = [r.choice(["f", "g"]) for _ in range(r.randint(1, 3))]
+	k = r.randrange(4)
+	if k == 0:
+		return Case("getline -m " + " ".join(names), fs, want=b"".join(fs[n] for n in names), ok=True)
+	if k == 1:
+		return Case("{getline /fd/0 > t; cat} < f; cat t", fs, want=b"".join(l["f"][1:] + l["f"][:1]), ok=True)
+	n = r.randint(1, 6) if k == 2 else 1
+	return Case("getline %s%s" % ("-n %d " % n if k == 2 else "", " ".join(names)), fs,
+		want=b"".join(b"".join(l[x][:n if i == 0 else 1]) for i, x in enumerate(names)), ok=True)
+
+
+@kind
+def small(r):
+	"""zeros(1), xargs(1) and date(1)"""
+	k = r.randrange(4)
+	if k == 0:
+		bs, n, v = r.choice([1, 7, 512, 8192, 10000]), r.randint(1, 5), r.randrange(256)
+		f = " -v %x" % v if r.random() < .7 else ""
+		return Case("zeros%s %d %d" % (f, bs, n), want=bytes([v if f else 0]) * (bs * n), ok=True)
+	if k == 1:
+		ls = [[word(r, 5, .1, .1) for _ in range(r.randint(0, 4))] for _ in range(r.randint(0, 6))]
+		return Case("xargs echo %s < in" % "a b", {"in": out([r.choice([" ", "\t", "  "]).join(l) for l in ls])},
+			want=out(["a b " + " ".join(l) for l in ls if l]), ok=True)
+	if k == 2:
+		bad = r.choice(["zeros 1x", "zeros 5 -- -1", "zeros -v xyz 1", "date -u 99999999999", "date -u ''", "sleep 1x", "getline nofile", "xargs nocmd < /dev/null",
+			"time nocmd", "zeros 10 >[1=0] < in", "getline in >[1=0] < in", "stream nofile"])
+		return Case("load std; if {%s} {echo yes} {echo no}" % bad, {"in": b"x\n"}, want=b"no\n")
+	import time
+	t = r.choice([r.randrange(1 << 31), 0, (1 << 31) - 1, r.randrange(1 << 20)])
+	if r.random() < .3:
+		return Case("date -n %d" % t, want=b"%d\n" % t, ok=True)
+	return Case("date -u %d" % t, want=time.strftime("%a %b %d %H:%M:%S GMT %Y\n", time.gmtime(t)).encode(), ok=True)

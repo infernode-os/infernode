@@ -29,6 +29,7 @@ extern int		so_recv(int, void*, int, void*, int);
 extern int		so_send(int, void*, int, void*, int);
 extern void		so_close(int);
 extern int		so_hangup(int, int);
+extern int		so_hangheld(int);
 extern void		so_setsockopt(int, int, int);
 extern int		so_mustbind(int, int);
 extern void		so_keepalive(int, int);

@@ -2091,7 +2091,7 @@ marklval(Node *n)
 	case Odot:
 		if(n->right->decl->store != Dfield)
 			return 0;
-		if(n->right->decl->cycle && !n->right->decl->cyc)
+		if(oldcycles && n->right->decl->cycle && !n->right->decl->cyc)
 			return -1;
 		if(n->left->ty->kind != Tref && marklval(n->left) == 0)
 			nwarn(n, "assignment to %Q ignored", n);
@@ -2102,7 +2102,7 @@ marklval(Node *n)
 		return 0;
 	case Oind:
 		for(id = n->ty->ids; id != nil; id = id->next)
-			if(id->cycle && !id->cyc)
+			if(oldcycles && id->cycle && !id->cyc)
 				return -1;
 		return 1;
 	case Oslice:

@@ -39,11 +39,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		arr[i]= hd argv;
 		argv = tl argv;
 	}
+	# a directory may be named with a / after it
+	for(i=0; i < len arr-1; i++)
+		arr[i] = noslash(arr[i]);
 	(i,dirto)=sys->stat(arr[len arr-1]);
 	if(i >= 0 && (dirto.mode&Sys->DMDIR)){
 		(i,dirfrom)=sys->stat(arr[0]);
 		if(len arr == 2 && i >= 0 && (dirfrom.mode&Sys->DMDIR))
-			(todir,toelem)=split(arr[len arr-1]);
+			(todir,toelem)=split(noslash(arr[len arr-1]));
 		else{
 			todir = arr[len arr -1];
 			toelem = "";	# toelem will be fromelem 
@@ -83,11 +86,14 @@ mv(from,todir,toelem : string): int
 	}
 	toname:=todir+toelem;
 	if(samefile(fromdir, todir)){
-		if(samefile(fromname, toname)){
+		# where names are the same whatever their case, one may change it
+		if(samefile(fromname, toname) && (fromelem == toelem || str->tolower(fromelem) != str->tolower(toelem))){
 			sys->fprint(stderr, "mv: %s and %s are the same\n", fromname, toname);
 			return -1;
 		}
 		(j,dirt):=sys->stat(toname);
+		if(j == 0 && samefile(fromname, toname))
+			j = -1;
 		if( (j == 0) && (dirb.mode&Sys->DMDIR) ){
 			sys->fprint(stderr, "mv: can't rename a directory to an existing name\n");
 			return -1;
@@ -118,13 +124,25 @@ mv(from,todir,toelem : string): int
 		sys->fprint(stderr, "mv: can't create %s: %r\n", toname);
 		return -1;
 	}
-	if ((stat := copy1(fdf, fdt, fromname, toname)) != -1)
-		fdf = nil;	# temp bug: sometimes can't remove open file
-		if (sys->remove(fromname) < 0) {
-			sys->fprint(stderr, "mv: can't remove %s: %r\n", fromname);
-			return -1;
-		}
-	return stat;
+	# the file goes only when all of it is there: it went whatever was
+	if(copy1(fdf, fdt, fromname, toname) < 0)
+		return -1;
+	dirt := sys->nulldir;
+	dirt.mtime = dirb.mtime;
+	sys->fwstat(fdt, dirt);	# if it can be set
+	fdf = nil;	# temp bug: sometimes can't remove open file
+	if (sys->remove(fromname) < 0) {
+		sys->fprint(stderr, "mv: can't remove %s: %r\n", fromname);
+		return -1;
+	}
+	return 0;
+}
+
+noslash(s: string): string
+{
+	while(len s > 1 && s[len s-1] == '/')
+		s = s[0:len s-1];
+	return s;
 }
 
 

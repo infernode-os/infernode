@@ -977,10 +977,21 @@ upkilled(void)
 	if(up->type != Interp)
 		return 0;
 	p = up->iprog;
-	if(p == nil)
+	if(p == nil){
+		/*
+		 * Holding the VM: the Prog it is running, if it is running
+		 * one (vmachine sets up->env to that Prog's). The idle VM's
+		 * own sleep is no Prog's: one queued with an exception
+		 * pending, while the collector let the VM go to close a
+		 * file, was taken for it, and "interrupted" raised in it
+		 * with the registers of the last Prog to have run. The two
+		 * then ran on one stack ("alloc:D2B", an exception nobody
+		 * raised). tests/idle_killed_test.b.
+		 */
 		p = isched.runhd;
-	if(p == nil)
-		return 0;
+		if(p == nil || up->env != p->osenv)
+			return 0;
+	}
 	return p->kill != nil || (p->flags & Pkilled) != 0;
 }
 
@@ -2327,7 +2338,11 @@ vmachine(void*)
 			execatidle();
 			if((w = idlegcwait()) >= 0) {
 				/* quiet for Idlegcms, and the gap since the last round over */
-				tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
+				/* only with nothing to run still: a sleep raises for the
+				 * first Prog in the queue if it is being killed, with the
+				 * last one's registers in R (emu/port/dis.c, vmachine) */
+				if(tready(nil) == 0)
+					tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
 				idlegc();
 			}
 			if(tready(nil) == 0)

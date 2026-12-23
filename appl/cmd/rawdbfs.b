@@ -57,6 +57,8 @@ Lock: adt {
 
 HEADLEN: con 10;
 MINSIZE: con 20;
+MAXSIZE: con 9999;	# as much as a header's four digits say
+Etoolong: con "record too long";
 
 Database: adt {
 	file:		ref Iobuf;
@@ -77,10 +79,10 @@ Database: adt {
 	build:	fn(f: ref Iobuf, locking, indexing: int, stats: int, updcmd: string): (ref Database, string);
 	write:	fn(db: self ref Database, n: int, data: array of byte): int;
 	read:		fn(db: self ref Database, n: int): array of byte;
-	remove:	fn(db: self ref Database, n: int);
+	remove:	fn(db: self ref Database, n: int): int;
 	create:	fn(db: self ref Database, data: array of byte): ref Record;
 	updated:	fn(db: self ref Database);
-	lock:		fn(db: self ref Database, c: ref Styxservers->Fid): int;
+	lock:		fn(db: self ref Database, path: big, fid: int): int;
 	unlock:	fn(db: self ref Database, c: ref Styxservers->Fid);
 	ownlock:	fn(db: self ref Database, c: ref Styxservers->Fid): int;
 };
@@ -312,6 +314,10 @@ Serve:
 				recno := id2recno(FILENO(c.path));
 				if(recno == -1)
 					srv.reply(ref Rmsg.Error(m.tag, "phase error"));
+				else if(len m.data > MAXSIZE || len m.data >= srv.iounit())
+					# longer, its header would not fit; and the next
+					# message of a longer write would replace this one
+					srv.reply(ref Rmsg.Error(m.tag, Etoolong));
 				else {
 					changed := 1;
 					if(database.updcmd != nil){
@@ -319,7 +325,7 @@ Serve:
 						changed = !eqbytes(m.data, oldrec);
 					}
 					if(changed && database.write(recno, m.data) == -1){
-						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("%r")));
+						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot write the database: %r")));
 						break;
 					}
 					if(changed)
@@ -336,7 +342,8 @@ Serve:
 			srv.clunk(m);
 		Remove =>
 			c := srv.getfid(m.fid);
-			database.unlock(c);
+			if(c != nil)
+				database.unlock(c);
 			if(c == nil || c.qtype & Sys->QTDIR || TYPE(c.path) != Qdata){
 				# let it diagnose all the errors
 				srv.remove(m);
@@ -345,8 +352,9 @@ Serve:
 			recno := id2recno(FILENO(c.path));
 			if(recno == -1)
 				srv.reply(ref Rmsg.Error(m.tag, "phase error"));
+			else if(database.remove(recno) < 0)
+				srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot write the database: %r")));
 			else {
-				database.remove(recno);
 				database.updated();
 				srv.reply(ref Rmsg.Remove(m.tag));
 			}
@@ -400,13 +408,13 @@ open(srv: ref Styxserver, m: ref Tmsg.Open): ref Fid
 	if(m.mode & Sys->OTRUNC) {
 		# TO DO
 	}
-	c.open(mode, d.qid);
-	if(database.locking && TYPE(c.path) == Qdata && (m.mode & (Sys->OWRITE|Sys->ORDWR))) {
-		if(!database.lock(c)) {
+	if(database.locking && TYPE(d.qid.path) == Qdata && (m.mode & (Sys->OWRITE|Sys->ORDWR))) {
+		if(!database.lock(d.qid.path, c.fid)) {
 			srv.reply(ref Rmsg.Error(m.tag, Elocked));
 			return nil;
 		}
 	}
+	c.open(mode, d.qid);
 	srv.reply(ref Rmsg.Open(m.tag, d.qid, srv.iounit()));
 	return c;
 }
@@ -492,7 +500,7 @@ navigator(navops: chan of ref Navop)
 				}
 				n.path = QPATH(0, Qindex);
 			* =>
-				if(len n.name < 1 || !(n.name[0]>='0' && n.name[0]<='9')){	# weak test for now
+				if(n.name != string int n.name || n.name[0] == '-'){
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
@@ -517,10 +525,14 @@ navigator(navops: chan of ref Navop)
 				0 =>
 					n.reply <-= dirgen(QPATH(0,Qnew));
 				* =>
-					if(i == indexing)
+					if(i == indexing){
 						n.reply <-= dirgen(QPATH(0, Qindex));
-					if(i == stats)
+						continue;
+					}
+					if(i == stats){
 						n.reply <-= dirgen(QPATH(0, Qstats));
+						continue;
+					}
 					j := dirslot(i-o);	# n² but fine if the file will be small
 					if(j < 0)
 						break Dread;
@@ -551,54 +563,118 @@ FILENO(path: big): int
 Database.build(f: ref Iobuf, locking, indexing, stats: int, updcmd: string): (ref Database, string)
 {
 	rl: list of ref Record;
-	offset := 0;
-	maxid := 0;
+	offset := big 0;
+	nr := 0;
+	repair := 0;
 	for(;;) {
 		d := array[HEADLEN] of byte;
-		n := f.read(d, HEADLEN);
+		f.seek(offset, Bufio->SEEKSTART);
+		n := readn(f, d);
+		if(n < 0)
+			return (nil, sys->sprint("%r"));
 		if(n < HEADLEN)
 			break;
-		orig := s := string d;
-		if(len s != HEADLEN)
-			return (nil, "found bad header");
-		r := ref Record;
-		r.vers = 0;
-		(r.count, s) = str->toint(s, 10);
-		(r.datalen, s) = str->toint(s, 10);
-		if(s != "\n")
-			return (nil, sys->sprint("found bad header '%s'\n", orig));
-		r.offset = offset + HEADLEN;
-		offset += r.count + HEADLEN;
-		f.seek(big offset, Bufio->SEEKSTART);
-		r.id = maxid++;
-		rl = r :: rl;
+		(ok, count, datalen) := header(d);
+		if(!ok){
+			# Free records side by side were made one with no regard to
+			# its header's four digits; that ran on into its own data,
+			# which is nothing, and all is found again.
+			e := array[HEADLEN+8] of byte;
+			f.seek(offset, Bufio->SEEKSTART);
+			n = readn(f, e);
+			for(i := HEADLEN; i < n && e[i-1] != byte '\n'; i++)
+				;
+			(ok, count, datalen) = header(e[0:i]);
+			if(!ok || datalen != -1 || count <= MAXSIZE)
+				return (nil, sys->sprint("found bad header '%s'\n", string d));
+			repair = 1;
+		}
+		if(offset + big HEADLEN + big count > big 16r7fffffff)
+			return (nil, "too long");
+		o := int offset + HEADLEN;
+		offset += big (count + HEADLEN);
+		for(;;){
+			c := count;
+			if(c > MAXSIZE){
+				c = MAXSIZE;
+				if(count - c < HEADLEN)
+					c -= HEADLEN;
+			}
+			rl = ref Record(nr++, o, c, datalen, 0) :: rl;
+			count -= c + HEADLEN;
+			if(count < 0)
+				break;
+			o += c + HEADLEN;
+		}
 	}
-	db := ref Database(f, array[maxid] of ref Record, maxid, locking, nil, indexing, stats, -1, 0, 0, 0, 0, updcmd, 0);
-	for(i := len db.records - 1; i >= 0; i--) {
+	db := ref Database(f, array[nr] of ref Record, nr, locking, nil, indexing, stats, -1, 0, 0, 0, 0, updcmd, 0);
+	for(i := nr - 1; i >= 0; i--) {
 		db.records[i] = hd rl;
 		rl = tl rl;
 	}
+	if(repair){
+		# the last first: until the first is written, the file is as it was
+		for(i = nr - 1; i >= 0; i--)
+			if(db.records[i].datalen == -1 && (writeheader(f, db.records[i]) < 0 || f.flush() == Bufio->ERROR))
+				return (nil, sys->sprint("cannot repair it: %r"));
+	}
 	return (db, nil);
+}
+
+readn(f: ref Iobuf, b: array of byte): int
+{
+	for(n := 0; n < len b; ){
+		m := f.read(b[n:], len b - n);
+		if(m < 0)
+			return -1;
+		if(m == 0)
+			break;
+		n += m;
+	}
+	return n;
+}
+
+# a record's header: its room, and the length of its data or -1, free
+header(d: array of byte): (int, int, int)
+{
+	(count, s) := str->toint(string d, 10);
+	datalen: int;
+	(datalen, s) = str->toint(s, 10);
+	if(s != "\n" || count < 0 || datalen < -1 || datalen > count)
+		return (0, 0, 0);
+	return (1, count, datalen);
 }
 
 Database.write(db: self ref Database, recno: int, data: array of byte): int
 {
 	db.s_writes++;
 	r := db.records[recno];
-	r.vers++;
 	if(len data <= r.count) {
 		if(r.count - len data >= HEADLEN + MINSIZE)
-			splitrec(db, recno, len data);
-		writerec(db, recno, data);
-		db.file.flush();
-	} else {
-		freerec(db, recno);
-		n := allocrec(db, len data);
-		if(n == -1)
-			return -1;		# BUG: we lose the original data in this case.
-		db.records[n].id = r.id;
-		db.write(n, data);
+			if(splitrec(db, recno, len data) < 0)
+				return -1;
+		if(writerec(db, recno, data) < 0 || db.file.flush() == Bufio->ERROR)
+			return -1;
+		r.vers++;
+		return 0;
 	}
+	# the new one is written before the old is let go: there is always
+	# one of them (with the disk full there was neither)
+	n := allocrec(db, len data);
+	if(n == -1)
+		return -1;
+	nr := db.records[n];
+	if(db.write(n, data) < 0){
+		nr.datalen = -1;
+		return -1;
+	}
+	db.s_writes--;
+	nr.id = r.id;
+	nr.vers = r.vers + 1;
+	r.id = -1;
+	for(i := 0; i < len db.records; i++)
+		if(db.records[i] == r)
+			return freerec(db, i);
 	return 0;
 }
 
@@ -609,11 +685,11 @@ Database.create(db: self ref Database, data: array of byte): ref Record
 	n := allocrec(db, len data);
 	if(n < 0)
 		return nil;
+	r := db.records[n];
 	if(db.write(n, data) < 0){
-		freerec(db, n);
+		r.datalen = -1;
 		return nil;
 	}
-	r := db.records[n];
 	r.id = db.maxid++;
 	return r;
 }
@@ -634,12 +710,11 @@ Database.read(db: self ref Database, recno: int): array of byte
 	return d;
 }
 
-Database.remove(db: self ref Database, recno: int)
+Database.remove(db: self ref Database, recno: int): int
 {
 	db.s_removes++;
 	db.vers++;
-	freerec(db, recno);
-	db.file.flush();
+	return freerec(db, recno);
 }
 
 Database.updated(db: self ref Database)
@@ -650,16 +725,14 @@ Database.updated(db: self ref Database)
 
 # Locking - try to lock a record
 
-Database.lock(db: self ref Database, c: ref Styxservers->Fid): int
+Database.lock(db: self ref Database, path: big, fid: int): int
 {
-	if(TYPE(c.path) != Qdata || !db.locking)
-		return 1;
 	for(ll := db.locklist; ll != nil; ll = tl ll) {
 		lock := hd ll;
-		if(lock.qpath == c.path)
-			return lock.fid == c.fid;
+		if(lock.qpath == path)
+			return lock.fid == fid;
 	}
-	db.locklist = (c.path, c.fid) :: db.locklist;
+	db.locklist = (path, fid) :: db.locklist;
 	return 1;
 }
 
@@ -706,48 +779,69 @@ Record.qid(r: self ref Record): Qid
 	return Qid(QPATH(r.id,Qdata), r.vers, Sys->QTFILE);
 }
 
-freerec(db: ref Database, recno: int)
+# free a record, one with its free neighbours as far as a header can say
+freerec(db: ref Database, recno: int): int
 {
 	nr := len db.records;
-	db.records[recno].datalen = -1;
-	for(i := recno; i >= 0; i--)
-		if(db.records[i].datalen != -1)
+	r := db.records[recno];
+	was := r.datalen;
+	r.datalen = -1;
+	nb := r.count;
+	for(f := recno; f > 0; f--){
+		p := db.records[f-1];
+		if(p.datalen != -1 || nb + p.count + HEADLEN > MAXSIZE)
 			break;
-	f := i + 1;
-	nb := 0;
-	for(i = f; i < nr; i++) {
-		if(db.records[i].datalen != -1)
-			break;
-		nb += db.records[i].count + HEADLEN;
+		nb += p.count + HEADLEN;
 	}
-	db.records[f].count = nb - HEADLEN;
-	writeheader(db.file, db.records[f]);
+	for(i := recno+1; i < nr; i++) {
+		p := db.records[i];
+		if(p.datalen != -1 || nb + p.count + HEADLEN > MAXSIZE)
+			break;
+		nb += p.count + HEADLEN;
+	}
+	first := db.records[f];
+	count := first.count;
+	first.count = nb;
+	if(writeheader(db.file, first) < 0 || db.file.flush() == Bufio->ERROR){
+		first.count = count;
+		r.datalen = was;
+		return -1;
+	}
 	# could blank out freed entries here if we cared.
 	if(i < nr && f < i)
 		db.records[f+1:] = db.records[i:];
 	db.records = db.records[0:nr - (i - f - 1)];
+	return 0;
 }
 
-splitrec(db: ref Database, recno: int, pos: int)
+# what is after pos in the record becomes a free one.  Its header is
+# written first: it is in no one's way until the record's own is.
+splitrec(db: ref Database, recno: int, pos: int): int
 {
+	r := db.records[recno];
+	rest := Record.new(r.offset + pos + HEADLEN, r.count - HEADLEN - pos);
+	if(writeheader(db.file, rest) < 0 || db.file.flush() == Bufio->ERROR)
+		return -1;
 	a := array[len db.records + 1] of ref Record;
 	a[0:] = db.records[0:recno+1];
 	if(recno < len db.records - 1)
 		a[recno+2:] = db.records[recno+1:];
+	a[recno+1] = rest;
 	db.records = a;
-	r := a[recno];
-	a[recno+1] = Record.new(r.offset + pos + HEADLEN, r.count - HEADLEN - pos);
 	r.count = pos;
-	writeheader(db.file, a[recno+1]);
+	return 0;
 }
 
 writerec(db: ref Database, recno: int, data: array of byte): int
 {
-	db.records[recno].datalen = len data;
-	if(writeheader(db.file, db.records[recno]) == -1)
+	r := db.records[recno];
+	was := r.datalen;
+	r.datalen = len data;
+	if(writeheader(db.file, r) == -1 ||
+	   db.file.write(data, len data) == Bufio->ERROR){
+		r.datalen = was;
 		return -1;
-	if(db.file.write(data, len data) == Bufio->ERROR)
-		return -1;
+	}
 	return 0;
 }
 
@@ -788,7 +882,9 @@ allocrec(db: ref Database, nb: int): int
 	if(nr > 0)
 		offset = a[nr-1].offset + a[nr-1].count;
 	db.file.seek(big offset, Bufio->SEEKSTART);
-	if(db.file.write(array[nb + HEADLEN] of {* => byte(0)}, nb + HEADLEN) == Bufio->ERROR
+	blank := array[nb + HEADLEN] of {* => byte 0};
+	blank[0:] = array of byte sys->sprint("%4d %4d\n", nb, -1);
+	if(db.file.write(blank, nb + HEADLEN) == Bufio->ERROR
 			|| db.file.flush() == Bufio->ERROR) {
 		sys->fprint(stderr, "dbfs: write of new entry failed: %r\n");
 		return -1;

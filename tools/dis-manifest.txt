@@ -789,9 +789,11 @@ dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis
 dis/tests/cowfs_test.dis
 dis/tests/crypto_props_test.dis
+dis/tests/crypt_test.dis
 dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis
+dis/tests/daytime_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
@@ -847,12 +849,14 @@ dis/tests/httpd_confine_test.dis
 dis/tests/mdhtml_test.dis
 dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
+dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
 dis/tests/icon_test.dis
 dis/tests/ics_test.dis
+dis/tests/idle_killed_test.dis
 dis/tests/idlepoll.dis
 dis/tests/imagpool_compact_test.dis
 dis/tests/imap_test.dis
@@ -905,6 +909,7 @@ dis/tests/keyring_test.dis
 dis/tests/keyboards_test.dis
 dis/tests/keyringinst_test.dis
 dis/tests/kill_deadserver_test.dis
+dis/tests/kill_stray_test.dis
 dis/tests/kill_uncalled_test.dis
 dis/tests/killblocked_test.dis
 dis/tests/l2cap_test.dis
@@ -938,6 +943,7 @@ dis/tests/matrix_sysmon_test.dis
 dis/tests/matrix_test.dis
 dis/tests/mdfmt_test.dis
 dis/tests/memdraw_far_test.dis
+dis/tests/memfs_model_test.dis
 dis/tests/memfs_test.dis
 dis/tests/menu_test.dis
 dis/tests/mldsa_stress_test.dis
@@ -951,9 +957,11 @@ dis/tests/msg_inject_test.dis
 dis/tests/msg_notification_escape_test.dis
 dis/tests/msg_register_test.dis
 dis/tests/msg_triage_test.dis
+dis/tests/os_test.dis
 dis/tests/parread_test.dis
 dis/tests/ninepsrc_config_test.dis
 dis/tests/nmea_test.dis
+dis/tests/nsmodel_test.dis
 dis/tests/nsreadonly_test.dis
 dis/tests/opus_test.dis
 dis/tests/originfs_test.dis
@@ -997,6 +1005,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/readjpg_test.dis
 dis/tests/jpeg_test.dis
+dis/tests/union_lock_test.dis
 dis/tests/vidcodec_test.dis
 dis/tests/vidjpeg_test.dis
 dis/tests/readwebp_test.dis
@@ -1071,6 +1080,7 @@ dis/tests/tooldoc_test.dis
 dis/tests/tools9p_test.dis
 dis/tests/tooluse_test.dis
 dis/tests/touchgest_test.dis
+dis/tests/trfs_test.dis
 dis/tests/twofaslot_test.dis
 dis/tests/url_test.dis
 dis/tests/styx_pack_test.dis
@@ -1465,10 +1475,13 @@ dis/tests/mounts_test.dis
 dis/tests/feed_flush_test.dis
 dis/tests/cnsa_auth_test.dis
 dis/tests/debug_target.dis
+dis/tests/dbfs_test.dis
 dis/tests/debug_test.dis
 dis/tests/keyring_noresult_test.dis
 dis/tests/keyring_rsapub_test.dis
 dis/tests/file2chan_close_test.dis
+dis/tests/file2chan_swept_test.dis
+dis/tests/idle_kill_test.dis
 dis/tests/export_readonly_test.dis
 dis/tests/vision_capability_test.dis
 dis/alphabet/abc.dis

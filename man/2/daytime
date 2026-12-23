@@ -85,6 +85,9 @@ to the local time as a string in the format
 converts a time structure referenced by
 .I tm
 from local or GMT time to seconds since the epoch.
+A time later than an
+.B int
+can hold (in 2038) gives the largest, and one earlier (in 1901) the smallest.
 .PP
 .B String2tm
 returns a reference to a
@@ -99,6 +102,8 @@ Sunday, 06-Nov-94 08:49:37 GMT   \fR(RFC850)\fP
 Sun Nov  6 08:49:37 GMT 1994     \fR(output of \fPtext\fR, above)\fP
 .EE
 .PP
+The seconds can be left out.
+A year of two digits is in 1970 to 2069.
 A missing time zone in any format is assumed to be
 .BR GMT .
 .B String2tm

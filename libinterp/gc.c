@@ -344,6 +344,20 @@ propnote(Type *t)
 	curpropother++;
 }
 
+/*
+ * Is v garbage the sweep under way has still to come to?  For the
+ * kernel's own references to Dis objects that are not counted and that
+ * rootset is not told of (devsrv, to a file2chan server's channels).
+ * Such an object is whole itself, but what it refers to may have been
+ * freed already: the sweep goes by address and a step at a time, and
+ * frees a buffered channel's buffer as an object of its own.
+ */
+int
+gcdead(void *v)
+{
+	return D2H(v)->color == sweeper;
+}
+
 static void
 propdone(void)
 {

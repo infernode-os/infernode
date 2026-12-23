@@ -16,6 +16,7 @@ TARG=\
 	9p_export_test.dis\
 	nmea_test.dis\
 	dns_answer_test.dis\
+	nsmodel_test.dis\
 	nsreadonly_test.dis\
 	gdl90_test.dis\
 	gps_capability_test.dis\
@@ -38,6 +39,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
 	bayer_test.dis\
@@ -73,10 +75,12 @@ TARG=\
 	cowfs_test.dis\
 	cowfs_control_test.dis\
 	cut_test.dis\
+	daytime_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
 	errlabel_leak_test.dis\
+	crypt_test.dis\
 	crypto_test.dis\
 	csv_test.dis\
 	login_test.dis\
@@ -125,6 +129,7 @@ TARG=\
 	gc_fdclose_test.dis\
 	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
+	memfs_model_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
 	git_test.dis\
@@ -132,6 +137,7 @@ TARG=\
 	limbo_tool_test.dis\
 	tools_truth_test.dis\
 	goroutine_leak_test.dis\
+	hangup_reuse_test.dis\
 	hello_test.dis\
 	appfs_fake.dis\
 	intsem_test.dis\
@@ -148,6 +154,7 @@ TARG=\
 	devip_conv_test.dis\
 	devsrv_devprog_edge_test.dis\
 	dial_edge_test.dis\
+	union_lock_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
 	touchgest_test.dis\
@@ -187,6 +194,7 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	dbfs_test.dis\
 	debug_test.dis\
 	debug_target.dis\
 	print_edge_test.dis\
@@ -206,6 +214,8 @@ TARG=\
 	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
+	file2chan_swept_test.dis\
+	idle_kill_test.dis\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\
@@ -357,6 +367,7 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
+	trfs_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -415,6 +426,7 @@ TARG=\
 	devprog_read_test.dis\
 	devprog_nslock_test.dis\
 	kill_deadserver_test.dis\
+	kill_stray_test.dis\
 	kill_uncalled_test.dis\
 	env_rclose_test.dis\
 	wireformat_test.dis\
@@ -476,6 +488,7 @@ TARG=\
 	matrix_sysmon_test.dis\
 	matrix_test.dis\
 	opus_test.dis\
+	os_test.dis\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\

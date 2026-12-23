@@ -163,6 +163,10 @@ When a file is unpacked, the entire path is created if it
 does not exist.
 If no files are specified, the entire archive is unpacked;
 in this case, missing intermediate directories are not created.
+A file whose name has
+.B ..
+in it, which could be anywhere, is reported and not unpacked,
+and the exit status is then not nil.
 The options are:
 .TP
 .BI -d " dir"

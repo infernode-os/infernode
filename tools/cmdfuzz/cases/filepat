@@ -1,0 +1,8 @@
+# Each * tried every end for every end of those before it.
+run	"load std; ~ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*a*a*a*a*a*a*a*a*a*az'; echo $status"
+out	"no match\n"
+# A backslash in a set was read again as the start of an escape.
+run	"load std; ~ 'a\\' '[^\\\\][\\\\]'; echo $status"
+out	"\n"
+run	"load std; ~ x '[\\\\x]'; echo $status"
+out	"\n"

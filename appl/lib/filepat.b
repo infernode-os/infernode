@@ -92,57 +92,75 @@ filepatdir(pat: string, dir: string, files: list of string, mustbedir: int): lis
 
 match(pat, name: string): int
 {
-	n := 0;
-	p := 0;
-	while(p < len pat){
-		r := pat[p++];
-		case r{
-		'*' =>
-			pat = pat[p:];
-			if(len pat==0)
+	p := n := 0;
+	star := -1;	# after the last * met
+	from := 0;	# where in name what follows it is being tried
+	for(;;){
+		if(p < len pat && pat[p] == '*'){
+			if(++p == len pat)
 				return 1;
-			for(; n<=len name; n++)
-				if(match(pat, name[n:]))
-					return 1;
-			return 0;
-		'[' =>
-			if(n == len name)
-				return 0;
-			s := name[n++];
-			matched := 0;
-			invert := 0;
-			first := 1;
-			esc: int;
-			while(p < len pat){
-				(p, r, esc) = char(pat, p);
-				if(first && !esc && r=='^'){
-					invert = 1;
-					first = 0;
-					continue;
-				}
-				first = 0;
-				if(!esc && r==']')
-					break;
-				lo, hi: int;
-				(p, lo, hi) = range(pat, p-1);
-				if(lo<=s && s<=hi)
-					matched = 1;
-			}
-			if(!(!esc && r==']') || invert==matched)
-				return 0;
-		'?' =>
-			if(n==len name)
-				return 0;
-			n++;
-		'\\' =>
-			if(n==len name || p==len pat || pat[p++]!=name[n++])
-				return 0;
-		* =>
-			if(n==len name || r!=name[n++])
-				return 0;
+			star = p;
+			from = n;
+			continue;
 		}
+		if(p == len pat && n == len name)
+			return 1;
+		if(p < len pat && n < len name){
+			(np, ok) := one(pat, p, name[n]);
+			if(ok){
+				p = np;
+				n++;
+				continue;
+			}
+		}
+		#
+		# Only the last * can need to match more: what came before it
+		# matched as early as it could.  Trying each * for each of the
+		# ones before it took 16 seconds for seven and a name of 48.
+		#
+		if(star < 0 || n == len name && p < len pat)
+			return 0;
+		p = star;
+		n = ++from;
 	}
-	return n == len name;
+}
+
+# whether s is matched by what is at p in pat, which is no *, and what
+# follows that
+one(pat: string, p: int, s: int): (int, int)
+{
+	r := pat[p++];
+	case r{
+	'[' =>
+		matched := 0;
+		invert := 0;
+		first := 1;
+		esc: int;
+		while(p < len pat){
+			p0 := p;
+			(p, r, esc) = char(pat, p);
+			if(first && !esc && r=='^'){
+				invert = 1;
+				first = 0;
+				continue;
+			}
+			first = 0;
+			if(!esc && r==']')
+				break;
+			lo, hi: int;
+			(p, lo, hi) = range(pat, p0);
+			if(lo<=s && s<=hi)
+				matched = 1;
+		}
+		return (p, !esc && r==']' && invert!=matched);
+	'?' =>
+		return (p, 1);
+	'\\' =>
+		if(p == len pat)
+			return (p, 0);
+		return (p+1, pat[p] == s);
+	}
+	return (p, r == s);
 }
 
 # return character or range (a-z)

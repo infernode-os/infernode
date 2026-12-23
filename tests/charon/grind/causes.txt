@@ -255,7 +255,6 @@ css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html	fe
 css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-pattern.html	feature: a canvas context's createPattern
 css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-css-image-value.sub.html	feature: computedStyleMap (CSS Typed OM)
 css/css-backgrounds/background-position/subpixel-position-center.tentative.html	subpixel: a background centred at half a pixel
-css/css-borders/border-image-color-scheme.html	feature: an SVG image given its element's color-scheme
 css/css-borders/border-radius-greater-than-width.html	subpixel: where two sides of a rounded border meet is not antialiased
 css/css-borders/border-shape/border-shape-clips-background.html	subpixel: one level of colour along an antialiased edge
 css/css-borders/border-shape/border-shape-outline-auto-forms.html	subpixel: up to three levels of colour along antialiased edges
@@ -284,3 +283,14 @@ css/css-contain/contain-size-breaks-001.html	bug: a size-contained box in column
 css/css-transforms/transform-compound-001.html	subpixel: the antialiased edge of nested warps
 css/css-transforms/svg-transform-nested-008.html	subpixel: one level in 93 pixels
 css/css-masking/clip-path/animations/	feature: animation of an SVG shape, SMIL, and the Web Animations API
+css/css-anchor-position/anchor-center-safe-rtl.html	subpixel: a glyph a pixel along
+css/css-anchor-position/anchor-position-005-print.html	bug: the gap between pages in the picture of a paged test
+css/css-anchor-position/anchor-position-inline-004.html	bug: an anchor in lines that go on in the next column
+css/css-anchor-position/anchor-position-multicol-nested-001.html	bug: an anchor in columns in columns
+css/css-anchor-position/container-queries/	feature: @container anchored(fallback: ...)
+css/css-anchor-position/inherit-height-from-fallback.html	bug: a child inheriting from the position-try option its parent took
+css/css-anchor-position/position-anchor-002.html	feature: anchor names scoped to a shadow tree
+css/css-anchor-position/position-try-tree-scoped-pseudo.html	feature: anchor names scoped to a shadow tree
+css/css-anchor-position/transform-006.html	bug: a transform on a box cut by columns, taken piece by piece
+css/css-content/quotes-first-letter-	conflict: ::first-letter takes the letter after a generated quote, as CSS 2's first-letter-quote tests have it; Chromium does not
+css/css-conditional/container-queries/inline-size-bfc-floats.html	bug: a container beside floats, tried at each width

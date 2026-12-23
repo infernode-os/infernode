@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<style>
+body { margin: 0; height: 2000px }
+#cb { position: relative; width: 300px; height: 200px }
+#sc { width: 300px; height: 200px; overflow: auto }
+#in { height: 600px }
+#an { anchor-name: --a; margin-left: 50px; width: 80px; height: 30px }
+#at { position: absolute; position-anchor: --a; top: anchor(bottom); left: anchor(left); width: 20px; height: 20px }
+.v { width: 100px; height: 100px; overflow: auto }
+.v div { width: 200px; height: 300px }
+#bu { position: absolute; left: 50px; top: 300px; width: 90px; height: 20px }
+#po { inset: auto; position-anchor: auto; margin: 0; left: anchor(left); top: anchor(bottom); position: absolute }
+#fx { position: fixed; top: 200px; left: 0; width: 10px; height: 10px; transform: scale(2) }
+</style>
+<div id=cb><div id=sc><div id=in><div style="height: 100px"></div><div id=an></div></div></div><div id=at></div></div>
+<div style="writing-mode: vertical-rl"><div class=v id=va style="writing-mode: horizontal-tb"><div></div></div><div class=v id=vb><div></div></div></div>
+<button id=bu popovertarget=po>open</button><div popover id=po>shown</div>
+<div id=fx></div>
+<pre id=out></pre>
+<script>
+const g = (i) => document.getElementById(i), r = (i) => g(i).getBoundingClientRect(), t = [];
+t.push('below ' + r('at').left + ',' + r('at').top);
+const sc = (e, x, y) => { e.scrollLeft = x; e.scrollTop = y; return [e.scrollLeft, e.scrollTop, e.scrollWidth, e.scrollHeight].join(); };
+t.push('vertical ' + sc(g('va'), 30, 80));
+t.push('across ' + sc(g('vb'), -30, 80));
+g('bu').click();
+t.push('popover ' + g('po').matches(':popover-open') + ' ' + r('po').left);
+window.scrollTo(0, 100);
+t.push('fixed ' + (r('fx').top + 5));
+g('out').textContent = t.join(';');
+</script>

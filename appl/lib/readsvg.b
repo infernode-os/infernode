@@ -283,7 +283,7 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 					render_element(parser, canvas, "g", without(t.attrs, "transform"), canvas.transform, default_style());
 					return (canvas, "");
 				}
-				render_children(parser, canvas, canvas.transform, parse_style(t.attrs, default_style()));
+				render_children(parser, canvas, canvas.transform, parse_style(sheetattrs("svg", t.attrs), default_style()));
 				parser.up();
 				return (canvas, "");
 			}
@@ -508,8 +508,11 @@ sheetrules(css: string)
 		}
 		body := c[j+1:k-1];
 		i = k;
-		if(len sel > 0 && sel[0] == '@')
+		if(len sel > 0 && sel[0] == '@') {
+			if(len sel > 6 && sel[0:6] == "@media" && lightmedia(sel[6:]))
+				sheetrules(body);
 			continue;
+		}
 		(nil, sl) := sys->tokenize(sel, ",");
 		for(; sl != nil; sl = tl sl)
 			if((r := compound(trim(hd sl))) != nil) {
@@ -520,6 +523,21 @@ sheetrules(css: string)
 	}
 }
 
+# whether the media query q is a light screen's, as pictures are drawn
+# here: a type alone, or prefers-color-scheme's; no other is looked at
+lightmedia(q: string): int
+{
+	w := "";
+	for(i := 0; i < len q; i++)
+		if(q[i] != ' ' && q[i] != '\n' && q[i] != '\t' && q[i] != '\r')
+			w[len w] = q[i];
+	case w {
+	"all" or "screen" or "(prefers-color-scheme:light)" or "screenand(prefers-color-scheme:light)" =>
+		return 1;
+	}
+	return 0;
+}
+
 # a compound selector: type, .class, #id; nil for anything else
 compound(sel: string): ref Rule
 {
@@ -527,6 +545,11 @@ compound(sel: string): ref Rule
 		return nil;
 	r := ref Rule(nil, nil, nil, 0, 0, nil);
 	i := 0;
+	if(len sel >= 5 && sel[0:5] == ":root") {
+		(r.tag, r.spec) = ("svg", 1 << 8);	# (a nested svg too: rare)
+		if((i = 5) < len sel && sel[i] != '.' && sel[i] != '#')
+			return nil;
+	}
 	while(i < len sel) {
 		c := sel[i];
 		j := i + 1;
@@ -3660,6 +3683,16 @@ css_color(s: ref Style, css: string)
 
 parse_color(s: string): ref Color
 {
+	if(len s > 11 && s[0:11] == "light-dark(") {
+		# (drawn light: layout's darksvg changes the two about for a dark box)
+		depth := 0;
+		for(li := 11; li < len s && (s[li] != ',' || depth > 0); li++)
+			if(s[li] == '(')
+				depth++;
+			else if(s[li] == ')')
+				depth--;
+		return parse_color(trim(s[11:li]));
+	}
 	if(s == nil || len s == 0)
 		return ref Color(0, 0, 0, 255);
 

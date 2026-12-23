@@ -61,6 +61,7 @@ Style: module
 		op:	int;	# '+', '-', '*', '/', 'm' (min), 'M' (max), 'c' (clamp), 'n' (leaf), 'r' (round, px its strategy), 'o' (mod), 'e' (rem), 'a' (abs), 's' (sign), 'f' (a function of numbers, px which), 'g' (an angle, px its radians), 't' (a time, px its seconds)
 		px, pct:	real;
 		kids:	cyclic array of ref Expr;
+		s:	string;	# an anchor function's anchor, nil for the default one
 	};
 
 	# display
@@ -97,7 +98,8 @@ Style: module
 	ALnormal, ALstretch, ALstart, ALend, ALcenter, ALbaseline, ALbetween,
 	ALaround, ALevenly, ALleft, ALright, ALauto,
 	ALflowstart, ALflowend,	# grid lanes: the stacking flow's ends, which reversing swaps (Grid 3 §7)
-	ALlastbaseline: con iota;
+	ALlastbaseline,
+	ALanchor: con iota;	# anchor-center, of a positioned box
 
 	# a color is 16rRRGGBBAA; Ccurrent stands for currentcolor until computed
 	Ctransparent:	con 0;
@@ -479,8 +481,38 @@ Style: module
 		imgrend:	int;	# image-rendering (inherited): 0 smooth, 1 pixelated, 2 crisp-edges
 		zoom:	real;	# (inherited) what zoom and its ancestors' come to: its lengths are that much longer (Viewport 1 §3)
 		zoomown:	real;	# zoom's own value
+		flog:	int;	# 1: its float, 2: its clear is inline-start or inline-end, whose side is its containing block's
+		unsafe:	int;	# as safe's low bits, the alignments that say unsafe
+		# anchor positioning (Anchor Position 1)
+		anch:	int;	# what of it a box asks for: AN* bits; 0 for nearly every one
+		ancname:	list of string;	# anchor-name
+		ancscope:	list of string;	# anchor-scope; "*": all
+		posanchor:	string;	# position-anchor: nil for normal, "auto", "none", "match-parent" or a name
+		posarea:	int;	# position-area: 0 none, else the block (or y) axis's PA* bits and << 8 the inline (or x) axis's
+		posvis:	int;	# position-visibility: 0 the initial, anchors-visible; else PV* bits
+		tryord:	int;	# position-try-order: TOnormal and the like
+		tryf:	list of array of ref Css->Tok;	# position-try-fallbacks, as given
+		tries:	cyclic array of ref St;	# its style with each of those that there is: the insets, margins, sizes, alignments, position-anchor and position-area of it count
+		cqkinds:	int;	# container-type besides a size's: 2 scroll-state, 4 anchored
 	};
 
+	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility
+	# a position-area's axis: which, whose start its tracks are from, and them
+	PAany, PAx, PAy, PAblock, PAinline: con iota;	# (& 7)
+	PAphys, PAcb, PAself: con iota<<3;	# (& 24)
+	PAstart, PAmid, PAend: con 32<<iota;	# (& 224)
+	PVvalid, PVvisible, PVnoover, PValways: con 1<<iota;
+	TOnormal, TOwidth, TOheight, TOblock, TOinline: con iota;
+	# an Expr's 'A', anchor(), s the name (nil: the
+	# default anchor), pct the side: these, or 1000 and a percentage; its
+	# kid the fallback.  'Z', anchor-size(): pct its dimension
+	ASleft, ASright, AStop, ASbottom, ASstart, ASend, ASsstart, ASsend, ASinside, ASoutside: con iota+1;
+	AZauto, AZwidth, AZheight, AZblock, AZinline, AZsblock, AZsinline: con iota;
+	fonttech:	fn(s: string): int;	# whether a font's tech() of that name is drawn
+	noanchor:	fn(e: ref Expr): ref Expr;	# e as it is with no anchor: its fallbacks; nil if one has none
+	hasanchorfn:	fn(e: ref Expr): int;
+	fold:	fn(e: ref Expr): (int, real, real);	# e as px and a percentage, if it is linear
+	flipside:	fn(e: ref Expr, how: int): ref Expr;	# e, its anchor sides the other way: 1 along x or y, 2 the axes exchanged
 	RBruby, RBtext: con iota+1;
 	RPunder, RPnohang, RPspaces: con 1<<iota;	# (over; auto)
 	RPalign: con 16r70;	# ruby-align: 0 space-around, or
@@ -545,6 +577,7 @@ Style: module
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
 		counters:	ref Counters;
+		tryrules:	list of (string, array of ref Css->Decl);	# @position-try's, the last first
 	};
 	# the @counter-style rules in force, first to last: each one's name and block
 	Counters: adt {

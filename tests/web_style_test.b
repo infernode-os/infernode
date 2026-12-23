@@ -517,6 +517,29 @@ testMedia(t: ref T)
 
 # (scripting) is enabled when the page's scripts run, and then noscript
 # is not shown (HTML §15.3.1)
+# the page's own colour scheme, @supports by the sheet's namespaces, a
+# media query's sign(), and conditions that are neither true nor false
+testConditions(t: ref T)
+{
+	p := page("<meta name=color-scheme content=dark><style>#a { color: light-dark(red, green) }" +
+		"#b { color-scheme: light; color: light-dark(green, red) } #c { color-scheme: normal; color: light-dark(red, green) }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c");
+	for(l := list of {"a", "b", "c"}; l != nil; l = tl l)
+		t.assertseq(col(st(p, hd l).color), "008000ff", "color-scheme " + hd l);
+	p = page("<style>@namespace x 'http://x/'; @supports selector(x|p) { #a { color: green } } @supports selector(y|p) { #b { color: red } }" +
+		"@supports not selector(y|p) { #b { color: green } } @media (resolution > calc(-1dppx * sign(17px - 1rem))) { #c { color: green } }" +
+		"@media not (frobnicate) { #d { color: red } } @media (frobnicate) or (width > 1px) { #e { color: green } }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c<p id=d style='color: green'>d<p id=e>e");
+	for(l = list of {"a", "b", "c", "d", "e"}; l != nil; l = tl l)
+		t.assertseq(col(st(p, hd l).color), "008000ff", "condition " + hd l);
+	p = page("<style>#a { anchor-name: --one, --two; container-type: size scroll-state } #b { position-area: top left; float: inline-end }" +
+		"#c { float: inline-end; display: inline }</style><p id=a>a<p id=b>b<div dir=rtl><span dir=ltr><i id=c>c</i></span></div>");
+	t.asserteq(len st(p, "a").ancname, 2, "anchor-name: a list");
+	t.assert(st(p, "b").posarea != 0, "position-area");
+	t.asserteq(st(p, "b").float, Style->Fright, "float: inline-end in a left-to-right block");
+	t.asserteq(st(p, "c").float, Style->Fleft, "by the containing block's direction, not the inline parent's");
+}
+
 testScripting(t: ref T)
 {
 	src := "<style>@media (scripting: none) { #a { color: green } } @media (scripting) { #b { color: green } }" +
@@ -743,6 +766,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Shorthands", testShorthands);
 	run("Colors", testColors);
 	run("Media", testMedia);
+	run("Conditions", testConditions);
 	run("Scripting", testScripting);
 	run("Selectors", testSelectors);
 	run("Backgrounds", testBackgrounds);

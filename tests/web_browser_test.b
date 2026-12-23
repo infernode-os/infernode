@@ -215,6 +215,36 @@ testInlineBox(t: ref T)
 # Boxes in vertical text are where the page shows them, not where the
 # frame they are laid out in has them: an inline box and a block in
 # vertical-rl, 100 from the page's left, are taller than wide
+# boxes placed by an anchor, scrollers in vertical flows, and a popover
+# its button opens: the page asks what it has and writes it down
+testAnchors(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "anchor.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	for(w := 0; w < 60 && !contains(rd("text"), "fixed "); w++)
+		sys->sleep(50);
+	want := array[] of {
+		"below 50,130",
+		"vertical 30,80,200,300",
+		"across -30,80,200,300",
+		"popover true 50",
+		"fixed 200",
+	};
+	s := rd(sys->sprint("dom/%d/text", byid("out")));
+	(nil, f) := sys->tokenize(s, "\n;");
+	for(i := 0; i < len want; i++) {
+		got := "";
+		if(f != nil) {
+			got = hd f;
+			f = tl f;
+		}
+		t.assertseq(got, want[i], "line " + string i);
+	}
+	nav(t, "scripts off");
+}
+
 testVerticalBox(t: ref T)
 {
 	t.assertseq(nav(t, "open " + DIR + "vertical.html"), "done " + DIR + "vertical.html", "open");
@@ -1119,6 +1149,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);
 	run("VerticalBox", testVerticalBox);
+	run("Anchors", testAnchors);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
 

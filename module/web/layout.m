@@ -58,6 +58,7 @@ Layout: module
 	# an SVG's root element resized to w by h; its intrinsic width and
 	# height (-1 when it has none) and ratio (0 when none) (SVG 2 §8.6)
 	svgresize:	fn(data: array of byte, w, h: int): array of byte;
+	darksvg:	fn(data: array of byte): array of byte;	# as a dark box shows it; nil: the same
 	svgintrinsic:	fn(data: array of byte): (int, int, real, real, real);	# width, height, ratio, percentage width, percentage height
 	# a replaced box's image's size in its content box, by object-fit
 	objectbox:	fn(b: ref Box): (int, int);
@@ -172,6 +173,9 @@ Layout: module
 		filters:	list of (string, array of byte);	# what its filter's urls name, by url: an SVG document that holds it; set as masks is
 		dens:	real;	# an img's candidate's pixels to the px (srcset)
 		fset:	int;	# a fieldset's: a formatting context, asked of every block
+		ast:	ref Style->St;	# an anchor-positioned box's own style; st is it resolved for where the box is
+		inpar:	cyclic ref Box;	# an absolutely positioned box's parent as built: parent is its containing block once laid out
+		pctb:	int;	# a shell's: what the percentages of its padding and margins are of, when last known
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -254,6 +258,8 @@ Layout: module
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	scrollkey:	fn(b: ref Box): int;	# what setscrolls names b by: its node, or below 0 for a pseudo-element's
+	# the axes (1 across, 2 down) on which n, fixed, moves with the page for its anchor's sake
+	pagefollows:	fn(n: int): int;
 	incolumns:	fn(b: ref Box, r: Draw->Rect): list of Draw->Rect;	# where r of b's (in the flow: the sums of the boxes' places) is shown by the columns b is in, a piece a column
 	discard:	fn(old, new: ref Box);	# the tree a build replaced (new: what replaced it, nil for none), cut loose so that it is freed now
 	forgetdoc:	fn(d: ref Dom->Doc);	# a document shown no more: what was kept of it (its boxes for reuse, its words) let go
@@ -268,6 +274,8 @@ Layout: module
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
+	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
+	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled

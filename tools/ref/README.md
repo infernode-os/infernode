@@ -23,7 +23,7 @@ asks wptrun for it, `tests/charonbatch.b` does it to the session
 typed.
 
 **The gate.** WPT is pinned: `wpt-commit` is the commit, `wpt-suites`
-the directories held to (about 23,400 reftests), `wpt-paths` what their
+the directories held to (about 24,000 reftests), `wpt-paths` what their
 tests load, and `wpt-fetch.sh` checks out exactly that (by the commit's
 hash, which git checks every object against).
 `baseline/wpt-results.txt.gz` is a run at that commit; `wptgate.py`

@@ -3417,6 +3417,7 @@ popovers(s: ref Session, pg: ref Pg, n: int): int
 		case lower(d.attr(m, "popovertargetaction")) {
 		"show" =>
 			if(!open) {
+				d.setattr(t, Dom->POPFROM, string m);
 				d.setattr(t, Dom->POPOPEN, "");
 				changed = 1;
 			}
@@ -3429,7 +3430,10 @@ popovers(s: ref Session, pg: ref Pg, n: int): int
 			if(open)
 				d.delattr(t, Dom->POPOPEN);
 			else
-				d.setattr(t, Dom->POPOPEN, "");
+				{
+					d.setattr(t, Dom->POPFROM, string m);
+					d.setattr(t, Dom->POPOPEN, "");
+				}
 			changed = 1;
 		}
 		invoked = t;
@@ -4670,6 +4674,33 @@ descriptor(t: string): int
 	return len t > 1;
 }
 
+seenbox: ref Layout->Box;	# the one hbox1 has given
+
+# n's box as its transforms and those around it show it, in the page's
+# coordinates: "x y w h"
+hseen(id, n: int): string
+{
+	r := realmbyid(id);
+	if(r == nil || n <= 0 || n >= r.pg.doc.n)
+		return "";
+	laidout(r);
+	(sx, sy) := (r.s.scrollx, r.s.scroll);
+	layout->stickscroll(sx, sy);
+	seenbox = nil;
+	hbox1(r, n, 0, 0);
+	s := "";
+	if(seenbox != nil) {
+		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, seenbox))
+			sx = sy = 0;
+		(ok, u) := layout->seenrect(seenbox);
+		if(ok)
+			s = sys->sprint("%d %d %d %d", cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
+	}
+	seenbox = nil;
+	layout->unstick();
+	return s;
+}
+
 hbox(id, n: int): (int, int, int, int, int)
 {
 	r := realmbyid(id);
@@ -4680,7 +4711,11 @@ hbox(id, n: int): (int, int, int, int, int)
 	# (position-sticky-fixed-ancestor's indicator)
 	(sx, sy) := (r.s.scrollx, r.s.scroll);
 	layout->stickscroll(sx, sy);
+	seenbox = nil;
 	b := hbox1(r, n, sx, sy);
+	if(b.t0 != 0 && seenbox != nil && layout->seenrect(seenbox).t0)
+		b.t0 = 2;	# (where it is shown is asked for apart: hseen)
+	seenbox = nil;	# (it would keep its page)
 	layout->unstick();
 	return b;
 }
@@ -4745,6 +4780,7 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 			continue;
 		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
 			sx = sy = 0;
+		seenbox = b;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
 			u := pagerect(r.pg.root, b, hd fr);	# (in vertical text: position-sticky-writing-modes)
 			for(fr = tl fr; fr != nil; fr = tl fr)
@@ -4844,6 +4880,12 @@ hcomputed(id, n: int, prop: string): string
 	d := r.pg.doc;
 	if(n <= 0 || n >= d.n)
 		return "";
+	if(prop == "\u0000follows") {	# (dom.js's scrollinto)
+		laidout(r);
+		return string layout->pagefollows(n);
+	}
+	if(prop == "\u0000seen")	# (dom.js's seenbox)
+		return hseen(id, n);
 	st: ref Style->St;
 	ps := 0;
 	if(prefix(prop, "::")) {	# a pseudo-element's: its name, a blank, the property
@@ -5279,7 +5321,8 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		for(kl := layout->boxes(r.pg.root, set >> 1); kl != nil && set > 1; kl = tl kl)
 			if(k == nil && !pseudo(r.pg, set >> 1, hd kl))
 				k = hd kl;
-		(ax, ay) := layout->snapfor(b, k, int (real x * d), int (real y * d));
+		(fx, fy) := layout->toframe(b, int (real x * d), int (real y * d), 0);
+		(ax, ay) := layout->snapfor(b, k, fx, fy);
 		keepscroll(r.pg, layout->scrollkey(b), ax, ay);
 		keeppin(r.pg, layout->scrollkey(b), set >> 1);
 		if(b.st.ellipsis)
@@ -5290,6 +5333,9 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
 	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
 		(cw, ch, sw, sh) = layout->areaof(b);	# it does not scroll, but has the sizes
+	(sx, sy) = layout->toframe(b, sx, sy, 1);
+	if(layout->toframe(b, 1, 0, 1).t0 == 0)
+		(cw, ch, sw, sh) = (ch, cw, sh, sw);
 	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
 }
 
@@ -5391,10 +5437,11 @@ wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 			if(cw == 0 && sw == 0)
 				continue;
 			(tx, ty) := (ox, oy);
+			(fx, fy) := layout->toframe(b, dx, dy, 0);
 			if(b.st.overflowx != Style->Ohidden)
-				tx += dx;
+				tx += fx;
 			if(b.st.overflowy != Style->Ohidden)
-				ty += dy;
+				ty += fy;
 			(ax, ay) := layout->scrollto(b, tx, ty);
 			if(ax == ox && ay == oy)
 				continue;	# at its end: what holds it

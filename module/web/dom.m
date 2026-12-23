@@ -28,6 +28,7 @@ Dom: module
 	# a NUL begins it, which no attribute from markup can (the parser
 	# makes NUL U+FFFD)
 	POPOPEN: con "\u0000popover-open";
+	POPFROM: con "\u0000popover-from";	# the node of the button that did: its implicit anchor
 	# and a dialog showModal opened (:modal); of either, the value is
 	# when it was opened, a number: the top layer's order
 	MODAL: con "\u0000modal";

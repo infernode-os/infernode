@@ -77,6 +77,8 @@ def parse(path):
         if (attr(NAMERE, tag) or '').lower() == 'fuzzy':
             fuzzy = attr(CONTENTRE, tag)
     needsjs = 'reftest-wait' in src or HANDLERRE.search(src) is not None
+    # (scripts on, as a browser has them, where the page asks)
+    needsjs = needsjs or '(scripting' in src or '<noscript' in src
     for a in SCRIPTRE.findall(src):
         if 'testharness' not in a and 'reftest-wait' not in a:
             needsjs = True

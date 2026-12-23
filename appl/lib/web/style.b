@@ -122,6 +122,11 @@ evalexpr1(e: ref Expr, basis: real): real
 	case e.op {
 	'n' =>
 		return e.px + e.pct*basis/100.0;
+	'A' or 'Z' =>
+		# (no anchor)
+		if(e.kids != nil)
+			return evalexpr(e.kids[0], basis);
+		return 0.0;
 	'k' =>
 		return e.px;
 	'+' =>
@@ -277,6 +282,8 @@ tidy(v: real): real
 ismath(s: string): int
 {
 	case s {
+	"anchor" or "anchor-size" =>
+		return 1;	# (what they come to is a length's)
 	"calc" or "-webkit-calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or "abs" or "sign" =>
 		return 1;
 	}
@@ -434,7 +441,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil), 0, nil, 0, env);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -623,6 +630,9 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
 					ix.idx.keyframes = kf :: ix.idx.keyframes;
+			if(r.name == "position-try")
+				if((pt := postry(r.prelude, r.block)).t0 != nil)
+					ix.idx.tryrules = pt :: ix.idx.tryrules;
 			if(r.name == "counter-style") {
 				if(ix.idx.counters == nil)
 					ix.idx.counters = ref Counters(nil);
@@ -2812,22 +2822,30 @@ cqprelude(v: array of ref Tok): (string, array of ref Tok)
 }
 
 # whether n's containers meet every condition the entry is under
-cqmatch(m: ref M, n: int, cq: list of (string, array of ref Tok)): int
+# (its own too, for a pseudo-element of it: own)
+cqmatch(m: ref M, n: int, cq: list of (string, array of ref Tok), own: int): int
 {
+	cqself = own;
 	for(; cq != nil; cq = tl cq) {
 		(name, q) := hd cq;
-		if(!cqone(m, n, name, q))
+		if(!cqone(m, n, name, q)) {
+			cqself = 0;
 			return 0;
+		}
 	}
+	cqself = 0;
 	return 1;
 }
 
 cqone(m: ref M, n: int, name: string, q: array of ref Tok): int
 {
 	d := m.d;
+	first := n;
+	if(!cqself)
+		first = parentel(d, n);
 	if(hasstylefn(q)) {
 		# style(): any element is a container for it (Conditional 5 §4.2)
-		for(a := parentel(d, n); a != 0; a = parentel(d, a)) {
+		for(a := first; a != 0; a = parentel(d, a)) {
 			if(cqcomp == nil || a >= len cqcomp.st || (st := cqcomp.st[a]) == nil)
 				return 0;
 			if(name == nil || strmember(name, st.cqnames))
@@ -2839,7 +2857,7 @@ cqone(m: ref M, n: int, name: string, q: array of ref Tok): int
 	# the nearest ancestor that is a query container of that name
 	c := 0;
 	ctype := 0;
-	for(a := parentel(d, n); a != 0; a = parentel(d, a)) {
+	for(a := first; a != 0; a = parentel(d, a)) {
 		st: ref St;
 		if(cqcomp != nil && a < len cqcomp.st)
 			st = cqcomp.st[a];
@@ -2870,13 +2888,19 @@ cqone(m: ref M, n: int, name: string, q: array of ref Tok): int
 
 # what 100 of a container length unit are: the size of the nearest
 # container on that axis, else the viewport's (Conditional 5 §6)
+cqself := 0;
+cqused := 0;	# a container's length has been, in the style being computed
 cqunit(u: string, ctx: ref Ctx): real
 {
 	(w, h) := (real ctx.env.width, real ctx.env.height);
+	cqused = 1;
 	if(docsib != nil && sibnode > 0) {
 		cqasked = 1;
 		(gw, gh) := (0, 0);
-		for(a := parentel(docsib, sibnode); a != 0 && !(gw && gh); a = parentel(docsib, a)) {
+		a := sibnode;
+		if(!cqself)	# (a highlight's are its element: container-units-selection-pseudo)
+			a = parentel(docsib, sibnode);
+		for(; a != 0 && !(gw && gh); a = parentel(docsib, a)) {
 			if(cqcomp == nil || a >= len cqcomp.st || (st := cqcomp.st[a]) == nil || st.cqtype == 0)
 				continue;
 			(cw, ch) := (-1, -1);
@@ -4724,6 +4748,11 @@ mediamatch(q: array of ref Tok, env: ref Env): int
 	return 0;
 }
 
+# what a condition comes to: 0 false, 1 true, or not known (a feature
+# there is none of: neither it nor its negation holds, Media Queries 4
+# §3.1), or not a condition at all
+Cunk, Cbad: con iota+2;
+
 onequery(v: array of ref Tok, env: ref Env): int
 {
 	i := 0;
@@ -4732,82 +4761,189 @@ onequery(v: array of ref Tok, env: ref Env): int
 		return 0;
 	neg := 0;
 	if(v[0].kind == Kident) {
-		case lower(v[0].s) {
-		"not" =>
-			neg = 1;
+		w := lower(v[0].s);
+		if((w == "not" || w == "only") && len v > 1 && v[1].kind == Kident) {
+			neg = w == "not";
 			i++;
-		"only" =>
-			i++;
+		} else if(w == "not")
+			return condition(v, env, 1) == 1;
+	}
+	if(v[i].kind != Kident)
+		return condition(v[i:], env, 1) == 1;
+	ok := 0;
+	case lower(v[i].s) {
+	"all" =>
+		ok = 1;
+	"screen" =>
+		ok = !env.print;
+	"print" =>
+		ok = env.print;
+	"and" or "or" or "not" or "only" or "layer" =>
+		return 0;	# (no media type: not a query)
+	}
+	i++;
+	if(i < len v) {
+		if(v[i].kind != Kident || lower(v[i].s) != "and" || ++i == len v)
+			return 0;
+		for(k := i; k < len v; k++)
+			if(v[k].kind == Kident && lower(v[k].s) == "or")
+				return 0;	# (an or with a media type)
+		case condition(v[i:], env, 1) {
+		0 =>	ok = 0;
+		1 =>	;
+		* =>	return 0;
 		}
 	}
-	ok := 1;
-	if(i < len v && v[i].kind == Kident) {
-		case lower(v[i].s) {
-		"all" =>
-			;
-		"screen" =>
-			ok = !env.print;
-		"print" =>
-			ok = env.print;
-		* =>
-			ok = 0;
-		}
-		i++;
-		if(i < len v && v[i].kind == Kident && lower(v[i].s) == "and")
-			i++;
-	}
-	if(i < len v)
-		ok = ok && condition(v[i:], env, 1);
 	if(neg)
 		return !ok;
 	return ok;
 }
 
-# <media-condition>: features joined by and/or, with not and parentheses.
+# <media-condition>, <supports-condition>: features joined by and or by
+# or, not both, or one with not before it
 # media: 1 for media features, 0 for @supports conditions
 condition(v: array of ref Tok, env: ref Env, media: int): int
 {
 	v = nows(v);
 	if(len v == 0)
-		return 0;
-	if(v[0].kind == Kident && lower(v[0].s) == "not")
-		return !condition(v[1:], env, media);
-	res := -1;
-	op := "";
-	for(i := 0; i < len v; i++) {
-		t := v[i];
-		r: int;
-		if(t.kind == Kblock && t.s == "(")
-			r = inparens(t.kids, env, media);
-		else if(t.kind == Kfunction && !media && t.s == "selector")
-			r = css->parsesels(css->tostring(t.kids)) != nil;
-		else if(t.kind == Kident && (lower(t.s) == "and" || lower(t.s) == "or")) {
-			op = lower(t.s);
-			continue;
-		} else
-			return 0;
-		if(res < 0)
-			res = r;
-		else if(op == "or")
-			res = res || r;
-		else
-			res = res && r;
+		return Cbad;
+	if(v[0].kind == Kident && lower(v[0].s) == "not") {
+		if(len v != 2)
+			return Cbad;
+		r := term(v[1], env, media);
+		if(r > 1)
+			return r;
+		return !r;
 	}
-	return res > 0;
+	res := term(v[0], env, media);
+	op := "";
+	for(i := 1; res != Cbad && i < len v; i += 2) {
+		if(v[i].kind != Kident || i + 1 == len v)
+			return Cbad;
+		w := lower(v[i].s);
+		if(w != "and" && w != "or" || op != "" && w != op)
+			return Cbad;
+		op = w;
+		r := term(v[i+1], env, media);
+		if(r == Cbad)
+			return Cbad;
+		# (false and what is not known is false, true or it true)
+		if(op == "or") {
+			if(res == 1 || r == 1)
+				res = 1;
+			else if(res == Cunk || r == Cunk)
+				res = Cunk;
+		} else if(res == 0 || r == 0)
+			res = 0;
+		else if(res == Cunk || r == Cunk)
+			res = Cunk;
+	}
+	return res;
+}
+
+term(t: ref Tok, env: ref Env, media: int): int
+{
+	if(t.kind == Kblock && t.s == "(")
+		return inparens(t.kids, env, media);
+	if(t.kind != Kfunction)
+		return Cbad;
+	if(media)
+		return Cunk;
+	x := nows(t.kids);
+	one := "";
+	if(len x == 1 && x[0].kind == Kident)
+		one = lower(x[0].s);
+	case t.s {
+	"selector" =>
+		return selsupported(t.kids);
+	"at-rule" =>
+		if(len x == 1 && x[0].kind == Css->Katkeyword)
+			case lower(x[0].s) {
+			"media" or "supports" or "import" or "layer" or "scope" or "container" or "font-face" or
+			"keyframes" or "-webkit-keyframes" or "namespace" or "property" or "counter-style" or
+			"position-try" or "page" or "font-palette-values" or "font-feature-values" =>
+				return 1;
+			}
+	"font-format" =>
+		case one {
+		"opentype" or "truetype" or "woff" or "woff2" =>
+			return 1;
+		}
+	"font-tech" =>
+		return fonttech(one);
+	}
+	return 0;	# (what is not known here is not supported)
+}
+
+fonttech(s: string): int
+{
+	case s {
+	"features-opentype" or "color-colrv0" or "variations" or "palettes" =>
+		return 1;
+	}
+	return 0;
 }
 
 inparens(v: array of ref Tok, env: ref Env, media: int): int
 {
 	v = nows(v);
+	r := 0;
+	if(media)
+		r = Cunk;
 	if(len v == 0)
-		return 0;
+		return r;
 	# a nested condition?
-	if(v[0].kind == Kblock || (v[0].kind == Kident && lower(v[0].s) == "not") ||
-	   !media && v[0].kind == Kfunction && v[0].s == "selector")
-		return condition(v, env, media);	# ((selector(&)): supports-rule)
+	if(v[0].kind == Kblock || v[0].kind == Kident && lower(v[0].s) == "not" && (len v < 2 || v[1].kind != Kcolon) ||
+	   !media && v[0].kind == Kfunction) {
+		c := condition(v, env, media);
+		if(c != Cbad)
+			return c;
+		if(v[0].kind != Kfunction)
+			return r;
+	}
 	if(!media)
 		return supportsdecl(v);
 	return feature(v, env);
+}
+
+# one complex selector, each part of which is understood: in a list
+# that forgives what is not (:is()) too
+selsupported(v: array of ref Tok): int
+{
+	l := css->parsesels(css->tostring(v));
+	return l != nil && len l == 1 && strictsel(v);
+}
+
+strictsel(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Kfunction && i > 0 && v[i-1].kind == Kcolon)
+			case t.s {
+			"is" or "where" or "not" or "has" or "-webkit-any" =>
+				for(l := splitcommas(t.kids); l != nil; l = tl l)
+					if(css->parsesels(css->tostring(hd l)) == nil || !strictsel(hd l))
+						return 0;
+			}
+		if(t.kind == Kident && i > 1 && v[i-1].kind == Kcolon && v[i-2].kind == Kcolon && prefix(lower(t.s), "-webkit-"))
+			case lower(t.s) {
+			"-webkit-scrollbar" or "-webkit-scrollbar-button" or "-webkit-scrollbar-thumb" or
+			"-webkit-scrollbar-track" or "-webkit-scrollbar-track-piece" or "-webkit-scrollbar-corner" or
+			"-webkit-resizer" or "-webkit-slider-thumb" or "-webkit-slider-runnable-track" or
+			"-webkit-slider-container" or "-webkit-input-placeholder" or "-webkit-file-upload-button" or
+			"-webkit-search-cancel-button" or "-webkit-search-decoration" or "-webkit-details-marker" or
+			"-webkit-inner-spin-button" or "-webkit-outer-spin-button" or "-webkit-meter-bar" or
+			"-webkit-meter-optimum-value" or "-webkit-meter-suboptimum-value" or
+			"-webkit-meter-even-less-good-value" or "-webkit-meter-inner-element" or
+			"-webkit-progress-bar" or "-webkit-progress-value" or "-webkit-progress-inner-element" or
+			"-webkit-calendar-picker-indicator" or "-webkit-datetime-edit" or "-webkit-date-and-time-value" or
+			"-webkit-color-swatch" or "-webkit-color-swatch-wrapper" or "-webkit-media-controls" =>
+				;
+			* =>
+				return 0;
+			}
+	}
+	return 1;
 }
 
 feature(v: array of ref Tok, env: ref Env): int
@@ -4842,7 +4978,7 @@ feature(v: array of ref Tok, env: ref Env): int
 			return cmpfeature(lower(v[0].s), o, v[at+1:], env);
 		if(v[len v-1].kind == Kident)
 			return cmpfeature(lower(v[len v-1].s), flip(o), v[0:st], env);
-		return 0;
+		return Cunk;
 	}
 	if(len ops == 2) {
 		(at2, o2) := hd ops;
@@ -4850,11 +4986,14 @@ feature(v: array of ref Tok, env: ref Env): int
 		st1 := at1 - len o1 + 1;
 		st2 := at2 - len o2 + 1;
 		if(st2 - (at1+1) != 1 || v[at1+1].kind != Kident)
-			return 0;
+			return Cunk;
 		nm := lower(v[at1+1].s);
-		return cmpfeature(nm, flip(o1), v[0:st1], env) && cmpfeature(nm, o2, v[at2+1:], env);
+		(a, b) := (cmpfeature(nm, flip(o1), v[0:st1], env), cmpfeature(nm, o2, v[at2+1:], env));
+		if(a == Cunk || b == Cunk)
+			return Cunk;
+		return a && b;
 	}
-	return 0;
+	return Cunk;
 }
 
 flip(o: string): string
@@ -4874,35 +5013,56 @@ boolfeature(nm: string, env: ref Env): int
 	"color" or "hover" or "pointer" or "any-hover" or "any-pointer" or "width" or "height" or "grid" =>
 		return nm != "grid";
 	"monochrome" or "inverted-colors" or "forced-colors" or "prefers-reduced-motion" or
-	"prefers-reduced-transparency" or "prefers-contrast" =>
+	"prefers-reduced-transparency" or "prefers-reduced-data" or "prefers-contrast" or "color-index" =>
 		return 0;
+	"aspect-ratio" or "device-aspect-ratio" or "device-width" or "device-height" or "orientation" or "resolution" or
+	"prefers-color-scheme" or "color-gamut" or "display-mode" or "update" or "scan" or "overflow-block" or "overflow-inline" =>
+		return nm != "scan";
 	"scripting" =>
 		return env.scripting;
 	}
-	return 0;
+	return Cunk;
 }
 
 cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 {
 	val = nows(val);
 	if(len val == 0)
-		return 0;
+		return Cunk;
+	mctx := ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
+	if(op != "=")
+		case nm {
+		"width" or "height" or "device-width" or "device-height" or "aspect-ratio" or "device-aspect-ratio" or
+		"resolution" or "-webkit-device-pixel-ratio" or "color" or "color-index" or "monochrome" =>
+			;
+		* =>
+			return Cunk;	# not a range
+		}
 	v0 := val[0];
 	case nm {
 	"width" or "height" or "device-width" or "device-height" =>
 		have := real env.width;
 		if(nm == "height" || nm == "device-height")
 			have = real env.height;
-		(ok, l) := length(val, ref Ctx(16.0*env.dpr, 16.0*env.dpr, 19.2*env.dpr, env, 0, nil, 400, 0, 1.0, 0, nil));
-		if(!ok || l.kind != Lpx)
-			return 0;
+		(ok, l) := length(val, mctx);
+		if(!ok || l.kind != Lpx || l.pct != 0.0)
+			return Cunk;
 		return cmp(have, op, l.px);
 	"aspect-ratio" or "device-aspect-ratio" =>
-		if(len val < 1 || v0.kind != Knumber)
-			return 0;
-		r := v0.n;
-		if(len val >= 3 && val[1].kind == Kdelim && val[1].s == "/" && val[2].kind == Knumber && val[2].n != 0.0)
-			r = v0.n / val[2].n;
+		(ok, r) := number(val[0:1], mctx);
+		d := 1.0;
+		if(ok && len val == 3 && val[1].kind == Kdelim && val[1].s == "/")
+			(ok, d) = number(val[2:3], mctx);
+		else if(len val != 1)
+			ok = 0;
+		if(!ok || r < 0.0 || d < 0.0)
+			return Cunk;
+		if(d == 0.0) {	# infinite; 0/0 no ratio that any is less or more than, as Chromium has it
+			if(r == 0.0)
+				return op == "<=" || op == "<";
+			return op == "<" || op == "<=";
+		}
+		r /= d;
 		return cmp(real env.width / real env.height, op, r);
 	"orientation" =>
 		o := "landscape";
@@ -4923,26 +5083,29 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 	"pointer" or "any-pointer" =>
 		return v0.kind == Kident && lower(v0.s) == "fine";
 	"resolution" or "min-resolution" or "max-resolution" =>
-		dppx := 1.0;
-		case v0.kind {
-		Kdimension =>
-			case v0.s {
-			"dppx" or "x" => dppx = v0.n;
-			"dpi" => dppx = v0.n / 96.0;
-			"dpcm" => dppx = v0.n * 2.54 / 96.0;
-			}
-		* =>
-			return 0;
-		}
+		(ok, dppx) := dppxof(val[0]);
+		if(!ok || len val != 1)
+			return Cunk;
 		return cmp(env.dpr, op, dppx);
 	"-webkit-device-pixel-ratio" or "-webkit-min-device-pixel-ratio" or "-webkit-max-device-pixel-ratio" =>
 		if(v0.kind != Knumber)
-			return 0;
+			return Cunk;
 		return cmp(env.dpr, op, v0.n);
-	"color" =>
-		return v0.kind == Knumber && cmp(8.0, op, v0.n);
+	"color" or "color-index" or "monochrome" or "grid" =>
+		(ok, n) := number(val, mctx);
+		if(!ok || nm == "grid" && n != 0.0 && n != 1.0)
+			return Cunk;
+		have := 0.0;
+		if(nm == "color")
+			have = 8.0;
+		return cmp(have, op, n);
 	"color-gamut" =>
-		return v0.kind == Kident && lower(v0.s) == "srgb";
+		if(v0.kind == Kident)
+			case lower(v0.s) {
+			"srgb" => return 1;
+			"p3" or "rec2020" => return 0;
+			}
+		return Cunk;
 	"display-mode" =>
 		return v0.kind == Kident && lower(v0.s) == "browser";
 	"scripting" =>
@@ -4951,10 +5114,64 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		return v0.kind == Kident && lower(v0.s) == "none";
 	"update" =>
 		return v0.kind == Kident && lower(v0.s) == "fast";
-	"grid" or "monochrome" =>
-		return v0.kind == Knumber && cmp(0.0, op, v0.n);
+	"overflow-block" or "overflow-inline" =>
+		return v0.kind == Kident && lower(v0.s) == "scroll";
 	}
-	return 0;
+	return Cunk;
+}
+
+# a resolution in dots to the px, a calculation of them too
+dppxof(t: ref Tok): (int, real)
+{
+	case t.kind {
+	Kdimension =>
+		case lower(t.s) {
+		"dppx" or "x" =>	return (1, t.n);
+		"dpi" =>	return (1, t.n / 96.0);
+		"dpcm" =>	return (1, t.n * 2.54 / 96.0);
+		}
+	Kfunction or Kblock =>
+		if(t.kind == Kfunction && t.s == "sign") {
+			# of a length: em and rem are the initial 16px
+			e := lastenv;
+			if(e == nil)
+				e = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+			(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, t.kids)}, ref Ctx(16.0, 16.0, 19.2, e, 0, nil, 400, 0, 1.0, 0, nil));
+			if(!ok || l.kind != Lpx || l.pct != 0.0)
+				return (0, 0.0);	# (a percentage is of nothing here)
+			if(l.px > 0.0)
+				return (1, 1.0);
+			if(l.px < 0.0)
+				return (1, -1.0);
+			return (1, 0.0);
+		}
+		if(t.kind == Kfunction && t.s != "calc")
+			return (0, 0.0);
+		v := nows(t.kids);
+		if(len v == 0 || len v % 2 == 0)
+			return (0, 0.0);
+		(ok, r) := dppxof(v[0]);
+		if(!ok && v[0].kind == Knumber)
+			(ok, r) = (1, v[0].n);
+		for(i := 1; ok && i < len v; i += 2) {
+			b: real;
+			(ok, b) = dppxof(v[i+1]);
+			if(!ok && v[i+1].kind == Knumber)
+				(ok, b) = (1, v[i+1].n);
+			case v[i].s {
+			"+" =>	r += b;
+			"-" =>	r -= b;
+			"*" =>	r *= b;
+			"/" =>
+				if(b == 0.0)
+					return (0, 0.0);
+				r /= b;
+			* =>	ok = 0;
+			}
+		}
+		return (ok, r);
+	}
+	return (0, 0.0);
 }
 
 cmp(have: real, op: string, want: real): int
@@ -4997,7 +5214,7 @@ nows1(v: array of ref Tok): array of ref Tok
 
 supports(cond: array of ref Tok): int
 {
-	return condition(cond, nil, 0);
+	return condition(cond, nil, 0) == 1;
 }
 
 anyvar(v: array of ref Tok): int
@@ -5586,7 +5803,8 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5814,6 +6032,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 		init();
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+	metadark = metascheme(d, env);
 	# the index reflects the media queries of one environment: this
 	# document's, not the last one computed (two pages at two widths)
 	if(s.idx == nil || !sameenv(s.idx.env, env)) {
@@ -5927,6 +6146,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		init();
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+	metadark = metascheme(d, env);
 	root := d.root();
 	if(prev == nil || d.nchanged < 0 || root == 0 || s.idx == nil || !sameenv(s.idx.env, env) ||
 	   s.idx.hashas == 2 || root >= len prev.st || prev.st[root] == nil)
@@ -6999,8 +7219,14 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				return x.st;
 			}
 	}
+	late: list of ref Entry;
+	cqused = 0;
 	for(cl := matched; cl != nil; cl = tl cl) {
 		e := hd cl;
+		if(e.cq != nil && e.sel.pseudo != nil) {
+			late = e :: late;	# its container may be the element, whose style is to come
+			continue;
+		}
 		for(k := 0; k < len e.decls; k++) {
 			md := ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e));
 			if(e.sel.pseudo != nil)
@@ -7054,6 +7280,16 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		}
 		st = cascade(sortmd(mds, nmd), parent, ctx);
 	}
+	if(late != nil) {
+		if(c != nil && n < len c.st)
+			c.st[n] = st;
+		for(; late != nil; late = tl late) {
+			e := hd late;
+			if(cqmatch(m, n, e.cq, 1))
+				for(k := 0; k < len e.decls; k++)
+					pse = (e.sel.pseudo, ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e))) :: pse;
+		}
+	}
 	# the box it is in: past display: contents ancestors, whose boxes
 	# are their children's (BBC's grid items under two of them)
 	bp := parent;
@@ -7063,7 +7299,24 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		if(p != 0)
 			bp = c.st[p];
 	}
+	if(st.flog != 0) {
+		# by the containing block's direction, not an inline parent's
+		# (logical-values-float-clear-reftest)
+		cb := bp;
+		for(p := parentel(d, n); p != 0 && (s := c.st[p]) != nil && (s.display == Dcontents || s.display == Dinline); )
+			if((p = parentel(d, p)) != 0 && c.st[p] != nil)
+				cb = c.st[p];
+		if(cb != nil && cb.dirrtl) {
+			if(st.flog & 1)
+				st.float = Fleft + Fright - st.float;
+			if(st.flog & 2)
+				st.clear = Cleft + Cright - st.clear;
+		}
+		st.flog = 0;
+	}
 	fixup(st, parent, bp, d, n);
+	anchored(st, mds, nmd, idx, parent, bp, ctx, d, n);
+	anchidx = idx;
 	vpse: list of (string, ref Md);	# its highlights' rules, visited
 	if(vislink || parent != nil && parent.vis != nil) {
 		# its visited state: its rules matched again with the link
@@ -7082,6 +7335,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		for(vl := vm; vl != nil; vl = tl vl) {
 			e := hd vl;
 			nm := e.sel.pseudo;
+			if(nm != nil && e.cq != nil && !cqmatch(m, n, e.cq, 1))
+				continue;
 			if(nm == "selection" || nm == "target-text" || prefix(nm, "highlight("))
 				for(vk := 0; vk < len e.decls; vk++)
 					vpse = (nm, ref Md(tierof(e.tier, e.decls[vk].important, unlayered), e.sel.spec, e.order<<10 | (vk & 1023), e.decls[vk], proxof(e))) :: vpse;
@@ -7119,6 +7374,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	if(pse != nil) {
 		psnode = n;
+		if(c != nil && n < len c.st)
+			c.st[n] = st;	# (their container may be the element)
 		st.selst = highlight(pse, "selection", st, st.selst, ctx);
 		st.hls = highlights(pse, st, ctx);
 	}
@@ -7228,7 +7485,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		}
 	}
 	(attrdoc, attrnode) = (oad, oan);
-	if(key != nil)
+	if(key != nil && !cqused)	# (a container's length is that container's: container-units-sharing-via-rule-node)
 		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n], c.dcontent[n], c.dbefore[n], c.dafter[n], c.sbutton[n], c.dfline[n], c.dfletter[n], c.colmarker[n])) :: share[slot];
 	return st;
 }
@@ -7456,7 +7713,9 @@ highlight(pse: list of (string, ref Md), name: string, st, hp: ref St, ctx: ref 
 	(par.color, par.textshadows) = (Ccurrent, nil);
 	if(hp != nil)
 		(par.color, par.textshadows) = (hp.color, hp.textshadows);
+	cqself = 1;
 	s := cascade(sortmd(mds, n), par, ctx);
+	cqself = 0;
 	if(hp != nil)
 		s.hlpair = hp.hlpair;
 	given := array[len hlprops] of {* => 0};
@@ -7575,12 +7834,18 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 		}
 	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
+	cqself = 1;
 	st := cascade(sortmd(mds, n), parent, ctx);
+	cqself = 0;
+	if(name == "marker" || name == "before::marker" || name == "after::marker")
+		st.ancname = nil;	# not a property of its (anchor-position-multicol-011)
 	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "file-selector-button" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
 		return nil;	# content: normal/none generates no box
 	if(st.display == Dnone && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
 		return nil;	# not generated: its counters do not count either
 	fixup(st, parent, bp, nil, 0);
+	if(anchidx != nil)
+		anchored(st, mds, n, anchidx, parent, bp, ctx, nil, 0);
 	return st;
 }
 
@@ -7647,9 +7912,9 @@ trybucket(m: ref M, l: list of ref Entry, key: string, n: int, filter: array of 
 		if(e.anc != nil && !bloomok(filter, e.anc))
 			continue;
 		if(e.scope != nil) {
-			if((ne := applies(m, e, n, n)) != nil && (e.cq == nil || cqmatch(m, n, e.cq)))
+			if((ne := applies(m, e, n, n)) != nil && (e.cq == nil || e.sel.pseudo != nil || cqmatch(m, n, e.cq, 0)))
 				r = ne :: r;
-		} else if(matchsel(m, e.sel, n) && (e.cq == nil || cqmatch(m, n, e.cq)))
+		} else if(matchsel(m, e.sel, n) && (e.cq == nil || e.sel.pseudo != nil || cqmatch(m, n, e.cq, 0)))
 			r = e :: r;
 	}
 	return r;
@@ -8112,6 +8377,8 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		pfs = parent.fontsize;
 	# color-scheme, before any colour, a registered custom property's too: light-dark() is resolved with the
 	# element's own (Color Adjust 1 §2.1), not the page's
+	if(parent == nil)
+		st.dark = metadark;
 	for(i := 0; i < len mds; i++)
 		if(mds[i].decl.name == "color-scheme")
 			st.dark = schemeof(mds[i].decl.val, parent, ctx.env);
@@ -8859,6 +9126,12 @@ hascurrent(v: array of ref Tok): int
 # parent, unless parent is display: contents.
 fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 {
+	if(st.flog != 0 && boxparent != nil && boxparent.dirrtl) {
+		if(st.flog & 1)
+			st.float = Fleft + Fright - st.float;
+		if(st.flog & 2)
+			st.clear = Cleft + Cright - st.clear;
+	}
 	settransform(st);
 	for(cl := st.colexprs; cl != nil; cl = tl cl) {
 		mixcur = st.color;
@@ -10209,6 +10482,8 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 {
 	args := splitcommas(t.kids);
 	case t.s {
+	"anchor" or "anchor-size" =>
+		return anchorfn(t, args, ctx);
 	"sibling-index" or "sibling-count" =>
 		# where the element is among its parent's elements, from 1; how
 		# many they are (Values 5 §8.1)
@@ -10217,7 +10492,7 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 		(idx, cnt) := (1, 0);
 		p := parentel(docsib, sibnode);
 		if(p == 0)
-			return ref Expr('k', 1.0, 0.0, nil);
+			return ref Expr('k', 1.0, 0.0, nil, nil);
 		for(c := docsib.nodes[p].first; c != 0; c = docsib.nodes[c].next)
 			if(docsib.nodes[c].kind == Dom->Element) {
 				cnt++;
@@ -10226,7 +10501,7 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 			}
 		if(t.s == "sibling-count")
 			idx = cnt;
-		return ref Expr('k', real idx, 0.0, nil);
+		return ref Expr('k', real idx, 0.0, nil, nil);
 	"calc" or "-webkit-calc" =>
 		if(len args != 1)
 			return nil;
@@ -10242,7 +10517,7 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 			op = 'M';
 		if(!sametype(kids))
 			return nil;	# a number beside a length (max-unitless-zero-invalid: min(0, 100%))
-		return ref Expr(op, 0.0, 0.0, kids);
+		return ref Expr(op, 0.0, 0.0, kids, nil);
 	"clamp" =>
 		if(len args != 3)
 			return nil;
@@ -10254,7 +10529,7 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 		}
 		if(!sametype(kids))
 			return nil;
-		return ref Expr('c', 0.0, 0.0, kids);
+		return ref Expr('c', 0.0, 0.0, kids, nil);
 	"round" =>
 		# round([nearest | up | down | to-zero]?, A, B?) (Values 4 §10.6)
 		strat := 0.0;
@@ -10274,12 +10549,12 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 		if(args == nil || len args > 2)
 			return nil;
 		a := sum(nows(hd args), ctx);
-		b := ref Expr('k', 1.0, 0.0, nil);
+		b := ref Expr('k', 1.0, 0.0, nil, nil);
 		if(tl args != nil)
 			b = sum(nows(hd tl args), ctx);
 		if(a == nil || b == nil || !sametype(array[] of {a, b}))
 			return nil;
-		return ref Expr('r', strat, 0.0, array[] of {a, b});
+		return ref Expr('r', strat, 0.0, array[] of {a, b}, nil);
 	"mod" or "rem" =>
 		if(len args != 2)
 			return nil;
@@ -10290,14 +10565,14 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 		op := 'o';
 		if(t.s == "rem")
 			op = 'e';
-		return ref Expr(op, 0.0, 0.0, array[] of {a, b});
+		return ref Expr(op, 0.0, 0.0, array[] of {a, b}, nil);
 	"abs" or "sign" =>
 		if(len args != 1 || (a := sum(nows(hd args), ctx)) == nil)
 			return nil;
 		op := 'a';
 		if(t.s == "sign")
 			op = 's';
-		return ref Expr(op, 0.0, 0.0, array[] of {a});
+		return ref Expr(op, 0.0, 0.0, array[] of {a}, nil);
 	}
 	for(f := 0; f < len mathfns; f++)
 		if(mathfns[f] == t.s)
@@ -10336,16 +10611,605 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 				return nil;
 		}
 	}
-	return ref Expr('f', real f, 0.0, kids);
+	return ref Expr('f', real f, 0.0, kids, nil);
 }
 
+# ---- anchor positioning (Anchor Position 1) ----
+
+anchidx: ref Index;	# the rules of the element being styled, for its pseudo-elements
+anchorok := 0;	# the declaration being read may use anchor-size() (1), and anchor() too (2)
+
+# anchor(<name>? && <side>, <fallback>?) and anchor-size([<name> ||
+# <size>]?, <fallback>?)
+anchorfn(t: ref Tok, args: list of array of ref Tok, ctx: ref Ctx): ref Expr
+{
+	size := t.s == "anchor-size";
+	if(anchorok == 0 || !size && anchorok != 2 || len args > 2)
+		return nil;
+	(name, side) := ("", -1);
+	x: array of ref Tok;
+	if(args != nil)
+		x = nows(hd args);
+	for(i := 0; i < len x; i++) {
+		if(x[i].kind == Kident && prefix(x[i].s, "--")) {
+			if(name != "")
+				return nil;
+			name = x[i].s;
+			continue;
+		}
+		if(side >= 0)
+			return nil;
+		if(size)
+			side = sizeword(x[i]);
+		else
+			side = sideword(x[i], ctx);
+		if(side < 0)
+			return nil;
+	}
+	if(side < 0) {
+		if(!size || len args > 1 && len x == 0)
+			if(!size)
+				return nil;
+		side = AZauto;
+	}
+	kids: array of ref Expr;
+	if(len args == 2) {
+		f := sum(nows(hd tl args), ctx);
+		if(f == nil || (ty := exprtype(f)) == 1 && !(f.op == 'k' && f.px == 0.0) || ty > 1)
+			return nil;
+		kids = array[] of {f};
+	} else if(size && len x == 0 && args != nil && len hd args > 0)
+		return nil;
+	op := 'A';
+	if(size)
+		op = 'Z';
+	e := ref Expr(op, 0.0, real side, kids, nil);
+	e.s = name;
+	return e;
+}
+
+sideword(t: ref Tok, ctx: ref Ctx): int
+{
+	case t.kind {
+	Kpercent =>
+		return 1000 + int t.n;
+	Kfunction =>
+		e := calcexpr1(t, ctx);
+		if(e == nil)
+			return -1;
+		(ok, p, pc) := fold(e);
+		if(!ok || p != 0.0)
+			return -1;
+		return 1000 + int pc;
+	Kident =>
+		case lower(t.s) {
+		"left" => return ASleft;
+		"right" => return ASright;
+		"top" => return AStop;
+		"bottom" => return ASbottom;
+		"start" => return ASstart;
+		"end" => return ASend;
+		"self-start" => return ASsstart;
+		"self-end" => return ASsend;
+		"inside" => return ASinside;
+		"outside" => return ASoutside;
+		"center" => return 1050;
+		}
+	}
+	return -1;
+}
+
+sizeword(t: ref Tok): int
+{
+	if(t.kind == Kident)
+		case lower(t.s) {
+		"width" => return AZwidth;
+		"height" => return AZheight;
+		"block" => return AZblock;
+		"inline" => return AZinline;
+		"self-block" => return AZsblock;
+		"self-inline" => return AZsinline;
+		}
+	return -1;
+}
+
+hasanchorfn(e: ref Expr): int
+{
+	if(e == nil)
+		return 0;
+	if(e.op == 'A' || e.op == 'Z')
+		return 1;
+	for(i := 0; i < len e.kids; i++)
+		if(hasanchorfn(e.kids[i]))
+			return 1;
+	return 0;
+}
+
+flipside(e: ref Expr, how: int): ref Expr
+{
+	if(!hasanchorfn(e))
+		return e;
+	kids: array of ref Expr;
+	if(e.kids != nil) {
+		kids = array[len e.kids] of ref Expr;
+		for(i := 0; i < len kids; i++)
+			kids[i] = flipside(e.kids[i], how);
+	}
+	pc := e.pct;
+	if(e.op == 'A' && how == 1) {
+		case int pc {
+		ASleft => pc = real ASright;
+		ASright => pc = real ASleft;
+		AStop => pc = real ASbottom;
+		ASbottom => pc = real AStop;
+		ASstart => pc = real ASend;
+		ASend => pc = real ASstart;
+		ASsstart => pc = real ASsend;
+		ASsend => pc = real ASsstart;
+		* =>
+			if(pc >= 500.0)
+				pc = 2100.0 - pc;
+		}
+	} else if(e.op == 'A')
+		case int pc {
+		ASleft => pc = real AStop;
+		ASright => pc = real ASbottom;
+		AStop => pc = real ASleft;
+		ASbottom => pc = real ASright;
+		}
+	else if(e.op == 'Z' && how == 2)
+		case int pc {
+		AZwidth => pc = real AZheight;
+		AZheight => pc = real AZwidth;
+		AZblock => pc = real AZinline;
+		AZinline => pc = real AZblock;
+		AZsblock => pc = real AZsinline;
+		AZsinline => pc = real AZsblock;
+		}
+	n := ref *e;
+	(n.pct, n.kids) = (pc, kids);
+	return n;
+}
+
+flipl(l: Len, how: int): Len
+{
+	if(l.e != nil)
+		l.e = flipside(l.e, how);
+	return l;
+}
+
+flipal(a: int): int
+{
+	case a {
+	ALstart => return ALend;
+	ALend => return ALstart;
+	ALleft => return ALright;
+	ALright => return ALleft;
+	ALflowstart => return ALflowend;
+	ALflowend => return ALflowstart;
+	}
+	return a;
+}
+
+fliptracks(a: int): int
+{
+	t := a & ~(PAstart|PAend);
+	if(a & PAstart)
+		t |= PAend;
+	if(a & PAend)
+		t |= PAstart;
+	return t;
+}
+
+isxaxis(a, v: int): int
+{
+	case a & 7 {
+	PAx => return 1;
+	PAinline => return !v;
+	PAblock => return v;
+	}
+	return 0;
+}
+
+# a <try-tactic> done to a style
+flipstyle(s: ref St, tac: string)
+{
+	v := s.wmode != WMhtb;
+	case tac {
+	"flip-block" =>
+		if(v)
+			tac = "flip-x";
+		else
+			tac = "flip-y";
+	"flip-inline" =>
+		if(v)
+			tac = "flip-y";
+		else
+			tac = "flip-x";
+	}
+	(a, b) := (s.posarea & 255, s.posarea >> 8);
+	case tac {
+	"flip-y" =>
+		(s.top, s.bottom) = (flipl(s.bottom, 1), flipl(s.top, 1));
+		(s.mt, s.mb) = (s.mb, s.mt);
+		if(v)
+			s.justifyself = flipal(s.justifyself);
+		else
+			s.alignself = flipal(s.alignself);
+		if(s.posarea)
+			if(isxaxis(a, v))
+				b = fliptracks(b);
+			else
+				a = fliptracks(a);
+	"flip-x" =>
+		(s.left, s.right) = (flipl(s.right, 1), flipl(s.left, 1));
+		(s.ml, s.mr) = (s.mr, s.ml);
+		if(v)
+			s.alignself = flipal(s.alignself);
+		else
+			s.justifyself = flipal(s.justifyself);
+		if(s.posarea)
+			if(isxaxis(a, v))
+				a = fliptracks(a);
+			else
+				b = fliptracks(b);
+	"flip-start" =>
+		# the block and inline axes exchanged, start for start
+		(nt, nr, nb, nl) := (s.left, s.bottom, s.right, s.top);
+		(mt, mr, mb, ml) := (s.ml, s.mb, s.mr, s.mt);
+		if((s.wmode == WMvrl || s.wmode == WMsrl) != s.dirrtl) {
+			(nt, nr, nb, nl) = (s.right, s.top, s.left, s.bottom);
+			(mt, mr, mb, ml) = (s.mr, s.mt, s.ml, s.mb);
+			(nt, nr, nb, nl) = (flipl(nt, 1), flipl(nr, 1), flipl(nb, 1), flipl(nl, 1));
+			(a, b) = (diagtracks(a), diagtracks(b));
+		}
+		(s.top, s.right, s.bottom, s.left) = (flipl(nt, 2), flipl(nr, 2), flipl(nb, 2), flipl(nl, 2));
+		(s.mt, s.mr, s.mb, s.ml) = (mt, mr, mb, ml);
+		(s.width, s.height) = (flipl(s.height, 2), flipl(s.width, 2));
+		(s.minwidth, s.minheight) = (flipl(s.minheight, 2), flipl(s.minwidth, 2));
+		(s.maxwidth, s.maxheight) = (flipl(s.maxheight, 2), flipl(s.maxwidth, 2));
+		(s.alignself, s.justifyself) = (s.justifyself, s.alignself);
+		sf := s.safe;
+		s.safe = sf & ~(16r4 | 16r8 | 16r40 | 16r80 | 16r400 | 16r800);
+		s.safe |= (sf & 16r444) << 1 | (sf & 16r888) >> 1;
+		(a, b) = (swapaxis(b), swapaxis(a));
+		if((a & 7) == PAx || (a & 7) == PAinline || (b & 7) == PAy || (b & 7) == PAblock)
+			(a, b) = (b, a);
+	}
+	if(s.posarea)
+		s.posarea = a | b << 8;
+}
+
+# a physical axis' tracks under a flip across the other diagonal
+diagtracks(a: int): int
+{
+	if((a & 7) == PAx || (a & 7) == PAy)
+		if((a & 24) == PAphys)
+			return fliptracks(a);
+	return a;
+}
+
+swapaxis(a: int): int
+{
+	ax := a & 7;
+	case ax {
+	PAx => ax = PAy;
+	PAy => ax = PAx;
+	PAblock => ax = PAinline;
+	PAinline => ax = PAblock;
+	}
+	return a & ~7 | ax;
+}
+
+# a <position-area> keyword's bits, -1 if it is none
+areaword(s: string): int
+{
+	r := 0;
+	if(prefix(s, "span-")) {
+		if(s == "span-all")
+			return PAany | PAstart|PAmid|PAend;
+		r = PAmid;
+		s = s[5:];
+	}
+	if(s == "center" && r == 0)
+		return PAany | PAmid;
+	if(prefix(s, "self-")) {
+		r |= PAself;
+		s = s[5:];
+	}
+	ax := PAany;
+	if(len s > 2 && s[1] == '-' && (s[0] == 'x' || s[0] == 'y')) {
+		ax = PAx;
+		if(s[0] == 'y')
+			ax = PAy;
+		s = s[2:];
+	} else if(prefix(s, "block-")) {
+		ax = PAblock;
+		s = s[6:];
+	} else if(prefix(s, "inline-")) {
+		ax = PAinline;
+		s = s[7:];
+	}
+	if(prefix(s, "self-") && !(r & PAself)) {
+		r |= PAself;
+		s = s[5:];
+	}
+	case s {
+	"start" =>	r |= ax | PAstart;
+	"end" =>	r |= ax | PAend;
+	* =>
+		if(ax != PAany || r & PAself)
+			return -1;
+		case s {
+		"left" =>	r |= PAx | PAstart;
+		"right" =>	r |= PAx | PAend;
+		"top" =>	r |= PAy | PAstart;
+		"bottom" =>	r |= PAy | PAend;
+		* =>	return -1;
+		}
+		return r;
+	}
+	if(!(r & PAself))
+		r |= PAcb;
+	return r;
+}
+
+positionarea(v: array of ref Tok): int
+{
+	x := nows(v);
+	if(len x < 1 || len x > 2)
+		return -1;
+	for(i := 0; i < len x; i++)
+		if(x[i].kind != Kident)
+			return -1;
+	a := areaword(lower(x[0].s));
+	if(len x == 1 && lower(x[0].s) == "none")
+		return 0;
+	if(a < 0)
+		return -1;
+	b := a;
+	amb := (a & 7) == PAany;
+	if(len x == 2) {
+		b = areaword(lower(x[1].s));
+		if(b < 0)
+			return -1;
+	} else if(!amb)
+		b = PAany | PAstart|PAmid|PAend;	# the other axis: all of it
+	(aa, ba) := (a & 7, b & 7);
+	neither := PAstart|PAmid|PAend;	# (center and span-all go with any axis; start and end with each other)
+	anya := aa == PAany && ((a & 224) == PAmid || (a & 224) == neither);
+	anyb := ba == PAany && ((b & 224) == PAmid || (b & 224) == neither);
+	if(aa == PAany && ba != PAany && !anya || ba == PAany && aa != PAany && !anyb)
+		return -1;
+	if(aa != PAany && ba != PAany && (aa == ba || (aa <= PAy) != (ba <= PAy)))
+		return -1;
+	if(aa == PAx || aa == PAinline || ba == PAy || ba == PAblock)
+		(a, b, aa, ba) = (b, a, ba, aa);
+	if(aa == PAany && ba == PAany)
+		(a, b) = (a | PAblock, b | PAinline);
+	else if(aa == PAany)
+		a |= PAy + (ba - PAx) / 2;
+	else if(ba == PAany)
+		b |= PAx + 3 * (aa - PAy);
+	return a | b << 8;
+}
+
+# the styles of st's position-try-fallbacks
+trystyles(st: ref St, mds: list of ref Md, nmd: int, idx: ref Index, parent, bp: ref St, ctx: ref Ctx, d: ref Doc, n: int): array of ref St
+{
+	r: list of ref St;
+	for(l := st.tryf; l != nil; l = tl l) {
+		x := hd l;
+		(ml, nm) := (mds, nmd);
+		tacs: list of string;
+		missing := 0;
+		area := 0;
+		for(i := 0; i < len x; i++) {
+			w := x[i].s;
+			if(prefix(w, "--")) {
+				for(tl0 := idx.tryrules; tl0 != nil; tl0 = tl tl0)
+					if((hd tl0).t0 == w)
+						break;
+				if(tl0 == nil) {
+					missing = 1;
+					break;
+				}
+				dl := (hd tl0).t1;
+				for(k := 0; k < len dl; k++)
+					if(!dl[k].important) {
+						ml = ref Md(398, 0, k, dl[k], 0) :: ml;
+						nm++;
+					}
+			} else if(prefix(lower(w), "flip-"))
+				tacs = lower(w) :: tacs;
+			else
+				area = 1;
+		}
+		if(missing)
+			continue;
+		if(area) {
+			ml = ref Md(398, 0, 0, ref Decl("position-area", x, 0), 0) :: ml;
+			nm++;
+		}
+		t := cascade(sortmd(ml, nm), parent, ctx);
+		fixup(t, parent, bp, d, n);
+		ord: list of string;
+		for(; tacs != nil; tacs = tl tacs)
+			ord = hd tacs :: ord;
+		for(; ord != nil; ord = tl ord)
+			flipstyle(t, hd ord);
+		t.tries = nil;
+		anchbits(t);
+		r = t :: r;
+	}
+	a := array[len r] of ref St;
+	for(i := len a - 1; i >= 0; i--) {
+		a[i] = hd r;
+		r = tl r;
+	}
+	return a;
+}
+
+# what of anchor positioning a style asks for; for a box that is not
+# positioned, which has none of it, what is left without it
+anchbits(st: ref St)
+{
+	st.anch = 0;
+	abs := st.position == Pabsolute || st.position == Pfixed;
+	if(!abs) {
+		if(st.alignself == ALanchor)
+			st.alignself = ALcenter;	# (anchor-center in every other layout: center)
+		if(st.justifyself == ALanchor)
+			st.justifyself = ALcenter;
+	}
+	fns := 0;
+	a := array[] of {st.top, st.right, st.bottom, st.left, st.width, st.height, st.minwidth, st.minheight,
+		st.maxwidth, st.maxheight, st.mt, st.mr, st.mb, st.ml};
+	for(i := 0; i < len a; i++)
+		if(a[i].kind == Lcalc && hasanchorfn(a[i].e)) {
+			fns = 1;
+			if(!abs) {
+				e := noanchor(a[i].e);
+				if(e != nil)
+					a[i].e = e;
+				else if(i < 8)
+					a[i] = kw(Lauto);
+				else if(i < 10)
+					a[i] = initial.maxwidth;
+				else
+					a[i] = px(0.0);
+			}
+		}
+	if(!abs) {
+		if(fns) {
+			(st.top, st.right, st.bottom, st.left) = (a[0], a[1], a[2], a[3]);
+			(st.width, st.height, st.minwidth, st.minheight) = (a[4], a[5], a[6], a[7]);
+			(st.maxwidth, st.maxheight) = (a[8], a[9]);
+			(st.mt, st.mr, st.mb, st.ml) = (a[10], a[11], a[12], a[13]);
+		}
+		return;
+	}
+	if(fns)
+		st.anch |= ANfn;
+	if(st.posarea)
+		st.anch |= ANarea;
+	if(st.alignself == ALanchor || st.justifyself == ALanchor)
+		st.anch |= ANcenter;
+	if(st.tries != nil)
+		st.anch |= ANtry;
+	if(st.posvis || st.posanchor != nil)
+		st.anch |= ANvis;
+}
+
+# e as it is with no anchor there is: the fallbacks; nil if one has none
+noanchor(e: ref Expr): ref Expr
+{
+	if(e.op == 'A' || e.op == 'Z') {
+		if(e.kids == nil)
+			return nil;
+		return noanchor(e.kids[0]);
+	}
+	if(!hasanchorfn(e))
+		return e;
+	n := ref *e;
+	n.kids = array[len e.kids] of ref Expr;
+	for(i := 0; i < len e.kids; i++)
+		if((n.kids[i] = noanchor(e.kids[i])) == nil)
+			return nil;
+	return n;
+}
+
+# the anchor positioning of an element's or a pseudo-element's style,
+# once it has its fallbacks
+anchored(st: ref St, mds: list of ref Md, nmd: int, idx: ref Index, parent, bp: ref St, ctx: ref Ctx, d: ref Doc, n: int)
+{
+	if(st.tryf != nil && (st.position == Pabsolute || st.position == Pfixed))
+		st.tries = trystyles(st, mds, nmd, idx, parent, bp, ctx, d, n);
+	anchbits(st);
+}
+
+# @position-try --name { ... }: what it may set (Anchor Position 1 §6.3)
+postry(prelude, blk: array of ref Tok): (string, array of ref Decl)
+{
+	p := trim(prelude);
+	if(len p != 1 || p[0].kind != Kident || !prefix(p[0].s, "--"))
+		return (nil, nil);
+	l := css->parsedecls(css->tostring(blk));
+	r := array[len l] of ref Decl;
+	n := 0;
+	for(i := 0; i < len l; i++) {
+		nm := l[i].name;
+		case nm {
+		"top" or "right" or "bottom" or "left" or "width" or "height" or "min-width" or "min-height" or
+		"max-width" or "max-height" or "block-size" or "inline-size" or "min-block-size" or
+		"min-inline-size" or "max-block-size" or "max-inline-size" or "align-self" or "justify-self" or
+		"place-self" or "position-anchor" or "position-area" =>
+			;
+		* =>
+			if(!prefix(nm, "inset") && !prefix(nm, "margin") && !prefix(nm, "--"))
+				continue;
+		}
+		if(!l[i].important)
+			r[n++] = l[i];
+	}
+	return (p[0].s, r[0:n]);
+}
+
+# a comma list of dashed identifiers, or none (nil), or all ("*");
+# ok is 0 for anything else
+dashedlist(v: array of ref Tok, all: int): (int, list of string)
+{
+	r: list of string;
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		x := nows(hd l);
+		if(len x != 1 || x[0].kind != Kident)
+			return (0, nil);
+		if(prefix(x[0].s, "--")) {
+			r = x[0].s :: r;
+			continue;
+		}
+		if(tl l != nil || r != nil)
+			return (0, nil);
+		w := lower(x[0].s);
+		if(w == "none")
+			return (1, nil);
+		if(w == "all" && all)
+			return (1, "*" :: nil);
+		return (0, nil);
+	}
+	return (r != nil, r);
+}
+
+# whether x is one of position-try-fallbacks'
+tryok(x: array of ref Tok): int
+{
+	if(len x == 0)
+		return 0;
+	(names, tacs, seen) := (0, 0, "");
+	for(i := 0; i < len x; i++) {
+		if(x[i].kind != Kident)
+			return 0;
+		w := x[i].s;
+		if(prefix(w, "--"))
+			names++;
+		else case lower(w) {
+		"flip-block" or "flip-inline" or "flip-start" or "flip-x" or "flip-y" =>
+			tacs++;
+		}
+	}
+	if(names > 1 || names + tacs != 0 && names + tacs != len x)
+		return 0;
+	if(names + tacs == 0)
+		return positionarea(x) > 0;
+	return 1;
+}
 # whether an expression is a number (1), a length or percentage (0), an
 # angle (2), a time (3), or cannot be told (-1)
 exprtype(e: ref Expr): int
 {
 	case e.op {
 	'k' => return 1;
-	'n' => return 0;
+	'n' or 'A' or 'Z' => return 0;
 	'+' or '-' or 'm' or 'M' or 'c' =>
 		if(len e.kids == 0)
 			return -1;
@@ -10425,7 +11289,7 @@ sum(v: array of ref Tok, ctx: ref Ctx): ref Expr
 			if(e == nil)
 				e = p;
 			else
-				e = ref Expr(op, 0.0, 0.0, array[] of {e, p});
+				e = ref Expr(op, 0.0, 0.0, array[] of {e, p}, nil);
 			if(i < len v)
 				op = v[i].s[0];
 			st = i+1;
@@ -10444,7 +11308,7 @@ product(v: array of ref Tok, ctx: ref Ctx): ref Expr
 		r := operand(v[i+1], ctx);
 		if(r == nil)
 			return nil;
-		e = ref Expr(v[i].s[0], 0.0, 0.0, array[] of {e, r});
+		e = ref Expr(v[i].s[0], 0.0, 0.0, array[] of {e, r}, nil);
 	}
 	if(len v % 2 == 0)
 		return nil;
@@ -10455,22 +11319,22 @@ operand(t: ref Tok, ctx: ref Ctx): ref Expr
 {
 	case t.kind {
 	Knumber =>
-		return ref Expr('k', t.n, 0.0, nil);
+		return ref Expr('k', t.n, 0.0, nil, nil);
 	Kpercent =>
-		return ref Expr('n', 0.0, t.n, nil);
+		return ref Expr('n', 0.0, t.n, nil, nil);
 	Kdimension =>
 		case lower(t.s) {
-		"deg" =>	return ref Expr('g', t.n * Math->Pi / 180.0, 0.0, nil);
-		"grad" =>	return ref Expr('g', t.n * Math->Pi / 200.0, 0.0, nil);
-		"rad" =>	return ref Expr('g', t.n, 0.0, nil);
-		"turn" =>	return ref Expr('g', t.n * 2.0 * Math->Pi, 0.0, nil);
-		"s" =>	return ref Expr('t', t.n, 0.0, nil);
-		"ms" =>	return ref Expr('t', t.n / 1000.0, 0.0, nil);
+		"deg" =>	return ref Expr('g', t.n * Math->Pi / 180.0, 0.0, nil, nil);
+		"grad" =>	return ref Expr('g', t.n * Math->Pi / 200.0, 0.0, nil, nil);
+		"rad" =>	return ref Expr('g', t.n, 0.0, nil, nil);
+		"turn" =>	return ref Expr('g', t.n * 2.0 * Math->Pi, 0.0, nil, nil);
+		"s" =>	return ref Expr('t', t.n, 0.0, nil, nil);
+		"ms" =>	return ref Expr('t', t.n / 1000.0, 0.0, nil, nil);
 		}
 		(ok, p) := unit(t.n, t.s, ctx);
 		if(!ok)
 			return nil;
-		return ref Expr('n', p, 0.0, nil);
+		return ref Expr('n', p, 0.0, nil, nil);
 	Kblock =>
 		if(t.s == "(")
 			return sum(nows(t.kids), ctx);
@@ -10478,14 +11342,14 @@ operand(t: ref Tok, ctx: ref Ctx): ref Expr
 		return calcexpr1(t, ctx);
 	Kident =>
 		case lower(t.s) {
-		"pi" => return ref Expr('k', Math->Pi, 0.0, nil);
-		"e" => return ref Expr('k', 2.718281828459045, 0.0, nil);
+		"pi" => return ref Expr('k', Math->Pi, 0.0, nil, nil);
+		"e" => return ref Expr('k', 2.718281828459045, 0.0, nil, nil);
 		# (Values 4 §10.7.1): as large as a length can be, as
 		# Chromium has it; NaN as 0.  Tailwind 4's rounded-full is
 		# calc(infinity * 1px): Cloudflare's pills were squares
-		"infinity" => return ref Expr('k', CALCMAX, 0.0, nil);
-		"-infinity" => return ref Expr('k', -CALCMAX, 0.0, nil);
-		"nan" => return ref Expr('k', 0.0, 0.0, nil);
+		"infinity" => return ref Expr('k', CALCMAX, 0.0, nil, nil);
+		"-infinity" => return ref Expr('k', -CALCMAX, 0.0, nil, nil);
+		"nan" => return ref Expr('k', 0.0, 0.0, nil, nil);
 		}
 	}
 	return nil;
@@ -10777,7 +11641,7 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 			return (0, kw(Lauto));
 		case l.kind {
 		Lpx =>
-			return (1, Len(Lstretch, 0.0, 0.0, ref Expr('n', l.px, l.pct, nil)));
+			return (1, Len(Lstretch, 0.0, 0.0, ref Expr('n', l.px, l.pct, nil, nil)));
 		Lcalc =>
 			return (1, Len(Lstretch, 0.0, 0.0, l.e));
 		}
@@ -10805,7 +11669,7 @@ zeropct(v: array of ref Tok, l: Len): Len
 {
 	v = trim(v);
 	if(len v == 1 && v[0].kind == Kpercent && v[0].n == 0.0)
-		return Len(Lcalc, 0.0, 0.0, ref Expr('n', 0.0, 0.0, nil));
+		return Len(Lcalc, 0.0, 0.0, ref Expr('n', 0.0, 0.0, nil, nil));
 	return l;
 }
 
@@ -10856,10 +11720,10 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 			return (0, kw(Lauto));
 		ce := l.e;
 		if(l.kind == Lpx || ce == nil)
-			ce = ref Expr('n', l.px, l.pct, nil);
-		return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, array[] of {ce})));
+			ce = ref Expr('n', l.px, l.pct, nil, nil);
+		return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, array[] of {ce}, nil)));
 	}
-	return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, nil)));
+	return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, nil, nil)));
 }
 
 # v with size as 100%
@@ -11393,6 +12257,27 @@ chval(c: (int, real), full: real): real
 # Whether a color-scheme value comes out dark: "dark" alone, or with
 # "light" when the user prefers dark; "normal" and "light" do not.
 # A value that is no scheme is ignored, inherited instead.
+# the page's own colour scheme, that of <meta name=color-scheme>, which
+# color-scheme: normal is (HTML 4.2.5.1)
+metadark := 0;
+metascheme(d: ref Doc, env: ref Env): int
+{
+	metadark = 0;
+	for(n := 1; n < d.n; n++) {
+		nd := d.nodes[n];
+		if(nd == nil || nd.kind != Dom->Element || nd.ns != Dom->HTML)
+			continue;
+		if(nd.tag == Dom->Tbody)
+			break;
+		if(nd.tag == Dom->Tmeta && lower(d.attr(n, "name")) == "color-scheme") {
+			dl := css->parsedecls("color-scheme:" + d.attr(n, "content"));
+			if(len dl == 1)
+				return schemeof(dl[0].val, nil, env);
+		}
+	}
+	return 0;
+}
+
 schemeof(v: array of ref Tok, parent: ref St, env: ref Env): int
 {
 	light := 0;
@@ -11428,6 +12313,8 @@ schemeof(v: array of ref Tok, parent: ref St, env: ref Env): int
 	}
 	if(dark && light)
 		return env != nil && env.dark;
+	if(!light && !dark)
+		return metadark;	# normal
 	return dark;
 }
 
@@ -12248,6 +13135,10 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		if(len x == 2)
 			return ("row-gap", x[0:1]) :: ("column-gap", x[1:2]) :: nil;
 		return nil;
+	"position-try" =>
+		if(len x > 0 && x[0].kind == Kident && prefix(lower(x[0].s), "most-") || len x > 1 && x[0].kind == Kident && lower(x[0].s) == "normal")
+			return (hd sub, x[0:1]) :: (hd tl sub, x[1:]) :: nil;
+		return (hd sub, array[] of {ref Tok(Kident, "normal", 0.0, 0, nil)}) :: (hd tl sub, x) :: nil;
 	"place-items" or "place-content" or "place-self" =>
 		a := x;
 		b := x;
@@ -12899,6 +13790,7 @@ shorthand(nm: string): list of string
 	"scroll-padding-block" => return list of {"scroll-padding-block-start", "scroll-padding-block-end"};
 	"scroll-padding-inline" => return list of {"scroll-padding-inline-start", "scroll-padding-inline-end"};
 	"text-box" => return list of {"text-box-trim", "text-box-edge"};
+	"position-try" => return list of {"position-try-order", "position-try-fallbacks"};
 	"text-emphasis" => return list of {"text-emphasis-style", "text-emphasis-color"};
 	"transition" or "animation" or "offset" =>
 		return "-x-ignored" :: nil;
@@ -14378,13 +15270,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"float" =>
+		st.flog = st.flog & ~1 | (id == "inline-start" || id == "inline-end");
 		case id {
-		"none" => st.float = Fnone;
+		"none" => st.float = Fnone; st.flog &= ~1;
 		"left" or "inline-start" => st.float = Fleft;
 		"right" or "inline-end" => st.float = Fright;
 		* => return 0;
 		}
 	"clear" =>
+		st.flog = st.flog & ~2 | (id == "inline-start" || id == "inline-end") << 1;
 		case id {
 		"none" => st.clear = Cnone;
 		"left" or "inline-start" => st.clear = Cleft;
@@ -14399,7 +15293,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* => return 0;
 		}
 	"width" or "height" or "min-width" or "min-height" or "flex-basis" =>
+		anchorok = nm != "flex-basis";
 		(ok, l) := lenauto(v, ctx);
+		anchorok = 0;
 		if(!ok && nm == "flex-basis" && id == "content")
 			(ok, l) = (1, kw(Lcontent));
 		if(!ok && nm == "height" && calcsizeauto(v))
@@ -14425,7 +15321,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"flex-basis" => st.basis = l;
 		}
 	"max-width" or "max-height" =>
+		anchorok = 1;
 		(ok, l) := lennone(v, ctx);
+		anchorok = 0;
 		if(!ok && nm == "max-width")
 			(ok, l) = calcsize(v, ctx);
 		if(!ok || l.kind == Lauto)
@@ -14461,7 +15359,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.aspect = r;
 		st.aspectauto = auto;
 	"margin-top" or "margin-right" or "margin-bottom" or "margin-left" =>
+		anchorok = 1;
 		(ok, l) := lenauto(v, ctx);
+		anchorok = 0;
 		if(!ok || (l.kind != Lpx && l.kind != Lauto && l.kind != Lcalc))
 			return 0;
 		case nm {
@@ -14481,7 +15381,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"padding-left" => st.pl = l;
 		}
 	"top" or "right" or "bottom" or "left" =>
+		anchorok = 2;
 		(ok, l) := lenauto(v, ctx);
+		anchorok = 0;
 		if(!ok)
 			return 0;
 		case nm {
@@ -15046,12 +15948,28 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(bm != BMnormal)
 			st.ctx |= SCblend;
 	"container-type" =>
-		case id {
-		"normal" => st.cqtype = 0;
-		"inline-size" => st.cqtype = 1;
-		"size" => st.cqtype = 2;
-		* => return 0;
+		# (scroll-state and anchored ask nothing of the box but that its
+		# counters are its own)
+		x := nows(v);
+		(t, bits) := (0, 0);
+		for(k := 0; k < len x; k++) {
+			b := 0;
+			case lower(x[k].s) {
+			"normal" =>
+				if(len x != 1)
+					return 0;
+			"inline-size" => (t, b) = (1, 1);
+			"size" => (t, b) = (2, 1);
+			"scroll-state" => b = 2;
+			"anchored" => b = 4;
+			* => return 0;
+			}
+			if(x[k].kind != Kident || bits & b)
+				return 0;
+			bits |= b;
 		}
+		st.cqtype = t;
+		st.cqkinds = bits & 6;
 	"container-name" =>
 		st.cqnames = nil;
 		if(id != "none") {
@@ -16489,7 +17407,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.order = n;
 	"justify-content" or "align-items" or "align-self" or "align-content" or "justify-items" or "justify-self" =>
 		a := alignment(nows(v));
-		if(a < 0)
+		if(a < 0 || a == ALanchor && nm == "justify-content" || a == ALanchor && nm == "align-content")
 			return 0;
 		bit := 0;
 		case nm {
@@ -16504,6 +17422,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit;
 		else
 			st.safe &= ~bit;
+		if(sawunsafe)
+			st.unsafe |= bit;
+		else
+			st.unsafe &= ~bit;
 		# bit << 4: its start or end is the writing mode's, not the
 		# flex line's (start, not flex-start: Align 3 §4.2), which a
 		# reversed flex direction does not swap
@@ -16864,6 +17786,70 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			a[0:] = st.spadding;
 		a[sideof(nm)] = l;
 		st.spadding = a;
+	"anchor-name" or "anchor-scope" =>
+		(ok, l) := dashedlist(v, nm == "anchor-scope");
+		if(!ok)
+			return 0;
+		if(nm == "anchor-name")
+			st.ancname = l;
+		else
+			st.ancscope = l;
+	"position-anchor" =>
+		x := nows(v);
+		if(len x != 1 || x[0].kind != Kident)
+			return 0;
+		if(prefix(x[0].s, "--"))
+			st.posanchor = x[0].s;
+		else case id {
+		"normal" => st.posanchor = nil;
+		"auto" or "none" or "match-parent" => st.posanchor = id;
+		* => return 0;
+		}
+	"position-area" =>
+		a := positionarea(v);
+		if(a < 0)
+			return 0;
+		st.posarea = a;
+	"position-visibility" =>
+		x := nows(v);
+		b := 0;
+		for(i := 0; i < len x; i++) {
+			w := 0;
+			if(x[i].kind == Kident)
+				case lower(x[i].s) {
+				"always" => w = PValways;
+				"anchors-valid" or "anchor-valid" => w = PVvalid;
+				"anchors-visible" or "anchor-visible" => w = PVvisible;
+				"no-overflow" => w = PVnoover;
+				}
+			if(w == 0 || b & w || (b|w) & PValways && len x > 1)
+				return 0;
+			b |= w;
+		}
+		if(b == 0)
+			return 0;
+		st.posvis = b;
+	"position-try-order" =>
+		case id {
+		"normal" => st.tryord = TOnormal;
+		"most-width" => st.tryord = TOwidth;
+		"most-height" => st.tryord = TOheight;
+		"most-block-size" => st.tryord = TOblock;
+		"most-inline-size" => st.tryord = TOinline;
+		* => return 0;
+		}
+	"position-try-fallbacks" =>
+		r: list of array of ref Tok;
+		if(id != "none")
+			for(l := splitcommas(v); l != nil; l = tl l) {
+				x := nows(hd l);
+				if(!tryok(x))
+					return 0;
+				r = x :: r;
+			}
+		st.tryf = nil;
+		for(; r != nil; r = tl r)
+			st.tryf = hd r :: st.tryf;
 	"scroll-target-group" =>
 		case id {
 		"none" => st.stgroup = 0;
@@ -17034,6 +18020,7 @@ alignment(x: array of ref Tok): int
 			sawwm = 1;
 			sawself = len x[k].s > 3;
 		"center" => a = ALcenter;
+		"anchor-center" => a = ALanchor;
 		"first" => ;
 		"last" => a = ALlastbaseline;
 		"baseline" =>
@@ -17833,8 +18820,8 @@ copyprop(d, s: ref St, nm: string)
 	"continue" => d.wbox = d.wbox & ~(WBdiscard|WBcollapse) | s.wbox & (WBdiscard|WBcollapse);
 	"block-ellipsis" => d.bellipsis = s.bellipsis;
 	"position" => d.position = s.position;
-	"float" => d.float = s.float;
-	"clear" => d.clear = s.clear;
+	"float" => d.float = s.float; d.flog &= ~1;
+	"clear" => d.clear = s.clear; d.flog &= ~2;
 	"box-sizing" => d.borderbox = s.borderbox;
 	"width" => d.width = s.width;
 	"height" => d.height = s.height;
@@ -17911,7 +18898,7 @@ copyprop(d, s: ref St, nm: string)
 	"shape-outside" => d.shapeout = s.shapeout;
 	"shape-margin" => d.shapemargin = s.shapemargin;
 	"shape-image-threshold" => d.shapethresh = s.shapethresh;
-	"container-type" => d.cqtype = s.cqtype;
+	"container-type" => (d.cqtype, d.cqkinds) = (s.cqtype, s.cqkinds);
 	"container-name" => d.cqnames = s.cqnames;
 	"will-change" => d.ctx = d.ctx & ~(SCwillchange|SCroot|SCcb) | s.ctx & (SCwillchange|SCroot|SCcb);
 	"transform" =>
@@ -18134,6 +19121,13 @@ copyprop(d, s: ref St, nm: string)
 	"appearance" => d.appearance = s.appearance;
 	"scroll-marker-group" => d.smgroup = s.smgroup;
 	"scroll-target-group" => d.stgroup = s.stgroup;
+	"anchor-name" => d.ancname = s.ancname;
+	"anchor-scope" => d.ancscope = s.ancscope;
+	"position-anchor" => d.posanchor = s.posanchor;
+	"position-area" => d.posarea = s.posarea;
+	"position-visibility" => d.posvis = s.posvis;
+	"position-try-order" => d.tryord = s.tryord;
+	"position-try-fallbacks" => d.tryf = s.tryf;
 	"scroll-snap-type" => d.snaptype = s.snaptype;
 	"content-visibility" => d.cvis = s.cvis;
 	"scroll-snap-align" => d.snapalign = s.snapalign;
@@ -18490,12 +19484,32 @@ names5 := array[] of {"normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-
 names6 := array[] of {"visible", "hidden", "collapse"};
 names7 := array[] of {"row", "row-reverse", "column", "column-reverse"};
 
+anchdump(st: ref St): string
+{
+	s := sys->sprint("anchor %d %s %d %d %d", st.anch, st.posanchor, st.posarea, st.posvis, st.tryord);
+	for(l := st.ancname; l != nil; l = tl l)
+		s += " " + hd l;
+	s += " scope";
+	for(l = st.ancscope; l != nil; l = tl l)
+		s += " " + hd l;
+	for(i := 0; i < len st.tries; i++) {
+		t := st.tries[i];
+		s += sys->sprint("\n try %d %d %d", t.posarea, t.alignself, t.justifyself);
+		a := array[] of {t.top, t.right, t.bottom, t.left, t.width, t.height, t.mt, t.mr, t.mb, t.ml};
+		for(j := 0; j < len a; j++)
+			s += " " + lenstr(a[j]);
+	}
+	return s + "\n";
+}
+
 dump(st: ref St): string
 {
 	s := "";
 	s += "display " + displaynames[st.display] + "\n";
 	s += "position " + names1[st.position] + "\n";
 	s += "float " + names2[st.float] + "\n";
+	if(st.anch != 0 || st.ancname != nil || st.ancscope != nil)
+		s += anchdump(st);
 	s += "width " + lenstr(st.width) + "\n";
 	s += "height " + lenstr(st.height) + "\n";
 	s += "margin " + lenstr(st.mt) + " " + lenstr(st.mr) + " " + lenstr(st.mb) + " " + lenstr(st.ml) + "\n";

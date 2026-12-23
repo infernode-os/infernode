@@ -96,6 +96,26 @@ expr(e: ref Style->Expr): string
 	'a' =>	fnm = "abs";
 	's' =>	fnm = "sign";
 	'k' =>	return num(e.px);
+	'A' or 'Z' =>
+		f := "anchor(";
+		sides := array[] of {"", "left", "right", "top", "bottom", "start", "end", "self-start", "self-end", "inside", "outside"};
+		if(e.op == 'Z') {
+			f = "anchor-size(";
+			sides = array[] of {"", "width", "height", "block", "inline", "self-block", "self-inline"};
+		}
+		if(e.s != nil)
+			f += e.s;
+		w := "";
+		if(e.pct >= 500.0)
+			w = num(e.pct - 1000.0) + "%";
+		else
+			w = pick1(sides, int e.pct);
+		if(w != "" && e.s != nil)
+			f += " ";
+		f += w;
+		if(e.kids != nil)
+			f += ", " + expr(e.kids[0]);
+		return f + ")";
 	'f' =>	fnm = mathfns[int e.px];
 	'g' =>	return num(e.px * 180.0 / 3.14159265358979323846) + "deg";
 	't' =>	return num(e.px) + "s";
@@ -218,6 +238,8 @@ alignment(st: ref St, a, bit: int): string
 	}
 	if(st.safe & bit)
 		s = "safe " + s;
+	else if(st.unsafe & bit)
+		s = "unsafe " + s;
 	return s;
 }
 
@@ -827,6 +849,66 @@ same(a, b: string): string
 	return "";
 }
 
+namelist(l: list of string): string
+{
+	if(l == nil)
+		return "none";
+	s := hd l;
+	for(l = tl l; l != nil; l = tl l)
+		s += ", " + hd l;
+	return s;
+}
+
+# a position-area's keywords, the one that says no more than the other left out
+posarea(a: int): string
+{
+	if(a == 0)
+		return "none";
+	(x, y) := (areakw(a >> 8), areakw(a & 255));
+	ax := a & 7;
+	if(ax == Style->PAblock || ax == Style->PAinline || ax == Style->PAany)
+		(x, y) = (y, x);	# block then inline; x then y are written x first
+	if(x == y)
+		return x;
+	if(y == "span-all" && x != "center" && len x > 5 && x != "start" && x != "end")
+		return x;
+	if(x == "span-all" && y != "center")
+		return y;
+	return x + " " + y;
+}
+
+areakw(a: int): string
+{
+	t := a & (Style->PAstart|Style->PAmid|Style->PAend);
+	case t {
+	Style->PAstart|Style->PAmid|Style->PAend =>	return "span-all";
+	Style->PAmid =>	return "center";
+	}
+	sp := "";
+	if(t & Style->PAmid)
+		sp = "span-";
+	side := "start";
+	if(t & Style->PAend)
+		side = "end";
+	own := "";
+	if((a & 24) == Style->PAself)
+		own = "self-";
+	case a & 7 {
+	Style->PAx or Style->PAy =>
+		c := "x-";
+		if((a & 7) == Style->PAy)
+			c = "y-";
+		if((a & 24) != Style->PAphys)
+			return sp + own + c + side;
+		nm := array[] of {"left", "right", "top", "bottom"};
+		k := 2 * int(c == "y-") + int(side == "end");
+		return sp + nm[k];
+	Style->PAblock =>	return sp + own + "block-" + side;
+	Style->PAinline =>	return sp + own + "inline-" + side;
+	}
+	return sp + own + side;
+}
+
 two(a, b: string): string
 {
 	if(a == b)
@@ -1227,6 +1309,46 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.snaptype & Style->SNmandatory)
 			axis += " mandatory";
 		return axis;
+	"anchor-name" =>	return namelist(st.ancname);
+	"anchor-scope" =>
+		if(st.ancscope != nil && hd st.ancscope == "*")
+			return "all";
+		return namelist(st.ancscope);
+	"position-anchor" =>
+		if(st.posanchor == nil)
+			return "normal";
+		return st.posanchor;
+	"position-area" =>	return posarea(st.posarea);
+	"position-visibility" =>
+		if(st.posvis == 0)
+			return "anchors-visible";
+		r := "";
+		vn := array[] of {"anchors-valid", "anchors-visible", "no-overflow", "always"};
+		for(i := 0; i < len vn; i++)
+			if(st.posvis & 1<<i)
+				r += " " + vn[i];
+		return r[1:];
+	"position-try-order" =>
+		return pick1(array[] of {"normal", "most-width", "most-height", "most-block-size", "most-inline-size"}, st.tryord);
+	"position-try-fallbacks" =>
+		r := "";
+		for(l := st.tryf; l != nil; l = tl l) {
+			if(r != "")
+				r += ",";
+			for(i := 0; i < len hd l; i++) {
+				if(r != "")
+					r += " ";
+				r += (hd l)[i].s;
+			}
+		}
+		if(r == "")
+			return "none";
+		return r;
+	"position-try" =>
+		(o, f) := (value(st, "position-try-order", w, h, ps), value(st, "position-try-fallbacks", w, h, ps));
+		if(st.tryord == 0)
+			return f;
+		return o + " " + f;
 	"scroll-snap-align" =>
 		snaps := array[] of {"none", "start", "end", "center"};
 		return two(snaps[st.snapalign & 3], snaps[st.snapalign >> 2 & 3]);
@@ -1430,7 +1552,19 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"contain" =>	return contains(st.contain);
 	"contain-intrinsic-width" =>	return lenstr(st.cisw);
 	"contain-intrinsic-height" =>	return lenstr(st.cish);
-	"container-type" =>	return pick1(array[] of {"normal", "inline-size", "size"}, st.cqtype);
+	"container-type" =>
+		s := pick1(array[] of {"normal", "inline-size", "size"}, st.cqtype);
+		if(st.cqkinds) {
+			if(st.cqtype == 0)
+				s = "";
+			if(st.cqkinds & 2)
+				s += " scroll-state";
+			if(st.cqkinds & 4)
+				s += " anchored";
+			if(s[0] == ' ')
+				s = s[1:];
+		}
+		return s;
 	"container-name" =>
 		s := "";
 		for(l := st.cqnames; l != nil; l = tl l)
@@ -1632,7 +1766,7 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 }
 
 longhands := array[] of {
-	"accent-color", "align-content", "align-items", "align-self", 		"appearance", "aspect-ratio", "background-attachment", "background-blend-mode",
+	"accent-color", "anchor-name", "anchor-scope", "position-anchor", "position-area", "position-try-fallbacks", "position-try-order", "position-visibility", "align-content", "align-items", "align-self", 		"appearance", "aspect-ratio", "background-attachment", "background-blend-mode",
 	"background-clip", "background-color", "background-image", "background-origin", "background-position",
 	"background-repeat", "background-size", "block-size", "border-block-end-color", "border-block-end-style",
 	"border-block-end-width", "border-block-start-color", "border-block-start-style", "border-block-start-width",

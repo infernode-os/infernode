@@ -774,7 +774,7 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	"media" =>
 		return (ref Rule.Media(prelude, sub), i);
 	"supports" =>
-		return (ref Rule.Supports(prelude, sub), i);
+		return (ref Rule.Supports(selprefixes(prelude), sub), i);
 	"container" =>
 		return (ref Rule.Container(prelude, sub), i);
 	"layer" =>
@@ -1909,6 +1909,40 @@ onlyimports(r: list of ref Rule): int
 			return 0;
 		}
 	return 1;
+}
+
+# an @supports condition with its selector()s' namespace prefixes looked
+# up, while the sheet's are known: one not declared makes the selector
+# invalid (at-supports-namespace-002)
+selprefixes(v: array of ref Tok): array of ref Tok
+{
+	r: array of ref Tok;
+	for(i := 0; i < len v; i++) {
+		if(v[i].kids == nil)
+			continue;
+		k := v[i].kids;
+		if(v[i].kind == Kfunction && lower(v[i].s) == "selector") {
+			for(j := 0; j+2 < len k; j++)
+				if(k[j].kind == Kident && k[j+1].kind == Kdelim && k[j+1].s == "|" && k[j+2].kind != Kdelim) {
+					if(nsprefix(k[j].s) == NSbad)
+						k = array[] of {k[j+1]};
+					else {
+						k = own(k);
+						k[j] = ref Tok(Kdelim, "*", 0.0, 0, nil);
+					}
+				}
+		} else
+			k = selprefixes(k);
+		if(k != v[i].kids) {
+			if(r == nil)
+				r = own(v);
+			r[i] = ref *v[i];
+			r[i].kids = k;
+		}
+	}
+	if(r == nil)
+		return v;
+	return r;
 }
 
 # @namespace [prefix] <string> | <url>

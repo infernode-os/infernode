@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 23253 of 24048. Of the 795 it fails, 352 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 139 | 127 |
+| Bugs, known | 144 | 126 |
 | Not looked into yet (Chromium passes) | 24 | 24 |
-| Features Charon lacks | 172 | 112 |
+| Features Charon lacks | 171 | 108 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 9 | 4 |
-| Sub-pixel placement (held) | 56 | 56 |
-| Cannot pass with the tests beside them | 18 | 18 |
-| Failing in Chromium too | 324 | 0 |
+| Sub-pixel placement (held) | 57 | 56 |
+| Cannot pass with the tests beside them | 20 | 18 |
+| Failing in Chromium too | 354 | 0 |
 
 ## Bugs, known
 
@@ -21,6 +21,10 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - **C** `css/css-ruby/pseudo-first-line.html`
 - A backdrop-filter in an inline box that has a clip-path is drawn without its backdrop (1)
   - **C** `css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html`
+- A child inheriting from the position-try option its parent took (1)
+  - `css/css-anchor-position/inherit-height-from-fallback.html`
+- A container beside floats, tried at each width (1)
+  - `css/css-conditional/container-queries/inline-size-bfc-floats.html`
 - A dotted border's dots in a box turned across its line start at the other end (1)
   - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
 - A fieldset's legend as part of its first piece (2)
@@ -76,6 +80,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - **C** `css/css-contain/contain-size-breaks-001.html`
 - A tall outside marker makes its line taller; Chromium's does not (1)
   - **C** `css/css-pseudo/marker-content-010.html`
+- A transform on a box cut by columns, taken piece by piece (1)
+  - `css/css-anchor-position/transform-006.html`
 - A transformed box broken between columns: each piece about its own origin (3)
   - **C** `css/css-break/transform-004.html`
   - **C** `css/css-break/transform-005.html`
@@ -96,8 +102,10 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - **C** `css/css-break/out-of-flow-in-multicolumn-114.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-115.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-122.html`
-- An absolutely positioned box whose containing block is a filtered inline in a scroller is not shown (1)
-  - **C** `css/filter-effects/filtered-inline-is-container.html`
+- An anchor in columns in columns (1)
+  - `css/css-anchor-position/anchor-position-multicol-nested-001.html`
+- An anchor in lines that go on in the next column (1)
+  - `css/css-anchor-position/anchor-position-inline-004.html`
 - An annotation with no base beside a larger one's (1)
   - **C** `css/css-ruby/ruby-base-different-size.html`
 - An arc's border at its sharp corners (1)
@@ -164,6 +172,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - Text put straight in <html> by a script, with no body, is not shown (1)
   - **C** `css/css-pseudo/first-letter-of-html-root-refcrash.html`
+- The gap between pages in the picture of a paged test (1)
+  - `css/css-anchor-position/anchor-position-005-print.html`
 - The order highlights' shadows are painted in across lines (2)
   - **C** `css/css-pseudo/highlight-painting-shadows-horizontal.html`
   - **C** `css/css-pseudo/highlight-painting-shadows-vertical.html`
@@ -239,6 +249,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - `css/css-pseudo/grammar-spelling-errors-002.html`
   - `css/css-pseudo/selection-overlay-and-grammar-001.html`
   - `css/css-pseudo/selection-overlay-and-spelling-001.html`
+- @container anchored(fallback: ...) (1)
+  - `css/css-anchor-position/container-queries/anchored-fallback-color-change.html`
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
 - A canvas context's createPattern (1)
@@ -277,14 +289,13 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html`
 - An <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file (1)
   - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html`
-- An SVG image given its element's color-scheme (1)
-  - **C** `css/css-borders/border-image-color-scheme.html`
 - An SVG image's view fragment (#view) choosing its viewBox (1)
   - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
 - An SVG serialised by script drawn as an image (1)
   - **C** `css/filter-effects/fecolormatrix-special-value.html`
-- Anchor positioning (anchor-name, position-area) (1)
-  - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
+- Anchor names scoped to a shadow tree (2)
+  - `css/css-anchor-position/position-anchor-002.html`
+  - `css/css-anchor-position/position-try-tree-scoped-pseudo.html`
 - Animation of an SVG shape, SMIL, and the Web Animations API (8)
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-inherit.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
@@ -322,10 +333,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
 - Classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear) (2)
   - **C** `css/css-overflow/scrollbar-gutter-dynamic-001.html`
   - **C** `css/css-overflow/scrollbar-gutter-root-both-edges.html`
-- Classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design) (3)
+- Classic scrollbars that take room (Charon's overlay; scrollbars-auto stays FAIL by design) (1)
   - **C** `css/css-flexbox/scrollbars-auto.html`
-  - **C** `css/css-flexbox/scrollbars-no-margin.html`
-  - **C** `css/css-flexbox/scrollbars.html`
 - Cmap format 14 (a variation selector choosing a glyph) (1)
   - **C** `css/css-fonts/variation-sequences.html`
 - Content-visibility on SVG content (3)
@@ -503,7 +512,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - **C** `css/css-pseudo/marker-letter-spacing.html`
 - A filter region round a scaled child ends a pixel from the reference's (1)
   - **C** `css/filter-effects/filter-region-transformed-child-001.html`
-- A glyph a pixel along (2)
+- A glyph a pixel along (3)
+  - `css/css-anchor-position/anchor-center-safe-rtl.html`
   - **C** `css/css-writing-modes/abs-pos-vlr-border-001.html`
   - **C** `css/css-writing-modes/abs-pos-vlr-padding-001.html`
 - A glyph's ink past its advance, 3 pixels (2)
@@ -591,6 +601,9 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
 
 ## Cannot pass with the tests beside them
 
+- ::first-letter takes the letter after a generated quote, as CSS 2's first-letter-quote tests have it; Chromium does not (2)
+  - `css/css-content/quotes-first-letter-002.html`
+  - `css/css-content/quotes-first-letter-005.html`
 - CSS 2's counter scoping, against css-lists counter-001 (3)
   - **C** `css/CSS2/generated-content/content-counter-007.xht`
   - **C** `css/CSS2/generated-content/content-counter-008.xht`
@@ -620,7 +633,7 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (324)
+- Fails in Chrome and Edge too; not looked into (354)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -662,6 +675,30 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - `css/CSS2/visudet/inline-block-baseline-004.xht`
   - `css/CSS2/visudet/inline-block-baseline-005.xht`
   - `css/CSS2/visudet/inline-block-baseline-006.xht`
+  - `css/css-align/abspos/align-self-static-position-002.html`
+  - `css/css-align/abspos/align-self-static-position-007.html`
+  - `css/css-align/baseline-of-scrollable-1a.html`
+  - `css/css-align/baseline-of-scrollable-1b.html`
+  - `css/css-align/baseline-rules/inline-table-inline-block-baseline-vert-rl-export.tentative.html`
+  - `css/css-align/baseline-rules/inline-table-inline-block-baseline-vert-rl-synthesis.tentative.html`
+  - `css/css-align/blocks/align-content-block-012.html`
+  - `css/css-align/blocks/align-content-block-break-content-010.html`
+  - `css/css-align/blocks/align-content-block-break-content-020.html`
+  - `css/css-align/blocks/align-content-block-break-overflow-010.html`
+  - `css/css-align/blocks/align-content-block-break-overflow-020.html`
+  - `css/css-align/self-alignment/block-justify-self.html`
+  - `css/css-anchor-position/anchor-abspos-to-fixedpos-002.html`
+  - `css/css-anchor-position/anchor-abspos-to-fixedpos-003.html`
+  - `css/css-anchor-position/position-anchor-match-parent-dynamic.html`
+  - `css/css-anchor-position/position-anchor-match-parent-rendering.html`
+  - `css/css-anchor-position/position-anchor-match-parent-shadow.html`
+  - `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
+  - `css/css-anchor-position/position-area-overflow-icb-006-ltr.html`
+  - `css/css-anchor-position/position-area-overflow-icb-006-rtl.html`
+  - `css/css-anchor-position/position-area-overflow-icb-007-ltr.html`
+  - `css/css-anchor-position/position-area-overflow-icb-007-rtl.html`
+  - `css/css-anchor-position/position-area-overflow-icb-008-ltr.html`
+  - `css/css-anchor-position/position-area-overflow-icb-008-rtl.html`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-6.html`
   - `css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html`
   - `css/css-backgrounds/background-origin/origin-padding-box_with_radius.html`
@@ -675,7 +712,11 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - `css/css-color/at-color-profile-001.html`
   - `css/css-color/color-layers-no-blend-mode.html`
   - `css/css-color/currentcolor-003.html`
+  - `css/css-conditional/at-supports-namespace-001.html`
+  - `css/css-conditional/container-queries/custom-layout-container-001.https.html`
+  - `css/css-conditional/container-queries/query-style-color.html`
   - `css/css-contain/contain-layout-select-001.tentative.html`
+  - `css/css-content/quotes-match-parent-001.html`
   - `css/css-counter-styles/counter-style-at-rule/disclosure-styles.html`
   - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended-range.optional.html`
   - `css/css-counter-styles/japanese-formal/counter-japanese-formal-extended.html`
@@ -941,6 +982,8 @@ Charon passes 22683 of 23441. Of the 758 it fails, 357 pass in Chrome or Edge (*
   - `css/filter-effects/fecomponenttransfer-display-p3.html`
   - `css/filter-effects/feimage-svg-fragment.html`
   - `css/filter-effects/feimage-svg-root-preserveaspectratio.html`
+  - `css/mediaqueries/at-custom-media-basic.html`
+  - `css/mediaqueries/viewport-script-dynamic.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`
   - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html`
   - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-2.html`

@@ -2915,7 +2915,9 @@ fontsrc(v: array of ref Css->Tok, base: string): string
 					ok = 0;	# embedded-opentype, svg, collection
 				}
 			"tech" =>
-				ok = 0;
+				for(k := 0; k < len t.kids; k++)
+					if(t.kids[k].kind == Css->Kident && !style->fonttech(lower(t.kids[k].s)))
+						ok = 0;
 			}
 		}
 	}
@@ -3607,9 +3609,9 @@ inlinesvg(p: ref Pg, b: ref Box)
 	} else if(b.kind == Layout->Kreplaced && b.url != nil && b.img != nil) {
 		# an SVG image: drawn at the size it is shown (by object-fit), not scaled
 		(w, h) := layout->objectbox(b);
-		if(w > 0 && h > 0 && (b.img.r.dx() != w || b.img.r.dy() != h))
+		if(w > 0 && h > 0 && (b.img.r.dx() != w || b.img.r.dy() != h || b.st.dark))
 			if((pic := picof(p, b.url)) != nil && pic.svg != nil)
-				if((img := svgsized(pic, w, h)) != nil)
+				if((img := svgsized(pic, w, h, b.st.dark)) != nil)
 					b.img = img;
 	}
 	for(i := 0; i < len b.kids; i++)
@@ -3633,16 +3635,20 @@ Sized: adt {
 	pic:	ref Pic;
 	w, h:	int;
 	img:	ref Image;
+	dark:	int;
 };
 sized: list of ref Sized;
 Nsized: con 256;
 
-svgsized(pic: ref Pic, w, h: int): ref Image
+svgsized(pic: ref Pic, w, h, dark: int): ref Image
 {
 	for(l := sized; l != nil; l = tl l)
-		if((hd l).pic == pic && (hd l).w == w && (hd l).h == h)
+		if((hd l).pic == pic && (hd l).w == w && (hd l).h == h && (hd l).dark == dark)
 			return (hd l).img;
-	img := decodeimage(layout->svgresize(pic.svg, w, h), "image/svg+xml", nil);
+	data := pic.svg;
+	if(dark && (dd := layout->darksvg(data)) != nil)
+		data = dd;
+	img := decodeimage(layout->svgresize(data, w, h), "image/svg+xml", nil);
 	if(img == nil)
 		return nil;
 	# newest first, the oldest let go
@@ -3655,7 +3661,7 @@ svgsized(pic: ref Pic, w, h: int): ref Image
 	sized = nil;
 	for(; keep != nil; keep = tl keep)
 		sized = hd keep :: sized;
-	sized = ref Sized(pic, w, h, img) :: sized;
+	sized = ref Sized(pic, w, h, img, dark) :: sized;
 	return img;
 }
 

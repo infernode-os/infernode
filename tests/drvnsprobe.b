@@ -79,6 +79,18 @@ init(nil: ref Draw->Context, args: list of string)
 	ls("/../..");
 	ls("/usb/usb");
 	ls("/dev");
+	# its descriptors: nothing to read (init's were the console, and what
+	# is typed there), output that cannot be read back
+	buf := array[8] of byte;
+	n := sys->read(sys->fildes(0), buf, len buf);
+	if(n == 0)
+		sys->print("FD0 eof\n");
+	else
+		sys->print("FD0 READS %d\n", n);
+	if(sys->read(sys->fildes(1), buf, len buf) < 0 && sys->read(sys->fildes(2), buf, len buf) < 0)
+		sys->print("FD12 noread\n");
+	else
+		sys->print("FD12 READS\n");
 	try("/usb/usb/" + name + "/ctl");
 	for(; sinks != nil; sinks = tl sinks)
 		try(hd sinks);

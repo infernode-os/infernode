@@ -38,6 +38,18 @@ usb(name: string, sinks: list of string): string
 		return "no device number in its name";
 	if(sys->pctl(Sys->FORKNS|Sys->NEWENV|Sys->NEWFD, 0 :: 1 :: 2 :: nil) < 0)
 		return sys->sprint("pctl: %r");
+	# Its descriptors were init's: the console, open to read and write.
+	# A driver reads nothing from it (what is typed there is the user's,
+	# passwords included) and may only print: input is /dev/null, and
+	# output a console opened to write alone.
+	null := sys->open("/dev/null", Sys->OREAD);
+	cons := sys->open("/dev/cons", Sys->OWRITE);
+	if(null == nil || cons == nil)
+		return sys->sprint("its descriptors: %r");
+	if(sys->dup(null.fd, 0) < 0 || sys->dup(cons.fd, 1) < 0 || sys->dup(cons.fd, 2) < 0)
+		return sys->sprint("its descriptors: %r");
+	null = nil;
+	cons = nil;
 	root := "/tmp/usbns." + name;
 	mkdir(root);
 	mkdir(root + "/usb");

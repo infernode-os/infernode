@@ -3061,6 +3061,11 @@ if [[ "$NPROBE" -ge 2 && "$PVBAD" -eq 0 ]] && [[ "$(grep -c '^NOT /usb/usb/ctl' 
 else
     fail "a driver's name space shows the bus beyond its device ($PVBAD listings with another's endpoint)"
 fi
+if [[ "$NPROBE" -ge 2 && "$(grep -c '^FD0 eof' <<<"$UVOUT")" -eq "$NPROBE" && "$(grep -c '^FD12 noread' <<<"$UVOUT")" -eq "$NPROBE" ]]; then
+    pass "a driver's input is /dev/null and its output cannot be read: what is typed at the console is not its to read"
+else
+    fail "a driver kept init's console descriptors: $(grep -E '^FD(0|12) ' <<<"$UVOUT" | sort | uniq -c | tr '\n' ' ')"
+fi
 if grep -q '^SHELL-STILL-WHOLE' <<<"$UVOUT" && grep -q '^/dev/sysctl' <<<"$UVOUT" && grep -q '^/net/tcp/clone' <<<"$UVOUT"; then
     pass "the shell that ran the probes still has its own name space: the narrowing was the probe's alone"
 else

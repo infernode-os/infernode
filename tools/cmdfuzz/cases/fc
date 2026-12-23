@@ -1,0 +1,21 @@
+# What it printed it could not read: a power of ten with a +, a negative number in a base.
+run	"fc 1e20; fc 1e+20; fc -r16 -127; fc 0 -16r7f +; fc 0 -2r11 +"
+out	"1e+20\n1e+20\n-16r7f\n-127\n-3\n"
+# A digit past the base, and a number past 64 bits, were taken.
+run	"fc 2r9; echo $status; fc 0x1ffffffffffffffff; echo $status"
+out	"error\nerror\n"
+# The least integer printed as -7r/ in a base.
+run	"fc -r 7 -0x8000000000000000"
+out	"-7r22341010611245052052301\n"
+# What is no 64-bit integer was printed as one.
+run	"fc -x 1e30; echo $status; fc -b 1 0 /; echo $status"
+out	"error\nerror\n"
+# Division by zero was an exception.
+run	"fc 5 0 div; echo $status; fc 5 0 %; echo $status"
+out	"error\nerror\n"
+# not was not the bitwise one of the page.
+run	"fc 5 not; fc -x 0 not"
+out	"-6\n-0x1\n"
+# A factorial of a large number was that many multiplications, and of a large negative one Infinity.
+run	"fc 9e15 '!'; fc -23956894551 '!'"
+out	"Infinity\n1\n"

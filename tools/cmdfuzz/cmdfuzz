@@ -90,6 +90,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 import filters  # noqa: E402,F401
+import radix  # noqa: E402,F401
 import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
 import daemons  # noqa: E402,F401

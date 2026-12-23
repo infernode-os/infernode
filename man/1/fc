@@ -177,6 +177,7 @@ an operator is called on a stack with
 too few elements. This also causes
 .I fc
 to yield a non-null exit status.
+So does an integer operation or format given what is not a 64-bit integer.
 .SH BUGS
 The
 .B -B

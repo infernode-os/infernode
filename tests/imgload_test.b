@@ -251,6 +251,32 @@ readfile(path: string): array of byte
 	return buf[0:n];
 }
 
+# an AVIF damaged anywhere is refused, not an exception in whoever opened it
+testDamagedAvif(t: ref T)
+{
+	(rd, err) := imgload->reader("avif");
+	if(rd == nil)
+		t.fatal(err);
+	whole := readfile(FIXTURES + "/rb.avif");
+	if(len whole < 100)
+		t.fatal(sys->sprint("rb.avif: %r"));
+	vals := array[] of {byte 0, byte 1, byte 16r7f, byte 16rff};
+	for(i := 0; i < len whole && i < 400; i++)
+		for(v := 0; v < len vals; v++){
+			b := array[len whole] of byte;
+			b[0:] = whole;
+			for(j := i; j < i+4 && j < len b; j++)
+				b[j] = vals[v];
+			{
+				rd->read(bufio->aopen(b));
+			} exception e {
+			"*" =>
+				t.error(sys->sprint("bytes from %d made %d: %s", i, int vals[v], e));
+				return;
+			}
+		}
+}
+
 testDecodePng(t: ref T)		{ checkfixture(t, "rb.png", "png", (255, 0, 0), (0, 0, 255), 0); }
 # readpng's alpha that is not an RGBA image's: each made RGBA
 pngraw(t: ref T, name: string): ref RImagefile->Rawimage
@@ -1221,6 +1247,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DecodeWebpLossless", testDecodeWebpLossless);
 	run("DecodeWebpLossy", testDecodeWebpLossy);
 	run("DecodeAvif", testDecodeAvif);
+	run("DamagedAvif", testDamagedAvif);
 	run("DecodeSvg", testDecodeSvg);
 	run("DecodePpm", testDecodePpm);
 	run("DecodePgm", testDecodePgm);

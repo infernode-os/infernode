@@ -1,0 +1,8 @@
+# The carriage return of a line's end was in its last item.
+run	"load std csv; getcsv {echo ${quote $line}}"
+in	"a,b\r\nc,\"d\"\r\n"
+out	"a b\nc d\n"
+# A last line of one empty quoted item, with no newline, was no line.
+run	"load std csv; getcsv {echo ${quote $line}}"
+in	"a\n\"\""
+out	"a\n''\n"

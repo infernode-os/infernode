@@ -420,8 +420,6 @@ search(pat: string, dofold: int): int
 		if(dofold)
 			fpat = fold(fpat);
 		(re, nil) = regex->compile(fpat, 0);
-		if(re == nil)
-			return 0;
 	}
 	pre = fold(pre);
 	ioff = locate(pre);

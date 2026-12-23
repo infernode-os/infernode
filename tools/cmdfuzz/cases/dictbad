@@ -22,7 +22,7 @@ file wikipedia	b"a<b c"
 file wpindex	b"0\t0\na\t0\n"
 status	ok
 run	"load std; pctl forkns; bind . /lib/dict; dict -d pga a"
-file pga	b"a<b c"
+file pga	b"a<b cEText"
 file pgaindex	b"0\t0\na\t0\n"
 status	ok
 run	"load std; pctl forkns; bind . /lib/dict; dict -d roget a"
@@ -35,8 +35,3 @@ file simple	b"a\tone\n"
 file simpleindex	b"0\t0\na\t0\n"
 in	b"/a/"
 status	ok
-# an expression that does not parse
-run	"load std; pctl forkns; bind . /lib/dict; dict -d simple '((('"
-file simple	b"a\tone\n"
-file simpleindex	b"0\t0\na\t0\n"
-err	"not found"

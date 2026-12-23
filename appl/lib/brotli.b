@@ -557,6 +557,10 @@ inflate(data: array of byte, size, lim: int): array of byte
 		if(islast)
 			break;
 	}
+	# peek gives zeros past the end of the data, as a code's last bits are
+	# looked for by eight; used, they are data cut short
+	if(b.pos > len b.d + b.n/8)
+		raise Bad;
 	if(o.max >= 0 && o.n != o.max)
 		raise "brotli: wrong decompressed size";
 	if(o.lim >= 0 && o.n > o.lim)

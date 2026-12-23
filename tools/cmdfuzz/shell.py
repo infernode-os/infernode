@@ -2,6 +2,9 @@
 # shell.py -- sh(1), its loadable modules, test and expr.
 #
 
+import re
+
+import rx
 from common import Case, Skip, kind, line, q, word
 
 
@@ -262,6 +265,142 @@ def sh(r):
 	return Case("load std\nu=();v=();w=()\nb={%s}\necho $b > text\n$b > o1\nc=\"{cat text}\n$c > o2\ncat o2\ncmp o1 o2" % p, want=w, ok=True)
 
 
+def showlist(l):
+	return "".join("<%s>" % w for w in l) + ".\n"
+
+
+@kind
+def shlist(r):
+	"""sh-std(1)'s ${hd}, ${tl}, ${index}, ${split} and ${join}, its loops with
+	break and continue, and getlines"""
+	SHOW = "{for i in $x {echo -n '<'^$i^'>'}; echo .}"
+	l = [r.choice([word(r, 5, .1, .2), word(r, 5, .1, .2), "", "a b", "a\nb", "é"]) for _ in range(r.randint(0, 5))]
+	ql = " ".join(q(w) for w in l)
+	k = r.randrange(9)
+	if k == 0:
+		return Case("load std; x=${hd %s}; %s; x=${tl %s}; %s" % (ql, SHOW, ql, SHOW), want=(showlist(l[:1]) + showlist(l[1:])).encode(), ok=True)
+	if k == 1:
+		n = r.randint(-2, 7)
+		return Case("load std; x=${index %d %s}; %s" % (n, ql or "''", SHOW), want=showlist((l or [""])[n-1:n] if n > 0 else []).encode(), ok=True)
+	if k == 2:
+		seps = r.choice([":", " ", ":,", "é", "ab", "a-c", ""])
+		s = "".join(r.choice(["a", "b", ":", ",", " ", "é", "-", "x"]) for _ in range(r.randint(0, 9)))
+		w, cur = [], ""
+		for c in s:
+			if c in seps:
+				if cur:
+					w.append(cur)
+				cur = ""
+			else:
+				cur += c
+		if cur:
+			w.append(cur)
+		if r.random() < .3:
+			return Case("load std; ifs=%s; x=${split %s}; ifs=' '; %s" % (q(seps), q(s), SHOW), want=showlist(w).encode(), ok=True)
+		return Case("load std; x=${split %s %s}; %s" % (q(seps), q(s), SHOW), want=showlist(w).encode(), ok=True)
+	if k == 3:
+		sep = r.choice(["", ",", " ", "é", ", "])
+		return Case("load std; x=${join %s %s}; %s" % (q(sep), ql, SHOW), want=showlist([sep.join(l)]).encode(), ok=True)
+	if k in (4, 5):
+		loop = r.choice(["for i in %s", "apply"])
+		v = "$i" if loop[0] == "f" else "$1"
+		stop = r.choice(l) if l else "z"
+		how = r.choice(["break", "continue"])
+		o = []
+		for w in l:
+			if w == stop:
+				if how == "break":
+					break
+				continue
+			o.append(w + "\n")
+		body = "{if {~ %s %s} {raise %s}; echo %s}" % (v, "''" if stop == "" else "'" + re.sub(r"([][*?\\\\])", r"\\\1", stop).replace("'", "''") + "'", how, v)
+		return Case("load std; " + ("for i in %s %s" % (ql, body) if loop[0] == "f" else "apply %s %s" % (body, ql)), want="".join(o).encode())
+	seps = r.choice(["\n", "\n", ":", ":,", "\n:"])
+	s = "".join(r.choice(["a", "b", ":", ",", " ", "é", "\n", "\n"]) for _ in range(r.randint(0, 12)))
+	w, cur = [], ""
+	for c in s:
+		if c in seps:
+			w.append(cur)
+			cur = ""
+		else:
+			cur += c
+	if cur:
+		w.append(cur)
+	how = r.choice([None, "break", "continue"])
+	o = []
+	for x in w:
+		if x == "a" and how == "break":
+			break
+		if x == "a" and how == "continue":
+			continue
+		o.append("<%s>\n" % x)
+	return Case("load std; getlines %s {%secho '<'^$line^'>'}" % ("" if seps == "\n" and r.random() < .5 else q(seps), "if {~ $line a} {raise %s}; " % how if how else ""),
+		{"in": s.encode()}, want="".join(o).encode())
+
+
+@kind
+def shre(r):
+	"""sh-regex(1): ${re} in each of its forms, and match"""
+	alpha = "abc" + r.choice(["é", "x", "*", "-", " "])
+	pat, t = rx.text(rx.gen(r, alpha, 3))
+	SHOW = "{for i in $x {echo -n '<'^$i^'>'}; echo .}"
+
+	def groups(x):
+		return (x[0] == "grp") + sum(groups(y) for y in x[1:] if isinstance(y, tuple)) + sum(groups(y) for l in x[1:] if isinstance(l, list) and x[0] != "set" for y in l)
+
+	def subject():
+		return "".join(r.choice(alpha) for _ in range(r.randint(0, 7)))
+
+	def group(m, s, n):
+		try:
+			g = m[2](n) if n <= groups(t) else None
+		except (rx.Ambiguous, rx.TooMany):
+			raise Skip()
+		return s[g[0]:g[1]] if g else ""
+	op = r.choice(["m", "M", "mg", "s", "sg", "g", "v", "match"])
+	ws = [subject() for _ in range(1 if op[0] in "mM" and op != "match" else r.randint(1, 3))]
+	args = " ".join(q(w) for w in ws)
+	hit = [rx.match(t, w) for w in ws]
+	if op == "match":
+		return Case("load std regex; if {match %s %s} {echo yes} {echo no}" % (q(pat), args), want=b"yes\n" if all(hit) else b"no\n", ok=True)
+	if op in "gv":
+		o = [w for w, m in zip(ws, hit) if bool(m) == (op == "g")]
+	elif op == "m":
+		o = [ws[0][hit[0][0]:hit[0][1]]] if hit[0] else []
+	elif op == "M":
+		o = [group(hit[0], ws[0], n) for n in range(groups(t) + 1)] if hit[0] else []
+	elif op == "mg":
+		o, at, m = [], 0, hit[0]
+		while m:
+			o.append(ws[0][m[0]:m[1]])
+			if m[0] == m[1]:
+				break
+			at = m[1]
+			m = rx.match(t, ws[0], at)
+	else:
+		by = r.choice(["", "-", "<\\0>", "\\0\\0", "\\\\", "z\\1", "\\n"])
+		o = []
+		for w, m in zip(ws, hit):
+			at, s = 0, ""
+			while m:
+				s += w[at:m[0]]
+				i = 0
+				while i < len(by):
+					if by[i] == "\\" and i + 1 < len(by):
+						i += 1
+						s += group(m, w, int(by[i])) if by[i].isdigit() else by[i]
+					else:
+						s += by[i]
+					i += 1
+				at = m[1]
+				if op == "s" or m[0] == m[1] or at == len(w):
+					break
+				m = rx.match(t, w, at)
+			o.append(s + w[at:])
+		args = q(by) + " " + args
+	return Case("load std regex; x=${re %s %s %s}; %s" % (op, q(pat), args, SHOW), want=showlist(o).encode(), ok=True)
+
+
 @kind
 def shfile2chan(r):
 	"""sh-file2chan(1): a file whose commands answer, refuse and fail, used in
@@ -337,3 +476,18 @@ def shstring(r):
 		("tolower " + q(s), [low]), ("toupper " + q(s), [up]), ("len " + q(s), [str(len(s))]),
 		("slice %d %d %s" % (a, b, q(s)), [s[a:b] if a < b else ""]), ("fields %s %s" % (q(cl), q(s)), f)][k]
 	return Case("load std string; for i in ${%s} {echo '<'^$i^'>'}" % e, want="".join("<%s>\n" % x for x in w).encode(), ok=True)
+
+
+@kind
+def shcsv(r):
+	"""sh-csv(1): a table read by getcsv, and written by ${csv} and read again"""
+	t, s = [], ""
+	for _ in range(r.randint(1, 4)):
+		l = ["".join(r.choice(["a", "b", " ", ",", '"', "\n", "\r", "é", "'", "{", "\\"]) for _ in range(r.randint(0, 5))) for _ in range(r.randint(1, 4))]
+		t.append(l)
+		s += ",".join('"' + f.replace('"', '""') + '"' if any(c in f for c in '",\n\r') or r.random() < .2 else f for f in l) + r.choice(["\n", "\r\n"])
+	if r.random() < .3 and s[-2:] == '"\n':
+		s = s[:-1]
+	want = "".join("".join("<%s>" % f for f in l) + ".\n" for l in t).encode()
+	show = "getcsv {for i in $line {echo -n '<'^$i^'>'}; echo .}"
+	return Case("load std csv; %s < t; getcsv {echo ${csv $line}} < t > u; %s < u" % (show, show), {"t": s.encode()}, want=want + want, ok=True)

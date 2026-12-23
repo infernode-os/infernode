@@ -1,0 +1,6 @@
+# With nothing to split at, all of it was lost.
+run	"load std; for i in ${split '' 'a b'} {echo '<'^$i^'>'}"
+out	"<a b>\n"
+# There is no element 0: it gave the first.
+run	"load std; echo x ${index 0 a b} y ${index 2 a b} ${index 3 a b}"
+out	"x y b\n"

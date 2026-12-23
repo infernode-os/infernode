@@ -429,6 +429,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `tcp_test.b` | TCP networking |
 | `9p_export_test.b` | 9P protocol export |
 | `tempfile_test.b` | Temporary file operations |
+| `trfs_test.b` | trfs(4), the host's files at `/n/local`, and mntgen(4), `/n` itself: random files and directories with blanks in their names made, written, renamed and removed through trfs and beneath it, the two views the same tree at each check and to eight readers at once; 700 names in one directory each listed once; no process left by five trfs unmounted (one of its two and the export of the tree stayed for good); mntgen's directories listed while one is held and none when none is (a name looked for below one, or an attempt to remove it, left it listed for good); `-n` steps, `-s` seed |
 | `stderr_test.b` | Standard error output |
 | `hello_test.b` | Basic smoke test |
 | `veltro_test.b` | Veltro agent system |

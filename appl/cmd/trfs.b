@@ -60,13 +60,29 @@ init(nil: ref Draw->Context, args: list of string)
 	sys->pipe(q);
 	if(sys->export(q[0], dir, Sys->EXPASYNC) < 0)
 		fatal("can't export " + dir);
-	spawn trfsin(p[1], q[1]);
-	spawn trfsout(p[1], q[1]);
+	spawn trfsin(p[1], q[1], pids := chan of int);
+	spawn trfsout(p[1], q[1], pids);
 	if(sys->mount(p[0], nil, mntpt, Sys->MREPL|Sys->MCREATE, nil) < 0)
 		fatal("can't mount on " + mntpt);
 }
 
-trfsin(cfd, sfd: ref Sys->FD)
+# Each has both pipes, and reads one: with the client gone the other half
+# went on holding the exported tree's pipe, so that it, the export and
+# all it had open stayed for good.  So the one to end ends the other.
+trfsin(cfd, sfd: ref Sys->FD, pids: chan of int)
+{
+	pids <-= sys->pctl(0, nil);
+	other := <-pids;
+	{
+		in(cfd, sfd);
+	} exception {
+	"write on closed pipe" =>
+		;
+	}
+	kill(other);
+}
+
+in(cfd, sfd: ref Sys->FD)
 {
 	while((t:=Tmsg.read(cfd, msize)) != nil){
 		pick m := t {
@@ -83,10 +99,11 @@ trfsin(cfd, sfd: ref Sys->FD)
 			fids.add(m.fid, fid);
 			addtfid(m.tag, fid);
 		Flush =>
-			# The client has abandoned oldtag.  Drop its pending entry:
-			# otherwise a flushed request leaves tfids populated forever
-			# and the next request to reuse that tag picks up the stale Fid.
-			deltfid(m.oldtag);
+			# The client has abandoned oldtag.  Its pending entry goes
+			# when the flush is answered: the answer to oldtag may come
+			# before that, and must be translated as any other; after it
+			# the tag may be used again.
+			addtfid(m.tag, ref Fid(m.oldtag, 0, 0));
 		Read =>
 			fid := fids.find(m.fid);
 			addtfid(m.tag, fid);
@@ -111,7 +128,29 @@ trfsin(cfd, sfd: ref Sys->FD)
 	}
 }
 		
-trfsout(cfd, sfd: ref Sys->FD)
+trfsout(cfd, sfd: ref Sys->FD, pids: chan of int)
+{
+	other := <-pids;
+	pids <-= sys->pctl(0, nil);
+	{
+		out(cfd, sfd);
+	} exception {
+	"write on closed pipe" =>
+		;
+	}
+	kill(other);
+}
+
+kill(pid: int)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		fd = sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+out(cfd, sfd: ref Sys->FD)
 {
 	b := array[Styx->DEFIOUNIT] of byte;
 	while((r := Rmsg.read(sfd, msize)) != nil){
@@ -127,6 +166,10 @@ trfsout(cfd, sfd: ref Sys->FD)
 			# request that reused the tag got the stale Fid back —
 			# eventually handing a nil to the cases below.
 			deltfid(m.tag);
+		Flush =>
+			f := deltfid(m.tag);
+			if(f != nil)
+				deltfid(f.fid);
 		Create or
 		Open =>
 			fid := deltfid(m.tag);
@@ -177,7 +220,7 @@ Table[T].add(t: self ref Table[T], id: int, x: T): int
 	# old Fid's isdir/aux — which corrupts the directory-read offset
 	# arithmetic in trfsin/trfsout (fid.aux is accumulated per fid).
 	t.del(id);
-	slot := id % len t.items;
+	slot := (id & 16r7fffffff) % len t.items;
 	t.items[slot] = (id, x) :: t.items[slot];
 	return 1;
 }
@@ -185,7 +228,7 @@ Table[T].add(t: self ref Table[T], id: int, x: T): int
 Table[T].del(t: self ref Table[T], id: int): T
 {
 	p: list of (int, T);
-	slot := id % len t.items;
+	slot := (id & 16r7fffffff) % len t.items;
 	for(q := t.items[slot]; q != nil; q = tl q){
 		if((hd q).t0 == id){
 			t.items[slot] = join(p, tl q);
@@ -198,7 +241,7 @@ Table[T].del(t: self ref Table[T], id: int): T
 
 Table[T].find(t: self ref Table[T], id: int): T
 {
-	for(p := t.items[id % len t.items]; p != nil; p = tl p)
+	for(p := t.items[(id & 16r7fffffff) % len t.items]; p != nil; p = tl p)
 		if((hd p).t0 == id)
 			return (hd p).t1;
 	return t.nilval;

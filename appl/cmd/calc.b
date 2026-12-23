@@ -49,7 +49,7 @@ init(nil: ref Draw->Context, args: list of string)
 	gargs = args = arg->argv();
 	if(args == nil){
 		stdin = 1;
-		bin = bufio->fopen(sys->fildes(0), Sys->OREAD);
+		input = bin = bufio->fopen(sys->fildes(0), Sys->OREAD);
 	}
 	else if(tl args == nil)
 		bin = bufio->open(hd args, Sys->OREAD);
@@ -71,6 +71,7 @@ init(nil: ref Draw->Context, args: list of string)
 	errdec = ref Dec;
 
 	pushscope();
+	top := scope;
 	for(;;){
 		e: ref Node;
 
@@ -93,10 +94,12 @@ init(nil: ref Draw->Context, args: list of string)
 			Eeof =>
 				e = nil;
 				err("premature eof");
+				unparse(top);
 				skip();
 			"*" =>
 				e = nil;
 				err(ex);
+				unparse(top);
 				skip();
 		}
 		if(0 && debug)
@@ -110,6 +113,7 @@ init(nil: ref Draw->Context, args: list of string)
 			"*" =>
 				e = nil;
 				err(ex);
+				depth = 0;
 			}
 			if(pexp(e))
 				printnum(v, "\n");
@@ -132,6 +136,9 @@ Eeof: con "eof";
 Hash: con 16;
 Big: con 1<<30;
 Maxint: con 16r7FFFFFFF;
+Maxbig: con 9e18;	# a big holds this much
+Maxdepth: con 20000;	# calls
+Maxinclude: con 32;	# files deep
 Nan: con Math->NaN;
 Infinity: con Math->Infinity;
 Pi: con Math->Pi;
@@ -186,6 +193,7 @@ opss := array[Olast] of
 	"/",
 	"%",
 	"//",
+	"**",
 	"&",
 	"|",
 	"^",
@@ -197,6 +205,7 @@ opss := array[Olast] of
 	"/=",
 	"%=",
 	"//=",
+	"**=",
 	"&=",
 	"|=",
 	"^=",
@@ -214,7 +223,6 @@ opss := array[Olast] of
 	"--",
 	"--",
 	"--",
-	"**",
 	"&&",
 	"||",
 	"!",
@@ -434,6 +442,9 @@ pbase: ref Dec;
 errdec: ref Dec;
 inloop: int;
 infn: int;
+fndec: ref Dec;		# the function being defined
+depth: int;			# of calls
+input: ref Iobuf;		# what read reads
 
 Node: adt
 {
@@ -497,6 +508,22 @@ error(n: ref Node, s: string)
 	raise s;
 }
 
+#
+# after an error in the middle of a statement
+#
+unparse(top: int)
+{
+	while(scope > top)
+		popscope();
+	if(infn && curscope != nil && curscope == fndec){
+		# the function did not come to be: its name is free
+		fndec.sym.dec = fndec.old;
+		curscope = fndec.next;
+	}
+	fndec = nil;
+	infn = inloop = 0;
+}
+
 fatal(s: string)
 {
 	sys->print("fatal: %s\n", s);
@@ -521,9 +548,14 @@ unstack()
 
 doinclude(s: string)
 {
+	if(len iostack >= Maxinclude)
+		error(nil, sys->sprint("%s: includes too deep", s));
 	f := bufio->open(s, Sys->OREAD);
 	if(f == nil)
 		error(nil, sys->sprint("cannot open %s", s));
+	(ok, d) := sys->fstat(f.fd);
+	if(ok >= 0 && d.mode & Sys->DMDIR)
+		error(nil, sys->sprint("%s is a directory", s));
 	stack(s, f);
 }
 
@@ -531,8 +563,10 @@ getc(): int
 {
 	if((c := bufc) != None)
 		bufc = None;
-	else if(bin != nil)
-		c = bin.getc();
+	else if(bin != nil){
+		if((c = bin.getc()) < 0)
+			c = Eof;		# or an error
+	}
 	else{
 		if(garg == nil){
 			if(gargs == nil){
@@ -595,11 +629,15 @@ lexstring(): int
 
 lexchar(): int
 {
+	n := 0;
 	while((c := getc()) != '\''){
 		if(c == Eof)
 			raise Eeof;
 		lexval = real slash(c);
+		n++;
 	}
+	if(n != 1)
+		error(nil, "bad character constant");
 	return Onum;
 }
 
@@ -618,93 +656,79 @@ basev(c: int, base: int): int
 	return c;
 }
 
-lexe(base: int): int
-{
-	neg := 0;
-	v := big 0;
-	c := getc();
-	if(c == '-')
-		neg = 1;
-	else
-		ungetc(c);
-	for(;;){
-		c = getc();
-		cc := basev(c, base);
-		if(cc < 0){
-			ungetc(c);
-			break;
-		}
-		v = big base*v+big cc;
-	}
-	if(neg)
-		v = -v;
-	return int v;
-}
-
+#
+# a number: base 10 by the system's own conversion, which has every digit
+# count; another base a digit at a time
+#
 lexnum(): int
 {
 	base := 10;
-	exp := 0;
 	r := f := e := 0;
-	v := big 0;
+	digits := "";
+	frac := 0;		# digits after the point
 	c := getc();
 	if(c == '0'){
-		base = 8;
 		c = getc();
-		if(c == '.'){
-			base = 10;
-			ungetc(c);
-		}
-		else if(c == 'x' || c == 'X')
+		if(c == 'x' || c == 'X')
 			base = 16;
-		else
+		else{
 			ungetc(c);
+			digits = "0";
+		}
 	}
 	else
 		ungetc(c);
 	for(;;){
 		c = getc();
-		if(!r && (c == 'r' || c == 'R')){
-			if(f || e)
+		if(!r && base == 10 && (c == 'r' || c == 'R')){
+			if(f || len digits > 3 || (base = int digits) < 2 || base > 36)
 				error(nil, "bad base");
 			r = 1;
-			base = int v;
-			if(base < 2 || base > 36)
-				error(nil, "bad base");
-			v = big 0;
+			digits = "";
 			continue;
 		}
 		if(c == '.'){
-			if(f || e)
+			if(f)
 				error(nil, "bad real");
 			f = 1;
+			digits[len digits] = c;
 			continue;
 		}
 		if(base == 10 && (c == 'e' || c == 'E')){
-			if(e)
-				error(nil, "bad E part");
 			e = 1;
-			exp = lexe(base);
-			continue;
+			digits[len digits] = c;
+			c = getc();
+			if(c == '-' || c == '+'){
+				digits[len digits] = c;
+				c = getc();
+			}
+			for(; c >= '0' && c <= '9'; c = getc())
+				digits[len digits] = c;
+			if(basev(c, base) < 0)
+				ungetc(c);
+			break;
 		}
-		cc := basev(c, base);
-		if(cc < 0){
+		if(basev(c, base) < 0){
 			ungetc(c);
 			break;
 		}
-		v = big base*v+big cc;
-		if(f)
-			f++;
+		digits[len digits] = c;
+		frac += f;
 	}
-	lexval = real v;
-	if(f)
-		lexval /= real base**(f-1);
-	if(exp){
-		if(exp > 0)
-			lexval *= real base**exp;
-		else
-			lexval *= maths->pow(real base, real exp);
+	if(len digits == f && !e)
+		error(nil, "a number with no digits");
+	if(!r && !f && !e && base == 10 && len digits > 1 && digits[0] == '0')
+		base = 8;
+	if(base == 10){
+		lexval = real digits;
+		return Onum;
 	}
+	lexval = 0.0;
+	for(i := 0; i < len digits; i++)
+		if(digits[i] != '.')
+			lexval = lexval*real base + real basev(digits[i], base);
+	if(frac)
+		lexval /= real base**frac;
 	return Onum;
 }
 
@@ -767,11 +791,11 @@ lex(): int
 		Eof =>
 			return Oeof;
 		'#' =>
-			while((c = getc()) != '\n'){
+			while((c = getc()) != '\n')
 				if(c == Eof)
-					raise Eeof;
-			}
+					return Oeof;
 			lineno++;
+			return Onl;
 		'\n' =>
 			lineno++;
 			return Onl;
@@ -1097,13 +1121,14 @@ stat(scope: int): ref Node
 {
 	e1, e2, e3, e4: ref Node;
 
-	consume(Onl);
-	t := lex();
+	while((t := lex()) == Onl)
+		;
 	case(t){
 	Olcbr =>
 		if(scope)
 			pushscope();
 		for(;;){
+			ls := lexes;
 			e2 = stat(1);
 			if(e1 == nil)
 				e1 = e2;
@@ -1116,6 +1141,8 @@ stat(scope: int): ref Node
 			if(t == Orcbr)
 				break;
 			unlex(t);
+			if(ls == lexes)
+				error(nil, sys->sprint("syntax error near %s", opstring(t)));
 		}
 		if(scope)
 			popscope();
@@ -1188,6 +1215,7 @@ stat(scope: int): ref Node
 		mustbe(Oident);
 		s := lexsym;
 		d := mkdec(s, Ofun, 1);
+		fndec = d;
 		d.code = tree(Ofn, nil, nil);
 		pushscope();
 		(d.na, d.code.left) = args(0);
@@ -1196,6 +1224,7 @@ stat(scope: int): ref Node
 		d.code.right = stat(0);
 		popscope();
 		infn--;
+		fndec = nil;
 		return d.code;
 	Oinclude =>
 		e1 = expr(0, 0);
@@ -1298,7 +1327,14 @@ prim(zok: int): ref Node
 		Olfun =>
 			p = tree(t, nil, nil);
 			p.dec = d;
-			(na, p.left) = args(prec(t));
+			nt := lex();
+			unlex(nt);
+			if(nt == Olbr)
+				(na, p.left) = args(0);	# they end there: f(x)! is of f's value
+			else if(t == Olfun && d.na == 0)
+				na = 0;		# not what follows it: rand + 1
+			else
+				(na, p.left) = args(prec(t));
 			if(!(t == Olfun && d.val == real Osolve && na == 2))
 			if(na != d.na)
 				error(p, "wrong number of arguments");
@@ -1308,7 +1344,7 @@ prim(zok: int): ref Node
 				Opi or
 				Ocfrac or
 				Ointeg =>
-					if((op := p.left.left.left.op) != Oas && op != Odas)
+					if(p.left.left.op != Ocomma || (op := p.left.left.left.op) != Oas && op != Odas)
 						error(p.left, "expression not an assignment");
 				Oderiv =>
 					if((op := p.left.left.op) != Oas && op != Odas)
@@ -1364,12 +1400,9 @@ ckexp(n: ref Node, parop: int)
 
 commas(n: ref Node): int
 {
-	if(n == nil || n.op == Ofun || n.op == Olfun)
+	if(n == nil || n.op != Ocomma)
 		return 0;
-	c := commas(n.left)+commas(n.right);
-	if(n.op == Ocomma)
-		c++;
-	return c;
+	return commas(n.left)+commas(n.right)+1;
 }
 
 allvar(n: ref Node)
@@ -1535,7 +1568,7 @@ estat(n: ref Node): (int, real)
 		return (Oret, eval(l));
 	Oif =>
 		v = eval(l);
-		if(int v)
+		if(truth(v))
 			return estat(r.left);
 		else if(r.right != nil)
 			return estat(r.right);
@@ -1544,7 +1577,7 @@ estat(n: ref Node): (int, real)
 	Ofor =>
 		for(;;){
 			v = eval(l);
-			if(!int v)
+			if(!truth(v))
 				break;
 			(k, v) = estat(r.left);
 			if(k == Oexit || k == Oret)
@@ -1563,7 +1596,7 @@ estat(n: ref Node): (int, real)
 			if(k == Obreak)
 				break;
 			v = eval(r);
-			if(!int v)
+			if(!truth(v))
 				break;
 		}
 		return (Onothing, v);
@@ -1607,19 +1640,26 @@ eval(e: ref Node): real
 	Odiv =>
 		return lv/rv;
 	Omod =>
-		return real (big lv%big rv);
+		if((rv = trunc(rv)) == 0.0)
+			raise "zero divide";
+		return maths->fmod(trunc(lv), rv);
 	Oidiv =>
-		return real (big lv/big rv);
+		lv = trunc(lv);
+		if((rv = trunc(rv)) == 0.0)
+			raise "zero divide";
+		if(fabs(lv) < Maxbig && fabs(rv) < Maxbig)
+			return real (big lv/big rv);
+		return trunc(lv/rv);
 	Oand =>
-		return real (big lv&big rv);
+		return real (word(lv)&word(rv));
 	Oor =>
-		return real (big lv|big rv);
+		return real (word(lv)|word(rv));
 	Oxor =>
-		return real (big lv^big rv);
+		return real (word(lv)^word(rv));
 	Olsh =>
-		return real (big lv<<int rv);
+		return shift(lv, rv);
 	Orsh =>
-		return real (big lv>>int rv);
+		return shift(lv, -rv);
 	Oeq =>
 		return real (lv == rv);
 	One =>
@@ -1649,26 +1689,26 @@ eval(e: ref Node): real
 			return lv**int rv;
 		return maths->pow(lv, rv);
 	Oandand =>
-		if(!int lv)
+		if(!truth(lv))
 			return lv;
 		return eval(r);
 	Ooror =>
-		if(int lv)
+		if(truth(lv))
 			return lv;
 		return eval(r);
 	Onot =>
-		return real !int lv;
+		return real !truth(lv);
 	Ofact =>
 		if(isinteger(lv) && lv >= 0.0){
 			n := int lv;
 			lv = 1.0;
-			for(i := 2; i <= n; i++)
+			for(i := 2; i <= n && lv != Infinity; i++)
 				lv *= real i;
 			return lv;
 		}
 		return gamma(lv+1.0);
 	Ocom =>
-		return real ~big lv;
+		return real ~word(lv);
 	Oas or
 	Odas =>
 		l.dec.val = rv;
@@ -1682,24 +1722,64 @@ eval(e: ref Node): real
 	Ocomma =>
 		return rv;
 	Oquest =>
-		if(int lv)
+		if(truth(lv))
 			return eval(r.left);
 		else
 			return eval(r.right);
 	Onand =>
-		return real !(int lv&int rv);
+		return real !(truth(lv)&truth(rv));
 	Onor =>
-		return real !(int lv|int rv);
+		return real !(truth(lv)|truth(rv));
 	Oimp =>
-		return real (!int lv|int rv);
+		return real (!truth(lv)|truth(rv));
 	Oimpby =>
-		return real (int lv|!int rv);
+		return real (truth(lv)|!truth(rv));
 	Oiff =>
-		return real !(int lv^int rv);
+		return real (truth(lv) == truth(rv));
 	* =>
 		fatal(sys->sprint("case %s in eval", opstring(o)));
 	}
 	return 0.0;
+}
+
+truth(v: real): int
+{
+	return v != 0.0;
+}
+
+trunc(v: real): real
+{
+	if(v < 0.0)
+		return maths->ceil(v);
+	return maths->floor(v);
+}
+
+#
+# the integer the bits of which are wanted
+#
+word(v: real): big
+{
+	v = trunc(v);
+	if(!(fabs(v) < Maxbig))
+		raise "number too large for its bits";
+	return big v;
+}
+
+shift(v, n: real): real
+{
+	b := word(v);
+	n = trunc(n);
+	if(n >= 0.0){
+		v = trunc(v)*maths->pow(2.0, n);
+		if(b != big 0 && !(v >= -Maxbig && v <= Maxbig))
+			raise "number too large for its bits";
+		if(b == big 0)
+			return 0.0;
+		return v;
+	}
+	if(!(n > -63.0))
+		n = -63.0;
+	return real (b >> int -n);
 }
 
 var(e: ref Node)
@@ -1831,7 +1911,7 @@ series(o: int, a: ref Node): real
 	eq := 0;
 	for(;;){
 		rv := eval(l.right);
-		if(i.val > rv)
+		if(!(i.val <= rv))
 			break;
 		lv := v;
 		ev := eval(r);
@@ -1911,11 +1991,23 @@ call(d: ref Dec, a: ref Node): real
 {
 	l: list of real;
 
+	if(depth >= Maxdepth)
+		raise sys->sprint("%s: calls too deep", d.sym.name);
 	nl := rev(pushe(a, nil));
 	(l, nil) = pusha(d.code.left, nil, nl);
 	l = rev(l);
-	(k, v) := estat(d.code.right);
-	l = pop(d.code.left, l);
+	k: int;
+	v: real;
+	depth++;
+	{
+		(k, v) = estat(d.code.right);
+	} exception ex {
+	"*" =>
+		pop(d.code.left, l);
+		raise ex;
+	}
+	depth--;
+	pop(d.code.left, l);
 	if(k == Oexit)
 		exit;
 	return v;
@@ -1940,8 +2032,6 @@ print(n: ref Node): real
 
 read(n: ref Node): real
 {
-	bio: ref Iobuf;
-
 	if(n == nil)
 		return 0.0;
 	if(n.op == Ocomma){
@@ -1949,15 +2039,39 @@ read(n: ref Node): real
 		return read(n.right);
 	}
 	sys->print("%s ? ", n.dec.sym.name);
-	if(!stdin){
-		bio = bufio->fopen(sys->fildes(0), Sys->OREAD);
-		stack(nil, bio);
+	c: int;
+	s := "";
+	if(stdin && iostack == nil){
+		while((c = getc()) != '\n' && c != Eof)
+			s[len s] = c;
 	}
-	lexnum();
-	consume(Onl);
-	n.dec.val = lexval;
-	if(!stdin && bin == bio)
+	else{
+		if(input == nil)
+			input = bufio->fopen(sys->fildes(0), Sys->OREAD);
+		s = input.gets('\n');
+		c = Eof;
+		if(s != nil)
+			c = '\n';
+	}
+	for(i := 0; i < len s && (s[i] == ' ' || s[i] == '\t'); i++)
+		;
+	if(i == len s && c == Eof)
+		raise "read: end of input";
+	neg := 0;
+	if(i < len s && (s[i] == '-' || s[i] == '+'))
+		neg = s[i++] == '-';
+	stack(file, bufio->sopen(s[i:] + "\n"));
+	{
+		lexnum();
+	} exception ex {
+	"*" =>
 		unstack();
+		raise ex;
+	}
+	unstack();
+	if(neg)
+		lexval = -lexval;
+	n.dec.val = lexval;
 	return n.dec.val;
 }
 
@@ -2039,7 +2153,7 @@ simplify(n: ref Node): ref Node
 	op := n.op;
 	l := n.left = simplify(n.left);
 	r := n.right = simplify(n.right);
-	if(l != nil && iscon(l) && (r == nil || iscon(r))){
+	if(op != Ocomma && l != nil && iscon(l) && (r == nil || iscon(r))){
 		if(isnan(l))
 			return l;
 		if(r != nil && isnan(r))
@@ -2106,8 +2220,6 @@ simplify(n: ref Node): ref Node
 				return l;
 			if(isone(r))
 				return l;
-		* =>
-			fatal(sys->sprint("case %s in simplify", opstring(op)));
 	}
 	return n;
 }
@@ -2143,7 +2255,7 @@ deriv(n: ref Node, d: ref Dec): ref Node
 				Osqrt =>
 					return deriv(tree(Oexp, l, vtree(0.5)), d);
 				Ocbrt =>
-					return deriv(tree(Oexp, l, vtree(1.0/3.0)), d);
+					n = ptree(tree(Omul, itree(3), ptree(ltree("cbrt", l), 2.0)), -1.0);
 				Osin =>
 					n = ltree("cos", l);
 				Ocos =>
@@ -2187,6 +2299,11 @@ deriv(n: ref Node, d: ref Dec): ref Node
 			n = tree(Osub, tree(Omul, deriv(l, d), r), tree(Omul, l, deriv(r, d)));
 			n = tree(Odiv, n, ptree(r, 2.0));
 		Oexp =>
+			if(!varmem(r, d) && !side(r)){
+				# the general rule divides by l, and takes its log
+				n = tree(Omul, tree(Omul, r, tree(Oexp, l, tree(Osub, r, itree(1)))), deriv(l, d));
+				break;
+			}
 			nn := tree(Oadd, tree(Omul, deriv(l, d), tree(Odiv, r, l)), tree(Omul, ltree("log", l), deriv(r, d)));
 			n = tree(Omul, n, nn);
 		* =>
@@ -2256,6 +2373,8 @@ solve(n: ref Node): real
 	ov := d.val;
 	lim := lookup(Limit).dec.val;
 	step := lookup(Step).dec.val;
+	if(!(lim < Infinity) || !(step > 0.0) || lim/step > 1e8)
+		error(n, sys->sprint("%s or %s will not do", Limit, Step));
 	rval := Infinity;
 	d.val = -lim-step;
 	v1 := 0.0;
@@ -2371,7 +2490,11 @@ fabs(r: real): real
 
 cvt(v: real, base: int): string
 {
+	if(maths->isnan(v))
+		return "NaN";
 	if(base == 10)
+		return sys->sprint("%g", v);
+	if(v == Infinity || v == -Infinity)
 		return sys->sprint("%g", v);
 	neg := 0;
 	if(v < 0.0){

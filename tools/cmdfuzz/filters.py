@@ -821,3 +821,9 @@ def small(r):
 	if r.random() < .3:
 		return Case("date -n %d" % t, want=b"%d\n" % t, ok=True)
 	return Case("date -u %d" % t, want=time.strftime("%a %b %d %H:%M:%S GMT %Y\n", time.gmtime(t)).encode(), ok=True)
+
+
+@kind
+def calc(r):
+	import calcmodel
+	return calcmodel.case(r)

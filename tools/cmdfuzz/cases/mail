@@ -1,0 +1,6 @@
+# Bcc is dropped with its continuation lines, whatever its case, and not from the body
+run	'/dis/tests/parseprobe.dis mail'
+in	'To: a\r\nbCC: b,\r\n c\r\n\r\nBcc: body\r\n'
+out	'body Bcc\\3a;\\20;body\\d;\\a;\nSubject\\3a; 0 = =\nFrom\\3a; 0 = =\nBcc\\3a; 1 =b\\2c; =\\20;b\\2c;\\20;c\nTo\\3a; 1 =a =\\20;a\ndrop To\\3a;\\20;a\\d;\\a;\\d;\\a;Bcc\\3a;\\20;body\\d;\\a;\n'
+status	ok
+

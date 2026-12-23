@@ -1,0 +1,6 @@
+# a header continued on the next line is one
+run	'/dis/tests/parseprobe.dis rfc822'
+in	'A: b\n\tc\nD:e\n\n'
+out	'h a \\20;b\\20;c\\a;\nh d e\\a;\nh  \\a;\n'
+status	ok
+

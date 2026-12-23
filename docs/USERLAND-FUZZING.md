@@ -48,6 +48,8 @@ says so.
 | `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
+| `ed` | scripts, `diff -e` | fuzzed against a model |
+| `units` `calc` | few | fuzzed against models |
 | `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
 | `p` | few | read: it waits for a person |
 
@@ -165,6 +167,9 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sum` `md5sum` `sha1sum` | a file that failed part way was given the sum of the part read |
 | `getline` | a line of more than 1024 bytes broke it, and what read its pipe waited for good |
 | `zeros` | a full disk was success, and a number that was none was read as far as it went |
+| `ed` | a file of 65536 lines, or with a line over 4096 bytes, was damaged; one that could not be read whole was written over with the part that was; a pattern that is none matched, so `g/[/d` removed lines; `s/x*/-/g` and `?` search differed from the page |
+| `units` | `inch*foot + acre` was refused; `x^1000000000` was that many multiplications; a last line with no newline was dropped |
+| `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
@@ -187,16 +192,13 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
-`sexprs_test` and `mail9p_test`. Of their kinds, `json`, `csv`, `urlabs`,
-`mail` and `rfc822` are in CI; `xmldoc`, `sexprs`, `url`, `addrs` and
-`bigparse` follow, with a file in `cases/`, once their fixes are in. Of the
-images' kinds `jpeg`, `webp` and `svg`, which found nothing, are in CI; the
-others follow in the same way (`gif_test`, `png_hostile_test` and
-`imgload_test` hold their faults). Of the fonts' kinds `ttfcmap` and `cff`
-are in CI (`font_hostile_test` and `brotli_test` hold the others' faults),
-and of the documents' `mdhtml`, `rlayout`, `parseman` and `pdftext`
-(`pdf_hostile_test`, `mermaid_charts_test` and `mdhtml_test` hold those of
-`pdf`, `mermaid` and `mdsafe`).
+`sexprs_test` and `mail9p_test`, the images' by `gif_test`,
+`png_hostile_test` and `imgload_test`, the fonts' by
+`font_hostile_test`, `outlinefont_test` and `brotli_test`, and the
+documents' by `pdf_hostile_test`, `mermaid_charts_test` and
+`mdhtml_test`. Every kind but one has a file in `cases/` and so is run
+by CI. That one is `brotli`: it needs Python's `brotli` module, and
+makes no case where there is none, as in CI.
 
 ## Known and left
 

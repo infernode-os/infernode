@@ -1342,11 +1342,11 @@ killable(Prog *f)
  * is marked instead, all of them before the first is killed: a marked
  * Prog cannot spawn (newprog), so one run in a moment killprog lets
  * the VM go leaves no child that nobody has; it may leave the group and
- * is still found, by its mark.  No memory is needed, and user, which
- * is a Prog's own string, is not read after the first kill.
+ * is still found, by its mark.  No memory is needed, and who, which
+ * is a Prog's own, is not read after the first kill.
  */
 static int
-killsome(Progs *g, int tree, char *user, char *msg)
+killsome(Progs *g, int tree, Osenv *who, char *msg)
 {
 	Prog *f;
 	int n;
@@ -1357,7 +1357,7 @@ killsome(Progs *g, int tree, char *user, char *msg)
 			continue;
 		if(tree? !grptreedescendant(f->group, g): f->group != g)
 			continue;
-		if(strcmp(((Osenv*)f->osenv)->user, user) != 0)
+		if(!sameuser(f->osenv, who))
 			continue;
 		f->flags |= Pkilled|Pkillmark;
 		n++;
@@ -1384,14 +1384,14 @@ killsome(Progs *g, int tree, char *user, char *msg)
 
 /* Does g, or with tree its tree, hold a Prog that is not user's? */
 static int
-othersin(Progs *g, int tree, char *user)
+othersin(Progs *g, int tree, Osenv *who)
 {
 	Prog *f;
 
 	for(f = isched.head; f != nil; f = f->next){
 		if(tree? !grptreedescendant(f->group, g): f->group != g)
 			continue;
-		if(strcmp(((Osenv*)f->osenv)->user, user) != 0)
+		if(!sameuser(f->osenv, who))
 			return 1;
 	}
 	return 0;
@@ -1421,8 +1421,8 @@ killgrp(Prog *p, char *msg, int own)
 		if((p = progpid(pid)) == nil || (g = p->group) == nil || g->id != gid || g->head == nil)
 			return 0;
 	}
-	if(own && othersin(g, 0, ((Osenv*)p->osenv)->user))
-		return killsome(g, 0, ((Osenv*)p->osenv)->user, msg);
+	if(own && othersin(g, 0, p->osenv))
+		return killsome(g, 0, p->osenv, msg);
 	npid = 0;
 	for(f = g->head; f != nil; f = f->grpnext)
 		if(f->group != g)
@@ -1571,8 +1571,8 @@ killgrptree(Prog *p, char *msg, int own)
 		if((p = progpid(pid)) == nil || (g = p->group) == nil)
 			return 0;
 	}
-	if(own && othersin(g, 1, ((Osenv*)p->osenv)->user)){
-		killsome(g, 1, ((Osenv*)p->osenv)->user, msg);
+	if(own && othersin(g, 1, p->osenv)){
+		killsome(g, 1, p->osenv, msg);
 		return 0;
 	}
 	/*

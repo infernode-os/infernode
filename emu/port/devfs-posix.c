@@ -1145,7 +1145,7 @@ setid(char *name, int owner)
 
 	if(owner && !iseve())
 		return;
-	kstrdup(&up->env->user, name);
+	setuser(up->env, name);
 
 	qlock(&idl);
 	u = name2user(uidmap, name, newuname);

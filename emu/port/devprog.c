@@ -226,7 +226,7 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 		 * copied to this process's buffer, after the pid.
 		 */
 		user = up->genbuf+strlen(up->genbuf)+1;	/* Flawfinder: ignore — genbuf holds the pid sprint just wrote, at most 20 digits of 128 bytes */
-		snprint(user, sizeof(up->genbuf)-(user-up->genbuf), "%s", o->user);
+		userstr(o, user, sizeof(up->genbuf)-(user-up->genbuf));
 		devdir(c, qid, up->genbuf, 0, user, DMDIR|0555, dp);
 		release();
 		return 1;
@@ -252,7 +252,7 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 
 	len = tab->length;
 	mkqid(&qid, path|tab->qid.path, c->qid.vers, QTFILE);
-	snprint(up->genbuf, sizeof(up->genbuf), "%s", o->user);	/* as above */
+	userstr(o, up->genbuf, sizeof(up->genbuf));	/* as above */
 	devdir(c, qid, tab->name, len, up->genbuf, perm, dp);
 	release();
 	return 1;
@@ -276,13 +276,16 @@ progstat(Chan *c, uchar *db, int n)
 	return devstat(c, db, n, 0, 0, proggen);
 }
 
+/* the permission each open mode wants, as devpermcheck has it */
+static int progaccess[] = { 0400, 0200, 0600, 0100 };
+
 static Chan*
 progopen(Chan *c, int omode)
 {
 	Prog *p;
 	Osenv *o;
 	Progctl *ctl;
-	char *user;
+	int owner;
 	int perm;
 
 	if(c->qid.type & QTDIR)
@@ -298,7 +301,7 @@ progopen(Chan *c, int omode)
 		error(Ethread);
 	o = p->osenv;
 	perm = progdir[QID(c->qid)-1].perm;
-	user = o->user;
+	owner = 1;
 	if(iseve()){
 		/*
 		 * The host owner opens any Prog's files as their owner, by
@@ -307,10 +310,20 @@ progopen(Chan *c, int omode)
 		 * and the mode it gives its own files (progwstat) is no bar,
 		 * as the host owner may set that mode too.
 		 */
-		user = eve;
-	}else if((perm & 7) == 0)
-		perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
-	devpermcheck(user, perm, omode);
+	}else{
+		if((perm & 7) == 0)
+			perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
+		owner = sameuser(up->env, o);
+	}
+	/*
+	 * devpermcheck's rule, with the Prog's user compared under the
+	 * lock its name is replaced under (setuser): the name was read
+	 * here while its Prog, in a write to /dev/user, freed it.
+	 */
+	if(!owner)
+		perm <<= 6;
+	if((progaccess[omode&3] & perm) != progaccess[omode&3])
+		error(Eperm);
 	omode = openmode(omode);
 
 	switch(QID(c->qid)){
@@ -385,11 +398,9 @@ static int
 grpothers(Prog *p)
 {
 	Prog *f;
-	char *user;
 
-	user = ((Osenv*)p->osenv)->user;
 	for(f = p->group->head; f != nil; f = f->grpnext)
-		if(strcmp(((Osenv*)f->osenv)->user, user) != 0)
+		if(!sameuser(f->osenv, p->osenv))
 			return 1;
 	return 0;
 }
@@ -399,7 +410,6 @@ progwstat(Chan *c, uchar *db, int n)
 {
 	Dir d;
 	Prog *p;
-	char *u;
 	Osenv *o;
 
 	if(c->qid.type&QTDIR)
@@ -411,9 +421,8 @@ progwstat(Chan *c, uchar *db, int n)
 		error(Ethread);
 	}
 
-	u = up->env->user;
 	o = p->osenv;
-	if(strcmp(u, o->user) != 0 && strcmp(u, eve) != 0) {
+	if(!sameuser(up->env, o) && !iseve()) {
 		release();
 		error(Eperm);
 	}
@@ -433,7 +442,7 @@ progwstat(Chan *c, uchar *db, int n)
 		 * then opened the ctl of every Prog of the host owner's
 		 * there, and killed them.
 		 */
-		if(strcmp(u, eve) != 0 && (d.mode & 0777 & ~o->pgrp->progmode) != 0){
+		if(!iseve() && (d.mode & 0777 & ~o->pgrp->progmode) != 0){
 			release();
 			error(Eperm);
 		}
@@ -1030,7 +1039,7 @@ progread(Chan *c, void *va, long n, vlong offset)
 	Pgrp *pg;
 	Fdsnap fs;
 	Progctl *ctl;
-	char mbuf[64], timebuf[12];
+	char mbuf[64], timebuf[12], ubuf[128];
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, a, n, 0, 0, proggen);
@@ -1056,10 +1065,11 @@ progread(Chan *c, void *va, long n, vlong offset)
 		}
 		modstatus(&p->reg, mbuf, sizeof(mbuf));
 		o = p->osenv;
+		userstr(o, ubuf, sizeof(ubuf));
 		snprint(up->genbuf, sizeof(up->genbuf), "%8d %8d %10s %s %10s %5dK %s",
 			p->pid,
 			p->group!=nil? p->group->id: 0,
-			o->user,
+			ubuf,
 			progtime(p->ticks, timebuf, timebuf+sizeof(timebuf)),
 			progstate[p->state],
 			progsize(p),

@@ -36,6 +36,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
 	bayer_test.dis\

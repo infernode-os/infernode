@@ -848,11 +848,34 @@ test('unhandled rejections', () => {
 	Promise.resolve().then(() => late.catch(() => {}));
 	new Promise((ok, no) => setTimeout(() => no({mine: 'timer'}), 20));
 });
+test('typed style values', () => {
+	const e = document.createElement('div');
+	e.style.cssText = 'width: 10px; display: flex';
+	document.body.append(e);
+	const m = e.computedStyleMap(), w = m.get('width');
+	check('computedStyleMap', [w.value, w.unit, String(w), m.get('display').value, m.get('display') instanceof CSSKeywordValue], [10, 'px', '10px', 'flex', true]);
+	const b = document.createElement('button');
+	document.body.append(b);
+	b.focus();
+	e.focus();
+	check('focus on what takes none', document.activeElement === b, true);
+	e.remove();
+	b.remove();
+});
+test('an SVG transform list', () => {
+	const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+	g.setAttribute('transform', 'translate(3 4) scale(2)');
+	const l = g.transform.baseVal, m = l.consolidate().matrix;
+	check('consolidated', [m.a, m.d, m.e, m.f, l.numberOfItems], [2, 2, 3, 4, 1]);
+});
 document.addEventListener('DOMContentLoaded', () => {
+	document.images[0].addEventListener('load', () => window.imgfirst = document.readyState === 'interactive');
 	check('DOMContentLoaded readyState', document.readyState, 'interactive');
 	check('later script ran', window.later, true);
 });
 window.addEventListener('load', () => {
+	check('a hidden image is fetched', document.images[1].naturalWidth, 9);
+	check('images by the load event', [document.images[0].complete, document.images[0].naturalWidth, window.imgfirst], [true, 7, true]);
 	check('load readyState', document.readyState, 'complete');
 	{
 		// a highlight of a StaticRange: painting it told of the Range its
@@ -886,5 +909,6 @@ window.addEventListener('load', () => {
 	}, 200);
 });
 </script>
+<div><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='5'/%3E"><img alt="" style="display: none" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='5'/%3E"></div>
 <script>window.later = true;</script>
 </body></html>

@@ -243,8 +243,33 @@ css/filter-effects/filtered-inline-is-container.html	bug: an absolutely position
 css/filter-effects/svg-relative-urls-001.html	feature: a frame's document reached from script (contentDocument)
 css/filter-effects/filter-function/	feature: the filter() image function; Chromium has none either
 css/filter-effects/backdrop-filter-svg-blur.html	feature: backdrop-filter in SVG; Chromium fails it too
-css/css-images/image-orientation/image-orientation-none-cross-origin	bug: window's load event does not wait for the page's images, so a script finds them without a size
 css/css-images/object-fit-dyn-aspect-ratio-	feature: a frame's document reached from script (contentDocument)
 css/css-images/cross-fade-basic.html	feature: mix-blend-mode in an SVG image, which the reference uses
 css/css-images/css-image-fallbacks-and-annotations	feature: the image() function; Chromium has none either
 css/css-images/object-view-box-fit-	feature: object-view-box on an <object> that shows an SVG
+css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html	feature: an <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file
+css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-pattern.html	feature: a canvas context's createPattern
+css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-css-image-value.sub.html	feature: computedStyleMap (CSS Typed OM)
+css/css-backgrounds/background-position/subpixel-position-center.tentative.html	subpixel: a background centred at half a pixel
+css/css-borders/border-image-color-scheme.html	feature: an SVG image given its element's color-scheme
+css/css-borders/border-radius-greater-than-width.html	subpixel: where two sides of a rounded border meet is not antialiased
+css/css-borders/border-shape/border-shape-clips-background.html	subpixel: one level of colour along an antialiased edge
+css/css-borders/border-shape/border-shape-outline-auto-forms.html	subpixel: up to three levels of colour along antialiased edges
+css/css-borders/border-shape/border-shape-outline-auto-with-border.html	subpixel: up to three levels of colour along antialiased edges
+css/css-borders/border-shape/border-shape-polygon-miter-limit.html	subpixel: one level of colour along an antialiased edge
+css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html	bug: an arc's border at its sharp corners
+css/css-borders/corner-shape/corner-shape-bevel-overflow.html	subpixel: eight pixels at the corners of a bevelled clip
+css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html	bug: a shaped corner's clip in a preserve-3d context
+css/css-borders/corner-shape/corner-shape-offset-path-	feature: offset-path (Motion Path)
+css/css-gaps/grid/grid-gap-decorations-017.html	subpixel: the shades of a dotted and a grooved rule's edges
+css/css-masking/mask-image/mask-image-cors-001.sub.html	feature: a frame's document reached from script (contentDocument)
+css/css-pseudo/first-letter-003.html	subpixel: two pixels of a glyph
+css/css-pseudo/first-letter-of-html-root-refcrash.html	bug: text put straight in <html> by a script, with no body, is not shown
+css/css-pseudo/highlight-painting-004.html	subpixel: the antialiasing of a wavy line
+css/css-pseudo/highlight-painting-currentcolor-003b.html	subpixel: four pixels of a line's end
+css/css-ruby/ruby-annotation-with-margin.html	subpixel: an annotation of odd width centred on a vertical line
+css/css-ruby/ruby-inlinize-blocks-003.html	subpixel: a letter's edge under a border, ten pixels
+css/css-writing-modes/abs-pos-vlr-border-001.html	subpixel: a glyph a pixel along
+css/css-writing-modes/abs-pos-vlr-padding-001.html	subpixel: a glyph a pixel along
+css/css-writing-modes/inline-box-orthogonal-child-with-margins.html	bug: a dotted border's dots in a box turned across its line start at the other end
+css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html	bug: a percentage height across the lines in a stretched flex item, as a container's size

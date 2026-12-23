@@ -7,6 +7,11 @@
 # name too: "symbols(" and its type and symbols, each symbol quoted, as
 # symbols makes it from the function's arguments.
 #
+# A name of a shadow tree's own is followed by the scope it is used in:
+# "foo\u0001a\u0001b" is the foo of scope a, else of b, the tree a's
+# host is in, else the document's.  define takes such a name: the
+# style's own scope is the first.
+#
 # Include css.m first.
 #
 Counter: module
@@ -27,6 +32,9 @@ Counter: module
 
 	# whether a page defined it, over any predefined
 	defined:	fn(name: string): int;
+
+	# whether it is, or extends, a disclosure triangle
+	disclosure:	fn(name: string): int;
 
 	# symbols()'s name, nil if its arguments are not right
 	symbols:	fn(args: array of ref Css->Tok): string;

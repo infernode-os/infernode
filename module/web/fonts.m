@@ -53,6 +53,11 @@ Fonts: module
 	# aside unless all (text-decoration-skip-ink)
 	inks:	fn(f: ref Typeface, s: string, y0, y1: real, rtl, all: int): list of (real, real);
 
+	# s's glyphs as SVG path data, those that have outlines: the point
+	# (u, v) of the text as draw would set it from 0 0, in px with y
+	# down, at (m[0]*u + m[2]*v + m[4], m[1]*u + m[3]*v + m[5])
+	pathdata:	fn(f: ref Typeface, s: string, m: array of real, rtl: int): string;
+
 	# one face of a web font family, for the code points in ranges
 	# (pairs, inclusive; nil for all)
 	Part: adt {

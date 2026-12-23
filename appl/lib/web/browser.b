@@ -63,7 +63,7 @@ init(d: ref Draw->Display): string
 		spawn lockticker();
 	}
 	if(jsshared == nil) {
-		jsshared = ref Js->Shared(nil, nil, 0);
+		jsshared = ref Js->Shared(nil, nil, 0, big 0);
 		# opened here: later there may be no devices, and no /dev/memory
 		# in the name space (charon.b's nodevices, /lib/charon/confine)
 		mfd := sys->open("/dev/memory", Sys->OREAD);
@@ -3928,6 +3928,7 @@ memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 				lm = 1;
 			if(lm >= 2 && sh.lowmem < 2)
 				sh.pages = nil;
+			sh.memfree = free;
 			sh.lowmem = lm;
 		}
 	}
@@ -4539,9 +4540,18 @@ hfocus(id, n: int)
 # event having come before there was anything to hear it, and BBC's
 # photographs, loaded at two seconds, stayed under their placeholders
 # for twenty more, or for good.
+densed(w, h: int, dens: real): (int, int, int)
+{
+	if(dens > 0.0 && dens != 1.0)
+		(w, h) = (int (real w / dens), int (real h / dens));
+	return (1, w, h);
+}
+
 himage(id, n: int): (int, int, int)
 {
 	r := realmbyid(id);
+	if(r != nil && n == 0)	# the page's own, as it came: all sent for and answered?
+		return (r.imaging && r.s.fetching == 0, 0, 0);
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
 	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)
@@ -4554,7 +4564,7 @@ himage(id, n: int): (int, int, int)
 				if(pic.url != b.url)
 					continue;
 				if(pic.img != nil || pic.svg != nil)
-					return (1, pic.nw, pic.nh);
+					return densed(pic.nw, pic.nh, b.dens);
 				return (2, 0, 0);
 			}
 			return (0, 0, 0);
@@ -4872,13 +4882,13 @@ hcomputed(id, n: int, prop: string): string
 		laidout(r);
 		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
 			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
-				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr());
+				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr() * st.zoom);
 				if(v != nil)
 					return v;
 				break;
 			}
 	}
-	cssom->init(style, css, page->dpr());
+	cssom->init(style, css, page->dpr() * st.zoom);	# (values are given in its own px)
 	if(prop == "") {	# their names
 		a := cssom->names();
 		v := "";

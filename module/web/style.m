@@ -182,6 +182,7 @@ Style: module
 		d:	string;	# path()'s data; url()'s address
 		cmds:	list of ref Shcmd;	# shape()'s commands
 		img:	ref Css->Tok;	# an image's
+		scale:	real;	# path()'s units, in device pixels
 	};
 	Shcmd: adt {
 		op:	int;	# m l h v c s a z
@@ -203,7 +204,7 @@ Style: module
 		repx, repy:	int;	# BIstretch etc.
 	};
 	BIstretch, BIrepeat, BIround, BIspace: con iota;
-	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea, BOXareatext, BOXnone: con iota;	# (the last: border-area text)
+	BOXborder, BOXpadding, BOXcontent, BOXtext, BOXborderarea, BOXareatext, BOXnone, BOXview: con iota;	# (the last: border-area text)
 
 	# a grid line: a number, a span, or auto
 	Gline: adt {
@@ -476,6 +477,8 @@ Style: module
 		behind:	array of Filt;	# backdrop-filter
 		tu:	ref Tunder;	# (inherited) text-underline-* and text-emphasis-*; nil: the initial values
 		imgrend:	int;	# image-rendering (inherited): 0 smooth, 1 pixelated, 2 crisp-edges
+		zoom:	real;	# (inherited) what zoom and its ancestors' come to: its lengths are that much longer (Viewport 1 §3)
+		zoomown:	real;	# zoom's own value
 	};
 
 	RBruby, RBtext: con iota+1;
@@ -623,7 +626,11 @@ Style: module
 	counterstyle:	fn(t: ref Css->Tok): string;
 	counterrep:	fn(name: string, v: int): string;
 	markertext:	fn(name: string, v: int): string;
+	disclosure:	fn(name: string): int;	# whether the counter style is, or extends, a disclosure triangle
 	usecounters:	fn(c: ref Counters);	# the page's, for those that follow (an instance of this module's own)
+	# a length (or number) as an attribute of an element st styles has
+	# it, in its own px; 0 for a percentage or what is none
+	attrlength:	fn(v: string, st, root: ref St, env: ref Env): (int, real);
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
 	anon:	fn(parent: ref St, display: int): ref St;	# an anonymous box's style
 	addimport:	fn(url: string, sh: ref Css->Sheet);	# the sheet fetched for an @import

@@ -895,6 +895,27 @@ Face.drawglyphm(f: self ref Face, gid: int, m: array of real,
 		dst.draw(ce.img.r.addpt((ix + ce.ox, iy + ce.oy)), src, ce.img, Point(0, 0));
 }
 
+Face.pathdata(f: self ref Face, gid: int, m: array of real, x, y: real): string
+{
+	fd := getfacedata(f);
+	if(fd == nil || gid < 0 || gid >= fd.nglyphs || (g := getoutline(fd, gid)) == nil)
+		return nil;
+	r := "";
+	for(l := revsegs(g.path); l != nil; l = tl l)
+		pick s := hd l {
+		Move =>
+			r += sys->sprint("M%.6g %.6g", x + m[0]*s.x + m[2]*s.y, y + m[1]*s.x + m[3]*s.y);
+		Line =>
+			r += sys->sprint("L%.6g %.6g", x + m[0]*s.x + m[2]*s.y, y + m[1]*s.x + m[3]*s.y);
+		Curve =>
+			r += sys->sprint("C%.6g %.6g %.6g %.6g %.6g %.6g", x + m[0]*s.x1 + m[2]*s.y1, y + m[1]*s.x1 + m[3]*s.y1,
+				x + m[0]*s.x2 + m[2]*s.y2, y + m[1]*s.x2 + m[3]*s.y2, x + m[0]*s.x3 + m[2]*s.y3, y + m[1]*s.x3 + m[3]*s.y3);
+		Close =>
+			r += "Z";
+		}
+	return r;
+}
+
 # not slanted, rotated or mirrored: its tops and bottoms are hinted
 upright(m: array of real): int
 {

@@ -123,6 +123,9 @@ OutlineFont: module {
 				   dst: ref Draw->Image, x, y: real,
 				   src: ref Draw->Image);
 
+		# the glyph's outline as SVG path data, through such a matrix
+		pathdata:	fn(f: self ref Face, gid: int, m: array of real, x, y: real): string;
+
 		# Colour (COLR version 0, CPAL).  layers() gives the glyphs gid
 		# is drawn as, the first underneath, each with its entry in
 		# the palette (16rFFFF: the text's own colour); nil where it

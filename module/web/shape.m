@@ -39,6 +39,9 @@ Shape: module
 	# a shape in a reference box of w by h whose top left is 0, 0; nil
 	# for one that is no outline (an image)
 	outline:	fn(sh: ref Style->Bshape, w, h: real): ref Outline;
+	# the same moved out by by, its radii with it, as an outline goes
+	# round it; nil for a shape with no radii of its own
+	spread:	fn(sh: ref Style->Bshape, w, h, by: real): ref Outline;
 	# How far right (side 1) or left (side 0) polygons reach in each of
 	# the n rows from y0, a pixel each: None where they do not
 	extents:	fn(polys: list of array of real, y0, n, side: int): array of real;

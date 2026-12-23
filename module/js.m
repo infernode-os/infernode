@@ -160,6 +160,7 @@ Js: module
 		# rest of the system has nothing left; 3, there is almost
 		# none: such a realm ends at its next allocation.
 		lowmem:	int;
+		memfree:	big;	# the bytes left of it when last looked at; 0 before
 	};
 
 	# The code of scripts the session's pages ran, kept for its later

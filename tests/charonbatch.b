@@ -201,8 +201,14 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		for(t = 0; !painted && t < 5000; t += 20) {
 			img.draw(img.r, disp.white, nil, (0, 0));
 			painted = s.paint(img, Point(s.scrollx, viewy(s, img.r.dy())));
-			if(!painted)
-				sys->sleep(20);
+			sys->sleep(20);
+			if(painted && s.fetching > 0) {
+				# painting laid out what the scripts had changed, and
+				# that shows images not yet sent for (a canvas's drawing)
+				for(t1 := 0; s.fetching > 0 && t1 < 5000; t1 += 20)
+					sys->sleep(20);
+				painted = 0;
+			}
 		}
 		finish(s, ev, quit);
 		if(!painted)

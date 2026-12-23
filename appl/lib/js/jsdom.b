@@ -1268,9 +1268,9 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 # [state, natural width, natural height]: Host.image
 dn_image(nil: V, a, n: int, nil: V, nil: int): V
 {
-	x := nodearg(a, n, 0);
+	x := nodearg0(a, n, 0);
 	if(pgh.image == nil)
-		return objv(arrayof(array[] of {inum(0), inum(0), inum(0)}));
+		return objv(arrayof(array[] of {inum(x == 0), inum(0), inum(0)}));
 	(st, w, h) := pgh.image(pgh.id, x);
 	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
 }

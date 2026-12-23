@@ -164,6 +164,9 @@ def testrendered(body):
 # wptserve's ports: the pages are served on the first, the second is
 # another origin (ports[http][1], for cross-origin requests)
 PORTS = []
+# and another host's: a second address of this machine, where it has one
+# (Linux answers all of 127/8)
+OTHERHOST = ['127.0.0.1']
 
 
 # wptserve's {{...}} templates in a .sub. file: the request's location,
@@ -183,7 +186,8 @@ def substitute(body, handler):
         if k == 'location' and a1 in loc:
             return loc[a1]
         if k in ('host', 'domains', 'hosts'):
-            return host
+            other = k == 'hosts' and a1 == 'alt' or a1 not in (None, '') or a2 not in (None, '')
+            return OTHERHOST[0] if other else host
         if k == 'ports' and a1 in ('http', 'ws') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
             return str(PORTS[int(a2)])
         if k == 'GET' and a1 in get:
@@ -193,6 +197,8 @@ def substitute(body, handler):
         return m.group(0)
     t = body.decode('utf-8', 'surrogateescape')
     t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
+    # (get-host-info.sub.js names the other host itself)
+    t = t.replace("('www1.' + ORIGINAL_HOST)", "'" + OTHERHOST[0] + "'")
     return t.encode('utf-8', 'surrogateescape')
 
 
@@ -470,6 +476,14 @@ def serve(root):
         srv.daemon_threads = True
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         PORTS.append(srv.server_address[1])
+    try:	# the same ports there
+        for port in PORTS:
+            srv = socketserver.ThreadingTCPServer(('127.0.0.2', port), handler)
+            srv.daemon_threads = True
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        OTHERHOST[0] = '127.0.0.2'
+    except OSError:
+        pass
     return PORTS[0]
 
 

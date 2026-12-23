@@ -845,6 +845,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return v;
 	}
 	case p {
+	"zoom" =>	return num(st.zoomown);
 	"display" =>
 		if(st.ruby == Style->RBtext && st.display == Style->Dinline)
 			return "ruby-text";
@@ -1161,6 +1162,9 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return lenstr(st.valignlen);
 		return pick1(valigns, st.valign);
 	"list-style-type" =>
+		for(i := 0; i < len st.liststyle; i++)
+			if(st.liststyle[i] == 1)
+				return st.liststyle[0:i];	# (less the scope it is used in)
 		return st.liststyle;
 	"list-style-position" =>
 		if(st.listinside)

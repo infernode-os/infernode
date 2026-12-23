@@ -503,6 +503,20 @@ pathdata(d: string): (ref Outline, int)
 
 # ---- shapes ----
 
+grown := 0.0;	# spread's by
+
+spread(sh: ref Bshape, w, h, by: real): ref Outline
+{
+	case sh.kind {
+	Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHellipse =>
+		grown = by;
+		o := outline(sh, w, h);
+		grown = 0.0;
+		return o;
+	}
+	return nil;
+}
+
 outline(sh: ref Bshape, w, h: real): ref Outline
 {
 	o := Outline.new();
@@ -545,6 +559,17 @@ outline(sh: ref Bshape, w, h: real): ref Outline
 				r[i+4] = sh.round[i+4].resolve(h);
 			}
 		}
+		if(grown != 0.0) {
+			f := 1.0;	# (the radii as they fit it)
+			for(i := 0; i < 2 && r != nil; i++) {
+				f = fmin(f, (x1 - x0)/fmax(1.0, r[2*i] + r[2*i+1]));
+				f = fmin(f, (y1 - y0)/fmax(1.0, r[4+i] + r[7-i]));
+			}
+			for(i = 0; i < len r; i++)
+				if(r[i] > 0.0)
+					r[i] = r[i]*f + grown;
+			(x0, y0, x1, y1) = (x0 - grown, y0 - grown, x1 + grown, y1 + grown);
+		}
 		o.rrect(x0, y0, x1, y1, r);
 	Style->SHellipse =>
 		cx := sh.l[2].resolve(w);
@@ -582,6 +607,8 @@ outline(sh: ref Bshape, w, h: real): ref Outline
 		ry = fmax(0.0, ry);
 		if(rx == 0.0 || ry == 0.0)
 			rx = ry = 0.0;
+		else
+			(rx, ry) = (rx + grown, ry + grown);
 		o.ellipse(cx, cy, rx, ry);
 	Style->SHpolygon =>
 		for(i := 0; i + 1 < len sh.l; i += 2) {
@@ -595,6 +622,8 @@ outline(sh: ref Bshape, w, h: real): ref Outline
 		o.close();
 	Style->SHpath =>
 		(o, nil) = pathdata(sh.d);
+		if(sh.scale != 1.0 && o != nil)
+			o = o.map(array[] of {sh.scale, 0.0, 0.0, sh.scale, 0.0, 0.0});
 	Style->SHcmds =>
 		cmds(o, sh.cmds, w, h);
 	* =>

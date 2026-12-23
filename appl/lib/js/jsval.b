@@ -513,6 +513,12 @@ objgrow()
 	n := 2 * len okind;
 	if(n > Maxrows)
 		throwerr(RangeError, "out of memory: too many objects");
+	# the tables twice as long are eleven words a row more, half of it
+	# at once: more than is left of the heap would be refused, to
+	# whatever program asked next
+	if(pgshared != nil && pgshared.memfree > big 0 && n >= 4*Lowmemrows &&
+	   big n * big 48 > pgshared.memfree - big (16*1024*1024))
+		raise Lowmem;
 	a := array[n] of int; a[0:] = okind; okind = a;
 	a = array[n] of int; a[0:] = oflags; oflags = a;
 	s := array[n] of ref Shape; s[0:] = oshape; oshape = s;

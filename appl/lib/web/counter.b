@@ -74,7 +74,29 @@ defined(name: string): int
 	return 0;
 }
 
+# a name and the scopes after it
+unscoped(name: string): (string, string)
+{
+	for(i := 0; i < len name; i++)
+		if(name[i] == 1)
+			return (name[0:i], name[i:]);
+	return (name, "");
+}
+
 find(name: string): ref Cs
+{
+	(nm, sc) := unscoped(name);
+	while(sc != "") {
+		for(i := 1; i < len sc && sc[i] != 1; i++)
+			;
+		if(defined(nm + sc[0:i]))
+			return find1(nm + sc[0:i]);
+		sc = sc[i:];
+	}
+	return find1(nm);
+}
+
+find1(name: string): ref Cs
 {
 	if(page != nil)
 		for(l := page[hash(name)]; l != nil; l = tl l)
@@ -92,8 +114,39 @@ find(name: string): ref Cs
 	return c;
 }
 
+disclosure(name: string): int
+{
+	for(k := 0; k < 9; k++) {
+		c := find(name);
+		if(c == nil)
+			return 0;
+		if(c.system != Extends)
+			return c.name == "disclosure-open" || c.name == "disclosure-closed";
+		name = c.base;
+	}
+	return 0;
+}
+
+# whether the specification defines it
+given(name: string): int
+{
+	for(r := ready; r != nil; r = tl r)
+		if((hd r).name == name)
+			return 1;
+	return predefined(name) != nil;
+}
+
 canon(name: string): string
 {
+	(bare, sc) := unscoped(name);
+	if(sc != "") {
+		c := find(name);
+		if(c == nil)
+			c = find(lower(bare) + sc);
+		if(c != nil && unscoped(c.name).t1 != "")
+			return unscoped(c.name).t0 + sc;
+		return canon(bare);
+	}
 	if(defined(name))
 		return name;
 	n := lower(name);
@@ -101,7 +154,7 @@ canon(name: string): string
 	"none" or "disc" or "circle" or "square" or "disclosure-open" or "disclosure-closed" or "decimal" =>
 		return n;
 	}
-	if(find(n) != nil)
+	if(given(n))	# (a page's own name is as it wrote it)
 		return n;
 	return name;
 }
@@ -189,15 +242,15 @@ predefined(name: string): ref Cs
 	"japanese-formal" =>
 		c = east(name, "零壱弐参四伍六七八九", "拾百阡", 0, "マイナス", "、");
 	"korean-hangul-formal" =>
-		c = east(name, "영일이삼사오육칠팔구", "십백천", 0, "마이너스 ", ", ");
+		c = korean(name, "영일이삼사오육칠팔구십백천만억", 0);
 	"korean-hanja-informal" =>
-		c = east(name, "零一二三四五六七八九", "十百千", 1, "마이너스 ", ", ");
+		c = korean(name, "零一二三四五六七八九十百千萬億", 1);
 	"korean-hanja-formal" =>
-		c = east(name, "零壹貳參四五六七八九", "拾百仟", 0, "마이너스 ", ", ");
-	"simp-chinese-informal" =>	c = chinese(name, "零一二三四五六七八九十百千", "负", 1);
-	"simp-chinese-formal" =>	c = chinese(name, "零壹贰叁肆伍陆柒捌玖拾佰仟", "负", 0);
-	"trad-chinese-informal" or "cjk-ideographic" =>	c = chinese(name, "零一二三四五六七八九十百千", "負", 1);
-	"trad-chinese-formal" =>	c = chinese(name, "零壹貳參肆伍陸柒捌玖拾佰仟", "負", 0);
+		c = korean(name, "零壹貳參四五六七八九拾百仟萬億", 0);
+	"simp-chinese-informal" =>	c = chinese(name, "零一二三四五六七八九十百千万亿", "负", 1);
+	"simp-chinese-formal" =>	c = chinese(name, "零壹贰叁肆伍陆柒捌玖拾佰仟万亿", "负", 0);
+	"trad-chinese-informal" or "cjk-ideographic" =>	c = chinese(name, "零一二三四五六七八九十百千萬億", "負", 1);
+	"trad-chinese-formal" =>	c = chinese(name, "零壹貳參肆伍陸柒捌玖拾佰仟萬億", "負", 0);
 	"ethiopic-numeric" =>
 		c = new(name, Ethiopic, nil);
 		c.range = (1, Highest) :: nil;
@@ -243,7 +296,7 @@ additive(name, l: string, lo, hi: int): ref Cs
 	return c;
 }
 
-# Japanese and Korean: a symbol for each digit of each power of ten;
+# Japanese: a symbol for each digit of each power of ten;
 # bare: a single thousand, hundred or ten is its marker alone
 east(name, d, m: string, bare: int, neg, suffix: string): ref Cs
 {
@@ -275,11 +328,17 @@ east(name, d, m: string, bare: int, neg, suffix: string): ref Cs
 chinese(name, s, neg: string, informal: int): ref Cs
 {
 	c := new(name, Chinese, chars(s));
-	c.first = informal;
-	c.range = (-9999, 9999) :: nil;
+	c.first = informal;	# (any value: the optional extended range)
 	c.neg0 = neg;
 	c.suffix = "、";
 	c.fallback = "cjk-decimal";
+	return c;
+}
+
+korean(name, s: string, informal: int): ref Cs
+{
+	c := chinese(name, s, "마이너스 ", informal | 2);
+	c.suffix = ", ";
 	return c;
 }
 
@@ -301,20 +360,33 @@ marker(name: string, v: int): string
 	return p.prefix + write(name, v, 0) + p.suffix;
 }
 
+# whether what c extends comes round to c: each style in such a circle
+# extends decimal instead, those that lead to it extend it still
+# (§3.1.7; system-extends-invalid)
+circular(c: ref Cs): int
+{
+	seen: list of string;
+	for(x := c; x != nil && x.system == Extends && !member(x.name, seen); ) {
+		seen = x.name :: seen;
+		x = find(x.base);
+		if(x != nil && x.name == c.name)
+			return 1;
+	}
+	return 0;
+}
+
 # c with what it extends filled in
 settle(c: ref Cs): ref Cs
 {
 	if(c.system != Extends)
 		return c;
 	r := ref *c;
-	seen := c.name :: nil;
 	x := c;
 	while(x.system == Extends) {
 		b := find(x.base);
-		if(b == nil || member(b.name, seen))
+		if(b == nil || circular(x))
 			b = find("decimal");
 		x = b;
-		seen = x.name :: seen;
 		take := x.set | (Sneg|Sprefix|Ssuffix|Srange|Spad|Sfallback);
 		if(x.system == Extends)
 			take = x.set;
@@ -442,34 +514,31 @@ digitsof(c: ref Cs, v: int): (string, int)
 			s = c.syms[0];
 			break;
 		}
-		x := int u;
-		zero := 0;
-		for(p := 3; p >= 0; p--) {
-			w := array[] of {1, 10, 100, 1000};
-			d := x / w[p] % 10;
-			if(d == 0) {
-				zero = s != "";
-				continue;
-			}
-			if(zero)
-				s += c.syms[0];
-			zero = 0;
-			if(!(c.first && p == 1 && d == 1 && x < 20))
-				s += c.syms[d];
-			if(p > 0)
-				s += c.syms[9 + p];
-		}
+		s = grouped(c, u);
 	Ethiopic =>
 		s = ethiopic(int u);
 	}
 	return (padded(c, s, neg), 1);
 }
 
+# s's characters, a base and the marks on it one (descriptor-pad)
+graphemes(s: string): int
+{
+	n := 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(i == 0 || !(c >= 16r300 && c <= 16r36F || c >= 16r1AB0 && c <= 16r1AFF || c >= 16r1DC0 && c <= 16r1DFF ||
+		   c >= 16r20D0 && c <= 16r20FF || c >= 16rFE00 && c <= 16rFE0F || c >= 16rFE20 && c <= 16rFE2F || c == 16r200D))
+			n++;
+	}
+	return n;
+}
+
 padded(c: ref Cs, s: string, neg: int): string
 {
-	n := c.padn - len s;
+	n := c.padn - graphemes(s);
 	if(neg)
-		n -= len c.neg0 + len c.neg1;
+		n -= graphemes(c.neg0) + graphemes(c.neg1);
 	if(n > 0 && n * len c.pads <= Longest) {
 		p := "";
 		for(; n > 0; n--)
@@ -478,6 +547,50 @@ padded(c: ref Cs, s: string, neg: int): string
 	}
 	if(neg)
 		return c.neg0 + s + c.neg1;
+	return s;
+}
+
+# Chinese and Korean, four digits at a time, each four but the last
+# marked (§7.1): the digits are the first ten symbols, then ten, a
+# hundred and a thousand, then ten thousand and a hundred million.  The
+# informal styles leave out the one of a ten; Chinese has a zero for
+# those between, Korean a space after each four.
+grouped(c: ref Cs, u: big): string
+{
+	s := "";
+	zero := 0;
+	informal := c.first & 1;
+	korean := c.first & 2;
+	pw := big 100000000;
+	for(g := 2; g >= 0; g--) {
+		x := int (u / pw % big 10000);
+		pw /= big 10000;
+		if(x == 0) {
+			zero = s != "";
+			continue;
+		}
+		if(korean && s != "")
+			s += " ";
+		w := 1000;
+		for(p := 3; p >= 0; p--) {
+			d := x / w % 10;
+			w /= 10;
+			if(d == 0) {
+				zero = s != "";
+				continue;
+			}
+			if(zero && !korean)
+				s += c.syms[0];
+			zero = 0;
+			if(!(informal && d == 1 && (!korean && p == 1 && x < 20 || korean && (p > 0 || g > 0 && x == 1))))
+				s += c.syms[d];
+			if(p > 0)
+				s += c.syms[9 + p];
+		}
+		zero = 0;
+		if(g > 0)
+			s += c.syms[12 + g];
+	}
 	return s;
 }
 
@@ -516,14 +629,19 @@ define(prelude, blk: array of ref Tok): int
 	p := solid(prelude);
 	if(len p != 1 || p[0].kind != Css->Kident)
 		return 0;
-	name := p[0].s;
+	(name, sc) := unscoped(p[0].s);
 	case lower(name) {
 	"none" or "decimal" or "disc" or "square" or "circle" or "disclosure-open" or "disclosure-closed" or
 	"initial" or "inherit" or "unset" or "revert" or "revert-layer" or "default" =>
 		return 0;
 	}
-	if(find(lower(name)) != nil && !defined(lower(name)))
+	if(given(lower(name)))
 		name = lower(name);	# (a predefined name is so in any case)
+	if(sc != "") {
+		for(i := 1; i < len sc && sc[i] != 1; i++)
+			;
+		name += sc[0:i];
+	}
 	c := new(name, Symbolic, nil);
 	hassyms := 0;
 	adds: array of string;
@@ -594,7 +712,7 @@ define(prelude, blk: array of ref Tok): int
 			}
 		"fallback" =>
 			if(len x == 1 && x[0].kind == Css->Kident && lower(x[0].s) != "none") {
-				c.fallback = canon(x[0].s);
+				c.fallback = canon(x[0].s) + sc;
 				c.set |= Sfallback;
 			}
 		}
@@ -613,6 +731,7 @@ define(prelude, blk: array of ref Tok): int
 	Extends =>
 		if(hassyms || adds != nil)
 			return 0;
+		c.base += sc;
 	}
 	if(page == nil)
 		page = array[Nhash] of list of ref Cs;

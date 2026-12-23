@@ -1875,6 +1875,36 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 	return w;
 }
 
+pathdata(f: ref Typeface, s: string, m: array of real, rtl: int): string
+{
+	r := "";
+	a := shape(f, s);
+	(xs, adv, ys, on, w) := positions(f, a);
+	for(i := 0; i < len a; i++) {
+		(o, g, c) := (a[i].o, a[i].g, a[i].c);
+		if(defignorable(c) || c == ' ' || c == 16rA0 && f.parts == nil || c == 16rAD)
+			continue;
+		if(o == nil) {
+			if((o = f.outline) == nil)
+				continue;
+			g = 0;
+		}
+		gx := xs[i];
+		if(rtl) {
+			gx = w - xs[i] - adv[i];
+			if(on[i] >= 0)
+				gx = w - xs[on[i]] - adv[on[i]] + xs[i] - xs[on[i]];
+		}
+		k := gsize(f, o) / real o.upem;
+		gm := array[] of {m[0]*k, m[1]*k, -m[2]*k, -m[3]*k};
+		for(e := 0; e <= f.embolden; e++) {
+			u := gx + real e;
+			r += o.pathdata(g, gm, m[0]*u - m[2]*ys[i] + m[4], m[1]*u - m[3]*ys[i] + m[5]);
+		}
+	}
+	return r;
+}
+
 # ---- web fonts ----
 
 Web: adt {

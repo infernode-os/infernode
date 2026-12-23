@@ -203,7 +203,7 @@ bdo, bdo[dir] { unicode-bidi: isolate-override; }
 ::marker, ::before::marker, ::after::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; }
 
 /* presentational SVG defaults */
-*|svg:not(:root) { overflow: hidden; }	/* (any namespace: the sheet's default is HTML's) */
+*|svg:not(:root), *|foreignObject { overflow: hidden; }	/* (any namespace: the sheet's default is HTML's) */
 
 /* Overflow 5's scroll markers are links to what they mark, drawn as
    links are (scroll-marker-011's reference: <a href>) */

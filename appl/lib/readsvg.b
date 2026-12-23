@@ -115,6 +115,7 @@ Style: adt {
 	bold:	int;
 	anchor:	int;	# text-anchor: 0 start, 1 middle, 2 end
 	hidden:	int;	# visibility: not visible (inherited)
+	nonscale:	real;	# vector-effect: non-scaling-stroke: the canvas's pixels to a user unit of the stroke's, else 0
 };
 
 Fsans, Fserif, Fmono: con iota;
@@ -995,19 +996,55 @@ elbox(name: string, attrs: Attributes): array of real
 # they apply to, or in units of its bounding box bb (nil when it has
 # none that is known: nil then too, as for an id that is no clip path or
 # mask).  The parser is left where it was.
+# layer's luminance times its alpha (its pixels are premultiplied) into
+# the coverage cov, where m lets it (Masking 1 §7.10.1's weights, which
+# are not those of a picture made grey)
+luminance(cov, layer, m: ref Image): int
+{
+	r := cov.r;
+	(w, h) := (r.dx(), r.dy());
+	Rows: con 64;
+	pix := array[4*w*Rows] of byte;
+	g := array[w*Rows] of byte;
+	for(y := 0; y < h; y += Rows) {
+		n := h - y;
+		if(n > Rows)
+			n = Rows;
+		b := Rect((r.min.x, r.min.y + y), (r.max.x, r.min.y + y + n));
+		if(layer.readpixels(b, pix) < 0)
+			return 0;
+		k := 0;
+		for(i := 0; i < w*n; i++) {
+			g[i] = byte ((int pix[k+3]*2126 + int pix[k+2]*7152 + int pix[k+1]*722 + 5000) / 10000);
+			k += 4;
+		}
+		t := display.newimage(b, Draw->GREY8, 0, Draw->Black);
+		if(t == nil)
+			return 0;
+		t.writepixels(b, g[0:w*n]);
+		cov.draw(b, t, m, b.min);
+	}
+	return 1;
+}
+
+maskmode := "";	# mask-mode of what is masked, over the mask's own mask-type
+
 coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Matrix, here: ref Xml->Mark, bb: array of real): ref Image
 {
 	ismask := ref_.name == "mask";
 	if(!ismask && ref_.name != "clipPath")
 		return nil;
 	user_ := xform;
+	if(!ismask && (t := ref_.attrs.get("transform")) != nil)
+		xform = matrix_multiply(xform, parse_transform(t));	# in user units, whatever its content's are (clip-path-with-transform-and-zoom)
+	cuser := xform;
 	units := ref_.attrs.get("clipPathUnits");
 	if(ismask)
 		units = ref_.attrs.get("maskContentUnits");
 	if(units == "objectBoundingBox") {
 		if(bb == nil)
 			return nil;
-		xform = matrix_multiply(xform, ref Matrix(bb[2] - bb[0], 0.0, 0.0, bb[3] - bb[1], bb[0], bb[1]));
+		xform = matrix_multiply(xform, ref Matrix(bb[2] - bb[0], 0.0, bb[0], 0.0, bb[3] - bb[1], bb[1]));
 	}
 	r := canvas.img.r;
 	layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
@@ -1015,8 +1052,6 @@ coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Mat
 	if(layer == nil || cov == nil)
 		return nil;
 	xf := xform;
-	if((t := ref_.attrs.get("transform")) != nil)
-		xf = matrix_multiply(xform, parse_transform(t));
 	saved := canvas.img;
 	oclip := clipping;
 	canvas.img = layer;
@@ -1070,12 +1105,22 @@ coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Mat
 				m.fillpath(p, 1, display.white, (0, 0));
 			}
 		}
-		if(style_of(ref_, "mask-type") == "alpha")
+		if(maskmode == "alpha" || maskmode == "" && style_of(ref_, "mask-type") == "alpha")
 			cov.draw(r, m, layer, r.min);
-		else
+		else if(!luminance(cov, layer, m))
 			cov.draw(r, layer, m, r.min);	# premultiplied, over black, made grey: luminance times alpha
 	} else
 		cov.draw(r, display.white, layer, r.min);	# the shapes' coverage
+	# a clip path clipped itself (Masking 1 §7.1; clip-path-nested-clippath-zoom)
+	if(!ismask && refdepth < MAXREFDEPTH && (id := clipprop(ref_.attrs, "clip-path")) != nil && (rf := findid(canvas, id)) != nil) {
+		refdepth++;
+		c := coverage(parser, canvas, rf, cuser, here, bb);
+		refdepth--;
+		if(c != nil && (both := display.newimage(r, Draw->GREY8, 0, Draw->Black)) != nil) {
+			both.draw(r, cov, c, r.min);
+			cov = both;
+		}
+	}
 	return cov;
 }
 
@@ -1400,7 +1445,7 @@ filterimages(parser: ref Parser, canvas: ref Canvas, f: ref Svgfilter->Filter, e
 		s := p.sub;
 		{
 			if(h[0] == '#') {
-				if((rf := findid(canvas, h[1:])) != nil && rf.name != "filter") {
+				if((rf := findid(canvas, h[1:])) != nil && paints(rf.name)) {
 					x := m;
 					if(f.el != nil && f.el.get("primitiveUnits") == "objectBoundingBox")
 						x = matrix_multiply(m, ref Matrix(e.box[2] - e.box[0], 0.0, s[0], 0.0, e.box[3] - e.box[1], s[1]));
@@ -1651,6 +1696,8 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 	else if(!clipping && refdepth < MAXREFDEPTH && name != "clipPath" && name != "mask" && name != "defs") {
 		cov: ref Image;
 		here := parser.mark();
+		omode := maskmode;
+		maskmode = attrs.get("data-mask-mode");
 		for(l := "clip-path" :: "mask" :: nil; l != nil; l = tl l)
 			if((id := clipprop(attrs, hd l)) != nil && (rf := findid(canvas, id)) != nil &&
 			   (c := coverage(parser, canvas, rf, xform, here, elbox(name, attrs))) != nil) {
@@ -1661,6 +1708,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 					cov = both;
 				}
 			}
+		maskmode = omode;
 		if(cov != nil) {
 			r := canvas.img.r;
 			layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
@@ -1761,7 +1809,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		if(h == nil)
 			h = attrs.get("xlink:href");
 		if(h != nil && len h > 1 && h[0] == '#' && refdepth < MAXREFDEPTH &&
-		   (rf := findid(canvas, h[1:])) != nil && rf.name != "clipPath" && rf.name != "mask") {
+		   (rf := findid(canvas, h[1:])) != nil && (rf.name == "symbol" || paints(rf.name))) {
 			here := parser.mark();
 			x := px(attrs.get("x"), 0.0);
 			y := py(attrs.get("y"), 0.0);
@@ -1938,6 +1986,7 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 		grad.href = h[1:];
 	grad.x2 = 1.0;
 	grad.cx = grad.cy = grad.r = 0.5;
+	grad.pct = 1<<2 | 1<<4 | 1<<5 | 1<<6;	# (percentages, those not given)
 	names := array[] of {"x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy"};
 	for(k := 0; k < len names; k++) {
 		v := attrs.get(names[k]);
@@ -1948,8 +1997,10 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 		if(len v > 0 && v[len v - 1] == '%') {
 			x = real v[0:len v - 1] / 100.0;
 			grad.pct |= 1 << k;
-		} else
+		} else {
+			grad.pct &= ~(1 << k);
 			x = real v;
+		}
 		grad.set |= 1 << k;
 		case k {
 		0 => grad.x1 = x;
@@ -2585,6 +2636,8 @@ parse_path_flag(d: string, i, n: int): (real, int)
 # The path, transformed, as a Draw path
 topath(path: list of ref Segment, m: ref Matrix): ref Path
 {
+	if((q := clipfar(path, m)) != nil)
+		return q;
 	p := Path.new();
 	for(; path != nil; path = tl path) {
 		seg := hd path;
@@ -2609,6 +2662,82 @@ topath(path: list of ref Segment, m: ref Matrix): ref Path
 		}
 	}
 	return p;
+}
+
+# A path of lines with corners further out than the draw device's
+# coordinates hold, cut to where they do (a mask's rect 100px wide in
+# units of a box 100px wide: mask-mode-to-mask-type-svg); nil if it has
+# none, or has curves.
+FAR: con 8000.0;
+
+clipfar(path: list of ref Segment, m: ref Matrix): ref Path
+{
+	far := 0;
+	for(l := path; l != nil; l = tl l) {
+		seg := hd l;
+		if(seg.stype == SEG_CLOSE)
+			continue;
+		if(seg.stype != SEG_MOVETO && seg.stype != SEG_LINETO)
+			return nil;
+		(x, y) := transform_point(m, seg.x1, seg.y1);
+		if(x < -FAR || x > FAR || y < -FAR || y > FAR)
+			far = 1;
+	}
+	if(!far)
+		return nil;
+	p := Path.new();
+	poly: list of (real, real);
+	for(l = path; l != nil; l = tl l) {
+		seg := hd l;
+		if(seg.stype == SEG_MOVETO) {
+			addclipped(p, poly);
+			poly = nil;
+		}
+		if(seg.stype != SEG_CLOSE)
+			poly = transform_point(m, seg.x1, seg.y1) :: poly;
+	}
+	addclipped(p, poly);
+	return p;
+}
+
+addclipped(p: ref Path, poly: list of (real, real))
+{
+	for(side := 0; side < 4 && poly != nil; side++) {
+		out: list of (real, real);
+		for(l := poly; l != nil; l = tl l) {
+			(ax, ay) := hd l;
+			(bx, by) := hd poly;
+			if(tl l != nil)
+				(bx, by) = hd tl l;
+			(da, db) := (within(side, ax, ay), within(side, bx, by));
+			if(da >= 0.0)
+				out = (ax, ay) :: out;
+			if((da >= 0.0) != (db >= 0.0)) {
+				t := da / (da - db);
+				out = (ax + (bx - ax)*t, ay + (by - ay)*t) :: out;
+			}
+		}
+		poly = out;
+	}
+	if(poly == nil)
+		return;
+	(x, y) := hd poly;
+	p.moveto(x, y);
+	for(poly = tl poly; poly != nil; poly = tl poly) {
+		(x, y) = hd poly;
+		p.lineto(x, y);
+	}
+	p.close();
+}
+
+within(side: int, x, y: real): real
+{
+	case side {
+	0 =>	return x + FAR;
+	1 =>	return FAR - x;
+	2 =>	return y + FAR;
+	}
+	return FAR - y;
 }
 
 # A colour at an opacity as a source image: Draw's colours are premultiplied
@@ -2660,6 +2789,8 @@ stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, st
 	if(det < 0.0)
 		det = -det;
 	sw := style.stroke_width * sqrt(det);
+	if(style.nonscale > 0.0)
+		sw = style.stroke_width * style.nonscale;
 	if(sw <= 0.0)
 		return;
 	if(style.strokeurl != nil && (g := gradient(canvas, style.strokeurl)) != nil) {
@@ -3274,7 +3405,7 @@ default_style(): ref Style
 		ref Color(0, 0, 0, 255),	# color: black
 		nil, nil,			# no paint servers
 		Fsans, 0, 0,			# text: sans, normal, start
-		0
+		0, 0.0
 	);
 }
 
@@ -3297,7 +3428,8 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 		parent.family,
 		parent.bold,
 		parent.anchor,
-		parent.hidden
+		parent.hidden,
+		0.0
 	);
 
 	# the color property first: currentColor in a fill or stroke below,
@@ -3345,6 +3477,16 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	sop := attrs.get("stroke-opacity");
 	if(sop != nil)
 		s.stroke_opacity = real sop;
+
+	ve := attrs.get("vector-effect");
+	if(style_str != nil && (cve := extract_style_prop(style_str, "vector-effect")) != nil)
+		ve = cve;
+	(nil, vl) := sys->tokenize(ve, " \t\r\n");
+	if(vl != nil && hd vl == "non-scaling-stroke") {
+		s.nonscale = 1.0;
+		if(tl vl != nil)
+			s.nonscale = real hd tl vl;	# (page.b's: the display's pixels to a CSS one)
+	}
 
 	fs := attrs.get("font-size");
 	if(fs != nil)
@@ -3921,6 +4063,7 @@ hexdigit(c: int): int
 # (CSS Color 4 §5.1, §7); black for any other
 colorfunc(name, s: string): ref Color
 {
+	(name, s) = (lower(name), lower(s));	# (keywords in any case)
 	black := ref Color(0, 0, 0, 255);
 	v := array[4] of {* => 0.0};
 	pc := array[4] of {* => 0};

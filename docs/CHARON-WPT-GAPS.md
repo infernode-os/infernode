@@ -2,28 +2,32 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 22304 of 23441. Of the 1137 it fails, 732 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 417 | 392 |
-| Not looked into yet (Chromium passes) | 300 | 300 |
-| Features Charon lacks | 258 | 191 |
+| Bugs, known | 412 | 396 |
+| Not looked into yet (Chromium passes) | 46 | 46 |
+| Features Charon lacks | 263 | 203 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 9 | 4 |
-| Sub-pixel placement (held) | 34 | 30 |
-| Cannot pass with the tests beside them | 18 | 16 |
-| Failing in Chromium too | 329 | 0 |
+| Sub-pixel placement (held) | 49 | 49 |
+| Cannot pass with the tests beside them | 18 | 18 |
+| Failing in Chromium too | 324 | 0 |
 
 ## Bugs, known
 
 - ::first-line in a ruby base (1)
   - **C** `css/css-ruby/pseudo-first-line.html`
 - A backdrop-filter in an inline box that has a clip-path is drawn without its backdrop (1)
-  - `css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html`
+  - **C** `css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html`
+- A dotted border's dots in a box turned across its line start at the other end (1)
+  - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
 - A line moved down by an annotation is not laid out again beside the floats there (2)
   - **C** `css/css-ruby/ruby-with-floats-002.html`
   - **C** `css/css-ruby/ruby-with-floats-003.html`
+- A percentage height across the lines in a stretched flex item, as a container's size (1)
+  - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
 - A preserved tab after an initial letter stops from the block's edge (2)
   - **C** `css/css-inline/initial-letter/initial-letter-with-tab-rtl.html`
   - **C** `css/css-inline/initial-letter/initial-letter-with-tab.html`
@@ -35,10 +39,8 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - A range over an element whose text is replaced after it is made (2)
   - **C** `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-001.html`
   - **C** `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-002.html`
-- A table caption with contain: size (3)
-  - **C** `css/css-contain/contain-paint-size-001.html`
-  - **C** `css/css-contain/contain-paint-size-002.html`
-  - **C** `css/css-contain/contain-paint-size-003.html`
+- A shaped corner's clip in a preserve-3d context (1)
+  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
 - A tall outside marker makes its line taller; Chromium's does not (1)
   - **C** `css/css-pseudo/marker-content-010.html`
 - A transformed box is turned whole, not each of its pieces (17)
@@ -81,13 +83,15 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - **C** `css/css-break/out-of-flow-in-multicolumn-115.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-122.html`
 - An absolutely positioned box whose containing block is a filtered inline in a scroller is not shown (1)
-  - `css/filter-effects/filtered-inline-is-container.html`
+  - **C** `css/filter-effects/filtered-inline-is-container.html`
 - An annotation over tabs, or an ogham space (3)
   - **C** `css/css-ruby/ruby-overhang-spaces-011.html`
   - **C** `css/css-ruby/ruby-overhang-spaces-013.html`
   - **C** `css/css-ruby/ruby-overhang-spaces-015.html`
 - An annotation with no base beside a larger one's (1)
   - **C** `css/css-ruby/ruby-base-different-size.html`
+- An arc's border at its sharp corners (1)
+  - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
 - An empty inline box's size (1)
   - **C** `css/css-inline/empty-span-size-001.html`
 - An initial letter beside a tall ruby annotation over its line (2)
@@ -383,6 +387,8 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - **C** `css/css-break/table/table-grid-paint-htb-ltr.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
   - **C** `css/css-break/table/table-grid-paint-vrl-rtl.html`
+- Text put straight in <html> by a script, with no body, is not shown (1)
+  - **C** `css/css-pseudo/first-letter-of-html-root-refcrash.html`
 - The baseline of a checkbox in a vertical line (2)
   - **C** `css/css-writing-modes/forms/checkbox-appearance-native-vertical-lr-baseline.optional.html`
   - **C** `css/css-writing-modes/forms/checkbox-appearance-native-vertical-rl-baseline.optional.html`
@@ -463,103 +469,23 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - **C** `css/css-multicol/table/table-cell-multicol-nested-003.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
   - **C** `css/css-multicol/zero-column-width-layout.html`
-- Window's load event does not wait for the page's images, so a script finds them without a size (7)
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-background-repeat.sub.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-border-image-repeat.sub.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-border-image.sub.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-pattern.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-canvas.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html`
-  - `css/css-images/image-orientation/image-orientation-none-cross-origin.html`
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (300)
-  - **C** `css/css-backgrounds/background-position/subpixel-position-center.tentative.html`
-  - **C** `css/css-borders/border-image-color-scheme.html`
+- Not looked into yet (46)
   - **C** `css/css-borders/border-image-slice-005.htm`
   - **C** `css/css-borders/border-image-slice-007.htm`
   - **C** `css/css-borders/border-radius-clip-002.htm`
-  - **C** `css/css-borders/border-radius-greater-than-width.html`
-  - **C** `css/css-borders/border-shape/border-shape-clips-background.html`
-  - **C** `css/css-borders/border-shape/border-shape-outline-auto-forms.html`
-  - **C** `css/css-borders/border-shape/border-shape-outline-auto-with-border.html`
-  - **C** `css/css-borders/border-shape/border-shape-outline-auto.html`
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
-  - **C** `css/css-borders/border-shape/border-shape-outline-with-border-ellipse.html`
-  - **C** `css/css-borders/border-shape/border-shape-polygon-miter-limit.html`
-  - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-001.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-opposite-scale-convex-inert.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave-outset.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-concave.html`
-  - **C** `css/css-borders/corner-shape/corner-shape-superellipse-convex-outset.html`
-  - **C** `css/css-contain/contain-animation-001.html`
-  - **C** `css/css-contain/contain-body-overflow-002.html`
-  - **C** `css/css-contain/contain-inline-size-grid-indefinite-height-min-height-flex-row.html`
   - **C** `css/css-contain/contain-layout-018.html`
-  - **C** `css/css-contain/contain-layout-baseline-005.html`
-  - **C** `css/css-contain/contain-layout-breaks-002.html`
-  - **C** `css/css-contain/contain-layout-button-001.tentative.html`
-  - **C** `css/css-contain/contain-layout-size-003.html`
   - **C** `css/css-contain/contain-paint-025.html`
-  - **C** `css/css-contain/contain-paint-stacking-context-001b.html`
-  - **C** `css/css-contain/contain-size-014.html`
   - **C** `css/css-contain/contain-size-breaks-001.html`
-  - **C** `css/css-contain/contain-size-fieldset-002.html`
-  - **C** `css/css-contain/contain-size-fieldset-003.html`
   - **C** `css/css-contain/contain-size-flexbox-002.html`
-  - **C** `css/css-contain/contain-size-grid-002.html`
-  - **C** `css/css-contain/contain-size-multicol-001.html`
-  - **C** `css/css-contain/contain-size-multicol-002.html`
-  - **C** `css/css-contain/contain-size-multicol-003.html`
-  - **C** `css/css-contain/contain-size-scrollbars-002.html`
-  - **C** `css/css-contain/contain-size-scrollbars-003.html`
-  - **C** `css/css-contain/contain-size-select-001.html`
-  - **C** `css/css-contain/contain-size-select-002.html`
-  - **C** `css/css-contain/contain-size-select-elem-002.html`
-  - **C** `css/css-contain/contain-style-ol-ordinal-reversed.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-020.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-021.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-022.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-032.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-095.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-099.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-auto-svg-text.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-canvas.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-on-root-svg.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-paint-containment-001.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-video.html`
   - **C** `css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html`
-  - **C** `css/css-counter-styles/cjk-ideographic/counter-cjk-ideographic-extended-range.optional.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/descriptor-pad.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-001.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-002.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/disclosure-closed-extends-direction-003.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/fallbacks-in-shadow-dom.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/name-case-sensitivity.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/override-in-shadow-dom.html`
-  - **C** `css/css-counter-styles/counter-style-at-rule/system-extends-invalid.html`
-  - **C** `css/css-counter-styles/counter-suffix.html`
   - **C** `css/css-counter-styles/hebrew/counter-hebrew-nested.html`
-  - **C** `css/css-counter-styles/korean-hangul-formal/counter-korean-hangul-formal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/korean-hangul-formal/css3-counter-styles-054.html`
-  - **C** `css/css-counter-styles/korean-hanja-formal/counter-korean-hanja-formal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/korean-hanja-formal/css3-counter-styles-064.html`
-  - **C** `css/css-counter-styles/korean-hanja-informal/css3-counter-styles-059.html`
-  - **C** `css/css-counter-styles/simp-chinese-formal/counter-simp-chinese-formal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/simp-chinese-formal/counter-simp-chinese-formal.html`
-  - **C** `css/css-counter-styles/simp-chinese-informal/counter-simp-chinese-informal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/simp-chinese-informal/counter-simp-chinese-informal.html`
-  - **C** `css/css-counter-styles/trad-chinese-formal/counter-trad-chinese-formal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/trad-chinese-formal/counter-trad-chinese-formal.html`
-  - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal-extended-range.optional.html`
-  - **C** `css/css-counter-styles/trad-chinese-informal/counter-trad-chinese-informal.html`
-  - **C** `css/css-gaps/grid/grid-gap-decorations-017.html`
+  - **C** `css/css-images/cross-fade-natural-size.html`
+  - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-canvas.html`
   - **C** `css/css-inline/text-box-trim/text-box-trim-line-clamp-auto-block-in-inline-001.html`
   - **C** `css/css-masking/animations/clip-path-interpolation-shape-arc-direction-agnostic-radius.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-inherit.html`
@@ -569,210 +495,28 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-duration-animation-finish.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-path-interpolation-with-zoom.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-shape-interpolation-with-zoom.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-shape-transition-with-zoom.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-transition-allow-discrete.html`
-  - **C** `css/css-masking/clip-path/clip-path-descendant-text-mutated-001.html`
-  - **C** `css/css-masking/clip-path/clip-path-document-element-will-change.html`
-  - **C** `css/css-masking/clip-path/clip-path-document-element.html`
-  - **C** `css/css-masking/clip-path/clip-path-fillBox-1b.html`
-  - **C** `css/css-masking/clip-path/clip-path-foreignobject-non-zero-xy.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-001.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-002.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-003.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-006.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-007.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-008.html`
-  - **C** `css/css-masking/clip-path/clip-path-inline-010.html`
-  - **C** `css/css-masking/clip-path/clip-path-nested-clippath-zoom.html`
-  - **C** `css/css-masking/clip-path/clip-path-path-with-zoom-001.html`
-  - **C** `css/css-masking/clip-path/clip-path-path-with-zoom-002.html`
   - **C** `css/css-masking/clip-path/clip-path-polygon-014.html`
-  - **C** `css/css-masking/clip-path/clip-path-reference-box-004.html`
-  - **C** `css/css-masking/clip-path/clip-path-reference-restore.html`
-  - **C** `css/css-masking/clip-path/clip-path-shape-007.html`
-  - **C** `css/css-masking/clip-path/clip-path-shape-010.html`
-  - **C** `css/css-masking/clip-path/clip-path-shape-foreignobject-non-zero-xy.html`
-  - **C** `css/css-masking/clip-path/clip-path-strokeBox-1c.html`
-  - **C** `css/css-masking/clip-path/clip-path-svg-text-font-loading.html`
-  - **C** `css/css-masking/clip-path/clip-path-transform-mutated-001.html`
-  - **C** `css/css-masking/clip-path/clip-path-url-reference-data-uri-svg-element.html`
   - **C** `css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html`
-  - **C** `css/css-masking/clip-path/clip-path-url-reference-external-svg-element.html`
-  - **C** `css/css-masking/clip-path/clip-path-url-reference-external.html`
-  - **C** `css/css-masking/clip-path/clip-path-url-reference-svg-foreignobject-zoomed.html`
-  - **C** `css/css-masking/clip-path/clip-path-viewBox-1d.html`
-  - **C** `css/css-masking/clip-path/clip-path-with-transform-and-zoom.html`
-  - **C** `css/css-masking/clip-path/reference-mutated.html`
-  - **C** `css/css-masking/clip/clip-fixed-pos-transform-descendant-001.html`
-  - **C** `css/css-masking/clip/clip-rect-scroll.html`
   - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-multi-layer-while-loading.tentative.html`
   - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html`
-  - **C** `css/css-masking/mask-image/bad-mask-image-svg.html`
-  - **C** `css/css-masking/mask-image/mask-clip-2.html`
-  - **C** `css/css-masking/mask-image/mask-clip-4.html`
-  - **C** `css/css-masking/mask-image/mask-clip-5.html`
-  - **C** `css/css-masking/mask-image/mask-clip-6.html`
-  - **C** `css/css-masking/mask-image/mask-clip-7.html`
-  - **C** `css/css-masking/mask-image/mask-composite-2d.html`
-  - **C** `css/css-masking/mask-image/mask-image-1c.html`
-  - **C** `css/css-masking/mask-image/mask-image-3i.html`
-  - **C** `css/css-masking/mask-image/mask-image-6.html`
-  - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
-  - **C** `css/css-masking/mask-image/mask-image-ib-split-2.html`
-  - **C** `css/css-masking/mask-image/mask-image-ib-split.html`
-  - **C** `css/css-masking/mask-image/mask-image-inline-sliced-1.html`
   - **C** `css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html`
-  - **C** `css/css-masking/mask-image/mask-image-svg-foreignobject-zoomed.html`
-  - **C** `css/css-masking/mask-image/mask-image-svg-gradient-zoomed.html`
-  - **C** `css/css-masking/mask-image/mask-image-url-local-mask-mutated.html`
-  - **C** `css/css-masking/mask-image/mask-image-url-remote-mask.html`
-  - **C** `css/css-masking/mask-image/mask-mode-a.html`
-  - **C** `css/css-masking/mask-image/mask-mode-b.html`
-  - **C** `css/css-masking/mask-image/mask-mode-c.html`
-  - **C** `css/css-masking/mask-image/mask-mode-d.html`
-  - **C** `css/css-masking/mask-image/mask-mode-e.html`
-  - **C** `css/css-masking/mask-image/mask-mode-luminance-with-mask-size.html`
-  - **C** `css/css-masking/mask-image/mask-mode-to-mask-type-svg.html`
-  - **C** `css/css-masking/mask-image/mask-mode-to-mask-type.html`
-  - **C** `css/css-masking/mask-image/mask-origin-3.html`
-  - **C** `css/css-masking/mask-image/mask-position-1a-svg.html`
-  - **C** `css/css-masking/mask-image/mask-position-8.html`
-  - **C** `css/css-masking/mask-image/mask-repeat-1-svg.html`
-  - **C** `css/css-masking/mask-image/mask-repeat-2-svg.html`
-  - **C** `css/css-masking/mask-image/mask-repeat-3-svg.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
-  - **C** `css/css-pseudo/first-letter-003.html`
-  - **C** `css/css-pseudo/first-letter-of-html-root-refcrash.html`
-  - **C** `css/css-pseudo/highlight-painting-004.html`
-  - **C** `css/css-pseudo/highlight-painting-currentcolor-003b.html`
-  - **C** `css/css-pseudo/marker-content-024.html`
-  - **C** `css/css-ruby/ruby-align-002a.html`
-  - **C** `css/css-ruby/ruby-annotation-with-margin.html`
-  - **C** `css/css-ruby/ruby-inlinize-blocks-003.html`
-  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-circle.html`
-  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-inset.html`
-  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-rect.html`
-  - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-xywh.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-001.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-002.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-003.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-004.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-005.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-006.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-007.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-008.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-009.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-010.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-011.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-border-box-border-radius-012.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-content-box-border-radius-001.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-content-box-border-radius-002.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-001.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-002.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-003.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-004.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-005.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-007.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-margin-box-border-radius-008.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-padding-box-border-radius-001.html`
-  - **C** `css/css-shapes/shape-outside/shape-box/shape-outside-padding-box-border-radius-002.html`
-  - **C** `css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-008.html`
-  - **C** `css/css-shapes/shape-outside/shape-image/gradients/shape-outside-linear-gradient-014.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-034.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-036.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-037.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-038.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-042.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-043.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-044.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-048.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-049.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-050.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-051.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-052.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-053.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-054.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/circle/shape-outside-circle-055.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-034.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-036.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-037.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-038.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-039.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-046.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-047.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-048.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-049.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-050.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-051.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/ellipse/shape-outside-ellipse-053.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-020.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-021.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-022.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-023.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-024.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-025.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-026.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/inset/shape-outside-inset-027.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-020.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-021.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-022.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-023.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-024.html`
-  - **C** `css/css-shapes/shape-outside/supported-shapes/polygon/shape-outside-polygon-025.html`
-  - **C** `css/css-text/letter-spacing/letter-spacing-212.html`
-  - **C** `css/css-transforms/animation/rotate-transform-equivalent.html`
-  - **C** `css/css-transforms/animation/transform-additive-animation.html`
-  - **C** `css/css-transforms/animation/transform-interpolation-matrix.html`
-  - **C** `css/css-transforms/backface-visibility-hidden-004.html`
-  - **C** `css/css-transforms/css-skew-002.html`
-  - **C** `css/css-transforms/css-transforms-transformlist.html`
-  - **C** `css/css-transforms/gradientTransform/svg-gradientTransform-combination-001.html`
   - **C** `css/css-transforms/group/svg-transform-nested-008.html`
   - **C** `css/css-transforms/huge-length-tiny-scale.html`
   - **C** `css/css-transforms/perspective-svg-child-001.html`
   - **C** `css/css-transforms/perspective-svg-child-002.html`
-  - **C** `css/css-transforms/rotate_45deg.html`
-  - **C** `css/css-transforms/rotate_y_45deg.html`
-  - **C** `css/css-transforms/scale-animation-with-var-001.html`
-  - **C** `css/css-transforms/transform-box/fill-box-mutation-002.html`
-  - **C** `css/css-transforms/transform-box/stroke-box-mutation-003.html`
-  - **C** `css/css-transforms/transform-box/stroke-box-mutation-004.html`
-  - **C** `css/css-transforms/transform-box/svgbox-stroke-box-003.html`
-  - **C** `css/css-transforms/transform-box/svgbox-stroke-box-004.html`
-  - **C** `css/css-transforms/transform-box/view-box-mutation-002.html`
-  - **C** `css/css-transforms/transform-box/view-box-mutation-003.html`
   - **C** `css/css-transforms/transform-compound-001.html`
-  - **C** `css/css-transforms/transform-fixed-bg-008.tentative.html`
   - **C** `css/css-transforms/transform-iframe-scroll-position.html`
-  - **C** `css/css-transforms/transform3d-backface-visibility-006.html`
-  - **C** `css/css-transforms/transform3d-preserve3d-006.html`
-  - **C** `css/css-transforms/transform3d-preserve3d-007.html`
-  - **C** `css/css-transforms/transform3d-preserve3d-008.html`
-  - **C** `css/css-transforms/transform3d-preserve3d-009.html`
-  - **C** `css/css-transforms/transforms-skewX.html`
-  - **C** `css/css-transforms/transforms-skewY.html`
-  - **C** `css/css-transforms/ttwf-transform-skewx-001.html`
-  - **C** `css/css-transforms/ttwf-transform-skewy-001.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-001.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-002.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-003.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-005.html`
   - **C** `css/css-ui/caret-color-underscore-shape-text-color.html`
-  - **C** `css/css-ui/outline-with-padding-001.html`
-  - **C** `css/css-ui/transparent-accent-color-001.html`
-  - **C** `css/css-ui/transparent-accent-color-002.html`
-  - **C** `css/css-writing-modes/abs-pos-vlr-border-001.html`
-  - **C** `css/css-writing-modes/abs-pos-vlr-padding-001.html`
-  - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
   - **C** `css/css-writing-modes/margin-collapse-vlr-023.xht`
   - **C** `css/css-writing-modes/margin-collapse-vrl-022.xht`
   - **C** `css/css-writing-modes/normal-flow-overconstrained-vlr-003.xht`
   - **C** `css/css-writing-modes/normal-flow-overconstrained-vrl-002.xht`
-  - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
-  - **C** `css/css-writing-modes/slr-alongside-vlr-floats.html`
-  - **C** `css/css-writing-modes/srl-alongside-vrl-floats.html`
   - **C** `css/css-writing-modes/text-orientation-upright-vlr-100.html`
   - **C** `css/css-writing-modes/text-orientation-upright-vrl-100.html`
 
@@ -796,16 +540,19 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-pseudo/selection-overlay-and-spelling-001.html`
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
+- A canvas context's createPattern (1)
+  - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-pattern.html`
 - A canvas context's filter property (1)
-  - `css/filter-effects/feTile-01.html`
+  - **C** `css/filter-effects/feTile-01.html`
 - A decoration propagated to SVG text (1)
   - **C** `css/css-text-decor/text-decoration-propagation-display-contents.html`
 - A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
   - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
-- A frame's document reached from script (contentDocument) (3)
-  - `css/css-images/object-fit-dyn-aspect-ratio-001.html`
-  - `css/css-images/object-fit-dyn-aspect-ratio-002.html`
-  - `css/filter-effects/svg-relative-urls-001.html`
+- A frame's document reached from script (contentDocument) (4)
+  - **C** `css/css-images/object-fit-dyn-aspect-ratio-001.html`
+  - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
+  - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
+  - **C** `css/filter-effects/svg-relative-urls-001.html`
 - A language's digraphs as one first letter (Dutch ij; Chromium has none) (3)
   - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
   - `css/css-pseudo/first-letter-digraph-dynamic.html`
@@ -824,16 +571,20 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-inline/alignment-baseline/alignment-baseline-nested-002.html`
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html`
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html`
+- An <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file (1)
+  - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html`
+- An SVG image given its element's color-scheme (1)
+  - **C** `css/css-borders/border-image-color-scheme.html`
 - An SVG image's view fragment (#view) choosing its viewBox (1)
   - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
 - An SVG serialised by script drawn as an image (1)
-  - `css/filter-effects/fecolormatrix-special-value.html`
+  - **C** `css/filter-effects/fecolormatrix-special-value.html`
 - Anchor positioning (anchor-name, position-area) (1)
   - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
 - Backdrop-filter in SVG; Chromium fails it too (1)
   - `css/filter-effects/backdrop-filter-svg-blur.html`
 - Backdrop-filter in an SVG foreignObject (1)
-  - `css/filter-effects/backdrop-filter-svg-foreignObject.html`
+  - **C** `css/filter-effects/backdrop-filter-svg-foreignObject.html`
 - Baseline-shift (Chromium has it on SVG text alone) (8)
   - `css/css-inline/baseline-shift/baseline-shift-bottom-svg.html`
   - `css/css-inline/baseline-shift/baseline-shift-bottom.html`
@@ -963,11 +714,14 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - Hanging-punctuation with CJK fonts (decision: the fonts) (1)
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
 - Mix-blend-mode in an SVG image, which the reference uses (1)
-  - `css/css-images/cross-fade-basic.html`
+  - **C** `css/css-images/cross-fade-basic.html`
 - Object-view-box on an <object> that shows an SVG (3)
   - `css/css-images/object-view-box-fit-contain-svg-object.html`
   - `css/css-images/object-view-box-fit-fill-svg-object.html`
   - `css/css-images/object-view-box-fit-none-svg-object.html`
+- Offset-path (Motion Path) (2)
+  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-001.html`
+  - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html`
 - Overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API (3)
   - **C** `css/css-position/overlay/overlay-transition-backdrop.html`
   - **C** `css/css-position/overlay/overlay-transition-dialog.html`
@@ -1003,10 +757,9 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - Scriptable CSS animations of pseudo-elements (2)
   - **C** `css/css-pseudo/backdrop-animate-002.html`
   - **C** `css/css-pseudo/marker-animate-002.html`
-- Selection in inline SVG text (5)
+- Selection in inline SVG text (4)
   - `css/css-pseudo/svg-text-selection-002.html`
   - **C** `css/css-pseudo/svg-text-selection-fill-only.html`
-  - **C** `css/css-pseudo/svg-text-selection-shadow.html`
   - **C** `css/css-pseudo/svg-text-selection-stroke-only.html`
   - **C** `css/css-pseudo/svg-text-selection-transparent-background.html`
 - Table headers and footers repeated in each piece (23)
@@ -1129,6 +882,8 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 
 ## Sub-pixel placement (held)
 
+- A background centred at half a pixel (1)
+  - **C** `css/css-backgrounds/background-position/subpixel-position-center.tentative.html`
 - A blurred rounded shadow, five levels of 255 off at the most (1)
   - **C** `css/css-backgrounds/box-shadow-radius-000.html`
 - A box between pixels, its gradient to its painted edge (1)
@@ -1136,12 +891,19 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - A bullet's letter spacing (1)
   - **C** `css/css-pseudo/marker-letter-spacing.html`
 - A filter region round a scaled child ends a pixel from the reference's (1)
-  - `css/filter-effects/filter-region-transformed-child-001.html`
+  - **C** `css/filter-effects/filter-region-transformed-child-001.html`
+- A glyph a pixel along (2)
+  - **C** `css/css-writing-modes/abs-pos-vlr-border-001.html`
+  - **C** `css/css-writing-modes/abs-pos-vlr-padding-001.html`
+- A letter's edge under a border, ten pixels (1)
+  - **C** `css/css-ruby/ruby-inlinize-blocks-003.html`
 - A selection's end in inter-character justified text, one column (2)
   - **C** `css/css-pseudo/selection-intercharacter-011.html`
   - **C** `css/css-pseudo/selection-intercharacter-012.html`
 - A stroke of a fraction of a pixel (1)
   - **C** `css/css-text/text-stroke-width-subpixel.html`
+- An annotation of odd width centred on a vertical line (1)
+  - **C** `css/css-ruby/ruby-annotation-with-margin.html`
 - An item centred in an odd room, half a pixel rounded the other way (2)
   - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
   - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
@@ -1152,6 +914,10 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - Bidi marker glyphs a fraction apart (2)
   - **C** `css/css-lists/list-style-type-string-005a.html`
   - **C** `css/css-lists/list-style-type-string-005b.html`
+- Eight pixels at the corners of a bevelled clip (1)
+  - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow.html`
+- Four pixels of a line's end (1)
+  - **C** `css/css-pseudo/highlight-painting-currentcolor-003b.html`
 - Fractional track sizes summed (1)
   - **C** `css/css-grid/subgrid/grid-gap-001.html`
 - Fractional widths (2)
@@ -1174,19 +940,33 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
 - One level of colour (1)
-  - `css/filter-effects/filter-subregion-01.html`
+  - **C** `css/filter-effects/filter-subregion-01.html`
+- One level of colour along an antialiased edge (2)
+  - **C** `css/css-borders/border-shape/border-shape-clips-background.html`
+  - **C** `css/css-borders/border-shape/border-shape-polygon-miter-limit.html`
 - One pixel at the end of the underline of a marker whose width has a fraction (1)
   - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
 - The antialiased edge of a rounded clip round a backdrop-filter is painted twice (1)
-  - `css/filter-effects/backdrop-filter-in-transform-clip-surface.html`
+  - **C** `css/filter-effects/backdrop-filter-in-transform-clip-surface.html`
+- The antialiasing of a wavy line (1)
+  - **C** `css/css-pseudo/highlight-painting-004.html`
 - The backdrop of a transformed box is filtered at the box's own scale, then drawn at the transform's (7 levels at most) (1)
-  - `css/filter-effects/backdrop-filter-on-transformed-layer.html`
+  - **C** `css/filter-effects/backdrop-filter-on-transformed-layer.html`
 - The letter after a ::first-letter falls a fraction off (1)
   - **C** `css/css-pseudo/first-letter-exclude-block-child-marker.html`
+- The shades of a dotted and a grooved rule's edges (1)
+  - **C** `css/css-gaps/grid/grid-gap-decorations-017.html`
 - Two pixels at a letter's edge (1)
   - **C** `css/css-pseudo/first-letter-002.html`
+- Two pixels of a glyph (1)
+  - **C** `css/css-pseudo/first-letter-003.html`
+- Up to three levels of colour along antialiased edges (2)
+  - **C** `css/css-borders/border-shape/border-shape-outline-auto-forms.html`
+  - **C** `css/css-borders/border-shape/border-shape-outline-auto-with-border.html`
+- Where two sides of a rounded border meet is not antialiased (1)
+  - **C** `css/css-borders/border-radius-greater-than-width.html`
 
 ## Cannot pass with the tests beside them
 
@@ -1214,12 +994,12 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
 - The reference has direction: rtl reverse the names of a subgrid's rows, as Chromium does; direction does not touch the block axis (Writing Modes 4 §2.1), and Charon does not copy it (1)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html`
 - The test loads the Ahem font and its reference does not (2)
-  - `css/filter-effects/filter-cb-abspos-inline-001.html`
-  - `css/filter-effects/filter-cb-abspos-inline-002.html`
+  - **C** `css/filter-effects/filter-cb-abspos-inline-001.html`
+  - **C** `css/filter-effects/filter-cb-abspos-inline-002.html`
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (329)
+- Fails in Chrome and Edge too; not looked into (324)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1355,8 +1135,6 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
   - `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.html`
   - `css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html`
-  - `css/css-images/cross-fade-cross-origin-orientation.sub.html`
-  - `css/css-images/cross-fade-natural-size.html`
   - `css/css-images/image-orientation/image-orientation-exif-png.html`
   - `css/css-images/tools/object-view-box-fit-contain-template.html`
   - `css/css-images/tools/object-view-box-fit-cover-template.html`
@@ -1452,7 +1230,6 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-text-decor/text-emphasis-style-property-005a.html`
   - `css/css-text-decor/text-emphasis-style-shape-001.xht`
   - `css/css-text-decor/text-emphasis-style-string-001.xht`
-  - `css/css-text-decor/text-shadow/svg-stroke.html`
   - `css/css-text/boundary-shaping/boundary-shaping-009.html`
   - `css/css-text/hanging-punctuation/hanging-punctuation-allow-end-001.xht`
   - `css/css-text/hanging-punctuation/hanging-punctuation-first-and-last-together.html`
@@ -1512,7 +1289,6 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-transforms/backface-visibility-hidden-003.html`
   - `css/css-transforms/css-transform-inherit-rotate.html`
   - `css/css-transforms/css-transform-scale-001-manual.html`
-  - `css/css-transforms/transform-box/svgbox-stroke-box-005.html`
   - `css/css-values/attr-namespace-case-sensitivity.xhtml`
   - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
   - `css/css-writing-modes/available-size-003.html`
@@ -1541,7 +1317,6 @@ Charon passes 22060 of 23441. Of the 1381 it fails, 949 pass in Chrome or Edge (
   - `css/css-writing-modes/text-shadow-sideways-001.html`
   - `css/css-writing-modes/wm-propagation-body-042.html`
   - `css/css-writing-modes/wm-propagation-body-054.html`
-  - `css/filter-effects/fecolormatrix-display-p3.html`
   - `css/filter-effects/fecomponenttransfer-display-p3.html`
   - `css/filter-effects/feimage-svg-fragment.html`
   - `css/filter-effects/feimage-svg-root-preserveaspectratio.html`

@@ -35,6 +35,18 @@ Layout: module
 	# background and list-style images: what a style asks for, and the
 	# decoded images to paint, by absolute URL
 	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
+	hlcolours:	fn(st: ref Style->St, nm: string): (int, int, ref Style->St);	# highlight nm's background, colour (Ccurrent: the text's) and style
+	imgdensity:	fn(d: ref Dom->Doc, n: int): real;	# of imgsrc's image: its pixels to the px
+	# s set in st's face, for an svg's text: its width, and its glyphs
+	# as path data through m (Fonts->pathdata); the face's ascent,
+	# descent and x-height: all in device pixels
+	textwidth:	fn(st: ref Style->St, s: string): real;
+	textpath:	fn(st: ref Style->St, s: string, m: array of real, rtl: int): string;
+	textmetrics:	fn(st: ref Style->St): (real, real, real);
+	foreignbuild:	fn(d: ref Dom->Doc, c: ref Style->Computed, n, w, h: int): ref Box;	# an svg foreignObject's content, a tree of its own
+	foreignlay:	fn(root: ref Box, w, h: int);
+	foreignpaint:	fn(root: ref Box, r: Draw->Rect): ref Draw->Image;
+	svgmask:	fn(st: ref Style->St, f, s, v: array of real, masks: list of (string, ref Draw->Image)): (ref Draw->Image, Draw->Point);	# an SVG element's image masks
 	maskbounds:	fn(b: ref Box): Draw->Rect;	# what b paints, about its border box's corner, no further than is worth masking
 	bgurls:	fn(st: ref Style->St): list of string;
 	listurl:	fn(st: ref Style->St): string;	# its list-style-image's URL, nil for none
@@ -53,6 +65,7 @@ Layout: module
 	svgext:	fn(b: ref Box): (int, int);
 	# src drawn at w by h, as a replaced element's image is (nearest
 	# neighbour); not kept
+	imgsrc:	fn(d: ref Dom->Doc, n: int): string;	# the URL an <img> shows, as the document has it
 	scaleimage:	fn(src: ref Draw->Image, w, h: int): ref Draw->Image;
 	# forget the scalings of src painting has kept: it is no longer shown
 	unscale:	fn(src: ref Draw->Image);
@@ -149,6 +162,7 @@ Layout: module
 		rup, rdown:	real;	# how far a column reaches above and below its baseline (rup of the annotation: its extent)
 		keptsp:	int;	# text whose first character was white space, kept (rubyspaces)
 		filters:	list of (string, array of byte);	# what its filter's urls name, by url: an SVG document that holds it; set as masks is
+		dens:	real;	# an img's candidate's pixels to the px (srcset)
 	};
 
 	# one border of a table's collapsed model: what won at a grid

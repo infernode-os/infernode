@@ -11,8 +11,9 @@
 # called).  Sent a message, the agent's list says when it is answered, and
 # so does event.  Cancelled while it waits, the peer stops.  An operator's
 # view is refused, a path that is no agent too, and one lent twice;
-# unlent, or its machine gone, it is listed no more.  (The mount has no
-# authentication here: twonode_auth_test.sh has that.)
+# unlent, or its machine gone, it is listed no more.  The mount is
+# authenticated by a certificate of a signer made for the test, and
+# encrypted; one with no certificate is refused.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -37,7 +38,7 @@ cleanup() {
 	[ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
 	rm -f "$SCRIPT" "$PEER"
 	[ -z "${KEEP:-}" ] || cp "$WORK"/*.log "$KEEP"/ 2>/dev/null || true
-	rm -rf "$WORK" "$ROOT/usr/lendtest"
+	rm -rf "$WORK" "$ROOT/usr/lendtest" "$ROOT/usr/lendkeys"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -49,7 +50,7 @@ while [ ! -s "$WORK/port" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 PORT=$(cat "$WORK/port")
 LPORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 
-mkdir -p "$ROOT/usr/lendtest"
+mkdir -p "$ROOT/usr/lendtest" "$ROOT/usr/lendkeys"
 echo "the peer's file" > "$ROOT/usr/lendtest/where.txt"
 
 cat > "$PEER" <<EOF
@@ -60,9 +61,12 @@ ndb/cs
 llmsrv -b openai -u http://127.0.0.1:$PORT/v1 -M mock &
 sleep 1
 /dis/veltro/tools9p.dis -p /usr/lendtest:ro read list
+user=\`{cat /dev/user}
+auth/createsignerkey -f /usr/lendkeys/signer lend-signer
+auth/mkauthinfo -k 'key=/usr/lendkeys/signer' \$user /usr/lendkeys/k
 mkdir -p /n/client
 /dis/veltro/veltrosrv.dis -p /usr/lendtest:ro -c /n/client
-listen -A 'tcp!127.0.0.1!$LPORT' {export /n/client} &
+listen -k /usr/lendkeys/k 'tcp!127.0.0.1!$LPORT' {export /n/client} &
 sleep 1
 echo PEER_READY
 sleep 120
@@ -79,7 +83,10 @@ V=/mnt/veltro
 C=/mnt/toolctl/ctl
 A=/mnt/toolctl/agents/ctl
 mkdir -p /n/lab
+echo '@@ nokey'
 mount -A 'tcp!127.0.0.1!$LPORT' /n/lab
+ls /n/lab
+mount -k /usr/lendkeys/k 'tcp!127.0.0.1!$LPORT' /n/lab
 /dis/veltro/tools9p.dis -b read,list,write,agent read list write agent
 /dis/veltro/veltrosrv.dis
 cat /mnt/toolctl/event > /tmp/lendevents.$$ &
@@ -194,6 +201,7 @@ says() {	# description, call id, text
 	esac
 }
 
+hasnt "a mount with no certificate is not served" nokey "/n/lab/"
 has "an operator's view is not lent" refused "operator's view"
 has "nor a path that is no agent" refused '/usr/lendtest is no agent'
 if [ "$(section refused | grep -c " ready ")" = 1 ]; then ok "and neither is listed"; else bad "and neither is listed"; fi

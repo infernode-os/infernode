@@ -5,5 +5,8 @@
 #
 # agents: the most alive in one root's tree, made at any depth
 # children: the most alive under any one agent
+# hops: the most agents' turns one after another, each begun by another
+#	agent's message, since a person last wrote
 agents 16
 children 4
+hops 32

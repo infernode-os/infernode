@@ -254,6 +254,8 @@ Session: adt {
 	orphan:		int;		# its holder has gone: closed when the turn ends
 	stopc:		chan of int;	# the user's stop, to a turn waiting on a call
 	view:		int;		# its view of the tool server (/tool/.s/N), or -1
+	hop:		int;		# this turn's place in a chain of agents' turns (nexthop)
+	sent:		int;		# what the agent that writes next says of its own ("hops"), or 0
 };
 
 sessions: list of ref Session;
@@ -462,12 +464,16 @@ llmreadworker(fd: ref Sys->FD, ch: chan of string)
 {
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	offset := big 0;
 	for(;;) {
-		n := sys->pread(fd, buf, len buf, offset);
+		n := sys->pread(fd, buf[part:], len buf - part, offset);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		offset += big n;
 	}
 	ch <-= result;
@@ -2230,7 +2236,10 @@ llmstart(s: ref Session): string
 	prov("agentstart", sys->sprint("agent=%s agenttype=%s", s.llmid, atype), nil);
 	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 	prov("sysprompt", sys->sprint("agent=%s", s.llmid), array of byte sysprompt);
-	log(s, sys->sprint("session %s, prompt %d bytes", s.llmid, len array of byte sysprompt));
+	# Straight to the log, not by an event: this is the serving process,
+	# which alone takes them.  With a few turns running the channel is
+	# full, and it waited for itself: every session stopped, for good.
+	appendlog(s, sys->sprint("session %s, prompt %d bytes", s.llmid, len array of byte sysprompt));
 	return nil;
 }
 
@@ -2254,7 +2263,7 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0, chan[1] of int, -1);
+		-1, 0, chan[1] of int, -1, 0, 0);
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):
 	# its calls are made through a view of the tool server numbered for
@@ -2600,9 +2609,10 @@ closesession(s: ref Session)
 # system prompt whole, and what it takes the rest gives up.
 MAXBRIEF: con 16*1024;
 
-# Through the client view only cancel and close: what one agent may do
-# to another it was given.  The rest is the operator's.
-CLIENTCTL: con "cancel close";
+# Through the client view only cancel and close, what one agent may do
+# to another it was given, and hops, what it says of the message it
+# writes next.  The rest is the operator's.
+CLIENTCTL: con "cancel close hops";
 
 ctl(s: ref Session, line: string, fid: int, op: int): string
 {
@@ -2623,6 +2633,11 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 			return nil;
 		}
 		stopturn(s);
+	"hops" =>
+		(n, r) := str->toint(rest, 10);
+		if(r != "" || n < 1 || n > 1000000)
+			return "hops needs a positive integer";
+		s.sent = n;
 	"reset" =>
 		if(s.busy)
 			return "busy";
@@ -2795,8 +2810,10 @@ dirgen(path: big): (ref Sys->Dir, string)
 	return (nil, Enotfound);
 }
 
-# The longest message a client may write to input.
+# The longest message a client may write to input, and the least a full
+# piece of one may be: exportfs's message size when none is agreed.
 MAXINPUT: con 1024*1024;
+LEASTPIECE: con 8192;
 MAXCONTEXT: con 16*1024*1024;
 
 # A saved history, given to the session's model: its session is started
@@ -2831,8 +2848,13 @@ readall(path: string): string
 		return "";
 	out := "";
 	buf := array[65536] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		out += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		out += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	return out;
 }
 
@@ -2877,10 +2899,49 @@ startturn(s: ref Session, from: int, data: string)
 	beginturn(s, (from, data) :: nil);
 }
 
+# How far a turn is from a person's word: 0 begun by the user's message,
+# and one more than the sender's begun by another agent's (which says so
+# with "hops", in ctl; 1 if it does not) or by the harness's note.  Two
+# agents that answer a message with a message never stop, each turn
+# begun by the other's; the count goes with the messages, as a packet's
+# hops do, on whatever machines they are, and past the limit the user
+# sets (tools9p(8)'s "hops") the agent tool sends no more.
+nexthop(s: ref Session, q: list of (int, string), h: int): int
+{
+	for(; q != nil; q = tl q) {
+		n := 0;
+		case (hd q).t0 {
+		Fuser =>
+			return 0;
+		Fagent =>
+			n = s.sent;
+			if(n < 1)
+				n = 1;
+			s.sent = 0;
+		Fnote =>
+			n = s.hop + 1;
+		}
+		if(n > h)
+			h = n;
+	}
+	return h;
+}
+
+# The tool server is told, for the agent tool of the session's calls.
+sethop(s: ref Session, h: int)
+{
+	if(h == s.hop)
+		return;
+	s.hop = h;
+	if(agentsc != nil)
+		agentsc <-= (s.view, "hop " + string h);
+}
+
 # A turn for messages, in order: each shown under its head, all given to
 # the model as one message, each framed as from whom it is.
 beginturn(s: ref Session, q: list of (int, string))
 {
+	sethop(s, nexthop(s, q, 0));
 	for(l := q; l != nil; l = tl l) {
 		(from, t) := hd l;
 		appendhead(s, fromname(from));
@@ -3146,6 +3207,8 @@ Serve:
 			tell(s, "blocked");
 			wake(s, Qapprove);
 		Take =>
+			if(s.queued != nil)
+				sethop(s, nexthop(s, s.queued, s.hop));
 			e.reply <-= inorder(s.queued);
 			s.queued = nil;
 		Done =>
@@ -3403,17 +3466,23 @@ Serve:
 					s.busy = 1;
 					s.status = "working";
 				}
+				first := c.data == nil;
 				nd := array[len c.data + len m.data] of byte;
 				nd[0:] = c.data;
 				nd[len c.data:] = m.data;
 				c.data = nd;
 				srv.reply(ref Rmsg.Write(m.tag, len m.data));
-				# A piece shorter than a full message is the write's last:
-				# the message is whole, and the turn starts now.  (Waiting
-				# for the clunk, a turn could wait for ever: the close of
-				# a dropped descriptor is not always prompt.)  Only a
-				# message of exact full pieces waits for the clunk.
-				if(len m.data < srv.iounit()) {
+				# Small enough to be no piece of a longer one, the message
+				# is whole and the turn starts now.  (Waiting for the
+				# clunk, a turn could wait for ever: the close of a
+				# dropped descriptor is not always prompt.)  A longer
+				# one ends at the clunk: which piece is its last cannot
+				# be told by size, for a client elsewhere writes through
+				# mounts of their own, each cutting the pieces of the one
+				# before again (32768 bytes came as 32744 and 24), and a
+				# brief from another machine began a turn with its first
+				# 32K and the rest was refused.
+				if(first && len m.data < LEASTPIECE) {
 					msg := string c.data;
 					c.data = nil;
 					startturn(s, sender(c.path), msg);

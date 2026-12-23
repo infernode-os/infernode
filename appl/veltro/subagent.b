@@ -622,12 +622,16 @@ queryllm(prompt: string): string
 	# Read response using pread with explicit offset 0
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	offset := big 0;
 	for(;;) {
-		n = sys->pread(llmaskfd, buf, len buf, offset);
+		n = sys->pread(llmaskfd, buf[part:], len buf - part, offset);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		offset += big n;
 	}
 	return result;
@@ -838,11 +842,15 @@ readfile(path: string): string
 
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	return result;
 }

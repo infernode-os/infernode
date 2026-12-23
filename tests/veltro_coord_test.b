@@ -58,8 +58,7 @@ Agent: module {
 	buildtoolresults:	fn(results: list of (string, string)): string;
 	buildsystemprompt:	fn(ns, persona: string): string;
 	dedupreset:	fn();
-	dedupcheck:	fn(name, args: string): string;
-	deduprecord:	fn(name, args, result: string, step: int);
+	dedupresult:	fn(name, args, result: string): string;
 	calltool:	fn(tool, args: string): string;
 	mcpdiscover:	fn(mountpaths: list of string): (list of (string, string), list of (string, string));
 };
@@ -291,14 +290,16 @@ testToolName(t: ref T)
 
 testReadCache(t: ref T)
 {
+	long := "";
+	for(i := 0; i < 40; i++)
+		long += "a line of the file\n";
 	agent->dedupreset();
-	agent->deduprecord("read", "/x", "content", 1);
-	t.assert(agent->dedupcheck("read", "/x") != "", "a repeated read is answered from the cache");
-	agent->deduprecord("git", "checkout other", "ok", 2);
-	t.assertseq(agent->dedupcheck("read", "/x"), "", "not after a call that is no read");
-	agent->deduprecord("read", "/x", "content", 3);
-	t.assertseq(agent->dedupcheck("task", "promote 2"), "", "a task call is not cached");
-	t.assertseq(agent->dedupcheck("read", "/x"), "", "and empties the cache");
+	t.assertseq(agent->dedupresult("read", "/x", long), "", "a first read is given");
+	t.assertsne(agent->dedupresult("read", "/x", long), "", "a repeated read is said to be the same");
+	agent->dedupresult("git", "checkout other", "ok");
+	t.assertseq(agent->dedupresult("read", "/x", long), "", "not after a call that is no read");
+	t.assertseq(agent->dedupresult("task", "promote 2", long), "", "a task call's result is given");
+	t.assertseq(agent->dedupresult("read", "/x", long), "", "and empties the cache");
 	agent->dedupreset();
 }
 

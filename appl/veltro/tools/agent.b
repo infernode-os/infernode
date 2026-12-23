@@ -111,12 +111,17 @@ exec(args: string): string
 		(sess, err) := session(id);
 		if(err != nil)
 			return "error: " + err;
+		(hop, herr) := nexthop();
+		if(herr != nil)
+			return "error: not sent: " + herr;
 		# told when its turn ends, or not: this call waits for it
 		tell := "quiet";
 		if(cmd == "send")
 			tell = "notify";
 		if((err = writefile(AGENTS + "/ctl", tell + " " + id)) != nil)
 			return "error: " + err;
+		# (a harness of before hops refuses this, and takes the message)
+		writefile(sess + "/ctl", "hops " + string hop);
 		if((err = send(sess, text)) != nil)
 			return "error: " + err;
 		if(cmd == "send")
@@ -195,51 +200,124 @@ session(id: string): (string, string)
 	return (dir + "/" + s, nil);
 }
 
+# How many agents' turns will have followed one another, each begun by
+# another's message, with this message's, since a person last wrote; or
+# why it is not to be sent: there is a limit, for agents that answer
+# each other's messages with messages do not stop.
+nexthop(): (int, string)
+{
+	hop := 0;
+	max := -1;
+	(nil, lines) := sys->tokenize(readfile(AGENTS + "/limits"), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n != 2 || !isid(hd tl f))
+			continue;
+		case hd f {
+		"hop" =>	hop = int hd tl f;
+		"hops" =>	max = int hd tl f;
+		}
+	}
+	hop++;
+	if(max >= 0 && hop > max)
+		return (0, sys->sprint("%d agents' turns have followed one another, each begun by " +
+			"another's message, with no word from the user (limit hops %d).  " +
+			"Say where the work stands, and end your turn.", max, max));
+	return (hop, nil);
+}
+
 send(sess, text: string): string
 {
 	return writefile(sess + "/input", text);
 }
 
-# What the agent answered to the last message it was sent: the text
-# after it, read once the agent's turn has ended (a read at the end of
-# text waits while it works).
+# What the agent answered to the last message it was sent.  Its text
+# holds the whole conversation, which may be long and far away: what is
+# there now is not read, but waited past (a read at the end of text
+# waits while the agent works), and then only so much of the end is read
+# as the last message to it is found in.
 answer(id, sess: string): string
 {
 	fd := sys->open(sess + "/text", Sys->OREAD);
 	if(fd == nil)
 		return sys->sprint("error: agent %s: %r", id);
-	t := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		t += string buf[0:n];
-	if(n < 0)
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0)
 		return sys->sprint("error: agent %s: %r", id);
-	# the last message to it, then its answer under "== veltro"
-	(nil, lines) := sys->tokenize(t, "\n");
-	last := -1;
-	i := 0;
-	for(l := lines; l != nil; l = tl l) {
-		if(hd l == "== user" || hd l == "== agent" || hd l == "== note")
-			last = i;
-		i++;
-	}
+	end := d.length;
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->pread(fd, buf, len buf, end)) > 0)
+		end += big n;
+	if(n < 0)
+		return sys->sprint("error: agent %s has gone, or the link to it has, before it answered: %r", id);
 	out := "";
-	inanswer := 0;
-	i = 0;
-	for(l = lines; l != nil; l = tl l) {
-		if(i > last) {
-			if(hd l == "== veltro")
-				inanswer = 1;
-			else if(inanswer)
-				out += hd l + "\n";
-		}
-		i++;
+	for(want := big (64*1024);; want *= big 4) {
+		start := end - want;
+		if(start < big 0)
+			start = big 0;
+		(t, err) := readpart(fd, start, end);
+		if(err != nil)
+			return "error: agent " + id + ": " + err;
+		found: int;
+		(found, out) = lastanswer(t, start == big 0);
+		if(found || start == big 0)
+			break;
 	}
-	if(out == "")
+	if(strip(out) == "")
 		return "agent " + id + " gave no answer";
 	if(len out > MAXANSWER)
-		out = out[0:MAXANSWER] + "\n(cut: the whole is in " + sess + "/text)\n";
+		out = out[0:MAXANSWER] + sys->sprint("\n(cut here: %d characters more; ask it for the rest in parts)\n", len out - MAXANSWER);
 	return "agent " + id + " answered:\n" + out;
+}
+
+readpart(fd: ref Sys->FD, start, end: big): (string, string)
+{
+	b := array[int (end - start)] of byte;
+	for(i := 0; i < len b;) {
+		n := sys->pread(fd, b[i:], len b - i, start + big i);
+		if(n < 0)
+			return (nil, sys->sprint("%r"));
+		if(n == 0)
+			break;
+		i += n;
+	}
+	return (string b[0:i], nil);
+}
+
+# The end of a session's text, from its beginning or from the middle of
+# a line: whether the last message to the agent is in it, and what the
+# agent said after that, under "== veltro".
+lastanswer(t: string, whole: int): (int, string)
+{
+	found := 0;
+	inanswer := 0;
+	from := 0;	# of the answer's text not yet in out
+	out := "";
+	i := 0;
+	if(!whole)
+		while(i < len t && t[i++] != '\n')
+			;
+	j: int;
+	for(; i < len t; i = j + 1) {
+		for(j = i; j < len t && t[j] != '\n'; j++)
+			;
+		if(j - i < 3 || t[i:i+3] != "== ")
+			continue;
+		case t[i+3:j] {
+		"user" or "agent" or "note" =>
+			found = 1;
+			inanswer = 0;
+			out = "";
+		"veltro" =>
+			if(inanswer)
+				out += t[from:i];
+			inanswer = 1;
+			from = j + 1;
+		}
+	}
+	if(inanswer && from < len t)
+		out += t[from:];
+	return (found, out);
 }
 
 word(s: string): (string, string)
@@ -279,8 +357,13 @@ readfile(f: string): string
 		return "";
 	t := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		t += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		t += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	return t;
 }
 

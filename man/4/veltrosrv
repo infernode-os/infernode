@@ -80,9 +80,15 @@ and each session's
 and
 .BR ctl ,
 whose writes are only
-.B cancel
+.BR cancel ,
+.B close
 and
-.BR close .
+.BI hops " n" ,
+how many agents' turns, each begun by another's message, the message
+written next makes since a person last wrote (1 if not said;
+.B hops
+in
+.IR tools9p (8)).
 .BR approve ,
 .B note
 and

@@ -457,8 +457,13 @@ readfile(path: string): (string, string)
 
 	content := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		content += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		content += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 
 	fd = nil;
 	return (content, nil);

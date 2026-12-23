@@ -1436,11 +1436,15 @@ readfile(path: string): string
 
 	content := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		content += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		content += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	if(content == "")
 		return nil;
@@ -2476,7 +2480,31 @@ killpid(pid: int)
 # with its holder's processes killed, what it counted goes with it.
 #
 
-LIMITS := array[] of {"agents", "children"};
+LIMITS := array[] of {"agents", "children", "hops"};
+
+# How far each session's turn is from a person's word (veltrosrv's
+# nexthop, written to its view's agents/ctl), by the view's key: shown
+# in its limits, where the agent tool holds it to the limit "hops".
+hops: list of (int, int);
+
+sethop(session, n: int)
+{
+	rest: list of (int, int);
+	for(l := hops; l != nil; l = tl l)
+		if((hd l).t0 != session)
+			rest = hd l :: rest;
+	if(n > 0)
+		rest = (session, n) :: rest;
+	hops = rest;
+}
+
+genhop(session: int): string
+{
+	for(l := hops; l != nil; l = tl l)
+		if((hd l).t0 == session)
+			return sys->sprint("hop %d\n", (hd l).t1);
+	return "hop 0\n";
+}
 
 knownlimit(name: string): int
 {
@@ -2530,7 +2558,7 @@ setlimit(args: string): string
 {
 	(n, w) := sys->tokenize(args, " \t");
 	if(n != 2 || !knownlimit(hd w))
-		return "usage: limit agents|children <n>";
+		return "usage: limit agents|children|hops <n>";
 	v := limitnum(hd tl w);
 	if(v < 0)
 		return "limit: not a number: " + hd tl w;
@@ -2595,7 +2623,7 @@ treeanswer(req: string): (string, string)
 		return (genlimits(), nil);
 	"limit" =>
 		if(n < 2)
-			return (nil, "usage: limit agents|children <n>");
+			return (nil, "usage: limit agents|children|hops <n>");
 		return (nil, setlimit(req[len "limit ":]));
 	"release" =>
 		return ("", nil);
@@ -2822,6 +2850,28 @@ killtree(pid: int)
 		sys->fprint(fd, "killtree");
 }
 
+# End an agent that agentdrop has taken out, and all below it, and take
+# away what its processes kept on disk.
+endagent(id, pid: int)
+{
+	if(pid <= 0)
+		return;
+	killtree(pid);
+	sys->remove("/tmp/veltro/.ns/manifest." + agentspec(id));
+	spawn removeshadowdir(agentshadows(id, pid));
+}
+
+# The directory an agent's name space has at SHADOW_BASE, so that what
+# its processes and its agents' make there is under one name, to be
+# removed when the agent is closed.  Its processes are killed, and none
+# is left to say what it had made: each agent made and closed left some
+# seventy directories.  The name begins with the pid, as a shadow's
+# does, so what a killed server leaves is swept with them (cleanshadows).
+agentshadows(id, pid: int): string
+{
+	return sys->sprint("%s/%d-agent-%d", SHADOW_BASE, pid, id);
+}
+
 # "cancel" and "close all", from agents/ctl: the agents made there (a
 # session's, through its view) stop what they are doing, or go.  The
 # harness writes them when the user stops the session's turn and when the
@@ -2846,7 +2896,7 @@ agentsstop(session, close: int)
 		notify = intlist_remove(notify, a.id);
 		answered = intlist_remove(answered, a.id);
 		if(close)
-			killtree(agentdrop(a.id));
+			endagent(a.id, agentdrop(a.id));
 		else
 			alt {
 			a.stop <-= 1 =>
@@ -2962,7 +3012,7 @@ agentclose(args: string, session: int): string
 		return "no agent " + hd w + " of this agent";
 	if(findchild(id, 0).at != nil)
 		return sys->sprint("agent %d was lent by the user, who ends that (unlend)", id);
-	killtree(agentdrop(id));
+	endagent(id, agentdrop(id));
 	return nil;
 }
 
@@ -3046,7 +3096,7 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 	}
 	if(why != nil) {
 		agentdrop(id);
-		killtree(pid);
+		endagent(id, pid);
 		sys->fprint(stderr, "tools9p: agent %d: %s\n", id, why);
 		replyerr(cr, "agent not made: " + why);
 		return;
@@ -3065,8 +3115,13 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string, stop: chan of int)
 {
 	# descriptors of its own: its account's fid goes when it is gone
-	pidc <-= sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	pid := sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	pidc <-= pid;
 	why: string;
+	shadows := agentshadows(id, pid);
+	ensuredir(shadows);
+	if(sys->bind(shadows, SHADOW_BASE, Sys->MREPL|Sys->MCREATE) < 0)
+		sys->fprint(stderr, "tools9p: agent %d: %s: %r\n", id, shadows);
 	acct := sys->open(controlmount(mountpt_g) + "/tree", Sys->ORDWR);
 	if(acct == nil)
 		why = sys->sprint("no account on the tree: %r");
@@ -3638,7 +3693,7 @@ Serve:
 				srv.reply(styxservers->readbytes(m, array of byte genagents(sessionkey(c.path))));
 
 			Qagentlimits =>
-				srv.reply(styxservers->readbytes(m, array of byte genlimits()));
+				srv.reply(styxservers->readbytes(m, array of byte (genlimits() + genhop(sessionkey(c.path)))));
 
 			Qtree =>
 				if((ta := findaccount(m.fid)) == nil || ta.ans == nil)
@@ -3901,8 +3956,13 @@ Serve:
 					if(hd w == "notify")
 						notify = id :: notify;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				} else if(nw == 2 && hd w == "hop" && limitnum(hd tl w) >= 0) {
+					sethop(sessionkey(c.path), limitnum(hd tl w));
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else if(nw == 1 && hd w == "cancel" || nw == 2 && hd w == "close" && hd tl w == "all") {
 					agentsstop(sessionkey(c.path), nw == 2);
+					if(nw == 2)
+						sethop(sessionkey(c.path), 0);
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					if(nw == 2)
 						postevent(srv, "agents");
@@ -4154,9 +4214,14 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 	ns := "";
 	if(err == nil) {
 		buf := array[Sys->ATOMICIO] of byte;
+		part := 0;	# bytes of a character that a read's end cut
 		n: int;
-		while((n = sys->read(nsfd, buf, len buf)) > 0)
-			ns += string buf[0:n];
+		while((n = sys->read(nsfd, buf[part:], len buf - part)) > 0) {
+			whole := sys->utfbytes(buf, part + n);
+			ns += string buf[0:whole];
+			buf[0:] = buf[whole:part + n];
+			part += n - whole;
+		}
 		if(n < 0)
 			err = sys->sprint("cannot read the name space: %r");
 	}

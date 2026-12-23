@@ -154,7 +154,17 @@ authority, and a name space cannot bound it, so it is bounded by limits
 the user sets:
 
 - agents alive in one root's tree, in all;
-- children alive under one parent.
+- children alive under one parent;
+- hops: agents' turns one after another, each begun by another agent's
+  message, since a person last wrote. Two agents lent to each other that
+  answer a message with a message never stop: 400 messages in 30 seconds
+  with a model that answers at once, each request longer than the last.
+  Neither machine sees the whole of it, so the count goes with the
+  message, as an IP packet's does: a turn the user began is 0, one begun
+  by an agent's message is one more than the sender's, and the `agent`
+  tool refuses to send past the limit and says why. A peer that lies
+  about its count is held by the sender's own: it can only shorten or
+  restart its half, and the user cancels or unlends it.
 
 **No limit is hardcoded.** tools9p serves them as values: read
 `/mnt/toolctl/agents/limits` (an agent's delegation call reads its own

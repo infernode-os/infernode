@@ -534,8 +534,13 @@ srchints(srcpath: string): string
 		return "";
 	src := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		src += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		src += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	(nil, lines) := sys->tokenize(src, "\n");
 	for(; lines != nil; lines = tl lines) {
 		l := hd lines;
@@ -732,9 +737,14 @@ drain(fd: ref Sys->FD, out: chan of string)
 {
 	s := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
 		if(len s < 16384)
-			s += string buf[0:n];
+			s += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	out <-= s;
 }
 

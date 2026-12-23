@@ -24,6 +24,10 @@ brief, then wait for each.  After send you are told, in a note, when it
 has answered.  Close each agent when its work is done; how many may be
 alive at once is a limit the user sets ("agent list" shows it).
 
+Do not answer a message only to acknowledge it.  Agents whose messages
+each begin the other's next turn go on for ever, so a send is refused
+after so many turns ("hops") with no word from the user: end your turn.
+
 An agent listed with a path was lent to you by the user, and may be on
 another machine: "3 ready /n/lab 0".  Its tools and files are its own,
 not yours; name what it is to work on as that machine has it.  What it

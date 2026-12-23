@@ -269,13 +269,35 @@ or
 .B agents
 (alive in the whole tree, this server's and all below it) and
 .B children
-(alive of one agent).  They are read from
+(alive of one agent) and
+.B hops
+(agents' turns one after another, each begun by another agent's message,
+since a person last wrote: agents that answer messages with messages do
+not stop of themselves).  They are read from
 .B /lib/veltro/limits
 at start and set while it runs by
 .BI "limit " "name n"
 written to
 .BR ctl ;
-with a limit unset no agent is made.
+with
+.B agents
+or
+.B children
+unset no agent is made; with
+.B hops
+unset there is no such limit.
+A last line,
+.BI hop " n" ,
+is the reader's own turn's place in such a chain, 0 in one a person began:
+.IR veltrosrv (4)
+writes it to
+.B agents/ctl
+.RB ( hop
+.IR n ),
+the
+.B agent
+tool sends no message past the limit, and sends the next number with
+each it does.
 .TP
 .BI agents/ id
 the agent's client view

@@ -1992,17 +1992,21 @@ logfollow(offset: big, done: chan of int)
 		return;
 	}
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	partial := "";
 	ctxpath := sys->sprint("/mnt/ui/activity/%d/context/ctl", actid);
 	curtool := "";
 	curpath := "";
 	s1chunks := -1;		# step 1's stream's chunks, once it is done
 	for(;;) {
-		n := sys->pread(fd, buf, len buf, offset);
+		n := sys->pread(fd, buf[part:], len buf - part, offset);
 		if(n <= 0)
 			break;
 		offset += big n;
-		partial += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		partial += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		for(;;) {
 			(line, rest) := str->splitl(partial, "\n");
 			if(rest == "")

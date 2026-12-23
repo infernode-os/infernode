@@ -218,12 +218,17 @@ shipped: a machine is given them, or takes no releases.
         log with more after that: a running log has some, and anyone can
         add it);
      3. verifies it with `auditverify`, against the key and the head it last
-        saw of that log;
+        saw of that log, and goes on only if `auditverify` says the last
+        signature is on the last line kept. It says how far a log is
+        signed; the cut is only a guess at it, by another reader (awk), and
+        where two readers differ on what a line is, a line nobody signed
+        is taken for a signed one;
      4. keeps the new head, as the signature gives it.
 
      Then the newest release must be the same in all.
    - It mounts the release from the store by its score (vacfs), the venti
-     client checking every block as it arrives, installs it (dist(8)), and
+     client checking every block as it arrives, and a release with anything
+     that could not be read, a directory too, refused; installs it (dist(8)), and
      writes a line to the machine's own audit log, if it has one.
    - **It reports, if the server has a `report` file**: after each look, one line,
      `ok 43 running 43`, or `failed 43 running 42` and why. With a certificate
@@ -234,11 +239,14 @@ shipped: a machine is given them, or takes no releases.
      installed, and a copy of it is not booted: upgrade the application and its
      own tree runs, until a release signed since. A release signed after a newer
      application is out is installed over it: signing an old tree is going back.
+     One signed before a release the machine has a copy of is not installed,
+     whatever became of the heads seen (a full disk, a restored backup).
    - It waits until a boot is a minute over before the first (section 6).
    - **One at a time.** A user may have several emulators on one home. The one
      that holds a loopback port made from the state directory's name (the next,
-     if some other program has it: the holder must answer with what is in a file
-     only the owner can read) boots the
+     if some other program has it: the holder must answer a question, made
+     for it, with a hash that takes what is in a file only the owner can
+     read, and gives nobody that) boots the
      copies and watches; the others run from the copy it runs, and wait in a
      read for it to end.
    - **Rollback** is the owner installing an earlier release by hand, or
@@ -399,7 +407,15 @@ Each is fixed, with a test that fails without the fix.
 | `ventisrv` started in the background with no sign of being ready | boot | Boot raced it; `-b` returns once it answers |
 | A release's directories had qids of their own, and the core was bound only over the base tree's | `distfs`, since removed | A boot from a release and a live switch each gave programs the legacy TLS pieces back, and a switch gave a confined agent every tool |
 
-The tests: `tests/venti_verify_test.b`, `tests/host/venti_roundtrip_test.sh`,
+| The watcher cut a log at what awk took for a checkpoint, and asked `auditverify` only whether the chain held | `lib/sh/distwatch` | A tab in a record nobody signed made awk see a checkpoint: a file server, or anything on the path, could add a release or a change of keys to a true log |
+| A directory `fs` could not list was only said on its standard error | `lib/sh/dist` | A store that refused a directory's block had the release installed without its files |
+| The lock's holder gave its secret to whoever connected | `lib/sh/dist` | Any program of the host could then hold the lock and stop updates |
+| Numbers in a vac archive used before they were looked at | `appl/lib/vac.b`, `appl/lib/venti.b`, `appl/cmd/vacfs.b` | An archive made to do it ended vacfs's server with its mount still there, and what used the mount waited for ever |
+| A client killed for what it asked kept its place | `appl/cmd/ventisrv.b` | 64 of them and the store took nobody |
+
+The tests: `tests/venti_verify_test.b`, `tests/vac_hostile_test.b`,
+`tests/host/venti_roundtrip_test.sh`, `tests/host/ventisrv_clients_test.sh`,
+`tests/host/distwatch_test.sh`,
 `tests/host/vacfs_gone_test.sh`, `tests/host/distboot_test.sh`. In the
 last, the releases are copies of the built `/dis` archived in a real
 `ventisrv` and installed from it.

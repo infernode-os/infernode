@@ -4,7 +4,7 @@
 # them (dist(8), docs/UPDATES.md).  /lib/sh/distboot runs it:
 #
 #	sh /lib/sh/dist dir start | done | status | install tree release [time]
-#	sh /lib/sh/dist dir lock | hold | older [time]
+#	sh /lib/sh/dist dir lock | hold | older [time] | passed time
 #
 # dir holds two copies, a and b, each: dis, the tree; list, its files'
 # SHA-384 hashes; release, its name; date, when it was signed; ok, made when it has finished a boot;
@@ -18,7 +18,7 @@
 # a <{} here: a board has no /fd, which it needs.
 #
 load std
-if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time] | lock | hold | older [time]' >[1=2]; raise fail:usage}
+if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
 distdir=$1; op=$2; tree=$3; release=$4; time=$5
 run /lib/sh/core names	# corepieces: a release without one of them is not used
 
@@ -32,15 +32,17 @@ subfn read1 {f_=$1; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=
 fn has {ftest -e $1}
 fn drop {for f in $* {if {has $f} {rm $f}}}
 fn say {echo dist: $* >[1=2]}
-# The files of a tree, hash and name (a tree that cannot be read has a line
-# saying so, and the last line shows the list was not cut short, by a full disk
-# say: a list without it would have good files removed).
+# The files of a tree, hash and name.  What could not be read is said on the
+# standard error, a directory that fs(1) could not list among it, and that
+# is put in the list: a line that is no hash and name.  The last line shows
+# the list was not cut short, by a full disk say: a list without it would
+# have good files removed.
 fn sums {
 	t=$1
 	{
 		pctl forkns
 		if {! cd $t || ! fs exec -n 5000 @{load std; if {! sha1sum -2 384 $file} {echo unreadable}} {select {not {mode +d}} {entries {walk .}}}} {echo unreadable}
-	} | sort
+	} >[2=1] | sort
 	echo whole
 }
 # Its directories, those with nothing in them too: the core's proto is one, and
@@ -50,8 +52,8 @@ fn dirsof {
 	t=$1
 	{
 		pctl forkns
-		if {cd $t} {fs print {select {mode +d} {walk .}}}
-	} | sort
+		if {! cd $t || ! fs print {select {mode +d} {walk .}}} {echo unreadable}
+	} >[2=1] | sort
 }
 # When this application was built, from the version its emulator was given: the
 # start of that day, in seconds, or 0 for one built with no date.
@@ -68,8 +70,16 @@ subfn built {
 # copy, or a release offered, that is older gives way to the tree shipped.
 fn older {when=$1; b=${built}; ~ `{echo $when $b | awk '{print ($1 < $2)}'} 1}
 subfn dateof {f_=$1/date; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=0}}
+# What was signed at $1 is older than a release held here: a server that shows
+# an old log, or a disk that lost what was seen, does not take the machine
+# back.  The tree shipped is not one: older looks at that.
+fn passed {
+	when=$1; d=0
+	for c in a b {if {has $c/list && ! ~ ${read1 $c/release} shipped} {d=`{echo $d ${dateof $c} | awk '{print ($1 > $2)? $1: $2}'}}}
+	~ `{echo $when $d | awk '{print ($1 < $2)}'} 1
+}
 # $1 is the list of a tree read whole
-fn listed {grep -s '^whole$' $1 && ! grep -s '^unreadable$' $1}
+fn listed {grep -s '^whole$' $1 && ! grep -v -s '^([0-9a-f]+	\./.*|whole)$' $1}
 fn names {sed -e '/^whole$/d' -e 's/^[^	]*	//' $* | sort}
 # copy $1 is its list
 fn good {
@@ -97,7 +107,9 @@ fn put {
 	gone=`{names new | comm -13 - oldnames}
 	t2=$2
 	dirsof $c/dis > olddirs
-	dirs=`{dirsof $t2 | comm -23 - olddirs}
+	dirsof $t2 > newdirs
+	if {grep -v -s '^\.' newdirs} {say release $3: its tree cannot be read; raise fail:unreadable}
+	dirs=`{comm -23 newdirs olddirs}
 	for f in $dirs {mkdir -p $c/dis/$f}
 	if {replaces} {
 		for f in $changed {
@@ -208,9 +220,12 @@ fn install {	# tree release time
 # busy another has, none no loopback.  Hold waits for it, in a read that
 # ends when the other does.
 #
-# Any program of the host can have a port.  The holder says what is in the
-# file key, which only the owner can read, and a port whose holder does not
-# is passed over for the next; the file port has the one last held.
+# Any program of the host can have a port, and ask the holder of one.  So
+# the holder is asked for the hash of a number made for the question, its
+# own port and what is in the file key, which only the owner can read: that
+# shows it has the key and does not give it away, and what the holder of one
+# port says is no answer at another.  A port whose holder cannot is passed
+# over for the next; the file port has the one last held.
 fn addrs {
 	ports=`{echo $distdir | sha1sum | awk '{for(i = 1; i <= 4; i++) n = n*16 + index("0123456789abcdef", substr($1, i, 1)) - 1; n = 20000 + n%12000; print n, n+1, n+2}'}
 	bind -a '#I' /net >[2] /dev/null
@@ -221,14 +236,16 @@ fn addrs {
 	}
 }
 fn ours {	# port: held by an emulator of this directory's
-	a=tcp!127.0.0.1!$1
+	a=tcp!127.0.0.1!$1; q=$1
+	n=`{read 32 < /dev/random | sha1sum -2 256}
 	k=`{dial -A $a {
 		{sleep 10; echo hangup > $net/ctl} < /dev/null > /dev/null >[2=1] &
 		p=$apid
+		echo -n $n
 		read >[1=2]
 		kill $p
 	} >[2=1]}
-	~ $"k `{cat key}
+	~ $"k `{{cat key; echo -n $q^' '^$n; cat key} | sha1sum -2 384}
 }
 fn lock {
 	addrs
@@ -237,7 +254,8 @@ fn lock {
 		s=none
 		for p in $ports {
 			if {~ $s none} {
-				if {listen -A tcp!127.0.0.1!$p {cat key; cat > /dev/null} > /dev/null >[2=1]} {s=''; echo $p > port} {ours $p} {s=busy}
+				held=$p	# the listener's own: p goes on
+				if {listen -A tcp!127.0.0.1!$held {{cat key; echo -n $held^' '; read 64; cat key} | sha1sum -2 384; cat > /dev/null} > /dev/null >[2=1]} {s=''; echo $p > port} {ours $p} {s=busy}
 			}
 		}
 		status $s
@@ -245,7 +263,7 @@ fn lock {
 }
 fn hold {
 	while {lock; ! ~ $status ''} {
-		dial -A $a {cat >[1=2]} >[2] /dev/null
+		dial -A $a {cat > /dev/null} >[2] /dev/null
 		sleep 5
 	}
 }
@@ -269,7 +287,7 @@ if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op loc
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time
-} {~ $op older} {
+} {~ $op passed && ! ~ $#tree 0} {passed $tree} {~ $op older} {
 	if {~ $#tree 0} {tree=${dateof ${read1 run}}}
 	older $tree
 } {

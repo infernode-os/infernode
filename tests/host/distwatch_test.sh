@@ -14,8 +14,10 @@
 #     place with a release signed meanwhile: installed, nobody told
 #  A  a server that lies, the machine left as it was each time: an older
 #     log, truly signed; another key's log; a line changed; a release no
-#     signature covers; no log; a log with no end; a store without the
-#     release; then the true log and a new release: installed
+#     signature covers, one with a line after it that awk's own fields
+#     would show as a checkpoint; no log; a log with no end; a store without
+#     the release, or that refuses one of its directories; then the true log
+#     and a new release: installed
 #  T  two keys, the two-person rule: both signed, installed; one alone, not,
 #     until the other has; one alone going back, not
 #  U  the application upgraded under its copies (a build date given to the
@@ -27,7 +29,8 @@
 #     (installed, failed and why, waiting) arrives under its name; with none,
 #     or another signer's, nothing is had from the server
 #  L  the lock: a program of the host's that has the port, silent or saying
-#     anything, does not stop updates, and two emulators still agree
+#     anything, does not stop updates, and two emulators still agree; one
+#     that asks the holder is not told the secret it is known by
 #  K  the keys changed (dist keys): by as many of the machine's as a release
 #     needs, a recovery key among them, a lost key's log absent; not by one,
 #     two that differ, a key no longer trusted, a number skipped or used, a
@@ -81,6 +84,7 @@ refuses() {	# machine pattern what command...
 	tell "$@"
 	if until_ 90 again "$m" "$pat" "$x" && [ "$(count "$m" '^runs ')" = "$y" ]; then pass "$what"; else fail "$what"; fi
 }
+newreport() { [ "$(wc -l < "$D/reports")" -gt "$1" ]; }
 again() { [ "$(count "$1" "$2")" -gt "$3" ]; }
 
 # A connection to the server with the keepalive's timer, 2, set (while something
@@ -136,6 +140,13 @@ A() {
 	refuses one 'signature|anchor' "another key's log" swap a "$I/state/releases/z"
 	refuses one 'broken at seq' "a line changed" swap a "$I/changed"
 	refuses one 'a: no whole log' "no log" swap a -
+	if command -v python3 > /dev/null; then
+		tell archive 4
+		python3 -I "$ROOT/tests/host/distwatch/forge.py" "$D/true" "release 4 $(cat "$D/state/score4")" > "$D/forged"
+		x=$(wc -l < "$D/reports"); y=$(count one '^runs ')
+		tell swap a "$I/forged"
+		until_ 60 newreport "$x" && [ "$(count one '^runs ')" = "$y" ] && ! said one 'release 4' && pass "a release added after the last signature, and a line like a checkpoint" || fail "a release added after the last signature, and a line like a checkpoint"
+	fi
 	tell tell a 1
 	tell wake
 	sleep 3
@@ -145,6 +156,26 @@ A() {
 	tell sign a 9
 	refuses one 'vacfs|mount' "a release the store does not have" wake
 	until_ 20 again one 'release 9' 1 && pass "asked for again" || fail "asked for again"
+	# a store that refuses the block of a directory: a release without its
+	# files is not the one signed (they were taken for files it has not)
+	if command -v python3 > /dev/null; then
+		tell archive 4
+		cp "$D/state/data" "$D/data.true"
+		python3 -I - "$D/state/data" <<'PY' || fail "the directory's block was not found"
+import sys
+f = open(sys.argv[1], 'r+b')
+i = f.read().find(b'\0\x08only4.in')	# its name in its directory
+f.seek(i+2); f.write(b'X')
+sys.exit(i < 0)
+PY
+		tell sign a 4
+		refuses one 'release 4: its tree cannot be read' "a store that refuses a directory of the release" wake
+		python3 -I - "$D/state/data" "$D/data.true" <<'PY'
+import sys
+t = open(sys.argv[2], 'rb').read()
+open(sys.argv[1], 'r+b').write(t)
+PY
+	fi
 	tell publish 4
 	installed one 4 "then the true log and a new release"
 	# last: nothing takes its place in the server
@@ -261,6 +292,17 @@ while 1:
 	tell publish 1
 	installed one 1 "releases go on being installed"
 	said two '^distwatch' && fail "by one of them" || pass "by one of them"
+	# whoever asks the holder has a hash and no more
+	ask=$(python3 -I -c "
+import socket
+s = socket.create_connection(('127.0.0.1', $(cat "$D/st/port")), 10)
+s.sendall(b'0' * 64); print(s.recv(1000).decode())")
+	key=$(cat "$D/st/key")
+	case "$ask" in
+	*"$key"*) fail "the lock's holder gives its secret away";;
+	????????????????????????????????*) pass "the lock's holder answers, and does not give its secret away";;
+	*) fail "the lock's holder does not answer: '$ask'";;
+	esac
 }
 
 hash() { if command -v sha384sum > /dev/null; then sha384sum "$1"; else shasum -a 384 "$1"; fi | cut -d' ' -f1; }
@@ -287,6 +329,16 @@ K() {
 	same 1 "the recovery key alone changes nothing"
 	tell change b 2 $(entry b d recovery)
 	same 1 "nor two that differ"
+	if command -v python3 > /dev/null; then
+		for k in a b recovery; do
+			cp "$D/state/releases/$k" "$D/$k.true"
+			python3 -I "$ROOT/tests/host/distwatch/forge.py" "$D/$k.true" "keys $two" > "$D/$k.forged"
+		done
+		for k in a b recovery; do tell swap $k "$I/$k.forged"; done
+		same 1 "a change of keys added after the last signature of each"
+		for k in a b recovery; do tell swap $k "$I/$k.true"; done
+		same 1 "the true logs again"
+	fi
 	tell sign c 1
 	tell swap b -
 	tell change a $two
@@ -368,6 +420,7 @@ for r in 1 2 3 4; do
 	echo "release$r" > "$S/rel$r/dis/distmark"
 done
 rm "$S/rel3/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
+mkdir "$S/rel4/dis/only4"; echo here > "$S/rel4/dis/only4/only4.in"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators

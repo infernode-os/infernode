@@ -545,8 +545,9 @@ Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of
 			sys->werrstr("venti: block is sealed under key " + hex(d[len sealmagic:len sealmagic+Sealidsize]) + ", and no keys were given");
 			return nil;
 		}
+		# the caller's buffer is as large as it asked for
 		if(len d > maxn){
-			sys->werrstr("venti: block is longer than was asked for");
+			sys->werrstr(sprint("venti: block of %d bytes, asked for %d: %s", len d, maxn, score.text()));
 			return nil;
 		}
 		return d;
@@ -943,7 +944,7 @@ g48(f: array of byte, i: int): big
 {
 	b1 := (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
 	b0 := (int f[i+4] << 8) | int f[i+5];
-	return (big b1 << 16) | big b0;
+	return ((big b1 & 16rffffffff) << 16) | big b0;
 }
 
 p16(d: array of byte, i: int, v: int): int

@@ -44,7 +44,7 @@ makes a copy the
 any directory named from the root, and calls it
 .IR release ,
 one word.
-A tree with a file that cannot be read, or without one of the core's pieces
+A tree with a file or directory that cannot be read, or without one of the core's pieces
 .RB ( /lib/sh/core ),
 is not installed.
 On a Linux or macOS host the running copy is changed while it runs.

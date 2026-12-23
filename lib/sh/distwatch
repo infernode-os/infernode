@@ -27,9 +27,10 @@
 # key, but the logs of keys no longer trusted stay, for machines behind.
 #
 # Nothing the servers say is believed: a log is read only as far as its last
-# signature, must hold what was last seen of it (dir/seen), and a tree is
-# what its score says, and nothing signed before this application was built
-# is installed.  They can only keep releases back, and  dist status  says when
+# signature, and it is auditverify(8) that says how far that is; it must hold
+# what was last seen of it (dir/seen); a tree is what its score says; and
+# nothing signed before this application was built, or before a release this
+# machine has, is installed.  They can only keep releases back, and  dist status  says when
 # each key last signed.
 #
 # With a certificate in dir/cert the connection is authenticated, and encrypted:
@@ -94,19 +95,24 @@ fn readlog {
 	{
 		# /tmp has a size: a log without end fills it, and is refused
 		if {! cat /tmp/dist/releases/$k > /tmp/log >[2] /tmp/caterr} {show /tmp/caterr; say $k: no whole log: not used; raise refused}
-		n=`{awk '$4 == "checkpoint" {n = NR} END {print n + 0}' /tmp/log}
+		# a record's fields are parted by one blank, and by nothing else
+		n=`{awk -F'[ ]' '$4 == "checkpoint" {n = NR} END {print n + 0}' /tmp/log}
 		if {~ $n 0} {say $k: nothing signed yet; raise refused}
 		sed $n^q /tmp/log > /tmp/signed
 		a=()
 		# seen/k.new alone: a power cut as it took the other's place
 		for f in seen/$k.new seen/$k {if {ftest -e $f && ~ `{wc -w < $f} 3} {a=(-a $f)}}
-		if {! auditverify -k $kd/$k $a /tmp/signed > /dev/null} {say $k: its log is refused; raise refused}
+		# ok is only that the chain holds, and anyone can add to a chain.  The
+		# last line has to be the checkpoint whose signature covers all before it
+		m=`{auditverify -k $kd/$k $a /tmp/signed | sed -n 's/^ok: [0-9]+ records, [0-9]+ checkpoints, [0-9]+ signatures verified, signed to seq ([0-9]+) at [0-9]+(, anchored at seq [0-9]+)?$/\1/p' | awk '{print $1 + 1}'}
+		if {! ~ $#m 1 || ! ~ $m $n} {say $k: its log is refused; raise refused}
 		# from what the signature is over, not from the record that holds it
 		mkdir -p seen
-		awk '$4 == "checkpoint" {t = $2; h = $6; s = $7} END {sub("head=", "", h); sub("seq=", "", s); print h, s, t}' /tmp/signed > seen/$k.new
+		awk -F'[ ]' '$4 == "checkpoint" {t = $2; h = $6; s = $7} END {sub("head=", "", h); sub("seq=", "", s); print h, s, t}' /tmp/signed > seen/$k.new
+		if {! ~ `{wc -w < seen/$k.new} 3} {say $k: what was seen of its log cannot be kept; raise refused}
 		mv seen/$k.new seen/$k
-		awk '$3 == "dist" && $4 == "release" {r = $6 " " $7 " " $2} END {print r}' /tmp/signed > /tmp/r.$k
-		awk '$3 == "dist" && $4 == "keys" && $6 == n "" {r = $7; for(i = 8; i <= NF; i++) r = r " " $i} END {if(r != "") print r}' 'n='^$next /tmp/signed > /tmp/c.$k
+		awk -F'[ ]' '$3 == "dist" && $4 == "release" {r = $6 " " $7 " " $2} END {print r}' /tmp/signed > /tmp/r.$k
+		awk -F'[ ]' '$3 == "dist" && $4 == "keys" && $6 == n "" {r = $7; for(i = 8; i <= NF; i++) r = r " " $i} END {if(r != "") print r}' 'n='^$next /tmp/signed > /tmp/c.$k
 	}
 }
 
@@ -182,6 +188,7 @@ fn look {
 			say release $name was signed before this application was built: not needed
 			state=ok
 		} {
+			if {sh /lib/sh/dist $distdir passed $time} {say release $name was signed before one this machine has: not installed; raise refused}
 			say release $name
 			if {! mount {vacfs -a $store $score >[2] /tmp/vacerr} /tmp/rel} {show /tmp/vacerr; raise store}
 			run /lib/sh/distboot install /tmp/rel/dis $name $time > /tmp/inst >[2=1]
@@ -234,7 +241,8 @@ if {~ $op connected} {
 	}
 	{
 		turn
-		getlines {turn} < /tmp/dist/event
+		# a look for each line, and what the lines say is not kept
+		{while {n=`{read 4096 | wc -l}; ! ~ $n 0} {for i in `{seq $n} {turn}}} < /tmp/dist/event
 	} < /dev/null
 	exit
 }

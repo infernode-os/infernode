@@ -273,8 +273,8 @@ init(nil: ref Draw->Context, args: list of string)
 		'd' =>	datafile = arg->earg();
 		'i' =>	indexfile = arg->earg();
 		'q' =>	qflag++;
-		'b' =>	bflag++;
 			verbose++;
+		'b' =>	bflag++;
 		'v' =>	verbose++;
 		's' =>	(statsdir, statsfile) = str->splitstrr(arg->earg(), "/");
 			if(statsfile == nil) {
@@ -424,13 +424,17 @@ listener(aconn: Sys->Connection, readonly: int)
 
 clientguard(fd, cfd: ref Sys->FD, readonly: int)
 {
+	# past the handshake the connection is main's, which kills this
+	# process and gives the token back (killc)
+	mains := 0;
 	{
-		client(fd, cfd, readonly);
+		mains = client(fd, cfd, readonly);
 	} exception {
 	* =>
 		;
 	}
-	clienttokens <-= 1;
+	if(!mains)
+		clienttokens <-= 1;
 }
 
 handshaketimer(cfd: ref Sys->FD, done: chan of int)
@@ -614,11 +618,17 @@ indexunpack(blockc: chan of (array of byte, big), donec: chan of int)
 	donec<- = 0;
 }
 
+# The connection's token goes back here, once, and not where the process
+# killed would have come to it: a client with too many requests in hand, or
+# that took no answers, kept its token for good, and 64 of them shut the server.
 killc(c: ref Client)
 {
+	if(c.rpid == -1)
+		return;
 	killpid(c.rpid);
 	killpid(c.wpid);
 	c.rpid = c.wpid = -1;
+	clienttokens <-= 1;
 }
 
 killpid(pid: int)
@@ -1231,7 +1241,8 @@ handshake(fd: ref Sys->FD): string
 	return nil;
 }
 
-client(fd, cfd: ref Sys->FD, readonly: int)
+# whether main was told of the client, and so has its token
+client(fd, cfd: ref Sys->FD, readonly: int): int
 {
 	conntime := big daytime->now();
 	hsdone := chan[1] of int;
@@ -1240,7 +1251,7 @@ client(fd, cfd: ref Sys->FD, readonly: int)
 	hsdone <-= 1;
 	if(herr != nil) {
 		if(debug) say("handshake failed: "+herr);
-		return;
+		return 0;
 	}
 
 	c := ref Client(sys->pctl(0, nil), 0, chan[256+1] of ref Vmsg, 0, conntime, readonly);
@@ -1248,7 +1259,7 @@ client(fd, cfd: ref Sys->FD, readonly: int)
 	c.wpid = <-pidc;
 
 	for(;;) {
-		(vmsg, err) := Vmsg.read(fd);
+		(vmsg, err) := readvmsg(fd);
 		if(vmsg != nil && !vmsg.istmsg)
 			err = "message not tmsg";
 		if(vmsg != nil && tagof vmsg == tagof Vmsg.Tgoodbye)
@@ -1261,6 +1272,17 @@ client(fd, cfd: ref Sys->FD, readonly: int)
 		reqc<- = (vmsg, c);
 	}
 	reqc<- = (nil, c);
+	return 1;
+}
+
+readvmsg(fd: ref Sys->FD): (ref Vmsg, string)
+{
+	{
+		return Vmsg.read(fd);
+	} exception e {
+	"*" =>
+		return (nil, "bad message: "+e);
+	}
 }
 
 cwriter(fd: ref Sys->FD, pidc: chan of int, c: ref Client)

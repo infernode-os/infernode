@@ -408,8 +408,8 @@ Recognition is whisper.cpp's
 .RI ( sttcmd ,
 with
 .I sttmodel
-its model) run on a WAV of the utterance written to the host's
-.BR /tmp ;
+its model) given a WAV of the utterance on its standard input
+.RB ( "\-f \-" );
 it gives finals only.
 Synthesis is, by host: macOS's
 .BR say ,
@@ -434,6 +434,31 @@ changed through
 which an agent may hold: whoever has
 .B ctl
 cannot choose what runs on the host.
+.PP
+What is said and heard is kept out of any directory another user of
+the host can write.
+The utterance goes to the recogniser on its standard input and the
+synthesiser's sound comes from its standard output; nothing is made
+under a name chosen beforehand in the host's
+.BR /tmp ,
+where another user could have made the name first (a file of theirs,
+to read the speech from, or a link, to have a file of the owner's
+written over).
+Only
+.B say
+must be named a file to write: it is one in a directory the host's
+.B "mktemp \-d"
+makes for that call under
+.B $TMPDIR
+(a name not known beforehand, made and not opened, mode 0700), removed
+when the sound has been read.
+A recogniser given with
+.B \-s
+must take
+.BR "\-f \-" ,
+as
+.B whisper-cli
+does.
 .PP
 The boot profile
 .RB ( /lib/sh/profile )

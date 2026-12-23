@@ -194,8 +194,8 @@ srv(sync: chan of int, ctxt: ref Context,
 	}
 }
 
-# a command that raises an exception fails its own request: the file
-# goes on being served.  it gives the exception's name
+# run a command for a request; one that fails fails the request, not the
+# file: what a client sends can be what makes it fail
 runcmd(ctxt: ref Context, cmd: ref Listnode): string
 {
 	{
@@ -425,7 +425,7 @@ isnum(s: string): int
 
 iscmd(n: ref Listnode): int
 {
-	return n.cmd != nil || (n.word != nil && n.word[0] == '{');	#}
+	return n.cmd != nil || (n.word != nil && n.word[0] == '{');
 }
 
 addtag(t: ref Tag)

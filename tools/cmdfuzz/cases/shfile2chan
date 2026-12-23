@@ -1,0 +1,11 @@
+# a command that fails fails its request, and the file is still there
+run	"load std file2chan; file2chan /chan/f2ca {raise oops} {raise no}; for i in 1 2 {if {read < /chan/f2ca} {echo yes} {echo no}}; if {echo x > /chan/f2ca} {echo yes} {echo no}; kill $apid"
+out	"no\nno\nno\n"
+# a tag that is none
+run	"load std file2chan; file2chan /chan/f2cb {rescue '*' {rread ok} {rread -5 x}} {}; read < /chan/f2cb; echo; kill $apid"
+out	"ok\n"
+run	"load std file2chan; file2chan /chan/f2cc {rread `{echo '1x'} x} {}; if {read < /chan/f2cc} {echo yes} {echo no}; if {read < /chan/f2cc} {echo yes} {echo no}; kill $apid"
+out	"no\nno\n"
+# commands as words
+run	"load std file2chan; file2chan /chan/f2cd '{rreadone hello}' '{}'; cat /chan/f2cd; echo; kill $apid"
+out	"hello\n"

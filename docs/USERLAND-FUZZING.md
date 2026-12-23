@@ -41,7 +41,8 @@ says so.
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `test` | everything | fuzzed |
 | `cp` `mv` `rm` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
 | `sh-std`'s lists, loops and `getlines`, `sh-regex` | `lib/sh` | fuzzed |
-| `read`, `sh-std`'s other builtins | `lib/sh` | next |
+| `sh-std`'s control flow, `rescue` and `raise` | `lib/sh` | fuzzed against a model |
+| `sh-file2chan` | tests, scripts | fuzzed against a model |
 | `p` `dd` `sum` | few | next |
 
 ### 2. Readers of a stranger's bytes: commands
@@ -85,6 +86,8 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
 | `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
+| `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
+| `sh-file2chan` | any error in a command ended the server, and the file was gone; a negative tag left the reader waiting for good; commands given as words were refused |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

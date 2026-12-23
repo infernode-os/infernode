@@ -1,0 +1,8 @@
+# rescue's pattern
+run	"load std\nrescue 'a*' {echo no} {raise b}\necho no"
+out	""
+run	"load std; rescue '*' {echo $exception} {rescue 'a*' {echo no} {raise b}}"
+out	"b\n"
+# what the handler raises is what is raised
+run	"load std; rescue '*' {echo $exception} {rescue a {raise b} {raise a}}"
+out	"b\n"

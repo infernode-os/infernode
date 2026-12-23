@@ -86,14 +86,30 @@ mkdirp(path: string)
 			mkdirp(path[0:i]);
 			break;
 		}
-	sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
+	if(sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755) != nil)
+		setmode(path, Sys->DMDIR | 8r755);
 }
 
 put(path, text: string)
 {
 	fd := sys->create(path, Sys->OWRITE, 8r644);
-	if(fd != nil)
+	if(fd != nil) {
 		sys->fprint(fd, "%s", text);
+		fd = nil;
+		setmode(path, 8r644);
+	}
+}
+
+# A fixture has the mode the test says, not one its directory gave it:
+# create takes from the mode asked for what the directory's lacks, so
+# under a /tmp that is the owner's alone (the emulator's root made with
+# a umask of 077) every fixture was the owner's alone, and a worker,
+# which is none, read nothing of its own tool server's stand-in.
+setmode(path: string, mode: int)
+{
+	d := sys->nulldir;
+	d.mode = mode;
+	sys->wstat(path, d);
 }
 
 get(path: string): string

@@ -1237,15 +1237,3 @@ kill(pid: int): int
 		return -1;
 	return 0;
 }
-
-postnote(t: int, pid: int, note: string): int
-{
-	fd := sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
-	if(fd == nil)
-		return -1;
-	if(t == 1)
-		note += "grp";
-	sys->fprint(fd, "%s", note);
-	fd = nil;
-	return 0;
-}

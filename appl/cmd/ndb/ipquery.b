@@ -23,12 +23,6 @@ Ipquery: module
 	init:	fn(nil: ref Draw->Context, nil: list of string);
 };
 
-usage()
-{
-	sys->fprint(sys->fildes(2), "usage: ipquery attr [value [rattr]]\n");
-	raise "fail:usage";
-}
-
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;

@@ -131,20 +131,6 @@ err(s: string)
 	raise "fail:error";
 }
 
-user(): string
-{
-	fd := sys->open("/dev/user", Sys->OREAD);
-	if(fd == nil)
-		err(sys->sprint("can't open /dev/user: %r"));
-
-	buf := array[Sys->NAMEMAX] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n < 0)
-		err(sys->sprint("error reading /dev/user: %r"));
-
-	return string buf[0:n];	
-}
-
 auditlog(event, msg: string)
 {
 	if(audit != nil)

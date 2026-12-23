@@ -223,13 +223,6 @@ tag(o: int, s: string)
 	defown(o, asymtostrtag, Aconf, strv(s));
 }
 
-thisobj(this: V, name: string): int
-{
-	if(this.t != Tobj)
-		typeerr(name + " called on non-object");
-	return this.x;
-}
-
 # ---- Object ----
 
 objectinit()

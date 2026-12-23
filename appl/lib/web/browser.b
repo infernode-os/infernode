@@ -3383,32 +3383,6 @@ unfrag(u: string): string
 	return u;
 }
 
-pctdecode(s: string): string
-{
-	b := array of byte s;
-	o := array[len b] of byte;
-	n := 0;
-	for(i := 0; i < len b; i++) {
-		if(b[i] == byte '%' && i + 2 < len b && hex(int b[i+1]) >= 0 && hex(int b[i+2]) >= 0) {
-			o[n++] = byte (hex(int b[i+1])*16 + hex(int b[i+2]));
-			i += 2;
-		} else
-			o[n++] = b[i];
-	}
-	return string o[0:n];
-}
-
-hex(c: int): int
-{
-	if(c >= '0' && c <= '9')
-		return c - '0';
-	if(c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	if(c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
-	return -1;
-}
-
 rev(l: list of string): list of string
 {
 	r: list of string;
@@ -4119,21 +4093,6 @@ laidout(r: ref Realm)
 		if(us != nil)
 			spawn fetchpics(r.s, r.g, r.pg, us);
 	}
-}
-
-# the document's computed styles as it now is (the lock held)
-styled(r: ref Realm)
-{
-	d := r.pg.doc;
-	if(d.gen == r.styled || d.gen == r.laidout)
-		return;
-	{
-		r.pg.restyle();
-	} exception e {
-	"*" =>
-		sys->fprint(sys->fildes(2), "charon: styling after a script: %s\n", e);
-	}
-	r.styled = d.gen;
 }
 
 # The Host functions: they run on the realm's thread, in its namespace.

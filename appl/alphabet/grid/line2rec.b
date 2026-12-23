@@ -29,10 +29,6 @@ init()
 	bufio = load Bufio Bufio->PATH;
 }
 
-quit()
-{
-}
-
 run(nil: chan of string, r: ref Report,
 		nil: list of (int, list of ref Value), args: list of ref Value): ref Value
 {

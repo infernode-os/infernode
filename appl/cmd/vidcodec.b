@@ -223,18 +223,6 @@ readfile(f: string): string
 	return s;
 }
 
-# a field of a status line, "name=value"
-field(s, name: string): string
-{
-	(nil, fl) := sys->tokenize(s, " \t\n");
-	for(; fl != nil; fl = tl fl){
-		f := hd fl;
-		if(len f > len name && f[0:len name+1] == name + "=")
-			return f[len name+1:];
-	}
-	return nil;
-}
-
 serve(tc: chan of ref Tmsg, tree: ref Tree, enc: int)
 {
 	for(;;) alt {
@@ -407,14 +395,6 @@ addpic(p: ref Pic)
 			pics = hd k :: pics;
 		npics = NKEEP;
 	}
-}
-
-oldestpic(): int
-{
-	o := -1;
-	for(l := pics; l != nil; l = tl l)
-		o = (hd l).n;
-	return o;
 }
 
 readindex(tm: ref Tmsg.Read)

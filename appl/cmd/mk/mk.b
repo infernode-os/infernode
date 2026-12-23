@@ -385,15 +385,6 @@ assert(s: array of byte, n: int)
 	}
 }
 
-regerror(s: array of byte)
-{
-	if(patrule != nil)
-		sys->fprint(sys->fildes(2), "mk: %s:%d: regular expression error; %s\n", libc0->ab2s(patrule.file), patrule.line, libc0->ab2s(s));
-	else
-		sys->fprint(sys->fildes(2), "mk: %s:%d: regular expression error; %s\n", libc0->ab2s(infile), mkinline, libc0->ab2s(s));
-	Exit();
-}
-
 perror(s: array of byte)
 {
 	perrors(libc0->ab2s(s));
@@ -429,20 +420,6 @@ tmpfile(basename: string): (string, ref Sys->FD)
 			return (t, fd);
 	}
 	return (nil, nil);
-}
-
-postnote(t: int, pid: int, note: array of byte)
-{
-	if(pid == 0)
-		return;
-	fd := sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
-	if(fd == nil)
-		return;
-	s := libc0->ab2s(note);
-	if(t == PNGROUP)
-		s += "grp";
-	sys->fprint(fd, "%s", s);
-	fd = nil;
 }
 
 map(s: array of byte, n: int): int
@@ -561,11 +538,6 @@ wait(): (int, array of byte)
 		s = status;
 	wprocs--;
 	return (int status, libc0->s2ab(s));
-}
-
-abort()
-{
-	exit;
 }
 
 execl(sh: string, name: string, a1: string, a2: string, a3: string, a4: string)
@@ -1461,19 +1433,6 @@ newjob(r: ref Rule, nlist: ref Node, stem: array of byte, match: array of array 
 	return j;
 }
 
-dumpj(s: array of byte, j: ref Job, all: int)
-{
-	bout.puts(sys->sprint("%s\n", libc0->ab2s(s)));
-	while(j != nil){
-		bout.puts(sys->sprint("job@%x: r=%x n=%x stem='%s' nproc=%d\n", j, j.r, j.n, libc0->ab2s(j.stem), j.nproc));
-		bout.puts(sys->sprint("\ttarget='%s' alltarget='%s' prereq='%s' nprereq='%s'\n", wtostr(j.t, ' '), wtostr(j.at, ' '), wtostr(j.p, ' '), wtostr(j.np, ' ')));
-		if(all)
-			j = j.next;
-		else
-			j = nil;
-	}
-}
-
 #
 # run
 #
@@ -1741,20 +1700,6 @@ pdelete(p: ref Process)
 		phead = p.f;
 	p.f = pfree;
 	pfree = p;
-}
-
-killchildren(msg: array of byte)
-{
-	p: ref Process;
-
-	kflag = 1;	#  to make sure waitup doesn't exit 
-	jobs = nil;	#  make sure no more get scheduled 
-	for(p = phead; p != nil; p = p.f)
-		expunge(p.pid, msg);
-	while(waitup(1, nil) == 0)
-		;
-	bout.puts(sys->sprint("mk: %s\n", libc0->ab2s(msg)));
-	Exit();
 }
 
 tslot := array[1000] of int;
@@ -2410,31 +2355,6 @@ symlook(sym: array of byte, space: int, install: int, sv: array of byte, iv: int
 	return s;
 }
 
-symdel(sym: array of byte, space: int)
-{
-	h: int;
-	p: array of byte;
-	s, ls: ref Symtab;
-
-	#  multiple memory leaks 
-	for((p, h) = (sym, space); int p[0]; ){
-		h *= HASHMUL;
-		h += int p[0];
-		p = p[1: ];
-	}
-	if(h < 0)
-		h = ~h;
-	h %= NHASH;
-	for((s, ls) = (hash[h], nil); s != nil; (ls, s) = (s, s.next))
-		if(s.space == space && libc0->strcmp(s.name, sym) == 0){
-			if(ls != nil)
-				ls.next = s.next;
-			else
-				hash[h] = s.next;
-			s = nil;
-		}
-}
-
 symtraverse(space: int, fnx: int)
 {
 	s: ref Symtab;
@@ -2450,26 +2370,6 @@ symtraverse(space: int, fnx: int)
 					print1(ss);
 			}
 	}
-}
-
-symstat()
-{
-	s: ref Symtab;
-	ss: ref Symtab;
-	n: int;
-	l := array[1000] of int;
-
-	for(i := 0; i < 1000; i++)
-		l[i] = 0;
-	for(i = 0; i < NHASH; i++){
-		s = hash[i];
-		for((ss, n) = (s, 0); ss != nil; ss = ss.next)
-			n++;
-		l[n]++;
-	}
-	for(n = 0; n < 1000; n++)
-		if(l[n])
-			bout.puts(sys->sprint("%d of length %d\n", l[n], n));
 }
 
 #
@@ -3186,11 +3086,6 @@ waitfor(msg: array of byte): int
 	return pid;
 }
 
-expunge(pid: int, msg: array of byte)
-{
-	postnote(PNPROC, pid, msg);
-}
-
 sub(cmd: array of byte, env: array of Envy): array of byte
 {
 	buf := newbuf();
@@ -3355,21 +3250,6 @@ Exit()
 }
 
 nnote: int;
-
-notifyf(a: array of byte, msg: array of byte): int
-{
-	if(a != nil)
-		;
-	if(++nnote > 100){	#  until andrew fixes his program 
-		sys->fprint(sys->fildes(2), "mk: too many notes\n");
-		# notify(nil);
-		abort();
-	}
-	if(libc0->strcmp(msg, libc0->s2ab("interrupt")) != 0 && libc0->strcmp(msg, libc0->s2ab("hangup")) != 0)
-		return 0;
-	killchildren(msg);
-	return -1;
-}
 
 catchnotes()
 {

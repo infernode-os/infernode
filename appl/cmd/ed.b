@@ -96,11 +96,6 @@ nlall := 128;
 tfile: ref Sys->FD;
 vflag := 1;
 
-debug(s: string)
-{
-	sys->print("%s", s);
-}
-
 init(ctxt: ref Draw->Context, args: list of string)
 {
 	drawctxt = ctxt;
@@ -935,11 +930,6 @@ quit()
 	}
 	sys->remove(tfname);
 	exit;
-}
-
-onquit(nil: int)
-{
-	quit();
 }
 
 rdelete(ad1, ad2: int)

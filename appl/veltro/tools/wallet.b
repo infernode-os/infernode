@@ -288,12 +288,3 @@ exists(path: string): int
 	(ok, nil) := sys->stat(path);
 	return ok >= 0;
 }
-
-writefile(path: string, data: string): int
-{
-	fd := sys->open(path, Sys->OWRITE);
-	if(fd == nil)
-		return -1;
-	b := array of byte data;
-	return sys->write(fd, b, len b);
-}

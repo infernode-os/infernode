@@ -34,7 +34,6 @@ Record: adt {
 	data:		array of byte;
 
 	new:		fn(x: array of byte): ref Record;
-	print:	fn(r: self ref Record, fd: ref Sys->FD);
 	qid:		fn(r: self ref Record): Sys->Qid;
 };
 
@@ -250,15 +249,6 @@ dbsync(db: ref Database): int
 	return 0;
 }
 
-dbprint(db: ref Database)
-{
-	stdout := sys->fildes(1);
-	for(i := 0; i < len db.records; i++){
-		db.records[i].print(stdout);
-		sys->print("\n");
-	}
-}
-
 Database.findrec(db: self ref Database, id: int): ref Record
 {
 	for(i:=0; i<len db.records; i++)
@@ -278,12 +268,6 @@ Record.new(fields: array of byte): ref Record
 	database.records = a;
 	database.vers++;
 	return r;
-}
-
-Record.print(r: self ref Record, fd: ref Sys->FD)
-{
-	if(r.data != nil)
-		sys->write(fd, r.data, len r.data);
 }
 
 Record.qid(r: self ref Record): Sys->Qid

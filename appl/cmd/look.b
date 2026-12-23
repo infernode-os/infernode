@@ -353,11 +353,6 @@ islower(c: int): int
 	return c >= 'a' && c <= 'z';
 }
 
-isalpha(c: int): int
-{
-	return islower(c) || isupper(c);
-}
-
 islatin1(c: int): int
 {
 	return c >= 16rC0 && c <= 16rFF;

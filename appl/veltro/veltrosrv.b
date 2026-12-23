@@ -463,18 +463,6 @@ splitword(s: string): (string, string)
 	return (s, "");
 }
 
-firstlines(s: string, n: int): string
-{
-	out := "";
-	count := 0;
-	for(i := 0; i < len s && count < n; i++) {
-		out[len out] = s[i];
-		if(s[i] == '\n')
-			count++;
-	}
-	return out;
-}
-
 toolresultstatus(s: ref Session, name, content: string): string
 {
 	lower := str->tolower(content);

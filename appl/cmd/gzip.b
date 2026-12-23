@@ -34,7 +34,6 @@ Arg: adt
 
 	init:	fn(argv: list of string): ref Arg;
 	opt:	fn(arg: self ref Arg): int;
-	arg:	fn(arg: self ref Arg): string;
 };
 
 argv0:	con "gzip";
@@ -181,12 +180,6 @@ gzip(nil: string, nil: int, bin, bout: ref Iobuf, fin, fout: string): int
 	}
 }
 
-fatal(msg: string)
-{
-	fprint(stderr, "%s: %s\n", argv0, msg);
-	exit;
-}
-
 Arg.init(argv: list of string): ref Arg
 {
 	if(argv != nil)
@@ -212,17 +205,4 @@ Arg.opt(arg: self ref Arg): int
 	arg.c = arg.opts[1];
 	arg.opts = arg.opts[2:];
 	return arg.c;
-}
-
-Arg.arg(arg: self ref Arg): string
-{
-	s := arg.opts;
-	arg.opts = "";
-	if(s != "")
-		return s;
-	if(arg.argv == nil)
-		return "";
-	s = hd arg.argv;
-	arg.argv = tl arg.argv;
-	return s;
 }

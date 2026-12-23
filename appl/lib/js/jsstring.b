@@ -773,35 +773,6 @@ tolower(s: string): string
 	return r;
 }
 
-toupper(s: string): string
-{
-	r := "";
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if(c >= 'a' && c <= 'z' || c >= 16rE0 && c <= 16rFE && c != 16rF7)
-			c -= 32;
-		else if(c == 16rDF) {
-			r += "SS";
-			continue;
-		} else if(c == 16rFF)
-			c = 16r178;
-		else if(c == 16rB5)
-			c = 16r39C;
-		else if(c >= 16r3B1 && c <= 16r3CB && c != 16r3C2)
-			c -= 32;
-		else if(c == 16r3C2)
-			c = 16r3A3;
-		else if(c >= 16r430 && c <= 16r44F)
-			c -= 32;
-		else if(c >= 16r450 && c <= 16r45F)
-			c -= 80;
-		else if(c >= 16r100 && c <= 16r17F && (c & 1) == 1 && c != 16r131 && c != 16r149 && c != 16r17F)
-			c -= 1;
-		r[len r] = c;
-	}
-	return r;
-}
-
 normalize(s: string, nil: string): string
 {
 	return s;
@@ -987,47 +958,6 @@ allzero(s: string): int
 	return 1;
 }
 
-# printf rounds an exact tie to even; JavaScript takes the larger
-# value.  short is x to f places, long the same to f+30: if the
-# discarded digits are exactly 5 then zeros, round short up.
-roundhalfup(short, long: string, f: int): string
-{
-	p := strindex(long, ".", 0);
-	if(p < 0 || p + 1 + f > len long)
-		return short;	# (printf gives no more than its own precision)
-	rest := long[p+1+f:];
-	if(len rest == 0 || rest[0] != '5')
-		return short;
-	for(i := 1; i < len rest; i++)
-		if(rest[i] != '0')
-			return short;
-	# the long form's digits up to f, plus one in the last place
-	head := long[0:p+1+f];
-	if(f == 0)
-		head = long[0:p];
-	if(short != head)
-		return short;	# printf rounded up already
-	return decinc(head);
-}
-
-# add one in the last place of a decimal string ("1.99" to "2.00")
-decinc(s: string): string
-{
-	r := s;
-	i := len r - 1;
-	for(; i >= 0; i--) {
-		if(r[i] == '.')
-			continue;
-		if(r[i] == '9') {
-			r[i] = '0';
-			continue;
-		}
-		r[i]++;
-		return r;
-	}
-	return "1" + r;
-}
-
 num_toexponential(this: V, a, n: int, nil: V, nil: int): V
 {
 	x := thisnum(this, "toExponential");
@@ -1084,44 +1014,6 @@ expsuffix(e: int): string
 	if(e >= 0)
 		return "e+" + string e;
 	return "e-" + string -e;
-}
-
-# C's exponent form ("1.5e+07") to JavaScript's ("1.5e+7")
-fixexp(s: string): string
-{
-	p := strindex(s, "e", 0);
-	if(p < 0)
-		return s;
-	(nil, e) := splitexp(s);
-	return s[0:p] + expsuffix(e);
-}
-
-# round an exact tie in %.*e upward, as JavaScript does
-roundexp(s: string, x: real, f: int): string
-{
-	long := sys->sprint("%.*e", f + 30, x);
-	(ld, le) := splitexp(long);
-	(sd, se) := splitexp(s);
-	if(le != se)
-		return s;
-	rest := ld[f+1:];
-	if(len rest == 0 || rest[0] != '5')
-		return s;
-	for(i := 1; i < len rest; i++)
-		if(rest[i] != '0')
-			return s;
-	if(sd != ld[0:f+1])
-		return s;
-	inc := decinc(sd);
-	e := le;
-	if(len inc > len sd) {
-		inc = inc[0:len sd];
-		e++;
-	}
-	r := inc[0:1];
-	if(f > 0)
-		r += "." + inc[1:];
-	return r + "e" + expsuffix(e)[1:];
 }
 
 num_toprecision(this: V, a, n: int, nil: V, nil: int): V

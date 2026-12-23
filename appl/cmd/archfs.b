@@ -546,13 +546,6 @@ newdir(name, uid, gid: string, mode, mtime: int): ref Dir
 	return d;
 }
 
-prd(d: ref Dir)
-{
-	dir := d.dir;
-	sys->print("%q %q %q %bx %x %x %d %d %bd %d %d %bd\n",
-		dir.name, dir.uid, dir.gid, dir.qid.path, dir.qid.vers, dir.mode, dir.atime, dir.mtime, dir.length, dir.dtype, dir.dev, d.offset);
-}
-
 fatal(e: string)
 {
 	sys->fprint(sys->fildes(2), "archfs: %s\n", e);

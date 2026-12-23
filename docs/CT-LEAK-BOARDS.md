@@ -116,6 +116,27 @@ Times are one x86-64 server core (gcc `-O`), which says little about a
 board: `tests/crypto_bench.b` is the thing to run on each board before and
 after, and its numbers belong here.
 
+**Deferred (the bench was in use): run it on a Pi 4 and a Pi 5.**  At the
+board's console, from a card built from this branch and again from one
+built from the commit before it (`d6be1038`):
+
+	/dis/tests/crypto_bench.dis -t 5
+
+It prints `sha384` and `hmac_sha384` in MB/s (what Venti's scores and
+devssl's records cost) and, in microseconds an operation,
+`mlkem1024_keygen`, `_encaps`, `_decaps`, `mldsa87_keygen`, `_sign`,
+`_verify`, `p384_keygen`, `_ecdh`, `_sign`, `_verify`.  What the numbers
+decide: whether the post-quantum operations cost enough on a board to be
+worth bringing in the notes' code (below).  A handshake does one of each
+ML-KEM operation between its two ends and a signature and a verification
+or two; if those come to a few milliseconds, they are not what a user
+waits for.
+
+For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
+this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384
+248 MB/s; ML-KEM-1024 138, 141 and 89 µs; ML-DSA-87 301, 1142 and 313 µs;
+P-384 353, 1434, 652 and 1951 µs.
+
 | | before | after | how |
 |---|---|---|---|
 | SHA-384, SHA-512 | 100% | 73% of the instructions | rounds unrolled, 16-word schedule (`libsec/sha512block.c`) |

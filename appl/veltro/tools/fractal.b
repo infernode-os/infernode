@@ -27,6 +27,9 @@ include "sys.m";
 include "draw.m";
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	splitfirst, strip: import toollib;
 
 ToolFractal: module {
 	init: fn(): string;
@@ -43,6 +46,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	return nil;
 }
 
@@ -213,19 +220,6 @@ notrunning(path: string): string
 
 # --- String helpers ---
 
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
-}
-
 countwords(s: string): int
 {
 	s = strip(s);
@@ -310,14 +304,4 @@ hascontrol(s: string): int
 		if(s[i] == '\n' || s[i] == '\r' || s[i] < ' ')
 			return 1;
 	return 0;
-}
-
-splitfirst(s: string): (string, string)
-{
-	s = strip(s);
-	for(i := 0; i < len s; i++) {
-		if(s[i] == ' ' || s[i] == '\t')
-			return (s[0:i], strip(s[i:]));
-	}
-	return (s, "");
 }

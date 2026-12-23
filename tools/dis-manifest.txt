@@ -1129,6 +1129,7 @@ dis/veltro/speech9p.dis
 dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
+dis/veltro/toollib.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis

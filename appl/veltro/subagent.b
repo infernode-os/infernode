@@ -32,6 +32,7 @@ include "auditprov.m";
 
 include "agentlib.m";
 	agentlib: AgentLib;
+	ensuredir, hasprefix, readfile: import agentlib;
 
 include "tool.m";
 include "subagent.m";
@@ -829,50 +830,10 @@ writescratch(content: string, step, n: int): (string, string)
 	return (path, nil);
 }
 
-# Helper functions
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return "";
-
-	result := "";
-	buf := array[8192] of byte;
-	for(;;) {
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0)
-			break;
-		result += string buf[0:n];
-	}
-	return result;
-}
-
 pathexists(path: string): int
 {
 	(ok, nil) := sys->stat(path);
 	return ok >= 0;
-}
-
-ensuredir(path: string)
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd != nil)
-		return;
-
-	# Ensure parent
-	for(i := len path - 1; i > 0; i--) {
-		if(path[i] == '/') {
-			ensuredir(path[0:i]);
-			break;
-		}
-	}
-
-	sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
 }
 
 splitfirst(s: string): (string, string)

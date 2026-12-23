@@ -196,6 +196,16 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
 | `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |
 | `cowfs`, the browser, the `task` and `plan` tools, `tools9p` | `rm -r`'s fault: what a host's link leads to was removed (`rm_symlink_test.sh`) |
+| `plumber` `plumb` | a rule with a misspelt field matched every message; what followed an unmatched part of an expression was lost; a newline in a file's name began another field of the message; rules read back were not the rules |
+| `fc` | it could not read what it printed (`1e+20`, `-16r7f`); division by zero was an exception |
+| `unicode` | an empty argument was a nil dereference; numbers wrapped at 32 bits; mistakes were success |
+| `runas` | succeeded whatever its command did |
+| `localcron` | an empty line ended it; days 1-31 were the 1st alone |
+| `logfile` | after 2GB written it ended, and what waited for it waited for good |
+| `newuser` | a new user was given the private key of the home it copies (`newuser_test.sh`) |
+| `lockfs` | a client made, emptied and renamed files outside the directory; a fid not open read and wrote past the lock; a wait given up took the lock for good (`lockfs_test`) |
+| `telnet` | nothing it showed went down a pipe; a far end could fill memory with one option (`telnet_test`) |
+| `ndb/dnsquery` `csquery` `regquery` `ipquery` `mkhash` | an IPv6 address was asked for wrongly; no answer was success; several values on a line ended `mkhash` |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 `sexprs_test` and `mail9p_test`, the images' by `gif_test`,
@@ -209,15 +219,12 @@ makes no case where there is none, as in CI.
 ## Next
 
 What the tables above leave out of `appl/cmd`, by how much rests on it.
-Many servers here have tests of their own already; these have few or none.
+Many servers here have tests of their own already; these have few or none. Read and found right: `cd`, `pwd`, `newer`,
+`timestamp`, `chgrp`; `auditfs` has its own tests; `ftrans` was only read.
 
 | Commands | Why |
 |---|---|
-| `plumber`, `plumbing(2)`, `plumbmsg(2)` | every session; messages come from pages, mail and other machines, and rules start programs |
-| `cd` `pwd` `tokenize` `fc` `history` `unicode` `timestamp` `runas` `newer` `chgrp` | scripts, the profile |
-| `auditfs` `logfile` `localcron` `newuser` `lockfs` | what the system records, runs by itself and lets in |
 | `sh-arg` `sh-tk` `mload` | scripts |
-| `telnet` `rcmd` `ftrans` `ip/ping` `ndb/*query` | what a far end sends |
 | `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
 | `git/*` | repositories from a stranger; the `git` tool has its tests |
 | `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |

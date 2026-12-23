@@ -77,6 +77,7 @@ TARG=\
 	dp9ik_proto_test.dis\
 	errlabel_leak_test.dis\
 	crypto_test.dis\
+	csv_test.dis\
 	login_test.dis\
 	signer_test.dis\
 	passwd_test.dis\

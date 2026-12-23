@@ -99,7 +99,7 @@ trace(void)
  * UnwindData offset is fixed (0) because the UNWIND_INFO lives at
  * the start of every region. */
 typedef struct JitRegion {
-	void			*base;		/* region start (page-aligned) */
+	void * volatile		base;		/* region start (page-aligned); NULL, the slot is free */
 	SIZE_T			length;		/* total region length in bytes */
 	RUNTIME_FUNCTION	rt;		/* what the callback returns */
 } JitRegion;
@@ -107,7 +107,7 @@ typedef struct JitRegion {
 #define MAX_JIT_REGIONS		2048
 
 static JitRegion regions[MAX_JIT_REGIONS];
-static volatile LONG region_count = 0;	/* high-water mark, never decreases */
+static volatile LONG region_count = 0;	/* slots ever used: a high-water mark */
 static volatile LONG region_live = 0;	/* count currently registered */
 
 /* Callback invoked by Windows during SEH unwinding when ControlPc
@@ -141,13 +141,21 @@ jit_unwind_register(void *base, size_t length, int kind)
 	if(base == NULL || length < UNWIND_HEADER_SIZE)
 		return -1;
 
-	LONG idx = InterlockedIncrement(&region_count) - 1;
-	if(idx >= MAX_JIT_REGIONS) {
-		/* Reached the table cap. We don't decrement region_count
-		 * because some other thread may already have allocated
-		 * after us; idx becomes a permanent "no slot here". */
-		return -1;
-	}
+	/*
+	 * The first slot not in use, claimed by its base. A slot was used
+	 * once and never again, so after MAX_JIT_REGIONS modules compiled,
+	 * loaded or long gone, every jitmalloc failed and every module
+	 * loaded from then on ran interpreted, with nothing said.
+	 */
+	LONG idx, n;
+	for(idx = 0; idx < MAX_JIT_REGIONS; idx++)
+		if(regions[idx].base == NULL
+		&& InterlockedCompareExchangePointer(&regions[idx].base, base, NULL) == NULL)
+			break;
+	if(idx >= MAX_JIT_REGIONS)
+		return -1;	/* as many regions as this live at once */
+	while((n = region_count) <= idx)
+		InterlockedCompareExchange(&region_count, idx+1, n);
 
 	/* Write UNWIND_INFO at offset 0 of the region.
 	 *
@@ -209,7 +217,6 @@ jit_unwind_register(void *base, size_t length, int kind)
 		u[12]=0; u[13]=0; u[14]=0; u[15]=0;
 	}
 
-	regions[idx].base = base;
 	regions[idx].length = length;
 	/* RUNTIME_FUNCTION fields are offsets relative to BaseAddress
 	 * (which is `base`, passed to RtlInstallFunctionTableCallback). */
@@ -253,17 +260,16 @@ jit_unwind_unregister(void *base)
 	if(base == NULL)
 		return;
 
-	/* Find the slot for `base` and zero it so the callback stops
-	 * returning a stale RUNTIME_FUNCTION if Windows ever calls back
-	 * after RtlDeleteFunctionTable (it shouldn't, but defensive). */
+	/* The table first, then the slot: once free it may be another
+	 * region's, and a callback for this one would describe that. */
+	RtlDeleteFunctionTable((PRUNTIME_FUNCTION)((DWORD64)base | 0x3));
+
 	LONG count = region_count;
 	for(LONG i = 0; i < count; i++) {
 		if(regions[i].base == base) {
-			regions[i].base = NULL;
 			InterlockedDecrement(&region_live);
+			regions[i].base = NULL;
 			break;
 		}
 	}
-
-	RtlDeleteFunctionTable((PRUNTIME_FUNCTION)((DWORD64)base | 0x3));
 }

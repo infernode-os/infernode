@@ -37,6 +37,8 @@ says so.
 |---|---|---|
 | `sed` `grep` `tr` `sort` `uniq` `comm` `wc` `cmp` `tail` `cut` `fmt` | boot, `lib/sh`, the agent's `exec` | fuzzed against models |
 | `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
+| `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
+| `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `test` | everything | fuzzed |
 | `cp` `mv` `rm` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
@@ -83,6 +85,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `getline` | a line of more than 1024 bytes broke it, and what read its pipe waited for good |
+| `zeros` | a full disk was success, and a number that was none was read as far as it went |
+| `date` `sleep` | a time too large for an int was another time |
+| `xargs` `time` `stream` | a command or file that was not found was success |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

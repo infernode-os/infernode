@@ -1,0 +1,96 @@
+# Leak tests of libsec: what is left to run on the boards
+
+`tests/host/ct_leak_test.sh` runs libsec's core primitives under the leak
+tools of `pdfinn/crypto-notes` (`tools/ct`; MIT or CC0, not in this tree).
+It was run on x86-64 Linux only. This is the list of what that did not
+cover, most of it because it needs an AArch64 machine: a Pi 4, a Pi 5 or
+the Jetson running Linux (the tools run a Linux process; they do not run
+in the native kernel).
+
+## What was done (x86-64, gcc and clang, `-O`, `-O` hardened, `-O2`)
+
+| | |
+|---|---|
+| Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-1024 keygen, encaps, decaps; ML-DSA-87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
+| steptaint | no secret reaches a branch, an address or a variable-time instruction, but for the decisions `tests/host/ctleak/accept` lists |
+| cmov, float | no conditional move from memory, no floating point |
+| timing (`-t`, gcc `-O`) | ECDH, encaps, decaps, AES-GCM both ways, HMAC, X25519 pass. On a shared VM: ECDH's limit was 4,300 cycles in 2.6 million |
+| left behind | 136 to 784 bytes of values made from the secret were left on the stack by the arithmetic leaves; `secureStackClear` (libsec/securezero.c) clears them, and steptaint `--cleared` now finds none on stack or heap |
+
+## To run on a board
+
+1. **armtaint, the AArch64 taint tracker.** The Pis and the Jetson run
+   code no x86 run saw: `aesarm64.c`, `ghasharm64.c`, `sha256arm64.c`,
+   and what gcc and clang make of `ecc.c` and the lattice code there.
+
+       cd crypto-notes/tools/ct/armtaint && sudo apt install llvm && make
+       ./link.sh OUT libsec $ROOT/tests/host/ctleak/adapter.c $ROOT/libsec/{ecc,securezero,nonce,hmac,sha2,...}.c \
+           -I$ROOT/Linux/arm64/include -I$ROOT/include -I$ROOT/libmp -O -fno-strict-aliasing -fcommon -w
+       python3 armtaint.py OUT/libsec --accept $ROOT/tests/host/ctleak/accept
+
+   The source list is `SRCS` in `ct_leak_test.sh`. Run it at `-O` and at
+   `-O2 -mgeneral-regs-only` (the native kernels' flags, where the C AES
+   and GHASH are used and not the instructions). The accept file's lines
+   name functions and should carry over; armtaint's report kinds add
+   `shift count`. On a Pi 4 (no AES instructions) and a Pi 5 (with them)
+   the AES paths differ: run both.
+
+2. **scan on AArch64, and the depth of each operation.** `secureStackClear`
+   is given a size a little over the deepest the operation's stack goes,
+   measured on x86-64 (`Eccstack` 6144 for 4.8K, `Kemstack` 5632 for
+   4.2K, `Dsastack` 4608 for 3.5K, `Gcmstack` and `Hmacstack` 3072 for
+   2.3K and 2.1K, `Xstack` 2048 for 1.3K). AArch64 frames are not
+   x86-64's.
+
+       cd crypto-notes/tools/ct && make && (cd scan && make)
+       bash link.sh OUT libsec <as above>
+       python3 scan/scan.py OUT/@/libsec.so
+
+   Each line says `stack N bytes deep`: N must be under the constant for
+   that file, with the adapter's own frame taken off. Then `stack:` must
+   report nothing; `registers` and `vectors` will (beyond C). If
+   something is left, raise the constant; `Maxclear` in securezero.c is
+   the most any may ask for.
+
+3. **The native kernel's stack.** A kernel process has 16K (`KSTACK`).
+   `stackclear` has a frame of `Maxclear` (6144) bytes below the function
+   that calls it, whatever is asked for. An ECDSA signature used 4.8K
+   there before and the clear's frame is no deeper than that by much, but
+   nothing has run it on a board. Boot the virt kernel and a Pi and run
+   `tests/host/baremetal_test.sh`'s crypto cases (`libsec_kat_test`,
+   login, TLS); a stack overrun shows as the `KSTACKGUARD` canary's panic.
+
+4. **Cost on a board.** On x86-64 the clear costs some tens of
+   nanoseconds a call (384 word stores for AES-GCM and HMAC). On a Zero 2
+   W measure a small AES-GCM record and an HMAC before and after
+   (`tests/host/armcrypto_test.sh` prints speeds); if it matters for 9P
+   over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
+
+5. **The timing test on a quiet machine.** `./tests/host/ct_leak_test.sh -t`
+   on a machine with nothing else running, and the same by hand on a
+   board (`run.py --dit` on cores that have DIT). Not yet timed at all:
+   ML-DSA signing and both key generations, P-384 ECDSA signing and key
+   generation, and every clang and `-O2` build.
+
+6. **DIT.** Arm cores promise data-independent timing for the instructions
+   the constant-time code uses only while `PSTATE.DIT` is set. Neither
+   the emulator nor the native kernels set it. `armtaint.py --dit` lists
+   the functions that run with it clear. Deciding to set it (the kernel
+   at boot; the emulator round its crypto calls) is a design question.
+
+## Not covered anywhere yet
+
+- SLH-DSA (a signature is too long for a stepper; time it, and scan it),
+  RSA and libmp's `mpexp`, Ed25519 (`libkeyring/ed25519alg.c`), P-256,
+  secp256k1, ChaCha20-Poly1305, the DRBG, SHA-2 and SHA-3 on a secret
+  outside HMAC. None has `secureStackClear`; their own tests check
+  constant time with ctgrind, on x86-64.
+- crypto-notes' valgrind tool (a patched Valgrind 3.27.1, from
+  sourceware.org) was not built; steptaint covered the same ground on
+  x86-64, and on AArch64 it is a second opinion beside armtaint.
+- MXCSR: at `-O2` compilers vectorise the lattice arithmetic, and on
+  some Intel cores a vector multiply's time depends on MXCSR unless it
+  is 0x1fbf (Intel's guidance). The test sets it; nothing in the tree
+  does. Only an x86-64 build at `-O2` is affected: the emulator is `-O`.
+- Registers and vector registers hold values made from the secret when a
+  call returns. C cannot clear them.

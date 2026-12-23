@@ -302,8 +302,8 @@ gcm_tag(AESGCMstate *s, uchar *aad, ulong naad, uchar *dat, ulong ndat, uchar ta
  * was made of no key (and then dat and the tag are zeros: a caller that
  * does not look sends neither the text nor a cipher of it).
  */
-int
-aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
+static int
+encrypt_work(uchar *dat, ulong ndat, uchar *aad, ulong naad,
 	uchar tag[16], AESGCMstate *s)
 {
 	if((u64int)ndat > AESGCM_MAXLEN)
@@ -325,8 +325,8 @@ aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
  * Returns 0 on success, -1 on authentication failure or input overflow;
  * on failure dat is left as it was.
  */
-int
-aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
+static int
+decrypt_work(uchar *dat, ulong ndat, uchar *aad, ulong naad,
 	uchar tag[16], AESGCMstate *s)
 {
 	uchar computed[16];
@@ -346,4 +346,35 @@ aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
 
 	gcm_ctr(s, dat, ndat);
 	return 0;
+}
+
+/*
+ * The work is done in a frame of its own and the stack below is cleared
+ * after it: the block cipher and GHASH leave words made from the key and
+ * the plaintext in theirs (see secureStackClear).
+ */
+enum { Gcmstack = 3072 };
+
+int
+aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
+	uchar tag[16], AESGCMstate *s)
+{
+	int (*volatile f)(uchar*, ulong, uchar*, ulong, uchar*, AESGCMstate*) = encrypt_work;
+	int rv;
+
+	rv = f(dat, ndat, aad, naad, tag, s);
+	secureStackClear(Gcmstack);
+	return rv;
+}
+
+int
+aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
+	uchar tag[16], AESGCMstate *s)
+{
+	int (*volatile f)(uchar*, ulong, uchar*, ulong, uchar*, AESGCMstate*) = decrypt_work;
+	int rv;
+
+	rv = f(dat, ndat, aad, naad, tag, s);
+	secureStackClear(Gcmstack);
+	return rv;
 }

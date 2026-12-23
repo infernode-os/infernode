@@ -1071,6 +1071,7 @@ dis/tests/tooldoc_test.dis
 dis/tests/tools9p_test.dis
 dis/tests/tooluse_test.dis
 dis/tests/touchgest_test.dis
+dis/tests/trfs_test.dis
 dis/tests/twofaslot_test.dis
 dis/tests/url_test.dis
 dis/tests/styx_pack_test.dis

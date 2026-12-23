@@ -197,7 +197,7 @@ filet(now: int, file: int): string
 		sys = load Sys Sys->PATH;
 
 	t := local(file);
-	if(now - file < 6*30*24*3600)
+	if(big now - big file < big (6*30*24*3600))
 		return sys->sprint("%s %.2d %.2d:%.2d",
 			month[t.mon], t.mday, t.hour, t.min);
 
@@ -276,46 +276,49 @@ SEC2MIN:	con 60;
 SEC2HOUR:	con 60*SEC2MIN;
 SEC2DAY:	con 24*SEC2HOUR;
 
+# a time past what an int of seconds holds is the last it does (in 2038),
+# one before it the first (in 1901): it does not come round again.
+# a month outside 0 to 11 is one of another year.
 tm2epoch(tm: ref Tm): int
 {
-	secs := 0;
+	yr := big tm.year + big 1900;
+	mon := tm.mon % 12;
+	if(mon < 0)
+		mon += 12;
+	yr += big ((tm.mon - mon) / 12);
 
-	#
-	#  seconds per year
-	#
-	yr := tm.year + 1900;
-	if(yr < 1970)
-		for(i := yr; i < 1970; i++)
-			secs -= dysize(i) * SEC2DAY;
-	else
-		for(i = 1970; i < yr; i++)
-			secs += dysize(i) * SEC2DAY;
-	#
-	#  seconds per month
-	#
-	if(dysize(yr) == 366)
+	# the days of whole years, from 1970
+	y := yr - big 1;
+	days := (yr - big 1970) * big 365 + fdiv(y, 4) - fdiv(y, 100) + fdiv(y, 400) - big 477;
+
+	if(yr % big 4 == big 0 && (yr % big 100 != big 0 || yr % big 400 == big 0))
 		dmsz := ldmsize;
 	else
 		dmsz = dmsize;
-	for(i = 0; i < tm.mon; i++)
-		secs += dmsz[i] * SEC2DAY;
+	for(i := 0; i < mon; i++)
+		days += big dmsz[i];
+	days += big tm.mday - big 1;
 
-	#
-	# secs in last month
-	#
-	secs += (tm.mday-1) * SEC2DAY;
-
-	#
-	# hours, minutes, seconds
-	#
-	secs += tm.hour * SEC2HOUR;
-	secs += tm.min * SEC2MIN;
-	secs += tm.sec;
+	secs := days * big SEC2DAY + big tm.hour * big SEC2HOUR + big tm.min * big SEC2MIN + big tm.sec;
 
 	#
 	#  time zone offset includes daylight savings time
 	#
-	return secs - tm.tzoff;
+	secs -= big tm.tzoff;
+	if(secs > big 16r7fffffff)
+		return 16r7fffffff;
+	if(secs < -big 16r80000000)
+		return int -big 16r80000000;
+	return int secs;
+}
+
+# rounded down
+fdiv(a: big, b: int): big
+{
+	q := a / big b;
+	if(a % big b < big 0)
+		q--;
+	return q;
 }
 
 # handle three formats (we'll be a bit more tolerant)
@@ -372,8 +375,9 @@ string2tm(date: string): ref Tm
 
 		# YY|YYYY
 		(nil, tm.year) = datenum(date);
-		if(tm.year > 1900)
-			tm.year -= 1900;
+		if(tm.year < 0)
+			return nil;
+		tm.year = fullyear(tm.year);
 		if(tm.zone == ""){
 			tm.zone = "GMT";
 			tm.tzoff = 0;
@@ -390,8 +394,9 @@ string2tm(date: string): ref Tm
 		if(tm.mon < 0 || tm.mon >= 12)
 			return nil;
 		(date, tm.year) = datenum(date);
-		if(tm.year > 1900)
-			tm.year -= 1900;
+		if(tm.year < 0)
+			return nil;
+		tm.year = fullyear(tm.year);
 
 		# HH:MM:SS
 		(ok, buf) = hhmmss(date, tm);
@@ -414,12 +419,27 @@ dateword(date: string): (string, string)
 	return (rest, w);
 }
 
+# a year as written, since 1900: 94 is 1994, 06 is 2006 (RFC 6265 5.1.1)
+fullyear(y: int): int
+{
+	if(y >= 1000)
+		return y - 1900;
+	if(y < 70)
+		return y + 100;
+	return y;
+}
+
+# -1 if there is none
 datenum(date: string): (string, int)
 {
 	notdig: con "^0-9";
 
 	date = S->drop(date, notdig);
 	(num, rest) := S->splitl(date, notdig);
+	if(num == nil)
+		return (rest, -1);
+	if(len num > 9)
+		return (rest, 999999999);
 	return (rest, int num);
 }
 
@@ -443,7 +463,9 @@ hhmmss(date: string, tm: ref Tm): (int, string)
 	(date, tm.min) = datenum(date);
 	if(tm.min < 0 || tm.min >= 60)
 		return err;
-	(date, tm.sec) = datenum(date);
+	tm.sec = 0;
+	if(date != nil && date[0] == ':')	# RFC 5322: they can be left out
+		(date, tm.sec) = datenum(date);
 	if(tm.sec < 0 || tm.sec >= 60)
 		return err;
 
@@ -477,6 +499,9 @@ tzinfo(tz: string): (string, int)
 
 	# [+-]hhmm (hours and minutes offset from GMT)
 	if(len tz == 5 && (tz[0] == '+' || tz[0] == '-')) {
+		for(i := 1; i < 5; i++)
+			if(tz[i] < '0' || tz[i] > '9')
+				return ("", 0);
 		h := int tz[1:3];
 		m := int tz[3:5];
 		if(h > 23 || m > 59)

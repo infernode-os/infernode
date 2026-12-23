@@ -6,7 +6,6 @@ TARG=\
 	wdiff.dis\
 	inst.dis\
 	wrap.dis\
-	archfs.dis\
 	install.dis\
 	arch.dis\
 	proto.dis\
@@ -25,7 +24,6 @@ TARG=\
 MODULES=\
 	wrap.m\
 	arch.m\
-	archfs.m\
 	logs.m\
 	proto.m\
 	protocaller.m\
@@ -39,6 +37,7 @@ SYSMODULES=\
 	string.m\
 	crc.m\
 	daytime.m\
+	env.m\
 	fslib.m\
 	fsproto.m\
 	keyring.m\

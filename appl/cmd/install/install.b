@@ -20,6 +20,7 @@ include "arg.m";
 include "readdir.m";
 	readdir : Readdir;
 include "sh.m";
+	sh : Sh;
 
 Install: module
 {
@@ -40,7 +41,7 @@ reqdirs := array [] of {
 };
 
 YES, NO, QUIT, ERR : con iota;
-INST : con "install/inst";	# actual install program
+INST : con "/dis/install/inst.dis";	# actual install program
 MTPT : con "/n/remote";	# mount point for user's inferno root
 
 debug := 0;
@@ -54,7 +55,6 @@ lcplatform : string;
 root := "/usr/inferno";
 local: int;
 global: int = 1;
-waitfd : ref Sys->FD;
 
 Product : adt {
 	name : string;
@@ -77,6 +77,7 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
+	sys->pctl(Sys->FORKNS, nil);	# the binds below are its own
 
 	# Hack for network download...
 	# make sure the dirs we need exist
@@ -86,23 +87,26 @@ init(nil: ref Draw->Context, args: list of string)
 		if (exists == -1) {
 			fd := sys->create(dir, Sys->OREAD, Sys->DMDIR + 8r7775);
 			if (fd == nil)
-				fatal(sys->sprint("cannot create directory %s: %r\n", dir));
+				fatal(sys->sprint("cannot create directory %s: %r", dir));
 			fd = nil;
 		}
 	}
 
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil)
-		fatal(sys->sprint("cannot load %s: %r\n", Bufio->PATH));
+		fatal(sys->sprint("cannot load %s: %r", Bufio->PATH));
 	readdir = load Readdir Readdir->PATH;
 	if(readdir == nil)
-		fatal(sys->sprint("cannot load %s: %r\n", Readdir->PATH));
+		fatal(sys->sprint("cannot load %s: %r", Readdir->PATH));
 	str = load String String->PATH;
 	if(str == nil)
-		fatal(sys->sprint("cannot load %s: %r\n", String->PATH));
+		fatal(sys->sprint("cannot load %s: %r", String->PATH));
 	arg = load Arg Arg->PATH;
 	if(arg == nil)
-		fatal(sys->sprint("cannot load %s: %r\n", Arg->PATH));
+		fatal(sys->sprint("cannot load %s: %r", Arg->PATH));
+	sh = load Sh Sh->PATH;
+	if(sh == nil)
+		fatal(sys->sprint("cannot load %s: %r", Sh->PATH));
 	arg->init(args);
 	while((c := arg->opt()) != 0) {
 		case c {
@@ -133,7 +137,7 @@ init(nil: ref Draw->Context, args: list of string)
 				uflag = 1;
 			'g' =>
 				global = 0;
-			'*' =>
+			* =>
 				usage();
 		}
 	}
@@ -237,13 +241,13 @@ answer(s : string) : int
 
 usage()
 {
-	fatal("Usage: install [-d] [-F] [-s] [-u] [-i installdir ] [-p platform ] [-r root]");
+	fatal("usage: install [-d] [-F] [-g] [-s] [-u] [-i installdir] [-p platform] [-P package] [-r root]");
 }
 
 fatal(s : string)
 {
 	sys->fprint(stderr, "install: %s\n", s);
-	exit;
+	raise "fail:error";
 }
 
 dowraps(d : string) : ref Product
@@ -274,6 +278,8 @@ dowrap(d : string) : ref Package
 doprods(d : string)
 {
 	(dir, n) := readdir->init(d, Readdir->NAME|Readdir->COMPACT);
+	if (n < 0)
+		fatal(sys->sprint("cannot read install directory %s: %r", d));
 	for (i := 0; i < n; i++) {
 		if (dir[i].mode & Sys->DMDIR)
 			doprod(str->tolower(dir[i].name), d + "/" + dir[i].name);
@@ -350,67 +356,16 @@ wanted(pr : string) : int
 
 install(d : string)
 {
-	if (waitfd == nil)
-		waitfd = openwait(sys->pctl(0, nil));
 	sys->fprint(stderr, "installing package %s\n", d);
 	if (debug)
 		return;
-	c := chan of int;
 	args := "-t" :: "-v" :: "-r" :: root :: d :: nil;
 	if (uflag)
 		args = "-u" :: args;
 	if (force)
 		args = "-F" :: args;
-	spawn exec(INST, INST :: args, c);
-	execpid := <- c;
-	wait(waitfd, execpid);
-}
-
-exec(cmd : string, argl : list of string, ci : chan of int)
-{
-	ci <-= sys->pctl(Sys->FORKNS|Sys->NEWFD|Sys->NEWPGRP, 0 :: 1 :: 2 :: stderr.fd :: nil);
-	file := cmd;
-	if(len file<4 || file[len file-4:] !=".dis")
-		file += ".dis";
-	c := load Command file;
-	if(c == nil) {
-		err := sys->sprint("%r");
-		if(file[0] !='/' && file[0:2] !="./") {
-			c = load Command "/dis/"+file; 
-			if(c == nil)
-				err = sys->sprint("%r");
-		}
-		if(c == nil)
-			fatal(sys->sprint("%s: %s\n", cmd, err));
-	}
-	c->init(nil, argl);
-}
-
-openwait(pid : int) : ref Sys->FD
-{
-	w := sys->sprint("#p/%d/wait", pid);
-	fd := sys->open(w, Sys->OREAD);
-	if (fd == nil)
-		fatal("fd == nil in wait");
-	return fd;
-}
-	
-wait(wfd : ref Sys->FD, wpid : int)
-{
-	n : int;
-
-	buf := array[Sys->WAITLEN] of byte;
-	status := "";
-	for(;;) {
-		if ((n = sys->read(wfd, buf, len buf)) < 0)
-			fatal("bad read in wait");
-		status = string buf[0:n];
-		break;
-	}
-	if (int status != wpid)
-		fatal("bad status in wait");
-	if(status[len status - 1] != ':')
-		fatal(sys->sprint("%s\n", status));
+	if ((e := sh->run(nil, INST :: args)) != nil)
+		fatal(sys->sprint("%s: %s", d, e));
 }
 
 shutdown()
@@ -419,7 +374,7 @@ shutdown()
 	if(fd == nil)
 		fatal("cannot shutdown emu");
 	if (sys->write(fd, array of byte "halt", 4) < 0)
-		fatal(sys->sprint("shutdown: write failed: %r\n"));
+		fatal(sys->sprint("shutdown: write failed: %r"));
 }
 
 prefix(s, t : string) : int

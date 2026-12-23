@@ -1,13 +1,14 @@
 .TH CREATE 8
 .SH NAME
-create, inst, info \- archive or update a file system
+create, inst, info, wdiff, wfind, install \- archive or update a file system
 .SH SYNOPSIS
 .B install/create
 .RB [ -u ]
-.RB [ -U ]
+.RB [ -n ]
 .RB [ -v ]
 .RB [ -x ]
 .RB [ -o ]
+.RB [ -P ]
 .RB [ -p
 .IR proto ]
 .RB [ -r
@@ -20,7 +21,15 @@ create, inst, info \- archive or update a file system
 .IR gid ]
 .RB [ -d
 .IR description ]
+.RB [ -t
+.IR time ]
+.RB [ -i
+.IR notes ]
+.RB [ -R
+.IR removes ]
 .I name
+.RI [ prefix
+.IR ... ]
 .PP
 .B install/inst
 .RB [ -c ]
@@ -36,8 +45,31 @@ create, inst, info \- archive or update a file system
 .IR ... ]
 .PP
 .B install/info
-.RB [ -r ]
+.RB [ -r
+.IR root ]
 .I package
+.PP
+.B install/wdiff
+.RB [ -blp ]
+.RB [ -r
+.IR root ]
+.I package
+.PP
+.B install/wfind
+.RB [ -p
+.IR package ]
+.I file ...
+.PP
+.B install/install
+.RB [ -dFgsu ]
+.RB [ -i
+.IR installdir ]
+.RB [ -p
+.IR platform ]
+.RB [ -P
+.IR package ]
+.RB [ -r
+.IR root ]
 .SH DESCRIPTION
 .I Create
 copies files from the file tree
@@ -93,15 +125,21 @@ The remaining options to
 are:
 .TP 10
 .B -u
-Build an update distribution rather than a base distribution. In this case 
-.I name
-should be the name of the previous archive file built for this product. Only files
-that are out of date with respect to the latter are included in the archive. Files which
-no longer exist will be marked for removal.
-.TP
-.B -U
-Build an update package distribution instead. This is a hybrid of a base
-distribution and an update distribution.
+Build an update to a package rather than a base package.
+.I Name
+is then that of a package installed in
+.IR root ,
+or of an archive of it.
+Only files that differ from those it has are put in the archive,
+and files it has that are no longer in
+.I source
+are marked for removal.
+The update is a full one, unless
+.I prefixes
+are given: then it has only the files whose names begin with one of them
+or, with
+.BR -n ,
+only those whose names do not.
 .TP
 .B -v
 Print out the files as they go into the archive.
@@ -112,8 +150,26 @@ Print out the files that would go into the archive but do not actually archive t
 .B -o
 Copy the archive file to the standard output rather than putting it in a date stamped output file.
 .TP
-.B -r root
-Specifies the location of any previous archives for this product.
+.BI -r " root"
+The tree in which the package to be updated is installed (default
+.BR / ).
+.TP
+.BI -t " time"
+The time of the package, in seconds since the epoch, rather than now.
+.TP
+.BI -i " notes"
+Put the file
+.I notes
+in the package's headers.
+.TP
+.BI -R " removes"
+Add the names in the file
+.IR removes ,
+one to a line, to those an update removes.
+.TP
+.B -P
+Give files their own permissions.
+Otherwise all can be read, and written by their group.
 .TP
 .B -N uid
 Give all the files in the archive the user id specified.
@@ -124,6 +180,10 @@ Give all the files in the archive the group id specified,
 .B -d description
 Give a description of the distribution. This is placed in the wrap header files.
 .PD
+.PP
+The name of a package can have no
+.L /
+in it, and a file whose name has a newline in it is left out, with a warning.
 .PP
 .I Inst
 installs archive files made by
@@ -139,7 +199,7 @@ are :
 Carry on regardless when errors occur. The default behaviour is to exit on encountering an error.
 .TP
 .B -h
-Only print the names of the files in the archive.
+Only print the names of the files in the archive, and change nothing.
 .TP
 .B -t
 Give each installed file the same date stamp as indicated by that file's entry in the archive.
@@ -158,6 +218,16 @@ has apparently been locally updated or already exists.
 Specifies the root of destination tree where the files will be copied to.
 .PD
 .PP
+A file that is not as an earlier package left it (but for carriage returns)
+has been changed locally, and is neither replaced nor removed;
+.I inst
+says so.
+Nothing is written or removed outside
+.IR root :
+a package that has
+.B ..
+in a name is refused.
+.PP
 .I Info
 prints information about either a specific file produced by
 .I create
@@ -167,8 +237,69 @@ tree. In particular base packages,
 full updates and partial updates are distinguished. The 
 .B -r
 option
-specifies the the root of the tree to look in. This defaults to
+specifies the root of the tree to look in. This defaults to
 .BR / .
+.PP
+.I Wdiff
+compares the files in
+.I root
+with those of
+.IR package ,
+an archive or the name of a package installed there.
+With
+.B -l
+it lists the names of those that have been modified or removed;
+without, it shows by
+.IR diff (1)
+how they differ from those in the archive
+.RB ( -b
+is given to
+.IR diff ).
+With
+.BR -p ,
+updates after the last full package are not looked at.
+.PP
+.I Wfind
+prints the packages in
+.B /install
+(or only the
+.IR packages )
+and those installed that have a file whose name ends in
+.IR file ,
+and the MD5 checksum it has in each and in the file system.
+.PP
+.I Install
+runs
+.I inst
+on each package in
+.I installdir
+(default
+.BR /install ),
+in which each product has a directory of packages named by their times,
+that is not yet installed in the host's directory
+.IR root ,
+and stops at one that fails.
+With
+.B -g
+it takes only those needed for
+.IR platform ,
+or the
+.IR packages .
+.SH FILES
+.TP
+.BI /wrap/ name / time
+what is known of a package installed, or at the start of its archive:
+.BR package ,
+.BR update ,
+.BR desc ,
+.BR proto ,
+.BR md5sum ,
+.B remove
+and
+.B notes
+.TP
+.B /mnt/wrap
+where an archive is mounted while it is read
 .SH EXAMPLES
 .PP
 Make an archive to establish a new base package for an Inferno distribution:
@@ -196,9 +327,19 @@ person doing the installation.
 .br
 .B /appl/cmd/install/inst.b
 .br
+.B /appl/cmd/install/install.b
+.br
 .B /appl/cmd/install/proto.b
+.br
+.B /appl/cmd/install/wdiff.b
+.br
+.B /appl/cmd/install/wfind.b
 .br
 .B /appl/cmd/install/wrap.b
 .SH "SEE ALSO"
-.IR archfs (4)
+.IR archfs (4),
+.IR mkfs (8)
+.SH DIAGNOSTICS
+Each fails with a status that is not empty if it could not do all it was asked;
+a file left as it is because it was changed locally is no failure.
 

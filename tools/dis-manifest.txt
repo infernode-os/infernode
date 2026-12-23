@@ -246,7 +246,6 @@ dis/i420.dis
 dis/import.dis
 dis/install/applylog.dis
 dis/install/arch.dis
-dis/install/archfs.dis
 dis/install/ckproto.dis
 dis/install/create.dis
 dis/install/eproto.dis

@@ -333,6 +333,7 @@ What broke, 2026-12-23 (4 cores, `emu -c1`), and what was done:
 | the link: a byte changed, cut, the far machine killed | told in 1 to 4 s, in words that said nothing | the agent or its link has gone |
 | the far machine gone without a word | never noticed (25 minutes and waiting) | 13.5 minutes (`mount` asks for keepalive); a call in progress ends at its own ten |
 | machines sharing one lent agent | 16 at once: 40 answers/s, none another's | |
+| conversations, one after another | the heap: a closed session was only marked, its text and log kept (2.5 MB a minute under the soak, 30K a conversation) | level at 3.2 MB |
 | one conversation, message after message | 750: 150 ms each; 66K crossed for each 1K answer | about 10K |
 
 With real models (`agentcampaign.py claude`, both ends):

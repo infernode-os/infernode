@@ -2604,7 +2604,22 @@ closesession(s: ref Session)
 		tell(s, "closed");
 	s.closed = 1;
 	s.holder = -1;
+	# Out of the list, a new one, as the navigator reads it: it was only
+	# marked, and its text and log were kept for as long as this ran.
+	rest: list of ref Session;
+	for(l := sessions; l != nil; l = tl l)
+		if(hd l != s)
+			rest = hd l :: rest;
+	open: list of ref Session;
+	for(; rest != nil; rest = tl rest)
+		open = hd rest :: open;
+	sessions = open;
 	vers++;
+	# nobody finds it now to answer who waits on it
+	s.busy = 0;
+	wake(s, Qtext);
+	wake(s, Qlog);
+	wake(s, Qapprove);
 }
 
 # The longest a session's brief may grow, in bytes: it is put in the
@@ -2612,7 +2627,8 @@ closesession(s: ref Session)
 MAXBRIEF: con 16*1024;
 
 # Through the client view only cancel, close and hold (closed when the
-# client goes), what one agent may do to another it was given.  The rest is the operator's.
+# client goes), what one agent may do to another it was given.  The rest
+# is the operator's.
 CLIENTCTL: con "cancel close hold";
 
 ctl(s: ref Session, line: string, fid: int, op: int): string

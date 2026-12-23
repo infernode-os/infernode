@@ -426,6 +426,7 @@ TARG=\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
 	hotpatch_test.dis\
+	vac_hostile_test.dis\
 	venti_verify_test.dis\
 	distmod.dis\
 	distview.dis\
@@ -751,6 +752,7 @@ SYSMODULES=\
 	csv.m\
 	rfc822.m\
 	man.m\
+	vac.m\
 
 DISBIN=$ROOT/dis/tests
 

@@ -355,6 +355,11 @@ Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of
 			sys->werrstr("venti: block is not that block: " + score.text());
 			return nil;
 		}
+		# the caller's buffer is as large as it asked for
+		if(len m.data > maxn){
+			sys->werrstr(sys->sprint("venti: block of %d bytes, asked for %d: %s", len m.data, maxn, score.text()));
+			return nil;
+		}
 		return m.data;
 	}
 	return nil;
@@ -743,7 +748,7 @@ g48(f: array of byte, i: int): big
 {
 	b1 := (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
 	b0 := (int f[i+4] << 8) | int f[i+5];
-	return (big b1 << 16) | big b0;
+	return ((big b1 & 16rffffffff) << 16) | big b0;
 }
 
 p16(d: array of byte, i: int, v: int): int

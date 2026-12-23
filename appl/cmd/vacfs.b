@@ -88,7 +88,7 @@ childput(qid: int, name: string): int
 		}
 	if(qd == nil) {
 		qd = ref Qdir(qid, nil);
-		qids[qid % len qids] = qd::nil;
+		qids[qid % len qids] = qd::qids[qid % len qids];
 	}
 	qd.cqids = (name, ++lastqid)::qd.cqids;
 	return lastqid;
@@ -141,7 +141,7 @@ walk(ed: ref Elem.Dir, name: string): (ref Elem, string)
 			if(ok != 0)
 				return (nil, "bad score: "+name);
 
-			(vd, de, err) := vac->vdroot(session, score);
+			(vd, de, err) := openroot(score);
 			if(err != nil)
 				return (nil, err);
 
@@ -268,7 +268,7 @@ init(nil: ref Draw->Context, args: list of string)
 		de.emode = Sys->DMDIR|8r755;
 		red = ref Elem.Dir(rqid, de, big 0, nil, rqid, 0, 0, nil);
 	} else {
-		(vd, de, err) := vac->vdroot(session, *score);
+		(vd, de, err) := openroot(*score);
 		if(err != nil)
 			fail(err);
 		rqid = ++lastqid;
@@ -308,9 +308,9 @@ init(nil: ref Draw->Context, args: list of string)
 			ef := getfile(int c.path);
 			n := m.count;
 			a := array[n] of byte;
-			have := ef.vf.pread(a, n, m.offset);
+			(have, rerr) := readfile(ef, a, m.offset);
 			if(have < 0) {
-				ss.reply(ref Rmsg.Error(m.tag, sprint("%r")));
+				ss.reply(ref Rmsg.Error(m.tag, rerr));
 				break;
 			}
 			ss.reply(ref Rmsg.Read(m.tag, a[:have]));
@@ -353,91 +353,127 @@ canopen(m: ref Tmsg.Open): (ref Fid, int, ref Sys->Dir, string)
 	return (c, mode, f, err);
 }
 
+# What an archive holds is whatever its maker put there.  A block that is not
+# what its place calls for is an error to who asked, and the server goes on: an
+# exception here ended the process that answers, with the mount still there,
+# and every request after waited for ever.
+openroot(score: Score): (ref Vacdir, ref Direntry, string)
+{
+	{
+		return vac->vdroot(session, score);
+	} exception e {
+	"*" =>
+		return (nil, nil, "bad archive: "+e);
+	}
+}
+
+readfile(ef: ref Elem.File, a: array of byte, offset: big): (int, string)
+{
+	{
+		have := ef.vf.pread(a, len a, offset);
+		if(have < 0)
+			return (have, sprint("%r"));
+		return (have, nil);
+	} exception e {
+	"*" =>
+		return (-1, "bad archive: "+e);
+	}
+}
+
 navigator(c: chan of ref Navop)
 {
-loop:
 	for(;;) {
 		navop := <- c;
-		if(dflag) say(sprint("have navop, path=%bd", navop.path));
-		pick n := navop {
-		Stat =>
-			if(dflag) say(sprint("have stat"));
-			n.reply <-= (get(int n.path).stat(), nil);
+		{
+			navigate(navop);
+		} exception e {
+		"*" =>
+			navop.reply <-= (nil, "bad archive: "+e);
+		}
+	}
+}
 
-		Walk =>
-			if(dflag) say(sprint("have walk, name=%q", n.name));
-			ed := getdir(int n.path);
-			(ne, err) := walk(ed, n.name);
-			if(err != nil) {
-				n.reply <-= (nil, err);
+navigate(navop: ref Navop)
+{
+	if(dflag) say(sprint("have navop, path=%bd", navop.path));
+	pick n := navop {
+	Stat =>
+		if(dflag) say(sprint("have stat"));
+		n.reply <-= (get(int n.path).stat(), nil);
+
+	Walk =>
+		if(dflag) say(sprint("have walk, name=%q", n.name));
+		ed := getdir(int n.path);
+		(ne, err) := walk(ed, n.name);
+		if(err != nil) {
+			n.reply <-= (nil, err);
+			break;
+		}
+		n.reply <-= (ne.stat(), nil);
+
+	Readdir =>
+		if(dflag) say(sprint("have readdir path=%bd offset=%d count=%d", n.path, n.offset, n.count));
+		if(n.path == big 0) {
+			n.reply <-= (nil, nil);
+			break;
+		}
+		ed := getdir(int n.path);
+		# ed.prev[0:ed.nprev] are the entries at ed.offset on, already
+		# read from the directory, which is positioned after them.
+		# A request is answered from them first: styxservers asks
+		# again for an entry that did not fit its last reply, and only
+		# entries newly read were answered, so the one at each
+		# reply's end was lost ("ls" of a large directory missed one
+		# entry in every message).
+		if(n.offset == 0 || n.offset < ed.offset) {
+			ed.vd.rewind();
+			ed.offset = 0;
+			ed.nprev = 0;
+			ed.prev = array[0] of ref Sys->Dir;
+		}
+		want := n.offset+n.count;
+		err := 0;
+		while(ed.offset+ed.nprev < want) {
+			(ok, de) := ed.vd.readdir();
+			if(ok < 0) {
+				say(sprint("readdir error: %r"));
+				n.reply <-= (nil, sprint("reading directory: %r"));
+				err = 1;
 				break;
 			}
-			n.reply <-= (ne.stat(), nil);
-
-		Readdir =>
-			if(dflag) say(sprint("have readdir path=%bd offset=%d count=%d", n.path, n.offset, n.count));
-			if(n.path == big 0) {
-				n.reply <-= (nil, nil);
+			if(de == nil)
 				break;
-			}
-			ed := getdir(int n.path);
-			# ed.prev[0:ed.nprev] are the entries at ed.offset on, already
-			# read from the directory, which is positioned after them.
-			# A request is answered from them first: styxservers asks
-			# again for an entry that did not fit its last reply, and only
-			# entries newly read were answered, so the one at each
-			# reply's end was lost ("ls" of a large directory missed one
-			# entry in every message).
-			if(n.offset == 0 || n.offset < ed.offset) {
-				ed.vd.rewind();
-				ed.offset = 0;
-				ed.nprev = 0;
-				ed.prev = array[0] of ref Sys->Dir;
-			}
-			want := n.offset+n.count;
-			err := 0;
-			while(ed.offset+ed.nprev < want) {
-				(ok, de) := ed.vd.readdir();
-				if(ok < 0) {
-					say(sprint("readdir error: %r"));
-					n.reply <-= (nil, sprint("reading directory: %r"));
+			ne := childget(ed.qid, de.elem);
+			if(ne == nil) {
+				nqid := childput(ed.qid, de.elem);
+				ne = Elem.new(nqid, ed.vd, de, ed.qid);
+				if(ne == nil) {
+					n.reply <-= (nil, sprint("%r"));
 					err = 1;
 					break;
 				}
-				if(de == nil)
-					break;
-				ne := childget(ed.qid, de.elem);
-				if(ne == nil) {
-					nqid := childput(ed.qid, de.elem);
-					ne = Elem.new(nqid, ed.vd, de, ed.qid);
-					if(ne == nil) {
-						n.reply <-= (nil, sprint("%r"));
-						err = 1;
-						break;
-					}
-					set(ne);
-				}
-				if(ed.nprev == len ed.prev) {
-					np := array[2*ed.nprev+16] of ref Sys->Dir;
-					np[0:] = ed.prev[0:ed.nprev];
-					ed.prev = np;
-				}
-				ed.prev[ed.nprev++] = ne.stat();
+				set(ne);
 			}
-			if(err)
-				continue loop;
-			# those before the offset are not asked for again
-			if((k := n.offset-ed.offset) > 0) {
-				if(k > ed.nprev)
-					k = ed.nprev;
-				ed.prev = ed.prev[k:];
-				ed.nprev -= k;
-				ed.offset += k;
+			if(ed.nprev == len ed.prev) {
+				np := array[2*ed.nprev+16] of ref Sys->Dir;
+				np[0:] = ed.prev[0:ed.nprev];
+				ed.prev = np;
 			}
-			for(i := 0; i < ed.nprev && i < n.count; i++)
-				n.reply <-= (ed.prev[i], nil);
-			n.reply <-= (nil, nil);
+			ed.prev[ed.nprev++] = ne.stat();
 		}
+		if(err)
+			return;
+		# those before the offset are not asked for again
+		if((k := n.offset-ed.offset) > 0) {
+			if(k > ed.nprev)
+				k = ed.nprev;
+			ed.prev = ed.prev[k:];
+			ed.nprev -= k;
+			ed.offset += k;
+		}
+		for(i := 0; i < ed.nprev && i < n.count; i++)
+			n.reply <-= (ed.prev[i], nil);
+		n.reply <-= (nil, nil);
 	}
 }
 

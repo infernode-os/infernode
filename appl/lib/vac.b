@@ -532,6 +532,12 @@ Source.get(s: self ref Source, i: big, d: array of byte): int
 
 	npp := s.e.psize/Scoresize;	# scores per pointer block
 	np := power(npp, s.e.depth-1);	# blocks referenced by score at this depth
+	# a size larger than the depth holds: the one block of depth 0 was
+	# every block of it, and a name looked for in 2^48 bytes of them
+	if(i < big 0 || s.e.depth == 0 && i > big 0 || s.e.depth > 0 && i/np >= big npp) {
+		sys->werrstr("bad archive: block outside its file");
+		return -1;
+	}
 	for(depth := s.e.depth; depth >= 0; depth--) {
 		dtype := Pointertype0+depth-1;
 		if(depth == 0) {
@@ -597,6 +603,10 @@ Vacfile.pread(v: self ref Vacfile, d: array of byte, n: int, offset: big): int
 if(dflag) say(sprint("vf.preadn, len d %d, n %d, offset %bd", len d, n, offset));
 	if(n > len d)
 		n = len d;
+	if(offset < big 0) {
+		sys->werrstr("negative offset");
+		return -1;
+	}
 	buf := array[dsize] of byte;
 	got := 0;
 	while(got < n) {
@@ -641,6 +651,10 @@ mecmp(d: array of byte, i: int, elem: string, fromfossil: int): (int, int)
 	if(me == nil)
 		return (0, 1);
 	o := me.offset+6;
+	if(o+BIT16SZ > len d) {
+		sys->werrstr("bad elem in direntry");
+		return (0, 1);
+	}
 	n := g16(d, o);
 	o += BIT16SZ;
 	if(o+n > len d) {
@@ -700,6 +714,10 @@ Vacdir.walk(v: self ref Vacdir, elem: string): ref Direntry
 vfreadentry(vf: ref Vacfile, entry: int): ref Entry
 {
 if(dflag) say(sprint("vfreadentry: reading entry=%d", entry));
+	if(entry < 0) {
+		sys->werrstr("bad archive, negative entry");
+		return nil;
+	}
 	ebuf := array[Entrysize] of byte;
 	n := vf.pread(ebuf, len ebuf, big entry*big Entrysize);
 	if(n < 0)
@@ -826,7 +844,7 @@ vdroot(session: ref Session, score: Venti->Score): (ref Vacdir, ref Direntry, st
 	if(d == nil)
 		return (nil, nil, sprint("reading rootdir score: %r"));
 	if(len d != 3*Entrysize) {
-		if(len d % Entrysize != 0 && len d == 2*Entrysize != 0)	# what's in the second 40 bytes?  looks like 2nd 20 bytes of it is zero score
+		if(len d < Entrysize || len d % Entrysize != 0)	# what's in the second 40 bytes?  looks like 2nd 20 bytes of it is zero score
 			return (nil, nil, sprint("bad fossil rootdir, have %d bytes, need %d or %d", len d, Entrysize, 2*Entrysize));
 		e := Entry.unpack(d[:Entrysize]);
 		if(e == nil)
@@ -843,8 +861,13 @@ vdroot(session: ref Session, score: Venti->Score): (ref Vacdir, ref Direntry, st
 		e[j] = Entry.unpack(d[i:i+Entrysize]);
 		if(e[j] == nil)
 			return (nil, nil, sprint("reading root entry %d: %r", j));
+		# one not active has had none of its sizes looked at
+		if((e[j].flags & venti->Entryactive) == 0)
+			return (nil, nil, sprint("root entry %d is not active", j));
 		j++;
 	}
+	if(j != len e)
+		return (nil, nil, sprint("bad vac root directory, %d entries, need %d", j, len e));
 if(dflag) say("top entries unpacked");
 
 	mroot := Vacdir.mk(nil, Source.new(session, e[2]));

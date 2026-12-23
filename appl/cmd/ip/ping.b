@@ -104,11 +104,13 @@ init(nil: ref Draw->Context, args: list of string)
 			addresses = 1;
 		'q' =>
 			quiet = 1;
+		* =>
+			arg->usage();
 		}
 	if(msglen < 32)
 		msglen = 64;
-	if(msglen >= 65*1024)
-		msglen = 65*1024-1;
+	if(msglen > 65535)	# all an IP packet's length can say
+		msglen = 65535;
 	if(interval <= 0)
 		interval = Interval;
 
@@ -199,7 +201,7 @@ clean(l: list of ref Req, ip: ref Icmp): list of ref Req
 	left: list of ref Req;
 	for(; l != nil; l = tl l){
 		r := hd l;
-		if(ip.seq == r.seq){
+		if(ip.seq == (r.seq & 16rFFFF) && !r.replied){	# a reply may come twice
 			r.rtt = ip.time-r.time;
 			r.ttl = ip.ttl;
 			reply(r, ip);
@@ -290,6 +292,13 @@ reply(r: ref Req, ic: ref Icmp)
 	r.replied = 1;	# TO DO: duplicates might be interesting
 }
 
+average(): big
+{
+	if(rcvdmsgs == 0)
+		return big 0;
+	return sum/big rcvdmsgs;
+}
+
 lost(r: ref Req, ic: ref Icmp)
 {
 	if(!quiet){
@@ -297,11 +306,11 @@ lost(r: ref Req, ic: ref Icmp)
 			sys->print("lost %ud: %s->%s avg rtt %bd µs\n",
 				r.seq-firstseq,
 				ic.src.text(), ic.dst.text(),
-				sum/big rcvdmsgs);
+				average());
 		else
 			sys->print("lost %ud: avg rtt %bd µs\n",
 				r.seq-firstseq,
-				sum/big rcvdmsgs);
+				average());
 	}
 	lostmsgs++;
 }

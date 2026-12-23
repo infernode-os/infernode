@@ -811,6 +811,7 @@ dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
+dis/tests/dossrv_test.dis
 dis/tests/docprobe.dis
 dis/tests/draw_release_test.dis
 dis/tests/subfont_free_test.dis

@@ -184,11 +184,13 @@ Ihdrsize:	con Indexscoresize+1+6;	# scoresize+typesize+addrsize
 Iverify:	con 128;	# check the half scores of the last n entries in the index file against the data file
 Ichunksize:	con ((128*1024)/Ihdrsize)*Ihdrsize;	# chunk in bytes of index entries to read at a time
 Nqueuechunks:	con 32;		# queue n Ichunksize blocks when reading index at startup
-Dhdrmagic:	con big 16r2f9d81e5;
-Fhdrmagic:	con big 16r78c66a15;
+# new magics with SHA-384 scores: a store of the SHA-1 format is
+# refused at start, never read as this one
+Dhdrmagic:	con big 16r2f9d8384;
+Fhdrmagic:	con big 16r78c66384;
 Dhdrsize:	con 4+Scoresize+1+2+4;	# magic+score+type+size+conntime
 Fhdrsize:	con 4+1+2;	# magic+count+size
-Fbhdrsize:	con 20+1+2+4;	# score+type+size+conntime
+Fbhdrsize:	con Scoresize+1+2+4;	# score+type+size+conntime
 Maxreaders:	con 32;
 Maxclients:	con 64;
 Maxpendingwrites: con 1024;
@@ -212,7 +214,7 @@ indexfile := "index";
 datafile := "data";
 statsdir := "/chan/";
 statsfile := "ventisrvstats";
-debug, Cflag, cflag, qflag, verbose: int;
+debug, Cflag, cflag, qflag, verbose, bflag: int;
 verifyoffset := big -1;
 raddrs, waddrs: list of string;
 
@@ -260,7 +262,7 @@ init(nil: ref Draw->Context, args: list of string)
 	venti->init();
 
 	arg->init(args);
-	arg->setusage(arg->progname()+ " [-DcCqv] [-I indexoffset] [-i index] [-d data] [-s statsfile] [-r addr] [-w addr] maxdatasize meanblocksize");
+	arg->setusage(arg->progname()+ " [-DbcCqv] [-I indexoffset] [-i index] [-d data] [-s statsfile] [-r addr] [-w addr] maxdatasize meanblocksize");
 	while((c := arg->opt()) != 0)
 		case c {
 		'D' =>	debug++;
@@ -271,6 +273,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'd' =>	datafile = arg->earg();
 		'i' =>	indexfile = arg->earg();
 		'q' =>	qflag++;
+		'b' =>	bflag++;
 			verbose++;
 		'v' =>	verbose++;
 		's' =>	(statsdir, statsfile) = str->splitstrr(arg->earg(), "/");
@@ -365,7 +368,16 @@ init(nil: ref Draw->Context, args: list of string)
 	conns = announce(raddrs, 1, conns);
 	conns = announce(waddrs, 0, conns);
 	config();
+	if(bflag)
+		sys->pctl(Sys->NEWPGRP, nil);	# a daemon from here: not its caller's group
 	listen(conns);
+	if(bflag) {
+		# ready: announced and the index read.  The caller goes on
+		# now, knowing a dial will be answered; nothing waits by
+		# trying again
+		spawn main();
+		return;
+	}
 	main();
 }
 
@@ -1115,7 +1127,7 @@ main()
 				continue;
 			}
 
-			score := Score(sha1(tmsg.data));
+			score := Score(blockhash(tmsg.data));
 
 			if(score.eq(zeroscore)) {
 				c.respc<- = ref Vmsg.Rwrite(0, tmsg.tid, score);
@@ -1189,14 +1201,14 @@ compatible(s: string): int
 	if(s == nil)
 		return 0;
 	for(l := sys->tokenize(s[:len s-1], ":").t1; l != nil; l = tl l)
-		if(hd l == "02")
+		if(hd l == "384")
 			return 1;
 	return 0;
 }
 
 handshake(fd: ref Sys->FD): string
 {
-	if(sys->fprint(fd, "venti-02-ventisrv\n") < 0)
+	if(sys->fprint(fd, "venti-384-ventisrv\n") < 0)
 		return sprint("writing version: %r");
 
 	d := readline(fd);
@@ -1367,7 +1379,7 @@ offsetread(offset: big): (array of ref Dhdr, int, big, string)
 		if(Dhdrsize+dhdr.size > len d)
 			return (nil, 0, big 0, "dheader points outside data file");
 
-		score := Score(sha1(d[Dhdrsize:Dhdrsize+dhdr.size]));
+		score := Score(blockhash(d[Dhdrsize:Dhdrsize+dhdr.size]));
 		if(!score.eq(dhdr.score))
 			return (nil, 0, big 0, sprint("dheader score (%s) does not match actual score (%s) at offset=%bd",
 				dhdr.score.text(), score.text(), offset));
@@ -1395,7 +1407,7 @@ offsetread(offset: big): (array of ref Dhdr, int, big, string)
 		for(i := 0; i < len fhdr.blocks; i++) {
 			dhdr := fhdr.blocks[i];
 			off := o[i];
-			score := Score(sha1(dst[off:off+dhdr.size]));
+			score := Score(blockhash(dst[off:off+dhdr.size]));
 			if(!score.eq(dhdr.score))
 				return (nil, 0, big 0, sprint("fheader score (%s, i=%d) does not match actual score (%s) at offset=%bd",
 					dhdr.score.text(), i, score.text(), offset));
@@ -1440,7 +1452,7 @@ if(debug) say(sprint("blockread offset=%bd", offset));
 				return (0, nil, sprint("reading block at offset=%bd: %r", offset));
 			d = newd;
 		}
-		ds := Score(sha1(d[:dh.size]));
+		ds := Score(blockhash(d[:dh.size]));
 		if(!dh.score.eq(ds))
 			return (0, nil, sprint("mismatching score for block at offset=%bd: header=%s data=%s", offset, dh.score.text(), ds.text()));
 	}
@@ -1580,10 +1592,10 @@ Chain.mk(): ref Chain
 	return ref Chain(array[chainblocks*membytes] of byte, 0, nil);
 }
 
-sha1(a: array of byte): array of byte
+blockhash(a: array of byte): array of byte
 {
-	r := array[kr->SHA1dlen] of byte;
-	kr->sha1(a, len a, r, nil);
+	r := array[kr->SHA384dlen] of byte;
+	kr->sha384(a, len a, r, nil);
 	return r;
 }
 

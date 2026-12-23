@@ -386,8 +386,13 @@ Styxserver.read(srv: self ref Styxserver, m: ref Tmsg.Read): ref Fid
 		index = 0;
 	}
 	p := 0;
+	err = nil;	# canread's, nil here; now the navigator's
 Dread:
-	while((d := srv.t.readdir(c.path, index, (count+DIRREADSIZE-1)/DIRREADSIZE)) != nil && (nd := len d) > 0){
+	for(;;){
+		d: array of ref Sys->Dir;
+		(d, err) = srv.t.readdir(c.path, index, (count+DIRREADSIZE-1)/DIRREADSIZE);
+		if(d == nil || (nd := len d) == 0)
+			break;
 		for(i := 0; i < nd; i++) {
 			size := styx->packdirsize(*d[i]);
 			offset += size;
@@ -403,8 +408,16 @@ Dread:
 			a[p:] = de;
 			p += size;
 		}
+		if(err != nil)
+			break;
 	}
 	c.doffset = (offset, index);
+	# entries read before an error are given; the error is the
+	# answer when there are none, so the listing fails, never ends
+	if(p == 0 && err != nil){
+		srv.reply(ref Rmsg.Error(m.tag, err));
+		return c;
+	}
 	srv.reply(ref Rmsg.Read(m.tag, a[0:p]));
 	return c;
 }
@@ -660,7 +673,11 @@ Navigator.walk(t: self ref Navigator, q: big, name: string): (ref Sys->Dir, stri
 	return <-t.reply;
 }
 
-Navigator.readdir(t: self ref Navigator, q: big, offset, count: int): array of ref Sys->Dir
+# The navigator answers each entry, then (nil, nil) at the end or
+# (nil, why) when it could not go on.  The error was dropped, so a
+# directory that could not be read (a server gone, a block refused)
+# was listed as empty, or as cut short, with nothing said.
+Navigator.readdir(t: self ref Navigator, q: big, offset, count: int): (array of ref Sys->Dir, string)
 {
 	a := array[count] of ref Sys->Dir;
 	# a nil entry ends the listing. Many a server answers one for an
@@ -672,12 +689,19 @@ Navigator.readdir(t: self ref Navigator, q: big, offset, count: int): array of r
 	reply := chan[count+4] of (ref Sys->Dir, string);
 	t.c <-= ref Navop.Readdir(reply, q, offset, count);
 	i := 0;
-	while((d := (<-reply).t0) != nil)
+	err: string;
+	for(;;) {
+		(d, e) := <-reply;
+		if(d == nil) {
+			err = e;
+			break;
+		}
 		if(i < count)
 			a[i++] = d;
+	}
 	if(i == 0)
-		return nil;
-	return a[0:i];
+		return (nil, err);
+	return (a[0:i], err);
 }
 
 openmode(o: int): int

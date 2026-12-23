@@ -859,6 +859,10 @@ dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
 dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
+dis/tests/hotpatch_test.dis
+dis/tests/venti_verify_test.dis
+dis/tests/distmod.dis
+dis/tests/distview.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
@@ -891,6 +895,7 @@ dis/tests/kill_escape_test.dis
 dis/tests/jit_small_helper.dis
 dis/tests/jit_small_test.dis
 dis/tests/jit_callresched_test.dis
+dis/tests/sh_rescue_test.dis
 dis/tests/shift_count_test.dis
 dis/tests/jit_unload_helper.dis
 dis/tests/keyring_degenerate_test.dis

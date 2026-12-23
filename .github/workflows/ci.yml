@@ -983,7 +983,7 @@ jobs:
               cs_cancel_test registry_test secstore_cmd_test logon_unlock_test sntp_test
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
-              cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
+              cnsa_auth_test ed25519_test mail9p_send_test sendmail_test visionfs_test file2chan_close_test
               websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
@@ -1025,6 +1025,7 @@ jobs:
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
+              hotpatch_test venti_roundtrip_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
               dp9ik_core_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above

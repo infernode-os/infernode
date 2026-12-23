@@ -198,7 +198,8 @@ enrolling — unplug any other security keys first, or enrollment fails (see bel
 You are prompted for:
 
 1. **`secstore password:`** — your normal login/secstore password.
-2. **`recovery passphrase:`** — the anti-lockout passphrase (store it in your vault).
+2. **`recovery passphrase:`** — the anti-lockout passphrase (store it in your vault),
+   asked for twice. Nothing you type at any of these prompts is shown.
 3. **`FIDO2 PIN (UV / AAL3; blank = touch-only):`**
    - Enter your **FIDO2 PIN** → **UV/AAL3** account (login will require the PIN).
    - Leave **blank** → **touch-only** account (login requires only a touch).

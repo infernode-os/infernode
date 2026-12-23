@@ -234,7 +234,7 @@ offline(): int
 rec(line: string): (int, string, string, string, int)
 {
 	(n, toks) := sys->tokenize(line, " ");
-	if(n < 5 || string int hd toks != hd toks || len hd tl tl tl tl toks != 64)
+	if(n < 5 || string int hd toks != hd toks || len hd tl tl tl tl toks != 2*Auditchain->HASHLEN)
 		return (0, "", "", "", 0);
 	msg := "";
 	for(m := tl tl tl tl tl toks; m != nil; m = tl m) {

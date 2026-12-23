@@ -19,7 +19,7 @@ BIT48SZ:        con 6;
 BIT64SZ:	con 8;
 
 Rootnamelen:	con 128;
-Rootversion:	con 2;
+Rootversion:	con 3;
 Direntrymagic:	con 16r1c4d9072;
 Metablockmagic:	con 16r5656fc79;
 Maxstringsize: con 1000;
@@ -589,20 +589,36 @@ Vacfile.read(v: self ref Vacfile, d: array of byte, n: int): int
 
 Vacfile.pread(v: self ref Vacfile, d: array of byte, n: int, offset: big): int
 {
+	# n bytes, or to the end of the file: as many blocks as that takes.
+	# One block at most was answered, so a reader that reads a file in
+	# one read (the module loader: every module over a block) was given
+	# part of it and failed.
 	dsize := v.s.dsize;
 if(dflag) say(sprint("vf.preadn, len d %d, n %d, offset %bd", len d, n, offset));
-	have := v.s.get(big (offset/big dsize), buf := array[dsize] of byte);
-	if(have <= 0)
-		return have;
-if(dflag) say(sprint("vacfile.pread: have=%d dsize=%d", have, dsize));
-	o := int (offset % big dsize);
-	have -= o;
-	if(have > n)
-		have = n;
-	if(have <= 0)
-		return 0;
-	d[:] = buf[o:o+have];
-	return have;
+	if(n > len d)
+		n = len d;
+	buf := array[dsize] of byte;
+	got := 0;
+	while(got < n) {
+		off := offset+big got;
+		blen := v.s.get(off/big dsize, buf);	# its bytes: dsize but in the last block
+		if(blen < 0) {
+			if(got > 0)
+				break;
+			return -1;
+		}
+		o := int (off % big dsize);
+		have := blen-o;
+		if(have <= 0)
+			break;		# the end of the file
+		if(have > n-got)
+			have = n-got;
+		d[got:] = buf[o:o+have];
+		got += have;
+		if(blen < dsize)
+			break;		# the file's last block
+	}
+	return got;
 }
 
 

@@ -9,6 +9,13 @@ sum, md5sum, sha1sum \- calculate file's checksum
 [
 .I file " ..."
 ]
+.PP
+.B sha1sum
+[
+.BI -2 " bits"
+] [
+.I file " ..."
+]
 .SH DESCRIPTION
 .I Sum
 prints the 32-bit checksum (actually a CRC), length in bytes, and name of each
@@ -34,6 +41,14 @@ one per line.
 If no files are given,
 .I sha1sum
 reads the standard input.
+With
+.BR -2 ,
+as in Plan 9, it uses SHA-2 of that many
+.IR bits ,
+224, 256, 384 or 512, instead of SHA1.
+SHA1 is no defence against someone who chooses the file:
+where that matters use
+.BR "-2 384" .
 .SH SOURCE
 .B /appl/cmd/sum.b
 .br

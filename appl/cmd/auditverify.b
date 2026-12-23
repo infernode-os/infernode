@@ -107,7 +107,8 @@ init(nil: ref Draw->Context, args: list of string)
 		anchorhash = hd toks;
 		anchorseq = int hd tl toks;
 		# a number, not whatever digits a word begins with
-		if(len anchorhash != 2*Auditchain->HASHLEN || anchorseq < 0 ||
+		if(len anchorhash != 2*Auditchain->HASHLEN &&
+		   len anchorhash != 2*Auditchain->HASHLEN1 || anchorseq < 0 ||
 		   string anchorseq != hd tl toks)
 			fail("cannot parse anchor " + anchorfile);
 	}
@@ -118,7 +119,7 @@ init(nil: ref Draw->Context, args: list of string)
 	else
 		data = readfile(hd args);
 
-	(ok, nrec, ncheck, nsig, msg) := verifychain(data, pk, anchorhash, anchorseq);
+	(ok, nrec, ncheck, nsig, signed, msg) := verifychain(data, pk, anchorhash, anchorseq);
 	if(!ok) {
 		sys->fprint(stderr, "auditverify: %s\n", msg);
 		raise "fail:verify";
@@ -126,20 +127,26 @@ init(nil: ref Draw->Context, args: list of string)
 	anchored := "";
 	if(anchorseq >= 0)
 		anchored = sys->sprint(", anchored at seq %d", anchorseq);
-	sys->print("ok: %d records, %d checkpoints, %d signatures verified%s\n",
-		nrec, ncheck, nsig, anchored);
+	sys->print("ok: %d records, %d checkpoints, %d signatures verified%s%s\n",
+		nrec, ncheck, nsig, signed, anchored);
 }
 
-verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: int): (int, int, int, int, string)
+verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: int): (int, int, int, int, string, string)
 {
-	prev := ac->genesis();
+	prev: array of byte;	# nil before the first record
 	nrec := 0;		# the highest sequence number so far
 	ncheck := 0;
 	nsig := 0;
+	signed := 0;		# the last record a signature covers,
+	signedat := "";		# and when, if that is signed too
 	nbreak := 0;
 	fault := "";		# the first break
 	# seq 0 anchors the empty chain: the head file reads "<genesis> 0".
-	anchored := anchorseq == 0 && anchorhash == ac->hex(prev);
+	anchored := 0;
+	if(anchorseq == 0) {
+		(origin, nil) := ac->follow(nil, anchorhash, nil);
+		anchored = anchorhash == ac->hex(origin);
+	}
 	(nil, lines) := sys->tokenize(data, "\n");
 	for(; lines != nil; lines = tl lines) {
 		(seqf, tf, source, event, hashf, recmsg, okp) := ac->parse(hd lines);
@@ -148,8 +155,9 @@ verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: in
 				fault = sys->sprint("malformed record after seq %d", nrec);
 			continue;
 		}
-		h := ac->extend(prev, array of byte ac->canon(seqf, tf, source, event, recmsg));
-		if(ac->hex(h) != hashf) {
+		h: array of byte;
+		(prev, h) = ac->follow(prev, hashf, array of byte ac->canon(seqf, tf, source, event, recmsg));
+		if(h == nil || ac->hex(h) != hashf) {
 			if(nbreak++ == 0)
 				fault = sys->sprint("broken at seq %d", seqf);
 		} else if(seqf != nrec + 1) {
@@ -162,11 +170,19 @@ verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: in
 		} else if(nbreak == 0 && event == "checkpoint") {
 			ncheck++;
 			(head, cseq, sig) := parsecheck(recmsg);
+			# in the second form, the server's own line exactly: a
+			# word beside those three was not looked at, and is not
+			# signed until the next checkpoint
+			if(len hashf != 2*Auditchain->HASHLEN1 && (source != "-" ||
+			   recmsg != sys->sprint("head=%s seq=%s sig=%s", head, cseq, sig) &&
+			   recmsg != sys->sprint("head=%s seq=%s", head, cseq)))
+				return (0, nrec, ncheck, nsig, "",
+					sys->sprint("malformed checkpoint at seq %d", seqf));
 			# the signed tip is the chain head just before this
 			# record, and the number it names is that record's:
 			# the number is signed too, and was not looked at
 			if(head != ac->hex(prev) || cseq != string (seqf - 1))
-				return (0, nrec, ncheck, nsig,
+				return (0, nrec, ncheck, nsig, "",
 					sys->sprint("checkpoint head mismatch at seq %d", seqf));
 			if(pk != nil) {
 				# With the public key in hand, signatures are mandatory:
@@ -174,9 +190,9 @@ verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: in
 				# cannot mint a signature, so tolerating unsigned
 				# checkpoints would hand the attacker a clean bypass.
 				if(sig == "")
-					return (0, nrec, ncheck, nsig,
+					return (0, nrec, ncheck, nsig, "",
 						sys->sprint("unsigned checkpoint at seq %d (signature required with -k)", seqf));
-				content := sys->sprint("audit-checkpoint %s %s", head, cseq);
+				content := ac->checkpoint(hashf, head, cseq, tf);
 				cb := array of byte content;
 				cert := kr->strtocert(string ac->unhex(sig));
 				# Re-hash with the algorithm named in the certificate so
@@ -184,9 +200,12 @@ verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: in
 				# legacy SHA-256 ones.
 				st := digestfor(cert, cb);
 				if(cert == nil || kr->verify(pk, cert, st) == 0)
-					return (0, nrec, ncheck, nsig,
+					return (0, nrec, ncheck, nsig, "",
 						sys->sprint("bad checkpoint signature at seq %d", seqf));
 				nsig++;
+				signed = seqf - 1;
+				if(len hashf != 2*Auditchain->HASHLEN1)
+					signedat = sys->sprint(" at %d", tf);
 			}
 		}
 		prev = ac->unhex(hashf);
@@ -194,23 +213,31 @@ verifychain(data: string, pk: ref Keyring->PK, anchorhash: string, anchorseq: in
 			nrec = seqf;
 		if(nbreak == 0 && seqf == anchorseq) {
 			if(hashf != anchorhash)
-				return (0, nrec, ncheck, nsig,
+				return (0, nrec, ncheck, nsig, "",
 					sys->sprint("anchor mismatch at seq %d (history rewritten)", seqf));
 			anchored = 1;
 		}
 	}
 	if(nbreak > 0)
-		return (0, nrec, ncheck, nsig,
+		return (0, nrec, ncheck, nsig, "",
 			sys->sprint("%s (breaks: %d; the file's last record is seq %d)", fault, nbreak, nrec));
 	if(anchorseq >= 0 && !anchored)
-		return (0, nrec, ncheck, nsig,
+		return (0, nrec, ncheck, nsig, "",
 			sys->sprint("chain does not reach anchor seq %d (truncated?)", anchorseq));
 	# Same reasoning as the unsigned-checkpoint rule: a rewrite that
 	# drops the checkpoint records entirely must not verify clean.
 	if(pk != nil && nsig == 0)
-		return (0, nrec, ncheck, nsig,
+		return (0, nrec, ncheck, nsig, "",
 			"no signed checkpoints (chain is not attributable to the audit key)");
-	return (1, nrec, ncheck, nsig, "");
+	# What follows the last signature is held by the chain alone, which
+	# anyone can extend: "ok" said nothing of it.
+	s := "";
+	if(nsig > 0) {
+		s = sys->sprint(", signed to seq %d%s", signed, signedat);
+		if(nrec > signed + 1)
+			s += sys->sprint(", %d after it not signed", nrec - signed - 1);
+	}
+	return (1, nrec, ncheck, nsig, s, "");
 }
 
 # Compute the verify-side digest using the hash named in the certificate.

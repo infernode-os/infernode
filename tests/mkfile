@@ -313,6 +313,7 @@ TARG=\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
 	slice_time_test.dis\
+	sh_rescue_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -425,6 +426,10 @@ TARG=\
 	tls_protocol_test.dis\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
+	hotpatch_test.dis\
+	venti_verify_test.dis\
+	distmod.dis\
+	distview.dis\
 	legacy_test.dis\
 	tlsgroup_test.dis\
 	tlssig_test.dis\
@@ -575,6 +580,7 @@ MODULES=\
 	$ROOT/appl/xenith/wind.m\
 	$ROOT/appl/xenith/xenith.m\
 	$ROOT/appl/cmd/auth/factotum/authio.m\
+	distmod.m\
 	$ROOT/appl/xenith/xfid.m
 
 SYSMODULES=\

@@ -88,7 +88,7 @@ Navigator: adt {
     walk:   fn(t: self ref Navigator, parent: big, name: string)
                : (ref Sys->Dir, string);
     readdir:fn(t: self ref Navigator, path: big,
-               offset, count: int): array of ref Sys->Dir;
+               offset, count: int): (array of ref Sys->Dir, string);
 };
 
 init:      fn(styx: Styx);
@@ -837,7 +837,10 @@ starting at entry
 .I offset
 for
 .I count
-entries.
+entries, and the error the navigator answered if it could not go on
+(nil at the end of the directory).
+A directory read that gets an error before any entry fails with it:
+a directory that cannot be read is not listed as empty.
 .SS Other functions
 The following functions provide some commonly used functionality:
 .TP 10

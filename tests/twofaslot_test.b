@@ -282,6 +282,114 @@ contains(s, sub: string): int
 }
 
 
+# 2fa(8)'s command reads the password, passphrase and PIN with the
+# console's echo off (they were shown as they were typed): it says so to
+# consctl, a file of the test's here, for each of them, and with no
+# consctl to say it to it asks for nothing.
+Command: module { init: fn(nil: ref Draw->Context, argv: list of string); };
+
+writefile(f, s: string): int
+{
+	fd := sys->create(f, Sys->OWRITE, 8r600);
+	b := array of byte s;
+	if(fd == nil || sys->write(fd, b, len b) != len b)
+		return -1;
+	return 0;
+}
+
+readfile(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[8192] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n < 0)
+		return nil;
+	return string buf[0:n];
+}
+
+disable2fa(d: string, consctl: int, done: chan of string)
+{
+	sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	# a line a read, as a console gives them
+	if(sys->bind("#s", "/chan", Sys->MREPL) < 0 || (io := sys->file2chan("/chan", "typed")) == nil){
+		done <-= sys->sprint("cannot make the typing: %r");
+		return;
+	}
+	quit := chan of int;
+	spawn typist(io, "pw\n" :: "recovery\n" :: "\n" :: nil, quit);
+	why := disable2fa1(d, consctl, sys->open("/chan/typed", Sys->OREAD));
+	quit <-= 1;
+	done <-= why;
+}
+
+typist(io: ref Sys->FileIO, lines: list of string, quit: chan of int)
+{
+	for(;;) alt {
+	<-quit =>
+		return;
+	(nil, nil, nil, rc) := <-io.read =>
+		if(rc == nil)
+			continue;
+		if(lines == nil){
+			rc <-= (nil, nil);
+			continue;
+		}
+		rc <-= (array of byte hd lines, nil);
+		lines = tl lines;
+	(nil, nil, nil, wc) := <-io.write =>
+		if(wc != nil)
+			wc <-= (0, "read only");
+	}
+}
+
+disable2fa1(d: string, consctl: int, in: ref Sys->FD): string
+{
+	out := sys->create(d + "/out", Sys->OWRITE, 8r600);
+	if(in == nil || out == nil || sys->dup(in.fd, 0) < 0 || sys->dup(out.fd, 1) < 0 || sys->dup(out.fd, 2) < 0 ||
+	   sys->bind(d + "/user", "/dev/user", Sys->MREPL) < 0){
+		return sys->sprint("cannot set up: %r");
+	}
+	if(consctl && sys->bind(d + "/consctl", "/dev/consctl", Sys->MREPL) < 0 ||
+	   !consctl && sys->bind(d + "/none", "/dev", Sys->MREPL) < 0){	# an empty /dev
+		return sys->sprint("cannot bind the console: %r");
+	}
+	c := load Command "/dis/2fa.dis";
+	if(c == nil){
+		return sys->sprint("cannot load 2fa: %r");
+	}
+	{
+		c->init(nil, "2fa" :: "disable" :: nil);
+	} exception e {
+	"fail:*" =>
+		return e;
+	}
+	return "returned";
+}
+
+testEchoOff(t: ref T)
+{
+	d := sys->sprint("/tmp/twofatest.%d", sys->pctl(0, nil));
+	dfd := sys->create(d, Sys->OREAD, Sys->DMDIR|8r700);
+	nfd := sys->create(d + "/none", Sys->OREAD, Sys->DMDIR|8r700);
+	if(dfd == nil || nfd == nil || writefile(d+"/consctl", "") < 0 ||
+	   writefile(d+"/user", TESTUSER) < 0)
+		t.fatal(sys->sprint("cannot make %s: %r", d));
+	dfd = nfd = nil;
+	done := chan of string;
+	spawn disable2fa(d, 1, done);
+	t.assertseq(<-done, "returned", "2fa disable, asked its three questions");
+	t.assertseq(readfile(d+"/consctl"), "rawonrawoff", "echo off for a question and on again");	# each opens it anew
+	t.assertseq(readfile(d+"/out"), "secstore password: \nrecovery passphrase (blank if the key is present): \n" +
+		"FIDO2 PIN (blank for touch-only): \n2fa disabled for "+TESTUSER+" (password-only)\n", "what it printed");
+	spawn disable2fa(d, 0, done);
+	t.assertseq(<-done, "fail:no input", "a console whose echo cannot be turned off");
+	for(l := "out" :: "consctl" :: "user" :: "none" :: nil; l != nil; l = tl l)
+		sys->remove(d + "/" + hd l);
+	sys->remove(d);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -310,6 +418,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("NoSilentDowngrade", testNoSilentDowngrade);
 	run("OldSlotMoved", testOldSlotMoved);
 	run("WriteslotsAdditive", testWriteslotsAdditive);
+	run("EchoOff", testEchoOff);
 
 	cleanslots();
 

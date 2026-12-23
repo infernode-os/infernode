@@ -26,8 +26,13 @@
 #   sessions  sixteen sessions of one harness at once each finish, with
 #             results of their own (the harness waited for itself once a
 #             few turns were running, and every session stopped for good)
+#   soak      half a minute of random work on a machine lent another's
+#             agent, the link cut now and then: every answer right (two
+#             sessions that asked the lent agent at once were each given
+#             the other's), nothing left on either
 #   churn     agents made, asked and closed leave no directories behind
-#             (some seventy each)
+#             (some seventy each), nor their model sessions (after 128 no
+#             program on the machine was given one; here the most is 8)
 #   badlink   a link that corrupts, is cut, or whose far machine dies is
 #             told to the waiting agent in seconds, as an error, and the
 #             agent's own machine goes on
@@ -59,10 +64,12 @@ run deadlock pingpong secs=60 how=ask
 run mesh mesh n=3 how=ask hops=6 secs=90
 run tree tree shapes=2x4
 run sessions sessions n=16 steps=2 secs=150
-run churn churn rounds=2 per=8
+run churn churn rounds=2 per=8 llm=8
+wait
+run soak soak secs=30 seed=7 cut=0.1 every=10
 wait
 bad=0
-for n in fidelity pingpong badlink deadlock mesh tree sessions churn; do
+for n in fidelity pingpong badlink deadlock mesh tree sessions churn soak; do
 	if [ "$(cat "$W/$n.rc")" = 0 ]; then
 		echo "PASS: $n"
 	else

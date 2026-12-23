@@ -216,7 +216,9 @@ the state
 and never waited for: it may be waiting for this one);
 one lent by the user
 .RB ( lend ,
-below) has its path and this server's session with it in place of the
+below) has its path and the reader's session with it
+.RB ( -
+for none yet) in place of the
 .IR spec .
 Write
 .BI close " id"
@@ -227,6 +229,9 @@ to have this server's harness told, in its sessions'
 when that agent's turn has ended, and
 .BI quiet " id"
 for not;
+.BI open " id"
+gives the writer's session a conversation of its own with a lent agent,
+if it has none;
 .BI late " id"
 is
 .B notify
@@ -253,8 +258,9 @@ of what
 and
 .B "listen tcp!*!9999 {export /n/client}"
 serve there; the mount is what authenticates each end to the other).
-It is given an id and counted as one made is, a session is opened on it,
-and calls of the
+It is given an id and counted as one made is;
+each session of this server's harness has a session of its own on it,
+closed with it or when the link goes; and calls of the
 .B agent
 tool reach it at
 .BI agents/ id\fR,
@@ -263,7 +269,7 @@ No path is granted, so nothing else can write to it.
 An operator's view is refused
 .RB ( approve
 is in it, with which its harness could be told to allow what it asks).
-A turn cancelled here cancels the lent agent's too; it is not closed by
+A turn cancelled here cancels the lent agent's turn for it too; it is not closed by
 an agent, but by
 .BI unlend " path" ,
 and it is listed no more when its machine is gone.

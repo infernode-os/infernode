@@ -2611,9 +2611,9 @@ closesession(s: ref Session)
 # system prompt whole, and what it takes the rest gives up.
 MAXBRIEF: con 16*1024;
 
-# Through the client view only cancel and close, what one agent may do
-# to another it was given.  The rest is the operator's.
-CLIENTCTL: con "cancel close";
+# Through the client view only cancel, close and hold (closed when the
+# client goes), what one agent may do to another it was given.  The rest is the operator's.
+CLIENTCTL: con "cancel close hold";
 
 ctl(s: ref Session, line: string, fid: int, op: int): string
 {

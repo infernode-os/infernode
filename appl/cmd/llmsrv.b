@@ -164,6 +164,7 @@ LlmSession: adt {
 
 	# Session lifecycle
 	closed:         int;
+	holder:         int;	# the fid that wrote hold to ctl, or -1
 	refs:           int;
 
 	toolserr:       string;  # why the last tools document was refused
@@ -452,6 +453,7 @@ newsession(): ref LlmSession
 		0,             # genpid
 		nil,           # pendingwrite
 		0,             # closed
+		-1,            # holder
 		1,             # refs (starts at 1)
 		"",            # toolserr
 		0              # compacting
@@ -505,6 +507,19 @@ closesession(sess: ref LlmSession)
 	sess.closed = 1;
 	cancelgeneration(sess);
 	freesession(sess.id);
+}
+
+# The descriptor a session is held by, closed: whose it was has gone, as
+# a program that is killed goes, saying nothing.  An agent is ended by
+# killing it, and each left its session here with its history: after 128
+# no program on the machine was given one.
+holdergone(fid: int)
+{
+	for(i := 0; i < nsessions; i++)
+		if(sessions[i].holder == fid) {
+			closesession(sessions[i]);
+			return;
+		}
 }
 
 # --- Model aliases ---
@@ -1166,6 +1181,10 @@ Serve:
 				"close" =>
 					closesession(sess);
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				"hold" =>
+					# as long as this descriptor is open
+					sess.holder = m.fid;
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				"cancel" =>
 					cerr := cancelgeneration(sess);
 					if(cerr != nil)
@@ -1204,6 +1223,7 @@ Serve:
 
 		Clunk =>
 			finalizewrite(srv, m.fid);
+			holdergone(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -1257,6 +1277,7 @@ reapstale(srv: ref Styxserver, fid: int)
 		# as a clunk commits a whole one: half a system prompt or
 		# history from a client that had gone.
 		c.data = nil;
+		holdergone(fid);
 		srv.delfid(c);
 	}
 }

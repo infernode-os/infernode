@@ -80,9 +80,10 @@ and each session's
 and
 .BR ctl ,
 whose writes are only
-.B cancel
+.BR cancel ,
+.B close
 and
-.BR close .
+.BR hold .
 .BR approve ,
 .B note
 and

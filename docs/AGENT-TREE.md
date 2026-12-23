@@ -117,7 +117,10 @@ through the operator view, the user's. The server heads them so.
   the message was staged with the agent's file changes (the overlay every
   writable grant has) and the peer never got it. Lent, no path is
   granted, the overlay is as it was, and the tool that talks to agents is
-  the only way to it. The mount authenticates the machines; what the
+  the only way to it. Each session here has a conversation of its own
+  there, held by a descriptor, so it ends with the session or the link:
+  one between them gave two sessions that asked at once each the other's
+  answer. The mount authenticates the machines; what the
   peer's harness lets a client do is its client view. What it says is
   another agent's word, framed so (`tests/host/agent_lend_test.sh`).
 - **An agent stops, and ends, with what it was made for.** The harness

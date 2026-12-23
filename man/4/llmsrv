@@ -253,6 +253,10 @@ then reads
 .B close
 stops it too and removes the session; a reader waiting gets the error
 .BR "session closed" .
+.B hold
+has the session closed when the descriptor it was written on is, so that
+it ends with its program however that ends; without it a session stays
+until it is closed.
 .BI autocompact " n"
 sets the size at which this session is compacted,
 .B 0

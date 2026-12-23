@@ -87,7 +87,7 @@ echo '@@ client ctl'
 echo maxsteps 3 > /n/agentc/\$id/ctl
 echo gate off > /n/agentc/\$id/ctl
 echo reset > /n/agentc/\$id/ctl
-echo hold > /n/agentc/\$id/ctl
+echo role meta > /n/agentc/\$id/ctl
 echo 'brief do anything' > /n/agentc/\$id/ctl
 cat /n/agentc/\$id/ctl
 echo cancel > /n/agentc/\$id/ctl && echo cancel taken

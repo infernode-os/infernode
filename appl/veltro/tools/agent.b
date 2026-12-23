@@ -212,8 +212,11 @@ new(spec: string): string
 session(id: string): (string, string)
 {
 	dir := AGENTS + "/" + id;
-	# one lent by the user has the conversation opened for it, its line's
-	# last field: the others its view lists are not this agent's
+	# with one lent by the user a session has a conversation of its own,
+	# opened for it, its line's last field: the others the agent's view
+	# lists are not this one's
+	if((err := writefile(AGENTS + "/ctl", "open " + id)) != nil)
+		return (nil, err);
 	(nil, lines) := sys->tokenize(readfile(AGENTS + "/ctl"), "\n");
 	for(; lines != nil; lines = tl lines) {
 		(n, f) := sys->tokenize(hd lines, " ");

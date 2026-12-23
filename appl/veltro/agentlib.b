@@ -186,8 +186,14 @@ createsession(): string
 	id := string buf[:n];
 	if(len id > 0 && id[len id - 1] == '\n')
 		id = id[:len id - 1];
+	# It lasts as long as this program, however that ends (llmsrv(4)).
+	hold := sys->open("/mnt/llm/" + id + "/ctl", Sys->OWRITE);
+	if(hold != nil && sys->fprint(hold, "hold") > 0)
+		held = (id, hold) :: held;
 	return id;
 }
+
+held: list of (string, ref Sys->FD);
 
 # Close an LLM session by writing "close" to its ctl file.
 # This decrements the server-side self-reference (refs 1→0), freeing the
@@ -204,6 +210,11 @@ closesession(id: string)
 	data := array of byte "close";
 	sys->write(fd, data, len data);
 	fd = nil;
+	rest: list of (string, ref Sys->FD);
+	for(; held != nil; held = tl held)
+		if((hd held).t0 != id)
+			rest = hd held :: rest;
+	held = rest;
 }
 
 # The prefill marker (e.g. "[Veltro]") the agent echoes at the start of each

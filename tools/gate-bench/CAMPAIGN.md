@@ -325,10 +325,11 @@ What broke, 2026-12-23 (4 cores, `emu -c1`), and what was done:
 | three, four, six machines that each *write* to all the others | bounded: 183, 316, 589 turns (a session takes one waiting message) | the same |
 | two agents that ask and wait | the third message: each waited for the other | a lent agent in a turn is not waited for |
 | a message's size | 32K began a turn with the first 32K; an answer lost blank lines, and a character at each 8K | whole to 130000 bytes |
-| agents made and closed | some seventy directories each left | none; one 1K audit manifest each stays, by design |
+| agents made and closed | the 128th: each left its model session and history, and then nothing on the machine was given one; some seventy directories each too | none (`hold`, llmsrv(4): a session ends with its program), the heap level; one 1K audit manifest each stays, by design |
 | new sessions at once | 1.3 s each, in the one loop that serves the others (`/dev/random`) | not measurable |
 | a tree closed | the tool server and harness did nothing else for 0.25 s an agent: 5 s for 20, 23 s for 84 | 0.1 s, 0.6 s |
 | a tree of 84 made | one in six stopped for good: a mount's first reply lost (a `file2chan` fid used again; `file2chan_close_test.b` NewClient) | 24 of 24 made; 100 children of one agent too |
+| sessions of one machine asking the same lent agent at once | two: each given the other's answer, and a cancel of one stopped both (one conversation between them) | one each, ended with the session or the link |
 | the link: a byte changed, cut, the far machine killed | told in 1 to 4 s, in words that said nothing | the agent or its link has gone |
 | the far machine gone without a word | never noticed (25 minutes and waiting) | 13.5 minutes (`mount` asks for keepalive); a call in progress ends at its own ten |
 | machines sharing one lent agent | 16 at once: 40 answers/s, none another's | |

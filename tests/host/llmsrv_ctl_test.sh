@@ -9,6 +9,9 @@
 #                returns nothing: each cat left one nobody had the name
 #                of, and after 64 the next was "cannot allocate session".
 #                One session for one open.
+#   hold         an agent is ended by killing it, and each left its
+#                session: after 128 nothing on the machine was given one.
+#                One held by a descriptor goes when that closes.
 #   temperature  "abc" was read as 0 and taken.
 #   ctl          "autocompact5" was taken as autocompact 5.
 #   model        any text was taken as a model's name.
@@ -139,6 +142,16 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
 idn=\`{cat /mnt/llm/new >[2] /dev/null}
 echo R new71 \$#idn
 
+# hold: a session ends with its program, killed or done
+idh=\`{cat /mnt/llm/new}
+{pctl newpgrp; echo hold; sleep 60} > /mnt/llm/\$idh/ctl &
+h=\$apid
+sleep 1
+echo R held \`{cat /mnt/llm/\$idh/model}
+echo killgrp > /prog/\$h/ctl
+sleep 1
+if {cat /mnt/llm/\$idh/model >[2] /dev/null} {echo R held-after there} {echo R held-after gone}
+
 # a llmsrv that cannot stop a generation: it has no /prog
 unmount /prog
 llmsrv -m $T/llm2 -b openai -u http://127.0.0.1:$PORT/v1 -M mock &
@@ -174,6 +187,8 @@ wantnot() {
 
 want 'R done' "the driver finished"
 want 'R new71 1$' "a session is to be had after seventy cats of new"
+want 'R held mock' "a session held by a program is there while it runs"
+want 'R held-after gone' "and goes when it is killed"
 want 'R temp-abc refused' "temperature abc is refused"
 want 'R temp-half taken' "temperature 0.5 is taken"
 want 'R temp 0.50' "and reads back"

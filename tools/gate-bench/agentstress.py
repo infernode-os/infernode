@@ -95,7 +95,10 @@ class Model:
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(b)))
                 self.end_headers()
-                self.wfile.write(b)
+                try:
+                    self.wfile.write(b)
+                except OSError:		# a cancelled request's
+                    self.close_connection = True
 
             def do_GET(self):
                 if self.path.endswith("/models"):
@@ -348,9 +351,9 @@ class Machine:
         except OSError:
             return ""
 
-    def stack(self, tools="-b read,list,write,agent read list write agent", limits=None):
+    def stack(self, tools="-b read,list,write,agent read list write agent", limits=None, llmargs=""):
         """The agent stack: a model service, a tool server and a harness."""
-        self.type("llmsrv -b openai -u http://127.0.0.1:%d/v1 -M %s >[2] /usr/s/llmsrv.err &\nsleep 1\n"
+        self.type("llmsrv " + llmargs + " -b openai -u http://127.0.0.1:%d/v1 -M %s >[2] /usr/s/llmsrv.err &\nsleep 1\n"
                   "/dis/veltro/tools9p.dis %s >[2] /usr/s/tools9p.err\n"
                   "mkdir -p /n/client /n/peer\n"
                   "/dis/veltro/veltrosrv.dis -p /usr/s:ro -c /n/client >[2] /usr/s/veltrosrv.err\n"
@@ -753,7 +756,7 @@ def tree(o, out):
 @experiment
 def churn(o, out):
     """One session that makes an agent, asks it and closes it, over and
-    over: what is left behind?"""
+    over: what is left behind?  llm=N: a model service of N sessions."""
     def churn(t):
         k = t.step % 3
         if t.step >= 3 * per:
@@ -772,7 +775,7 @@ def churn(o, out):
     try:
         m = Machine(rig, "churn")
         m.start()
-        m.stack()
+        m.stack(llmargs="-n %d" % int(o.get("llm", 128)))
         for r in range(int(o.get("rounds", 10))):
             s = m.session()
             ok, dt = m.ask(s, "@churn", 300)
@@ -996,6 +999,169 @@ def crowd(o, out):
                 break
     finally:
         rig.close()
+
+
+@experiment
+def soak(o, out):
+    """For SECS, rounds of sessions at once on a machine lent another's
+    agent, each with work of a random kind: messages of random sizes to the
+    lent agent, agents made, asked and closed or left, files read, turns
+    cancelled at a random moment, limits changed; now and then the link is
+    cut in the middle.  Every answer is checked, and between rounds what
+    each machine holds."""
+    secs, wide = int(o.get("secs", 600)), int(o.get("wide", 6))
+    seed = int(o.get("seed", time.time()))
+    rnd = random.Random(seed)
+    wrong, errs = [], {}
+    st = {"lent": "1", "cut": False, "n": 0}
+
+    def note(t, r):
+        k = re.sub(r"\d+", "N", r[:70])
+        errs[k] = errs.get(k, 0) + 1
+
+    def far(t):
+        n, tok, seed_ = t.args.split()
+        r = random.Random(int(seed_))
+        sizes = [r.choice((1, 80, 3000, 8190, 20000)) for _ in range(int(n))]
+        if t.results:
+            i, res = t.step - 1, t.results[-1]
+            want = "GOT %s.%d %d" % (tok, i, sizes[i])
+            if want not in res:
+                if "error" in res[:200]:
+                    note(t, res)
+                    return "FINISHED with an error"
+                wrong.append((want, res[:200]))
+        if t.step < len(sizes):
+            return agent("ask", "%s @take %s.%d\n%s" % (st["lent"], tok, t.step, "x" * sizes[t.step]))
+        return "FINISHED"
+
+    def take(t):
+        x = t.whole[t.whole.index("\n") + 1:] if "\n" in t.whole else ""
+        return "GOT %s %d" % (t.args.strip(), len(re.match("x*", x).group(0)))
+
+    def kids(t):
+        n, leave, tok = t.args.split()
+        n = int(n)
+        if t.step == 0:
+            return [agent("new", "tools=read") for _ in range(n)]
+        ids = re.findall(r"agent (\d+) made", "\n".join(t.results))
+        if len(ids) < n:
+            note(t, next((r for r in t.results if "error" in r), "no agent"))
+        if not ids:
+            return "FINISHED with none"
+        if t.step == 1:
+            return [agent("ask", "%s @who %s.%s" % (i, tok, i)) for i in ids]
+        if t.step == 2:
+            for i in ids:
+                if "I AM %s.%s." % (tok, i) not in "\n".join(t.results):
+                    wrong.append((tok, i, t.results[-1][:200]))
+            if leave == "0":
+                return [agent("close", i) for i in ids]
+        return "FINISHED"
+
+    def files(t):
+        n, tok = t.args.split()
+        if t.results and tok not in t.results[-1]:
+            wrong.append((tok, t.results[-1][:200]))
+        return call("read", {"path": "/usr/s/w" + tok}) if t.step < int(n) else "FINISHED"
+
+    def slow(t):
+        time.sleep(0.5)
+        return agent("ask", "%s @who %d" % (st["lent"], t.step)) if t.step % 2 else call("read", {"path": "/usr/s/key"})
+    rig = Rig({"far": far, "take": take, "kids": kids, "files": files, "slow": slow,
+               "who": lambda t: "I AM %s." % t.args.strip()}, out)
+    bad = 0
+    seen = []
+    try:
+        a, b, tap, _ = pair(rig)
+        say("seed", seed)
+        end, last, rounds, cuts, unfinished = time.time() + secs, 0, 0, 0, 0
+        while time.time() < end and not bad:
+            rounds += 1
+            work = []
+            for i in range(rnd.randint(1, wide)):
+                sid, tok = a.session(), "t%dq%d" % (rounds, i)
+                k = rnd.choice(("far", "far", "kids", "kids", "files", "slow"))
+                w = {"far": "%d %s %d" % (rnd.randint(1, 8), tok, rnd.randrange(1 << 30)),
+                     "kids": "%d %d %s" % (rnd.randint(1, 4), rnd.randint(0, 1), tok),
+                     "files": "%d %s" % (rnd.randint(1, 12), tok), "slow": tok}[k]
+                a.put("w" + tok, "@%s %s\n" % (k, w))
+                work.append((sid, tok, k))
+            lim = rnd.choice((0, 0, 0, 16, 24, 12))
+            c = "; ".join("cat /usr/s/w%s > /mnt/veltro/%s/input" % (tok, sid) for sid, tok, _ in work)
+            if lim:
+                c += "; echo limit agents %d > /mnt/toolctl/ctl" % lim
+            if a.cmd(c, 60) is None:
+                say("the shell did not come back from starting round", rounds)
+                bad = 1
+                break
+            cut = rnd.random() < float(o.get("cut", 0.03))
+            if cut:
+                cuts += 1
+                time.sleep(rnd.random() * 2)
+                tap.cut()
+            sl = [w for w in work if w[2] == "slow"]
+            if sl:
+                time.sleep(rnd.random() * 3)
+                a.cmd("; ".join("echo cancel > /mnt/veltro/%s/ctl" % w[0] for w in sl), 60)
+            r = a.cmd("; ".join("cat /mnt/veltro/%s/text > /usr/s/out.%s" % (w[0], w[0]) for w in work), 90)
+            if r is None:
+                say("round %d not finished in 90s: %s; cut %s" % (rounds, work, cut))
+                bad = 1
+                break
+            for sid, tok, k in work:
+                x = a.answer(sid)
+                if k != "slow" and "FINISHED" not in x:
+                    unfinished += 1
+                    if not cut:
+                        wrong.append((tok, k, x[-200:]))
+            a.cmd("; ".join("echo close > /mnt/veltro/%s/ctl" % w[0] for w in work), 60)
+            for sid, tok, _ in work:
+                for f in ("w" + tok, "out." + sid):
+                    try:
+                        os.unlink(a.root + "/usr/s/" + f)
+                    except OSError:
+                        pass
+            if cut:
+                a.cmd("unmount /n/peer >[2] /dev/null", 60)
+                a.mount(tap)
+                l = a.cmd("cat /mnt/toolctl/agents/ctl", 60) or ""
+                m = re.search(r"^(\d+) \w+ /n/peer", l, re.M)
+                if not m:
+                    say("not lent again after a cut: %r" % l)
+                    bad = 1
+                    break
+                st["lent"] = m.group(1)
+            if wrong:
+                bad = 1
+            if time.time() - last > float(o.get("every", 60)):
+                last = time.time()
+                time.sleep(3)
+                ca, cb = a.counts(), b.counts()
+                seen.append((time.time(), ca, cb))
+                say("round %d, %d requests, %d cuts; a %s b %s; errors told %s" % (rounds, rig.model.n, cuts, ca, cb, sum(errs.values())))
+        say("wrong %d %s; unfinished %d (link cut); errors told: %s" % (len(wrong), wrong[:3], unfinished, errs))
+        # the lending's own session and no other
+        time.sleep(2)
+        n = len(re.findall(r"^/mnt/veltro/\d+", b.cmd("ls -d /mnt/veltro/*", 60) or "", re.M))
+        if n > 1:
+            say("sessions left on the far machine:", n)
+            bad = 1
+        say("left:", a.cmd("cat /mnt/toolctl/agents/ctl; ls /mnt/veltro; ls '#s' | wc -l", 60), b.cmd("ls /mnt/veltro; ls '#s' | wc -l", 60))
+        say("tmp dirs", [sum(len(d) for _, d, _ in os.walk(m.root + "/tmp")) for m in (a, b)],
+            "files", [sum(len(f) for _, _, f in os.walk(m.root + "/tmp")) for m in (a, b)])
+        fa = a.faults() + b.faults()
+        say("faults", fa)
+        bad = bad or bool(fa)
+        # the first third warms up; is the last more than it?
+        if len(seen) >= 6:
+            i = len(seen) // 3
+            for m in (1, 2):
+                g = {k: seen[-1][m][k] - seen[i][m][k] for k in seen[-1][m]}
+                say("%s since sample %d of %d: %s" % ("ab"[m - 1], i + 1, len(seen), g))
+    finally:
+        rig.close()
+    return bad
 
 
 def main():

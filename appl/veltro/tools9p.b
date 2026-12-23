@@ -90,7 +90,17 @@ Tools9p: module {
 		session: int;			# whose it is: its maker's (sessionkey)
 		stop:	chan of int;		# to its process: stop its turns
 		at:	string;			# not made here: where the user mounted it (lend)
-		sess:	string;			# and this server's conversation with it
+		convs:	list of ref Conv;	# and the conversations with it
+		lock:	chan of int;		# held while one is opened
+	};
+
+	# A conversation with a lent agent: a session of the far harness's,
+	# one for each view of this server that has written to it.
+	Conv: adt {
+		session: int;			# whose (sessionkey)
+		sess:	string;			# its name there
+		key:	int;			# in notify, late and answered: below 0
+		end:	chan of int;		# to the proc that holds it open
 	};
 	# An account on the tree file: the agents alive below its holder.
 	Account: adt {
@@ -2772,21 +2782,66 @@ genagents(session: int): string
 	out := "";
 	for(l := mychildren(session); l != nil; l = tl l) {
 		a := hd l;
-		st := "starting";
-		if(a.up)
-			st = "ready";
-		if(intlist_contains(notify, a.id)) {
-			st = "busy";		# its answer is still to be told of
-			if(intlist_contains(late, a.id))
-				st = "late";	# and it was in a turn when written to
-		} else if(intlist_contains(answered, a.id))
-			st = "answered";	# told of, and not read yet
-		if(a.at != nil)
-			out += sys->sprint("%d %s %s %s\n", a.id, st, a.at, a.sess);
+		st := "";
+		if(a.at == nil)
+			st = keystate(a.id);
+		else if(session != 0)
+			st = keystate(convkey(a, session));
 		else
+			for(c := a.convs; c != nil && st == ""; c = tl c)
+				st = keystate((hd c).key);
+		if(st == "") {
+			st = "starting";
+			if(a.up)
+				st = "ready";
+		}
+		if(a.at != nil) {
+			sess := "-";		# none yet
+			if((v := findconv(a, session)) != nil)
+				sess = v.sess;
+			out += sys->sprint("%d %s %s %s\n", a.id, st, a.at, sess);
+		} else
 			out += sys->sprint("%d %s #s%s\n", a.id, st, agentspec(a.id));
 	}
 	return out;
+}
+
+keystate(key: int): string
+{
+	if(intlist_contains(notify, key)) {
+		if(intlist_contains(late, key))
+			return "late";		# it was in a turn when written to
+		return "busy";			# its answer is still to be told of
+	}
+	if(intlist_contains(answered, key))
+		return "answered";		# told of, and not read yet
+	return "";
+}
+
+findconv(a: ref Agent, session: int): ref Conv
+{
+	for(l := a.convs; l != nil; l = tl l)
+		if((hd l).session == session)
+			return hd l;
+	return nil;
+}
+
+# What stands for an agent in notify, late and answered: its id, or for
+# one that was lent this session's conversation with it (0, none).
+convkey(a: ref Agent, session: int): int
+{
+	if(a.at == nil)
+		return a.id;
+	if((c := findconv(a, session)) != nil)
+		return c.key;
+	return 0;
+}
+
+forget(key: int)
+{
+	notify = intlist_remove(notify, key);
+	answered = intlist_remove(answered, key);
+	late = intlist_remove(late, key);
 }
 
 agentspec(id: int): string
@@ -2808,7 +2863,7 @@ agentreserve(session: int): (int, string)
 	if(id <= 0)
 		return (0, "the tree's answer is no id: " + ans);
 	agl <-= 1;
-	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil) :: agents;
+	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil, chan[1] of int) :: agents;
 	<-agl;
 	return (id, nil);
 }
@@ -2826,6 +2881,9 @@ agentdrop(id: int): int
 		if((hd a).id == id) {
 			pid = (hd a).pid;
 			found = 1;
+			for(l := (hd a).convs; l != nil; l = tl l)
+				(hd l).end <-= 1;	# (once: it is in no list now)
+			(hd a).convs = nil;
 		} else
 			rest = hd a :: rest;
 	agents = rest;
@@ -2893,20 +2951,22 @@ agentsstop(session, close: int)
 	for(l := agents; l != nil; l = tl l) {
 		a := hd l;
 		if(a.at != nil) {
-			# lent, for as long as the user likes: only stopped
-			if(!close)
-				spawn writenote(a.at + "/" + a.sess + "/ctl", "cancel");
-			notify = intlist_remove(notify, a.id);
-			answered = intlist_remove(answered, a.id);
-			late = intlist_remove(late, a.id);
+			# lent, for as long as the user likes: this session's
+			# conversation with it is stopped, or ends
+			c := findconv(a, session);
+			if(c == nil)
+				continue;
+			forget(c.key);
+			if(close)
+				endconv(a, c);
+			else
+				spawn writenote(a.at + "/" + c.sess + "/ctl", "cancel");
 			continue;
 		}
 		if(a.session != session)
 			continue;
 		# its answer is no news now: it would begin a turn
-		notify = intlist_remove(notify, a.id);
-		answered = intlist_remove(answered, a.id);
-		late = intlist_remove(late, a.id);
+		forget(a.id);
 		if(close)
 			endagent(a.id, agentdrop(a.id));
 		else
@@ -2925,8 +2985,9 @@ agentsstop(session, close: int)
 # is, and the delegation tool reaches it the same way, at
 # /tool/agents/<id>; no path is granted, so nothing else can write to it,
 # and a write to it is a message sent, never staged with the agent's
-# changes.  The conversation is one, opened here: what the far harness
-# lists of others' is not chosen from.
+# changes.  What the far harness lists of others' is not chosen from:
+# each session of this server's harness has a conversation of its own with
+# it, opened here (openconv).
 lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
 {
 	err := validatepath(path);
@@ -2948,19 +3009,7 @@ lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
 lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 {
 	pid := sys->pctl(Sys->NEWPGRP, nil);
-	why, sess: string;
-	fd := sys->open(path + "/new", Sys->OREAD);
-	b := array[64] of byte;
-	n := 0;
-	if(fd == nil || (n = sys->read(fd, b, len b)) <= 0)
-		why = sys->sprint("%s is no agent: %r", path);
-	else {
-		(nil, w) := sys->tokenize(string b[0:n], " \n");
-		if(w == nil || limitnum(hd w) < 0)
-			why = path + " gave no conversation";
-		else
-			sess = hd w;
-	}
+	(sess, hold, why) := newconv(path);
 	if(why == nil && sys->stat(path + "/" + sess + "/approve").t0 >= 0)
 		why = path + " is an operator's view, which may allow what its agent asks: lend the client view (veltrosrv -c)";
 	ev: ref Sys->FD;
@@ -2970,11 +3019,13 @@ lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 	a := findchild(id, 0);
 	if(why == nil && a != nil) {
 		a.at = path;
-		a.sess = sess;
+		a.convs = c0 := ref Conv(0, sess, --convkeys, chan[1] of int) :: nil;
+		spawn holdconv(hd c0, hold);
 		a.pid = pid;
 		a.up = 1;
 	}
 	<-agl;
+	hold = nil;
 	if(why != nil) {
 		agentdrop(id);
 		replyerr(cr, "not lent: " + why);
@@ -2983,12 +3034,15 @@ lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
 	evpostc <-= "agents";
 	buf := array[Sys->ATOMICIO] of byte;
-	while((n = sys->read(ev, buf, len buf)) > 0) {
+	while((n := sys->read(ev, buf, len buf)) > 0) {
 		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
 		for(; lines != nil; lines = tl lines) {
 			(k, w) := sys->tokenize(hd lines, " ");
-			if(k >= 2 && hd w == sess && hd tl w == "done")
-				evpostc <-= sys->sprint("agent %d %s done %s", id, sess, path);
+			if(k < 2 || hd tl w != "done" || a == nil)
+				continue;
+			for(l := a.convs; l != nil; l = tl l)
+				if((hd l).sess == hd w)
+					evpostc <-= sys->sprint("agent %d %s done %s", id, hd w, path);
 		}
 	}
 	# the far end has gone, and with it the conversation
@@ -2997,17 +3051,94 @@ lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 	evpostc <-= "agents";
 }
 
+# A session of the harness at path, and the descriptor that keeps it: the
+# far harness ends it when that closes ("hold"), so nothing stays there of
+# an asker that was killed or whose link was cut.
+newconv(path: string): (string, ref Sys->FD, string)
+{
+	fd := sys->open(path + "/new", Sys->OREAD);
+	b := array[64] of byte;
+	n := 0;
+	if(fd == nil || (n = sys->read(fd, b, len b)) <= 0)
+		return (nil, nil, sys->sprint("%s is no agent: %r", path));
+	(nil, w) := sys->tokenize(string b[0:n], " \n");
+	if(w == nil || limitnum(hd w) < 0)
+		return (nil, nil, path + " gave no conversation");
+	hold := sys->open(path + "/" + hd w + "/ctl", Sys->OWRITE);
+	if(hold != nil)
+		sys->fprint(hold, "hold");
+	return (hd w, hold, nil);
+}
+
+# In a proc of its own: what it closes may be on a machine that does not
+# answer.
+holdconv(c: ref Conv, hold: ref Sys->FD)
+{
+	<-c.end;
+	if(hold != nil)
+		sys->fprint(hold, "close");
+}
+
+convkeys := 0;		# with agl held
+
+endconv(a: ref Agent, c: ref Conv)
+{
+	agl <-= 1;
+	rest: list of ref Conv;
+	found := 0;
+	for(l := a.convs; l != nil; l = tl l)
+		if(hd l == c)
+			found = 1;
+		else
+			rest = hd l :: rest;
+	a.convs = rest;
+	<-agl;
+	if(found)
+		c.end <-= 1;
+}
+
+# "open <id>", from agents/ctl: the session's own conversation with a lent
+# agent, if it has none.  They had one between them, which the lending
+# opened: two sessions that asked at once were each given the other's
+# answer, and a cancel of one stopped both.
+openconv(cr: ref Callreply, a: ref Agent, session: int)
+{
+	a.lock <-= 1;
+	why: string;
+	if(findconv(a, session) == nil) {
+		(sess, hold, e) := newconv(a.at);
+		why = e;
+		if(why == nil) {
+			agl <-= 1;
+			if(findchild(a.id, 0) == a) {
+				c := ref Conv(session, sess, --convkeys, chan[1] of int);
+				a.convs = c :: a.convs;
+				spawn holdconv(c, hold);
+			} else
+				why = "it was unlent";
+			<-agl;
+		}
+	}
+	<-a.lock;
+	if(why != nil)
+		replyerr(cr, why);
+	else
+		answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+}
+
 # "unlend <path>", from ctl.
 unlend(path: string): string
 {
 	for(l := agents; l != nil; l = tl l)
 		if((hd l).at == path) {
 			a := hd l;
+			for(c := a.convs; c != nil; c = tl c)
+				forget((hd c).key);
 			agentdrop(a.id);
+			# (its reader of events; the conversations' procs end themselves)
 			fd := sys->open(sys->sprint("/prog/%d/ctl", a.pid), Sys->OWRITE);
 			if(fd != nil)
-				sys->fprint(fd, "killgrp");
-			spawn writenote(path + "/" + a.sess + "/ctl", "close");
+				sys->fprint(fd, "kill");
 			return nil;
 		}
 	return "not lent: " + path;
@@ -3203,11 +3334,18 @@ agentevent(srv: ref Styxserver, w: string)
 	if(n != 5 || hd tl tl tl f != "done")
 		return;
 	id := limitnum(hd tl f);
-	if(!intlist_contains(notify, id))
+	key := id;
+	if((a := findchild(id, 0)) != nil && a.at != nil) {
+		key = 0;
+		for(l := a.convs; l != nil; l = tl l)
+			if((hd l).sess == hd tl tl f)
+				key = (hd l).key;
+	}
+	if(!intlist_contains(notify, key))
 		return;
-	notify = intlist_remove(notify, id);
+	forget(key);
 	if(myid == 0) {
-		answered = id :: intlist_remove(answered, id);
+		answered = key :: answered;
 		postevent(srv, sys->sprint("agent %d %s answered %s", id, hd tl tl f, hd tl tl tl tl f));
 	} else
 		spawn note(sys->sprint("agent %d has answered your last message to it: 'agent wait %d' gives its answer.", id, id));
@@ -3958,19 +4096,33 @@ Serve:
 
 			Qagentctl =>
 				(nw, w) := sys->tokenize(data, " \t");
-				if(nw == 2 && (hd w == "notify" || hd w == "late" || hd w == "quiet")) {
+				if(nw == 2 && hd w == "open") {
+					ag := findchild(limitnum(hd tl w), sessionkey(c.path));
+					if(ag == nil)
+						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
+					else if(ag.at == nil || findconv(ag, sessionkey(c.path)) != nil)
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					else {
+						callstart(m.tag);
+						spawn openconv(ref Callreply(m.tag, len m.data, nil, 0), ag, sessionkey(c.path));
+					}
+				} else if(nw == 2 && (hd w == "notify" || hd w == "late" || hd w == "quiet")) {
 					id := limitnum(hd tl w);
-					if(id <= 0 || findchild(id, sessionkey(c.path)) == nil) {
+					ag := findchild(id, sessionkey(c.path));
+					if(ag == nil) {
 						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
 						break;
 					}
-					notify = intlist_remove(notify, id);
-					answered = intlist_remove(answered, id);
-					late = intlist_remove(late, id);
+					key := convkey(ag, sessionkey(c.path));
+					if(key == 0) {
+						srv.reply(ref Rmsg.Error(m.tag, "no conversation with agent " + hd tl w + ": open it"));
+						break;
+					}
+					forget(key);
 					if(hd w != "quiet")
-						notify = id :: notify;
+						notify = key :: notify;
 					if(hd w == "late")
-						late = id :: late;
+						late = key :: late;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else if(nw == 3 && hd w == "hop" && len hd tl tl w <= 48 && limitnum(hd tl w) >= 0) {
 					sethop(sessionkey(c.path), limitnum(hd tl w), hd tl tl w);
@@ -3990,7 +4142,7 @@ Serve:
 						postevent(srv, "agents");
 					}
 				} else
-					srv.reply(ref Rmsg.Error(m.tag, "usage: close|notify|late|quiet <id> or cancel or close all"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: open|close|notify|late|quiet <id> or cancel or close all"));
 
 			Qprovision =>
 				# Agent-visible provisioning is intentionally narrow: the child task

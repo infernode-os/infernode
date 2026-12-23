@@ -2,8 +2,9 @@ implement CryptTest;
 
 #
 # crypt(1): what it encrypts it gives back, whatever the length; and a
-# file changed or cut anywhere is refused, what was written of it being
-# the beginning of what was encrypted.  The records of a file are each
+# file cut anywhere is refused, as is one changed (unless it is still
+# given back exactly), what was written of it being the beginning of what
+# was encrypted.  The records of a file are each
 # authenticated and nothing said which was the last: a file cut short was
 # decrypted as far as it went, and that was success.
 #
@@ -193,7 +194,9 @@ testDamage(t: ref T)
 				d[at] ^= byte (1<<bit);
 			}
 			(e, p) := crypt("-d" :: "-k" :: Key :: nil, d);
-			t.assert(e != nil, sys->sprint("%s, %d bytes, %s: refused", alg, len b, what));
+			# a few bits of the header, in clear, say nothing: the
+			# newline of a count, the case of a digit of the salt
+			t.assert(e != nil || k >= 2 && same(p, b), sys->sprint("%s, %d bytes, %s: refused", alg, len b, what));
 			t.assert(prefix(p, b), sys->sprint("%s, %d bytes, %s: only what was encrypted is written", alg, len b, what));
 		}
 	}

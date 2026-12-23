@@ -837,8 +837,15 @@ for (i in 1 2 3 4 5) {
 	echo forget cc:cc:cc:cc:cc:03 > $BT/ctl
 	{echo pair cc:cc:cc:cc:cc:03 > $BT/ctl} &
 	pid=$apid
-	sleep 0
-	echo kill > /prog/$pid/ctl >[2] /dev/null
+	# killed in its write, not before it: on a busy machine it had not
+	# written yet, and there was no pairing to go on
+	st=`{cat /prog/$pid/status >[2] /dev/null}
+	while {and {! ~ $#st 0} {! ~ $"st *' release '*Echo*}} {
+		sleep 0
+		st=`{cat /prog/$pid/status >[2] /dev/null}
+	}
+	# (it may have paired and gone)
+	rescue '*' {} {echo kill > /prog/$pid/ctl} >[2] /dev/null
 	for (j in 1 2 3 4 5 6 7 8 9 10) {
 		v=`{cat $BT/status >[2=1] | grep '^links '}
 		if {~ $#v 0} {

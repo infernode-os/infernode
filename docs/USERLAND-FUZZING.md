@@ -65,7 +65,8 @@ says so.
 | `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
 | `9660srv` | fuzzed on images made here: plain, Rock Ridge, Joliet, Plan 9's; damaged images |
 | `fs`'s `bundle` and `unbundle`, the typed shell's too | fuzzed both ways; damaged bundles, names leading out |
-| `install/*` | next: little used |
+| `install/create` `inst` `info` `wrap` `arch` | fuzzed against the tree installed; damaged packages, names leading out |
+| `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
 | `listen` `styxlisten` | `listeners_test`, `listen_exhausted_test.sh` |
@@ -151,6 +152,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `brotli` | data without its last bytes came back whole, the end made up |
 | `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
 | `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
+| `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
 | `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
@@ -190,6 +192,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
+| `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
+| `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
+| `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |
+| `cowfs`, the browser, the `task` and `plan` tools, `tools9p` | `rm -r`'s fault: what a host's link leads to was removed (`rm_symlink_test.sh`) |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 `sexprs_test` and `mail9p_test`, the images' by `gif_test`,
@@ -200,10 +206,24 @@ documents' by `pdf_hostile_test`, `mermaid_charts_test` and
 by CI. That one is `brotli`: it needs Python's `brotli` module, and
 makes no case where there is none, as in CI.
 
+## Next
+
+What the tables above leave out of `appl/cmd`, by how much rests on it.
+Many servers here have tests of their own already; these have few or none.
+
+| Commands | Why |
+|---|---|
+| `plumber`, `plumbing(2)`, `plumbmsg(2)` | every session; messages come from pages, mail and other machines, and rules start programs |
+| `cd` `pwd` `tokenize` `fc` `history` `unicode` `timestamp` `runas` `newer` `chgrp` | scripts, the profile |
+| `auditfs` `logfile` `localcron` `newuser` `lockfs` | what the system records, runs by itself and lets in |
+| `sh-arg` `sh-tk` `mload` | scripts |
+| `telnet` `rcmd` `ftrans` `ip/ping` `ndb/*query` | what a far end sends |
+| `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
+| `git/*` | repositories from a stranger; the `git` tool has its tests |
+| `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
+
 ## Known and left
 
-- `pdf` draws a very large glyph whole, though most of it is off the page:
-  the worst page found takes 9 seconds.
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.
 - `url` takes a scheme with nothing after it (`http:`) for a path, and

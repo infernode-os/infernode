@@ -68,16 +68,16 @@ init(nil: ref Draw->Context, args: list of string)
 	if(len rattr == 1){
 		(match, es) := ipattr->findnetattr(db, attr, value, hd rattr);
 		if(es != nil)
-			sys->fprint(sys->fildes(2), "%s\n", err);
+			error(es);
 		else	
 			sys->print("%s\n", match);
 		exit;
 	}
 	(matches, es) := ipattr->findnetattrs(db, attr, value, rattr);
-	if(matches == nil || es != nil){
-		sys->fprint(sys->fildes(2), "%s\n", err);
-		exit;
-	}
+	if(es != nil)
+		error(es);
+	if(matches == nil)
+		error("no match");
 	sys->print("%q=%q", attr, value);
 	for(; matches != nil; matches = tl matches){
 		(nil, nattr) := hd matches;
@@ -97,6 +97,6 @@ badload(s: string)
 
 error(s: string)
 {
-	sys->fprint(sys->fildes(2), "query: %s\n", s);
+	sys->fprint(sys->fildes(2), "ipquery: %s\n", s);
 	raise "fail:error";
 }

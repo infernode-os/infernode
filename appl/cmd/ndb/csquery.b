@@ -54,8 +54,11 @@ init(nil: ref Draw->Context, args: list of string)
 	if(server == nil)
 		server = net+"/cs";
 	if(args != nil){
+		bad := 0;
 		for(; args != nil; args = tl args)
-			csquery(server, hd args);
+			bad += !csquery(server, hd args);
+		if(bad)
+			raise "fail:error";
 	}else{
 		f := bufio->fopen(sys->fildes(0), Sys->OREAD);
 		if(f == nil)
@@ -65,7 +68,9 @@ init(nil: ref Draw->Context, args: list of string)
 			s := f.gets('\n');
 			if(s == nil)
 				break;
-			csquery(server, s[0:len s-1]);
+			if(s[len s-1] == '\n')
+				s = s[0:len s-1];
+			csquery(server, s);
 		}
 	}
 }
@@ -76,22 +81,23 @@ cantload(s: string)
 	raise "fail:load";
 }
 
-csquery(server: string, addr: string)
+# 1 if answered
+csquery(server: string, addr: string): int
 {
 	cs := sys->open(server, Sys->ORDWR);
 	if(cs == nil){
 		sys->fprint(sys->fildes(2), "csquery: can't open %s: %r\n", server);
 		raise "fail:open";
 	}
-	stdout := sys->fildes(1);
 	b := array of byte addr;
 	if(sys->write(cs, b, len b) > 0){
 		sys->seek(cs, big 0, Sys->SEEKSTART);
-		buf := array[256] of byte;
+		buf := array[Sys->ATOMICIO] of byte;
 		while((n := sys->read(cs, buf, len buf)) > 0)
 			sys->print("%s\n", string buf[0:n]);
 		if(n == 0)
-			return;
+			return 1;
 	}
 	sys->print("%s: %r\n", addr);
+	return 0;
 }

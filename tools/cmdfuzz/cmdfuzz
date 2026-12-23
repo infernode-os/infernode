@@ -95,6 +95,7 @@ import files  # noqa: E402,F401
 import daemons  # noqa: E402,F401
 import fat  # noqa: E402,F401
 import shell  # noqa: E402,F401
+import netdb  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401
 import images  # noqa: E402,F401

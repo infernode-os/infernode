@@ -56,6 +56,8 @@ Do:			con 253;
 Dont:		con 254;
 Iac:			con 255;
 
+Send:		con 1;	# subnegotiation: say what yours is
+
 # options
 Binary, Echo, SGA, Stat, Timing,
 Det, Term, EOR, Uid, Outmark,
@@ -132,11 +134,13 @@ connect(addr: string, port: string)
 
 	raw(1);
 	pidch := chan of int;
-	finished := chan of int;
+	finished := chan[2] of int;
 	spawn fromnet(pidch, finished);
 	spawn fromuser(pidch, finished);
 	pids := array[2] of {* => <-pidch};
-	kill(pids[<-finished == pids[0]]);
+	<-finished;
+	kill(pids[0]);
+	kill(pids[1]);
 	raw(0);
 }
 
@@ -148,10 +152,27 @@ fromuser(pidch, finished: chan of int)
 	while((n := sys->read(stdin, b, len b)) > 0) {
 		if (opt[Echo].remote == 0)
 			sys->write(stdout, b, n);
-		sys->write(net.dfd, b, n);
+		if(sendnet(b[0:n]) < 0)
+			break;
 	}
-	sys->fprint(stderr, "telnet: error reading stdin: %r\n");
-	finished <-= sys->pctl(0, nil);
+	if(n < 0)
+		sys->fprint(stderr, "telnet: error reading stdin: %r\n");
+	# at the end of a file or a pipe, the answer is still to come
+	if(n != 0)
+		finished <-= sys->pctl(0, nil);
+}
+
+# a byte of data that looks like a command is sent twice
+sendnet(b: array of byte): int
+{
+	d := array[2*len b] of byte;
+	n := 0;
+	for(i := 0; i < len b; i++){
+		d[n++] = b[i];
+		if(int b[i] == Iac)
+			d[n++] = byte Iac;
+	}
+	return sys->write(net.dfd, d, n);
 }
 
 getc(b: ref Inbuf): int
@@ -177,7 +198,8 @@ putc(b: ref Outbuf, c: int)
 
 flushout(b: ref Outbuf)
 {
-	sys->write(stdout, b.buf, b.ptr);
+	if(b.ptr > 0)	# a write of nothing is the end of a pipe's file
+		sys->write(stdout, b.buf, b.ptr);
 	b.ptr = 0;
 }
 
@@ -236,38 +258,27 @@ control(bp: ref Inbuf, c: int): int
 
 sub(bp: ref Inbuf): int
 {
-	subneg: string;
-	i := 0;
-	for(;;){
+	# all that is looked at is the option and what is asked of it: the
+	# rest is the far end's to send, and as much of it as it likes
+	code := verb := -1;
+	for(n := 0;; n++){
 		c := getc(bp);
 		if(c == Iac) {
 			c = getc(bp);
 			if(c == Se)
 				break;
-			subneg[i++] = Iac;
 		}
 		if(c < 0)
 			return -1;
-		subneg[i++] = c;
+		if(n == 0)
+			code = c;
+		else if(n == 1)
+			verb = c;
 	}
-	if(i == 0)
-		return 0;
-
 	if (Debug)
-		sys->fprint(stderr, "telnet: sub(%s, %d, n = %d)\n", optname(subneg[0]), subneg[1], i);
-
-	for(i = 0; i < len opt; i++)
-		if(opt[i].code == subneg[0])
-			break;
-
-	if(i >= len opt)
-		return 0;
-
-	case i {
-	Term =>
-		sbsend(opt[Term].code, array of byte "network");	
-	}
-
+		sys->fprint(stderr, "telnet: sub(%s, %d, n = %d)\n", optname(code), verb, n);
+	if(code == opt[Term].code && verb == Send)
+		sbsend(code, array of byte "network");
 	return 0;
 }
 

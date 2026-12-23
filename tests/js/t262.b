@@ -3,7 +3,7 @@ implement T262;
 #
 # t262 - test262's syntax tests against the parser.
 #
-#	t262 [-v] [-r] [-t ms] [-g n] [-L n] [-f failures] dir...
+#	t262 [-v] [-r] [-I] [-t ms] [-g n] [-L n] [-f failures] dir...
 #
 # Each test's front matter says what is expected: negative phase parse
 # (an early error) means the source must be refused; anything else must
@@ -13,6 +13,8 @@ implement T262;
 # report that it completed.  A test is run as sloppy and as strict code unless its flags
 # say otherwise (onlyStrict, noStrict, raw), and as a module if its
 # flags say module.  Fixtures (_FIXTURE in the name) are not tests.
+# -I runs /lib/js/intl.js in each realm first: a page's Intl, which the
+# bare engine has not (for intl402).
 #
 
 include "sys.m";
@@ -109,6 +111,8 @@ init(nil: ref Draw->Context, args: list of string)
 			noskim = 1;
 		"-P" =>
 			pagecode = 1;
+		"-I" =>
+			intlsrc = readfile("/lib/js/intl.js") + "();";	# a page's Intl, as a page's realm has it (the file is a function the host calls)
 		"-J" =>
 			args = tl args;
 			jitn = int hd args;
@@ -411,12 +415,16 @@ harnessfile(dir, name: string): string
 	return s;
 }
 
-# the harness directory for a test: .../test/x/y.js -> .../harness
+# the harness directory for a test: .../test/x/y.js -> .../harness.
+# built-ins/RegExp/prototype/test has the name too, and no harness by it
 harnessdir(path: string): string
 {
 	for(i := len path - 6; i >= 0; i--)
-		if(path[i:i+6] == "/test/")
-			return path[0:i] + "/harness";
+		if(path[i:i+6] == "/test/") {
+			dir := path[0:i] + "/harness";
+			if(sys->stat(dir + "/assert.js").t0 == 0)
+				return dir;
+		}
 	return "harness";
 }
 
@@ -507,11 +515,16 @@ runrealm(src: string, m: ref Meta, nil: string, c: chan of (int, string), pidc: 
 	} exception e {
 	"*" =>
 		r = (0, "engine broke: " + e);
+		# its state is whatever the exception left: a new instance for
+		# the next test, as after a time-out (one that ran out of memory
+		# was kept, and every test after it failed to load the engine)
+		js = nil;
 	}
 	c <-= r;
 }
 
 js: Js;
+intlsrc: string;
 
 runrealm1(src: string, m: ref Meta): (int, string)
 {
@@ -536,6 +549,11 @@ runrealm1(src: string, m: ref Meta): (int, string)
 	if(pagecode)
 		js->pagecode(3);
 	e: string;
+	if(intlsrc != nil) {
+		(nil, e) = js->evalscript(intlsrc, "/lib/js/intl.js");
+		if(e != nil)
+			return (0, "intl.js: " + e);
+	}
 	if(has(m.flags, "module"))
 		(nil, e) = js->evalmodule(src, curpath);
 	else
@@ -544,7 +562,12 @@ runrealm1(src: string, m: ref Meta): (int, string)
 	if(m.negphase == "runtime" || m.negphase == "resolution") {
 		if(e == nil)
 			return (0, "ran, should have thrown " + m.negtype);
-		if(len e < len m.negtype || e[0:len m.negtype] != m.negtype)
+		# a thrown value that is not one of the engine's errors (test262's
+		# own Test262Error) is reported "uncaught Test262Error: ..."
+		te := e;
+		if(len te > 9 && te[0:9] == "uncaught ")
+			te = te[9:];
+		if(len te < len m.negtype || te[0:len m.negtype] != m.negtype)
 			return (0, "threw " + e + ", not " + m.negtype);
 		return (1, nil);
 	}

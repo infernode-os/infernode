@@ -1790,7 +1790,18 @@ vmachine(void *a)
 		if(tready(nil) == 0) {
 			execatidle();
 			strcpy(up->text, "idle");
-			Sleep(&isched.irend, tready, 0);
+			/*
+			 * Only with nothing to run still: the collector lets
+			 * the VM go to close the files it finds, and Progs may
+			 * be ready by now.  Sleep would not have slept, but it
+			 * raises Eintr for a Prog with a kill to come
+			 * (upkilled), and takes the first in the queue for the
+			 * one this proc works for.  Nothing has loaded that
+			 * Prog's registers: R is what the last Prog here left,
+			 * so the error's exit freed another Prog's stack.
+			 */
+			if(tready(nil) == 0)
+				Sleep(&isched.irend, tready, 0);
 			strcpy(up->text, "dis");
 		}
 

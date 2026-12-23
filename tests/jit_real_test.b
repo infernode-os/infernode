@@ -102,7 +102,7 @@ testArith(t: ref T)
 	sameb(t, y, math->realbits64(2.5), "1 + .5 + .5 + .5, accumulated");
 }
 
-# by its bits: limbo folds x != x, so that cannot tell
+# by its bits (limbo folded x != x to 0, until it left reals alone)
 isnan(x: real): int
 {
 	b := bits(x);
@@ -110,10 +110,11 @@ isnan(x: real): int
 }
 
 # What each comparison of a and b gives, as the interpreter has it.
-# limbo compiles if(a < b) as a branch on the inverse (bgef) past the
+# limbo compiled if(a < b) as a branch on the inverse (bgef) past the
 # then part, so with a NaN, which no ordered comparison is true of, the
-# then part runs: the answers below are the interpreter's, which a JIT
-# must give too (its bgef false for a NaN, as C's >= is).
+# then part ran (".....!"); it branches on the comparison itself over a
+# jump now, so a NaN is unordered: only != is true.  The interpreter and
+# a JIT give the same (each bxxf false for a NaN, as C's is).
 cmp(a, b: real): string
 {
 	s := "";
@@ -131,9 +132,9 @@ testCompare(t: ref T)
 	t.assertseq(cmp(v[ONE], v[TWO]), "<l...!", "1 ? 2");
 	t.assertseq(cmp(v[TWO], v[ONE]), "..>g.!", "2 ? 1");
 	t.assertseq(cmp(v[ONE], v[ONE]), ".l.g=.", "1 ? 1");
-	t.assertseq(cmp(v[NAN], v[ONE]), "<l>g.!", "NaN ? 1 (the inverse branches not taken)");
-	t.assertseq(cmp(v[ONE], v[NAN]), "<l>g.!", "1 ? NaN");
-	t.assertseq(cmp(v[NAN], v[NAN]), "<l>g.!", "NaN ? NaN");
+	t.assertseq(cmp(v[NAN], v[ONE]), ".....!", "NaN ? 1 (unordered: only != )");
+	t.assertseq(cmp(v[ONE], v[NAN]), ".....!", "1 ? NaN");
+	t.assertseq(cmp(v[NAN], v[NAN]), ".....!", "NaN ? NaN");
 	t.assertseq(cmp(v[NZERO], v[PZERO]), ".l.g=.", "-0 ? +0");
 	t.assertseq(cmp(v[INF], v[ONE]), "..>g.!", "Inf ? 1");
 	# a loop on a real compare: taken, not taken, and the count right

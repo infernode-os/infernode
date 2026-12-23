@@ -910,8 +910,14 @@ getiterator(v: V, async: int): (V, V)
 # IteratorStep: (value, done)
 iterstep(it, next: V): (V, int)
 {
-	if(next.t == Tundef)
+	# empty marks an iterator run out; a next that is not a function is
+	# a TypeError (undefined was taken for done: for-of, spread and the
+	# rest over an iterator with no next did nothing, and flatMap asked
+	# its mapper for ever)
+	if(next.t == Tempty)
 		return (undef, 1);
+	if(!iscallable(next))
+		typeerr("the iterator's next is not a function");
 	# an array iterator with the built-in next (captured when the
 	# iteration began, as the spec has it): stepped here, with no result
 	# object made

@@ -390,4 +390,5 @@ LIMBOFLAGS=$LIMBOFLAGS -I$ROOT/appl/veltro
 
 
 auhdr.dis: auplay.dis
-	rm -f auhdr.dis && cp auplay.dis auhdr.dis
+	rm -f auhdr.dis
+	cp auplay.dis auhdr.dis

@@ -41,9 +41,10 @@ isobj(v: V): int
 	return v.t == Tobj;
 }
 
-# (not x != x: the Limbo compiler folds that to 0, and turns ordered
+# (not x != x: the Limbo compiler folded that to 0, and turned ordered
 # comparisons into their inverse for branches, which is wrong for a NaN;
-# so a NaN is tested for before any ordered comparison that may meet one.
+# both are fixed (limbo_fold_test's RealSelf), and the engine's tests for
+# a NaN before ordered comparisons stay, for older compilers.
 # A copy compared with its original is not folded, and is one instruction
 # where math->isnan is a call out of the module: 1 ns against 12)
 isnan(x: real): int
@@ -1034,11 +1035,14 @@ ownkeys(h: int): array of int
 	if(okind[h] == Kmodns)
 		return modnsownkeys(h);
 	extra := 0;	# a String object's characters, a typed array's elements
+	strobj := 0;	# a String object has length, "" too
 	if(okind[h] == Kprim)
 		pick d := odata[h] {
 		Prim =>
-			if(d.v.t == Tstr)
+			if(d.v.t == Tstr) {
 				extra = slen[d.v.x];
+				strobj = 1;
+			}
 		}
 	if(okind[h] == Ktyped)
 		extra = typedlen(h);
@@ -1053,7 +1057,7 @@ ownkeys(h: int): array of int
 				ne++;
 		nstr := 0;
 		nsym := 0;
-		lenkey := okind[h] == Karray || extra > 0 && okind[h] == Kprim;
+		lenkey := okind[h] == Karray || strobj;
 		if(lenkey)
 			nstr++;
 		plain := 1;
@@ -1107,7 +1111,7 @@ ownkeys(h: int): array of int
 	idx: list of (real, int);
 	strs: list of int;
 	syms: list of int;
-	if(okind[h] == Karray || extra > 0 && okind[h] == Kprim)
+	if(okind[h] == Karray || strobj)
 		strs = alength :: strs;
 	for(i = 0; i < sh.n; i++) {
 		k := sh.keys[i];

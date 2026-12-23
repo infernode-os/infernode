@@ -87,7 +87,7 @@ html(text: string): string
 	if(sys == nil)
 		init();
 	c := ref Ctx(nil, 0, 0, 0);
-	l := getrefs(c, splitlines(text));
+	l := getrefs(c, splitlines(nonul(text)));
 	return blocks(c, l, 0);
 }
 
@@ -104,7 +104,7 @@ htmlsafe(text: string): string
 	if(sys == nil)
 		init();
 	c := ref Ctx(nil, 0, 0, 1);
-	l := getrefs(c, splitlines(text));
+	l := getrefs(c, splitlines(nonul(text)));
 	return blocks(c, l, 0);
 }
 
@@ -140,6 +140,16 @@ safeurl(u: string): int
 		}
 	}
 	return 1;
+}
+
+# A NUL is U+FFFD, as CommonMark has it: sprint's %s ends at one, and a
+# heading with one in it lost its text from there, end tags with it
+nonul(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == 0)
+			s[i] = 16rFFFD;
+	return s;
 }
 
 # Lines, without their ends, tabs set to the next multiple of four

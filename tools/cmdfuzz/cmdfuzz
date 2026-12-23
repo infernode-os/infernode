@@ -13,7 +13,7 @@
 # lists them) from one seed: the same seed and kind give the same case on any
 # host. Five families:
 #
-#	filters.py, sedmodel.py, calcmodel.py	the text filters: the output and the exit status
+#	filters.py, sedmodel.py	the text filters: the output and the exit status
 #		against a model written from the manual page, regular expressions by
 #		rx.py's plain matcher
 #	archives.py	tar, gzip, uuencode: both ways against Python's libraries;

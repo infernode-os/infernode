@@ -76,6 +76,12 @@ All endpoints bind `127.0.0.1` only.
 | `/v1/models` | GET | Advertised model aliases (`sonnet`, `opus`, `haiku`) — what llmsrv's `/mnt/llm/models` and the Settings picker show. Full `claude-*` ids are also accepted on requests. |
 | `/health` | GET | Liveness + gauges. |
 
+`/v1/models` gives each model's `context_window`, as the CLI knows it, and
+lists the models requests have named beside the advertised ones: llmsrv sets
+the size at which it compacts a session by it. When llmsrv has compacted a
+history in the middle of a turn, the gate drops the turn it was holding, whose
+CLI session has the whole of the old history, and replays the new one.
+
 `/health` response:
 
 ```json

@@ -987,6 +987,9 @@ removeplans(dir: string)
 {
 	for(l := names(dir); l != nil; l = tl l) {
 		sub := dir + "/" + hd l;
+		# whole if it can go so: a link on the host does, and not what it leads to
+		if(sys->remove(sub) >= 0)
+			continue;
 		for(f := names(sub); f != nil; f = tl f)
 			sys->remove(sub + "/" + hd f);
 		sys->remove(sub);

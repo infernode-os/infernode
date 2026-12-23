@@ -1387,7 +1387,9 @@ applywhiteout(basepath, overlaydir, relpath: string): int
 
 removefile(path: string)
 {
-	# Try removing file. If directory, remove contents first.
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, dir) := sys->stat(path);
 	if(ok < 0)
 		return;

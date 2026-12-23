@@ -47,6 +47,7 @@ scanonly: list of string;
 exclude: list of string;
 sums := 0;
 stderr: ref Sys->FD;
+lastseq := big -1;	# of the log so far
 Seen: con 1<<31;
 bout: ref Iobuf;
 
@@ -70,6 +71,7 @@ init(nil: ref Draw->Context, args: list of string)
 	if(arg == nil)
 		error(sys->sprint("can't load %s: %r", Arg->PATH));
 
+	tflag := 0;
 	protofile := "/lib/proto/all";
 	arg->init(args);
 	arg->setusage("updatelog [-p proto] [-r root] [-t now gen] [-c] [-x path] x.log [path ...]");
@@ -90,8 +92,9 @@ init(nil: ref Draw->Context, args: list of string)
 		's' =>
 			sums = 1;
 		't' =>
-			now = int arg->earg();
-			gen = int arg->earg();
+			now = intarg(arg->earg());
+			gen = intarg(arg->earg());
+			tflag = 1;
 		'x' =>
 			s := arg->earg();
 			exclude = trimpath(s) :: exclude;
@@ -125,18 +128,28 @@ init(nil: ref Draw->Context, args: list of string)
 	f := bufio->fopen(logfd, Sys->OREAD);
 	if(f == nil)
 		error(sys->sprint("can't open %s: %r", logfile));
-	while((log := readlog(f)) != nil)
+	while((log := readlog(f)) != nil){
+		if(log.seq > lastseq)
+			lastseq = log.seq;
 		replaylog(state, log);
+	}
 
 	#
 	# walk the set of names produced by the proto file, comparing against the server state
 	#
-	now = daytime->now();
+	if(!tflag)
+		now = daytime->now();
+	# what is said now is later than what was said before, whatever the clock says
+	if((big now << 32 | big gen) <= lastseq){
+		now = int (lastseq >> 32);
+		gen = int (lastseq & big 16rFFFFFFFF);
+		nextseq();
+	}
 	doproto(rootdir, protofile);
 
 	if(changesonly){
-		bout.flush();
-		exit;
+		flush();
+		return;
 	}
 
 	#
@@ -146,13 +159,27 @@ init(nil: ref Draw->Context, args: list of string)
 	state.sort(Logs->Byname);
 	for(i := state.nstate; --i >= 0;){
 		e := state.state[i];
-		if((e.x & Seen) == 0 && considered(e.path)){
-			change('d', e, e.seq, e.d, e.path, e.serverpath, e.contents);	# TO DO: content
+		if((e.x & Seen) == 0 && !e.removed() && considered(e.path)){
+			change('d', e, nextseq(), e.d, e.path, e.serverpath, e.contents);	# TO DO: content
 			if(debug)
 				sys->fprint(sys->fildes(2), "remove %q\n", e.path);
 		}
 	}
-	bout.flush();
+	flush();
+}
+
+flush()
+{
+	if(bout.flush() == Bufio->ERROR)
+		error(sys->sprint("error writing log: %r"));
+}
+
+intarg(s: string): int
+{
+	(n, r) := str->toint(s, 10);
+	if(s == nil || r != nil || n < 0)
+		error(sys->sprint("bad number: %q", s));
+	return n;
 }
 
 ensure[T](m: T, path: string)
@@ -251,8 +278,15 @@ doproto(tree: string, protofile: string)
 			new = new[1:];
 		if(!considered(new))
 			continue;
+		if(hasnl(new) || hasnl(old)){
+			sys->fprint(stderr, "updatelog: warning: %q: a name with a newline in it cannot be logged\n", new);
+			continue;
+		}
+		digests: list of string;
 		if(sums && (d.mode & Sys->DMDIR) == 0)
-			digests := md5sum(old) :: nil;
+			digests = md5sum(old) :: nil;
+		else
+			digests = nil;
 		if(uid != nil)
 			d.uid = uid;
 		if(gid != nil)
@@ -264,6 +298,9 @@ doproto(tree: string, protofile: string)
 				db = state.entry(nextseq(), new, *d);
 				change('a', db, db.seq, db.d, db.path, old, digests);
 			}
+		}else if(db.removed()){	# it has come back
+			if(!changesonly)
+				change('a', db, nextseq(), *d, new, old, digests);
 		}else{
 			if(!samestat(db.d, *d))
 				change('c', db, nextseq(), *d, new, old, digests);
@@ -307,7 +344,18 @@ samemeta(a: Sys->Dir, b: Sys->Dir): int
 
 nextseq(): big
 {
-	return (big now << 32) | big gen++;
+	s := (big now << 32) | big gen & big 16rFFFFFFFF;
+	if(++gen == 0)
+		now++;
+	return s;
+}
+
+hasnl(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n')
+			return 1;
+	return 0;
 }
 
 error(s: string)

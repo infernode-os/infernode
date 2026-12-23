@@ -125,6 +125,23 @@ after, and its numbers belong here.
 | P-384 verification | 1.29 ms | 0.85 ms | the same, for its half on the base point |
 | P-256 key generation, signature, verification | 0.28, 0.30, 0.56 ms | 0.09, 0.11, 0.35 ms | the same |
 | P-384 ECDH | 0.62 ms | 0.62 ms | not changed: see below |
+| ML-KEM-1024 (key, encapsulation, decapsulation) | 100% | 87% of the instructions | the reductions and the base multiplication put in line (`libsec/mlkem_ntt.c`) |
+| ML-DSA-87 (signature, verification) | 100% | 95% | the reductions put in line (`libsec/mldsa_ntt.c`) |
+
+Speed is wanted for CNSA 2.0's set (ML-KEM-1024, ML-DSA-87, SHA-384, AES-256)
+and not for the legacy pieces; the P-256 and SHA-256 gains above came with
+P-384's and SHA-384's, the code being shared or the same shape.
+
+Half of ML-DSA-87's instructions, and two fifths of ML-KEM-1024's, are the
+Keccak permutation, which is already about what portable C gives (written
+with its 25 lanes in locals it is 9% fewer instructions with gcc on x86-64,
+none with clang, and 6% smaller compiled for ARM64: not taken).  What would
+cut it is not running it: in a signature or a verification half of the
+permutations expand the public matrix from the key's seed, the same for
+every use of a key.  A key kept expanded (the note's "prepared key") would
+make the signer's own signatures and repeated verifications under one key
+about twice as fast; it needs a place to keep it that several processes can
+share, which libsec has not.
 
 Not done, because each brings another body of code into the tree, which is
 the owner's to decide (measured here against copies built from the notes):

@@ -500,6 +500,7 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	fontprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
 	tlsclient.dis\

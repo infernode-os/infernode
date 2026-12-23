@@ -74,3 +74,11 @@ to make a union directory with the CD contents before the contents of
 .SH BUGS
 .I Dossrv
 cannot handle all the FAT32 extensions.
+.PP
+A volume damaged so that a directory is one of those it is in has that
+directory empty; removing it leaves the clusters it named alone.
+An entry whose name cannot be given (a control character or a
+.B /
+in it) is listed as
+.BI badent- n\fR,\fP
+by which it can be removed.

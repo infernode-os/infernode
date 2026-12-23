@@ -19,6 +19,7 @@
 #	archives.py	tar, gzip, uuencode: both ways against Python's libraries;
 #		damaged archives, and names that lead out of the directory
 #	files.py	mv, rm, cp, fcp: the tree one leaves is the one a model has
+#	fat.py	dossrv: a FAT volume made here, worked on, and checked after
 #	shell.py	sh's own language, quoting, expr, test, sh-string
 #	hostile.py	damaged input for the readers: nothing dies or hangs
 #	parsers.py	the libraries that read a stranger's bytes, through
@@ -91,6 +92,7 @@ import common  # noqa: E402
 import filters  # noqa: E402,F401
 import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
+import fat  # noqa: E402,F401
 import shell  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401

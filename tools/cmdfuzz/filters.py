@@ -437,6 +437,73 @@ def seq(r):
 	return Case("seq %s%d %d %d" % ("-w " if w else "", a, i, z), want=out(ls), ok=True)
 
 
+DDSIZES = [1, 2, 3, 7, 10, 64, 100, 512, 1000]
+
+
+@kind
+def dd(r):
+	k = r.random()
+	if k < .12:		# numbers and words that are none
+		a = r.choice(["-bs 0", "-bs -1", "-bs 2x", "-bs x2", "-bs 9999999999", "-ibs 4294967297", "-obs 65536x65536", "-bs 1z", "-count ''", "-bs 4194304k", "-count 99999999999999999999",
+			"-conv lcase,upcase", "-conv x", "-bs", "-zz 1", "-iseek 9223372036854775807", "-count 18014398509481985k"])
+		return Case("dd %s < f" % a, {"f": data(r)}, want=b"", ok=False)
+	a, kw = [], {}
+	for n in ("ibs", "obs", "bs", "cbs"):
+		if r.random() < .4:
+			kw[n] = v = r.choice(DDSIZES)
+			a.append("-%s %s" % (n, r.choice([str(v), "1x%d" % v, "1b"]) if v == 512 else v))
+	for n in ("skip", "iseek", "count"):
+		if r.random() < .3:
+			kw[n] = r.choice([0, 1, 2, 5, 40])
+			a.append("-%s %d" % (n, kw[n]))
+	conv = [c for c in ["lcase", "ucase", "swab", "sync", "noerror"] if r.random() < .2]
+	how = r.choice([None, None, "block", "unblock", "ebcdic", "ibm"])
+	back = ""
+	if how in ("ebcdic", "ibm"):
+		if how == "ibm" or "cbs" in kw:
+			how = "block"
+		else:
+			back = " | dd -conv ascii >[2] /dev/null"
+			conv = [c for c in conv if c != "swab"]
+	if how:
+		conv.append(how)
+	r.shuffle(conv)
+	if conv:
+		a.append("-conv " + ",".join(conv))
+	r.shuffle(a)
+	ibs, obs = (kw["bs"],) * 2 if "bs" in kw else (kw.get("ibs", 512), kw.get("obs", 512))
+	cbs = kw.get("cbs", 0)
+	x = text(r, nl=30) if how or r.random() < .3 else data(r)
+
+	def model(f):
+		b = f["f"][(kw.get("skip", 0) + kw.get("iseek", 0)) * ibs:]
+		recs = [b[i:i + ibs] for i in range(0, len(b), ibs)]
+		if "count" in kw:
+			recs = recs[:kw["count"]]
+		if "sync" in conv:
+			recs = [c.ljust(ibs, b"\0") for c in recs]
+		if "swab" in conv:
+			recs = [b"".join(c[i:i + 2][::-1] if i + 1 < len(c) else c[i:] for i in range(0, len(c), 2)) for c in recs]
+		b = b"".join(recs)
+		if "ucase" in conv:
+			b = b.upper()
+			if "lcase" in conv and how != "block" and how != "ebcdic":
+				b = b.lower()
+			elif "lcase" in conv:
+				b = b.lower()
+		elif "lcase" in conv:
+			b = b.lower()
+		if how == "block" and cbs:
+			ls = b.split(b"\n")
+			if ls[-1] == b"":
+				ls.pop()
+			b = b"".join(l[:cbs].ljust(cbs) for l in ls)
+		elif how == "unblock" and cbs:
+			b = b"".join(b[i:i + cbs].rstrip(b" ") + b"\n" for i in range(0, len(b), cbs))
+		return b, True
+	return Case("dd %s < f >[2] /dev/null%s" % (" ".join(a), back), {"f": x}, remake=model)
+
+
 @kind
 def look(r):
 	ls = sorted(set(word(r, 4, 0, 0) for _ in range(r.randint(1, 40))))

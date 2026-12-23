@@ -85,6 +85,8 @@ init(nil: ref Draw->Context, args: list of string)
 	r := request("submit 1");
 	check(contains(r, "field user alice\n") && contains(r, "field pass ********\n") && !contains(r, SECRET),
 		"the request the user is asked about masks it");
+	# one bullet a character told its length
+	check(!contains(readfile(D + "/text"), "•••"), "the page's text does not say how long it is: " + readfile(D + "/text"));
 	e = ctl("submit 1 0 " + approval(r));
 	waitdone();
 	check(e == nil && contains(log(), "POST /post user=alice&pass=" + SECRET), "sent, approved, to its host: " + e);

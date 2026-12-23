@@ -1497,6 +1497,11 @@ atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 	if(b.kind == Layout->Kreplaced) {
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Timg)
 			return pg.doc.attr(b.node, "alt");
+		# a password is drawn a bullet a character; read, it says
+		# only that there is one, not how long (masked)
+		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Tinput && pg.doc.attr(b.node, "value") != "" &&
+		   lower(pg.doc.attr(b.node, "type")) == "password")
+			return masked(b.text);
 		return b.text;
 	}
 	blocktext(pg, b, nil, a);

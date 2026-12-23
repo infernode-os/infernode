@@ -162,6 +162,7 @@ init2(nil: ref Draw->Context, args: list of string, iscmd: int): string
 	Econtig,
 	Efull,
 	Eopen,
+	Enamelen,
 	Ephase: con iota;
 
 errmsg := array[] of {
@@ -181,6 +182,7 @@ errmsg := array[] of {
 	Econtig =>	"out of contiguous disk space",
 	Efull =>	"file system full",
 	Eopen =>	"invalid open mode",
+	Enamelen =>	"file name too long",
 	Ephase => "phase error -- directory entry not found",
 };
 
@@ -199,38 +201,19 @@ dossrv(rfd: ref Sys->FD)
 		if(debug & STYX_MESS)
 			chat(sys->sprint("%s...", t.text()));
 
+		if(tagof t == tagof Tmsg.Readerror)
+			panic(sys->sprint("mount read error: %s", t.text()));
 		r: ref Rmsg;
-		pick m := t {
-		Readerror =>
-			panic(sys->sprint("mount read error: %s", m.error));
-		Version =>
- 			r = rversion(m);
-		Auth =>
-			r = rauth(m);
-		Flush =>
- 			r = rflush(m);
-		Attach =>
- 			r = rattach(m);
-		Walk =>
- 			r = rwalk(m);
-		Open =>
- 			r = ropen(m);
-		Create =>
- 			r = rcreate(m);
-		Read =>
- 			r = rread(m);
-		Write =>
- 			r = rwrite(m);
-		Clunk =>
- 			r = rclunk(m);
-		Remove =>
- 			r = rremove(m);
-		Stat =>
- 			r = rstat(m);
-		Wstat =>
- 			r = rwstat(m);
-		* =>
-			panic("Styx mtype");
+		{
+			r = request(t);
+		} exception x {
+		"fail:*" =>
+			raise x;
+		"*" =>
+			# what the volume holds is not to be able to do this; if it
+			# does, it costs this request and not every file served
+			sys->fprint(sys->fildes(2), "dossrv: exception: %s\n", x);
+			r = e(Eio);
 		}
 		pick m := r {
 		Error =>
@@ -247,6 +230,39 @@ dossrv(rfd: ref Sys->FD)
 
 	if(debug & STYX_MESS)
 		chat("server EOF\n");
+}
+
+request(t: ref Tmsg): ref Rmsg
+{
+	pick m := t {
+	Version =>
+ 		return rversion(m);
+	Auth =>
+		return rauth(m);
+	Flush =>
+ 		return rflush(m);
+	Attach =>
+ 		return rattach(m);
+	Walk =>
+ 		return rwalk(m);
+	Open =>
+ 		return ropen(m);
+	Create =>
+ 		return rcreate(m);
+	Read =>
+ 		return rread(m);
+	Write =>
+ 		return rwrite(m);
+	Clunk =>
+ 		return rclunk(m);
+	Remove =>
+ 		return rremove(m);
+	Stat =>
+ 		return rstat(m);
+	Wstat =>
+ 		return rwstat(m);
+	}
+	return e(Eio);
 }
 
 rversion(t: ref Tmsg.Version): ref Rmsg
@@ -298,6 +314,7 @@ clone(ofl: ref Xfile, newfid: int): ref Xfile
 	nfl.ptr = nil;
 	nfl.next = next;
 	nfl.fid = newfid;
+	nfl.flags = 0;
 	refxfs(nfl.xf, 1);
 	if(ofl.ptr != nil){
 		dp := ref *ofl.ptr;
@@ -331,8 +348,7 @@ walk1(f: ref Xfile, name: string): ref Rmsg.Error
 
 		f.ptr = dp;
 		if(dp.addr == 0) {
-			f.qid.path = f.xf.rootqid.path;
-			f.qid.qtype = Sys->QTFILE;
+			f.qid = f.xf.rootqid;
 		} else {
 			f.qid.path = QIDPATH(dp);
 			f.qid.qtype = Sys->QTDIR;
@@ -340,7 +356,10 @@ walk1(f: ref Xfile, name: string): ref Rmsg.Error
 	} else {
 		if(getfile(f) < 0)
 			return e(Enonexist);
-		(r,dp) := searchdir(f, name, 0,1);
+		start := f.xf.ptr.rootclust;
+		if(f.ptr.addr != 0)
+			start = getstart(f.xf, Dosdir.arr2Dd(f.ptr.p.iobuf[f.ptr.offset:f.ptr.offset+DOSDIRSIZE]));
+		(r,dp) := searchdir(f, name, 0, 1, nil);
 		putfile(f);
 		if(r < 0)
 			return e(Enonexist);
@@ -352,12 +371,39 @@ walk1(f: ref Xfile, name: string): ref Rmsg.Error
 			f.qid.path = f.xf.rootqid.path;
 		else {
 			d := Dosdir.arr2Dd(dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE]);
-			if((int d.attr & DDIR) !=  0)
+			if((int d.attr & DDIR) !=  0){
 				f.qid.qtype = Sys->QTDIR;
+				dp.loop = isabove(f.xf, getstart(f.xf, d), start);
+			}
 		}
 		putfile(f);
 	}
 	return nil;
+}
+
+#
+# Whether the directory at cluster c is the one at start, or one of those
+# that is in, by their ".." entries. Only damage makes it so, and what
+# went down such a tree went down for ever.
+#
+isabove(xf: ref Xfs, c, start: int): int
+{
+	bp := xf.ptr;
+	for(i := 0; c != 0 && i < 128; i++){
+		if(c == start || c == bp.rootclust)
+			return 1;
+		if(start == 0 || start == bp.rootclust)
+			break;
+		p := getsect(xf, clust2sect(bp, start));
+		if(p == nil)
+			break;
+		if(p.iobuf[DOSDIRSIZE] == byte '.' && p.iobuf[DOSDIRSIZE+1] == byte '.')
+			start = getstart(xf, Dosdir.arr2Dd(p.iobuf[DOSDIRSIZE:2*DOSDIRSIZE]));
+		else
+			start = 0;
+		putsect(p);
+	}
+	return 0;
 }
 
 rwalk(t: ref Tmsg.Walk): ref Rmsg
@@ -369,6 +415,8 @@ rwalk(t: ref Tmsg.Walk): ref Rmsg
 		return e(Enofid);
 	}
 	nf: ref Xfile;
+	if(t.newfid != t.fid && xfile(t.newfid, Asis) != nil)
+		return e(Efidinuse);
 	if(t.newfid != t.fid)
 		f = nf = clone(f, t.newfid);
 	qids: array of Sys->Qid;
@@ -472,10 +520,9 @@ mkdentry(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string, islong: int,
 	ndp.p = getsect(xf, ndp.addr);
 	if(ndp.p == nil)
 		return Eio;
-	if(islong && (r := putlongname(xf, ndp, name, sname)) < 0){
-		putsect(ndp.p);
-		if(r == -2)
-			return Efull;
+	if(islong && putlongname(xf, ndp, name, sname) < 0){
+		if(ndp.p != nil)
+			putfileptr(ndp);
 		return Eio;
 	}
 
@@ -488,10 +535,7 @@ mkdentry(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string, islong: int,
 	putstart(xf, nd, start);	# both halves: on FAT32 the high one lives in "reserved"
 	nd.length[0: ] = length[0: 4];
 
-	if(islong)
-		putname(sname[0:8]+"."+sname[8:11], nd);
-	else
-		putname(name, nd);
+	(nd.name, nd.ext) = (sname[0:8], sname[8:11]);
 	ndp.p.iobuf[ndp.offset: ] = Dosdir.Dd2arr(nd);
 	ndp.p.flags |= BMOD;
 	return 0;
@@ -550,32 +594,23 @@ rcreate(t: ref Tmsg.Create): ref Rmsg
 		return e(Eopen);
 	}
 
-	if(t.name=="." || t.name=="..") {
+	# a name no listing could show again
+	if(badname(t.name)) {
 		putfile(f);
 		return e(Eperm);
 	}
+	need: int;
+	(sname, need) = newname(f, t.name, nil);
+	if(sname == nil) {
+		putfile(f);
+		return e(Enamelen);
+	}
+	islong = need > 1;
 
-	(r,ndp) := searchdir(f, t.name, 1, 1);
+	(r,ndp) := searchdir(f, t.name, need, 1, nil);
 	if(r < 0) {
 		putfile(f);
-		if(r == -2)
-			return e(Efull);
-		return e(Eexist);
-	}
-
-	nds := name2de(t.name);
-	if(nds > 0) {
-		# long file name, find "new" short name
-		i := 1;
-		for(;;) {
-			sname = long2short(t.name, i);
-			(r1, tmpdp) := searchdir(f, sname, 0, 0);
-			if(r1 < 0)
-				break;
-			putsect(tmpdp.p);
-			i++;
-		}
-		islong = 1;
+		return e(searcherr(r));
 	}
 
 	# allocate first cluster, if making directory
@@ -621,10 +656,7 @@ rcreate(t: ref Tmsg.Create): ref Rmsg
 	#
 	putstart(f.xf, nd, start);
 
-	if(islong)
-		putname(sname[0:8]+"."+sname[8:11], nd);
-	else
-		putname(t.name, nd);
+	(nd.name, nd.ext) = (sname[0:8], sname[8:11]);
 
 	f.qid.path = QIDPATH(ndp);
 	if(t.perm & Sys->DMDIR) {
@@ -682,7 +714,7 @@ rread(t: ref Tmsg.Read): ref Rmsg
 		return e(Eio);
 
 	#
-	# An offset is 64 bits and a file here is at most 2GB: cut to an
+	# An offset is 64 bits and a file here is at most 4GB: cut to an
 	# int, one past 2^31 was negative, and a sector's bytes were
 	# sliced from a negative index (the server ended, and what it had
 	# not yet written was lost). No more is read than one message
@@ -690,7 +722,7 @@ rread(t: ref Tmsg.Read): ref Rmsg
 	#
 	if(t.offset < big 0)
 		return e(Eio);
-	if(t.offset > big Maxoff)
+	if(t.offset > Maxlen || (f.qid.qtype & Sys->QTDIR) != 0 && t.offset > big Maxoff)
 		return ref Rmsg.Read(t.tag, array[0] of byte);
 	count := t.count;
 	if(count < 0)
@@ -705,7 +737,7 @@ rread(t: ref Tmsg.Read): ref Rmsg
 	} else {
 		if(getfile(f) < 0)
 			return e(Eio);
-		(r,data) = readfile(f, int t.offset, count);
+		(r,data) = readfile(f, t.offset, count);
 	}
 	putfile(f);
 
@@ -719,12 +751,12 @@ rwrite(t: ref Tmsg.Write): ref Rmsg
 	if(((f:=xfile(t.fid, Asis))==nil) ||
 	   !(f.flags&Owrite))
 		return e(Eio);
-	# as rread: and a write may not take a file past what an int counts
-	if(t.offset < big 0 || t.offset > big Maxoff - big len t.data)
+	# as rread: and a write may not take a file past what its length counts
+	if(t.offset < big 0 || t.offset > Maxlen - big len t.data)
 		return e(Efull);
 	if(getfile(f) < 0)
 		return e(Eio);
-	r := writefile(f, t.data, int t.offset, len t.data);
+	r := writefile(f, t.data, t.offset, len t.data);
 	putfile(f);
 	if(r < 0){
 		if(r == -2)
@@ -736,31 +768,57 @@ rwrite(t: ref Tmsg.Write): ref Rmsg
 
 rclunk(t: ref Tmsg.Clunk): ref Rmsg
 {
-	xfile(t.fid, Clunk);
-	sync();
+	f := xfile(t.fid, Asis);
+	if(f != nil && (f.flags & Orclose))
+		rremove(ref Tmsg.Remove(t.tag, t.fid));	# which clunks it, removed or not
+	else {
+		xfile(t.fid, Clunk);
+		sync();
+	}
 	return ref Rmsg.Clunk(t.tag);
 }
 
+#
+# Mark an entry removed, and the slots of its long name before it, which
+# may begin in one of the sectors before. The slots are its own as far as
+# the first (16r40): what is before that, or an entry of another kind, is
+# another file's. (An entry that was the second of its sector, after one
+# with a long name that ended the sector before, had that name removed
+# with it.)
+#
 doremove(f: ref Xfs, dp: ref Dosptr)
+{
+	rmentry(f, dp);
+	dosptrgone(f, dp);
+}
+
+rmentry(f: ref Xfs, dp: ref Dosptr)
 {
 	dp.p.iobuf[dp.offset] = byte DOSEMPTY;
 	dp.p.flags |= BMOD;
-	for(prevdo := dp.offset-DOSDIRSIZE; prevdo >= 0; prevdo-=DOSDIRSIZE){
-		if (dp.p.iobuf[prevdo+11] != byte DLONG)
+	more := rmslots(dp.p, dp.offset);
+	for(l := dp.prevs; more && l != nil; l = tl l){
+		p := getsect(f, hd l);
+		if(p == nil)
 			break;
-		dp.p.iobuf[prevdo] = byte DOSEMPTY;
-	}
-
-	if (prevdo <= 0 && dp.prevaddr != -1){
-		p := getsect(f,dp.prevaddr);
-		for(prevdo = f.ptr.sectsize-DOSDIRSIZE; prevdo >= 0; prevdo-=DOSDIRSIZE) {
-			if(p.iobuf[prevdo+11] != byte DLONG)
-				break;
-			p.iobuf[prevdo] = byte DOSEMPTY;
-			p.flags |= BMOD;
-		}
+		more = rmslots(p, f.ptr.sectsize);
 		putsect(p);
 	}
+}
+
+# long name slots back from o; whether there may be more before the sector
+rmslots(p: ref Iosect, o: int): int
+{
+	while((o -= DOSDIRSIZE) >= 0){
+		ord := int p.iobuf[o];
+		if((int p.iobuf[o+11] & DMLONG) != DLONG || ord == DOSEMPTY)
+			return 0;
+		p.iobuf[o] = byte DOSEMPTY;
+		p.flags |= BMOD;
+		if(ord & 16r40)
+			return 0;
+	}
+	return 1;
 }
 
 rremove(t: ref Tmsg.Remove): ref Rmsg
@@ -798,8 +856,10 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 	if(getfile(f) >= 0){
 		bd := rawstat(f);
 		if(badname(bd.name)){
+			p := f.ptr.p;
 			doremove(f.xf, f.ptr);
-			putfile(f);
+			putsect(p);
+			f.ptr.p = nil;
 			xfile(t.fid, Clunk);
 			sync();
 			return ref Rmsg.Remove(t.tag);
@@ -854,6 +914,13 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 		return e(Eperm);
 	}
 
+	#
+	# The clusters go first: doremove leaves no fid with this entry,
+	# whose slot the next create may have.
+	#
+	err := 0;
+	if(truncfile(f) < 0)
+		err = Eio;
 	doremove(f.xf, f.ptr);
 
 	if(f.ptr.paddr) {
@@ -863,10 +930,6 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 
 	parp.iobuf[f.ptr.poffset:] = Dosdir.Dd2arr(pard);
 	putsect(parp);
-	err := 0;
-	if(truncfile(f) < 0)
-		err = Eio;
-
 	putfile(f);
 	xfile(t.fid, Clunk);
 	sync();
@@ -902,23 +965,18 @@ rawstat(f: ref Xfile): ref Sys->Dir
 	# The slots in front of the entry, gathered walking back from it, so
 	# the one farthest back -- slot N -- ends up first in the list.
 	slots: list of array of byte;
-	prevdo := f.ptr.offset-DOSDIRSIZE;
-	for(; prevdo >= 0; prevdo -= DOSDIRSIZE) {
-		if(f.ptr.p.iobuf[prevdo+11] != byte DLONG)
-			break;
-		slots = slotcopy(f.ptr.p.iobuf[prevdo:prevdo+DOSDIRSIZE]) :: slots;
-	}
-	# a long name may start in the previous sector
-	if(prevdo < 0 && f.ptr.prevaddr != -1) {
-		p := getsect(f.xf, f.ptr.prevaddr);
-		if(p != nil) {
-			for(prevdo = f.xf.ptr.sectsize-DOSDIRSIZE; prevdo >= 0; prevdo -= DOSDIRSIZE) {
-				if(p.iobuf[prevdo+11] != byte DLONG)
-					break;
-				slots = slotcopy(p.iobuf[prevdo:prevdo+DOSDIRSIZE]) :: slots;
-			}
+	p := f.ptr.p;
+	o := f.ptr.offset;
+	prevs := f.ptr.prevs;	# a long name may start in a sector before
+	for(;;){
+		while((o -= DOSDIRSIZE) >= 0 && (int p.iobuf[o+11] & DMLONG) == DLONG)
+			slots = slotcopy(p.iobuf[o:o+DOSDIRSIZE]) :: slots;
+		if(p != f.ptr.p)
 			putsect(p);
-		}
+		if(o >= 0 || prevs == nil || (p = getsect(f.xf, hd prevs)) == nil)
+			break;
+		prevs = tl prevs;
+		o = f.xf.ptr.sectsize;
 	}
 
 	# Only the run that ends at the entry is its name: an orphan set in
@@ -941,7 +999,8 @@ slotcopy(a: array of byte): array of byte
 dostat(f: ref Xfile): ref Sys->Dir
 {
 	dir := rawstat(f);
-	fixname(dir);
+	if(f.ptr.addr != 0)
+		fixname(dir);
 	return dir;
 }
 
@@ -976,7 +1035,7 @@ badname(name: string): int
 		return 1;
 	for(i := 0; i < len name; i++){
 		c := name[i];
-		if(c < 16r20 || c == 16r7f || c == '/')
+		if(c < 16r20 || c == 16r7f || c == '/' || c >= 16rD800 && c < 16rE000)
 			return 1;
 	}
 	return 0;
@@ -986,28 +1045,6 @@ fixname(dir: ref Sys->Dir)
 {
 	if(badname(dir.name))
 		dir.name = badentname(dir.qid.path);
-}
-
-nameok(elem: string): int
-{
-	isfrog := array[256] of {
-	# NUL
-	1, 1, 1, 1, 1, 1, 1, 1,
-	# BKS
-	1, 1, 1, 1, 1, 1, 1, 1,
-	# DLE
-	1, 1, 1, 1, 1, 1, 1, 1,
-	# CAN
-	1, 1, 1, 1, 1, 1, 1, 1,
-#	' ' =>	1,
-	'/' =>	1, 16r7f =>	1, * => 0
-	};
-
-	for(i:=0; i < len elem; i++) {
-		if(isfrog[elem[i]])
-			return -1;
-	}
-	return 0;
 }
 
 rwstat(t: ref Tmsg.Wstat): ref Rmsg
@@ -1061,6 +1098,25 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 		return e(Eperm);
 	}
 
+	#
+	# A length is set as a create or a write would leave it. (One asked
+	# for was agreed to, and nothing done.)
+	#
+	if(dir.length != wdir.length){
+		if((dir.mode & (Sys->DMDIR|8r222)) != 8r222){
+			putfile(f);
+			return e(Eperm);
+		}
+		if(wdir.length < big 0 || wdir.length > Maxlen){
+			putfile(f);
+			return e(Efull);
+		}
+		if((r := setlength(f, wdir.length)) != 0){
+			putfile(f);
+			return e(r);
+		}
+	}
+
 	if(dir.mtime != wdir.mtime || ((dir.mode^wdir.mode) & 8r777))
 		changes = 1;
 
@@ -1077,10 +1133,10 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 	wdir.mode = (wdir.mode & ~8r777) | ((wdir.mode >> 6) & 7) * 8r111;
 
 	if(dir.name != wdir.name){
-		# temporarily disable this
-		# g.errno = Eperm;
-		# putfile(f);
-		# return;
+		if(badname(wdir.name)){
+			putfile(f);
+			return e(Eperm);
+		}
 
 		#
 		# grab parent directory of file to be changed and check for write perm
@@ -1130,87 +1186,49 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 		#
 		putfile(f);
 		pf := ref *f;
-		pdp := ref Dosptr(dp.paddr, dp.poffset, 0, 0, 0, 0, -1, -1, parp, nil);
-		# if(pdp.addr != 0)
-		# 	pdpd := Dosdir.arr2Dd(parp.iobuf[pdp.offset: pdp.offset+DOSDIRSIZE]);
-		# else
-		# 	pdpd = nil;
+		pdp := ref Dosptr(dp.paddr, dp.poffset, 0, 0, 0, 0, nil, nil, parp, nil, 0);
 		pf.ptr = pdp;
-		if(wdir.name == "." || wdir.name == ".."){
+		#
+		# The short alias must be unique in the PARENT: pf.
+		# Searching f -- the file itself -- walked the file's
+		# data as if it were a directory, and on a fid whose
+		# sector had just been released that was a panic in
+		# fileclust before a single byte was renamed.
+		#
+		(sname, need) := newname(pf, wdir.name, dp);
+		if(sname == nil){
 			putsect(parp);
-			return e(Eperm);
+			return e(Enamelen);
 		}
-		islong := 0;
-		sname := "";
-		nds := name2de(wdir.name);
-		if(nds > 0) {
-			# long file name, find "new" short name
-			i := 1;
-			#
-			# The short alias must be unique in the PARENT: pf.
-			# Searching f -- the file itself -- walked the file's
-			# data as if it were a directory, and on a fid whose
-			# sector had just been released that was a panic in
-			# fileclust before a single byte was renamed.
-			#
-			for(;;) {
-				sname = long2short(wdir.name, i);
-				(r1, tmpdp) := searchdir(pf, sname, 0, 0);
-				if(r1 < 0)
-					break;
-				putsect(tmpdp.p);
-				i++;
-			}
-			islong = 1;
-		}else{
-			(b, e) := dosname(wdir.name);
-			sname = b+e;
-		}
-		# (r, ndp) := searchdir(pf, wdir.name, 1, 1);
-		# if(r < 0){
-		#	putsect(parp);
-		#	g.errno = Eperm;
-		#	return;
-		# }
+		islong := need > 1;
 		#
 		# Room for the new name BEFORE the old entry goes. A rename
 		# that cannot complete has to leave the file where it was;
 		# removing first and discovering the directory was full
-		# second is how a file on the card vanished.
+		# second is how a file on the card vanished. The file itself
+		# does not stand in its own way: a name may change its case.
 		#
-		(r0, nil) := searchdir(pf, wdir.name, 1, 1);
+		(r0, nil) := searchdir(pf, wdir.name, need, 1, dp);
 		if(r0 < 0){
 			putsect(parp);
-			if(r0 == -2)
-				return e(Efull);
-			return e(Eexist);
+			return e(searcherr(r0));
 		}
 
 		if(getfile(f) < 0){
 			putsect(parp);
 			return e(Eio);
 		}
-		doremove(f.xf, dp);
+		rmentry(f.xf, dp);
 		putfile(f);
 
 		#
 		# search for dir entry again, since we may be able to use the old slot,
-		# and we need to set up the naddr field if a long name spans the block.
-		# create new entry.
-		#
-		#
-		# Room for the NEW name, as rcreate asks for it: the slot
-		# count comes from the long name (one entry per thirteen
-		# runes, plus the short one). Asking with the short alias
-		# reserved one slot too few for any long name over
-		# thirteen runes and the entries spilled past the run.
+		# and we need the sectors the new one's entries are in.
 		#
 		r := 0;
-		(r, dp) = searchdir(pf, wdir.name, 1, 1);
+		(r, dp) = searchdir(pf, wdir.name, need, 1, nil);
 		if(r < 0){
 			putsect(parp);
-			if(r == -2)
-				return e(Efull);
 			return e(Ephase);
 		}
 		if((r = mkdentry(pf.xf, dp, wdir.name, sname, islong, attr, start, length)) != 0){
@@ -1222,6 +1240,7 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 		#
 		# relocate up other fids to the same file, if it moved
 		#
+		dp.loop = f.ptr.loop;
 		f.ptr = dp;
 		f.qid.path = QIDPATH(dp);
 		if(oaddr != dp.addr || ooffset != dp.offset)
@@ -1319,10 +1338,11 @@ Dosptr: adt {
 	poffset:	int;
 	iclust:	int;	# ordinal within file 
 	clust:	int;
-	prevaddr:	int;
-	naddr:	int;
+	prevs:	list of int;	# the sectors before addr in the directory, nearest first: a long name may start there
+	nexts:	list of int;	# in a new entry's place, the sectors after addr that it goes on to
 	p:	ref Iosect;
 	d:	ref Dosdir;
+	loop:	int;	# a directory that is one of those it is in: taken as empty
 };
 
 Asis, Clean, Clunk: con iota;
@@ -1369,7 +1389,7 @@ tzoff: int;
 #
 isdos := array[256] of {
 	'a' to 'z' => 1, 'A' to 'Z' => 0, '0' to '9' => 1,
-	' ' => 1, '$' => 1, '%' => 1, '"' => 1, '-' => 1, '_' => 1, '@' => 1,
+	'$' => 1, '%' => 1, '-' => 1, '_' => 1, '@' => 1,
 	'~' => 1, '`' => 1, '!' => 1, '(' => 1, ')' => 1, '{' => 1, '}' => 1, '^' => 1,
 	'#' => 1, '&' => 1,
 	* => 0
@@ -1572,7 +1592,13 @@ Dmddo:
 
 QIDPATH(dp: ref Dosptr): big
 {
-	return big (dp.addr*(Sectorsize/DOSDIRSIZE) + dp.offset/DOSDIRSIZE);
+	return entpath(dp.addr, dp.offset);
+}
+
+# as bigs: past 64GB a sector's number times 16 is more than an int
+entpath(addr, offset: int): big
+{
+	return big addr*big (Sectorsize/DOSDIRSIZE) + big (offset/DOSDIRSIZE);
 }
 
 isroot(addr: int): int
@@ -1585,8 +1611,8 @@ getfile(f: ref Xfile): int
 	dp := f.ptr;
 	if(dp.p!=nil)
 		panic("getfile");
-	if(dp.addr < 0)
-		panic("getfile address");
+	if(dp.addr < 0)	# removed, by another fid
+		return -1;
 	p := getsect(f.xf, dp.addr);
 	if(p == nil)
 		return -1;
@@ -1609,7 +1635,11 @@ getfile(f: ref Xfile): int
 
 putfile(f: ref Xfile)
 {
-	dp := f.ptr;
+	putfileptr(f.ptr);
+}
+
+putfileptr(dp: ref Dosptr)
+{
 	if(dp.p==nil)
 		panic("putfile");
 	putsect(dp.p);
@@ -1673,6 +1703,13 @@ fileclust(f: ref Xfile, iclust: int, cflag: int): int
 	dp := f.ptr;
 	if(isroot(dp.addr))
 		return -1;		# root directory for old FAT format does not start on a cluster boundary
+	#
+	# No file has more clusters than there are: a length that says so,
+	# or a chain that comes round to itself, was followed for gigabytes,
+	# and a write there took every free cluster to find there were too few.
+	#
+	if(dp.loop || iclust < 0 || iclust >= f.xf.ptr.fatclusters)
+		return -1;
 	d := dp.d;
 	if(d == nil){
 		if(dp.p == nil)
@@ -1834,110 +1871,68 @@ fileaddr(f: ref Xfile, isect: int, cflag: int): int
 }
 
 #
-# look for a directory entry matching name
-# always searches for long names which match a short name
+# Look for a directory entry matching name: a file's long name, or its
+# short one if it has no other; with lflag 0, the short name of every file,
+# name being the eleven characters of one.
 #
-# if creating (cflag is set), set address of available slot and allocate next cluster if necessary
+# With need 0, the entry, its sector held. Otherwise the place for a new
+# one of need entries in a row, the directory grown if it has none: -1 if
+# there is a file of the name, other than own; -2 if there is no room; -3
+# if the directory cannot be read.
 #
-searchdir(f: ref Xfile, name: string, cflag: int, lflag: int): (int, ref Dosptr)
+searchdir(f: ref Xfile, name: string, need: int, lflag: int, own: ref Dosptr): (int, ref Dosptr)
 {
 	xf := f.xf;
 	bp := xf.ptr;
-	addr1 := -1;
-	addr2 := -1;
-	prevaddr1 := -1;
-	o1 := 0;
-	dp :=  ref Dosptr(0,0,0,0,0,0,-1,-1,nil,nil);	# prevaddr and naddr are -1
+	dp :=  ref Dosptr(0,0,0,0,0,0,nil,nil,nil,nil,0);
 	dp.paddr = f.ptr.addr;
 	dp.poffset = f.ptr.offset;
 	lfn := ref Lfn(nil, -1, 0);
-	buf := "";
 
-	need := 1;
-	if(lflag && cflag)
-		need += name2de(name);
-	if(!lflag) {
-		name = name[0:8]+"."+name[8:11];
-		i := len name -1;
-		while(i >= 0 && (name[i]==' ' || name[i] == '.'))
-			i--;
-		name = name[0:i+1];
-	}
+	if(!lflag)
+		name = short2name(name);
 
-	addr := -1;
-	prevaddr: int;
+	# the free entries in a row: how many, the sectors they are in (the
+	# last first), where in the first of those they begin
 	have := 0;
-	for(isect:=0; isect < Maxdirsect; isect++) {
-		prevaddr = addr;
-		addr = fileaddr(f, isect, cflag);
+	run: list of int;
+	prevs: list of int;
+	isect := 0;
+Scan:
+	for(; isect < Maxdirsect; isect++) {
+		addr := fileaddr(f, isect, 0);
 		if(addr < 0)
 			break;
 		p := getsect(xf, addr);
 		if(p == nil)
-			break;
+			return (-3, nil);
+		if(have > 0 && have < need)
+			run = addr :: run;
 		for(o:=0; o<bp.sectsize; o+=DOSDIRSIZE) {
 			dattr := int p.iobuf[o+11];
-			dname0 := p.iobuf[o];
-			if(dname0 == byte 16r00) {
+			dname0 := int p.iobuf[o];
+			if(dname0 == 16r00 || dname0 == DOSEMPTY) {
+				lfnreset(lfn);
+				if(have == 0){
+					run = addr :: nil;
+					dp.offset = o;
+					dp.prevs = prevs;
+				}
+				if(dname0 == DOSEMPTY){
+					have++;
+					continue;
+				}
+				# nothing is after this
 				if(debug)
 					chat("end dir(0)...");
 				putsect(p);
-				if(!cflag)
-					return (-1, nil);
-
-				#
-				# addr1 and o1 are the start of the dirs
-				# addr2 is the optional second cluster used if the long name
-				# entry does not fit within the addr1 cluster
-				# have tells us the number of contiguous free dirs
-				# starting at addr1.o1; need is the number needed to hold the long name
-				#
-				if(addr1 < 0){
-					addr1 = addr;
-					prevaddr1 = prevaddr;
-					o1 = o;
-				}
-				nleft := (bp.sectsize-o)/DOSDIRSIZE;
-				if(addr2 < 0 && nleft+have < need){
-					addr2 = fileaddr(f, isect+1, cflag);
-					if(addr2 < 0){
-						if(debug)
-							chat("end dir(2)...");
-						return (-2, nil);
-					}
-				}else if(addr2 < 0)
-					addr2 = addr;
-				if(addr2 == addr1)
-					addr2 = -1;
-				if(debug)
-					chat(sys->sprint("allocate addr1=%d,%d addr2=%d for %s nleft=%d have=%d need=%d", addr1, o1, addr2, name, nleft, have, need));
-				dp.addr = addr1;
-				dp.offset = o1;
-				dp.prevaddr = prevaddr1;
-				dp.naddr = addr2;
-				return (0, dp);
+				if(have < need)
+					have += (bp.sectsize-o)/DOSDIRSIZE;
+				isect++;
+				break Scan;
 			}
-
-			if(dname0 == byte DOSEMPTY) {
-				if(debug)
-					chat("empty...");
-				lfnreset(lfn);
-				have++;
-				if(addr1 == -1){
-					addr1 = addr;
-					o1 = o;
-					prevaddr1 = prevaddr;
-				}
-				if(addr2 == -1 && have >= need)
-					addr2 = addr;
-				continue;
-			}
-			have = 0;
-			if(addr2 == -1)
-				addr1 = -1;
-
-			if(0 && lflag && debug)
-				dirdump(p.iobuf[o:o+DOSDIRSIZE],addr,o);
+			if(have < need)
+				have = 0;
 
 			if((dattr & DMLONG) == DLONG) {
 				lfnslot(lfn, p.iobuf[o:o+DOSDIRSIZE]);
@@ -1948,7 +1943,7 @@ searchdir(f: ref Xfile, name: string, cflag: int, lflag: int): (int, ref Dosptr)
 				continue;
 			}
 
-			buf = nil;
+			buf := "";
 			if(lflag)
 				buf = lfntake(lfn, p.iobuf[o:o+DOSDIRSIZE]);
 			lfnreset(lfn);
@@ -1958,54 +1953,107 @@ searchdir(f: ref Xfile, name: string, cflag: int, lflag: int): (int, ref Dosptr)
 			if(debug)
 				chat(sys->sprint("cmp: [%s] [%s]", buf, name));
 			if(mystrcmp(buf, name) != 0
-			   && name != badentname(big (addr*(Sectorsize/DOSDIRSIZE) + o/DOSDIRSIZE))) {
-				buf="";
+			   && (!lflag || name != badentname(entpath(addr, o))))
 				continue;
-			}
+			if(own != nil && own.addr == addr && own.offset == o)
+				continue;
 			if(debug)
 				chat("found\n");
 
-			if(cflag) {
+			if(need) {
 				putsect(p);
 				return (-1,nil);
 			}
 
 			dp.addr = addr;
-			dp.prevaddr = prevaddr;
+			dp.prevs = prevs;
 			dp.offset = o;
 			dp.p = p;
-			#dp.d = Dosdir.arr2Dd(p.iobuf[o:o+DOSDIRSIZE]);
 			return (0, dp);
 		}
 		putsect(p);
+		prevs = addr :: nearest(prevs);
 	}
-	if(debug)
-		chat("end dir(1)...");
-	if(!cflag)
+	if(!need)
 		return (-1, nil);
-	#
-	# end of root directory or end of non-root directory on cluster boundary
-	#
-	if(addr1 < 0){
-		addr1 = fileaddr(f, isect, 1);
-		if(addr1 < 0)
+
+	# the row may go on past what is used of the directory, and past its end
+	for(; have < need; have += bp.sectsize/DOSDIRSIZE) {
+		addr := -1;
+		if(isect < Maxdirsect)
+			addr = fileaddr(f, isect++, 1);
+		if(addr < 0)
 			return (-2, nil);
-		prevaddr1 = prevaddr;
-		o1 = 0;
-	}else{
-		if(addr2 < 0 && have < need){
-			addr2 = fileaddr(f, isect, 1);
-			if(addr2 < 0)
-				return (-2, nil);
+		if(have == 0){
+			run = nil;
+			dp.offset = 0;
+			dp.prevs = prevs;
 		}
+		run = addr :: run;
 	}
-	if(addr2 == addr1)
-		addr2 = -1;
-	dp.addr = addr1;
-	dp.offset = o1;
-	dp.prevaddr = prevaddr1;
-	dp.naddr = addr2;
+	for(; tl run != nil; run = tl run)
+		dp.nexts = hd run :: dp.nexts;
+	dp.addr = hd run;
 	return (0, dp);
+}
+
+searcherr(r: int): int
+{
+	case r {
+	-1 =>	return Eexist;
+	-2 =>	return Efull;
+	* =>	return Eio;
+	}
+}
+
+# the first of a list, or nothing: a name's 21 entries are in three sectors at most
+nearest(l: list of int): list of int
+{
+	if(l == nil)
+		return nil;
+	return hd l :: nil;
+}
+
+#
+# What a file called name is to have in directory f: the eleven characters
+# of a short name no other file there has, and how many entries it takes. A
+# name that is itself a short one takes one, unless that is what another
+# file's long name is short for: then it is kept as a long one. own is the
+# file, when it has an entry already. A nil name: too long for a FAT.
+#
+newname(f: ref Xfile, name: string, own: ref Dosptr): (string, int)
+{
+	n := len utf16(name);
+	if(n > 255)
+		return (nil, 0);
+	if(isshort(name)){
+		(b, x) := dosname(name);
+		if(!hasshort(f, b+x, own))
+			return (b+x, 1);
+	}
+	for(i := 1;; i++){
+		sname := long2short(name, i);
+		if(!hasshort(f, sname, own))
+			return (sname, 1 + (n+DOSRUNES-1)/DOSRUNES);
+	}
+}
+
+hasshort(f: ref Xfile, sname: string, own: ref Dosptr): int
+{
+	(r, dp) := searchdir(f, sname, 0, 0, own);
+	if(r < 0)
+		return 0;
+	putsect(dp.p);
+	return 1;
+}
+
+# the eleven characters of a short name as getname() gives them
+short2name(sname: string): string
+{
+	a := array[11] of byte;
+	for(i := 0; i < len a; i++)
+		a[i] = byte sname[i];
+	return getname(a);
 }
 
 emptydir(f: ref Xfile): int
@@ -2129,8 +2177,7 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 {
 	bp := f.xf.ptr;
 	dp := f.ptr;
-	o: int;
-	ndp:= ref Dosptr(0,0,0,0,0,0,-1,-1,nil,nil);
+	ndp:= ref Dosptr(0,0,0,0,0,0,nil,nil,nil,nil,0);
 	ndp.addr = dp.paddr;
 	ndp.offset = dp.poffset;
 
@@ -2232,127 +2279,67 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 	putsect(p);
 
 	#
-	# open parent's parent's parent, and walk through it until parent's paretn is found
-	# need this to find parent's parent's addr and offset
+	# Search the parent's parent's parent for the entry of the parent's
+	# parent: the directory that starts where that does. Its ".." names
+	# cluster 0 when it is the root, which on FAT32 is a chain like any
+	# other's and on the others the area kept for it. (Only the first
+	# cluster was searched, again and again; and the low half of a
+	# FAT32 start was compared, with any entry's.)
 	#
-	#
-	# A ".." entry naming cluster 0 means "the root".
-	#
-	# On FAT12 and FAT16 that is the reserved root area, at rootaddr.
-	# On FAT32 the root is a cluster chain like any other directory, so
-	# 0 has to be translated into the root's actual cluster before it
-	# is used -- otherwise walking up from a subdirectory lands on the
-	# start of the FAT rather than on the root.
-	#
-	ppclust := ppstart;
-	if(ppclust == 0 && bp.rootclust != 0)
-		ppclust = bp.rootclust;
-	if(ppclust != 0)
-		k := clust2sect(bp, ppclust);
-	else
-		k = bp.rootaddr;
-	p = getsect(f.xf, k);
-	if(p == nil) {
-		if(debug)
-			chat(sys->sprint("getsect %d failed\n", k));
-		return (-1,nil);
-	}
-
-	if(debug)
-		dirdump(p.iobuf,0,0);
-
-	if(ppstart) {
-		xd = Dosdir.arr2Dd(p.iobuf);
-		if(p.iobuf[0]!= byte '.' ||
-		   p.iobuf[1]!= byte ' ' || 
-		   ppstart!=getstart(f.xf, xd)) { 
- 			if(p!=nil) 
-				putsect(p);
-			return (-1,nil);
+	clust := ppstart;
+	if(clust == 0)
+		clust = bp.rootclust;
+	k: int;
+	for(so := 0; so < Maxdirsect; so++) {
+		if(clust == 0) {
+			if(so*bp.sectsize >= bp.rootsize*DOSDIRSIZE)
+				break;
+			k = bp.rootaddr + so;
+		} else {
+			if(so != 0 && so%bp.clustsize == 0 && (clust = getfat(f.xf, clust)) <= 0)
+				break;
+			k = clust2sect(bp, clust) + so%bp.clustsize;
 		}
-	}
-
-	for(so:=1; ;so++) {
-		for(o=0; o<bp.sectsize; o+=DOSDIRSIZE) {
-			xdname0 := p.iobuf[o];
-			if(xdname0 == byte 16r00) {
-				if(debug)
-					chat("end dir\n");
- 				if(p != nil) 
-					putsect(p);
-				return (-1,nil);
+		p = getsect(f.xf, k);
+		if(p == nil)
+			break;
+		for(o := 0; o<bp.sectsize; o+=DOSDIRSIZE) {
+			c := int p.iobuf[o];
+			if(c == 16r00){
+				putsect(p);
+				return (-1, nil);
 			}
-
-			if(xdname0 == byte DOSEMPTY)
+			if(c == DOSEMPTY || c == '.' || (int p.iobuf[o+11] & (DVLABEL|DDIR)) != DDIR)
 				continue;
-
-			#xd = Dosdir.arr2Dd(p.iobuf[o:o+DOSDIRSIZE]);
-			xdstart:= p.iobuf[o+26:o+28];	# TO DO: getstart
-			if(bytes2short(xdstart) == pstart) {
+			if(getstart(f.xf, Dosdir.arr2Dd(p.iobuf[o:o+DOSDIRSIZE])) == pstart) {
 				putsect(p);
 				ndp.paddr = k;
 				ndp.poffset = o;
-				return (0,ndp);
+				return (0, ndp);
 			}
-		}
-		if(ppclust) {
-			if(so%bp.clustsize == 0) {
-				ppstart = getfat(f.xf, ppstart);
-				if(ppstart < 0){
-					if(debug)
-						chat(sys->sprint("getfat %d fail\n", 
-							ppstart));
- 					if(p != nil) 
-						putsect(p);
-					return (-1,nil);
-				}
-			}
-			k = clust2sect(bp, ppclust) + 
-				so%bp.clustsize;
-		}
-		else {
-			# the fixed root area; FAT32 never reaches here,
-			# because ppclust was translated above
-			if(so*bp.sectsize >= bp.rootsize*DOSDIRSIZE) { 
- 				if(p != nil) 
-					putsect(p);
-				return (-1,nil);
-			}
-			k = bp.rootaddr + so;
 		}
 		putsect(p);
-		p = getsect(f.xf, k);
-		if(p == nil) {
-			if(debug)
-				chat(sys->sprint("getsect %d failed\n", k));
-			return (-1,nil);
-		}
 	}
-	putsect(p);
-	ndp.paddr = k;
-	ndp.poffset = o;
-	return (0,ndp);
+	return (-1, nil);
 }
 
-readfile(f: ref Xfile, offset: int, count: int): (int, array of byte)
+readfile(f: ref Xfile, offset: big, count: int): (int, array of byte)
 {
 	xf := f.xf;
 	bp := xf.ptr;
 	dp := f.ptr;
 
-	length := bytes2int(dp.p.iobuf[dp.offset+28:dp.offset+32]);
+	length := bytes2len(dp.p.iobuf[dp.offset+28:dp.offset+32]);
 	rcnt := 0;
-	if(length < 0)	# 2GB or more, which an int does not count
-		length = Maxoff;
-	if(offset < 0 || offset >= length)
+	if(offset < big 0 || offset >= length)
 		return (0,nil);
 	if(count > Styx->DEFIOUNIT)
 		count = Styx->DEFIOUNIT;
  	buf := array[Styx->DEFIOUNIT] of byte;
-	if(count >= length - offset)
-		count = length - offset;
-	isect := offset/bp.sectsize;
-	o := offset%bp.sectsize;
+	if(big count >= length - offset)
+		count = int (length - offset);
+	isect := int (offset/big bp.sectsize);
+	o := int (offset%big bp.sectsize);
 	while(count > 0) {
 		addr := fileaddr(f, isect++, 0);
 		if(addr < 0)
@@ -2372,7 +2359,7 @@ readfile(f: ref Xfile, offset: int, count: int): (int, array of byte)
 	return (rcnt, buf[0:rcnt]);
 }
 
-writefile(f: ref Xfile, buf: array of byte, offset,count: int): int
+writefile(f: ref Xfile, buf: array of byte, offset: big, count: int): int
 {
 	xf := f.xf;
 	bp := xf.ptr;
@@ -2385,9 +2372,12 @@ writefile(f: ref Xfile, buf: array of byte, offset,count: int): int
 	d := dp.d;
 	if(d == nil)
 		d = Dosdir.arr2Dd(dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE]);
-	isect := offset/bp.sectsize;
+	dlen := bytes2len(d.length);
+	if(count > 0 && offset > dlen)
+		zerotail(f, dlen);
+	isect := int (offset/big bp.sectsize);
 
-	o := offset%bp.sectsize;
+	o := int (offset%big bp.sectsize);
 	while(count > 0) {
 		addr = fileaddr(f, isect++, 1);
 		if(addr < 0)
@@ -2412,23 +2402,17 @@ writefile(f: ref Xfile, buf: array of byte, offset,count: int): int
 		rcnt += c;
 		o = 0;
 	}
+	if(addr < 0){
+		# full: what clusters were had and hold nothing go back
+		length := offset + big rcnt;
+		if(rcnt == 0 || length < dlen)
+			length = dlen;
+		trimchain(f, length);
+	}
 	if(rcnt <= 0 && addr < 0)
 		return -2;
-	length := 0;
-	dlen := bytes2int(d.length);
-	if(rcnt > 0)
-		length = offset+rcnt;
-	else if(dp.addr && dp.clust) {
-		c = bp.clustsize*bp.sectsize;
-		if(dp.iclust > (dlen+c-1)/c)
-			length = c*dp.iclust;
-	}
-	if(length > dlen) {
-		d.length[0] = byte length;
-		d.length[1] = byte (length>>8);
-		d.length[2] = byte (length>>16);
-		d.length[3] = byte (length>>24);
-	}
+	if(rcnt > 0 && offset + big rcnt > dlen)
+		len2bytes(d.length, offset + big rcnt);
 	#
 	# Stamp the time if we can, but WRITE THE ENTRY BACK REGARDLESS.
 	#
@@ -2452,6 +2436,80 @@ writefile(f: ref Xfile, buf: array of byte, offset,count: int): int
 	return rcnt;
 }
 
+#
+# What is past a file's end in its last cluster is whatever was there: it
+# is zeroed before the file grows over it.
+#
+zerotail(f: ref Xfile, length: big)
+{
+	bp := f.xf.ptr;
+	csize := big (bp.clustsize*bp.sectsize);
+	for(end := (length+csize-big 1)/csize*csize; length < end; ){
+		addr := fileaddr(f, int (length/big bp.sectsize), 0);
+		if(addr < 0)
+			return;
+		p := getsect(f.xf, addr);
+		if(p == nil)
+			return;
+		for(o := int (length%big bp.sectsize); o < bp.sectsize; o++){
+			p.iobuf[o] = byte 0;
+			length++;
+		}
+		p.flags |= BMOD;
+		putsect(p);
+	}
+}
+
+# end the file's chain with the cluster its length ends in
+trimchain(f: ref Xfile, length: big)
+{
+	xf := f.xf;
+	csize := big (xf.ptr.clustsize*xf.ptr.sectsize);
+	d := Dosdir.arr2Dd(f.ptr.p.iobuf[f.ptr.offset:f.ptr.offset+DOSDIRSIZE]);
+	clust := getstart(xf, d);
+	if(length > big 0){
+		clust = fileclust(f, int ((length-big 1)/csize), 0);
+		if(clust < 0)
+			return;
+		next := getfat(xf, clust);
+		if(next > 0)
+			putfat(xf, clust, int 16rffffffff);
+		clust = next;
+	}else{
+		putstart(xf, d, 0);
+		f.ptr.p.flags |= BMOD;
+	}
+	freechain(xf, clust);
+	forgetclust(f);
+}
+
+freechain(xf: ref Xfs, clust: int)
+{
+	while(clust > 0) {
+		next := getfat(xf, clust);
+		putfat(xf, clust, 0);
+		clust = next;
+	}
+}
+
+setlength(f: ref Xfile, length: big): int
+{
+	d := Dosdir.arr2Dd(f.ptr.p.iobuf[f.ptr.offset:f.ptr.offset+DOSDIRSIZE]);
+	dlen := bytes2len(d.length);
+	if(length > dlen){
+		zerotail(f, dlen);
+		if(fileaddr(f, int ((length-big 1)/big f.xf.ptr.sectsize), 1) < 0){
+			trimchain(f, dlen);
+			return Efull;
+		}
+	}else
+		trimchain(f, length);
+	len2bytes(d.length, length);
+	puttime(d);
+	f.ptr.p.flags |= BMOD;
+	return 0;
+}
+
 truncfile(f: ref Xfile): int
 {
 	xf := f.xf;
@@ -2461,20 +2519,12 @@ truncfile(f: ref Xfile): int
 
 	clust := getstart(f.xf, d);
 	putstart(f.xf, d, 0);
-	while(clust > 0) {
-		next := getfat(xf, clust);
-		putfat(xf, clust, 0);
-		clust = next;
-	}
-
-	d.length[0] = byte 0;
-	d.length[1] = byte 0;
-	d.length[2] = byte 0;
-	d.length[3] = byte 0;
+	if(!dp.loop)
+		freechain(xf, clust);
+	len2bytes(d.length, big 0);
 
 	dp.p.iobuf[dp.offset:] = Dosdir.Dd2arr(d);
-	dp.iclust = 0;
-	dp.clust = 0;
+	forgetclust(f);
 	dp.p.flags |= BMOD;
 
 	return 0;
@@ -2485,7 +2535,7 @@ getdir(arr: array of byte, addr,offset: int) :ref Sys->Dir
 	dp := ref Sys->Dir;
 
 	if(arr == nil || addr == 0) {
-		dp.name = "";
+		dp.name = "/";
 		dp.qid.path = big 0;
 		dp.qid.qtype = Sys->QTDIR;
 		dp.length = big 0;
@@ -2498,7 +2548,7 @@ getdir(arr: array of byte, addr,offset: int) :ref Sys->Dir
 				dp.name[i] = dp.name[i]-'A'+'a';
 
 		# dp.qid.path = bytes2short(d.start); 
-		dp.qid.path = big (addr*(Sectorsize/DOSDIRSIZE) + offset/DOSDIRSIZE);
+		dp.qid.path = entpath(addr, offset);
 		dattr := int arr[11];
 
 		if(dattr & DRONLY)
@@ -2514,7 +2564,7 @@ getdir(arr: array of byte, addr,offset: int) :ref Sys->Dir
 			dp.mode |= Sys->DMDIR|8r111;
 		}
 		else 
-			dp.length = big bytes2int(arr[28:32]);
+			dp.length = bytes2len(arr[28:32]);
 
 		if(dattr & DSYSTEM){
 			dp.mode |= Styx->DMEXCL;
@@ -2545,26 +2595,24 @@ putdir(d: ref Dosdir, dp: ref Sys->Dir)
 	xputtime(d, dp.mtime);
 }
 
+# a short name may have a blank in it; those at its end are not of it
 getname(arr: array of byte): string
 {
-	p: string;
-	for(i:=0; i<8; i++) {
-		c := int arr[i];
-		if(c == 0 || c == ' ')
-			break;
-		if(i == 0 && c == 16r05)
-			c = 16re5;
-		p[len p] = c;
-	}
-	for(i=8; i<11; i++) {
-		c := int arr[i];
-		if(c == 0 || c == ' ')
-			break;
-		if(i == 8)
-			p[len p] = '.';
-		p[len p] = c;
-	}
+	p := getpart(arr[0:8]);
+	if(len p > 0 && p[0] == 16r05)
+		p[0] = 16re5;
+	if((x := getpart(arr[8:11])) != nil)
+		p += "." + x;
+	return p;
+}
 
+getpart(a: array of byte): string
+{
+	p: string;
+	for(i := 0; i < len a && a[i] != byte 0; i++)
+		p[len p] = int a[i];
+	while(p != nil && p[len p-1] == ' ')
+		p = p[0:len p-1];
 	return p;
 }
 
@@ -2595,13 +2643,6 @@ dosname(p: string): (string, string)
 	return (name, ext);
 }
 
-putname(p: string, d: ref Dosdir)
-{
-	if ((int d.attr & DLONG) == DLONG)
-		panic("putname of long name");
-	(d.name, d.ext) = dosname(p);
-}
-
 mystrcmp(s1, s2: string): int
 {
 	n := len s1;
@@ -2622,45 +2663,22 @@ mystrcmp(s1, s2: string): int
 }
 
 #
-# return the length of a long name in directory
-# entries or zero if it's normal dos
+# whether a name can be a short one, one to eight characters and, after a
+# point, one to three
 #
-name2de(p: string): int
+isshort(s: string): int
 {
-	ext := 0;
-	name := 0;
-
-	for(end := len p; --end >= 0 && p[end] != '.';)
-		ext++;
-
-	if(end > 0) {
-		name = end;
-		for(i := 0; i < end; i++) {
-			if(p[i] == '.')
-				return (len p+DOSRUNES-1)/DOSRUNES;
-		}
-	}
-	else {
-		name = ext;
-		ext = 0;
-	}
-
-	if(name <= 8 && ext <= 3 && isvalidname(p))
-		return 0;
-
-	return (len p+DOSRUNES-1)/DOSRUNES;
-}
-
-isvalidname(s: string): int
-{
-	dot := 0;
+	n := 0;		# in this part
+	max := 8;
 	for(i := 0; i < len s; i++)
-		if(s[i] == '.') {
-			if(++dot > 1 || i == len s-1)
+		if(s[i] == '.'){
+			if(n == 0 || max == 3)
 				return 0;
-		} else if(s[i] > len isdos || isdos[s[i]] == 0)
+			max = 3;
+			n = 0;
+		}else if(s[i] >= len isdos || !isdos[s[i]] || ++n > max)
 			return 0;
-	return 1;
+	return n > 0;
 }
 
 #
@@ -2707,7 +2725,7 @@ lfntake(l: ref Lfn, e: array of byte): string
 {
 	s: string;
 	if(l.next == 0 && l.sum == entsum(e))
-		s = l.name;
+		s = joinpairs(l.name);
 	lfnreset(l);
 	return s;
 }
@@ -2747,64 +2765,85 @@ getnamesect(arr: array of byte): string
 	return s;
 }
 
-# takes a long filename and converts to a short dos name, with a tag number.
-long2short(src: string,val: int): string
+#
+# a string as a long name keeps it, a rune past 16rFFFF as two; and back
+# (such a rune was cut to its low half, and the file had another's name)
+#
+utf16(s: string): array of int
 {
-	dst :="           ";
-	skip:=0;
-	xskip:=0;
-	ext:=len src-1;
-	while(ext>=0 && src[ext]!='.')
-		ext--;
-
-	if (ext < 0)
-		ext=len src -1;
-
-	# convert name eliding periods 
-	j:=0;
-	for(name := 0; name < ext && j<8; name++){
-		c := src[name];
-		if(c!='.' && c!=' ' && c!='\t') {
-			if(c>='a' && c<='z')
-				dst[j++] = c-'a'+'A';
-			else
-				dst[j++] = c;
-		}	
-		else
-			skip++;
+	n := len s;
+	for(i := 0; i < len s; i++)
+		if(s[i] > 16rFFFF)
+			n++;
+	a := array[n] of int;
+	n = 0;
+	for(i = 0; i < len s; i++){
+		c := s[i];
+		if(c > 16rFFFF){
+			a[n++] = 16rD800 | (c-16r10000)>>10;
+			c = 16rDC00 | (c-16r10000)&16r3FF;
+		}
+		a[n++] = c;
 	}
+	return a;
+}
 
-	# convert extension 
-	j=8;
-	for(xname := ext+1; xname < len src && j<11; xname++) {
-		c := src[xname];
-		if(c!=' ' && c!='\t'){
-			if (c>='a' && c<='z')
-				dst[j++] = c-'a'+'A';
-			else
-				dst[j++] = c;
-		}else
-			xskip++;
+joinpairs(s: string): string
+{
+	t: string;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(c >= 16rD800 && c < 16rDC00 && i+1 < len s && s[i+1] >= 16rDC00 && s[i+1] < 16rE000)
+			c = 16r10000 + ((c&16r3FF)<<10 | s[++i]&16r3FF);
+		t[len t] = c;
 	}
-	
-	# add tag number
-	j =1; 
-	for(i:=val; i > 0; i/=10)
-		j++;
+	return t;
+}
 
-	if (8-j<name) 
-		name = 8-j;
+#
+# The val'th short name to try for a long one: what a short name can have
+# of it, up to six characters, a ~ and the number. A directory with four
+# files of names so alike has two characters and a hash of the name
+# instead, so that a thousand of them do not take a thousand searches each.
+# (Anything was put in a short name: a rune as its low byte, which for some
+# is the mark of a directory's end or of an entry removed.)
+#
+long2short(src: string, val: int): string
+{
+	for(ext := len src-1; ext >= 0 && src[ext] != '.'; ext--)
+		;
+	x := "";
+	if(ext < 0)
+		ext = len src;
 	else
-		name -= skip;
+		x = shortpart(src[ext+1:], 3);
+	tag := "~" + string val;
+	b := "";
+	if(val > 4){
+		h := val;
+		for(i := 0; i < len src; i++)
+			h = h*31 + src[i];
+		b = sys->sprint("%s%.4uX", shortpart(src[0:ext], 2), h & 16rFFFF);
+		tag = "~1";
+	}else
+		b = shortpart(src[0:ext], 8 - len tag);
+	return sys->sprint("%-8s%-3s", b+tag, x);
+}
 
-	dst[name]='~';
-	for(; val > 0; val /= 10)
-		dst[name+ --j] = (val%10)+'0';
-
-	if(debug)
-		chat(sys->sprint("returning dst [%s] src [%s]\n",dst,src));
-
-	return dst;			
+shortpart(s: string, n: int): string
+{
+	t: string;
+	for(i := 0; i < len s && len t < n; i++){
+		c := s[i];
+		if(c == '.' || c == ' ' || c == '\t')
+			continue;
+		if(c >= 'a' && c <= 'z')
+			c += 'A'-'a';
+		else if((c < 'A' || c > 'Z') && (c >= len isdos || !isdos[c]))
+			c = '_';
+		t[len t] = c;
+	}
+	return t;
 }
 
 getfat(xf: ref Xfs, n: int): int
@@ -2962,7 +3001,7 @@ falloc(xf: ref Xfs): int
 	bp := xf.ptr;
 	n := bp.freeptr;
 	for(;;) {
-		if(getfat(xf, n) == 0)
+		if(getfat(xf, n) == 0 && n != bp.rootclust)	# whatever the FAT says of the root
 			break;
 		if(++n >= bp.fatclusters)
 			n = FATRESRV;
@@ -3083,6 +3122,13 @@ gtime(a: array of byte): int
 	tm.year = 80 + (i>>9);
 	tm.mon = ((i>>5) & 15) - 1;
 	tm.mday = i & 31;
+	#
+	# A date that is none, which is what a zero is and a damaged entry
+	# has: the oldest time there is. (The month was an index, and one
+	# entry with such a date ended the server when it was listed.)
+	#
+	if(tm.mon < 0 || tm.mon > 11 || tm.mday < 1 || tm.hour > 23 || tm.min > 59 || tm.sec > 59)
+		return 0;
 	tm.tzoff = tzoff;	# DOS time is local time
 	return daytime->tm2epoch(tm);
 }
@@ -3114,7 +3160,7 @@ dirdump(arr: array of byte, addr, offset: int)
 	chat(buf);
 }
 
-putnamesect(longname: string, curslot: int, first: int, sum: int, a: array of byte)
+putnamesect(longname: array of int, curslot: int, first: int, sum: int, a: array of byte)
 {
 	for(i := 0; i < DOSDIRSIZE; i++)
 		a[i] = byte 16rFF;
@@ -3161,8 +3207,9 @@ putnamesect(longname: string, curslot: int, first: int, sum: int, a: array of by
 	}
 }
 
-putlongname(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string): int
+putlongname(xf: ref Xfs, ndp: ref Dosptr, longname: string, sname: string): int
 {
+	name := utf16(longname);
 	bp := xf.ptr;
 	first := 1;
 	sum := aliassum(sname);
@@ -3172,20 +3219,19 @@ putlongname(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string): int
 		ndp.offset += DOSDIRSIZE;
 		if(ndp.offset == bp.sectsize) {
 			if(debug)
-				chat(sys->sprint("long name %s entry %d/%d crossing sector, addr=%d, naddr=%d", name, nds, (len name+DOSRUNES-1)/DOSRUNES, ndp.addr, ndp.naddr));
+				chat(sys->sprint("long name %s entry %d/%d crossing sector, addr=%d", longname, nds, (len name+DOSRUNES-1)/DOSRUNES, ndp.addr));
 			ndp.p.flags |= BMOD;
 			putsect(ndp.p);
 			ndp.p = nil;
 			ndp.d = nil;
 
-			# switch to the next cluster for the next long entry or the subsequent normal dir. entry
-			# naddr must be set up correctly by searchdir because we'll need one or the other
-
-			ndp.prevaddr = ndp.addr;
-			ndp.addr = ndp.naddr;
-			ndp.naddr = -1;
-			if(ndp.addr < 0)
+			# the next long entry, or the short one, is in the next
+			# of the sectors searchdir found for them
+			if(ndp.nexts == nil)
 				return -1;
+			ndp.prevs = ndp.addr :: nearest(ndp.prevs);
+			ndp.addr = hd ndp.nexts;
+			ndp.nexts = tl ndp.nexts;
 			ndp.p = getsect(xf, ndp.addr);
 			if(ndp.p == nil)
 				return -1;
@@ -3198,6 +3244,18 @@ putlongname(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string): int
 bytes2int(a: array of byte): int 
 {
 	return (((((int a[3] << 8) | int a[2]) << 8) | int a[1]) << 8) | int a[0];
+}
+
+# a file's length: 32 bits, and none of them a sign
+bytes2len(a: array of byte): big
+{
+	return big bytes2int(a) & Maxlen;
+}
+
+len2bytes(a: array of byte, n: big)
+{
+	for(i := 0; i < 4; i++)
+		a[i] = byte (n >> 8*i);
 }
 
 bytes2short(a: array of byte): int 
@@ -3376,6 +3434,7 @@ NIOBUF: con 256;
 
 Sectorsize: con 512;
 Maxoff: con 16r7FFFFFFF;	# the last offset an int holds
+Maxlen: con big 16rFFFFFFFF;	# a file's length is 32 bits
 Maxdirsect: con 65536*DOSDIRSIZE/Sectorsize;	# a directory has at most 65536 entries
 Sect2trk: con 9;	# default
 
@@ -3727,11 +3786,14 @@ deverror(name: string, xf: ref Xfs, addr,n,nret: int): int
 		xf.dev = nil;
 		return -1;
 	}
+	#
+	# Short: the volume is larger than what it is on (a card's image cut
+	# short, a boot sector that is wrong). That sector is not there, and
+	# the rest of the volume, and every other one served, still are.
+	#
 	if(iodebug)
 		chat(sys->sprint("dev %d sector %d, %s: %d, should be %d\n",
 			xf.dev.fd, addr, name, nret, n));
-
-	panic(name);
 	return -1;
 }
 
@@ -3934,7 +3996,7 @@ xfile(fid, flag: int): ref Xfile
 	pf: ref Xfile;
 
 	# find hashed file list in LRU? table.
-	k := (fid^client)%FIDMOD;
+	k := ((fid^client) & 16r7FFFFFFF)%FIDMOD;	# a fid may have its top bit set
 
 	# find if this fid is in the hashed file list.
 	f:=xfiles[k];
@@ -3982,7 +4044,7 @@ xfile(fid, flag: int): ref Xfile
 	f.flags = 0;
 	f.qid = Sys->Qid(big 0, 0, Styx->QTFILE);
 	f.xf = nil;
-	f.ptr = ref Dosptr(0,0,0,0,0,0,-1,-1,nil,nil);
+	f.ptr = ref Dosptr(0,0,0,0,0,0,nil,nil,nil,nil,0);
 	return f;
 }
 
@@ -4000,24 +4062,50 @@ clean(f: ref Xfile): ref Xfile
 
 #
 # the file at <addr, offset> has moved
-# relocate the dos entries of all fids in the same file
+# relocate the dos entries of all fids in the same file, and what those of
+# files in it have as their parent
 #
 dosptrreloc(f: ref Xfile, dp: ref Dosptr, addr: int, offset: int)
 {
-	i: int;
-	p: ref Xfile;
-	xdp: ref Dosptr;
-
-	for(i=0; i < FIDMOD; i++){
-		for(p = xfiles[i]; p != nil; p = p.next){
-			xdp = p.ptr;
-			if(p != f && p.xf == f.xf
-			&& xdp != nil && xdp.addr == addr && xdp.offset == offset){
+	for(i:=0; i < FIDMOD; i++){
+		for(p := xfiles[i]; p != nil; p = p.next){
+			xdp := p.ptr;
+			if(p == f || p.xf != f.xf || xdp == nil)
+				continue;
+			if(xdp.addr == addr && xdp.offset == offset){
+				(iclust, clust, loop) := (xdp.iclust, xdp.clust, xdp.loop);
 				*xdp = *dp;
+				(xdp.iclust, xdp.clust, xdp.loop) = (iclust, clust, loop);
 				xdp.p = nil;
-				# xdp.d = nil;
-				p.qid.path = big QIDPATH(xdp);
-			}
+				p.qid.path = QIDPATH(xdp);
+			}else if(addr != 0 && xdp.paddr == addr && xdp.poffset == offset)
+				(xdp.paddr, xdp.poffset) = (dp.addr, dp.offset);
 		}
 	}
+}
+
+#
+# The file at dp has been removed: no other fid has it any longer. (One
+# that was open went on writing to its entry, clusters and all, and to the
+# file that had the entry next.)
+#
+dosptrgone(xf: ref Xfs, dp: ref Dosptr)
+{
+	for(i:=0; i < FIDMOD; i++)
+		for(p := xfiles[i]; p != nil; p = p.next)
+			if(p.xf == xf && p.ptr != nil && p.ptr != dp && p.ptr.addr == dp.addr && p.ptr.offset == dp.offset)
+				p.ptr.addr = -1;
+}
+
+#
+# Clusters of f have been freed: no fid remembers being at one. (One that
+# had the file open wrote on in a cluster another file had been given.)
+#
+forgetclust(f: ref Xfile)
+{
+	for(i:=0; i < FIDMOD; i++)
+		for(p := xfiles[i]; p != nil; p = p.next)
+			if(p.xf == f.xf && p.ptr != nil && p.ptr.addr == f.ptr.addr && p.ptr.offset == f.ptr.offset)
+				p.ptr.iclust = p.ptr.clust = 0;
+	f.ptr.iclust = f.ptr.clust = 0;
 }

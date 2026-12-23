@@ -1,0 +1,11 @@
+# what json(2) made right before it was fuzzed: kept so
+run	'/dis/tests/parseprobe.dis json'
+in	'{"a":[1,-0,2.5e3,"\\ud83d\\ude80\\ud800x"]}'
+out	'{\nk a\n[\ni 1\ni 0\nr 2500\ns \\1f680;\\fffd;x\n]\n}\nend\n'
+status	ok
+
+run	'/dis/tests/parseprobe.dis json'
+in	'[9223372036854775807,9223372036854775808]'
+out	'[\ni 9223372036854775807\nr 9.2233720368547758e+18\n]\nend\n'
+status	ok
+

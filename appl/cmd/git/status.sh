@@ -10,6 +10,10 @@
 load std
 load expr
 
+# a name a line: names may hold blanks
+ifs='
+'
+
 fn findgit {
 	d=$1
 	lim=20
@@ -21,28 +25,26 @@ fn findgit {
 			raise 'fail:not a git repository'
 		}
 	}
-	result=$d/.git
+	result=$d
 }
 
 fn ensure_fs {
-	gdir=$1
-	mtpt=$gdir/fs
-	if {! ftest -d $mtpt/HEAD} {
-		cmd/git/fs $gdir
+	mtpt=$1/.git/fs
+	if {! ftest -f $mtpt/ctl} {
+		cmd/git/fs $1/.git >/dev/null
 	}
 	result=$mtpt
 }
 
 # Walk git/fs tree, compare each blob with working copy
 fn treestatus {
-	fsdir=$1
-	prefix=$2
-	workdir=$3
+	# := for this call alone: it calls itself
+	(fsdir prefix workdir) := $*
 	for f in `{ls $fsdir} {
-		base=`{basename $f}
-		rpath=$prefix^$base
+		base := `{basename $f}
+		rpath := $prefix^$base
 		if {ftest -d $f} {
-			treestatus $f $rpath/ $workdir
+			treestatus $f $rpath^/ $workdir
 		} {
 			if {! ftest -e $workdir/$rpath} {
 				echo ' D' $rpath
@@ -57,15 +59,13 @@ fn treestatus {
 
 # Walk working dir, check for untracked files
 fn finduntracked {
-	wdir=$1
-	prefix=$2
-	treedir=$3
+	(wdir prefix treedir) := $*
 	for f in `{ls $wdir} {
-		base=`{basename $f}
+		base := `{basename $f}
 		if {! ~ $base .git} {
-			rpath=$prefix^$base
+			rpath := $prefix^$base
 			if {ftest -d $wdir/$base} {
-				finduntracked $wdir/$base $rpath/ $treedir
+				finduntracked $wdir/$base $rpath^/ $treedir
 			} {
 				if {! ftest -e $treedir/$rpath} {
 					echo '??' $rpath
@@ -81,13 +81,14 @@ if {! ~ $#* 0} {
 }
 
 findgit $dir
-gitdir=$result
+root=$result
 
-ensure_fs $gitdir
+ensure_fs $root
 mtpt=$result
 
+# before the first commit there is no HEAD, and every file is untracked
 if {ftest -d $mtpt/HEAD/tree} {
-	treestatus $mtpt/HEAD/tree '' $dir
-	finduntracked $dir '' $mtpt/HEAD/tree
+	treestatus $mtpt/HEAD/tree '' $root
 }
+finduntracked $root '' $mtpt/HEAD/tree
 ~ 1 1

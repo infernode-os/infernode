@@ -465,6 +465,7 @@ ulong	fastrand(void);
 /* secure memory clearing */
 /* ===================================================== */
 void	secureZero(void *buf, ulong nbytes);
+void	secureStackClear(ulong nbytes);	/* the dead stack below the caller: what the functions it called left */
 
 /* ===================================================== */
 /* primes */

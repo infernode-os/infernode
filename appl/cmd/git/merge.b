@@ -33,7 +33,7 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("git init: " + err);
 
 	arg->init(args);
-	arg->setusage(arg->progname() + " [-v] <branch>");
+	arg->setusage(arg->progname() + " [-v] [dir] branch");
 
 	verbose := 0;
 	while((ch := arg->opt()) != 0)
@@ -48,26 +48,19 @@ init(nil: ref Draw->Context, args: list of string)
 	if(argv == nil)
 		arg->usage();
 
-	# Parse: [dir] branch
+	# [dir] branch
 	dir := ".";
-	target := "";
-	candidate := hd argv;
-	testdir := git->findgitdir(candidate);
-	if(testdir != nil) {
-		dir = candidate;
+	if(tl argv != nil) {
+		dir = hd argv;
 		argv = tl argv;
 	}
-	if(argv == nil)
+	if(tl argv != nil)
 		arg->usage();
-	target = hd argv;
+	target := hd argv;
 
-	gitdir := git->findgitdir(dir);
-	if(gitdir == nil)
-		fail("not a git repository");
-
-	reporoot := dir;
-	if(len gitdir > 5 && gitdir[len gitdir - 5:] == "/.git")
-		reporoot = gitdir[:len gitdir - 5];
+	(gitdir, reporoot, nil, derr) := git->repopath(dir);
+	if(derr != nil)
+		fail(derr);
 
 	(repo, oerr) := git->openrepo(gitdir);
 	if(oerr != nil)
@@ -115,20 +108,10 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "fast-forwarding %s: %s -> %s\n",
 			branch, localhash.hex()[:7], targethash.hex()[:7]);
 
-	# Update branch ref
+	# the files first: this wrote over what was not committed
+	check(git->switchtree(repo, targethash, reporoot, 0));
+	check(git->clearindex(gitdir));
 	check(git->writeref(gitdir, headref, targethash));
-
-	# Checkout new tree
-	(nil, cdata, cerr) := repo.readobj(targethash);
-	if(cerr != nil)
-		fail("read commit: " + cerr);
-	(commit, cperr) := git->parsecommit(cdata);
-	if(cperr != nil)
-		fail("parse commit: " + cperr);
-
-	coerr := repo.checkout(commit.tree, reporoot);
-	if(coerr != nil)
-		fail("checkout: " + coerr);
 
 	sys->print("Updated %s: %s..%s (fast-forward)\n",
 		branch, localhash.hex()[:7], targethash.hex()[:7]);

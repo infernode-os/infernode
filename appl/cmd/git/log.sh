@@ -8,6 +8,10 @@
 load std
 load expr
 
+# a name a line: names may hold blanks
+ifs='
+'
+
 fn findgit {
 	d=$1
 	lim=20
@@ -19,14 +23,13 @@ fn findgit {
 			raise 'fail:not a git repository'
 		}
 	}
-	result=$d/.git
+	result=$d
 }
 
 fn ensure_fs {
-	gdir=$1
-	mtpt=$gdir/fs
-	if {! ftest -d $mtpt/HEAD} {
-		cmd/git/fs $gdir
+	mtpt=$1/.git/fs
+	if {! ftest -f $mtpt/ctl} {
+		cmd/git/fs $1/.git >/dev/null
 	}
 	result=$mtpt
 }
@@ -52,11 +55,15 @@ while {! ~ $#args 0} {
 }
 
 findgit $dir
-gitdir=$result
+root=$result
 
-ensure_fs $gitdir
+ensure_fs $root
 mtpt=$result
 
+if {! ftest -d $mtpt/HEAD} {
+	echo 'git/log: no commits yet' >[1=2]
+	raise 'fail:no commits'
+}
 hash=`{cat $mtpt/HEAD/hash}
 count=0
 
@@ -72,7 +79,7 @@ while {! ~ $#hash 0} {
 	}
 
 	echo 'commit' $hash
-	echo 'Author:' `{cat $mtpt/object/$hash/author}
+	echo 'Author:' ${hd `{cat $mtpt/object/$hash/author}}
 	echo ''
 	cat $mtpt/object/$hash/msg | sed 's/^/    /'
 	echo ''

@@ -16,7 +16,8 @@ first via the `launch` tool: `launch charon` (optionally with a URL).
 This tool sends commands to a running Charon instance.
 
 Usage:
-  navigate <url>             Load a URL in the browser
+  navigate <url>             Load a URL in the browser (http or https,
+                             not this machine or a private network)
   back                       Go back in history
   forward                    Go forward in history
   follow <n>                 Follow link number n on the current page

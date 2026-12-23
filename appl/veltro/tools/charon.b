@@ -8,7 +8,7 @@ implement ToolCharon;
 # Navigation watches /mnt/charon/status until the load has finished.
 #
 # Commands:
-#   navigate <url>              Navigate to URL
+#   navigate <url>              Navigate to URL (not a local or private address)
 #   back                        Go back in history
 #   forward                     Go forward in history
 #   reload                      Reload current page
@@ -35,6 +35,9 @@ include "draw.m";
 include "string.m";
 	str: String;
 
+include "publicnet.m";
+	publicnet: Publicnet;
+
 include "../tool.m";
 include "../toollib.m";
 	toollib: ToolLib;
@@ -57,6 +60,7 @@ WAIT: con 30*1000;	# ms a navigation may take
 POLL: con 50;		# ms between looks at its status
 GRACE: con 300;		# ms a command has to start a load, before it is taken to load nothing
 MAXVALUE: con 7900;	# bytes of a value set: ctl takes a command in one 9P message
+MAXURL: con 2048;	# of a URL given to the browser (as launch)
 MAXREAD: con 512*1024;	# bytes of a page's file returned (as webfetch: it is for a model to read)
 
 init(): string
@@ -71,6 +75,9 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
+	publicnet = load Publicnet Publicnet->PATH;
+	if(publicnet != nil)
+		publicnet->init();
 	inited = 1;
 	return nil;
 }
@@ -88,7 +95,8 @@ doc(): string
 {
 	return "Charon - AI control for the Charon web browser\n\n" +
 		"Commands:\n" +
-		"  navigate <url>        Navigate to a URL\n" +
+		"  navigate <url>        Navigate to a URL (http or https; not this machine\n" +
+		"                        or a private network)\n" +
 		"                        (it, follow, back, forward, reload, and a click or\n" +
 		"                        submit that loads a page, give that page's text\n" +
 		"                        after its status: no read is needed after them)\n" +
@@ -205,6 +213,19 @@ donavigate(url: string): string
 		return "error: usage: navigate <url>";
 	if(!isallowedurl(url))
 		return "error: only http:// and https:// URLs are allowed";
+	# The browser opens the address with the user's network, not the
+	# agent's: one naming this machine or a private network is refused,
+	# by the rule the fetch tools and launch use for a URL's host as
+	# written.  launch checked its start URL so, and the next call's
+	# navigate checked the scheme alone: the loopback's services, the
+	# local network and a cloud's metadata address were read back
+	# through read body.
+	if(len url > MAXURL)
+		return sys->sprint("error: a URL of more than %d characters is not opened", MAXURL);
+	if(publicnet == nil)
+		return "error: cannot check the URL's host (publicnet did not load); nothing was opened";
+	if(publicnet->hostblocked(publicnet->urlhost(url)))
+		return "error: the browser is not sent to a local or private address";
 	return navwait("open " + url);
 }
 

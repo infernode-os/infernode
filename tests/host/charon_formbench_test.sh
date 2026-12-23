@@ -48,16 +48,19 @@ printf 'a receipt\n' > "$W/n/upload/receipt.txt"
 # asked for); what is done then is printed and not gated
 SCRIPTS=
 [ -n "${FORMBENCH_SCRIPTS:-}" ] && SCRIPTS="echo scripts on > /mnt/charon/ctl"
+# the charon tool is not sent to a local address: the site has a name
+# of the test's own, which a database given to cs makes the loopback's
+echo 'ip=127.0.0.1 sys=testsite' > "$W/ndb"
 cat > "$W/run.sh" <<INFERNO
 load std
 bind -a '#I' /net
-ndb/cs
+ndb/cs -f $T/ndb
 bind -b $T/n /n
 wm/charon -h about:blank >[2] $T/charon.err &
 for i in 1 2 3 4 5 6 7 8 9 10 { if {! ftest -e '#scharon/fs'} { sleep 1 } }
 mount -A '#scharon/fs' /mnt/charon
 $SCRIPTS
-/dis/tests/formbench.dis http://127.0.0.1:$PORT $T/tasks $T/long > $T/out >[2=1]
+/dis/tests/formbench.dis http://testsite:$PORT $T/tasks $T/long > $T/out >[2=1]
 touch $T/done
 INFERNO
 

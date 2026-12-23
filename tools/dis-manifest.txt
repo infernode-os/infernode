@@ -1049,6 +1049,7 @@ dis/tests/sort_test.dis
 dis/tests/spawn_helpers_test.dis
 dis/tests/spawn_test.dis
 dis/tests/libsec_kat_test.dis
+dis/tests/speech_race.dis
 dis/tests/speechfake.dis
 dis/tests/ssl_transport_test.dis
 dis/tests/stderr_test.dis

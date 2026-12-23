@@ -23,7 +23,9 @@
  * (HAVE_FLITE), on the writer's own call.  Built without either, the
  * device is there and says so: ctl reads stt none or tts none, an
  * utterance's end gives "error no recogniser built in", a write of tts
- * is refused.
+ * is refused.  With $INFERNODE_SPEECH_FAKE set when the emulator starts
+ * (for tests), tts is a tone, 100 ms for each byte written, whatever
+ * is built in, and ctl reads tts fake.
  *
  * A model is named, never given as a path: m is a file of
  * /lib/speech/models (under the emulator's root), a name of letters,
@@ -33,6 +35,12 @@
  *
  * Nothing here waits holding a lock: the kproc sleeps on a Rendez for
  * work; a reader of text sleeps in its own queue (qio), killable.
+ *
+ * A tts file's sound is its Said's, under the Said's lock: several
+ * Progs may read and write one open file at once.  A write makes the
+ * new sound first and then puts it in the old one's place (setsaid);
+ * a read copies under the lock, so the sound it copies from is not
+ * freed nor its length changed beneath it.
  */
 
 #include "dat.h"
@@ -114,6 +122,7 @@ struct Reader {
 /* what a tts file holds: the sound of what was written to it */
 typedef struct Said Said;
 struct Said {
+	QLock	l;		/* pcm, n, rate and pos: a read beside a write of the same file */
 	short	*pcm;
 	long	n;		/* samples */
 	int	rate;
@@ -157,6 +166,7 @@ static struct {
 	int	pkroom;		/* the main pool has been given room for a Parakeet model */
 	int	warm;		/* the model is to be loaded before there is anything to recognise */
 	int	voicewarming;	/* the voice's model has been set loading */
+	int	fake;		/* $INFERNODE_SPEECH_FAKE: tts is a tone */
 } sp;
 
 static char *voicenames[] = {
@@ -234,6 +244,7 @@ speechinit(void)
 #ifdef HAVE_FLITE
 	kstrcpy(sp.voice, "slt", sizeof sp.voice);
 #endif
+	sp.fake = getenv("INFERNODE_SPEECH_FAKE") != nil;	/* Flawfinder: ignore — only its presence is read */
 }
 
 static Chan*
@@ -757,6 +768,42 @@ fliteup(void)
 }
 #endif
 
+/*
+ * A tts file's new sound, in the place of the one it had.  The old is
+ * freed only once no read can be copying from it: a read holds s->l
+ * from finding the length to the end of its copy.
+ */
+static void
+setsaid(Said *s, short *pcm, long n, int rate)
+{
+	short *old;
+
+	qlock(&s->l);
+	old = s->pcm;
+	s->pcm = pcm;
+	s->n = n;
+	s->rate = rate;
+	s->pos = 0;
+	qunlock(&s->l);
+	free(old);
+}
+
+/* $INFERNODE_SPEECH_FAKE: a 440 Hz square wave, 100 ms a byte of text */
+static void
+fakesay(Said *s, char *text)
+{
+	short *pcm;
+	long n, j;
+
+	n = (long)strlen(text) * (Rate / 10);
+	pcm = malloc(n * sizeof(short) + 1);
+	if(pcm == nil)
+		error(Enomem);
+	for(j = 0; j < n; j++)
+		pcm[j] = (j / (Rate / 880)) & 1 ? -8000 : 8000;
+	setsaid(s, pcm, n, Rate);
+}
+
 static void
 say(Said *s, char *text)
 {
@@ -764,8 +811,16 @@ say(Said *s, char *text)
 	cst_voice *v;
 	cst_wave *w;
 	char voice[Namelen];
+	short *out;
+	long nout;
 	int i;
+#endif
 
+	if(sp.fake){
+		fakesay(s, text);
+		return;
+	}
+#ifdef HAVE_FLITE
 	qlock(&sp.l);
 	kstrcpy(voice, sp.voice, sizeof voice);
 	qunlock(&sp.l);
@@ -797,21 +852,17 @@ say(Said *s, char *text)
 			 * given out at twice that, each sample and the mean of
 			 * it and the next
 			 */
-			free(s->pcm);
-			s->pcm = malloc(2 * n * sizeof(short) + 1);
-			if(s->pcm == nil){
+			out = malloc(2 * n * sizeof(short) + 1);
+			if(out == nil){
 				(free)(pcm);
-				s->n = 0;
 				error(Enomem);
 			}
 			for(j = 0; j < n; j++){
-				s->pcm[2*j] = pcm[j];
-				s->pcm[2*j+1] = j+1 < n ? (pcm[j] + pcm[j+1]) / 2 : pcm[j];
+				out[2*j] = pcm[j];
+				out[2*j+1] = j+1 < n ? (pcm[j] + pcm[j+1]) / 2 : pcm[j];
 			}
 			(free)(pcm);
-			s->n = 2 * n;
-			s->rate = 2 * KKrate;
-			s->pos = 0;
+			setsaid(s, out, 2 * n, 2 * KKrate);
 			sp.ttswhy[0] = 0;
 			poperror();
 			qunlock(&sp.tl);
@@ -836,18 +887,15 @@ say(Said *s, char *text)
 		error("the synthesiser failed");
 	if(cst_wave_sample_rate(w) != Rate)
 		cst_wave_resample(w, Rate);
-	free(s->pcm);
-	s->n = cst_wave_num_samples(w);
-	s->pcm = malloc(s->n * sizeof(short) + 1);
-	if(s->pcm == nil){
+	nout = cst_wave_num_samples(w);
+	out = malloc(nout * sizeof(short) + 1);
+	if(out == nil){
 		delete_wave(w);
-		s->n = 0;
 		error(Enomem);
 	}
-	memmove(s->pcm, cst_wave_samples(w), s->n * sizeof(short));
-	s->rate = Rate;
-	s->pos = 0;
+	memmove(out, cst_wave_samples(w), nout * sizeof(short));
 	delete_wave(w);
+	setsaid(s, out, nout, Rate);
 	poperror();
 	qunlock(&sp.tl);
 #else
@@ -902,8 +950,11 @@ speechread(Chan *c, void *va, long n, vlong off)
 		if(sp.ttswhy[0] != 0)
 			k += snprint(buf+k, sizeof buf-k, "%s\n", sp.ttswhy);
 #else
-		k += snprint(buf+k, sizeof buf-k, "tts none\n");
+		if(!sp.fake)
+			k += snprint(buf+k, sizeof buf-k, "tts none\n");
 #endif
+		if(sp.fake)
+			k += snprint(buf+k, sizeof buf-k, "tts fake\n");
 		k += snprint(buf+k, sizeof buf-k, "lang %s\nutterances %ld\nfinals %ld\n",
 			sp.lang, sp.utterances, sp.finals);
 		if(sp.hint[0] != 0)
@@ -923,14 +974,23 @@ speechread(Chan *c, void *va, long n, vlong off)
 	case Qtext:
 		return qread(((Reader*)c->aux)->q, va, n);
 	case Qtts:
+		/*
+		 * under the Said's lock: a write of the same file by another
+		 * Prog replaces the sound, and without it this copied from
+		 * the freed one, or past the end of a shorter new one
+		 */
 		s = c->aux;
+		qlock(&s->l);
 		nb = s->n * sizeof(short);
-		if(s->pos >= nb)
-			return 0;
-		if(s->pos + n > nb)
+		if(n < 0 || s->pos >= nb)
+			n = 0;
+		else if(n > nb - s->pos)
 			n = nb - s->pos;
-		memmove(va, (uchar*)s->pcm + s->pos, n);
-		s->pos += n;
+		if(n > 0){
+			memmove(va, (uchar*)s->pcm + s->pos, n);
+			s->pos += n;
+		}
+		qunlock(&s->l);
 		return n;
 	case Qaudio:
 		error("audio is written");

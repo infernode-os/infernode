@@ -418,6 +418,7 @@ TARG=\
 	jpeg_test.dis\
 	codec_test.dis\
 	codec_race.dis\
+	speech_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\

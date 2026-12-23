@@ -44,6 +44,15 @@ Fonts: module
 		drawat:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, dx: real, s: string, src: ref Draw->Image, rtl: int): real;	# as draw, from dx (a fraction) past p: each glyph is placed by its own position from there, rounded once
 	};
 
+	# where f's underline goes by its own word: its top below the
+	# baseline and its thickness, in px, 0.0 where it does not say
+	underline:	fn(f: ref Typeface): (real, real);
+	emascent:	fn(f: ref Typeface): real;	# px of f's em box above the baseline
+	# what of s's glyphs is between y0 and y1 (px above the baseline),
+	# a stretch across for each with any, from where s starts: ideographs
+	# aside unless all (text-decoration-skip-ink)
+	inks:	fn(f: ref Typeface, s: string, y0, y1: real, rtl, all: int): list of (real, real);
+
 	# one face of a web font family, for the code points in ranges
 	# (pairs, inclusive; nil for all)
 	Part: adt {

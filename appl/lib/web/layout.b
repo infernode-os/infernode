@@ -95,6 +95,7 @@ B: adt {
 	qdepth:	int;		# quotes open (CSS 2.2 §12.3.2)
 	f:	ref Dom->Flat;	# with shadow roots, the flat tree, whose children are boxed
 	topn:	int;	# the element in the top layer being built
+	inruby:	int;	# building the inline content of a ruby: what is block-level there is made inline
 	noreuse:	int;	# building inside what changes its descendants' boxes (reuse)
 	wm:	int;		# the writing mode of the box being built's parent, then its own
 	orthing:	int;	# building an element whose block flow direction is not its parent's
@@ -138,7 +139,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -497,7 +498,7 @@ build(d: ref Doc, c: ref Computed): ref Box
 	if(root == 0 || c.st[root] == nil)
 		return newbox(Kblock, 0, 0, style->anon(nil, Style->Dblock));
 	style->usecounters(c.counters);
-	b := ref B(d, c, nil, 0, dom->flat(d), 0, 0, Style->WMhtb, 0);	# (a vertical root: a shell in the horizontal initial containing block)
+	b := ref B(d, c, nil, 0, dom->flat(d), 0, 0, 0, Style->WMhtb, 0);	# (a vertical root: a shell in the horizontal initial containing block)
 	reusefor(d, c);
 	colgs = nil;
 	l := element(b, root);
@@ -953,6 +954,578 @@ orthwrap(k: ref Box): ref Box
 	return w;
 }
 
+# ---- ruby (Ruby 1) ----
+
+# The content of a ruby: each base with the annotation after it a
+# column, an atomic inline on the line, as Blink's: the annotation a
+# block of its own over (or under) the base's line, which rubyplace
+# puts there and which takes no room on the line itself (rubyroom gives
+# it that).  What has no annotation is inline as it was.
+rubycolumns(kids: list of ref Box, st: ref St): list of ref Box
+{
+	r, base: list of ref Box;
+	for(; kids != nil; kids = tl kids) {
+		k := hd kids;
+		if(k.st.ruby != Style->RBtext || k.kind != Kinline || isoof(k)) {
+			base = k :: base;
+			continue;
+		}
+		if(blankboxes(base) && r != nil)
+			base = nil;
+		# floats in either are the line's (ruby-float-handling-001)
+		fl: list of ref Box;
+		(base, fl) = rubyfloats(base, nil);
+		(ak, af) := rubyfloats(rev(arraylist(k.kids)), fl);
+		if(af != fl) {
+			k.kids = nil;
+			k.kids = fixkids(k, rev(ak));
+		}
+		for(af = rev(af); af != nil; af = tl af)
+			r = hd af :: r;
+		r = rubycolumn(rev(base), k, st) :: r;
+		base = nil;
+	}
+	if(!blankboxes(base))
+		for(base = rev(base); base != nil; base = tl base)
+			r = hd base :: r;
+	return rev(r);
+}
+
+# what is block-level in a ruby is inline-level (Ruby 1 §2.3)
+inlinize(k: ref Box)
+{
+	if(k.kind == Kinline) {
+		for(i := 0; i < len k.kids; i++)
+			inlinize(k.kids[i]);
+		return;
+	}
+	if(k.kind == Ktext || k.kind == Kmarker || !isblocklevel(k))
+		return;
+	k.inl = 1;
+	k.st = ref *k.st;
+	case k.st.display {
+	Style->Dtable =>	k.st.display = Style->Dinlinetable;
+	Style->Dflex =>	k.st.display = Style->Dinlineflex;
+	Style->Dgrid =>	k.st.display = Style->Dinlinegrid;
+	Style->Dblock or Style->Dlistitem or Style->Dflowroot =>	k.st.display = Style->Dinlineblock;
+	}
+}
+
+# the floats of l, and in its inline boxes, taken out of it
+rubyfloats(l: list of ref Box, fl: list of ref Box): (list of ref Box, list of ref Box)
+{
+	r: list of ref Box;
+	for(l = rev(l); l != nil; l = tl l) {
+		k := hd l;
+		if(k.st.float != Style->Fnone && !isabs(k)) {
+			fl = k :: fl;
+			continue;
+		}
+		if(k.kind == Kinline) {
+			o := fl;
+			kl: list of ref Box;
+			(kl, fl) = rubyfloats(rev(arraylist(k.kids)), fl);
+			if(fl != o) {
+				k.kids = nil;
+				k.kids = fixkids(k, rev(kl));
+			}
+		}
+		r = k :: r;
+	}
+	return (r, fl);
+}
+
+blankboxes(l: list of ref Box): int
+{
+	for(; l != nil; l = tl l) {
+		k := hd l;
+		if(k.kind != Ktext)
+			return 0;
+		for(i := 0; i < len k.text; i++)
+			if(!iswhite(k.text[i]))
+				return 0;
+	}
+	return 1;
+}
+
+rubycolumn(base: list of ref Box, rt: ref Box, st: ref St): ref Box
+{
+	cs := style->anon(st, Style->Dinlineblock);
+	cs.indent = Style->Len(Style->Lpx, 0.0, 0.0, nil);
+	cs.indenteach = 0;
+	cs.align = Style->Acenter;
+	cs.alignlast = Style->Aauto;
+	cs.whitespace = unwrapped(cs.whitespace);
+	cs.unicodebidi = st.unicodebidi;
+	c := newbox(Kblock, 1, 0, cs);
+	c.ruby = 1;
+	bs := ref *cs;
+	bs.display = Style->Dblock;
+	if((st.rubyp & Style->RPalign) == Style->RPstart)
+		bs.align = Style->Astart;
+	b := newbox(Kblock, 0, 0, bs);
+	b.ruby = 2;
+	if(blankboxes(base)) {
+		t := newbox(Ktext, 1, 0, style->anon(st, Style->Dinline));
+		t.text = "\u200B";
+		base = t :: nil;
+	}
+	b.kids = fixkids(b, base);
+	as := ref *rt.st;
+	as.display = Style->Dblock;
+	as.ruby = 0;
+	as.indent = cs.indent;
+	as.align = bs.align;
+	as.alignlast = Style->Aauto;
+	as.whitespace = unwrapped(as.whitespace);
+	as.translated = as.transform = 0;	# (none applies: ruby-no-transform)
+	as.tfs = nil;
+	as.lineheight = Style->Len(Style->Lnormal, 0.0, 0.0, nil);
+	as.width = as.height = Style->Len(Style->Lauto, 0.0, 0.0, nil);
+	a := newbox(Kblock, 0, rt.node, as);
+	a.kids = fixkids(a, arraylist(rt.kids));
+	c.kids = array[] of {a, b};
+	return c;
+}
+
+arraylist(a: array of ref Box): list of ref Box
+{
+	l: list of ref Box;
+	for(i := len a - 1; i >= 0; i--)
+		l = a[i] :: l;
+	return l;
+}
+
+unwrapped(ws: int): int
+{
+	case ws {
+	Style->Wnormal or Style->Wpreline =>	return Style->Wnowrap;
+	Style->Wprewrap or Style->Wbreakspaces =>	return Style->Wpre;
+	}
+	return ws;
+}
+
+# how far a style's em box is above (or below) its baseline in b's lines
+emup(st: ref St, b: ref Box, down: int): real
+{
+	if(vlines && centralbase(b))
+		return st.fontsize / 2.0;
+	u := fonts->emascent(face(st));
+	if(down)
+		return st.fontsize - u;
+	return u;
+}
+
+# how far what is on b's line is above (or below) the line's baseline,
+# by the em boxes of its text and the edges of its atomic boxes; and
+# whether ruby annotations are what is
+emreach(b: ref Box, frags: array of ref Frag, base, down: int): (real, int)
+{
+	r := -1e9;
+	ann := 0;
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		n := 0.0;
+		k := 0;
+		case f.kind {
+		Ftext =>
+			if(f.w <= 0 || f.face == nil)
+				continue;
+			fb := f.base;
+			if(centralbase(b) && vlines) {
+				if(turnedlines(b))
+					fb = base;	# (its place is its glyphs', until it is turned over)
+				else
+					fb -= (ir(f.face.ascent) - ir(f.face.descent)) / 2;
+			}
+			n = emup(f.box.st, b, down);
+			if(down)
+				n += real (fb - base);
+			else
+				n += real (base - fb);
+		Fatomic =>
+			x := f.box;
+			if(x.ruby) {
+				# (its baseline is where its text's is)
+				by := x.y + x.base;
+				if(down)
+					n = x.rdown + real (by - base);
+				else
+					n = x.rup + real (base - by);
+				k = down == (len x.kids > 0 && x.kids[0].y > 0);
+			} else if(down)
+				n = real (x.y + x.h + x.mb - base);
+			else
+				n = real (base - x.y + x.mt);
+		* =>
+			continue;
+		}
+		if(k)
+			ann = 1;
+		if(n > r)
+			r = n;
+	}
+	if(r < -1e8)
+		r = emup(b.st, b, down);	# an empty line's: the block's
+	return (r, ann);
+}
+
+# a column laid out as a block, the annotation then the base: the
+# annotation put over or under the base, on whose line the column is
+rubyplace(c: ref Box)
+{
+	a := c.kids[0];
+	b := c.kids[1];
+	c.base -= b.y;
+	c.h -= b.y;
+	b.y = 0;
+	c.rup = emup(c.st, c, 0);
+	c.rdown = emup(c.st, c, 1);
+	if(len b.lines > 0) {
+		(u, nil) := emreach(b, b.lines[0].frags, b.lines[0].base, 0);
+		(d, nil) := emreach(b, b.lines[len b.lines - 1].frags, b.lines[len b.lines - 1].base, 1);
+		c.rup = maxf(c.rup, u);
+		c.rdown = maxf(c.rdown, d);
+	}
+	(au, ad) := (real a.h, 0.0);	# the annotation's extent about its own baseline
+	ab := a.h;
+	if(len a.lines > 0) {
+		l0 := a.lines[0];
+		l1 := a.lines[len a.lines - 1];
+		if(a.mt + a.mb + a.pt + a.pb + a.bt + a.bb == 0) {
+			(au, nil) = emreach(a, l0.frags, l0.base, 0);
+			(ad, nil) = emreach(a, l1.frags, l1.base, 1);
+			au = maxf(au, emup(a.st, a, 0));
+			ad = maxf(ad, emup(a.st, a, 1));
+			ad += real (l1.base - l0.base);
+			ab = l0.base;
+		}
+	}
+	if(ab == a.h) {
+		au += real a.mt;
+		ad = real a.mb;
+	}
+	# (lines to be turned over have their over side below)
+	if(((c.st.rubyp & Style->RPunder) != 0) != turnedlines(c)) {
+		a.y = c.base + ir(c.rdown + au) - ab;
+		c.rdown += au + ad;
+	} else {
+		a.y = c.base - ir(c.rup + ad) - ab;
+		c.rup += au + ad;
+	}
+	a.rup = au + ad;
+}
+
+# the column b is the base of, if a box is on the line of one
+rubyof(b: ref Box): ref Box
+{
+	for(; b != nil; b = b.parent)
+		if(b.kind == Kblock) {
+			if(b.ruby == 2 && b.parent != nil && len b.parent.kids == 2)
+				return b.parent;
+			return nil;
+		}
+	return nil;
+}
+
+# the narrower of a base and its annotation, b, spread over space more
+# (ruby-align: space-around, with half a share either side, and
+# space-between): its lines justified, or centred with nowhere to
+rubyspread(c, b: ref Box, space: real)
+{
+	al := c.st.rubyp & Style->RPalign;
+	n := 0;
+	if(space > 0.0 && al != Style->RPstart && al != Style->RPcenter)
+		n = rubygaps(b);
+	pad := 0.0;
+	if(n > 0 && al == 0)
+		pad = space / real (n + 1) / 2.0;
+	js := Style->Aauto;
+	if(n > 0)
+		js = Style->Ajustify;
+	if(b.st.alignlast == js && pad == b.st.pl.px)
+		return;
+	b.st = ref *b.st;
+	b.st.alignlast = js;
+	b.st.pl = b.st.pr = Style->Len(Style->Lpx, pad, 0.0, nil);
+}
+
+# how many places justification has in b's text: between ideographs
+# and kana, if they are all it has, or its spaces
+rubygaps(b: ref Box): int
+{
+	t := "";
+	for(i := 0; i < len b.kids; i++)
+		(t, nil) = rubytext(b.kids[i], t);
+	t = trimmed(t);
+	sp := 0;
+	cj := len t;
+	for(i = 0; i < len t; i++) {
+		if(iswhite(t[i]) && !iswhite(t[i-1]))
+			sp++;
+		if(!cjk(t[i]))
+			cj = 0;
+	}
+	if(cj > 0)
+		return cj - 1;
+	return sp;
+}
+
+rubytext(b: ref Box, t: string): (string, int)
+{
+	if(b.kind == Ktext)
+		return (t + b.text, 1);
+	for(i := 0; i < len b.kids; i++)
+		(t, nil) = rubytext(b.kids[i], t);
+	return (t, 1);
+}
+
+trimmed(t: string): string
+{
+	i := 0;
+	n := len t;
+	while(i < n && iswhite(t[i]))
+		i++;
+	while(n > i && iswhite(t[n-1]))
+		n--;
+	return t[i:n];
+}
+
+cjk(c: int): int
+{
+	return c >= 16r3040 && c <= 16r30ff || c >= 16r3400 && c <= 16r4dbf || c >= 16r4e00 && c <= 16r9fff || c >= 16rf900 && c <= 16rfaff || c >= 16r20000 && c <= 16r3ffff;
+}
+
+# The white space either end of a column's base is the line's: kept,
+# where its own block would drop it, but at the line's start or after
+# another space.  The last text's, and whether it ends with one.
+rubyspaces(b: ref Box, spaced: int): int
+{
+	(p, i) := rubyedge(b, 0);
+	if(p != nil) {
+		t := p.kids[i];
+		if(len t.text > 0 && collapsible(t.st)) {
+			c := t.text[0];
+			if(iswhite(c) && !spaced)
+				t.text = "\u00A0" + t.text[1:];
+			else if(c == 16rA0 && spaced && t.keptsp)
+				t.text = " " + t.text[1:];
+			t.keptsp = iswhite(c) || t.keptsp;
+		}
+	}
+	(p, i) = rubyedge(b, 1);
+	if(p == nil)
+		return 0;
+	t := p.kids[i];
+	n := len t.text;
+	if(n == 0 || !iswhite(t.text[n-1]) || !collapsible(t.st))
+		return n > 1 && t.text[n-1] == 16rA0;
+	while(n > 1 && iswhite(t.text[n-2]))
+		n--;
+	t.text = t.text[0:n-1] + "\u00A0";
+	return 1;
+}
+
+rubyedge(b: ref Box, last: int): (ref Box, int)
+{
+	for(j := 0; j < len b.kids; j++) {
+		i := j;
+		if(last)
+			i = len b.kids - 1 - j;
+		k := b.kids[i];
+		if(isoof(k))
+			continue;
+		if(k.kind == Ktext)
+			return (b, i);
+		if(k.kind != Kinline)
+			return (nil, -1);
+		(p, m) := rubyedge(k, last);
+		if(p != nil || m < 0)
+			return (p, m);
+	}
+	return (nil, 0);
+}
+
+# How much further down the line goes for the annotations over it, or
+# under the line before it: they take what room the lines leave
+# (Blink's annotation overflow).  prev is what the line before holds
+# below its bottom, less than nothing if it leaves room, prevann
+# whether an annotation is what does.
+rubyroom(b: ref Box, frags: array of ref Frag, line: ref Line): int
+{
+	(u, ann) := emreach(b, frags, line.base, 0);
+	n := 0;
+	if(ann || rubyprevann) {
+		over := u - real (line.base - line.y) + rubyprev;
+		if(over > 0.0)
+			n = int math->ceil(over - 0.01);
+	}
+	(d, dann) := emreach(b, frags, line.base, 1);
+	(rubyprev, rubyprevann) = (d - real (line.y + line.h - line.base), dann);
+	return n;
+}
+rubyprev := 0.0;
+rubyprevann := 0;
+rubyshift := 0;	# what finish found its line has to move
+rubylines := 0;	# the lines being made have some
+
+hasruby(items: list of ref Item): int
+{
+	for(; items != nil; items = tl items)
+		if((hd items).kind == Iatomic && (hd items).box.ruby)
+			return 1;
+	return 0;
+}
+
+# How far each column's annotation, wider than its base, hangs over the
+# text beside it (ruby-overhang): negative margins.  Over letters at
+# most half the annotation's font size and half of the letter; over
+# spaces alone, and the blank half of a bracket, all of them.
+rubypass(items: list of ref Item)
+{
+	n := 0;
+	for(l := items; l != nil; l = tl l)
+		if((hd l).kind == Iatomic && (hd l).box.ruby)
+			n++;
+	if(n == 0)
+		return;
+	a := array[len items] of ref Item;
+	n = 0;
+	for(l = items; l != nil; l = tl l)
+		a[n++] = hd l;
+	taken := array[n] of {* => 0.0};
+	spaced := 1;
+	for(i := 0; i < n; i++) {
+		if(a[i].kind != Iatomic || !a[i].box.ruby) {
+			case a[i].kind {
+			Ispace or Ibreak =>	spaced = 1;
+			Iword or Iatomic =>	spaced = 0;
+			}
+			continue;
+		}
+		c := a[i].box;
+		more := 0;
+		for(j := i + 1; j < n && !more; j++)
+			more = a[j].kind == Iword || a[j].kind == Ispace || a[j].kind == Iatomic;
+		if(more)
+			spaced = rubyspaces(c.kids[1], spaced);
+		rubyspread(c, c.kids[1], 0.0);
+		if(c.kids[0].st.pl.px == 0.0 || c.kids[0].ruby == 3) {
+			c.kids[0].ruby = 3;
+			rubyspread(c, c.kids[0], 0.0);
+		}
+		c.st = ref *c.st;
+		c.st.ml = c.st.mr = Style->Len(Style->Lpx, 0.0, 0.0, nil);
+		(nil, aw) := intrinsic(c.kids[0]);
+		(nil, bw) := intrinsic(c.kids[1]);
+		x := real (aw - bw);
+		if(x > 0.0)
+			rubyspread(c, c.kids[1], x);
+		else if(x < 0.0 && c.kids[0].ruby == 3)
+			rubyspread(c, c.kids[0], -x);
+		if(c.st.rubyp & Style->RPnohang)
+			continue;
+		if(x <= 0.0)
+			continue;
+		(s, e) := (x/2.0, x/2.0);
+		if((c.st.rubyp & Style->RPalign) == Style->RPstart)
+			(s, e) = (0.0, x);
+		else if(c.kids[1].st.alignlast == Style->Ajustify)
+			s = e = c.kids[1].st.pl.px;
+		if(c.st.dirrtl)
+			(s, e) = (e, s);
+		s = overhang(a, taken, i, -1, c, s);
+		e = overhang(a, taken, i, 1, c, e);
+		c.st.ml = Style->Len(Style->Lpx, -s, 0.0, nil);
+		c.st.mr = Style->Len(Style->Lpx, -e, 0.0, nil);
+	}
+}
+
+overhang(a: array of ref Item, taken: array of real, i, d: int, c: ref Box, most: real): real
+{
+	r := 0.0;
+	for(j := i + d; j >= 0 && j < len a && r < most; j += d) {
+		it := a[j];
+		case it.kind {
+		Iopen or Iclose =>
+			if(it.w != 0.0)
+				return r;
+			continue;
+		Iword or Ispace =>
+			;
+		* =>
+			return r;
+		}
+		if(it.face == nil || it.text == "")
+			continue;
+		if(!(c.st.rubyp & Style->RPspaces)) {
+			if(it.box.st.fontsize > c.st.fontsize)
+				return r;
+			ch := it.text[0:1];
+			if(d < 0)
+				ch = it.text[len it.text - 1:];
+			w := it.face.width(ch) / 2.0;
+			if(w > c.kids[0].st.fontsize / 2.0)
+				w = c.kids[0].st.fontsize / 2.0;
+			if(w > most)
+				w = most;
+			return w;
+		}
+		w := 0.0;
+		stop := 0;
+		for(k := 0; k < len it.text; k++) {
+			k0 := k;
+			if(d < 0)
+				k0 = len it.text - 1 - k;
+			ch := it.text[k0];
+			if(decospace(ch) || ch == 16r2007) {
+				if(it.kind == Ispace)
+					w += it.w / real len it.text;
+				else
+					w += it.face.width(it.text[k0:k0+1]);
+				continue;
+			}
+			stop = 1;
+			if(ch == 16rB7 || ch == 16r30FB || ch == 16rFF1A || ch == 16rFF1B)
+				w += it.box.st.fontsize / 4.0;	# (in the middle: a quarter either side)
+			if(d < 0 && blankafter(ch) || d > 0 && blankbefore(ch))
+				w += it.box.st.fontsize / 2.0;
+			break;
+		}
+		w -= taken[j];
+		if(w > most - r)
+			w = most - r;
+		if(w > 0.0) {
+			taken[j] += w;
+			r += w;
+		}
+		if(stop)
+			return r;
+	}
+	return r;
+}
+
+# fullwidth punctuation whose second (or first) half is blank
+blankafter(c: int): int
+{
+	case c {
+	16r3001 or 16r3002 or 16r3009 or 16r300B or 16r300D or 16r300F or 16r3011 or 16r3015 or 16r3017 or 16r3019 or 16r301B or 16r301E or 16r301F or
+	16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D or 16rFF60 =>
+		return 1;
+	}
+	return 0;
+}
+
+blankbefore(c: int): int
+{
+	case c {
+	16r3008 or 16r300A or 16r300C or 16r300E or 16r3010 or 16r3014 or 16r3016 or 16r3018 or 16r301A or 16r301D or
+	16rFF08 or 16rFF3B or 16rFF5B or 16rFF5F =>
+		return 1;
+	}
+	return 0;
+}
+
 # text-combine-upright: all (Writing Modes 4 §9.1): each run of text
 # in a vertical line is an em square with the text across it, as an
 # inline block would be, and one glyph to the line
@@ -1001,6 +1574,10 @@ combine(kids: list of ref Box, st: ref St): list of ref Box
 		is.height = is.lineheight;
 		is.indent = Style->Len(Style->Lpx, 0.0, 0.0, nil);
 		is.align = Style->Acenter;
+		if(is.tu != nil) {	# (marked as one glyph, from outside)
+			is.tu = ref *is.tu;
+			(is.tu.mark, is.tu.shape) = ("", 0);
+		}
 		in := newbox(Kblock, 1, 0, is);
 		l := newbox(Kblock, 0, 0, style->anon(is, Style->Dblock));
 		l.st.unicodebidi = st.unicodebidi;
@@ -1066,6 +1643,20 @@ combined(k: ref Box): string
 	if((t := k.orth.kids[0].kids[0].text) == "")
 		return " ";
 	return t;
+}
+
+# the text an atomic inline breaks as, if it does
+breaktext(k: ref Box): string
+{
+	if(k != nil && k.ruby == 1 && len k.kids == 2) {
+		# a ruby column breaks as its base's text does
+		(t, nil) := rubytext(k.kids[1], "");
+		t = trimmed(t);
+		if(t != "\u200B")
+			return t;
+		return "";
+	}
+	return combined(k);
 }
 
 combinewidth(t: ref Box): real
@@ -1497,6 +2088,8 @@ element1a(b: ref B, n: int): list of ref Box
 		(kind == Kblock || kind == Kcell) && b.c.firstletter[n] != nil ||
 		kind == Kinline && (st.filter != nil || st.opacity < 1.0);
 	b.noreuse += nr;
+	oruby := b.inruby;
+	b.inruby = st.ruby != 0 || kind == Kinline && oruby;
 	kids: list of ref Box;
 	if(st.cvis == 2 && alttext == nil) {
 		b.noreuse -= nr;	# (its contents are skipped: no boxes)
@@ -1528,8 +2121,14 @@ element1a(b: ref B, n: int): list of ref Box
 	if(st.contain & Style->CTstyle)
 		b.qdepth = oq;
 	kids = rev(kids);
+	if(b.inruby && (kind == Kinline || kind == Kblock))
+		for(l = kids; l != nil; l = tl l)
+			inlinize(hd l);
+	b.inruby = oruby;
 	if(st.tcombine && (st.wmode == Style->WMvrl || st.wmode == Style->WMvlr))
 		kids = combine(kids, st);
+	if(st.ruby == Style->RBruby && (kind == Kinline || kind == Kblock))
+		kids = rubycolumns(kids, st);
 	if(b.c.dcontent != nil && (ds := b.c.dcontent[n]) != nil && ds.display != Style->Dcontents)
 		kids = detailscontent(b, n, ds, kids);
 	if(kind == Kinline) {
@@ -2354,6 +2953,8 @@ firsttext(box: ref Box): (ref Box, int)
 				return (p, j);
 			continue;	# an empty inline box
 		Kblock =>
+			if(k.ruby == 1)
+				return firsttext(k.kids[1]);
 			if(k.inl)
 				return (nil, 0);
 			return firsttext(k);
@@ -2543,10 +3144,7 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 				# the inline's decorations go on into the block in it
 				# (Text Decoration 3 §2): out of the inline's box tree
 				# here, the block carries them
-				k.st = ref *k.st;
-				if(k.st.decoration == 0)
-					k.st.decorationcolor = box.st.decorationcolor;
-				k.st.decoration |= box.st.decoration;
+				k.idec = ref Deco(box.st, k, 1) :: k.idec;
 			}
 			if(box.st.position == Style->Prelative && !isoof(k) && (moves(box.st) || !box.st.zauto)) {
 				# the inline's offset moves the block in it too (CSS 2.2
@@ -20804,6 +21402,7 @@ inlineintrinsic(b: ref Box): (int, int)
 	lspass(items);
 	items = hangpass(items);
 	autospacepass(items);
+	rubypass(items);
 	joinruns(items);	# measured joined, as the lines are laid out (shaping-023)
 	bidiitems(b, items);	# (words' widths as drawn: revwidth; unicode-bidi-applies-to-007)
 	mn := 0.0;
@@ -20907,7 +21506,7 @@ inlineintrinsic(b: ref Box): (int, int)
 				word = 0.0;
 				edge = cs;
 			}
-			if(it.text == " " && collapsible(it.box.st) || hangsep(it.text) && hangable(it.box.st)) {
+			if(it.text == " " && collapsible(it.box.st) || hangsep(it.text) && hangable(it.box.st) && b.ruby != 2) {
 				if(content)
 					sp += it.w;	# at the end it hangs
 			} else {
@@ -21238,8 +21837,7 @@ Item: adt {
 	box:	ref Box;	# text run, inline box or atomic box
 	face:	ref Typeface;
 	nowrap:	int;		# no soft wrap here
-	deco:	int;
-	decocolor:	int;
+	deco:	list of ref Deco;
 	level:	int;		# bidi embedding level, set by bidiitems
 	para:	int;		# the level of the paragraph it is in (plaintext: per forced break)
 	tls:	real;		# text: the letter spacing after its last character (lspass)
@@ -21249,8 +21847,7 @@ Item: adt {
 Fl: adt {
 	items:	list of ref Item;	# reversed
 	space:	int;		# the last thing emitted was a collapsible space
-	deco:	int;
-	decocolor:	int;
+	deco:	list of ref Deco;
 	wstart:	int;		# no letter since the last space: text-transform: capitalize's next letter starts a word
 };
 
@@ -21261,10 +21858,7 @@ flatblock: ref Box;
 # The inline content of b as a list of items, white space processed.
 flatten(b: ref Box): list of ref Item
 {
-	(deco, decocolor) := flowdeco(b);
-	if(b.st.fitmode == 0)	# (text-fit scales text and lines: each frag's own, text-underline-offset under text-fit)
-		deco |= deco << BLOCKDECO;	# (marked the block's: drawn at the line's baseline, paintdeco1)
-	f := ref Fl(nil, 1, deco, decocolor, 1);
+	f := ref Fl(nil, 1, flowdeco(b), 1);
 	oflat := flatblock;
 	flatblock = b;
 	for(i := 0; i < len b.kids; i++)
@@ -21403,18 +21997,22 @@ trimatomic(b: ref Box): int
 # own and those propagated to it from its ancestors, down through
 # in-flow boxes (blocks, table parts, anonymous boxes) but not into
 # floats, absolutes or atomic inlines (CSS 2.2 §16.3.1), and into a
-# block written across them (its shell says which it is); the colour is
-# the nearest decorated box's.
-flowdeco(b: ref Box): (int, int)
+# block written across them (its shell says which it is): the
+# outermost box's first, as they are painted.
+fardeco := 0;	# some have been thick or far from their text
+flowdeco(b: ref Box): list of ref Deco
 {
-	d := 0;
-	c := 0;
+	r: list of ref Deco;
+	blk := 1;
+	if(b.st.fitmode != 0)
+		blk = 2;	# (text-fit scales text and lines: text-underline-offset under text-fit)
 	for(k := b; k != nil; k = k.parent) {
-		if(k.st.decoration != 0) {
-			if(d == 0)
-				c = k.st.decorationcolor;
-			d |= k.st.decoration;
-		}
+		if(k.st.td != nil || k.st.tu != nil)
+			fardeco = 1;
+		if(k.st.decoration != 0)
+			r = ref Deco(k.st, k, blk) :: r;
+		for(l := revdeco(k.idec); l != nil; l = tl l)
+			r = hd l :: r;
 		if(k.inl || isoof(k) || quirktable(k))
 			break;
 		if(k.shell != nil) {
@@ -21423,7 +22021,15 @@ flowdeco(b: ref Box): (int, int)
 				break;
 		}
 	}
-	return (d, c);
+	return r;
+}
+
+revdeco(l: list of ref Deco): list of ref Deco
+{
+	r: list of ref Deco;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
 }
 
 emit(f: ref Fl, it: ref Item)
@@ -21443,43 +22049,44 @@ flat(f: ref Fl, b: ref Box)
 	Kmarker =>
 		markeritem(f, b);
 	Kbr =>
-		emit(f, ref Item(Ibreak, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Ibreak, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0));
 		f.space = 1;
 	Kinline =>
 		edges(b, flatcw);
 		odeco := f.deco;
-		ocol := f.decocolor;
 		if(quirktable(b))
-			f.deco = 0;
+			f.deco = nil;
 		if(b.st.decoration != 0) {
-			f.deco |= b.st.decoration;
-			f.decocolor = b.st.decorationcolor;
+			if(b.st.td != nil || b.st.tu != nil)
+				fardeco = 1;
+			f.deco = revdeco(ref Deco(b.st, b, 0) :: revdeco(f.deco));
 		}
 		# its start edge, then its end: a right-to-left box starts at its
 		# right (rtl-basic)
 		(sw, ew) := (b.ml + b.bl + b.pl, b.mr + b.br + b.pr);
 		if(b.st.dirrtl)
 			(sw, ew) = (ew, sw);
-		emit(f, ref Item(Iopen, nil, real sw, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iopen, nil, real sw, b, nil, 0, nil, 0, 0, 0.0, 0));
 		inner := b.st.wstrim & Style->WTinner;	# its edges' white space is its own to discard (trimitems): none collapses across them
 		if(inner)
 			f.space = 0;
 		for(i := 0; i < len b.kids; i++)
 			flat(f, b.kids[i]);
-		emit(f, ref Item(Iclose, nil, real ew, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iclose, nil, real ew, b, nil, 0, nil, 0, 0, 0.0, 0));
 		if(inner)
 			f.space = 0;
 		f.deco = odeco;
-		f.decocolor = ocol;
 	* =>
 		if(isabs(b))
-			emit(f, ref Item(Iabs, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+			emit(f, ref Item(Iabs, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0));
 		else if(isfloat(b))
-			emit(f, ref Item(Ifloat, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+			emit(f, ref Item(Ifloat, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0));
 		else {
-			it := ref Item(Iatomic, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0);
+			it := ref Item(Iatomic, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0);
 			if(combined(b) != "")
-				(it.deco, it.decocolor) = (f.deco, f.decocolor);	# one glyph of the line's (text-combine-upright-decorations-001)
+				it.deco = f.deco;	# one glyph of the line's (text-combine-upright-decorations-001)
+			if(b.ruby && len b.kids == 2)
+				b.kids[1].idec = f.deco;
 			emit(f, it);
 			f.space = 0;
 		}
@@ -21492,7 +22099,7 @@ markeritem(f: ref Fl, b: ref Box)
 {
 	if(b.img != nil) {
 		# an image marker: a word of its width, painted as the image
-		emit(f, ref Item(Iword, "", real b.iw, b, face(b.st), 1, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iword, "", real b.iw, b, face(b.st), 1, nil, 0, 0, 0.0, 0));
 		f.space = 1;
 		return;
 	}
@@ -21502,19 +22109,19 @@ markeritem(f: ref Fl, b: ref Box)
 	# an inside marker is its own bidi isolate (::marker in html.css)
 	iso := b.st.listinside && isolating(b.st.unicodebidi);
 	if(iso)
-		emit(f, ref Item(Iopen, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iopen, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0));
 	# its spaces at the end a word of their own, so that in a
 	# right-to-left isolate they go to its left (list-marker-symbol-bidi)
 	e := len b.text;
 	while(b.st.listinside && b.st.dirrtl && e > 0 && b.text[e-1] == ' ')
 		e--;
 	if(e > 0 && e < len b.text) {
-		emit(f, ref Item(Iword, b.text[0:e], fc.width(b.text[0:e]), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
-		emit(f, ref Item(Iword, b.text[e:], fc.width(b.text[e:]), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iword, b.text[0:e], fc.width(b.text[0:e]), b, fc, 1, nil, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iword, b.text[e:], fc.width(b.text[e:]), b, fc, 1, nil, 0, 0, 0.0, 0));
 	} else
-		emit(f, ref Item(Iword, b.text, fc.width(b.text), b, fc, 1, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iword, b.text, fc.width(b.text), b, fc, 1, nil, 0, 0, 0.0, 0));
 	if(iso)
-		emit(f, ref Item(Iclose, nil, 0.0, b, nil, 0, 0, 0, 0, 0, 0.0, 0));
+		emit(f, ref Item(Iclose, nil, 0.0, b, nil, 0, nil, 0, 0, 0.0, 0));
 	f.space = 1;
 }
 
@@ -22132,10 +22739,10 @@ text(f: ref Fl, b: ref Box)
 		for(k0 := 0; k0 < len b.text; k0++) {
 			c0 := b.text[k0];
 			if(c0 == '\n' && ws0 != Style->Wnormal && ws0 != Style->Wnowrap) {
-				emit(f, ref Item(Ibreak, nil, 0.0, b, fc0, 0, 0, 0, 0, 0, 0.0, 0));
+				emit(f, ref Item(Ibreak, nil, 0.0, b, fc0, 0, nil, 0, 0, 0.0, 0));
 				f.space = 1;
 			} else if(c0 == '\t' && ws0 != Style->Wnormal && ws0 != Style->Wnowrap && ws0 != Style->Wpreline && st.tabsize < 0.0) {
-				emit(f, ref Item(Ispace, "\t", -st.tabsize, b, fc0, ws0 == Style->Wpre, f.deco, f.decocolor, 0, 0, 0.0, 0));
+				emit(f, ref Item(Ispace, "\t", -st.tabsize, b, fc0, ws0 == Style->Wpre, f.deco, 0, 0, 0.0, 0));
 				f.space = 0;
 			}
 		}
@@ -22156,7 +22763,7 @@ text(f: ref Fl, b: ref Box)
 						mk = "\u200F";
 						k2 = len b.text;
 					}
-				emit(f, ref Item(Iword, mk, 0.0, b, fc0, 1, f.deco, f.decocolor, 0, 0, 0.0, 0));
+				emit(f, ref Item(Iword, mk, 0.0, b, fc0, 1, f.deco, 0, 0, 0.0, 0));
 				f.space = 0;
 				break;
 			}
@@ -22235,7 +22842,7 @@ segitem(g: ref Seg, b: ref Box, fc: ref Typeface, f: ref Fl): ref Item
 	it.box = b;
 	it.face = fc;
 	if(g.deco)
-		(it.deco, it.decocolor) = (f.deco, f.decocolor);
+		it.deco = f.deco;
 	return it;
 }
 
@@ -22378,7 +22985,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 	while(i < len s) {
 		c := s[i];
 		if(c == '\n' && keepnl) {
-			r = ref Seg(ref Item(Ibreak, nil, 0.0, nil, nil, 0, 0, 0, 0, 0, 0.0, 0), 0, 1, 0) :: r;
+			r = ref Seg(ref Item(Ibreak, nil, 0.0, nil, nil, 0, nil, 0, 0, 0.0, 0), 0, 1, 0) :: r;
 			i++;
 			continue;
 		}
@@ -22386,7 +22993,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			while(i < len s && isspace(s[i]) && !(s[i] == '\n' && keepnl))
 				i++;
 			if(st.transform & Style->TTfull)	# full-width: the space that is left is an ideographic one
-				r = ref Seg(ref Item(Ispace, "　", fc.width("　") + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
+				r = ref Seg(ref Item(Ispace, "　", fc.width("　") + st.wordspacing + ls, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			else if(i < len s && combining(s[i])) {
 				# a mark on the space: one character with it, drawn
 				# where the font puts it on the space, the word
@@ -22396,12 +23003,12 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 					e++;
 				t := " " + s[i:e];
 				i = e;
-				r = ref Seg(ref Item(Iword, t, tw(fc, t, ls) + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
+				r = ref Seg(ref Item(Iword, t, tw(fc, t, ls) + st.wordspacing + ls, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			} else {
 				sw := fc.space;
 				if(fc.vert == 2 && i > 1 && s[i-2] >= 16r1800 && s[i-2] <= 16r18AF && !isspace(s[i-2]))
 					sw = fonts->vertical(fc, 0).space;	# along the line with the letters it follows (mongolian-orientation-001)
-				r = ref Seg(ref Item(Ispace, " ", sw + st.wordspacing + ls, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 1, 1, 1) :: r;
+				r = ref Seg(ref Item(Ispace, " ", sw + st.wordspacing + ls, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 1, 1, 1) :: r;
 			}
 			continue;
 		}
@@ -22433,13 +23040,13 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 				if(w <= 0.0 && c == 16r3000)
 					w = st.fontsize;	# no glyph: a fallback font's, an em (hyphens-auto-004)
 			}
-			r = ref Seg(ref Item(Ispace, t, w, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+			r = ref Seg(ref Item(Ispace, t, w, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 			i++;
 			continue;
 		}
 		if(c == 16r200B) {
 			# a zero-width space: a break opportunity that shows nothing
-			r = ref Seg(ref Item(Ispace, "", 0.0, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+			r = ref Seg(ref Item(Ispace, "", 0.0, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 			i++;
 			continue;
 		}
@@ -22493,7 +23100,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			# nothing but soft hyphens: a break opportunity that shows
 			# nothing and, unlike a zero-width space, does not come
 			# between the letters around it for shaping
-			r = ref Seg(ref Item(Ispace, "\u00AD", 0.0, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+			r = ref Seg(ref Item(Ispace, "\u00AD", 0.0, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 			continue;
 		}
 		w := tw(fc, word, ls) + ls * real spacedn(word);
@@ -22508,7 +23115,7 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 			for(k = 1; k <= len word; k++)
 				if(k == len word || st.breakall == 2 || lbbreak(word[k-1], word[k])) {
 					ch := word[k0:k];
-					r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, 0, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+					r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, 0, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 					k0 = k;
 				}
 			lbbreakall = 0;
@@ -22524,20 +23131,20 @@ textsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, space0: int): l
 				if(k == len word || wordsep(word[k])) {
 					if(k > k0) {
 						ch := word[k0:k];
-						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, glue, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls * real spacedn(ch), nil, nil, glue, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 						glue = 1;
 					}
 					if(k < len word) {
 						ch := word[k:k+1];
-						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls + st.wordspacing, nil, nil, glue, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+						r = ref Seg(ref Item(Iword, ch, tw(fc, ch, ls) + ls + st.wordspacing, nil, nil, glue, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 						glue = 1;
 					}
 					k0 = k+1;
 				}
 		} else
-			r = ref Seg(ref Item(Iword, word, w, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+			r = ref Seg(ref Item(Iword, word, w, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 		if(s[i-1] == 16rAD && st.hyphens != 0)	# the soft hyphen it ended with: a break opportunity whose hyphen shows only at a line's end
-			r = ref Seg(ref Item(Ispace, "\u00AD", 0.0, nil, nil, nowrap, 0, 0, 0, 0, 0.0, 0), 0, 0, 1) :: r;
+			r = ref Seg(ref Item(Ispace, "\u00AD", 0.0, nil, nil, nowrap, nil, 0, 0, 0.0, 0), 0, 0, 1) :: r;
 	}
 	segs: list of ref Seg;
 	for(; r != nil; r = tl r)
@@ -22981,6 +23588,9 @@ Ifc: adt {
 	ch:	int;		# b's content height if definite, else -1: for floats' percentages
 	slack:	real;		# how far its lines may reach past cw and fit: fitslack
 	frac:	real;		# how far the next line's top is below y, its fraction: lines' heights summed unrounded
+	ruby:	int;		# there are ruby annotations in it
+	annp:	real;		# what the line before has below its bottom, less than 0 for room it leaves; and whether it is a ruby annotation
+	annpa:	int;
 };
 
 # Set ln's edges from the floats beside the line at f.y.
@@ -23293,7 +23903,7 @@ nestclamp(b: ref Box, oy: int): (int, int)
 		return (0, 0);
 	lim := c.bt + c.pt + autonestavail - oy - b.bt - b.pt;
 	n := 0;
-	while(n < len b.lines && b.lines[n].y + b.lines[n].h <= lim)
+	while(n < len b.lines && b.lines[n].y + b.lines[n].h + b.lines[n].under <= lim)
 		n++;
 	return (n, 0);
 }
@@ -23428,6 +24038,7 @@ lineitems(b: ref Box): list of ref Item
 	lspass(items);
 	items = hangpass(items);
 	autospacepass(items);
+	rubypass(items);
 	return items;
 }
 
@@ -23612,7 +24223,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	brklines = nil;
 	st := b.st;
 	lines: list of ref Line;
-	f := ref Ifc(l, b, cw, fc, ox, oy, b.bt + b.pt, ir(lineheight(st, face(st))), ch, fitslack(b, cw), inlinestart);
+	f := ref Ifc(l, b, cw, fc, ox, oy, b.bt + b.pt, ir(lineheight(st, face(st))), ch, fitslack(b, cw), inlinestart, hasruby(items), 0.0, 0);
 	inlinestart = 0.0;
 	x0 := b.bl + b.pl;
 	para := 0;
@@ -23882,10 +24493,10 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(sw == k.w - 1 || sw == k.w + 1)
 					k.w = sw;
 			}
-			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, 0, 0, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0);
+			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, nil, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0);
 			if(combined(k) != "") {
 				fr.face = face(k.st);
-				(fr.deco, fr.decocolor) = (it.deco, it.decocolor);
+				fr.deco = it.deco;
 			}
 			ln.frags = fr :: ln.frags;
 			ln.x += wr;	# the fractions it was rounded by go on
@@ -23951,7 +24562,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				mlev := it.level;
 				if(!ln.content && mlev > ln.para)
 					mlev = ln.para;	# a neutral at the line's start: the paragraph's direction (UAX #9 N1, sos; text-indent-with-absolute-pos-child)
-				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
+				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
 				ln.frags = mark :: ln.frags;
 				pend(l, ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0, nil));
 			} else {
@@ -23962,7 +24573,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					ln.below = a :: ln.below;
 				pend(l, a);
 				if(ln.open != nil)	# (in an inline box: it holds the box's first fragment here, takeopens)
-					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, 0, 0, it.level, 0, 0, 0.0, 0.0, 0.0, 0) :: ln.frags;
+					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, it.level, 0, 0, 0.0, 0.0, 0.0, 0) :: ln.frags;
 			}
 		Ibreak =>
 			ln.content = 1;
@@ -23997,8 +24608,11 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 	# a last line of nothing but white space and empty inline boxes is
 	# a phantom: no height (the inline boxes' edges were content above)
 	if(ln.content)
+	{
 		lines = endline(f, ln, x0, first, 1) :: lines;
-	else {
+		if(f.annpa && f.annp > 0.0)
+			f.y += fl(f.annp);	# an annotation under the last line
+	} else {
 		placepending(f, ln);
 		# the marks of absolutes on a phantom line, which is never
 		# aligned: at its start, the right of a right-to-left one
@@ -24068,7 +24682,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			b.lines = a[0:n];
 			clampcut = 1;
 			clampfloats(b, a[n-1].y + a[n-1].h);
-			return a[n-1].y + a[n-1].h - b.bt - b.pt;
+			return a[n-1].y + a[n-1].h + a[n-1].under - b.bt - b.pt;
 		}
 	}
 	return f.y - b.bt - b.pt;
@@ -24202,7 +24816,7 @@ autoclamp(b: ref Box, a: array of ref Line): int
 	if(b != autoclampbox || autoclamph < 0)
 		return -1;
 	n := 0;
-	while(n < len a && a[n].y + a[n].h - b.bt - b.pt <= autoclamph)
+	while(n < len a && a[n].y + a[n].h + a[n].under - b.bt - b.pt <= autoclamph)
 		n++;
 	if(n == len a)
 		return -1;
@@ -24442,7 +25056,7 @@ clampfit(b: ref Box, lim, close, m: int): int
 {
 	if(len b.lines > 0) {
 		n := 0;
-		while(n < len b.lines && b.lines[n].y + b.lines[n].h + close + m <= lim)
+		while(n < len b.lines && b.lines[n].y + b.lines[n].h + b.lines[n].under + close + m <= lim)
 			n++;
 		return n;
 	}
@@ -24524,7 +25138,7 @@ clampkids(b: ref Box, n: int): (int, int, int)
 				bareellipsis(c, ln);
 			}
 			c.lines = c.lines[0:n];
-			y = ln.y + ln.h;
+			y = ln.y + ln.h + ln.under;
 		} else
 			(n, y, m) = clampkids(c, n);
 		if(y >= 0) {
@@ -24999,7 +25613,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	end += shift;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
+	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
@@ -25227,7 +25841,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	else if(start == 16r7fffffff)
 		start = lim;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, real ew, 0);
+	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, real ew, 0);
 	if(unr && gstart < 1e9) {
 		# against the glyphs it keeps, unrounded
 		g := gstart - fc.width(e);
@@ -25316,8 +25930,26 @@ endline(f: ref Ifc, ln: ref Ln, x0, first, forced: int): ref Line
 	if(balancecount != nil && balancegroup < len balancecount)
 		balancecount[balancegroup]++;
 	linefrac = f.frac;
+	(rubyprev, rubyprevann) = (f.annp, f.annpa);
+	rubylines = f.ruby;
+	rubyshift = 0;
 	line := finish(f.l, f.b, ln, f.y, x0, first, forced);
 	linefrac = 0.0;
+	if(rubyshift > 0) {
+		line.y += rubyshift;
+		line.base += rubyshift;
+		f.y += rubyshift;
+		for(i := 0; i < len line.frags; i++) {
+			g := line.frags[i];
+			g.y += rubyshift;
+			g.base += rubyshift;
+			if(g.kind == Fatomic)
+				g.box.y += rubyshift;
+		}
+	}
+	(f.annp, f.annpa) = (rubyprev, rubyprevann);
+	if(rubyprevann && rubyprev > 0.0)
+		line.under = fl(rubyprev);
 	if(ln.brk)
 		brklines = line :: brklines;
 	# a line's height in fractions of a pixel (16px text at 1.6 is
@@ -25416,7 +26048,7 @@ canbreak(ln: ref Ln, it: ref Item): int
 		f := hd fl;
 		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
 			continue;	# inline box edges, the marks of absolutes, an outside marker
-		if(f.kind == Fatomic && (ct := combined(f.box)) != "")
+		if(f.kind == Fatomic && (ct := breaktext(f.box)) != "")
 			return wordgap(f.box, ct, it, 0);
 		if(f.kind == Fatomic) {
 			# after an atomic inline, as after a contingent break (UAX
@@ -25564,13 +26196,13 @@ atomicbreak(ln: ref Ln, k: ref Box): int
 			continue;
 		if(f.box != nil && nowrapbetween(f.box, k))
 			return 0;	# nowrap holds even beside a space or another atomic inline
-		if((ct := combined(k)) != "") {
+		if((ct := breaktext(k)) != "") {
 			# as its text would (text-combine-upright-line-breaking-rules-001)
 			pt := f.text;
 			if(f.kind == Fatomic)
-				pt = combined(f.box);
+				pt = breaktext(f.box);
 			if(pt != "" && pt != " " && pt != "\u00AD" && !isblankrun(pt) && !hangsep(pt))
-				return wordgap(f.box, pt, ref Item(Iword, ct, 0.0, k, nil, 0, 0, 0, 0, 0, 0.0, 0), 0);
+				return wordgap(f.box, pt, ref Item(Iword, ct, 0.0, k, nil, 0, nil, 0, 0, 0.0, 0), 0);
 		}
 		if(f.kind != Ftext || f.text == "" || f.text == "\u00AD" || f.text == " " || isblankrun(f.text) || hangsep(f.text))
 			return 1;
@@ -25834,7 +26466,7 @@ segwidth(il: list of ref Item): real
 			ct := combined(x.box);
 			if(ct == "" || prev == nil)
 				return segend(w, pos, trail, tailneg);
-			y := ref Item(Iword, ct, 0.0, x.box, nil, 0, 0, 0, 0, 0, 0.0, 0);
+			y := ref Item(Iword, ct, 0.0, x.box, nil, 0, nil, 0, 0, 0.0, 0);
 			if(wordgap(prev.box, prev.text, y, 0))
 				return segend(w, pos, trail, tailneg);
 			pos += x.box.st.fontsize;
@@ -26017,7 +26649,7 @@ tabwat(lx: real, it: ref Item): real
 textfrag(ln: ref Ln, it: ref Item): ref Frag
 {
 	runstart(ln);
-	return ref Frag(Ftext, ir(ln.x), 0, ir(it.w), 0, 0, it.box, it.text, it.face, 0, 0, it.deco, it.decocolor, it.level, ir(it.tls), it.hang,
+	return ref Frag(Ftext, ir(ln.x), 0, ir(it.w), 0, 0, it.box, it.text, it.face, 0, 0, it.deco, it.level, ir(it.tls), it.hang,
 		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0);
 }
 
@@ -26184,7 +26816,7 @@ span(ln: ref Ln, b: ref Box, last: int): ref Frag
 	ln.open = nil;
 	for(; r != nil; r = tl r)
 		ln.open = hd r :: ln.open;
-	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, 0, 0, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
+	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, nil, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
 }
 
 # the families after a web family f its unicode-range leaves the
@@ -26323,7 +26955,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			continue;
 		}
 		if(f.kind == Ftext && isblankrun(f.text) && f.box.st.whitespace == Style->Wprewrap && (!forced || hanging != nil) ||
-		   f.kind == Ftext && hangsep(f.text) && hangable(f.box.st) ||
+		   f.kind == Ftext && hangsep(f.text) && hangable(f.box.st) && b.ruby != 2 ||
 		   f.kind == Ftext && f.text == " " && collapsible(f.box.st)) {
 			# (before a forced break, preserved spaces hang only when
 			# something hanging unconditionally comes between them:
@@ -26375,7 +27007,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		slh = lineheight(fls, sf);	# ::first-line's line-height is the first line's strut's (grid-item-first-line-001)
 	(above, below) := leading(slh, sf.ascent, sf.descent);
 	sc := central(b, sf);
-	(above, below) = (above - sc, below + sc);
+	(above, below) = markroom(b.st, b.node, b, sf, above - sc, below + sc);
 	if(b.st.fontsize <= 0.0 && slh <= 0.0)
 		(above, below) = (0.0, 0.0);	# a strut of font-size 0 and no line height: none (position-relative-empty-inline)
 	if(turnedlines(b))
@@ -26494,7 +27126,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		base = int ta;
 		h = int (ta + td);
 	}
-	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0, 0);
+	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0, 0, 0);
 	if(dbgline) sys->fprint(sys->fildes(2), "LINE y=%d h=%d base=%d lf=%g above=%g below=%g finishh=%g\n", y, h, base, linefrac, above, below, finishh);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);
@@ -26767,6 +27399,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	}
 	frags = reorderline(frags, ln.para, hanging == nil && hanglast == nil && align != Style->Ajustify);
 	line.frags = frags;
+	if(rubylines || rubyprevann)
+		rubyshift = rubyroom(b, frags, line);
 	if(b.st.dirrtl) {
 		# the hanging marks in a right-to-left line: the opening one
 		# past the right edge, the closing one past the left, the rest
@@ -28092,7 +28726,7 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 			}
 		}
 		c := central(b, fc);
-		(a, d) = (a - c, d + c);
+		(a, d) = markroom(st, f.box.node, b, fc, a - c, d + c);
 		if(f.kind == Ftext && f.box.kind == Kmarker && f.box.img != nil && real f.box.ih > a)
 			a = real f.box.ih;	# an image marker stands on the baseline
 	Fatomic =>
@@ -28162,6 +28796,206 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface): (real, real, real, int, 
 		shift = -shift;
 	}
 	return (a, d, shift, va, anchor);
+}
+
+# text-emphasis: the mark over (or under) each character, "" for none
+emphmark(st: ref St): string
+{
+	tu := st.tu;
+	if(tu == nil)
+		return "";
+	if(tu.shape == 0)
+		return tu.mark;
+	k := tu.shape & ~Style->EMopen;
+	if(k == Style->EMauto) {
+		k = Style->EMcircle;
+		if(vert(st.wmode) && st.wmode < Style->WMsrl)
+			k = Style->EMsesame;
+	}
+	open := (tu.shape & Style->EMopen) != 0;
+	case k {
+	Style->EMdot =>	k = 16r2022;
+		if(open)	k = 16r25E6;
+	Style->EMdcircle =>	k = 16r25C9;
+		if(open)	k = 16r25CE;
+	Style->EMtriangle =>	k = 16r25B2;
+		if(open)	k = 16r25B3;
+	Style->EMsesame =>	k = 16rFE45;
+		if(open)	k = 16rFE46;
+	* =>	k = 16r25CF;
+		if(open)	k = 16r25CB;
+	}
+	return sys->sprint("%c", k);
+}
+
+# which side of the line its marks are on: 0 over, 1 under
+emphunder(st: ref St, n: int): int
+{
+	p := st.tu.epos;
+	if(p == Style->EPauto) {
+		# over on the right, but for Chinese, under where its lines are
+		# across (text-emphasis-position-auto-001)
+		p = 0;
+		if(!vert(st.wmode) && len (l := langof(n)) >= 2 && lower(l[0:2]) == "zh" && (len l == 2 || l[2] == '-'))
+			p = Style->EPunder;
+	}
+	if(!vert(st.wmode))
+		return (p & Style->EPunder) != 0;
+	if(st.wmode == Style->WMslr)
+		return (p & Style->EPleft) == 0;
+	return (p & Style->EPleft) != 0;
+}
+
+# the room above and below its baseline a box's text wants, with that of
+# its emphasis marks, half its size, beyond its em box (as Blink's
+# ComputeEmphasisMarkOutsets): b's line, a and d without them
+markroom(st: ref St, node: int, b: ref Box, fc: ref Typeface, a, d: real): (real, real)
+{
+	if(st.tu == nil || st.fontsize <= 0.0 || emphmark(st) == "")
+		return (a, d);
+	z := st.fontsize;
+	n: real;
+	u := emphunder(st, node);
+	if(vlines && centralbase(b))
+		n = z;
+	else if(u)
+		n = real (ir(fc.descent) + ir(z / 2.0));
+	else
+		n = math->ceil(fonts->emascent(fc) + z/2.0);
+	if(u)
+		d = maxf(d, n);
+	else
+		a = maxf(a, n);
+	return (a, d);
+}
+
+# whether a character takes a mark: not a space, a control or
+# punctuation, but for some that are read as words (Text Decoration 4 §3.4)
+emphasised(c: int): int
+{
+	if(decospace(c) || ignorable(c) || c < 32 || c >= 16r7F && c < 16rA0)
+		return 0;
+	if(c >= 16r600 && c <= 16r605 || c == 16r6DD || c == 16r70F || c == 16r8E2 || c == 16r180E || c == 16r2028 || c == 16r2029 || c >= 16rFFF9 && c <= 16rFFFB ||
+	   c == 16r110BD || c == 16r110CD || c >= 16r1BCA0 && c <= 16r1BCA3 || c >= 16r1D173 && c <= 16r1D17A || c >= 16rE0000 && c <= 16rE0FFF || c >= 16r13430 && c <= 16r13455 ||
+	   c >= 16rFDD0 && c <= 16rFDEF || (c & 16rFFFE) == 16rFFFE)
+		return 0;	# format characters, noncharacters
+	case c {
+	'#' or '%' or '&' or '@' or 16rA7 or 16rB6 or 16r2030 or 16r2031 or 16r204A or 16r204B or 16r2053 or 16r303D or
+	16rFF03 or 16rFF05 or 16rFF06 or 16rFF20 or 16rFE5F or 16rFE60 or 16rFE6A or 16rFE6B or
+	'$' or '+' or '<' or '=' or '>' or '^' or '`' or '|' or '~' =>
+		return 1;
+	}
+	if(c < 16r7F)
+		return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
+	if(c == 16rA1 || c == 16rAB || c == 16rB7 || c == 16rBB || c == 16rBF || c >= 16r2010 && c <= 16r2027 || c >= 16r2032 && c <= 16r205E && c != 16r2044 && c != 16r2052 ||
+	   c >= 16r3001 && c <= 16r3003 || c >= 16r3008 && c <= 16r3011 || c >= 16r3014 && c <= 16r301F || c == 16r3030 || c == 16r30A0 || c == 16r30FB ||
+	   c >= 16rFE10 && c <= 16rFE19 || c >= 16rFE30 && c <= 16rFE63 && c != 16rFE62 || c >= 16rFF01 && c <= 16rFF0F && c != 16rFF04 && c != 16rFF0B || c == 16rFF1A || c == 16rFF1B || c == 16rFF1F ||
+	   c >= 16rFF3B && c <= 16rFF3D || c == 16rFF3F || c == 16rFF5B || c == 16rFF5D || c >= 16rFF5F && c <= 16rFF65)
+		return 0;
+	return 1;
+}
+
+# the style of a style's marks: half its size
+emphsts: list of (ref St, ref St);
+nemphst := 0;
+emphst(st: ref St): ref St
+{
+	for(l := emphsts; l != nil; l = tl l)
+		if((hd l).t0 == st)
+			return (hd l).t1;
+	if(nemphst++ >= 16)
+		(emphsts, nemphst) = (nil, 0);
+	m := ref *st;
+	m.fontsize /= 2.0;
+	m.letterspacing = 0.0;
+	emphsts = (st, m) :: emphsts;
+	return m;
+}
+
+# the marks on f's text; x0 and n its place, for text drawn as one glyph
+paintmarks(dst: ref Image, f: ref Frag, o: Point, st: ref St, col: ref Image)
+{
+	if(st.tu == nil || (mark := emphmark(st)) == "" || f.face == nil || f.kind == Ftext && f.text == "")
+		return;
+	if(col == nil) {
+		c := st.tu.ecolor;
+		if(c == Style->Ccurrent)
+			c = st.color;
+		if(selon)
+			c = selfg;
+		if(!visible(c))
+			return;
+		col = colorimg(c);
+	}
+	if(f.kind == Ftext && f.box.kind != Ktext)
+		return;	# an ellipsis has none (text-overflow-string-004)
+	pf := face(st);
+	if(pf == nil)
+		return;
+	if(f.kind == Ftext && f.face != pf && f.face.size != pf.size && f.face.size > 0.0) {
+		st = fitst(st, f.face.size / pf.size);	# scaled with the text (text-fit)
+		pf = f.face;
+	}
+	mf := face(emphst(st));
+	if(mf == nil)
+		return;
+	z := st.fontsize;
+	u := emphunder(st, f.box.node);
+	y: int;
+	if(centralbase(f.box)) {
+		c := real (f.base - (ir(pf.ascent) - ir(pf.descent)) / 2);
+		if(u)
+			c += 0.75 * z;
+		else
+			c -= 0.75 * z;
+		y = ir(c + fonts->emascent(mf) - z/4.0);
+	} else if(u)
+		y = f.base + ir(z - fonts->emascent(pf) + fonts->emascent(mf));
+	else
+		y = f.base - ir(fonts->emascent(pf) + z/2.0 - fonts->emascent(mf));
+	if((c := rubyof(f.box)) != nil && u == ((c.st.rubyp & Style->RPunder) != 0)) {
+		# outside the ruby annotation (text-emphasis-ruby-001)
+		if(u)
+			y += ir(c.kids[0].rup);
+		else
+			y -= ir(c.kids[0].rup);
+	}
+	mw := mf.width(mark);
+	if(f.kind != Ftext) {
+		x := real (o.x + f.x) + (real f.w - mw) / 2.0;
+		mf.drawat(dst, Point(0, o.y + y), x, mark, col, 0);
+		return;
+	}
+	(s, rtl) := (visual(f), f.level % 2 && !revltr(f.text));
+	x := real (o.x + f.x) + f.fx - f.wfx + paintfx;
+	cl := clusters(s);
+	n := len cl;
+	for(i := 0; i < n; i++) {
+		k := i;
+		if(rtl)
+			k = n - 1 - i;
+		(a, e) := cl[k];
+		w := f.face.width(s[a:e]);
+		c := s[a];
+		if(c >= 16rD800 && c <= 16rDBFF && a + 1 < len s)
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[a+1] - 16rDC00);	# (a script's text is UTF-16)
+		else if(c >= 16rDC00 && c <= 16rDFFF)
+			c = ' ';
+		if(emphasised(c))
+			mf.drawat(dst, Point(0, o.y + y), x + (w - mw)/2.0, mark, col, 0);
+		x += w;
+		if(!ignorable(s[a]))
+			x += st.letterspacing;
+		if(i + 1 < n && !f.face.nokern) {
+			if(rtl) {
+				(pa, nil) := cl[k-1];
+				x += f.face.kernpair(s[pa], s[a]);
+			} else {
+				(na, nil) := cl[k+1];
+				x += f.face.kernpair(s[e-1], s[na]);
+			}
+		}
+	}
 }
 
 # an inline box's ascent and descent around its baseline, half-leading included
@@ -28276,6 +29110,8 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		ibase = oib;
 		if(ok)
 			k.base = k.mt + by;
+		if(k.ruby && len k.kids == 2)
+			rubyplace(k);
 	} else if(textcontrol(k)) {
 		# a text field, button or select: its text's, which is centred
 		# in the content box (as painted), as browsers align them
@@ -30876,7 +31712,7 @@ layermarkers(dst: ref Image, k, t: ref Box, o: Point)
 		if(f.kind == Ftext && f.box != nil && f.box.kind == Kmarker && f.box.st.visibility == Style->Vvisible && markerlayer(t, f) == k) {
 			(ofl, obase) := (linefl, lineflbase);
 			(linefl, lineflbase) = (ln.fl, t.st.color);
-			painttext(dst, f, o);
+			painttext(dst, array[] of {f}, o);
 			(linefl, lineflbase) = (ofl, obase);
 		}
 	}
@@ -31672,6 +32508,8 @@ layerbounds(b: ref Box, r: Rect): Rect
 		s := b.st.textshadows[i];	# (its text's: text-shadow-orientation-upright-001)
 		e = e.combine(r.inset(-(int math->fabs(s.x) + int math->fabs(s.y) + 2*int s.blur + 16)));
 	}
+	if(fardeco && (n := decospill(b)) > 64)
+		e = e.combine(r.inset(-n));	# (text-underline-offset-vertical-001)
 	for(cl := claimedabs; cl != nil; cl = tl cl)	# (one it claims is anywhere its containing block puts it)
 		if((hd cl).t2 == b)
 			return r.inset(-NOCLIP/2);
@@ -37065,9 +37903,10 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				clip.max.y = paintcolclip.max.y;
 			}
 		}
-		if(o.y + ln.y > clip.max.y && posonly == nil)
+		reach := decoreach(ln);
+		if(o.y + ln.y - reach > clip.max.y && posonly == nil)
 			break;
-		if(o.y + ln.y + ln.h < clip.min.y && !hasatomic(ln) && posonly == nil)
+		if(o.y + ln.y + ln.h + reach < clip.min.y && !hasatomic(ln) && posonly == nil)
 			continue;	# (a positioned inline box's fragments may be moved off their line: a sticky one)
 		if(ln.fl != nil && !textmask && posonly == nil && (visible(ln.fl.bgcolor) || ln.fl.bg != nil))
 			paintflbg(dst, b, ln, o);
@@ -37097,8 +37936,8 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 		ofl := linefl;
 		obase := lineflbase;
-		(odb, odf) := (decobase, decoface);
-		(decobase, decoface) = (o.y + ln.base, face(b.st));
+		(odl, odb) := (decoline, decobox);
+		(decoline, decobox) = (ln, b);
 		for(k = 0; k < m; k++) {
 			f := ord[k];
 			linefl = ln.fl;
@@ -37111,21 +37950,31 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 					paintspan(dst, f, o, ln);
 			Ftext =>
 				if(f.box.st.visibility == Style->Vvisible && (f.box.kind != Kmarker || markerlayer(b, f) == nil))
-					painttext(dst, f, o);
+				{
+					# the frags of one text box side by side are one
+					# stretch for its decorations and shadows
+					n := k + 1;
+					while(n < m && samerun(ord[n-1], ord[n]))
+						n++;
+					painttext(dst, ord[k:n], o);
+					k = n - 1;
+				}
 			Fatomic =>
 				if(!islayer(f.box)) {
 					opfx := paintfx;
 					paintfx += f.fx - f.wfx;	# its text where the line's glyphs would have it
 					(ofo, opo) := (fadeonly, posonly);
 					(fadeonly, posonly) = (nil, nil);	# (its own lines are all its own)
-					adb := decobase;
-					decobase = -1 << 30;	# (and its decorations: those its lines give it)
 					paintflow(dst, f.box, o, clip, canvasbg);
-					decobase = adb;
-					if(f.deco != 0 && f.face != nil && f.box.st.visibility == Style->Vvisible) {
+					if(combined(f.box) != "" && f.box.parent != nil && f.face != nil && f.box.st.visibility == Style->Vvisible) {
+						df := ref *f;
+						df.base = f.box.y + f.box.h / 2 + (ir(f.face.ascent) - ir(f.face.descent)) / 2;
+						paintmarks(dst, df, o, f.box.parent.st, nil);
+					}
+					if(f.deco != nil && f.face != nil && f.box.st.visibility == Style->Vvisible) {
 						df := ref *f;	# as its glyph's (combine)
 						df.base = f.box.y + f.box.h / 2 + (ir(f.face.ascent) - ir(f.face.descent)) / 2;
-						paintdeco(dst, df, o);
+						paintdeco(dst, array[] of {df}, o, ~0, nil);
 					}
 					(fadeonly, posonly) = (ofo, opo);
 					paintfx = opfx;
@@ -37134,7 +37983,7 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 		linefl = ofl;
 		lineflbase = obase;
-		(decobase, decoface) = (odb, odf);
+		(decoline, decobox) = (odl, odb);
 	}
 	dst.clipr = oc;
 }
@@ -37322,7 +38171,7 @@ maskedspan(dst: ref Image, f: ref Frag, o: Point, ln: ref Line, r: Rect, ck: int
 				continue;
 			case g.kind {
 			Ftext =>
-				painttext(m, g, o);
+				painttext(m, array[] of {g}, o);
 			Fatomic =>
 				paintflow(m, g.box, o, lr, nil);
 			}
@@ -37505,58 +38354,152 @@ selcolours(st: ref St): (int, int)
 selfg := 0;	# with selon, the colour of the text painttext0 draws
 selon := 0;
 
+# whether g goes on where f, before it on the line, leaves off: words
+# and the spaces between them of one text box, painted as one
+samerun(f, g: ref Frag): int
+{
+	if(g.kind != Ftext || g.box != f.box || g.box.kind != Ktext || f.box.st.wmode == Style->WMslrin)
+		return 0;
+	if(len f.deco != len g.deco)
+		return 0;	# (the ellipsis)
+	d := g.x - f.x - f.w;
+	if(d < -1 || d > 1)
+		return 0;
+	sf := selpart(f);
+	return sf != 1 && sf == selpart(g);
+}
+
+# how much of f is selected: 0 none, 1 some, 2 all
+selpart(f: ref Frag): int
+{
+	s := seltextof(f);
+	if(s == nil)
+		return 0;
+	return 1 + (s.b == 0 && s.e == len f.text);
+}
+
+seltextof(f: ref Frag): ref Seltext
+{
+	if(seltab == nil || textmask || f.box.node <= 0)
+		return nil;
+	for(l := seltab[f.box.node % 61]; l != nil; l = tl l)
+		if((hd l).f == f)
+			return hd l;
+	return nil;
+}
+
 # text in a sideways box in a frame of the other sideways way: its
 # letters are turned half round where they are
-painttext(dst: ref Image, f: ref Frag, o: Point)
+painttext(dst: ref Image, fs: array of ref Frag, o: Point)
 {
+	f := fs[0];
 	if(f.box.st.wmode != Style->WMslrin || textmask || f.text == "")
-		return painttext1(dst, f, o);
+		return painttext1(dst, fs, o);
 	pad := int f.box.st.fontsize;
 	r := Rect((f.x - pad, f.y - pad), (f.x + f.w + pad, f.y + f.h + pad)).addpt(o);
 	img := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
-	painttext1(img, f, o);
+	painttext1(img, fs, o);
 	img = rotimg(img, 2);
 	if(img != nil)
 		dst.draw(r, img, nil, img.r.min);
 }
 
-painttext1(dst: ref Image, f: ref Frag, o: Point)
+painttext1(dst: ref Image, fs: array of ref Frag, o: Point)
 {
-	l: list of ref Seltext;
-	if(seltab != nil && !textmask && f.box.node > 0)
-		for(l = seltab[f.box.node % 61]; l != nil && (hd l).f != f; l = tl l)
-			;
-	if(l == nil)
-		return painttext0(dst, f, o);
-	s := hd l;
-	(bg, fg) := selcolours(f.box.st);
-	r := s.r.addpt(o.sub(s.o));
-	whole := s.b == 0 && s.e == len f.text;
+	if(seltextof(fs[0]) == nil)
+		return painttext0(dst, fs, o);
+	(bg, fg) := selcolours(fs[0].box.st);
+	whole := selpart(fs[0]) == 2;
 	if(!whole)
-		painttext0(dst, f, o);
-	if(visible(bg))
-		dst.draw(r, colorimg(bg), nil, (0, 0));
-	# selected whole, what of its glyphs reaches out of its
-	# background is in the selection's colour too
+		painttext0(dst, fs, o);
 	oclip := dst.clipr;
-	if(!whole)
-		dst.clipr = intersect(r, oclip);
+	for(i := 0; i < len fs; i++) {
+		s := seltextof(fs[i]);
+		r := s.r.addpt(o.sub(s.o));
+		if(visible(bg))
+			dst.draw(r, colorimg(bg), nil, (0, 0));
+		# selected whole, what of its glyphs reaches out of its
+		# background is in the selection's colour too
+		if(!whole)
+			dst.clipr = intersect(r, oclip);
+	}
 	(selfg, selon) = (fg, 1);
-	painttext0(dst, f, o);
+	painttext0(dst, fs, o);
 	selon = 0;
 	dst.clipr = oclip;
 }
 
-painttext0(dst: ref Image, f: ref Frag, o: Point)
+# a stretch of a line's text, its decorations and shadows
+painttext0(dst: ref Image, fs: array of ref Frag, o: Point)
 {
+	f := fs[0];
 	st := f.box.st;
 	if(linefl != nil && linefl.color != st.color && st.color == lineflbase) {
 		# the first line's colour (its other properties are not honoured yet)
 		st = ref *st;
 		st.color = linefl.color;
 	}
+	if(textmask)	# into a mask: the glyphs and decorations, whatever the colour
+		return textlayers(dst, fs, o, st, display.white);
+	if(f.box.kind == Kmarker && f.box.img != nil)
+		return paintglyphs(dst, f, o, st, nil);
+	for(i := len st.textshadows - 1; i >= 0; i--) {	# the first on top
+		s := ref *st.textshadows[i];
+		if(s.color == Style->Ccurrent)
+			s.color = st.color;
+		if(!visible(s.color))
+			continue;
+		at := o.add(framed(Point(int s.x, int s.y)));
+		if(s.blur <= 0.0 && (s.color & 16rFF) == 16rFF) {
+			textlayers(dst, fs, at, st, colorimg(s.color));
+			continue;
+		}
+		# drawn whole into a mask first, and that blurred
+		l := fs[len fs - 1];
+		out := int st.fontsize + blurout(s.blur);
+		r := Rect((min(f.x, l.x) - out, min(f.y, l.y) - out), (max(f.x + f.w, l.x + l.w) + out, max(f.y + f.h, l.y + l.h) + out)).addpt(at);
+		(c, ok) := r.clip(dst.clipr.inset(-blurout(s.blur) - 1));
+		if(!ok || !rectok(c))
+			continue;
+		m := display.newimage(c, Draw->GREY8, 0, Draw->Black);
+		if(m == nil)
+			continue;
+		otm := textmask;
+		textmask = 1;
+		textlayers(m, fs, at, st, display.white);
+		textmask = otm;
+		if(s.blur > 0.0) {
+			buf := array[c.dx() * c.dy()] of byte;
+			if(m.readpixels(c, buf) < 0)
+				continue;
+			blurgrey(buf, c.dx(), c.dy(), s.blur / 2.0);
+			m.writepixels(c, buf);
+		}
+		dst.draw(c, colorimg(s.color), m, c.min);
+	}
+	textlayers(dst, fs, o, st, nil);
+}
+
+# underlines and overlines under the glyphs, line-through over them
+# (CSS 2.2 Appendix E; painting-order-underline-001); all in col, or nil
+# for their own colours
+textlayers(dst: ref Image, fs: array of ref Frag, o: Point, st: ref St, col: ref Image)
+{
+	if(fs[0].deco != nil || selon)
+		paintdeco(dst, fs, o, Style->TDunder|Style->TDover, col);
+	for(i := 0; i < len fs; i++)
+		paintglyphs(dst, fs[i], o, st, col);
+	if(st.tu != nil && emphmark(st) != "")
+		for(i = 0; i < len fs; i++)
+			paintmarks(dst, fs[i], o, st, col);
+	if(fs[0].deco != nil || selon)
+		paintdeco(dst, fs, o, Style->TDthrough, col);
+}
+
+paintglyphs(dst: ref Image, f: ref Frag, o: Point, st: ref St, col: ref Image)
+{
 	if(f.box.kind == Kmarker && f.box.img != nil) {
 		if(!textmask) {
 			p := Point(o.x + f.x, o.y + f.base - f.box.ih);
@@ -37571,7 +38514,7 @@ painttext0(dst: ref Image, f: ref Frag, o: Point)
 	if(f.text == "")
 		return;	# an absolutely positioned box's place
 	if(f.text == "\t" || f.text == " " && (f.face == nil || f.face.parts == nil))
-		return paintdeco(dst, f, o);	# (a web font's may have ink: text-orientation-mixed-vrl-100)
+		return;	# (a web font's may have ink: text-orientation-mixed-vrl-100)
 	if(f.box.kind == Kmarker && f.face != nil && !st.listglyph && (st.liststyle == "disc" || st.liststyle == "circle" || st.liststyle == "square") && symbolmarker(f.box)) {
 		# a bullet is a shape, not the font's glyph: Blink's, a side of
 		# half two-thirds of the ascent, down half again the rest of it
@@ -37600,36 +38543,20 @@ painttext0(dst: ref Image, f: ref Frag, o: Point)
 		}
 		return;
 	}
-	fc := f.face;
-	p := Point(o.x + f.x, o.y + f.base);
-	fx := f.fx - f.wfx + paintfx;
-	text := visual(f);
-	frtl := f.level % 2 && !revltr(f.text);
-	if(textmask) {
-		# into a mask: the glyphs and decorations, whatever the colour
-		drawtext(dst, fc, p, fx, text, display.white, st.letterspacing, frtl);
-		paintdeco(dst, f, o);
-		return;
+	if(col == nil) {
+		# the glyphs in -webkit-text-fill-color, which is color unless set
+		# (Vue's gradient heading: transparent, its background clipped to
+		# the text; it was drawn over in its colour)
+		fill := st.color;
+		if(st.textfill != Style->Ccurrent)
+			fill = st.textfill;
+		if(selon)
+			fill = selfg;
+		if(!visible(fill))
+			return;
+		col = colorimg(fill);
 	}
-	for(i := 0; i < len st.textshadows; i++) {
-		s := st.textshadows[i];
-		if(visible(s.color))
-			drawtext(dst, fc, p.add(framed(Point(int s.x, int s.y))), fx, text, colorimg(s.color), st.letterspacing, frtl);
-	}
-	# the glyphs in -webkit-text-fill-color, which is color unless set
-	# (Vue's gradient heading: transparent, its background clipped to
-	# the text; it was drawn over in its colour)
-	fill := st.color;
-	if(st.textfill != Style->Ccurrent)
-		fill = st.textfill;
-	if(selon)
-		fill = selfg;
-	# underlines and overlines under the glyphs, line-through over them
-	# (CSS 2.2 Appendix E; painting-order-underline-001)
-	paintdeco1(dst, f, o, Style->TDunder|Style->TDover);
-	if(visible(fill))
-		drawtext(dst, fc, p, fx, text, colorimg(fill), st.letterspacing, frtl);
-	paintdeco1(dst, f, o, Style->TDthrough);
+	drawtext(dst, f.face, Point(o.x + f.x, o.y + f.base), f.fx - f.wfx + paintfx, visual(f), col, st.letterspacing, f.level % 2 && !revltr(f.text));
 }
 
 drawtext(dst: ref Image, fc: ref Typeface, p: Point, dx: real, s: string, c: ref Image, ls: real, rtl: int)
@@ -37812,118 +38739,556 @@ framed(p: Point): Point
 	return p;
 }
 
-paintdeco(dst: ref Image, f: ref Frag, o: Point)
-{
-	paintdeco1(dst, f, o, ~0);
-}
+# the line being painted, for its decorations, and its block
+decoline: ref Line;
+decobox: ref Box;
 
-# The decorations a block container gives its inline content are drawn
-# at its lines' baseline, whatever the vertical-align of the boxes the
-# text is in (Text Decoration 3 §2.1, the decorating box's position;
-# text-decoration-va-length-001): their bits again, shifted by this
-BLOCKDECO: con 4;
-decobase := -1 << 30;	# the baseline of the line being painted, or none
-decoface: ref Typeface;	# and its block's face, which places and sizes them
-
-paintdeco1(dst: ref Image, f: ref Frag, o: Point, which: int)
+# where f's text is, from where its glyphs begin to where they end,
+# unrounded, rounded once: a decoration across several runs as long as
+# across one (text-decoration-va-length-002)
+textspan(f: ref Frag): (int, int)
 {
-	d := f.deco | f.box.st.decoration;
-	if(f.box.kind == Ktext)
-		d = f.deco;
-	bd := (d >> BLOCKDECO) & which;
-	d &= which & 16rf;
-	if(decobase != -1 << 30 && bd != 0)
-		d &= ~bd;	# drawn below (an inline box's own decoration of the same line too, as one)
-	else
-		bd = 0;
-	if(d == 0 && bd == 0 || f.w <= 0)
-		return;
-	fc := f.face;
-	c := f.decocolor;
-	if(c == Style->Ccurrent || c == 0)
-		c = f.box.st.color;
-	# from where its glyphs begin to where they end, unrounded, rounded
-	# once: a decoration across several runs as long as across one
-	# (text-decoration-va-length-002)
 	(x0, x1) := (f.x, f.x + f.w);
 	if(f.kind == Ftext && f.fw > 0.0 && f.jx == 0) {
 		(r0, r1) := (ir(real f.x + f.fx), ir(real f.x + f.fx + f.fw));
 		if(r0 - x0 <= 1 && x0 - r0 <= 1 && r1 - x1 <= 1 && x1 - r1 <= 1)
 			(x0, x1) = (r0, r1);
 	}
-	# in a vertical line, whose baseline is central, by the edges and
-	# middle of the content area (Blink's kUnder: an underline is below
-	# it, to its left, not through the descenders)
-	if(d != 0) {
-		if(centralbase(f.box))
-			decolinesv(dst, fc, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
+	return (x0, x1);
+}
+
+hasdeco(f: ref Frag, d: ref Deco): int
+{
+	for(l := f.deco; l != nil; l = tl l)
+		if((hd l).box == d.box && (hd l).st == d.st)
+			return 1;
+	return 0;
+}
+
+decospace(c: int): int
+{
+	return isspace(c) || c == 16rA0 || c == 16r1680 || c >= 16r2000 && c <= 16r200A || c == 16r202F || c == 16r205F || c == 16r3000;
+}
+
+# how much of f, from its start (or its end), is spaces: characters
+endspaces(s: string, end: int): int
+{
+	n := 0;
+	if(end) {
+		while(n < len s && (decospace(s[len s - 1 - n]) || ignorable(s[len s - 1 - n])))
+			n++;
+	} else
+		while(n < len s && (decospace(s[n]) || ignorable(s[n])))
+			n++;
+	return n;
+}
+
+# Where on the line d's lines go: from the first of its text to the
+# last, less the spaces at the ends (text-decoration-skip-spaces) and
+# its inset where the box begins and ends.
+decoextent(d: ref Deco, fs: array of ref Frag, t: real): (int, int)
+{
+	a := fs;
+	if(decoline != nil)
+		a = decoline.frags;
+	sp := Style->SSstart | Style->SSend;
+	if(fs[0].box.st.tu != nil)
+		sp = fs[0].box.st.tu.sp;
+	(lo, hi) := (1 << 30, -1 << 30);
+	(tlo, thi) := (lo, hi);	# with the spaces
+	for(i := 0; i < len a; i++) {
+		f := a[i];
+		if(f.kind == Fspan || d.blk != 3 && !hasdeco(f, d))
+			continue;
+		(x0, x1) := textspan(f);
+		tlo = min(tlo, x0);
+		thi = max(thi, x1);
+		if(f.kind == Ftext && f.text != "" && f.face != nil) {
+			(n0, n1) := (endspaces(f.text, 0), endspaces(f.text, 1));
+			if(n0 == len f.text)
+				continue;
+			w0 := ir(tw(f.face, f.text[0:n0], f.box.st.letterspacing) + real n0 * f.box.st.letterspacing);
+			w1 := ir(tw(f.face, f.text[len f.text - n1:], f.box.st.letterspacing) + real n1 * f.box.st.letterspacing);
+			if(f.level % 2)
+				(w0, w1) = (w1, w0);
+			if(n0 > 0 || n1 > 0)
+				(x0, x1) = (x0 + w0, x1 - w1);
+		}
+		lo = min(lo, x0);
+		hi = max(hi, x1);
+	}
+	rtl := fs[0].level % 2;
+	(sl, sr) := (sp & Style->SSstart, sp & Style->SSend);
+	if(rtl)
+		(sl, sr) = (sr, sl);
+	if(!sl)
+		lo = tlo;
+	if(!sr)
+		hi = thi;
+	if(d.st.td == nil || d.st.td.inset == nil)
+		return (lo, hi);
+	v := array[2] of int;
+	for(i = 0; i < 2; i++) {
+		l := d.st.td.inset[i];
+		if(l.kind == Style->Lauto)
+			v[i] = fl(t / 2.0);
 		else
-			decolines(dst, fc, c, o.x + x0, o.x + x1, o.y + f.base, d);
+			v[i] = ir(l.resolve(real decolength(d, hi - lo)));
 	}
-	if(bd != 0) {
-		pf := decoface;
-		if(pf == nil)
-			pf = fc;
-		if(centralbase(f.box))
-			decolinesv(dst, fc, pf, c, o.x + x0, o.x + x1, decobase + (ir(pf.ascent) - ir(pf.descent)) / 2, bd);
+	(first, last) := (1, 1);
+	if(d.blk == 0 && decoline != nil) {
+		for(i = 0; i < len a; i++)
+			if(a[i].kind == Fspan && a[i].box == d.box)
+				(first, last) = (a[i].first, a[i].last);
+	} else if(decoline != nil && decobox != nil && len decobox.lines > 0) {
+		first = decobox.lines[0] == decoline;
+		last = decobox.lines[len decobox.lines - 1] == decoline;
+	}
+	if(d.st.wbox & Style->WBclone)
+		(first, last) = (1, 1);
+	if(!first)
+		v[0] = 0;
+	if(!last)
+		v[1] = 0;
+	if(d.st.dirrtl)
+		(v[0], v[1]) = (v[1], v[0]);
+	return (lo + v[0], hi - v[1]);
+}
+
+# what an inset's percentage is of: all d's fragments' lengths, or, each
+# with insets of its own, this one's
+decolength(d: ref Deco, w: int): int
+{
+	if((d.st.wbox & Style->WBclone) || decobox == nil || d.blk && len decobox.lines < 2)
+		return w;
+	n := 0;
+	for(i := 0; i < len decobox.lines; i++) {
+		ln := decobox.lines[i];
+		(lo, hi) := (1 << 30, -1 << 30);
+		for(k := 0; k < len ln.frags; k++)
+			if(d.blk == 0) {	# (with its padding: text-decoration-inset-percentage-padding)
+				if(ln.frags[k].kind == Fspan && ln.frags[k].box == d.box)
+					n += ln.frags[k].w;
+			} else if(ln.frags[k].kind != Fspan && hasdeco(ln.frags[k], d)) {
+				(x0, x1) := textspan(ln.frags[k]);
+				(lo, hi) = (min(lo, x0), max(hi, x1));
+			}
+		if(hi > lo)
+			n += hi - lo;
+	}
+	return n;
+}
+
+# The decorations (which: of these lines) of the stretch of text fs, in
+# col, or nil for their own colours.  An underline hangs from the
+# decorating box's baseline whatever the vertical-align of the boxes
+# the text is in (Text Decoration 3 §2.1; text-decoration-va-length-001);
+# an overline and a line-through go by the text's own top, as Blink's.
+paintdeco(dst: ref Image, fs: array of ref Frag, o: Point, which: int, col: ref Image)
+{
+	f := fs[0];
+	if(f.face == nil)
+		return;
+	(gx0, gx1) := textspan(f);
+	for(i := 1; i < len fs; i++) {
+		(a, b) := textspan(fs[i]);
+		gx0 = min(gx0, a);
+		gx1 = max(gx1, b);
+	}
+	if(gx1 <= gx0)
+		return;
+	v := centralbase(f.box);	# by the edges of the content area, not the baseline (Blink's kUnder)
+	l := f.deco;
+	sel := f.box.st.selst;
+	if(selon && sel != nil && sel.decoration != 0)
+		l = revdeco(ref Deco(sel, nil, 3) :: revdeco(l));
+	oline := decoline;
+	for(; l != nil; (l, decoline) = (tl l, oline)) {
+		d := hd l;
+		if(d.blk == 3)
+			decoline = nil;	# ::selection's: the stretch's alone
+		lines := d.st.decoration & which;
+		if(lines == 0)
+			continue;
+		img := col;
+		if(img == nil) {
+			c := d.st.decorationcolor;
+			if(c == Style->Ccurrent)
+				c = d.st.color;
+			if(!visible(c))
+				continue;
+			img = colorimg(c);
+		}
+		ds := d.st;
+		if(d.blk == 1 && decobox != nil)
+			ds = decobox.st;	# the line's root inline box, where its lines were propagated to (text-decoration-subelements-004)
+		pf := face(ds);
+		base := f.base;
+		sz := ds.fontsize;
+		if(d.blk == 1 && decoline != nil) {
+			base = decoline.base;
+			if(v)
+				base += (ir(pf.ascent) - ir(pf.descent)) / 2;
+		} else if(d.blk == 2)
+			(pf, sz) = (f.face, f.face.size);
+		else if(decoline != nil)
+			for(i = 0; i < len decoline.frags; i++)
+				if(decoline.frags[i].kind == Fspan && decoline.frags[i].box == d.box)
+					base = decoline.frags[i].base;
+		t := sz / 10.0;
+		thick := Style->Len(Style->Lauto, 0.0, 0.0, nil);
+		if(d.st.td != nil)
+			thick = d.st.td.thick;
+		if(thick.kind == Style->Lnormal) {
+			(nil, ft) := fonts->underline(pf);
+			if(ft > 0.0)
+				t = ft;
+		} else if(thick.kind != Style->Lauto)
+			t = real fl(thick.resolve(sz));	# (down, as a border's: text-decoration-thickness-length-rounding-002)
+		if(t < 1.0)
+			t = 1.0;
+		(x0, x1) := decoextent(d, fs, t);
+		# (it goes past the box's ends where its inset is negative)
+		(e0, e1) := (gx0, gx1);
+		(p0, p1) := (min(x0, gx0), max(x1, gx1));	# (a pattern is all its line's: text-decoration-wavy-phase-across-elements-001)
+		if(x0 > gx0 || atend(d, fs, gx0, 0))
+			e0 = x0;
+		if(x1 < gx1 || atend(d, fs, gx1, 1))
+			e1 = x1;
+		if(e1 <= e0)
+			continue;
+		tu := d.st.tu;
+		if(tu == nil)
+			tu = style->tunder0();
+		flip := v && ((tu.pos & Style->UPright) || !(tu.pos & Style->UPleft) && jako(langof(f.box.node)));
+		if(flip)
+			case lines & (Style->TDunder|Style->TDover) {
+			Style->TDunder or Style->TDover =>
+				lines ^= Style->TDunder|Style->TDover;
+			}
+		top := f.base - ir(f.face.ascent);
+		sty := d.st.decorationstyle;
+		if(lines & Style->TDunder) {
+			y := base;
+			off := 0;
+			if(tu.off.kind != Style->Lauto)
+				off = ir(tu.off.resolve(sz));
+			if(v)
+				y += ir(pf.descent) + off;
+			else if(tu.pos & Style->UPunder)
+				y += ir(pf.descent) + 1 + off;
+			else {
+				(fp, ft) := (0.0, 0.0);
+				if(tu.pos & Style->UPfromfont)
+					(fp, ft) = fonts->underline(pf);
+				if(ft > 0.0)
+					y += ir(fp) + off;
+				else if(tu.off.kind != Style->Lauto)
+					y += off;
+				else
+					y += max(1, -fl(-t / 2.0));	# (Blink's ComputeUnderlineOffsetAuto)
+			}
+			if(flip && (d.st.decoration & Style->TDunder) == 0)
+				y -= off;
+			drawdeco(dst, fs, o, p0, p1, e0, e1, y, t, sty, 1, img);
+		}
+		if(lines & Style->TDover) {
+			y := top - fl(t);
+			if(flip && tu.off.kind != Style->Lauto)
+				y -= ir(tu.off.resolve(sz));
+			drawdeco(dst, fs, o, p0, p1, e0, e1, y, t, sty, -1, img);
+		}
+		if(lines & Style->TDthrough)
+			drawdeco(dst, fs, o, p0, p1, e0, e1, ir(real (top) + real (2 * ir(pf.ascent)) / 3.0 - t / 2.0), t, sty, 0, img);
+	}
+}
+
+# whether the stretch fs is at the start (end: the end) of what d
+# decorates on the line
+atend(d: ref Deco, fs: array of ref Frag, x, end: int): int
+{
+	if(decoline == nil)
+		return 1;
+	for(i := 0; i < len decoline.frags; i++) {
+		f := decoline.frags[i];
+		if(f.kind == Fspan || f.w <= 0 || !hasdeco(f, d))
+			continue;
+		(x0, x1) := textspan(f);
+		if(!end && x0 < x || end && x1 > x)
+			return 0;
+	}
+	return fs != nil;
+}
+
+# lang: Japanese or Korean, or Mongolian, whose vertical lines are underlined on the
+# right (Text Decoration 4 §2.6)
+jako(l: string): int
+{
+	if(len l > 2 && l[2] != '-' && l[2] != '_')
+		return 0;
+	if(len l >= 2 && (l[0] | 16r20) == 'm' && (l[1] | 16r20) == 'n')
+		return 1;	# (and Mongolian: text-underline-position-auto-001)
+	return len l >= 2 && ((l[0] | 16r20) == 'j' && (l[1] | 16r20) == 'a' || (l[0] | 16r20) == 'k' && (l[1] | 16r20) == 'o');
+}
+
+fl(x: real): int
+{
+	return int math->floor(x);
+}
+
+# the furthest any line in b has its decorations stand out of it
+decospill(b: ref Box): int
+{
+	n := 0;
+	for(i := 0; i < len b.lines; i++)
+		n = max(n, decoreach(b.lines[i]));
+	for(i = 0; i < len b.kids; i++)
+		n = max(n, decospill(b.kids[i]));
+	if(b.orth != nil)
+		n = max(n, decospill(b.orth));
+	return n;
+}
+
+# How far a line's decorations may stand out of it.
+decoreach(ln: ref Line): int
+{
+	r := 0;
+	for(i := 0; i < len ln.frags; i++)
+		for(l := ln.frags[i].deco; l != nil; l = tl l) {
+			st := (hd l).st;
+			if(st.td == nil && st.tu == nil && st.decorationstyle != Style->Bgroove)
+				continue;
+			n := real ln.h + 2.0*st.fontsize;
+			if(st.td != nil) {
+				v := st.td.thick.resolve(st.fontsize);
+				n += 5.0*v;
+			}
+			if(st.tu != nil) {
+				v := st.tu.off.resolve(st.fontsize);
+				if(v < 0.0)
+					v = -v;
+				n += v;
+			}
+			if(n > 100000.0)
+				n = 100000.0;
+			r = max(r, int n);
+		}
+	return r;
+}
+
+# One line from x0 to x1 of the whole from p0 to p1, its top at y, all in o's coordinates; kind 1
+# an underline, -1 an overline, 0 a line-through.
+drawdeco(dst: ref Image, fs: array of ref Frag, o: Point, p0, p1, x0, x1, y: int, t: real, sty, kind: int, img: ref Image)
+{
+	# the stripe it is in: a wave's reaches further, a double line's to
+	# its second
+	(h0, h1) := (0.0, real fl(t));
+	yc := 0.0;	# a wave's middle
+	cpd := 0.5 + real ir(3.0*t + 0.5);
+	case sty {
+	Style->Bdouble =>
+		if(kind < 0)
+			h0 = -(t + 1.0);
 		else
-			decolines2(dst, fc, pf, c, o.x + x0, o.x + x1, decobase, bd);
+			h1 = 2.0*t + 1.0;
+	Style->Bdotted or Style->Bdashed =>
+		h1 = t;
+	Style->Bgroove =>
+		if(kind)
+			yc = real kind * (t + 1.0);
+		(h0, h1) = (yc - cpd - t, yc + cpd + t);
+	}
+	keep := (x0, x1) :: nil;
+	if(kind)
+		keep = decoskips(fs, x0, x1, real y + h0, real y + h1, t);
+	else
+		keep = decoskips(fs, x0, x1, 1e9, -1e9, t);
+	if(sty != Style->Bdotted && sty != Style->Bdashed && sty != Style->Bgroove) {
+		dy := 0;
+		if(sty == Style->Bdouble)
+			dy = ir(t + 1.0);
+		if(kind < 0)
+			dy = -dy;
+		for(; keep != nil; keep = tl keep) {
+			(a, b) := hd keep;
+			r := Rect((a, y), (b, y + fl(t))).addpt(o);
+			dst.draw(r, img, nil, (0, 0));
+			if(dy)
+				dst.draw(r.addpt((0, dy)), img, nil, (0, 0));
+		}
+		return;
+	}
+	(r, ok) := Rect((x0, y + int h0 - 2), (x1, y + int h1 + 3)).addpt(o).clip(dst.clipr);
+	if(!ok || !rectok(r))
+		return;
+	m := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+	if(m == nil)
+		return;
+	p := Path.new();
+	(ox, oy) := (real (o.x + p0), real (o.y + y));
+	n := real (p1 - p0);
+	w := real max(1, ir(t));
+	case sty {
+	Style->Bgroove =>
+		wl := 1.0 + 2.0 * real ir(2.0*t + 0.5);
+		p.moveto(ox - wl, oy + yc);
+		for(x := ox - wl; x < ox + n + wl; x += wl)
+			p.curveto(x + wl/2.0, oy + yc + cpd, x + wl/2.0, oy + yc - cpd, x + wl, oy + yc);
+		m.strokepath(p, t, Draw->Capbutt, 0, display.white, (0, 0));
+	* =>
+		c := oy + w/2.0;
+		(dash, gap) := (2.0*w, w);
+		round := 0;
+		if(sty == Style->Bdotted) {
+			dash = w;
+			round = w > 3.0;
+		} else if(w < 3.0)
+			(dash, gap) = (3.0*w, 2.0*w);
+		if(sty == Style->Bdashed || round)
+			gap = dashgap(n, dash, gap);
+		for(x := 0.0; x < n - 0.01; x += dash + gap)
+			if(round)
+				p.ellipse(ox + x + w/2.0, c, w/2.0, w/2.0);
+			else {
+				e := x + dash;
+				if(e > n)
+					e = n;
+				p.moveto(ox + x, c - t/2.0).lineto(ox + e, c - t/2.0).lineto(ox + e, c + t/2.0).lineto(ox + x, c + t/2.0).close();
+			}
+		m.fillpath(p, 1, display.white, (0, 0));
+	}
+	for(; keep != nil; keep = tl keep) {
+		(a, b) := hd keep;
+		(k, kok) := Rect((a + o.x, r.min.y), (b + o.x, r.max.y)).clip(r);
+		if(kok)
+			dst.draw(k, img, m, k.min);
 	}
 }
 
-# decolines2 in a vertical line, base being pf's alphabetic baseline
-decolinesv(dst: ref Image, fc, pf: ref Typeface, c, x0, x1, base, d: int)
+# the gap nearest to gap for a whole number of dashes in n (Skia's
+# users' SelectBestDashGap)
+dashgap(n, dash, gap: real): real
 {
-	t := max(1, int (fc.size / 14.0));
-	img := colorimg(c);
-	if(textmask)
-		img = display.white;
-	h := pf.ascent + pf.descent;
-	if(d & Style->TDunder) {
-		y := base + ir(pf.descent);
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	k := int ((n + gap) / (dash + gap) - 0.4999999);
+	while(real (k + 1) * (dash + gap) <= n + gap)
+		k++;
+	if(k < 2) {
+		if(k < 1)
+			return gap;
+		g := n - 2.0*dash;
+		if(g > 0.0 && g - gap < 0.0 && gap - g < gap)
+			return g;
+		return gap;
 	}
-	if(d & Style->TDover) {
-		y := base - ir(pf.ascent);
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
-	}
-	if(d & Style->TDthrough) {
-		y := base - ir(pf.ascent) + ir(h / 2.0) - (t + 1) / 2;
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
-	}
+	a := (n - real k * dash) / real (k - 1);
+	b := (n - real (k + 1) * dash) / real k;
+	if(b <= 0.0)
+		return a;
+	(da, db) := (a - gap, b - gap);
+	if(da < 0.0)
+		da = -da;
+	if(db < 0.0)
+		db = -db;
+	if(da < db)
+		return a;
+	return b;
 }
 
-decolines(dst: ref Image, fc: ref Typeface, c, x0, x1, base, d: int)
+# What of x0 to x1 is left of a line once it skips the ink of the
+# glyphs between y0 and y1 (text-decoration-skip-ink), and all spaces if
+# they are skipped (text-decoration-skip-spaces: all).
+decoskips(fs: array of ref Frag, x0, x1: int, y0, y1, t: real): list of (int, int)
 {
-	decolines2(dst, fc, fc, c, x0, x1, base, d);
+	keep := (x0, x1) :: nil;
+	tu := fs[0].box.st.tu;
+	(ink, sp) := (Style->SKauto, 0);
+	if(tu != nil)
+		(ink, sp) = (tu.ink, tu.sp & Style->SSall);
+	d := t;
+	if(d > 13.0)
+		d = 13.0;
+	for(i := 0; i < len fs; i++) {
+		f := fs[i];
+		if(f.kind != Ftext || f.text == "" || f.face == nil)
+			continue;
+		x := real f.x + f.fx - f.wfx + paintfx;
+		ls := f.box.st.letterspacing;
+		if(ink != Style->SKnone && y1 > y0 && !(len f.text == 1 && decospace(f.text[0]))) {
+			(s, rtl) := (visual(f), f.level % 2 && !revltr(f.text));
+			(a, b) := (real f.base - y1, real f.base - y0);
+			for(l := textinks(f.face, s, a, b, ls, rtl, ink == Style->SKall); l != nil; l = tl l) {
+				(lo, hi) := hd l;
+				keep = cutout(keep, ir(x + lo - d), ir(x + hi + d));
+			}
+		}
+		if(sp == Style->SSall) {
+			w := 0.0;
+			for(j := 0; j < len f.text; j++) {
+				k := f.face.width(f.text[j:j+1]) + ls;
+				if(decospace(f.text[j])) {
+					if(len f.text == 1)
+						keep = cutout(keep, f.x, f.x + f.w);
+					else if(f.level % 2)
+						keep = cutout(keep, ir(x + f.fw - w - k), ir(x + f.fw - w));
+					else
+						keep = cutout(keep, ir(x + w), ir(x + w + k));
+				}
+				w += k;
+			}
+		}
+	}
+	return keep;
 }
 
-# the lines' thickness the text's face's, the overline and line-through
-# placed by pf's (the decorating block's: text-decoration-va-length-001)
-decolines2(dst: ref Image, fc, pf: ref Typeface, c, x0, x1, base, d: int)
+cutout(keep: list of (int, int), a, b: int): list of (int, int)
 {
-	if(pf == nil)
-		pf = fc;
-	t := int (fc.size / 14.0);
-	if(t < 1)
-		t = 1;
-	img := colorimg(c);
-	if(textmask)
-		img = display.white;
-	if(d & Style->TDunder) {
-		# below the baseline by half the thickness, at least a pixel
-		# (Blink's ComputeUnderlineOffsetAuto)
-		y := base + max(1, (t + 1) / 2);
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	r: list of (int, int);
+	for(; keep != nil; keep = tl keep) {
+		(x0, x1) := hd keep;
+		if(b <= x0 || a >= x1) {
+			r = (x0, x1) :: r;
+			continue;
+		}
+		if(a > x0)
+			r = (x0, a) :: r;
+		if(b < x1)
+			r = (b, x1) :: r;
 	}
-	if(d & Style->TDover) {
-		y := base - int pf.ascent;
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
+	return r;
+}
+
+# fonts' inks, of text spaced out as drawtext draws it
+textinks(fc: ref Typeface, s: string, y0, y1, ls: real, rtl, all: int): list of (real, real)
+{
+	if(ls == 0.0)
+		return fonts->inks(fc, s, y0, y1, rtl, all);
+	r: list of (real, real);
+	x := 0.0;
+	cl := cursiveruns(clusters(s), s);
+	n := len cl;
+	for(i := 0; i < n; i++) {
+		k := i;
+		if(rtl)
+			k = n - 1 - i;
+		(a, e) := cl[k];
+		for(l := fonts->inks(fc, s[a:e], y0, y1, rtl, all); l != nil; l = tl l) {
+			(lo, hi) := hd l;
+			r = (lo + x, hi + x) :: r;
+		}
+		x += fc.width(s[a:e]);
+		if(!ignorable(s[a]) && !cursive(s[a]))
+			x += ls;
+		if(i + 1 < n && !fc.nokern) {
+			if(rtl) {
+				(pa, nil) := cl[k-1];
+				x += fc.kernpair(s[pa], s[a]);
+			} else {
+				(na, nil) := cl[k+1];
+				x += fc.kernpair(s[e-1], s[na]);
+			}
+		}
 	}
-	if(d & Style->TDthrough) {
-		y := base - int (pf.size * 0.3);
-		dst.draw(Rect((x0, y), (x1, y + t)), img, nil, (0, 0));
-	}
+	return r;
 }
 
 # ---- finding things ----
@@ -40884,7 +42249,7 @@ fitline(b: ref Box, ln: ref Line, s: real): int
 	raised := 0;
 	for(k = 0; k < n; k++) {
 		f := ln.frags[k];
-		if(f.kind == Ftext && (fitshift(f.box, b, s)).t0 != 0.0)
+		if(f.kind == Ftext && ((fitshift(f.box, b, s)).t0 != 0.0 || f.box.st.tu != nil && emphmark(f.box.st) != ""))
 			raised |= 1;
 		else if(f.kind == Fatomic)
 			raised |= 2;
@@ -40897,6 +42262,7 @@ fitline(b: ref Box, ln: ref Line, s: real): int
 				continue;
 			(nil, d) := fitshift(f.box, b, s);
 			(ta, td) := leading(lineheight(fitst(f.box.st, s), f.face), f.face.ascent, f.face.descent);
+			(ta, td) = markroom(fitst(f.box.st, s), f.box.node, b, f.face, ta, td);
 			top = math->fmax(top, ta - d);
 			bot = math->fmax(bot, td + d);
 		}

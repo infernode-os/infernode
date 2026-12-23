@@ -92,6 +92,11 @@ OutlineFont: module {
 		vadvance:	fn(f: self ref Face, gid: int, size: real): real;
 		# how far above its baseline the glyph's vertical origin is (VORG, or vmtx's bearing and its top), in pixels; -1.0 where the font does not say
 		vorigin:	fn(f: self ref Face, gid: int, size: real): real;
+		# where the font would have an underline: its top's distance below the baseline and its thickness, in its units (post); 0, 0 where it does not say
+		underline:	fn(f: self ref Face): (int, int);
+		emascent:	fn(f: self ref Face): real;	# how much of its em box is above the baseline: its typographic ascent's part of ascent and descent; 0.0 unknown
+		# how far across the glyph's outline reaches between the heights y0 and y1 (above the baseline), all in its units: (there is any, from, to)
+		ink:	fn(f: self ref Face, gid: int, y0, y1: real): (int, real, real);
 		# the gap between lines the font asks for, in its units (hhea's or OS/2's)
 		linegap:	fn(f: self ref Face): int;
 

@@ -43,8 +43,6 @@ css/css-text/text-stroke-width-subpixel.html	subpixel: a stroke of a fraction of
 css/css-text/text-transform/text-transform-cap-003.xht	subpixel
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html	bug: safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html	bug: safe center of an abspos against its inset-modified containing block, as -001
-css/css-text/letter-spacing/letter-spacing-212.html	feature: ruby layout (Charon draws an annotation inline at full size)
-css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html	feature: ruby layout
 css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in another document, referenced by url() (filter: url(other.svg#f))
 css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
@@ -106,7 +104,6 @@ css/css-break/flexbox/	bug: flex containers broken between columns: lines beside
 css/css-break/grid/	bug: grids broken between columns: spanning items, and rows made taller by a break
 css/css-break/table/	bug: tables broken between columns: cells made taller by a break, borders
 css/css-break/table/repeated-section/	feature: table headers and footers repeated in each piece
-css/css-break/ruby-	feature: ruby layout
 css/css-multicol/	bug: what is left of multi-column layout, not yet sorted by cause
 css/css-multicol/multicol-span-all-	bug: margins and heights round a spanner
 css/css-multicol/multicol-nested-	bug: columns in columns: balancing and margins at a break
@@ -195,3 +192,15 @@ css/css-writing-modes/bidi-dynamic-iframe-001.html	feature: a frame's document c
 css/css-contain/content-visibility/content-visibility-svg-	feature: content-visibility on SVG content
 css/css-contain/content-visibility/content-visibility-animation-	feature: the Web Animations API
 css/css-contain/contain-paint-size-	bug: a table caption with contain: size
+css/css-text-decor/text-decoration-inset-025.html	bug: antialiasing at a fraction of a pixel
+css/css-text-decor/text-decoration-propagation-display-contents.html	feature: a decoration propagated to SVG text
+css/css-text-decor/text-emphasis-style-010.html	bug: the place of an emphasis mark over a monospace letter, by a pixel
+css/css-ruby/break-within-bases/	feature: a line break inside a ruby base (a column is not broken)
+css/css-ruby/ruby-line-breaking-	feature: a line break inside a ruby base, or before the bracket held to one
+css/css-ruby/collapse-trailing-whitespace.html	bug: the white space of a ruby base at a line's end
+css/css-ruby/pseudo-first-line.html	bug: ::first-line in a ruby base
+css/css-ruby/ruby-tab-in-base-	bug: tab stops in a ruby base are measured from the base, not the line
+css/css-ruby/ruby-overhang-spaces-	bug: an annotation over tabs, or an ogham space
+css/css-ruby/ruby-with-floats-	bug: a line moved down by an annotation is not laid out again beside the floats there
+css/css-ruby/ruby-base-different-size.html	bug: an annotation with no base beside a larger one's
+css/css-ruby/block-ruby-	bug: display: block ruby and ruby in a grid

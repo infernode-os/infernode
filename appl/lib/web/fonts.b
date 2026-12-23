@@ -1303,6 +1303,95 @@ Umax: con 4096;
 umasks: array of list of ref Umask;
 numasks := 0;
 
+# the bitmap glyph of c scaled by k (less than 1): each pixel the mean
+# of what it covers; y how far its top is above the baseline
+smallmask(ft: ref Font, c: int, k: real): ref Umask
+{
+	h := (c * 17 + int (k * 64.0)) & 16r7FFFFFFF;
+	h %= Nuhash;
+	if(umasks == nil || numasks >= Umax) {
+		umasks = array[Nuhash] of list of ref Umask;
+		numasks = 0;
+	}
+	for(l := umasks[h]; l != nil; l = tl l) {
+		u := hd l;
+		if(u.o == nil && u.ft == ft && u.g == -c && u.gs == k)
+			return u;
+	}
+	u := ref Umask(nil, ft, -c, k, nil, 0, 0);
+	umasks[h] = u :: umasks[h];
+	numasks++;
+	t := "";
+	t[0] = c;
+	(w, ht) := (ft.width(t), ft.height);
+	if(display == nil || w <= 0 || ht <= 0 || w > 256 || ht > 256)
+		return u;
+	im := display.newimage(((0, 0), (w, ht)), Draw->GREY8, 0, Draw->Black);
+	if(im == nil)
+		return u;
+	im.text(Point(0, 0), display.white, (0, 0), ft, t);
+	buf := array[w * ht] of byte;
+	if(im.readpixels(im.r, buf) != len buf)
+		return u;
+	# (its baseline on a whole row)
+	asc := int (real ft.ascent * k);
+	nw := ceiling(real w * k);
+	nh := asc + ceiling(real (ht - ft.ascent) * k) + 1;
+	out := array[nw * nh] of byte;
+	for(y := 0; y < nh; y++) {
+		y0 := real ft.ascent + real (y - asc) / k;
+		y1 := y0 + 1.0/k;
+		for(x := 0; x < nw; x++) {
+			(x0, x1) := (real x / k, real (x+1) / k);
+			sum := 0.0;
+			for(j := down(y0); j < ht && real j < y1; j++) {
+				if(j < 0)
+					continue;
+				wy := least(y1, real (j+1)) - most(y0, real j);
+				for(i := down(x0); i < w && real i < x1; i++)
+					sum += real buf[j*w + i] * wy * (least(x1, real (i+1)) - most(x0, real i));
+			}
+			v := int (sum * k * k);
+			if(v > 255)
+				v = 255;
+			out[y*nw + x] = byte v;
+		}
+	}
+	m := display.newimage(((0, 0), (nw, nh)), Draw->GREY8, 0, Draw->Black);
+	if(m == nil || m.writepixels(m.r, out) != len out)
+		return u;
+	u.m = m;
+	u.y = asc;
+	return u;
+}
+
+down(r: real): int
+{
+	i := int r;
+	if(real i > r)
+		i--;
+	return i;
+}
+
+ceiling(r: real): int
+{
+	return -down(-r);
+}
+
+least(a, b: real): real
+{
+	if(a < b)
+		return a;
+	return b;
+}
+
+most(a, b: real): real
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
 umask(o: ref OutlineFont->Face, ft: ref Font, g: int, gs: real): ref Umask
 {
 	h := (g * 31 + int (gs * 8.0)) & 16r7FFFFFFF;
@@ -1397,6 +1486,8 @@ drawup(f: ref Typeface, dst: ref Image, s: ref Slot, x, yc: real, src: ref Image
 		else if(vo < 0.0)
 			vo = real o.ascent * gs / real o.upem;
 	}
+	if(ft != nil)
+		x += 0.02;	# (a bitmap's: not half a pixel down for a rounding of its place)
 	p := Point(ir(x + vo - s.my), ir(yc + w/2.0 - s.mx));
 	layers: array of (int, int);
 	if(o != nil)
@@ -1535,6 +1626,95 @@ positions(f: ref Typeface, a: array of ref Slot): (array of real, array of real,
 	return (xs, adv, ys, on, x);
 }
 
+underline(f: ref Typeface): (real, real)
+{
+	o := f.outline;
+	if(o == nil || o.upem <= 0)
+		return (0.0, 0.0);
+	(p, t) := o.underline();
+	k := gsize(f, o) / real o.upem;
+	return (real p * k, real t * k);
+}
+
+emascent(f: ref Typeface): real
+{
+	r := 0.0;
+	if(f.outline != nil)
+		r = f.outline.emascent();
+	if(r <= 0.0 && f.ascent + f.descent > 0.0)
+		r = f.ascent / (f.ascent + f.descent);
+	return r * f.size;
+}
+
+# glyphs' ink in bands, as they are asked for
+Inked: adt {
+	o:	ref OutlineFont->Face;
+	g:	int;
+	y0, y1:	real;	# in the face's units
+	r:	(int, real, real);
+};
+Ninked: con 509;
+inked: array of list of ref Inked;
+ninked := 0;
+
+inkof(o: ref OutlineFont->Face, g: int, y0, y1: real): (int, real, real)
+{
+	h := ((g*31 + int y0)*31 + int y1) & 16r7FFFFFFF;
+	h %= Ninked;
+	if(inked == nil || ninked > 8*Ninked) {
+		inked = array[Ninked] of list of ref Inked;
+		ninked = 0;
+	}
+	for(l := inked[h]; l != nil; l = tl l) {
+		e := hd l;
+		if(e.o == o && e.g == g && e.y0 == y0 && e.y1 == y1)
+			return e.r;
+	}
+	r := o.ink(g, y0, y1);
+	inked[h] = ref Inked(o, g, y0, y1, r) :: inked[h];
+	ninked++;
+	return r;
+}
+
+inks(f: ref Typeface, s: string, y0, y1: real, rtl, all: int): list of (real, real)
+{
+	a := shape(f, s);
+	(xs, adv, ys, on, w) := positions(f, a);
+	r: list of (real, real);
+	for(i := 0; i < len a; i++) {
+		(o, g, c) := (a[i].o, a[i].g, a[i].c);
+		if(a[i].up || c == ' ' || c == 16rA0 || defignorable(c) || !all && noskip(c))
+			continue;
+		if(o == nil) {
+			if(f.fallback != nil || (o = f.outline) == nil)
+				continue;
+			g = 0;
+		}
+		if(o.upem <= 0)
+			continue;
+		k := gsize(f, o) / real o.upem;
+		(any, lo, hi) := inkof(o, g, (y0 - ys[i])/k, (y1 - ys[i])/k);
+		if(!any)
+			continue;
+		gx := xs[i];
+		if(rtl) {
+			gx = w - xs[i] - adv[i];
+			if(on[i] >= 0)
+				gx = w - xs[on[i]] - adv[on[i]] + xs[i] - xs[on[i]];
+		}
+		r = (gx + lo*k, gx + hi*k) :: r;
+	}
+	return r;
+}
+
+# ideographs and symbols of their scripts, which an underline goes
+# through where ink is skipped by itself (Blink's IsCJKIdeographOrSymbol)
+noskip(c: int): int
+{
+	return c >= 16r2E80 && c <= 16r9FFF || c >= 16rF900 && c <= 16rFAFF || c >= 16rFE30 && c <= 16rFE4F ||
+		c >= 16rFF00 && c <= 16rFFEF || c >= 16r20000 && c <= 16r3FFFF;
+}
+
 Typeface.ligspan(f: self ref Typeface, a, b: string): int
 {
 	if(len a == 0 || len b == 0)
@@ -1667,7 +1847,17 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 			# (a closing bracket, comma or full stop at its start, an
 			# opening bracket at its end, as CJK fonts draw them:
 			# line-break-anywhere-001)
-			if(widechar(c) && (bw := real f.fallback.width(t)) > 0.0 && adv[i] > bw)
+			bw := real f.fallback.width(t);
+			if(widechar(c) && bw > adv[i] + 1.0 && adv[i] >= 3.0) {
+				# smaller than the smallest of them (a ruby annotation's): scaled down
+				u := smallmask(f.fallback, c, adv[i] / bw);
+				if(u.m != nil) {
+					q := Point(int (gx + 0.02), gy - u.y);
+					dst.gendraw((q, q.add(u.m.r.max)), src, (0, 0), u.m, (0, 0));
+					continue;
+				}
+			}
+			if(widechar(c) && bw > 0.0 && adv[i] > bw)
 				case c {
 				16rFF09 or 16rFF0C or 16rFF0E or 16rFF3D or 16rFF5D or 16rFF60 =>
 					;
@@ -1676,7 +1866,7 @@ Typeface.drawat(f: self ref Typeface, dst: ref Image, p: Point, dx: real, s: str
 				* =>
 					gx += (adv[i] - bw) / 2.0;
 				}
-			dst.text(Point(int gx, gy - f.fallback.ascent), src, Point(0, 0), f.fallback, t);
+			dst.text(Point(int (gx + 0.02), gy - f.fallback.ascent), src, Point(0, 0), f.fallback, t);
 			continue;
 		}
 		if(o == nil) {

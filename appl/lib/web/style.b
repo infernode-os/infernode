@@ -1247,7 +1247,7 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 	if(r == nil) {
 		case pn {
 		"background-color" or "border-top-color" or "border-right-color" or "border-bottom-color" or
-		"border-left-color" or "outline-color" or "text-decoration-color" or "column-rule-color" or "row-rule-color" =>
+		"border-left-color" or "outline-color" or "text-decoration-color" or "text-emphasis-color" or "column-rule-color" or "row-rule-color" =>
 			if(pn == "background-color")
 				r = css->tokenize("transparent");
 			else
@@ -5119,7 +5119,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5204,6 +5204,8 @@ inherit(p: ref St): ref St
 	s.wmode = p.wmode;
 	s.torient = p.torient;
 	s.tcombine = p.tcombine;
+	s.tu = p.tu;
+	s.rubyp = p.rubyp;
 	s.tabsize = p.tabsize;
 	s.orphans = p.orphans;
 	s.widows = p.widows;
@@ -5251,7 +5253,9 @@ isinherited(nm: string): int
 	"word-spacing" or "white-space" or "white-space-collapse" or "text-wrap" or
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
 	"hyphens" or "hyphenate-character" or "hyphenate-limit-chars" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
-	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "text-combine-upright" or "-webkit-text-combine" or "tab-size" or "visibility" or "orphans" or "widows" or
+	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "text-combine-upright" or "-webkit-text-combine" or "text-underline-offset" or "text-underline-position" or "text-decoration-skip-ink" or "text-decoration-skip-spaces" or
+	"ruby-position" or "-webkit-ruby-position" or "ruby-align" or "ruby-overhang" or
+	"text-emphasis-style" or "text-emphasis-color" or "text-emphasis-position" or "tab-size" or "visibility" or "orphans" or "widows" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
@@ -11111,14 +11115,17 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 					r = ("text-decoration-style", x[k:k+1]) :: r;
 					continue;
 				"auto" or "from-font" =>
+					r = ("text-decoration-thickness", x[k:k+1]) :: r;
 					continue;
 				}
 			}
-			if(t.kind == Kdimension || t.kind == Kpercent)
-				continue;	# thickness
 			(ok, nil) := color(x[k:k+1]);
-			if(!ok)
-				return nil;
+			if(!ok) {
+				if(t.kind != Kdimension && t.kind != Kpercent && t.kind != Knumber && t.kind != Kfunction)
+					return nil;
+				r = ("text-decoration-thickness", x[k:k+1]) :: r;	# (checked as the longhand's)
+				continue;
+			}
 			r = ("text-decoration-color", x[k:k+1]) :: r;
 		}
 		if(lines != nil) {
@@ -11218,7 +11225,26 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		if(len parts == 2)
 			ty = nows(parts[1]);
 		return ("container-name", nows(parts[0])) :: ("container-type", ty) :: nil;
-	"transition" or "animation" or "text-emphasis" or "offset" or "font-variant" =>
+	"text-emphasis" =>
+		r: list of (string, array of ref Tok);
+		sty: list of ref Tok;
+		for(k := 0; k < len x; k++) {
+			(ok, nil) := color(x[k:k+1]);
+			if(ok)
+				r = ("text-emphasis-color", x[k:k+1]) :: r;
+			else
+				sty = x[k] :: sty;
+		}
+		if(sty != nil) {
+			a := array[len sty] of ref Tok;
+			for(k = len a - 1; k >= 0; k--) {
+				a[k] = hd sty;
+				sty = tl sty;
+			}
+			r = ("text-emphasis-style", a) :: r;
+		}
+		return fill(sub, r);
+	"transition" or "animation" or "offset" or "font-variant" =>
 		return nil;
 	}
 	return nil;
@@ -11623,7 +11649,7 @@ shorthand(nm: string): list of string
 	"place-self" => return list of {"align-self", "justify-self"};
 	"overflow" => return list of {"overflow-x", "overflow-y"};
 	"list-style" => return list of {"list-style-type", "list-style-position", "list-style-image"};
-	"text-decoration" => return list of {"text-decoration-line", "text-decoration-style", "text-decoration-color"};
+	"text-decoration" => return list of {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"};
 	"columns" => return list of {"column-width", "column-count", "column-height"};
 	"grid-row" => return list of {"grid-row-start", "grid-row-end"};
 	"grid-column" => return list of {"grid-column-start", "grid-column-end"};
@@ -11643,7 +11669,8 @@ shorthand(nm: string): list of string
 	"scroll-margin-inline" => return list of {"scroll-margin-inline-start", "scroll-margin-inline-end"};
 	"scroll-padding-block" => return list of {"scroll-padding-block-start", "scroll-padding-block-end"};
 	"scroll-padding-inline" => return list of {"scroll-padding-inline-start", "scroll-padding-inline-end"};
-	"transition" or "animation" or "text-emphasis" or "offset" =>
+	"text-emphasis" => return list of {"text-emphasis-style", "text-emphasis-color"};
+	"transition" or "animation" or "offset" =>
 		return "-x-ignored" :: nil;
 	}
 	return nil;
@@ -11662,10 +11689,68 @@ allprops := array[] of {
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
 	"letter-spacing", "word-spacing", "font-variant", "text-decoration-style", "text-decoration-color",
+	"text-decoration-thickness", "text-decoration-inset", "text-underline-offset", "text-underline-position", "text-decoration-skip-ink", "text-emphasis-style", "text-emphasis-color", "text-emphasis-position",
 	"list-style-type", "list-style-position", "list-style-image", "background-repeat", "background-position",
 	"background-size", "background-attachment", "background-origin", "background-clip", "background-blend-mode",
 	"outline-width", "outline-style", "outline-color", "outline-offset",	# (all: initial takes a focus ring away: text-overflow-ellipsis-editing-input)
 };
+
+tunder0(): ref Tunder
+{
+	return ref Tunder(kw(Lauto), 0, SKauto, SSstart|SSend, "", 0, Ccurrent, EPauto);
+}
+
+# a copy of st's text-underline-* and text-emphasis-*, to change
+tunderof(st: ref St): ref Tunder
+{
+	if(st.tu != nil)
+		return ref *st.tu;
+	return tunder0();
+}
+
+tdecoof(st: ref St): ref Tdeco
+{
+	if(st.td != nil)
+		return st.td;
+	return ref Tdeco(kw(Lauto), nil);
+}
+
+# a keyword of these: (it is one, its bits, which others it excludes)
+undervalue(nm, k: string): (int, int, int)
+{
+	case nm {
+	"text-underline-position" =>
+		case k {
+		"auto" =>	return (1, 0, 3);
+		"under" =>	return (1, UPunder, 1);
+		"from-font" =>	return (1, UPfromfont, 1);
+		"left" =>	return (1, UPleft, 2);
+		"right" =>	return (1, UPright, 2);
+		}
+	"text-decoration-skip-ink" =>
+		case k {
+		"auto" =>	return (1, SKauto, 1);
+		"none" =>	return (1, SKnone, 1);
+		"all" =>	return (1, SKall, 1);
+		}
+	"text-decoration-skip-spaces" =>
+		case k {
+		"none" =>	return (1, 0, 3);
+		"all" =>	return (1, SSall, 3);
+		"start" =>	return (1, SSstart, 1);
+		"end" =>	return (1, SSend, 2);
+		}
+	"text-emphasis-position" =>
+		case k {
+		"auto" =>	return (1, EPauto, 3);
+		"over" =>	return (1, 0, 1);
+		"under" =>	return (1, EPunder, 1);
+		"right" =>	return (1, 0, 2);
+		"left" =>	return (1, EPleft, 2);
+		}
+	}
+	return (0, 0, 0);
+}
 
 # a copy of the box's border-image to change, the initial values
 # where it has none (source none, slice 100%, width 1, outset 0, stretch)
@@ -12779,6 +12864,9 @@ setcolour(st: ref St, nm: string, c: int)
 	"border-left-color" => st.bcl = c;
 	"outline-color" => st.outlinec = c;
 	"text-decoration-color" => st.decorationcolor = c;
+	"text-emphasis-color" =>
+		st.tu = tunderof(st);
+		st.tu.ecolor = c;
 	"column-rule-color" or "row-rule-color" =>
 		(ax, nil) := ruleprop(nm);
 		r := rulecopy(st, ax);
@@ -12889,6 +12977,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		st.display = d;
 		st.runin = sawrunin;
+		st.ruby = sawruby;
 		st.inlineli = sawinlineli;
 		st.wbox &= ~WBbox;
 		if(id == "-webkit-box" || id == "-webkit-inline-box")
@@ -13171,7 +13260,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"outline-style" => st.outlines = b;
 		}
 	"border-top-color" or "border-right-color" or "border-bottom-color" or "border-left-color" or
-	"outline-color" or "text-decoration-color" or "accent-color" or "caret-color" or
+	"outline-color" or "text-decoration-color" or "text-emphasis-color" or "accent-color" or "caret-color" or
 	"-webkit-text-fill-color" =>
 		(ok, c) := color(v);
 		if(!ok) {
@@ -14694,6 +14783,148 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			}
 		}
 		st.decoration = dl;
+	"text-decoration-thickness" =>
+		l := kw(Lauto);
+		if(id == "from-font")
+			l = kw(Lnormal);
+		else if(id != "auto") {
+			ok: int;
+			(ok, l) = length(v, ctx);
+			if(!ok)
+				return 0;
+		}
+		if(st.td == nil)
+			st.td = ref Tdeco(l, nil);
+		else
+			st.td = ref Tdeco(l, st.td.inset);
+	"text-decoration-inset" =>
+		x := nows(v);
+		if(len x == 0 || len x > 2)
+			return 0;
+		a := array[2] of Len;
+		if(id == "auto" && len x == 1)
+			a[0] = a[1] = kw(Lauto);
+		else {
+			for(k := 0; k < len x; k++) {
+				(ok, l) := length(x[k:k+1], ctx);
+				if(!ok)
+					return 0;
+				a[k] = l;
+			}
+			if(len x == 1)
+				a[1] = a[0];
+		}
+		if(st.td == nil)
+			st.td = ref Tdeco(kw(Lauto), a);
+		else
+			st.td = ref Tdeco(st.td.thick, a);
+	"text-underline-offset" =>
+		l := kw(Lauto);
+		if(id != "auto") {
+			ok: int;
+			(ok, l) = length(v, ctx);
+			if(!ok)
+				return 0;
+		}
+		st.tu = tunderof(st);
+		st.tu.off = l;
+	"text-underline-position" or "text-decoration-skip-ink" or "text-decoration-skip-spaces" or "text-emphasis-position" =>
+		x := nows(v);
+		b := 0;
+		seen := 0;
+		if(len x == 0)
+			return 0;
+		for(k := 0; k < len x; k++) {
+			if(x[k].kind != Kident)
+				return 0;
+			(ok, c, g) := undervalue(nm, lower(x[k].s));
+			if(!ok || seen & g)
+				return 0;
+			seen |= g;
+			b |= c;
+		}
+		if(nm == "text-emphasis-position" && !(seen & 1))
+			return 0;	# over or under is required
+		st.tu = tunderof(st);
+		case nm {
+		"text-underline-position" => st.tu.pos = b;
+		"text-decoration-skip-ink" => st.tu.ink = b;
+		"text-decoration-skip-spaces" => st.tu.sp = b;
+		"text-emphasis-position" => st.tu.epos = b;
+		}
+	"ruby-position" or "-webkit-ruby-position" =>
+		case id {
+		"over" or "before" or "alternate" =>	st.rubyp &= ~RPunder;
+		"under" or "after" =>	st.rubyp |= RPunder;
+		* =>
+			return 0;
+		}
+	"ruby-align" =>
+		n := 0;
+		case id {
+		"space-around" =>	;
+		"start" =>	n = RPstart;
+		"center" =>	n = RPcenter;
+		"space-between" =>	n = RPbetween;
+		* =>
+			return 0;
+		}
+		st.rubyp = st.rubyp & ~RPalign | n;
+	"ruby-overhang" =>
+		n := 0;
+		case id {
+		"auto" =>	;
+		"none" =>	n = RPnohang;
+		"spaces" =>	n = RPspaces;
+		* =>
+			return 0;
+		}
+		st.rubyp = st.rubyp & ~(RPnohang|RPspaces) | n;
+	"text-emphasis-style" =>
+		x := nows(v);
+		sh := 0;
+		mark := "";
+		fillk := 0;
+		if(len x == 0 || len x > 2)
+			return 0;
+		if(len x == 1 && x[0].kind == Kstring) {
+			mark = x[0].s;
+			if(len mark > 0) {
+				# its first character, with the marks on it
+				e := 1;
+				while(e < len mark && (mark[e] >= 16r300 && mark[e] <= 16r36F || mark[e] >= 16rFE00 && mark[e] <= 16rFE0F))
+					e++;
+				mark = mark[0:e];
+			}
+		} else if(id != "none" || len x != 1) {
+			for(k := 0; k < len x; k++) {
+				if(x[k].kind != Kident)
+					return 0;
+				n := 0;
+				case lower(x[k].s) {
+				"filled" or "open" =>
+					if(fillk)
+						return 0;
+					fillk = 1 + (lower(x[k].s) == "open");
+					continue;
+				"dot" =>	n = EMdot;
+				"circle" =>	n = EMcircle;
+				"double-circle" =>	n = EMdcircle;
+				"triangle" =>	n = EMtriangle;
+				"sesame" =>	n = EMsesame;
+				* =>	return 0;
+				}
+				if(sh)
+					return 0;
+				sh = n;
+			}
+			if(sh == 0)
+				sh = EMauto;
+			if(fillk == 2)
+				sh |= EMopen;
+		}
+		st.tu = tunderof(st);
+		(st.tu.mark, st.tu.shape) = (mark, sh);
 	"text-decoration-style" =>
 		case id {
 		"solid" => st.decorationstyle = Bsolid;
@@ -15260,6 +15491,7 @@ lineheightpx(st: ref St): real
 # whether the last display parsed was run-in (laid out as a block, or
 # put in the block after it by the box tree)
 sawrunin := 0;
+sawruby := 0;	# RB*
 sawinlineli := 0;
 
 # a display keyword that is the whole value, or -1 beside others
@@ -15273,6 +15505,7 @@ dsolo(x: array of ref Tok, d: int): int
 display(x: array of ref Tok): int
 {
 	sawrunin = 0;
+	sawruby = 0;
 	sawinlineli = 0;
 	outer := "";
 	inner := "";
@@ -15311,10 +15544,16 @@ display(x: array of ref Tok): int
 		"table-column-group" => return dsolo(x, Dtablecolumngroup);
 		"table-column" => return dsolo(x, Dtablecolumn);
 		"table-caption" => return dsolo(x, Dtablecaption);
-		"ruby-base" or "ruby-text" or "ruby-base-container" or "ruby-text-container" => return dsolo(x, Dinline);
+		"ruby-text" =>
+			if(len x == 1)
+				sawruby = RBtext;
+			return dsolo(x, Dinline);
+		"ruby-base" or "ruby-base-container" or "ruby-text-container" => return dsolo(x, Dinline);
 		* => return -1;	# (a keyword that is the whole value is alone: dsolo; flexbox_display's "flex inline-flex")
 		}
 	}
+	if(inner == "ruby" && !li)
+		sawruby = RBruby;
 	if(inner == "math") {
 		# math on what is not a MathML element is flow, inline unless
 		# said otherwise (Display 3 §2.2; display-math-on-pseudo-elements-002)
@@ -16287,6 +16526,28 @@ copyprop(d, s: ref St, nm: string)
 	"writing-mode" => d.wmode = s.wmode;
 	"text-orientation" => d.torient = s.torient;
 	"text-combine-upright" or "-webkit-text-combine" => d.tcombine = s.tcombine;
+	"ruby-position" or "-webkit-ruby-position" => d.rubyp = d.rubyp & ~RPunder | s.rubyp & RPunder;
+	"ruby-align" => d.rubyp = d.rubyp & ~RPalign | s.rubyp & RPalign;
+	"ruby-overhang" => d.rubyp = d.rubyp & ~(RPnohang|RPspaces) | s.rubyp & (RPnohang|RPspaces);
+	"text-decoration-thickness" =>
+		(a, b) := (tdecoof(s), tdecoof(d));
+		d.td = ref Tdeco(a.thick, b.inset);
+	"text-decoration-inset" =>
+		(a, b) := (tdecoof(s), tdecoof(d));
+		d.td = ref Tdeco(b.thick, a.inset);
+	"text-underline-offset" or "text-underline-position" or "text-decoration-skip-ink" or "text-decoration-skip-spaces" or
+	"text-emphasis-style" or "text-emphasis-color" or "text-emphasis-position" =>
+		a := tunderof(s);
+		d.tu = tunderof(d);
+		case nm {
+		"text-underline-offset" =>	d.tu.off = a.off;
+		"text-underline-position" =>	d.tu.pos = a.pos;
+		"text-decoration-skip-ink" =>	d.tu.ink = a.ink;
+		"text-decoration-skip-spaces" =>	d.tu.sp = a.sp;
+		"text-emphasis-style" =>	(d.tu.mark, d.tu.shape) = (a.mark, a.shape);
+		"text-emphasis-color" =>	d.tu.ecolor = a.ecolor;
+		"text-emphasis-position" =>	d.tu.epos = a.epos;
+		}
 	"unicode-bidi" => d.unicodebidi = s.unicodebidi;
 	"tab-size" => d.tabsize = s.tabsize;
 	"list-style-type" => (d.liststyle, d.listglyph) = (s.liststyle, s.listglyph);

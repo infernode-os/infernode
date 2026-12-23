@@ -838,6 +838,14 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	}
 	case p {
 	"display" =>
+		if(st.ruby == Style->RBtext && st.display == Style->Dinline)
+			return "ruby-text";
+		if(st.ruby == Style->RBruby) {
+			if(st.display == Style->Dinline)
+				return "ruby";
+			if(st.display == Style->Dblock)
+				return "block ruby";
+		}
 		return pick1(displays, st.display);
 	"position" =>	return pick1(positions, st.position);
 	"float" =>	return pick1(floats, st.float);
@@ -1056,6 +1064,54 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"text-decoration-color" =>	return colour(st, st.decorationcolor);
 	"text-justify" =>	return pick1(array[] of {"auto", "none", "inter-word", "inter-character"}, st.textjustify);
 	"text-combine-upright" =>	return pick1(array[] of {"none", "all"}, st.tcombine);
+	"ruby-position" =>	return pick1(array[] of {"over", "under"}, st.rubyp & Style->RPunder);
+	"ruby-align" =>	return pick1(array[] of {"space-around", "start", "center", "space-between"}, (st.rubyp & Style->RPalign) >> 4);
+	"ruby-overhang" =>	return pick1(array[] of {"auto", "none", "spaces"}, (st.rubyp & (Style->RPnohang|Style->RPspaces)) >> 1);
+	"text-decoration-thickness" =>
+		if(st.td == nil)
+			return "auto";
+		return decolen(st.td.thick);
+	"text-underline-offset" =>
+		if(st.tu == nil)
+			return "auto";
+		return decolen(st.tu.off);
+	"text-underline-position" =>
+		if(st.tu == nil || st.tu.pos == 0)
+			return "auto";
+		r := "";
+		if(st.tu.pos & Style->UPfromfont)	r += " from-font";
+		if(st.tu.pos & Style->UPunder)	r += " under";
+		if(st.tu.pos & Style->UPleft)	r += " left";
+		if(st.tu.pos & Style->UPright)	r += " right";
+		return r[1:];
+	"text-decoration-skip-ink" =>
+		if(st.tu == nil)
+			return "auto";
+		return pick1(array[] of {"auto", "none", "all"}, st.tu.ink);
+	"text-decoration-skip-spaces" =>
+		if(st.tu == nil)
+			return "start end";
+		return pick1(array[] of {"none", "start", "end", "start end", "all"}, min4(st.tu.sp));
+	"text-emphasis-style" =>
+		if(st.tu == nil || st.tu.shape == 0 && st.tu.mark == "")
+			return "none";
+		if(st.tu.shape == 0)
+			return "\"" + st.tu.mark + "\"";
+		r := pick1(array[] of {"", "dot", "circle", "double-circle", "triangle", "sesame", "circle"}, st.tu.shape & ~Style->EMopen);
+		if(st.tu.shape & Style->EMopen)
+			r = "open " + r;
+		return r;
+	"text-emphasis-color" =>
+		if(st.tu == nil)
+			return colour(st, Style->Ccurrent);
+		return colour(st, st.tu.ecolor);
+	"text-emphasis-position" =>
+		n := Style->EPauto;
+		if(st.tu != nil)
+			n = st.tu.epos;
+		if(n == Style->EPauto)
+			return "auto";
+		return pick1(array[] of {"over", "under", "over left", "under left"}, n);
 	"text-orientation" =>	return pick1(array[] of {"mixed", "upright", "sideways"}, st.torient);
 	"writing-mode" =>	return pick1(modes, st.wmode);
 	"direction" =>
@@ -1464,7 +1520,11 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 			s += " " + decostyle(st.decorationstyle);
 		if(st.decorationcolor != Style->Ccurrent && st.decorationcolor != st.color)
 			s += " " + colour(st, st.decorationcolor);
+		if(st.td != nil && st.td.thick.kind != Style->Lauto)
+			s += " " + decolen(st.td.thick);
 		return s;
+	"text-emphasis" =>
+		return value(st, "text-emphasis-style", w, h, ps) + " " + value(st, "text-emphasis-color", w, h, ps);
 	"text-wrap" =>
 		if(st.textwrap == 0 || value(st, "text-wrap-mode", w, h, ps) == "nowrap")
 			return value(st, "text-wrap-mode", w, h, ps);
@@ -1551,6 +1611,7 @@ longhands := array[] of {
 	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
 	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
+	"ruby-align", "ruby-position", "text-decoration-skip-ink", "text-decoration-thickness", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style", "text-underline-offset", "text-underline-position",
 	"text-combine-upright", "text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
 	"transform", "transform-box", "transform-origin", "transform-style", "translate", "unicode-bidi", "vertical-align", "visibility",
 	"white-space-collapse", "width", "word-break", "word-spacing", "writing-mode", "z-index",
@@ -1559,4 +1620,21 @@ longhands := array[] of {
 names(): array of string
 {
 	return longhands;
+}
+
+min4(n: int): int
+{
+	if(n > 4)
+		return 4;
+	return n;
+}
+
+# auto, from-font or a length
+decolen(l: Style->Len): string
+{
+	case l.kind {
+	Style->Lauto =>	return "auto";
+	Style->Lnormal =>	return "from-font";
+	}
+	return lenstr(l);
 }

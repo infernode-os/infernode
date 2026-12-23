@@ -69,7 +69,9 @@ sub { vertical-align: sub; font-size: smaller; }
 sup { vertical-align: super; font-size: smaller; }
 sub, sup { line-height: normal; }
 ruby { display: ruby; }
-rt { display: ruby-text; }
+ruby, rt { text-indent: 0; }
+rt { display: ruby-text; line-height: normal; text-emphasis: none; }
+ruby > rt { font-size: 50%; text-align: start; }
 :link { color: #0000EE; }
 :visited { color: #551A8B; }
 :link, :visited { text-decoration: underline; cursor: pointer; }

@@ -452,7 +452,39 @@ Style: module
 		colwrap:	int;	# column-wrap: 0 auto, 1 wrap, 2 nowrap
 		fixedin:	int;	# a fixed box laid out as an absolutely positioned one, in an ancestor that holds fixed boxes (layout.b's setparents)
 		tcombine:	int;	# text-combine-upright: all (inherited)
+		td:	ref Tdeco;	# how its own decoration lines are drawn; nil: the initial values
+		ruby:	int;	# display: RBruby, RBtext
+		rubyp:	int;	# (inherited) ruby-position, ruby-align, ruby-overhang: RP*
+		tu:	ref Tunder;	# (inherited) text-underline-* and text-emphasis-*; nil: the initial values
 	};
+
+	RBruby, RBtext: con iota+1;
+	RPunder, RPnohang, RPspaces: con 1<<iota;	# (over; auto)
+	RPalign: con 16r70;	# ruby-align: 0 space-around, or
+	RPstart, RPcenter, RPbetween: con (iota+1)<<4;
+
+	# text-decoration-thickness and -inset
+	Tdeco: adt {
+		thick:	Len;	# Lauto; Lnormal: from-font; else a length, or a percentage of the font size
+		inset:	array of Len;	# start, end; Lauto; nil: 0
+	};
+	UPunder, UPfromfont, UPleft, UPright: con 1<<iota;	# text-underline-position
+	SKauto, SKnone, SKall: con iota;	# text-decoration-skip-ink
+	SSstart, SSend, SSall: con 1<<iota;	# text-decoration-skip-spaces
+	EPunder, EPleft, EPauto: con 1<<iota;	# text-emphasis-position (over right: 0)
+	Tunder: adt {
+		off:	Len;	# text-underline-offset: Lauto, a length, or a percentage of the font size
+		pos:	int;
+		ink:	int;
+		sp:	int;
+		mark:	string;	# text-emphasis-style's string; "": none
+		shape:	int;	# 0 a string; EM* and EMopen
+		ecolor:	int;	# text-emphasis-color
+		epos:	int;
+	};
+	EMnone, EMdot, EMcircle, EMdcircle, EMtriangle, EMsesame, EMauto: con iota;	# (EMauto: circle, or sesame in vertical lines)
+	EMopen: con 16;
+	tunder0:	fn(): ref Tunder;	# the initial values
 	Square:	con 1e6;
 
 	# custom properties: copy on write, shared with the parent when unchanged

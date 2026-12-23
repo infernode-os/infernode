@@ -756,6 +756,30 @@ testZoom(t: ref T)
 	t.asserteq(sess.pageheight(), h, "the page's height as it was");
 }
 
+# Ruby: an annotation over its base, centred, the line moved down only
+# by what does not fit; under with ruby-position; the column as wide as
+# the wider.  And text-emphasis marks, whose room the line has.
+testRuby(t: ref T)
+{
+	u := DIR + "ruby.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	(ok, r) := sess.findat("wide", -1);
+	(ok1, r1) := sess.findat("an", -1);
+	t.assert(ok && ok1, "a base and its annotation found");
+	t.assert(r1.max.y <= r.min.y + 8 && r1.min.y < r.min.y, sys->sprint("the annotation over it: %d-%d, %d-%d", r1.min.y, r1.max.y, r.min.y, r.max.y));
+	d := (r1.min.x + r1.max.x) - (r.min.x + r.max.x);
+	t.assert(d >= -3 && d <= 3, sys->sprint("centred on it: %d", d));
+	(ok, r) = sess.findat("below", -1);
+	(ok1, r1) = sess.findat("under", -1);
+	t.assert(ok && ok1 && r1.min.y > r.min.y && r1.max.y > r.max.y, "ruby-position: under");
+	(nil, r) = sess.findat("before", -1);
+	(nil, r1) = sess.findat("after", -1);
+	t.assert(r1.min.x - r.max.x >= 100, sys->sprint("a base as wide as its annotation: %d", r1.min.x - r.max.x));
+	(nil, r) = sess.findat("first", -1);
+	(nil, r1) = sess.findat("second", -1);
+	t.asserteq(r1.min.y - r.min.y, 60, "a line with room for its annotation is not moved");
+}
+
 # a page wider than the window: scrolled across through ctl, held to
 # the page's edges, where it was when come back to, and painted from
 # there: what is far to the right shows, a fixed box stays put
@@ -1085,6 +1109,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("Sideways", testSideways);
+	run("Ruby", testRuby);
 	run("Hover", testHover);
 	run("PointerEvents", testPointerEvents);
 	run("Target", testTarget);

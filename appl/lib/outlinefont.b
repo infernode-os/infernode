@@ -1166,6 +1166,164 @@ Face.xmetrics(f: self ref Face): (int, int)
 	return (avg, bbox);
 }
 
+Face.underline(f: self ref Face): (int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return (0, 0);
+	d := fd.ttfdata;
+	p := sfnttable(d, "post");
+	if(p <= 0 || p + 12 > len d)
+		return (0, 0);
+	return (int (real -geti16be(d, p + 8) - mvar(fd, "undo")), int (real geti16be(d, p + 10) + mvar(fd, "unds")));
+}
+
+Face.emascent(f: self ref Face): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0.0;
+	d := fd.ttfdata;
+	(a, b) := (0, 0);
+	o := sfnttable(d, "OS/2");
+	if(o > 0 && o + 72 <= len d)
+		(a, b) = (geti16be(d, o + 68), below(geti16be(d, o + 70)));
+	if(a <= 0 || a - b <= 0) {
+		o = sfnttable(d, "hhea");
+		if(o <= 0 || o + 8 > len d)
+			return 0.0;
+		(a, b) = (geti16be(d, o + 4), below(geti16be(d, o + 6)));
+		if(a <= 0 || a - b <= 0)
+			return 0.0;
+	}
+	return real a / real (a - b);
+}
+
+# how much a font-wide number differs at fd.coords from the default
+# instance's (MVAR), by its tag
+mvar(fd: ref FaceData, tag: string): real
+{
+	d := fd.ttfdata;
+	p := 0;
+	if(fd.coords == nil || (p = sfnttable(d, "MVAR")) <= 0 || p + 12 > len d)
+		return 0.0;
+	(size, n, st) := (getu16be(d, p + 6), getu16be(d, p + 8), getu16be(d, p + 10));
+	if(st == 0)
+		return 0.0;
+	for(i := 0; i < n; i++) {
+		q := p + 12 + i*size;
+		if(q + 8 > len d)
+			return 0.0;
+		if(string d[q:q+4] == tag)
+			return itemdelta(d, p + st, getu16be(d, q + 4), getu16be(d, q + 6), fd.coords);
+	}
+	return 0.0;
+}
+
+# one delta of an item variation store
+itemdelta(d: array of byte, p, outer, inner: int, coords: array of real): real
+{
+	if(p + 8 > len d || outer >= getu16be(d, p + 6) || p + 8 + 4*outer + 4 > len d)
+		return 0.0;
+	rl := p + getu32be(d, p + 2);
+	v := p + getu32be(d, p + 8 + 4*outer);
+	if(rl < 0 || v < 0 || rl + 4 > len d || v + 6 > len d)
+		return 0.0;
+	(items, words, nr) := (getu16be(d, v), getu16be(d, v + 2), getu16be(d, v + 4));
+	long := words & 16r8000;
+	words &= 16r7fff;
+	na := getu16be(d, rl);
+	(w, b) := (2, 1);
+	if(long)
+		(w, b) = (4, 2);
+	if(inner >= items || words > nr || na != len coords)
+		return 0.0;
+	q := v + 6 + 2*nr + inner * (words*w + (nr - words)*b);
+	if(q < 0 || q + words*w + (nr - words)*b > len d)
+		return 0.0;
+	r := 0.0;
+	for(i := 0; i < nr; i++) {
+		x := 0;
+		z := b;
+		if(i < words)
+			z = w;
+		case z {
+		1 =>	x = (int d[q] << 24) >> 24;
+		2 =>	x = geti16be(d, q);
+		4 =>	x = getu32be(d, q);
+		}
+		q += z;
+		rg := rl + 4 + 6*na*getu16be(d, v + 6 + 2*i);
+		if(rg + 6*na > len d)
+			return 0.0;
+		(pk, is, ie) := (array[na] of real, array[na] of real, array[na] of real);
+		for(a := 0; a < na; a++) {
+			is[a] = real geti16be(d, rg + 6*a) / 16384.0;
+			pk[a] = real geti16be(d, rg + 6*a + 2) / 16384.0;
+			ie[a] = real geti16be(d, rg + 6*a + 4) / 16384.0;
+		}
+		r += real x * tuplescalar(coords, pk, is, ie);
+	}
+	return r;
+}
+
+# what a glyph has in a band, for an underline to skip (Text Decoration
+# 4 §5.1): the outline's edges, curves as a few lines each, cut to it
+Face.ink(f: self ref Face, gid: int, y0, y1: real): (int, real, real)
+{
+	fd := getfacedata(f);
+	if(fd == nil || (g := getoutline(fd, gid)) == nil)
+		return (0, 0.0, 0.0);
+	any := 0;
+	lo := 1e30;
+	hi := -1e30;
+	(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+	for(l := revsegs(g.path); l != nil; l = tl l) {
+		n := 1;
+		pick s := hd l {
+		Move =>
+			(x, y, sx, sy) = (s.x, s.y, s.x, s.y);
+			continue;
+		Curve =>
+			n = 8;
+		}
+		(px, py) := (x, y);
+		for(i := 1; i <= n; i++) {
+			(ax, ay) := (px, py);
+			pick s := hd l {
+			Line =>
+				(px, py) = (s.x, s.y);
+			Curve =>
+				t := real i / real n;
+				u := 1.0 - t;
+				(a, b, c, d) := (u*u*u, 3.0*u*u*t, 3.0*u*t*t, t*t*t);
+				px = a*x + b*s.x1 + c*s.x2 + d*s.x3;
+				py = a*y + b*s.y1 + c*s.y2 + d*s.y3;
+			Close =>
+				(px, py) = (sx, sy);
+			}
+			(bx, by) := (px, py);
+			if(ay > by)
+				(ax, ay, bx, by) = (bx, by, ax, ay);
+			if(by <= y0 || ay >= y1)
+				continue;
+			if(ay < y0)
+				(ax, ay) = (ax + (bx - ax)*(y0 - ay)/(by - ay), y0);
+			if(by > y1)
+				(bx, by) = (ax + (bx - ax)*(y1 - ay)/(by - ay), y1);
+			any = 1;
+			if(ax > bx)
+				(ax, bx) = (bx, ax);
+			if(ax < lo)
+				lo = ax;
+			if(bx > hi)
+				hi = bx;
+		}
+		(x, y) = (px, py);
+	}
+	return (any, lo, hi);
+}
+
 Face.linegap(f: self ref Face): int
 {
 	fd := getfacedata(f);

@@ -143,6 +143,10 @@ Layout: module
 		gd:	ref Gdec;	# the gaps between its items, if rules are drawn in them
 		fcol:	int;	# not to be broken, and taller than its column has room for: that column + 1, which it is drawn past the end of; else 0
 		cellfill:	int;	# a table cell's content in a writing mode across the table's, which fills the cell; 2: text-combine-upright's em square
+		idec:	cyclic list of ref Deco;	# the decorations of the inline boxes a block was taken out of
+		ruby:	int;	# a column, its annotation and its base its kids (1), or that base (2)
+		rup, rdown:	real;	# how far a column reaches above and below its baseline (rup of the annotation: its extent)
+		keptsp:	int;	# text whose first character was white space, kept (rubyspaces)
 	};
 
 	# one border of a table's collapsed model: what won at a grid
@@ -171,6 +175,14 @@ Layout: module
 		right:	int;	# where it ends at right, the floats beside it taken off, in the border box
 		fcol:	int;	# as Box.fcol
 		cutend:	int;	# where its content ended before text-overflow cut it, 0 if it did not: still scrollable overflow
+		under:	int;	# what ruby annotations under it need below its bottom, where the block ends with it
+	};
+
+	# a text decoration of the text it was propagated to
+	Deco: adt {
+		st:	ref Style->St;	# as the decorating box has it
+		box:	cyclic ref Box;	# that box
+		blk:	int;	# 1: a block container's, drawn at its lines' baselines; 2: scaled with the text (text-fit)
 	};
 
 	# fragment kinds
@@ -184,8 +196,7 @@ Layout: module
 		text:	string;
 		face:	ref Fonts->Typeface;
 		first, last:	int;	# Fspan: this is the box's first/last fragment
-		deco:	int;		# Ftext: text-decoration lines, as propagated
-		decocolor:	int;
+		deco:	cyclic list of ref Deco;	# Ftext: its text decorations, the outermost box's first
 		level:	int;		# bidi embedding level (odd: right to left)
 		tls:	int;		# Ftext: the letter spacing after its last character, trimmed at a line's end
 		hang:	int;		# Ftext: hanging punctuation, 1 an opening mark at the first line's start, 2 a closing one at the last line's end

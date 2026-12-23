@@ -10,6 +10,10 @@
 load std
 load expr
 
+# a name a line: names may hold blanks
+ifs='
+'
+
 fn findgit {
 	d=$1
 	lim=20
@@ -21,27 +25,25 @@ fn findgit {
 			raise 'fail:not a git repository'
 		}
 	}
-	result=$d/.git
+	result=$d
 }
 
 fn ensure_fs {
-	gdir=$1
-	mtpt=$gdir/fs
-	if {! ftest -d $mtpt/HEAD} {
-		cmd/git/fs $gdir
+	mtpt=$1/.git/fs
+	if {! ftest -f $mtpt/ctl} {
+		cmd/git/fs $1/.git >/dev/null
 	}
 	result=$mtpt
 }
 
 fn treediff {
-	fsdir=$1
-	prefix=$2
-	workdir=$3
+	# := for this call alone: it calls itself
+	(fsdir prefix workdir) := $*
 	for f in `{ls $fsdir} {
-		base=`{basename $f}
-		rpath=$prefix^$base
+		base := `{basename $f}
+		rpath := $prefix^$base
 		if {ftest -d $f} {
-			treediff $f $rpath/ $workdir
+			treediff $f $rpath^/ $workdir
 		} {
 			if {ftest -e $workdir/$rpath} {
 				if {! cmp -s $f $workdir/$rpath} {
@@ -62,12 +64,12 @@ if {! ~ $#* 0} {
 }
 
 findgit $dir
-gitdir=$result
+root=$result
 
-ensure_fs $gitdir
+ensure_fs $root
 mtpt=$result
 
 if {ftest -d $mtpt/HEAD/tree} {
-	treediff $mtpt/HEAD/tree '' $dir
+	treediff $mtpt/HEAD/tree '' $root
 }
 ~ 1 1

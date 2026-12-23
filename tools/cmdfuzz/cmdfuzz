@@ -100,6 +100,7 @@ import shell  # noqa: E402,F401
 import netdb  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401
+import gitrepo  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401

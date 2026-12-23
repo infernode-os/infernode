@@ -53,6 +53,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	gitdir := dir + "/.git";
 
+	if(!git->validrefname("refs/heads/" + branch))
+		fail("'" + branch + "' is not a branch's name");
 	# Check .git doesn't already exist
 	(rc, nil) := sys->stat(gitdir);
 	if(rc >= 0)

@@ -1,0 +1,6 @@
+# A command given as a word was refused: '}' was looked for, not '{'.
+run	"load std file2chan; file2chan /chan/cf1 '{rread hello}' '{}'; read < /chan/cf1; kill $apid"
+out	"hello"
+# A command that failed ended the file, for everyone.
+run	"load std file2chan; file2chan /chan/cf2 {rread ok} {raise no}; {echo x > /chan/cf2} >[2] /dev/null; read < /chan/cf2; kill $apid"
+out	"ok"

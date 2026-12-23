@@ -159,16 +159,21 @@ srv(sync: chan of int, ctxt: ref Context,
 		if (t != nil) {
 			addtag(t);
 			ctxt.setlocal("tag", ref Listnode(nil, string t.tagid) :: nil);
-			ctxt.run(cmd :: nil, 0);
+			err := runcmd(ctxt, cmd);
 			taglock.obtain();
 			# make a default reply if it hasn't been deliberately blocked.
 			del := 0;
 			if (t.tagid >= 0 && !t.blocked) {
 				pick mt := t {
 				Read =>
-					rreply(mt.rc, nil, "invalid read");
+					if (err == nil)
+						err = "invalid read";
+					rreply(mt.rc, nil, err);
 				Write =>
-					wreply(mt.wc, len mt.data, nil);
+					if (err != nil)
+						wreply(mt.wc, 0, err);
+					else
+						wreply(mt.wc, len mt.data, nil);
 				}
 				del = 1;
 			}
@@ -180,11 +185,26 @@ srv(sync: chan of int, ctxt: ref Context,
 			t = ref Tag.Read(0, 0, -1, fid, -1, nil);
 			addtag(t);
 			ctxt.setlocal("tag", ref Listnode(nil, string t.tagid) :: nil);
-			ctxt.run(ccmd :: nil, 0);
+			runcmd(ctxt, ccmd);
 			deltag(t.tagid);
 			ctxt.setlocal("tag", nil);
 		}
 	}
+}
+
+# run a command for a request; one that fails fails the request, not the
+# file: what a client sends can be what makes it fail
+runcmd(ctxt: ref Context, cmd: ref Listnode): string
+{
+	{
+		ctxt.run(cmd :: nil, 0);
+	} exception e {
+	"fail:*" =>
+		if (len e == 5)
+			return "failed";
+		return e[5:];
+	}
+	return nil;
 }
 
 builtin_rread(ctxt: ref Context, argv: list of ref Listnode, one: int): string
@@ -401,7 +421,7 @@ isnum(s: string): int
 
 iscmd(n: ref Listnode): int
 {
-	return n.cmd != nil || (n.word != nil && n.word[0] == '}');
+	return n.cmd != nil || (n.word != nil && n.word[0] == '{');
 }
 
 addtag(t: ref Tag)
@@ -429,6 +449,8 @@ deltag(tagid: int)
 
 gettag(tagid: int): ref Tag
 {
+	if (tagid < 0)
+		return nil;
 	slot := tagid % len tags;
 	for (wl := tags[slot]; wl != nil; wl = tl wl)
 		if ((hd wl).tagid == tagid)

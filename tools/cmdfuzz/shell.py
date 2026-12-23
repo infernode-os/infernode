@@ -402,6 +402,31 @@ def shre(r):
 
 
 @kind
+def shfile2chan(r):
+	"""sh-file2chan(1): a file whose commands answer, refuse and fail, used in
+	any order: each request has its own answer, and the file goes on"""
+	f = "/chan/cf%d" % r.randrange(1 << 30)
+	s = ["load std file2chan string",
+		"data=start",
+		"wr={if {~ ${rget data} 'bad*'} {raise 'no '^${rget data}} {~ ${rget data} 'err*'} {rerror refused} {~ ${rget data} 'tag*'} {rread x} {data=${rget data}}}",
+		"file2chan %s {if {~ $data 'fail*'} {raise $data} {~ $data 'none*'} {} {rreadone $data}} %s" % (f, r.choice(["$wr", '"{echo $wr}', "$wr {raise close}"]))]
+	data, want = "start", []
+	for _ in range(r.randint(2, 8)):
+		if r.random() < .5:
+			w = r.choice(["", "bad", "err", "tag", "fail", "none"]) + word(r, 5, .1, 0)
+			s.append("{echo -n %s > %s} >[2] e; if {~ $status ''} {echo w} {echo refused}" % (q(w), f))
+			bad = w[:3] in ("bad", "err", "tag")
+			want.append("refused" if bad else "w")
+			if not bad:
+				data = w
+		else:
+			s.append("x=\"{cat %s >[2] e}; echo '<'^$\"x^'>'" % f)
+			want.append("<%s>" % ("" if data[:4] in ("fail", "none") else data))
+	s.append("kill $apid")
+	return Case("\n".join(s), want="".join(w + "\n" for w in want).encode())
+
+
+@kind
 def quote(r):
 	"""${quote} gives one line that reads back as the same list; echo gives
 	its words as they are"""

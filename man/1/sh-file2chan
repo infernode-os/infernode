@@ -103,6 +103,9 @@ If the request is not replied to or acknowledged by the time
 the invoked command has finished, then a reply
 will be made automatically (the default is to accept
 all writes and to give an error on all reads).
+If the command raises an exception, the request it was run for gets
+that as its error, unless it has been replied to or blocked,
+and the file goes on being served.
 Each tag is assigned a unique
 .I tag id
 which is stored in the environment variable

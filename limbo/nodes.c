@@ -368,6 +368,24 @@ fold(Node *n)
 	return n;
 }
 
+/*
+ * the characters of a string constant, which may have NULs among them:
+ * utflen and utfnlen stop at the first
+ */
+static int
+symrunes(Sym *s)
+{
+	char *p, *e;
+	Rune r;
+	int n;
+
+	n = 0;
+	e = s->name + s->len;
+	for(p = s->name; p < e; p += chartorune(&r, p))
+		n++;
+	return n;
+}
+
 Node*
 efold(Node *n)
 {
@@ -449,7 +467,7 @@ efold(Node *n)
 		left = efold(left);
 		n->left = left;
 		if(left->ty == tstring && left->op == Oconst)
-			n = mkconst(&n->src, utflen(left->decl->sym->name));
+			n = mkconst(&n->src, symrunes(left->decl->sym));
 		break;
 	case Oslice:
 		if(right->left->op == Onothing)

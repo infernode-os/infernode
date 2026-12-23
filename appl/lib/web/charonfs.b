@@ -216,6 +216,9 @@ Serve:
 			handle(srv, gm);
 		} exception e {
 		"*" =>
+			# it may have been refused memory holding the session,
+			# which the page's scripts and its window wait for
+			sess.letgo();
 			srv.reply(ref Rmsg.Error(gm.tag, "internal error: " + e));
 		}
 	e := <-evc =>

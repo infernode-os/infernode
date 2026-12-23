@@ -2541,8 +2541,15 @@ intern(s: string): int
 			unlockitab();
 			return (hd l).t1;
 		}
-	id := ++nitab;
-	itab[h] = (s, id) :: itab[h];
+	id := nitab + 1;
+	{
+		itab[h] = (s, id) :: itab[h];
+	} exception e {
+	"*" =>
+		unlockitab();	# (no memory for the cell: the table is every page's)
+		raise e;
+	}
+	nitab = id;
 	unlockitab();
 	return id;
 }
@@ -2596,8 +2603,20 @@ alive(pid: int): int
 # nodevices) still has /prog, and cannot attach #p
 progstatus(pid: int): int
 {
-	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
-		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
+	fd := sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		fd = sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	# one that broke is kept, and lets go of nothing
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t");
+	for(i := 0; i < 4 && f != nil; i++)
+		f = tl f;
+	return f == nil || hd f != "broken";
 }
 
 clsof(m: ref M, n: int): array of int

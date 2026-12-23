@@ -153,8 +153,20 @@ alive(pid: int): int
 # nodevices) still has /prog, and cannot attach #p
 progstatus(pid: int): int
 {
-	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
-		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
+	fd := sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		fd = sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	# one that broke is kept, and lets go of nothing
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t");
+	for(i := 0; i < 4 && f != nil; i++)
+		f = tl f;
+	return f == nil || hd f != "broken";
 }
 
 init(d: ref Display): string
@@ -162,7 +174,6 @@ init(d: ref Display): string
 	plk = chan[1] of int;
 	stlk = chan[1] of int;
 	dlk = chan[1] of int;
-	iclk = chan[1] of int;
 	sys = load Sys Sys->PATH;
 	if(ptick == nil) {
 		ptick = chan of int;
@@ -2015,33 +2026,39 @@ owned: list of (ref Pg, list of ref OutlineFont->Face);
 
 Pg.close(p: self ref Pg)
 {
-	plock();
-	r: list of (ref Pg, list of ref OutlineFont->Face);
-	for(l := owned; l != nil; l = tl l)
-		if((hd l).t0 == p)
-			layout->fontmod()->closefaces((hd l).t1);
-		else
-			r = hd l :: r;
-	owned = r;
-	if(p == fontowner) {
-		# its faces are closed when the next page's come; the page
-		# itself not kept for that (about:blank loads none)
-		fontowner = nil;
-		fontownerclosed = 1;
-	}
-	# and what layout kept of it, and its background images
-	layout->forgetdoc(p.doc);
-	layout->discard(p.root, nil);
-	style->forgetdoc(p.doc);
-	if(curdoc == p.doc)
-		curdoc = nil;
-	if(iddoc == p.doc) {
-		iddoc = nil;
-		idtab = nil;
-	}
-	if(bgpage == p) {
-		layout->clearbgimages();
-		bgpage = nil;
+	plock();	{
+	
+		r: list of (ref Pg, list of ref OutlineFont->Face);
+		for(l := owned; l != nil; l = tl l)
+			if((hd l).t0 == p)
+				layout->fontmod()->closefaces((hd l).t1);
+			else
+				r = hd l :: r;
+		owned = r;
+		if(p == fontowner) {
+			# its faces are closed when the next page's come; the page
+			# itself not kept for that (about:blank loads none)
+			fontowner = nil;
+			fontownerclosed = 1;
+		}
+		# and what layout kept of it, and its background images
+		layout->forgetdoc(p.doc);
+		layout->discard(p.root, nil);
+		style->forgetdoc(p.doc);
+		if(curdoc == p.doc)
+			curdoc = nil;
+		if(iddoc == p.doc) {
+			iddoc = nil;
+			idtab = nil;
+		}
+		if(bgpage == p) {
+			layout->clearbgimages();
+			bgpage = nil;
+		}
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
 	}
 	punlock();
 }
@@ -2053,13 +2070,24 @@ loadfonts(p: ref Pg)
 {
 	fm := layout->fontmod();
 	gone := fm->clearfaces();
+	# Everything done holding plk has a handler that lets go of it, however
+	# little it does: a list's cell refused, the heap full, leaves it held
+	# by a process that goes on, and no page is laid out or painted again,
+	# whichever session's (here, and in close; page-fuzz 4310046 ended
+	# with every session waiting for it and nobody at work holding it).
 	plock();
-	if(fontowner != nil && !fontownerclosed)
-		owned = (fontowner, gone) :: owned;
-	else
-		fm->closefaces(gone);
-	fontowner = p;
-	fontownerclosed = 0;
+	{
+		if(fontowner != nil && !fontownerclosed)
+			owned = (fontowner, gone) :: owned;
+		else
+			fm->closefaces(gone);
+		fontowner = p;
+		fontownerclosed = 0;
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
 	punlock();
 	featurevalues(p, fm);
 	if(setting("fonts") == "system")
@@ -3677,14 +3705,14 @@ Cached: adt {
 	data:	array of byte;
 };
 icache: list of ref Cached;	# most recently used first
-icachebytes := 0;
-iclk: chan of int;
 ICACHEMAX: con 64*1024*1024;
 ICACHEONE: con 8*1024*1024;	# larger ones are not kept
 
+# The cache is a list replaced whole, with no lock: two at once lose an
+# entry, which is fetched again.  A lock was held for good by a fetcher
+# killed, or refused memory, holding it.
 cachedimage(url: string): ref Cached
 {
-	iclk <-= 1;
 	found: ref Cached;
 	rest: list of ref Cached;
 	for(l := icache; l != nil; l = tl l)
@@ -3692,10 +3720,8 @@ cachedimage(url: string): ref Cached
 			found = hd l;
 		else
 			rest = hd l :: rest;
-	if(found != nil) {
+	if(found != nil)
 		icache = found :: revc(rest);
-	}
-	<-iclk;
 	return found;
 }
 
@@ -3703,7 +3729,6 @@ keepimage(url: string, data: array of byte, ctype: string)
 {
 	if(len data > ICACHEONE)
 		return;
-	iclk <-= 1;
 	keep: list of ref Cached;
 	n := len data;
 	for(l := icache; l != nil; l = tl l) {
@@ -3716,8 +3741,6 @@ keepimage(url: string, data: array of byte, ctype: string)
 		keep = c :: keep;
 	}
 	icache = ref Cached(url, ctype, data) :: revc(keep);
-	icachebytes = n;
-	<-iclk;
 }
 
 revc(l: list of ref Cached): list of ref Cached

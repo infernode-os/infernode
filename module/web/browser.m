@@ -87,6 +87,7 @@ Browser: module
 		gohistory:	fn(s: self ref Session, n: int): string;
 		reload:	fn(s: self ref Session);
 		stop:	fn(s: self ref Session);
+		letgo:	fn(s: self ref Session);	# for a caller that catches what one of these raised
 		close:	fn(s: self ref Session);	# stopped, and its page let go: done with
 		# show the page from y down: the view a window has follows
 		# (its listeners hear "scroll y")

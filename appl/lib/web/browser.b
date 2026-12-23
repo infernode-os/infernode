@@ -156,6 +156,13 @@ lockticker()
 	}
 }
 
+# after an operation raised in this process: what it held is let go
+Session.letgo(s: self ref Session)
+{
+	if(s.lkpid == sys->pctl(0, nil))
+		unlock(s);
+}
+
 unlock(s: ref Session)
 {
 	s.lkpid = 0;
@@ -194,8 +201,20 @@ alive(pid: int): int
 # nodevices) still has /prog, and cannot attach #p
 progstatus(pid: int): int
 {
-	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
-		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
+	fd := sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		fd = sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	# one that broke is kept, and lets go of nothing
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t");
+	for(i := 0; i < 4 && f != nil; i++)
+		f = tl f;
+	return f == nil || hd f != "broken";
 }
 
 event(s: ref Session, e: string)

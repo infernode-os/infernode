@@ -1939,17 +1939,26 @@ modstart(url: string)
 			<-modlk;
 			return;
 		}
-	mf := ref Modfetch(chan[1] of int, nil, 0);
-	modfetches = (url, mf) :: modfetches;
-	if(nmodfetching >= Maxmodfetch) {
-		modq = (url, mf) :: modq;	# one of those at work takes it
-		<-modlk;
-		jarflush();
-		return;
+	mf: ref Modfetch;
+	queued := 0;
+	{
+		mf = ref Modfetch(chan[1] of int, nil, 0);
+		if(nmodfetching >= Maxmodfetch) {
+			modq = (url, mf) :: modq;	# one of those at work takes it
+			queued = 1;
+		}
+		modfetches = (url, mf) :: modfetches;
+	} exception e {
+	"*" =>
+		<-modlk;	# (memory refused)
+		raise e;
 	}
-	nmodfetching++;
+	if(!queued)
+		nmodfetching++;
 	<-modlk;
 	jarflush();
+	if(queued)
+		return;
 	spawn modfetchers(mf, url);
 }
 

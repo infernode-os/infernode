@@ -7,11 +7,13 @@
 # 3000148, a Pi's 268 MB of images full), and the one-pixel image of a
 # colour, which was kept as that colour's for good: what was drawn in it
 # was black until the program was started again.  An SVG with no memory
-# for it is a broken image (it was "dereference of nil"); a colour is the display's black or white until there is memory for it.
+# for it is a broken image (it was "dereference of nil"); a colour is the
+# display's black or white until there is memory for it.
 #
 # Runs tests/charon_fuzz.dis on the SVG in an emulator with a small image
-# pool, and tests/charon_imgmem.dis on the colours with all of it held, under -c1 and -c0: every fault raised, caught or not, is
-# printed by emu -E, and fails.
+# pool, and tests/charon_imgmem.dis on the colours with all of it held,
+# under -c1 and -c0: every fault raised, caught or not, is printed by
+# emu -E, and fails.
 #
 . "$(dirname "$0")/common.sh"
 

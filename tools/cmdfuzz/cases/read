@@ -1,0 +1,8 @@
+# a count that is none, a seek that fails
+run	"load std; if {read abc < f} {echo yes} {echo no}; if {echo hello world | read -o 3 3} {echo yes} {echo no}"
+file f	b"abc\n"
+out	"no\nno\n"
+# there is nowhere to write it
+run	"load std; if {read 2 < f >[1=0]} {echo yes} {echo no}"
+file f	b"abc\n"
+out	"no\n"

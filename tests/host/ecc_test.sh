@@ -61,6 +61,15 @@ if ! $CC $CFLAGS $INC -o "$TMP/ecctest" "$D/ecctest.c" $SRCS 2>"$TMP/cc.log"; th
 	echo "FAIL: ecctest does not compile"
 	exit 1
 fi
+# the base point's table is the constants its generator makes
+if command -v python3 >/dev/null 2>&1; then
+	if python3 "$ROOT/libsec/mkeccbase.py" | cmp -s - "$ROOT/libsec/eccbase.h"; then
+		echo "PASS: libsec/eccbase.h is what libsec/mkeccbase.py makes"
+	else
+		echo "FAIL: libsec/eccbase.h is not what libsec/mkeccbase.py makes"
+		fails=$((fails+1))
+	fi
+fi
 if "$TMP/ecctest" "$D/vectors.txt" >"$TMP/out" 2>&1; then
 	cat "$TMP/out"
 	echo "PASS: known answers, edge cases, round trips, invalid points"
@@ -84,12 +93,12 @@ else
 	command -v clang >/dev/null 2>&1 && [ "$CC" != clang ] && ccs="$ccs clang"
 	for cc in $ccs; do
 		$cc $CFLAGS -DCTGRIND $INC -o "$TMP/ecctest-ct" "$D/ecctest.c" $SRCS || { echo "FAIL: ecctest -DCTGRIND does not compile with $cc"; exit 1; }
-		for what in ptmul256 ptmul384 ecdh256 ecdh384 keygen256 keygen384 sign256 sign384; do
+		for what in ptmul256 ptmul384 basemul256 basemul384 ecdh256 ecdh384 keygen256 keygen384 sign256 sign384; do
 			valgrind --error-limit=no --read-inline-info=yes --log-file="$TMP/vg.$what" "$TMP/ecctest-ct" ct "$what" >/dev/null 2>&1
 			# the function each report is in
 			awk '/depends on uninitialised|Use of uninitialised/ { getline; sub(/.*: /, ""); sub(/ \(.*/, ""); print }' "$TMP/vg.$what" | sort | uniq -c >"$TMP/fns.$what"
 			bad=$(awk '{print $2}' "$TMP/fns.$what" | grep -v -x 'randscalar\|ptaffine\|ptload\|ecdsasign\|ecdsasignrnd\|ecdh')
-			case $what in ptmul*) bad=$(awk '{print $2}' "$TMP/fns.$what") ;; esac
+			case $what in ptmul*|basemul*) bad=$(awk '{print $2}' "$TMP/fns.$what") ;; esac
 			if [ -n "$bad" ]; then
 				echo "FAIL: $cc: $what: branches or addresses depend on the secret in:"
 				sed 's/^/    /' "$TMP/fns.$what"

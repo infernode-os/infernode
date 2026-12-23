@@ -27,6 +27,15 @@
 #define VALGRIND_MAKE_MEM_DEFINED(p, n)	USED(p)
 #endif
 
+/* the base point, as ecc.c had it before its multiples were a table */
+static void
+ptbase(const Curve *C, Pt *r)
+{
+	mto(&C->p, r->x, C->gx);
+	mto(&C->p, r->y, C->gy);
+	mone(&C->p, r->z);
+}
+
 void *mallocz(ulong n, int clr){ void *p = malloc(n); if(p != nil && clr) memset(p, 0, n); return p; }
 
 static int stuckrng;	/* every byte the same (a generator that repeats) */
@@ -106,6 +115,78 @@ isidentity(const Curve *C, const Pt *a)
 	felem x, y;
 
 	return ptaffine(C, x, y, a) < 0;
+}
+
+/*
+ * The base point's table (eccbase.h, made by mkeccbase.py in other
+ * arithmetic): every entry is d * 16^(COMBD*t) * G as the general
+ * multiplication makes it, and ptbasemul gives what ptmul gives for
+ * the scalars at the edges (0, 1, n-1, n, n+1, all ones, one digit
+ * alone in each place, all but one digit) and for random ones.
+ */
+static void
+basetable(const Curve *C, const char *name)
+{
+	uchar k[48], nb[48];
+	Pt G, a, b;
+	felem one;
+	char what[96];
+	int n, nd, t, d, i, j, bad;
+
+	n = C->p.n;
+	nd = 2*C->nbytes;
+	ptbase(C, &G);
+	mone(&C->p, one);
+	bad = 0;
+	for(t = 0; t < nd/COMBD; t++)
+		for(d = 1; d < 16; d++){
+			memset(k, 0, sizeof k);
+			i = COMBD*t;	/* the digit's place, from the least significant */
+			k[C->nbytes-1 - i/2] = d << (i & 1 ? 4 : 0);
+			ptmul(C, &a, k, &G);
+			memmove(b.x, C->gtab + (t*15 + d-1)*2*n, n*sizeof(limb));
+			memmove(b.y, C->gtab + (t*15 + d-1)*2*n + n, n*sizeof(limb));
+			memmove(b.z, one, n*sizeof(limb));
+			if(!pteq(C, &a, &b))
+				bad++;
+			gselect(C, &b, C->gtab + t*15*2*n, d, one);
+			if(!pteq(C, &a, &b))
+				bad++;
+		}
+	snprintf(what, sizeof what, "%s: the base point's table is its multiples, and gselect finds each", name);
+	check(bad == 0, what, "");
+	gselect(C, &b, C->gtab, 0, one);
+	snprintf(what, sizeof what, "%s: digit 0 selects the identity", name);
+	check(isidentity(C, &b), what, "");
+
+	bad = 0;
+	ftobytes(nb, C->q.m, C->q.n);
+	for(i = 0; i < 400 + 4*nd; i++){
+		genrandom(k, C->nbytes);
+		switch(i){
+		case 0: memset(k, 0, C->nbytes); break;
+		case 1: memset(k, 0, C->nbytes); k[C->nbytes-1] = 1; break;
+		case 2: memmove(k, nb, C->nbytes); k[C->nbytes-1]--; break;
+		case 3: memmove(k, nb, C->nbytes); break;
+		case 4: memmove(k, nb, C->nbytes); k[C->nbytes-1]++; break;
+		case 5: memset(k, 0xFF, C->nbytes); break;
+		default:
+			if(i >= 400){
+				/* one digit alone, 1 or 15; then every digit 15 but one, 0 or 1 */
+				j = (i - 400) % nd;
+				d = (i - 400) / nd;
+				memset(k, d < 2 ? 0 : 0xFF, C->nbytes);
+				k[C->nbytes-1 - j/2] &= ~(0xF << (j & 1 ? 4 : 0));
+				k[C->nbytes-1 - j/2] |= (d == 0 ? 1 : d == 1 ? 15 : d == 2 ? 0 : 1) << (j & 1 ? 4 : 0);
+			}
+		}
+		ptmul(C, &a, k, &G);
+		ptbasemul(C, &b, k);
+		if(!pteq(C, &a, &b))
+			bad++;
+	}
+	snprintf(what, sizeof what, "%s: k*G by the table is k*G by the general multiplication, %d scalars", name, i);
+	check(bad == 0, what, "");
 }
 
 static void
@@ -620,7 +701,11 @@ ct(const char *what)
 	d[0] &= 0x7F;	/* < n for both curves */
 	genrandom(h, sizeof h);
 	VALGRIND_MAKE_MEM_UNDEFINED(d, sizeof d);
-	if(strcmp(what, "ptmul256") == 0){
+	if(strcmp(what, "basemul256") == 0)
+		ptbasemul(&P256, &r, d);
+	else if(strcmp(what, "basemul384") == 0)
+		ptbasemul(&P384, &r, d);
+	else if(strcmp(what, "ptmul256") == 0){
 		ptbase(&P256, &g);
 		ptmul(&P256, &r, d, &g);
 	}else if(strcmp(what, "ptmul384") == 0){
@@ -663,6 +748,8 @@ main(int argc, char **argv)
 	vectors(argv[1]);
 	edgecases(&P256, "P-256");
 	edgecases(&P384, "P-384");
+	basetable(&P256, "P-256");
+	basetable(&P384, "P-384");
 	roundtrips();
 	badpoints();
 	badkeys();

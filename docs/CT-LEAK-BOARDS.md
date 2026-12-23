@@ -109,6 +109,42 @@ Poly1305 pays most: each `poly1305_update` clears (five to a message)
 as well as the whole. If a board shows it matters, clear in
 `poly1305_finish` alone.
 
+## SPEED
+
+What was made faster with the notes in hand, and what is still to decide.
+Times are one x86-64 server core (gcc `-O`), which says little about a
+board: `tests/crypto_bench.b` is the thing to run on each board before and
+after, and its numbers belong here.
+
+| | before | after | how |
+|---|---|---|---|
+| SHA-384, SHA-512 | 100% | 73% of the instructions | rounds unrolled, 16-word schedule (`libsec/sha512block.c`) |
+| SHA-256 in C (Pi 3, Pi 4: no SHA instructions) | 100% | 71% | the same (`libsec/sha256block.c`) |
+| P-384 key generation | 0.63 ms | 0.22 ms | the base point's multiples are constants (`libsec/eccbase.h`, `ptbasemul`) |
+| P-384 signature | 0.68 ms | 0.27 ms | the same |
+| P-384 verification | 1.29 ms | 0.85 ms | the same, for its half on the base point |
+| P-256 key generation, signature, verification | 0.28, 0.30, 0.56 ms | 0.09, 0.11, 0.35 ms | the same |
+| P-384 ECDH | 0.62 ms | 0.62 ms | not changed: see below |
+
+Not done, because each brings another body of code into the tree, which is
+the owner's to decide (measured here against copies built from the notes):
+
+- **P-384 as note 000002 has it** (`code/small`: C, with assembly for x86-64
+  and AArch64). Its portable C makes a key in 23 µs, signs in 22 µs, does ECDH
+  in 111 µs and verifies in 125 µs on the core above: 5 to 12 times what
+  libsec does after the change, and its assembly 3 to 4 times that again.
+  libsec's formulas are the complete ones (no exceptional case to reason
+  about) and its field arithmetic is generic over the two curves; the note's
+  is a comb with its own formulas, each with a proof.
+- **ML-KEM, ML-DSA and SHA-3 as note 000003 has them** (`code`: C, with
+  assembly for AVX2, AVX-512 and NEON). In C it is about what libsec is for
+  ML-KEM and twice as fast for ML-DSA signing; its assembly is 10 to 20 times
+  libsec on x86-64, and the note measures, on a Neoverse N1 (the kind of core
+  a Pi 5 has), ML-KEM-1024 at 22 to 28 µs an operation and ML-DSA-87 at 98 µs
+  a key or verification and 197 µs a signature.
+- On a board, measure first: where the time of a login, a TLS handshake or a
+  file read goes says which of these is worth its size.
+
 ## Not covered anywhere yet
 
 - SLH-DSA signing (too long for a stepper: key generation alone is

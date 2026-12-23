@@ -438,6 +438,15 @@ Beyond the record, the system is checked end to end:
   makes beneath `/dis` (a shell command it was granted can call `bind`) changes
   what it sees and not what it may write. On a board, whose card has no owners,
   it rests on the tree being lent read-only at boot.
+- **A board whose root comes from the network.** A card's `rootpath` file can
+  name a file server (`net tcp!host!port`, docs/BAREMETAL.md): the board then
+  mounts it with no authentication and in clear, and takes `/dis`, `/lib` and
+  the rest from it, the core's directories, the record and this check among
+  them, and `/usr` if the server has one. On such a board the core is whatever
+  that server, or anyone who can answer for its address, serves; "from the
+  first process of boot" (§3.9) is true of a board whose root is its card or a
+  disk. It is off unless the card asks for it. Authenticating that mount is not
+  done.
 - **Where a program's data goes.** The core governs what a process itself speaks.
   An exception that serves files is there to carry what it is given to peers
   outside the core: a program in the core that writes a request to `/mnt/web`,
@@ -490,7 +499,7 @@ The hybrid construction exceeds the CNSA 2.0 baseline (which permits PQ-only).
 | **G10** | One policy for **TLS** | **Closed.** What TLS speaks is what its name space holds; the core binds CNSA's pieces alone (§3.9). | — |
 | **G11** | The **TLS server** | **Closed.** `tls->server` has the CNSA hybrid (preferred), P-384 keys and signatures, and in the core serves the core's pieces alone (§3.9). | — |
 | **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** In the core a chain's signatures and CertificateVerify have only the core's schemes (RFC 9151 §5). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
-| **G13** | No setting that turns the above off | **Closed.** There was a CNSA mode (the host's `CNSAMODE`, a board's `cnsamode` card file, `/env/cnsamode`, `/env/cnsatls`): a machine started without it spoke the classical forms. It is gone. InferNode's own protocols have one form (§3.7); TLS speaks what the name space holds, the core is bound by the login profile, and each exception is listed and checked (§3.9, §3.10). | — |
+| **G13** | No setting that turns the above off | **Closed.** There was a CNSA mode (the host's `CNSAMODE`, a board's `cnsamode` card file, `/env/cnsamode`, `/env/cnsatls`): a machine started without it spoke the classical forms. It is gone. InferNode's own protocols have one form (§3.7); TLS speaks what the name space holds; the core is `/dis/lib/crypt` as built, with nothing bound and nothing run to make it so, and each exception is listed and checked (§3.9, §3.10). What that does not hold is in §3.10 and §3.11: it is the default of every program and a record that is checked, not a barrier to a program of the owner's that sets out to leave it. | — |
 
 ### 5.1 Why G4–G8, and what they break
 

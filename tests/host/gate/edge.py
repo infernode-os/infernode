@@ -404,6 +404,33 @@ def t_calls_in_one(g):
     ok("two calls in one response answered in either order; one left out refused")
 
 
+def t_rewritten_history(g):
+    """llmsrv compacts a long turn's history between two of its tool calls:
+    the results come with a history the held turn was not given.  It is
+    answered from the new one (the CLI's session still had all of the old),
+    and the old turn is not left held.  Unchanged, the turn goes on."""
+    held = g.health()["held_turns"]
+    calls = lambda b: b["choices"][0]["message"]["tool_calls"]
+    msgs = [sys_("RW"), user("early " + "x" * 50), asst("noted"), user(toolcall_prompt("rw1"))]
+    st, b = g.post(req(msgs, tools=TOOLS))
+    step = [{"role": "assistant", "content": "", "tool_calls": calls(b)},
+            {"role": "tool", "tool_call_id": calls(b)[0]["id"], "content": "RW1"}]
+    r = content(g.post(req(msgs + step, tools=TOOLS)))
+    if "RW1" not in r or fresh(r):
+        fail("an unchanged history: the held turn not continued (%r)" % r)
+    st, b = g.post(req(msgs, tools=TOOLS))
+    step = [{"role": "assistant", "content": "", "tool_calls": calls(b)},
+            {"role": "tool", "tool_call_id": calls(b)[0]["id"], "content": "RW2"}]
+    was = g.logtext().count("history was rewritten")
+    st, b = g.post(req([sys_("RW"), user("SUMMARY of it"), *step], tools=TOOLS))
+    if st != 200:
+        fail("a rewritten history: %s %s" % (st, b))
+    if g.logtext().count("history was rewritten") != was + 1:
+        fail("a rewritten history: the held turn was continued (%s)" % b)
+    g.wait_health(lambda h: h["held_turns"] <= held + 1, 5, "a rewritten history: the old turn stayed held")
+    ok("results sent with a compacted history are answered from it, not the held turn")
+
+
 def t_duplicate_result(g):
     """llmsrv retries a continuation whose answer it lost: the second copy
     finds no held turn and is answered by a replay, not an error."""
@@ -639,6 +666,7 @@ def main():
     for case in (t_browser, t_malformed, t_content_parts, t_odd_content, t_big_body, t_stream,
                  t_multi_tools,
                  t_calls_in_one,
+                 *([t_rewritten_history] if KIND == "claude" else []),
                  t_duplicate_result, t_race, t_hangup,
                  t_hangup_continuation):
         case(g)

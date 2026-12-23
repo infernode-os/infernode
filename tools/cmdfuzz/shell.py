@@ -637,3 +637,18 @@ def shfile2chan(r):
 			want += b"Y\n" if wr.startswith("got") else b"N\n"
 	t.append("kill $apid")
 	return Case("\n".join(t), want=want)
+
+
+@kind
+def shcsv(r):
+	"""sh-csv(1): a table read by getcsv, and written by ${csv} and read again"""
+	t, s = [], ""
+	for _ in range(r.randint(1, 4)):
+		l = ["".join(r.choice(["a", "b", " ", ",", '"', "\n", "\r", "é", "'", "{", "\\"]) for _ in range(r.randint(0, 5))) for _ in range(r.randint(1, 4))]
+		t.append(l)
+		s += ",".join('"' + f.replace('"', '""') + '"' if any(c in f for c in '",\n\r') or r.random() < .2 else f for f in l) + r.choice(["\n", "\r\n"])
+	if r.random() < .3 and s[-2:] == '"\n':
+		s = s[:-1]
+	want = "".join("".join("<%s>" % f for f in l) + ".\n" for l in t).encode()
+	show = "getcsv {for i in $line {echo -n '<'^$i^'>'}; echo .}"
+	return Case("load std csv; %s < t; getcsv {echo ${csv $line}} < t > u; %s < u" % (show, show), {"t": s.encode()}, want=want + want, ok=True)

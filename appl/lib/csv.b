@@ -17,8 +17,8 @@ getline(fd: ref Iobuf): list of string
 {
 	rl: list of string;
 	for(;;){
-		(w, end) := getfield(fd);
-		if(rl == nil && w == nil && end < 0)
+		(w, end, quoted) := getfield(fd);
+		if(rl == nil && w == nil && end < 0 && !quoted)
 			return nil;
 		rl = w :: rl;
 		if(end != ',')
@@ -30,11 +30,15 @@ getline(fd: ref Iobuf): list of string
 	return l;
 }
 
-getfield(fd: ref Iobuf): (string, int)
+# the field, what ended it, and whether it was quoted: "" is a field,
+# where nothing at all is the end of the file
+getfield(fd: ref Iobuf): (string, int, int)
 {
 	w := "";
-	if((c := getcr(fd)) == '"'){	# quoted field
-		while((c = getcr(fd)) >= 0){
+	quoted := 0;
+	if((c := getcr(fd)) == '"'){	# quoted field: what is in it is as it is
+		quoted = 1;
+		while((c = fd.getc()) >= 0){
 			if(c == '"'){
 				c = getcr(fd);
 				if(c != '"')
@@ -46,7 +50,7 @@ getfield(fd: ref Iobuf): (string, int)
 	# unquoted text, possibly following quoted text above
 	for(; c >= 0 && c != ',' && c != '\n'; c = getcr(fd))
 		w[len w] = c;
-	return (w, c);
+	return (w, c, quoted);
 }
 
 getcr(fd: ref Iobuf): int
@@ -67,7 +71,7 @@ quote(s: string): string
 	for(i := 0; i < len s; i++)
 		if((c := s[i]) == '"')
 			return innerquote(s);
-		else if(c == ',' || c == '\n')
+		else if(c == ',' || c == '\n' || c == '\r')
 			sep = 1;
 	if(sep)
 		return "\""+s+"\"";

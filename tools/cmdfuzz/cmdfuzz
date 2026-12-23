@@ -11,15 +11,22 @@
 #
 # A case is a line for sh(1) in a directory of its own, made by a kind (-l
 # lists them) from one seed: the same seed and kind give the same case on any
-# host. Four families:
+# host. Five families:
 #
 #	filters.py, sedmodel.py	the text filters: the output and the exit status
 #		against a model written from the manual page, regular expressions by
 #		rx.py's plain matcher
 #	archives.py	tar, gzip, uuencode: both ways against Python's libraries;
 #		damaged archives, and names that lead out of the directory
+#	fat.py	dossrv: a FAT volume made here, worked on, and checked after
 #	shell.py	sh's own language, quoting, expr, test, sh-string
 #	hostile.py	damaged input for the readers: nothing dies or hangs
+#	parsers.py	the libraries that read a stranger's bytes, through
+#		tests/parseprobe.b
+#	images.py	the image decoders, through tests/imgprobe.b
+#	fonts.py	Brotli and the font readers, through tests/fontprobe.b
+#	docs.py		Markdown, Mermaid, manual pages and PDF, through
+#		tests/docprobe.b
 #
 # A case fails when
 #
@@ -83,12 +90,13 @@ sys.path.insert(0, HERE)
 import common  # noqa: E402
 import filters  # noqa: E402,F401
 import archives  # noqa: E402,F401
+import fat  # noqa: E402,F401
 import shell  # noqa: E402,F401
 import hostile  # noqa: E402,F401
-try:
-	import parsers  # noqa: E402,F401
-except ImportError:
-	pass
+import parsers  # noqa: E402,F401
+import images  # noqa: E402,F401
+import fonts  # noqa: E402,F401
+import docs  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

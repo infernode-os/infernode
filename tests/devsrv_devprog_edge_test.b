@@ -14,7 +14,10 @@ implement DevsrvDevprogEdgeTest;
 #  - /prog/n/exception (devprog.c): the text of the exception a Prog
 #    raised was given to snprint as its format. A program that raises
 #    "%lux %lux ..." and reads its own file got the kernel's stack back;
-#    "%s" or "%n" followed and wrote through whatever was there
+#    "%s" or "%n" followed and wrote through whatever was there; and
+#    its pc, from a compiled module, was the machine's address (a
+#    fuzzer's "raised in Layout pc 94292915373304" named no line): it
+#    is the Dis instruction's, as the interpreter's is
 #
 
 include "sys.m";
@@ -85,6 +88,39 @@ contains(s, sub: string): int
 		if(s[i:i+len sub] == sub)
 			return 1;
 	return 0;
+}
+
+Cell: adt {
+	v:	int;
+};
+
+nilcell(c: ref Cell): int
+{
+	s := 0;
+	for(i := 0; i < 3; i++)
+		s += i;
+	return s + c.v;
+}
+
+testExceptionPc(t: ref T)
+{
+	(ok, nil) := sys->stat("/prog");
+	if(ok < 0)
+		t.skip("no /prog here");
+	{
+		nilcell(nil);
+	} exception {
+	"*" =>
+		;
+	}
+	e := exceptionof(sys->pctl(0, nil));
+	(n, f) := sys->tokenize(e, " ");
+	t.assert(n >= 3 && contains(e, "dereference of nil"), sys->sprint("the exception file says what was raised: %q", e));
+	if(n < 1)
+		return;
+	pc := big hd f;
+	# this module has some hundreds of instructions; an address is far more
+	t.assert(pc >= big 0 && pc < big 100000, sys->sprint("the pc is a Dis instruction's, not an address: %q", e));
 }
 
 testExceptionText(t: ref T)
@@ -216,6 +252,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 
 	run("ExceptionText", testExceptionText);
+	run("ExceptionPc", testExceptionPc);
 	run("FileOffsetAndCount", testFileOffsetAndCount);
 	# last: before the fix this one ended the emulator
 	run("SrvDotDot", testSrvDotDot);

@@ -83,6 +83,98 @@ testValues(t: ref T)
 	js->shutdown();
 }
 
+# A sort of a long array with few elements: [3, 1, 2] given a length of
+# 2^32-1 was asked after each of four billion indices, before and after
+# sorting, and ran until the browser's watchdog ended the page's scripts
+# (page-fuzz 864609).  The indices there are found from its keys and
+# its prototypes', and what the specification says comes out.
+testSparseSort(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [3, 1, 2]; a.length = 2**32-1; a.sort(); [a[0], a[1], a[2], a.length, 3 in a].join() }"),
+		"1,2,3,4294967295,false", "a long array of three sorted");
+	t.assertseq(ev(js, "{ let a = []; a[4294967290] = 'z'; a[5] = 'b'; a[0] = 'c'; a.sort(); [a[0], a[1], a[2], 5 in a, 4294967290 in a, a.length].join() }"),
+		"b,c,z,false,false,4294967291", "holes and an index past an int's keys");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a'}; Object.setPrototypeOf(o, {3: 'c'}); Array.prototype.sort.call(o); [o[0], o[1], o[2], o.hasOwnProperty(3), o[3], 9 in o].join() }"),
+		"a,b,c,false,c,false", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ let a = [5, , 1, undefined, 3]; a.length = 70000; a.sort((x, y) => y - x); [a.slice(0, 6).join('|'), 3 in a, 4 in a].join() }"),
+		"5|3|1|||,true,false", "a comparator, undefined last, holes after");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
+# A splice of a long array with few elements: [1, 2, 3, 4, 5] given a
+# length of 2^32-1 and spliced from 0 copied, then moved, each of four
+# billion indices, until the browser's watchdog ended the page's scripts,
+# and the page's next load ran it again (page-fuzz 974252).  The steps
+# taken are those where an index read or written is there, in the
+# specification's order (a random comparison with V8, at lengths it
+# finishes, agreed on 3300 splices).
+# what tools/js-fuzz found, each against Node's answer: the first few
+# ended the engine ("array bounds error", "mpdiv: divide by zero", no
+# memory left) rather than giving one
+testFuzzed(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	try := "(f => { try { return String(f()) } catch(e) { return e.name } })";
+	cases := array[] of {
+		("() => decodeURI('%E4%A')", "URIError", "an escape cut short"),
+		("() => decodeURIComponent('%F0%9F%98%8')", "URIError", "one cut short further on"),
+		("() => decodeURIComponent('%F0%9F%98%80') == '\\u{1f600}'", "true", "a whole one"),
+		("() => new Uint8Array(4).indexOf(0, 2147483648)", "-1", "a typed array looked in from past an int"),
+		("() => new Uint8Array(4).includes(0, 2147483648)", "false", "and asked"),
+		("() => BigInt.asUintN(8.64e15, 5n)", "5", "more bits than there are"),
+		("() => BigInt.asIntN(8.64e15, -7n)", "-7", "the same, signed"),
+		("() => BigInt.asUintN(8.64e15, -1n)", "RangeError", "a number nothing holds"),
+		("() => [BigInt.asUintN(64, -1n), BigInt.asIntN(8, 255n), BigInt.asIntN(8, 128n), BigInt.asIntN(8, -129n)]", "18446744073709551615,-1,-128,127", "bits that count"),
+		("() => /(?:){99999999999}/.exec('ab').index", "0", "nothing, a great many times"),
+		("() => /(a|){5000}b/.exec('aab')[0]", "aab", "something or nothing, many times"),
+		("() => { var n = 0; function f() { n++ } try { f() = (n = 5) } catch(e) { return e.name + n } }", "ReferenceError1", "a call assigned to"),
+		("() => { function f() {} for(f() of [1]); }", "ReferenceError", "and in a for"),
+		("() => (function(a = function*() { yield 1 }) { return a().next().value })()", "1", "yield in a function in a parameter"),
+		("() => Function('async function g(a = async () => { await 1 }) {}') && 1", "1", "await in one"),
+		("() => (class A { constructor() { } m() { } }).toString()", "class A { constructor() { } m() { } }", "a class's text"),
+		("() => Object.getOwnPropertyNames(new String(''))", "length", "an empty String's keys"),
+		("() => [...'\\ud83d\\ude00'.matchAll()].map(m => m.index)", "0,1,2", "matchAll by units with no u"),
+		("() => 1/(-0 >>> 0) + 1/[...new Set([-0])][0] + 1/new Date(-864e5).getUTCHours()", "Infinity", "no -0"),
+		("() => JSON.stringify([1], null, -2147483649)", "[1]", "an indent below an int's range"),
+		("() => { var v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, NaN); return v.getInt32(0) }", "2146959360", "a NaN's bytes"),
+		("() => [2 ** -24, 5e-324, 0.1, 1/3, 2 ** -44]", "5.960464477539063e-8,5e-324,0.1,0.3333333333333333,5.684341886080802e-14", "the fewest digits that are the number"),
+		("() => new Date(0).setUTCMonth(1, 2, Symbol())", "2764800000", "arguments past the last"),
+	};
+	for(i := 0; i < len cases; i++) {
+		(src, want, what) := cases[i];
+		t.assertseq(ev(js, try + "(" + src + ")"), want, what);
+	}
+	ms := sys->millisec() - t0;
+	t.assert(ms < 5000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
+testSparseSplice(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [1, 2, 3, 4, 5]; a.length = 2**32-1; let r = a.splice(NaN, Infinity); [r.length, Object.keys(r).join('|'), r[4], a.length].join() }"),
+		"4294967295,0|1|2|3|4,5,0", "all of a long array of five taken");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-1; a[4294967290] = 'z'; let r = a.splice(1, 1); [r.join(), a[0], a[1], a[2], a[4294967289], 4294967290 in a, a.length].join() }"),
+		"b,a,c,,z,false,4294967294", "one taken from a long array, its last index moved down");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-3; a[4294967290] = 'z'; let r = a.splice(1, 0, 'x', 'y'); [r.length, a.slice(0, 5).join('|'), a[4294967292], 4294967290 in a, a.length].join() }"),
+		"0,a|x|y|b|c,z,false,4294967295", "two put into a long array, its last index moved up");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a', 70000: 'e'}; Object.setPrototypeOf(o, {3: 'c'}); let r = Array.prototype.splice.call(o, 2, 5); [r.length, Object.keys(r).join('|'), Object.keys(o).join('|'), o.length].join() }"),
+		"5,1,0|4|69995|length,4294967290", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ var a = ['x'.repeat(5), () => 1, {}, 4, '<b>']; a.length = 2**32-1; a.sort((x, y) => 1); a.splice(new Date(NaN), Infinity).length }"),
+		"4294967295", "the fuzzed page's splice");
+	t.assertseq(ev(js, "{ let o = {length: 2**53-1, 9007199254740989: 'a', 9007199254740990: 'b', 5: 'c'}; let r = Array.prototype.splice.call(o, 9007199254740989, 2**53); [r.length, r.join(), Object.keys(o).join('|'), o.length].join() }"),
+		"2,a,b,5|length,9007199254740989", "an array-like's indices past 2^32, which are plain keys");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
 testControl(t: ref T)
 {
 	js := realm(t);
@@ -635,6 +727,8 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 	run("Values", testValues);
 	run("Control", testControl);
+	run("SparseSort", testSparseSort);
+	run("SparseSplice", testSparseSplice);
 	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
@@ -643,6 +737,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Jit", testJit);
 	run("JitInline", testJitInline);
 	run("JitVerify", testJitVerify);
+	run("Fuzzed", testFuzzed);
 	run("Errors", testErrors);
 	run("Jobs", testJobs);
 	run("HostFunctions", testHostFunctions);

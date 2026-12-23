@@ -165,7 +165,6 @@ Axis: adt {
 # times, a thousand lookups that are all one.  Each limit is many times
 # what a real font needs.
 MAXWORK: con 200000;	# steps and segments in drawing one glyph
-MAXLAYOUT: con 256*1024;	# subtables, and lookups named, in a GSUB or GPOS
 MAXOPS: con 100000;	# rules tried in shaping a run of glyphs, and
 GLYPHOPS: con 2000;	# this many more for each of them
 MAXDELTAS: con 4*1024*1024;	# points moved by a glyph's variations
@@ -917,15 +916,16 @@ NCFFSTD: con 391;
 cffstd(sid: int): string
 {
 	if(stdstrings == nil){
-		stdstrings = array[NCFFSTD] of string;
+		std := array[NCFFSTD] of string;
 		s := Cffstrings;
 		n := 0;
 		for(i := 0; i < len s && n < NCFFSTD; ){
 			for(j := i; j < len s && s[j] != ' '; j++)
 				;
-			stdstrings[n++] = s[i:j];
+			std[n++] = s[i:j];
 			i = j + 1;
 		}
+		stdstrings = std;
 	}
 	if(sid < 0 || sid >= NCFFSTD)
 		return nil;
@@ -970,13 +970,32 @@ Face.glyphwidth(f: self ref Face, gid: int, size: real): int
 	if(fidx < 0)
 		return 0;
 
-	# Extract outline for width
+	(ok, w) := unitswidth(fd, gid);
+	if(!ok)
+		return 0;
+	scale := size / real fd.upem;
+	return int (real w * scale + 0.5);
+}
+
+# A glyph's advance in font units, (0, 0) for one with no outline.
+# TrueType's come from hmtx; the rest from the glyph's outline, worked
+# out once a glyph and kept (fd.varwidths, made at the first): a CFF
+# face's was its charstring run again each time it was asked, a million
+# times for a line of a million letters painted, which held a page for
+# good (page-fuzz 802932).
+unitswidth(fd: ref FaceData, gid: int): (int, int)
+{
+	if(fd.isttf && fd.ttfwidths != nil && fd.coords == nil)
+		return (1, fd.ttfwidths[gid]);
+	if(fd.varwidths == nil)
+		fd.varwidths = array[fd.nglyphs] of { * => -1 };
+	if((w := fd.varwidths[gid]) >= 0)
+		return (1, w);
 	outline := getoutline(fd, gid);
 	if(outline == nil)
-		return 0;
-
-	scale := size / real fd.upem;
-	return int (real outline.width * scale + 0.5);
+		return (0, 0);
+	fd.varwidths[gid] = outline.width;
+	return (1, outline.width);
 }
 
 # Advance width in pixels, unrounded, for laying out text.  TrueType
@@ -986,16 +1005,10 @@ Face.advance(f: self ref Face, gid: int, size: real): real
 	fd := getfacedata(f);
 	if(fd == nil || gid < 0 || gid >= fd.nglyphs)
 		return 0.0;
-	if(fd.isttf && fd.ttfwidths != nil && fd.coords == nil)
-		return real fd.ttfwidths[gid] * size / real fd.upem;
-	if(fd.varwidths != nil && fd.varwidths[gid] >= 0)
-		return real fd.varwidths[gid] * size / real fd.upem;
-	outline := getoutline(fd, gid);
-	if(outline == nil)
+	(ok, w) := unitswidth(fd, gid);
+	if(!ok)
 		return 0.0;
-	if(fd.varwidths != nil)
-		fd.varwidths[gid] = outline.width;
-	return real outline.width * size / real fd.upem;
+	return real w * size / real fd.upem;
 }
 
 Face.vadvance(f: self ref Face, gid: int, size: real): real
@@ -1026,7 +1039,7 @@ Face.ymax(f: self ref Face, gid: int): int
 	   fd.locaoffs == nil || gid + 1 >= len fd.locaoffs)
 		return 0;
 	off := fd.glyfoff + fd.locaoffs[gid];
-	if(off >= fd.glyfoff + fd.locaoffs[gid+1] || off + 10 > len fd.ttfdata)
+	if(off < 0 || off >= fd.glyfoff + fd.locaoffs[gid+1] || off + 10 > len fd.ttfdata)
 		return 0;
 	return geti16be(fd.ttfdata, off + 8);
 }
@@ -1303,6 +1316,78 @@ Lookup: adt {
 
 # GSUB and GPOS share a layout: a feature list naming lookups, each
 # of subtables; ext is the lookup type that wraps another (7, 9)
+#
+# What the table says is read once: up to 65535 features or lookups,
+# each naming a list of up to 65535 entries, may all name the same
+# list, and each was a copy of its own (a 139K font named one list of
+# 1550 lookups 35000 times: 440MB, and the heap was full, page-fuzz
+# 977997).  A list at an offset already read is that list (fonts do
+# share feature tables between scripts), and the lists at other offsets
+# hold no more entries together than the table has room for, one in
+# two bytes; past that a list is read as none.
+Lists: adt {
+	at:	array of list of (int, ref Lookup, array of int);
+	left:	int;	# entries the lists may still hold
+};
+
+newlists(data: array of byte): ref Lists
+{
+	return ref Lists(array[256] of list of (int, ref Lookup, array of int), len data / 2 + 1024);
+}
+
+# the list of n 16-bit numbers at o, read once
+u16list(c: ref Lists, data: array of byte, o, n: int): array of int
+{
+	for(l := c.at[o & 255]; l != nil; l = tl l) {
+		(lo, nil, a) := hd l;
+		if(lo == o && a != nil)
+			return a;
+	}
+	if(n > c.left)
+		n = 0;
+	c.left -= n;
+	a := array[n] of int;
+	for(j := 0; j < n; j++)
+		a[j] = getu16be(data, o + j*2);
+	c.at[o & 255] = (o, nil, a) :: c.at[o & 255];
+	return a;
+}
+
+# the lookup at lo, read once
+lookupat(c: ref Lists, data: array of byte, lo, ext: int): ref Lookup
+{
+	for(l := c.at[lo & 255]; l != nil; l = tl l) {
+		(o, lk, nil) := hd l;
+		if(o == lo && lk != nil)
+			return lk;
+	}
+	kind := getu16be(data, lo);
+	flag := getu16be(data, lo + 2);
+	ns := getu16be(data, lo + 4);
+	if(lo + 6 + ns*2 > len data || ns > c.left)
+		ns = 0;
+	c.left -= ns;
+	mset := 0;
+	if(flag & 16r10 && lo + 6 + ns*2 + 2 <= len data)
+		mset = getu16be(data, lo + 6 + ns*2);
+	subs := array[ns] of int;
+	for(j := 0; j < ns; j++) {
+		so := lo + getu16be(data, lo + 6 + j*2);
+		if(kind == ext && so + 8 <= len data)
+			subs[j] = so + getu32be(data, so + 4);	# an extension: the subtable is elsewhere
+		else
+			subs[j] = so;
+	}
+	if(kind == ext && ns > 0) {
+		so := lo + getu16be(data, lo + 6);
+		if(so + 4 <= len data)
+			kind = getu16be(data, so + 2);
+	}
+	lk := ref Lookup(kind, subs, flag, mset);
+	c.at[lo & 255] = (lo, lk, nil) :: c.at[lo & 255];
+	return lk;
+}
+
 parsegsub(data: array of byte, off, ext: int): ref Gsub
 {
 	if(off <= 0 || off + 10 > len data)
@@ -1314,44 +1399,20 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 	nl := getu16be(data, llist);
 	if(llist + 2 + nl*2 > len data)
 		return nil;
+	c := newlists(data);
+	none := ref Lookup(0, nil, 0, 0);
 	lookups := array[nl] of ref Lookup;
-	room := MAXLAYOUT;
 	for(i := 0; i < nl; i++) {
 		lo := llist + getu16be(data, llist + 2 + i*2);
-		if(lo + 6 > len data) {
-			lookups[i] = ref Lookup(0, nil, 0, 0);
-			continue;
-		}
-		kind := getu16be(data, lo);
-		flag := getu16be(data, lo + 2);
-		ns := getu16be(data, lo + 4);
-		if(lo + 6 + ns*2 > len data)
-			ns = 0;
-		if((room -= ns) < 0)
-			return nil;
-		mset := 0;
-		if(flag & 16r10 && lo + 6 + ns*2 + 2 <= len data)
-			mset = getu16be(data, lo + 6 + ns*2);
-		subs := array[ns] of int;
-		for(j := 0; j < ns; j++) {
-			so := lo + getu16be(data, lo + 6 + j*2);
-			if(kind == ext && so + 8 <= len data)
-				subs[j] = so + getu32be(data, so + 4);	# an extension: the subtable is elsewhere
-			else
-				subs[j] = so;
-		}
-		if(kind == ext && ns > 0) {
-			so := lo + getu16be(data, lo + 6);
-			if(so + 4 <= len data)
-				kind = getu16be(data, so + 2);
-		}
-		lookups[i] = ref Lookup(kind, subs, flag, mset);
+		if(lo + 6 > len data)
+			lookups[i] = none;
+		else
+			lookups[i] = lookupat(c, data, lo, ext);
 	}
 	nf := getu16be(data, flist);
 	ftags := array[nf] of string;
 	flk := array[nf] of array of int;
 	feats: list of (string, array of int);
-	room = MAXLAYOUT;
 	for(i = 0; i < nf && flist + 2 + i*6 + 6 <= len data; i++) {
 		e := flist + 2 + i*6;
 		ftags[i] = string data[e:e+4];
@@ -1361,11 +1422,7 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 		cnt := getu16be(data, fo + 2);
 		if(fo + 4 + cnt*2 > len data)
 			continue;
-		if((room -= cnt) < 0)
-			return nil;
-		li := array[cnt] of int;
-		for(j := 0; j < cnt; j++)
-			li[j] = getu16be(data, fo + 4 + j*2);
+		li := u16list(c, data, fo + 4, cnt);
 		flk[i] = li;
 		feats = (ftags[i], li) :: feats;
 	}
@@ -1504,7 +1561,8 @@ coverage(data: array of byte, off, gid: int): int
 	return -1;
 }
 
-# the lookups a feature names, in index order, without repeats
+# the lookups a feature names, in index order, without repeats; an
+# index the font gives past its lookup list names none
 featurelookups(g: ref Gsub, feat: string): list of int
 {
 	for(nl := g.named; nl != nil; nl = tl nl)
@@ -1516,7 +1574,7 @@ featurelookups(g: ref Gsub, feat: string): list of int
 		if(tag != feat)
 			continue;
 		for(i := 0; i < len li; i++)
-			if(li[i] < len on)
+			if(li[i] >= 0 && li[i] < len on)
 				on[li[i]] = 1;
 	}
 	r: list of int;
@@ -4334,6 +4392,13 @@ parsettf(data: array of byte): (ref FaceData, string)
 		for(i = 0; i <= nglyphs && locaoff + i*4 + 3 < len data; i++)
 			locaoffs[i] = getu32be(data, locaoff + i*4);
 	}
+	# an offset past the font's data is its end: a glyph there is
+	# empty.  (A long one with its top bit set was negative, and the
+	# glyph read before the data: "array bounds error"; added to the
+	# table's place a large one wraps an int.)
+	for(i = 0; i <= nglyphs; i++)
+		if(locaoffs[i] < 0 || locaoffs[i] > len data - glyfoff)
+			locaoffs[i] = len data - glyfoff;
 
 	# Parse hmtx table (advance widths)
 	ttfwidths := array[nglyphs] of { * => 0 };
@@ -4758,7 +4823,7 @@ getttfglyphrecur(fd: ref FaceData, gid: int, depth: int, left: array of int): re
 		w = fd.ttfwidths[gid];
 
 	# Empty glyph (space, etc.)
-	if(off >= nextoff || off + 10 > len fd.ttfdata)
+	if(off < 0 || off >= nextoff || off + 10 > len fd.ttfdata)
 		return ref GlyphOutline(nil, w);
 
 	data := fd.ttfdata;

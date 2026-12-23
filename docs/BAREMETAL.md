@@ -685,6 +685,7 @@ can be read back from `/dev/bootargs`.
 | `wdogtest` | arm it and ignore the release, to watch the reset happen |
 | `fb=WxH` | (virt) the screen size; default 1280x720 |
 | `progdebug` | allow debugging: a Prog's `dbgctl` and `heap` (prog(3)), which debugfs(4) and `svc/debug` (svc(8)) need, as `emu -D` allows them. Without it they are refused to everyone. Only who can write the card can allow it; factotum and secstore are refused either way |
+| `faulttrace` | print each fault of a program ("dereference of nil", "array bounds error" and their kin) on the console with its stack as it is raised, whether or not a handler catches it, as `emu -E` does; each place three times. The lines are prog(3)'s `stack`: `tools/page-fuzz -S FILE` gives them as source lines |
 
 Nothing else is consulted. In particular which SD controller is used is
 a build-time choice (`-DSDCARD_ARASAN`), not a word here.
@@ -801,7 +802,7 @@ consoles'.
 | `q` | panic | `l` | main pool, by allocation site |
 | `S` | the screen, as shaded characters | `x` | xalloc |
 | `D` | the screen, as hex (slow) | `f` | open files of process 6 |
-| `\|` | toggle: one `Ctrl-T` suffices from now on | | |
+| `\|` | toggle: one `Ctrl-T` suffices from now on | `n` | mounts, and the calls on each with no answer |
 
 From a script: `printf '\x14\x14r' > /dev/ttyUSB0` reboots a board that
 no longer answers anything else.

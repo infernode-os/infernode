@@ -630,6 +630,8 @@ set_add(this: V, a, n: int, nil: V, nil: int): V
 	v := arg(a, n, 0);
 	if(isweak(this) && !canbeheldweakly(v))
 		typeerr("invalid value used in weak set");
+	if(v.t == Tnum && v.n == 0.0)
+		v = num(0.0);	# -0 is 0, as a value too
 	if(mapfind(d, v) < 0)
 		mapput(d, v, v);
 	return this;

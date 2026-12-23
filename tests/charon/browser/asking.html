@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><title>asking</title>
+<style>#g { display: grid; grid-template-columns: 1fr 2fr; } #s { overflow: scroll; height: 40px } .m { margin: auto; width: 50% }</style>
+</head><body>
+<div id="g"><p>a</p><p>b</p></div>
+<div id="s"><div style="height: 900px">tall</div></div>
+<div class="m">m</div>
+<script>
+// asks where its boxes are for as long as it is shown
+var g = document.getElementById("g"), s = document.getElementById("s"), m = document.querySelector(".m"), n = 0;
+function ask() {
+	var t = Date.now();
+	while(Date.now() - t < 15) {
+		getComputedStyle(g).gridTemplateColumns;
+		getComputedStyle(m).marginLeft;
+		s.scrollTop = n % 300;
+		n += s.scrollTop >= 0 ? 1 : 0;
+	}
+	setTimeout(ask, 0);
+}
+ask();
+</script>
+</body></html>

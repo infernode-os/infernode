@@ -51,6 +51,16 @@ Imageremap: module
 	remap:	fn(i: ref RImagefile->Rawimage, d: ref Draw->Display, errdiff: int): (ref Draw->Image, string);
 };
 
+Svgimage: module
+{
+	PATH:	con "/dis/lib/readsvg.dis";	# readsvg implements this too
+	# The SVG drawn on d, as the image it is drawn in (RGBA32,
+	# premultiplied): what read gives, remapped, without taking the
+	# picture to bytes and back.  Or nil and the reason.
+	init:	fn(bufio: Bufio);
+	image:	fn(fd: ref Bufio->Iobuf, d: ref Draw->Display): (ref Draw->Image, string);
+};
+
 Jpegscaled: module
 {
 	PATH:	con "/dis/lib/readjpg.dis";	# readjpg(2) implements this too

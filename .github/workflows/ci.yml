@@ -208,6 +208,19 @@ jobs:
         chmod +x tests/host/js_formpost_test.sh
         ROOT=. bash tests/host/js_formpost_test.sh
 
+    - name: Check pages keep their scripts beside another emulator
+      run: |
+        # Script engines of two emulators of one root were made in one
+        # directory of /tmp, and a page lost its scripts.
+        chmod +x tests/host/charon_twoemus_test.sh
+        ROOT=. bash tests/host/charon_twoemus_test.sh || [ $? = 77 ]
+
+    - name: Grind the JavaScript engine
+      run: |
+        # Awkward programs, looking for faults the engine itself raises
+        # (decodeURI("%E4%A") was an array bounds error).
+        ROOT=$PWD tools/js-fuzz -f -n 1500 -s 1 -m c1,c0
+
     - name: Check a long POST body is sent whole
       run: |
         chmod +x tests/host/charon_bigpost_test.sh

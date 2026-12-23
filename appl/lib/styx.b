@@ -120,8 +120,14 @@ statfits(d: Sys->Dir): int
 
 # An error's text, cut to what its count can say: a server must always
 # be able to say no.
+# An error's text is as often as not what the client sent, said back.
+# A NUL in it is in no 9P string: the client's kernel took the reply for
+# no message and dropped it, and whoever it was for waited for ever.
 cuterr(s: string): string
 {
+	for(z := 0; z < len s; z++)
+		if(s[z] == 0)
+			s[z] = 16rFFFD;
 	if(utflen(s) <= MAXSTR)
 		return s;
 	n := 0;

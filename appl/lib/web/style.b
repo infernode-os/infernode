@@ -245,6 +245,14 @@ importsof(rs: array of ref Rule, base: string, env: ref Env, acc: list of string
 	return acc;
 }
 
+inchain(u: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == u)
+			return 1;
+	return 0;
+}
+
 lookimport(u: string): ref Sheet
 {
 	for(l := imported; l != nil; l = tl l)
@@ -267,6 +275,11 @@ Ix: adt {
 	layerpos:	list of (string, int);
 	nlayers:	int;
 	env:	ref Env;
+	# the sheets an @import is being followed through, by URL: one
+	# already among them is a cycle and is skipped, as browsers do (a
+	# sheet importing itself recursed in findlayers until the heap ran
+	# out, and indexrules took 2^16 copies of one importing itself twice)
+	chain:	list of string;
 };
 
 buildindex(s: ref Styles, env: ref Env): ref Index
@@ -274,7 +287,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 	csalias = nil;
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil), 0, nil, 0, env);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil), 0, nil, 0, env, nil);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -285,8 +298,10 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 	j := 0;
 	for(sl := sheets; sl != nil; sl = tl sl) {
 		anonocc = sys->sprint("%d.", j++);
-		if((hd sl).t1 == Author)
+		if((hd sl).t1 == Author) {
+			ix.chain = (hd sl).t2 :: nil;
 			findlayers(ix, (hd sl).t0.rules, (hd sl).t2, "");
+		}
 	}
 	j = 0;
 	for(sl = sheets; sl != nil; sl = tl sl) {
@@ -294,6 +309,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 		anonocc = sys->sprint("%d.", j++);
 		if(againlater(tl sl, sh, origin, base) && !haslayers(sh.rules))
 			continue;	# (a copy's anonymous layers are its own: indexed, as an important one in the first wins, layer-stylesheet-sharing-important)
+		ix.chain = base :: nil;
 		indexrules(ix, sh.rules, origin, nil, base, 0);
 	}
 	anonocc = "";
@@ -368,8 +384,13 @@ findlayers(ix: ref Ix, rs: array of ref Rule, base, pfx: string)
 				if(layerpos(ix, nm) < 0)
 					ix.layerpos = (nm, ix.nlayers++) :: ix.layerpos;
 			}
-			if((sh := lookimport(resolveurl(base, r.url))) != nil)
-				findlayers(ix, sh.rules, resolveurl(base, r.url), pfx);
+			u := resolveurl(base, r.url);
+			if((sh := lookimport(u)) != nil && !inchain(u, ix.chain)) {
+				was := ix.chain;
+				ix.chain = u :: was;
+				findlayers(ix, sh.rules, u, pfx);
+				ix.chain = was;
+			}
 		}
 }
 
@@ -435,7 +456,7 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			u := resolveurl(base, r.url);
 			if(!mediamatch(r.cond, ix.env) || !importsup(r.sup))
 				continue;
-			if((sh := lookimport(u)) == nil)
+			if((sh := lookimport(u)) == nil || inchain(u, ix.chain))
 				continue;
 			l := layer;
 			if(r.layer != nil) {
@@ -445,7 +466,10 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 				if(layer != nil)
 					l = layer + "." + l;
 			}
+			was := ix.chain;
+			ix.chain = u :: was;
 			indexrules(ix, sh.rules, origin, l, u, depth+1);
+			ix.chain = was;
 		Other =>
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
@@ -2244,13 +2268,14 @@ M: adt {
 	sroot:	int;	# its root
 	flat:	ref Dom->Flat;	# the flat tree, if there are shadow roots (for ::slotted)
 	langs:	array of string;	# per node, lazily: its language for :lang(), lower case (Nolang none)
+	later:	list of (ref Sel, int, int, array of byte);	# :has(~ x): per selector, host and scope, per node: 1 no, 2 yes
 };
 
 Nolang: con "\u0000";
 
 matcher(d: ref Doc, env: ref Env): ref M
 {
-	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil);
+	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil, nil);
 }
 
 # n's language: its lang (or xml:lang) or its parent's, else the
@@ -2393,6 +2418,8 @@ elindex(m: ref M, n: int): int
 
 elcount(m: ref M, parent: int): int
 {
+	if(parent <= 0)
+		return 1;	# itself: one a script took out, or has not put in (page-fuzz 2500306: nodes[0] is nil)
 	if(parent < len m.count && m.count[parent] != 0)
 		return m.count[parent] - 1;
 	k := 0;
@@ -2504,18 +2531,28 @@ intern(s: string): int
 			unlockitab();
 			return (hd l).t1;
 		}
-	id := ++nitab;
-	itab[h] = (s, id) :: itab[h];
+	id := nitab + 1;
+	{
+		itab[h] = (s, id) :: itab[h];
+	} exception e {
+	"*" =>
+		unlockitab();	# (no memory for the cell: the table is every page's)
+		raise e;
+	}
+	nitab = id;
 	unlockitab();
 	return id;
 }
 
 lockitab()
 {
+	# the pid had first: taken and then asked for (a call), a process
+	# killed between them held the lock with none recorded, for good
+	me := sys->pctl(0, nil);
 	for(;;) {
 		alt {
 		ilock <-= 1 =>
-			ilockpid = sys->pctl(0, nil);
+			ilockpid = me;
 			return;
 		* =>
 			;
@@ -2556,8 +2593,20 @@ alive(pid: int): int
 # nodevices) still has /prog, and cannot attach #p
 progstatus(pid: int): int
 {
-	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
-		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
+	fd := sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		fd = sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	# one that broke is kept, and lets go of nothing
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t");
+	for(i := 0; i < 4 && f != nil; i++)
+		f = tl f;
+	return f == nil || hd f != "broken";
 }
 
 clsof(m: ref M, n: int): array of int
@@ -3335,26 +3384,108 @@ editable(d: ref Doc, n: int): int
 	return ce != nil && lower(ce) != "false";
 }
 
-# :has(): some element relative to n matches one of the selectors
+# :has(): some element relative to n matches one of the selectors.
+# The subject is in a sibling's or child's subtree only if a descendant
+# or child combinator follows the first part: otherwise it is one of
+# the later siblings (+ ~) or children (>), and with one part it is the
+# first, whose relation to n is known.  After + with no sibling
+# combinator later, it is the next sibling or in its subtree; :has(~ x)
+# is kept for each node, as it is x at the next sibling or the same
+# answer there.  Each later sibling's whole subtree was searched, the
+# relation walked back for each, for each element the cascade asked
+# about: a fuzzed document of a few thousand siblings never finished
+# styling (page-fuzz 825012)
 has(m: ref M, l: array of ref Sel, n: int): int
 {
 	d := m.d;
 	for(i := 0; i < len l; i++) {
 		s := l[i];
 		c := s.combs[0];
-		# candidates: descendants for ' ' and '>', later siblings and
-		# their descendants for '+' and '~'
-		if(c == '+' || c == '~') {
-			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib))
-				if(hassub(m, s, sib, sib, n))
+		last := len s.parts - 1;
+		deep := 0;
+		sibs := 0;
+		for(j := 1; j <= last; j++)
+			case s.combs[j] {
+			' ' or '>' =>
+				deep = 1;
+			'+' or '~' =>
+				sibs = 1;
+			}
+		anchor := n;
+		if(last == 0)
+			anchor = 0;	# a candidate is related to n already
+		case c {
+		'~' =>
+			if(last == 0) {
+				if(laterhas(m, s, n))
 					return 1;
-		} else if(hassub(m, s, n, 0, n))
-			return 1;
+				continue;
+			}
+			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib))
+				if(deep) {
+					if(hassub(m, s, sib, sib, n))
+						return 1;
+				} else if(matchfrom(m, s, last, sib, anchor))
+					return 1;
+		'+' =>
+			for(sib := nextel(d, n); sib != 0; sib = nextel(d, sib)) {
+				if(deep) {
+					if(hassub(m, s, sib, sib, n))
+						return 1;
+				} else if(matchfrom(m, s, last, sib, anchor))
+					return 1;
+				if(!sibs)
+					break;
+			}
+		'>' =>
+			if(deep) {
+				if(hassub(m, s, n, 0, n))
+					return 1;
+			} else
+				for(k := d.nodes[n].first; k != 0; k = d.nodes[k].next)
+					if(d.nodes[k].kind == Dom->Element && matchfrom(m, s, last, k, anchor))
+						return 1;
+		* =>
+			if(hassub(m, s, n, 0, n))
+				return 1;
+		}
 	}
 	return 0;
 }
 
-# check the subtree of top (and top itself if incl != 0)
+# Does a later element sibling of n match s, a selector of one compound?
+laterhas(m: ref M, s: ref Sel, n: int): int
+{
+	d := m.d;
+	memo: array of byte;
+	for(l := m.later; l != nil; l = tl l) {
+		(ls, h, sc, a) := hd l;
+		if(ls == s && h == m.host && sc == m.scope) {
+			memo = a;
+			break;
+		}
+	}
+	if(memo == nil || len memo < d.n) {
+		memo = array[d.n] of {* => byte 0};
+		m.later = (s, m.host, m.scope, memo) :: m.later;
+	}
+	if(memo[n] != byte 0)
+		return memo[n] == byte 2;
+	# the siblings after n whose answers are not known, nearest first
+	chain: list of int;
+	for(x := n; x != 0 && memo[x] == byte 0; x = nextel(d, x))
+		chain = x :: chain;
+	# from the furthest: x's answer is s at its next sibling, or that one's
+	for(; chain != nil; chain = tl chain) {
+		x = hd chain;
+		r := byte 1;
+		if((nx := nextel(d, x)) != 0 && (matchfrom(m, s, 0, nx, 0) || memo[nx] == byte 2))
+			r = byte 2;
+		memo[x] = r;
+	}
+	return memo[n] == byte 2;
+}
+
 hassub(m: ref M, s: ref Sel, top, incl, anchor: int): int
 {
 	d := m.d;
@@ -3945,6 +4076,8 @@ nows(v: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++)
 		if(v[i].kind != Kws)
 			n++;
+	if(n == 0)
+		return nil;	# (not an array of none: "rgb( )" passed a test for nil, and its first was asked for)
 	if(n == len v)
 		return v;
 	r := array[n] of ref Tok;
@@ -13203,9 +13336,9 @@ names7 := array[] of {"row", "row-reverse", "column", "column-reverse"};
 dump(st: ref St): string
 {
 	s := "";
-	s += "display " + displaynames[st.display] + "\n";
-	s += "position " + names1[st.position] + "\n";
-	s += "float " + names2[st.float] + "\n";
+	s += "display " + nameof(displaynames, st.display) + "\n";
+	s += "position " + nameof(names1, st.position) + "\n";
+	s += "float " + nameof(names2, st.float) + "\n";
 	s += "width " + lenstr(st.width) + "\n";
 	s += "height " + lenstr(st.height) + "\n";
 	s += "margin " + lenstr(st.mt) + " " + lenstr(st.mr) + " " + lenstr(st.mb) + " " + lenstr(st.ml) + "\n";
@@ -13224,18 +13357,18 @@ dump(st: ref St): string
 	s += "font-family " + fam + "\n";
 	s += "font-size " + realstr(st.fontsize) + "px\n";
 	s += sys->sprint("font-weight %d\n", st.weight);
-	s += "font-style " + names3[st.fontstyle] + "\n";
+	s += "font-style " + nameof(names3, st.fontstyle) + "\n";
 	s += "line-height " + lenstr(st.lineheight) + "\n";
-	s += "text-align " + names4[st.align] + "\n";
+	s += "text-align " + nameof(names4, st.align) + "\n";
 	if(st.kidalign != 0)
-		s += "-internal-align-children " + names4[st.kidalign] + "\n";
-	s += "white-space " + names5[st.whitespace] + "\n";
+		s += "-internal-align-children " + nameof(names4, st.kidalign) + "\n";
+	s += "white-space " + nameof(names5, st.whitespace) + "\n";
 	s += "opacity " + realstr(st.opacity) + "\n";
 	if(st.translated)
 		s += "transform translate(" + lenstr(st.tx) + ", " + lenstr(st.ty) + ")\n";
-	s += "visibility " + names6[st.visibility] + "\n";
+	s += "visibility " + nameof(names6, st.visibility) + "\n";
 	if(st.display == Dflex || st.display == Dinlineflex) {
-		s += "flex-direction " + names7[st.flexdir] + "\n";
+		s += "flex-direction " + nameof(names7, st.flexdir) + "\n";
 		s += "flex " + realstr(st.grow) + " " + realstr(st.shrink) + " " + lenstr(st.basis) + "\n";
 	}
 	if(st.content != nil)
@@ -13248,7 +13381,17 @@ displaynames := array[] of {
 	"flex", "inline-flex", "grid", "inline-grid", "table", "inline-table",
 	"table-row-group", "table-header-group", "table-footer-group", "table-row",
 	"table-cell", "table-column-group", "table-column", "table-caption",
+	"grid-lanes", "inline-grid-lanes",
 };
+
+# a value's name in a dump; one with none (a value added and not
+# named: grid-lanes, which raised from the session's style file) its number
+nameof(a: array of string, i: int): string
+{
+	if(i < 0 || i >= len a)
+		return string i;
+	return a[i];
+}
 
 lenstr(l: Len): string
 {

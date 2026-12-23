@@ -1667,7 +1667,7 @@ arith(op: int, a, b: V): V
 	Oshl => return num(real (toint32(na) << (int touint32(nb) & 31)));
 	Oshr => return num(real (toint32(na) >> (int touint32(nb) & 31)));
 	Oushr =>
-		u := touint32(na);
+		u := touint32(na) + 0.0;	# (-0 >>> 0 is 0)
 		s := int touint32(nb) & 31;
 		for(; s > 0; s--)
 			u = math->floor(u / 2.0);

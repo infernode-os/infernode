@@ -226,6 +226,20 @@ test('custom property', () => {
 	check('computed colour', getComputedStyle(d).color, 'rgb(0, 0, 255)');
 	d.remove();
 });
+test('a host in its own shadow tree', () => {
+	// refused (DOM 4.2.3): taken, the host was its own parent as shown,
+	// and a click in it went up for ever
+	const h = document.body.appendChild(document.createElement('div')), r = h.attachShadow({mode: 'open'});
+	r.innerHTML = '<p>in<slot></slot></p>';
+	const t = document.createElement('template');
+	t.innerHTML = '<b>x</b>';
+	const no = f => { try { f(); return 'taken'; } catch (e) { return e.name; } };
+	check('in its shadow root', no(() => r.appendChild(h)), 'HierarchyRequestError');
+	check('deeper', no(() => r.firstChild.appendChild(h)), 'HierarchyRequestError');
+	check('body in it', no(() => r.insertBefore(document.body, r.firstChild)), 'HierarchyRequestError');
+	check('a template in its content', no(() => t.content.appendChild(t)), 'HierarchyRequestError');
+	h.remove();
+});
 test('shadow DOM', () => {
 	const st = document.createElement('style');
 	st.textContent = '.sdp { color: rgb(255, 0, 0); }';
@@ -379,6 +393,20 @@ test(':scope', () => {
 	document.body.appendChild(a);
 	check('child of scope', a.querySelectorAll(':scope > .sc').length, 1);
 	check('matches scope', a.matches(':scope'), true);
+	// a character past U+FFFF as the document has it, made UTF-8
+	// (array bounds error: counted as three bytes, written as four)
+	const emo = document.createElement('p');
+	emo.innerHTML = 'a&#x1F600;b';
+	check('encodeURIComponent of a text', encodeURIComponent(emo.textContent), 'a%F0%9F%98%80b');
+	check('encodeURI of an emoji', encodeURI('\u{1F600}'), '%F0%9F%98%80');
+	// an element in no document has no parent to count its siblings by
+	// (a nil dereference in the browser, and the page not styled again)
+	const lone = document.createElement('p');
+	check('nth-last-child, no parent', lone.matches(':nth-last-child(1)'), true);
+	check('nth-last-child(2), no parent', lone.matches(':nth-last-child(2)'), false);
+	check('nth-child, no parent', lone.matches(':nth-child(1)'), true);
+	lone.innerHTML = '<b></b><i></i>';
+	check('nth-last-child, in one', lone.firstChild.matches(':nth-last-child(2)'), true);
 	check('closest scope', a.firstChild.firstChild.closest(':scope.sc') === a.firstChild.firstChild, true);
 	a.remove();
 });

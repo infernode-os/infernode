@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mirror.py - a caching mirror of live sites, for reference comparisons.
 
-    tools/ref/mirror.py [-p port] [-d cachedir] [--offline] [--scripts]
+    tools/ref/mirror.py [-p port] [-d cachedir] [--offline] [--scripts] [--gzip]
 
 http://127.0.0.1:PORT/<host>/<path> is https://<host>/<path>, fetched on
 the host (through whatever proxy the host uses) the first time and from
@@ -19,6 +19,10 @@ that the chunks a site's scripts load come from here too, and answers
 any POST with 204.  It is for measuring script-heavy sites with no
 network (docs/JS-ENGINE.md): the page is then not byte for byte the
 site's, so reference comparisons run without it.
+
+--gzip sends text and scripts compressed to a client that takes it, as
+sites do.  Without it nothing from here is ever decompressed, and what
+goes wrong in decompressing a page's first files is not seen.
 """
 import argparse, gzip, hashlib, http.server, os, re, socketserver, sys, urllib.request, zlib
 
@@ -36,6 +40,7 @@ class Mirror(http.server.BaseHTTPRequestHandler):
     offline = False
     port = 0
     scripts = False
+    gzip = False
 
     def log_message(self, fmt, *a):
         sys.stderr.write('mirror: ' + (fmt % a) + '\n')
@@ -57,7 +62,13 @@ class Mirror(http.server.BaseHTTPRequestHandler):
             body = self.rewrite(body, path.split('/')[0])
         elif self.scripts and ('javascript' in ct or ct == 'application/json'):
             body = self.rewritejs(body)
+        packed = self.gzip and 'gzip' in self.headers.get('Accept-Encoding', '') and \
+            (ct.startswith('text/') or 'script' in ct or 'json' in ct or 'svg' in ct)
+        if packed:
+            body = gzip.compress(body, 6)
         self.send_response(status)
+        if packed:
+            self.send_header('Content-Encoding', 'gzip')
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -128,7 +139,9 @@ def main():
     ap.add_argument('-d', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tmp', 'mirror'))
     ap.add_argument('--offline', action='store_true')
     ap.add_argument('--scripts', action='store_true')
+    ap.add_argument('--gzip', action='store_true')
     a = ap.parse_args()
+    Mirror.gzip = a.gzip
     Mirror.cache = os.path.abspath(a.d)
     Mirror.offline = a.offline
     Mirror.scripts = a.scripts

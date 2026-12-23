@@ -2121,6 +2121,15 @@ R2D(a: real): real
 	return a;
 }
 
+side(n: ref Node): int
+{
+	if(n == nil)
+		return 0;
+	if(asop(n.op) || n.op == Ofun)
+		return 1;
+	return side(n.left) || side(n.right);
+}
+
 sametree(n1: ref Node, n2: ref Node): int
 {
 	if(n1 == n2)

@@ -404,10 +404,11 @@ writepng(fd: ref Sys->FD, pix: array of byte, w, h: int): string
 	if(w < 1 || h < 1 || len pix < 3*w*h)
 		return "no picture";
 	if(deflate == nil){
-		deflate = load Filter Filter->DEFLATEPATH;
-		if(deflate == nil)
+		m := load Filter Filter->DEFLATEPATH;
+		if(m == nil)
 			return sys->sprint("cannot load deflate: %r");
-		deflate->init();
+		m->init();
+		deflate = m;
 	}
 	raw := array[(3*w + 1)*h] of byte;
 	for(y := 0; y < h; y++){

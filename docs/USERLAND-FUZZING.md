@@ -68,6 +68,10 @@ says so.
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
 | `listen` `styxlisten` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
+| `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
+| `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
+| `crypt` | `crypt_test`; files cut and changed at random |
+| `os` | `os_test` |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
 ### 3. Readers of a stranger's bytes: libraries
@@ -177,6 +181,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `mount` `unmount` | `mount -S` broke at the first message over 9000 bytes; `unmount` that had failed, or was called wrongly, ended as though it had worked. `bind` and the kernel's unions agree with their model |
 | `sh-file2chan` | any error in a command ended the server, and the file was gone for everyone; a negative tag left the reader waiting for good; commands given as words were refused |
 | `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
+| `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
+| `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
+| `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
+| `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
 
 The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
 `sexprs_test` and `mail9p_test`. Of their kinds, `json`, `csv`, `urlabs`,

@@ -511,3 +511,4 @@ extern char *argv0;
 
 extern	void	setbinmode(void);
 extern	void*	sbrk(int);
+extern	int	sbrkfree(void*);

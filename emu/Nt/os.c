@@ -962,6 +962,13 @@ sbrk(int size)
 	return brk;
 }
 
+/* what one sbrk gave, given back */
+int
+sbrkfree(void *brk)
+{
+	return VirtualFree(brk, 0, MEM_RELEASE) != 0;
+}
+
 /*
  * On AMD64, getcallerpc is in asm-amd64-win.asm.
  * On 386, it uses inline assembly.

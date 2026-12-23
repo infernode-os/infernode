@@ -668,3 +668,45 @@ def diff(r):
 def sed(r):
 	import sedmodel
 	return sedmodel.case(r)
+
+
+@kind
+def getline(r):
+	"""getline(1): lines of any length, of one file and several"""
+	fs = {n: b"".join((data(r, 60).replace(b"\n", b"") * r.choice([1, 1, 1, 40]))[:5000] + b"\n" for _ in range(r.randint(0, 5))) for n in ("f", "g")}
+	for n in fs:
+		if fs[n] and r.random() < .3:
+			fs[n] = fs[n][:-1]
+	l = {n: [x + b"\n" for x in fs[n].split(b"\n")[:-1]] + [x for x in fs[n].split(b"\n")[-1:] if x] for n in fs}
+	names = [r.choice(["f", "g"]) for _ in range(r.randint(1, 3))]
+	k = r.randrange(4)
+	if k == 0:
+		return Case("getline -m " + " ".join(names), fs, want=b"".join(fs[n] for n in names), ok=True)
+	if k == 1:
+		return Case("{getline /fd/0 > t; cat} < f; cat t", fs, want=b"".join(l["f"][1:] + l["f"][:1]), ok=True)
+	n = r.randint(1, 6) if k == 2 else 1
+	return Case("getline %s%s" % ("-n %d " % n if k == 2 else "", " ".join(names)), fs,
+		want=b"".join(b"".join(l[x][:n if i == 0 else 1]) for i, x in enumerate(names)), ok=True)
+
+
+@kind
+def small(r):
+	"""zeros(1), xargs(1) and date(1)"""
+	k = r.randrange(4)
+	if k == 0:
+		bs, n, v = r.choice([1, 7, 512, 8192, 10000]), r.randint(1, 5), r.randrange(256)
+		f = " -v %x" % v if r.random() < .7 else ""
+		return Case("zeros%s %d %d" % (f, bs, n), want=bytes([v if f else 0]) * (bs * n), ok=True)
+	if k == 1:
+		ls = [[word(r, 5, .1, .1) for _ in range(r.randint(0, 4))] for _ in range(r.randint(0, 6))]
+		return Case("xargs echo %s < in" % "a b", {"in": out([r.choice([" ", "\t", "  "]).join(l) for l in ls])},
+			want=out(["a b " + " ".join(l) for l in ls if l]), ok=True)
+	if k == 2:
+		bad = r.choice(["zeros 1x", "zeros 5 -- -1", "zeros -v xyz 1", "date -u 99999999999", "date -u ''", "sleep 1x", "getline nofile", "xargs nocmd < /dev/null",
+			"time nocmd", "zeros 10 >[1=0] < in", "getline in >[1=0] < in", "stream nofile"])
+		return Case("load std; if {%s} {echo yes} {echo no}" % bad, {"in": b"x\n"}, want=b"no\n")
+	import time
+	t = r.choice([r.randrange(1 << 31), 0, (1 << 31) - 1, r.randrange(1 << 20)])
+	if r.random() < .3:
+		return Case("date -n %d" % t, want=b"%d\n" % t, ok=True)
+	return Case("date -u %d" % t, want=time.strftime("%a %b %d %H:%M:%S GMT %Y\n", time.gmtime(t)).encode(), ok=True)

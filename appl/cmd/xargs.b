@@ -20,6 +20,7 @@ stderr: ref Sys->FD;
 usage()
 {
 	sys->fprint(stderr, "Usage: xargs command [command args] <[list of last command arg]\n");
+	raise "fail:usage";
 }
 
 init(ctxt: ref Draw->Context, args: list of string)
@@ -29,13 +30,12 @@ init(ctxt: ref Draw->Context, args: list of string)
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil){
 		sys->fprint(stderr, "xargs: can't load Bufio: %r\n");
-		exit;
+		raise "fail:load";
 	}
 	if(args != nil)
 		args = tl args;
 	if (args == nil) {
 		usage();
-		return;
 	}
 	cmd := hd args;
 	args = tl args;
@@ -48,13 +48,13 @@ init(ctxt: ref Draw->Context, args: list of string)
 	}
 	if (sh == nil){
 		sys->fprint(stderr, "xargs: can't load %s: %r\n", cmd);
-		exit;
+		raise "fail:load";
 	}
 
 	stdin := sys->fildes(0);
 	if(stdin == nil){
 		sys->fprint(stderr, "xargs: no standard input\n");
-		exit;
+		raise "fail:no input";
 	}
 	b := bufio->fopen(stdin, Bufio->OREAD);
 	while((t := b.gets('\n')) != nil){

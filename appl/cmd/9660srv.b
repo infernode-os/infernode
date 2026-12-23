@@ -225,6 +225,10 @@ rattach(t: ref Tmsg.Attach): ref Rmsg
 
 	xf := Xfs.new(dev);
 	root := cleanfid(t.fid);
+	if(root == nil){
+		xf.decref();
+		return E(Efidinuse);
+	}
 	root.qid = Sys->Qid(big 0, 0, Sys->QTDIR);
 	root.xf = xf;
 	err = root.attach();
@@ -263,6 +267,7 @@ rwalk(t: ref Tmsg.Walk): ref Rmsg
 		if(nf == nil)
 			return E(Efidinuse);
 		f.clone(nf);
+		nf.flags = 0;	# it is not open, though f be
 		f = nf;
 	}else
 		sf = f.save();
@@ -333,11 +338,13 @@ rread(t: ref Tmsg.Read): ref Rmsg
 	if(t.count < 0 || t.offset < big 0)
 		return E("negative offset or count");
 	b := array[Styx->DEFIOUNIT] of byte;
-	count: int;
+	count := t.count;
+	if(count > len b)
+		count = len b;
 	if(f.qid.qtype & Sys->QTDIR)
-		(count, err) = f.readdir(b, int t.offset, t.count);
+		(count, err) = f.readdir(b, t.offset, count);
 	else
-		(count, err) = f.read(b, int t.offset, t.count);
+		(count, err) = f.read(b, t.offset, count);
 	if(err != nil)
 		return E(err);
 	if(count != len b)
@@ -418,7 +425,7 @@ hashfid(fid: int): (ref Fid, array of list of ref Fid)
 {
 	nl: list of ref Fid;
 
-	hp := fids[fid%FIDMOD:];
+	hp := fids[(fid & 16r7FFFFFFF)%FIDMOD:];
 	nl = nil;
 	for(l := hp[0]; l != nil; l = tl l){
 		f := hd l;
@@ -503,9 +510,9 @@ Xfile:	adt {
 	walk:	fn(nil: self ref Xfile, nil: string): string;
 	open:	fn(nil: self ref Xfile, nil: int): string;
 	create:	fn(nil: self ref Xfile, nil: string, nil: int, nil: int): string;
-	readdir:	fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
-	read:		fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
-	write:	fn(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string);
+	readdir:	fn(nil: self ref Xfile, nil: array of byte, nil: big, nil: int): (int, string);
+	read:		fn(nil: self ref Xfile, nil: array of byte, nil: big, nil: int): (int, string);
+	write:	fn(nil: self ref Xfile, nil: array of byte, nil: big, nil: int): (int, string);
 	clunk:	fn(nil: self ref Xfile);
 	remove:	fn(nil: self ref Xfile): string;
 	stat:		fn(nil: self ref Xfile): (ref Sys->Dir, string);
@@ -520,8 +527,8 @@ VOLDESC: con 16;	# sector number
 Drec: adt {
 	reclen:	int;
 	attrlen:	int;
-	addr:	int;	# should be big?
-	size:	int;	# should be big?
+	addr:	big;
+	size:	big;
 	date:	array of byte;
 	time:	int;
 	tzone:	int;	# not in high sierra
@@ -536,8 +543,8 @@ Drec: adt {
 Isofile: adt {
 	fmt:	int;	# 'z' if iso, 'r' if high sierra
 	blksize:	int;
-	offset:	int;	# true offset when reading directory
-	doffset:	int;	# styx offset when reading directory
+	offset:	big;	# true offset when reading directory
+	doffset:	big;	# styx offset when reading directory
 	d:	ref Drec;
 };
 
@@ -583,7 +590,7 @@ Xfile.attach(root: self ref Xfile): string
 	dirp: ref Block;
 	dp := ref Drec;
 	for(a:=VOLDESC;a<VOLDESC+100;a++){
-		p := Block.get(root.xf.d, a);
+		p := Block.get(root.xf.d, big a);
 		if(p == nil){
 			if(dirp != nil)
 				dirp.put();
@@ -636,6 +643,7 @@ Xfile.attach(root: self ref Xfile): string
 				chat("joliet...");
 				continue;
 			}
+			p.put();
 		}else{
 			p.put();
 			if(v[0] == byte 16rFF)
@@ -651,18 +659,18 @@ Xfile.attach(root: self ref Xfile): string
 
 	if(chatty)
 		showdrec(stderr, fmt, dp);
-	if(blksize > Sectorsize){
+	if(blksize > Sectorsize || blksize <= 0){
 		dirp.put();
-		return "blocksize too big";
+		return "bad block size";
 	}
 	fp := iso(root);
 	root.xf.isplan9 = haveplan9;
 	fp.fmt = fmt;
 	fp.blksize = blksize;
-	fp.offset = 0;
-	fp.doffset = 0;
+	fp.offset = big 0;
+	fp.doffset = big 0;
 	fp.d = dp;
-	root.qid.path = big dp.addr;
+	root.qid.path = dp.addr;
 	root.qid.qtype = QTDIR;
 	root.qid.vers = 0;
 	dirp.put();
@@ -674,16 +682,19 @@ Xfile.attach(root: self ref Xfile): string
 		   s[3] == byte 1 && s[4] == byte 16rBE && s[5] == byte 16rEF){
 			root.xf.issusp = 1;
 			root.xf.suspoff = int s[6];
-			n -= root.xf.suspoff;
-			s = s[root.xf.suspoff:];
-			while(n >= 4){
-				l := int s[2];
+			if(root.xf.suspoff > n)
+				n = 0;
+			else
+				s = s[root.xf.suspoff:];
+			for(ncont := 0; (l := susplen(s)) > 0;){
 				if(s[0] == byte 'E' && s[1] == byte 'R'){
-					if(int s[4] == 10 && eqs(s[8:18], "RRIP_1991A"))
+					if(l >= 18 && int s[4] == 10 && eqs(s[8:18], "RRIP_1991A"))
 						root.xf.isrock = 1;
 					break;
-				} else if(s[0] == byte 'C' && s[1] == byte 'E' && int s[2] >= 28){
-					(s, n) = getcontin(root.xf.d, s);
+				} else if(s[0] == byte 'C' && s[1] == byte 'E' && l >= 28){
+					if(ncont++ >= Maxcont)
+						break;
+					s = getcontin(root.xf.d, s);
 					continue;
 				} else if(s[0] == byte 'R' && s[1] == byte 'R'){
 					if(!norock)
@@ -692,14 +703,13 @@ Xfile.attach(root: self ref Xfile): string
 				} else if(s[0] == byte 'S' && s[1] == byte 'T')
 					break;
 				s = s[l:];
-				n -= l;
 			}
 		}
 	}
 	if(root.xf.isrock)
 		chat("Rock Ridge...");
-	fp.offset = 0;
-	fp.doffset = 0;
+	fp.offset = big 0;
+	fp.doffset = big 0;
 	return nil;
 }
 
@@ -738,7 +748,7 @@ walkup(f, pf, ppf: ref Xfile): string
 	while(getdrec(ppf, d) >= 0){
 		if(d.addr == paddr){
 			newdrec(f, d);
-			f.qid.path = big paddr;
+			f.qid.path = paddr;
 			f.qid.qtype = QTDIR;
 			f.qid.vers = 0;
 			return nil;
@@ -750,6 +760,7 @@ walkup(f, pf, ppf: ref Xfile): string
 Xfile.walk(f: self ref Xfile, name: string): string
 {
 	ip := iso(f);
+	whole := name;	# not every ; is before a version: Rock Ridge's names have any
 	if(!f.xf.isplan9){
 		for(i := 0; i < len name; i++)
 			if(name[i] == ';')
@@ -760,12 +771,14 @@ Xfile.walk(f: self ref Xfile, name: string): string
 	}
 	if(chatty)
 		chat(sys->sprint("%d \"%s\"...", len name, name));
-	ip.offset = 0;
+	if(name == "")
+		name = whole;
+	ip.offset = big 0;
 	dir := ref Dir;
 	d := ref Drec;
 	while(getdrec(f, d) >= 0) {
 		dvers := rzdir(f.xf, dir, ip.fmt, d);
-		if(name != dir.name)
+		if(name != dir.name && whole != dir.name)
 			continue;
 		newdrec(f, d);
 		f.qid.path = dir.qid.path;
@@ -784,8 +797,8 @@ Xfile.open(f: self ref Xfile, mode: int): string
 	if(mode != Sys->OREAD)
 		return Eperm;
 	ip := iso(f);
-	ip.offset = 0;
-	ip.doffset = 0;
+	ip.offset = big 0;
+	ip.doffset = big 0;
 	return nil;
 }
 
@@ -794,17 +807,20 @@ Xfile.create(nil: self ref Xfile, nil: string, nil: int, nil: int): string
 	return Eperm;
 }
 
-Xfile.readdir(f: self ref Xfile, buf: array of byte, offset: int, count: int): (int, string)
+Xfile.readdir(f: self ref Xfile, buf: array of byte, offset: big, count: int): (int, string)
 {
 	ip := iso(f);
 	d := ref Dir;
 	drec := ref Drec;
 	if(offset < ip.doffset){
-		ip.offset = 0;
-		ip.doffset = 0;
+		ip.offset = big 0;
+		ip.doffset = big 0;
 	}
 	rcnt := 0;
-	while(rcnt < count && getdrec(f, drec) >= 0){
+	for(;;){
+		here := ip.offset;
+		if(getdrec(f, drec) < 0)
+			break;
 		if(len drec.name == 1){
 			if(drec.name[0] == byte 0)
 				continue;
@@ -812,33 +828,38 @@ Xfile.readdir(f: self ref Xfile, buf: array of byte, offset: int, count: int): (
 				continue;
 		}
 		rzdir(f.xf, d, ip.fmt, drec);
+		if(d.name == "." || d.name == "..")
+			continue;
 		d.qid.vers = f.qid.vers;
 		a := styx->packdir(*d);
 		if(ip.doffset < offset){
-			ip.doffset += len a;
+			ip.doffset += big len a;
 			continue;
 		}
-		if(rcnt+len a > count)
+		if(rcnt+len a > count){
+			ip.offset = here;	# for the next read
 			break;
+		}
 		buf[rcnt:] = a;		# BOTCH: copy
 		rcnt += len a;
+		ip.doffset += big len a;
+		offset += big len a;
 	}
-	ip.doffset += rcnt;
 	return (rcnt, nil);
 }
 
-Xfile.read(f: self ref Xfile, buf: array of byte, offset: int, count: int): (int, string)
+Xfile.read(f: self ref Xfile, buf: array of byte, offset: big, count: int): (int, string)
 {
 	ip := iso(f);
 	if(offset >= ip.d.size)
 		return (0, nil);
-	if(offset+count > ip.d.size)
-		count = ip.d.size - offset;
-	addr := (ip.d.addr+ip.d.attrlen)*ip.blksize + offset;
-	o := addr % Sectorsize;
-	addr /= Sectorsize;
+	if(big count > ip.d.size - offset)
+		count = int (ip.d.size - offset);
+	where := (ip.d.addr+big ip.d.attrlen)*big ip.blksize + offset;
+	o := int (where % big Sectorsize);
+	addr := where / big Sectorsize;
 	if(chatty)
-		chat(sys->sprint("d.addr=0x%x, addr=0x%x, o=0x%x...", ip.d.addr, addr, o));
+		chat(sys->sprint("d.addr=0x%bx, addr=0x%bx, o=0x%x...", ip.d.addr, addr, o));
 	n := Sectorsize - o;
 	rcnt := 0;
 	while(count > 0){
@@ -858,7 +879,7 @@ Xfile.read(f: self ref Xfile, buf: array of byte, offset: int, count: int): (int
 	return (rcnt, nil);
 }
 
-Xfile.write(nil: self ref Xfile, nil: array of byte, nil: int, nil: int): (int, string)
+Xfile.write(nil: self ref Xfile, nil: array of byte, nil: big, nil: int): (int, string)
 {
 	return (-1, Eperm);
 }
@@ -923,7 +944,7 @@ showdrec(fd: ref Sys->FD, fmt: int, d: ref Drec)
 {
 	if(d.reclen == 0)
 		return;
-	sys->fprint(fd, "%d %d %d %d ",
+	sys->fprint(fd, "%d %d %bd %bd ",
 		d.reclen, d.attrlen, d.addr, d.size);
 	sys->fprint(fd, "%s 0x%2.2x %d %d %d ",
 		rdate(d.date, fmt), d.flags,
@@ -941,8 +962,8 @@ newdrec(f: ref Xfile, dp: ref Drec)
 	n := ref Isofile;
 	n.fmt = x.fmt;
 	n.blksize = x.blksize;
-	n.offset = 0;
-	n.doffset = 0;
+	n.offset = big 0;
+	n.doffset = big 0;
 	n.d = dp;
 	f.ptr = n;
 }
@@ -951,45 +972,61 @@ getdrec(f: ref Xfile, d: ref Drec): int
 {
 	if(f.ptr == nil)
 		return -1;
-	boff := 0;
 	ip := iso(f);
 	size := ip.d.size;
 	while(ip.offset<size){
-		addr := (ip.d.addr+ip.d.attrlen)*ip.blksize + ip.offset;
-		boff = addr % Sectorsize;
+		addr := (ip.d.addr+big ip.d.attrlen)*big ip.blksize + ip.offset;
+		boff := int (addr % big Sectorsize);
 		if(boff > Sectorsize-34){
-			ip.offset += Sectorsize-boff;
+			ip.offset += big (Sectorsize-boff);
 			continue;
 		}
-		p := Block.get(f.xf.d, addr/Sectorsize);
+		p := Block.get(f.xf.d, addr/big Sectorsize);
 		if(p == nil)
 			return -1;
 		nb := int p.data[boff];
-		if(nb >= 34) {
+		# a record has room for its name, and does not cross sectors
+		if(nb >= 34 && boff+nb <= Sectorsize && 33+int p.data[boff+32] <= nb) {
 			convM2Drec(p.data[boff:], d, ip.fmt=='r');
-			#chat(sys->sprint("off %d", ip.offset));
+			#chat(sys->sprint("off %bd", ip.offset));
 			#showdrec(stderr, ip.fmt, d);
 			p.put();
-			ip.offset += nb + (nb&1);
+			ip.offset += big (nb + (nb&1));
 			return 0;
 		}
 		p.put();
 		p = nil;
-		ip.offset += Sectorsize-boff;
+		ip.offset += big (Sectorsize-boff);
 	}
 	return -1;
 }
 
+Maxcont: con 32;	# continuations followed for one record: each can be of itself
+
+# length of the system use field at the start of a, 0 if there is none there
+susplen(a: array of byte): int
+{
+	if(len a < 4)
+		return 0;
+	l := int a[2];
+	if(l < 4 || l > len a)
+		return 0;
+	return l;
+}
+
 # getcontin returns a slice of the Iobuf, valid until next i/o call
-getcontin(d: ref Device, a: array of byte): (array of byte, int)
+getcontin(d: ref Device, a: array of byte): array of byte
 {
 	bn := l32(a[4:]);
 	off := l32(a[12:]);
 	n := l32(a[20:]);
-	p := Block.get(d, bn);
+	if(off < 0 || off > Sectorsize || n < 0 || n > Sectorsize-off)
+		return nil;
+	p := Block.get(d, big bn & big 16rFFFFFFFF);
 	if(p == nil)
-		return (nil, 0);
-	return (p.data[off:off+n], n);
+		return nil;
+	p.put();
+	return p.data[off:off+n];
 }
 
 iso(f: ref Xfile): ref Isofile
@@ -1005,7 +1042,7 @@ opendotdot(f: ref Xfile, pf: ref Xfile): string
 {
 	d := ref Drec;
 	ip := iso(f);
-	ip.offset = 0;
+	ip.offset = big 0;
 	if(getdrec(f, d) < 0)
 		return "opendotdot: getdrec(.) failed";
 	if(len d.name != 1 || d.name[0] != byte 0)
@@ -1021,8 +1058,8 @@ opendotdot(f: ref Xfile, pf: ref Xfile): string
 	pip := iso(pf);
 	pip.fmt = ip.fmt;
 	pip.blksize = ip.blksize;
-	pip.offset = 0;
-	pip.doffset = 0;
+	pip.offset = big 0;
+	pip.doffset = big 0;
 	pip.d = d;
 	return nil;
 }
@@ -1032,7 +1069,7 @@ rzdir(fs: ref Xfs, d: ref Dir, fmt: int, dp: ref Drec): int
 	Hmode, Hname: con 1<<iota;
 	vers := -1;
 	have := 0;
-	d.qid.path = big dp.addr;
+	d.qid.path = dp.addr;
 	d.qid.vers = 0;
 	d.qid.qtype = QTFILE;
 	n := len dp.name;
@@ -1045,7 +1082,7 @@ rzdir(fs: ref Xfs, d: ref Dir, fmt: int, dp: ref Drec): int
 	} else {
 		if(fmt == 'J'){	# Joliet, 16-bit Unicode
 			d.name = "";
-			for(i:=0; i<n; i+=2){
+			for(i:=0; i+1<n; i+=2){
 				r := (int dp.name[i]<<8) | int dp.name[i+1];
 				d.name[len d.name] = r;
 			}
@@ -1058,25 +1095,16 @@ rzdir(fs: ref Xfs, d: ref Dir, fmt: int, dp: ref Drec): int
 		}
 	}
 
-	if(fs.isplan9 && dp.reclen>34+len dp.name) {
+	if(fs.isplan9 && (x := plan9dir(dp.data)) != nil) {
 		#
 		# get gid, uid, mode and possibly name
 		# from plan9 directory extension
 		#
-		s := dp.data;
-		n = int s[0];
-		if(n)
-			d.name = string s[1:1+n];
-		l := 1+n;
-		n = int s[l++];
-		d.uid = string s[l:l+n];
-		l += n;
-		n = int s[l++];
-		d.gid = string s[l:l+n];
-		l += n;
-		if(l & 1)
-			l++;
-		d.mode = l32(s[l:]);
+		if(x.name != nil)
+			d.name = x.name;
+		d.uid = x.uid;
+		d.gid = x.gid;
+		d.mode = x.mode;
 		if(d.mode & DMDIR)
 			d.qid.qtype = QTDIR;
 	} else {
@@ -1106,46 +1134,47 @@ rzdir(fs: ref Xfs, d: ref Dir, fmt: int, dp: ref Drec): int
 				d.name = d.name[0:i];	# inefficient
 				break;
 			}
-		n = len dp.data - fs.suspoff;
-		if(fs.isrock && n >= 4){
+		if(fs.isrock && len dp.data > fs.suspoff){
 			s := dp.data[fs.suspoff:];
-			nm := 0;
-			while(n >= 4 && have != (Hname|Hmode)){
-				l := int s[2];
-				if(s[0] == byte 'P' && s[1] == byte 'X' && s[3] == byte 1){
+			nm: array of byte;	# in pieces, which need not end where characters do
+			for(ncont := 0; have != (Hname|Hmode) && (l := susplen(s)) > 0;){
+				if(s[0] == byte 'P' && s[1] == byte 'X' && s[3] == byte 1 && l >= 8){
 					# posix file attributes
-					mode := l32(s[4:12]);
+					mode := l32(s[4:]);
 					d.mode = mode & 8r777;
 					if((mode & 8r170000) == 8r0040000){
 						d.mode |= DMDIR;
 						d.qid.qtype = QTDIR;
 					}
 					have |= Hmode;
-				} else if(s[0] == byte 'N' && s[1] == byte 'M' && s[3] == byte 1){
+				} else if(s[0] == byte 'N' && s[1] == byte 'M' && s[3] == byte 1 && l >= 5){
 					# alternative name
 					flags = int s[4];
-					if((flags & ~1) == 0){
-						if(nm == 0){
-							d.name = string s[5:l];
-							nm = 1;
-						} else
-							d.name += string s[5:l];
+					if((flags & ~1) == 0 && (have & Hname) == 0){
+						nnm := array[len nm + l-5] of byte;
+						nnm[0:] = nm;
+						nnm[len nm:] = s[5:l];
+						nm = nnm;
 						if(flags == 0)
 							have |= Hname;	# no more
 					}
-				} else if(s[0] == byte 'C' && s[1] == byte 'E' && int s[2] >= 28){
-					(s, n) = getcontin(fs.d, s);
+				} else if(s[0] == byte 'C' && s[1] == byte 'E' && l >= 28){
+					if(ncont++ >= Maxcont)
+						break;
+					s = getcontin(fs.d, s);
 					continue;
 				} else if(s[0] == byte 'S' && s[1] == byte 'T')
 					break;
-				n -= l;
 				s = s[l:];
 			}
+			if(len nm > 0)
+				d.name = string nm;
 		}
 	}
+	d.name = filename(d.name);
 	d.length = big 0;
 	if((d.mode & DMDIR) == 0)
-		d.length = big dp.size;
+		d.length = dp.size;
 	d.dtype = 0;
 	d.dev = 0;
 	d.atime = dp.time;
@@ -1153,12 +1182,50 @@ rzdir(fs: ref Xfs, d: ref Dir, fmt: int, dp: ref Drec): int
 	return vers;
 }
 
+# what Plan 9's mk9660 puts after a name, or nil if that is not what is there
+plan9dir(s: array of byte): ref Dir
+{
+	v := array[3] of string;	# name, uid, gid
+	l := 0;
+	for(i := 0; i < len v; i++){
+		if(l >= len s)
+			return nil;
+		n := int s[l++];
+		if(l+n > len s)
+			return nil;
+		v[i] = string s[l:l+n];
+		l += n;
+	}
+	if(l & 1)
+		l++;
+	if(l+4 > len s)
+		return nil;
+	d := ref Dir;
+	(d.name, d.uid, d.gid) = (v[0], v[1], v[2]);
+	d.mode = l32(s[l:]);
+	return d;
+}
+
+# The disc's name for a file as one a directory can have: whoever made the
+# disc chose it, and what reads the directory makes path names of it.
+filename(s: string): string
+{
+	if(len s >= Maxname)
+		s = s[0:Maxname-1];
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/' || s[i] < ' ' || s[i] == 16r7F)
+			s[i] = '_';
+	if(s == nil)
+		s = "_";
+	return s;
+}
+
 convM2Drec(a: array of byte, d: ref Drec, highsierra: int)
 {
 	d.reclen = int a[0];
 	d.attrlen = int a[1];
-	d.addr = int l32(a[2:10]);
-	d.size = int l32(a[10:18]);
+	d.addr = big l32(a[2:]) & big 16rFFFFFFFF;
+	d.size = big l32(a[10:]) & big 16rFFFFFFFF;
 	d.time = gtime(a[18:24]);
 	d.date = array[7] of byte;
 	d.date[0:] = a[18:25];
@@ -1313,7 +1380,7 @@ Device: adt {
 
 Block: adt {
 	dev:	ref Device;
-	addr:	int;
+	addr:	big;
 	data:	array of byte;
 
 	# internal
@@ -1321,7 +1388,7 @@ Block: adt {
 	prev:	cyclic ref Block;
 	busy:	int;
 
-	get:	fn(nil: ref Device, addr: int): ref Block;
+	get:	fn(nil: ref Device, addr: big): ref Block;
 	put:	fn(nil: self ref Block);
 };
 
@@ -1346,7 +1413,7 @@ newblock(): ref Block
 {
 	p := ref Block;
 	p.busy = 0;
-	p.addr = -1;
+	p.addr = big -1;
 	p.dev = nil;
 	p.data = array[bufsize] of byte;
 	p.next = iohead;
@@ -1358,11 +1425,11 @@ newblock(): ref Block
 	return p;
 }
 
-Block.get(dev: ref Device, addr: int): ref Block
+Block.get(dev: ref Device, addr: big): ref Block
 {
 	p: ref Block;
 
-	dh := hiob[addr%HIOB:];
+	dh := hiob[int (addr%big HIOB):];
 	for(l := dh[0]; l != nil; l = tl l) {
 		p = hd l;
 		if(p.addr == addr && p.dev == dev) {
@@ -1377,8 +1444,8 @@ Block.get(dev: ref Device, addr: int): ref Block
 		p = newblock();
 
 	# Delete from hash chain
-	if(p.addr >= 0) {
-		hp := hiob[p.addr%HIOB:];
+	if(p.addr >= big 0) {
+		hp := hiob[int (p.addr%big HIOB):];
 		l = nil;
 		for(f := hp[0]; f != nil; f = tl f)
 			if(hd f != p)
@@ -1390,11 +1457,10 @@ Block.get(dev: ref Device, addr: int): ref Block
 	p.addr = addr;
 	p.dev = dev;
 	p.busy++;
-	sys->seek(dev.fd, big addr*big dev.sectorsize, 0);
+	sys->seek(dev.fd, addr*big dev.sectorsize, 0);
 	if(sys->read(dev.fd, p.data, dev.sectorsize) != dev.sectorsize){
-		p.addr = -1;	# stop caching
+		p.addr = big -1;	# stop caching
 		p.put();
-		purge(dev);
 		return nil;
 	}
 	dh[0] = p :: dh[0];

@@ -57,6 +57,13 @@ XY_PLOTH:	int;	# plot area height
 # Default width when caller passes 0
 DEFWIDTH:	con 800;
 
+# The most a number in a chart is taken to be: the largest whose
+# fixed-point value (x1024) is an int; the days of a gantt chart, whose
+# 40 pixels each are counted in an int; the columns of a block diagram
+MAXNUM:		con 2097151;
+MAXDAYS:	con 10000000;
+MAXCOLS:	con 100;
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Diagram type IDs
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1528,10 +1535,13 @@ renderpie(lines: list of string, width: int): (ref Image, string)
 	cy := ty + radius;
 
 	# Compute total (×1024)
-	total := 0;
-	for(sl = p.slices; sl != nil; sl = tl sl)
-		total += (hd sl).value;
-	if(total == 0)
+	total := big 0;
+	for(sl = p.slices; sl != nil; sl = tl sl) {
+		if((hd sl).value < 0)
+			(hd sl).value = 0;
+		total += big (hd sl).value;
+	}
+	if(total == big 0)
 		return rendererror("pie chart: all zero values", width);
 
 	# Draw slices
@@ -1546,8 +1556,10 @@ renderpie(lines: list of string, width: int): (ref Image, string)
 		if(tl sl == nil) {
 			# Last slice: -270 - startangle gives exactly one full clockwise rotation
 			phi = -270 - startangle;
+			if(phi > 0)	# more slices than degrees
+				phi = 0;
 		} else {
-			phi = -(sv * 360 / total);
+			phi = -scaled(big sv, 360, total);
 			if(phi == 0) phi = -1;
 		}
 		piesector(img, cx, cy, radius, cpie[i%8], startangle, phi);
@@ -1567,7 +1579,7 @@ renderpie(lines: list of string, width: int): (ref Image, string)
 		lstr := (hd sl).label;
 		if(p.showdata) {
 			# Show percentage
-			pct := sv * 100 / total;
+			pct := scaled(big sv, 100, total);
 			lstr += sys->sprint(" (%d%%)", pct);
 		}
 		img.text(Point(lx+18, ly), ctext, Point(0,0), mfont, lstr);
@@ -1877,6 +1889,8 @@ resolvetaskdeps(ta: array of ref GTask, n: int)
 		for(j := 0; j < n; j++) {
 			if(ta[j].id == t.after || ta[j].label == t.after) {
 				t.startday = ta[j].startday + ta[j].durdays;
+				if(t.startday > MAXDAYS)
+					t.startday = MAXDAYS;
 				break;
 			}
 		}
@@ -1923,15 +1937,13 @@ rendergantt(lines: list of string, width: int): (ref Image, string)
 	dayrange := g.maxday - g.minday;
 	if(dayrange <= 0) dayrange = 1;
 	# Draw every N days as marker (choose N so markers are ≥40px apart)
-	markevery := 1;
-	while(markevery * plotw / dayrange < 40)
-		markevery++;
+	markevery := (dayrange*40 + plotw - 1) / plotw;
 
 	hdrr := Rect((pad + GNT_LBLW, ty), (pad + GNT_LBLW + plotw, ty + GNT_HDRY));
 	img.draw(hdrr, csect, nil, (0,0));
 	k := 0;
 	while(k * markevery < dayrange) {
-		dx := k * markevery * plotw / dayrange;
+		dx := scaled(big (k * markevery), plotw, big dayrange);
 		mx := pad + GNT_LBLW + dx;
 		# Tick
 		img.draw(Rect((mx, ty+GNT_HDRY-4), (mx+1, ty+GNT_HDRY)), ctext, nil, (0,0));
@@ -1967,8 +1979,8 @@ rendergantt(lines: list of string, width: int): (ref Image, string)
 		# Bar
 		sd := t.startday - g.minday;
 		ed := sd + t.durdays;
-		bx := pad + GNT_LBLW + sd * plotw / dayrange;
-		bw := (ed - sd) * plotw / dayrange;
+		bx := pad + GNT_LBLW + scaled(big sd, plotw, big dayrange);
+		bw := scaled(big (ed - sd), plotw, big dayrange);
 		if(bw < 3) bw = 3;
 		br := Rect((bx, ty+2), (bx+bw, ty+GNT_ROWH-2));
 		barcol := cacc;
@@ -2042,7 +2054,9 @@ parsexychart(lines: list of string): ref XYChart
 				j := 1;
 				for(; j < len rest && rest[j] != '"'; j++)
 					;
-				rest = trimstr(rest[j+1:]);
+				if(j < len rest)
+					j++;
+				rest = trimstr(rest[j:]);
 			}
 			# parse "lower --> upper"
 			ai := findkw(rest, "-->");
@@ -2123,16 +2137,16 @@ renderxy(lines: list of string, width: int): (ref Image, string)
 	plotboty := ploty + XY_PLOTH;
 
 	# Y range (×1024)
-	yrange := c.yupper - c.ylower;
-	if(yrange <= 0) yrange = 1024;
+	yrange := big c.yupper - big c.ylower;
+	if(yrange <= big 0) yrange = big 1024;
 
 	# Grid lines (5 horizontal)
 	for(gi := 0; gi <= 4; gi++) {
 		gy := ploty + gi * XY_PLOTH / 4;
 		img.draw(Rect((plotx, gy), (plotx+plotw, gy+1)), cgrid, nil, (0,0));
 		# Y axis label
-		yval := c.yupper - gi * yrange / 4;
-		lbl := sys->sprint("%d", yval / 1024);
+		yval := big c.yupper - big gi * yrange / big 4;
+		lbl := sys->sprint("%bd", yval / big 1024);
 		lw := mfont.width(lbl);
 		img.text(Point(plotx - lw - 4, gy), ctext2, Point(0,0), mfont, lbl);
 	}
@@ -2167,7 +2181,7 @@ renderxy(lines: list of string, width: int): (ref Image, string)
 			for(xi = 0; xi < ser.nvals && xi < ncols; xi++) {
 				v := ser.vals[xi];
 				# ypix: top of bar relative to ploty
-				ypix := XY_PLOTH - int(big(v - c.ylower) * big XY_PLOTH / big yrange);
+				ypix := XY_PLOTH - scaled(big v - big c.ylower, XY_PLOTH, yrange);
 				if(ypix < 0) ypix = 0;
 				if(ypix > XY_PLOTH) ypix = XY_PLOTH;
 				bx := plotx + xi*colw + si*barw + (colw - nser*barw)/2;
@@ -2177,16 +2191,19 @@ renderxy(lines: list of string, width: int): (ref Image, string)
 		} else {
 			# Line
 			if(ser.nvals > 0) {
-				pts := array[ser.nvals] of Point;
-				for(xi = 0; xi < ser.nvals && xi < ncols; xi++) {
+				npts := ser.nvals;
+				if(npts > ncols)
+					npts = ncols;
+				pts := array[npts] of Point;
+				for(xi = 0; xi < npts; xi++) {
 					v := ser.vals[xi];
-					ypix := XY_PLOTH - int(big(v - c.ylower) * big XY_PLOTH / big yrange);
+					ypix := XY_PLOTH - scaled(big v - big c.ylower, XY_PLOTH, yrange);
 					if(ypix < 0) ypix = 0;
 					if(ypix > XY_PLOTH) ypix = XY_PLOTH;
 					pts[xi] = Point(plotx + xi*colw + colw/2, ploty+ypix);
 				}
-				img.poly(pts[0:ser.nvals], Draw->Enddisc, Draw->Enddisc, 1, col, Point(0,0));
-				for(xi = 0; xi < ser.nvals; xi++) {
+				img.poly(pts, Draw->Enddisc, Draw->Enddisc, 1, col, Point(0,0));
+				for(xi = 0; xi < npts; xi++) {
 					img.fillellipse(pts[xi], 3, 3, col, Point(0,0));
 				}
 			}
@@ -3371,7 +3388,7 @@ parsequadrant(lines: list of string, width: int): (ref Image, string)
 			if(parts != nil) { qx = parsenum(hd parts); parts = tl parts; }
 			if(parts != nil) { qy = parsenum(hd parts); }
 			pt := ref QPoint;
-			pt.label = lbl; pt.qx = qx; pt.qy = qy;
+			pt.label = lbl; pt.qx = unit(qx); pt.qy = unit(qy);
 			points = pt :: points;
 			npoints++;
 		}
@@ -3804,6 +3821,7 @@ parseblockdiag(lines: list of string): (list of ref BlockNode, int, int, string)
 			rest := trimstr(s[8:]);
 			ncols = parsenum(rest) / 1024;
 			if(ncols < 1) ncols = 1;
+			if(ncols > MAXCOLS) ncols = MAXCOLS;
 			continue;
 		}
 		# Parse blocks on this line
@@ -4107,29 +4125,14 @@ parsenum(s: string): int
 	for(i = 0; i < len s; i++)
 		if(s[i] == '.') { dot = i; break; }
 	result := 0;
-	if(dot < 0) {
-		for(i = 0; i < len s; i++) {
-			c := s[i];
-			if(c < '0' || c > '9') break;
-			result = result * 10 + (c - '0');
-		}
-		result *= 1024;
-	} else {
-		for(i = 0; i < dot; i++) {
-			c := s[i];
-			if(c < '0' || c > '9') break;
-			result = result * 10 + (c - '0');
-		}
-		result *= 1024;
-		# Fractional part (up to 4 digits)
-		scale := 1024;
-		for(i = dot+1; i < len s && i <= dot+4; i++) {
-			c := s[i];
-			if(c < '0' || c > '9') break;
-			scale = scale * 10;
-			result = result * 10 + (c - '0') * 1024 / scale * scale / 1024;
-		}
-		# simpler fractional: just integer truncation
+	for(i = 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++) {
+		result = result * 10 + (s[i] - '0');
+		if(result > MAXNUM)
+			result = MAXNUM;
+	}
+	result *= 1024;
+	if(dot >= 0) {
+		# up to 4 digits of the fraction
 		frac := 0;
 		fscale := 1;
 		for(i = dot+1; i < len s && i-dot <= 4; i++) {
@@ -4138,10 +4141,31 @@ parsenum(s: string): int
 			frac = frac * 10 + (c - '0');
 			fscale *= 10;
 		}
-		result = (result / 1024) * 1024 + frac * 1024 / fscale;
+		result += frac * 1024 / fscale;
 	}
 	if(neg) result = -result;
 	return result;
+}
+
+# a quadrant chart's co-ordinate: 0 to 1
+unit(n: int): int
+{
+	if(n < 0)
+		return 0;
+	if(n > 1024)
+		return 1024;
+	return n;
+}
+
+# n of a range of d, as a part of w pixels; far off the chart, so far
+scaled(n: big, w: int, d: big): int
+{
+	r := n * big w / d;
+	if(r > big (1<<30))
+		return 1<<30;
+	if(r < -big (1<<30))
+		return -(1<<30);
+	return int r;
 }
 
 # Parse YYYY-MM-DD → days since 2000-01-01
@@ -4182,6 +4206,8 @@ parsedur(s: string): int
 	i := 0;
 	while(i < len s && s[i] >= '0' && s[i] <= '9') {
 		n = n * 10 + (s[i] - '0');
+		if(n > MAXDAYS)
+			n = MAXDAYS;
 		i++;
 	}
 	if(n == 0) n = 1;
@@ -4192,6 +4218,8 @@ parsedur(s: string): int
 		'y' or 'Y' => n *= 365;
 		}
 	}
+	if(n < 0 || n > MAXDAYS)
+		n = MAXDAYS;
 	return n;
 }
 

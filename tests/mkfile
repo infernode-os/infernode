@@ -16,6 +16,7 @@ TARG=\
 	9p_export_test.dis\
 	nmea_test.dis\
 	dns_answer_test.dis\
+	nsmodel_test.dis\
 	nsreadonly_test.dis\
 	gdl90_test.dis\
 	gps_capability_test.dis\

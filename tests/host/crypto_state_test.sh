@@ -31,7 +31,16 @@
 #      operator runs) passes on the machine, then names each of three
 #      processes that changed their own name spaces: the legacy pieces
 #      bound by a program not listed, a directory bound before group,
-#      a bind over suite
+#      a bind over suite; then each of three that reached the
+#      directories another way: /dis/lib/crypt bound under another name
+#      with the legacy groups after it there (its /dis/lib/crypt/group
+#      lists them, and nothing is bound on that name), something bound
+#      before /dis/lib, something before /dis.  A process with a bind
+#      of its own on / is counted apart ("not read"), not as the core;
+#      one with an editor's commands before /dis is in the core; with
+#      no awk (nothing classified) and with no process to read the
+#      check fails.  Each of these passed, "N processes in the core",
+#      before
 #   7. (not probed) whether a piece can be written.  On a hosted machine
 #      /dis is the host's directory and a session's program can write
 #      it, as it can the rest of /dis: docs/compliance/CNSA-2.0.md 3.11
@@ -271,13 +280,33 @@ for d in /prog/* {
 # their own name spaces (the legacy pieces bound by a program not
 # listed, a directory bound before group, a bind over suite)
 sh /lib/sh/security-check server | grep CRYPTO | sed 's/^/SC0 /'
-mkdir -p /tmp/extra
+mkdir -p /tmp/extra /tmp/extra/a /tmp/extra/l /tmp/extra/d /tmp/extra/r /tmp/extra/none
+# a process with something of its own on the root is not said to be in
+# the core: its /dis is not the one this shell reads
+sh -c 'bind -b /tmp/extra/r /; sleep 60' &
+# an editor's own commands before /dis, as Xenith and Acme bind them at
+# start: in the core still
+sh -c 'bind -b /xenith/dis /dis; sleep 60' &
+sleep 1
+sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC3 /'
+# the check when it cannot look: no awk, and no processes to read
+sh -c 'load std; pctl forkns; bind /dev/null /dis/awk.dis; sh /lib/sh/security-check server' | grep CRYPTO-PROCS | sed 1q | sed 's/^/SC4 /'
+sh -c 'load std; pctl forkns; bind /tmp/extra/none /prog; sh /lib/sh/security-check server' | grep CRYPTO-PROCS | sed 's/^/SC5 /'
 cp /dis/lib/crypt/group/secp384r1mlkem1024.dis /tmp/extra/x.dis
 sh -c 'load std; for d in group sig suite proto {bind -a /dis/legacy/crypt/$d /dis/lib/crypt/$d}; sleep 60' &
 sh -c 'bind -b /tmp/extra /dis/lib/crypt/group; sleep 60' &
 sh -c 'bind /tmp/extra /dis/lib/crypt/suite; sleep 60' &
 sleep 2
 sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC1 /'
+# the legacy pieces reached without a bind on /dis/lib/crypt's own name:
+# the tree bound under another name with the legacy groups after it
+# there (the mount is on the directory, so /dis/lib/crypt/group lists
+# them), and something bound before /dis/lib and before /dis
+sh -c 'bind /dis/lib/crypt /tmp/extra/a; bind -a /dis/legacy/crypt/group /tmp/extra/a/group; ls /dis/lib/crypt/group | sed ''s/^/ALIAS /''; sleep 60' &
+sh -c 'bind -b /tmp/extra/l /dis/lib; sleep 60' &
+sh -c 'bind -b /tmp/extra/d /dis; sleep 60' &
+sleep 2
+sh /lib/sh/security-check server | grep CRYPTO-PROCS | sed 's/^/SC2 /'
 EOF
 	out="$ROOT/$T/out"
 	env HOME="$ROOT/$T/home" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -l -c "run /$T/look.sh; echo '=== DONE'" </dev/null >"$out" 2>&1 &
@@ -349,6 +378,41 @@ if all(any(w in ' '.join(l.split()) and l.startswith('FAIL CRYPTO-PROCS') for l 
 	print('PASS: security-check names each process that changed its own name space (3)')
 else:
 	print('FAIL: security-check with three processes that changed their name spaces: %s' % sc1)
+	bad += 1
+def sc(tag):
+	return [' '.join(l[4:].split()) for l in open(out, errors='replace') if l.startswith(tag + ' ')]
+import re
+def roots(lines):
+	m = re.search(r'; (\d+) with a name space of their own', ' '.join(lines))
+	return int(m.group(1)) if m else 0
+sc3 = sc('SC3')
+if len(sc3) == 1 and sc3[0].startswith('PASS CRYPTO-PROCS') and roots(sc3) == roots(sc0) + 1:
+	print('PASS: a process with a bind of its own on / is counted apart, not in the core: ' + sc3[0][len('PASS CRYPTO-PROCS '):])
+else:
+	print('FAIL: a process with a bind of its own on / is said to be in the core: %s (before: %s)' % (sc3, sc0[1:]))
+	bad += 1
+sc4 = sc('SC4')
+if len(sc4) == 1 and sc4[0].startswith('FAIL CRYPTO-PROCS') and 'could not be classified' in sc4[0]:
+	print('PASS: security-check with no awk fails: ' + sc4[0][len('FAIL CRYPTO-PROCS '):])
+else:
+	print('FAIL: security-check with no awk, which classifies nothing: %s' % sc4)
+	bad += 1
+sc5 = sc('SC5')
+if len(sc5) == 1 and sc5[0].startswith('FAIL CRYPTO-PROCS') and 'no process' in sc5[0]:
+	print('PASS: security-check with no process to read fails: ' + sc5[0][len('FAIL CRYPTO-PROCS '):])
+else:
+	print('FAIL: security-check with no process to read: %s' % sc5)
+	bad += 1
+alias = [l for l in open(out, errors='replace') if l.startswith('ALIAS ')]
+sc2 = [l for l in sc('SC2') if l.startswith('FAIL CRYPTO-PROCS')]
+want2 = ['bind /dis/lib/crypt /tmp/extra/a', 'bind -b /tmp/extra/l /dis/lib', 'bind -b /tmp/extra/d /dis']
+if len(alias) <= 1:
+	print('FAIL: the alias did not put the legacy groups in /dis/lib/crypt/group (the case is not the one meant): %s' % alias)
+	bad += 1
+elif all(any(w in l for l in sc2) for w in want2):
+	print('PASS: security-check names a process with the tree bound under another name (its /dis/lib/crypt/group lists %d groups), and ones with a bind before /dis/lib and /dis' % len(alias))
+else:
+	print('FAIL: security-check says "core" of a process with the legacy pieces through another name, or with a bind on a directory above: %s' % [w for w in want2 if not any(w in l for l in sc2)])
 	bad += 1
 if bad == 0:
 	print('PASS: a booted shell: %d processes in the core with nothing bound, %d exceptions all listed with the legacy binds alone' % (ncore, nexc))

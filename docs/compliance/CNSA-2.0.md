@@ -189,7 +189,8 @@ and none of it has a post-quantum part.
 - **Pieces, and exceptions, listed.** dp9ik, TLS-PSK and sdg are legacy pieces,
   built to `/dis/legacy/crypt/proto`; they are loaded from
   `/dis/lib/crypt/proto`, which the core has empty: a program in the core
-  cannot load them.  `rcpu`, `rimport`, `brick` and factotum's `p9any`
+  does not find them there (a program that can read the legacy tree can load
+  one by its path in it, §3.10).  `rcpu`, `rimport`, `brick` and factotum's `p9any`
   protocol (which loads dp9ik in a helper process) are exceptions in
   `/lib/sh/core` and call legacy(2).
 - **Off unless asked for.** Nothing speaks dp9ik until a `proto=dp9ik` key is
@@ -313,7 +314,13 @@ four directories hold, in its own name space, exactly the pieces the record name
    legacy tree's four directories bound after the core's; and security-check's
    `CRYPTO-CNSA` and `CRYPTO-PROCS` pass, then `CRYPTO-PROCS` names each of three
    processes that changed their own name spaces (the legacy pieces bound by a
-   program not listed, a directory bound before `group`, a bind over `suite`).
+   program not listed, a directory bound before `group`, a bind over `suite`),
+   and each of three that reached the directories by another way (the tree
+   bound under another name with the legacy groups after it there, something
+   bound before `/dis/lib`, something before `/dis`); a process with a bind of
+   its own on the root is counted apart and not as the core, an editor's
+   commands before `/dis` leave a process in the core, and the check fails
+   with no awk (nothing classified) and with no process to read.
 
 It does not probe whether a piece can be written: on a hosted machine a session's
 program can write `/dis` (§3.11).
@@ -322,11 +329,44 @@ What an operator runs on a live machine is security-check(8): `CRYPTO-PROCS` rea
 every process's `status` and `ns` (`/lib/sh/cryptoclass`) and fails, naming the pid,
 module and reason, a process with the legacy pieces that is not a listed exception,
 with them on only some of the four directories, or with anything else bound or
-mounted on `/dis/lib/crypt` or beneath it. A process started by an exception
-inherits its name space and is held to the list by its own module's name, as the
-exception is. It reads both kernels' forms of `/prog/n/ns` (the native kernel
-prints names from its root, `#/`). It reads names: a process that sets out to
-deceive it can (§3.11).
+mounted on `/dis/lib/crypt` or beneath it. It fails as well a process with
+something bound or mounted on a directory above (`/dis/lib`, `/dis`) that is not
+an editor's commands before `/dis`; and one that has bound the tree, a directory
+above it or the legacy tree under another name, since a mount is on the directory
+whatever name it was made by. A line the checking shell has in its own name space
+too is passed over, unless it is on `/dis/lib/crypt` itself: boot made it, for
+every process (a board's card after the kernel's `/dis`). A process whose root is not the checking
+shell's (something of its own on `/`, or a name space made new, as a confined
+program's and a file server's are) is counted apart, "not read": its `ns` does not
+say what its `/dis/lib/crypt` holds. A process the classification says nothing of
+fails, and so does a machine on which none was read: `CRYPTO-PROCS` passes only for
+the processes it looked at, and says how many of each kind. A process started by an
+exception inherits its name space and is held to the list by its own module's name,
+as the exception is. It reads both kernels' forms of `/prog/n/ns` (the native kernel
+prints names from its root, `#/`).
+
+It reads names, as the binds were made, at the moment it runs. So it is a check
+that no program has left the core by the means the system gives for it, and not a
+proof that none could. It does not see:
+
+- **a module already loaded.** TLS reads its pieces when it is initialised. A
+  process that had the legacy pieces bound then, and has unmounted them since,
+  shows nothing and still speaks them;
+- **a piece loaded by its own path.** The pieces are module files the owner can
+  read: a program can load one from `/dis/legacy/crypt` by that name with nothing
+  bound. "A program in the core cannot load them" (§3.8) is true of the name a
+  protocol loads them by, `/dis/lib/crypt`;
+- **a name it does not know.** The same directory has other names (the host's tree
+  through another device or mount, a copy of the files); the check knows the ones
+  the tree uses and the ones that end in `dis`, `dis/lib`, `dis/lib/crypt` or hold
+  `dis/legacy`;
+- **a root of its own.** Counted, not read;
+- **who a process is.** The exception list is matched against the module's name,
+  which is the program's to choose.
+
+Each is within what a program of the owner's login can do anyway (§3.11, "Which
+code runs"). A confined program that was not given the network has no legacy tree
+to load from or bind (§3.11, "A confined program").
 
 Beyond the record, the system is checked end to end:
 

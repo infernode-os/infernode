@@ -239,7 +239,7 @@ pass "a failed API call answered 401/429 with its type, the conversation replaye
 
 # 12. CLAUDE_GATE_SESSIONS=0 and CLAUDE_GATE_EFFORT=cli: every request
 #     replays the history, and no effort is passed.
-CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_MODELS="claude-a-1, claude-b-2" CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
+CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_MODELS="claude-a-1, claude-b-2" CLAUDE_GATE_MOCK_WINDOW=1000000 CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
 P2=$!
 i=0
 while ! curl -sf -m 1 "http://127.0.0.1:21498/health" >/dev/null 2>&1; do
@@ -251,10 +251,13 @@ r="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '
     {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
 r2="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT"}]}' | content)"
 h="$(curl -sf "$B2/health")"; m="$(curl -sf "$B2/v1/models")"
+echo "$m" | python3 -c 'import json,sys; d={x["id"]: x.get("context_window") for x in json.load(sys.stdin)["data"]}; assert d == {"claude-a-1": 1000000, "claude-b-2": 1000000, "sonnet": 1000000}, d' ||
+    { kill $P2; fail "windows, or the model asked for, not in /v1/models ($m)"; }
+curl -sf "$BASE/v1/models" | grep -q context_window && { kill $P2; fail "a window given that is not known"; }
 kill $P2 2>/dev/null || true; wait $P2 2>/dev/null || true
 echo "$h" | grep -q '"stateless": true' || fail "SESSIONS=0: not reported stateless ($h)"
 echo "$out" | grep -q '"stateless": false' || fail "kept sessions reported stateless ($out)"
-echo "$m" | python3 -c 'import json,sys; assert [d["id"] for d in json.load(sys.stdin)["data"]] == ["claude-a-1", "claude-b-2"]' ||
+echo "$m" | python3 -c 'import json,sys; assert [d["id"] for d in json.load(sys.stdin)["data"]] [:2] == ["claude-a-1", "claude-b-2"]' ||
     fail "CLAUDE_GATE_MODELS not advertised ($m)"
 echo "$r" | grep -q 'conversation_history' || fail "SESSIONS=0: history not replayed ($r)"
 [ "$r2" = "MOCK_EFFORT: cli" ] || fail "EFFORT=cli: an effort was passed ($r2)"

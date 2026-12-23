@@ -108,7 +108,7 @@ static void	ensure(Dstate*, Block**, int);
 static void	consume(Block**, uchar*, int);
 static void	setsecret(OneWay*, uchar*, int);
 static Block*	sealb(Dstate*, Block*);
-static Block*	openb(Dstate*, Block*, int);
+static void	openb(Dstate*, Block**, int);
 static Block*	digestb(Dstate*, Block*, int);
 static void	checkdigestb(Dstate*, Block*);
 static void	freesecret(OneWay*);
@@ -555,7 +555,7 @@ sslbread(Chan *c, long n, ulong offset)
 			s.s->processed->rp += s.s->diglen;
 			break;
 		case Saead:
-			s.s->processed = openb(s.s, s.s->processed, len);
+			openb(s.s, &s.s->processed, len);
 			break;
 		}
 		s.s->in.mid++;
@@ -1099,10 +1099,17 @@ sealb(Dstate *s, Block *b)
 	return b;
 }
 
-/* open a record of len bytes, its ciphertext and tag */
-static Block*
-openb(Dstate *s, Block *b, int len)
+/*
+ * Open a record of len bytes, its ciphertext and tag, in place.  The
+ * list is the conversation's, and is kept its as it changes: pullupblock
+ * frees the blocks it joins, and a record refused after that left the
+ * conversation holding them, to be freed again when it was hung up.  Any
+ * record that came in pieces and did not verify did it.
+ */
+static void
+openb(Dstate *s, Block **l, int len)
 {
+	Block *b;
 	OneWay *w;
 	uchar hdr[2];
 	int n;
@@ -1110,7 +1117,9 @@ openb(Dstate *s, Block *b, int len)
 	w = &s->in;
 	if(len < Gcmtaglen)
 		error("ssl message too short");
-	b = pullupblock(b, len);
+	if(*l != nil)
+		*l = pullupblock(*l, len);
+	b = *l;
 	if(b == nil)
 		error("ssl message too short");
 	n = len - Gcmtaglen;
@@ -1120,7 +1129,6 @@ openb(Dstate *s, Block *b, int len)
 	if(aesgcm_decrypt(b->rp, n, hdr, 2, b->rp + n, w->state) < 0)
 		error("bad digest");
 	b->wp = b->rp + n;
-	return b;
 }
 
 /*

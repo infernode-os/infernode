@@ -998,6 +998,8 @@ dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
 dis/tests/pgrp_race_test.dis
 dis/tests/prog_owner_test.dis
+dis/tests/prog_user_test.dis
+dis/tests/listen_caller.dis
 dis/tests/png_hostile_test.dis
 dis/tests/devaudio_read_test.dis
 dis/tests/devfs_longpath_test.dis

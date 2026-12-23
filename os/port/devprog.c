@@ -474,6 +474,20 @@ progopen(Chan *c, int omode)
 	return c;
 }
 
+/* Does p's group hold a Prog of another user than p's? */
+static int
+grpothers(Prog *p)
+{
+	Prog *f;
+	char *user;
+
+	user = ((Osenv*)p->osenv)->user;
+	for(f = p->group->head; f != nil; f = f->grpnext)
+		if(strcmp(((Osenv*)f->osenv)->user, user) != 0)
+			return 1;
+	return 0;
+}
+
 static int
 progwstat(Chan *c, uchar *db, int n)
 {
@@ -503,8 +517,22 @@ progwstat(Chan *c, uchar *db, int n)
 		prelease();
 		error(Eshortstat);
 	}
-	if(d.mode != ~0UL)
+	if(d.mode != ~0UL){
+		/*
+		 * The mode is the name space's: that of every Prog sharing
+		 * it, whoever they are.  The host owner sets it; anyone
+		 * else may only take permissions away.  A Prog that had
+		 * become its caller in the name space of the listener that
+		 * took the call (listen(1)) gave its own ctl mode 0666, and
+		 * then opened the ctl of every Prog of the host owner's
+		 * there, and killed them.
+		 */
+		if(strcmp(u, eve) != 0 && (d.mode & 0777 & ~o->pgrp->progmode) != 0){
+			prelease();
+			error(Eperm);
+		}
 		o->pgrp->progmode = d.mode&0777;
+	}
 	prelease();
 	return n;
 }
@@ -1372,11 +1400,19 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 		}
 		ct = lookupcmd(cb, progcmd, nelem(progcmd));
 		switch(ct->index){
+		/*
+		 * A group, or a tree of them, is whoever was started in
+		 * it, and a Prog may have become another user since.  The
+		 * host owner kills all of it; anyone else, who has this
+		 * ctl because the Prog is theirs (or by the mode the host
+		 * owner gave), kills the Progs of that Prog's user and
+		 * leaves the others (killsome, dis.c).
+		 */
 		case CMkillgrp:
-			killgrp(p, "killed");
+			killgrp(p, "killed", !iseve());
 			break;
 		case CMkilltree:
-			killgrptree(p, "killed");
+			killgrptree(p, "killed", !iseve());
 			break;
 		case CMkill:
 			killprog(p, "killed");
@@ -1386,6 +1422,13 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 			break;
 		case CMexceptions:
 			if(p->group->id != p->pid)
+				error(Eperm);
+			/*
+			 * With either mode set an exception in one Prog of
+			 * the group ends the others: not another user's, by
+			 * a user who is not the host owner.
+			 */
+			if(!iseve() && grpothers(p))
 				error(Eperm);
 			if(strcmp(cb->f[1], "propagate") == 0)
 				p->flags |= Ppropagate;

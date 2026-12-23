@@ -173,6 +173,8 @@ TARG=\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
 	prog_owner_test.dis\
+	prog_user_test.dis\
+	listen_caller.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\

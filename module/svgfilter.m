@@ -49,6 +49,8 @@ Svgfilter: module
 	# x0 y0 x1 y1 in user space as pixels
 	pixels:	fn(b: array of real, e: ref Env): Draw->Rect;
 	apply:	fn(src: ref Pix, f: ref Filter, e: ref Env): ref Pix;
+	# a over b, as many pixels each, mixed by a mix-blend-mode
+	blend:	fn(a, b: array of byte, mode: string): array of byte;
 
 	# a Gaussian blur in place of w by h such pixels; beyond the edges
 	# is nothing, the edge's pixels, the other side's, or a mirror

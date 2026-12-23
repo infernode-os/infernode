@@ -138,6 +138,7 @@ newengine(disp: ref Display, w, h, crop: int, outimg, url: string): string
 	if((ierr := page->init(disp)) != nil)
 		return ierr;
 	page->scale(pxscale);
+	page->set("scrollbars off");	# as headless Chromium, whose pictures these are held to
 	layout = load Layout Layout->PATH;
 	dom = load Dom Dom->PATH;
 	layout->init(disp);

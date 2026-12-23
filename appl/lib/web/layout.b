@@ -637,6 +637,11 @@ foreignpaint(root: ref Box, r: Rect): ref Image
 }
 foreignground := 0;	# paint on no canvas: what is behind shows
 
+onnothing(yes: int)
+{
+	foreignground = yes;
+}
+
 textwidth(st: ref St, s: string): real
 {
 	return face(st).width(s);
@@ -6295,6 +6300,12 @@ overflowmax(b: ref Box, ox, oy: int): (int, int)
 		return (0, 0);
 	if(b.clip && b.w == 0 && b.h == 0)
 		return (0, 0);	# hidden by line-clamp: ink overflow at most (line-clamp-021)
+	if(b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip && b.st.clipmargin > 0 && b.st.clipbox == Style->CBpadding && b.orth == nil && b.st.tfs == nil) {
+		# what overflow-clip-margin lets out (Overflow 3 §3.2)
+		(dx, dy) := descmax(b, x, y, mx, my);
+		m := b.st.clipmargin;
+		return (max(mx, min(dx, mx - b.br + m)), max(my, min(dy, my - b.bb + m)));
+	}
 	if(isscroller(b) || b.clip || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip || !inkreach && b.st.contain & Style->CTlayout)
 		return (mx, my);	# (layout containment's overflow is ink's: contain-layout-ink-overflow-013)
 	if(b.orth != nil) {
@@ -6886,6 +6897,13 @@ snapall(b: ref Box)
 		snapall(b.orth);
 }
 
+swapside(a: int): int
+{
+	if(a == 1 || a == 2)
+		return 3 - a;
+	return a;
+}
+
 scrollmargins(b: ref Box): (int, int, int, int)
 {
 	if(b == nil || b.st == nil || (a := b.st.smargin) == nil)
@@ -6939,6 +6957,20 @@ snapamong(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int
 	return scrollto(b, x, y);
 }
 
+snapview(root: ref Box, x, y, w, h: int): (int, int)
+{
+	if(root == nil || root.st == nil || (ty := root.st.snaptype) == 0 || root.orth != nil)
+		return (x, y);
+	l: list of ref Snaparea;
+	for(i := 0; i < len root.kids; i++)
+		l = snapwalk(root.kids[i], root, root.x, root.y, l);
+	if(l == nil)
+		return (x, y);
+	setdoc(root);
+	(pw, nil) := width(root);
+	return snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), 0, max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0);
+}
+
 # the offsets a scroller goes between: with mandatory snapping, its
 # first and last snap positions (scroll-buttons-disabled-snapping)
 scrollends(b: ref Box): (int, int, int, int)
@@ -6973,12 +7005,48 @@ snappos(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int)
 	(sx, sy) := (ty & Style->SNx, ty & Style->SNy);
 	if(b.st.xposed && vert(b.st.wmode))
 		(sx, sy) = (sy, sx);
-	sx |= ty & Style->SNinline;
-	sy |= ty & Style->SNblock;
-	if(sy)
-		y = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ty & Style->SNmandatory, 0);
+	m := ty & Style->SNmandatory;
 	if(sx)
-		x = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, ty & Style->SNmandatory, b.st.dirrtl);
+		m |= Style->SNx;
+	if(sy)
+		m |= Style->SNy;
+	return snapwithin(areas, m | ty & (Style->SNinline | Style->SNblock), x, y, dx, dy, cw, ch, (pt, pr, pb, pl), xlo, xhi, ylo, yhi, b.st.dirrtl, ry && b.kind != Kflex);
+}
+
+# x and y brought to snap positions of the areas in a scrollport cw by
+# ch with those paddings; rx, ry: the axis starts at the far end
+snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (int, int, int, int), xlo, xhi, ylo, yhi, rx, ry: int): (int, int)
+{
+	(pt, pr, pb, pl) := pads;
+	sx := ty & (Style->SNx | Style->SNinline);
+	sy := ty & (Style->SNy | Style->SNblock);
+	if(sx && sy && ty & Style->SNmandatory && dx == 0 && dy == 0) {
+		# nothing to snap to in view along either axis: both go to the
+		# area nearest (scroll-snap-initial-layout-000)
+		near: ref Snaparea;
+		nd := -1;
+		view := Rect((x + pl, y + pt), (x + cw - pr, y + ch - pb));
+		for(l := areas; l != nil; l = tl l) {
+			a := hd l;
+			ax := max(0, max(a.r.min.x - view.max.x + 1, view.min.x - a.r.max.x + 1));
+			ay := max(0, max(a.r.min.y - view.max.y + 1, view.min.y - a.r.max.y + 1));
+			if(ax == 0 && a.align & 3 || ay == 0 && a.align >> 2 & 3) {
+				near = nil;
+				break;
+			}
+			if(nd < 0 || ax + ay < nd)
+				(near, nd) = (a, ax + ay);
+		}
+		if(near != nil && near.align & 3 && near.align >> 2 & 3) {
+			one := near :: nil;
+			return (snapaxis(one, 0, x, 0, pl, cw - pl - pr, xlo, xhi, near.r.min.y, near.r.max.y, 1, rx),
+				snapaxis(one, 1, y, 0, pt, ch - pt - pb, ylo, yhi, near.r.min.x, near.r.max.x, 1, ry));
+		}
+	}
+	if(sy)
+		y = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ty & Style->SNmandatory, ry);
+	if(sx)
+		x = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, ty & Style->SNmandatory, rx);
 	return (x, y);
 }
 
@@ -6996,8 +7064,9 @@ snapaxis(l: list of ref Snaparea, down, at, way, pad, size, lo, hi, c0, c1, must
 		if(down) {
 			(p0, p1, q0, q1) = (q0, q1, p0, p1);
 			al = a.align & 3;
-		} else if(rtl && (al == 1 || al == 2))
-			al = 3 - al;
+		}
+		if(rtl)	# (the axis runs the other way in this frame)
+			al = swapside(al);
 		if(al == 0 || q1 <= c0 || q0 >= c1)
 			continue;
 		p := p0 - pad;
@@ -7053,7 +7122,8 @@ snapwalk(k, b: ref Box, x, y: int, l: list of ref Snaparea): list of ref Snapare
 			r = (hd incols(k, r.addpt(o), b.parent)).subpt(o);
 		}
 		(mt, mr, mb, ml) := scrollmargins(k);
-		l = ref Snaparea(k.st.snapalign, Rect((r.min.x - ml, r.min.y - mt), (r.max.x + mr, r.max.y + mb))) :: l;
+		r = Rect((r.min.x - ml, r.min.y - mt), (r.max.x + mr, r.max.y + mb));
+		l = ref Snaparea(k.st.snapalign, r) :: l;
 	}
 	if(isscroller(k))
 		return l;
@@ -32354,8 +32424,13 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	}
 	dst.clipr = clip;
 	painted = root;
+	barq = nil;
+	rootblends = 0;
 	if(mixes)
 		markgroups(root, nil);
+	group: ref Image;
+	if(rootblends && !visible(bg) && bgbox.st.bg == nil)
+		group = display.newimage(clip, Draw->RGBA32, 0, Draw->Transparent);
 	# fixed boxes inside a stacking context below the root are its
 	# layers, not the root's, though the root is their containing block
 	rootorg = origin.add(Point(root.x, root.y));
@@ -32370,7 +32445,11 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	claimfixed(root, root);
 	stickscroll(scrolled.x, scrolled.y);
 	{
-		paintctx(dst, root, origin, clip, bgbox);
+		if(group != nil) {
+			paintctx(group, root, origin, clip, bgbox);
+			dst.draw(clip, group, nil, clip.min);
+		} else
+			paintctx(dst, root, origin, clip, bgbox);
 	} exception e {
 	"*" =>
 		unstick();
@@ -32392,6 +32471,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	claimed = nil;
 	claimedabs = nil;
 	cbclips = nil;
+	barq = nil;
 	painted = nil;
 	dst.clipr = oclip;
 }
@@ -32648,6 +32728,9 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		layers = sortlayers(collectlayers(b, r.min, noclip, nil));
 	(ooq, ood) := (outq, outdefer);
 	(outq, outdefer) = (nil, 1);
+	obq := barq;
+	if(ctx)
+		barq = nil;
 	if(st.visibility == Style->Vvisible && rectok(clip)) {
 		# its own background and borders within what clips it too
 		# (an overflow-clipping ancestor, its clip property)
@@ -32699,6 +32782,10 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			paintlayer(dst, roundedby(hd l, b, r), layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
 			paintcut = cut;
 		}
+	if(hasbars(st))
+		barq = (dst, b, r, intersect(clip, cut)) :: barq;
+	if(ctx)
+		drawbars(obq);
 	paintoutline(dst, b, r, intersect(clip, cut));
 	paintcut = ocut;
 	ctxclip = octx;
@@ -32773,9 +32860,12 @@ paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 	img := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return paintlayer1(dst, ly, clip, canvasbg);
-	if(behinds && seesbehind(ly.box))
+	if(behinds && seesbehind(ly.box) || mixes && mixesin(ly.box))
 		img.draw(lr, dst, nil, lr.min);
+	obq := barq;
+	barq = nil;
 	paintlayer1(img, ly, clip, canvasbg);
+	drawbars(obq);
 	for(l := ly.rc; l != nil; l = tl l) {
 		(rb, rr) := hd l;
 		if(tl l == nil) {
@@ -32874,9 +32964,12 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 		layer := display.newimage(inner, Draw->RGBA32, 0, Draw->Transparent);
 		if(layer != nil) {
 			layer.clipr = inner;
-			if(behinds && holdsbehind(b))	# (what a backdrop-filter in it sees)
+			if(behinds && holdsbehind(b) || mixes && holdsblend(b))	# (what a backdrop-filter in it sees, or blends with)
 				layer.draw(inner, dst, nil, inner.min);
+			obq := barq;
+			barq = nil;
 			paintcontent(layer, b, r, inner, canvasbg);
+			drawbars(obq);
 			roundeddraw(dst, inner, layer, inner.min, roundpath(b, r));
 			return;
 		}
@@ -33149,6 +33242,23 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	}
 	drawplanes(dst, array[] of {ref Plane(img, m)}, clip);
+}
+
+# whether something in b blends with what is under b
+holdsblend(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(b.kids[i].kind != Ktext && mixesin(b.kids[i]))
+			return 1;
+	for(l := b.pos; l != nil; l = tl l)
+		if(mixesin(hd l))
+			return 1;
+	return 0;
+}
+
+mixesin(b: ref Box): int
+{
+	return b.st.blend != 0 || !isctx(b) && holdsblend(b);
 }
 
 holdsbehind(b: ref Box): int
@@ -34821,15 +34931,136 @@ paintflow2(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 outq: list of (ref Image, ref Box, list of Rect, Rect);	# the outlines a stacking context paints last
 outdefer := 0;
 
+# the scrollbars of the scrollers in a stacking context, over all of
+# their content: the positioned boxes in it too, which are layers of
+# the context's
+barq: list of (ref Image, ref Box, Rect, Rect);
+
+hasbars(st: ref St): int
+{
+	return (st.sbcolor != nil || st.sbwidth == 1) && st.sbwidth != 2 && !textmask;
+}
+
+drawbars(outer: list of (ref Image, ref Box, Rect, Rect))
+{
+	q: list of (ref Image, ref Box, Rect, Rect);
+	for(; barq != nil; barq = tl barq)
+		q = hd barq :: q;
+	barq = outer;
+	for(; q != nil; q = tl q) {
+		(dst, b, r, clip) := hd q;
+		paintscrollbars(dst, b, r, clip);
+	}
+}
+
 flowoutline(dst: ref Image, b: ref Box, r, clip: Rect)
 {
 	st := b.st;
+	if(hasbars(st))
+		barq = (dst, b, r, intersect(clip, dst.clipr)) :: barq;
 	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone)
 		return;
 	if(outdefer)
 		outq = (dst, b, focusof(b, r), clip) :: outq;
 	else
 		paintoutline(dst, b, r, clip);
+}
+
+# The scrollbars of a scroller whose page styles them (Scrollbars 1),
+# over its content, which gives them no room: how far it is scrolled,
+# in the colour asked for.  Others have none: the wheel scrolls them.
+paintscrollbars(dst: ref Image, b: ref Box, r, clip: Rect)
+{
+	st := b.st;
+	if(b.shell != nil || b == painted || b.kind == Kinline || st.visibility != Style->Vvisible || !isscroller(b) && (b.orth == nil || !isscroller(b.orth)))
+		return;	# (a turned flow's are its shell's, which is not turned; the root's, viewbars')
+	(sx, sy, cw, ch, sw, sh) := scrollof(b);
+	# whether an axis runs back from its origin, at its far end
+	in := b;
+	if(b.orth != nil)
+		in = b.orth;
+	(rx, ry) := scrollrev(in);
+	if(b.orth != nil)
+		if(clockwise(in))
+			(rx, ry) = (!ry, rx);
+		else
+			(rx, ry) = (ry, !rx);
+	bars(dst, st, Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb)), clip, sx, sy, cw, ch, sw, sh, st.overflowx, st.overflowy, rx, ry);
+}
+
+viewbars(root: ref Box, c: ref Style->Computed, dst: ref Image, at: Point)
+{
+	st := root.st;
+	if(st.sbcolor == nil && st.sbwidth != 1 || st.sbwidth == 2)
+		return;
+	(ox, oy) := (st.overflowx, st.overflowy);
+	if(ox == Style->Ovisible && oy == Style->Ovisible && (bd := canvasbody(root)) != nil && domfirstbody(bd.node) && c != nil && bd.node < len c.st && c.st[bd.node] != nil)
+		(ox, oy) = (c.st[bd.node].overflowx, c.st[bd.node].overflowy);	# (bodyoverflow took it off its box)
+	if(ox == Style->Ovisible)
+		ox = Style->Oauto;
+	if(oy == Style->Ovisible)
+		oy = Style->Oauto;
+	(w, h) := (dst.r.dx(), dst.r.dy());
+	(pw, nil) := width(root);
+	bars(dst, st, dst.r, dst.r, at.x, at.y, w, h, max(w, pw), max(h, height(root)), ox, oy, 0, 0);
+}
+
+# the scrollbars of a scrollport, in, scrolled to sx, sy of what is sw
+# by sh, cw by ch of it showing: a track where there is one to scroll
+# or always is (overflow: scroll), and how far it is
+bars(dst: ref Image, st: ref St, in, clip: Rect, sx, sy, cw, ch, sw, sh, ox, oy, rx, ry: int)
+{
+	c := int 16r00000080;
+	t := int 16r00000018;
+	if(st.dark)
+		(c, t) = (int 16rFFFFFF80, int 16rFFFFFF18);
+	if(st.sbcolor != nil) {
+		if((c = st.sbcolor[0]) == Style->Ccurrent)
+			c = st.color;
+		if((t = st.sbcolor[1]) == Style->Ccurrent)
+			t = st.color;
+	}
+	z := st.zoom;
+	if(layenv != nil && layenv.dpr > 0.0)
+		z *= layenv.dpr;
+	w := max(3, int (8.0 * z));
+	if(st.sbwidth == 1)
+		w = max(2, int (5.0 * z));
+	least := max(w, int (20.0 * z));
+	x := in.max.x - w;
+	if(st.dirrtl && st.wmode == Style->WMhtb)
+		x = in.min.x;
+	if(oy == Style->Oscroll || sh > ch && userscroll(oy))
+		bar(dst, Rect((x, in.min.y), (x + w, in.max.y)), clip, t);
+	if(ox == Style->Oscroll || sw > cw && userscroll(ox))
+		bar(dst, Rect((in.min.x, in.max.y - w), (in.max.x, in.max.y)), clip, t);
+	if(sh > ch && ch > least && userscroll(oy)) {
+		l := max(least, int (real ch * real ch / real sh));
+		y := in.min.y + int (real max(sy, -sy) * real (ch - l) / real (sh - ch));
+		if(sy < 0 || ry)
+			y = in.max.y - l - (y - in.min.y);
+		bar(dst, Rect((x, y), (x + w, y + l)), clip, c);
+	}
+	if(sw > cw && cw > least && userscroll(ox)) {
+		l := max(least, int (real cw * real cw / real sw));
+		x = in.min.x + int (real max(sx, -sx) * real (cw - l) / real (sw - cw));
+		if(sx < 0 || rx)
+			x = in.max.x - l - (x - in.min.x);
+		bar(dst, Rect((x, in.max.y - w), (x + l, in.max.y)), clip, c);
+	}
+}
+
+bar(dst: ref Image, r, clip: Rect, c: int)
+{
+	r = intersect(r, clip);
+	if(visible(c) && rectok(r))
+		dst.draw(r, colorimg(c), nil, (0, 0));
+}
+
+# whether an axis has a scrollbar a person may use
+userscroll(o: int): int
+{
+	return o == Style->Oauto || o == Style->Oscroll;
 }
 
 # could b's content paint outside its box?
@@ -36403,10 +36634,14 @@ blendedbackground(dst: ref Image, b: ref Box, r: Rect)
 }
 
 # The contexts something blends in are painted apart, each a group what
-# is in it is blended within (Compositing 1 §3.2); in the page's own,
-# it blends with the page.  ctx is the context b is in, nil the page's.
+# is in it is blended within (Compositing 1 §3.2); the page's own is
+# one over the canvas.  ctx is the context b is in, nil the page's.
+rootblends := 0;
+
 markgroups(b: ref Box, ctx: ref Box)
 {
+	if(b.st.blend != 0 && ctx == nil)
+		rootblends = 1;
 	if(b.st.blend != 0 && ctx != nil && !(ctx.st.ctx & Style->SCgroup)) {
 		ctx.st = ref *ctx.st;
 		ctx.st.ctx |= Style->SCgroup;
@@ -43908,6 +44143,7 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 	claimed = nil;
 	claimedabs = nil;
 	cbclips = nil;
+	barq = nil;
 	painted = nil;
 	# an anonymous box (a block around inline content, an anonymous
 	# table part) is no element: what was clicked is the element it

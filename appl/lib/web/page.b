@@ -354,7 +354,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0));
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -1169,6 +1169,11 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 # clicking inside it.  Frames nest to FRAMEDEPTH, and a page does not
 # frame itself.
 
+blendnames := array[] of {
+	"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+	"hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
+};
+
 FRAMEDEPTH: con 3;
 framedepth := 0;
 framing: list of string;	# the URLs of the pages being framed, innermost first
@@ -1229,13 +1234,20 @@ loadframes1(p: ref Pg): int
 			p.errors = url + ": " + ferr :: p.errors;
 		framing = tl framing;
 		framedepth--;
-		img := display.newimage(Rect((0, 0), (w, h)), Draw->RGB24, 0, Draw->White);
+		# on no canvas, the page behind it showing, unless their colour
+		# schemes differ (Color Adjustment 1 §2.4)
+		img: ref Image;
+		if(sub != nil && sub.root != nil && sub.root.st != nil && b.st != nil && sub.root.st.dark == b.st.dark) {
+			img = display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+			sub.inframe = 1;
+		} else
+			img = display.newimage(Rect((0, 0), (w, h)), Draw->RGB24, 0, Draw->White);
 		if(img == nil) {
 			closeframe(sub);
 			continue;
 		}
 		if(sub != nil)
-			sub.paint(img, Point(0, 0));
+			sub.paint(img, Point(0, framescroll(sub, url, h)));
 		b.img = img;
 		b.iw = w;
 		b.ih = h;
@@ -1245,6 +1257,26 @@ loadframes1(p: ref Pg): int
 		closeframe(sub);
 	}
 	return resize;
+}
+
+# how far down a frame's page is scrolled to what its URL's #fragment names
+framescroll(sub: ref Pg, url: string, h: int): int
+{
+	f := url[len unfrag(url):];
+	if(len f < 2)
+		return 0;
+	y := 0;
+	{
+		y = sub.target(f[1:]);
+	} exception {
+	"*" =>
+		;
+	}
+	if((m := sub.pageheight() - h) < y)
+		y = m;
+	if(y < 0)
+		return 0;
+	return y;
 }
 
 # A frame's page is a picture in its box once painted, and is closed as
@@ -1774,7 +1806,12 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 		drawn: list of (ref Box, ref Image);
 		if(p.sel != nil)
 			drawn = svgselect(p);
+		layout->onnothing(p.inframe);
 		layout->paint(p.root, dst, dst.r.min.sub(scroll), dst.r);
+		layout->onnothing(0);
+		if(p.root != nil && p.doc != nil && p.root.node == p.doc.root() && dst.r.dx() == p.width && dst.r.dy() == p.height)
+			if(setting("scrollbars") == "on")
+				layout->viewbars(p.root, p.computed, dst, scroll);
 		for(; drawn != nil; drawn = tl drawn)
 			(hd drawn).t0.img = (hd drawn).t1;
 		if(ck == 2)
@@ -1783,6 +1820,7 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 			layout->setsel(nil, nil, nil);
 	} exception e {
 	"*" =>
+		layout->onnothing(0);
 		punlock();
 		raise e;
 	}
@@ -3760,7 +3798,7 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	}
 	for(pl := st.svgp; pl != nil; pl = tl pl)
 		css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
-	s += " style=\"" + xmlesc(css + ";filter:none") + "\"";	# (its own filter is its box's)
+	s += " style=\"" + xmlesc(css + ";filter:none;background-color:transparent") + "\"";	# (its own filter and background are its box's)
 	if(!vb && ex == 0 && ey == 0) {
 		# without a viewBox the drawing keeps its own units
 		ow := d.attr(n, "width");
@@ -4380,6 +4418,10 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				if(st.filter[fi].op == Style->Fshadow && st.filter[fi].u != nil)
 					s += " data-taint=\"1\"";
 		}
+		if(st != nil && pst != nil && st.blend != 0)
+			css += ";mix-blend-mode:" + blendnames[st.blend];
+		if(st != nil && pst != nil && st.ctx & Style->SCisolate)
+			css += ";isolation:isolate";
 		if(masktype != "")
 			css += ";mask-type:" + masktype;
 		if(css != nil)
@@ -6610,6 +6652,7 @@ settings0()
 		ref Setting("fonts", array[] of {"web", "system"}, "web"),
 		ref Setting("effects", array[] of {"on", "off"}, "on"),
 		ref Setting("scripts", array[] of {"on", "off"}, "off"),
+		ref Setting("scrollbars", array[] of {"on", "off"}, "on"),
 	};
 }
 

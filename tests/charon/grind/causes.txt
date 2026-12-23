@@ -294,3 +294,12 @@ css/css-anchor-position/position-try-tree-scoped-pseudo.html	feature: anchor nam
 css/css-anchor-position/transform-006.html	bug: a transform on a box cut by columns, taken piece by piece
 css/css-content/quotes-first-letter-	conflict: ::first-letter takes the letter after a generated quote, as CSS 2's first-letter-quote tests have it; Chromium does not
 css/css-conditional/container-queries/inline-size-bfc-floats.html	bug: a container beside floats, tried at each width
+css/compositing/background-blending/background-blend-mode-plus-lighter.html	conflict: background-blend-mode takes no plus-lighter (Chromium agrees)
+css/compositing/mix-blend-mode/mix-blend-mode-video.html	feature: no video decoder
+css/css-animations/animation-delay-009.html	feature: animation events: a page's animations are drawn at one moment
+css/css-animations/animation-delay-010.html	feature: animation events: a page's animations are drawn at one moment
+css/css-animations/animation-delay-011.html	feature: animation events: a page's animations are drawn at one moment
+css/css-animations/translation-animation-subpixel-offset.html	subpixel: a translation by part of a pixel
+css/css-transitions/pseudo-element-transform.html	feature: a script's animation of a pseudo-element
+css/css-scroll-snap/scroll-target-align-001.html	bug: a scroll target's snap position (Chromium fails it too)
+css/css-scroll-snap/scroll-target-align-002.html	bug: a scroll target's snap position (Chromium fails it too)

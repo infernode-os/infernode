@@ -246,6 +246,17 @@ layer (opacity). Painting the viewport is a walk over the list, clipped to
 the dirty rectangle; scrolling repaints from the list without relayout.
 The same list serves hit testing in reverse.
 
+Scrollbars are drawn over the content and take no room. One is drawn only
+where a page's author gives it a style (`scrollbar-color`, or
+`scrollbar-width: thin`): the scroller's own (`paintscrollbars`), kept until
+its stacking context has been painted so that the positioned boxes in it are
+under it (`barq`), and the window's (`viewbars`).
+
+When something in the root's stacking context blends (`mix-blend-mode`) the
+context is painted apart and then put on the canvas (`rootblends`). A frame's
+page is painted on nothing (`onnothing`), so that the page around it shows
+where it has no background, unless their colour schemes differ.
+
 ### Fonts
 
 Text is drawn from TrueType outlines through `outlinefont`, which fills

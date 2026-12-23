@@ -237,6 +237,11 @@ Layout: module
 
 	build:	fn(d: ref Dom->Doc, c: ref Style->Computed): ref Box;
 	lay:	fn(root: ref Box, width, height: int);
+	# paint draws no canvas: what is behind shows (a frame's document)
+	onnothing:	fn(yes: int);
+	# the window's scrollbars, if root's style is given them: the page
+	# scrolled to at in dst, which is all of the window
+	viewbars:	fn(root: ref Box, c: ref Style->Computed, dst: ref Draw->Image, at: Draw->Point);
 	paint:	fn(root: ref Box, dst: ref Draw->Image, origin: Draw->Point, clip: Draw->Rect);
 	height:	fn(root: ref Box): int;		# the page's height, for scrolling
 	width:	fn(root: ref Box): (int, int);	# how far it reaches across, and whether the user may scroll there (overflow-x: hidden on the root: only its scripts)
@@ -280,6 +285,7 @@ Layout: module
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled
 	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
+	snapview:	fn(root: ref Box, x, y, w, h: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest
 	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
 	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same

@@ -5551,6 +5551,7 @@ hscroll(id, x, y: int)
 		px = w - r.s.width;
 	if(px < 0)
 		px = 0;
+	(px, py) = layout->snapview(r.pg.root, px, py, r.s.width, r.s.height);
 	if(py == r.s.scroll && px == r.s.scrollx)
 		return;
 	r.s.scroll = py;

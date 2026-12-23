@@ -1495,6 +1495,16 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return colour(st, st.accent);
 	"caret-color" =>	return colour(st, st.caret);
+	"scrollbar-width" =>
+		case st.sbwidth {
+		1 =>	return "thin";
+		2 =>	return "none";
+		}
+		return "auto";
+	"scrollbar-color" =>
+		if(st.sbcolor == nil)
+			return "auto";
+		return colour(st, st.sbcolor[0]) + " " + colour(st, st.sbcolor[1]);
 	"caret-shape" =>
 		case st.caretshape {
 		1 =>	return "bar";
@@ -1804,7 +1814,7 @@ longhands := array[] of {
 	"row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-style",
 	"row-rule-visibility-items", "row-rule-width", "rule-overlap", "scroll-margin-bottom", "scroll-margin-left", "scroll-margin-right", "scroll-margin-top",
 	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
-	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
+	"scroll-snap-type", "scrollbar-color", "scrollbar-width", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
 	"initial-letter", "ruby-align", "ruby-position", "text-box-edge", "text-box-trim", "text-decoration-skip-ink", "text-decoration-thickness", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style", "text-underline-offset", "text-underline-position",
 	"text-combine-upright", "text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",

@@ -49,6 +49,7 @@ Page: module
 		hls:	list of (string, array of (int, int, int));	# its scripts' highlights, the lowest first
 		tts:	array of (int, int, int);	# the text its URL's text fragments name
 		caret:	(int, int);	# where its scripts have the caret, in what is edited: (text node or element, offset); 0 none
+		inframe:	int;	# it is a frame's: painted on no canvas of its own
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -84,6 +85,7 @@ Page: module
 	#				and file: images, which cost no fetch, always do
 	#	fonts web | system	system: no @font-face fonts are fetched
 	#	effects on | off	off: no shadows or filters are drawn
+	#	scrollbars on | off	off: the window has no scroll bar drawn in it, whatever its page says of one (a picture of a page)
 	#	scripts on | off	on: a page's scripts run, each page's in a
 	#				realm confined to the network (Browser; jsdom.m)
 	# The user's settings file holds the same lines.  It is read when

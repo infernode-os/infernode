@@ -494,6 +494,8 @@ Style: module
 		tryf:	list of array of ref Css->Tok;	# position-try-fallbacks, as given
 		tries:	cyclic array of ref St;	# its style with each of those that there is: the insets, margins, sizes, alignments, position-anchor and position-area of it count
 		cqkinds:	int;	# container-type besides a size's: 2 scroll-state, 4 anchored
+		sbcolor:	array of int;	# scrollbar-color (inherited): the thumb's and the track's; nil for auto
+		sbwidth:	int;	# scrollbar-width: 0 auto, 1 thin, 2 none
 	};
 
 	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility

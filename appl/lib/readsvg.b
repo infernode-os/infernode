@@ -176,6 +176,7 @@ Idref: adt {
 refdepth := 0;
 MAXREFDEPTH: con 8;
 clipping := 0;		# drawing a clip path: geometry alone, filled white
+noblendnext := 0;	# the next element is drawn into a layer to be blended
 nofilternext := 0;	# the next element is drawn into a layer to be filtered
 noclipnext := 0;	# the next element is drawn into a layer its clip or mask is applied to: not again
 
@@ -1199,6 +1200,31 @@ filterprop(attrs: Attributes): string
 	return v;
 }
 
+# the mix-blend-mode an element is drawn with, "normal" for a group of
+# its own (isolation), nil for neither
+blendprop(attrs: Attributes): string
+{
+	st := attrs.get("style");
+	v := attrs.get("mix-blend-mode");
+	i := attrs.get("isolation");
+	if(st != nil) {
+		if((sv := extract_style_prop(st, "mix-blend-mode")) != nil)
+			v = sv;
+		if((sv = extract_style_prop(st, "isolation")) != nil)
+			i = sv;
+	}
+	v = lower(trim(v));
+	case v {
+	"multiply" or "screen" or "overlay" or "darken" or "lighten" or "color-dodge" or "color-burn" or
+	"hard-light" or "soft-light" or "difference" or "exclusion" or
+	"hue" or "saturation" or "color" or "luminosity" or "plus-lighter" =>
+		return v;
+	}
+	if(lower(trim(i)) == "isolate")
+		return "normal";
+	return nil;
+}
+
 # the functions of a filter property, each its name and what is in its
 # parentheses; nil if it is not a list of functions
 functions(v: string): list of (string, string)
@@ -1708,6 +1734,43 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 	if(xf_str != nil) {
 		local_xf := parse_transform(xf_str);
 		xform = matrix_multiply(parent_xform, local_xf);
+	}
+
+	# a blend mode, or a group its children blend within: drawn into a
+	# layer of its own and mixed with what is there (Compositing 1 §3)
+	if(noblendnext)
+		noblendnext = 0;
+	else if(!clipping && refdepth < MAXREFDEPTH && paints(name) && (bm := blendprop(sheetattrs(name, attrs))) != nil && loadfilters()) {
+		r := canvas.img.r;
+		layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+		if(layer != nil) {
+			saved := canvas.img;
+			canvas.img = layer;
+			noblendnext = 1;
+			{
+				render_element(parser, canvas, name, attrs, parent_xform, parent_style);
+			} exception {
+			"*" =>
+				;
+			}
+			(noblendnext, noclipnext, nofilternext, ownopacity) = (0, 0, 0, 0);
+			canvas.img = saved;
+			if(bm == "normal")
+				saved.draw(r, layer, nil, r.min);
+			else {
+				n := 4 * r.dx() * r.dy();
+				(a, b) := (array[n] of byte, array[n] of byte);
+				under := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+				if(under == nil)
+					return;
+				under.draw(r, saved, nil, r.min);
+				if(layer.readpixels(r, a) != n || under.readpixels(r, b) != n)
+					return;
+				under.writepixels(r, svgfilter->blend(a, b, bm));
+				saved.drawop(r, under, nil, r.min, Draw->S);
+			}
+			return;
+		}
 	}
 
 	# a clip path or a mask: the element drawn into a layer of its own,

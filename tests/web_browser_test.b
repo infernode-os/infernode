@@ -693,6 +693,46 @@ testImageTasks(t: ref T)
 	scripts(t, "off");
 }
 
+# the colour of the page's image at x, y, in CSS pixels
+at(t: ref T, img: ref Image, x, y: int): string
+{
+	z := real img.r.dx() / real sess.width;
+	px := disp.newimage(Rect((0, 0), (1, 1)), Draw->RGB24, 0, Draw->White);
+	px.draw(px.r, img, nil, img.r.min.add(Point(int (real x * z), int (real y * z))));
+	a := array[3] of byte;
+	if(px.readpixels(px.r, a) < 0)
+		t.fatal(sys->sprint("readpixels: %r"));
+	return sys->sprint("%d %d %d", int a[2], int a[1], int a[0]);
+}
+
+# A scroller's bars are drawn where its author gives them a colour, over
+# the positioned boxes in it, and in the colour a script gives them (a
+# change of that alone was none); an element of an <svg> blends with
+# what is under it
+testBars(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "bars.html", DIR + "bars.html");
+	for(i := 0; i < 60 && !contains(rd("title"), "set"); i++)
+		sys->sleep(50);
+	sys->sleep(300);
+	fd := sys->open(MNT + "/image", Sys->OREAD);
+	if(fd == nil)
+		t.fatal(sys->sprint("open image: %r"));
+	img := disp.readimage(fd);
+	if(img == nil)
+		t.fatal(sys->sprint("read image: %r"));
+	t.assertseq(at(t, img, 96, 10), "255 0 0", "the thumb");
+	t.assertseq(at(t, img, 96, 80), "0 0 255", "its track");
+	t.assertseq(at(t, img, 50, 50), "255 255 255", "the content");
+	t.assertseq(at(t, img, 246, 10), "0 255 0", "coloured by a script");
+	t.assertseq(at(t, img, 396, 10), "255 255 255", "scrollbar-width: none");
+	t.assertseq(at(t, img, 50, 200), "255 255 0", "lighten in an svg");
+	scripts(t, "off");
+}
+
 # An <img loading=lazy> far below the view is not sent for until the
 # view comes near it: scrolled there through ctl (no window, so nothing
 # calls viewing), it is.  Both images are missing, so each sent for is
@@ -1134,6 +1174,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
 	run("ImageTasks", testImageTasks);
+	run("Bars", testBars);
 	run("Lazy", testLazy);
 	run("Select", testSelect);
 	run("Zoom", testZoom);

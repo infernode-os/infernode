@@ -945,6 +945,11 @@ blend(a, b: array of byte, mode: string): array of byte
 		over(d, a);
 		return d;
 	}
+	if(mode == "plus-lighter") {
+		for(j := 0; j < len a; j++)
+			d[j] = byte min(255.0, real a[j] + real b[j]);
+		return d;
+	}
 	s := array[3] of real;
 	t := array[3] of real;
 	q := array[3] of real;

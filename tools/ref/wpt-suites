@@ -1,8 +1,10 @@
 # The web-platform-tests directories whose reftests tools/ref/wptgate.py
 # holds Charon to (tools/ref/baseline/wpt-results.txt.gz has a line for
 # each test in them at tools/ref/wpt-commit).  Add one with its results.
+css/compositing
 css/css-align
 css/css-anchor-position
+css/css-animations
 css/css-backgrounds
 css/css-borders
 css/css-box
@@ -29,12 +31,15 @@ css/css-overflow
 css/css-position
 css/css-pseudo
 css/css-ruby
+css/css-scroll-snap
+css/css-scrollbars
 css/css-shapes
 css/css-sizing
 css/css-tables
 css/css-text
 css/css-text-decor
 css/css-transforms
+css/css-transitions
 css/css-ui
 css/css-values
 css/css-variables

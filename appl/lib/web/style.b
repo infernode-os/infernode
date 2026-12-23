@@ -973,6 +973,7 @@ Anim: adt {
 	fill:	int;	# 1 backwards, 2 forwards
 	paused:	int;	# held at its start
 	script:	int;	# a script's (its keyframes the element's own)
+	decl:	ref Decl;	# what names it
 };
 
 # @keyframes name { selector { declarations } ... }
@@ -1078,11 +1079,8 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow, xa
 				frames = (hd kl).t1;
 				break;
 			}
-		for(kl = idx.keyframes; kl != nil && frames == nil && !a.script; kl = tl kl)
-			if((hd kl).t0 == a.name) {
-				frames = (hd kl).t1;
-				break;
-			}
+		if(frames == nil && !a.script)
+			frames = keyframesof(a, idx);
 		if(frames == nil)
 			continue;
 		now := animnow;
@@ -1147,7 +1145,7 @@ Trans: adt {
 trdoc: ref Doc;
 trtab: array of list of ref Trans;
 
-transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
+transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int, xat: string): list of ref Md
 {
 	if(d != trdoc || trtab == nil) {
 		trdoc = d;
@@ -1210,8 +1208,13 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
 		}
 		if(t.dst == nil)
 			continue;
-		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0);
+		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0, nil);
 		elapsed := 1.0/60.0;
+		if(xat != nil) {	# where a script put it
+			(nw, al) := sys->tokenize(xat, " ");
+			if(nw == 2 && hd al == "transition")
+				elapsed = real hd tl al / 1000.0;
+		}
 		if(elapsed >= t.delay + t.dur) {
 			(t.src, t.dst) = (nil, nil);	# done
 			continue;
@@ -1579,6 +1582,7 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 {
 	names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok;
 	seen := 0;
+	by: ref Decl;
 	for(i := 0; i < len mds; i++) {
 		d := mds[i].decl;
 		if(!prefix(d.name, "animation") && !prefix(d.name, "-webkit-animation"))
@@ -1591,9 +1595,13 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 			continue;
 		case nm {
 		"animation" =>
+			by = d;
 			(names, durs, tfs, delays, counts, dirs, fills, plays) = animshort(v);
 			seen = 1;
-		"animation-name" =>	names = commas(v); seen = 1;
+		"animation-name" =>
+			if(!animnames(v))
+				continue;
+			(names, by, seen) = (commas(v), d, 1);
 		"animation-duration" =>	durs = commas(v);
 		"animation-timing-function" =>	tfs = commas(v);
 		"animation-delay" =>	delays = commas(v);
@@ -1605,7 +1613,66 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 	}
 	if(!seen || names == nil)
 		return nil;
-	return mkanims(names, durs, tfs, delays, counts, dirs, fills, plays);
+	r := mkanims(names, durs, tfs, delays, counts, dirs, fills, plays);
+	for(l := r; l != nil; l = tl l)
+		(hd l).decl = by;
+	return r;
+}
+
+# whether v is animation names: none of them empty, or a keyword that
+# names nothing
+animnames(v: array of ref Tok): int
+{
+	for(l := commas(v); l != nil; l = tl l) {
+		t := trim(hd l);
+		if(len t != 1 || t[0].s == "" || t[0].kind != Kident && t[0].kind != Kstring || t[0].kind == Kident && lower(t[0].s) == "default")
+			return 0;
+	}
+	return len trim(v) != 0;
+}
+
+# The @keyframes a style sheet's animation names: in the tree its
+# declaration is in, or the nearest around that (CSS Scoping 1 §3.5)
+keyframesof(a: ref Anim, idx: ref Index): list of (real, array of ref Decl)
+{
+	trees := animtrees;
+	if(trees == nil)
+		trees = idx :: nil;
+	for(l := trees; l != nil; l = tl l)	# a ::part() rule's is an outer one's
+		for(el := (hd l).parts; el != nil; el = tl el)
+			for(k := 0; k < len (hd el).decls; k++)
+				if((hd el).decls[k] == a.decl) {
+					trees = l;
+					break;
+				}
+	for(; trees != nil; trees = tl trees)
+		for(kl := (hd trees).keyframes; kl != nil; kl = tl kl)
+			if((hd kl).t0 == a.name)
+				return (hd kl).t1;
+	return nil;
+}
+
+animtrees: list of ref Index;	# the rules of the tree the element being styled is in, and of those around it; nil for the document's alone
+
+treesof(f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), didx: ref Index, n: int): list of ref Index
+{
+	if(f == nil || f.scope[n] == 1)
+		return nil;
+	r: list of ref Index;
+	t := f.scope[n];
+	for(i := 0; i < 64 && t != 1 && t != 0; i++) {
+		if((x := scopeidx(scopes, didx, t)) != nil)
+			r = x :: r;
+		h := hostof(f, t);
+		if(h == 0)
+			break;
+		t = f.scope[h];
+	}
+	r = didx :: r;
+	o: list of ref Index;
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
 }
 
 mkanims(names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok): list of ref Anim
@@ -1618,7 +1685,7 @@ mkanims(names, durs, tfs, delays, counts, dirs, fills, plays: list of array of r
 			j++;
 			continue;
 		}
-		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0);
+		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0, nil);
 		if((t := trim(nth1(durs, j))) != nil)
 			a.dur = seconds(t);
 		if((t = trim(nth1(delays, j))) != nil)
@@ -2028,6 +2095,11 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 	(x, y) := (nows(a), nows(b));
 	r: array of ref Tok;
 	case pn {
+	"display" =>	# shown all the while it is going to or from none (Display 4 §2.9)
+		if(q < 1.0 && ident(a) == "none")
+			return b;
+		if(q < 1.0 && ident(b) == "none")
+			return a;
 	"filter" or "backdrop-filter" =>
 		r = mixfilters(x, y, q);
 	"transform" =>
@@ -2303,8 +2375,38 @@ mixfn(x, y: ref Tok, q: real): ref Tok
 		else
 			k = k[0:3];
 		return ref Tok(Kfunction, f, 0.0, 0, k);
+	} else if(f == "perspective" && g == f) {
+		# as their matrices go: by 1/d, none 0 and no d under 1px
+		# (Transforms 2 §12.1)
+		(ok, u) := perspinv(x);
+		(ok1, v) := perspinv(y);
+		if(ok && ok1) {
+			w := u + (v - u) * q;
+			if(w <= 0.0)
+				return trim(css->tokenize("perspective(none)"))[0];
+			if(w > 1.0)
+				w = 1.0;
+			return trim(css->tokenize(sys->sprint("perspective(%.17gpx)", 1.0 / w)))[0];
+		}
 	}
 	return nil;
+}
+
+# 1/d of a perspective() of a length in px, or of none
+perspinv(t: ref Tok): (int, real)
+{
+	w := nows(t.kids);
+	if(len w != 1)
+		return (0, 0.0);
+	if(w[0].kind == Kident && lower(w[0].s) == "none")
+		return (1, 0.0);
+	if(w[0].kind == Knumber && w[0].n == 0.0)
+		return (1, 1.0);
+	if(w[0].kind != Kdimension || lower(w[0].s) != "px" || w[0].n < 0.0)
+		return (0, 0.0);
+	if(w[0].n < 1.0)
+		return (1, 1.0);
+	return (1, 1.0 / w[0].n);
 }
 
 # a function's arguments as x, y and z, those it does not give d
@@ -5804,7 +5906,7 @@ St.new(): ref St
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
-		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0);
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5914,6 +6016,7 @@ inherit(p: ref St): ref St
 	s.accent = p.accent;
 	s.caret = p.caret;
 	s.caretshape = p.caretshape;
+	s.sbcolor = p.sbcolor;
 	s.textfill = p.textfill;
 	s.svgfill = p.svgfill;
 	s.svgstroke = p.svgstroke;
@@ -5948,7 +6051,7 @@ isinherited(nm: string): int
 	"text-emphasis-style" or "text-emphasis-color" or "text-emphasis-position" or "tab-size" or "visibility" or "orphans" or "widows" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
-	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "caret-shape" or "-webkit-text-fill-color" or "fill" or "stroke" or
+	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "caret-shape" or "scrollbar-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
 	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "image-rendering" or "block-ellipsis" or
 	"font-size-adjust" or "math-depth" or "math-style" =>
 		return 1;
@@ -6069,6 +6172,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 			pp := p;
 			idx := s.idx;
 			sh := share;
+			animtrees = nil;
 			extra: list of ref Entry;
 			if(f != nil) {
 				pp = f.parent[n];
@@ -6091,6 +6195,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 					extra = hd sl2 :: extra;
 				for(sl2 = partrules(m, f, scopes, s.idx, n); sl2 != nil; sl2 = tl sl2)
 					extra = hd sl2 :: extra;
+				animtrees = treesof(f, scopes, s.idx, n);
 			}
 			ps: ref St;
 			if(pp != 0)
@@ -6505,6 +6610,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 					extra = hd sl2 :: extra;
 				for(sl2 = partrules(m, f, scopes, s.idx, n); sl2 != nil; sl2 = tl sl2)
 					extra = hd sl2 :: extra;
+				animtrees = treesof(f, scopes, s.idx, n);
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
 				c.colmarker[n] = nil;
@@ -6551,6 +6657,7 @@ styleagain(d: ref Doc, s: ref Styles, f: ref Dom->Flat, scopes: list of (int, re
 	pp := p;
 	idx := s.idx;
 	extra: list of ref Entry;
+	animtrees = nil;
 	if(f != nil) {
 		pp = f.parent[a];
 		if(pp != 0 && d.nodes[pp].kind != Dom->Element)
@@ -6570,6 +6677,7 @@ styleagain(d: ref Doc, s: ref Styles, f: ref Dom->Flat, scopes: list of (int, re
 			extra = hd sl2 :: extra;
 		for(sl2 = partrules(m, f, scopes, s.idx, a); sl2 != nil; sl2 = tl sl2)
 			extra = hd sl2 :: extra;
+		animtrees = treesof(f, scopes, s.idx, a);
 	}
 	ps: ref St;
 	if(pp != 0) {
@@ -6595,7 +6703,69 @@ differ(a, b: ref St): int
 		return 0;
 	if(a == nil || b == nil)
 		return 1;
-	return dump(a) != dump(b);
+	return othernums(a, b) || dump(a) != dump(b);
+}
+
+# whether a and b differ in a number or a name that dump does not show
+othernums(a, b: ref St): int
+{
+	return a.clear != b.clear || a.borderbox != b.borderbox || a.aspect != b.aspect || a.bst != b.bst || a.bsr != b.bsr ||
+		a.bsb != b.bsb || a.bsl != b.bsl || a.bct != b.bct || a.bcr != b.bcr || a.bcb != b.bcb ||
+		a.bcl != b.bcl || a.z != b.z || a.zauto != b.zauto || a.overflowx != b.overflowx || a.overflowy != b.overflowy ||
+		a.outlinew != b.outlinew || a.outlines != b.outlines || a.outlinec != b.outlinec || a.outlineoff != b.outlineoff || a.smallcaps != b.smallcaps ||
+		a.alignlast != b.alignlast || a.transform != b.transform || a.letterspacing != b.letterspacing || a.lsabs != b.lsabs || a.lspct != b.lspct ||
+		a.wordspacing != b.wordspacing || a.wsabs != b.wsabs || a.wspct != b.wspct || a.breakall != b.breakall || a.keepall != b.keepall ||
+		a.anywhere != b.anywhere || a.ellipsis != b.ellipsis || a.decoration != b.decoration || a.decorationcolor != b.decorationcolor || a.decorationstyle != b.decorationstyle ||
+		a.valign != b.valign || a.dirrtl != b.dirrtl || a.tabsize != b.tabsize || a.liststyle != b.liststyle || a.listinside != b.listinside ||
+		a.listglyph != b.listglyph || a.flexwrap != b.flexwrap || a.justifycontent != b.justifycontent || a.alignitems != b.alignitems || a.alignself != b.alignself ||
+		a.aligncontent != b.aligncontent || a.justifyitems != b.justifyitems || a.justifyself != b.justifyself || a.order != b.order || a.autoflow != b.autoflow ||
+		a.gridarea != b.gridarea || a.tablefixed != b.tablefixed || a.collapse != b.collapse || a.spacingx != b.spacingx || a.spacingy != b.spacingy ||
+		a.captionbottom != b.captionbottom || a.hideempty != b.hideempty || a.colcount != b.colcount || a.colspan != b.colspan || a.ruleover != b.ruleover ||
+		a.objectfit != b.objectfit || a.cursor != b.cursor || a.pointer != b.pointer || a.appearance != b.appearance || a.accent != b.accent ||
+		a.caret != b.caret || a.nokern != b.nokern || a.unicodebidi != b.unicodebidi || a.safe != b.safe || a.wasinline != b.wasinline ||
+		a.lanesdir != b.lanesdir || a.lanespack != b.lanespack || a.subcols != b.subcols || a.subrows != b.subrows || a.contain != b.contain ||
+		a.aspectauto != b.aspectauto || a.lbmode != b.lbmode || a.wst != b.wst || a.margintrim != b.margintrim || a.hyphens != b.hyphens ||
+		a.hyphenchar != b.hyphenchar || a.textjustify != b.textjustify || a.hangpunct != b.hangpunct || a.textautospace != b.textautospace || a.textwrap != b.textwrap ||
+		a.svgfill != b.svgfill || a.svgstroke != b.svgstroke || a.dark != b.dark || a.stretch != b.stretch || a.slant != b.slant ||
+		a.synth != b.synth || a.ctx != b.ctx || a.imgorient != b.imgorient || a.cqtype != b.cqtype || a.langover != b.langover ||
+		a.uamargin != b.uamargin || a.clamp != b.clamp || a.wbox != b.wbox || a.ellipsistext != b.ellipsistext || a.clipmargin != b.clipmargin ||
+		a.clipbox != b.clipbox || a.fskw != b.fskw || a.wstrim != b.wstrim || a.flexlines != b.flexlines || a.flexbalance != b.flexbalance ||
+		a.runin != b.runin || a.inlineli != b.inlineli || a.bellipsis != b.bellipsis || a.wrapavoid != b.wrapavoid || a.indenteach != b.indenteach ||
+		a.fsadjkind != b.fsadjkind || a.fsadj != b.fsadj || a.framesizing != b.framesizing || a.smgroup != b.smgroup || a.wmode != b.wmode ||
+		a.torient != b.torient || a.xposed != b.xposed || a.colfill != b.colfill || a.stgroup != b.stgroup || a.fitmode != b.fitmode ||
+		a.fitmethod != b.fitmethod || a.fitlimit != b.fitlimit || a.noopsz != b.noopsz || a.brkavoid != b.brkavoid || a.brkcol != b.brkcol ||
+		a.tgalign != b.tgalign || a.toplayer != b.toplayer || a.mathdepth != b.mathdepth || a.mathcompact != b.mathcompact || a.blend != b.blend ||
+		a.fontpalette != b.fontpalette || a.snaptype != b.snaptype || a.snapalign != b.snapalign || a.cvis != b.cvis || a.colsnap != b.colsnap ||
+		a.authored != b.authored || a.tform != b.tform || a.tbox != b.tbox || a.toz != b.toz || a.persp != b.persp ||
+		a.shapethresh != b.shapethresh || a.orphans != b.orphans || a.widows != b.widows || a.colwrap != b.colwrap || a.fixedin != b.fixedin ||
+		a.tcombine != b.tcombine || a.ruby != b.ruby || a.rubyp != b.rubyp || a.ilsize != b.ilsize || a.ilsink != b.ilsink ||
+		a.tbtrim != b.tbtrim || a.tbedge != b.tbedge || a.hlpair != b.hlpair || a.cset != b.cset || a.caretshape != b.caretshape ||
+		a.imgrend != b.imgrend || a.zoom != b.zoom || a.zoomown != b.zoomown || a.flog != b.flog || a.unsafe != b.unsafe ||
+		a.posanchor != b.posanchor || a.posarea != b.posarea || a.posvis != b.posvis || a.tryord != b.tryord || a.cqkinds != b.cqkinds ||
+		a.sbwidth != b.sbwidth ||
+		otherlen(a.minwidth, b.minwidth) || otherlen(a.minheight, b.minheight) || otherlen(a.maxwidth, b.maxwidth) || otherlen(a.maxheight, b.maxheight) || otherlen(a.rtl, b.rtl) ||
+		otherlen(a.rtr, b.rtr) || otherlen(a.rbr, b.rbr) || otherlen(a.rbl, b.rbl) || otherlen(a.top, b.top) || otherlen(a.right, b.right) ||
+		otherlen(a.bottom, b.bottom) || otherlen(a.left, b.left) || otherlen(a.indent, b.indent) || otherlen(a.valignlen, b.valignlen) || otherlen(a.rowgap, b.rowgap) ||
+		otherlen(a.colgap, b.colgap) || otherlen(a.colwidth, b.colwidth) || otherlen(a.tox, b.tox) || otherlen(a.toy, b.toy) || otherlen(a.tolerance, b.tolerance) ||
+		otherlen(a.cisw, b.cisw) || otherlen(a.cish, b.cish) || otherlen(a.objx, b.objx) || otherlen(a.objy, b.objy) || otherlen(a.perspx, b.perspx) ||
+		otherlen(a.perspy, b.perspy) || otherlen(a.shapemargin, b.shapemargin) || otherlen(a.colheight, b.colheight) ||
+		!samenums(a.sbcolor, b.sbcolor) || !samenums(a.smargin, b.smargin) || len a.shadows != len b.shadows || len a.bg != len b.bg ||
+		len a.filter != len b.filter || len a.tfs != len b.tfs || (a.clip == nil) != (b.clip == nil);
+}
+
+otherlen(a, b: Len): int
+{
+	return a.kind != b.kind || a.px != b.px || a.pct != b.pct;
+}
+
+samenums(a, b: array of int): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
 }
 
 # the filter of p's children: its ancestors' in its own tree, root down
@@ -7258,7 +7428,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	smd := sortmd(mds, nmd);
 	st := cascade(smd, parent, ctx);
 	xanim := d.attr(n, "\u0000animation");
-	if((idx.keyframes != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"))) != nil) {
+	if((idx.keyframes != nil || animtrees != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"))) != nil) {
 		# animations: their values above every normal declaration
 		# and below the important ones (Cascade 5 �6.1)
 		ctxs := 0;
@@ -7273,7 +7443,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		st = cascade(sortmd(mds, nmd), parent, ctx);
 		st.ctx |= ctxs;
 	}
-	if(animgiven && (tr := transdecls(smd, st, d, n)) != nil) {
+	if(animgiven && (tr := transdecls(smd, st, d, n, d.attr(n, "\u0000animat"))) != nil) {
 		for(; tr != nil; tr = tl tr) {
 			mds = hd tr :: mds;
 			nmd++;
@@ -7568,6 +7738,8 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 		k += "|" + nd.name;
 		for(l := nd.attrs; l != nil; l = tl l)
 			case (hd l).t0 {
+			"\u0000animat" or "\u0000animation" or "\u0000keyframes" =>
+				return nil;	# (its script's animations are its own)
 			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or	# (svgfontattrs)
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
@@ -14758,6 +14930,8 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 			}
 			return nil;
 		}
+		if(len limg > 1 || len lpos > 4 || len lpos > 2 && (hd rev(lpos)).kind != Kident)
+			return nil;	# (three or four values of a position are edges and offsets)
 		if(li > 0) {
 			img = comma :: img;
 			rep = comma :: rep;
@@ -17697,6 +17871,26 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		x := nows(v);
 		if(len x > 0 && x[len x - 1].kind == Kident)
 			st.cursor = lower(x[len x - 1].s);
+	"scrollbar-width" =>
+		case id {
+		"auto" => st.sbwidth = 0;
+		"thin" => st.sbwidth = 1;
+		"none" => st.sbwidth = 2;
+		* => return 0;
+		}
+	"scrollbar-color" =>
+		x := nows(v);
+		if(len x == 1 && id == "auto") {
+			st.sbcolor = nil;
+			return 1;
+		}
+		if(len x != 2)
+			return 0;
+		(ok1, c1) := color(x[0:1]);
+		(ok2, c2) := color(x[1:]);
+		if(!ok1 || !ok2)
+			return 0;
+		st.sbcolor = array[] of {c1, c2};
 	"caret-shape" =>
 		case id {
 		"auto" => st.caretshape = 0;
@@ -18734,6 +18928,8 @@ position(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 {
 	h := Len(Lpx, 0.0, 50.0, nil);
 	v := h;
+	if(len x >= 3 && x[0].kind != Kident)
+		return (0, h, v);	# (three and four values are edges and offsets)
 	hset := 0;
 	vset := 0;
 	for(k := 0; k < len x; k++) {
@@ -19150,6 +19346,8 @@ copyprop(d, s: ref St, nm: string)
 	"accent-color" => d.accent = s.accent;
 	"caret-color" => d.caret = s.caret;
 	"caret-shape" => d.caretshape = s.caretshape;
+	"scrollbar-color" => d.sbcolor = s.sbcolor;
+	"scrollbar-width" => d.sbwidth = s.sbwidth;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;
 	"fill" => d.svgfill = s.svgfill;
 	"stroke" => d.svgstroke = s.svgstroke;

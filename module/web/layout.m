@@ -106,6 +106,7 @@ Layout: module
 		kind:	int;	# Dgrid, Dflex, Dcols
 		area:	cyclic array of ref Garea;	# Dgrid: its items'
 		rows:	array of (int, int);	# and where its rows begin and end
+		still:	array of int;	# those that are no taller for what is in them
 	};
 	Dgrid, Dflex, Dcols, Dlanes, Drowlanes: con iota;	# (lanes of columns, whose rows are stacked, and of rows)
 

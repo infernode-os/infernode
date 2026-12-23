@@ -2,11 +2,11 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 22662 of 23441. Of the 779 it fails, 378 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 221 | 209 |
+| Bugs, known | 154 | 142 |
 | Not looked into yet (Chromium passes) | 46 | 46 |
 | Features Charon lacks | 163 | 103 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
@@ -26,50 +26,23 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
 - A fieldset's legend as part of its first piece (2)
   - **C** `css/css-break/fieldset-001.html`
   - **C** `css/css-break/fieldset-003.html`
-- A flex container broken between columns: what is left of it (28)
-  - **C** `css/css-break/flexbox/flex-container-fragmentation-006.html`
+- A flex container broken between columns: what is left of it (11)
   - **C** `css/css-break/flexbox/flex-container-fragmentation-007.tentative.html`
-  - **C** `css/css-break/flexbox/flex-item-content-overflow-003.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-024.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-032.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-035.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-039.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-040.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-047.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-049.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-052.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-053.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-058.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-010.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-013.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-019.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-040.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-042.tentative.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-045.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-066.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-067.html`
-  - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-013.html`
-  - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-020.html`
-  - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-023.html`
-  - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-035.html`
-  - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-050.html`
-  - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-040.html`
   - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-044.html`
-- A grid broken between columns: what is left of it (38)
-  - **C** `css/css-break/grid/grid-item-009.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-014.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-016.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-017.html`
+- A grid broken between columns: what is left of it (23)
   - **C** `css/css-break/grid/grid-item-fragmentation-020.html`
   - **C** `css/css-break/grid/grid-item-fragmentation-027.tentative.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-035.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-036.html`
-  - **C** `css/css-break/grid/grid-item-fragmentation-038.html`
   - `css/css-break/grid/grid-item-fragmentation-039.html`
-  - **C** `css/css-break/grid/grid-item-oof-005.html`
-  - **C** `css/css-break/grid/grid-item-oof-007.html`
   - **C** `css/css-break/grid/grid-item-oof-012.html`
-  - **C** `css/css-break/grid/grid-item-overflow-001.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-003.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-008.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-016.html`
@@ -77,11 +50,6 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
   - `css/css-break/grid/grid-lanes/column-grid-lanes-oof-fragmentation-012.html`
   - **C** `css/css-break/grid/grid-lanes/column-multi-lane-fragmentation-034.html`
   - **C** `css/css-break/grid/grid-lanes/column-multi-lane-fragmentation-035.html`
-  - **C** `css/css-break/grid/grid-lanes/column-multi-lane-fragmentation-036.html`
-  - **C** `css/css-break/grid/grid-lanes/column-single-lane-fragmentation-005.html`
-  - **C** `css/css-break/grid/grid-lanes/column-single-lane-fragmentation-010.html`
-  - **C** `css/css-break/grid/grid-lanes/column-single-lane-fragmentation-012.html`
-  - **C** `css/css-break/grid/grid-lanes/grid-lanes-container-fragmentation-006.html`
   - **C** `css/css-break/grid/grid-lanes/grid-lanes-container-fragmentation-007.tentative.html`
   - `css/css-break/grid/grid-lanes/grid-lanes-fragmentation-001.html`
   - `css/css-break/grid/grid-lanes/grid-lanes-fragmentation-002.html`
@@ -154,44 +122,26 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
 - Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
-- Breaking between columns: what is left of it, not yet sorted by cause (27)
+- Breaking between columns: what is left of it, not yet sorted by cause (15)
   - **C** `css/css-break/box-shadow-001.html`
   - **C** `css/css-break/class-c-breakpoint-after-float-003.html`
-  - **C** `css/css-break/clearance-parallel-flow-001.html`
   - **C** `css/css-break/clearance-parallel-flow-002.html`
   - **C** `css/css-break/float-016.html`
   - **C** `css/css-break/float-017.html`
   - **C** `css/css-break/floats-and-text-narrow-and-short-dynamic.html`
   - **C** `css/css-break/fragmented-autowidth-fc-root-beside-floats.html`
   - **C** `css/css-break/inline-skipping-fragmentainer-001.html`
-  - **C** `css/css-break/inline-with-float-001.html`
-  - **C** `css/css-break/inline-with-float-002.html`
   - **C** `css/css-break/inline-with-float-004.html`
   - **C** `css/css-break/line-after-unbreakable-float-after-padding.html`
   - **C** `css/css-break/overflow-clip-017.html`
-  - **C** `css/css-break/ruby-000.html`
-  - **C** `css/css-break/ruby-001.html`
-  - **C** `css/css-break/ruby-002.html`
   - **C** `css/css-break/ruby-003.html`
   - **C** `css/css-break/tall-content-inside-constrained-block-005.tentative.html`
   - **C** `css/css-break/tall-content-inside-constrained-block-006.tentative.html`
-  - **C** `css/css-break/tall-float-pushed-to-next-fragmentainer-001.html`
-  - **C** `css/css-break/tall-float-pushed-to-next-fragmentainer-004.html`
   - **C** `css/css-break/tall-line-in-short-fragmentainer-000.html`
-  - **C** `css/css-break/text-indent-and-wide-float.html`
-  - **C** `css/css-break/trailing-child-margin-002.html`
-  - **C** `css/css-break/widows-orphans-007.html`
-  - **C** `css/css-break/widows-orphans-017.html`
-- Cells and captions stretched as a table is broken between columns (12)
-  - **C** `css/css-break/table/break-avoidance-005.html`
+- Cells and captions stretched as a table is broken between columns (6)
   - **C** `css/css-break/table/caption-margin-005.html`
   - **C** `css/css-break/table/monolithic-overflow-006.html`
-  - **C** `css/css-break/table/oof-static-pos-percentage-height-001.html`
   - **C** `css/css-break/table/oof-static-pos-percentage-height-002.html`
-  - **C** `css/css-break/table/overflow-scroll-section.html`
-  - **C** `css/css-break/table/table-cell-expansion-002.html`
-  - **C** `css/css-break/table/table-cell-expansion-004.html`
-  - **C** `css/css-break/table/table-cell-expansion-005.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-at-boundary.tentative.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-vlr-rtl.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
@@ -199,12 +149,9 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
   - `css/css-gaps/multicol/multicol-gap-decorations-007.html`
   - **C** `css/css-gaps/multicol/multicol-gap-decorations-017.html`
   - **C** `css/css-gaps/multicol/multicol-gap-decorations-029.html`
-- Columns in columns: balancing and margins at a break (7)
-  - **C** `css/css-multicol/multicol-nested-002.xht`
-  - **C** `css/css-multicol/multicol-nested-005.xht`
+- Columns in columns: balancing and margins at a break (4)
   - **C** `css/css-multicol/multicol-nested-015.html`
   - `css/css-multicol/multicol-nested-column-rule-002.html`
-  - **C** `css/css-multicol/multicol-nested-margin-002.xht`
   - **C** `css/css-multicol/multicol-nested-margin-004.xht`
   - **C** `css/css-multicol/multicol-nested-margin-005.xht`
 - Display: block ruby and ruby in a grid (2)
@@ -212,16 +159,14 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
   - **C** `css/css-ruby/block-ruby-005.html`
 - Em in an inline box on the ::first-line is its element's font's (1)
   - **C** `css/css-pseudo/first-line-font-relative-units-001.html`
-- Margins and heights round a spanner (10)
+- Margins and heights round a spanner (8)
   - **C** `css/css-multicol/multicol-span-all-006.html`
   - **C** `css/css-multicol/multicol-span-all-007.html`
   - **C** `css/css-multicol/multicol-span-all-009.html`
   - **C** `css/css-multicol/multicol-span-all-015.html`
   - **C** `css/css-multicol/multicol-span-all-018.html`
   - **C** `css/css-multicol/multicol-span-all-block-sibling-003.xht`
-  - **C** `css/css-multicol/multicol-span-all-children-height-004b.html`
   - **C** `css/css-multicol/multicol-span-all-children-height-005.html`
-  - **C** `css/css-multicol/multicol-span-all-margin-nested-001.xht`
   - `css/css-multicol/multicol-span-all-margin-nested-002.xht`
 - Safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
@@ -252,33 +197,21 @@ Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (*
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
 - The white space of a ruby base at a line's end (1)
   - **C** `css/css-ruby/collapse-trailing-whitespace.html`
-- What is left of multi-column layout, not yet sorted by cause (26)
-  - **C** `css/css-multicol/baseline-002.html`
+- What is left of multi-column layout, not yet sorted by cause (14)
   - **C** `css/css-multicol/equal-gap-and-rule.html`
   - **C** `css/css-multicol/fixed-size-child-with-overflow.html`
   - `css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html`
-  - **C** `css/css-multicol/multicol-columns-invalid-001.xht`
   - **C** `css/css-multicol/multicol-columns-invalid-002.xht`
-  - **C** `css/css-multicol/multicol-count-non-integer-001.xht`
-  - **C** `css/css-multicol/multicol-count-non-integer-002.xht`
-  - **C** `css/css-multicol/multicol-count-non-integer-003.xht`
-  - **C** `css/css-multicol/multicol-fill-balance-029.html`
   - **C** `css/css-multicol/multicol-fill-balance-031.html`
   - **C** `css/css-multicol/multicol-fill-balance-038.html`
   - **C** `css/css-multicol/multicol-fill-balance-039.html`
-  - **C** `css/css-multicol/multicol-gap-negative-001.xht`
-  - **C** `css/css-multicol/multicol-inherit-001.xht`
-  - **C** `css/css-multicol/multicol-inherit-002.xht`
   - **C** `css/css-multicol/multicol-list-item-008.html`
-  - **C** `css/css-multicol/multicol-shorthand-001.xht`
   - **C** `css/css-multicol/multicol-span-float-004.html`
   - `css/css-multicol/multicol-width-005.html`
   - **C** `css/css-multicol/multicol-zero-height-003.html`
   - **C** `css/css-multicol/nested-floated-multicol-with-monolithic-child.html`
   - **C** `css/css-multicol/spanner-fragmentation-009.html`
-  - **C** `css/css-multicol/spanner-fragmentation-011.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
-  - **C** `css/css-multicol/zero-column-width-layout.html`
 
 ## Not looked into yet (Chromium passes)
 

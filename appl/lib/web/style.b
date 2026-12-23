@@ -12136,10 +12136,13 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	"columns" =>
 		r: list of (string, array of ref Tok);
 		for(k := 0; k < len x; k++)
-			if(x[k].kind == Knumber)
+			if(x[k].kind == Knumber && x[k].n != 0.0)	# (0 is a length: zero-column-width-layout)
 				r = ("column-count", x[k:k+1]) :: r;
 			else if(x[k].kind != Kident || lower(x[k].s) != "auto")
 				r = ("column-width", x[k:k+1]) :: r;
+		for(k = 0; k < len x; k++)
+			if(x[k].kind == Kident && lower(x[k].s) != "auto" && lower(x[k].s)[0] != '-')
+				return nil;	# (multicol-columns-invalid-001)
 		for(k = 0; k < len x; k++)
 			if(x[k].kind == Kdelim && x[k].s == "/") {
 				# / column-height
@@ -16333,6 +16336,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l) = length(v, ctx);
 			if(!ok)
 				return 0;
+			if(l.kind == Lpx && (l.px < 0.0 && l.pct <= 0.0 || l.pct < 0.0 && l.px <= 0.0)) {
+				if(len (tv := trim(v)) != 1 || tv[0].kind != Kfunction)
+					return 0;	# (none is negative)
+				l = Len(Style->Lpx, 0.0, 0.0, nil);
+			}
 		}
 		if(nm == "row-gap")
 			st.rowgap = l;
@@ -16471,10 +16479,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(id == "auto")
 			st.colcount = 0;
 		else {
-			(ok, n) := number(v, ctx);
-			if(!ok || n < 1.0)
+			(ok, n) := integer(v, ctx);
+			if(!ok || n < 1)
 				return 0;
-			st.colcount = int n;
+			st.colcount = n;
 		}
 	"column-fill" =>
 		case id {

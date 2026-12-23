@@ -13,6 +13,7 @@ extern	char*	hosttype;
 char*	tkfont;	/* for libtk/utils.c */
 int	tkstylus;	/* libinterp/tk.c */
 extern	int	mflag;
+extern	int	memaudit;
 extern	int	faulttrace;	/* exception.c: tell each program fault */
 extern	int	SECURE;		/* devprog.c: refuse dbgctl and heap */
 	int	dflag = 0;
@@ -212,6 +213,8 @@ option(int argc, char *argv[], void (*badusage)(void))
 		break;
 	case 'E':		/* tell each program fault, with its stack, as it is raised */
 		faulttrace = 1;
+		if(getenv("MEMAUDIT") != nil)
+			memaudit = 1;
 		break;
 	case 'S':
 		tkstylus = 1;

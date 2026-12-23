@@ -532,6 +532,7 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	restrictrun.dis\
 	fontprobe.dis\
 	docprobe.dis\
 	imgprobe.dis\

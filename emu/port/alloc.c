@@ -586,6 +586,61 @@ poolnomem(Pool *p, ulong size, ulong pc, char *why)
 		n == 10? ", now reporting every 1000th": "");
 }
 
+
+/*
+ * experiment: allocations by Progs that are not restricted.  Each of
+ * Auditbig or more, and one in each Auditsamp bytes, with its stack.
+ * And those whose flag is asked of the wrong Prog (the VM let go).
+ */
+int	memaudit;
+enum { Auditbig = 64*1024, Auditsamp = 1024*1024 };
+extern int progstack(REG*, int, char*, int, long);
+static void
+audit(Pool *p, ulong asize, Prog *prog, int restr)
+{
+	static char buf[4096];
+	static ulong acc[4];
+	static ulong wn[4][2], wb[4][2], wnext;
+	static ulong rel[4];
+	Prog *own;
+	char *kind;
+	int n, r;
+
+	if(up == nil)
+		return;
+	if(up->type == Interp && up->iprog != nil){
+		own = up->iprog;
+		r = (own->flags&Prestricted) != 0;
+		__sync_fetch_and_add(&rel[p->pnum], asize);
+		if(r != restr){
+			__sync_fetch_and_add(&wn[p->pnum][r], 1);
+			__sync_fetch_and_add(&wb[p->pnum][r], asize);
+			if(asize >= Auditbig){
+				char w[256];
+				n = snprint(w, sizeof(w), "AUDITWRONG pool %s size %lud owner %d restricted %d asked %d\n", p->name, asize, own->pid, r, prog != nil? prog->pid: -1);
+				write(2, w, n);
+			}
+		}
+		return;
+	}
+	if(vmowner != up || prog == nil || restr || up->type != Interp || R.M == nil || R.M->m == nil || R.FP == nil)
+		return;
+	kind = nil;
+	if(asize >= Auditbig)
+		kind = "big";
+	acc[p->pnum] += asize;
+	if(acc[p->pnum] >= Auditsamp){
+		acc[p->pnum] %= Auditsamp;
+		kind = kind != nil? "bigsamp": "samp";
+	}
+	if(kind == nil)
+		return;
+	n = snprint(buf, 200, "AUDIT %s %s %lud %d %s\n", kind, p->name, asize, prog->pid, R.M->m->name? R.M->m->name: "?");
+	n += progstack(&R, Prelease, buf+n, sizeof(buf)-n-20, 0);
+	n += snprint(buf+n, sizeof(buf)-n, "AUDITEND\n");
+	write(2, buf, n);
+}
+
 static void*
 pallocpc(Pool *p, ulong asize, ulong pc)
 {
@@ -595,7 +650,12 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 
 	int restr;
 
-	restr = (prog = currun()) != nil && prog->flags&Prestricted;
+	prog = currun();
+	if(getenv("FIXATTR") != nil && up != nil && up->type == Interp && up->iprog != nil)
+		prog = up->iprog;
+	restr = prog != nil && prog->flags&Prestricted;
+	if(memaudit)
+		audit(p, asize, prog, restr);
 	/* the request counts: a Prog under the mark by a byte took as much
 	 * as it asked for, the reserve with it (page-fuzz 962448) */
 	if(restr && (asize > p->ressize || p->cursize > p->ressize - asize)){

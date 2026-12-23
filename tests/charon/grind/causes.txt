@@ -95,6 +95,15 @@ css/css-gaps/multicol/	bug: column rules beside spanners and in the rows of colu
 css/css-gaps/flex/fragmentation/	feature: gap rules in the pieces of a flex container broken between columns
 css/css-gaps/grid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
 css/css-gaps/grid/subgrid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
+css/css-break/box-decoration-break-clone	feature: box-decoration-break: clone in the pieces of a block broken between columns
+css/css-break/background-image-00	feature: box-decoration-break: clone in the pieces of a block broken between columns
+css/css-break/table/repeated-section/	feature: a table's header and footer repeated in each column it goes on in
+css/css-break/table/	bug: cells and captions stretched as a table is broken between columns
+css/css-break/transform-	bug: a transformed box broken between columns: each piece about its own origin
+css/css-break/out-of-flow-in-multicolumn-	bug: absolutely positioned boxes broken between columns
+css/css-break/flexbox/	bug: a flex container broken between columns: what is left of it
+css/css-break/grid/	bug: a grid broken between columns: what is left of it
+css/css-break/fieldset-	bug: a fieldset's legend as part of its first piece
 css/css-break/	bug: breaking between columns: what is left of it, not yet sorted by cause
 css/css-break/box-decoration-break-clone-	feature: box-decoration-break: clone (borders and padding again in each piece)
 css/css-break/borders-	feature: box-decoration-break: clone, and corners by a pixel's antialiasing

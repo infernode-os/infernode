@@ -81,7 +81,7 @@ Layout: module
 		a, b:	real;	# where it begins and ends, along the gap
 		cov:	int;	# 1: an item lies across the gap here; 2: and at the junction after it
 		occ:	int;	# items beside it: 1 before the gap, 2 after, 4 a lane past its last, 8 one that is across it
-		flank:	int;	# the junction after it lies between two items that span it
+		flank:	int;	# the junction after it lies between two items that span it; -1, it ends with a column of an outer container
 		ja, jb:	cyclic ref Gjn;	# the junctions it is between, nil at the gap's ends
 		wa, wb:	real;	# how wide each is, along the gap
 		on:	int;	# painted (paintrules)
@@ -89,16 +89,23 @@ Layout: module
 	Gjn: adt {
 		segs:	cyclic list of ref Gseg;	# that touch it
 		cross:	cyclic array of ref Gline;	# a gap of each axis through it: a column's, a row's
+		dup:	cyclic ref Gjn;	# (while they are copied)
 	};
 	Gline: adt {	# a gap
 		c, w:	real;	# its centre line, and how wide it is
 		i, n:	int;	# which of how many, for the lists of values
 		segs:	cyclic array of ref Gseg;
 	};
+	Garea: adt {
+		box:	cyclic ref Box;
+		r0, r1:	int;	# the rows it is in, from r0 to before r1, those collapsed not counted
+	};
 	Gdec: adt {
 		lines:	array of array of ref Gline;	# the gaps between columns, and between rows
 		back:	array of int;	# a column rule's start is the bottom, a row rule's the right
 		kind:	int;	# Dgrid, Dflex, Dcols
+		area:	cyclic array of ref Garea;	# Dgrid: its items'
+		rows:	array of (int, int);	# and where its rows begin and end
 	};
 	Dgrid, Dflex, Dcols, Dlanes, Drowlanes: con iota;	# (lanes of columns, whose rows are stacked, and of rows)
 

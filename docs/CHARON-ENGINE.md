@@ -180,11 +180,20 @@ A box with `column-span: all` ends the columns there: it is laid out at
 the container's width, takes a row to itself, and columns begin again
 below it. `column-height` and `column-wrap` give rows of columns the same
 way. Columns within columns are cut to what the outer column has left,
-row by row.
+row by row; what is too tall for such a row, but not for one in the next
+outer column, leaves the rest of the row empty.
+
+The rules in the gaps (`Gdec`) are made by the container's layout, those
+between columns included. A flex container or grid that is broken leaves a
+list of where its rows were and where they are now (`Fgknot`), and its
+rules are moved and cut by it (`fggaps`): a gap at a column's end is
+dropped. A grid is broken row by row (`fgtracks`), a flex container line by
+line (`fgrows`, `fgstacks`).
 
 Not done: `box-decoration-break: clone`, table headers repeated in each
-column, transforms applied to each piece, gap rules in a broken flex
-container or grid, and pages (nothing prints).
+column, transforms applied to each piece, a box of a set height shown the
+right length beside each of several spanners in it, and pages (nothing
+prints).
 
 ### The display list
 

@@ -240,12 +240,16 @@ the key
 .BI user= user\f1,
 if given), where
 .I host
-is the page's host.
+is the host of the page's own address: where it was fetched from,
+after redirects, whatever its
+.B "<base href>"
+says.
+The key is named by host alone, with no port.
 Its user goes into the text or e-mail field before the password field,
 if there is one, and its password into the password field.
 Only on an https page whose form is sent by
 .B POST
-over https to the same host, with one password field (two are taken
+over https to the same host and port, with one password field (two are taken
 for a new password, and not filled).
 The form holding it is then sent only so: a button whose
 .B formmethod

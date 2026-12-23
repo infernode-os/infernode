@@ -52,6 +52,17 @@ init(nil: ref Draw->Context, args: list of string)
 	go(base + "/other");
 	e = ctl("signin 1");
 	check(contains(e, "not to the page's host"), "a form sent to another host: not filled: " + e);
+	go(base + "/otherport");
+	e = ctl("signin 1");
+	check(contains(e, "not to the page's own"), "a form sent to another port: not filled: " + e);
+	# the same server by another name: its page's <base href> names the key's host
+	away := replace(base, "127.0.0.1", "localhost");
+	go(away + "/base");
+	check(contains(readfile(D + "/forms"), " password pass"), "a page of another host with <base href> of the key's: loaded");
+	e = ctl("signin 1");
+	check(contains(e, "not to the page's host localhost"), "and not filled: " + e);
+	f0 := readfile(D + "/forms");
+	check(!contains(f0, "alice") && !contains(f0, "****"), "nothing put in");
 	go(base + "/two");
 	e = ctl("signin 1");
 	check(contains(e, "two password fields"), "two password fields: not filled: " + e);
@@ -242,7 +253,16 @@ zeros(n: int): string
 	return s;
 }
 
+replace(s, a, b: string): string
+{
+	for(i := 0; i + len a <= len s; i++)
+		if(s[i:i+len a] == a)
+			return s[0:i] + b + s[i+len a:];
+	return s;
+}
+
 prefix(s, p: string): int
+
 {
 	return len s >= len p && s[0:len p] == p;
 }

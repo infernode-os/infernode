@@ -7,7 +7,10 @@
 # it is sent), the session gated, driven by tests/charonsignin.b.
 #
 # Checks: a page over http, a form sent by GET, one sent to another
-# host, one with two password fields, and a user with no key are not
+# host or another port, a page of another host whose <base href> names
+# the key's host (it was taken for that host's and given its password),
+# one with two password fields, and a user with no key are not
+
 # filled; filled, the user is shown and the password is in none of the
 # session's files (forms, text, url, title, selection, console, errors,
 # the field's attrs and text, find), nor in the request the user is
@@ -41,7 +44,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
 	-keyout "$W/ca.key" -out "$W/ca.pem" -days 2 -subj "/CN=signin test CA" 2>/dev/null
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
 	-keyout "$W/site.key" -out "$W/site.csr" -subj "/CN=127.0.0.1" 2>/dev/null
-printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > "$W/site.ext"
+printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > "$W/site.ext"
 openssl x509 -req -in "$W/site.csr" -CA "$W/ca.pem" -CAkey "$W/ca.key" -CAcreateserial \
 	-days 2 -extfile "$W/site.ext" -out "$W/site.pem" 2>/dev/null
 openssl x509 -in "$W/ca.pem" -outform der -out "$W/certs/testca.der"

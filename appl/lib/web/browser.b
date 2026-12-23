@@ -2585,11 +2585,17 @@ signinform(s: ref Session, pg: ref Pg, form: int): (string, string, int, int)
 		return (err, nil, 0, 0);
 	if(r.method != "POST")
 		return ("not filled: a password goes only into a form sent by POST", nil, 0, 0);
-	if(lower(scheme(d.url)) != "https" || lower(scheme(r.url)) != "https")
+	# the page's own address (where it was fetched from, after
+	# redirects), not d.url, which <base href> sets: a page at one
+	# host saying <base href="https://bank/"> was taken for bank's,
+	# its form's action resolved there too, and given bank's password
+	if(lower(scheme(pg.url)) != "https" || lower(scheme(r.url)) != "https")
 		return ("not filled: a password goes only into an https page's form sent over https", nil, 0, 0);
-	host := urlhost(d.url);
+	host := urlhost(pg.url);
 	if(host == nil || urlhost(r.url) != host)
 		return ("not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host, nil, 0, 0);
+	if(urlport(r.url) != urlport(pg.url))
+		return ("not filled: the form is sent to port " + urlport(r.url) + ", not to the page's own, " + urlport(pg.url), nil, 0, 0);
 	pw := 0;
 	uf := 0;
 	for(i := 0; i < len order; i++) {
@@ -2625,7 +2631,8 @@ secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
 		n := hd l;
 		if(n >= len forms || forms[n] != form)
 			continue;
-		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost)
+		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost ||
+		   urlhost(pg.url) != s.filledhost || urlport(r.url) != urlport(pg.url))
 			return "form not sent: it holds the password of " + s.filledhost + ", which goes only to it, by POST over https";
 	}
 	return nil;
@@ -2670,6 +2677,51 @@ urlhost(u: string): string
 			return nil;
 	}
 	return u;
+}
+
+# a URL's port, as written or its scheme's own; "" if it is not a number
+urlport(u: string): string
+{
+	sch := lower(scheme(u));
+	for(i := 0; i + 2 < len u; i++)
+		if(u[i] == ':') {
+			if(u[i+1] != '/' || u[i+2] != '/')
+				return "";
+			u = u[i+3:];
+			break;
+		}
+	for(i = 0; i < len u; i++)
+		if(u[i] == '/' || u[i] == '?' || u[i] == '#') {
+			u = u[0:i];
+			break;
+		}
+	for(i = len u - 1; i >= 0; i--)
+		if(u[i] == '@') {
+			u = u[i+1:];
+			break;
+		}
+	p := "";
+	for(i = len u - 1; i >= 0; i--) {
+		if(u[i] == ']')
+			break;
+		if(u[i] == ':') {
+			p = u[i+1:];
+			break;
+		}
+	}
+	if(p == "")
+		case sch {
+		"https" =>
+			return "443";
+		"http" =>
+			return "80";
+		* =>
+			return "";
+		}
+	for(i = 0; i < len p; i++)
+		if(p[i] < '0' || p[i] > '9')
+			return "";
+	return string int p;
 }
 
 # A form's submission, as HTML has it made (§4.10.21.3): where, how, and

@@ -165,6 +165,36 @@ testCompact(t: ref T)
 	large = nil;
 }
 
+# The pool filled with small images and emptied has room for a large one.
+# It grows by chunks of 4 MB, which were never joined or given back: an
+# image larger than a chunk was refused from then on, whatever was free.
+testLargeAfter(t: ref T)
+{
+	d := Display.allocate(nil);
+	if(d == nil){
+		t.skip(sys->sprint("no display: %r"));
+		return;
+	}
+	for(round := 0; round < 3; round++){
+		imgs := array[MAXIMG] of ref Image;
+		for(n := 0; n < MAXIMG; n++)
+			if((imgs[n] = newimg(d, n, W)) == nil)
+				break;
+		if(n == MAXIMG)
+			t.skip("the image pool does not fill");
+		# one kept: its chunk stays, its pixels with it
+		kept := imgs[n/2];
+		imgs = nil;
+		large := newimg(d, MAXIMG, 128*W);	# 32 MB
+		t.assert(large != nil, sys->sprint("round %d: a 32 MB image with the pool all but empty: %r", round));
+		if(large != nil)
+			t.assertnil(check(large, MAXIMG), "the large image");
+		t.assertnil(check(kept, n/2), "the image kept");
+		large = nil;
+		kept = nil;
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -180,6 +210,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 
 	run("Compact", testCompact);
+	run("LargeAfter", testLargeAfter);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

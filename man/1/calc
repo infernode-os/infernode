@@ -43,6 +43,14 @@ Comments begin with # and extend to the end of the line as in Limbo.
 .PP
 Numbers may have a base specified using C or Limbo syntax.
 .PP
+Values are 64-bit floating point.
+.BR % ,
+.BR // ,
+the shifts and the operators on bits drop the fraction of what they are given;
+the last two kinds refuse a number past 9e18, the most a 64-bit integer has
+room for.
+Any value but zero is true.
+.PP
 Variable names have the usual syntax, including 
 .LR _ .
 They may be introduced without a declaration and have an initial default value
@@ -246,6 +254,13 @@ The use of semi-colon and newline is optional.
 .PP
 Functions are introduced by the keyword
 .BR fn .
+.PP
+A mistake is reported on standard output, on a line beginning
+.LR error: ,
+and
+.I calc
+goes on with the next line.
+Calls may be 20000 deep.
 .SH EXAMPLE
 .EX
 fn ack(a, b)

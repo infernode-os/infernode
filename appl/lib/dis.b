@@ -475,11 +475,6 @@ getdig(): array of byte
 	return d;
 }
 
-get4(a: array of byte, i: int): int
-{
-	return (int a[i+0] << 24) | (int a[i+1] << 16) | (int a[i+2] << 8) | int a[i+3];
-}
-
 getw(): int
 {
 	if(disptr+3 >= len disobj)

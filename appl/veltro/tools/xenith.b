@@ -44,6 +44,9 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	ctlfield, splitfirst, strip: import toollib;
 
 ToolXenith: module {
 	init: fn(): string;
@@ -63,6 +66,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -616,52 +623,4 @@ dostatus(args: string): string
 		return sys->sprint("error: status write failed: %r");
 
 	return "ok";
-}
-
-# Helper: strip whitespace
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
-}
-
-# Helper: split on first whitespace
-splitfirst(s: string): (string, string)
-{
-	s = strip(s);
-	for(i := 0; i < len s; i++) {
-		if(s[i] == ' ' || s[i] == '\t')
-			return (s[0:i], strip(s[i:]));
-	}
-	return (s, "");
-}
-
-ctlfield(s: string): string
-{
-	out := "";
-	lastspace := 1;
-	for(i := 0; i < len s && len out < 120; i++) {
-		c := s[i];
-		if(c == '\n' || c == '\r' || c == '\t' || c < ' ') {
-			if(!lastspace) {
-				out[len out] = ' ';
-				lastspace = 1;
-			}
-			continue;
-		}
-		out[len out] = c;
-		lastspace = (c == ' ');
-	}
-	while(len out > 0 && out[len out - 1] == ' ')
-		out = out[0:len out - 1];
-	if(out == "")
-		return "untitled";
-	return out;
 }

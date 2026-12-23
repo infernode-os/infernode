@@ -53,17 +53,7 @@ shutdown()
 
 Msg.send(msg: self ref Msg): int
 {
-	hdr :=
-		msg.src+"\n"+
-		msg.dst+"\n"+
-		msg.dir+"\n"+
-		msg.kind+"\n"+
-		msg.attr+"\n"+
-		string len msg.data+"\n";
-	ahdr := array of byte hdr;
-	b := array[len ahdr+len msg.data] of byte;
-	b[0:] = ahdr;
-	b[len ahdr:] = msg.data;
+	b := msg.pack();
 	return sys->write(input, b, len b);
 }
 
@@ -96,17 +86,27 @@ Msg.unpack(b: array of byte): ref Msg
 Msg.pack(msg: self ref Msg): array of byte
 {
 	hdr :=
-		msg.src+"\n"+
-		msg.dst+"\n"+
-		msg.dir+"\n"+
-		msg.kind+"\n"+
-		msg.attr+"\n"+
+		field(msg.src)+
+		field(msg.dst)+
+		field(msg.dir)+
+		field(msg.kind)+
+		field(msg.attr)+
 		string len msg.data+"\n";
 	ahdr := array of byte hdr;
 	b := array[len ahdr+len msg.data] of byte;
 	b[0:] = ahdr;
 	b[len ahdr:] = msg.data;
 	return b;
+}
+
+# A field is a line.  One with a newline in it was two, and what came after
+# it, a file's name perhaps, was read as the fields and data that follow.
+field(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n')
+			s[i] = ' ';
+	return s+"\n";
 }
 
 # unpack message from array of bytes.  last string in message
@@ -121,10 +121,8 @@ unpack(b: array of byte, ns: int): (array of string, array of byte)
 			return (nil, nil);
 	}
 	nb := int a[ns-1];
-	if((len b)-i != nb){
-		sys->print("unpack: bad message format: wrong nbytes\n");
+	if((len b)-i != nb)
 		return (nil, nil);
-	}
 	# copy data so b can be reused or freed
 	data := array[nb] of byte;
 	data[0:] = b[i:];

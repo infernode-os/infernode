@@ -1915,33 +1915,6 @@ scrolltocursor()
 
 # ---------- Selection ----------
 
-iswordchar(c: int): int
-{
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') || c == '_';
-}
-
-wordbound(line, col: int): (int, int)
-{
-	s := doc.lines[line];
-	if(len s == 0)
-		return (0, 0);
-	if(col >= len s)
-		col = len s - 1;
-	if(col < 0)
-		col = 0;
-	# If not on a word char, select the single character
-	if(!iswordchar(s[col]))
-		return (col, col + 1);
-	ws := col;
-	while(ws > 0 && iswordchar(s[ws - 1]))
-		ws--;
-	we := col;
-	while(we < len s && iswordchar(s[we]))
-		we++;
-	return (ws, we);
-}
-
 selectall()
 {
 	doc.selactive = 1;

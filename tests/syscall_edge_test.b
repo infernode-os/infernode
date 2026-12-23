@@ -143,6 +143,30 @@ testOffsetAtMost(t: ref T)
 	t.asserteq(sys->read(rfd, rb, len rb), len rb, "and reads");
 }
 
+# A directory's mode is a negative int, as DMDIR is, whichever call says it:
+# on a 64-bit machine it was a number past any int, which printed as this one
+# and was equal to none, and was not below zero.
+testDirMode(t: ref T)
+{
+	(ok, d) := sys->stat("/tests");
+	fd := sys->open("/tests", Sys->OREAD);
+	if(ok < 0 || fd == nil)
+		t.fatal(sys->sprint("cannot look at /tests: %r"));
+	(nil, fst) := sys->fstat(fd);
+	fd = sys->open("/", Sys->OREAD);
+	rd := sys->nulldir;
+	while(((n, a) := sys->dirread(fd)).t0 > 0)
+		for(i := 0; i < n; i++)
+			if(a[i].name == "tests")
+				rd = a[i];
+	want := Sys->DMDIR | d.mode & 8r777;
+	t.log(sys->sprint("stat %bd fstat %bd dirread %bd want %bd", big d.mode, big fst.mode, big rd.mode, big want));
+	t.assert(d.mode == want, "stat's mode is the int it prints as");
+	t.assert(fst.mode == want, "fstat's mode is the int it prints as");
+	t.assert(rd.mode == want, "dirread's mode is the int it prints as");
+	t.assert(d.mode < 0 && fst.mode < 0 && rd.mode < 0, "a directory's mode is below zero");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -156,6 +180,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(hd a == "-v")
 			testing->verbose(1);
 
+	run("DirMode", testDirMode);
 	run("PipeNil", testPipeNil);
 	run("BindFlag", testBindFlag);
 	run("OffsetAtMost", testOffsetAtMost);

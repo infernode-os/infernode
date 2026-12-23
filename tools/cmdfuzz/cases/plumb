@@ -1,0 +1,38 @@
+# What followed a part of an expression that matched nothing was lost: $2 here.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; plumb b; sleep 1; grep -v '^plumb:' log"
+file rules	"data matches '(a)?(b)'\nplumb alwaysstart p\nplumb start /dis/echo.dis '<$1>' $2\n\n"
+out	"<> b\n"
+# An expression with more than nine parts was an exception, and the message dropped.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; plumb abcdefghijk; sleep 1; grep -v '^plumb:' log"
+file rules	"data matches '(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)'\nplumb alwaysstart p\nplumb start /dis/echo.dis $1 $9\n\n"
+out	"a i\n"
+# A field there is none of was left out of its rule, which then matched everything.
+run	"load std; bind -bc '#spl'^${pid} /chan; if {plumber rules >[2] /dev/null} {echo started} {echo refused}"
+file rules	"dta is x\nplumb alwaysstart p\nplumb start /dis/echo.dis $0\n\n"
+out	"refused\n"
+# Rules given to a running plumber could not name a port it had not started with.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; cat new > /chan/plumb.rules; plumb x; sleep 1; grep -v '^plumb:' log"
+file rules	"data is y\nplumb alwaysstart p\nplumb start /dis/echo.dis old\n\n"
+file new	"data is x\nplumb alwaysstart q\nplumb start /dis/echo.dis new $data\n\n"
+out	"new x\n"
+# Rules read back lost a quote and what begins with #, and could be read only whole.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; cat /chan/plumb.rules > /env/r; cat /env/r > /chan/plumb.rules; plumb -s '#s' 'it''s'; read 7 < /chan/plumb.rules; echo; sleep 1; grep -v '^plumb:' log"
+file rules	"src is '#s'\ndata matches 'it''s'\nplumb alwaysstart p\nplumb start /dis/echo.dis '#' a\n\n"
+out	"src is \n# a\n"
+# What is not text went nowhere.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; plumb -t image x; sleep 1; grep -v '^plumb:' log"
+file rules	"kind is image\nplumb alwaysstart p\nplumb start /dis/echo.dis $kind\n\n"
+out	"image\n"
+# ../ twice took away the wrong names: ../../a was a.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; plumb -w '' ../../a; sleep 1; grep -v '^plumb:' log"
+file a	""
+file rules	"data isfile $data\nplumb alwaysstart p\nplumb start /dis/echo.dis found $file\n\nplumb alwaysstart q\nplumb start /dis/echo.dis none $data\n\n"
+out	"none ../../a\n"
+# plumb -i did not say action=showdata.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; echo x | plumb -i; sleep 1; grep -v '^plumb:' log"
+file rules	"plumb alwaysstart p\nplumb start /dis/echo.dis $attr\n\n"
+out	"action=showdata\n"
+# A newline in a field began another.
+run	"load std; bind -bc '#spl'^${pid} /chan; plumber rules > log; plumb -s 'a\n\n.\ntext\n\n1\nx' b; sleep 1; grep -v '^plumb:' log"
+file rules	"plumb alwaysstart p\nplumb start /dis/echo.dis $src\n\n"
+out	"a  . text  1 x\n"

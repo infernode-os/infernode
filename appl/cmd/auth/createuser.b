@@ -87,16 +87,6 @@ getuser(id: string): (string, array of byte, int, string)
 	return (dbdir, secret, int string b[0:n], nil);
 }
 
-eq(a, b: array of byte): int
-{
-	if(len a != len b)
-		return 0;
-	for(i := 0; i < len a; i++)
-		if(a[i] != b[i])
-			return 0;
-	return 1;
-}
-
 putsecret(dir: string, secret: array of byte): int
 {
 	fd := sys->create(dir+"/secret", Sys->OWRITE, 8r600);

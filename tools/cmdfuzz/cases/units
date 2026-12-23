@@ -1,0 +1,25 @@
+# a flag beside the dimensions was compared with them: "add must be like units"
+run	"units db"
+file db	"m\t#\ninch\t.0254 m\nsq\tm^2\n"
+in	"inch*m+sq\nm*inch*inch-inch*m*m\n"
+out	"you have: you want: \t* -41.4222 / m\n\t/ -0.02414164 m\nyou have: \n"
+# the last line, with no newline, was not read
+run	"units db"
+file db	"m\t#\ninch\t.0254 m"
+in	"m\ninch"
+out	"you have: you want: \t* 39.37008\n\t/ 0.0254\nyou have: \n"
+# x^n was n multiplications, and a complaint for each
+run	"units db"
+file db	"m\t#\n"
+in	"2^1000000000\n2^100000\n2^10\n1\n"
+out	"you have: 0: 2^1000000000\n\texponent too large\nyou have: 0: 2^100000\n\toverflow in exponent\nyou have: you want: \t* 1024\n\t/ 0.0009765625\nyou have: \n"
+# six mistakes in a line, and units left
+run	"units db"
+file db	"m\t#\n"
+in	"a+b+c+d+e+f+g\nm\nm\n"
+out	"you have: 0: a+b+c+d+e+f+g\n\tundefined a\n0: a+b+c+d+e+f+g\n\tundefined b\n0: a+b+c+d+e+f+g\n\tundefined c\n0: a+b+c+d+e+f+g\n\tundefined d\n0: a+b+c+d+e+f+g\n\tundefined e\nyou have: you want: \t* 1\n\t/ 1\nyou have: \n"
+# what could not be divided was printed as 1
+run	"units db"
+file db	"m\t#\n"
+in	"0 m\nm\n1e999\n"
+out	"you have: you want: \t* 0\n1: m\n\tdivision by zero\nyou have: 2: 1e999\n\tnumber too large\nyou have: \n"

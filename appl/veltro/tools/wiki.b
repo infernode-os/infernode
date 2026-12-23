@@ -35,6 +35,9 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, strip: import toollib;
 
 ToolWiki: module {
 	init: fn(): string;
@@ -55,6 +58,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -281,23 +288,4 @@ hascontrol(s: string): int
 		   s[i] == '\t' || s[i] == ',' || s[i] == '=' || s[i] < ' ')
 			return 1;
 	return 0;
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
-# Strip leading/trailing whitespace
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }

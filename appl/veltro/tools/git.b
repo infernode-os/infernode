@@ -31,6 +31,9 @@ include "factotum.m";
 	factotum: Factotum;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, readfile, stripcr: import toollib;
 
 ToolGit: module {
 	init: fn(): string;
@@ -55,6 +58,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -216,7 +223,7 @@ gitworker(ready: chan of int)
 	for(;;) {
 		(cmdline, reply) := <-workcmd;
 		(cmd, rest) := splitword(cmdline);
-		rest = strip(rest);
+		rest = stripcr(rest);
 
 		r := "";
 		{
@@ -495,12 +502,12 @@ exec(args: string): string
 	if(!gitavail)
 		return "error: no git repository available";
 
-	args = strip(args);
+	args = stripcr(args);
 	if(args == "")
 		return "error: usage: git <subcommand> [args]";
 
 	(cmd, rest) := splitword(args);
-	rest = strip(rest);
+	rest = stripcr(rest);
 
 	# Read operations — go through git/fs.  A file that cannot be opened
 	# reads as nothing, which is also what an empty repository reads as:
@@ -569,15 +576,15 @@ workercall(cmdline: string): string
 
 gitstatus(): string
 {
-	branch := strip(readfile("/mnt/git/ctl"));
+	branch := stripcr(readfile("/mnt/git/ctl"));
 	if(branch == "")
 		branch = "(unknown)";
 
-	headhash := strip(readfile("/mnt/git/HEAD/hash"));
+	headhash := stripcr(readfile("/mnt/git/HEAD/hash"));
 	if(headhash == "")
 		return "On branch " + branch + "\n(no commits)";
 
-	headmsg := strip(readfile("/mnt/git/HEAD/msg"));
+	headmsg := stripcr(readfile("/mnt/git/HEAD/msg"));
 	(firstline, nil) := splitline(headmsg);
 
 	st := "On branch " + branch + "\n" +
@@ -593,29 +600,29 @@ gitlog(n: int): string
 {
 	result := "";
 
-	hash := strip(readfile("/mnt/git/HEAD/hash"));
+	hash := stripcr(readfile("/mnt/git/HEAD/hash"));
 	if(hash == "")
 		return "(no commits)";
 
-	author := strip(readfile("/mnt/git/HEAD/author"));
-	msg := strip(readfile("/mnt/git/HEAD/msg"));
+	author := stripcr(readfile("/mnt/git/HEAD/author"));
+	msg := stripcr(readfile("/mnt/git/HEAD/msg"));
 	(firstline, nil) := splitline(msg);
 	result = shorthash(hash) + " " + firstline + "\n";
 	result += "  Author: " + author + "\n";
 
-	parent := strip(readfile("/mnt/git/HEAD/parent"));
+	parent := stripcr(readfile("/mnt/git/HEAD/parent"));
 
 	for(i := 1; i < n && parent != "" && parent != "nil"; i++) {
 		objdir := "/mnt/git/object/" + parent;
 
-		author = strip(readfile(objdir + "/author"));
-		msg = strip(readfile(objdir + "/msg"));
+		author = stripcr(readfile(objdir + "/author"));
+		msg = stripcr(readfile(objdir + "/msg"));
 		(firstline, nil) = splitline(msg);
 
 		result += "\n" + shorthash(parent) + " " + firstline + "\n";
 		result += "  Author: " + author + "\n";
 
-		parent = strip(readfile(objdir + "/parent"));
+		parent = stripcr(readfile(objdir + "/parent"));
 	}
 
 	return result;
@@ -632,12 +639,12 @@ gitshow(gitref: string): string
 	} else {
 		if((verr := validatebranchname(gitref)) != nil)
 			return verr;
-		hash := strip(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
+		hash := stripcr(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
 		if(hash != "") {
 			objdir = "/mnt/git/object/" + hash;
 			gitref = hash;
 		} else {
-			hash = strip(readfile("/mnt/git/tag/" + gitref + "/hash"));
+			hash = stripcr(readfile("/mnt/git/tag/" + gitref + "/hash"));
 			if(hash != "") {
 				objdir = "/mnt/git/object/" + hash;
 				gitref = hash;
@@ -646,17 +653,17 @@ gitshow(gitref: string): string
 		}
 	}
 
-	otype := strip(readfile(objdir + "/type"));
+	otype := stripcr(readfile(objdir + "/type"));
 	if(otype == "")
 		return "error: object not found: " + gitref;
 
 	case otype {
 	"commit" =>
-		chash := strip(readfile(objdir + "/hash"));
-		cauthor := strip(readfile(objdir + "/author"));
-		ccommitter := strip(readfile(objdir + "/committer"));
-		cmsg := strip(readfile(objdir + "/msg"));
-		cparent := strip(readfile(objdir + "/parent"));
+		chash := stripcr(readfile(objdir + "/hash"));
+		cauthor := stripcr(readfile(objdir + "/author"));
+		ccommitter := stripcr(readfile(objdir + "/committer"));
+		cmsg := stripcr(readfile(objdir + "/msg"));
+		cparent := stripcr(readfile(objdir + "/parent"));
 
 		cresult := "commit " + chash + "\n";
 		cresult += "Author: " + cauthor + "\n";
@@ -676,8 +683,8 @@ gitshow(gitref: string): string
 		return "tree " + gitref + "\n(use 'git cat <path>' to view files)";
 
 	"tag" =>
-		ttagger := strip(readfile(objdir + "/tagger"));
-		tmsg := strip(readfile(objdir + "/msg"));
+		ttagger := stripcr(readfile(objdir + "/tagger"));
+		tmsg := stripcr(readfile(objdir + "/msg"));
 		tresult := "tag " + gitref + "\n";
 		if(ttagger != "")
 			tresult += "Tagger: " + ttagger + "\n";
@@ -692,7 +699,7 @@ gitshow(gitref: string): string
 
 gitbranch(): string
 {
-	current := strip(readfile("/mnt/git/ctl"));
+	current := stripcr(readfile("/mnt/git/ctl"));
 
 	entries := listdir("/mnt/git/branch/heads");
 	if(entries == nil)
@@ -737,7 +744,7 @@ gitcat(args: string): string
 		return "error: usage: git cat <path> [ref]";
 
 	(fpath, gitref) := splitword(args);
-	gitref = strip(gitref);
+	gitref = stripcr(gitref);
 	perr: string;
 	(fpath, perr) = cleanrelpath(fpath);
 	if(perr != nil)
@@ -751,7 +758,7 @@ gitcat(args: string): string
 		# walked as a branch's name first)
 		if(!ishexhash(gitref) && (verr := validatebranchname(gitref)) != nil)
 			return verr;
-		hash := strip(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
+		hash := stripcr(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
 		if(hash == "") {
 			if(ishexhash(gitref))
 				hash = gitref;
@@ -1216,7 +1223,7 @@ workbranchdelete(nil: Git, gitdir, bname: string): string
 	verr := validatebranchname(bname);
 	if(verr != nil)
 		return verr;
-	head := strip(readfile(gitdir + "/HEAD"));
+	head := stripcr(readfile(gitdir + "/HEAD"));
 	if(head == "ref: refs/heads/" + bname)
 		return "error: cannot delete the current branch";
 
@@ -1570,26 +1577,6 @@ readcfg(wgit: Git, gitdir, section, key: string): string
 
 # --- Helpers ---
 
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return "";
-	result := "";
-	buf := array[8192] of byte;
-	part := 0;	# bytes of a character that a read's end cut
-	for(;;) {
-		n := sys->read(fd, buf[part:], len buf - part);
-		if(n <= 0)
-			break;
-		whole := sys->utfbytes(buf, part + n);
-		result += string buf[0:whole];
-		buf[0:] = buf[whole:part + n];
-		part += n - whole;
-	}
-	return result;
-}
-
 listdir(path: string): list of string
 {
 	fd := sys->open(path, Sys->OREAD);
@@ -1677,7 +1664,7 @@ splitargs(s: string): list of string
 {
 	result: list of string;
 	for(;;) {
-		s = strip(s);
+		s = stripcr(s);
 		if(len s == 0)
 			break;
 		(word, rest) := splitword(s);
@@ -1685,11 +1672,6 @@ splitargs(s: string): list of string
 		s = rest;
 	}
 	return revstrlist(result);
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[:len prefix] == prefix;
 }
 
 revlist(l: list of IndexEntry): list of IndexEntry
@@ -1706,21 +1688,6 @@ revstrlist(l: list of string): list of string
 	for(; l != nil; l = tl l)
 		r = (hd l) :: r;
 	return r;
-}
-
-strip(s: string): string
-{
-	if(len s == 0)
-		return "";
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 splitword(s: string): (string, string)

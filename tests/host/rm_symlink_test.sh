@@ -30,6 +30,12 @@ mkdir -p "$dir/src" "$dir/dst/y"
 echo new > "$dir/src/x"
 ln -s ../../keep "$dir/dst/y/dir"
 ln -s ../keep "$dir/dst/z"
+# an agent's staged files, discarded
+mkdir -p "$dir/cow/a/b"
+echo staged > "$dir/cow/a/b/f"
+ln -s ../../keep "$dir/cow/a/dir"
+ln -s ../keep "$dir/cow/dir"
+ln -s nowhere "$dir/cow/a/dangling"
 
 with_timeout 30 "$EMU" -c0 -r"$ROOT" /dis/sh.dis -c "
 rm -r /$name/d
@@ -37,6 +43,7 @@ rm /$name/top
 rm -r /$name/e
 cd /$name
 fs mergewrite {compose A} dst {walk src}
+/tests/cowrevert.dis /$name/cow
 echo halt > /dev/sysctl" >"$dir/log" 2>&1
 
 fail=0
@@ -55,5 +62,6 @@ keep" ]; check $? "what the links lead to is all there"
 [ ! -L "$dir/top" ]; check $? "a link to a directory is removed"
 [ ! -e "$dir/e" ]; check $? "an empty directory is removed"
 [ "$(ls "$dir/dst")" = x ]; check $? "fs mergewrite removes a tree with links in it"
+[ -z "$(ls "$dir/cow")" ]; check $? "what is staged in a cowfs overlay is discarded, links in it too"
 [ $fail = 0 ] || cat "$dir/log"
 exit $fail

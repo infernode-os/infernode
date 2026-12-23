@@ -52,7 +52,8 @@ init(nil: ref Draw->Context, args: list of string)
 			s += sys->sprint(" %q", hd args);
 		if(s != nil)
 			s = s[1:];
-		regquery(finder, s, namesonly);
+		if(!regquery(finder, s, namesonly))
+			raise "fail:error";
 	}else{
 		f := bufio->fopen(sys->fildes(0), Sys->OREAD);
 		if(f == nil)
@@ -62,7 +63,9 @@ init(nil: ref Draw->Context, args: list of string)
 			s := f.gets('\n');
 			if(s == nil)
 				break;
-			regquery(finder, s[0:len s-1], namesonly);
+			if(s[len s-1] == '\n')
+				s = s[0:len s-1];
+			regquery(finder, s, namesonly);
 		}
 	}
 }
@@ -73,14 +76,14 @@ cantload(s: string)
 	raise "fail:load";
 }
 
-regquery(server: string, addr: string, namesonly: int)
+# 1 if answered
+regquery(server: string, addr: string, namesonly: int): int
 {
 	fd := sys->open(server, Sys->ORDWR);
 	if(fd == nil){
 		sys->fprint(sys->fildes(2), "regquery: can't open %s: %r\n", server);
 		raise "fail:open";
 	}
-	stdout := sys->fildes(1);
 	b := array of byte addr;
 	if(sys->write(fd, b, len b) >= 0){
 		sys->seek(fd, big 0, Sys->SEEKSTART);
@@ -91,14 +94,15 @@ regquery(server: string, addr: string, namesonly: int)
 				if(l != nil)
 					sys->print("%s\n", hd l);
 			}
-			return;
+			return 1;
 		}else{
 			buf := array[Sys->ATOMICIO] of byte;
 			while((n := sys->read(fd, buf, len buf)) > 0)
 				sys->print("%s", string buf[0:n]);
 			if(n == 0)
-				return;
+				return 1;
 		}
 	}
 	sys->fprint(sys->fildes(2), "regquery: %r\n");
+	return 0;
 }

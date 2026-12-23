@@ -698,6 +698,17 @@ testSubstitute(t: ref T)
 	tm.stop();
 }
 
+# characters past U+FFFF, whose numbers were the operators' own
+testPastBMP(t: ref T)
+{
+	(tm, w) := session(t, "bmp", "a🚀b\naa𐀅b\na𠀀b\n");
+	tm.command(w, ",s/🚀/X/\n");
+	tm.command(w, ",s/a𐀅/Y/\n");
+	tm.command(w, ",s/𠀀+/Z/\n");
+	checkwrite(t, tm, w, "aXb\naYb\naZb\n");
+	tm.stop();
+}
+
 testLoops(t: ref T)
 {
 	(tm, w) := session(t, "loops", SAMPLE);
@@ -917,6 +928,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Edits", testEdits);
 	run("MultilineText", testMultilineText);
 	run("Substitute", testSubstitute);
+	run("PastBMP", testPastBMP);
 	run("Loops", testLoops);
 	run("Blocks", testBlocks);
 	run("MoveCopy", testMoveCopy);

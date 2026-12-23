@@ -897,17 +897,6 @@ extractpaths(lines: list of string): list of string
 	return rev;
 }
 
-# Permission of a path in "path perm" lines ("" when absent).
-lookuppathperm(lines: list of string, path: string): string
-{
-	for(; lines != nil; lines = tl lines) {
-		(p, perm) := splitpathperm(hd lines);
-		if(p == path)
-			return perm;
-	}
-	return "";
-}
-
 # Reflect /tool/paths into the context zone.  Diffs against the last-seen
 # content and pushes resource events so the namespace view updates
 # immediately; the folders granted for writing are noted (recordgrants).

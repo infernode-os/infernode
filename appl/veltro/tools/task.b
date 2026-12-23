@@ -732,10 +732,14 @@ removetaskfiles(id: int)
 # a tree to follow anywhere).
 removetree(path: string, depth: int)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, d) := sys->stat(path);
 	if(ok < 0)
 		return;
 	if((d.mode & Sys->DMDIR) && depth < 8) {
+		names: list of string;	# all, then remove: a directory changed as it is read skips some
 		fd := sys->open(path, Sys->OREAD);
 		while(fd != nil) {
 			(n, dirs) := sys->dirread(fd);
@@ -743,9 +747,11 @@ removetree(path: string, depth: int)
 				break;
 			for(i := 0; i < n; i++)
 				if(dirs[i].name != "." && dirs[i].name != "..")
-					removetree(path + "/" + dirs[i].name, depth + 1);
+					names = dirs[i].name :: names;
 		}
 		fd = nil;
+		for(; names != nil; names = tl names)
+			removetree(path + "/" + hd names, depth + 1);
 	}
 	sys->remove(path);
 }

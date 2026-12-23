@@ -6,7 +6,7 @@ TARG=\
 MODULES=\
 
 SYSMODULES=\
-	xenithwin.m\
+	acmewin.m\
 	arg.m\
 	bufio.m\
 	draw.m\

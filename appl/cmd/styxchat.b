@@ -32,6 +32,7 @@ Styxchat: module
 
 msgsize := 64*1024;
 nexttag := 1;
+badnum: string;	# a number in the line being parsed that is none
 verbose := 0;
 
 stdin: ref Sys->FD;
@@ -54,6 +55,8 @@ init(nil: ref Draw->Context, args: list of string)
 		case o {
 		'm' =>
 			msgsize = atoi(arg->earg());
+			if(badnum != nil || msgsize <= 0)
+				arg->usage();
 		's' =>
 			client = 0;
 		'n' =>
@@ -137,7 +140,10 @@ Twriter(fd: ref Sys->FD)
 	while((l := in.gets('\n')) != nil){
 		if(l != nil && l[0] == '#')
 			continue;
+		badnum = nil;
 		(t, err) := Tparse(l);
+		if(badnum != nil)
+			(t, err) = (nil, "bad number: " + badnum);
 		if(t == nil){
 			if(err != nil)
 				sys->print("?%s\n", err);
@@ -149,15 +155,26 @@ Twriter(fd: ref Sys->FD)
 				sys->print("-> %s\n%s", t.text(), Tdump(t));
 				n := len a;
 				if(n <= msgsize){
-					if(sys->write(fd, a, len a) != len a)
+					if(!put(fd, a))
 						sys->print("?write error to server: %r\n");
-					if(t.tag != Styx->NOTAG && t.tag != ~0)
-						nexttag++;
+					if(t.tag != Styx->NOTAG && ++nexttag >= Styx->NOTAG)
+						nexttag = 1;
 				}else
 					sys->print("?message bigger than agreed: %d bytes\n", n);
 			}else
 				sys->fprint(sys->fildes(2), "styxchat: T-message conversion failed\n");
 		}
+	}
+}
+
+put(fd: ref Sys->FD, a: array of byte): int
+{
+	{
+		return sys->write(fd, a, len a) == len a;
+	}exception e{
+	"write on closed pipe" =>
+		sys->werrstr(e);
+		return 0;
 	}
 }
 
@@ -238,16 +255,7 @@ dump(a: array of byte, lim: int, text: int): string
 
 val(s: string): int
 {
-	if(s == "~0")
-		return ~0;
 	return atoi(s);
-}
-
-bigval(s: string): big
-{
-	if(s == "~0")
-		return ~ big 0;
-	return atob(s);
 }
 
 fid(s: string): int
@@ -340,11 +348,15 @@ Tparse(s: string): (ref Tmsg, string)
 	"Twstat" =>
 		if(argc != 8)
 			return (nil, "usage: Twstat fid name uid gid mode mtime length");
-		return (ref Tmsg.Wstat(0, fid(av[1]), dir(av[2], av[3], av[4], val(av[5]), val(av[6]), bigval(av[7]))), nil);
+		return (ref Tmsg.Wstat(0, fid(av[1]), dir(av[2], av[3], av[4], val(av[5]), val(av[6]), atob(av[7]))), nil);
 	"nexttag" =>
 		if(argc < 2)
 			return (nil, sys->sprint("next tag is %d", nexttag));
-		nexttag = tag(av[1]);
+		n := tag(av[1]);
+		if(badnum == nil && (n <= 0 || n > Styx->NOTAG))
+			return (nil, "tag out of range: " + av[1]);
+		if(badnum == nil)
+			nexttag = n;
 		return (nil, nil);
 	"dump" =>
 		verbose++;
@@ -374,7 +386,10 @@ Rwriter(fd: ref Sys->FD)
 	while((l := in.gets('\n')) != nil){
 		if(l != nil && l[0] == '#')
 			continue;
+		badnum = nil;
 		(r, err) := Rparse(l);
+		if(badnum != nil)
+			(r, err) = (nil, "bad number: " + badnum);
 		if(r == nil){
 			if(err != nil)
 				sys->print("?%s\n", err);
@@ -384,7 +399,7 @@ Rwriter(fd: ref Sys->FD)
 				sys->print("-> %s\n", r.text());
 				n := len a;
 				if(n <= msgsize){
-					if(sys->write(fd, a, len a) != len a)
+					if(!put(fd, a))
 						sys->print("?write error to clients: %r\n");
 				}else
 					sys->print("?message bigger than agreed: %d bytes\n", n);
@@ -511,7 +526,7 @@ Rparse(s: string): (ref Rmsg, string)
 			return (nil, "usage: Rstat tag qid mode atime mtime length name uid gid muid");
 		return (ref Rmsg.Stat(tag(av[1]), rdir(av[2:])), nil);
 	"Rwstat" =>
-		if(argc != 8)
+		if(argc != 2)
 			return (nil, "usage: Rwstat tag");
 		return (ref Rmsg.Wstat(tag(av[1])), nil);
 	"Rerror" =>
@@ -528,14 +543,23 @@ Rparse(s: string): (ref Rmsg, string)
 
 atoi(s: string): int
 {
-	(i, nil) := str->toint(s, 0);
-	return i;
+	v := atob(s);
+	# 32 bits, with a sign or without
+	if(v < -big 16r80000000 || v > big 16rffffffff)
+		badnum = s;
+	return int v;
 }
 
 # atoi with traditional unix semantics for octal and hex.
 atob(s: string): big
 {
-	(b, nil) := str->tobig(s, 0);
+	if(s == "~0")
+		return ~ big 0;
+	(b, rest) := str->tobig(s, 0);
+	if(s == nil || rest != nil)
+		badnum = s;
+	if(s == nil)
+		badnum = "''";
 	return b;
 }
 

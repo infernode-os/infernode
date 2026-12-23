@@ -41,6 +41,9 @@ command.
 .B Munload
 unloads a module from the namespace
 .IR name .
+Its status is
+.B fail
+if the module was not loaded there.
 If no modules remain in the namespace,
 .I name
 is undefined as a command.

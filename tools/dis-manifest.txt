@@ -802,6 +802,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/imgprobe.dis
 dis/tests/gif_test.dis
 dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
@@ -1545,4 +1546,5 @@ dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
+dis/tests/parseprobe.dis
 dis/tests/sexprs_test.dis

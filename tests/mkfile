@@ -500,6 +500,8 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	imgprobe.dis\
+	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -705,6 +707,8 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	csv.m\
+	rfc822.m\
 
 DISBIN=$ROOT/dis/tests
 

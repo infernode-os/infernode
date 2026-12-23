@@ -1,2 +1,2 @@
-# The faults mended are held by tests/outlinefont_test.b: here so that CI runs the
+# The faults mended are held by tests/font_hostile_test.b: here so that CI runs the
 # kind (cmdfuzz -G).

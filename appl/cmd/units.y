@@ -19,6 +19,8 @@ include "arg.m";
 Ndim: con 15;	# number of dimensions
 Nvar: con 203;	# hash table size
 Maxe: con 695.0;	# log of largest number
+Maxexp: con 1e6;	# largest exponent
+Maxerr: con 5;	# errors reported in the units file, or a line
 
 Node: adt
 {
@@ -45,6 +47,7 @@ Prefix: adt
 	pname:	string;
 };
 
+console := 0;	# reading what is to be converted
 digval := 0;
 fi: ref Iobuf;
 fund := array[Ndim] of ref Var;
@@ -169,10 +172,14 @@ expr2:
 				break;
 			}
 		if(i >= Ndim) {
-			i = int $3.val;
-			if(real i != $3.val)
+			if($3.val != math->floor($3.val)) {
 				yyerror("exponent not integral");
-			$$ = $1.xpn(i);
+				$$ = $1;
+			} else if(math->fabs($3.val) > Maxexp) {
+				yyerror("exponent too large");
+				$$ = $1;
+			} else
+				$$ = $1.xpn(int $3.val);
 		}
 	}
 
@@ -249,6 +256,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# print ratio of pairs
 	#
 	fi = bufio->fopen(sys->fildes(0), Sys->OREAD);
+	console = 1;
 	lineno = 0;
 	for(;;) {
 		if(lineno & 1)
@@ -268,16 +276,22 @@ init(nil: ref Draw->Context, args: list of string)
 			if(isspcl)
 				sys->print("\tis %s\n", retnode.text());
 			else {
-				retnode = retnode2.div(retnode1);
-				sys->print("\t* %s\n", retnode.text());
-				retnode = retnode1.div(retnode2);
-				sys->print("\t/ %s\n", retnode.text());
+				ratio("*", retnode2, retnode1);
+				ratio("/", retnode1, retnode2);
 			}
 		} else
 			retnode2 = retnode1.copy();
 		lineno++;
 	}
 	sys->print("\n");
+}
+
+ratio(op: string, a, b: Node)
+{
+	nerrors = 0;
+	n := a.div(b);
+	if(nerrors == 0)
+		sys->print("\t%s %s\n", op, n.text());
 }
 
 YYLEX.lex(lex: self ref YYLEX): int
@@ -294,6 +308,10 @@ YYLEX.lex(lex: self ref YYLEX): int
 	'0' to '9' or '.' =>
 		digval = c;
 		(lex.lval.val, peekrune) = readreal(gdigit, lex);
+		if(lex.lval.val == Math->Infinity) {
+			yyerror("number too large");
+			lex.lval.val = 1.0;
+		}
 		return VAL;
 	'×' =>
 		return '*';
@@ -390,9 +408,11 @@ YYLEX.error(lex: self ref YYLEX, s: string)
 		lex.error(sys->sprint("syntax error, last name: %s", sym));
 		return;
 	}
-	sys->print("%d: %s\n\t%s\n", lineno, line, s);
 	nerrors++;
-	if(nerrors > 5) {
+	if(console && nerrors > Maxerr)
+		return;
+	sys->print("%d: %s\n\t%s\n", lineno, line, s);
+	if(nerrors > Maxerr) {
 		sys->print("too many errors\n");
 		raise "fail:errors";
 	}
@@ -412,24 +432,24 @@ Node.mk(v: real): Node
 Node.add(a: self Node, b: Node): Node
 {
 	c := Node.mk(fadd(a.val, b.val));
-	for(i:=0; i<Ndim; i++) {
-		d := a.dim[i];
-		c.dim[i] = d;
-		if(d != b.dim[i])
+	c.dim[0:] = a.dim;
+	for(i:=1; i<Ndim; i++)		# 0 says that a name is defined
+		if(a.dim[i] != b.dim[i]) {
 			yyerror("add must be like units");
-	}
+			break;
+		}
 	return c;
 }
 
 Node.sub(a: self Node, b: Node): Node
 {
 	c := Node.mk(fadd(a.val, -b.val));
-	for(i:=0; i<Ndim; i++) {
-		d := a.dim[i];
-		c.dim[i] = d;
-		if(d != b.dim[i])
+	c.dim[0:] = a.dim;
+	for(i:=1; i<Ndim; i++)		# 0 says that a name is defined
+		if(a.dim[i] != b.dim[i]) {
 			yyerror("sub must be like units");
-	}
+			break;
+		}
 	return c;
 }
 
@@ -452,13 +472,31 @@ Node.div(a: self Node, b: Node): Node
 Node.xpn(a: self Node, b: int): Node
 {
 	c := Node.mk(1.0);
-	if(b < 0) {
-		b = -b;
-		for(i:=0; i<b; i++)
-			c = c.div(a);
+	for(i:=0; i<Ndim; i++) {
+		d := big a.dim[i] * big b;
+		c.dim[i] = int d;
+		if(big c.dim[i] != d) {
+			yyerror("exponent too large");
+			return a;
+		}
+	}
+	if(b == 0)
+		return c;
+	if(a.val == 0.0) {
+		if(b < 0)
+			yyerror("division by zero");
+		else
+			c.val = 0.0;
+		return c;
+	}
+	l := math->log(math->fabs(a.val)) * real b;
+	if(l > Maxe)
+		yyerror("overflow in exponent");
+	else if(l < -Maxe) {
+		yyerror("underflow in exponent");
+		c.val = 0.0;
 	} else
-		for(i:=0; i<b; i++)
-			c = c.mul(a);
+		c.val = a.val ** b;
 	return c;
 }
 
@@ -565,7 +603,7 @@ readline(): int
 	for(i:=0;; i++) {
 		c := fi.getc();
 		if(c < 0)
-			return 1;
+			return i == 0;		# the last line may have no newline
 		if(c == '\n')
 			return 0;
 		line[i] = c;
@@ -698,6 +736,8 @@ readreal[T](f: ref fn(t: T): int, vp: T): (real, int)
 			c = f(vp);
 		}
 	}
+	if(s[start:] == ".")
+		yyerror("a number with no digits");
 	return (real s, c);
 }
 

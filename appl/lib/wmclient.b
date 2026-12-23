@@ -146,13 +146,6 @@ Window.pointer(nil: self ref Window, nil: Draw->Pointer): int
 	return 0;
 }
 
-# titlebar requested size might have changed:
-# find out what size it's requesting.
-sizetb(nil: ref Window)
-{
-	return;
-}
-
 # reshape the image; the space needed for the
 # titlebar is added to r.
 Window.reshape(w: self ref Window, r: Rect)

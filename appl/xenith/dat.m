@@ -191,6 +191,7 @@ Dat : module {
 		mntdir : ref Mntdir;
 		nrpart : int;
 		rpart : array of byte;
+		rdsel : ref Sys->FD;	# the selection as it was when rdsel was opened
 		snap : array of byte;	# a doc text or links read's answer, for the reads after it
 	};
 

@@ -886,16 +886,6 @@ revdirs(l: list of ref Sys->Dir): list of ref Sys->Dir
 	return r;
 }
 
-pid(): int
-{
-	return sys->pctl(0, nil);
-}
-
-killgrp(pid: int)
-{
-	sys->fprint(sys->open(sprint("/prog/%d/ctl", pid), sys->OWRITE), "killgrp");
-}
-
 say(s: string)
 {
 	if(dflag)

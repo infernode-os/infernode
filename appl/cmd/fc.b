@@ -116,9 +116,9 @@ pats0 := array[] of {
 nHEX => "-?0[xX][0-9a-fA-F]+",
 nBINARY => "-?0[bB][01]+",
 nOCTAL => "-?0[0-7]+",
-nRADIX1 => "-?[0-9][rR][0-8]+",
+nRADIX1 => "-?[2-9][rR][0-8]+",
 nRADIX2 => "-?[0-3][0-9][rR][0-9a-zA-Z]+",
-nREAL => "-?(([0-9]+(\\.[0-9]+)?)|([0-9]*(\\.[0-9]+)))([eE]-?[0-9]+)?",
+nREAL => "-?(([0-9]+(\\.[0-9]+)?)|([0-9]*(\\.[0-9]+)))([eE][+\\-]?[0-9]+)?",
 nCHAR => "@.",
 };
 RADIX, ANNOTATE, CHAR: con 1 << (iota + 10);
@@ -226,22 +226,32 @@ printnum(n: real)
 {
 	case outbase {
 	CHAR =>
+		if (n < 0.0 || n > real Sys->Runemax)
+			error(sys->sprint("no such character: %g", n));
 		sys->print("@%c\n", int n);
 	2 =>
-		sys->print("%s\n", binary(big n));
+		sys->print("%s\n", binary(integer(n)));
 	2 | ANNOTATE =>
-		sys->print("%s\n", annotatebinary(big n));
+		sys->print("%s\n", annotatebinary(integer(n)));
 	8 =>
-		sys->print("%#bo\n", big n);
+		sys->print("%#bo\n", integer(n));
 	10 =>
 		sys->print("%g\n", n);
 	16 =>
-		sys->print("%#bx\n", big n);
+		sys->print("%#bx\n", integer(n));
 	* =>
 		if ((outbase & RADIX) == 0)
 			error("unknown output base " + string outbase);
-		sys->print("%s\n", big2string(big n, outbase & ~RADIX));
+		sys->print("%s\n", big2string(integer(n), outbase & ~RADIX));
 	}
+}
+
+# what the integer operations and formats can take of a real
+integer(n: real): big
+{
+	if (!(n >= -9223372036854775808.0 && n < 9223372036854775808.0))
+		error(sys->sprint("%g is not a 64-bit integer", n));
+	return big n;
 }
 
 # convert to binary string, keeping multiples of 8 digits.
@@ -305,14 +315,20 @@ unaryop(name: string, op: int)
 	v := hd stack;
 	case op {
 	oNOT =>
-		v = real !(int v);
+		v = real ~integer(v);
 	oUMINUS =>
 		v = -v;
 	oFACTORIAL =>
-		n := int v;
-		v = 1.0;
-		while (n > 0)
-			v *= real n--;
+		if (v > 170.0)
+			v = Math->Infinity;	# as the product is
+		else if (v < 1.0)
+			v = 1.0;
+		else if (v == v) {
+			n := int v;
+			v = 1.0;
+			while (n > 0)
+				v *= real n--;
+		}
 	oPOW10 =>
 		v = math->pow10(int v);
 	oSQRT =>
@@ -402,19 +418,19 @@ binaryop(name: string, op: int)
 	oDIVIDE =>
 		v0 = v0 / v1;
 	oDIV =>
-		v0 = real (big v0 / big v1);
+		v0 = real (integer(v0) / divisor(v1));
 	oMOD =>
-		v0 = real (big v0 % big v1);
+		v0 = real (integer(v0) % divisor(v1));
 	oSHIFTL =>
-		v0 = real (big v0 << int v1);
+		v0 = real (integer(v0) << int integer(v1));
 	oSHIFTR =>
-		v0 = real (big v0 >> int v1);
+		v0 = real (integer(v0) >> int integer(v1));
 	oAND =>
-		v0 = real (big v0 & big v1);
+		v0 = real (integer(v0) & integer(v1));
 	oOR =>
-		v0 = real (big v0 | big v1);
+		v0 = real (integer(v0) | integer(v1));
 	oXOR =>
-		v0 = real (big v0 ^ big v1);
+		v0 = real (integer(v0) ^ integer(v1));
 	oPOW =>
 		v0 = math->pow(v0, v1);
 	oHYPOT =>
@@ -445,6 +461,14 @@ binaryop(name: string, op: int)
 		error("unknown binary operator '" + name + "'");
 	}
 	stack = v0 :: tl tl stack;
+}
+
+divisor(n: real): big
+{
+	d := integer(n);
+	if (d == big 0)
+		error("division by zero");
+	return d;
 }
 
 specialop(name: string, op: int)
@@ -533,9 +557,9 @@ number(s: string): (int, real)
 	nOCTAL =>
 		return base(s, 1, 8);
 	nRADIX1 =>
-		return base(s, 2, int s);
+		return base(s, 2, radixof(s));
 	nRADIX2 =>
-		return base(s, 3, int s);
+		return base(s, 3, radixof(s));
 	nREAL =>
 		return (1, real s);
 	nCHAR =>
@@ -549,46 +573,56 @@ base(s: string, i: int, radix: int): (int, real)
 	neg := s[0] == '-';
 	if (neg)
 		i++;
-	n := big 0;
-	if (radix == 10)
-		n = big s[i:];
-	else if (radix == 0 || radix > 36)
+	if (radix < 2 || radix > 36)
 		return (0, Math->NaN);
-	else {
-		for (; i < len s; i++) {
-			c := s[i];
-			if ('0' <= c && c <= '9')
-				n = (n * big radix) + big(c - '0');
-			else if ('a' <= c && c < 'a' + radix - 10)
-				n = (n * big radix) + big(c - 'a' + 10);
-			else if ('A' <= c && c  < 'A' + radix - 10)
-				n = (n * big radix) + big(c - 'A' + 10);
-			else
-				return (0, Math->NaN);
-		}
+	n := big 0;	# negative: there is one more of those
+	least := big 1 << 63;
+	for (; i < len s; i++) {
+		c := s[i];
+		d := radix;
+		if ('0' <= c && c <= '9')
+			d = c - '0';
+		else if ('a' <= c && c <= 'z')
+			d = c - 'a' + 10;
+		else if ('A' <= c && c <= 'Z')
+			d = c - 'A' + 10;
+		if (d >= radix)
+			return (0, Math->NaN);
+		if (n < (least + big d) / big radix)
+			error(s + " does not fit 64 bits");
+		n = n * big radix - big d;
 	}
 	if (neg)
-		n = -n;
-	return (1, real n);
+		return (1, real n);
+	if (n == least)
+		error(s + " does not fit 64 bits");
+	return (1, real -n);
+}
+
+radixof(s: string): int
+{
+	if (s[0] == '-')
+		s = s[1:];
+	return int s;
 }
 
 # stolen from /appl/cmd/sh/expr.b
 big2string(n: big, radix: int): string
 {
-	if (neg := n < big 0) {
-		n = -n;
-	}
+	neg := n < big 0;
 	s := "";
 	do {
 		c: int;
 		d := int (n % big radix);
+		if (d < 0)	# n is kept negative: the least has no other form
+			d = -d;
 		if (d < 10)
 			c = '0' + d;
 		else
 			c = 'a' + d - 10;
 		s[len s] = c;
 		n /= big radix;
-	} while (n > big 0);
+	} while (n != big 0);
 	t := s;
 	for (i := len s - 1; i >= 0; i--)
 		t[len s - 1 - i] = s[i];

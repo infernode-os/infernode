@@ -88,10 +88,6 @@ exits without a word (with
 A file that does not exist now is warned of, and its copies are still
 looked for.
 .SH BUGS
-.B -s
-compares its two-digit year with the years since 1900, so no date
-since 1999 is taken: the search starts in 1970 and finds nothing.
-.PP
 Unlike Plan 9's
 .I history
 it does not mount the dump and has no

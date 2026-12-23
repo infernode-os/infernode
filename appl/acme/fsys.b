@@ -338,15 +338,6 @@ fsyserror() : ref Xfid
 	return nil;
 }
 
-fsyssession(x : ref Xfid) : ref Xfid
-{
-	t : Smsg0;
-
-	# BUG: should shut everybody down ??
-	t = nullsmsg0;
-	return respond(x, t, nil);
-}
-
 fsysversion(x : ref Xfid) : ref Xfid
 {
 	t : Smsg0;

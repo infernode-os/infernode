@@ -856,15 +856,6 @@ if(dflag) say("top entries unpacked");
 }
 
 
-checksize(n: int): int
-{
-	if(n < 256 || n > Venti->Maxlumpsize) {
-		sys->werrstr("bad block size");
-		return 0;
-	}
-	return 1;
-}
-
 
 gstring(a: array of byte, o: int): (string, int)
 {
@@ -880,24 +871,6 @@ gstring(a: array of byte, o: int): (string, int)
 	return (string a[o:e], e);
 }
 
-gtstring(a: array of byte, o: int, n: int): string
-{
-	e := o + n;
-	if(e > len a)
-		return nil;
-	for(i := o; i < e; i++)
-		if(a[i] == byte 0)
-			break;
-	return string a[o:i];
-}
-
-gscore(f: array of byte, i: int): Score
-{
-	s := Score(array[Scoresize] of byte);
-	s.a[0:] = f[i:i+Scoresize];
-	return s;
-}
-
 g16(f: array of byte, i: int): int
 {
 	return (int f[i] << 8) | int f[i+1];
@@ -906,11 +879,6 @@ g16(f: array of byte, i: int): int
 g32(f: array of byte, i: int): int
 {
 	return (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
-}
-
-g48(f: array of byte, i: int): big
-{
-	return big g16(f, i)<<32 | (big g32(f, i+2) & 16rFFFFFFFF);
 }
 
 g64(f: array of byte, i: int): big
@@ -932,13 +900,6 @@ p32(d: array of byte, i: int, v: int): int
 	return i+BIT32SZ;
 }
 
-p48(d: array of byte, i: int, v: big): int
-{
-	p16(d, i+0, int (v>>32));
-	p32(d, i+2, int v);
-	return i+BIT48SZ;
-}
-
 p64(d: array of byte, i: int, v: big): int
 {
 	p32(d, i+0, int (v>>32));
@@ -956,37 +917,10 @@ pstring(a: array of byte, o: int, s: string): int
 	return o+BIT16SZ+n;
 }
 
-ptstring(d: array of byte, i: int, s: string, l: int): int
-{
-	a := array of byte s;
-	if(len a > l) {
-		sys->werrstr("string too long: "+s);
-		return -1;
-	}
-	for(j := 0; j < len a; j++)
-		d[i+j] = a[j];
-	while(j < l)
-		d[i+j++] = byte 0;
-	return i+l;
-}
-
-pscore(d: array of byte, i: int, s: Score): int
-{
-	for(j := 0; j < Scoresize; j++)
-		d[i+j] = s.a[j];
-	return i+Scoresize;
-}
-
 echeck(f: array of byte, i: int, l: int)
 {
 	if(i+l > len f)
 		raise sprint("too small: buffer length is %d, requested %d bytes starting at offset %d", len f, l, i);
-}
-
-egscore(f: array of byte, i: int): (Score, int)
-{
-	echeck(f, i, Scoresize);
-	return (gscore(f, i), i+Scoresize);
 }
 
 egstring(a: array of byte, o: int): (string, int)
@@ -1007,12 +941,6 @@ eg32(f: array of byte, i: int): (int, int)
 {
 	echeck(f, i, BIT32SZ);
 	return (g32(f, i), i+BIT32SZ);
-}
-
-eg48(f: array of byte, i: int): (big, int)
-{
-	echeck(f, i, BIT48SZ);
-	return (g48(f, i), i+BIT48SZ);
 }
 
 eg64(f: array of byte, i: int): (big, int)

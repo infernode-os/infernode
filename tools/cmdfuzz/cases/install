@@ -1,0 +1,30 @@
+# install/wdiff said that every file had been modified.
+run	"install/create -o -t 1000 -p proto -s v P > p1; mkdir r; install/inst -r r p1; echo changed > r/b; rm r/c; install/wdiff -l -r r P"
+file proto	"+\n"
+file v/a	"a\n"
+file v/b	"b\n"
+file v/c	"c\n"
+out	"/b modified\n/c removed\n"
+# A name with a blank in it, or a description not in ASCII, made a package nothing read.
+run	"install/create -o -t 1000 -d 'é' -p proto -s v P > p1; mkdir r; install/inst -r r p1; echo $status; cat 'r/x y' r/é/z; install/info p1 | sed 1d"
+file proto	"+\n"
+file v/x y	"1\n"
+file v/é/z	"2\n"
+out	"\n1\n2\npackage 1000: é\n"
+# An update made from another tree than / listed nothing to remove, or the wrong names.
+run	"install/create -o -t 1000 -p proto -s v P > p1; mkdir r; install/inst -r r p1; install/create -u -o -t 2000 -r r -p proto -s w P > p2; install/inst -r r p2; echo $status; ls r; cat r/a r/wrap/P/2000/remove"
+file proto	"+\n"
+file v/a	"a\n"
+file w/a	"new\n"
+file v/d/x	"1\n"
+out	"\nr/a\nr/wrap\nnew\n/d/x\n/d\n"
+# The reader of what create wrote waited for ever.
+run	"install/create -o -t 1000 -p proto -s v P | cat > p1; mkdir r; install/inst -r r p1; install/create -u -o -t 2000 -r r -p proto -s w P | gzip > p2; install/inst -r r p2; echo $status; cat r/a"
+file proto	"+\n"
+file v/a	"a\n"
+file w/a	"new\n"
+out	"\nnew\n"
+# create, install and the rest failed with the status of success.
+run	"install/create -o -p none P; echo $status; install/create; echo $status; install/create -o -p proto a/b; echo $status; install/wdiff none; echo $status; install/install -z; echo $status"
+file proto	"+\n"
+out	"error\nusage\nerror\nerror\nerror\n"

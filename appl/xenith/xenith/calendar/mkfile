@@ -5,7 +5,7 @@ TARG=Calendar.dis
 MODULES=\
 
 SYSMODULES=\
-	xenithwin.m\
+	acmewin.m\
 	arg.m\
 	bufio.m\
 	daytime.m\
@@ -18,3 +18,5 @@ SYSMODULES=\
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
 
+ACME=Calendar.dis
+<$ROOT/mkfiles/mkacme

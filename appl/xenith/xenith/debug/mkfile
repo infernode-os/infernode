@@ -5,7 +5,7 @@ TARG=adeb.dis
 MODULES=adeb.m
 
 SYSMODULES=\
-	xenithwin.m\
+	acmewin.m\
 	arg.m\
 	bufio.m\
 	debug.m\
@@ -20,3 +20,5 @@ SYSMODULES=\
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
 
+ACME=adeb.dis
+<$ROOT/mkfiles/mkacme

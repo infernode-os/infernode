@@ -26,7 +26,6 @@ TARG=\
 	auditchain.dis\
 	testing.dis\
 	textwidget.dis\
-	xenithwin.dis\
 	asn1.dis\
 	attrdb.dis\
 	attrhash.dis\
@@ -225,7 +224,6 @@ SYSMODULES=\
 	acmewin.m\
 	agentlib.m\
 	arg.m\
-	xenithwin.m\
 	asn1.m\
 	attrdb.m\
 	bloomfilter.m\

@@ -50,12 +50,6 @@ init(nil: ref Draw->Context, nil: list of string)
 	bout.flush();
 }
 
-error(s: string)
-{
-	sys->fprint(sys->fildes(2), "tsort: %s\n", s);
-	raise "fail:error";
-}
-
 input()
 {
 	b := bufio->fopen(sys->fildes(0), Sys->OREAD);

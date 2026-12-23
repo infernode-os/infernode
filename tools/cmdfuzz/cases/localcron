@@ -1,0 +1,12 @@
+# An empty line, or a job with no command, ended it.
+run	"mkdir -p w/cron/`{cat /dev/user}; cp t w/cron/`{cat /dev/user}^/cron; bind -b w /; cd w; localcron -d >[2] /dev/null | sed 1d"
+file t	"\n* * * * * local\n  \n* * * * * local echo x\n"
+out	"\tjob echo x on host local\n"
+# The last line lost its last character when it had no newline.
+run	"mkdir -p w/cron/`{cat /dev/user}; cp t w/cron/`{cat /dev/user}^/cron; bind -b w /; cd w; localcron -d | sed 1d"
+file t	"* * * * * local echo xy"
+out	"\tjob echo xy on host local\n"
+# A range of days that ends with the 31st was its first day alone.
+run	"mkdir -p w/cron/`{cat /dev/user}; cp t w/cron/`{cat /dev/user}^/cron; bind -b w /; cd w; {localcron &}; sleep 1"
+file t	"* * 1-31 * * local echo x\n* * 1-15,16-30,31 * * local echo x\n"
+out	"x\nx\n"

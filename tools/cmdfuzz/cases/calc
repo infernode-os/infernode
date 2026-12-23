@@ -1,0 +1,57 @@
+# digits went into 64 bits: pi was -7.2e-05
+run	"calc"
+in	"3.14159265358979323846264\n12345678901234567890\n0e5\n16r1fffffffffffffffff\n"
+out	"3.141592653589793\n12345678901234567000\n0\n590295810358705700000\n"
+# x//y rounded what it divided, and past 64 bits gave the same number for all
+run	"calc"
+in	"7.5//2\n2.5%2\n1e30//1\n5//0\n"
+out	"3\n0\n1e+30\nerror: zero divide\n"
+# what is true went by 32 bits
+run	"calc"
+in	"if(4294967296) print \"yes\\n\"\n1↑2\n1<->2\n"
+out	"yes\n0\n1\n"
+# a comment took the newline with it, and at the end of the input was an error
+run	"calc"
+in	"1 # one\n2\n3 # three"
+out	"1\n2\n3\n"
+# ) in braces: no end
+run	"calc"
+in	"fn f(x){ )\nfn f(x){return x}\nf(3)\n"
+out	"error: line 1: syntax error near )\n3\n"
+# Infinity in another base: no end, and the heap
+run	"calc"
+in	"printbase=16; 1/0\n0/0\n255.5\n"
+out	"Infinity\nNaN\n16rff.8\n"
+# f(x)! was f(x!)
+run	"calc"
+in	"max(1,2)! + max(3,1)!\nfn f(a, b){return b}\nf(1, 3)!\n"
+out	"8\n6\n"
+# pow lost its first number to the simplifier
+run	"calc"
+in	"differential(x=3, pow(2,3)*x)\n"
+out	"8\n"
+# calls without end, a step of nothing, a factorial of a thousand million
+run	"calc"
+in	"fn f(x){return f(x+1)}\nf(1)\nsolvestep=0\nsolve(x==1)\n1000000000!\n"
+out	"error: f: calls too deep\nerror: line 4: solvelimit or solvestep will not do\nInfinity\n"
+# after an error in a call its parameters kept their values
+run	"calc"
+in	"fn f(x){return 1%x}\nfn g(x){return f(x-x)+x}\ng(5)\nfn h(x){if(x == 0) return 1%0; return h(x-1)}\nh(3)\n1<<100\n-1<<3\n"
+out	"error: zero divide\nerror: zero divide\nerror: number too large for its bits\n-8\n"
+# read took no sign, and each read from a pipe lost what the last had read ahead
+run	"calc p"
+file p	"read x\nread y; print x*y, \"\\n\"\nread z\n"
+in	"-5\n 3\n"
+out	"x ? y ? -15\nz ? error: read: end of input\n"
+# a file that includes itself, and a directory
+run	"calc p"
+file p	"include \"p\"\n"
+out	"error: file p: line 1: p: includes too deep\n"
+# rand took what follows it
+run	"calc"
+in	"rand + 1 >= 1\nrand() < 1\n"
+out	"1\n1\n"
+# x**2 at 0 had no derivative, nor cbrt below it
+run	"calc"
+in	"differential(x=0, x**2)\ndifferential(x=0, x**3-2*x)\ndifferential(x=-8, cbrt(x)*12)\nsolve(x**2-5*x+6==0)\n"
+out	"0\n-2\n1\n2 3 \n3\n"

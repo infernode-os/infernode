@@ -19,9 +19,10 @@ TARG=\
 
 
 MODULES=\
+	../editor.m\
 
 SYSMODULES=\
-	xenithwin.m\
+	acmewin.m\
 	arg.m\
 	bufio.m\
 	draw.m\
@@ -42,4 +43,7 @@ SYSMODULES=\
 
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
+<$ROOT/mkfiles/mkeditor
 
+ACME=Ctag.dis Dict.dis Feedkey.dis Navigator.dis Prompt.dis Sql.dis adiff.dis agrep.dis spout.dis
+<$ROOT/mkfiles/mkacme

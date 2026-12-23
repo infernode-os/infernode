@@ -200,25 +200,6 @@ splitsep(s: string, sep: int): list of string
 	return rev;
 }
 
-atoi(s: string): int
-{
-	neg := 0;
-	i := 0;
-	if(len s > 0 && (s[0] == '-' || s[0] == '+')) {
-		neg = s[0] == '-';
-		i = 1;
-	}
-	v := 0;
-	for(; i < len s; i++) {
-		if(s[i] < '0' || s[i] > '9')
-			break;
-		v = v * 10 + (s[i] - '0');
-	}
-	if(neg)
-		return -v;
-	return v;
-}
-
 digits(s: string, i, n: int): int
 {
 	if(i + n > len s)

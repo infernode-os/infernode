@@ -80,7 +80,6 @@ Edel		:= "deleted window";
 Ebadctl	:= "ill-formed control message";
 Ebadaddr	:= "bad address syntax";
 Eaddr	:= "address out of range";
-Einuse	:= "already in use";
 Ebadevent:= "bad event syntax";
 
 clampaddr(w : ref Window)
@@ -244,15 +243,11 @@ Xfid.open(x : self ref Xfid)
 			# is n², which should probably also be fixed.  Even then,
 			# though, we'd need to squirrel away the data in case it's
 			# modified during the operation, e.g. by |sort
+			# The fid keeps it, not the window: the last command's
+			# rdsel can still be open when Edit x runs the next
 			#
-			if(w.rdselfd != nil){
-				w.unlock();
-				row.qlock.unlock();
-				respond(x, fc, Einuse);
-				return;
-			}
-			w.rdselfd = diskm->tempfile();
-			if(w.rdselfd == nil){
+			x.f.rdsel = diskm->tempfile();
+			if(x.f.rdsel == nil){
 				w.unlock();
 				row.qlock.unlock();
 				respond(x, fc, "can't create temp file");
@@ -269,7 +264,7 @@ Xfid.open(x : self ref Xfid)
 				t.file.buf.read(q0, r, 0, n);
 				s := array of byte r.s[0:n];
 				m := len s;
-				if(sys->write(w.rdselfd, s, m) != m){
+				if(sys->write(x.f.rdsel, s, m) != m){
 					warning(nil, "can't write temp file for pipe command %r\n");
 					break;
 				}
@@ -346,7 +341,7 @@ Xfid.close(x : self ref Xfid)
 				}
 			}
 		QWrdsel =>
-			w.rdselfd = nil;
+			x.f.rdsel = nil;
 		QWwrsel =>
 			w.nomark = FALSE;
 			t :=w.body;
@@ -420,12 +415,12 @@ Xfid.read(x : self ref Xfid)
 	QWtag =>
 		x.utfread(w.tag, 0, w.tag.file.buf.nc, QWtag);
 	QWrdsel =>
-		sys->seek(w.rdselfd, big off, 0);
+		sys->seek(x.f.rdsel, big off, 0);
 		n = count(x.fcall);
 		if(n > BUFSIZE)
 			n = BUFSIZE;
 		b := array[n] of byte;
-		n = sys->read(w.rdselfd, b, n);
+		n = sys->read(x.f.rdsel, b, n);
 		if(n < 0){
 			respond(x, fc, "I/O error in temp file");
 			break;

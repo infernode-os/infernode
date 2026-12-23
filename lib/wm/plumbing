@@ -37,14 +37,14 @@ kind is text
 data matches '[a-zA-Z¡-￿0-9_\-./]+\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[gG][iI][fF]|[bB][iI][tT])'
 data isfile	$0
 plumb to view
-plumb start /dis/wm/view.dis -i $0
+plumb start /dis/wm/view.dis -i $file
 
 # PDFs
 kind is text
 data matches '[a-zA-Z¡-￿0-9_\-./]+\.[pP][dD][fF]'
 data isfile	$0
 plumb to none
-plumb start /dis/wm/page.dis $0
+plumb start /dis/wm/page.dis $file
 
 # a file, perhaps with an address (file.b:12, file.b:/pattern/)
 kind is text

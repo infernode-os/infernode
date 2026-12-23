@@ -589,16 +589,6 @@ loadfile(tkt: string, fd: ref Sys->FD): int
 	return 1;
 }
 
-delmod(mods: list of ref Mod, m: ref Mod): list of ref Mod
-{
-	if(mods == nil)
-		return nil;
-	mh := hd mods;
-	if(mh == m)
-		return tl mods;
-	return mh :: delmod(tl mods, m);
-}
-
 #
 # replace an occurance in name of suffix old with new
 #

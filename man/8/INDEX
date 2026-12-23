@@ -1,11 +1,15 @@
 intro 0intro
 applylog applylog
+mergelog applylog
 updatelog applylog
 changelogin changelogin
 convpasswd changelogin
 create create
 info create
 inst create
+install create
+wdiff create
+wfind create
 createsignerkey createsignerkey
 cs cs
 csquery cs

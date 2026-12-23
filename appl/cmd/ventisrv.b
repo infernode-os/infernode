@@ -1530,34 +1530,6 @@ datalookup(offsets: list of (int, big), score: Score, dtype: int, readdata: int,
 	return (0, nil, err);
 }
 
-getscore(c: ref Chain, i: int, a: array of byte)
-{
-	b := (i+1)*membytes-1-scorebytes;
-	a[0] = c.d[b]&scorebytemask;
-	for(j := 1; j < scorebytes; j++)
-		a[j] = c.d[b+j];
-}
-
-dumpchain(c: ref Chain)
-{
-	for(i := 0; i < c.used; i++) {
-		l := (i+1)*membytes-1;
-		dtype := c.d[l];
-		getscore(c, i, d := array[scorebytes] of byte);
-		(compr, addr) := c.getaddr(i);
-		say(sprint("  i=%d dtype=%d addr=%bd compr=%d score=%s", i, int dtype, addr, compr, scorestr(d)));
-	}
-}
-
-dumphead(score: Score)
-{
-	i := 0;
-	for(c := heads[head(score.a)]; c != nil; c = c.next) {
-		say(sprint("chain %d, c.used=%d", i++, c.used));
-		dumpchain(c);
-	}
-}
-
 blockcmp(c: ref Chain, j: int, d: array of byte): int
 {
 	o := (j+1)*membytes-1;
@@ -1584,14 +1556,6 @@ find(c: ref Chain, d: array of byte): int
 	return l;
 }
 
-find0(c: ref Chain, d: array of byte): int
-{
-	for(i := 0; i < c.used; i++)
-		if(blockcmp(c, i, d) >= 0)
-			return i;
-	return i;
-}
-
 Chain.getaddr(c: self ref Chain, j: int): (int, big)
 {
 	o := j*membytes;
@@ -1609,13 +1573,6 @@ Chain.getaddr(c: self ref Chain, j: int): (int, big)
 Chain.lookup(c: self ref Chain, d: array of byte, l: list of (int, big)): list of (int, big)
 {
 	for(i := find(c, d); i < c.used && blockcmp(c, i, d) == 0; i++)
-		l = c.getaddr(i)::l;
-	return l;
-}
-
-lookup0(c: ref Chain, d: array of byte, l: list of (int, big)): list of (int, big)
-{
-	for(i := find0(c, d); i < c.used && blockcmp(c, i, d) == 0; i++)
 		l = c.getaddr(i)::l;
 	return l;
 }
@@ -1763,17 +1720,6 @@ memlookup(score: Score, dtype: int): list of (int, big)
 		addrs = c.lookup(d, addrs);
 	if(len addrs > 1)
 		lookupcollisions += len addrs-1;
-	return addrs;
-}
-
-memlookup0(score: Score, dtype: int): list of (int, big)
-{
-	if(debug) say(sprint("lookup: looking for score=%s type=%d", score.text(), dtype));
-
-	mkmem(score.a, dtype, d := array[scorebytes+1] of byte);
-	addrs: list of (int, big);
-	for(c := heads[head(score.a)]; c != nil; c = c.next)
-		addrs = lookup0(c, d, addrs);
 	return addrs;
 }
 

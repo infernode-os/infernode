@@ -139,16 +139,16 @@ Iobuf.flush(b: self ref Iobuf): int
 	if (b.lastop == OREAD){
 		b.bufpos = b.filpos;
 		b.size = 0;
+		b.index = 0;
 		return 0;
 	}
-	while (b.dirty) {
+	pos := b.bufpos + big b.index;	# not the end of the buffer, after a seek
+	while (b.dirty)
 		if (writechunk(b) < 0)
 			return ERROR;
-		if (b.index < 0) {
-			b.bufpos += big b.index;
-			b.index = 0;
-		}
-	}
+	b.bufpos = pos;
+	b.size = 0;
+	b.index = 0;
 	return 0;
 }
 
@@ -170,20 +170,21 @@ Iobuf.seek(b: self ref Iobuf, off: big, start: int): big
 		start = Sys->SEEKSTART;
 	2 =>	# offset from EOF
 		npos = big -1;
+		if (b.fd == nil)
+			npos = b.bufpos + big b.size + off;
 	* =>	return big ERROR;
 	}
-	if (b.bufpos <= npos && npos < b.bufpos + big b.size) {
+	if (b.bufpos <= npos && npos < b.bufpos + big b.size
+	|| b.fd == nil && npos == b.bufpos + big b.size) {
 		b.index = int(npos - b.bufpos);
 		return npos;
 	}
 	if (b.fd == nil || b.dirty && b.flush() < 0)
 		return big ERROR;
+	if ((s := sys->seek(b.fd, off, start)) < big 0)
+		return big ERROR;	# the place, and what is buffered, are as they were
 	b.size = 0;
 	b.index = 0;
-	if ((s := sys->seek(b.fd, off, start)) < big 0) {
-		b.bufpos = b.filpos;
-		return big ERROR;
-	}
 	b.bufpos = b.filpos = s;
 	return s;
 }
@@ -194,19 +195,30 @@ Iobuf.offset(b: self ref Iobuf): big
 	return b.bufpos + big b.index;
 }
 
+# last operation was a write: read from where it is
 write2read(b: ref Iobuf): int
 {
-	while (b.dirty) 
-		if (b.flush() < 0)
-			return ERROR;
-	b.bufpos = b.filpos;
+	if (b.dirty && b.flush() < 0)
+		return ERROR;
+	b.bufpos += big b.index;
+	b.index = 0;
 	b.size = 0;
 	b.lastop = OREAD;
-	if ((r := readchunk(b)) < 0)
-		return r;
-	if (b.index > b.size)
-		return EOF;
 	return 0;
+}
+
+# more to follow what of the buffer is not yet read, which is moved to its
+# start.  A buffer that is all there is (aopen) is the caller's and is left
+# as it is.
+more(b: ref Iobuf): int
+{
+	if (b.fd == nil && filler(b) == nil)
+		return EOF;
+	b.buffer[0:] = b.buffer[b.index:b.size];
+	b.bufpos += big b.index;
+	b.size -= b.index;
+	b.index = 0;
+	return readchunk(b);
 }
 
 Iobuf.read(b: self ref Iobuf, buf: array of byte, n: int): int
@@ -214,27 +226,24 @@ Iobuf.read(b: self ref Iobuf, buf: array of byte, n: int): int
 	cksys();
 	if (b.mode == OWRITE)
 		return ERROR;
-	if (b.lastop != OREAD){
-		if ((r := write2read(b)) < 0)
-			return r;
-	}
-	k := n;
-	while (b.size - b.index < k) {
-		buf[0:] = b.buffer[b.index:b.size];
-		buf = buf[b.size - b.index:];
-		k -= b.size - b.index;
-
-		b.bufpos += big b.size;
-		b.index = 0;
-		b.size = 0;
-		if ((r := readchunk(b)) < 0) {
-			if(r == EOF || n != k)
-				return n-k;
-			return ERROR;
+	if (b.lastop != OREAD && write2read(b) < 0)
+		return ERROR;
+	k := 0;
+	while (k < n) {
+		if ((m := b.size - b.index) == 0) {
+			if ((r := more(b)) < 0) {
+				if (r == EOF || k > 0)
+					return k;
+				return ERROR;
+			}
+			continue;
 		}
+		if (m > n - k)
+			m = n - k;
+		buf[k:] = b.buffer[b.index:b.index+m];
+		b.index += m;
+		k += m;
 	}
-	buf[0:] = b.buffer[b.index:b.index+k];
-	b.index += k;
 	return n;
 }
 
@@ -247,20 +256,15 @@ Iobuf.getb(b: self ref Iobuf): int
 		if((r := write2read(b)) < 0)
 			return r;
 	}
-	if (b.index == b.size) {
-		b.bufpos += big b.index;
-		b.index = 0;
-		b.size = 0;
-		if ((r := readchunk(b)) < 0)
-			return r;
-	}
+	if (b.index == b.size && (r := more(b)) < 0)
+		return r;
 	return int b.buffer[b.index++];
 }
 
 Iobuf.ungetb(b: self ref Iobuf): int
 {
 	cksys();
-	if(b.mode == OWRITE || b.lastop != OREAD)
+	if(b.index == 0 || b.mode == OWRITE || b.lastop != OREAD)
 		return ERROR;
 	b.index--;
 	return 1;
@@ -289,12 +293,8 @@ Iobuf.getc(b: self ref Iobuf): int
 				b.index += i;
 				return r;
 			}
-			b.buffer[0:] = b.buffer[b.index:b.size];
 		}
-		b.bufpos += big b.index;
-		b.size -= b.index;
-		b.index = 0;
-		if ((r = readchunk(b)) < 0)
+		if ((r = more(b)) < 0)
 			return r;
 	}
 	# Not reached:
@@ -377,29 +377,34 @@ Iobuf.gets(b: self ref Iobuf, term: int): string
 			# a byte below 16r80 is its own character: no call
 			# for it (a call a byte was most of the cost of
 			# reading a line)
-			ch = int buf[idx];
-			if(ch < 16r80)
-				i = 1;
-			else{
-				(ch, i, nil) = sys->byte2char(buf[0:size], idx);
+			c := int buf[idx];
+			i = 1;
+			if(c >= 16r80){
+				(c, i, nil) = sys->byte2char(buf[0:size], idx);
 				if(i == 0)	# too few bytes for full Rune
 					break;
 			}
+			ch = c;
 			n += i;
 			idx += i;
 			if(ch == term)
 				break;
 		}
 		b.index = idx;
-		if(n > 0)
-			str += string buf[start:start+n];
+		if(n > 0){
+			if(ch != Sys->UTFerror)
+				str += string buf[start:start+n];
+			else while(start < idx){
+				# a bad byte at the end alone would be taken
+				# for the start of a character, and left out
+				(ch, i, nil) = sys->byte2char(buf[0:size], start);
+				str[len str] = ch;
+				start += i;
+			}
+		}
 		if(ch == term)
 			return str;
-		b.buffer[0:] = b.buffer[b.index:b.size];
-		b.bufpos += big b.index;
-		b.size -= b.index;
-		b.index = 0;
-		if (readchunk(b) < 0)
+		if (more(b) < 0)
 			break;
 	}
 	return str;	# nil at EOF
@@ -529,7 +534,8 @@ Iobuf.puts(b: self ref Iobuf, s: string): int
 			ind = b.index;
 		}
 	}
-	b.dirty = b.index != ind;
+	if (ind != b.index)
+		b.dirty = 1;	# or as it is: writechunk can leave part of a character
 	b.index = ind;
 	if (ind > b.size)
 		b.size = ind;

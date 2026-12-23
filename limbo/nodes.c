@@ -323,8 +323,8 @@ folds(Node *n)
 	if(hasside(n, 1))
 		return n;
 	/*
-	 * a real need not equal itself: x != x for a NaN, and x - x is
-	 * a NaN for a NaN or an infinity.  nothing is folded for reals.
+	 * x - x is NaN for an infinity or a NaN, and a NaN is not
+	 * equal to itself: none of these fold for a real
 	 */
 	if(n->left != nil && n->left->ty == treal)
 		return n;

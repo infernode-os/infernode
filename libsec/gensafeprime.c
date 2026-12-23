@@ -19,7 +19,7 @@ int
 gensafeprimestop(mpint *p, mpint *alpha, int n, int accuracy, int (*stop)(void))
 {
 	mpint *q, *b;
-	int i, tries, rv;
+	int i, r, tries, rv;
 
 	if(n < 3 || n > (1<<24))
 		sysfatal("gensafeprime: bad bit count");
@@ -34,7 +34,10 @@ gensafeprimestop(mpint *p, mpint *alpha, int n, int accuracy, int (*stop)(void))
 			goto Out;
 		mpleft(q, 1, p);
 		mpadd(p, mpone, p); // p = 2*q+1
-		if(probably_prime(p, accuracy))
+		r = probably_primestop(p, accuracy, stop);
+		if(r < 0)
+			goto Out;
+		if(r)
 			break;
 	}
 	// now find a generator alpha of the multiplicative

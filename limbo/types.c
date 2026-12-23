@@ -4432,6 +4432,42 @@ fround(double x, int n, int *m)
 	return nf(x, m);
 }
 
+/*
+ * 2^e, as a real. The scheme below was written with D(1<<m) for it,
+ * and m is often negative (and n 31): undefined in C, and different in
+ * Limbo, so the two compilers set different rounding bits (the C one by
+ * x86's count mod 32, the Limbo one by Dis's mod 64).
+ */
+static double
+pow2(int e)
+{
+	double r;
+
+	r = 1.0;
+	for(; e > 0; e--)
+		r *= 2.0;
+	for(; e < 0; e++)
+		r /= 2.0;
+	return r;
+}
+
+/*
+ * x, positive, within a relative 1e-9 of an integer (0.1*0.1/1e-5 is
+ * 1000.0000000000001); past 2^62 every double is one
+ */
+static int
+nearint(double x)
+{
+	double d;
+
+	if(x >= 4611686018427387904.0)
+		return 1;
+	d = x - D(V(x + 0.5));
+	if(d < 0)
+		d = -d;
+	return d <= 1e-9 * x;
+}
+
 static int
 fixmul2(double sx, double sy, double sr, int *rp, int *ra)
 {
@@ -4460,32 +4496,39 @@ fixdiv2(double sx, double sy, double sr, int *rp, int *ra)
 	return IDIVX;
 }
 
+/*
+ * The VM (libinterp/xec.c) truncates toward zero; the constant a or b
+ * is the scale ratio to 31 bits, rounded to nearest, so a result can be
+ * off by one only where it is within 2^-30 or so of an integer. W (a
+ * right shift's rounding of a negative value, made toward zero) is
+ * needed whenever the shift is right. v adds a whole unit (a ceiling
+ * for mulx1, one more for divx1): right only when every result is an
+ * integer and the constant made it fall short, which for a product is
+ * an integer alpha whose a was rounded up, and for a quotient never.
+ * Measured against the exact quotients (6.6 million cases over 10648
+ * triples of scales), this is never worse for division than the rule
+ * before, and leaves a quarter of the wrong products. The power-of-two
+ * forms (mulx, divx) have no W, so they are taken only for a left shift.
+ */
 static int
 fixmul(double sx, double sy, double sr, int *rp, int *ra)
 {
-	int k, m, n, a, v;
-	vlong W;
+	int k, m, n, a, v, W;
 	double alpha, eps;
 
 	alpha = (sx*sy)/sr;
-	if(ispow2(alpha))
-		return fixmul2(sx, sy, sr, rp, ra);
 	n = 31;
+	if(ispow2(alpha) && 1-fround(1/alpha, n, &a) >= 0)
+		return fixmul2(sx, sy, sr, rp, ra);
 	k = fround(1/alpha, n, &a);
 	m = n-k;
 	if(m < -n-1)
 		return IMOVW;	/* result is zero whatever the values */
-	v = 0;
-	W = 0;
-	eps = D(1<<m)/(alpha*D(a)) - 1;
-	if(eps < 0){
-		v = a-1;
-		eps = -eps;
-	}
-	if(m < 0 && D(1<<n)*eps*D(a) >= D(a)-1+D(1<<m))
-		W = (V(1)<<(-m)) - 1;
-	if(v != 0 || W != 0)
-		m = m<<2|(v != 0)<<1|(W != 0);
+	eps = pow2(m)/(alpha*D(a)) - 1;
+	v = eps < 0 && nearint(alpha);
+	W = m < 0;
+	if(v || W)
+		m = m<<2|v<<1|W;
 	*rp = m;
 	*ra = a;
 	return v == 0 && W == 0 ? IMULX0: IMULX1;
@@ -4494,30 +4537,23 @@ fixmul(double sx, double sy, double sr, int *rp, int *ra)
 static int
 fixdiv(double sx, double sy, double sr, int *rp, int *ra)
 {
-	int k, m, n, b, v;
-	vlong W;
-	double beta, eps;
+	int k, m, n, b, W;
+	double beta;
 
 	beta = sx/(sy*sr);
-	if(ispow2(beta))
-		return fixdiv2(sx, sy, sr, rp, ra);
 	n = 31;
+	if(ispow2(beta) && fround(beta, n, &b)-1 >= 0)
+		return fixdiv2(sx, sy, sr, rp, ra);
 	k = fround(beta, n, &b);
 	m = k-n;
 	if(m <= -2*n)
 		return IMOVW;	/* result is zero whatever the values */
-	v = 0;
-	W = 0;
-	eps = (D(1<<m)*D(b))/beta - 1;
-	if(eps < 0)
-		v = 1;
-	if(m < 0)
-		W = (V(1)<<(-m)) - 1;
-	if(v != 0 || W != 0)
-		m = m<<2|(v != 0)<<1|(W != 0);
+	W = m < 0;
+	if(W)
+		m = m<<2|W;
 	*rp = m;
 	*ra = b;
-	return v == 0 && W == 0 ? IDIVX0: IDIVX1;
+	return W == 0 ? IDIVX0: IDIVX1;
 }
 
 static int

@@ -13,7 +13,11 @@ implement SslRecordTest;
 #
 # Then records both ways between two pushed ends at sizes past a record;
 # a changed byte, a record sent again, two records swapped and a record
-# sent back to its sender each refused.
+# sent back to its sender each refused.  And records that come in pieces,
+# as a network brings them: whole they are taken, and changed they are
+# refused as a record in one piece is (the pieces, joined to look at the
+# tag, were freed then, and again when the conversation was hung up, which
+# ended the emulator: anyone able to change a byte on the way could).
 #
 
 include "sys.m";
@@ -345,6 +349,50 @@ testRefused(t: ref T)
 	}
 }
 
+# write body as a record, cut into pieces of at most size bytes, each a
+# write of its own; what the pushed end's read gives
+offerpieces(c: ref Sys->Connection, raw: ref Sys->FD, body: array of byte, size: int): int
+{
+	n := len body;
+	rec := array[2 + n] of byte;
+	rec[0:] = hdr(n);
+	rec[2:] = body;
+	for(o := 0; o < len rec; o += size){
+		e := o + size;
+		if(e > len rec)
+			e = len rec;
+		if(sys->write(raw, rec[o:e], e - o) != e - o)
+			return -2;
+	}
+	buf := array[Sys->ATOMICIO] of byte;
+	return sys->read(c.dfd, buf, len buf);
+}
+
+testPieces(t: ref T)
+{
+	data := array[3000] of byte;
+	for(i := 0; i < len data; i++)
+		data[i] = byte (i*13);
+	for(l := "aes_256_gcm" :: "hmac_sha384" :: nil; l != nil; l = tl l){
+		alg := hd l;
+		seal := wantsealed;
+		if(alg == "hmac_sha384")
+			seal = macced;
+		for(sz := 7 :: 100 :: 1000 :: 2999 :: nil; sz != nil; sz = tl sz){
+			size := hd sz;
+			(c, raw) := pushed(t, alg);
+			t.assert(offerpieces(c, raw, seal(other, data, 0), size) > 0, sys->sprint("%s: a record in pieces of %d is taken", alg, size));
+			for(k := 0; k < 5; k++){
+				(c, raw) = pushed(t, alg);
+				rec := seal(other, data, 0);
+				rec[k * (len rec - 1) / 4] ^= byte 1;
+				t.assert(offerpieces(c, raw, rec, size) < 0, sys->sprint("%s: a changed record in pieces of %d is refused", alg, size));
+				t.assert(sys->read(c.dfd, array[10] of byte, 10) <= 0, "and so is the conversation after it");
+			}
+		}
+	}
+}
+
 # records too short to hold what their algorithm needs, the header on its own
 testShort(t: ref T)
 {
@@ -529,6 +577,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SSL/LongWrite", testLongWrite);
 	run("SSL/RoundTrip", testRoundTrip);
 	run("SSL/Refused", testRefused);
+	run("SSL/Pieces", testPieces);
 	run("SSL/Short", testShort);
 	run("SSL/PushedOnto", testPushedOnto);
 	run("SSL/ConfinedOpensOnlyItsOwn", testConfinedOpensOnlyItsOwn);

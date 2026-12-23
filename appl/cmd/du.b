@@ -20,6 +20,7 @@ tflag := 0;	# use modification time, not size; netlib format if -n also given
 uflag := 0;	# use last use (access) time, not size
 blocksize := big 1024;	# quantise length to this block size (still displayed in kb)
 bout: ref Iobuf;
+errors := 0;
 
 Du: module
 {
@@ -28,7 +29,7 @@ Du: module
 
 kb(b: big): big
 {
-	return (((b + blocksize - big 1)/blocksize)*blocksize)/big 1024;
+	return ((((b + blocksize - big 1)/blocksize)*blocksize) + big 1023)/big 1024;
 }
 
 report(name: string, mtime: int, atime: int, l: big, chksum: int)
@@ -111,6 +112,7 @@ du(name: string)
 warn(why: string, f: string)
 {
 	sys->fprint(sys->fildes(2), "du: %s %q: %r\n", why, f);
+	errors++;
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -137,8 +139,10 @@ init(nil: ref Draw->Context, args: list of string)
 			blocksize = big s;
 			if(len s > 0 && s[len s-1] == 'k')
 				blocksize *= big 1024;
-			if(blocksize <= big 0)
-				blocksize = big 1;
+			if(s == nil || s[0] < '0' || s[0] > '9' || blocksize <= big 0){
+				sys->fprint(sys->fildes(2), "du: bad block size '%s'\n", s);
+				arg->usage();
+			}
 		'n' =>
 			nflag = 1;
 			aflag = 1;
@@ -157,7 +161,12 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(args==nil)
 		args = "." :: nil;
-	for(; args!=nil; args = tl args)
+	for(; args!=nil; args = tl args){
+		cache = array[NCACHE] of list of ref sys->Dir;	# each is all of it
 		du(hd args);
-	bout.close();
+	}
+	if(bout.flush() == bufio->ERROR)
+		warn("error writing", "output");
+	if(errors)
+		raise "fail:errors";
 }

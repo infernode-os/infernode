@@ -15,7 +15,14 @@ Fcp: module
 stderr: ref Sys->FD;
 errors := 0;
 
-fdc: chan of (ref Sys->FD, ref Sys->FD);
+
+File: adt {
+	src, dst:	ref Sys->FD;
+	sname, dname:	string;
+	length:	big;
+	bad:	int;		# a read or write of it has failed
+};
+fdc: chan of ref File;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -45,10 +52,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 	if(nreaders < 1 || nwriters < 1)
 		arg->usage();
-	if(nreaders > 1 || nwriters > 1){
-		fdc = chan of (ref Sys->FD, ref Sys->FD);
-		spawn mstream(fdc, Sys->ATOMICIO, nreaders, nwriters);
-	}
 	argv = arg->argv();
 	argc := len argv;
 	if (argc < 2)
@@ -65,6 +68,11 @@ init(nil: ref Draw->Context, argv: list of string)
 		sys->fprint(stderr, "fcp: %s  not a directory\n", dst);
 		raise "fail:error";
 	}
+	done := chan of int;
+	if(nreaders > 1 || nwriters > 1){
+		fdc = chan of ref File;
+		spawn mstream(fdc, done, Sys->ATOMICIO, nreaders, nwriters);
+	}
 	if (recursive)
 		cpdir(argv, dst);
 	else {
@@ -75,8 +83,10 @@ init(nil: ref Draw->Context, argv: list of string)
 				cp(hd argv, dst, nil);
 		}
 	}
-	if(fdc != nil)
-		fdc <-= (nil, nil);
+	if(fdc != nil){
+		fdc <-= nil;
+		errors += <-done;	# all of it is written, or was not
+	}
 	if (errors)
 		raise "fail:error";
 }
@@ -105,10 +115,7 @@ cp(src, dst: string, newname: string)
 		return;
 	}
 	(ok, dd) = sys->stat(dst);
-	if (ok != -1 &&
-			ds.qid.path == dd.qid.path &&
-			ds.dev == dd.dev &&
-			ds.dtype == dd.dtype) {
+	if (ok != -1 && samefile(ds, dd)) {
 		warning(src + " and " + dst + " are the same file");
 		return;
 	}
@@ -138,8 +145,12 @@ mkdir(d: string, mode: int): int
 copy(sfd, dfd: ref Sys->FD, src, dst: string): int
 {
 	if(fdc != nil){
-		fdc <-= (sfd, dfd);
-		return 0;
+		# what has no length (a device, a service) is read to its end
+		(ok, d) := sys->fstat(sfd);
+		if(ok != -1 && d.length > big 0){
+			fdc <-= ref File(sfd, dfd, src, dst, d.length, 0);
+			return 0;
+		}
 	}
 	buf := array[Sys->ATOMICIO] of byte;
 	for (;;) {
@@ -164,7 +175,6 @@ cpdir(argv: list of string, dst: string)
 		sys->fprint(stderr, "fcp: cannot load %s: %r\n", Readdir->PATH);
 		raise "fail:bad module";
 	}
-	cache = array[NCACHE] of list of ref Sys->Dir;
 	dexists := 0;
 	(ok, dd) := sys->stat(dst);
 	 # destination file exists
@@ -186,57 +196,79 @@ cpdir(argv: list of string, dst: string)
 		if ((ds.mode & Sys->DMDIR) == 0) {
 			cp(hd argv, dst, basename(hd argv));
 		} else if (dexists) {
-			if (ds.qid.path==dd.qid.path &&
-					ds.dev==dd.dev &&
-					ds.dtype==dd.dtype) {
+			if (samefile(ds, dd)) {
 				warning("cannot copy " + src + " into itself");
 				continue;
 			}
-			copydir(src, dst + "/" + basename(src), ds.mode);
+			copytree(src, dst + "/" + basename(src), ds);
 		} else {
-			copydir(src, dst, ds.mode);
+			copytree(src, dst, ds);
 		}
 	}
 }
 
-copydir(src, dst: string, srcmode: int)
+copytree(src, dst: string, srcd: Sys->Dir)
+{
+	made = nil;
+	copydir(src, dst, srcd, nil);
+}
+
+#
+# above is the directories src is in, back to the one named: one of them
+# met again is a loop.  The same directory in two places is not.
+#
+copydir(src, dst: string, srcd: Sys->Dir, above: list of ref Sys->Dir)
 {
 	(ok, nil) := sys->stat(dst);
-	if (ok != -1) {
+	if(ok != -1){
 		warning("cannot copy " + src + " onto another directory");
 		return;
 	}
-	tmode := srcmode | 8r777;	# Fix for Nt
-	if (mkdir(dst, tmode) == -1)
+	tmode := srcd.mode | 8r777;	# Fix for Nt
+	dfd := sys->create(dst, Sys->OREAD, Sys->DMDIR | tmode);
+	if(dfd == nil){
+		warning(sys->sprint("cannot make directory %s: %r", dst));
 		return;
+	}
+	if(made == nil){
+		(rc, d) := sys->fstat(dfd);
+		if(rc != -1)
+			made = ref d;
+	}
+	above = ref srcd :: above;
 	(entries, n) := readdir->init(src, Readdir->COMPACT);
-	for (i := 0; i < n; i++) {
+	if(n < 0)
+		warning(sys->sprint("error reading %s: %r", src));
+	for(i := 0; i < n; i++){
 		e := entries[i];
 		path := src + "/" + e.name;
-		if ((e.mode & Sys->DMDIR) == 0)
+		if((e.mode & Sys->DMDIR) == 0)
 			cp(path, dst, e.name);
-		else if (seen(e))
+		else if(made != nil && samefile(*e, *made))
+			warning("cannot copy " + path + " into itself");
+		else if(isin(e, above))
 			warning(path + ": directory loop found");
 		else
-			copydir(path, dst + "/" + e.name, e.mode);
+			copydir(path, dst + "/" + e.name, *e, above);
 	}
-	chmod(dst, srcmode);
+	chmod(dst, srcd.mode);
 }
 
-# Avoid loops in tangled namespaces. (from du.b)
-NCACHE: con 64; # must be power of two
-cache: array of list of ref sys->Dir;
-
-seen(dir: ref sys->Dir): int
+# the version is left out: a file that is being written is the same file
+samefile(d1: Sys->Dir, d2: Sys->Dir): int
 {
-	savlist := cache[int dir.qid.path&(NCACHE-1)];
-	for(c := savlist; c!=nil; c = tl c){
-		sav := hd c;
-		if(dir.qid.path==sav.qid.path &&
-			dir.dtype==sav.dtype && dir.dev==sav.dev)
+	return d1.dtype == d2.dtype && d1.dev == d2.dev &&
+		d1.qid.qtype == d2.qid.qtype && d1.qid.path == d2.qid.path;
+}
+
+# the top of the tree being made: what is copied may hold it
+made: ref Sys->Dir;
+
+isin(d: ref Sys->Dir, l: list of ref Sys->Dir): int
+{
+	for(; l != nil; l = tl l)
+		if(samefile(*d, *hd l))
 			return 1;
-	}
-	cache[int dir.qid.path&(NCACHE-1)] = dir :: savlist;
 	return 0;
 }
 
@@ -263,50 +295,73 @@ chmod(s: string, mode: int): int
 	return 0;
 }
 
-mstream(fdc: chan of (ref Sys->FD, ref Sys->FD), bufsize: int, nin, nout: int)
+mstream(fdc: chan of ref File, done: chan of int, bufsize: int, nin, nout: int)
 {
-	inc := chan of (ref Sys->FD, big, int, ref Sys->FD);
-	outc := chan of (ref Sys->FD, big, array of byte);
+	inc := chan of (ref File, big, int);
+	outc := chan of (ref File, big, array of byte);
+	rdone := chan of int;
+	wdone := chan of int;
 	for(i := 0; i < nin; i++)
-		spawn readproc(inc, outc);
+		spawn readproc(inc, outc, rdone);
 	for(i = 0; i < nout; i++)
-		spawn writeproc(outc);
-	while(((src, dst) := <-fdc).t0 != nil){
-		(ok, stat) := sys->fstat(src);
-		if(ok == -1)
-			continue;
-		tot := stat.length;
+		spawn writeproc(outc, wdone);
+	while((f := <-fdc) != nil){
 		o := big 0;
-		while((n := tot - o) > big 0){
-			if(n < big bufsize)
-				inc <-= (src, o, int n, dst);
-			else
-				inc <-= (src, o, bufsize, dst);
-			o += big bufsize;
+		while((n := f.length - o) > big 0 && !f.bad){
+			if(n > big bufsize)
+				n = big bufsize;
+			inc <-= (f, o, int n);
+			o += n;
 		}
 	}
+	nerr := 0;
 	for(i = 0; i < nin; i++)
-		inc <-= (nil, big 0, 0, nil);
+		inc <-= (nil, big 0, 0);
+	for(i = 0; i < nin; i++)
+		nerr += <-rdone;
 	for(i = 0; i < nout; i++)
 		outc <-= (nil, big 0, nil);
+	for(i = 0; i < nout; i++)
+		nerr += <-wdone;
+	done <-= nerr;
 }
 
-readproc(inc: chan of (ref Sys->FD, big, int, ref Sys->FD), outc: chan of (ref Sys->FD, big, array of byte))
+# said once for a file, whose remaining blocks are not worth copying
+fail(f: ref File, what, name: string): int
 {
-	buf: array of byte;
-	while(((src, o, nb, dst) := <-inc).t0 != nil){
-		if(len buf < nb)
-			buf = array[nb*2] of byte;
-		n := sys->pread(src, buf, nb, o);
-		if(n > 0){
-			outc <-= (dst, o, buf[0:n]);
-			buf = buf[n:];
+	e := sys->sprint("%r");
+	if(f.bad)
+		return 0;
+	f.bad = 1;
+	sys->fprint(stderr, "fcp: error %s %s: %s\n", what, name, e);
+	return 1;
+}
+
+readproc(inc: chan of (ref File, big, int), outc: chan of (ref File, big, array of byte), done: chan of int)
+{
+	nerr := 0;
+	while(((f, o, nb) := <-inc).t0 != nil){
+		# a read may give less than was asked for
+		while(nb > 0){
+			buf := array[nb] of byte;
+			n := sys->pread(f.src, buf, nb, o);
+			if(n < 0)
+				nerr += fail(f, "reading", f.sname);
+			if(n <= 0)
+				break;
+			outc <-= (f, o, buf[0:n]);
+			o += big n;
+			nb -= n;
 		}
 	}
+	done <-= nerr;
 }
 
-writeproc(outc: chan of (ref Sys->FD, big, array of byte))
+writeproc(outc: chan of (ref File, big, array of byte), done: chan of int)
 {
-	while(((dst, o, buf) := <-outc).t0 != nil)
-		sys->pwrite(dst, buf, len buf, o);
+	nerr := 0;
+	while(((f, o, buf) := <-outc).t0 != nil)
+		if(sys->pwrite(f.dst, buf, len buf, o) != len buf)
+			nerr += fail(f, "writing", f.dname);
+	done <-= nerr;
 }

@@ -6,8 +6,9 @@
 /*	Knuth (1981) Seminumerical Algorithms, p.379 */
 /*	Menezes et al () Handbook, p.39 */
 /* 0 if composite; 1 if almost surely prime, Pr(err)<1/4**nrep */
+/* -1 if stop (which may be nil) said to give up: see genprime.c */
 int
-probably_prime(mpint *n, int nrep)
+probably_primestop(mpint *n, int nrep, int (*stop)(void))
 {
 	int j, k, rep, nbits, isprime;
 	mpint *nm1, *q, *x, *y, *r;
@@ -39,7 +40,11 @@ probably_prime(mpint *n, int nrep)
 	/* fermat test, 2^n mod n == 2 if p is prime */
 	x = uitomp(2, nil);
 	y = mpnew(0);
-	mpexp(x, n, n, y);
+	if(mpexpstop(x, n, n, y, stop) < 0){
+		mpfree(x);
+		mpfree(y);
+		return -1;
+	}
 	k = mptoi(y);
 	if(k != 2){
 		mpfree(x);
@@ -65,7 +70,10 @@ probably_prime(mpint *n, int nrep)
 		}
 
 		/* y = x**q mod n */
-		mpexp(x, q, n, y);
+		if(mpexpstop(x, q, n, y, stop) < 0){
+			isprime = -1;
+			goto done;
+		}
 
 		if(mpcmp(y, mpone) == 0 || mpcmp(y, nm1) == 0)
 			continue;
@@ -92,4 +100,10 @@ done:
 	mpfree(q);
 	mpfree(nm1);
 	return isprime;
+}
+
+int
+probably_prime(mpint *n, int nrep)
+{
+	return probably_primestop(n, nrep, nil);
 }

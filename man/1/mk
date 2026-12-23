@@ -561,8 +561,20 @@ Regular expression meta-rules:
 ([^/]*)/(.*)\e.dis:R:  \e1/\e2.b
 	cd $stem1; limbo $stem2.b
 .EE
+.PP
+Build Inferno's own modules from inside Inferno, everything whether or not it is up to date:
+.IP
+.EX
+sh /appl/cmd/mk/selfbuild -a
+.EE
+.PD
 .SH SOURCE
 .B /appl/cmd/mk
+.SH DIAGNOSTICS
+.I Mk
+exits with status
+.B fail:error
+when a recipe fails or a target cannot be made.
 .SH SEE ALSO
 .IR sh (1),
 .IR regexp (6)

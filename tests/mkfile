@@ -77,6 +77,7 @@ TARG=\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
 	errlabel_leak_test.dis\
+	crypt_test.dis\
 	crypto_test.dis\
 	csv_test.dis\
 	login_test.dis\
@@ -187,6 +188,7 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	dbfs_test.dis\
 	debug_test.dis\
 	debug_target.dis\
 	print_edge_test.dis\
@@ -206,6 +208,8 @@ TARG=\
 	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
+	file2chan_swept_test.dis\
+	idle_kill_test.dis\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\
@@ -365,6 +369,7 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
+	trfs_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -485,6 +490,7 @@ TARG=\
 	matrix_sysmon_test.dis\
 	matrix_test.dis\
 	opus_test.dis\
+	os_test.dis\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\

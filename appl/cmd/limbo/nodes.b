@@ -124,9 +124,9 @@ isrelop := array[Oend] of
 ipow(x: big, en: int): big
 {
 	inv: int;
-	n := big en;	# -en of the most negative int is itself
 	r: big;
 
+	n := big en;	# -n of the most negative int is not an int: it looped for ever
 	inv = 0;
 	if(n < big 0){
 		n = -n;
@@ -134,23 +134,27 @@ ipow(x: big, en: int): big
 	}
 	r = big 1;
 	for(;;){
-		if((n & big 1) != big 0)
+		if((n&big 1) != big 0)
 			r *= x;
 		if((n >>= 1) == big 0)
 			break;
 		x *= x;
 	}
-	if(inv && r != big 0)
-		r = big 1/r;
+	if(inv){
+		if(r == big 0)
+			r = big 0;	# as limbo in C (1/0 raised in the compiler)
+		else
+			r = big 1/r;
+	}
 	return r;
 }
 
 rpow(x: real, en: int): real
 {
 	inv: int;
-	n := big en;	# as ipow
 	r: real;
 
+	n := big en;	# as ipow: -n of the most negative int
 	inv = 0;
 	if(n < big 0){
 		n = -n;
@@ -158,7 +162,7 @@ rpow(x: real, en: int): real
 	}
 	r = 1.0;
 	for(;;){
-		if((n & big 1) != big 0)
+		if((n&big 1) != big 0)
 			r *= x;
 		if((n >>= 1) == big 0)
 			break;
@@ -400,8 +404,10 @@ folds(n: ref Node): ref Node
 {
 	if(hasside(n, 1))
 		return n;
-	# a real need not equal itself: x != x for a NaN, and x - x is
-	# a NaN for a NaN or an infinity.  nothing is folded for reals.
+	#
+	# x - x is NaN for an infinity or a NaN, and a NaN is not
+	# equal to itself: none of these fold for a real
+	#
 	if(n.left != nil && n.left.ty == treal)
 		return n;
 	case(n.op){
@@ -876,8 +882,10 @@ foldvc(n: ref Node): ref Node
 		}
 	Oexp =>
 		#
-		# x ** 0 is a 1 of x's type: the exponent is always an int.
-		# Nor is a call in x dropped.
+		# x ** 0 is a 1 of x's type: the exponent is always an int,
+		# so returning it made big ** 0 an int, and the big operation
+		# using it took an immediate source operand, which compiled
+		# code read as an address. Nor is a call in x dropped.
 		#
 		if(right.c.val == big 0 && !hasside(left, 1)
 		&& (left.ty == tint || left.ty == tbyte || left.ty == tbig)){
@@ -932,13 +940,23 @@ foldc(n: ref Node): ref Node
 			nerror(n, "divide by 0 in constant expression");
 			return n;
 		}
-		v = left.c.val / right.c.val;
+		#
+		# Over -1, as the VM has it: the most negative big over -1
+		# wraps to itself, remainder 0 (x86's idiv traps on it)
+		#
+		if(right.c.val == big -1)
+			v = -left.c.val;
+		else
+			v = left.c.val / right.c.val;
 	Omod =>
 		if(right.c.val == big 0){
 			nerror(n, "mod by 0 in constant expression");
 			return n;
 		}
-		v = left.c.val % right.c.val;
+		if(right.c.val == big -1)
+			v = big 0;
+		else
+			v = left.c.val % right.c.val;
 	Oexp =>
 		if(left.c.val == big 0 && right.c.val < big 0){
 			nerror(n, "0 to negative power in constant expression");
@@ -1133,6 +1151,13 @@ etolist(e: ref Node): ref Node
 dupn(resrc: int, src: Src, n: ref Node): ref Node
 {
 	nn := ref *n;
+	#
+	# a constant's value is held in the node in C, and by reference here:
+	# shared, folding one copy (byte v writes over it) changed the others.
+	# le32(16r7ffffff5), inlined to {byte v, byte (v>>8), ...}, was f5 0 0 0
+	#
+	if(nn.c != nil)
+		nn.c = ref *nn.c;
 	if(resrc)
 		nn.src = src;
 	if(nn.left != nil)

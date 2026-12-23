@@ -3351,7 +3351,9 @@ Exit()
 	while(wait().t0 >= 0)
 		;
 	bout.flush();
-	exit;
+	# exits("error"): it was exit, so whatever ran mk was told all was
+	# well, a mk above it building subdirectories among them
+	raise "fail:error";
 }
 
 nnote: int;
@@ -3662,7 +3664,7 @@ vexpand(w: array of byte, env: array of Envy, buf: ref Bufblock): array of byte
 	q[0] = byte 0;
 	s = mygetenv(p, env);
 	q[0] = carry;
-	if(carry == byte '}')
+	if(carry == byte '}' && w[1] == byte '{')	# its own brace, not one after $name: {mk $stem} lost its end
 		q = q[1: ];
 	if(s != nil){
 		bufcpy(buf, s, libc0->strlen(s));

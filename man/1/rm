@@ -21,6 +21,7 @@ Suppress diagnostics
 .TP
 .B -r
 Recursively remove a directory's substructure before removing the directory.
+A symbolic link in a host's directory is removed, and not what it leads to.
 .SH SOURCE
 .B /appl/cmd/rm.b
 .SH "SEE ALSO"

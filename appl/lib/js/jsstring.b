@@ -802,9 +802,236 @@ toupper(s: string): string
 	return r;
 }
 
-normalize(s: string, nil: string): string
+# ---- String.prototype.normalize (UAX #15) ----
+#
+# The data is lib/js/normalize (tools/unicode/mknorm.py: Unicode 17.0),
+# read the first time a string needs it; Hangul syllables are made and
+# taken apart by arithmetic.  A string of characters below U+00A0, or
+# below U+00C0 for the canonical forms, has nothing to change.
+
+Normpath: con "/lib/js/normalize";
+NH: con 1021;
+
+normloaded := 0;
+normccc: array of list of (int, int);
+normcanon, normcompat: array of list of (int, array of int);
+normcomp: array of list of (int, int, int);
+
+normalize(s: string, f: string): string
 {
-	return s;
+	compat := f == "NFKC" || f == "NFKD";
+	compose := f == "NFC" || f == "NFKC";
+	lim := 16rC0;
+	if(compat)
+		lim = 16rA0;
+	for(i := 0; i < len s; i++)
+		if(s[i] >= lim)
+			break;
+	if(i == len s)
+		return s;
+	loadnorm();
+
+	# the code points, decomposed
+	buf := array[len s * 2 + 4] of int;
+	n := 0;
+	for(i = 0; i < len s; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00);
+			i++;
+		}
+		d: array of int;
+		if(c >= SBase && c < SBase + SCount) {
+			si := c - SBase;
+			t := si % TCount;
+			d = array[2 + (t != 0)] of int;
+			d[0] = LBase + si / NCount;
+			d[1] = VBase + (si % NCount) / TCount;
+			if(t != 0)
+				d[2] = TBase + t;
+		} else {
+			if(compat)
+				d = normlook(normcompat, c);
+			if(d == nil)
+				d = normlook(normcanon, c);
+		}
+		if(d == nil)
+			d = array[] of {c};
+		if(n + len d > len buf) {
+			nb := array[2 * (n + len d)] of int;
+			nb[0:] = buf[0:n];
+			buf = nb;
+		}
+		buf[n:] = d;
+		n += len d;
+	}
+
+	# canonical order: each run of characters with a class sorted by it,
+	# stably
+	for(i = 1; i < n; i++) {
+		cc := ccc(buf[i]);
+		if(cc == 0)
+			continue;
+		for(j := i; j > 0; j--) {
+			pc := ccc(buf[j-1]);
+			if(pc <= cc)
+				break;
+			(buf[j-1], buf[j]) = (buf[j], buf[j-1]);
+		}
+	}
+
+	if(compose && n > 0) {
+		sp := 0;
+		starter := buf[0];
+		last := ccc(starter);
+		if(last != 0)
+			last = 256;
+		k := 1;
+		for(i = 1; i < n; i++) {
+			c := buf[i];
+			cc := ccc(c);
+			m := composepair(starter, c);
+			if(m >= 0 && (last < cc || last == 0)) {
+				buf[sp] = m;
+				starter = m;
+				continue;
+			}
+			if(cc == 0) {
+				sp = k;
+				starter = c;
+			}
+			last = cc;
+			buf[k++] = c;
+		}
+		n = k;
+	}
+
+	r := "";
+	for(i = 0; i < n; i++) {
+		c := buf[i];
+		if(c > 16rFFFF) {
+			c -= 16r10000;
+			r[len r] = 16rD800 + (c >> 10);
+			r[len r] = 16rDC00 + (c & 16r3FF);
+		} else
+			r[len r] = c;
+	}
+	return r;
+}
+
+SBase: con 16rAC00;
+LBase: con 16r1100;
+VBase: con 16r1161;
+TBase: con 16r11A7;
+LCount: con 19;
+VCount: con 21;
+TCount: con 28;
+NCount: con VCount * TCount;
+SCount: con LCount * NCount;
+
+composepair(a, b: int): int
+{
+	if(a >= LBase && a < LBase + LCount && b >= VBase && b < VBase + VCount)
+		return SBase + ((a - LBase) * VCount + (b - VBase)) * TCount;
+	if(a >= SBase && a < SBase + SCount && (a - SBase) % TCount == 0 && b > TBase && b < TBase + TCount)
+		return a + (b - TBase);
+	for(l := normcomp[(a * 31 + b) % NH]; l != nil; l = tl l) {
+		(x, y, z) := hd l;
+		if(x == a && y == b)
+			return z;
+	}
+	return -1;
+}
+
+ccc(c: int): int
+{
+	if(c < 16r300)
+		return 0;
+	for(l := normccc[c % NH]; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	return 0;
+}
+
+normlook(t: array of list of (int, array of int), c: int): array of int
+{
+	for(l := t[c % NH]; l != nil; l = tl l)
+		if((hd l).t0 == c)
+			return (hd l).t1;
+	return nil;
+}
+
+loadnorm()
+{
+	if(normloaded)
+		return;
+	normloaded = 1;
+	normccc = array[NH] of list of (int, int);
+	normcanon = array[NH] of list of (int, array of int);
+	normcompat = array[NH] of list of (int, array of int);
+	normcomp = array[NH] of list of (int, int, int);
+	fd := sys->open(Normpath, Sys->OREAD);
+	if(fd == nil)
+		throwerr(Error, "normalize: cannot read " + Normpath);
+	buf := array[0] of byte;
+	b := array[65536] of byte;
+	for(;;) {
+		k := sys->read(fd, b, len b);
+		if(k <= 0)
+			break;
+		nb := array[len buf + k] of byte;
+		nb[0:] = buf;
+		nb[len buf:] = b[0:k];
+		buf = nb;
+	}
+	st := 0;
+	for(i := 0; i < len buf; i++)
+		if(buf[i] == byte '\n') {
+			normline(string buf[st:i]);
+			st = i + 1;
+		}
+}
+
+normline(ln: string)
+{
+	if(len ln < 3 || ln[0] == '#')
+		return;
+	(nil, f) := sys->tokenize(ln[2:], " ");
+	if(f == nil)
+		return;
+	c := hexnum(hd f);
+	f = tl f;
+	case ln[0] {
+	'c' =>
+		normccc[c % NH] = (c, int hd f) :: normccc[c % NH];
+	'd' or 'k' =>
+		d := array[len f] of int;
+		for(i := 0; f != nil; f = tl f)
+			d[i++] = hexnum(hd f);
+		if(ln[0] == 'd')
+			normcanon[c % NH] = (c, d) :: normcanon[c % NH];
+		else
+			normcompat[c % NH] = (c, d) :: normcompat[c % NH];
+	'm' =>
+		y := hexnum(hd f);
+		z := hexnum(hd tl f);
+		normcomp[(c * 31 + y) % NH] = (c, y, z) :: normcomp[(c * 31 + y) % NH];
+	}
+}
+
+hexnum(s: string): int
+{
+	v := 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c >= '0' && c <= '9')
+			v = v * 16 + c - '0';
+		else if(c >= 'a' && c <= 'f')
+			v = v * 16 + c - 'a' + 10;
+		else if(c >= 'A' && c <= 'F')
+			v = v * 16 + c - 'A' + 10;
+	}
+	return v;
 }
 
 # ---- Number ----
@@ -915,6 +1142,13 @@ num_tostring(this: V, a, n: int, nil: V, nil: int): V
 
 digitchars := "0123456789abcdefghijklmnopqrstuvwxyz";
 
+# Number::toString for another radix: V8's DoubleToRadixCString, so
+# pages get Chrome's digits (the standard leaves them approximate).
+# The fraction's digits go on while they say something about x (to
+# half the distance to the next double), the last rounded to even and
+# carried back; integer digits past 2^53 are zeros.  (It wrote 52
+# bits' worth of fraction for every radix and the integer by fmod, its
+# low digits wrong past 2^53.)
 radixstr(x: real, r: int): string
 {
 	if(isnan(x))
@@ -928,34 +1162,64 @@ radixstr(x: real, r: int): string
 	neg := x < 0.0;
 	if(neg)
 		x = -x;
-	ip := math->floor(x);
-	fp := x - ip;
-	s := "";
-	if(ip == 0.0)
-		s = "0";
-	while(ip > 0.0) {
-		d := int math->fmod(ip, real r);
-		s[len s] = digitchars[d];
-		ip = math->floor(ip / real r);
-	}
-	t := "";
-	for(i := len s - 1; i >= 0; i--)
-		t[len t] = s[i];
-	if(fp > 0.0) {
-		t += ".";
-		# enough digits to tell x apart: 52 bits' worth
-		maxd := int (52.0 / (math->log(real r) / math->log(2.0))) + 1;
-		for(k := 0; fp > 0.0 && k < 1100; k++) {
-			fp *= real r;
-			d := int math->floor(fp);
-			fp -= real d;
-			t[len t] = digitchars[d];
-			if(k >= maxd && r != 2 && r != 4 && r != 8 && r != 16 && r != 32)
+	rr := real r;
+	integer := math->floor(x);
+	fraction := x - integer;
+	delta := 0.5 * (math->bits64real(math->realbits64(x) + big 1) - x);
+	least := math->bits64real(big 1);
+	if(delta < least)
+		delta = least;
+	fs := "";
+	if(fraction >= delta) {
+		for(;;) {
+			fraction *= rr;
+			delta *= rr;
+			digit := int math->floor(fraction);
+			fs[len fs] = digitchars[digit];
+			fraction -= real digit;
+			if(fraction > 0.5 || fraction == 0.5 && (digit & 1)) {
+				if(fraction + delta > 1.0) {
+					# round up, carrying back over the digits written
+					for(;;) {
+						if(len fs == 0) {
+							integer += 1.0;
+							break;
+						}
+						c := fs[len fs - 1];
+						fs = fs[0:len fs - 1];
+						d := c - '0';
+						if(c > '9')
+							d = c - 'a' + 10;
+						if(d + 1 < r) {
+							fs[len fs] = digitchars[d + 1];
+							break;
+						}
+					}
+					break;
+				}
+			}
+			if(fraction < delta)
 				break;
 		}
 	}
+	# integer digits: those past the double's precision are zeros
+	is := "";
+	while(integer / rr >= 9007199254740992.0) {
+		integer /= rr;
+		is[len is] = '0';
+	}
+	do {
+		rem := math->fmod(integer, rr);
+		is[len is] = digitchars[int math->floor(rem)];	# C's cast: int rounds
+		integer = (integer - rem) / rr;
+	} while(integer > 0.0);
+	t := "";
 	if(neg)
-		return "-" + t;
+		t = "-";
+	for(i := len is - 1; i >= 0; i--)
+		t[len t] = is[i];
+	if(fs != "")
+		t += "." + fs;
 	return t;
 }
 
@@ -1306,7 +1570,7 @@ math1(nil: V, a, n: int, nil: V, f: int): V
 		if(x == 0.0)
 			return num(x);
 		return num(math->atanh(x));
-	7 => return num(math->cbrt(x));
+	7 => return num(v8cbrt(x));	# V8's (jsv8math.b)
 	8 => return num(math->ceil(x));
 	9 => return num(math->cos(x));
 	10 => return num(math->cosh(x));
@@ -1327,12 +1591,7 @@ math1(nil: V, a, n: int, nil: V, f: int): V
 		return num(math->log1p(x));
 	17 => return num(math->log10(x));
 	18 =>
-		if(x > 0.0 && isfinitenum(x)) {
-			e := math->ilogb(x);
-			if(math->scalbn(1.0, e) == x)
-				return num(real e);
-		}
-		return num(math->log(x) / math->log(2.0));
+		return num(v8log2(x));	# V8's (jsv8math.b)
 	19 =>
 		if(isnan(x) || x == 0.0 || !isfinitenum(x))
 			return num(x);
@@ -1856,24 +2115,26 @@ json_stringify(nil: V, a, n: int, nil: V, nil: int): V
 		keys: list of int;
 		for(i := 0.0; i < l; i += 1.0) {
 			v := getidx(rep, i);
-			item := -1;
+			# an index key is negative (idxkey): 0 is -1, which was taken
+			# for "no item"; and a String or Number object's key was made
+			# of its string's handle as an object
+			item := 0;
+			got := 0;
 			case v.t {
 			Tstr =>
-				item = strhkey(v.x);
+				(item, got) = (strhkey(v.x), 1);
 			Tnum =>
-				item = numkey(v.n);
+				(item, got) = (numkey(v.n), 1);
 			Tobj =>
 				if(okind[v.x] == Kprim)
 					pick d := odata[v.x] {
 					Prim =>
 						if(d.v.t == Tstr || d.v.t == Tnum)
-							item = tokey(objv(tostrh(v)));
+							(item, got) = (strhkey(tostrh(v)), 1);
 					}
 			}
-			if(item >= 0 || isidx(item)) {
-				if(item != -1 && !hasint(keys, item))
-					keys = item :: keys;
-			}
+			if(got && !hasint(keys, item))
+				keys = item :: keys;
 		}
 		pl := array[len keys] of int;
 		for(i2 := len pl - 1; i2 >= 0; i2--) {
@@ -2016,9 +2277,13 @@ jsonquote(s: string): string
 
 jsoncycle(st: ref Jstate, h: int)
 {
-	for(l := st.stack; l != nil; l = tl l)
+	n := 0;
+	for(l := st.stack; l != nil; l = tl l) {
 		if(hd l == h)
 			typeerr("converting circular structure to JSON");
+		if(++n >= Maxnest)	# as join (jsarray.b)
+			throwerr(RangeError, "maximum call stack size exceeded");
+	}
 }
 
 serializeobject(st: ref Jstate, v: V): string

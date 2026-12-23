@@ -979,7 +979,8 @@ namemerge(Decl *e, Decl *f)
 
 	d = &rock;
 	while(e != nil && f != nil){
-		if(strcmp(e->sym->name, f->sym->name) <= 0){
+		/* not strcmp: a string constant's name may hold a NUL */
+		if(symcmp(e->sym, f->sym) <= 0){
 			d->next = e;
 			e = e->next;
 		}else{

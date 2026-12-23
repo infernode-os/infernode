@@ -440,14 +440,18 @@ setraw(b: array of byte, i, ty: int, v: V, little: int)
 		x = big uint8clamp(v.n);
 	Tf16 =>
 		x = big rtof16(v.n);
+	# NaN as the quiet NaN V8 writes, its sign kept (the standard
+	# leaves the bits to the implementation; ours were all ones)
 	Tf32 =>
-		x = big math->realbits32(v.n);
-		if(isnan(v.n))
-			x = big 16r7FC00000;	# the NaN browsers write
+		if(v.n != v.n)
+			x = big 16r7FC00000 | (big math->realbits32(v.n) & big 16r80000000);
+		else
+			x = big math->realbits32(v.n);
 	Tf64 =>
-		x = math->realbits64(v.n);
-		if(isnan(v.n))
-			x = big 16r7FF80000 << 32;
+		if(v.n != v.n)
+			x = big 16r7FF8000000000000 | (math->realbits64(v.n) & (big 1 << 63));
+		else
+			x = math->realbits64(v.n);
 	Tbi64 or Tbu64 =>
 		w := bigwrap(v, 64.0, 1);
 		x = big str(w.x);

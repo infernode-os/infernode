@@ -166,6 +166,14 @@ the user sets:
   about its count is held by the sender's own: it can only shorten or
   restart its half, and the user cancels or unlends it.
 
+Agents that can reach each other can also wait for each other, in a
+circle no one machine sees. So `agent ask` does not wait for a lent agent
+it finds in the middle of a turn: the message is sent, the call says so,
+and the answer is told of as `send`'s is. Of the turns in such a circle
+the one that began first was busy when it was asked; if nobody waits for
+a busy one there is no circle. An agent's own children cannot reach it,
+and are waited for.
+
 **No limit is hardcoded.** tools9p serves them as values: read
 `/mnt/toolctl/agents/limits` (an agent's delegation call reads its own
 at `/tool/agents/limits`), set with `limit <name> <n>` written to

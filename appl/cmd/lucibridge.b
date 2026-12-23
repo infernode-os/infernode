@@ -561,7 +561,7 @@ isevent(m: string): int
 }
 
 # Whether an agent this one sent work to has still to answer, or has and
-# this one has not been told: the states "busy" and "answered" in
+# this one has not been told: the states "busy", "late" and "answered" in
 # tools9p's list.  Its own work is not done until then.
 agentsbusy(): int
 {
@@ -574,7 +574,7 @@ agentstate(id: string): string
 	(nil, l) := sys->tokenize(agentlib->readfile(toolmount + "/agents/ctl"), "\n");
 	for(; l != nil; l = tl l) {
 		(n, f) := sys->tokenize(hd l, " ");
-		if(n >= 2 && (id == "" || hd f == id) && (hd tl f == "busy" || hd tl f == "answered"))
+		if(n >= 2 && (id == "" || hd f == id) && (hd tl f == "busy" || hd tl f == "late" || hd tl f == "answered"))
 			return hd tl f;
 	}
 	return "";

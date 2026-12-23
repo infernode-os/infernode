@@ -2775,9 +2775,11 @@ genagents(session: int): string
 		st := "starting";
 		if(a.up)
 			st = "ready";
-		if(intlist_contains(notify, a.id))
+		if(intlist_contains(notify, a.id)) {
 			st = "busy";		# its answer is still to be told of
-		else if(intlist_contains(answered, a.id))
+			if(intlist_contains(late, a.id))
+				st = "late";	# and it was in a turn when written to
+		} else if(intlist_contains(answered, a.id))
 			st = "answered";	# told of, and not read yet
 		if(a.at != nil)
 			out += sys->sprint("%d %s %s %s\n", a.id, st, a.at, a.sess);
@@ -3177,6 +3179,7 @@ agentwatch(id: int)
 # Whom to tell when a child's turn ends: the children the agent said it
 # is not waiting for ("notify <id>", from the delegation tool's send).
 notify: list of int;
+late: list of int;		# and of those, lent agents that were in a turn when written to ("late <id>")
 answered: list of int;		# and of those, whose answer it has not taken up
 
 # A child's event, in the serve loop.  A turn's end the agent asked to
@@ -3945,7 +3948,7 @@ Serve:
 
 			Qagentctl =>
 				(nw, w) := sys->tokenize(data, " \t");
-				if(nw == 2 && (hd w == "notify" || hd w == "quiet")) {
+				if(nw == 2 && (hd w == "notify" || hd w == "late" || hd w == "quiet")) {
 					id := limitnum(hd tl w);
 					if(id <= 0 || findchild(id, sessionkey(c.path)) == nil) {
 						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
@@ -3953,8 +3956,11 @@ Serve:
 					}
 					notify = intlist_remove(notify, id);
 					answered = intlist_remove(answered, id);
-					if(hd w == "notify")
+					late = intlist_remove(late, id);
+					if(hd w != "quiet")
 						notify = id :: notify;
+					if(hd w == "late")
+						late = id :: late;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else if(nw == 2 && hd w == "hop" && limitnum(hd tl w) >= 0) {
 					sethop(sessionkey(c.path), limitnum(hd tl w));
@@ -3974,7 +3980,7 @@ Serve:
 						postevent(srv, "agents");
 					}
 				} else
-					srv.reply(ref Rmsg.Error(m.tag, "usage: close|notify|quiet <id> or cancel or close all"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: close|notify|late|quiet <id> or cancel or close all"));
 
 			Qprovision =>
 				# Agent-visible provisioning is intentionally narrow: the child task

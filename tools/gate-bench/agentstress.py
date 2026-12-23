@@ -632,10 +632,6 @@ def pingpong(o, out):
     return bad
 
 
-def made_of(t):
-    return [r for r in t.results if re.match(r"agent \d+ made", r)] or [None]
-
-
 @experiment
 def tree(o, out):
     """An agent that makes FAN agents, each of which makes FAN, DEPTH deep,
@@ -644,27 +640,23 @@ def tree(o, out):
         d, fan = [int(x) for x in t.args.split()[:2]]
         if d == 0:
             return "COUNT 1"
-        if t.step == 0:
+        # by what it was told, not by steps: a note that one has answered
+        # may come between
+        made = [m for r in t.results for m in re.findall(r"^agent (\d+) made", r)]
+        bad = [r for r in t.results if re.match(r"error", r)]
+        if bad:
+            fails.append((d, bad[0][:160], len(bad)))
+        if not t.results:
             return [agent("new", "tools=agent") for _ in range(fan)]
-        made = [m for r in t.results[-fan:] for m in re.findall(r"^agent (\d+) made", r)]
-        if t.step == 1:
-            bad = [r for r in t.results[-fan:] if " made" not in r]
-            if bad:
-                fails.append((d, bad[0][:160], len(bad)))
-            if not made:
-                return "COUNT 1"
+        if not made:
+            return "COUNT 1"
+        if not any(r.startswith("sent to") for r in t.results):
             return [agent("send", "%s @grow %d %d" % (i, d - 1, fan)) for i in made]
-        if t.step == 2:
+        said = [r for r in t.results if "answered:" in r]
+        if len(said) < len(made) and len(t.results) < 4 * fan:
             return [agent("wait", i) for i in made]
-        if t.step == 3 and "keep" not in o:
-            n = 1 + sum(int(x) for r in t.results[-len(made_of(t)):] for x in re.findall(r"COUNT (\d+)", r))
-            miss = [r[:160] for r in t.results[-len(made_of(t)):] if "COUNT" not in r]
-            if miss:
-                fails.append((d, miss[0], len(miss)))
-            tot[(t.model, id(t.ms))] = n
-            return "COUNT %d" % n
-        return "?"
-    fails, tot = [], {}
+        return "COUNT %d" % (1 + sum(int(x) for r in said for x in re.findall(r"COUNT (\d+)", r)))
+    fails, bad_ = [], 0
     rig = Rig({"grow": grow}, out)
     try:
         for spec in o.get("shapes", "1x4,2x4,1x16,3x4,2x10").split(","):
@@ -684,14 +676,16 @@ def tree(o, out):
                 spec, want - 1, got, "RIGHT" if got == want else "WRONG", dt, base, c))
             t = time.time()
             m.cmd("echo close > /mnt/veltro/%s/ctl" % s, 120)
-            left = m.cmd("sleep 2; cat /mnt/toolctl/tree | wc -l; ls /mnt/toolctl", 60)
-            say("       closed in %.1fs, after %s; tree %r; failed: %s; faults: %s" % (
+            left = m.cmd("sleep 2; cat /mnt/toolctl/agents/ctl", 60)
+            say("       closed in %.1fs, after %s; left %r; failed: %s; faults: %s" % (
                 time.time() - t - 2, m.counts(), (left or "").split("\n")[0], fails[:3], m.faults()))
             m.kill()
-            if got != want and "all" not in o:
+            if got != want or fails:
+                bad_ = 1
                 break
     finally:
         rig.close()
+    return bad_
 
 
 @experiment

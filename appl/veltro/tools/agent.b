@@ -116,7 +116,10 @@ exec(args: string): string
 			return "error: not sent: " + herr;
 		# told when its turn ends, or not: this call waits for it
 		tell := "quiet";
-		if(cmd == "send")
+		late := midturn(id, sess);
+		if(late)
+			tell = "late";
+		else if(cmd == "send")
 			tell = "notify";
 		if((err = writefile(AGENTS + "/ctl", tell + " " + id)) != nil)
 			return "error: " + err;
@@ -124,6 +127,8 @@ exec(args: string): string
 		writefile(sess + "/ctl", "hops " + string hop);
 		if((err = send(sess, text)) != nil)
 			return "error: " + err;
+		if(late)
+			return "sent to " + id + LATE;
 		if(cmd == "send")
 			return "sent to agent " + id + ": you are told when it has answered, and 'agent wait " + id + "' gives the answer";
 		return answer(id, sess);
@@ -134,6 +139,8 @@ exec(args: string): string
 		(sess, err) := session(id);
 		if(err != nil)
 			return "error: " + err;
+		if(state(id) == "late")
+			return "error: not waited for: agent " + id + LATE;
 		if((err = writefile(AGENTS + "/ctl", "quiet " + id)) != nil)
 			return "error: " + err;
 		return answer(id, sess);
@@ -153,6 +160,38 @@ exec(args: string): string
 		return "error: usage: agent new|ask|send|wait|close|list";
 	}
 	return "error: unknown command " + cmd + ": new, ask, send, wait, close or list";
+}
+
+LATE: con ", which was in the middle of a turn: it has your message, but is not waited for, " +
+	"as it may be waiting for you.  End your turn: you are told when it has answered.";
+
+# Whether a message to an agent lent by the user would find it in a turn.
+# A call does not wait for one that is: agents that can reach each other
+# can wait for each other in a circle, on machines none of which sees the
+# whole of it, and each held the rest until the call timed out.  Of such
+# a circle the one whose turn began first was busy when it was asked, so
+# if nobody waits for a busy one there is no circle.  An agent this one
+# made cannot reach it, and is waited for.
+midturn(id, sess: string): int
+{
+	(nil, lines) := sys->tokenize(readfile(AGENTS + "/ctl"), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n == 4 && hd f == id)
+			return strip(readfile(sess + "/status")) != "idle";
+	}
+	return 0;
+}
+
+state(id: string): string
+{
+	(nil, lines) := sys->tokenize(readfile(AGENTS + "/ctl"), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n >= 2 && hd f == id)
+			return hd tl f;
+	}
+	return "";
 }
 
 new(spec: string): string

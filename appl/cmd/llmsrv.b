@@ -378,16 +378,20 @@ FTYPE(path: big): int
 # --- Session management ---
 
 # Generate an unguessable 128-bit capability token (32 hex chars) from the
-# kernel CSPRNG. Returns nil if /dev/random is unavailable, in which case we
+# kernel CSPRNG. Returns nil if there is no random device, in which case we
 # refuse to mint a session rather than fall back to a guessable name (INFR-321).
+# From /dev/notquiterandom, the DRBG over the host's or the board's generator
+# (cons(3)); hosted, /dev/random is clock jitter at 80 ms a byte, and this is
+# the serving process: each new session stopped every other for 1.3 seconds.
 gentoken(): string
 {
-	fd := sys->open("/dev/random", Sys->OREAD);
-	if(fd == nil)
-		return nil;
 	buf := array[16] of byte;
-	if(sys->readn(fd, buf, len buf) != len buf)
-		return nil;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->readn(fd, buf, len buf) != len buf) {
+		fd = sys->open("/dev/random", Sys->OREAD);
+		if(fd == nil || sys->readn(fd, buf, len buf) != len buf)
+			return nil;
+	}
 	tok := "";
 	for(i := 0; i < len buf; i++)
 		tok += sys->sprint("%.2x", int buf[i]);

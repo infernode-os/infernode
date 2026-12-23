@@ -210,7 +210,10 @@ the state
 .B busy
 (sent a message whose answer the sender asked to be told of) or
 .B answered
-(told of, and not yet read);
+(told of, and not yet read), or, of a lent one,
+.B late
+(it was in the middle of a turn when written to, so its answer is told of
+and never waited for: it may be waiting for this one);
 one lent by the user
 .RB ( lend ,
 below) has its path and this server's session with it in place of the
@@ -223,7 +226,11 @@ to have this server's harness told, in its sessions'
 .BR note ,
 when that agent's turn has ended, and
 .BI quiet " id"
-for not.
+for not;
+.BI late " id"
+is
+.B notify
+for a lent agent found in the middle of a turn.
 Write
 .B cancel
 to stop the turns of all of them, and of those they made, and

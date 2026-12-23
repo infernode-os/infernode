@@ -1,0 +1,37 @@
+#!/dis/sh.dis
+# Build the tree from inside InferNode, with its own shell, mk and
+# compiler: every module of /dis from /appl and /tests, or those of the
+# directories named.
+#
+#	sh /appl/cmd/mk/selfbuild [-a] [dir ...]
+#
+# -a builds everything, up to date or not.  The mkfiles are the host's;
+# the two that speak the host's shell are bound over by this directory's
+# (mkbinds has the same pair), in a name space of this script's own.
+# The modules are the same, byte for byte, as the host's compiler makes
+# (tests/host/limbo_parity_test.sh, tests/host/selfbuild_test.sh).
+load std
+pctl forkns
+bind /appl/cmd/mk/mkconfig /mkconfig
+bind /appl/cmd/mk/mksubdirs /mkfiles/mksubdirs
+flags=()
+dirs=$*
+if {~ $1 -a} {
+	flags=-a
+	dirs=${tl $*}
+}
+if {~ $#dirs 0} {
+	dirs=(appl appl/mpeg appl/veltro tests)
+}
+failed=()
+for d in $dirs {
+	cd /$d
+	if {! mk $flags install} {
+		failed=($failed $d)
+	}
+}
+if {! ~ $#failed 0} {
+	echo selfbuild: failed in $failed >[1=2]
+	raise 'fail:failed'
+}
+echo selfbuild: done

@@ -50,7 +50,7 @@ sha1sum(fd: ref Sys->FD, file: string): int
 	}
 	if(nr < 0) {
 		sys->fprint(stderr, "sha1sum: error reading %s: %r\n", file);
-		err = 1;
+		return 1;	# a sum of some of it is not its sum
 	}
 	digest := array[Keyring->SHA1dlen] of byte;
 	kr->sha1(buf, 0, digest, state);
@@ -58,8 +58,10 @@ sha1sum(fd: ref Sys->FD, file: string): int
 	for(i:=0; i<len digest; i++)
 		sum += sys->sprint("%2.2ux", int digest[i]);
 	if(file != nil)
-		sys->print("%s\t%s\n", sum, file);
-	else
-		sys->print("%s\n", sum);
+		sum += "\t"+file;
+	if(sys->print("%s\n", sum) < 0){
+		sys->fprint(stderr, "sha1sum: write error: %r\n");
+		err = 1;
+	}
 	return err;
 }

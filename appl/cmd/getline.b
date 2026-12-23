@@ -36,7 +36,10 @@ init(nil: ref Draw->Context, argv: list of string)
 			multi = 1;
 		'n' => 
 			s := arg->arg();
-			(nlines, nil) = str->toint(s, 10);
+			rest: string;
+			(nlines, rest) = str->toint(s, 10);
+			if(s == nil || rest != nil || nlines < 0)
+				usage();
 		* =>
 			usage();
 		}
@@ -47,7 +50,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		fd := open(hd argv, OREAD);
 		if(fd == nil){
 			fprint(stderr, "getline: can't open %s: %r\n", hd argv);
-			exit;
+			raise "fail:open";
 		}
 		lines(fd, hd argv);
 	}
@@ -56,25 +59,38 @@ init(nil: ref Draw->Context, argv: list of string)
 line(fd: ref FD, file: string): int
 {
 	n, m: int;
-	buf:= array[1024] of byte;
 
+	buf := array[1024] of byte;
+	c := array[1] of byte;
+	all := 0;
 	for(m=0; ; ){
-		c:= array[1] of byte;
 		n = read(fd, c, 1);
 		if(n < 0){
 			fprint(stderr, "getline: error reading %s: %r\n", file);
-			exit;
+			put(buf, m);
+			raise "fail:read";
 		}
-		if(n == 0){
+		if(n == 0)
 			break;
+		if(m == len buf){	# a line is as long as it is
+			put(buf, m);
+			m = 0;
 		}
 		buf[m++] = c[0];
+		all = 1;
 		if(int c[0] == '\n')
 			break;
 	}
-	if(m > 0)
-		write(stdout, buf, m);
-	return m;
+	put(buf, m);
+	return all;
+}
+
+put(buf: array of byte, n: int)
+{
+	if(n > 0 && write(stdout, buf, n) != n){
+		fprint(stderr, "getline: write error: %r\n");
+		raise "fail:write";
+	}
 }
 
 lines(fd: ref FD, file: string)
@@ -83,4 +99,5 @@ lines(fd: ref FD, file: string)
 		if(line(fd, file) == 0)
 			break;
 	}while(multi || --nlines>0);
+	nlines = 0;	# it is for the first file
 }

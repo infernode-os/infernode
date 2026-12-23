@@ -21,6 +21,8 @@ Os: module
 	init:	fn(nil: ref Draw->Context, nil: list of string);
 };
 
+nerr := 0;
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -114,27 +116,28 @@ init(nil: ref Draw->Context, args: list of string)
 	if(sys->fprint(cfd, "exec %s", str->quoted(args)) < 0)
 		fail(sys->sprint("cannot exec: %r"));
 
+	errdone: chan of string;
+	epid := -1;
 	if(foreground){
 		if((tocmd := sys->open(dir+"/data", sys->OWRITE)) == nil)
-			fail(sys->sprint("canot open %s/data for writing: %r", dir));
+			fail(sys->sprint("cannot open %s/data for writing: %r", dir));
 		if((fromcmd := sys->open(dir+"/data", sys->OREAD)) == nil)
 			fail(sys->sprint("cannot open %s/data for reading: %r", dir));
 		if((errcmd := sys->open(dir+"/stderr", sys->OREAD)) == nil)
 			sys->fprint(sys->fildes(2),  "warning: cannot open %s/stderr for reading: %r\n", dir);
 
-		spawn copy(sync := chan of int, nil, sys->fildes(0), tocmd);
+		spawn copy(sync := chan of int, nil, sys->fildes(0), tocmd, 0);
 		pid := <-sync;
 		tocmd = nil;
 
-		epid := -1;
 		if(errcmd != nil){
-			spawn copy(sync, nil, errcmd, sys->fildes(2));
+			errdone = chan[1] of string;
+			spawn copy(sync, errdone, errcmd, sys->fildes(2), 1);
 			epid = <-sync;
-			sync = nil;
 			errcmd = nil;
 		}
 	
-		spawn copy(nil, done := chan of int, fromcmd, sys->fildes(1));
+		spawn copy(nil, done := chan[1] of string, fromcmd, sys->fildes(1), 0);
 		fromcmd = nil;
 
 		# cfd is still open, so if we're killgrp'ed and we're on a platform
@@ -142,9 +145,17 @@ init(nil: ref Draw->Context, args: list of string)
 		# cfd will be closed, so the command will be killed (due to killonclose), and
 		# the fromcmd read should complete, allowing that process to be killed.
 
-		<-done;
+		e := <-done;
 		kill(pid);
-		kill(epid);
+		if(e != nil){
+			# no one to give the rest to: the command is killed as
+			# cfd is closed.  It was left waiting to write, and os
+			# waiting for it.
+			kill(epid);
+			if(e != "write on closed pipe")
+				sys->fprint(sys->fildes(2), "os: cannot write the output: %s\n", e);
+			raise "fail:"+e;
+		}
 	}
 
 	if(wfd != nil){
@@ -152,6 +163,8 @@ init(nil: ref Draw->Context, args: list of string)
 		n = sys->read(wfd, status, len status);
 		if(n < 0)
 			fail(sys->sprint("wait error: %r"));
+		# the command has ended; what it said last may not be here yet
+		drain(errdone, epid);
 		s := string status[0:n];
 		if(s != nil){
 			# pid user sys real status
@@ -164,7 +177,45 @@ init(nil: ref Draw->Context, args: list of string)
 			if(s != nil)
 				raise "fail:host: "+s;
 		}
+	}else
+		drain(errdone, epid);
+}
+
+#
+# Wait for the end of the command's standard error.  It was not waited
+# for: its copier was killed once the standard output had ended, so the
+# last of what a command said (why it failed, as a rule) was lost when
+# the output's end was seen first, one time in seven on a busy machine.
+# Something the command left running can hold it open for good, so once
+# there has been nothing new for a while, that is the end.
+#
+Quiet: con 500;	# ms
+
+drain(errdone: chan of string, epid: int)
+{
+	if(errdone == nil)
+		return;
+	for(;;){
+		n := nerr;
+		spawn timer(tick := chan[1] of int, Quiet);
+		alt{
+		<-errdone =>
+			return;
+		<-tick =>
+			if(nerr == n){
+				kill(epid);
+				return;
+			}
+		}
 	}
+}
+
+timer(c: chan of int, ms: int)
+{
+	# not to hold os's output open once it has gone
+	sys->pctl(Sys->NEWFD, nil);
+	sys->sleep(ms);
+	c <-= 1;
 }
 
 translatenames(args: list of string, dir: string, all: int): (string, list of string)
@@ -239,21 +290,35 @@ prefix(s, p: string): int
 	return len s >= len p && s[0:len p] == p;
 }
 
-copy(sync, done: chan of int, f, t: ref Sys->FD)
+copy(sync: chan of int, done: chan of string, f, t: ref Sys->FD, all: int)
 {
 	if(sync != nil)
 		sync <-= sys->pctl(0, nil);
+	e: string;
 	buf := array[8192] of byte;
-	for(;;) {
-		r := sys->read(f, buf, len buf);
-		if(r <= 0)
-			break;
-		w := sys->write(t, buf, r);
-		if(w != r)
+	while((r := sys->read(f, buf, len buf)) > 0){
+		if(done != nil)
+			nerr += r;	# drain looks at it once the output has ended
+		if(e == nil)
+			e = put(t, buf, r);
+		# all: read on, or the command would wait for ever to be read
+		if(e != nil && !all)
 			break;
 	}
 	if(done != nil)
-		done <-= 1;
+		done <-= e;
+}
+
+put(t: ref Sys->FD, buf: array of byte, n: int): string
+{
+	{
+		if(sys->write(t, buf, n) != n)
+			return sys->sprint("%r");
+	}exception e{
+	"write on closed pipe" =>
+		return e;
+	}
+	return nil;
 }
 
 kill(pid: int)

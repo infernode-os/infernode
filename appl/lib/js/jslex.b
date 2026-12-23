@@ -560,7 +560,7 @@ skim1(l: ref Lex, pos: int): ref Skim
 						h = h * 31 + cc;
 					}
 			}
-			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\')) {
+			if(c < 16r80 && c != '\\' && (j == n || s[j] < 16r80 && s[j] != '\\' || s[j] >= 16r80 && !isidpart(cpat(s, j).t0))) {
 				l.pos = j;
 				if(pv == Pdot) {
 					# a property's name: no word, and no name of the body's
@@ -1308,7 +1308,10 @@ identname(l: ref Lex): (string, int, int)
 				break;
 			h = h * 31 + c;
 		}
-		if(i == n || s[i] < 16r80 && s[i] != '\\') {
+		# (a name ends at a character that cannot be in one: one beyond
+		# ASCII too, a no-break space or U+2028; typeof, void and the
+		# other words before one were taken for names)
+		if(i == n || s[i] < 16r80 && s[i] != '\\' || s[i] >= 16r80 && !isidpart(cpat(s, i).t0)) {
 			l.pos = i;
 			return (nameh(s, st, i, h), 0, 1);
 		}

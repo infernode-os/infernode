@@ -248,7 +248,13 @@ helperstep(kind, s: int): V
 				iv: V;
 				idone: int;
 				{
-					(iv, idone) = iterstep(inner, slot(s, Sinnernext));
+					# an inner "iterator" with no next is a TypeError
+					# (iterstep takes no next for done: flatMap of
+					# x => ({}) asked the mapper for ever, filling the heap)
+					inext := slot(s, Sinnernext);
+					if(!iscallable(inext))
+						typeerr("the iterator's next is not a function");
+					(iv, idone) = iterstep(inner, inext);
 				} exception e {
 				"js:throw" =>
 					closethrow(it, e);

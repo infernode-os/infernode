@@ -402,6 +402,31 @@ def shre(r):
 
 
 @kind
+def shfile2chan(r):
+	"""sh-file2chan(1): a file whose commands answer, refuse and fail, used in
+	any order: each request has its own answer, and the file goes on"""
+	f = "/chan/cf%d" % r.randrange(1 << 30)
+	s = ["load std file2chan string",
+		"data=start",
+		"wr={if {~ ${rget data} 'bad*'} {raise 'no '^${rget data}} {~ ${rget data} 'err*'} {rerror refused} {~ ${rget data} 'tag*'} {rread x} {data=${rget data}}}",
+		"file2chan %s {if {~ $data 'fail*'} {raise $data} {~ $data 'none*'} {} {rreadone $data}} %s" % (f, r.choice(["$wr", '"{echo $wr}', "$wr {raise close}"]))]
+	data, want = "start", []
+	for _ in range(r.randint(2, 8)):
+		if r.random() < .5:
+			w = r.choice(["", "bad", "err", "tag", "fail", "none"]) + word(r, 5, .1, 0)
+			s.append("{echo -n %s > %s} >[2] e; if {~ $status ''} {echo w} {echo refused}" % (q(w), f))
+			bad = w[:3] in ("bad", "err", "tag")
+			want.append("refused" if bad else "w")
+			if not bad:
+				data = w
+		else:
+			s.append("x=\"{cat %s >[2] e}; echo '<'^$\"x^'>'" % f)
+			want.append("<%s>" % ("" if data[:4] in ("fail", "none") else data))
+	s.append("kill $apid")
+	return Case("\n".join(s), want="".join(w + "\n" for w in want).encode())
+
+
+@kind
 def quote(r):
 	"""${quote} gives one line that reads back as the same list; echo gives
 	its words as they are"""
@@ -451,6 +476,192 @@ def shstring(r):
 		("tolower " + q(s), [low]), ("toupper " + q(s), [up]), ("len " + q(s), [str(len(s))]),
 		("slice %d %d %s" % (a, b, q(s)), [s[a:b] if a < b else ""]), ("fields %s %s" % (q(cl), q(s)), f)][k]
 	return Case("load std string; for i in ${%s} {echo '<'^$i^'>'}" % e, want="".join("<%s>\n" % x for x in w).encode(), ok=True)
+
+
+class Raised(Exception):
+	pass
+
+
+class Control:
+	"""sh-std(1)'s control flow: a random program, and what it does by the page"""
+	NAMES = ["a", "ab", "abc", "b", "x y", "", "break", "continue"]
+
+	def __init__(self, r):
+		self.r, self.n, self.loops, self.fns = r, 0, 0, []
+
+	def block(self, d, loop=False):
+		return [self.stmt(d, loop) for _ in range(self.r.randint(1, 3))]
+
+	def stmt(self, d, loop):
+		r = self.r
+		self.n += 1
+		if self.n > 50:
+			raise Skip()
+		if d == 0 or r.random() < .35:
+			k = r.randrange(7)
+			if k == 0:
+				return ("status", r.choice(["", "bad", "a"]))
+			if k == 1:
+				return ("raise", r.choice(["break", "continue"]) if loop and r.random() < .6 else r.choice(self.NAMES))
+			if k == 2:
+				return ("reraise",)
+			if k == 3 and self.fns:
+				return ("call", r.choice(self.fns), [word(r, 3, 0, 0) for _ in range(r.randint(0, 2))])
+			return ("show", word(r, 3, 0, 0))
+		k = r.randrange(8)
+		if k < 3:
+			return ("rescue", r.choice(self.NAMES + ["*", "a*", "ab*", "x*", "bre*"]), self.block(d - 1, loop), self.block(d - 1, loop))
+		if k == 3:
+			return (r.choice(["and", "or"]), [self.block(d - 1, loop) for _ in range(r.randint(0, 3))])
+		if k == 4:
+			return ("if", [self.block(d - 1, loop) for _ in range(r.randint(2, 5))])
+		if k == 5:
+			return ("not", self.block(d - 1, loop))
+		self.loops += 1
+		if k == 6:
+			return ("while", self.loops, r.randint(0, 3), self.block(d - 1, True))
+		return (r.choice(["for", "apply"]), "i%d" % self.loops, [word(r, 3, 0, 0) for _ in range(r.randint(0, 3))], self.block(d - 1, True))
+
+	def text(self, b):
+		return "{" + "; ".join(self.write(s) + "; st" for s in b[:-1]) + ("; " if b[1:] else "") + self.write(b[-1]) + "}"
+
+	def write(self, s):
+		k = s[0]
+		if k == "status":
+			return "status " + q(s[1])
+		if k == "raise":
+			return "raise " + q(s[1])
+		if k == "reraise":
+			return "raise"
+		if k == "call":
+			return " ".join([s[1]] + s[2])
+		if k == "show":
+			return "echo %s $* '('^$\"exception^')'" % s[1]
+		if k == "rescue":
+			return "rescue %s %s %s" % (q(s[1]), self.text(s[2]), self.text(s[3]))
+		if k in ("and", "or", "if"):
+			return " ".join([k] + [self.text(b) for b in s[1]])
+		if k == "not":
+			return "! " + self.text(s[1])
+		if k == "while":
+			return "n%d=(); while {! {~ $#n%d %d}} {n%d=($n%d x); %s" % (s[1], s[1], s[2], s[1], s[1], self.text(s[3])[1:])
+		if k == "for":
+			return " ".join(["for", s[1], "in"] + s[2] + ["{echo $%s; %s" % (s[1], self.text(s[3])[1:])])
+		return " ".join(["apply", self.text(s[3])] + s[2])
+
+	def run(self, b, args, exc):
+		for i, s in enumerate(b):
+			st = self.do(s, args, exc)
+			if i < len(b) - 1:
+				self.out.append("<%s>" % st)
+		return st
+
+	def do(self, s, args, exc):
+		k = s[0]
+		if k == "status":
+			return s[1]
+		if k == "raise":
+			raise Raised(s[1])
+		if k == "reraise":
+			raise Raised("bad raise context" if exc is None else exc)
+		if k == "call":
+			return self.run(self.bodies[s[1]], s[2], exc)
+		if k == "show":
+			self.out.append(" ".join([s[1]] + args + ["(%s)" % (exc or "")]))
+			return ""
+		if k == "rescue":
+			try:
+				return self.run(s[3], args, exc)
+			except Raised as e:
+				n, p = e.args[0], s[1]
+				if not (n.startswith(p[:-1]) if p.endswith("*") else n == p):
+					raise
+			return self.run(s[2], args, n)
+		if k in ("and", "or"):
+			st = ""
+			for b in s[1]:
+				st = self.run(b, args, exc)
+				if (st == "") == (k == "or"):
+					break
+			return st
+		if k == "if":
+			l, st = s[1], ""
+			while len(l) > 1:
+				st = self.run(l[0], args, exc)
+				if st == "":
+					return self.run(l[1], args, exc)
+				l = l[2:]
+			return self.run(l[0], args, exc) if l else st
+		if k == "not":
+			return "" if self.run(s[1], [], exc) else "false"
+		st = ""
+		for w in ([None] * s[2] if k == "while" else s[2]):
+			if k == "for":
+				self.out.append(w)
+			try:
+				st = self.run(s[3], [w] if k == "apply" else args, exc)
+			except Raised as e:
+				if e.args[0] == "break":
+					break
+				if e.args[0] != "continue":
+					raise
+		return st
+
+
+@kind
+def shcontrol(r):
+	"""sh-std(1)'s if, while, for, apply, and, or, !, fn, raise and rescue"""
+	c = Control(r)
+	c.bodies, t, c.out = {}, "load std\nfn st {echo '<'^$\"status^'>'}\n", []
+	for i in range(r.randint(0, 2)):
+		c.bodies["f%d" % i] = c.block(1)
+		t += "fn f%d %s\n" % (i, c.text(c.bodies["f%d" % i]))
+		c.fns.append("f%d" % i)
+	b = c.block(3)
+	t += c.text(b) + "\nst\n"
+	try:
+		c.out.append("<%s>" % c.run(b, [], None))
+	except Raised:
+		pass
+	return Case(t, want="".join(l + "\n" for l in c.out).encode())
+
+
+@kind
+def shf2ccmds(r):
+	"""sh-file2chan(1): a file served by commands of each sort, read and written"""
+	name = "/chan/f2c%d" % r.randrange(1 << 30)
+	d = r.choice(["", "x", "hello", "héllo €", "a b\nc", word(r, 40, .1, .2)])
+	b = d.encode()
+	fail = {"raise oops", "rerror nope", "", "rread -1 x", "rread 1x x", "rread 99999999999 x", "rwrite", "echo ${rget data}", "echo ${rget nosuch}"}
+	rd = r.choice(["rread " + q(d), "rreadone " + q(d), "echo -n %s | putrdata" % q(d), "rread $tag " + q(d), "rread ${rget offset}", "rread ${rget count}",
+		"rblock; {rread $tag %s}&" % q(d), "rescue '*' {rread %s} {raise x}" % q(d)] + sorted(fail))
+	wr = r.choice(["got=${rget data}", "got=${rget data}; rwrite", "got=${rget data}; rwrite $tag", "raise oops", "rerror nope", "rread x", "putrdata < /dev/null"])
+	form = r.choice(["{%s}", "{%s}", "'{%s}'"])
+	quoted = lambda c: form % (c.replace("'", "''") if form[0] == "'" else c)
+	t = ["load std file2chan", "got=()", "file2chan %s %s %s" % (name, quoted(rd), quoted(wr))]
+	want = b""
+	for _ in range(r.randint(1, 5)):
+		if r.random() < .6:
+			n = r.choice([1, 3, 100, 8192])
+			at = r.choice([0, 0, 1, 4])
+			t.append("if {read -o %d %d < %s} {echo Y} {echo N}" % (at, n, name))
+			if rd in fail:
+				got = b""
+			elif rd.startswith("rreadone"):
+				got = b[at:at + n]
+			elif rd.endswith("offset}"):
+				got = b"%d" % at
+			elif rd.endswith("count}"):
+				got = (b"%d" % n)[:n]
+			else:
+				got = b[:n]
+			want += got + (b"Y\n" if got else b"N\n")
+		else:
+			w = word(r, 9, .1, .2)
+			t.append("if {echo -n %s > %s} {echo Y} {echo N}" % (q(w), name))
+			want += b"Y\n" if wr.startswith("got") else b"N\n"
+	t.append("kill $apid")
+	return Case("\n".join(t), want=want)
 
 
 @kind

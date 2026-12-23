@@ -114,7 +114,6 @@ swiproc(Proc *p, int interp)
 	 */
 	if(interp && p->iprog != nil)
 		p->intpend = 1;
-	unlock(&p->rlock);
 
 	/*
 	 * Maybe pull out of Host OS
@@ -124,13 +123,20 @@ swiproc(Proc *p, int interp)
 		p->swipend = 1;
 		p->intwait = 1;
 		unlock(&p->sysio);
+		unlock(&p->rlock);
 		oshostintr(p);
 		return;	
 	}
 	unlock(&p->sysio);
+	unlock(&p->rlock);
 }
 
-/* Interrupt p only while it still carries this exact released Prog. */
+/*
+ * Interrupt p only while it still carries this exact released Prog:
+ * rlock is held from the look at iprog until p is marked. Let go
+ * between the two, p could be back in the VM and in a host call for
+ * another Prog, which was then told it had been interrupted.
+ */
 int
 swiprogproc(Proc *p, void *iprog)
 {
@@ -156,17 +162,18 @@ swiprogproc(Proc *p, void *iprog)
 		unlock(&p->rlock);
 		return 1;
 	}
-	unlock(&p->rlock);
 
 	lock(&p->sysio);
 	if(p->syscall && p->intwait == 0){
 		p->swipend = 1;
 		p->intwait = 1;
 		unlock(&p->sysio);
+		unlock(&p->rlock);
 		oshostintr(p);
 		return 1;
 	}
 	unlock(&p->sysio);
+	unlock(&p->rlock);
 	return 1;
 }
 
@@ -231,16 +238,20 @@ leave(int keep)
 {
 	int r;
 
+	/*
+	 * In one step, as swiproc marks a proc: between the two, one that
+	 * still saw syscall set swipend again, for a call already over, and
+	 * whatever used this proc next had the interrupt.
+	 */
 	lock(&up->rlock);
 	r = up->swipend;
 	up->swipend = 0;
 	if(r)
 		up->intpend = 0;	/* the one interrupt: raised by the caller, or dropped */
-	unlock(&up->rlock);
-
 	lock(&up->sysio);
 	up->syscall = 0;
 	unlock(&up->sysio);
+	unlock(&up->rlock);
 
 	/* Cleared by the signal/note/exception handler.
 	 * The signal should arrive almost immediately; if it hasn't

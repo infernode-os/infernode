@@ -916,7 +916,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 	int dev, didmount, dotdot, i, n, nhave, ntry, type;
 	Chan *c, *nc, *uc;
 	Cname *cname;
-	Mount *f;
 	Mhead *mh, *nmh;
 	Walkqid *wq;
 
@@ -995,22 +994,17 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 			/* try a union mount, if any */
 			if(mh && !nomount){
 				/*
-				 * mh->mount == c, so start at mh->mount->next
+				 * mh->mount == c, so start at the next. Each is
+				 * asked with mh not locked (mountto).
 				 */
-				/*
-				 * unless it was unmounted while that walk waited
-				 * for its answer: then there is no mount, and
-				 * following it was a nil dereference
-				 */
-				rlock(&mh->lock);
-				for(f = mh->mount != nil? mh->mount->next: nil; f; f = f->next)
-					if((wq = devwalknoerr(f->to, names+nhave, ntry)) != nil)
-						break;
-				if(f != nil){
-					type = f->to->type;
-					dev = f->to->dev;
+				for(i = 1; wq == nil && mountto(mh, i, 0, &uc); i++){
+					if(uc == nil)
+						continue;
+					wq = devwalknoerr(uc, names+nhave, ntry);
+					type = uc->type;
+					dev = uc->dev;
+					cclose(uc);
 				}
-				runlock(&mh->lock);
 			}
 			if(wq == nil){
 				cclose(c);
@@ -1119,30 +1113,51 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 }
 
 /*
+ * The channel of the i'th mount of m (of those with a flag of flags, if
+ * any is given), with a reference: for asking its server something with
+ * m not locked. Asked with it locked, one that had to look up a name in
+ * this name space before it could answer waited behind a bind on that
+ * directory, which held the name space's lock and waited for m's: the
+ * name space never moved again. tests/union_lock_test.b.
+ * Returns 0 past the last.
+ */
+int
+mountto(Mhead *m, int i, int flags, Chan **cp)
+{
+	Mount *f;
+
+	*cp = nil;
+	rlock(&m->lock);
+	for(f = m->mount; f != nil; f = f->next)
+		if((flags == 0 || f->mflag&flags) && i-- == 0)
+			break;
+	if(f != nil && f->to != nil){
+		incref(&f->to->r);
+		*cp = f->to;
+	}
+	runlock(&m->lock);
+	return f != nil;
+}
+
+/*
  * c is a mounted non-creatable directory.  find a creatable one.
  */
 Chan*
 createdir(Chan *c, Mhead *m)
 {
-	Chan *nc;
-	Mount *f;
+	Chan *nc, *to;
 
-	rlock(&m->lock);
-	if(waserror()) {
-		runlock(&m->lock);
+	if(!mountto(m, 0, MCREATE, &to) || to == nil)
+		error(Enocreate);
+	if(waserror()){
+		cclose(to);
 		nexterror();
 	}
-	for(f = m->mount; f; f = f->next) {
-		if(f->mflag&MCREATE) {
-			nc = cclone(f->to);
-			runlock(&m->lock);
-			poperror();
-			cclose(c);
-			return nc;
-		}
-	}
-	error(Enocreate);
-	return 0;
+	nc = cclone(to);
+	poperror();
+	cclose(to);
+	cclose(c);
+	return nc;
 }
 
 /*

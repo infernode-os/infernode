@@ -1,0 +1,3 @@
+# a directory into itself: what was in it, once
+run	"mkdir d d/e; echo x > d/f; cp -r d d/n; ls d/n d/n/n"
+out	"d/n/e\nd/n/f\n"

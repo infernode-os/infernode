@@ -96,7 +96,15 @@ command.
 .B x
 Extract the named files.
 If no names are given, all files in the archive are
-extracted.
+extracted, except any with a name that is not one for a file in the
+current directory
+(it has a
+.B /
+in it, is
+.BR .. ,
+or begins with
+.BR # ),
+which is reported and skipped.
 In neither case does
 .B x
 alter the archive file.
@@ -130,7 +138,7 @@ will create a new archive when
 does not exist, and give a warning.
 Option 
 .B c
-discards any old contents and suppresses the warning.
+suppresses the warning.
 .SH EXAMPLE
 .TP
 .L

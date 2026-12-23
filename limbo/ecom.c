@@ -2324,9 +2324,9 @@ tuplrcom(Node *n, Node *nto)
 Inst*
 bcom(Node *n, int iftrue, Inst *b)
 {
-	Inst *bb;
+	Inst *bb, *bs;
 	Node tl, tr, *t, *left, *right, *tn;
-	int op;
+	int op, skip;
 
 	if(n->op == Ocomma){
 		tn = n->left->left;
@@ -2375,8 +2375,18 @@ bcom(Node *n, int iftrue, Inst *b)
 		return b;
 	}
 
-	if(iftrue)
-		op = oprelinvert[op];
+	/*
+	 * an ordered comparison of reals is false for a NaN, and so is the
+	 * one inverted: !(a < b) is not a >= b.  such a branch is made as
+	 * the comparison, over a jump to b
+	 */
+	skip = 0;
+	if(iftrue){
+		if(left->ty == treal && op != Oeq && op != Oneq)
+			skip = 1;
+		else
+			op = oprelinvert[op];
+	}
 
 	if(left->addable < right->addable){
 		t = left;
@@ -2399,6 +2409,11 @@ bcom(Node *n, int iftrue, Inst *b)
 		right = ecom(&right->src, talloc(&tr, right->ty, nil), right);
 	}
 	bb = genbra(&n->src, op, left, right);
+	if(skip){
+		bs = bb;
+		bb = genrawop(&n->src, IJMP, nil, nil, nil);
+		patch(bs, nextinst());
+	}
 	bb->branch = b;
 	tfree(&tl);
 	tfree(&tr);

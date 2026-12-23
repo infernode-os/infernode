@@ -36,22 +36,20 @@ init(nil: ref Draw->Context, argv: list of string)
 	while ((c := arg->opt()) != 0)
 		case c {
 		'r' => rflag = 1;
-		'v' => (val, nil) = str->toint(arg->arg(), 16);
+		'v' => val = num(arg->arg(), 16);
 		* => raise sys->sprint("fail:unknown option (%c)\n", c);
 		}
 	argv = arg->argv();
 	if(len argv >= 1)
-		bs = int hd argv;
+		bs = num(hd argv, 10);
 	else
 		bs = 1;
 	if (len argv >= 2)
-		n = int hd tl argv;
+		n = num(hd tl argv, 10);
 	else
 		n = 1;
-	if(bs == 0 || n == 0) {
-		sys->fprint(sys->fildes(2), "usage: zeros [-r] [-v value] blocksize [number]\n");
-		raise "fail:usage";
-	}
+	if(bs == 0 || n == 0)
+		usage();
 	if (rflag) {
 		random = load Random Random->PATH;
 		if (random == nil)
@@ -64,5 +62,22 @@ init(nil: ref Draw->Context, argv: list of string)
 			z[i] = byte val;
 	}
 	for(i=0;i<n;i++)
-		sys->write(sys->fildes(1), z, bs);
+		if(sys->write(sys->fildes(1), z, bs) != bs){
+			sys->fprint(sys->fildes(2), "zeros: write error after %d blocks: %r\n", i);
+			raise "fail:write";
+		}
+}
+
+usage()
+{
+	sys->fprint(sys->fildes(2), "usage: zeros [-r] [-v value] blocksize [number]\n");
+	raise "fail:usage";
+}
+
+num(s: string, base: int): int
+{
+	(n, rest) := str->toint(s, base);
+	if(s == nil || rest != nil || n < 0)
+		usage();
+	return n;
 }

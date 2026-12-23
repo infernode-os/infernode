@@ -24,6 +24,8 @@ Tag: adt {
 	}
 };
 
+Maxread: con 1024*1024;	# most a read is answered with
+
 taglock: ref Lock->Semaphore;
 maxtagid := 1;
 tags := array[16] of list of ref Tag;
@@ -159,16 +161,21 @@ srv(sync: chan of int, ctxt: ref Context,
 		if (t != nil) {
 			addtag(t);
 			ctxt.setlocal("tag", ref Listnode(nil, string t.tagid) :: nil);
-			ctxt.run(cmd :: nil, 0);
+			err := runcmd(ctxt, cmd);
 			taglock.obtain();
 			# make a default reply if it hasn't been deliberately blocked.
 			del := 0;
 			if (t.tagid >= 0 && !t.blocked) {
 				pick mt := t {
 				Read =>
-					rreply(mt.rc, nil, "invalid read");
+					if (err == nil)
+						err = "invalid read";
+					rreply(mt.rc, nil, err);
 				Write =>
-					wreply(mt.wc, len mt.data, nil);
+					if (err != nil)
+						wreply(mt.wc, 0, err);
+					else
+						wreply(mt.wc, len mt.data, nil);
 				}
 				del = 1;
 			}
@@ -180,11 +187,26 @@ srv(sync: chan of int, ctxt: ref Context,
 			t = ref Tag.Read(0, 0, -1, fid, -1, nil);
 			addtag(t);
 			ctxt.setlocal("tag", ref Listnode(nil, string t.tagid) :: nil);
-			ctxt.run(ccmd :: nil, 0);
+			runcmd(ctxt, ccmd);
 			deltag(t.tagid);
 			ctxt.setlocal("tag", nil);
 		}
 	}
+}
+
+# run a command for a request; one that fails fails the request, not the
+# file: what a client sends can be what makes it fail
+runcmd(ctxt: ref Context, cmd: ref Listnode): string
+{
+	{
+		ctxt.run(cmd :: nil, 0);
+	} exception e {
+	"fail:*" =>
+		if (len e == 5)
+			return "failed";
+		return e[5:];
+	}
+	return nil;
 }
 
 builtin_rread(ctxt: ref Context, argv: list of ref Listnode, one: int): string
@@ -297,11 +319,14 @@ builtin_putrdata(ctxt: ref Context, argv: list of ref Listnode): string
 	if (t == nil)
 		ctxt.fail("bad tag", "putrdata: cannot find tag");
 	mt := etr(ctxt, "putrdata", t);
-	buf := array[mt.count] of byte;
+	count := mt.count;
+	if (count > Maxread)
+		count = Maxread;	# the client says how many: it can ask again
+	buf := array[count] of byte;
 	n := 0;
 	fd := sys->fildes(0);
-	while (n < mt.count) {
-		nr := sys->read(fd, buf[n:mt.count], mt.count - n);
+	while (n < count) {
+		nr := sys->read(fd, buf[n:], count - n);
 		if (nr <= 0)
 			break;
 		n += nr;
@@ -336,16 +361,15 @@ builtin_rerror(ctxt: ref Context, argv: list of ref Listnode): string
 
 envgettag(ctxt: ref Context, args: list of ref Listnode, useargs: int): ref Tag
 {
-	tagid: int;
-	if (useargs)
-		tagid = int (hd args).word;
-	else {
+	if (!useargs) {
 		args = ctxt.get("tag");
 		if (args == nil || tl args != nil)
 			return nil;
-		tagid = int (hd args).word;
 	}
-	return gettag(tagid);
+	w := (hd args).word;
+	if (w == nil || len w > 10 || !isnum(w))
+		return nil;
+	return gettag(int w);
 }
 
 etw(ctxt: ref Context, cmd: string, t: ref Tag): ref Tag.Write
@@ -401,7 +425,7 @@ isnum(s: string): int
 
 iscmd(n: ref Listnode): int
 {
-	return n.cmd != nil || (n.word != nil && n.word[0] == '}');
+	return n.cmd != nil || (n.word != nil && n.word[0] == '{');
 }
 
 addtag(t: ref Tag)
@@ -429,6 +453,8 @@ deltag(tagid: int)
 
 gettag(tagid: int): ref Tag
 {
+	if (tagid < 0)
+		return nil;
 	slot := tagid % len tags;
 	for (wl := tags[slot]; wl != nil; wl = tl wl)
 		if ((hd wl).tagid == tagid)

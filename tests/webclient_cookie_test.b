@@ -194,6 +194,27 @@ testPrefixes(t: ref T)
 }
 
 # Max-Age that is no number is not Max-Age=0.
+# Expires as sites send it: the start of 1970 deletes, a year past 2038 does
+# not (it wrapped into the past), and none takes long (a year of nine
+# digits was counted to: ten seconds a cookie)
+testExpires(t: ref T)
+{
+	u := "https://site.example/";
+	j := webclient->Jar.new();
+	j.set(u, "a=1; Path=/");
+	j.set(u, "a=1; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+	t.assertseq(j.header(u), "", "deleted by the start of 1970");
+	j.set(u, "a=2; Path=/; Expires=Fri, 31 Dec 9999 23:59:59 GMT");
+	t.assertseq(j.header(u), "a=2", "kept to the year 9999");
+	j.set(u, "a=2; Path=/; Expires=Fri, 31-Dec-99 23:59:59 GMT");
+	t.assertseq(j.header(u), "", "deleted by a date in 1999");
+	t0 := sys->millisec();
+	for(i := 0; i < 20; i++)
+		j.set(u, "a=3; Path=/; Expires=Fri, 31 Dec 2147483647 23:59:59 GMT");
+	t.assertseq(j.header(u), "a=3", "kept to a year of ten digits");
+	t.assert(sys->millisec() - t0 < 5000, "a year of ten digits in no time");
+}
+
 testMaxAge(t: ref T)
 {
 	j := Jar.new();
@@ -369,6 +390,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SecureAlone", testSecureAlone);
 	run("Prefixes", testPrefixes);
 	run("MaxAge", testMaxAge);
+	run("Expires", testExpires);
 	run("Limit", testLimit);
 	run("Text", testText);
 	run("Request", testRequest);

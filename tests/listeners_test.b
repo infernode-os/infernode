@@ -433,6 +433,34 @@ testNotOwner(t: ref T)
 		"styxlisten says it cannot become its callers: " + said);
 }
 
+# an option that is no number, or no key file, is refused; int took "x"
+# for 0, and -P 0 is no limit at all on one address
+testArgs(t: ref T)
+{
+	addr := "tcp!127.0.0.1!" + freeport(t);
+	bad := array[] of {
+		"-P" :: "x" :: nil, "-P" :: "-1" :: nil, "-P" :: "4 " :: nil, "-L" :: "0" :: nil, "-L" :: "3x" :: nil,
+		"-R" :: "" :: nil, "-R" :: "99999999999" :: nil, "-T" :: "30s" :: nil, "-k" :: "" :: nil,
+	};
+	cmds := array[] of {("/dis/listen.dis", "Listen"), ("/dis/styxlisten.dis", "Styxlisten")};
+	c := chan[1] of string;
+	for(i := 0; i < len cmds; i++){
+		(path, mod) := cmds[i];
+		before := progs(mod);
+		for(j := 0; j < len bad; j++){
+			spawn callproc(path, path :: "-A" :: hd bad[j] :: hd tl bad[j] :: addr :: "echo" :: nil, c);
+			e := <-c;
+			t.assertseq(e, "fail:usage", sys->sprint("%s %s %q", path, hd bad[j], hd tl bad[j]));
+			killall(fresh(progs(mod), before));
+		}
+	}
+	# the reason an init script failed, once
+	before := progs("Listen");
+	spawn callproc("/dis/listen.dis", "listen" :: "-A" :: "-i" :: "{load std; raise boom}" :: addr :: "echo" :: nil, c);
+	t.assertseq(<-c, "fail:boom", "listen -i whose script fails");
+	killall(fresh(progs("Listen"), before));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -461,6 +489,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CommandEnd", testCommandEnd);
 	run("RateShare", testRateShare);
 	run("NotOwner", testNotOwner);
+	run("Args", testArgs);
 
 	sys->remove(D + "/dir/file");
 	sys->remove(D + "/kd/marker");

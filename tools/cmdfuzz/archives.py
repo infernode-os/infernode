@@ -85,6 +85,111 @@ def canary(res):
 		return "a file outside its directory was changed"
 
 
+def mkar(l):
+	return b"!<arch>\n" + b"".join(b"%-16s%-12d%-6d%-6d%-8o%-10d`\n" % (n, 1, 0, 0, 0o644, len(d)) + d + b"\n" * (len(d) & 1) for n, d in l)
+
+
+def unar(b):
+	"""the members of an archive ar wrote"""
+	if b[:8] != b"!<arch>\n":
+		return "no archive: %r" % b[:20]
+	l, i = [], 8
+	while i < len(b):
+		h = b[i:i + 60]
+		if len(h) != 60 or h[58:] != b"`\n":
+			return "a bad header at %d: %r" % (i, h)
+		n = int(h[48:58])
+		l.append((h[:16].rstrip(), b[i + 60:i + 60 + n]))
+		i += 60 + n + (n & 1)
+	return l if i == len(b) else "ends at %d of %d" % (i, len(b))
+
+
+@kind
+def ar(r):
+	"""ar(1) on archives of small and large members: what each key leaves in
+	the archive, prints or extracts"""
+	def body():
+		return r.randbytes(r.choice([0, 1, 2, 3, 60, 61, 8191, 8192, 8193, 300001, 1100001][:r.choice([6, 9, 9, 11])])) if r.random() < .5 else data(r)
+	names = r.sample(["a", "bb", "c.o", "x y", "é", "sixteen_chars_ok", "d.gz", "e"], 6)
+	l = [(n.encode(), body()) for n in names[:r.randint(0, 5)]]
+	have = [n for n, _ in l]
+	new = {n: body() for n in r.sample(names, r.randint(1, 3))}
+	arg = " ".join(q(n) for n in new)
+	some = r.sample(names[:max(1, len(l))], r.randint(1, max(1, min(3, len(l)))))
+	some = [n for n in some if n.encode() in have]
+	op = r.choice("rrrdmtpxq")
+	files = {"x.a": mkar(l)}
+	piv = [n for n in names[:len(l)] if n not in new and n not in some]
+	if op in "rq":
+		files.update(new)
+		o, key, at = list(l), op, len(l)
+		fresh = [(n.encode(), b) for n, b in new.items() if op == "q" or n.encode() not in have]
+		if op == "r":
+			o = [(n, new.get(n.decode(), b)) for n, b in l]
+			if piv and r.random() < .5:
+				p = r.choice(piv)
+				w = r.choice("abi")
+				key += w
+				at = have.index(p.encode()) + (w == "a")
+				arg = q(p) + " x.a " + arg
+			o[at:at] = fresh
+		else:
+			o += fresh
+		return Case("ar c%s %s" % (key, arg if " x.a " in arg else "x.a " + arg), files, ok=True, check=lambda res: None if unar(res.files["x.a"]) == o else "the archive is not what it should be")
+	sel = " ".join(q(n) for n in some)
+	if op in "dm":
+		if not some:
+			return Case("ar %s x.a nosuch" % op, files, check=lambda res: None if unar(res.files["x.a"]) == l else "the archive was changed")
+		rest = [m for m in l if m[0].decode() not in some]
+		moved = [m for m in l if m[0].decode() in some]
+		key = op
+		if op == "m":
+			at = len(rest)
+			if piv and r.random() < .5:
+				p = r.choice(piv)
+				w = r.choice("abi")
+				key += w
+				at = [n for n, _ in rest].index(p.encode()) + (w == "a")
+				sel = q(p) + " x.a " + sel
+			rest[at:at] = moved
+		return Case("ar %s %s" % (key, sel if " x.a " in sel else "x.a " + sel), files, ok=True, check=lambda res: None if unar(res.files["x.a"]) == rest else "the archive is not what it should be")
+	if r.random() < .4:
+		some, sel = names[:len(l)], ""
+	o = [m for m in l if m[0].decode() in some]
+	if op == "t":
+		return Case("ar t x.a " + sel, files, want=b"".join(n + b"\n" for n, _ in o), ok=True)
+	if op == "p":
+		return Case("ar p x.a " + sel, files, want=b"".join(b for _, b in o), ok=True)
+	files["out/"] = None
+
+	def check(res):
+		got = {n[4:]: b for n, b in res.files.items() if n.startswith("out/") and n != "out/"}
+		return None if got == {n.decode(): b for n, b in o} else "extracted %r" % sorted(got)
+	return Case("cd out; ar x ../x.a " + sel, files, ok=True, check=check)
+
+
+@kind
+def arbad(r):
+	"""archives from a stranger: ar says what is wrong, ends, and writes
+	nowhere else"""
+	l = [(r.choice([b"a", b"b", b"../canary", b"../new", b"/canary", b"..", b".", b"#U/x", b"/", b"//", b"/0", b"a/b", b"\xff\xfe", b"a\nb"]), data(r)) for _ in range(r.randint(1, 4))]
+	b = bytearray(mkar(l))
+	h = 8
+	for _ in range(r.randrange(len(l))):
+		h += 60 + (int(b[h + 48:h + 58]) + 1 & ~1)
+	if r.random() < .6:
+		off, n = r.choice([(16, 12), (28, 6), (34, 6), (40, 8), (48, 10), (48, 10), (48, 10), (58, 2)])
+		b[h + off:h + off + n] = r.choice([b"-60", b"-1", b"2147483647", b"2147483646", b"4294967236", b"9999999999", b"", b"0x10", b"1 2", b"+5", b"-", b"1"]).ljust(n)[:n]
+	b = bytes(b)
+	if r.random() < .3:
+		b = mutate(r, b)
+	if r.random() < .2:
+		b = b[:r.randrange(len(b))]
+	op = r.choice(["x", "x", "ox", "t", "tv", "p", "d", "m", "r"])
+	arg = " a" if op in ("d", "m", "r") else ""
+	return Case("cd out; ar %s ../in%s" % (op, arg), {"in": b, "out/": None, "out/a": b"mine\n", "canary": b"keep\n"}, check=canary)
+
+
 def evilname(r):
 	return r.choice(["../canary", "../new", "/canary", "a/../../canary", "./../canary", "..", "out/../../new", "a/..", "/../new",
 		"#/x", "#U/x", "//../canary", "x/", "/", ".", "a//b", "a/./b", "~/x", "..\\canary"])
@@ -277,6 +382,44 @@ def isobad(r):
 	if r.random() < .15:
 		b = b[:r.randrange(len(b))]
 	return Case("load std; mkdir m; if {9660srv in m} {du -a m > /dev/null; fs write out m; if {ls -d m} {unmount m}}", {"in": bytes(b), "out/": None, "canary": b"keep\n"}, check=canary)
+
+
+UNARCH = "archfs -m m in; for i in `{du -na m | sed 's/ [0-9]*$//;s/^m\\///'} {if {ftest -f m/^$i} {mkdir -p out/^`{basename -d $i}; cp m/^$i out/^$i}}; unmount m"
+
+
+@kind
+def mkfs(r):
+	"""a tree archived by disk/mkfs, and unpacked by disk/mkext or served by
+	archfs(4)"""
+	t = {"t/" + n: v for n, v in tree(r).items()}
+
+	def check(res):
+		got = {n[4:]: v for n, v in res.files.items() if n.startswith("out/") and n != "out/"}
+		want = {n[2:]: v for n, v in t.items()}
+		if got != want:
+			return "gave %r, want %r" % ({n: v and len(v) for n, v in got.items()}, {n: v and len(v) for n, v in want.items()})
+	how = r.choice(["disk/mkext -d out < in", "load std; mkdir m; " + UNARCH])
+	return Case("mkdir -p t; echo + > proto; disk/mkfs -a -s t proto > in; " + how, dict(t, **{"out/": None}), check=check)
+
+
+@kind
+def mkfsbad(r):
+	"""mkfs archives from a stranger: archfs and mkext say what is wrong, end,
+	and write nowhere else"""
+	b = b""
+	for _ in range(r.randint(1, 5)):
+		n = r.choice(["/a", "/a/b", "/b", "/a/", "//a", "/", "", "a", "/a/./b", "/x y", "/" + "n" * 300] + ["/" + evilname(r)] * 4)
+		d = data(r) if r.random() < .8 else b""
+		f = [q(n) or "''", r.choice(["644", "644", "644", "20000000755", "777", "-1", "zz", "77777777777"]), "u", "g", r.choice(["1", "-5", "99999999999"]),
+			r.choice([str(len(d))] * 5 + ["-1", "-60", "0", "99999999", "4294967296", "9223372036854775807", "9223372036854775808", "x", ""])]
+		if r.random() < .05:
+			f.pop(r.randrange(6))
+		b += " ".join(f).encode() + b"\n" + d
+	b += b"end of archive\n" * (r.random() < .8)
+	if r.random() < .2:
+		b = mutate(r, b)
+	how = r.choice(["disk/mkext -d out < in", "disk/mkext -d out /a < in", "disk/mkext -h < in", "load std; mkdir out/m; archfs -m out/m in; du -a out/m; cat out/m/a out/m/b; unmount out/m"])
+	return Case(how, {"in": b, "out/": None, "canary": b"keep\n"}, check=canary)
 
 
 @kind

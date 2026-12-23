@@ -133,7 +133,6 @@ cpdir(args: list of string, dst: string)
 		sys->fprint(stderr, "cp: cannot load %s: %r\n", Readdir->PATH);
 		raise "fail:bad module";
 	}
-	cache = array[NCACHE] of list of ref Sys->Dir;
 	dexists := 0;
 	(ok, dd) := sys->stat(dst);
 	# destination file exists
@@ -159,13 +158,23 @@ cpdir(args: list of string, dst: string)
 				warning("cannot copy " + src + " into itself");
 				continue;
 			}
-			copydir(src, dst + "/" + basename(src), ds);
+			copytree(src, dst + "/" + basename(src), ds);
 		} else
-			copydir(src, dst, ds);
+			copytree(src, dst, ds);
 	}
 }
 
-copydir(src, dst: string, srcd: Sys->Dir)
+copytree(src, dst: string, srcd: Sys->Dir)
+{
+	made = nil;
+	copydir(src, dst, srcd, nil);
+}
+
+#
+# above is the directories src is in, back to the one named: one of them
+# met again is a loop.  The same directory in two places is not.
+#
+copydir(src, dst: string, srcd: Sys->Dir, above: list of ref Sys->Dir)
 {
 	(ok, nil) := sys->stat(dst);
 	if(ok != -1){
@@ -178,16 +187,26 @@ copydir(src, dst: string, srcd: Sys->Dir)
 		warning(sys->sprint("cannot make directory %s: %r", dst));
 		return;
 	}
+	if(made == nil){
+		(rc, d) := sys->fstat(dfd);
+		if(rc != -1)
+			made = ref d;
+	}
+	above = ref srcd :: above;
 	(entries, n) := readdir->init(src, Readdir->COMPACT);
+	if(n < 0)
+		warning(sys->sprint("error reading %s: %r", src));
 	for(i := 0; i < n; i++){
 		e := entries[i];
 		path := src + "/" + e.name;
 		if((e.mode & Sys->DMDIR) == 0)
 			cp(path, dst, e.name);
-		else if(seen(e))
+		else if(made != nil && samefile(*e, *made))
+			warning("cannot copy " + path + " into itself");
+		else if(isin(e, above))
 			warning(path + ": directory loop found");
 		else
-			copydir(path, dst + "/" + e.name, *e);
+			copydir(path, dst + "/" + e.name, *e, above);
 	}
 	if(wstat(dfd, srcd, 1) < 0)
 		warning(sys->sprint("can't wstat %s: %r", dst));
@@ -209,24 +228,21 @@ wstat(dfd: ref Sys->FD, ds: Sys->Dir, mflag: int): int
 	return sys->fwstat(dfd, d);
 }
 
+# the version is left out: a file that is being written is the same file
 samefile(d1: Sys->Dir, d2: Sys->Dir): int
 {
 	return d1.dtype == d2.dtype && d1.dev == d2.dev &&
-		d1.qid.qtype == d2.qid.qtype && d1.qid.path == d2.qid.path &&
-		d1.qid.vers == d2.qid.vers;
+		d1.qid.qtype == d2.qid.qtype && d1.qid.path == d2.qid.path;
 }
 
-# Avoid loops in tangled namespaces. (from du.b)
-NCACHE: con 64; # must be power of two
-cache: array of list of ref sys->Dir;
+# the top of the tree being made: what is copied may hold it
+made: ref Sys->Dir;
 
-seen(dir: ref sys->Dir): int
+isin(d: ref Sys->Dir, l: list of ref Sys->Dir): int
 {
-	savlist := cache[int dir.qid.path&(NCACHE-1)];
-	for(c := savlist; c!=nil; c = tl c)
-		if(samefile(*dir, *hd c))
+	for(; l != nil; l = tl l)
+		if(samefile(*d, *hd l))
 			return 1;
-	cache[int dir.qid.path&(NCACHE-1)] = dir :: savlist;
 	return 0;
 }
 

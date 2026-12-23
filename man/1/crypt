@@ -49,7 +49,7 @@ to authenticate alone.
 .TP
 .BI -f " keyfile"
 Read the encryption key from the given file, which obviously should be carefully protected.
-Trailing newlines are ignored.
+Trailing newlines are ignored; no more than the file's first 8192 bytes are used.
 .TP
 .BI -k " key"
 Use
@@ -72,8 +72,21 @@ file; the header records the salt and the iterations.
 .PP
 The stream is a run of
 .IR ssl (3)
-records, each authenticated: a change anywhere in it is an error, but a stream
-cut at the end of a record is not detected.
+records, each authenticated, with a mark at the end that gives the length.
+A stream changed or cut short anywhere is an error, said on the standard error
+and in the exit status.
+What had been decrypted by then has already been written to the standard output,
+so do not use it before the status is known.
+.PP
+A stream made by the
+.I crypt
+of release 0.12 or before has no such mark. It is still decrypted, with a warning,
+as one cut short cannot be told; a key given by
+.B -f
+is then the whole of the file, newlines and all.
+That
+.I crypt
+cannot read the streams this one makes.
 .PP
 .I Aescbc
 encrypts and decrypts using AES (Rijndael) in cypher

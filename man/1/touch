@@ -11,8 +11,8 @@ touch \- update the modification time of one or more files
 .SH DESCRIPTION
 .B Touch
 attempts to set the modification time of the specified files to
-.I time
-(by default, the current system time).
+.IR time ,
+in seconds since the epoch (by default, the current system time).
 If a file does not exist,
 .B touch
 will attempt to create it, unless the

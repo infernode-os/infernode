@@ -379,22 +379,23 @@ propdone(void)
 int	gcpending;
 void	(*gcafter)(void);
 
-static void	rungc1(Prog*);
+static void	rungc1(Prog**);
 
 void
-rungc(Prog *p)
+rungc(Prog **head)	/* the VM's list of Progs */
 {
-	rungc1(p);
+	rungc1(head);
 	/* the files it found to close, now that nothing of the sweep is held (interp.h) */
 	gcidle();
 }
 
 static void
-rungc1(Prog *p)
+rungc1(Prog **head)
 {
 	Type *t;
 	Heap *h;
 	Bhdr *b;
+	int halted;
 
 	gcnruns++;
 	if(gchalt) {
@@ -418,6 +419,17 @@ rungc1(Prog *p)
 		return;
 	}
 
+	/*
+	 * A free routine may let the VM go (freedrawimage waits for its
+	 * display's lock), and when it has it back a Prog may be part way
+	 * through destroying something, and have let the VM go in its turn:
+	 * gchalt says so, as it does above.  To go on would mark or sweep
+	 * what is half gone, or at the end of an epoch take roots from a
+	 * stack being freed (rootset), so the pass ends here, at the next
+	 * block.  One ended so at the last block has not finished the
+	 * iteration: nprop is kept, and the next pass begins it again.
+	 */
+	halted = 0;
 	for(visit = quanta; visit > 0; ) {
 		if(ptr->magic == MAGIC_A) {
 			visit--;
@@ -447,6 +459,7 @@ rungc1(Prog *p)
 				}
 				gcdestroys++;
 				poolfree(heapmem, h);
+				halted = gchalt;
 			}
 		}
 		ptr = B2NB(ptr);
@@ -457,6 +470,8 @@ rungc1(Prog *p)
 			ptr = base;
 			limit = B2LIMIT(base);
 		}
+		if(halted)
+			break;
 	}
 
 	quanta = (MaxQuanta+Quanta)/2 + ((MaxQuanta-Quanta)/20)*((100*gce)/gct);
@@ -465,13 +480,17 @@ rungc1(Prog *p)
 	if(quanta > MaxQuanta)
 		quanta = MaxQuanta;
 
-	if(base != nil)		/* Completed this iteration ? */
+	if(base != nil || halted)		/* Completed this iteration ? */
 		return;
 	propdone();
 	if(nprop == 0) {	/* Completed the epoch ? */
 		gcepochs++;
 		gccolor++;
-		rootset(p);
+		/*
+		 * The first Prog now: the one that was first when the pass
+		 * began may have exited while a free routine let the VM go.
+		 */
+		rootset(*head);
 		gce = 0;
 		gct = 1;
 		return;

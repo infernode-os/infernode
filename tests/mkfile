@@ -29,6 +29,7 @@ TARG=\
 	i420_test.dis\
 	tensor_test.dis\
 	layers_test.dis\
+	mermaid_charts_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
 	charongate.dis\
@@ -120,6 +121,7 @@ TARG=\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
 	gc_fdclose_test.dis\
+	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -501,6 +503,9 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	fontprobe.dis\
+	imgprobe.dis\
+	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -706,6 +711,8 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	csv.m\
+	rfc822.m\
 
 DISBIN=$ROOT/dis/tests
 

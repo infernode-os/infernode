@@ -5,7 +5,7 @@
 # directories, then some, until one is past the last.  $1: a directory with src, data and index;
 # $2: the store's port, its write address the next; $3: the port of the liar
 load std
-d=$1; p=$2; w=`{echo $2 | awk '{print $1+1}'}; liar=$3
+d=$1; p=$2; w=`{echo $p | awk '{print $1+1}'}; liar=$3
 ventisrv -b -d $d/data -i $d/index -r tcp!127.0.0.1!$p -w tcp!127.0.0.1!$w 67108864 8192 >[2] /dev/null
 score=`{cd $d; vacput -a tcp!127.0.0.1!$w src}
 mkdir $d/m

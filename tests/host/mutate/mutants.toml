@@ -1,0 +1,15 @@
+# Sets of mutants for tests/host/mutate/run.sh (crypto-notes' tools/mutate;
+# its README.md has the keys).  The paths are from the tree's root.
+
+# libsec/ecc.c against the known answers, edges and round trips of
+# tests/host/ecc/ecctest.c.  The constant-time and stack checks are other
+# tests' (ecc_test.sh with valgrind, ct_leak_test.sh): a wipe or a value
+# barrier taken out survives here.  Built with ASan and UBSan, so that an
+# array a byte short or a loop a step long is a failure.
+[ecc]
+mutate = ["libsec/ecc.c"]
+files = ["libsec", "libmp", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "tests/host/ecc"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o ecctest tests/host/ecc/ecctest.c libsec/securezero.c libsec/nonce.c libsec/hmac.c libsec/sha2.c libsec/sha256block.c libsec/sha256arm64.c libsec/sha512block.c libsec/sha1.c libsec/sha1block.c libsec/md5.c libsec/md5block.c"
+env = { ASAN_OPTIONS = "detect_leaks=0" }
+test = { vectors = "./ecctest tests/host/ecc/vectors.txt" }
+same = "sha256sum ecctest"

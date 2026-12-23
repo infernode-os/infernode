@@ -14,7 +14,6 @@ include "imagefile.m";
 Header: adt
 {
 	fd:	ref Iobuf;
-	ch:	chan of (ref Rawimage, string);
 	# variables in i/o routines
 	buf:	array of byte;
 	bufi:	int;
@@ -29,7 +28,8 @@ Header: adt
 	dy:	int;
 };
 
-NBUF:	con 8*1024;
+# The largest picture read, three bytes a pixel
+MAXPIXELS:	con 64 * 1024 * 1024;
 
 init(iomod: Bufio)
 {
@@ -40,12 +40,15 @@ init(iomod: Bufio)
 
 read(fd: ref Iobuf): (ref Rawimage, string)
 {
-	# spawn a subprocess so I/O errors can clean up easily
-
-	ch := chan of (ref Rawimage, string);
-	spawn readslave(fd, ch);
-
-	return <-ch;
+	{
+		(h, err) := header(fd);
+		if(h == nil)
+			return (nil, err);
+		return image(h);
+	} exception e {
+	"*" =>
+		return (nil, "ReadPIC: " + e);
+	}
 }
 
 readmulti(fd: ref Iobuf): (array of ref Rawimage, string)
@@ -58,28 +61,16 @@ readmulti(fd: ref Iobuf): (array of ref Rawimage, string)
 	return (nil, err);
 }
 
-readslave(fd: ref Iobuf, ch: chan of (ref Rawimage, string))
-{
-	(header, err) := header(fd, ch);
-	if(header == nil){
-		ch <-= (nil, err);
-		exit;
-	}
-
-	ch <-= image(header);
-}
-
 readerror(): string
 {
 	return sys->sprint("ReadPIC: read error: %r");
 }
 
-header(fd: ref Iobuf, ch: chan of (ref Rawimage, string)): (ref Header, string)
+header(fd: ref Iobuf): (ref Header, string)
 {
 	h := ref Header;
 
 	h.fd = fd;
-	h.ch = ch;
 	h.CMAP = 0;
 	h.dx = 0;
 	h.dy = 0;
@@ -90,27 +81,27 @@ header(fd: ref Iobuf, ch: chan of (ref Rawimage, string)): (ref Header, string)
 			return (nil, cantparse);
 		if(s == "\n")
 			break;
-		addfield(h, s[0:len s-1]);
+		err := addfield(h, s[0:len s-1]);
+		if(err != nil)
+			return (nil, err);
 	}
 	if(h.dx<=0 || h.dy<=0)
 		return (nil, "ReadPIC: empty picture or WINDOW not set");
 	return (h, nil);
 }
 
-addfield(h: ref Header, s: string)
+addfield(h: ref Header, s: string): string
 {
 	baddata := "ReadPIC: not a PIC header";
 	for(i:=0; i<len s; i++){
 		if(s[i] == '=')
 			break;
 		if(s[i]==0 || s[i]>16r7f){
-			h.ch <-= (nil, baddata);
-			exit;
+			return baddata;
 		}
 	}
 	if(i == len s){
-		h.ch <-= (nil, baddata);
-		exit;
+		return baddata;
 	}
 	case s[0:i]{
 	"TYPE" =>
@@ -124,17 +115,23 @@ addfield(h: ref Header, s: string)
 	"WINDOW" =>
 		(n, l) := sys->tokenize(s[i+1:], " ");
 		if(n != 4){
-			h.ch <-= (nil, "ReadPIC: bad WINDOW specification");
-			exit;
+			return "ReadPIC: bad WINDOW specification";
 		}
 		x0 := int hd l;
 		l = tl l;
 		y0 := int hd l;
 		l = tl l;
-		h.dx = int hd l - x0;
+		x1 := int hd l;
 		l = tl l;
-		h.dy = int hd l - y0;
+		y1 := int hd l;
+		h.dx = x1 - x0;
+		h.dy = y1 - y0;
+		if(x1 <= x0 || y1 <= y0 || h.dx < 0 || h.dy < 0)
+			return "ReadPIC: empty picture or bad WINDOW";
+		if(big h.dx*big h.dy > big MAXPIXELS)
+			return sys->sprint("ReadPIC: picture too large: %dx%d", h.dx, h.dy);
 	}
+	return nil;
 }
 
 image(h: ref Header): (ref Rawimage, string)

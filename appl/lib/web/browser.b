@@ -2573,23 +2573,55 @@ Session.signin(s: self ref Session, form: int, user: string): string
 	(u, p) := fac->getuserpasswd(spec);
 	if(p == nil)
 		return sys->sprint("not filled: no key %s in factotum: %r", spec);
-	if(uf != 0 && u != "") {
-		if((err = s.set(uf, u)) != nil)
-			return err;
+	# The lock was let go to ask factotum, which may wait for a person
+	# (needkey).  The values went in by node number into whatever page
+	# the session then showed: a page that had replaced the one
+	# checked (a refresh, a script, another connection's command) got
+	# the password in its node of that number, and if that was a
+	# select the error named the value.  They go into the document
+	# that was checked, if it is still the page shown and the form
+	# still what it was, under one hold of the lock; no error here is
+	# made from a value.
+	lock(s);
+	{
+		if(s.pg != pg || pg.closed)
+			err = "not filled: the page was left while the key was fetched";
+		else {
+			(e2, host2, pw2, uf2) := signinform(s, pg, form);
+			if(e2 != nil || host2 != host || pw2 != pw || uf2 != uf)
+				err = "not filled: the form changed while the key was fetched";
+		}
+		if(err == nil) {
+			if(!issecret(d, pw))
+				d.secret = pw :: d.secret;	# before it holds the value
+			if(uf != 0 && u != "" && setfield(d, uf, u) != nil || setfield(d, pw, p) != nil)
+				err = "not filled: a field of the form could not be set";
+			else {
+				if(s.filledpg != pg)
+					s.filled = nil;
+				s.filledpg = pg;
+				s.filled = pw :: s.filled;
+				s.filledhost = host;
+			}
+			update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
 	}
-	lock(s);
-	if(!issecret(d, pw))
-		d.secret = pw :: d.secret;	# before it holds the value
 	unlock(s);
-	if((err = s.set(pw, p)) != nil)
+	if(err != nil)
 		return err;
-	lock(s);
-	if(s.filledpg != pg)
-		s.filled = nil;
-	s.filledpg = pg;
-	s.filled = pw :: s.filled;
-	s.filledhost = host;
-	unlock(s);
+	event(s, "update");
+	# the page's scripts hear of each, as when a person types
+	for(l := uf :: pw :: nil; l != nil; l = tl l) {
+		r := realmof(s);
+		if(hd l == 0 || r == nil || r.pg != pg)
+			continue;
+		reply := chan[1] of int;
+		ask(s, ref Event.Input(hd l, reply), reply);
+	}
 	return nil;
 }
 

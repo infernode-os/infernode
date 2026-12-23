@@ -30,6 +30,10 @@ PAGES = {
     '/toggle': page('toggle', '<form method=post action=/post><input name=user><input type=password id=pw name=pass>'
         '<button type=button name=eye onclick="var p=document.getElementById(\'pw\');p.type=(p.type==\'password\'?\'text\':\'password\')">show</button>'
         '<input type=submit name=go value=Sign></form>'),
+    # a sign-in page that leaves in two seconds for one whose node of
+    # the password field's number is a select
+    '/leave': page('leave', '<meta http-equiv=refresh content="2;url=/select">' + LOGIN),
+    '/select': page('select', '<meta name=generator content=none><form method=post action=/post><input name=user><select name=pick><option>a<option>b</select><input type=submit name=go value=Sign></form>'),
     '/two': page('two',
  '<form method=post action=/post><input name=user><input type=password name=pass><input type=password name=again></form>'),
 }

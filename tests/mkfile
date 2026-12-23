@@ -36,6 +36,7 @@ TARG=\
 	visnet_run.dis\
 	charongate.dis\
 	charonsignin.dis\
+	slowfactotum.dis\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\

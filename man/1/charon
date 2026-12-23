@@ -261,6 +261,7 @@ No file shows the password (see
 nor does the request the user is asked about; the page's scripts and
 the site have it, as with any browser that fills one in.
 The key is in the factotum of the machine the browser runs on.
+If the page is left, or the form changes, while factotum is asked, nothing is filled.
 .TP
 .B request
 Write a command,

@@ -33,8 +33,12 @@ fails := 0;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	if(len args == 3 && hd tl args == "-leave") {
+		leave(hd tl tl args);
+		done();
+	}
 	if(len args != 4) {
-		sys->fprint(sys->fildes(2), "usage: charonsignin https-base http-base log\n");
+		sys->fprint(sys->fildes(2), "usage: charonsignin https-base http-base log | charonsignin -leave https-base\n");
 		raise "fail:usage";
 	}
 	base = hd tl args;
@@ -144,6 +148,24 @@ init(nil: ref Draw->Context, args: list of string)
 	r = tool->exec("read forms");
 	check(!contains(r, SECRET), "and its read forms has it not");
 	done();
+}
+
+# With a factotum that answers after four seconds (tests/slowfactotum.b),
+# the page leaves while signin waits for its key: the key goes nowhere.
+leave(base: string)
+{
+	go(base + "/leave");
+	f := readfile(D + "/forms");
+	pass := node("pass");
+	check(pass != 0, "a sign-in page that leaves in two seconds: " + f);
+	e := ctl("signin 1");
+	waitdone();
+	check(contains(readfile(D + "/title"), "select"), "the page left while the key was fetched: " + readfile(D + "/title"));
+	check(node("pick") == pass, "the next page's node of that number is a select");
+	check(!contains(e, SECRET), "signin's answer has no password in it: " + e);
+	check(contains(e, "the page was left"), "and says the page was left");
+	f = readfile(D + "/forms");
+	check(!contains(f, "alice") && !contains(f, "****"), "nothing put into the next page: " + f);
 }
 
 find(what: string): string

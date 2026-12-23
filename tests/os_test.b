@@ -151,14 +151,25 @@ testMuch(t: ref T)
 	t.assert(e == want, "5000 lines of errors, whole");
 }
 
+# what os says of a command that ended with status n: devcmd's words,
+# which on Windows are its own (emu/Nt/cmd.c)
+ended(n: int): string
+{
+	fd := sys->open("/env/emuhost", Sys->OREAD);
+	b := array[16] of byte;
+	if(fd != nil && (m := sys->read(fd, b, len b)) > 0 && string b[0:m] == "Nt")
+		return sys->sprint("fail:host: status %d", n);
+	return sys->sprint("fail:host: exit: %d", n);
+}
+
 testStatus(t: ref T)
 {
 	(s, nil, e) := host("echo why >&2; exit 3", All);
-	t.assertseq(s, "fail:host: exit: 3", "the command's status");
+	t.assertseq(s, ended(3), "the command's status");
 	t.assertseq(e, "why\n", "and why");
 	# the output is closed first, the errors go on, with pauses
 	(s, nil, e) = host("exec >&-; for i in 1 2 3 4 5; do sleep 0.2; echo $i >&2; done; exit 4", All);
-	t.assertseq(s, "fail:host: exit: 4", "the status, the output closed long before");
+	t.assertseq(s, ended(4), "the status, the output closed long before");
 	t.assertseq(e, "1\n2\n3\n4\n5\n", "and all it said since");
 }
 

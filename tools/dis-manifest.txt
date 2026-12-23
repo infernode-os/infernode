@@ -988,6 +988,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/readjpg_test.dis
 dis/tests/jpeg_test.dis
+dis/tests/union_lock_test.dis
 dis/tests/vidcodec_test.dis
 dis/tests/vidjpeg_test.dis
 dis/tests/readwebp_test.dis

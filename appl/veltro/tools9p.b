@@ -1679,6 +1679,9 @@ rfall(f: string, max: int): string
 # siblings.
 removeshadowdir(dir: string)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(dir) >= 0)
+		return;
 	entries: list of (string, int);
 	fd := sys->open(dir, Sys->OREAD);
 	if(fd != nil) {

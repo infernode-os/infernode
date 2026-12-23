@@ -803,6 +803,7 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/font_hostile_test.dis
 dis/tests/fontprobe.dis
 dis/tests/imgprobe.dis
 dis/tests/gif_test.dis

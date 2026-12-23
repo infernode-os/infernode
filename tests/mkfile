@@ -8,6 +8,7 @@ DIRS=\
 TARG=\
 	authnode.dis\
 	diswrite_test.dis\
+	font_hostile_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
 	gentmpl.dis\

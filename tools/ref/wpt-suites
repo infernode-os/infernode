@@ -62,6 +62,9 @@ css/motion
 css/printing
 css/selectors
 quirks
-html/rendering/non-replaced-elements/margin-collapsing-quirks
-html/rendering/the-details-element
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements
+html/dom
+html/editing
+html/rendering
+html/semantics
+html/syntax
+svg

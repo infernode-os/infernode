@@ -741,6 +741,7 @@ domnatives(): int
 	method(o, "textrects", 2, dn_textrects);
 	method(o, "nodeat", 2, dn_nodeat);
 	method(o, "rects", 1, dn_rects);
+	method(o, "bbox", 1, dn_bbox);
 	value(o, "url", strv(tojs(pgh.url)));
 	value(o, "quirks", bool(pgh.doc.quirks == 1));
 	return o;
@@ -1348,6 +1349,18 @@ dn_rects(nil: V, a, n: int, nil: V, nil: int): V
 	r := array[len v] of V;
 	for(i := 0; i < len v; i++)
 		r[i] = inum(v[i]);
+	return objv(arrayof(r));
+}
+
+dn_bbox(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	v: array of real;
+	if(pgh.bbox != nil)
+		v = pgh.bbox(pgh.id, x);
+	r := array[len v] of V;
+	for(i := 0; i < len v; i++)
+		r[i] = num(v[i]);
 	return objv(arrayof(r));
 }
 

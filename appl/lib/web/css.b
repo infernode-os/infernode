@@ -1286,6 +1286,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(len args != 1 || args[0].kind != Kident && !(args[0].kind == Kdelim && args[0].s == "*"))
 				return nil;
 			pseudo = "highlight(" + args[0].s + ")";
+		} else if(prefix(pseudo, "picker") && pseudo != "picker-icon") {
+			if((pseudo = pickername(pseudo)) == nil)
+				return nil;
 		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
 			pseudo += pestates;
 		if(pseudo == "slotted") {
@@ -1308,6 +1311,8 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				(tail, i, pseudo) = compound(v, i, nil);
 				if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part")
 					return nil;	# only a pseudo-element of B may follow
+				if(prefix(pseudo, "picker") && pseudo != "picker-icon" && (pseudo = pickername(pseudo)) == nil)
+					return nil;
 			}
 			while(i < len v && v[i].kind == Kws)
 				i++;
@@ -1530,8 +1535,12 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
 					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				else if(pseudo == "backdrop" && (pe == "before" || pe == "after" || pe == "marker"))
+					return (nil, i, nil);	# (it has none: modal-dialog-generated-content)
 				else if((pseudo == "before" || pseudo == "after") && pe == "marker")
 					pe = pseudo + "::marker";	# the pseudo-element's own marker (nested-marker-styling)
+				else if(pseudo == "picker" && (pe == "before" || pe == "after" || pe == "backdrop" || pe == "first-letter" || pe == "first-line"))
+					pe = "picker::" + pe;
 				else if(pseudo == "column" && pe == "scroll-marker")
 					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
 				pseudo = pe;
@@ -1628,6 +1637,16 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 	return (rev(r), i, pseudo);
 }
 
+# ::picker(select) (Forms 1 �4.2) by its name in a rule, or its own
+# ::before, ::after, ::backdrop and the like; nil for another argument
+pickername(pseudo: string): string
+{
+	args := trim(pseudoargs);
+	if(len args != 1 || args[0].kind != Kident || lower(args[0].s) != "select")
+		return nil;
+	return "picker(select)" + pseudo[6:];
+}
+
 # the pseudo-elements a selector may name; Chromium takes any
 # -webkit- one as valid (and matches nothing with it)
 knownpe(nm: string): int
@@ -1647,7 +1666,7 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-base", "-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
 	"future", "host", "hover", "in-range", "indeterminate", "invalid",

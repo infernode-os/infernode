@@ -99,6 +99,8 @@ newstrrow(): int
 		n := 2 * nstr;
 		if(n > Maxrows)
 			throwerr(RangeError, "out of memory: too many strings");
+		if(n >= Lowmemrows)
+			roomfor(big n * big 48);
 		a := array[n] of string; a[0:] = sflat; sflat = a;
 		b := array[n] of int; b[0:] = sleft; sleft = b;
 		b = array[n] of int; b[0:] = sright; sright = b;
@@ -508,17 +510,26 @@ lowmemcheck()
 	raise Lowmem;
 }
 
+# n bytes more, for a table grown: more than is left of the heap would
+# be refused, to whatever program asked next
+roomfor(n: big)
+{
+	if(pgshared == nil || pgshared.memfree <= big 0)
+		return;
+	if(n > pgshared.memfree - big (32*1024*1024))
+		raise Lowmem;
+	pgshared.memfree -= n;	# (till the host looks again: two tables can grow in one of its hundred ms)
+}
+
 objgrow()
 {
 	n := 2 * len okind;
 	if(n > Maxrows)
 		throwerr(RangeError, "out of memory: too many objects");
-	# the tables twice as long are eleven words a row more, half of it
-	# at once: more than is left of the heap would be refused, to
-	# whatever program asked next
-	if(pgshared != nil && pgshared.memfree > big 0 && n >= 4*Lowmemrows &&
-	   big n * big 48 > pgshared.memfree - big (16*1024*1024))
-		raise Lowmem;
+	# (the tables twice as long are eleven words a row more, half of it
+	# at once)
+	if(n >= Lowmemrows)
+		roomfor(big n * big 48);
 	a := array[n] of int; a[0:] = okind; okind = a;
 	a = array[n] of int; a[0:] = oflags; oflags = a;
 	s := array[n] of ref Shape; s[0:] = oshape; oshape = s;
@@ -853,6 +864,8 @@ addelem(h, i: int, v: V): int
 	if(i - n > 16 + n / 8)
 		return 0;
 	if(e == nil || i >= len e) {
+		if(i >= 64*1024)
+			roomfor(big i * big 48);
 		ne := array[2 * i + 8] of V;
 		if(e != nil)
 			ne[0:] = e[0:n];
@@ -1192,7 +1205,10 @@ mergeidx(a, b: array of int): array of int
 
 # ---- the collector ----
 
+Markpiece: con 4096;
 markstk: array of int;
+markmore: list of array of int;	# full pieces under it
+markspare: array of int;
 nmark := 0;
 ncollect := 0;
 
@@ -1235,9 +1251,13 @@ marko(h: int)
 		return;
 	omark[h] = byte 1;
 	if(nmark == len markstk) {
-		a := array[2 * nmark] of int;
-		a[0:] = markstk;
-		markstk = a;
+		# in pieces, not one array doubled: a long array's elements all
+		# wait here, and the collector runs when there is least room
+		markmore = markstk :: markmore;
+		if((markstk = markspare) == nil)
+			markstk = array[Markpiece] of int;
+		markspare = nil;
+		nmark = 0;
 	}
 	markstk[nmark++] = h;
 }
@@ -1251,7 +1271,7 @@ collect()
 	for(h = 0; h < nstr; h++)
 		smark[h] = byte 0;
 	if(markstk == nil)
-		markstk = array[4096] of int;
+		markstk = array[Markpiece] of int;
 	nmark = 0;
 	# roots
 	for(i := 0; i < natom; i++)
@@ -1266,6 +1286,12 @@ collect()
 	weaks: list of int;
 	while(nmark > 0) {
 		h = markstk[--nmark];
+		if(nmark == 0 && markmore != nil) {
+			markspare = markstk;
+			markstk = hd markmore;
+			markmore = tl markmore;
+			nmark = len markstk;
+		}
 		if(oproto[h] >= 0)
 			marko(oproto[h]);
 		s := oslots[h];

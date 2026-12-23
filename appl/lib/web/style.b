@@ -3013,6 +3013,8 @@ legacycolor(v: array of ref Tok): int
 
 pstate: array of int;	# by node, the last layout's
 pstateasked := 0;
+psdoc: ref Doc;
+pseidx: ref Index;	# and the rules those are of (its tree's)
 psnode := 0;	# being computed: the element whose pseudo-elements these are
 
 setstate(a: array of int)
@@ -3465,7 +3467,7 @@ simplehover(x: ref Simple): int
 {
 	if(x.kind != Css->Spseudo)
 		return 0;
-	if(x.name == "hover")
+	if(x.name == "hover" || x.name == "active")
 		return 1;
 	for(j := 0; j < len x.sub; j++)
 		for(k := 0; k < len x.sub[j].parts; k++) {
@@ -4677,7 +4679,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"hover" =>
 		return composedcontains(d, n, m.env.hover);
 	"active" =>
-		return contains(d, n, m.env.active);
+		return composedcontains(d, n, m.env.active);
 	"focus" or "focus-visible" =>
 		return n == m.env.focus;
 	"focus-within" =>
@@ -4700,13 +4702,13 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			t := lower(d.attr(n, "type"));
 			return (t == "checkbox" || t == "radio") && d.hasattr(n, "checked");
 		Dom->Toption =>
-			return d.hasattr(n, "selected");
+			return d.hasattr(n, "selected") || shownoption(d, n);
 		}
 		return 0;
 	"disabled" =>
-		return formcontrol(nd) && d.hasattr(n, "disabled");
+		return formcontrol(nd) && (d.hasattr(n, "disabled") || groupdisabled(d, n));
 	"enabled" =>
-		return formcontrol(nd) && !d.hasattr(n, "disabled");
+		return formcontrol(nd) && !d.hasattr(n, "disabled") && !groupdisabled(d, n);
 	"required" =>
 		return canrequire(d, n) && d.hasattr(n, "required");
 	"optional" =>
@@ -4726,9 +4728,11 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"fullscreen" =>
 		return d.hasattr(n, Dom->FULLSCREEN);
 	"open" =>
-		return d.hasattr(n, "open");
+		return d.hasattr(n, "open") || d.hasattr(n, Dom->SELOPEN);
 	"closed" =>
-		return !d.hasattr(n, "open");
+		return !d.hasattr(n, "open") && !d.hasattr(n, Dom->SELOPEN);
+	"-charon-base" =>
+		return inbase(d, n);
 	"defined" or "valid" or "in-range" or "user-valid" =>
 		return 1;
 	"lang" =>
@@ -4739,20 +4743,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		# the directionality the dir attributes give (HTML §3.2.6.4):
 		# the nearest valid one, auto by the first strong character
 		# of the text, else ltr (dir-style-01a)
-		rtl := 0;
-		for(e := n; e != 0; e = dirparent(d, e)) {
-			case lower(d.attr(e, "dir")) {
-			"ltr" =>
-				;
-			"rtl" =>
-				rtl = 1;
-			"auto" =>
-				rtl = autortl(d, e) > 0;
-			* =>
-				continue;
-			}
-			break;
-		}
+		rtl := isrtl(d, n);
 		case lower(x.val) {
 		"ltr" =>	return !rtl;
 		"rtl" =>	return rtl;
@@ -4764,27 +4755,219 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	return 0;
 }
 
-# The direction of an element's first strong character, skipping
-# elements with a dir of their own and scripts and styles: 1 rtl, -1
-# ltr, 0 none
+# is n an option of a disabled <optgroup> (HTML §4.10.10)?
+groupdisabled(d: ref Doc, n: int): int
+{
+	if(d.nodes[n].tag != Dom->Toption)
+		return 0;
+	for(p := d.nodes[n].parent; p != 0; p = d.nodes[p].parent)
+		case d.nodes[p].tag {
+		Dom->Toptgroup =>	return d.hasattr(p, "disabled");
+		Dom->Tselect =>	return 0;
+		}
+	return 0;
+}
+
+# an element's directionality (HTML §3.2.6.4): 1 if it is rtl
+isrtl(d: ref Doc, n: int): int
+{
+	for(e := n; e != 0; e = dirparent(d, e))
+		case dirstate(d, e) {
+		DIRltr =>	return 0;
+		DIRrtl =>	return 1;
+		DIRauto =>	return autortl(d, e) > 0;
+		}
+	return 0;
+}
+
+# a select shown as a list box, not one that drops down
+listsel(d: ref Doc, n: int): int
+{
+	return d.hasattr(n, "multiple") || int d.attr(n, "size") > 1;
+}
+
+# whether select n, or what is in one, has the look appearance:
+# base-select gives (HTML �15.5.17): the select by its own appearance,
+# what its list holds by its ::picker(select)'s, or the list box's own.
+# Only the UA sheet's rules ask (:-charon-base)
+inbase(d: ref Doc, n: int): int
+{
+	k := 1;
+	for(m := n; m != 0; m = d.nodes[m].parent)
+		if(d.nodes[m].tag == Dom->Tselect && d.nodes[m].ns == Dom->HTML) {
+			if(m != n && !listsel(d, m) && !(d.nodes[n].tag == Dom->Tbutton && d.nodes[n].parent == m))
+				k = 2;
+			return (int d.attr(m, Dom->SELBASE) & k) != 0;
+		}
+	return 0;
+}
+
+# whether option n is chosen for want of one that is: the first that is
+# not disabled of a select that drops down (HTML �4.10.7)
+shownoption(d: ref Doc, n: int): int
+{
+	for(s := d.nodes[n].parent; s != 0 && d.nodes[s].tag != Dom->Tselect; s = d.nodes[s].parent)
+		;
+	if(s == 0 || listsel(d, s))
+		return 0;
+	r := 0;
+	for(o := d.nodes[s].first; o != 0; o = nextinside(d, o, s))
+		if(d.nodes[o].tag == Dom->Toption) {
+			if(d.hasattr(o, "selected"))
+				return 0;
+			if(r == 0 && !d.hasattr(o, "disabled")) {
+				r = o;
+				if(r != n)
+					return 0;
+			}
+		}
+	return r == n;
+}
+
+nextinside(d: ref Doc, n, top: int): int
+{
+	if(d.nodes[n].first != 0)
+		return d.nodes[n].first;
+	return nextskip(d, n, top);
+}
+
+# is n a child of a select's in its list, not the button it shows?
+inpicklist(d: ref Doc, n: int): int
+{
+	s := d.nodes[n].parent;
+	if(s == 0 || d.nodes[s].tag != Dom->Tselect || d.nodes[s].ns != Dom->HTML)
+		return 0;
+	if(d.nodes[n].tag != Dom->Tbutton)
+		return 1;
+	for(c := d.nodes[n].prev; c != 0; c = d.nodes[c].prev)
+		if(d.nodes[c].kind == Dom->Element)
+			return 1;
+	return 0;
+}
+
+# note what is found of select n, where its rules and its options' look:
+# not a change of the page's
+setbase(d: ref Doc, n, v: int)
+{
+	nd := d.nodes[n];
+	if(int d.attr(n, Dom->SELBASE) == v)
+		return;
+	r: list of (string, string);
+	for(l := nd.attrs; l != nil; l = tl l)
+		if((hd l).t0 != Dom->SELBASE)
+			r = hd l :: r;
+	if(v != 0)
+		r = (Dom->SELBASE, string v) :: r;
+	for(nd.attrs = nil; r != nil; r = tl r)
+		nd.attrs = hd r :: nd.attrs;
+}
+
+DIRnone, DIRltr, DIRrtl, DIRauto: con iota;
+
+# what an element says of its own direction: its dir if that is a
+# valid one, and a <bdi> with none is auto (bdi-element-invalid-dir)
+dirstate(d: ref Doc, n: int): int
+{
+	if(d.hasattr(n, "dir"))
+		case lower(d.attr(n, "dir")) {
+		"ltr" =>	return DIRltr;
+		"rtl" =>	return DIRrtl;
+		"auto" =>	return DIRauto;
+		}
+	if(d.nodes[n].tag == Dom->Tbdi)
+		return DIRauto;
+	return DIRnone;
+}
+
+strongdir(t: string): int
+{
+	for(i := 0; i < len t; i++) {
+		r := t[i];
+		if(r >= 16r660 && r <= 16r66C && r != 16r66D || r >= 16r6F0 && r <= 16r6F9 || r >= 16r600 && r <= 16r605)
+			continue;	# (Arabic's digits have no direction of their own)
+		if(r == 16r200F || r == 16r61C)
+			return 1;
+		if(r == 16r200E)
+			return -1;
+		if(r >= 16r590 && r <= 16r8FF || r >= 16rFB1D && r <= 16rFDFF || r >= 16rFE70 && r <= 16rFEFF)
+			return 1;
+		if(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= 16rC0 && r < 16r2B9 && r != 16rD7 && r != 16rF7 || r >= 16r370 && r < 16r590)
+			return -1;
+	}
+	return 0;
+}
+
+# the direction an element of dir=auto takes from its text: 1 rtl, -1
+# ltr, 0 none.  A field's is its value's, a slot's that of what is
+# assigned to it
 autortl(d: ref Doc, n: int): int
+{
+	nd := d.nodes[n];
+	if(nd.tag == Dom->Tinput)
+		case lower(d.attr(n, "type")) {
+		"checkbox" or "radio" or "range" or "color" or "file" or "image" or "number" or
+		"date" or "month" or "week" or "time" or "datetime-local" =>
+			return 0;
+		* =>
+			return strongdir(d.attr(n, "value"));
+		}
+	if(nd.name == "slot" && d.shadows != nil && (f := dom->flat(d)) != nil && n < len f.first && f.scope[n] != 1) {
+		for(c := f.first[n]; c != 0; c = f.next[c]) {
+			if(d.nodes[c].parent == n)
+				return textrtl(d, n);	# (its own children: none is assigned)
+			v := 0;
+			if(d.nodes[c].kind == Dom->Text)
+				v = strongdir(d.nodes[c].text);
+			else if(d.nodes[c].kind == Dom->Element && !dirskips(d, c))
+				v = textrtl(d, c);
+			if(v != 0)
+				return v;
+		}
+		return 0;
+	}
+	return textrtl(d, n);
+}
+
+# whose text does not count towards the direction of what holds it
+dirskips(d: ref Doc, c: int): int
+{
+	case d.nodes[c].tag {
+	Dom->Tscript or Dom->Tstyle or Dom->Ttextarea or Dom->Tbdi =>
+		return 1;
+	}
+	return dirstate(d, c) != DIRnone;
+}
+
+textrtl(d: ref Doc, n: int): int
 {
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next) {
 		nd := d.nodes[c];
-		if(nd.kind == Dom->Text) {
-			t := nd.text;
-			for(i := 0; i < len t; i++) {
-				r := t[i];
-				if(r >= 16r590 && r <= 16r8FF || r >= 16rFB1D && r <= 16rFDFF || r >= 16rFE70 && r <= 16rFEFF)
+		v := 0;
+		if(nd.kind == Dom->Text)
+			v = strongdir(nd.text);
+		else if(nd.kind == Dom->Element && !dirskips(d, c)) {
+			if(nd.name == "slot" && d.shadows != nil && (h := slothost(d, c)) != 0) {
+				# a slot stands for its host's direction (dir-shadow-30)
+				if(isrtl(d, h))
 					return 1;
-				if(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= 16rC0 && r < 16r2B9 && r != 16rD7 && r != 16rF7 || r >= 16r370 && r < 16r590)
-					return -1;
+				return -1;
 			}
-		} else if(nd.kind == Dom->Element && nd.tag != Dom->Tscript && nd.tag != Dom->Tstyle && !d.hasattr(c, "dir")) {
-			if((v := autortl(d, c)) != 0)
-				return v;
+			v = textrtl(d, c);
 		}
+		if(v != 0)
+			return v;
 	}
+	return 0;
+}
+
+# the host of the shadow tree n is in; 0 if it is in none
+slothost(d: ref Doc, n: int): int
+{
+	while(d.nodes[n].parent != 0)
+		n = d.nodes[n].parent;
+	for(l := d.shadows; l != nil; l = tl l)
+		if((hd l).t1 == n)
+			return (hd l).t0;
 	return 0;
 }
 
@@ -5009,6 +5192,8 @@ seenlink(d: ref Doc, n: int): int
 selflink(d: ref Doc, n: int): int
 {
 	h := d.attr(n, "href");	# (nil is "": its callers know it has one)
+	if(!d.hasattr(n, "href"))
+		h = d.attr(n, "xlink:href");
 	i := 0;
 	while(i < len h && (h[i] == ' ' || h[i] == '\t' || h[i] == '\n' || h[i] == '\r' || h[i] == 16r0C))
 		i++;
@@ -6196,7 +6381,7 @@ St.new(): ref St
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
-		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil);
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -6569,8 +6754,8 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	# (dir-selector-change-004)
 	for(tl0 := touched; tl0 != nil; tl0 = tl tl0)
 		for(a := hd tl0; a != 0 && a < d.n && d.nodes[a].kind != Dom->Document; a = d.nodes[a].parent)
-			if(d.nodes[a].kind == Dom->Element && d.hasattr(a, "dir")) {
-				if(lower(d.attr(a, "dir")) == "auto") {
+			if(d.nodes[a].kind == Dom->Element && (ds := dirstate(d, a)) != DIRnone) {
+				if(ds == DIRauto) {
 					if(a == root)
 						return whole(d, s, env, "the root changed");
 					changes = a :: changes;
@@ -6993,7 +7178,8 @@ differ(a, b: ref St): int
 		return 0;
 	if(a == nil || b == nil)
 		return 1;
-	return othernums(a, b) || dump(a) != dump(b);
+	return othernums(a, b) || a.base != b.base || a.picker != b.picker && differ(a.picker, b.picker) ||
+		a.pickicon != b.pickicon && differ(a.pickicon, b.pickicon) || a.pickpse != b.pickpse && differsb(a.pickpse, b.pickpse) || dump(a) != dump(b);
 }
 
 # whether a and b differ in a number or a name that dump does not show
@@ -7359,6 +7545,17 @@ slottedrules1(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array
 # for the names each host passes on (exportparts), of the trees outside
 # that.  An outer tree's win over an inner one's and over n's own style
 # attribute, its !important ones losing to theirs (Cascade 5 �6.1).
+# a control the page gives no background or border of its own is drawn
+# as the browser draws one, whatever an animation or transition of them
+# is at (UI 4 �7.2: those are of no author's; appearance-animation-002)
+nativeback(st, ua: ref St, d: ref Doc, n: int)
+{
+	if(st.authored || !st.appearance || !formcontrol(d.nodes[n]))
+		return;
+	st.bgcolor = ua.bgcolor;
+	(st.bct, st.bcr, st.bcb, st.bcl) = (ua.bct, ua.bcr, ua.bcb, ua.bcl);
+}
+
 Tpart: con 300;	# (+ 30 for each tree further out)
 parthost := 0;	# while partrules matches: the host the names are at
 partnames: list of string;
@@ -7690,6 +7887,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	mds: list of ref Md;
 	pse: list of (string, ref Md);
 	nmd := 0;
+	if(parent != nil && parent.picker != nil && inpicklist(d, n))
+		parent = parent.picker;	# what a select's list holds is in, and inherits from, its ::picker(select)
 	unlayered := Tauthor + idxlayers(idx);
 	curunlayered = unlayered;
 	matched := matchedof(m, idx, n, filter);
@@ -7719,6 +7918,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				c.dcontent[n] = x.dcontent;
 				(c.dbefore[n], c.dafter[n]) = (x.dbefore, x.dafter);
 				(c.dfline[n], c.dfletter[n]) = (x.dfline, x.dfletter);
+				if(d.nodes[n].tag == Dom->Tselect && d.nodes[n].ns == Dom->HTML)
+					setbase(d, n, x.st.base);
 				return x.st;
 			}
 	}
@@ -7740,8 +7941,9 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			}
 		}
 	}
+	ho := 0;
 	for(h := hints(d, n); h != nil; h = tl h) {
-		mds = ref Md(Thints, 0, 0, hd h, 0) :: mds;
+		mds = ref Md(Thints, 0, ho++, hd h, 0) :: mds;	# (a later one wins, as in any block)
 		nmd++;
 	}
 	if((sa := d.attr(n, "style")) != nil) {
@@ -7773,15 +7975,19 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			mds = hd am :: mds;
 			nmd++;
 		}
+		ua := st;
 		st = cascade(sortmd(mds, nmd), parent, ctx);
 		st.ctx |= ctxs;
+		nativeback(st, ua, d, n);
 	}
 	if(animgiven && (tr := transdecls(smd, st, d, n, d.attr(n, "\u0000animat"))) != nil) {
 		for(; tr != nil; tr = tl tr) {
 			mds = hd tr :: mds;
 			nmd++;
 		}
+		ua := st;
 		st = cascade(sortmd(mds, nmd), parent, ctx);
+		nativeback(st, ua, d, n);
 	}
 	if(late != nil) {
 		if(c != nil && n < len c.st)
@@ -7796,7 +8002,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	# the box it is in: past display: contents ancestors, whose boxes
 	# are their children's (BBC's grid items under two of them)
 	bp := parent;
-	for(p := parentel(d, n); p != 0 && bp != nil && bp.display == Dcontents; ) {
+	for(p := parentel(d, n); p != 0 && bp != nil && bp.display == Dcontents; ) {	# (a select's picker is no such box)
 		p = parentel(d, p);
 		bp = nil;
 		if(p != 0)
@@ -7817,6 +8023,20 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		}
 		st.flog = 0;
 	}
+	if(st.appearance == 4 || d.nodes[n].tag == Dom->Tselect)
+		if(d.nodes[n].tag == Dom->Tselect && d.nodes[n].ns == Dom->HTML) {
+			# the UA sheet's rules for it are others then
+			if((st.appearance == 4) != (int d.attr(n, Dom->SELBASE) & 1)) {
+				setbase(d, n, st.appearance == 4);
+				(attrdoc, attrnode) = (oad, oan);
+				return styleof(m, idx, n, parent, ctx, c, share, filter, xtra);
+			}
+			if(st.appearance == 4) {
+				st.base = 1;
+				st.appearance = 0;
+			}
+		} else
+			st.appearance = 1;
 	fixup(st, parent, bp, d, n);
 	anchored(st, mds, nmd, idx, parent, bp, ctx, d, n);
 	anchidx = idx;
@@ -7888,7 +8108,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			st.toplayer = overlaytrans(smd, st, d, n, st.toplayer);
 	}
 	if(pse != nil) {
-		psnode = n;
+		(psnode, pseidx, psdoc) = (n, idx, d);
 		if(c != nil && n < len c.st)
 			c.st[n] = st;	# (their container may be the element)
 		st.selst = highlight(pse, "selection", st, st.selst, ctx);
@@ -7896,7 +8116,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	if(st.vis != nil) {
 		# and as a visited link's
-		psnode = n;
+		(psnode, pseidx, psdoc) = (n, idx, d);
 		v := st.vis;
 		if(vpse != nil) {
 			v.selst = highlight(vpse, "selection", v, v.selst, ctx);
@@ -7919,11 +8139,45 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	if(st.toplayer != 0 && st.display != Dnone) {
 		if(st.position != Pfixed)
 			st.position = Pabsolute;	# (Position 4 §3.1)
-		psnode = n;
-		st.backdrop = pseudostyle(pse, "backdrop", st, ctx);
+		(psnode, pseidx, psdoc) = (n, idx, d);
+		if((bd := pseudostyle(pse, "backdrop", st, ctx)) != nil) {
+			if(bd.position != Pfixed)
+				bd.position = Pabsolute;	# (backdrop-in-flow)
+			if(bd.display != Dnone && bd.display != Dblock) {
+				bd.display = Dblock;
+				bd.float = Fnone;
+			}
+			st.backdrop = bd;
+		}
 	}
 	if(pse != nil) {
-		psnode = n;
+		(psnode, pseidx, psdoc) = (n, idx, d);
+		if(st.base) {
+			st.pickicon = pseudostyle(pse, "picker-icon", st, ctx);
+			if((pk := pseudostyle(pse, "picker(select)", st, ctx)) != nil && pk.appearance == 4 && !listsel(d, n)) {
+				st.base |= 2;
+				pk = ref *pk;
+				pk.base = 1;
+				pk.appearance = 0;
+				if(pk.display != Dnone) {
+					st.picker = pk;
+					pk.pickicon = nil;
+					ns := array[] of {"before", "after", "first-letter", "first-line"};
+					for(k := 0; k < len ns; k++)
+						if((ks := pseudostyle(pse, "picker(select)::" + ns[k], pk, ctx)) != nil) {
+							if(pk.pickpse == nil)
+								pk.pickpse = array[len ns] of ref St;
+							pk.pickpse[k] = ks;
+						}
+					if(d.hasattr(n, Dom->SELOPEN) && pk.position == Pfixed) {
+						pk.toplayer = 1 + int d.attr(n, Dom->SELOPEN);
+						pk.backdrop = pseudostyle(pse, "picker(select)::backdrop", pk, ctx);
+					}
+				}
+			}
+			setbase(d, n, st.base);
+		} else if(d.nodes[n].tag == Dom->Toption && inbase(d, n))
+			st.pickicon = pseudostyle(pse, "checkmark", st, ctx);
 		c.before[n] = pseudostyle(pse, "before", st, ctx);
 		c.after[n] = pseudostyle(pse, "after", st, ctx);
 		# ::before::marker, ::after::marker: their own list item's
@@ -8082,10 +8336,12 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 	} else if(nd.attrs != nil) {
 		k += "|" + nd.name;
 		for(l := nd.attrs; l != nil; l = tl l)
-			case (hd l).t0 {
+			if(prefix((hd l).t0, "\u0000animation::"))
+				return nil;
+			else case (hd l).t0 {
 			"\u0000animat" or "\u0000animation" or "\u0000keyframes" =>
 				return nil;	# (its script's animations are its own)
-			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or	# (svgfontattrs)
+			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or "text-overflow" or "visibility" or "display" or	# (svgfontattrs)
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
@@ -8380,13 +8636,30 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	cqself = 1;
-	st := cascade(sortmd(mds, n), parent, ctx);
+	smd := sortmd(mds, n);
+	st := cascade(smd, parent, ctx);
+	# its animations, as an element's: the style sheets' and those a
+	# script gave it (Element.animate's pseudoElement)
+	if(psnode > 0 && pseidx != nil && psdoc != nil && psnode < psdoc.n) {
+		xa := "\u0000animation::" + name;
+		xanim: string;
+		if(psdoc.nodes[psnode].attrs != nil)
+			xanim = psdoc.attr(psnode, xa);
+		if((pseidx.keyframes != nil || xanim != nil) &&
+		   (am := animdecls(smd, st, pseidx, xanim, psdoc.attr(psnode, "\u0000keyframes::" + name), psdoc.attr(psnode, "\u0000animnow"), nil)) != nil) {
+			for(; am != nil; am = tl am) {
+				mds = hd am :: mds;
+				n++;
+			}
+			st = cascade(sortmd(mds, n), parent, ctx);
+		}
+	}
 	cqself = 0;
 	if(name == "marker" || name == "before::marker" || name == "after::marker")
 		st.ancname = nil;	# not a property of its (anchor-position-multicol-011)
-	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "file-selector-button" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
+	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "file-selector-button" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && name != "picker(select)" && name != "picker(select)::backdrop" && name != "picker(select)::first-letter" && name != "picker(select)::first-line" && st.content == nil)
 		return nil;	# content: normal/none generates no box
-	if(st.display == Dnone && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
+	if(st.display == Dnone && name != "picker(select)" && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
 		return nil;	# not generated: its counters do not count either
 	fixup(st, parent, bp, nil, 0);
 	if(anchidx != nil)
@@ -9055,7 +9328,7 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		bits := 0;
 		if(mds[i].decl.name == "all")
 			st.authored = 0;
-		else if(mds[i].tier != Tua && (prefix(nm := mds[i].decl.name, "background") || prefix(nm, "border")) &&
+		else if(mds[i].tier != Tua && mds[i].tier != 399 && (prefix(nm := mds[i].decl.name, "background") || prefix(nm, "border")) &&
 		   nm != "border-collapse" && nm != "border-spacing" && nm != "border-shape" && nm != "background-blend-mode" && nm != "background-repeat")
 			st.authored = !(len mds[i].decl.val == 1 && mds[i].decl.val[0].s == "revert");
 		case mds[i].decl.name {
@@ -9748,6 +10021,11 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		}
 	if(d != nil && isroot(d, n))
 		blockify = 1;
+	if(d != nil && n > 0 && d.nodes[n].kind == Dom->Element && d.nodes[n].ns == Dom->HTML && toplayer(d, n) != 0) {
+		if(st.display == Dcontents)
+			st.display = Dblock;	# (modal-dialog-display-contents)
+		blockify = 1;
+	}
 	if(d != nil && renderedlegend(d, n))
 		blockify = 1;	# a fieldset's rendered legend (HTML §15.3.13; legend-display-rendering)
 	if(blockify) {
@@ -10259,7 +10537,7 @@ numend(v: string, i: int): int
 }
 
 # SVG's presentation attributes for fonts (SVG 2 §6.6); a number is px
-svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration"};
+svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration", "text-overflow", "visibility", "display"};
 
 semicolon(t: array of ref Tok): int
 {
@@ -10326,7 +10604,7 @@ svghints(d: ref Doc, n: int): string
 			if(numend(hd l, 0) == len hd l)
 				o += "px";
 		}
-		s = "transform-origin:" + o + ";" + s;	# (a hint before another overrides it)
+		s += "transform-origin:" + o + ";";
 	}
 	return s;
 }
@@ -14276,6 +14554,11 @@ alias(nm: string): string
 		return corneralias(nm);
 	if(aliaswm != WMhtb && (pn := valias(nm)) != nil)
 		return pn;
+	if(prefix(nm, "overflow-"))
+		case nm {
+		"overflow-inline" => return "overflow-x";
+		"overflow-block" => return "overflow-y";
+		}
 	if(aliasrtl)
 		case nm {
 		"margin-inline-start" => return "margin-right";
@@ -14380,6 +14663,8 @@ alias(nm: string): string
 valias(nm: string): string
 {
 	case nm {
+	"overflow-inline" =>	return "overflow-y";
+	"overflow-block" =>	return "overflow-x";
 	"inline-size" =>	return "height";
 	"block-size" =>	return "width";
 	"min-inline-size" =>	return "min-height";
@@ -16988,7 +17273,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"stroke-width" or "stroke-linecap" or "stroke-linejoin" or "stroke-miterlimit" or "stroke-dasharray" or "stroke-dashoffset" or
 	"stroke-opacity" or "fill-opacity" or "fill-rule" or "clip-rule" or "stop-color" or "stop-opacity" or "text-anchor" or
 	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "mask-type" or "vector-effect" or
-	"flood-color" or "lighting-color" or "flood-opacity" or "color-interpolation-filters" =>
+	"flood-color" or "lighting-color" or "flood-opacity" or "color-interpolation-filters" or "paint-order" =>
 		# for inline svg, as readsvg reads it
 		x := nows(v);
 		if(len x == 0)
@@ -17007,6 +17292,21 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(!ok)
 				return 0;
 			pv = css->tostring(v);	# (page.b makes a colour of it: what is made from currentcolor differs)
+		"paint-order" =>
+			for(k := 0; k < len x; k++) {
+				if(x[k].kind != Kident)
+					return 0;
+				case w := lower(x[k].s) {
+				"normal" or "fill" or "stroke" or "markers" =>
+					if(pv != "" && (w == "normal" || pv == "normal"))
+						return 0;
+					if(pv != "")
+						pv += " ";
+					pv += w;
+				* =>
+					return 0;
+				}
+			}
 		"stroke-linecap" or "stroke-linejoin" or "fill-rule" or "clip-rule" or "text-anchor" or "mask-type" or "vector-effect" or "color-interpolation-filters" =>
 			if(id == nil || len x != 1)
 				return 0;
@@ -17023,6 +17323,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 					w = sys->sprint("%g%%", l.pct);
 				else if(ok && l.kind == Lpx && l.pct == 0.0)
 					w = sys->sprint("%g", l.px / dpr);
+				else if(ok && l.kind == Lpx && len x == 1)
+					w = sys->sprint("calc(%g%% %g)", l.pct, l.px / dpr);	# (page.b's to resolve, in the viewport it is drawn in)
 				else if(x[k].kind == Kident && (lower(x[k].s) == "none" || lower(x[k].s) == "auto"))
 					w = lower(x[k].s);
 				else
@@ -18542,6 +18844,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.appearance = id != "none";
 		if(id == "menulist-button")
 			st.appearance = 3;	# a select's arrow, but not its look
+		else if(id == "base-select" || id == "base")
+			st.appearance = 4;	# (styleof makes it 0 and St.base)
 	"scroll-marker-group" =>
 		case id {
 		"none" => st.smgroup = 0;
@@ -20033,7 +20337,20 @@ backgroundhint(d: ref Doc, n: int): string
 	b := trimstr(d.attr(n, "background"));
 	if(b == "")
 		return "";
-	return "background-image:url(\"" + b + "\");";
+	return "background-image:url(\"" + quoted(resolveurl(d.url, b)) + "\");";
+}
+
+# text for inside a CSS string
+quoted(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		if(s[i] == '"' || s[i] == '\\' || s[i] == '\n')
+			r += sys->sprint("\\%x ", s[i]);
+		else
+			r[len r] = s[i];
+	}
+	return r;
 }
 
 # hspace or vspace as a margin: pixels, or a percentage
@@ -20162,10 +20479,9 @@ hints(d: ref Doc, n: int): list of ref Decl
 	Dom->Tbody =>
 		s += colorhint(d, n, "bgcolor", "background-color");
 		s += colorhint(d, n, "text", "color");
-		if((b := d.attr(n, "background")) != nil)
-			s += "background-image:url(\"" + b + "\");";
-		s += bodymargin(d, n, "marginheight", "topmargin", "top") + bodymargin(d, n, "marginheight", "bottommargin", "bottom") +
-			bodymargin(d, n, "marginwidth", "leftmargin", "left") + bodymargin(d, n, "marginwidth", "rightmargin", "right");
+		s += backgroundhint(d, n);
+		s += bodymargin(d, n, "marginheight", "topmargin", "top") + bodymargin(d, n, "marginheight", "topmargin", "bottom") +
+			bodymargin(d, n, "marginwidth", "leftmargin", "left") + bodymargin(d, n, "marginwidth", "leftmargin", "right");	# (a right or bottom of its own is no browser's)
 	Dom->Ttable =>
 		s += dimhint0(d, n, "width", "width") + dimhint(d, n, "height", "height");
 		s += colorhint(d, n, "bgcolor", "background-color");
@@ -20205,9 +20521,9 @@ hints(d: ref Doc, n: int): list of ref Decl
 			}
 		# (widths and styles only: the colour stays the table's, inherited)
 		case rules {
-		"cols" => s += "border-left-width:1px;border-left-style:solid;border-right-width:1px;border-right-style:solid;";
+		"cols" => s += "border-style:none;border-left-width:1px;border-left-style:solid;border-right-width:1px;border-right-style:solid;";
 		"all" => s += "border-width:1px;border-style:solid;";
-		"none" => s += "border-style:none;";
+		"none" or "rows" or "groups" => s += "border-style:none;";	# (the rules are drawn, not the cells' boxes)
 		}
 	Dom->Ttr or Dom->Tthead or Dom->Ttbody or Dom->Ttfoot =>
 		s += colorhint(d, n, "bgcolor", "background-color") + backgroundhint(d, n) + alignhint(d, n) + valignhint(d, n);
@@ -20329,8 +20645,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 	Dom->Ttextarea =>
 		if((c := d.attr(n, "cols")) != nil && atoi(c) > 0)
 			s += sys->sprint("width:%dch;", atoi(c));
-		if((r := d.attr(n, "rows")) != nil && atoi(r) > 0)
-			s += sys->sprint("height:%dem;", atoi(r)+atoi(r)/5);
+		# (rows is layout's: so many lines, whatever a line is)
 	Dom->Tcenter =>
 		;
 	}
@@ -20396,7 +20711,7 @@ legacyhint(v: string): string
 borderof(d: ref Doc, t: int): int
 {
 	b := trimstr(d.attr(t, "border"));
-	if(b != "" && b[0] == '+')
+	if(b != "" && (b[0] == '+' || b[0] == '-' && len b > 1 && b[1] == '0' && atoi(b[1:]) == 0))
 		b = b[1:];
 	if(b == "" || b[0] < '0' || b[0] > '9')
 		return 1;
@@ -21175,7 +21490,7 @@ mbyte8(v: real): int
 		return 0;
 	if(v >= 1.0)
 		return 255;
-	return int (v * 255.0);	# (rounds)
+	return int (v * 255.0 + 1e-9);	# (rounds; a half that came out a hair under it is up)
 }
 
 mlin(c: real): real

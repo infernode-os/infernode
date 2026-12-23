@@ -73,6 +73,7 @@ Browser: module
 		fetching:	int;	# image fetches under way (a load waits for them)
 		wheeled:	int;	# wheel turns so far; the last box they scrolled, and from where: it snaps once they stop
 		wheelbox:	(int, int, int);
+		pressed:	int;	# the select press dropped the list of, the click of it still to come
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -136,6 +137,7 @@ Browser: module
 		# page with it: images on loads what it lacks, fonts loads it
 		# again, effects draws it again
 		configure:	fn(s: self ref Session, line: string): string;
+		press:	fn(s: self ref Session, x, y: int);	# a button went down there (x below 0: came up): the page's :active rules, and a select of the page's own look drops its list down; clickat does the rest
 		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates

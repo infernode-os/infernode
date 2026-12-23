@@ -62,6 +62,7 @@ Layout: module
 	# an SVG's root element resized to w by h; its intrinsic width and
 	# height (-1 when it has none) and ratio (0 when none) (SVG 2 §8.6)
 	svgresize:	fn(data: array of byte, w, h: int): array of byte;
+	svgstrokes:	fn(data: array of byte, zoom: real): (array of byte, int);	# its non-scaling strokes told the zoom it is drawn at; whether it has any
 	darksvg:	fn(data: array of byte): array of byte;	# as a dark box shows it; nil: the same
 	svgroot:	fn(s: string): (int, int);	# where its root's tag begins and its attributes end
 	dropattr:	fn(tag, nm: string): (string, string);	# a tag less an attribute, and its value

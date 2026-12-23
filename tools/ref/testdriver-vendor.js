@@ -37,10 +37,13 @@
 					break;
 				case 'pointerDown':
 					down = true;
+					if (!a.button)
+						await hand('press', x, y);
 					break;
 				case 'pointerUp':
 					if (down && !a.button)
 						await hand('click', x, y);
+					await hand('release', 0, 0);
 					down = false;
 					break;
 				case 'scroll':

@@ -300,6 +300,10 @@ hand(s: ref Session, url: string, n: int): int
 		case op {
 		"hover" =>
 			s.hover(x, y);
+		"press" =>
+			s.press(x, y);
+		"release" =>
+			s.press(-1, -1);
 		"click" =>
 			s.hover(x, y);
 			s.clickat(x, y);

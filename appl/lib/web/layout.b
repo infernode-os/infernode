@@ -123,11 +123,6 @@ placeholder(b: ref B, n: int): int
 	if(b.c.placeholder == nil || (ps := b.c.placeholder[n]) == nil)
 		return 1;
 	c := ps.color;
-	if(!(ps.cset & 1)) {
-		if(ps.opacity == 1.0)
-			return 1;
-		c = int 16r757575FF;
-	}
 	a := real (c & 255) * ps.opacity;
 	if(a < 0.5)
 		return 0;
@@ -881,6 +876,26 @@ textmetrics(st: ref St): (real, real, real)
 	return (f.ascent, f.descent, f.xheight());
 }
 
+# the mix-blend-mode every element svg n draws directly has; 0 where they differ
+allblend(b: ref B, n: int): int
+{
+	m := 0;
+	for(k := b.d.nodes[n].first; k != 0; k = b.d.nodes[k].next) {
+		nd := b.d.nodes[k];
+		if(nd.kind != Dom->Element || k >= len b.c.st || (st := b.c.st[k]) == nil || st.display == Style->Dnone)
+			continue;
+		case nd.name {
+		"defs" or "style" or "title" or "desc" or "script" or "metadata" or "linearGradient" or "radialGradient" or "pattern" or
+		"clipPath" or "mask" or "filter" or "marker" or "symbol" or "view" =>
+			continue;
+		}
+		if(st.blend == 0 || m != 0 && st.blend != m)
+			return 0;
+		m = st.blend;
+	}
+	return m;
+}
+
 # The top layer (Position 4 §3): the open popovers and modal dialogs,
 # in the order they were opened, each with its ::backdrop under it,
 # above all else, whatever they are in the document in: boxes of the
@@ -894,13 +909,28 @@ toplayers(b: ref B, kids: array of ref Box): array of ref Box
 		# the next opened
 		t := 0;
 		for(i := 1; i < len b.c.st; i++)
-			if(b.c.st[i] != nil && (o := b.c.st[i].toplayer) > last && (t == 0 || o < b.c.st[t].toplayer))
+			if(b.c.st[i] != nil && (o := layerof(b.c.st[i], last)) > last && (t == 0 || o < layerof(b.c.st[t], last)))
 				t = i;
 		if(t == 0)
 			break;
-		last = b.c.st[t].toplayer;
+		last = layerof(b.c.st[t], last);
 		for(i = t; i < len b.c.st; i++) {
-			if((st := b.c.st[i]) == nil || st.toplayer != last || st.display == Style->Dnone || skipped(b, i))
+			if((st := b.c.st[i]) == nil || st.display == Style->Dnone || skipped(b, i))
+				continue;
+			if(st.picker != nil && st.picker.toplayer == last) {
+				# a select's list, dropped down
+				if(st.picker.backdrop != nil) {
+					bd := newbox(Kblock, 0, i, st.picker.backdrop);
+					bd.pse = 4;
+					r = ontop(bd) :: r;
+					n++;
+				}
+				b.noreuse++;
+				r = ontop(pickerbox(b, i, st.picker)) :: r;
+				b.noreuse--;
+				n++;
+			}
+			if(st.toplayer != last)
 				continue;
 			if(st.backdrop != nil) {
 				r = ontop(newbox(Kblock, 0, i, st.backdrop)) :: r;
@@ -925,12 +955,156 @@ toplayers(b: ref B, kids: array of ref Box): array of ref Box
 	return nk;
 }
 
+# the first of the top layer's places after last that a box with style
+# st, or its picker, has; 0 for none
+layerof(st: ref St, last: int): int
+{
+	o := st.toplayer;
+	if(o <= last)
+		o = 0;
+	if(st.picker != nil && (p := st.picker.toplayer) > last && (o == 0 || p < o))
+		o = p;
+	return o;
+}
+
+# whether element n is one a select of appearance: base-select shows on
+# its button, not in its list: a <button> that is its first element child
+selbutton(d: ref Dom->Doc, n: int): int
+{
+	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
+		if(d.nodes[c].kind == Dom->Element) {
+			if(d.nodes[c].tag == Dom->Tbutton && d.nodes[c].ns == Dom->HTML)
+				return c;
+			break;
+		}
+	return 0;
+}
+
+# the chosen option of a select that drops down: its first selected
+# one, else its first; 0 for none
+chosen(b: ref B, n: int): int
+{
+	r := 0;
+	for(o := b.d.nodes[n].first; o != 0; o = next(b.d, o, n))
+		if(b.d.nodes[o].tag == Dom->Toption && !undisplayed(b, o, n)) {
+			if(b.d.hasattr(o, "selected"))
+				return o;
+			if(r == 0)
+				r = o;
+		}
+	return r;
+}
+
+selectedtext(b: ref B, n: int): string
+{
+	if((o := chosen(b, n)) == 0)
+		return "";
+	return optiontext(b.d, o);
+}
+
+# the option a <selectedcontent> shows; 0 for none
+selectedoption(b: ref B, n: int): int
+{
+	for(s := b.d.nodes[n].parent; s != 0; s = b.d.nodes[s].parent)
+		if(b.d.nodes[s].tag == Dom->Tselect && b.d.nodes[s].ns == Dom->HTML) {
+			if(listrows(b.d, s) > 0)
+				return 0;
+			return chosen(b, s);
+		}
+	return 0;
+}
+
+# a select's children of appearance: base-select, first to last
+# (Forms 1 �4): ::before, its button or its option's text, the list
+# where it is not dropped down on top, ::after, ::picker-icon
+selectkids(b: ref B, n: int, st: ref St): list of ref Box
+{
+	r: list of ref Box;
+	if((bs := b.c.before[n]) != nil && (gb := generated(b, n, bs)) != nil)
+		r = gb :: r;
+	if((bn := selbutton(b.d, n)) != 0)
+		for(l := element(b, bn); l != nil; l = tl l)
+			r = hd l :: r;
+	else {
+		# in a box of its own, there with nothing chosen
+		t := newbox(Ktext, 1, n, st);
+		t.text = squash(selectedtext(b, n));
+		w := newbox(Kblock, 0, n, style->anon(st, Style->Dblock));
+		w.pse = t.pse = 4;
+		if(t.text != "")
+			w.kids = array[] of {t};
+		r = w :: r;
+	}
+	if(st.picker != nil && st.picker.toplayer == 0)
+		r = pickerbox(b, n, st.picker) :: r;
+	if((as := b.c.after[n]) != nil && (ga := generated(b, n, as)) != nil)
+		r = ga :: r;
+	if(st.pickicon != nil && (gi := generated(b, n, st.pickicon)) != nil)
+		r = gi :: r;
+	return rev(r);
+}
+
+# the box of a select's ::picker(select): its list, but for its button
+pickerbox(b: ref B, n: int, st: ref St): ref Box
+{
+	(kind, inl) := boxkind(st);
+	if(kind == Kinline)
+		kind = Kblock;
+	g := newbox(kind, inl, n, st);
+	g.pse = 4;
+	bn := selbutton(b.d, n);
+	l: list of ref Box;
+	ps := st.pickpse;
+	if(ps != nil && ps[0] != nil && (gb := generated(b, n, ps[0])) != nil)
+		l = gb :: l;
+	c := b.d.nodes[n].first;
+	if(b.f != nil)
+		c = b.f.first[n];
+	for(; c != 0; c = nextkid(b, c))
+		if(c == bn)
+			;
+		else if(b.d.nodes[c].kind == Dom->Text) {
+			t := newbox(Ktext, 1, c, st);
+			t.text = b.d.nodes[c].text;
+			l = t :: l;
+		} else if(b.d.nodes[c].kind == Dom->Element)
+			for(e := element(b, c); e != nil; e = tl e)
+				l = hd e :: l;
+	if(ps != nil && ps[1] != nil && (ga := generated(b, n, ps[1])) != nil)
+		l = ga :: l;
+	g.kids = fixkids(g, rev(l));
+	if(ps != nil && kind == Kblock) {
+		if(ps[2] != nil)
+			firstletter(g, ps[2], ps[3]);
+		g.fl = ps[3];
+	}
+	return g;
+}
+
 # is element n in one whose contents are skipped (content-visibility)?
 skipped(b: ref B, n: int): int
 {
 	for(p := parentof(b, n); p > 0; p = parentof(b, p))
-		if(b.c.st[p] != nil && b.c.st[p].cvis == 2)
-			return 1;
+		if((st := b.c.st[p]) != nil && (st.cvis == 2 || p != b.d.root() && (st.display == Style->Dtablecolumn || replacedby(b, p, st))))
+			return 1;	# (nor in what makes no boxes of its contents: modal-dialog-in-table-column, -in-object)
+	return 0;
+}
+
+# whether element p shows something in its contents' place
+replacedby(b: ref B, p: int, st: ref St): int
+{
+	if(st.content != nil && len st.content == 1 && (st.content[0].kind == Css->Kurl || gradienttok(st.content[0])))
+		return 1;
+	if(b.d.nodes[p].ns != Dom->HTML)
+		return 0;
+	case b.d.nodes[p].tag {
+	Dom->Tiframe or Dom->Tcanvas or Dom->Tvideo or Dom->Taudio or Dom->Timg or Dom->Tmeter or Dom->Tprogress =>
+		return 1;
+	Dom->Tobject =>
+		for(ol := objects; ol != nil; ol = tl ol)
+			if((hd ol).t0 == p)
+				return 1;
+	}
 	return 0;
 }
 
@@ -2619,16 +2793,21 @@ element1a(b: ref B, n: int): list of ref Box
 			st.aspect = 0.0;
 			st.overflowx = st.overflowy = Style->Ovisible;
 		}
-	} else if(nd.ns == Dom->HTML && ownlabel(b.d, n)) {
+	} else if(nd.ns == Dom->HTML && ownlabel(b.d, n) && !(nd.tag == Dom->Toption && style->inbase(b.d, n) && b.d.attr(n, "label") == nil)) {
 		alttext = labelof(b.d, n);
 		own1 = 1;
-	} else if((r := replaced(b, n, st)) != nil) {
+	} else if(st.base && listrows(b.d, n) == 0)
+		;	# (selectkids has what it holds)
+	else if((r := replaced(b, n, st)) != nil) {
 		# its counters count, a list item's too, though it has no
 		# marker (list-item-definition)
 		ctrprops(b, n, st, islistitem(st));
 		return r :: nil;
 	}
 	(kind, inl) := boxkind(st);
+	if(nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton && kind == Ktable ||
+	   nd.tag == Dom->Tinput && own1 && (kind == Ktable || kind == Kflex || kind == Kgrid)))
+		kind = Kblock;	# a button is no table; what an input's label is in is a block whatever its display (HTML §15.5.4)
 	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
 	if(kind == Kblock && !inl && nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton || nd.tag == Dom->Tinput) && st.width.kind == Style->Lauto && !st.xposed && st.position != Style->Pabsolute && st.position != Style->Pfixed &&
@@ -2705,11 +2884,26 @@ element1a(b: ref B, n: int): list of ref Box
 		m.st.listinside = 1;
 		kids = insidemarker(m) :: nil;
 	}
-	if((bs := b.c.before[n]) != nil && (gb := generated(b, n, bs)) != nil)
+	basesel := st.base && listrows(b.d, n) == 0;
+	if(nd.tag == Dom->Toption && st.pickicon != nil && (gc := generated(b, n, st.pickicon)) != nil)
+		kids = gc :: kids;	# its ::checkmark
+	if(!basesel && (bs := b.c.before[n]) != nil && (gb := generated(b, n, bs)) != nil)
 		kids = gb :: kids;
 	l: list of ref Box;
-	if(!own1)
+	if(basesel)
+		l = selectkids(b, n, st);
+	else if(!own1)
 		l = children(b, n, st);
+	if(l == nil && nd.tag == Dom->Ttextarea && nd.ns == Dom->HTML && (hint := newlines(b.d.attr(n, "placeholder"))) != "" &&
+	   (hc := placeholder(b, n)) != 0) {
+		hs := style->anon(st, Style->Dinline);
+		hs.color = hc;
+		if(hc == 1)
+			hs.color = int 16r757575FF;
+		t := newbox(Ktext, 1, n, hs);
+		t.text = textcase(st, hint, 1, langof(n));
+		l = t :: nil;
+	}
 	for(; l != nil; l = tl l)
 		kids = hd l :: kids;
 	if(alttext != nil && !(own1 && alttext == "")) {
@@ -2717,7 +2911,7 @@ element1a(b: ref B, n: int): list of ref Box
 		t.text = alttext;
 		kids = t :: kids;
 	}
-	if((as := b.c.after[n]) != nil && (ga := generated(b, n, as)) != nil)
+	if(!basesel && (as := b.c.after[n]) != nil && (ga := generated(b, n, as)) != nil)
 		kids = ga :: kids;
 	b.noreuse -= nr;
 	b.counters = ctrleave(own, n);
@@ -3776,6 +3970,19 @@ children(b: ref B, n: int, st: ref St): list of ref Box
 	if(reuse != nil)
 		reusekids(b, n, c);
 	inselect := b.d.nodes[n].ns == Dom->HTML && b.d.nodes[n].tag == Dom->Tselect;
+	if(b.d.nodes[n].name == "selectedcontent" && b.d.nodes[n].ns == Dom->HTML && (o := selectedoption(b, n)) != 0) {
+		# it shows what the chosen option holds (HTML �4.10.11);
+		# its nodes are not cloned into the document
+		if((lb := b.d.attr(o, "label")) != nil) {
+			t := newbox(Ktext, 1, n, st);
+			t.text = lb;
+			return t :: nil;
+		}
+		b.noreuse++;
+		l := children(b, o, st);
+		b.noreuse--;
+		return l;
+	}
 	for(; c != 0; c = nextkid(b, c)) {
 		cn := b.d.nodes[c];
 		case cn.kind {
@@ -4378,6 +4585,8 @@ ctrprops(b: ref B, n: int, st: ref St, li: int)
 			instantiate(b, n, nm, x, 1);
 		}
 	v = st.counterincrement;
+	if(li && n > 0 && !ctrnamed(st.counterreset, "list-item"))
+		listowner(b, n);
 	if(li && !ctrnamed(v, "list-item")) {
 		c := ctrfind(b, n, "list-item");
 		if(c.rev)
@@ -4402,6 +4611,29 @@ ctrprops(b: ref B, n: int, st: ref St, li: int)
 				x = int v[i+1].n;
 			ctrset(b, n, v[i].s, x);
 		}
+}
+
+# an li in no ol, ul or menu is its parent's (HTML §4.4.8, list owner):
+# numbered with that one's others, unless a counter the page's own
+# rules reset is there to count in (grouping-li-reftest-list-owner-parent)
+Owned: con 2;	# Ctr.nested
+listowner(b: ref B, n: int)
+{
+	nd := b.d.nodes[n];
+	if(nd.tag != Dom->Tli || nd.ns != Dom->HTML)
+		return;
+	for(p := nd.parent; p != 0; p = b.d.nodes[p].parent)
+		case b.d.nodes[p].tag {
+		Dom->Tol or Dom->Tul or Dom->Tmenu =>
+			return;
+		}
+	for(l := b.counters; l != nil && (hd l).name != nil; l = tl l)
+		if((hd l).name == "list-item") {
+			if((hd l).nested != Owned || (hd l).origin == nd.parent)
+				return;
+			break;
+		}
+	b.counters = ref Ctr("list-item", 0, 0, nd.parent, Owned) :: b.counters;
 }
 
 ctrnamed(v: array of ref Tok, nm: string): int
@@ -4519,7 +4751,9 @@ reversedinit(b: ref B, n: int, nm: string, subtree: int): int
 		revprops(b, n, as, nm, rv, 0);
 	# the following siblings, until one instantiates the counter afresh;
 	# none when the counter nests in an ancestor's (instantiate)
-	if(subtree)
+	# (nor of a list's: it counts its own items, HTML §4.4.5; grouping-ol-rev-reftest-001,
+	# where it has any)
+	if(subtree || b.d.nodes[n].tag == Dom->Tol && nm == "list-item" && (rv.sum != 0 || rv.last != 0))
 		return rv.sum + rv.last;
 	for(k = b.d.nodes[n].next; k != 0 && !rv.found; k = b.d.nodes[k].next) {
 		if(b.d.nodes[k].kind == Dom->Element && b.c.st[k] != nil && resetsctr(b.c.st[k].counterreset, nm))
@@ -4824,8 +5058,14 @@ turned(s, sty: string, st: ref St): string
 counters(b: ref B, nm, sep, sty: string): string
 {
 	s := "";
+	inner := 0;	# the origin of the one inside it
 	for(l := b.counters; l != nil; l = tl l)
 		if((hd l).name == nm) {
+			# (a list beside the items its parent owns is no list in them:
+			# inline-list-marker)
+			if((hd l).nested == Owned && inner != 0 && parentof(b, inner) == (hd l).origin)
+				continue;
+			inner = (hd l).origin;
 			if(s != nil)
 				s = sep + s;
 			s = style->counterrep(sty, (hd l).val) + s;
@@ -4978,6 +5218,14 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		# alone it fills the containing block's width (CSS 2.2 §10.3.2),
 		# with nothing 300 by 150.  Google's icons, viewBox only, were
 		# 300 square in a 24px button.
+		# what it holds that blends does so with the page behind it: it
+		# is no group of its own (blending-svg-foreign-object).  Where
+		# all it draws blends alike the drawing itself is blended
+		if(st.blend == 0 && !(st.ctx & Style->SCisolate) && (bm := allblend(b, n)) != 0) {
+			st = ref *st;
+			st.blend = bm;
+			st.ctx |= Style->SCblend;
+		}
 		r := newbox(Kreplaced, inl, n, st);
 		r.svg = 1;
 		wa := b.d.attr(n, "width");
@@ -5009,6 +5257,8 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r.text = b.d.attr(n, "alt");
 		return r;
 	Dom->Tobject or Dom->Tembed =>
+		if(nd.tag == Dom->Tembed && !b.d.hasattr(n, "src") && !b.d.hasattr(n, "type"))
+			return nil;	# it represents nothing (HTML §4.8.6)
 		for(ol := objects; ol != nil; ol = tl ol) {
 			(on, kind, url) := hd ol;
 			if(on != n)
@@ -5110,7 +5360,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 				r.text = m;
 			}
 			if(r.text == "") {
-				r.text = b.d.attr(n, "placeholder");
+				r.text = nonl(b.d.attr(n, "placeholder"));
 				r.hint = placeholder(b, n);
 				if(r.hint == 0)
 					r.text = nil;	# ::placeholder makes it invisible (opacity: 0 until focused)
@@ -5138,19 +5388,11 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		if(listrows(b.d, n) > 0)
 			return nil;	# a list box: a block of its options, which scrolls
 		r := newbox(Kreplaced, inl, n, st);
-		# the first selected option, else the first
-		sel := "";
-		for(o := nd.first; o != 0; o = next(b.d, o, n))
-			if(b.d.nodes[o].tag == Dom->Toption && !undisplayed(b, o, n)) {
-				if(sel == "" || b.d.hasattr(o, "selected"))
-					sel = optiontext(b.d, o);
-				if(b.d.hasattr(o, "selected"))
-					break;
-			}
+		sel := selectedtext(b, n);
 		# the arrow is the control's own: with appearance: none the
 		# page draws its (DuckDuckGo's chevron, an ::after), and there
 		# were two
-		r.text = textcase(st, squash(sel), 1, langof(n));
+		r.text = textcase(st, sel, 1, langof(n));
 		if(st.appearance)
 			r.text += " ▾";
 		return r;
@@ -5527,7 +5769,7 @@ heightmatters(b: ref Box): int
 {
 	# its content aligned in it: a button's centred, align-content
 	# (position-absolute-semi-replaced-stretch-button)
-	if(b.kind == Kblock && b.orth == nil && (contentaligned(b.st.aligncontent) || b.st.aligncontent == Style->ALnormal && (istag(b, Dom->Tbutton) || isbutton(b))))
+	if(b.kind == Kblock && b.orth == nil && (contentaligned(b.st.aligncontent) || b.st.aligncontent == Style->ALnormal && btnbox(b)))
 		return 1;
 	return heightmatters1(b);
 }
@@ -8386,6 +8628,8 @@ clampw(b: ref Box, w, cbw: int): int
 			w = mx;
 	}
 	mn := specw(b, b.st.minwidth, cbw);
+	if(noautomin(b, b.st.minwidth))
+		mn = zapply(b, b.st.minwidth, hextra(b));
 	if(mn >= 0 && w < mn)
 		w = mn;
 	if(w < hextra(b))
@@ -8413,6 +8657,8 @@ clamph(b: ref Box, h, cbh: int): int
 			h = mx;
 	}
 	mn := spech(b, b.st.minheight, minbasis(b.st.minheight, cbh));
+	if(noautomin(b, b.st.minheight))
+		mn = zapplyv(b, b.st.minheight, vextra(b));
 	if(mn >= 0 && h < mn)
 		h = mn;
 	if(b.kind == Kreplaced && b.svg && b.orth == nil && (contentkw(b.st.maxheight) || contentkw(b.st.minheight))) {
@@ -8430,6 +8676,14 @@ clamph(b: ref Box, h, cbh: int): int
 	if(h < vextra(b))
 		h = vextra(b);
 	return h;
+}
+
+# whether a minimum of calc-size(auto, ...) is of an automatic minimum
+# that is 0: b is no flex or grid item, nor kept to a ratio
+noautomin(b: ref Box, l: Style->Len): int
+{
+	return zlen(l) && l.kind == Style->Lauto && b.st.aspect <= 0.0 && b.kind != Kreplaced &&
+		(b.parent == nil || isabs(b) || b.parent.kind != Kflex && b.parent.kind != Kgrid);
 }
 
 # a min-height's percentages of an indefinite height are 0, its lengths
@@ -9585,7 +9839,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	# a button's content is centred in it (HTML §15.5.4: its anonymous
 	# button content box; containing-block-change-button-ref)
 	ac := b.st.aligncontent;
-	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && (istag(b, Dom->Tbutton) || isbutton(b)))
+	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && btnbox(b))
 		ac = Style->ALcenter;
 	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
 	if((free := b.h - vextra(b) - contenth) > 0 || free < 0 && b.st.safe & 16r1000) {
@@ -22486,7 +22740,7 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 			if(b.st.appearance)
 				arrow = " ▾";
 			for(o := curdoc.nodes[b.node].first; o != 0; o = next(curdoc, o, b.node))
-				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(textcase(b.st, squash(optiontext(curdoc, o)), 1, langof(o)) + arrow))) > iw)
+				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(textcase(b.st, optiontext(curdoc, o), 1, langof(o)) + arrow))) > iw)
 					iw = ow;
 		}
 		if(isfile(b))
@@ -22843,14 +23097,30 @@ imgsrc(d: ref Doc, n: int): string
 				continue;	# a source for another viewport (apple.com's hero, by width and height)
 			if(d.hasattr(c, "type") && !decodes(d.attr(c, "type")))
 				continue;
-			if((u := srcset(d.attr(c, "srcset"), d.attr(c, "sizes"))) != nil)
+			if((u := srcset(d.attr(c, "srcset"), autosizes(d, n, d.attr(c, "sizes")))) != nil)
 				return u;
 		}
-	if((u := srcset(d.attr(n, "srcset"), d.attr(n, "sizes"))) != nil)
+	if((u := srcset(d.attr(n, "srcset"), autosizes(d, n, d.attr(n, "sizes")))) != nil)
 		return u;
 	if((b := d.attr(n, "\u0000blob")) != nil)
 		return b;
 	return d.attr(n, "src");
+}
+
+# sizes=auto on a lazy image: the width it has, where its attribute says
+# (HTML §4.8.4.2.2; chosen before there is a layout to ask)
+autosizes(d: ref Doc, n: int, sizes: string): string
+{
+	if(len sizes < 4 || lower(d.attr(n, "loading")) != "lazy")
+		return sizes;
+	v := lower(trimsp(sizes));
+	if(len v < 4 || v[0:4] != "auto" || len v > 4 && v[4] != ',')
+		return sizes;
+	if((w := dimattr(d.attr(n, "width"), 0)) > 0)
+		return string w + "px";
+	if(len v > 4)
+		return v[5:];
+	return nil;
 }
 
 # image types the engine decodes: not AVIF, which readavif recognises
@@ -23201,10 +23471,11 @@ fieldwidth(f: ref Typeface, size: int): int
 textfield(d: ref Doc, n: int): int
 {
 	case lower(d.attr(n, "type")) {
-	"" or "text" or "search" or "email" or "url" or "tel" or "password" or "number" =>
-		return 1;
+	"hidden" or "date" or "month" or "week" or "time" or "datetime-local" or "range" or "color" or
+	"checkbox" or "radio" or "file" or "submit" or "image" or "reset" or "button" =>
+		return 0;
 	}
-	return 0;
+	return 1;	# (a type that is none is text)
 }
 
 # the ratio a replaced box keeps: aspect-ratio, else its content's
@@ -23223,7 +23494,9 @@ aspect(b: ref Box, iw, ih: int): real
 {
 	ratio := b.st.aspect;
 	if(ratio == 0.0 || b.st.aspectauto) {
-		if(b.svg) {
+		if(b.img == nil && istag(b, Dom->Tvideo) && (ar := attrratio(b)) > 0.0)
+			ratio = ar;	# (300 by 150 is the size of one with nothing to show, not its ratio)
+		else if(b.svg) {
 			if(b.st.viewbox != nil && iw > 0 && ih > 0)
 				ratio = real iw / real ih;
 			else if(b.iratio > 0.0)
@@ -23485,7 +23758,7 @@ textarea(b: ref Box): (int, int)
 # is b a select shown as a list box?
 islistbox(b: ref Box): int
 {
-	return b.kind == Kblock && b.node > 0 && istag(b, Dom->Tselect);
+	return b.kind == Kblock && b.node > 0 && b.pse == 0 && istag(b, Dom->Tselect) && !b.st.base;
 }
 
 # A replaced box sized by a percentage (its width or max-width): its
@@ -25100,8 +25373,8 @@ flowdeco(b: ref Box): list of ref Deco
 			r = ref Deco(k.st, k, blk) :: r;
 		for(l := revdeco(k.idec); l != nil; l = tl l)
 			r = hd l :: r;
-		if(k.inl || isoof(k) || quirktable(k))
-			break;
+		if((k.inl || isoof(k) || quirktable(k)) && !(k.st.display == Style->Dinline && !isoof(k) && btnbox(k)))
+			break;	# (a button of display: inline is an inline box to them: propagate-text-decoration)
 		if(k.shell != nil) {
 			k = k.shell;	# (its decoration the element's too)
 			if(k.inl || isoof(k))
@@ -30979,9 +31252,17 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 		return (items, 0);
 	# the paragraph's characters, and where each item's are
 	n := 0;
-	for(l = items; l != nil; l = tl l)
+	open: list of ref St;	# the inline boxes open, innermost first
+	nopen := 0;
+	for(l = items; l != nil; l = tl l) {
 		n += len (hd l).text + 4;
-	text := array[n] of int;
+		case (hd l).kind {
+		Iopen =>	nopen++;
+		Iclose =>	nopen--;
+		Ibreak =>	n += 4 * max(nopen, 0);
+		}
+	}
+	text := array[n + 4] of int;
 	n = 0;
 	starts: list of int;	# reversed; one per item
 	for(l = items; l != nil; l = tl l) {
@@ -30997,10 +31278,20 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 			text[n++] = 16rFFFC;
 		Ibreak =>
 			text[n++] = 16r2029;
+			# what the boxes open here say holds on the next line too
+			# (br-bidi-in-inline-ancestors)
+			ol: list of ref St;
+			for(o := open; o != nil; o = tl o)
+				ol = hd o :: ol;
+			for(; ol != nil; ol = tl ol)
+				n = controls(text, n, hd ol, 1);
 		Iopen =>
 			n = controls(text, n, it.box.st, 1);
+			open = it.box.st :: open;
 		Iclose =>
 			n = controls(text, n, it.box.st, 0);
+			if(open != nil)
+				open = tl open;
 		}
 	}
 	# each paragraph (forced breaks separate them) resolved on its own:
@@ -31033,8 +31324,11 @@ bidiitems(b: ref Box, items: list of ref Item): (list of ref Item, int)
 			pl = bidi->basedir(seg);
 			if(pl < 0) {
 				# no strong character: the paragraph before's
-				# direction, the box's for the first (bidi-lines-002)
+				# direction, the box's for the first (bidi-lines-002);
+				# in dir=auto's, left to right (HTML §15.3.5)
 				pl = prevpl;
+				if(b.node > 0 && curdoc != nil && lower(curdoc.attr(b.node, "dir")) == "auto")
+					pl = 0;
 				if(ovr) {
 					os := array[len seg + 1] of int;
 					os[0] = ovr;
@@ -31143,6 +31437,15 @@ reversed(s: string): string
 }
 
 # an item's width as it is drawn, once its level is known
+nonl(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] != '\n' && s[i] != '\r')
+			r[len r] = s[i];
+	return r;
+}
+
 revwidth(it: ref Item)
 {
 	if(it.level % 2 == 0 || !revltr(it.text) || it.face == nil)
@@ -32363,6 +32666,7 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 	layblock(l, k, cbw, cbh, nil, 0, 0);
 	# baseline: the last line box's, else the bottom margin edge
 	k.base = k.mt + k.h + k.mb;
+	btn := btnbox(k) && k.kind == Kblock;	# (its last line's whether or not it scrolls: scrollable-button-centering)
 	if(k.kind == Ktable || k.kind == Kflex || k.kind == Kgrid) {
 		# an inline table's is its first row's (CSS 2.2 §10.8.1); a flex
 		# or grid container's its first item's (Flexbox §8.5, Grid §10.1)
@@ -32375,7 +32679,7 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 			k.base = k.mt + by;
 		} else if(k.kind != Ktable && !(k.st.contain & Style->CTlayout) && (fi := firstitem(k)) != nil)
 			k.base = k.mt + fi.y + fi.h;	# none: its first item's border-box bottom (Flexbox §8.5): Wikipedia's ⋮ button, an icon in an inline-flex label, made its line 3px too tall when taken from the label's own bottom
-	} else if(k.kind != Kreplaced && k.st.overflowy == Style->Ovisible) {
+	} else if(k.kind != Kreplaced && (btn || k.st.overflowy == Style->Ovisible)) {
 		oib := ibase;
 		ibase = 1;
 		(ok, by) := lastbaseline(k);
@@ -32392,6 +32696,12 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		k.base = k.mt + ctlbase(k);
 	} else if(k.kind == Kreplaced && checkable(k) && !(vlines && centralbase(k)))
 		k.base = k.mt + k.h;	# its border box stands on the line, not its margins', as browsers have it (checkbox-appearance-native-vertical-lr-baseline)
+}
+
+# the box of a button (not of what is generated in it)
+btnbox(b: ref Box): int
+{
+	return b.pse == 0 && (istag(b, Dom->Tbutton) || isbutton(b));
 }
 
 # an input of type submit, reset or button
@@ -40203,18 +40513,30 @@ darksvg(data: array of byte): array of byte
 	return array of byte (r + s[a:]);
 }
 
+svgstrokes(data: array of byte, zoom: real): (array of byte, int)
+{
+	if(zoom == 1.0)
+		return (data, 0);
+	s := string data;
+	i := strindex(s, "non-scaling-stroke", 0);
+	if(i < 0)
+		return (data, 0);
+	# (what is not scaled is not by the drawing: the page's zoom
+	# is no part of it)
+	r := "";
+	at := 0;
+	for(; i >= 0; i = strindex(s, "non-scaling-stroke", at)) {
+		r += s[at:i+18] + sys->sprint(" %g", zoom);
+		at = i + 18;
+	}
+	return (array of byte (r + s[at:]), 1);
+}
+
 svgraster(url: string, data: array of byte, w, h, dark: int): ref Image
 {
-	if(svgzoom != 1.0 && strindex(s := string data, "non-scaling-stroke", 0) >= 0) {
-		# (what is not scaled is not by the drawing: the page's zoom
-		# is no part of it)
-		r := "";
-		at := 0;
-		for(i := strindex(s, "non-scaling-stroke", 0); i >= 0; i = strindex(s, "non-scaling-stroke", at)) {
-			r += s[at:i+18] + sys->sprint(" %g", svgzoom);
-			at = i + 18;
-		}
-		data = array of byte (r + s[at:]);
+	(sdata, strokes) := svgstrokes(data, svgzoom);
+	if(strokes) {
+		data = sdata;
 		url = sys->sprint("\u0000stroke%g ", svgzoom) + url;
 	}
 	if(dark && (dd := darksvg(data)) != nil) {
@@ -41881,9 +42203,33 @@ nows(v: array of ref Tok): array of ref Tok
 # what an option shows: its label attribute, or its text
 optiontext(d: ref Doc, o: int): string
 {
-	if((s := d.attr(o, "label")) != nil)
+	if((s := d.attr(o, "label")) != nil && s != "")
 		return s;
-	return squash(d.textof(o));
+	s = squash(d.textof(o));
+	# its images' alternatives are of its text (HTML §4.10.10's label)
+	for(n := d.nodes[o].first; n != 0; n = next(d, n, o))
+		if(d.nodes[n].tag == Dom->Timg && (a := squash(d.attr(n, "alt"))) != "") {
+			if(s != "")
+				s += " ";
+			s += a;
+		}
+	return s;
+}
+
+# s with its line breaks newlines alone: CR LF is one, and CR
+newlines(s: string): string
+{
+	for(i := 0; i < len s && s[i] != '\r'; i++)
+		;
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++)
+		if(s[i] != '\r')
+			r[len r] = s[i];
+		else if(i+1 == len s || s[i+1] != '\n')
+			r[len r] = '\n';
+	return r;
 }
 
 inputtype(b: ref Box): string
@@ -42011,6 +42357,44 @@ fraction(b: ref Box): real
 	if(v > 1.0)
 		v = 1.0;
 	return v;
+}
+
+# where the values of a slider's list (its <datalist>'s options, those
+# not disabled) are along it, from 0 to 1
+tickmarks(b: ref Box): list of real
+{
+	id := curdoc.attr(b.node, "list");
+	if(id == nil)
+		return nil;
+	(lo, hi) := (realattr(b.node, "min", 0.0), realattr(b.node, "max", 100.0));
+	if(hi <= lo)
+		return nil;
+	l: list of real;
+	# only what the slider can be put at: a step from its least
+	(base, by) := (realattr(b.node, "min", realattr(b.node, "value", 0.0)), realattr(b.node, "step", 1.0));
+	if(by <= 0.0)
+		by = 1.0;
+	if(lower(curdoc.attr(b.node, "step")) == "any")
+		by = 0.0;
+	for(n := 1; n != 0; n = next(curdoc, n, 0)) {
+		if(curdoc.nodes[n].kind != Dom->Element || curdoc.nodes[n].attrs == nil || curdoc.attr(n, "id") != id)
+			continue;
+		if(curdoc.nodes[n].tag != Dom->Tdatalist)
+			return nil;
+		for(o := curdoc.nodes[n].first; o != 0; o = next(curdoc, o, n))
+			if(curdoc.nodes[o].tag == Dom->Toption && !curdoc.hasattr(o, "disabled")) {
+				v := realattr(o, "value", lo - 1.0);
+				if(by > 0.0) {
+					q := (v - base) / by;
+					if(math->fabs(q - math->floor(q + 0.5)) > 1e-6)
+						continue;
+				}
+				if(v >= lo && v <= hi)
+					l = (v - lo) / (hi - lo) :: l;
+			}
+		break;
+	}
+	return l;
 }
 
 # accent-color as a control is drawn with it
@@ -42155,6 +42539,17 @@ paintwidget(dst: ref Image, b: ref Box, r: Rect): int
 		}
 		if(st.appearance)
 			paintbar(dst, r, x0, x1, accent, line, edgec);
+		if(st.appearance)
+			for(tl0 := tickmarks(b); tl0 != nil; tl0 = tl tl0) {
+				# a mark under the bar where each value its list
+				# suggests is
+				tf := hd tl0;
+				if(st.dirrtl)
+					tf = 1.0 - tf;
+				tx := r.min.x + d/2 + int (tf * real (r.dx() - d));
+				ty := (r.min.y + r.max.y) / 2 + dp(7);
+				dst.draw(Rect((tx, ty), (tx + dp(1), ty + dp(5))), colorimg(st.color), nil, (0, 0));
+			}
 		t := Rect((cx - d/2, r.min.y + (r.dy() - d)/2), (0, 0));
 		t.max = t.min.add(Point(d, d));
 		dst.fillpath(rrect(t, d/2, d/2, d/2, d/2), ~0, colorimg(accent), (0, 0));
@@ -43632,6 +44027,27 @@ boxofnode(b: ref Box, n, ox, oy: int): (ref Box, Point)
 	return (nil, Point(0, 0));
 }
 
+# what of a selection shows: under a modal dialog the rest of the page
+# is inert (inert-node-is-not-highlighted)
+notinert(d: ref Doc, a: array of (int, int, int)): array of (int, int, int)
+{
+	(m, top) := (0, 0);
+	for(i := 1; i < d.n; i++)
+		if(d.nodes[i].tag == Dom->Tdialog && d.hasattr(i, "open") && (v := d.attr(i, Dom->MODAL)) != nil && (m == 0 || int v > top))
+			(m, top) = (i, int v);
+	if(m == 0)
+		return a;
+	r := array[len a] of (int, int, int);
+	n := 0;
+	for(i = 0; i < len a; i++) {
+		for(p := a[i].t0; p > 0 && p != m; p = d.nodes[p].parent)
+			;
+		if(p == m)
+			r[n++] = a[i];
+	}
+	return r[0:n];
+}
+
 setsel(root: ref Box, d: ref Doc, l: list of (string, array of (int, int, int)))
 {
 	seltab = nil;
@@ -43648,6 +44064,8 @@ setsel(root: ref Box, d: ref Doc, l: list of (string, array of (int, int, int)))
 		(nm, a) := hd l;
 		l = tl l;
 		hlnames[k] = nm;
+		if(nm == "selection")
+			a = notinert(d, a);
 		selfind(root, d, a);
 		for(; selfound != nil; selfound = tl selfound) {
 			s := hd selfound;
@@ -44955,6 +45373,13 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 		return (0, nil, 0);	# what overflows a clipping box is not there to click (an sr-only heading's text)
 	if(mcs != nil && (mc := mcof(b)) != nil && mc.n > 1)
 		p = mcmap(mc, org, p);	# where the flow has what its column shows
+	if(b.orth != nil) {
+		# in its own frame, as it is painted turned (orthpaint)
+		t := unturn(clockwise(b.orth), b.orth, Point(org.x + b.bl + b.pl, org.y + b.bt + b.pt), Rect(p, p.add(Point(1, 1))));
+		(n, x) := hitctx(b.orth, Point(0, 0), noclip, t.min);
+		if(x != nil)
+			return (n, x, x != b.orth || isfloat(b) || ispositioned(b) || b.inl);
+	}
 	weak: ref Box;
 	wn := 0;
 	if(b.lines != nil) {

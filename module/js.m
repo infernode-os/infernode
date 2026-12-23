@@ -141,6 +141,9 @@ Js: module
 		# called with the lock held: element n's border boxes, an
 		# inline one's a line each, as box has them: x, y, width, height
 		rects:	ref fn(id, n: int): array of int;
+		# svg element n's bounding box in its own units, x, y, width
+		# and height; nil if it is not drawn
+		bbox:	ref fn(id, n: int): array of real;
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by

@@ -1485,6 +1485,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return "none";
 	"appearance" =>
+		if(st.base)
+			return "base-select";
 		if(st.appearance == 3)
 			return "menulist-button";
 		if(st.appearance)

@@ -33,6 +33,15 @@ Dom: module
 	# when it was opened, a number: the top layer's order
 	MODAL: con "\u0000modal";
 	FULLSCREEN: con "\u0000fullscreen";	# likewise, by requestFullscreen: it fills the view
+	# a select whose list its script or a click has dropped down (:open),
+	# likewise; and what style.b found of one: 1 its appearance is
+	# base-select, 2 its ::picker(select)'s is too
+	SELOPEN: con "\u0000select-open";
+	SELBASE: con "\u0000select-base";
+	# what a control's value, checked or selected was before a person or
+	# a script changed it, for the form's reset: this, then the
+	# attribute's name; the value is "=" and what it was, or empty
+	WAS: con "\u0000was-";
 	# an XML element's namespace where it is none the parser knows
 	XMLNS: con "\u0000xmlns";
 

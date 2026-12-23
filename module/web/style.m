@@ -520,6 +520,10 @@ Style: module
 		sbwidth:	int;	# scrollbar-width: 0 auto, 1 thin, 2 none
 		motion:	ref Motion;	# offset-path and what goes with it; nil for none of them
 		page:	string;	# page: the named page it is on; nil for auto
+		base:	int;	# a select's of appearance: base-select: 1, and 2 if its ::picker(select)'s is too; a picker's: 1
+		picker:	cyclic ref St;	# its ::picker(select)'s, nil if it shows none
+		pickicon:	cyclic ref St;	# a select's ::picker-icon's, an option's ::checkmark's
+		pickpse:	cyclic array of ref St;	# a picker's own ::before's, ::after's, ::first-letter's and ::first-line's; nil for none of them
 	};
 
 	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility
@@ -707,6 +711,7 @@ Style: module
 	counterrep:	fn(name: string, v: int): string;
 	markertext:	fn(name: string, v: int): string;
 	disclosure:	fn(name: string): int;	# whether the counter style is, or extends, a disclosure triangle
+	inbase:	fn(d: ref Dom->Doc, n: int): int;	# whether select n, or what is in one, is of appearance: base-select
 	usecounters:	fn(c: ref Counters);	# the page's, for those that follow (an instance of this module's own)
 	# a length (or number) as an attribute of an element st styles has
 	# it, in its own px; 0 for a percentage or what is none

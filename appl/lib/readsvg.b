@@ -1977,9 +1977,43 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 			parser.up();
 			return;
 		}
+		ov := attrs.get("overflow");
+		if((so := attrs.get("style")) != nil && (sv := extract_style_prop(so, "overflow")) != nil)
+			ov = sv;
+		saved := canvas.img;
+		clipr := saved.clipr;
+		layer: ref Image;
+		cp: list of ref Segment;
+		seen := 1;
+		r := saved.r;
+		if(trim(ov) != "visible" && trim(ov) != "auto") {
+			# what is outside it is not seen (SVG 2 §8.8)
+			(x0, y0) := (px(attrs.get("x"), 0.0), py(attrs.get("y"), 0.0));
+			(x1, y1) := (x0 + px(attrs.get("width"), vbw), y0 + py(attrs.get("height"), vbh));
+			cp = rectpath(x0, y0, x1, y1);
+			(nil, r, seen) = bounds(canvas, cp, xform, 0.0);
+			(ax, ay) := transform_point(xform, x0, y0);
+			(bx, by) := transform_point(xform, x1, y1);
+			if(xform.b == 0.0 && xform.d == 0.0 && whole(ax) && whole(ay) && whole(bx) && whole(by)) {
+				cr := Rect((int ax, int ay), (int bx, int by)).canon();
+				(cr, seen) = cr.clip(clipr);
+				if(seen)
+					saved.clipr = cr;
+			} else if(seen && (layer = display.newimage(r, Draw->RGBA32, 0, Draw->Transparent)) != nil)
+				canvas.img = layer;
+		}
 		parser.down();
-		render_children(parser, canvas, matrix_multiply(xform, nested_viewport(attrs)), style);
+		if(seen)
+			render_children(parser, canvas, matrix_multiply(xform, nested_viewport(attrs)), style);
+		else
+			skip_element(parser);
 		parser.up();
+		canvas.img = saved;
+		saved.clipr = clipr;
+		if(layer != nil && (mask := display.newimage(r, Draw->GREY8, 0, Draw->Black)) != nil) {
+			mask.fillpath(topath(cp, xform), ~0, display.white, (0, 0));
+			saved.draw(r, layer, mask, r.min);
+		}
 	"defs" =>
 		parser.down();
 		parse_defs(parser, canvas);
@@ -2020,6 +2054,13 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 			x := px(attrs.get("x"), 0.0);
 			y := py(attrs.get("y"), 0.0);
 			uxf := matrix_multiply(xform, ref Matrix(1.0, 0.0, x, 0.0, 1.0, y));
+			octx := context;
+			if(context == nil) {	# (SVG 2 §13.2: context-fill is the use's, in what it uses)
+				ub: array of real;
+				if(len (bbp := split_whitespace_comma(attrs.get("data-bbox"))) == 4)
+					ub = array[] of {real bbp[0], real bbp[1], real bbp[2], real bbp[3]};
+				context = ref Context(style, ub, xform);
+			}
 			refdepth++;
 			{
 				parser.goto(rf.mark);
@@ -2034,6 +2075,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 				;
 			}
 			refdepth--;
+			context = octx;
 			parser.goto(here);
 		}
 		parser.down();
@@ -3365,9 +3407,7 @@ marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Mat
 	saved := canvas.img;
 	layer: ref Image;
 	r := saved.r;
-	clip := ref Segment(SEG_MOVETO, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, mw, 0.0, 0.0, 0.0, 0.0, 0.0) ::
-		ref Segment(SEG_LINETO, mw, mh, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, 0.0, mh, 0.0, 0.0, 0.0, 0.0) ::
-		ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: nil;
+	clip := rectpath(0.0, 0.0, mw, mh);
 	seen := 1;
 	if(trim(ov) != "visible" && trim(ov) != "auto") {
 		(nil, r, seen) = bounds(canvas, clip, m, 0.0);
@@ -3394,6 +3434,19 @@ marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Mat
 		mask.fillpath(topath(clip, m), ~0, display.white, (0, 0));
 		saved.draw(r, layer, mask, r.min);
 	}
+}
+
+rectpath(x0, y0, x1, y1: real): list of ref Segment
+{
+	return ref Segment(SEG_MOVETO, x0, y0, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x1, y0, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_LINETO, x1, y1, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x0, y1, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: nil;
+}
+
+whole(v: real): int
+{
+	d := v - real int v;
+	return d < 0.01 && d > -0.01;
 }
 
 # refX or refY: a length, or a side or the middle of the viewBox
@@ -3834,7 +3887,7 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 				if(t < 0.0) t = 0.0;
 				if(t > 1.0) t = 1.0;
 			}
-			(cr, cg, cb, ca) := stopcolor(stops, t);
+			(cr, cg, cb, ca) := stopcolor(stops, t + 1e-9);	# (a colour half way between two goes one way, however the point was reached)
 			a := int (ca * opacity * 255.0);	# (int rounds)
 			if(a > 255) a = 255;
 			if(a < 0) a = 0;

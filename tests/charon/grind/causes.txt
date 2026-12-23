@@ -320,3 +320,41 @@ css/css-will-change/	bug: will-change's containing block and stacking context on
 css/cssom/adoptedstylesheets-adopt-	feature: a style element's sheet adopted (Chromium has it not either)
 css/motion/	bug: offset-path's interpolation, and shapes in a box with a transform
 css/printing/	feature: animations and transitions on paper
+html/dom/elements/global-attributes/lang-xmllang-01.html	bug: xml:lang written in an HTML document has no namespace, and says nothing of the language
+html/editing/editing-0/contenteditable/	feature: a caret in contenteditable (Charon edits form controls, not a page's elements)
+html/editing/the-hidden-attribute/hidden-until-found-	feature: hidden=until-found revealed by a fragment or find-in-page
+html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html	bug: a table's row cut between pages
+html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt.html	bug: an <input type=image> with no image, as an inline of its alt text
+html/rendering/replaced-elements/images/revoked-blob-print.html	bug: an image of a blob: URL revoked before the page is printed
+html/rendering/replaced-elements/the-select-element/select-adopted.html	bug: a select moved to another document
+html/rendering/widgets/input-checkbox-subpixel-paint-size.html	subpixel: a checkbox at fractions of a pixel is the same size everywhere
+html/semantics/embedded-content/media-elements/track/	feature: WebVTT cues
+html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
+html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html	feature: a PDF shown in a frame
+html/semantics/embedded-content/the-img-element/animated-	feature: animated images: a picture is its first frame
+html/semantics/embedded-content/the-img-element/document-adopt-base-url.html	bug: an image adopted by a document with another base URL
+html/semantics/embedded-content/the-img-element/image-loading-lazy-slow	bug: what a lazy image not yet come takes up
+html/semantics/embedded-content/the-img-element/responsive-image-select-print.html	bug: the image chosen again for paper, and a <source>'s width and height
+html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html	bug: sizes=auto of an image whose width changes
+html/semantics/embedded-content/the-img-element/svg-img-with-external-stylesheet.html	bug: an SVG image's own external style sheet, which an image does not fetch
+html/semantics/embedded-content/the-object-element/object-image-display-none-loading-for-print.html	bug: an object shown only on paper
+html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance.html	bug: a list box select with appearance: base-select
+html/semantics/forms/the-select-element/customizable-select/select-base-appearance-ordering.html	bug: appearance: base-select given to the picker before the select
+html/semantics/forms/the-select-element/customizable-select/select-popover-exit-animation.html	feature: transitions in time (a page's animations are drawn at one moment)
+html/semantics/interestfor/	feature: the interestfor attribute (Chromium's own, tentative)
+html/semantics/permission-element/	feature: <permission>, <geolocation>, <usermedia> and <install>, Chromium's own (tentative): a button whose look the browser vouches for asks for a device Charon gives no page
+html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html	feature: worklets
+svg/as-image/external-resource-inline-sheet.html	bug: a drawing's resource in another file that has a style sheet of its own
+svg/coordinate-systems/outer-svg-transform-attribute-00	subpixel: the antialiased edge of a turned drawing
+svg/embedded/image-embedding-nested-data-url-from-canvas	feature: a canvas's picture inside a data: URL inside a drawing
+svg/embedded/image-embedding-svg-nested-svg-in-foreignobject.html	bug: an svg in a foreignObject in an SVG image
+svg/embedded/image-preserveaspectratio-none-animated-viewbox.html	feature: SMIL animation of an SVG image's viewBox
+svg/extensibility/foreignObject/stacking-context.html	subpixel: 24 pixels at a foreignObject's edge
+svg/interact/use-instance-hover.html	feature: a <use>'s instances styled apart from what they copy
+svg/linking/reftests/use-descendant-combinator-003.html	feature: a <use>'s instances styled apart from what they copy
+svg/painting/reftests/marker-context-fill-transform.html	subpixel: one level of colour
+svg/painting/reftests/text-shadow-0	subpixel: the drawing is as Chromium's; the HTML text it is compared with is set at a fraction of a pixel there and a whole one here
+svg/struct/reftests/use-external-resource-nested-symbol.html	bug: a <use> of another file's symbol that uses another
+svg/struct/reftests/use-external-resource-with-revalidation.tentative.html	feature: a <use> of another file has a load event
+svg/styling/svg-filter-render-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
+svg/styling/use-element-	feature: a <use>'s instances styled apart from what they copy

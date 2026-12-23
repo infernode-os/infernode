@@ -842,6 +842,7 @@ action(a: string)
 		selwords = 1;
 		select();
 	"release" =>
+		sess.press(-1, -1);
 		case pressing {
 		Ppressed =>
 			pressing = Pnone;
@@ -878,6 +879,7 @@ action(a: string)
 				selpending = f;	# posted when the button comes up: a menu posted on the press goes with the release
 			else {
 				sess.byperson();
+				sess.press(x + scrollx, y + scroll);
 				report(sess.clickat(x + scrollx, y + scroll));
 				sess.approve(nil);
 			}

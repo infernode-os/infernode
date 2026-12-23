@@ -275,6 +275,8 @@ times(d: ref Doc, n: int, now: real, deep: int): (real, real, real)
 switched(d: ref Doc, n: int): int
 {
 	for(; n != 0; n = d.nodes[n].parent) {
+		if(d.nodes[n].kind == Dom->Element && !spoken(d, n))
+			return 0;	# (conditional-processing-01)
 		p := d.nodes[n].parent;
 		if(p == 0 || d.nodes[p].ns != Dom->SVG || d.nodes[p].name != "switch")
 			continue;

@@ -760,8 +760,8 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 	# the element of dir=auto whose direction it may give: its :dir()
 	# and that of what it holds (dir-selector-auto-direction-change-001)
 	for(a := p; a != 0 && d.nodes[a].kind == Element; a = d.nodes[a].parent)
-		if(d.hasattr(a, "dir")) {
-			if(isauto(d.attr(a, "dir")))
+		if(d.hasattr(a, "dir") || d.nodes[a].tag == Tbdi) {
+			if(d.nodes[a].tag == Tbdi || isauto(d.attr(a, "dir")))
 				changedfrom(d, a);
 			break;
 		}

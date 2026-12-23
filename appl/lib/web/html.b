@@ -69,7 +69,7 @@ Sdata, Srcdata, Srawtext, Sscript, Splaintext: con iota;
 # insertion modes (§13.2.4.1)
 Minitial, Mbeforehtml, Mbeforehead, Minhead, Minheadnoscript, Mafterhead,
 Minbody, Mtext, Mintable, Mintabletext, Mincaption, Mincolgroup,
-Mintablebody, Minrow, Mincell, Minselect, Minselectintable, Mintemplate,
+Mintablebody, Minrow, Mincell, Mintemplate,
 Mafterbody, Minframeset, Mafterframeset, Mafterafterbody,
 Mafterafterframeset: con iota;
 
@@ -502,12 +502,16 @@ charset(data: array of byte, transport: string): string
 		return "utf-16le";
 	if(transport != nil)
 		return canoncs(transport);
-	n := len data;
-	if(n > 1024)
-		n = 1024;
-	cs := prescan(string data[0:n]);
-	if(cs != nil)
-		return cs;
+	# the first kilobyte, and on to the head's end (after-1kb)
+	for(n := 1024;; n *= 4) {
+		if(n > len data)
+			n = len data;
+		(cs, done) := prescan(string data[0:n]);
+		if(cs != nil)
+			return cs;
+		if(done || n == len data)
+			break;
+	}
 	# Undeclared: §13.2.3.2 step 9 leaves the default to the locale and
 	# the implementation; browsers in a Western locale take
 	# windows-1252.  Valid UTF-8 is far too unlikely by chance to be
@@ -601,43 +605,119 @@ metalang(d: ref Doc): string
 	return nil;
 }
 
-# Find <meta charset=...> or <meta http-equiv=content-type content="...charset=...">.
-prescan(s: string): string
+# Find <meta charset=...> or <meta http-equiv=content-type
+# content="...charset=...">, as the tokenizer would see them: not in a
+# comment, a script, a style or a title (in-comment).  The second value
+# says whether there is no more to look at: past the first kilobyte
+# once something that is not of the head has come.
+prescan(s: string): (string, int)
 {
 	ls := lower(s);
-	for(i := 0; i < len ls; i++) {
-		if(ls[i] != '<' || i+5 >= len ls || ls[i+1:i+5] != "meta")
+	n := len ls;
+	past := 0;
+	for(i := 0; i < n; ) {
+		if(past && i >= 1024)
+			return (nil, 1);
+		if(ls[i] != '<') {
+			i++;
 			continue;
-		e := i;
-		while(e < len ls && ls[e] != '>')
-			e++;
-		tag := ls[i:e];
-		v := attrval(tag, "charset");
-		if(v == nil) {
-			c := attrval(tag, "content");
-			if(c != nil) {
-				for(k := 0; k+7 < len c; k++)
-					if(c[k:k+7] == "charset") {
-						v = trim(c[k+7:]);
-						if(len v > 0 && v[0] == '=')
-							v = trim(v[1:]);
-						break;
-					}
-			}
 		}
-		if(v != nil) {
-			for(k := 0; k < len v; k++)
-				if(v[k] == ';' || v[k] == '"' || v[k] == '\'' || v[k] == ' ') {
-					v = v[0:k];
-					break;
-				}
-			v = canoncs(v);
-			if(len v > 6 && v[0:6] == "utf-16")
-				v = "utf-8";	# a document that can be read as ASCII is not UTF-16
-			return v;
+		if(i + 4 <= n && ls[i:i+4] == "<!--") {
+			for(i += 4; i + 3 <= n && ls[i:i+3] != "-->"; i++)
+				;
+			i += 3;
+			continue;
+		}
+		j := i + 1;
+		end := 0;
+		if(j < n && ls[j] == '/') {
+			end = 1;
+			j++;
+		}
+		if(j >= n || ls[j] < 'a' || ls[j] > 'z') {
+			if(j < n && (ls[j] == '!' || ls[j] == '?' || end))
+				while(i < n && ls[i] != '>')
+					i++;
+			i++;
+			continue;
+		}
+		k := j;
+		while(k < n && !isspace(ls[k]) && ls[k] != '/' && ls[k] != '>')
+			k++;
+		name := ls[j:k];
+		e := k;	# the tag's end, over what its attributes quote
+		for(q := 0; e < n && (q != 0 || ls[e] != '>'); e++)
+			if(q != 0) {
+				if(ls[e] == q)
+					q = 0;
+			} else if((ls[e] == '"' || ls[e] == '\'') && ls[e-1] == '=')
+				q = ls[e];
+		tag := ls[i:e];
+		i = e + 1;
+		case name {
+		"script" or "style" or "title" or "textarea" or "xmp" or "iframe" or "noembed" or "noframes" =>
+			if(!end) {
+				close := "</" + name;
+				while(i + len close <= n && ls[i:i+len close] != close)
+					i++;
+				if(i + len close > n)
+					i = n;
+			}
+			if(name != "script" && name != "style" && name != "title")
+				past = 1;
+		"meta" =>
+			if(!end && e < n && (cs := metacs(tag)) != nil)
+				return (cs, 1);
+		"base" or "object" or "link" or "noscript" =>
+			;
+		"head" or "html" =>
+			past |= end;
+		* =>
+			past = 1;
 		}
 	}
-	return nil;
+	return (nil, 0);
+}
+
+# the encoding a <meta> declares; nil if none
+metacs(tag: string): string
+{
+	v := unref(attrval(tag, "charset"));
+	if(v == nil) {
+		c := unref(attrval(tag, "content"));
+		for(k := 0; k+7 < len c; k++)
+			if(c[k:k+7] == "charset") {
+				v = trim(c[k+7:]);
+				if(len v > 0 && v[0] == '=')
+					v = trim(v[1:]);
+				break;
+			}
+	}
+	if(v == nil)
+		return nil;
+	for(k := 0; k < len v; k++)
+		if(v[k] == ';' || v[k] == '"' || v[k] == '\'' || v[k] == ' ') {
+			v = v[0:k];
+			break;
+		}
+	v = canoncs(v);
+	if(len v > 6 && v[0:6] == "utf-16")
+		v = "utf-8";	# a document that can be read as ASCII is not UTF-16
+	return v;
+}
+
+# an attribute's value with its character references replaced (ncr)
+unref(v: string): string
+{
+	r := "";
+	for(i := 0; i < len v; )
+		if(v[i] == '&') {
+			(c, e) := charref(v, i, 1);
+			r += c;
+			i = e;
+		} else
+			r[len r] = v[i++];
+	return r;
 }
 
 attrval(tag, name: string): string
@@ -1333,7 +1413,7 @@ mksets()
 	thorough = mkset(list of {Tdd, Tdt, Tli, Toptgroup, Toption, Tp, Trb, Trp, Trt,
 		Trtc, Tcaption, Tcolgroup, Ttbody, Ttd, Ttfoot, Tth, Tthead, Ttr});
 	scopebase = mkset(list of {Tapplet, Tcaption, Thtml, Ttable, Ttd, Tth, Tmarquee,
-		Tobject, Ttemplate});
+		Tobject, Ttemplate, Tselect});
 	headings = mkset(list of {Th1, Th2, Th3, Th4, Th5, Th6});
 }
 
@@ -1385,7 +1465,7 @@ htmlip(p: ref P, n: int): int
 
 # ---- the stack of open elements ----
 
-Sdefault, Slist, Sbutton, Stable, Sselect: con iota;
+Sdefault, Slist, Sbutton, Stable: con iota;
 
 cur(p: ref P): int
 {
@@ -1453,8 +1533,6 @@ boundary(p: ref P, n, kind: int): int
 	case kind {
 	Stable =>
 		return t == Thtml || t == Ttable || t == Ttemplate;
-	Sselect =>
-		return t != Toptgroup && t != Toption;
 	}
 	if(nd.ns == HTML) {
 		if(int scopebase[t])
@@ -1840,18 +1918,6 @@ resetmode(p: ref P)
 	for(k := p.sp-1; k >= 0; k--) {
 		last := k == 0;
 		case htag(p, p.stack[k]) {
-		Tselect =>
-			for(a := k-1; a > 0; a--) {
-				at := htag(p, p.stack[a]);
-				if(at == Ttemplate)
-					break;
-				if(at == Ttable) {
-					p.mode = Minselectintable;
-					return;
-				}
-			}
-			p.mode = Minselect;
-			return;
 		Ttd or Tth =>
 			if(!last) {
 				p.mode = Mincell;
@@ -2031,8 +2097,6 @@ rules(p: ref P, t: ref Tok, mode: int)
 	Mintablebody => intablebody(p, t);
 	Minrow => inrow(p, t);
 	Mincell => incell(p, t);
-	Minselect => inselect(p, t);
-	Minselectintable => inselectintable(p, t);
 	Mintemplate => intemplate(p, t);
 	Mafterbody => afterbody(p, t);
 	Minframeset => inframeset(p, t);
@@ -2519,6 +2583,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 		p.framesetok = 0;
 	Tinput =>
+		if(inscope(p, Tselect, Sdefault))
+			popto(p, Tselect);
 		reconstruct(p);
 		n := insertelem(p, t);
 		pop(p);
@@ -2529,6 +2595,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 	Thr =>
 		closepinbutton(p);
+		if(inscope(p, Tselect, Sdefault))
+			genimplied(p, Tnone);
 		insertelem(p, t);
 		pop(p);
 		p.framesetok = 0;
@@ -2562,17 +2630,22 @@ bodystart(p: ref P, t: ref Tok)
 			insertelem(p, t);
 		}
 	Tselect =>
+		# (a select holds what markup says: there is no "in select"
+		# mode any more)
+		if(inscope(p, Tselect, Sdefault)) {
+			popto(p, Tselect);
+			return;
+		}
 		reconstruct(p);
 		insertelem(p, t);
 		p.framesetok = 0;
-		case p.mode {
-		Mintable or Mincaption or Mintablebody or Minrow or Mincell =>
-			p.mode = Minselectintable;
-		* =>
-			p.mode = Minselect;
-		}
 	Toptgroup or Toption =>
-		if(curtag(p) == Toption)
+		if(inscope(p, Tselect, Sdefault)) {
+			if(t.tag == Toption)
+				genimplied(p, Toptgroup);
+			else
+				genimplied(p, Tnone);
+		} else if(curtag(p) == Toption)
 			pop(p);
 		reconstruct(p);
 		insertelem(p, t);
@@ -2622,7 +2695,7 @@ bodyend(p: ref P, t: ref Tok)
 	Taddress or Tarticle or Taside or Tblockquote or Tbutton or Tcenter or
 	Tdetails or Tdialog or Tdir or Tdiv or Tdl or Tfieldset or Tfigcaption or
 	Tfigure or Tfooter or Theader or Thgroup or Tlisting or Tmain or Tmenu or
-	Tnav or Tol or Tpre or Tsearch or Tsection or Tsummary or Tul =>
+	Tnav or Tol or Tpre or Tsearch or Tsection or Tselect or Tsummary or Tul =>
 		if(!inscope(p, t.tag, Sdefault))
 			return;
 		genimplied(p, Tnone);
@@ -3012,95 +3085,6 @@ closecell(p: ref P)
 	}
 	clearafe(p);
 	p.mode = Minrow;
-}
-
-# §13.2.6.4.16
-inselect(p: ref P, t: ref Tok)
-{
-	case t.kind {
-	Kchars =>
-		insertchars(p, dropnul(t.data));
-	Kcomment =>
-		insertcomment(p, t.data, 0);
-	Kdoctype =>
-		;
-	Keof =>
-		inbody(p, t);
-	Kstart =>
-		case t.tag {
-		Thtml =>
-			inbody(p, t);
-		Toption =>
-			if(curtag(p) == Toption)
-				pop(p);
-			insertelem(p, t);
-		Toptgroup =>
-			if(curtag(p) == Toption)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-			insertelem(p, t);
-		Thr =>
-			if(curtag(p) == Toption)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-			insertelem(p, t);
-			pop(p);
-		Tselect =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-		Tinput or Tkeygen or Ttextarea =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-			dispatch(p, t);
-		Tscript or Ttemplate =>
-			inhead(p, t);
-		}
-	Kend =>
-		case t.tag {
-		Toptgroup =>
-			if(curtag(p) == Toption && p.sp > 1 && htag(p, p.stack[p.sp-2]) == Toptgroup)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-		Toption =>
-			if(curtag(p) == Toption)
-				pop(p);
-		Tselect =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-		Ttemplate =>
-			inhead(p, t);
-		}
-	}
-}
-
-# §13.2.6.4.17
-inselectintable(p: ref P, t: ref Tok)
-{
-	tags := list of {Tcaption, Ttable, Ttbody, Ttfoot, Tthead, Ttr, Ttd, Tth};
-	if(isstart(t, tags)) {
-		popto(p, Tselect);
-		resetmode(p);
-		dispatch(p, t);
-		return;
-	}
-	if(isend(t, tags)) {
-		if(!inscope(p, t.tag, Stable))
-			return;
-		popto(p, Tselect);
-		resetmode(p);
-		dispatch(p, t);
-		return;
-	}
-	inselect(p, t);
 }
 
 # §13.2.6.4.18

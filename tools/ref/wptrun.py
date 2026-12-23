@@ -246,7 +246,7 @@ def substitute(body, handler):
         if k in ('host', 'domains', 'hosts'):
             other = k == 'hosts' and a1 == 'alt' or a1 not in (None, '') or a2 not in (None, '')
             return OTHERHOST[0] if other else host
-        if k == 'ports' and a1 in ('http', 'ws') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
+        if k == 'ports' and a1 in ('http', 'ws', 'https', 'wss') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
             return str(PORTS[int(a2)])
         if k == 'GET' and a1 in get:
             return get[a1]
@@ -254,6 +254,7 @@ def substitute(body, handler):
             return str(uuid.uuid4())
         return m.group(0)
     t = body.decode('utf-8', 'surrogateescape')
+    t = t.replace('https://{{', 'http://{{')    # (nothing here speaks TLS)
     t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
     # (get-host-info.sub.js names the other host itself)
     t = t.replace("('www1.' + ORIGINAL_HOST)", "'" + OTHERHOST[0] + "'")

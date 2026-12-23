@@ -313,10 +313,10 @@ element(x: ref Parser): ref Parcel
 			# processing instructions that took attributes like this.
 			if (elemname == "xml-stylesheet") {
 				attrs := buildattrs(x);
-				balancedstring(x, "?>");
+				upto(x, "?>");
 				return ref Parcel.Stylesheet(attrs);
 			} else {
-				data := balancedstring(x, "?>");
+				data := upto(x, "?>");
 				return ref Parcel.Process(elemname, data);
 			}
 		}
@@ -326,14 +326,14 @@ element(x: ref Parser): ref Parcel
 		'-' =>
 			# <!-- comment -->
 			if(getc(x) == '-'){
-				balancedstring(x, "-->");
+				upto(x, "-->");
 				return nil;
 			}
 		'[' =>
 			# <![CDATA[...]]
 			s := xmlname(x);
 			if(s == "CDATA" && getc(x) == '['){
-				data := balancedstring(x, "]]>");
+				data := upto(x, "]]>");
 				return ref Parcel.Text(data, 0, 0);
 			}
 		* =>
@@ -608,26 +608,17 @@ translateentity(x: ref Parser, s: string, i: int): (string, int)
 	return (hv.s, j);
 }
 
-balancedstring(x: ref Parser, eos: string): string
+# what is before eos, which is passed over.  A quote in it is a
+# character like any other: a comment's apostrophe ("we're") was taken
+# for a string's beginning, and the rest of the document for its text
+upto(x: ref Parser, eos: string): string
 {
 	s := "";
-	instring := 0;
-	quote: int;
-
-	for (i := 0; i < len eos; i++)
-		s[len s] = ' ';
-
-	skipwhite(x);
-	while ((c := getc(x)) != Bufio->EOF) {
+	n := len eos;
+	while((c := getc(x)) != Bufio->EOF) {
 		s[len s] = c;
-		if (instring) {
-			if (c == quote)
-				instring = 0;
-		} else if (c == '\"' || c == '\'') {
-			quote = c;
-			instring = 1;
-		} else if (s[len s - len eos : len s] == eos)
-			return s[len eos : len s - len eos];
+		if(c == eos[n-1] && len s >= n && s[len s - n:] == eos)
+			return s[0:len s - n];
 	}
 	error(x, sys->sprint("unexpected end of file while looking for \"%s\"", eos));
 	return "";

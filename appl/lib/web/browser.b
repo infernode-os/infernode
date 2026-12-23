@@ -92,7 +92,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0));
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -1895,20 +1895,72 @@ Session.set(s: self ref Session, n: int, value: string): string
 	return err;
 }
 
+# change a control's state, which is kept as the attribute that gives
+# its first: what that was is kept for a reset
+wasmark(d: ref Doc, n: int, name: string)
+{
+	if(d.hasattr(n, Dom->WAS + name))
+		return;
+	v := "";
+	if(d.hasattr(n, name))
+		v = "=" + d.attr(n, name);
+	d.setattr(n, Dom->WAS + name, v);
+}
+
+setstate(d: ref Doc, n: int, name, v: string)
+{
+	wasmark(d, n, name);
+	d.setattr(n, name, v);
+}
+
+unsetstate(d: ref Doc, n: int, name: string)
+{
+	wasmark(d, n, name);
+	d.delattr(n, name);
+}
+
+# a form's controls as the page gave them (HTML �4.10.21.4)
+resetform(d: ref Doc, form: int)
+{
+	(forms, nil, nil) := formnumbers(d);
+	names := array[] of {"value", "checked"};
+	for(n := 1; n < d.n; n++) {
+		if(!iscontrol(d, n) || forms[n] != form)
+			continue;
+		for(k := 0; k < len names; k++)
+			unmark(d, n, names[k]);
+		if(d.nodes[n].tag == Dom->Tselect)
+			for(o := d.nodes[n].first; o != 0; o = nextin(d, o, n))
+				unmark(d, o, "selected");
+	}
+}
+
+unmark(d: ref Doc, n: int, name: string)
+{
+	if(d.nodes[n].kind != Dom->Element || !d.hasattr(n, Dom->WAS + name))
+		return;
+	v := d.attr(n, Dom->WAS + name);
+	if(v == "")
+		d.delattr(n, name);
+	else
+		d.setattr(n, name, v[1:]);
+	d.delattr(n, Dom->WAS + name);
+}
+
 setfield(d: ref Doc, n: int, value: string): string
 {
 	case kindof(d, n) {
 	"checkbox" =>
 		case lower(value) {
 		"" or "0" or "off" or "false" or "no" or "unchecked" =>
-			d.delattr(n, "checked");
+			unsetstate(d, n, "checked");
 		* =>
-			d.setattr(n, "checked", "");
+			setstate(d, n, "checked", "");
 		}
 	"radio" =>
 		case lower(value) {
 		"" or "0" or "off" or "false" or "no" or "unchecked" =>
-			d.delattr(n, "checked");
+			unsetstate(d, n, "checked");
 		* =>
 			# one of a group: the others in its form with its name go off
 			(forms, nil, nil) := formnumbers(d);
@@ -1916,8 +1968,8 @@ setfield(d: ref Doc, n: int, value: string): string
 			for(m := 1; m < d.n; m++)
 				if(m != n && iscontrol(d, m) && kindof(d, m) == "radio" &&
 				   forms[m] == forms[n] && name != "" && d.attr(m, "name") == name)
-					d.delattr(m, "checked");
-			d.setattr(n, "checked", "");
+					unsetstate(d, m, "checked");
+			setstate(d, n, "checked", "");
 		}
 	"select" =>
 		found := 0;
@@ -1928,10 +1980,10 @@ setfield(d: ref Doc, n: int, value: string): string
 			if(d.hasattr(o, "value"))
 				v = d.attr(o, "value");
 			if(v == value && !found) {
-				d.setattr(o, "selected", "");
+				setstate(d, o, "selected", "");
 				found = 1;
 			} else if(!d.hasattr(n, "multiple") || value == "")
-				d.delattr(o, "selected");
+				unsetstate(d, o, "selected");
 		}
 		# several may be chosen: no value is none of them
 		if(!found && !(value == "" && d.hasattr(n, "multiple")))
@@ -1945,7 +1997,7 @@ setfield(d: ref Doc, n: int, value: string): string
 	"submit" or "reset" or "button" or "image" =>
 		return "cannot set a " + kindof(d, n);
 	* =>
-		d.setattr(n, "value", value);
+		setstate(d, n, "value", value);
 	}
 	return nil;
 }
@@ -2805,6 +2857,65 @@ Session.hover(s: self ref Session, x, y: int)
 	}
 }
 
+Session.press(s: self ref Session, x, y: int)
+{
+	n := 0;
+	if(x >= 0 && y >= 0)
+		n = s.nodeat(x, y);
+	if(!trylock(s, 1000))
+		return;
+	pg := s.pg;
+	changed := 0;
+	if(pg != nil) {
+		{
+			d := pg.doc;
+			while(n > 0 && n < d.n && d.nodes[n].kind != Dom->Element)
+				n = d.nodes[n].parent;
+			changed = pg.press(n);
+			if(n > 0 && (m := baseselect(d, n)) != 0 && !d.hasattr(m, Dom->SELOPEN)) {
+				openselect(d, m);
+				s.pressed = m;	# (the click it becomes is not to close it)
+				changed = 1;
+			}
+			if(changed && realmof(s) == nil)
+				pg.update();
+		} exception e {
+		"*" =>
+			fault(s, "the pointer", e);
+		}
+	}
+	unlock(s);
+	if(changed)
+		event(s, "update");
+}
+
+# the select whose button n is in, its list the page's to style
+# (appearance: base-select, its ::picker(select)'s too); 0 for none
+baseselect(d: ref Doc, n: int): int
+{
+	o := 0;
+	for(m := n; m > 1; m = d.nodes[m].parent) {
+		nd := d.nodes[m];
+		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
+			continue;
+		if(nd.tag == Dom->Toption)
+			o = m;
+		if(nd.tag == Dom->Tselect) {
+			if(disabled(d, m) || (int d.attr(m, Dom->SELBASE) & 2) == 0)
+				return 0;
+			if(o != 0 && d.hasattr(m, Dom->SELOPEN))
+				return 0;	# (an option of its list; of one that is closed, what the button shows of it)
+			return m;
+		}
+	}
+	return 0;
+}
+
+openselect(d: ref Doc, m: int)
+{
+	d.setattr(m, Dom->SELOPEN, string ((1<<20) + d.gen));	# (over what scripts have opened)
+}
+
 Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 {
 	# a page's script may hold the lock for seconds: the window keeps
@@ -3294,13 +3405,19 @@ Session.click(s: self ref Session, n: int): string
 	d := pg.doc;
 	if(n <= 0 || n >= d.n)
 		return sys->sprint("no node %d", n);
+	# what a click outside it closes: what was open before the page's own
+	# handlers run, not what they open (checkmark-animation-002)
+	was: list of int;
+	for(o := 1; o < d.n; o++)
+		if(d.nodes[o].attrs != nil && (d.hasattr(o, Dom->SELOPEN) || d.hasattr(o, Dom->POPOPEN)))
+			was = o :: was;
 	if(realmof(s) != nil) {
 		reply := chan[1] of int;
 		(nil, br) := s.boxof(n);
 		if(ask(s, ref Event.Click(n, br.min.x, br.min.y, reply), reply) || s.pg != pg)
 			return nil;	# a handler prevented it, or went elsewhere
 	}
-	if(popovers(s, pg, n))
+	if(popovers(s, pg, n, was))
 		return nil;
 	lock(s);
 	us: list of string;
@@ -3351,8 +3468,10 @@ Session.click(s: self ref Session, n: int): string
 			# one of a list box's (one that drops down has no boxes for them)
 			for(sel := d.nodes[m].parent; sel > 0 && d.nodes[sel].tag != Dom->Tselect; sel = d.nodes[sel].parent)
 				;
-			if(sel <= 0 || disabled(d, sel) || disabled(d, m) || layout->listrows(d, sel) == 0)
+			if(sel <= 0 || disabled(d, sel) || disabled(d, m) || layout->listrows(d, sel) == 0 && !style->inbase(d, m))
 				return nil;
+			if(d.hasattr(sel, Dom->SELOPEN))
+				d.delattr(sel, Dom->SELOPEN);	# (its page's own list, as open: chosen from, it closes)
 			v := squash(d.textof(m));
 			if(d.hasattr(m, "value"))
 				v = d.attr(m, "value");
@@ -3375,7 +3494,14 @@ Session.click(s: self ref Session, n: int): string
 			"radio" =>
 				return s.set(m, "on");
 			"reset" =>
-				return nil;	# a reset would need the original values
+				if(forms[m] <= 0)
+					return nil;
+				lock(s);
+				resetform(d, forms[m]);
+				update(s, pg);
+				unlock(s);
+				event(s, "update");
+				return nil;
 			}
 			return nil;
 		Dom->Tsummary =>
@@ -3399,7 +3525,7 @@ Session.click(s: self ref Session, n: int): string
 # Popovers (HTML §6.12) without a script: a button with popovertarget
 # shows, hides or toggles the element it names; a click outside an open
 # auto popover closes it (light dismiss).  Whether the click was taken.
-popovers(s: ref Session, pg: ref Pg, n: int): int
+popovers(s: ref Session, pg: ref Pg, n: int, was: list of int): int
 {
 	d := pg.doc;
 	changed := 0;
@@ -3438,14 +3564,33 @@ popovers(s: ref Session, pg: ref Pg, n: int): int
 		}
 		invoked = t;
 	}
-	# light dismiss: open auto popovers the click is not inside
-	for(p := 1; p < d.n; p++) {
-		if(p == invoked || !d.hasattr(p, Dom->POPOPEN) || lower(d.attr(p, "popover")) == "manual")
+	pressed := s.pressed;
+	s.pressed = 0;
+	if(pressed != 0 && inside(d, n, pressed))
+		invoked = pressed;
+	if(!invoked && (m = baseselect(d, n)) != 0) {
+		if(m != pressed) {
+			if(d.hasattr(m, Dom->SELOPEN))
+				d.delattr(m, Dom->SELOPEN);
+			else
+				openselect(d, m);
+			changed = 1;
+		}
+		invoked = m;
+	}
+	# light dismiss: open auto popovers, and selects' lists, the click is not inside
+	for(; was != nil; was = tl was) {
+		p := hd was;
+		if(p == invoked || inside(d, n, p))
 			continue;
-		if(inside(d, n, p))
-			continue;
-		d.delattr(p, Dom->POPOPEN);
-		changed = 1;
+		if(d.hasattr(p, Dom->SELOPEN)) {
+			d.delattr(p, Dom->SELOPEN);
+			changed = 1;
+		}
+		if(d.hasattr(p, Dom->POPOPEN) && lower(d.attr(p, "popover")) != "manual") {
+			d.delattr(p, Dom->POPOPEN);
+			changed = 1;
+		}
 	}
 	if(changed) {
 		lock(s);
@@ -3808,7 +3953,7 @@ hasscripts(d: ref Doc): int
 		nd := d.nodes[n];
 		if(nd.kind != Dom->Element)
 			continue;
-		if(nd.tag == Dom->Tscript && nd.ns == Dom->HTML)
+		if(nd.tag == Dom->Tscript && nd.ns == Dom->HTML || nd.name == "script" && nd.ns == Dom->SVG)
 			return 1;
 		for(l := nd.attrs; l != nil; l = tl l)
 			if(len (hd l).t0 > 2 && (hd l).t0[0:2] == "on")
@@ -3893,7 +4038,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, jsshared, r.shadow);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, jsshared, r.shadow);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -3928,7 +4073,11 @@ memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 {
 	buf := array[2048] of byte;
 	for(;;) {
-		sys->sleep(Memevery);
+		# (a third of a heap of 256 MB can go in 100 ms)
+		if(sh.lowmem > 0)
+			sys->sleep(Memevery / 5);
+		else
+			sys->sleep(Memevery);
 		n := sys->pread(fd, buf, len buf, big 0);
 		if(n <= 0)
 			continue;
@@ -4736,6 +4885,15 @@ hnodeat(id, x, y: int): int
 	return n;
 }
 
+hbbox(id, n: int): array of real
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return nil;
+	laidout(r);
+	return r.pg.svgbox(n);
+}
+
 hrects(id, n: int): array of int
 {
 	r := realmbyid(id);
@@ -4910,6 +5068,9 @@ hcomputed(id, n: int, prop: string): string
 			"first-letter" =>	a = c.firstletter;
 			"first-line" =>	a = c.firstline;
 			"placeholder" =>	a = c.placeholder;
+			"backdrop" =>
+				if(n < len c.st && c.st[n] != nil)
+					st = c.st[n].backdrop;
 			* =>
 				if(which == "selection" || which == "target-text" || prefix(which, "highlight("))
 					a = c.st;

@@ -3,7 +3,7 @@
 # page-fuzz - grind Charon's engine with pages made to break it.
 #
 #	page-fuzz [-n pages] [-s seed] [-j jobs] [-b batch] [-i | -m modes]
-#		[-a] [-N] [-t ms] [-T secs] [-k]
+#		[-a] [-N] [-t ms] [-T secs] [-k] [-P heap,main,image]
 #	page-fuzz -x CASEDIR [-i | -m modes] [-a] [-N]	# run one page again
 #	page-fuzz -r CASEDIR [-i | -m modes] [-a] [-N]	# cut it down
 #
@@ -36,6 +36,8 @@
 #	-a	tools/sanemu's emulator (AddressSanitizer, UBSan; build it
 #		first: tools/sanemu build)
 #	-N	scripts off
+#	-P	the emulator's pools, as 1024m,1024m,16m: a small image pool is a
+#		small board's, where images are refused (1024m each)
 #	-t	ms a page may take (75000: past Charon's 30 s for a script, with
 #		room for a machine running several at once)
 #	-T	seconds to run, pages or not (no limit)
@@ -54,6 +56,8 @@ ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath
 WORK = os.path.join(ROOT, 'tmp', 'page-fuzz')
 CASES = os.path.join(WORK, 'cases')
 FINDINGS = os.path.join(WORK, 'findings')
+
+POOLS = ['-pheap=1024m', '-pmain=1024m', '-pimage=1024m']	# -P sets them
 
 def emupath(asan):
 	if asan:
@@ -852,7 +856,7 @@ def slower(mode):
 def runlist(listfile, mode, asan, noscripts, limit, total):
 	"""run emu on a list; yield (event, id, result) as pages finish"""
 	emu = emupath(asan)
-	args = [emu, '-D', '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
+	args = [emu, '-D', '-E', '-' + mode, *POOLS, '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
 	if noscripts:
 		args.append('-n')
 	args.append('/' + os.path.relpath(listfile, ROOT))
@@ -1505,9 +1509,12 @@ def main():
 	ap.add_argument('-x', default=None)
 	ap.add_argument('-r', default=None)
 	ap.add_argument('-R', type=int, default=0, help='with -x: run the case this many times, in -j emulators at once, until it fails')
+	ap.add_argument('-P', default='', help='the heap, main and image pools, as 1024m,1024m,16m: small ones are a board\'s, and refusals')
 	ap.add_argument('-S', default='', help='print this file (a console, an emu -E log) with its stacks as source lines, and stop')
 	ap.add_argument('-g', type=int, default=None, help='make the page of this seed in tmp/page-fuzz/cases/g<seed> and stop')
 	args = ap.parse_args()
+	if args.P:
+		POOLS[:] = ['-p%s=%s' % x for x in zip(('heap', 'main', 'image'), args.P.split(','))]
 	modes = ['c0'] if args.i else (args.m.split(',') if args.m else ['c1'])
 	if not os.path.exists(os.path.join(ROOT, 'dis', 'tests', 'charon_fuzz.dis')):
 		print('page-fuzz: build the tests first: (cd tests; mk install)', file=sys.stderr)

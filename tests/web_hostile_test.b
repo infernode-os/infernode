@@ -368,6 +368,30 @@ testSvgArcNaN(t: ref T)
 	t.assert(ms < 2000, sys->sprint("three paths took %d ms", ms));
 }
 
+# A large inline SVG (one is drawn at up to 4096 by 4096), its picture
+# taken as the image it was drawn in: it went to four arrays of bytes
+# and back a pixel at a time (page-fuzz 3000153, of the largest: 6
+# minutes under the emulated ARM board)
+testSvgHuge(t: ref T)
+{
+	writefile(t, "big.html", "<body style='margin: 0'><svg xmlns='http://www.w3.org/2000/svg' style='display: block; width: 2400px; height: 2000px' viewBox='0 0 2400 2000'>" +
+		"<rect x='10' y='10' width='2300' height='1900' fill='rgb(255,0,0)'/><rect x='50' y='50' width='50' height='50' fill='rgb(0,0,255)' fill-opacity='.5'/></svg>");
+	t0 := sys->millisec();
+	(p, err) := page->open("file://" + DIR + "/big.html", 200, 200);
+	if(p == nil)
+		t.fatal("big.html: " + err);
+	img := display.newimage(Rect((0, 0), (200, 200)), Draw->XRGB32, 0, Draw->White);
+	p.paint(img, Point(0, 0));
+	p.close();
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("big.html %d ms", ms));
+	t.assert(ms < 1500, sys->sprint("an SVG of 2400 by 2000 took %d ms", ms));
+	t.assertseq(pixel(img, (5, 5)), "ffffff", "where nothing is drawn, the page");
+	t.assertseq(pixel(img, (150, 150)), "ff0000", "the red square");
+	mix := pixel(img, (75, 75));
+	t.assert(mix == "80007f" || mix == "7f0080" || mix == "7f007f" || mix == "800080", "half blue over red is " + mix);
+}
+
 # A word of 20000 letters under word-break: break-word, cut into lines:
 # each cut measured the whole rest of the word again, so the time went
 # as the square of its length (6000 letters held a fuzzed page past its
@@ -886,6 +910,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("NestedPositioned", testNestedPositioned);
 	run("HasSiblings", testHasSiblings);
 	run("EmptyFunctions", testEmptyFunctions);
+	run("SvgHuge", testSvgHuge);
 	run("TurnedHuge", testTurnedHuge);
 	run("TurnedImage", testTurnedImage);
 	run("FileNotPage", testFileNotPage);

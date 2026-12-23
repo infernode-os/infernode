@@ -26004,6 +26004,16 @@ colorimg(c: int): ref Image
 		pc = (r << 24) | (g << 16) | (b << 8) | a;
 	}
 	img := display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, pc);
+	if(img == nil) {
+		# no memory for it now: nil was kept as the colour's image for
+		# good, and what was drawn in it black ever after.  The
+		# display's own nearest it does until there is
+		if(a < 128)
+			return display.transparent;
+		if(((c >> 24) & 255) * 3 + ((c >> 16) & 255) * 6 + ((c >> 8) & 255) < 1280)
+			return display.black;
+		return display.white;
+	}
 	colors[h] = (c, img) :: colors[h];
 	return img;
 }

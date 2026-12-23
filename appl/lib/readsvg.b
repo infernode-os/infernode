@@ -1,4 +1,4 @@
-implement RImagefile;
+implement RImagefile, Svgimage;
 
 #
 # SVG image rasterizer for Inferno
@@ -217,12 +217,38 @@ readarray(fd: ref Iobuf): (array of ref Rawimage, string)
 
 readarray1(fd: ref Iobuf): (array of ref Rawimage, string)
 {
-	if(xml == nil)
-		return (nil, "SVG: cannot load XML parser");
 	if(display == nil)
 		display = Display.allocate(nil);
 	if(display == nil)
 		return (nil, sys->sprint("SVG: cannot open the draw device: %r"));
+	(canvas, err) := drawn(fd);
+	if(canvas == nil)
+		return (nil, err);
+
+	# Convert canvas to Rawimage
+	raw := canvas_to_rawimage(canvas);
+	a := array[1] of { raw };
+	return (a, "");
+}
+
+image(fd: ref Iobuf, d: ref Display): (ref Image, string)
+{
+	display = d;
+	{
+		(canvas, err) := drawn(fd);
+		if(canvas == nil)
+			return (nil, err);
+		return (canvas.img, nil);
+	} exception e {
+	"*" =>
+		return (nil, "SVG: " + e);
+	}
+}
+
+drawn(fd: ref Iobuf): (ref Canvas, string)
+{
+	if(xml == nil)
+		return (nil, "SVG: cannot load XML parser");
 
 	# Parse SVG XML
 	(parser, perr) := xml->fopen(fd, "svg", nil, nil);
@@ -235,11 +261,7 @@ readarray1(fd: ref Iobuf): (array of ref Rawimage, string)
 		return (nil, svgerr);
 	if(canvas.img == nil)
 		return (nil, sys->sprint("SVG: cannot make a %dx%d image: %r", canvas.width, canvas.height));
-
-	# Convert canvas to Rawimage
-	raw := canvas_to_rawimage(canvas);
-	a := array[1] of { raw };
-	return (a, "");
+	return (canvas, nil);
 }
 
 # Parse the SVG document
@@ -257,6 +279,8 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 		Tag =>
 			if(t.name == "svg") {
 				canvas = new_canvas(t.attrs);
+				if(canvas.img == nil)
+					return (canvas, "");	# no memory for it: drawn says so
 				rules = nil;
 				nrules = 0;
 				m0 := parser.mark();
@@ -305,7 +329,7 @@ new_canvas(attrs: Attributes): ref Canvas
 		bg := extract_style_prop(rs, "background-color");
 		if(bg == nil)
 			bg = extract_style_prop(rs, "background");
-		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil)
+		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil && c.img != nil)
 			c.img.draw(c.img.r, bsrc, nil, (0, 0));
 	}
 

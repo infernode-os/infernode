@@ -2852,8 +2852,10 @@ svgdims(b: ref Box, data: array of byte, obj: int)
 # most of them a few icons again and again.
 Nsvgbucket: con 251;
 Maxsvgcache: con 1024;
+Maxsvgpix: con 8*1024*1024;	# held in a cache at once, 32 MB; a larger one is not kept
 svgcache: array of list of (string, ref Image);
 nsvgcache := 0;
+svgpix := 0;
 
 # the document, and its generation, the inline svgs were last drawn for
 svgdoc: ref Dom->Doc;
@@ -2867,13 +2869,20 @@ svgdrawn(markup: string): ref Image
 	h = (h & 16r7FFFFFFF) % Nsvgbucket;
 	if(svgcache == nil || nsvgcache >= Maxsvgcache) {
 		svgcache = array[Nsvgbucket] of list of (string, ref Image);
-		nsvgcache = 0;
+		nsvgcache = svgpix = 0;
 	}
 	for(l := svgcache[h]; l != nil; l = tl l)
 		if((hd l).t0 == markup)
 			return (hd l).t1;
 	img := decodeimage(array of byte markup, "image/svg+xml", nil);
-	if(img != nil) {
+	# (by size too: a few drawn as large as can be were most of a
+	# board's image memory, kept for good)
+	if(img != nil && (n := img.r.dx() * img.r.dy()) <= Maxsvgpix) {
+		if(svgpix + n > Maxsvgpix) {
+			svgcache = array[Nsvgbucket] of list of (string, ref Image);
+			nsvgcache = svgpix = 0;
+		}
+		svgpix += n;
 		svgcache[h] = (markup, img) :: svgcache[h];
 		nsvgcache++;
 	}
@@ -2926,7 +2935,13 @@ svgsized(pic: ref Pic, w, h: int): ref Image
 	# newest first, the oldest let go
 	keep: list of ref Sized;
 	n := 1;
+	pix := img.r.dx() * img.r.dy();
+	if(pix > Maxsvgpix)
+		return img;
 	for(l = sized; l != nil && n < Nsized; l = tl l) {
+		pix += (hd l).img.r.dx() * (hd l).img.r.dy();
+		if(pix > Maxsvgpix)
+			break;
 		keep = hd l :: keep;
 		n++;
 	}
@@ -3398,6 +3413,15 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 	fmt := imgload->format(data[0:n], hint);
 	if(fmt == nil)
 		return nil;
+	# an SVG is drawn as an image: taken as that, not as bytes made an
+	# image again a pixel at a time (one of 4096 by 4096 was seconds of
+	# a PC's time and minutes of a board's).  An instance each, as
+	# reader gives: what it is drawing is in its globals
+	if(fmt == "svg" && (sd := load Svgimage Svgimage->PATH) != nil) {
+		sd->init(bufio);
+		(img, nil) := sd->image(bufio->aopen(data), display);
+		return img;
+	}
 	(rd, nil) := imgload->reader(fmt);
 	if(rd == nil || imageremap == nil) {
 		(img, nil) := imgload->readimagedata(data, hint);	# formats it reads itself (PPM)

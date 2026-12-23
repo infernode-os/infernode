@@ -336,6 +336,13 @@ What broke, 2026-12-23 (4 cores, `emu -c1`), and what was done:
 | conversations, one after another | the heap: a closed session was only marked, its text and log kept (2.5 MB a minute under the soak, 30K a conversation) | level at 3.2 MB |
 | one conversation, message after message | 750: 150 ms each; 66K crossed for each 1K answer | about 10K |
 
+| a tool call cancelled as it begins | it ran all the same, 60 of 60, and its answer could go to the next call of its 9P tag (one odd error in 15,000 requests of a soak) | not run, 0 of 60 (`tools9p_call_test.sh`) |
+| an hour of random work (`soak`: 1446 rounds, 34,592 requests, the link cut 44 times) | | no answer wrong, nothing growing (the 2.6K a round first seen was the rig's own shell variables) |
+
+What several machines with real models are good for, and what that says of
+the design, is in [docs/AGENT-LAB.md](../../docs/AGENT-LAB.md)
+(`agentlab.py`).
+
 With real models (`agentcampaign.py claude`, both ends):
 
 - `sealed` is `lent` with certificates and a tap: the same answers,

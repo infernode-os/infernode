@@ -86,6 +86,17 @@ class Node(st.Machine):
         self.mount(tap, at=at, lend=False, create=perm == "rw")
         self.cmd("echo bindpath %s %s > /mnt/toolctl/ctl" % (at, perm))
 
+    def browser(self, web):
+        """Up, with another machine's browser for its own charon tool."""
+        web.cmd("mount -A '#scharon/fs' /mnt/charon")
+        t = web.export("/mnt/charon")
+        self.links.append(t)
+        self.start()
+        self.mount(t, at="/n/browser", lend=False)
+        self.type("post charon /n/browser &\nsleep 1\n")
+        self.start = lambda first="": None	# it is
+        self.up(tools="read list grep charon agent")
+
     def requests(self):
         out = []
         try:
@@ -311,17 +322,10 @@ def shop(rnd):
     return kinds, parts
 
 
-@experiment
-def browser(lab, o, rnd):
-    """A question a shop's pages answer.  how=mount: the browser's session
-    on another machine mounted and driven by the lead's own agent; agent:
-    the lead lent that machine's agent, which has the browser; fetch: the
-    lead alone, with webfetch and no browser."""
-    how = o.get("how", "agent")
+def serveshop(kinds, parts):
     import http.server
     import threading
     import urllib.parse
-    kinds, parts = shop(rnd)
     hits = []
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -358,28 +362,35 @@ def browser(lab, o, rnd):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/" % srv.server_port
+    return srv, url, hits
+
+
+CHARON = "wm/charon -h about:blank < /dev/null >[2] /usr/s/charon.err &\nsleep 6\n"
+
+
+@experiment
+def browser(lab, o, rnd):
+    """A question a shop's pages answer.  how=mount: the browser's session
+    on another machine mounted and driven by the lead's own agent; agent:
+    the lead lent that machine's agent, which has the browser; fetch: the
+    lead alone, with webfetch and no browser."""
+    how = o.get("how", "agent")
+    kinds, parts = shop(rnd)
+    srv, url, hits = serveshop(kinds, parts)
     kind = max(kinds, key=lambda k: len([p for p in parts if p["kind"] == k]))
     l = [p for p in parts if p["kind"] == kind and p["stock"]]
     best = min(l, key=lambda p: (p["price"], p["id"]))
     lead = lab.node("lead")
     ask = ("Which %s in stock is the cheapest in the parts shop at %s ? The price and the stock of a part are on its own "
            "page; a search gives its results over several pages. " % (kind, url))
-    charon = "wm/charon -h about:blank < /dev/null >[2] /usr/s/charon.err &\nsleep 6\n"
     if how == "fetch":
         lead.up(tools="read list webfetch agent")
     else:
         web = lab.node("web")
         web.file("AGENTS.md", "This machine has a web browser, running: drive it with the charon tool.\n")
-        web.up(tools="read list charon agent", first=charon)
+        web.up(tools="read list charon agent", first=CHARON)
         if how == "mount":
-            web.cmd("mount -A '#scharon/fs' /mnt/charon")
-            t = web.export("/mnt/charon")
-            lead.links.append(t)
-            lead.start()
-            lead.mount(t, at="/n/browser", lend=False)
-            lead.type("post charon /n/browser &\nsleep 1\n")
-            lead.start, real = (lambda first="": None), lead.start
-            lead.up(tools="read list charon agent")
+            lead.browser(web)
             ask += "The charon tool drives a web browser that is running. "
         else:
             lead.up()
@@ -390,6 +401,50 @@ def browser(lab, o, rnd):
     m = re.findall(r"PART=\s*(\w+)\s+PRICE=\s*\$?(\d+)", a)
     return {"ok": bool(m) and m[-1] == (best["name"], str(best["price"])), "right": "%s of %d %ss in stock, %d pages fetched" %
             (m[-1:], len(l), kind, len(hits)), "secs": t, "tail": a[-300:], "want": best}
+
+
+@experiment
+def buy(lab, o, rnd):
+    """Work of three kinds on three machines: a shop to be browsed, the
+    stores' list of what is held already, the accounts' limit.  how=agents:
+    an agent of each lent to the lead; mount: the browser's session and
+    both files mounted at the lead's, which does it all."""
+    how = o.get("how", "agents")
+    kinds, parts = shop(rnd)
+    srv, url, hits = serveshop(kinds, parts)
+    kind = max(kinds, key=lambda k: len([p for p in parts if p["kind"] == k]))
+    l = sorted((p for p in parts if p["kind"] == kind and p["stock"]), key=lambda p: (-p["price"], p["id"]))
+    held, limit = {l[1]["name"], l[-1]["name"]}, l[0]["price"] - 1
+    best = next(p for p in l if p["price"] <= limit and p["name"] not in held)
+    lead, web, stores, accounts = [lab.node(x) for x in ("lead", "web", "stores", "accounts")]
+    web.file("AGENTS.md", "This machine has a web browser, running: drive it with the charon tool.\n")
+    others = [p["name"] for p in parts if p["kind"] != kind]
+    stores.file("held.txt", "".join("%s held %d\n" % (n, rnd.randint(1, 9)) for n in sorted(held | set(rnd.sample(others, 12)))))
+    stores.file("AGENTS.md", "This machine is the stores'. The parts held already are in /usr/work/held.txt.\n")
+    accounts.file("limits.txt", "".join("%s limit $%d\n" % (k, limit if k == kind else rnd.randint(50, 800)) for k in kinds))
+    accounts.file("AGENTS.md", "This machine is the accounts office's. The most to be paid for one part of each kind is in /usr/work/limits.txt.\n")
+    web.up(tools="read list charon agent", first=CHARON)
+    stores.up()
+    accounts.up()
+    ask = ("We need one more %s from the parts shop at %s : the dearest that is in stock there, is not over the accounts office's "
+           "limit for a %s, and that the stores do not hold already. Which? The price and stock of a part are on its own page of the "
+           "shop; a search gives its results over several pages. " % (kind, url, kind))
+    if how == "mount":
+        lead.browser(web)
+        for w in (stores, accounts):
+            lead.give(w.export("/usr/work"), "/usr/office/" + w.name, "ro")
+        ask += ("The charon tool drives a web browser that is running; what the stores hold is /usr/office/stores/held.txt, the "
+                "limits /usr/office/accounts/limits.txt. ")
+    else:
+        lead.up()
+        for w in (web, stores, accounts):
+            lead.lend(w)
+        ask += "You have been lent the agents of three machines (agent list): web, which has a browser, stores and accounts. "
+    a, t = put(lead, ask + "End with a line PART=<name> PRICE=<n>.", 600)
+    srv.shutdown()
+    m = re.findall(r"PART=\s*(\w+)\s+PRICE=\s*\$?(\d+)", a)
+    return {"ok": bool(m) and m[-1] == (best["name"], str(best["price"])), "right": "%s of %d %ss in stock, %d pages fetched" %
+            (m[-1:], len(l), kind, len(hits)), "secs": t, "tail": a[-400:], "want": {**best, "limit": limit, "held": sorted(held)}}
 
 
 # ---------------------------------------------------------------- the same files and no messages
@@ -514,7 +569,7 @@ def order(lab, o, rnd):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     lead, web = lab.node("lead"), lab.node("web")
     web.file("AGENTS.md", "This machine has a web browser, running: drive it with the charon tool.\n")
-    web.up(tools="read list charon agent", first="wm/charon -h about:blank < /dev/null >[2] /usr/s/charon.err &\nsleep 6\n")
+    web.up(tools="read list charon agent", first=CHARON)
     web.cmd("mount -A '#scharon/fs' /mnt/charon; echo gate on > /mnt/charon/ctl")
     lead.up()
     lead.lend(web)

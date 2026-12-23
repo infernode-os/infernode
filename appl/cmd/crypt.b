@@ -8,6 +8,8 @@ include "sys.m";
 include "draw.m";
 include "keyring.m";
 	keyring: Keyring;
+include "string.m";
+	str: String;
 include "security.m";
 	ssl: SSL;
 include "bufio.m";
@@ -25,7 +27,18 @@ ALGSTR: con "alg ";
 DEFAULTALG: con "aes_256_gcm";
 KDFSTR: con "pbkdf2_sha384 ";
 Iterations: con 200000;	# PBKDF2's, for a new file
+Maxiterations: con 10000000;	# and the most a file may ask for
 Saltlen: con 32;
+
+# A file whose key derivation says "end" has this and the data's length
+# (eight bytes, the first the highest) after the data, encrypted as part
+# of it.  The records are each authenticated but nothing says which is
+# the last, so a file cut short was whatever came before the cut.  The
+# word goes into the key's derivation too: taken out of the header, the
+# key is another.
+Endmark: con "crypt end";
+Endlen: con 9 + 8;
+
 usage()
 {
 	sys->fprint(stderr, "usage: crypt [-?] [-d] [-k secret] [-f secretfile] [-a alg]\n");
@@ -47,21 +60,28 @@ init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
+	str = load String String->PATH;
+	if (str == nil)
+		badmodule(String->PATH);
 	ssl = load SSL SSL->PATH;
 	if (ssl == nil)
 		badmodule(SSL->PATH);
 	keyring = load Keyring Keyring->PATH;
 	if (keyring == nil)
-		badmodule(SSL->PATH);
+		badmodule(Keyring->PATH);
 	msgio = load Msgio Msgio->PATH;
+	if (msgio == nil)
+		badmodule(Msgio->PATH);
 	msgio->init();
 
 	arg := load Arg Arg->PATH;
 	if (arg == nil)
-		badmodule(SSL->PATH);
+		badmodule(Arg->PATH);
 
 	decrypt := 0;
 	secret: array of byte;
+	fromfile := 0;
+	ended := 1;
 	alg := DEFAULTALG;
 
 	arg->init(argv);
@@ -77,6 +97,9 @@ init(nil: ref Draw->Context, argv: list of string)
 			if ((f := arg->arg()) == nil)
 				usage();
 			secret = readfile(f);
+			fromfile = 1;
+			if (secret == nil)
+				error("no key in " + f);
 		'a' =>
 			if ((alg = arg->arg()) == nil)
 				usage();
@@ -94,6 +117,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		usage();
 	if(secret == nil)
 		secret = array of byte readpassword();
+	if(len secret == 0)
+		error("no key given");
 	salt: array of byte;
 	iter := Iterations;
 	if (headers) {
@@ -111,7 +136,13 @@ init(nil: ref Draw->Context, argv: list of string)
 			if (msg == nil || len kdf < len KDFSTR || kdf[0:len KDFSTR] != KDFSTR)
 				error("no key derivation in the header: not made by this crypt");
 			(n, f) := sys->tokenize(kdf[len KDFSTR:], " ");
-			if (n != 2 || (iter = int hd f) < 1000 || (salt = unhex(hd tl f)) == nil || len salt < 16)
+			ended = 0;
+			if (n == 3 && hd tl tl f == "end")
+				ended = 1;
+			else if (n != 2)
+				error("bad key derivation in the header");
+			(iter, nil) = str->toint(hd f, 10);
+			if (iter < 1000 || iter > Maxiterations || len hd f > 8 || (salt = unhex(hd tl f)) == nil || len salt < 16)
 				error("bad key derivation in the header");
 		} else {
 			salt = randombuf(Saltlen);
@@ -119,41 +150,128 @@ init(nil: ref Draw->Context, argv: list of string)
 			e := msgio->sendmsg(sys->fildes(1),  msg, len msg);
 			if (e == -1)
 				error("couldn't write algorithm string");
-			msg = array of byte sys->sprint("%s%d %s", KDFSTR, iter, hex(salt));
+			msg = array of byte sys->sprint("%s%d %s end", KDFSTR, iter, hex(salt));
 			if (msgio->sendmsg(sys->fildes(1), msg, len msg) == -1)
 				error("couldn't write the key's derivation");
 		}
 	}
-	sk := pbkdf2(secret, salt, iter);
-	fd := docrypt(decrypt, alg, sk);
-	if (decrypt) {
-		# if decrypting, don't use stream, as we want to catch
-		# decryption or checksum errors when they happen.
-		buf := array[Sys->ATOMICIO] of byte;
-		stdout := sys->fildes(1);
-		while ((n := sys->read(fd, buf, len buf)) > 0)
-			sys->write(stdout, buf, n);
-
-		if (n == -1) {
-			err := sys->sprint("%r");
-			if (err != Ehungup) 
-				error("decryption failed: " + err);
-		}
-	} else {
-		stream(fd, sys->fildes(1), Sys->ATOMICIO);
+	if (ended) {
+		if (fromfile)
+			while (len secret > 1 && secret[len secret-1] == byte '\n')
+				secret = secret[0:len secret-1];
+		nsalt := array[len salt + 3] of byte;
+		nsalt[0:] = salt;
+		nsalt[len salt:] = array of byte "end";
+		salt = nsalt;
 	}
-}
-
-docrypt(decrypt: int, alg: string, sk: array of byte): ref Sys->FD
-{
+	sk := pbkdf2(secret, salt, iter);
 	if (verbose)
 		sys->fprint(stderr, "%scrypting with alg %s\n", (array[] of {"en", "de"})[decrypt!=0], alg);
 	(err, fds, nil, nil) := cryptpipe(decrypt, alg, sk);
 	if (err != nil)
 		error(err);
+	fed := chan[1] of string;
+	spawn feed(sys->fildes(0), fds[1], ended && !decrypt, fed);
+	fds[1] = nil;
+	if (decrypt) {
+		e := drain(fds[0], sys->fildes(1), ended);
+		if (e == nil)
+			e = <-fed;
+		if (e != nil)
+			error(e);
+		if (!ended)
+			sys->fprint(stderr, "crypt: warning: made by an older crypt: were it cut short, there would be no telling\n");
+	} else {
+		e := copyout(fds[0], sys->fildes(1));
+		if (e == nil)
+			e = <-fed;
+		if (e != nil)
+			error(e);
+	}
+}
 
-	spawn stream(sys->fildes(0), fds[1], Sys->ATOMICIO);
-	return fds[0];
+# the input into the conversation, and with it the end mark
+feed(src, dst: ref Sys->FD, mark: int, fed: chan of string)
+{
+	{
+		fed <-= feed1(src, dst, mark);
+	} exception e {
+	"write on closed pipe" =>	# the other side has given up, and says why
+		fed <-= e;
+	}
+}
+
+feed1(src, dst: ref Sys->FD, mark: int): string
+{
+	buf := array[Sys->ATOMICIO] of byte;
+	total := big 0;
+	while ((n := sys->read(src, buf, len buf)) > 0) {
+		if (sys->write(dst, buf, n) != n)
+			return sys->sprint("encryption failed: %r");
+		total += big n;
+	}
+	if (n < 0)
+		return sys->sprint("cannot read the input: %r");
+	if (mark && sys->write(dst, endmark(total), Endlen) != Endlen)
+		return sys->sprint("encryption failed: %r");
+	return nil;
+}
+
+endmark(total: big): array of byte
+{
+	m := array[Endlen] of byte;
+	m[0:] = array of byte Endmark;
+	for (i := Endlen - 1; i >= len Endmark; i--) {
+		m[i] = byte total;
+		total >>= 8;
+	}
+	return m;
+}
+
+copyout(src, dst: ref Sys->FD): string
+{
+	buf := array[Sys->ATOMICIO] of byte;
+	while ((n := sys->read(src, buf, len buf)) > 0)
+		if (sys->write(dst, buf, n) != n)
+			return sys->sprint("cannot write the output: %r");
+	if (n < 0 && (err := sys->sprint("%r")) != Ehungup)
+		return "encryption failed: " + err;
+	return nil;
+}
+
+# what was decrypted to the output, the end mark kept back and looked at
+drain(src, dst: ref Sys->FD, mark: int): string
+{
+	keep := 0;
+	if (mark)
+		keep = Endlen;
+	buf := array[Sys->ATOMICIO + keep] of byte;
+	have := 0;
+	total := big 0;
+	while ((n := sys->read(src, buf[have:], len buf - have)) > 0) {
+		have += n;
+		if (have > keep) {
+			o := have - keep;
+			if (sys->write(dst, buf, o) != o)
+				return sys->sprint("cannot write the output: %r");
+			total += big o;
+			buf[0:] = buf[o:have];
+			have = keep;
+		}
+	}
+	if (n < 0 && (err := sys->sprint("%r")) != Ehungup)
+		return "decryption failed: " + err;
+	if (mark) {
+		if (have == keep) {
+			m := endmark(total);
+			for (i := 0; i < keep && m[i] == buf[i]; i++)
+				;
+			if (i == keep)
+				return nil;
+		}
+		return "the file is cut short: what was written is only its beginning";
+	}
+	return nil;
 }
 
 # set up an encrypt/decrypt session; if decrypt is non-zero, then
@@ -257,9 +375,10 @@ pbkdf2(pw, salt: array of byte, iter: int): array of byte
 randombuf(n: int): array of byte
 {
 	b := array[n] of byte;
-	fd := sys->open("/dev/random", Sys->OREAD);
+	# the system's generator (cons(3)); /dev/random is slow clock noise
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
 	if (fd == nil || sys->readn(fd, b, n) != n)
-		error(sys->sprint("cannot read /dev/random: %r"));
+		error(sys->sprint("cannot read /dev/notquiterandom: %r"));
 	return b;
 }
 
@@ -297,6 +416,8 @@ readpassword(): string
 	bufio := load Bufio Bufio->PATH;
 	Iobuf: import bufio;
 	stdin := bufio->open("/dev/cons", Sys->OREAD);
+	if (stdin == nil)
+		error(sys->sprint("cannot open /dev/cons for the password: %r"));
 
 	cfd := sys->open("/dev/consctl", Sys->OWRITE);
 	if (cfd == nil || sys->fprint(cfd, "rawon") <= 0)
@@ -316,11 +437,6 @@ readpassword(): string
 	}
 	sys->fprint(stderr, "\n");
 	return s;
-}
-
-stream(src, dst: ref Sys->FD, bufsize: int)
-{
-	sys->stream(src, dst, bufsize);
 }
 
 readfile(f: string): array of byte

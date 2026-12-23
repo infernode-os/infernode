@@ -789,6 +789,7 @@ dis/tests/concurrent_auth_test.dis
 dis/tests/contacts_tool_test.dis
 dis/tests/cowfs_test.dis
 dis/tests/crypto_props_test.dis
+dis/tests/crypt_test.dis
 dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis

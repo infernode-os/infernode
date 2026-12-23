@@ -1500,7 +1500,7 @@ atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 		# a password is drawn a bullet a character; read, it says
 		# only that there is one, not how long (masked)
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Tinput && pg.doc.attr(b.node, "value") != "" &&
-		   lower(pg.doc.attr(b.node, "type")) == "password")
+		   (lower(pg.doc.attr(b.node, "type")) == "password" || issecret(pg.doc, b.node)))
 			return masked(b.text);
 		return b.text;
 	}
@@ -2023,7 +2023,7 @@ kindof(d: ref Doc, n: int): string
 field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
 	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
-		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil, issecret(d, n));
 	case f.kind {
 	"file" =>
 		for(; chosen != nil; chosen = tl chosen)
@@ -2176,7 +2176,7 @@ fieldstext(a: array of ref Field): string
 		if(name == "")
 			name = "-";
 		v := oneline(f.value);
-		if(f.kind == "password")
+		if(f.kind == "password" || f.secret)
 			v = masked(v);
 		kind := f.kind;
 		if(f.multiple)
@@ -2306,11 +2306,23 @@ accname(d: ref Doc, n: int, labels: list of (int, string)): string
 # holds anything, not what or how much.  The files are read by whatever
 # has the window's name space, an agent among them; the page is drawn
 # masked too (layout), and its own scripts still see the value.
+# A field signin filled (Doc.secret) is masked so whatever its type
+# becomes: a page's own show-password button makes it a text field,
+# and forms, its attrs, the page's text and the request then gave the
+# password to whoever clicked it.
 masked(v: string): string
 {
 	if(v == "")
 		return "";
 	return "********";
+}
+
+issecret(d: ref Doc, n: int): int
+{
+	for(l := d.secret; l != nil; l = tl l)
+		if(hd l == n)
+			return 1;
+	return 0;
 }
 
 Session.set(s: self ref Session, n: int, value: string): string
@@ -2565,6 +2577,10 @@ Session.signin(s: self ref Session, form: int, user: string): string
 		if((err = s.set(uf, u)) != nil)
 			return err;
 	}
+	lock(s);
+	if(!issecret(d, pw))
+		d.secret = pw :: d.secret;	# before it holds the value
+	unlock(s);
 	if((err = s.set(pw, p)) != nil)
 		return err;
 	lock(s);
@@ -2770,11 +2786,14 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		f := field(d, form, n, chosen);
 		if(f.name == "")
 			continue;
+		sk := "";
+		if(f.secret)
+			sk = "password";	# shown masked, whatever its kind now is
 		case f.kind {
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		"file" =>
 			# multipart: the file, or a part saying none is chosen, as
 			# a browser's does; otherwise its name alone (HTML 4.10.21.4)
@@ -2786,7 +2805,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = (f.name, f.value, "") :: q;
+				q = (f.name, f.value, sk) :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
@@ -2796,7 +2815,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		"password" =>
 			q = (f.name, f.value, "password") :: q;
 		* =>
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		}
 	}
 	fl: list of (string, string, string);
@@ -4054,7 +4073,7 @@ domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
 		return ("#document\n", nil);
 	"attrs" =>
 		r := "";
-		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password";
+		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password" || issecret(d, n);
 		for(l := nd.attrs; l != nil; l = tl l) {
 			v := oneline((hd l).t1);
 			if(pw && (hd l).t0 == "value")

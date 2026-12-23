@@ -394,6 +394,11 @@ when it holds anything, here, in its
 and in
 .BR text :
 the files say that it is filled, not with what or how much.
+A field
+.B signin
+filled is shown so whatever its type becomes (a page's own
+show-password button makes it a text field), for as long as the page
+is shown, and is drawn masked.
 The page's scripts, and the form when sent, have the value.
 .TP
 .B find

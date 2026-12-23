@@ -91,10 +91,35 @@ init(nil: ref Draw->Context, args: list of string)
 	waitdone();
 	check(e == nil && contains(log(), "POST /post user=alice&pass=" + SECRET), "sent, approved, to its host: " + e);
 
+	# the page's own show-password button makes the field a text field:
+	# what signin filled is masked all the same
+	check(ctl("scripts on") == nil, "scripts on");
+	go(base + "/toggle");
+	check(ctl("signin 1") == nil, "filled, on a page with a show-password button");
+	pass = node("pass");
+	e = ctl(sys->sprint("click %d", node("eye")));
+	sys->sleep(500);
+	f = readfile(D + "/forms");
+	check(e == nil && contains(f, sys->sprint("1 %d text pass ", pass)), "the page's button makes it a text field: " + e + f);
+	check(contains(f, " text pass ********\n"), "masked in forms all the same");
+	ctl("select all");
+	for(l = "forms" :: "text" :: "selection" :: "title" :: "console" :: "errors" ::
+	    sys->sprint("dom/%d/attrs", pass) :: sys->sprint("dom/%d/text", pass) :: nil; l != nil; l = tl l)
+		check(!contains(readfile(D + "/" + hd l), SECRET), "shown by its page, the password not in " + hd l);
+	check(find(SECRET) == "", "nor found by find");
+	check(contains(readfile(D + "/text"), "********") && !contains(readfile(D + "/text"), "•••"), "the text has a mask of one length");
+	r = request("submit 1");
+	check(contains(r, "field pass ********\n") && !contains(r, SECRET), "nor in the request the user is asked about: " + r);
+	nposts := posts();
+	e = ctl("submit 1 0 " + approval(r));
+	waitdone();
+	check(e == nil && posts() == nposts + 1 && contains(log(), "POST /post user=alice&pass=" + SECRET + "\n"), "and the site is still sent it: " + e);
+	check(ctl("scripts off") == nil, "scripts off");
+
 	# a form holding it goes only to its host, by POST over https
 	go(base + "/buttons");
 	check(ctl("signin 1") == nil, "filled again");
-	nposts := posts();
+	nposts = posts();
 	for(b := "get" :: "away" :: "plain" :: nil; b != nil; b = tl b) {
 		n := node(hd b);
 		a := approval(request(sys->sprint("submit 1 %d", n)));

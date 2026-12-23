@@ -9,8 +9,8 @@ include "arg.m";
 	arg: Arg;
 include "bufio.m";
 	bufio: Bufio;
-include "xenithwin.m";
-	win: Xenithwin;
+include "acmewin.m";
+	win: Acmewin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -34,7 +34,7 @@ sqlwin, resultwin: ref Win;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
-	win = load Xenithwin Xenithwin->PATH;
+	win = load Acmewin Acmewin->PATH;
 	win->init();
 	str = load String String->PATH;
 	stderr = fildes(2);

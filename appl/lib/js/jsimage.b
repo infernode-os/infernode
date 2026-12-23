@@ -343,18 +343,6 @@ imgof(srcs: array of string): int
 	return 1;
 }
 
-# the image's own copy of its i'th source
-imgsrc(i: int): string
-{
-	return img.strs[img.ints[imgoff(img.ints[Ihdr + i]) + Rwhole]];
-}
-
-# how many scripts the image holds
-imgroots(): int
-{
-	return img.ints[4];
-}
-
 # the image's i'th script, to run
 imgroot(i: int): ref Code
 {

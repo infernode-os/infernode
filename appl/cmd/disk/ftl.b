@@ -447,11 +447,6 @@ mustscavenge(a : ref Ftl) : int
 	return a.needspace || a.detach == Deferred;
 }
 
-donescavenge(a : ref Ftl) : int
-{
-	return a.needspace == 0;
-}
-
 scavengeproc(arg : ref Ftl)
 {
 	ftl : ref Ftl;

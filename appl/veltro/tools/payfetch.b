@@ -47,6 +47,9 @@ include "x402.m";
 	x402: X402;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, stripcr, validaccount: import toollib;
 
 ToolPayfetch: module {
 	init: fn(): string;
@@ -65,6 +68,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -142,7 +149,7 @@ exec(args: string): string
 		return "error: payfetch: " + ierr;
 
 	# Parse arguments
-	(nil, toks) := sys->tokenize(strip(args), " \t\n");
+	(nil, toks) := sys->tokenize(stripcr(args), " \t\n");
 	if(toks == nil)
 		return "error: usage: payfetch <url> [-a account] [-c chain]";
 
@@ -188,8 +195,8 @@ exec(args: string): string
 
 	# SSRF protection (same policy as webfetch; publicnet enforces the
 	# same ranges again at dial time on every hop)
-	host := extracthost(url);
-	if(isblocked(host))
+	host := publicnet->urlhost(url);
+	if(publicnet->hostblocked(host))
 		return "error: requests to internal/private network addresses are not allowed";
 
 	# First request
@@ -438,52 +445,6 @@ readfile(path: string): string
 	if(n <= 0)
 		return nil;
 	return string buf[0:n];
-}
-
-validaccount(s: string): int
-{
-	if(s == "" || s == "." || s == "..")
-		return 0;
-	for(i := 0; i < len s; i++) {
-		c := s[i];
-		if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		   (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')
-			continue;
-		return 0;
-	}
-	return 1;
-}
-
-# The URL host extractor and the SSRF blocklist live in publicnet,
-# the same module that re-checks the address at dial time. Local
-# copies of these two functions drifted apart across the fetch
-# tools; there is now one definition.
-extracthost(url: string): string
-{
-	return publicnet->urlhost(url);
-}
-
-isblocked(host: string): int
-{
-	return publicnet->hostblocked(host);
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 # This tool is an exception to the core (/lib/sh/core): the public web

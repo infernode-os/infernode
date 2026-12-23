@@ -132,16 +132,6 @@ parse(s: string): ref Sh->Cmd
 	return c;
 }
 
-lc(cmd: ref Sh->Cmd): ref Sh->Listnode
-{
-	return ref Sh->Listnode(cmd, nil);
-}
-
-lw(word: string): ref Sh->Listnode
-{
-	return ref Sh->Listnode(nil, word);
-}
-
 # write endpoints, cmd
 # read endpoints
 rexecproc(sync: chan of int, fio: ref Sys->FileIO)

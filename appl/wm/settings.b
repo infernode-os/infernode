@@ -1930,12 +1930,6 @@ after(c: chan of int, ms: int)
 	c <-= 1;
 }
 
-# the answer on c, or an error if there is none in time
-twait(c: chan of (string, string), path: string, ms: int): (string, string)
-{
-	return twaitk(c, nil, path, ms);
-}
-
 # the same, killing the helpers whose pids are in pids when it gives up:
 # a pid as itself, a negative one as the group it leads (a command run
 # in a group of its own; the helpers are in Settings's, which a killgrp

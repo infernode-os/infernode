@@ -1,0 +1,10 @@
+# the commands in $ACME are the same program in Acme: installed for both
+install:V:	${ACME:%=$ROOT/acme/dis/%}
+
+$ROOT/acme/dis/%.dis:	%.dis
+	mkdir -p $ROOT/acme/dis
+	rm -f $target
+	cp $stem.dis $target
+
+nuke:V:
+	cd $ROOT/acme/dis; rm -f $ACME

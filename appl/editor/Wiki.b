@@ -1,6 +1,7 @@
 implement Wikim;
 
 include "sys.m";
+include "editor.m";
 	sys : Sys;
 	open, write, seek, read, pread, stat, sprint, print, 
 	fprint, werrstr, fildes, chdir, pctl, dup, 
@@ -10,8 +11,8 @@ include "draw.m";
 include "bufio.m";
 	bufio : Bufio;
 	Iobuf: import bufio;
-include "xenithwin.m";
-	winm: Xenithwin;
+include "acmewin.m";
+	winm: Acmewin;
 	Win, Event: import winm;
 include "string.m";
 	str: String;
@@ -56,7 +57,7 @@ init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
-	winm = load Xenithwin Xenithwin->PATH;
+	winm = load Acmewin Acmewin->PATH;
 	winm->init();
 	str = load String String->PATH;
 	names = load Names Names->PATH;
@@ -237,12 +238,12 @@ execdiff(w: ref Wiki, s: string)
 	pctl(FORKFD, nil);
 	fd := open("/dev/null", OREAD);
 	dup(fd.fd, 0);
-	fd = open(sprint("/mnt/xenith/%d/body", w.win.winid), OWRITE);
+	fd = open(sprint("/mnt/"+EDITOR+"/%d/body", w.win.winid), OWRITE);
 	dup(fd.fd, 1);
 	dup(fd.fd, 2);
 	fd = nil;
 	pctl(NEWFD, 0 :: 1 :: 2 :: nil);
-	sh->system(nil, "/xenith/wiki/wiki.diff '" + s + "'");
+	sh->system(nil, "/"+EDITOR+"/wiki/wiki.diff '" + s + "'");
 }
 
 staticn := 0;
@@ -277,7 +278,7 @@ wikithread(w: ref Wiki)
 
 	while(!w.dead){
 		e :=<-w.cevent;
-		xenithevent(w,  ref e);
+		winevent(w,  ref e);
 	}
 
 	w.win.wdormant();
@@ -382,7 +383,7 @@ wikicmd(w: ref Wiki, s: string): int
 	return 0;
 }
 
-xenithevent(wiki: ref Wiki, e: ref Event)
+winevent(wiki: ref Wiki, e: ref Event)
 {
 	e2, ea, etoss, eq : ref Event;
 	na: int;
@@ -555,8 +556,8 @@ expand(w: ref Win, e: ref Event, exenith: ref Event): ref Event
 newevent() : ref Event
 {
 	e := ref Event;
-	e.b = array[Xenithwin->EVENTSIZE*UTFmax+1] of byte;
-	e.r = array[Xenithwin->EVENTSIZE+1] of int;
+	e.b = array[Acmewin->EVENTSIZE*UTFmax+1] of byte;
+	e.r = array[Acmewin->EVENTSIZE+1] of int;
 	return e;
 }
 

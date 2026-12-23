@@ -408,14 +408,6 @@ enact(e: ref Entry): int
 	return 1;
 }
 
-rev[T](l: list of T): list of T
-{
-	rl: list of T;
-	for(; l != nil; l = tl l)
-		rl = hd l :: rl;
-	return rl;
-}
-
 ensure[T](m: T, path: string)
 {
 	if(m == nil)
@@ -500,11 +492,6 @@ bigof(s: string, base: int): big
 	if(r != nil)
 		error("cruft in integer field in log entry: "+s);
 	return b;
-}
-
-intof(s: string, base: int): int
-{
-	return int bigof(s, base);
 }
 
 mkdir(dstpath: string, e: ref Entry): string
@@ -600,14 +587,6 @@ copy(f: ref Sys->FD, t: ref Sys->FD): (big, string)
 	if(n < 0)
 		return (nw, sys->sprint("error reading %q: %r", sys->fd2path(f)));
 	return (nw, nil);
-}
-
-contents(e: ref Entry): string
-{
-	s := "";
-	for(cl := e.contents; cl != nil; cl = tl cl)
-		s += " " + hd cl;
-	return s;
 }
 
 dumpstate()

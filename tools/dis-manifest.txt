@@ -554,7 +554,6 @@ dis/lib/workdir.dis
 dis/lib/wpakey.dis
 dis/lib/writegif.dis
 dis/lib/x402.dis
-dis/lib/xenithwin.dis
 dis/lib/xml.dis
 dis/limbo.dis
 dis/limbtest.dis
@@ -750,6 +749,7 @@ dis/telnet.dis
 dis/test.dis
 dis/test9p.dis
 dis/tests/9p_export_test.dis
+dis/tests/acmewin_test.dis
 dis/tests/agent_test.dis
 dis/tests/agentlib_mcp_test.dis
 dis/tests/agentlib_test.dis
@@ -1167,6 +1167,7 @@ dis/veltro/speech9p.dis
 dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
+dis/veltro/toollib.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis

@@ -594,27 +594,6 @@ getint(jv: ref JValue, field: string): int
 # File I/O helpers
 #
 
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return nil;
-	buf := array[8192] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return nil;
-	return string buf[0:n];
-}
-
-writefile(path: string, data: string): int
-{
-	fd := sys->open(path, Sys->OWRITE);
-	if(fd == nil)
-		return -1;
-	b := array of byte data;
-	return sys->write(fd, b, len b);
-}
-
 strip(s: string): string
 {
 	while(len s > 0 && (s[len s - 1] == '\n' || s[len s - 1] == '\r' || s[len s - 1] == ' '))

@@ -1615,10 +1615,3 @@ ensureparent(path: string)
 		}
 	}
 }
-
-hasprefix(s, prefix: string): int
-{
-	if(len prefix > len s)
-		return 0;
-	return s[0:len prefix] == prefix;
-}

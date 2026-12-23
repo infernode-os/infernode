@@ -280,7 +280,7 @@ lastregexp : string;
 # Machine Information
  
 Inst : adt {
-	typex : int;		# < 16r10000 ==> literal, otherwise action 
+	typex : int;		# < OPERATOR ==> literal, otherwise action 
 	# sid : int;
 	subid : int;
 	class : int;
@@ -311,29 +311,31 @@ sempty : Rangeset = array[NRange] of Range;
 #
 # Actions and Tokens
 #
-#	0x100xx are operators, value == precedence
-#	0x200xx are tokens, i.e. operands for operators
+#	0x10000xx are operators, value == precedence
+#	0x20000xx are tokens, i.e. operands for operators
+#	both past the last character, 0x10FFFF
 #
 
-OPERATOR : con		16r10000;	# Bitmask of all operators 
-START	  : con		16r10000;	# Start, used for marker on stack 
-RBRA	  : con		16r10001;	# Right bracket, ) 
-LBRA	  : con		16r10002;	# Left bracket, ( 
-OR		  : con		16r10003;	# Alternation, | 
-CAT		  : con		16r10004;	# Concatentation, implicit operator 
-STAR	  : con		16r10005;	# Closure, * 
-PLUS		  : con		16r10006;	# a+ == aa* 
-QUEST	  : con		16r10007;	# a? == a|nothing, i.e. 0 or 1 a's 
-ANY		  : con		16r20000;	# Any character but newline, . 
-NOP		  : con		16r20001;	# No operation, internal use only 
-BOL		  : con		16r20002;	# Beginning of line, ^ 
-EOL		  : con		16r20003;	# End of line, $ 
-CCLASS	  : con		16r20004;	# Character class, [] 
-NCCLASS	  : con		16r20005;	# Negated character class, [^] 
-END		  : con		16r20077;	# Terminate: match found 
+OPERATOR : con		16r1000000;	# Bitmask of all operators 
+START	  : con		16r1000000;	# Start, used for marker on stack 
+RBRA	  : con		16r1000001;	# Right bracket, ) 
+LBRA	  : con		16r1000002;	# Left bracket, ( 
+OR		  : con		16r1000003;	# Alternation, | 
+CAT		  : con		16r1000004;	# Concatentation, implicit operator 
+STAR	  : con		16r1000005;	# Closure, * 
+PLUS		  : con		16r1000006;	# a+ == aa* 
+QUEST	  : con		16r1000007;	# a? == a|nothing, i.e. 0 or 1 a's 
+ANY		  : con		16r2000000;	# Any character but newline, . 
+NOP		  : con		16r2000001;	# No operation, internal use only 
+BOL		  : con		16r2000002;	# Beginning of line, ^ 
+EOL		  : con		16r2000003;	# End of line, $ 
+CCLASS	  : con		16r2000004;	# Character class, [] 
+NCCLASS	  : con		16r2000005;	# Negated character class, [^] 
+END		  : con		16r2000077;	# Terminate: match found 
 
-ISATOR	  : con		16r10000;
-ISAND	  : con		16r20000;
+ISATOR	  : con		16r1000000;
+ISAND	  : con		16r2000000;
+QUOTED	  : con		16r1000000;	# a character after \ in a class
 
 # Parser Information
  
@@ -501,7 +503,7 @@ operator(t : int)
 pushand(f : ref Inst, l : ref Inst)
 {
 	if(andp >= NSTACK)
-		error("operand stack overflow");
+		regerror("expression too deep");
 	andstack[andp].first = f;
 	andstack[andp].last = l;
 	andp++;
@@ -510,7 +512,7 @@ pushand(f : ref Inst, l : ref Inst)
 pushator(t : int)
 {
 	if(atorp >= NSTACK)
-		error("operator stack overflow");
+		regerror("expression too deep");
 	atorstack[atorp++]=t;
 	if(cursubid >= NRange)
 		subidstack[subidp++]= -1;
@@ -664,7 +666,7 @@ nextrec() : int
 			exprp++;
 			return '\n';
 		}
-		return exprs[exprp++] | 16r10000;
+		return exprs[exprp++] | QUOTED;
 	} 
 	return exprs[exprp++];
 }
@@ -672,11 +674,11 @@ nextrec() : int
 bldcclass()
 {
 	c1, c2 : int;
-	classp : string;
+	classp : string;	# first and last of each range
 
 	# we have already seen the '[' 
 	if(exprp < len exprs && exprs[exprp] == '^'){
-		classp[len classp] = '\n';	# don't match newline in negate case 
+		classp = "\n\n";	# don't match newline in negate case 
 		negateclass = TRUE;
 		exprp++;
 	}else
@@ -686,17 +688,16 @@ bldcclass()
 			classp = nil;
 			regerror("malformed `[]'");
 		}
+		c2 = c1;
 		if(exprp < len exprs && exprs[exprp] == '-'){
 			exprp++;	# eat '-' 
 			if((c2 = nextrec()) == ']') {
 				classp = nil;
 				regerror("malformed '[]'");
 			}
-			classp[len classp] = 16rFFFF;
-			classp[len classp] = c1;
-			classp[len classp] = c2;
-		}else
-			classp[len classp] = c1;
+		}
+		classp[len classp] = c1 & ~QUOTED;
+		classp[len classp] = c2 & ~QUOTED;
 	}
 	if(nclass == Nclass){
 		Nclass += DCLASS;
@@ -715,14 +716,9 @@ classmatch(classno : int, c : int, negate : int) : int
 	p : string;
 
 	p = class[classno];
-	for (i := 0; i < len p; ) {
-		if(p[i] == 16rFFFF){
-			if(p[i+1]<=c && c<=p[i+2])
-				return !negate;
-			i += 3;
-		}else if(p[i++] == c)
+	for(i := 0; i < len p; i += 2)
+		if(p[i]<=c && c<=p[i+1])
 			return !negate;
-	}
 	return negate;
 }
 
@@ -889,7 +885,7 @@ rxexecute(t : ref Text, r: string, startp : int, eof : int) : (int, Rangeset)
 	}
 	exception{
 		OVERFLOW =>
-			error("regexp list overflow");
+			warning(nil, "regexp list overflow\n");
 			sel[0].q0 = -1;
 			return (0, sel);
 	}
@@ -1032,7 +1028,7 @@ rxbexecute(t : ref Text, startp : int) : (int, Rangeset)
 	}
 	exception{
 		OVERFLOW =>
-			error("regexp list overflow");
+			warning(nil, "regexp list overflow\n");
 			sel[0].q0 = -1;
 			return (0, sel);
 	}

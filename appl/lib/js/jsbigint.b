@@ -53,16 +53,6 @@ bigv(s: string): V
 	return V(Tbig, h, 0.0);
 }
 
-bigsign(v: V): int
-{
-	s := str(v.x);
-	if(s == "0")
-		return 0;
-	if(s[0] == '-')
-		return -1;
-	return 1;
-}
-
 # ToBigInt
 tobigint(v: V): V
 {

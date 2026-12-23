@@ -12,6 +12,7 @@ dd: module
 };
 
 BIG:	con 2147483647;
+HUGE:	con big 16r7FFFFFFFFFFFFFFF;
 LCASE,
 UCASE,
 SWAB,
@@ -36,10 +37,10 @@ ofile:		string;
 ibuf:		array of byte;
 obuf:		array of byte;
 op:		int;
-skip:		int;
-oseekn:	int;
-iseekn:	int;
-count:	int;
+skip:		big;
+oseekn:	big;
+iseekn:	big;
+count:=	big -1;	# records to copy, or all
 files:=	1;
 ibs:=		512;
 obs:=		512;
@@ -56,6 +57,7 @@ ntrunc:	int;
 ibf:		ref Sys->FD;
 obf:		ref Sys->FD;
 nspace:	int;
+status:	string;	# what went wrong, if anything did
 
 iskey(key:string, s: string): int
 {
@@ -94,19 +96,19 @@ init(nil: ref Draw->Context, argv: list of string)
 		arg = hd argv;
 		argv = tl argv;
 		if(iskey(key, "ibs")) {
-			ibs = number(BIG);
+			ibs = size();
 			continue;
 		}
 		if(iskey(key, "obs")) {
-			obs = number(BIG);
+			obs = size();
 			continue;
 		}
 		if(iskey(key, "cbs")) {
-			cbs = number(BIG);
+			cbs = int number(big BIG);
 			continue;
 		}
 		if(iskey(key, "bs")) {
-			bs = number(BIG);
+			bs = size();
 			continue;
 		}
 		if(iskey(key, "if")) {
@@ -118,72 +120,43 @@ init(nil: ref Draw->Context, argv: list of string)
 			continue;
 		}
 		if(iskey(key, "skip")) {
-			skip = number(BIG);
+			skip = number(HUGE);
 			continue;
 		}
 		if(iskey(key, "seek") || iskey(key, "oseek")) {
-			oseekn = number(BIG);
+			oseekn = number(HUGE);
 			continue;
 		}
 		if(iskey(key, "iseek")) {
-			iseekn = number(BIG);
+			iseekn = number(HUGE);
 			continue;
 		}
 		if(iskey(key, "count")) {
-			count = number(BIG);
+			count = number(HUGE);
 			continue;
 		}
 		if(iskey(key, "files")) {
-			files = number(BIG);
+			files = int number(big BIG);
 			continue;
 		}
 		if(iskey(key, "conv")) {
-			do {
-				if(arg == nil)
-					break;
-				if(match(","))
-					continue;
-				if(match("ebcdic")) {
-					ctype = EBCDIC;
-					continue;
+			(nil, l) := sys->tokenize(arg, ",");
+			for(; l != nil; l = tl l)
+				case hd l {
+				"ebcdic" =>	ctype = EBCDIC;
+				"ibm" =>	ctype = IBM;
+				"ascii" =>	ctype = ASCII;
+				"block" =>	ctype = BLOCK;
+				"unblock" =>	ctype = UNBLOCK;
+				"lcase" =>	cflag |= LCASE;
+				"ucase" =>	cflag |= UCASE;
+				"swab" =>	cflag |= SWAB;
+				"noerror" =>	cflag |= NERR;
+				"sync" =>	cflag |= SYNC;
+				* =>
+					sys->fprint(stderr, "dd: unknown conversion: %s\n", hd l);
+					exits("arg");
 				}
-				if(match("ibm")) {
-					ctype = IBM;
-					continue;
-				}
-				if(match("ascii")) {
-					ctype = ASCII;
-					continue;
-				}
-				if(match("block")) {
-					ctype = BLOCK;
-					continue;
-				}
-				if(match("unblock")) {
-					ctype = UNBLOCK;
-					continue;
-				}
-				if(match("lcase")) {
-					cflag |= LCASE;
-					continue;
-				}
-				if(match("ucase")) {
-					cflag |= UCASE;
-					continue;
-				}
-				if(match("swab")) {
-					cflag |= SWAB;
-					continue;
-				}
-				if(match("noerror")) {
-					cflag |= NERR;
-					continue;
-				}
-				if(match("sync")) {
-					cflag |= SYNC;
-					continue;
-				}
-			} while(1);
 			continue;
 		}
 		sys->fprint(stderr, "dd: bad arg: %s\n", key);
@@ -218,20 +191,22 @@ init(nil: ref Draw->Context, argv: list of string)
 		ibs = obs = bs;
 	if(ibs == obs && ctype == NULL)
 		fflag++;
-	if(ibs == 0 || obs == 0) {
-		sys->fprint(stderr, "dd: counts: cannot be zero\n");
-		exits("counts");
-	}
 	ibuf = array[ibs] of byte;
 	obuf = array[obs] of byte;
 
 	if(fflag)
 		obuf = ibuf;
 
-	sys->seek(obf, big obs*big oseekn, Sys->SEEKRELA);
-	sys->seek(ibf, big ibs*big iseekn,  Sys->SEEKRELA);
-	while(skip) {
-		sys->read(ibf, ibuf, ibs);
+	seek(obf, oseekn, obs, "output");
+	seek(ibf, iseekn, ibs, "input");
+	while(skip > big 0) {
+		n := sys->read(ibf, ibuf, ibs);
+		if(n < 0) {
+			perror("read");
+			exits("read");
+		}
+		if(n == 0)
+			break;
 		skip--;
 	}
 
@@ -243,7 +218,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	do {
 		if(ibc-- == 0) {
 			ibc = 0;
-			if(count==0 || nifr+nipr!=count) {
+			if(count != big (nifr+nipr)) {
 				if(cflag&(NERR|SYNC))
 					for(ip=0; ip < len ibuf; ip++)
 						ibuf[ip] = byte 0;
@@ -252,8 +227,8 @@ init(nil: ref Draw->Context, argv: list of string)
 			if(ibc == -1) {
 				perror("read");
 				if((cflag&NERR) == 0) {
-					flsh();
-					term();
+					status = "read";
+					finish();
 				}
 				ibc = 0;
 				for(c:=0; c<ibs; c++)
@@ -261,9 +236,10 @@ init(nil: ref Draw->Context, argv: list of string)
 						ibc = c;
 				stats();
 			}
-			if(ibc == 0 && --files<=0) {
-				flsh();
-				term();
+			if(ibc == 0) {
+				if(--files <= 0)
+					finish();
+				continue;
 			}
 			if(ibc != ibs) {
 				nipr++;
@@ -271,13 +247,10 @@ init(nil: ref Draw->Context, argv: list of string)
 					ibc = ibs;
 			} else
 				nifr++;
+			if(cflag&SWAB)
+				for(ip = 0; ip+1 < ibc; ip += 2)
+					(ibuf[ip], ibuf[ip+1]) = (ibuf[ip+1], ibuf[ip]);
 			ip = 0;
-			c := (ibc>>1) & ~1;
-			if(cflag&SWAB && c) do {
-				a := ibuf[ip++];
-				ibuf[ip-1] = ibuf[ip];
-				ibuf[ip++] = a;
-			} while(--c);
 			if(fflag) {
 				obc = ibc;
 				flsh();
@@ -315,44 +288,73 @@ flsh()
 		c := sys->write(obf, obuf, obc);
 		if(c != obc) {
 			perror("write");
+			status = "write";
 			term();
 		}
 		obc = 0;
 	}
 }
 
-match(s: string): int
+seek(fd: ref Sys->FD, n: big, bs: int, what: string)
 {
-	if(len s > len arg)
-		return 0;
-	if(arg[:len s] == s) {
-		arg = arg[len s:];
-		return 1;
+	if(n == big 0)
+		return;
+	if(n > HUGE/big bs || sys->seek(fd, n*big bs, Sys->SEEKRELA) < big 0) {
+		sys->fprint(stderr, "dd: cannot seek %s %bd records of %d bytes\n", what, n, bs);
+		exits("seek");
 	}
-	return 0;
 }
 
-
-number(bignum: int): int
+size(): int
 {
-	n := 0;
-	i := 0;
-	while(i < len arg && arg[i] >= '0' && arg[i] <= '9')
-		n = n*10 + arg[i++] - '0';
-	for(;i<len arg; i++) case(arg[i]) {
-		'k' =>
-			n *= 1024;
-		'b' =>
-			n *= 512;
-		'x' =>
-			arg = arg[i:];
-			n *= number(BIG);
-	}
-	if(n>=bignum || n<0) {
-		sys->fprint(stderr, "dd: argument out of range\n");
-		exits("range");
+	n := int number(big BIG);
+	if(n == 0) {
+		sys->fprint(stderr, "dd: a block cannot be of no bytes\n");
+		exits("counts");
 	}
 	return n;
+}
+
+#
+# digits, each number with a k or b after it or not, x between them
+#
+number(max: big): big
+{
+	v := big 1;
+	(nil, l) := sys->tokenize(arg, "x");
+	if(arg == nil || arg[0] == 'x' || arg[len arg-1] == 'x')
+		badnumber("bad number");
+	for(; l != nil; l = tl l) {
+		s := hd l;
+		n := big 0;
+		for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+			n = times(n, 10, max) + big (s[i]-'0');
+		if(i == 0)
+			badnumber("bad number");
+		for(; i < len s; i++)
+			case s[i] {
+			'k' =>	n = times(n, 1024, max);
+			'b' =>	n = times(n, 512, max);
+			* =>	badnumber("bad number");
+			}
+		if(n > max || n < big 0 || v != big 0 && n > max/v)
+			badnumber("argument out of range");
+		v *= n;
+	}
+	return v;
+}
+
+times(n: big, m: int, max: big): big
+{
+	if(n > max/big m)
+		badnumber("argument out of range");
+	return n * big m;
+}
+
+badnumber(e: string)
+{
+	sys->fprint(stderr, "dd: %s: %s\n", e, arg);
+	exits("range");
 }
 
 cnull(cc: int)
@@ -504,10 +506,29 @@ block(cc: int)
 		null(c);
 }
 
+#
+# the end: what is left of a record is one, blanks added to it or taken away
+#
+finish()
+{
+	if(cbs > 0 && cbc > 0)
+		case ctype {
+		BLOCK or
+		EBCDIC or
+		IBM =>
+			conv('\n');
+		ASCII or
+		UNBLOCK =>
+			null('\n');
+		}
+	flsh();
+	term();
+}
+
 term()
 {
 	stats();
-	exits(nil);
+	exits(status);
 }
 
 stats()

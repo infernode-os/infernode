@@ -130,6 +130,7 @@ TARG=\
 	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
 	memfs_model_test.dis\
+	lockfs_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
 	git_test.dis\

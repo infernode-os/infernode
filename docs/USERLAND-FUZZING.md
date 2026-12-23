@@ -40,10 +40,9 @@ says so.
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `sh-csv`, `test` | everything | fuzzed |
 | `cp` `mv` `rm` `mkdir` `chmod` `touch` `ftest` `du` | boot, profile | next |
-| `dd` | few | fuzzed against a model |
-| `p` `sum` | few | next |
 | `sh-std`'s lists, loops and `getlines`, `sh-regex` | `lib/sh` | fuzzed |
 | `read`, `sh-std`'s other builtins | `lib/sh` | next |
+| `p` `dd` `sum` | few | next |
 
 ### 2. Readers of a stranger's bytes: commands
 
@@ -103,7 +102,6 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
-| `dd` | a conversion there is none of was looked for for ever; a failed read or write ended in success; `-count 0` copied all; numbers wrapped at 32 bits; `swab` with other conversions or block sizes ended it; a last short record was not made one |
 | `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |
 | `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |

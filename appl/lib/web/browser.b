@@ -66,7 +66,6 @@ init(d: ref Draw->Display): string
 		mfd := sys->open("/dev/memory", Sys->OREAD);
 		if(mfd == nil)
 			mfd = sys->open("#c/memory", Sys->OREAD);
-		memfd = mfd;
 		if(mfd != nil)
 			spawn memwatch(mfd, jsshared);
 	}
@@ -1781,6 +1780,54 @@ formnumbers(d: ref Doc): (array of int, array of int, array of int)
 	return (forms, fnode, a);
 }
 
+# formnumbers for a click, a set or a submit, which are in the process of
+# whoever asked: made in one restricted as a page's readers are (Rd), and
+# nil if there is no memory for it, when there is no form to be found.  A
+# page's scripts make a document that takes megabytes here, and the
+# browser was refused them.
+Forms: adt {
+	forms, fnode, order:	array of int;
+};
+
+formnums(d: ref Doc): (array of int, array of int, array of int)
+{
+	f := ref Forms;
+	reply := chan[1] of string;
+	spawn formsmark(d, f, reply);
+	err := <-reply;
+	if(err != nil) {
+		if(len err >= 13 && err[0:13] == "out of memory")
+			return (nil, nil, nil);
+		raise err;
+	}
+	return (f.forms, f.fnode, f.order);
+}
+
+formsmark(d: ref Doc, f: ref Forms, reply: chan of string)
+{
+	markrestricted();
+	{
+		spawn formsone(d, f, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory";
+	}
+}
+
+formsone(d: ref Doc, f: ref Forms, reply: chan of string)
+{
+	err: string;
+	{
+		(f.forms, f.fnode, f.order) = formnumbers(d);
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
+	}
+	reply <-= err;
+}
+
 # number the forms under root, and the nodes in them
 formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes: list of int, order: array of int, no: int): (int, list of int, int)
 {
@@ -2270,7 +2317,7 @@ setfield(d: ref Doc, n: int, value: string): string
 			d.delattr(n, "checked");
 		* =>
 			# one of a group: the others in its form with its name go off
-			(forms, nil, nil) := formnumbers(d);
+			(forms, nil, nil) := formnums(d);
 			name := d.attr(n, "name");
 			for(m := 1; m < len forms; m++)
 				if(m != n && iscontrol(d, m) && kindof(d, m) == "radio" &&
@@ -2381,7 +2428,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	lock(s);
 	fe := 0;
 	{
-		(nil, fnode, nil) := formnumbers(d);
+		(nil, fnode, nil) := formnums(d);
 		if(form >= 1 && form < len fnode)
 			fe = fnode[form];
 	} exception e {
@@ -2402,7 +2449,7 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	err: string;
 	lock(s);
 	{
-		(nil, fnode, nil) := formnumbers(d);
+		(nil, fnode, nil) := formnums(d);
 		if(form >= len fnode || fnode[form] != fe)
 			err = sys->sprint("form %d is gone", form);
 		else
@@ -2484,7 +2531,7 @@ Session.signin(s: self ref Session, form: int, user: string): string
 signinform(s: ref Session, pg: ref Pg, form: int): (string, string, int, int)
 {
 	d := pg.doc;
-	(forms, fnode, order) := formnumbers(d);
+	(forms, fnode, order) := formnums(d);
 	if(form < 1 || form >= len fnode)
 		return (sys->sprint("no form %d", form), nil, 0, 0);
 	(r, err) := formreq(d, form, 0, chosenof(s, pg));
@@ -2525,7 +2572,9 @@ secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
 {
 	if(s.filledpg != pg || s.filled == nil)
 		return nil;
-	(forms, nil, nil) := formnumbers(pg.doc);
+	(forms, nil, nil) := formnums(pg.doc);
+	if(forms == nil)
+		return "form not sent: out of memory";
 	for(l := s.filled; l != nil; l = tl l) {
 		n := hd l;
 		if(n >= len forms || forms[n] != form)
@@ -2588,7 +2637,7 @@ Formreq: adt {
 
 formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref Formreq, string)
 {
-	(forms, fnode, order) := formnumbers(d);
+	(forms, fnode, order) := formnums(d);
 	if(form < 1 || form >= len fnode)
 		return (nil, sys->sprint("no form %d", form));
 	fe := fnode[form];
@@ -2728,7 +2777,9 @@ clickform(d: ref Doc, n, depth: int): (int, int)
 				return (0, 0);
 			case kindof(d, m) {
 			"submit" or "image" =>
-				(forms, nil, nil) := formnumbers(d);
+				(forms, nil, nil) := formnums(d);
+				if(m >= len forms)
+					return (0, 0);
 				return (forms[m], m);
 			}
 			return (0, 0);
@@ -3711,8 +3762,8 @@ clickdoes(d: ref Doc, n: int): (int, int, string)
 				return (CLnone, 0, nil);
 			case kindof(d, m) {
 			"submit" or "image" =>
-				(forms, nil, nil) := formnumbers(d);
-				if(forms[m] > 0)
+				(forms, nil, nil) := formnums(d);
+				if(m < len forms && forms[m] > 0)
 					return (forms[m], m, nil);
 			"checkbox" =>
 				if(d.hasattr(m, "checked"))
@@ -4446,7 +4497,7 @@ watchdog(r: ref Realm)
 		# process unable to allocate, the browser's and the window
 		# manager's with them, and emu answered nothing.  Its scripts
 		# are stopped with an eighth still free.
-		(cur, max) := heapuse();
+		(cur, max) := (heapcur, heapmax);
 		if(max > big 0 && cur > max - max/big 8) {
 			toconsole(r.pg, sys->sprint("a script used %bd of %bd MB of memory and was stopped", cur>>20, max>>20));
 			endrealm(r.s);
@@ -4485,29 +4536,18 @@ realmgone(pid: int): int
 	return n > 0 && contains(string buf[0:n], "broken");
 }
 
-# the heap pool's size and limit, from /dev/memory
-heapuse(): (big, big)
-{
-	if(memfd == nil)
-		return (big 0, big 0);
-	buf := array[2048] of byte;
-	n := sys->pread(memfd, buf, len buf, big 0);
-	if(n <= 0)
-		return (big 0, big 0);
-	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
-	for(; lines != nil; lines = tl lines) {
-		(nf, f) := sys->tokenize(hd lines, " \t");
-		if(nf >= 8 && hd tl tl tl tl tl tl tl f == "heap")
-			return (big hd f, big hd tl f);
-	}
-	return (big 0, big 0);
-}
+# The heap pool's size and limit, as memwatch last read them; it alone
+# reads /dev/memory.  A file opened is a number in its opener's group of
+# descriptors, and a page's watchdog is in the group of whoever opened
+# the page (charonfs's server has its own): it read there each second
+# what had the number of the browser's /dev/memory, so it never saw the
+# heap, and took 2K from the middle of a picture on its way through a pipe.
+heapcur, heapmax: big;
 
 charonbreak := 0;	# /env/charonbreak, as the last realm started
 
 # the engine's start-up scripts compiled, by the first page's realm for the rest
 jsshared: ref Js->Shared;
-memfd: ref Sys->FD;	# /dev/memory, opened by init (see there)
 
 realmrun(r: ref Realm, pidc: chan of int)
 {
@@ -4624,6 +4664,7 @@ memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 			max := big hd tl f;
 			if(max <= big 0)
 				continue;
+			(heapcur, heapmax) = (cur, max);
 			free := max - cur;
 			reserve := max / big Memreserve;
 			if(reserve < big Memfloor)

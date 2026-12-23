@@ -564,7 +564,8 @@ startup(dir, prog: string, args: list of string, wait: chan of int)
 	# for good and nothing ever started for it again.
 	mod := load Command prog;
 	if(mod == nil){
-		sys->fprint(stderr, "plumb: can't load %s: %r\n", show(prog));
+		# (not stderr: its number is not in the new group of descriptors)
+		sys->fprint(sys->fildes(2), "plumb: can't load %s: %r\n", show(prog));
 		wait <-= 0;
 		return;
 	}

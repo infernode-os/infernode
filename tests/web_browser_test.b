@@ -700,6 +700,44 @@ testImageTasks(t: ref T)
 	scripts(t, "off");
 }
 
+# A page opened by a process with descriptors of its own (as charonfs's
+# server is, for whoever writes ctl) reads none of them: the page's
+# watchdog read each second what had there the number that /dev/memory
+# has in the browser's group, and took 2K from the middle of a picture on
+# its way through a pipe (one read of the image file in a hundred)
+testFdsLeft(t: ref T)
+{
+	c := chan of string;
+	spawn ownfds(c);
+	t.assertnil(<-c, "what was in the opener's pipes is there still");
+}
+
+ownfds(c: chan of string)
+{
+	sys->pctl(Sys->NEWFD, nil);
+	fds := array[16] of {* => array[2] of ref Sys->FD};
+	for(i := 0; i < len fds; i++) {
+		if(sys->pipe(fds[i]) < 0) {
+			c <-= sys->sprint("pipe: %r");
+			return;
+		}
+		sys->fprint(fds[i][0], "here");
+		sys->fprint(fds[i][1], "here");
+	}
+	sess.configure("scripts on");
+	sess.open(DIR + "tasksgreen.html");
+	sys->sleep(2500);
+	r := "";
+	for(i = 0; i < len fds; i++)
+		for(k := 0; k < 2; k++) {
+			(ok, d) := sys->fstat(fds[i][k]);
+			if(ok < 0 || d.length != big 4)
+				r += sys->sprint(" pipe %d end %d has %bd bytes", i, k, d.length);
+		}
+	sess.configure("scripts off");
+	c <-= r;
+}
+
 # An <img loading=lazy> far below the view is not sent for until the
 # view comes near it: scrolled there through ctl (no window, so nothing
 # calls viewing), it is.  Both images are missing, so each sent for is
@@ -1235,6 +1273,66 @@ testEmptyHash(t: ref T)
 	scripts(t, "off");
 }
 
+# the processes there are
+nprocs(): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	k := 0;
+	while(fd != nil) {
+		(n, nil) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		k += n;
+	}
+	return k;
+}
+
+# a page's title once it begins with "R ", and the most processes there
+# were meanwhile
+result(t: ref T, name: string, ms: int): (string, int)
+{
+	most := 0;
+	if((err := wr("ctl", "open " + DIR + name)) != nil)
+		t.fatal("ctl: " + err);
+	for(t0 := sys->millisec(); sys->millisec() - t0 < ms; ) {
+		if((n := nprocs()) > most)
+			most = n;
+		title := chomp(rd("title"));
+		if(prefix(title, "R "))
+			return (title, most);
+		sys->sleep(20);
+	}
+	return ("no result: " + chomp(rd("title")), most);
+}
+
+# A process each for a page's timers, asleep, and for its fetches: a
+# board's kernel has a thousand for the whole machine, and a page with
+# two thousand timers stopped it (page-fuzz-native 3000148).  Timers wait
+# in a heap with a few sleepers, and fetches for their turn
+testManyTimers(t: ref T)
+{
+	scripts(t, "on");
+	was := nprocs();
+	(r, most) := result(t, "manytimers.html", 30000);
+	scripts(t, "off");
+	t.log(sys->sprint("%d processes before, %d at most", was, most));
+	t.assertseq(r, "R fired 361 ordered 361 early 0 ticks 20 taken 0", "each timer fired once, in order, none early");
+	t.assert(most < was + 80, sys->sprint("%d processes for a page of 2400 timers (%d before)", most, was));
+}
+
+testManyFetches(t: ref T)
+{
+	scripts(t, "on");
+	for(i := 0; i < 100 && nprocs() > 100; i++)
+		sys->sleep(50);		# (the test before's going)
+	was := nprocs();
+	(r, most) := result(t, "manyfetches.html", 60000);
+	scripts(t, "off");
+	t.log(sys->sprint("%d processes before, %d at most", was, most));
+	t.assertseq(r, "R failed 1000", "each fetch answered once");
+	t.assert(most < was + 300, sys->sprint("%d processes for a page of 1000 fetches (%d before)", most, was));
+}
+
 kill(pid: int)
 {
 	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
@@ -1497,6 +1595,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
 	run("ImageTasks", testImageTasks);
+	run("FdsLeft", testFdsLeft);
 	run("Lazy", testLazy);
 	run("Select", testSelect);
 	run("SelectLongWord", testSelectLongWord);
@@ -1515,6 +1614,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
+	run("ManyTimers", testManyTimers);
+	run("ManyFetches", testManyFetches);
 	run("RelayoutWords", testRelayoutWords);
 	run("FilesMisused", testFilesMisused);
 

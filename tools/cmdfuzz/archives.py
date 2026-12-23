@@ -90,6 +90,234 @@ def evilname(r):
 		"#/x", "#U/x", "//../canary", "x/", "/", ".", "a//b", "a/./b", "~/x", "..\\canary"])
 
 
+class Iso:
+	"""a CD image of a tree (names of path elements -> bytes, or a dict):
+	plain, or with Rock Ridge, Joliet or Plan 9's extensions"""
+
+	def __init__(self, r, tree, ext):
+		self.r, self.ext, self.sec = r, ext, {}
+		self.next = 20
+		self.dirs = []		# where directories are, for damage
+		if ext == "joliet":
+			self.root = self.dir({}, "plain")
+			j = self.dir(tree, "joliet")
+		else:
+			self.root = self.dir(tree, ext)
+		self.sec[16] = self.desc(1, b"PLAN 9" if ext == "plan9" else b"", self.root)
+		end = 17
+		if ext == "joliet":
+			self.sec[17] = self.desc(2, b"", j)
+			end = 18
+		self.sec[end] = (b"\xffCD001\1").ljust(2048, b"\0")
+
+	def put(self, b):
+		n = max(1, (len(b) + 2047) // 2048)
+		a = self.next
+		self.next += n
+		self.sec[a] = b.ljust(n * 2048, b"\0")
+		return a
+
+	@staticmethod
+	def both(n):
+		return n.to_bytes(4, "little") + n.to_bytes(4, "big")
+
+	def rec(self, name, addr, size, isdir, sysuse=b""):
+		b = bytes([0, 0]) + self.both(addr) + self.both(size) + bytes([100, 2, 3, 4, 5, 6, 0, 2 * isdir, 0, 0, 1, 0, 0, 1, len(name)]) + name
+		b += b"\0" * (len(b) & 1) + sysuse
+		b += b"\0" * (len(b) & 1)
+		return bytes([len(b)]) + b[1:]
+
+	def desc(self, t, sysid, root):
+		b = bytearray(2048)
+		b[0:7] = bytes([t]) + b"CD001\1"
+		b[8:40] = sysid.ljust(32)
+		if t == 2:
+			b[88:91] = b"%/@"
+		b[128:132] = b"\0\x08\x08\0"
+		b[156:190] = self.rec(b"\0", root[0], root[1], 1)
+		return bytes(b)
+
+	def dir(self, tree, ext, parent=None):
+		sub = []
+		me = self.next		# the directory is before what is in it: its size first
+		recs = []
+		at = {}
+
+		def lay(recs):
+			b = b""
+			for x in recs:
+				if len(b) % 2048 + len(x) > 2048:
+					b += b"\0" * (-len(b) % 2048)
+				b += x
+			return b
+		for i, (n, v) in enumerate(sorted(tree.items())):
+			su, dn = b"", n.upper().encode() + b";1" * (not isinstance(v, dict))
+			if ext == "joliet":
+				dn = n.encode("utf-16-be") + ";1".encode("utf-16-be") * (not isinstance(v, dict))
+			elif ext == "rock":
+				dn = b"F%d.;1" % i
+				mode = 0o40755 if isinstance(v, dict) else 0o100644
+				su = b"PX\x24\1" + self.both(mode) + self.both(1) + self.both(0) + self.both(0)
+				nm = n.encode()
+				k = self.r.randint(1, 60)
+				if len(nm) > 100 or self.r.random() < .2:	# the rest of the name is elsewhere
+					c = b""
+					rest = [nm[j:j + 200] for j in range(k, len(nm), 200)]
+					for j, x in enumerate(rest):
+						c += b"NM" + bytes([5 + len(x), 1, j < len(rest) - 1]) + x
+					su += b"NM" + bytes([5 + len(nm[:k]), 1, bool(rest)]) + nm[:k]
+					if rest:
+						off = self.r.choice([0, 100])
+						at[n] = (off, c)
+						su += b"CE\x1c\1" + b"\0" * 24
+				else:
+					su += b"NM" + bytes([5 + len(nm), 1, 0]) + nm
+			elif ext == "plan9":
+				nm = n.encode()
+				dn = b"F%d" % i
+				head = 33 + len(dn)
+				x = bytes([len(nm)]) + nm + b"\3sys\3sys"
+				x += b"\0" * (len(x) & 1)
+				su = x + ((0x80000000 | 0o755) if isinstance(v, dict) else 0o644).to_bytes(4, "little")
+			recs.append([n, v, dn, su])
+		dots = [self.rec(b"\0", me, 0, 1, b"SP\7\1\xbe\xef\0" + b"RR\5\1\0" if ext == "rock" else b""), self.rec(b"\1", me, 0, 1)]
+		size = len(lay(dots + [self.rec(x[2], 0, 0, 0, x[3]) for x in recs]))
+		size = (size + 2047) // 2048 * 2048
+		self.next += size // 2048
+		up = parent or (me, size)
+		out = [self.rec(b"\0", me, size, 1, b"SP\7\1\xbe\xef\0" + b"RR\5\1\0" if ext == "rock" else b""), self.rec(b"\1", up[0], up[1], 1)]
+		for n, v, dn, su in recs:
+			if n in at:
+				off, c = at[n]
+				a = self.put(b"\0" * off + c)
+				self.dirs.append(a)
+				su = su[:-24] + self.both(a) + self.both(off) + self.both(len(c))
+			if isinstance(v, dict):
+				a, l = self.dir(v, ext, (me, size))
+			else:
+				a, l = self.put(v), len(v)
+			out.append(self.rec(dn, a, l, isinstance(v, dict), su))
+		self.sec[me] = lay(out).ljust(size, b"\0")
+		self.dirs.append(me)
+		return me, size
+
+	def image(self):
+		b = bytearray(self.next * 2048)
+		for a, x in self.sec.items():
+			b[a * 2048:a * 2048 + len(x)] = x
+		return b
+
+
+def isotree(r, ext, depth=0):
+	t = {}
+	for _ in range(r.choice([0, 1, 2, 3, 5, 5, 150, 400][:8 if depth == 0 else 6])):
+		if ext == "plain":
+			n = "".join(r.choice("abcxyz0189_") for _ in range(r.randint(1, 8)))
+			if r.random() < .5:
+				n += "." + r.choice(["c", "txt", "b"])
+		else:
+			n = "".join(r.choice("abcXYZ019._- é世") for _ in range(r.choice([1, 2, 5, 9, 20, 60])))
+			if ext != "plan9" and len(n.encode()) > 128:
+				n = n[:40]
+			if ext == "rock" and r.random() < .1:
+				n += "n" * r.randint(1, 120)
+			if n in (".", "..") or ";" in n:
+				continue
+		if len(t) < 6 and depth < 4 and r.random() < .3:
+			t[n] = isotree(r, ext, depth + 1)
+		else:
+			t[n] = data(r) if len(t) < 6 else b"%d" % len(t)
+	return t
+
+
+@kind
+def iso(r):
+	"""a CD image through 9660srv(4): every name and byte, whatever says what
+	the names are"""
+	ext = r.choice(["plain", "rock", "rock", "joliet", "plan9"])
+	t = isotree(r, ext)
+	want = {}
+
+	def flat(t, p):
+		for n, v in t.items():
+			if isinstance(v, dict):
+				flat(v, p + n + "/")
+			else:
+				want[p + n] = v
+	flat(t, "")
+
+	def check(res):
+		got = {n[4:]: v for n, v in res.files.items() if n.startswith("out/") and v is not None}
+		got.pop("", None)
+		if got != want:
+			miss = sorted(set(want) - set(got))
+			more = sorted(set(got) - set(want))
+			return "%s: %d of %d files; missing %r, not there %r, wrong %r" % (ext, len(got), len(want), miss[:3], more[:3], [n for n in want if n in got and got[n] != want[n]][:3])
+	return Case("mkdir m; 9660srv in m; fs write out m; unmount m", {"in": bytes(Iso(r, t, ext).image()), "out/": None}, check=check)
+
+
+@kind
+def isobad(r):
+	"""a damaged CD image: 9660srv says what is wrong and goes on serving"""
+	ext = r.choice(["plain", "rock", "rock", "rock", "joliet", "plan9"])
+	i = Iso(r, isotree(r, ext), ext)
+	b = i.image()
+	for _ in range(r.choice([1, 1, 2, 5, 20])):
+		if r.random() < .15:
+			at = 16 * 2048 + r.choice([0, 1, 8, 88, 128, 129, 156, 158, 161, 166, 169, 188]) + 2048 * r.randrange(2)
+		else:
+			at = r.choice(i.dirs) * 2048 + int(r.random() ** 3 * 2048)
+			if r.random() < .6:		# a field's length, or the start of one
+				for m in r.sample([b"PX", b"NM", b"CE", b"SP", b"RR", b";1"], 6):
+					k = b.find(m, at, at + 600)
+					if k >= 0:
+						at = k + r.choice([0, 1, 2, 2, 2, 3, 4, 5, 12, 20])
+						break
+		b[at] = r.choice([0, 0, 1, 2, 4, 5, 33, 34, 47, 127, 128, 255, r.randrange(256)])
+	if r.random() < .15:
+		b = b[:r.randrange(len(b))]
+	return Case("load std; mkdir m; if {9660srv in m} {du -a m > /dev/null; fs write out m; if {ls -d m} {unmount m}}", {"in": bytes(b), "out/": None, "canary": b"keep\n"}, check=canary)
+
+
+@kind
+def bundle(r):
+	"""a tree through fs(1)'s bundle and unbundle"""
+	t = {"t/" + n: v for n, v in tree(r).items()}
+
+	def check(res):
+		got = {n[4:]: v for n, v in res.files.items() if n.startswith("out/") and n != "out/"}
+		want = {n[2:]: v for n, v in t.items()}
+		if got != want:
+			return "gave %r, want %r" % ({n: v and len(v) for n, v in got.items()}, {n: v and len(v) for n, v in want.items()})
+	how = r.choice(["fs bundle t > in; fs write out {unbundle in}", "fs bundle t | fs write out {unbundle -}", "fs bundle t | cat > in; cat in | fs write out {unbundle -}"])
+	return Case("mkdir -p t; " + how, dict(t, **{"out/": None}), check=check)
+
+
+@kind
+def bundlebad(r):
+	"""bundles from a stranger: unbundle says what is wrong, ends, and
+	writes nowhere else"""
+	b = b"out 20000000755 u g 1 0\n"
+	for _ in range(r.randint(1, 6)):
+		if r.random() < .15:
+			b += b"\n"
+			continue
+		n = r.choice(["a", "b", "x y", "", ".", "n" * 300] + [evilname(r)] * 2)
+		isdir = r.random() < .3
+		d = b"" if isdir else data(r)
+		f = [q(n) or "''", "20000000755" if isdir else r.choice(["644", "644", "777", "-1", "zz", "77777777777"]), "u", "g", r.choice(["1", "-5", "x"]),
+			r.choice([str(len(d))] * 6 + ["-1", "-60", "99999999", "4294967296", "9223372036854775807", "x"])]
+		if r.random() < .05:
+			f.pop(r.randrange(6))
+		b += " ".join(f).encode() + b"\n" + d
+	b += b"end of archive\n" * (r.random() < .8)
+	if r.random() < .2:
+		b = mutate(r, b)
+	typed = "load alphabet; typeset /fs; type /string /fd /fs/fs /status; import /fs/unbundle /fs/write /read; autoconvert string fd /read; -{unbundle in | write out}"
+	how = r.choice([typed, "fs write out {unbundle in}", "fs write out {unbundle -} < in", "fs print {unbundle in}", "fs size {unbundle in}", "fs bundle {unbundle in}"])
+	return Case(how, {"in": b, "out/": None, "canary": b"keep\n"}, check=canary)
+
+
 @kind
 def tarbad(r):
 	"""archives from a stranger: gettar and lstar say what is wrong, end, and

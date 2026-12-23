@@ -121,44 +121,46 @@ isrelop := array[Oend] of
 	* =>		0
 };
 
-ipow(x: big, n: int): big
+ipow(x: big, en: int): big
 {
 	inv: int;
+	n := big en;	# -en of the most negative int is itself
 	r: big;
 
 	inv = 0;
-	if(n < 0){
+	if(n < big 0){
 		n = -n;
 		inv = 1;
 	}
 	r = big 1;
 	for(;;){
-		if(n&1)
+		if((n & big 1) != big 0)
 			r *= x;
-		if((n >>= 1) == 0)
+		if((n >>= 1) == big 0)
 			break;
 		x *= x;
 	}
-	if(inv)
+	if(inv && r != big 0)
 		r = big 1/r;
 	return r;
 }
 
-rpow(x: real, n: int): real
+rpow(x: real, en: int): real
 {
 	inv: int;
+	n := big en;	# as ipow
 	r: real;
 
 	inv = 0;
-	if(n < 0){
+	if(n < big 0){
 		n = -n;
 		inv = 1;
 	}
 	r = 1.0;
 	for(;;){
-		if(n&1)
+		if((n & big 1) != big 0)
 			r *= x;
-		if((n >>= 1) == 0)
+		if((n >>= 1) == big 0)
 			break;
 		x *= x;
 	}
@@ -873,8 +875,14 @@ foldvc(n: ref Node): ref Node
 			return right;
 		}
 	Oexp =>
-		if(right.c.val == big 0){
+		#
+		# x ** 0 is a 1 of x's type: the exponent is always an int.
+		# Nor is a call in x dropped.
+		#
+		if(right.c.val == big 0 && !hasside(left, 1)
+		&& (left.ty == tint || left.ty == tbyte || left.ty == tbig)){
 			right.c.val = big 1;
+			right.ty = left.ty;
 			return right;
 		}
 		if(right.c.val == big 1)

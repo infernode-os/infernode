@@ -5,7 +5,8 @@ implement BufioTest;
 #
 # Covers: sopen, aopen, open, create, getb, getc, gets, gett,
 #         putb, putc, puts, ungetb, ungetc, read, write,
-#         seek, offset, flush, close
+#         seek, offset, flush, close; and random mixes of them against a
+#         model (-n rounds, -s seed)
 #
 
 include "sys.m";
@@ -42,7 +43,7 @@ run(name: string, testfn: ref fn(t: ref T))
 		;
 	"fail:skip" =>
 		;
-	"*" =>
+	* =>
 		t.failed = 1;
 	}
 
@@ -391,6 +392,318 @@ testOffset(t: ref T)
 	t.assert(off == big 3, "offset after 3 getc");
 }
 
+# A string whose last character lay across the end of the buffer lost the
+# part after it: the buffer was marked as written out.
+testPutsAcross(t: ref T)
+{
+	file := sys->sprint("/tmp/bufio_across.%d", sys->pctl(0, nil));
+	s := "";
+	for(i := 0; i < Sys->ATOMICIO - 1; i++)
+		s[i] = 'a';
+	s += "世";
+	b := bufio->create(file, Sys->OWRITE, 8r600);
+	if(b == nil)
+		t.fatal(sys->sprint("cannot create %s: %r", file));
+	t.asserteq(b.puts(s), len s, "characters put");
+	b.close();
+	b = bufio->open(file, Sys->OREAD);
+	r := b.gets(0);
+	t.asserteq(len r, len s, "characters read back");
+	t.assert(r == s, "the string as it was");
+	sys->remove(file);
+}
+
+# what aopen is given is the caller's, and can be gone back in
+testAopenKept(t: ref T)
+{
+	a := array[] of {byte 'x', byte 16rE4, byte 16rB8};	# ends within a character
+	b := bufio->aopen(a);
+	t.assertseq(b.gets('\n'), "x", "what is whole");
+	t.asserteq(b.getc(), Bufio->EOF, "then the end");
+	t.asserteq(int a[0], 'x', "the array as it was");
+	t.assert(b.seek(big 0, 0) == big 0, "back to the start");
+	t.asserteq(b.getb(), 'x', "read again");
+}
+
+# ── random operations against a model ────────────────────────────────────────
+
+#
+# A file is an array of bytes and a place in it; whatever is done through a
+# buffer must read, and leave, what doing it to the array would.
+#
+rounds := 150;
+seed0 := 1;
+sd: int;
+
+rnd(n: int): int
+{
+	sd = sd * 1103515245 + 12345;
+	return ((sd >> 16) & 16r7fff) % n;
+}
+
+# a length: often about the size of the buffer
+rlen(): int
+{
+	case rnd(8) {
+	0 =>	return 0;
+	1 or 2 or 3 =>	return rnd(12);
+	4 =>	return rnd(300);
+	5 or 6 =>	return Sys->ATOMICIO - 6 + rnd(12);
+	* =>	return rnd(20000);
+	}
+}
+
+rchar(): int
+{
+	case rnd(12) {
+	0 =>	return '\n';
+	1 =>	return 'é';
+	2 =>	return '世';
+	3 =>	return 16r1F680;
+	* =>	return 'a' + rnd(26);
+	}
+}
+
+rstr(n: int): string
+{
+	s := "";
+	for(i := 0; i < n; i++)
+		s[i] = rchar();
+	return s;
+}
+
+Model: adt {
+	a:	array of byte;
+	n:	int;		# bytes of a in the file
+	pos:	int;
+
+	put:	fn(m: self ref Model, b: array of byte);
+	getc:	fn(m: self ref Model): (int, int);
+};
+
+Model.put(m: self ref Model, b: array of byte)
+{
+	if(len b == 0)
+		return;
+	if(m.pos + len b > len m.a){
+		na := array[2 * (m.pos + len b)] of {* => byte 0};
+		na[0:] = m.a[0:m.n];
+		m.a = na;
+	}
+	m.a[m.pos:] = b;
+	m.pos += len b;
+	if(m.pos > m.n)
+		m.n = m.pos;
+}
+
+Model.getc(m: self ref Model): (int, int)
+{
+	if(m.pos >= m.n)
+		return (Bufio->EOF, 0);
+	(c, l, nil) := sys->byte2char(m.a[0:m.n], m.pos);
+	if(l == 0)		# the start of a character that is cut off
+		return (Bufio->EOF, 0);
+	return (c, l);
+}
+
+same(a, b: array of byte, n: int): int
+{
+	for(i := 0; i < n; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
+}
+
+# one file, and up to 60 operations on it: what went wrong, or nil
+modelround(file: string, seed: int): string
+{
+	sd = seed;
+	m := ref Model(array[0] of byte, 0, 0);
+	mode := Sys->ORDWR;
+	b: ref Iobuf;
+	if(rnd(3) == 0){
+		# read alone, what was there
+		mode = Sys->OREAD;
+		m.put(array of byte rstr(rlen()));
+		fd := sys->create(file, Sys->OWRITE, 8r600);
+		if(fd == nil || sys->write(fd, m.a, m.n) != m.n)
+			return sys->sprint("cannot write %s: %r", file);
+		fd = nil;
+		m.pos = 0;
+		if(rnd(2)){
+			b = bufio->aopen(m.a[0:m.n]);
+			mode = -1;
+		}else
+			b = bufio->open(file, Sys->OREAD);
+	}else
+		b = bufio->create(file, Sys->ORDWR, 8r600);
+	if(b == nil)
+		return sys->sprint("cannot open %s: %r", file);
+	orig := array[m.n] of byte;
+	orig[0:] = m.a[0:m.n];
+	last := "";
+	for(i := 0; i < 60; i++){
+		op := rnd(14);
+		if(mode != Sys->ORDWR && op >= 7 && op <= 10)
+			op -= 7;
+		if(mode == -1 && op == 13)	# no file
+			op = 6;
+		what := "";
+		case op {
+		0 =>
+			n := rlen();
+			buf := array[n] of byte;
+			want := m.n - m.pos;
+			if(want < 0)
+				want = 0;
+			if(want > n)
+				want = n;
+			r := b.read(buf, n);
+			last += sys->sprint(" read %d", n);
+			if(r != want)
+				what = sys->sprint("%d bytes, not %d", r, want);
+			else if(!same(buf, m.a[m.pos:], r))
+				what = "the wrong bytes";
+			m.pos += want;
+		1 =>
+			w := Bufio->EOF;
+			if(m.pos < m.n)
+				w = int m.a[m.pos++];
+			last += " getb";
+			if((r := b.getb()) != w)
+				what = sys->sprint("%d, not %d", r, w);
+			else if(r >= 0 && rnd(2)){
+				last += " ungetb";
+				if(b.ungetb() != 1)
+					what = "refused";
+				m.pos--;
+			}
+		2 or 3 =>
+			(w, l) := m.getc();
+			m.pos += l;
+			last += " getc";
+			if((r := b.getc()) != w)
+				what = sys->sprint("%d, not %d", r, w);
+			else if(r >= 0 && r != Sys->UTFerror && rnd(2)){
+				last += " ungetc";
+				if(b.ungetc() != 1)
+					what = "refused";
+				m.pos -= l;
+			}
+		4 or 5 =>
+			sep := "\n";
+			if(rnd(3) == 0)
+				sep = "é";
+			w := "";
+			for(;;){
+				(c, l) := m.getc();
+				if(l == 0)
+					break;
+				m.pos += l;
+				w[len w] = c;
+				if(c == sep[0])
+					break;
+			}
+			r: string;
+			if(op == 4)
+				r = b.gets(sep[0]);
+			else
+				r = b.gett(sep);
+			last += sys->sprint(" get%c", "st"[op-4]);
+			if(r != w)
+				what = sys->sprint("%d characters, not %d", len r, len w);
+		6 =>
+			last += " offset";
+			if((o := b.offset()) != big m.pos)
+				what = sys->sprint("%bd, not %d", o, m.pos);
+		7 =>
+			a := array of byte rstr(rlen());
+			last += sys->sprint(" write %d", len a);
+			m.put(a);
+			if(b.write(a, len a) != len a)
+				what = "short";
+		8 =>
+			last += " putb";
+			c := byte rnd(256);
+			m.put(array[] of {c});
+			if(b.putb(c) < 0)
+				what = "refused";
+		9 =>
+			c := rchar();
+			last += sys->sprint(" putc %x", c);
+			m.put(array of byte sys->sprint("%c", c));
+			if(b.putc(c) < 0)
+				what = "refused";
+		10 =>
+			s := rstr(rlen());
+			last += sys->sprint(" puts %d", len array of byte s);
+			m.put(array of byte s);
+			if(b.puts(s) != len s)
+				what = "short";
+		11 or 12 =>
+			p := rnd(m.n + 1);
+			if(rnd(2) && m.pos <= m.n){
+				p = m.pos - 10 + rnd(20);
+				if(p < 0 || p > m.n)
+					p = 0;
+			}
+			o := big p;
+			how := rnd(3);
+			case how {
+			1 =>	o -= big m.pos;
+			2 =>	o -= big m.n;
+			}
+			last += sys->sprint(" seek %bd %d", o, how);
+			if((r := b.seek(o, how)) != big p)
+				what = sys->sprint("%bd, not %d", r, p);
+			m.pos = p;
+		13 =>
+			last += " flush";
+			if(b.flush() < 0)
+				what = "refused";
+			else if((o := int b.offset()) >= m.pos && o <= m.n)
+				m.pos = o;	# what was read ahead may be dropped
+		}
+		if(what == nil && op != 6 && b.offset() != big m.pos)
+			what = sys->sprint("then at %bd, not %d", b.offset(), m.pos);
+		if(what != nil)
+			return last + ": " + what;
+	}
+	b.close();
+	if(mode == -1){
+		if(!same(orig, m.a, len orig))
+			return last + ": the caller's array was changed";
+		return nil;
+	}
+	fd := sys->open(file, Sys->OREAD);
+	buf := array[m.n + 1] of byte;
+	if((n := sys->readn(fd, buf, len buf)) != m.n)
+		return last + sys->sprint(": the file has %d bytes, not %d", n, m.n);
+	if(!same(buf, m.a, n))
+		return last + ": the file is not what was written";
+	return nil;
+}
+
+testModel(t: ref T)
+{
+	file := sys->sprint("/tmp/bufio_model.%d", sys->pctl(0, nil));
+	bad := 0;
+	for(i := 0; i < rounds && bad < 5; i++){
+		e: string;
+		{
+			e = modelround(file, seed0 + i);
+		} exception x {
+		"*" =>
+			e = "exception: " + x;
+		}
+		if(e != nil){
+			t.error(sys->sprint("seed %d:%s", seed0 + i, e));
+			bad++;
+		}
+	}
+	sys->remove(file);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -409,8 +722,18 @@ init(nil: ref Draw->Context, args: list of string)
 	testing->init();
 
 	for(a := args; a != nil; a = tl a)
-		if(hd a == "-v")
+		case hd a {
+		"-v" =>
 			testing->verbose(1);
+		"-n" or "-s" =>		# rounds of Model, and its first seed
+			if(tl a == nil)
+				break;
+			if(hd a == "-n")
+				rounds = int hd tl a;
+			else
+				seed0 = int hd tl a;
+			a = tl a;
+		}
 
 	run("SopenGetc", testSopenGetc);
 	run("SopenGetb", testSopenGetb);
@@ -427,6 +750,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ReadWrite", testReadWrite);
 	run("Unicode", testUnicode);
 	run("Offset", testOffset);
+	run("PutsAcross", testPutsAcross);
+	run("AopenKept", testAopenKept);
+	run("Model", testModel);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

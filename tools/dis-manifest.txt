@@ -796,6 +796,7 @@ dis/tests/contacts_tool_test.dis
 dis/tests/cowfs_test.dis
 dis/tests/crypto_props_test.dis
 dis/tests/crypto_test.dis
+dis/tests/csv_test.dis
 dis/tests/cut_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
@@ -808,11 +809,16 @@ dis/tests/dp9ik_proto_test.dis
 dis/tests/dial_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialspeech_test.dis
+dis/tests/font_hostile_test.dis
+dis/tests/fontprobe.dis
+dis/tests/imgprobe.dis
 dis/tests/gif_test.dis
 dis/tests/legacy_test.dis
 dis/tests/spoken_test.dis
 dis/tests/diswrite_test.dis
 dis/tests/docengine_test.dis
+dis/tests/dossrv_test.dis
+dis/tests/docprobe.dis
 dis/tests/draw_release_test.dis
 dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
@@ -830,6 +836,7 @@ dis/tests/factotum_test.dis
 dis/tests/fdclose_test.dis
 dis/tests/gc_cycle_test.dis
 dis/tests/gc_fdclose_test.dis
+dis/tests/gc_sweep_halted_test.dis
 dis/tests/fltfmt_test.dis
 dis/tests/font_format_test.dis
 dis/tests/formbench.dis
@@ -884,6 +891,7 @@ dis/tests/keyring_degenerate_test.dis
 dis/tests/keyring_sweep_test.dis
 dis/tests/layers_test.dis
 dis/tests/login_test.dis
+dis/tests/mermaid_charts_test.dis
 dis/tests/mermaid_flow_test.dis
 dis/tests/mnt_smallmsize_test.dis
 dis/tests/nan_test.dis
@@ -972,6 +980,7 @@ dis/tests/outlinefont_test.dis
 dis/tests/pathmanage_test.dis
 dis/tests/phone_fuzz.dis
 dis/tests/pdf_conformance_test.dis
+dis/tests/pdf_hostile_test.dis
 dis/tests/pdf_test.dis
 dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
@@ -1554,4 +1563,5 @@ dis/alphabet/reports.dis
 dis/alphabet/rexecsrv.dis
 dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
+dis/tests/parseprobe.dis
 dis/tests/sexprs_test.dis

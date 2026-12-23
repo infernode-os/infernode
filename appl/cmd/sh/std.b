@@ -165,6 +165,8 @@ sbuiltin_index(ctxt: ref Context, val: list of ref Listnode): list of ref Listno
 	if (len val < 2 || (hd tl val).word == nil)
 		builtinusage(ctxt, "index num list");
 	k := int (hd tl val).word - 1;
+	if (k < 0)
+		return nil;		# no such element, as past the end
 	val = tl tl val;
 	for (; k > 0 && val != nil; k--)
 		val = tl val;
@@ -227,7 +229,10 @@ sbuiltin_split(ctxt: ref Context, args: list of ref Listnode): list of ref Listn
 		args = tl args;
 		seps = word(hd args);
 	}
-	(nil, toks) := sys->tokenize(word(hd tl args), seps);
+	w := word(hd tl args);
+	if (seps == nil && w != nil)
+		return ref Listnode(nil, w) :: nil;	# nothing to split at (tokenize gives none)
+	(nil, toks) := sys->tokenize(w, seps);
 	return sh->stringlist2list(toks);
 }
 

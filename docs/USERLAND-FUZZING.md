@@ -145,6 +145,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |
 | `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
+| `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
@@ -231,11 +232,9 @@ Many servers here have tests of their own already; these have few or none. Read 
 | `sh-arg` `sh-tk` `mload` | scripts |
 | `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
 | `git/*` | repositories from a stranger; the `git` tool has its tests |
-| `dict/*` | dictionaries' formats |
+| `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
 
 ## Known and left
-
-- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.
@@ -247,6 +246,7 @@ Many servers here have tests of their own already; these have few or none. Read 
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as
   their manual pages have it. Do not give them a stranger's file.
+- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.

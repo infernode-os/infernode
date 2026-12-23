@@ -165,10 +165,8 @@ nextoff(fromoff: big): big
 		return big -1;
 	for(;;){
 		c = bdict.getc();
-		if(c < 0){
-			sys->fprint(sys->fildes(2), "nextoff getc: %r\n");
+		if(c < 0)
 			return big -1;
-		}
 		if(c == 'E' && bdict.getc() == 'T' && bdict.getc()=='e' 
 		&& bdict.getc()=='x' && bdict.getc()=='t')
 			break;
@@ -241,6 +239,8 @@ gettag(f: string): string
 {
 	tag = "";
 	k := 0;
+	if(f == nil)
+		return nil;
 	if(f[0] == '/'){
 		tagstarts = 0;
 		f = f[1:];
@@ -249,16 +249,19 @@ gettag(f: string): string
 	}
 	loop: for(i := 0; i < len f; i++){
 		if(f[i] == '>'){
-			if(f[i-1] == '/')
+			if(i > 0 && f[i-1] == '/')
 				tagstarts = 0;
 			break;
 		}else if (f[i] == ' '){
 			for (; i < len f; i++)
 				if(f[i] == '>')
 					break loop;
+			break;
 		}
 		tag[k++] = f[i];
 	}
+	if(i >= len f)
+		return nil;
 	return f[i+1:];
 }
 

@@ -1470,6 +1470,7 @@ acquire(void)
 		p = up->iprog;
 		up->iprog = nil;
 		up->intpend = 0;	/* a kill pending for p is p's, not the next Prog's */
+		up->swipend = 0;	/* nor one that marked the host call p has left */
 		unlock(&up->rlock);
 		irestore(p);
 	}

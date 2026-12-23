@@ -332,7 +332,7 @@ Style: module
 		sid:	int;		# serial number, for style sharing
 		nokern:	int;		# font-kerning: none (or "kern" off)
 		unicodebidi:	int;	# UBnormal ...
-		safe:	int;		# "safe" alignment: bit 1 align-content, 2 justify-content, 4 align-items/self, 8 justify-items/self; those bits << 4: start or end is the writing mode's; << 8: self-start or self-end
+		safe:	int;		# "safe" alignment: bit 1 align-content, 2 justify-content, 4 align-items/self, 8 justify-items/self; those bits << 4: start or end is the writing mode's; << 8: self-start or self-end; 16r1000: "unsafe" align-content
 		translated:	int;	# a transform applies (a stacking context)
 		tx, ty:	Len;		# when it is a translation only: by how much (percentages of the box's own size)
 		tfs:	array of ref Tf;	# otherwise the functions, in order (nil when a translation only)
@@ -455,6 +455,14 @@ Style: module
 		td:	ref Tdeco;	# how its own decoration lines are drawn; nil: the initial values
 		ruby:	int;	# display: RBruby, RBtext
 		rubyp:	int;	# (inherited) ruby-position, ruby-align, ruby-overhang: RP*
+		ilsize:	real;	# initial-letter: the lines it is as high as, 0 normal
+		ilsink:	int;	# and those it sinks; -1 drop, -2 raise, 0 not given
+		tbtrim:	int;	# text-box-trim: 1 start, 2 end
+		tbedge:	int;	# (inherited) text-box-edge: 0 auto, else TEtext, TEcap or TEex (over) | TEalpha (under: alphabetic, else text)
+		hls:	cyclic list of (string, ref St);	# its ::highlight(name)s' and ::target-text's, and the nearest ancestors' (a highlight's colour Ccurrent: that of what is under it)
+		hlpair:	int;	# of a highlight's own style: the author gave it a colour or a background, so that neither is the system's
+		cset:	int;	# 1: its color is its own, given to it, not inherited; 2: content is none; 4: a marker whose listimage is its content's
+		caretshape:	int;	# caret-shape: 0 auto, 1 bar, 2 block, 3 underscore (inherited)
 		tu:	ref Tunder;	# (inherited) text-underline-* and text-emphasis-*; nil: the initial values
 	};
 
@@ -462,6 +470,9 @@ Style: module
 	RPunder, RPnohang, RPspaces: con 1<<iota;	# (over; auto)
 	RPalign: con 16r70;	# ruby-align: 0 space-around, or
 	RPstart, RPcenter, RPbetween: con (iota+1)<<4;
+
+	TEtext, TEcap, TEex: con iota+1;
+	TEalpha: con 4;
 
 	# text-decoration-thickness and -inset
 	Tdeco: adt {

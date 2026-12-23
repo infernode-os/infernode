@@ -1280,6 +1280,12 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(dir == "")
 				return nil;
 			pseudo = "scroll-button(" + dir + ")" + pestates;
+		} else if(pseudo == "highlight") {
+			# ::highlight(<name>) (Highlight API 1 §4.1)
+			args := trim(pseudoargs);
+			if(len args != 1 || args[0].kind != Kident)
+				return nil;
+			pseudo = "highlight(" + args[0].s + ")";
 		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
 			pseudo += pestates;
 		if(pseudo == "slotted") {
@@ -1518,6 +1524,8 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
 				}
 				pe := lower(pt.s);
+				if(pe == "-webkit-file-upload-button")
+					pe = "file-selector-button";
 				if(!knownpe(pe))
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))

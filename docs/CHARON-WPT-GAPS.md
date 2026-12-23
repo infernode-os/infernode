@@ -2,35 +2,43 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 21243 of 22576. Of the 1333 it fails, 927 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 399 | 369 |
-| Not looked into yet (Chromium passes) | 309 | 309 |
-| Features Charon lacks | 194 | 181 |
+| Bugs, known | 410 | 383 |
+| Not looked into yet (Chromium passes) | 299 | 299 |
+| Features Charon lacks | 234 | 186 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
-| Needs more of the test harness | 7 | 4 |
-| Sub-pixel placement (held) | 25 | 25 |
-| Cannot pass with the tests beside them | 14 | 14 |
-| Failing in Chromium too | 311 | 0 |
+| Needs more of the test harness | 9 | 4 |
+| Sub-pixel placement (held) | 30 | 25 |
+| Cannot pass with the tests beside them | 16 | 14 |
+| Failing in Chromium too | 319 | 0 |
 
 ## Bugs, known
 
 - ::first-line in a ruby base (1)
-  - `css/css-ruby/pseudo-first-line.html`
+  - **C** `css/css-ruby/pseudo-first-line.html`
 - A line moved down by an annotation is not laid out again beside the floats there (2)
-  - `css/css-ruby/ruby-with-floats-002.html`
-  - `css/css-ruby/ruby-with-floats-003.html`
+  - **C** `css/css-ruby/ruby-with-floats-002.html`
+  - **C** `css/css-ruby/ruby-with-floats-003.html`
+- A preserved tab after an initial letter stops from the block's edge (2)
+  - `css/css-inline/initial-letter/initial-letter-with-tab-rtl.html`
+  - `css/css-inline/initial-letter/initial-letter-with-tab.html`
 - A range input in a sideways-lr line, drawn from its other end (4)
   - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr-rtl.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr-rtl.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr.optional.html`
+- A range over an element whose text is replaced after it is made (2)
+  - `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-001.html`
+  - `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-002.html`
 - A table caption with contain: size (3)
   - **C** `css/css-contain/contain-paint-size-001.html`
   - **C** `css/css-contain/contain-paint-size-002.html`
   - **C** `css/css-contain/contain-paint-size-003.html`
+- A tall outside marker makes its line taller; Chromium's does not (1)
+  - `css/css-pseudo/marker-content-010.html`
 - A transformed box is turned whole, not each of its pieces (17)
   - **C** `css/css-break/transform-001.html`
   - **C** `css/css-break/transform-002.html`
@@ -72,13 +80,18 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-break/out-of-flow-in-multicolumn-115.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-122.html`
 - An annotation over tabs, or an ogham space (3)
-  - `css/css-ruby/ruby-overhang-spaces-011.html`
-  - `css/css-ruby/ruby-overhang-spaces-013.html`
-  - `css/css-ruby/ruby-overhang-spaces-015.html`
+  - **C** `css/css-ruby/ruby-overhang-spaces-011.html`
+  - **C** `css/css-ruby/ruby-overhang-spaces-013.html`
+  - **C** `css/css-ruby/ruby-overhang-spaces-015.html`
 - An annotation with no base beside a larger one's (1)
-  - `css/css-ruby/ruby-base-different-size.html`
+  - **C** `css/css-ruby/ruby-base-different-size.html`
+- An empty inline box's size (1)
+  - `css/css-inline/empty-span-size-001.html`
+- An initial letter beside a tall ruby annotation over its line (2)
+  - `css/css-inline/initial-letter/initial-letter-block-position-drop-under-ruby-tall.html`
+  - `css/css-inline/initial-letter/initial-letter-block-position-raise-under-ruby-tall.html`
 - Antialiasing at a fraction of a pixel (1)
-  - `css/css-text-decor/text-decoration-inset-025.html`
+  - **C** `css/css-text-decor/text-decoration-inset-025.html`
 - Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
@@ -199,7 +212,9 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-multicol/multicol-nested-margin-005.xht`
 - Display: block ruby and ruby in a grid (2)
   - `css/css-ruby/block-ruby-001.html`
-  - `css/css-ruby/block-ruby-005.html`
+  - **C** `css/css-ruby/block-ruby-005.html`
+- Em in an inline box on the ::first-line is its element's font's (1)
+  - `css/css-pseudo/first-line-font-relative-units-001.html`
 - Flex containers broken between columns: lines beside each other and what an item grows by (58)
   - **C** `css/css-break/flexbox/flex-container-fragmentation-003.html`
   - **C** `css/css-break/flexbox/flex-container-fragmentation-004.html`
@@ -330,9 +345,9 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - Tab stops in a ruby base are measured from the base, not the line (3)
-  - `css/css-ruby/ruby-tab-in-base-001.html`
-  - `css/css-ruby/ruby-tab-in-base-002.html`
-  - `css/css-ruby/ruby-tab-in-base-003.html`
+  - **C** `css/css-ruby/ruby-tab-in-base-001.html`
+  - **C** `css/css-ruby/ruby-tab-in-base-002.html`
+  - **C** `css/css-ruby/ruby-tab-in-base-003.html`
 - Tables broken between columns: cells made taller by a break, borders (32)
   - **C** `css/css-break/table/break-avoidance-003.html`
   - **C** `css/css-break/table/break-avoidance-005.html`
@@ -372,8 +387,11 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 - The baseline of a radio button in a vertical line (2)
   - **C** `css/css-writing-modes/forms/radio-appearance-native-vertical-lr-baseline.optional.html`
   - **C** `css/css-writing-modes/forms/radio-appearance-native-vertical-rl-baseline.optional.html`
+- The order highlights' shadows are painted in across lines (2)
+  - `css/css-pseudo/highlight-painting-shadows-horizontal.html`
+  - `css/css-pseudo/highlight-painting-shadows-vertical.html`
 - The place of an emphasis mark over a monospace letter, by a pixel (1)
-  - `css/css-text-decor/text-emphasis-style-010.html`
+  - **C** `css/css-text-decor/text-emphasis-style-010.html`
 - The size of a horizontal box in a vertical one, when neither its height nor its container's is given (5)
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-008.xht`
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-020.xht`
@@ -381,7 +399,7 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-013.xht`
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
 - The white space of a ruby base at a line's end (1)
-  - `css/css-ruby/collapse-trailing-whitespace.html`
+  - **C** `css/css-ruby/collapse-trailing-whitespace.html`
 - What is left of multi-column layout, not yet sorted by cause (60)
   - **C** `css/css-multicol/balance-break-avoidance-002.html`
   - **C** `css/css-multicol/baseline-002.html`
@@ -446,7 +464,7 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (309)
+- Not looked into yet (299)
   - **C** `css/css-borders/border-image-color-scheme.html`
   - **C** `css/css-borders/border-image-slice-005.htm`
   - **C** `css/css-borders/border-image-slice-007.htm`
@@ -481,7 +499,6 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-contain/contain-layout-button-001.tentative.html`
   - **C** `css/css-contain/contain-layout-size-003.html`
   - **C** `css/css-contain/contain-paint-025.html`
-  - **C** `css/css-contain/contain-paint-clip-005.html`
   - **C** `css/css-contain/contain-paint-stacking-context-001b.html`
   - **C** `css/css-contain/contain-size-014.html`
   - **C** `css/css-contain/contain-size-breaks-001.html`
@@ -619,6 +636,9 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-masking/mask-image/mask-repeat-2-svg.html`
   - **C** `css/css-masking/mask-image/mask-repeat-3-svg.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
+  - **C** `css/css-ruby/ruby-align-002a.html`
+  - **C** `css/css-ruby/ruby-annotation-with-margin.html`
+  - **C** `css/css-ruby/ruby-inlinize-blocks-003.html`
   - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-circle.html`
   - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-inset.html`
   - **C** `css/css-shapes/shape-outside/assorted/float-retry-push-rect.html`
@@ -728,19 +748,7 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-ui/caret-color-block-shape-text-color-002.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-003.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-005.html`
-  - **C** `css/css-ui/caret-eol-001.html`
-  - **C** `css/css-ui/caret-eol-002.html`
-  - **C** `css/css-ui/caret-shape-block-002.html`
-  - **C** `css/css-ui/caret-shape-block-color-001.html`
-  - **C** `css/css-ui/caret-shape-block-color-002.tentative.html`
-  - **C** `css/css-ui/caret-shape-block-color-003.tentative.html`
-  - **C** `css/css-ui/caret-shape-block-color-004.tentative.html`
-  - **C** `css/css-ui/caret-shape-block-empty-001.html`
-  - **C** `css/css-ui/caret-shape-block-empty-002.html`
-  - **C** `css/css-ui/caret-shape-block-fallback-001.html`
-  - **C** `css/css-ui/caret-shape-block-zoom.html`
-  - **C** `css/css-ui/caret-shape-underscore-001.html`
-  - **C** `css/css-ui/caret-shape-underscore-empty-001.html`
+  - **C** `css/css-ui/caret-color-underscore-shape-text-color.html`
   - **C** `css/css-ui/outline-with-padding-001.html`
   - **C** `css/css-ui/transparent-accent-color-001.html`
   - **C** `css/css-ui/transparent-accent-color-002.html`
@@ -759,19 +767,46 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 
 ## Features Charon lacks
 
+- ::slider-track, ::slider-fill and ::slider-thumb (Chromium has none) (7)
+  - `css/css-pseudo/slider/slider-fill-001.html`
+  - `css/css-pseudo/slider/slider-fill-002.html`
+  - `css/css-pseudo/slider/slider-fill-003.html`
+  - `css/css-pseudo/slider/slider-thumb-001.html`
+  - `css/css-pseudo/slider/slider-track-001.html`
+  - `css/css-pseudo/slider/slider-track-002.html`
+  - `css/css-pseudo/slider/slider-track-003.html`
+- ::spelling-error (no spelling checker) (1)
+  - `css/css-pseudo/spelling-error-001.html`
+- ::spelling-error and ::grammar-error (no spelling checker) (5)
+  - `css/css-pseudo/grammar-error-001.html`
+  - `css/css-pseudo/grammar-spelling-errors-001.html`
+  - `css/css-pseudo/grammar-spelling-errors-002.html`
+  - `css/css-pseudo/selection-overlay-and-grammar-001.html`
+  - `css/css-pseudo/selection-overlay-and-spelling-001.html`
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
   - **C** `css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html`
 - A decoration propagated to SVG text (1)
-  - `css/css-text-decor/text-decoration-propagation-display-contents.html`
+  - **C** `css/css-text-decor/text-decoration-propagation-display-contents.html`
 - A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
   - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
+- A language's digraphs as one first letter (Dutch ij; Chromium has none) (3)
+  - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
+  - `css/css-pseudo/first-letter-digraph-dynamic.html`
+  - `css/css-pseudo/first-letter-digraph.html`
 - A line break inside a ruby base (a column is not broken) (3)
-  - `css/css-ruby/break-within-bases/basic.html`
-  - `css/css-ruby/break-within-bases/no-break-opportunity-at-end.html`
-  - `css/css-ruby/break-within-bases/nowrap.html`
+  - **C** `css/css-ruby/break-within-bases/basic.html`
+  - **C** `css/css-ruby/break-within-bases/no-break-opportunity-at-end.html`
+  - **C** `css/css-ruby/break-within-bases/nowrap.html`
 - A line break inside a ruby base, or before the bracket held to one (2)
   - `css/css-ruby/ruby-line-breaking-001.html`
-  - `css/css-ruby/ruby-line-breaking-002.html`
+  - **C** `css/css-ruby/ruby-line-breaking-002.html`
+- Alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts (6)
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-nested-001.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-nested-002.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html`
 - An SVG filter in another document, referenced by url() (2)
   - **C** `css/css-values/urls/integrity/url-svg-filter-integrity.sub.html`
   - **C** `css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html`
@@ -782,6 +817,15 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-backgrounds/background-size/background-size-cover-svg-view.html`
 - Anchor positioning (anchor-name, position-area) (1)
   - **C** `css/css-overflow/scroll-markers/scroll-marker-group-016.html`
+- Baseline-shift (Chromium has it on SVG text alone) (8)
+  - `css/css-inline/baseline-shift/baseline-shift-bottom-svg.html`
+  - `css/css-inline/baseline-shift/baseline-shift-bottom.html`
+  - `css/css-inline/baseline-shift/baseline-shift-center-svg.html`
+  - `css/css-inline/baseline-shift/baseline-shift-center.html`
+  - `css/css-inline/baseline-shift/baseline-shift-length-percentage-svg.html`
+  - `css/css-inline/baseline-shift/baseline-shift-length-percentage.html`
+  - `css/css-inline/baseline-shift/baseline-shift-top-svg.html`
+  - `css/css-inline/baseline-shift/baseline-shift-top.html`
 - Box-decoration-break: clone (borders and padding again in each piece) (29)
   - **C** `css/css-break/box-decoration-break-clone-001.html`
   - **C** `css/css-break/box-decoration-break-clone-002.html`
@@ -933,6 +977,15 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-name-change.html`
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-write.html`
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-request-resize.html`
+- Scriptable CSS animations of pseudo-elements (2)
+  - `css/css-pseudo/backdrop-animate-002.html`
+  - `css/css-pseudo/marker-animate-002.html`
+- Selection in inline SVG text (5)
+  - `css/css-pseudo/svg-text-selection-002.html`
+  - `css/css-pseudo/svg-text-selection-fill-only.html`
+  - `css/css-pseudo/svg-text-selection-shadow.html`
+  - `css/css-pseudo/svg-text-selection-stroke-only.html`
+  - `css/css-pseudo/svg-text-selection-transparent-background.html`
 - Table headers and footers repeated in each piece (23)
   - **C** `css/css-break/table/repeated-section/abspos-in-monolithic.tentative.html`
   - **C** `css/css-break/table/repeated-section/abspos-uncontained.tentative.html`
@@ -962,6 +1015,10 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-text/text-autospace/text-autospace-preformatted-001.html`
   - `css/css-text/text-autospace/text-autospace-size-001.html`
   - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
+- Text-combine-upright on an outside marker (3)
+  - `css/css-pseudo/marker-text-combine-upright-002.html`
+  - `css/css-pseudo/marker-text-combine-upright-dynamic.html`
+  - `css/css-pseudo/marker-text-combine-upright.html`
 - Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
   - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
 - The Web Animations API (2)
@@ -1012,6 +1069,9 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 
 ## Needs more of the test harness
 
+- A variant test (?class=), blank without its query (2)
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html`
 - An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
@@ -1031,6 +1091,11 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-backgrounds/box-shadow-radius-000.html`
 - A box between pixels, its gradient to its painted edge (1)
   - **C** `css/css-backgrounds/background-gradient-subpixel-fills-area.html`
+- A bullet's letter spacing (1)
+  - `css/css-pseudo/marker-letter-spacing.html`
+- A selection's end in inter-character justified text, one column (2)
+  - `css/css-pseudo/selection-intercharacter-011.html`
+  - `css/css-pseudo/selection-intercharacter-012.html`
 - A stroke of a fraction of a pixel (1)
   - **C** `css/css-text/text-stroke-width-subpixel.html`
 - An item centred in an odd room, half a pixel rounded the other way (2)
@@ -1068,6 +1133,10 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
+- The letter after a ::first-letter falls a fraction off (1)
+  - `css/css-pseudo/first-letter-exclude-block-child-marker.html`
+- Two pixels at a letter's edge (1)
+  - `css/css-pseudo/first-letter-002.html`
 
 ## Cannot pass with the tests beside them
 
@@ -1079,6 +1148,9 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - **C** `css/CSS2/generated-content/content-counter-006.xht`
 - Counter scoping, against css-lists counter-001 (1)
   - **C** `css/css-lists/counter-reset-reversed-siblings-003.html`
+- Punctuation in one text and the letter in the next: CSS 2's first-letter-quote-002 and -004 (passing, failing in Chromium) gather both (2)
+  - `css/css-pseudo/first-letter-with-quote.html`
+  - `css/css-pseudo/first-letter-with-span.html`
 - Test and reference differ at the pinned commit (1)
   - **C** `css/css-text/line-breaking/line-breaking-text-001.html`
 - The reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61) (7)
@@ -1094,7 +1166,7 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (311)
+- Fails in Chrome and Edge too; not looked into (319)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1229,6 +1301,10 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/grid-lanes-subgrid-intrinsic-sizing.html`
   - `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.html`
   - `css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html`
+  - `css/css-inline/initial-letter/initial-letter-float-001-vrl.html`
+  - `css/css-inline/text-box-trim/text-box-trim-end-002.html`
+  - `css/css-inline/text-box-trim/text-box-trim-line-clamp-auto-block-in-inline-001.html`
+  - `css/css-inline/text-box-trim/text-box-trim-multicol-014.html`
   - `css/css-lists/counter-list-item-2.html`
   - `css/css-lists/marker-counter.html`
   - `css/css-masking/clip-path/clip-path-element-userSpaceOnUse-003.html`
@@ -1239,11 +1315,19 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-overflow/line-clamp/line-clamp-form-select-001.tentative.html`
   - `css/css-overflow/line-clamp/line-clamp-with-floats-012.html`
   - `css/css-overflow/margin-block-end-scroll-area-001.html`
-  - `css/css-overflow/text-overflow-ellipsis-first-line.html`
   - `css/css-overflow/text-overflow-ruby.html`
   - `css/css-overflow/text-overflow-string-024.tentative.html`
   - `css/css-overflow/text-overflow-string-025.tentative.html`
   - `css/css-overflow/text-overflow-string-026.tentative.html`
+  - `css/css-pseudo/active-selection-043.html`
+  - `css/css-pseudo/active-selection-045.html`
+  - `css/css-pseudo/first-letter-001.html`
+  - `css/css-pseudo/first-letter-003.html`
+  - `css/css-pseudo/first-letter-of-html-root-refcrash.html`
+  - `css/css-pseudo/first-line-opacity-001.html`
+  - `css/css-pseudo/highlight-painting-004.html`
+  - `css/css-pseudo/highlight-painting-currentcolor-003b.html`
+  - `css/css-pseudo/marker-content-024.html`
   - `css/css-ruby/empty-ruby-base-container.html`
   - `css/css-ruby/improperly-contained-annotation-001.html`
   - `css/css-ruby/intra-base-white-space-001.html`
@@ -1252,10 +1336,8 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-ruby/rbc-rtc-basic-001.html`
   - `css/css-ruby/rt-display-001.html`
   - `css/css-ruby/ruby-align-001a.html`
-  - `css/css-ruby/ruby-align-002a.html`
   - `css/css-ruby/ruby-align-space-around.html`
   - `css/css-ruby/ruby-annotation-pairing-001.html`
-  - `css/css-ruby/ruby-annotation-with-margin.html`
   - `css/css-ruby/ruby-autohide-001.html`
   - `css/css-ruby/ruby-autohide-002.html`
   - `css/css-ruby/ruby-autohide-003.html`
@@ -1272,7 +1354,6 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-ruby/ruby-box-model-001.html`
   - `css/css-ruby/ruby-inlinize-blocks-001.html`
   - `css/css-ruby/ruby-inlinize-blocks-002.html`
-  - `css/css-ruby/ruby-inlinize-blocks-003.html`
   - `css/css-ruby/ruby-inlinize-blocks-004.html`
   - `css/css-ruby/ruby-inlinize-blocks-005.html`
   - `css/css-ruby/ruby-intrinsic-isize-001.html`
@@ -1295,10 +1376,10 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-tables/tentative/paint/overflow-hidden-table.html`
   - `css/css-tables/visibility-collapse-rowspan-005.html`
   - `css/css-text-decor/text-decoration-color.html`
+  - `css/css-text-decor/text-decoration-inset-marked-text-gap.html`
   - `css/css-text-decor/text-decoration-skip-ink-upright-001.html`
   - `css/css-text-decor/text-decoration-skip-ink-upright-002.html`
   - `css/css-text-decor/text-emphasis-color-001.xht`
-  - `css/css-text-decor/text-emphasis-line-height-001z.html`
   - `css/css-text-decor/text-emphasis-punctuation-3.html`
   - `css/css-text-decor/text-emphasis-style-002.html`
   - `css/css-text-decor/text-emphasis-style-007.html`
@@ -1373,7 +1454,6 @@ Charon passes 20824 of 22099. Of the 1275 it fails, 918 pass in Chrome or Edge (
   - `css/css-transforms/css-transform-inherit-rotate.html`
   - `css/css-transforms/css-transform-scale-001-manual.html`
   - `css/css-transforms/transform-box/svgbox-stroke-box-005.html`
-  - `css/css-ui/caret-eol-004.tentative.html`
   - `css/css-values/attr-namespace-case-sensitivity.xhtml`
   - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
   - `css/css-writing-modes/available-size-003.html`

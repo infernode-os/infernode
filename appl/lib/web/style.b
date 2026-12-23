@@ -4843,6 +4843,7 @@ splitcommas(v: array of ref Tok): list of array of ref Tok
 # named colours (CSS Color 4 §6.1) and system colours, the deprecated ones
 # as the colours they are defined to equal (Appendix A), sorted for binary search
 colornames := array[] of {
+	("-webkit-focus-ring-color", int 16r101010FF),
 	("accentcolor", int 16r2266CCFF),
 	("accentcolortext", int 16rFFFFFFFF),
 	("activeborder", int 16r767676FF),
@@ -5119,7 +5120,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, nil);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5157,6 +5158,7 @@ inherit(p: ref St): ref St
 	s.synth = p.synth;
 	s.bellipsis = p.bellipsis;
 	s.selst = p.selst;
+	s.hls = p.hls;
 	s.mathdepth = p.mathdepth;
 	s.mathcompact = p.mathcompact;
 	s.imgorient = p.imgorient;
@@ -5206,6 +5208,7 @@ inherit(p: ref St): ref St
 	s.tcombine = p.tcombine;
 	s.tu = p.tu;
 	s.rubyp = p.rubyp;
+	s.tbedge = p.tbedge;
 	s.tabsize = p.tabsize;
 	s.orphans = p.orphans;
 	s.widows = p.widows;
@@ -5224,6 +5227,7 @@ inherit(p: ref St): ref St
 	s.hideempty = p.hideempty;
 	s.accent = p.accent;
 	s.caret = p.caret;
+	s.caretshape = p.caretshape;
 	s.textfill = p.textfill;
 	s.svgfill = p.svgfill;
 	s.svgstroke = p.svgstroke;
@@ -5254,11 +5258,11 @@ isinherited(nm: string): int
 	"text-wrap-mode" or "word-break" or "line-break" or "overflow-wrap" or "word-wrap" or "word-space-transform" or
 	"hyphens" or "hyphenate-character" or "hyphenate-limit-chars" or "text-justify" or "hanging-punctuation" or "text-autospace" or "text-wrap-style" or
 	"text-shadow" or "direction" or "writing-mode" or "text-orientation" or "text-combine-upright" or "-webkit-text-combine" or "text-underline-offset" or "text-underline-position" or "text-decoration-skip-ink" or "text-decoration-skip-spaces" or
-	"ruby-position" or "-webkit-ruby-position" or "ruby-align" or "ruby-overhang" or
+	"ruby-position" or "-webkit-ruby-position" or "ruby-align" or "ruby-overhang" or "text-box-edge" or
 	"text-emphasis-style" or "text-emphasis-color" or "text-emphasis-position" or "tab-size" or "visibility" or "orphans" or "widows" or
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
-	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
+	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "caret-shape" or "-webkit-text-fill-color" or "fill" or "stroke" or
 	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "block-ellipsis" or
 	"font-size-adjust" or "math-depth" or "math-style" =>
 		return 1;
@@ -6572,6 +6576,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			bp = c.st[p];
 	}
 	fixup(st, parent, bp, d, n);
+	vpse: list of (string, ref Md);	# its highlights' rules, visited
 	if(vislink || parent != nil && parent.vis != nil) {
 		# its visited state: its rules matched again with the link
 		# visited, cascaded from the parent's visited state; it has
@@ -6588,6 +6593,10 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		nv := 0;
 		for(vl := vm; vl != nil; vl = tl vl) {
 			e := hd vl;
+			nm := e.sel.pseudo;
+			if(nm == "selection" || nm == "target-text" || prefix(nm, "highlight("))
+				for(vk := 0; vk < len e.decls; vk++)
+					vpse = (nm, ref Md(tierof(e.tier, e.decls[vk].important, unlayered), e.sel.spec, e.order<<10 | (vk & 1023), e.decls[vk], proxof(e))) :: vpse;
 			if(e.sel.pseudo == nil)
 				for(k := 0; k < len e.decls; k++) {
 					vmds = ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e)) :: vmds;
@@ -6622,8 +6631,30 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	if(pse != nil) {
 		psnode = n;
-		if((ss := pseudostyle(pse, "selection", st, ctx)) != nil)
-			st.selst = ss;
+		st.selst = highlight(pse, "selection", st, st.selst, ctx);
+		st.hls = highlights(pse, st, ctx);
+	}
+	if(st.vis != nil) {
+		# and as a visited link's
+		psnode = n;
+		v := st.vis;
+		if(vpse != nil) {
+			v.selst = highlight(vpse, "selection", v, v.selst, ctx);
+			v.hls = highlights(vpse, v, ctx);
+		}
+		v.selst = vishighlight(st.selst, v.selst);
+		vh: list of (string, ref St);
+		for(hl := v.hls; hl != nil; hl = tl hl) {
+			u: ref St;
+			for(ul := st.hls; ul != nil; ul = tl ul)
+				if((hd ul).t0 == (hd hl).t0) {
+					u = (hd ul).t1;
+					break;
+				}
+			vh = ((hd hl).t0, vishighlight(u, (hd hl).t1)) :: vh;
+		}
+		for(v.hls = nil; vh != nil; vh = tl vh)
+			v.hls = hd vh :: v.hls;
 	}
 	if(st.toplayer != 0 && st.display != Dnone) {
 		if(st.position != Pfixed)
@@ -6637,23 +6668,28 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		c.after[n] = pseudostyle(pse, "after", st, ctx);
 		# ::before::marker, ::after::marker: their own list item's
 		# marker (CSS Pseudo 4 §4.2; nested-marker-styling)
-		if(c.before[n] != nil && (bm := pseudostyle(pse, "before::marker", c.before[n], ctx)) != nil) {
+		if(c.before[n] != nil && c.before[n].display == Dlistitem && (bm := pseudostyle(pse, "before::marker", c.before[n], ctx)) != nil) {
 			c.before[n] = ref *c.before[n];
 			c.before[n].pmarker = bm;
 		}
-		if(c.after[n] != nil && (am := pseudostyle(pse, "after::marker", c.after[n], ctx)) != nil) {
+		if(c.after[n] != nil && c.after[n].display == Dlistitem && (am := pseudostyle(pse, "after::marker", c.after[n], ctx)) != nil) {
 			c.after[n] = ref *c.after[n];
 			c.after[n].pmarker = am;
 		}
-		c.marker[n] = pseudostyle(pse, "marker", st, ctx);
+		c.marker[n] = markerimage(pseudostyle(pse, "marker", st, ctx));
 		# the first letter of generated content before the element is
 		# that content's: the pseudo-element inherits from ::before then
 		fparent := st;
 		if((bs := c.before[n]) != nil && len bs.content > 0 && bs.content[0].kind == Kstring)
 			fparent = bs;
-		c.firstletter[n] = pseudostyle(pse, "first-letter", fparent, ctx);
-		c.firstline[n] = pseudostyle(pse, "first-line", st, ctx);
-		c.placeholder[n] = pseudostyle(pse, "placeholder", st, ctx);
+		if(d.nodes[n].ns != Dom->HTML || (tag := d.nodes[n].tag) != Dom->Tinput && tag != Dom->Ttextarea) {	# (a control's text has none)
+			c.firstletter[n] = pseudostyle(pse, "first-letter", fparent, ctx);
+			c.firstline[n] = pseudostyle(pse, "first-line", st, ctx);
+		}
+		if(d.nodes[n].tag == Dom->Tinput && lower(d.attr(n, "type")) == "file")
+			c.placeholder[n] = pseudostyle(pse, "file-selector-button", st, ctx);	# (it has no placeholder)
+		else
+			c.placeholder[n] = pseudostyle(pse, "placeholder", st, ctx);
 		c.scrollmarker[n] = pseudostyle(pse, "scroll-marker", st, ctx);
 		if(st.smgroup && (g := pseudostyle(pse, "scroll-marker-group", st, ctx)) != nil) {
 			# size and layout containment it always has: the UA's
@@ -6912,12 +6948,125 @@ toplayer(d: ref Doc, n: int): int
 	return 0;
 }
 
+# the style of a highlight pseudo-element of the element whose style is
+# st: what is not given is its parent's highlight's, whatever the
+# property (Pseudo 4 §3.6); at the root the colour is that of what is
+# under it, and there is no background
+highlight(pse: list of (string, ref Md), name: string, st, hp: ref St, ctx: ref Ctx): ref St
+{
+	mds: list of ref Md;
+	n := 0;
+	for(; pse != nil; pse = tl pse)
+		if((hd pse).t0 == name) {
+			mds = (hd pse).t1 :: mds;
+			n++;
+		}
+	if(n == 0)
+		return hp;
+	par := ref *st;
+	(par.color, par.textshadows) = (Ccurrent, nil);
+	if(hp != nil)
+		(par.color, par.textshadows) = (hp.color, hp.textshadows);
+	s := cascade(sortmd(mds, n), par, ctx);
+	if(hp != nil)
+		s.hlpair = hp.hlpair;
+	given := array[len hlprops] of {* => 0};
+	(pc, pb) := (0, 0);	# whether the author's color and background-color are set
+	a := sortmd(mds, n);
+	for(k := 0; k < n; k++) {
+		w := iswide(a[k].decl.val);
+		for(ll := longhands(a[k].decl.name, a[k].decl.val); ll != nil; ll = tl ll) {
+			(nm, v) := hd ll;
+			for(i := 0; i < len hlprops; i++)
+				if(nm == hlprops[i])
+					given[i] = 1;
+			if(nm != "color" && nm != "background-color" || a[k].tier == Tua)
+				continue;
+			set := w != "revert" && w != "revert-layer";
+			if(w == nil && !hasvar(v) && !apply(ref *s, nm, v, par, ctx))
+				continue;	# not valid: not there
+			if(nm == "color")
+				pc = set;
+			else
+				pb = set;
+		}
+	}
+	if(pc || pb)
+		s.hlpair = 1;
+	if(hp != nil)
+		for(i := 0; i < len hlprops; i++)
+			if(!given[i])
+				copyprop(s, hp, hlprops[i]);
+	return s;
+}
+
+# a visited link's highlight v, u the unvisited one's: u with v's
+# colours, each with its own alpha (as viscolours)
+vishighlight(u, v: ref St): ref St
+{
+	if(v == nil || v == u)
+		return v;
+	s := ref *v;
+	(c, bg, dc) := (Ccurrent, 0, Ccurrent);
+	if(u != nil) {
+		s = ref *u;
+		(c, bg, dc) = (u.color, u.bgcolor, u.decorationcolor);
+	} else
+		(s.decoration, s.textshadows) = (0, nil);
+	s.color = visalpha(v.color, c);
+	s.bgcolor = visalpha(v.bgcolor, bg);
+	s.decorationcolor = visalpha(v.decorationcolor, dc);
+	s.hlpair |= v.hlpair;
+	return s;
+}
+
+hlprops := array[] of {
+	"background-color", "text-decoration-line", "text-decoration-color", "text-decoration-style", "text-decoration-thickness",
+};
+
+highlights(pse: list of (string, ref Md), st: ref St, ctx: ref Ctx): list of (string, ref St)
+{
+	r := st.hls;
+	done: list of string;
+	for(l := pse; l != nil; l = tl l) {
+		nm := (hd l).t0;
+		if(nm != "target-text" && !prefix(nm, "highlight("))
+			continue;
+		for(dl := done; dl != nil; dl = tl dl)
+			if(hd dl == nm)
+				break;
+		if(dl != nil)
+			continue;
+		done = nm :: done;
+		hp: ref St;
+		for(h := st.hls; h != nil; h = tl h)
+			if((hd h).t0 == nm) {
+				hp = (hd h).t1;
+				break;
+			}
+		r = (nm, highlight(pse, nm, st, hp, ctx)) :: r;	# (before the parent's of its name)
+	}
+	return r;
+}
+
 pseudostyle(pse: list of (string, ref Md), name: string, parent: ref St, ctx: ref Ctx): ref St
 {
 	bp := parent;
 	if(name == "scroll-marker" || name == "column::scroll-marker")
 		bp = nil;	# its box is in the scroll-marker-group's, which blockifies it if it must (scroll-marker-012)
 	return pseudostylein(pse, name, parent, bp, ctx);
+}
+
+# a ::marker whose content is one image is an image marker of it
+markerimage(m: ref St): ref St
+{
+	if(m == nil || len m.content != 1 || m.content[0].kind != Kurl)
+		return m;
+	m = ref *m;
+	m.listimage = m.content[0];
+	m.content = nil;
+	m.cset |= 4;
+	return m;
 }
 
 pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, ctx: ref Ctx): ref St
@@ -6938,7 +7087,7 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	st := cascade(sortmd(mds, n), parent, ctx);
-	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
+	if(name != "marker" && name != "before::marker" && name != "after::marker" && name != "first-letter" && name != "first-line" && name != "details-content::first-line" && name != "details-content::first-letter" && name != "placeholder" && name != "file-selector-button" && name != "scroll-marker-group" && name != "column" && name != "details-content" && name != "backdrop" && name != "selection" && st.content == nil)
 		return nil;	# content: normal/none generates no box
 	if(st.display == Dnone && name != "marker" && name != "before::marker" && name != "after::marker" && name != "details-content")
 		return nil;	# not generated: its counters do not count either
@@ -7186,6 +7335,14 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 			ctx.lh = lineheightpx(pst);
 			applydecl(st, mds[i].decl, parent, ctx);
 			ctx.lh = lineheightpx(st);
+		} else if(nm == "all") {
+			# the font is settled, by what came after it too
+			# (textarea { all: unset; font-size: 3em })
+			(fz, fk, ff) := (st.fontsize, st.fskw, st.family);
+			(fw, fi) := (st.weight, st.fontstyle);
+			applydecl(st, mds[i].decl, parent, ctx);
+			(st.fontsize, st.fskw, st.family) = (fz, fk, ff);
+			(st.weight, st.fontstyle) = (fw, fi);
 		} else if(nm != "font-size" && nm != "font-family" && nm != "font-weight" &&
 		   nm != "font-style" && !prefix(nm, "--"))
 			applydecl(st, mds[i].decl, parent, ctx);
@@ -11225,6 +11382,25 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		if(len parts == 2)
 			ty = nows(parts[1]);
 		return ("container-name", nows(parts[0])) :: ("container-type", ty) :: nil;
+	"text-box" =>
+		# normal, or the trim and the edge, trim-both and auto if not given
+		trim, edge: list of ref Tok;
+		for(k := 0; k < len x; k++)
+			case lower(x[k].s) {
+			"normal" =>
+				if(len x != 1)
+					return nil;
+				return ("text-box-trim", array[] of {ref Tok(Kident, "none", 0.0, 0, nil)}) :: ("text-box-edge", array[] of {ref Tok(Kident, "auto", 0.0, 0, nil)}) :: nil;
+			"none" or "trim-start" or "trim-end" or "trim-both" =>
+				trim = x[k] :: trim;
+			* =>
+				edge = x[k] :: edge;
+			}
+		if(trim == nil)
+			trim = ref Tok(Kident, "trim-both", 0.0, 0, nil) :: nil;
+		if(edge == nil)
+			edge = ref Tok(Kident, "auto", 0.0, 0, nil) :: nil;
+		return ("text-box-trim", tokarray(trim)) :: ("text-box-edge", tokarray(edge)) :: nil;
 	"text-emphasis" =>
 		r: list of (string, array of ref Tok);
 		sty: list of ref Tok;
@@ -11669,6 +11845,7 @@ shorthand(nm: string): list of string
 	"scroll-margin-inline" => return list of {"scroll-margin-inline-start", "scroll-margin-inline-end"};
 	"scroll-padding-block" => return list of {"scroll-padding-block-start", "scroll-padding-block-end"};
 	"scroll-padding-inline" => return list of {"scroll-padding-inline-start", "scroll-padding-inline-end"};
+	"text-box" => return list of {"text-box-trim", "text-box-edge"};
 	"text-emphasis" => return list of {"text-emphasis-style", "text-emphasis-color"};
 	"transition" or "animation" or "offset" =>
 		return "-x-ignored" :: nil;
@@ -14075,6 +14252,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				c = initial.color;
 		}
 		st.color = c;
+		st.cset |= 1;
 	"background-color" =>
 		(ok, c) := color(v);
 		if(!ok)
@@ -14859,6 +15037,80 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		* =>
 			return 0;
 		}
+	"initial-letter" =>
+		x := nows(v);
+		if(len x == 1 && id == "normal") {
+			(st.ilsize, st.ilsink) = (0.0, 0);
+			break;
+		}
+		if(len x == 0 || len x > 2)
+			return 0;
+		sink := 0;
+		at := 0;
+		for(k := 0; k < len x; k++)
+			if(x[k].kind == Kident) {
+				if(sink != 0)
+					return 0;
+				case lower(x[k].s) {
+				"drop" =>	sink = -1;
+				"raise" =>	sink = -2;
+				* =>	return 0;
+				}
+				at = 1 - k;
+			}
+		if(at >= len x)
+			return 0;
+		(sok, size) := number(x[at:at+1], ctx);
+		if(!sok || size < 1.0)
+			return 0;
+		if(sink == 0 && len x == 2) {
+			(nok, r) := number(x[1:], ctx);
+			if(!nok || x[1].kind == Knumber && r != real int r)
+				return 0;
+			sink = int r;
+			if(sink < 1) {
+				if(x[1].kind == Knumber)
+					return 0;
+				sink = 1;
+			}
+		}
+		(st.ilsize, st.ilsink) = (size, sink);
+	"text-box-trim" =>
+		case id {
+		"none" =>	st.tbtrim = 0;
+		"trim-start" =>	st.tbtrim = 1;
+		"trim-end" =>	st.tbtrim = 2;
+		"trim-both" =>	st.tbtrim = 3;
+		* =>
+			return 0;
+		}
+	"text-box-edge" =>
+		x := nows(v);
+		if(len x == 1 && id == "auto") {
+			st.tbedge = 0;
+			break;
+		}
+		if(len x == 0 || len x > 2)
+			return 0;
+		n := 0;
+		case lower(x[0].s) {
+		"text" =>	n = TEtext;
+		"cap" =>	n = TEcap;
+		"ex" =>	n = TEex;
+		* =>
+			return 0;
+		}
+		if(len x == 1) {
+			if(n != TEtext)
+				return 0;
+		} else
+			case lower(x[1].s) {
+			"text" =>	;
+			"alphabetic" =>	n |= TEalpha;
+			* =>
+				return 0;
+			}
+		st.tbedge = n;
 	"ruby-align" =>
 		n := 0;
 		case id {
@@ -15039,13 +15291,17 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 	"content" =>
 		x := trim(v);
-		if(id == "normal" || id == "none")
+		if(id == "normal" || id == "none") {
 			st.content = nil;
-		else {
+			st.cset &= ~2;
+			if(id == "none")
+				st.cset |= 2;
+		} else {
 			for(k := 0; k < len x; k++)
 				if(x[k].kind == Kfunction && !ctrfnok(x[k]))
 					return 0;
 			st.content = x;
+			st.cset &= ~2;
 		}
 	"quotes" =>
 		if(id == "none")
@@ -15152,6 +15408,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit << 8;
 		else
 			st.safe &= ~(bit << 8);
+		if(bit == 1) {
+			st.safe &= ~16r1000;
+			if(sawunsafe)
+				st.safe |= 16r1000;
+		}
 	"column-rule-width" or "row-rule-width" or "column-rule-style" or "row-rule-style" or
 	"column-rule-color" or "row-rule-color" or "column-rule-break" or "row-rule-break" or
 	"column-rule-visibility-items" or "row-rule-visibility-items" or
@@ -15377,6 +15638,14 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		x := nows(v);
 		if(len x > 0 && x[len x - 1].kind == Kident)
 			st.cursor = lower(x[len x - 1].s);
+	"caret-shape" =>
+		case id {
+		"auto" => st.caretshape = 0;
+		"bar" => st.caretshape = 1;
+		"block" => st.caretshape = 2;
+		"underscore" => st.caretshape = 3;
+		* => return 0;
+		}
 	"pointer-events" =>
 		st.pointer = id != "none";
 	"appearance" =>
@@ -15600,6 +15869,7 @@ display(x: array of ref Tok): int
 }
 
 # whether the last alignment value parsed had the "safe" keyword
+sawunsafe := 0;
 sawsafe := 0;
 sawwm := 0;
 sawself := 0;	# and self-start or self-end: the item's own direction's
@@ -15607,7 +15877,7 @@ sawself := 0;	# and self-start or self-end: the item's own direction's
 alignment(x: array of ref Tok): int
 {
 	a := -1;
-	sawsafe = 0;
+	sawsafe = sawunsafe = 0;
 	sawwm = 0;
 	sawself = 0;
 	for(k := 0; k < len x; k++) {
@@ -15641,7 +15911,8 @@ alignment(x: array of ref Tok): int
 		"flow-start" => a = ALflowstart;
 		"flow-end" => a = ALflowend;
 		"safe" => sawsafe = 1;
-		"unsafe" or "legacy" => ;
+		"unsafe" => sawunsafe = 1;
+		"legacy" => ;
 		* => return -1;
 		}
 	}
@@ -16418,7 +16689,7 @@ copyprop(d, s: ref St, nm: string)
 		d.tox = s.tox;
 		d.toy = s.toy;
 		d.toz = s.toz;
-	"color" => d.color = s.color;
+	"color" => (d.color, d.cset) = (s.color, d.cset & ~1);
 	"background-color" =>
 		d.bgcolor = s.bgcolor;
 		d.bgexpr = s.bgexpr;
@@ -16527,6 +16798,9 @@ copyprop(d, s: ref St, nm: string)
 	"text-orientation" => d.torient = s.torient;
 	"text-combine-upright" or "-webkit-text-combine" => d.tcombine = s.tcombine;
 	"ruby-position" or "-webkit-ruby-position" => d.rubyp = d.rubyp & ~RPunder | s.rubyp & RPunder;
+	"initial-letter" => (d.ilsize, d.ilsink) = (s.ilsize, s.ilsink);
+	"text-box-trim" => d.tbtrim = s.tbtrim;
+	"text-box-edge" => d.tbedge = s.tbedge;
 	"ruby-align" => d.rubyp = d.rubyp & ~RPalign | s.rubyp & RPalign;
 	"ruby-overhang" => d.rubyp = d.rubyp & ~(RPnohang|RPspaces) | s.rubyp & (RPnohang|RPspaces);
 	"text-decoration-thickness" =>
@@ -16553,7 +16827,7 @@ copyprop(d, s: ref St, nm: string)
 	"list-style-type" => (d.liststyle, d.listglyph) = (s.liststyle, s.listglyph);
 	"list-style-position" => d.listinside = s.listinside;
 	"list-style-image" => d.listimage = s.listimage;
-	"content" => d.content = s.content;
+	"content" => (d.content, d.cset) = (s.content, d.cset & ~2 | s.cset & 2);
 	"quotes" => d.quotes = s.quotes;
 	"counter-reset" => d.counterreset = s.counterreset;
 	"counter-increment" => d.counterincrement = s.counterincrement;
@@ -16637,6 +16911,7 @@ copyprop(d, s: ref St, nm: string)
 		d.spadding = a;
 	"accent-color" => d.accent = s.accent;
 	"caret-color" => d.caret = s.caret;
+	"caret-shape" => d.caretshape = s.caretshape;
 	"-webkit-text-fill-color" => d.textfill = s.textfill;
 	"fill" => d.svgfill = s.svgfill;
 	"stroke" => d.svgstroke = s.svgstroke;
@@ -17379,4 +17654,13 @@ wrapany(st: ref St)
 		st.anywhere = 2;
 	else
 		st.anywhere = (st.keepall >> 3) & 3;
+}
+
+tokarray(l: list of ref Tok): array of ref Tok
+{
+	n := len l;
+	a := array[n] of ref Tok;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
 }

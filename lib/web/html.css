@@ -75,7 +75,7 @@ ruby > rt { font-size: 50%; text-align: start; }
 :link { color: #0000EE; }
 :visited { color: #551A8B; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
-:focus-visible { outline: auto; }
+:focus-visible { outline: auto -webkit-focus-ring-color; }
 mark { background: yellow; color: black; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }
 ins, u { text-decoration: underline; }
@@ -151,6 +151,9 @@ select { background-color: #ffffff; }
 input[type=range i] { margin: 2px; padding: 0; border: 0; background-color: transparent; box-sizing: border-box; }
 input[type=color i] { inline-size: 50px; block-size: 27px; padding-block: 1px; padding-inline: 2px; background-color: #efefef; box-sizing: border-box; }
 input[type=file i] { padding: 0; border: 0; background-color: transparent; }
+input[type=file i]::file-selector-button { color: ButtonText; background-color: #efefef; border: 1px solid #767676; border-radius: 3px;
+	padding-block: 2px; padding-inline: 7px; margin: 0; margin-inline-end: 4px; }
+input[type=file i]:disabled::file-selector-button { color: #767676; }
 input:is([type=date i], [type=time i], [type=datetime-local i], [type=month i], [type=week i]) { font-family: monospace; }
 meter, progress { display: inline-block; appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
 /* a select shown as a list box: its options, which scroll (HTML 15.5.16) */
@@ -196,7 +199,7 @@ bdi, output { unicode-bidi: isolate; }
 [dir=auto i]:dir(rtl) { direction: rtl; }	/* the direction its text gives it (dir-selector-change-004) */
 [dir=auto i]:dir(ltr) { direction: ltr; }
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
-::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; }
+::marker, ::before::marker, ::after::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; }
 
 /* presentational SVG defaults */
 *|svg:not(:root) { overflow: hidden; }	/* (any namespace: the sheet's default is HTML's) */

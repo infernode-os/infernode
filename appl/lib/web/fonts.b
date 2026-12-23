@@ -706,6 +706,8 @@ Typeface.capheight(f: self ref Typeface): real
 	o := firstface(f);
 	if(o == nil)
 		(o, nil) = glyph(f, 'H');
+	if(o != nil && (sc := o.scapheight()) > 0)	# the font's own (text-box-trim-inline-box-003)
+		return real sc * gsize(f, o) / real o.upem;
 	if(o != nil && (g := o.lookup('H')) >= 0 && (y := o.ymax(g)) > 0)
 		return real y * gsize(f, o) / real o.upem;
 	return f.size * 0.7;

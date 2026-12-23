@@ -4432,6 +4432,50 @@ htextrects(id: int, sel: string, show: int): array of int
 	r := realmbyid(id);
 	if(r == nil)
 		return nil;
+	if(sel != nil && sel[0] == '@') {
+		# every highlight there is, "@name node from to ...", the lowest first
+		hl: list of (string, array of (int, int, int));
+		for((nil, hs) := sys->tokenize(sel, "@"); hs != nil; hs = tl hs) {
+			(hn, hl1) := sys->tokenize(hd hs, " ");
+			if(hn < 1)
+				continue;
+			nm := hd hl1;
+			hl1 = tl hl1;
+			ha := array[(hn - 1) / 3] of (int, int, int);
+			for(i := 0; i < len ha; i++) {
+				ha[i] = (int hd hl1, int hd tl hl1, int hd tl tl hl1);
+				hl1 = tl tl tl hl1;
+			}
+			hl = ("highlight(" + nm + ")", ha) :: hl;
+		}
+		r.pg.hls = nil;
+		for(; hl != nil; hl = tl hl)
+			r.pg.hls = hd hl :: r.pg.hls;
+		alt {
+		r.reqs <-= ref Req.Changed =>
+			;
+		* =>
+			;
+		}
+		return nil;
+	}
+	if(sel != nil && sel[0] == '!') {
+		# the caret, "!node offset"
+		(nil, cl) := sys->tokenize(sel[1:], " ");
+		c := (0, 0);
+		if(len cl == 2)
+			c = (int hd cl, int hd tl cl);
+		if(c.t0 == r.pg.caret.t0 && c.t1 == r.pg.caret.t1)
+			return nil;
+		r.pg.caret = c;
+		alt {
+		r.reqs <-= ref Req.Changed =>
+			;
+		* =>
+			;
+		}
+		return nil;
+	}
 	(n, l) := sys->tokenize(sel, " ");
 	a := array[n / 3] of (int, int, int);
 	for(i := 0; i < len a; i++) {
@@ -4774,9 +4818,32 @@ hcomputed(id, n: int, prop: string): string
 			"first-letter" =>	a = c.firstletter;
 			"first-line" =>	a = c.firstline;
 			"placeholder" =>	a = c.placeholder;
+			* =>
+				if(which == "selection" || which == "target-text" || prefix(which, "highlight("))
+					a = c.st;
 			}
 		if(n < len a)
 			st = a[n];
+		if(st != nil && a == c.st) {
+			# a highlight's: its own properties, currentcolor the element's
+			es := st;
+			st = es.selst;
+			if(which != "selection") {
+				st = nil;
+				for(hl := es.hls; hl != nil; hl = tl hl)
+					if((hd hl).t0 == which) {
+						st = (hd hl).t1;
+						break;
+					}
+			}
+			if(st == nil) {
+				st = ref *es;
+				(st.bgcolor, st.bgexpr, st.decoration, st.textshadows) = (0, nil, 0, nil);
+			} else if(st.color == Style->Ccurrent) {
+				st = ref *st;
+				st.color = es.color;
+			}
+		}
 		if(st == nil) {
 			if(prop == "content" && (which == "before" || which == "after"))
 				return "none";

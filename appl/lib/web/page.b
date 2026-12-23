@@ -351,7 +351,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0));
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -978,7 +978,8 @@ islistimage(p: ref Pg, url: string): int
 	c := p.computed;
 	for(i := 0; i < len c.st; i++)
 		if(c.st[i] != nil && c.st[i].listimage != nil && layout->listurl(c.st[i]) == url || layout->shapeurl(c.st[i]) == url ||
-		   c.before != nil && c.before[i] != nil && c.before[i].listimage != nil && layout->listurl(c.before[i]) == url)
+		   c.before != nil && c.before[i] != nil && c.before[i].listimage != nil && layout->listurl(c.before[i]) == url ||
+		   c.marker != nil && c.marker[i] != nil && c.marker[i].cset & 4 && layout->listurl(c.marker[i]) == url)
 			return 1;
 	return 0;
 }
@@ -1288,8 +1289,219 @@ Pg.hover(p: self ref Pg, n: int): int
 	return 1;
 }
 
+# the texts a fragment directive names, found and to be highlighted
+# (URL Fragment Text Directives §3): text=[prefix-,]start[,end][,-suffix],
+# each percent-encoded, joined by &
+textfragment(p: ref Pg, dir: string): int
+{
+	p.tts = nil;
+	at: list of (int, int, int);
+	pt := pagetext(p.doc, p.computed);
+	for((nil, l) := sys->tokenize(dir, "&"); l != nil; l = tl l) {
+		if(len hd l < 6 || (hd l)[0:5] != "text=")
+			continue;
+		(nil, a) := sys->tokenize((hd l)[5:], ",");
+		pre, suf, start, end: string;
+		x := "";
+		if(a != nil)
+			x = hd a;
+		if(len a > 1 && x[len x - 1] == '-') {
+			pre = foldtext(pctdecode(x[0:len x - 1]));
+			a = tl a;
+		}
+		if(a == nil)
+			continue;
+		start = foldtext(pctdecode(hd a));
+		a = tl a;
+		if(a != nil && (hd a)[0] != '-') {
+			end = foldtext(pctdecode(hd a));
+			a = tl a;
+		}
+		if(a != nil && (hd a)[0] == '-')
+			suf = foldtext(pctdecode((hd a)[1:]));
+		(b, e) := findtext(pt.text, pre, start, end, suf);
+		if(b < 0)
+			continue;
+		for(i := b; i < e; ) {
+			(n, o) := pt.at[i];
+			for(j := i; j < e && pt.at[j].t0 == n; j++)
+				;
+			if(n > 0)
+				at = (n, o, pt.at[j-1].t1 + 1) :: at;
+			i = j;
+		}
+	}
+	if(at == nil)
+		return -1;
+	p.tts = array[len at] of (int, int, int);
+	for(i := len at - 1; at != nil; at = tl at)
+		p.tts[i--] = hd at;
+	y := -1;
+	if(p.root != nil && (rl := layout->textrects(p.root, p.doc, p.tts[0:1])) != nil) {
+		r := hd rl;
+		y = max(0, (r.min.y + r.max.y - p.env.height) / 2);	# in the middle of the view
+	}
+	return y;
+}
+
+# a page's text as it reads: its case folded, a space for each run of
+# white space, a newline between blocks; and where each character is
+Ptext: adt {
+	text:	string;
+	at:	array of (int, int);	# (text node, offset); node 0 between them
+};
+
+pagetext(d: ref Doc, c: ref Style->Computed): ref Ptext
+{
+	pt := ref Ptext("", array[1024] of (int, int));
+	addtext(pt, d, c, d.root());
+	pt.text = lower(pt.text);
+	return pt;
+}
+
+ptadd(pt: ref Ptext, ch, n, o: int)
+{
+	k := len pt.text;
+	if(k >= len pt.at) {
+		a := array[2 * k] of (int, int);
+		a[0:] = pt.at;
+		pt.at = a;
+	}
+	pt.at[k] = (n, o);
+	pt.text[k] = ch;
+}
+
+addtext(pt: ref Ptext, d: ref Doc, c: ref Style->Computed, n: int)
+{
+	if(n <= 0)
+		return;
+	nd := d.nodes[n];
+	if(nd.kind == Dom->Text) {
+		t := nd.text;
+		for(i := 0; i < len t; i++) {
+			ch := t[i];
+			if(ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u00a0') {
+				k := len pt.text;
+				if(k > 0 && pt.text[k-1] != ' ' && pt.text[k-1] != '\n')
+					ptadd(pt, ' ', n, i);
+			} else
+				ptadd(pt, ch, n, i);
+		}
+		return;
+	}
+	blk := 0;
+	if(nd.kind == Dom->Element) {
+		st: ref Style->St;
+		if(c != nil && n < len c.st)
+			st = c.st[n];
+		if(st == nil || st.display == Style->Dnone)
+			return;
+		blk = st.display != Style->Dinline;
+	}
+	if(blk)
+		ptbreak(pt);
+	for(k := nd.first; k != 0; k = d.nodes[k].next)
+		addtext(pt, d, c, k);
+	if(blk)
+		ptbreak(pt);
+}
+
+ptbreak(pt: ref Ptext)
+{
+	if((k := len pt.text) > 0 && pt.text[k-1] != '\n')
+		ptadd(pt, '\n', 0, 0);
+}
+
+foldtext(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '\t' || c == '\n' || c == '\r' || c == '\u00a0')
+			c = ' ';
+		if(c != ' ' || len r > 0 && r[len r - 1] != ' ')
+			r[len r] = c;
+	}
+	return lower(r);
+}
+
+# the first place t has start (to the end of end, if given) with pre
+# before it and suf after, whole words all
+max(a, b: int): int
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
+findtext(t, pre, start, end, suf: string): (int, int)
+{
+	if(start == "")
+		return (-1, -1);
+	for(i := 0; (i = wordat(t, start, i)) >= 0; i++) {
+		if(pre != "") {
+			j := i;
+			while(j > 0 && (t[j-1] == ' ' || t[j-1] == '\n'))
+				j--;
+			k := j - len pre;
+			while(k >= 0 && pre[len pre - 1] == ' ')
+				(pre, k) = (pre[0:len pre - 1], k + 1);
+			if(k < 0 || t[k:k + len pre] != pre || k > 0 && wordc(t[k-1]) && wordc(t[k]))
+				continue;
+		}
+		e := i + len start;
+		if(end != "") {
+			f := wordat(t, end, e);
+			if(f < 0)
+				return (-1, -1);
+			e = f + len end;
+		} else
+			for(k := i; k < e; k++)
+				if(t[k] == '\n')
+					break;
+		if(suf != "") {
+			j := e;
+			while(j < len t && (t[j] == ' ' || t[j] == '\n'))
+				j++;
+			if(j + len suf > len t || t[j:j + len suf] != suf || j + len suf < len t && wordc(t[j + len suf]) && wordc(t[j + len suf - 1]))
+				continue;
+		}
+		return (i, e);
+	}
+	return (-1, -1);
+}
+
+wordc(c: int): int
+{
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c >= 16rC0 && c < 16r2000;
+}
+
+# where w is in t at or after i, as words
+wordat(t, w: string, i: int): int
+{
+	n := len w;
+	for(; i + n <= len t; i++)
+		if(t[i] == w[0] && t[i:i+n] == w &&
+		   (i == 0 || !wordc(t[i-1]) || !wordc(t[i])) && (i + n == len t || !wordc(t[i+n]) || !wordc(t[i+n-1])))
+			return i;
+	return -1;
+}
+
 Pg.target(p: self ref Pg, frag: string): int
 {
+	p.tts = nil;
+	(fid, dir) := (frag, "");
+	for(j := 0; j + 3 <= len frag; j++)
+		if(frag[j:j+3] == ":~:") {
+			(fid, dir) = (frag[0:j], frag[j:]);
+			break;
+		}
+	if(dir != "") {
+		if((ty := textfragment(p, dir[3:])) >= 0)
+			return ty;
+		if((frag = fid) == "")
+			return 0;
+	}
 	frag = pctdecode(frag);
 	d := p.doc;
 	n := 0;
@@ -1427,10 +1639,43 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 	plockp(p);
 	{
 		usebg(p);
-		if(p.sel != nil)
-			layout->setsel(p.root, p.doc, p.sel);
+		hl := p.hls;
+		if(p.tts != nil || p.sel != nil) {
+			rl: list of (string, array of (int, int, int));
+			for(; hl != nil; hl = tl hl)
+				rl = hd hl :: rl;
+			if(p.sel != nil)
+				hl = ("selection", p.sel) :: nil;
+			if(p.tts != nil)
+				hl = ("target-text", p.tts) :: hl;
+			for(; rl != nil; rl = tl rl)
+				hl = hd rl :: hl;
+		}
+		(ck, cr) := (0, Rect((0, 0), (0, 0)));
+		cst: ref Style->St;
+		(cn, co) := p.caret;
+		if(cn > 0 && cn < p.doc.n && p.computed != nil) {
+			ce := cn;
+			if(p.doc.nodes[cn].kind == Dom->Text)
+				ce = p.doc.nodes[cn].parent;
+			if(ce > 0 && ce < len p.computed.st)
+				cst = p.computed.st[ce];
+			(ck, cr) = layout->caretat(p.root, p.doc, cst, cn, co);
+			if(ck == 1) {
+				cl := ("caret", array[] of {(cn, co, co + 1)}) :: nil;
+				r2: list of (string, array of (int, int, int));
+				for(; hl != nil; hl = tl hl)
+					r2 = hd hl :: r2;
+				for(hl = cl; r2 != nil; r2 = tl r2)
+					hl = hd r2 :: hl;
+			}
+		}
+		if(hl != nil)
+			layout->setsel(p.root, p.doc, hl);
 		layout->paint(p.root, dst, dst.r.min.sub(scroll), dst.r);
-		if(p.sel != nil)
+		if(ck == 2)
+			layout->caretpaint(dst, cr.addpt(dst.r.min.sub(scroll)), cst);
+		if(hl != nil)
 			layout->setsel(nil, nil, nil);
 	} exception e {
 	"*" =>
@@ -2796,6 +3041,8 @@ pseudobgurls(c: ref Style->Computed, i: int): list of string
 	r: list of string;
 	if(c.firstletter != nil && i < len c.firstletter && c.firstletter[i] != nil)
 		r = cat(layout->bgurls(c.firstletter[i]), r);
+	if(c.marker != nil && c.marker[i] != nil && c.marker[i].cset & 4)
+		r = cat(layout->bgurls(c.marker[i]), r);
 	if(c.firstline != nil && i < len c.firstline && c.firstline[i] != nil)
 		r = cat(layout->bgurls(c.firstline[i]), r);
 	if(c.dcontent != nil && i < len c.dcontent && c.dcontent[i] != nil)

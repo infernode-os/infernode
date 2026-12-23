@@ -1064,6 +1064,31 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"text-decoration-color" =>	return colour(st, st.decorationcolor);
 	"text-justify" =>	return pick1(array[] of {"auto", "none", "inter-word", "inter-character"}, st.textjustify);
 	"text-combine-upright" =>	return pick1(array[] of {"none", "all"}, st.tcombine);
+	"initial-letter" =>
+		if(st.ilsize == 0.0)
+			return "normal";
+		r := num(st.ilsize);
+		if(st.ilsink > 0)
+			r += " " + string st.ilsink;
+		else
+			r += pick1(array[] of {"", " drop", " raise"}, -st.ilsink);
+		return r;
+	"text-box-trim" =>	return pick1(array[] of {"none", "trim-start", "trim-end", "trim-both"}, st.tbtrim);
+	"text-box-edge" =>
+		if(st.tbedge == 0)
+			return "auto";
+		if(st.tbedge == Style->TEtext)
+			return "text";
+		return pick1(array[] of {"", "text", "cap", "ex"}, st.tbedge & 3) + pick1(array[] of {" text", " alphabetic"}, st.tbedge >> 2);
+	"text-box" =>
+		(tr, ed) := (value(st, "text-box-trim", w, h, ps), value(st, "text-box-edge", w, h, ps));
+		if(st.tbtrim == 0 && st.tbedge == 0)
+			return "normal";
+		if(st.tbedge == 0)
+			return tr;
+		if(st.tbtrim == 3)
+			return ed;
+		return tr + " " + ed;
 	"ruby-position" =>	return pick1(array[] of {"over", "under"}, st.rubyp & Style->RPunder);
 	"ruby-align" =>	return pick1(array[] of {"space-around", "start", "center", "space-between"}, (st.rubyp & Style->RPalign) >> 4);
 	"ruby-overhang" =>	return pick1(array[] of {"auto", "none", "spaces"}, (st.rubyp & (Style->RPnohang|Style->RPspaces)) >> 1);
@@ -1320,6 +1345,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return colour(st, st.accent);
 	"caret-color" =>	return colour(st, st.caret);
+	"caret-shape" =>
+		case st.caretshape {
+		1 =>	return "bar";
+		2 =>	return "block";
+		3 =>	return "underscore";
+		}
+		return "auto";
 	"color-scheme" =>
 		if(st.dark)
 			return "dark";
@@ -1582,7 +1614,7 @@ longhands := array[] of {
 	"border-inline-start-width", "border-left-color", "border-left-style", "border-left-width", "border-right-color",
 	"border-right-style", "border-right-width", "border-spacing", "border-start-end-radius", "border-start-start-radius",
 	"border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style", "border-top-width",
-	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color",
+	"bottom", "box-decoration-break", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side", "caret-color", "caret-shape",
 	"clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill", "column-gap", "column-height",
 	"content-visibility", "shape-image-threshold", "shape-margin", "shape-outside",
 	"column-rule-break", "column-rule-color", "column-rule-inset-cap-end", "column-rule-inset-cap-start",
@@ -1611,7 +1643,7 @@ longhands := array[] of {
 	"scroll-padding-bottom", "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align",
 	"scroll-snap-type", "stroke", "tab-size", "table-layout", "text-align", "text-align-last", "text-decoration",
 	"text-decoration-color", "text-decoration-line", "text-decoration-style", "text-indent", "text-justify",
-	"ruby-align", "ruby-position", "text-decoration-skip-ink", "text-decoration-thickness", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style", "text-underline-offset", "text-underline-position",
+	"initial-letter", "ruby-align", "ruby-position", "text-box-edge", "text-box-trim", "text-decoration-skip-ink", "text-decoration-thickness", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style", "text-underline-offset", "text-underline-position",
 	"text-combine-upright", "text-orientation", "text-overflow", "text-shadow", "text-transform", "text-wrap-mode", "text-wrap-style", "top",
 	"transform", "transform-box", "transform-origin", "transform-style", "translate", "unicode-bidi", "vertical-align", "visibility",
 	"white-space-collapse", "width", "word-break", "word-spacing", "writing-mode", "z-index",

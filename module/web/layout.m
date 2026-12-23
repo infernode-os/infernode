@@ -222,7 +222,9 @@ Layout: module
 	slideto:	fn(b: ref Box, x: int): string;	# the value of the slider b at x in its border box
 	listrows:	fn(d: ref Dom->Doc, n: int): int;	# the rows of a select shown as a list box, 0 for one that drops down
 	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
-	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int));
+	caretat:	fn(root: ref Box, d: ref Dom->Doc, st: ref Style->St, n, o: int): (int, Draw->Rect);	# where the caret of what is edited is drawn, before offset o of text node n (or before or in element n): 0 nowhere; 1 the character there highlighted ("caret"); 2 the rectangle, in caretcolour
+	caretpaint:	fn(dst: ref Draw->Image, r: Draw->Rect, st: ref Style->St);
+	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: list of (string, array of (int, int, int)));	# what is highlighted, the lowest first: "highlight(name)", "target-text", "selection", each with its text
 	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated

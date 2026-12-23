@@ -204,3 +204,28 @@ css/css-ruby/ruby-overhang-spaces-	bug: an annotation over tabs, or an ogham spa
 css/css-ruby/ruby-with-floats-	bug: a line moved down by an annotation is not laid out again beside the floats there
 css/css-ruby/ruby-base-different-size.html	bug: an annotation with no base beside a larger one's
 css/css-ruby/block-ruby-	bug: display: block ruby and ruby in a grid
+css/css-inline/baseline-shift/	feature: baseline-shift (Chromium has it on SVG text alone)
+css/css-inline/alignment-baseline/	feature: alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts
+css/css-inline/initial-letter/initial-letter-block-position-	bug: an initial letter beside a tall ruby annotation over its line
+css/css-inline/initial-letter/initial-letter-with-tab	bug: a preserved tab after an initial letter stops from the block's edge
+css/css-inline/text-box-trim/text-box-trim-end-001.html	harness: a variant test (?class=), blank without its query
+css/css-inline/text-box-trim/text-box-trim-start-001.html	harness: a variant test (?class=), blank without its query
+css/css-inline/empty-span-size-001.html	bug: an empty inline box's size
+css/css-pseudo/slider/	feature: ::slider-track, ::slider-fill and ::slider-thumb (Chromium has none)
+css/css-pseudo/grammar-	feature: ::spelling-error and ::grammar-error (no spelling checker)
+css/css-pseudo/spelling-error	feature: ::spelling-error (no spelling checker)
+css/css-pseudo/selection-overlay-and-	feature: ::spelling-error and ::grammar-error (no spelling checker)
+css/css-pseudo/first-letter-digraph	feature: a language's digraphs as one first letter (Dutch ij; Chromium has none)
+css/css-pseudo/backdrop-animate-002.html	feature: scriptable CSS animations of pseudo-elements
+css/css-pseudo/marker-animate-002.html	feature: scriptable CSS animations of pseudo-elements
+css/css-pseudo/svg-text-selection	feature: selection in inline SVG text
+css/css-pseudo/marker-text-combine-upright	feature: text-combine-upright on an outside marker
+css/css-pseudo/first-letter-with-	conflict: punctuation in one text and the letter in the next: CSS 2's first-letter-quote-002 and -004 (passing, failing in Chromium) gather both
+css/css-pseudo/marker-content-010.html	bug: a tall outside marker makes its line taller; Chromium's does not
+css/css-pseudo/marker-letter-spacing.html	subpixel: a bullet's letter spacing
+css/css-pseudo/first-letter-exclude-block-child-marker.html	subpixel: the letter after a ::first-letter falls a fraction off
+css/css-pseudo/first-letter-002.html	subpixel: two pixels at a letter's edge
+css/css-pseudo/first-line-font-relative-units-001.html	bug: em in an inline box on the ::first-line is its element's font's
+css/css-pseudo/selection-intercharacter-01	subpixel: a selection's end in inter-character justified text, one column
+css/css-pseudo/highlight-painting-shadows-	bug: the order highlights' shadows are painted in across lines
+css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-	bug: a range over an element whose text is replaced after it is made

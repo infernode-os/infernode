@@ -835,6 +835,25 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 window.addEventListener('load', () => {
 	check('load readyState', document.readyState, 'complete');
+	{
+		// a highlight of a StaticRange: painting it told of the Range its
+		// text was found with, which painted it again, for ever
+		const h = document.createElement('div');
+		h.innerHTML = '<p>abc def</p><input value="hello"><textarea>one two</textarea>';
+		document.body.append(h);
+		const t = h.firstChild.firstChild, [i, a] = [h.children[1], h.children[2]];
+		CSS.highlights.set('mine', new Highlight(new StaticRange({startContainer: t, startOffset: 1, endContainer: t, endOffset: 3})));
+		check('highlights', [CSS.highlights.size, CSS.highlights.has('mine'), CSS.highlights.get('mine').size], [1, true, 1]);
+		i.setSelectionRange(1, 3, 'backward');
+		a.focus();
+		a.setRangeText('1', 0, 3, 'end');
+		check('text control selection', [i.selectionStart, i.selectionEnd, i.selectionDirection, a.value, a.selectionStart], [1, 3, 'backward', '1 two', 1]);
+		// (all, then what comes after it: the font size was the one before)
+		h.style.cssText = 'font-size: 20px';
+		a.style.cssText = 'all: unset; font-size: 2em; caret-shape: block';
+		check('all and what follows it', [getComputedStyle(a).fontSize, getComputedStyle(a).getPropertyValue('caret-shape')], ['40px', 'block']);
+		setTimeout(() => { CSS.highlights.clear(); h.remove(); }, 100);
+	}
 	setTimeout(() => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);

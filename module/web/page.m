@@ -46,6 +46,9 @@ Page: module
 		sel:	array of (int, int, int);	# the text its scripts have selected: (text node, from, to), or (element, 0, 0) for an image
 		pins:	list of (int, int);	# its scrollers last scrolled to show a node (Layout->setpins)
 		vx, vy:	int;	# where the window has it scrolled to
+		hls:	list of (string, array of (int, int, int));	# its scripts' highlights, the lowest first
+		tts:	array of (int, int, int);	# the text its URL's text fragments name
+		caret:	(int, int);	# where its scripts have the caret, in what is edited: (text node or element, offset); 0 none
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

@@ -59,6 +59,7 @@ Browser: module
 		want:	ref Page->Want;	# the load under way's
 		lk:	chan of int;
 		listeners:	list of chan of string;
+		over:	int;	# close has been called: it shows no page again
 		lkpid:	int;	# the process holding lk (one that died holding it is taken back from)
 		hops:	int;	# how many pages Back or Fwd goes (gohistory)
 		gate:	int;	# a form posted only with an approval (gateon)

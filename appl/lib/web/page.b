@@ -395,7 +395,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, 0, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -478,7 +478,7 @@ dress(p: ref Pg, want: ref Want)
 	# one left meanwhile was laid out all the same, for nobody, and a
 	# page asked for after ten others waited for the ten.
 	if(unwanted(want)) {
-		punlock();
+		pdone(p);
 		return;
 	}
 	if(breaking())
@@ -488,11 +488,11 @@ dress(p: ref Pg, want: ref Want)
 			dress1(p);
 		} exception e {
 		"*" =>
-			punlock();
+			pdone(p);
 			raise e;
 		}
 	}
-	punlock();
+	pdone(p);
 }
 
 dress1(p: ref Pg)
@@ -527,6 +527,8 @@ rebuild(p: ref Pg)
 	# styles as the document now is: its scripts may have changed it
 	# since (the page is laid out when painted, not after each of their
 	# tasks), and an image coming in builds it again
+	if(p.closed)
+		return;
 	pt0 = sys->millisec();	# (not the time since the last)
 	if(p.computed == nil || p.doc.nchanged != 0 || len p.computed.st < p.doc.n)
 		styleagain(p);
@@ -758,10 +760,10 @@ Pg.wanted(p: self ref Pg): list of string
 		}
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	click := !p.allimages && setting("images") == "click";
 	r: list of (string, int);
 	n := 0;
@@ -859,10 +861,10 @@ Pg.want(p: self ref Pg, n: int): list of string
 		urls = want1(p, n);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	ok: list of string;
 	for(; urls != nil; urls = tl urls)
 		if(mayload(p.url, hd urls))
@@ -935,10 +937,10 @@ Pg.shown(p: self ref Pg, urls: list of string): list of (string, int, int)
 		}
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return r;
 }
 
@@ -974,10 +976,10 @@ Pg.install(p: self ref Pg, pics: list of ref Pic)
 			rebuild(p);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 }
 
 # put the fresh pictures in their boxes with no relayout, if that is
@@ -1152,6 +1154,8 @@ framing: list of string;	# the URLs of the pages being framed, innermost first
 
 loadframes(p: ref Pg)
 {
+	if(p.closed)
+		return;
 	for(pass := 0; pass < 3 && loadframes1(p); pass++) {
 		# a frame sized by its document changed size: lay the page
 		# out again, and show the frames at their new sizes
@@ -1160,10 +1164,10 @@ loadframes(p: ref Pg)
 			rebuild(p);
 		} exception e {
 		"*" =>
-			punlock();
+			pdone(p);
 			raise e;
 		}
-		punlock();
+		pdone(p);
 	}
 }
 
@@ -1396,10 +1400,10 @@ Pg.update(p: self ref Pg)
 		phase("update: laid out");
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	loadframes(p);
 }
 
@@ -1422,10 +1426,10 @@ Pg.scrolled(p: self ref Pg)
 		}
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 }
 
 Pg.restyle(p: self ref Pg)
@@ -1435,10 +1439,10 @@ Pg.restyle(p: self ref Pg)
 		styleagain(p);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 }
 
 Pg.stylefor(p: self ref Pg, n: int): ref Style->St
@@ -1462,10 +1466,10 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 		}
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return st;
 }
 
@@ -1477,10 +1481,10 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 		layout->paint(p.root, dst, dst.r.min.sub(scroll), dst.r);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 }
 
 Pg.pageheight(p: self ref Pg): int
@@ -1491,10 +1495,10 @@ Pg.pageheight(p: self ref Pg): int
 		h = layout->height(p.root);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return h;
 }
 
@@ -1514,10 +1518,10 @@ Pg.boxat(p: self ref Pg, pt: Point): int
 		(n, nil) = layout->boxat(p.root, pt);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return n;
 }
 
@@ -1531,10 +1535,10 @@ Pg.boxes(p: self ref Pg, n: int): list of ref Layout->Box
 		l = layout->boxes(p.root, n);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return l;
 }
 
@@ -1548,10 +1552,10 @@ Pg.pinned(p: self ref Pg): int
 		v = layout->pinned(p.root);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return v;
 }
 
@@ -1567,10 +1571,10 @@ Pg.scrollof(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int)
 		r = layout->scrollof(b);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return r;
 }
 
@@ -1583,10 +1587,10 @@ Pg.scrollto(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int)
 		r = layout->scrollto(b, x, y);
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	return r;
 }
 
@@ -2026,41 +2030,62 @@ owned: list of (ref Pg, list of ref OutlineFont->Face);
 
 Pg.close(p: self ref Pg)
 {
-	plock();	{
-	
-		r: list of (ref Pg, list of ref OutlineFont->Face);
-		for(l := owned; l != nil; l = tl l)
-			if((hd l).t0 == p)
-				layout->fontmod()->closefaces((hd l).t1);
-			else
-				r = hd l :: r;
-		owned = r;
-		if(p == fontowner) {
-			# its faces are closed when the next page's come; the page
-			# itself not kept for that (about:blank loads none)
-			fontowner = nil;
-			fontownerclosed = 1;
+	p.closed = 1;
+	plock();
+	pdone(p);
+}
+
+# Done with plk for something done to page p.  A script's layout, a
+# picture that came, a paint, may have been waiting for plk when the page
+# was closed, or come after: what it had the modules keep of the page
+# (its boxes, their pictures, its styles) is let go again, or it was kept
+# until four other pages had come and gone (150 MB of a Pi's images,
+# page-fuzz 4320065).
+pdone(p: ref Pg)
+{
+	if(p.closed) {
+		{
+			forget(p);
+		} exception {
+		"*" =>
+			;	# (no memory: a list made again without it)
 		}
-		# and what layout kept of it, and its background images
-		layout->forgetdoc(p.doc);
-		layout->discard(p.root, nil);
-		style->forgetdoc(p.doc);
-		if(curdoc == p.doc)
-			curdoc = nil;
-		if(iddoc == p.doc) {
-			iddoc = nil;
-			idtab = nil;
-		}
-		if(bgpage == p) {
-			layout->clearbgimages();
-			bgpage = nil;
-		}
-	} exception e {
-	"*" =>
-		punlock();
-		raise e;
 	}
 	punlock();
+}
+
+# what the modules keep of a page
+forget(p: ref Pg)
+{
+	if(p == fontowner) {
+		# its faces are closed when the next page's come; the page
+		# itself not kept for that (about:blank loads none)
+		fontowner = nil;
+		fontownerclosed = 1;
+	}
+	# and what layout kept of it, and its background images
+	layout->forgetdoc(p.doc);
+	sized = nil;	# (each holds its picture)
+	layout->discard(p.root, nil);
+	style->forgetdoc(p.doc);
+	if(curdoc == p.doc)
+		curdoc = nil;
+	if(iddoc == p.doc) {
+		iddoc = nil;
+		idtab = nil;
+	}
+	if(bgpage == p) {
+		layout->clearbgimages();
+		bgpage = nil;
+	}
+	# last: it makes a list, and may be refused memory
+	r: list of (ref Pg, list of ref OutlineFont->Face);
+	for(l := owned; l != nil; l = tl l)
+		if((hd l).t0 == p)
+			layout->fontmod()->closefaces((hd l).t1);
+		else
+			r = hd l :: r;
+	owned = r;
 }
 
 # Download the faces @font-face rules describe that this document's
@@ -2085,10 +2110,10 @@ loadfonts(p: ref Pg)
 		fontownerclosed = 0;
 	} exception e {
 	"*" =>
-		punlock();
+		pdone(p);
 		raise e;
 	}
-	punlock();
+	pdone(p);
 	featurevalues(p, fm);
 	if(setting("fonts") == "system")
 		return;	# the faces the system has, nothing fetched

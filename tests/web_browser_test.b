@@ -1309,6 +1309,27 @@ result(t: ref T, name: string, ms: int): (string, int)
 # board's kernel has a thousand for the whole machine, and a page with
 # two thousand timers stopped it (page-fuzz-native 3000148).  Timers wait
 # in a heap with a few sleepers, and fetches for their turn
+# A session closed shows no page again: an agent still having its files
+# sent it to another, which was loaded, its scripts running, and was
+# nobody's to close (page-fuzz 4320065)
+testClosedStays(t: ref T)
+{
+	s := Session.new(400, 300);
+	s.configure("scripts on");
+	if((e := s.show(array of byte "<p>one", "text/html", DIR + "one.html")) != nil)
+		t.fatal("show: " + e);
+	s.close();
+	was := nprocs();
+	s.open(DIR + "busy.html");
+	for(i := 0; i < 20 && s.pg == nil; i++)
+		sys->sleep(50);
+	t.assert(s.pg == nil, "a closed session opens no page");
+	t.asserteq(nprocs(), was, "and has no process loading one");
+	t.assertsne(s.show(array of byte "<p>two", "text/html", DIR + "two.html"), nil, "show says it is closed");
+	t.assert(s.pg == nil, "and shows nothing");
+	scripts(t, "off");
+}
+
 testManyTimers(t: ref T)
 {
 	scripts(t, "on");
@@ -1614,6 +1635,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
+	run("ClosedStays", testClosedStays);
 	run("ManyTimers", testManyTimers);
 	run("ManyFetches", testManyFetches);
 	run("RelayoutWords", testRelayoutWords);

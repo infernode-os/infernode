@@ -9,11 +9,14 @@ for (var i = 0; i < 2000; i++)
 // 0, 7, 14 ... mod 401: every delay from 0 to 400 once, out of order
 for (i = 0; i < 401; i++)
 	(function (ms) {
-		var due = Date.now() + ms, id = setTimeout(function () {
+		// due between these two: the page may be held up between a
+		// reading of the clock and the timer's own
+		var due = [Date.now() + ms, 0], id = setTimeout(function () {
 			fired.push(due);
 			if (Date.now() - t0 < ms - 1)
 				early++;
 		}, ms);
+		due[1] = Date.now() + ms;
 		if (ms % 10 == 3)
 			clearTimeout(id);
 	})(i * 7 % 401);
@@ -25,9 +28,9 @@ setTimeout(function () {
 	var ordered = 0, prev = -1;
 	for (var k = 0; k < fired.length; k++) {
 		// (the clock may tick between its reading here and the timer's)
-		if (fired[k] >= prev - 1)
+		if (fired[k][1] >= prev - 1)
 			ordered++;
-		prev = Math.max(prev, fired[k]);
+		prev = Math.max(prev, fired[k][0]);
 	}
 	document.title = 'R fired ' + fired.length + ' ordered ' + ordered + ' early ' + early + ' ticks ' + ticks + ' taken ' + taken;
 }, 1500);

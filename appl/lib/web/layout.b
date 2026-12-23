@@ -213,6 +213,12 @@ forgetdoc(d: ref Doc)
 {
 	if(d == nil)
 		return;
+	# the pictures made of its pictures (other pages' are made again)
+	scaled = nil;
+	subimages = nil;
+	bimgrads = nil;
+	gradtiles = nil;
+	gradbytes = 0;
 	keep: list of ref Reuse;
 	for(l := reuses; l != nil; l = tl l)
 		if((hd l).doc != d)
@@ -244,6 +250,31 @@ forgetdoc(d: ref Doc)
 	# scripts after it: for good)
 	if((x := index) != nil && x.root != nil && x.root.doc == d)
 		index = nil;
+	# what the last layout noted of the boxes it laid out, which each
+	# layout begins without: kept until the next one, the last page
+	# closed stayed whole, its frames' pictures too (150 MB of images
+	# for one of two frames, page-fuzz 4320072)
+	memos = nil;
+	nmemo = 0;
+	orthc = nil;
+	colgs = nil;
+	fstrut = nil;
+	if(lastroot == nil || lastroot.doc == d || curdoc == nil || curdoc == d) {
+		gridrecs = nil;
+		mcs = nil;
+		absicbs = nil;
+		fslegs = nil;
+		stuck = nil;
+		stucka = nil;
+		stuckf = nil;
+		mirrored = nil;
+		claimed = nil;
+		claimedabs = nil;
+		cbclips = nil;
+		absfade = nil;
+		rootshell = nil;
+		painted = nil;
+	}
 	if(lastroot != nil && lastroot.doc == d)
 		lastroot = nil;
 	if(curdoc == d)
@@ -29322,7 +29353,12 @@ subimage(img: ref Image, sr: Rect): ref Image
 	if(d == nil)
 		return nil;
 	d.draw(d.r, img, nil, sr.min);
-	if(len subimages >= 32)
+	pix := pixels(d);
+	for(l = subimages; l != nil; l = tl l) {
+		(nil, nil, o) := hd l;
+		pix += pixels(o);
+	}
+	if(len subimages >= 32 || pix > big Maxkeptpix)
 		subimages = nil;
 	subimages = (img, sr, d) :: subimages;
 	return d;
@@ -29979,7 +30015,12 @@ svgraster(url: string, data: array of byte, w, h: int): ref Image
 	(img, nil) := imageremap->remap(raw, display, 0);
 	if(img == nil)
 		return nil;
-	if(len svgrasters > 64)
+	pix := pixels(img);
+	for(l = svgrasters; l != nil; l = tl l) {
+		(nil, nil, nil, o) := hd l;
+		pix += pixels(o);
+	}
+	if(len svgrasters > 64 || pix > big Maxkeptpix)
 		svgrasters = nil;
 	svgrasters = (url, w, h, img) :: svgrasters;
 	return img;
@@ -31715,8 +31756,14 @@ objectsize(fit, iw, ih, cw, ch: int): (int, int)
 
 # Nearest-neighbour scaling, for images drawn at other than their
 # size.  The last few are kept: a page repaints at every scroll, and
-# scaling a photograph each time is most of the cost.
+# scaling a photograph each time is most of the cost.  Few, by their
+# pixels too, and only while there is a page they may be on
+# (forgetdoc): each holds its source as well, and the last 24, however
+# large, were kept for good, 118 MB for one visit to one fuzzed page
+# (4310034).  Three such visits filled a Pi's image memory, where every
+# image after was refused.
 Nscaled: con 24;
+Maxkeptpix: con 8*1024*1024;	# 32 MB, but for one larger, the newest
 scaled: list of (ref Image, int, int, ref Image);
 
 scale(src: ref Image, w, h: int): ref Image
@@ -31728,18 +31775,27 @@ scale(src: ref Image, w, h: int): ref Image
 	}
 	d := scale1(src, w, h);
 	if(d != nil) {
-		if(len scaled >= Nscaled) {
-			r: list of (ref Image, int, int, ref Image);
-			n := 0;
-			for(l = scaled; l != nil && n < Nscaled - 1; l = tl l)
-				r = hd l :: r;
-			scaled = nil;
-			for(; r != nil; r = tl r)
-				scaled = hd r :: scaled;
+		r: list of (ref Image, int, int, ref Image);
+		pix := pixels(d);
+		n := 1;
+		for(l = scaled; l != nil && n < Nscaled; l = tl l) {
+			(nil, nil, nil, o) := hd l;
+			if((pix += pixels(o)) > big Maxkeptpix)
+				break;
+			r = hd l :: r;
+			n++;
 		}
+		scaled = nil;
+		for(; r != nil; r = tl r)
+			scaled = hd r :: scaled;
 		scaled = (src, w, h, d) :: scaled;
 	}
 	return d;
+}
+
+pixels(i: ref Image): big
+{
+	return big i.r.dx() * big i.r.dy();
 }
 
 noeffects := 0;

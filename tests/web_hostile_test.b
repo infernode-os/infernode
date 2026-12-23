@@ -198,6 +198,61 @@ testSvgRotateHuge(t: ref T)
 	render(t, "rot.html", 360, 300);
 }
 
+# the image pool's bytes in use, from /dev/memory
+imagemem(): big
+{
+	fd := sys->open("/dev/memory", Sys->OREAD);
+	buf := array[1024] of byte;
+	if(fd == nil || (n := sys->read(fd, buf, len buf)) <= 0)
+		return big -1;
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(nf, f) := sys->tokenize(hd lines, " ");
+		if(nf < 8)
+			continue;
+		cur := big hd f;
+		for(i := 1; i < 8; i++)
+			f = tl f;
+		if(hd f == "image")
+			return cur;
+	}
+	return big -1;
+}
+
+# What a page's pictures took is given back when it is closed.  Layout
+# kept 24 pictures scaled, with what they were scaled from, whatever
+# their size and whether or not their page was there: three visits to
+# one page took 350 MB, more than all of a Pi's image memory, and every
+# picture after was refused (page-fuzz 4310034).  A closed page painted
+# or laid out again, as one waiting its turn is, put them back.
+testPicturesGivenBack(t: ref T)
+{
+	if((was := imagemem()) < big 0)
+		t.skip("no /dev/memory");
+	for(i := 0; i < 6; i++) {
+		s := "";
+		for(j := 0; j < 4; j++)
+			s += sys->sprint("<img src=\"file:///tests/imgload/rb.png\" style=\"display:block;width:%dpx;height:900px\">", 1500 + 10*i + j);
+		writefile(t, "pics.html", "<body style=margin:0>" + s);
+		(p, err) := page->open("file://" + DIR + "/pics.html", 1600, 3600);
+		if(p == nil)
+			t.fatal("open: " + err);
+		dst := display.newimage(Rect((0, 0), (1600, 3600)), Draw->XRGB32, 0, Draw->White);
+		if(dst == nil)
+			t.fatal(sys->sprint("no image: %r"));
+		p.paint(dst, Point(0, 0));
+		if(i == 0)
+			t.assert(imagemem() - was > big (1600*3600*4 + 1500*900), "its pictures were made");
+		p.close();
+		p.relayout(1500, 3600);
+		p.update();
+		p.paint(dst, Point(0, 0));
+	}
+	kept := imagemem() - was;
+	t.log(sys->sprint("%bd bytes of images kept", kept));
+	t.assert(kept < big (8*1024*1024), sys->sprint("%bd bytes of images kept after six pages closed", kept));
+}
+
 # A style sheet that imports itself, and two that import each other:
 # style's layer pass followed the imports with no limit, and its rule
 # index to a depth of 16, each level twice (2^16 sheets)
@@ -913,6 +968,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SvgHuge", testSvgHuge);
 	run("TurnedHuge", testTurnedHuge);
 	run("TurnedImage", testTurnedImage);
+	run("PicturesGivenBack", testPicturesGivenBack);
 	run("FileNotPage", testFileNotPage);
 	run("CharsetPages", testCharsetPages);
 	run("Decoders", testDecoders);

@@ -40,6 +40,7 @@ Page: module
 		sent:	list of string;
 		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
+		closed:	int;	# close has been called: nothing is laid out again, and nothing of it kept
 		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
 
 		relayout:	fn(p: self ref Pg, width, height: int);

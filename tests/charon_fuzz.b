@@ -183,6 +183,10 @@ one(id, url: string, w, h, seed: int)
 		}
 		sys->sleep(25);
 	}
+	# a load given up is let end, and close its page, as in a browser:
+	# killed in the middle it leaves what it had made to nobody
+	for(i := 0; !hung && i < 60 && loading(pid); i++)
+		sys->sleep(50);
 	# what is still running of it (its realm, fetches, timers)
 	killgrp(pid);
 	sys->sleep(10);
@@ -194,6 +198,37 @@ one(id, url: string, w, h, seed: int)
 	if(!hung && nr == 0 && len reported == 0)
 		sys->fprint(stderr, "ok %s %d\n", id, sys->millisec() - t0);
 	sys->fprint(stderr, "mem %s%s\n", id, pools());
+}
+
+# whether a process of group pg is in the engine (not a client or a
+# file server of the page's, which wait for ever)
+loading(pg: int): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			return 0;
+		for(i := 0; i < n; i++) {
+			(nf, f) := sys->tokenize(readfile("/prog/" + d[i].name + "/status"), " \t\n");
+			if(nf < 7 || int hd tl f != pg)
+				continue;
+			m := hd tl tl tl tl tl tl f;
+			for(j := 0; j < len m; j++)
+				if(m[j] == '[') {
+					m = m[0:j];
+					break;
+				}
+			case m {
+			"CharonFuzz" or "Charonfs" or "Browser" or "Styx" =>
+				;
+			* =>
+				return 1;
+			}
+		}
+	}
 }
 
 # each pool's bytes in use, from /dev/memory: what a page left behind
@@ -213,7 +248,7 @@ pools(): string
 		if(nf < 8)
 			continue;
 		cur := big hd f;
-		for(i := 1; i < 7; i++)
+		for(i := 1; i < 8; i++)
 			f = tl f;
 		s += sys->sprint(" %s=%bd", hd f, cur);
 	}
@@ -356,6 +391,17 @@ rand(n: int): int
 	return r % n;
 }
 
+# The page is done.  Its worker stays until its group is killed: killgrp is
+# a write to a member's ctl, and once the worker had gone it reached
+# nobody.  Each page's clients (victims, which never end) went on then
+# through every page after it, holding its memory and queueing for the
+# lock on layout: pages behind them were "hung", or out of memory.
+finished(done: chan of int)
+{
+	done <-= 1;
+	<-chan of int;
+}
+
 # No exception handlers here: what raises stays Broken, its stack whole.
 worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 {
@@ -386,7 +432,7 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	if(img == nil) {
 		sys->fprint(sys->fildes(2), "noimage %dx%d: %r\n", w, h);
 		s.close();
-		done <-= 1;
+		finished(done);
 		return;
 	}
 	s.open(url);
@@ -418,7 +464,7 @@ worker(url: string, w, h, seed: int, pidc: chan of int, done: chan of int)
 	}
 	s.stop();
 	s.close();
-	done <-= 1;
+	finished(done);
 }
 
 # ---- the session as files (charonfs(2)), used by agents: badly ----

@@ -23,6 +23,10 @@
 #		an error page saying "internal error: ..." (its stack, when
 #		the engine run directly raised it too, is the BROKEN finding)
 #	HUNG	the page did not finish in -t ms, or emu stopped answering
+#	KEPT	the page is done and closed, and the image memory in use is
+#		64 MB more than after one before it, or the heap (least of ten)
+#		(a leak: a board has some 256 MB for images in all, and once
+#		they are gone every picture is refused)
 # Each finding is run again under the interpreter (-c0), whose stacks
 # say where, and its signature is the exception and the first source
 # line of the engine's in its stack; a signature is kept once, with the
@@ -838,8 +842,12 @@ def makecase(seed, d):
 FAULT = re.compile(r'(SEGV:|BUS:|segmentation violation|bus error|bad address|panic|AddressSanitizer|runtime error:|stack smashing|'
 	r'illegal instruction|SIGILL|Floating point exception|Aborted|SUMMARY:|alloc:D2B|sys: |\bfaults?\b)', re.I)	# a word: a font named *default* is none
 
+# bytes more in use after a page than before that are a finding
+KEPT = 64 << 20
+
 class Result:
 	def __init__(self):
+		self.ok = False
 		self.kind = None	# BROKEN CRASH HUNG
 		self.exc = ''
 		self.lines = []
@@ -880,7 +888,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	tee = os.environ.get('PAGEFUZZ_TEE')	# emu's output, all of it, appended there
 	def silent(res):
 		# begun, and neither its ok nor anything wrong said: no pass
-		if res.kind is None:
+		if res.kind is None and not res.ok:
 			res.kind, res.exc = 'UNFINISHED', 'the page was begun and never said to be done'
 		return res
 	def reader():
@@ -901,6 +909,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	last = time.time()
 	start = time.time()
 	idle = limit * slower(mode) / 1000.0 + 20
+	held = {}	# each pool's bytes in use after each page, since a finding
 	i = 0
 	while True:
 		with lock:
@@ -1013,8 +1022,24 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 				continue
 			m = re.match(r'^ok (\S+) (\d+)', l)
 			if m:
-				yield ('done', cur, res)
-				cur = None
+				res.ok = True	# (mem comes after)
+				continue
+			if l.startswith('mem '):
+				# (the heap's is the least of ten pages: the collector
+				# is a page or two behind)
+				for pool, n in re.findall(r' (\w+)=(\d+)', l):
+					past = held.setdefault(pool, [int(n)])
+					past.append(int(n))
+					now = int(n) if pool == 'image' else min(past[-10:])
+					if now - min(past) > KEPT:
+						if res.kind is None:
+							res.kind = 'KEPT'
+							res.exc = 'the page closed and its %s memory kept' % pool
+							res.lines.append('%s: %d MB in use, %d before' % (pool, now >> 20, min(past) >> 20))
+						held[pool] = [now]
+				if res.ok:
+					yield ('done', cur, res)
+					cur = None
 				continue
 			if FAULT.search(l) and res.kind is None and not l.startswith('proc '):
 				res.kind = 'CRASH'

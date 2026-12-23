@@ -89,7 +89,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, nil, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -271,6 +271,11 @@ Session.show(s: self ref Session, data: array of byte, ctype, url: string): stri
 	}
 	endrealm(s);
 	lock(s);
+	if(s.over) {
+		unlock(s);
+		closepg(pg);
+		return "the session is closed";
+	}
 	supersede(s);	# whatever was loading
 	if(unfrag(pg.url) != unfrag(s.url))
 		history(s, s.url, Hnew);
@@ -364,9 +369,15 @@ Session.stop(s: self ref Session)
 		event(s, "stopped");
 }
 
-# The session ends: what it was loading stops, and its page goes
+# The session ends: what it was loading stops, and its page goes.  It
+# shows no other: whoever still had it (an agent with its files, a tool's
+# click) could send it somewhere after, and the page that came, its
+# scripts running, was nobody's to close.
 Session.close(s: self ref Session)
 {
+	lock(s);
+	s.over = 1;
+	unlock(s);
 	s.stop();
 	endrealm(s);
 	lock(s);
@@ -490,6 +501,10 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 	   hasfrag(url) && unfrag(url) == unfrag(s.url)))
 		endrealm(s);
 	lock(s);
+	if(s.over) {
+		unlock(s);
+		return;
+	}
 	supersede(s);
 	g := s.gen;
 	if(s.pg != nil && (r := realmof(s)) != nil)

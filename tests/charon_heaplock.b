@@ -1,7 +1,7 @@
 implement CharonHeaplock;
 
 #
-# A page closed with not a cell of the heap left, then, the heap let go,
+# A page laid out and another closed with not a cell of the heap left, then, the heap let go,
 # another laid out and painted (tests/host/charon_heaplock_test.sh, in
 # an emulator with a small heap).  "ok", or "fail: why", then "end".
 #
@@ -102,10 +102,16 @@ init(nil: ref Draw->Context, args: list of string)
 	refused := "";
 	h := fill();
 	{
-		p[1].close();
+		p[2].update();
 	} exception e {
 	"*" =>
 		refused = e;
+	}
+	{
+		p[1].close();
+	} exception {
+	"*" =>
+		;
 	}
 	h = nil;
 	spawn painter(p[0], img, done);
@@ -115,11 +121,11 @@ init(nil: ref Draw->Context, args: list of string)
 		if(e != nil)
 			sys->print("fail: painted once there is memory: %s\n", e);
 		else if(refused == nil)
-			sys->print("fail: the close was refused nothing: nothing was tested\n");
+			sys->print("fail: nothing was refused: nothing was tested\n");
 		else
-			sys->print("ok (closed: %s)\n", refused);
+			sys->print("ok (%s)\n", refused);
 	<-tick =>
-		sys->print("fail: not painted in 8 s once there is memory (closed: %s)\n", refused);
+		sys->print("fail: not painted in 8 s once there is memory (%s)\n", refused);
 	}
 	sys->print("end\n");
 }

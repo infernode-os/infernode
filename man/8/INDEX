@@ -1,5 +1,6 @@
 intro 0intro
 applylog applylog
+mergelog applylog
 updatelog applylog
 changelogin changelogin
 convpasswd changelogin

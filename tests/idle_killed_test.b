@@ -16,7 +16,8 @@ implement IdleKilledTest;
 #
 # Here files are left in cycles for the collector while the VM is idle,
 # and Progs waiting on a channel are given a member's exception: each
-# must have that exception and no other, and its own strings.
+# must have that exception and no other, and its own strings.  Others
+# only end, and must have ended with no error.
 #
 
 include "sys.m";
@@ -134,6 +135,42 @@ testRaised(t: ref T)
 	t.log(sys->sprint("%d rounds", rounds));
 }
 
+# does nothing for a while and ends: on Windows a compiled Prog that ends
+# is left on the run queue with a kill pending, to end from C
+finisher(ms: int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(ms);
+}
+
+testEnded(t: ref T)
+{
+	w := sys->open("#p/" + string sys->pctl(0, nil) + "/wait", Sys->OREAD);
+	if(w == nil)
+		t.fatal(sys->sprint("wait: %r"));
+	b := array[Sys->WAITLEN] of byte;
+	pidc := chan of int;
+	end := sys->millisec() + Secs*1000;
+	rounds := 0;
+	while(sys->millisec() - end < 0 && !t.failed){
+		for(i := 0; i < Ngroup; i++){
+			spawn finisher(1 + (rounds+i)%5, pidc);
+			<-pidc;
+		}
+		leave();
+		for(i = 0; i < Ngroup; i++){
+			n := sys->read(w, b, len b);
+			if(n <= 0)
+				t.fatal(sys->sprint("read wait: %r"));
+			e := string b[0:n];
+			if(e[len e - 1] != ':')
+				t.error("a Prog that ended: " + e);
+		}
+		rounds++;
+	}
+	t.log(sys->sprint("%d rounds", rounds));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -148,6 +185,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 
 	run("Raised", testRaised);
+	run("Ended", testEnded);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

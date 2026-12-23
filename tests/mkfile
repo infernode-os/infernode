@@ -122,6 +122,7 @@ TARG=\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
 	gc_fdclose_test.dis\
+	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -153,6 +154,7 @@ TARG=\
 	draw_release_test.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\
+	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
 	alt_nilchan_test.dis\

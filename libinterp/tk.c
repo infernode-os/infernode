@@ -1233,25 +1233,34 @@ tkfreetop(Heap *h, int swept)
 	destroyrestore(&ds);
 }
 
+/*
+ * A widget's or toplevel's image is changed as any variable of the
+ * program's is: the new one counted before it is stored, the old one
+ * destroyed once nothing names it.  Destroying an image, and moving a
+ * window, let the VM go, and the collector and other Progs see what is
+ * stored here meanwhile.
+ */
 static void
 tktopimagedptr(TkTop *top, Draw_Image *di)
 {
-	if(top->di != H){
-		destroy(top->di);
-		top->di = H;
-	}
-	if(di == H)
-		return;
-	D2H(di)->ref++;
+	Draw_Image *old;
+
+	old = top->di;
+	if(di != H)
+		D2H(di)->ref++;
 	top->di = di;
+	destroy(old);
 }
 
 static void
 tkfreewinimage(TkWin *w)
 {
-	destroy(w->di);
+	Draw_Image *old;
+
+	old = w->di;
 	w->image = nil;
 	w->di = H;
+	destroy(old);
 }
 
 static int
@@ -1262,19 +1271,23 @@ tksetwindrawimage(Tk *tk, Draw_Image *di)
 	Image *i;
 	int locked;
 	int same;
+	Draw_Image *old;
 
 	tkw = TKobj(TkWin, tk);
 
 	same = tkw->di == di;
-	if(!same)
-		if(tkw->image != nil)
-			destroy(tkw->di);
+	if(!same){
+		old = tkw->image != nil? tkw->di: H;
+		if(di != H)
+			D2H(di)->ref++;
+		tkw->di = di;
+		tkw->image = nil;
+		destroy(old);
+	}
 	if(di == H){
-		tkw->di = H;
 		tkw->image = nil;
 		return same;
 	}
-	tkw->di = di;
 	i = lookupimage(di);
 	tkw->image = i;
 
@@ -1286,13 +1299,10 @@ tksetwindrawimage(Tk *tk, Draw_Image *di)
 	if(locked)
 		unlockdisplay(i->display);
 
-	if(!same){
-		D2H(di)->ref++;
-		if(tk->name){
-			name = tk->name->name;
-			if(name[0] == '.' && name[1] == '\0')
-				tktopimagedptr(tk->env->top, tkw->di);
-		}
+	if(!same && tk->name){
+		name = tk->name->name;
+		if(name[0] == '.' && name[1] == '\0')
+			tktopimagedptr(tk->env->top, di);
 	}
 	return same;
 }
@@ -1303,15 +1313,16 @@ tkdestroywinimage(Tk *tk)
 	TkWin *tkw;
 	TkTop *top;
 	char *name;
+	Draw_Image *old;
 
 	assert(tk->flag & Tkwindow);
 	tkw = TKobj(TkWin, tk);
 	top = tk->env->top;
 
-	if(tkw->image != nil && !(tk->flag & Tkswept))
-		destroy(tkw->di);
+	old = tkw->image != nil && !(tk->flag & Tkswept)? tkw->di: H;
 	tkw->di = H;
 	tkw->image = nil;
+	destroy(old);
 	if(tk->name == nil)
 		name = tkw->cbname;
 	else

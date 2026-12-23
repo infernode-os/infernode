@@ -6,6 +6,13 @@ implement HangupReuseTest;
 # next one made: a call that had taken the number just before the hangup
 # then waited on, or read from, somebody else's.
 #
+# The same when the conversation is closed instead: an open of listen
+# waiting in accept holds no count of the conversation, so the last close
+# of its ctl closed the socket under it.  A close does not wake an
+# accept: the listener waited on for good, holding the conversation's
+# listen lock, and whoever was given the conversation next, announced on
+# it and listened, waited behind it.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -111,6 +118,74 @@ testListen(t: ref T)
 		<-tm =>
 			t.fatal(sys->sprint("round %d: the listener was not told of the hangup", n));
 		}
+	}
+	t.log(sys->sprint("%d rounds", n));
+}
+
+# ---- a listener whose announcement is closed is told, and the
+# conversation works for whoever has it next
+
+# by name: holding the Connection would hold its ctl, and the conversation
+dirlisten(dir: string, started, done: chan of int)
+{
+	c: Sys->Connection;
+	c.dir = dir;
+	started <-= 1;
+	(ok, nc) := sys->listen(c);
+	nc.cfd = nc.dfd = nil;
+	done <-= ok;
+}
+
+dialproc(addr: string)
+{
+	(nil, nil) = sys->dial(addr, nil);
+}
+
+testClose(t: ref T)
+{
+	nothere(t);
+	end := sys->millisec() + Ms;
+	for(n := 0; sys->millisec() - end < 0; n++){
+		(c, nil) := announce(t);
+		dir := c.dir;
+		started := chan of int;
+		done := chan[1] of int;
+		spawn dirlisten(dir, started, done);
+		<-started;
+		# most rounds with the listener in accept, some before it is
+		for(i := n%8; i > 0; i--)
+			sys->sleep(0);
+		if(n%4 == 3)
+			sys->sleep(20);
+		c.cfd = nil;	# the last close of the conversation
+		tm := chan[1] of int;
+		spawn timer(tm, Wait);
+		alt{
+		ok := <-done =>
+			if(ok != -1)
+				t.fatal(sys->sprint("round %d: a call was taken after the close", n));
+		<-tm =>
+			t.fatal(sys->sprint("round %d: the listener was not told its announcement was closed", n));
+		}
+
+		# whoever announces next (the same conversation, as often as
+		# not) takes a call on it
+		(c2, port2) := announce(t);
+		started2 := chan of int;
+		done2 := chan[1] of int;
+		spawn dirlisten(c2.dir, started2, done2);
+		<-started2;
+		spawn dialproc("tcp!127.0.0.1!" + port2);
+		tm2 := chan[1] of int;
+		spawn timer(tm2, Wait);
+		alt{
+		ok := <-done2 =>
+			if(ok < 0)
+				t.fatal(sys->sprint("round %d: the next announcement (%s after %s) took no call: %r", n, c2.dir, dir));
+		<-tm2 =>
+			t.fatal(sys->sprint("round %d: the next announcement (%s after %s) never took its call", n, c2.dir, dir));
+		}
+		sys->fprint(c2.cfd, "hangup");
 	}
 	t.log(sys->sprint("%d rounds", n));
 }
@@ -229,6 +304,7 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 
 	run("Listen", testListen);
+	run("Close", testClose);
 	run("Read", testRead);
 	testing->reap();
 

@@ -4,9 +4,10 @@
 #
 # libsec's core primitives under the leak tools of crypto-notes
 # (pdfinn/crypto-notes, tools/ct), which are not in this tree: P-384
-# ECDH, ECDSA signing and key generation, ML-KEM-1024 key generation,
-# encapsulation and decapsulation (of a good, a changed and a random
-# ciphertext), ML-DSA-87 key generation and signing, AES-256-GCM both
+# ECDH, ECDSA signing and key generation, ML-KEM-768 and -1024 key
+# generation, encapsulation and decapsulation (of a good, a changed and a
+# random ciphertext), ML-DSA-65 and -87 key generation and signing (the
+# two take their secret vectors by different samplers), AES-256-GCM both
 # ways (a good and a bad tag), HMAC-SHA-384 and X25519, described for
 # the tools by tests/host/ctleak/adapter.c and built by gcc and by clang
 # at the emulator's -O, with its hardening flags, and at the native

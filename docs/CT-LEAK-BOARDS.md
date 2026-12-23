@@ -11,7 +11,7 @@ in the native kernel).
 
 | | |
 |---|---|
-| Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-1024 keygen, encaps, decaps; ML-DSA-87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
+| Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-768 and -1024 keygen, encaps, decaps; ML-DSA-65 and -87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
 | Second adapter (`adapter2.c`) | P-256 ECDH, ECDSA sign, keygen; secp256k1 sign, public key; Ed25519 sign, public key; ChaCha20-Poly1305 both ways; AES-256 in C (GCM and CBC, both ways) and CBC by the instructions; the HMAC DRBG; SHA-256, -384, -512, SHA3-256 and SHAKE256 of a secret; RSA-2048's private operation with the blinding number known; SLH-DSA-192s key generation (`-s`, gcc `-O` only: 3,300 million instructions) |
 | steptaint | no secret reaches a branch, an address or a variable-time instruction, but for the decisions `tests/host/ctleak/accept` lists |
 | cmov, float | no conditional move from memory, no floating point |

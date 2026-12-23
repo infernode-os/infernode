@@ -107,6 +107,21 @@ testSized(t: ref T)
 		vector(t, names[i], 1);
 }
 
+# data that lacks its last bytes is refused, not made up
+testCutShort(t: ref T)
+{
+	for(i := 0; i < len names; i++){
+		br := readfile(DIR + names[i] + ".br");
+		if(br == nil)
+			t.fatal("no " + names[i] + ".br");
+		for(n := 1; n <= 8 && n < len br; n++){
+			(d, err) := brotli->decompress(br[0:len br-n], -1);
+			if(err == nil)
+				t.error(sys->sprint("%s without its last %d bytes: %d bytes, no error", names[i], n, len d));
+		}
+	}
+}
+
 testCorrupt(t: ref T)
 {
 	br := readfile(DIR + "doc-q11.br");
@@ -197,6 +212,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Sized", testSized);
 	run("Ceiling", testCeiling);
 	run("Corrupt", testCorrupt);
+	run("CutShort", testCutShort);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

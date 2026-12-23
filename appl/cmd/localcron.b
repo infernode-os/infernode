@@ -11,8 +11,6 @@ include "draw.m";
 include "sys.m";
 	sys: Sys;
 	Qid, Dir : import sys;
-include "math.m";
-	math: Math;
 include "daytime.m";
 	daytime: Daytime;
 	Tm: import daytime;
@@ -22,7 +20,6 @@ include "bufio.m";
 include "arg.m";
 	arg: Arg;
 include "sh.m";
-	sh: Command;
 	
 
 Localcron: module
@@ -30,14 +27,12 @@ Localcron: module
 	init: fn(nil: ref Draw->Context, argl: list of string);
 };
 
-CRONLOG := "cron";
-
 Time: adt{	#  bit masks for each valid time 
-	min: int;	#  actually 1 bit for every 2 min 
-	hour: int;
-	mday: int;
-	wday: int;
-	mon: int;
+	min: big;
+	hour: big;
+	mday: big;
+	wday: big;
+	mon: big;
 };
 
 Job: adt{
@@ -53,21 +48,20 @@ User: adt{
 };
 
 me: User;
-savec, savetok: string;
-tok, debug: int;
-lexval: int;
+
+Catchup: con 24*60;	# minutes passed over whose jobs are still run
+Setback: con 10;		# minutes the clock may go back before a minute is run again
+debug: int;
 
 init(nil: ref Draw->Context, argl: list of string)
 {
 	sys = load Sys Sys->PATH;
-	math = load Math Math->PATH;
 	daytime = load Daytime Daytime->PATH;
 	bufio = load Bufio Bufio->PATH;
 	arg = load Arg Arg->PATH;
 
 	tm: ref Tm;
-	t: Time;
-	now, last, x: int;
+	now, last: int;
 
 	debug = 0;
 	arg->init(argl);
@@ -89,28 +83,26 @@ init(nil: ref Draw->Context, argl: list of string)
 	for(;;){
 		readalljobs();
 		now = daytime->now()/60;
-		for(; last <= now; last += 2){
+		# The clock may have been set.  Back a little, and what has been
+		# run is not run again; back or on by more, as on a machine that
+		# starts in 1970, and it is as if just started.
+		if(last-now > Setback || now-last > Catchup)
+			last = now;
+		for(; last <= now; last++){
 			tm = daytime->local(last*60);
-			t.min = 1<<tm.min/2;
-			t.hour = 1<<tm.hour;
-			t.wday = 1<<tm.wday;
-			t.mday = 1<<tm.mday;
-			t.mon = 1<<tm.mon+1;
 			for(jl := me.jobs; jl != nil; jl = tl jl){
 				j := hd jl;
-				if(j.time.min&t.min 
-				&& j.time.hour&t.hour 
-				&& j.time.wday&t.wday 
-				&& j.time.mday&t.mday 
-				&& j.time.mon&t.mon)
-					spawn rexec(ref me, j);
+				if(j.host == "local"
+				&& (j.time.min & big 1<<tm.min) != big 0
+				&& (j.time.hour & big 1<<tm.hour) != big 0
+				&& (j.time.wday & big 1<<tm.wday) != big 0
+				&& (j.time.mday & big 1<<tm.mday) != big 0
+				&& (j.time.mon & big 1<<(tm.mon+1)) != big 0)
+					spawn rexec(j);
 			}
 		}
-		x = daytime->now()/60;
-		if(x-now < 2)
-			sys->sleep((2-(x-now))*60*1000);
+		sys->sleep((60 - daytime->now()%60)*1000);
 	}
-	exit;
 }
 
 readalljobs()
@@ -124,8 +116,11 @@ readalljobs()
 	}
 	file = sys->sprint("/cron/%s/cron", me.name);
 	(n, db) := sys->stat(file);
-	if(n < 0)
+	if(n < 0){
+		me.lastqid = Qid(big -1, -1, -1);
+		me.jobs = nil;
 		return;
+	}
 	if(qidcmp(me.lastqid, db.qid) != 0){
 		me.jobs = readjobs(file, ref me);
 	}
@@ -137,37 +132,111 @@ readalljobs()
 #
 readjobs(file: string, user: ref User): list of ref Job
 {
-	j:  ref Job;
-	jobs: list of ref Job;
-	d: Dir;
-	line, n: int;
-
 	b := bufio->open(file, Sys->OREAD);
 	if(b == nil)
 		return nil;
-	(n, d) = sys->stat(file);
-	user.lastqid = d.qid;
-	jobs = nil;
-	for(line = 1; (savec = b.gets('\n')) != nil; line++){
-		savec = savec[0:(len savec -1 )];
-		while(savec[0] == ' ' || savec[0] == '\t')
-			savec = savec[1:];
-		if(savec == "" || savec[0] ==  '#' )
-			continue;
-		j =  ref Job;
-		if((j.time.min = gettime(0, 59)) 
-		&& (j.time.hour = gettime(0, 23)) 
-		&& (j.time.mday = gettime(1, 31)) 
-		&& (j.time.mon = gettime(1, 12)) 
-		&& (j.time.wday = gettime(0, 6)) 
-		&& ((j.host = getname()) != nil)){
-			j.cmd = savec;
+	(ok, d) := sys->fstat(b.fd);
+	if(ok >= 0)
+		user.lastqid = d.qid;
+	jobs: list of ref Job;
+	for(line := 1; (l := b.gets('\n')) != nil; line++){
+		if(l[len l-1] == '\n')
+			l = l[0:len l-1];
+		(j, err) := parsejob(l);
+		if(err != nil)
+			sys->fprint(sys->fildes(2), "localcron: %s:%d: %s\n", file, line, err);
+		else if(j != nil)
 			jobs = j :: jobs;
-		}else{
-			j = nil;
-		}
 	}
-	return jobs;
+	r: list of ref Job;
+	for(; jobs != nil; jobs = tl jobs)
+		r = hd jobs :: r;
+	return r;
+}
+
+# the job a line gives; (nil, nil) for a comment or an empty line
+parsejob(l: string): (ref Job, string)
+{
+	j := ref Job;
+	f := array[6] of string;
+	for(i := 0; i < len f; i++){
+		(f[i], l) = field(l);
+		if(i == 0 && (f[0] == nil || f[0][0] == '#'))
+			return (nil, nil);
+	}
+	if(l == nil)
+		return (nil, "no command");
+	err: string;
+	names := array[] of {"minute", "hour", "day", "month", "weekday"};
+	limits := array[] of {(0, 59), (0, 23), (1, 31), (1, 12), (0, 6)};
+	t := array[len names] of big;
+	for(i = 0; i < len names; i++){
+		(lo, hi) := limits[i];
+		(t[i], err) = times(f[i], lo, hi);
+		if(err != nil)
+			return (nil, sys->sprint("%s %s: %s", names[i], f[i], err));
+	}
+	j.time = Time(t[0], t[1], t[2], t[4], t[3]);
+	j.host = f[5];
+	j.cmd = l;
+	return (j, nil);
+}
+
+# the first word of a line, and the rest from the next
+field(l: string): (string, string)
+{
+	for(i := 0; i < len l && (l[i] == ' ' || l[i] == '\t'); i++)
+		;
+	for(j := i; j < len l && l[j] != ' ' && l[j] != '\t'; j++)
+		;
+	for(k := j; k < len l && (l[k] == ' ' || l[k] == '\t'); k++)
+		;
+	return (l[i:j], l[k:]);
+}
+
+#
+#  a set of times, a bit for each:
+#  times: '*'
+#  	| range
+#  range: number
+# 	| number '-' number
+# 	| range ',' range
+#
+times(s: string, lo, hi: int): (big, string)
+{
+	if(s == "*")
+		return (~big 0, nil);
+	n := big 0;
+	for(;;){
+		a, b: int;
+		(a, s) = number(s);
+		b = a;
+		if(a >= 0 && s != nil && s[0] == '-')
+			(b, s) = number(s[1:]);
+		if(a < 0 || b < 0 || s != nil && s[0] != ',')
+			return (big 0, "not a number, a range or *");
+		if(a < lo || a > hi || b < lo || b > hi)
+			return (big 0, sys->sprint("not from %d to %d", lo, hi));
+		if(b < a)
+			return (big 0, "range ends before it begins");
+		for(; a <= b; a++)
+			n |= big 1 << a;
+		if(s == nil)
+			return (n, nil);
+		s = s[1:];
+	}
+}
+
+# the number s begins with, -1 if none, and the rest
+number(s: string): (int, string)
+{
+	n := 0;
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+		if(n < 1000)
+			n = n*10 + s[i]-'0';
+	if(i == 0)
+		return (-1, s);
+	return (n, s[i:]);
 }
 
 printjobs()
@@ -177,111 +246,21 @@ printjobs()
 		sys->print("\tjob %s on host %s\n", (hd jl).cmd, (hd jl).host);
 }
 
-getname(): string
-{
-	c, i: int;
-	name: string;
-
-	if(savec == nil)
-		return nil;
-	while(savec[0] == int ' ' || savec[0] == int '\t')
-		savec = savec[1:];
-	for(i = 0; (c = int savec[i]) && c != int ' ' && c != int '\t'; i++)
-		;
-	name = savec[0:i];
-	savec = savec[i:];
-	while(savec[0] == int  ' ' || savec[0] == int  '\t')
-		savec = savec[1:];
-	return name;
-}
-
-# 
-#  * return the next time range in the file:
-#  * times: '*'
-#  * 	| range
-#  * range: number
-#  *	| number '-' number
-#  *	| range ',' range
-#  * a return of zero means a syntax error was discovered
-#  
-gettime(min: int, max: int): int
-{
-	n, m, e: int;
-
-	if(gettok(min, max) == '*')
-		return ~0;
-	n = 0;
-	while(tok == '1'){
-		m = 1<<lexval;
-		n |= m;
-		if(gettok(0, 0) == '-'){
-			if(gettok(lexval, max) != '1')
-				return 0;
-			e = 1<<lexval;
-			for(; m <= e; m <<= 1)
-				n |= m;
-			gettok(min, max);
-		}
-		if(tok != ',')
-			break;
-		if(gettok(min, max) != '1')
-			return 0;
-	}
-	pushtok();
-	return n;
-}
-
-pushtok()
-{
-	savec = savetok;
-}
-
-gettok(min: int, max: int): int
-{
-	c: int;
-	i: int;
-	savetok = savec;
-	if(savec == nil)
-		return tok = 0;
-	while((c = savec[0]) == int ' ' || c == int '\t')
-		savec = savec[1:];
-	case(int c){
-	'0' or '1' or '2' or '3' or '4' or '5' or '6' or '7' or '8' or '9' =>
-			for(i = 0; (c = int savec[i]) && c >= int '0' && c <= int '9'; i++)
-				;
-		lexval = int savec[0:i];
-		savec = savec[i:];
-		if(lexval < min || lexval > max)
-			return tok = 0;
-		if(max > 32)
-			lexval /= 2;	#  yuk: correct min by / 2 
-		return tok = '1';
-	'*' or '-' or ',' =>
-		savec = savec[1:];
-		return tok = int c;
-	* =>
-		return tok = 0;
-	}
-}
-
-rexec(nil: ref User, j: ref Job)
+rexec(j: ref Job)
 {
 	sys->pctl(Sys->NEWFD|Sys->FORKNS|Sys->NEWPGRP, list of {0, 1, 2});
-	sh = load Command "/dis/sh.dis";
-
-	if(j.host != "local")
+	sh := load Command "/dis/sh.dis";
+	if(sh == nil){
+		sys->fprint(sys->fildes(2), "localcron: can't load /dis/sh.dis: %r\n");
 		return;
-#	fd := sys->open("/dev/null", Sys->ORDWR);
-#	sys->dup(fd, 0);
-#	sys->dup(fd, 1);
-#	sys->dup(fd, 2);
+	}
 	sh->init(nil, "sh" :: "-c" :: j.cmd :: nil);
 }
 
 usage()
 {
-	sys->fprint(sys->fildes(2), "usage: cron [-c]\n");
-	exit;
+	sys->fprint(sys->fildes(2), "usage: localcron [-d]\n");
+	raise "fail:usage";
 }
 
 qidcmp(a: Qid, b: Qid): int
@@ -294,23 +273,17 @@ getuser(): string
 {
 	fd := sys->open("/dev/user", sys->OREAD);
 	if(fd == nil){
-		sys->fprint(sys->fildes(2), "cron: cannot open /dev/user: %r\n");
+		sys->fprint(sys->fildes(2), "localcron: cannot open /dev/user: %r\n");
 		raise "fail:no user id";
 	}
 
 	buf := array[50] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n < 0){
-		sys->fprint(sys->fildes(2), "cron: cannot read /dev/user: %r\n");
+		sys->fprint(sys->fildes(2), "localcron: cannot read /dev/user: %r\n");
 		raise "fail:no user id";
 	}
 
 	return string buf[0:n];	
-}
-
-error(fmt: string)
-{
-	sys->fprint(sys->fildes(2), "%s", fmt);
-	exit;
 }
 

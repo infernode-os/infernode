@@ -55,6 +55,7 @@ logfd: ref Sys->FD;
 now := 0;
 gen := 0;
 noerr := 0;
+made: list of string;	# directories made because something in them came first
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -188,7 +189,16 @@ init(nil: ref Draw->Context, args: list of string)
 		* =>
 			error("internal error: unexpected result from chooseaction");
 		}
-		# action complete: add to client log
+		# action complete: add to client log, as something its replay will take:
+		# the update may be several, and the first of them not the one we have
+		indb := ce != nil && !ce.removed();
+		if(e.action == 'd'){
+			if(!indb)
+				continue;
+		}else if(!indb)
+			e.action = 'a';
+		else if(e.action == 'a')
+			e.action = 'c';
 		if(ce == nil)
 			ce = client.entry(e.seq, e.path, e.d);
 		ce.update(e);
@@ -313,7 +323,9 @@ chooseaction(e: ref Entry): int
 	indb := db != nil && !db.removed();	# previously arrived from server
 
 	unchanged := indb && ishere && (samestat(db.d, cd) || samecontents(sf, cf)) || !indb && !ishere;
-	if(unchanged && (e.action != 'm' || samemeta(db.d, cd)))
+	if(!indb && ishere && ismade(e.path))
+		return Apply;
+	if(unchanged && (e.action != 'm' || indb && samemeta(db.d, cd)))
 		return Apply;
 	if(!ishere && e.action == 'd'){
 		if(indb)
@@ -324,7 +336,7 @@ chooseaction(e: ref Entry): int
 	'c' =>
 		return Asis;
 	's' =>
-		if(!ishere || e.action == 'm' && !unchanged)
+		if(e.action != 'd' && (!ishere || !indb || e.action == 'm' && !unchanged))
 			return Install;
 		return Apply;
 	* =>
@@ -353,6 +365,8 @@ enact(e: ref Entry): int
 		return 0;
 	srcfile := logs->mkpath(srvroot, e.serverpath);
 	dstfile := logs->mkpath(clientroot, e.path);
+	if(e.action == 'a' || e.action == 'c')
+		mkparents(e.path);
 	case e.action {
 	'a' =>	# create and copy in
 		if(debug)
@@ -379,7 +393,13 @@ enact(e: ref Entry): int
 		if(debug)
 			sys->print("remove %q\n", dstfile);
 		if(remove(dstfile) < 0){
-			warn(sys->sprint("can't remove %q: %r", dstfile));
+			err := sys->sprint("%r");
+			if(notempty(dstfile)){
+				if(resolve == 'c')
+					return 1;	# for what the client has in it
+				conflict(e.path, "has local files in it", action(e.action));
+			}else
+				warn(sys->sprint("can't remove %q: %s", dstfile, err));
 			return 0;
 		}
 	'm' =>	# metadata
@@ -406,14 +426,6 @@ enact(e: ref Entry): int
 		return 0;
 	}
 	return 1;
-}
-
-rev[T](l: list of T): list of T
-{
-	rl: list of T;
-	for(; l != nil; l = tl l)
-		rl = hd l :: rl;
-	return rl;
 }
 
 ensure[T](m: T, path: string)
@@ -502,14 +514,14 @@ bigof(s: string, base: int): big
 	return b;
 }
 
-intof(s: string, base: int): int
-{
-	return int bigof(s, base);
-}
-
 mkdir(dstpath: string, e: ref Entry): string
 {
-	fd := create(dstpath, Sys->OREAD, e.d.mode);
+	fd: ref Sys->FD;
+	(ok, d) := sys->stat(dstpath);
+	if(ok >= 0 && d.mode & Sys->DMDIR)
+		fd = sys->open(dstpath, Sys->OREAD);
+	else
+		fd = create(dstpath, Sys->OREAD, e.d.mode);
 	if(fd == nil)
 		return sys->sprint("can't mkdir %q: %r", dstpath);
 	fchmod(fd, e.d.mode);
@@ -552,6 +564,9 @@ copyin(srcpath: string, dstpath: string, dowstat: int, e: ref Entry): string
 	f := sys->open(srcpath, Sys->OREAD);
 	if(f == nil)
 		return sys->sprint("can't open %q: %r", srcpath);
+	(sok, sd) := sys->fstat(f);
+	if(sok < 0 || sd.mode & Sys->DMDIR)
+		return sys->sprint("%q is not a file", srcpath);
 	t: ref Sys->FD;
 	(ok, nil) := sys->stat(dstpath);
 	if(ok < 0){
@@ -564,7 +579,11 @@ copyin(srcpath: string, dstpath: string, dowstat: int, e: ref Entry): string
 		t = sys->open(dstpath, Sys->OWRITE|Sys->OTRUNC);
 		if(t == nil){
 			err := sys->sprint("%r");
-			if(!contains(err, "permission"))
+			if(contains(err, "permission") && chmod(dstpath, 8r222) >= 0){
+				t = sys->open(dstpath, Sys->OWRITE|Sys->OTRUNC);
+				dowstat = 1;
+			}
+			if(t == nil)
 				return sys->sprint("can't overwrite %q: %s", dstpath, err);
 		}
 	}
@@ -600,14 +619,6 @@ copy(f: ref Sys->FD, t: ref Sys->FD): (big, string)
 	if(n < 0)
 		return (nw, sys->sprint("error reading %q: %r", sys->fd2path(f)));
 	return (nw, nil);
-}
-
-contents(e: ref Entry): string
-{
-	s := "";
-	for(cl := e.contents; cl != nil; cl = tl cl)
-		s += " " + hd cl;
-	return s;
 }
 
 dumpstate()
@@ -648,10 +659,53 @@ writableparent(name: string): (int, string)
 	(ok, d) := sys->stat(p);
 	if(ok < 0)
 		return (-1, nil);
-	nd := sys->nulldir;
-	nd.mode |= 8r222;
-	sys->wstat(p, nd);
+	chmod(p, 8r222);
 	return (d.mode, p);
+}
+
+notempty(name: string): int
+{
+	(ok, d) := sys->stat(name);
+	if(ok < 0 || (d.mode & Sys->DMDIR) == 0)
+		return 0;
+	fd := sys->open(name, Sys->OREAD);
+	return fd != nil && sys->dirread(fd).t0 > 0;
+}
+
+# give a file more permissions than it has
+chmod(name: string, more: int): int
+{
+	(ok, d) := sys->stat(name);
+	if(ok < 0)
+		return -1;
+	nd := sys->nulldir;
+	nd.mode = d.mode | more;
+	return sys->wstat(name, nd);
+}
+
+# the directories that name (below clientroot) is in: one's own entry can come
+# after those of what is in it, when it has been changed since
+mkparents(name: string)
+{
+	(nil, els) := sys->tokenize(name, "/");
+	p := "";
+	for(; els != nil && tl els != nil; els = tl els){
+		if(p != nil)
+			p += "/";
+		p += hd els;
+		f := logs->mkpath(clientroot, p);
+		(ok, nil) := sys->stat(f);
+		if(ok < 0 && create(f, Sys->OREAD, Sys->DMDIR|8r775) != nil)
+			made = p :: made;
+	}
+}
+
+ismade(name: string): int
+{
+	for(l := made; l != nil; l = tl l)
+		if(hd l == name)
+			return 1;
+	return 0;
 }
 
 create(name: string, rw: int, mode: int): ref Sys->FD
@@ -670,7 +724,8 @@ create(name: string, rw: int, mode: int): ref Sys->FD
 			d.mode = pm;
 			sys->wstat(p, d);
 		}
-		sys->werrstr(err);
+		if(fd == nil)
+			sys->werrstr(err);
 	}
 	return fd;
 }

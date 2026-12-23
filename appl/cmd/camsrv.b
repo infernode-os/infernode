@@ -1637,11 +1637,6 @@ maxfps(): int
 	return int (big Pixrate / (big Linelen * big (Sh + Vblankmin)));
 }
 
-ctlset(fd: ref Sys->FD, s: string): int
-{
-	return sys->fprint(fd, "%s", s);
-}
-
 # The sensor's bus in #J: the receiver's ctl names it ("i2c i2c4" on a
 # Pi 5, a connector's own bus); the Pi 4's says nothing, and its camera
 # bus is i2c0.

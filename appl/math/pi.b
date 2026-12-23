@@ -181,15 +181,6 @@ pi2(dp: int): array of int
 	return pi(dp, fs, vs, ss);
 }
 
-pi3(dp: int): array of int
-{
-	fs := array[4] of { 57, 239, 682, 12943 };
-	vs := array[4] of { 176, 28, 48, 96 };
-	ss := array[4] of { 1, 1, -1, 1 };
-	# sys->fprint(stderr, "π3\n");
-	return pi(dp, fs, vs, ss);
-}
-
 pi(dp: int, fs: array of int, vs: array of int, ss: array of int): array of int
 {
 	k := len fs;

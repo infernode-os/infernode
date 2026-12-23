@@ -56,13 +56,24 @@ readfile(filename: string): string
 	(ok, dir) := sys->fstat(fd);
 	if(ok < 0)
 		return nil;
-	size := int dir.length;
-	if(size == 0)	# devices have length 0 sometimes
-		size = 1000;
+	# a read may give less than there is, and a device has no length
+	size := 8192;
+	if(dir.length > big 0 && dir.length < big (1<<20))
+		size = int dir.length + 1;
 	b := array[size] of byte;
-	n := sys->read(fd, b, len b);
-	if(n <= 0)
+	n := 0;
+	while((m := sys->read(fd, b[n:], len b-n)) > 0){
+		n += m;
+		if(n == len b){
+			t := array[2*n] of byte;
+			t[0:] = b;
+			b = t;
+		}
+	}
+	if(m < 0)
 		return nil;
+	if(n == 0)
+		return "\n";	# a file of no rules is one
 	return string b[0:n];
 }
 
@@ -166,6 +177,8 @@ rule(pats: list of ref Pattern): (ref Rule, string)
 			"to" or "alwaysstart" =>
 				if(len pat.arg == 0)
 					return (nil, "\"plumb "+pred+"\" must have non-empty target");
+				if(!portname(pat.arg))
+					return (nil, "bad port name '"+pat.arg+"'");
 				haveto = 1;
 			"start" =>
 				noextra = 0;
@@ -181,6 +194,8 @@ rule(pats: list of ref Pattern): (ref Rule, string)
 					return (nil, sys->sprint("error in regular expression '%s'", pat.arg));
 			}
 			npats++;
+		* =>
+			return (nil, "unknown field "+pat.field);
 		}
 		if(noextra && pat.extra != nil)
 			return (nil, sys->sprint("too many words in '%s' pattern", pat.field));
@@ -199,6 +214,15 @@ rule(pats: list of ref Pattern): (ref Rule, string)
 		pats = tl pats;
 	}
 	return (rule, nil);
+}
+
+# a port is a file, /chan/plumb.name, beside the plumber's own two
+portname(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/' || s[i] < ' ')
+			return 0;
+	return s != "input" && s != "rules";
 }
 
 oneof(word: string, words: list of string): int

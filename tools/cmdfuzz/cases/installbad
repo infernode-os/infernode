@@ -1,0 +1,26 @@
+# .. in a name led out of the root the package was installed in.
+run	"mkdir -p r/s; install/inst -r r/s in; echo $status; ls r"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 40\n/../up df207dc9143c6fabf60b69b9c3035103\n/../up 664 u g 1000 4\nbad\nend of archive\n"
+out	"error\nr/s\n"
+# The list of what to remove was followed anywhere.
+run	"mkdir r; echo v > victim; install/inst -r r in; install/inst -F -r r p2; echo $status; ls victim r/a"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 112\n/a 00000000000000000000000000000000\n/a/x 401b30e3b8b5d629635a5c613cdb7919\n/a/y 009520053b00386d1173f3988c55d192\n/a 20000000775 u g 1000 0\n/a/x 664 u g 1000 2\nx\n/a/y 664 u g 1000 2\ny\nend of archive\n"
+file p2	"/wrap 20000000775 u g 2000 0\n/wrap/Pkg 20000000775 u g 2000 0\n/wrap/Pkg/2000 20000000775 u g 2000 0\n/wrap/Pkg/2000/update 664 u g 2000 23\n                  1000\n/wrap/Pkg/2000/proto 664 u g 2000 2\n+\n/wrap/Pkg/2000/md5sum 664 u g 2000 74\n/a 00000000000000000000000000000000\n/a/x e2ee9ad17fdffb4d4085276497dfb647\n/wrap/Pkg/2000/remove 664 u g 2000 16\n/a/y\n/../victim\n/a 20000000775 u g 2000 0\n/a/x 664 u g 2000 3\nx2\nend of archive\n"
+out	"werr\nvictim\nr/a/x\n"
+# -h, which prints the names alone, removed what the package removes.
+run	"mkdir r; install/inst -r r in; install/inst -h -r r p2 | wc -l; ls r/a"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 112\n/a 00000000000000000000000000000000\n/a/x 401b30e3b8b5d629635a5c613cdb7919\n/a/y 009520053b00386d1173f3988c55d192\n/a 20000000775 u g 1000 0\n/a/x 664 u g 1000 2\nx\n/a/y 664 u g 1000 2\ny\nend of archive\n"
+file p2	"/wrap 20000000775 u g 2000 0\n/wrap/Pkg 20000000775 u g 2000 0\n/wrap/Pkg/2000 20000000775 u g 2000 0\n/wrap/Pkg/2000/update 664 u g 2000 23\n                  1000\n/wrap/Pkg/2000/proto 664 u g 2000 2\n+\n/wrap/Pkg/2000/md5sum 664 u g 2000 74\n/a 00000000000000000000000000000000\n/a/x e2ee9ad17fdffb4d4085276497dfb647\n/wrap/Pkg/2000/remove 664 u g 2000 5\n/a/y\n/a 20000000775 u g 2000 0\n/a/x 664 u g 2000 3\nx2\nend of archive\n"
+out	"      9\nr/a/x\nr/a/y\n"
+# A length below nothing went back over the package for ever.
+run	"mkdir r; install/inst -r r in; echo $status"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 36\n/n fe13119fb084fe8bbf5fe3ab7cc89b3b\n/n 664 u g 1000 -200\nn\nend of archive\n"
+out	"error\n"
+# An empty description was an array bounds error.
+run	"mkdir r; install/inst -r r in; echo $status; cat r/n; install/info -r r Pkg | sed 1d"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 36\n/n fe13119fb084fe8bbf5fe3ab7cc89b3b\n/wrap/Pkg/1000/desc 664 u g 1000 0\n/n 664 u g 1000 2\nn\nend of archive\n"
+out	"\nn\npackage 1000\n"
+# A package cut short was installed in part and said to be well.
+run	"mkdir r; install/inst -r r in; echo $status"
+in	"/wrap 20000000775 u g 1000 0\n/wrap/Pkg 20000000775 u g 1000 0\n/wrap/Pkg/1000 20000000775 u g 1000 0\n/wrap/Pkg/1000/package 664 u g 1000 0\n/wrap/Pkg/1000/proto 664 u g 1000 2\n+\n/wrap/Pkg/1000/md5sum 664 u g 1000 112\n/a 00000000000000000000000000000000\n/a/x 401b30e3b8b5d629635a5c613cdb7919\n/a/y 009520053b00386d1173f3988c55d192\n/a 20000000775 u g 1000 0\n/a/x 664 u g 1000 2\nx\n/a/y 664 u g 1000 9\ny\n"
+out	"error\n"

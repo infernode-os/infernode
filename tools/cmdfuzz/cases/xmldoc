@@ -1,0 +1,2 @@
+# The faults mended are held by tests/xml_test.b: here so that CI runs the
+# kind (cmdfuzz -G).

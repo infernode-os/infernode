@@ -54,8 +54,10 @@ init(nil: ref Draw->Context, args: list of string)
 	w := wrap->openwraphdr(hd args, root, nil, 0);
 	if (w == nil)
 		fatal("no such package found");
-	tm := daytime->text(daytime->local(w.tfull));
-	sys->print("%s (complete as of %s)\n", w.name, tm[0:28]);
+	if (w.tfull >= 0)
+		sys->print("%s (complete as of %s)\n", w.name, daytime->text(daytime->local(w.tfull)));
+	else
+		sys->print("%s (updates alone)\n", w.name);
 	for (i := w.nu; --i >= 0;) {
 		typ := w.u[i].typ;
 		if (typ < 0 || typ >= TYPLEN)

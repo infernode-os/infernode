@@ -1,6 +1,6 @@
 .TH APPLYLOG 8
 .SH NAME
-applylog, updatelog \- log-based updates
+applylog, updatelog, mergelog \- log-based updates
 .SH SYNOPSIS
 .B install/applylog
 [
@@ -23,10 +23,6 @@ applylog, updatelog \- log-based updates
 .I clientlog
 .I clientroot
 .I serverroot
-[
-.I path
-\&...
-]
 .PP
 .B install/updatelog
 [
@@ -38,6 +34,12 @@ applylog, updatelog \- log-based updates
 ] [
 .B -c
 ] [
+.B -s
+] [
+.BI -u " uid"
+] [
+.BI -g " gid"
+] [
 .BI -x " path"
 ]
 .I log
@@ -45,8 +47,11 @@ applylog, updatelog \- log-based updates
 .I path
 \&...
 ]
+.PP
+.B install/mergelog
+.I oldlog
 .SH DESCRIPTION
-These two commands allow distribution of updates (eg, to the Inferno tree)
+These commands allow distribution of updates (eg, to the Inferno tree)
 based on a log of changes since a previous update.
 Notionally, one
 .I server
@@ -108,10 +113,18 @@ option is not given, update the
 .I timefile
 with the stamp of the last log entry processed successfully.
 .PP
-The scope of an update in a tree can be restricted to a particular set of
-.I paths
-listed on the command line.
-They should all be relative path names.
+A log that has
+.B ..
+in the name of a file is refused,
+so that nothing outside
+.I clientroot
+is changed, nor anything outside
+.I serverroot
+copied, whatever the log says.
+A directory to be deleted that has local files in it is a conflict.
+.I Applylog
+fails if there are conflicts or errors, unless it is told how to resolve them,
+and applies the changes that have none.
 .PP
 .I Updatelog
 is run on a server to produce a sequence of log entries representing changes
@@ -139,10 +152,27 @@ Make log entries use time
 .I now
 and initial sequence number
 .IR gen .
-The defaults are the current time and 0.
+The defaults are the current time and 0,
+or what follows the last entry of
+.I log
+if that is not earlier.
 .TP
 .B -c
 Produce output only for content and metadata changes, not additions or deletions.
+.TP
+.B -s
+Put the checksum of its contents in the entry for each file added or changed.
+.TP
+.BI -u " uid"
+.PD 0
+.TP
+.BI -g " gid"
+.PD
+Say that all files have the user
+.I uid
+or group
+.IR gid ,
+and look for changes to it.
 .TP
 .BI -x " path"
 Exclude
@@ -162,6 +192,15 @@ by giving one or more
 .B -x
 options to exclude particular paths,
 in any desired combination.
+A file is taken to have changed if its length or modification time has.
+One whose name has a newline in it is left out, with a warning.
+.PP
+.I Mergelog
+reads new log entries from its standard input
+and prints one log that says the same as
+.I oldlog
+followed by those,
+with an entry for each file as it was left.
 .SS Log file format
 .PP
 A log file is a text file with one line representing each change to the tree.
@@ -229,6 +268,8 @@ is the MD5 checksum of the file's contents
 .B /appl/cmd/install/applylog.b
 .br
 .B /appl/cmd/install/logs.b
+.br
+.B /appl/cmd/install/mergelog.b
 .br
 .B /appl/cmd/install/updatelog.b
 .SH SEE ALSO

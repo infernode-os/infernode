@@ -13,15 +13,6 @@ include "bufio.m";
 	bufio: Bufio;
 	Iobuf: import bufio;
 
-include "string.m";
-	str: String;
-
-include "keyring.m";
-	kr: Keyring;
-
-include "daytime.m";
-	daytime: Daytime;
-
 include "logs.m";
 	logs: Logs;
 	Db, Entry, Byname, Byseq: import logs;
@@ -34,26 +25,8 @@ Mergelog: module
 	init:	fn(nil: ref Draw->Context, nil: list of string);
 };
 
-Apply, Applydb, Install, Asis, Skip: con iota;
-
-client:	ref Db;	# client current state from client log
-updates:	ref Db;	# state delta from new section of server log
-
-nerror := 0;
-nconflict := 0;
-debug := 0;
-verbose := 0;
-resolve := 0;
-setuid := 0;
-setgid := 0;
-nflag := 0;
-timefile: string;
-clientroot: string;
-srvroot: string;
+client:	ref Db;	# state from the logs
 logfd: ref Sys->FD;
-now := 0;
-gen := 0;
-noerr := 0;
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -61,12 +34,6 @@ init(nil: ref Draw->Context, args: list of string)
 
 	bufio = load Bufio Bufio->PATH;
 	ensure(bufio, Bufio->PATH);
-	str = load String String->PATH;
-	ensure(str, String->PATH);
-	kr = load Keyring Keyring->PATH;
-	ensure(kr, Keyring->PATH);
-	daytime = load Daytime Daytime->PATH;
-	ensure(daytime, Daytime->PATH);
 	logs = load Logs Logs->PATH;
 	ensure(logs, Logs->PATH);
 	logs->init(bufio);
@@ -74,25 +41,18 @@ init(nil: ref Draw->Context, args: list of string)
 	arg := load Arg Arg->PATH;
 	ensure(arg, Arg->PATH);
 	arg->init(args);
-	arg->setusage("mergelog [-vd] oldlog [path ... ] <newlog");
-	dump := 0;
+	arg->setusage("mergelog oldlog <newlog");
 	while((o := arg->opt()) != 0)
 		case o {
-		'd' =>	dump = 1; debug = 1;
-		'v' =>	verbose = 1;
 		* =>	arg->usage();
 		}
 	args = arg->argv();
-	if(len args < 3)
+	if(len args != 1)
 		arg->usage();
 	arg = nil;
 
-	now = daytime->now();
 	client = Db.new("existing log");
-	updates = Db.new("update log");
 	clientlog := hd args; args = tl args;
-	if(args != nil)
-		error("restriction by path not yet done");
 
 	# replay the client log to build last installation state of files taken from server
 	logfd = sys->open(clientlog, Sys->OREAD);
@@ -111,8 +71,6 @@ init(nil: ref Draw->Context, args: list of string)
 		replaylog(client, log);
 	client.sort(Byseq);
 	dumpdb(client);
-	if(nerror)
-		raise sys->sprint("fail:%d errors", nerror);
 }
 
 readlog(in: ref Iobuf): ref Entry
@@ -172,14 +130,6 @@ update(db: ref Db, e: ref Entry, log: ref Entry)
 	e.update(log);
 }
 
-rev[T](l: list of T): list of T
-{
-	rl: list of T;
-	for(; l != nil; l = tl l)
-		rl = hd l :: rl;
-	return rl;
-}
-
 ensure[T](m: T, path: string)
 {
 	if(m == nil)
@@ -188,52 +138,22 @@ ensure[T](m: T, path: string)
 
 error(s: string)
 {
-	sys->fprint(sys->fildes(2), "applylog: %s\n", s);
+	sys->fprint(sys->fildes(2), "mergelog: %s\n", s);
 	raise "fail:error";
 }
 
 note(s: string)
 {
-	sys->fprint(sys->fildes(2), "applylog: note: %s\n", s);
-}
-
-warn(s: string)
-{
-	sys->fprint(sys->fildes(2), "applylog: warning: %s\n", s);
-	nerror++;
-}
-
-samestat(a: Sys->Dir, b: Sys->Dir): int
-{
-	# doesn't check permission/ownership, does check QTDIR/QTFILE
-	if(a.mode & Sys->DMDIR)
-		return (b.mode & Sys->DMDIR) != 0;
-	return a.length == b.length && a.mtime == b.mtime && a.qid.qtype == b.qid.qtype;	# TO DO: a.name==b.name?
-}
-
-samemeta(a: Sys->Dir, b: Sys->Dir): int
-{
-	return a.mode == b.mode && (!setuid || a.uid == b.uid) && (!setgid || a.gid == b.gid) && samestat(a, b);
-}
-
-bigof(s: string, base: int): big
-{
-	(b, r) := str->tobig(s, base);
-	if(r != nil)
-		error("cruft in integer field in log entry: "+s);
-	return b;
-}
-
-intof(s: string, base: int): int
-{
-	return int bigof(s, base);
+	sys->fprint(sys->fildes(2), "mergelog: note: %s\n", s);
 }
 
 dumpdb(db: ref Db)
 {
 	for(i := 0; i < db.nstate; i++){
-		s := db.state[i].text();
-		if(s != nil)
-			sys->print("%s\n", s);
+		e := db.state[i];
+		if(!e.removed())
+			e.action = 'a';	# there, and as it is now
+		if(sys->print("%s\n", e.logtext()) < 0)
+			error(sys->sprint("error writing log: %r"));
 	}
 }

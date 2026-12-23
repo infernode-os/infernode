@@ -199,11 +199,6 @@ FTYPE(path: big): int
 	return int path & 16rFF;
 }
 
-stderr2(s: string)
-{
-	sys->fprint(stderr, "wallet9p: %s\n", s);
-}
-
 nomod(s: string)
 {
 	sys->fprint(stderr, "wallet9p: can't load %s: %r\n", s);
@@ -1570,12 +1565,6 @@ readstr(srv: ref Styxserver, m: ref Tmsg.Read, s: string)
 	if(end > len data)
 		end = len data;
 	srv.reply(ref Rmsg.Read(m.tag, data[off:end]));
-}
-
-min(a, b: int): int
-{
-	if(a < b) return a;
-	return b;
 }
 
 zeroarray(a: array of byte)

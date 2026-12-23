@@ -1,0 +1,12 @@
+# Nothing, or half a range, was a nil dereference.
+run	"unicode 41 '' ; echo $status; unicode 41-; echo $status"
+out	"A\nbad value\nbad range\n"
+# What was wrong was success.
+run	"unicode zz-aa; echo $status; unicode -q 41; echo $status"
+out	"bad range\nusage\n"
+# A number past 32 bits was cut to them.
+run	"unicode 100000041; echo $status"
+out	"bad value\n"
+# - could not be given.
+run	"unicode -n -; unicode -n -- -t"
+out	"002d\n002d\n0074\n"

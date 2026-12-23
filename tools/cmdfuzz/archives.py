@@ -422,6 +422,119 @@ def mkfsbad(r):
 	return Case(how, {"in": b, "out/": None, "canary": b"keep\n"}, check=canary)
 
 
+def pkgtree(r, old=None):
+	"""a tree to be made a package: names -> bytes, old changed if there is one"""
+	t = {}
+	for n, v in (old or {}).items():
+		k = r.random()
+		if k < .5:
+			t[n] = v
+		elif k < .8:
+			t[n] = data(r, 200)
+	for _ in range(r.choice([0, 1, 2, 4, 30])):
+		n = "/".join(r.choice(["", "", "", " ", "'", "-"]) + word(r, r.choice([1, 2, 8]), .1, 0) for _ in range(r.randint(1, 3)))
+		if n != "wrap" and not n.startswith("wrap/") and not any(o == n or o.startswith(n + "/") or n.startswith(o + "/") for o in [*t, *(old or {})]):
+			t[n] = data(r, 200)
+	return t
+
+
+def nocr(b):
+	return b.replace(b"\r\n", b"\n")
+
+
+@kind
+def install(r):
+	"""a package and an update to it made by install/create, and installed by
+	install/inst where nothing has been changed (ref) and where some has (out):
+	what a person changed is kept, and install/wdiff says what differs"""
+	v1 = pkgtree(r)
+	v2 = pkgtree(r, v1)
+	mine, sh = {}, []
+	for n in list(v1) + [n for n in v2 if n not in v1]:
+		k = r.random()
+		if k < .15:
+			mine[n] = r.choice([b"mine\n", b"", v2.get(n, b"x"), v1.get(n, b"y").replace(b"\n", b"\r\n")])
+		elif k < .25 and n in v1:
+			mine[n] = None
+	files = {"out/": None, "ref/": None, "proto": b"+\n", "v1/": None, "v2/": None}
+	for t, d in (v1, "v1/"), (v2, "v2/"):
+		files.update({d + n: b for n, b in t.items()})
+	for i, (n, b) in enumerate(mine.items()):
+		if b is None:
+			sh.append("rm " + q("out/" + n))
+		else:
+			files["m%d" % i] = b
+			sh.append("mkdir -p %s; cp m%d %s" % (q(os.path.dirname("out/" + n)), i, q("out/" + n)))
+	gz = r.random() < .2
+	cat, p = ("| gzip ", ".gz") if gz else ("", "")
+	line = "; ".join(["install/create -o -t 1000 -p proto -s v1 P %s> p1" % cat,
+		"install/inst -r ref p1; install/inst -r out p1"] + sh + [
+		"install/create -u -o -t 2000 -r ref -p proto -s v2 P %s> p2" % cat,
+		"install/inst -r ref p2; install/inst -r out p2; install/wdiff -l -r ref P; echo END; install/wdiff -l -r out P"])
+	want = {n: b for n, b in dict(v1, **mine).items() if b is not None}
+	for n, b in v1.items():		# gone from the new one
+		if n not in v2 and n in want and b in (want[n], nocr(want[n])):
+			del want[n]
+	for n, b in v2.items():
+		if v1.get(n) == b:
+			continue
+		old = want.get(n)
+		if old is None or n in v1 and v1[n] in (old, nocr(old)):
+			want[n] = b
+	differ = []
+	for n in set(v1) | set(v2):
+		b = v2.get(n, v1.get(n))
+		if n in want and want[n] != b:
+			differ.append("/%s modified" % n)
+		elif n in v2 and n not in want:
+			differ.append("/%s removed" % n)
+
+	def got(res, d):
+		return {n[4:]: v for n, v in res.files.items() if n.startswith(d) and v is not None and not n.startswith(d + "wrap/")}
+
+	def check(res):
+		for d, w in ("ref/", v2), ("out/", want):
+			g = got(res, d)
+			if g != w:
+				return "%s: missing %r, not wanted %r, wrong %r" % (d, sorted(set(w) - set(g))[:3], sorted(set(g) - set(w))[:3], [n for n in w if n in g and g[n] != w[n]][:3])
+		o = res.out.decode().split("END\n")
+		if len(o) != 2 or o[0] != "" or sorted(o[1].split("\n")[:-1]) != sorted(differ):
+			return "wdiff said %r, want %r" % (o, sorted(differ))
+	return Case(line, files, ok=True, check=check)
+
+
+@kind
+def installbad(r):
+	"""a package from a stranger: inst says what is wrong, ends, and writes and
+	removes nothing outside the root it is given"""
+	def pkg(t):
+		w = "/wrap/P/%d" % t
+		names = [r.choice(["/a", "/a/b", "/b", "/", "a", "/x y", "/wrap/P/9/package"] + ["/" + evilname(r)] * 3) for _ in range(r.randint(0, 4))]
+		fs = [("/wrap", None), ("/wrap/P", None), (w, None), (w + "/" + r.choice(["package", "update", "other"]), r.choice([b"", b"%22d\n" % 1000, b"x"])),
+			(w + "/md5sum", r.choice([b"", b"\n", b"x", b"".join(q(n).encode() + b" " + b"0" * 32 + b"\n" for n in sorted(names)), data(r, 200)]))]
+		if r.random() < .6:
+			fs.append((w + "/remove", "".join(n + "\n" for n in names + ["/../canary", "../canary", "/canary/../../canary", ""]).encode()))
+		if r.random() < .4:
+			fs.append((w + "/desc", r.choice([b"", b"\n", b"d", data(r, 100)])))
+		fs += [(n, r.choice([None, data(r, 100)])) for n in names]
+		b = b""
+		for n, d in fs:
+			c = d or b""
+			size = str(len(c)) if r.random() < .97 else r.choice(["-1", "-90", "x", "", "4294967296", "9223372036854775807", "5"])
+			b += ("%s %s u g %s %s\n" % (q(n), "20000000775" if d is None else "644", t, size)).encode() + c
+		b += b"end of archive\n" * (r.random() < .9)
+		return mutate(r, b) if r.random() < .3 else b
+	f = r.choice(["", "", "-F ", "-c ", "-h ", "-u ", "-cF "])
+	line = "; ".join(["install/inst %s-r out in" % f, "install/inst %s-r out p2%s" % (f, r.choice(["", " /a"])), "install/info in", "install/info -r out P", "install/wdiff -r out P", "install/wdiff -l -r out in"])
+
+	def check(res):
+		if res.files.pop("p2", None) != p2:
+			return "a file outside its directory was changed"
+		return canary(res)
+	p2 = pkg(2000)
+	return Case(line, {"in": pkg(1000), "p2": p2, "out/": None, "canary": b"keep\n"}, check=check)
+
+
 @kind
 def bundle(r):
 	"""a tree through fs(1)'s bundle and unbundle"""

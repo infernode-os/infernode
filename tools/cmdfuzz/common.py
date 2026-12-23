@@ -9,6 +9,10 @@ KINDS = {}		# name -> function(random.Random) -> Case, or None for no case
 
 
 def kind(f):
+	# a kind named as a function its file has already would take that one's
+	# place: every kind that calls it then fails
+	if f.__name__ in f.__globals__ or f.__name__ in KINDS:
+		raise NameError("cmdfuzz: two functions named %s" % f.__name__)
 	KINDS[f.__name__] = f
 	return f
 

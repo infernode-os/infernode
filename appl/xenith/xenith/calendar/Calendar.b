@@ -18,9 +18,9 @@ include "arg.m";
 	arg: Arg;
 include "sh.m";
 include "bufio.m";
-include "xenithwin.m";
-	xenithwin: Xenithwin;
-	Win, Event: import xenithwin;
+include "acmewin.m";
+	acmewin: Acmewin;
+	Win, Event: import acmewin;
 include "string.m";
 	str: String;
 
@@ -314,10 +314,10 @@ loadmods()
 	daytime = load Daytime Daytime->PATH;
 	if (daytime == nil)
 		nomod(Daytime->PATH);
-	xenithwin = load Xenithwin Xenithwin->PATH;
-	if (xenithwin == nil)
-		nomod(Xenithwin->PATH);
-	xenithwin->init();
+	acmewin = load Acmewin Acmewin->PATH;
+	if (acmewin == nil)
+		nomod(Acmewin->PATH);
+	acmewin->init();
 	arg = load Arg Arg->PATH;
 	if (arg == nil)
 		nomod(Arg->PATH);
@@ -326,20 +326,6 @@ loadmods()
 		nomod(String->PATH);
 }
 
-
-validtm(t: ref Daytime->Tm): int
-{
-	if (t.hour < 0 || t.hour > 23
-			|| t.min < 0 || t.min > 59
-			|| t.sec < 0 || t.sec > 59
-			|| t.mday < 1 || t.mday > 31
-			|| t.mon < 0 || t.mon > 11
-			|| t.year < 70 || t.year > 137)
-		return 0;
-	if (t.mon == 1 && dysize(t.year+1900) > 365)
-		return t.mday <= 29;
-	return t.mday <= dmsize[t.mon];
-}
 
 clock(top: ref Win, sync: chan of int)
 {
@@ -664,21 +650,6 @@ date2ymd(date: int): (int, int, int)
 ymd2date(y, m, d: int): int
 {
 	return d + m* 100 + y * 10000;
-}
-
-adddays(date, delta: int): int
-{
-	t := ref blanktm;
-	t.mday = date % 100;
-	t.mon = (date / 100) % 100;
-	t.year = (date / 10000) - 1900;
-	t.hour = 12;
-	e := daytime->tm2epoch(t);
-	e += delta * 24 * 60 * 60;
-	t = daytime->gmt(e);
-	if (!validtm(t))
-		return date;
-	return tm2date(t);
 }
 
 incmonth(date: int): int

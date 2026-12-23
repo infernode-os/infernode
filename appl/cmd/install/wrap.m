@@ -25,11 +25,11 @@ Wrap : module
 	openwrap: fn(f : string, d : string, all : int) : ref Wrapped;
 	openwraphdr: fn(f : string, d : string, argl : list of string, all : int) : ref Wrapped;
 	getfileinfo: fn(w : ref Wrapped, f : string, rdigest : array of byte, wdigest: array of byte, ardigest: array of byte) : (int, int);
-	putwrapfile: fn(b : ref Bufio->Iobuf, name : string, time : int, elem : string, file : string, uid : string, gid : string);
+	putwrapfile: fn(b : ref Bufio->Iobuf, name : string, time : int, elem : string, file : string, uid : string, gid : string) : string;
 	putwrap: fn(b : ref Bufio->Iobuf, name : string, time : int, desc : string, utime : int, pkg : int, uid : string, gid : string);
 	md5file: fn(file : string, digest : array of byte) : int;
 	md5filea: fn(file : string, digest : array of byte) : int;
-	md5sum: fn(b : ref Bufio->Iobuf, digest : array of byte, leng : int) : int;
+	md5sum: fn(b : ref Bufio->Iobuf, digest : array of byte, leng : big) : int;
 	md5conv: fn(d : array of byte) : string;
 	# utilities
 	match: fn(s: string, pre: list of string): int;

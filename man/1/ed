@@ -243,11 +243,6 @@ Print, with their numbers, the lines that match:
 .EX
 echo 'g/TODO/n' | ed - plan.txt
 .EE
-.SH FILES
-.TF /tmp/eNNNNNa
-.TP
-.BI /tmp/e NNNNN a
-the buffer, removed at exit
 .SH SOURCE
 .B /appl/cmd/ed.b
 .SH SEE ALSO
@@ -260,9 +255,11 @@ the buffer, removed at exit
 for an error, as above;
 a note that
 .B \en
-was appended when a file read did not end in a newline;
-.L ?TMP
-when the buffer file cannot be made or grows past its limit.
+was appended when a file read did not end in a newline.
+A file that cannot be read to its end is not taken into the buffer, and is
+not remembered as the file for
+.B w
+to write.
 The exit status is always empty.
 .SH BUGS
 After an error
@@ -271,16 +268,8 @@ skips to the end of its input when that is a file: a script given as
 .B "ed file < script"
 stops at its first mistake, where one piped in carries on.
 .PP
-The buffer holds 16 bits a character.
-A character beyond U+FFFF in a file larger than a few thousand
-characters is damaged when the file is written, and
-.B l
-of a line holding one ends
-.I ed
-with
-.LR "array bounds error" .
-.PP
-A line is at most 4096 characters.
+The buffer is in memory, a file and its changes whole.
+Bytes that are not UTF-8 are read as U+FFFD, and written so.
 .PP
 .B u
 restores only the last line changed by the last

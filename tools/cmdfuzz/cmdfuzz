@@ -13,7 +13,7 @@
 # lists them) from one seed: the same seed and kind give the same case on any
 # host. Five families:
 #
-#	filters.py, sedmodel.py	the text filters: the output and the exit status
+#	filters.py, sedmodel.py, edmodel.py	the text filters: the output and the exit status
 #		against a model written from the manual page, regular expressions by
 #		rx.py's plain matcher
 #	archives.py	tar, gzip, uuencode: both ways against Python's libraries;
@@ -90,16 +90,21 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 import filters  # noqa: E402,F401
+import radix  # noqa: E402,F401
 import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
+import daemons  # noqa: E402,F401
 import fat  # noqa: E402,F401
+import plumb  # noqa: E402,F401
 import shell  # noqa: E402,F401
+import netdb  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
 import shmods  # noqa: E402,F401
+import logs  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

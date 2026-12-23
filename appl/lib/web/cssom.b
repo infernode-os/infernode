@@ -64,6 +64,8 @@ length(r: real): string
 	return num(r / dpr) + "px";
 }
 
+mathfns := array[] of {"sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"};	# as style.b's
+
 expr(e: ref Style->Expr): string
 {
 	if(e == nil)
@@ -93,6 +95,10 @@ expr(e: ref Style->Expr): string
 	'e' =>	fnm = "rem";
 	'a' =>	fnm = "abs";
 	's' =>	fnm = "sign";
+	'k' =>	return num(e.px);
+	'f' =>	fnm = mathfns[int e.px];
+	'g' =>	return num(e.px * 180.0 / 3.14159265358979323846) + "deg";
+	't' =>	return num(e.px) + "s";
 	* =>	fnm = "round";
 	}
 	s := fnm + "(";

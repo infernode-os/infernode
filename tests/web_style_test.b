@@ -385,6 +385,43 @@ testUnits(t: ref T)
 	t.assert(d.letterspacing == 1.0, "0.1em letter-spacing");
 }
 
+# calc()'s functions of numbers, angles and times (Values 4 §10)
+testMath(t: ref T)
+{
+	w := array[] of {
+		("calc(300px / sqrt(4))", 150.0),
+		("calc(300px * pow(.5, 2))", 75.0),
+		("hypot(30px, 40px)", 50.0),
+		("calc(sin(30deg) * 200px)", 100.0),
+		("calc(cos(.25turn) * 200px)", 0.0),
+		("calc(tan(atan2(100px, 50px)) * 50px)", 100.0),
+		("calc(log(8, 2) * 50px)", 150.0),
+		("calc(exp(0) * 50px)", 50.0),
+		("calc(100px * max(2, 1))", 200.0),
+		("calc(100px * (20px / 10px))", 200.0),
+		# not lengths: the declaration before stands
+		("calc(45deg)", 7.0),
+		("calc(1s)", 7.0),
+		("sin(1px)", 7.0),
+		("calc(0)", 7.0),
+		("calc(1px + 45deg)", 7.0),
+		("sqrt(4px)", 7.0),
+		("pow(2)", 7.0),
+	};
+	for(i := 0; i < len w; i++) {
+		(v, want) := w[i];
+		p := page("<style>#a { width: 7px; width: " + v + " }</style><div id=a></div>");
+		got := px(st(p, "a").width);
+		t.assert(got > want - 0.01 && got < want + 0.01, sys->sprint("width: %s is %gpx, not %g", v, want, got));
+	}
+	# worked out wherever a number, an angle or a time is taken
+	p := page("<style>#a { opacity: calc(sin(30deg)); z-index: calc(2 * 1.6); position: relative; --i: 3; transform: rotate(calc(var(--i) * 30deg)) }</style><div id=a></div>");
+	a := st(p, "a");
+	t.assert(a.opacity > 0.499 && a.opacity < 0.501, sys->sprint("opacity: calc(sin(30deg)): %g", a.opacity));
+	t.asserteq(a.z, 3, "z-index: calc(2 * 1.6) is rounded");
+	t.assert(a.tfs != nil, "rotate(calc(var(--i) * 30deg)) is a transform");
+}
+
 testVars(t: ref T)
 {
 	p := page("<style>:root { --main: green; --w: 10px; --a: var(--b); --b: var(--a) }" +
@@ -701,6 +738,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Layers", testLayers);
 	run("Inherit", testInherit);
 	run("Units", testUnits);
+	run("Math", testMath);
 	run("Vars", testVars);
 	run("Shorthands", testShorthands);
 	run("Colors", testColors);

@@ -58,7 +58,7 @@ Style: module
 
 	# a calc() expression kept for layout; leaves are px + pct
 	Expr: adt {
-		op:	int;	# '+', '-', '*', '/', 'm' (min), 'M' (max), 'c' (clamp), 'n' (leaf), 'r' (round, px its strategy), 'o' (mod), 'e' (rem), 'a' (abs), 's' (sign)
+		op:	int;	# '+', '-', '*', '/', 'm' (min), 'M' (max), 'c' (clamp), 'n' (leaf), 'r' (round, px its strategy), 'o' (mod), 'e' (rem), 'a' (abs), 's' (sign), 'f' (a function of numbers, px which), 'g' (an angle, px its radians), 't' (a time, px its seconds)
 		px, pct:	real;
 		kids:	cyclic array of ref Expr;
 	};

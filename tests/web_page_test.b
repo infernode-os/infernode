@@ -173,6 +173,24 @@ testSelectArrow(t: ref T)
 # adds nothing (an fr's flex fraction is zero there, Grid §12.7.1).
 # Tailwind's hero, an auto column's item beside such a grid holding a
 # 1536px carousel, was laid out 4017px wide in a 1200px grid
+# a box shrunk to preserved text with tabs in it: as wide as the text with
+# each tab going to its stop, not each a whole tab size; and a checkbox
+# stands on its line's baseline by its border edge, not its margin's
+testTabs(t: ref T)
+{
+	pg := pageof(t, "<style>body{margin:0;font:16px monospace} p{margin:0;white-space:pre;float:left;clear:left;tab-size:100px}</style>" +
+		"<p id=a>a\tb</p><p id=b>abc\tb\tc</p><p id=w>b</p>" +
+		"<div style='clear:left;line-height:1'><input id=c type=checkbox style='width:30px;height:30px;margin:0 0 20px'>" +
+		"<span id=s style='display:inline-block;width:1px;height:0'></span></div>", 1280, 800);
+	(a, b, w) := (boxof(pg.doc, pg.root, "a"), boxof(pg.doc, pg.root, "b"), boxof(pg.doc, pg.root, "w"));
+	(c, s) := (boxof(pg.doc, pg.root, "c"), boxof(pg.doc, pg.root, "s"));
+	if(a == nil || b == nil || w == nil || c == nil || s == nil)
+		t.fatal("a box is missing");
+	t.asserteq(a.w, 100 + w.w, "a, a tab, b: b at the first stop");
+	t.asserteq(b.w, 200 + w.w, "two tabs: c at the second");
+	t.asserteq(c.y + c.h, s.y, "the checkbox's border edge on the baseline");
+}
+
 testGridMinContent(t: ref T)
 {
 	pg := pageof(t, "<style>body{margin:0} .w{width:2000px;height:1px}</style>" +
@@ -450,6 +468,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Scale", testScale);
 	run("SelectArrow", testSelectArrow);
 	run("GridMinContent", testGridMinContent);
+	run("Tabs", testTabs);
 	run("SvgVars", testSvgVars);
 	run("FontZero", testFontZero);
 	run("AlignChildren", testAlignChildren);

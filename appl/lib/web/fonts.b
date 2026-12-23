@@ -904,7 +904,7 @@ vertical(f: ref Typeface, upright: int): ref Typeface
 	n.space = advance(n, ' ');
 	(o, g) := glyph(n, ' ');
 	if(upright && o != nil && g >= 0)
-		n.space = upadvance(n, o, g, ' ');
+		n.space = n.width(" ");	# (as shaped: its "vert" may be another glyph's)
 	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
 	return n;
 }

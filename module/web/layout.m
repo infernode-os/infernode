@@ -171,6 +171,7 @@ Layout: module
 		keptsp:	int;	# text whose first character was white space, kept (rubyspaces)
 		filters:	list of (string, array of byte);	# what its filter's urls name, by url: an SVG document that holds it; set as masks is
 		dens:	real;	# an img's candidate's pixels to the px (srcset)
+		fset:	int;	# a fieldset's: a formatting context, asked of every block
 	};
 
 	# one border of a table's collapsed model: what won at a grid

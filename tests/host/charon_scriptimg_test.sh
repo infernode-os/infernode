@@ -22,6 +22,12 @@
 # made over its markup ask (BBC's photographs stayed under their
 # placeholders).
 #
+# And one a script puts in and measures at once, which lays the page
+# out in the script's own process: it is fetched by the browser's all the
+# same.  It was fetched in the scripts' name space, where another
+# origin's pictures (a site's from its CDN) were refused as a script's
+# fetch of them would be and no decoder could be loaded.
+#
 # A link has its load or error event as well, which loaders wait for (a
 # bundler's run time starts a chunk's code at its CSS link's load: a
 # Next.js page never started): a style sheet a script puts in, one that
@@ -33,12 +39,18 @@ cd "$ROOT"
 [ -x "$EMU" ] || { echo "charon_scriptimg_test: SKIP (no emu)"; exit 77; }
 
 mkdir -p "$ROOT/tmp"
-trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg" "$ROOT/tmp/charon_scriptimg_b.svg" "$ROOT/tmp/charon_scriptimg.css" "$ROOT/tmp/charon_scriptimg2.css"' EXIT
+trap 'rm -f "$ROOT/tmp/charon_scriptimg.sh" "$ROOT/tmp/charon_scriptimg.html" "$ROOT/tmp/charon_scriptimg.svg" "$ROOT/tmp/charon_scriptimg_b.svg" "$ROOT/tmp/charon_scriptimg.png" "$ROOT/tmp/charon_scriptimg.css" "$ROOT/tmp/charon_scriptimg2.css"' EXIT
 svg='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#900"/></svg>'
 echo "$svg" >"$ROOT/tmp/charon_scriptimg.svg"
 echo "$svg" >"$ROOT/tmp/charon_scriptimg_b.svg"
 echo '#a { color: rgb(1, 2, 3) }' >"$ROOT/tmp/charon_scriptimg.css"
 echo '#b { color: rgb(4, 5, 6) }' >"$ROOT/tmp/charon_scriptimg2.css"
+python3 - "$ROOT/tmp/charon_scriptimg.png" <<'PY'
+import struct, sys, zlib
+def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+open(sys.argv[1], 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 40, 40, 8, 2, 0, 0, 0)) +
+	chunk(b'IDAT', zlib.compress((b'\0' + b'\x99\0\0' * 40) * 40)) + chunk(b'IEND', b''))
+PY
 b64=$(printf '%s' "$svg" | base64 | tr -d '\n')
 cat >"$ROOT/tmp/charon_scriptimg.html" <<HTML
 <!doctype html>
@@ -70,6 +82,12 @@ setTimeout(() => {
 	said(j, 'file', 'load');
 	j.src = 'charon_scriptimg_b.svg';
 	document.getElementById('b').appendChild(j);
+	const o = document.createElement('img');
+	o.id = 'measured';
+	said(o, 'measured', 'load');
+	o.src = 'charon_scriptimg.png';
+	document.getElementById('b').appendChild(o);
+	o.getBoundingClientRect();
 	// another element for a picture the page has
 	const m = document.createElement('img');
 	m.id = 'same';
@@ -120,7 +138,7 @@ out=$(SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -g600x300 -r"$ROOT" /dis/
 failed=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; failed=1; }
-for id in data file; do
+for id in data file measured; do
 	got=$(echo "$out" | sed -n "s/^R_IMG id $id => //p" | head -1)
 	case "$got" in
 	"replaced "*" 40 40") pass "a $id image a script put in is fetched and shown ($got)";;
@@ -128,7 +146,7 @@ for id in data file; do
 	esac
 done
 log=$(echo "$out" | sed -n 's/^R_LOG //p')
-for want in 'file early false' 'st load true 40x40' 'st changed true 40' 'same early true 40' 'data load true 40x40' 'file load true 40x40' 'bad error true 0x0' \
+for want in 'file early false' 'st load true 40x40' 'st changed true 40' 'same early true 40' 'data load true 40x40' 'file load true 40x40' 'measured load true 40x40' 'bad error true 0x0' \
 	'css load' 'nocss error' 'pre 1 rgb(1, 2, 3)'; do
 	case "$log" in
 	*"L:$want;"*) pass "the page's scripts are told: $want";;

@@ -207,6 +207,23 @@ Not done: a box of a set height shown the right length beside each of
 several spanners in it, a fieldset's border held with its legend, content
 that goes on under a float in the next column, and pages (nothing prints).
 
+### What is positioned out of a vertical box
+
+A box whose lines cross its container's is laid out in a frame of its own,
+turned (`orthlay`). An absolutely positioned box in it whose containing
+block is outside it is laid out against that block's rectangle as the
+turned frame sees it (`outframe`), once the sizes outside are known
+(`orthfinal`).
+
+### Calculations
+
+`calc()` and the functions of Values 4 §10 (`sin` to `atan2`, `pow`,
+`sqrt`, `hypot`, `log`, `exp`) are one expression type (`Expr`), with an
+angle in radians and a time in seconds beside a length. Every number,
+angle or time in a value is worked out before its property reads it
+(`worked`), so no property has to know of them; a length that depends on
+the layout is kept and worked out there.
+
 ### The display list
 
 An array of drawing operations in paint order: fill rect, fill/stroke

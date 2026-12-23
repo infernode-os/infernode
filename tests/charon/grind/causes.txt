@@ -193,9 +193,7 @@ css/css-writing-modes/ch-units-vrl-007.html	harness: the Chromium installed here
 css/css-writing-modes/ch-units-vrl-008.html	harness: the Chromium installed here fails it too, with the same picture
 css/css-writing-modes/wm-propagation-body-049.html	harness: the Chromium installed here fails it too: ::after keeps the root's own sideways-rl, whose letters are never upright
 css/css-writing-modes/text-combine-upright-shadow.html	harness: the Chromium installed here fails it too
-css/css-writing-modes/forms/range-input-appearance-	bug: a range input in a sideways-lr line, drawn from its other end
-css/css-writing-modes/forms/checkbox-appearance-native-vertical-	bug: the baseline of a checkbox in a vertical line
-css/css-writing-modes/forms/radio-appearance-native-vertical-	bug: the baseline of a radio button in a vertical line
+css/css-writing-modes/forms/range-input-appearance-	subpixel: a range input drawn from its other end: one level in 6 or 8 antialiased pixels
 css/css-writing-modes/sizing-orthog-	bug: the size of a horizontal box in a vertical one, when neither its height nor its container's is given
 css/css-writing-modes/bidi-dynamic-iframe-001.html	feature: a frame's document changed by its parent's script (docs/CHARON-FRAMES.md)
 css/css-contain/content-visibility/content-visibility-svg-	feature: content-visibility on SVG content
@@ -208,14 +206,11 @@ css/css-ruby/break-within-bases/	feature: a line break inside a ruby base (a col
 css/css-ruby/ruby-line-breaking-	feature: a line break inside a ruby base, or before the bracket held to one
 css/css-ruby/collapse-trailing-whitespace.html	bug: the white space of a ruby base at a line's end
 css/css-ruby/pseudo-first-line.html	bug: ::first-line in a ruby base
-css/css-ruby/ruby-tab-in-base-	bug: tab stops in a ruby base are measured from the base, not the line
-css/css-ruby/ruby-overhang-spaces-	bug: an annotation over tabs, or an ogham space
-css/css-ruby/ruby-with-floats-	bug: a line moved down by an annotation is not laid out again beside the floats there
+css/css-ruby/ruby-overhang-spaces-	bug: how far an annotation hangs over a tab at a stop (013), or an ogham space's glyph (015)
 css/css-ruby/ruby-base-different-size.html	bug: an annotation with no base beside a larger one's
 css/css-ruby/block-ruby-	bug: display: block ruby and ruby in a grid
 css/css-inline/baseline-shift/	feature: baseline-shift (Chromium has it on SVG text alone)
 css/css-inline/alignment-baseline/	feature: alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts
-css/css-inline/initial-letter/initial-letter-block-position-	bug: an initial letter beside a tall ruby annotation over its line
 css/css-inline/initial-letter/initial-letter-with-tab	bug: a preserved tab after an initial letter stops from the block's edge
 css/css-inline/text-box-trim/text-box-trim-end-001.html	harness: a variant test (?class=), blank without its query
 css/css-inline/text-box-trim/text-box-trim-start-001.html	harness: a variant test (?class=), blank without its query
@@ -282,3 +277,10 @@ css/css-writing-modes/abs-pos-vlr-border-001.html	subpixel: a glyph a pixel alon
 css/css-writing-modes/abs-pos-vlr-padding-001.html	subpixel: a glyph a pixel along
 css/css-writing-modes/inline-box-orthogonal-child-with-margins.html	bug: a dotted border's dots in a box turned across its line start at the other end
 css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html	bug: a percentage height across the lines in a stretched flex item, as a container's size
+css/css-contain/contain-layout-018.html	subpixel: a glyph's ink past its advance, 3 pixels
+css/css-contain/contain-paint-025.html	subpixel: a glyph's ink past its advance, 3 pixels
+css/css-contain/contain-size-flexbox-002.html	feature: classic scrollbars that take room
+css/css-contain/contain-size-breaks-001.html	bug: a size-contained box in columns: why Chromium breaks it is not clear
+css/css-transforms/transform-compound-001.html	subpixel: the antialiased edge of nested warps
+css/css-transforms/svg-transform-nested-008.html	subpixel: one level in 93 pixels
+css/css-masking/clip-path/animations/	feature: animation of an SVG shape, SMIL, and the Web Animations API

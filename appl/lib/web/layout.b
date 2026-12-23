@@ -148,7 +148,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -2431,6 +2431,7 @@ element1a(b: ref B, n: int): list of ref Box
 		st.contain = ct;
 	}
 	box := newbox(kind, inl, n, st);
+	box.fset = nd.tag == Dom->Tfieldset && nd.ns == Dom->HTML;
 	# (ol, ul and menu reset list-item by the UA sheet; start= and reversed are hints)
 	ctrprops(b, n, st, islistitem(st));
 	own := b.counters;
@@ -5248,7 +5249,10 @@ lay(root: ref Box, width, height: int)
 		}
 	}
 	l.pending = nil;
+	finaling = 1;
 	orthfinal(root);
+	finaling = 0;
+	orthouts = nil;
 	shiftmarkers(root);
 	stuck = nil;
 	stuckf = nil;
@@ -5806,12 +5810,14 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 	pr := Rect((0, 0), (in.w, in.h));
 	if(rootshell != nil && rootshell.orth == in)
 		pr = icbframe(rootshell);
+	if(l.pending != nil && in.shell != nil && !hasbox(orthouts, in))
+		orthouts = in :: orthouts;
 	while(l.pending != nil) {	# (laying one out may find more in it)
 		pl: list of ref Abs;
 		for(; l.pending != nil; l.pending = tl l.pending)
 			pl = hd l.pending :: pl;
 		for(; pl != nil; pl = tl pl)
-			layabs(l, hd pl, in, pr);
+			layabs(l, hd pl, in, outframe(in, (hd pl).cb, pr));
 	}
 	if(bs >= 0 && (in.kind != Ktable || bs > in.h))
 		in.h = bs;	# stretched across (a grid's or flex line's); a table not below its columns
@@ -5824,6 +5830,43 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		mirrored = in :: mirrored;
 	} else if(vert(in.st.wmode) && mirrorin(in, 0))
 		mirrored = in :: mirrored;
+}
+
+# the vertical flows with positioned boxes in them whose containing block
+# is outside, which are placed once where the flows are is known
+orthouts: list of ref Box;
+finaling := 0;	# orthfinal is at work
+
+hasbox(l: list of ref Box, b: ref Box): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == b)
+			return 1;
+	return 0;
+}
+
+# the padding box of cb (nil: the initial containing block), which
+# vertical flow in is in, in in's frame; pr where that is not known yet
+outframe(in, cb: ref Box, pr: Rect): Rect
+{
+	sh := in.shell;
+	if(!finaling || sh == nil || rootshell == nil || rootshell.orth == in)
+		return pr;
+	o := Point(sh.bl + sh.pl, sh.bt + sh.pt);
+	for(p := sh; p != nil && p != cb; p = p.parent) {
+		if(p != sh && p.orth != nil || p.shell != nil)
+			return pr;	# (a vertical flow in another)
+		o = o.add((p.x, p.y));
+	}
+	if(p != cb)
+		return pr;
+	r := Rect((0, 0), (layvw, layvh));
+	if(cb != nil)
+		r = Rect((cb.bl, cb.bt), (cb.w - cb.br, cb.h - cb.bb));
+	r = unturn(clockwise(in), in, o, r);
+	if(lrmode(in.st.wmode))
+		(r.min.y, r.max.y) = (in.h - r.max.y, in.h - r.min.y);
+	return r;
 }
 
 # is b a box whose blocks go the way its own writing mode has it,
@@ -5963,7 +6006,7 @@ orthfinal(b: ref Box)
 	if(b.orth != nil) {
 		in := b.orth;
 		ch := b.h - vextra(b);
-		if(in.w != ch || in.h != b.w - hextra(b))
+		if(in.w != ch || in.h != b.w - hextra(b) || hasbox(orthouts, in))
 			orthlay(in, ch, b.w - hextra(b), 1, b.w - hextra(b));
 		number(in, 1);
 		orthfinal(in);
@@ -7938,7 +7981,7 @@ isbfc(b: ref Box): int
 		return 1;	# a multicol container (Multicol 1 §2)
 	if(st.colspan && mcbusy != nil && spans(b, mcbusy))
 		return 1;
-	if(b.node > 0 && istag(b, Dom->Tfieldset))
+	if(b.fset)
 		return 1;	# (HTML §15.3.13; trailing-child-margin-002)
 	# a -webkit-box, and a line-clamp container, holds its content's
 	# margins (Overflow 4 §4.1; line-clamp-auto-027)
@@ -18663,12 +18706,18 @@ ispositioned(b: ref Box): int
 # positioned ancestor, or nil for the initial containing block
 cbof(l: ref L, k: ref Box): ref Box
 {
+	return cbabove(k, k.parent);
+}
+
+# the box from p up that holds the absolutely positioned k (nil: none)
+cbabove(k, p: ref Box): ref Box
+{
 	if(k.st.position == Style->Pfixed)
 		return nil;
 	# A positioned inline box's padding box would be the containing
 	# block (CSS 2.2 §10.1); its block container stands in for it,
 	# which places the box rather than never laying it out.
-	for(p := k.parent; p != nil; p = p.parent) {
+	for(; p != nil; p = p.parent) {
 		if(holdsabs(p, k)) {
 			if(p.kind != Kinline)
 				return p;
@@ -19099,7 +19148,14 @@ positioned1(l: ref L, b: ref Box): int
 			if(a.flexsp == 3 && a.garea != nil)
 				a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
 		}
-		layabs(l, a, b, pr);
+		ar := pr;
+		if(b.shell != nil && a.icb == nil && !holdsabs(b.shell, a.box) && (rootshell == nil || rootshell.orth != b)) {
+			# a vertical flow holds it only while it is laid out
+			ar = outframe(b, cbabove(a.box, b.shell.parent), pr);
+			if(!hasbox(orthouts, b))
+				orthouts = b :: orthouts;
+		}
+		layabs(l, a, b, ar);
 		if(a.icb != nil && a.area == nil && underclamp(a.icb))
 			clamphide(a.box);	# its inline containing block is after line-clamp's last line (line-clamp-with-abspos-015, -017)
 	}
@@ -21197,6 +21253,8 @@ replacedheight(b: ref Box, cbw, cbh: int): int
 intrinsic(b: ref Box): (int, int)
 {
 	ex := hextra(b) + mgs(b) + (pcth + 1) * 131072;	# the height its percentages see is part of the answer
+	if(tabx0 != 0.0)
+		ex = ex * 31 + int (tabx0 * 64.0);	# and where its tab stops are
 	if(b.igen == laygen && b.iex == ex && b != pcthbox && b != stretchbox)
 		return (b.imn, b.imx);
 	if(b.st.colspan && mcmeasure != nil && spans(b, mcmeasure)) {
@@ -22427,12 +22485,15 @@ inlineintrinsic(b: ref Box): (int, int)
 			content = 1;
 			prevw = it;
 		Ispace =>
+			w := it.w;
+			if(it.text == "\t")
+				w = tabwat(tabx0 + line + sp, it);	# to its stop
 			shy = it.text == "\u00AD";
 			if(it.nowrap && !hangsep(it.text) || shy) {
 				# an unbreakable space is part of the word (a hanging one
 				# is never: trailing-ogham-003); so is a soft hyphen: the
 				# min-content size does not hyphenate (word-break-auto-phrase-006)
-				word += it.w;
+				word += w;
 				if(it.text == " " && collapsible(it.box.st))
 					nsp += it.w;	# (removed at the line's end: clone-nowrap-intrinsic-size)
 				else if(word > mn)
@@ -22440,7 +22501,7 @@ inlineintrinsic(b: ref Box): (int, int)
 			} else if(it.box.st.whitespace == Style->Wbreakspaces && !shy) {
 				# break-spaces: the opportunity is after the space, so it
 				# goes with what came before (white-space-intrinsic-size-001)
-				word += it.w;
+				word += w;
 				if(word > mn)
 					mn = word;
 				word = 0.0;
@@ -22455,7 +22516,7 @@ inlineintrinsic(b: ref Box): (int, int)
 				if(content)
 					sp += it.w;	# at the end it hangs
 			} else {
-				line += sp + it.w;
+				line += sp + w;
 				trail = it.tls;
 				sp = 0.0;
 				content = 1;
@@ -22497,7 +22558,10 @@ inlineintrinsic(b: ref Box): (int, int)
 			continue;	# (prevw stays: edges are no opportunity)
 		Iatomic =>
 			edges(it.box, 0);	# its padding and borders count; % ones are 0 here
+			otab := tabx0;
+			tabx0 = tabfrom(it.box, line + sp);
 			(kmn, kmx) := contribution(it.box);
+			tabx0 = otab;
 			if(real kmn + pre > mn)
 				mn = real kmn + pre;
 			pre = 0.0;
@@ -25472,9 +25536,14 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			ln.content = 1;
 		Iatomic =>
 			k := it.box;
+			otab := tabx0;
+			tabx0 = tabfrom(k, ln.x);
 			layatomic(l, k, cw, f.ch);
+			tabx0 = otab;
 			w := k.ml + k.w + k.mr;
 			ah := k.mt + k.h + k.mb;
+			if(k.ruby == 1)
+				ah = max(ah, ir(k.rup + k.rdown));	# with its annotation (ruby-with-floats-002)
 			# its margins' fractions too, as an inline-block's are kept
 			# (flexbox-justify-content-horiz-001-ref: calc(140px / 3));
 			# what it takes on the line unrounded, which is what must fit
@@ -27572,6 +27641,19 @@ newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
 	} else if(ie & 2)
 		ln.indent = real res(f.b.st.indent, f.cw);	# hanging: every line after the first
 	linestart(f, ln);
+	if(f.annpa && f.annp > 0.0 && (ln.left > 0 || ln.avail < f.cw)) {
+		# beside a float, under an annotation that will move the line
+		# down (rubyroom): what is beside it where it goes
+		# (initial-letter-block-position-drop-under-ruby-tall)
+		fc := face(f.b.st);
+		(la, nil) := leading(lineheight(f.b.st, fc), fc.ascent, fc.descent);
+		dy := int math->ceil(f.annp - (la - emup(f.b.st, f.b, 0)) - 0.01);
+		if(dy > 0) {
+			f.y += dy;
+			f.annp -= real dy;
+			linestart(f, ln);
+		}
+	}
 	# inline boxes still open continue on the new line
 	r: list of ref Box;
 	for(l := opened; l != nil; l = tl l)
@@ -27667,7 +27749,24 @@ removefrag(l: list of ref Frag, f: ref Frag): list of ref Frag
 # tab at a stop is a whole one
 tabw(ln: ref Ln, it: ref Item): real
 {
-	return tabwat(ln.x, it);
+	return tabwat(tabx0 + ln.x, it);
+}
+
+# where the lines being laid out or measured start on the line their tab
+# stops are the line's of: a ruby column's, on the line it is in
+# (ruby-tab-in-base-001); 0 for any other
+tabx0 := 0.0;
+
+# where a's do, a box at x on the line
+tabfrom(a: ref Box, x: real): real
+{
+	if(a.ruby == 1 && len a.kids == 2) {
+		(t, nil) := rubytext(a.kids[1], "");
+		for(i := 0; i < len t; i++)
+			if(t[i] == '\t')
+				return tabx0 + x;
+	}
+	return 0.0;
 }
 
 tabwat(lx: real, it: ref Item): real
@@ -29869,6 +29968,9 @@ fragmetrics(f: ref Frag, b: ref Box, sf: ref Typeface, fls: ref St): (real, real
 			# left until turned over)
 			a = real f.box.mt;
 			d = real (f.box.h + f.box.mb);
+		} else if(checkable(f.box) && !centred) {
+			a = real f.box.mt;	# its border edge
+			d = real (f.box.h + f.box.mb);
 		} else if(f.box.base == f.box.mt + f.box.h + f.box.mb && !centred) {
 			# one with no line box: its under margin edge, the
 			# left (stretch-obeys-min-max-002)
@@ -30204,7 +30306,8 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		f := face(k.st);
 		ch := k.h - vextra(k);
 		k.base = k.mt + k.bt + k.pt + (ch - ir(f.ascent + f.descent)) / 2 + ir(f.ascent);
-	}
+	} else if(k.kind == Kreplaced && checkable(k) && !(vlines && centralbase(k)))
+		k.base = k.mt + k.h;	# its border box stands on the line, not its margins', as browsers have it (checkbox-appearance-native-vertical-lr-baseline)
 }
 
 # an input of type submit, reset or button
@@ -30786,7 +30889,10 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	bg := root.st.bgcolor;
 	bgbox := root;
 	if(!visible(bg) && !hasimage(root.st) && root.st.contain == 0 && istag(root, Dom->Thtml)) {
-		if((bd := canvasbody(root)) != nil && bd.st.contain == 0) {
+		rin := root;
+		if(root.orth != nil)
+			rin = root.orth;	# (a vertical root's own box)
+		if((bd := canvasbody(rin)) != nil && bd.st.contain == 0) {
 			bgbox = bd;
 			if(bgbox.orth != nil)
 				bgbox = bgbox.orth;	# (a vertical body's own box)
@@ -36685,6 +36791,27 @@ plainsides(st: ref St): int
 	return 1;
 }
 
+# a side as trapside paints it, or if double its two lines, each meeting
+# those of its neighbours on the diagonals (p: the outer edge's ends,
+# then the inner's, the second's first)
+doubleside(dst: ref Image, p: array of Point, w, c, sty, topleft: int): int
+{
+	if(sty != Style->Bdouble || w < 3 || !visible(c))
+		return trapside(dst, p, w, c, sty, topleft);
+	t := (w + 1) / 3;
+	(d0, d1) := (p[3].sub(p[0]), p[2].sub(p[1]));	# from the outer corners to the inner
+	(t0, t1) := (Point(third(d0.x), third(d0.y)), Point(third(d1.x), third(d1.y)));
+	return trapside(dst, array[] of {p[0], p[1], p[1].add(t1), p[0].add(t0)}, t, c, Style->Bsolid, topleft) &&
+		trapside(dst, array[] of {p[3].sub(t0), p[2].sub(t1), p[2], p[3]}, t, c, Style->Bsolid, topleft);
+}
+
+third(d: int): int
+{
+	if(d < 0)
+		return -((1 - d) / 3);
+	return (d + 1) / 3;
+}
+
 squaresides(dst: ref Image, b: ref Box, r: Rect)
 {
 	st := b.st;
@@ -36698,14 +36825,14 @@ squaresides(dst: ref Image, b: ref Box, r: Rect)
 	(nh, nv) := (unshown(b.bl, st.bcl, st.bsl) || unshown(b.br, st.bcr, st.bsr), unshown(b.bt, st.bct, st.bst) || unshown(b.bb, st.bcb, st.bsb));
 	osm := smoothside;
 	smoothside = nh;
-	if(!trapside(dst, array[] of {Point(x0, y0), Point(x1, y0), Point(ix1, iy0), Point(ix0, iy0)}, b.bt, st.bct, st.bst, 1))
+	if(!doubleside(dst, array[] of {Point(x0, y0), Point(x1, y0), Point(ix1, iy0), Point(ix0, iy0)}, b.bt, st.bct, st.bst, 1))
 		side(dst, Rect(r.min, (r.max.x, r.min.y + b.bt)), b.bt, st.bct, st.bst, 0, 1);
-	if(!trapside(dst, array[] of {Point(x0, y1), Point(x1, y1), Point(ix1, iy1), Point(ix0, iy1)}, b.bb, st.bcb, st.bsb, 0))
+	if(!doubleside(dst, array[] of {Point(x0, y1), Point(x1, y1), Point(ix1, iy1), Point(ix0, iy1)}, b.bb, st.bcb, st.bsb, 0))
 		side(dst, Rect((r.min.x, r.max.y - b.bb), r.max), b.bb, st.bcb, st.bsb, 0, 0);
 	smoothside = nv;
-	if(!trapside(dst, array[] of {Point(x0, y0), Point(x0, y1), Point(ix0, iy1), Point(ix0, iy0)}, b.bl, st.bcl, st.bsl, 1))
+	if(!doubleside(dst, array[] of {Point(x0, y0), Point(x0, y1), Point(ix0, iy1), Point(ix0, iy0)}, b.bl, st.bcl, st.bsl, 1))
 		side(dst, Rect((r.min.x, r.min.y + b.bt), (r.min.x + b.bl, r.max.y - b.bb)), b.bl, st.bcl, st.bsl, 1, 1);
-	if(!trapside(dst, array[] of {Point(x1, y0), Point(x1, y1), Point(ix1, iy1), Point(ix1, iy0)}, b.br, st.bcr, st.bsr, 0))
+	if(!doubleside(dst, array[] of {Point(x1, y0), Point(x1, y1), Point(ix1, iy1), Point(ix1, iy0)}, b.br, st.bcr, st.bsr, 0))
 		side(dst, Rect((r.max.x - b.br, r.min.y + b.bt), (r.max.x, r.max.y - b.bb)), b.br, st.bcr, st.bsr, 1, 0);
 	smoothside = osm;
 }
@@ -37633,6 +37760,12 @@ min(a, b: int): int
 
 edge(dst: ref Image, r: Rect, w, c, sty: int)
 {
+	if(sty == Style->Bdouble && w >= 3) {
+		t := (w + 1)/3;
+		edge(dst, r, t, c, Style->Bsolid);
+		edge(dst, r.inset(w - t), t, c, Style->Bsolid);
+		return;
+	}
 	side(dst, Rect(r.min, (r.max.x, r.min.y + w)), w, c, sty, 0, 1);
 	side(dst, Rect((r.min.x, r.max.y - w), r.max), w, c, sty, 0, 0);
 	side(dst, Rect((r.min.x, r.min.y + w), (r.min.x + w, r.max.y - w)), w, c, sty, 1, 1);

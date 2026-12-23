@@ -652,6 +652,28 @@ fetchpics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 	s.fetching--;
 }
 
+# urls to be fetched for the page by the realm's helper: what laid the
+# page out may be the realm itself, in its own name space, where a
+# picture from another origin is refused as a script's fetch of it would
+# be, and no decoder can be loaded.  Counted in fetching already
+askpics(r: ref Realm, urls: list of string)
+{
+	for(n := 0; n < 500 && r.g == r.s.gen; n++)
+		alt {
+		r.reqs <-= ref Req.Pics(urls) =>
+			return;
+		* =>
+			sys->sleep(10);
+		}
+	r.s.fetching--;
+}
+
+latepics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
+{
+	fetchpics(s, g, pg, urls);
+	s.fetching--;
+}
+
 fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 {
 	(ok, nil) := sys->stat("/env/pagetime");
@@ -3709,6 +3731,7 @@ Realm: adt {
 	styled:	int;	# when last styled
 	sels:	list of (string, array of ref Css->Sel);	# selectors parsed, most recent first
 	imaging:	int;	# the page's images are being fetched
+	loadasked:	int;	# load has asked for them
 	pics:	list of string;	# the images fetched or being fetched for it
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	scrolling:	int;	# it is being told of a scroll
@@ -3727,6 +3750,8 @@ Req: adt {
 	Scroll =>
 		x, y:	int;
 	Loaded =>
+	Pics =>	# images to fetch (askpics)
+		urls:	list of string;
 	Quit =>
 	}
 };
@@ -3813,7 +3838,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, nil, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil);
 	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
 	realms = r :: realms;
 	unlockrealms();
@@ -4267,6 +4292,8 @@ realmhelper(r: ref Realm)
 				unlock(s);
 			}
 			event(s, "update");
+		Pics =>
+			spawn latepics(s, r.g, r.pg, rq.urls);
 		Loaded =>
 			event(s, "loaded " + r.pg.url);
 		Navigate =>
@@ -4328,8 +4355,10 @@ laidout(r: ref Realm)
 		"*" =>
 			sys->fprint(sys->fildes(2), "charon: images after a script: %s\n", e);
 		}
-		if(us != nil)
-			spawn fetchpics(r.s, r.g, r.pg, us);
+		if(us != nil) {
+			r.s.fetching++;	# (counted from here: load waits for it)
+			spawn askpics(r, us);
+		}
 	}
 }
 
@@ -4550,8 +4579,14 @@ densed(w, h: int, dens: real): (int, int, int)
 himage(id, n: int): (int, int, int)
 {
 	r := realmbyid(id);
-	if(r != nil && n == 0)	# the page's own, as it came: all sent for and answered?
+	if(r != nil && n == 0) {	# the page's own, as it came: all sent for and answered?
+		if(r.imaging && !r.loadasked) {
+			# (those its scripts put in, sent for first)
+			r.loadasked = 1;
+			laidout(r);
+		}
 		return (r.imaging && r.s.fetching == 0, 0, 0);
+	}
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
 	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)

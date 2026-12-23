@@ -187,8 +187,138 @@ evalexpr1(e: ref Expr, basis: real): real
 		if(v < 0.0)
 			return -1.0;
 		return 0.0;
+	'g' or 't' =>
+		return e.px;
+	'f' =>
+		v := mathval(int e.px, e.kids, basis);
+		if(v != v)
+			return 0.0;	# (NaN)
+		return v;
 	}
 	return 0.0;
+}
+
+# the functions of numbers (Values 4 §10.7, §10.8): an Expr's px, their
+# place here
+mathfns := array[] of {"sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"};
+Msin, Mcos, Mtan, Masin, Macos, Matan, Matan2, Mpow, Msqrt, Mhypot, Mlog, Mexp: con iota;
+
+mathval(f: int, k: array of ref Expr, basis: real): real
+{
+	a := evalexpr(k[0], basis);
+	case f {
+	Msin =>	return tidy(math->sin(a));
+	Mcos =>	return tidy(math->cos(a));
+	Mtan =>
+		if(tidy(math->cos(a)) == 0.0) {	# at a right angle: infinite
+			if(math->sin(a) < 0.0)
+				return -CALCMAX;
+			return CALCMAX;
+		}
+		return tidy(math->tan(a));
+	Masin =>
+		if(a < -1.0 || a > 1.0)
+			return 0.0;
+		return math->asin(a);
+	Macos =>
+		if(a < -1.0 || a > 1.0)
+			return 0.0;
+		return math->acos(a);
+	Matan =>	return math->atan(a);
+	Matan2 =>	return math->atan2(a, evalexpr(k[1], basis));
+	Mpow =>
+		b := evalexpr(k[1], basis);
+		if(a == 0.0 && b < 0.0)
+			return CALCMAX;
+		if(a < 0.0 && b != math->floor(b))
+			return 0.0;
+		return math->pow(a, b);
+	Msqrt =>
+		if(a < 0.0)
+			return 0.0;
+		return math->sqrt(a);
+	Mhypot =>
+		if(len k == 1)
+			return math->fabs(a);
+		s := a*a;
+		for(i := 1; i < len k; i++) {
+			b := evalexpr(k[i], basis);
+			s += b*b;
+		}
+		return math->sqrt(s);
+	Mlog =>
+		if(a == 0.0)
+			return -CALCMAX;
+		if(a < 0.0)
+			return 0.0;
+		if(len k == 1)
+			return math->log(a);
+		b := evalexpr(k[1], basis);
+		if(b <= 0.0 || b == 1.0)
+			return 0.0;
+		return math->log(a) / math->log(b);
+	Mexp =>
+		if(a > 700.0)
+			return CALCMAX;
+		return math->exp(a);
+	}
+	return 0.0;
+}
+
+# sin(180deg) is 0, sin(30deg) a half
+tidy(v: real): real
+{
+	if(v > -1000.0 && v < 1000.0)
+		return math->rint(v * 1e12) / 1e12;
+	return v;
+}
+
+# whether a function's name is a calculation's
+ismath(s: string): int
+{
+	case s {
+	"calc" or "-webkit-calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or "abs" or "sign" =>
+		return 1;
+	}
+	for(i := 0; i < len mathfns; i++)
+		if(mathfns[i] == s)
+			return 1;
+	return 0;
+}
+
+anymath(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && (ismath(v[i].s) || anymath(v[i].kids)))
+			return 1;
+	return 0;
+}
+
+# v, each calculation of a number, an angle or a time in it worked out,
+# those of lengths and percentages left; a number from one is marked
+# (s "calc"): it is rounded where an integer is wanted, and 0 is no length
+worked(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		r[i] = t;
+		if(t.kind != Kfunction || t.kids == nil)
+			continue;
+		if(!ismath(t.s)) {
+			if(anymath(t.kids))
+				r[i] = ref Tok(t.kind, t.s, t.n, t.flag, worked(t.kids, ctx));
+			continue;
+		}
+		if((e := calcexpr1(t, ctx)) == nil)
+			continue;
+		case exprtype(e) {
+		1 =>	r[i] = ref Tok(Knumber, "calc", evalexpr(e, 0.0), 1, nil);
+		2 =>	r[i] = ref Tok(Kdimension, "deg", evalexpr(e, 0.0) * 180.0 / Math->Pi, 0, nil);
+		3 =>	r[i] = ref Tok(Kdimension, "s", evalexpr(e, 0.0), 0, nil);
+		}
+	}
+	return r;
 }
 
 trunc(v: real): real
@@ -1530,20 +1660,8 @@ seconds(t: array of ref Tok): real
 		"ms" =>	return t[0].n / 1000.0;
 		}
 	}
-	if(t[0].kind == Kfunction && t[0].s == "calc") {
-		(ok, v) := calctime(t[0].kids);
-		if(ok)
-			return v;
-	}
-	return 0.0;
-}
-
-calctime(v: array of ref Tok): (int, real)
-{
-	v = nows(v);
-	if(len v == 1 && v[0].kind == Kdimension)
-		return (1, seconds(v));
-	return (0, 0.0);
+	(nil, v) := calctyped(t[0], 3, nil);
+	return v;
 }
 
 animdir(s: string): int
@@ -9928,13 +10046,12 @@ length(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		(ok, p) := unit(t.n, t.s, ctx);
 		return (ok, px(p));
 	Knumber =>
-		if(t.n == 0.0)
+		if(t.n == 0.0 && t.s != "calc")
 			return (1, px(0.0));
 	Kpercent =>
 		return (1, Len(Lpx, 0.0, t.n, nil));
 	Kfunction =>
-		case t.s {
-		"calc" or "min" or "max" or "clamp" or "-webkit-calc" or "round" or "mod" or "rem" or "abs" =>
+		if(ismath(t.s)) {
 			e := calcexpr(t, ctx);
 			if(e == nil)
 				return (0, kw(Lauto));
@@ -10053,6 +10170,43 @@ sibnode := 0;
 
 calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 {
+	e := calcexpr1(t, ctx);
+	if(e != nil && ((ty := exprtype(e)) > 1 || ty < 0 && hasangle(e)))
+		return nil;	# (an angle or a time; an angle and a percentage in a conic gradient, its own)
+	return e;
+}
+
+hasangle(e: ref Expr): int
+{
+	if(e.op == 'g' || e.op == 't')
+		return 1;
+	for(i := 0; i < len e.kids; i++)
+		if(hasangle(e.kids[i]))
+			return 1;
+	return 0;
+}
+
+# a calculation whose value is an angle (2), in radians, or a time (3),
+# in seconds
+calctyped(t: ref Tok, ty: int, ctx: ref Ctx): (int, real)
+{
+	if(t.kind != Kfunction || !ismath(t.s))
+		return (0, 0.0);
+	if(ctx == nil)
+		ctx = plainctx();
+	e := calcexpr1(t, ctx);
+	if(e == nil || exprtype(e) != ty)
+		return (0, 0.0);
+	return (1, evalexpr(e, 0.0));
+}
+
+plainctx(): ref Ctx
+{
+	return ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
+}
+
+calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
+{
 	args := splitcommas(t.kids);
 	case t.s {
 	"sibling-index" or "sibling-count" =>
@@ -10145,11 +10299,48 @@ calcexpr(t: ref Tok, ctx: ref Ctx): ref Expr
 			op = 's';
 		return ref Expr(op, 0.0, 0.0, array[] of {a});
 	}
-	return nil;
+	for(f := 0; f < len mathfns; f++)
+		if(mathfns[f] == t.s)
+			break;
+	n := len args;
+	if(f == len mathfns || n == 0)
+		return nil;
+	case f {
+	Matan2 or Mpow =>
+		if(n != 2)
+			return nil;
+	Mlog =>
+		if(n > 2)
+			return nil;
+	Mhypot =>
+		;
+	* =>
+		if(n != 1)
+			return nil;
+	}
+	kids := array[n] of ref Expr;
+	for(i := 0; i < n; i++) {
+		if((kids[i] = sum(nows(hd args), ctx)) == nil)
+			return nil;
+		args = tl args;
+		ty := exprtype(kids[i]);
+		case f {
+		Msin or Mcos or Mtan =>
+			if(ty != 1 && ty != 2)
+				return nil;
+		Matan2 or Mhypot =>
+			if(ty < 0 || ty != exprtype(kids[0]))
+				return nil;
+		* =>
+			if(ty != 1)
+				return nil;
+		}
+	}
+	return ref Expr('f', real f, 0.0, kids);
 }
 
-# whether an expression is a number (1), a length or percentage (0), or
-# cannot be told (-1)
+# whether an expression is a number (1), a length or percentage (0), an
+# angle (2), a time (3), or cannot be told (-1)
 exprtype(e: ref Expr): int
 {
 	case e.op {
@@ -10167,9 +10358,11 @@ exprtype(e: ref Expr): int
 		if(len e.kids != 2)
 			return -1;
 		(a, b) := (exprtype(e.kids[0]), exprtype(e.kids[1]));
-		if(a < 0 || b < 0)
-			return -1;
-		return a & b;
+		if(a == 1)
+			return b;
+		if(b == 1)
+			return a;
+		return -1;
 	'/' =>
 		if(len e.kids != 2)
 			return -1;
@@ -10178,12 +10371,24 @@ exprtype(e: ref Expr): int
 			return -1;
 		if(b == 1)
 			return a;
-		if(a == 0)
+		if(a == b)
 			return 1;	# a length over a length is a number (Values 4 §10.9)
 		return -1;
 	'r' or 'o' or 'e' or 'a' =>
 		return exprtype(e.kids[0]);
 	's' =>
+		return 1;
+	'g' =>
+		return 2;
+	't' =>
+		return 3;
+	'f' =>
+		case int e.px {
+		Masin or Macos or Matan or Matan2 =>
+			return 2;
+		Mhypot =>
+			return exprtype(e.kids[0]);
+		}
 		return 1;
 	}
 	return -1;
@@ -10254,6 +10459,14 @@ operand(t: ref Tok, ctx: ref Ctx): ref Expr
 	Kpercent =>
 		return ref Expr('n', 0.0, t.n, nil);
 	Kdimension =>
+		case lower(t.s) {
+		"deg" =>	return ref Expr('g', t.n * Math->Pi / 180.0, 0.0, nil);
+		"grad" =>	return ref Expr('g', t.n * Math->Pi / 200.0, 0.0, nil);
+		"rad" =>	return ref Expr('g', t.n, 0.0, nil);
+		"turn" =>	return ref Expr('g', t.n * 2.0 * Math->Pi, 0.0, nil);
+		"s" =>	return ref Expr('t', t.n, 0.0, nil);
+		"ms" =>	return ref Expr('t', t.n / 1000.0, 0.0, nil);
+		}
 		(ok, p) := unit(t.n, t.s, ctx);
 		if(!ok)
 			return nil;
@@ -10262,7 +10475,7 @@ operand(t: ref Tok, ctx: ref Ctx): ref Expr
 		if(t.s == "(")
 			return sum(nows(t.kids), ctx);
 	Kfunction =>
-		return calcexpr(t, ctx);
+		return calcexpr1(t, ctx);
 	Kident =>
 		case lower(t.s) {
 		"pi" => return ref Expr('k', Math->Pi, 0.0, nil);
@@ -10282,7 +10495,7 @@ operand(t: ref Tok, ctx: ref Ctx): ref Expr
 fold(e: ref Expr): (int, real, real)
 {
 	case e.op {
-	'n' or 'k' =>
+	'n' or 'k' or 'g' or 't' =>
 		return (1, e.px, e.pct);
 	'+' or '-' =>
 		(a, ap, apc) := fold(e.kids[0]);
@@ -10313,7 +10526,7 @@ fold(e: ref Expr): (int, real, real)
 			return (1, CALCMAX, 0.0);
 		}
 		return (1, ap/bp, apc/bp);
-	'm' or 'M' or 'c' or 'r' or 'o' or 'e' or 'a' or 's' =>
+	'm' or 'M' or 'c' or 'r' or 'o' or 'e' or 'a' or 's' or 'f' =>
 		# without percentages, evaluate now
 		for(i := 0; i < len e.kids; i++) {
 			(ok, nil, pc) := fold(e.kids[i]);
@@ -10327,19 +10540,7 @@ fold(e: ref Expr): (int, real, real)
 
 isnum(e: ref Expr): int
 {
-	case e.op {
-	'k' =>
-		return 1;
-	'n' =>
-		return 0;
-	'*' or '/' =>
-		return isnum(e.kids[0]) && isnum(e.kids[1]);
-	'+' or '-' or 'r' or 'o' or 'e' or 'a' =>
-		return isnum(e.kids[0]);
-	's' =>
-		return 1;
-	}
-	return 0;
+	return exprtype(e) == 1;
 }
 
 # a bare number, possibly computed with calc()
@@ -10381,7 +10582,7 @@ gradok(t: ref Tok): int
 	return 1;
 }
 
-angle(v: array of ref Tok, nil: ref Ctx): (int, real)
+angle(v: array of ref Tok, ctx: ref Ctx): (int, real)
 {
 	v = trim(v);
 	if(len v != 1)
@@ -10389,6 +10590,8 @@ angle(v: array of ref Tok, nil: ref Ctx): (int, real)
 	t := v[0];
 	if(t.kind == Knumber && t.n == 0.0)
 		return (1, 0.0);
+	if(t.kind == Kfunction)
+		return calctyped(t, 2, ctx);
 	if(t.kind != Kdimension)
 		return (0, 0.0);
 	case t.s {
@@ -13835,9 +14038,11 @@ numtok(t: ref Tok): int
 	if(t.kind != Kfunction)
 		return 0;
 	case lower(t.s) {
-	"calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or "abs" or "sign" or "pow" or "sqrt" =>
-		return nolength(t.kids);
+	"sin" or "cos" or "tan" =>
+		return 1;	# (a number, whatever angle it is of)
 	}
+	if(ismath(lower(t.s)))
+		return nolength(t.kids);
 	return 0;
 }
 
@@ -14019,6 +14224,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		v = x;
 	}
+	if(anymath(v))
+		v = worked(v, ctx);
 	id := ident(v);
 	case nm {
 	"display" =>
@@ -16936,7 +17143,7 @@ lentoks(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 			# the element's, now: the image is drawn without it
 			if((e := calcexpr(t, ctx)) != nil)
 				t = ref Tok(Knumber, nil, e.px, 1, nil);
-		} else if(t.kind == Kfunction && (t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp" || t.s == "round" || t.s == "mod" || t.s == "rem" || t.s == "abs")) {
+		} else if(t.kind == Kfunction && ismath(t.s)) {
 			e := calcexpr(t, ctx);
 			if(e != nil) {
 				(lin, p, pc) := fold(e);

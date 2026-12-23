@@ -27,7 +27,16 @@ and
 .B tmp
 directories are not copied \(em credentials and temporary state are
 per-user, never inherited \(em nor are the web browser's cookies,
-.BR charon/cookies .
+.BR charon/cookies ,
+what web sites stored in it,
+.BR lib/charon/store ,
+and what it saved,
+.BR Downloads ;
+the agent's saved conversations,
+.BR veltro/sessions ;
+or the mark that the skeleton's owner unlocks with a face or
+fingerprint,
+.BR lib/biounlock .
 Everything else there is: where the skeleton is a home in use, look
 through it first, or give a clean one with
 .BR -s .

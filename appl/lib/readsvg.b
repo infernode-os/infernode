@@ -1,4 +1,4 @@
-implement RImagefile;
+implement RImagefile, Svgfiltered;
 
 #
 # SVG image rasterizer for Inferno
@@ -42,9 +42,15 @@ include "bufio.m";
 
 include "imagefile.m";
 
+include "imgload.m";
+
 include "xml.m";
 	xml: Xml;
 	Item, Attribute, Attributes, Parser: import xml;
+
+include "svgfilter.m";
+	svgfilter: Svgfilter;
+	Pix, Prim: import svgfilter;
 
 include "outlinefont.m";
 	ofont: OutlineFont;
@@ -108,6 +114,7 @@ Style: adt {
 	family:	int;	# text: Fsans, Fserif, Fmono (inherited)
 	bold:	int;
 	anchor:	int;	# text-anchor: 0 start, 1 middle, 2 end
+	hidden:	int;	# visibility: not visible (inherited)
 };
 
 Fsans, Fserif, Fmono: con iota;
@@ -168,6 +175,7 @@ Idref: adt {
 refdepth := 0;
 MAXREFDEPTH: con 8;
 clipping := 0;		# drawing a clip path: geometry alone, filled white
+nofilternext := 0;	# the next element is drawn into a layer to be filtered
 noclipnext := 0;	# the next element is drawn into a layer its clip or mask is applied to: not again
 
 curparser: ref Parser;	# the document being drawn: where a pattern's content is
@@ -268,6 +276,12 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 				# the root's own fill, stroke, color and style pass down
 				# like any element's (an icon's <svg fill="none"
 				# stroke="currentColor">)
+				if(filterprop(t.attrs) != nil) {
+					# a filter on the root: all of it as one
+					parser.goto(m0);
+					render_element(parser, canvas, "g", without(t.attrs, "transform"), canvas.transform, default_style());
+					return (canvas, "");
+				}
 				render_children(parser, canvas, canvas.transform, parse_style(t.attrs, default_style()));
 				parser.up();
 				return (canvas, "");
@@ -276,6 +290,15 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 	}
 
 	return (nil, "SVG: no <svg> element found");
+}
+
+without(a: Attributes, name: string): Attributes
+{
+	r: list of Xml->Attribute;
+	for(l := a.attrs; l != nil; l = tl l)
+		if((hd l).name != name)
+			r = hd l :: r;
+	return Attributes(r);
 }
 
 # Create a new canvas from SVG attributes
@@ -628,6 +651,282 @@ style_of(r: ref Idref, name: string): string
 	return r.attrs.get(name);
 }
 
+# <image> whose href is data: (an image loads nothing: what makes the
+# markup puts the file there), fitted as preserveAspectRatio says: each
+# pixel the picture's nearest, or where it is drawn smaller the mean of
+# those it covers
+render_image(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
+{
+	h := attrs.get("href");
+	if(h == nil)
+		h = attrs.get("xlink:href");
+	h = trim(h);
+	if(len h < 5 || lower(h[0:5]) != "data:" || refdepth >= MAXREFDEPTH || style.opacity <= 0.0 || style.hidden)
+		return;
+	if(attrs.get("data-svg") != nil && (doc := svgdata(h)) != nil) {
+		render_document(canvas, doc, attrs, xform);
+		return;
+	}
+	img := dataimage(h);
+	if(img == nil || img.r.dx() <= 0 || img.r.dy() <= 0)
+		return;
+	(iw, ih) := (img.r.dx(), img.r.dy());
+	x := px(attrs.get("x"), 0.0);
+	y := py(attrs.get("y"), 0.0);
+	w := px(attrs.get("width"), -1.0);
+	ht := py(attrs.get("height"), -1.0);
+	if(w < 0.0 && ht < 0.0)
+		(w, ht) = (real iw, real ih);
+	else if(w < 0.0)
+		w = ht * real iw / real ih;
+	else if(ht < 0.0)
+		ht = w * real ih / real iw;
+	if(w <= 0.0 || ht <= 0.0)
+		return;
+	path := ref Segment(SEG_MOVETO, x, y, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x + w, y, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_LINETO, x + w, y + ht, 0.0, 0.0, 0.0, 0.0) :: ref Segment(SEG_LINETO, x, y + ht, 0.0, 0.0, 0.0, 0.0) ::
+		ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: nil;
+	par := trim(attrs.get("preserveAspectRatio"));
+	(kx, ky) := (w / real iw, ht / real ih);
+	if(par != "none") {
+		slice := len par > 5 && par[len par - 5:] == "slice";
+		if((ky < kx) != slice)
+			kx = ky;
+		else
+			ky = kx;
+		(ax, ay) := (0.5, 0.5);
+		if(len par >= 8) {
+			case par[0:4] {
+			"xMin" => ax = 0.0;
+			"xMax" => ax = 1.0;
+			}
+			case par[4:8] {
+			"YMin" => ay = 0.0;
+			"YMax" => ay = 1.0;
+			}
+		}
+		x += (w - kx * real iw) * ax;
+		y += (ht - ky * real ih) * ay;
+	}
+	(nil, r, ok) := bounds(canvas, path, xform, 0.0);
+	if(!ok)
+		return;
+	m := matrix_multiply(xform, ref Matrix(kx, 0.0, x, 0.0, ky, y));
+	det := m.a*m.e - m.b*m.d;
+	if(det > -1e-12 && det < 1e-12)
+		return;
+	src := display.newimage(Rect((0, 0), (iw, ih)), Draw->RGBA32, 0, Draw->Transparent);
+	if(src == nil)
+		return;
+	src.draw(src.r, img, nil, img.r.min);
+	sd := array[iw*ih*4] of byte;
+	if(src.readpixels(src.r, sd) < 0)
+		return;
+	inv := ref Matrix(m.e/det, -m.b/det, (m.b*m.f - m.c*m.e)/det, -m.d/det, m.a/det, (m.c*m.d - m.a*m.f)/det);
+	# how much of the picture a pixel covers, each way
+	nx := int (sqrt(inv.a*inv.a + inv.b*inv.b) + 0.25);
+	ny := int (sqrt(inv.d*inv.d + inv.e*inv.e) + 0.25);
+	if(nx < 1) nx = 1;
+	if(ny < 1) ny = 1;
+	(dw, dh) := (r.dx(), r.dy());
+	buf := array[dw*dh*4] of {* => byte 0};
+	o := 0;
+	for(j := 0; j < dh; j++) {
+		Y := real (r.min.y + j) + 0.5;
+		for(i := 0; i < dw; i++) {
+			X := real (r.min.x + i) + 0.5;
+			cx := int floor(inv.a*X + inv.b*Y + inv.c + 1e-6 - real (nx - 1) / 2.0);
+			cy := int floor(inv.d*X + inv.e*Y + inv.f + 1e-6 - real (ny - 1) / 2.0);
+			if(nx == 1 && ny == 1) {
+				if(cx >= 0 && cx < iw && cy >= 0 && cy < ih) {
+					q := (cy*iw + cx)*4;
+					buf[o:] = sd[q:q+4];
+				}
+			} else {
+				t := array[4] of {* => 0};
+				n := 0;
+				for(v := cy; v < cy + ny; v++)
+					for(u := cx; u < cx + nx; u++)
+						if(u >= 0 && u < iw && v >= 0 && v < ih) {
+							q := (v*iw + u)*4;
+							for(k := 0; k < 4; k++)
+								t[k] += int sd[q+k];
+							n++;
+						}
+				if(n > 0)
+					for(k := 0; k < 4; k++)
+						buf[o+k] = byte ((t[k] + n/2) / n);
+			}
+			o += 4;
+		}
+	}
+	gimg := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	mask := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+	if(gimg == nil || mask == nil)
+		return;
+	gimg.writepixels(r, buf);
+	op := style.opacity;
+	if(op > 1.0)
+		op = 1.0;
+	g := int (op * 255.0);
+	grey := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, g << 24 | g << 16 | g << 8 | 16rFF);
+	if(grey == nil)
+		return;
+	mask.fillpath(topath(path, xform), ~0, grey, (0, 0));
+	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
+}
+
+# the svg document in a data: URL; nil for another kind
+svgdata(u: string): array of byte
+{
+	for(i := 5; i < len u && u[i] != ','; i++)
+		;
+	if(i == len u || len u > MAXDATAIMAGE || !contains(lower(u[5:i]), "svg"))
+		return nil;
+	return dataof(u, i, contains(lower(u[5:i]), ";base64"));
+}
+
+# Another document drawn in feImage's x, y, width and height: its
+# viewport the size it says, or else all of that
+render_document(canvas: ref Canvas, doc: array of byte, attrs: Attributes, xform: ref Matrix)
+{
+	(x, y, w, h) := (px(attrs.get("x"), 0.0), py(attrs.get("y"), 0.0), px(attrs.get("width"), 0.0), py(attrs.get("height"), 0.0));
+	(parser, nil) := xml->fopen(bufio->aopen(doc), "svg", nil, nil);
+	if(parser == nil || w <= 0.0 || h <= 0.0)
+		return;
+	(orules, onrules, oparser, ow, oh) := (rules, nrules, curparser, vbw, vbh);
+	(oids, odefs) := (canvas.ids, canvas.defs);
+	(rules, nrules, canvas.ids, canvas.defs) = (nil, 0, nil, nil);
+	curparser = parser;
+	refdepth++;
+	{
+		for(;;) {
+			item := parser.next();
+			if(item == nil)
+				break;
+			root: Attributes;
+			pick t := item {
+			Tag =>
+				if(t.name != "svg")
+					continue;
+				root = t.attrs;
+			* =>
+				continue;
+			}
+			m0 := parser.mark();
+			parser.down();
+			scanids(parser, canvas);
+			parser.up();
+			pregradients(parser, canvas);
+			parser.goto(m0);
+			(iw, ih) := (rootlen(root.get("width"), 0.0), rootlen(root.get("height"), 0.0));
+			if(iw <= 0.0 && ih <= 0.0 && len (rv := split_whitespace_comma(root.get("viewBox"))) >= 4 && real rv[2] > 0.0 && real rv[3] > 0.0) {
+				# a ratio alone: as large as fits
+				iw = w;
+				if(h * real rv[2] / real rv[3] < w)
+					iw = h * real rv[2] / real rv[3];
+				ih = iw * real rv[3] / real rv[2];
+			}
+			if(iw <= 0.0)
+				iw = w;
+			if(ih <= 0.0)
+				ih = h;
+			# its viewport into the space given, then its own
+			# units into that
+			m := matrix_multiply(xform, nested_viewport(attrsof(array[] of {("x", sys->sprint("%g", x)), ("y", sys->sprint("%g", y)),
+				("width", sys->sprint("%g", w)), ("height", sys->sprint("%g", h)), ("viewBox", sys->sprint("0 0 %g %g", iw, ih)),
+				("preserveAspectRatio", attrs.get("preserveAspectRatio"))})));
+			(vbw, vbh) = (iw, ih);
+			m = matrix_multiply(m, nested_viewport(attrsof(array[] of {("width", sys->sprint("%g", iw)), ("height", sys->sprint("%g", ih)),
+				("viewBox", root.get("viewBox")), ("preserveAspectRatio", root.get("preserveAspectRatio"))})));
+			if((vb := root.get("viewBox")) != nil && len (vp := split_whitespace_comma(vb)) >= 4)
+				(vbw, vbh) = (real vp[2], real vp[3]);
+			parser.down();
+			render_children(parser, canvas, m, parse_style(root, default_style()));
+			parser.up();
+			break;
+		}
+	} exception {
+	"*" =>
+		;
+	}
+	refdepth--;
+	(rules, nrules, curparser, vbw, vbh) = (orules, onrules, oparser, ow, oh);
+	(canvas.ids, canvas.defs) = (oids, odefs);
+}
+
+# the bytes of a data: URL, its comma at i
+dataof(u: string, i, b64: int): array of byte
+{
+	data: array of byte;
+	if(b64) {
+		data = array[(len u - i) * 3 / 4 + 3] of byte;
+		(n, acc, bits) := (0, 0, 0);
+		for(i++; i < len u; i++) {
+			c := u[i];
+			v := 0;
+			if(c >= 'A' && c <= 'Z')
+				v = c - 'A';
+			else if(c >= 'a' && c <= 'z')
+				v = c - 'a' + 26;
+			else if(c >= '0' && c <= '9')
+				v = c - '0' + 52;
+			else if(c == '+' || c == '-')
+				v = 62;
+			else if(c == '/' || c == '_')
+				v = 63;
+			else
+				continue;
+			acc = (acc << 6 | v) & 16rFFFFFF;
+			bits += 6;
+			if(bits >= 8) {
+				bits -= 8;
+				data[n++] = byte (acc >> bits);
+			}
+		}
+		data = data[0:n];
+	} else {
+		t := array of byte u[i+1:];
+		n := 0;
+		for(i = 0; i < len t; i++)
+			if(int t[i] == '%' && i + 2 < len t) {
+				t[n++] = byte (hexdigit(int t[i+1]) << 4 | hexdigit(int t[i+2]));
+				i += 2;
+			} else
+				t[n++] = t[i];
+		data = t[0:n];
+	}
+	return data;
+}
+
+MAXDATAIMAGE: con 32*1024*1024;
+
+# the picture in a data: URL; an svg's is drawn by another of this module
+dataimage(u: string): ref Image
+{
+	for(i := 5; i < len u && u[i] != ','; i++)
+		;
+	if(i == len u || len u > MAXDATAIMAGE)
+		return nil;
+	kind := lower(u[5:i]);
+	data := dataof(u, i, contains(kind, ";base64"));
+	if(imgload == nil) {
+		imgload = load Imgload Imgload->PATH;
+		if(imgload == nil)
+			return nil;
+		imgload->init(display);
+	}
+	hint := "";
+	if(contains(kind, "svg"))
+		return nil;	# (not a document in a document)
+	if(len data > 60 && data[0] == byte ' ' && data[11] == byte ' ' && data[23] == byte ' ')
+		hint = "x.bit";	# image(6), whose bytes do not say so
+	(img, nil) := imgload->readimagedata(data, hint);
+	return img;
+}
+
+imgload: Imgload;
+
 # a mask's length in units of a box
 boxlen(v: string, dflt: real): real
 {
@@ -640,6 +939,31 @@ boxlen(v: string, dflt: real): real
 
 # an element's bounding box: as page.b says (data-bbox), else a
 # rectangle's or an ellipse's own
+# an element with nothing to it is not rendered, its filter neither
+# (SVG 2 �7.5; svg-empty-element-with-filter-001)
+empty(name: string, attrs: Attributes): int
+{
+	b: array of real;
+	case name {
+	"path" =>
+		d := trim(attrs.get("d"));
+		return d == nil || d == "none";
+	"polygon" or "polyline" =>
+		return trim(attrs.get("points")) == nil;
+	"rect" or "image" =>
+		if(name == "image" && (attrs.get("width") == nil || attrs.get("height") == nil))
+			return attrs.get("width") != nil && px(attrs.get("width"), 0.0) <= 0.0 || attrs.get("height") != nil && py(attrs.get("height"), 0.0) <= 0.0;
+		return px(attrs.get("width"), 0.0) <= 0.0 || py(attrs.get("height"), 0.0) <= 0.0;
+	"circle" =>
+		return pd(attrs.get("r"), 0.0) <= 0.0;
+	"ellipse" =>
+		(rx, ry) := (attrs.get("rx"), attrs.get("ry"));
+		return (rx == nil || rx == "auto") && (ry == nil || ry == "auto") ||
+			rx != nil && rx != "auto" && px(rx, 0.0) <= 0.0 || ry != nil && ry != "auto" && py(ry, 0.0) <= 0.0;
+	}
+	return 0;
+}
+
 elbox(name: string, attrs: Attributes): array of real
 {
 	if((v := attrs.get("data-bbox")) != nil) {
@@ -755,6 +1079,17 @@ coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Mat
 	return cov;
 }
 
+# an element that is drawn, or holds what is
+paints(name: string): int
+{
+	case name {
+	"g" or "svg" or "a" or "switch" or "use" or "rect" or "circle" or "ellipse" or "line" or "polyline" or "polygon" or "path" or
+	"text" or "image" or "foreignObject" =>
+		return 1;
+	}
+	return 0;
+}
+
 # Render child elements
 render_children(parser: ref Parser, canvas: ref Canvas, xform: ref Matrix, parent_style: ref Style)
 {
@@ -779,6 +1114,520 @@ render_children(parser: ref Parser, canvas: ref Canvas, xform: ref Matrix, paren
 				parser.up();
 			}
 		}
+	}
+}
+
+# ---- filters (Filter Effects 1) ----
+
+# what an element is filtered by: its filter property, nil for none
+filterprop(attrs: Attributes): string
+{
+	v := attrs.get("filter");
+	if((st := attrs.get("style")) != nil && (sv := extract_style_prop(st, "filter")) != nil)
+		v = sv;
+	v = trim(v);
+	if(v == nil || lower(v) == "none")
+		return nil;
+	return v;
+}
+
+# the functions of a filter property, each its name and what is in its
+# parentheses; nil if it is not a list of functions
+functions(v: string): list of (string, string)
+{
+	r: list of (string, string);
+	i := 0;
+	for(;;) {
+		while(i < len v && (v[i] == ' ' || v[i] == '\t' || v[i] == '\n' || v[i] == '\r'))
+			i++;
+		if(i >= len v)
+			break;
+		o := i;
+		while(i < len v && v[i] != '(')
+			i++;
+		if(i >= len v)
+			return nil;
+		name := lower(trim(v[o:i]));
+		o = ++i;
+		q := 0;
+		for(depth := 1; i < len v; i++) {
+			c := v[i];
+			if(q) {
+				if(c == q)
+					q = 0;
+			} else if(c == '"' || c == '\'')
+				q = c;
+			else if(c == '(')
+				depth++;
+			else if(c == ')' && --depth == 0)
+				break;
+		}
+		if(i >= len v)
+			return nil;
+		r = (name, trim(v[o:i])) :: r;
+		i++;
+	}
+	o: list of (string, string);
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
+# a function as the primitive it is short for (§13); nil if it is not right
+shorthand(name, a: string, style: ref Style): ref Prim
+{
+	op := "feColorMatrix";
+	at: list of (string, string);
+	kids: list of ref Prim;
+	n := 1.0;
+	if(name != "blur" && name != "drop-shadow" && name != "hue-rotate" && a != nil)
+		n = svgfilter->number(a, 1.0, style.font_size, -1.0);
+	if(n < 0.0)
+		return nil;
+	taint := 0;
+	case name {
+	"blur" =>
+		op = "feGaussianBlur";
+		at = ("stdDeviation", sys->sprint("%g", svgfilter->number(a, 0.0, style.font_size, 0.0))) :: nil;
+	"hue-rotate" =>
+		at = ("type", "hueRotate") :: ("values", sys->sprint("%g", degrees(a))) :: nil;
+	"saturate" =>
+		at = ("type", "saturate") :: ("values", sys->sprint("%g", n)) :: nil;
+	"grayscale" or "sepia" =>
+		g := 1.0 - n;
+		if(g < 0.0)
+			g = 0.0;
+		m := array[] of {
+			0.2126 + 0.7874*g, 0.7152 - 0.7152*g, 0.0722 - 0.0722*g,
+			0.2126 - 0.2126*g, 0.7152 + 0.2848*g, 0.0722 - 0.0722*g,
+			0.2126 - 0.2126*g, 0.7152 - 0.7152*g, 0.0722 + 0.9278*g};
+		if(name == "sepia")
+			m = array[] of {
+				0.393 + 0.607*g, 0.769 - 0.769*g, 0.189 - 0.189*g,
+				0.349 - 0.349*g, 0.686 + 0.314*g, 0.168 - 0.168*g,
+				0.272 - 0.272*g, 0.534 - 0.534*g, 0.131 + 0.869*g};
+		v := "";
+		for(i := 0; i < 9; i += 3)
+			v += sys->sprint("%g %g %g 0 0 ", m[i], m[i+1], m[i+2]);
+		at = ("values", v + "0 0 0 1 0") :: nil;
+	"brightness" or "contrast" or "invert" or "opacity" =>
+		op = "feComponentTransfer";
+		(slope, icpt) := (n, 0.0);
+		f := "feFuncR" :: "feFuncG" :: "feFuncB" :: nil;
+		case name {
+		"contrast" =>
+			icpt = 0.5 - 0.5*n;
+		"invert" =>
+			if(n > 1.0)
+				n = 1.0;
+			(slope, icpt) = (1.0 - 2.0*n, n);
+		"opacity" =>
+			if(slope > 1.0)
+				slope = 1.0;
+			f = "feFuncA" :: nil;
+		}
+		for(; f != nil; f = tl f)
+			kids = ref Prim(hd f, ("type", "linear") :: ("slope", sys->sprint("%g", slope)) :: ("intercept", sys->sprint("%g", icpt)) :: nil,
+				nil, 0, 0, nil, nil) :: kids;
+	"drop-shadow" =>
+		op = "feDropShadow";
+		# two or three lengths, and a colour before or after them
+		len_ := array[3] of {* => 0.0};
+		(nl, c) := (0, "");
+		i := 0;
+		while(i < len a) {
+			o := i;
+			depth := 0;
+			while(i < len a && (depth > 0 || a[i] != ' ')) {
+				if(a[i] == '(')
+					depth++;
+				else if(a[i] == ')')
+					depth--;
+				i++;
+			}
+			w := a[o:i];
+			while(i < len a && a[i] == ' ')
+				i++;
+			if((v := svgfilter->number(w, 0.0, style.font_size, -1e30)) != -1e30) {
+				if(nl == 3)
+					return nil;
+				len_[nl++] = v;
+			} else if(c == "")
+				c = w;
+			else
+				return nil;
+		}
+		if(nl < 2)
+			return nil;
+		if(c == "")
+			c = "currentcolor";
+		taint = contains(lower(c), "currentcolor");
+		at = ("dx", sys->sprint("%g", len_[0])) :: ("dy", sys->sprint("%g", len_[1])) :: ("stdDeviation", sys->sprint("%g", len_[2])) ::
+			("flood-color", colour4(paintof(style, c))) :: nil;
+	* =>
+		return nil;
+	}
+	return ref Prim(op, at, kids, 0, taint, nil, nil);
+}
+
+degrees(a: string): real
+{
+	n := len a;
+	while(n > 0 && a[n-1] >= 'a' && a[n-1] <= 'z')
+		n--;
+	v := svgfilter->number(a[0:n], 0.0, 0.0, 0.0);
+	case a[n:] {
+	"rad" =>	v *= 180.0 / 3.14159265358979;
+	"grad" =>	v *= 0.9;
+	"turn" =>	v *= 360.0;
+	}
+	return v;
+}
+
+colour4(c: ref Color): string
+{
+	if(c == nil)
+		return "0 0 0 0";
+	return sys->sprint("%d %d %d %d", c.r, c.g, c.b, c.a);
+}
+
+# an element of a filter's: its attributes, what its style says before them
+filterprim(parser: ref Parser, name: string, attrs: Attributes, ps: ref Style, linear, depth: int): ref Prim
+{
+	attrs = sheetattrs(name, attrs);
+	style := parse_style(attrs, ps);
+	css := attrs.get("style");
+	at: list of (string, string);
+	for(l := attrs.attrs; l != nil; l = tl l)
+		at = ((hd l).name, (hd l).value) :: at;
+	ci := attrs.get("color-interpolation-filters");
+	taint := 0;
+	names := array[] of {"flood-opacity", "color-interpolation-filters", "flood-color", "lighting-color"};
+	for(i := 0; i < len names; i++) {
+		v := attrs.get(names[i]);
+		if(css != nil && (sv := extract_style_prop(css, names[i])) != nil)
+			v = trim(sv);
+		if(v == nil)
+			continue;
+		if(i == 1)
+			ci = v;
+		if(i >= 2) {
+			if(contains(lower(v), "currentcolor") || attrs.get("data-taint") != nil)
+				taint = 1;
+			v = colour4(paintof(style, v));
+		}
+		at = (names[i], v) :: at;
+	}
+	if(ci != nil && lower(ci) != "inherit" && lower(ci) != "unset")
+		linear = lower(ci) != "srgb";	# (auto: Chromium's is linearRGB)
+	kids: list of ref Prim;
+	if(depth < 3) {
+		parser.down();
+		for(;;) {
+			item := parser.next();
+			if(item == nil)
+				break;
+			pick t := item {
+			Tag =>
+				kids = filterprim(parser, t.name, t.attrs, style, linear, depth + 1) :: kids;
+			}
+		}
+		parser.up();
+	}
+	r: list of ref Prim;
+	for(; kids != nil; kids = tl kids)
+		r = hd kids :: r;
+	return ref Prim(name, at, r, linear, taint, nil, nil);
+}
+
+# the <filter> with an id; nil for none
+filterof(parser: ref Parser, canvas: ref Canvas, id: string): ref Svgfilter->Filter
+{
+	rf := findid(canvas, id);
+	if(rf == nil || rf.name != "filter")
+		return nil;
+	here := parser.mark();
+	parser.goto(rf.mark);
+	p := filterprim(parser, rf.name, rf.attrs, default_style(), rf.attrs.get("data-srgb") == nil, 0);
+	parser.goto(here);
+	n := 0;
+	for(l := p.kids; l != nil; l = tl l)
+		if(isprim((hd l).op))
+			n++;
+	a := array[n] of ref Prim;
+	n = 0;
+	for(l = p.kids; l != nil; l = tl l)
+		if(isprim((hd l).op))
+			a[n++] = hd l;
+	return ref Svgfilter->Filter(p, a);
+}
+
+isprim(s: string): int
+{
+	case s {
+	"feBlend" or "feColorMatrix" or "feComponentTransfer" or "feComposite" or "feConvolveMatrix" or "feDiffuseLighting" or
+	"feDisplacementMap" or "feDropShadow" or "feFlood" or "feGaussianBlur" or "feImage" or "feMerge" or "feMorphology" or
+	"feOffset" or "feSpecularLighting" or "feTile" or "feTurbulence" =>
+		return 1;
+	}
+	return 0;
+}
+
+# feImage's pictures, each where it is drawn: another document's (as
+# data:) fitted in its subregion, or an element of this one's drawn as
+# if used at the subregion's corner (§9.14)
+filterimages(parser: ref Parser, canvas: ref Canvas, f: ref Svgfilter->Filter, e: ref Svgfilter->Env, m: ref Matrix, r: Rect)
+{
+	for(i := 0; i < len f.prims; i++) {
+		p := f.prims[i];
+		if(p.op != "feImage" || p.sub == nil || refdepth >= MAXREFDEPTH)
+			continue;
+		h := p.get("href");
+		if(h == nil)
+			h = p.get("xlink:href");
+		h = trim(h);
+		if(len h < 2)
+			continue;
+		layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+		if(layer == nil)
+			return;
+		saved := canvas.img;
+		canvas.img = layer;
+		here := parser.mark();
+		(oc, on, ob) := (clipping, noclipnext, nofilternext);
+		(clipping, noclipnext, nofilternext) = (0, 0, 0);
+		refdepth++;
+		s := p.sub;
+		{
+			if(h[0] == '#') {
+				if((rf := findid(canvas, h[1:])) != nil && rf.name != "filter") {
+					x := m;
+					if(f.el != nil && f.el.get("primitiveUnits") == "objectBoundingBox")
+						x = matrix_multiply(m, ref Matrix(e.box[2] - e.box[0], 0.0, s[0], 0.0, e.box[3] - e.box[1], s[1]));
+					else if(p.get("x") != nil || p.get("y") != nil || !usersub(f))
+						x = matrix_multiply(m, ref Matrix(1.0, 0.0, s[0], 0.0, 1.0, s[1]));
+					parser.goto(rf.mark);
+					render_element(parser, canvas, rf.name, rf.attrs, x, default_style());
+				}
+			} else
+				render_image(canvas, attrsof(array[] of {("href", h), ("x", sys->sprint("%g", s[0])), ("y", sys->sprint("%g", s[1])),
+					("width", sys->sprint("%g", s[2] - s[0])), ("height", sys->sprint("%g", s[3] - s[1])),
+					("preserveAspectRatio", p.get("preserveAspectRatio")), ("data-svg", "1")}), m, default_style());
+		} exception {
+		"*" =>
+			;
+		}
+		refdepth--;
+		(clipping, noclipnext, nofilternext) = (oc, on, ob);
+		parser.goto(here);
+		canvas.img = saved;
+		d := array[4 * r.dx() * r.dy()] of byte;
+		if(layer.readpixels(r, d) == len d)
+			p.pic = ref Pix(r, d);
+	}
+}
+
+# whether a filter's region is in user space and starts at 0, 0
+usersub(f: ref Svgfilter->Filter): int
+{
+	return f.el == nil;
+}
+
+loadfilters(): int
+{
+	if(svgfilter == nil) {
+		svgfilter = load Svgfilter Svgfilter->PATH;
+		if(svgfilter != nil)
+			svgfilter->init();
+	}
+	return svgfilter != nil;
+}
+
+MAXLAYER: con 2048;	# how far past the picture an element is drawn for a filter to bring in
+
+# An element with a filter: drawn into a layer, that filtered, and the
+# result drawn.  0: it has none that is right, and is drawn as if it had not
+render_filtered(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attributes, xform, parent_xform: ref Matrix, parent_style: ref Style): int
+{
+	fl := functions(filterprop(attrs));
+	if(fl == nil || !loadfilters())
+		return 0;
+	if(empty(name, attrs))
+		return 1;
+	style := parse_style(attrs, parent_style);
+	steps: list of ref Svgfilter->Filter;
+	for(; fl != nil; fl = tl fl) {
+		(fn_, a) := hd fl;
+		f: ref Svgfilter->Filter;
+		if(fn_ == "url") {
+			f = filterof(parser, canvas, urlref("url(" + a + ")"));
+			if(f == nil)
+				return 0;
+		} else {
+			p := shorthand(fn_, a, style);
+			if(p == nil)
+				return 0;
+			if(attrs.get("data-taint") != nil && fn_ == "drop-shadow")
+				p.taint = 1;
+			f = ref Svgfilter->Filter(nil, array[] of {p});
+		}
+		steps = f :: steps;
+	}
+	order: list of ref Svgfilter->Filter;
+	for(; steps != nil; steps = tl steps)
+		order = hd steps :: order;
+	taint := 0;
+	box := elbox(name, attrs);
+	if(box == nil)
+		box = array[4] of {* => 0.0};
+	cr := canvas.img.r;
+	margin := 0;
+	for(ol := order; ol != nil; ol = tl ol)
+		if((hd ol).el == nil)
+			margin += reach(hd ol, xform);
+		else
+			margin += 512;
+	if(margin > MAXLAYER)
+		margin = MAXLAYER;
+	r := cr.inset(-margin);
+	if(name == "rect" || name == "circle" || name == "ellipse" || attrs.get("data-bbox") != nil) {
+		# no more than it covers, its stroke and the filters' reach
+		e := ref Svgfilter->Env(array[] of {xform.a, xform.d, xform.b, xform.e, xform.c, xform.f}, box, vbw, vbh, r, taint);
+		sw := style.stroke_width;
+		b := svgfilter->pixels(array[] of {box[0] - sw, box[1] - sw, box[2] + sw, box[3] + sw}, e).inset(-2);
+		for(l := order; l != nil; l = tl l) {
+			if((hd l).el == nil)
+				b = b.inset(-reach(hd l, xform));
+			else if((g := svgfilter->regions(hd l, e)) != nil)
+				b = b.combine(svgfilter->pixels(g, e));
+		}
+		ok: int;
+		(r, ok) = r.clip(b);
+		if(!ok)
+			return 1;
+	}
+	if(r.dx() <= 0 || r.dy() <= 0)
+		return 1;
+	layer := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	if(layer == nil)
+		return 1;
+	# its opacity, and its groups', are for the filtered picture
+	inner := parse_style(Attributes(nil), parent_style);
+	op := style.opacity;
+	inner.opacity = 1.0;
+	saved := canvas.img;
+	canvas.img = layer;
+	(on, oo) := (nofilternext, ownopacity);
+	nofilternext = 1;
+	noclipnext = 1;
+	ownopacity = 1;
+	{
+		render_element(parser, canvas, name, attrs, parent_xform, inner);
+	} exception {
+	"*" =>
+		;
+	}
+	nofilternext = on;
+	noclipnext = 0;
+	ownopacity = oo;
+	canvas.img = saved;
+	d := array[4 * r.dx() * r.dy()] of byte;
+	if(layer.readpixels(r, d) != len d)
+		return 1;
+	layer = nil;
+	p := ref Pix(r, d);
+	for(; order != nil; order = tl order) {
+		f := hd order;
+		e := ref Svgfilter->Env(array[] of {xform.a, xform.d, xform.b, xform.e, xform.c, xform.f}, box, vbw, vbh, r, taint);
+		if((g := svgfilter->regions(f, e)) != nil) {
+			(gr, ok) := svgfilter->pixels(g, e).clip(r);
+			if(ok)
+				filterimages(parser, canvas, f, e, xform, gr);
+		}
+		p = svgfilter->apply(p, f, e);
+		taint = e.taint;
+	}
+	if(p.r.dx() <= 0 || p.r.dy() <= 0)
+		return 1;
+	out := display.newimage(p.r, Draw->RGBA32, 0, Draw->Transparent);
+	if(out == nil)
+		return 1;
+	out.writepixels(p.r, p.d);
+	mask: ref Image;
+	if(op < 1.0) {
+		g := int (op * 255.0);
+		mask = display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, g << 24 | g << 16 | g << 8 | 16rFF);
+	}
+	canvas.img.gendraw(p.r, out, p.r.min, mask, (0, 0));
+	return 1;
+}
+
+# how far a function's picture spreads
+reach(f: ref Svgfilter->Filter, m: ref Matrix): int
+{
+	p := f.prims[0];
+	k := sqrt(m.a*m.a + m.b*m.b + m.d*m.d + m.e*m.e);
+	v := 3.0 * svgfilter->number(p.get("stdDeviation"), 0.0, 0.0, 0.0) + abs_real(svgfilter->number(p.get("dx"), 0.0, 0.0, 0.0)) +
+		abs_real(svgfilter->number(p.get("dy"), 0.0, 0.0, 0.0));
+	n := v * k;
+	if(n > real MAXLAYER)
+		return MAXLAYER;
+	return int n + 1;
+}
+
+ownopacity := 0;	# the next style's own opacity is applied already
+
+# Svgfiltered: an HTML element's pixels through a <filter>
+filter(doc: array of byte, id: string, r: Rect, pix: array of byte, box: array of real,
+	scale, vw, vh: real, taint: int, clip: Rect): (Rect, array of byte, string)
+{
+	{
+		if(xml == nil || !loadfilters())
+			return (r, nil, "SVG: cannot load modules");
+		if(display == nil && (display = Display.allocate(nil)) == nil)
+			return (r, nil, sys->sprint("SVG: cannot open the draw device: %r"));
+		fd := bufio->aopen(doc);
+		(parser, err) := xml->fopen(fd, "svg", nil, nil);
+		if(parser == nil)
+			return (r, nil, "SVG: " + err);
+		for(;;) {
+			item := parser.next();
+			if(item == nil)
+				return (r, nil, "SVG: no <svg> element found");
+			pick t := item {
+			Tag =>
+				if(t.name != "svg")
+					continue;
+				canvas := new_canvas(t.attrs);
+				(vbw, vbh) = (vw, vh);
+				curparser = parser;
+				rules = nil;
+				nrules = 0;
+				m0 := parser.mark();
+				parser.down();
+				scanids(parser, canvas);
+				parser.up();
+				pregradients(parser, canvas);
+				parser.goto(m0);
+				f := filterof(parser, canvas, id);
+				if(f == nil)
+					return (r, nil, "SVG: no such filter");
+				# user space starts at the box's corner
+				m := ref Matrix(scale, 0.0, box[0], 0.0, scale, box[1]);
+				b := array[] of {0.0, 0.0, (box[2] - box[0]) / scale, (box[3] - box[1]) / scale};
+				e := ref Svgfilter->Env(array[] of {m.a, m.d, m.b, m.e, m.c, m.f}, b, vw, vh, clip, taint);
+				if((g := svgfilter->regions(f, e)) != nil) {
+					(gr, ok) := svgfilter->pixels(g, e).clip(clip);
+					if(ok)
+						filterimages(parser, canvas, f, e, m, gr);
+				}
+				p := svgfilter->apply(ref Pix(r, pix), f, e);
+				return (p.r, p.d, nil);
+			}
+		}
+	} exception e {
+	"*" =>
+		return (r, nil, "SVG: " + e);
 	}
 }
 
@@ -833,9 +1682,27 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		}
 	}
 
-	# Parse style
 	attrs = sheetattrs(name, attrs);
+	if(nofilternext)
+		nofilternext = 0;
+	else if(!clipping && refdepth < MAXREFDEPTH && filterprop(attrs) != nil && paints(name)) {
+		here := parser.mark();
+		if(render_filtered(parser, canvas, name, attrs, xform, parent_xform, parent_style)) {
+			parser.goto(here);
+			parser.down();
+			skip_element(parser);
+			parser.up();
+			return;
+		}
+		parser.goto(here);
+	}
+
+	# Parse style
 	style := parse_style(attrs, parent_style);
+	if(ownopacity) {
+		ownopacity = 0;
+		style.opacity = 1.0;
+	}
 	if(clipping) {
 		# a clip path's geometry: filled, whatever paint it is given
 		style.fill = ref Color(255, 255, 255, 255);
@@ -918,7 +1785,12 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		parser.down();
 		skip_element(parser);
 		parser.up();
-	"image" or "switch" or "clipPath" or "mask" or
+	"image" =>
+		render_image(canvas, attrs, xform, style);
+		parser.down();
+		skip_element(parser);
+		parser.up();
+	"switch" or "clipPath" or "mask" or
 	"symbol" or "marker" or "pattern" or "filter" or
 	"title" or "desc" or "metadata" =>
 		# Skip unsupported or non-visual elements
@@ -1472,7 +2344,7 @@ drawtext(canvas: ref Canvas, text: string, pen: (real, real), xform: ref Matrix,
 	1 =>	x -= w / sc / 2.0;
 	2 =>	x -= w / sc;
 	}
-	if(style.fill != nil || style.fillurl != nil) {
+	if((style.fill != nil || style.fillurl != nil) && !style.hidden) {
 		src: ref Image;
 		if(style.fill != nil)
 			src = paint(style.fill, style.opacity*style.fill_opacity);
@@ -1757,6 +2629,8 @@ paint(c: ref Color, opacity: real): ref Image
 
 fill_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style)
 {
+	if(style.hidden)
+		return;
 	if(style.fillurl != nil && (g := gradient(canvas, style.fillurl)) != nil) {
 		gradfill(canvas, path, xform, g, style.opacity*style.fill_opacity, style, 0, 0.0);
 		return;
@@ -1780,7 +2654,7 @@ fill_path_color(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix
 # Stroke a path, the width scaled as the transform scales area
 stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style)
 {
-	if(style.stroke_width <= 0.0 || path == nil)
+	if(style.stroke_width <= 0.0 || path == nil || style.hidden)
 		return;
 	det := xform.a*xform.e - xform.b*xform.d;
 	if(det < 0.0)
@@ -2399,7 +3273,8 @@ default_style(): ref Style
 		Draw->Joinmiter,		# stroke-linejoin: miter
 		ref Color(0, 0, 0, 255),	# color: black
 		nil, nil,			# no paint servers
-		Fsans, 0, 0			# text: sans, normal, start
+		Fsans, 0, 0,			# text: sans, normal, start
+		0
 	);
 }
 
@@ -2421,7 +3296,8 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 		parent.strokeurl,
 		parent.family,
 		parent.bold,
-		parent.anchor
+		parent.anchor,
+		parent.hidden
 	);
 
 	# the color property first: currentColor in a fill or stroke below,
@@ -2431,6 +3307,15 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	style_str := attrs.get("style");
 	if(style_str != nil)
 		css_color(s, style_str);
+	vis := attrs.get("visibility");
+	if(style_str != nil && (cvis := extract_style_prop(style_str, "visibility")) != nil)
+		vis = cvis;
+	case lower(trim(vis)) {
+	"visible" =>
+		s.hidden = 0;
+	"hidden" or "collapse" =>
+		s.hidden = 1;
+	}
 
 	# presentation attributes, then the style attribute, which wins
 	# over them (SVG 2 §6.4)

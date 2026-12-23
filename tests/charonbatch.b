@@ -192,7 +192,8 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int): 
 		# what its load event's handlers changed, laid out: painted when
 		# nothing has changed for a frame or two
 		t0 := sys->millisec();
-		while(sys->millisec() - t0 < 1000 && sys->millisec() - last[0] < 50)
+		while(sys->millisec() - t0 < 1000 && sys->millisec() - last[0] < 50 ||
+		      s.fetching > 0 && sys->millisec() - t0 < 5000)	# (and the images of that)
 			sys->sleep(10);
 		# paint gives up while a script holds the page: again, as the
 		# window would at its next update

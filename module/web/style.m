@@ -115,18 +115,27 @@ Style: module
 	# lengths x and y, for the rest the numbers v (angles in radians)
 	TFtranslate, TFrotate, TFscale, TFskew, TFmatrix, TFrotate3d, TFmatrix3d, TFpersp, TFmix: con iota;	# v: translate's z, if any; rotate's radians; scale x, y and any z; skew x, y; a matrix's 6; an axis and radians; a matrix's 16 by columns; a distance (0: none)
 	# filter functions (Filter Effects 1 §5)
-	Fblur, Fbrightness, Fcontrast, Fgrayscale, Fhuerotate, Finvert, Fopacity, Fsaturate, Fsepia: con iota;
+	Fblur, Fbrightness, Fcontrast, Fgrayscale, Fhuerotate, Finvert, Fopacity, Fsaturate, Fsepia, Fshadow, Furl: con iota;
 	Filt: adt {
 		op:	int;
-		v:	real;	# blur: the standard deviation, px; hue-rotate: radians; the others: an amount, 1 = 100%
+		v:	real;	# blur, drop-shadow: the standard deviation, px; hue-rotate: radians; the others: an amount, 1 = 100%
+		x, y:	real;	# drop-shadow's offset
+		color:	int;
+		u:	string;	# url: the filter's; drop-shadow: "currentcolor" if its colour is made from it
 	};
 
 	# what else makes a box a stacking context (St.ctx)
-	SCisolate, SCblend, SCclippath, SCwillchange, SCgroup: con 1 << iota;	# SCgroup is layout's: a context painted apart, as something in it blends
+	SCisolate, SCblend, SCclippath, SCwillchange, SCgroup, SCroot, SCcb: con 1 << iota;	# SCcb: a will-change that holds fixed boxes; SCroot: a will-change that makes a backdrop root (Filter Effects 2 §2.1); SCgroup is layout's: a context painted apart, as something in it blends
 
 	# the colour spaces colours mix in (Color 4 §12), and how a hue goes round
-	CSsrgb, CSsrgblinear, CSoklab, CSoklch, CSlab, CSlch, CShsl, CShwb, CSxyz, CSxyzd50: con iota;
+	CSsrgb, CSsrgblinear, CSoklab, CSoklch, CSlab, CSlch, CShsl, CShwb, CSxyz, CSxyzd50, CSp3, CSp3linear, CSa98, CSprophoto, CSrec2020: con iota;
 	Hshorter, Hlonger, Hincreasing, Hdecreasing: con iota;
+	Missing: con -1e30;
+	Pcol: adt {	# a colour as it was written, neither rounded nor in sRGB's gamut
+		space:	int;
+		c:	array of real;	# its components (a hue in degrees, the rest with 1 for 100%, but for lab's and lch's), then alpha; Missing where it has none
+		legacy:	int;	# an sRGB colour of the old kind
+	};
 
 	Tf: adt {
 		kind:	int;
@@ -463,7 +472,10 @@ Style: module
 		hlpair:	int;	# of a highlight's own style: the author gave it a colour or a background, so that neither is the system's
 		cset:	int;	# 1: its color is its own, given to it, not inherited; 2: content is none; 4: a marker whose listimage is its content's
 		caretshape:	int;	# caret-shape: 0 auto, 1 bar, 2 block, 3 underscore (inherited)
+		viewbox:	ref Bshape;	# object-view-box: an inset, rect or xywh of the image that stands for the whole; nil: none
+		behind:	array of Filt;	# backdrop-filter
 		tu:	ref Tunder;	# (inherited) text-underline-* and text-emphasis-*; nil: the initial values
+		imgrend:	int;	# image-rendering (inherited): 0 smooth, 1 pixelated, 2 crisp-edges
 	};
 
 	RBruby, RBtext: con iota+1;
@@ -595,11 +607,14 @@ Style: module
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
 	wholenum:	fn(v: array of ref Css->Tok): (int, int);	# (ok, an <integer>, a calculation's rounded)
 	colorin:	fn(v: array of ref Css->Tok, cur: int): (int, int);	# the same, currentcolor in a function of it cur
-	# two colours mixed f of the way in a colour space, a hue going round
-	# as asked; a space's and a hue method's names (-1 unknown); whether
-	# a space has a hue
-	spacemix:	fn(a, b: int, f: real, space, hue: int): int;
+	# a space's and a hue method's names (-1 unknown); a colour as it was
+	# written, in another space, mixed with one f of the way (a hue going
+	# round as asked) and as a pixel; whether a space has a hue
 	mixspace:	fn(name: string): int;
+	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
+	convcolour:	fn(p: ref Pcol, space: int): ref Pcol;
+	mixcolours:	fn(a, b: ref Pcol, f: real, hue: int): ref Pcol;	# of one space
+	pixelcolour:	fn(p: ref Pcol): int;
 	huemethod:	fn(name: string): int;
 	polar:	fn(space: int): int;
 	dump:	fn(st: ref St): string;	# "property value" lines
@@ -612,6 +627,9 @@ Style: module
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
 	anon:	fn(parent: ref St, display: int): ref St;	# an anonymous box's style
 	addimport:	fn(url: string, sh: ref Css->Sheet);	# the sheet fetched for an @import
+	# the sheet an @import rule in one at base brings in, and its URL; nil
+	# if its conditions do not hold, or it has not come
+	importof:	fn(r: ref Css->Rule, base: string, env: ref Env): (ref Css->Sheet, string);
 	# the size of each query container (container-type) as the last
 	# layout made it, by node: content width and height, -1 unknown;
 	# @container conditions are of these (the viewport's until known)

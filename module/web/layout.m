@@ -40,6 +40,7 @@ Layout: module
 	listurl:	fn(st: ref Style->St): string;	# its list-style-image's URL, nil for none
 	shapeurl:	fn(st: ref Style->St): string;	# its shape-outside's image
 	setbgimage:	fn(url: string, img: ref Draw->Image);
+	filterurls:	fn(st: ref Style->St): list of string;
 	setbgsvg:	fn(url: string, data: array of byte);	# an SVG's source: drawn again at each size it is shown
 	clearbgimages:	fn();
 	# an SVG's root element resized to w by h; its intrinsic width and
@@ -147,6 +148,7 @@ Layout: module
 		ruby:	int;	# a column, its annotation and its base its kids (1), or that base (2)
 		rup, rdown:	real;	# how far a column reaches above and below its baseline (rup of the annotation: its extent)
 		keptsp:	int;	# text whose first character was white space, kept (rubyspaces)
+		filters:	list of (string, array of byte);	# what its filter's urls name, by url: an SVG document that holds it; set as masks is
 	};
 
 	# one border of a table's collapsed model: what won at a grid

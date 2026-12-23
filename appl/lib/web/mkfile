@@ -57,6 +57,7 @@ SYSMODULES=\
 	security.m\
 	factotum.m\
 	icc.m\
+	svgfilter.m\
 
 DISBIN=$ROOT/dis/lib/web
 

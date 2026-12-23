@@ -51,6 +51,19 @@ Imageremap: module
 	remap:	fn(i: ref RImagefile->Rawimage, d: ref Draw->Display, errdiff: int): (ref Draw->Image, string);
 };
 
+Svgfiltered: module
+{
+	PATH:	con "/dis/lib/readsvg.dis";	# readsvg implements this too
+	# What the <filter> named id in the SVG document doc makes of an
+	# element's pixels: pix over r, as an RGBA32 image has them, its
+	# box (x0 y0 x1 y1, in pixels too), scale pixels to a CSS px, the
+	# viewport vw by vh, taint if currentcolor is in it, and clip, all that can show.  The pixels
+	# after, and where; an error for no such filter.
+	init:	fn(bufio: Bufio);
+	filter:	fn(doc: array of byte, id: string, r: Draw->Rect, pix: array of byte, box: array of real,
+			scale, vw, vh: real, taint: int, clip: Draw->Rect): (Draw->Rect, array of byte, string);
+};
+
 Jpegscaled: module
 {
 	PATH:	con "/dis/lib/readjpg.dis";	# readjpg(2) implements this too

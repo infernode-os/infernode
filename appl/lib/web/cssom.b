@@ -513,16 +513,24 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	return s;
 }
 
-filters(st: ref St): string
+filters(st: ref St, fl: array of Style->Filt): string
 {
-	if(len st.filter == 0)
+	if(len fl == 0)
 		return "none";
 	fnames := array[] of {"blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia"};
 	s := "";
-	for(i := 0; i < len st.filter; i++) {
-		f := st.filter[i];
+	for(i := 0; i < len fl; i++) {
+		f := fl[i];
 		if(i > 0)
 			s += " ";
+		if(f.op == Style->Furl) {
+			s += "url(\"" + f.u + "\")";
+			continue;
+		}
+		if(f.op == Style->Fshadow) {
+			s += "drop-shadow(" + colour(st, f.color) + " " + length(f.x) + " " + length(f.y) + " " + length(f.v) + ")";
+			continue;
+		}
 		s += pick1(fnames, f.op) + "(";
 		case f.op {
 		Style->Fblur =>	s += length(f.v);
@@ -1320,8 +1328,18 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.brkavoid)
 			return "avoid";
 		return "auto";
+	"object-view-box" =>
+		if(st.viewbox == nil)
+			return "none";
+		return shapestr(st, st.viewbox, Style->SBborder);
 	"object-fit" =>	return pick1(fits, st.objectfit);
 	"object-position" =>	return bgpos(st.objx) + " " + bgpos(st.objy);
+	"image-rendering" =>
+		case st.imgrend {
+		1 => return "pixelated";
+		2 => return "crisp-edges";
+		}
+		return "auto";
 	"image-orientation" =>
 		if(st.imgorient)
 			return "none";
@@ -1383,7 +1401,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return length(st.persp);
 	"perspective-origin" =>
 		return length(st.perspx.resolve(real w)) + " " + length(st.perspy.resolve(real h));
-	"filter" =>	return filters(st);
+	"filter" =>	return filters(st, st.filter);
+	"backdrop-filter" =>	return filters(st, st.behind);
 	"isolation" =>
 		if(st.ctx & Style->SCisolate)
 			return "isolate";
@@ -1622,18 +1641,18 @@ longhands := array[] of {
 	"column-rule-visibility-items", "column-rule-width", "column-span", "column-width", "column-wrap", "contain",
 	"contain-intrinsic-height", "contain-intrinsic-width", "container-name", "container-type", "content",
 	"counter-increment", "counter-reset", "counter-set", "cursor", "direction", "display", "empty-cells", "fill",
-	"filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",
+	"backdrop-filter", "filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",
 	"font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette", "font-size",
 	"font-stretch", "font-style", "font-variant", "font-variation-settings", "font-weight", "grid-auto-columns",
 	"grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start", "grid-row-end", "grid-row-start",
 	"grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphenate-character", "hyphens",
-	"image-orientation", "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
+	"image-orientation", "image-rendering", "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
 	"isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
 	"line-height", "list-style-image", "list-style-position", "list-style-type", "margin-block-end", "margin-block-start",
 	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip", "mask-composite",
 	"mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
 	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-	"mix-blend-mode", "object-fit", "object-position", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
+	"mix-blend-mode", "object-fit", "object-position", "object-view-box", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
 	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",

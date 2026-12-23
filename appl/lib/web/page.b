@@ -8,6 +8,7 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
+	Chans: import draw;
 	Display, Image, Point, Rect: import draw;
 include "bufio.m";
 	bufio: Bufio;
@@ -455,7 +456,7 @@ rebuild(p: ref Pg)
 	phase("rebuild: laid out");
 	fitimages(p, p.root);
 	phase("rebuild: images fitted");
-	if(old != nil && svgdoc == p.doc && svgdocgen == p.doc.gen) {
+	if(old != nil && svgdoc == p.doc && svgdocgen == p.doc.gen && drawingneeds(p) == nil) {
 		# (only while the document is as it was: a change inside an svg,
 		# or to what its rules match, draws it again, from markup its
 		# picture is kept by: svg-attr-case-sensitivity)
@@ -532,6 +533,17 @@ cqpass(p: ref Pg)
 		incq = 0;
 		phase("rebuild: containers");
 	}
+}
+
+# what the page's drawings show or are filtered by that is fetched: come
+# since, it changes them
+drawingneeds(p: ref Pg): list of string
+{
+	r: list of string;
+	for(i := 1; i < p.doc.n && i < len p.computed.st; i++)
+		if(p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG)
+			r = cat(drawingurls(p, i), r);
+	return r;
 }
 
 samestate(a, b: array of int): int
@@ -665,6 +677,8 @@ Pg.wanted(p: self ref Pg): list of string
 			if(c.st[i] != nil && c.st[i].display != Style->Dnone)
 				for(lb := layout->bgurls(c.st[i]); lb != nil; lb = tl lb)
 					urls = (hd lb, y) :: urls;
+			for(lf := drawingurls(p, i); lf != nil; lf = tl lf)
+				urls = (hd lf, y) :: urls;
 			if(c.before != nil && c.before[i] != nil)
 				for(la := layout->bgurls(c.before[i]); la != nil; la = tl la)
 					urls = (hd la, y) :: urls;
@@ -956,6 +970,10 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 		if(!shown && !isbg)
 			return 0;
 	}
+	du := drawingneeds(p);
+	for(l = fresh; l != nil; l = tl l)
+		if(member((hd l).url, du))
+			return 0;	# drawings are made again
 	applypics(p, p.root);
 	fitimages(p, p.root);
 	inlinesvg(p, p.root);
@@ -2193,8 +2211,8 @@ loadfonts(p: ref Pg, locked: int)
 	featurevalues(p, fm);
 	fm->nopalettes();
 	for(ps := p.styles.sheets; ps != nil; ps = tl ps) {
-		(psh, nil, nil, nil) := hd ps;
-		palettevalues(p, psh.rules, fm);
+		(psh, nil, pbase, nil) := hd ps;
+		palettevalues(p, psh.rules, pbase, fm);
 	}
 	if(!locked)
 		punlock();
@@ -2284,20 +2302,27 @@ featuresettings(x: array of ref Css->Tok): list of (string, int)
 # ---- @font-palette-values (Fonts 4 §9.2) ----
 
 # the document's, in its order: the last of a name and family counts
-palettevalues(p: ref Pg, rs: array of ref Css->Rule, fm: Fonts)
+palettevalues(p: ref Pg, rs: array of ref Css->Rule, base: string, fm: Fonts)
 {
 	for(i := 0; i < len rs; i++)
 		pick r := rs[i] {
 		Media =>
 			if(style->mediamatch(r.cond, p.env))
-				palettevalues(p, r.rules, fm);
+				palettevalues(p, r.rules, base, fm);
 		Supports =>
 			if(style->supports(r.cond))
-				palettevalues(p, r.rules, fm);
+				palettevalues(p, r.rules, base, fm);
 		Scope =>
-			palettevalues(p, r.rules, fm);
+			palettevalues(p, r.rules, base, fm);
 		Layer =>
-			palettevalues(p, r.rules, fm);
+			palettevalues(p, r.rules, base, fm);
+		Import =>
+			(sh, u) := style->importof(r, base, p.env);
+			if(sh != nil && importing < 8) {
+				importing++;
+				palettevalues(p, sh.rules, u, fm);
+				importing--;
+			}
 		Other =>
 			if(r.name != "font-palette-values")
 				continue;
@@ -2582,9 +2607,18 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 			acc = fontrules(p, r.rules, base, acc);
 		Layer =>
 			acc = fontrules(p, r.rules, base, acc);
+		Import =>
+			(sh, u) := style->importof(r, base, p.env);
+			if(sh != nil && importing < 8) {
+				importing++;
+				acc = fontrules(p, sh.rules, u, acc);
+				importing--;
+			}
 		}
 	return acc;
 }
+
+importing := 0;	# how deep in sheets that @import others
 
 fontface(decls: array of ref Css->Decl, base: string): ref Fontsrc
 {
@@ -2981,7 +3015,9 @@ fitimages(p: ref Pg, root: ref Box)
 			if(b.url != pic.url || b.img == nil)
 				continue;
 			(dw, dh) := layout->objectbox(b);
-			if(dw > 0 && dh > 0 && dw*dh > w*h)
+			if(b.st.imgrend)
+				(w, h) = (pic.nw, pic.nh);	# (its own pixels are what it shows)
+			else if(dw > 0 && dh > 0 && dw*dh > w*h)
 				(w, h) = (dw, dh);
 		}
 		if(w == 0)
@@ -3022,6 +3058,8 @@ bgurls(p: ref Pg): list of string
 		if(c.st[i] != nil)
 			for(lb := layout->bgurls(c.st[i]); lb != nil; lb = tl lb)
 				urls = hd lb :: urls;
+		for(lf := drawingurls(p, i); lf != nil; lf = tl lf)
+			urls = hd lf :: urls;
 		if(c.before != nil && c.before[i] != nil)
 			for(la := layout->bgurls(c.before[i]); la != nil; la = tl la)
 				urls = hd la :: urls;
@@ -3032,6 +3070,32 @@ bgurls(p: ref Pg): list of string
 			urls = hd lp :: urls;
 	}
 	return urls;
+}
+
+# what node i's filter needs fetched: another document's, or, a feImage,
+# its picture
+drawingurls(p: ref Pg, i: int): list of string
+{
+	urls: list of string;
+	st := p.computed.st[i];
+	if(st != nil && (st.filter != nil || st.behind != nil))
+		for(lf := layout->filterurls(st); lf != nil; lf = tl lf)
+			if(hd lf != nil && (hd lf)[0] != '#')
+				urls = cutfragment(hd lf).t0 :: urls;
+	if(i > 0 && i < p.doc.n && p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG && p.doc.nodes[i].name == "feImage" && (h := imagehref(p.doc, i)) != nil)
+		urls = h :: urls;
+	return urls;
+}
+
+# the picture a feImage names, but for an element of the document; ""
+imagehref(d: ref Doc, i: int): string
+{
+	h := d.attr(i, "href");
+	if(h == nil)
+		h = d.attr(i, "xlink:href");
+	if(h == nil || h[0] == '#')
+		return "";
+	return cutfragment(style->resolveurl(d.url, h)).t0;
 }
 
 # the background images of node i's ::first-letter, ::first-line and
@@ -3148,6 +3212,181 @@ elmasks(p: ref Pg, b: ref Box)
 			elmask(p, b, u, "mask");
 }
 
+# the SVG documents that hold the filters b's style names: another's as
+# it was fetched, or one of this document's <filter>s and what it refers to
+elfilters(p: ref Pg, b: ref Box)
+{
+	b.filters = nil;
+	filterback = b.st.behind != nil && b.st.filter == nil;
+	for(l := layout->filterurls(b.st); l != nil; l = tl l) {
+		u := hd l;
+		if(u == nil)
+			continue;
+		if(u[0] != '#') {
+			(at, nil) := cutfragment(u);
+			if((pic := picof(p, at)) != nil && pic.svg != nil)
+				b.filters = (u, pic.svg) :: b.filters;
+			continue;
+		}
+		n := elementid(p.doc, u[1:]);
+		if(n == 0 || p.doc.nodes[n].name != "filter" || p.doc.nodes[n].ns != Dom->SVG)
+			continue;
+		curpg = p;
+		b.filters = (u, array of byte ("<svg xmlns=\"http://www.w3.org/2000/svg\">" + svgdefs(p.doc, p.computed, "url(" + u + ")") + "</svg>")) :: b.filters;
+	}
+}
+
+filterback := 0;	# the filter is a backdrop's: in sRGB unless it says, as Blink has it (backdrop-filter-reference-filter)
+curpg: ref Pg;	# whose pictures a filter's feImages are
+
+# u without its fragment, and that; a url()'s modifiers (hasmods) stay
+# with what is fetched
+cutfragment(u: string): (string, string)
+{
+	for(i := 0; i < len u && u[i] != 1; i++)
+		if(u[i] == '#') {
+			for(j := i; j < len u && u[j] != 1; j++)
+				;
+			return (u[0:i] + u[j:], u[i+1:j]);
+		}
+	return (u, nil);
+}
+
+# a <filter>, or a primitive or a light in one, as xmlnode writes it: what
+# the page's styles give it, its colours made plain, what it inherits,
+# and feImage's picture in it
+filternode(d: ref Doc, cs: ref Style->Computed, n: int): string
+{
+	nd := d.nodes[n];
+	st: ref Style->St;
+	if(cs != nil && n < len cs.st)
+		st = cs.st[n];
+	s := "<" + nd.name;
+	at := nd.attrs;
+	if(st != nil)
+		for(l := st.svgp; l != nil; l = tl l)
+			at = hd l :: at;
+	if(nd.name == "filter") {
+		names := array[] of {"color-interpolation-filters", "font-size"};
+		for(i := 0; i < len names; i++)
+			for(q := nd.parent; q != 0 && d.attr(n, names[i]) == nil; q = d.nodes[q].parent)
+				if((v := d.attr(q, names[i])) != nil || q < len cs.st && cs.st[q] != nil && (v = svgprop(d, cs, q, names[i])) != nil) {
+					at = (names[i], v) :: at;
+					break;
+				}
+		if(filterback && d.attr(n, names[0]) == nil)
+			at = (names[0], "sRGB") :: at;
+	}
+	done: list of string;
+	for(; at != nil; at = tl at) {
+		(k, v) := hd at;
+		if(k == "style" || member(k, done))
+			continue;
+		done = k :: done;
+		case k {
+		"flood-color" or "lighting-color" =>
+			t := css->tokenize(attrvars(v, st));
+			if(index(lower(v), "currentcolor") >= 0)
+				s += " data-taint=\"1\"";
+			cur := 16rFF;
+			if(st != nil)
+				cur = st.color;
+			if(len t > 0 && (c := style->exactcolour(t[0], cur)) != nil) {
+				x := style->pixelcolour(c);
+				v = sys->sprint("#%.6x%.2x", x >> 8 & 16rFFFFFF, x & 255);
+			}
+		"href" or "xlink:href" =>
+			if(nd.name == "feImage" && len v > 0 && v[0] != '#' && curpg != nil) {
+				pic := picof(curpg, imagehref(d, n));
+				v = "";
+				if(pic != nil && pic.svg != nil)
+					v = "data:image/svg+xml;base64," + base64->enc(pic.svg);
+				else if(pic != nil && pic.data != nil)
+					v = canvasimage(pic.data, pic.ctype, pic.url, 0);
+				else if(pic != nil && pic.img != nil)
+					v = asdata(pic.img);
+			}
+		}
+		s += " " + k + "=\"" + xmlesc(attrvars(v, st)) + "\"";
+	}
+	if(nd.first == 0)
+		return s + "/>";
+	s += ">";
+	for(c := nd.first; c != 0; c = d.nodes[c].next)
+		if(d.nodes[c].kind == Dom->Element)
+			s += filternode(d, cs, c);
+	return s + "</" + nd.name + ">";
+}
+
+# a filter property as text, for a drawing: lengths in its own px
+filtertext(fl: array of Style->Filt, st: ref Style->St): string
+{
+	names := array[] of {"blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia"};
+	s := "";
+	z := dpr();
+	for(i := 0; i < len fl; i++) {
+		f := fl[i];
+		if(i > 0)
+			s += " ";
+		case f.op {
+		Style->Furl =>
+			(at, id) := cutfragment(f.u);
+			if(at != nil && id != nil)
+				s += "url(#" + extid(at, id) + ")";
+			else
+				s += "url(" + f.u + ")";
+		Style->Fshadow =>
+			c := f.color;
+			if(c == Style->Ccurrent)
+				c = st.color;
+			s += sys->sprint("drop-shadow(%gpx %gpx %gpx #%.6x%.2x)", f.x/z, f.y/z, f.v/z, c >> 8 & 16rFFFFFF, c & 255);
+		Style->Fblur =>
+			s += sys->sprint("blur(%gpx)", f.v/z);
+		Style->Fhuerotate =>
+			s += sys->sprint("hue-rotate(%gdeg)", f.v * 180.0 / Math->Pi);
+		* =>
+			s += names[f.op] + sys->sprint("(%g)", f.v);
+		}
+	}
+	return s;
+}
+
+# the filters of fl that are other documents', to copy into a drawing
+otherfilters(fl: array of Style->Filt): string
+{
+	r := "";
+	for(i := 0; i < len fl && curpg != nil; i++) {
+		if(fl[i].op != Style->Furl)
+			continue;
+		(at, id) := cutfragment(fl[i].u);
+		if(at == nil || id == nil || (pic := picof(curpg, at)) == nil || pic.svg == nil)
+			continue;
+		s := string pic.svg;
+		for(o := 0; (j := index(s[o:], "<filter")) >= 0; ) {
+			j += o;
+			e := index(s[j:], "</filter>");
+			g := index(s[j:], ">");
+			if(e < 0 || g < 0)
+				break;
+			e += j;
+			tag := s[j:j+g];
+			for(q := 0; q < 2; q++) {
+				a := " id=" + "\"'"[q:q+1] + id + "\"'"[q:q+1];
+				if((k := index(tag, a)) >= 0)
+					r += tag[0:k] + " id=\"" + extid(at, id) + "\"" + tag[k+len a:] + s[j+g:e] + "</filter>";
+			}
+			o = e + 9;
+		}
+	}
+	return r;
+}
+
+# the id another document's filter goes by in a drawing it is copied into
+extid(url, id: string): string
+{
+	return "_ext" + string idhash(url) + "_" + id;
+}
+
 elmask(p: ref Pg, b: ref Box, u, name: string)
 {
 	if(u == nil || u[0] != '#' || b.w <= 0 || b.h <= 0)
@@ -3181,6 +3420,10 @@ inlinesvg(p: ref Pg, b: ref Box)
 {
 	if(b.st != nil && (b.st.mask != nil || b.st.clip != nil))
 		elmasks(p, b);
+	if(b.st != nil && (b.st.filter != nil || b.st.behind != nil))
+		elfilters(p, b);
+	curpg = p;
+	filterback = 0;
 	if(b.kind == Layout->Kreplaced && b.url == nil && b.node != 0) {
 		nd := p.doc.nodes[b.node];
 		if(nd.ns == Dom->SVG && nd.name == "svg") {
@@ -3321,11 +3564,13 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 		css += ";fill:" + st.svgfill;
 	if(st.svgstroke != nil)
 		css += ";stroke:" + st.svgstroke;
+	if(st.visibility != Style->Vvisible)
+		css += ";visibility:hidden";
 	vb := 0;
 	for(a := d.nodes[n].attrs; a != nil; a = tl a) {
 		(k, v) := hd a;
 		case k {
-		"width" or "height" or "xmlns" or "transform" or "transform-origin" or "clip-path" =>
+		"width" or "height" or "xmlns" or "transform" or "transform-origin" or "clip-path" or "filter" =>
 			continue;	# (its own transform is its box's)
 		"style" =>
 			css += ";" + v;	# its own style attribute still has the last word
@@ -3339,7 +3584,7 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	}
 	for(pl := st.svgp; pl != nil; pl = tl pl)
 		css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
-	s += " style=\"" + xmlesc(css) + "\"";
+	s += " style=\"" + xmlesc(css + ";filter:none") + "\"";	# (its own filter is its box's)
 	if(!vb && ex == 0 && ey == 0) {
 		# without a viewBox the drawing keeps its own units
 		ow := d.attr(n, "width");
@@ -3690,6 +3935,15 @@ iddoc: ref Doc;
 idgen := -1;
 idtab: array of list of (string, int);
 
+# n was in the document, or never was: at the top of what it is in, an
+# element (a shadow tree's or a template's top is none)
+removed(d: ref Doc, n: int): int
+{
+	while(d.nodes[n].parent != 0)
+		n = d.nodes[n].parent;
+	return n != 1 && d.nodes[n].kind == Dom->Element;
+}
+
 elementid(d: ref Doc, id: string): int
 {
 	if(d != iddoc || d.gen != idgen || idtab == nil) {
@@ -3710,7 +3964,7 @@ elementid(d: ref Doc, id: string): int
 		idgen = d.gen;
 	}
 	for(l := idtab[idhash(id)]; l != nil; l = tl l)
-		if((hd l).t0 == id)
+		if((hd l).t0 == id && !removed(d, (hd l).t1))
 			return (hd l).t1;
 	return 0;
 }
@@ -3746,6 +4000,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			st = cs.st[n];
 		if(st != nil && pst != nil && st.display == Style->Dnone && nd.name != "style")
 			return "";	# not drawn (is-default-ns-003); its sheet is the drawing's
+		if(nd.name == "filter")
+			return filternode(d, cs, n);
 		css := "";
 		mx: array of real;	# its transform
 		if(st != nil && pst != nil) {
@@ -3804,7 +4060,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			s += " width=\"" + gw + "\"";
 		if(gh != nil)
 			s += " height=\"" + gh + "\"";
-		if((clipping(d, n) != nil || st != nil && pst != nil && (st.clip != nil || st.mask != nil)) && cs != nil && (bb := svgbbox(d, cs, n, 0)) != nil)
+		if((clipping(d, n) != nil || d.attr(n, "filter") != nil || st != nil && (st.filter != nil || pst != nil && (st.clip != nil || st.mask != nil))) && cs != nil && (bb := svgbbox(d, cs, n, 0)) != nil)
 			s += sys->sprint(" data-bbox=\"%g %g %g %g\"", bb[0], bb[1], bb[2], bb[3]);	# what the units of its clip path and mask are of
 		if(mx != nil)
 			s += sys->sprint(" transform=\"matrix(%g %g %g %g %g %g)\"", mx[0], mx[1], mx[2], mx[3], mx[4], mx[5]);
@@ -3824,6 +4080,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			if(st != nil && pst != nil) {
 				if((hd a).t0 == "transform" || (hd a).t0 == "transform-origin")
 					continue;	# in mx, if it is one
+				if((hd a).t0 == "filter" && st.filter != nil)
+					continue;
 				for(gl := st.svgp; gl != nil; gl = tl gl)
 					if((hd gl).t0 == (hd a).t0)
 						break;
@@ -3844,6 +4102,18 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 					rule = " clip-rule=\"evenodd\"";
 				def = "<clipPath id=\"" + id + "\"><path" + rule + " d=\"" + cd + "\"/></clipPath>";
 			}
+		if(st != nil && pst != nil && (st.visibility == Style->Vvisible) != (pst.visibility == Style->Vvisible))
+			if(st.visibility == Style->Vvisible)
+				css += ";visibility:visible";
+			else
+				css += ";visibility:hidden";
+		if(st != nil && pst != nil && st.filter != nil) {
+			css += ";filter:" + filtertext(st.filter, st);
+			def += otherfilters(st.filter);
+			for(fi := 0; fi < len st.filter; fi++)
+				if(st.filter[fi].op == Style->Fshadow && st.filter[fi].u != nil)
+					s += " data-taint=\"1\"";
+		}
 		if(css != nil)
 			s += " style=\"" + xmlesc(css[1:]) + "\"";
 		s = def + s;
@@ -4284,6 +4554,14 @@ fetch(url: string): (array of byte, string, string)
 
 fetchimage(url: string): (array of byte, string, string)
 {
+	if(prefix(url, "data:"))
+		for(i := len url - 1; i >= 0; i--)
+			if(url[i] == 1 && prefix(url[i:], "\u0001canvas=")) {
+				(d, c, e) := dataurl(url[5:i]);
+				if(e == nil)
+					d = canvasimages(url[i+8:], d);
+				return (d, c, e);
+			}
 	(scheme, nil) := splitscheme(url);
 	if(scheme != "http" && scheme != "https") {
 		(data, ctype, err, nil) := fetchfinal(nil, url, ACCEPTIMAGE);
@@ -4299,6 +4577,108 @@ fetchimage(url: string): (array of byte, string, string)
 	if(err == nil && data != nil && !nostore(header))
 		keepimage(url, data, ctype);
 	return (data, ctype, err);
+}
+
+# A canvas's drawing with the images its script drew put into it, which
+# it names by address: the page at from asks for them, as it does for
+# those it shows.  (An image that is a drawing itself is as a picture.)
+Maxcanvasimages: con 64;
+
+canvasimages(from: string, svg: array of byte): array of byte
+{
+	s := string svg;
+	r := "";
+	n := 0;
+	got: list of (string, string);
+	for(;;) {
+		i := index(s, "<image ");
+		if(i < 0)
+			break;
+		j := index(s[i:], "/>");
+		h := index(s[i:], " href=\"");
+		if(j < 0 || h < 0 || h > j)
+			break;
+		h += i + 7;
+		k := h;
+		while(k < len s && s[k] != '"')
+			k++;
+		u := unesc(s[h:k]);
+		raw := index(s[i:h], " data-raw=\"1\"") >= 0;
+		key := string raw + u;
+		v := "";
+		for(l := got; l != nil; l = tl l)
+			if((hd l).t0 == key)
+				v = (hd l).t1;
+		if(v == "" && n++ < Maxcanvasimages && mayload(from, u)) {
+			(data, ctype, err) := fetchimage(u);
+			if(err == nil)
+				v = canvasimage(data, ctype, u, raw);
+			got = (key, v) :: got;
+		}
+		r += s[0:h] + v;
+		s = s[k:];
+	}
+	if(r == "")
+		return svg;
+	return array of byte (r + s);
+}
+
+canvasimage(data: array of byte, ctype, url: string, raw: int): string
+{
+	if(!raw && exiforient(data) <= 1 && !issvg(data, ctype, url))
+		return "data:;base64," + base64->enc(data);
+	(img, stored) := decodeimage2(data, ctype, url);
+	if(raw && stored != nil)
+		img = stored;
+	if(img == nil)
+		return "";
+	return asdata(img);
+}
+
+# a picture as an image(6) file in a data: URL
+asdata(img: ref Image): string
+{
+	b := array[img.r.dy() * draw->bytesperline(img.r, img.depth)] of byte;
+	if(img.readpixels(img.r, b) < 0)
+		return "";
+	hdr := array of byte sys->sprint("%11s %11d %11d %11d %11d ", chantext(img), img.r.min.x, img.r.min.y, img.r.max.x, img.r.max.y);
+	f := array[len hdr + len b] of byte;
+	f[0:] = hdr;
+	f[len hdr:] = b;
+	return "data:;base64," + base64->enc(f);
+}
+
+chantext(img: ref Image): string
+{
+	c := img.chans;
+	return c.text();
+}
+
+unesc(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		if(s[i] == '&') {
+			t := s[i:];
+			if(prefix(t, "&amp;")) {
+				r[len r] = '&';
+				i += 4;
+				continue;
+			}
+			if(prefix(t, "&lt;")) {
+				r[len r] = '<';
+				i += 3;
+				continue;
+			}
+			if(prefix(t, "&quot;")) {
+				r[len r] = '"';
+				i += 5;
+				continue;
+			}
+		}
+		r[len r] = s[i];
+	}
+	return r;
 }
 
 # ---- images kept ----

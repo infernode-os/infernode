@@ -180,9 +180,6 @@ family(nm: string): int
 	return -1;
 }
 
-# Ahem, the test suites' font, as if installed
-AHEM: con "/fonts/ttf/ahem/Ahem.ttf";
-ahemloaded := 0;
 
 face(families: list of string, weight, italic: int, size: real): ref Typeface
 {
@@ -204,15 +201,6 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 	italic := style != 0;
 	if(size < 1.0)
 		size = 1.0;
-	if(!ahemloaded) {
-		for(l := families; l != nil; l = tl l)
-			if(hd l == "ahem") {
-				ahemloaded = 1;
-				if((d := readall(AHEM)) != nil)
-					addface("ahem", 400, 0, nil, d);
-				break;
-			}
-	}
 	# the first family this document has downloaded, then what stands
 	# in for the rest
 	for(l := families; l != nil; l = tl l) {
@@ -1961,7 +1949,6 @@ facesof(): list of ref OutlineFont->Face
 	fvalues = nil;
 	nopalettes();
 	partfeats = 0;
-	ahemloaded = 0;
 	fcache = nil;
 	spaceligs = nil;
 	# the typefaces made from them go too; the shipped ones stay
@@ -2000,7 +1987,7 @@ Set: adt {
 	made:	list of (string, string, array of ref Part, int);
 	vals:	list of (string, string, string, array of int);
 	pals:	list of (string, string, int, list of (int, int));
-	feats, ahem:	int;
+	feats:	int;
 	gone:	list of ref OutlineFont->Face;
 };
 sets: list of ref Set;
@@ -2018,17 +2005,17 @@ useset(id: int)
 	if(id == curset)
 		return;
 	r: list of ref Set;
-	n := ref Set(id, nil, nil, nil, nil, 0, 0, nil);
+	n := ref Set(id, nil, nil, nil, nil, 0, nil);
 	for(l := sets; l != nil; l = tl l)
 		if((hd l).id == id)
 			n = hd l;
 		else
 			r = hd l :: r;
-	sets = ref Set(curset, webfaces, partsmade, fvalues, pvalues, partfeats, ahemloaded, gone) :: r;
+	sets = ref Set(curset, webfaces, partsmade, fvalues, pvalues, partfeats, gone) :: r;
 	curset = id;
 	(webfaces, partsmade, fvalues) = (n.web, n.made, n.vals);
 	(pvalues, pmade) = (n.pals, nil);
-	(partfeats, ahemloaded, gone) = (n.feats, n.ahem, n.gone);
+	(partfeats, gone) = (n.feats, n.gone);
 }
 
 dropset(id: int)
@@ -2050,7 +2037,7 @@ orderfaces(keys: list of string)
 {
 	r: list of ref Web;
 	for(l := webfaces; l != nil; l = tl l)
-		if((hd l).key == nil)	# (no rule's: Ahem)
+		if((hd l).key == nil)	# (no rule's)
 			r = hd l :: r;
 	for(; keys != nil; keys = tl keys)
 		for(l = webfaces; l != nil; l = tl l)

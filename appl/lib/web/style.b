@@ -242,21 +242,38 @@ Styles.imports(s: self ref Styles, env: ref Env): list of string
 	urls: list of string;
 	for(l := s.sheets; l != nil; l = tl l) {
 		(sh, nil, base, nil) := hd l;
-		urls = importsof(sh.rules, base, env, urls);
+		urls = importsof(sh.rules, base, env, urls, 0);
 	}
 	return urls;
 }
 
-importsof(rs: array of ref Rule, base: string, env: ref Env, acc: list of string): list of string
+importsof(rs: array of ref Rule, base: string, env: ref Env, acc: list of string, depth: int): list of string
 {
+	if(depth > 8)
+		return acc;	# (sheets that import each other)
 	for(i := 0; i < len rs; i++)
 		pick r := rs[i] {
 		Import =>
 			u := resolveurl(base, r.url);
-			if(mediamatch(r.cond, env) && importsup(r.sup) && lookimport(u) == nil)
+			if(!mediamatch(r.cond, env) || !importsup(r.sup))
+				continue;
+			if((sh := lookimport(u)) == nil)
 				acc = u :: acc;
+			else
+				acc = importsof(sh.rules, u, env, acc, depth + 1);
 		}
 	return acc;
+}
+
+importof(rule: ref Rule, base: string, env: ref Env): (ref Sheet, string)
+{
+	pick r := rule {
+	Import =>
+		u := resolveurl(base, r.url);
+		if(mediamatch(r.cond, env) && importsup(r.sup))
+			return (lookimport(u), u);
+	}
+	return (nil, nil);
 }
 
 lookimport(u: string): ref Sheet
@@ -1252,7 +1269,7 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 				r = css->tokenize("transparent");
 			else
 				r = css->tokenize("currentcolor");
-		"transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" =>
+		"transform" or "rotate" or "scale" or "translate" or "clip-path" or "shape-outside" or "filter" or "backdrop-filter" =>
 			r = css->tokenize("none");
 		"column-rule-width" or "row-rule-width" =>
 			r = css->tokenize("medium");
@@ -1732,6 +1749,8 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 	(x, y) := (nows(a), nows(b));
 	r: array of ref Tok;
 	case pn {
+	"filter" or "backdrop-filter" =>
+		r = mixfilters(x, y, q);
 	"transform" =>
 		r = mixtransforms(x, y, q);
 	"rotate" =>
@@ -1829,6 +1848,100 @@ mixtransforms(a, b: array of ref Tok, q: real): array of ref Tok
 		s += " " + css->tostring(array[] of {t});
 	}
 	return trim(css->tokenize(s));
+}
+
+# Two filter lists (Filter Effects 1 �12.1): function by function while
+# they are of one kind, the shorter going on with ones that do nothing;
+# nil if they differ: one, then the other
+mixfilters(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	if(len a == 1 && a[0].kind == Kident)
+		a = nil;
+	if(len b == 1 && b[0].kind == Kident)
+		b = nil;
+	n := len a;
+	if(len b > n)
+		n = len b;
+	r := array[n] of ref Tok;
+	for(i := 0; i < n; i++) {
+		x, y: ref Tok;
+		if(i < len a)
+			x = a[i];
+		if(i < len b)
+			y = b[i];
+		if(x != nil && (x.kind != Kfunction || x.s == "url") || y != nil && (y.kind != Kfunction || y.s == "url") ||
+		   x != nil && y != nil && x.s != y.s)
+			return nil;
+		nm := "";
+		if(x != nil)
+			nm = x.s;
+		else
+			nm = y.s;
+		k := interpolate(filterargs(x, nm), filterargs(y, nm), q);
+		if(k == nil)
+			return nil;
+		for(j := 0; j < len k; j++)
+			if(k[j].kind == Knumber && (nm == "grayscale" || nm == "sepia" || nm == "invert" || nm == "opacity") && k[j].n > 1.0)
+				k[j] = num1(1.0);
+			else if(k[j].kind == Knumber && k[j].n < 0.0)
+				k[j] = num1(0.0);
+		r[i] = ref Tok(Kfunction, nm, 0.0, 0, k);
+	}
+	return r;
+}
+
+num1(v: real): ref Tok
+{
+	return ref Tok(Knumber, nil, v, 0, nil);
+}
+
+# a filter function's arguments, each there and in one form; for no
+# function, those that do nothing
+filterargs(t: ref Tok, nm: string): array of ref Tok
+{
+	k: array of ref Tok;
+	if(t != nil)
+		k = nows(t.kids);
+	case nm {
+	"blur" or "hue-rotate" =>
+		if(len k > 0)
+			return k;
+		u := "px";
+		if(nm == "hue-rotate")
+			u = "deg";
+		return array[] of {ref Tok(Kdimension, u, 0.0, 0, nil)};
+	"drop-shadow" =>
+		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+		c := ref Tok(Kident, "currentcolor", 0.0, 0, nil);
+		if(t == nil)
+			c = ref Tok(Kident, "transparent", 0.0, 0, nil);
+		l := array[3] of {* => zero};
+		n := 0;
+		for(i := 0; i < len k; i++)
+			if(k[i].kind == Kdimension || k[i].kind == Knumber || k[i].kind == Kfunction && ismathfn(k[i].s)) {
+				if(n < 3)
+					l[n++] = k[i];
+			} else
+				c = k[i];
+		return spaced(array[] of {l[0], l[1], l[2], c});
+	}
+	if(len k > 0) {
+		if(k[0].kind == Kpercent)
+			return array[] of {num1(k[0].n / 100.0)};
+		return k;
+	}
+	if(t != nil || nm == "brightness" || nm == "contrast" || nm == "saturate" || nm == "opacity")
+		return array[] of {num1(1.0)};
+	return array[] of {num1(0.0)};
+}
+
+ismathfn(s: string): int
+{
+	case s {
+	"calc" or "min" or "max" or "clamp" =>
+		return 1;
+	}
+	return 0;
 }
 
 # the function of t's kind that does nothing
@@ -2457,6 +2570,46 @@ cqone(m: ref M, n: int, name: string, q: array of ref Tok): int
 	return mediamatch(q, env);
 }
 
+# (docsib and sibnode: the element being cascaded)
+
+# what 100 of a container length unit are: the size of the nearest
+# container on that axis, else the viewport's (Conditional 5 §6)
+cqunit(u: string, ctx: ref Ctx): real
+{
+	(w, h) := (real ctx.env.width, real ctx.env.height);
+	if(docsib != nil && sibnode > 0) {
+		cqasked = 1;
+		(gw, gh) := (0, 0);
+		for(a := parentel(docsib, sibnode); a != 0 && !(gw && gh); a = parentel(docsib, a)) {
+			if(cqcomp == nil || a >= len cqcomp.st || (st := cqcomp.st[a]) == nil || st.cqtype == 0)
+				continue;
+			(cw, ch) := (-1, -1);
+			if(cqsizes != nil && a < len cqsizes)
+				(cw, ch) = cqsizes[a];
+			inh := st.wmode == WMhtb;	# its inline axis is the horizontal
+			if(!gw && (st.cqtype == 2 || inh)) {
+				gw = 1;
+				if(cw >= 0)
+					w = real cw;
+			}
+			if(!gh && (st.cqtype == 2 || !inh)) {
+				gh = 1;
+				if(ch >= 0)
+					h = real ch;
+			}
+		}
+	}
+	case u {
+	"cqw" =>	return w;
+	"cqh" =>	return h;
+	"cqmin" =>	return fmin(w, h);
+	"cqmax" =>	return fmax(w, h);
+	}
+	if((u == "cqi") == ((ctx.pct & 2) == 0))
+		return w;
+	return h;
+}
+
 hasstylefn(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++)
@@ -2541,10 +2694,16 @@ hasurl(v: array of ref Tok): int
 	for(i := 0; i < len v; i++) {
 		if(v[i].kind == Kurl || (v[i].kind == Kfunction && v[i].s == "url"))
 			return 1;
-		if(v[i].kids != nil && hasurl(v[i].kids))
+		if(v[i].kids != nil && (hasurl(v[i].kids) || v[i].kind == Kfunction && isimageset(v[i].s)))
 			return 1;
 	}
 	return 0;
+}
+
+isimageset(s: string): int
+{
+	s = lower(s);
+	return s == "image-set" || s == "-webkit-image-set";
 }
 
 fixurls(v: array of ref Tok, base: string): array of ref Tok
@@ -2564,8 +2723,14 @@ fixurls(v: array of ref Tok, base: string): array of ref Tok
 				u += m + "\u0001base=" + base;	# (the referrer: the sheet's URL)
 			t = ref Tok(Kurl, u, 0.0, 0, nil);
 		}
-		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, fixurls(t.kids, base));
+		else if(t.kids != nil) {
+			k := fixurls(t.kids, base);
+			if(t.kind == Kfunction && isimageset(t.s))
+				for(j := 0; j < len k; j++)	# its strings are URLs
+					if(k[j].kind == Kstring)
+						k[j] = ref Tok(Kurl, resolveurl(base, k[j].s), 0.0, 0, nil);
+			t = ref Tok(t.kind, t.s, t.n, t.flag, k);
+		}
 		r[i] = t;
 	}
 	return r;
@@ -4590,6 +4755,11 @@ supportsdecl(v: array of ref Tok): int
 
 resolveurl(base, rel: string): string
 {
+	for(q := 0; q < len rel; q++)
+		if(rel[q] == 1 && prefix(rel[q:], "\u0001canvas=")) {
+			rel = rel[0:q];	# (layout's mark on a canvas's bitmap: no page's to make)
+			break;
+		}
 	rel = urltrim(rel);
 	if(rel == nil || base == nil)
 		return rel;
@@ -5120,7 +5290,7 @@ St.new(): ref St
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
 		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
-		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil);
+		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -5162,6 +5332,7 @@ inherit(p: ref St): ref St
 	s.mathdepth = p.mathdepth;
 	s.mathcompact = p.mathcompact;
 	s.imgorient = p.imgorient;
+	s.imgrend = p.imgrend;
 	s.smallcaps = p.smallcaps;
 	s.lineheight = p.lineheight;
 	s.align = p.align;
@@ -5263,7 +5434,7 @@ isinherited(nm: string): int
 	"list-style-type" or "list-style-position" or "list-style-image" or "quotes" or
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "caret-shape" or "-webkit-text-fill-color" or "fill" or "stroke" or
-	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "block-ellipsis" or
+	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "image-rendering" or "block-ellipsis" or
 	"font-size-adjust" or "math-depth" or "math-style" =>
 		return 1;
 	}
@@ -6553,11 +6724,17 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	if((idx.keyframes != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"))) != nil) {
 		# animations: their values above every normal declaration
 		# and below the important ones (Cascade 5 �6.1)
+		ctxs := 0;
 		for(; am != nil; am = tl am) {
+			case (hd am).decl.name {
+			"opacity" or "filter" or "backdrop-filter" or "mix-blend-mode" or "clip-path" =>
+				ctxs = SCwillchange|SCroot;	# (in effect, as will-change says: Web Animations 1 �5.7)
+			}
 			mds = hd am :: mds;
 			nmd++;
 		}
 		st = cascade(sortmd(mds, nmd), parent, ctx);
+		st.ctx |= ctxs;
 	}
 	if(animgiven && (tr := transdecls(smd, st, d, n)) != nil) {
 		for(; tr != nil; tr = tl tr) {
@@ -6826,7 +7003,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
-			"start" or "reversed" or "transform" or "transform-origin" or "clip-path" =>
+			"start" or "reversed" or "transform" or "transform-origin" or "clip-path" or "filter" =>
 				k += "|" + (hd l).t0 + "=" + (hd l).t1;
 			* =>
 				if(attrfns && attrnamed((hd l).t0))
@@ -8557,6 +8734,14 @@ svghints(d: ref Doc, n: int): string
 		s += "transform:" + t + ";";
 	if((v = d.attr(n, "clip-path")) != nil && index(v, ";", 0) < 0)
 		s += "clip-path:" + v + ";";
+	if((v = d.attr(n, "filter")) != nil) {
+		ft := css->tokenize(v);
+		for(i := 0; i < len ft; i++)
+			if(ft[i].kind == Css->Ksemicolon)
+				break;
+		if(i == len ft)
+			s += "filter:" + css->tostring(fixurls(ft, d.url)) + ";";
+	}
 	if((v = d.attr(n, "transform-origin")) != nil) {
 		(nil, l) := sys->tokenize(v, " \t\r\n");
 		o := "";
@@ -8598,7 +8783,7 @@ shapeof(x: array of ref Tok, ctx: ref Ctx, out: int): ref Bshape
 		}
 		if(sh != nil)
 			return nil;
-		if(t.kind == Kurl || t.kind == Kfunction && t.s == "url" || t.kind == Kfunction && out == 1 && (suffix(t.s, "gradient") || t.s == "image-set" || t.s == "image")) {
+		if(t.kind == Kurl || t.kind == Kfunction && t.s == "url" || t.kind == Kfunction && out == 1 && imagetok(t)) {
 			if(len x != 1 && out)
 				return nil;
 			sh = ref Bshape(SHurl, SBnone, nil, nil, nil, ~0, nil, nil, t);
@@ -9211,14 +9396,16 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 		if((u[len u - 1] == 'i') == ((ctx.pct & 2) == 0))
 			return (1, n*real ctx.env.width/100.0);
 		return (1, n*real ctx.env.height/100.0);
-	"vw" or "svw" or "lvw" or "dvw" or "cqw" or "cqi" => return (1, n*real ctx.env.width/100.0);
-	"vh" or "svh" or "lvh" or "dvh" or "cqh" or "cqb" => return (1, n*real ctx.env.height/100.0);
-	"vmin" or "svmin" or "lvmin" or "dvmin" or "cqmin" =>
+	"cqw" or "cqh" or "cqi" or "cqb" or "cqmin" or "cqmax" =>
+		return (1, n*cqunit(u, ctx)/100.0);
+	"vw" or "svw" or "lvw" or "dvw" => return (1, n*real ctx.env.width/100.0);
+	"vh" or "svh" or "lvh" or "dvh" => return (1, n*real ctx.env.height/100.0);
+	"vmin" or "svmin" or "lvmin" or "dvmin" =>
 		m := ctx.env.width;
 		if(ctx.env.height < m)
 			m = ctx.env.height;
 		return (1, n*real m/100.0);
-	"vmax" or "svmax" or "lvmax" or "dvmax" or "cqmax" =>
+	"vmax" or "svmax" or "lvmax" or "dvmax" =>
 		m := ctx.env.width;
 		if(ctx.env.height > m)
 			m = ctx.env.height;
@@ -9589,16 +9776,34 @@ angle(v: array of ref Tok, nil: ref Ctx): (int, real)
 
 # a filter's functions (Filter Effects 1 §5); nil if it is not one.
 # drop-shadow() and url() are not drawn: such a filter is none
+nlengths(v: array of ref Tok, ctx: ref Ctx): int
+{
+	n := 0;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kws) {
+			(ok, nil) := length(v[i:i+1], ctx);
+			n += ok;
+		}
+	return n;
+}
+
 filters(v: array of ref Tok, ctx: ref Ctx): array of Filt
 {
 	x := nows(v);
 	fl := array[len x] of Filt;
 	for(i := 0; i < len x; i++) {
 		t := x[i];
+		if(t.kind == Kurl || t.kind == Kfunction && t.s == "url" && len t.kids > 0) {
+			u := t.s;
+			if(t.kind == Kfunction)
+				u = trim(t.kids)[0].s;
+			fl[i] = Filt(Furl, 0.0, 0.0, 0.0, 0, u);
+			continue;
+		}
 		if(t.kind != Kfunction)
 			return nil;
 		args := trim(t.kids);
-		f := Filt(0, 1.0);
+		f := Filt(0, 1.0, 0.0, 0.0, 0, nil);
 		case t.s {
 		"blur" =>
 			f.op = Fblur;
@@ -9628,8 +9833,9 @@ filters(v: array of ref Tok, ctx: ref Ctx): array of Filt
 			"saturate" => f.op = Fsaturate;
 			"sepia" => f.op = Fsepia;
 			}
-			if(len args == 1 && args[0].kind == Knumber && args[0].n >= 0.0)
-				f.v = args[0].n;
+			(nok, nv) := number(args, ctx);
+			if(nok && nv >= 0.0)
+				f.v = nv;
 			else if(len args == 1 && args[0].kind == Kpercent && args[0].n >= 0.0)
 				f.v = args[0].n / 100.0;
 			else if(len args != 0)
@@ -9638,7 +9844,14 @@ filters(v: array of ref Tok, ctx: ref Ctx): array of Filt
 				if(f.v > 1.0)
 					f.v = 1.0;	# clamped (Filter Effects 1 §13.1)
 		"drop-shadow" =>
-			return nil;
+			if(len splitcommas(args) != 1)
+				return nil;
+			sl := shadows(args, ctx);
+			if(sl == nil || len sl != 1 || sl[0].inset || nlengths(args, ctx) > 3)
+				return nil;
+			f = Filt(Fshadow, sl[0].blur, sl[0].x, sl[0].y, sl[0].color, nil);
+			if(sl[0].color == Ccurrent || index(lower(css->tostring(args)), "currentcolor", 0) >= 0)
+				f.u = "currentcolor";
 		* =>
 			return nil;
 		}
@@ -10299,7 +10512,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 		Kident =>
 			if(lower(x.s) != "none")
 				return (0, nil, alpha);
-			c = (Knumber, 0.0);
+			c = (Kident, 0.0);
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
 			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
@@ -10420,8 +10633,10 @@ colorfn(t: ref Tok): (int, int)
 		# white or black, whichever contrasts more with the colour
 		# (Color 5 §8; WCAG 2's relative luminance, white on a tie)
 		(ok, c) := color(t.kids);
-		if(!ok || c == Ccurrent)
+		if(!ok)
 			return (0, 0);
+		if(c == Ccurrent)
+			c = mixcur;
 		l := 0.2126*lumch((c >> 24) & 255) + 0.7152*lumch((c >> 16) & 255) + 0.0722*lumch((c >> 8) & 255);
 		if(1.05 / (l + 0.05) >= (l + 0.05) / 0.05)
 			return (1, int 16rFFFFFFFF);
@@ -10990,20 +11205,21 @@ topixel(r, g, b: real, al: int): int
 # color-mix(in <space>, c1 [p1], c2 [p2]): mixed in sRGB whatever the space
 colormix(t: ref Tok): (int, int)
 {
-	(ok, ch) := colormixr(t);
+	(ok, m) := colormixr(t);
 	if(!ok)
 		return (0, 0);
-	mix := 0;
-	for(i := 0; i < 4; i++)
-		mix |= clamp(round(ch[i])) << (24 - 8*i);
-	return (1, mix);
+	return (1, pixelcolour(m));
 }
 
-# the mix's channels unrounded (a, r, g, b in 0..255), so that a mix
-# within a mix loses nothing to rounding
-colormixr(t: ref Tok): (int, array of real)
+# the mix unrounded, so that a mix within a mix loses nothing to it
+colormixr(t: ref Tok): (int, ref Pcol)
 {
 	args := splitcommas(t.kids);
+	if(len args == 2) {
+		# with no space, in oklab (Color 5 §3)
+		oklab := array[] of {ref Tok(Kident, "in", 0.0, 0, nil), ref Tok(Kident, "oklab", 0.0, 0, nil)};
+		args = oklab :: args;
+	}
 	if(len args != 3)
 		return (0, nil);
 	# in <space> [<method> hue]
@@ -11037,28 +11253,10 @@ colormixr(t: ref Tok): (int, array of real)
 	if(tot <= 0.0)
 		return (0, nil);
 	w := p1/tot;
-	ch := array[4] of real;
-	if(sp == CSsrgb) {
-		# premultiplied by alpha (Color 4 §12.3; background-color-animation-half-opaque)
-		ch[3] = c1[3]*w + c2[3]*(1.0-w);
-		for(i := 0; i < 3; i++)
-			if(ch[3] > 0.0)
-				ch[i] = (c1[i]*c1[3]*w + c2[i]*c2[3]*(1.0-w)) / ch[3];
-			else
-				ch[i] = c1[i]*w + c2[i]*(1.0-w);
-	} else {
-		(i1, i2) := (0, 0);
-		for(i := 0; i < 4; i++) {
-			i1 |= clamp(round(c1[i])) << (24 - 8*i);
-			i2 |= clamp(round(c2[i])) << (24 - 8*i);
-		}
-		m := spacemix(i1, i2, 1.0 - w, sp, hue);
-		for(i = 0; i < 4; i++)
-			ch[i] = real ((m >> (24 - 8*i)) & 255);
-	}
-	if(tot < 100.0)
-		ch[3] *= tot / 100.0;	# percentages short of 100% leave it that much more transparent
-	return (1, ch);
+	m := mixcolours(convcolour(c1, sp), convcolour(c2, sp), 1.0 - w, hue);
+	if(tot < 100.0 && m.c[3] != Missing)
+		m.c[3] *= tot / 100.0;	# percentages short of 100% leave it that much more transparent
+	return (1, m);
 }
 
 # whether t is a percentage, or calc() of percentages, and which: below 0
@@ -11078,7 +11276,7 @@ mixpct(t: ref Tok): (int, real)
 	return (0, -1.0);
 }
 
-mixarg(v: array of ref Tok): (int, array of real, real)
+mixarg(v: array of ref Tok): (int, ref Pcol, real)
 {
 	v = nows(v);
 	p := -1.0;
@@ -11094,17 +11292,9 @@ mixarg(v: array of ref Tok): (int, array of real, real)
 				cv = v[1:];
 		}
 	}
-	if(len cv == 1 && cv[0].kind == Kfunction && lower(cv[0].s) == "color-mix") {
-		(ok, ch) := colormixr(cv[0]);
-		return (ok, ch, p);
-	}
-	(ok, c) := color(cv);
-	if(ok && c == Ccurrent)
-		c = mixcur;
-	ch := array[4] of real;
-	for(i := 0; i < 4; i++)
-		ch[i] = real ((c >> (24 - 8*i)) & 255);
-	return (ok, ch, p);
+	if(len cv != 1 || (c := exactcolour(cv[0], mixcur)) == nil)
+		return (0, nil, p);
+	return (1, c, p);
 }
 
 # ---- shorthands ----
@@ -11692,6 +11882,8 @@ alias(nm: string): string
 	"-webkit-perspective" => return "perspective";
 	"-webkit-perspective-origin" => return "perspective-origin";
 	"-webkit-clip-path" => return "clip-path";
+	"-webkit-filter" => return "filter";
+	"-webkit-backdrop-filter" => return "backdrop-filter";
 	"-webkit-shape-outside" => return "shape-outside";
 	"-webkit-mask" => return "mask";
 	"-webkit-mask-image" => return "mask-image";
@@ -11862,7 +12054,7 @@ allprops := array[] of {
 	"border-left-style", "border-top-color", "border-right-color", "border-bottom-color",
 	"border-left-color", "top", "right", "bottom", "left", "z-index", "overflow-x",
 	"overflow-y", "visibility", "opacity", "transform", "transform-origin", "translate", "rotate", "scale", "transform-box", "transform-style", "backface-visibility", "perspective", "perspective-origin", "color", "background-color", "background-image",
-	"mask-image", "mask-type", "object-fit", "object-position", "filter", "isolation", "mix-blend-mode", "clip-path", "shape-outside", "shape-margin", "shape-image-threshold", "will-change", "container-type", "container-name",
+	"mask-image", "mask-type", "object-view-box", "object-fit", "object-position", "filter", "backdrop-filter", "isolation", "mix-blend-mode", "clip-path", "shape-outside", "shape-margin", "shape-image-threshold", "will-change", "container-type", "container-name",
 	"font-family", "font-size", "font-weight", "font-style", "line-height", "text-align",
 	"text-indent", "text-transform", "white-space", "text-decoration-line", "vertical-align",
 	"letter-spacing", "word-spacing", "font-variant", "text-decoration-style", "text-decoration-color",
@@ -12749,7 +12941,7 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 		boxes: list of ref Tok;
 		for(k := 0; k < len x; k++) {
 			t := x[k];
-			if(t.kind == Kurl || (t.kind == Kfunction && (t.s == "url" || suffix(t.s, "gradient") || t.s == "image" || t.s == "image-set" || t.s == "-webkit-image-set"))) {
+			if(imagetok(t)) {
 				limg = t :: limg;
 				continue;
 			}
@@ -13146,6 +13338,14 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	mixcur = st.color;
 	if(nm == "color" && parent != nil)
 		mixcur = parent.color;
+	case nm {
+	"content" or "list-style-image" or "list-style" or "border-image" or "border-image-source" or
+	"background-image" or "background" or "mask" or "mask-image" or "mask-border" or "mask-border-source" or "shape-outside" =>
+		(ok, x) := pickimages(v, ctx);
+		if(!ok)
+			return 0;
+		v = x;
+	}
 	id := ident(v);
 	case nm {
 	"display" =>
@@ -13941,6 +14141,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(fl == nil)
 			return 0;
 		st.filter = fl;
+	"backdrop-filter" =>
+		if(id == "none") {
+			st.behind = nil;
+			return 1;
+		}
+		bfl := filters(v, ctx);
+		if(bfl == nil)
+			return 0;
+		st.behind = bfl;
 	"isolation" =>
 		case id {
 		"isolate" => st.ctx |= SCisolate;
@@ -14049,13 +14258,22 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.shapethresh = f;
 	"will-change" =>
 		# a property that would make a stacking context does (Will Change 1 §3)
-		st.ctx &= ~SCwillchange;
+		st.ctx &= ~(SCwillchange|SCroot|SCcb);
 		for(k := 0; k < len v; k++)
-			if(v[k].kind == Css->Kident)
+			if(v[k].kind == Css->Kident) {
 				case lower(v[k].s) {
-				"opacity" or "transform" or "translate" or "rotate" or "scale" or "perspective" or "transform-style" or "filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "z-index" =>
+				"opacity" or "filter" or "backdrop-filter" or "mix-blend-mode" or "clip-path" or "mask" or "mask-image" or "mask-border" =>
+					st.ctx |= SCroot|SCwillchange;
+				}
+				case lower(v[k].s) {
+				"transform" or "translate" or "rotate" or "scale" or "perspective" or "filter" or "backdrop-filter" =>
+					st.ctx |= SCcb;
+				}
+				case lower(v[k].s) {
+				"opacity" or "transform" or "translate" or "rotate" or "scale" or "perspective" or "transform-style" or "filter" or "backdrop-filter" or "isolation" or "mix-blend-mode" or "clip-path" or "mask" or "z-index" =>
 					st.ctx |= SCwillchange;
 				}
+			}
 	"transform" =>
 		if(id == "none") {
 			st.tform &= ~TBset;
@@ -14181,7 +14399,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.perspy = oy;
 	"stroke-width" or "stroke-linecap" or "stroke-linejoin" or "stroke-miterlimit" or "stroke-dasharray" or "stroke-dashoffset" or
 	"stroke-opacity" or "fill-opacity" or "fill-rule" or "clip-rule" or "stop-color" or "stop-opacity" or "text-anchor" or
-	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "mask-type" =>
+	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "mask-type" or
+	"flood-color" or "lighting-color" or "flood-opacity" or "color-interpolation-filters" =>
 		# for inline svg, as readsvg reads it
 		x := nows(v);
 		if(len x == 0)
@@ -14195,7 +14414,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			pv = "currentcolor";
 			if(c != Ccurrent)
 				pv = svgcolor(c);
-		"stroke-linecap" or "stroke-linejoin" or "fill-rule" or "clip-rule" or "text-anchor" or "mask-type" =>
+		"flood-color" or "lighting-color" =>
+			(ok, c) := color(v);
+			if(!ok)
+				return 0;
+			pv = css->tostring(v);	# (page.b makes a colour of it: what is made from currentcolor differs)
+		"stroke-linecap" or "stroke-linejoin" or "fill-rule" or "clip-rule" or "text-anchor" or "mask-type" or "color-interpolation-filters" =>
 			if(id == nil || len x != 1)
 				return 0;
 			pv = id;
@@ -15607,6 +15831,23 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok)
 			return 0;
 		st.colwidth = l;
+	"object-view-box" =>
+		if(id == "none") {
+			st.viewbox = nil;
+			return 1;
+		}
+		x := nows(v);
+		if(len x != 1 || x[0].kind != Kfunction)
+			return 0;
+		case lower(x[0].s) {
+		"inset" or "rect" or "xywh" =>
+			sh := basicshape(lower(x[0].s), x[0].kids, ctx);
+			if(sh == nil)
+				return 0;
+			st.viewbox = sh;
+		* =>
+			return 0;
+		}
 	"object-fit" =>
 		case id {
 		"fill" => st.objectfit = 0;
@@ -15614,6 +15855,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"cover" => st.objectfit = 2;
 		"none" => st.objectfit = 3;
 		"scale-down" => st.objectfit = 4;
+		* => return 0;
+		}
+	"image-rendering" =>
+		case id {
+		"auto" or "smooth" or "high-quality" or "optimizequality" or "optimizespeed" => st.imgrend = 0;
+		"pixelated" => st.imgrend = 1;
+		"crisp-edges" or "-webkit-optimize-contrast" => st.imgrend = 2;
 		* => return 0;
 		}
 	"image-orientation" =>
@@ -16010,7 +16258,13 @@ lentoks(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 			e := calcexpr(t, ctx);
 			if(e != nil) {
 				(lin, p, pc) := fold(e);
-				if(lin && pc == 0.0)
+				if(p != p)
+					p = 0.0;	# (0 times infinity)
+				if(pc != pc)
+					pc = 0.0;
+				if(lin && pc == 0.0 && haspct(t.kids))
+					t = ref Tok(Kpercent, nil, 0.0, 0, nil);
+				else if(lin && pc == 0.0)
 					t = ref Tok(Kdimension, "px", p, 0, nil);
 				else if(lin && p == 0.0)
 					t = ref Tok(Kpercent, nil, pc, 0, nil);
@@ -16133,6 +16387,98 @@ resnums(v: array of ref Tok): array of ref Tok
 	return r;
 }
 
+# v with the image each image-set() and light-dark() of images in it comes
+# to, (0, nil) when one is not right; "none" where there is none to show
+pickimages(v: array of ref Tok, ctx: ref Ctx): (int, array of ref Tok)
+{
+	r := v;
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind != Kfunction)
+			continue;
+		t := v[i];
+		case lower(t.s) {
+		"image-set" or "-webkit-image-set" =>
+			(ok, im) := imageset(t, ctx);
+			if(!ok)
+				return (0, nil);
+			t = im;
+			if(t == nil)
+				t = ref Tok(Kurl, "data:,", 0.0, 0, nil);	# an image that is none
+		"light-dark" =>
+			args := splitcommas(t.kids);
+			if(len args != 2)
+				continue;
+			(l, d) := (nows(hd args), nows(hd tl args));
+			if(len l != 1 || len d != 1 || !imagetok(l[0]) && !imagetok(d[0]))
+				continue;	# (of colours)
+			if(!imagetok(l[0]) && ident(l) != "none" || !imagetok(d[0]) && ident(d) != "none")
+				return (0, nil);
+			dark := schemedark;
+			if(dark < 0 && lastenv != nil)
+				dark = lastenv.dark;
+			if(dark > 0)
+				l = d;
+			(ok, x) := pickimages(l, ctx);
+			if(!ok)
+				return (0, nil);
+			t = x[0];
+		* =>
+			if(!haslightdark(t.kids))
+				continue;
+			t = ref Tok(t.kind, t.s, t.n, t.flag, schemecolours(t.kids));	# a gradient's colours
+		}
+		if(r == v) {
+			r = array[len v] of ref Tok;
+			r[0:] = v;
+		}
+		r[i] = t;
+	}
+	return (1, r);
+}
+
+haslightdark(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && lower(v[i].s) == "light-dark" || v[i].kids != nil && haslightdark(v[i].kids))
+			return 1;
+	return 0;
+}
+
+# v with each light-dark() the colour it is for the element's scheme
+schemecolours(v: array of ref Tok): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		r[i] = t;
+		if(t.kids == nil)
+			continue;
+		k := schemecolours(t.kids);
+		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, k);
+		if(t.kind == Kfunction && lower(t.s) == "light-dark") {
+			args := splitcommas(k);
+			dark := schemedark;
+			if(dark < 0 && lastenv != nil)
+				dark = lastenv.dark;
+			if(len args == 2 && dark > 0)
+				args = tl args;
+			if(args != nil && len (x := nows(hd args)) == 1)
+				r[i] = x[0];
+		}
+	}
+	return r;
+}
+
+imagetok(t: ref Tok): int
+{
+	if(t.kind == Kurl)
+		return 1;
+	if(t.kind != Kfunction)
+		return 0;
+	nm := lower(t.s);
+	return nm == "url" || nm == "image" || nm == "image-set" || nm == "-webkit-image-set" || nm == "cross-fade" || nm == "-webkit-cross-fade" || suffix(nm, "gradient");
+}
+
 imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 {
 	best: ref Tok;
@@ -16165,7 +16511,7 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 				(lin, v, nil) := fold(e);
 				if(!lin)
 					return (0, nil);
-				res = v;
+				res = fmax(v, 0.0);	# (clamped to its range)
 			} else if(x.kind == Kdimension) {
 				case lower(x.s) {
 				"x" or "dppx" => res = x.n;
@@ -16184,8 +16530,10 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 			} else
 				return (0, nil);
 		}
-		if(!ok || res <= 0.0)
-			continue;	# (no image is drawn at no resolution, or less)
+		if(res < 0.0)
+			return (0, nil);	# (image-set-negative-resolution-rendering)
+		if(!ok || res == 0.0)
+			continue;	# (no image is drawn at no resolution)
 		if(best == nil || bestres < 1.0 && res > bestres || bestres > 1.0 && res >= 1.0 && res < bestres)
 			(best, bestres) = (im, res);
 	}
@@ -16660,6 +17008,7 @@ copyprop(d, s: ref St, nm: string)
 	"visibility" => d.visibility = s.visibility;
 	"opacity" => d.opacity = s.opacity;
 	"filter" => d.filter = s.filter;
+	"backdrop-filter" => d.behind = s.behind;
 	"isolation" => d.ctx = d.ctx & ~SCisolate | s.ctx & SCisolate;
 	"mix-blend-mode" => d.ctx = d.ctx & ~SCblend | s.ctx & SCblend; d.blend = s.blend;
 	"clip-path" =>
@@ -16671,7 +17020,7 @@ copyprop(d, s: ref St, nm: string)
 	"shape-image-threshold" => d.shapethresh = s.shapethresh;
 	"container-type" => d.cqtype = s.cqtype;
 	"container-name" => d.cqnames = s.cqnames;
-	"will-change" => d.ctx = d.ctx & ~SCwillchange | s.ctx & SCwillchange;
+	"will-change" => d.ctx = d.ctx & ~(SCwillchange|SCroot|SCcb) | s.ctx & (SCwillchange|SCroot|SCcb);
 	"transform" =>
 		d.tfown = s.tfown;
 		d.tform = d.tform & ~TBset | s.tform & TBset;
@@ -16880,8 +17229,10 @@ copyprop(d, s: ref St, nm: string)
 	"row-rule-inset-cap-start" or "row-rule-inset-cap-end" or "row-rule-inset-junction-start" or "row-rule-inset-junction-end" =>
 		copyrule(d, s, nm);
 	"rule-overlap" => d.ruleover = s.ruleover;
+	"object-view-box" => d.viewbox = s.viewbox;
 	"object-fit" => d.objectfit = s.objectfit;
 	"image-orientation" => d.imgorient = s.imgorient;
+	"image-rendering" => d.imgrend = s.imgrend;
 	"object-position" =>
 		d.objx = s.objx;
 		d.objy = s.objy;
@@ -17346,7 +17697,11 @@ mixspace(name: string): int
 	"hwb" => return CShwb;
 	"xyz" or "xyz-d65" => return CSxyz;
 	"xyz-d50" => return CSxyzd50;
-	"display-p3" or "a98-rgb" or "prophoto-rgb" or "rec2020" => return CSsrgb;	# (mixed as sRGB)
+	"display-p3" => return CSp3;
+	"display-p3-linear" => return CSp3linear;
+	"a98-rgb" => return CSa98;
+	"prophoto-rgb" => return CSprophoto;
+	"rec2020" => return CSrec2020;
 	}
 	return -1;
 }
@@ -17367,66 +17722,320 @@ polar(sp: int): int
 	return sp == CSoklch || sp == CSlch || sp == CShsl || sp == CShwb;
 }
 
-# Two colours (0xRRGGBBAA) mixed f of the way in a colour space, their
-# alphas premultiplied into the components that are not a hue, the hue
-# going round as asked (Color 4 §12.3, §12.4)
-spacemix(a, b: int, f: real, sp, hue: int): int
+NOHUE: con Missing;	# a hue that is missing (powerless)
+
+pcolint(c: int): ref Pcol
 {
-	(a1, a2, a3, aa) := tospace(a, sp);
-	(b1, b2, b3, ba) := tospace(b, sp);
-	hi := -1;	# which component is a hue
+	r := array[4] of real;
+	for(i := 0; i < 4; i++)
+		r[i] = real ((c >> (24 - 8*i)) & 255) / 255.0;
+	return ref Pcol(CSsrgb, r, 1);
+}
+
+# a channel of channels()'s, full what 100% of it is, or Missing
+chexact(c: (int, real), full: real): real
+{
+	if(c.t0 == Kident)
+		return Missing;
+	return chval(c, full);
+}
+
+# the colour t is as it was written (Color 4 §4.4, §12)
+exactcolour(t: ref Tok, cur: int): ref Pcol
+{
+	(ok, c) := colorin(array[] of {t}, cur);
+	if(!ok)
+		return nil;
+	if(c == Ccurrent)
+		c = cur;
+	if(t.kind != Kfunction || (k := nows(t.kids)) == nil)
+		return pcolint(c);
+	if(k[0].kind == Kident && lower(k[0].s) == "from")
+		return pcolint(c);
+	nm := lower(t.s);
+	space := CSsrgb;
+	full := array[] of {1.0, 1.0, 1.0};
+	case nm {
+	"color-mix" =>
+		m := mixcur;
+		mixcur = cur;
+		(nil, p) := colormixr(t);
+		mixcur = m;
+		return p;
+	"rgb" or "rgba" =>
+		full = array[] of {255.0, 255.0, 255.0};
+	"hsl" or "hsla" =>
+		space = CShsl;
+		full = array[] of {360.0, 100.0, 100.0};
+	"hwb" =>
+		space = CShwb;
+		full = array[] of {360.0, 100.0, 100.0};
+	"lab" =>
+		space = CSlab;
+		full = array[] of {100.0, 125.0, 125.0};
+	"lch" =>
+		space = CSlch;
+		full = array[] of {100.0, 150.0, 360.0};
+	"oklab" =>
+		space = CSoklab;
+		full = array[] of {1.0, 0.4, 0.4};
+	"oklch" =>
+		space = CSoklch;
+		full = array[] of {1.0, 0.4, 360.0};
+	"color" =>
+		if((space = mixspace(lower(k[0].s))) < 0)
+			return pcolint(c);
+		k = k[1:];
+	* =>
+		return pcolint(c);
+	}
+	(cok, ch, al) := channels(ref Tok(Kfunction, nm, 0.0, 0, k));
+	if(!cok)
+		return pcolint(c);
+	r := array[4] of real;
+	none := 0;
+	for(i := 0; i < 3; i++) {
+		r[i] = chexact(ch[i], full[i]);
+		if(r[i] == Missing)
+			none = 1;
+	}
+	r[3] = chexact(al, 1.0);
+	if(r[3] == Missing)
+		none = 1;
+	else
+		r[3] = clip01(r[3]);
+	case nm {
+	"rgb" or "rgba" =>
+		if(!none)
+			return pcolint(c);	# (clipped and rounded, as it is painted)
+		for(i = 0; i < 3; i++)
+			if(r[i] != Missing)
+				r[i] = clip01(r[i] / 255.0);
+	"hsl" or "hsla" or "hwb" =>
+		for(i = 1; i < 3; i++)
+			if(r[i] != Missing)
+				r[i] /= 100.0;
+	"lab" or "lch" =>
+		if(r[0] != Missing)
+			r[0] = clampl(r[0], 100.0);
+	"oklab" or "oklch" =>
+		if(r[0] != Missing)
+			r[0] = clampl(r[0], 1.0);
+	}
+	if((space == CSlch || space == CSoklch) && r[1] != Missing && r[1] < 0.0)
+		r[1] = 0.0;
+	return ref Pcol(space, r, !none && (space == CShsl || space == CShwb));
+}
+
+spacename(sp: int): string
+{
 	case sp {
+	CSsrgb =>	return "srgb";
+	CSsrgblinear =>	return "srgb-linear";
+	CSxyzd50 =>	return "xyz-d50";
+	CSp3 =>	return "display-p3";
+	CSp3linear =>	return "display-p3-linear";
+	CSa98 =>	return "a98-rgb";
+	CSprophoto =>	return "prophoto-rgb";
+	CSrec2020 =>	return "rec2020";
+	}
+	return "xyz";
+}
+
+# what a component is, for a missing one to stay missing in another
+# space that has its like (Color 4 §12.2); 0 for none
+analogue(sp, i: int): int
+{
+	case sp {
+	CSlab or CSoklab =>	return 4 + i * 3;	# lightness 4, a 7, b 10
+	CSlch or CSoklch =>	return 4 + i;	# lightness 4, colourfulness 5, hue 6
+	CShsl =>	return 6 - i;	# hue 6, colourfulness 5, lightness 4
+	CShwb =>	return 6 * (i == 0);
+	}
+	return i + 1;	# red (x) 1, green (y) 2, blue (z) 3
+}
+
+# p in another space, unclipped
+convcolour(p: ref Pcol, sp: int): ref Pcol
+{
+	c := array[4] of real;
+	c[0:] = p.c;
+	if(p.space == sp)
+		return ref Pcol(sp, c, p.legacy);
+	for(i := 0; i < 3; i++)
+		if(c[i] == Missing)
+			c[i] = 0.0;
+	c3 := c[3];
+	# to linear sRGB, and from there
+	(r, g, b) := linof(c, p.space);
+	(c[0], c[1], c[2]) = linto(r, g, b, sp);
+	c[3] = c3;
+	for(i = 0; i < 3; i++)
+		if(p.c[i] == Missing)
+			for(j := 0; j < 3; j++)
+				if(analogue(sp, j) == analogue(p.space, i))
+					c[j] = Missing;
+	return ref Pcol(sp, c, 0);
+}
+
+# Two colours of one space mixed f of the way: what one has not is the
+# other's, their alphas premultiplied into the components that are not a
+# hue, the hue going round as asked (Color 4 §12.3, §12.4)
+mixcolours(a, b: ref Pcol, f: real, hue: int): ref Pcol
+{
+	ca := array[4] of real;
+	cb := array[4] of real;
+	(ca[0:], cb[0:]) = (a.c, b.c);
+	r := array[4] of real;
+	for(i := 0; i < 4; i++) {
+		r[i] = 0.0;
+		if(ca[i] == Missing && cb[i] == Missing) {
+			ca[i] = cb[i] = 0.0;
+			if(i < 3)
+				r[i] = Missing;
+			else
+				ca[i] = cb[i] = 1.0;
+		} else if(ca[i] == Missing)
+			ca[i] = cb[i];
+		else if(cb[i] == Missing)
+			cb[i] = ca[i];
+	}
+	hi := -1;	# which component is a hue
+	case a.space {
 	CSoklch or CSlch =>
 		hi = 2;
 	CShsl or CShwb =>
 		hi = 0;
 	}
-	ca := array[] of {a1, a2, a3};
-	cb := array[] of {b1, b2, b3};
-	if(hi >= 0) {
-		# a hue that does not matter (a grey's) takes the other's
-		if(ca[hi] == NOHUE && cb[hi] == NOHUE)
-			ca[hi] = cb[hi] = 0.0;
-		else if(ca[hi] == NOHUE)
-			ca[hi] = cb[hi];
-		else if(cb[hi] == NOHUE)
-			cb[hi] = ca[hi];
-		(h1, h2) := (ca[hi], cb[hi]);
-		d := h2 - h1;
-		case hue {
-		Hshorter =>
-			if(d > 180.0)
-				h1 += 360.0;
-			else if(d < -180.0)
-				h2 += 360.0;
-		Hlonger =>
-			if(d > 0.0 && d < 180.0)
-				h1 += 360.0;
-			else if(d > -180.0 && d <= 0.0)
-				h2 += 360.0;
-		Hincreasing =>
-			if(h2 < h1)
-				h2 += 360.0;
-		Hdecreasing =>
-			if(h1 < h2)
-				h1 += 360.0;
-		}
-		(ca[hi], cb[hi]) = (h1, h2);
-	}
+	if(hi >= 0)
+		(ca[hi], cb[hi]) = huesof(ca[hi], cb[hi], hue);
+	(aa, ba) := (ca[3], cb[3]);
 	al := aa + (ba - aa) * f;
-	if(al <= 0.0)
-		return 0;
-	r := array[3] of real;
-	for(i := 0; i < 3; i++) {
-		if(i == hi)
+	for(i = 0; i < 3; i++) {
+		if(r[i] == Missing)
+			continue;
+		if(i == hi || al <= 0.0)
 			r[i] = ca[i] + (cb[i] - ca[i]) * f;
 		else
 			r[i] = (ca[i]*aa + (cb[i]*ba - ca[i]*aa) * f) / al;
 	}
-	return fromspace(r[0], r[1], r[2], al, sp);
+	r[3] = clip01(al);
+	return ref Pcol(a.space, r, 0);
 }
 
-NOHUE: con -1e30;	# a hue that is missing (powerless)
+huesof(h1, h2: real, hue: int): (real, real)
+{
+	h1 -= 360.0 * math->floor(h1/360.0);
+	h2 -= 360.0 * math->floor(h2/360.0);
+	d := h2 - h1;
+	case hue {
+	Hshorter =>
+		if(d > 180.0)
+			h1 += 360.0;
+		else if(d < -180.0)
+			h2 += 360.0;
+	Hlonger =>
+		if(d > 0.0 && d < 180.0)
+			h1 += 360.0;
+		else if(d > -180.0 && d <= 0.0)
+			h2 += 360.0;
+	Hincreasing =>
+		if(h2 < h1)
+			h2 += 360.0;
+	Hdecreasing =>
+		if(h1 < h2)
+			h1 += 360.0;
+	}
+	return (h1, h2);
+}
+
+pixelcolour(p: ref Pcol): int
+{
+	c := array[4] of real;
+	c[0:] = p.c;
+	for(i := 0; i < 4; i++)
+		if(c[i] == Missing)
+			c[i] = 0.0;
+	return fromspace(c[0], c[1], c[2], c[3], p.space);
+}
+
+# a colour's components as linear sRGB, unclipped
+linof(c: array of real, sp: int): (real, real, real)
+{
+	case sp {
+	CSsrgb =>
+		return (srgblin(c[0]), srgblin(c[1]), srgblin(c[2]));
+	CSsrgblinear =>
+		return (c[0], c[1], c[2]);
+	CShsl =>
+		(r, g, b) := hsl2rgb(c[0], c[1], c[2]);
+		return (srgblin(r), srgblin(g), srgblin(b));
+	CShwb =>
+		(w, bk) := (c[1], c[2]);
+		if(w + bk >= 1.0) {
+			gr := srgblin(w/(w+bk));
+			return (gr, gr, gr);
+		}
+		(r, g, b) := hsl2rgb(c[0], 1.0, 0.5);
+		f := 1.0 - w - bk;
+		return (srgblin(r*f + w), srgblin(g*f + w), srgblin(b*f + w));
+	CSoklab =>
+		return oklab2lin(c[0], c[1], c[2]);
+	CSoklch =>
+		h := c[2] * Math->Pi / 180.0;
+		return oklab2lin(c[0], c[1]*math->cos(h), c[1]*math->sin(h));
+	}
+	x, y, z: real;
+	if(sp == CSlab || sp == CSlch) {
+		(a, b) := (c[1], c[2]);
+		if(sp == CSlch) {
+			h := c[2] * Math->Pi / 180.0;
+			(a, b) = (c[1]*math->cos(h), c[1]*math->sin(h));
+		}
+		fy := (c[0] + 16.0)/116.0;
+		(x, y, z) = d50to65(labf(fy + a/500.0) * 0.3457/0.3585, labf(fy), labf(fy - b/200.0) * (1.0 - 0.3457 - 0.3585)/0.3585);
+	} else {
+		nm := spacename(sp);
+		(x, y, z) = lin2xyz(nm, translin(nm, c[0]), translin(nm, c[1]), translin(nm, c[2]));
+	}
+	return (3.2409699419045226*x - 1.537383177570094*y - 0.4986107602930034*z,
+		-0.9692436362808796*x + 1.8759675015077202*y + 0.04155505740717559*z,
+		0.05563007969699366*x - 0.20397695888897652*y + 1.0569715142428786*z);
+}
+
+# and linear sRGB's in a space
+linto(r, g, b: real, sp: int): (real, real, real)
+{
+	case sp {
+	CSsrgblinear =>
+		return (r, g, b);
+	CSsrgb =>
+		return (linenc("srgb", r), linenc("srgb", g), linenc("srgb", b));
+	CShsl or CShwb =>
+		(h, x, y, nil) := hslof(linenc("srgb", r), linenc("srgb", g), linenc("srgb", b), 1.0, sp);
+		return (h, x, y);
+	CSoklab =>
+		return lin2oklab(r, g, b);
+	CSoklch =>
+		(l, a, bb) := lin2oklab(r, g, b);
+		(l, a, bb, nil) = lchof(l, a, bb, 0.0002, 1.0);
+		return (l, a, bb);
+	}
+	(x, y, z) := lin2xyz("srgb", r, g, b);
+	if(sp == CSlab || sp == CSlch) {
+		(x, y, z) = xyz2lin("xyz-d50", x, y, z);
+		fx := mlabf(x * 0.3585/0.3457);
+		fy := mlabf(y);
+		fz := mlabf(z * 0.3585/(1.0 - 0.3457 - 0.3585));
+		(l, a, bb) := (116.0*fy - 16.0, 500.0*(fx - fy), 200.0*(fy - fz));
+		if(sp == CSlch)
+			(l, a, bb, nil) = lchof(l, a, bb, 0.02, 1.0);
+		return (l, a, bb);
+	}
+	nm := spacename(sp);
+	(x, y, z) = xyz2lin(nm, x, y, z);
+	return (linenc(nm, x), linenc(nm, y), linenc(nm, z));
+}
 
 # a colour in a space: three components and alpha (0 to 1)
 tospace(c: int, sp: int): (real, real, real, real)
@@ -17439,27 +18048,10 @@ tospace(c: int, sp: int): (real, real, real, real)
 	CSsrgb =>
 		return (r, g, b, al);
 	CShsl or CShwb =>
-		mx := fmax(r, fmax(g, b));
-		mn := fmin(r, fmin(g, b));
-		d := mx - mn;
-		h := NOHUE;
-		if(d > 0.0) {
-			if(mx == r)
-				h = 60.0 * math->fmod((g - b) / d, 6.0);
-			else if(mx == g)
-				h = 60.0 * ((b - r) / d + 2.0);
-			else
-				h = 60.0 * ((r - g) / d + 4.0);
-			if(h < 0.0)
-				h += 360.0;
-		}
-		if(sp == CShwb)
-			return (h, mn, 1.0 - mx, al);
-		l := (mx + mn) / 2.0;
-		sat := 0.0;
-		if(d > 0.0)
-			sat = d / (1.0 - math->fabs(2.0*l - 1.0));
-		return (h, sat, l, al);
+		return hslof(r, g, b, al, sp);
+	CSp3 or CSp3linear or CSa98 or CSprophoto or CSrec2020 =>
+		(r, g, b) = linto(srgblin(r), srgblin(g), srgblin(b), sp);
+		return (r, g, b, al);
 	}
 	(lr, lg, lb) := (mlin(r), mlin(g), mlin(b));
 	if(sp == CSsrgblinear)
@@ -17493,6 +18085,33 @@ tospace(c: int, sp: int): (real, real, real, real)
 	if(sp == CSlab)
 		return (L, A, B, al);
 	return lchof(L, A, B, 0.02, al);
+}
+
+hslof(r, g, b, al: real, sp: int): (real, real, real, real)
+{
+	mx := fmax(r, fmax(g, b));
+	mn := fmin(r, fmin(g, b));
+	d := mx - mn;
+	h := NOHUE;
+	if(d < 1e-6)
+		d = 0.0;	# (a grey, but for rounding)
+	if(d > 0.0) {
+		if(mx == r)
+			h = 60.0 * math->fmod((g - b) / d, 6.0);
+		else if(mx == g)
+			h = 60.0 * ((b - r) / d + 2.0);
+		else
+			h = 60.0 * ((r - g) / d + 4.0);
+		if(h < 0.0)
+			h += 360.0;
+	}
+	if(sp == CShwb)
+		return (h, mn, 1.0 - mx, al);
+	l := (mx + mn) / 2.0;
+	sat := 0.0;
+	if(d > 0.0)
+		sat = d / (1.0 - math->fabs(2.0*l - 1.0));
+	return (h, sat, l, al);
 }
 
 lchof(l, a, b, eps, al: real): (real, real, real, real)
@@ -17530,6 +18149,9 @@ fromspace(c1, c2, c3, al: real, sp: int): int
 			}
 		} else
 			(r, g, b) = mhslrgb(h, c2, c3);
+	CSp3 or CSp3linear or CSa98 or CSprophoto or CSrec2020 =>
+		(lr, lg, lb) := linof(array[] of {c1, c2, c3}, sp);
+		(r, g, b) = (mgam(lr), mgam(lg), mgam(lb));
 	* =>
 		(lr, lg, lb) := (c1, c2, c3);
 		if(sp == CSoklab || sp == CSoklch) {

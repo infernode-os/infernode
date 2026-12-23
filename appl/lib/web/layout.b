@@ -12,7 +12,7 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Display, Image, Point, Rect, Path: import draw;
+	Display, Image, Point, Rect, Path, Chans: import draw;
 include "math.m";
 	math: Math;
 include "web/dom.m";
@@ -42,6 +42,7 @@ include "imagefile.m";
 	bidi: Bidi;
 	fonts: Fonts;
 	Typeface: import fonts;
+include "svgfilter.m";
 include "web/layout.m";
 
 display: ref Display;
@@ -134,17 +135,20 @@ placeholder(b: ref B, n: int): int
 }
 
 snaps := 0;	# a box with a scroll-snap-type has been made
+behinds := 0;	# a box with a backdrop-filter has been made
 mixes := 0;	# a box with a mix-blend-mode has been made: paint looks for them
 
 newbox(kind, inl, node: int, st: ref St): ref Box
 {
 	if(st != nil && st.blend != 0)
 		mixes = 1;
+	if(st != nil && st.behind != nil)
+		behinds = 1;
 	if(st != nil && st.snaptype != 0)
 		snaps = 1;
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -676,7 +680,7 @@ domfirstbody(n: int): int
 # absolutely positioned one, against that ancestor
 setparents(b: ref Box, fcb: int)
 {
-	if(isfixedcb(b.st) && b.kind != Ktext)
+	if(fixedcb(b))
 		fcb = 1;
 	if(b.orth != nil) {
 		# its content: a tree of its own, laid out by itself
@@ -697,16 +701,34 @@ setparents(b: ref Box, fcb: int)
 	}
 }
 
+# whether b holds fixed boxes: an inline box only for a filter, as a
+# transform, perspective and containment do not apply to one
+fixedcb(b: ref Box): int
+{
+	if(b.kind == Ktext)
+		return 0;
+	if(b.kind == Kinline)
+		return b.st.filter != nil || b.st.behind != nil;
+	return isfixedcb(b.st) && !rootfiltered(b);
+}
+
+# the root, holding nothing for its filter (Filter Effects 1 �5)
+rootfiltered(b: ref Box): int
+{
+	return (b.st.filter != nil || b.st.behind != nil || b.st.ctx & Style->SCcb) && istag(b, Dom->Thtml) &&
+		!(b.st.translated || b.st.persp >= 0.0 || b.st.tform & Style->TBpreserve || b.st.contain & (Style->CTpaint|Style->CTlayout));
+}
+
 isfixedcb(st: ref St): int
 {
-	return st.translated || st.filter != nil || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
+	return st.translated || st.filter != nil || st.behind != nil || st.ctx & Style->SCcb || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
 }
 
 # whether b is the containing block of the absolutely positioned boxes
 # in it: positioned, or one that holds fixed ones too
 isabscb(b: ref Box): int
 {
-	return ispositioned(b) || isfixedcb(b.st) && b.kind != Ktext;
+	return ispositioned(b) || fixedcb(b);
 }
 
 # Out of flow: floats and absolutely positioned boxes.
@@ -2148,10 +2170,16 @@ element1a(b: ref B, n: int): list of ref Box
 		# an image that cannot be shown: its alt text, as an inline
 		# element's, with no size of the image's (HTML §15.4.2)
 		alttext = b.d.attr(n, "alt");
+		st = ref *st;
+		if(st.clipbox == Style->CBcontent) {	# (the sheet's, for a picture)
+			st.clipbox = Style->CBpadding;
+			if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip)
+				st.overflowx = st.overflowy = Style->Ovisible;
+		}
 		if(st.display == Style->Dinline) {
-			st = ref *st;
 			st.width = st.height = Style->Len(Style->Lauto, 0.0, 0.0, nil);
 			st.aspect = 0.0;
+			st.overflowx = st.overflowy = Style->Ovisible;
 		}
 	} else if((r := replaced(b, n, st)) != nil) {
 		# its counters count, a list item's too, though it has no
@@ -4371,7 +4399,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			r.iw = dp(dimattr(b.d.attr(n, "width"), 300));
 			r.ih = dp(dimattr(b.d.attr(n, "height"), 150));
 			# what its 2D context has drawn, as an image (dom.js)
-			if((bm := b.d.attr(n, "\u0000bitmap")) != nil)
+			if((bm := canvasurl(b.d, n)) != nil)
 				r.url = bm;
 		}
 		if(nd.tag == Dom->Tvideo && (p := b.d.attr(n, "poster")) != nil)
@@ -18214,6 +18242,11 @@ cbof(l: ref L, k: ref Box): ref Box
 				return p;
 			if(mcbusy != nil)
 				return blockabove(p);
+			# a scroller between it and the next one up scrolls and
+			# clips what it holds (filtered-inline-is-container)
+			for(q := p.parent; q != nil && !holdsabs(q, k); q = q.parent)
+				if(q.kind == Kblock && isscroller(q) && q.orth == nil && !istag(q, Dom->Thtml))
+					return q;
 		}
 		if(mcbusy != nil && p.icbsplit != nil && holdsabs(p.icbsplit, k))
 			return blockabove(p);
@@ -18243,7 +18276,7 @@ spannedby(k: ref Box): ref Box
 holdsabs(p, k: ref Box): int
 {
 	if(k.st.fixedin)
-		return isfixedcb(p.st) && p.kind != Ktext;
+		return fixedcb(p);
 	if(p.orthcb && rootshell != nil && rootshell.orth == p)
 		return isfixedcb(p.st) || isfixedcb(rootshell.st);	# (positioned only as a vertical root's box in its shell)
 	return isabscb(p);
@@ -19743,15 +19776,61 @@ haslines(b: ref Box): int
 	return 0;
 }
 
+# a canvas's bitmap: the drawing its context keeps, and the address of
+# the page whose images are in it (page.b's canvasimages)
+canvasurl(d: ref Doc, n: int): string
+{
+	bm := d.attr(n, "\u0000bitmap");
+	if(bm != nil)
+		bm += "\u0001canvas=" + d.url;
+	return bm;
+}
+
 # a replaced element's natural size, turned if it is laid out across
 natsize(b: ref Box): (int, int)
 {
 	(iw, ih) := (max(b.iw, 0), max(b.ih, 0));
 	if(b.img != nil && iw == 0 && ih == 0 && !b.svg)
 		(iw, ih) = (dp(b.img.r.dx()), dp(b.img.r.dy()));
+	if(b.st != nil && b.st.viewbox != nil) {
+		(ok, nil, nil, vw, vh) := viewof(b, iw, ih);
+		if(ok)
+			(iw, ih) = (nz1(ir(vw)), nz1(ir(vh)));
+	}
 	if(b.st != nil && b.st.xposed)
 		return (ih, iw);
 	return (iw, ih);
+}
+
+# The part of an iw by ih image object-view-box has stand for the whole
+# of it (Images 5 §4.5): where it is, and its size; none when it is empty
+viewof(b: ref Box, iw, ih: int): (int, real, real, real, real)
+{
+	sh := b.st.viewbox;
+	if(sh == nil || iw <= 0 || ih <= 0 || b.svg && (b.iw <= 0 || b.ih <= 0))	# (an svg of no size has no part)
+		return (0, 0.0, 0.0, 0.0, 0.0);
+	(w, h) := (real iw, real ih);
+	(t, r, m, l) := (0.0, w, h, 0.0);
+	case sh.kind {
+	Style->SHxywh =>
+		(l, t) = (sh.l[0].resolve(w), sh.l[1].resolve(h));
+		(r, m) = (l + sh.l[2].resolve(w), t + sh.l[3].resolve(h));
+	Style->SHrect =>
+		if(sh.l[0].kind != Style->Lauto)
+			t = sh.l[0].resolve(h);
+		if(sh.l[1].kind != Style->Lauto)
+			r = sh.l[1].resolve(w);
+		if(sh.l[2].kind != Style->Lauto)
+			m = sh.l[2].resolve(h);
+		if(sh.l[3].kind != Style->Lauto)
+			l = sh.l[3].resolve(w);
+	* =>
+		(t, r) = (sh.l[0].resolve(h), w - sh.l[1].resolve(w));
+		(m, l) = (h - sh.l[2].resolve(h), sh.l[3].resolve(w));
+	}
+	if(r <= l || m <= t)
+		return (0, 0.0, 0.0, 0.0, 0.0);
+	return (1, l, t, r - l, m - t);
 }
 
 aspectn(b: ref Box): real
@@ -19778,6 +19857,11 @@ replacedsize(b: ref Box, cbw, cbh: int): (int, int)
 	if(b.img != nil && iw == 0 && ih == 0 && !b.svg) {
 		iw = dp(b.img.r.dx());
 		ih = dp(b.img.r.dy());
+	}
+	if(b.st.viewbox != nil) {
+		(ok, nil, nil, vw, vh) := viewof(b, iw, ih);
+		if(ok)
+			(iw, ih) = (nz1(ir(vw)), nz1(ir(vh)));
 	}
 	if(b.iw == 0 && b.img == nil && b.node != 0 && curdoc != nil &&
 	   curdoc.nodes[b.node].tag == Dom->Tinput && textfield(curdoc, b.node)) {
@@ -20125,6 +20209,8 @@ imgsrc(d: ref Doc, n: int): string
 		}
 	if((u := srcset(d.attr(n, "srcset"), slotwidth(d.attr(n, "sizes")))) != nil)
 		return u;
+	if((b := d.attr(n, "\u0000blob")) != nil)
+		return b;
 	return d.attr(n, "src");
 }
 
@@ -20483,7 +20569,9 @@ aspect(b: ref Box, iw, ih: int): real
 	ratio := b.st.aspect;
 	if(ratio == 0.0 || b.st.aspectauto) {
 		if(b.svg) {
-			if(b.iratio > 0.0)
+			if(b.st.viewbox != nil && iw > 0 && ih > 0)
+				ratio = real iw / real ih;
+			else if(b.iratio > 0.0)
 				ratio = b.iratio;	# a natural ratio; without one, auto's fallback stands (replaced-element-016)
 		} else if(iw > 0 && ih > 0 && hasratio(b))
 			ratio = real iw / real ih;
@@ -30236,7 +30324,7 @@ claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box
 				if((hd ol).t0 == k) {
 					# (a layer's: opacity and its kin, across a flow that
 					# is not transposed or in columns)
-					if((hd ol).t2 != ctx && (hd ol).t1 != ctx && ctx.kind == Kinline && !ispositioned(ctx) && ctx.st.opacity < 1.0) {
+					if((hd ol).t2 != ctx && (hd ol).t1 != ctx && ctx.kind == Kinline && !ispositioned(ctx) && ctx.st.opacity < 1.0 && ctx.st.filter == nil) {
 						# an inline's group is painted with its lines, not
 						# as a context: the box is painted as its own
 						# layer, at the inline's opacity
@@ -30360,6 +30448,8 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		# (but not their clip-path)
 		o = o.add(scrolled);
 		clip = intersect(viewport, ctxclip);
+		if(b == translucent && st.filter != nil)
+			clip = clip.inset(-filterspread(b));	# (what blurs into view)
 	}
 	# (at the container's edge, wherever a transform moves the float:
 	# line-clamp-with-floats-009)
@@ -30380,36 +30470,8 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	octx := ctxclip;
-	if(st.clip != nil && (cb := clippedto(b, r)).t1) {
-		# a rectangle clips the box and all in it, fixed boxes too
-		cr := cb.t0;
-		clip = intersect(clip, cr);
-		ctxclip = intersect(ctxclip, cr);
-	}
-	if((pc := st.cliprect) != nil && (st.position == Style->Pabsolute || st.position == Style->Pfixed)) {
-		# clip: rect(top, right, bottom, left): offsets from the border
-		# box's top and left edges, auto being that edge (CSS 2.2
-		# §11.1.2), moved as the box is by its transform
-		# (clip-transform-order)
-		(cw, ch) := (r.dx(), r.dy());
-		if(turn & 1)
-			(cw, ch) = (ch, cw);
-		cr := Rect((0, 0), (cw, ch));
-		if(pc[0].kind != Style->Lauto)
-			cr.min.y = ir(pc[0].px);
-		if(pc[1].kind != Style->Lauto)
-			cr.max.x = ir(pc[1].px);
-		if(pc[2].kind != Style->Lauto)
-			cr.max.y = ir(pc[2].px);
-		if(pc[3].kind != Style->Lauto)
-			cr.min.x = ir(pc[3].px);
-		for(i := 0; i < turn; i++) {
-			# the page's, turned back a quarter to be turned with
-			# what it is in (clip-rect-vrl-010)
-			cr = Rect((cr.min.y, cw - cr.max.x), (cr.max.y, cw - cr.min.x));
-			(cw, ch) = (ch, cw);
-		}
-		cr = cr.addpt(r.min);
+	if(b != translucent || st.filter == nil || ismapped(b)) {	# (a filter's picture is clipped after: clip-path-filter-order)
+		cr := ownclip(b, r);
 		clip = intersect(clip, cr);
 		ctxclip = intersect(ctxclip, cr);
 	}
@@ -30475,6 +30537,46 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		intransform--;
 }
 
+# the rectangles b's clip-path and clip cut it and all in it to, its
+# border box at r
+ownclip(b: ref Box, r: Rect): Rect
+{
+	st := b.st;
+	c := noclip;
+	if(st.clip != nil && (cb := clippedto(b, r)).t1) {
+		# a rectangle clips the box and all in it, fixed boxes too
+		cr := cb.t0;
+		c = intersect(c, cr);
+	}
+	if((pc := st.cliprect) != nil && (st.position == Style->Pabsolute || st.position == Style->Pfixed)) {
+		# clip: rect(top, right, bottom, left): offsets from the border
+		# box's top and left edges, auto being that edge (CSS 2.2
+		# §11.1.2), moved as the box is by its transform
+		# (clip-transform-order)
+		(cw, ch) := (r.dx(), r.dy());
+		if(turn & 1)
+			(cw, ch) = (ch, cw);
+		cr := Rect((0, 0), (cw, ch));
+		if(pc[0].kind != Style->Lauto)
+			cr.min.y = ir(pc[0].px);
+		if(pc[1].kind != Style->Lauto)
+			cr.max.x = ir(pc[1].px);
+		if(pc[2].kind != Style->Lauto)
+			cr.max.y = ir(pc[2].px);
+		if(pc[3].kind != Style->Lauto)
+			cr.min.x = ir(pc[3].px);
+		for(i := 0; i < turn; i++) {
+			# the page's, turned back a quarter to be turned with
+			# what it is in (clip-rect-vrl-010)
+			cr = Rect((cr.min.y, cw - cr.max.x), (cr.max.y, cw - cr.min.x));
+			(cw, ch) = (ch, cw);
+		}
+		cr = cr.addpt(r.min);
+		c = intersect(c, cr);
+	}
+	return c;
+}
+
 ctxclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));	# what the clip-paths of the boxes being painted allow
 
 # a layer of b's own context, its border box at r, which b's rounded
@@ -30502,6 +30604,8 @@ paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 	img := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return paintlayer1(dst, ly, clip, canvasbg);
+	if(behinds && seesbehind(ly.box))
+		img.draw(lr, dst, nil, lr.min);
 	paintlayer1(img, ly, clip, canvasbg);
 	for(l := ly.rc; l != nil; l = tl l) {
 		(rb, rr) := hd l;
@@ -30583,11 +30687,13 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 		return;
 	# (clipped in one axis alone, the clip is not rounded:
 	# rounded-overflow-clip-visible)
-	if(!inner.eq(clip) && hasradius(b) && !textmask &&
+	if(!inner.eq(clip) && hasradius(b) && !textmask && (b.kind != Kreplaced || b.img == nil || b.orth != nil) &&	# (an image: paintreplaced cuts it)
 	   (b.st.overflowx == Style->Ovisible) == (b.st.overflowy == Style->Ovisible)) {
 		layer := display.newimage(inner, Draw->RGBA32, 0, Draw->Transparent);
 		if(layer != nil) {
 			layer.clipr = inner;
+			if(behinds && holdsbehind(b))	# (what a backdrop-filter in it sees)
+				layer.draw(inner, dst, nil, inner.min);
 			paintcontent(layer, b, r, inner, canvasbg);
 			roundeddraw(dst, inner, layer, inner.min, roundpath(b, r));
 			return;
@@ -30683,7 +30789,7 @@ preserves(b: ref Box): int
 {
 	st := b.st;
 	return st.tform & Style->TBpreserve && st.overflowx == Style->Ovisible && st.overflowy == Style->Ovisible && st.opacity >= 1.0 &&
-		st.filter == nil && st.clip == nil && st.cliprect == nil && !hasmask(st) && st.blend == 0 && !(st.ctx & Style->SCisolate) && !(st.contain & Style->CTpaint);
+		st.filter == nil && st.backdrop == nil && st.clip == nil && st.cliprect == nil && !hasmask(st) && st.blend == 0 && !(st.ctx & Style->SCisolate) && !(st.contain & Style->CTpaint);
 }
 
 # the box of the element b's is a child of; nil if that has none, or
@@ -30774,11 +30880,16 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	# the box's picture, untransformed: of it, what can land inside
 	# clip, a page's worth, however far what overflows it goes
 	src := layerbounds(b, r);
+	reach := 2;
+	if(st.filter != nil) {
+		reach += filterspread(b);
+		src = src.inset(-reach);
+	}
 	ok := rectok(src);
 	if(in)
 		clip = scene.clip;
 	if(flat && math->fabs(det) >= 1e-9 && !keep)
-		(src, ok) = src.clip(unwarp(array[] of {h[0], h[1], h[3], h[4], h[6], h[7]}, det, clip.inset(-2)));
+		(src, ok) = src.clip(unwarp(array[] of {h[0], h[1], h[3], h[4], h[6], h[7]}, det, clip.inset(-2)).inset(2 - reach));
 	else if(ok && (src.dx() > 4096 || src.dy() > 4096))
 		(src, ok) = src.clip(r.inset(-1024));
 	if(ok && (src.dx() > 8192 || src.dy() > 8192))
@@ -30803,12 +30914,39 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			sc.n = s.n;
 		}
 	}
+	if(behinds && sc == nil && !in && !ownlayer(st) && holdsbehind(b)) {
+		# what its backdrop-filters see is what is under it, brought
+		# into its space
+		(bw, wok) := planebounds(ref Plane(img, m), dst.r);
+		if(wok && (bd := display.newimage(bw.inset(-2), Draw->RGBA32, 0, Draw->Transparent)) != nil) {
+			bd.draw(bd.r, dst, nil, bd.r.min);
+			drawplanes(img, array[] of {ref Plane(bd, unmapped(h, det))}, r);
+		}
+	}
 	outer := warped;
 	warped = b;
 	scene = sc;
 	intransform++;
 	paintctx(img, b, o, src, canvasbg);
 	intransform--;
+	if(st.behind != nil && backdst != nil && translucent == b && !noeffects && !textmask && sc == nil && slot < 0) {
+		# what is behind it, brought into its own space
+		(bv, bok) := r.clip(src);
+		if(bok && rectok(bv) && (bs := display.newimage(bv, Draw->RGBA32, 0, Draw->Transparent)) != nil) {
+			# (as planes are: RGBA32)
+			(bw, wok) := planebounds(ref Plane(bs, m), backdst.r);
+			if(wok && (bd := display.newimage(bw.inset(-2), Draw->RGBA32, 0, Draw->Transparent)) != nil) {
+				bd.draw(bd.r, backdst, nil, bd.r.min);
+				drawplanes(bs, array[] of {ref Plane(bd, unmapped(h, det))}, bv);
+				img = backdropped(bs, img, b, r);
+			}
+		}
+	}
+	if(st.filter != nil && translucent == b && !noeffects && sc == nil) {
+		# (before it is transformed)
+		filter(img, b, st.filter, r);
+		filtered = b;
+	}
 	scene = outerscene;
 	warped = outer;
 	if(in && sc != nil) {
@@ -30828,6 +30966,35 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	}
 	drawplanes(dst, array[] of {ref Plane(img, m)}, clip);
+}
+
+holdsbehind(b: ref Box): int
+{
+	for(i := 0; i < len b.kids; i++)
+		if(b.kids[i].kind != Ktext && seesbehind(b.kids[i]))
+			return 1;
+	for(l := b.pos; l != nil; l = tl l)
+		if(seesbehind(hd l))
+			return 1;
+	return 0;
+}
+
+seesbehind(b: ref Box): int
+{
+	return b.st.behind != nil || !ownlayer(b.st) && holdsbehind(b);
+}
+
+# the plane that undoes h, a 3 by 3 matrix by columns with determinant det
+unmapped(h: array of real, det: real): array of real
+{
+	n := array[] of {
+		h[4]*h[8] - h[7]*h[5], h[7]*h[2] - h[1]*h[8], h[1]*h[5] - h[4]*h[2],
+		h[6]*h[5] - h[3]*h[8], h[0]*h[8] - h[6]*h[2], h[3]*h[2] - h[0]*h[5],
+		h[3]*h[7] - h[6]*h[4], h[6]*h[1] - h[0]*h[7], h[0]*h[4] - h[3]*h[1]
+	};
+	for(i := 0; i < 9; i++)
+		n[i] /= det;
+	return array[] of {n[0], n[1], 0.0, n[2], n[3], n[4], 0.0, n[5], 0.0, 0.0, 1.0, 0.0, n[6], n[7], 0.0, n[8]};
 }
 
 # where plane p can land on the screen, within clip
@@ -31827,7 +31994,7 @@ paintcontent1(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	if(b.kind == Kreplaced) {
 		if(b.orth != nil)
 			orthpaint(dst, b, r, clip, canvasbg);
-		else if(b.st.visibility == Style->Vvisible)
+		else if(b.st.visibility == Style->Vvisible || b.url == nil && b.node > 0 && b.node < curdoc.n && curdoc.nodes[b.node].ns == Dom->SVG)	# (what is in a hidden drawing may show: it is drawn so)
 			paintreplaced(dst, b, r);
 		return;
 	}
@@ -31863,6 +32030,8 @@ fragclip(k: ref Box, r, pcc, clip: Rect): Rect
 
 roundclip(k: ref Box): int
 {
+	if(k.kind == Kreplaced && k.img != nil && k.orth == nil)
+		return 0;	# (paintreplaced cuts it to the curve)
 	st := k.st;
 	return st.overflowx != Style->Ovisible && st.overflowy != Style->Ovisible && !textmask && hasradius(k) &&
 		!istag(k, Dom->Thtml) && !(firstbody(k) && k.parent.st.overflowx == Style->Ovisible && k.parent.st.overflowy == Style->Ovisible);
@@ -31998,6 +32167,14 @@ flowfloats(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	}
 }
 
+holdsfloat(k: ref Box): int
+{
+	for(i := 0; i < len k.kids; i++)
+		if(isfloat(k.kids[i]) || k.kids[i].kind == Kinline && holdsfloat(k.kids[i]))
+			return 1;
+	return 0;
+}
+
 # those in one of b's boxes
 flowfloat(dst: ref Image, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
@@ -32005,6 +32182,20 @@ flowfloat(dst: ref Image, k: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	if(isfloat(k)) {
 		paintflow(dst, k, o, clip, canvasbg);
+		return;
+	}
+	if(k.kind == Kinline && k.st.filter != nil && !noeffects && holdsfloat(k)) {
+		sp := filterspread(k);
+		(lr, ok) := dst.clipr.clip(clip);
+		img: ref Image;
+		if(ok && rectok(lr))
+			img = display.newimage(lr.inset(-sp), Draw->RGBA32, 0, Draw->Transparent);
+		if(img == nil)
+			return;
+		for(i := 0; i < len k.kids; i++)
+			flowfloat(img, k.kids[i], o, img.r, canvasbg);
+		filter(img, k, k.st.filter, Rect((0, 0), (0, 0)));
+		dst.draw(lr, img, nil, lr.min);
 		return;
 	}
 	if(k.kind == Kinline) {
@@ -32391,10 +32582,7 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	else if(b.st.translated && b.st.tfs != nil && clip.dx() <= 8192 && clip.dy() <= 8192)
 		r = clip;	# warped inside the layer, to anywhere: all that can show
 	# a blur takes in, and spreads out to, three deviations around
-	spread := 0;
-	for(i := 0; i < len b.st.filter; i++)
-		if(b.st.filter[i].op == Style->Fblur)
-			spread += int math->ceil(3.0 * b.st.filter[i].v);
+	spread := filterspread(b);
 	# what the boxes it paints for their containing blocks show past
 	# its own clip (clip-opacity-out-of-flow)
 	ext := clip;
@@ -32404,12 +32592,15 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 			if(cok && rectok(cc))
 				ext = Rect((min(ext.min.x, cc.min.x), min(ext.min.y, cc.min.y)), (max(ext.max.x, cc.max.x), max(ext.max.y, cc.max.y)));
 		}
-	(lr, ok) := ext.clip(layerbounds(b, r).inset(-spread));
+	lb := layerbounds(b, r).inset(-spread);
+	if((b.filters != nil || b == painted && b.st.filter != nil) && rectok(ext))
+		lb = ext;	# (a filter's region is where it says)
+	(lr, ok) := ext.clip(lb);
 	if(!ok || !rectok(lr))
 		return;
 	pr := lr;	# what is painted: what shows, and what blurs into it
 	if(spread > 0)
-		(pr, nil) = ext.inset(-spread).clip(layerbounds(b, r).inset(-spread));
+		(pr, nil) = ext.inset(-spread).clip(lb.inset(-spread));
 	pcl := pr;
 	if(!ext.eq(clip))
 		pcl = intersect(pr, clip.inset(-spread));
@@ -32418,14 +32609,28 @@ layer(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	outer := translucent;
 	translucent = b;
+	(ofd, obd) := (filtered, backdst);
+	(filtered, backdst) = (nil, nil);
+	if(b.st.behind != nil)
+		backdst = dst;
+	if(b == painted && b.st.filter != nil && canvasbg != nil && (visible(canvasbg.st.bgcolor) || hasimage(canvasbg.st)))
+		img.draw(pr, dst, nil, pr.min);	# the root's filter is the canvas's
 	paintctx(img, b, o, pcl, canvasbg);
 	translucent = outer;
-	if(b.st.filter != nil)
-		if(!noeffects)
-			filter(img, b.st.filter);
+	backdst = obd;
 	br := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	if(b.st.translated && b.st.tfs == nil)
 		br = br.addpt(Point(res(b.st.tx, b.w), res(b.st.ty, b.h)));
+	if(b.st.behind != nil && !noeffects && !textmask && !ismapped(b) && b != painted)	# (nothing is behind the root)
+		img = backdropped(dst, img, b, br);
+	if(b.st.filter != nil && filtered != b)
+		if(!noeffects)
+			filter(img, b, b.st.filter, br);
+	filtered = ofd;
+	if(b.st.filter != nil && !ismapped(b))
+		lr = intersect(lr, ownclip(b, br));
+	if(!rectok(lr))
+		return;
 	if(b.st.clip != nil && !clippedto(b, br).t1 && (co := clipoutline(b, br)) != nil) {
 		# clip-path: a shape, against its box where it is drawn
 		path := co.path(0.0, 0.0);
@@ -32612,7 +32817,7 @@ clipoutline(b: ref Box, r: Rect): ref Shape->Outline
 # painted into a layer of its own: translucent, masked or filtered
 ownlayer(st: ref St): int
 {
-	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || clipshaped(st) || clipurl(st) || st.blend != 0 || st.ctx & Style->SCgroup;
+	return st.opacity < 1.0 || hasmask(st) || st.filter != nil || st.behind != nil || clipshaped(st) || clipurl(st) || st.blend != 0 || st.ctx & Style->SCgroup || behinds && (st.clip != nil || st.ctx & Style->SCroot);
 }
 
 # a stacking context though not positioned: a layer of its own, or
@@ -32623,45 +32828,284 @@ ownctx(st: ref St): int
 	return ownlayer(st) || st.ctx != 0 || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
 }
 
-# Apply a filter's functions, in order, to img's pixels (Filter
-# Effects 1 §13).  They are premultiplied: a colour function works on
-# the colour without its alpha.
-filter(img: ref Image, fl: array of Style->Filt)
+backdst: ref Image;	# what a box with a backdrop-filter is painted onto
+filtered: ref Box;	# the box whose picture has been filtered already, before its transform
+
+# how far a filter's functions bring what is outside into view
+filterspread(b: ref Box): int
 {
+	n := 0;
+	for(i := 0; i < len b.st.filter; i++) {
+		f := b.st.filter[i];
+		case f.op {
+		Style->Fblur =>
+			n += int math->ceil(3.0 * f.v);
+		Style->Fshadow =>
+			n += int math->ceil(3.0 * f.v + maxf(math->fabs(f.x), math->fabs(f.y)));
+		Style->Furl =>
+			n += 256;
+		}
+	}
+	return min(n, 4096);
+}
+
+filterurls(st: ref St): list of string
+{
+	l: list of string;
+	for(i := 0; i < len st.filter; i++)
+		if(st.filter[i].op == Style->Furl)
+			l = st.filter[i].u :: l;
+	for(i = 0; i < len st.behind; i++)
+		if(st.behind[i].op == Style->Furl)
+			l = st.behind[i].u :: l;
+	return l;
+}
+
+# Apply a filter's functions, in order, to img's pixels (Filter
+# Effects 1 �13), the picture of b, its border box at br.  They are
+# premultiplied: a colour function works on the colour without its
+# alpha.  A url that names no filter leaves the picture alone.
+filter(img: ref Image, b: ref Box, fl: array of Style->Filt, br: Rect)
+{
+	for(i := 0; i < len fl; i++)
+		if(fl[i].op == Style->Furl && filterdoc(b, fl[i].u) == nil)
+			return;
 	r := img.r;
 	w := r.dx();
 	h := r.dy();
 	buf := array[w*h*4] of byte;
 	if(img.readpixels(r, buf) != len buf)
 		return;
-	for(i := 0; i < len fl; i++) {
-		f := fl[i];
-		case f.op {
-		Style->Fblur =>
-			if(f.v > 0.0)
-				blur(buf, w, h, f.v);
-		Style->Fopacity =>
-			a := int (f.v * 256.0);
-			for(k := 0; k < len buf; k++)
-				buf[k] = byte ((int buf[k] * a) >> 8);
-		* =>
-			m := colourmatrix(f);
-			for(k := 0; k < len buf; k += 4) {
-				a := int buf[k];
+	if(b.filters != nil && b.kind != Kinline)
+		br = withlayers(b, br);
+	for(i = 0; i < len fl; i++)
+		if((buf = filterstep(buf, r, b, fl[i], br, 0)) == nil)
+			buf = array[w*h*4] of {* => byte 0};
+	img.writepixels(r, buf);
+}
+
+# br, b's border box, with those of the positioned and transformed boxes
+# in it: what a filter's units are of, as Blink has it
+# (filter-region-transformed-child-001)
+withlayers(b: ref Box, br: Rect): Rect
+{
+	if(isscroller(b) || b.st.overflowx == Style->Oclip && b.st.overflowy == Style->Oclip)
+		return br;
+	return br.combine(layersin(b, br.min.x, br.min.y, br));
+}
+
+layersin(b: ref Box, x, y: int, acc: Rect): Rect
+{
+	for(i := 0; i < len b.kids; i++)
+		if(b.kids[i].kind != Ktext && !isabs(b.kids[i]))
+			acc = layerin(b.kids[i], x, y, acc);
+	for(l := b.pos; l != nil; l = tl l)
+		acc = layerin(hd l, x, y, acc);
+	for(i = 0; i < len b.lines; i++)
+		for(j := 0; j < len b.lines[i].frags; j++)
+			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && !isoof(f.box))
+				acc = layerin(f.box, x, y, acc);
+	return acc;
+}
+
+# where k's border box lands transformed, its parent's at x, y
+transformed(k: ref Box, x, y: int): Rect
+{
+	r := Rect((x + k.x, y + k.y), (x + k.x + k.w, y + k.y + k.h));
+	m := shape->transform(k.st.tfs, real k.w, real k.h, real r.min.x + k.st.tox.resolve(real k.w), real r.min.y + k.st.toy.resolve(real k.h), k.st.toz);
+	(x0, y0, x1, y1) := (1e9, 1e9, -1e9, -1e9);
+	for(i := 0; i < 4; i++) {
+		(px, py) := (real r.min.x, real r.min.y);
+		if(i & 1)
+			px = real r.max.x;
+		if(i & 2)
+			py = real r.max.y;
+		w := m[3]*px + m[7]*py + m[15];
+		if(w < 1e-6)
+			return r;
+		(qx, qy) := ((m[0]*px + m[4]*py + m[12]) / w, (m[1]*px + m[5]*py + m[13]) / w);
+		(x0, y0, x1, y1) = (minf(x0, qx), minf(y0, qy), maxf(x1, qx), maxf(y1, qy));
+	}
+	return Rect((inrange(math->floor(x0 + .001)), inrange(math->floor(y0 + .001))), (inrange(math->ceil(x1 - .001)), inrange(math->ceil(y1 - .001))));
+}
+
+layerin(k: ref Box, x, y: int, acc: Rect): Rect
+{
+	if(k.kind == Kinline)
+		return acc;
+	if(k.st.tfs != nil)
+		return acc.combine(transformed(k, x, y));
+	if(ispositioned(k) || k.st.translated || ownlayer(k.st)) {
+		(mx, my) := overflowmax(k, x, y);
+		(nx, ny) := overflowmin(k, x, y);
+		if(mx > nx && my > ny)
+			acc = acc.combine(Rect((nx, ny), (mx, my)));
+		return acc;
+	}
+	if(isscroller(k))
+		return acc;
+	return layersin(k, x + k.x, y + k.y, acc);
+}
+
+filterdoc(b: ref Box, u: string): array of byte
+{
+	for(l := b.filters; l != nil; l = tl l)
+		if((hd l).t0 == u)
+			return (hd l).t1;
+	return nil;
+}
+
+svgfiltered: Svgfiltered;
+svgfilter: Svgfilter;
+
+filterstep(buf: array of byte, r: Rect, b: ref Box, f: Style->Filt, br: Rect, mirror: int): array of byte
+{
+	(w, h) := (r.dx(), r.dy());
+	case f.op {
+	Style->Fblur =>
+		if(f.v > 0.0) {
+			edge := Svgfilter->Enone;
+			if(mirror)
+				edge = Svgfilter->Emirror;
+			if((mirror || f.v <= 20.0) && loadfilter())
+				svgfilter->blur(buf, w, h, f.v, f.v, edge);
+			else
+				blur(buf, w, h, f.v);	# (drawn small: its own weights would show nothing more)
+		}
+	Style->Fshadow =>
+		c := f.color;
+		if(c == Style->Ccurrent)
+			c = b.st.color;
+		s := array[len buf] of {* => byte 0};
+		(dx, dy) := (ir(f.x), ir(f.y));
+		(cr, cg, cb, ca) := (c >> 24 & 255, c >> 16 & 255, c >> 8 & 255, c & 255);
+		(cr, cg, cb) = (cr*ca/255, cg*ca/255, cb*ca/255);
+		for(y := max(0, dy); y < h && y - dy < h; y++)
+			for(x := max(0, dx); x < w && x - dx < w; x++) {
+				a := int buf[4 * ((y - dy)*w + x - dx)];
 				if(a == 0)
 					continue;
-				# bytes: alpha, blue, green, red
-				ra := real a;
-				cr := real buf[k+3] / ra;
-				cg := real buf[k+2] / ra;
-				cb := real buf[k+1] / ra;
-				buf[k+3] = unit8(m[0]*cr + m[1]*cg + m[2]*cb + m[3], ra);
-				buf[k+2] = unit8(m[4]*cr + m[5]*cg + m[6]*cb + m[7], ra);
-				buf[k+1] = unit8(m[8]*cr + m[9]*cg + m[10]*cb + m[11], ra);
+				o := 4 * (y*w + x);
+				s[o] = byte ((ca*a + 127)/255);
+				s[o+1] = byte ((cb*a + 127)/255);
+				s[o+2] = byte ((cg*a + 127)/255);
+				s[o+3] = byte ((cr*a + 127)/255);
 			}
+		if(f.v > 0.0)
+			if(f.v <= 20.0 && loadfilter())
+				svgfilter->blur(s, w, h, f.v, f.v, Svgfilter->Enone);
+			else
+				blur(s, w, h, f.v);
+		for(k := 0; k < len buf; k += 4) {
+			a := 255 - int buf[k];
+			if(a == 0 || s[k] == byte 0)
+				continue;
+			for(q := 0; q < 4; q++)
+				buf[k+q] = byte (int buf[k+q] + (int s[k+q]*a + 127)/255);
+		}
+	Style->Furl =>
+		doc := filterdoc(b, f.u);
+		if(doc == nil)
+			return buf;
+		if(svgfiltered == nil) {
+			if(bufio == nil)
+				bufio = load Bufio Bufio->PATH;
+			svgfiltered = load Svgfiltered Svgfiltered->PATH;
+			if(svgfiltered == nil)
+				return buf;
+			svgfiltered->init(bufio);
+		}
+		id := "";
+		for(i := len f.u - 1; i >= 0; i--)
+			if(f.u[i] == '#') {
+				id = f.u[i+1:];
+				break;
+			}
+		for(i = 0; i < len id; i++)
+			if(id[i] == 1) {	# (the URL's modifiers: cutfragment, page.b)
+				id = id[0:i];
+				break;
+			}
+		z := 1.0;
+		if(layenv != nil && layenv.dpr > 0.0)
+			z = layenv.dpr;
+		taint := mirror;	# (what is behind it is not the element's to read: backdrop-filter-svg-displacement); a shadow of currentcolor's before it
+		for(k := 0; k < len b.st.filter; k++)
+			if(b.st.filter[k].op == Style->Fshadow && b.st.filter[k].u != nil)
+				taint = 1;
+		(nr, d, nil) := svgfiltered->filter(doc, id, r, buf, array[] of {real br.min.x, real br.min.y, real br.max.x, real br.max.y},
+			z, real b.w / z, real b.h / z, taint, r);	# (percentages are of the box: filter-region-html-content-viewport)
+		if(d == nil || !rectok(nr))
+			return nil;
+		out := array[len buf] of {* => byte 0};
+		n := 4 * nr.dx();
+		for(y := nr.min.y; y < nr.max.y; y++) {
+			q := (y - nr.min.y) * n;
+			out[4 * ((y - r.min.y)*w + nr.min.x - r.min.x):] = d[q:q+n];
+		}
+		return out;
+	Style->Fopacity =>
+		a := int (f.v * 256.0);
+		for(k := 0; k < len buf; k++)
+			buf[k] = byte ((int buf[k] * a) >> 8);
+	* =>
+		m := colourmatrix(f);
+		for(k := 0; k < len buf; k += 4) {
+			a := int buf[k];
+			if(a == 0)
+				continue;
+			# bytes: alpha, blue, green, red
+			ra := real a;
+			cr := real buf[k+3] / ra;
+			cg := real buf[k+2] / ra;
+			cb := real buf[k+1] / ra;
+			buf[k+3] = unit8(m[0]*cr + m[1]*cg + m[2]*cb + m[3], ra);
+			buf[k+2] = unit8(m[4]*cr + m[5]*cg + m[6]*cb + m[7], ra);
+			buf[k+1] = unit8(m[8]*cr + m[9]*cg + m[10]*cb + m[11], ra);
 		}
 	}
-	img.writepixels(r, buf);
+	return buf;
+}
+
+loadfilter(): int
+{
+	if(svgfilter == nil && (svgfilter = load Svgfilter Svgfilter->PATH) != nil)
+		svgfilter->init();
+	return svgfilter != nil;
+}
+
+# backdrop-filter (Filter Effects 2 �2): what is behind b's border box
+# so far in its group, filtered, its edges mirrored, and cut to the
+# box's corners, with b's own picture over it
+backdropped(dst, img: ref Image, b: ref Box, br: Rect): ref Image
+{
+	fl := b.st.behind;
+	(r, ok) := br.clip(dst.r);
+	if(!ok || !rectok(r) || r.dx() > 8192 || r.dy() > 8192)
+		return img;
+	for(i := 0; i < len fl; i++)
+		if(fl[i].op == Style->Furl && filterdoc(b, fl[i].u) == nil)
+			return img;
+	src := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
+	out := display.newimage(img.r, Draw->RGBA32, 0, Draw->Transparent);
+	m := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+	if(src == nil || out == nil || m == nil)
+		return img;
+	src.draw(r, dst, nil, r.min);
+	buf := array[4 * r.dx() * r.dy()] of byte;
+	if(src.readpixels(r, buf) != len buf)
+		return img;
+	for(i = 0; i < len fl; i++)
+		if((buf = filterstep(buf, r, b, fl[i], br, 1)) == nil)
+			return img;
+	src.writepixels(r, buf);
+	if(hasradius(b))
+		m.fillpath(rrectv(br, fitradii(radii(b), br.dx(), br.dy())), ~0, display.white, (0, 0));
+	else
+		m.draw(r, display.white, nil, (0, 0));
+	out.gendraw(r, src, r.min, m, r.min);
+	out.draw(img.r, img, nil, img.r.min);
+	return out;
 }
 
 # v, a colour from 0 to 1, clamped and premultiplied by alpha a
@@ -34008,14 +34452,14 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	dst.clipr = cr;
 	(x0, y0, x1, y1) := (area.min.x, area.min.y, area.max.x, area.max.y);
 	S := Style->BIstretch;
-	bimpart(dst, img, Rect((0, 0), (sl, st)), Rect((x0, y0), (x0 + wl, y0 + wt)), S, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((iw - sr, 0), (iw, st)), Rect((x1 - wr, y0), (x1, y0 + wt)), S, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((iw - sr, ih - sb), (iw, ih)), Rect((x1 - wr, y1 - wb), (x1, y1)), S, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((0, ih - sb), (sl, ih)), Rect((x0, y1 - wb), (x0 + wl, y1)), S, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((sl, 0), (iw - sr, st)), Rect((x0 + wl, y0), (x1 - wr, y0 + wt)), bi.repx, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((sl, ih - sb), (iw - sr, ih)), Rect((x0 + wl, y1 - wb), (x1 - wr, y1)), bi.repx, S, 0.0, 0.0);
-	bimpart(dst, img, Rect((0, st), (sl, ih - sb)), Rect((x0, y0 + wt), (x0 + wl, y1 - wb)), S, bi.repy, 0.0, 0.0);
-	bimpart(dst, img, Rect((iw - sr, st), (iw, ih - sb)), Rect((x1 - wr, y0 + wt), (x1, y1 - wb)), S, bi.repy, 0.0, 0.0);
+	bimpart(dst, img, Rect((0, 0), (sl, st)), Rect((x0, y0), (x0 + wl, y0 + wt)), S, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((iw - sr, 0), (iw, st)), Rect((x1 - wr, y0), (x1, y0 + wt)), S, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((iw - sr, ih - sb), (iw, ih)), Rect((x1 - wr, y1 - wb), (x1, y1)), S, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((0, ih - sb), (sl, ih)), Rect((x0, y1 - wb), (x0 + wl, y1)), S, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((sl, 0), (iw - sr, st)), Rect((x0 + wl, y0), (x1 - wr, y0 + wt)), bi.repx, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((sl, ih - sb), (iw - sr, ih)), Rect((x0 + wl, y1 - wb), (x1 - wr, y1)), bi.repx, S, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((0, st), (sl, ih - sb)), Rect((x0, y0 + wt), (x0 + wl, y1 - wb)), S, bi.repy, 0.0, 0.0, b.st);
+	bimpart(dst, img, Rect((iw - sr, st), (iw, ih - sb)), Rect((x1 - wr, y0 + wt), (x1, y1 - wb)), S, bi.repy, 0.0, 0.0, b.st);
 	if(bi.fill) {
 		# the middle is scaled as the top and left edges are (§6.5)
 		fx := 1.0;
@@ -34028,7 +34472,7 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 			fy = real wl / real sl;
 		else if(sr > 0 && wr > 0)
 			fy = real wr / real sr;
-		bimpart(dst, img, Rect((sl, st), (iw - sr, ih - sb)), Rect((x0 + wl, y0 + wt), (x1 - wr, y1 - wb)), bi.repx, bi.repy, fx, fy);
+		bimpart(dst, img, Rect((sl, st), (iw - sr, ih - sb)), Rect((x0 + wl, y0 + wt), (x1 - wr, y1 - wb)), bi.repx, bi.repy, fx, fy, b.st);
 	}
 	dst.clipr = oclip;
 	return 1;
@@ -34073,7 +34517,7 @@ bimoutset(l: Style->Len, bw: int): int
 # scaled with its thickness, the middle's given) repeated from the
 # centre, rounded to whole tiles, or spaced with the room left shared
 # around them (§6.5).
-bimpart(dst, img: ref Image, src, dr: Rect, repx, repy: int, fx, fy: real)
+bimpart(dst, img: ref Image, src, dr: Rect, repx, repy: int, fx, fy: real, st: ref St)
 {
 	sw := src.dx();
 	sh := src.dy();
@@ -34107,7 +34551,7 @@ bimpart(dst, img: ref Image, src, dr: Rect, repx, repy: int, fx, fy: real)
 		(y, h) := hd yl;
 		for(xl := bimplaces(repx, dr.min.x, dw, tw); xl != nil; xl = tl xl) {
 			(x, w) := hd xl;
-			t := scale(sub, w, h);
+			t := scale(sub, w, h, st.imgrend);
 			if(t != nil)
 				dst.draw(Rect((x, y), (x + w, y + h)), t, nil, t.r.min);
 		}
@@ -36459,8 +36903,12 @@ bgurls(st: ref St): list of string
 {
 	r: list of string;
 	for(i := 0; i < len st.bg; i++)
-		if(st.bg[i].img != nil && (u := bgurl(st.bg[i].img)) != nil)
-			r = u :: r;
+		if(st.bg[i].img != nil) {
+			if((u := bgurl(st.bg[i].img)) != nil)
+				r = u :: r;
+			else if(iscrossfade(st.bg[i].img))
+				r = fadeurls(st.bg[i].img, r);
+		}
 	for(i = 0; i < len st.mask; i++)
 		if(st.mask[i].img != nil && (mu := bgurl(st.mask[i].img)) != nil && mu[0] != '#')
 			r = mu :: r;
@@ -36544,6 +36992,11 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 			ih = dp(img.r.dy());
 		}
 	}
+	if(grad && iscrossfade(bg.img)) {
+		(iw, ih) = fadesize(bg.img, b.st);
+		if(iw > 0 && ih > 0)
+			ratio = real iw / real ih;
+	}
 	(w, h) := concretesize(bg, iw, ih, ratio, aw, ah);
 	# round: as many whole tiles as fit nearest, each scaled to fit
 	# exactly; an auto other dimension keeps the ratio (background-size-029)
@@ -36571,7 +37024,7 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		if(svg != nil)
 			img = svgraster(u, svg, tw, th);
 		else if(tw != img.r.dx() || th != img.r.dy())
-			img = scale(img, tw, th);
+			img = scale(img, tw, th, b.st.imgrend);
 		if(img == nil)
 			return;
 	}
@@ -36585,7 +37038,7 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	if(!ok)
 		return;
 	dst.clipr = cr;
-	if(grad)
+	if(grad && !iscrossfade(bg.img))
 		img = gradtile(b, bg, tw, th);	# nil: painted where it falls, a tile at a time
 	for(yl := ys; yl != nil; yl = tl yl)
 		for(xl := xs; xl != nil; xl = tl xl) {
@@ -36661,7 +37114,7 @@ paintbigsvg(dst: ref Image, u: string, svg: array of byte, bg: ref Style->Bg, w,
 	if(crop == nil)
 		return;
 	crop.draw(crop.r, small, nil, small.r.min.add(Point(sx0, sy0)));
-	img := scale(crop, v.dx(), v.dy());
+	img := scale(crop, v.dx(), v.dy(), 1);
 	if(img != nil)
 		dst.draw(v, img, nil, img.r.min);
 }
@@ -36776,12 +37229,170 @@ nearest(x: real): int
 
 UNSET: con -1e30;	# a colour stop with no position (yet)
 
+# ---- cross-fade() (Images 4 §2.7) ----
+
+iscrossfade(t: ref Css->Tok): int
+{
+	return t.kind == Css->Kfunction && (t.s == "cross-fade" || t.s == "-webkit-cross-fade");
+}
+
+# its images and colours, each with the share it has of the whole: what
+# has no percentage shares what the others leave, and more than all is
+# scaled back to it.  (The older form: two images, then the second's.)
+fadeparts(t: ref Css->Tok): list of (ref Css->Tok, real)
+{
+	r: list of (ref Css->Tok, real);
+	sum := 0.0;
+	none := 0;
+	n := 0;
+	for(l := commas(t.kids); l != nil; l = tl l) {
+		a := nows(hd l);
+		im: ref Css->Tok;
+		p := -1.0;
+		for(i := 0; i < len a; i++)
+			if(a[i].kind == Css->Kpercent)
+				p = maxf(0.0, a[i].n / 100.0);
+			else if(im == nil)
+				im = a[i];
+			else
+				return nil;
+		if(im == nil || n == 2 && tl l == nil && im.kind == Css->Knumber) {
+			if(n != 2 || tl l != nil)
+				return nil;
+			if(im != nil)
+				p = im.n;
+			p = maxf(0.0, minf(1.0, p));
+			return ((hd tl r).t0, 1.0 - p) :: ((hd r).t0, p) :: nil;
+		}
+		if(p < 0.0)
+			none++;
+		else
+			sum += p;
+		r = (im, p) :: r;
+		n++;
+	}
+	o: list of (ref Css->Tok, real);
+	for(; r != nil; r = tl r) {
+		(im, p) := hd r;
+		if(p < 0.0)
+			p = maxf(0.0, 1.0 - sum) / real none;
+		else if(sum > 1.0)
+			p /= sum;
+		o = (im, p) :: o;
+	}
+	return o;
+}
+
+fadeurls(t: ref Css->Tok, r: list of string): list of string
+{
+	for(l := fadeparts(t); l != nil; l = tl l) {
+		im := (hd l).t0;
+		if((u := bgurl(im)) != nil)
+			r = u :: r;
+		else if(iscrossfade(im))
+			r = fadeurls(im, r);
+	}
+	return r;
+}
+
+# its natural size, the mean of what its images have, by their shares
+fadesize(t: ref Css->Tok, st: ref St): (int, int)
+{
+	(w, h, sum) := (0.0, 0.0, 0.0);
+	for(l := fadeparts(t); l != nil; l = tl l) {
+		(im, p) := hd l;
+		(iw, ih) := (-1, -1);
+		if((u := bgurl(im)) != nil) {
+			if((svg := bgsvgof(u)) != nil)
+				(iw, ih, nil, nil, nil) = svgintrinsic(svg);
+			else if((img := urlimage(u, st)) != nil)
+				(iw, ih) = (img.r.dx(), img.r.dy());
+			(iw, ih) = (dp(iw), dp(ih));
+		} else if(iscrossfade(im))
+			(iw, ih) = fadesize(im, st);
+		if(iw <= 0 || ih <= 0)
+			continue;
+		w += p * real iw;
+		h += p * real ih;
+		sum += p;
+	}
+	if(sum <= 0.0)
+		return (-1, -1);
+	return (ir(w / sum), ir(h / sum));
+}
+
+paintfade(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
+{
+	(v, ok) := r.clip(dst.clipr);
+	if(!ok)
+		return;
+	(w, h) := (v.dx(), v.dy());
+	acc := array[w * h * 4] of {* => 0};
+	buf := array[w * h * 4] of byte;
+	for(l := fadeparts(bg.img); l != nil; l = tl l) {
+		(im, p) := hd l;
+		k := int (p * 65536.0);
+		layer := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
+		if(layer == nil)
+			return;
+		if((u := bgurl(im)) != nil) {
+			img := urlimage(u, b.st);
+			if((svg := bgsvgof(u)) != nil)
+				img = svgraster(u, svg, r.dx(), r.dy());
+			else if(img != nil && (img.r.dx() != r.dx() || img.r.dy() != r.dy()))
+				img = scale(img, r.dx(), r.dy(), b.st.imgrend);
+			if(img != nil)
+				layer.draw(v, img, nil, img.r.min.add(v.min.sub(r.min)));
+		} else if(im.kind == Css->Kfunction && (iscrossfade(im) || len im.s > 9 && im.s[len im.s - 9:] == "-gradient")) {
+			g := ref *bg;
+			g.img = im;
+			paintgradient(layer, b, r, g);
+		} else {
+			if(im.kind == Css->Kfunction && im.s == "image" && len (x := nows(im.kids)) == 1)
+				im = x[0];
+			pc := style->exactcolour(im, b.st.color);
+			if(pc == nil)
+				return;
+			c := style->pixelcolour(pc);
+			if(pc.c[3] == Style->Missing)
+				pc.c[3] = 0.0;
+			# (premultiplied with its own alpha, not that in 8 bits)
+			ch := array[] of {pc.c[3] * 255.0, real (c >> 8 & 255) * pc.c[3], real (c >> 16 & 255) * pc.c[3], real (c >> 24 & 255) * pc.c[3]};
+			for(q := 0; q < 4; q++) {
+				a := int (ch[q] * p * 65536.0);
+				for(i := q; i < len acc; i += 4)
+					acc[i] += a;
+			}
+			continue;
+		}
+		if(layer.readpixels(v, buf) < 0)
+			return;
+		for(i := 0; i < len acc; i++)
+			acc[i] += int buf[i] * k;
+	}
+	for(i := 0; i < len acc; i++) {
+		x := (acc[i] + 16r8000) >> 16;
+		if(x > 255)
+			x = 255;
+		buf[i] = byte x;
+	}
+	sum := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
+	if(sum == nil)
+		return;
+	sum.writepixels(v, buf);
+	dst.draw(v, sum, nil, v.min);
+}
+
 # linear-gradient() and radial-gradient() backgrounds, a pixel at a time
 paintgradient(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 {
 	t := bg.img;
 	if(t.kind != Css->Kfunction)
 		return;
+	if(iscrossfade(t)) {
+		paintfade(dst, b, r, bg);
+		return;
+	}
 	kind := -1;
 	case t.s {
 	"linear-gradient" or "-webkit-linear-gradient" or "repeating-linear-gradient" =>
@@ -36797,7 +37408,7 @@ paintgradient(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	args := commas(t.kids);
 	if(args == nil)
 		return;
-	g := ref Grad(nil, nil, nil, Style->CSsrgb, Style->Hshorter);
+	g := ref Grad(nil, nil, nil, Style->CSsrgb, Style->Hshorter, nil);
 	fs := b.st.fontsize;
 	# the first argument, if it is not a colour stop: the direction,
 	# shape or centre, and the colour space ("in oklab")
@@ -36886,10 +37497,12 @@ paintgradient(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		if(k < len a && a[k].kind == Css->Kident && lower(a[k].s) == "from") {
 			if(k+1 >= len a)
 				return;
-			(ok, v) := angleof(a[k+1]);
-			if(!ok)
+			(ok, v) := tokpx(turns(a[k+1]), 1.0, fs);
+			if(!ok || a[k+1].kind == Css->Kpercent)
 				return;
-			angle = v;
+			angle = v * 360.0;
+			if(v != v || v > 1e9 || v < -1e9)
+				angle = 0.0;	# (an infinite angle, or none)
 			k += 2;
 		}
 		if(k < len a) {
@@ -36939,6 +37552,7 @@ Grad: adt {
 	hints:	array of real;	# hints[i], before stop i: where the midway colour falls; UNSET none
 	space:	int;
 	hue:	int;
+	exact:	array of ref Style->Pcol;	# the stops' colours in the space, nil when cols says all of them (sRGB's of the old kind mixed there)
 };
 
 
@@ -36996,6 +37610,8 @@ stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, 
 	if(n < 1)
 		return 0;
 	cols := array[2*n] of int;
+	exact := array[2*n] of ref Style->Pcol;
+	unround := 0;
 	pos := array[2*n] of real;
 	hints := array[2*n] of {* => UNSET};
 	k := 0;
@@ -37017,11 +37633,13 @@ stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, 
 			hints[k] = h;
 			continue;
 		}
-		if(a[0].kind == Css->Kfunction)
-			case lower(a[0].s) {
-			"oklab" or "oklch" or "lab" or "lch" or "color" or "hwb" =>
-				modern = 1;
-			}
+		x := style->exactcolour(a[0], gradcur);
+		if(x == nil)
+			return 0;
+		if(!x.legacy)
+			modern = 1;
+		if(x.space != Style->CSsrgb)
+			unround = 1;
 		# a colour with two places is two stops (Images 4 §3.4.1)
 		if(len a > 3)
 			return 0;
@@ -37030,10 +37648,12 @@ stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, 
 			if(!pok)
 				return 0;
 			cols[k] = c;
+			exact[k] = x;
 			pos[k++] = p;
 		}
 		if(len a == 1) {
 			cols[k] = c;
+			exact[k] = x;
 			pos[k++] = UNSET;
 		}
 	}
@@ -37041,6 +37661,11 @@ stops(g: ref Grad, args: list of array of ref Css->Tok, kind: int, l, fs: real, 
 		return 0;
 	if(!ispace && modern)
 		g.space = Style->CSoklab;	# a CSS Color 4 colour among them: they mix in oklab (Color 4 §12.1)
+	if(modern || unround || g.space != Style->CSsrgb) {
+		g.exact = array[k] of ref Style->Pcol;
+		for(m := 0; m < k; m++)
+			g.exact[m] = style->convcolour(exact[m], g.space);
+	}
 	cols = cols[0:k];
 	pos = pos[0:k];
 	hints = hints[0:k];
@@ -37078,9 +37703,11 @@ stoppos(t: ref Css->Tok, kind: int, l, fs: real): (int, real)
 		(ok, v) := angleof(t);
 		if(ok)
 			return (1, v / 360.0);
-		if(t.kind == Css->Kfunction && t.s == "calc") {
-			# a calc of a percentage, say
-			(ok, v) = tokpx(t, 1.0, fs);
+		if(t.kind == Css->Kfunction) {
+			# calc(45deg + 12.5%), say: its angles as percentages of a turn
+			(ok, v) = tokpx(turns(t), 1.0, fs);
+			if(v != v)
+				v = 0.0;	# (0 times infinity)
 			return (ok, v);
 		}
 		return (0, 0.0);
@@ -37103,6 +37730,22 @@ stoppos(t: ref Css->Tok, kind: int, l, fs: real): (int, real)
 	if(v > -1e7 && v < 1e7)
 		v = math->floor(v * 64.0 + 0.5) / 64.0;	# a length as Blink keeps one, in 64ths of a pixel: calc(10% + 20px) is 30px as 30px is (calc-background-linear-gradient-1)
 	return (1, v / l);
+}
+
+turns(t: ref Css->Tok): ref Css->Tok
+{
+	if(t.kind == Css->Kdimension) {
+		(ok, v) := angleof(t);
+		if(ok)
+			return ref Css->Tok(Css->Kpercent, nil, v / 3.6, 0, nil);
+		return t;
+	}
+	if(t.kids == nil)
+		return t;
+	k := array[len t.kids] of ref Css->Tok;
+	for(i := 0; i < len k; i++)
+		k[i] = turns(t.kids[i]);
+	return ref Css->Tok(t.kind, t.s, t.n, t.flag, k);
 }
 
 # A gradient over cr, a pixel at a time, through a table of the stops'
@@ -37136,13 +37779,13 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 		if(thi > 5.0)
 			thi = 5.0;
 	}
+	if(!repeating && kind != Gconic && (thi - tlo) * gradlen(kind, ax, ay, l) > 8192.0)
+		(tlo, thi) = gradrange(cr, kind, cx, cy, ax, ay, l);	# a pixel is less than an entry of so long a table: only what is seen
 	span := thi - tlo;
 	buf := array[w*h*4] of byte;
 	if(span <= 0.0 || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
 		# nothing to spread over: the average colour, or the last
 		c := g.cols[np-1];
-		if(repeating)
-			c = gradcolor(g, (pos[0] + pos[np-1]) / 2.0);
 		px := premul(c);
 		for(q := 0; q < len buf; q += 4)
 			buf[q:] = px;
@@ -37155,7 +37798,8 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 		N = int (1024.0 * span);
 	if(N > 8192)
 		N = 8192;
-	lut := array[4*(N+1)] of byte;
+	lut := array[4*(N+2)] of byte;
+	lut[4*(N+1):] = premul(gradcolor(g, maxf(thi, pos[np-1]) + 1.0));
 	for(i := 0; i <= N; i++)
 		lut[4*i:] = premul(gradcolor(g, tlo + span * real i / real N));
 	f := real N / span;	# table entries per unit of t
@@ -37187,8 +37831,11 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 					t += real N;
 			}
 			j := 0;
-			if(t >= real N)
+			if(t >= real N) {
 				j = N;
+				if(t > real N && !repeating)
+					j = N + 1;	# past the last stop, however near
+			}
 			else if(t > 0.0)
 				j = int t;	# (rounds)
 			j *= 4;
@@ -37201,6 +37848,36 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 	}
 	img.writepixels(cr, buf);
 	dst.draw(cr, img, nil, cr.min);
+}
+
+gradlen(kind: int, ax, ay, l: real): real
+{
+	if(kind == Glinear)
+		return l;
+	return maxf(ax, ay);
+}
+
+# how far along the gradient the pixels of cr are, the least and the most
+gradrange(cr: Rect, kind: int, cx, cy, ax, ay, l: real): (real, real)
+{
+	x0 := real cr.min.x + 0.5 - cx;
+	x1 := real cr.max.x - 0.5 - cx;
+	y0 := real cr.min.y + 0.5 - cy;
+	y1 := real cr.max.y - 0.5 - cy;
+	if(kind == Glinear) {
+		if(l <= 0.0)
+			return (0.0, 1.0);
+		(a, b) := (x0*ax / l, x1*ax / l);
+		(c, d) := (y0*ay / l, y1*ay / l);
+		return (minf(a, b) + minf(c, d) + 0.5, maxf(a, b) + maxf(c, d) + 0.5);
+	}
+	if(ax <= 0.0 || ay <= 0.0)
+		return (0.0, 1.0);
+	nx := maxf(0.0, maxf(x0, -x1)) / ax;
+	ny := maxf(0.0, maxf(y0, -y1)) / ay;
+	fx := maxf(math->fabs(x0), math->fabs(x1)) / ax;
+	fy := maxf(math->fabs(y0), math->fabs(y1)) / ay;
+	return (math->sqrt(nx*nx + ny*ny), math->sqrt(fx*fx + fy*fy));
 }
 
 # a colour as a premultiplied RGBA32 pixel's bytes: alpha, blue, green, red
@@ -37362,6 +38039,29 @@ tokpx(t: ref Css->Tok, basis, fs: real): (int, real)
 			v := calcsum(c);
 			if(c.ok && c.i == len c.t)
 				return (1, v);
+		} else if(t.s == "min" || t.s == "max" || t.s == "clamp") {
+			v: array of real;
+			for(l := commas(t.kids); l != nil; l = tl l) {
+				c := ref Calc(nows(hd l), 0, basis, fs, 1);
+				x := calcsum(c);
+				if(!c.ok || c.i != len c.t)
+					return (0, 0.0);
+				nv := array[len v + 1] of real;
+				nv[0:] = v;
+				nv[len v] = x;
+				v = nv;
+			}
+			if(len v == 0 || t.s == "clamp" && len v != 3)
+				return (0, 0.0);
+			if(t.s == "clamp")
+				return (1, maxf(v[0], minf(v[1], v[2])));
+			x := v[0];
+			for(i := 1; i < len v; i++)
+				if(t.s == "min")
+					x = minf(x, v[i]);
+				else
+					x = maxf(x, v[i]);
+			return (1, x);
 		}
 	}
 	return (0, 0.0);
@@ -37462,8 +38162,11 @@ gradcolor(g: ref Grad, t: real): int
 {
 	cols := g.cols;
 	pos := g.pos;
-	if(t <= pos[0])
+	if(t <= pos[0]) {
+		if(g.exact != nil && len cols > 1)
+			return style->pixelcolour(style->mixcolours(g.exact[0], g.exact[1], 0.0, g.hue));	# (what it lacks is the next one's)
 		return cols[0];
+	}
 	for(i := 1; i < len cols; i++)
 		if(t <= pos[i]) {
 			span := pos[i] - pos[i-1];
@@ -37482,11 +38185,14 @@ gradcolor(g: ref Grad, t: real): int
 				else
 					f = math->pow(f, math->log(0.5) / math->log(h));
 			}
-			if(g.space == Style->CSsrgb)
+			if(g.exact == nil)
 				return pmix(cols[i-1], cols[i], f);
-			return style->spacemix(cols[i-1], cols[i], f, g.space, g.hue);
+			return style->pixelcolour(style->mixcolours(g.exact[i-1], g.exact[i], f, g.hue));
 		}
-	return cols[len cols - 1];
+	n := len cols;
+	if(g.exact != nil && n > 1)
+		return style->pixelcolour(style->mixcolours(g.exact[n-2], g.exact[n-1], 1.0, g.hue));
+	return cols[n - 1];
 }
 
 # Gradients interpolate premultiplied (Images 3 §3.4.2): toward
@@ -37984,9 +38690,8 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		img := b.img;
 		# object-fit: the image's size in the content box, centred
 		# there and cut off at its edges (Images 3 §5.5)
-		(dw, dh) := objectbox(b);
-		dr := Rect((cr.min.x + int b.st.objx.resolve(real (cr.dx() - dw)),
-			cr.min.y + int b.st.objy.resolve(real (cr.dy() - dh))), (0, 0));
+		(ox, oy, dw, dh) := objectplace(b);
+		dr := Rect((cr.min.x + ox, cr.min.y + oy), (0, 0));
 		dr.max = dr.min.add(Point(dw, dh));
 		(sx, sy) := svgext(b);
 		if(turn == 0 && (sx != 0 || sy != 0) && img.r.dx() == dw + 2*sx && img.r.dy() == dh + 2*sy) {
@@ -38004,17 +38709,21 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			if(turn & 1)
 				(pw, ph) = (dh, dw);
 			if(img.r.dx() != pw || img.r.dy() != ph)
-				img = scale(img, pw, ph);
+				img = scale(img, pw, ph, b.st.imgrend);
 			img = rotimg(img, 4 - turn);
 		} else if(img.r.dx() != dw || img.r.dy() != dh)
-			img = scale(img, dw, dh);
+			img = scale(img, dw, dh, b.st.imgrend);
 		if(img == nil)
 			return;
+		seen := b.st.overflowx == Style->Ovisible && b.st.overflowy == Style->Ovisible && b.w > 0 && b.h > 0 &&
+			(istag(b, Dom->Timg) || istag(b, Dom->Tvideo) || istag(b, Dom->Tcanvas));
+		if(seen)
+			cr = dr;	# (what stands out of its box is seen: the sheet's overflow is clip)
 		(vis, ok) := cr.clip(dr);
 		if(!ok || !rectok(vis))
 			return;
 		sp := img.r.min.add(vis.min.sub(dr.min));
-		if(hasradius(b)) {
+		if(hasradius(b) && !seen) {
 			# clipped to the content box's curve: the corners' radii
 			# less the border and padding (Backgrounds 3 §5.3)
 			path := rrectv(cr, innerradii(fitradii(radii(b), b.w, b.h), b.bl + b.pl, b.bt + b.pt, b.br + b.pr, b.bb + b.pb));
@@ -38149,10 +38858,50 @@ svgext(b: ref Box): (int, int)
 
 objectbox(b: ref Box): (int, int)
 {
+	if(turn == 0 && b.st.xposed) {
+		# laid out across, to be turned: its size as it will stand
+		turn = 1;
+		(nil, nil, h, w) := objectplace(b);
+		turn = 0;
+		return (w, h);
+	}
+	(nil, nil, w, h) := objectplace(b);
+	return (w, h);
+}
+
+# where in its content box the whole of b's image is drawn, and how big:
+# past the box, where object-view-box has a part of it fitted
+objectplace(b: ref Box): (int, int, int, int)
+{
+	(dw, dh, iw, ih) := objectfitted(b);
+	cw := b.w - b.bl - b.br - b.pl - b.pr;
+	ch := b.h - b.bt - b.bb - b.pt - b.pb;
+	x := b.st.objx.resolve(real (cw - dw));
+	y := b.st.objy.resolve(real (ch - dh));
+	if(b.st.viewbox == nil || b.img == nil)
+		return (int x, int y, dw, dh);
+	(ok, vx, vy, vw, vh) := viewof(b, iw, ih);
+	if(!ok)
+		return (int x, int y, dw, dh);
+	(w, h) := (real iw, real ih);
+	if(turn & 1)
+		(vx, vy, vw, vh, w, h) = (vy, vx, vh, vw, h, w);	# as it lies in a box to be turned
+	if(turn == 1 || turn == 2)
+		vy = h - vy - vh;
+	if(turn == 2 || turn == 3)
+		vx = w - vx - vw;
+	(sx, sy) := (real dw / vw, real dh / vh);
+	return (ir(x - vx * sx), ir(y - vy * sy), nz1(ir(w * sx)), nz1(ir(h * sy)));
+}
+
+# the size object-fit gives b's image (or the part of it that is its
+# object-view-box) in the box, and the whole image's natural one
+objectfitted(b: ref Box): (int, int, int, int)
+{
 	cw := b.w - b.bl - b.br - b.pl - b.pr;
 	ch := b.h - b.bt - b.bb - b.pt - b.pb;
 	if(b.img == nil)
-		return (cw, ch);
+		return (cw, ch, cw, ch);
 	# its natural size: an SVG's own, where it has one (it is drawn
 	# again at the size it comes out); what it lacks, the box's
 	(iw, ih) := (b.img.r.dx(), b.img.r.dy());
@@ -38174,12 +38923,19 @@ objectbox(b: ref Box): (int, int)
 		if(ih <= 0)
 			ih = ch;
 	}
+	(fw, fh) := (iw, ih);
+	if(b.st.viewbox != nil) {
+		(ok, nil, nil, vw, vh) := viewof(b, iw, ih);
+		if(ok)
+			(fw, fh) = (nz1(ir(vw)), nz1(ir(vh)));
+	}
 	if(turn & 1) {
 		# drawn turned: fitted as it will stand
-		(w, h) := objectsize(b.st.objectfit, iw, ih, ch, cw);
-		return (h, w);
+		(w, h) := objectsize(b.st.objectfit, fw, fh, ch, cw);
+		return (h, w, iw, ih);
 	}
-	return objectsize(b.st.objectfit, iw, ih, cw, ch);
+	(w, h) := objectsize(b.st.objectfit, fw, fh, cw, ch);
+	return (w, h, iw, ih);
 }
 
 # an image of iw×ih in a cw×ch box, by object-fit: 0 fill, 1 contain,
@@ -38201,23 +38957,27 @@ objectsize(fit, iw, ih, cw, ch: int): (int, int)
 	return (nz1(int (real iw * sc)), nz1(int (real ih * sc)));
 }
 
-# Nearest-neighbour scaling, for images drawn at other than their
-# size.  The last few are kept: a page repaints at every scroll, and
+# Scaling, for images drawn at other than their size, smooth, or by the
+# nearest pixel where image-rendering asks for it.  The last few are kept: a page repaints at every scroll, and
 # scaling a photograph each time is most of the cost.
 Nscaled: con 24;
-scaled: list of (ref Image, int, int, ref Image);
+scaled: list of (ref Image, int, int, int, ref Image);
 
-scale(src: ref Image, w, h: int): ref Image
+scale(src: ref Image, w, h, rend: int): ref Image
 {
 	for(l := scaled; l != nil; l = tl l) {
-		(s, sw, sh, d) := hd l;
-		if(s == src && sw == w && sh == h)
+		(s, sw, sh, sr, d) := hd l;
+		if(s == src && sw == w && sh == h && sr == rend)
 			return d;
 	}
-	d := scale1(src, w, h);
+	d: ref Image;
+	if(rend == 0)
+		d = scaleimage(src, w, h);
+	else
+		d = scale1(src, w, h);
 	if(d != nil) {
 		if(len scaled >= Nscaled) {
-			r: list of (ref Image, int, int, ref Image);
+			r: list of (ref Image, int, int, int, ref Image);
 			n := 0;
 			for(l = scaled; l != nil && n < Nscaled - 1; l = tl l)
 				r = hd l :: r;
@@ -38225,7 +38985,7 @@ scale(src: ref Image, w, h: int): ref Image
 			for(; r != nil; r = tl r)
 				scaled = hd r :: scaled;
 		}
-		scaled = (src, w, h, d) :: scaled;
+		scaled = (src, w, h, rend, d) :: scaled;
 	}
 	return d;
 }
@@ -38239,7 +38999,7 @@ seteffects(on: int)
 
 unscale(src: ref Image)
 {
-	r: list of (ref Image, int, int, ref Image);
+	r: list of (ref Image, int, int, int, ref Image);
 	for(l := scaled; l != nil; l = tl l)
 		if((hd l).t0 != src)
 			r = hd l :: r;
@@ -38250,7 +39010,160 @@ unscale(src: ref Image)
 
 scaleimage(src: ref Image, w, h: int): ref Image
 {
-	return scale1(src, w, h);
+	if(w <= 0 || h <= 0)
+		return nil;
+	(sw, sh) := (src.r.dx(), src.r.dy());
+	if(sw <= 0 || sh <= 0)
+		return scale1(src, w, h);
+	if(sw == 1 && sh == 1)
+		return scale1(src, w, h);	# (one colour)
+	(chans, n) := (Draw->RGB24, 3);
+	if(alphaof(src.chans)) {
+		chans = Draw->RGBA32;
+		n = 4;
+	}
+	if(!src.chans.eq(chans)) {
+		c := display.newimage(Rect((0, 0), (sw, sh)), chans, 0, Draw->Transparent);
+		if(c == nil)
+			return scale1(src, w, h);
+		c.draw(c.r, src, nil, src.r.min);
+		src = c;
+	}
+	dst := display.newimage(Rect((0, 0), (w, h)), chans, 0, Draw->Transparent);
+	if(dst == nil)
+		return nil;
+	(xn, xat, xwt) := taps(sw, w);
+	(yn, yat, ywt) := taps(sh, h);
+	# the source rows resampled along, the last few kept: a row made
+	# larger is made of two that its neighbours are made of too
+	wn := w * n;
+	rows := array[yn] of array of int;
+	for(r := 0; r < yn; r++)
+		rows[r] = array[wn] of int;
+	have := array[yn] of {* => -1};
+	raw := array[sw * n] of byte;
+	Nout: con 32;	# rows written at once
+	out := array[min(Nout, h) * wn] of byte;
+	acc := array[wn] of int;
+	ny := 0;	# in out
+	for(y := 0; y < h; y++) {
+		for(i := 0; i < wn; i++)
+			acc[i] = 1 << 21;	# (to the nearest)
+		for(t := 0; t < yn; t++) {
+			sy := yat[y*yn + t];
+			wt := ywt[y*yn + t];
+			if(wt == 0)
+				continue;
+			k := sy % yn;
+			row := rows[k];
+			if(have[k] != sy) {
+				p := src.r.min.add((0, sy));
+				src.readpixels(Rect(p, p.add((sw, 1))), raw);
+				resamplerow(raw, row, w, n, xn, xat, xwt);
+				have[k] = sy;
+			}
+			for(i = 0; i < wn; i++)
+				acc[i] += row[i] * wt;
+		}
+		o := ny * wn;
+		for(i = 0; i < wn; i++)
+			out[o + i] = byte (acc[i] >> 22);
+		ny++;
+		if(ny * wn >= len out || y == h - 1) {
+			dst.writepixels(Rect((0, y + 1 - ny), (w, y + 1)), out[0:ny * wn]);
+			ny = 0;
+		}
+	}
+	return dst;
+}
+
+resamplerow(raw: array of byte, row: array of int, w, n, xn: int, xat, xwt: array of int)
+{
+	o := 0;
+	j := 0;
+	for(x := 0; x < w; x++) {
+		(a, b, c, d) := (0, 0, 0, 0);
+		for(t := 0; t < xn; t++) {
+			wt := xwt[j];
+			p := xat[j++] * n;
+			if(wt == 0)
+				continue;
+			a += int raw[p] * wt;
+			b += int raw[p+1] * wt;
+			c += int raw[p+2] * wt;
+			if(n == 4)
+				d += int raw[p+3] * wt;
+		}
+		row[o] = a;
+		row[o+1] = b;
+		row[o+2] = c;
+		if(n == 4)
+			row[o+3] = d;
+		o += n;
+	}
+}
+
+# what each of m pixels is made of when s are made m: so many source
+# pixels to each, their places, and their weights in 2048ths, which
+# come to 2048.  Fewer are the average of what each covers (of four of
+# them, evenly spaced, where it covers more); more, the two pixels
+# either side of its centre.
+taps(s, m: int): (int, array of int, array of int)
+{
+	n := 2;
+	if(s > m) {
+		n = (s + m - 1) / m + 1;
+		if(n > 4)
+			n = 4;
+	}
+	at := array[m * n] of {* => 0};
+	wt := array[m * n] of {* => 0};
+	f := real s / real m;
+	for(i := 0; i < m; i++) {
+		k := i * n;
+		sum := 0;
+		most := k;
+		if(s <= m) {
+			c := (real i + 0.5) * f - 0.5;
+			p := math->floor(c);
+			at[k] = max(int p, 0);
+			at[k+1] = min(int p + 1, s - 1);
+			wt[k+1] = int ((c - p) * 2048.0);
+			wt[k] = 2048 - wt[k+1];
+			continue;
+		}
+		(lo, hi) := (real i * f, real (i + 1) * f);
+		for(j := 0; j < n; j++) {
+			if(f > 3.0) {
+				at[k+j] = min(int math->floor(lo + (real j + 0.5) * f / real n), s - 1);
+				wt[k+j] = 2048 / n;
+			} else {
+				p := math->floor(lo) + real j;
+				(a, b) := (p, p + 1.0);
+				if(a < lo)
+					a = lo;
+				if(b > hi)
+					b = hi;
+				at[k+j] = min(int p, s - 1);
+				if(b > a)
+					wt[k+j] = int ((b - a) / f * 2048.0);
+			}
+			sum += wt[k+j];
+			if(wt[k+j] > wt[most])
+				most = k + j;
+		}
+		wt[most] += 2048 - sum;
+	}
+	return (n, at, wt);
+}
+
+alphaof(c: Draw->Chans): int
+{
+	t := c.text();
+	for(i := 0; i < len t; i++)
+		if(t[i] == 'a')
+			return 1;
+	return 0;
 }
 
 scale1(src: ref Image, w, h: int): ref Image
@@ -38304,12 +39217,15 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		if(g.st.opacity <= 0.0)
 			continue;
 		r := Rect((NOCLIP, NOCLIP), (-NOCLIP, -NOCLIP));
+		br := r;	# its own boxes
 		for(i = 0; i < len b.lines; i++) {
 			ln := b.lines[i];
 			for(k := 0; k < len ln.frags; k++) {
 				f := ln.frags[k];
 				if(fadeof(f, b) != g)
 					continue;
+				if(f.kind == Fspan && f.box == g)
+					br = Rect((min(br.min.x, o.x + f.x), min(br.min.y, o.y + f.y)), (max(br.max.x, o.x + f.x + f.w), max(br.max.y, o.y + f.y + f.h)));
 				m := max(ln.h, 64);	# (the ink and an inline's background stand out of a line, of no height with line-height: 0)
 				fr := Rect((o.x + f.x - m, o.y + ln.y - m), (o.x + f.x + f.w + m, o.y + ln.y + ln.h + m));
 				if(f.kind == Fatomic)
@@ -38317,7 +39233,20 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				r = Rect((min(r.min.x, fr.min.x), min(r.min.y, fr.min.y)), (max(r.max.x, fr.max.x), max(r.max.y, fr.max.y)));
 			}
 		}
-		(lr, ok) := r.clip(intersect(clip, dst.clipr));
+		vis := intersect(clip, dst.clipr);
+		if(g.st.filter != nil) {
+			sp := filterspread(g);
+			vis = vis.inset(-sp);
+			r = r.inset(-sp);
+		}
+		for(cl := claimedabs; cl != nil; cl = tl cl)
+			if((hd cl).t2 == g) {
+				k := (hd cl).t0;
+				ko := cborg(b, o, (hd cl).t1);
+				kr := layerbounds(k, Rect((ko.x + k.x, ko.y + k.y), (ko.x + k.x + k.w, ko.y + k.y + k.h)));
+				r = Rect((min(r.min.x, kr.min.x), min(r.min.y, kr.min.y)), (max(r.max.x, kr.max.x), max(r.max.y, kr.max.y)));
+			}
+		(lr, ok) := r.clip(vis);
 		if(!ok || !rectok(lr))
 			continue;
 		img := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
@@ -38329,6 +39258,17 @@ paintlines(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		outdefer = 0;	# (in the layer, not after it)
 		spanoutlines(img, b, o, lr);
 		outdefer = od;
+		# the absolutely positioned boxes in it, which it holds
+		fadeonly = nil;
+		for(cl = claimedabs; cl != nil; cl = tl cl)
+			if((hd cl).t2 == g)
+				paintctx(img, (hd cl).t0, cborg(b, o, (hd cl).t1), lr, canvasbg);
+		if(br.min.x > br.max.x)
+			br = Rect((0, 0), (0, 0));
+		if(g.st.behind != nil && !noeffects && !textmask)
+			img = backdropped(dst, img, g, br);
+		if(g.st.filter != nil && !noeffects)
+			filter(img, g, g.st.filter, br);
 		a := int (g.st.opacity * 255.0);
 		blendonto(dst, lr, img, a, g.st.blend);
 	}
@@ -38342,7 +39282,7 @@ fadeof(f: ref Frag, b: ref Box): ref Box
 {
 	r: ref Box;
 	for(p := f.box; p != nil && p != b; p = p.parent)
-		if(p.kind == Kinline && (p.st.opacity < 1.0 || p.st.blend != 0 || p.st.ctx & Style->SCgroup))
+		if(p.kind == Kinline && (p.st.opacity < 1.0 || p.st.blend != 0 || p.st.filter != nil || p.st.behind != nil || p.st.ctx & Style->SCgroup))
 			r = p;
 	return r;
 }
@@ -39328,7 +40268,7 @@ paintglyphs(dst: ref Image, f: ref Frag, o: Point, st: ref St, col: ref Image)
 			p := Point(o.x + f.x, o.y + f.base - f.box.ih);
 			im := f.box.img;
 			if(im.r.dx() != f.box.iw || im.r.dy() != f.box.ih)
-				im = scale(im, f.box.iw, f.box.ih);
+				im = scale(im, f.box.iw, f.box.ih, f.box.st.imgrend);
 			if(im != nil)
 				dst.draw(Rect(p, p.add(Point(f.box.iw, f.box.ih))), im, nil, im.r.min);
 		}

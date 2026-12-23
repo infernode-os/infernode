@@ -14,6 +14,7 @@ css/css-flexbox
 css/css-gaps
 css/css-fonts
 css/css-grid
+css/css-images
 css/css-inline
 css/css-lists
 css/css-masking
@@ -34,6 +35,7 @@ css/css-values
 css/css-variables
 css/css-writing-modes
 css/CSS2
+css/filter-effects
 css/selectors
 quirks
 html/rendering/non-replaced-elements/margin-collapsing-quirks

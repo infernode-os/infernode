@@ -229,3 +229,22 @@ css/css-pseudo/first-line-font-relative-units-001.html	bug: em in an inline box 
 css/css-pseudo/selection-intercharacter-01	subpixel: a selection's end in inter-character justified text, one column
 css/css-pseudo/highlight-painting-shadows-	bug: the order highlights' shadows are painted in across lines
 css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-	bug: a range over an element whose text is replaced after it is made
+css/filter-effects/backdrop-filter-on-transformed-layer.html	subpixel: the backdrop of a transformed box is filtered at the box's own scale, then drawn at the transform's (7 levels at most)
+css/filter-effects/backdrop-filter-in-transform-clip-surface.html	subpixel: the antialiased edge of a rounded clip round a backdrop-filter is painted twice
+css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html	bug: a backdrop-filter in an inline box that has a clip-path is drawn without its backdrop
+css/filter-effects/backdrop-filter-svg-foreignObject.html	feature: backdrop-filter in an SVG foreignObject
+css/filter-effects/feTile-01.html	feature: a canvas context's filter property
+css/filter-effects/fecolormatrix-special-value.html	feature: an SVG serialised by script drawn as an image
+css/filter-effects/filter-cb-abspos-inline-001.html	conflict: the test loads the Ahem font and its reference does not
+css/filter-effects/filter-cb-abspos-inline-002.html	conflict: the test loads the Ahem font and its reference does not
+css/filter-effects/filter-region-transformed-child	subpixel: a filter region round a scaled child ends a pixel from the reference's
+css/filter-effects/filter-subregion-01.html	subpixel: one level of colour
+css/filter-effects/filtered-inline-is-container.html	bug: an absolutely positioned box whose containing block is a filtered inline in a scroller is not shown
+css/filter-effects/svg-relative-urls-001.html	feature: a frame's document reached from script (contentDocument)
+css/filter-effects/filter-function/	feature: the filter() image function; Chromium has none either
+css/filter-effects/backdrop-filter-svg-blur.html	feature: backdrop-filter in SVG; Chromium fails it too
+css/css-images/image-orientation/image-orientation-none-cross-origin	bug: window's load event does not wait for the page's images, so a script finds them without a size
+css/css-images/object-fit-dyn-aspect-ratio-	feature: a frame's document reached from script (contentDocument)
+css/css-images/cross-fade-basic.html	feature: mix-blend-mode in an SVG image, which the reference uses
+css/css-images/css-image-fallbacks-and-annotations	feature: the image() function; Chromium has none either
+css/css-images/object-view-box-fit-	feature: object-view-box on an <object> that shows an SVG

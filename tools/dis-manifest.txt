@@ -586,6 +586,7 @@ dis/lib/styxflush.dis
 dis/lib/styxlib.dis
 dis/lib/styxpersist.dis
 dis/lib/styxservers.dis
+dis/lib/svgfilter.dis
 dis/lib/tables.dis
 dis/lib/tabs.dis
 dis/lib/testing.dis

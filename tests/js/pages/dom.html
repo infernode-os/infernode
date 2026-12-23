@@ -812,6 +812,25 @@ test('scroll events and fullscreen', () => {
 	o.addEventListener('fullscreenerror', () => told.push('error'));
 	o.requestFullscreen().catch((e) => told.push(e.name));
 });
+// an element of mixed case (SVG's) found by a type selector; what the
+// images properties compute to; a filter from the attribute and from CSS
+test('svg names, images and filters', () => {
+	const h = document.createElement('div');
+	h.innerHTML = '<svg><filter id="f"><feFlood flood-color="red"/></filter><g filter="url(#f)"></g></svg><img style="object-view-box: inset(10%); filter: blur(2px) drop-shadow(1px 2px 3px red)">';
+	document.body.append(h);
+	check('querySelector of mixed case', h.querySelector('feFlood').localName, 'feFlood');
+	const c = getComputedStyle(h.lastChild);
+	check('object-view-box and filter', [c.objectViewBox, c.filter], ['inset(10%)', 'blur(2px) drop-shadow(rgb(255, 0, 0) 1px 2px 3px)']);
+	h.remove();
+});
+// an image made from a Blob's URL while the page loads, in no document
+test('a blob image', () => {
+	const i = new Image();
+	window.blobimage = 'waiting';
+	i.onload = () => window.blobimage = i.naturalWidth + 'x' + i.naturalHeight;
+	i.onerror = () => window.blobimage = 'error';
+	i.src = URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"/>'], {type: 'image/svg+xml'}));
+});
 // a promise rejected with nothing to tell of it is told to the window;
 // one that is handled, then or by the end of the task, is not
 test('unhandled rejections', () => {
@@ -861,6 +880,7 @@ window.addEventListener('load', () => {
 		check('told of scrolling and fullscreen', [told.filter((t) => /^scroll/.test(t)), told.filter((t) => !/^scroll/.test(t)), document.fullscreenElement],
 			[['scroll', 'scrollend'], ['error', 'TypeError'], null]);
 		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
+		check('an image from a blob', window.blobimage, '7x5');
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);
 	}, 200);

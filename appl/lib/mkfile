@@ -142,6 +142,7 @@ TARG=\
 	readpicfile.dis\
 	readpng.dis\
 	readsvg.dis\
+	svgfilter.dis\
 	readwebp.dis\
 	readxbitmap.dis\
 	regex.dis\
@@ -406,6 +407,7 @@ SYSMODULES=\
 	oauth.m\
 	mickey.m\
 	legacy.m\
+	svgfilter.m\
 
 
 

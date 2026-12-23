@@ -90,6 +90,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 import filters  # noqa: E402,F401
+import radix  # noqa: E402,F401
 import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
 import fat  # noqa: E402,F401
@@ -99,7 +100,6 @@ import parsers  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
-import radix  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

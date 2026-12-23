@@ -696,6 +696,111 @@ def getline(r):
 
 
 @kind
+def units(r):
+	"""units(1): sums of units by its grammar, over a small file of them"""
+	names = ["m", "kg", "sec"]
+	defs = {"m": (1.0, (1, 0, 0)), "kg": (1.0, (0, 1, 0)), "sec": (1.0, (0, 0, 1))}
+	db = "/ units\n\nm\t#\nkg\t#\nsec\t#\n"
+	pre = {"kilo": 1e3, "milli": 1e-3, "μ": 1e-6, "": 1.0, "centi": 1e-2, "mega": 1e6}
+
+	class Unlike(Exception):
+		pass
+
+	def num():
+		s = r.choice(["%d" % r.randint(1, 99), "%.2f" % r.uniform(.01, 50), "%de%d" % (r.randint(1, 9), r.randint(-4, 4)), ".5", "3."])
+		return s, float(s)
+
+	def put(x, lev, d):
+		"""(written, value, dimensions), fit for a place that takes level lev"""
+		k = r.randint(0, 4) if d > 0 else 0
+		if k == 0:
+			if r.random() < .45:
+				s, v = num()
+				return s, v, (0, 0, 0)
+			n, p = r.choice(names), r.choice(sorted(pre))
+			v, dim = defs[n]
+			s = p + n
+			if len(n) > 1 and n != "sec" and r.random() < .2:
+				s += "s"
+			return s, v * pre[p] if p else v, dim
+		if k == 4:
+			s, v, a = put(x, 4, d - 1)
+			t, w, b = put(x, 3, d - 1) if r.random() < .3 else (r.choice([str(r.randint(1, 9)), "1.5"]) + " (" + s + ")", 0, 0)
+			if not b:
+				w, b = v * float(t.split()[0]), a
+			op = r.choice("+-")
+			if a != b:
+				raise Unlike("%s must be like units" % {"+": "add", "-": "sub"}[op])
+			s, v, dim = s + op + "(" + t + ")", v + w if op == "+" else v - w, a
+		elif k == 3:
+			s, v, a = put(x, 3, d - 1)
+			t, w, b = put(x, 2, d - 1)
+			op = r.choice(["*", "/", " / ", "×", "÷"])
+			if op.strip() in "*×":
+				s, v, dim = s + op + t, v * w, tuple(i + j for i, j in zip(a, b))
+			else:
+				if w == 0:
+					raise Skip()
+				s, v, dim = s + op + t, v / w, tuple(i - j for i, j in zip(a, b))
+		elif k == 2:
+			s, v, a = put(x, 2, d - 1)
+			t, w, b = put(x, 1, d - 1)
+			s, v, dim = s + " " + t, v * w, tuple(i + j for i, j in zip(a, b))
+		else:
+			s, v, a = put(x, 0, d - 1)
+			n = r.randint(0, 6)
+			e = {1: "¹", 2: "²", 3: "³"}.get(n) if r.random() < .5 else None
+			s, v, dim = s + (e or "^%d" % n), v ** n, tuple(i * n for i in a)
+		if k > lev:
+			s = "(" + s + ")"
+		if not 1e-200 < abs(v) < 1e200:
+			raise Skip()		# overflow, underflow, and sums that cancel
+		return s, v, dim
+
+	def show(v, dim):
+		def one(l):
+			return "".join(" " + n + ("" if d == 1 else {2: "²", 3: "³", 4: "⁴"}.get(d, "^%d" % d)) for n, d in l if d > 0)
+		if "%.7g" % (v * (1 - 1e-12)) != "%.7g" % (v * (1 + 1e-12)):
+			raise Skip()		# the last figure could be either
+		t = "%.7g" % v + one(zip(["m", "kg", "sec"], dim))
+		return t + (" /" + one(zip(["m", "kg", "sec"], [-d for d in dim])) if min(dim) < 0 else "")
+
+	try:
+		for n in r.sample(["ell", "stone", "hour", "acre", "knot"], r.randint(1, 5)):
+			s, v, dim = put(0, 4, 2)
+			if s[0] in "/:#":
+				continue
+			db += n + "\t" + s + "\n"
+			defs[n] = v, dim
+			names.append(n)
+	except (Unlike, Skip, OverflowError):
+		return None
+	out, inp, have = "you have: ", "", None
+	for _ in range(r.randint(1, 8)):
+		try:
+			s, v, dim = put(0, 4, 3)
+		except (Skip, OverflowError):
+			return None
+		except Unlike:
+			continue
+		inp += s + "\n"
+		if have is None:
+			have = v, dim
+			out += "you want: "
+			continue
+		u, a = have
+		try:
+			out += "\t* %s\n\t/ %s\n" % (show(u / v, tuple(i - j for i, j in zip(a, dim))), show(v / u, tuple(j - i for i, j in zip(a, dim))))
+		except Skip:
+			return None
+		out += "you have: "
+		have = None
+	if r.random() < .2:
+		inp = inp[:-1]
+	return Case("units db", {"db": db.encode(), "in": inp.encode()}, want=(out + "\n").encode(), ok=True)
+
+
+@kind
 def small(r):
 	"""zeros(1), xargs(1) and date(1)"""
 	k = r.randrange(4)

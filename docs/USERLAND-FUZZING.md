@@ -141,6 +141,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `url` | `http:////evil/x`, which has no host, written as `http://evil/x` |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
+| `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
+| `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
+| `man2html` | a last line with no newline, and text joined to its macro, were left out |
+| `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
@@ -227,9 +231,11 @@ Many servers here have tests of their own already; these have few or none. Read 
 | `sh-arg` `sh-tk` `mload` | scripts |
 | `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
 | `git/*` | repositories from a stranger; the `git` tool has its tests |
-| `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
+| `dict/*` | dictionaries' formats |
 
 ## Known and left
+
+- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.

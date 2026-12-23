@@ -99,6 +99,7 @@ import parsers  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
+import radix  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

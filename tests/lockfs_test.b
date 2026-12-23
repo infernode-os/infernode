@@ -59,6 +59,7 @@ Client: adt {
 	new: fn(t: ref T): ref Client;
 	send: fn(c: self ref Client, m: ref Tmsg);
 	recv: fn(c: self ref Client, ms: int): ref Rmsg;
+	recvby: fn(c: self ref Client, tc: chan of int): ref Rmsg;
 	rpc: fn(c: self ref Client, m: ref Tmsg): ref Rmsg;
 	walk: fn(c: self ref Client, fid: int, name: string): ref Rmsg;
 	open: fn(c: self ref Client, fid, mode: int): ref Rmsg;
@@ -123,6 +124,11 @@ Client.recv(c: self ref Client, ms: int): ref Rmsg
 {
 	tc := chan[1] of int;
 	spawn timer(ms, tc);
+	return c.recvby(tc);
+}
+
+Client.recvby(c: self ref Client, tc: chan of int): ref Rmsg
+{
 	alt {
 	m := <-c.rc =>
 		return m;
@@ -390,8 +396,11 @@ testUnread(t: ref T)
 	sys->sleep(500);
 	ok(t, b.walk(1, "u3"), "another client's walk");
 	ok(t, b.open(1, Sys->OREAD), "another client's open");
+	# one timer for them all: thousands asleep are more than Windows has
+	tc := chan[1] of int;
+	spawn timer(6*WAIT, tc);
 	for(i = 0; i < N; i++){
-		m := a.recv(WAIT);
+		m := a.recvby(tc);
 		if(m == nil || m.tag != 100+i || tagof m != tagof Rmsg.Read){
 			t.error(sys->sprint("answer %d of %d: %s", i, N, say(m)));
 			break;

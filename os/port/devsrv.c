@@ -722,8 +722,23 @@ noteflush(Notes *n, int fid)
 	poperror();
 }
 
+/*
+ * The close is told on both channels, and nothing puts the notice on
+ * one before a request on the other: with c's fid given to the next
+ * open, a server that keeps something for a fid (post9p(2), cs, dns)
+ * took a write from the new open, then the old one's other notice, and
+ * forgot what it had just been given.  So c takes a fid not used before.
+ * A server that never receives on a channel has its notices kept, one
+ * for a fid, and those must not grow without end: past Maxretire the
+ * fids go round again, and the notices are as many as there are fids.
+ */
+enum
+{
+	Maxretire = 4096
+};
+
 static void
-srvunblock(SrvFile *sf, int fid)
+srvunblock(SrvFile *sf, Chan *c)
 {
 	Vm *home;
 
@@ -732,8 +747,10 @@ srvunblock(SrvFile *sf, int fid)
 		srvrelease(home);
 		nexterror();
 	}
-	noteclose(&sf->rnote, fid, sf->opens);
-	noteclose(&sf->wnote, fid, sf->opens);
+	noteclose(&sf->rnote, c->fid, sf->opens);
+	noteclose(&sf->wnote, c->fid, sf->opens);
+	if(sf->rnote.nfid < Maxretire && sf->wnote.nfid < Maxretire)
+		chanfidretire(c);
 	poperror();
 	srvrelease(home);
 }
@@ -879,7 +896,7 @@ srvclunk(Chan *c, int remove)
 			 * server: an error here left dev.l held, for good
 			 */
 			if(!waserror()){
-				srvunblock(sf, c->fid);
+				srvunblock(sf, c);
 				poperror();
 			}
 		}

@@ -19,6 +19,8 @@ llmsrv \- a language model as files: sessions to write prompts to and read repli
 .BI -c " tokens"
 ] [
 .BI -C " tokens"
+] [
+.BI -n " sessions"
 ]
 .SH DESCRIPTION
 .I Llmsrv
@@ -76,6 +78,13 @@ The default follows from the model's context window.
 .BI -C " tokens"
 The context window, whatever the service reports.
 .TP
+.BI -n " sessions"
+The most sessions at once, 128 unless said: each keeps its history.
+An agent has one, and so has each agent it makes, so this is raised with
+.IR tools9p (8)'s
+limit
+.BR agents .
+.TP
 .B -D
 Trace 9P messages on standard error.
 .PP
@@ -105,13 +114,15 @@ service may need none.
 .B new
 Each open makes a session and reads as its name, 32 hexadecimal digits
 from
-.BR /dev/random .
+.BR /dev/notquiterandom .
 The name is the only way to the session: the root directory lists
 .B new
 and
 .B models
 and no session, and a session is found by its exact name alone.
-There are at most 128 sessions.
+Past the limit
+.RB ( -n )
+the read is refused, saying so.
 .TP
 .B models
 The models the service offers, a line each.
@@ -242,6 +253,10 @@ then reads
 .B close
 stops it too and removes the session; a reader waiting gets the error
 .BR "session closed" .
+.B hold
+has the session closed when the descriptor it was written on is, so that
+it ends with its program however that ends; without it a session stays
+until it is closed.
 .BI autocompact " n"
 sets the size at which this session is compacted,
 .B 0

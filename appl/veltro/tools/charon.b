@@ -381,8 +381,13 @@ askrequest(c: string, rc: chan of (string, string))
 	sys->seek(fd, big 0, Sys->SEEKSTART);
 	r := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		r += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		r += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	rc <-= (r, nil);
 }
 

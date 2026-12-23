@@ -138,13 +138,17 @@ readgps(file: string): string
 		return sys->sprint("error: no GPS receiver: %s%s: %r", GPS, file);
 	s := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		r := sys->read(fd, buf, len buf);
+		r := sys->read(fd, buf[part:], len buf - part);
 		if(r < 0)
 			return sys->sprint("error: %r");	# "no fix", from position
 		if(r == 0)
 			break;
-		s += string buf[0:r];
+		whole := sys->utfbytes(buf, part + r);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:part + r];
+		part += r - whole;
 	}
 	if(s == "") {
 		case file {

@@ -3,7 +3,8 @@ exec - Run command in Inferno shell (rc-style, not POSIX)
   exec <command>
 
 Only the shell and the commands this task was granted are here: a command
-is a capability, granted by name. Without a grant, only the shell's own
+is a capability, granted by name (the path /dis/sleep.dis is sleep, with
+which to wait: exec 'sleep 25'). Without a grant, only the shell's own
 builtins run (echo, cd, load, ...); ls, cat and the rest do not exist.
 For files use read/write/edit/list/find/grep; for Limbo, the limbo tool
 ("limbo compile <file.b>" checks a file compiles).

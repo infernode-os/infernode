@@ -1279,6 +1279,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		# (meta/audit): its children cannot see the install's switch.
 		if(spawnworker)
 			toolallow = "meta" :: toolallow;
+		# The delegation tool's call has the agents this agent made, each
+		# one's client view at agents/<id>, mounted for the call by the
+		# tool server.
+		if(inlist("agent", caps.tools))
+			toolallow = "agents" :: toolallow;
 		for(tl2 := caps.tools; tl2 != nil; tl2 = tl tl2)
 			if(!inlist(hd tl2, toolallow))
 				toolallow = hd tl2 :: toolallow;
@@ -2077,7 +2082,7 @@ validatecapnames(names: list of string, what: string): string
 # one named for a control file kept that file in the worker's view.
 validatetoolnames(names: list of string): string
 {
-	reserved := "ctl" :: "ns" :: "event" :: "view" :: "provision" :: "meta" ::
+	reserved := "ctl" :: "ns" :: "event" :: "view" :: "provision" :: "meta" :: "agents" :: "tree" ::
 		"tools" :: "grantable" :: "help" :: "_registry" :: "paths" ::
 		"budget" :: "activity" :: nil;
 	for(; names != nil; names = tl names)
@@ -3115,11 +3120,15 @@ readfd(fd: ref Sys->FD): string
 {
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	return result;
 }

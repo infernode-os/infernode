@@ -43,7 +43,21 @@ WORK="$(mktemp -d)"
 SERVER_PID=
 EMU_PID=
 SCRIPT=
+# The overlays and grant notes of this test's folders (under /usr/deltest),
+# left by an earlier run: its emulator is killed at the end, so its
+# overlays stay, as a session's do, and the next run was offered them as
+# kept change sets beside the one it plants.
+dropown() {
+	for d in "$ROOT"/tmp/veltro/cow/*; do
+		[ -f "$d/.cowmeta" ] && grep -q '^basepath=/usr/deltest' "$d/.cowmeta" && rm -rf "$d"
+	done
+	for g in "$ROOT"/tmp/veltro/cow/.grants/*; do
+		[ -f "$g" ] && grep -q '^/usr/deltest' "$g" && rm -f "$g"
+	done
+	return 0
+}
 cleanup() {
+	dropown
 	# KEEP=<dir>: keep the emulator's and the model's logs there.
 	[ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$WORK"/*.log "$KEEP"/ 2>/dev/null || true; }
 	[ -z "$EMU_PID" ] || kill -9 "$EMU_PID" 2>/dev/null || true
@@ -62,6 +76,7 @@ while [ ! -s "$WORK/port" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 PORT=$(cat "$WORK/port")
 
 rm -rf "$ROOT/tmp/deltest" "$ROOT/usr/deltest"
+dropown
 # What an earlier session left: task 2's overlay of the same folder, with a
 # change staged in it and never approved.  Activity ids start again at 1,
 # so this session's task 2 is given the same overlay name; it must not
@@ -144,6 +159,8 @@ echo 'SCENARIO:delegate go' > /mnt/ui/activity/0/conversation/input
 waitfor 0 'Reported the child'
 sleep 2
 echo 'create id=notes type=markdown label=Notes' > /mnt/ui/activity/1/presentation/ctl
+echo '@@ task budget'
+cat /tool.1/budget; echo
 echo '@@ task status'
 echo 'status 1' > /tool/task/run
 cat /tool/task/run
@@ -254,7 +271,11 @@ echo '@@ looper closed'
 sleep 6
 echo '@@ looper later'
 
-echo 'Apply 1' > /mnt/ui/activity/0/conversation/input
+# the planted set's number in the offer: sets other runs of other tests
+# left in this tree's tmp/veltro/cow are offered beside it
+ap=\`{grep 'text=M /usr/deltest/kept/k.txt' /mnt/ui/activity/0/conversation/[0-9]* | sed 's/.*options=Apply ([0-9]+),.*/\1/'}
+echo applying \$ap
+echo Apply \$ap > /mnt/ui/activity/0/conversation/input
 sleep 3
 echo '@@ kept applied'
 cat /usr/deltest/kept/k.txt
@@ -406,12 +427,13 @@ ok = back is not None and "whole output is at" not in back and (
 sys.exit(0 if ok else 1)' "$WORK/req.log" && ok "reading it back is not kept again, and says where to go on" || bad "reading it back is not kept again, and says where to go on"
 n=$(section doubled | grep -o 'came twice from the backend' | wc -l)
 [ "$n" -eq 1 ] && ok "a reply the backend sends twice is shown once" || bad "a reply the backend sends twice is shown once ($n times)"
+[ "$(section "task budget" | sort | tr -s "\n" " " | sed "s/^ //;s/ $//")" = "list read" ] && ok "a task may hand on the tools it holds, and no others" || bad "a task may hand on the tools it holds, and no others ($(section "task budget" | tr "\n" " "))"
 section "task status" | grep -q '^recently used (latest first): /lib/veltro/system.txt (via read)' && ok "task status says what the task has used" || bad "task status says what the task has used"
 section "task status" | grep -q '^documents, in its own tab (task 1), not yours: notes "Notes"' && ok "task status says where the task's documents are" || bad "task status says where the task's documents are"
 section "task status" | grep -q '^last said: Child is done' && ok "task status says what the task last said" || bad "task status says what the task last said"
 section "after promote" | grep -q '^two$' && ok "a task's changes to a second folder are promoted too" || bad "a task's changes to a second folder are promoted too"
 section "after promote" | grep -q STALE && bad "an earlier session's staged change was promoted with this task's" || ok "an earlier session's staged change was not taken over"
-grep -q 'offered 1 kept change set' "$LOG" && section "conversation 0" | grep -q 'options=Apply 1,Discard 1 text=M /usr/deltest/kept/k.txt' && ok "changes kept from an earlier session are offered at start" || bad "changes kept from an earlier session are offered at start"
+grep -q 'offered [0-9]* kept change set' "$LOG" && section "conversation 0" | grep -q 'options=Apply \([0-9]*\),Discard \1 text=M /usr/deltest/kept/k.txt' && ok "changes kept from an earlier session are offered at start" || bad "changes kept from an earlier session are offered at start"
 python3 -I -c 'import json,sys
 for l in open(sys.argv[1]):
     m = json.loads(l)["body"]["messages"]

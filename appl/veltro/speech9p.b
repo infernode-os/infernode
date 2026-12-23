@@ -1732,6 +1732,7 @@ textproc(pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
 	buf := array[8192] of byte;
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;){
 		fd := sys->open(engine + "/text", Sys->OREAD);
 		if(fd == nil){
@@ -1739,8 +1740,12 @@ textproc(pidc: chan of int)
 			continue;
 		}
 		part := "";
-		while((n := sys->read(fd, buf, len buf)) > 0){
-			part += string buf[0:n];
+		cut = 0;
+		while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+			whole := sys->utfbytes(buf, cut + n);
+			part += string buf[0:whole];
+			buf[0:] = buf[whole:cut + n];
+			cut += n - whole;
 			for(;;){
 				i := 0;
 				while(i < len part && part[i] != '\n')
@@ -2256,8 +2261,13 @@ readfile(f: string): (string, string)
 		return (nil, sys->sprint("%s: %r", f));
 	s := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		s += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	return (s, nil);
 }
 

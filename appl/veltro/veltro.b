@@ -315,15 +315,19 @@ logfollow(offset: big, done: chan of int)
 		return;
 	}
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	partial := "";
 	curtool := "";
 	curargs := "";
 	for(;;) {
-		n := sys->pread(fd, buf, len buf, offset);
+		n := sys->pread(fd, buf[part:], len buf - part, offset);
 		if(n <= 0)
 			break;
 		offset += big n;
-		partial += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		partial += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		for(;;) {
 			(line, rest) := str->splitl(partial, "\n");
 			if(rest == "")
@@ -538,8 +542,13 @@ readfile(path: string): string
 		return "";
 	out := "";
 	buf := array[65536] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		out += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		out += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
+	}
 	return out;
 }
 

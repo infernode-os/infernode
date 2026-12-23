@@ -273,6 +273,7 @@ SECTION 11: More Capabilities
     | `todo` | Task tracking — I plan before I act |
     | `plan` | Multi-step planning with approval gates |
     | `spawn` | Create isolated subagents for parallel work |
+    | `agent` | Make agents, talk to them, let them make their own |
     | `webfetch` | Fetch web pages as clean readable text |
     | `websearch` | Search the web for current information |
     | `git` | Version control operations |

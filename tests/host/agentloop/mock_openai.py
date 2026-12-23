@@ -236,6 +236,110 @@ SCENARIOS = {
         {"tools": [tool("read", "/lib/veltro/system.txt")]},
         {"content": "Child is done. SCENARIO:parent_report"},
     ],
+    # An agent makes an agent with read and the fixture read-only, asks
+    # it, and is answered (agent_tree_test); the agent made runs kid_read.
+    "agent_ask": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:kid_read go"})]},
+        {"content": "My agent answered."},
+    ],
+    "kid_read": [
+        {"tools": [tool("read", FIX + "/a.txt")]},
+        {"content": "It says alpha."},
+    ],
+    # An agent given the delegation tool hands work on with send and
+    # ends its turn; told by a harness note that its agent has answered,
+    # it waits for the answer (agent_tree_test).
+    "tree_note": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read,agent paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:mid_send go"})]},
+        {"content": "The middle agent has it."},
+    ],
+    "mid_send": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read paths=" + FIX + ":ro"})]},
+        {"tools": [tool("agent", {"command": "send", "args": "{made} SCENARIO:kid_slow go"})]},
+        {"content": "Sent it on."},
+        {"tools": [tool("agent", {"command": "wait", "args": "{made}"})]},
+        {"content": "Grandchild said alpha."},
+    ],
+    "kid_slow": [
+        {"delay": 2, "tools": [tool("read", FIX + "/a.txt")]},
+        {"content": "It says alpha, slowly."},
+    ],
+    # Agents at work when the user stops the one that made them
+    # (agent_stop_test): the user's asks one, which asks one of its own,
+    # whose answer is half a minute away.
+    "long_top": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read,agent"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:long_mid go"})]},
+        {"content": "Top is done."},
+    ],
+    "long_mid": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "{made} SCENARIO:long_kid go"})]},
+        {"content": "Middle is done."},
+    ],
+    "long_kid": [
+        {"delay": 30, "content": "Kid is done, late."},
+    ],
+    # A task that sends work on and ends its turn: it reports once its
+    # agent has answered (agent_report_test.sh).
+    "report_delegate": [
+        {"tools": [tool("task", {"command": "create",
+                                 "args": "label=Sender tools=read,agent brief=SCENARIO:report_task go"})]},
+        {"content": "Started the sender."},
+    ],
+    "report_task": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=read"})]},
+        {"tools": [tool("agent", {"command": "send", "args": "{made} SCENARIO:report_kid go"})]},
+        {"content": "Sent it, nothing to report yet."},
+        {"tools": [tool("agent", {"command": "wait", "args": "{made}"})]},
+        {"content": "The answer is forty-two. SCENARIO:report_told"},
+    ],
+    "report_kid": [
+        {"delay": 5, "content": "Forty-two."},
+    ],
+    "report_told": [
+        {"content": "The user is told."},
+    ],
+    # An agent on another machine, lent by the user (agent_lend_test.sh).
+    "lent_ask": [
+        {"tools": [tool("agent", {"command": "list"})]},
+        {"tools": [tool("agent", {"command": "ask", "args": "1 SCENARIO:peer_reply go"})]},
+        {"tools": [tool("agent", {"command": "close", "args": "1"})]},
+        {"tools": [tool("write", {"path": "/n/lab/0/input", "content": "SCENARIO:around the tool"})]},
+        {"content": "Asked the peer."},
+    ],
+    "lent_send": [
+        {"tools": [tool("agent", {"command": "send", "args": "1 SCENARIO:peer_reply again"})]},
+        {"content": "Sent to the peer."},
+    ],
+    "lent_long": [
+        {"tools": [tool("agent", {"command": "ask", "args": "1 SCENARIO:peer_slow go"})]},
+        {"content": "Not reached."},
+    ],
+    "peer_reply": [
+        {"tools": [tool("read", {"path": "/usr/lendtest/where.txt"})]},
+        {"content": "Peer says hello."},
+    ],
+    "peer_slow": [
+        {"delay": 30, "content": "Peer was slow."},
+    ],
+    "own_agents": [
+        {"tools": [tool("agent", {"command": "list"})]},
+        {"content": "Listed them."},
+    ],
+    # What other calls see of /tool: no agents directory.
+    "probe_tool": [
+        {"tools": [tool("list", "/tool")]},
+        {"tools": [tool("read", "/tool/agents/ctl")]},
+        {"content": "Probed the tool view."},
+    ],
+    # Asks for what it does not hold: refused in the call.
+    "agent_greedy": [
+        {"tools": [tool("agent", {"command": "new", "args": "tools=exec"})]},
+        {"content": "Refused."},
+    ],
     "compact_summary": [
         {"content": "Earlier: the user asked for files to be read; some were."},
     ],
@@ -498,6 +602,18 @@ class Handler(BaseHTTPRequestHandler):
                     if mt:
                         told = mt.group(1)
             r = {"tools": [tool("read", {"path": told or "/no/spill/path/given"})]}
+        # "{made}" in a call's arguments: the id of the agent the last
+        # "agent new" in this conversation made (agent_tree_test).
+        made = None
+        for m in msgs:
+            if m.get("role") == "tool":
+                mt = re.search(r"agent (\d+) made", str(m.get("content", "")))
+                if mt:
+                    made = mt.group(1)
+        if made and r.get("tools"):
+            r = dict(r)
+            r["tools"] = [tool(t["name"], json.loads(json.dumps(t["args"]).replace("{made}", made)))
+                          for t in r["tools"]]
         calls = calls_of(name, turn, r) if name else []
         finish = r.get("finish") or ("tool_calls" if calls else "stop")
         if r.get("delay"):

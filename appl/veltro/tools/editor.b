@@ -384,13 +384,17 @@ readfile(path: string): (string, string)
 
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n < 0)
 			return (nil, sys->sprint("error: reading %s: %r", path));
 		if(n == 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	fd = nil;
 	return (result, nil);
@@ -492,13 +496,17 @@ checkwritable(path: string): string
 	# were not seen, a narrower "ro" among them
 	raw := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n < 0)
 			return "error: cannot read writable path grants";
 		if(n == 0)
 			break;
-		raw += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		raw += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		if(len raw > 1024*1024)
 			return "error: writable path grants exceed limit";
 	}

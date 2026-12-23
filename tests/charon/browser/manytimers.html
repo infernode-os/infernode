@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html><head><title>Many timers</title></head>
+<body>
+<p>Timers far more than there are processes to wait for them, due in no order, some taken back.</p>
+<script>
+var fired = [], early = 0, taken = 0, ticks = 0, t0 = Date.now();
+for (var i = 0; i < 2000; i++)
+	setTimeout(function () { taken++; }, 100000 - i);
+// 0, 7, 14 ... mod 401: every delay from 0 to 400 once, out of order
+for (i = 0; i < 401; i++)
+	(function (ms) {
+		var due = Date.now() + ms, id = setTimeout(function () {
+			fired.push(due);
+			if (Date.now() - t0 < ms - 1)
+				early++;
+		}, ms);
+		if (ms % 10 == 3)
+			clearTimeout(id);
+	})(i * 7 % 401);
+var iv = setInterval(function () {
+	if (++ticks == 20)
+		clearInterval(iv);
+}, 10);
+setTimeout(function () {
+	var ordered = 0, prev = -1;
+	for (var k = 0; k < fired.length; k++) {
+		// (the clock may tick between its reading here and the timer's)
+		if (fired[k] >= prev - 1)
+			ordered++;
+		prev = Math.max(prev, fired[k]);
+	}
+	document.title = 'R fired ' + fired.length + ' ordered ' + ordered + ' early ' + early + ' ticks ' + ticks + ' taken ' + taken;
+}, 1500);
+</script>
+</body></html>

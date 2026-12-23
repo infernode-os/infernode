@@ -27,7 +27,8 @@ jstime := 0;
 jsevery := 2000;
 tprelude, nscripts, scriptchars, tparse, tcompile, trun, tbusy, twait, ntasks, tlastbusy, treported, nselect, tselect, nbox, tbox, ncomputed, tcomputed: int;
 pgpending: list of ref Pending;	# what a task asked of the host, done when it ends
-timerc: chan of int;
+tickc: chan of int;	# a sleeper is done (its bucket)
+duec: chan of int;	# a timer is due
 fetchc: chan of ref Fetched;
 
 Pending: adt {
@@ -138,7 +139,17 @@ page1(h: ref Js->Host): string
 	ckok = 0;
 	jarq = nil;
 	pgpending = nil;
-	timerc = chan of int;
+	tickc = chan of int;
+	duec = chan[1] of int;
+	dueq = 0;
+	timers = nil;
+	ntimers = timerseq = 0;
+	busy = array[Nbucket] of {* => 0};
+	wakes = array[Nbucket] of int;
+	nfetching = 0;
+	fetchq = fetchqt = nil;
+	nmodfetching = 0;
+	modq = nil;
 	fetchc = chan of ref Fetched;
 	setloader(pageloader);
 	prefetcher = pagemodprefetch;
@@ -209,6 +220,7 @@ page1(h: ref Js->Host): string
 	for(;;) {
 	if(pgfatal != nil)
 		return pgfatal;
+	armtimers();
 	alt {
 	e := <-h.events =>
 		pick ev := e {
@@ -231,9 +243,14 @@ page1(h: ref Js->Host): string
 		Scroll =>
 			hook("event", array[] of {strv("scroll"), undef, undef, undef, undef});
 		}
-	id := <-timerc =>
-		hook("timer", array[] of {num(real id)});
+	b := <-tickc =>
+		busy[b] = 0;
+	<-duec =>
+		dueq = 0;
+		hook("timer", array[] of {num(real nexttimer())});
 	f := <-fetchc =>
+		nfetching--;
+		startfetches();
 		body := undef;
 		raw := undef;
 		if(f.body != nil) {
@@ -1319,14 +1336,104 @@ dn_timer(nil: V, a, n: int, nil: V, nil: int): V
 	ms := toint32(arg(a, n, 1));
 	if(ms < 0)
 		ms = 0;
-	spawn sleeper(timerc, id, ms);
+	settimer(id, ms);
 	return undef;
 }
 
-sleeper(c: chan of int, id, ms: int)
+# A page's timers, a heap by when they are due (those due together in the
+# order they were set).  What waits for them is a few processes and not
+# one each: a sleeping process has a process of the kernel's, of which a
+# board has a thousand for all it runs, so a page of a thousand timers
+# stopped the machine (page-fuzz-native 3000148).
+Timer: adt {
+	at, seq, id:	int;
+};
+timers: array of Timer;
+ntimers := 0;
+timerseq := 0;
+dueq := 0;		# duec has been sent to, and not yet received from
+
+# The sleepers: at most one in each bucket, k's sleeping less than
+# 2^(k+1) ms; busy, and when each wakes
+Nbucket: con 30;
+busy: array of int;
+wakes: array of int;
+
+settimer(id, ms: int)
+{
+	if(ms > (1<<30) - 1)
+		ms = (1<<30) - 1;	# twelve days: the clock's int wraps past it
+	if(timers == nil || ntimers >= len timers) {
+		t := array[2*ntimers + 16] of Timer;
+		t[0:] = timers[0:ntimers];
+		timers = t;
+	}
+	t := Timer(sys->millisec() + ms, timerseq++, id);
+	i := ntimers++;
+	while(i > 0 && sooner(t, timers[(i-1)/2])) {
+		timers[i] = timers[(i-1)/2];
+		i = (i-1)/2;
+	}
+	timers[i] = t;
+}
+
+sooner(a, b: Timer): int
+{
+	if(a.at != b.at)
+		return a.at - b.at < 0;
+	return a.seq - b.seq < 0;
+}
+
+# the first timer's id, taken off
+nexttimer(): int
+{
+	id := timers[0].id;
+	t := timers[--ntimers];
+	i := 0;
+	while((c := 2*i + 1) < ntimers) {
+		if(c+1 < ntimers && sooner(timers[c+1], timers[c]))
+			c++;
+		if(!sooner(timers[c], t))
+			break;
+		timers[i] = timers[c];
+		i = c;
+	}
+	timers[i] = t;
+	return id;
+}
+
+# say so if the first timer is due, or see that something wakes by then
+armtimers()
+{
+	if(ntimers == 0 || dueq)
+		return;
+	at := timers[0].at;
+	ms := at - sys->millisec();
+	if(ms <= 0) {
+		dueq = 1;
+		duec <-= 1;
+		return;
+	}
+	for(k := 0; k < Nbucket; k++)
+		if(busy[k] && wakes[k] - at <= 0)
+			return;
+	for(k = 0; k < Nbucket-1 && (2<<k) <= ms; k++)
+		;
+	while(k >= 0 && busy[k])
+		k--;
+	if(k < 0)
+		return;		# (bucket 0's wakes in 1 ms)
+	if(ms >= 2<<k)
+		ms = (2<<k) - 1;	# part of the way: a larger bucket's sleeper wakes too late
+	busy[k] = 1;
+	wakes[k] = sys->millisec() + ms;
+	spawn sleeper(tickc, k, ms);
+}
+
+sleeper(c: chan of int, k, ms: int)
 {
 	sys->sleep(ms);
-	c <-= id;
+	c <-= k;
 }
 
 dn_navigate(nil: V, a, n: int, nil: V, nil: int): V
@@ -1834,9 +1941,36 @@ modstart(url: string)
 		}
 	mf := ref Modfetch(chan[1] of int, nil, 0);
 	modfetches = (url, mf) :: modfetches;
+	if(nmodfetching >= Maxmodfetch) {
+		modq = (url, mf) :: modq;	# one of those at work takes it
+		<-modlk;
+		jarflush();
+		return;
+	}
+	nmodfetching++;
 	<-modlk;
 	jarflush();
-	spawn modfetcher(mf, url);
+	spawn modfetchers(mf, url);
+}
+
+Maxmodfetch: con 32;
+nmodfetching := 0;
+modq: list of (string, ref Modfetch);
+
+modfetchers(mf: ref Modfetch, url: string)
+{
+	for(;;) {
+		modfetcher(mf, url);
+		modlk <-= 1;
+		if(modq == nil) {
+			nmodfetching--;
+			<-modlk;
+			return;
+		}
+		(url, mf) = hd modq;
+		modq = tl modq;
+		<-modlk;
+	}
 }
 
 pagemodprefetch(referrer: string, specs: list of string)
@@ -2033,8 +2167,37 @@ dn_fetch(nil: V, a, n: int, nil: V, nil: int): V
 			body = utf8bytes(jsarg(a, n, 4));
 	}
 	jarflush();
-	spawn fetcher(fetchc, id, method, url, hdr, body);
+	q := ref Tofetch(id, method, url, hdr, body) :: nil;
+	if(fetchq == nil)
+		fetchq = q;
+	else
+		fetchqt = hd q :: fetchqt;
+	startfetches();
 	return undef;
+}
+
+# Fetches a page's scripts have asked for wait their turn past Maxfetch at
+# once: each is a process while it lasts, as a timer was (above)
+Maxfetch: con 64;
+Tofetch: adt {
+	id:	int;
+	method, url, hdr:	string;
+	body:	array of byte;
+};
+nfetching := 0;
+fetchq, fetchqt: list of ref Tofetch;	# the first ones in order, then the last ones backwards
+
+startfetches()
+{
+	while(nfetching < Maxfetch && fetchq != nil) {
+		q := hd fetchq;
+		fetchq = tl fetchq;
+		if(fetchq == nil)
+			for(; fetchqt != nil; fetchqt = tl fetchqt)
+				fetchq = hd fetchqt :: fetchq;
+		nfetching++;
+		spawn fetcher(fetchc, q.id, q.method, q.url, q.hdr, q.body);
+	}
 }
 
 fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array of byte)

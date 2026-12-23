@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><title>Many fetches</title></head>
+<body>
+<p>A thousand fetches asked for at once, none of which can be answered.</p>
+<script>
+var failed = 0, seen = {}, N = 1000;
+for (var i = 0; i < N; i++)
+	(function (i) {
+		fetch('http://127.0.0.1:9/' + i).catch(function () {
+			if (!seen[i]) {
+				seen[i] = 1;
+				failed++;
+			}
+			if (failed == N)
+				document.title = 'R failed ' + failed;
+		});
+	})(i);
+</script>
+</body></html>

@@ -52,8 +52,7 @@ says so.
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
-| `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
-| `ar` `9660srv` `install/*` | next |
+| `ar` `archfs` `9660srv` `install/*` | next |
 | `dossrv` | `dossrv_hostile_test.sh`; a random image fuzzer next |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
 
@@ -103,8 +102,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
-| `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |
-| `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
+| `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |
 | `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-csv` `csv(2)` | the carriage return of a line's end kept in its last item; a last line of `""` lost; a carriage return in quotes read as a newline, and written unquoted |

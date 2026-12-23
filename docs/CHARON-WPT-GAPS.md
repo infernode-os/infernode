@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 22595 of 23441. Of the 846 it fails, 445 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 286 | 273 |
+| Bugs, known | 221 | 209 |
 | Not looked into yet (Chromium passes) | 46 | 46 |
-| Features Charon lacks | 217 | 157 |
+| Features Charon lacks | 163 | 103 |
 | Needs the user's decision (data, fonts) | 16 | 16 |
 | Needs more of the test harness | 9 | 4 |
 | Sub-pixel placement (held) | 49 | 49 |
@@ -23,17 +23,13 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html`
 - A dotted border's dots in a box turned across its line start at the other end (1)
   - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
-- A fieldset's legend as part of its first piece (4)
+- A fieldset's legend as part of its first piece (2)
   - **C** `css/css-break/fieldset-001.html`
   - **C** `css/css-break/fieldset-003.html`
-  - **C** `css/css-break/fieldset-004.html`
-  - **C** `css/css-break/fieldset-006.html`
-- A flex container broken between columns: what is left of it (30)
+- A flex container broken between columns: what is left of it (28)
   - **C** `css/css-break/flexbox/flex-container-fragmentation-006.html`
   - **C** `css/css-break/flexbox/flex-container-fragmentation-007.tentative.html`
   - **C** `css/css-break/flexbox/flex-item-content-overflow-003.html`
-  - **C** `css/css-break/flexbox/monolithic-overflow-003.tentative.html`
-  - **C** `css/css-break/flexbox/monolithic-overflow-004.tentative.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-024.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-032.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-035.html`
@@ -59,7 +55,7 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-break/flexbox/single-line-column-flex-fragmentation-050.html`
   - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-040.html`
   - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-044.html`
-- A grid broken between columns: what is left of it (40)
+- A grid broken between columns: what is left of it (38)
   - **C** `css/css-break/grid/grid-item-009.html`
   - **C** `css/css-break/grid/grid-item-fragmentation-014.html`
   - **C** `css/css-break/grid/grid-item-fragmentation-016.html`
@@ -97,8 +93,6 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-break/grid/grid-lanes/row-grid-lanes-oof-fragmentation-011.html`
   - **C** `css/css-break/grid/grid-lanes/row-single-lane-fragmentation-009.html`
   - **C** `css/css-break/grid/grid-lanes/row-single-lane-fragmentation-010.html`
-  - **C** `css/css-break/grid/monolithic-overflow-003.tentative.html`
-  - **C** `css/css-break/grid/monolithic-overflow-004.tentative.html`
   - **C** `css/css-break/grid/monolithic-overflow-006.html`
 - A line moved down by an annotation is not laid out again beside the floats there (2)
   - **C** `css/css-ruby/ruby-with-floats-002.html`
@@ -120,39 +114,21 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
 - A tall outside marker makes its line taller; Chromium's does not (1)
   - **C** `css/css-pseudo/marker-content-010.html`
-- A transformed box broken between columns: each piece about its own origin (17)
-  - **C** `css/css-break/transform-001.html`
-  - **C** `css/css-break/transform-002.html`
+- A transformed box broken between columns: each piece about its own origin (3)
   - **C** `css/css-break/transform-004.html`
   - **C** `css/css-break/transform-005.html`
-  - **C** `css/css-break/transform-006.html`
-  - `css/css-break/transform-007.html`
-  - **C** `css/css-break/transform-008.html`
   - `css/css-break/transform-009.html`
-  - **C** `css/css-break/transform-012.html`
-  - **C** `css/css-break/transform-013.html`
-  - **C** `css/css-break/transform-014.html`
-  - **C** `css/css-break/transform-015.html`
-  - **C** `css/css-break/transform-016.html`
-  - **C** `css/css-break/transform-018.html`
-  - **C** `css/css-break/transform-020.html`
-  - **C** `css/css-break/transform-021.html`
-  - **C** `css/css-break/transform-025.html`
-- Absolutely positioned boxes broken between columns (19)
+- Absolutely positioned boxes broken between columns (15)
   - **C** `css/css-break/out-of-flow-in-multicolumn-018.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-035.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-040.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-041.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-054.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-058.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-062.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-063.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-086.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-087.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-088.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-089.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-090.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-093.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-105.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-106.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-114.html`
@@ -178,17 +154,11 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
 - Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
-- Breaking between columns: what is left of it, not yet sorted by cause (46)
-  - **C** `css/css-break/abspos-in-opacity-001.html`
-  - **C** `css/css-break/avoid-border-break.html`
-  - **C** `css/css-break/block-in-inline-011.html`
+- Breaking between columns: what is left of it, not yet sorted by cause (27)
   - **C** `css/css-break/box-shadow-001.html`
-  - **C** `css/css-break/box-shadow-005.html`
   - **C** `css/css-break/class-c-breakpoint-after-float-003.html`
   - **C** `css/css-break/clearance-parallel-flow-001.html`
   - **C** `css/css-break/clearance-parallel-flow-002.html`
-  - **C** `css/css-break/float-014.tentative.html`
-  - **C** `css/css-break/float-015.tentative.html`
   - **C** `css/css-break/float-016.html`
   - **C** `css/css-break/float-017.html`
   - **C** `css/css-break/floats-and-text-narrow-and-short-dynamic.html`
@@ -198,26 +168,13 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-break/inline-with-float-002.html`
   - **C** `css/css-break/inline-with-float-004.html`
   - **C** `css/css-break/line-after-unbreakable-float-after-padding.html`
-  - **C** `css/css-break/monolithic-content-with-forced-break-001.html`
-  - **C** `css/css-break/monolithic-overflow-003.tentative.html`
-  - **C** `css/css-break/monolithic-overflow-004.tentative.html`
-  - **C** `css/css-break/monolithic-overflow-005.tentative.html`
-  - **C** `css/css-break/monolithic-overflow-006.tentative.html`
-  - **C** `css/css-break/monolithic-with-overflow-lr.html`
-  - **C** `css/css-break/monolithic-with-overflow-rl.html`
-  - **C** `css/css-break/monolithic-with-overflow.html`
   - **C** `css/css-break/overflow-clip-017.html`
-  - **C** `css/css-break/overflow-clip-022.html`
-  - **C** `css/css-break/relpos-inline.html`
   - **C** `css/css-break/ruby-000.html`
   - **C** `css/css-break/ruby-001.html`
   - **C** `css/css-break/ruby-002.html`
   - **C** `css/css-break/ruby-003.html`
-  - **C** `css/css-break/tall-content-inside-constrained-block-001.tentative.html`
-  - **C** `css/css-break/tall-content-inside-constrained-block-003.tentative.html`
   - **C** `css/css-break/tall-content-inside-constrained-block-005.tentative.html`
   - **C** `css/css-break/tall-content-inside-constrained-block-006.tentative.html`
-  - **C** `css/css-break/tall-float-pushed-to-next-fragmentainer-000.html`
   - **C** `css/css-break/tall-float-pushed-to-next-fragmentainer-001.html`
   - **C** `css/css-break/tall-float-pushed-to-next-fragmentainer-004.html`
   - **C** `css/css-break/tall-line-in-short-fragmentainer-000.html`
@@ -225,40 +182,20 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-break/trailing-child-margin-002.html`
   - **C** `css/css-break/widows-orphans-007.html`
   - **C** `css/css-break/widows-orphans-017.html`
-- Cells and captions stretched as a table is broken between columns (31)
-  - **C** `css/css-break/table/break-avoidance-003.html`
+- Cells and captions stretched as a table is broken between columns (12)
   - **C** `css/css-break/table/break-avoidance-005.html`
-  - **C** `css/css-break/table/break-avoidance-006.html`
-  - **C** `css/css-break/table/break-before-expansion-001.html`
-  - **C** `css/css-break/table/break-before-expansion-002.html`
   - **C** `css/css-break/table/caption-margin-005.html`
-  - **C** `css/css-break/table/inside-flex-001.html`
-  - **C** `css/css-break/table/monolithic-overflow-003.tentative.html`
-  - **C** `css/css-break/table/monolithic-overflow-004.tentative.html`
   - **C** `css/css-break/table/monolithic-overflow-006.html`
   - **C** `css/css-break/table/oof-static-pos-percentage-height-001.html`
   - **C** `css/css-break/table/oof-static-pos-percentage-height-002.html`
-  - **C** `css/css-break/table/overflow-scroll-row.html`
   - **C** `css/css-break/table/overflow-scroll-section.html`
-  - **C** `css/css-break/table/specified-block-size-007.html`
-  - **C** `css/css-break/table/table-border-004.html`
-  - **C** `css/css-break/table/table-border-005.html`
-  - **C** `css/css-break/table/table-border-006.html`
-  - **C** `css/css-break/table/table-border-008.html`
   - **C** `css/css-break/table/table-cell-expansion-002.html`
   - **C** `css/css-break/table/table-cell-expansion-004.html`
   - **C** `css/css-break/table/table-cell-expansion-005.html`
-  - **C** `css/css-break/table/table-cell-expansion-007.html`
-  - **C** `css/css-break/table/table-cell-expansion-008.html`
-  - **C** `css/css-break/table/table-cell-expansion-009.html`
-  - **C** `css/css-break/table/table-cell-expansion-010.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-at-boundary.tentative.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-vlr-rtl.html`
-  - **C** `css/css-break/table/table-grid-paint-htb-ltr.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
-  - **C** `css/css-break/table/table-grid-paint-vrl-rtl.html`
-- Column rules beside spanners and in the rows of column-height, by fractions and at the ends (4)
-  - **C** `css/css-gaps/multicol/multicol-gap-decorations-006.html`
+- Column rules beside spanners and in the rows of column-height, by fractions and at the ends (3)
   - `css/css-gaps/multicol/multicol-gap-decorations-007.html`
   - **C** `css/css-gaps/multicol/multicol-gap-decorations-017.html`
   - **C** `css/css-gaps/multicol/multicol-gap-decorations-029.html`
@@ -315,13 +252,11 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
 - The white space of a ruby base at a line's end (1)
   - **C** `css/css-ruby/collapse-trailing-whitespace.html`
-- What is left of multi-column layout, not yet sorted by cause (28)
+- What is left of multi-column layout, not yet sorted by cause (26)
   - **C** `css/css-multicol/baseline-002.html`
   - **C** `css/css-multicol/equal-gap-and-rule.html`
   - **C** `css/css-multicol/fixed-size-child-with-overflow.html`
   - `css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html`
-  - **C** `css/css-multicol/multicol-breaking-004.html`
-  - **C** `css/css-multicol/multicol-breaking-nobackground-004.html`
   - **C** `css/css-multicol/multicol-columns-invalid-001.xht`
   - **C** `css/css-multicol/multicol-columns-invalid-002.xht`
   - **C** `css/css-multicol/multicol-count-non-integer-001.xht`
@@ -439,30 +374,9 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
 - A line break inside a ruby base, or before the bracket held to one (2)
   - `css/css-ruby/ruby-line-breaking-001.html`
   - **C** `css/css-ruby/ruby-line-breaking-002.html`
-- A table's header and footer repeated in each column it goes on in (23)
-  - **C** `css/css-break/table/repeated-section/abspos-in-monolithic.tentative.html`
-  - **C** `css/css-break/table/repeated-section/abspos-uncontained.tentative.html`
-  - **C** `css/css-break/table/repeated-section/abspos.tentative.html`
-  - **C** `css/css-break/table/repeated-section/background-001.tentative.html`
+- A table's header and footer repeated in each column it goes on in: beside captions, and in nested columns (2)
   - **C** `css/css-break/table/repeated-section/balanced-inner-multicol.html`
-  - **C** `css/css-break/table/repeated-section/block-in-inline.tentative.html`
   - **C** `css/css-break/table/repeated-section/break-avoidance-in-bottom-caption.tentative.html`
-  - **C** `css/css-break/table/repeated-section/captions.tentative.html`
-  - **C** `css/css-break/table/repeated-section/footer.tentative.html`
-  - **C** `css/css-break/table/repeated-section/forced-break-before-repeated-footer-001.tentative.html`
-  - **C** `css/css-break/table/repeated-section/forced-break-before-repeated-footer-002.tentative.html`
-  - **C** `css/css-break/table/repeated-section/forced-break-before-repeated-footer-003.tentative.html`
-  - **C** `css/css-break/table/repeated-section/header-after-break.tentative.html`
-  - **C** `css/css-break/table/repeated-section/header-footer.tentative.html`
-  - **C** `css/css-break/table/repeated-section/header.tentative.html`
-  - **C** `css/css-break/table/repeated-section/image.tentative.html`
-  - **C** `css/css-break/table/repeated-section/inline-block.tentative.html`
-  - **C** `css/css-break/table/repeated-section/multicol.tentative.html`
-  - **C** `css/css-break/table/repeated-section/multiple-row-groups.tentative.html`
-  - **C** `css/css-break/table/repeated-section/repeated-header-border-spacing.tentative.html`
-  - **C** `css/css-break/table/repeated-section/tall-monolithic-after-repeated-header.tentative.html`
-  - **C** `css/css-break/table/repeated-section/text-in-nested-multicol.html`
-  - **C** `css/css-break/table/repeated-section/variable-fragmentainer-size-001.html`
 - Alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts (6)
   - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html`
   - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html`
@@ -493,49 +407,15 @@ Charon passes 22476 of 23441. Of the 965 it fails, 563 pass in Chrome or Edge (*
   - `css/css-inline/baseline-shift/baseline-shift-length-percentage.html`
   - `css/css-inline/baseline-shift/baseline-shift-top-svg.html`
   - `css/css-inline/baseline-shift/baseline-shift-top.html`
-- Box-decoration-break: clone (borders and padding again in each piece) (29)
-  - **C** `css/css-break/box-decoration-break-clone-001.html`
-  - **C** `css/css-break/box-decoration-break-clone-002.html`
-  - **C** `css/css-break/box-decoration-break-clone-004.html`
-  - **C** `css/css-break/box-decoration-break-clone-006.html`
-  - **C** `css/css-break/box-decoration-break-clone-008.html`
+- Box-decoration-break: clone (borders and padding again in each piece) (4)
   - **C** `css/css-break/box-decoration-break-clone-009.html`
-  - **C** `css/css-break/box-decoration-break-clone-010.html`
-  - **C** `css/css-break/box-decoration-break-clone-012.html`
-  - **C** `css/css-break/box-decoration-break-clone-014.html`
-  - **C** `css/css-break/box-decoration-break-clone-015.html`
-  - **C** `css/css-break/box-decoration-break-clone-016.html`
-  - **C** `css/css-break/box-decoration-break-clone-017.html`
-  - **C** `css/css-break/box-decoration-break-clone-018.html`
-  - **C** `css/css-break/box-decoration-break-clone-019.html`
-  - **C** `css/css-break/box-decoration-break-clone-020.html`
-  - **C** `css/css-break/box-decoration-break-clone-021.html`
-  - **C** `css/css-break/box-decoration-break-clone-022.html`
   - **C** `css/css-break/box-decoration-break-clone-023.html`
-  - **C** `css/css-break/box-decoration-break-clone-024.html`
   - **C** `css/css-break/box-decoration-break-clone-025.html`
-  - **C** `css/css-break/box-decoration-break-clone-026.html`
-  - **C** `css/css-break/box-decoration-break-clone-027.html`
-  - **C** `css/css-break/box-decoration-break-clone-028.html`
-  - **C** `css/css-break/box-decoration-break-clone-029.html`
-  - **C** `css/css-break/box-decoration-break-clone-030.html`
-  - **C** `css/css-break/box-decoration-break-clone-031.html`
-  - **C** `css/css-break/box-decoration-break-clone-033.html`
-  - **C** `css/css-break/box-decoration-break-clone-034.html`
   - **C** `css/css-break/box-decoration-break-clone-split-inline.html`
-- Box-decoration-break: clone in the pieces of a block broken between columns (4)
-  - **C** `css/css-break/background-image-004.html`
-  - **C** `css/css-break/background-image-005.html`
-  - **C** `css/css-break/background-image-006.html`
-  - **C** `css/css-break/background-image-007.html`
-- Box-decoration-break: clone, and corners by a pixel's antialiasing (7)
-  - **C** `css/css-break/borders-000.html`
-  - **C** `css/css-break/borders-001.html`
-  - **C** `css/css-break/borders-002.html`
+- Box-decoration-break: clone, and corners by a pixel's antialiasing (3)
   - **C** `css/css-break/borders-003.html`
   - **C** `css/css-break/borders-004.html`
   - **C** `css/css-break/borders-005.html`
-  - **C** `css/css-break/borders-008.html`
 - Classic scrollbars that take room (1)
   - **C** `css/css-flexbox/content-height-with-scrollbars.html`
 - Classic scrollbars that take room (Charon's overlay the content, as a phone's and macOS's do: a gutter has nothing to keep clear) (2)

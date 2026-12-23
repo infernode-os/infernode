@@ -2175,6 +2175,19 @@ xpose(s: ref St): ref St
 	(t.cisw, t.cish) = (s.cish, s.cisw);
 	(t.overflowx, t.overflowy) = (s.overflowy, s.overflowx);
 	(t.objx, t.objy) = (s.objy, s.objx);
+	if(s.translated) {
+		# what is drawn is moved as the page has it: here x is down
+		# the page and y leftwards, or the other way in sideways-lr's
+		# frame (transform-001)
+		if(xccw)
+			(t.tx, t.ty) = (lenfrom(0.0, s.ty), s.tx);
+		else
+			(t.tx, t.ty) = (s.ty, lenfrom(0.0, s.tx));
+		t.tfs = xposetfs(s.tfs);
+		(t.tox, t.toy) = xposept(s.tox, s.toy);
+	}
+	if(s.persp >= 0.0)
+		(t.perspx, t.perspy) = xposept(s.perspx, s.perspy);
 	if(xccw && t.wmode == Style->WMslrin) {
 		# from right, top, left, bottom
 		(t.mt, t.mr, t.mb, t.ml) = (s.mr, s.mt, s.ml, s.mb);
@@ -2230,6 +2243,80 @@ xpose(s: ref St): ref St
 		}
 	}
 	return t;
+}
+
+# p percent less l
+lenfrom(p: real, l: Style->Len): Style->Len
+{
+	if(l.kind == Style->Lcalc) {
+		n := ref Style->Expr('n', 0.0, p, nil);
+		return Style->Len(Style->Lcalc, 0.0, 0.0, ref Style->Expr('-', 0.0, 0.0, array[] of {n, l.e}));
+	}
+	l.px = -l.px;
+	l.pct = p - l.pct;
+	return l;
+}
+
+# a point of a box as the turned frame has it
+xposept(x, y: Style->Len): (Style->Len, Style->Len)
+{
+	if(xccw)
+		return (lenfrom(100.0, y), x);
+	return (y, lenfrom(100.0, x));
+}
+
+# transform functions as the turned frame has them: turned into it, what
+# they do done, and turned back
+xposetfs(a: array of ref Style->Tf): array of ref Style->Tf
+{
+	if(a == nil)
+		return nil;
+	r := array[len a] of ref Style->Tf;
+	for(i := 0; i < len a; i++) {
+		t := ref *a[i];
+		v := array[len t.v] of real;
+		v[0:] = t.v;
+		o := t.v;
+		case t.kind {
+		Style->TFtranslate =>
+			if(xccw)
+				(t.x, t.y) = (lenfrom(0.0, a[i].y), a[i].x);
+			else
+				(t.x, t.y) = (a[i].y, lenfrom(0.0, a[i].x));
+		Style->TFscale =>
+			(v[0], v[1]) = (o[1], o[0]);
+		Style->TFskew =>
+			(v[0], v[1]) = (-o[1], -o[0]);
+		Style->TFmatrix =>
+			(v[0], v[1], v[2], v[3]) = (o[3], -o[2], -o[1], o[0]);
+			if(xccw)
+				(v[4], v[5]) = (-o[5], o[4]);
+			else
+				(v[4], v[5]) = (o[5], -o[4]);
+		Style->TFrotate3d =>
+			if(xccw)
+				(v[0], v[1]) = (-o[1], o[0]);
+			else
+				(v[0], v[1]) = (o[1], -o[0]);
+		Style->TFmatrix3d =>
+			q := array[16] of {* => 0.0};
+			q[1] = -1.0;
+			q[4] = q[10] = q[15] = 1.0;
+			b := array[16] of {* => 0.0};
+			b[1] = b[10] = b[15] = 1.0;
+			b[4] = -1.0;
+			if(xccw)
+				(q, b) = (b, q);
+			v = shape->mul(q, shape->mul(o[0:16], b));
+		Style->TFmix =>
+			t.a = xposetfs(t.a);
+			t.b = xposetfs(t.b);
+		}
+		if(t.v != nil)
+			t.v = v;
+		r[i] = t;
+	}
+	return r;
 }
 
 element1a(b: ref B, n: int): list of ref Box
@@ -7759,6 +7846,8 @@ isscroller(b: ref Box): int
 {
 	if(b.kind == Kreplaced && b.orth == nil && !b.svg)
 		return 0;	# what is replaced does not scroll: its overflow is clip or visible (Overflow 3 §3.1; inline-flexbox-vertical-rl-image); an inline SVG's hidden does take its minimum away (display-flex-svg-overflow-default)
+	if(b.kind == Krow || isrowgroup(b) || iscolumn(b))
+		return 0;	# (overflow is not a table row's: overflow-scroll-row)
 	return b.st.overflowx != Style->Ovisible && b.st.overflowx != Style->Oclip ||
 		b.st.overflowy != Style->Ovisible && b.st.overflowy != Style->Oclip;
 }
@@ -8172,7 +8261,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				# is then as it has just been laid out
 				late: list of ref Fgwas;
 				for(pl := b.pos; pl != nil; pl = tl pl)
-					late = fgsave(l, hd pl, ref Fgwas(hd pl, 0, 0, -1, 0, nil, (hd pl).gd) :: late);
+					late = fgsave(l, hd pl, ref Fgwas(hd pl, 0, 0, -1, 0, nil, (hd pl).gd, nil) :: late);
 				early: list of ref Fgwas;
 				for(wl := mc.was; wl != nil; wl = tl wl)
 					early = hd wl :: early;
@@ -17381,6 +17470,20 @@ colbox(k: ref Box, cx, colw, rowy: array of int, sx, sy, c, span, rtl: int)
 tablerect(b: ref Box, r: Rect): Rect
 {
 	tb := b.tb;
+	if(tb.nrows == 0 && !b.st.xposed) {
+		# captions alone: it is between those above and those below
+		(top, bot) := (0, b.h);
+		for(i := 0; i < len b.kids; i++) {
+			k := b.kids[i];
+			if(k.st.display != Style->Dtablecaption || isoof(k))
+				continue;
+			if(k.st.captionbottom)
+				bot = min(bot, k.y - max(0, k.mt));
+			else
+				top = max(top, k.y + k.h + max(0, k.mb));
+		}
+		return Rect((r.min.x, r.min.y + top), (r.max.x, r.min.y + max(top, bot)));
+	}
 	if(tb.nrows == 0 || tb.rows == nil || b.st.xposed && emptycaptions(b))
 		return r;	# (no caption, laid out across: the table box is the wrapper's; a vertical-lr table's rows are mirrored from its edges, baseline-vertical)
 	(nil, sy) := tspacing(b);
@@ -18197,9 +18300,16 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 			wt := array[nr] of int;
 			nauto := 0;
 			for(r = 0; r < nr; r++) {
-				wt[r] = !rowspec[r];
+				wt[r] = 0;
+				if(!rowspec[r])
+					wt[r] = rowh[r];	# (by how tall they are: specified-block-size-007)
 				nauto += wt[r];
 			}
+			if(nauto == 0)
+				for(r = 0; r < nr; r++) {
+					wt[r] = !rowspec[r];
+					nauto += wt[r];
+				}
 			if(nauto == 0)
 				wt = rowh;
 			spread(rowh, 0, nr, extra, wt);
@@ -18366,6 +18476,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	}
 	capsh := gridtop - b.bt - b.pt;	# the captions, above and below, outside the table box
 	y += b.bb + b.pb;	# past the bottom border (half, collapsed)
+	if(nr == 0 && sh >= 0)
+		y = max(y, capsh + sh);	# (as tall with no rows: specified-block-size-004)
 	gridbot := y;
 	for(cl = t.captions; cl != nil; cl = tl cl) {
 		k := hd cl;
@@ -18405,12 +18517,10 @@ rowgroupof(t: ref Tgrid, row: ref Box): ref Box
 
 laycaption(l: ref L, k, b: ref Box, cw, y: int): int
 {
-	x := b.bl + b.pl;
-	if(b.st.collapse) {
-		# outside the collapsed borders: the table's whole width
-		cw += hextra(b);
-		x = 0;
-	}
+	# outside the table's borders and padding, as wide as it is with
+	# them (Tables 3 §3.6; table-grid-paint-htb-ltr)
+	cw += hextra(b);
+	x := 0;
 	edges(k, cw);
 	sizew(k, cw, -1);
 	layblock(l, k, cw, -1, nil, 0, 0);
@@ -30829,11 +30939,21 @@ Lyr: adt {
 	rc:	list of (ref Box, Rect);	# the rounded overflow clips between it and the context: each box and its border box
 	col:	int;	# the column of the multicol container round it that this is its part in, -1 for none
 	cclip:	Rect;	# and what is clipped there but for the column's own ends
+	pt:	ref Lpart;	# that column, if anything is repeated in it
+	cut:	Rect;	# its piece, a stacking context's (paintcut)
+};
+
+Lpart: adt {
+	mc:	ref Mc;
+	c:	int;
+	o:	Point;	# mc's box's border box
+	band:	list of (ref Box, int, int, int);	# the layer is this band of it alone: what mcreps gave
 };
 rcs: list of (ref Box, Rect);	# collecting layers: the rounded overflow clips descended through
 
 NOCLIP: con 1 << 29;
 noclip := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));
+paintcut := Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP));	# the piece of the flow being painted of a stacking context broken between columns, where what is being painted has it
 
 # Paint b as a stacking context (CSS 2.2 Appendix E, simplified): its
 # background and borders, layers with negative z-index, its in-flow
@@ -30874,6 +30994,10 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		if(b != warped)	# warped, its translation is in the matrix: its picture is untransformed
 			o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 	}
+	(ocut, cut) := (paintcut, paintcut);
+	if(st.translated && b != warped)
+		cut = cut.addpt(Point(res(st.tx, b.w), res(st.ty, b.h)));
+	paintcut = cut;
 	wt := st.translated || st.ctx & Style->SCcb;	# (or will be: transform-fixed-bg-008)
 	if(wt)
 		intransform++;
@@ -30897,7 +31021,7 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		# its own background and borders within what clips it too
 		# (an overflow-clipping ancestor, its clip property)
 		oclip := dst.clipr;
-		dst.clipr = intersect(oclip, clip);
+		dst.clipr = intersect(oclip, intersect(clip, cut));
 		paintself(dst, b, r, canvasbg);
 		dst.clipr = oclip;
 	}
@@ -30910,7 +31034,9 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	under := 0;
 	for(l := layers; l != nil; l = tl l)
 		if((hd l).z < 0) {
+			paintcut = cutmoved(cut, (hd l).box, b);
 			paintlayer(dst, roundedby(hd l, b, r), layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
+			paintcut = cut;
 			under = 1;
 		}
 	if(under && scene != nil && scene.owner == b && (over := display.newimage(dst.r, Draw->RGBA32, 0, Draw->Transparent)) != nil) {
@@ -30920,7 +31046,7 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		if(!scene.away)
 			addplane(ref Plane(over, scene.m));
 	}
-	clippedcontent(dst, b, r, inner, clip, canvasbg);
+	clippedcontent(dst, b, r, intersect(inner, cut), intersect(clip, cut), canvasbg);
 	if((b.kind == Kcell || b.kind == Krow) && rectok(clip))
 		layercollapsed(dst, b, r, clip);
 	{
@@ -30937,9 +31063,13 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		}
 	}
 	for(l = layers; l != nil; l = tl l)
-		if((hd l).z >= 0)
+		if((hd l).z >= 0) {
+			paintcut = cutmoved(cut, (hd l).box, b);
 			paintlayer(dst, roundedby(hd l, b, r), layerclip(ctxinner(inner, clip, hd l), hd l), canvasbg);
-	paintoutline(dst, b, r, clip);
+			paintcut = cut;
+		}
+	paintoutline(dst, b, r, intersect(clip, cut));
+	paintcut = ocut;
 	ctxclip = octx;
 	if(wt)
 		intransform--;
@@ -31037,7 +31167,20 @@ paintlayer1(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 		(paintcol, paintcolclip) = (-1, ly.cclip);
 		if(ly.box.fcol == 0)
 			paintcol = ly.col;
-		paintctx(dst, ly.box, ly.o, clip, canvasbg);
+		ops := pieces;
+		if((pt := ly.pt) != nil)
+			pieces = mcpieces(pt.mc, pt.c, pt.o.y);
+		if(pt != nil && pt.band != nil)
+			paintreps(dst, pt.mc.box, ly.box, pt.mc, pt.c, pt.band, pt.o, clip, canvasbg);
+		else
+{
+			ocut := paintcut;
+			if(ly.cut.min.y != -NOCLIP || ly.cut.max.y != NOCLIP)
+				paintcut = ly.cut;
+			paintctx(dst, ly.box, ly.o, clip, canvasbg);
+			paintcut = ocut;
+		}
+		pieces = ops;
 		(paintcol, paintcolclip) = (opc, opcc);
 		return;
 	}
@@ -31250,6 +31393,7 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	Style->SBcontent or Style->SBfill =>
 		tb = shapebox(b, r, Style->SBcontent);
 	}
+	tb = cutpiece(tb);
 	(tw, th) := (real tb.dx(), real tb.dy());
 	m := shape->transform(tfs, tw, th, real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th), st.toz);
 	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
@@ -32053,25 +32197,57 @@ mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, clip: Rect, acc: list of 
 		return acc;	# discarded (continue: discard)
 	rel := 0;
 	if(mc.over < 0) {
-		(nil, rel) = relmoved(ly.box, mc.box);
+		if(ly.lb != nil)
+			(nil, rel) = relmoved(ly.lb, mc.box);
+		else
+			(nil, rel) = relmoved(ly.box, mc.box);
+		if(isabs(ly.box))
+			for(al := absicbs; al != nil; al = tl al)
+				if((hd al).t0 == ly.box) {
+					# and the inline box it is placed by (out-of-flow-in-multicolumn-058)
+					(nil, ry) := inlmoved((hd al).t1, mc.box);
+					rel += ry;
+					break;
+				}
 		(y, y1) = (y - rel, y1 - rel);
+		if(ly.lb != nil) {
+			# its lines are where they are with no relative position
+			(nil, ry) := inlmoved(ly.box, ly.lb);
+			rel += ry;
+		}
 	}
 	c := 0;
 	while(c + 1 < mc.n && mc.starts[c+1] >= 0 && mc.starts[c+1] <= y)
 		c++;
+	starts := mc.starts;
+	dy := 0;	# how far down the columns as they are to it, nothing repeated in them, it is moved
+	abs := mc.full != nil && mc.over < 0 && isabs(ly.box);
+	if(abs) {
+		dy = mc.full[c] + mchead(mc, c) - starts[c];
+		starts = mc.full;
+		(y, y1) = (y + dy, y1 + dy);
+	}
 	c1 := c;
 	if(ly.box.fcol <= 0)	# (else past its column's end)
-		while(c1 + 1 < mc.n && mc.starts[c1+1] >= 0 && mc.starts[c1+1] < y1)
+		while(c1 + 1 < mc.n && starts[c1+1] >= 0 && starts[c1+1] < y1)
 			c1++;
 	one := c1 == c;
 	for(; c <= c1; c++) {
 		cr := noclip;
 		(t, t1) := mcrange(mc, c);
+		d := mcoff(mc, c);
+		if(abs) {
+			(t, t1) = (-NOCLIP, NOCLIP);
+			if(c > 0)
+				t = mc.at[c];
+			if(c + 1 < mc.n)
+				t1 = mc.at[c] + starts[c+1] - starts[c];
+			d.y = mc.at[c] - starts[c] + dy;
+		}
 		if(t > -NOCLIP && !one)
 			cr.min.y = o.y + t + rel;
 		if(t1 < NOCLIP && !one)
 			cr.max.y = o.y + t1 + rel;
-		d := mcoff(mc, c);
 		n := ref *ly;
 		n.o = ly.o.add(d);
 		if(mc.span != nil && (sp := mc.span[c]) != nil && sp != ly.box && within(sp, ly.box)) {
@@ -32082,7 +32258,13 @@ mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, clip: Rect, acc: list of 
 			n.o = o.add(parentat(sp, mc.box)).add(d);
 		}
 		k := intersect(ly.clip.addpt(d), clip);	# (what clips it in the flow moves with it)
-		n.clip = intersect(k, cr);
+		if(!one && ly.lb == nil && isctx(ly.box)) {
+			# what is in it is cut where it is in the flow, and then
+			# moved by what moves it (transform-003)
+			n.clip = k;
+			n.cut = intersect(ly.cut.addpt(d), cr);
+		} else
+			n.clip = intersect(k, cr);
 		n.cclip = intersect(ly.cclip.addpt(d), clip);
 		if(ly.col < 0)
 			n.col = c;
@@ -32090,7 +32272,34 @@ mclayer(ly: ref Lyr, mc: ref Mc, o: Point, y, y1: int, clip: Rect, acc: list of 
 		for(l := ly.rc; l != nil; l = tl l)
 			n.rc = ((hd l).t0, (hd l).t1.addpt(d)) :: n.rc;
 		acc = n :: acc;
+		if(mc.rep != nil && mc.over < 0) {
+			n.pt = ref Lpart(mc, c, o, nil);
+			for(rl := mcreps(mc, c); rl != nil; rl = tl rl)
+				if(replayer(hd rl, mc.box) == ly.box) {
+					nb := ref *n;
+					nb.clip = nb.cclip = k;
+					nb.pt = ref Lpart(mc, c, o, hd rl :: nil);
+					acc = nb :: acc;
+				}
+		}
 	}
+	if(mc.rep != nil && mc.over < 0)
+		for(c = 0; c < mc.n; c++)
+			for(rl := mcreps(mc, c); rl != nil; rl = tl rl) {
+				(h, at, nil, nil) := hd rl;
+				if(at < 0 || h != ly.box && !within(ly.box, h))
+					continue;
+				# in a header shown again in this column
+				(nil, dy) := relmoved(h, mc.box);
+				d := Point(mcoff(mc, c).x, at - parentat(h, mc.box).y - h.y + dy);
+				n := ref *ly;
+				n.o = ly.o.add(d);
+				n.clip = intersect(ly.clip.addpt(d), clip);
+				n.cclip = intersect(ly.cclip.addpt(d), clip);
+				n.col = -1;
+				n.rc = nil;
+				acc = n :: acc;
+			}
 	return acc;
 }
 
@@ -32132,7 +32341,7 @@ addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 	if(!k.st.zauto)
 		z = k.st.z;
 	(y, y1) := layreach(k, o.y - mo.y, isctx(k));
-	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip), mcof(m), mo, y, y1, clip, acc);
+	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip, nil, noclip), mcof(m), mo, y, y1, clip, acc);
 	if(!isctx(k))
 		acc = collectin(k, o, clip, acc);
 	return acc;
@@ -32145,7 +32354,7 @@ layreach(b: ref Box, y, ctx: int): (int, int)
 	y += b.y;
 	(t, e) := (y, y + b.h);
 	if(b.fcol)
-		return (y, y);	# (past its own column's end, in no other)
+		return (y, y + min(b.h, 1));	# (past its own column's end, in no other)
 	if(b.kind == Kreplaced || b.clip || b.st.overflowy != Style->Ovisible)
 		return (t, e);
 	if(ctx)
@@ -32170,14 +32379,51 @@ layreach(b: ref Box, y, ctx: int): (int, int)
 
 # how far relative positioning moves k and the boxes round it in b: done
 # once they are broken (Fragmentation 3 §5)
+cutmoved(cut: Rect, k, b: ref Box): Rect
+{
+	if(cut.min.y == -NOCLIP && cut.max.y == NOCLIP)
+		return cut;
+	(x, y) := relmoved(k, b);
+	return cut.addpt(Point(x, y));
+}
+
+# the piece of a box's border box r being painted: the origin of its
+# transform, and what its percentages are of. Where the box has ended
+# before the piece, no height at the start of it (transform-012)
+cutpiece(r: Rect): Rect
+{
+	(y, y1) := (paintcut.min.y, paintcut.max.y);
+	if(y > r.min.y)
+		r.min.y = y;
+	if(y1 < r.max.y)
+		r.max.y = y1;
+	if(r.max.y < r.min.y)
+		r.max.y = r.min.y;
+	return r;
+}
+
+# how far relative positioning moves what is in inline box k of block b
+inlmoved(k, b: ref Box): (int, int)
+{
+	(x, y) := (0, 0);
+	for(; k != nil && k != b; k = k.parent)
+		if(k.kind == Kinline && k.st.position == Style->Prelative) {
+			(dx, dy) := reloffset(k, b.w - hextra(b), -1);
+			(x, y) = (x + dx, y + dy);
+		}
+	return (x, y);
+}
+
 relmoved(k, b: ref Box): (int, int)
 {
 	(x, y) := (0, 0);
 	for(; k != nil && k != b; k = k.parent)
-		if(k.st.position == Style->Prelative && k.kind != Kinline && !k.inl) {
+		if(k.st.position == Style->Prelative && !k.inl) {
 			w := 0;
-			if(k.parent != nil)
-				w = k.parent.w - hextra(k.parent);
+			for(p := k.parent; p != nil && p.kind == Kinline; p = p.parent)
+				;
+			if(p != nil)
+				w = p.w - hextra(p);
 			(dx, dy) := reloffset(k, w, -1);
 			(x, y) = (x + dx, y + dy);
 		}
@@ -32238,7 +32484,7 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 					z := 0;
 					if(!g.st.zauto)
 						z = g.st.z;
-					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip), -1, clip) :: acc;
+					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip), -1, clip, nil, noclip) :: acc;
 					inlayers = g :: inlayers;
 				}
 				if(f.kind != Fatomic)
@@ -32363,7 +32609,7 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	rc := rcsfor(clip);
 	if(k.st.position == Style->Pfixed)
 		clip = intersect(clip, fixedclip(k));
-	acc = ref Lyr(k, o, z, clip, nil, rc, -1, clip) :: acc;
+	acc = ref Lyr(k, o, z, clip, nil, rc, -1, clip, nil, noclip) :: acc;
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectin(k, o, clip, acc);
 	return acc;
@@ -32435,6 +32681,8 @@ paintself0(dst: ref Image, b: ref Box, r: Rect, canvasbg: ref Box)
 {
 	if(textmask)
 		return;	# only text goes into the mask
+	if(pieces != nil)
+		r = piecerect(b, r);
 	if(b.tb != nil)
 		r = tablerect(b, r);	# the table box: its captions lie outside its background and borders
 	if(b.kind == Kcell && b.st.hideempty && !b.st.collapse && emptycell(b))
@@ -42248,6 +42496,9 @@ Mc: adt {
 	span:	array of ref Box;	# the spanner a column is, across the others; nil with none
 	over:	int;		# turned over (vertical-lr): b's height then, which what is at y in the flow is now that much less y from; or -1
 	wf:	real;		# w with its fraction, which says where each column begins
+	rep:	list of ref Fgrep;	# table headers and footers repeated in them
+	past:	int;	# with any, where in the flow the last column would end
+	full:	array of int;	# and starts as they would be with none
 	brk:	array of int;	# in an outer container's columns, before each: Mcgap, a gap that ends one of them; Mccont, the row begun in the one before; nil with no outer one
 };
 Mcgap, Mccont: con 1 + iota;
@@ -42455,6 +42706,8 @@ Fg: adt {
 	kn:	list of ref Fgknot;	# where the rows of the grid or flex container just broken were, and are
 	skc, skh:	int;	# the last row is cut short by an outer column's end: the column the next begins with, and the height it can have; 0: it is not
 	more:	int;	# how much of what fgpart asked a little of there is besides
+	rep:	list of ref Fgrep;	# table headers and footers repeated
+	par:	int;	# in one of several beside each other: nothing is repeated, as what a column holds would then differ between them
 	bare:	int;	# what comes first in the last row does not fit it, and would the next
 };
 
@@ -42474,13 +42727,66 @@ Fgr: adt {
 	span:	ref Box;	# a spanner's: one column, across them all
 	mt, room, oh:	int;	# above it; where the outer column ends, and the next's height
 	skh:	int;	# Fg.skh
+	flen:	int;	# how much of the flow they hold, if not n of h: 0
+};
+
+# A table's header and footer groups shown again in each column it goes
+# on in or goes on from (Fragmentation 3 §4.5; Tables 3 §6.1). The flow
+# does not hold them again: the columns they are in hold that much less
+# of it. The borders and padding of a box each piece of which has them
+# are the same.
+Fgrep: adt {
+	c0, c1:	int;	# the columns the table begins and ends in; c1 -1 while it is not known
+	hh, fh:	int;	# their heights, with the space between them and the rows
+	head, foot:	ref Box;
+	fy:	list of (int, int);	# columns ended by a break between rows, and where the rows end: the footer comes there
+	grow:	int;	# or column c0 holds this much more, for what is too tall for it and may not be broken
+	box:	ref Box;	# or a box whose border and padding each piece has (box-decoration-break: clone)
 };
 
 Fgmaxcol: con 10000;
 Fgfree: con 1 << 20;	# a column's height when none is wanted yet
 
+fgrlen(r: ref Fgr): int
+{
+	if(r.flen > 0)
+		return r.flen;
+	return r.n * r.h;
+}
+
+# how much less of the flow column c holds, for the headers and footers in it
+fgless(l: list of ref Fgrep, c: int): int
+{
+	n := 0;
+	for(; l != nil; l = tl l) {
+		r := hd l;
+		if(c > r.c0 && (r.c1 < 0 || c <= r.c1))
+			n += r.hh;
+		if(c >= r.c0 && (r.c1 < 0 || c < r.c1))
+			n += r.fh;
+		if(c == r.c0)
+			n -= r.grow;
+	}
+	return n;
+}
+
 fgcol(g: ref Fg, y: int): int
 {
+	if(g.rep != nil) {
+		(c, v, h) := (g.c0, g.top, g.h);
+		if(y < g.top)
+			for(r := g.rows; r != nil; r = tl r) {
+				c -= (hd r).n;
+				(v, h) = ((hd r).y, (hd r).h);
+				if(y >= v)
+					break;
+			}
+		if(y < v)
+			return max(0, c + (y - v) / h);
+		while(c < 2 * Fgmaxcol && (n := v + max(1, h - fgless(g.rep, c))) <= y)
+			(v, c) = (n, c + 1);
+		return c;
+	}
 	if(y < g.top) {
 		c := g.c0;
 		for(r := g.rows; r != nil; r = tl r) {
@@ -42497,6 +42803,21 @@ fgcol(g: ref Fg, y: int): int
 fgstart(g: ref Fg, c: int): int
 {
 	n := g.c0;
+	if(g.rep != nil) {
+		(v, h) := (g.top, g.h);
+		if(c < n)
+			for(r := g.rows; r != nil; r = tl r) {
+				n -= (hd r).n;
+				(v, h) = ((hd r).y, (hd r).h);
+				if(c >= n)
+					break;
+			}
+		if(c < n)
+			return v + (c - n) * h;
+		for(; n < c; n++)
+			v += max(1, h - fgless(g.rep, n));
+		return v;
+	}
 	if(c < n)
 		for(r := g.rows; r != nil; r = tl r) {
 			n -= (hd r).n;
@@ -42557,9 +42878,13 @@ fgput(g: ref Fg, y, y1: int)
 		ends = g.oends;
 	if(g.h < Fgfree)	# (or a break was forced, and a column is as tall as what is before it: column-height-024)
 		for(i := c; i < c1; i++)
-			ends[i] = fgstart(g, i + 1) - fgstart(g, i);
-	if(c1 >= c && (e := y1 - fgstart(g, c1)) > ends[c1])
-		ends[c1] = min(e, fgstart(g, c1 + 1) - fgstart(g, c1));
+			ends[i] = fgstart(g, i + 1) - fgstart(g, i) + fgless(g.rep, i);
+	hh := 0;
+	for(l := g.rep; l != nil; l = tl l)
+		if(c1 > (hd l).c0 && ((hd l).c1 < 0 || c1 <= (hd l).c1))
+			hh += (hd l).hh;
+	if(c1 >= c && (e := y1 - fgstart(g, c1) + hh) > ends[c1])
+		ends[c1] = min(e, fgstart(g, c1 + 1) - fgstart(g, c1) + fgless(g.rep, c1));
 	if(c1 + 1 > g.n)
 		g.n = c1 + 1;
 	if(!g.oof && c1 + 1 > g.on)
@@ -42578,6 +42903,8 @@ fgmono(k: ref Box): int
 {
 	if(k.kind == Kreplaced || k.inl || isscroller(k) || k.st.contain & Style->CTsize)
 		return 1;
+	if(fslegs != nil && k.parent != nil && (fl := fslegof(k.parent)) != nil && fl.leg == k)
+		return 1;	# (a fieldset's legend: fieldset-004)
 	return k.kind == Kblock && k.st.wbox & Style->WBbox && clampof(k) != 0;
 }
 
@@ -42642,7 +42969,7 @@ fgedge(k: ref Box, end: int): int
 {
 	v := k.st.brkcol >> end;
 	v = v & 1 | (v >> 1) & 2;
-	if(v & 1 || k.kind == Kreplaced || k.inl || isscroller(k) || len k.lines > 0 || k.st.contain & Style->CTlayout)
+	if(v & 1 || k.kind == Kreplaced || k.inl || isscroller(k) || len k.lines > 0 || k.st.contain & (Style->CTlayout|Style->CTsize))
 		return v;	# (a break in layout containment is not propagated out of it: contain-layout-breaks-002)
 	a := fgkids(k);
 	n := len a;
@@ -42702,8 +43029,11 @@ fgneed1(g: ref Fg, k: ref Box): int
 		return m;
 	}
 	a := fgkids(k);
-	if(len a == 0)
+	if(len a == 0) {
+		if(k.bt + k.pt > 0 && k.bt + k.pt < g.h && k.h > 0)
+			return min(k.h, k.bt + k.pt + 1);	# (its top border is not broken: borders-000)
 		return 0;
+	}
 	if(k.kind == Kflex || k.kind == Kgrid || k.kind == Krow) {
 		m := 0;
 		if(k.kind != Krow && a[0].y - max(0, a[0].mt) > k.bt + k.pt)
@@ -42818,6 +43148,101 @@ fgfit(g: ref Fg, y, need: int): int
 	return b;
 }
 
+# how much of the flow from oy a box h tall is shown on takes, less
+# what is repeated in the columns it is in (those of g.rep before the
+# list was old)
+fgshown(g: ref Fg, oy, h: int, old: list of ref Fgrep): (int, int)
+{
+	(y, c) := (oy, fgcol(g, oy));
+	for(; c < 2 * Fgmaxcol; c++) {
+		(hh, fh) := (0, 0);
+		for(l := g.rep; l != nil && l != old; l = tl l) {
+			r := hd l;
+			if(c > r.c0 && (r.c1 < 0 || c <= r.c1))
+				hh += r.hh;
+			if(c >= r.c0 && (r.c1 < 0 || c < r.c1))
+				fh += r.fh;
+		}
+		n := fgstart(g, c + 1);
+		if(h <= n - y + hh + fh)
+			break;
+		h -= n - y + hh + fh;
+		y = n;
+	}
+	hh := 0;
+	for(l := g.rep; l != nil && l != old; l = tl l)
+		if(c > (hd l).c0 && ((hd l).c1 < 0 || c <= (hd l).c1))
+			hh += (hd l).hh;
+	h = max(0, h - hh);
+	if(g.rep != nil && (hd g.rep).c1 >= 0)
+		h = min(h, fgstart(g, c + 1) - y);	# (it ends in a footer)
+	return (y - oy + h, c);
+}
+
+# a table's rows, down it, and where the top and bottom of each are
+tablerows(b: ref Box): list of (ref Box, int, int)
+{
+	if(b.kind != Ktable || b.tb == nil || b.tb.rows == nil)
+		return nil;
+	rs: list of (ref Box, int, int);
+	n := 0;
+	a := fgkids(b);
+	for(i := len a - 1; i >= 0; i--) {
+		if(a[i].kind == Krow) {
+			rs = (a[i], stily(a[i]), stily(a[i]) + a[i].h) :: rs;
+			n++;
+		} else if(isrowgroup(a[i])) {
+			k := fgkids(a[i]);
+			for(j := len k - 1; j >= 0; j--)
+				if(k[j].kind == Krow) {
+					y := stily(a[i]) + stily(k[j]);
+					rs = (k[j], y, y + k[j].h) :: rs;
+					n++;
+				}
+		}
+	}
+	if(n != b.tb.nrows)
+		return nil;
+	return rs;
+}
+
+# its lines between rows where they are now, those rows once broken
+rowsmoved(b: ref Box, rs: list of (ref Box, int, int))
+{
+	if(rs == nil)
+		return;
+	r := array[len b.tb.rows] of int;
+	r[0:] = b.tb.rows;
+	(i, dh) := (0, 0);
+	for(; rs != nil; rs = tl rs) {
+		(k, y0, y1) := hd rs;
+		y := stily(k);
+		if(k.parent != b)
+			y += stily(k.parent);
+		r[i++] += y - y0;
+		dh = y + k.h - y1;
+	}
+	r[i] += dh;
+	b.tb.rows = r;
+}
+
+fgfixend: int;	# where the first box of a set height round what is being broken ends
+fgnested: int;	# breaking a multicol container in another's columns
+
+# if each piece of b, its border box at oy, is to have its border and
+# padding: what to take from the columns it is in, from here on
+fgclone(g: ref Fg, b: ref Box, oy: int): ref Fgrep
+{
+	if(!(b.st.wbox & Style->WBclone) || b.kind == Krow || b.kind == Kcell || g.h >= Fgfree || g.span != nil || g.par || g.mc.st.wbox & Style->WBdiscard)
+		return nil;
+	(hh, fh) := (b.bt + b.pt, b.pb + b.bb);
+	if(hh + fh >= g.h - fgless(g.rep, fgcol(g, oy)) || oy + hh + fh >= fgnext(g, oy))
+		return nil;	# (no room for them)
+	r := ref Fgrep(fgcol(g, oy), -1, hh, fh, nil, nil, nil, 0, b);
+	g.rep = r :: g.rep;
+	return r;
+}
+
 # b, its border box at oy, broken where columns end
 fgwalk(g: ref Fg, l: ref L, b: ref Box, oy: int)
 {
@@ -42838,7 +43263,7 @@ fgwalk(g: ref Fg, l: ref L, b: ref Box, oy: int)
 	}
 	fgwalk1(g, l, b, oy);
 	g.lim = lim;
-	if(clips && b.kind == Kblock || clips && (b.kind == Kflex || b.kind == Kgrid)) {
+	if(clips && (b.kind == Kblock || b.kind == Ktable || b.kind == Kflex || b.kind == Kgrid)) {
 		# what it clips makes no columns
 		if(!(b.kind == Kreplaced || b.inl))
 			fgposd(g, l, b, oy, b.h - oh);
@@ -42884,12 +43309,32 @@ fgposd(g: ref Fg, l: ref L, b: ref Box, oy, dh: int)
 		(last, tail, fl, ft, x) := (g.last, g.tail, g.fl, g.ft, g.x);
 		(g.last, g.tail, g.fl, g.ft) = (-1, 0, nil, -1);
 		g.oof++;
+		g.par++;
 		if(fgmono(k) && !fgat(g, y) && y + k.h > fgnext(g, y)) {
 			g.over = 1;
 			fgshort(g, y + k.h - fgnext(g, y));
 		}
+		reps := g.rep;
+		if(reps != nil) {
+			# it takes no notice of what is repeated: the columns
+			# are as tall as they are to it (box-decoration-break-clone-005)
+			c := fgcol(g, y);
+			y -= fgstart(g, c);
+			for(rl := reps; rl != nil; rl = tl rl)
+				if(c > (hd rl).c0 && ((hd rl).c1 < 0 || c <= (hd rl).c1))
+					y += (hd rl).hh;
+			g.rep = nil;
+			y += fgstart(g, c);
+		}
+		if(len k.lines > 0 && !fgat(g, y))
+			g.last = fgcol(g, y);	# (what is first in it may go to the next column: out-of-flow-in-multicolumn-093)
+		ofe := fgfixend;
+		fgfixend = NOCLIP;
 		fgwalk(g, l, k, y);
+		fgfixend = ofe;
+		g.rep = reps;
 		g.oof--;
+		g.par--;
 		(g.last, g.tail, g.fl, g.ft, g.x) = (last, tail, fl, ft, x);
 	}
 }
@@ -42901,12 +43346,36 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 	if(fgmono(b)) {
 		if(g.span == nil)
 			g.tall = max(g.tall, b.h);
-		if(oy + b.h > fgnext(g, oy)) {
+		n := fgnext(g, oy);
+		e := min(oy + b.h, fgfixend);
+		if(e > n && b.h > g.h && g.h > 1 && g.h < Fgfree && g.span == nil && g.par == 0 && g.oof == 0 && !fgnested && !isfloat(b)) {
+			# its column holds it all, and what it is in with it:
+			# what comes next is in the next (monolithic-overflow-003)
+			c := fgcol(g, oy);
+			fgput(g, oy, fgnext(g, oy));
+			g.rep = ref Fgrep(c, c + 1, 0, 0, nil, nil, nil, e - n, nil) :: g.rep;
+			if(oy + b.h > e) {
+				# past the end of a box of a set height it is in
+				b.fcol = c + 1;
+				(g.ovy, g.ovend) = (oy + b.h, e);
+			}
+		} else if(oy + b.h > fgnext(g, oy)) {
 			b.fcol = fgcol(g, oy) + 1;	# past its column's end, not into the next
 			(g.ovy, g.ovend) = (oy + b.h, fgnext(g, oy));
 			fgput(g, oy, g.ovend);
-		} else
+		} else {
 			fgput(g, oy, oy + b.h);
+			if(g.span == nil && b.kind == Kblock && !b.inl && !isscroller(b)) {
+				# what overflows it is not broken either
+				# (monolithic-with-overflow)
+				c := fgcol(g, oy);
+				if(b.h == 0 && c > 0 && fgat(g, oy))
+					c--;	# (at the end of the column before)
+				(nil, re) := layreach(b, oy - b.y, 0);
+				if(re > oy + b.h && re > fgstart(g, c + 1))
+					b.fcol = c + 1;
+			}
+		}
 		return;
 	}
 	if(b.st.brkavoid)
@@ -42915,7 +43384,13 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 	if(mcs != nil && ismc(b) && (mc := mcof(b)) != nil) {
 		# a multicol container: a row of its columns in each of g's
 		oh := b.h;
+		mrep := fgclone(g, b, oy);
+		ofn := fgnested;
+		fgnested = 1;
 		mcrows(l, b, mc, g, oy);
+		fgnested = ofn;
+		if(mrep != nil)
+			mrep.c1 = max(mrep.c0, fgcol(g, max(oy, oy + b.h - b.pb - b.bb - 1)));
 		fgput(g, oy, oy + b.h);
 		return;
 	}
@@ -42930,19 +43405,45 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 	g.kn = nil;
 	if(isbfc(b))
 		(g.fl, g.ft) = (nil, -1);
+	reps := g.rep;
+	rep := fgclone(g, b, oy);
+	if(rep != nil && fixh) {
+		if(b.st.borderbox) {
+			(b.h, rep.c1) = fgshown(g, oy, b.h, reps);
+			oh = b.h;
+		} else
+			rep.c1 = max(rep.c0, fgcol(g, oy + b.h - e - 1));
+	}
+	if(rep != nil)
+		reps = g.rep;	# (its own are beside its height)
 	if(fixh || b.st.minheight.kind != Style->Lauto)
 		g.tail = 0;
-	else
+	else if(rep == nil)
 		g.tail += e;
+	ofe := fgfixend;
+	if(fixh)
+		fgfixend = min(ofe, oy + b.h);
+	else if(b.st.maxheight.kind == Style->Lpx && b.st.maxheight.pct == 0.0)
+		fgfixend = min(ofe, oy + clamph(b, Fgfree, -1));
 	if(len b.lines > 0)
 		(d, end) = fglines(g, l, b, oy);
 	else if(b.kind == Kflex || b.kind == Kgrid || b.kind == Krow)
 		(d, end) = fgrows(g, l, b, oy);
-	else
+	else {
+		rs := tablerows(b);
 		(d, end) = fgblocks(g, l, b, oy);
+		rowsmoved(b, rs);
+	}
+	fgfixend = ofe;
 	(kn, h0) := (g.kn, oh - e);
 	g.tail = tail;
 	g.x = x;
+	if(rep != nil && rep.c1 < 0) {
+		ce := oy + b.h - e;
+		if(!fixh)
+			ce += d;
+		rep.c1 = max(rep.c0, fgcol(g, max(oy, ce - 1)));
+	}
 	if(isbfc(b)) {
 		if(!fixh && b.kind == Kblock && g.fl != nil) {
 			# its floats are in its height
@@ -42958,6 +43459,8 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 		}
 		(g.fl, g.ft) = (fl, ft);
 	}
+	if(fixh && g.rep != reps)
+		(b.h, nil) = fgshown(g, oy, b.h, reps);	# (what is repeated in it takes up its height)
 	if(fixh)
 		b.h += g.spy - spy;	# (a spanner takes up none of its height)
 	if(g.ovend > oy && end == g.ovend && fgcol(g, oy) == fgcol(g, g.ovend) - 1) {
@@ -43101,7 +43604,11 @@ fgtracks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, i
 			cy := y + c.y - r.y0;
 			g.dk = cy - oy - c.y;
 			c.y = cy - oy;
+			par := g.par;
+			if(na > n || r.j - r.i > 1 || it[i].r1 > t)
+				g.par++;
 			fgwalk(g, l, c, oy + c.y);
+			g.par = par;
 			if(it[i].r1 > t)
 				most = max(most, min(g.last, fgcol(g, y + r.y1 - r.y0 - 1)));
 			else
@@ -43381,6 +43888,8 @@ fgfloat(g: ref Fg, l: ref L, k: ref Box, oy, d: int)
 			g.tall = max(g.tall, need);
 	}
 	n := fgfit(g, y, need);
+	if(n == y && k.mb > 0 && (n1 := fgnext(g, y)) >= y + k.mt + k.h && n1 < y + k.mt + k.h + k.mb && g.span == nil)
+		n = fgfit(g, y, k.mt + k.h + k.mb);	# all of it but its margin fits: float-014
 	if(fgbefore(k) && g.last >= 0)
 		n = fgnext(g, y);
 	k.y += n - y0;
@@ -43388,18 +43897,20 @@ fgfloat(g: ref Fg, l: ref L, k: ref Box, oy, d: int)
 	rel := 0;
 	if(k.st.position == Style->Prelative)
 		(nil, rel) = reloffset(k, 0, -1);
+	g.par++;
 	fgwalk(g, l, k, oy + k.y - rel);
+	g.par--;
 	(g.last, g.tail) = (last, tail);
 	g.ft = max(g.ft, n);
 	h := k.h;
-	if(k.fcol)
+	if(k.fcol && oy + k.y + h > fgnext(g, oy + k.y))
 		h = fgnext(g, oy + k.y) - oy - k.y;
 	else if(k.mb > 0) {
 		ol := g.last;
 		fgput(g, oy + k.y + h, min(oy + k.y + h + k.mb, fgafter(g, oy + k.y + h)));
 		g.last = ol;
 	}
-	g.fl = ref Fgf(x, x1, ob, oy + k.y + h + k.mb, n, k.st.float == Style->Fright, n > y) :: g.fl;
+	g.fl = ref Fgf(x, x1, ob, oy + k.y + h + k.mb, n, k.st.float == Style->Fright, n > y || g.span == nil && fgcol(g, n) > fgcol(g, y0 + d)) :: g.fl;
 }
 
 # what must stay with the end of k, not to be broken
@@ -43476,7 +43987,7 @@ mcofw(b: ref Box): int
 # the outer container's columns, as a spanner in row r is broken by them
 fgspanner(g: ref Fg, r: ref Fgr): ref Fg
 {
-	return ref Fg(r.y + r.room, r.oh, ref Fgr(r.y, r.room, 1, 0, nil, 0, 0, 0, 0) :: nil, 1, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, g.mc, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, 0);
+	return ref Fg(r.y + r.room, r.oh, ref Fgr(r.y, r.room, 1, 0, nil, 0, 0, 0, 0, 0) :: nil, 1, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, g.mc, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0);
 }
 
 revfl(l: list of ref Fgf): list of ref Fgf
@@ -43485,6 +43996,55 @@ revfl(l: list of ref Fgf): list of ref Fgf
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
+}
+
+# where k is in its parent, but for relative positioning
+stily(k: ref Box): int
+{
+	if(k.st.position != Style->Prelative)
+		return k.y;
+	w := 0;
+	if(k.parent != nil)
+		w = k.parent.w - hextra(k.parent);
+	(nil, dy) := reloffset(k, w, -1);
+	return k.y - dy;
+}
+
+# which of a table's parts are the header and the footer to be repeated,
+# -1 for none, and the first between them: those that ask not to be
+# broken, no taller than a quarter of a column (as Chromium has it)
+fgheads(g: ref Fg, a: array of ref Box, oy: int): (int, int, int)
+{
+	(h, f) := (-1, -1);
+	if(g.h >= Fgfree || g.span != nil || g.par)
+		return (-1, -1, -1);
+	c := fgcol(g, oy);
+	gh := fgstart(g, c + 1) - fgstart(g, c) + fgless(g.rep, c);
+	for(i := 0; i < len a; i++) {
+		k := a[i];
+		if(!isrowgroup(k) || !k.st.brkavoid || 4 * k.h > gh || k.h <= 0)
+			continue;
+		if(k.st.display == Style->Dtableheadergroup && h < 0 && i + 1 < len a)
+			h = i;
+		if(k.st.display == Style->Dtablefootergroup && f < 0 && i > 0 && i - 1 != h)
+			f = i;
+	}
+	if(h < 0 && f < 0)
+		return (-1, -1, -1);
+	b := 0;
+	if(h >= 0)
+		b = h + 1;
+	else
+		while(b < f && !isrowgroup(a[b]) && a[b].kind != Krow)
+			b++;	# (after its captions)
+	if(b == f || a[b].st.display == Style->Dtablecaption)
+		return (-1, -1, -1);
+	less := 0;
+	for(l := g.rep; l != nil; l = tl l)
+		less += (hd l).hh + (hd l).fh;
+	if(less > gh / 4)
+		return (-1, -1, -1);
+	return (h, b, f);
 }
 
 fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
@@ -43498,8 +44058,29 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 	empty := 0;
 	tail := g.tail;
 	(oend, pmb) := (end, 0);	# where the last one ended before, and its margin
-	for(i := 0; i < len b.kids; i++) {
-		k := b.kids[i];
+	kids := b.kids;
+	rep: ref Fgrep;
+	(ih, ib, it) := (-1, -1, -1);
+	if(b.kind == Ktable) {
+		# its parts where they are down it, a footer after the rows
+		kids = array[len b.kids] of ref Box;
+		n = 0;
+		for(i := 0; i < len b.kids; i++)
+			if(!fgflow(b.kids[i]))
+				kids[n++] = b.kids[i];
+		kids[n:] = a;
+		n = 0;
+		(ih, ib, it) = fgheads(g, a, oy);
+		if(ih >= 0 || it >= 0) {
+			rep = ref Fgrep(0, -1, 0, 0, nil, nil, nil, 0, nil);
+			if(ih >= 0)
+				(rep.head, rep.hh) = (a[ih], stily(a[ib]) - stily(a[ih]));
+			if(it >= 0)
+				(rep.foot, rep.fh) = (a[it], stily(a[it]) + a[it].h - stily(a[it-1]) - a[it-1].h);
+		}
+	}
+	for(i := 0; i < len kids; i++) {
+		k := kids[i];
 		if(k.kind == Kinline)
 			fginl(g, l, k, oy, array[] of {0}, array[] of {d});
 		if(k.kind == Ktext || k.inl || iscolumn(k))
@@ -43528,11 +44109,21 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			(prev, empty, oend, pmb) = (k, 0, end - d, 0);
 			continue;
 		}
+		if(rep != nil && n == it && rep.c1 < 0)
+			rep.c1 = max(rep.c0, fgcol(g, end - 1));	# the footer itself comes next
 		rel := 0;
 		if(k.st.position == Style->Prelative)
 			(nil, rel) = reloffset(k, cw, -1);
 		y0 := oy + k.y - rel;
 		y := y0 + d;
+		if(rep != nil && n == ib) {
+			rep.c0 = fgcol(g, y);
+			if(ih >= 0)
+				rep.c0 = fgcol(g, end - 1);
+			g.rep = rep :: g.rep;
+		}
+		if(rep != nil && n == ib && ih >= 0 && fgneed(g, k) > g.h - rep.hh)
+			g.last = min(g.last, fgcol(g, y) - 1);	# (no better under it in the next: tall-monolithic-after-repeated-header)
 		if(k.st.clear != Style->Cnone) {
 			for(f := g.fl; f != nil; f = tl f)
 				if(k.st.clear == Style->Cboth || (hd f).right == (k.st.clear == Style->Cright))
@@ -43549,6 +44140,17 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 				skip = 1;
 			} else
 				y = fgbelow(g, x, x1, y0, y);
+			x0 := b.bl + b.pl + max(0, k.ml);
+			if(k.x > x0 && g.span == nil && k.st.width.kind == Style->Lpx && k.st.width.pct == 0.0 && !b.st.dirrtl) {
+				# beside a float that has gone to the next column
+				# (tall-float-pushed-to-next-fragmentainer-000)
+				free := 1;
+				for(f := g.fl; f != nil; f = tl f)
+					if(!(hd f).put || (hd f).top < y + k.h && (hd f).end > y || g.x + x0 + k.w > (hd f).x1 && g.x + x0 < (hd f).x)
+						free = 0;
+				if(free)
+					k.x = x0;
+			}
 		}
 		g.tail = 0;
 		if(n == len a - 1)
@@ -43568,7 +44170,22 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			g.tail += fgpart(g, nd, a[n+1].h);
 			g.more = 0;
 		}
+		if(b.kind == Ktable && k.st.display == Style->Dtablecaption && k.st.captionbottom && prev != nil && (prev.st.display != Style->Dtablecaption || !prev.st.captionbottom)) {
+			# after the table's own bottom border, or all of a grid with no rows
+			ge := y - max(0, k.mt);
+			if(ge > end) {
+				fgput(g, end, ge);
+				end = ge;
+			}
+		}
 		brk := prev != nil && (fgaftr(prev) || fgbefore(k));
+		lead := 0;
+		if(b.kind == Ktable && prev != nil && prev.st.display == Style->Dtablecaption && k.st.display != Style->Dtablecaption) {
+			# the table's own border and padding stay with its first row
+			(nil, sy) := tspacing(b);
+			lead = max(0, min(b.bt + b.pt + sy, y - end));
+			y -= lead;
+		}
 		if(prev != nil && g.span == nil) {
 			if(g.after >= 0 && end <= g.after && k.st.clear == Style->Cnone)
 				y = fgfit(g, g.after + max(0, msum(topmargin(k, cw))), fgneed(g, k));	# after a spanner, columns of their own
@@ -43587,15 +44204,22 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 					ol := g.loose;
 					g.loose = 1;
 					fgparted(g, y, end, k.h);
-					y = fgfit(g, y, fgneed(g, k) + fgend(g, k));
+					y = fgfit(g, y, lead + fgneed(g, k) + fgend(g, k));
 					g.loose = ol;
 				} else
-					y = fgfit(g, y, fgchain(g, a, n) + fgend(g, k));
+					y = fgfit(g, y, lead + fgchain(g, a, n) + fgend(g, k));
 			}
-		} else if(g.span == nil && !(fgfixed(b) && b.h > 0 && oy + b.h <= fgnext(g, oy) && y <= end + k.mt))
-			y = fgfit(g, y, fgneed(g, k) + fgend(g, k));
+		} else if(g.span == nil && !(fgfixend > oy && fgfixend <= fgnext(g, oy) && y <= end + k.mt))
+			y = fgfit(g, y, lead + fgneed(g, k) + fgend(g, k));
+		y += lead;
 		if(g.h >= Fgfree && g.span == nil)
 			g.tall = max(g.tall, min(Fgfree / 2, fgchain(g, a, n)));	# (what is to be kept together)
+		if(rep != nil && n == ib && ih < 0 && fgcol(g, y) > rep.c0) {
+			rep.c0 = fgcol(g, y);	# (none under a column with no rows)
+			y += rep.fh;
+		}
+		if(g.rep != nil && prev != nil && (k.kind == Krow || isrowgroup(k)) && (r := hd g.rep).foot != nil && r.c1 < 0 && end > oy && fgcol(g, end - 1) < fgcol(g, y))
+			r.fy = (fgcol(g, end - 1), end) :: r.fy;
 		n++;
 		k.y += y - y0;
 		empty = k.h == 0 && brk;
@@ -43631,12 +44255,14 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 				if((hd rl).put && (hd rl).top > y && (hd rl).top < y + k.h && len fgkids(k) == 0)
 					fgput(g, y, y + (k.h += (hd rl).end - (hd rl).top));
 		h := k.h;
-		if(k.fcol)
+		if(k.fcol && y + h > fgnext(g, y))
 			h = fgnext(g, y) - y;
 		d = y - y0 + h - oh;
 		end = y + h;
 		prev = k;
 	}
+	if(rep != nil && rep.c1 < 0)
+		rep.c1 = max(rep.c0, fgcol(g, end - 1));
 	return (d, end);
 }
 
@@ -43749,11 +44375,16 @@ fgrows(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			}
 			g.dk = cy - oy - c.y;
 			c.y = cy - oy;
+			ch0 := c.h;
+			if(r.j - r.i > 1)
+				g.par++;
 			fgwalk(g, l, c, oy + c.y);
+			if(r.j - r.i > 1)
+				g.par--;
 			h := c.h;
 			if(c.fcol)
 				h = fgnext(g, oy + c.y) - oy - c.y;
-			if(b.kind != Krow || c.h <= b.h)
+			if(b.kind != Krow || ch0 <= b.h)	# (a cell in several rows does not make its first taller)
 				e = max(e, oy + c.y + h + max(0, c.mb));
 			most = max(most, g.last);
 		}
@@ -43842,7 +44473,12 @@ fgstacks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, i
 		}
 		g.dk = y - oy - k.y;
 		k.y = y - oy;
+		par := g.par;
+		for(q = 0; q < n; q++)
+			if(q != i && was0[q] < was1[i] && was1[q] > was0[i])
+				g.par = par + 1;
 		fgwalk(g, l, k, y);
+		g.par = par;
 		h := k.h;
 		if(k.fcol)
 			h = fgnext(g, y) - y;
@@ -44089,11 +44725,14 @@ Fgwas: adt {
 	x, y, h, inend:	int;
 	ly:	array of int;
 	gd:	ref Gdec;
+	rows:	array of int;	# a table's (Tb)
 };
 
 fgsave(l: ref L, b: ref Box, acc: list of ref Fgwas): list of ref Fgwas
 {
-	w := ref Fgwas(b, b.x, b.y, b.h, b.inend, nil, b.gd);
+	w := ref Fgwas(b, b.x, b.y, b.h, b.inend, nil, b.gd, nil);
+	if(b.tb != nil)
+		w.rows = b.tb.rows;
 	if(acc == nil)
 		w.h = -1;	# the container: its lines alone
 	if(len b.lines > 0) {
@@ -44128,6 +44767,8 @@ fgback(w: list of ref Fgwas)
 		if(x.h >= 0) {
 			(b.x, b.y, b.h, b.inend) = (x.x, x.y, x.h, x.inend);
 			b.gd = x.gd;
+			if(b.tb != nil)
+				b.tb.rows = x.rows;
 		}
 	}
 }
@@ -44137,17 +44778,20 @@ fgrun(l: ref L, b: ref Box, mc: ref Mc, rows: list of ref Fgr, h, skh: int): ref
 	fgback(mc.was);
 	for(pl := mc.wasp; pl != nil; pl = tl pl)
 		(hd pl).t0.sy = (hd pl).t1;
-	g := ref Fg(b.bt + b.pt, h, rows, 0, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, b, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, 0);
+	g := ref Fg(b.bt + b.pt, h, rows, 0, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, b, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0);
 	if(rows != nil)
-		g.top = (hd rows).y + (hd rows).n * (hd rows).h;
+		g.top = (hd rows).y + fgrlen(hd rows);
 	for(; rows != nil; rows = tl rows)
 		g.c0 += (hd rows).n;
 	if(skh > h)
 		(g.skc, g.skh) = (g.c0 + mc.want, skh);
+	ofe := fgfixend;
+	fgfixend = NOCLIP;
 	if(len b.lines > 0)
 		fglines(g, l, b, 0);
 	else
 		fgblocks(g, l, b, 0);
+	fgfixend = ofe;
 	fgposd(g, l, b, 0, 0);
 	return g;
 }
@@ -44170,7 +44814,7 @@ mcbalance(l: ref L, b: ref Box, n, w, g, cbh: int)
 	for(p := l.pending; p != nil; p = tl p)
 		wasp = (hd p, (hd p).sy) :: wasp;
 	mcdrop(b);
-	mc := ref Mc(b, 1, w, g, nil, 0, -1, nil, nil, 1, fgsave(l, b, nil), wasp, n, lim, specheight(b, cbh) >= 0, cbh, nil, -1, maxf(0.0, lu(real (b.w - hextra(b) - (n - 1) * g) / real n)), nil);
+	mc := ref Mc(b, 1, w, g, nil, 0, -1, nil, nil, 1, fgsave(l, b, nil), wasp, n, lim, specheight(b, cbh) >= 0, cbh, nil, -1, maxf(0.0, lu(real (b.w - hextra(b) - (n - 1) * g) / real n)), nil, 0, nil, nil);
 	mcs = mc :: mcs;
 	mcrows(l, b, mc, nil, 0);
 }
@@ -44298,7 +44942,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 				for(i := c0; i < c0 + n; i++)
 					t = max(t, f.ends[i]);
 			}
-			rows = ref Fgr(fgstart(f, c0), t, n, at, nil, 0, 0, 0, f.skh) :: rows;
+			rows = ref Fgr(fgstart(f, c0), t, n, at, nil, 0, 0, 0, f.skh, fgstart(f, c0 + n) - fgstart(f, c0)) :: rows;
 			c0 += n;
 			at0 := at;
 			if(ch <= 0)
@@ -44316,7 +44960,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		}
 		if(!(room < 0 || nr <= n || ch < 0 && lim > 0 && lim <= room || len rows > 200)) {
 			# more than this row holds: it goes on in the next outer column
-			rows = ref Fgr(fgstart(f, c0), room, n, at, nil, 0, 0, 0, f.skh) :: rows;
+			rows = ref Fgr(fgstart(f, c0), room, n, at, nil, 0, 0, 0, f.skh, fgstart(f, c0 + n) - fgstart(f, c0)) :: rows;
 			c0 += n;
 			at += room;
 			if(lim > 0)
@@ -44334,7 +44978,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 			t := 0;
 			for(i := c0; i < f.n; i++)
 				t = max(t, f.ends[i]);
-			rows = ref Fgr(fgstart(f, c0), h, nr, at, nil, 0, 0, 0, 0) :: rows;
+			rows = ref Fgr(fgstart(f, c0), h, nr, at, nil, 0, 0, 0, 0, fgstart(f, c0 + nr) - fgstart(f, c0)) :: rows;
 			c0 += nr;
 			at += t;
 			if(lim > 0)
@@ -44375,7 +45019,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		}
 		y := fgtop(b, rows);
 		t := mt + k.h + mb;
-		sr := ref Fgr(y, max(1, t), 1, at, k, mt, 0, 0, 0);
+		sr := ref Fgr(y, max(1, t), 1, at, k, mt, 0, 0, 0, 0);
 		rows = sr :: rows;
 		c0++;
 		if(room > 0) {
@@ -44394,7 +45038,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 				sr.h = room;
 				(yy, a) := (y + room, at + room);
 				for(i := 1; i < sg.n; i++) {
-					rows = ref Fgr(yy, og.h, 1, a, k, 0, 0, 0, 0) :: rows;
+					rows = ref Fgr(yy, og.h, 1, a, k, 0, 0, 0, 0, 0) :: rows;
 					c0++;
 					(yy, a) = (yy + og.h, a + og.h);
 				}
@@ -44494,6 +45138,20 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 			(mc.at[c+i], mc.cx[c+i]) = (r.at, i);
 	}
 	(mc.n, mc.colh) = (nc, colh);
+	mc.rep = nil;
+	mc.past = fgstart(f, nc);
+	mc.full = nil;
+	if(f.rep != nil) {
+		mc.full = array[nc] of int;
+		fr := f.rep;
+		f.rep = nil;
+		for(i := 0; i < nc; i++)
+			mc.full[i] = fgstart(f, i);
+		f.rep = fr;
+	}
+	for(rl := f.rep; rl != nil; rl = tl rl)
+		if((hd rl).c1 > (hd rl).c0)
+			mc.rep = hd rl :: mc.rep;
 	mc.brk = nil;
 	if(og != nil)
 		mc.brk = array[nc] of {* => 0};
@@ -44624,7 +45282,7 @@ fgtop(b: ref Box, rows: list of ref Fgr): int
 {
 	if(rows == nil)
 		return b.bt + b.pt;
-	return (hd rows).y + (hd rows).n * (hd rows).h;
+	return (hd rows).y + fgrlen(hd rows);
 }
 
 # where a row's i'th column begins, from the first
@@ -44640,10 +45298,168 @@ mcoff(mc: ref Mc, c: int): Point
 	cx := mc.cx[c];
 	if(b.st.dirrtl)
 		cx = mc.want - 1 - cx;
-	y := mc.at[c] - mc.starts[c];
+	y := mc.at[c] - mc.starts[c] + mchead(mc, c);
 	if(mc.over >= 0)
 		y = -y;
 	return Point(mcx(mc, cx), y);
+}
+
+# how much of column c, from its top, repeated table headers take
+mchead(mc: ref Mc, c: int): int
+{
+	n := 0;
+	for(l := mc.rep; l != nil; l = tl l)
+		if(c > (hd l).c0 && c <= (hd l).c1)
+			n += (hd l).hh;
+	return n;
+}
+
+# the headers and footers repeated in column c: each with where it and
+# the space beside it are, down the container's border box
+mcreps(mc: ref Mc, c: int): list of (ref Box, int, int, int)
+{
+	acc: list of (ref Box, int, int, int);
+	if(mc.rep == nil || c + 1 > mc.n)
+		return nil;
+	(y, y1) := (mc.at[c], mc.at[c] + mchead(mc, c));
+	if(c + 1 < mc.n)
+		y1 += mc.starts[c+1] - mc.starts[c];
+	else
+		y1 += mc.past - mc.starts[c];
+	for(l := mc.rep; l != nil; l = tl l) {
+		r := hd l;
+		if(r.head != nil && c > r.c0 && c <= r.c1) {
+			acc = (r.head, y, y, y + r.hh) :: acc;
+			y += r.hh;
+		} else if(r.box != nil && c > r.c0 && c <= r.c1) {
+			acc = (r.box, -1, y, y + r.hh) :: acc;
+			y += r.hh;
+		}
+	}
+	rl: list of ref Fgrep;	# (an inner table's first)
+	for(l = mc.rep; l != nil; l = tl l)
+		rl = hd l :: rl;
+	for(; rl != nil; rl = tl rl) {
+		r := hd rl;
+		if(r.foot != nil && c >= r.c0 && c < r.c1) {
+			for(yl := r.fy; yl != nil; yl = tl yl)
+				if((hd yl).t0 == c)
+					y1 = mc.at[c] + mchead(mc, c) + (hd yl).t1 - mc.starts[c];
+			y1 += r.fh;
+			acc = (r.foot, y1 - r.foot.h, y1 - r.fh, y1) :: acc;
+		} else if(r.box != nil && c >= r.c0 && c < r.c1) {
+			acc = (r.box, -2, y1, y1 + r.fh) :: acc;
+			y1 += r.fh;
+		}
+	}
+	return acc;
+}
+
+# the box of each piece in the column being painted, on the display:
+# where the piece begins and ends (NOCLIP: where the box does)
+pieces: list of (ref Box, int, int);
+
+ispiece(b: ref Box): int
+{
+	for(l := pieces; l != nil; l = tl l)
+		if((hd l).t0 == b)
+			return 1;
+	return 0;
+}
+
+piecerect(b: ref Box, r: Rect): Rect
+{
+	for(l := pieces; l != nil; l = tl l) {
+		(k, y, y1) := hd l;
+		if(k == b) {
+			if(y != NOCLIP)
+				r.min.y = y;
+			if(y1 != NOCLIP)
+				r.max.y = y1;
+		}
+	}
+	return r;
+}
+
+mcpieces(mc: ref Mc, c, oy: int): list of (ref Box, int, int)
+{
+	acc := pieces;
+	for(l := mc.rep; l != nil; l = tl l) {
+		r := hd l;
+		if(r.box == nil || c < r.c0 || c > r.c1)
+			continue;
+		(y, y1) := (NOCLIP, NOCLIP);
+		for(a := mcreps(mc, c); a != nil; a = tl a) {
+			(k, at, t, t1) := hd a;
+			if(k == r.box && at == -1)
+				y = oy + t;
+			if(k == r.box && at == -2)
+				y1 = oy + t1;
+		}
+		acc = (r.box, y, y1) :: acc;
+	}
+	return acc;
+}
+
+# the box whose painting what is repeated is part of: the nearest layer
+# it is in, or b
+replayer(e: (ref Box, int, int, int), b: ref Box): ref Box
+{
+	(k, at, nil, nil) := e;
+	if(at >= 0)
+		k = k.parent;	# (a header that is a layer is moved itself)
+	for(; k != nil && k != b; k = k.parent)
+		if(islayer(k))
+			return k;
+	return b;
+}
+
+# those painted, over what the boxes they are in have behind them
+paintreps(dst: ref Image, b, base: ref Box, mc: ref Mc, c: int, l: list of (ref Box, int, int, int), ro: Point, clip: Rect, canvasbg: ref Box)
+{
+	if(mc.over >= 0)
+		return;
+	oc := dst.clipr;
+	pc := paintcol;
+	paintcol = -1;
+	for(; l != nil; l = tl l) {
+		(k, at, y, y1) := hd l;
+		o := ro.add((mcoff(mc, c).x, 0));
+		band := intersect(clip, Rect((clip.min.x, ro.y + y), (clip.max.x, ro.y + y1)));
+		if(!rectok(band) || replayer(hd l, b) != base)
+			continue;
+		dst.clipr = intersect(oc, band);
+		ps: list of ref Box;
+		if(k != base)
+			for(p := k.parent; p != nil && p != b; p = p.parent) {
+				ps = p :: ps;
+				if(p == base)
+					break;
+			}
+		for(; ps != nil; ps = tl ps) {
+			p := hd ps;
+			q := o.add(parentat(p, b));
+			if(ispiece(p)) {
+				paintself(dst, p, kidrect(p, q.add((0, mcoff(mc, c).y))), canvasbg);
+				continue;
+			}
+			if(p.st.visibility == Style->Vvisible && !p.inl)
+				paintself(dst, p, Rect((q.x + p.x, band.min.y - p.h), (q.x + p.x + p.w, band.max.y + p.h)), canvasbg);
+		}
+		if(at < 0) {
+			q := o.add(parentat(k, b));
+			if(k.st.visibility == Style->Vvisible)
+				paintself(dst, k, kidrect(k, q.add((0, mcoff(mc, c).y))), canvasbg);
+			continue;
+		}
+		dst.clipr = intersect(oc, clip);
+		if(!islayer(k)) {
+			q := parentat(k, b);
+			paintflow(dst, k, Point(o.x + q.x, ro.y + at - k.y), clip, canvasbg);
+		}
+	}
+	paintcol = pc;
+	dst.clipr = oc;
 }
 
 # what column c shows, once there: from y to y1 of its box's border
@@ -44652,12 +45468,13 @@ mcoff(mc: ref Mc, c: int): Point
 mcrange(mc: ref Mc, c: int): (int, int)
 {
 	(y, y1) := (-NOCLIP, NOCLIP);
+	at := mc.at[c] + mchead(mc, c);
 	if(c > 0)
-		y = mc.at[c];
+		y = at;
 	if(c + 1 < mc.n)
-		y1 = mc.at[c] + mc.starts[c+1] - mc.starts[c];
+		y1 = at + mc.starts[c+1] - mc.starts[c];
 	else if(mc.end >= 0)
-		y1 = mc.at[c] + mc.end - mc.starts[c];
+		y1 = at + mc.end - mc.starts[c];
 	if(mc.over < 0)
 		return (y, y1);
 	(t, t1) := (-NOCLIP, NOCLIP);
@@ -44878,7 +45695,24 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		paintcolx = 0;
 		if(!b.st.dirrtl && mc.g == 0)	# (columns that touch show no seam between them: column-scroll-marker-004)
 			paintcolx = max(0, min(1, int math->ceil(real cx * (mc.wf + real mc.g) + mc.wf - 0.5) - mcx(mc, cx) - mc.w));
+		ops := pieces;
+		if(mc.rep != nil && mc.over < 0) {
+			pieces = mcpieces(mc, c, r.min.y);
+			dst.clipr = intersect(oc, clip);
+			for(l := pieces; l != ops; l = tl l) {
+				# its shadow is round each, past the column's ends
+				k := (hd l).t0;
+				if(k.st.visibility == Style->Vvisible && !islayer(k))
+					paintshadows(dst, k, piecerect(k, kidrect(k, r.min.add(mcoff(mc, c)).add(parentat(k, b)))));
+			}
+			dst.clipr = intersect(oc, cc);
+		}
 		paintcontent1(dst, b, co, cc, canvasbg);
+		if(mc.rep != nil) {
+			dst.clipr = oc;
+			paintreps(dst, b, b, mc, c, mcreps(mc, c), r.min, clip, canvasbg);
+		}
+		pieces = ops;
 		(paintcolr, paintcolx) = (opr, opx);
 		(paintcol, paintcolclip) = (opc, opcc);
 	}

@@ -190,10 +190,22 @@ rules are moved and cut by it (`fggaps`): a gap at a column's end is
 dropped. A grid is broken row by row (`fgtracks`), a flex container line by
 line (`fgrows`, `fgstacks`).
 
-Not done: `box-decoration-break: clone`, table headers repeated in each
-column, transforms applied to each piece, a box of a set height shown the
-right length beside each of several spanners in it, and pages (nothing
-prints).
+What is shown again in each column (`Fgrep`): a table's header and footer
+groups, and the border and padding of a `box-decoration-break: clone` box.
+A column holds that much less of the flow (`fgless`), and painting puts it
+at the column's ends (`mchead`, `mcreps`, `paintreps`). The same list has a
+column hold more, for a box too tall for it that may not be broken: what it
+is in goes on beside it, and what follows is in the next column.
+
+A stacking context broken between columns is painted once for each piece,
+cut where the piece is in the flow (`paintcut`), and only then moved by its
+transform or relative position. A transform's origin and percentages are of
+the piece (`cutpiece`). In a vertical writing mode, laid out across, the
+transform is turned with the box (`xposetfs`).
+
+Not done: a box of a set height shown the right length beside each of
+several spanners in it, a fieldset's border held with its legend, content
+that goes on under a float in the next column, and pages (nothing prints).
 
 ### The display list
 

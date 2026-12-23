@@ -19,7 +19,8 @@ badmod(p: string)
 	raise "fail:bad module";
 }
 
-showdata := 0;
+tonly := 0;
+ronly := 0;
 init(ctxt: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -31,11 +32,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	if(arg == nil)
 		badmod(Arg->PATH);
 	arg->init(argv);
-	arg->setusage("usage: styxmon [-d] cmd [arg...]");
+	arg->setusage("styxmon [-rt] cmd [arg...]");
 	while((opt := arg->opt()) != 0){
 		case opt{
-		'd' =>
-			showdata = 1;
+		'r' =>
+			ronly = 1;
+		't' =>
+			tonly = 1;
 		* =>
 			arg->usage();
 		}
@@ -46,13 +49,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	fd0 := sys->fildes(0);
 	fd1 := popen(ctxt, argv);
 	sync := chan of int;
-	spawn msgtx(fd0, fd1, sync, "tmsg");
+	spawn msgtx(fd0, fd1, sync, "tmsg", tonly || !ronly);
 	<-sync;
-	spawn msgtx(fd1, fd0, sync, "rmsg");
+	spawn msgtx(fd1, fd0, sync, "rmsg", ronly || !tonly);
 	<-sync;
 }
 
-msgtx(f0, f1: ref Sys->FD, sync: chan of int, what: string)
+msgtx(f0, f1: ref Sys->FD, sync: chan of int, what: string, show: int)
 {
 	sys->pctl(Sys->NEWFD|Sys->NEWNS, 2 :: f0.fd :: f1.fd :: nil);
 	sync <-= 1;
@@ -66,26 +69,45 @@ msgtx(f0, f1: ref Sys->FD, sync: chan of int, what: string)
 				sys->fprint(stderr, "styxmon: error from %s: %s\n", what, err);
 			else
 				sys->fprint(stderr, "styxmon: eof from %s\n", what);
+			# end of file to the other side: the other process has it open too
+			put(f1, array[0] of byte);
 			exit;
 		}
-		if(styx->istmsg(d)){
-			(n, m) := Tmsg.unpack(d);
-			if(n != len d){
-				sys->fprint(stderr, "styxmon: %s message error (%d/%d)\n", what, n, len d);
-			}else{
-				sys->fprint(stderr, "%s\n", m.text());
-			}
-		}else{
-			(n, m) := Rmsg.unpack(d);
-			if(n != len d){
-				sys->fprint(stderr, "styxmon: %s message error (%d/%d)\n", what, n, len d);
+		if(show){
+			n: int;
+			text := "";
+			if(styx->istmsg(d)){
+				m: ref Tmsg;
+				(n, m) = Tmsg.unpack(d);
 				if(m != nil)
-					sys->fprint(stderr, "err: %s\n", m.text());
+					text = m.text();
 			}else{
-				sys->fprint(stderr, "%s\n", m.text());
+				m: ref Rmsg;
+				(n, m) = Rmsg.unpack(d);
+				if(m != nil)
+					text = m.text();
 			}
+			if(n != len d)
+				sys->fprint(stderr, "styxmon: %s message error (%d/%d) %s\n", what, n, len d, text);
+			else
+				sys->fprint(stderr, "%s\n", text);
 		}
-		sys->write(f1, d, len d);
+		if(put(f1, d) != len d){
+			sys->fprint(stderr, "styxmon: cannot pass on %s: %r\n", what);
+			put(f0, array[0] of byte);
+			exit;
+		}
+	}
+}
+
+put(fd: ref Sys->FD, d: array of byte): int
+{
+	{
+		return sys->write(fd, d, len d);
+	}exception e{
+	"write on closed pipe" =>
+		sys->werrstr(e);
+		return -1;
 	}
 }
 

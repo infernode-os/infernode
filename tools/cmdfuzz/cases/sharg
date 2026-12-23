@@ -1,0 +1,3 @@
+# No fault found yet: here so that CI runs the kind (cmdfuzz -G).
+run	"load std arg; * = (-ab x y); arg a {echo a} b+ {echo b $arg} - $*; echo $*"
+out	"a\nb x\ny\n"

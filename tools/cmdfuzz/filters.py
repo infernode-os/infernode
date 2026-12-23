@@ -3,6 +3,8 @@
 # from its manual page (not from its source).
 #
 
+import struct
+import zlib
 import rx
 from common import ALPHA, ODD, Case, Skip, data, joinlines, kind, line, q, splitlines, text, word
 
@@ -403,7 +405,12 @@ def fmt(r):
 def sums(r):
 	import hashlib
 	b = data(r, 20000)
-	k = r.choice(["md5sum", "sha1sum"])
+	k = r.choice(["md5sum", "sha1sum", "sum"])
+	if k == "sum":
+		# with its length after it
+		n = struct.pack(">I", len(b) ^ 0xCC55CC55)
+		h = ~zlib.crc32(b + n, 0xFFFFFFFF) & 0xFFFFFFFF
+		return Case("sum f", {"f": b}, want=b"%08x %6d f\n" % (h, len(b)), ok=True)
 	h = getattr(hashlib, k[:-3])(b).hexdigest()
 	return Case(k + " f", {"f": b}, want=("%s\tf\n" % h).encode(), ok=True)
 
@@ -420,6 +427,35 @@ def copies(r):
 		n = int(c.split()[1])
 		return Case(c, {"in": b}, want=b[:n], ok=bool(b[:n]))
 	return Case(c, {"in": b, "f": b}, want=b + b if c == "cat in f" else b, ok=True)
+
+
+@kind
+def read(r):
+	"""read(1): one read after another of an open file, each where it says"""
+	b = data(r, 2000)
+	at, s, want = 0, ["load std", "{"], b""
+	for _ in range(r.randint(1, 6)):
+		bad = r.random() < .1
+		n = r.choice([0, 1, 5, 100, 3000, r.randint(0, 2000)])
+		f, o = r.choice(["", "", "-o", "-e", "-r"]), r.randint(-50, 2100)
+		if f == "-e":
+			o = -r.randint(0, 2100)
+		c, to, ok = "read ", at, True
+		if f:
+			c += "%s %d " % (f, o)
+			to = {"-o": 0, "-e": len(b), "-r": at}[f] + o
+			ok = to >= 0
+		c += r.choice(["abc", "1x", "''", "-1", "3 4", "99999999999", "16r10"]) if bad else str(n)
+		s.append("if {%s} {echo Y} {echo N}" % c)
+		if bad or not ok:
+			want += b"N\n"
+			continue
+		at = to
+		got = b[at:at + n]
+		at += len(got)
+		want += got + (b"Y\n" if got or n == 0 else b"N\n")
+	s.append("} < f")
+	return Case("\n".join(s), {"f": b}, want=want)
 
 
 @kind

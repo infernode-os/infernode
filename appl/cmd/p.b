@@ -73,6 +73,7 @@ init(ctxt: ref Draw->Context, argv:  list of string)
 	}
 	if(argv == nil)
 		argv = "-" :: nil;
+	err := 0;
 	for(; argv != nil; argv = tl argv){
 		file := hd argv;
 		fd: ref Sys->FD;
@@ -83,11 +84,14 @@ init(ctxt: ref Draw->Context, argv:  list of string)
 			fd = sys->open(file, Sys->OREAD);
 		if(fd == nil){
 			sys->fprint(stderr, "%s: can't open %s: %r\n", progname, file);
+			err = 1;
 			continue;
 		}
 		page(fd);
 		fd = nil;
 	}
+	if(err)
+		raise "fail:errors";
 }
 
 nomod(m: string)

@@ -43,6 +43,8 @@ init(nil : ref Draw->Context, argv : list of string)
 		if(nr < 0) {
 			sys->fprint(stderr, "sum: error reading %s: %r\n", s);
 			err = 1;
+			crcm->reset(crcs);
+			continue;	# a sum of some of it is not its sum
 		}
 		# encode the length but make n==0 not 0
 		l := int (nbytes & big 16rFFFFFFFF);
@@ -51,7 +53,10 @@ init(nil : ref Draw->Context, argv : list of string)
 		buf[2] = byte((l>>8)^16rCC);
 		buf[3] = byte(l^16r55);
 		crc = crcm->crc(crcs, buf, 4);
-		sys->print("%.8ux %6bd %s\n", crc, nbytes, s);
+		if(sys->print("%.8ux %6bd %s\n", crc, nbytes, s) < 0){
+			sys->fprint(stderr, "sum: write error: %r\n");
+			err = 1;
+		}
 		crcm->reset(crcs);
 	}
 	if(err)

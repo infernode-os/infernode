@@ -24,6 +24,8 @@ Tag: adt {
 	}
 };
 
+Maxread: con 1024*1024;	# most a read is answered with
+
 taglock: ref Lock->Semaphore;
 maxtagid := 1;
 tags := array[16] of list of ref Tag;
@@ -317,11 +319,14 @@ builtin_putrdata(ctxt: ref Context, argv: list of ref Listnode): string
 	if (t == nil)
 		ctxt.fail("bad tag", "putrdata: cannot find tag");
 	mt := etr(ctxt, "putrdata", t);
-	buf := array[mt.count] of byte;
+	count := mt.count;
+	if (count > Maxread)
+		count = Maxread;	# the client says how many: it can ask again
+	buf := array[count] of byte;
 	n := 0;
 	fd := sys->fildes(0);
-	while (n < mt.count) {
-		nr := sys->read(fd, buf[n:mt.count], mt.count - n);
+	while (n < count) {
+		nr := sys->read(fd, buf[n:], count - n);
 		if (nr <= 0)
 			break;
 		n += nr;
@@ -356,16 +361,15 @@ builtin_rerror(ctxt: ref Context, argv: list of ref Listnode): string
 
 envgettag(ctxt: ref Context, args: list of ref Listnode, useargs: int): ref Tag
 {
-	tagid: int;
-	if (useargs)
-		tagid = int (hd args).word;
-	else {
+	if (!useargs) {
 		args = ctxt.get("tag");
 		if (args == nil || tl args != nil)
 			return nil;
-		tagid = int (hd args).word;
 	}
-	return gettag(tagid);
+	w := (hd args).word;
+	if (w == nil || len w > 10 || !isnum(w))
+		return nil;
+	return gettag(int w);
 }
 
 etw(ctxt: ref Context, cmd: string, t: ref Tag): ref Tag.Write

@@ -195,6 +195,48 @@ echo ',y/[0-9]+/c/-/' > $W/edit
 b="{cat $W/body}
 check 'edit y' $b '-1-22-'
 
+# a character quoted in a class, and characters past U+FFFF, whose
+# numbers were the operators' own (U+10005 was *, U+20077 the end)
+fn text {
+	# text name text command want
+	setbody $2
+	echo $3 > $W/edit
+	b="{cat $W/body}
+	check 'edit '^$1 $b $4
+}
+text 'quoted ] in a class' 'a]b-c' ',s/[\]]/X/g' 'aXb-c'
+text 'quoted - in a class' 'a]b-c' ',s/[\-]/X/g' 'a]bXc'
+text 'quoted ends of a range' 'a]b-c' ',s/[\a-\b]/X/g' 'X]X-c'
+text 'quoted newline in a class' 'a
+b' ',s/[\n]/X/g' 'aXb'
+text 'U+1F680' 'a🚀b' ',s/🚀/X/' 'aXb'
+text 'U+10000' 'a𐀀b' ',s/𐀀/X/' 'aXb'
+text 'U+10001' 'a𐀁b' ',s/𐀁/X/' 'aXb'
+text 'U+10005 is no star' 'aaa𐀅b' ',s/a𐀅/X/' 'aaXb'
+text 'U+20000 is no dot' 'a𠀀b' ',s/𠀀/X/g' 'aXb'
+text 'U+20077 repeated' 'a𠁷𠁷b' ',s/𠁷+/X/' 'aXb'
+text 'a class past U+FFFF' 'a🚀b🚁c' ',s/[🚀-🚁]/X/g' 'aXbXc'
+text 'a negated class past U+FFFF' '🚀b🚀' ',s/[^🚀]/X/g' '🚀X🚀'
+text 'past U+FFFF, backwards' 'a🚀b' '$-/🚀/d' 'ab'
+
+# a match that needs too many threads, and brackets too deep, are said in
+# the Errors window: each was an internal error (and Acme exited)
+text 'too many threads' 'aab' ',s/((a*)*b*)*$/X/' 'aab'
+text 'brackets too deep' 'aab' ',s/((((((((((((((((((((((((a))))))))))))))))))))))))/X/' 'aab'
+fn said {
+	# said name words: an Errors window has the words
+	s=no
+	for i in `{sed 's/^ *//; s/ .*//' $XENITH/index} {
+		if {ftest -f $XENITH/$i/body} {
+			if {grep $2 $XENITH/$i/body > /dev/null} {s=yes}
+		}
+	}
+	check $1 $s yes
+}
+sleep 1
+said 'too many threads is said' '^regexp list overflow'
+said 'too deep is said' '^regexp: expression too deep'
+
 # A bad regular expression changes nothing
 edit 'bad regexp' ',s/(/x/' $TEXT
 

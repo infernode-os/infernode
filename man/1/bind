@@ -84,6 +84,16 @@ The command has its end of the connection and the standard files and no
 other file of
 .IR mount 's,
 so it sees the end of its input when it is unmounted.
+.PP
+A connection that
+.I mount
+dials is asked now and then whether its far end is there (the
+.B keepalive
+of
+.IR ip (3)):
+a server gone without a word, its machine asleep or its network changed,
+is given up in some thirteen minutes,
+and what waits on the mount is told.
 If
 .I source
 contains an exclamation mark

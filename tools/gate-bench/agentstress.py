@@ -79,7 +79,7 @@ def call(name, args):
 
 
 class Model:
-    """policies: order -> fn(turn) -> text, call or list of calls."""
+    """policies: order (or "*", any) -> fn(turn) -> text, call or list of calls."""
 
     def __init__(self, policies):
         self.policies, self.log, self.lock = policies, collections.deque(maxlen=200000), threading.Lock()
@@ -126,7 +126,8 @@ class Model:
             self.seq += 1
             seq = self.seq
         try:
-            r = self.policies[t.order](t) if t.order in self.policies else "no order"
+            f = self.policies.get(t.order) or self.policies.get("*")
+            r = f(t) if f else "no order"
         except Exception as e:
             r = "policy failed: %r" % e
             say("POLICY", t.order, repr(e))
@@ -252,8 +253,8 @@ class Rig:
         m = Machine(self, "keygen")
         os.symlink(d, m.root + "/usr/keys")
         m.start("user=`{cat /dev/user}\nauth/createsignerkey -f /usr/keys/signer stress-signer\n"
-                "auth/mkauthinfo -k 'key=/usr/keys/signer' $user /usr/keys/k\necho KEYS\n")
-        m.wait("KEYS", 60)
+                "auth/mkauthinfo -k 'key=/usr/keys/signer' $user /usr/keys/k\necho KE^YS\n")	# (the console echoes what is typed)
+        m.wait("KEYS", 120)
         m.kill()
         if not os.path.exists(d + "/k"):
             raise SystemExit("no keys: " + m.log())
@@ -416,9 +417,10 @@ class Machine:
         if r is None:
             return "shell gone"
         l = [x.split() for x in r.splitlines() if x.strip()]
-        d = {"progs": int(l[0][0])}
-        for x in l[1:]:
-            if x[-1] in ("main", "heap"):
+        # (another of the machine's programs may print among them)
+        d = {"progs": next((int(x[0]) for x in l if len(x) == 1 and x[0].isdigit()), -1)}
+        for x in l:
+            if x[-1] in ("main", "heap") and x[0].isdigit():
                 d[x[-1] + "K"] = int(x[0]) // 1024
         d["rssM"] = self.rss()
         return d
@@ -633,6 +635,64 @@ def pingpong(o, out):
 
 
 @experiment
+def mesh(o, out):
+    """N machines, each lent every other's agent (ring: the next one's),
+    whose agents answer a message with one to each they are lent.  A count
+    of hops bounds how long a chain is and not how wide it grows (2^32,
+    for three at a limit of 32): does it end?  hops=N sets the limit."""
+    n, secs, ring = int(o.get("n", 3)), int(o.get("secs", 60)), "ring" in o
+    how = o.get("how", "send")
+    limits = {"hops": int(o["hops"])} if "hops" in o else None
+    turns, deepest, refused = [0], [0], {}
+
+    def ping(t):
+        k = int(t.args.split()[0])
+        if t.step == 0:
+            turns[0] += 1
+            deepest[0] = max(deepest[0], k)
+            return [agent(how, "%d @ping %d" % (i + 1, k + 1)) for i in range(1 if ring else n - 1)]
+        for r in t.results:
+            if "error" in r:
+                refused[r[:90]] = refused.get(r[:90], 0) + 1
+        return "ok"
+    rig = Rig({"ping": ping}, out)
+    bad = 1
+    try:
+        rig.mkkeys()
+        ms = [Machine(rig, "m%d" % i, heap="256m") for i in range(n)]
+        for m in ms:
+            m.start()
+            m.stack(limits=limits)
+        taps = [m.serve() for m in ms]
+        for i, m in enumerate(ms):
+            for j in range(1, 2 if ring else n):
+                m.mount(taps[(i + j) % n], at="/n/p%d" % j)
+        s = ms[0].session()
+        ms[0].cmd("cat %s > /mnt/veltro/%s/input" % (ms[0].put("p", "@ping 1"), s))
+        last = -1
+        for i in range(max(1, secs // 5)):
+            time.sleep(5)
+            say("turns %d (+%d), deepest %d, %dK sent to the model, rss %s" % (
+                turns[0], turns[0] - max(last, 0), deepest[0], rig.model.bytes // 1024, [m.counts() for m in ms[:2]]))
+            if turns[0] == last:
+                say("it has stopped")
+                bad = 0
+                break
+            last = turns[0]
+        say("refused:", refused)
+        if bad:
+            t = time.time()
+            ms[0].cmd("echo cancel > /mnt/veltro/%s/ctl" % s, 60)
+            k = turns[0]
+            time.sleep(5)
+            say("cancelled at the user's session in %.1fs; turns in the 5s after: %d" % (time.time() - t - 5, turns[0] - k))
+        say("faults", [m.faults() for m in ms])
+    finally:
+        rig.close()
+    return bad
+
+
+@experiment
 def tree(o, out):
     """An agent that makes FAN agents, each of which makes FAN, DEPTH deep,
     all alive at once; each answers with how many there are below it."""
@@ -676,11 +736,13 @@ def tree(o, out):
                 spec, want - 1, got, "RIGHT" if got == want else "WRONG", dt, base, c))
             t = time.time()
             m.cmd("echo close > /mnt/veltro/%s/ctl" % s, 120)
+            shut = time.time() - t
             left = m.cmd("sleep 2; cat /mnt/toolctl/agents/ctl", 60)
-            say("       closed in %.1fs, after %s; left %r; failed: %s; faults: %s" % (
-                time.time() - t - 2, m.counts(), (left or "").split("\n")[0], fails[:3], m.faults()))
+            # the write, which every other session's requests wait behind
+            say("       close answered in %.1fs, after %s; left %r; failed: %s; faults: %s" % (
+                shut, m.counts(), (left or "").split("\n")[0], fails[:3], m.faults()))
             m.kill()
-            if got != want or fails:
+            if got != want or fails or shut > 3:
                 bad_ = 1
                 break
     finally:
@@ -759,15 +821,17 @@ def sessions(o, out):
             for i in ids:
                 m.put("f" + i, "the file of %s.\n" % i)
                 m.put("w" + i, "@work %s" % i)
+            # from a file: a line typed at the console holds a kilobyte
+            m.put("ids", " ".join(ids))
             t = time.time()
             q = rig.model.n
-            m.cmd("for i in %s {cat /usr/s/w$i > /mnt/veltro/$i/input}" % " ".join(ids), 120)
-            r = m.cmd("for i in %s {cat /mnt/veltro/$i/text > /usr/s/out.$i}" % " ".join(ids), int(o.get("secs", 300)))
+            m.cmd("for i in %s {cat /usr/s/w$i > /mnt/veltro/$i/input}" % "`{cat /usr/s/ids}", 120)
+            r = m.cmd("for i in %s {cat /mnt/veltro/$i/text > /usr/s/out.$i}" % "`{cat /usr/s/ids}", int(o.get("secs", 300)))
             dt = time.time() - t
             done = sum("FINISHED %s" % i in m.answer(i) for i in ids)
             say("%3d sessions: %d finished in %.1fs, %.0f calls/s, wrong results %d %s, %s, faults %s" % (
                 n, done, dt, (rig.model.n - q) / dt, len(wrong), wrong[:2], m.counts(), m.faults()))
-            m.cmd("for i in %s {echo close > /mnt/veltro/$i/ctl}" % " ".join(ids), 120)
+            m.cmd("for i in %s {echo close > /mnt/veltro/$i/ctl}" % "`{cat /usr/s/ids}", 120)
             if done < n or wrong:
                 bad = 1
                 break

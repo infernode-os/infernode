@@ -84,6 +84,8 @@ init(nil: ref Draw->Context, args: list of string)
 	c := dial->dial(dest, nil);
 	if(c == nil)
 		fail("dial failed",  sys->sprint("can't dial %s: %r", dest));
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");	# as mount(1) does
 	if(sys->fprint(c.dfd, "%s", file) < 0)
 		fail("import", sys->sprint("can't write to remote: %r"));
 	buf := array[256] of byte;

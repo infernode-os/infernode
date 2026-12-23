@@ -294,16 +294,16 @@ unset no agent is made; with
 .B hops
 unset there is no such limit.
 A last line,
-.BI hop " n" ,
-is the reader's own turn's place in such a chain, 0 in one a person began:
+.BI hop " n word" ,
+is the reader's own turn's place in such a chain, 0 in one a person began, and the name of what they wrote:
 .IR veltrosrv (4)
 writes it to
 .B agents/ctl
 .RB ( hop
-.IR n ),
+.IR "n word" ),
 the
 .B agent
-tool sends no message past the limit, and sends the next number with
+tool sends no message past the limit, and sends the next number and the name with
 each it does.
 .TP
 .BI agents/ id

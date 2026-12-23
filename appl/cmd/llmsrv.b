@@ -198,7 +198,7 @@ asyncrepl: chan of ref Asyncreply;
 pendingops: list of ref Asyncop;
 nextasyncid: int;
 
-MAXSESSIONS: con 128;
+maxsessions := 128;	# -n: a session holds its history, so there is an end to them
 MAXPROMPT: con 1048576;
 MAXCONTEXT: con 16 * 1048576;	# a whole session, written back
 MAXSYSTEM: con 262144;
@@ -228,7 +228,7 @@ defaultreasoning: string;  # ""|"low"|"medium"|"high" — set via -r flag at
 
 usage()
 {
-	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
+	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens] [-n sessions]\n");
 	raise "fail:usage";
 }
 
@@ -299,6 +299,10 @@ init(nil: ref Draw->Context, args: list of string)
 				autocompactdefault = 0;
 		}
 		'C' => windowdefault = strtoint(arg->earg());
+		'n' =>
+			maxsessions = strtoint(arg->earg());
+			if(maxsessions <= 0)
+				usage();
 		* =>   usage();
 		}
 	arg = nil;
@@ -410,8 +414,10 @@ findsessionbyname(name: string): ref LlmSession
 
 newsession(): ref LlmSession
 {
-	if(nsessions >= MAXSESSIONS)
+	if(nsessions >= maxsessions) {
+		sys->werrstr(sys->sprint("too many sessions: %d, the most llmsrv -n allows", maxsessions));
 		return nil;
+	}
 	tok := gentoken();
 	if(tok == nil)
 		return nil;
@@ -721,7 +727,7 @@ Serve:
 				if(c.data == nil) {
 					sess := newsession();
 					if(sess == nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "cannot allocate session"));
+						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot allocate session: %r")));
 						break;
 					}
 					# Return the capability token, not the numeric id: it is the

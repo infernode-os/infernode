@@ -254,8 +254,9 @@ Session: adt {
 	orphan:		int;		# its holder has gone: closed when the turn ends
 	stopc:		chan of int;	# the user's stop, to a turn waiting on a call
 	view:		int;		# its view of the tool server (/tool/.s/N), or -1
-	hop:		int;		# this turn's place in a chain of agents' turns (nexthop)
-	sent:		int;		# what the agent that writes next says of its own ("hops"), or 0
+	hop:		Hop;		# this turn's place in a chain of agents' turns (nexthop)
+	sent:		Hop;		# the greatest count of the agents' messages no turn has taken
+	words:		list of Hop;	# the last count of each word heard of, latest first
 };
 
 sessions: list of ref Session;
@@ -2188,9 +2189,10 @@ has(s, sub: string): int
 
 llmstart(s: ref Session): string
 {
+	sys->werrstr("");
 	s.llmid = s.al->createsession();
 	if(s.llmid == "")
-		return "cannot create LLM session";
+		return sys->sprint("cannot create LLM session: %r");
 	s.frozen = 0;
 	s.pending = "";
 
@@ -2263,7 +2265,7 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0, chan[1] of int, -1, 0, 0);
+		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""), nil);
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):
 	# its calls are made through a view of the tool server numbered for
@@ -2610,9 +2612,8 @@ closesession(s: ref Session)
 MAXBRIEF: con 16*1024;
 
 # Through the client view only cancel and close, what one agent may do
-# to another it was given, and hops, what it says of the message it
-# writes next.  The rest is the operator's.
-CLIENTCTL: con "cancel close hops";
+# to another it was given.  The rest is the operator's.
+CLIENTCTL: con "cancel close";
 
 ctl(s: ref Session, line: string, fid: int, op: int): string
 {
@@ -2633,11 +2634,6 @@ ctl(s: ref Session, line: string, fid: int, op: int): string
 			return nil;
 		}
 		stopturn(s);
-	"hops" =>
-		(n, r) := str->toint(rest, 10);
-		if(r != "" || n < 1 || n > 1000000)
-			return "hops needs a positive integer";
-		s.sent = n;
 	"reset" =>
 		if(s.busy)
 			return "busy";
@@ -2869,6 +2865,13 @@ waiting(s: ref Session, from: int): int
 
 startturn(s: ref Session, from: int, data: string)
 {
+	if(from == Fagent) {
+		h: Hop;
+		(h, data) = hopline(data);
+		h.n = saw(s, h, 1);
+		if(h.n > s.sent.n)
+			s.sent = h;
+	}
 	if(len data > 0 && data[len data - 1] == '\n')
 		data = data[0:len data - 1];
 	if(strip(data) == "" && s.running)
@@ -2900,48 +2903,127 @@ startturn(s: ref Session, from: int, data: string)
 }
 
 # How far a turn is from a person's word: 0 begun by the user's message,
-# and one more than the sender's begun by another agent's (which says so
-# with "hops", in ctl; 1 if it does not) or by the harness's note.  Two
-# agents that answer a message with a message never stop, each turn
-# begun by the other's; the count goes with the messages, as a packet's
-# hops do, on whatever machines they are, and past the limit the user
-# sets (tools9p(8)'s "hops") the agent tool sends no more.
-nexthop(s: ref Session, q: list of (int, string), h: int): int
+# and one more than the sender's begun by another agent's or by the
+# harness's note.  Two agents that answer a message with a message never
+# stop, each turn begun by the other's; the count goes with the message, as
+# a packet's hops do, on whatever machines they are, and past the limit the
+# user sets (tools9p(8)'s "hops") the agent tool sends no more.
+#
+# That bounds how long a chain is and not how many there are: three agents
+# that each asked the other two had a tree 2^32 wide before them, and went
+# on until they were stopped.  So the count goes with the name of the word
+# it is counted from (a message sent from a turn the user began), and a
+# session's count for one name only grows: whatever way the messages come
+# round, it has so many turns that may send for each, and no more.
+Hop: adt {
+	n:	int;
+	word:	string;		# the name, "" if the sender gave none
+};
+
+# An agent's message begins with its count, "hops <n> <word>" on a line of
+# its own; 1, if it does not say.  In the message and nowhere else: written
+# to ctl before it, the count went to whichever message was taken next.
+hopline(t: string): (Hop, string)
 {
+	none := Hop(1, "");
+	if(len t < 6 || t[0:5] != "hops ")
+		return (none, t);
+	for(i := 5; i < len t && t[i] != '\n'; i++)
+		;
+	(nf, f) := sys->tokenize(t[5:i], " ");
+	if(nf != 2)
+		return (none, t);
+	(n, r) := str->toint(hd f, 10);
+	if(r != "" || n < 1 || n > 1000000 || !isword(hd tl f))
+		return (none, t);
+	if(i < len t)
+		i++;
+	return (Hop(n, hd tl f), t[i:]);
+}
+
+isword(w: string): int
+{
+	for(i := 0; i < len w; i++)
+		if(!(w[i] >= 'a' && w[i] <= 'z' || w[i] >= '0' && w[i] <= '9' || w[i] == '.'))
+			return 0;
+	return len w > 0 && len w <= 48;
+}
+
+newword(): string
+{
+	b := array[8] of byte;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->read(fd, b, len b) != len b)
+		return sys->sprint("%d.%d", sys->pctl(0, nil), sys->millisec());
+	w := "";
+	for(i := 0; i < len b; i++)
+		w += sys->sprint("%.2x", int b[i]);
+	return w;
+}
+
+# The session's count for a word, once a message with h has come: past the
+# last it had.  The words it keeps are the latest MAXWORDS.
+MAXWORDS: con 256;
+
+saw(s: ref Session, h: Hop, next: int): int
+{
+	if(h.word == "")
+		return h.n;
+	n := h.n;
+	rest: list of Hop;
+	k := 1;
+	for(l := s.words; l != nil; l = tl l)
+		if((hd l).word == h.word) {
+			if((hd l).n + next > n)
+				n = (hd l).n + next;
+		} else if(k++ < MAXWORDS)
+			rest = hd l :: rest;
+	s.words = nil;
+	for(; rest != nil; rest = tl rest)
+		s.words = hd rest :: s.words;
+	s.words = Hop(n, h.word) :: s.words;
+	return n;
+}
+
+# The count of a turn that takes messages q, h the least it can be.
+nexthop(s: ref Session, q: list of (int, string), h: Hop): Hop
+{
+	sent := s.sent;
+	s.sent = Hop(0, "");
 	for(; q != nil; q = tl q) {
-		n := 0;
+		n := h;
 		case (hd q).t0 {
 		Fuser =>
-			return 0;
+			return Hop(0, newword());
 		Fagent =>
-			n = s.sent;
-			if(n < 1)
-				n = 1;
-			s.sent = 0;
+			n = sent;
 		Fnote =>
-			n = s.hop + 1;
+			n = Hop(s.hop.n + 1, s.hop.word);
 		}
-		if(n > h)
+		if(n.n > h.n)
 			h = n;
 	}
+	if(h.word == "")
+		h.word = newword();
+	saw(s, h, 0);
 	return h;
 }
 
 # The tool server is told, for the agent tool of the session's calls.
-sethop(s: ref Session, h: int)
+sethop(s: ref Session, h: Hop)
 {
-	if(h == s.hop)
+	if(h.n == s.hop.n && h.word == s.hop.word)
 		return;
 	s.hop = h;
 	if(agentsc != nil)
-		agentsc <-= (s.view, "hop " + string h);
+		agentsc <-= (s.view, sys->sprint("hop %d %s", h.n, h.word));
 }
 
 # A turn for messages, in order: each shown under its head, all given to
 # the model as one message, each framed as from whom it is.
 beginturn(s: ref Session, q: list of (int, string))
 {
-	sethop(s, nexthop(s, q, 0));
+	sethop(s, nexthop(s, q, Hop(0, "")));
 	for(l := q; l != nil; l = tl l) {
 		(from, t) := hd l;
 		appendhead(s, fromname(from));

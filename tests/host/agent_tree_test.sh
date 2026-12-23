@@ -75,6 +75,7 @@ fn newagent { echo 'tools=read' > /mnt/toolctl/agents/new }
 fn procs { echo procs \`{ps | grep -i 'veltrosrv|tools9p' | wc -l} }
 
 echo '@@ files'
+p0=\`{ps | grep -i 'veltrosrv|tools9p' | wc -l}
 procs
 ls /mnt/toolctl/agents
 ls /mnt/toolctl/tree
@@ -171,6 +172,10 @@ for i in \`{cat /mnt/toolctl/agents/ctl | sed 's/ .*//'} { echo close \$i > /mnt
 sleep 1
 echo left \`{nagents}
 echo posts \`{ls '#s' | grep agent | wc -l}
+# a close is answered before the last of its processes has gone
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 {
+	if {! ~ \`{ps | grep -i 'veltrosrv|tools9p' | wc -l} \$p0} {sleep 1}
+}
 procs
 sh -c 'echo close 1 > /mnt/toolctl/agents/ctl'
 newagent

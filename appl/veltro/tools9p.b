@@ -2485,16 +2485,16 @@ LIMITS := array[] of {"agents", "children", "hops"};
 # How far each session's turn is from a person's word (veltrosrv's
 # nexthop, written to its view's agents/ctl), by the view's key: shown
 # in its limits, where the agent tool holds it to the limit "hops".
-hops: list of (int, int);
+hops: list of (int, int, string);
 
-sethop(session, n: int)
+sethop(session, n: int, word: string)
 {
-	rest: list of (int, int);
+	rest: list of (int, int, string);
 	for(l := hops; l != nil; l = tl l)
 		if((hd l).t0 != session)
 			rest = hd l :: rest;
-	if(n > 0)
-		rest = (session, n) :: rest;
+	if(word != "")
+		rest = (session, n, word) :: rest;
 	hops = rest;
 }
 
@@ -2502,7 +2502,7 @@ genhop(session: int): string
 {
 	for(l := hops; l != nil; l = tl l)
 		if((hd l).t0 == session)
-			return sys->sprint("hop %d\n", (hd l).t1);
+			return sys->sprint("hop %d %s\n", (hd l).t1, (hd l).t2);
 	return "hop 0\n";
 }
 
@@ -2858,9 +2858,17 @@ endagent(id, pid: int)
 {
 	if(pid <= 0)
 		return;
-	killtree(pid);
 	sys->remove("/tmp/veltro/.ns/manifest." + agentspec(id));
-	spawn removeshadowdir(agentshadows(id, pid));
+	spawn reapagent(pid, agentshadows(id, pid));
+}
+
+# In a proc of its own: a kill returns when the last of the processes has
+# gone, a quarter of a second for each agent of the tree, and twenty of
+# them closed held every session's requests for five seconds.
+reapagent(pid: int, shadows: string)
+{
+	killtree(pid);
+	removeshadowdir(shadows);
 }
 
 # The directory an agent's name space has at SHADOW_BASE, so that what
@@ -2890,6 +2898,7 @@ agentsstop(session, close: int)
 				spawn writenote(a.at + "/" + a.sess + "/ctl", "cancel");
 			notify = intlist_remove(notify, a.id);
 			answered = intlist_remove(answered, a.id);
+			late = intlist_remove(late, a.id);
 			continue;
 		}
 		if(a.session != session)
@@ -2897,6 +2906,7 @@ agentsstop(session, close: int)
 		# its answer is no news now: it would begin a turn
 		notify = intlist_remove(notify, a.id);
 		answered = intlist_remove(answered, a.id);
+		late = intlist_remove(late, a.id);
 		if(close)
 			endagent(a.id, agentdrop(a.id));
 		else
@@ -3962,13 +3972,13 @@ Serve:
 					if(hd w == "late")
 						late = id :: late;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-				} else if(nw == 2 && hd w == "hop" && limitnum(hd tl w) >= 0) {
-					sethop(sessionkey(c.path), limitnum(hd tl w));
+				} else if(nw == 3 && hd w == "hop" && len hd tl tl w <= 48 && limitnum(hd tl w) >= 0) {
+					sethop(sessionkey(c.path), limitnum(hd tl w), hd tl tl w);
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else if(nw == 1 && hd w == "cancel" || nw == 2 && hd w == "close" && hd tl w == "all") {
 					agentsstop(sessionkey(c.path), nw == 2);
 					if(nw == 2)
-						sethop(sessionkey(c.path), 0);
+						sethop(sessionkey(c.path), 0, "");
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					if(nw == 2)
 						postevent(srv, "agents");

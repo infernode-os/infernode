@@ -123,9 +123,7 @@ exec(args: string): string
 			tell = "notify";
 		if((err = writefile(AGENTS + "/ctl", tell + " " + id)) != nil)
 			return "error: " + err;
-		# (a harness of before hops refuses this, and takes the message)
-		writefile(sess + "/ctl", "hops " + string hop);
-		if((err = send(sess, text)) != nil)
+		if((err = send(sess, hop + text)) != nil)
 			return "error: " + err;
 		if(late)
 			return "sent to " + id + LATE;
@@ -239,30 +237,42 @@ session(id: string): (string, string)
 	return (dir + "/" + s, nil);
 }
 
-# How many agents' turns will have followed one another, each begun by
-# another's message, with this message's, since a person last wrote; or
+# The line a message begins with: how many agents' turns will have
+# followed one another, each begun by another's message, with this
+# message's, since a person last wrote, and the name of what they wrote; or
 # why it is not to be sent: there is a limit, for agents that answer
 # each other's messages with messages do not stop.
-nexthop(): (int, string)
+nexthop(): (string, string)
 {
 	hop := 0;
 	max := -1;
+	word := "";
 	(nil, lines) := sys->tokenize(readfile(AGENTS + "/limits"), "\n");
 	for(; lines != nil; lines = tl lines) {
 		(n, f) := sys->tokenize(hd lines, " ");
-		if(n != 2 || !isid(hd tl f))
+		if(n < 2 || !isid(hd tl f))
 			continue;
 		case hd f {
-		"hop" =>	hop = int hd tl f;
-		"hops" =>	max = int hd tl f;
+		"hop" =>
+			hop = int hd tl f;
+			if(n == 3)
+				word = hd tl tl f;
+		"hops" =>
+			max = int hd tl f;
 		}
 	}
+	# Each message of a turn the user began is counted for itself: one
+	# that asks the same agent a hundred things is no chain.
+	if(hop == 0 && word != "")
+		word += "." + string sys->pctl(0, nil);
 	hop++;
 	if(max >= 0 && hop > max)
-		return (0, sys->sprint("%d agents' turns have followed one another, each begun by " +
+		return (nil, sys->sprint("%d agents' turns have followed one another, each begun by " +
 			"another's message, with no word from the user (limit hops %d).  " +
 			"Say where the work stands, and end your turn.", max, max));
-	return (hop, nil);
+	if(word == "")
+		return ("", nil);
+	return (sys->sprint("hops %d %s\n", hop, word), nil);
 }
 
 send(sess, text: string): string
@@ -290,7 +300,7 @@ answer(id, sess: string): string
 	if(n < 0)
 		return sys->sprint("error: agent %s has gone, or the link to it has, before it answered: %r", id);
 	out := "";
-	for(want := big (64*1024);; want *= big 4) {
+	for(want := big Sys->ATOMICIO;; want *= big 8) {
 		start := end - want;
 		if(start < big 0)
 			start = big 0;

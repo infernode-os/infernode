@@ -162,9 +162,15 @@ the user sets:
   Neither machine sees the whole of it, so the count goes with the
   message, as an IP packet's does: a turn the user began is 0, one begun
   by an agent's message is one more than the sender's, and the `agent`
-  tool refuses to send past the limit and says why. A peer that lies
-  about its count is held by the sender's own: it can only shorten or
-  restart its half, and the user cancels or unlends it.
+  tool refuses to send past the limit and says why. That bounds how
+  long a chain is, not how many there are: three agents that each asked
+  the other two went on until they were stopped, the tree of their
+  messages 2^32 wide before the limit. So the count goes with a name for
+  the message of the user's turn it began from, and a session's count for
+  one name only grows: whatever way messages come round, it has `hops`
+  turns that may send for each. The three stop after 225 turns; no
+  machine knows of more than its own. A peer that lies about its count
+  can only restart its half, and the user cancels or unlends it.
 
 Agents that can reach each other can also wait for each other, in a
 circle no one machine sees. So `agent ask` does not wait for a lent agent

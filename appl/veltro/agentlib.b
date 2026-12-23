@@ -177,7 +177,9 @@ createsession(): string
 	buf := array[64] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n <= 0) {
-		sys->fprint(stderr(), "agentlib: read /mnt/llm/new returned %d: %r\n", n);
+		why := sys->sprint("%r");
+		sys->fprint(stderr(), "agentlib: read /mnt/llm/new returned %d: %s\n", n, why);
+		sys->werrstr(why);	# for the caller to say
 		return "";
 	}
 	# Trim newline if present

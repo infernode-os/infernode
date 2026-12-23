@@ -16,8 +16,13 @@
 #             400 messages in 30 s, each request longer than the last)
 #   deadlock  the same with "ask", which waits for the answer: neither is
 #             left waiting for the other (both were, until cancelled)
+#   mesh      three agents each lent the other two, that ask both at each
+#             message, stop of themselves with the limit at 6 (a count of
+#             hops alone let them go on: 2^32 turns before the limit)
 #   tree      four agents that each make four, all alive, each answering
-#             with the count of those below it
+#             with the count of those below it; closed, the write is
+#             answered at once (the tool server and the harness did
+#             nothing else for a quarter of a second an agent)
 #   sessions  sixteen sessions of one harness at once each finish, with
 #             results of their own (the harness waited for itself once a
 #             few turns were running, and every session stopped for good)
@@ -51,12 +56,13 @@ run pingpong pingpong secs=60
 run badlink badlink what=flip,cut,kill
 wait
 run deadlock pingpong secs=60 how=ask
+run mesh mesh n=3 how=ask hops=6 secs=90
 run tree tree shapes=2x4
 run sessions sessions n=16 steps=2 secs=150
 run churn churn rounds=2 per=8
 wait
 bad=0
-for n in fidelity pingpong badlink deadlock tree sessions churn; do
+for n in fidelity pingpong badlink deadlock mesh tree sessions churn; do
 	if [ "$(cat "$W/$n.rc")" = 0 ]; then
 		echo "PASS: $n"
 	else

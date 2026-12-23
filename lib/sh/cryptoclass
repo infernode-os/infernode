@@ -1,9 +1,11 @@
 # One process's crypto state, for security-check's CRYPTO-PROCS: awk
 # over the checking shell's own ns, then the process's status, then its
-# ns; exc is the exceptions listed in /lib/sh/core, with a blank either
+# ns, then /lib/sh/core (read to its first line only: reaching it says
+# the files before it were read, an ns that lists nothing among them);
+# exc is the exceptions listed in /lib/sh/core, with a blank either
 # side.  Prints "core", "exception" or "own", or "bad" and why; prints
-# nothing if it did not read all three files (security-check fails the
-# process then).
+# nothing if it did not read the status or did not reach the end
+# (security-check fails the process then).
 #
 # A process is in the core with nothing bound or mounted on
 # /dis/lib/crypt or beneath it.  It is an exception with the legacy
@@ -93,7 +95,11 @@ file == 1 {
 		need[line()] = 1
 	next
 }
-file == 2 {
+FILENAME == "/lib/sh/core" {
+	reached = 1
+	next
+}
+file > 1 && pid == "" && FILENAME ~ /\/status$/ {
 	pid = $1
 	m = tolower($NF)
 	sub(/\[.*/, "", m)
@@ -150,7 +156,7 @@ $1 == "bind" {
 		extra = extra "; " line()
 }
 END {
-	if (file != 3)
+	if (!reached || pid == "")
 		exit
 	for (l in need)
 		if (!(l in seen))

@@ -89,7 +89,7 @@ if {~ $root '' && ftest -f /lib/sh/core} {
 	nunk=()
 	for d in /prog/* {
 		if {ftest -f $d/ns} {
-			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass /prog/^${pid}^/ns $d/status $d/ns >[2] /dev/null}
+			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass /prog/^${pid}^/ns $d/status $d/ns /lib/sh/core >[2] /dev/null}
 			c=none
 			if {! ~ $#r 0} { c=${hd $r} }
 			if {~ $c core} { ncore=($ncore x) }

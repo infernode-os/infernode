@@ -128,6 +128,7 @@ TARG=\
 	limbo_tool_test.dis\
 	tools_truth_test.dis\
 	goroutine_leak_test.dis\
+	hangup_reuse_test.dis\
 	hello_test.dis\
 	appfs_fake.dis\
 	intsem_test.dis\

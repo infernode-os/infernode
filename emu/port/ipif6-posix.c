@@ -15,6 +15,7 @@
 #include	<arpa/inet.h>
 #include	<netdb.h>
 #include	<sys/ioctl.h>
+#include	<fcntl.h>
 #include	<errno.h>
 #include	<signal.h>
 #include	<pthread.h>
@@ -586,6 +587,49 @@ so_hangup(int fd, int nolinger)
 	r = close(fd);
 	osleave();
 	return r;
+}
+
+/*
+ * Hang up a socket that other calls may be using, or be about to: they
+ * are told as they would be if it were closed, but its number is kept
+ * from every other socket until it is closed with so_close.  Returns 1
+ * then, or 0 if the number could not be kept and the socket is closed.
+ *
+ * A dead socket (the other end of its pair closed) takes the place of
+ * this one under its number: a call that arrives late reads the end of
+ * file there, and does not wait.
+ */
+int
+so_hangheld(int fd)
+{
+	static Lock l;
+	static int dead = -1;
+	static struct linger lg = {1, 0};
+	int sv[2], r;
+
+	lock(&l);
+	if(dead < 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0){
+		close(sv[1]);
+		fcntl(sv[0], F_SETFD, FD_CLOEXEC);
+		dead = sv[0];
+	}
+	unlock(&l);
+	if(dead < 0){
+		so_hangup(fd, 1);
+		return 0;
+	}
+	osenter();
+	setsockopt(fd, SOL_SOCKET, SO_LINGER, (char*)&lg, sizeof(lg));
+	shutdown(fd, 2);
+	do
+		r = dup2(dead, fd);
+	while(r < 0 && errno == EINTR);
+	osleave();
+	if(r < 0){
+		close(fd);
+		return 0;
+	}
+	return 1;
 }
 
 void

@@ -1,0 +1,225 @@
+implement HangupReuseTest;
+
+#
+# A tcp conversation hung up while another process is about to read,
+# write or listen on it.  The host gives a closed socket's number to the
+# next one made: a call that had taken the number just before the hangup
+# then waited on, or read from, somebody else's.
+#
+
+include "sys.m";
+	sys: Sys;
+
+include "draw.m";
+
+include "testing.m";
+	testing: Testing;
+	T: import testing;
+
+HangupReuseTest: module
+{
+	init: fn(nil: ref Draw->Context, args: list of string);
+};
+
+SRCFILE: con "/tests/hangup_reuse_test.b";
+Ms: con 4000;		# each case goes on so long
+Wait: con 8000;		# and nothing in it takes this long
+
+passed := 0;
+failed := 0;
+skipped := 0;
+
+run(name: string, testfn: ref fn(t: ref T))
+{
+	t := testing->newTsrc(name, SRCFILE);
+	{
+		testfn(t);
+	} exception {
+	"fail:fatal" =>
+		;
+	"fail:skip" =>
+		;
+	* =>
+		t.failed = 1;
+	}
+
+	if(testing->done(t))
+		passed++;
+	else if(t.skipped)
+		skipped++;
+	else
+		failed++;
+}
+
+timer(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	c <-= -1;
+}
+
+announce(t: ref T): (Sys->Connection, string)
+{
+	(ok, c) := sys->announce("tcp!127.0.0.1!0");
+	if(ok < 0)
+		t.skip(sys->sprint("no loopback tcp: %r"));
+	fd := sys->open(c.dir + "/local", Sys->OREAD);
+	buf := array[64] of byte;
+	n := sys->read(fd, buf, len buf);
+	(nil, f) := sys->tokenize(string buf[0:n], "!\n");
+	return (c, hd tl f);
+}
+
+# ---- a listener whose announcement is hung up is told, whenever it is
+
+listenproc(c: Sys->Connection, go, done: chan of int)
+{
+	<-go;
+	(ok, nil) := sys->listen(c);
+	done <-= ok;
+}
+
+testListen(t: ref T)
+{
+	end := sys->millisec() + Ms;
+	for(n := 0; sys->millisec() - end < 0; n++){
+		(c, port) := announce(t);
+		go := chan of int;
+		done := chan[1] of int;
+		spawn listenproc(c, go, done);
+		go <-= 1;
+		for(i := n%8; i > 0; i--)
+			sys->sleep(0);
+		sys->fprint(c.cfd, "hangup");
+		(nil, nil) = sys->dial("tcp!127.0.0.1!" + port, nil);
+		tm := chan[1] of int;
+		spawn timer(tm, Wait);
+		alt{
+		ok := <-done =>
+			if(ok != -1)
+				t.fatal(sys->sprint("round %d: a call was taken after the hangup", n));
+		<-tm =>
+			t.fatal(sys->sprint("round %d: the listener was not told of the hangup", n));
+		}
+	}
+	t.log(sys->sprint("%d rounds", n));
+}
+
+# ---- a reader of one connection never has what was sent on another
+
+# every connection made to it is sent its own peer's port, for ever
+echoer(c: Sys->Connection)
+{
+	for(;;){
+		(ok, nc) := sys->listen(c);
+		if(ok < 0)
+			return;
+		spawn sayer(nc);
+		nc.cfd = nc.dfd = nil;
+	}
+}
+
+sayer(nc: Sys->Connection)
+{
+	fd := sys->open(nc.dir + "/data", Sys->ORDWR);
+	if(fd == nil)
+		return;
+	b := array of byte readfile(nc.dir + "/remote");
+	sys->write(fd, b, len b);
+	nc.cfd = nil;
+	sys->read(fd, b, len b);	# until it is hung up
+}
+
+readfile(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[128] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}
+
+reader(fd: ref Sys->FD, me: string, bad: chan of string, done: chan of int)
+{
+	buf := array[128] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		if((s := string buf[0:n]) != me)
+			bad <-= s[0:len s - 1];
+	done <-= 1;
+}
+
+hanger(port: string, id: int, end: int, bad: chan of string, fin: chan of string)
+{
+	for(n := 0; sys->millisec() - end < 0; n++){
+		(ok, c) := sys->dial("tcp!127.0.0.1!" + port, nil);
+		if(ok < 0){
+			sys->sleep(1);
+			continue;
+		}
+		me := readfile(c.dir + "/local");
+		done := chan[4] of int;
+		for(i := 0; i < 3; i++)
+			spawn reader(c.dfd, me, bad, done);
+		for(i = (n+id)%8; i > 0; i--)
+			sys->sleep(0);
+		sys->fprint(c.cfd, "hangup");
+		c.dfd = c.cfd = nil;
+		tm := chan[1] of int;
+		spawn timer(tm, Wait);
+		for(i = 0; i < 3; i++)
+			alt{
+			<-done =>
+				;
+			<-tm =>
+				fin <-= sys->sprint("round %d: a reader was not told of the hangup", n);
+				return;
+			}
+	}
+	fin <-= nil;
+}
+
+testRead(t: ref T)
+{
+	(c, port) := announce(t);
+	spawn echoer(c);
+	bad := chan[16] of string;
+	fin := chan of string;
+	end := sys->millisec() + Ms;
+	N: con 6;
+	for(i := 0; i < N; i++)
+		spawn hanger(port, i, end, bad, fin);
+	for(left := N; left > 0; )
+		alt{
+		s := <-bad =>
+			t.error("a reader was given another connection's data: " + s);
+		s := <-fin =>
+			if(s != nil)
+				t.error(s);
+			left--;
+		}
+	sys->fprint(c.cfd, "hangup");
+}
+
+init(nil: ref Draw->Context, args: list of string)
+{
+	sys = load Sys Sys->PATH;
+	testing = load Testing Testing->PATH;
+	if(testing == nil){
+		sys->fprint(sys->fildes(2), "cannot load testing module: %r\n");
+		raise "fail:cannot load testing";
+	}
+	testing->init();
+	testing->own();
+	for(a := args; a != nil; a = tl a)
+		if(hd a == "-v")
+			testing->verbose(1);
+
+	run("Listen", testListen);
+	run("Read", testRead);
+	testing->reap();
+
+	if(testing->summary(passed, failed, skipped) > 0)
+		raise "fail:tests failed";
+}

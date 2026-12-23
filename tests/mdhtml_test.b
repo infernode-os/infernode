@@ -103,6 +103,12 @@ testSafe(t: ref T)
 		if(got != want)
 			t.error(sys->sprint("case %d:\n--- markdown\n%s\n--- want\n%s--- got\n%s", i, md, want, got));
 	}
+	# a NUL cut a heading's HTML short: "<h1><em></h1>"
+	nul := "# _x.y_ z\n\n_a_\n====\n";
+	nul[4] = 0;
+	want := "<h1><em>x\uFFFDy</em> z</h1>\n<h1><em>a</em></h1>\n";
+	t.assertseq(mdhtml->htmlsafe(nul), want, "a NUL in a heading, by htmlsafe");
+	t.assertseq(mdhtml->html(nul), want, "and by html");
 	# and html still passes its author's HTML and links through
 	t.assertseq(mdhtml->html("<b>x</b> [a](javascript:f())"), "<p><b>x</b> <a href=\"javascript:f()\">a</a></p>\n", "html is as it was");
 	# whatever is written, nothing of it is a tag or an attribute

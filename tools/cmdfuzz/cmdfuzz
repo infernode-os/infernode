@@ -21,6 +21,12 @@
 #	files.py	mv, rm: the tree one leaves is the one a model has
 #	shell.py	sh's own language, quoting, expr, test, sh-string
 #	hostile.py	damaged input for the readers: nothing dies or hangs
+#	parsers.py	the libraries that read a stranger's bytes, through
+#		tests/parseprobe.b
+#	images.py	the image decoders, through tests/imgprobe.b
+#	fonts.py	Brotli and the font readers, through tests/fontprobe.b
+#	docs.py		Markdown, Mermaid, manual pages and PDF, through
+#		tests/docprobe.b
 #
 # A case fails when
 #
@@ -87,10 +93,10 @@ import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
 import shell  # noqa: E402,F401
 import hostile  # noqa: E402,F401
-try:
-	import parsers  # noqa: E402,F401
-except ImportError:
-	pass
+import parsers  # noqa: E402,F401
+import images  # noqa: E402,F401
+import fonts  # noqa: E402,F401
+import docs  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints

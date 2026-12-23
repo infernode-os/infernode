@@ -1,0 +1,3 @@
+# a device's directory, not one named for it here
+run	"mkdir -p '#s/x'; ls; mkdir; echo $status"
+out	"in\n\n"

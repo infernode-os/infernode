@@ -1,0 +1,3 @@
+# a time that is none was 1970
+run	"load std; if {touch -t abc f} {echo yes} {echo no}; if {touch -t 86400 f} {echo yes} {echo no}; ls"
+out	"no\nyes\nf\nin\n"

@@ -83,6 +83,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |

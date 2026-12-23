@@ -71,6 +71,7 @@ TARG=\
 	cowfs_test.dis\
 	cowfs_control_test.dis\
 	cut_test.dis\
+	daytime_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\

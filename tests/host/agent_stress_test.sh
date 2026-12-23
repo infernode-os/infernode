@@ -17,8 +17,9 @@
 #   deadlock  the same with "ask", which waits for the answer: neither is
 #             left waiting for the other (both were, until cancelled)
 #   mesh      three agents each lent the other two, that ask both at each
-#             message, stop of themselves with the limit at 6 (a count of
-#             hops alone let them go on: 2^32 turns before the limit)
+#             message, stop of themselves, with the limit at 9 in some
+#             forty turns (a count of hops alone let them go on, 2^32
+#             turns before the limit; so did one kept by each session)
 #   tree      four agents that each make four, all alive, each answering
 #             with the count of those below it; closed, the write is
 #             answered at once (the tool server and the harness did
@@ -61,7 +62,7 @@ run pingpong pingpong secs=60
 run badlink badlink what=flip,cut,kill
 wait
 run deadlock pingpong secs=60 how=ask
-run mesh mesh n=3 how=ask hops=6 secs=90
+run mesh mesh n=3 how=ask hops=9 secs=90
 run tree tree shapes=2x4
 run sessions sessions n=16 steps=2 secs=150
 run churn churn rounds=2 per=8 llm=8

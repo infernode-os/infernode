@@ -321,7 +321,7 @@ What broke, 2026-12-23 (4 cores, `emu -c1`), and what was done:
 |---|---|---|
 | sessions of one harness at once | 5: every session stopped for good (the serving process sent itself an event) | 128 finish in 13 s; the 129th was dropped with no reason: it is told of llmsrv's limit, now `-n` |
 | two agents that answer messages with messages | never ended (528 in 40 s, each request longer) | the live limit `hops`, 32 turns |
-| three machines that each *ask* both the others | never ended: `hops` bounds a chain's length, and the tree was 2^32 wide before it | 225 turns: a session's count for one word of the user's only grows |
+| three machines that each *ask* both the others | never ended: `hops` bounds a chain's length, and the tree was 2^32 wide before it | 127 turns, five machines 501: a harness's count for one word of the user's only grows |
 | three, four, six machines that each *write* to all the others | bounded: 183, 316, 589 turns (a session takes one waiting message) | the same |
 | two agents that ask and wait | the third message: each waited for the other | a lent agent in a turn is not waited for |
 | a message's size | 32K began a turn with the first 32K; an answer lost blank lines, and a character at each 8K | whole to 130000 bytes |

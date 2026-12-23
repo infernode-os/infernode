@@ -683,6 +683,11 @@ def mesh(o, out):
                 break
             last = turns[0]
         say("refused:", refused)
+        # The user's turn sends n - 1 messages, and for each a machine has
+        # so many turns that may send: twice that is more than it can take.
+        if limits and turns[0] > 2 * (n - 1) * n * limits["hops"]:
+            say("%d turns: the messages spread" % turns[0])
+            bad = 1
         if bad:
             t = time.time()
             ms[0].cmd("echo cancel > /mnt/veltro/%s/ctl" % s, 60)
@@ -800,7 +805,7 @@ def churn(o, out):
 @experiment
 def sessions(o, out):
     """N sessions of one harness at once, each making STEPS tool calls
-    whose results are its own."""
+    whose results are its own.  llm=N: a model service of N sessions."""
     steps = int(o.get("steps", 20))
     wrong = []
     bad = 0
@@ -816,7 +821,7 @@ def sessions(o, out):
     try:
         m = Machine(rig, "many", heap="1024m")
         m.start()
-        m.stack()
+        m.stack(llmargs="-n %d" % int(o.get("llm", 128)))
         for n in [int(x) for x in o.get("n", "1,4,16,64,128,256").split(",")]:
             ids = []
             for i in range(n):

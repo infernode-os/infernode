@@ -169,9 +169,10 @@ the user sets:
   long a chain is, not how many there are: three agents that each asked
   the other two went on until they were stopped, the tree of their
   messages 2^32 wide before the limit. So the count goes with a name for
-  the message of the user's turn it began from, and a session's count for
-  one name only grows: whatever way messages come round, it has `hops`
-  turns that may send for each. The three stop after 225 turns; no
+  the message of the user's turn it began from, and a harness's count
+  for one name only grows: whatever way messages come round, it has `hops`
+  turns that may send for each (not a session's: a message to a lent agent
+  may open a session there, and each would begin from nothing). The three stop after 127 turns, five after 501; no
   machine knows of more than its own. A peer that lies about its count
   can only restart its half, and the user cancels or unlends it.
 

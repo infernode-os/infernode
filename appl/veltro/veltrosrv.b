@@ -256,7 +256,6 @@ Session: adt {
 	view:		int;		# its view of the tool server (/tool/.s/N), or -1
 	hop:		Hop;		# this turn's place in a chain of agents' turns (nexthop)
 	sent:		Hop;		# the greatest count of the agents' messages no turn has taken
-	words:		list of Hop;	# the last count of each word heard of, latest first
 };
 
 sessions: list of ref Session;
@@ -2265,7 +2264,7 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""), nil);
+		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""));
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):
 	# its calls are made through a view of the tool server numbered for
@@ -2884,7 +2883,7 @@ startturn(s: ref Session, from: int, data: string)
 	if(from == Fagent) {
 		h: Hop;
 		(h, data) = hopline(data);
-		h.n = saw(s, h, 1);
+		h.n = saw(h, 1);
 		if(h.n > s.sent.n)
 			s.sent = h;
 	}
@@ -2929,8 +2928,10 @@ startturn(s: ref Session, from: int, data: string)
 # that each asked the other two had a tree 2^32 wide before them, and went
 # on until they were stopped.  So the count goes with the name of the word
 # it is counted from (a message sent from a turn the user began), and a
-# session's count for one name only grows: whatever way the messages come
-# round, it has so many turns that may send for each, and no more.
+# harness's count for one name only grows: whatever way the messages come
+# round, it has so many turns that may send for each, and no more.  The
+# count is this harness's and not a session's: a message to a lent agent
+# may open a session there, which would begin from nothing.
 Hop: adt {
 	n:	int;
 	word:	string;		# the name, "" if the sender gave none
@@ -2977,27 +2978,28 @@ newword(): string
 	return w;
 }
 
-# The session's count for a word, once a message with h has come: past the
-# last it had.  The words it keeps are the latest MAXWORDS.
-MAXWORDS: con 256;
+# This harness's count for a word, once a message with h has come: past
+# the last it had.  The words it keeps are the latest MAXWORDS.
+MAXWORDS: con 1000;
+words: list of Hop;
 
-saw(s: ref Session, h: Hop, next: int): int
+saw(h: Hop, next: int): int
 {
 	if(h.word == "")
 		return h.n;
 	n := h.n;
 	rest: list of Hop;
 	k := 1;
-	for(l := s.words; l != nil; l = tl l)
+	for(l := words; l != nil; l = tl l)
 		if((hd l).word == h.word) {
 			if((hd l).n + next > n)
 				n = (hd l).n + next;
 		} else if(k++ < MAXWORDS)
 			rest = hd l :: rest;
-	s.words = nil;
+	words = nil;
 	for(; rest != nil; rest = tl rest)
-		s.words = hd rest :: s.words;
-	s.words = Hop(n, h.word) :: s.words;
+		words = hd rest :: words;
+	words = Hop(n, h.word) :: words;
 	return n;
 }
 
@@ -3021,7 +3023,7 @@ nexthop(s: ref Session, q: list of (int, string), h: Hop): Hop
 	}
 	if(h.word == "")
 		h.word = newword();
-	saw(s, h, 0);
+	saw(h, 0);
 	return h;
 }
 

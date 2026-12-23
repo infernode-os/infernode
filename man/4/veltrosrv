@@ -96,7 +96,7 @@ through the client view are another agent's, and may begin with a line
 which is taken off them: how many agents' turns, each begun by another's
 message, this one makes since a person last wrote, and a name for what
 they wrote (letters and digits; 1 and none if not said).
-A session's count for one name only grows, so messages that go round
+This server's count for one name only grows, so messages that go round
 among agents end however many ways there are round
 .RB ( hops
 in

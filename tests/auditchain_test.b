@@ -110,6 +110,8 @@ testDeletionDetected(t: ref T)
 
 testHexFormat(t: ref T)
 {
+	# from Python: hashlib.sha384(b"infernode-audit-v2")
+	t.assertseq(ac->hex(ac->genesis()), "55203df4a727367a91f38807594847bb12d759556e561edd9484f82031589ec0622548fec04d9978314d115dd36f42c7", "the genesis is SHA-384 of its tag");
 	h := ac->hex(ac->genesis());
 	t.asserteq(len h, 2 * Auditchain->HASHLEN, "hex is 2 chars per byte");
 }

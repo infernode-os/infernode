@@ -8,7 +8,7 @@ implement Auditfs;
 #   log     (w)  write "source event msg"; the server seals it into a
 #                record: it assigns the sequence number and timestamp
 #                (so a writer cannot forge order or backdate) and
-#                extends the SHA-256 hash chain (module/auditchain.m).
+#                extends the SHA-384 hash chain (module/auditchain.m).
 #                The event "checkpoint" is reserved to the server.
 #   chain   (r)  the sealed records, oldest first (streamed by offset).
 #   head    (r)  "<tiphash> <seq>" — the anchor to publish/ship off-host.
@@ -49,6 +49,10 @@ implement Auditfs;
 # file as it was found), verify goes on saying where the break is, and no
 # checkpoint is signed over it.  Set such a file aside and start another
 # to have signed roots again.
+#
+# A log begun when the chain was SHA-256 verifies as it is and goes on
+# in SHA-384 from its next record (auditchain(2)'s two forms); nothing is
+# rewritten.
 #
 # Checkpoint signing (AU-10) is performed by factotum, which holds the
 # signer key — auditfs never sees the private key (see
@@ -200,7 +204,7 @@ init(nil: ref Draw->Context, args: list of string)
 	rst := "ok";
 	if(knownbreaks != nil)
 		rst = sys->sprint("broken@%d", hd knownbreaks);
-	err := appendrec("auditfs", "start", sys->sprint("host=%s replay=%s", ac->value(hostname()), rst));
+	err := appendrec(daytime->now(), "auditfs", "start", sys->sprint("host=%s replay=%s", ac->value(hostname()), rst));
 	if(err != nil)
 		fail(err);
 
@@ -425,7 +429,7 @@ writelog(s: string): string
 	if(event == "checkpoint")
 		return "auditfs: event 'checkpoint' is reserved";
 	msg := join(toks);
-	err := appendrec(source, event, msg);
+	err := appendrec(daytime->now(), source, event, msg);
 	if(err != nil)
 		return err;
 	# Cadence, count half: force a signed root at least every
@@ -458,13 +462,14 @@ docheckpoint(): string
 	# not so of a history that does not verify.
 	if(knownbreaks != nil)
 		return sys->sprint("auditfs: chain broken at seq %d: no checkpoint is signed over it", hd knownbreaks);
-	content := sys->sprint("audit-checkpoint %s %d", ac->hex(tiphash), seq);
-	cert := factotumsign(array of byte content);
+	head := ac->hex(tiphash);
+	t := daytime->now();	# signed too: it is the record's
+	cert := factotumsign(array of byte ac->checkpoint(nil, head, string seq, t));
 	if(cert == nil)
 		return "auditfs: no signer key in factotum (run /lib/sh/audit-setup)";
 	msg := sys->sprint("head=%s seq=%d sig=%s",
-		ac->hex(tiphash), seq, ac->hex(cert));
-	err := appendrec("-", "checkpoint", msg);
+		head, seq, ac->hex(cert));
+	err := appendrec(t, "-", "checkpoint", msg);
 	if(err == nil) {
 		lastcheck = seq;
 		lastattempt = seq;
@@ -533,11 +538,12 @@ concat(a, b: array of byte): array of byte
 	return r;
 }
 
-# appendrec seals one record: server-assigned seq + time, chain extend,
+# appendrec seals one record: server-assigned seq, the time it is given,
+# chain extend,
 # durable append. The serveloop is single-threaded, so seq/tiphash need
 # no lock.  This is the one place a record is made: the fields are put
 # in their canonical text here, before they are hashed.
-appendrec(source, event, msg: string): string
+appendrec(t: int, source, event, msg: string): string
 {
 	source = ac->token(source);
 	event = ac->token(event);
@@ -545,7 +551,6 @@ appendrec(source, event, msg: string): string
 	if(seq >= MAXSEQ)
 		return "auditfs: sequence numbers used up";
 	newseq := seq + 1;
-	t := daytime->now();
 	canon := ac->canon(newseq, t, source, event, msg);
 	newhash := ac->extend(tiphash, array of byte canon);
 	line := ac->record(newseq, t, source, event, ac->hex(newhash), msg) + "\n";
@@ -593,7 +598,7 @@ resync()
 # number, and changes nothing else.
 replay(data: string): (array of byte, int, list of int)
 {
-	prev := ac->genesis();
+	prev: array of byte;
 	last := 0;
 	breaks: list of int;
 	(nil, lines) := sys->tokenize(data, "\n");
@@ -603,8 +608,8 @@ replay(data: string): (array of byte, int, list of int)
 			breaks = last + 1 :: breaks;
 			continue;
 		}
-		h := ac->extend(prev, array of byte ac->canon(seqf, tf, source, event, msg));
-		if(ac->hex(h) != hashf || seqf != last + 1)
+		(nil, h) := ac->follow(prev, hashf, array of byte ac->canon(seqf, tf, source, event, msg));
+		if(h == nil || ac->hex(h) != hashf || seqf != last + 1)
 			breaks = seqf :: breaks;
 		prev = ac->unhex(hashf);
 		if(seqf > last)
@@ -613,6 +618,8 @@ replay(data: string): (array of byte, int, list of int)
 	r: list of int;
 	for(; breaks != nil; breaks = tl breaks)
 		r = hd breaks :: r;
+	if(prev == nil)
+		prev = ac->genesis();
 	return (prev, last, r);
 }
 

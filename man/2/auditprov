@@ -39,11 +39,12 @@ or
 .BR get ).
 .I Sha256
 is the SHA-256 digest of the raw payload.
-The score is only a locator; the SHA-256 is the integrity pin, and it
-is sealed under the SHA-256 hash chain of
+The SHA-256 is the integrity pin, and it
+is sealed under the hash chain of
 .IR auditfs (4),
-so venti's SHA-1 addressing cannot be used to equivocate a payload
-after the fact.
+so the store cannot equivocate a payload after the fact.
+(Venti's scores are SHA-384 too, and its client checks every block it
+reads; the SHA-256 pin predates that and is kept.)
 .PP
 .B Init
 loads the underlying modules and must be called first.

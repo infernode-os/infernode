@@ -142,6 +142,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Something done later, or again | A loop with sleep(1) in a process of its own ("Scheduling future work") |
 | State that survives an update | Anywhere under `/usr`; history by snapd(8) |
 | Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
+| A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`) |
 | A disk file system | gefs(4), kfs(4) |
 | A key used without being held | factotum(4), factotum(2) |
 | Secrets at rest | secstore(1), secstored(8), keyfs(4) |

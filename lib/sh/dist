@@ -1,0 +1,278 @@
+#!/dis/sh
+#
+# dist: a machine's own copies of the system tree, and releases put into
+# them (dist(8), docs/UPDATES.md).  /lib/sh/distboot runs it:
+#
+#	sh /lib/sh/dist dir start | done | status | install tree release [time]
+#	sh /lib/sh/dist dir lock | hold | older [time]
+#
+# dir holds two copies, a and b, each: dis, the tree; list, its files'
+# SHA-384 hashes; release, its name; date, when it was signed; ok, made when it has finished a boot;
+# try1 to try3, made as boots of it begin.  A copy is used only if dis is
+# exactly its list, and the list goes first and comes last when a copy is
+# changed: cut short anywhere, it is no copy, and the other is booted.
+#
+# A shell script on fs(1), sha1sum(1), sort(1), comm(1), cp(1) and mv(1).
+# In this shell a backquoted or redirected {} has arguments of its own: $1
+# is empty in one, so what it needs is put in a variable first.  Nor is there
+# a <{} here: a board has no /fd, which it needs.
+#
+load std
+if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time] | lock | hold | older [time]' >[1=2]; raise fail:usage}
+distdir=$1; op=$2; tree=$3; release=$4; time=$5
+run /lib/sh/core names	# corepieces: a release without one of them is not used
+
+# In dir, in a name space of its own, by relative names: attached afresh
+# (dir is named from its device), so nothing bound over /dis covers what is
+# there.
+pctl forkns
+if {! cd $distdir} {raise fail:dir}
+
+subfn read1 {f_=$1; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=unnamed}}
+fn has {ftest -e $1}
+fn drop {for f in $* {if {has $f} {rm $f}}}
+fn say {echo dist: $* >[1=2]}
+# The files of a tree, hash and name (a tree that cannot be read has a line
+# saying so, and the last line shows the list was not cut short, by a full disk
+# say: a list without it would have good files removed).
+fn sums {
+	t=$1
+	{
+		pctl forkns
+		if {! cd $t || ! fs exec -n 5000 @{load std; if {! sha1sum -2 384 $file} {echo unreadable}} {select {not {mode +d}} {entries {walk .}}}} {echo unreadable}
+	} | sort
+	echo whole
+}
+# Its directories, those with nothing in them too: the core's proto is one, and
+# what is bound on it has to find it there.  Not in the list: one a later release
+# has not is left, as programs may have something bound over it.
+fn dirsof {
+	t=$1
+	{
+		pctl forkns
+		if {cd $t} {fs print {select {mode +d} {walk .}}}
+	} | sort
+}
+# When this application was built, from the version its emulator was given: the
+# start of that day, in seconds, or 0 for one built with no date.
+subfn built {
+	result=`{sed 's/.* build ([0-9]*)-.*/\1/' /dev/sysctl | awk '
+		/^[0-9]+$/ && length($0) == 8 {
+			y = substr($0, 1, 4); m = substr($0, 5, 2) - 3; d = substr($0, 7, 2)
+			if(m < 0) {m += 12; y--}
+			t = 86400*(365*y + int(y/4) - int(y/100) + int(y/400) + int((153*m + 2)/5) + d - 719469)
+		}
+		END {printf "%d\n", t}'}
+}
+# What was signed at $1 is older than the application.  The newest runs: a
+# copy, or a release offered, that is older gives way to the tree shipped.
+fn older {when=$1; b=${built}; ~ `{echo $when $b | awk '{print ($1 < $2)}'} 1}
+subfn dateof {f_=$1/date; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=0}}
+# $1 is the list of a tree read whole
+fn listed {grep -s '^whole$' $1 && ! grep -s '^unreadable$' $1}
+fn names {sed -e '/^whole$/d' -e 's/^[^	]*	//' $* | sort}
+# copy $1 is its list
+fn good {
+	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
+		sums $1/dis > now
+		if {cmp -s now $1/list} {status ''} {
+			k=$1; x=`{comm -3 now $k/list | sed 's,.*	./,,' | sed 1q}
+			say release ${read1 $1/release}^: $"x is not as in the release: not booted
+			status bad
+		}
+	}
+}
+# Make copy $1 the tree $2, release $3, signed at $4.  Programs may run from it, those of
+# another emulator too: where a file can be replaced under them, each is made
+# beside the old one, and all are there before the first moves.
+fn put {
+	c=$1
+	mkdir -p $c/dis
+	sums $2 > new
+	if {! listed new || ~ `{wc -l < new} 1} {say release $3: its tree cannot be read; raise fail:unreadable}
+	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
+	sums $c/dis > old
+	names old > oldnames
+	changed=`{comm -23 new old | names}
+	gone=`{names new | comm -13 - oldnames}
+	t2=$2
+	dirsof $c/dis > olddirs
+	dirs=`{dirsof $t2 | comm -23 - olddirs}
+	for f in $dirs {mkdir -p $c/dis/$f}
+	if {replaces} {
+		for f in $changed {
+			if {! cp $2/$f $c/dis/$f.new} {
+				for f in $changed {drop $c/dis/$f.new}
+				say release $3: not installed
+				raise fail:copy
+			}
+		}
+		for f in $changed {mv $c/dis/$f.new $c/dis/$f}
+	} {
+		for f in $changed {cp $2/$f $c/dis/$f}
+	}
+	for f in $gone {rm $c/dis/$f}
+	echo $3 > $c/release
+	echo $4 > $c/date
+	cp new $c/list
+	good $1
+}
+# a release goes under running programs only where a bind is of a name: the
+# host's own files, and not Windows's, where an open file cannot be removed
+fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
+fn other {if {~ $1 a} {echo b} {echo a}}
+
+fn start {
+	echo none > run
+	r=()
+	for c in a b {
+		if {has $c/list && older ${dateof $c}} {
+			say release ${read1 $c/release} is older than this application: not used
+			drop $c/list
+		}
+	}
+	for c in a b {
+		if {has $c/list && has $c/try3 && ! has $c/ok} {
+			say release ${read1 $c/release} did not finish booting in 3 tries: given up
+			cp $c/release bad
+			drop $c/list
+		}
+	}
+	for c in a b {
+		if {~ $#r 0 && has $c/list && ! has $c/ok} {
+			if {good $c} {
+				r=$c
+				if {has $c/try2} {> $c/try3} {has $c/try1} {> $c/try2} {> $c/try1}
+			} {drop $c/list}
+		}
+	}
+	# both ok: a power cut in done; the one that was tried is the newer
+	l=(a b); if {has b/try1} {l=(b a)}
+	for c in $l {
+		if {~ $#r 0 && has $c/list && has $c/ok} {
+			if {good $c} {r=$c} {drop $c/list}
+		}
+	}
+	if {~ $#r 0 && replaces} {
+		if {put a /dis shipped ${built}} {> a/ok; r=a}
+	}
+	if {~ $#r 0} {r=none}
+	echo $r > run
+}
+
+# Keep what runs in the other copy, to fall back to.  Done as a boot ends, not as a
+# release is installed: by then the file server has long written it to the disk, and
+# a power cut in an install spoils only what the install wrote.
+fn keep {	# running
+	r=$1; o=`{other $r}
+	if {! has $o/ok || ! cmp -s $o/list $r/list} {
+		if {put $o $r/dis ${read1 $r/release} ${dateof $r}} {> $o/ok} {status bad}
+	} {status ''}
+}
+
+fn done {
+	r=${read1 run}
+	if {has $r/try1 && has $r/list} {
+		> $r/ok
+		if {! replaces} {drop `{other $r}^/list `{other $r}^/ok}
+	}
+	if {has $r/ok && replaces} {keep $r}
+	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
+}
+
+fn install {	# tree release time
+	r=${read1 run}
+	if {! ~ `{echo $release | wc -w} 1 || ~ $2 unnamed} {say a release^'''s' name is one word; raise fail:name}
+	if {~ $2 ${read1 bad}} {say release $2 did not boot here; raise fail:bad}
+	if {has $r/try1} {say this boot has not finished; raise fail:unfinished}
+	for p in $corepieces {
+		if {! ftest -f $1/lib/crypt/$p.dis} {say release $2 has no lib/crypt/$p.dis: not installed; raise fail:incomplete}
+	}
+	o=`{other $r}
+	if {! ~ $r none && replaces} {
+		if {has $r/ok} {
+			if {! keep $r || ! good $o} {raise fail:keep}
+		}
+		# the commands that do it stay those of the release kept
+		t=$1; n=$2; w=$3
+		{pctl forkns; bind $distdir/$o/dis /dis; put $r $t $n $w} < /dev/null
+		if {good $r} {echo release $2 is running} {raise fail:install}
+	} {
+		if {put $o $1 $2 $3} {echo release $2 starts at the next restart} {raise fail:install}
+	}
+}
+
+# One emulator at a time boots, and changes, the copies: a user may have several
+# running from them.  It is the one that holds a loopback port of the
+# directory's own, until it ends however it ends.  Lock: '' it has it now,
+# busy another has, none no loopback.  Hold waits for it, in a read that
+# ends when the other does.
+#
+# Any program of the host can have a port.  The holder says what is in the
+# file key, which only the owner can read, and a port whose holder does not
+# is passed over for the next; the file port has the one last held.
+fn addrs {
+	ports=`{echo $distdir | sha1sum | awk '{for(i = 1; i <= 4; i++) n = n*16 + index("0123456789abcdef", substr($1, i, 1)) - 1; n = 20000 + n%12000; print n, n+1, n+2}'}
+	bind -a '#I' /net >[2] /dev/null
+	if {! ftest -s key} {	# or left empty by a full disk
+		> key
+		chmod 600 key >[2] /dev/null
+		read 32 < /dev/random | sha1sum -2 256 > key
+	}
+}
+fn ours {	# port: held by an emulator of this directory's
+	a=tcp!127.0.0.1!$1
+	k=`{dial -A $a {
+		{sleep 10; echo hangup > $net/ctl} < /dev/null > /dev/null >[2=1] &
+		p=$apid
+		read >[1=2]
+		kill $p
+	} >[2=1]}
+	~ $"k `{cat key}
+}
+fn lock {
+	addrs
+	last=`{cat port >[2] /dev/null}
+	if {! ~ $#last 0 && ! ~ $last ${hd $ports} && ours $last} {status busy} {
+		s=none
+		for p in $ports {
+			if {~ $s none} {
+				if {listen -A tcp!127.0.0.1!$p {cat key; cat > /dev/null} > /dev/null >[2=1]} {s=''; echo $p > port} {ours $p} {s=busy}
+			}
+		}
+		status $s
+	}
+}
+fn hold {
+	while {lock; ! ~ $status ''} {
+		dial -A $a {cat >[1=2]} >[2] /dev/null
+		sleep 5
+	}
+}
+
+fn status_ {
+	r=${read1 run}
+	if {~ $r none} {echo running the tree shipped} {echo running $r ${read1 $r/release}}
+	for c in a b {if {has $c/list} {
+		n=0; for t in 1 2 3 {if {has $c/try$t} {n=$t}}
+		if {has $c/ok} {echo good $c ${read1 $c/release}} {echo new $c ${read1 $c/release} tries $n}
+	}}
+	if {has bad} {echo bad ${read1 bad}}
+	# when each key last signed anything that reached the watcher (distwatch)
+	for k in `{ls seen >[2] /dev/null | sed 's,.*/,,'} {
+		t=`{awk '{print $3}' seen/$k}
+		echo signed by $k `{date $t}
+	}
+}
+
+if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op lock} {lock} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
+	# by hand, it is the owner's word, as of now
+	if {~ $#time 0} {time=`{date -n}}
+	install $tree $release $time
+} {~ $op older} {
+	if {~ $#tree 0} {tree=${dateof ${read1 run}}}
+	older $tree
+} {
+	say unknown request: $op
+	raise fail:usage
+}

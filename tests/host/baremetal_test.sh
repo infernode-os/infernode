@@ -6759,6 +6759,19 @@ PYEOF
     vrefute "agent confinement: nothing panics"             "panic:"
 
     #
+    # A board that asked for updates (dist(8), docs/UPDATES.md): a release
+    # put on the card, what the next boot runs, read-only, before anything
+    # osinit starts; a copy changed on the card not used.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/dist_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
+
+    #
     # The login screen a board shows, and the Desktop chosen on it.
     #
     # The boards had a boot of their own, and every change to the login

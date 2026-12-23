@@ -13,9 +13,6 @@ appl/cmd/sdgsrv.b ccpolyencrypt
 appl/cmd/sdgsrv.b x25519
 appl/cmd/sdgsrv.b x25519_base
 
-# venti scores (SHA-1, a format)
-appl/cmd/ventisrv.b sha1
-
 # a styxbrick (exception brick): its P-256 certificate and sdg key
 appl/cmd/brick.b p256_ecdsa_sign
 appl/cmd/brick.b p256_keygen

@@ -1,0 +1,461 @@
+# Updates: signed, automatic, on venti
+
+How a machine takes a signed release and runs it, and why it is built
+this way. It covers the machine's side: what it is given, what it checks
+and what it does. How a release comes to be made and signed is outside it.
+The status table in section 10 says which parts exist today.
+
+**The contract.** When a release is published, every machine that has
+asked for updates runs it with nobody doing anything.
+- Userland (any Limbo module, crypto included) takes effect without a
+  reboot, in every name space on the machine, from each program's next
+  load. On boards and Windows it takes effect at the next restart, for now
+  (section 3).
+- The kernel and the emulator are not updated this way: a release is `/dis`.
+- A release that fails any check is not installed: the machine stays as
+  it was, and says why.
+- **Nothing that a file server, a store or anything on the path to them can
+  do installs code on a machine**: only the keys it trusts can.
+
+[PERSISTENCE.md](PERSISTENCE.md)'s contract stands: an update replaces
+the system tree and never touches `/usr`.
+
+
+## 1. What the lineage did, and what it lacked
+
+| Source | What it did | Kept | Fixed |
+|---|---|---|---|
+| Plan 9 replica (`pull`, `applylog`, `updatelog`) | A server publishes a tree and a log; the client mounts the server and applies the log | Publish a tree; the client applies; `/usr` untouched | **Nothing was signed.** Changes were detected by mtime and length; the trust was an anonymous 9P connection to the distribution server |
+| Inferno `install/applylog` | The same design | The same | Its manual promises an MD5 per file; none is written or checked (`appl/cmd/install/logs.b`). `copyin` truncates and overwrites in place, and a short copy only warns (`applylog.b`) |
+| 9front `sysupdate` | `git/pull` over TLS, then a rebuild by hand | Refusing to pull over local work | Trust is the TLS host; commits unsigned; the rebuild is manual |
+| Venti and Fossil | A write-once store whose address is a block's hash | **The store** (section 2) | SHA-1; and the client never checked what it was given (fixed: sections 7 and 11) |
+| Inferno signed modules (dis(6) `SMAGIC`, sign(3)) | A per-module signature; a device holding trusted keys restricts `load` | A key given to the machine decides what runs | The device is not in this tree, and `libinterp/sign.c`'s stubs accept any signature. Per-module signing carries no version, so it cannot refuse an old release |
+| "Security in Plan 9" (Cox, Grosse, Pike, Presotto, Quinlan) | The auth server holds every key and runs little else; factotum never lets a secret leave; secstore holds bootstrap secrets apart | **What only stores is trusted with availability alone** (section 4) | DES; replaced by CNSA 2.0 throughout |
+| Inferno's signer and countersigner (signer(8)) | An operator countersigns after checking a digest by another channel | **More than one key may be required** (section 5) | No expiry; MD5 |
+| The Update Framework (from memory) | Separate keys for "these files" and "this is the newest release, as of now"; keys rotated by continuity | Those two ideas | Its JSON metadata: kept as text here |
+
+
+## 2. Why venti
+
+The release store is venti, read through vacfs(4).
+
+| Property | What it gives |
+|---|---|
+| One signed root score commits to every byte | A vac root score is a Merkle root: one signature over `(score, generation, expiry)` covers the whole tree and its structure |
+| Checked at every read | The client checks each block against its score, so a tampered store, remote or local, is caught each time a block is read, for the life of the machine, not once at install |
+| Mirrors and caches need no trust | Every block checks itself. A store is trusted with **availability only**: it can withhold, never forge |
+| An archive that stands by itself | Write-once: any release ever signed can be fetched and re-checked from its score, years later |
+| Deduplication | A release costs only the blocks that changed |
+| One primitive | Backup (snapd(8)) uses the same store |
+
+**What it took, or takes, to be fit for this:**
+
+1. **The client checks what it is given.** `Session.read` returned
+   whatever bytes the server sent, and `Session.write` took the server's
+   word for a block's score. A server's own hashing (ventisrv re-hashes
+   on read) proves nothing to a client that cannot trust it. Done:
+   `tests/venti_verify_test.b`.
+2. **SHA-384 scores.** SHA-1 collisions are practical. Someone able to
+   put a file into a release could make a good block and a malicious twin with
+   one score, and the signature over the root would cover both. CNSA 2.0
+   requires SHA-384 regardless. Done: scores are 48 bytes, the protocol
+   version is `384`, and `ventisrv`'s data headers have new magic
+   numbers. Interoperability with Plan 9 and 9front venti, and old SHA-1
+   stores, are given up deliberately. The login profile sets an old
+   store aside (kept, renamed `data.sha1`) and begins a new one, rather
+   than leave `ventisrv` unable to start.
+
+   *Not done, on purpose:* hashing a block's type with its data. With
+   the client checking every block, a block's bytes are fixed by its
+   score, and how a block is read comes from its parent entry, which the
+   signed root covers. A server cannot make a block mean something else,
+   so domain separation would add complexity (a different empty score
+   for every type) and no defence.
+3. **vacfs answers errors, not empty directories** (its own BUGS entry),
+   and is tested against hostile stores. A `/dis` that silently appears
+   empty is the wrong failure for the tree every program loads from.
+
+**Alternatives weighed:**
+
+| Option | Why not |
+|---|---|
+| Plain SHA-384 file store and a signed manifest | Checked once at install, then trusted; does nothing for backup. Simpler, but weaker exactly where venti is strong |
+| gefs snapshots | gefs's block hash is not cryptographic |
+| Git with signed tags (as sysupdate) | SHA-1 by default; every machine builds from source, slow on a Pi |
+| TUF as specified | Its ideas are kept; its JSON format is foreign to a system whose interfaces are text |
+| A signed archive per release (archfs) | Whole downloads and no deduplication. **Right for kernel and emulator images**, which are not loaded through `/dis` |
+
+
+## 3. Programs that are running: change the files, not the binds
+
+**One name space is easy.** As with contrib on Plan 9's `sources`,
+someone's tree is mounted and bound into one's own name space, and what is
+started there uses it: `bind -b /n/rel/dis /dis`. Nothing here is needed
+for that, and it works today.
+
+**Everyone's is the problem.** A bind changes only the name space of the
+process that makes it, and of those that share it. An update has to reach
+programs already running, in name spaces nobody is there to rebind. Plan
+9's answer was the file server: change the files on it, and every machine
+that mounts it has them. A machine's `/dis` is that here. dist(8) puts a
+release into it by replacing files. It is a shell script,
+`lib/sh/dist`, on commands the system has: `fs` and `sha1sum -2 384` list
+a tree, `comm` compares two lists, `cp` and `mv` change the files.
+
+- **The machine runs its own copy** of `/dis`, in
+  `~/.infernode/usr/inferno/dist`, put over `/dis` at boot by an export
+  that refuses every change (`post -r`), before anything is bound there.
+  The application's own tree is never written (it may be
+  signed, or read-only).
+- **A program's next load is the new file**, by any name it has for it, a
+  bind of the old file included. What is loaded stays loaded, and what is
+  open stays open.
+- **The rule everything rests on: a directory of `/dis` keeps its
+  identity.** The kernel finds what is bound on a directory by the
+  directory's own identity (its qid, device and type). The core
+  (`/lib/sh/core`), an agent's view of `/dis` and its tools
+  (`nsconstruct`), and Acme's and Xenith's unions are all binds in `/dis`.
+  Give a directory a new identity and what is bound over it is uncovered,
+  silently: a program has the legacy cipher suites back, and an agent
+  given two tools has all of them. So **no update, file server or tool may
+  replace a directory under `/dis` while programs run; it replaces files
+  in it.** `tests/host/distboot_test.sh` (L) holds this.
+- **It is not one step.** For the seconds the moves take, some files are
+  the new release's and some the old's. Every file is written before the
+  first is moved, to keep that short; a load that meets both is refused by
+  Dis's type digests (below), not wrong. `mv` removes the old file and
+  then renames, as Plan 9's does (stat(5): a rename onto a name in use is
+  an error), so each file is for an instant not there (about 0.2 ms): a
+  load that falls in it fails and says so. The commands that do the
+  moving run from the other copy, so a release that changes a library
+  they use does not stop them half way.
+
+**Where a file cannot be replaced under its users**, the release goes into
+the copy that is not running, and starts at the next restart. That is
+everywhere but a host's own files on Linux and macOS, and the script goes
+by that: trying it was no guide. On a FAT card a bind of a file removed
+is of whatever is next made in its place in the directory, so a trial
+passed or failed by which place was free, and a program could have had
+another file's contents. Measured, a file replaced 60 times under two
+readers:
+
+| File system | Rename over a file | Remove, then rename |
+|---|---|---|
+| Linux host | Replaced; no read missed or short | A few reads found no file |
+| FAT card (dossrv) | Refused: "file exists", as stat(5) has it | Reads found no file, or part of one |
+| kfs, gefs | Refused: "file exists" | Reads found no file, and **a bind of the old file (the core's pieces) is dead for good** |
+| Windows | Refused (`MoveFile`, by reading) | Not tried |
+
+To update a running board, its file servers would have to keep a bind to a
+name rather than to a place on the disk, or the core to bind directories
+of pieces and not files.
+
+**Tried first, and removed:** `distfs`, a server mounted by every name
+space whose state said which release it served, each through a vacfs of its
+own. It worked, and was the wrong piece. A small program took 50 to 94 ms
+to start through it, and 1 to 3 ms from a file. It had to imitate a
+directory's identity that a file system simply has. And it had to be there
+before the core (then a bind over `/dis`) and after it, so the core was bound twice.
+
+**Then written, and removed:** `dist.b`, 600 lines of Limbo that did what
+the script does. What it had that the script has not, and what would bring
+it back, is case 15 of [COMPOSITION-CASES.md](COMPOSITION-CASES.md).
+
+What an installed release reaches:
+- **Commands** load modules when they run, so their next run uses the
+  release.
+- **A running program** that loaded module A from the old tree and later
+  loads B from the new one may find B's interface changed. Dis's type
+  digests refuse that link (`link typecheck`), so the failure is loud,
+  never silent corruption, but the program fails. So a release names the
+  modules whose interfaces changed, and the programs that use them are
+  restarted.
+- **Services that load once at start** go on with what they loaded until
+  they load again. TLS's suites are the first: a record finds its suite by
+  id among those its TLS has loaded, so after a reload even live
+  connections run the new code from their next record
+  (`tests/hotpatch_test.b`). What tells a service to reload is the
+  watcher's `event` file (section 5), a long read; it is not built. Each
+  long-running service is audited for the same, or listed as restarted on
+  update.
+
+
+## 4. What a machine trusts
+
+| What | Trusted with |
+|---|---|
+| The keys in its own `keys` directory | Saying what a release is, all of them together |
+| The file server that has the signed logs | Availability only |
+| The venti store that has the blocks | Availability only |
+
+The addresses and the keys are the machine's own files (dist(8)). None are
+shipped: a machine is given them, or takes no releases.
+
+
+## 5. From a signed release to running code
+
+- **What is signed.** A release is a line in an auditfs(4) log, under a
+  checkpoint signed by factotum:
+  ```
+  dist release 43 vac:<sha384 vac root>
+  ```
+  The log is append-only, each line chained to the ones before, so what was
+  once signed cannot be dropped, and a machine shown another history refuses
+  it. Each key has a log of its own, and **every key a machine trusts must
+  have signed for the same newest release**: one key is one signature, and
+  a second is the two-person rule, with no code of its own. A dated line
+  (`dist current`) in the same log lets `dist status` show releases being
+  kept back.
+- **On the machine:**
+   - **The watcher** (`lib/sh/distwatch`, dist(8)) holds a long read on the
+     file server's `event`, which returns when there is something
+     new. **Nothing polls.** The one timer: a connection lost is dialled again
+     a minute later, and the watcher looks when it connects, which shows what
+     was missed. TCP's keepalive finds a connection lost without a word.
+   - When the read returns the watcher, for each key it trusts:
+     1. copies the key's log, into a memory file system with a size;
+     2. cuts it after its last signed checkpoint (auditverify(8) passes a
+        log with more after that: a running log has some, and anyone can
+        add it);
+     3. verifies it with `auditverify`, against the key and the head it last
+        saw of that log;
+     4. keeps the new head, as the signature gives it.
+
+     Then the newest release must be the same in all.
+   - It mounts the release from the store by its score (vacfs), the venti
+     client checking every block as it arrives, installs it (dist(8)), and
+     writes a line to the machine's own audit log, if it has one.
+   - **It reports, if the server has a `report` file**: after each look, one line,
+     `ok 43 running 43`, or `failed 43 running 42` and why. With a certificate
+     in `cert` the connection is authenticated and encrypted (`dial -k`,
+     `listen -k`).
+   - **The newest runs.** A release has the time its signer signed it, and the
+     application the date it was built (its emulator's version). What was signed before the application was built is not
+     installed, and a copy of it is not booted: upgrade the application and its
+     own tree runs, until a release signed since. A release signed after a newer
+     application is out is installed over it: signing an old tree is going back.
+   - It waits until a boot is a minute over before the first (section 6).
+   - **One at a time.** A user may have several emulators on one home. The one
+     that holds a loopback port made from the state directory's name (the next,
+     if some other program has it: the holder must answer with what is in a file
+     only the owner can read) boots the
+     copies and watches; the others run from the copy it runs, and wait in a
+     read for it to end.
+   - **Rollback** is the owner installing an earlier release by hand, or
+     every signer signing for it again.
+
+
+## 5a. Replacing a key
+
+`lib/sh/distwatch`, `distwatch_test.sh` (K).
+
+**What has to work.** A key is retired, lost or stolen, and every machine goes
+on to its replacement with nobody at it. One key, whoever has it, changes
+nothing: a key that could replace the other alone would be the only key.
+
+**One more key, and one rule.** A machine also holds the public half of a
+**recovery key**. It never signs a release. The rule: **a change of keys needs as many signatures as a
+release does, from any of the keys the machine holds.** With two release keys and
+a recovery key that is two of the three:
+
+| What happened | Who signs the change | What the holder of the bad key can do |
+|---|---|---|
+| A key is retired | Both release keys | |
+| A release key is lost | The other, and the recovery key | |
+| A release key is stolen | The other, and the recovery key | Nothing alone: no release, no change of keys |
+| The recovery key is lost or stolen | Both release keys | Nothing alone |
+| Two are lost | Nobody: each machine is given the new keys by hand | |
+| Two are stolen | Nobody safely | Everything: they can release |
+
+**How it is said.** As a release is: a line in each signer's own log, under its
+next checkpoint.
+
+    dist keys 2 key1=<sha384> key3=<sha384> recovery=<sha384>
+
+It is the whole new set, not a change to the old one, by the SHA-384 of each
+public half; a name that begins `recovery` signs no releases. The public halves
+are served beside the logs, as `keys/<sha384>`, and are what their hashes say or
+are refused. A new key has a name no key has had. One key under two names is
+refused, in a change and in the first set: it would be one signature counted twice.
+
+**The number makes it a chain.** A machine holding set 1 takes only a line
+numbered 2, signed by enough of set 1; then only a line 3, signed by enough of
+set 2. So a machine that was off for a year walks every step, an old line cannot be
+played again, and a retired key's signature counts for nothing once the machine
+is past it. The logs of retired keys stay on the server for those behind. A
+signer's last line for a number is its word on it, so a mistake no other key
+has signed is put right by signing again; a number that has been taken is not
+signed again, or machines still behind would find the signers disagreeing.
+
+**On the machine** (`distwatch`, before it looks for a release): of the logs it
+verifies already, take the lines numbered one more than its own set; if enough
+agree, fetch the public halves, check them, and write the set to a directory of
+its own, `keys.2`, whose last file, `set`, has the hashes. The set in use is the
+highest whose files are what its `set` says, so a power cut leaves the old set or
+the new. Then look again, for the set after. `keys` is set 1. A
+recovery log that is absent or refused holds up nothing: only the logs of
+release keys are needed for a release.
+
+**The order of work**, so that no machine is held up: make the new key; sign the
+newest release with it too; then sign the change with the others.
+
+**What building it found.** The two-key part of `distwatch_test.sh` had used one
+key under two names: the signers' factotums, in one emulator, shared the name
+`#sfactotum`, and the last had it. The rule against it came from that.
+
+**What it does not cover.** A server that hides a change from a machine keeps
+it on the old set. Whoever holds that server and also comes to have enough
+of the old keys, even at different times, can release to that machine. The dates in
+`dist status` and the machine's own report show it is behind. Programs with the
+owner's rights on the machine can edit its keys (section 8).
+
+
+## 6. Boot, and the local store
+
+- **Boot reads local files.** `lib/sh/distboot`, run by the login profile
+  and by `osinit` on a board, asks `lib/sh/dist` which copy to boot and
+  puts it over `/dis`, read-only (`post -r`, as every tree is lent to be
+  read). No venti, no network. If it cannot, it says so and the
+  application's own tree runs. It does nothing on a machine that has not
+  asked for updates. On a board the drivers compiled into the kernel
+  (`etherusb`, `kbdusb`, `touch` and the like) are loaded by the kernel's
+  own root, `#/`: a release has none of them.
+- **Every file is checked at every boot** against the copy's list of
+  SHA-384 hashes, and a file the list does not have refuses the copy too.
+  1,520 files add about half a second on a PC. The list says a copy is whole; it
+  is not signed (section 10).
+- **Two copies.** As a boot ends, the release it ran is put in the other
+  copy; an install then changes the running one alone. A new release becomes the one to fall back to when a
+  boot of it completes. It has three boots to do that, so a power cut in
+  one does not condemn it; then it is given up. With neither copy whole,
+  the tree shipped is used.
+- **A power cut anywhere** leaves one whole release to boot
+  (`tests/host/dist_cuts.py`): killed at random moments, one release
+  exactly every time; and with half the files the interrupted step had
+  written then lost or cut short, as a disk may, the last release that
+  booted or the new one.
+- **Nothing is forced to the disk.** No command here does that, nor any of
+  Plan 9's: its file servers write what they hold every few seconds, and
+  its safety is in the copy not lately touched (venti's blocks, the
+  dump). So the copy to fall back to is made when a boot ends, and not
+  when a release is installed: made just before the running one was
+  changed, one power cut could take both, and in trials did, one in six.
+  What is left: a release installed within half a minute of a boot's end,
+  and the power gone then, may leave neither, and the tree shipped boots.
+  The watcher waits a minute. A cut soon after an install may boot
+  the release before it, so the watcher compares at boot.
+- **A full disk** refuses the release and leaves the running files alone.
+- **The update machinery updates itself** in part: the commands it uses are
+  in `/dis`. The script is in `/lib`, and is the installed one.
+- **The local store is not compacted.** Nothing yet reclaims room in one.
+
+## 6a. `/lib`: what was tried
+
+`/lib` is system content by the persistence contract (PERSISTENCE.md),
+with the machine's own files bound over parts of it from `~/.infernode`.
+Each way of joining a release's was tried on a copy of the system, under
+the real login profile, with a user's model endpoint, theme, edited agent
+prompt and signer key in place (a board only by the same binds in the
+hosted emulator, not on hardware):
+
+| Way | Machine's own files | The release's changes |
+|---|---|---|
+| Release bound over `/lib` after the user's layers | **Lost from view**: all four | Seen |
+| Release bound first, the user's layers over it | Kept, across a live switch too | Seen |
+| The same, with an old copy of `nsaudit/` in the user's layer | Kept | **Hidden**: a new rule was not there |
+| Files edited or added in the installed `/lib` itself (a site's CA, `ndb/local`) | **Lost from view**, with nothing said | Seen |
+| A board (no user's layers: settings are written into the card's `/lib`), release over | **Lost from view** | Seen |
+| A board, release under the card's | Kept | **Hidden**, a new security rule among them |
+
+Nothing is deleted in any of them: the files are on disk, out of the name
+space. A first boot puts four files in the user's layer (the endpoint,
+the theme, two agent prompts) and no `nsaudit/`: that row needs someone
+to have put one there.
+
+The core is `/dis/lib/crypt` as built, and its record (`/lib/sh/core`,
+which security-check holds the machine to) is in `/lib`. With `/dis` alone
+from a release, the record is the installed one. So until `/lib` is served, **a release may not rename
+or remove a piece the installed core names**. One that does is not
+installed, and a copy without a piece is not booted.
+
+So serving `/lib` needs: the release bound before the user's layers;
+security policy (`nsaudit`, `sh/core`) taken from where no user's layer
+covers it; local changes to the installed `/lib` found and reported, as
+Inferno's installer did; and a layer of its own for a board's settings.
+The login profile and `distboot` run before a release is there, and stay
+the installed ones.
+
+
+## 7. What building it found
+
+Each is fixed, with a test that fails without the fix.
+
+| Found | Where | Effect before the fix |
+|---|---|---|
+| The venti client took any bytes for a score, and the server's word for a written block's score | `appl/lib/venti.b` | A store, mirror or anything on the path chose what `vacfs` and `vacget` served |
+| A navigator's error dropped by `Navigator.readdir` | `appl/lib/styxservers.b` | Any styxservers directory that could not be read was listed as empty: vacfs's "directories appear empty", and every other server's real errors |
+| vacfs answered a directory read only with entries newly read | `appl/cmd/vacfs.b` | `ls` of any large vac directory lost the entry at each 9P reply's end (`export.dis` and `lib/inflate.dis` from `/dis`) |
+| A read answered with one block at most | `appl/lib/vac.b` | The module loader reads a file in one read: every module over 8K failed to load from vacfs |
+| `ventisrv` started in the background with no sign of being ready | boot | Boot raced it; `-b` returns once it answers |
+| A release's directories had qids of their own, and the core was bound only over the base tree's | `distfs`, since removed | A boot from a release and a live switch each gave programs the legacy TLS pieces back, and a switch gave a confined agent every tool |
+
+The tests: `tests/venti_verify_test.b`, `tests/host/venti_roundtrip_test.sh`,
+`tests/host/vacfs_gone_test.sh`, `tests/host/distboot_test.sh`. In the
+last, the releases are copies of the built `/dis` archived in a real
+`ventisrv` and installed from it.
+
+## 8. Attacks and failures
+
+| Attacker or failure | Attack | Defence | State |
+|---|---|---|---|
+| A server, a mirror, anything on the path | Forged blocks | The client checks each block against its score | **Done** (`venti_verify_test.b`) |
+| Whoever can put a file in a release | Two blocks with one SHA-1 | SHA-384 scores | **Done** (`venti_roundtrip_test.sh`, `venti_verify_test.b`) |
+| Anyone | Replays an old signed release | Each key's log must hold what was last seen of it | **Done** (`distwatch_test.sh`). At a machine's first sight of a key, nothing from before its application was built |
+| The file server | Withholds updates | It can. `dist status` says when each key last signed | **Done** (`distwatch_test.sh`) |
+| Another program or user of the host | Takes the port the machine's emulators agree by, and updates stop | It cannot answer with the key, and is passed over | **Done** (`distwatch_test.sh`) |
+| The file server | A log edited, another key's, none, one without end; a line no signature covers; a store without the release | Refused, saying why, the machine left as it was; the next true log is taken | **Done** (`distwatch_test.sh`, `auditverify_test.b`) |
+| Whoever has one key of several | Releases alone, or replaces the others with their own | Every key must sign a release, and a change of keys needs as many signatures (section 5a) | **Done** (`distwatch_test.sh`) |
+| Whoever has every key a machine trusts | Releases anything | None: that is what the keys mean | Accepted |
+| A hostile archive | Blocks made to exploit vacfs | Only a signed release is mounted | Partly: vacfs is not fuzzed yet |
+| Anyone | A block read as another type | Not a threat once every block is checked: a block's meaning comes from its parent, which the signed root covers | **Closed** without code (section 2) |
+| A local process | Writes the copies, edits the trusted keys | `/dis` is read-only in every name space; the copies are the owner's files, as the application's are. The list checked at boot is not signed. An attacker who can replace the emulator binary on the host is beyond this design | Partly accepted |
+| Venti unreachable or stalled | `/dis` appears empty, or every load waits for ever | Nothing that runs reads venti: only an install does, and one cut short changes nothing. vacfs answers errors | **Done** (`vacfs_gone_test.sh`, `distboot_test.sh`) |
+| A bad release | Machines fail to boot | A/B fallback | **Done** (`distboot_test.sh`) |
+| An interface change | Running programs fail their link check | Loud, never silent; those programs are restarted | By hand |
+| A switch of release | What confines a program is a bind over `/dis`, and the switch uncovers it | Files are replaced, never directories; the release is put over `/dis` before anything is bound there; the core is `/dis/lib/crypt` as built, with nothing bound | **Done** (`distboot_test.sh`) |
+| A release without a piece the core names | An empty core: no TLS on the machine, updates included | Not installed, and not booted | **Done** (`distboot_test.sh`) |
+
+**Accepted costs:** twice `/dis` on the disk (21 MB each), the check at
+boot, and files that venti has checked once, when installed, and the list
+checks at each boot, rather than venti at each read.
+
+
+## 9. What is deliberately not done
+
+- **No polling.** Every wait is a long read on an `event` file; only a lost
+  connection is dialled again on a timer.
+- **No sign(3) device.** With a `/dis` checked at boot and bound
+  read-only, the name space decides what can be loaded. sign(3)
+  adds value only where a process can write somewhere it can also load
+  from: a threat model to name before writing kernel code.
+- **No update agent with a protocol of its own.** Releases are files,
+  served over 9P, mounted.
+
+
+## 10. Status
+
+| Piece | State |
+|---|---|
+| Venti client checks every block, read and written | **Done**: `appl/lib/venti.b`, `tests/venti_verify_test.b` |
+| Live crypto modules replaced under running TLS | **Shown** in one name space: `tests/hotpatch_test.b` |
+| SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
+| vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
+| Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on boards and Windows |
+| A copy's list signed with the release, so that boot checks who made it | Not done |
+| The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |
+| What became of each release, written to the server's `report` file | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (E, C) |
+| Releases signed in an auditfs log; the watcher; any number of keys, all to agree | **Done**: `lib/sh/distwatch`, dist(8), `tests/host/distwatch_test.sh`; off until a machine is given an address and a key. Run in the hosted emulator on Linux; not yet on a board, macOS or Windows |
+| Replacing a lost or stolen key | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (K); section 5a |
+| `tls.b` reload on the watcher's event, keeping suites in use | Not done |
+| `libinterp/sign.c` refuses SMAGIC while nothing verifies | Undecided |
+| A panel in `wm/settings` | Not done |

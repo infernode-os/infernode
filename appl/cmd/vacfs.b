@@ -381,29 +381,28 @@ loop:
 				break;
 			}
 			ed := getdir(int n.path);
-			if(n.offset == 0) {
+			# ed.prev[0:ed.nprev] are the entries at ed.offset on, already
+			# read from the directory, which is positioned after them.
+			# A request is answered from them first: styxservers asks
+			# again for an entry that did not fit its last reply, and only
+			# entries newly read were answered, so the one at each
+			# reply's end was lost ("ls" of a large directory missed one
+			# entry in every message).
+			if(n.offset == 0 || n.offset < ed.offset) {
 				ed.vd.rewind();
 				ed.offset = 0;
 				ed.nprev = 0;
 				ed.prev = array[0] of ref Sys->Dir;
 			}
-			skip := n.offset-ed.offset;
-			if(skip > 0) {
-				ed.prev = ed.prev[skip:];
-				ed.nprev -= skip;
-				ed.offset += skip;
-			}
-			if(len ed.prev < n.count) {
-				newprev := array[n.count] of ref Sys->Dir;
-				newprev[:] = ed.prev;
-				ed.prev = newprev;
-			}
-			while(ed.nprev < n.count) {
+			want := n.offset+n.count;
+			err := 0;
+			while(ed.offset+ed.nprev < want) {
 				(ok, de) := ed.vd.readdir();
 				if(ok < 0) {
 					say(sprint("readdir error: %r"));
 					n.reply <-= (nil, sprint("reading directory: %r"));
-					continue loop;
+					err = 1;
+					break;
 				}
 				if(de == nil)
 					break;
@@ -413,14 +412,30 @@ loop:
 					ne = Elem.new(nqid, ed.vd, de, ed.qid);
 					if(ne == nil) {
 						n.reply <-= (nil, sprint("%r"));
-						continue loop;
+						err = 1;
+						break;
 					}
 					set(ne);
 				}
-				d := ne.stat();
-				ed.prev[ed.nprev++] = d;
-				n.reply <-= (d, nil);
+				if(ed.nprev == len ed.prev) {
+					np := array[2*ed.nprev+16] of ref Sys->Dir;
+					np[0:] = ed.prev[0:ed.nprev];
+					ed.prev = np;
+				}
+				ed.prev[ed.nprev++] = ne.stat();
 			}
+			if(err)
+				continue loop;
+			# those before the offset are not asked for again
+			if((k := n.offset-ed.offset) > 0) {
+				if(k > ed.nprev)
+					k = ed.nprev;
+				ed.prev = ed.prev[k:];
+				ed.nprev -= k;
+				ed.offset += k;
+			}
+			for(i := 0; i < ed.nprev && i < n.count; i++)
+				n.reply <-= (ed.prev[i], nil);
 			n.reply <-= (nil, nil);
 		}
 	}

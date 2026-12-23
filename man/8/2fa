@@ -32,7 +32,8 @@ It is run in a session after login, with
 .IR secstored (8)
 running on this machine
 .RB ( tcp!localhost!5356 ),
-and asks for what it needs on standard input.
+and asks for what it needs on standard input, with the console's echo
+off: nothing typed is shown.
 The security key is reached through the
 .B #h
 device, bound at
@@ -51,8 +52,8 @@ account inferno: 2fa-enrolled=0  key-present=1
 .B enroll
 Bind the key that is plugged in (only that one should be) to the
 account.
-Asks for the secstore password, a recovery passphrase to set, and the
-key's FIDO2 PIN; with a PIN the credential requires it at every login,
+Asks for the secstore password, a recovery passphrase to set (twice),
+and the key's FIDO2 PIN; with a PIN the credential requires it at every login,
 with none a touch is enough.
 The key is touched twice: to make the credential, and to wrap the data
 key.
@@ -121,9 +122,6 @@ The exit status is set only for an audit refusal
 .RB (`` "audit required" '');
 a failed enrolment, or a word that is no command, leaves it empty.
 .SH BUGS
-The password, passphrase and PIN are read as ordinary lines: they are
-echoed.
-.PP
 .B addkey
 writes no audit record.
 .PP

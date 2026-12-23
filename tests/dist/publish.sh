@@ -1,7 +1,7 @@
 #!/dis/sh
 # tests/host/distwatch_test.sh: the signers, the store and the server of the
 # releases, in one emulator.  $1: a directory with rel1, rel2 ... (each a
-# dis); $2: the server's port, the store's the next, its write address the
+# dis and its list); $2: the server's port, the store's the next, its write address the
 # one after; $3: the signers' names, a,b (with none, a server of what was
 # there: one started again).  Then a line of dir/req is a command:
 #	publish n	archived, signed for by each, and told
@@ -74,7 +74,7 @@ fn sign {
 	put $1
 }
 fn wake {echo $1 > $srv/event}
-fn archive {cd $d/rel$1; vacput -a $write dis > $d/state/score$1}
+fn archive {cd $d/rel$1; vacput -a $write dis list > $d/state/score$1}
 fn publish {archive $1; for k in $ks {sign $k $1}; wake $1}
 # a release in the log and no signature over it
 fn tell {k=$1; f=$d/state/score$2; echo dist release $2 `{cat $f} > /mnt/$1/log; put $1}

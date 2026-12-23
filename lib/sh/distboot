@@ -7,7 +7,7 @@
 #	run /lib/sh/distboot start	# before anything is bound on /dis
 #	run /lib/sh/distboot done	# at the end: the boot completed
 #	run /lib/sh/distboot watch	# after it: releases as they are published
-#	run /lib/sh/distboot install tree release [time]	# a release, from its tree
+#	run /lib/sh/distboot install tree release [time [list]]	# a release, from its tree
 #	run /lib/sh/distboot status
 #
 # The work is /lib/sh/dist's, in a shell of its own: this file is run in the

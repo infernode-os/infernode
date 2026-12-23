@@ -408,6 +408,11 @@ Session.rpc(s: self ref Session, m: ref Vmsg): (ref Vmsg, string)
 		return (nil, "reply message is a t-message");
 	pick rm := grm {
 	Rerror =>
+		# the text is the server's.  With none the caller has an error
+		# that is no error: where the two are one string, vacfs gave
+		# what it could not read as not there
+		if(rm.e == nil)
+			return (nil, "venti: refused, with no reason given");
 		return (nil, rm.e);
 	}
 	if(tagof(grm) != tagof(m) + 1)

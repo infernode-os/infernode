@@ -16,7 +16,8 @@
 #     log, truly signed; another key's log; a line changed; a release no
 #     signature covers, one with a line after it that awk's own fields
 #     would show as a checkpoint; no log; a log with no end; a store without
-#     the release, or that refuses one of its directories; then the true log
+#     the release, or that refuses one of its directories; a tree that is
+#     not the list signed with it, or has none; then the true log
 #     and a new release: installed
 #  T  two keys, the two-person rule: both signed, installed; one alone, not,
 #     until the other has; one alone going back, not
@@ -29,8 +30,8 @@
 #     (installed, failed and why, waiting) arrives under its name; with none,
 #     or another signer's, nothing is had from the server
 #  L  the lock: a program of the host's that has the port, silent or saying
-#     anything, does not stop updates, and two emulators still agree; one
-#     that asks the holder is not told the secret it is known by
+#     anything, does not stop updates, and two emulators still agree; nor do
+#     1500 that call the holder and show no key; every port taken: said
 #  K  the keys changed (dist keys): by as many of the machine's as a release
 #     needs, a recovery key among them, a lost key's log absent; not by one,
 #     two that differ, a key no longer trusted, a number skipped or used, a
@@ -124,7 +125,7 @@ E() {
 }
 
 A() {
-	releases 1 2 4
+	releases 1 2 4 5 6
 	server a,z
 	machine st a
 	start one /tests/dist/watch.sh "#U*$D/st" 2
@@ -151,6 +152,8 @@ A() {
 	tell wake
 	sleep 3
 	[ "$(count one '^runs release')" = 2 ] && pass "a release no signature covers" || fail "a release no signature covers"
+	refuses one 'release 5: its tree is not the list signed with it' "a tree that is not the list signed with it" publish 5
+	refuses one 'release 6: its tree is not the list signed with it' "or with no list" publish 6
 	# a store without it: dialled again a little later, each time
 	echo "vac:$(printf '%096d' 7)" > "$D/state/score9"
 	tell sign a 9
@@ -269,40 +272,41 @@ C() {
 
 L() {
 	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
-	releases 1
+	releases 1 2
 	server a
 	machine st a
-	# the port the directory's name gives, had from a first run
+	# the first port it would take, had from a run
 	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "sh /lib/sh/dist '#U*$D/st' lock; echo halt > /dev/sysctl" < /dev/null > "$D/lock.out" 2>&1
-	p=$(cat "$D/st/port")
-	python3 -c "
-import socket
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(('127.0.0.1', $p)); s.listen(9); keep = []
-while 1:
-	c = s.accept()[0]; keep.append(c)
-	if len(keep) % 2: c.send(b'*\n')
-" &
-	pids="$pids $!"
+	python3 -I "$ROOT/tests/host/distwatch/ports.py" take "$(cat "$D/st/port")" & pids="$pids $!"
 	sleep 1
-	start one /tests/dist/watch.sh "#U*$D/st" 2
+	start one /tests/dist/watch.sh "#U*$D/st" 2; one=$pid
 	until_ 40 said one '^up: _dist  mark' && pass "the port taken by another program: the next" || fail "the port taken by another program: the next"
-	start two /tests/dist/watch.sh "#U*$D/st" 2
+	start two /tests/dist/watch.sh "#U*$D/st" 2; two=$pid
 	until_ 40 said two '^up: _dist busy' && pass "a second emulator finds the first there" || fail "a second emulator finds the first there"
 	tell publish 1
 	installed one 1 "releases go on being installed"
 	said two '^distwatch' && fail "by one of them" || pass "by one of them"
-	# whoever asks the holder has a hash and no more
-	ask=$(python3 -I -c "
-import socket
-s = socket.create_connection(('127.0.0.1', $(cat "$D/st/port")), 10)
-s.sendall(b'0' * 64); print(s.recv(1000).decode())")
-	key=$(cat "$D/st/key")
-	case "$ask" in
-	*"$key"*) fail "the lock's holder gives its secret away";;
-	????????????????????????????????*) pass "the lock's holder answers, and does not give its secret away";;
-	*) fail "the lock's holder does not answer: '$ask'";;
-	esac
+	# a program that calls the holder, and says nothing or anything, many times
+	python3 -I "$ROOT/tests/host/distwatch/ports.py" flood "$(cat "$D/st/port")" 1500 > "$D/flood" 2>&1 & flood=$!; pids="$pids $flood"
+	until_ 30 grep -q open "$D/flood" || fail "no flood"
+	if [ -r /proc/$one/status ]; then
+		sleep 3
+		n=$(awk '$1 == "Threads:" {print $2}' /proc/$one/status)
+		[ "$n" -lt 400 ] && pass "1500 callers that show no key: few held" || fail "1500 callers that show no key: $n threads"
+	fi
+	tell publish 2
+	installed one 2 "and a release installed meanwhile"
+	wait $flood
+	# the holder gone: the other has it, and what it is known by was not told
+	grep -q "$(sed -n 4p "$D/st/lock" | cut -c1-40)" "$D/flood" && fail "the lock's holder gives its secret away" || pass "the lock's holder does not give its secret away"
+	gone $one
+	until_ 40 said two '^signed by a' && pass "the first killed, the second takes over" || fail "the first killed, the second takes over"
+	gone $two
+	# every port taken: said
+	python3 -I "$ROOT/tests/host/distwatch/ports.py" all "$D/st/lock" & pids="$pids $!"
+	sleep 1
+	start three /tests/dist/watch.sh "#U*$D/st" 2
+	until_ 90 said three 'no loopback port to be had.* not watched' && pass "every port taken by other programs: said" || fail "every port taken by other programs: said"
 }
 
 hash() { if command -v sha384sum > /dev/null; then sha384sum "$1"; else shasum -a 384 "$1"; fi | cut -d' ' -f1; }
@@ -421,6 +425,11 @@ for r in 1 2 3 4; do
 done
 rm "$S/rel3/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
 mkdir "$S/rel4/dis/only4"; echo here > "$S/rel4/dis/only4/only4.in"
+with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r/dis > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
+# release 2 with the list of a tree that has a file more, as a store that
+# leaves one out and says nothing would show it; and with no list
+mkdir "$S/rel5" "$S/rel6"; ln -s ../rel2/dis "$S/rel5/dis"; ln -s ../rel2/dis "$S/rel6/dis"
+sed 's,\./ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators

@@ -25,7 +25,9 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .I tree release
 [
 .I time
-]]
+[
+.I list
+]]]
 .SH DESCRIPTION
 .I Dist
 keeps up to two copies of the system tree
@@ -126,13 +128,14 @@ does the work, in a shell of its own.
 Of several emulators with one
 .IR dir ,
 one boots, updates and watches, and the others run from the copy it runs.
-It is the one that holds a port of the loopback made from
-.IR dir 's
-name, until it ends, and then another has it.
-It answers with what is in the file
-.BR key ,
-which only the owner can read; a port that some other program has is passed
-over for the next, of three.
+It is the one that holds a port of the loopback, until it ends, and then another has it.
+.IR Listen (1)
+is there with the key in the file
+.BR lock ,
+made here, which only the owner can read, and an emulator that asks who has the
+port calls with the same key.
+A port that some other program has is passed over for the next, of three made from
+the key; with none to be had the console says that releases are not watched for.
 .SS Releases as they are published
 .I Watch
 starts
@@ -182,8 +185,23 @@ ok 43 running 43
 failed 43 running 42 dist: release 43: its tree cannot be read
 .EE
 .PP
-and the venti the archive of each release's
-.BR /dis .
+and the venti the archive of each release: its
+.BR dis ,
+and
+.BR list ,
+that tree's files and their hashes, as
+.B sh /lib/sh/dist
+.I dir
+.B list
+.I tree
+prints them.
+A release whose tree is not its list is not installed.
+.IP
+.EX
+sh /lib/sh/dist /tmp list /n/43/dis > /n/43/list
+cd /n/43; vacput -a tcp!store!17035 dis list
+.EE
+.PP
 If the state directory has a file
 .BR cert ,
 a certificate as
@@ -290,8 +308,8 @@ where releases come from, whose they are (the set of keys used is the highest
 that is whole), whose this machine is, and what has
 been seen
 .TP
-.B /usr/inferno/dist/key, port
-what the emulator that has the copies answers, and where
+.B /usr/inferno/dist/lock, port
+the key of the emulator that has the copies, and where it is
 .SH SOURCE
 .B /lib/sh/dist
 .br
@@ -302,6 +320,7 @@ what the emulator that has the copies answers, and where
 .IR auditfs (4),
 .IR auditverify (8),
 .IR fs (1),
+.IR listen (1),
 .IR mv (1),
 .IR sha1sum (1),
 .IR vacfs (4),

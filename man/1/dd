@@ -177,6 +177,7 @@ options become a simple file copy.
 .I Dd
 reports the number of full + partial input and output
 blocks handled.
+Its status is not empty if an option, a read, a write or a seek fails.
 .SH "SEE ALSO"
 .IR cat (1),
 .IR cp (1)

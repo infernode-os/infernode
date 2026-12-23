@@ -484,6 +484,14 @@ so_hangup(int fd, int nolinger)
 	return r;
 }
 
+/* as so_hangup: the socket's number is not kept (see ipif6-posix.c) */
+int
+so_hangheld(int fd)
+{
+	so_hangup(fd, 1);
+	return 0;
+}
+
 void
 arpadd(char *ipaddr, char *eaddr, int n)
 {

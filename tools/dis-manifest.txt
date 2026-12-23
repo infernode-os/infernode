@@ -849,6 +849,7 @@ dis/tests/httpd_confine_test.dis
 dis/tests/mdhtml_test.dis
 dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
+dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis

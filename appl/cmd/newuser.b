@@ -34,6 +34,7 @@ Newuser: module
 SKEL: con "/usr/inferno";
 
 stderr: ref Sys->FD;
+skel := SKEL;
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -44,7 +45,6 @@ init(nil: ref Draw->Context, args: list of string)
 		fail(sprint("load arg: %r"));
 	readdir = load Readdir Readdir->PATH;
 
-	skel := SKEL;
 	arg->init(args);
 	arg->setusage("newuser [-s skeleton] name");
 	while((c := arg->opt()) != 0)
@@ -72,9 +72,9 @@ init(nil: ref Draw->Context, args: list of string)
 		fail(err);
 	# per-user working dirs the skeleton ships empty (and so may be
 	# missing from a copied tree)
-	mkdirp(home + "/tmp");
-	mkdirp(home + "/keyring");
-	mkdirp(home + "/charon");
+	mkdir(home + "/tmp", 8r755);
+	mkdir(home + "/keyring", 8r700);
+	mkdir(home + "/charon", 8r755);
 
 	sys->print("%s created from %s\n", home, skel);
 	sys->print("for networked authentication: changelogin(8) on the signer, then getauthinfo(8) as the user\n");
@@ -93,8 +93,9 @@ validname(s: string): int
 	return 1;
 }
 
-# recursive copy; skips secstore contents (credentials are per-user,
-# never inherited) but keeps the empty directory.
+# recursive copy; skips the contents of secstore and keyring
+# (credentials are per-user, never inherited) but keeps the empty
+# directories.
 copydir(src, dst: string): string
 {
 	(ok, sd) := sys->stat(src);
@@ -119,14 +120,21 @@ copydir(src, dst: string): string
 			# temp, the audit chain + its venti store, snapshots
 			if(d.name == "audit" || d.name == "snapshots")
 				continue;
-			if(d.name == "secstore" || d.name == "tmp") {
-				mkdirp(t);
+			if(d.name == "secstore" || d.name == "keyring") {
+				mkdir(t, 8r700);
+				continue;
+			}
+			if(d.name == "tmp") {
+				mkdir(t, 8r755);
 				continue;
 			}
 			err := copydir(s, t);
 			if(err != nil)
 				return err;
 		} else {
+			# a session with a web site is a credential too
+			if(d.name == "cookies" && src == skel + "/charon")
+				continue;
 			err := copyfile(s, t, d.mode & 8r777);
 			if(err != nil)
 				return err;
@@ -156,9 +164,9 @@ copyfile(src, dst: string, mode: int): string
 	return nil;
 }
 
-mkdirp(path: string)
+mkdir(path: string, mode: int)
 {
-	sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
+	sys->create(path, Sys->OREAD, Sys->DMDIR | mode);
 }
 
 fail(s: string)

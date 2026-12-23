@@ -47,9 +47,9 @@ init(nil: ref Draw->Context, args: list of string)
 	argv := arg->argv();
 
 	# Find .git directory
-	gitdir := git->findgitdir(".");
-	if(gitdir == nil)
-		fail("not a git repository");
+	(gitdir, nil, nil, rerr) := git->repopath(".");
+	if(rerr != nil)
+		fail(rerr);
 
 	# Get remote URL
 	remote := "origin";
@@ -89,16 +89,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	# Determine what we need
-	want: list of Hash;
-	seen: list of string;
-	for(rl := refs; rl != nil; rl = tl rl) {
-		r := hd rl;
-		hexstr := r.hash.hex();
-		if(!git->inlist(hexstr, seen) && !repo.hasobj(r.hash)) {
-			want = r.hash :: want;
-			seen = hexstr :: seen;
-		}
-	}
+	want := git->missing(repo, refs);
 
 	if(want == nil) {
 		if(verbose)

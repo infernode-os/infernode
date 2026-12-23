@@ -55,9 +55,9 @@ init(nil: ref Draw->Context, args: list of string)
 		refspec = hd argv;
 	}
 
-	gitdir := git->findgitdir(".");
-	if(gitdir == nil)
-		fail("not a git repository");
+	(gitdir, nil, nil, gerr) := git->repopath(".");
+	if(gerr != nil)
+		fail(gerr);
 
 	remoteurl := git->getremoteurl(gitdir, remote);
 	if(remoteurl == nil)
@@ -133,6 +133,11 @@ init(nil: ref Draw->Context, args: list of string)
 	if(verbose)
 		sys->fprint(stderr, "%s: %s -> %s\n",
 			dstrefname, oldhash.hex()[:7], localhash.hex()[:7]);
+
+	# The branch there is only added to: commits of it that are not in
+	# what is pushed were dropped, where the server let them be
+	if(!oldhash.isnil() && !(repo.hasobj(oldhash) && git->isancestor(repo, oldhash, localhash)))
+		fail(dstbranch + " on " + remote + " has commits " + srcbranch + " does not; git/pull first");
 
 	# Collect remote hashes as have set
 	have: list of Hash;

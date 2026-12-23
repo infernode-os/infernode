@@ -33,7 +33,7 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("git init: " + err);
 
 	arg->init(args);
-	arg->setusage(arg->progname() + " [-f] [-b name] <branch>");
+	arg->setusage(arg->progname() + " [-f] [dir] branch | -b name [dir]");
 
 	force := 0;
 	newbranch := "";
@@ -49,31 +49,29 @@ init(nil: ref Draw->Context, args: list of string)
 
 	argv := arg->argv();
 
-	# Parse: [dir] branch or just branch
+	# [dir] branch; with -b, [dir] alone.  (A branch with the name of a
+	# directory in the work tree was taken for the directory.)
 	dir := ".";
 	branch := "";
-	if(argv != nil) {
-		candidate := hd argv;
-		testdir := git->findgitdir(candidate);
-		if(testdir != nil) {
-			dir = candidate;
+	if(newbranch == "") {
+		if(argv == nil)
+			arg->usage();
+		if(tl argv != nil) {
+			dir = hd argv;
 			argv = tl argv;
 		}
+		branch = hd argv;
+		argv = tl argv;
+	} else if(argv != nil) {
+		dir = hd argv;
+		argv = tl argv;
 	}
 	if(argv != nil)
-		branch = hd argv;
-
-	if(branch == "" && newbranch == "")
 		arg->usage();
 
-	gitdir := git->findgitdir(dir);
-	if(gitdir == nil)
-		fail("not a git repository");
-
-	# Repo root is gitdir without "/.git"
-	reporoot := dir;
-	if(len gitdir > 5 && gitdir[len gitdir - 5:] == "/.git")
-		reporoot = gitdir[:len gitdir - 5];
+	(gitdir, reporoot, nil, derr) := git->repopath(dir);
+	if(derr != nil)
+		fail(derr);
 
 	(repo, oerr) := git->openrepo(gitdir);
 	if(oerr != nil)
@@ -81,7 +79,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(newbranch != "") {
 		# Create and switch: git/checkout -b name [startpoint]
-		createandswitch(repo, gitdir, reporoot, newbranch, force);
+		createandswitch(repo, gitdir, newbranch);
 		return;
 	}
 
@@ -103,41 +101,17 @@ switchbranch(repo: ref Repo, gitdir, reporoot, branch: string, force: int)
 		return;
 	}
 
-	# Check for dirty working tree unless -f
-	if(!force) {
-		(curhash, cherr) := repo.readref(headref);
-		if(cherr == nil) {
-			(nil, cdata, cerr) := repo.readobj(curhash);
-			if(cerr == nil) {
-				(commit, cperr) := git->parsecommit(cdata);
-				if(cperr == nil) {
-					(clean, reason) := git->isclean(repo, commit.tree, reporoot);
-					if(!clean)
-						fail("working tree is dirty (" + reason + "); use -f to force");
-				}
-			}
-		}
-	}
-
-	# Update HEAD symref
+	# HEAD is moved, and what was staged let go, once the files are the
+	# branch's.  The index is the whole tree: kept, the next commit made
+	# the new branch the old one again.
+	check(git->switchtree(repo, hash, reporoot, force));
+	check(git->clearindex(gitdir));
 	check(git->writesymref(gitdir, "HEAD", refname));
-
-	# Parse target commit and checkout tree
-	(nil, cdata, cerr) := repo.readobj(hash);
-	if(cerr != nil)
-		fail("read commit: " + cerr);
-	(commit, cperr) := git->parsecommit(cdata);
-	if(cperr != nil)
-		fail("parse commit: " + cperr);
-
-	coerr := repo.checkout(commit.tree, reporoot);
-	if(coerr != nil)
-		fail("checkout: " + coerr);
 
 	sys->print("Switched to branch '%s'\n", branch);
 }
 
-createandswitch(repo: ref Repo, gitdir, nil: string, name: string, nil: int)
+createandswitch(repo: ref Repo, gitdir, name: string)
 {
 	# Get current HEAD commit hash
 	(headref, herr) := repo.head();
@@ -148,14 +122,8 @@ createandswitch(repo: ref Repo, gitdir, nil: string, name: string, nil: int)
 	if(rrerr != nil)
 		fail("resolve HEAD: " + rrerr);
 
-	# Check new branch doesn't already exist
 	newref := "refs/heads/" + name;
-	(nil, rerr) := repo.readref(newref);
-	if(rerr == nil)
-		fail("branch '" + name + "' already exists");
-
-	# Create branch at current HEAD
-	check(git->writeref(gitdir, newref, hash));
+	check(git->newref(repo, newref, hash));
 
 	# Switch HEAD
 	check(git->writesymref(gitdir, "HEAD", newref));

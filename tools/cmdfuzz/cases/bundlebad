@@ -1,0 +1,8 @@
+# A name with a / in it was made outside the directory.
+run	"mkdir out; fs write out {unbundle in}; ls; ls out"
+in	"out 20000000755 u g 1 0\n../up 644 u g 1 0\n\nend of archive\n"
+out	"in\nout\n"
+# The reader of a file cut short waited for its end for ever.
+run	"mkdir out; fs write out {unbundle -} < in; ls out"
+in	"out 20000000755 u g 1 0\na 644 u g 1 9\nhi"
+out	"out/a\n"

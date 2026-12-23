@@ -1,0 +1,4 @@
+# A directory left out had its first directory's end taken for its own, and
+# what followed was put where it was not.
+run	"mkdir -p t/a/b t/q; > t/a/b/c; > t/a/z; > t/q/w; fs bundle t > in; fs print {filter {not {match a}} {unbundle in}}"
+out	"t\nt/q\nt/q/w\n"

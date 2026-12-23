@@ -1,0 +1,21 @@
+# a conversion there is none of: dd looked for it for ever
+run	"load std; if {dd -conv upcase < in} {echo yes} {echo no}"
+in	"abc\n"
+out	"no\n"
+# no records are no records: all of them were copied
+run	"dd -count 0 < in"
+in	"abc\n"
+out	""
+# bytes swapped, and packed into blocks of another size: the packing began
+# where the swapping ended
+run	"dd -ibs 8 -obs 3 -conv swab < in"
+in	"badcfehg"
+out	"abcdefgh"
+# a number past 32 bits was what was left of it
+run	"load std; if {dd -bs 4294967297 < in} {echo yes} {echo no}"
+in	"abc\n"
+out	"no\n"
+# a last record that is short is a record
+run	"dd -cbs 4 -conv unblock < in"
+in	"ab  cd"
+out	"ab\ncd\n"

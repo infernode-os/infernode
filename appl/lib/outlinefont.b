@@ -1269,9 +1269,10 @@ Face.markanchor(f: self ref Face, base, mark: int): (int, int, int)
 Gsub: adt {
 	data:	array of byte;
 	lookups:	array of ref Lookup;
-	features:	list of (string, array of int);	# tag, lookup indices
+	features:	list of (string, ref Names);	# tag, lookup indices
 	ftags:	array of string;	# the feature list, by index
-	flk:	array of array of int;	# each feature's lookups
+	flk:	array of ref Names;	# each feature's lookups
+	lists:	ref Lists;
 	fdef:	array of int;	# 1: in a script's default language system (all, if the font has no scripts)
 	plans:	list of ref Plan;	# substitute()'s, by its key
 	off:	int;		# the table
@@ -1325,23 +1326,30 @@ Lookup: adt {
 # share feature tables between scripts), and the lists at other offsets
 # hold no more entries together than the table has room for, one in
 # two bytes; past that a list is read as none.
+# A list many features name is also walked once for them all, by its id.
 Lists: adt {
-	at:	array of list of (int, ref Lookup, array of int);
+	at:	array of list of (int, ref Lookup, ref Names);
 	left:	int;	# entries the lists may still hold
+	n:	int;	# ids given
+};
+
+Names: adt {
+	id:	int;
+	a:	array of int;
 };
 
 newlists(data: array of byte): ref Lists
 {
-	return ref Lists(array[256] of list of (int, ref Lookup, array of int), len data / 2 + 1024);
+	return ref Lists(array[256] of list of (int, ref Lookup, ref Names), len data / 2 + 1024, 0);
 }
 
 # the list of n 16-bit numbers at o, read once
-u16list(c: ref Lists, data: array of byte, o, n: int): array of int
+u16list(c: ref Lists, data: array of byte, o, n: int): ref Names
 {
 	for(l := c.at[o & 255]; l != nil; l = tl l) {
-		(lo, nil, a) := hd l;
-		if(lo == o && a != nil)
-			return a;
+		(lo, nil, nm) := hd l;
+		if(lo == o && nm != nil)
+			return nm;
 	}
 	if(n > c.left)
 		n = 0;
@@ -1349,8 +1357,9 @@ u16list(c: ref Lists, data: array of byte, o, n: int): array of int
 	a := array[n] of int;
 	for(j := 0; j < n; j++)
 		a[j] = getu16be(data, o + j*2);
-	c.at[o & 255] = (o, nil, a) :: c.at[o & 255];
-	return a;
+	nm := ref Names(c.n++, a);
+	c.at[o & 255] = (o, nil, nm) :: c.at[o & 255];
+	return nm;
 }
 
 # the lookup at lo, read once
@@ -1411,8 +1420,8 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 	}
 	nf := getu16be(data, flist);
 	ftags := array[nf] of string;
-	flk := array[nf] of array of int;
-	feats: list of (string, array of int);
+	flk := array[nf] of ref Names;
+	feats: list of (string, ref Names);
 	for(i = 0; i < nf && flist + 2 + i*6 + 6 <= len data; i++) {
 		e := flist + 2 + i*6;
 		ftags[i] = string data[e:e+4];
@@ -1438,7 +1447,7 @@ parsegsub(data: array of byte, off, ext: int): ref Gsub
 	fv := 0;
 	if(getu16be(data, off + 2) >= 1 && off + 14 <= len data && (o := getu32be(data, off + 10)) > 0 && off + o + 8 <= len data)
 		fv = off + o;
-	return ref Gsub(data, lookups, feats, ftags, flk, langfeats(data, off, nf, nil, nil), nil, off, nil, gc, ma, ms, fv, nil, 0);
+	return ref Gsub(data, lookups, feats, ftags, flk, c, langfeats(data, off, nf, nil, nil), nil, off, nil, gc, ma, ms, fv, nil, 0);
 }
 
 
@@ -1569,10 +1578,13 @@ featurelookups(g: ref Gsub, feat: string): list of int
 		if((hd nl).t0 == feat)
 			return (hd nl).t1;
 	on := array[len g.lookups] of {* => 0};
+	done := array[g.lists.n] of {* => byte 0};
 	for(l := g.features; l != nil; l = tl l) {
-		(tag, li) := hd l;
-		if(tag != feat)
+		(tag, nm) := hd l;
+		if(tag != feat || done[nm.id] != byte 0)
 			continue;
+		done[nm.id] = byte 1;
+		li := nm.a;
 		for(i := 0; i < len li; i++)
 			if(li[i] >= 0 && li[i] < len on)
 				on[li[i]] = 1;
@@ -1685,7 +1697,7 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coord
 		# the alternate feature tables of the record
 		data := g.data;
 		if(fts + 6 <= len data) {
-			flk = array[len g.flk] of array of int;
+			flk = array[len g.flk] of ref Names;
 			flk[0:] = g.flk;
 			ns := getu16be(data, fts + 4);
 			for(k := 0; k < ns && fts + 6 + k*6 + 6 <= len data; k++) {
@@ -1696,10 +1708,7 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coord
 				cnt := getu16be(data, fo + 2);
 				if(fo + 4 + cnt*2 > len data)
 					continue;
-				li := array[cnt] of int;
-				for(j := 0; j < cnt; j++)
-					li[j] = getu16be(data, fo + 4 + j*2);
-				flk[fi] = li;
+				flk[fi] = u16list(g.lists, data, fo + 4, cnt);
 			}
 		}
 	}
@@ -1718,8 +1727,9 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coord
 	}
 	nl := len g.lookups;
 	val := array[nl] of {* => 0};
+	done := array[g.lists.n] of {* => byte 0};
 	for(i := 0; i < len g.ftags; i++) {
-		if(!fdef[i] || flk[i] == nil)
+		if(!fdef[i] || flk[i] == nil || done[flk[i].id] != byte 0)
 			continue;
 		v := 0;
 		if(g.ftags[i] == "rvrn")
@@ -1729,7 +1739,8 @@ plan(g: ref Gsub, feats: list of (string, int), script, lang, key: string, coord
 				v = (hd l).t1;
 		if(v <= 0)
 			continue;
-		li := flk[i];
+		done[flk[i].id] = byte 1;
+		li := flk[i].a;
 		for(j := 0; j < len li; j++)
 			if(li[j] < nl && val[li[j]] == 0)
 				val[li[j]] = v;
@@ -2055,11 +2066,15 @@ ligwith(f: ref Face, gid: int): int
 	g.start(100);	# every ligature of the font
 	# the lookups of the ligature features on by default
 	on := array[len g.lookups] of {* => 0};
+	done := array[g.lists.n] of {* => byte 0};
 	for(t := 0; t < len g.ftags; t++)
-		if(g.flk[t] != nil && (g.ftags[t] == "liga" || g.ftags[t] == "clig" || g.ftags[t] == "rlig"))
-			for(j := 0; j < len g.flk[t]; j++)
-				if(g.flk[t][j] < len on)
-					on[g.flk[t][j]] = 1;
+		if(g.flk[t] != nil && (g.ftags[t] == "liga" || g.ftags[t] == "clig" || g.ftags[t] == "rlig") && done[g.flk[t].id] == byte 0) {
+			done[g.flk[t].id] = byte 1;
+			li := g.flk[t].a;
+			for(j := 0; j < len li; j++)
+				if(li[j] < len on)
+					on[li[j]] = 1;
+		}
 	for(i := 0; i < len g.lookups; i++) {
 		lk := g.lookups[i];
 		if(lk == nil || lk.kind != 4 || !on[i])

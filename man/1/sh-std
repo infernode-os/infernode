@@ -412,6 +412,7 @@ are no arguments.
 yields the
 .IR n 'th
 element in its argument list, indexed from 1.
+It yields nothing if there is no such element.
 .I N
 must be a decimal integer.
 .TP

@@ -489,14 +489,19 @@ unpackdir(Dir *d, Sys_Dir *sd)
 	retstr(d->gid, &sd->gid);
 	retstr(d->muid, &sd->muid);
 	sd->qid.path = d->qid.path;
-	sd->qid.vers = d->qid.vers;
+	/*
+	 * An int is kept sign-extended in its word, which is 64 bits here:
+	 * a directory's mode, whose top bit is set, was a number no int is,
+	 * printed as the same int and equal to none.
+	 */
+	sd->qid.vers = (int)d->qid.vers;
 	sd->qid.qtype = d->qid.type;
-	sd->mode = d->mode;
-	sd->atime = d->atime;
-	sd->mtime = d->mtime;
+	sd->mode = (int)d->mode;
+	sd->atime = (int)d->atime;
+	sd->mtime = (int)d->mtime;
 	sd->length = d->length;
 	sd->dtype = d->type;
-	sd->dev = d->dev;
+	sd->dev = (int)d->dev;
 }
 
 static Dir*

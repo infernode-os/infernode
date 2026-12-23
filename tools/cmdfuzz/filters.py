@@ -671,6 +671,12 @@ def sed(r):
 
 
 @kind
+def ed(r):
+	import edmodel
+	return edmodel.case(r)
+
+
+@kind
 def getline(r):
 	"""getline(1): lines of any length, of one file and several"""
 	fs = {n: b"".join((data(r, 60).replace(b"\n", b"") * r.choice([1, 1, 1, 40]))[:5000] + b"\n" for _ in range(r.randint(0, 5))) for n in ("f", "g")}

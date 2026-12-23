@@ -20,6 +20,8 @@ SYSMODULES=\
 	crc.m\
 	draw.m\
 	legacy.m\
+	names.m\
+	workdir.m\
 
 DISBIN=$ROOT/dis/lib/git
 

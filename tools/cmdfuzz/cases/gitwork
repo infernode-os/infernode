@@ -1,0 +1,33 @@
+# git/fs kept its caller's output open: a pipeline with log.sh or status.sh in it never ended
+run	"load std\ncmd/git/init r >/dev/null\necho a >r/a\ncmd/git/add r/a\ncmd/git/commit -m one r >/dev/null\ncmd/git/log.sh r | sed -n '/^    /p'"
+out	b"    one\n"
+
+# a name with a blank was two names to status.sh, neither of them there
+run	"load std\ncmd/git/init r >/dev/null\nmkdir r/'d x'\necho a >r/'d x/b c'\necho z >r/z\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\necho b >r/'d x/b c'\necho n >r/'n w'\nmv r/z z\ncmd/git/status.sh r"
+out	b" M d x/b c\n D z\n?? n w\n"
+
+# status.sh in a directory of the work tree compared the whole tree with that directory
+run	'load std\ncmd/git/init r >/dev/null\nmkdir r/d\necho a >r/a\necho b >r/d/b\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\ncmd/git/status.sh r/d\necho end'
+out	b"end\n"
+
+# ./name in a directory of the work tree
+run	'load std\ncmd/git/init r >/dev/null\nmkdir r/d\necho b >r/d/b\n@{pctl forkns; cd r/d; cmd/git/add ./b}\ncmd/git/commit -m one r >/dev/null\ncmd/git/fs -m m r/.git >/dev/null\ncat m/HEAD/tree/d/b'
+file m	None
+out	b"b\n"
+
+# a commit of what HEAD has already was made
+run	'load std\ncmd/git/init r >/dev/null\necho a >r/a\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\ncmd/git/add r\nif {cmd/git/commit -m two r >[2]/dev/null} {echo made} {echo refused}'
+out	b"refused\n"
+
+# checkout left the files the other branch has not, and the next commit had them
+run	'load std\ncmd/git/init r >/dev/null\necho a >r/a\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\ncmd/git/checkout -b b r >/dev/null\necho n >r/n\ncmd/git/add r\ncmd/git/commit -m two r >/dev/null\ncmd/git/checkout r main >/dev/null\nif {ftest -e r/n} {echo left} {echo gone}\ncmd/git/checkout r b >/dev/null\ncat r/n'
+out	b"gone\nn\n"
+
+# checkout wrote over a file that was not tracked
+run	'load std\ncmd/git/init r >/dev/null\necho a >r/a\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\ncmd/git/checkout -b b r >/dev/null\necho n >r/n\ncmd/git/add r\ncmd/git/commit -m two r >/dev/null\ncmd/git/checkout r main >/dev/null\necho mine >r/n\nif {cmd/git/checkout r b >[2]/dev/null} {echo done} {echo refused}\ncat r/n'
+out	b"refused\nmine\n"
+
+# a branch with a slash in its name was one file of that name
+run	'load std\ncmd/git/init r >/dev/null\necho a >r/a\ncmd/git/add r\ncmd/git/commit -m one r >/dev/null\ncmd/git/branch r x/y >/dev/null\ncmd/git/fs -m m r/.git >/dev/null\nls m/branch/heads m/branch/heads/x\ncat m/branch/heads/x/y/msg'
+file m	None
+out	b"m/branch/heads/main\nm/branch/heads/x\nm/branch/heads/x/y\none\n"

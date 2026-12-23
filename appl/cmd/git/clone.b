@@ -62,19 +62,19 @@ init(nil: ref Draw->Context, args: list of string)
 	if(verbose)
 		sys->fprint(stderr, "cloning %s into %s\n", remoteurl, dir);
 
-	# Create target directory
-	dfd := sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755);
-	if(dfd == nil) {
-		# Directory may already exist
-		(n, nil) := sys->stat(dir);
-		if(n < 0)
-			fail(sprint("mkdir %s: %r", dir));
-	}
-	dfd = nil;
+	# Into a directory that is not there, or has nothing in it: HEAD and
+	# config of a repository already there were written over
+	fd := sys->open(dir, Sys->OREAD);
+	if(fd != nil) {
+		(n, nil) := sys->dirread(fd);
+		if(n != 0)
+			fail(dir + " already exists and is not an empty directory");
+	} else if(sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755) == nil)
+		fail(sprint("mkdir %s: %r", dir));
+	fd = nil;
 
-	# Init repo
 	gitdir := dir + "/.git";
-	(nil, ierr) := git->initrepo(gitdir, 0);
+	(newrepo, ierr) := git->initrepo(gitdir, 0);
 	if(ierr != nil)
 		fail("initrepo: " + ierr);
 
@@ -82,7 +82,7 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "discovering refs...\n");
 
 	# Discover remote refs
-	(refs, nil, derr) := git->discover(remoteurl);
+	(refs, caps, derr) := git->discover(remoteurl);
 	if(derr != nil)
 		fail("discover: " + derr);
 
@@ -101,23 +101,11 @@ init(nil: ref Draw->Context, args: list of string)
 			sys->fprint(stderr, "  (%d additional refs not shown)\n", skipped);
 	}
 
-	if(refs == nil)
-		fail("no refs found");
-
-	# Collect hashes to fetch (heads, tags, and HEAD only — skip PRs)
-	want: list of Hash;
-	seen: list of string;
-	for(rl := refs; rl != nil; rl = tl rl) {
-		r := hd rl;
-		if(r.name != "HEAD"
-		   && !(len r.name > 11 && r.name[:11] == "refs/heads/")
-		   && !(len r.name > 10 && r.name[:10] == "refs/tags/"))
-			continue;
-		hexstr := r.hash.hex();
-		if(!git->inlist(hexstr, seen)) {
-			want = r.hash :: want;
-			seen = hexstr :: seen;
-		}
+	want := git->missing(newrepo, refs);
+	if(want == nil) {
+		writeconfig(gitdir, remoteurl);
+		sys->fprint(stderr, "git/clone: warning: %s has no branches\n", remoteurl);
+		return;
 	}
 
 	if(verbose)
@@ -153,7 +141,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# Determine default branch and write local HEAD + branch ref
 	defaultbranch := "main";
 	headhash := git->nullhash();
-	for(rl = refs; rl != nil; rl = tl rl) {
+	for(rl := refs; rl != nil; rl = tl rl) {
 		r := hd rl;
 		if(r.name == "HEAD") {
 			headhash = r.hash;
@@ -161,15 +149,19 @@ init(nil: ref Draw->Context, args: list of string)
 		}
 	}
 
-	# Find which branch HEAD points to
-	if(!headhash.isnil()) {
+	# Which branch HEAD is: as the server says, or one at its commit
+	symref := "symref=HEAD:refs/heads/";
+	for(; caps != nil; caps = tl caps)
+		if(len hd caps > len symref && (hd caps)[:len symref] == symref)
+			break;
+	if(caps != nil)
+		defaultbranch = (hd caps)[len symref:];
+	else if(!headhash.isnil()) {
 		for(rl = refs; rl != nil; rl = tl rl) {
 			r := hd rl;
-			if(r.name != "HEAD" && r.hash.eq(headhash)) {
-				if(len r.name > 11 && r.name[:11] == "refs/heads/") {
-					defaultbranch = r.name[11:];
-					break;
-				}
+			if(r.hash.eq(headhash) && len r.name > 11 && r.name[:11] == "refs/heads/") {
+				defaultbranch = r.name[11:];
+				break;
 			}
 		}
 	}
@@ -178,23 +170,8 @@ init(nil: ref Draw->Context, args: list of string)
 	if(!headhash.isnil())
 		check(git->writeref(gitdir, "refs/heads/" + defaultbranch, headhash));
 
-	# Write HEAD
-	headfd := sys->create(gitdir + "/HEAD", Sys->OWRITE, 8r644);
-	if(headfd != nil) {
-		data := array of byte ("ref: refs/heads/" + defaultbranch + "\n");
-		sys->write(headfd, data, len data);
-	}
-
-	# Write remote config
-	configfd := sys->open(gitdir + "/config", Sys->OWRITE);
-	if(configfd != nil) {
-		sys->seek(configfd, big 0, Sys->SEEKEND);
-		remote := "[remote \"origin\"]\n";
-		remote += "\turl = " + remoteurl + "\n";
-		remote += "\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
-		rdata := array of byte remote;
-		sys->write(configfd, rdata, len rdata);
-	}
+	check(git->writesymref(gitdir, "HEAD", "refs/heads/" + defaultbranch));
+	writeconfig(gitdir, remoteurl);
 
 	# Checkout working tree
 	if(!headhash.isnil()) {
@@ -219,6 +196,16 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	sys->print("cloned %s into %s\n", remoteurl, dir);
+}
+
+writeconfig(gitdir, remoteurl: string)
+{
+	fd := sys->open(gitdir + "/config", Sys->OWRITE);
+	if(fd == nil)
+		fail(sprint("config: %r"));
+	sys->seek(fd, big 0, Sys->SEEKEND);
+	if(sys->fprint(fd, "[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", remoteurl) < 0)
+		fail(sprint("config: %r"));
 }
 
 reponame(urlstr: string): string

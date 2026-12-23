@@ -343,6 +343,51 @@ pooladd(Pool *p, Bhdr *q)
 		tp->right = q;
 }
 
+/*
+ * Chunks with nothing in them, given back to the host; the pool is locked.
+ * A pool grows a chunk at a time and chunks are not joined, so one filled
+ * with small blocks and emptied had no block larger than a chunk, and
+ * could not grow to make one: once small images had filled the image
+ * pool, none over 4 MB could be made again.  Only a pool whose blocks
+ * move is searched: the collector walks the heap's chunks by their links.
+ */
+static int
+poolgiveback(Pool *p)
+{
+	Bhdr *c, *b, *next, **l;
+	ulong n;
+	int given;
+
+	if(p->move == nil)
+		return 0;
+	given = 0;
+	l = &p->chain;
+	for(c = p->chain; c != nil; c = next){
+		next = c->clink;
+		b = B2NB(c);
+		if(b->magic != MAGIC_F || B2NB(b)->magic != MAGIC_E){
+			l = &c->clink;
+			continue;
+		}
+		n = c->csize + p->quanta+1;	/* as it was asked for: csize has one of the two ends */
+		pooldel(p, b);
+		*l = next;
+#ifdef _WIN32
+		if(!sbrkfree(c)){
+#else
+		if(munmap(c, n) < 0){
+#endif
+			*l = c;
+			pooladd(p, b);
+			l = &c->clink;
+			continue;
+		}
+		p->arenasize -= n;
+		given = 1;
+	}
+	return given;
+}
+
 static void*
 dopoolalloc(Pool *p, ulong asize, ulong pc)
 {
@@ -423,7 +468,7 @@ dopoolalloc(Pool *p, ulong asize, ulong pc)
 		ns = p->maxsize-p->arenasize-ldr-ldr;
 		ns &= ~p->quanta;
 		if (ns < size) {
-			if(poolcompact(p)) {
+			if(poolgiveback(p) || poolcompact(p)) {
 				unlock(&p->l);
 				return dopoolalloc(p, osize, pc);
 			}

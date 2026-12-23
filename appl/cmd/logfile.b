@@ -15,16 +15,16 @@ Logfile: module {
 
 Fidrec: adt {
 	fid: 	int;		# fid of read
-	rq: 	list of (int, Sys->Rread);	# outstanding read requests
-	pos:	int;		# current position in the logfile
+	rq: 	list of (int, Sys->Rread);	# outstanding read requests, oldest first
+	pos:	big;		# current position in the logfile
 };
 
 Circbuf: adt {
-	start: int;
+	start: big;
 	data: array of byte;
 	new: fn(size: int): ref Circbuf;
 	put: fn(b: self ref Circbuf, d: array of byte): int;
-	get: fn(b: self ref Circbuf, s, n: int): (int, array of byte);
+	get: fn(b: self ref Circbuf, s: big, n: int): (big, array of byte);
 };
 
 Fidhash: adt
@@ -39,7 +39,7 @@ Fidhash: adt
 usage()
 {
 	sys->fprint(stderr, "usage: logfile [-size] file\n");
-	raise "fail: usage";
+	raise "fail:usage";
 }
 
 init(nil: ref Draw->Context, argv: list of string)
@@ -52,8 +52,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	if (argv != nil)
 		argv = tl argv;
 	if (argv != nil && len hd argv && (hd argv)[0] == '-' && len hd argv > 1) {
-		if ((bufsize = int ((hd argv)[1:])) <= 0) {
-			sys->fprint(stderr, "logfile: can't have a zero buffer size\n");
+		(size, rest) := number((hd argv)[1:]);
+		bufsize = size;
+		if (bufsize <= 0 || rest != nil) {
+			sys->fprint(stderr, "logfile: bad buffer size %s\n", (hd argv)[1:]);
 			usage();
 		}
 		argv = tl argv;
@@ -65,15 +67,26 @@ init(nil: ref Draw->Context, argv: list of string)
 	(dir, f) := pathsplit(path);
 	if (sys->bind("#s", dir, Sys->MBEFORE) == -1) {
 		sys->fprint(stderr, "logfile: bind #s failed: %r\n");
-		return;
+		raise "fail:bind";
 	}
 	fio := sys->file2chan(dir, f);
 	if (fio == nil) {
 		sys->fprint(stderr, "logfile: couldn't make %s: %r\n", path);
-		return;
+		raise "fail:file2chan";
 	}
 
 	spawn logserver(fio, bufsize);
+}
+
+number(s: string): (int, string)
+{
+	n := 0;
+	for (i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++) {
+		if (n > (1<<30) / 10)
+			return (-1, s);
+		n = n * 10 + s[i] - '0';
+	}
+	return (n, s[i:]);
 }
 
 logserver(fio: ref Sys->FileIO, bufsize: int)
@@ -90,26 +103,36 @@ logserver(fio: ref Sys->FileIO, bufsize: int)
 	(nil, count, fid, rc) := <-fio.read =>
 		r := readers.get(fid);
 		if (rc == nil) {
-			if (r != nil)
+			# nobody waits for what it asked
+			if (r != nil) {
 				readers.del(r);
+				wl: list of ref Fidrec;
+				for (; waitlist != nil; waitlist = tl waitlist)
+					if (hd waitlist != r)
+						wl = hd waitlist :: wl;
+				waitlist = wl;
+			}
 			continue;
 		}
 		if (r == nil) {
 			r = ref Fidrec(fid, nil, buf.start);
-			if (r.pos < len buf.data)
-				r.pos = len buf.data;		# first buffer's worth is garbage
+			if (r.pos < big len buf.data)
+				r.pos = big len buf.data;		# first buffer's worth is garbage
 			readers.put(r);
 		}
 
-		(s, d) := buf.get(r.pos, count);
-		r.pos = s + len d;
-
-		if (d != nil) {
+		s: big;
+		d: array of byte;
+		if (r.rq == nil) {	# else it is after those already waiting
+			(s, d) = buf.get(r.pos, count);
+			r.pos = s + big len d;
+		}
+		if (d != nil || count <= 0) {
 			rc <-= (d, nil);
 		} else {
 			if (r.rq == nil)
 				waitlist = r :: waitlist;
-			r.rq = (count, rc) :: r.rq;
+			r.rq = append(r.rq, (count, rc));
 		}
 
 	(nil, data, nil, wc) := <-fio.write =>
@@ -123,31 +146,42 @@ logserver(fio: ref Sys->FileIO, bufsize: int)
 		wl := waitlist;
 		for (waitlist = nil; wl != nil; wl = tl wl) {
 			r := hd wl;
-			if (availcount == 0) {
-				spawn worker(workchan, availchan);
-				availcount++;
-			}
 			(count, rc) := hd r.rq;
+			if (r.pos >= buf.start + big len buf.data) {	# it has all there is
+				waitlist = r :: waitlist;
+				continue;
+			}
 			r.rq = tl r.rq;
 
 			# optimisation: if the read request wants exactly the data provided
 			# in the write request, then use the original data buffer.
-			s: int;
+			s: big;
 			d: array of byte;
-			if (count >= n && r.pos == buf.start + len buf.data - n)
+			if (count >= n && n == len data && r.pos == buf.start + big (len buf.data - n))
 				(s, d) = (r.pos, data);
 			else
 				(s, d) = buf.get(r.pos, count);
-			r.pos = s + len d;
+			r.pos = s + big len d;
+			if (availcount == 0) {
+				spawn worker(workchan, availchan);
+				availcount++;
+			}
 			workchan <-= (rc, d);
 			availcount--;
-			if (r.rq != nil)
-				waitlist = r :: waitlist;
+			if (r.rq != nil)	# the next of its requests, from here
+				wl = r :: r :: tl wl;
 			d = nil;
 		}
 		data = nil;
 		wl = nil;
 	}
+}
+
+append(l: list of (int, Sys->Rread), r: (int, Sys->Rread)): list of (int, Sys->Rread)
+{
+	if (l == nil)
+		return r :: nil;
+	return hd l :: append(tl l, r);
 }
 
 worker(work: chan of (Sys->Rread, array of byte), ready: chan of int)
@@ -162,7 +196,7 @@ worker(work: chan of (Sys->Rread, array of byte), ready: chan of int)
 		
 Circbuf.new(size: int): ref Circbuf
 {
-	return ref Circbuf(0, array[size] of byte);
+	return ref Circbuf(big 0, array[size] of byte);
 }
 
 # return number of bytes actually written
@@ -174,30 +208,30 @@ Circbuf.put(b: self ref Circbuf, d: array of byte): int
 		d = d[0:blen];
 	dlen := len d;
 
-	offset := b.start % blen;
+	offset := int (b.start % big blen);
 	if (offset + dlen <= blen) {
 		b.data[offset:] = d;
 	} else {
 		b.data[offset:] = d[0:blen - offset];
 		b.data[0:] = d[blen - offset:];
 	}
-	b.start += dlen;
+	b.start += big dlen;
 	return dlen;
 }
 
 # return (start, data)
-Circbuf.get(b: self ref Circbuf, s, n: int): (int, array of byte)
+Circbuf.get(b: self ref Circbuf, s: big, n: int): (big, array of byte)
 {
 	# if the beginning's been overrun, start from the earliest place we can.
 	# we could put some indication of elided bytes in the buffer.
 	if (s < b.start)
 		s = b.start;
 	blen := len b.data;
-	if (s + n > b.start + blen)
-		n = b.start + blen - s;
+	if (s + big n > b.start + big blen)
+		n = int (b.start + big blen - s);
 	if (n <= 0)
 		return (s, nil);
-	o := s % blen;
+	o := int (s % big blen);
 	d := array[n] of byte;
 	if (o + n <= blen)
 		d[0:] = b.data[o:o+n];

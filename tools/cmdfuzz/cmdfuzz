@@ -92,6 +92,7 @@ import common  # noqa: E402
 import filters  # noqa: E402,F401
 import archives  # noqa: E402,F401
 import files  # noqa: E402,F401
+import daemons  # noqa: E402,F401
 import fat  # noqa: E402,F401
 import shell  # noqa: E402,F401
 import hostile  # noqa: E402,F401

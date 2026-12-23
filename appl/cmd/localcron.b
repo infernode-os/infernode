@@ -286,3 +286,4 @@ getuser(): string
 
 	return string buf[0:n];	
 }
+

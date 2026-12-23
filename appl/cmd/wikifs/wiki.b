@@ -823,7 +823,12 @@ allocnum(title: string, mustbenew:int): int
 		return n;
 	}
 
-	if((lfd := getlock("d/L.map")) == nil)
+	# Not assigned within the test: a call's result there is kept in a
+	# temporary of the frame as well, so "lfd = nil" let go of one
+	# reference of two, and currentmap below waited for this lock until
+	# it gave up, where the store's server has exclusive files.
+	lfd := getlock("d/L.map");
+	if(lfd == nil)
 		return -1;
 	d := wdirstat("d/map");
 	if(d == nil){

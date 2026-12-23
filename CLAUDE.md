@@ -424,6 +424,7 @@ timeoutTask(ch: chan of int, ms: int)
 | `bufio_test.b` | bufio(2): each call alone, and Model: files of random sizes, opened to read, to read and write, or from an array, given 60 random operations each (reads and writes of about a buffer's length, bytes, characters, lines, going back one, seeks each way, flushes) and compared after each with an array of bytes and a place in it, the file at the end too; `-n` rounds from seed `-s`. PutsAcross: a string whose last character lies across the buffer's end is written whole (the part after it was lost) |
 | `spawn_test.b` | Process spawning |
 | `spawn_exec_test.b` | Process exec after spawn |
+| `os_test.b` | os(1), a host command from Inferno: in 100 runs (`-n`) the command's standard error always arrives (its copier was killed as the output ended: one run in seven lost what the command said), 5000 lines on both streams whole, the exit status, errors written long after the output is closed, a process left holding the standard error not waited for, and os ending when no one reads its output (`os yes` into `sed 2q` hung for good); skips with no host `sh` |
 | `tcp_test.b` | TCP networking |
 | `9p_export_test.b` | 9P protocol export |
 | `tempfile_test.b` | Temporary file operations |

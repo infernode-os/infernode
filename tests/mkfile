@@ -476,6 +476,7 @@ TARG=\
 	matrix_sysmon_test.dis\
 	matrix_test.dis\
 	opus_test.dis\
+	os_test.dis\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\

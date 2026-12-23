@@ -5231,7 +5231,19 @@ realmhelper(r: ref Realm)
 			if(rq.replace)
 				hist = Hnone;
 			e: string;
-			if(rq.method == "POST" && s.gate)
+			# It is this realm's page that asks, and its address
+			# the request is judged by.  It was the session's
+			# (navigate): a request still queued when the user
+			# took the session to a file: page was then a file:
+			# page's, and a network page's script opened a file.
+			if(r.pg != s.pg)
+				e = "the page has been left";
+			else if(!page->mayload(r.pg.url, rq.url)) {
+				sch := lower(scheme(rq.url));
+				if(sch == "")
+					sch = "file";
+				e = "a page from the network may not open a " + sch + ": address";
+			} else if(rq.method == "POST" && s.gate)
 				e = "a script's post is not sent: a gated session posts only a form the user approved";
 			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);

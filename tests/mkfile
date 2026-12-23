@@ -8,6 +8,7 @@ DIRS=\
 TARG=\
 	authnode.dis\
 	diswrite_test.dis\
+	font_hostile_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
 	gentmpl.dis\
@@ -29,6 +30,7 @@ TARG=\
 	i420_test.dis\
 	tensor_test.dis\
 	layers_test.dis\
+	mermaid_charts_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
 	charongate.dis\
@@ -76,6 +78,7 @@ TARG=\
 	dp9ik_proto_test.dis\
 	errlabel_leak_test.dis\
 	crypto_test.dis\
+	csv_test.dis\
 	login_test.dis\
 	signer_test.dis\
 	passwd_test.dis\
@@ -120,6 +123,7 @@ TARG=\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
 	gc_fdclose_test.dis\
+	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
@@ -152,6 +156,7 @@ TARG=\
 	draw_release_test.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\
+	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
 	alt_nilchan_test.dis\
@@ -501,6 +506,10 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	fontprobe.dis\
+	docprobe.dis\
+	imgprobe.dis\
+	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -706,6 +715,9 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	csv.m\
+	rfc822.m\
+	man.m\
 
 DISBIN=$ROOT/dis/tests
 

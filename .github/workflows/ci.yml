@@ -894,7 +894,7 @@ jobs:
         # then random cases of each kind that has some, held to models of
         # the manual pages and to Python's libraries.
         python3 tools/cmdfuzz/cmdfuzz -c -m="-c0;-c1"
-        python3 tools/cmdfuzz/cmdfuzz -G -n 1000 -s 1 -j 2 -m="-c0;-c1"
+        python3 tools/cmdfuzz/cmdfuzz -G -n 2000 -s 1 -j 2 -m="-c0;-c1"
 
     - name: Keep cmdfuzz's failures
       if: failure()

@@ -13,7 +13,7 @@ def out(ls):
 	return "".join(l + "\n" for l in ls).encode()
 
 
-def small(r, n=10):
+def few(r, n=10):
 	"""lines over so few letters that many are the same"""
 	return [r.choice(["", "a", "b", "ab", "a b", "a\tb", "abc", "é", "B", "aa", "日", "a0"]) + r.choice(["", "", "b", " "])
 		for _ in range(r.randint(0, n))]
@@ -33,7 +33,7 @@ def sort(r):
 		ls = [r.choice(["", " ", "+", "-", "-"]) + str(r.choice([0, 1, 2, 10, 9, 7, 2147483647, 2147483648, 4294967297, 123456789012, r.randint(0, 99)]))
 			+ r.choice(["", " a", " b", "x"]) for _ in range(r.randint(0, 12))]
 	else:
-		ls = small(r) + [line(r) for _ in range(r.randint(0, 5))]
+		ls = few(r) + [line(r) for _ in range(r.randint(0, 5))]
 	fl = ("-n " if nflag else "") + ("-r " if rflag else "")
 	arg, name = infile(r, None)
 
@@ -53,7 +53,7 @@ def sort(r):
 @kind
 def uniq(r):
 	u, d = r.random() < .3, r.random() < .3
-	ls = [l for l in small(r) for _ in range(r.choice([1, 1, 2, 3]))]
+	ls = [l for l in few(r) for _ in range(r.choice([1, 1, 2, 3]))]
 	arg, name = infile(r, None)
 
 	def model(f):
@@ -89,7 +89,7 @@ def comm(r):
 			if str(c) not in hide:
 				o.append(lead[c - 1] + l)
 		return out(o), True
-	fs = {n: joinlines(r, sorted(small(r))) for n in ("f1", "f2")}
+	fs = {n: joinlines(r, sorted(few(r))) for n in ("f1", "f2")}
 	return Case("comm %s f1 f2" % hide, fs, remake=model)
 
 
@@ -594,17 +594,17 @@ def look(r):
 
 @kind
 def diff(r):
-	a = small(r, 14)
+	a = few(r, 14)
 	b = list(a)
 	for _ in range(r.randint(0, 4)):
 		i = r.randint(0, len(b))
 		k = r.random()
 		if k < .4:
-			b[i:i] = small(r, 3)
+			b[i:i] = few(r, 3)
 		elif k < .7:
 			del b[i:i + r.randint(1, 3)]
 		else:
-			b[i:i + 1] = small(r, 2)
+			b[i:i + 1] = few(r, 2)
 	e = r.random() < .4
 
 	def rng(s):
@@ -668,6 +668,12 @@ def diff(r):
 def sed(r):
 	import sedmodel
 	return sedmodel.case(r)
+
+
+@kind
+def ed(r):
+	import edmodel
+	return edmodel.case(r)
 
 
 @kind

@@ -130,3 +130,20 @@ def mv(r):
 			return c, False
 		return c, all([mvto(t, p, dst + "/" + split(p)[1]) for p in src])
 	return fileops(r, op)
+
+
+@kind
+def rm(r):
+	"""rm(1): what is named goes, and nothing else"""
+	def op(r, t):
+		fl = r.choice(["", "", "-r ", "-r ", "-f ", "-rf ", "-rF "])
+		ok, ps = True, [path(r, t) for _ in range(r.choice([1, 1, 2, 3]))]
+		c = "rm %s%s" % (fl, " ".join(spell(r, t, p) for p in ps))
+		for p in ps:
+			v = at(t, p)
+			if v is None or isinstance(v, dict) and v and "r" not in fl:
+				ok = ok and "f" in fl
+				continue
+			del at(t, split(p)[0])[split(p)[1]]
+		return c, ok
+	return fileops(r, op)

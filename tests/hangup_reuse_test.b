@@ -69,6 +69,16 @@ announce(t: ref T): (Sys->Connection, string)
 	return (c, hd tl f);
 }
 
+# Not mended there: a hangup closes the socket at once, and a Windows
+# handle cannot be kept with another socket put under it (so_hangheld
+# in emu/Nt and emu/FreeBSD).
+nothere(t: ref T)
+{
+	h := readfile("/env/emuhost");
+	if(h == "Nt" || h == "FreeBSD")
+		t.skip("a hung up socket's number is not kept on " + h);
+}
+
 # ---- a listener whose announcement is hung up is told, whenever it is
 
 listenproc(c: Sys->Connection, go, done: chan of int)
@@ -80,6 +90,7 @@ listenproc(c: Sys->Connection, go, done: chan of int)
 
 testListen(t: ref T)
 {
+	nothere(t);
 	end := sys->millisec() + Ms;
 	for(n := 0; sys->millisec() - end < 0; n++){
 		(c, port) := announce(t);
@@ -182,6 +193,7 @@ hanger(port: string, id: int, end: int, bad: chan of string, fin: chan of string
 
 testRead(t: ref T)
 {
+	nothere(t);
 	(c, port) := announce(t);
 	spawn echoer(c);
 	bad := chan[16] of string;

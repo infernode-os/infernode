@@ -35,3 +35,9 @@ file simple	b"a\tone\n"
 file simpleindex	b"0\t0\na\t0\n"
 in	b"/a/"
 status	ok
+# past the last entry was an entry of nothing, and no way back from it
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple -c '/b/+a'"
+file simple	b"a\tone\nb\ttwo\n"
+file simpleindex	b"a\t0\nb\t6\n"
+out	"#6\n"
+err	"couldn't find a next entry"

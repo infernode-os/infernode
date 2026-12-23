@@ -146,6 +146,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |
 | `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
 | `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |
+| `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |

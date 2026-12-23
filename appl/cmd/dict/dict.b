@@ -683,7 +683,7 @@ setdotnext()
 	b: big;
 
 	b = dict->nextoff(dot.doff[dot.cur] + big 1);
-	if(b < big 0){
+	if(b < big 0 || b >= bdict.seek(big 0, 2)){
 		err("couldn't find a next entry");
 		return;
 	}

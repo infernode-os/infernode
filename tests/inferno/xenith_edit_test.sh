@@ -218,6 +218,13 @@ gamma delta
 end
 '
 
+# a pipe command while the window's rdsel is open, as the command before
+# in an x can still have it: the command had no input, and its text went
+setbody $TEXT
+{echo ',x/.*\n/ |cat' > $W/edit; sleep 1} < $W/rdsel
+b="{cat $W/body}
+check 'edit pipe with rdsel open' $b $TEXT
+
 echo clean > $W/ctl
 echo delete > $W/ctl
 

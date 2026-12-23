@@ -22,7 +22,6 @@ Windowm : module {
 		noscroll : int;
 		echomode : int;
 		wrselrange : Dat->Range;
-		rdselfd : ref Sys->FD;
 		col : cyclic ref Columnm->Column;
 		eventx : cyclic ref Xfidm->Xfid;
 		events : string;

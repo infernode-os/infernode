@@ -93,7 +93,15 @@ Styxserver.reply(srv: self ref Styxserver, m: ref Rmsg): int
 		m = ref Rmsg.Error(m.tag, "Styx reply didn't fit");
 		a = m.pack();
 	}
-	return sys->write(srv.fd, a, len a);
+	# a client that has gone (its end of the pipe closed) is an error
+	# for the server's loop to see, not an exception that breaks it
+	# (a page's memfs, as the page closed, was left Broken and kept)
+	{
+		return sys->write(srv.fd, a, len a);
+	} exception {
+	"write on closed pipe" =>
+		return -1;
+	}
 }
 
 Styxserver.devversion(srv: self ref Styxserver, m: ref Tmsg.Version): int

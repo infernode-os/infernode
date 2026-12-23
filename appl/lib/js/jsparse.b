@@ -157,10 +157,11 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 			fail(p, p.t.pos, "unexpected " + desc(p.t));
 		prog := ref Node.Program(0, len src, body, ismod, p.strict);
 		if(jscheck == nil) {
-			jscheck = load Jscheck Jscheck->PATH;
-			if(jscheck == nil)
+			m := load Jscheck Jscheck->PATH;
+			if(m == nil)
 				return (nil, sys->sprint("cannot load %s: %r", Jscheck->PATH));
-			jscheck->init();
+			m->init();
+			jscheck = m;
 		}
 		(at, msg) := jscheck->checkeval(prog, ctx, privnames);
 		if(msg != nil)
@@ -1430,6 +1431,7 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	p.inclassfield = 0;
 	p.instaticblock = 0;
 	(params, simple) := formals(p);
+	p.inparams = 0;	# its body is not, though it be in a default value itself
 	if(simple)
 		flags |= Fsimple;
 	bodypos := p.t.pos;
@@ -1612,6 +1614,7 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 	p.async = async;
 	p.gen = 0;
 	p.infunc = 1;
+	p.inparams = 0;
 	p.toplevelawait = 0;
 	p.instaticblock = 0;
 	simple := 1;
@@ -2903,10 +2906,11 @@ primary(p: ref P): ref Node
 			p.t = r;
 			# a pattern's errors are early errors
 			if(jsre == nil) {
-				jsre = load Jsre Jsre->PATH;
-				if(jsre == nil)
+				m := load Jsre Jsre->PATH;
+				if(m == nil)
 					fail(p, pos, sys->sprint("cannot load %s: %r", Jsre->PATH));
-				jsre->init();
+				m->init();
+				jsre = m;
 			}
 			(rf, ferr) := jsre->parseflags(r.flags);
 			if(ferr == nil)

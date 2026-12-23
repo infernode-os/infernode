@@ -137,11 +137,15 @@ readfile(path: string): string
 		return sys->sprint("error: cannot open %s: %r (is calendar9p running with an account connected?)", path);
 	s := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		r := sys->read(fd, buf, len buf);
+		r := sys->read(fd, buf[part:], len buf - part);
 		if(r <= 0)
 			break;
-		s += string buf[0:r];
+		whole := sys->utfbytes(buf, part + r);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:part + r];
+		part += r - whole;
 	}
 	if(s == "")
 		return "(calendar empty)";

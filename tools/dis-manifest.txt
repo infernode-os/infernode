@@ -775,6 +775,12 @@ dis/tests/bthci_test.dis
 dis/tests/bufio_test.dis
 dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
+dis/tests/charon_fuzz.dis
+dis/tests/charon_heaplock.dis
+dis/tests/charon_imgmem.dis
+dis/tests/charon_memstop.dis
+dis/tests/faulttrace.dis
+dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
@@ -900,6 +906,7 @@ dis/tests/mermaid_flow_test.dis
 dis/tests/mnt_smallmsize_test.dis
 dis/tests/nan_test.dis
 dis/tests/pool_nomem_helper.dis
+dis/tests/restrict_reserve.dis
 dis/tests/jit_unload_test.dis
 dis/tests/js-spike/gctest.dis
 dis/tests/js-spike/loadtest.dis
@@ -1116,6 +1123,7 @@ dis/tests/web_fonts_test.dis
 dis/tests/web_wordbreak_test.dis
 dis/tests/web_hyphen_test.dis
 dis/tests/web_html_test.dis
+dis/tests/web_hostile_test.dis
 dis/tests/web_page_test.dis
 dis/tests/web_style_test.dis
 dis/tests/webclient_test.dis
@@ -1174,6 +1182,7 @@ dis/veltro/speechcmd.dis
 dis/veltro/subagent.dis
 dis/veltro/taskboard9p.dis
 dis/veltro/toollib.dis
+dis/veltro/tools/agent.dis
 dis/veltro/tools/browse.dis
 dis/veltro/tools/calendar.dis
 dis/veltro/tools/charon.dis
@@ -1421,6 +1430,7 @@ dis/tests/veltro_child_test.dis
 dis/tests/veltro_coord_test.dis
 dis/tests/veltro_nsgone_test.dis
 dis/tests/veltro_store_test.dis
+dis/tests/lazyload_test.dis
 dis/tests/webclient_body_test.dis
 dis/tests/webclient_deadline_test.dis
 dis/tests/xenith_tool_test.dis

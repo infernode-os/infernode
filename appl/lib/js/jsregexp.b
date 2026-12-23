@@ -569,7 +569,7 @@ rxiter_next(this: V, nil, nil: int, nil: V, nil: int): V
 		ms := tostrv(getv(m, idxkey(0)));
 		if(slen[ms.x] == 0) {
 			li := tolength(getv(r, alastindex));
-			setv(r, alastindex, num(advance(str(sv.x), li, (d.kind & 2) != 0)), 1);
+			setv(r, alastindex, num(advance(str(sv.x), li, ((d.kind - 30) & 2) != 0)), 1);
 		}
 		return iterresult(m, 0);
 	}

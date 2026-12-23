@@ -241,6 +241,7 @@ TARG=\
 	fetchtools_edge_test.dis\
 	fakecs.dis\
 	ftpfs_test.dis\
+	lazyload_test.dis\
 	webclient_body_test.dis\
 	webclient_cookie_test.dis\
 	webclient_deadline_test.dis\
@@ -272,6 +273,8 @@ TARG=\
 	string_edge_test.dis\
 	geom_edge_test.dis\
 	pool_nomem_helper.dis\
+	faulttrace.dis\
+	restrict_reserve.dis\
 	mail9p_hold.dis\
 	pop3cli.dis\
 	webgetcli.dis\
@@ -294,6 +297,11 @@ TARG=\
 	tk_nomem.dis\
 	xenith_race_helper.dis\
 	xenith_fuzz.dis\
+	charon_fuzz.dis\
+	charon_heaplock.dis\
+	charon_imgmem.dis\
+	charon_memstop.dis\
+	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
 	webfs_fuzz.dis\
@@ -397,6 +405,7 @@ TARG=\
 	web_css_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
+	web_hostile_test.dis\
 	web_browser_test.dis\
 	xenith_htmldoc_test.dis\
 	web_fonts_test.dis\

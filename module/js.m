@@ -98,6 +98,10 @@ Js: module
 		events:	chan of ref Event;	# from the host; Quit ends the page
 		# (where in the realm's namespace, what is bound there, writable)
 		grants:	list of (string, string, int);
+		# the directory the realm's namespace is made in: it makes it,
+		# and the host removes it when the page is gone.  No other realm
+		# has it, another emulator's of the same /tmp included.
+		tree:	string;
 		# around each task
 		lock:	ref fn(id: int);
 		unlock:	ref fn(id: int);

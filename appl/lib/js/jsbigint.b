@@ -113,6 +113,15 @@ bigwrap(x: V, bits: real, signed: int): V
 		return bigfromint(0);
 	ip();
 	i := toip(x);
+	# more bits than it has: itself.  2 to the power of a count past what
+	# an int or memory holds came out 0, and i mod 0 ended the engine.
+	neg := i.cmp(IPint.inttoip(0)) < 0;
+	if(bits > real (i.bits() + 1)) {
+		if(signed || !neg)
+			return x;
+		if(bits > 1048576.0)
+			throwerr(RangeError, "BigInt too large");
+	}
 	m := IPint.inttoip(1).shl(int bits);
 	r := i.mod(m);
 	if(r.cmp(IPint.inttoip(0)) < 0)

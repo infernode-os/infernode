@@ -675,11 +675,10 @@ decode(data: array of byte, cs: string): string
 	if(cs == "utf-16" || cs == "utf-16be" || cs == "utf-16le")
 		return utf16(data, cs);
 	if(convcs == nil) {
-		convcs = load Convcs Convcs->PATH;
-		if(convcs == nil || convcs->init(nil) != nil) {
-			convcs = nil;
+		m := load Convcs Convcs->PATH;
+		if(m == nil || m->init(nil) != nil)
 			return string data;
-		}
+		convcs = m;	# (ready: a page's frames and sheets are read at once)
 	}
 	(btos, err) := convcs->getbtos(cs);
 	if(err != nil && cs == "windows-1252")

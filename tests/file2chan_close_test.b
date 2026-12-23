@@ -29,6 +29,13 @@ implement File2chanCloseTest;
 #   be closed, and at the end it knows of nobody
 # - WriteOnly: a server that never receives on read is told of every
 #   close on write, and leaving with notices waiting harms nothing
+# - NewClient: a server that keeps what a fid wrote until it is told of
+#   a close, on either channel, and answers the fid's read from it (as cs
+#   and dns are, and post9p(2) keeps a connection): every client reads
+#   back its own.  A fid was given to a new open as soon as it was closed:
+#   the new client's write could arrive between the two notices of the
+#   old one's close, and the second took what it had written (post9p hung
+#   up a mount in the middle of its first message, which waited for ever)
 # - ServerLeaves: a server that goes while its files are being closed,
 #   thirty times: the closes end, the file goes, and the next server's
 #   file works (under tools/sanemu, nothing freed is used)
@@ -381,6 +388,80 @@ testWriteOnly(t: ref T)
 	t.asserteq(ok, 0, "and the directory still answers");
 }
 
+keeper(f: ref Sys->FileIO, quit: chan of int)
+{
+	kept: list of (int, array of byte);
+	for(n := 1;; n++){
+	if(n%10 == 0)
+		sys->sleep(1);	# busy, so that what is sent it waits
+	alt{
+	<-quit =>
+		return;
+	(nil, nil, fid, rc) := <-f.read =>
+		if(rc == nil){
+			kept = forget(kept, fid);
+			continue;
+		}
+		data: array of byte;
+		for(l := kept; l != nil; l = tl l)
+			if((hd l).t0 == fid)
+				data = (hd l).t1;
+		rc <-= (data, nil);
+	(nil, data, fid, wc) := <-f.write =>
+		kept = forget(kept, fid);
+		if(wc == nil)
+			continue;
+		kept = (fid, data) :: kept;
+		wc <-= (len data, nil);
+	}
+	}
+}
+
+forget(l: list of (int, array of byte), fid: int): list of (int, array of byte)
+{
+	r: list of (int, array of byte);
+	for(; l != nil; l = tl l)
+		if((hd l).t0 != fid)
+			r = hd l :: r;
+	return r;
+}
+
+asker(id, n: int, file: string, c: chan of int)
+{
+	lost := 0;
+	buf := array[32] of byte;
+	for(i := 0; i < n; i++){
+		q := sys->sprint("%d.%d", id, i);
+		fd := sys->open(file, Sys->ORDWR);
+		if(fd == nil || sys->fprint(fd, "%s", q) < 0){
+			lost++;
+			continue;
+		}
+		m := sys->read(fd, buf, len buf);
+		if(m < 0 || string buf[0:m] != q)
+			lost++;
+		fd = nil;
+	}
+	c <-= lost;
+}
+
+testNewClient(t: ref T)
+{
+	f := sys->file2chan(DIR, "keep");
+	if(f == nil)
+		t.fatal(sys->sprint("file2chan: %r"));
+	quit := chan of int;
+	spawn keeper(f, quit);
+	c := chan of int;
+	for(i := 0; i < 20; i++)
+		spawn asker(i, 100, DIR + "/keep", c);
+	lost := 0;
+	for(i = 0; i < 20; i++)
+		lost += <-c;
+	quit <-= 1;
+	t.asserteq(lost, 0, "of 2000 questions, those whose answer was taken by another's close");
+}
+
 closer(fds: array of ref Sys->FD, c: chan of int)
 {
 	for(i := 0; i < len fds; i++){
@@ -458,6 +539,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Reuse", testReuse);
 	run("Churn", testChurn);
 	run("WriteOnly", testWriteOnly);
+	run("NewClient", testNewClient);
 	run("ServerLeaves", testServerLeaves);
 
 	sys->unmount(nil, DIR);

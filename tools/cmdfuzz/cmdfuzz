@@ -103,6 +103,7 @@ import parsers  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
+import shmods  # noqa: E402,F401
 import logs  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")

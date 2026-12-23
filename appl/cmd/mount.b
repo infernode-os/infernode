@@ -149,7 +149,18 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 	(ok, c) := sys->dial(dest, nil);
 	if(ok < 0)
 			fail("dial failed",  sys->sprint("can't dial %s: %r", dest));
+	keepalive(c);
 	return c.dfd;
+}
+
+# A server gone without a word (its machine asleep, its network changed)
+# is found out by asking: nothing is ever sent by a reader of a file that
+# waits, so its connection stood for ever.  Not every network has the
+# request; it is no error to be without.
+keepalive(c: Sys->Connection)
+{
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");
 }
 
 dialler(dialc: chan of chan of ref Sys->FD, dest: string)
@@ -162,6 +173,7 @@ dialler(dialc: chan of chan of ref Sys->FD, dest: string)
 			reply <-= nil;
 			continue;
 		}
+		keepalive(c);
 		# authcvt holds the far end to who it was the first time: a
 		# reconnection was given to whoever answered with a certificate
 		# of the same signer, mid-session and without a word

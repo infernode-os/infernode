@@ -271,11 +271,12 @@ device returns as many bytes of random data as are requested in the
 .PP
 The
 .B notquiterandom
-device returns as many bytes of pseudo-random data as are requested in the
-.BR read ;
-this is typically faster than
+device returns as many bytes as are requested in the
+.BR read ,
+from a generator (HMAC_DRBG, SP 800-90A) seeded by the host's or the
+board's.  Hosted, it is what a program should read:
 .B random
-but the results are more predictable.
+there is made from the jitter of a clock, a byte in some 80 milliseconds.
 .PP
 On the native kernel,
 .B hwrandom

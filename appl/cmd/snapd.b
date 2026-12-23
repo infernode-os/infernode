@@ -85,7 +85,10 @@ init(nil: ref Draw->Context, args: list of string)
 		'1' =>	oneshot = 1;
 		'a' =>	addr = arg->earg();
 		'p' =>	trees = arg->earg() :: trees;
-		'm' =>	maxdata = big arg->earg();
+		'm' =>
+			maxdata = big arg->earg();
+			if(maxdata <= big 0)
+				arg->usage();
 		* =>	arg->usage();
 		}
 	if(arg->argv() != nil)

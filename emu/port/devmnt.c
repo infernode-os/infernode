@@ -1007,6 +1007,17 @@ mntorphan(Mnt *m, Mntrpc *r)
 			}
 			continue;
 		}
+		/*
+		 * The buffer is for the request, which has been sent or never
+		 * will be; the reply comes in Blocks.  Kept, it was a message's
+		 * size (64K) held for as long as the server took to answer:
+		 * a few thousand readers killed in their calls were the whole
+		 * of a board's kernel pool, and loads, reads and pictures were
+		 * refused at random after (tools/page-fuzz-native).
+		 */
+		free(f->rpc);
+		f->rpc = nil;
+		f->rpclen = 0;
 		f->orphan = f->request.type == Tflush? 2: 1;
 	}
 	unlock(&m->l);
@@ -1525,8 +1536,8 @@ mntralloc(Chan *c, ulong msize)
 			free(new->rpc);
 			new->rpc = mallocz(msize, 0);
 			if(new->rpc == nil){
+				freetag(new->request.tag);	/* (its tag was lost, and used counted down for a call not counted) */
 				free(new);
-				mntalloc.nrpcused--;
 				unlock(&mntalloc.l);
 				exhausted("mount rpc buffer");
 			}

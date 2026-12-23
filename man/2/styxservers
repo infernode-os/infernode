@@ -784,6 +784,8 @@ Get information on selected files in the directory with the given
 In this case, the reply channel is used to send
 a sequence of values, one for each entry in the directory, finishing with a tuple value
 .BR (nil,nil) .
+The first value with a nil directory entry ends the listing, whatever its error string:
+an entry that no longer exists should be left out, not answered with an error.
 The entries to return are those selected by an
 .B offset
 that is the index (origin 0) of the first directory entry to return,

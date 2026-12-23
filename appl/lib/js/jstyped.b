@@ -1087,8 +1087,8 @@ taproto_includes(this: V, a, n: int, nil: V, nil: int): V
 	if(l == 0)
 		return vfalse;
 	k := tointorinf(arg(a, n, 1));
-	if(k == inf)
-		return vfalse;
+	if(k >= real l)
+		return vfalse;	# (past an int's range too)
 	if(k < 0.0) {
 		k += real l;
 		if(k < 0.0)
@@ -1107,8 +1107,8 @@ taproto_indexof(this: V, a, n: int, nil: V, nil: int): V
 	if(l == 0)
 		return num(-1.0);
 	k := tointorinf(arg(a, n, 1));
-	if(k == inf)
-		return num(-1.0);
+	if(k >= real l)
+		return num(-1.0);	# (past an int's range too: the index went negative)
 	if(k < 0.0) {
 		k += real l;
 		if(k < 0.0)

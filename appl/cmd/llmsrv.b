@@ -164,6 +164,7 @@ LlmSession: adt {
 
 	# Session lifecycle
 	closed:         int;
+	holder:         int;	# the fid that wrote hold to ctl, or -1
 	refs:           int;
 
 	toolserr:       string;  # why the last tools document was refused
@@ -198,7 +199,7 @@ asyncrepl: chan of ref Asyncreply;
 pendingops: list of ref Asyncop;
 nextasyncid: int;
 
-MAXSESSIONS: con 128;
+maxsessions := 128;	# -n: a session holds its history, so there is an end to them
 MAXPROMPT: con 1048576;
 MAXCONTEXT: con 16 * 1048576;	# a whole session, written back
 MAXSYSTEM: con 262144;
@@ -228,7 +229,7 @@ defaultreasoning: string;  # ""|"low"|"medium"|"high" — set via -r flag at
 
 usage()
 {
-	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
+	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens] [-n sessions]\n");
 	raise "fail:usage";
 }
 
@@ -299,6 +300,10 @@ init(nil: ref Draw->Context, args: list of string)
 				autocompactdefault = 0;
 		}
 		'C' => windowdefault = strtoint(arg->earg());
+		'n' =>
+			maxsessions = strtoint(arg->earg());
+			if(maxsessions <= 0)
+				usage();
 		* =>   usage();
 		}
 	arg = nil;
@@ -378,16 +383,20 @@ FTYPE(path: big): int
 # --- Session management ---
 
 # Generate an unguessable 128-bit capability token (32 hex chars) from the
-# kernel CSPRNG. Returns nil if /dev/random is unavailable, in which case we
+# kernel CSPRNG. Returns nil if there is no random device, in which case we
 # refuse to mint a session rather than fall back to a guessable name (INFR-321).
+# From /dev/notquiterandom, the DRBG over the host's or the board's generator
+# (cons(3)); hosted, /dev/random is clock jitter at 80 ms a byte, and this is
+# the serving process: each new session stopped every other for 1.3 seconds.
 gentoken(): string
 {
-	fd := sys->open("/dev/random", Sys->OREAD);
-	if(fd == nil)
-		return nil;
 	buf := array[16] of byte;
-	if(sys->readn(fd, buf, len buf) != len buf)
-		return nil;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->readn(fd, buf, len buf) != len buf) {
+		fd = sys->open("/dev/random", Sys->OREAD);
+		if(fd == nil || sys->readn(fd, buf, len buf) != len buf)
+			return nil;
+	}
 	tok := "";
 	for(i := 0; i < len buf; i++)
 		tok += sys->sprint("%.2x", int buf[i]);
@@ -406,8 +415,10 @@ findsessionbyname(name: string): ref LlmSession
 
 newsession(): ref LlmSession
 {
-	if(nsessions >= MAXSESSIONS)
+	if(nsessions >= maxsessions) {
+		sys->werrstr(sys->sprint("too many sessions: %d, the most llmsrv -n allows", maxsessions));
 		return nil;
+	}
 	tok := gentoken();
 	if(tok == nil)
 		return nil;
@@ -442,6 +453,7 @@ newsession(): ref LlmSession
 		0,             # genpid
 		nil,           # pendingwrite
 		0,             # closed
+		-1,            # holder
 		1,             # refs (starts at 1)
 		"",            # toolserr
 		0              # compacting
@@ -495,6 +507,19 @@ closesession(sess: ref LlmSession)
 	sess.closed = 1;
 	cancelgeneration(sess);
 	freesession(sess.id);
+}
+
+# The descriptor a session is held by, closed: whose it was has gone, as
+# a program that is killed goes, saying nothing.  An agent is ended by
+# killing it, and each left its session here with its history: after 128
+# no program on the machine was given one.
+holdergone(fid: int)
+{
+	for(i := 0; i < nsessions; i++)
+		if(sessions[i].holder == fid) {
+			closesession(sessions[i]);
+			return;
+		}
 }
 
 # --- Model aliases ---
@@ -717,7 +742,7 @@ Serve:
 				if(c.data == nil) {
 					sess := newsession();
 					if(sess == nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "cannot allocate session"));
+						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot allocate session: %r")));
 						break;
 					}
 					# Return the capability token, not the numeric id: it is the
@@ -1156,6 +1181,10 @@ Serve:
 				"close" =>
 					closesession(sess);
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				"hold" =>
+					# as long as this descriptor is open
+					sess.holder = m.fid;
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				"cancel" =>
 					cerr := cancelgeneration(sess);
 					if(cerr != nil)
@@ -1194,6 +1223,7 @@ Serve:
 
 		Clunk =>
 			finalizewrite(srv, m.fid);
+			holdergone(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -1247,6 +1277,7 @@ reapstale(srv: ref Styxserver, fid: int)
 		# as a clunk commits a whole one: half a system prompt or
 		# history from a client that had gone.
 		c.data = nil;
+		holdergone(fid);
 		srv.delfid(c);
 	}
 }

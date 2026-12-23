@@ -384,13 +384,17 @@ readfile(path: string): (string, string)
 		return ("", sys->sprint("cannot open %s: %r", path));
 	data := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		nb := sys->read(fd, buf, len buf);
+		nb := sys->read(fd, buf[part:], len buf - part);
 		if(nb < 0)
 			return ("", sys->sprint("read %s: %r", path));
 		if(nb == 0)
 			break;
-		data += string buf[0:nb];
+		whole := sys->utfbytes(buf, part + nb);
+		data += string buf[0:whole];
+		buf[0:] = buf[whole:part + nb];
+		part += nb - whole;
 	}
 	return (data, nil);
 }

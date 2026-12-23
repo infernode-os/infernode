@@ -107,10 +107,10 @@ encode(w, h: int, y, u, v: array of byte, quality: int): (array of byte, string)
 	if(quality < 1 || quality > 100)
 		return (nil, "jpegenc: quality not 1-100");
 	if(dcl == nil){
-		dcl = codes(dclbits, dcvals);
 		acl = codes(aclbits, aclvals);
 		dcc = codes(dccbits, dcvals);
 		acc = codes(accbits, accvals);
+		dcl = codes(dclbits, dcvals);	# last: it says all four are made
 	}
 	ql := scaleq(lumq, quality);
 	qc := scaleq(chrq, quality);

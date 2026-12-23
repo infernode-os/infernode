@@ -95,8 +95,13 @@ exec(args: string): string
 		return sys->sprint("error: hear: %r");
 	result := "";
 	buf := array[8192] of byte;
-	while((k := sys->read(fd, buf, len buf)) > 0)
-		result += string buf[0:k];
+	part := 0;	# bytes of a character that a read's end cut
+	while((k := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + k);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + k];
+		part += k - whole;
+	}
 	if(k < 0)
 		return sys->sprint("error: hear: %r");
 	if(result == "")

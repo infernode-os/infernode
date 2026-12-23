@@ -9,7 +9,6 @@ include "sh.m";
 
 Namespace: adt {
 	name: string;
-	madecmd: array of int;
 	mods: list of (string, Shellbuiltin);
 	builtins: array of list of (string, Shellbuiltin);
 };
@@ -38,35 +37,38 @@ runbuiltin(ctxt: ref Sh->Context, nil: Sh,
 	cmd := (hd argv).word;
 	case cmd {
 	"mload" or "munload" =>
-		if(tl argv == nil)
+		if(tl argv == nil || (hd tl argv).word == nil)
 			ctxt.fail("usage", "usage: "+cmd+" name [module...]");
 
 		# by doing this lock, we're relying on modules not to invoke a command
 		# in initbuiltin that calls back into mload. since they shouldn't be running
 		# any commands in initbuiltin anyway, this seems like a reasonable assumption.
 		lock <-= 1;
+		status := "";
 		{
 			name := (hd tl argv).word;
 			for(argv = tl tl argv; argv != nil; argv = tl argv){
-				if((hd argv).cmd != nil)
-					ctxt.fail("usage", "usage: "+cmd+" namespace [module...]");
+				if((hd argv).word == nil)
+					ctxt.fail("usage", "usage: "+cmd+" name [module...]");
 				if(cmd == "mload")
 					mload(ctxt, name, (hd argv).word);
 				else
-					munload(ctxt, name, (hd argv).word);
+					if((s := munload(ctxt, name, (hd argv).word)) != nil)
+						status = s;
 			}
 		}exception{
-		"fail:*" =>
+		"*" =>
+			pending = nil;
 			<-lock;
 			raise;
 		}
 		<-lock;
-		return nil;
+		return status;
 	* =>
 		if(len argv < 2)
 			ctxt.fail("usage", sys->sprint("usage: %s command", (hd argv).word));
 
-		b := lookup(ctxt, (hd argv).word, (hd tl argv).word, Builtin, nil);
+		b := lookup(ctxt, (hd argv).word, (hd tl argv).word, Builtin);
 		return b->runbuiltin(ctxt, mysh, tl argv, last);
 	}
 }
@@ -75,12 +77,14 @@ mload(ctxt: ref Sh->Context, name, modname: string): string
 {
 	ns := nslookup(name);
 	if(ns == nil){
-		ns = ref Namespace(name, array[2] of {* => 0}, nil, array[2] of list of (string, Shellbuiltin));
+		ns = ref Namespace(name, nil, array[2] of list of (string, Shellbuiltin));
 		namespaces = ns :: namespaces;
 	}
 	for(nsm := ns.mods; nsm != nil; nsm = tl nsm)
-		if((hd nsm).t0 == modname)
+		if((hd nsm).t0 == modname){
+			define(ctxt, ns);	# another process may have loaded it
 			return nil;
+		}
 	path := modname;
 	if (len path < 4 || path[len path-4:] != ".dis")
 		path += ".dis";
@@ -91,7 +95,6 @@ mload(ctxt: ref Sh->Context, name, modname: string): string
 		ctxt.fail("bad module", sys->sprint("load: cannot load %s: %r", path));
 	s := mod->initbuiltin(ctxt, mysh);
 	if(s != nil){
-		munload(ctxt, name, modname);
 		pending = nil;
 		ctxt.fail("init", "mload: init "+modname+" failed: "+s);
 	}
@@ -100,12 +103,21 @@ mload(ctxt: ref Sh->Context, name, modname: string): string
 	for(; pending != nil; pending = tl pending){
 		(cmd, which, pmod) := hd pending;
 		if(pmod != mod)
-			sys->fprint(sys->fildes(2), "mload: unexpected module when loading %#q", name);
+			sys->fprint(sys->fildes(2), "mload: unexpected module when loading %#q\n", name);
 		else
-			lookup(ctxt, name, cmd, which, mod);
+			ns.builtins[which] = (cmd, mod) :: ns.builtins[which];
 	}
-		
+	define(ctxt, ns);
 	return nil;
+}
+
+# make the name space's name a command
+define(ctxt: ref Sh->Context, ns: ref Namespace)
+{
+	if(ns.builtins[Builtin] != nil)
+		sh->ctxt.addbuiltin(ns.name, myself);
+	if(ns.builtins[Sbuiltin] != nil)
+		sh->ctxt.addsbuiltin(ns.name, myself);
 }
 
 munload(ctxt: ref Sh->Context, name, modname: string): string
@@ -132,7 +144,9 @@ munload(ctxt: ref Sh->Context, name, modname: string): string
 		for(b := ns.builtins[i]; b != nil; b = tl b)
 			if((hd b).t1 != mod)
 				nb = hd b :: nb;
-		ns.builtins[i] = nb;
+		ns.builtins[i] = nil;
+		for(; nb != nil; nb = tl nb)	# the last loaded still first
+			ns.builtins[i] = hd nb :: ns.builtins[i];
 		if(ns.builtins[i] == nil){
 			if(i == Builtin)
 				sh->ctxt.removebuiltin(name, myself);
@@ -150,20 +164,11 @@ runsbuiltin(ctxt: ref Sh->Context, nil: Sh,
 {
 	if(len argv < 2)
 		ctxt.fail("usage", sys->sprint("usage: %s command", (hd argv).word));
-	b := lookup(ctxt, (hd argv).word, (hd tl argv).word, Sbuiltin, nil);
+	b := lookup(ctxt, (hd argv).word, (hd tl argv).word, Sbuiltin);
 	return b->runsbuiltin(ctxt, mysh, tl argv);
 }
 
-searchns(mod: Shellbuiltin): string
-{
-	for(m := namespaces; m != nil; m = tl m)
-		for(b := (hd m).mods; b != nil; b = tl b)
-			if((hd b).t1 == mod)
-				return (hd m).name;
-	return nil;
-}
-
-lookup(ctxt: ref Sh->Context, name, cmd: string, which: int, sb: Shellbuiltin): Shellbuiltin
+lookup(ctxt: ref Sh->Context, name, cmd: string, which: int): Shellbuiltin
 {
 	for(m := namespaces; m != nil; m = tl m)
 		if((hd m).name == name)
@@ -174,39 +179,20 @@ lookup(ctxt: ref Sh->Context, name, cmd: string, which: int, sb: Shellbuiltin): 
 	for(b := ns.builtins[which]; b != nil; b = tl b)
 			if((hd b).t0 == cmd)
 				break;
-	if(b == nil){
-		if(sb != nil){
-			ns.builtins[which] = (cmd, sb) :: ns.builtins[which];
-			if(!ns.madecmd[which]){
-				if(which == Builtin)
-					sh->ctxt.addbuiltin(name, myself);
-				else
-					sh->ctxt.addsbuiltin(name, myself);
-				ns.madecmd[which] = 1;
-			}
-			return sb;
-		}
+	if(b == nil)
 		ctxt.fail("unknown cmd", sys->sprint("unknown command %q", cmd));
-	}
 	return (hd b).t1;
 }
 
-Context.addbuiltin(c: self ref Context, modname: string, mod: Shellbuiltin)
+# called by a module's initbuiltin
+Context.addbuiltin(nil: self ref Context, cmd: string, mod: Shellbuiltin)
 {
-	name := searchns(mod);
-	if(name == nil)
-		pending = (modname, Builtin, mod) :: pending;
-	else
-		lookup(c, name, modname, Builtin, mod);
+	pending = (cmd, Builtin, mod) :: pending;
 }
 
-Context.addsbuiltin(c: self ref Context, modname: string, mod: Shellbuiltin)
+Context.addsbuiltin(nil: self ref Context, cmd: string, mod: Shellbuiltin)
 {
-	name := searchns(mod);
-	if(name == nil)
-		pending = (modname, Sbuiltin, mod) :: pending;
-	else
-		lookup(c, name, modname, Sbuiltin, mod);
+	pending = (cmd, Sbuiltin, mod) :: pending;
 }
 
 Context.removebuiltin(c: self ref Context, nil: string, nil: Shellbuiltin)

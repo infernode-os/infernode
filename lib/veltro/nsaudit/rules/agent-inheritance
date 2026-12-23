@@ -1,0 +1,5 @@
+rule=AGENT_INHERITANCE
+	severity=medium
+	require='has_tool_agent writes_fs_durable'
+	message='agent is granted alongside durable host writes. Agents made can be given a path from which durable mutation is reachable.'
+	fix='give agents only read-only paths (paths=<path>:ro), or stage writes through cowfs'

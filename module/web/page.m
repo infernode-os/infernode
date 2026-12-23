@@ -40,6 +40,7 @@ Page: module
 		sent:	list of string;
 		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
+		closed:	int;	# close has been called: nothing is laid out again, and nothing of it kept
 		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
 
 		relayout:	fn(p: self ref Pg, width, height: int);
@@ -52,6 +53,13 @@ Page: module
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
 		pageheight:	fn(p: self ref Pg): int;
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
+		# what layout finds in the page, under the lock its layouts take
+		# (Layout keeps the document it reads in a global: asked of one
+		# page while another was laid out, it read the other's nodes)
+		boxat:	fn(p: self ref Pg, pt: Draw->Point): int;	# the node drawn at pt, or 0
+		scrollof:	fn(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int);	# Layout's, of a box of this page
+		scrollto:	fn(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int);
+		boxes:	fn(p: self ref Pg, n: int): list of ref Layout->Box;	# node n's boxes
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them
 		wanted:	fn(p: self ref Pg): list of string;
@@ -109,6 +117,13 @@ Page: module
 		ctype:	string;
 	};
 
+	# Whether a page being loaded is still wanted: its loader's, who
+	# clears on when another takes its place.  Loads have the layout in
+	# turn, and one no longer wanted gives its up (nil: always wanted).
+	Want: adt {
+		on:	int;
+	};
+
 	open:	fn(url: string, width, height: int): (ref Pg, string);
 	# a form submission: method "GET" or "POST", body sent with ctype
 	request:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
@@ -118,7 +133,7 @@ Page: module
 	# begin, for a page navigated to: what Charon does not show (a PDF)
 	# is saved, in $home/Downloads (or /tmp), and plumbed to be opened;
 	# the page is one saying where it went
-	go:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
+	go:	fn(url, method, ctype: string, body: array of byte, width, height: int, want: ref Want): (ref Pg, string);
 	# a document already in hand, as if fetched from url with content type ctype
 	parse:	fn(data: array of byte, ctype, url: string, width, height: int): ref Pg;
 	picture:	fn(url: string, data: array of byte, ctype, err: string): ref Pic;

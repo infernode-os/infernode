@@ -4788,7 +4788,13 @@ classexpr(c: ref Node.Class, r: int)
 	fidx: int;
 	if(ctor != nil) {
 		fidx = addfuncflags(ctor, Cctor | Cderived * derived | Cclassfields);
-		(hd cs.funcs).name = cname;	# the class's name, not "constructor"
+		fc := hd cs.funcs;
+		fc.name = cname;	# the class's name, not "constructor"
+		# and its text, which toString gives, the class's
+		if(c.end <= len cs.src && c.pos <= c.end) {
+			fc.spos = c.pos;
+			fc.send = c.end;
+		}
 	} else {
 		fidx = defaultctor(derived, c, cname);
 	}

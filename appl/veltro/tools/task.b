@@ -1196,8 +1196,12 @@ readall(path: string): string
 		return "";
 	out := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0) {
-		out += string buf[0:n];
+	part := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[part:], len buf - part)) > 0) {
+		whole := sys->utfbytes(buf, part + n);
+		out += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		if(len out > MAXREPORT)
 			break;
 	}

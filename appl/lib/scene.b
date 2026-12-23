@@ -1600,10 +1600,11 @@ getimg(file: string): ref Imgc
 	# tried again next frame
 	ic := ref Imgc(file, nil, nil, nil, Rect((0,0),(0,0)));
 	if(imgload == nil) {
-		imgload = load Imgload Imgload->PATH;
-		if(imgload == nil)
+		m := load Imgload Imgload->PATH;
+		if(m == nil)
 			return ic;
-		imgload->init(display);
+		m->init(display);
+		imgload = m;
 	}
 	(im, nil) := imgload->readimage(file);
 	if(im == nil)

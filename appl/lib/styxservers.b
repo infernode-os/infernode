@@ -137,7 +137,14 @@ Styxserver.replydirect(srv: self ref Styxserver, m: ref Rmsg): int
 	}
 	if(d == nil)
 		return -1;
-	return sys->write(srv.fd, d, len d);
+	# a client that has gone (its end of the pipe closed) is an error
+	# for the server's loop to see, not an exception that breaks it
+	{
+		return sys->write(srv.fd, d, len d);
+	} exception {
+	"write on closed pipe" =>
+		return -1;
+	}
 }
 
 Styxserver.attach(srv: self ref Styxserver, m: ref Tmsg.Attach): ref Fid
@@ -673,11 +680,18 @@ Navigator.walk(t: self ref Navigator, q: big, name: string): (ref Sys->Dir, stri
 Navigator.readdir(t: self ref Navigator, q: big, offset, count: int): (array of ref Sys->Dir, string)
 {
 	a := array[count] of ref Sys->Dir;
-	t.c <-= ref Navop.Readdir(t.reply, q, offset, count);
+	# a nil entry ends the listing. Many a server answers one for an
+	# entry that has gone since it was counted, and goes on to the rest:
+	# those had nobody to take them, and the server waited for good, or
+	# they were taken for the next request's answer. The channel is this
+	# request's own, with room for all it may be sent (an entry or two
+	# past count, as some servers do, and the end)
+	reply := chan[count+4] of (ref Sys->Dir, string);
+	t.c <-= ref Navop.Readdir(reply, q, offset, count);
 	i := 0;
 	err: string;
 	for(;;) {
-		(d, e) := <-t.reply;
+		(d, e) := <-reply;
 		if(d == nil) {
 			err = e;
 			break;

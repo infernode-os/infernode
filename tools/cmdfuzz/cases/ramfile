@@ -1,0 +1,8 @@
+# A write near the largest offset ended ramfile, and every reader after waited.
+run	"ramfile f abc; dd -if d -of f -bs 1 -oseek 2147483647; cat f"
+file d	"x"
+out	"abc"
+
+# ramfile that could not make its file had no status.
+run	"ramfile nosuch/f; echo $status"
+out	"bind\n"

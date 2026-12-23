@@ -200,6 +200,8 @@ TARG=\
 	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
+	file2chan_swept_test.dis\
+	idle_kill_test.dis\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\

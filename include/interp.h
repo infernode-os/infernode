@@ -525,6 +525,7 @@ extern	void	destroyrestore(Dsave*);
  */
 extern	int	gcpending;
 extern	void	(*gcafter)(void);
+extern	int	gcdead(void*);
 #define gcidle()	do{ if(gcpending && gchalt == 0 && gcafter != nil) gcafter(); }while(0)
 
 extern	int	bflag;

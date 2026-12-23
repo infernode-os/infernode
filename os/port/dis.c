@@ -2327,7 +2327,11 @@ vmachine(void*)
 			execatidle();
 			if((w = idlegcwait()) >= 0) {
 				/* quiet for Idlegcms, and the gap since the last round over */
-				tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
+				/* only with nothing to run still: a sleep raises for the
+				 * first Prog in the queue if it is being killed, with the
+				 * last one's registers in R (emu/port/dis.c, vmachine) */
+				if(tready(nil) == 0)
+					tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
 				idlegc();
 			}
 			if(tready(nil) == 0)

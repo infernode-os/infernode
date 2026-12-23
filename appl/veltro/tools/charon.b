@@ -314,7 +314,7 @@ effect(args: string): (string, string, string)
 	if(rerr != nil)
 		return (nil, nil, "not run: what the browser would send cannot be read: " + rerr);
 	if(req == "")
-		return (c, "", nil);	# it posts nothing
+		return (c, "", nil);	# it posts nothing (and the page's script, if the click runs one, is refused a post: gate on)
 	approval := "";
 	shown := "";
 	(nil, lines) := sys->tokenize(req, "\n");

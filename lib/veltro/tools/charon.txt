@@ -39,7 +39,10 @@ A form sent by POST (by submit, or a click on its button) is shown to
 the user first: where it goes and every field, passwords masked. It is
 sent only if they allow it, and only as shown: change a field after
 asking and it is refused, so set every field before you submit. A
-denied form is not sent; do not try another way to send it.
+denied form is not sent; do not try another way to send it. A page that
+sends by its own script (a button that is not a form's) cannot post
+from this browser: the click does nothing, and that is not an error to
+work round.
 
 Workflow:
   1. `launch charon https://example.com` — opens browser at URL

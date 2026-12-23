@@ -220,7 +220,19 @@ gave for that request, and the approval is used up.
 A field changed after the approval (by the page's scripts too), another
 form, an approval forged or used again: the form is not sent, and the
 command says why.
-A page's script that posts is refused, and its console says so.
+A page's script that posts is refused, and its console says so:
+a form its script submits by
+.BR POST ,
+and any request its script makes that is not a
+.B GET
+or
+.B HEAD
+.RB ( fetch ,
+.BR XMLHttpRequest ,
+.BR sendBeacon ),
+whoever's click ran the script.
+A page that sends its form by script cannot be posted to from a gated
+session.
 A form sent by
 .B GET
 is not held: anything a GET can carry, so can a URL opened.

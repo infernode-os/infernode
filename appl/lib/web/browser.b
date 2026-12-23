@@ -4778,7 +4778,7 @@ runjs(r: ref Realm): string
 	r.js = pjs;
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
+		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared, hmaysend);
 	return pjs->page(h);
 }
 
@@ -5886,6 +5886,23 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		r.reqs <-= ref Req.Navigate(url, replace, method, ctype, body);
+}
+
+# A script's request that is not a GET or HEAD (fetch, XMLHttpRequest,
+# sendBeacon), in a session whose posts wait for approval: refused, as
+# its form.submit() is (realmhelper).  It went out unasked: a click on
+# a button whose handler posts has an empty request, so nobody was
+# asked, and the handler sent what the fields held.  The gate is the
+# session's and may go on after the realm started, so it is asked here
+# for each request.
+hmaysend(id: int, method, url: string): string
+{
+	r := realmbyid(id);
+	if(r == nil || !r.s.gate)
+		return nil;
+	e := "a script's " + word(method) + " is not sent: a gated session posts only a form the user approved";
+	toconsole(r.pg, "request to " + url + " refused: " + e);
+	return e;
 }
 
 hloaded(id: int)

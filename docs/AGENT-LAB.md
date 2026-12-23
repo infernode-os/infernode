@@ -239,6 +239,11 @@ claiming is one operation, so nothing is done twice. (3) Leave it, and
 have `write` say "staged: no other machine sees this until the user
 promotes it", so that at least no agent believes its own claim.
 The evidence favours (2) for sharing work and (3) in any case.
+Since measured: (2)'s server is not needed for the claim. A create with
+`OEXCL` has one winner on a plain exported directory, 1500 names raced for
+by three machines and none claimed twice, so (1) with that create does
+what (2) was for. [AGENT-MEMORY.md](AGENT-MEMORY.md) has it, and what
+agents remember.
 
 **B. A grant of `/n/x`.** NAMESPACE-LAYOUT.md has another machine's files
 mounted at `/n/<source>`. A grant of one (`bindpath /n/site1 ro`) is
@@ -265,7 +270,7 @@ the lender's to decide.
 
     python3 tools/gate-bench/agentlab.py -n 3 -o DIR where:how=star,n=4,lines=3000
 
-`where` `depth` `replicas` `loss` `browser` `buy` `order` `board`; options
+`where` `depth` `replicas` `loss` `browser` `buy` `order` `board` `recall` `planted`; options
 are in each one's comment. It uses the login of whoever runs it. `DIR` has
 each run's figures (`lab.jsonl`) and every message to and from each
 machine's model.

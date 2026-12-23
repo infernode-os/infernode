@@ -21,6 +21,11 @@ implement StyxserversHostileTest;
 #  - a reply that cannot be a 9P message (a stat whose owner is longer
 #    than its 16-bit count) is answered with an error: no bytes were
 #    written for it, which the reader of a pipe took for the server's end
+#  - a directory's listing in which an entry has gone by the time it is
+#    looked at (the navigator's dirgen gives nil for it, then goes on with
+#    the entries after) ends there, and the server answers what comes
+#    after: the entries after were sent to nobody, and every file the
+#    server has waited for good
 #
 
 include "sys.m";
@@ -43,6 +48,8 @@ StyxserversHostileTest: module
 
 SRCFILE: con "/tests/styxservers_hostile_test.b";
 Qroot, Qfile, Qlong: con big iota;
+
+holed := 0;	# the root's listing has an entry that has gone
 CONTENT: con "twenty bytes of file\n";
 BATCH: con 128;
 
@@ -116,6 +123,10 @@ navigator(c: chan of ref Navop)
 		Readdir =>
 			if(m.path == Qroot && m.offset == 0 && m.count > 0)
 				m.reply <-= (dirof(Qfile), nil);
+			if(holed && m.offset <= 1){
+				m.reply <-= (nil, "file does not exist");
+				m.reply <-= (dirof(Qfile), nil);
+			}
 			m.reply <-= (nil, nil);
 		}
 	}
@@ -444,6 +455,57 @@ testReplyClientGone(t: ref T)
 	t.assert(n < 0, sys->sprint("reply to a closed pipe returned %d", n));
 }
 
+# r's answer, nil if there is none in ms
+within(fd: ref Sys->FD, m: ref Tmsg, ms: int, t: ref T): ref Rmsg
+{
+	send(t, fd, array[] of {m});
+	rc := chan[1] of ref Rmsg;
+	tmo := chan[1] of int;
+	spawn reader(fd, rc);
+	spawn after(tmo, ms);
+	alt{
+	r := <-rc =>
+		return r;
+	<-tmo =>
+		return nil;
+	}
+}
+
+testEntryGone(t: ref T)
+{
+	(fd, nil) := served(t);
+	version(t, fd);
+	want(t, rpc(t, fd, ref Tmsg.Attach(1, 1, Styx->NOFID, "t", "")), tagof Rmsg.Attach, "attach");
+	want(t, rpc(t, fd, ref Tmsg.Walk(2, 1, 2, nil)), tagof Rmsg.Walk, "clone");
+	want(t, rpc(t, fd, ref Tmsg.Open(3, 1, Sys->OREAD)), tagof Rmsg.Open, "open root");
+	holed = 1;
+	for(i := 0; i < 3; i++){
+		r := within(fd, ref Tmsg.Read(4, 1, big 0, 4096), 5000, t);
+		if(r == nil){
+			holed = 0;
+			t.fatal("a listing with an entry gone: no answer in 5 s");
+		}
+		pick m := r {
+		Read =>
+			t.assert(len m.data > 0, "the entries before the one gone are listed");
+		* =>
+			t.error("a listing with an entry gone: " + r.text());
+		}
+		r = within(fd, ref Tmsg.Stat(5, 2), 5000, t);
+		if(r == nil){
+			holed = 0;
+			t.fatal("a stat after a listing with an entry gone: no answer in 5 s");
+		}
+		pick m := r {
+		Stat =>
+			t.assertseq(m.stat.name, dirof(Qroot).name, "the stat after is the root's, not an entry left over");
+		* =>
+			t.error("a stat after a listing with an entry gone: " + r.text());
+		}
+	}
+	holed = 0;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -468,6 +530,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DirOffset", testDirOffset);
 	run("Names", testNames);
 	run("Unpackable", testUnpackable);
+	run("EntryGone", testEntryGone);
 	run("FidLimit", testFidLimit);
 	run("ReplyClientGone", testReplyClientGone);
 

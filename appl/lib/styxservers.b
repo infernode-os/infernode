@@ -663,9 +663,16 @@ Navigator.walk(t: self ref Navigator, q: big, name: string): (ref Sys->Dir, stri
 Navigator.readdir(t: self ref Navigator, q: big, offset, count: int): array of ref Sys->Dir
 {
 	a := array[count] of ref Sys->Dir;
-	t.c <-= ref Navop.Readdir(t.reply, q, offset, count);
+	# a nil entry ends the listing. Many a server answers one for an
+	# entry that has gone since it was counted, and goes on to the rest:
+	# those had nobody to take them, and the server waited for good, or
+	# they were taken for the next request's answer. The channel is this
+	# request's own, with room for all it may be sent (an entry or two
+	# past count, as some servers do, and the end)
+	reply := chan[count+4] of (ref Sys->Dir, string);
+	t.c <-= ref Navop.Readdir(reply, q, offset, count);
 	i := 0;
-	while((d := (<-t.reply).t0) != nil)
+	while((d := (<-reply).t0) != nil)
 		if(i < count)
 			a[i++] = d;
 	if(i == 0)

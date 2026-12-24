@@ -1207,9 +1207,9 @@ static const fe By = {
 };
 
 /*
- * r = t[n], n 0 to 15, in constant time: every entry is read and the
+ * r = t[n], n 0 to 7, in constant time: every entry is read and the
  * one wanted kept by a mask, so neither a branch nor an address is made
- * from n, which is four bits of a secret scalar.
+ * from n, which is three bits of a secret scalar.
  */
 static void
 ge_cached_select(ge_cached *r, const ge_cached *t, u32 n)
@@ -1219,7 +1219,7 @@ ge_cached_select(ge_cached *r, const ge_cached *t, u32 n)
 	int i;
 
 	memset(r, 0, sizeof(*r));
-	for(j = 0; j < 16; j++){
+	for(j = 0; j < 8; j++){
 		mask = -(i32)(((j ^ n) - 1) >> 31);	/* all ones when j is n */
 		for(i = 0; i < 10; i++){
 			r->YplusX[i] |= t[j].YplusX[i] & mask;
@@ -1230,6 +1230,23 @@ ge_cached_select(ge_cached *r, const ge_cached *t, u32 n)
 	}
 }
 
+/* r = -r where mask is all ones: Y+X and Y-X change places, T its sign */
+static void
+ge_cached_negate(ge_cached *r, i32 mask)
+{
+	i32 x;
+	int i;
+
+	for(i = 0; i < 10; i++){
+		x = (r->YplusX[i] ^ r->YminusX[i]) & mask;
+		r->YplusX[i] ^= x;
+		r->YminusX[i] ^= x;
+		r->T2d[i] = (r->T2d[i] ^ mask) - mask;
+	}
+}
+
+static void sc_reduce(uchar *s);
+
 /*
  * h = [a]B, a any 256 bits, in constant time: a is the secret scalar
  * when a key is made and the nonce when a message is signed.
@@ -1239,24 +1256,39 @@ ge_cached_select(ge_cached *r, const ge_cached *t, u32 n)
  * were made (a branch a neighbour's cache or branch predictor sees)
  * said which.  A nonce's bits are the key's (S = r + ha).
  *
- * Now a is taken four bits at a time from the top: h is doubled four
- * times and one of 0B, 1B, ... 15B is added, always, chosen by
- * ge_cached_select.  Adding 0B, the neutral element, is a sound use of
- * ge_add: it is the unified addition of Hisil, Wong, Carter and Dawson
- * ("Twisted Edwards curves revisited", 2008), which on this curve is
- * complete, with no special case for equal or neutral points, -1 being
- * a square and d not (Bernstein and Lange, "Faster addition and
- * doubling on elliptic curves", 2007).  The table is public; it is
- * made here each time (fourteen additions, which with the loop's
- * sixty-four are fewer than the 128 the old loop made on average).
+ * Then a was taken four bits at a time and one of 0B, 1B, ... 15B added
+ * always.  But 0B is 0s and 1s, and a Cortex-A53 multiplies by 0
+ * faster: on a Raspberry Pi Zero 2 W the time followed how many of the
+ * digits were 0.
+ *
+ * Now every digit is odd, from -15 to 15.  k is a mod L, with L (which
+ * is odd) added if that is even; B's order is L, so [k]B is [a]B.  Being
+ * odd, k is the sum of (2u[i] - 15) 16^i for i from 0 to 63, where the
+ * u[i] are the four-bit digits of (k + 16^64 - 1)/2, which is k>>1 with
+ * the top bit set.  h is doubled four times and one of B, 3B, ... 15B
+ * added or taken away, always, chosen by ge_cached_select.  Only the
+ * first of these is to the neutral element, whatever a is; that is a
+ * sound use of ge_add: it is the unified addition of Hisil, Wong, Carter
+ * and Dawson ("Twisted Edwards curves revisited", 2008), which on this
+ * curve is complete, with no special case for equal or neutral points,
+ * -1 being a square and d not (Bernstein and Lange, "Faster addition and
+ * doubling on elliptic curves", 2007).  The table is public; it is made
+ * here each time (a doubling and seven additions).
  */
 static void
 ge_scalarmult_base(ge_p3 *h, const uchar *a)
 {
-	ge_p3 B;
+	static const uchar order[32] = {	/* L */
+		0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
+		0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10
+	};
+	ge_p3 B, B2;
 	ge_p1p1 t;
 	ge_p2 p2;
-	ge_cached Bcached, sel, tab[16];
+	ge_cached Bcached, sel, tab[8];
+	uchar k[64];
+	u32 c, u, even, neg;
 	int i;
 	static int tested = 0;
 
@@ -1363,15 +1395,32 @@ ge_scalarmult_base(ge_p3 *h, const uchar *a)
 		}
 	}
 
-	/* 0B (as ge_p3_to_cached makes it: Y+X, Y-X and Z are 1, 2dT is 0), 1B, ..., 15B */
-	ge_p3_0(h);
-	ge_p3_to_cached(&tab[0], h);
-	tab[1] = Bcached;
-	for(i = 2; i < 16; i++){
-		ge_add(&t, &B, &tab[i-1]);
-		ge_p1p1_to_p3(h, &t);
-		ge_p3_to_cached(&tab[i], h);
+	/* B, 3B, ..., 15B */
+	ge_p3_dbl(&t, &B);
+	ge_p1p1_to_p3(h, &t);
+	ge_p3_to_cached(&sel, h);	/* 2B */
+	tab[0] = Bcached;
+	B2 = B;
+	for(i = 1; i < 8; i++){
+		ge_add(&t, &B2, &sel);
+		ge_p1p1_to_p3(&B2, &t);
+		ge_p3_to_cached(&tab[i], &B2);
 	}
+
+	/* k = a mod L, and L more if that is even; then k>>1 with the top bit set */
+	memmove(k, a, 32);
+	memset(k+32, 0, 32);
+	sc_reduce(k);
+	even = (u32)(k[0] & 1) - 1;
+	c = 0;
+	for(i = 0; i < 32; i++){
+		c += k[i] + (order[i] & even);
+		k[i] = c;
+		c >>= 8;
+	}
+	for(i = 0; i < 31; i++)
+		k[i] = k[i]>>1 | k[i+1]<<7;
+	k[31] = k[31]>>1 | 0x80;
 
 	ge_p3_0(h);
 	for(i = 63; i >= 0; i--){
@@ -1385,11 +1434,16 @@ ge_scalarmult_base(ge_p3 *h, const uchar *a)
 		ge_p2_dbl(&t, &p2);
 		ge_p1p1_to_p3(h, &t);
 
-		ge_cached_select(&sel, tab, (a[i/2] >> (4*(i&1))) & 15);
+		/* the digit is 2u - 15: tab[u-8], or for u under 8 tab[7-u] taken away */
+		u = (k[i/2] >> (4*(i&1))) & 15;
+		neg = (u >> 3) - 1;
+		ge_cached_select(&sel, tab, (u ^ neg) & 7);
+		ge_cached_negate(&sel, (i32)neg);
 		ge_add(&t, h, &sel);
 		ge_p1p1_to_p3(h, &t);
 	}
-	/* the entry chosen last is four bits of a, and p2 a multiple by its top bits */
+	/* k is a; the entry chosen last is four bits of it, and p2 a multiple by its top bits */
+	secureZero(k, sizeof(k));
 	secureZero(&sel, sizeof(sel));
 	secureZero(&p2, sizeof(p2));
 }

@@ -228,7 +228,7 @@ tools/browse.dis: tools/browse.b toollib.m tool.m $MODDIR/draw.m $MODDIR/formatt
 	limbo $LIMBOFLAGS -gw -o tools/browse.dis tools/browse.b
 
 # Charon browser tool
-tools/charon.dis: tools/charon.b toollib.m tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
+tools/charon.dis: tools/charon.b toollib.m tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m $MODDIR/publicnet.m
 	limbo $LIMBOFLAGS -gw -o tools/charon.dis tools/charon.b
 
 # GPS tool

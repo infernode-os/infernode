@@ -499,7 +499,7 @@ wprocs := 0;
 openwait()
 {
 	pid := sys->pctl(0, nil);
-	w := sys->sprint("#p/%d/wait", pid);
+	w := sys->sprint("/prog/%d/wait", pid);
 	fd := sys->open(w, Sys->OREAD);
 	if(fd == nil){
 		perrors("fd == nil in wait");

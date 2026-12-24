@@ -211,7 +211,6 @@ css/css-ruby/ruby-base-different-size.html	bug: an annotation with no base besid
 css/css-ruby/block-ruby-	bug: display: block ruby and ruby in a grid
 css/css-inline/baseline-shift/	feature: baseline-shift (Chromium has it on SVG text alone)
 css/css-inline/alignment-baseline/	feature: alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts
-css/css-inline/initial-letter/initial-letter-with-tab	bug: a preserved tab after an initial letter stops from the block's edge
 css/css-inline/text-box-trim/text-box-trim-end-001.html	harness: a variant test (?class=), blank without its query
 css/css-inline/text-box-trim/text-box-trim-start-001.html	harness: a variant test (?class=), blank without its query
 css/css-inline/empty-span-size-001.html	bug: an empty inline box's size
@@ -325,7 +324,6 @@ html/rendering/replaced-elements/attributes-for-embedded-content-and-images/inpu
 html/rendering/replaced-elements/images/revoked-blob-print.html	bug: an image of a blob: URL revoked before the page is printed
 html/rendering/replaced-elements/the-select-element/select-adopted.html	bug: a select moved to another document
 html/rendering/widgets/input-checkbox-subpixel-paint-size.html	subpixel: a checkbox at fractions of a pixel is the same size everywhere
-html/semantics/embedded-content/media-elements/track/	feature: WebVTT cues
 html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
 html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html	feature: a PDF shown in a frame
 html/semantics/embedded-content/the-img-element/document-adopt-base-url.html	bug: an image adopted by a document with another base URL
@@ -346,14 +344,11 @@ svg/embedded/image-embedding-nested-data-url-from-canvas	feature: a canvas's pic
 svg/embedded/image-embedding-svg-nested-svg-in-foreignobject.html	bug: an svg in a foreignObject in an SVG image
 svg/embedded/image-preserveaspectratio-none-animated-viewbox.html	feature: SMIL animation of an SVG image's viewBox
 svg/extensibility/foreignObject/stacking-context.html	subpixel: 24 pixels at a foreignObject's edge
-svg/interact/use-instance-hover.html	feature: a <use>'s instances styled apart from what they copy
-svg/linking/reftests/use-descendant-combinator-003.html	feature: a <use>'s instances styled apart from what they copy
 svg/painting/reftests/marker-context-fill-transform.html	subpixel: one level of colour
 svg/painting/reftests/text-shadow-0	subpixel: the drawing is as Chromium's; the HTML text it is compared with is set at a fraction of a pixel there and a whole one here
 svg/struct/reftests/use-external-resource-nested-symbol.html	bug: a <use> of another file's symbol that uses another
 svg/struct/reftests/use-external-resource-with-revalidation.tentative.html	feature: a <use> of another file has a load event
 svg/styling/svg-filter-render-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
-svg/styling/use-element-	feature: a <use>'s instances styled apart from what they copy
 html/canvas/tools/	harness: a generator's template, not a test
 css/css-align/abspos/	bug: a static position's align-self not taken in every container
 css/css-align/baseline-of-scrollable-1	bug: the baseline of a scroll container that is scrolled
@@ -387,7 +382,6 @@ svg/text/reftests/lang-attribute.svg	decision: fonts for Chinese and Japanese, w
 svg/text/reftests/xml-lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
 html/canvas/offscreen/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
 html/canvas/element/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
-webvtt/	feature: Charon plays no video, so no captions over one
 png/apng/	feature: an animated picture shows its first frame
 selection/shadow-dom/	feature: a selection across a shadow tree's boundary
 selection/selection-range-painting-after-splitText.html	bug: a selection whose text is split under it
@@ -412,3 +406,5 @@ html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html
 html/canvas/element/manual/draw-element-image/scale.tentative.html	subpixel: the seams of a picture drawn larger
 html/canvas/element/manual/draw-element-image/	bug: drawElementImage: a case of containment, or of what a highlight or a visited link paints
 html/canvas/offscreen/manual/draw-element-image/	feature: drawElementImage in a worker (a tentative API, Chromium alone)
+css/css-content/quotes-first-letter-002.html	conflict: a quote made by a child's ::before then the letter; CSS2/selectors/first-letter-quote-002.xht (passing, and Chromium fails it) takes both, this one the quote alone
+css/css-content/quotes-first-letter-005.html	conflict: a quote made by a child's ::before then the letter; CSS2/selectors/first-letter-quote-002.xht (passing, and Chromium fails it) takes both, this one the quote alone

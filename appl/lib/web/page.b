@@ -1446,7 +1446,7 @@ stillpicture(data: array of byte): ref Image
 Pg.moves(p: self ref Pg): int
 {
 	for(l := p.pics; l != nil; l = tl l)
-		if((hd l).anim != nil && (hd l).img != nil)
+		if((hd l).anim != nil && (hd l).anim.ms == 0 && (hd l).img != nil)
 			return 1;
 	return 0;
 }
@@ -1858,6 +1858,9 @@ Pg.hover(p: self ref Pg, n: int): int
 		return 0;
 	p.env.hover = n;
 	l := style->hovered(p.doc, p.styles, p.env, old, n);
+	for(ul := old :: n :: nil; ul != nil; ul = tl ul)
+		if((u := hd ul) > 0 && p.doc.nodes[u].name == "use" && (t := usedby(p.doc, u)) != 0 && style->hovered(p.doc, p.styles, p.env, 0, t) != nil)
+			l = u :: l;	# (what it draws may look otherwise)
 	if(l == nil)
 		return 0;
 	for(; l != nil; l = tl l)
@@ -3953,7 +3956,7 @@ reid(s, at: string): string
 		for(k := 0; k < len keys; k++) {
 			e := i + len keys[k];
 			if(e < len s && s[i:e] == keys[k]) {
-				if(k == 0 || !prefix(s[e:], "_ext"))
+				if(!prefix(s[e:], "_ext"))
 					r += s[from:e] + extid(at, "");
 				else
 					r += s[from:e];
@@ -4632,6 +4635,188 @@ Pg.svgbox(p: self ref Pg, n: int): array of real
 	if(b == nil)
 		return nil;
 	return array[] of {b[0], b[1], b[2] - b[0], b[3] - b[1]};
+}
+
+Pg.nodeat(p: self ref Pg, x, y: int): int
+{
+	(n, b) := layout->boxat(p.root, Point(x, y));
+	d := p.doc;
+	if(b == nil || b.kind != Layout->Kreplaced || n != b.node || n <= 0 || n >= d.n ||
+	   d.nodes[n].ns != Dom->SVG || d.nodes[n].name != "svg" || p.computed == nil)
+		return n;
+	o := layout->hitoff();
+	z := zdpr(b.st);
+	(px, py) := ((real (o.x - b.bl - b.pl) + 0.5) / z, (real (o.y - b.bt - b.pt) + 0.5) / z);
+	(w, h) := (real (b.w - b.bl - b.pl - b.pr - b.br) / z, real (b.h - b.bt - b.pt - b.pb - b.bb) / z);
+	(ocur, oview) := (curpg, svgview);
+	r := 0;
+	{
+		curpg = p;
+		svgview = viewport(d, n, w, h);
+		(px, py) = inview(d, n, px, py, w, h);
+		r = svgunder(d, p.computed, n, px, py, 0);
+	} exception {
+	"*" =>
+		;
+	}
+	(curpg, svgview) = (ocur, oview);
+	if(r > 0)
+		return r;
+	return n;
+}
+
+# a point of the viewport w by h of svg n, in the units of its viewBox
+inview(d: ref Doc, n: int, x, y, w, h: real): (real, real)
+{
+	(k, l) := sys->tokenize(d.attr(n, "viewBox"), " ,\t\r\n");
+	if(k < 4)
+		return (x, y);
+	(vx, vy, vw, vh) := (real hd l, real hd tl l, real hd tl tl l, real hd tl tl tl l);
+	if(vw <= 0.0 || vh <= 0.0 || w <= 0.0 || h <= 0.0)
+		return (x, y);
+	(sx, sy) := (w / vw, h / vh);
+	how := d.attr(n, "preserveAspectRatio");
+	if(index(how, "none") < 0) {
+		if(index(how, "slice") >= 0)
+			sx = sy = math->fmax(sx, sy);
+		else
+			sx = sy = math->fmin(sx, sy);
+		(ax, ay) := (0.5, 0.5);
+		if(index(how, "xMin") >= 0)
+			ax = 0.0;
+		else if(index(how, "xMax") >= 0)
+			ax = 1.0;
+		if(index(how, "YMin") >= 0)
+			ay = 0.0;
+		else if(index(how, "YMax") >= 0)
+			ay = 1.0;
+		x -= (w - vw * sx) * ax;
+		y -= (h - vh * sy) * ay;
+	}
+	return (x / sx + vx, y / sy + vy);
+}
+
+# the element drawn last at x, y (in n's units) of those in n; 0 for none
+svgunder(d: ref Doc, cs: ref Style->Computed, n: int, x, y: real, depth: int): int
+{
+	if(depth > 32)
+		return 0;
+	for(k := d.nodes[n].last; k != 0; k = d.nodes[k].prev)
+		if((r := svgunder1(d, cs, k, x, y, depth)) != 0)
+			return r;
+	return 0;
+}
+
+svgunder1(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): int
+{
+	nd := d.nodes[k];
+	if(nd.kind != Dom->Element || nd.ns != Dom->SVG || k >= len cs.st || (st := cs.st[k]) == nil || st.display == Style->Dnone)
+		return 0;
+	if((m := svgmatrix(d, cs, k)) != nil) {
+		det := m[0]*m[3] - m[1]*m[2];
+		if(det == 0.0)
+			return 0;
+		(tx, ty) := (x - m[4], y - m[5]);
+		(x, y) = ((m[3]*tx - m[2]*ty) / det, (m[0]*ty - m[1]*tx) / det);
+	}
+	case nd.name {
+	"g" or "a" or "switch" =>
+		return svgunder(d, cs, k, x, y, depth + 1);
+	"svg" =>
+		(vw, vh) := svgview;
+		(w, h) := (svgnum(d, cs, k, "width", vw), svgnum(d, cs, k, "height", vh));
+		if(w <= 0.0)
+			w = vw;
+		if(h <= 0.0)
+			h = vh;
+		(x, y) = (x - svgnum(d, cs, k, "x", vw), y - svgnum(d, cs, k, "y", vh));
+		if(x < 0.0 || y < 0.0 || x > w || y > h)
+			return 0;
+		(x, y) = inview(d, k, x, y, w, h);
+		oview := svgview;
+		svgview = viewport(d, k, w, h);
+		r := svgunder(d, cs, k, x, y, depth + 1);
+		svgview = oview;
+		return r;
+	"use" =>
+		if((t := usedby(d, k)) == 0)
+			return 0;
+		(x, y) = (x - svgnum(d, cs, k, "x", svgview.t0), y - svgnum(d, cs, k, "y", svgview.t1));
+		if(svgunder1(d, cs, t, x, y, depth + 1) != 0)
+			return k;	# (what it copies is in a tree of its own)
+		return 0;
+	"rect" or "circle" or "ellipse" or "path" or "polygon" or "polyline" or "line" or "image" or "text" or "foreignObject" =>
+		;
+	* =>
+		return 0;
+	}
+	if(!st.pointer || st.visibility != Style->Vvisible)
+		return 0;
+	b := svgbbox(d, cs, k, 0);
+	if(b == nil)
+		return 0;
+	line := 0.0;
+	if(st.svgstroke != nil && st.svgstroke != "none")
+		line = strokeof(d, cs, k) / 2.0;
+	if(x < b[0] - line || x > b[2] + line || y < b[1] - line || y > b[3] + line)
+		return 0;
+	polys: list of array of real;
+	case nd.name {
+	"circle" or "ellipse" =>
+		o := Outline.new();
+		o.ellipse((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, (b[2] - b[0]) / 2.0, (b[3] - b[1]) / 2.0);
+		polys = o.flat();
+	"path" =>
+		(o, nil) := shape->pathdata(svgprop(d, cs, k, "d"));
+		polys = o.flat();
+	"polygon" or "polyline" or "line" =>
+		(np, l) := sys->tokenize(d.attr(k, "points"), " ,\t\r\n");
+		a := array[np & ~1] of real;
+		for(i := 0; i < len a; i++) {
+			a[i] = real hd l;
+			l = tl l;
+		}
+		if(nd.name == "line")
+			a = array[] of {svgnum(d, cs, k, "x1", svgview.t0), svgnum(d, cs, k, "y1", svgview.t1),
+				svgnum(d, cs, k, "x2", svgview.t0), svgnum(d, cs, k, "y2", svgview.t1)};
+		polys = a :: nil;
+	* =>
+		return k;
+	}
+	wind := ~0;
+	if(svgprop(d, cs, k, "fill-rule") == "evenodd")
+		wind = 1;
+	if(nd.name != "line" && st.svgfill != "none" && shape->inside(polys, x, y, wind))
+		return k;
+	if(line > 0.0)
+		for(; polys != nil; polys = tl polys) {
+			q := hd polys;
+			for(i := 0; i + 3 < len q; i += 2)
+				if(fromline(x, y, q[i], q[i+1], q[i+2], q[i+3]) <= line)
+					return k;
+		}
+	return 0;
+}
+
+# how far x, y is from the line x0, y0 to x1, y1
+fromline(x, y, x0, y0, x1, y1: real): real
+{
+	(dx, dy) := (x1 - x0, y1 - y0);
+	t := 0.0;
+	if((l := dx*dx + dy*dy) > 0.0)
+		t = math->fmax(0.0, math->fmin(1.0, ((x - x0)*dx + (y - y0)*dy) / l));
+	return math->hypot(x - x0 - t*dx, y - y0 - t*dy);
+}
+
+# the element of its own document <use> n draws; 0 for none
+usedby(d: ref Doc, n: int): int
+{
+	h := d.attr(n, "href");
+	if(h == nil)
+		h = d.attr(n, "xlink:href");
+	if(len h < 2 || h[0] != '#')
+		return 0;
+	return elementid(d, h[1:]);
 }
 
 viewport(d: ref Doc, n: int, w, h: real): (real, real)
@@ -5391,6 +5576,11 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 					continue;
 				}
 			}
+			if(nd.name == "use" && ((hd a).t0 == "href" || (hd a).t0 == "xlink:href") && st != nil && (im := instancemarkup(d, cs, n, (hd a).t1, st)) != "") {
+				s += " href=\"#_use" + string n + "\"";
+				uses += "<defs data-own=\"1\">" + im + "</defs>";
+				continue;
+			}
 			av := plainurl(attrvars((hd a).t1, st));
 			case (hd a).t0 {
 			"fill" or "stroke" or "marker-start" or "marker-mid" or "marker-end" =>
@@ -5496,6 +5686,45 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		return s + "</" + nd.name + ">" + line;
 	}
 	return "";
+}
+
+# what <use> n, of style st, draws of its own document, h, where its copy is
+# styled otherwise than the element is: in a tree of its own, no rule
+# that needs what the element is in, or beside, matches it (SVG 2 5.6.2)
+usedepth := 0;
+
+instancemarkup(d: ref Doc, cs: ref Style->Computed, n: int, h: string, st: ref Style->St): string
+{
+	if(curpg == nil || curpg.doc != d || cs == nil || len h < 2 || h[0] != '#' || usedepth >= 4)
+		return "";
+	t := elementid(d, h[1:]);
+	if(t == 0 || d.nodes[t].ns != Dom->SVG || t == n)
+		return "";
+	for(p := n; p != 0; p = d.nodes[p].parent)
+		if(p == t)
+			return "";	# (it would draw itself)
+	c := style->instance(d, curpg.styles, curpg.env, cs, t, st, n);
+	if(c == nil)
+		return "";
+	usedepth++;
+	r := "";
+	{
+		r = xmlnode(d, c, t, st);
+	} exception {
+	"*" =>
+		;
+	}
+	usedepth--;
+	# its own id
+	i := index(r, "<" + d.nodes[t].name);
+	if(d.nodes[t].name == "text")
+		i = index(r, "<g data-text");
+	if(i < 0)
+		return "";
+	i++;
+	while(i < len r && r[i] != ' ' && r[i] != '>' && r[i] != '/')
+		i++;
+	return r[0:i] + " id=\"_use" + string n + "\"" + layout->dropattr(r[i:], "id").t0;
 }
 
 # a paint that is a function readsvg has not (color-mix, oklch, ...), as
@@ -7900,10 +8129,20 @@ readfile(path: string): (array of byte, string, string)
 
 readall(fd: ref Sys->FD): array of byte
 {
+	return readbody(fd, 0);
+}
+
+# all of it; of a picture that is a video no more than its first frame
+# (animimage(2)) can need
+Maxvideo: con 4*1024*1024;
+readbody(fd: ref Sys->FD, pic: int): array of byte
+{
 	buf := array[8192] of byte;
 	n := 0;
 	for(;;) {
 		if(n == len buf) {
+			if(pic && n >= Maxvideo && buf[0] == byte 16r1A && buf[1] == byte 16r45 && buf[2] == byte 16rDF && buf[3] == byte 16rA3)
+				break;
 			nb := array[2*len buf] of byte;
 			nb[0:] = buf;
 			buf = nb;
@@ -8099,7 +8338,7 @@ webfsp(url, method, reqctype: string, body: array of byte, accept: string, page:
 		}
 		return (nil, t, sys->sprint("%s is %s, which Charon does not show", final, t), final, nil);
 	}
-	data := readall(bfd);
+	data := readbody(bfd, accept == ACCEPTIMAGE);
 	final := readstr(dir + "/url");
 	if(final == "")
 		final = url;	# an older webfs

@@ -9,6 +9,8 @@ include "sys.m";
 include "draw.m";
 	draw: Draw;
 	Display, Image, Point, Rect: import draw;
+include "math.m";
+	math: Math;
 include "animimage.m";
 
 MAXFRAMES: con 10000;
@@ -21,6 +23,7 @@ init(d: ref Display)
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
+	math = load Math Math->PATH;
 	display = d;
 	if(d != nil)
 		clear = d.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, Draw->Transparent);
@@ -38,6 +41,8 @@ open(d: array of byte, decode: ref fn(file: array of byte): ref Image): ref Anim
 			a = gif(d);
 		else if(len d > 30 && text(d, 0, 4) == "RIFF" && text(d, 8, 4) == "WEBP")
 			a = webp(d);
+		else if(len d > 32 && be32(d, 0) == 16r1A45DFA3)
+			a = webm(d);
 	} exception {
 	"array bounds*" =>
 		return nil;	# cut short, or not what it says: a still picture, if it is one
@@ -407,6 +412,155 @@ webp(d: array of byte): ref Anim
 }
 
 # ---- bytes ----
+
+# A video's first frame: Matroska's boxes (RFC 9559), each an id, a
+# length and what it holds, to the first key frame of the first track
+# that is VP8.
+Mk: adt {
+	track:	int;	# the VP8 track, -1 for none yet
+	w, h:	int;
+	scale:	int;	# nanoseconds to a unit of its times
+	length:	real;	# in units
+	last:	int;	# the latest time a block has
+	frame:	array of byte;
+};
+
+webm(d: array of byte): ref Anim
+{
+	m := ref Mk(-1, 0, 0, 1000000, 0.0, 0, nil);
+	mkboxes(m, d, 0, len d, 0, 0);
+	if(m.frame == nil || m.w <= 0 || m.h <= 0)
+		return nil;
+	a := ref Anim;
+	(a.w, a.h) = (m.w, m.h);
+	a.plays = 1;
+	a.apart = 1;
+	if(m.length <= 0.0)
+		m.length = real m.last;
+	ms := m.length * real m.scale / 1000000.0;
+	if(!(ms >= 1.0))
+		ms = 1.0;
+	if(ms > 2.0e9)
+		ms = 2.0e9;
+	a.ms = int ms;
+	n := len m.frame;
+	f := array[20 + n + (n & 1)] of {* => byte 0};
+	f[0:] = array of byte "RIFF";
+	put32le(f, 4, len f - 8);
+	f[8:] = array of byte "WEBPVP8 ";
+	put32le(f, 16, n);
+	f[20:] = m.frame;
+	a.frames = array[] of {ref Frame(f, Rect((0, 0), (a.w, a.h)), a.ms, Keep, 0)};
+	return a;
+}
+
+put32le(d: array of byte, i, v: int)
+{
+	(d[i], d[i+1], d[i+2], d[i+3]) = (byte v, byte (v >> 8), byte (v >> 16), byte (v >> 24));
+}
+
+# the boxes in d[i:e], at that depth; t the time of the cluster they are in
+mkboxes(m: ref Mk, d: array of byte, i, e, depth, t: int)
+{
+	tn := -1;	# the track entry's: its number, whether it is VP8, its size
+	(vp8, w, h) := (0, 0, 0);
+	while(i < e) {
+		(id, i1) := vint(d, i, e, 0);
+		(n, i2) := vint(d, i1, e, 1);
+		if(id < 0 || i2 < 0)
+			break;
+		if(n < 0 || n > e - i2)
+			n = e - i2;	# (not known, as a live one's is not, or cut short)
+		b := i2;
+		i = b + n;
+		case id {
+		16r18538067 or 16r1549A966 or 16r1654AE6B or 16rAE or 16rA0 =>	# Segment, Info, Tracks, TrackEntry, BlockGroup
+			if(depth < 4)
+				mkboxes(m, d, b, i, depth + 1, t);
+		16r1F43B675 =>	# Cluster
+			if(depth < 4)
+				mkboxes(m, d, b, i, depth + 1, 0);
+		16rE7 =>	t = uint(d, b, n);
+		16r2AD7B1 =>	m.scale = uint(d, b, n);
+		16r4489 =>
+			if(n == 4)
+				m.length = real32(be32(d, b));
+			else if(n == 8)
+				m.length = real64(big be32(d, b) << 32 | big be32(d, b + 4) & 16rFFFFFFFF);
+		16rD7 =>	tn = uint(d, b, n);
+		16r86 =>	vp8 = n >= 5 && text(d, b, 5) == "V_VP8";
+		16rE0 =>	# Video
+			for(k := b; k < i; ) {
+				(vid, k1) := vint(d, k, i, 0);
+				(vn, k2) := vint(d, k1, i, 1);
+				if(vid < 0 || k2 < 0 || vn < 0 || vn > i - k2)
+					break;
+				if(vid == 16rB0)
+					w = uint(d, k2, vn);
+				else if(vid == 16rBA)
+					h = uint(d, k2, vn);
+				k = k2 + vn;
+			}
+		16rA3 or 16rA1 =>	# SimpleBlock, Block
+			(bt, b1) := vint(d, b, i, 1);
+			if(b1 < 0 || bt != m.track || i - b1 < 13)
+				break;
+			at := t + ((be16(d, b1) << 16) >> 16);
+			if(at > m.last)
+				m.last = at;
+			# (not laced: a video's are not)
+			if(m.frame == nil && (int d[b1+2] & 6) == 0 && (int d[b1+3] & 1) == 0)
+				m.frame = d[b1+3:i];
+		}
+	}
+	if(tn >= 0 && vp8 && m.track < 0)
+		(m.track, m.w, m.h) = (tn, w, h);
+}
+
+# an id, with its length's mark, or a length, without it, -1 where that
+# is not known or is past an int; and where it ends, -1 if past e
+vint(d: array of byte, i, e, size: int): (int, int)
+{
+	if(i < 0 || i >= e || d[i] == byte 0)
+		return (-1, -1);
+	n := 1;
+	c := int d[i];
+	for(k := 16r80; (c & k) == 0; k >>= 1)
+		n++;
+	if(i + n > e || !size && n > 4)
+		return (-1, -1);
+	v := big c;
+	if(size)
+		v = big (c & (k - 1));
+	ones := size && (c & (k - 1)) == k - 1;
+	for(j := 1; j < n; j++) {
+		v = v << 8 | big d[i+j];
+		ones = ones && d[i+j] == byte 16rFF;
+	}
+	if(ones || v > big 16r7FFFFFFF)
+		return (-1, i + n);
+	return (int v, i + n);
+}
+
+uint(d: array of byte, i, n: int): int
+{
+	v := big 0;
+	for(k := 0; k < n && k < 8; k++)
+		v = v << 8 | big d[i+k];
+	if(v < big 0 || v > big 16r7FFFFFFF)
+		return 16r7FFFFFFF;
+	return int v;
+}
+
+real32(v: int): real
+{
+	return math->bits32real(v);
+}
+
+real64(v: big): real
+{
+	return math->bits64real(v);
+}
 
 text(d: array of byte, i, n: int): string
 {

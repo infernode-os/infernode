@@ -37,6 +37,7 @@ Layout: module
 	# decoded images to paint, by absolute URL
 	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
 	hlcolours:	fn(st: ref Style->St, nm: string): (int, int, ref Style->St);	# highlight nm's background, colour (Ccurrent: the text's) and style
+	videourl:	fn(d: ref Dom->Doc, n: int): string;	# the address of the video n shows, nil if none it can
 	imgdensity:	fn(d: ref Dom->Doc, n: int): real;	# of imgsrc's image: its pixels to the px
 	# s set in st's face, for an svg's text: its width, and its glyphs
 	# as path data through m (Fonts->pathdata); the face's ascent,
@@ -292,6 +293,7 @@ Layout: module
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: list of (string, array of (int, int, int)));	# what is highlighted, the lowest first: "highlight(name)", "target-text", "selection", each with its text
 	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
+	hitoff:	fn(): Draw->Point;	# where the last replaced box boxat found has the point, from its border box's corner
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	scrollkey:	fn(b: ref Box): int;	# what setscrolls names b by: its node, or below 0 for a pseudo-element's
 	# the axes (1 across, 2 down) on which n, fixed, moves with the page for its anchor's sake

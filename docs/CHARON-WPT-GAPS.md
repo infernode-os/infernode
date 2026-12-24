@@ -2,25 +2,23 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 244 | 212 |
-| Not looked into yet (Chromium passes) | 164 | 164 |
-| Features Charon lacks | 688 | 327 |
+| Bugs, known | 211 | 183 |
+| Not looked into yet (Chromium passes) | 172 | 172 |
+| Features Charon lacks | 439 | 323 |
 | Needs the user's decision (data, fonts) | 19 | 19 |
-| Needs more of the test harness | 45 | 8 |
-| Sub-pixel placement (held) | 75 | 71 |
+| Needs more of the test harness | 45 | 12 |
+| Sub-pixel placement (held) | 75 | 74 |
 | Cannot pass with the tests beside them | 21 | 20 |
-| Failing in Chromium too | 463 | 0 |
+| Failing in Chromium too | 520 | 0 |
 
 ## Bugs, known
 
 - ::first-line in a ruby base (1)
   - **C** `css/css-ruby/pseudo-first-line.html`
-- A <use> of another file's symbol that uses another (1)
-  - **C** `svg/struct/reftests/use-external-resource-nested-symbol.html`
 - A StaticRange whose ends a change has put out of order (1)
   - **C** `css/css-highlight-api/painting/custom-highlight-painting-staticrange-004.html`
 - A backdrop filter in an element drawn on a canvas does not see the canvas behind it (1)
@@ -35,18 +33,11 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
 - A drawing's resource in another file that has a style sheet of its own (1)
   - **C** `svg/as-image/external-resource-inline-sheet.html`
-- A fieldset's legend as part of its first piece (2)
-  - **C** `css/css-break/fieldset-001.html`
+- A fieldset's legend as part of its first piece (1)
   - **C** `css/css-break/fieldset-003.html`
-- A flex container broken between columns: what is left of it (11)
+- A flex container broken between columns: what is left of it (5)
   - **C** `css/css-break/flexbox/flex-container-fragmentation-007.tentative.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-024.html`
   - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-035.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-039.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-047.html`
-  - **C** `css/css-break/flexbox/multi-line-column-flex-fragmentation-058.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-010.html`
-  - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-019.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-040.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-067.html`
   - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-044.html`
@@ -55,8 +46,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-dynamic.html`
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-used-preferred.html`
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-preferred-change-cross-origin.sub.html`
-- A grid broken between columns: what is left of it (23)
-  - **C** `css/css-break/grid/grid-item-fragmentation-020.html`
+- A grid broken between columns: what is left of it (22)
   - **C** `css/css-break/grid/grid-item-fragmentation-027.tentative.html`
   - `css/css-break/grid/grid-item-fragmentation-039.html`
   - **C** `css/css-break/grid/grid-item-oof-012.html`
@@ -87,9 +77,6 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
 - A position-area past the initial containing block in a right-to-left document (1)
   - **C** `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
-- A preserved tab after an initial letter stops from the block's edge (2)
-  - **C** `css/css-inline/initial-letter/initial-letter-with-tab-rtl.html`
-  - **C** `css/css-inline/initial-letter/initial-letter-with-tab.html`
 - A rule in a shadow tree changed or matched through ::part or a slot (5)
   - `css/css-shadow/part/exportparts-layered.html`
   - **C** `css/css-shadow/part/interaction-with-nested-pseudo-class.html`
@@ -126,22 +113,12 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-break/transform-004.html`
   - **C** `css/css-break/transform-005.html`
   - `css/css-break/transform-009.html`
-- Absolutely positioned boxes broken between columns (15)
+- Absolutely positioned boxes broken between columns (5)
   - **C** `css/css-break/out-of-flow-in-multicolumn-018.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-040.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-041.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-054.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-063.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-086.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-087.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-088.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-089.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-090.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-105.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-106.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-114.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-115.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-122.html`
 - Align-content of a block that is broken across columns (4)
   - **C** `css/css-align/blocks/align-content-block-break-content-010.html`
   - **C** `css/css-align/blocks/align-content-block-break-content-020.html`
@@ -184,21 +161,12 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-highlight-api/painting/custom-highlight-logical-metrics-002.html`
 - Braces in a style attribute (1)
   - **C** `css/css-style-attr/style-attr-braces-003.xht`
-- Breaking between columns: what is left of it, not yet sorted by cause (14)
-  - **C** `css/css-break/class-c-breakpoint-after-float-003.html`
+- Breaking between columns: what is left of it, not yet sorted by cause (5)
   - **C** `css/css-break/clearance-parallel-flow-002.html`
-  - **C** `css/css-break/float-016.html`
-  - **C** `css/css-break/float-017.html`
-  - **C** `css/css-break/floats-and-text-narrow-and-short-dynamic.html`
   - **C** `css/css-break/fragmented-autowidth-fc-root-beside-floats.html`
-  - **C** `css/css-break/inline-skipping-fragmentainer-001.html`
-  - **C** `css/css-break/inline-with-float-004.html`
   - **C** `css/css-break/line-after-unbreakable-float-after-padding.html`
   - **C** `css/css-break/overflow-clip-017.html`
   - **C** `css/css-break/ruby-003.html`
-  - **C** `css/css-break/tall-content-inside-constrained-block-005.tentative.html`
-  - **C** `css/css-break/tall-content-inside-constrained-block-006.tentative.html`
-  - **C** `css/css-break/tall-line-in-short-fragmentainer-000.html`
 - Cells and captions stretched as a table is broken between columns (6)
   - **C** `css/css-break/table/caption-margin-005.html`
   - **C** `css/css-break/table/monolithic-overflow-006.html`
@@ -284,19 +252,15 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
 - Scroll anchoring in a scroller within one (1)
-  - `css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html`
+  - **C** `css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html`
 - Scroll-driven animations: a case of their ranges or triggers (3)
-  - `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
-  - `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
-  - `scroll-animations/css/printing/scroll-timeline-default-iframe-print.html`
+  - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
+  - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
+  - **C** `scroll-animations/css/printing/scroll-timeline-default-iframe-print.html`
 - ScrollIntoView through a slot that scrolls (1)
   - **C** `css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html`
 - ScrollTo under zoom (1)
   - **C** `css/cssom-view/scrollTo-zoom.html`
-- Selectors see a <use>'s copies where the originals are (3)
-  - **C** `svg/struct/reftests/use-inheritance-001.svg`
-  - **C** `svg/struct/reftests/use-inheritance-nth-child-of.svg`
-  - **C** `svg/struct/reftests/use-inheritance-nth-last-child-of.svg`
 - Sizes=auto of an image whose width changes (1)
   - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
 - The baseline of a scroll container that is scrolled (2)
@@ -347,7 +311,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (164)
+- Not looked into yet (172)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -470,6 +434,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-rtl-scrolled.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-scrolled.html`
+  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html`
   - **C** `html/semantics/embedded-content/the-img-element/adopt-from-image-document.html`
   - **C** `html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html`
   - **C** `html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html`
@@ -482,6 +447,11 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `html/semantics/menu/tentative/menu-elements-pseudo-ordering.html`
   - **C** `html/semantics/menu/tentative/menu-from-button-default-style.html`
   - **C** `html/semantics/menu/tentative/menuitem-anchor-positioning.html`
+  - **C** `mathml/presentation-markup/operators/mo-lspace-rspace-2.html`
+  - **C** `mathml/relations/html5-tree/href-click-001.html`
+  - **C** `mathml/relations/html5-tree/href-click-002.html`
+  - **C** `mathml/relations/html5-tree/link-color-001.html`
+  - **C** `png/progressive/I16_3x5-hdr-progressive.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-img-element.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-last-wins.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-overflow-clamped-nonzero-origin.html`
@@ -512,6 +482,8 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `svg/styling/css-linked-parameters/link-parameters-geometry.html`
   - **C** `svg/styling/css-linked-parameters/link-parameters-per-container.html`
   - **C** `svg/text/reftests/textpath-pathlength-css-display-none.tentative.svg`
+  - **C** `webvtt/rendering/cues-with-video/processing-model/navigate_cue_position.html`
+  - **C** `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/not_allowed_properties.html`
 
 ## Features Charon lacks
 
@@ -574,263 +546,12 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `html/semantics/permission-element/usermedia-element-with-comment.tentative.html`
 - @container anchored(fallback: ...) (1)
   - **C** `css/css-anchor-position/container-queries/anchored-fallback-color-change.html`
-- Charon plays no video, so no captions over one (240)
-  - `webvtt/rendering/cues-with-video/processing-model/2_cues_overlapping_completely_move_up.html`
-  - `webvtt/rendering/cues-with-video/processing-model/2_cues_overlapping_partially_move_down.html`
-  - `webvtt/rendering/cues-with-video/processing-model/2_cues_overlapping_partially_move_up.html`
-  - `webvtt/rendering/cues-with-video/processing-model/2_tracks.html`
-  - `webvtt/rendering/cues-with-video/processing-model/3_tracks.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_position_50.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_position_gt_50.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_position_gt_50_size_gt_maximum_size.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_position_lt_50.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_position_lt_50_size_gt_maximum_size.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_center_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_end.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_end_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_left_right_with_and_without_snap_to_lines.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_start.html`
-  - `webvtt/rendering/cues-with-video/processing-model/align_start_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/basic.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/bidi_ruby.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/start_alignment.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_LF_u05D0.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_u2028_u05D0.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_u2029_u05D0.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u0041_first.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u05D0_first.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u0628_first.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/u06E9_no_strong_dir.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/vertical_lr.html`
-  - `webvtt/rendering/cues-with-video/processing-model/bidi/vertical_rl.html`
-  - `webvtt/rendering/cues-with-video/processing-model/decode_escaped_entities.html`
-  - `webvtt/rendering/cues-with-video/processing-model/disable_controls_reposition.html`
-  - `webvtt/rendering/cues-with-video/processing-model/dom_override_cue_align_position_line_size.html`
-  - `webvtt/rendering/cues-with-video/processing-model/dom_override_cue_align_position_line_size_while_paused.html`
-  - `webvtt/rendering/cues-with-video/processing-model/dom_override_cue_line.html`
-  - `webvtt/rendering/cues-with-video/processing-model/dom_override_cue_text.html`
-  - `webvtt/rendering/cues-with-video/processing-model/dom_override_cue_text_while_paused.html`
-  - `webvtt/rendering/cues-with-video/processing-model/embedded_style_cascade_priority.html`
-  - `webvtt/rendering/cues-with-video/processing-model/embedded_style_cascade_priority_layer.html`
-  - `webvtt/rendering/cues-with-video/processing-model/embedded_style_imports_blocked.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/9_cues_overlapping_completely.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/9_cues_overlapping_completely_all_cues_have_same_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/media_height_19.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/single_quote.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/size_90.html`
-  - `webvtt/rendering/cues-with-video/processing-model/evil/size_99.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_-2_wrapped_cue_grow_upwards.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_0_is_top.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_1_wrapped_cue_grow_downwards.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_50_percent.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_integer_and_percent_mixed_overlap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_integer_and_percent_mixed_overlap_move_up.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_percent_and_integer_mixed_overlap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/line_percent_and_integer_mixed_overlap_move_up.html`
-  - `webvtt/rendering/cues-with-video/processing-model/navigate_cue_position.html`
-  - `webvtt/rendering/cues-with-video/processing-model/one_line_cue_plus_wrapped_cue.html`
-  - `webvtt/rendering/cues-with-video/processing-model/portrait.tentative.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/basic.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/regionanchor_x_50_percent.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/scroll_up.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/single_line_top_left.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/viewportanchor_x_50_percent.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/viewportanchor_y_50_percent.html`
-  - `webvtt/rendering/cues-with-video/processing-model/regions/width_50_percent.html`
-  - `webvtt/rendering/cues-with-video/processing-model/repaint.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue-region/font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue-region_function/font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/background_shorthand_css_relative_url.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/color_hex.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/color_hsla.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/color_rgba.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/cue_selector_single_colon.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/fontsize_smaller_than_container.tentative.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/inherit_values_from_media_element.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-decoration_overline.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-decoration_overline_underline_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-decoration_underline.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/vertical_ruby-position.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/vertical_text-combine-upright.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_nowrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/background_box.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/background_shorthand_css_relative_url.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_animation_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_timestamp_future.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_timestamp_past.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_transition_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_white-space_nowrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_with_class.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_with_class_object_specific_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_animation_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_timestamp_future.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_timestamp_past.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_transition_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_vertical_text-combine-upright.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_nowrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_with_class.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_with_class_object_specific_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/color_hex.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/color_hsla.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/color_rgba.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/cue_func_selector_single_colon.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/id_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/inherit_values_from_media_element.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_animation_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_timestamp_future.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_timestamp_past.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_transition_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_nowrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_with_class.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_with_class_object_specific_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/lang_object/lang_attribute.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/lang_object/lang_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/not_allowed_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/not_root_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/root_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/root_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-decoration_overline.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-decoration_overline_underline_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-decoration_underline.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/type_selector_root.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_animation_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_timestamp_future.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_timestamp_past.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_transition_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_nowrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_with_class.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_with_class_object_specific_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_animation_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_background_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_background_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_color.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_font_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_font_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_namespace.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_outline_properties.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_outline_shorthand.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_text-decoration_line-through.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_text-shadow.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_timestamp_future.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_timestamp_past.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_transition_with_timestamp.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_voice_attribute.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_nowrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_with_class.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_with_class_object_specific_selector.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_normal_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_nowrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_pre-line_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_pre-wrap_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_pre.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_pre_wrapped.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/default_styles/bold_object_default_font-style.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/default_styles/inherit_as_default_value_inherits_values_from_media_element.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/default_styles/italic_object_default_font-style.html`
-  - `webvtt/rendering/cues-with-video/processing-model/selectors/default_styles/underline_object_default_font-style.html`
-  - `webvtt/rendering/cues-with-video/processing-model/size_50.html`
-  - `webvtt/rendering/cues-with-video/processing-model/snap-to-line-wrap.html`
-  - `webvtt/rendering/cues-with-video/processing-model/snap-to-line.html`
-  - `webvtt/rendering/cues-with-video/processing-model/too_many_cues.html`
-  - `webvtt/rendering/cues-with-video/processing-model/too_many_cues_wrapped.html`
 - SMIL animation of an SVG image's viewBox (1)
   - **C** `svg/embedded/image-preserveaspectratio-none-animated-viewbox.html`
 - SMIL's clock set by script (setCurrentTime) (1)
   - **C** `svg/animations/animate-rewind-freeze-indefinite.svg`
-- WebVTT cues (3)
-  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-cue-rendering-line-doesnt-fit.html`
-  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-cue-rendering-transformed-video.html`
-  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html`
 - A <use> of another file has a load event (1)
   - **C** `svg/struct/reftests/use-external-resource-with-revalidation.tentative.html`
-- A <use>'s instances styled apart from what they copy (5)
-  - **C** `svg/interact/use-instance-hover.html`
-  - **C** `svg/linking/reftests/use-descendant-combinator-003.html`
-  - **C** `svg/styling/use-element-animations.html`
-  - **C** `svg/styling/use-element-transitions.tentative.html`
-  - `svg/styling/use-element-web-animations.html`
 - A PDF shown in a frame (1)
   - **C** `html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html`
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
@@ -847,7 +568,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 - A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
   - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
 - A frame's document reached from script (1)
-  - `dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html`
+  - **C** `dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html`
 - A frame's document reached from script (contentDocument) (4)
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-001.html`
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
@@ -1136,9 +857,9 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `html/canvas/element/manual/draw-element-image/iframe-local.tentative.html`
   - **C** `html/canvas/element/manual/draw-element-image/iframe.tentative.html`
 - Frames: a frame's scripts do not run (docs/CHARON-FRAMES.md) (3)
-  - `css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html`
-  - `css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html`
-  - `scroll-animations/css/scroll-timeline-default-iframe.html`
+  - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html`
+  - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html`
+  - **C** `scroll-animations/css/scroll-timeline-default-iframe.html`
 - Gap rules in the pieces of a flex container broken between columns (8)
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-008.html`
@@ -1271,8 +992,6 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-fonts/variations/variable-avar2-rvrn.html`
   - **C** `css/css-fonts/variations/variable-avar2-warp.html`
   - **C** `css/css-fonts/variations/variable-gpos-m2b.html`
-- Video (1)
-  - **C** `css/css-overflow/overflow-video-hidden.html`
 - Word-break: auto-phrase (a Japanese phrase segmenter: a dictionary, the user's decision) (4)
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html`
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-intrinsic-001.html`
@@ -1327,8 +1046,8 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html`
   - **C** `css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html`
 - A second host, and https (15)
-  - `infrastructure/reftest/reftest.https.html`
-  - `infrastructure/reftest/reftest.www.sub.html`
+  - **C** `infrastructure/reftest/reftest.https.html`
+  - **C** `infrastructure/reftest/reftest.www.sub.html`
   - `infrastructure/reftest/reftest_match_and_mismatch-0.html`
   - `infrastructure/reftest/reftest_match_and_mismatch-1.html`
   - `infrastructure/reftest/reftest_match_and_mismatch-4.html`
@@ -1341,7 +1060,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - `infrastructure/reftest/reftest_mismatch_fail.html`
   - `infrastructure/reftest/reftest_multiple_mismatch-0.html`
   - `infrastructure/reftest/reftest_multiple_mismatch-1.html`
-  - `infrastructure/reftest/testdriver-iframe.sub.html`
+  - **C** `infrastructure/reftest/testdriver-iframe.sub.html`
 - A variant test (?class=), blank without its query (12)
   - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=ideographic`
   - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=ideographic-ink`
@@ -1359,7 +1078,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
 - Keys typed by the test (test_driver.send_keys) (1)
-  - `html/interaction/focus/anchor-element-focus-ring.html`
+  - **C** `html/interaction/focus/anchor-element-focus-ring.html`
 - The Chromium installed here fails it too (1)
   - **C** `css/css-writing-modes/text-combine-upright-shadow.html`
 - The Chromium installed here fails it too, with the same picture (2)
@@ -1407,8 +1126,8 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 - A round clip's edge (1)
   - **C** `css/css-borders/border-radius-clip-002.htm`
 - A script centred at half a pixel (2)
-  - `mathml/presentation-markup/scripts/munderover-align-accent-false.html`
-  - `mathml/presentation-markup/scripts/munderover-align-accent-true.html`
+  - **C** `mathml/presentation-markup/scripts/munderover-align-accent-false.html`
+  - **C** `mathml/presentation-markup/scripts/munderover-align-accent-true.html`
 - A selection's end in inter-character justified text, one column (2)
   - **C** `css/css-pseudo/selection-intercharacter-011.html`
   - **C** `css/css-pseudo/selection-intercharacter-012.html`
@@ -1467,7 +1186,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
 - Text at a fraction of a pixel (1)
-  - `mathml/relations/text-and-math/non-mathml-children-in-annotation.tentative.html`
+  - **C** `mathml/relations/text-and-math/non-mathml-children-in-annotation.tentative.html`
 - The antialiased edge of a rounded clip round a backdrop-filter is painted twice (1)
   - **C** `css/filter-effects/backdrop-filter-in-transform-clip-surface.html`
 - The antialiased edge of a turned drawing (2)
@@ -1501,15 +1220,15 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 
 ## Cannot pass with the tests beside them
 
-- ::first-letter takes the letter after a generated quote, as CSS 2's first-letter-quote tests have it; Chromium does not (2)
-  - **C** `css/css-content/quotes-first-letter-002.html`
-  - **C** `css/css-content/quotes-first-letter-005.html`
 - CSS 2's counter scoping, against css-lists counter-001 (3)
   - **C** `css/CSS2/generated-content/content-counter-007.xht`
   - **C** `css/CSS2/generated-content/content-counter-008.xht`
   - **C** `css/CSS2/syntax/counters-010.xht`
 - CSS 2's counter scoping, which css-lists counter-001 (passing) contradicts at the pinned commit (1)
   - **C** `css/CSS2/generated-content/content-counter-006.xht`
+- A quote made by a child's ::before then the letter; CSS2/selectors/first-letter-quote-002.xht (passing, and Chromium fails it) takes both, this one the quote alone (2)
+  - **C** `css/css-content/quotes-first-letter-002.html`
+  - **C** `css/css-content/quotes-first-letter-005.html`
 - Background-blend-mode takes no plus-lighter (Chromium agrees) (1)
   - `css/compositing/background-blending/background-blend-mode-plus-lighter.html`
 - Counter scoping, against css-lists counter-001 (1)
@@ -1535,7 +1254,7 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (463)
+- Fails in Chrome and Edge too; not looked into (520)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1933,7 +1652,6 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree.html`
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-007.html`
   - `mathml/presentation-markup/operators/mo-fallback-font.html`
-  - `mathml/presentation-markup/operators/mo-lspace-rspace-2.html`
   - `mathml/presentation-markup/operators/mo-lspace-rspace.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-2a.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-3.html`
@@ -1942,10 +1660,6 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-002.html`
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-003.html`
   - `mathml/relations/css-styling/table-width-3.html`
-  - `mathml/relations/html5-tree/href-click-001.html`
-  - `mathml/relations/html5-tree/href-click-002.html`
-  - `mathml/relations/html5-tree/link-color-001.html`
-  - `png/progressive/I16_3x5-hdr-progressive.html`
   - `selection/visible-selection-form-controls.html`
   - `svg/animations/media-fragment-override-animation.html`
   - `svg/coordinate-systems/viewBox-synthesized-in-img-001.tentative.html`
@@ -1999,3 +1713,65 @@ Charon passes 29040 of 30759. Of the 1719 it fails, 821 pass in Chrome or Edge (
   - `svg/text/reftests/text-shape-inside-002.svg`
   - `svg/text/reftests/text-xml-space-001.svg`
   - `svg/text/reftests/textpath-shape-001.svg`
+  - `webvtt/rendering/cues-with-video/processing-model/align_end.html`
+  - `webvtt/rendering/cues-with-video/processing-model/align_end_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/align_start.html`
+  - `webvtt/rendering/cues-with-video/processing-model/align_start_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/bidi/start_alignment.html`
+  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_LF_u05D0.html`
+  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_u2028_u05D0.html`
+  - `webvtt/rendering/cues-with-video/processing-model/bidi/u002E_u2029_u05D0.html`
+  - `webvtt/rendering/cues-with-video/processing-model/evil/9_cues_overlapping_completely.html`
+  - `webvtt/rendering/cues-with-video/processing-model/evil/9_cues_overlapping_completely_all_cues_have_same_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/line_-2_wrapped_cue_grow_upwards.html`
+  - `webvtt/rendering/cues-with-video/processing-model/line_integer_and_percent_mixed_overlap.html`
+  - `webvtt/rendering/cues-with-video/processing-model/line_integer_and_percent_mixed_overlap_move_up.html`
+  - `webvtt/rendering/cues-with-video/processing-model/line_percent_and_integer_mixed_overlap.html`
+  - `webvtt/rendering/cues-with-video/processing-model/line_percent_and_integer_mixed_overlap_move_up.html`
+  - `webvtt/rendering/cues-with-video/processing-model/portrait.tentative.html`
+  - `webvtt/rendering/cues-with-video/processing-model/regions/scroll_up.html`
+  - `webvtt/rendering/cues-with-video/processing-model/regions/single_line_top_left.html`
+  - `webvtt/rendering/cues-with-video/processing-model/regions/width_50_percent.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue-region/font_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue-region_function/font_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/fontsize_smaller_than_container.tentative.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/inherit_values_from_media_element.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/vertical_ruby-position.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/vertical_text-combine-upright.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue/white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_animation_with_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/bold_object/bold_text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_animation_with_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_vertical_text-combine-upright.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/class_object/class_white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/inherit_values_from_media_element.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_animation_with_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/italic_object/italic_white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/lang_object/lang_attribute.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/root_namespace.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_animation_with_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_timestamp_future.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/underline_object/underline_white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_animation_with_timestamp.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_outline_properties.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_outline_shorthand.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_text-shadow.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/voice_object/voice_white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/white-space_pre-wrap_wrapped.html`
+  - `webvtt/rendering/cues-with-video/processing-model/selectors/default_styles/inherit_as_default_value_inherits_values_from_media_element.html`
+  - `webvtt/rendering/cues-with-video/processing-model/snap-to-line-wrap.html`

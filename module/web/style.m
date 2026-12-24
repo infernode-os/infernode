@@ -728,6 +728,7 @@ Style: module
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
 	# the elements whose styles may differ, or others' by them, once the
 	# pointer is over node new and not over old (Env.hover; 0: none)
+	instance:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, c: ref Computed, n: int, up: ref St, use: int): ref Computed;	# c, with n and what is in it styled as a copy of them in a tree of its own is, in <use> use of style up (SVG 2 5.6); nil: as they are
 	hovered:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, old, new: int): list of int;
 	restyle:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Computed;	# compute's, from prev and what d says changed since (Doc.changed)
 	match:	fn(d: ref Dom->Doc, n: int, sel: ref Css->Sel, env: ref Env, scope: int): int;	# scope: the :scope element, or 0 for the root

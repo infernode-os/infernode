@@ -963,7 +963,34 @@ testStandards(t: ref T)
 		t.assert(contains(s, want[i]), want[i] + " in " + s);
 }
 
+# a video's first frame, its clock and its captions (lib/js/media.js):
+# where Chromium has the feature, its answers
+testCaptions(t: ref T)
+{
+	s := says(t, "captions.html");
+	want := array[] of {
+		"video=64,48,true,true,;", "cues=2,one,0,9,2,end,10,line-left,50,start,true;", "second=40,rl,auto,100;",
+		"html=a <b class=\"c\">b</b> &amp; <span title=\"Ann\">c</span>;", "active=1,null,1;", "size=320,240;",
+		"moves=true,true;", "told=loadedmetadata,play,playing,seeking,seeked,pause;", "tracks=2,hidden,1;",
+		"refused=NotSupportedError; done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
 # a page that runs to the left of its start scrolls that way, and no other
+# what is at a point is the shape there: transformed, with holes for
+# pointer-events: none, a use's copy the use
+testSvgHit(t: ref T)
+{
+	s := says(t, "svghit.html");
+	want := array[] of {
+		"rect=r;", "between=s;", "corner=s;", "circle=c;", "none=s;", "use=u;", "below=p; done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
 testLeftward(t: ref T)
 {
 	t.assert(contains(says(t, "leftward.html"), "-200,0,true done"), "scrolled left: " + rd("title"));
@@ -1221,6 +1248,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Markers", testMarkers);
 	run("Fullscreen", testFullscreen);
 	run("Standards", testStandards);
+	run("Captions", testCaptions);
+	run("SvgHit", testSvgHit);
 	run("Leftward", testLeftward);
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);

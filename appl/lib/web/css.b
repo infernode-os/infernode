@@ -1320,6 +1320,36 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				return nil;
 			break;
 		}
+		if(pseudo == "cue") {
+			# A::cue and A::cue(B) (WebVTT 1 8.2): the captions over
+			# the video A, and what B selects in them.  They are a
+			# shadow tree of the video's (lib/js/media.js), those its
+			# parts, by names no page can write.
+			np := ref Simple(Spseudo, "-part", 0, "\u0001cue", 0, 0, 0, nil) :: nil;
+			if(pseudoargs != nil) {
+				args := trim(pseudoargs);
+				if(len args == 0)
+					return nil;
+				nsdepth++;
+				sub := parsesellistp(args, nil);
+				nsdepth--;
+				if(sub == nil)
+					return nil;
+				np = ref Simple(Spseudo, "-part", 0, "\u0001cuenode", 0, 0, 0, nil) ::
+					ref Simple(Spseudo, "-cuein", 0, tostring(args), 0, 0, 0, sub) :: nil;
+			}
+			while(i < len v && v[i].kind == Kws)
+				i++;
+			if(i < len v)
+				return nil;
+			if(cp == nil)
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+			pseudo = nil;
+			cps = rev(np) :: cp :: cps;
+			cbs = 'P' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
+			break;
+		}
 		if(pseudo == "part") {
 			# A::part(names) (CSS Shadow Parts �3): an element with
 			# those part names in the shadow tree of A, or passed on
@@ -1546,7 +1576,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
-				if(pe == "part" || pe == "slotted")
+				if(pe == "part" || pe == "slotted" || pe == "cue")
 					return (rev(r), i, pseudo);	# what follows is its own (complex)
 				continue;
 			}

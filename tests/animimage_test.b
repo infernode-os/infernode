@@ -144,11 +144,30 @@ testStill(t: ref T)
 	t.assert(animimage->open(array[0] of byte, decode) == nil, "nor is nothing");
 }
 
+# a video's first frame, and how long it is
+testVideo(t: ref T)
+{
+	a := animimage->open(readfile(t, "anim.webm"), decode);
+	if(a == nil)
+		t.fatal("no video");
+	t.assert(a.w == 64 && a.h == 48, "size");
+	t.assert(a.ms > 500 && a.ms < 5000, sys->sprint("length %d", a.ms));
+	t.asserteq(len a.frames, 1, "frames");
+	im := a.image(0);
+	if(im == nil)
+		t.fatal("no picture");
+	one := display.newimage(((0, 0), (1, 1)), Draw->RGB24, 0, Draw->Black);
+	one.draw(one.r, im, nil, im.r.min.add((30, 20)));
+	b := array[3] of byte;
+	one.readpixels(one.r, b);
+	t.assert(int b[2] > 230 && int b[1] < 25 && int b[0] < 25, "red");
+}
+
 # every length it can be cut to, and every byte changed: an answer, no
 # exception
 testHostile(t: ref T)
 {
-	fl := array[] of {"anim.gif", "anim.png", "anim.webp", "animpart.png"};
+	fl := array[] of {"anim.gif", "anim.png", "anim.webp", "animpart.png", "anim.webm"};
 	for(i := 0; i < len fl; i++) {
 		b := readfile(t, fl[i]);
 		for(k := 0; k < 2*len b; k++) {
@@ -198,6 +217,7 @@ init(nil: ref Draw->Context, args: list of string)
 		run("Webp", testWebp);
 		run("Part", testPart);
 		run("Still", testStill);
+		run("Video", testVideo);
 		run("Hostile", testHostile);
 	} else
 		skipped++;

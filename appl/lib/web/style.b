@@ -1646,6 +1646,8 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int, xat: string): l
 		trdoc = d;
 		trtab = array[251] of list of ref Trans;
 	}
+	if(alone != 0)
+		n = (aloneuse * 100003 + n) & 16r7fffffff;	# (a copy's go their own way)
 	h := n % len trtab;
 	mine: list of ref Trans;
 	for(tl0 := trtab[h]; tl0 != nil; tl0 = tl tl0)
@@ -2062,8 +2064,17 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 			r = css->tokenize("none");
 		"column-rule-width" or "row-rule-width" =>
 			r = css->tokenize("medium");
+		# (inherited: what it is)
+		"color" =>
+			r = css->tokenize(sys->sprint("#%.8ux", st.color));
+		"font-size" =>
+			r = css->tokenize(sys->sprint("%gpx", st.fontsize / dpr));
+		"font-weight" =>
+			r = css->tokenize(string st.weight);
 		* =>
 			r = css->tokenize("initial");
+			if(isinherited(pn))
+				r = css->tokenize("inherit");
 			if(prefix(pn, "column-rule-inset") || prefix(pn, "row-rule-inset"))
 				r = css->tokenize("0px");
 		}
@@ -4238,6 +4249,7 @@ M: adt {
 	classes:	array of list of string;	# per node, lazily
 	cls:	array of array of int;	# per node, lazily: its classes interned
 	sig:	array of big;	# per node, lazily: its own tag, id and classes as bits (bit 0: computed)
+	cuetop:	int;		# the caption whose text ::cue(B) is matched in, 0 none
 	index:	array of int;	# per node: 1-based index among element siblings, lazily
 	count:	array of int;	# per node: number of element children, lazily (+1)
 	scope:	int;	# what :scope matches; 0, the root
@@ -4251,7 +4263,7 @@ Nolang: con "\u0000";
 
 matcher(d: ref Doc, env: ref Env): ref M
 {
-	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil);
+	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, 0, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil);
 }
 
 # n's language: its lang (or xml:lang) or its parent's, else the
@@ -4310,7 +4322,7 @@ langparent(m: ref M, n: int): int
 # top, its host, and nothing past that
 parentelm(m: ref M, n: int): int
 {
-	if(n == m.host && m.host != 0)
+	if(n == m.host && m.host != 0 || n == m.cuetop)
 		return 0;
 	d := m.d;
 	p := d.nodes[n].parent;
@@ -4682,8 +4694,15 @@ isroot(d: ref Doc, n: int): int
 	return d.nodes[n].parent == 1;
 }
 
+# the element a copy of which is being styled, with nothing beside it (instance)
+alone := 0;
+aloneuse := 0;	# the <use> it is of
+usehover := 0;	# whether the pointer is on the <use> it is of
+
 prevel(d: ref Doc, n: int): int
 {
+	if(n == alone && n != 0)
+		return 0;
 	for(n = d.nodes[n].prev; n != 0; n = d.nodes[n].prev)
 		if(d.nodes[n].kind == Dom->Element)
 			return n;
@@ -4692,6 +4711,8 @@ prevel(d: ref Doc, n: int): int
 
 nextel(d: ref Doc, n: int): int
 {
+	if(n == alone && n != 0)
+		return 0;
 	for(n = d.nodes[n].next; n != 0; n = d.nodes[n].next)
 		if(d.nodes[n].kind == Dom->Element)
 			return n;
@@ -4982,6 +5003,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			return n == m.scope;
 		return isroot(d, n);
 	"root" =>
+		if(m.cuetop != 0)
+			return n == m.cuetop && alone == 0;	# (the top of a <use>'s copy is no root)
 		return isroot(d, n);
 	"-ns" =>
 		return nd.ns == x.a;	# a namespace (css.b's nssimple)
@@ -5080,6 +5103,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"visited" =>
 		return visitmode && islink(nd) && selflink(d, n) && seenlink(d, n);
 	"hover" =>
+		if(alone != 0)	# (a pointer over a <use> is over what it draws)
+			return n == alone && usehover;
 		return composedcontains(d, n, m.env.hover);
 	"active" =>
 		return composedcontains(d, n, m.env.active);
@@ -5123,6 +5148,23 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"placeholder-shown" =>
 		return (nd.tag == Dom->Tinput && inputhas(d, n, "placeholder") || nd.tag == Dom->Ttextarea) &&
 			d.hasattr(n, "placeholder") && d.attr(n, "value") == "";
+	"-cuein" =>
+		# ::cue(B): what B matches in a caption, whose own box is
+		# the root of what B sees (WebVTT 1 8.2.1)
+		for(t := n; t != 0; t = d.nodes[t].parent)
+			if(d.attr(t, "part") == "\u0001cue \u0001cuenode")
+				break;
+		if(t == 0)
+			return 0;
+		was := m.cuetop;
+		m.cuetop = t;
+		yes := 0;
+		for(i := 0; i < len x.sub && !yes; i++)
+			yes = x.sub[i].pseudo == nil && matchsel(m, x.sub[i], n);
+		m.cuetop = was;
+		return yes;
+	"past" or "future" =>	# of a video's captions (lib/js/media.js)
+		return d.hasattr(n, "\u0000" + x.name);
 	"popover-open" =>
 		# opened by its invoker (browser.b): a mark markup cannot make
 		return d.hasattr(n, "popover") && d.hasattr(n, Dom->POPOPEN);
@@ -7801,6 +7843,90 @@ unstyle(d: ref Doc, c: ref Computed, n, top: int)
 # (getComputedStyle) need not wait for the whole document's (Apple's
 # home page: 155 asked, 55 ms each).  nil inside display: none.  With
 # shadow trees (rules and inheritance by the flat tree), the whole.
+Maxinstance: con 64;
+
+samefamily(a, b: list of string): int
+{
+	for(; a != nil && b != nil && hd a == hd b; (a, b) = (tl a, tl b))
+		;
+	return a == nil && b == nil;
+}
+
+instance(d: ref Doc, s: ref Styles, env: ref Env, c0: ref Computed, t: int, up: ref St, use: int): ref Computed
+{
+	if(env == nil || s.idx == nil || !sameenv(s.idx.env, env) || up == nil || d.shadows != nil || c0 == nil)
+		return nil;
+	l := t :: nil;
+	k := 0;
+	for(n := next(d, t, t); n != 0; n = next(d, n, t))
+		if(d.nodes[n].kind == Dom->Element) {
+			l = n :: l;
+			if(++k > Maxinstance)
+				return nil;
+		}
+	usehover = env != nil && env.hover == use;
+	aloneuse = use;
+	(m0, m) := (matcher(d, env), matcher(d, env));
+	m.cuetop = t;
+	any := array[Nbloom/32] of {* => ~0};	# (no ancestor ruled out by it)
+	same := 1;
+	for(x := l; x != nil && same; x = tl x) {
+		a := matchedof(m0, s.idx, hd x, any);
+		alone = t;
+		b := matchedof(m, s.idx, hd x, any);
+		alone = 0;
+		for(; a != nil && b != nil && hd a == hd b; (a, b) = (tl a, tl b))
+			;
+		same = a == nil && b == nil;
+	}
+	# (its letters are drawn at the size it has here, inherited or part
+	# of the way through an animation: use-element-animations)
+	if(same && (q := parentel(d, t)) != 0 && q < len c0.st && (ps := c0.st[q]) != nil &&
+	   (ps.fontsize != up.fontsize || ps.weight != up.weight || ps.fontstyle != up.fontstyle || !samefamily(ps.family, up.family)))
+		for(x = l; x != nil && same; x = tl x)
+			same = d.nodes[hd x].name != "text";
+	if(same)
+		return nil;
+	lastenv = ref *env;
+	setdpr(env);
+	c := ref Computed(grow(c0.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, c0.counters);
+	cqcomp = c;
+	curprops = s.idx.props;
+	usecounters(s.idx.counters);
+	root := c0.st[d.root()];
+	ctx := ref Ctx(16.0*dpr, root.fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, root);
+	share := array[Nshare] of list of (string, ref Shared);
+	alone = t;
+	{
+		for(n = t; n != 0; ) {
+			skip := 0;
+			if(d.nodes[n].kind == Dom->Element) {
+				ps := up;
+				if(n != t)
+					ps = c.st[parentel(d, n)];
+				(docsib, sibnode) = (d, n);
+				c.st[n] = styleof(m, s.idx, n, ps, ctx, c, share, any, nil);
+				if(c.st[n].display == Dnone) {
+					for(k = d.nodes[n].first; k != 0; k = d.nodes[k].next)
+						unstyle(d, c, k, k);
+					skip = 1;
+				}
+			}
+			if(skip)
+				n = nextskip(d, n, t);
+			else
+				n = next(d, n, t);
+		}
+	} exception {
+	"*" =>
+		c = nil;
+	}
+	alone = 0;
+	(docsib, sibnode) = (nil, 0);
+	schemedark = -1;
+	return c;
+}
+
 element(d: ref Doc, s: ref Styles, env: ref Env, n: int): ref St
 {
 	if(sys == nil)
@@ -8778,7 +8904,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			else case (hd l).t0 {
 			"\u0000animat" or "\u0000animation" or "\u0000keyframes" =>
 				return nil;	# (its script's animations are its own)
-			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or "text-overflow" or "visibility" or "display" or	# (svgfontattrs)
+			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or "text-overflow" or "visibility" or "display" or "pointer-events" or	# (svgfontattrs)
 			"writing-mode" or "direction" or "unicode-bidi" or
 			"mathcolor" or "mathbackground" or "mathsize" or "dir" or "mathvariant" or "displaystyle" or "scriptlevel" or	# (mathhints)
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
@@ -11005,7 +11131,7 @@ numend(v: string, i: int): int
 }
 
 # SVG's presentation attributes for fonts (SVG 2 §6.6); a number is px
-svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration", "text-overflow", "visibility", "display", "writing-mode", "direction", "unicode-bidi"};
+svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration", "text-overflow", "visibility", "display", "writing-mode", "direction", "unicode-bidi", "pointer-events"};
 
 semicolon(t: array of ref Tok): int
 {

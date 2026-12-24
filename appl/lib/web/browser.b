@@ -2825,7 +2825,7 @@ Session.nodeat(s: self ref Session, x, y: int): int
 	locked := trylock(s, 500);
 	n := 0;
 	{
-		(n, nil) = layout->boxat(pg.root, Point(x, y));
+		n = pg.nodeat(x, y);
 	} exception e {
 	"*" =>
 		if(locked)
@@ -5064,7 +5064,7 @@ himage(id, n: int): (int, int, int)
 	}
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
-	if(r.pg.root != nil && r.pg.doc.gen == r.laidout)
+	if(r.pg.root != nil && r.pg.doc.gen == r.laidout && r.pg.doc.nodes[n].tag != Dom->Tvideo)
 		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
 			b := hd l;
 			if(b.url == nil)
@@ -5113,6 +5113,11 @@ imgsources(d: ref Doc, n: int): list of string
 			h = d.attr(n, "xlink:href");
 		if(h != nil)
 			l = h :: l;
+		return l;
+	}
+	if(nd.tag == Dom->Tvideo && nd.ns == Dom->HTML) {
+		if((v := layout->videourl(d, n)) != nil)
+			l = v :: l;
 		return l;
 	}
 	if((src := trim(d.attr(n, "src"))) != "")
@@ -5208,8 +5213,7 @@ hnodeat(id, x, y: int): int
 		return 0;
 	laidout(r);
 	layout->scrolledto(Point(r.s.scrollx, r.s.scroll));
-	(n, nil) := layout->boxat(r.pg.root, Point(int (real x * page->dpr()), int (real y * page->dpr())));
-	return n;
+	return r.pg.nodeat(int (real x * page->dpr()), int (real y * page->dpr()));
 }
 
 hbbox(id, n: int): array of real
@@ -5555,6 +5559,13 @@ hcomputed(id, n: int, prop: string): string
 	if(prefix(prop, "\u0000supports ")) {	# (dom.js's CSS.supports)
 		if(style->holds(prop[len "\u0000supports ":]))
 			return "1";
+		return "";
+	}
+	if(prop == "\u0000videoms") {	# how long the video n is (media.js)
+		if((v := layout->videourl(d, n)) != nil)
+			for(pl := r.pg.pics; pl != nil; pl = tl pl)
+				if((hd pl).url == v && (hd pl).anim != nil)
+					return string (hd pl).anim.ms;
 		return "";
 	}
 	if(prop == "\u0000follows") {	# (dom.js's scrollinto)

@@ -54,7 +54,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"canvas.js", "worker.js"};
+Preludeparts := array[] of {"canvas.js", "media.js", "worker.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 

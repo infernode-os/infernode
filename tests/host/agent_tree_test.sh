@@ -16,7 +16,8 @@
 # lib/veltro/limits, set live with "limit", and hold (children of one
 # agent, agents in the tree); a bad limit is refused; four agents made at
 # once are four; close ends an agent and every agent below it (their
-# posts gone, no harness left running); an id is not used twice.
+# posts gone, no harness left running); an id is not used twice.  The
+# maker's namespace manifest stays its own.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -166,6 +167,12 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {
 }
 cat /mnt/toolctl/agents/ctl
 
+echo '@@ manifest'
+echo '-- its own'
+cat /tmp/veltro/.ns/manifest
+echo '-- of agents'
+cat /tmp/veltro/.ns/manifest.agent.*
+
 echo '@@ close'
 procs
 for i in \`{cat /mnt/toolctl/agents/ctl | sed 's/ .*//'} { echo close \$i > /mnt/toolctl/agents/ctl }
@@ -294,6 +301,19 @@ expectnot "none failed" parallel 'agent not made'
 expect "an agent type that is none is refused" type 'no such agent type: nonesuch'
 expect "and one that is a path" type 'no such agent type: \.\./system'
 expect "an agent made with type= has that persona" type 'persona=explore'
+
+# an agent's harness wrote its own over its maker's, which is what
+# Lucifer's context zone shows the user of the agent they talk to
+if section manifest | sed '/^-- of agents/q' | grep -q '^path=/usr/agentloop '; then
+	echo "PASS: the manifest of an agent that made others is still its own"
+else
+	echo "FAIL: the manifest of an agent that made others is still its own"; FAILED=$((FAILED + 1))
+fi
+if [ "$(section manifest | sed '1,/^-- of agents/d' | grep -c '^path=/dev/time ')" -ge 8 ]; then
+	echo "PASS: and each agent made has one"
+else
+	echo "FAIL: and each agent made has one"; FAILED=$((FAILED + 1))
+fi
 
 expect "every agent closed, none is left" close '^left 0$'
 expect "nor any post" close '^posts 0$'

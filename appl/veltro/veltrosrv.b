@@ -3184,8 +3184,14 @@ unstreamed(streamed, text: string): string
 
 # Where the namespace manifest of the agent on a tool mount goes:
 # /tool -> /tmp/veltro/.ns/manifest, /tool.N -> /tmp/veltro/.ns/manifest.N.
+# An agent made by another has its tools at /tool in a name space of its
+# own, and its tools9p names its manifest by the agent (it is the tag -a
+# gives): written as /tool's, it took the place of its maker's, and what
+# showed the user what their agent had showed what the child had.
 manifestpath(mpt: string): string
 {
+	if(len provtag > 6 && provtag[0:6] == "child=")
+		return "/tmp/veltro/.ns/manifest." + provtag[6:];
 	if(len mpt > 6 && mpt[0:6] == "/tool.")
 		return "/tmp/veltro/.ns/manifest." + mpt[6:];
 	return "/tmp/veltro/.ns/manifest";

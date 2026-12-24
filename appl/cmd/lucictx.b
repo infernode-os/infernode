@@ -68,6 +68,13 @@ BgTask: adt {
 	progress: string;
 };
 
+# An agent this one made or was lent: a line of tools9p's agents/ctl
+Subagent: adt {
+	id:	string;
+	status:	string;		# starting, ready, busy, answered, late
+	path:	string;		# a lent one's, or nil
+};
+
 CatalogEntry: adt {
 	name:	string;
 	desc:	string;
@@ -117,6 +124,8 @@ Popup: import menumod;
 # Context state
 resources: list of ref Resource;
 gaps: list of ref Gap;
+subagents: list of ref Subagent;
+notice: string;			# why the last change asked for was refused
 bgtasks: list of ref BgTask;
 catalog: list of ref CatalogEntry;
 nsmanifest: list of ref NsEntry;
@@ -179,11 +188,16 @@ toolentryrects: array of Rect;
 toolentrynames: array of string;
 ntoolentryrects := 0;
 
+# The rows of the agents it has made, and their ids
+agentrects: array of Rect;
+agentids: array of string;
+nagentrects := 0;
+
 # The path of each agent namespace entry drawn, beside nsentryrects.
 nsentrypaths: array of string;
 
 # What a point of the zone is on (hit).
-Hnone, Hnshdr, Htoolhdr, Havailhdr, Htool, Hplus, Hbadge, Hpath, Huserhdr, Hbrowse: con iota;
+Hnone, Hnshdr, Htoolhdr, Havailhdr, Htool, Hplus, Hbadge, Hpath, Huserhdr, Hbrowse, Hagent: con iota;
 
 # Browse rect (inside user namespace)
 browserect: Rect;
@@ -344,6 +358,11 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 		# the press bit, so `== 1` silently drops legitimate taps.
 		if((p.buttons & 1) && !(wasdown & 1)) {
 			press_xy = p.xy;
+			if(notice != nil) {
+				# read: the rows move up now, before the press is placed
+				notice = nil;
+				redrawctx();
+			}
 			(presskind, pressname) = hit(p.xy);
 			drag_lasty = p.xy.y;
 			dragstarted = 0;
@@ -419,8 +438,12 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 			Hbadge =>
 				# [ro]/[rw] badge of a path the user bound: toggle it
 				ppb := findpinnedpath(name);
-				if(ppb != nil)
-					togglepathperm(ppb);
+				if(ppb != nil) {
+					if(ppb.perm == "ro")
+						setpathperm(ppb, "rw");
+					else
+						setpathperm(ppb, "ro");
+				}
 			Hpath =>
 				# open the file or browse the directory
 				openpath(name);
@@ -454,23 +477,38 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 				prevbuttons = 0;
 			}
 
-			# Agent NS entry right-click — toggle or unbind a path the
-			# user bound (not infrastructure)
+			# An agent it made: end it, and every agent below it
+			if(rkind == Hagent && menumod != nil) {
+				apop := menumod->new(array[] of {"Close agent"});
+				if(apop.show(mainwin, p.xy, mouse) == 0)
+					ctlwrite(toolctlmount() + "/agents/ctl", "close " + rname);
+				loadsubagents();
+				redrawctx();
+				prevbuttons = 0;
+			}
+
+			# Agent NS entry right-click: what a path the user bound may
+			# be given instead, or unbind it (not infrastructure)
 			nspath := nsrowat(p.xy);
-			if(rkind != Htool && nspath != nil && menumod != nil) {
+			if(rkind != Htool && rkind != Hagent && nspath != nil && menumod != nil) {
 				pp2 := findpinnedpath(nspath);
 				if(pp2 != nil) {
-					permlabel := "Set read-only";
-					if(pp2.perm == "ro")
-						permlabel = "Set read-write";
-					nitems := array[] of {permlabel, "Unbind"};
+					perms := array[2] of string;
+					nitems := array[3] of string;
+					np := 0;
+					for(pl := "ro" :: "rw" :: "live" :: nil; pl != nil; pl = tl pl)
+						if(hd pl != pp2.perm && np < len perms) {
+							perms[np] = hd pl;
+							nitems[np++] = permitem(hd pl);
+						}
+					nitems[np] = "Unbind";
 					npop := menumod->new(nitems);
 					nres := npop.show(mainwin, p.xy, mouse);
 					# the path may have gone while the menu was up
 					pp2 = findpinnedpath(nspath);
-					if(pp2 != nil && nres == 0)
-						togglepathperm(pp2);
-					else if(pp2 != nil && nres == 1)
+					if(pp2 != nil && nres >= 0 && nres < np)
+						setpathperm(pp2, perms[nres]);
+					else if(pp2 != nil && nres == np)
 						unbindpath(pp2);
 					redrawctx();
 				}
@@ -493,6 +531,17 @@ init(img: ref Draw->Image, dsp: ref Draw->Display,
 	}
 }
 
+permitem(perm: string): string
+{
+	case perm {
+	"ro" =>
+		return "Set read-only";
+	"rw" =>
+		return "Set read-write (staged)";
+	}
+	return "Set live (written at once)";
+}
+
 visible(r: Rect): int
 {
 	return r.max.x > r.min.x;
@@ -505,6 +554,9 @@ hit(pt: Point): (int, string)
 {
 	if(visible(agentnshdrrect) && agentnshdrrect.contains(pt))
 		return (Hnshdr, nil);
+	for(ai := 0; ai < nagentrects; ai++)
+		if(agentrects[ai].contains(pt))
+			return (Hagent, agentids[ai]);
 	if(visible(toolsechdrrect) && toolsechdrrect.contains(pt))
 		return (Htoolhdr, nil);
 	if(toolsec_expanded) {
@@ -776,6 +828,7 @@ drawcontext(zone: Rect)
 	ntoolentryrects = 0;
 	nctxentryrects = 0;
 	nnsentryrects = 0;
+	nagentrects = 0;
 	toolavailhdrrect = Rect((0, 0), (0, 0));
 	browserect = Rect((0, 0), (0, 0));
 	agentnshdrrect = Rect((0, 0), (0, 0));
@@ -784,6 +837,61 @@ drawcontext(zone: Rect)
 	# ============================================================
 	# TOP HALF: Agent's world
 	# ============================================================
+
+	# --- Why the last change was refused, until the next press ---
+	if(notice != nil)
+		y = drawwrapped(zone, zone.min.x + pad, y, redcol, notice) + secgap;
+
+	# --- What the agent says it does not know (its gap tool) ---
+	if(gaps != nil) {
+		if(y + mainfont.height > vis_top && y < vis_bot)
+			mainwin.text((zone.min.x + pad, y), labelcol, (0, 0), mainfont, "Gaps");
+		y += mainfont.height + 4;
+		for(gp := gaps; gp != nil; gp = tl gp) {
+			gapcol := dimcol;
+			case (hd gp).relevance {
+			"high" =>
+				gapcol = redcol;
+			"medium" =>
+				gapcol = yellowcol;
+			}
+			if(y + mainfont.height > vis_top && y < vis_bot)
+				mainwin.text((zone.min.x + pad, y), gapcol, (0, 0), mainfont, "●");
+			y = drawwrapped(zone, zone.min.x + pad + mainfont.width("● "), y, text2col, (hd gp).desc);
+		}
+		y += secgap;
+	}
+
+	# --- The agents it has made ---
+	if(subagents != nil) {
+		if(y + mainfont.height > vis_top && y < vis_bot)
+			mainwin.text((zone.min.x + pad, y), labelcol, (0, 0), mainfont, "Agents");
+		y += mainfont.height + 4;
+		agentrects = array[64] of Rect;
+		agentids = array[64] of string;
+		for(sp := subagents; sp != nil; sp = tl sp) {
+			sa := hd sp;
+			texty := y + (entryH - mainfont.height) / 2;
+			if(nagentrects < len agentrects) {
+				agentids[nagentrects] = sa.id;
+				agentrects[nagentrects++] = Rect((zone.min.x, y), (zone.max.x, y + entryH));
+			}
+			if(y + entryH > vis_top && y < vis_bot) {
+				statecol := dimcol;
+				if(sa.status == "busy" || sa.status == "late")
+					statecol = accentcol;
+				statex := zone.max.x - pad - mainfont.width(sa.status);
+				mainwin.text((statex, texty), statecol, (0, 0), mainfont, sa.status);
+				idx := zone.min.x + pad;
+				name := "Agent " + sa.id;
+				mainwin.text((idx, texty), text2col, (0, 0), mainfont, name);
+				idx += mainfont.width(name) + 8;
+				mainwin.text((idx, texty), dimcol, (0, 0), mainfont, fitpath(sa.path, statex - 8 - idx));
+			}
+			y += entryH;
+		}
+		y += secgap;
+	}
 
 	# --- Activity section (background tasks) ---
 	if(bgtasks != nil) {
@@ -872,14 +980,17 @@ drawcontext(zone: Rect)
 				if(visible)
 					mainwin.text((labelx, rowtexty), text2col, (0, 0), mainfont, entry.label);
 
-				# Path (dimmer, clickable) — right of label
+				# Path (dimmer, clickable) — right of label, its end
+				# where all of it would run under the badge
 				labelw := mainfont.width(entry.label);
 				pathx := labelx + labelw + 8;
+				shown := fitpath(entry.path,
+					zone.max.x - pad - mainfont.width("[" + entry.perm + "]") - 8 - pathx);
 				if(visible)
-					mainwin.text((pathx, rowtexty), dimcol, (0, 0), mainfont, entry.path);
+					mainwin.text((pathx, rowtexty), dimcol, (0, 0), mainfont, shown);
 
 				# Store path rect for click-to-open
-				pathw := mainfont.width(entry.path);
+				pathw := mainfont.width(shown);
 				if(nnsentryrects < len nsentry_pathrects) {
 					nsentry_pathrects[nnsentryrects] = Rect(
 						(pathx, y), (pathx + pathw, y + entryH));
@@ -1149,13 +1260,53 @@ drawcontext(zone: Rect)
 		}
 	}
 
-	if(nsmanifest == nil && bgtasks == nil && catalog == nil && activetoolset == nil) {
+	if(nsmanifest == nil && bgtasks == nil && catalog == nil && activetoolset == nil &&
+			gaps == nil && subagents == nil && notice == nil) {
 		if(ctx_scroll == 0)
 			drawcentertext(zone, "No context");
 	}
 
 	# Record total content height for scroll clamping
 	ctx_content_height = y - (zone.min.y - ctx_scroll) + pad;
+}
+
+# Text at x, y in lines that end before the zone's edge, broken at
+# blanks where there are any; the y after it.
+drawwrapped(zone: Rect, x, y: int, col: ref Image, text: string): int
+{
+	w := zone.max.x - 8 - x;
+	while(text != nil) {
+		n := len text;
+		if(mainfont.width(text) > w) {
+			# the most that fits
+			for(n = 1; n < len text && mainfont.width(text[0:n+1]) <= w; )
+				n++;
+			for(i := n; i > 0; i--)
+				if(text[i] == ' ') {
+					n = i;
+					break;
+				}
+		}
+		if(y + mainfont.height > zone.min.y && y < zone.max.y)
+			mainwin.text((x, y), col, (0, 0), mainfont, text[0:n]);
+		y += mainfont.height + 2;
+		while(n < len text && text[n] == ' ')
+			n++;
+		text = text[n:];
+	}
+	return y;
+}
+
+# As much of the end of a path as fits in w: what tells two apart.
+fitpath(s: string, w: int): string
+{
+	if(mainfont.width(s) <= w)
+		return s;
+	while(s != nil && mainfont.width("…" + s) > w)
+		s = s[1:];
+	if(s == nil)
+		return nil;
+	return "…" + s;
 }
 
 drawcentertext(r: Rect, text: string)
@@ -1177,7 +1328,7 @@ browlineh(): int
 	return h;
 }
 
-drawbrowser(curpath: string, dirs, files: list of string, scroll: int)
+drawbrowser(curpath, why: string, dirs, files: list of string, scroll: int)
 {
 	if(mainwin == nil)
 		return;
@@ -1294,10 +1445,16 @@ drawbrowser(curpath: string, dirs, files: list of string, scroll: int)
 
 	# Empty directory feedback
 	if(dirs == nil && files == nil) {
-		mainwin.text((zone.min.x + pad, y), dimcol, (0, 0), mainfont, "empty");
+		mainwin.text((zone.min.x + pad, y), dimcol, (0, 0), mainfont, why);
 		brow_ndirs  = 0;
 		brow_nfiles = 0;
 		brow_maxscroll = 0;
+		# (it returned with mainwin still the backing image: nothing
+		# drawn after was ever on the screen)
+		if(backbuf != nil) {
+			mainwin = front;
+			mainwin.draw(zone, backbuf, nil, backbuf.r.min);
+		}
 		mainwin.flush(Draw->Flushnow);
 		return;
 	}
@@ -1461,16 +1618,22 @@ filebrowser(startpath: string): string
 	dirs: list of string;
 	files: list of string;
 	readpath := "";
+	why := "";		# why nothing is listed
 	needdraw := 1;
 
 	for(;;) {
 		if(readpath != curpath) {
 			dirs = nil;
 			files = nil;
+			why = "empty";
 			fd := sys->open(curpath, Sys->OREAD);
-			if(fd != nil) {
+			if(fd == nil)
+				why = sys->sprint("%r");
+			else {
 				for(;;) {
 					(n, ds) := sys->dirread(fd);
+					if(n < 0)
+						why = sys->sprint("%r");
 					if(n <= 0)
 						break;
 					for(di := 0; di < len ds; di++) {
@@ -1489,7 +1652,7 @@ filebrowser(startpath: string): string
 
 		# Draw browser UI (populates brow_* module-level arrays)
 		if(needdraw) {
-			drawbrowser(curpath, dirs, files, scroll);
+			drawbrowser(curpath, why, dirs, files, scroll);
 			needdraw = 0;
 		}
 
@@ -1725,7 +1888,28 @@ loadcontext()
 	}
 	bgtasks = revbg(bgtasks);
 
+	loadsubagents();
 	loadcatalog();
+}
+
+loadsubagents()
+{
+	subagents = nil;
+	(nil, lines) := sys->tokenize(readfile(toolctlmount() + "/agents/ctl"), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, f) := sys->tokenize(hd lines, " ");
+		if(n < 2)
+			continue;
+		# one made here has the name it is posted under in #s
+		path := "";
+		if(tl tl f != nil && hasprefix(hd tl tl f, "/"))
+			path = hd tl tl f;
+		subagents = ref Subagent(hd f, hd tl f, path) :: subagents;
+	}
+	r: list of ref Subagent;
+	for(; subagents != nil; subagents = tl subagents)
+		r = hd subagents :: r;
+	subagents = r;
 }
 
 loadagentname()
@@ -1953,7 +2137,9 @@ removetool(name: string)
 	if(actid_g == 0) {
 		# MA: also remove from delegation budget (a tool that is in
 		# the budget and not among its own is removed from the budget)
-		ctlwrite(toolctlmount() + "/ctl", "budget-remove " + name);
+		# -- its own refusing is then no refusal
+		if(ctlwrite(toolctlmount() + "/ctl", "budget-remove " + name))
+			notice = nil;
 	} else if(removed) {
 		writetofile(sys->sprint("%s/activity/%d/context/ctl", mountpt_g, actid_g), "resource remove " + name);
 	}
@@ -2113,8 +2299,7 @@ bindpath(srcpath: string)
 	if(!toolmount_ready())
 		return;
 	# Register in tools9p; lucibridge reads /tool/paths and binds in its namespace.
-	cmd := "bindpath " + srcpath;
-	if(writetofile(toolctlmount() + "/ctl", cmd) != len array of byte cmd)
+	if(!ctlwrite(toolctlmount() + "/ctl", "bindpath " + srcpath))
 		return;
 	loadpinnedpaths();
 	loadmanifest();
@@ -2126,8 +2311,7 @@ unbindpath(pp: ref PinnedPath)
 {
 	if(pp == nil)
 		return;
-	cmd := "unbindpath " + pp.srcpath;
-	if(writetofile(toolctlmount() + "/ctl", cmd) != len array of byte cmd)
+	if(!ctlwrite(toolctlmount() + "/ctl", "unbindpath " + pp.srcpath))
 		return;
 	loadpinnedpaths();
 	loadmanifest();
@@ -2135,20 +2319,14 @@ unbindpath(pp: ref PinnedPath)
 	redrawctx();
 }
 
-# Toggle a pinned path's permission between "ro" and "rw".
-# Sends "setperm <path> <newperm>" to /tool/ctl.
-togglepathperm(pp: ref PinnedPath)
+# Give a pinned path another permission: ro, rw (staged) or live.
+setpathperm(pp: ref PinnedPath, perm: string)
 {
-	if(pp == nil)
-		return;
-	newperm := "ro";
-	if(pp.perm == "ro")
-		newperm = "rw";
-	cmd := "setperm " + pp.srcpath + " " + newperm;
-	if(writetofile(toolctlmount() + "/ctl", cmd) != len array of byte cmd)
-		return;
-	loadpinnedpaths();
-	loadcontext();
+	if(ctlwrite(toolctlmount() + "/ctl", "setperm " + pp.srcpath + " " + perm)) {
+		loadpinnedpaths();
+		loadmanifest();
+		loadcontext();
+	}
 	redrawctx();
 }
 
@@ -2284,10 +2462,17 @@ readfile(path: string): string
 	return result;
 }
 
-# A request to a control file: 1 if it was taken whole.
+# A request to a control file: 1 if it was taken whole.  If not, why
+# is shown at the top of the zone.
 ctlwrite(path: string, text: string): int
 {
-	return writetofile(path, text) == len array of byte text;
+	fd := sys->open(path, Sys->OWRITE);
+	b := array of byte text;
+	if(fd != nil && sys->write(fd, b, len b) == len b)
+		return 1;
+	notice = sys->sprint("%s: %r", text);
+	sys->fprint(sys->fildes(2), "lucictx: %s\n", notice);
+	return 0;
 }
 
 writetofile(path: string, text: string): int

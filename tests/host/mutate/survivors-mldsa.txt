@@ -15,29 +15,18 @@ libsec/mldsa.c keygen_set: secureStackClear(Dsastack); -> nothing #1
 libsec/mldsa.c keygen_set: volatile -> nothing in int (*volatile f)(int, uchar*, uchar*, const uchar*) = keygen_work; #1
 libsec/mldsa.c keygen_xi: secureZero(&hs, sizeof(hs)); -> nothing #1
 libsec/mldsa.c keygen_xi: secureZero(K, sizeof(K)); -> nothing #1
-libsec/mldsa.c keygen_xi: secureZero(K, sizeof(K)); -> nothing #2
 libsec/mldsa.c keygen_xi: secureZero(buf, sizeof(buf)); -> nothing #1
 libsec/mldsa.c keygen_xi: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #1
-libsec/mldsa.c keygen_xi: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #2
 libsec/mldsa.c keygen_xi: secureZero(seed, sizeof(seed)); -> nothing #1
-libsec/mldsa.c keygen_xi: secureZero(seed, sizeof(seed)); -> nothing #2
 libsec/mldsa.c keygen_xi: secureZero(st, sizeof(MLDSAKeygenState)); -> nothing #1
-libsec/mldsa.c keygen_xi: secureZero(st, sizeof(MLDSAKeygenState)); -> nothing #2
-libsec/mldsa.c matvec_mul_dsa: * -> + in secureZero(a_ij, MLDSA_N * sizeof(int32)); #1
-libsec/mldsa.c matvec_mul_dsa: * -> + in secureZero(tmp, MLDSA_N * sizeof(int32)); #1
-libsec/mldsa.c matvec_mul_dsa: secureZero(a_ij, MLDSA_N * sizeof(int32)); -> nothing #1
-libsec/mldsa.c matvec_mul_dsa: secureZero(tmp, MLDSA_N * sizeof(int32)); -> nothing #1
 libsec/mldsa.c sign: secureZero(rnd, sizeof(rnd)); -> nothing #1
 libsec/mldsa.c sign_core: secureZero(&hs, sizeof(hs)); -> nothing #1
 libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #1
 libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #2
-libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #3
 libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #1
 libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #2
-libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #3
 libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #1
 libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #2
-libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #3
 libsec/mldsa.c sign_set: secureStackClear(Dsastack); -> nothing #1
 libsec/mldsa.c sign_set: volatile -> nothing in int (*volatile f)(int, uchar*, const uchar*, int, const uchar*, ulong, #1
 libsec/mldsa_poly.c mldsa_poly_uniform_eta: secureZero(&s, sizeof(s)); -> nothing #1
@@ -47,55 +36,33 @@ libsec/mldsa_poly.c mldsa_poly_uniform_gamma1: secureZero(buf, sizeof(buf)); -> 
 
 # a free taken out: a leak, and the set runs with LeakSanitizer off (a refused verification returns from the middle).
 libsec/mldsa.c keygen_xi: free(st); -> nothing #1
-libsec/mldsa.c keygen_xi: free(st); -> nothing #2
-libsec/mldsa.c matvec_mul_dsa: free(a_ij); -> nothing #1
-libsec/mldsa.c matvec_mul_dsa: free(a_ij); -> nothing #2
-libsec/mldsa.c matvec_mul_dsa: free(tmp); -> nothing #1
-libsec/mldsa.c matvec_mul_dsa: free(tmp); -> nothing #2
 libsec/mldsa.c sign_core: free(st); -> nothing #1
 libsec/mldsa.c sign_core: free(st); -> nothing #2
-libsec/mldsa.c sign_core: free(st); -> nothing #3
 libsec/mldsa.c verify_core: free(st); -> nothing #1
 libsec/mldsa.c verify_core: free(st); -> nothing #2
 libsec/mldsa.c verify_core: free(st); -> nothing #3
-libsec/mldsa.c verify_core: free(st); -> nothing #4
 
 # malloc does not fail in the tests: the branch for it is not taken, and what it returns is not seen; a caller asks only whether the result is 0.
 libsec/mldsa.c keygen_work: 1 -> 0 in return -1; #1
 libsec/mldsa.c keygen_work: 1 -> 2 in return -1; #1
-libsec/mldsa.c keygen_xi: != -> < in if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){ #1
-libsec/mldsa.c keygen_xi: != -> > in if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){ #1
 libsec/mldsa.c keygen_xi: (st == nil) -> (0) in if(st == nil) #1
 libsec/mldsa.c keygen_xi: 1 -> 0 in return -1; #1
-libsec/mldsa.c keygen_xi: 1 -> 0 in return -1; #2
 libsec/mldsa.c keygen_xi: 1 -> 2 in return -1; #1
-libsec/mldsa.c keygen_xi: 1 -> 2 in return -1; #2
-libsec/mldsa.c matvec_mul_dsa: (a_ij == nil || tmp == nil) -> (0) in if(a_ij == nil || tmp == nil){ #1
-libsec/mldsa.c matvec_mul_dsa: 1 -> 0 in return -1; #1
-libsec/mldsa.c matvec_mul_dsa: 1 -> 2 in return -1; #1
-libsec/mldsa.c matvec_mul_dsa: || -> && in if(a_ij == nil || tmp == nil){ #1
 libsec/mldsa.c sign: 0 -> 1 in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
 libsec/mldsa.c sign: 1 -> 2 in return -1; #1
 libsec/mldsa.c sign: 1 -> 2 in return -1; #2
 libsec/mldsa.c sign: > -> < in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
-libsec/mldsa.c sign_core: != -> < in if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){ #1
-libsec/mldsa.c sign_core: != -> > in if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){ #1
 libsec/mldsa.c sign_core: (st == nil) -> (0) in if(st == nil) #1
 libsec/mldsa.c sign_core: 1 -> 0 in return -1; #1
 libsec/mldsa.c sign_core: 1 -> 0 in return -1; #2
-libsec/mldsa.c sign_core: 1 -> 0 in return -1; #3
 libsec/mldsa.c sign_core: 1 -> 2 in return -1; #1
 libsec/mldsa.c sign_core: 1 -> 2 in return -1; #2
-libsec/mldsa.c sign_core: 1 -> 2 in return -1; #3
 libsec/mldsa.c sign_work: 1 -> 0 in return -1; #1
 libsec/mldsa.c sign_work: 1 -> 2 in return -1; #1
 libsec/mldsa.c verify: 0 -> 1 in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
 libsec/mldsa.c verify: > -> < in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
-libsec/mldsa.c verify_core: != -> < in if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){ #1
-libsec/mldsa.c verify_core: != -> > in if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){ #1
 libsec/mldsa.c verify_core: (st == nil) -> (0) in if(st == nil) #1
 libsec/mldsa.c verify_core: 0 -> 1 in return 0; #2
-libsec/mldsa.c verify_core: 0 -> 1 in return 0; #5
 libsec/mldsa_poly.c mldsa_pack_hint: 1 -> 2 in return -1; #1
 libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in return -1; #1
 libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in return -1; #2

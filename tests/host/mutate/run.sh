@@ -14,7 +14,7 @@
 # mutants.toml here has the sets: the files changed, what a build and
 # the test read, and their commands.  A set takes an hour or so
 # (ecc: 869 mutants, two hours on four cores; mlkem 2431, an hour and three
-# quarters; mldsa 3007, two and a quarter); JOBS is how many at a time.
+# quarters; mldsa 2953, two and a quarter); JOBS is how many at a time.
 # Not a test CI runs.
 #
 # MUTATE names crypto-notes' tools/mutate (default:

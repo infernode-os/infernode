@@ -131,23 +131,18 @@ sample_challenge(int32 c[MLDSA_N], const uchar *seed, int seedlen, int tau)
 /*
  * Matrix-vector multiplication in NTT domain: t = A * s
  * A is k x l, s is l-vector, t is k-vector.
- * Uses heap-allocated temporaries to avoid stack overflow.
+ * a_ij and tmp are the caller's scratch, two polynomials of its state:
+ * signing calls this once for each attempt, and blocks allocated here
+ * made the heap's layout follow the number of rejections.  The caller
+ * clears them with its state (tmp holds a product with s, the secret
+ * s1 or a signature's mask).
  */
-static int
+static void
 matvec_mul_dsa(int32 t[][MLDSA_N],
 	const uchar rho[32], int k, int l,
-	int32 s[][MLDSA_N])
+	int32 s[][MLDSA_N], int32 *a_ij, int32 *tmp)
 {
 	int i, j;
-	int32 *a_ij, *tmp;
-
-	a_ij = malloc(MLDSA_N * sizeof(int32));
-	tmp = malloc(MLDSA_N * sizeof(int32));
-	if(a_ij == nil || tmp == nil){
-		free(a_ij);
-		free(tmp);
-		return -1;
-	}
 
 	for(i = 0; i < k; i++){
 		mldsa_poly_uniform(a_ij, rho, (uchar)i, 0);
@@ -160,18 +155,6 @@ matvec_mul_dsa(int32 t[][MLDSA_N],
 		}
 		mldsa_poly_reduce(t[i]);
 	}
-
-	/*
-	 * tmp held a product with s (the secret s1, or a signature's mask).
-	 * a_ij is public, a polynomial of the matrix rho expands to, and is
-	 * cleared so that nothing made from the key's seed is left in a
-	 * freed block for a test to tell from a secret.
-	 */
-	secureZero(tmp, MLDSA_N * sizeof(int32));
-	secureZero(a_ij, MLDSA_N * sizeof(int32));
-	free(a_ij);
-	free(tmp);
-	return 0;
 }
 
 /*
@@ -183,6 +166,8 @@ typedef struct {
 	int32	t[MLDSA_MAXK][MLDSA_N];
 	int32	t1[MLDSA_N];
 	int32	t0[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSAKeygenState;
 
 /*
@@ -253,14 +238,7 @@ keygen_xi(uchar *pk, uchar *sk, const uchar xi[32],
 		mldsa_ntt(st->s1[i]);
 
 	/* t = A * NTT(s1) */
-	if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){
-		secureZero(seed, sizeof(seed));
-		secureZero(rhoprime, sizeof(rhoprime));
-		secureZero(K, sizeof(K));
-		secureZero(st, sizeof(MLDSAKeygenState));
-		free(st);
-		return -1;
-	}
+	matvec_mul_dsa(st->t, rho, k, l, st->s1, st->mva, st->mvt);
 
 	/* t = INTT(t) + s2 */
 	for(i = 0; i < k; i++){
@@ -326,6 +304,8 @@ typedef struct {
 	int32	chat[MLDSA_N];
 	int32	tmp[MLDSA_N];
 	int32	tmp2[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSASignState;
 
 /*
@@ -463,13 +443,7 @@ sign_core(uchar *sig, const uchar *pre, int prelen,
 			memmove(st->yhat[i], st->y[i], sizeof(st->y[i]));
 			mldsa_ntt(st->yhat[i]);
 		}
-		if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){
-			secureZero(K, sizeof(K));
-			secureZero(rhoprime, sizeof(rhoprime));
-			secureZero(st, sizeof(MLDSASignState));
-			free(st);
-			return -1;
-		}
+		matvec_mul_dsa(st->w, rho, k, l, st->yhat, st->mva, st->mvt);
 
 		for(i = 0; i < k; i++){
 			mldsa_invntt(st->w[i]);
@@ -619,6 +593,8 @@ typedef struct {
 	int32	zhat[MLDSA_MAXL][MLDSA_N];
 	int32	chat[MLDSA_N];
 	int32	tmp[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSAVerifyState;
 
 /*
@@ -725,10 +701,7 @@ verify_core(const uchar *sig, const uchar *pre, int prelen,
 	mldsa_ntt(st->chat);
 
 	/* Az = A * NTT(z) */
-	if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){
-		free(st);
-		return 0;
-	}
+	matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat, st->mva, st->mvt);
 
 	/* w1' = Az - c * t1 * 2^d */
 	for(i = 0; i < k; i++){

@@ -257,7 +257,10 @@ of what
 .B "veltrosrv -c /n/client"
 and
 .B "listen tcp!*!9999 {export /n/client}"
-serve there; the mount is what authenticates each end to the other).
+serve there; the mount is what authenticates each end to the other,
+and the view holds the sessions made through it alone, at most 16 at
+once, so what is lent is no way to its owner's own conversation:
+.IR veltrosrv (4)).
 It is given an id and counted as one made is;
 each session of this server's harness has a session of its own on it,
 closed with it or when the link goes; and calls of the

@@ -33,8 +33,12 @@ fails := 0;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	if(len args == 3 && hd tl args == "-leave") {
+		leave(hd tl tl args);
+		done();
+	}
 	if(len args != 4) {
-		sys->fprint(sys->fildes(2), "usage: charonsignin https-base http-base log\n");
+		sys->fprint(sys->fildes(2), "usage: charonsignin https-base http-base log | charonsignin -leave https-base\n");
 		raise "fail:usage";
 	}
 	base = hd tl args;
@@ -52,6 +56,17 @@ init(nil: ref Draw->Context, args: list of string)
 	go(base + "/other");
 	e = ctl("signin 1");
 	check(contains(e, "not to the page's host"), "a form sent to another host: not filled: " + e);
+	go(base + "/otherport");
+	e = ctl("signin 1");
+	check(contains(e, "not to the page's own"), "a form sent to another port: not filled: " + e);
+	# the same server by another name: its page's <base href> names the key's host
+	away := replace(base, "127.0.0.1", "localhost");
+	go(away + "/base");
+	check(contains(readfile(D + "/forms"), " password pass"), "a page of another host with <base href> of the key's: loaded");
+	e = ctl("signin 1");
+	check(contains(e, "not to the page's host localhost"), "and not filled: " + e);
+	f0 := readfile(D + "/forms");
+	check(!contains(f0, "alice") && !contains(f0, "****"), "nothing put in");
 	go(base + "/two");
 	e = ctl("signin 1");
 	check(contains(e, "two password fields"), "two password fields: not filled: " + e);
@@ -74,14 +89,41 @@ init(nil: ref Draw->Context, args: list of string)
 	r := request("submit 1");
 	check(contains(r, "field user alice\n") && contains(r, "field pass ********\n") && !contains(r, SECRET),
 		"the request the user is asked about masks it");
+	# one bullet a character told its length
+	check(!contains(readfile(D + "/text"), "•••"), "the page's text does not say how long it is: " + readfile(D + "/text"));
 	e = ctl("submit 1 0 " + approval(r));
 	waitdone();
 	check(e == nil && contains(log(), "POST /post user=alice&pass=" + SECRET), "sent, approved, to its host: " + e);
 
+	# the page's own show-password button makes the field a text field:
+	# what signin filled is masked all the same
+	check(ctl("scripts on") == nil, "scripts on");
+	go(base + "/toggle");
+	check(ctl("signin 1") == nil, "filled, on a page with a show-password button");
+	pass = node("pass");
+	e = ctl(sys->sprint("click %d", node("eye")));
+	sys->sleep(500);
+	f = readfile(D + "/forms");
+	check(e == nil && contains(f, sys->sprint("1 %d text pass ", pass)), "the page's button makes it a text field: " + e + f);
+	check(contains(f, " text pass ********\n"), "masked in forms all the same");
+	ctl("select all");
+	for(l = "forms" :: "text" :: "selection" :: "title" :: "console" :: "errors" ::
+	    sys->sprint("dom/%d/attrs", pass) :: sys->sprint("dom/%d/text", pass) :: nil; l != nil; l = tl l)
+		check(!contains(readfile(D + "/" + hd l), SECRET), "shown by its page, the password not in " + hd l);
+	check(find(SECRET) == "", "nor found by find");
+	check(contains(readfile(D + "/text"), "********") && !contains(readfile(D + "/text"), "•••"), "the text has a mask of one length");
+	r = request("submit 1");
+	check(contains(r, "field pass ********\n") && !contains(r, SECRET), "nor in the request the user is asked about: " + r);
+	nposts := posts();
+	e = ctl("submit 1 0 " + approval(r));
+	waitdone();
+	check(e == nil && posts() == nposts + 1 && contains(log(), "POST /post user=alice&pass=" + SECRET + "\n"), "and the site is still sent it: " + e);
+	check(ctl("scripts off") == nil, "scripts off");
+
 	# a form holding it goes only to its host, by POST over https
 	go(base + "/buttons");
 	check(ctl("signin 1") == nil, "filled again");
-	nposts := posts();
+	nposts = posts();
 	for(b := "get" :: "away" :: "plain" :: nil; b != nil; b = tl b) {
 		n := node(hd b);
 		a := approval(request(sys->sprint("submit 1 %d", n)));
@@ -106,6 +148,24 @@ init(nil: ref Draw->Context, args: list of string)
 	r = tool->exec("read forms");
 	check(!contains(r, SECRET), "and its read forms has it not");
 	done();
+}
+
+# With a factotum that answers after four seconds (tests/slowfactotum.b),
+# the page leaves while signin waits for its key: the key goes nowhere.
+leave(base: string)
+{
+	go(base + "/leave");
+	f := readfile(D + "/forms");
+	pass := node("pass");
+	check(pass != 0, "a sign-in page that leaves in two seconds: " + f);
+	e := ctl("signin 1");
+	waitdone();
+	check(contains(readfile(D + "/title"), "select"), "the page left while the key was fetched: " + readfile(D + "/title"));
+	check(node("pick") == pass, "the next page's node of that number is a select");
+	check(!contains(e, SECRET), "signin's answer has no password in it: " + e);
+	check(contains(e, "the page was left"), "and says the page was left");
+	f = readfile(D + "/forms");
+	check(!contains(f, "alice") && !contains(f, "****"), "nothing put into the next page: " + f);
 }
 
 find(what: string): string
@@ -242,7 +302,16 @@ zeros(n: int): string
 	return s;
 }
 
+replace(s, a, b: string): string
+{
+	for(i := 0; i + len a <= len s; i++)
+		if(s[i:i+len a] == a)
+			return s[0:i] + b + s[i+len a:];
+	return s;
+}
+
 prefix(s, p: string): int
+
 {
 	return len s >= len p && s[0:len p] == p;
 }

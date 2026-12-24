@@ -1851,9 +1851,11 @@ jobs:
           Get-ChildItem -Path "$Stage\usr" -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Directory.Name -eq 'keyring' } | ForEach-Object {
               Write-Host "release-scrub: removed $($_.FullName)"; Remove-Item -Force $_.FullName }
-          $keys = Get-ChildItem -Path $Stage -Recurse -File | Where-Object { $_.Length -lt 65536 } | Where-Object {
+          # The algorithm names and the size are release-scrub.sh's (find's
+          # -size -1024k: 1023K and under); release_scrub_test.sh compares them.
+          $keys = Get-ChildItem -Path $Stage -Recurse -File | Where-Object { $_.Length -le 1047552 } | Where-Object {
             $head = (Get-Content -LiteralPath $_.FullName -TotalCount 2 -ErrorAction SilentlyContinue)
-            ($head.Count -eq 2 -and $head[0] -match '^\d+$' -and $head[1] -match '^(ed25519|elgamal|rsa|dsa)$') -or
+            ($head.Count -eq 2 -and $head[0] -match '^\d+$' -and $head[1] -match '^(ed25519|elgamal|rsa|dsa|mldsa65|mldsa87|slhdsa192s|slhdsa256s)$') -or
             (Select-String -LiteralPath $_.FullName -Pattern '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' -Quiet -ErrorAction SilentlyContinue) }
           if ($keys) { $keys | ForEach-Object { Write-Host "release-scrub: a private key is in the package: $($_.FullName)" }; throw "release-scrub: refusing $Stage" }
           # Compress-Archive leaves out empty directories: v0.12.0's zips had

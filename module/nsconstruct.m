@@ -128,7 +128,9 @@ NsConstruct: module {
 	# True if a subagent may not hold the tool: its effect needs the
 	# user's approval, which the coordinator asks for before its own
 	# agent's call and which a subagent's calls, made as module calls,
-	# never reach.
+	# never reach.  The coordinator's own rule: the tool's module
+	# (/dis/veltro/tools/<name>.dis, as this name space has it) exports
+	# effect.
 	gatedtool: fn(name: string): int;
 
 	# A tool's authority manifest, /lib/veltro/nsaudit/authorities/<name>

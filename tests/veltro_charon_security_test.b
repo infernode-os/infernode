@@ -55,4 +55,14 @@ init(nil: ref Draw->Context, nil: list of string)
 	check(tool, "click", "usage: click");
 	check(tool, "navigate file:/lib/veltro/system.txt", "only http:// and https://");
 	check(tool, "navigate https://example.com\nfollow 1", "only http:// and https://");
+	# not to this machine or a private network, as launch and the fetch
+	# tools: the scheme alone was checked, and the loopback read back
+	for(l := "http://127.0.0.1:8080/" :: "http://localhost/" :: "http://LOCALHOST:631/" ::
+	    "http://169.254.169.254/latest/meta-data/" :: "http://10.0.0.1/" :: "http://192.168.1.1/admin" ::
+	    "http://[::1]/" :: "http://0177.0.0.1/" :: "http://0x7f.1/" :: "http://2130706433/" ::
+	    "http://user:pw@127.0.0.1/" :: "https://127.0.0.1/" :: nil; l != nil; l = tl l)
+		check(tool, "navigate " + hd l, "not sent to a local or private address");
+	check(tool, "go http://127.0.0.1/", "not sent to a local or private address");
+	# a public name is the browser's to open (none runs here)
+	check(tool, "navigate https://example.com/", "is charon running");
 }

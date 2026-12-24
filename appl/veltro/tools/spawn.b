@@ -271,8 +271,9 @@ doc(): string
 		"Security:\n" +
 		"  Each subagent gets its own tools, paths, and LLM session.\n" +
 		"  A path is granted only inside one this agent holds (/tool/paths).\n" +
-		"  sms, dial and task are not given to a subagent: what they do needs\n" +
-		"  the user's approval, which only this agent's own call asks for.\n" +
+		"  sms, dial, task and charon are not given to a subagent, nor any other\n" +
+		"  tool whose calls need the user's approval, which only this agent's\n" +
+		"  own call asks for.\n" +
 		"  Each parallel child gets a fresh SubAgent instance (no data races).\n" +
 		"  Environment is empty. Capability attenuation: child can only narrow.\n" +
 		"  Task text must not contain ' -- ' (section separator).";

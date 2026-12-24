@@ -5,7 +5,7 @@ implement Formbench;
 #
 #	formbench base tasks [long]
 #
-# base is the site's address (http://127.0.0.1:port) and tasks the
+# base is the site's address (http://name:port, not a local address: the tool refuses those) and tasks the
 # flows (tests/host/formbench/tasks says what a line is); long names a
 # file that $long stands for.  Each step is made as an agent makes it:
 # the tool's "read forms" and "read links" are read for the control or

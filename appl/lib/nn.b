@@ -315,7 +315,10 @@ gridok(h, w, c, kh, kw: int)
 {
 	if(h < 1 || w < 1 || c < 1 || kh < 1 || kw < 1 || kh > h || kw > w)
 		raise "nn: bad grid or window";
-	if(h > Maxunits || w > Maxunits || c > Maxunits || h*w > Maxweights/c)
+	# the cells counted in a big: 65536 by 32769 is past an int, was
+	# negative there and so not too large, and the products made of it
+	# after were whatever was left of them
+	if(h > Maxunits || w > Maxunits || c > Maxunits || big h * big w * big c > big Maxweights)
 		raise "nn: too large";
 }
 
@@ -324,6 +327,7 @@ Net.conv(n: self ref Net, h, w, c, kh, kw, filters, act: int)
 	gridok(h, w, c, kh, kw);
 	if(filters < 1 || filters > Maxunits || act == Softmax)
 		raise "nn: bad filters";
+	# no more than h*w*c, which gridok has held to Maxweights
 	k := kh*kw*c;
 	if(filters > Maxweights/k || (h-kh+1)*(w-kw+1) > Maxweights/filters)
 		raise "nn: too large";

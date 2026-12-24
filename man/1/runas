@@ -16,6 +16,11 @@ to /dev/user and invokes
 .I cmd
 with the given arguments.
 The command is only invoked if setting of the user name succeeds.
+It runs in a process group and a copy of the name space of its own, taken
+before the user changes, so that the new user has no process in a group
+with the caller's
+(see
+.IR prog (3)).
 .SH SOURCE
 .B /appl/cmd/runas.b
 .SH "SEE ALSO"

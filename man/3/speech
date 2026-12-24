@@ -206,6 +206,21 @@ for it; an utterance's end gives
 and a write of
 .B tts
 is refused.
+For tests, with
+.B INFERNODE_SPEECH_FAKE
+set in the host's environment when the emulator starts, what is
+written to
+.B tts
+is a tone, 100 ms for each byte, whatever is built in, and
+.B ctl
+says
+.BR "tts fake" .
+.PP
+Several processes may read and write one open
+.B tts
+file: a write puts its sound in the place of the one before only when
+it has been made, and a read is given bytes of one sound or the other,
+never of both.
 The boot profile makes the device
 .IR speech (4)'s
 engine when it can hear and speak; a phone's boot makes it the engine whenever

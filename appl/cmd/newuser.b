@@ -93,9 +93,31 @@ validname(s: string): int
 	return 1;
 }
 
+# What of a home in use is its owner's alone, by its name in the
+# skeleton: the agent's saved conversations (veltro(1)'s sessions), the
+# mark that the owner unlocks with a face or fingerprint (the new user
+# has stored no password for one to release), what web sites keep in the
+# browser (their storage holds sessions as cookies do) and what the
+# browser saved.  A directory's name ends in /.
+OWNERS: con "veltro/sessions/ lib/biounlock lib/charon/store/ Downloads/";
+
+owners(src, name: string, isdir: int): int
+{
+	if(len src < len skel || src[0:len skel] != skel)
+		return 0;
+	rel := src[len skel:] + "/" + name;
+	if(isdir)
+		rel += "/";
+	(nil, l) := sys->tokenize(OWNERS, " ");
+	for(; l != nil; l = tl l)
+		if(rel == "/" + hd l)
+			return 1;
+	return 0;
+}
+
 # recursive copy; skips the contents of secstore and keyring
 # (credentials are per-user, never inherited) but keeps the empty
-# directories.
+# directories, and what else is the skeleton's owner's alone (owners).
 copydir(src, dst: string): string
 {
 	(ok, sd) := sys->stat(src);
@@ -115,6 +137,8 @@ copydir(src, dst: string): string
 		d := dirs[i];
 		s := src + "/" + d.name;
 		t := dst + "/" + d.name;
+		if(owners(src, d.name, d.mode & Sys->DMDIR))
+			continue;
 		if(d.mode & Sys->DMDIR) {
 			# per-install service state, never inherited: credentials,
 			# temp, the audit chain + its venti store, snapshots

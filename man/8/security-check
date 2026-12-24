@@ -71,13 +71,48 @@ A directory's own line, which the kernel prints for the directory a union
 was made on, counts as neither.
 Each process that fails is named, with its pid, its module and why: the
 legacy pieces bound by a program that is not an exception, the legacy pieces
-on only some of the four directories, or something else on
-.BR /dis/lib/crypt .
+on only some of the four directories, something else on
+.BR /dis/lib/crypt ,
+something bound or mounted on a directory above it
+.RB ( /dis/lib ,
+.BR /dis )
+that is not an editor's commands before
+.B /dis
+.RB ( /acme/dis ,
+.BR /xenith/dis ),
+or the tree, a directory above it or the legacy tree bound under another
+name (a mount is on the directory, whatever name it was made by).
+A line the checking shell has in its own name space too is not the
+process's doing (boot made it, for every process: a board's card after the
+kernel's
+.BR /dis )
+and is passed over, unless it is on
+.B /dis/lib/crypt
+itself.
+A process whose root is not the checking shell's (something of its own on
+.BR / ,
+or a name space made new, as a confined program's is) is counted apart and
+said not to have been read: what its
+.B /dis/lib/crypt
+holds is not in its
+.BR ns .
+A process the classification says nothing of fails, and so does a machine
+on which no process was read (no
+.IR awk ,
+no
+.BR /prog ):
+the check passes only for what it looked at.
 Both kernels' forms of
 .B ns
 are read.
 A process can change its own name space; this is how an operator sees that
 none has beyond what the record allows.
+It reads the names binds were made with, now.
+It does not see a module loaded while a piece was bound and kept after the
+bind was undone, a piece loaded by its own path in the legacy tree with
+nothing bound, a tree reached by a name it does not know to be the core's,
+or what a process with a root of its own holds; and a process is held to
+the list by its module's name, which is the program's to choose.
 All profiles reject an
 anonymous remote LLM configuration, missing configured key files, an anonymous
 LLM export mode, and a visible

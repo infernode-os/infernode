@@ -19,11 +19,22 @@ implement Speechcmd;
 #	voices	what the synthesiser lists
 #
 # Recognition is whisper.cpp's whisper-cli (-s, with -M its model) on
-# a WAV of the utterance written to the host's /tmp.  Synthesis is, by
-# the host: macOS's say, piper (with -t "piper --model m"), or
-# espeak-ng; text goes to the program's standard input, never into a
-# shell line, and a voice name is letters, digits, dot, dash and
-# underscore only.  The programs are set when it starts, by its
+# a WAV of the utterance given on its standard input (-f -).
+# Synthesis is, by the host: macOS's say, piper (with -t "piper
+# --model m"), or espeak-ng; text goes to the program's standard
+# input, never into a shell line, and a voice name is letters, digits,
+# dot, dash and underscore only.
+#
+# What is said and heard is kept out of any directory another user of
+# the host can write: nothing here makes a file by a name it chose in
+# the host's /tmp (a name there can be made first by anyone, as a file
+# of theirs to read the owner's speech from, or a link to a file of
+# the owner's to be written over).  Only macOS's say needs a file, for
+# its WAV: that one is in a directory the host's mktemp -d made for
+# the one call (mkdtemp: a name not known before, made and not opened,
+# mode 0700), removed with it.
+#
+# The programs are set when it starts, by its
 # flags, and not through ctl: whoever holds ctl (an agent may) cannot
 # choose what runs on the host.  These were speech9p's engines; speech9p
 # now only uses an engine directory, this or another.
@@ -55,7 +66,6 @@ hint := "";
 active := 0;
 utterance: array of byte;	# the microphone since start
 ulen := 0;
-sttseq := 0;
 
 Reader: adt {
 	fid:	int;
@@ -326,7 +336,7 @@ ctlwrite(s: string, n: int): (int, string)
 	"end" =>
 		if(active){
 			active = 0;
-			spawn recognise(utterance[0:ulen], ++sttseq);
+			spawn recognise(utterance[0:ulen]);
 			utterance = nil;
 		}
 	"cancel" =>
@@ -371,10 +381,11 @@ keep(b: array of byte)
 }
 
 #
-# recognition: a WAV on the host, whisper-cli on it
+# recognition: whisper-cli on a WAV of the utterance, on its standard
+# input (-f -): the sound is in no file
 #
 
-recognise(pcm: array of byte, seq: int)
+recognise(pcm: array of byte)
 {
 	if(sttcmd == nil){
 		postc <-= "error no recogniser here (speechcmd -s)";
@@ -384,25 +395,13 @@ recognise(pcm: array of byte, seq: int)
 		postc <-= "final ";
 		return;
 	}
-	host := sys->sprint("/tmp/infernode-stt-%d-%d.wav", sys->pctl(0, nil), seq);
-	fd := sys->create("#U*" + host, Sys->OWRITE, 8r600);
-	if(fd == nil){
-		postc <-= sys->sprint("error cannot write %s: %r", host);
-		return;
-	}
-	w := wav(pcm, Sttrate);
-	if(sys->write(fd, w, len w) != len w){
-		postc <-= sys->sprint("error writing %s: %r", host);
-		return;
-	}
-	fd = nil;
 	cmd := sttcmd + " -nt -np";
 	if(sttmodel != nil)
 		cmd += " -m " + sttmodel;
 	if(hint != nil)
-		cmd += " --prompt '" + hint + "'";	# letters, digits, stops, spaces: nothing to quote
-	cmd += " -f " + host + " 2>/dev/null; rm -f " + host;
-	(out, e) := run(cmd, nil);
+		cmd += " --prompt \"" + hint + "\"";	# letters, digits, stops, spaces; not ' (the line is inside run's)
+	cmd += " -f - 2>/dev/null";
+	(out, e) := run(cmd, wav(pcm, Sttrate));
 	if(e != nil){
 		postc <-= "error " + e;
 		return;
@@ -444,11 +443,12 @@ synth(fid: int, text: string, wc: Sys->Rwrite, n: int)
 	cmd: string;
 	case platform {
 	"macos" =>
-		f := sys->sprint("/tmp/infernode-tts-%d.wav", sys->pctl(0, nil));
-		cmd = ttscmd;
+		# say writes a WAV only to a file it is named: in a directory
+		# made for this call, which nobody else can enter or have made
+		cmd = "umask 077; d=$(mktemp -d \"${TMPDIR:-/tmp}/infernode-tts.XXXXXXXXXX\") || exit 1; " + ttscmd;
 		if(voice != nil)
 			cmd += " -v " + voice;
-		cmd += sys->sprint(" --data-format=LEI16@%d -o %s && cat %s; rm -f %s", ttsrate, f, f, f);
+		cmd += sys->sprint(" --data-format=LEI16@%d -o \"$d/say.wav\" && cat \"$d/say.wav\"; r=$?; rm -rf \"$d\"; exit $r", ttsrate);
 	* =>
 		cmd = ttscmd;
 		if(ttsraw)

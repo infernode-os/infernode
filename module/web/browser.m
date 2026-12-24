@@ -47,6 +47,7 @@ Browser: module
 		readonly:	int;	# a text field shown, not typed into
 		multiple:	int;	# a select that takes several choices (its kind shown select-multiple)
 		label:	string;	# its name as a person reads it: its label, aria-label, title or placeholder
+		secret:	int;	# signin filled it: its value is shown masked, whatever its kind now is
 	};
 
 	Session: adt {

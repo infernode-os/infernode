@@ -38,9 +38,13 @@
 #     public half that is another, a set with no release key or a name for
 #     another key; a machine two sets behind walks both; a set cut short
 #  N  asked for with no key, or from nowhere: said, and nothing dialled
+#  B  two emulators begin together: the second waits while the first is
+#     starting, and runs what it does (it ran the tree shipped); the first
+#     killed as it starts, the second starts in its place; the lock's key
+#     unreadable once is kept, a file that is no key replaced
 # The parts run a few at once, each on ports and a directory of its own.
 #
-# E, A, T, U, C, L, K or N runs that alone.  Skips (exit 77) with no emulator.
+# E, A, T, U, C, L, K, N or B runs that alone.  Skips (exit 77) with no emulator.
 #
 . "$(dirname "$0")/common.sh"
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
@@ -407,12 +411,46 @@ N() {
 	said three distwatch && fail "from nowhere: no watcher" || pass "from nowhere: no watcher"
 }
 
+dist() { with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; $1 sh /lib/sh/dist '#U*$D/st' lock; echo 'lock <'\$status'>'; echo halt > /dev/sysctl" < /dev/null >> "$D/key.out" 2>&1; }
+B() {
+	mkdir -p "$D/st"; touch "$D/st/on"
+	start zero /tests/dist/watch.sh "#U*$D/st"; zero=$pid
+	until_ 60 said zero '^running a shipped$' || fail "no copy made"
+	gone $zero
+	# one that has the lock and has not finished starting
+	start first -c "sh /lib/sh/dist '#U*$D/st' lock; echo locked; sleep 1000"; first=$pid
+	until_ 40 said first '^locked$' || fail "the lock not had"
+	[ -f "$D/st/starting" ] && pass "who has the lock says that it is starting" || fail "who has the lock says that it is starting"
+	echo none > "$D/st/run"
+	start second /tests/dist/watch.sh "#U*$D/st"; second=$pid
+	sleep 6
+	said second '^up: ' && fail "a second emulator waits for it" || pass "a second emulator waits for it"
+	echo a > "$D/st/run"; rm -f "$D/st/starting"
+	until_ 40 said second '^up: _dist busy' && until_ 10 said second '^running a shipped$' && pass "and runs what it runs" || fail "and runs what it runs"
+	gone $second
+	echo none > "$D/st/run"; touch "$D/st/starting"
+	start third /tests/dist/watch.sh "#U*$D/st"; third=$pid
+	sleep 4
+	gone $first
+	until_ 60 said third '^up: _dist  mark' && until_ 10 said third '^running a shipped$' && pass "the first killed as it starts: the second starts" || fail "the first killed as it starts: the second starts"
+	[ -f "$D/st/starting" ] && fail "started, and says so" || pass "started, and says so"
+	gone $third
+	# the key bad when it is first read, and good a second later: what waits
+	# that second is made to run the file 1, which puts the key back
+	cp "$D/st/lock" "$D/st/good"; echo rubbish > "$D/st/lock"; echo 'cp good lock' > "$D/st/1"
+	dist 'bind /dis/sh.dis /dis/sleep.dis;'
+	cmp -s "$D/st/good" "$D/st/lock" && [ "$(grep -c '^lock <>$' "$D/key.out")" = 1 ] && pass "a key unreadable once is kept, and the lock had" || fail "a key unreadable once is kept, and the lock had"
+	echo rubbish > "$D/st/lock"
+	dist; dist
+	[ "$(wc -c < "$D/st/lock")" -gt 100 ] && [ "$(grep -c '^lock <>$' "$D/key.out")" = 2 ] && pass "a file that is no key: another made" || fail "a file that is no key: another made"
+}
+
 if [ -n "$PART" ]; then
 	P=$PART; D=$S/$P; I=/tmp/distwatch/$P
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; esac
 	$P
 	exit $bad
 fi
@@ -433,7 +471,7 @@ sed 's,\./ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
-for batch in "${1:-E A T}" "U C L K N"; do
+for batch in "${1:-E A T}" "U C L K N B"; do
 	for p in $batch; do
 		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"

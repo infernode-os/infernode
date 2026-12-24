@@ -134,6 +134,8 @@ is there with the key in the file
 .BR lock ,
 made here, which only the owner can read, and an emulator that asks who has the
 port calls with the same key.
+One that starts while that one is still starting waits, two minutes at most, to
+see which copy that is.
 A port that some other program has is passed over for the next, of three made from
 the key; with none to be had the console says that releases are not watched for.
 .SS Releases as they are published
@@ -308,8 +310,9 @@ where releases come from, whose they are (the set of keys used is the highest
 that is whole), whose this machine is, and what has
 been seen
 .TP
-.B /usr/inferno/dist/lock, port
-the key of the emulator that has the copies, and where it is
+.B /usr/inferno/dist/lock, port, starting
+the key of the emulator that has the copies, where it is, and there until it has
+a copy to run
 .SH SOURCE
 .B /lib/sh/dist
 .br

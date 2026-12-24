@@ -139,6 +139,7 @@ fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
 fn other {if {~ $1 a} {echo b} {echo a}}
 
 fn start {
+	> starting	# lock made it, if this has the lock
 	echo none > run
 	r=()
 	for c in a b {
@@ -174,6 +175,7 @@ fn start {
 	}
 	if {~ $#r 0} {r=none}
 	echo $r > run
+	drop starting
 }
 
 # Keep what runs in the other copy, to fall back to.  Done as a boot ends, not as a
@@ -247,21 +249,47 @@ fn ours {	# port: held by an emulator of this directory's
 	}
 	~ $"k yes
 }
-fn lock {
+#
+# Who takes it says so at once, in the file starting, which start removes when
+# run says what this boot runs: until then run says none, and another emulator
+# that took it at its word would run the tree shipped for as long as it lived.
+fn lock1 {
 	addrs
 	last=`{cat port >[2] /dev/null}
 	if {! ~ $#last 0 && ! ~ $last ${hd $ports} && ours $last} {status busy} {
 		s=none
 		for p in $ports {
 			if {~ $s none} {
-				if {listen -k ./lock -P 0 -R 32 -T 10000 tcp!127.0.0.1!$p {cat > /dev/null} > /dev/null >[2=1]} {s=''; echo $p > port} {
-					# a file that is no key: another is made next time
-					if {~ $status 'bad keyfile'} {rm -f lock} {ours $p} {s=busy}
+				if {listen -k ./lock -P 0 -R 32 -T 10000 tcp!127.0.0.1!$p {cat > /dev/null} > /dev/null >[2=1]} {s=''; > starting; echo $p > port} {
+					if {~ $status 'bad keyfile'} {s=nokey} {ours $p} {s=busy}
 				}
 			}
 		}
 		status $s
 	}
+}
+# A file that is no key is removed, and another made next time: but only one that
+# is none twice.  A key there is, removed because it could not be read this once,
+# would be made again as another, with other ports, and two would have the lock.
+fn lock {
+	lock1; got=$status
+	if {~ $got nokey} {
+		sleep 1
+		lock1; got=$status
+		if {~ $got nokey} {rm -f lock; got=none}
+	}
+	status $got
+}
+# Lock, for a boot: while the one that has it is starting, wait to see what it
+# runs, or for it to end, when this has the lock.  Not for ever: it may hang.
+fn await {
+	lock; s=$status; n=()
+	while {~ $s busy && has starting && ! ~ $#n 120} {
+		sleep 1
+		lock; s=$status; n=($n x)
+	}
+	if {~ $s busy && has starting} {say another emulator has been starting for two minutes: the tree of this application runs}
+	status $s
 }
 fn hold {
 	told=no
@@ -274,6 +302,7 @@ fn hold {
 			sleep 60
 		}
 	}
+	drop starting	# it runs already
 }
 
 fn status_ {
@@ -291,7 +320,7 @@ fn status_ {
 	}
 }
 
-if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op lock} {lock} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
+if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time $signed

@@ -282,7 +282,11 @@ popen(ctxt: ref Draw->Context, argv: list of string, lsync: chan of int): ref Sy
 runcmd(ctxt: ref Draw->Context, argv: list of string, stdin: ref Sys->FD,
 		sync: chan of int, lsync: chan of int)
 {
-	sys->pctl(Sys->FORKFD, nil);
+	# its own end of the pipe and the standard files, and nothing else,
+	# as styxlisten(1) has it: with a copy of the whole table (FORKFD)
+	# the command held the listener's end too, and never saw the end of
+	# its input when the listener had gone
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: stdin.fd :: nil);
 	sys->dup(stdin.fd, 0);
 	stdin = nil;
 	sync <-= 0;

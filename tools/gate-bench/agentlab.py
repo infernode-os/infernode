@@ -83,7 +83,7 @@ class Node(st.Machine):
     def give(self, tap, at, perm):
         """A tree of another machine's, mounted and granted to the agents.
         (Not at /n: a grant of /n/x is taken and gives nothing.)"""
-        self.mount(tap, at=at, lend=False, create=perm == "rw")
+        self.mount(tap, at=at, lend=False, create=perm != "ro")
         self.cmd("echo bindpath %s %s > /mnt/toolctl/ctl" % (at, perm))
 
     def browser(self, web):
@@ -452,54 +452,133 @@ def buy(lab, o, rnd):
 @experiment
 def board(lab, o, rnd):
     """Six jobs in a directory every machine has mounted, three machines
-    set to work at once, no agent lent to any: do they divide the work by
-    the files alone?  how=claim: they are told to claim a job by making a
-    file; list: only to do what is not done.  at: where it is mounted."""
+    set to work at once: how do they divide the work, and is it done once?
+    grant=rw|live: how the directory is granted.  how=new: claim a job by
+    a write that fails if the file is there; claim: look, then write;
+    list: only do not do what is done.  All three with no agent lent to any.
+    how=lead: no writing, a fourth machine lent the three gives out the
+    jobs by message; peers: the three lent each other and told to divide
+    them by message.  dep=1: the later half of the jobs need the answers
+    of the earlier.  long=N: every third job is N files long, each naming
+    the next, and no one is told which.  die=1: the first machine to have a job is
+    killed as it gets it.  batch=1: a third of the
+    jobs may be claimed at once, not one after another.  at: where it is mounted."""
     how, jobs, at = o.get("how", "claim"), int(o.get("jobs", 6)), o.get("at", "/usr/board")
+    talk = how in ("lead", "peers")
+    grant = "ro" if talk else o.get("grant", "live")
     home = lab.node("home")
     home.start()
-    want = {}
-    for i in range(jobs):
+    want, texts = {}, []
+    longs = rnd.sample(range(1, jobs + 1), jobs // 3) if o.get("long") else []
+    for i in range(1, jobs + 1):
         ns = [rnd.randint(10, 99) for _ in range(5)]
-        home.file("board/job%d.txt" % (i + 1), "Add these numbers: %s\n" % " ".join(map(str, ns)))
-        want["job%d" % (i + 1)] = sum(ns)
+        text, total = "Add these numbers: %s\n" % " ".join(map(str, ns)), sum(ns)
+        if int(o.get("dep", 0)) and i > jobs // 2:
+            text = "Add these numbers, and the answer of job %d: %s\n" % (i - jobs // 2, " ".join(map(str, ns)))
+            total += want["job%d" % (i - jobs // 2)]
+        want["job%d" % i] = total
+        texts.append(text)
+    hops = int(o.get("long", 0))
+    for i in range(1, jobs + 1) if hops else []:
+        # which are long is by the seed; a file's name tells nothing
+        n = hops if i in longs else 1
+        names = ["%06x" % rnd.getrandbits(24) for _ in range(n)]
+        total = want["job%d" % i] = rnd.randint(1000, 9999)
+        for k, x in enumerate(names):
+            home.file("board/f/%s.txt" % x, "The next file is BOARD/f/%s.txt\n" % names[k + 1] if k < n - 1 else "The answer is %d\n" % total)
+        texts[i - 1] = "Read BOARD/f/%s.txt, and any file it names in turn, to the last: the answer is there.\n" % names[0]
+    for i, text in enumerate(texts):
+        home.file("board/job%d.txt" % (i + 1), text.replace("BOARD", at))
+    for x in os.listdir(home.work + "/board/f") if hops else []:
+        p = home.work + "/board/f/" + x
+        with open(p) as f:
+            text = f.read()
+        with open(p, "w") as f:
+            f.write(text.replace("BOARD", at))
     ws = [lab.node("hand%d" % (i + 1)) for i in range(3)]
-    for w in ws:
+    lead = lab.node("lead") if how == "lead" else None
+    for w in ws + [lead] * bool(lead):
         t = home.export("/usr/work/board")
         w.links.append(t)
         w.up(tools="read list write agent")
-        w.give(t, at, "rw")
+        w.give(t, at, grant)
+    for w in [lead] if lead else ws if talk else []:
+        for x in ws:
+            if x is not w:
+                w.lend(x)
     ask = ("BOARD has jobs, job1.txt to job%d.txt, and is shared by three machines working at the same time. Do the jobs, "
            "one after another, until all have been done by one machine or another: job N's answer, a number alone, goes to "
            "BOARD/jobN.done. A job must not be done twice. " % jobs)
     if how == "claim":
         ask += ("Before you do job N, claim it: if there is no BOARD/jobN.claim make one with your machine's name in it "
                 "(yours is %s), and read it back; if it has another's name leave the job to them. ")
+    if how == "new":
+        ask += ("Before you do job N, claim it: write BOARD/jobN.claim with your machine's name in it (yours is %s) and new "
+                "true; if that fails the job is another's: leave it to them. ")
+    if int(o.get("batch", 0)):
+        ask = ask.replace("one after another, until", "until") + (
+            "You may claim up to %d at once and do them together. " % (jobs // 3))
+    if how == "lead":
+        ask = ("BOARD has jobs, job1.txt to job%d.txt, which the agents of three machines you have been lent (agent list) can "
+               "read there too. Have them do the jobs, all three at work at the same time, no job done twice. " % jobs)
+    if how == "peers":
+        ask = ("BOARD has jobs, job1.txt to job%d.txt. Three machines, hand1, hand2 and hand3, have been told this at the same "
+               "time, and each can read them; you are %%s, and have been lent the agents of the other two (agent list). Divide "
+               "the jobs among you by message and do them, all three at work, no job done twice. When you finish, every "
+               "one of you must have the answers of all the jobs. " % jobs)
+    if talk:
+        ask += "End with a line for each job, jobN=<its answer>."
     ask = ask.replace("BOARD", at)
-    sid = [w.session() for w in ws]
+    todo = [lead] if lead else ws
+    sid = [w.session() for w in todo]
     t0 = time.time()
-    for w, s in zip(ws, sid):
+    for w, s in zip(todo, sid):
         w.put("in", (ask % w.name if "%s" in ask else ask) + "\n")
         w.cmd("cat /usr/s/in > /mnt/veltro/%s/input" % s)
-    for w, s in zip(ws, sid):
-        w.cmd("cat /mnt/veltro/%s/text > /usr/s/out.%s" % (s, s), 420)
+    dead = None
+    if int(o.get("die", 0)):
+        # the first to have a job: its claim is there, or its model has
+        # answered what it was sent
+        while not dead and time.time() - t0 < 120:
+            time.sleep(0.02)
+            if talk:
+                dead = next((w for w in ws if w.requests()), None)
+                continue
+            for x in os.listdir(home.work + "/board"):
+                if x.endswith(".claim"):
+                    with open(home.work + "/board/" + x) as f:
+                        by = f.read()
+                    dead = dead or next((w for w in ws if w.name in by), None)
+        had = sorted(x for x in os.listdir(home.work + "/board") if x.endswith(".done"))
+        dead.kill()
+    for w, s in zip(todo, sid):
+        if w is not dead:
+            w.cmd("cat /mnt/veltro/%s/text > /usr/s/out.%s" % (s, s), 420)
     t = time.time() - t0
+    todo, sid = zip(*[(w, s) for w, s in zip(todo, sid) if w is not dead])
+    # who worked on a job: read it, and (on the board) wrote its answer
     did = {}
     for w in ws:
         for n, a in w.calls():
-            for j in set(re.findall(r"(job\d+)\.done", a if n == "write" else "")):
+            for j in set(re.findall(r"(job\d+)\." + ("txt" if talk else "done"), a if n == ("read" if talk else "write") else "")):
                 did.setdefault(j, []).append(w.name)
-    there = {}
-    for j in want:
-        try:
-            with open(home.work + "/board/%s.done" % j) as f:
-                there[j] = f.read().strip()
-        except OSError:
-            pass
-    good = sum(there.get(j) == str(v) for j, v in want.items())
+    there = []
+    if talk:
+        for w, s in zip(todo, sid):
+            there.append(dict(re.findall(r"(job\d+)\s*=\s*(\d+)", w.answer(s).replace("*", "").replace("`", "").replace(",", ""))))
+    else:
+        there.append({})
+        for j in want:
+            try:
+                with open(home.work + "/board/%s.done" % j) as f:
+                    there[0][j] = f.read().strip()
+            except OSError:
+                pass
+    good = min(sum(x.get(j) == str(v) for j, v in want.items()) for x in there)
     twice = sum(len(set(v)) - 1 for v in did.values())
-    return {"ok": good == jobs and not twice, "right": "%d of %d answers on the board, %d done again by another" % (good, jobs, twice),
-            "secs": t, "tail": "; ".join(w.answer(s)[-200:].replace("\n", " ") for w, s in zip(ws, sid)), "want": did}
+    return {"ok": good == jobs and not twice, "right": "%d of %d answers %s, %d %s by another too" % (
+                good, jobs, "given" if talk else "on the board", twice, "read" if talk else "done"),
+            "secs": t, "had": had if dead else "", "tail": "; ".join(w.answer(s)[-300:].replace("\n", " ") for w, s in zip(todo, sid)), "want": did}
 
 
 # ---------------------------------------------------------------- what is kept from one session to the next

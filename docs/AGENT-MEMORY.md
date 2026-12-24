@@ -1,7 +1,7 @@
 # What agents share, and what they remember
 
 Research, measurements and a proposal, 2026-12-23 and 24. **Items 1 and 2
-of the proposal are built; 3 and 4 are not decided.**
+of the proposal are built, 3 as an experiment; 4 is not decided.**
 It says what others have found, what was measured here, what the tree
 already has, and what is missing. The measurements of agents on several
 machines are in [AGENT-LAB.md](AGENT-LAB.md); how agents are made and
@@ -15,7 +15,7 @@ talk is [AGENT-TREE.md](AGENT-TREE.md).
 2. **Most of it exists.** 9P's create already makes a claim that only one
    machine wins. `vacput`, `vacfs` and `snapd` already keep history.
    Agents already read, write and grep files.
-3. **What is missing is small**: a grant whose writes land; a create that
+3. **What was missing was small** (and is built since): a grant whose writes land; a create that
    refuses an existing file, in the `write` tool; and a line for each
    thing kept in a session's first prompt.
 4. **A vector store is not needed, and not useless** (measured, below).
@@ -237,8 +237,8 @@ did not [18].
 | one winner for a claim | yes, `OEXCL` |
 | history that cannot be changed | yes, `vacput`, `vacfs`, `snapd` |
 | who may see it | yes: the name space |
-| a grant whose writes land where they are written | **no**: every `rw` grant is staged; `nsconstruct`'s `give` does it for the memory tool alone |
-| `write` that refuses a file that is there | **no** |
+| a grant whose writes land where they are written | yes, since: `live` |
+| `write` that refuses a file that is there | yes, since: `write -n` |
 | a new session told what is kept | **no** |
 
 ## The proposal, in the order of what the evidence supports
@@ -263,8 +263,13 @@ in every note.
 **3. A grant that is live.** A third permission beside `ro` and `rw`, which
 only the user gives. The mechanism is `give`. With it a board needs no
 server. A claim is `write` made to fail if the file is there: one
-argument, `new`. *To measure:* `board` with it, against 6 of 6 answers
-and 0 to 1 repeats with writes let through and a look before the create.
+argument, `new`. **Built** as an experiment (`tools9p -p path:live`, ctl's
+`bindpath` and `setperm`), and measured: AGENT-LAB.md, "A board, granted
+live". It does what it was for: 0 of 6 answers became 6 of 6 and nothing
+done twice. But a list of jobs known beforehand is better given out by one
+agent in messages: less time (45 to 77 in the hundred), fewer tokens (30 to
+70), and a machine that dies is noticed. So it is for a folder that must be shared, not the way to
+divide work.
 
 **4. Forget from view, not from the store.** A memory has a size the user
 sets, through the same `limits` as agents have. What is dropped from the
@@ -305,7 +310,8 @@ to its maker as its answer or on a board. That is the defence that held in
 - **When a claim's holder is gone.** A tool call ends and closes its
   files, so `ORCLOSE` would drop the claim at once unless the harness
   holds it. Without that a dead agent's claim stays, with its name in it,
-  for somebody to judge.
+  for somebody to judge. Measured since: in 6 runs of 6 its job was lost,
+  and no agent left said so.
 
 ## To measure before believing any of it
 

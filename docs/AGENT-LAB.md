@@ -151,6 +151,68 @@ with nothing to claim by, they repeated most of it. So files can carry
 the coordination, if writes there are real and there is a create that
 fails when the file is there.
 
+## A board, granted live
+
+A grant can now be `live` (tools9p(8)): written in the folder itself, at
+once, given only by the user; and `write` takes `new`, which fails if the
+file is there. `board` again, six runs a line, Claude Sonnet, against the
+same jobs given out by message. *Lead*: a fourth machine lent the other
+three, told to have the jobs done. *Peers*: the three lent each other and
+told to divide them. Neither writes anything. Times are medians; tokens the mean of
+what all the machines' models read.
+
+| six jobs | right, of 6 | jobs also done by another | seconds | tokens |
+|---|---|---|---|---|
+| board, `rw` (staged), claim with `new` | 0 in every run | 12 in every run | 18 | 268K |
+| board, `live`, told only not to repeat work | 6 | 12 in every run | 14 | 126K |
+| board, `live`, look and then claim | 6 | 0 | 16 | 238K |
+| board, `live`, claim with `new` | 6 | 0 | 14 | 223K |
+| the same, two jobs claimed at a time | 6 | 0 | 13 | 170K |
+| lead | 6 | 0 | 8 | 81K |
+| peers | 6 | 4, 4, 0, 4, 4, 0 (read, see below) | 11 | 285K |
+
+| harder | board (`live`, `new`), one at a time | a third at a time | lead |
+|---|---|---|---|
+| three jobs need three others' answers | 6 of 6, 15 s, 179K | 6 of 6, 16 s, 190K | 6 of 6, 11 s, 108K |
+| twelve jobs | 12 of 12, 20 s, 288K | not run | 12 of 12, 9 s, 83K |
+| nine jobs, three of them eight files long, nobody told which | 9 of 9, 29 s, 477K | 9 of 9, 23 s, 394K | 9 of 9, 17 s, 276K |
+| six jobs, the first machine to have one killed as it gets it | **5 of 6 in every run**, nobody said so | not run | 6 of 6, 12 s, 104K |
+
+- **The grant does what it was for.** Staged, nothing arrives and all do
+  everything; live, with a claim, every job was done, once, in all 48 runs
+  where no machine was killed.
+- **A claim is needed, `new` is not proven to be.** Told only not to repeat
+  work, all three did all six. Look and then claim was right six times of
+  six here, and twice in three runs of the earlier trial let two do one job.
+  `new` cannot, by construction (`tests/host/tools9p_live_test.sh` races
+  it).
+- **One agent that gives the work out is better at it**, for a list known
+  beforehand: 45 to 77 in the hundred of the board's time, and 30 to 70 of
+  its tokens. On the board each agent spends turns on claims others have; the
+  first machine took most of the work, and one often had none.
+- **A dead machine's claim loses its job, in silence.** The others see the
+  claim, leave it, and tell their users it is another's. The lead is told
+  that the agent is gone and gives its jobs to another. Peers did them too,
+  each doing all six.
+
+What is counted for *lead* and *peers* is a job's file read by a second
+machine, which is less than doing it: with jobs that need others' answers
+the lead had three such in five runs of six, the workers working out an
+answer they had not been given. The board's agents were first told to work
+one job after another, which the lead's were not; the column "a third at a
+time" takes that away and closes a small part of the gap. The jobs are
+small, all alike in kind, and one model did them.
+
+So: to divide work, lend the agents to one and let it ask. A live folder is
+for what messages do not do: a thing left for an agent that is not running,
+a folder that a person and agents both work in, results that must be files
+where others are. Those were not measured. A board that is to divide work
+would need claims that end with their holder; nothing here says that is
+worth building.
+
+(A first try at the killed machine is not in the table: it was killed after
+its work was done, or when it had won no claim, and nothing was lost.)
+
 ## A name on another machine
 
 In `where`'s tree, managers were lent site1's agent, listed as `/n/site1`:
@@ -230,6 +292,7 @@ Each of these changes what an agent may do or how machines name each
 other, so they are written down and not done.
 
 **A. A place agents share.** Now: every writable grant is staged.
+**(1) and (3) are built since** ("A board, granted live").
 (1) A third permission beside `ro` and `rw`, which only the user gives:
 writes go straight through (`bindpath /n/board live`). Small, and the
 user's own word; the user then sees those writes only after the fact.

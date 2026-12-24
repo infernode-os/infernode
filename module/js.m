@@ -150,6 +150,11 @@ Js: module
 		# (0: it may not be), then what the operation gives: numbers,
 		# strings, bytes (browser.b's canvasop)
 		canvas:	ref fn(id: int, op: string, a: array of real, s: string, d: array of byte): (int, array of real, array of string, array of byte);
+		# the page's workers, each a realm: "new", one for the script at
+		# s, its number (0: it may not); "post", s to worker n of this
+		# one's, or to what made it (0), an Event.Message there; "end"
+		worker:	ref fn(id: int, op: string, n: int, s: string): int;
+		inworker:	int;	# this realm is a worker's
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by
@@ -248,6 +253,9 @@ Js: module
 		Resize =>
 		Scroll =>
 			node:	int;	# what scrolled (0: the page)
+		Message =>		# from a worker of this realm's, or (0) what made this one
+			from:	int;
+			data:	string;
 		Quit =>
 		}
 	};

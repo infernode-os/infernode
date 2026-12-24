@@ -361,119 +361,36 @@ svg/styling/use-element-	feature: a <use>'s instances styled apart from what the
 html/canvas/tools/	harness: a generator's template, not a test
 html/canvas/element/manual/draw-element-image/	feature: drawElementImage, an element drawn on a canvas (a tentative API, Chromium alone)
 html/canvas/offscreen/manual/draw-element-image/	feature: drawElementImage (a tentative API, Chromium alone)
-html/canvas/element/manual/text/canvas.2d.lang.inherit.disconnected.canvas	bug: the language of a canvas not in the document
-html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.drawImage.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.fillRect.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.pattern.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.drawImage.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.fillRect.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.fillRect.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.drawImage.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.fillRect.w.html	feature: web workers
-html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html	feature: web workers
-html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.w.html	feature: web workers
-html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.w.html	feature: web workers
-html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.radial.transform.translated.repeat.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.drop-shadow-globalAlpha.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.w.html	feature: web workers
-html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.clearRect.full.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.clearRect.partial.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.cross-layer-paths.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.ctm.setTransform.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.draw-in-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.nested.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.reset.plain_layer.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.restore-style.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.several-complex.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.w.html	feature: web workers
-html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.w.html	feature: web workers
-html/canvas/offscreen/manual/layers/unclosed-layers.w.html	feature: web workers
-html/canvas/offscreen/manual/layers/unclosed-nested-layers.w.html	feature: web workers
-html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.direction.html	feature: web workers
-html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.direction.inherit.html	feature: web workers
-html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.html	feature: web workers
-html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.inherit.html	feature: web workers
-html/canvas/offscreen/path-objects/2d.path.clip.scale.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.after-rasterization.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.drop_shadow.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.global_composite_operation.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.line.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.misc.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.miter_limit.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.render.text.w.html	feature: web workers
-html/canvas/offscreen/reset/2d.reset.state.clip.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.drawing.style.reset.fontKerning.none2.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.fontVariantCaps.after.reset.font.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.fillTextCluster-align.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.fillTextCluster-baseline.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.fillTextCluster-font-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-align.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-baseline.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-font-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.w.html	feature: web workers
-html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html	feature: web workers
+css/css-align/abspos/	bug: a static position's align-self not taken in every container
+css/css-align/baseline-of-scrollable-1	bug: the baseline of a scroll container that is scrolled
+css/css-align/blocks/align-content-block-break-	bug: align-content of a block that is broken across columns
+css/css-align/self-alignment/block-justify-self.html	subpixel: an item's place by a fraction of a pixel
+css/css-anchor-position/position-area-overflow-icb-004-rtl.html	bug: a position-area past the initial containing block in a right-to-left document
+css/css-borders/border-radius-clip-002.htm	subpixel: a round clip's edge
+css/css-color-adjust/rendering/dark-color-scheme/	bug: color-scheme changed by a control's state, on the root of a frame, or on a visited link
+css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html	bug: scrollIntoView of what is in skipped contents
+css/css-masking/animations/	feature: real CSS animations of shapes, with their time
+css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg	bug: a mask in a clipped mask, its edge
+css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html	harness: a picture held back by the server while the page is drawn
+css/css-masking/mask-image/backdrop-filter-mask-image-multi-layer-while-loading.tentative.html	harness: a picture held back by the server while the page is drawn
+css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html	harness: a picture held back by the server while the page is drawn
+css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html	harness: a picture held back by the server while the page is drawn
+css/css-shadow/	bug: a rule in a shadow tree changed or matched through ::part or a slot
+css/css-style-attr/style-attr-braces-003.xht	bug: braces in a style attribute
+css/css-transforms/huge-length-tiny-scale.html	bug: lengths past what a layout's coordinates hold, scaled down
+css/css-transforms/transform-iframe-scroll-position.html	feature: a frame's document reached from script (contentWindow.scrollTo)
+css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg	bug: no scrollbars drawn for an SVG document's root
+css/cssom/HTMLLinkElement-disabled-alternate.html	bug: an alternate style sheet switched on by its link's disabled
+css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html	bug: scrollIntoView through a slot that scrolls
+css/cssom-view/scrollTo-zoom.html	bug: scrollTo under zoom
+html/canvas/element/text/2d.text.writingmode.html	bug: a canvas's own writing-mode turns its text
+svg/animations/animate-rewind-freeze-indefinite.svg	feature: SMIL's clock set by script (setCurrentTime)
+svg/embedded/image-fractional-width-vertical-fidelity.svg	subpixel: a picture's edge at a fraction of a pixel
+svg/linking/reftests/url-reference-local-textpath.svg	decision: Ahem as a font the system has
+svg/painting/reftests/paint-context-006.svg	subpixel: a level of difference at a marker's edge
+svg/painting/reftests/paint-order-text-decorations.svg	bug: paint-order of a decoration's fill and stroke
+svg/struct/reftests/use-inheritance-	bug: selectors see a <use>'s copies where the originals are
+svg/text/reftests/lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
+svg/text/reftests/xml-lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
+html/canvas/offscreen/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
+html/canvas/element/layers/	feature: canvas layers (beginLayer), which Chromium does not have either

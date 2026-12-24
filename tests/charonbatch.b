@@ -174,7 +174,7 @@ render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int, opt
 		return writeimg(img, out);
 	} exception e {
 	"*" =>
-		return "exception: " + e;
+		return "exception: " + e + where();
 	}
 }
 
@@ -227,7 +227,8 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 			if(p == nil || p.doc == nil)
 				break;
 			r := p.doc.root();
-			if(r == 0 || !hasword(p.doc.attr(r, "class"), "reftest-wait"))
+			if(r == 0 || !hasword(p.doc.attr(r, "class"), "reftest-wait") &&
+			   !hasword(p.doc.attr(r, "class"), "test-wait"))
 				break;
 			handled = hand(s, url, handled);
 			sys->sleep(20);
@@ -270,7 +271,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 	"*" =>
 		s.close();
 		page->set("scripts off");
-		return "exception: " + x;
+		return "exception: " + x + where();
 	}
 }
 
@@ -399,7 +400,7 @@ writeimg(img: ref Draw->Image, out: string): string
 		return nil;
 	} exception e {
 	"*" =>
-		return "exception: " + e;
+		return "exception: " + e + where();
 	}
 }
 
@@ -451,4 +452,21 @@ fragscroll(p: ref Pg, url: string): int
 		if(url[i] == '#')
 			return p.target(url[i+1:]);
 	return 0;
+}
+
+# where the exception just caught was raised: prog(3)'s exception file,
+# the instruction and the module's file
+where(): string
+{
+	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/exception", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	b := array[256] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return "";
+	(k, l) := sys->tokenize(string b[0:n], " \n");
+	if(k < 2)
+		return "";
+	return " [" + hd l + " " + hd tl l + "]";
 }

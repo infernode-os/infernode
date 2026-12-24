@@ -161,6 +161,7 @@ Gradient: adt {
 	spread:		int;	# Spad, Sreflect, Srepeat
 	set:		int;	# the G* bits of the attributes it gives
 	pct:		int;	# and of those, the percentages
+	linearrgb:	int;	# color-interpolation
 };
 
 Spad, Sreflect, Srepeat: con iota;
@@ -190,6 +191,7 @@ Idref: adt {
 	name:	string;
 	attrs:	Attributes;
 	mark:	ref Xml->Mark;
+	up:	cyclic ref Idref;	# the element it is in
 };
 
 # drawing a clip path's or a mask's content, or a use's target: how
@@ -294,7 +296,7 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 				nrules = 0;
 				m0 := parser.mark();
 				parser.down();
-				scanids(parser, canvas);
+				scanids(parser, canvas, ref Idref(nil, "svg", t.attrs, m0, nil));
 				parser.up();
 				pregradients(parser, canvas);
 				parser.goto(m0);
@@ -644,6 +646,8 @@ new_canvas(attrs: Attributes): ref Canvas
 
 	vbw = c.viewbox_w;
 	vbh = c.viewbox_h;
+	if(len (dv := split_whitespace_comma(attrs.get("data-view"))) == 2)	# (page.b's, for a drawing with its edges moved out)
+		(vbw, vbh) = (real dv[0], real dv[1]);
 
 	# Compute transform from viewBox to viewport, as preserveAspectRatio
 	# says (SVG 2 §8.7): none stretches; else one scale, meet (within)
@@ -701,14 +705,13 @@ pregradients(parser: ref Parser, canvas: ref Canvas)
 		parser.goto(r.mark);
 		case r.name {
 		"linearGradient" =>
-			g = parse_linear_gradient(parser, r.attrs);
+			g = parse_linear_gradient(parser, r.attrs, parse_style(r.attrs, outer(r)));
 		"radialGradient" or "conicGradient" =>
-			g = parse_radial_gradient(parser, r.attrs);
+			g = parse_radial_gradient(parser, r.attrs, parse_style(r.attrs, outer(r)));
 			if(r.name == "conicGradient")
-				g.kind = Gconic;
-			else if((fr := r.attrs.get("fr")) != nil && onto != nil)
+				(g.kind, g.fr) = (Gconic, real r.attrs.get("fr"));
+			else if(r.attrs.get("fr") != nil && onto != nil)
 				g.kind = Gcone;
-			g.fr = real r.attrs.get("fr");
 		}
 		if(g != nil)
 			canvas.defs = g :: canvas.defs;
@@ -716,7 +719,7 @@ pregradients(parser: ref Parser, canvas: ref Canvas)
 }
 
 # every element with an id, where it is
-scanids(parser: ref Parser, canvas: ref Canvas)
+scanids(parser: ref Parser, canvas: ref Canvas, up: ref Idref)
 {
 	for(;;) {
 		item := parser.next();
@@ -724,13 +727,18 @@ scanids(parser: ref Parser, canvas: ref Canvas)
 			break;
 		pick t := item {
 		Tag =>
-			if((id := t.attrs.get("id")) != nil)
-				canvas.ids = ref Idref(id, t.name, t.attrs, parser.mark()) :: canvas.ids;
+			me := ref Idref(t.attrs.get("id"), t.name, t.attrs, parser.mark(), up);
+			if(me.id != nil)
+				canvas.ids = me :: canvas.ids;
 			parser.down();
-			if(t.name == "style")
+			if(t.name == "style") {
+				for(u := up; u != nil && u.attrs.get("data-own") == nil; u = u.up)
+					if(u.up == nil)
+						paged = u.attrs.get("data-page") != nil;
 				sheetrules(stylecss(parser));
-			else
-				scanids(parser, canvas);
+				paged = 0;
+			} else
+				scanids(parser, canvas, me);
 			parser.up();
 		}
 	}
@@ -770,6 +778,28 @@ stylecss(parser: ref Parser): string
 		}
 	}
 	return t;
+}
+
+paged := 0;	# page.b wrote the drawing: what it computes of a style sheet's is in its elements
+
+unstyled(body: string): string
+{
+	r := "";
+	for(l := split_semicolons(body); l != nil; l = tl l) {
+		(name, value) := split_colon(hd l);
+		case nm := lower(trim(name)) {
+		"color" or "fill" or "stroke" or "opacity" or "visibility" or "display" or "filter" or "clip-path" or "mask" or "mix-blend-mode" or
+		"isolation" or "transform" or "transform-origin" or "transform-box" or "stop-color" or "stop-opacity" or "flood-color" or "flood-opacity" or
+		"lighting-color" or "paint-order" or "vector-effect" or "mask-type" or "x" or "y" or "width" or "height" or "cx" or "cy" or "r" or "rx" or "ry" or "d" or
+		"fill-opacity" or "fill-rule" or "clip-rule" or "stroke-width" or "stroke-linecap" or "stroke-linejoin" or "stroke-miterlimit" or
+		"stroke-dasharray" or "stroke-dashoffset" or "stroke-opacity" or "text-anchor" =>
+			;
+		* =>
+			if(nm != nil)
+				r += name + ":" + value + ";";
+		}
+	}
+	return r;
 }
 
 sheetrules(css: string)
@@ -813,6 +843,8 @@ sheetrules(css: string)
 		for(; sl != nil; sl = tl sl)
 			if((r := compound(trim(hd sl))) != nil) {
 				r.decls = body;
+				if(paged)
+					r.decls = unstyled(body);
 				r.order = nrules++;
 				rules = r :: rules;
 			}
@@ -937,7 +969,40 @@ findid(canvas: ref Canvas, id: string): ref Idref
 	for(l := canvas.ids; l != nil; l = tl l)
 		if((hd l).id == id)
 			return hd l;
+	for(i := 0; i < len id && id[i] != '%'; i++)
+		;
+	if(i < len id && (u := unpct(id)) != id)
+		return findid(canvas, u);
 	return nil;
+}
+
+# a fragment's %20s
+unpct(s: string): string
+{
+	b := array of byte s;
+	o := 0;
+	for(i := 0; i < len b; i++) {
+		if(b[i] == byte '%' && i + 2 < len b && (h := hexdigit(int b[i+1])) >= 0 && (l := hexdigit(int b[i+2])) >= 0) {
+			b[o++] = byte (h*16 + l);
+			i += 2;
+		} else
+			b[o++] = b[i];
+	}
+	return string b[0:o];
+}
+
+# what el inherits where it is, for its contents drawn elsewhere (a
+# marker's, a pattern's, a clip path's): not its groups' opacity
+outer(r: ref Idref): ref Style
+{
+	l: list of ref Idref;
+	for(u := r.up; u != nil && u.attrs.get("data-own") == nil; u = u.up)
+		l = u :: l;
+	s := default_style();
+	for(; l != nil; l = tl l)
+		s = parse_style(sheetattrs((hd l).name, (hd l).attrs), s);
+	(s.opacity, s.nonscale) = (1.0, 0.0);
+	return s;
 }
 
 # the id in a url(#id), or nil
@@ -948,10 +1013,18 @@ urlref(v: string): string
 		return nil;
 	v = trim(v[4:len v - 1]);
 	if(len v > 1 && (v[0] == '"' || v[0] == '\'') && v[len v - 1] == v[0])
-		v = v[1:len v - 1];
+		v = trim(v[1:len v - 1]);
 	if(len v < 2 || v[0] != '#')
 		return nil;
 	return v[1:];
+}
+
+# a property an element's own style attribute or attribute gives it
+ownprop(attrs: Attributes, name: string): string
+{
+	if((so := attrs.get("style")) != nil && (v := extract_style_prop(so, name)) != nil)
+		return trim(v);
+	return trim(attrs.get(name));
 }
 
 # an element's clip-path or mask, from its attribute or its style attribute
@@ -1269,7 +1342,7 @@ render_document(canvas: ref Canvas, doc: array of byte, attrs: Attributes, xform
 			}
 			m0 := parser.mark();
 			parser.down();
-			scanids(parser, canvas);
+			scanids(parser, canvas, ref Idref(nil, "svg", root, m0, nil));
 			parser.up();
 			pregradients(parser, canvas);
 			parser.goto(m0);
@@ -1433,8 +1506,7 @@ elbox(name: string, attrs: Attributes): array of real
 	"circle" or "ellipse" =>
 		cx := px(attrs.get("cx"), 0.0);
 		cy := py(attrs.get("cy"), 0.0);
-		rx := px(attrs.get("rx"), 0.0);
-		ry := py(attrs.get("ry"), 0.0);
+		(rx, ry) := radii(attrs);
 		if(name == "circle")
 			rx = ry = pd(attrs.get("r"), 0.0);
 		return array[] of {cx - rx, cy - ry, cx + rx, cy + ry};
@@ -1480,6 +1552,7 @@ luminance(cov, layer, m: ref Image): int
 	return 1;
 }
 
+cliprule := "";	# the clip path's own clip-rule, which its shapes inherit
 maskmode := "";	# mask-mode of what is masked, over the mask's own mask-type
 
 coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Matrix, here: ref Xml->Mark, bb: array of real): ref Image
@@ -1506,21 +1579,22 @@ coverage(parser: ref Parser, canvas: ref Canvas, ref_: ref Idref, xform: ref Mat
 		return nil;
 	xf := xform;
 	saved := canvas.img;
-	oclip := clipping;
+	(oclip, orule) := (clipping, cliprule);
 	canvas.img = layer;
 	clipping = !ismask;
+	cliprule = ownprop(ref_.attrs, "clip-rule");
 	refdepth++;
 	{
 		parser.goto(ref_.mark);
 		parser.down();
-		render_children(parser, canvas, xf, parse_style(ref_.attrs, default_style()));
+		render_children(parser, canvas, xf, parse_style(ref_.attrs, outer(ref_)));
 		parser.up();
 	} exception {
 	"*" =>
 		;
 	}
 	refdepth--;
-	clipping = oclip;
+	(clipping, cliprule) = (oclip, orule);
 	canvas.img = saved;
 	parser.goto(here);
 	if(ismask) {
@@ -2139,7 +2213,7 @@ filter(doc: array of byte, id: string, r: Rect, pix: array of byte, box: array o
 				nrules = 0;
 				m0 := parser.mark();
 				parser.down();
-				scanids(parser, canvas);
+				scanids(parser, canvas, ref Idref(nil, "svg", t.attrs, m0, nil));
 				parser.up();
 				pregradients(parser, canvas);
 				parser.goto(m0);
@@ -2168,6 +2242,12 @@ filter(doc: array of byte, id: string, r: Rect, pix: array of byte, box: array o
 # Render a single SVG element
 render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attributes, parent_xform: ref Matrix, parent_style: ref Style)
 {
+	if(paints(name) && !spoken(attrs)) {
+		parser.down();
+		skip_element(parser);
+		parser.up();
+		return;
+	}
 	# Apply local transform
 	xform := parent_xform;
 	xf_str := attrs.get("transform");
@@ -2224,7 +2304,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 	# out by a mask, and its icons' arrows clipped
 	if(noclipnext)
 		noclipnext = 0;
-	else if(!clipping && refdepth < MAXREFDEPTH && name != "clipPath" && name != "mask" && name != "defs") {
+	else if(refdepth < MAXREFDEPTH && name != "clipPath" && name != "mask" && name != "defs") {
 		cov: ref Image;
 		here := parser.mark();
 		omode := maskmode;
@@ -2262,6 +2342,8 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 	}
 
 	attrs = sheetattrs(name, attrs);
+	if(name == "rect" || name == "image")
+		attrs = stylegeom(attrs);
 	if(nofilternext)
 		nofilternext = 0;
 	else if(!clipping && refdepth < MAXREFDEPTH && filterprop(attrs) != nil && paints(name)) {
@@ -2290,9 +2372,23 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		style.strokeurl = nil;
 		style.opacity = 1.0;
 		style.fill_opacity = 1.0;
-		if((cr := attrs.get("clip-rule")) != nil)
-			style.fill_rule = fillrule(cr);
+		cr := ownprop(attrs, "clip-rule");
+		if(cr == nil)
+			cr = cliprule;
+		style.fill_rule = fillrule(cr);	# (whatever its fill-rule)
 	}
+
+	if(clipping)
+		case name {
+		"g" or "svg" or "a" or "switch" or "image" or "foreignObject" =>
+			if(name == "g" && attrs.get("data-text") != nil)
+				break;	# (a text, as page.b writes it)
+			# no part of a clip path (Masking 1 §7.1)
+			parser.down();
+			skip_element(parser);
+			parser.up();
+			return;
+		}
 
 	case name {
 	"g" =>
@@ -2300,61 +2396,17 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		render_children(parser, canvas, xform, style);
 		parser.up();
 	"svg" =>
-		# an svg inside: a viewport of its own at x, y, its viewBox
-		# fitted into it (SVG 2 §8.2, §8.7); sprite sheets are made of them
-		if(len (vbp := split_whitespace_comma(attrs.get("viewBox"))) >= 4 && real vbp[2] >= 0.0 && real vbp[3] >= 0.0 && (real vbp[2] == 0.0 || real vbp[3] == 0.0)) {
-			parser.down();
-			skip_element(parser);
-			parser.up();
-			return;
-		}
-		ov := attrs.get("overflow");
-		if((so := attrs.get("style")) != nil && (sv := extract_style_prop(so, "overflow")) != nil)
-			ov = sv;
-		saved := canvas.img;
-		clipr := saved.clipr;
-		layer: ref Image;
-		cp: list of ref Segment;
-		seen := 1;
-		r := saved.r;
-		if(trim(ov) != "visible" && trim(ov) != "auto") {
-			# what is outside it is not seen (SVG 2 §8.8)
-			(x0, y0) := (px(attrs.get("x"), 0.0), py(attrs.get("y"), 0.0));
-			(x1, y1) := (x0 + px(attrs.get("width"), vbw), y0 + py(attrs.get("height"), vbh));
-			cp = rectpath(x0, y0, x1, y1);
-			(nil, r, seen) = bounds(canvas, cp, xform, 0.0);
-			(ax, ay) := transform_point(xform, x0, y0);
-			(bx, by) := transform_point(xform, x1, y1);
-			if(xform.b == 0.0 && xform.d == 0.0 && whole(ax) && whole(ay) && whole(bx) && whole(by)) {
-				cr := Rect((int ax, int ay), (int bx, int by)).canon();
-				(cr, seen) = cr.clip(clipr);
-				if(seen)
-					saved.clipr = cr;
-			} else if(seen && (layer = display.newimage(r, Draw->RGBA32, 0, Draw->Transparent)) != nil)
-				canvas.img = layer;
-		}
-		parser.down();
-		if(seen)
-			render_children(parser, canvas, matrix_multiply(xform, nested_viewport(attrs)), style);
-		else
-			skip_element(parser);
-		parser.up();
-		canvas.img = saved;
-		saved.clipr = clipr;
-		if(layer != nil && (mask := display.newimage(r, Draw->GREY8, 0, Draw->Black)) != nil) {
-			mask.fillpath(topath(cp, xform), ~0, display.white, (0, 0));
-			saved.draw(r, layer, mask, r.min);
-		}
+		viewport(parser, canvas, attrs, xform, style);
 	"defs" =>
 		parser.down();
 		parse_defs(parser, canvas);
 		parser.up();
 	"linearGradient" =>
 		# outside defs too: a paint server wherever it is
-		if((grad := parse_linear_gradient(parser, attrs)) != nil)
+		if((grad := parse_linear_gradient(parser, attrs, style)) != nil)
 			canvas.defs = grad :: canvas.defs;
 	"radialGradient" =>
-		if((grad := parse_radial_gradient(parser, attrs)) != nil)
+		if((grad := parse_radial_gradient(parser, attrs, style)) != nil)
 			canvas.defs = grad :: canvas.defs;
 	"rect" =>
 		render_rect(canvas, attrs, xform, style);
@@ -2379,6 +2431,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		h := attrs.get("href");
 		if(h == nil)
 			h = attrs.get("xlink:href");
+		h = trim(h);
 		if(h != nil && len h > 1 && h[0] == '#' && refdepth < MAXREFDEPTH &&
 		   (rf := findid(canvas, h[1:])) != nil && (rf.name == "symbol" || paints(rf.name))) {
 			here := parser.mark();
@@ -2386,7 +2439,7 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 			y := py(attrs.get("y"), 0.0);
 			uxf := matrix_multiply(xform, ref Matrix(1.0, 0.0, x, 0.0, 1.0, y));
 			octx := context;
-			if(context == nil) {	# (SVG 2 §13.2: context-fill is the use's, in what it uses)
+			{	# (SVG 2 §13.2: context-fill is the use's, in what it uses)
 				ub: array of real;
 				if(len (bbp := split_whitespace_comma(attrs.get("data-bbox"))) == 4)
 					ub = array[] of {real bbp[0], real bbp[1], real bbp[2], real bbp[3]};
@@ -2395,11 +2448,14 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 			refdepth++;
 			{
 				parser.goto(rf.mark);
-				if(rf.name == "symbol") {
-					parser.down();
-					render_children(parser, canvas, matrix_multiply(uxf, symbol_viewport(rf.attrs, attrs)), parse_style(rf.attrs, style));
-					parser.up();
-				} else
+				if(ownprop(rf.attrs, "display") == "none")
+					;	# not drawn, nor what uses it
+				else if(rf.name == "symbol") {
+					va := usesize(sheetattrs(rf.name, rf.attrs), attrs);
+					viewport(parser, canvas, va, uxf, parse_style(va, style));
+				} else if(rf.name == "svg")
+					render_element(parser, canvas, rf.name, usesize(rf.attrs, attrs), uxf, style);
+				else
 					render_element(parser, canvas, rf.name, rf.attrs, uxf, style);
 			} exception {
 			"*" =>
@@ -2449,11 +2505,86 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 }
 
 # whether an element's systemLanguage, if it has one, is ours
+viewport(parser: ref Parser, canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
+{
+	# an svg inside: a viewport of its own at x, y, its viewBox
+	# fitted into it (SVG 2 §8.2, §8.7); sprite sheets are made of them
+	if(len (vbp := split_whitespace_comma(attrs.get("viewBox"))) >= 4 && real vbp[2] >= 0.0 && real vbp[3] >= 0.0 && (real vbp[2] == 0.0 || real vbp[3] == 0.0)) {
+		parser.down();
+		skip_element(parser);
+		parser.up();
+		return;
+	}
+	ov := attrs.get("overflow");
+	if((so := attrs.get("style")) != nil && (sv := extract_style_prop(so, "overflow")) != nil)
+		ov = sv;
+	saved := canvas.img;
+	clipr := saved.clipr;
+	layer: ref Image;
+	cp: list of ref Segment;
+	seen := 1;
+	r := saved.r;
+	if(trim(ov) != "visible" && trim(ov) != "auto") {
+		# what is outside it is not seen (SVG 2 §8.8)
+		(x0, y0) := (px(attrs.get("x"), 0.0), py(attrs.get("y"), 0.0));
+		(x1, y1) := (x0 + px(attrs.get("width"), vbw), y0 + py(attrs.get("height"), vbh));
+		cp = rectpath(x0, y0, x1, y1);
+		(nil, r, seen) = bounds(canvas, cp, xform, 0.0);
+		(ax, ay) := transform_point(xform, x0, y0);
+		(bx, by) := transform_point(xform, x1, y1);
+		if(xform.b == 0.0 && xform.d == 0.0 && whole(ax) && whole(ay) && whole(bx) && whole(by)) {
+			cr := Rect((int ax, int ay), (int bx, int by)).canon();
+			(cr, seen) = cr.clip(clipr);
+			if(seen)
+				saved.clipr = cr;
+		} else if(seen && (layer = display.newimage(r, Draw->RGBA32, 0, Draw->Transparent)) != nil)
+			canvas.img = layer;
+	}
+	parser.down();
+	if(seen)
+		{
+		vm := matrix_multiply(xform, nested_viewport(attrs));
+		(ow, oh) := (vbw, vbh);
+		(vbw, vbh) = (px(attrs.get("width"), ow), py(attrs.get("height"), oh));
+		if(len vbp >= 4 && real vbp[2] > 0.0 && real vbp[3] > 0.0)
+			(vbw, vbh) = (real vbp[2], real vbp[3]);
+		render_children(parser, canvas, vm, style);
+		(vbw, vbh) = (ow, oh);
+	}
+	else
+		skip_element(parser);
+	parser.up();
+	canvas.img = saved;
+	saved.clipr = clipr;
+	if(layer != nil && (mask := display.newimage(r, Draw->GREY8, 0, Draw->Black)) != nil) {
+		mask.fillpath(topath(cp, xform), ~0, display.white, (0, 0));
+		saved.draw(r, layer, mask, r.min);
+	}
+}
+
+hasattr(attrs: Attributes, name: string): int
+{
+	for(l := attrs.attrs; l != nil; l = tl l)
+		if((hd l).name == name)
+			return 1;
+	return 0;
+}
+
 spoken(attrs: Attributes): int
 {
+	if(hasattr(attrs, "requiredExtensions")) {
+		(nil, xl) := sys->tokenize(attrs.get("requiredExtensions"), " \t\r\n");
+		if(xl == nil)
+			return 0;
+		for(; xl != nil; xl = tl xl)
+			case hd xl {
+			"http://www.w3.org/1999/xhtml" or "http://www.w3.org/1998/Math/MathML" =>	;
+			* =>	return 0;
+			}
+	}
 	v := attrs.get("systemLanguage");
 	if(v == nil)
-		return 1;
+		return !hasattr(attrs, "systemLanguage");
 	(nil, l) := sys->tokenize(v, ", \t\r\n");
 	for(; l != nil; l = tl l)
 		if((w := lower(hd l)) == "en" || len w > 3 && w[0:3] == "en-")
@@ -2515,19 +2646,38 @@ nested_viewport(attrs: Attributes): ref Matrix
 # a symbol's viewBox into the width and height a use gives it (100% of
 # the viewport when it gives none), at 0, 0: the use's x and y are its
 # translation already
-symbol_viewport(sym, use: Attributes): ref Matrix
+# lengths a style gives and no attribute does
+stylegeom(a: Attributes): Attributes
 {
-	a := array[] of {
-		("viewBox", sym.get("viewBox")),
-		("preserveAspectRatio", sym.get("preserveAspectRatio")),
-		("width", use.get("width")),
-		("height", use.get("height")),
-	};
-	if(a[2].t1 == nil)
-		a[2].t1 = sym.get("width");
-	if(a[3].t1 == nil)
-		a[3].t1 = sym.get("height");
-	return nested_viewport(attrsof(a));
+	st := a.get("style");
+	if(st == nil)
+		return a;
+	l := a.attrs;
+	for(k := 0; k < len geomprops; k++)
+		if(contains(st, geomprops[k]) && !hasattr(a, geomprops[k]) && (v := extract_style_prop(st, geomprops[k])) != nil &&
+		   v[0] != 'a' && v[0] != 'i' && v[0] != 'v' && v[0] != 'u')	# (auto, inherit, var())
+			l = Xml->Attribute(geomprops[k], v) :: l;
+	return Attributes(l);
+}
+geomprops := array[] of {"width", "height"};
+
+usesize(a, use: Attributes): Attributes
+{
+	r: list of Xml->Attribute;
+	(w, h) := (use.get("width"), use.get("height"));
+	# (data-w and data-h: what page.b, which makes them lengths, was given)
+	if(w == nil)
+		w = a.get("data-w");
+	if(h == nil)
+		h = a.get("data-h");
+	for(l := a.attrs; l != nil; l = tl l)
+		if(!((hd l).name == "width" && w != nil || (hd l).name == "height" && h != nil))
+			r = hd l :: r;
+	if(w != nil)
+		r = Xml->Attribute("width", w) :: r;
+	if(h != nil)
+		r = Xml->Attribute("height", h) :: r;
+	return Attributes(r);
 }
 
 fillrule(v: string): int
@@ -2568,11 +2718,11 @@ parse_defs(parser: ref Parser, canvas: ref Canvas)
 		Tag =>
 			case t.name {
 			"linearGradient" =>
-				grad := parse_linear_gradient(parser, t.attrs);
+				grad := parse_linear_gradient(parser, t.attrs, parse_style(t.attrs, default_style()));
 				if(grad != nil)
 					canvas.defs = grad :: canvas.defs;
 			"radialGradient" =>
-				grad := parse_radial_gradient(parser, t.attrs);
+				grad := parse_radial_gradient(parser, t.attrs, parse_style(t.attrs, default_style()));
 				if(grad != nil)
 					canvas.defs = grad :: canvas.defs;
 			* =>
@@ -2590,6 +2740,7 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 	grad.id = attrs.get("id");
 	if((h := attrs.get("href")) == nil)
 		h = attrs.get("xlink:href");
+	h = trim(h);
 	if(h != nil && len h > 1 && h[0] == '#')
 		grad.href = h[1:];
 	grad.x2 = 1.0;
@@ -2607,7 +2758,7 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 			grad.pct |= 1 << k;
 		} else {
 			grad.pct &= ~(1 << k);
-			x = real v;
+			x = parse_length(v, 0.0);
 		}
 		grad.set |= 1 << k;
 		case k {
@@ -2626,7 +2777,7 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 		grad.set |= Gunits;
 		grad.user = trim(u) == "userSpaceOnUse";
 	}
-	if((t := attrs.get("gradientTransform")) != nil) {
+	if((t := attrs.get("gradientTransform")) != nil && istransform(t)) {
 		grad.set |= Gtransform;
 		grad.transform = parse_transform(t);
 	}
@@ -2637,10 +2788,21 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 		"repeat" =>	grad.spread = Srepeat;
 		}
 	}
+	ci := attrs.get("color-interpolation");
+	if((cst := attrs.get("style")) != nil && (cv := extract_style_prop(cst, "color-interpolation")) != nil)
+		ci = cv;
+	grad.linearrgb = lower(trim(ci)) == "linearrgb";
+	if(!grad.linear && (fr := trim(attrs.get("fr"))) != nil) {
+		grad.fr = parse_length(fr, 0.0);
+		if(fr[len fr - 1] == '%')
+			grad.fr /= 100.0;
+		if(grad.fr > 0.0)
+			grad.kind = Gcone;
+	}
 }
 
 # Parse a linear gradient
-parse_linear_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
+parse_linear_gradient(parser: ref Parser, attrs: Attributes, st: ref Style): ref Gradient
 {
 	grad := ref Gradient;
 	(grad.kind, grad.fr) = (0, 0.0);
@@ -2648,14 +2810,14 @@ parse_linear_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
 	gradattrs(grad, attrs);
 
 	parser.down();
-	grad.stops = parse_gradient_stops(parser);
+	grad.stops = parse_gradient_stops(parser, st);
 	parser.up();
 
 	return grad;
 }
 
 # Parse a radial gradient
-parse_radial_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
+parse_radial_gradient(parser: ref Parser, attrs: Attributes, st: ref Style): ref Gradient
 {
 	grad := ref Gradient;
 	(grad.kind, grad.fr) = (0, 0.0);
@@ -2663,14 +2825,14 @@ parse_radial_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
 	gradattrs(grad, attrs);
 
 	parser.down();
-	grad.stops = parse_gradient_stops(parser);
+	grad.stops = parse_gradient_stops(parser, st);
 	parser.up();
 
 	return grad;
 }
 
 # Parse gradient stops
-parse_gradient_stops(parser: ref Parser): list of ref GradStop
+parse_gradient_stops(parser: ref Parser, gst: ref Style): list of ref GradStop
 {
 	stops: list of ref GradStop;
 	for(;;) {
@@ -2695,7 +2857,9 @@ parse_gradient_stops(parser: ref Parser): list of ref GradStop
 					if(st != nil)
 						sc = extract_style_prop(st, "stop-color");
 				}
-				if(sc != nil)
+				if(sc != nil && lower(trim(sc)) == "currentcolor")
+					stop.color = parse_style(t.attrs, gst).color;
+				else if(sc != nil)
 					stop.color = parse_color(sc);
 				else
 					stop.color = ref Color(0, 0, 0, 255);
@@ -2779,13 +2943,26 @@ render_ellipse(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: 
 {
 	cx := px(attrs.get("cx"), 0.0);
 	cy := py(attrs.get("cy"), 0.0);
-	rx := px(attrs.get("rx"), 0.0);
-	ry := py(attrs.get("ry"), 0.0);
+	(rx, ry) := radii(attrs);
 	if(rx <= 0.0 || ry <= 0.0)
 		return;
 
 	path := make_ellipse_path(cx, cy, rx, ry);
 	draw_shape(canvas, path, xform, style, attrs, 0);
+}
+
+# an ellipse's: one that is auto, or not given, is as the other (SVG 2 7.4)
+radii(attrs: Attributes): (real, real)
+{
+	(x, y) := (attrs.get("rx"), attrs.get("ry"));
+	rx := px(x, 0.0);
+	ry := py(y, 0.0);
+	# (one that is negative is an error, as if it were not there)
+	if(x == nil || x == "auto" || rx < 0.0)
+		rx = ry;
+	else if(y == nil || y == "auto" || ry < 0.0)
+		ry = rx;
+	return (rx, ry);
 }
 
 make_ellipse_path(cx, cy, rx, ry: real): list of ref Segment
@@ -3002,7 +3179,7 @@ drawtext(canvas: ref Canvas, text: string, pen: (real, real), xform: ref Matrix,
 	if((style.fill != nil || style.fillurl != nil) && !style.hidden) {
 		src: ref Image;
 		if(style.fill != nil)
-			src = paint(style.fill, style.opacity*style.fill_opacity);
+			src = paint(current(style, style.fill), style.opacity*style.fill_opacity);
 		if(src != nil) {
 			(dx, dy) := transform_point(xform, x, y);
 			gx := dx;
@@ -3030,6 +3207,7 @@ parse_path_data(d: string): list of ref Segment
 	lx := 0.0;	# last control point (for S/T)
 	ly := 0.0;
 
+	last := 0;
 	while(i < n) {
 		# Skip whitespace and commas
 		while(i < n && (d[i] == ' ' || d[i] == '\t' || d[i] == '\n' || d[i] == '\r' || d[i] == ','))
@@ -3041,7 +3219,10 @@ parse_path_data(d: string): list of ref Segment
 		if((cmd >= 'A' && cmd <= 'Z') || (cmd >= 'a' && cmd <= 'z'))
 			i++;
 		else
-			cmd = 'L';	# implicit lineto
+			break;	# an error, which ends it (SVG 2 9.5.4)
+		if(segs == nil && cmd != 'm' && cmd != 'M')
+			break;
+		at := i;
 
 		case cmd {
 		'M' or 'm' =>
@@ -3051,8 +3232,7 @@ parse_path_data(d: string): list of ref Segment
 				(x, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y, ni2) := parse_path_number(d, i, n);
-				i = ni2;
+				(y, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
 				if(cmd == 'm') { x += cx; y += cy; }
 				segs = ref Segment(stype, x, y, 0.0, 0.0, 0.0, 0.0) :: segs;
 				cx = x; cy = y;
@@ -3066,8 +3246,7 @@ parse_path_data(d: string): list of ref Segment
 				(x, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y, ni2) := parse_path_number(d, i, n);
-				i = ni2;
+				(y, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
 				if(cmd == 'l') { x += cx; y += cy; }
 				segs = ref Segment(SEG_LINETO, x, y, 0.0, 0.0, 0.0, 0.0) :: segs;
 				cx = x; cy = y;
@@ -3095,11 +3274,11 @@ parse_path_data(d: string): list of ref Segment
 				(x1, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y1, ni2) := parse_path_number(d, i, n); i = ni2;
-				(x2, ni3) := parse_path_number(d, i, n); i = ni3;
-				(y2, ni4) := parse_path_number(d, i, n); i = ni4;
-				(x, ni5) := parse_path_number(d, i, n); i = ni5;
-				(y, ni6) := parse_path_number(d, i, n); i = ni6;
+				(y1, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
+				(x2, ni3) := parse_path_number(d, i, n); if(ni3 == i) return reverse_segments(segs); i = ni3;
+				(y2, ni4) := parse_path_number(d, i, n); if(ni4 == i) return reverse_segments(segs); i = ni4;
+				(x, ni5) := parse_path_number(d, i, n); if(ni5 == i) return reverse_segments(segs); i = ni5;
+				(y, ni6) := parse_path_number(d, i, n); if(ni6 == i) return reverse_segments(segs); i = ni6;
 				if(cmd == 'c') {
 					x1 += cx; y1 += cy;
 					x2 += cx; y2 += cy;
@@ -3110,13 +3289,15 @@ parse_path_data(d: string): list of ref Segment
 				cx = x; cy = y;
 			}
 		'S' or 's' =>
+			if(last != 'c' && last != 's')
+				(lx, ly) = (cx, cy);	# (nothing to reflect)
 			for(;;) {
 				(x2, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y2, ni2) := parse_path_number(d, i, n); i = ni2;
-				(x, ni3) := parse_path_number(d, i, n); i = ni3;
-				(y, ni4) := parse_path_number(d, i, n); i = ni4;
+				(y2, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
+				(x, ni3) := parse_path_number(d, i, n); if(ni3 == i) return reverse_segments(segs); i = ni3;
+				(y, ni4) := parse_path_number(d, i, n); if(ni4 == i) return reverse_segments(segs); i = ni4;
 				if(cmd == 's') {
 					x2 += cx; y2 += cy;
 					x += cx; y += cy;
@@ -3133,9 +3314,9 @@ parse_path_data(d: string): list of ref Segment
 				(x1, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y1, ni2) := parse_path_number(d, i, n); i = ni2;
-				(x, ni3) := parse_path_number(d, i, n); i = ni3;
-				(y, ni4) := parse_path_number(d, i, n); i = ni4;
+				(y1, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
+				(x, ni3) := parse_path_number(d, i, n); if(ni3 == i) return reverse_segments(segs); i = ni3;
+				(y, ni4) := parse_path_number(d, i, n); if(ni4 == i) return reverse_segments(segs); i = ni4;
 				if(cmd == 'q') {
 					x1 += cx; y1 += cy;
 					x += cx; y += cy;
@@ -3145,11 +3326,13 @@ parse_path_data(d: string): list of ref Segment
 				cx = x; cy = y;
 			}
 		'T' or 't' =>
+			if(last != 'q' && last != 't')
+				(lx, ly) = (cx, cy);
 			for(;;) {
 				(x, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(y, ni2) := parse_path_number(d, i, n); i = ni2;
+				(y, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
 				if(cmd == 't') { x += cx; y += cy; }
 				x1 := 2.0*cx - lx;
 				y1 := 2.0*cy - ly;
@@ -3162,12 +3345,12 @@ parse_path_data(d: string): list of ref Segment
 				(arx, ni) := parse_path_number(d, i, n);
 				if(ni == i) break;
 				i = ni;
-				(ary, ni2) := parse_path_number(d, i, n); i = ni2;
-				(angle, ni3) := parse_path_number(d, i, n); i = ni3;
-				(large_arc, ni4) := parse_path_flag(d, i, n); i = ni4;
-				(sweep, ni5) := parse_path_flag(d, i, n); i = ni5;
-				(x, ni6) := parse_path_number(d, i, n); i = ni6;
-				(y, ni7) := parse_path_number(d, i, n); i = ni7;
+				(ary, ni2) := parse_path_number(d, i, n); if(ni2 == i) return reverse_segments(segs); i = ni2;
+				(angle, ni3) := parse_path_number(d, i, n); if(ni3 == i) return reverse_segments(segs); i = ni3;
+				(large_arc, ni4) := parse_path_flag(d, i, n); if(ni4 == i) return reverse_segments(segs); i = ni4;
+				(sweep, ni5) := parse_path_flag(d, i, n); if(ni5 == i) return reverse_segments(segs); i = ni5;
+				(x, ni6) := parse_path_number(d, i, n); if(ni6 == i) return reverse_segments(segs); i = ni6;
+				(y, ni7) := parse_path_number(d, i, n); if(ni7 == i) return reverse_segments(segs); i = ni7;
 				if(cmd == 'a') { x += cx; y += cy; }
 				# Convert arc to cubic beziers
 				arc_segs := arc_to_cubics(cx, cy, arx, ary, angle, int large_arc, int sweep, x, y);
@@ -3182,8 +3365,11 @@ parse_path_data(d: string): list of ref Segment
 			segs = ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: segs;
 			cx = mx; cy = my;
 		* =>
-			i++;	# skip unknown command
+			return reverse_segments(segs);
 		}
+		if(i == at && cmd != 'z' && cmd != 'Z')
+			break;
+		last = cmd | 16r20;
 	}
 
 	return reverse_segments(segs);
@@ -3377,7 +3563,7 @@ fill_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, styl
 	}
 	if(style.fill == nil)
 		return;
-	fill_path_color(canvas, path, xform, style.fill, style.opacity*style.fill_opacity, style.fill_rule);
+	fill_path_color(canvas, path, xform, current(style, style.fill), style.opacity*style.fill_opacity, style.fill_rule);
 }
 
 fill_path_color(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, color: ref Color, opacity: real, rule: int)
@@ -3394,6 +3580,10 @@ context: ref Context;	# what the marker being drawn is of
 draw_shape(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style: ref Style, attrs: Attributes, marked: int)
 {
 	pathscale = 1.0;
+	if(style.dash != nil && (zl := trim(attrs.get("pathLength"))) != nil && zl[0] >= '0' && zl[0] <= '9' && real zl == 0.0) {
+		style = ref *style;
+		style.dash = nil;	# (no length is any part of none)
+	}
 	if(style.dash != nil && (pl := parse_length(attrs.get("pathLength"), 0.0)) > 0.0 && (l := pathlength(path)) > 0.0)
 		pathscale = l / pl;
 	for(i := 0; i < 3; i++)
@@ -3643,7 +3833,13 @@ markers(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, style:
 		(w.in, w.ix, w.iy) = (ok, -dx, -dy);
 		if(!ok && v.in)
 			(w.in, w.ix, w.iy) = (1, v.ix, v.iy);
-		if(g.stype == SEG_CLOSE) {
+		if(g.stype == SEG_CLOSE && v != start && w.x == cx && w.y == cy) {
+			# (closed where it already is: that vertex is the last)
+			if(v.in)
+				(start.in, start.ix, start.iy) = (1, v.ix, v.iy);
+			(v.out, v.ox, v.oy) = (start.out, start.ox, start.oy);
+			(start, fresh) = (nil, 1);
+		} else if(g.stype == SEG_CLOSE) {
 			if(w.in)
 				(start.in, start.ix, start.iy) = (1, w.ix, w.iy);
 			(w.out, w.ox, w.oy) = (start.out, start.ox, start.oy);
@@ -3689,9 +3885,13 @@ marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Mat
 	"auto" or "auto-start-reverse" =>
 		(x, y) := (v.ox, v.oy);
 		if(v.in && v.out) {
-			(x, y) = (v.ix + v.ox, v.iy + v.oy);
-			if(hyp(x, y) < 1e-6)
-				(x, y) = (-v.iy, v.ix);	# (straight back: square to it)
+			# (between the two, and straight back square to it)
+			(a0, a1) := (atan2(v.iy + 0.0, v.ix), atan2(v.oy + 0.0, v.ox));
+			if(a0 - a1 > 3.1415926535 + 1e-6 || a1 - a0 > 3.1415926535 + 1e-6)
+				a0 += 2.0*3.14159265358979;
+			(x, y) = (cos((a0 + a1)/2.0), sin((a0 + a1)/2.0));
+			if(hyp(v.ix + v.ox, v.iy + v.oy) < 1e-6)
+				(x, y) = (v.iy, -v.ix);
 		} else if(v.in)
 			(x, y) = (v.ix, v.iy);
 		if(x != 0.0 || y != 0.0)
@@ -3711,6 +3911,11 @@ marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Mat
 		}
 	}
 	k := style.stroke_width;
+	if(style.nonscale > 0.0 && (md := xform.a*xform.e - xform.b*xform.d) != 0.0) {
+		if(md < 0.0)
+			md = -md;
+		k *= style.nonscale / sqrt(md);
+	}
 	if(trim(attrs.get("markerUnits")) == "userSpaceOnUse")
 		k = 1.0;
 	if(k <= 0.0)
@@ -3731,7 +3936,7 @@ marker(canvas: ref Canvas, id: string, v: ref Vertex, start: int, xform: ref Mat
 	(vbw, vbh) = (w0, h0);
 	(rx, ry) := transform_point(vp, refof(attrs.get("refX"), x0, w0, vbw), refof(attrs.get("refY"), y0, h0, vbh));
 	m = matrix_multiply(m, ref Matrix(1.0, 0.0, -rx, 0.0, 1.0, -ry));
-	mst := parse_style(attrs, default_style());
+	mst := parse_style(attrs, outer(rf));
 	mst.opacity = style.opacity;
 	mst.markers = nil;
 	ov := attrs.get("overflow");
@@ -3828,13 +4033,83 @@ stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, st
 	}
 	if(style.stroke == nil)
 		return;
-	src := paint(style.stroke, style.opacity*style.stroke_opacity);
+	src := paint(current(style, style.stroke), style.opacity*style.stroke_opacity);
 	if(src == nil)
 		return;
 	canvas.img.strokepath(topath(path, xform), sw, style.cap, style.join, src, (0, 0));
 }
 
 # ==================== Gradients ====================
+
+singular(m: ref Matrix): int
+{
+	det := m.a*m.e - m.b*m.d;
+	return det > -1e-12 && det < 1e-12;
+}
+
+# whether t is a transform list at all (one that is not says nothing)
+istransform(t: string): int
+{
+	t = trim(t);
+	n := 0;
+	while(t != nil) {
+		for(i := 0; i < len t && t[i] != '('; i++)
+			;
+		for(e := i; e < len t && t[e] != ')'; e++)
+			;
+		if(e >= len t)
+			return 0;
+		case trim(t[0:i]) {
+		"matrix" or "translate" or "scale" or "rotate" or "skewX" or "skewY" =>	;
+		* =>	return 0;
+		}
+		n++;
+		for(e++; e < len t && (t[e] == ' ' || t[e] == ',' || t[e] == '\n' || t[e] == '\t' || t[e] == '\r'); e++)
+			;
+		t = t[e:];
+	}
+	return n > 0;
+}
+
+# linearRGB: stops between the stops, at what the colours are there
+linearstops(s: array of ref GradStop): array of ref GradStop
+{
+	if(len s < 2)
+		return s;
+	N: con 256;
+	a := array[(len s - 1)*N + 1] of ref GradStop;
+	for(i := 0; i + 1 < len s; i++) {
+		(p, q) := (s[i], s[i+1]);
+		c0 := array[] of {tolinear(p.color.r), tolinear(p.color.g), tolinear(p.color.b)};
+		c1 := array[] of {tolinear(q.color.r), tolinear(q.color.g), tolinear(q.color.b)};
+		for(k := 0; k < N; k++) {
+			f := real k / real N;
+			g := ref *p;
+			g.offset = p.offset + (q.offset - p.offset)*f;
+			g.opacity = p.opacity + (q.opacity - p.opacity)*f;
+			g.color = ref Color(fromlinear(c0[0] + (c1[0] - c0[0])*f), fromlinear(c0[1] + (c1[1] - c0[1])*f),
+				fromlinear(c0[2] + (c1[2] - c0[2])*f), p.color.a);
+			a[i*N + k] = g;
+		}
+	}
+	a[len a - 1] = s[len s - 1];
+	return a;
+}
+
+tolinear(v: int): real
+{
+	x := real v / 255.0;
+	if(x <= 0.04045)
+		return x / 12.92;
+	return math->pow((x + 0.055) / 1.055, 2.4);
+}
+
+fromlinear(x: real): int
+{
+	if(x <= 0.0031308)
+		return channel(x * 12.92 * 255.0);
+	return channel((1.055 * math->pow(x, 1.0/2.4) - 0.055) * 255.0);
+}
 
 # The gradient id names, with what it takes from those it refers to
 # (xlink:href) filled in: their stops when it has none, and each
@@ -3883,7 +4158,7 @@ gradient(canvas: ref Canvas, id: string): ref Gradient
 		}
 		r.href = h.href;
 	}
-	if(r.stops == nil)
+	if(r.stops == nil || r.transform != nil && singular(r.transform))
 		return nil;	# no stops: nothing is painted (none)
 	if(!(r.set & Gfx))
 		r.fx = r.cx;
@@ -3984,6 +4259,7 @@ pattern(canvas: ref Canvas, id: string): ref Pattern
 		if(h == nil)
 			h = rf.attrs.get("xlink:href");
 		id = nil;
+		h = trim(h);
 		if(h != nil && len h > 1 && h[0] == '#')
 			id = h[1:];
 	}
@@ -3993,13 +4269,17 @@ pattern(canvas: ref Canvas, id: string): ref Pattern
 	p := ref Pattern(nil, content);
 	for(; l != nil; l = tl l)
 		p.attrs = hd l :: p.attrs;
+	if((t := p.get("patternTransform")) != nil && singular(parse_transform(t)))
+		return nil;
+	if(len (vb := split_whitespace_comma(p.get("viewBox"))) >= 4 && (real vb[2] == 0.0 || real vb[3] == 0.0))
+		return nil;
 	return p;
 }
 
 Pattern.get(p: self ref Pattern, name: string): string
 {
 	for(l := p.attrs; l != nil; l = tl l)
-		if((v := (hd l).get(name)) != nil)
+		if((v := (hd l).get(name)) != nil && (name != "patternTransform" || istransform(v)))
 			return v;
 	return nil;
 }
@@ -4031,6 +4311,12 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 	(b, r, ok) := bounds(canvas, path, xform, sw);
 	if(!ok)
 		return;
+	base := xform;
+	fc := style.fctx;
+	if(stroke)
+		fc = style.sctx;
+	if(fc != nil && fc.box != nil)
+		(b, base) = (fc.box, fc.xform);
 	(bw, bh) := (b[2] - b[0], b[3] - b[1]);
 	user := (u := p.get("patternUnits")) != nil && trim(u) == "userSpaceOnUse";
 	x := patlen(p.get("x"), user, vbw);
@@ -4041,7 +4327,7 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 		(x, y, w, h) = (b[0] + x*bw, b[1] + y*bh, w*bw, h*bh);
 	if(w <= 0.0 || h <= 0.0)
 		return;		# a tile of no area: nothing is drawn
-	m := xform;
+	m := base;
 	if((t := p.get("patternTransform")) != nil)
 		m = matrix_multiply(m, parse_transform(t));
 	det := m.a*m.e - m.b*m.d;
@@ -4058,7 +4344,7 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 	if(tile == nil)
 		return;
 	(kx, ky) := (real tw / w, real th / h);
-	tm := ref Matrix(kx, 0.0, -x*kx, 0.0, ky, -y*ky);
+	tm := ref Matrix(kx, 0.0, 0.0, 0.0, ky, 0.0);	# (from the tile's corner, as browsers have it)
 	if((vb := p.get("viewBox")) != nil && len (parts := split_whitespace_comma(vb)) >= 4 && real parts[2] > 0.0 && real parts[3] > 0.0) {
 		(vw, vh) := (real parts[2], real parts[3]);
 		(sx, sy) := (real tw / vw, real th / vh);
@@ -4070,7 +4356,7 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 		}
 		tm = ref Matrix(sx, 0.0, (real tw - vw*sx)/2.0 - real parts[0]*sx, 0.0, sy, (real th - vh*sy)/2.0 - real parts[1]*sy);
 	} else if((cu := p.get("patternContentUnits")) != nil && trim(cu) == "objectBoundingBox")
-		tm = matrix_multiply(tm, ref Matrix(bw, 0.0, b[0], 0.0, bh, b[1]));
+		tm = matrix_multiply(tm, ref Matrix(bw, 0.0, 0.0, 0.0, bh, 0.0));
 	saved := canvas.img;
 	(oclip, onoclip) := (clipping, noclipnext);
 	here := curparser.mark();
@@ -4080,7 +4366,7 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 	{
 		curparser.goto(p.content.mark);
 		curparser.down();
-		render_children(curparser, canvas, tm, parse_style(p.content.attrs, default_style()));
+		render_children(curparser, canvas, tm, parse_style(p.content.attrs, outer(p.content)));
 		curparser.up();
 	} exception {
 	"*" =>
@@ -4167,6 +4453,8 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 	(x1, y1, x2, y2) := (gcoord(g, 0, g.x1), gcoord(g, 1, g.y1), gcoord(g, 2, g.x2), gcoord(g, 3, g.y2));
 	(cx, cy, rr, fx, fy) := (gcoord(g, 4, g.cx), gcoord(g, 5, g.cy), gcoord(g, 6, g.r), gcoord(g, 7, g.fx), gcoord(g, 8, g.fy));
 	stops := gradstops(g.stops);
+	if(g.linearrgb)
+		stops = linearstops(stops);
 	w := r.dx();
 	h := r.dy();
 	buf := array[w*h*4] of byte;
@@ -4190,6 +4478,8 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 					t -= floor(t);
 				} else
 					(none, t) = cone(gx - fx, gy - fy, ex, ey, g.fr, rr - g.fr);
+				if(none && onto == nil && g.kind == Gcone)
+					(none, t) = (0, 1.0);
 				if(none) {
 					o := (py*w + px)*4;
 					buf[o] = buf[o+1] = buf[o+2] = buf[o+3] = byte 0;
@@ -4525,11 +4815,11 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	# presentation attributes, then the style attribute, which wins
 	# over them (SVG 2 §6.4)
 	fill := attrs.get("fill");
-	if(fill != nil)
+	if(fill != nil && lower(trim(fill)) != "inherit")
 		setpaint(s, 0, fill);
 
 	stroke := attrs.get("stroke");
-	if(stroke != nil)
+	if(stroke != nil && lower(trim(stroke)) != "inherit")
 		setpaint(s, 1, stroke);
 
 	sw := attrs.get("stroke-width");
@@ -4565,7 +4855,7 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	if(fs != nil)
 		s.font_size = parse_length(fs, s.font_size);
 	for(k := 0; k < len strokeprops; k++)
-		if((v := attrs.get(strokeprops[k])) != nil)
+		if(strokeprops[k] != "marker" && (v := attrs.get(strokeprops[k])) != nil)	# (a shorthand is no attribute)
 			setstrokeprop(s, strokeprops[k], v);
 
 	# then the style attribute (and the style sheet's rules, before it),
@@ -4778,7 +5068,7 @@ setpaint(s: ref Style, stroke: int, v: string)
 			e++;
 		u = trim(v[4:e]);
 		if(len u >= 2 && (u[0] == '"' || u[0] == '\''))
-			u = u[1:len u - 1];
+			u = trim(u[1:len u - 1]);
 		if(len u > 0 && u[0] == '#')
 			u = u[1:];
 		else
@@ -4801,10 +5091,22 @@ setpaint(s: ref Style, stroke: int, v: string)
 
 # Parse a CSS color value
 # a fill or stroke: currentColor is the color property's value
-paintof(st: ref Style, v: string): ref Color
+currentc: ref Color;	# (which passes down as itself: whose color it is, is the element's that uses it)
+
+current(st: ref Style, c: ref Color): ref Color
 {
-	if(lower(trim(v)) == "currentcolor")
+	if(c != nil && c == currentc)
 		return st.color;
+	return c;
+}
+
+paintof(nil: ref Style, v: string): ref Color
+{
+	if(lower(trim(v)) == "currentcolor") {
+		if(currentc == nil)
+			currentc = ref Color(0, 0, 0, 255);
+		return currentc;
+	}
 	return parse_color(v);
 }
 
@@ -5262,6 +5564,8 @@ parse_length(s: string, dflt: real): real
 	"cm" =>	v *= 96.0/2.54;
 	"mm" =>	v *= 96.0/25.4;
 	"q" =>	v *= 96.0/101.6;
+	"vw" =>	v *= vbw/100.0;
+	"vh" =>	v *= vbh/100.0;
 	}
 	return v;
 }
@@ -5331,10 +5635,10 @@ colorfunc(name, s: string): ref Color
 	"rgb" or "rgba" =>
 		for(i = 0; i < 3; i++)
 			if(pc[i])
-				v[i] *= 2.55;
+				v[i] = v[i] * 255.0 / 100.0;
 		return ref Color(channel(v[0]), channel(v[1]), channel(v[2]), a);
 	"hsl" or "hsla" =>
-		(h, sat, l) := (real (int v[0] % 360)/30.0, v[1]/100.0, v[2]/100.0);
+		(h, sat, l) := ((v[0] - 360.0*floor(v[0]/360.0))/30.0, v[1]/100.0, v[2]/100.0);
 		if(sat < 0.0)
 			sat = 0.0;
 		m := l;

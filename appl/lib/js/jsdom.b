@@ -53,7 +53,8 @@ Fetched: adt {
 };
 
 Prelude: con "/lib/js/dom.js";
-Canvassrc: con "/lib/js/canvas.js";	# a part of it, put where it has a line "// canvas.js"
+# parts of it, each put where it has a line that is "// " and its name
+Preludeparts := array[] of {"canvas.js", "worker.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -123,19 +124,22 @@ page1(h: ref Js->Host): string
 	(src, rerr) := readsrc(Prelude);
 	if(rerr != nil)
 		return rerr;
-	(csrc, cerr) := readsrc(Canvassrc);
-	if(cerr != nil)
-		return cerr;
-	mark := "\n// canvas.js\n";
-	for(ci := len src - len mark; ci > 0 && (src[ci+4] != 'c' || src[ci:ci+len mark] != mark); ci--)
-		;
-	src = src[0:ci+1] + csrc + src[ci+1:];
+	for(pi := 0; pi < len Preludeparts; pi++) {
+		(psrc, perr) := readsrc("/lib/js/" + Preludeparts[pi]);
+		if(perr != nil)
+			return perr;
+		mark := "\n// " + Preludeparts[pi] + "\n";
+		for(ci := len src - len mark; ci > 0 && (src[ci+4] != mark[4] || src[ci:ci+len mark] != mark); ci--)
+			;
+		src = src[0:ci+1] + psrc + src[ci+1:];
+	}
 	(isrc, ierr) := readsrc(Intlsrc);
 	if(ierr != nil)
 		return ierr;
 	pgh = h;
 	pgshared = h.shared;
 	pgfatal = nil;
+	pgclosed = 0;
 	lowgc = -1;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
@@ -215,6 +219,8 @@ page1(h: ref Js->Host): string
 	for(;;) {
 	if(pgfatal != nil)
 		return pgfatal;
+	if(pgclosed)
+		return nil;
 	alt {
 	e := <-h.events =>
 		pick ev := e {
@@ -238,6 +244,8 @@ page1(h: ref Js->Host): string
 			hook("event", array[] of {strv("resize"), undef, undef, undef, undef});
 		Scroll =>
 			hook("event", array[] of {strv("scroll"), num(real ev.node), undef, undef, undef});
+		Message =>
+			hook("message", array[] of {num(real ev.from), strv(ev.data)});
 		}
 	id := <-timerc =>
 		hook("timer", array[] of {num(real id)});
@@ -751,6 +759,8 @@ domnatives(): int
 	method(o, "rects", 1, dn_rects);
 	method(o, "bbox", 1, dn_bbox);
 	method(o, "canvas", 3, dn_canvas);
+	method(o, "worker", 3, dn_worker);
+	value(o, "inworker", bool(pgh.inworker));
 	value(o, "url", strv(tojs(pgh.url)));
 	value(o, "quirks", bool(pgh.doc.quirks == 1));
 	return o;
@@ -1371,6 +1381,22 @@ dn_bbox(nil: V, a, n: int, nil: V, nil: int): V
 	for(i := 0; i < len v; i++)
 		r[i] = num(v[i]);
 	return objv(arrayof(r));
+}
+
+pgclosed := 0;	# a worker's close()
+
+# worker(op, n, s): Host.worker; "close" ends this one after its task
+dn_worker(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := jsarg(a, n, 0);
+	if(op == "close") {
+		pgclosed = pgh.inworker;
+		return undef;
+	}
+	s := tostring(arg(a, n, 2));
+	if(op == "new")
+		s = fromjs(s);
+	return num(real pgh.worker(pgh.id, op, toint32(arg(a, n, 1)), s));
 }
 
 # canvas(op, numbers, a string or a typed array): null where it may not be;
@@ -2172,7 +2198,10 @@ fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array o
 dn_fetchsync(nil: V, a, n: int, nil: V, nil: int): V
 {
 	jarflush();
-	f := webget(0, "GET", jsarg(a, n, 0), nil, nil);
+	hdr: string;
+	if(n > 1)
+		hdr = jsarg(a, n, 1);	# (importScripts': a classic script's mode)
+	f := webget(0, "GET", jsarg(a, n, 0), hdr, nil);
 	if(f.err != nil)
 		return objv(arrayof(array[] of {inum(0), strv(f.err)}));
 	return objv(arrayof(array[] of {inum(f.status), strv(f.ctype),

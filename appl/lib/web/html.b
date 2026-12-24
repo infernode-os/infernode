@@ -152,7 +152,19 @@ parse(data: array of byte, cs, url: string): ref Doc
 XHTMLNS: con "http://www.w3.org/1999/xhtml";
 SVGNS: con "http://www.w3.org/2000/svg";
 MATHNS: con "http://www.w3.org/1998/Math/MathML";
-OTHERNS: con -1;	# an element in a namespace we know nothing about
+# the number of a namespace we know nothing about, as an element's: one
+# css.b's nsother makes too, so that a sheet's @namespace is the same;
+# -1 no namespace
+otherns(uri: string): int
+{
+	if(uri == nil)
+		return -1;
+	h := 0;
+	for(i := 0; i < len uri; i++)
+		h = (h * 31 + uri[i]) & 16r3ffffff;
+	return 16 + h;
+}
+
 
 parsexml(data: array of byte, cs, url: string): ref Doc
 {
@@ -289,12 +301,11 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			XHTMLNS =>	ns = Dom->HTML;
 			SVGNS =>	ns = Dom->SVG;
 			MATHNS =>	ns = Dom->MathML;
-			* =>		ns = OTHERNS;
+			* =>		ns = otherns(uri);
 			}
 			el: int;
-			if(ns == OTHERNS) {
-				el = d.create(Dom->Element, name, Dom->HTML);
-				d.nodes[el].tag = Dom->Tnone;	# not an HTML element, whatever its name
+			if(ns < 0 || ns >= 16) {
+				el = d.create(Dom->Element, name, ns);
 				d.setattr(el, Dom->XMLNS, "ns " + uri);	# its namespace (none too), which :first-of-type compares (of-type-selectors.xhtml)
 			} else
 				el = d.create(Dom->Element, local, ns);

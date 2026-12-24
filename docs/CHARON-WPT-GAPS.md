@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 27670 of 29206. Of the 1536 it fails, 907 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 237 | 207 |
-| Not looked into yet (Chromium passes) | 82 | 82 |
-| Features Charon lacks | 459 | 175 |
-| Needs the user's decision (data, fonts) | 16 | 16 |
-| Needs more of the test harness | 15 | 4 |
-| Sub-pixel placement (held) | 63 | 63 |
+| Bugs, known | 265 | 230 |
+| Not looked into yet (Chromium passes) | 157 | 157 |
+| Features Charon lacks | 529 | 411 |
+| Needs the user's decision (data, fonts) | 19 | 16 |
+| Needs more of the test harness | 29 | 8 |
+| Sub-pixel placement (held) | 67 | 65 |
 | Cannot pass with the tests beside them | 21 | 20 |
-| Failing in Chromium too | 568 | 0 |
+| Failing in Chromium too | 449 | 0 |
 
 ## Bugs, known
 
@@ -47,6 +47,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `svg/struct/reftests/use-external-resource-nested-symbol.html`
 - A backdrop-filter in an inline box that has a clip-path is drawn without its backdrop (1)
   - **C** `css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html`
+- A canvas's own writing-mode turns its text (1)
+  - **C** `html/canvas/element/text/2d.text.writingmode.html`
 - A child inheriting from the position-try option its parent took (1)
   - **C** `css/css-anchor-position/inherit-height-from-fallback.html`
 - A container beside floats, tried at each width (1)
@@ -101,14 +103,24 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-break/grid/monolithic-overflow-006.html`
 - A list box select with appearance: base-select (1)
   - **C** `html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance.html`
+- A mask in a clipped mask, its edge (1)
+  - `css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg`
 - A percentage height across the lines in a stretched flex item, as a container's size (1)
   - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
+- A position-area past the initial containing block in a right-to-left document (1)
+  - **C** `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
 - A preserved tab after an initial letter stops from the block's edge (2)
   - **C** `css/css-inline/initial-letter/initial-letter-with-tab-rtl.html`
   - **C** `css/css-inline/initial-letter/initial-letter-with-tab.html`
 - A range over an element whose text is replaced after it is made (2)
   - **C** `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-001.html`
   - **C** `css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-002.html`
+- A rule in a shadow tree changed or matched through ::part or a slot (5)
+  - `css/css-shadow/part/exportparts-layered.html`
+  - **C** `css/css-shadow/part/interaction-with-nested-pseudo-class.html`
+  - **C** `css/css-shadow/shadow-disabled-sheet-001.html`
+  - **C** `css/css-shadow/shadow-fallback-dynamic-001.html`
+  - **C** `css/css-shadow/slotted-details-content.html`
 - A scroll target's snap position (Chromium fails it too) (2)
   - **C** `css/css-scroll-snap/scroll-target-align-001.html`
   - **C** `css/css-scroll-snap/scroll-target-align-002.html`
@@ -118,6 +130,9 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
 - A size-contained box in columns: why Chromium breaks it is not clear (1)
   - **C** `css/css-contain/contain-size-breaks-001.html`
+- A static position's align-self not taken in every container (2)
+  - **C** `css/css-align/abspos/align-self-static-position-002.html`
+  - **C** `css/css-align/abspos/align-self-static-position-007.html`
 - A table's header and footer repeated beside what is too tall for a page (7)
   - **C** `css/css-page/monolithic-overflow-016-print.html`
   - **C** `css/css-page/monolithic-overflow-017-print.html`
@@ -152,10 +167,17 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-break/out-of-flow-in-multicolumn-114.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-115.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-122.html`
+- Align-content of a block that is broken across columns (4)
+  - **C** `css/css-align/blocks/align-content-block-break-content-010.html`
+  - **C** `css/css-align/blocks/align-content-block-break-content-020.html`
+  - **C** `css/css-align/blocks/align-content-block-break-overflow-010.html`
+  - **C** `css/css-align/blocks/align-content-block-break-overflow-020.html`
 - An <input type=image> with no image, as an inline of its alt text (1)
   - **C** `html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt.html`
 - An SVG image's own external style sheet, which an image does not fetch (1)
   - **C** `html/semantics/embedded-content/the-img-element/svg-img-with-external-stylesheet.html`
+- An alternate style sheet switched on by its link's disabled (1)
+  - **C** `css/cssom/HTMLLinkElement-disabled-alternate.html`
 - An anchor in columns in columns (1)
   - **C** `css/css-anchor-position/anchor-position-multicol-nested-001.html`
 - An anchor in lines that go on in the next column (1)
@@ -179,6 +201,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 - Baselines through an orthogonal subgrid (2)
   - **C** `css/css-grid/subgrid/subgrid-baseline-002.html`
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
+- Braces in a style attribute (1)
+  - **C** `css/css-style-attr/style-attr-braces-003.xht`
 - Breaking between columns: what is left of it, not yet sorted by cause (15)
   - **C** `css/css-break/box-shadow-001.html`
   - **C** `css/css-break/class-c-breakpoint-after-float-003.html`
@@ -202,6 +226,10 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-break/table/table-collapsed-borders-paint-at-boundary.tentative.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-vlr-rtl.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
+- Color-scheme changed by a control's state, on the root of a frame, or on a visited link (3)
+  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-change-checkbox.html`
+  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-should-apply-to-root.html`
+  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-visited-link-initial.html`
 - Column rules beside spanners and in the rows of column-height, by fractions and at the ends (3)
   - `css/css-gaps/multicol/multicol-gap-decorations-007.html`
   - **C** `css/css-gaps/multicol/multicol-gap-decorations-017.html`
@@ -219,6 +247,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 - How far an annotation hangs over a tab at a stop (013), or an ogham space's glyph (015) (2)
   - **C** `css/css-ruby/ruby-overhang-spaces-013.html`
   - **C** `css/css-ruby/ruby-overhang-spaces-015.html`
+- Lengths past what a layout's coordinates hold, scaled down (1)
+  - **C** `css/css-transforms/huge-length-tiny-scale.html`
 - Margin boxes' sizes a pixel off (print.b's shares of a page's side) (5)
   - **C** `css/css-page/margin-boxes/alignment-001-print.html`
   - **C** `css/css-page/margin-boxes/auto-margins-001-print.html`
@@ -234,6 +264,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-multicol/multicol-span-all-block-sibling-003.xht`
   - **C** `css/css-multicol/multicol-span-all-children-height-005.html`
   - `css/css-multicol/multicol-span-all-margin-nested-002.xht`
+- No scrollbars drawn for an SVG document's root (1)
+  - `css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg`
 - Offset-path's interpolation, and shapes in a box with a transform (11)
   - **C** `css/motion/animation/reftests/offset-path-path-interpolation-001.html`
   - **C** `css/motion/animation/reftests/offset-path-with-transforms-001.html`
@@ -259,21 +291,33 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-page/page-name-orthogonal-writing-002-print.html`
   - `css/css-page/page-name-zero-height-001-print.html`
   - **C** `css/css-page/root-element-display-none-print.html`
+- Paint-order of a decoration's fill and stroke (1)
+  - `svg/painting/reftests/paint-order-text-decorations.svg`
 - Safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
+- ScrollIntoView of what is in skipped contents (1)
+  - **C** `css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html`
+- ScrollIntoView through a slot that scrolls (1)
+  - **C** `css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html`
+- ScrollTo under zoom (1)
+  - **C** `css/cssom-view/scrollTo-zoom.html`
+- Selectors see a <use>'s copies where the originals are (3)
+  - `svg/struct/reftests/use-inheritance-001.svg`
+  - `svg/struct/reftests/use-inheritance-nth-child-of.svg`
+  - `svg/struct/reftests/use-inheritance-nth-last-child-of.svg`
 - Sizes=auto of an image whose width changes (1)
   - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
 - Text put straight in <html> by a script, with no body, is not shown (1)
   - **C** `css/css-pseudo/first-letter-of-html-root-refcrash.html`
+- The baseline of a scroll container that is scrolled (2)
+  - **C** `css/css-align/baseline-of-scrollable-1a.html`
+  - **C** `css/css-align/baseline-of-scrollable-1b.html`
 - The gap between pages in the picture of a paged test (1)
   - **C** `css/css-anchor-position/anchor-position-005-print.html`
 - The image chosen again for paper, and a <source>'s width and height (1)
   - **C** `html/semantics/embedded-content/the-img-element/responsive-image-select-print.html`
-- The language of a canvas not in the document (2)
-  - `html/canvas/element/manual/text/canvas.2d.lang.inherit.disconnected.canvas.html`
-  - `html/canvas/element/manual/text/canvas.2d.lang.inherit.disconnected.canvas.no.lang.html`
 - The order highlights' shadows are painted in across lines (2)
   - **C** `css/css-pseudo/highlight-painting-shadows-horizontal.html`
   - **C** `css/css-pseudo/highlight-painting-shadows-vertical.html`
@@ -325,52 +369,127 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (82)
-  - **C** `css/css-align/abspos/align-self-static-position-002.html`
-  - **C** `css/css-align/abspos/align-self-static-position-007.html`
-  - **C** `css/css-align/baseline-of-scrollable-1a.html`
-  - **C** `css/css-align/baseline-of-scrollable-1b.html`
-  - **C** `css/css-align/blocks/align-content-block-break-content-010.html`
-  - **C** `css/css-align/blocks/align-content-block-break-content-020.html`
-  - **C** `css/css-align/blocks/align-content-block-break-overflow-010.html`
-  - **C** `css/css-align/blocks/align-content-block-break-overflow-020.html`
-  - **C** `css/css-align/self-alignment/block-justify-self.html`
-  - **C** `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
-  - **C** `css/css-borders/border-radius-clip-002.htm`
+- Not looked into yet (157)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-change-checkbox.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-should-apply-to-root.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-visited-link-initial.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html`
   - **C** `css/css-counter-styles/hebrew/counter-hebrew-nested.html`
   - **C** `css/css-images/cross-fade-natural-size.html`
   - **C** `css/css-inline/text-box-trim/text-box-trim-line-clamp-auto-block-in-inline-001.html`
-  - **C** `css/css-masking/animations/clip-path-interpolation-shape-arc-direction-agnostic-radius.html`
   - **C** `css/css-masking/clip-path/clip-path-polygon-014.html`
-  - **C** `css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html`
-  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-multi-layer-while-loading.tentative.html`
-  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html`
-  - **C** `css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
-  - **C** `css/css-shadow/part/interaction-with-nested-pseudo-class.html`
-  - **C** `css/css-shadow/shadow-disabled-sheet-001.html`
-  - **C** `css/css-shadow/shadow-fallback-dynamic-001.html`
-  - **C** `css/css-shadow/slotted-details-content.html`
-  - **C** `css/css-style-attr/style-attr-braces-003.xht`
-  - **C** `css/css-transforms/huge-length-tiny-scale.html`
   - **C** `css/css-transforms/perspective-svg-child-001.html`
   - **C** `css/css-transforms/perspective-svg-child-002.html`
-  - **C** `css/css-transforms/transform-iframe-scroll-position.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-001.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-002.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-003.html`
   - **C** `css/css-ui/caret-color-block-shape-text-color-005.html`
   - **C** `css/css-ui/caret-color-underscore-shape-text-color.html`
-  - **C** `css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html`
-  - **C** `css/cssom-view/scrollTo-zoom.html`
-  - **C** `css/cssom/HTMLLinkElement-disabled-alternate.html`
+  - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
+  - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.componentTransfer.discrete.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.componentTransfer.gamma.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.componentTransfer.identity.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.componentTransfer.linear.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.componentTransfer.table.tentative.html`
+  - **C** `html/canvas/element/filters/2d.filter.layers.gaussianBlur.tentative.html`
+  - **C** `html/canvas/element/manual/drawing-images-to-the-canvas/image-orientation/drawImage-from-blob.tentative.html`
+  - **C** `html/canvas/element/manual/filters/tentative/canvas-filter-object-blur.html`
+  - **C** `html/canvas/element/manual/filters/tentative/canvas-filter-object-component-transfer.html`
+  - **C** `html/canvas/element/manual/filters/tentative/canvas-filter-object-convolve-matrix.html`
+  - **C** `html/canvas/element/manual/filters/tentative/canvas-filter-object-turbulence.html`
+  - **C** `html/canvas/element/manual/imagebitmap/createImageBitmap-svg-resize.html`
+  - **C** `html/canvas/element/text/2d.text.measure.fillTextCluster-align.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.fillTextCluster-baseline.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.fillTextCluster-font-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.strokeTextCluster-align.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.strokeTextCluster-baseline.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.measure.strokeTextCluster-font-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRun-align.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRun-baseline.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRun-direction-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRun-font-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-align.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-baseline.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
+  - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.w.html`
+  - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
+  - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.w.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.html`
+  - **C** `html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-align.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-align.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-baseline.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-baseline.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-font-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-align.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-align.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-baseline.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-baseline.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-font-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.w.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-rtl-scrolled.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-scrolled.html`
   - **C** `html/semantics/embedded-content/the-img-element/adopt-from-image-document.html`
@@ -472,6 +591,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/container-queries/anchored-fallback-color-change.html`
 - SMIL animation of an SVG image's viewBox (1)
   - **C** `svg/embedded/image-preserveaspectratio-none-animated-viewbox.html`
+- SMIL's clock set by script (setCurrentTime) (1)
+  - `svg/animations/animate-rewind-freeze-indefinite.svg`
 - WebVTT cues (3)
   - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-cue-rendering-line-doesnt-fit.html`
   - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-cue-rendering-transformed-video.html`
@@ -504,6 +625,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
   - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
   - **C** `css/filter-effects/svg-relative-urls-001.html`
+- A frame's document reached from script (contentWindow.scrollTo) (1)
+  - **C** `css/css-transforms/transform-iframe-scroll-position.html`
 - A language's digraphs as one first letter (Dutch ij; Chromium has none) (3)
   - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
   - `css/css-pseudo/first-letter-digraph-dynamic.html`
@@ -534,13 +657,44 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 - A table's header and footer repeated in each column it goes on in: beside captions, and in nested columns (2)
   - **C** `css/css-break/table/repeated-section/balanced-inner-multicol.html`
   - **C** `css/css-break/table/repeated-section/break-avoidance-in-bottom-caption.tentative.html`
-- Alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts (6)
-  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html`
-  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html`
+- Alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts (37)
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=alphabetic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=baseline`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=central`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=hanging`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=ideographic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=mathematical`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=middle`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=text-bottom`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=text-top`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=alphabetic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=baseline`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=central`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=hanging`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=ideographic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=mathematical`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=text-bottom`
+  - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-003.html?class=text-top`
   - `css/css-inline/alignment-baseline/alignment-baseline-nested-001.html`
   - `css/css-inline/alignment-baseline/alignment-baseline-nested-002.html`
-  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html`
-  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=alphabetic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=baseline`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=central`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=hanging`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=ideographic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=mathematical`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=middle`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=text-bottom`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-002.html?class=text-top`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=alphabetic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=baseline`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=central`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=hanging`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=ideographic`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=mathematical`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=middle`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-bottom`
+  - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-top`
 - An <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file (1)
   - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html`
 - An SVG serialised by script drawn as an image (1)
@@ -590,6 +744,158 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-break/borders-003.html`
   - **C** `css/css-break/borders-004.html`
   - **C** `css/css-break/borders-005.html`
+- Canvas layers (beginLayer), which Chromium does not have either (151)
+  - **C** `html/canvas/element/layers/2d.layer.anisotropic-blur.isotropic.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.anisotropic-blur.x-only.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.anisotropic-blur.y-only.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.clearRect.partial.html`
+  - **C** `html/canvas/element/layers/2d.layer.cross-layer-paths.html`
+  - **C** `html/canvas/element/layers/2d.layer.css-filters.blur-and-shadow.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.css-filters.blur.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.css-filters.shadow.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.ctm.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.ctm.layer-filter.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.ctm.resetTransform.html`
+  - **C** `html/canvas/element/layers/2d.layer.ctm.setTransform.html`
+  - **C** `html/canvas/element/layers/2d.layer.ctm.shadow-in-transformed-layer.html`
+  - **C** `html/canvas/element/layers/2d.layer.draw-in-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.ctx-filter.no-transform.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.ctx-filter.rotation.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.no-cxt-filter.no-transform.html`
+  - **C** `html/canvas/element/layers/2d.layer.global-states.no-cxt-filter.rotation.html`
+  - **C** `html/canvas/element/layers/2d.layer.globalCompositeOperation.html`
+  - **C** `html/canvas/element/layers/2d.layer.nested-ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.nested-filters.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.nested.html`
+  - **C** `html/canvas/element/layers/2d.layer.opaque-canvas.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.opaque-canvas.layer-filter.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.reset.filtered_layer.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.reset.plain_layer.html`
+  - **C** `html/canvas/element/layers/2d.layer.restore-style.html`
+  - **C** `html/canvas/element/layers/2d.layer.several-complex.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html`
+  - **C** `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clearRect.full.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clearRect.full.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clearRect.partial.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clearRect.partial.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-inside-and-outside.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-inside-and-outside.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-inside.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-inside.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-outside.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.clip-outside.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.cross-layer-paths.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.cross-layer-paths.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.setTransform.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.setTransform.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.draw-in-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.draw-in-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.nested.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.reset.plain_layer.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.reset.plain_layer.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.resize-canvas-in-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.restore-style.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.restore-style.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.several-complex.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.several-complex.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.w.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.html`
+  - **C** `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.w.html`
 - Classic scrollbars that take room (2)
   - **C** `css/css-contain/contain-size-flexbox-002.html`
   - **C** `css/css-flexbox/content-height-with-scrollbars.html`
@@ -605,90 +911,90 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-contain/content-visibility/content-visibility-svg-gradient.html`
   - **C** `css/css-contain/content-visibility/content-visibility-svg-resources.html`
 - DrawElementImage (a tentative API, Chromium alone) (2)
-  - `html/canvas/offscreen/manual/draw-element-image/ink-overflow-worker.tentative.html`
-  - `html/canvas/offscreen/manual/draw-element-image/scale-worker.tentative.html`
+  - **C** `html/canvas/offscreen/manual/draw-element-image/ink-overflow-worker.tentative.html`
+  - **C** `html/canvas/offscreen/manual/draw-element-image/scale-worker.tentative.html`
 - DrawElementImage, an element drawn on a canvas (a tentative API, Chromium alone) (81)
-  - `html/canvas/element/manual/draw-element-image/anchor-positioning.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/animated-clip-path.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/backdrop-filter-nested.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/backdrop-filter-rounded-bounds.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/basic-rect-zoom.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/basic-rect.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/broken-image.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/canvas-in-custom-element-multiple.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/canvas-in-custom-element.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/changes-in-paint-event.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/changing-size-in-paint-event.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/child-overflow.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/compositing-op-basic.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/compositing-op-non-opaque-element.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/content-not-culled.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-and-mask.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-image.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-blend-mode-over-content.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-mix-blend-mode-and-opacity.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-mix-blend-mode.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-sibling.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-blend-mode-over-both.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-blend-mode-over-content.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-blend-mode.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-blur-filter-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-clip-path-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-filter-image.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-filter-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-filter-reference-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-mask-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-contain-tall.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-contain-wide.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-cover-tall.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-cover-wide.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-fill-tall.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-fill-wide.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-nested-canvas.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-none-tall.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-object-fit-none-wide.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-opacity-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/css-transform-on-div.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/dialog-paints-in-top-layer.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/draw-element-image-scale-variant.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/element-shadow.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/filtered-basic.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/fullscreen-canvas.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/global-alpha-basic.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/iframe-local.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/iframe.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/ink-overflow.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/inline-drawable.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/inline-fixed-containment.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/inline-fragments-drawable.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/inline-size-change.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/invalidation-during-onpaint.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-canvas-filter.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-canvas-invalidation.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-canvas-reset.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-canvas-scale.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-drawable-filter.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/nested-drawable.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/non-opaque-element.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/opacity-animation.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/opacity-zero-ancestor.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/percent-sizing.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/privacy/selection-alone-with-decorations-painted.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/privacy/selection-colors-default.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/privacy/selection-painted-overlay-path.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/privacy/target-text-ignored-overlay-path.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-decorating-box.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/scale.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/shadow-basic.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/shadow-dom-slot-canvas-child.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/shadow-dom-slotted-moveBefore.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/shadow-dom-slotted.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/shadow-non-opaque-element.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/svg-foreign-object.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/svg-rect.tentative.html`
-  - `html/canvas/element/manual/draw-element-image/top-layer-not-painted-in-canvas.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/anchor-positioning.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/animated-clip-path.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/backdrop-filter-nested.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/backdrop-filter-rounded-bounds.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/basic-rect-zoom.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/basic-rect.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/broken-image.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/canvas-in-custom-element-multiple.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/canvas-in-custom-element.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/changes-in-paint-event.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/changing-size-in-paint-event.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/child-overflow.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/compositing-op-basic.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/compositing-op-non-opaque-element.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/content-not-culled.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-and-mask.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-image.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-blend-mode-over-content.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-mix-blend-mode-and-opacity.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-mix-blend-mode.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter-with-sibling.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-blend-mode-over-both.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-blend-mode-over-content.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-blend-mode.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-blur-filter-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-clip-path-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-filter-image.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-filter-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-filter-reference-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-mask-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-contain-tall.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-contain-wide.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-cover-tall.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-cover-wide.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-fill-tall.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-fill-wide.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-nested-canvas.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-none-tall.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-object-fit-none-wide.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-opacity-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/css-transform-on-div.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/dialog-paints-in-top-layer.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/draw-element-image-scale-variant.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/element-shadow.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/filtered-basic.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/fullscreen-canvas.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/global-alpha-basic.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/iframe-local.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/iframe.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/ink-overflow.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/inline-drawable.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/inline-fixed-containment.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/inline-fragments-drawable.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/inline-size-change.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/invalidation-during-onpaint.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-canvas-filter.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-canvas-invalidation.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-canvas-reset.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-canvas-scale.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-drawable-filter.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/nested-drawable.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/non-opaque-element.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/opacity-animation.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/opacity-zero-ancestor.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/percent-sizing.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/privacy/selection-alone-with-decorations-painted.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/privacy/selection-colors-default.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/privacy/selection-painted-overlay-path.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/privacy/target-text-ignored-overlay-path.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/privacy/visited-link/visited-link-decorating-box.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/scale.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/shadow-basic.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/shadow-dom-slot-canvas-child.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/shadow-dom-slotted-moveBefore.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/shadow-dom-slotted.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/shadow-non-opaque-element.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/svg-foreign-object.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/svg-rect.tentative.html`
+  - **C** `html/canvas/element/manual/draw-element-image/top-layer-not-painted-in-canvas.tentative.html`
 - Gap rules in the pieces of a flex container broken between columns (8)
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-008.html`
@@ -742,6 +1048,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-page/page-size-007-print.html`
   - **C** `css/css-page/page-size-008-print.html`
   - **C** `css/css-page/page-size-012-print.html`
+- Real CSS animations of shapes, with their time (1)
+  - **C** `css/css-masking/animations/clip-path-interpolation-shape-arc-direction-agnostic-radius.html`
 - Responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize) (5)
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append-to-doc.html`
   - **C** `css/css-sizing/responsive-iframe/responsive-iframe-meta-dynamic-append.html`
@@ -819,122 +1127,6 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-fonts/variations/variable-gpos-m2b.html`
 - Video (1)
   - **C** `css/css-overflow/overflow-video-hidden.html`
-- Web workers (115)
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.drawImage.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.fillRect.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.pattern.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.drawImage.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.fillRect.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.fillRect.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.drawImage.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.fillRect.w.html`
-  - `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html`
-  - `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.w.html`
-  - `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.w.html`
-  - `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.radial.transform.translated.repeat.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.drop-shadow-globalAlpha.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.w.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.clearRect.full.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.clearRect.partial.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.cross-layer-paths.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.setTransform.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.draw-in-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.reset.plain_layer.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.restore-style.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.several-complex.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.w.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.w.html`
-  - `html/canvas/offscreen/manual/layers/unclosed-layers.w.html`
-  - `html/canvas/offscreen/manual/layers/unclosed-nested-layers.w.html`
-  - `html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.direction.html`
-  - `html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.direction.inherit.html`
-  - `html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.html`
-  - `html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.inherit.html`
-  - `html/canvas/offscreen/path-objects/2d.path.clip.scale.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.after-rasterization.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.drop_shadow.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.global_composite_operation.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.line.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.misc.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.miter_limit.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.render.text.w.html`
-  - `html/canvas/offscreen/reset/2d.reset.state.clip.w.html`
-  - `html/canvas/offscreen/text/2d.text.drawing.style.reset.fontKerning.none2.w.html`
-  - `html/canvas/offscreen/text/2d.text.fontVariantCaps.after.reset.font.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-align.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-baseline.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-font-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-align.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-baseline.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-font-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.w.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html`
 - Word-break: auto-phrase (a Japanese phrase segmenter: a dictionary, the user's decision) (4)
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-001.html`
   - **C** `css/css-text/word-break/auto-phrase/word-break-auto-phrase-intrinsic-001.html`
@@ -945,6 +1137,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 
 ## Needs the user's decision (data, fonts)
 
+- Ahem as a font the system has (1)
+  - `svg/linking/reftests/url-reference-local-textpath.svg`
 - DejaVu's lam-alef is in its liga feature and not rlig, so font-variant-ligatures: none takes it off; a font with it in rlig passes (1)
   - **C** `css/css-fonts/font-variant-ligatures-11.optional.html`
 - Khmer line breaking needs a dictionary (1)
@@ -965,6 +1159,9 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
   - **C** `quirks/class-names-across-iframes.html`
+- Fonts for Chinese and Japanese, which differ by language (2)
+  - `svg/text/reftests/lang-attribute.svg`
+  - `svg/text/reftests/xml-lang-attribute.svg`
 - The shipped fonts have one form of each Han character, so lang changes nothing (2)
   - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
   - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
@@ -978,9 +1175,24 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `html/canvas/tools/templates/reftest_offscreen_grid.html`
   - `html/canvas/tools/templates/reftest_worker.html`
   - `html/canvas/tools/templates/reftest_worker_grid.html`
-- A variant test (?class=), blank without its query (2)
-  - `css/css-inline/text-box-trim/text-box-trim-end-001.html`
-  - `css/css-inline/text-box-trim/text-box-trim-start-001.html`
+- A picture held back by the server while the page is drawn (4)
+  - **C** `css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html`
+  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-multi-layer-while-loading.tentative.html`
+  - **C** `css/css-masking/mask-image/backdrop-filter-mask-image-while-loading.html`
+  - **C** `css/css-masking/mask-image/mask-image-multi-layer-while-loading.tentative.html`
+- A variant test (?class=), blank without its query (12)
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=vlr,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=vlr,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=vrl,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-end-001.html?class=vrl,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=vlr,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=vlr,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=vrl,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-start-001.html?class=vrl,ideographic-ink`
 - An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
@@ -1019,11 +1231,17 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-contain/contain-paint-025.html`
 - A letter's edge under a border, ten pixels (1)
   - **C** `css/css-ruby/ruby-inlinize-blocks-003.html`
+- A level of difference at a marker's edge (1)
+  - `svg/painting/reftests/paint-context-006.svg`
+- A picture's edge at a fraction of a pixel (1)
+  - `svg/embedded/image-fractional-width-vertical-fidelity.svg`
 - A range input drawn from its other end: one level in 6 or 8 antialiased pixels (4)
   - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr-rtl.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-native-sideways-lr.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr-rtl.optional.html`
   - **C** `css/css-writing-modes/forms/range-input-appearance-none-sideways-lr.optional.html`
+- A round clip's edge (1)
+  - **C** `css/css-borders/border-radius-clip-002.htm`
 - A selection's end in inter-character justified text, one column (2)
   - **C** `css/css-pseudo/selection-intercharacter-011.html`
   - **C** `css/css-pseudo/selection-intercharacter-012.html`
@@ -1038,6 +1256,8 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
 - An item centred in its lane a pixel apart (1)
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
+- An item's place by a fraction of a pixel (1)
+  - **C** `css/css-align/self-alignment/block-justify-self.html`
 - Anti-aliased edges, 8 pixels (1)
   - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html`
 - Bidi marker glyphs a fraction apart (2)
@@ -1139,7 +1359,7 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (568)
+- Fails in Chrome and Edge too; not looked into (449)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1302,6 +1522,17 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `css/css-images/tools/template-object-position-test.html`
   - `css/css-inline/initial-letter/initial-letter-float-001-vrl.html`
   - `css/css-inline/text-box-trim/text-box-trim-end-002.html`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=vlr,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=vlr,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=vrl,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-001.html?class=vrl,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-002.html?class=ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-002.html?class=ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-002.html?class=vlr,ideographic`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-002.html?class=vlr,ideographic-ink`
+  - `css/css-inline/text-box-trim/text-box-trim-inline-box-text-decoration-002.html?class=vrl,ideographic`
   - `css/css-inline/text-box-trim/text-box-trim-multicol-014.html`
   - `css/css-lists/counter-list-item-2.html`
   - `css/css-lists/marker-counter.html`
@@ -1359,7 +1590,6 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `css/css-ruby/ruby-text-collapse.html`
   - `css/css-ruby/ruby-whitespace-001.html`
   - `css/css-ruby/ruby-whitespace-002.html`
-  - `css/css-shadow/part/exportparts-layered.html`
   - `css/css-shapes/shape-outside/shape-image/shape-image-024.html`
   - `css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html`
   - `css/css-sizing/max-content-input-001.html`
@@ -1481,175 +1711,14 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `css/mediaqueries/at-custom-media-basic.html`
   - `css/mediaqueries/viewport-script-dynamic.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`
-  - `html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
-  - `html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.html`
   - `html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
-  - `html/canvas/element/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.componentTransfer.discrete.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.componentTransfer.gamma.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.componentTransfer.identity.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.componentTransfer.linear.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.componentTransfer.table.tentative.html`
   - `html/canvas/element/filters/2d.filter.layers.dropShadow.tentative.html`
-  - `html/canvas/element/filters/2d.filter.layers.gaussianBlur.tentative.html`
-  - `html/canvas/element/layers/2d.layer.anisotropic-blur.isotropic.tentative.html`
-  - `html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html`
-  - `html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html`
-  - `html/canvas/element/layers/2d.layer.anisotropic-blur.x-only.tentative.html`
-  - `html/canvas/element/layers/2d.layer.anisotropic-blur.y-only.tentative.html`
-  - `html/canvas/element/layers/2d.layer.clearRect.partial.html`
-  - `html/canvas/element/layers/2d.layer.cross-layer-paths.html`
-  - `html/canvas/element/layers/2d.layer.css-filters.blur-and-shadow.tentative.html`
-  - `html/canvas/element/layers/2d.layer.css-filters.blur.tentative.html`
-  - `html/canvas/element/layers/2d.layer.css-filters.shadow.tentative.html`
-  - `html/canvas/element/layers/2d.layer.ctm.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.ctm.layer-filter.tentative.html`
-  - `html/canvas/element/layers/2d.layer.ctm.resetTransform.html`
-  - `html/canvas/element/layers/2d.layer.ctm.setTransform.html`
-  - `html/canvas/element/layers/2d.layer.ctm.shadow-in-transformed-layer.html`
-  - `html/canvas/element/layers/2d.layer.draw-in-filter.html`
-  - `html/canvas/element/layers/2d.layer.global-states.ctx-filter.no-transform.html`
-  - `html/canvas/element/layers/2d.layer.global-states.ctx-filter.rotation.html`
-  - `html/canvas/element/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.html`
-  - `html/canvas/element/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.html`
-  - `html/canvas/element/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.html`
-  - `html/canvas/element/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.html`
-  - `html/canvas/element/layers/2d.layer.global-states.no-cxt-filter.no-transform.html`
-  - `html/canvas/element/layers/2d.layer.global-states.no-cxt-filter.rotation.html`
-  - `html/canvas/element/layers/2d.layer.globalCompositeOperation.html`
-  - `html/canvas/element/layers/2d.layer.nested-ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.nested-filters.tentative.html`
-  - `html/canvas/element/layers/2d.layer.nested.html`
-  - `html/canvas/element/layers/2d.layer.opaque-canvas.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.opaque-canvas.layer-filter.tentative.html`
-  - `html/canvas/element/layers/2d.layer.reset.filtered_layer.tentative.html`
-  - `html/canvas/element/layers/2d.layer.reset.plain_layer.html`
-  - `html/canvas/element/layers/2d.layer.restore-style.html`
-  - `html/canvas/element/layers/2d.layer.several-complex.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html`
-  - `html/canvas/element/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.html`
-  - `html/canvas/element/manual/drawing-images-to-the-canvas/image-orientation/drawImage-from-blob.tentative.html`
   - `html/canvas/element/manual/filters/svg-filter-lh-rlh.html`
-  - `html/canvas/element/manual/filters/tentative/canvas-filter-object-blur.html`
-  - `html/canvas/element/manual/filters/tentative/canvas-filter-object-component-transfer.html`
-  - `html/canvas/element/manual/filters/tentative/canvas-filter-object-convolve-matrix.html`
-  - `html/canvas/element/manual/filters/tentative/canvas-filter-object-turbulence.html`
-  - `html/canvas/element/manual/imagebitmap/createImageBitmap-svg-resize.html`
   - `html/canvas/element/manual/text/canvas.2d.disconnected.html`
-  - `html/canvas/element/text/2d.text.measure.fillTextCluster-align.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.fillTextCluster-baseline.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.fillTextCluster-font-change.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.strokeTextCluster-align.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.strokeTextCluster-baseline.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.html`
-  - `html/canvas/element/text/2d.text.measure.strokeTextCluster-font-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRun-align.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRun-baseline.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRun-direction-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRun-font-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.strokeGlyphRun-align.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.strokeGlyphRun-baseline.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
-  - `html/canvas/element/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
-  - `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
-  - `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.html`
   - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.html`
+  - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.w.html`
   - `html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.html`
-  - `html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.clearRect.full.html`
-  - `html/canvas/offscreen/layers/2d.layer.clearRect.partial.html`
-  - `html/canvas/offscreen/layers/2d.layer.cross-layer-paths.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.setTransform.html`
-  - `html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.html`
-  - `html/canvas/offscreen/layers/2d.layer.draw-in-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.html`
-  - `html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.html`
-  - `html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.nested.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.html`
-  - `html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.reset.plain_layer.html`
-  - `html/canvas/offscreen/layers/2d.layer.restore-style.html`
-  - `html/canvas/offscreen/layers/2d.layer.several-complex.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html`
-  - `html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-align.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-baseline.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-drawing-styles-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.fillTextCluster-font-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-align.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-baseline.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-drawing-styles-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.measure.strokeTextCluster-font-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
-  - `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
+  - `html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.w.html`
   - `html/rendering/non-replaced-elements/form-controls/align-content.tentative.html`
   - `html/rendering/non-replaced-elements/tables/table-rules-rows-vertical.html`
   - `html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html`
@@ -1686,10 +1755,22 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `svg/coordinate-systems/viewBox-synthesized-in-img-001.tentative.html`
   - `svg/embedded/image-preserveaspectratio-ignores-svg-root-viewbox.html`
   - `svg/linking/reftests/svgview-and-xywh.html`
+  - `svg/painting/marker-005.svg`
+  - `svg/painting/marker-006.svg`
   - `svg/painting/reftests/display-none-mask.html`
-  - `svg/shapes/reftests/ellipse-auto-rx-clip-path.html`
-  - `svg/shapes/reftests/ellipse-auto-rx-css-clip-path.html`
-  - `svg/shapes/reftests/ellipse-auto-rx-percent-clip-path.html`
+  - `svg/path/bearing/absolute.svg`
+  - `svg/path/bearing/relative.svg`
+  - `svg/path/bearing/zero.svg`
+  - `svg/path/distance/path-length-css-overrides-presentation-attribute.tentative.svg`
+  - `svg/path/distance/path-length-css-property.tentative.svg`
+  - `svg/path/distance/path-length-css-zero.tentative.svg`
+  - `svg/path/distance/path-length-css-zoom.tentative.svg`
+  - `svg/pservers/reftests/gradient-inheritance-not-in-rendertree-01.tentative.svg`
+  - `svg/pservers/reftests/pattern-inheritance-not-in-rendertree-01.tentative.svg`
+  - `svg/render/order/z-index.tentative.svg`
+  - `svg/shapes/reftests/pathlength-002.svg`
+  - `svg/shapes/reftests/pathlength-003.svg`
+  - `svg/struct/reftests/currentScale-change-repaint.html`
   - `svg/struct/reftests/use-event-handler-no-loss-of-events.html`
   - `svg/struct/reftests/use-external-html-resource-with-doctype.html`
   - `svg/struct/reftests/use-external-html-resource.html`
@@ -1708,3 +1789,23 @@ Charon passes 25372 of 26833. Of the 1461 it fails, 567 pass in Chrome or Edge (
   - `svg/styling/css-linked-parameters/link-parameters-fragment-identifier.html`
   - `svg/styling/css-linked-parameters/link-parameters-fragment-shared-resource.html`
   - `svg/styling/css-linked-parameters/link-parameters-invalid-typed-value.html`
+  - `svg/styling/render/transform-origin-not-explicit-style-visual.svg`
+  - `svg/text/reftests/first-letter.svg`
+  - `svg/text/reftests/text-complex-001.svg`
+  - `svg/text/reftests/text-complex-002.svg`
+  - `svg/text/reftests/text-inline-size-001.svg`
+  - `svg/text/reftests/text-inline-size-002.svg`
+  - `svg/text/reftests/text-inline-size-003.svg`
+  - `svg/text/reftests/text-inline-size-005.svg`
+  - `svg/text/reftests/text-inline-size-006.svg`
+  - `svg/text/reftests/text-inline-size-007.svg`
+  - `svg/text/reftests/text-inline-size-101.svg`
+  - `svg/text/reftests/text-inline-size-201.svg`
+  - `svg/text/reftests/text-multiline-001.svg`
+  - `svg/text/reftests/text-multiline-002.svg`
+  - `svg/text/reftests/text-multiline-003.svg`
+  - `svg/text/reftests/text-shape-inside-001.svg`
+  - `svg/text/reftests/text-shape-inside-002.svg`
+  - `svg/text/reftests/text-xml-space-001.svg`
+  - `svg/text/reftests/textpath-pathlength-css-display-none.tentative.svg`
+  - `svg/text/reftests/textpath-shape-001.svg`

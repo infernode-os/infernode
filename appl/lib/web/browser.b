@@ -18,6 +18,7 @@ include "web/html.m";
 	html: Html;
 include "web/style.m";
 	style: Style;
+	Styles: import style;
 	Len: import style;
 	Vars: import style;
 include "outlinefont.m";
@@ -3891,10 +3892,15 @@ Realm: adt {
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	scrolling:	int;	# it is being told of a scroll
 	shadow:	string;	# where its name space is made
-	canvases:	chan of ref Canvasreq;	# to the process that has its canvases' bitmaps
+	canvases:	chan of ref Canvasreq;	# to the process that has its canvases' bitmaps (a worker's are its page's)
+	parent:	ref Realm;	# a worker's: the realm that made it
+	top:	ref Realm;	# and the page's (a page's: itself)
+	mail:	chan of ref Event;	# to mailer, once it has a worker or is one
+	done:	chan of int;	# a worker's: it is out of realms
 };
 
 Canvasreq: adt {
+	from:	ref Realm;	# the page's or a worker's of it
 	op:	string;
 	a:	array of real;
 	s:	string;
@@ -3997,13 +4003,170 @@ shadowtag(): string
 	return shadowname;
 }
 
+newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
+{
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil, nil, nil, nil, nil, chan[1] of int);
+	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
+	return r;
+}
+
+# ---- workers ----
+#
+# A page's worker is a realm too: an engine of its own with a name space
+# of the page's origin, a document with nothing in it, and no lock, for
+# it touches nothing of the page.  What it says to the realm that made
+# it, and is told, are Event.Messages, which mailer keeps for a realm
+# until it is free to take them: neither waits for the other.
+
+Maxworkers: con 64;	# a page's
+
+hworker(id: int, op: string, n: int, s: string): int
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return 0;
+	case op {
+	"new" =>
+		# by a process of the browser's, in its name space
+		(nil, a, nil, nil) := hcanvas(id, "worker", array[] of {real id}, s, nil);
+		if(len a > 0)
+			return int a[0];
+		return 0;
+	"post" =>
+		w := r.parent;
+		from := id;
+		if(n != 0) {
+			w = realmbyid(n);
+			if(w != nil && w.parent != r)
+				w = nil;
+			from = 0;
+		}
+		if(w == nil)
+			return 0;
+		lockrealms();
+		ok := w.mail != nil && realmbyid(w.id) == w;
+		if(ok)
+			w.mail <-= ref Event.Message(from, s);	# (mailer takes it at once)
+		unlockrealms();
+		return ok;
+	"end" =>
+		w := realmbyid(n);
+		if(w != nil && w.parent == r)
+			hcanvas(id, "endworker", array[] of {real n}, nil, nil);
+	}
+	return 0;
+}
+
+# a worker for the script at url, which must be of the origin of the realm r
+newworker(r: ref Realm, url: string): int
+{
+	if(!prefix(url, "data:") && page->mayread(r.pg.url, url) == 0)
+		return 0;
+	k := 0;
+	for(l := realms; l != nil; l = tl l)
+		if((hd l).parent != nil && (hd l).top == r.top)
+			k++;
+	if(k >= Maxworkers) {
+		toconsole(r.top.pg, sys->sprint("a page may have %d workers: another was refused", Maxworkers));
+		return 0;
+	}
+	pg := ref *r.top.pg;
+	pg.doc = hparse(r.id, "", 1);
+	pg.url = url;
+	pg.styles = Styles.new();
+	pg.computed = nil;
+	pg.root = nil;
+	pg.pics = nil;
+	pg.sheetlist = nil;
+	pg.state = nil;
+	pg.cqs = nil;
+	pg.fonts = 0;
+	pg.fontkeys = nil;
+	pg.exts = nil;
+	pg.bitmaps = nil;
+	w := newrealm(r.s, r.g, pg);
+	w.canvases = r.canvases;
+	w.parent = r;
+	w.top = r.top;
+	w.mail = chan of ref Event;
+	spawn mailer(w);
+	spawn workerwait(w);
+	lockrealms();
+	if(r.mail == nil) {
+		r.mail = chan of ref Event;
+		spawn mailer(r);
+	}
+	realms = w :: realms;
+	unlockrealms();
+	pidc := chan of int;
+	spawn realmrun(w, pidc);
+	w.pid = <-pidc;
+	return w.id;
+}
+
+mailer(r: ref Realm)
+{
+	mail := r.mail;
+	first, last: list of ref Event;	# in order, and the rest last first
+	for(;;) {
+		if(first == nil) {
+			for(; last != nil; last = tl last)
+				first = hd last :: first;
+		}
+		if(first == nil) {
+			if((e := <-mail) == nil)
+				return;
+			first = e :: nil;
+			continue;
+		}
+		alt {
+		e := <-mail =>
+			if(e == nil)
+				return;
+			last = e :: last;
+		r.events <-= hd first =>
+			first = tl first;
+		}
+	}
+}
+
+endworker(w: ref Realm)
+{
+	alt {
+	w.events <-= ref Event.Quit =>
+		;
+	* =>
+		killgrp(w.pid);
+	}
+	dropealm(w);	# (and workerwait goes on)
+}
+
+# the workers of r's, and theirs
+endworkers(r: ref Realm)
+{
+	for(l := realms; l != nil; l = tl l)
+		if((hd l).parent != nil && ((hd l).parent == r || (hd l).top == r))
+			endworker(hd l);
+}
+
+# what is left of a worker once it has ended, or been: one that ended
+# itself runs in its own name space, and cannot clear up after itself
+workerwait(w: ref Realm)
+{
+	<-w.done;
+	endworkers(w);
+	reap(w);
+	w.pg.close();
+}
+
 startrealm(s: ref Session, g: int, pg: ref Pg)
 {
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil, chan of ref Canvasreq);
-	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
+	r := newrealm(s, g, pg);
+	r.canvases = chan of ref Canvasreq;
+	r.top = r;
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
@@ -4054,7 +4217,8 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas, jsshared, r.shadow);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
+				hworker, r.parent != nil, jsshared, r.shadow);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -4263,8 +4427,16 @@ dropealm(r: ref Realm)
 	for(m := realms; m != nil; m = tl m)
 		if(hd m != r)
 			l = hd m :: l;
+	here := len l != len realms;
 	realms = l;
+	if(here && r.mail != nil)
+		r.mail <-= nil;
 	unlockrealms();
+	if(r.parent != nil) {
+		if(here)
+			r.done <-= 1;
+		return;
+	}
 	alt {
 	r.reqs <-= ref Req.Quit =>
 		;
@@ -4277,7 +4449,7 @@ dropealm(r: ref Realm)
 realmof(s: ref Session): ref Realm
 {
 	for(l := realms; l != nil; l = tl l)
-		if((hd l).s == s)
+		if((hd l).s == s && (hd l).parent == nil)
 			return hd l;
 	return nil;
 }
@@ -4306,6 +4478,7 @@ endrealm(s: ref Session)
 	}
 	spawn reap(r);
 	dropealm(r);
+	endworkers(r);
 }
 
 # A realm that quits leaves what it started: the sleepers of its timers,
@@ -4456,6 +4629,7 @@ realmhelper(r: ref Realm)
 			# ended itself (out of memory) is not endrealm's to reap,
 			# and while one of them lives so does all it made
 			spawn reap(r);
+			endworkers(r);
 			r.canvases <-= nil;
 			return;
 		Changed =>
@@ -4559,6 +4733,8 @@ hlock(id: int)
 	r := realmbyid(id);
 	if(r == nil)
 		raise "fail:realm gone";
+	if(r.parent != nil)
+		return;
 	lock(r.s);
 	r.since = sys->millisec();
 	r.locked = 1;
@@ -4569,6 +4745,8 @@ hunlock(id: int)
 	r := realmbyid(id);
 	if(r == nil)
 		raise "fail:realm gone";
+	if(r.parent != nil)
+		return;
 	# the page is laid out when it is next painted, or asked about
 	# (laidout), not here: a page's scripts change the document in task
 	# after task, and each was a layout of the whole (BBC: 28 in ten
@@ -4781,6 +4959,8 @@ himage(id, n: int): (int, int, int)
 		}
 	d := r.pg.doc;
 	failed := 0;
+	if(d.nodes[n].ns == Dom->SVG && (sh := imgsources(d, n)) != nil && len hd sh > 5 && (hd sh)[0:5] == "data:")
+		return (1, 0, 0);	# (it is where it is)
 	for(sl := imgsources(d, n); sl != nil; sl = tl sl) {
 		u := resolve(d.url, hd sl);
 		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
@@ -4805,6 +4985,14 @@ imgsources(d: ref Doc, n: int): list of string
 	if(nd.kind != Dom->Element)
 		return nil;
 	l: list of string;
+	if(nd.ns == Dom->SVG) {
+		h := d.attr(n, "href");
+		if(!d.hasattr(n, "href"))
+			h = d.attr(n, "xlink:href");
+		if(h != nil)
+			l = h :: l;
+		return l;
+	}
 	if((src := trim(d.attr(n, "src"))) != "")
 		l = src :: l;
 	l = srcsetof(d.attr(n, "srcset"), l);
@@ -4923,7 +5111,7 @@ hcanvas(id: int, op: string, a: array of real, s: string, d: array of byte): (in
 	if(r == nil)
 		return (1, nil, nil, nil);
 	c := chan[1] of (int, array of real, array of string, array of byte);	# (the realm may be gone before it is answered)
-	r.canvases <-= ref Canvasreq(op, a, s, d, c);
+	r.canvases <-= ref Canvasreq(r, op, a, s, d, c);
 	return <-c;
 }
 
@@ -4953,12 +5141,21 @@ canvaser(r: ref Realm)
 
 canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, array of string, array of byte)
 {
-	pg := r.pg;
+	pg := r.pg;		# whose canvases show the bitmaps
+	mine := q.from.pg;	# whose styles, fonts and address
 	a := q.a;
 	none := array[0] of real;
 	node := 0;
 	b: ref Canvas->Bitmap;
 	case q.op {
+	"worker" =>	# (not a canvas's, but asked of the same process: hworker)
+		if((w := realmbyid(int a[0])) == nil)
+			return (1, none, nil, nil);
+		return (1, array[] of {real newworker(w, q.s)}, nil, nil);
+	"endworker" =>
+		if((w := realmbyid(int a[0])) != nil)
+			endworker(w);
+		return (1, none, nil, nil);
 	"new" =>
 		if(len a >= 3 && a[0] < 1e6 && a[1] < 1e6)
 			b = can->new(int a[0], int a[1], int a[2]);
@@ -4971,7 +5168,7 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if(b == nil)
 			return (1, none, nil, nil);
 	* =>
-		if(len a > 0 && a[0] > 0.0 && a[0] < real pg.doc.n)
+		if(len a > 0 && a[0] > 0.0 && a[0] < real mine.doc.n)
 			node = int a[0];
 	}
 	case q.op {
@@ -5017,23 +5214,24 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 			return (0, nil, nil, nil);
 		return (1, none, nil, can->png(b));
 	"pic" =>	# img or svg image node (0: s is an address), w, h an SVG is wanted at, as stored
-		return (1, canvaspic(pg, can, node, int a[1], int a[2], int a[3], q.s), nil, nil);
+		return (1, canvaspic(mine, can, node, int a[1], int a[2], int a[3], q.s), nil, nil);
 	"text" =>	# node, right to left; s: declarations, NUL, the text
 		for(i := 0; i < len q.s && q.s[i] != 0; i++)
 			;
 		if(i == len q.s)
 			break;
-		(m, p) := page->canvastext(pg, node, q.s[0:i], q.s[i+1:], int a[1]);
+		styled(q.from);	# (a font its scripts have added)
+		(m, p) := page->canvastext(mine, node, q.s[0:i], q.s[i+1:], int a[1]);
 		if(m == nil)
 			m = array[11] of {* => 0.0};
 		return (1, m, array[] of {p}, nil);
 	"filter" =>	# node; s: declarations
 		if(changed(q.s, "url(", "") != q.s)
-			styled(r);	# (it may be an element of the page's)
-		(t, defs) := page->canvasfilter(pg, node, q.s);
+			styled(q.from);	# (it may be an element of the page's)
+		(t, defs) := page->canvasfilter(mine, node, q.s);
 		return (1, nil, array[] of {t, defs}, nil);
 	"colour" =>	# node; s: a colour
-		(ok, c) := page->canvascolour(pg, node, q.s);
+		(ok, c) := page->canvascolour(mine, node, q.s);
 		if(ok)
 			return (1, array[] of {real (c >> 24 & 255), real (c >> 16 & 255), real (c >> 8 & 255), real (c & 255)}, nil, nil);
 	}
@@ -5917,7 +6115,7 @@ hconsole(id: int, s: string)
 {
 	r := realmbyid(id);
 	if(r != nil)
-		toconsole(r.pg, s);
+		toconsole(r.top.pg, s);
 }
 
 toconsole(pg: ref Pg, s: string)

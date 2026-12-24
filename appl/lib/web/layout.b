@@ -1006,7 +1006,9 @@ selectedtext(b: ref B, n: int): string
 selectedoption(b: ref B, n: int): int
 {
 	for(s := b.d.nodes[n].parent; s != 0; s = b.d.nodes[s].parent)
-		if(b.d.nodes[s].tag == Dom->Tselect && b.d.nodes[s].ns == Dom->HTML) {
+		if(b.d.nodes[s].tag == Dom->Toption && b.d.nodes[s].ns == Dom->HTML)
+			return 0;	# (not one an option holds: it might be this one)
+		else if(b.d.nodes[s].tag == Dom->Tselect && b.d.nodes[s].ns == Dom->HTML) {
 			if(listrows(b.d, s) > 0)
 				return 0;
 			return chosen(b, s);
@@ -3402,8 +3404,9 @@ firstinflow(p: ref Box): int
 # gathered.
 firstletter(box: ref Box, st, fl: ref St)
 {
-	if(st.ilsize > 0.0 && st.float == Style->Fnone && st.display == Style->Dinline && box.st.fontsize > 0.0)
-		{
+	il := 0;
+	if(st.ilsize > 0.0 && st.float == Style->Fnone && st.display == Style->Dinline && box.st.fontsize > 0.0) {
+		il = real st.ilsink <= st.ilsize;
 		if(fl != nil && st.color == box.st.color) {
 			st = ref *st;
 			st.color = fl.color;	# in the first line, it inherits from that (initial-letter-with-first-line)
@@ -3454,7 +3457,14 @@ firstletter(box: ref Box, st, fl: ref St)
 	if(j >= n || isspacesep(s[j]))
 		return;	# punctuation alone, or a space where the letter would be: no first letter
 	j = letterend(s, j);
-	flsplit(p, i, a, j, flst(st, box.st, t.st));
+	st = flst(st, box.st, t.st);
+	if(il && box.st.wmode == Style->WMhtb && (fc := face(st)) != nil && fonts->inks(fc, s[a:j], -1.0e6, -0.5, 0, 1) == nil) {
+		# nothing of it below the baseline: lines there go under it
+		# (initial-letter-sunk-initial?class=no-descent)
+		st = ref *st;
+		st.mb = lenplus(st.mb, -fc.descent);
+	}
+	flsplit(p, i, a, j, st);
 }
 
 # the end of the first letter at s[j], with the punctuation after it:
@@ -5877,15 +5887,7 @@ lay(root: ref Box, width, height: int)
 		for(; vp != nil; vp = tl vp) {
 			a := hd vp;
 			ancmine = tl vp;
-			if(a.icb != nil && a.area == nil)
-				a.area = inlinearea(root, a.icb);
-			if(a.icb != nil && a.area == nil && !underclamp(a.icb))
-				a.area = emptyicb(a, root);
-			if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil) {
-				a.area = flexarea(root, a.sparent);
-				if(a.flexsp == 3 && a.garea != nil)
-					a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
-			}
+			absarea(a, root);
 			vw := width;
 			if(pagehs != nil && a.box.st.position == Style->Pfixed)
 				vw = pagefirst;
@@ -6489,8 +6491,10 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 		pl: list of ref Abs;
 		for(; l.pending != nil; l.pending = tl l.pending)
 			pl = hd l.pending :: pl;
-		for(; pl != nil; pl = tl pl)
+		for(; pl != nil; pl = tl pl) {
+			absarea(hd pl, in);
 			layabs(l, hd pl, in, outframe(in, (hd pl).cb, pr));
+		}
 	}
 	if(bs >= 0 && (in.kind != Ktable || bs > in.h))
 		in.h = bs;	# stretched across (a grid's or flex line's); a table not below its columns
@@ -19776,6 +19780,21 @@ inlinearea(cb, p: ref Box): ref Rect
 	return ref r;
 }
 
+# where a is held, when that is no block: a positioned inline box, or a
+# flex container's static position rectangle, in b's coordinates
+absarea(a: ref Abs, b: ref Box)
+{
+	if(a.icb != nil && a.area == nil)
+		a.area = inlinearea(b, a.icb);
+	if(a.icb != nil && a.area == nil && !underclamp(a.icb))
+		a.area = emptyicb(a, b);
+	if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil) {
+		a.area = flexarea(b, a.sparent);
+		if(a.flexsp == 3 && a.garea != nil)
+			a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
+	}
+}
+
 # A positioned inline box with no fragment (nothing in flow in it):
 # an empty rectangle where it is, which is where the box would have
 # been (nested-inline-abspos-child)
@@ -20104,15 +20123,7 @@ positioned1(l: ref L, b: ref Box): int
 	for(; mine != nil; mine = tl mine) {
 		a := hd mine;
 		ancmine = tl mine;
-		if(a.icb != nil && a.area == nil)
-			a.area = inlinearea(b, a.icb);
-		if(a.icb != nil && a.area == nil && !underclamp(a.icb))
-			a.area = emptyicb(a, b);
-		if(a.flexsp >= 1 && a.flexsp <= 3 && a.area == nil) {
-			a.area = flexarea(b, a.sparent);
-			if(a.flexsp == 3 && a.garea != nil)
-				a.area = ref (*a.garea).addpt(a.area.min.sub((a.sparent.bl + a.sparent.pl, a.sparent.bt + a.sparent.pt)));
-		}
+		absarea(a, b);
 		ar := pr;
 		if(b.shell != nil && a.icb == nil && !holdsabs(b.shell, a.box) && (rootshell == nil || rootshell.orth != b)) {
 			# a vertical flow holds it only while it is laid out
@@ -27705,7 +27716,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 		Ispace =>
 			if(!ln.content && it.text == " " && collapsible(it.box.st))
 				continue;
-			w := tabw(ln, it);
+			w := tabw(f, ln, it);
 			if(it.box.st.whitespace == Style->Wbreakspaces && !it.nowrap && ln.content && ln.x + w > cutavail(ln) + 0.5) {
 				# break-spaces: a space never hangs, and the opportunity
 				# is after it, so one that does not fit wraps, taking the
@@ -27746,7 +27757,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 						ln.x += real word.w;
 						ln.content = 1;
 					}
-					w = tabw(ln, it);
+					w = tabw(f, ln, it);
 				}
 			}
 			if(hangsep(it.text) && hangable(it.box.st) && !it.nowrap && ln.content && ln.x + w > cutavail(ln) + 0.5 && afterspace(ln) && wordafter(tl il)) {
@@ -27757,7 +27768,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
-				w = tabw(ln, it);
+				w = tabw(f, ln, it);
 			}
 			if(it.box.st.whitespace == Style->Wpre && it.text == "\t" && ln.content && ln.x + w > cutavail(ln) + 0.5 && spacebefore(ln, it)) {
 				# a preserved tab neither hangs nor wraps in pre text,
@@ -27766,7 +27777,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				lines = endline(f, ln, x0, first, 0) :: lines;
 				first = 0;
 				ln = newline(f, ln, opened);
-				w = tabw(ln, it);
+				w = tabw(f, ln, it);
 			}
 			if(it.text == "" && ln.content && !it.nowrap && (ln.x > cutavail(ln) + 0.5 || ln.x + zwahead(tl il) > cutavail(ln) + 0.5)) {
 				# a zero width space after preserved spaces that
@@ -30106,8 +30117,10 @@ removefrag(l: list of ref Frag, f: ref Frag): list of ref Frag
 # a space's width on the line: a tab's is to the next tab stop, a
 # multiple of the tab size from the content edge (CSS Text 3 §4.1); a
 # tab at a stop is a whole one
-tabw(ln: ref Ln, it: ref Item): real
+tabw(f: ref Ifc, ln: ref Ln, it: ref Item): real
 {
+	if(f.b.st.dirrtl)	# from its right edge, floats and all (tab-stop-with-float-001)
+		return tabwat(tabx0 + ln.x - real ln.left + real (f.cw - ln.avail), it);
 	return tabwat(tabx0 + ln.x, it);
 }
 
@@ -30708,6 +30721,13 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				}
 				if(k.st.tbtrim & 2)
 					f.h -= tu;
+				if(turned) {
+					# its baseline is kept from its top when it is
+					# turned over: what it loses then is this end's
+					f.base = f.y + k.pt + k.bt + ir(fa);
+					if(k.st.tbtrim & 2)
+						f.base -= tu;
+				}
 			}
 		}
 	}
@@ -33896,7 +33916,7 @@ clippedcontent(dst: ref Image, b: ref Box, r, inner, clip: Rect, canvasbg: ref B
 # its padding box's (Backgrounds 3 §5.3), or overflow-clip-margin's edge
 roundpath(b: ref Box, r: Rect): ref Path
 {
-	q := innerradii(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb);
+	q := innerin(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb, r.dx(), r.dy());
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
 	st := b.st;
 	if(st.overflowx == Style->Oclip && st.overflowy == Style->Oclip && (st.clipmargin > 0 || st.clipbox != Style->CBpadding)) {
@@ -37334,7 +37354,7 @@ paintshadows(dst: ref Image, b: ref Box, r: Rect)
 			m := blurred(mr, sr, fitradii(spreadradii(q, d, d, d, d, r), sr.dx(), sr.dy()), s.blur);
 			if(m == nil)
 				continue;
-			m.fillpath(rrectv(r, q), 1, display.black, (0, 0));
+			shadowhole(m, b, r, q);
 			dst.draw(mr, colorimg(s.color), m, mr.min);
 		}
 	}
@@ -37830,7 +37850,7 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 	pr := Rect((r.min.x + b.bl, r.min.y + b.bt), (r.max.x - b.br, r.max.y - b.bb));
 	if(!rectok(pr))
 		return;
-	q := innerradii(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb);
+	q := innerin(fitradii(radii(b), r.dx(), r.dy()), b.bl, b.bt, b.br, b.bb, r.dx(), r.dy());
 	for(i := len st.shadows - 1; i >= 0; i--) {
 		s := shcol(st.shadows[i], st);
 		if(!s.inset || !visible(s.color))
@@ -37854,7 +37874,7 @@ paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)
 				if(sp < 0)
 					hq = spreadradii(q, -sp, -sp, -sp, -sp, pr);
 				else
-					hq = innerradii(q, sp, sp, sp, sp);
+					hq = innerin(q, sp, sp, sp, sp, pr.dx(), pr.dy());
 				hole := blurred(mr, hr, fitradii(hq, hr.dx(), hr.dy()), s.blur);
 				if(hole != nil)
 					m.draw(mr, display.black, hole, mr.min);
@@ -37879,7 +37899,7 @@ insetfill(dst: ref Image, pr, hr: Rect, q: array of real, sp, c: int)
 		if(sp < 0)
 			q = spreadradii(q, -sp, -sp, -sp, -sp, pr);
 		else
-			q = innerradii(q, sp, sp, sp, sp);
+			q = innerin(q, sp, sp, sp, sp, pr.dx(), pr.dy());
 		m.fillpath(rrectv(hr, q), 1, display.black, (0, 0));
 	}
 	dst.draw(mr, colorimg(c), m, mr.min);
@@ -37977,7 +37997,7 @@ borderareamask(m: ref Image, b: ref Box, r: Rect, left, right: int)
 	if(!right)
 		br = 0;
 	pr := Rect((r.min.x + bl, r.min.y + b.bt), (r.max.x - br, r.max.y - b.bb));
-	m.fillpath(rrectv(pr, innerradii(q, bl, b.bt, br, b.bb)), 1, display.black, (0, 0));
+	m.fillpath(rrectv(pr, innerin(q, bl, b.bt, br, b.bb, r.dx(), r.dy())), 1, display.black, (0, 0));
 }
 
 areastyle(sty: int): int
@@ -38034,7 +38054,7 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 					if(one == nil || !rectok(in))
 						continue;
 					paintbg(one, b, r, st.bg[i]);
-					roundeddraw(layer, lr, one, lr.min, rrectv(in, innerradii(q, in.min.x - r.min.x, in.min.y - r.min.y, r.max.x - in.max.x, r.max.y - in.max.y)));
+					roundeddraw(layer, lr, one, lr.min, rrectv(in, innerin(q, in.min.x - r.min.x, in.min.y - r.min.y, r.max.x - in.max.x, r.max.y - in.max.y, r.dx(), r.dy())));
 				}
 			if(obscured(b) && !isround(innerradii(q, b.bl, b.bt, b.br, b.bb))) {
 				# an opaque border of one colour covers the background's
@@ -38396,8 +38416,22 @@ shadowfill(dst: ref Image, b: ref Box, sr, r: Rect, c: int)
 	# smaller than the spread by less (Backgrounds 3 §7.2; css-box-shadow-001)
 	d := (sr.dx() - r.dx()) / 2;
 	m.fillpath(rrectv(sr, spreadradii(q, d, d, d, d, r)), 1, display.white, (0, 0));
-	m.fillpath(rrectv(r, q), 1, display.black, (0, 0));
+	shadowhole(m, b, r, q);
 	dst.draw(mr, colorimg(c), m, mr.min);
+}
+
+# the box out of the mask of its shadow: a pixel in from its edge where
+# an opaque background covers that, whose antialiased edge would show
+# what is behind both (box-shadow-radius-generated)
+shadowhole(m: ref Image, b: ref Box, r: Rect, q: array of real)
+{
+	if(len q == 8 && isround(q) && bgclip(b.st) == Style->BOXborder && (bcolor(b.st, b.st.bgcolor) & 255) == 255) {
+		q = movedradii(fitradii(q, r.dx(), r.dy()), -1);
+		r = r.inset(1);
+		if(!rectok(r))
+			return;
+	}
+	m.fillpath(rrectv(r, q), 1, display.black, (0, 0));
 }
 
 # radii of the box r grown out by dl, dt, dr, db: one smaller than that
@@ -38443,6 +38477,25 @@ spreadradii(q: array of real, dl, dt, dr, db: int, r: Rect): array of real
 }
 
 # radii inside sides of those widths, each axis its own (Backgrounds 3 §5.2)
+# the radii in from those, q, of a box w by h.  A corner whose curve
+# comes to where a square one beside it was, within the inset, runs past
+# the inner box: its curve is cut there, not made smaller to fit
+# (render-corner-shape's border-top-left-radius: 100%)
+innerin(q: array of real, l, t, r, b, w, h: int): array of real
+{
+	o := innerradii(q, l, t, r, b);
+	if(len o != 8)
+		return o;
+	(iw, ih) := (real (w - l - r) + 0.5, real (h - t - b) + 0.5);
+	if(iw <= 1.0 || ih <= 1.0 || o[0] + o[1] <= iw && o[3] + o[2] <= iw && o[4] + o[7] <= ih && o[5] + o[6] <= ih)
+		return o;
+	s := array[Nshaped] of {* => 0.0};
+	s[0:] = q;
+	for(i := 0; i < 4; i++)
+		s[8+i] = 1.0;	# (round)
+	return innerradii(s, l, t, r, b);
+}
+
 innerradii(q: array of real, l, t, r, b: int): array of real
 {
 	d := array[] of {l, r, r, l, t, t, b, b};
@@ -38631,6 +38684,25 @@ shapedpoly(r: Rect, q: array of real): array of real
 			continue;
 		(cuts[c], cuts[(c+1)%4]) = (a, b);
 	}
+	# one that runs past the corner beside it has taken that corner
+	for(c = 0; c < 4; c++) {
+		p := cuts[c];
+		m := len p;
+		if(m <= 2)
+			continue;
+		(sx, sy, ex, ey) := (p[0], p[1], p[m-2], p[m-1]);
+		(pre, post) := (0, 0);
+		case c {
+		0 =>	(pre, post) = (sy > y1, ex > x1);
+		1 =>	(pre, post) = (sx < x0, ey > y1);
+		2 =>	(pre, post) = (sy < y0, ex < x0);
+		3 =>	(pre, post) = (sx > x1, ey < y0);
+		}
+		if(pre)
+			cuts[(c+3)%4] = array[0] of real;
+		if(post)
+			cuts[(c+1)%4] = array[0] of real;
+	}
 	for(c = 0; c < 4; c++) {
 		l = cuts[c] :: l;
 		n += len cuts[c];
@@ -38640,6 +38712,11 @@ shapedpoly(r: Rect, q: array of real): array of real
 		n -= len hd l;
 		o[n:] = hd l;
 	}
+	# only what is in the rectangle
+	o = cutpoly(o, 1.0, 0.0, x0);
+	o = cutpoly(o, -1.0, 0.0, -x1);
+	o = cutpoly(o, 0.0, 1.0, y0);
+	o = cutpoly(o, 0.0, -1.0, -y1);
 	area := 0.0;
 	for(i := 0; i < len o; i += 2) {
 		j := (i + 2) % len o;
@@ -38647,11 +38724,6 @@ shapedpoly(r: Rect, q: array of real): array of real
 	}
 	if(area <= 0.0)
 		return array[0] of real;	# the corners have taken all of it
-	# only what is in the rectangle
-	o = cutpoly(o, 1.0, 0.0, x0);
-	o = cutpoly(o, -1.0, 0.0, -x1);
-	o = cutpoly(o, 0.0, 1.0, y0);
-	o = cutpoly(o, 0.0, -1.0, -y1);
 	return o;
 }
 
@@ -39189,7 +39261,7 @@ fillboxin(dst: ref Image, b: ref Box, r, bb: Rect, c: int)
 		return;
 	}
 	# overlapping radii are scaled on the border box first
-	q := innerradii(fitradii(radii(b), bb.dx(), bb.dy()), r.min.x - bb.min.x, r.min.y - bb.min.y, bb.max.x - r.max.x, bb.max.y - r.max.y);
+	q := innerin(fitradii(radii(b), bb.dx(), bb.dy()), r.min.x - bb.min.x, r.min.y - bb.min.y, bb.max.x - r.max.x, bb.max.y - r.max.y, bb.dx(), bb.dy());
 	(x, y) := (q[0:4], q[4:8]);
 	(iw, ih) := (real r.dx() + 0.5, real r.dy() + 0.5);
 	if(len q == 8 && (x[0] + x[1] > iw || x[3] + x[2] > iw || y[0] + y[3] > ih || y[1] + y[2] > ih)) {
@@ -39204,6 +39276,12 @@ fillboxin(dst: ref Image, b: ref Box, r, bb: Rect, c: int)
 rrectv(r: Rect, q: array of real): ref Path
 {
 	return addrrectv(Path.new(), r, q);
+}
+
+# v where a path may have a point, with room for a curve past it
+pathcoord(v: int): real
+{
+	return real max(-900000, min(900000, v));
 }
 
 addrrectv(p: ref Path, r: Rect, q: array of real): ref Path
@@ -39239,10 +39317,10 @@ addrrectv(p: ref Path, r: Rect, q: array of real): ref Path
 		return p;
 	}
 	(x, y) := (q[0:4], q[4:]);
-	x0 := real r.min.x;
-	y0 := real r.min.y;
-	x1 := real r.max.x;
-	y1 := real r.max.y;
+	x0 := pathcoord(r.min.x);
+	y0 := pathcoord(r.min.y);
+	x1 := pathcoord(r.max.x);
+	y1 := pathcoord(r.max.y);
 	p.moveto(x0 + x[0], y0);
 	p.lineto(x1 - x[1], y0);
 	if(x[1] > 0.0 && y[1] > 0.0)
@@ -39342,12 +39420,12 @@ paintborders(dst: ref Image, b: ref Box, r: Rect)
 			if(m == nil)
 				return;
 			m.fillpath(p, 1, display.white, (0, 0));
-			m.fillpath(rrectv(irect, innerradii(q, b.bl, b.bt, b.br, b.bb)), 1, display.black, (0, 0));
+			m.fillpath(rrectv(irect, innerin(q, b.bl, b.bt, b.br, b.bb, r.dx(), r.dy())), 1, display.black, (0, 0));
 			dst.draw(mr, colorimg(c), m, mr.min);
 			return;
 		}
 		if(rectok(irect))
-			addrrectv(p, irect, innerradii(q, b.bl, b.bt, b.br, b.bb));
+			addrrectv(p, irect, innerin(q, b.bl, b.bt, b.br, b.bb, r.dx(), r.dy()));
 		if(visible(c))
 			dst.fillpath(p, 1, colorimg(c), (0, 0));
 		return;
@@ -39376,7 +39454,7 @@ roundedsides(dst: ref Image, b: ref Box, r: Rect)
 		return;
 	}
 	m.fillpath(rrectv(r, q), 1, display.white, (0, 0));
-	iq := innerradii(q, b.bl, b.bt, b.br, b.bb);
+	iq := innerin(q, b.bl, b.bt, b.br, b.bb, r.dx(), r.dy());
 	if(rectok(pr))
 		m.fillpath(rrectv(pr, iq), 1, display.black, (0, 0));
 	if(st.bst == Style->Bdouble && st.bsr == Style->Bdouble && st.bsb == Style->Bdouble && st.bsl == Style->Bdouble) {
@@ -42794,7 +42872,7 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		if(hasradius(b) && !seen) {
 			# clipped to the content box's curve: the corners' radii
 			# less the border and padding (Backgrounds 3 §5.3)
-			path := rrectv(cr, innerradii(fitradii(radii(b), b.w, b.h), b.bl + b.pl, b.bt + b.pt, b.br + b.pr, b.bb + b.pb));
+			path := rrectv(cr, innerin(fitradii(radii(b), b.w, b.h), b.bl + b.pl, b.bt + b.pt, b.br + b.pr, b.bb + b.pb, b.w, b.h));
 			roundeddraw(dst, vis, img, sp, path);
 		} else
 			dst.draw(vis, img, nil, sp);
@@ -42923,6 +43001,8 @@ svgext(b: ref Box): (int, int)
 	nd := curdoc.nodes[b.node];
 	if(nd == nil || nd.ns != Dom->SVG || nd.name != "svg")
 		return (0, 0);
+	if(nd.parent <= 0 || curdoc.nodes[nd.parent].kind != Dom->Element)
+		return (0, 0);	# the root of a document: clipped, whatever its overflow (pathlength-circle)
 	for(a := nd.attrs; a != nil; a = tl a)
 		case (hd a).t0 {
 		"preserveAspectRatio" =>

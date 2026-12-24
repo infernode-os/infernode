@@ -3763,7 +3763,9 @@ addentry(idx: ref Index, e: ref Entry)
 	for(i = 0; i < len last; i++) {
 		x := last[i];
 		k: string;
-		if(x.kind == Css->Sattr)
+		if(x.kind == Css->Sattr && x.a != 0)
+			;	# (its name here has a prefix)
+		else if(x.kind == Css->Sattr)
 			k = lower(x.name);
 		else if(x.kind == Css->Spseudo && x.name == "root")
 			k = ":root";
@@ -4494,7 +4496,10 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 		case x.kind {
 		Css->Stype =>
 			if(d.xml) {
-				if(x.val != nil && nd.name != x.val || x.val == nil && nd.name != x.name)
+				nm := nd.name;
+				if(nd.ns < 0 || nd.ns >= 16)	# (with its prefix, as written)
+					nm = localpart(nm);
+				if(x.val != nil && nm != x.val || x.val == nil && nm != x.name)
 					return 0;
 			} else if(nd.ns == Dom->HTML) {
 				if(nd.name != x.name)
@@ -4510,6 +4515,11 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 			if(!hasclassx(m, n, x))
 				return 0;
 		Css->Sattr =>
+			if(x.a != 0) {
+				if(!matchnsattr(d, n, x))
+					return 0;
+				break;
+			}
 			# not d.attr() != nil: an empty value is nil in Limbo
 			if(!d.hasattr(n, x.name) || !matchattr(d.attr(n, x.name), x, !d.xml && htmlcaseless(x.name)))
 				return 0;
@@ -4519,6 +4529,43 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 		}
 	}
 	return 1;
+}
+
+localpart(nm: string): string
+{
+	for(i := 0; i < len nm; i++)
+		if(nm[i] == ':')
+			return nm[i+1:];
+	return nm;
+}
+
+# [ns|name] and [*|name]: an attribute with a prefix is in the namespace
+# that n, or an ancestor, declares it for
+matchnsattr(d: ref Doc, n: int, x: ref Simple): int
+{
+	if(x.a == 1 && d.hasattr(n, x.name) && matchattr(d.attr(n, x.name), x, !d.xml && htmlcaseless(x.name)))
+		return 1;
+	for(a := d.nodes[n].attrs; a != nil; a = tl a) {
+		(an, av) := hd a;
+		k := len an - len x.name - 1;
+		if(k <= 0 || an[k] != ':' || an[k+1:] != x.name || an[0:k] == "xmlns")
+			continue;
+		if((x.a == 1 || css->nsof(prefixns(d, n, an[0:k])) == x.a - Css->Attrns) && matchattr(av, x, 0))
+			return 1;
+	}
+	return 0;
+}
+
+prefixns(d: ref Doc, n: int, p: string): string
+{
+	for(; n > 0; n = d.nodes[n].parent)
+		if(d.hasattr(n, "xmlns:" + p))
+			return d.attr(n, "xmlns:" + p);
+	case p {
+	"xml" =>	return "http://www.w3.org/XML/1998/namespace";
+	"xlink" =>	return "http://www.w3.org/1999/xlink";
+	}
+	return nil;
 }
 
 # HTML attributes whose values are compared case-insensitively in
@@ -8337,6 +8384,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			"\u0000animat" or "\u0000animation" or "\u0000keyframes" =>
 				return nil;	# (its script's animations are its own)
 			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or "text-overflow" or "visibility" or "display" or	# (svgfontattrs)
+			"writing-mode" or "direction" or "unicode-bidi" or
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
@@ -8808,11 +8856,20 @@ msort(a, t: array of ref Md)
 
 attrlength(v: string, st, root: ref St, env: ref Env): (int, real)
 {
+	(ok, l, pct) := attrcalc(v, st, root, env);
+	if(!ok || pct != 0.0)
+		return (0, 0.0);
+	return (1, l);
+}
+
+# the same, of what may have a percentage in it: pixels, and that
+attrcalc(v: string, st, root: ref St, env: ref Env): (int, real, real)
+{
 	t := nows(css->tokenize(v));
 	if(len t != 1 || t[0].kind == Kpercent)
-		return (0, 0.0);
+		return (0, 0.0, 0.0);
 	if(t[0].kind == Knumber)
-		return (1, t[0].n);
+		return (1, t[0].n, 0.0);
 	setdpr(env);
 	e := ref *env;
 	e.dpr *= st.zoom;
@@ -8823,9 +8880,9 @@ attrlength(v: string, st, root: ref St, env: ref Env): (int, real)
 	if(root != nil && root.zoom != st.zoom)
 		ctx.root = rezoom(root, st.zoom / root.zoom);
 	(ok, l) := length(t, ctx);
-	if(!ok || l.kind != Lpx || l.pct != 0.0)
-		return (0, 0.0);
-	return (1, l.px / e.dpr);
+	if(!ok || l.kind != Lpx)
+		return (0, 0.0, 0.0);
+	return (1, l.px / e.dpr, l.pct);
 }
 
 # zoom (Viewport 1 §3): the element is styled as on a screen of that
@@ -10532,7 +10589,7 @@ numend(v: string, i: int): int
 }
 
 # SVG's presentation attributes for fonts (SVG 2 §6.6); a number is px
-svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration", "text-overflow", "visibility", "display"};
+svgfontattrs := array[] of {"font-size", "letter-spacing", "font-family", "font-weight", "font-style", "font-variant", "font-stretch", "text-decoration", "text-overflow", "visibility", "display", "writing-mode", "direction", "unicode-bidi"};
 
 semicolon(t: array of ref Tok): int
 {
@@ -17267,7 +17324,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.perspy = oy;
 	"stroke-width" or "stroke-linecap" or "stroke-linejoin" or "stroke-miterlimit" or "stroke-dasharray" or "stroke-dashoffset" or
 	"stroke-opacity" or "fill-opacity" or "fill-rule" or "clip-rule" or "stop-color" or "stop-opacity" or "text-anchor" or
-	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "mask-type" or "vector-effect" or
+	"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" or "d" or "mask-type" or "vector-effect" or
 	"flood-color" or "lighting-color" or "flood-opacity" or "color-interpolation-filters" or "paint-order" =>
 		# for inline svg, as readsvg reads it
 		x := nows(v);
@@ -17275,6 +17332,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			return 0;
 		pv := "";
 		case nm {
+		"d" =>
+			if(len x != 1)
+				return 0;
+			if(id == "none")
+				pv = " ";	# (a path of nothing)
+			else if(x[0].kind == Kfunction && lower(x[0].s) == "path" && len (k := nows(x[0].kids)) == 1 && k[0].kind == Kstring)
+				pv = k[0].s + " ";
+			else
+				return 0;
 		"stop-color" =>
 			(ok, c) := color(v);
 			if(!ok)

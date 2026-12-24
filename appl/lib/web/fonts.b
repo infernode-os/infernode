@@ -446,7 +446,8 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 		i += 1;
 	if(italic)
 		i += 2;
-	h := (i*131 + int (size*4.0)) % Nfaces;
+	h := (i*131 + int (size*4.0)) & 16r7FFFFFFF;
+	h %= Nfaces;
 	for(cl := cache[h]; cl != nil; cl = tl cl) {
 		c := hd cl;
 		if(c.size == size && c.parts == nil && c.outline == loaded[i])

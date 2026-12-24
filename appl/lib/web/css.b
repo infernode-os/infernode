@@ -1710,14 +1710,26 @@ attrsel(v: array of ref Tok): ref Simple
 	if(len v == 0)
 		return nil;
 	i := 0;
+	ns := 0;	# (none; 1 any; Attrns + a namespace)
 	if(len v > 2 && v[1].kind == Kdelim && v[1].s == "|" && (v[0].kind == Kident || v[0].kind == Kdelim) &&
-	   !(v[2].kind == Kdelim && v[2].s == "="))
-		i = 2;	# namespace prefix ignored
-	else if(v[0].kind == Kdelim && v[0].s == "|")
+	   !(v[2].kind == Kdelim && v[2].s == "=")) {
+		i = 2;
+		if(v[0].kind == Kdelim) {
+			if(v[0].s != "*")
+				return nil;
+			ns = 1;
+		} else {
+			k := nsprefix(v[0].s);
+			if(k == NSbad)
+				return nil;
+			if(k != NSnone)
+				ns = Attrns + k;
+		}
+	} else if(v[0].kind == Kdelim && v[0].s == "|")
 		i = 1;
 	if(v[i].kind != Kident)
 		return nil;
-	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, 0, 0, nil);
+	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, ns, 0, nil);
 	i++;
 	while(i < len v && v[i].kind == Kws)
 		i++;
@@ -1892,7 +1904,6 @@ deepamp(v: array of ref Tok): int
 NSany: con -2;
 NSnone: con -1;
 NSbad: con -3;		# a prefix not declared: the selector is invalid
-NSother: con 99;	# a namespace no element here is in
 defns := NSany;
 nsprefixes: list of (string, int);
 nsdepth := 0;		# within :is(), :where(), :not()
@@ -1906,7 +1917,10 @@ nsof(u: string): int
 	"http://www.w3.org/1998/Math/MathML" =>	return 2;	# Dom->MathML
 	"" =>	return NSnone;
 	}
-	return NSother;
+	h := 0;		# (as html.b's otherns)
+	for(i := 0; i < len u; i++)
+		h = (h * 31 + u[i]) & 16r3ffffff;
+	return 16 + h;
 }
 
 nsprefix(p: string): int

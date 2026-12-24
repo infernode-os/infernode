@@ -152,6 +152,7 @@ Page: module
 	# canvas: its pixels, all of them (an SVG's drawn at w by h, if they
 	# are not 0); as stored, where its EXIF orientation turned it; whether
 	# p's scripts may read them; and its natural size
+	mayread:	fn(from, final: string): int;	# whether the scripts of a page at from may read what came from final
 	picpixels:	fn(p: ref Pg, n: int, u: string, w, h: int): (ref Draw->Image, ref Draw->Image, int, int, int);
 	# a canvas's text, filters and colours, as element n (0: none) has
 	# them under the declarations given (font: ..., filter: ...):

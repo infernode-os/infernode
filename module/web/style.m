@@ -716,6 +716,7 @@ Style: module
 	# a length (or number) as an attribute of an element st styles has
 	# it, in its own px; 0 for a percentage or what is none
 	attrlength:	fn(v: string, st, root: ref St, env: ref Env): (int, real);
+	attrcalc:	fn(v: string, st, root: ref St, env: ref Env): (int, real, real);
 	absurl:	fn(v: array of ref Css->Tok, base: string): array of ref Css->Tok;	# a value with its URLs whole
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
 	anon:	fn(parent: ref St, display: int): ref St;	# an anonymous box's style

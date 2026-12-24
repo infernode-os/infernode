@@ -366,7 +366,9 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
-	} else if(prefix(lower(ctype), "image/")) {
+	} else if(prefix(lower(ctype), "image/svg+xml"))
+		p.doc = html->parsexml(data, charset, url);	# a document, with its styles, links and scripts
+	else if(prefix(lower(ctype), "image/")) {
 		p.doc = html->parsestring("<body style='margin:0'><img src=\"" + url + "\">", url);
 	} else if(isxml(ctype))
 		p.doc = html->parsexml(data, charset, url);
@@ -3530,6 +3532,9 @@ drawingurls(p: ref Pg, i: int): list of string
 		urls = h :: urls;
 	if(i > 0 && i < p.doc.n && p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG && p.doc.nodes[i].name == "use" && (h = imagehref(p.doc, i)) != nil && useable(p.doc, h))
 		urls = h :: urls;
+	if(i > 0 && i < p.doc.n && p.doc.nodes[i] != nil && p.doc.nodes[i].ns == Dom->SVG && p.doc.nodes[i].kind == Dom->Element)
+		for(pd := paintdocs(p.doc, st, i); pd != nil; pd = tl pd)
+			urls = hd pd :: urls;
 	return urls;
 }
 
@@ -3709,6 +3714,23 @@ rawok(from, u: string): int
 }
 
 # the picture an SVG image or feImage, node n, names, as a data: URL
+# an SVG image's data: address that names a view of it, as that view of
+# it whole; nil if it is no such
+viewdata(u: string): string
+{
+	if(!prefix(u, "data:image/svg+xml"))
+		return nil;
+	for(i := len u - 1; i >= 0 && u[i] != '#'; i--)
+		if(u[i] == '>' || u[i] == '"')
+			return nil;
+	if(i < 0)
+		return nil;
+	(b, nil, nil) := dataurl(u[0:i]);
+	if(b == nil)
+		return nil;
+	return "data:image/svg+xml;base64," + base64->enc(svgfragment(b, unpct(u[i+1:])));
+}
+
 hrefdata(d: ref Doc, n, raw: int): string
 {
 	pic := picof(curpg, imagehref(d, n));
@@ -4042,7 +4064,7 @@ extmask(p: ref Pg, u, name: string): (string, string)
 			if(s[t] != '<' || e >= k || s[t+1:e] != name || k > 0 && s[k-1] != ' ' && s[k-1] != '\n' && s[k-1] != '\t')
 				continue;
 			x := extid(at, id);
-			return (x, "<defs>" + s[0:k] + "id=\"" + x + "\"" + s[k+len a:] + "</defs>");
+			return (x, "<defs data-own=\"1\">" + s[0:k] + "id=\"" + x + "\"" + s[k+len a:] + "</defs>");
 		}
 	}
 	return (nil, nil);
@@ -4213,7 +4235,7 @@ carrysvgs(p: ref Pg, imgs: array of ref Image, b: ref Box)
 
 svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Style->St): string
 {
-	s := "<svg xmlns=\"http://www.w3.org/2000/svg\"";
+	s := "<svg xmlns=\"http://www.w3.org/2000/svg\" data-page=\"1\"";
 	s += sys->sprint(" width=\"%d\" height=\"%d\"", w + 2*ex, h + 2*ey);
 	if(ex != 0 || ey != 0) {
 		# its edges moved out (svgext): the view box as much larger,
@@ -4231,7 +4253,7 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 			if(real h / vh < z)
 				z = real h / vh;
 			(nw, nh) := (real (w + 2*ex) / z, real (h + 2*ey) / z);
-			s += sys->sprint(" viewBox=\"%g %g %g %g\"", vx + (vw - nw)/2.0, vy + (vh - nh)/2.0, nw, nh);
+			s += sys->sprint(" viewBox=\"%g %g %g %g\" data-view=\"%g %g\"", vx + (vw - nw)/2.0, vy + (vh - nh)/2.0, nw, nh, vw, vh);	# (percentages are of the view it was)
 		}
 	}
 	# what CSS gives the svg element: its color (currentColor) and a
@@ -4264,7 +4286,8 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 		s += " " + k + "=\"" + xmlesc(attrvars(v, st)) + "\"";
 	}
 	for(pl := st.svgp; pl != nil; pl = tl pl)
-		css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
+		if((hd pl).t0 != "d")
+			css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
 	s += " style=\"" + xmlesc(css + ";filter:none;background-color:transparent") + "\"";	# (its own filter and background are its box's)
 	if(!vb && ex == 0 && ey == 0) {
 		# without a viewBox the drawing keeps its own units
@@ -4284,7 +4307,13 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
 		body += xmlnode(d, cs, c, st);
 	svgview = oview;
-	return s + body + svgdefs(d, cs, body) + "</svg>";
+	body += svgdefs(d, cs, body);
+	if((pan := d.attr(n, "\u0000svgpan")) != nil) {
+		(pk, pv) := sys->tokenize(pan, " ");
+		if(pk == 3)
+			body = sys->sprint("<g transform=\"matrix(%s 0 0 %s %s %s)\">", hd pv, hd pv, hd tl pv, hd tl tl pv) + body + "</g>";
+	}
+	return s + body + "</svg>";
 }
 
 # the nearest viewport of what is being written: its width and height
@@ -4483,6 +4512,21 @@ svgprop(d: ref Doc, cs: ref Style->Computed, n: int, name: string): string
 # geometry property nm's value where it is a percentage and a length
 # together, as style.b leaves it ("calc(50% 50)"): in the viewport of
 # what is being written
+# an attribute's calc() (or another function of lengths), as style.b
+# leaves a property's
+calcattr(d: ref Doc, cs: ref Style->Computed, n: int, v: string): string
+{
+	if(index(v, "(") <= 0 || prefix(v, "calc(") && index(v, "% ") > 0 && index(v[5:], "(") < 0 && index(v, "+") < 0 && index(v, "- ") < 0 ||
+	   cs == nil || n >= len cs.st || cs.st[n] == nil)
+		return v;
+	(ok, l, pct) := style->attrcalc(v, cs.st[n], rootst(d, cs), curenv());
+	if(!ok)
+		return v;
+	if(pct == 0.0)
+		return sys->sprint("%g", l);
+	return sys->sprint("calc(%g%% %g)", pct, l);
+}
+
 geomcalc(nm, v: string): string
 {
 	if(len v < 5 || v[0:5] != "calc(")
@@ -4494,8 +4538,8 @@ geomcalc(nm, v: string): string
 	(w, h) := svgview;
 	b := w;
 	case nm {
-	"cy" or "y" or "ry" =>	b = h;
-	"r" =>	b = math->sqrt((w*w + h*h) / 2.0);
+	"cy" or "y" or "ry" or "y1" or "y2" or "height" =>	b = h;
+	"r" or "stroke-width" or "stroke-dashoffset" =>	b = math->sqrt((w*w + h*h) / 2.0);
 	}
 	return sys->sprint("%g", real v[5:i] * b / 100.0 + real v[i+1:len v - 1]);
 }
@@ -4512,7 +4556,7 @@ svgnum(d: ref Doc, cs: ref Style->Computed, n: int, name: string, basis: real): 
 	v := svgprop(d, cs, n, name);
 	if(v == nil)
 		return 0.0;
-	v = geomcalc(name, v);
+	v = geomcalc(name, calcattr(d, cs, n, v));
 	if(pctattr(v))
 		return real v * basis / 100.0;
 	if(relunit(v) && n < len cs.st && cs.st[n] != nil) {
@@ -4583,8 +4627,13 @@ svgbbox1(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
 		cy := svgnum(d, cs, n, "cy", vh);
 		rx := svgnum(d, cs, n, "rx", vw);
 		ry := svgnum(d, cs, n, "ry", vh);
+		(ax, ay) := (svgprop(d, cs, n, "rx"), svgprop(d, cs, n, "ry"));
 		if(nd.name == "circle")
 			rx = ry = svgnum(d, cs, n, "r", vd);
+		else if(ax == nil || ax == "auto" || rx < 0.0)
+			rx = ry;
+		else if(ay == nil || ay == "auto" || ry < 0.0)
+			ry = rx;
 		return array[] of {cx - rx, cy - ry, cx + rx, cy + ry};
 	"line" =>
 		(x0, y0) := (svgnum(d, cs, n, "x1", vw), svgnum(d, cs, n, "y1", vh));
@@ -4597,7 +4646,7 @@ svgbbox1(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
 			b = around(b, real hd l, real hd tl l);
 		return b;
 	"path" =>
-		(o, nil) := shape->pathdata(d.attr(n, "d"));
+		(o, nil) := shape->pathdata(svgprop(d, cs, n, "d"));
 		b: array of real;
 		for(l := o.flat(); l != nil; l = tl l)
 			for(i := 0; i < len hd l; i += 2)
@@ -4694,7 +4743,7 @@ svgdefs(d: ref Doc, cs: ref Style->Computed, body: string): string
 	}
 	if(defs == "")
 		return "";
-	return "<defs>" + defs + "</defs>";
+	return "<defs data-own=\"1\">" + defs + "</defs>";
 }
 
 # a clip path is written with its style, over its parent's: it is not
@@ -4706,6 +4755,100 @@ ofclip(d: ref Doc, cs: ref Style->Computed, n: int): ref Style->St
 	if(d.nodes[n].name != "clipPath" || cs == nil || n >= len cs.st || cs.st[n] == nil || p >= len cs.st)
 		return nil;
 	return cs.st[p];
+}
+
+# the attribute that is an element's transform property
+tname(name: string): string
+{
+	case name {
+	"linearGradient" or "radialGradient" =>	return "gradientTransform";
+	"pattern" =>	return "patternTransform";
+	}
+	return "transform";
+}
+
+# the paint servers and markers of other documents that v names
+# (url(x.svg#a)), under the ids they have here, and those documents'
+# content
+extpaint(d: ref Doc, v: string): (string, string)
+{
+	def := "";
+	if(curpg == nil || curpg.doc != d)
+		return (v, def);
+	for((i, e, u) := nexturl(v, 0); i >= 0; (i, e, u) = nexturl(v, e)) {
+		if(u == "" || u[0] == '#')
+			continue;
+		u = paintdoc(d, u);
+		names := array[] of {"linearGradient", "radialGradient", "pattern", "marker"};
+		for(k := 0; k < len names; k++) {
+			(id, x) := extmask(curpg, u, names[k]);
+			if(id == nil)
+				continue;
+			id = "url(#" + id + ")";
+			v = v[0:i] + id + v[e:];
+			e = i + len id;
+			def += x;
+			break;
+		}
+	}
+	return (v, def);
+}
+
+# the next url() in v from at: where it is, and what it holds
+nexturl(v: string, at: int): (int, int, string)
+{
+	i := index(v[at:], "url(");
+	if(i < 0)
+		return (-1, 0, nil);
+	i += at;
+	k := i + 4;
+	while(k < len v && (v[k] == ' ' || v[k] == '\n' || v[k] == '\t'))
+		k++;
+	if(k < len v && (v[k] == '"' || v[k] == '\'')) {
+		for(e := k + 1; e < len v && v[e] != v[k]; e++)
+			;
+		u := trim(v[k+1:e]);
+		while(e < len v && v[e] != ')')
+			e++;
+		if(e < len v)
+			e++;
+		return (i, e, u);
+	}
+	for(e := k; e < len v && v[e] != ')'; e++)
+		;
+	u := trim(v[k:e]);
+	if(e < len v)
+		e++;
+	return (i, e, u);
+}
+
+# the documents an element's fill, stroke and markers are in
+paintdocs(d: ref Doc, st: ref Style->St, n: int): list of string
+{
+	urls: list of string;
+	vals: list of string;
+	if(st != nil)
+		vals = st.svgfill :: st.svgstroke :: nil;
+	for(a := d.nodes[n].attrs; a != nil; a = tl a)
+		case (hd a).t0 {
+		"fill" or "stroke" or "marker-start" or "marker-mid" or "marker-end" or "style" =>
+			vals = (hd a).t1 :: vals;
+		}
+	for(; vals != nil; vals = tl vals)
+		for((i, e, u) := nexturl(hd vals, 0); i >= 0; (i, e, u) = nexturl(hd vals, e))
+			if(u != "" && u[0] != '#' && index(u, "#") > 0)
+				urls = cutfragment(paintdoc(d, u)).t0 :: urls;
+	return urls;
+}
+
+# the document u names as it is asked for: another origin's only if it
+# lets this one have it (SVG 2 16.1.5; url-processing-fetch-properties)
+paintdoc(d: ref Doc, u: string): string
+{
+	u = style->resolveurl(d.url, u);
+	if(!prefix(u, "http:") && !prefix(u, "https:") || urlorigin(u) == urlorigin(d.url))
+		return u;
+	return u + "\u0001cors=anonymous\u0001base=" + d.url;
 }
 
 # the ids an svg's markup defines and those it names (href="#x",
@@ -4826,7 +4969,9 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			if(st.svgstroke != nil && st.svgstroke != pst.svgstroke)
 				css += ";stroke:" + st.svgstroke;
 			for(pl := st.svgp; pl != nil; pl = tl pl)
-				if((hd pl).t1 == "non-scaling-stroke")
+				if((hd pl).t0 == "d")
+					;	# (an attribute, below)
+				else if((hd pl).t1 == "non-scaling-stroke")
 					css += sys->sprint(";vector-effect:non-scaling-stroke %g", zdpr(st));
 				else
 					css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
@@ -4862,9 +5007,10 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			css += sys->sprint(";opacity:%g", st.opacity);
 		s := "<" + nd.name;
 		if(nd.name == "text")
-			s = "<g";	# (its characters are paths: settext)
+			s = "<g data-text=\"1\"";	# (its characters are paths: settext)
 		fo := "";
 		uses := "";	# what it draws from other documents
+		paints := "";
 		if(nd.name == "foreignObject") {
 			if(st == nil || (fo = foreignpic(d, cs, n)) == "")
 				if(st == nil || st.filter == nil)
@@ -4876,8 +5022,10 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		# width and height a stylesheet gives a rect, image or
 		# foreignObject (SVG 2's geometry properties) over its
 		# attributes (rounded-overflow-clip-visible)
+		# (not an svg inside another, whose are its attributes' alone:
+		# svg/styling/nested-svg-sizing)
 		(gw, gh) := ("", "");
-		if(st != nil && pst != nil)
+		if(st != nil && pst != nil && !(nd.name == "svg" && nd.parent != 0 && d.nodes[nd.parent].ns == Dom->SVG))
 		case nd.name {
 		"rect" or "image" or "svg" =>
 			if(st.width.kind == Style->Lpx || st.width.kind == Style->Lcalc)
@@ -4890,10 +5038,22 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			# not as the drawing may be widened (svgext); an image's own
 			# root keeps what it says, or it is drawn at its viewBox's size
 			# whatever the image's is
+			# (its style's size only when it is of the page's viewport, as
+			# Chromium has it: nested-svg-sizing-viewport-units-with-ICB)
+			if(st != nil && pst != nil && ofviewport(d.attr(n, "style"), "width") && st.width.kind == Style->Lpx)
+				gw = sys->sprint("%g", nonneg(st.width.px / zdpr(st)));
+			if(st != nil && pst != nil && ofviewport(d.attr(n, "style"), "height") && st.height.kind == Style->Lpx)
+				gh = sys->sprint("%g", nonneg(st.height.px / zdpr(st)));
 			if(gw == nil && ((gv := d.attr(n, "width")) == nil || pctattr(gv)))
 				gw = sys->sprint("%g", pctof(gv) * svgview.t0);
 			if(gh == nil && ((gv = d.attr(n, "height")) == nil || pctattr(gv)))
 				gh = sys->sprint("%g", pctof(gv) * svgview.t1);
+			# (what uses it may be in another viewport)
+			(dw, dh) := (d.attr(n, "width"), d.attr(n, "height"));
+			if(dw == nil || pctattr(dw))
+				s += " data-w=\"" + givenpct(dw) + "\"";
+			if(dh == nil || pctattr(dh))
+				s += " data-h=\"" + givenpct(dh) + "\"";
 		}
 		if(gw != nil)
 			s += " width=\"" + gw + "\"";
@@ -4902,10 +5062,13 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 		if((nd.name == "use" || clipping(d, n) != nil || d.attr(n, "filter") != nil || st != nil && (st.filter != nil || pst != nil && (st.clip != nil || st.mask != nil))) && cs != nil && (bb := svgbbox(d, cs, n, 0)) != nil)
 			s += sys->sprint(" data-bbox=\"%g %g %g %g\"", bb[0], bb[1], bb[2], bb[3]);	# what the units of its clip path and mask are of
 		if(mx != nil)
-			s += sys->sprint(" transform=\"matrix(%g %g %g %g %g %g)\"", mx[0], mx[1], mx[2], mx[3], mx[4], mx[5]);
+			s += sys->sprint(" %s=\"matrix(%g %g %g %g %g %g)\"", tname(nd.name), mx[0], mx[1], mx[2], mx[3], mx[4], mx[5]);
 		if(st != nil && pst != nil)
 			for(gl := st.svgp; gl != nil; gl = tl gl)
 				case (hd gl).t0 {
+				"d" =>
+					if(nd.name == "path")
+						s += " d=\"" + xmlesc((hd gl).t1) + "\"";
 				"cx" or "cy" or "r" or "rx" or "ry" or "x" or "y" =>
 					if(fo == nil)
 					s += " " + (hd gl).t0 + "=\"" + geomcalc((hd gl).t0, (hd gl).t1) + "\"";	# geometry: a style sheet's over the attribute
@@ -4927,6 +5090,8 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			if(st != nil && pst != nil) {
 				if((hd a).t0 == "transform" || (hd a).t0 == "transform-origin")
 					continue;	# in mx, if it is one
+				if(mx != nil && (hd a).t0 == tname(nd.name))
+					continue;
 				if((hd a).t0 == "filter" && st.filter != nil)
 					continue;
 				for(gl := st.svgp; gl != nil; gl = tl gl)
@@ -4939,23 +5104,36 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				s += " " + (hd a).t0 + "=\"" + hrefdata(d, n, st != nil && st.imgorient == 1) + "\"";
 				continue;
 			}
+			if(nd.name == "image" && ((hd a).t0 == "href" || (hd a).t0 == "xlink:href") && (vd := viewdata((hd a).t1)) != nil) {
+				s += " " + (hd a).t0 + "=\"" + vd + "\"";
+				continue;
+			}
 			if(nd.name == "use" && ((hd a).t0 == "href" || (hd a).t0 == "xlink:href") && curpg != nil && curpg.exts != nil) {
 				(xi, xm) := extof(curpg, usehref(d, n));
 				if(xi != "") {
 					s += " href=\"#" + xi + "\"";
-					uses += "<defs>" + xm + "</defs>";
+					uses += "<defs data-own=\"1\">" + xm + "</defs>";
 					continue;
 				}
 			}
 			av := plainurl(attrvars((hd a).t1, st));
+			case (hd a).t0 {
+			"fill" or "stroke" or "marker-start" or "marker-mid" or "marker-end" =>
+				pd: string;
+				(av, pd) = extpaint(d, av);
+				paints += pd;
+			}
 			if(((hd a).t0 == "fill" || (hd a).t0 == "stroke") && st != nil)
 				av = funccolour(av, st.color);
 			if((hd a).t0 == "vector-effect" && st != nil && av == "non-scaling-stroke")
 				av += sys->sprint(" %g", zdpr(st));	# (what it is not scaled by is not the zoom)
-			if(st != nil && relunit(av)) {
+			if(st != nil && (relunit(av) || index((hd a).t1, "(") > 0)) {
 				case (hd a).t0 {
 				"x" or "y" or "x1" or "y1" or "x2" or "y2" or "cx" or "cy" or "r" or "rx" or "ry" or "width" or "height" or
 				"stroke-width" or "stroke-dashoffset" or "fx" or "fy" =>
+					if(index((hd a).t1, "var(") >= 0 && unitless(av) && d.quirks != 1 && (nd.name == "rect" || (hd a).t0 != "width" && (hd a).t0 != "height"))
+						continue;	# (a property's value with var() in it is CSS's, whose lengths have units)
+					av = geomcalc((hd a).t0, calcattr(d, cs, n, av));
 					(ok, l) := style->attrlength(av, st, rootst(d, cs), curenv());
 					if(ok)
 						av = sys->sprint("%g", l);
@@ -4963,7 +5141,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			}
 			s += " " + (hd a).t0 + "=\"" + xmlesc(av) + "\"";
 		}
-		def := uses;
+		def := uses + paints;
 		if(st != nil && pst != nil && st.clip != nil)
 			if(st.clip.kind == Style->SHurl) {
 				cu := st.clip.d;
@@ -5002,7 +5180,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 				if(st.filter[fi].op == Style->Fshadow && st.filter[fi].u != nil)
 					s += " data-taint=\"1\"";
 		}
-		if(st != nil && pst != nil && nd.name == "svg" && st.overflowx == Style->Ovisible)
+		if(st != nil && pst != nil && (nd.name == "svg" || nd.name == "symbol" || nd.name == "marker") && st.overflowx == Style->Ovisible)
 			css += ";overflow:visible";
 		if(st != nil && pst != nil && st.blend != 0)
 			css += ";mix-blend-mode:" + blendnames[st.blend];
@@ -5010,8 +5188,11 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 			css += ";isolation:isolate";
 		if(masktype != "")
 			css += ";mask-type:" + masktype;
-		if(css != nil)
-			s += " style=\"" + xmlesc(plainurl(css[1:])) + "\"";
+		if(css != nil) {
+			(cv, cd) := extpaint(d, plainurl(css[1:]));
+			s += " style=\"" + xmlesc(cv) + "\"";
+			def += cd;
+		}
 		s = def + s;
 		line := "";
 		if(st != nil && pst != nil && st.outlines != Style->Bnone && st.outlinew > 0)
@@ -5119,6 +5300,31 @@ svgoutline(d: ref Doc, cs: ref Style->Computed, n: int, st: ref Style->St, mx: a
 }
 
 # a length in a unit readsvg has not: the font's, the viewport's
+givenpct(v: string): string
+{
+	if(v == nil)
+		return "100%";
+	return xmlesc(v);
+}
+
+# whether style attribute s gives prop a length in vw or vh
+ofviewport(s, prop: string): int
+{
+	(nil, l) := sys->tokenize(s, ";");
+	for(; l != nil; l = tl l) {
+		(k, p) := sys->tokenize(hd l, ": \t\n");
+		if(k == 2 && lower(hd p) == prop && len (v := hd tl p) > 2)
+			return v[len v - 2:] == "vw" || v[len v - 2:] == "vh";
+	}
+	return 0;
+}
+
+unitless(v: string): int
+{
+	v = trim(v);
+	return v != nil && (v[len v - 1] >= '0' && v[len v - 1] <= '9' || v[len v - 1] == '.') && real v != 0.0;
+}
+
 relunit(v: string): int
 {
 	k := len v;
@@ -5203,10 +5409,19 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 	textchars(d, cs, n, 0, 0);
 	while(nsvgchars > 0 && svgchars[nsvgchars-1].c == ' ' && !preserved(cs.st[svgchars[nsvgchars-1].el]))
 		nsvgchars--;
-	a := visual(d, cs, svgchars[0:nsvgchars]);
+	a := reordered(d, cs, n, visual(d, cs, svgchars[0:nsvgchars]));
 	svgchars = nil;
 	if(len a == 0)
 		return (nil, nil);
+	tst0 := cs.st[n];
+	vert := tst0 != nil && tst0.wmode != Style->WMhtb;
+	if(vert)
+		for(vi := 0; vi < len a; vi++) {
+			# set down the line: along it is y, and across it x
+			c := a[vi];
+			(c.x, c.y, c.dx, c.dy) = (c.y, c.x, c.dy, c.dx);
+			c.has = c.has & ~15 | (c.has & 5) << 1 | (c.has & 10) >> 1;
+		}
 	(vw, nil) := svgview;
 	tlen := 0.0;
 	if((v := d.attr(n, "textLength")) != nil)
@@ -5225,8 +5440,17 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 		s := "";
 		for(k := i; k < j; k++)
 			s[len s] = a[k].c;
+		up := vert && a[i].path == 0 && uprighted(st, a[i].c);
+		if(up && j > i + 1 && !layout->combining(a[i+1].c)) {
+			j = i + 1;
+			s = s[0:1];
+		}
 		a[i].n = j - i;
 		a[i].w = (layout->textwidth(st, s) + st.letterspacing) / z;
+		if(up) {
+			(uasc, udesc, nil) := layout->textmetrics(st);
+			a[i].w = (uasc + udesc + st.letterspacing) / z;
+		}
 		if(a[i].c == ' ')
 			a[i].w += st.wordspacing / z;
 		i = j;
@@ -5270,6 +5494,12 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 	}
 	anchored(d, cs, a, from, len a, x - x0);
 	(under, over) := (array[len a] of string, array[len a] of string);
+	if(vert)
+		for(i = 0; i < len a; i += a[i].n) {
+			(a[i].px, a[i].py) = (a[i].py, a[i].px);
+			if(a[i].path == 0 && !uprighted(cs.st[a[i].el], a[i].c))
+				a[i].rot += 90.0;
+		}
 	if(draw)
 		svgdecos(d, cs, a, stretch, under, over);
 	# written
@@ -5301,9 +5531,17 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 		(co, si) := (math->cos(ang), math->sin(ang));
 		if(ang == 0.0)
 			(co, si) = (1.0, 0.0);
+		upr := vert && c.path == 0 && uprighted(st, c.c);
+		if(vert && c.path == 0 && !upr)
+			up -= (asc - desc) / 2.0;	# (on the central baseline)
 		px += si * up;
 		py -= co * up;
 		w := c.w * stretch;
+		if(upr) {
+			w = layout->textwidth(st, chars(a, i, c.n)) / z;
+			px -= w / 2.0;
+			py += asc * stretch;
+		}
 		if(st.visibility == Style->Vvisible || !draw) {
 			bb = around(bb, px + si*asc, py - co*asc);
 			bb = around(bb, px + co*w + si*asc, py + si*w - co*asc);
@@ -5316,6 +5554,8 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 		for(k := i; k < i + c.n; k++)
 			s[len s] = a[k].c;
 		m := array[] of {co*stretch/z, si*stretch/z, -si/z, co/z, px, py};
+		if(upr)
+			m = array[] of {co/z, si/z, -si*stretch/z, co*stretch/z, px, py};
 		p := layout->textpath(st, s, m, 0);
 		if(p != nil) {
 			ns := "";	# (not inherited, and this is the text's own)
@@ -5356,10 +5596,7 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 			p = svgshadows(d, cs, c.el, st.textshadows, z, p, sbox) + p;
 		if(p == nil)
 			continue;
-		if(runs != nil && (hd runs).t0 == c.node)
-			runs = (c.node, (hd runs).t1 + p) :: tl runs;
-		else
-			runs = (c.node, p) :: runs;
+		runs = withrun(runs, c.node, p);
 	}
 	# a text node with nothing to draw is nothing
 	for(i = 0; i < len a; i++) {
@@ -5531,6 +5768,136 @@ textlang(d: ref Doc, n: int): string
 		if((v := d.attr(n, "lang")) != nil || (v = d.attr(n, "xml:lang")) != nil)
 			return v;
 	return d.lang;
+}
+
+chars(a: array of ref Svgch, i, n: int): string
+{
+	s := "";
+	for(k := i; k < i + n; k++)
+		s[len s] = a[k].c;
+	return s;
+}
+
+# p added to what node n draws
+withrun(l: list of (int, string), n: int, p: string): list of (int, string)
+{
+	for(q := l; q != nil && (hd q).t0 != n; q = tl q)
+		;
+	if(q == nil)
+		return (n, p) :: l;
+	r := (n, (hd q).t1 + p) :: nil;
+	for(q = l; q != nil; q = tl q)
+		if((hd q).t0 != n)
+			r = hd q :: r;
+	return r;
+}
+
+# whether c stands upright on a vertical line of st (Writing Modes 4 5.1)
+uprighted(st: ref Style->St, c: int): int
+{
+	if(st.wmode == Style->WMsrl || st.wmode == Style->WMslr || st.torient == 2)
+		return 0;
+	if(st.torient == 1)
+		return 1;
+	return c >= 16r1100 && c <= 16r11FF || c >= 16r2E80 && c <= 16rA4CF || c >= 16rA960 && c <= 16rA97F || c >= 16rAC00 && c <= 16rD7FF ||
+		c >= 16rF900 && c <= 16rFAFF || c >= 16rFE30 && c <= 16rFE6F || c >= 16rFF01 && c <= 16rFF60 || c >= 16r1F000 && c <= 16r3FFFF;
+}
+
+bidictl(c: int): int
+{
+	return c >= 16r202A && c <= 16r202E || c >= 16r2066 && c <= 16r2069;
+}
+
+# The characters of text element n in the order they are set: a chunk
+# between places given (x and y) at a time, its runs of one direction
+# put in order, each still in its own (the fonts turn that over), and a
+# run that is turned against its characters backwards.  What begins a
+# run is marked, 32 (text-bidi-controls-anchors, tspan-opacity-mixed-direction)
+reordered(d: ref Doc, cs: ref Style->Computed, n: int, a: array of ref Svgch): array of ref Svgch
+{
+	need := 0;
+	for(i := 0; i < len a && !need; i++)
+		need = a[i].c >= 16r590 && a[i].path == 0;
+	st := cs.st[n];
+	if(st == nil || !need && !st.dirrtl)
+		return a;
+	if(bidi == nil) {
+		if((bidi = load Bidi Bidi->PATH) == nil)
+			return a;
+		bidi->init();
+	}
+	r := array[len a] of ref Svgch;
+	nr := 0;
+	for(i = 0; i < len a; ) {
+		if(a[i].path != 0) {
+			r[nr++] = a[i++];
+			continue;
+		}
+		for(j := i + 1; j < len a && !(a[j].has & 3) && a[j].path == 0; j++)
+			;
+		c := array[j - i] of int;
+		for(k := i; k < j; k++)
+			c[k-i] = a[k].c;
+		lv := bidi->levels(c, st.dirrtl);
+		if(st.unicodebidi == Style->UBoverride || st.unicodebidi == Style->UBisolateoverride)
+			lv = array[j - i] of {* => st.dirrtl != 0};
+		# the runs: where each starts, in what is kept
+		b := array[j - i] of ref Svgch;
+		m := 0;
+		at := array[j - i + 1] of int;
+		rl := array[j - i] of int;
+		nrun := 0;
+		for(k = 0; k < j - i; k++) {
+			if(bidictl(c[k])) {
+				if(k + 1 < j - i && a[i+k].has && !bidictl(c[k+1])) {
+					a[i+k+1].has |= a[i+k].has;	# (what was given for it is the next one's)
+					(a[i+k+1].x, a[i+k+1].y, a[i+k+1].dx, a[i+k+1].dy) = (a[i+k].x, a[i+k].y, a[i+k].dx, a[i+k].dy);
+				}
+				continue;
+			}
+			x := a[i+k];
+			if(nrun == 0 || rl[nrun-1] != lv[k] || x.has || x.node != b[m-1].node) {
+				rl[nrun] = lv[k];
+				at[nrun++] = m;
+				x.has |= 32;
+			}
+			b[m++] = x;
+		}
+		at[nrun] = m;
+		if(m == 0) {
+			i = j;
+			continue;
+		}
+		o := bidi->reorder(rl[0:nrun]);
+		first := b[at[o[0]]];
+		if(first != b[0] && b[0].has & 3) {
+			(first.x, first.y) = (b[0].x, b[0].y);
+			first.has |= b[0].has & 3;
+			b[0].has &= ~3;
+		}
+		for(k = 0; k < len o; k++) {
+			(q0, q1) := (at[o[k]], at[o[k]+1]);
+			turn := rl[o[k]] & 1;
+			for(q := q0; q < q1 && turn; q++)
+				case bidi->class(b[q].c) {
+				Bidi->R or Bidi->AL or Bidi->AN =>
+					turn = 0;
+				Bidi->L =>
+					q = q1;
+				}
+			if(turn) {
+				(h, x, y, dx, dy) := (b[q0].has, b[q0].x, b[q0].y, b[q0].dx, b[q0].dy);
+				b[q0].has = 0;
+				(b[q1-1].has, b[q1-1].x, b[q1-1].y, b[q1-1].dx, b[q1-1].dy) = (h, x, y, dx, dy);
+				for(q = q1 - 1; q >= q0; q--)
+					r[nr++] = b[q];
+			} else
+				for(q = q0; q < q1; q++)
+					r[nr++] = b[q];
+		}
+		i = j;
+	}
+	return r[0:nr];
 }
 
 # the characters on paths in the order they are seen, each path's its own
@@ -5802,15 +6169,35 @@ preserved(st: ref Style->St): int
 	return st.whitespace == Style->Wpre || st.whitespace == Style->Wprewrap;
 }
 
+# whether element n's text is moved for a text-anchor of its own or above
+anchors(d: ref Doc, cs: ref Style->Computed, n: int): int
+{
+	v := "";
+	for(p := n; p != 0 && d.nodes[p].ns == Dom->SVG && v == nil; p = d.nodes[p].parent)
+		v = svgprop(d, cs, p, "text-anchor");
+	return v == "middle" || v == "end" || cs.st[n].dirrtl;
+}
+
 anchored(d: ref Doc, cs: ref Style->Computed, a: array of ref Svgch, from, end: int, w: real)
 {
 	v := "";
 	for(p := a[from].el; p != 0 && d.nodes[p].ns == Dom->SVG && v == nil; p = d.nodes[p].parent)
 		v = svgprop(d, cs, p, "text-anchor");
 	k := 0.0;
+	rtl := 0;
+	for(p = a[from].el; p != 0 && d.nodes[p].ns == Dom->SVG; p = d.nodes[p].parent)
+		if(d.nodes[p].name == "text") {
+			rtl = cs.st[p].dirrtl;
+			break;
+		}
 	case v {
 	"middle" =>	k = w / 2.0;
-	"end" =>	k = w;
+	"end" =>
+		if(!rtl)
+			k = w;
+	* =>
+		if(rtl)
+			k = w;	# (its start is its right)
 	}
 	if(k != 0.0)
 		for(i := from; i < end; i++)
@@ -5885,6 +6272,7 @@ textchars(d: ref Doc, cs: ref Style->Computed, n, path, depth: int)
 		return;	# its own attributes are not there
 	(vw, vh) := svgview;
 	names := array[] of {"x", "y", "dx", "dy", "rotate"};
+	lasty := "";
 	for(i := 0; i < len names; i++) {
 		v := d.attr(n, names[i]);
 		if(v == nil || path == n && i < 2)
@@ -5895,6 +6283,11 @@ textchars(d: ref Doc, cs: ref Style->Computed, n, path, depth: int)
 			basis = vh;
 		for(j := start; j < nsvgchars && l != nil; j++) {
 			a := svgchars[j];
+			if(i == 1 && j > start && !(a.has & 15) && hd l == lasty && !anchors(d, cs, n)) {
+				l = tl l;
+				continue;	# where the line is anyway
+			}
+			lasty = hd l;
 			r := attrnum(hd l, d, cs, n, basis);
 			if(i != 4 || tl l != nil)	# (the last rotation is the rest's too)
 				l = tl l;
@@ -5932,10 +6325,14 @@ pathalong(d: ref Doc, cs: ref Style->Computed, n: int): (list of array of real, 
 		h = d.attr(n, "xlink:href");
 	t := 0;
 	data := d.attr(n, "path");
+	(po, nil) := shape->pathdata(data);
+	if(po == nil || po.n == 0)
+		data = nil;	# (an error, or empty: what its href names)
+	h = trim(h);
 	if(data == nil) {
 		if(h == nil || h[0] != '#' || (t = elementid(d, h[1:])) == 0 || d.nodes[t].name != "path")
 			return (nil, 0.0, 0.0);
-		data = d.attr(t, "d");
+		data = svgprop(d, cs, t, "d");
 	}
 	for(p := t; p != 0; p = d.nodes[p].parent)
 		if(p < len cs.st && cs.st[p] != nil && cs.st[p].cvis == 2)
@@ -5953,6 +6350,25 @@ pathalong(d: ref Doc, cs: ref Style->Computed, n: int): (list of array of real, 
 	off := 0.0;
 	if((v := d.attr(n, "startOffset")) != nil)
 		off = attrnum(v, d, cs, n, total);
+	if(t != 0 && v != nil && !pctattr(v) && off != 0.0 && (lv := trim(d.attr(t, "pathLength"))) != nil && (lv[0] >= '0' && lv[0] <= '9' || lv[0] == '.' || lv[0] == '+'))
+		if(real lv > 0.0)
+			off *= total / real lv;
+		else if(off > 0.0)
+			off = total + 1e6;	# (any length along it is past its end)
+		else
+			off = -1e6;
+	if(trim(d.attr(n, "side")) == "right") {
+		# the other side: along it from its end
+		rl: list of array of real;
+		for(; pl != nil; pl = tl pl) {
+			p := hd pl;
+			q := array[len p] of real;
+			for(k := 0; k + 1 < len p; k += 2)
+				(q[len p - 2 - k], q[len p - 1 - k]) = (p[k], p[k+1]);
+			rl = q :: rl;
+		}
+		pl = rl;
+	}
 	return (pl, off, total);
 }
 
@@ -6071,7 +6487,7 @@ nodemask(d: ref Doc, cs: ref Style->Computed, n: int, st: ref Style->St): (strin
 # was drawn black.
 attrvars(v: string, st: ref Style->St): string
 {
-	if(st == nil || st.vars == nil || index(v, "var(") < 0)
+	if(st == nil || index(v, "var(") < 0)
 		return v;
 	t := css->tokenize(v);
 	(r, ok) := substvars(t, st.vars, 0);
@@ -6126,7 +6542,7 @@ varvalue(args: array of ref Css->Tok, vars: ref Style->Vars, depth: int): (array
 	i++;
 	while(i < len args && args[i].kind == Css->Kws)
 		i++;
-	if((v := vars.get(name)) != nil)
+	if(vars != nil && (v := vars.get(name)) != nil)
 		return substvars(v, vars, depth + 1);
 	if(i < len args && args[i].kind == Css->Kcomma)
 		return substvars(args[i+1:], vars, depth + 1);
@@ -7546,6 +7962,15 @@ lower(s: string): string
 		if(r[i] >= 'A' && r[i] <= 'Z')
 			r[i] += 'a' - 'A';
 	return r;
+}
+
+trim(s: string): string
+{
+	for(i := 0; i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'); i++)
+		;
+	for(j := len s; j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'); j--)
+		;
+	return s[i:j];
 }
 
 prefix(s, p: string): int

@@ -35,10 +35,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 W, H = 800, 600
 WPTROOT = None
 
-LINKRE = re.compile(r'<link\b[^>]*>', re.I)
+LINKRE = re.compile(r'<(?:\w+:)?link\b[^>]*>', re.I)	# (<html:link> in an SVG file)
 ATTR = lambda name: re.compile(r'\b' + name + r'\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))', re.I)
 RELRE, HREFRE, NAMERE, CONTENTRE = ATTR('rel'), ATTR('href'), ATTR('name'), ATTR('content')
-METARE = re.compile(r'<meta\b[^>]*>', re.I)
+METARE = re.compile(r'<(?:\w+:)?meta\b[^>]*>', re.I)
 SCRIPTRE = re.compile(r'<script\b([^>]*)>', re.I)
 # an event handler in an attribute (<body onload=...>) is a script too
 HANDLERRE = re.compile(r'<[a-zA-Z][^>]*\son[a-z]+\s*=', re.I)
@@ -49,6 +49,31 @@ def attr(rx, tag):
     if not m:
         return None
     return next(g for g in m.groups()[1:] if g is not None)
+
+
+# another page beside this one: href against the path of the page, its
+# query left as it is
+def beside(path, href):
+    href, q, query = href.partition('?')
+    d = os.path.dirname(path)
+    if href.startswith('/'):
+        d, href = WPTROOT, href[1:]
+    return os.path.normpath(os.path.join(d, href)) + q + query
+
+
+def variants(path):
+    """The queries <meta name=variant content="?..."> has a test asked
+    for with, each a test of its own; [''] where it says none."""
+    src = open(path, encoding='utf-8', errors='replace').read()
+    if 'variant' not in src:
+        return ['']
+    return [html.unescape(attr(CONTENTRE, t) or '') for t in METARE.findall(src)
+            if (attr(NAMERE, t) or '').lower() == 'variant'] or ['']
+
+
+def iscrash(path):
+    """A crash test, as WPT has it: one that passes if it is shown."""
+    return '/crashtests/' in path or re.search(r'-crash(\.\w+)*\.\w+$', path) is not None
 
 
 def parse(path):
@@ -68,15 +93,13 @@ def parse(path):
                 href = href.split('#')[0].strip()
                 if href == 'about:blank':
                     refs.append((rel, os.path.join(WPTROOT, 'css/reference/blank.html')))
-                elif href.startswith('/'):
-                    refs.append((rel, os.path.normpath(os.path.join(WPTROOT, href[1:]))))
                 else:
-                    refs.append((rel, os.path.normpath(os.path.join(os.path.dirname(path), href))))
+                    refs.append((rel, beside(path, href)))
     fuzzy = None
     for tag in METARE.findall(src):
         if (attr(NAMERE, tag) or '').lower() == 'fuzzy':
             fuzzy = attr(CONTENTRE, tag)
-    needsjs = 'reftest-wait' in src or HANDLERRE.search(src) is not None
+    needsjs = 'reftest-wait' in src or 'test-wait' in src or HANDLERRE.search(src) is not None
     # (scripts on, as a browser has them, where the page asks)
     needsjs = needsjs or '(scripting' in src or '<noscript' in src
     for a in SCRIPTRE.findall(src):
@@ -179,13 +202,16 @@ def findtests(root, paths):
         files = [p] if os.path.isfile(p) else [
             os.path.join(d, f) for d, _, fs in os.walk(p) for f in fs]
         for f in sorted(files):
-            if not re.search(r'\.(html?|xht|xhtml)$', f):
+            if not re.search(r'\.(html?|xht|xhtml|svg|xml)$', f):
                 continue
             if '/support/' in f or '/reference/' in f or re.search(r'-(ref|notref)\.\w+$', f):
                 continue
             refs, fuzzy, js = parse(f)
             if refs:
-                tests.append((f, refs, fuzzy, js))
+                for v in variants(f):	# (its references are asked for the same way)
+                    tests.append((f + v, [(k, r if '?' in r else r + v) for k, r in refs], fuzzy, js))
+            elif iscrash(f):
+                tests.append((f, [], None, js))
     return tests
 
 
@@ -193,7 +219,7 @@ PRINT = '#print'
 
 
 def isprint(t):
-    return re.search(r'-print(\.\w+)*\.\w+$', t) is not None
+    return re.search(r'-print(\.\w+)*\.\w+$', t.split('?')[0]) is not None
 
 
 def onhost(f):
@@ -635,7 +661,8 @@ def main():
     if a.limit:
         tests = tests[:a.limit]
     port = serve(root)
-    url = lambda f: 'http://127.0.0.1:%d/%s' % (port, os.path.relpath(f, root))
+    name = lambda f: os.path.relpath(f.split('?')[0], root) + ''.join(f.partition('?')[1:]).replace(' ', '%20')
+    url = lambda f: 'http://127.0.0.1:%d/%s' % (port, name(f))
     os.makedirs(os.path.join(out, 'png'), exist_ok=True)
     rows, fails = [], []
     t0 = time.time()
@@ -724,16 +751,18 @@ def main():
                     matched = False
             if status == 'PASS' and matched is False:
                 status, detail = 'FAIL', miss
-            if status == 'PASS' and ti is not None and not isinstance(ti, list) and (ti == ti[0, 0]).all():
+            if not refs and status == 'PASS':
+                detail = 'crash'
+            elif status == 'PASS' and ti is not None and not isinstance(ti, list) and (ti == ti[0, 0]).all():
                 detail = 'blank'	# a pass that shows nothing proves little
             if js and not SCRIPTS:
                 status = 'NEEDSJS'	# a pass without the script would be luck'
-            rel = os.path.relpath(onhost(t), root)
+            rel = name(t.split(PRINT)[0])
             rows.append((status, rel, detail))
             if status in ('FAIL', 'ERROR') and len(fails) < a.keep:
                 k = len(fails)
                 names = []
-                for j, f in enumerate([t, refs[0][1]]):
+                for j, f in enumerate([t] + [r for _, r in refs[:1]]):
                     im = load(f)
                     if im is None:
                         names.append(None)

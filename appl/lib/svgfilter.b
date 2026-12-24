@@ -580,8 +580,10 @@ primitive(p: ref Prim, b: array of ref Res, f: ref Filter, e: ref Env, r: Rect):
 		return ref Res(d, lin, nil, 0, 0);
 	"feGaussianBlur" =>
 		(sx, sy) := pair(p, "stdDeviation", 0.0);
-		if(sx < 0.0 || sy < 0.0)
-			(sx, sy) = (0.0, 0.0);
+		if(sx < 0.0)
+			sx = 0.0;
+		if(sy < 0.0)
+			sy = 0.0;
 		(sx, sy) = extent(sx, sy, f, e);
 		if(sx == 0.0 && sy == 0.0)
 			return ref Res(b[0].d, b[0].lin, nil, 0, 0);
@@ -596,8 +598,10 @@ primitive(p: ref Prim, b: array of ref Res, f: ref Filter, e: ref Env, r: Rect):
 		return ref Res(d, lin, nil, 0, 0);
 	"feDropShadow" =>
 		(sx, sy) := pair(p, "stdDeviation", 2.0);
-		if(sx < 0.0 || sy < 0.0)
-			(sx, sy) = (0.0, 0.0);
+		if(sx < 0.0)
+			sx = 0.0;
+		if(sy < 0.0)
+			sy = 0.0;
 		(sx, sy) = extent(sx, sy, f, e);
 		(dx, dy) := shift(num(p, "dx", 2.0), num(p, "dy", 2.0), f, e);
 		s := moved(in(b[0], lin), w, h, near(dx), near(dy));

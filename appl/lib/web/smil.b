@@ -642,6 +642,28 @@ mixed(a, b: string, ka, kb: real): (int, string)
 	return (1, r);
 }
 
+# a path's data: its style's d, or its attribute (SVG 2 Â§9.4)
+pathof(d: ref Doc, n: int): string
+{
+	st := d.attr(n, "style");
+	for(i := 0; i + 1 < len st; i++) {
+		if(st[i] != 'd' || i > 0 && st[i-1] != ' ' && st[i-1] != ';' && st[i-1] != '\n' && st[i-1] != '\t')
+			continue;
+		for(j := i + 1; j < len st && st[j] != '(' && st[j] != ';'; j++)
+			;
+		(nil, l) := sys->tokenize(st[i+1:j], " \t\n");
+		if(j >= len st || st[j] != '(' || l == nil || hd l != ":" && hd l != ":path")
+			continue;
+		for(j++; j < len st && st[j] != '"' && st[j] != '\''; j++)
+			;
+		for(k := j + 1; k < len st && st[k] != st[j]; k++)
+			;
+		if(k < len st)
+			return st[j+1:k];
+	}
+	return d.attr(n, "d");
+}
+
 # animateMotion: a place along its path, or among its points, before
 # the element's own transform
 motion(d: ref Doc, a: ref Anim, vals: array of string, mode, cur: string): (int, string)
@@ -653,7 +675,7 @@ motion(d: ref Doc, a: ref Anim, vals: array of string, mode, cur: string): (int,
 			if(h == "")
 				h = d.attr(c, "xlink:href");
 			if(len h > 1 && h[0] == '#' && (t := byid(d, h[1:])) != 0)
-				data = d.attr(t, "d");
+				data = pathof(d, t);
 		}
 	pl: list of array of real;
 	if(data != "") {

@@ -42,6 +42,7 @@ Css: module
 	};
 
 	# simple selector kinds
+	Attrns: con 100;	# an Sattr's a: 0 an attribute in no namespace, 1 in any, else Attrns and the number of its (a Node's ns)
 	Stype, Suniversal, Sid, Sclass, Sattr, Spseudo, Spseudoel: con iota;
 	# attribute operators
 	Aexists, Aequals, Aword, Adash, Aprefix, Asuffix, Asubstr: con iota;
@@ -112,6 +113,7 @@ Css: module
 	parse:	fn(s: string): ref Sheet;
 	parsedecls:	fn(s: string): array of ref Decl;	# a style="" attribute
 	validvars:	fn(v: array of ref Tok): int;	# the var() references in a value are well formed
+	nsof:	fn(uri: string): int;	# a namespace's number, as a Node's ns (-1: none)
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid
 	tokenize:	fn(s: string): array of ref Tok;	# component values
 	tostring:	fn(v: array of ref Tok): string;

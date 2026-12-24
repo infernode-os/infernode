@@ -83,6 +83,7 @@ printentry(e: Entry, cmd: int)
 		
 		if(len p > 2 && p[:2] == "[ "){
 			outrunes(" [");
+			p = p[2:];
 			continue;
 		}
 		
@@ -90,14 +91,13 @@ printentry(e: Entry, cmd: int)
 			if(spc)
 				outrune(' ');
 			outrune('/');
-			while(len p > 0 && p[0] != '(')
-				p = p[1:];
-			p = p[1:];
+			p = p[4:];
 			while(len p > 0 && p[0] != ')'){
 				outrune(p[0]);
 				p = p[1:];
 			}
-			p = p[1:];
+			if(len p > 0)
+				p = p[1:];
 			while(len p > 0 && libc->isspace(p[0]))
 				p = p[1:];
 			while(len p > 0 && libc->isdigit(p[0]))

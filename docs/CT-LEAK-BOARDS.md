@@ -11,7 +11,8 @@ in the native kernel).
 
 | | |
 |---|---|
-| Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-1024 keygen, encaps, decaps; ML-DSA-87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
+| Operations | P-384 ECDH, ECDSA sign, keygen; ML-KEM-768 and -1024 keygen, encaps, decaps; ML-DSA-65 and -87 keygen, sign; AES-256-GCM encrypt, decrypt; HMAC-SHA-384; X25519 |
+| Second adapter (`adapter2.c`) | P-256 ECDH, ECDSA sign, keygen; secp256k1 sign, public key; Ed25519 sign, public key; ChaCha20-Poly1305 both ways; AES-256 in C (GCM and CBC, both ways) and CBC by the instructions; the HMAC DRBG; SHA-256, -384, -512, SHA3-256 and SHAKE256 of a secret; RSA-2048's private operation with the blinding number known; SLH-DSA-192s key generation (`-s`, gcc `-O` only: 3,300 million instructions) |
 | steptaint | no secret reaches a branch, an address or a variable-time instruction, but for the decisions `tests/host/ctleak/accept` lists |
 | cmov, float | no conditional move from memory, no floating point |
 | timing (`-t`, gcc `-O`) | ECDH, encaps, decaps, AES-GCM both ways, HMAC, X25519 pass. On a shared VM: ECDH's limit was 4,300 cycles in 2.6 million |
@@ -39,8 +40,12 @@ in the native kernel).
    is given a size a little over the deepest the operation's stack goes,
    measured on x86-64 (`Eccstack` 6144 for 4.8K, `Kemstack` 5632 for
    4.2K, `Dsastack` 4608 for 3.5K, `Gcmstack` and `Hmacstack` 3072 for
-   2.3K and 2.1K, `Xstack` 2048 for 1.3K). AArch64 frames are not
-   x86-64's.
+   2.3K and 2.1K, `Xstack` 2048 for 1.3K; and, set by what was left and
+   not by a scan: `K1stack` and `Edstack` 6144, `Aesstack`, `Sha512stack`
+   and `Ccpolystack` 1024, `Sha256stack`, `Keccakstack`, `Chachastack`
+   and `Polystack` 512, libmp's `mpstackclear` 1024). AArch64 frames
+   are not x86-64's, and the hashes' constants are the tightest: an
+   AArch64 block function with a larger frame leaves its top.
 
        cd crypto-notes/tools/ct && make && (cd scan && make)
        bash link.sh OUT libsec <as above>
@@ -53,15 +58,19 @@ in the native kernel).
    the most any may ask for.
 
 3. **The native kernel's stack.** A kernel process has 16K (`KSTACK`).
-   `stackclear` has a frame of `Maxclear` (6144) bytes below the function
-   that calls it, whatever is asked for. An ECDSA signature used 4.8K
-   there before and the clear's frame is no deeper than that by much, but
-   nothing has run it on a board. Boot the virt kernel and a Pi and run
+   The clearing function's frame is the smallest of 512, 1024, 2048,
+   4096 and 6144 bytes that holds what is asked for, below the function
+   that calls it. An ECDSA signature used 4.8K there before and the
+   clear's frame is no deeper than that by much; a hash called from far
+   down a stack now goes 512 or 1024 bytes below itself where its block
+   function went some 300. Nothing has run it on a board. Boot the virt kernel and a Pi and run
    `tests/host/baremetal_test.sh`'s crypto cases (`libsec_kat_test`,
    login, TLS); a stack overrun shows as the `KSTACKGUARD` canary's panic.
 
 4. **Cost on a board.** On x86-64 the clear costs some tens of
-   nanoseconds a call (384 word stores for AES-GCM and HMAC). On a Zero 2
+   nanoseconds a call (384 word stores for AES-GCM and HMAC; 64 for a
+   SHA-256, a Keccak, a ChaCha or a Poly1305 call, 128 for a SHA-512),
+   which is most of the cost of hashing a few bytes (COST, below). On a Zero 2
    W measure a small AES-GCM record and an HMAC before and after
    (`tests/host/armcrypto_test.sh` prints speeds); if it matters for 9P
    over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
@@ -78,13 +87,150 @@ in the native kernel).
    the functions that run with it clear. Deciding to set it (the kernel
    at boot; the emulator round its crypto calls) is a design question.
 
+## COST
+
+What the clears of the second round cost on x86-64, in instructions a
+call (callgrind; the C paths, gcc `-O`), before and after:
+
+| | before | after | |
+|---|---|---|---|
+| SHA-256 of 32 bytes | 5670 | 6099 | +7% |
+| SHA-256 of 4K | 338762 | 339469 | +0.2% |
+| SHA-512 of 32 bytes | 7270 | 7953 | +9% |
+| SHA3-256 of 32 bytes | 7269 | 7672 | +5% |
+| HMAC-SHA-384 of 32 bytes | 30041 | 33123 | +10% |
+| ChaCha20-Poly1305, 64 bytes | 6061 | 8528 | +40% |
+| ChaCha20-Poly1305, 4K | 181768 | 191795 | +5% |
+| AES-256 key setup and CBC of 64 bytes | 9475 | 10149 | +7% |
+| SLH-DSA-192s key generation | 3180 million | 3364 million | +5% |
+
+The cost is by the call, so it is small messages that pay. ChaCha20-
+Poly1305 pays most: each `poly1305_update` clears (five to a message)
+as well as the whole. If a board shows it matters, clear in
+`poly1305_finish` alone.
+
+## SPEED
+
+What was made faster with the notes in hand, and what is still to decide.
+Times are one x86-64 server core (gcc `-O`), which says little about a
+board: `tests/crypto_bench.b` is the thing to run on each board before and
+after, and its numbers belong here.
+
+**The board run** (a Pi 4 is still to do).  At the
+board's console, from a card built from this branch and again from one
+built from the commit before it (`d6be1038`):
+
+	/dis/tests/crypto_bench.dis -t 5
+
+It prints `sha384` and `hmac_sha384` in MB/s (what Venti's scores and
+devssl's records cost) and, in microseconds an operation,
+`mlkem1024_keygen`, `_encaps`, `_decaps`, `mldsa87_keygen`, `_sign`,
+`_verify`, `p384_keygen`, `_ecdh`, `_sign`, `_verify`.  What the numbers
+decide: whether the post-quantum operations cost enough on a board to be
+worth bringing in the notes' code (below).  A handshake does one of each
+ML-KEM operation between its two ends and a signature and a verification
+or two; if those come to a few milliseconds, they are not what a user
+waits for.
+
+**Run, 24 December 2026** (the maintainer; native kernel, `-t 2`, two
+passes, `d6be1038` against `4572572b`):
+
+| | Pi 5 before | after | Zero 2 W before | after |
+|---|---|---|---|---|
+| sha384, MB/s | 226 | 338 | 49.6 | 87.5 |
+| hmac_sha384, MB/s | 222 | 332 | 48.7 | 85.3 |
+| sha256, MB/s | same | same | 29.9 | 55.0 |
+| ssl hmac_sha384, MB/s | 49-51 | 70-75 | 38.9 | 59.1 |
+| ssl aes_256_gcm, MB/s | 150 | 247-254 | 10.0 | 10.0 |
+| aes256_gcm, MB/s | 369 | 360 | 10.5 | 10.5 |
+| ML-KEM-1024 key, encaps, decaps, µs | 125, 122, 146 | 122, 120, 145 | 758, 862, 1058 | 738, 855, 1062 |
+| ML-DSA-87 key, sign, verify, µs | 385, 1900, 412 | 385, 1900, 415 | 2062, 11500, 2297 | 2050, 10600, 2285 |
+| P-384 key, µs | 2070 | 704 | 10542 | 3605 |
+| P-384 ECDH, µs | 2057 | 2057 | 10492 | 10518 |
+| P-384 sign, µs | 2257 | 888 | 11500 | 4537 |
+| P-384 verify, µs | 4115 | 2747 | 20958 | 14062 |
+
+What it says: SHA-384 is half as fast again on the Pi 5 and three quarters
+faster on the Zero, and P-384's keys and signatures about three times.  The
+reductions put in line gained nothing on ARM64 (the gain was gcc's on
+x86-64).  The largest costs left are P-384 ECDH, which nothing here
+changed (2 ms on a Pi 5, 10 ms on a Zero), and ML-DSA-87 signing on the
+Zero (10 ms).  ML-KEM-1024 is a seventh of a millisecond an operation on a
+Pi 5 and a millisecond on a Zero: not what a handshake waits for.  AES-GCM
+alone read 2.5% slower on the Pi 5 (369 to 360); nothing here changed
+AES-GCM, and it is not explained.
+
+Also from that run, open: `tests/host/ctleak/accept` does not match
+armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
+public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
+`ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
+Linux, on master too (their allowance goes by function names); scan says
+"the sizes of heap or mappings follow the secret" of ML-DSA signing, not
+traced (the number of rejections is the likely cause); the timing test and
+a Pi 4 were not run.
+
+For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
+this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384
+248 MB/s; ML-KEM-1024 138, 141 and 89 µs; ML-DSA-87 301, 1142 and 313 µs;
+P-384 353, 1434, 652 and 1951 µs.
+
+| | before | after | how |
+|---|---|---|---|
+| SHA-384, SHA-512 | 100% | 73% of the instructions | rounds unrolled, 16-word schedule (`libsec/sha512block.c`) |
+| SHA-256 in C (Pi 3, Pi 4: no SHA instructions) | 100% | 71% | the same (`libsec/sha256block.c`) |
+| P-384 key generation | 0.63 ms | 0.22 ms | the base point's multiples are constants (`libsec/eccbase.h`, `ptbasemul`) |
+| P-384 signature | 0.68 ms | 0.27 ms | the same |
+| P-384 verification | 1.29 ms | 0.85 ms | the same, for its half on the base point |
+| P-256 key generation, signature, verification | 0.28, 0.30, 0.56 ms | 0.09, 0.11, 0.35 ms | the same |
+| P-384 ECDH | 0.62 ms | 0.62 ms | not changed: see below |
+| ML-KEM-1024 (key, encapsulation, decapsulation) | 100% | 87% of the instructions | the reductions and the base multiplication put in line (`libsec/mlkem_ntt.c`) |
+| ML-DSA-87 (signature, verification) | 100% | 95% | the reductions put in line (`libsec/mldsa_ntt.c`) |
+
+Speed is wanted for CNSA 2.0's set (ML-KEM-1024, ML-DSA-87, SHA-384, AES-256)
+and not for the legacy pieces; the P-256 and SHA-256 gains above came with
+P-384's and SHA-384's, the code being shared or the same shape.
+
+Half of ML-DSA-87's instructions, and two fifths of ML-KEM-1024's, are the
+Keccak permutation, which is already about what portable C gives (written
+with its 25 lanes in locals it is 9% fewer instructions with gcc on x86-64,
+none with clang, and 6% smaller compiled for ARM64: not taken).  What would
+cut it is not running it: in a signature or a verification half of the
+permutations expand the public matrix from the key's seed, the same for
+every use of a key.  A key kept expanded (the note's "prepared key") would
+make the signer's own signatures and repeated verifications under one key
+about twice as fast; it needs a place to keep it that several processes can
+share, which libsec has not.
+
+Not done, because each brings another body of code into the tree, which is
+the owner's to decide (measured here against copies built from the notes):
+
+- **P-384 as note 000002 has it** (`code/small`: C, with assembly for x86-64
+  and AArch64). Its portable C makes a key in 23 µs, signs in 22 µs, does ECDH
+  in 111 µs and verifies in 125 µs on the core above: 5 to 12 times what
+  libsec does after the change, and its assembly 3 to 4 times that again.
+  libsec's formulas are the complete ones (no exceptional case to reason
+  about) and its field arithmetic is generic over the two curves; the note's
+  is a comb with its own formulas, each with a proof.
+- **ML-KEM, ML-DSA and SHA-3 as note 000003 has them** (`code`: C, with
+  assembly for AVX2, AVX-512 and NEON). In C it is about what libsec is for
+  ML-KEM and twice as fast for ML-DSA signing; its assembly is 10 to 20 times
+  libsec on x86-64, and the note measures, on a Neoverse N1 (the kind of core
+  a Pi 5 has), ML-KEM-1024 at 22 to 28 µs an operation and ML-DSA-87 at 98 µs
+  a key or verification and 197 µs a signature.
+- On a board, measure first: where the time of a login, a TLS handshake or a
+  file read goes says which of these is worth its size.
+
 ## Not covered anywhere yet
 
-- SLH-DSA (a signature is too long for a stepper; time it, and scan it),
-  RSA and libmp's `mpexp`, Ed25519 (`libkeyring/ed25519alg.c`), P-256,
-  secp256k1, ChaCha20-Poly1305, the DRBG, SHA-2 and SHA-3 on a secret
-  outside HMAC. None has `secureStackClear`; their own tests check
-  constant time with ctgrind, on x86-64.
+- SLH-DSA signing (too long for a stepper: key generation alone is
+  3,300 million instructions; time it, and scan it), RSA key
+  generation, and RSA's blinding number: it is inverted by libmp's
+  general arithmetic, whose time and sizes follow it, and the test
+  gives it as known. DSA, ElGamal and the rest of libmp are in their
+  own tests (ctgrind, x86-64).
+- Windows: `secureStackClear` covers the word under each return
+  address with `__builtin_frame_address`, which MSVC has not; there the
+  clear is as it is without it, and nothing has measured it.
 - crypto-notes' valgrind tool (a patched Valgrind 3.27.1, from
   sourceware.org) was not built; steptaint covered the same ground on
   x86-64, and on AArch64 it is a second opinion beside armtaint.

@@ -3150,6 +3150,12 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	Dom->Tinput =>
 		t := lower(b.d.attr(n, "type"));
+		# what the browser's signin put a password in is drawn as a
+		# password field whatever type the page's script has since
+		# given it (its show-password button): Doc.secret
+		for(sl := b.d.secret; sl != nil; sl = tl sl)
+			if(hd sl == n)
+				t = "password";
 		r := newbox(Kreplaced, inl, n, st);
 		case t {
 		"checkbox" or "radio" =>

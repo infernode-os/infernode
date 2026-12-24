@@ -320,7 +320,7 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 		 * copied to this process's buffer, after the pid.
 		 */
 		user = up->genbuf+strlen(up->genbuf)+1;
-		snprint(user, sizeof(up->genbuf)-(user-up->genbuf), "%s", o->user);
+		userstr(o, user, sizeof(up->genbuf)-(user-up->genbuf));
 		devdir(c, qid, up->genbuf, 0, user, DMDIR|0555, dp);
 		prelease();
 		return 1;
@@ -346,7 +346,7 @@ proggen(Chan *c, char *name, Dirtab *tab, int ntab, int s, Dir *dp)
 
 	len = tab->length;
 	mkqid(&qid, path|tab->qid.path, c->qid.vers, QTFILE);
-	snprint(up->genbuf, sizeof(up->genbuf), "%s", o->user);	/* as above */
+	userstr(o, up->genbuf, sizeof(up->genbuf));	/* as above */
 	devdir(c, qid, tab->name, len, up->genbuf, perm, dp);
 	prelease();
 	return 1;
@@ -370,13 +370,16 @@ progstat(Chan *c, uchar *db, int n)
 	return devstat(c, db, n, 0, 0, proggen);
 }
 
+/* the permission each open mode wants, as devpermcheck has it */
+static int progaccess[] = { 0400, 0200, 0600, 0100 };
+
 static Chan*
 progopen(Chan *c, int omode)
 {
 	Prog *p;
 	Osenv *o;
 	Progctl *ctl;
-	char *user;
+	int owner;
 	int perm;
 
 	if(c->qid.type & QTDIR)
@@ -392,7 +395,7 @@ progopen(Chan *c, int omode)
 		error(Ethread);
 	o = p->osenv;
 	perm = progdir[QID(c->qid)-1].perm;
-	user = o->user;
+	owner = 1;
 	if(iseve()){
 		/*
 		 * The host owner opens any Prog's files as their owner, by
@@ -401,10 +404,20 @@ progopen(Chan *c, int omode)
 		 * and the mode it gives its own files (progwstat) is no bar,
 		 * as the host owner may set that mode too.
 		 */
-		user = eve;
-	}else if((perm & 7) == 0)
-		perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
-	devpermcheck(user, perm, omode);
+	}else{
+		if((perm & 7) == 0)
+			perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
+		owner = sameuser(up->env, o);
+	}
+	/*
+	 * devpermcheck's rule, with the Prog's user compared under the
+	 * lock its name is replaced under (setuser): the name was read
+	 * here while its Prog, in a write to /dev/user, freed it.
+	 */
+	if(!owner)
+		perm <<= 6;
+	if((progaccess[omode&3] & perm) != progaccess[omode&3])
+		error(Eperm);
 	omode = openmode(omode);
 
 	switch(QID(c->qid)){
@@ -474,12 +487,23 @@ progopen(Chan *c, int omode)
 	return c;
 }
 
+/* Does p's group hold a Prog of another user than p's? */
+static int
+grpothers(Prog *p)
+{
+	Prog *f;
+
+	for(f = p->group->head; f != nil; f = f->grpnext)
+		if(!sameuser(f->osenv, p->osenv))
+			return 1;
+	return 0;
+}
+
 static int
 progwstat(Chan *c, uchar *db, int n)
 {
 	Dir d;
 	Prog *p;
-	char *u;
 	Osenv *o;
 
 	if(c->qid.type&QTDIR)
@@ -491,9 +515,8 @@ progwstat(Chan *c, uchar *db, int n)
 		error(Ethread);
 	}
 
-	u = up->env->user;
 	o = p->osenv;
-	if(strcmp(u, o->user) != 0 && strcmp(u, eve) != 0) {
+	if(!sameuser(up->env, o) && !iseve()) {
 		prelease();
 		error(Eperm);
 	}
@@ -503,8 +526,22 @@ progwstat(Chan *c, uchar *db, int n)
 		prelease();
 		error(Eshortstat);
 	}
-	if(d.mode != ~0UL)
+	if(d.mode != ~0UL){
+		/*
+		 * The mode is the name space's: that of every Prog sharing
+		 * it, whoever they are.  The host owner sets it; anyone
+		 * else may only take permissions away.  A Prog that had
+		 * become its caller in the name space of the listener that
+		 * took the call (listen(1)) gave its own ctl mode 0666, and
+		 * then opened the ctl of every Prog of the host owner's
+		 * there, and killed them.
+		 */
+		if(!iseve() && (d.mode & 0777 & ~o->pgrp->progmode) != 0){
+			prelease();
+			error(Eperm);
+		}
 		o->pgrp->progmode = d.mode&0777;
+	}
 	prelease();
 	return n;
 }
@@ -1065,7 +1102,7 @@ progread(Chan *c, void *va, long n, vlong offset)
 	Pgrp *pg;
 	Fdsnap fs;
 	Progctl *ctl;
-	char mbuf[64], timebuf[12];
+	char mbuf[64], timebuf[12], ubuf[128];
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, a, n, 0, 0, proggen);
@@ -1091,10 +1128,11 @@ progread(Chan *c, void *va, long n, vlong offset)
 		}
 		modstatus(&p->reg, mbuf, sizeof(mbuf));
 		o = p->osenv;
+		userstr(o, ubuf, sizeof(ubuf));
 		snprint(up->genbuf, sizeof(up->genbuf), "%8d %8d %10s %s %10s %5dK %s",
 			p->pid,
 			p->group!=nil? p->group->id: 0,
-			o->user,
+			ubuf,
 			progtime(p->ticks, timebuf, timebuf+sizeof(timebuf)),
 			progstate[p->state],
 			progsize(p),
@@ -1372,11 +1410,19 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 		}
 		ct = lookupcmd(cb, progcmd, nelem(progcmd));
 		switch(ct->index){
+		/*
+		 * A group, or a tree of them, is whoever was started in
+		 * it, and a Prog may have become another user since.  The
+		 * host owner kills all of it; anyone else, who has this
+		 * ctl because the Prog is theirs (or by the mode the host
+		 * owner gave), kills the Progs of that Prog's user and
+		 * leaves the others (killsome, dis.c).
+		 */
 		case CMkillgrp:
-			killgrp(p, "killed");
+			killgrp(p, "killed", !iseve());
 			break;
 		case CMkilltree:
-			killgrptree(p, "killed");
+			killgrptree(p, "killed", !iseve());
 			break;
 		case CMkill:
 			killprog(p, "killed");
@@ -1386,6 +1432,13 @@ progwrite(Chan *c, void *va, long n, vlong offset)
 			break;
 		case CMexceptions:
 			if(p->group->id != p->pid)
+				error(Eperm);
+			/*
+			 * With either mode set an exception in one Prog of
+			 * the group ends the others: not another user's, by
+			 * a user who is not the host owner.
+			 */
+			if(!iseve() && grpothers(p))
 				error(Eperm);
 			if(strcmp(cb->f[1], "propagate") == 0)
 				p->flags |= Ppropagate;

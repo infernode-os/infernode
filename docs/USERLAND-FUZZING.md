@@ -69,7 +69,10 @@ says so.
 | `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
-| `listen` `styxlisten` | `listeners_test`, `listen_exhausted_test.sh` |
+| `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
+| `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
+| `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
+| `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
 | `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
@@ -138,9 +141,15 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tarfs` | files two directories deep not found |
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
-| `url` | `http:////evil/x`, which has no host, written as `http://evil/x` |
+| `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
+| `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
+| `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
+| `man2html` | a last line with no newline, and text joined to its macro, were left out |
+| `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
+| `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |
+| `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
@@ -224,9 +233,7 @@ Many servers here have tests of their own already; these have few or none. Read 
 
 | Commands | Why |
 |---|---|
-| `sh-arg` `sh-tk` `mload` | scripts |
-| `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
-| `git/*` | repositories from a stranger; the `git` tool has its tests |
+| `sh-tk` | scripts; only read |
 | `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
 
 ## Known and left
@@ -241,11 +248,10 @@ Many servers here have tests of their own already; these have few or none. Read 
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as
   their manual pages have it. Do not give them a stranger's file.
+- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.
-- `grid/reglisten`, `grid/regstyxlisten` and `ventisrv` still end at a call
-  they have no descriptor for, as `listen` did.
 - A call's result assigned inside a test (`if((fd = open()) == nil)`) is kept
   by `limbo` in a temporary of the frame too, so a later `fd = nil` does not
   close the file until the function returns. Assign first where that matters.

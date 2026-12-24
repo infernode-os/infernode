@@ -142,6 +142,19 @@ restrictDirWorker(result: chan of string, asnone: int)
 	writefilecontent(testdir + "/keep.txt", "original");
 	writefilecontent(testdir + "/keepdir/nested.txt", "nested");
 	createfile(testdir + "/remove.txt");
+	# The fixture is the owner's and anyone may read it, whatever an
+	# earlier run left: create gives a new file no more than its
+	# directory's mode has and an old one keeps its own, so a tree first
+	# made under a /tmp that was the owner's alone stayed the owner's
+	# alone, and none, refused the read that shows the export serves,
+	# failed the test.
+	setmode(testdir, Sys->DMDIR | 8r755);
+	setmode(testdir + "/keepdir", Sys->DMDIR | 8r755);
+	setmode(testdir + "/keepdir/overlay", Sys->DMDIR | 8r755);
+	setmode(testdir + "/removedir", Sys->DMDIR | 8r755);
+	setmode(testdir + "/keep.txt", 8r644);
+	setmode(testdir + "/keepdir/nested.txt", 8r644);
+	setmode(testdir + "/remove.txt", 8r644);
 
 	# Restrict to only "keepdir" and "keep.txt"
 	err := nsconstruct->restrictdir(testdir, "keepdir" :: "keep.txt" :: nil, 0);
@@ -191,6 +204,8 @@ restrictDirWorker(result: chan of string, asnone: int)
 	mkdirp(escape);
 	remote := "/tmp/veltro/test-restrict-remote";
 	mkdirp(remote);
+	setmode(escape, Sys->DMDIR | 8r755);
+	setmode(remote, Sys->DMDIR | 8r755);
 	err = becomenone();
 	if(err != nil) {
 		result <-= err;
@@ -3244,6 +3259,13 @@ mkdirp(path: string)
 	}
 
 	sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
+}
+
+setmode(path: string, mode: int)
+{
+	d := sys->nulldir;
+	d.mode = mode;
+	sys->wstat(path, d);
 }
 
 # Create an empty file

@@ -340,6 +340,9 @@ checkchildcaps(caps: ref Capabilities): string
 # view is made.  A caller that is none already (a subagent's, made from
 # inside its parent's name space) stays so.  Then it leaves the view's
 # name space for one that holds the view alone (builtns).
+#
+# That a caller is none says it is confined only where none is not the
+# host owner (ownernone).
 restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 {
 	if(sys == nil)
@@ -350,13 +353,16 @@ restrictnsx(caps: ref Capabilities, kind: int, auditreq: int): string
 		dot = sys->fd2path(dfd);
 	dfd = nil;
 	owner := whoami() != "none";
+	err: string;
+	if(!owner && (err = ownernone()) != nil)
+		return err;
 	ufd: ref Sys->FD;
 	if(owner) {
 		ufd = sys->open("/dev/user", Sys->OWRITE);
 		if(ufd == nil)
 			return sys->sprint("cannot become none: %r");
 	}
-	err := restrictnsx0(caps, kind, auditreq, owner);
+	err = restrictnsx0(caps, kind, auditreq, owner);
 	if(err != nil)
 		return err;
 	if(ufd != nil && sys->fprint(ufd, "none") < 0)
@@ -412,6 +418,23 @@ builtns(dot: string): string
 whoami(): string
 {
 	return readfile("/dev/user");
+}
+
+# The confinement is by identity: a confined process is none, and none
+# is nobody, refused what is the host owner's.  Where the host owner's
+# own name is none (emu takes the host account's name; /dev/hostowner
+# can be written) a process that is none is the host owner: it was taken
+# for one confined already, kept every permission the owner has (the
+# owner's files, every Prog's ctl), and nothing said so.  There is no
+# other name to give it, the user file being written once: the call is
+# refused, saying why.  A restricted name space has no hostowner file
+# (restrictdir of /dev), so a subagent's, made inside its parent's, is
+# not asked again: its parent's was refused if the owner is none.
+ownernone(): string
+{
+	if(readfile("/dev/hostowner") == "none")
+		return "cannot confine: the host owner's name is none, which is the name a confined process is given, so a confined process would be the host owner; run InferNode as a user with another name";
+	return nil;
 }
 
 # A tree lent to be read: a read-only export of src (export(2),
@@ -824,10 +847,11 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	}
 	# Expose /dis/ subdirectories listed in caps.paths (e.g. "/dis/wm" → "wm"),
 	# but not the legacy pieces: those go with the network, below, and a
-	# path grant of them gives nothing
+	# path grant of them gives nothing.  In any case of the name: on a
+	# host whose file names fold case /dis/Legacy is the same directory.
 	for(dp := filterpaths(caps.paths, "/dis/"); dp != nil; dp = tl dp) {
 		(first, nil) := splitfirst(hd dp);
-		if(first != "" && first != "legacy" && !inlist(first, disallow))
+		if(first != "" && asciilower(first) != "legacy" && !inlist(first, disallow))
 			disallow = first :: disallow;
 	}
 	# The legacy cryptographic pieces (legacy(2)) are a tree beside lib,
@@ -2250,8 +2274,8 @@ validatechildpaths(paths: list of string): string
 # Tools whose effect needs the user's approval: the coordinator asks
 # before its agent's call of one runs.  A child calls its tools as
 # modules, which no coordinator sees, so it holds none of them, whatever
-# the delegation budget says.  (task is here for promote, which applies
-# a task's staged changes to the user's files.)
+# the delegation budget says.  Which they are is what the coordinator
+# goes by (gatedtool): a tool that exports effect.
 validatechildtools(tools: list of string): string
 {
 	for(; tools != nil; tools = tl tools)
@@ -2295,10 +2319,44 @@ manifestwords(s: string): list of string
 	return l;
 }
 
+# The harness (veltrosrv) asks the user before a call of any tool whose
+# module exports effect, the tool's own account of what a call does
+# outside the name space; this asks the same of the same module, where
+# a child's tools are loaded from, so a tool gated there is one no child
+# is given.  It was a list of names (sms, dial, task): the browser, whose
+# posts the harness asks about, and any tool found in the name space
+# that exports effect, were given to a child, whose calls no one is
+# asked about.  Those three are answered by name too, wherever their
+# modules are not to be seen.  (task is gated for promote, which applies
+# a task's staged changes to the user's files.)
+EffectTool: module {
+	init:	fn(): string;
+	effect:	fn(args: string): (string, string, string);
+};
+TOOLDIR: con "/dis/veltro/tools";
+
+# Never called.  A load checks a module against the functions of the
+# module type that the loading file names, and no others: with neither
+# named here every tool loaded as an EffectTool.  These are the two the
+# harness names, so the same modules load for both.
+effectnames(m: EffectTool): string
+{
+	e := m->init();
+	if(e == nil)
+		(e, nil, nil) = m->effect(e);
+	return e;
+}
+
 gatedtool(name: string): int
 {
 	name = asciilower(name);
-	return name == "sms" || name == "dial" || name == "task";
+	if(name == "sms" || name == "dial" || name == "task")
+		return 1;
+	if(!validcapname(name))
+		return 0;
+	path := TOOLDIR + "/" + name + ".dis";
+	m := load EffectTool path;
+	return m != nil;
 }
 
 validcapname(n: string): int

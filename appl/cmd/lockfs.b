@@ -82,6 +82,17 @@ authinfo: ref Keyring->Authinfo;
 timefd: ref Sys->FD;
 
 MAXCONN: con 20;
+MAXAUTH: con 32;		# connections authenticating at once
+AUTHTIME: con 10*1000;	# ms each has for it
+MAXHELD: con 64*1024;	# bytes a client may leave unread and be served
+LINGER: con 5*1000;		# ms to write what is left to a client that has gone
+
+# what is on its way to a client, so that the server never waits for one
+Out: adt {
+	held: int;		# bytes not written yet
+};
+
+authslots: chan of int;
 
 verbose := 0;
 
@@ -210,11 +221,23 @@ server(srvrq: chan of (ref Sys->FD, string, Uproc), sync: chan of int)
 	down := 0;
 	nclient := 0;
 	tchans := array[MAXCONN] of chan of ref Tmsg;
+	ready := array[MAXCONN] of chan of ref Tmsg;	# those of tchans to take from now
+	outs := array[MAXCONN] of ref Out;
+	drained := chan[1] of int;
 	srv := array[MAXCONN] of ref Styxserver;
 	uprocs := array[MAXCONN] of Uproc;
 	lockinit();
 Service:
-	for (;;) alt {
+	for (;;) {
+	# a client that does not read its replies is not asked for more
+	for (r := 0; r < len ready; r++)
+		if (outs[r] != nil && outs[r].held <= MAXHELD)
+			ready[r] = tchans[r];
+		else
+			ready[r] = nil;
+	alt {
+	<-drained =>
+		;
 	(fd, reqstr, uprocch) := <-srvrq =>
 		if (fd == nil) {
 			if (verbose && reqstr != nil)
@@ -226,6 +249,7 @@ Service:
 			for (i := 0; i < len tchans; i++)
 				if (tchans[i] == nil) {
 					(tchans[i], srv[i]) = Styxserver.new(fd);
+					(srv[i].fd, outs[i]) = output(fd, drained);
 					if(verbose)
 						sys->print("svc started\n");
 					uprocs[i] = uprocch;
@@ -238,10 +262,11 @@ Service:
 			} else
 				nclient++;
 		}
-	(n, gm) := <-tchans =>
+	(n, gm) := <-ready =>
 		if (handletmsg(srv[n], gm, uprocs[n]) == -1) {
 			tchans[n] = nil;
 			srv[n] = nil;
+			outs[n] = nil;
 			if (uprocs[n] != nil) {
 				uprocs[n] <-= (nil, nil);
 				uprocs[n] = nil;
@@ -250,8 +275,113 @@ Service:
 				break Service;
 		}
 	}
+	}
 	if (verbose)
 		sys->print("lockfs: finished\n");
+}
+
+# A descriptor for replies to a client at fd, which takes whatever is
+# written to it at once: one client that stopped reading held the server,
+# and so every lock, for them all.
+output(fd: ref Sys->FD, drained: chan of int): (ref Sys->FD, ref Out)
+{
+	p := array[2] of ref Sys->FD;
+	if (sys->pipe(p) < 0)
+		return (fd, ref Out(0));	# as good as it can be
+	o := ref Out(0);
+	in := chan of array of byte;
+	spawn outreader(p[1], in);
+	spawn outqueue(fd, in, o, drained);
+	return (p[0], o);
+}
+
+outreader(fd: ref Sys->FD, in: chan of array of byte)
+{
+	buf := array[Styx->DEFMSIZE] of byte;
+	while ((n := sys->read(fd, buf, len buf)) > 0) {
+		a := array[n] of byte;
+		a[0:] = buf[0:n];
+		in <-= a;
+	}
+	in <-= nil;
+}
+
+outqueue(fd: ref Sys->FD, in: chan of array of byte, o: ref Out, drained: chan of int)
+{
+	wc := chan of array of byte;
+	done := chan[1] of int;
+	pidc := chan of int;
+	spawn outwriter(fd, wc, done, pidc);
+	fd = nil;
+	pid := <-pidc;
+	h, t: list of array of byte;	# t is the later, last first
+	busy := 0;		# bytes being written
+	tmo := chan[1] of int;
+	eof := 0;
+	while (!eof || busy || h != nil || t != nil) {
+		if (!busy) {
+			if (h == nil)
+				for (; t != nil; t = tl t)
+					h = hd t :: h;
+			if (h != nil) {
+				a := hd h;
+				h = tl h;
+				busy = len a;
+				wc <-= a;
+			}
+		}
+		alt {
+		a := <-in =>
+			if (a == nil) {
+				eof = 1;
+				if (busy || t != nil)
+					spawn timer(LINGER, tmo);
+			} else {
+				o.held += len a;
+				t = a :: t;
+			}
+		<-done =>
+			o.held -= busy;
+			busy = 0;
+			alt {
+			drained <-= 1 =>
+				;
+			* =>
+				;	# it is to look already
+			}
+		<-tmo =>
+			kill(pid);
+			return;
+		}
+	}
+	wc <-= nil;
+}
+
+outwriter(fd: ref Sys->FD, wc: chan of array of byte, done, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	while ((a := <-wc) != nil) {
+		{
+			sys->write(fd, a, len a);
+		} exception {
+		"write on closed pipe" =>
+			;
+		}
+		done <-= 1;
+	}
+}
+
+timer(ms: int, c: chan of int)
+{
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+kill(pid: int)
+{
+	fd := sys->open("#p/" + string pid + "/ctl", Sys->OWRITE);
+	if (fd != nil)
+		sys->fprint(fd, "kill");
 }
 
 dirgen(nil: ref Styxserver, nil: ref Styxlib->Chan,
@@ -796,29 +926,94 @@ listener(addr: string, ch: chan of (ref Sys->FD, string, Uproc),
 		sync <-= (-1, sys->sprint("cannot anounce on %s: %r", addr));
 		return;
 	}
+	authslots = chan[MAXAUTH] of int;
+	statfd := sys->open(c.dir + "/status", Sys->OREAD);
+	wait := 0;
 	sync <-= (sys->pctl(0, nil), nil);
 	for (;;) {
 		nc := dial->listen(c);
 		if (nc == nil) {
-			ch <-= (nil, sys->sprint("listen failed: %r"), nil);
+			e := sys->sprint("%r");
+			if(stillannounced(statfd)){
+				if(wait == 0){
+					sys->fprint(stderr, "lockfs: cannot take a call, trying again: %s\n", e);
+					wait = 50;
+				}
+				if((wait *= 2) > 1000)
+					wait = 1000;
+				sys->sleep(wait);
+				continue;
+			}
+			ch <-= (nil, "listen failed: " + e, nil);
 			return;
 		}
+		wait = 0;
 		dfd := sys->open(nc.dir + "/data", Sys->ORDWR);
 		if (dfd != nil) {
 			if (algs == nil)
 				ch <-= (dfd, nil, nil);
-			else
-				spawn authenticator(dfd, ch, algs);
+			else alt {
+			authslots <-= 1 =>
+				spawn authenticator(dfd, nc.cfd, ch, algs);
+			* =>
+				sys->fprint(nc.cfd, "hangup");
+			}
 		}
+	}
+}
+
+# A call that cannot be taken is not the end of the service: as in
+# listen(1), while the address is still announced (statfd is its status
+# file, opened when it was, as there may be no descriptor for it now) the
+# next is tried after a rest.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
+}
+
+# a client that does not finish authenticating is hung up on
+authtimer(cfd: ref Sys->FD, pidc: chan of int, done: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(AUTHTIME);
+	alt {
+	done <-= 1 =>
+		sys->fprint(cfd, "hangup");
+	* =>
+		;
 	}
 }
 
 # authenticate a connection, setting the user id appropriately,
 # and then act as a server, performing file operations
 # on behalf of the central process.
-authenticator(dfd: ref Sys->FD, ch: chan of (ref Sys->FD, string, Uproc), algs: list of string)
+authenticator(dfd, cfd: ref Sys->FD, ch: chan of (ref Sys->FD, string, Uproc), algs: list of string)
 {
+	pidc := chan of int;
+	done := chan[1] of int;
+	spawn authtimer(cfd, pidc, done);
+	cfd = nil;
+	pid := <-pidc;
 	(fd, err) := auth->server(algs, authinfo, dfd, 1);
+	alt {
+	done <-= 1 =>
+		kill(pid);
+	* =>
+		;	# its time was up
+	}
+	<-authslots;
 	if (fd == nil) {
 		if (verbose)
 			sys->fprint(stderr, "lockfs: authentication failed: %s\n", err);

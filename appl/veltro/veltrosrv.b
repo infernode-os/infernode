@@ -53,7 +53,9 @@ implement VeltroSrv;
 # mounted at -M) and the client's (attach name "", what one agent is
 # given of another: new, input, text, log, status, and ctl's cancel and
 # close; mounted at -c).  What is written to input through the client
-# view is another agent's, and the model is told so.
+# view is another agent's, and the model is told so.  Each attach of the
+# client view (each -c) is a view of its own, holding the sessions made
+# through it and no others (see CVIEW).
 #
 # The loop is lucibridge's agentturn, moved here with its writes to
 # /mnt/ui replaced by appends to text and log; what the grinding tuned
@@ -68,7 +70,7 @@ implement VeltroSrv;
 # namespace only, so the agent cannot name its own approve or ctl.
 #
 #	veltrosrv [-v] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag]
-#	          [-t tool,...] [-p path[:ro|:rw],...] [-M mountpoint] [-c clientmount]
+#	          [-t tool,...] [-p path[:ro|:rw],...] [-M mountpoint] [-c clientmount]...
 #
 
 include "sys.m";
@@ -129,7 +131,7 @@ scratchdir := "";		# -S: backing directory for scratch files
 provtag := "";			# -a: prefix for provenance messages ("activity=0")
 defpersona := "";		# -P: every session's persona at its start
 mountpt := "/mnt/veltro";
-clientpt := "";			# -c: where the client view is mounted too
+clientpts: list of string;	# -c: where a client view is mounted too, each a view of its own
 agentname := "Veltro";
 osname := "InferNode";
 ndbtemp := "";			# temperature= from /lib/ndb/llm, read before restriction
@@ -176,6 +178,61 @@ sender(path: big): int
 	if(opview(path))
 		return Fuser;
 	return Fagent;
+}
+
+# Which client view a path is of: each attach of the client view is given
+# a number (1 and up), a field of every path above OPVIEW, kept by every
+# walk as that bit is; 0 in the operator view.  A session belongs to the
+# view it was made through (Session.owner, 0 for the operator's), and a
+# client view's tree holds its own sessions and no others: not the
+# operator's, not another client view's.  A view is what is lent to
+# another machine or agent, and it was every session of the harness: the
+# peer listed the owner's conversation, read its text and log, wrote to
+# its input and closed it.  The operator view holds them all.
+CVSHIFT: con 33;
+
+CVIEW(path: big): int
+{
+	return int (path >> CVSHIFT) & 16r3FFFFFFF;
+}
+
+# The view of a path: everything in it but the session and the file.
+VIEWOF(path: big): big
+{
+	return path & ~big 16rFFFFFFFF;
+}
+
+nextcview := 0;
+
+# The most live sessions one client view holds: new is refused past it.
+# Each is a model session and a view of the tool server; a peer's
+# harness keeps one for each of its own sessions (tools9p's limit of
+# agents alive in a tree is 16 too).  The operator's are not counted.
+MAXCLIENTSESS: con 16;
+
+# Whether the view of path holds s.
+holds(path: big, s: ref Session): int
+{
+	return s != nil && (opview(path) || s.owner == CVIEW(path));
+}
+
+# The session a path names, if the path's view holds it.
+sessionof(path: big): ref Session
+{
+	s := findsession(SESSID(path));
+	if(!holds(path, s))
+		return nil;
+	return s;
+}
+
+# The live sessions a client view holds.
+heldby(cv: int): int
+{
+	n := 0;
+	for(l := sessions; l != nil; l = tl l)
+		if(!(hd l).closed && (hd l).owner == cv)
+			n++;
+	return n;
 }
 
 opfile(ft: int): int
@@ -256,6 +313,7 @@ Session: adt {
 	view:		int;		# its view of the tool server (/tool/.s/N), or -1
 	hop:		Hop;		# this turn's place in a chain of agents' turns (nexthop)
 	sent:		Hop;		# the greatest count of the agents' messages no turn has taken
+	owner:		int;		# the client view it was made through (CVIEW), 0: the operator's
 };
 
 sessions: list of ref Session;
@@ -2287,7 +2345,7 @@ llmstop(s: ref Session)
 
 # ---- Session table ----
 
-newsession(): ref Session
+newsession(owner: int): ref Session
 {
 	al := load AgentLib AgentLib->PATH;
 	if(al == nil)
@@ -2297,7 +2355,7 @@ newsession(): ref Session
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
 		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
-		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""));
+		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""), owner);
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):
 	# its calls are made through a view of the tool server numbered for
@@ -2499,6 +2557,7 @@ Evq: adt {
 	q:	list of string;		# newest first
 	n:	int;
 	rd:	ref Tmsg.Read;
+	cv:	int;		# the client view it was opened in (told of its sessions alone), 0: the operator's
 };
 evfids: list of ref Evq;
 MAXEVQ: con 1024;
@@ -2508,6 +2567,8 @@ tell(s: ref Session, what: string)
 	line := sys->sprint("%d %s\n", s.id, what);
 	for(l := evfids; l != nil; l = tl l) {
 		e := hd l;
+		if(e.cv != 0 && e.cv != s.owner)
+			continue;	# another view's session
 		if(e.n >= MAXEVQ)
 			continue;	# a watcher that does not read misses the rest
 		e.q = line :: e.q;
@@ -2546,14 +2607,14 @@ evanswer(e: ref Evq)
 	srv.reply(ref Rmsg.Read(m.tag, array of byte out));
 }
 
-evread(m: ref Tmsg.Read)
+evread(m: ref Tmsg.Read, cv: int)
 {
 	for(l := evfids; l != nil; l = tl l)
 		if((hd l).fid == m.fid)
 			break;
 	e: ref Evq;
 	if(l == nil) {
-		e = ref Evq(m.fid, nil, 0, nil);
+		e = ref Evq(m.fid, nil, 0, nil, cv);
 		evfids = e :: evfids;
 	} else
 		e = hd l;
@@ -2827,7 +2888,7 @@ dirgen(path: big): (ref Sys->Dir, string)
 	Qnew =>		return (dir("new", 8r444, path), nil);
 	Qevent =>	return (dir("event", 8r444, path), nil);
 	}
-	s := findsession(sid);
+	s := sessionof(path);
 	if(s == nil)
 		return (nil, Enotfound);
 	if(opfile(ft) && !opview(path))
@@ -3139,7 +3200,7 @@ navigator(navops: chan of ref Navop)
 		Walk =>
 			ft := FTYPE(n.path);
 			sid := SESSID(n.path);
-			view := n.path & OPVIEW;
+			view := VIEWOF(n.path);
 			case ft {
 			Qroot =>
 				case n.name {
@@ -3148,7 +3209,7 @@ navigator(navops: chan of ref Navop)
 				"event" =>	n.path = MKPATH(0, Qevent) | view;
 				* =>
 					(id, r) := str->toint(n.name, 10);
-					if(r != "" || findsession(id) == nil) {
+					if(r != "" || id < 0 || id > 16rFFFFFF || !holds(n.path, findsession(id))) {
 						n.reply <-= (nil, Enotfound);
 						continue;
 					}
@@ -3167,7 +3228,7 @@ navigator(navops: chan of ref Navop)
 				"context" =>	nft = Qcontext;
 				"note" =>	nft = Qnote;
 				}
-				if(nft < 0 || (opfile(nft) && view == big 0)) {
+				if(nft < 0 || (opfile(nft) && !opview(n.path))) {
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
@@ -3183,13 +3244,13 @@ navigator(navops: chan of ref Navop)
 		Readdir =>
 			ft := FTYPE(n.path);
 			sid := SESSID(n.path);
-			view := n.path & OPVIEW;
+			view := VIEWOF(n.path);
 			case ft {
 			Qroot =>
-				# new, then the live sessions, oldest first
+				# new, then the view's live sessions, oldest first
 				live: list of ref Session;
 				for(l := sessions; l != nil; l = tl l)
-					if(!(hd l).closed)
+					if(!(hd l).closed && holds(n.path, hd l))
 						live = hd l :: live;
 				i := 0;
 				sent := 0;
@@ -3210,7 +3271,7 @@ navigator(navops: chan of ref Navop)
 					i++;
 				}
 			Qsessdir =>
-				fts := sessfiles(view != big 0);
+				fts := sessfiles(opview(n.path));
 				for(i := n.offset; i < len fts && i < n.offset + n.count; i++)
 					n.reply <-= dirgen(MKPATH(sid, fts[i]) | view);
 			}
@@ -3387,12 +3448,19 @@ Serve:
 			break Serve;
 		Attach =>
 			# The view is the name attached to; see OPVIEW.
+			# Each attach of the client view is a view of its own; see CVIEW.
 			root := MKPATH(0, Qroot);
 			if(m.aname == "ctl")
 				root |= OPVIEW;
 			else if(m.aname != "") {
 				srv.reply(ref Rmsg.Error(m.tag, "no such view: attach \"\" or \"ctl\""));
 				break;
+			} else {
+				if(nextcview >= 16r3FFFFFFF) {
+					srv.reply(ref Rmsg.Error(m.tag, "no more client views"));
+					break;
+				}
+				root |= big ++nextcview << CVSHIFT;
 			}
 			c := srv.newfid(m.fid);
 			if(c == nil) {
@@ -3422,7 +3490,7 @@ Serve:
 			qid := Qid(c.path, 0, c.qtype);
 			c.open(mode, qid);
 			if(FTYPE(c.path) == Qevent)
-				evfids = ref Evq(m.fid, nil, 0, nil) :: evfids;
+				evfids = ref Evq(m.fid, nil, 0, nil, CVIEW(c.path)) :: evfids;
 			srv.reply(ref Rmsg.Open(m.tag, qid, srv.iounit()));
 		Read =>
 			(c, err) := srv.canread(m);
@@ -3435,9 +3503,8 @@ Serve:
 				break;
 			}
 			ft := FTYPE(c.path);
-			sid := SESSID(c.path);
 			if(ft == Qevent) {
-				evread(m);
+				evread(m, CVIEW(c.path));
 				break;
 			}
 			if(ft == Qnew) {
@@ -3445,7 +3512,12 @@ Serve:
 					srv.reply(styxservers->readbytes(m, nil));
 					break;
 				}
-				s := newsession();
+				cv := CVIEW(c.path);
+				if(cv != 0 && heldby(cv) >= MAXCLIENTSESS) {
+					srv.reply(ref Rmsg.Error(m.tag, sys->sprint("too many sessions: a client view holds %d; close one", MAXCLIENTSESS)));
+					break;
+				}
+				s := newsession(cv);
 				if(s == nil) {
 					srv.reply(ref Rmsg.Error(m.tag, "cannot start session"));
 					break;
@@ -3453,7 +3525,7 @@ Serve:
 				srv.reply(styxservers->readstr(m, string s.id + "\n"));
 				break;
 			}
-			s := findsession(sid);
+			s := sessionof(c.path);
 			if(s == nil) {
 				srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 				break;
@@ -3514,7 +3586,7 @@ Serve:
 				break;
 			}
 			ft := FTYPE(c.path);
-			s := findsession(SESSID(c.path));
+			s := sessionof(c.path);
 			if(s == nil) {
 				srv.reply(ref Rmsg.Error(m.tag, Enotfound));
 				break;
@@ -3675,7 +3747,7 @@ Serve:
 			# gone.  The turn is stopped, and the session closed (now, or
 			# when the turn has ended).
 			if(cf != nil && FTYPE(cf.path) == Qctl &&
-			   (hs := findsession(SESSID(cf.path))) != nil && hs.holder == m.fid) {
+			   (hs := sessionof(cf.path)) != nil && hs.holder == m.fid) {
 				hs.holder = -1;
 				appendlog(hs, "session: its holder has gone");
 				if(hs.running) {
@@ -3690,14 +3762,14 @@ Serve:
 			   cf.data != nil) {
 				msg := string cf.data;
 				cf.data = nil;
-				if((s := findsession(SESSID(cf.path))) != nil)
+				if((s := sessionof(cf.path)) != nil)
 					startturn(s, sender(cf.path), msg);
 			}
 			if(cf != nil && FTYPE(cf.path) == Qcontext && cf.data != nil &&
 			   (cf.mode & 3) != Sys->OREAD) {
 				h := cf.data;
 				cf.data = nil;
-				if((s := findsession(SESSID(cf.path))) != nil)
+				if((s := sessionof(cf.path)) != nil)
 					setcontext(s, h);
 			}
 			srv.clunk(m);
@@ -3730,7 +3802,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]\n");
+	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]...\n");
 	raise "fail:usage";
 }
 
@@ -3776,7 +3848,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
 		'M' =>	mountpt = arg->earg();
 		'A' =>	activitystores = 1;
-		'c' =>	clientpt = arg->earg();
+		'c' =>	clientpts = arg->earg() :: clientpts;
 		* =>	usage();
 		}
 	if(arg->argv() != nil)
@@ -3911,7 +3983,9 @@ init(nil: ref Draw->Context, args: list of string)
 	sys->create(mountpt, Sys->OREAD, 8r755 | Sys->DMDIR);
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL, "ctl") < 0)
 		fatal(sys->sprint("mount %s failed: %r", mountpt));
-	if(clientpt != "") {
+	# Each -c is an attach of its own: a client view with its own sessions.
+	for(; clientpts != nil; clientpts = tl clientpts) {
+		clientpt := hd clientpts;
 		sys->create(clientpt, Sys->OREAD, 8r755 | Sys->DMDIR);
 		if(sys->mount(fds[1], nil, clientpt, Sys->MREPL, "") < 0)
 			fatal(sys->sprint("mount %s failed: %r", clientpt));

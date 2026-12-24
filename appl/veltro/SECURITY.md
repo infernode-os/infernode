@@ -423,9 +423,15 @@ the tool server) whatever the grants say.
 
 A child calls its tools as loaded modules, so the coordinator, which asks the
 user before its own agent's call of `sms`, `dial` or `task promote` runs,
-never sees a child's call. A child is therefore given none of `sms`, `dial`
-and `task`, whatever the delegation budget holds: spawn refuses the request
-and `restrictchildns()` refuses the capabilities.
+never sees a child's call. A child is therefore given no tool the coordinator
+asks about, whatever the delegation budget holds: spawn refuses the request
+and `restrictchildns()` refuses the capabilities. Which tools those are is one
+rule for both, `nsconstruct->gatedtool`: a tool whose module exports
+`effect()`, as the coordinator's gate has it. Today that is `sms`, `dial`,
+`task` and `charon` (whose posted forms are asked about), and any tool found
+in the name space that exports it. It was the three names: `charon`, and a
+found tool with an `effect()`, were given to a child and called with no one
+asked.
 
 A child has one name space for all its tools. One that can run commands
 (`exec`, `shell`, `shellcmds`) is not given the UI's files even when it also

@@ -103,9 +103,134 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	report("chacha20_poly1305", n, sys->millisec() - t0);
 
+	t0 = sys->millisec();
+	n = big 0;
+	d384 := array[Keyring->SHA384dlen] of byte;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->sha384(buf, len buf, d384, nil);
+		n += big bsize;
+	}
+	report("sha384", n, sys->millisec() - t0);
+
+	t0 = sys->millisec();
+	n = big 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->hmac_sha384(buf, len buf, key, d384, nil);
+		n += big bsize;
+	}
+	report("hmac_sha384", n, sys->millisec() - t0);
+
+	pubkey();
+
 	sslpipe("tcp_loopback", nil, buf);
 	sslpipe("ssl_hmac_sha384", "hmac_sha384", buf);
 	sslpipe("ssl_aes256gcm", "aes_256_gcm", buf);
+}
+
+# CNSA 2.0's public-key operations, which are counted and not measured
+# in bytes: for each, how many in secs and the microseconds one takes.
+#
+#	what=NAME us=T ops=N ms=T
+#
+pubkey()
+{
+	h := array[Keyring->SHA384dlen] of {* => byte 16r5a};
+
+	(kpk, ksk) := kr->mlkem1024_keygen();
+	(kct, nil) := kr->mlkem1024_encaps(kpk);
+	t0 := sys->millisec();
+	n := 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->mlkem1024_keygen();
+		n++;
+	}
+	opreport("mlkem1024_keygen", n, sys->millisec() - t0);
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->mlkem1024_encaps(kpk);
+		n++;
+	}
+	opreport("mlkem1024_encaps", n, sys->millisec() - t0);
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->mlkem1024_decaps(ksk, kct);
+		n++;
+	}
+	opreport("mlkem1024_decaps", n, sys->millisec() - t0);
+
+	t0 = sys->millisec();
+	n = 0;
+	sk: ref Keyring->SK;
+	while(sys->millisec() - t0 < secs*1000){
+		sk = kr->genSK("mldsa87", "bench", 0);
+		n++;
+	}
+	opreport("mldsa87_keygen", n, sys->millisec() - t0);
+	if(sk == nil){
+		sys->print("what=mldsa87 error=genSK\n");
+		return;
+	}
+	pk := kr->sktopk(sk);
+	cert: ref Keyring->Certificate;
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		cert = kr->sign(sk, 0, kr->sha384(h, len h, nil, nil), "sha384");
+		n++;
+	}
+	opreport("mldsa87_sign", n, sys->millisec() - t0);
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		if(kr->verify(pk, cert, kr->sha384(h, len h, nil, nil)) == 0){
+			sys->print("what=mldsa87_verify error=refused\n");
+			return;
+		}
+		n++;
+	}
+	opreport("mldsa87_verify", n, sys->millisec() - t0);
+
+	(priv, pub) := kr->p384_keygen();
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->p384_keygen();
+		n++;
+	}
+	opreport("p384_keygen", n, sys->millisec() - t0);
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->p384_ecdh(priv, pub);
+		n++;
+	}
+	opreport("p384_ecdh", n, sys->millisec() - t0);
+	sig: array of byte;
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		sig = kr->p384_ecdsa_sign(priv, h);
+		n++;
+	}
+	opreport("p384_sign", n, sys->millisec() - t0);
+	t0 = sys->millisec();
+	n = 0;
+	while(sys->millisec() - t0 < secs*1000){
+		kr->p384_ecdsa_verify(pub, h, sig);
+		n++;
+	}
+	opreport("p384_verify", n, sys->millisec() - t0);
+}
+
+opreport(what: string, n, ms: int)
+{
+	if(n == 0 || ms == 0){
+		sys->print("what=%s error=none\n", what);
+		return;
+	}
+	sys->print("what=%s us=%d ops=%d ms=%d\n", what, int (big ms * big 1000 / big n), n, ms);
 }
 
 # devssl pushed on both ends of a TCP connection over the loopback with

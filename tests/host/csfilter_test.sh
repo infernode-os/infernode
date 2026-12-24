@@ -6,7 +6,10 @@
 #
 # A site on two ports (tests/host/csfilter/site.py, every request
 # logged); the browser (wm/charon -h, driven by the Veltro charon tool
-# through toolcall) started under `ndb/csfilter -p localhost!P1`.  The
+# through toolcall) started under `ndb/csfilter -p localhost!P1`, the
+# site also under a name of the test's own (the tool is not sent to a
+# local address: its navigation to 127.0.0.1 and localhost at the
+# allowed port is refused by the tool and nothing is sent).  The
 # first port's page loads; it links to the second, redirects to it,
 # shows a picture and a frame from it: the tool's navigation there, a
 # link followed and the redirect all fail, and the second port is sent
@@ -57,11 +60,15 @@ runemu() {	# script, seconds
 }
 
 TOOL=/dis/veltro/tools/charon.dis
+# The charon tool is not sent to a local address, whatever the filter
+# allows: its navigations name the site by a name of the test's own,
+# which a database given to cs makes the loopback's.
+echo 'ip=127.0.0.1 sys=testsite' > "$W/ndb"
 cat > "$W/one.sh" <<INFERNO
 load std
-ndb/cs
+ndb/cs -f $T/ndb
 @{
-	ndb/csfilter -p localhost!$P1 >[2] $T/err
+	ndb/csfilter -p localhost!$P1 testsite!$P1 >[2] $T/err
 	ndb/csquery tcp!localhost!$P2 > $T/q.port >[2=1]
 	ndb/csquery tcp!127.0.0.1!$P1 > $T/q.given >[2=1]
 	ndb/csquery '!sys=x' > $T/q.attr >[2=1]
@@ -69,7 +76,7 @@ ndb/cs
 	for i in 1 2 3 4 5 6 7 8 9 10 { if {! ftest -e '#scharon/fs'} { sleep 1 } }
 	mount -A '#scharon/fs' /mnt/charon
 	for i in 1 2 3 4 5 6 7 8 9 10 { if {! grep -s CSF-ALLOWED /mnt/charon/text} { sleep 1 } }
-	/dis/tests/toolcall.dis $TOOL 'read title' 'navigate http://127.0.0.1:$P2/direct' 'navigate http://localhost:$P1/' 'follow 1' 'read title' 'navigate http://localhost:$P1/away' 'read title' > $T/tool >[2=1]
+	/dis/tests/toolcall.dis $TOOL 'read title' 'navigate http://testsite:$P2/direct' 'navigate http://testsite:$P1/' 'follow 1' 'read title' 'navigate http://testsite:$P1/away' 'read title' 'navigate http://127.0.0.1:$P1/toolprobe' 'navigate http://localhost:$P1/toolprobe' > $T/tool >[2=1]
 }
 ndb/csquery tcp!127.0.0.1!$P2 > $T/q.outside >[2=1]
 touch $T/one.done
@@ -107,6 +114,10 @@ call 3 | grep -q "Title: allowed" && call 4 | grep -q "csfilter: port $P2 not al
 grep -q "^$P1 /away" "$W/log.one" && pass "the redirecting page was asked" || fail "no /away in the log"
 call 6 | grep -q "csfilter: port $P2 not allowed" && ! call 7 | grep -qx reached &&
 	pass "a redirect to another port not followed" || fail "redirect: $(call 6) / $(call 7)"
+call 8 | grep -q "not sent to a local or private address" && call 9 | grep -q "not sent to a local or private address" &&
+	! grep -q toolprobe "$W/log.one" &&
+	pass "the tool's own navigation to the loopback, which the filter allows, refused by the tool: nothing sent" ||
+	fail "tool to the loopback: $(call 8) / $(call 9) / $(grep toolprobe "$W/log.one")"
 if grep -q "^$P2 " "$W/log.one"; then
 	fail "the other port was sent: $(grep "^$P2 " "$W/log.one" | tr '\n' ' ')"
 else

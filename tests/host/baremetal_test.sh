@@ -6683,7 +6683,7 @@ PYEOF
 
     OUT="$(between 'NSRODONE' 'LEGDONE')"
     if grep -q -- '--- PASS: ConfinedBeginsInCore (' <<<"$OUT" && grep -q -- '--- PASS: NetToolGivenLegacy (' <<<"$OUT" \
-            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^5 passed' <<<"$OUT"; then
+            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^6 passed' <<<"$OUT"; then
         pass "virt: legacy_test: a confined name space holds its view alone, unmount shows nothing under it ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
     else
         fail "virt: legacy_test did not pass in the kernel: $(grep -E -A2 -- '--- (FAIL|SKIP)|passed|cannot load' <<<"$OUT" | head -9 | tr '\n' ' ')"

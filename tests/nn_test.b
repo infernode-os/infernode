@@ -365,6 +365,8 @@ testFile(t: ref T)
 		"nn 1\ninputs 9\npool 3 3 1 0 3\n",
 		"nn 1\ninputs 4\nconv 65537 65537 1 1 1 1 linear\n",
 		"nn 1\ninputs 4\ndense 99999999999 linear\n",
+		"nn 1\ninputs 131072\nconv 65536 32769 2 65536 32769 1 linear\n",
+		"nn 1\ninputs 131072\npool 65536 32769 2 65536 32769\n",
 	};
 	for(i := 0; i < len bad; i++){
 		fd := sys->create(file, Sys->OWRITE, 8r664);
@@ -524,6 +526,26 @@ testRefuse(t: ref T)
 		ok = 1;
 	}
 	t.assert(ok, "a layer after softmax refused");
+	# 65536 by 32769 cells is past an int: the product was negative, so
+	# not too large, and twice it is 131072, which the inputs then were
+	ok = 0;
+	{
+		e := Net.empty(131072);
+		e.conv(65536, 32769, 2, 65536, 32769, 1, Nn->Linear);
+	} exception {
+	"nn:*" =>
+		ok = 1;
+	}
+	t.assert(ok, "a grid whose cells are past an int refused (conv)");
+	ok = 0;
+	{
+		e := Net.empty(131072);
+		e.pool(65536, 32769, 2, 65536, 32769);
+	} exception {
+	"nn:*" =>
+		ok = 1;
+	}
+	t.assert(ok, "a grid whose cells are past an int refused (pool)");
 }
 
 init(nil: ref Draw->Context, args: list of string)

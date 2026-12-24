@@ -157,10 +157,25 @@ init(ctxt: ref Draw->Context, argv: list of string)
 listener(c: Sys->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, algs: list of string, lsync: chan of int)
 {
 	lsync <-= sys->pctl(0, nil);
+	statfd := sys->open(c.dir + "/status", Sys->OREAD);
+	wait := 0;
 	for (;;) {
 		(n, nc) := sys->listen(c);
-		if (n == -1)
-			error(sys->sprint("listen failed: %r"));
+		if (n == -1) {
+			e := sys->sprint("%r");
+			if(stillannounced(statfd)){
+				if(wait == 0){
+					sys->fprint(stderr(), "styxlisten: cannot take a call, trying again: %s\n", e);
+					wait = 50;
+				}
+				if((wait *= 2) > 1000)
+					wait = 1000;
+				sys->sleep(wait);
+				continue;
+			}
+			error("listen failed: " + e);
+		}
+		wait = 0;
 		if (verbose)
 			sys->fprint(stderr(), "styxlisten: got connection from %s",
 					readfile(nc.dir + "/remote"));
@@ -186,6 +201,27 @@ listener(c: Sys->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, 
 				}
 		}
 	}
+}
+
+# A call that cannot be taken is not the end of the service: as in
+# listen(1), while the address is still announced (statfd is its status
+# file, opened when it was, as there may be no descriptor for it now) the
+# next is tried after a rest.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
 }
 
 rateallow(): int
@@ -282,7 +318,11 @@ popen(ctxt: ref Draw->Context, argv: list of string, lsync: chan of int): ref Sy
 runcmd(ctxt: ref Draw->Context, argv: list of string, stdin: ref Sys->FD,
 		sync: chan of int, lsync: chan of int)
 {
-	sys->pctl(Sys->FORKFD, nil);
+	# its own end of the pipe and the standard files, and nothing else,
+	# as styxlisten(1) has it: with a copy of the whole table (FORKFD)
+	# the command held the listener's end too, and never saw the end of
+	# its input when the listener had gone
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: stdin.fd :: nil);
 	sys->dup(stdin.fd, 0);
 	stdin = nil;
 	sync <-= 0;

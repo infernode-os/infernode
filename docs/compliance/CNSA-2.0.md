@@ -189,7 +189,8 @@ and none of it has a post-quantum part.
 - **Pieces, and exceptions, listed.** dp9ik, TLS-PSK and sdg are legacy pieces,
   built to `/dis/legacy/crypt/proto`; they are loaded from
   `/dis/lib/crypt/proto`, which the core has empty: a program in the core
-  cannot load them.  `rcpu`, `rimport`, `brick` and factotum's `p9any`
+  does not find them there (a program that can read the legacy tree can load
+  one by its path in it, §3.10).  `rcpu`, `rimport`, `brick` and factotum's `p9any`
   protocol (which loads dp9ik in a helper process) are exceptions in
   `/lib/sh/core` and call legacy(2).
 - **Off unless asked for.** Nothing speaks dp9ik until a `proto=dp9ik` key is
@@ -221,7 +222,14 @@ profile, and there is no process "started before the core". The build checks
 it: `tools/verify-dis-build.sh` fails if a core directory holds a piece
 `tools/dis-manifest.txt` does not list there, and an install of the legacy
 pieces takes their old copies out of the core's directories (a tree built
-before they had a tree of their own held them there). The core is:
+before they had a tree of their own held them there). A tree that is written
+over an older one must take out what it no longer has, since the directories
+are read by listing: the Android app, which extracts its tree over the last
+one at an upgrade, removes the files the new package does not ship
+(`tests/host/android_extract_test.sh`); iOS makes its tree afresh at each
+update, a board's card is written whole, and `disk/gefsroot` removes what an
+install drops. An archive unpacked by hand over an older tree is not covered:
+security-check's `CRYPTO-CNSA` (§3.10) is what shows it. The core is:
 
 | Directory | Pieces |
 |-----------|--------|
@@ -306,7 +314,13 @@ four directories hold, in its own name space, exactly the pieces the record name
    legacy tree's four directories bound after the core's; and security-check's
    `CRYPTO-CNSA` and `CRYPTO-PROCS` pass, then `CRYPTO-PROCS` names each of three
    processes that changed their own name spaces (the legacy pieces bound by a
-   program not listed, a directory bound before `group`, a bind over `suite`).
+   program not listed, a directory bound before `group`, a bind over `suite`),
+   and each of three that reached the directories by another way (the tree
+   bound under another name with the legacy groups after it there, something
+   bound before `/dis/lib`, something before `/dis`); a process with a bind of
+   its own on the root is counted apart and not as the core, an editor's
+   commands before `/dis` leave a process in the core, and the check fails
+   with no awk (nothing classified) and with no process to read.
 
 It does not probe whether a piece can be written: on a hosted machine a session's
 program can write `/dis` (§3.11).
@@ -315,11 +329,44 @@ What an operator runs on a live machine is security-check(8): `CRYPTO-PROCS` rea
 every process's `status` and `ns` (`/lib/sh/cryptoclass`) and fails, naming the pid,
 module and reason, a process with the legacy pieces that is not a listed exception,
 with them on only some of the four directories, or with anything else bound or
-mounted on `/dis/lib/crypt` or beneath it. A process started by an exception
-inherits its name space and is held to the list by its own module's name, as the
-exception is. It reads both kernels' forms of `/prog/n/ns` (the native kernel
-prints names from its root, `#/`). It reads names: a process that sets out to
-deceive it can (§3.11).
+mounted on `/dis/lib/crypt` or beneath it. It fails as well a process with
+something bound or mounted on a directory above (`/dis/lib`, `/dis`) that is not
+an editor's commands before `/dis`; and one that has bound the tree, a directory
+above it or the legacy tree under another name, since a mount is on the directory
+whatever name it was made by. A line the checking shell has in its own name space
+too is passed over, unless it is on `/dis/lib/crypt` itself: boot made it, for
+every process (a board's card after the kernel's `/dis`). A process whose root is not the checking
+shell's (something of its own on `/`, or a name space made new, as a confined
+program's and a file server's are) is counted apart, "not read": its `ns` does not
+say what its `/dis/lib/crypt` holds. A process the classification says nothing of
+fails, and so does a machine on which none was read: `CRYPTO-PROCS` passes only for
+the processes it looked at, and says how many of each kind. A process started by an
+exception inherits its name space and is held to the list by its own module's name,
+as the exception is. It reads both kernels' forms of `/prog/n/ns` (the native kernel
+prints names from its root, `#/`).
+
+It reads names, as the binds were made, at the moment it runs. So it is a check
+that no program has left the core by the means the system gives for it, and not a
+proof that none could. It does not see:
+
+- **a module already loaded.** TLS reads its pieces when it is initialised. A
+  process that had the legacy pieces bound then, and has unmounted them since,
+  shows nothing and still speaks them;
+- **a piece loaded by its own path.** The pieces are module files the owner can
+  read: a program can load one from `/dis/legacy/crypt` by that name with nothing
+  bound. "A program in the core cannot load them" (§3.8) is true of the name a
+  protocol loads them by, `/dis/lib/crypt`;
+- **a name it does not know.** The same directory has other names (the host's tree
+  through another device or mount, a copy of the files); the check knows the ones
+  the tree uses and the ones that end in `dis`, `dis/lib`, `dis/lib/crypt` or hold
+  `dis/legacy`;
+- **a root of its own.** Counted, not read;
+- **who a process is.** The exception list is matched against the module's name,
+  which is the program's to choose.
+
+Each is within what a program of the owner's login can do anyway (§3.11, "Which
+code runs"). A confined program that was not given the network has no legacy tree
+to load from or bind (§3.11, "A confined program").
 
 Beyond the record, the system is checked end to end:
 
@@ -381,7 +428,9 @@ Beyond the record, the system is checked end to end:
   devices), `Legacy->bind` fails saying the legacy pieces are not there, and an
   unmount of `/dis` or the root brings back nothing the confinement took away
   (`tests/legacy_test.b` *ConfinedBeginsInCore*, *ConfinedStaysInCore*, for an
-  agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing.
+  agent and a tool call with `exec`). A path grant of `/dis/legacy` gives nothing,
+  in any case of the name (a host that folds case has `/dis/Legacy` as the same
+  directory; *PathGrantAnyCase*).
   A tool that is given the network (`needsnet` in `appl/veltro/nsconstruct.b`,
   the predicate that gives it `/net`: the fetch tools and git) is given
   `/dis/legacy` with it and binds the pieces itself; after `Legacy->bind` no
@@ -391,6 +440,15 @@ Beyond the record, the system is checked end to end:
   makes beneath `/dis` (a shell command it was granted can call `bind`) changes
   what it sees and not what it may write. On a board, whose card has no owners,
   it rests on the tree being lent read-only at boot.
+- **A board whose root comes from the network.** A card's `rootpath` file can
+  name a file server (`net tcp!host!port`, docs/BAREMETAL.md): the board then
+  mounts it with no authentication and in clear, and takes `/dis`, `/lib` and
+  the rest from it, the core's directories, the record and this check among
+  them, and `/usr` if the server has one. On such a board the core is whatever
+  that server, or anyone who can answer for its address, serves; "from the
+  first process of boot" (§3.9) is true of a board whose root is its card or a
+  disk. It is off unless the card asks for it. Authenticating that mount is not
+  done.
 - **Where a program's data goes.** The core governs what a process itself speaks.
   An exception that serves files is there to carry what it is given to peers
   outside the core: a program in the core that writes a request to `/mnt/web`,
@@ -443,7 +501,7 @@ The hybrid construction exceeds the CNSA 2.0 baseline (which permits PQ-only).
 | **G10** | One policy for **TLS** | **Closed.** What TLS speaks is what its name space holds; the core binds CNSA's pieces alone (§3.9). | — |
 | **G11** | The **TLS server** | **Closed.** `tls->server` has the CNSA hybrid (preferred), P-384 keys and signatures, and in the core serves the core's pieces alone (§3.9). | — |
 | **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** In the core a chain's signatures and CertificateVerify have only the core's schemes (RFC 9151 §5). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
-| **G13** | No setting that turns the above off | **Closed.** There was a CNSA mode (the host's `CNSAMODE`, a board's `cnsamode` card file, `/env/cnsamode`, `/env/cnsatls`): a machine started without it spoke the classical forms. It is gone. InferNode's own protocols have one form (§3.7); TLS speaks what the name space holds, the core is bound by the login profile, and each exception is listed and checked (§3.9, §3.10). | — |
+| **G13** | No setting that turns the above off | **Closed.** There was a CNSA mode (the host's `CNSAMODE`, a board's `cnsamode` card file, `/env/cnsamode`, `/env/cnsatls`): a machine started without it spoke the classical forms. It is gone. InferNode's own protocols have one form (§3.7); TLS speaks what the name space holds; the core is `/dis/lib/crypt` as built, with nothing bound and nothing run to make it so, and each exception is listed and checked (§3.9, §3.10). What that does not hold is in §3.10 and §3.11: it is the default of every program and a record that is checked, not a barrier to a program of the owner's that sets out to leave it. | — |
 
 ### 5.1 Why G4–G8, and what they break
 

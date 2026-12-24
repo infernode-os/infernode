@@ -786,6 +786,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
 dis/tests/charonsignin.dis
+dis/tests/slowfactotum.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
 dis/tests/codec_race.dis
@@ -801,6 +802,7 @@ dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis
 dis/tests/daytime_test.dis
+dis/tests/dbm_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
@@ -997,6 +999,10 @@ dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
 dis/tests/pgrp_race_test.dis
 dis/tests/prog_owner_test.dis
+dis/tests/prog_user_test.dis
+dis/tests/user_race_test.dis
+dis/tests/listen_caller.dis
+dis/tests/owner_none.dis
 dis/tests/png_hostile_test.dis
 dis/tests/devaudio_read_test.dis
 dis/tests/devfs_longpath_test.dis
@@ -1049,6 +1055,7 @@ dis/tests/sort_test.dis
 dis/tests/spawn_helpers_test.dis
 dis/tests/spawn_test.dis
 dis/tests/libsec_kat_test.dis
+dis/tests/speech_race.dis
 dis/tests/speechfake.dis
 dis/tests/ssl_transport_test.dis
 dis/tests/stderr_test.dis

@@ -52,6 +52,23 @@ for f in package-windows-zip.ps1 build-dev-bundle.ps1; do
 done
 [ $fail = 0 ] && echo "PASS: the Windows packages stage them too"
 
+# and release.yml's own Windows job, whose list is the one that ships: it
+# was not looked at here, and v0.12.1's Windows packages had no man, doc,
+# icons, n or appl
+winlists=$(grep -E 'foreach \(\$d in @\("dis"' .github/workflows/release.yml)
+[ -n "$winlists" ] || { echo "FAIL: no Windows staging list in release.yml"; fail=1; }
+for d in $want; do
+	if printf '%s\n' "$winlists" | grep -vq "\"$d\""; then
+		echo "FAIL: release.yml's Windows job does not stage $d"; fail=1
+	fi
+done
+nwin=$(printf '%s\n' "$winlists" | wc -l | tr -d ' ')
+nwindrop=$(grep -cE 'appl" -Recurse -Filter \*\.dis \| Remove-Item' .github/workflows/release.yml)
+if [ "$nwindrop" != "$nwin" ]; then
+	echo "FAIL: release.yml's Windows job ships appl's .dis"; fail=1
+fi
+[ $fail = 0 ] && echo "PASS: release.yml's Windows job stages them too"
+
 # each is in the tree to be copied
 for d in acme xenith man doc icons appl n; do
 	if [ -d "$d" ]; then :; else

@@ -16,6 +16,8 @@ include "sys.m";
 	sys: Sys;
 
 include "draw.m";
+	draw: Draw;
+	Display, Image, Rect: import draw;
 
 RestrictReserve: module
 {
@@ -25,6 +27,11 @@ RestrictReserve: module
 MB: con 1024*1024;
 
 heap(): (big, big)
+{
+	return pool("heap");
+}
+
+pool(name: string): (big, big)
 {
 	fd := sys->open("/dev/memory", Sys->OREAD);
 	if(fd == nil)
@@ -36,7 +43,7 @@ heap(): (big, big)
 	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
 	for(; lines != nil; lines = tl lines){
 		(nf, f) := sys->tokenize(hd lines, " \t");
-		if(nf >= 8 && hd tl tl tl tl tl tl tl f == "heap")
+		if(nf >= 8 && hd tl tl tl tl tl tl tl f == name)
 			return (big hd f, big hd tl f);
 	}
 	return (big 0, big 0);
@@ -74,7 +81,90 @@ init(nil: ref Draw->Context, nil: list of string)
 		sys->print("RESULT reserve=refused %d: %s\n", want, e);
 	}
 	hold <-= 1;
+	images();
 	sys->print("DONE\n");
+}
+
+# Images too, though the VM is let go while one is made: beside busy
+# Progs that are not restricted (the allocator asked whether the Prog
+# then running was: every image was given, to the pool's end), and an
+# unrestricted Prog beside busy restricted ones gets what is left.
+images()
+{
+	draw = load Draw Draw->PATH;
+	pidc := chan of int;
+	spawn busy(pidc);
+	p0 := <-pidc;
+	spawn busy(pidc);
+	p1 := <-pidc;
+	c := chan of int;
+	hold := chan of int;
+	spawn imgrestrictor(c, hold);
+	n := <-c;
+	(cur, max) := pool("image");
+	if(n < 0)
+		sys->print("RESULT image=none (no display)\n");
+	else if(cur > max - max/big 8)
+		sys->print("RESULT image=past %bd of %bd\n", cur, max);
+	else
+		sys->print("RESULT image=held %bd of %bd\n", cur, max);
+	kill(p0);
+	kill(p1);
+	if(n >= 0){
+		spawn restrictedbusy(pidc);
+		p0 = <-pidc;
+		sys->print("RESULT imagereserve=%d\n", fill(4));
+		kill(p0);
+	}
+	hold <-= 1;
+}
+
+x := 0;
+busy(pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	for(;;)
+		x++;
+}
+
+restrictedbusy(pidc: chan of int)
+{
+	sys->fprint(sys->open("#p/"+string sys->pctl(0, nil)+"/ctl", Sys->OWRITE), "restricted");
+	spawn busy(pidc);
+}
+
+kill(pid: int)
+{
+	sys->fprint(sys->open("#p/"+string pid+"/ctl", Sys->OWRITE), "kill");
+}
+
+imgrestrictor(c, hold: chan of int)
+{
+	sys->fprint(sys->open("#p/"+string sys->pctl(0, nil)+"/ctl", Sys->OWRITE), "restricted");
+	spawn imgfiller(c, hold);
+}
+
+imgfiller(c, hold: chan of int)
+{
+	c <-= fill(100000);
+	<-hold;
+}
+
+keep: list of ref Image;
+
+# images of half a megabyte (eight to a chunk of the pool), up to max
+fill(max: int): int
+{
+	d := Display.allocate(nil);
+	if(d == nil)
+		return -1;
+	for(n := 0; n < max; n++){
+		i := d.newimage(Rect((0,0),(500,250)), Draw->XRGB32, 0, Draw->White);
+		if(i == nil)
+			break;
+		keep = i :: keep;
+	}
+	return n;
 }
 
 restrictor(res, max: big, result: chan of string, hold: chan of int)

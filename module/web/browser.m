@@ -25,6 +25,9 @@ Browser: module
 	PATH:	con "/dis/lib/web/browser.dis";
 
 	init:	fn(d: ref Draw->Display): string;
+	# what this process spawns from here on is refused memory past seven
+	# eighths of a pool (prog(3))
+	markrestricted:	fn();
 
 	Link: adt {
 		node:	int;

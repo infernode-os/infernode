@@ -41,6 +41,7 @@ Ngroup: con 4;
 passed := 0;
 failed := 0;
 skipped := 0;
+leavec: chan of int;
 
 run(name: string, testfn: ref fn(t: ref T))
 {
@@ -71,6 +72,23 @@ F: adt {
 };
 
 leave()
+{
+	leavec <-= 1;
+	<-leavec;
+}
+
+# in a Prog of its own, with descriptors of its own: a collector that is
+# behind (macOS on amd64) leaves it with none free, not the tests
+leaver()
+{
+	sys->pctl(Sys->NEWFD, nil);
+	while(<-leavec){
+		leavefiles();
+		leavec <-= 1;
+	}
+}
+
+leavefiles()
 {
 	for(i := 0; i < 60; i++){
 		f := ref F(nil, array[2] of ref Sys->FD);
@@ -184,8 +202,11 @@ init(nil: ref Draw->Context, args: list of string)
 		if(hd a == "-v")
 			testing->verbose(1);
 
+	leavec = chan of int;
+	spawn leaver();
 	run("Raised", testRaised);
 	run("Ended", testEnded);
+	leavec <-= 0;
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

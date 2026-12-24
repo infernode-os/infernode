@@ -631,6 +631,26 @@ poolnomem(Pool *p, ulong size, ulong pc, char *why)
 		n == 10? ", now reporting every 1000th": "");
 }
 
+/*
+ * The Prog an allocation is for, whose restriction (prog(3)) counts; nil
+ * if it is for none.  A Prog in a system call has let the VM go and is
+ * its Proc's iprog.  currun() is then whichever Prog runs meanwhile: an
+ * image is allocated so (the draw device works with the VM let go), and
+ * beside a busy Prog a restricted one took the whole image pool, or an
+ * unrestricted one was refused for it.
+ */
+static Prog*
+asker(void)
+{
+	if(up == nil)
+		return nil;
+	if(up->type != Interp)
+		return up->prog;
+	if(up->iprog != nil)
+		return up->iprog;
+	return currun();
+}
+
 static void*
 pallocpc(Pool *p, ulong asize, ulong pc)
 {
@@ -640,7 +660,7 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 
 	int restr;
 
-	restr = (prog = currun()) != nil && prog->flags&Prestricted;
+	restr = (prog = asker()) != nil && prog->flags&Prestricted;
 	/* the request counts: a Prog under the mark by a byte took as much
 	 * as it asked for, the reserve with it (page-fuzz 962448) */
 	if(restr && (asize > p->ressize || p->cursize > p->ressize - asize)){

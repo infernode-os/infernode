@@ -271,11 +271,12 @@ device returns as many bytes of random data as are requested in the
 .PP
 The
 .B notquiterandom
-device returns as many bytes of pseudo-random data as are requested in the
-.BR read ;
-this is typically faster than
+device returns as many bytes as are requested in the
+.BR read ,
+from a generator (HMAC_DRBG, SP 800-90A) seeded by the host's or the
+board's.  Hosted, it is what a program should read:
 .B random
-but the results are more predictable.
+there is made from the jitter of a clock, a byte in some 80 milliseconds.
 .PP
 On the native kernel,
 .B hwrandom
@@ -350,17 +351,6 @@ being destroyed,
 writing
 .B broken
 ensures that they are left in this state to allow debugging (the default).
-On a native kernel,
-.B "cnsamode on"
-makes every authentication from then on CNSA 2.0 strict (ML-KEM-1024),
-as the host's
-.B CNSAMODE
-does for the emulator: one way, for the whole machine, and refused once
-an authentication has run without it.
-.IR osinit (8)
-writes it at boot when the card has a
-.B cnsamode
-file.
 Only the privileged user is allowed to write to this file.
 .PP
 The

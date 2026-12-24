@@ -1,5 +1,26 @@
 #include "lib9.h"
 #include "mathi.h"
+/*
+ * y += t*x, n of them: the inner loop of the two products with A not
+ * transposed, which is where a product's time goes.  Four to a turn,
+ * each element still its own sum in the order it always had, so the
+ * answers are bit for bit what the loop one at a time gave.
+ */
+static void
+axpy(int n, double t, double *x, double *y)
+{
+	int i;
+
+	for(i = 0; i+4 <= n; i += 4){
+		y[i] += t * x[i];
+		y[i+1] += t * x[i+1];
+		y[i+2] += t * x[i+2];
+		y[i+3] += t * x[i+3];
+	}
+	for(; i < n; i++)
+		y[i] += t * x[i];
+}
+
 void
 gemm(int transa, int transb, int m, int n, int k, double alpha,
 	double *a, int lda,
@@ -85,10 +106,7 @@ gemm(int transa, int transb, int m, int n, int k, double alpha,
 		    la = l*lda;
 		    if(b[l + j*ldb] != 0.){
 			temp = alpha * b[l + j*ldb];
-			i3 = m;
-			for(i = 0; i < i3; ++i){
-			    c[i + jc] += temp * a[i + la];
-			}
+			axpy(m, temp, a + la, c + jc);
 		    }
 		}
 	    }
@@ -135,10 +153,7 @@ gemm(int transa, int transb, int m, int n, int k, double alpha,
 		for(l = 0; l < i2; ++l){
 		    if(b[j + l*ldb] != 0.){
 			temp = alpha * b[j + l*ldb];
-			i3 = m;
-			for(i = 0; i < i3; ++i){
-			    c[i + jc] += temp * a[i + l*lda];
-			}
+			axpy(m, temp, a + l*lda, c + jc);
 		    }
 		}
 	    }

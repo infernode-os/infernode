@@ -19,6 +19,11 @@ implement MountsTest;
 #  - 9export did not read what its caller asked for after "impo": one
 #    that said ssl was exported to in clear.
 #  - export took a lone - for an option.
+#  - mount -S, which prints what passes, took no message longer than
+#    9000 bytes whatever size the two ends had agreed: the first longer
+#    read or write broke the mount.
+#  - unmount ended as though it had done it when it had not, and when it
+#    was called wrongly.
 #
 
 include "sys.m";
@@ -26,9 +31,11 @@ include "sys.m";
 include "draw.m";
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 include "testing.m";
 	testing: Testing;
 	T: import testing;
+include "security.m";
 
 MountsTest: module
 {
@@ -245,8 +252,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
 	ai.mypk = pk;
@@ -292,8 +299,8 @@ testCommandEnd(t: ref T)
 
 testPeerName(t: ref T)
 {
-	signer := kr->genSK("ed25519", "mounts-signer", 0);
-	(alpha, p) := kr->dhparams(2048);
+	signer := kr->genSK("mldsa87", "mounts-signer", 0);
+	(alpha, p) := cnsagroup();
 	if(signer == nil || alpha == nil || p == nil)
 		t.fatal("cannot make a signer or a group");
 	ai := mkauthinfo(signer, kr->sktopk(signer), alpha, p, "mounts-server");
@@ -464,6 +471,86 @@ testExportDash(t: ref T)
 		"fail:usage", "export - is a usage error");
 }
 
+testLogged(t: ref T)
+{
+	mkdir(D + "/m");
+	data := array[100000] of {* => byte 'x'};
+	for(i := 0; i < len data; i += 97)
+		data[i] = byte i;
+	fd := sys->create(D + "/dir/big", Sys->OWRITE, 8r666);
+	if(fd == nil || sys->write(fd, data, len data) != len data)
+		t.fatal(sys->sprint("cannot make a file: %r"));
+	fd = nil;
+	ex := progs("Export");
+	# what it prints goes nowhere: the program is one of its own, with
+	# the null device as its standard output
+	c := chan of string;
+	spawn quiet("/dis/mount.dis", "mount" :: "-S" :: "{export " + D + "/dir}" :: D + "/m" :: nil, c);
+	e := <-c;
+	t.assert(e == nil, "mount -S {export dir}: " + e);
+	r := chan of string;
+	spawn readback(D + "/m/big", data, r);
+	tick := chan of int;
+	spawn timer(tick, 10000);
+	alt {
+	s := <-r =>
+		t.assertseq(s, "", "a file longer than any one message is read whole through mount -S");
+	<-tick =>
+		t.error("reading through mount -S: no answer in 10 s");
+	}
+	sys->unmount(nil, D + "/m");
+	t.assert(gone("Export", ex, 5000), "its processes go when it is unmounted");
+	killall(fresh(progs("Export"), ex));
+	sys->remove(D + "/dir/big");
+}
+
+quiet(path: string, args: list of string, c: chan of string)
+{
+	sys->pctl(Sys->FORKFD, nil);
+	null := sys->open("/dev/null", Sys->OWRITE);
+	sys->dup(null.fd, 1);
+	sys->dup(null.fd, 2);
+	c <-= call(path, args);
+}
+
+readback(f: string, want: array of byte, c: chan of string)
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil){
+		c <-= sys->sprint("open: %r");
+		return;
+	}
+	buf := array[len want + 1] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n != len want){
+		c <-= sys->sprint("%d bytes of %d: %r", n, len want);
+		return;
+	}
+	for(i := 0; i < n; i++)
+		if(buf[i] != want[i]){
+			c <-= sys->sprint("byte %d is wrong", i);
+			return;
+		}
+	c <-= "";
+}
+
+testUnmountStatus(t: ref T)
+{
+	mkdir(D + "/m");
+	un := "/dis/unmount.dis";
+	c := chan of string;
+	spawn quiet(un, "unmount" :: D + "/m" :: nil, c);
+	t.assertseq(<-c, "fail:unmount", "unmount of what is not mounted on");
+	spawn quiet(un, "unmount" :: nil, c);
+	t.assertseq(<-c, "fail:usage", "unmount of nothing");
+	if(sys->bind(D + "/dir", D + "/m", Sys->MREPL) < 0)
+		t.fatal(sys->sprint("bind: %r"));
+	spawn quiet(un, "unmount" :: D :: D + "/m" :: nil, c);
+	t.assertseq(<-c, "fail:unmount", "unmount of what is not in the union");
+	spawn quiet(un, "unmount" :: D + "/dir" :: D + "/m" :: nil, c);
+	t.assertnil(<-c, "unmount of what is mounted");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -498,10 +585,23 @@ init(nil: ref Draw->Context, args: list of string)
 	run("NoUser", testNoUser);
 	run("Plan9", testPlan9);
 	run("ExportDash", testExportDash);
+	run("Logged", testLogged);
+	run("UnmountStatus", testUnmountStatus);
 
 	for(l := "/dir/file" :: "/key" :: "/err" :: "/empty" :: "/dir" :: "/m" :: "" :: nil; l != nil; l = tl l)
 		sys->remove(D + hd l);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+#
+# page-fuzz-native -- tools/page-fuzz's pages in Charon's engine on the
+# native kernel, under QEMU's virt machine: the kernel, the ARM64 JIT
+# and the collector a Raspberry Pi runs, which the hosted emulator on
+# an x86 machine has none of.
+#
+#	tools/page-fuzz-native [-n pages] [-s seed] [-b batch] [-j jobs]
+#		[-t ms] [-m cpu,smp,memMB] [-K kernel] [-k] [-l] [case ...]
+#
+# The pages of batch seeds (or the case directories named) go on a card
+# with the tree's dis/, lib/ and fonts/; the machine boots from it to a
+# shell on the serial console, with "faulttrace" on its command line,
+# and runs tests/charon_fuzz.dis on them, as page-fuzz does.  A page
+# fails when a process breaks, a fault is raised (caught or not), it is
+# not done in -t ms, or the kernel panics, complains or stops answering.
+# -l asks the kernel after each page who holds its pool and what calls
+# its mounts have waiting (debug keys l and n), for a pool that grows.
+# QEMU interprets ARM64 here, some twenty times slower than a board.
+# The kernel is tests/host/baremetal_test.sh's:
+#
+#	BAREMETAL_BUILD_ONLY=1 BAREMETAL_PLATFORMS=virt \
+#		BAREMETAL_BUILD_DIR=$ROOT/tmp/bm tests/host/baremetal_test.sh
+#
+# A failed batch's console is kept in $ROOT/tmp/page-fuzz/native/; read
+# its stacks as source lines with tools/page-fuzz -S.  Exit status: 0 no
+# failure, 1 a failure, 2 a setup error.
+#
+import argparse, concurrent.futures, importlib.util, importlib.machinery, os, re, shutil, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.environ.get('ROOT') or os.path.dirname(HERE))
+OUT = os.path.join(ROOT, 'tmp', 'page-fuzz', 'native')
+
+def tool(name):
+	l = importlib.machinery.SourceFileLoader(name.replace('-', '_'), os.path.join(HERE, name))
+	m = importlib.util.module_from_spec(importlib.util.spec_from_loader(l.name, l))
+	sys.modules[l.name] = m
+	l.exec_module(m)
+	return m
+
+nf = tool('nativefuzz')
+# (a picture too large for the image pool is refused, and the kernel says
+# so once: what the page does then is the test)
+nf.CRASH = re.compile(nf.CRASH.pattern.replace(rb'arena too large|', b''))
+FAULT = re.compile(rb'^fault: \d+ (.*)$', re.M)
+BROKEN = re.compile(rb'^broken (\S+) \d+ (\S+) "(.*)"', re.M)
+
+def generate(seeds, d):
+	subprocess.run([sys.executable, '-c', '''
+import sys, os
+sys.dont_write_bytecode = True
+import importlib.util, importlib.machinery
+l = importlib.machinery.SourceFileLoader("pf", sys.argv[1])
+pf = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", l)); sys.modules["pf"] = pf; l.exec_module(pf)
+for s in sys.argv[3:]:
+	cd = os.path.join(sys.argv[2], s)
+	os.makedirs(cd, exist_ok=True)
+	url, w, h = pf.makecase(int(s), cd)
+	open(os.path.join(cd, "page"), "w").write("%s %d %d %s 0\\n" % (url, w, h, s))
+''', os.path.join(HERE, 'page-fuzz'), d] + [str(s) for s in seeds], check=True)
+
+def batch(name, a, seeds, cases):
+	d = os.path.join(OUT, name)
+	shutil.rmtree(d, ignore_errors=True)
+	os.makedirs(os.path.join(d, 'fz'))
+	if cases:
+		for c in cases:
+			shutil.copytree(c, os.path.join(d, 'fz', os.path.basename(c.rstrip('/'))))
+	else:
+		generate(seeds, os.path.join(d, 'fz'))
+	ids = sorted(os.listdir(os.path.join(d, 'fz')))
+	with open(os.path.join(d, 'list'), 'w') as f:
+		for i in ids:
+			url, w, h, seed = open(os.path.join(d, 'fz', i, 'page')).read().split()[:4]
+			if '://' not in url:
+				url = 'file:///n/dos/fz/%s/%s' % (i, url)
+			f.write('%s %s %s %s %s\n' % (i, url, w, h, seed))
+	card = os.path.join(d, 'card.img')
+	r = subprocess.run([sys.executable, os.path.join(HERE, 'mkcard.py'), card, '256',
+		'/dis=' + os.path.join(ROOT, 'dis'), '/fonts=' + os.path.join(ROOT, 'fonts')] +
+		# (without lib/lucifer the card starts no desktop)
+		['/lib/%s=%s' % (x, os.path.join(ROOT, 'lib', x)) for x in sorted(os.listdir(os.path.join(ROOT, 'lib'))) if x != 'lucifer'] +
+		['/icons=' + os.path.join(ROOT, 'icons'), '/usr=', '/fz=' + os.path.join(d, 'fz'), '/fzlist=' + os.path.join(d, 'list')],
+		capture_output=True, text=True)
+	if r.returncode:
+		sys.exit('page-fuzz-native: mkcard: ' + r.stderr.strip()[-500:])
+	cpu, smp, mem = a.m.split(',')
+	args = [nf.QEMU, '-M', 'virt,gic-version=2', '-cpu', cpu, '-smp', smp, '-m', mem,
+		'-device', 'virtio-rng-device', '-device', 'ramfb',
+		'-drive', 'file=%s,if=none,format=raw,id=sd,snapshot=on' % card, '-device', 'virtio-blk-device,drive=sd',
+		'-kernel', a.K, '-append', 'faulttrace progdebug', '-display', 'none', '-serial', 'stdio', '-monitor', 'none', '-nic', 'none',
+		'-accel', 'tcg,thread=multi']
+	p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+	c = nf.Console(p)
+	why = []
+	mark = 0
+	done = 0
+	try:
+		if not c.waitfor(rb'init: starting the shell', 200) or not c.waitfor(re.escape(nf.PROMPT), 60):
+			why.append('no shell prompt')
+			return name, ids, 0, why
+		c.pump(2)
+		mark = len(c.buf)
+		c.typed('/dis/tests/charon_fuzz.dis -t %d /n/dos/fzlist' % a.t)
+		last = time.monotonic()
+		seen = mems = 0
+		while True:
+			out = bytes(c.buf[mark:])
+			n = len(re.findall(rb'^(?:ok|hung|begin) ', out, re.M))
+			if n > seen:
+				if a.l and out.count(b'\nmem ') > mems:
+					mems = out.count(b'\nmem ')
+					c.typed('\x14\x14l\x14\x14n')	# (between pages: who holds the kernel's pool, and mounts' calls)
+				seen, last = n, time.monotonic()
+			if nf.CRASH.search(out):
+				c.pump(5)
+				why.append('kernel: ' + nf.CRASH.search(bytes(c.buf[mark:])).group(0).decode(errors='replace'))
+				break
+			if re.search(rb'^end\r?$', out, re.M):
+				break
+			if time.monotonic() - last > a.t / 1000 + 120:
+				c.typed('\x14\x14p')
+				c.pump(10)
+				why.append('stopped answering')
+				break
+			if not c.pump(1):
+				if not re.search(rb'^end\r?$', bytes(c.buf[mark:]), re.M):
+					why.append('QEMU exited')
+				break
+	finally:
+		p.kill()
+		p.wait()
+		out = bytes(c.buf[mark:]).replace(b'\r', b'')
+		open(os.path.join(d, 'console'), 'wb').write(bytes(c.buf).replace(b'\r', b''))
+		os.unlink(card)
+	done = len(re.findall(rb'^ok ', out, re.M))
+	for m in FAULT.finditer(out):
+		why.append('fault: ' + m.group(1).decode(errors='replace'))
+	for m in BROKEN.finditer(out):
+		why.append('broken %s %s "%s"' % tuple(x.decode(errors='replace') for x in m.groups()))
+	for m in re.finditer(rb'^hung (\S+)', out, re.M):
+		why.append('hung ' + m.group(1).decode())
+	if done < len(ids) and not why:
+		why.append('only %d of %d pages ok' % (done, len(ids)))
+	if not why and not a.k:
+		shutil.rmtree(d)
+	return name, ids, done, why
+
+def main():
+	ap = argparse.ArgumentParser()
+	ap.add_argument('-n', type=int, default=20)
+	ap.add_argument('-s', type=int, default=1)
+	ap.add_argument('-b', type=int, default=10)
+	ap.add_argument('-j', type=int, default=1)
+	ap.add_argument('-t', type=int, default=400000)
+	ap.add_argument('-m', default='cortex-a72,4,2048')
+	ap.add_argument('-K', default=os.path.join(ROOT, 'tmp', 'bm', 'virt-kernel.img'))
+	ap.add_argument('-k', action='store_true')
+	ap.add_argument('-l', action='store_true')
+	ap.add_argument('case', nargs='*')
+	a = ap.parse_args()
+	if not nf.QEMU or not os.path.exists(a.K):
+		print('page-fuzz-native: no qemu-system-aarch64, or no kernel at %s' % a.K, file=sys.stderr)
+		return 2
+	jobs = [('cases%d' % i, None, a.case[i:i+a.b]) for i in range(0, len(a.case), a.b)] if a.case else \
+		[('s%d' % s, range(s, min(s + a.b, a.s + a.n)), None) for s in range(a.s, a.s + a.n, a.b)]
+	t0 = time.monotonic()
+	pages = bad = 0
+	with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
+		for f in concurrent.futures.as_completed([ex.submit(batch, n, a, s, c) for n, s, c in jobs]):
+			name, ids, done, why = f.result()
+			pages += done
+			bad += len(why) > 0
+			print('%s: %d of %d pages ok%s' % (name, done, len(ids), ''.join('\n\t' + w for w in sorted(set(why)))), flush=True)
+	print('page-fuzz-native: %d pages ok, %d of %d batches failed, %d s' % (pages, bad, len(jobs), time.monotonic() - t0))
+	return bad > 0
+
+if __name__ == '__main__':
+	sys.exit(main())

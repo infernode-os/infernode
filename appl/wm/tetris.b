@@ -21,6 +21,7 @@ include "keyboard.m";
 
 include "keyring.m";
 include "security.m";	# for random seed
+include "lucitheme.m";
 
 Tetris: module {
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
@@ -239,7 +240,7 @@ rungame(g: ref Game, win: ref Tk->Toplevel, fromuser: chan of string, winctl: ch
 	bdsize := wsize(win, ".f.c");
 	boundy := bdsize.y * 2 / 3;
 	id := cmd(win, ".f.c create line " + p2s((0, boundy)) + " " + p2s((bdsize.x, boundy)) +
-			" -fill white");
+			" -fill " + themecol("border"));
 	cmd(win, ".f.c lower " + id);
 	for (;;) alt {
 	s := <-win.ctxt.kbd =>
@@ -343,7 +344,7 @@ showhighscores(win: ref Tk->Toplevel, fromuser: chan of string, winctl: chan of 
 		s := hd sl;
 		bg := "";
 		if (n == rank)
-			bg = " -bg white";
+			bg = " -bg " + themecol("selbg") + " -fg " + themecol("seltext");	# your score, selected
 		f := ".f.f" + string n++;
 		nrows := level := "";
 		(nil, toks) := sys->tokenize(s.other, " ");
@@ -858,4 +859,20 @@ mkscoredir(user: string): string
 			sys->create(d, Sys->OREAD, Sys->DMDIR | 8r755);
 	}
 	return d;
+}
+
+# a role of the theme as a Tk colour (white without the theme)
+themecol(role: string): string
+{
+	lt := load Lucitheme Lucitheme->PATH;
+	if(lt == nil)
+		return "white";
+	th := lt->gettheme();
+	c := th.text;
+	case role {
+	"border" =>	c = th.border;
+	"selbg" =>	c = th.selbg;
+	"seltext" =>	c = th.seltext;
+	}
+	return sys->sprint("#%06xff", (c >> 8) & 16rFFFFFF);
 }

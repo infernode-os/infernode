@@ -1,0 +1,34 @@
+# What libsec's core primitives may show of a secret, for crypto-notes'
+# steptaint (tests/host/ct_leak_test.sh).  A line is a regular expression
+# searched in "lib set op: report: place"; each is a decision the code
+# says is public, by function and not by line, so that an edit above it
+# does not unlist it.  A compiler that inlines names the caller.
+
+# the public matrix is sampled by rejection from rho, which comes of the
+# key's seed and is published in the key
+mlkem1024 keygen: branch: .*mlkem_poly_sample_ntt
+mldsa87 keygen: branch: .*mldsa_poly_uniform at
+
+# FIPS 204's RejBoundedPoly: a rejected half byte is not used, and says
+# nothing of those kept
+mldsa87 keygen: branch: .*mldsa_poly_uniform_eta
+
+# P-384: whether a result is the identity, a candidate scalar out of
+# 1..n-1 dropped, a private key of 0 refused, r or s of 0 tried again,
+# and the public key checked to be on the curve
+p384 \w+: branch: (ptaffine|ecdh|keygen|ecdsasign|ecdsasignrnd) at ecc\.c
+p384 keygen: branch: (ptload|randscalar) at ecc\.c
+
+# whether the tag was the message's is the answer
+aes256gcm decrypt: branch: (aesgcm_decrypt|decrypt_work) at aesgcm\.c
+
+# ML-DSA signing: the challenge of each attempt and which check refused
+# it (FIPS 204's own loop; the signature shows the last), and the hint,
+# which is in the signature
+mldsa87 sign: (address|branch): .*sample_challenge
+mldsa87 sign: branch: .*mldsa_pack_hint
+mldsa87 sign: branch: .*lowbitsover
+mldsa87 sign: branch: sign_core at mldsa\.c
+
+# what a call leaves in the processor's registers is beyond C
+left in registers

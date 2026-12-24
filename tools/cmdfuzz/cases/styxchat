@@ -1,0 +1,14 @@
+# Rwstat, given its tag, was refused.
+run	"styxchat -s /dev/null < in | grep '^[-?]'"
+file in	"Rwstat 1\nRclunk 2\n"
+out	"-> Rmsg.Wstat(1)\n-> Rmsg.Clunk(2)\n"
+
+# A number that is none was taken as 0, and a tag past the last as itself.
+run	"styxchat /dev/null < in | grep '^[-?]'"
+file in	"Topen 1 zz\nTclunk 12x\nnexttag 65536\nTclunk 1\n"
+out	"?bad number: zz\n?bad number: 12x\n?tag out of range: 65536\n-> Tmsg.Clunk(1,1)\n"
+
+# ~0 for an offset was 0.
+run	"styxchat /dev/null < in | grep '^[-?]'"
+file in	"Tread 1 ~0 5\nTread 1 16rffffffffff 5\n"
+out	"-> Tmsg.Read(1,1,-1,5)\n-> Tmsg.Read(2,1,1099511627775,5)\n"

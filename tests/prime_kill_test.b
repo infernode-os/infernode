@@ -9,9 +9,10 @@ implement PrimeKillTest;
 # ended, minutes later for a safe prime of 2048 bits, and until then it
 # had one of the machine's processors.  gensafeprime's search had no
 # end but its luck.  Each now asks between candidates whether its Prog
-# is being killed.
+# is being killed, and within one too: a single candidate of 16384 bits is
+# seconds of work, 65536 minutes (Windows' CI had one outlast the test).
 #
-# - a Prog killed half a second into gensafeprime(2048), genprime(16384),
+# - a Prog killed half a second into gensafeprime(2048), genprime(65536),
 #   genstrongprime(8192) or the making of a 1536-bit ElGamal key is gone
 #   from /prog within fifteen seconds (each takes minutes)
 # - the generators still make what they are asked for: a safe prime
@@ -70,7 +71,7 @@ worker(what: string, pidc: chan of int, done: chan of int)
 	"gensafeprime" =>
 		ipints->gensafeprime(2048, 0);
 	"genprime" =>
-		ipints->genprime(16384, 0);
+		ipints->genprime(65536, 0);
 	"genstrongprime" =>
 		ipints->genstrongprime(8192, 0);
 	"elgamal" =>

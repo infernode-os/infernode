@@ -161,8 +161,14 @@ matvec_mul_dsa(int32 t[][MLDSA_N],
 		mldsa_poly_reduce(t[i]);
 	}
 
-	/* tmp held a product with s (the secret s1, or a signature's mask) */
+	/*
+	 * tmp held a product with s (the secret s1, or a signature's mask).
+	 * a_ij is public, a polynomial of the matrix rho expands to, and is
+	 * cleared so that nothing made from the key's seed is left in a
+	 * freed block for a test to tell from a secret.
+	 */
 	secureZero(tmp, MLDSA_N * sizeof(int32));
+	secureZero(a_ij, MLDSA_N * sizeof(int32));
 	free(a_ij);
 	free(tmp);
 	return 0;
@@ -836,7 +842,7 @@ verify_core(const uchar *sig, const uchar *pre, int prelen,
  * The two parameter sets, by number.
  */
 static int
-keygen_set(int set, uchar *pk, uchar *sk, const uchar xi[32])
+keygen_work(int set, uchar *pk, uchar *sk, const uchar xi[32])
 {
 	if(set == 65)
 		return keygen_xi(pk, sk, xi, MLDSA65_K, MLDSA65_L, MLDSA65_ETA);
@@ -846,7 +852,7 @@ keygen_set(int set, uchar *pk, uchar *sk, const uchar xi[32])
 }
 
 static int
-sign_set(int set, uchar *sig, const uchar *pre, int prelen,
+sign_work(int set, uchar *sig, const uchar *pre, int prelen,
 	const uchar *msg, ulong msglen, const uchar *mu,
 	const uchar rnd[32], const uchar *sk)
 {
@@ -874,6 +880,42 @@ verify_set(int set, const uchar *sig, const uchar *pre, int prelen,
 			MLDSA87_K, MLDSA87_L, MLDSA87_ETA, MLDSA87_TAU, MLDSA87_BETA,
 			19, MLDSA87_GAMMA2, MLDSA87_OMEGA, MLDSA87_CTILDELEN, MLDSA87_SIGLEN);
 	return 0;
+}
+
+/*
+ * Key generation and signing run in a frame of their own (the call
+ * through a volatile pointer keeps a compiler from merging it with this
+ * one) and the stack they used is cleared after them: the samplers,
+ * Keccak's permutation and the transforms leave values made from the
+ * key in frames the functions above cannot reach (see secureStackClear).
+ * Dsastack is more than the deepest goes (ML-DSA-87's signature, 3.5K
+ * on x86-64; the polynomials are on the heap).
+ */
+enum { Dsastack = 4608 };
+
+static int
+keygen_set(int set, uchar *pk, uchar *sk, const uchar xi[32])
+{
+	int (*volatile f)(int, uchar*, uchar*, const uchar*) = keygen_work;
+	int rv;
+
+	rv = f(set, pk, sk, xi);
+	secureStackClear(Dsastack);
+	return rv;
+}
+
+static int
+sign_set(int set, uchar *sig, const uchar *pre, int prelen,
+	const uchar *msg, ulong msglen, const uchar *mu,
+	const uchar rnd[32], const uchar *sk)
+{
+	int (*volatile f)(int, uchar*, const uchar*, int, const uchar*, ulong, const uchar*,
+		const uchar*, const uchar*) = sign_work;
+	int rv;
+
+	rv = f(set, sig, pre, prelen, msg, msglen, mu, rnd, sk);
+	secureStackClear(Dsastack);
+	return rv;
 }
 
 /*

@@ -1,0 +1,259 @@
+# Fuzzing the userland
+
+The commands of `appl/cmd` and the libraries under them: which matter
+most, which are fuzzed, what that has found, and what is next. The
+fuzzer is `tools/cmdfuzz/cmdfuzz`; its header is its manual. The VM, the
+system calls, the native kernel, awk, Charon and Xenith have fuzzers of
+their own (CLAUDE.md, "Testing System").
+
+    tools/cmdfuzz/cmdfuzz -n 4000 -j 4          # random cases, every kind
+    tools/cmdfuzz/cmdfuzz -n 0 -K sed,grep      # two kinds, until stopped
+    tools/cmdfuzz/cmdfuzz -r SEED:KIND          # cut a failure down
+    tools/cmdfuzz/cmdfuzz -c                    # the faults already mended
+    tools/cmdfuzz/cmdfuzz -G -n 1000 -s 1 -j 2  # what CI runs
+
+## How a command is chosen
+
+Three questions, worst answer first:
+
+1. **Does it read what a stranger wrote?** A downloaded archive, a mail,
+   a page, a card's file system. A fault there is a security fault: a
+   write outside the directory, a server gone, memory filled.
+2. **Does the boot, the login or a service's script use it?** A wrong
+   answer there is silent: the script goes on with it.
+3. **Do other programs use it?** A library's fault is each caller's.
+
+Uses were counted over `lib/`, `dis/`'s scripts and `appl/`'s.
+
+## The worklist
+
+*Fuzzed*: a kind in `cmdfuzz`, against a model written from the manual
+page or against Python's own library, and not only for crashes unless it
+says so.
+
+### 1. Filters and tools that scripts rely on
+
+| Command | Relied on by | State |
+|---|---|---|
+| `sed` `grep` `tr` `sort` `uniq` `comm` `wc` `cmp` `tail` `cut` `fmt` | boot, `lib/sh`, the agent's `exec` | fuzzed against models |
+| `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
+| `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
+| `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `sh-csv`, `test` | everything | fuzzed |
+| `mv` `rm` `cp` `fcp` `mkdir` `chmod` `touch` `du` | boot, profile | fuzzed against a model, on the host's files and memfs(4)'s |
+| `ftest` | boot, profile | read, and used by the kinds of the row above |
+| `sh-std`'s lists, loops and `getlines`, `sh-regex` | `lib/sh` | fuzzed |
+| `read` | boot, `lib/sh` | fuzzed against a model |
+| `sh-std`'s control flow, `rescue` and `raise` | `lib/sh` | fuzzed against a model |
+| `sh-file2chan` | tests, scripts | fuzzed against a model |
+| `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
+| `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
+| `dd` | few | fuzzed against a model |
+| `ed` | scripts, `diff -e` | fuzzed against a model |
+| `units` `calc` | few | fuzzed against models |
+| `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
+| `p` | few | read: it waits for a person |
+
+### 2. Readers of a stranger's bytes: commands
+
+| Command | State |
+|---|---|
+| `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
+| `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
+| `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
+| `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
+| `ar` | fuzzed against a model of its keys; damaged archives, names leading out |
+| `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
+| `9660srv` | fuzzed on images made here: plain, Rock Ridge, Joliet, Plan 9's; damaged images |
+| `fs`'s `bundle` and `unbundle`, the typed shell's too | fuzzed both ways; damaged bundles, names leading out |
+| `install/create` `inst` `info` `wrap` `arch` | fuzzed against the tree installed; damaged packages, names leading out |
+| `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
+| `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
+| `memfs` | `memfs_test`; `memfs_model_test`, against a model |
+| `listen` `styxlisten` | `listeners_test`, `listen_exhausted_test.sh` |
+| `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
+| `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
+| `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
+| `crypt` | `crypt_test`; files cut and changed at random |
+| `os` | `os_test` |
+| `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
+
+### 3. Readers of a stranger's bytes: libraries
+
+`tests/parseprobe.b` gives one a document and prints what it made of it;
+`tools/cmdfuzz/parsers.py` makes the documents, good and damaged, with
+Python's parser as the reference where it has one, and some made to be
+slow or deep (`bigparse`).
+
+| Library | Reached from | State |
+|---|---|---|
+| `json` `csv` | the agent's tools, services | fuzzed; json against Python's |
+| `xml` | SVG pictures | fuzzed against expat |
+| `sexprs` | keys and certificates (spki) | fuzzed in every form |
+| `url` | web, git | fuzzed against urlsplit and urljoin |
+| `mailparse` `rfc822` | mail | fuzzed |
+| `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
+| `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
+| `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
+| `brotli` | web | fuzzed against Python's |
+| `woff2` `outlinefont` (TrueType, CFF, Type 1) | web, `pdf` | fuzzed: a sound font's glyphs and widths by its own tables; fonts damaged inside their tables, glyph programs made at random, and fonts that ask for more than there is (`bigfont`) |
+| `pdf` | web, documents | fuzzed: a sound file's text must come back; files with every feature the reader has and numbers that are not what they should be |
+| `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
+| `rlayout` `mermaid` `parseman` | documents | fuzzed for crashes and time |
+| `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
+| `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
+
+`tests/imgprobe.b` is the same for the image decoders, with
+`tools/cmdfuzz/images.py`: it gives a file's pixels, loads it as a program
+does, and counts the processes a decoder leaves. The JPEG and WebP kinds
+make no case where Python has no Pillow.
+
+`tests/fontprobe.b` and `tools/cmdfuzz/fonts.py` do so for Brotli and the
+fonts. The Brotli kind makes no case where Python has no `brotli`.
+`tests/docprobe.b` and `tools/cmdfuzz/docs.py` do so for the documents.
+
+## What it has found
+
+Each is mended in a change of its own, tool by tool, which brings a case
+in `tools/cmdfuzz/cases/` that failed before it; the comment above a case
+says what was wrong. A kind with no file there yet still has open faults.
+
+| Where | Fault |
+|---|---|
+| `regex(2)` | a negated class matched newline |
+| `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
+| `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
+| `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |
+| `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
+| `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
+| `sh-csv` `csv(2)` | the carriage return of a line's end kept in its last item; a last line of `""` lost; a carriage return in quotes read as a newline, and written unquoted |
+| `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
+| `sh` | a block holding a word with `"` in it did not survive being made text |
+| `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
+| `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
+| `gunzip` | the second member of a file left out, silently |
+| `gzip` | nothing in gave a file no other program reads |
+| `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
+| `puttar` | the last block kept bytes of an earlier one |
+| `tarfs` | files two directories deep not found |
+| `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
+| `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
+| `url` | `http:////evil/x`, which has no host, written as `http://evil/x` |
+| `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
+| `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
+| `json` | `set` of a member there already removed it |
+| `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
+| `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
+| `pngload` | a large image cut short waited for good |
+| `readpicfile` | a size past memory was never answered |
+| `imgload` | most forms of a PPM's header refused, and samples not scaled to its maximum |
+| `readxbitmap` | `0X01` and `0x1` refused |
+| `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
+| `brotli` | data without its last bytes came back whole, the end made up |
+| `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
+| `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
+| `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
+| `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
+| `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
+| `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
+| `libtk` | a window's image was stored before its reference was counted, and freed while still named: other programs run between |
+| the collector | it went on with its sweep while another program was part way through freeing: a fault, rarely, in whatever ran (`gc_sweep_halted_test`) |
+| `filepat(2)` (the shell's `*`, `~`; `fs`; the agent's `find`) | seven `*` in a pattern and a name of 48 characters took 16 seconds, and each more many times that; `[\\]`, a set of a backslash, did not end |
+| `mv` | a file that had to be copied was removed though the copy failed: moved to a full disk, it was gone; a directory named with a `/` after it was not renamed |
+| `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
+| `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
+| `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |
+| `chmod` `touch` `du` `mkdir` | `chmod` and `du` succeeded whatever failed; `chmod 1000` took every permission away; `touch -t abc` was 1970; `du a a/b` counted too little for `a/b`; `mkdir -p` failed when another made the directory first |
+| `read` | a count or offset that is no number, a seek or a write that failed: success, and `read -o` of a pipe gave its first bytes |
+| `dd` | a conversion there is none of was looked for for ever; a failed read or write ended in success; `-count 0` copied all; numbers wrapped at 32 bits; `swab` with other conversions or block sizes ended it; a last short record was not made one |
+| `sum` `md5sum` `sha1sum` | a file that failed part way was given the sum of the part read |
+| `getline` | a line of more than 1024 bytes broke it, and what read its pipe waited for good |
+| `zeros` | a full disk was success, and a number that was none was read as far as it went |
+| `ed` | a file of 65536 lines, or with a line over 4096 bytes, was damaged; one that could not be read whole was written over with the part that was; a pattern that is none matched, so `g/[/d` removed lines; `s/x*/-/g` and `?` search differed from the page |
+| `units` | `inch*foot + acre` was refused; `x^1000000000` was that many multiplications; a last line with no newline was dropped |
+| `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
+| `date` `sleep` | a time too large for an int was another time |
+| `xargs` `time` `stream` | a command or file that was not found was success |
+| `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
+| `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
+| `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
+| `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
+| `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |
+| `fs`: `unbundle` | made a file wherever its name said (`../up`); a directory left out by a filter ended at its first directory's end, and what followed was put in the wrong place; a bundle cut short was waited on for ever |
+| `9660srv` | a directory whose listing is over 8K lost a file at each 8K; what lies past 2GB was read from elsewhere; a Rock Ridge field of no length, or one continued in itself, was read for ever, and one longer than its record ended the server; a name with a `/` in it was given as it was, and nothing in its directory could be listed |
+| `dossrv` | a long name's runes were cut to bytes for its short one, so a name in Ā ended its directory there and one in ǥ was a removed entry; an entry with no date, or one past the 12th month, ended the server when listed; `>>` to a file of 2GB or more cut it to what was added; a file removed or truncated while open was written on, in the next file's entry and clusters; removing a file took its neighbour's long name; runes past U+FFFF were kept as others; names over 195 characters lost entries; `..` failed past a directory's first cluster; four hundred like names took 22 s to make (now 2) |
+| `memfs` | a file's version never changed; exclusive use was not kept; a write of no bytes lengthened the file; a file ending at the end of a block was charged for the next; `-m x` was a store with no room |
+| `wikifs` | a new page waited 200 seconds for a lock it held itself, where files can be exclusive |
+| `listen` `styxlisten` | ended for good at the first call they had no descriptor for, which any caller could bring about; `-P x` was no limit on one address; `styxlisten -k ''` ended in an exception |
+| `mount` `unmount` | `mount -S` broke at the first message over 9000 bytes; `unmount` that had failed, or was called wrongly, ended as though it had worked. `bind` and the kernel's unions agree with their model |
+| `sh-file2chan` | any error in a command ended the server, and the file was gone for everyone; a negative tag left the reader waiting for good; commands given as words were refused |
+| `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
+| `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
+| `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
+| `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
+| `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
+| `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
+| `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
+| `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |
+| `cowfs`, the browser, the `task` and `plan` tools, `tools9p` | `rm -r`'s fault: what a host's link leads to was removed (`rm_symlink_test.sh`) |
+| `plumber` `plumb` | a rule with a misspelt field matched every message; what followed an unmatched part of an expression was lost; a newline in a file's name began another field of the message; rules read back were not the rules |
+| `fc` | it could not read what it printed (`1e+20`, `-16r7f`); division by zero was an exception |
+| `unicode` | an empty argument was a nil dereference; numbers wrapped at 32 bits; mistakes were success |
+| `runas` | succeeded whatever its command did |
+| `localcron` | an empty line ended it; days 1-31 were the 1st alone |
+| `logfile` | after 2GB written it ended, and what waited for it waited for good |
+| `newuser` | a new user was given the private key of the home it copies (`newuser_test.sh`) |
+| `lockfs` | a client made, emptied and renamed files outside the directory; a fid not open read and wrote past the lock; a wait given up took the lock for good (`lockfs_test`) |
+| `telnet` | nothing it showed went down a pipe; a far end could fill memory with one option (`telnet_test`) |
+| `ndb/dnsquery` `csquery` `regquery` `ipquery` `mkhash` | an IPv6 address was asked for wrongly; no answer was success; several values on a line ended `mkhash` |
+
+The libraries' faults are held by `json_test`, `url_test`, `xml_test`,
+`sexprs_test` and `mail9p_test`, the images' by `gif_test`,
+`png_hostile_test` and `imgload_test`, the fonts' by
+`font_hostile_test`, `outlinefont_test` and `brotli_test`, and the
+documents' by `pdf_hostile_test`, `mermaid_charts_test` and
+`mdhtml_test`. Every kind but one has a file in `cases/` and so is run
+by CI. That one is `brotli`: it needs Python's `brotli` module, and
+makes no case where there is none, as in CI.
+
+## Next
+
+What the tables above leave out of `appl/cmd`, by how much rests on it.
+Many servers here have tests of their own already; these have few or none. Read and found right: `cd`, `pwd`, `newer`,
+`timestamp`, `chgrp`; `auditfs` has its own tests; `ftrans` was only read.
+
+| Commands | Why |
+|---|---|
+| `sh-arg` `sh-tk` `mload` | scripts |
+| `styxchat` `styxmon` `pipefs` `ramfile` `snapd` | 9P tools |
+| `git/*` | repositories from a stranger; the `git` tool has its tests |
+| `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
+
+## Known and left
+
+- `limbo` rounds fixed-point multiplies and divides by a scale that is no
+  power of two by a shift of a negative count: the two compilers differ.
+- `url` takes a scheme with nothing after it (`http:`) for a path, and
+  drops the colon of one it does not know when it writes it. A reference
+  that is a whole path keeps its `.` and `..`.
+- `xml` refuses a DOCTYPE with declarations of its own.
+- `gettar` and `tarfs` do not read pax (`x`, `g`) or GNU (`L`, `K`)
+  entries: an archive from `git archive` unpacks with an extra file.
+- `gettar -R` and `uudecode` without `-p` write where the input says, as
+  their manual pages have it. Do not give them a stranger's file.
+- `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
+  Big5 and GB2312 differ from Python's in some characters; ibm866 has no
+  box drawing. `cmdfuzz` compares only their length.
+- `grid/reglisten`, `grid/regstyxlisten` and `ventisrv` still end at a call
+  they have no descriptor for, as `listen` did.
+- A call's result assigned inside a test (`if((fd = open()) == nil)`) is kept
+  by `limbo` in a temporary of the frame too, so a later `fd = nil` does not
+  close the file until the function returns. Assign first where that matters.
+
+## Adding a kind
+
+A kind is a function from a seed to a `Case` in `tools/cmdfuzz/*.py`:
+the line for sh(1), its files, and what must come out. Write the model
+from the manual page, not from the source. Where the two disagree, the
+page wins unless it is plainly the page that is wrong; then change it.
+When its faults are mended, a file in `cases/` puts the kind in CI.

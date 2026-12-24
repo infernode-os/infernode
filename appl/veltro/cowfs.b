@@ -73,21 +73,13 @@ WHITEOUT_FILE: con ".whiteout";
 BASE_FILE: con ".cowbase";	# relpath<TAB>what the base was when first shadowed
 META_FILE: con ".cowmeta";
 
-stderr: ref Sys->FD;
 user: string;
-
-nomod(s: string)
-{
-	sys->fprint(stderr, "cowfs: can't load %s: %r\n", s);
-	raise "fail:load";
-}
 
 # --- Module interface ---
 
 start(basepath, overlaydir: string): (ref Sys->FD, string)
 {
 	sys = load Sys Sys->PATH;
-	stderr = sys->fildes(2);
 
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -367,8 +359,6 @@ initsys()
 {
 	if(sys == nil)
 		sys = load Sys Sys->PATH;
-	if(stderr == nil)
-		stderr = sys->fildes(2);
 	if(readdir == nil)
 		readdir = load Readdir Readdir->PATH;
 }
@@ -394,7 +384,14 @@ writemeta(overlaydir, basepath: string): string
 			if(!(len hd lines >= 9 && (hd lines)[0:9] == "basepath="))
 				keep += hd lines + "\n";
 	}
-	return putfile(path, sys->sprint("basepath=%s\n%s", basepath, keep));
+	text := sys->sprint("basepath=%s\n%s", basepath, keep);
+	# not rewritten unchanged: every call starts a cowfs on the overlay,
+	# at once, and a reader between the create and the write found the
+	# record empty (nsconstruct's setaside, which then took the overlay
+	# for an earlier session's)
+	if(old == text)
+		return nil;
+	return putfile(path, text);
 }
 
 # A record written whole, or the reason it was not.  The records' writes
@@ -741,7 +738,19 @@ resolve(state: ref SrvState, relpath: string): (string, int, int)
 serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver,
 	pidc: chan of int, navops: chan of ref Navop, state: ref SrvState)
 {
-	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1 :: 2 :: srv.fd.fd :: nil);
+	# The server has descriptors of its own from here.  srv.fd was made
+	# by start, in its caller's, and an FD holds the whole group it was
+	# made in for as long as it lasts: kept, every file the caller (or a
+	# process sharing its descriptors) left open stayed open while this
+	# served.  A tool call's scratch serves until the last copy of the
+	# call's name space has gone, and the exports made after it hold
+	# one each; a subagent's vision session, left open in the call's
+	# descriptors under a name that crosses a directory one of those
+	# exports serves, then kept that export, and so every one of them
+	# and this server, for good.
+	pid := sys->pctl(Sys->FORKNS|Sys->NEWFD, 1 :: 2 :: srv.fd.fd :: nil);
+	srv.fd = sys->fildes(srv.fd.fd);
+	pidc <-= pid;
 
 Serve:
 	while((gm := <-tchan) != nil) {
@@ -1041,8 +1050,9 @@ navigator(navops: chan of ref Navop, state: ref SrvState, readyc: chan of int)
 	# pre-mount base even after the caller mounts cowfs over basepath
 	# (mirrors serveloop's FORKNS). Without this the walk/stat path
 	# re-enters the cowfs mount and the single-threaded server deadlocks
-	# on the first read-through.
-	readyc <-= sys->pctl(Sys->FORKNS, nil);
+	# on the first read-through.  With no descriptor of its starter's,
+	# for serveloop's reason: it opens what it reads itself.
+	readyc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, nil);
 	while((m := <-navops) != nil) {
 		pick n := m {
 		Stat =>
@@ -1377,7 +1387,9 @@ applywhiteout(basepath, overlaydir, relpath: string): int
 
 removefile(path: string)
 {
-	# Try removing file. If directory, remove contents first.
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, dir) := sys->stat(path);
 	if(ok < 0)
 		return;
@@ -1560,11 +1572,15 @@ rf(f: string): string
 		return nil;
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	return result;
 }
@@ -1604,11 +1620,4 @@ ensureparent(path: string)
 			return;
 		}
 	}
-}
-
-hasprefix(s, prefix: string): int
-{
-	if(len prefix > len s)
-		return 0;
-	return s[0:len prefix] == prefix;
 }

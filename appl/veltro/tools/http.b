@@ -24,6 +24,8 @@ implement ToolHttp;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "string.m";
@@ -59,10 +61,7 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		return "cannot load Webclient";
-	err := webclient->init();
+	err := legacyweb();
 	if(err != nil)
 		return "Webclient init: " + err;
 	publicnet = load Publicnet Publicnet->PATH;
@@ -160,8 +159,8 @@ exec(args: string): string
 		return "error: invalid URL: must start with http:// or https://";
 
 	# SSRF protection: block requests to internal/private network addresses
-	host := extracthost(url);
-	if(isblocked(host))
+	host := publicnet->urlhost(url);
+	if(publicnet->hostblocked(host))
 		return "error: requests to internal/private network addresses are not allowed";
 
 	# Build headers
@@ -238,22 +237,38 @@ stripquotes(s: string): string
 	return s;
 }
 
-# The URL host extractor and the SSRF blocklist live in publicnet,
-# the same module that re-checks the address at dial time. Local
-# copies of these two functions drifted apart across the fetch
-# tools; there is now one definition.
-extracthost(url: string): string
-{
-	return publicnet->urlhost(url);
-}
-
-isblocked(host: string): int
-{
-	return publicnet->hostblocked(host);
-}
-
 # Check if string has prefix
 hasprefix(s, prefix: string): int
 {
 	return len s >= len prefix && s[0:len prefix] == prefix;
+}
+
+# This tool is an exception to the core (/lib/sh/core): the public web
+# has not moved to CNSA's TLS.  Its HTTP client, and the TLS under it,
+# are loaded in a process with the legacy pieces (legacy(2)), and so
+# speak them; the process that loads the tool keeps its name space.
+legacyweb(): string
+{
+	r := chan of string;
+	spawn legacyweb0(r);
+	return <-r;
+}
+
+legacyweb0(r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil) {
+		r <-= "cannot load Webclient";
+		return;
+	}
+	r <-= webclient->init();
 }

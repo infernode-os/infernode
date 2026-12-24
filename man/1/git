@@ -1,0 +1,295 @@
+.TH GIT 1
+.SH NAME
+git/init, git/clone, git/add, git/rm, git/commit, git/branch, git/checkout, git/merge, git/fetch, git/pull, git/push, git/log, git/status, git/diff, git/fs \- git repositories
+.SH SYNOPSIS
+.B git/init
+[
+.BI -b " branch"
+] [
+.I dir
+]
+.br
+.B git/clone
+[
+.B -v
+]
+.I url
+[
+.I dir
+]
+.PP
+.B git/add
+[
+.B -v
+]
+.I path ...
+.br
+.B git/rm
+[
+.B -c
+]
+.I path ...
+.br
+.B git/commit
+.BI -m " message"
+[
+.I dir
+]
+.PP
+.B git/branch
+[
+.B -d
+] [
+.I dir
+] [
+.I name
+]
+.br
+.B git/checkout
+[
+.B -f
+] [
+.I dir
+]
+.I branch
+.br
+.B git/checkout
+.BI -b " name"
+[
+.I dir
+]
+.br
+.B git/merge
+[
+.B -v
+] [
+.I dir
+]
+.I branch
+.PP
+.B git/fetch
+[
+.B -v
+] [
+.I remote
+]
+.br
+.B git/pull
+[
+.B -v
+] [
+.I dir
+]
+.br
+.B git/push
+[
+.B -v
+] [
+.I remote
+[
+.I branch\fR[\fB:\fIbranch\fR]
+] ]
+.PP
+.B git/log.sh
+[
+.BI -n " count"
+] [
+.I dir
+]
+.br
+.B git/status.sh
+[
+.I dir
+]
+.br
+.B git/diff.sh
+[
+.I dir
+]
+.PP
+.B git/fs
+[
+.B -n
+] [
+.BI -m " mtpt"
+]
+.I gitdir
+.SH DESCRIPTION
+These work on git repositories as other gits make them: loose objects
+and packs, with SHA-1 names.
+A command that takes
+.I dir
+works on the repository that directory is in; without it, on the one
+the current directory is in.
+.PP
+.I Init
+makes an empty repository.
+.I Clone
+copies the one at
+.IR url ,
+which is
+.B https
+or
+.BR http ,
+to
+.IR dir ,
+which must be empty or not there.
+.PP
+.I Add
+makes the index hold each
+.I path
+as the work tree has it, a directory with all that is in it; a file
+that has gone from the work tree goes from the index.
+.I Rm
+removes files from the index and the work tree, with
+.B -c
+from the index alone.
+.I Commit
+makes a commit of the index.
+There must be something in it that the last commit has not.
+The author is
+.B name
+and
+.B email
+in the
+.B [user]
+section of
+.BR .git/config ,
+or else the user's name.
+.PP
+.I Branch
+lists the branches, makes one at the current commit, or with
+.B -d
+deletes one.
+.I Checkout
+makes the work tree another branch's, or with
+.B -b
+makes a branch and goes to it.
+Neither it nor
+.I merge
+writes over a change that is not committed, or a file that is not tracked;
+.B -f
+has
+.I checkout
+do so.
+.I Merge
+moves the current branch forward to another that has all its commits.
+There are no merges of branches that have parted.
+.PP
+.I Fetch
+brings a remote's branches and tags, and
+.I pull
+the current branch, which it then merges.
+.I Push
+adds the current branch, or the one named, to the remote's.
+It is refused if the remote's has commits that this repository's branch
+has not.
+The user and password it gives are in
+.BR .git/credentials ,
+as
+.IB user : password\fR.
+.PP
+.I Log.sh
+prints the commits from the current one back by each one's first parent.
+.I Status.sh
+compares the work tree with the last commit:
+.B M
+is a file changed,
+.B D
+one gone, and
+.B ??
+one not in the commit.
+.I Diff.sh
+prints the differences, by
+.IR diff (1).
+The three read through
+.IR git/fs ,
+which they mount on
+.B .git/fs
+if it is not there.
+.SS The file system
+.I Git/fs
+serves the repository
+.I gitdir
+(the
+.B .git
+directory) at
+.IR mtpt ,
+by default
+.IB gitdir /fs\fR,
+read only:
+.TF branch/remotes
+.TP
+.B ctl
+the current branch
+.TP
+.B HEAD
+the current commit
+.TP
+.B branch/heads
+the branches, each a commit; one named
+.B a/b
+is
+.B b
+in the directory
+.B a
+.TP
+.B branch/remotes
+the same for each remote
+.TP
+.B tag
+the tags, each the commit it names
+.TP
+.B object
+any object by its name in 40 hexadecimal digits; they are not listed
+.PD
+.PP
+A commit is a directory with the files
+.BR hash ,
+.BR author ,
+.BR committer ,
+.B msg
+and
+.B parent
+(a line for each) and its files in the directory
+.BR tree .
+An object that is damaged or missing gives an error when it is read.
+A commit made after the mount is seen the next time its branch is opened.
+With
+.B -n
+the server gives up its devices
+.RB ( NODEVS
+in
+.IR sys-pctl (2))
+and follows no symbolic link of the host's.
+.SH EXAMPLES
+What a file was in the last commit, and in another branch:
+.IP
+.EX
+git/fs -m /mnt/git .git
+cat /mnt/git/HEAD/tree/mkfile
+diff /mnt/git/branch/heads/^(old new)^/tree/mkfile
+.EE
+.SH FILES
+.TF .git/inferno-index
+.TP
+.B .git/inferno-index
+the index, in a form of its own: what is added here is not staged for
+another git, nor the reverse
+.SH SOURCE
+.B /appl/cmd/git
+.br
+.B /appl/lib/git
+.SH SEE ALSO
+.IR diff (1)
+.SH BUGS
+Symbolic links and submodules are kept in commits and not made in the
+work tree.
+.br
+A work tree whose
+.B .git
+is a file (one of
+.I "git worktree"\c
+) is refused.
+.br
+An object is read whole into memory, and one over 256 MB is refused.

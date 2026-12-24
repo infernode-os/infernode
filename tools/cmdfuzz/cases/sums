@@ -1,0 +1,4 @@
+# what cannot be read has no sum
+run	"load std; for i in md5sum sha1sum {if {$i <[0=1] >> f} {echo yes} {echo no}}; wc -c < f"
+file f	b""
+out	"no\nno\n      0\n"

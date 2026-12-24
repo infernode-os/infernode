@@ -1,0 +1,134 @@
+#!/bin/bash
+#
+# tests/host/ct_leak_test.sh
+#
+# libsec's core primitives under the leak tools of crypto-notes
+# (pdfinn/crypto-notes, tools/ct), which are not in this tree: P-384
+# ECDH, ECDSA signing and key generation, ML-KEM-1024 key generation,
+# encapsulation and decapsulation (of a good, a changed and a random
+# ciphertext), ML-DSA-87 key generation and signing, AES-256-GCM both
+# ways (a good and a bad tag), HMAC-SHA-384 and X25519, described for
+# the tools by tests/host/ctleak/adapter.c and built by gcc and by clang
+# at the emulator's -O, with its hardening flags, and at the native
+# kernels' -O2:
+#
+#   - steptaint steps each call on the processor and follows the secret
+#     inputs through registers, flags and memory.  A branch, an address
+#     or an instruction of variable time that a secret reaches fails,
+#     but for the decisions tests/host/ctleak/accept lists with their
+#     reasons.  Unlike the ctgrind checks of ecc_test.sh and its
+#     fellows, it sees a conditional move from memory, a division and
+#     vector code, and a clean run holds for every value of the secrets.
+#   - with --cleared, nothing made from a secret may be left on the
+#     stack or the heap when the call returns.  The top-level functions
+#     cleared the buffers they name; the field arithmetic, Keccak's
+#     permutation, the SHA-2 block function and X25519's multiplication
+#     left sums, products and schedules made from the key in their own
+#     frames (784 bytes after an ECDH), which libsec/securezero.c's
+#     secureStackClear now clears.  Registers are beyond C, and
+#     accepted.
+#   - no conditional move from memory and no floating point anywhere in
+#     the objects, on every path and not only those run.
+#
+# -t also runs the timing test on the gcc -O build: some twenty minutes,
+# and on a shared machine its limits are coarse; not for CI.
+#
+# Needs x86-64 Linux with AVX, cargo, python3 and the tools: CT_TOOLS
+# names crypto-notes' tools/ct (default: ../crypto-notes/tools/ct beside
+# this tree).  Skips without them.  AArch64 needs the same tools' armtaint
+# on a board: docs/CT-LEAK-BOARDS.md.
+#
+# Run from project root: ./tests/host/ct_leak_test.sh [-t]
+#
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$(dirname "$0")/common.sh"
+
+D="$ROOT/tests/host/ctleak"
+TOOLS="${CT_TOOLS:-$ROOT/../crypto-notes/tools/ct}"
+timing=0
+[ "$1" = "-t" ] && timing=1
+
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "SKIP: steptaint runs on x86-64 Linux"; exit 77; }
+grep -qw avx /proc/cpuinfo || { echo "SKIP: steptaint needs AVX"; exit 77; }
+[ -f "$TOOLS/ct.h" ] || { echo "SKIP: no leak tools at $TOOLS (set CT_TOOLS to crypto-notes' tools/ct)"; exit 77; }
+for c in cargo python3 gcc; do
+	command -v $c >/dev/null 2>&1 || { echo "SKIP: no $c"; exit 77; }
+done
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+# the tools build beside their sources: in a copy, not in their checkout
+cp -r "$TOOLS" "$TMP/ct"
+T="$TMP/ct"
+if ! (cd "$T/steptaint" && make) >"$TMP/make.log" 2>&1; then
+	tail -20 "$TMP/make.log"
+	echo "SKIP: steptaint does not build here"
+	exit 77
+fi
+
+INC="-I$ROOT/$EMUHOST/$OBJTYPE/include -I$ROOT/include -I$ROOT/libmp"
+SRCS=""
+for f in ecc securezero nonce hmac sha2 sha256block sha256arm64 sha512block sha1 sha1block md5 md5block \
+	mlkem mlkem_poly mlkem_ntt mldsa mldsa_poly mldsa_ntt sha3 \
+	aes aesamd64 aesarm64 aesgcm ghashamd64 ghasharm64 x25519; do
+	SRCS="$SRCS $ROOT/libsec/$f.c"
+done
+COMMON="-fno-strict-aliasing -fcommon -w"
+HARD="-fstack-protector-strong -fstack-clash-protection"
+
+fails=0
+ccs=gcc
+command -v clang >/dev/null 2>&1 && ccs="$ccs clang"
+for cc in $ccs; do
+	for v in "O:-O" "Ohard:-O $HARD" "O2:-O2"; do
+		name="$cc-${v%%:*}"
+		flags="${v#*:}"
+		if ! CC=$cc bash "$T/link.sh" "$TMP/$name" libsec "$D/adapter.c" $SRCS $INC $flags $COMMON >"$TMP/cc.log" 2>&1; then
+			tail -20 "$TMP/cc.log"
+			echo "FAIL: $name: the adapter does not build"
+			fails=$((fails+1))
+			continue
+		fi
+		so="$TMP/$name/@/libsec.so"
+		# MXCSR as Intel's guidance has it: with another, steptaint reports every vector multiplication
+		if STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$so" --accept "$D/accept" --cleared >"$TMP/out" 2>&1; then
+			echo "PASS: $name: no secret reaches a branch, an address or a variable-time instruction, none is left on stack or heap ($(grep -c '^ok' "$TMP/out") operations)"
+		else
+			grep -v '^ *accepted\|^not used' "$TMP/out" | cut -c1-400 | sed 's/^/  /'
+			echo "FAIL: $name: steptaint"
+			fails=$((fails+1))
+		fi
+		for tool in cmov float; do
+			if python3 "$T/$tool/$tool.py" "$TMP/$name/0/libsec.so" >"$TMP/out" 2>&1; then
+				:
+			else
+				sed 's/^/  /' "$TMP/out" | tail -20
+				echo "FAIL: $name: $tool"
+				fails=$((fails+1))
+			fi
+		done
+	done
+done
+[ $fails -eq 0 ] && echo "PASS: no conditional move from memory, no floating point"
+
+if [ $timing = 1 ]; then
+	if ! python3 -c 'import numpy, scipy' 2>/dev/null; then
+		echo "SKIP: the timing test needs numpy and scipy ($TOOLS/requirements.txt)"
+	elif ! (cd "$T" && make) >"$TMP/make.log" 2>&1; then
+		tail -20 "$TMP/make.log"
+		echo "SKIP: the sampler does not build"
+	elif (cd "$T" && python3 run.py "$TMP/time" "$TMP/gcc-O/@/libsec.so:fixedkey" --accept "$D/accept-time" \
+		--only 'ecdh|decaps|encaps|hmac|x25519|aes256gcm' --rounds 2 --seconds 20 --finer 5) >"$TMP/out" 2>&1; then
+		grep '^libsec\.' "$TMP/out" | sed 's/^/  /'
+		echo "PASS: timing does not follow the secrets, to the limits shown"
+	else
+		tail -20 "$TMP/out" | sed 's/^/  /'
+		echo "FAIL: timing"
+		fails=$((fails+1))
+	fi
+fi
+
+[ $fails -eq 0 ] || exit 1
+exit 0

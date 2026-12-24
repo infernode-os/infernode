@@ -113,12 +113,16 @@ handlemsg(gm: ref Styx->Tmsg, srv: ref Styxserver, nil: ref Tree): string
 		for (i := 0; i < len m.names; i++){
 			err := walk1(c, m.names[i]);
 			if (err != nil){
+				# c gives up where it had got to; the hold on
+				# oldpath is c's again, or goes with c
+				decref(c.path);
 				if(m.newfid != m.fid){
-					decref(c.path);
 					srv.delfid(c);
+					decref(oldpath);
+				}else{
+					c.path = oldpath;
+					c.qtype = oldqtype;
 				}
-				c.path = oldpath;
-				c.qtype = oldqtype;
 				if(i == 0)
 					return err;
 				srv.reply(ref Rmsg.Walk(m.tag, qids[0:i]));
@@ -132,6 +136,14 @@ handlemsg(gm: ref Styx->Tmsg, srv: ref Styxserver, nil: ref Tree): string
 		c := srv.clunk(m);
 		if (c != nil && c.path != Qroot)
 			decref(c.path);
+	Remove =>
+		# refused, but the fid goes all the same
+		c := srv.getfid(m.fid);
+		if(c == nil)
+			return Ebadfid;
+		srv.delfid(c);
+		decref(c.path);
+		return Styxservers->Eperm;
 	* =>
 		srv.default(gm);
 	}

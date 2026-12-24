@@ -12,7 +12,8 @@ A 9front cpu server that answers its own `rcpu` answers InferNode's.
 | `rcpu -h host` | an interactive `rc` there (`service=cpu`) |
 
 This is **compatibility mode**. It is off until you give factotum a dp9ik
-key, and it is refused in CNSA mode (see
+key, and `rcpu` and `rimport` are exceptions to the core: each binds the
+legacy pieces in a name space of its own (legacy(2); see
 [compliance/CNSA-2.0.md §3.8](compliance/CNSA-2.0.md)). dp9ik and its TLS are
 classical cryptography (Ed448, ChaCha20-Poly1305, SHA-256). They are good
 against today's attackers, but they have nothing post-quantum and they are not
@@ -156,7 +157,6 @@ answers (`tests/drawwarp_test.b`).
 | `no auth server found for 9front` | Give the key `auth=` or put an ndb entry in place. |
 | `remote: ...` | The auth server's own refusal, passed on. |
 | `p9any: the server offers p9sk1 alone ...` | That server has no dp9ik (an old Plan 9, not 9front). p9sk1 needs DES, which InferNode no longer has. |
-| `dp9ik is not available in CNSA mode` | `/env/cnsamode` is set. |
 
 If **9front's own** `rcpu` fails with `bad key` against the same server, the
 problem is on the server. A 9front auth server whose `/adm/keys` was created
@@ -167,7 +167,7 @@ and set the user's password again with `auth/changeuser`.
 
 ## How it is built and tested
 
-- `appl/lib/dp9ik.b` is 9front's `authpak.c`, `passtokey.c` and `form1.c` in
+- `appl/lib/crypt/proto/dp9ik.b` is 9front's `authpak.c`, `passtokey.c` and `form1.c` in
   Limbo on IPint (Ed448, Elligator 2, decaf, SPAKE2-EE, HKDF). It was written
   from 9front's source and checked against answers 9front 11952 itself gave
   (`tests/host/dp9ik/9front-vectors.txt`, made by `vecgen.c` on 9front). A
@@ -175,7 +175,7 @@ and set the user's password again with `auth/changeuser`.
   the same answers.
 - `appl/cmd/auth/factotum/proto/p9any.b` is the client side of factotum's
   p9any and dp9ik. The password stays in factotum.
-- `appl/lib/tlspsk.b` is a TLS 1.2 PSK client with one suite, kept apart from
+- `appl/lib/crypt/proto/tlspsk.b` is a TLS 1.2 PSK client with one suite, kept apart from
   `tls(2)`.
 - `tests/dp9ik_test.b` checks the library against 9front's answers and
   against what a peer can send that is not right.

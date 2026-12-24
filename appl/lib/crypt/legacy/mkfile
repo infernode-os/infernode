@@ -1,0 +1,10 @@
+<$ROOT/mkconfig
+
+# The legacy pieces, by kind: see legacy(2).
+DIRS=\
+	group\
+	proto\
+	sig\
+	suite\
+
+<$ROOT/mkfiles/mksubdirs

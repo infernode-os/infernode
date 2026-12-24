@@ -853,24 +853,65 @@ ecdsaverify(const Curve *C, const uchar *sig, const uchar *pubx, const uchar *pu
 
 /*
  * Public API
+ *
+ * The operations on a private key run in a frame of their own (the call
+ * through a volatile pointer keeps a compiler from merging it with this
+ * one) and the stack they used is cleared after them: the field
+ * arithmetic leaves sums and products made from the scalar in its own
+ * frames, which the functions above cannot reach.  Eccstack is more than
+ * the deepest of them goes (P-384's signature, 4.8K on x86-64).
  */
+enum { Eccstack = 6144 };
+
+static int
+keygenclear(const Curve *C, uchar *priv, uchar *pubx, uchar *puby)
+{
+	int (*volatile f)(const Curve*, uchar*, uchar*, uchar*) = keygen;
+	int rv;
+
+	rv = f(C, priv, pubx, puby);
+	secureStackClear(Eccstack);
+	return rv;
+}
+
+static int
+ecdhclear(const Curve *C, uchar *shared, const uchar *priv, const uchar *peerx, const uchar *peery)
+{
+	int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, const uchar*) = ecdh;
+	int rv;
+
+	rv = f(C, shared, priv, peerx, peery);
+	secureStackClear(Eccstack);
+	return rv;
+}
+
+static int
+ecdsasignclear(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, int hashlen)
+{
+	int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, int) = ecdsasign;
+	int rv;
+
+	rv = f(C, sig, priv, hash, hashlen);
+	secureStackClear(Eccstack);
+	return rv;
+}
 
 int
 p256_keygen(uchar priv[32], ECpoint *pub)
 {
-	return keygen(&P256, priv, pub->x, pub->y);
+	return keygenclear(&P256, priv, pub->x, pub->y);
 }
 
 int
 p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub)
 {
-	return ecdh(&P256, shared, priv, peerpub->x, peerpub->y);
+	return ecdhclear(&P256, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen)
 {
-	return ecdsasign(&P256, sig, priv, hash, hashlen);
+	return ecdsasignclear(&P256, sig, priv, hash, hashlen);
 }
 
 int
@@ -882,19 +923,19 @@ p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen)
 int
 p384_keygen(uchar priv[48], ECpoint384 *pub)
 {
-	return keygen(&P384, priv, pub->x, pub->y);
+	return keygenclear(&P384, priv, pub->x, pub->y);
 }
 
 int
 p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub)
 {
-	return ecdh(&P384, shared, priv, peerpub->x, peerpub->y);
+	return ecdhclear(&P384, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen)
 {
-	return ecdsasign(&P384, sig, priv, hash, hashlen);
+	return ecdsasignclear(&P384, sig, priv, hash, hashlen);
 }
 
 int

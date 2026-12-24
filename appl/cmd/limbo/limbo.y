@@ -42,6 +42,7 @@ include "draw.m";
 	mustcompile:	int;
 	dontcompile:	int;
 	asmsym:		int;			# generate symbols in assembly language?
+	oldcycles:	int;			# cycles must be declared cyclic
 	bout:		ref Bufio->Iobuf;	# output file
 	bsym:		ref Bufio->Iobuf;	# symbol output file; nil => no sym out
 	gendis:		int;			# generate dis or asm?
@@ -1808,6 +1809,8 @@ init(nil: ref Draw->Context, argv: list of string)
 			ext = arg.arg();
 		'X' =>
 			signdump = arg.arg();
+		'y' =>
+			oldcycles = 1;
 		'z' =>
 			arrayz = 1;
 		* =>

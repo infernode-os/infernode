@@ -20,86 +20,49 @@ Editor: module {
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
 
-FNSIZE: con 128;		# file name 
-LBSIZE: con 4096;		# max line size 
-BLKSIZE: con 4096;		# block size in temp file 
-NBLK: con 8191;		# max size of temp file 
-ESIZE: con 256;			# max size of reg exp 
-GBSIZE: con 256;		# max size of global command 
-MAXSUB: con 9;		# max number of sub reg exp 
-ESCFLG: con 16rFFFF;	# escape Rune - user defined code 
 EOF: con -1;
-BytesPerRune: con 2;
-RunesPerBlock: con BLKSIZE / BytesPerRune;
+Maxnum: con 16r3fffffff;	# more lines than there can be
 
-APPEND_GETTTY, APPEND_GETSUB, APPEND_GETCOPY, APPEND_GETFILE: con iota;
-
-Subexp: adt {
-	rsp, rep: int;
-};
-
-Globp: adt {
-	s: string;
-	isnil: int;
+Line: adt {
+	s:	string;		# without its newline
+	g:	int;		# global has still to look at it
 };
 
 addr1: int;
 addr2: int;
-anymarks: int;
+bformat, bnum: int;
+bpagesize := 20;
 col: int;
 count: int;
 dol: int;
 dot: int;
+drawctxt: ref Draw->Context;
 fchange: int;
 file: string;
-genbuf := array[LBSIZE] of int;
 given: int;
-globp: Globp;
-iblock: int;
-ichanged: int;
-io: ref Sys->FD;
-iobuf: ref Iobuf;
+gfirst: int;			# no line before it has g set
+globp: int;			# commands come from globs, not the standard input
+globs: string;
+globi: int;
 lastc: int;
-line := array [70] of byte;
-linebp := -1;
-linebuf := array [LBSIZE] of int;
 listf: int;
 listn: int;
-loc1: int;
-loc2: int;
-names := array [26] of int;
-oblock: int;
+names := array[26] of ref Line;
 oflag: int;
+obuf := array[8192] of byte;
+nout := 0;
 pattern: Re;
 peekc: int;
 pflag: int;
-rescuing: int;
-rhsbuf := array [LBSIZE/2] of int;
+pushed := -1;			# a byte read after one that began no rune
 savedfile: string;
-subnewa: int;
-subolda: int;
-subexp: array of Subexp;
-tfname: string;
-tline: int;
-waiting: int;
+subnew: ref Line;
+subold: ref Line;
+vflag := 1;
 wrapp: int;
-zero: array of int;
-drawctxt: ref Draw->Context;
+zero: array of ref Line;	# the lines from 1; 0 is where the first goes after
 
 Q: con "";
-T: con "TMP";
-WRERR: con "WRITE ERROR";
-bpagesize := 20;
-hex: con "0123456789abcdef";
-linp: int;
-nlall := 128;
-tfile: ref Sys->FD;
-vflag := 1;
-
-debug(s: string)
-{
-	sys->print("%s", s);
-}
 
 init(ctxt: ref Draw->Context, args: list of string)
 {
@@ -117,8 +80,6 @@ init(ctxt: ref Draw->Context, args: list of string)
 		return;
 	}
 
-#	notify(notifyf);
-
 	if (args != nil)
 		args = tl args;
 
@@ -135,16 +96,11 @@ init(ctxt: ref Draw->Context, args: list of string)
 
 	if (oflag) {
 		savedfile = "/fd/1";
-		globp = ("a", 0);
+		setglob("a");
 	} else if (args != nil) {
 		savedfile = hd args;
-		globp = ("r", 0);
+		setglob("r");
 	}
-	else
-		globp = (nil, 1);
-	zero = array [nlall + 5] of int;
-	tfname = mktemp("/tmp/eXXXXX");
-#	debug(sys->sprint("tfname %s\n", tfname));
 	_init();
 	for(;;){
 		{
@@ -185,18 +141,23 @@ caseq()
 
 caseread()
 {
-#debug("caseread " + file);
-	if((io=sys->open(file, Sys->OREAD)) == nil) {
-		lastc = '\n';
+	lastc = '\n';	# the whole of the command has been read
+	io := sys->open(file, Sys->OREAD);
+	if(io == nil)
 		error(file);
-	}
-	iobuf = bufio->fopen(io, Sys->OREAD);
+	iobuf := bufio->fopen(io, Sys->OREAD);
 	setwide();
 	squeeze(0);
-	c := 0 != dol;
-	append(APPEND_GETFILE, addr2);
-	exfile(Sys->OREAD);
-
+	c := fchange || dol != 0;
+	(l, n) := getfile(iobuf);
+	if(n < 0){
+		# what is here is not the file: w is not to put it there
+		if(file == savedfile)
+			savedfile = nil;
+		error(file);
+	}
+	insert(addr2, l, n);
+	exfile();
 	fchange = c;
 }
 
@@ -205,6 +166,7 @@ commands()
 	a1: int;
 	c, temp: int;
 	lastsep: int;
+	io: ref Sys->FD;
 
 	for(;;) {
 		if(pflag) {
@@ -239,7 +201,6 @@ commands()
 			given = 1;
 		if(addr1 < 0)
 			addr1 = addr2;
-#debug(sys->sprint("%d,%d %c\n", addr1, addr2, c));
 		case c {
 		'a' =>
 			add(0);
@@ -254,7 +215,7 @@ commands()
 			nonzero();
 			newline();
 			rdelete(addr1, addr2);
-			append(APPEND_GETTTY, addr1-1);
+			append(addr1-1);
 			continue;
 
 		'd' =>
@@ -300,8 +261,7 @@ commands()
 			if(c < 'a' || c > 'z')
 				error(Q);
 			newline();
-			names[c-'a'] = zero[addr2] & ~16r1;
-			anymarks |= 16r1;
+			names[c-'a'] = zero[addr2];
 			continue;
 
 		'm' =>
@@ -350,7 +310,7 @@ commands()
 
 		's' =>
 			nonzero();
-			substitute(!globp.isnil);
+			substitute(globp);
 			continue;
 
 		't' =>
@@ -360,9 +320,9 @@ commands()
 		'u' =>
 			nonzero();
 			newline();
-			if((zero[addr2]&~8r01) != subnewa)
+			if(subnew == nil || zero[addr2] != subnew)
 				error(Q);
-			zero[addr2] = subolda;
+			change(addr2, subold);
 			dot = addr2;
 			continue;
 
@@ -386,11 +346,9 @@ commands()
 			  ((sys->seek(io, big 0, Sys->SEEKEND)) < big 0))
 				if((io = sys->create(file, Sys->OWRITE, 8r0666)) == nil)
 					error(file);
-			iobuf = bufio->fopen(io, Sys->OWRITE);
 			wrapp = 0;
-			if(dol > 0)
-				putfile();
-			exfile(Sys->OWRITE);
+			putfile(bufio->fopen(io, Sys->OWRITE));
+			exfile();
 			if(addr1<=1 && addr2==dol)
 				fchange = 0;
 			if(temp == 'Q')
@@ -403,9 +361,7 @@ commands()
 			setwide();
 			squeeze(0);
 			newline();
-			count = addr2 - 0;
-			putd();
-			putchr('\n');
+			putst(string addr2);
 			continue;
 
 		'!' =>
@@ -427,12 +383,13 @@ printcom()
 	nonzero();
 	a1 = addr1;
 	do {
-		if(listn) {
-			count = a1-0;
-			putd();
-			putchr('\t');
-		}
-		putshst(getline(zero[a1++]));
+		if(listn)
+			putstr(string a1 + "\t");
+		col = 0;
+		s := zero[a1++].s;
+		for(i := 0; i < len s; i++)
+			putchr(s[i]);
+		putchr('\n');
 	} while(a1 <= addr2);
 	dot = addr2;
 	listf = 0;
@@ -473,7 +430,7 @@ address(): int
 			a = 0;
 			do {
 				a++;
-			} while(a <= dol && names[c-'a'] != (zero[a] & ~8r01));
+			} while(a <= dol && names[c-'a'] != zero[a]);
 
 		'?' or '/' =>
 			if (c == '?')
@@ -482,7 +439,7 @@ address(): int
 			b = a;
 			for(;;) {
 				a += sign;
-				if(a <= 0)
+				if(a < 0)		# through 0, where b may be
 					a = dol;
 				if(a > dol)
 					a = 0;
@@ -527,6 +484,8 @@ getnum(): int
 		c = getchr();
 		if(c < '0' || c > '9')
 			break;
+		if(r > Maxnum/10)
+			r = Maxnum/10;		# past any line there is
 		r = r*10 + (c-'0');
 	}
 	peekc = c;
@@ -573,7 +532,7 @@ newline()
 		if(c == 'n')
 			listn++;
 		c = getchr();
-		if(c == '\n')
+		if(c == '\n' || c == EOF)
 			return;
 	}
 	error(Q);
@@ -581,7 +540,6 @@ newline()
 
 filename(comm: int)
 {
-	rune: int;
 	c: int;
 
 	count = 0;
@@ -596,32 +554,22 @@ filename(comm: int)
 		error(Q);
 	while((c=getchr()) == ' ')
 		;
-	if(c == '\n')
+	if(c == '\n' || c == EOF)
 		error(Q);
 	file = nil;
 	do {
-		if(c == ' ' || c == EOF)
+		if(c == ' ')
 			error(Q);
-		rune = c;
 		file[len file] = c;
-	} while((c=getchr()) != '\n');
+	} while((c=getchr()) != '\n' && c != EOF);
 	if(savedfile == nil || comm == 'e' || comm == 'f')
 		savedfile = file;
 }
 
-exfile(om: int)
+exfile()
 {
-
-	if(om == Sys->OWRITE)
-		if(iobuf.flush() < 0)
-			error(Q);
-	iobuf.close();
-	iobuf = nil;
-	io = nil;
-	if(vflag) {
-		putd();
-		putchr('\n');
-	}
+	if(vflag)
+		putst(string count);
 }
 
 error1(s: string)
@@ -632,11 +580,12 @@ error1(s: string)
 	listf = 0;
 	listn = 0;
 	count = 0;
-	sys->seek(sys->fildes(0), big 0, Sys->SEEKEND);	# what does this do?
+	sys->seek(sys->fildes(0), big 0, Sys->SEEKEND);	# a script that is a file ends here
+	pushed = -1;
 	pflag = 0;
-	if(!globp.isnil)
+	if(globp)
 		lastc = '\n';
-	globp = (nil, 1);
+	globp = 0;
 	peekc = lastc;
 	if(lastc)
 		for(;;) {
@@ -644,8 +593,6 @@ error1(s: string)
 			if(c == '\n' || c == EOF)
 				break;
 		}
-	if(io != nil)
-		io = nil;
 	putchr('?');
 	putst(s);
 }
@@ -656,206 +603,176 @@ error(s: string)
 	raise "savej";
 }
 
-rescue()
+setglob(s: string)
 {
-	rescuing = 1;
-	if(dol > 0) {
-		addr1 = 0+1;
-		addr2 = dol;
-		io = sys->create("ed.hup", Sys->OWRITE, 8r0666);
-		if(io != nil){
-			iobuf = bufio->fopen(io, Sys->OWRITE);
-			putfile();
-		}
-	}
-	fchange = 0;
-	quit();
+	globp = 1;
+	globs = s;
+	globi = 0;
 }
-
-# void
-# notifyf(void *a, char *s)
-# {
-# 	if(strcmp(s, "interrupt") == 0){
-# 		if(rescuing || waiting)
-# 			noted(NCONT);
-# 		putchr(L'\n');
-# 		lastc = '\n';
-# 		error1(Q);
-# 		notejmp(a, savej, 0);
-# 	}
-# 	if(strcmp(s, "hangup") == 0){
-# 		if(rescuing)
-# 			noted(NDFLT);
-# 		rescue();
-# 	}
-# 	fprint(2, "ed: note: %s\n", s);
-# 	abort();
-# }
 
 getchr(): int
 {
-	s := array [Sys->UTFmax] of byte;
-	i: int;
-	r: int;
-	status: int;
 	if(lastc = peekc) {
 		peekc = 0;
-#debug(sys->sprint("getchr: peekc %c\n", lastc));
 		return lastc;
 	}
-	if(!globp.isnil) {
-		if (globp.s != nil) {
-			lastc = globp.s[0];
-			globp.s = globp.s[1:];
-#debug(sys->sprint("getchr: globp %c remaining %d\n", lastc, len globp.s));
-			return lastc;
-		}
-		globp = (nil, 1);
-#debug(sys->sprint("getchr: globp end\n"));
+	if(globp) {
+		if(globi < len globs)
+			return lastc = globs[globi++];
+		globp = 0;
 		return EOF;
 	}
-#debug("globp nil\n");
-	for(i=0;;) {
-		if(sys->read(sys->fildes(0), s[i:], 1) <= 0)
-			return lastc = EOF;
-		i++;
-		(r, nil, status) = sys->byte2char(s, 0);
-		if (status > 0)
-			break;
-		
-	}
-	lastc = r;
-	return lastc;
+	flush();
+	return lastc = getrune();
 }
 
-gety(): int
+getbyte(): int
 {
-	c: int;
-	gf: int;
-	p: int;
+	if((c := pushed) >= 0){
+		pushed = -1;
+		return c;
+	}
+	b := array[1] of byte;
+	if(sys->read(sys->fildes(0), b, 1) <= 0)
+		return EOF;
+	return int b[0];
+}
 
-	p = 0;
-	gf = !globp.isnil;
-	for(;;) {
-		c = getchr();
-		if(c == '\n') {
-			linebuf[p] = 0;
-			return 0;
+#
+# a byte at a time: what follows the command may be for the program
+# that ! runs
+#
+getrune(): int
+{
+	c := getbyte();
+	if(c < 16r80)
+		return c;
+	n := 1;
+	if(c >= 16rf0)
+		n = 4;
+	else if(c >= 16re0)
+		n = 3;
+	else if(c >= 16rc0)
+		n = 2;
+	b := array[n] of byte;
+	b[0] = byte c;
+	for(i := 1; i < n; i++){
+		if((c = getbyte()) < 0)
+			break;
+		if((c & 16rc0) != 16r80){
+			pushed = c;
+			break;
 		}
+		b[i] = byte c;
+	}
+	(r, nil, ok) := sys->byte2char(b[0:i], 0);
+	if(!ok)
+		return Sys->UTFerror;
+	return r;
+}
+
+#
+# the lines of a text up to one that is a point
+#
+gettty(): (list of ref Line, int)
+{
+	l: list of ref Line;
+	n := 0;
+	gf := globp;
+	for(;;) {
+		s := "";
+		while((c := getchr()) != '\n' && c != EOF)
+			s[len s] = c;
 		if(c == EOF) {
 			if(gf)
 				peekc = c;
-			return c;
-		}
-		if(c == 0)
-			continue;
-		linebuf[p++] = c;
-		if(p >= len linebuf)
-			error(Q);
-	}
-	return 0;
-}
-
-gettty(): int
-{
-	rc: int;
-
-	rc = gety();
-	if(rc)
-		return rc;
-	if(linebuf[0] == '.' && linebuf[1] == 0)
-		return EOF;
-	return 0;
-}
-
-getfile(): int
-{
-	c: int;
-	lp: int;
-
-	lp = 0;
-	do {
-		c = iobuf.getc();
-		if(c < 0) {
-			if(lp > 0) {
-				putst("'\\n' appended");
-				c = '\n';
-			} else
-				return EOF;
-		}
-		if(lp >= len linebuf) {
-			lastc = '\n';
-			error(Q);
-		}
-		linebuf[lp++] = c;
-		count++;
-	} while(c != '\n');
-	linebuf[lp - 1] = 0;
-#debug(sys->sprint("getline read %d\n", lp));
-	return 0;
-}
-
-putfile()
-{
-	a1: int;
-	lp: int;
-	c: int;
-
-	a1 = addr1;
-	do {
-		lp = getline(zero[a1++]);
-		for(;;) {
-			count++;
-			c = linebuf[lp++];
-			if(c == 0) {
-				if (iobuf.putc('\n') < 0)
-					error(Q);
+			if(s == "")
 				break;
-			}
-			if (iobuf.putc(c) < 0)
+		}
+		if(s == ".")
+			break;
+		l = ref Line(s, 0) :: l;
+		n++;
+		if(c == EOF)
+			break;
+	}
+	return (l, n);
+}
+
+#
+# the lines of a file, last first; -1 of them if it could not be read
+#
+getfile(b: ref Iobuf): (list of ref Line, int)
+{
+	l: list of ref Line;
+	n := 0;
+	while((s := b.gets('\n')) != nil) {
+		if(s[len s - 1] == '\n')
+			s = s[0:len s - 1];
+		else
+			putst("'\\n' appended");
+		count += len s + 1;
+		l = ref Line(s, 0) :: l;
+		n++;
+	}
+	if(b.getc() == Bufio->ERROR)
+		return (nil, -1);
+	return (l, n);
+}
+
+putfile(b: ref Iobuf)
+{
+	if(dol > 0)
+		for(a1 := addr1; a1 <= addr2; a1++) {
+			s := zero[a1].s;
+			count += len s + 1;
+			if(b.puts(s) < 0 || b.putc('\n') < 0)
 				error(Q);
 		}
-	} while(a1 <= addr2);
-	if(iobuf.flush() < 0)
+	if(b.flush() < 0)
 		error(Q);
+	b.close();
 }
 
-append(f: int, a: int): int
+append(a: int)
 {
-	a1, a2, rdot, nline, _tl: int;
-	rv: int;
+	(l, n) := gettty();
+	insert(a, l, n);
+}
 
-	nline = 0;
-	dot = a;
-	for (;;) {
-		case f {
-		APPEND_GETTTY => rv = gettty();
-		APPEND_GETSUB => rv = getsub();
-		APPEND_GETCOPY => rv = getcopy();
-		APPEND_GETFILE => rv = getfile();
-		}
-		if (rv != 0)
-			break;
-		if(dol >= nlall) {
-			nlall += 512;
-			newzero := array [nlall + 5] of int;
-			if(newzero == nil) {
-				error("MEM?");
-				rescue();
-			}
-			newzero[0:] = zero;
-			zero = newzero;
-		}
-		_tl = putline();
-		nline++;
-		a1 = ++dol;
-		a2 = a1+1;
-		rdot = ++dot;
-		zero[rdot:] = zero[rdot - 1: a1];
-		zero[rdot] = _tl;
+#
+# put n lines, last first, after line a
+#
+insert(a: int, l: list of ref Line, n: int)
+{
+	dot = a + n;
+	if(n == 0)
+		return;
+	if(dol+n >= len zero) {
+		z := array[dol + n + dol/2 + 512] of ref Line;
+		z[0:] = zero[0:dol+1];
+		zero = z;
 	}
-#debug(sys->sprint("end of append - dot %d\n", dot));
-	return nline;
+	if(a < dol)
+		zero[a+n+1:] = zero[a+1:dol+1];
+	for(i := a+n; i > a; i--) {
+		zero[i] = hd l;
+		l = tl l;
+	}
+	dol += n;
+	fchange = 1;
+}
+
+#
+# line a is now l, to its mark too
+#
+change(a: int, l: ref Line)
+{
+	for(i := 0; i < len names; i++)
+		if(names[i] == zero[a])
+			names[i] = l;
+	zero[a] = l;
+	fchange = 1;
 }
 
 add(i: int)
@@ -866,10 +783,8 @@ add(i: int)
 	}
 	squeeze(0);
 	newline();
-	append(APPEND_GETTTY, addr2);
+	append(addr2);
 }
-
-bformat, bnum: int;
 
 browse()
 {
@@ -922,6 +837,7 @@ callunix()
 	setnoaddr();
 	while((c=getchr()) != EOF && c != '\n')
 		buf[len buf] = c;
+	flush();
 	sh->system(drawctxt, buf);
  	if(vflag)
  		putst("!");
@@ -933,192 +849,50 @@ quit()
 		fchange = 0;
 		error(Q);
 	}
-	sys->remove(tfname);
+	flush();
 	exit;
-}
-
-onquit(nil: int)
-{
-	quit();
 }
 
 rdelete(ad1, ad2: int)
 {
-	a1, a2, a3: int;
-
-	a1 = ad1;
-	a2 = ad2+1;
-	a3 = dol;
-	dol -= a2 - a1;
-	do {
-		zero[a1++] = zero[a2++];
-	} while (a2 <= a3);
-	a1 = ad1;
-	if(a1 > dol)
-		a1 = dol;
-	dot = a1;
-	fchange = 1;
-}
-
-gdelete()
-{
-	a1, a2, a3: int;
-
-	a3 = dol;
-	for(a1=0; (zero[a1]&8r01)==0; a1++)
-		if(a1>=a3)
-			return;
-	for(a2=a1+1; a2<=a3;) {
-		if(zero[a2] & 8r01) {
-			a2++;
-			dot = a1;
-		} else
-			zero[a1++] = zero[a2++];
-	}
-	dol = a1-1;
+	if(ad2 < dol)
+		zero[ad1:] = zero[ad2+1:dol+1];
+	n := ad2+1 - ad1;
+	for(i := dol-n+1; i <= dol; i++)
+		zero[i] = nil;
+	dol -= n;
+	if(gfirst > ad1)
+		gfirst = ad1;
+	dot = ad1;
 	if(dot > dol)
 		dot = dol;
 	fchange = 1;
 }
 
-getline(_tl: int): int
+gdelete()
 {
-	lp, bp: int;
-	nl: int;
-	block: array of int;
-#debug(sys->sprint("getline %d\n", _tl));
-	lp = 0;
-	(block, bp) = getblock(_tl, Sys->OREAD);
-	nl = len block - bp;
-	_tl &= ~(RunesPerBlock - 1);
-	while(linebuf[lp++] = block[bp++]) {
-		nl--;
-		if(nl == 0) {
-			(block, bp) = getblock(_tl += RunesPerBlock, Sys->OREAD);
-			nl = len block;
-		}
-	}
-	return 0;
-}
-
-putline(): int
-{
-	lp, bp: int;
-	nl, _tl: int;
-	block: array of int;
+	n := 0;
+	for(a1 := 1; a1 <= dol; a1++)
+		if(zero[a1].g)
+			dot = n+1;
+		else
+			zero[++n] = zero[a1];
+	if(n == dol)
+		return;
+	for(a1 = n+1; a1 <= dol; a1++)
+		zero[a1] = nil;
+	dol = n;
+	if(dot > dol)
+		dot = dol;
 	fchange = 1;
-	lp = 0;
-	_tl = tline;
-	(block, bp) = getblock(_tl, Sys->OWRITE);
-	nl = len block - bp;
-	_tl &= ~(RunesPerBlock-1);		# _tl is now at the beginning of the block
-	while(block[bp] = linebuf[lp++]) {
-		if(block[bp++] == '\n') {
-			block[bp-1] = 0;
-			linebp = lp;
-			break;
-		}
-		nl--;
-		if(nl == 0) {
-			_tl += RunesPerBlock;
-			(block, bp) = getblock(_tl, Sys->OWRITE);
-			nl = len block;
-		}
-	}
-	nl = tline;
-	tline += ((lp) + 8r03) & 8r077776;
-	return nl;
-}
-
-tbuf := array [BLKSIZE] of byte;
-
-getrune(buf: array of byte): int
-{
-	return int buf[0] + (int buf[1] << 8);
-}
-
-putrune(buf: array of byte, v: int)
-{
-	buf[0] = byte (v);
-	buf[1] = byte (v >> 8);
-}
-
-blkio(b: int, buf: array of int, writefunc: int)
-{
-	sys->seek(tfile, big b * big BLKSIZE, Sys->SEEKSTART);
-	if (writefunc) {
-		# flatten buf into tbuf
-		for (x := 0; x < RunesPerBlock; x++)
-			putrune(tbuf[x * BytesPerRune:], buf[x]);
-		if (sys->write(tfile, tbuf, BLKSIZE) != len tbuf) {
-			error(T);
-		}
-	}
-	else {
-		if (sys->read(tfile, tbuf, len tbuf) != len tbuf) {
-			error(T);
-		}
-		for (x := 0; x < RunesPerBlock; x++)
-			buf[x] = getrune(tbuf[x * BytesPerRune:]);
-	}
-}
-
-ibuff := array [RunesPerBlock] of int;
-obuff := array [RunesPerBlock] of int;
-
-getblock(atl, iof: int): (array of int, int)
-{
-	bno, off: int;
-	
-	bno = atl / RunesPerBlock;
-	off = (atl * BytesPerRune) & (BLKSIZE-1) & ~8r03;
-	if(bno >= NBLK) {
-		lastc = '\n';
-		error(T);
-	}
-	off /= BytesPerRune;
-	if(bno == iblock) {
-		ichanged |= iof;
-#debug(sys->sprint("getblock(%d, %d): returns ibuff offset %d\n", atl, iof, off));
-		return (ibuff, off);
-	}
-	if(bno == oblock) {
-#debug(sys->sprint("getblock(%d, %d): returns obuff offset %d\n", atl, iof, off));
-		return (obuff, off);
-	}
-	if(iof == Sys->OREAD) {
-		if(ichanged)
-			blkio(iblock, ibuff, 1);
-		ichanged = 0;
-		iblock = bno;
-		blkio(bno, ibuff, 0);
-#debug(sys->sprint("getblock(%d, %d): returns ibuff offset %d\n", atl, iof, off));
-		return (ibuff, off);
-	}
-	if(oblock >= 0)
-		blkio(oblock, obuff, 1);
-	oblock = bno;
-#debug(sys->sprint("getblock(%d, %d): returns offset %d\n", atl, iof, off));
-	return (obuff, off);
 }
 
 _init()
 {
-	markp: int;
-
-	tfile = nil;
-	tline = RunesPerBlock;
-	for(markp = 0; markp < len names; markp++)
-		names[markp] = 0;
-	subnewa = 0;
-	anymarks = 0;
-	iblock = -1;
-	oblock = -1;
-	ichanged = 0;
-	if((tfile = sys->create(tfname, Sys->ORDWR, 8r0600)) == nil){
-		error1(T);
-		exit;
-	}
+	names = array[26] of ref Line;
+	subnew = subold = nil;
+	zero = array[512] of ref Line;
+	zero[0] = ref Line("", 0);
 	dot = dol = 0;
 }
 
@@ -1127,20 +901,19 @@ global(k: int)
 	globuf: string;
 	c, a1: int;
 
-	if(!globp.isnil)
+	if(globp)
 		error(Q);
 	setwide();
 	squeeze(dol > 0);
 	c = getchr();
-	if(c == '\n')
+	if(c == '\n' || c == EOF)
 		error(Q);
 	compile(c);
-	globuf = nil;
-	while((c=getchr()) != '\n') {
-		if(c == EOF)
-			error(Q);
+	while((c=getchr()) != '\n' && c != EOF) {
 		if(c == '\\') {
 			c = getchr();
+			if(c == EOF)
+				error(Q);
 			if(c != '\n')
 				globuf[len globuf] = '\\';
 		}
@@ -1149,48 +922,33 @@ global(k: int)
 	if(globuf == nil)
 		globuf = "p";
 	globuf[len globuf] = '\n';
-	for(a1=0; a1<=dol; a1++) {
-		zero[a1] &= ~8r01;
-		if(a1 >= addr1 && a1 <= addr2 && match(a1) == k)
-			zero[a1] |= 8r01;
-	}
+	for(a1=1; a1<=dol; a1++)
+		zero[a1].g = a1 >= addr1 && a1 <= addr2 && match(a1) == k;
 
-	#
 	# Special case: g/.../d (avoid n^2 algorithm)
-	 
 	if(globuf == "d\n") {
 		gdelete();
 		return;
 	}
-	for(a1=0; a1<=dol; a1++) {
-		if(zero[a1] & 8r01) {
-			zero[a1] &= ~8r01;
-			dot = a1;
-			globp = (globuf, 0);
+	gfirst = 1;
+	while(gfirst <= dol) {
+		if(zero[gfirst].g) {
+			zero[gfirst].g = 0;
+			dot = gfirst;
+			setglob(globuf);
 			commands();
-			a1 = 0;
-		}
+		} else
+			gfirst++;
 	}
 }
 
 join()
 {
-	gp, lp: int;
-	a1: int;
-
 	nonzero();
-	gp = 0;
-	for(a1=addr1; a1<=addr2; a1++) {
-		lp = getline(zero[a1]);
-		while(genbuf[gp] = linebuf[lp++])
-			if(gp++ >= LBSIZE-2)
-				error(Q);
-	}
-	lp = 0;
-	gp = 0;
-	while(linebuf[lp++] = genbuf[gp++])
-		;
-	zero[addr1] = putline();
+	s := "";
+	for(a1 := addr1; a1 <= addr2; a1++)
+		s += zero[a1].s;
+	change(addr1, ref Line(s, 0));
 	if(addr1 < addr2)
 		rdelete(addr1+1, addr2);
 	dot = addr1;
@@ -1198,149 +956,126 @@ join()
 
 substitute(inglob: int)
 {
-	mp, a1, nl, gsubf, n: int;
-
-	n = getnum();	# OK even if n==0 
-	gsubf = compsub();
-	for(a1 = addr1; a1 <= addr2; a1++) {
-		if(match(a1)){
-			m := n;
-
-			do {
-				span := loc2-loc1;
-
-				if(--m <= 0) {
-					dosub();
-					if(!gsubf)
-						break;
-					if(span == 0) {	# null RE match 
-						if(zero[loc2] == 0)
-							break;
-						loc2++;
-					}
-				}
-			} while(match(-1));
-			if(m <= 0) {
-				inglob |= 8r01;
-				subnewa = putline();
-				zero[a1] &= ~8r01;
-				if(anymarks) {
-					for(mp=0; mp<len names; mp++)
-						if(names[mp] == zero[a1])
-							names[mp] = subnewa;
-				}
-				subolda = zero[a1];
-				zero[a1] = subnewa;
-#debug(sys->sprint("append-getsub linebp = %d\n", linebp));
-				nl = append(APPEND_GETSUB, a1);
-				addr2 += nl;
+	n := getnum();
+	if(n == 0)
+		n = 1;
+	(gsubf, rhs, esc) := compsub();
+	for(a1 := addr1; a1 <= addr2; a1++) {
+		(ok, s) := dosub(zero[a1].s, n, gsubf, rhs, esc);
+		if(!ok)
+			continue;
+		inglob = 1;
+		l: list of ref Line;
+		nl := -1;
+		for(i := j := 0; i <= len s; i++)
+			if(i == len s || s[i] == '\n') {
+				if(++nl == 0) {
+					subold = zero[a1];
+					subnew = ref Line(s[j:i], 0);
+				} else
+					l = ref Line(s[j:i], 0) :: l;
+				j = i+1;
 			}
-		}
+		change(a1, subnew);
+		insert(a1, l, nl);
+		a1 += nl;
+		addr2 += nl;
 	}
 	if(inglob == 0)
 		error(Q);
 }
 
-compsub(): int
+#
+# the rest of s: whether it ends in g, the text, and a string as long
+# whose characters are 1 where the text's follows a \\
+#
+compsub(): (int, string, string)
 {
-	seof, c: int;
-	p: int;
+	rhs, esc: string;
 
-	seof = getchr();
-	if(seof == '\n' || seof == ' ')
+	seof := getchr();
+	if(seof == '\n' || seof == ' ' || seof == EOF)
 		error(Q);
 	compile(seof);
-	p = 0;
 	for(;;) {
-		c = getchr();
+		c := getchr();
+		e := 0;
 		if(c == '\\') {
 			c = getchr();
-			rhsbuf[p++] = ESCFLG;
-			if(p >= LBSIZE / 2)
+			if(c == EOF)
 				error(Q);
-		} else
-		if(c == '\n' && (globp.isnil || globp.s == nil)) {
+			e = 1;
+		} else if(c == EOF || c == '\n' && (!globp || globi >= len globs)) {
 			peekc = c;
 			pflag++;
 			break;
-		} else
-		if(c == seof)
+		} else if(c == seof)
 			break;
-		rhsbuf[p++] = c;
-		if(p >= LBSIZE / 2)
-			error(Q);
+		rhs[len rhs] = c;
+		esc[len esc] = e;
 	}
-	rhsbuf[p] = 0;
 	peekc = getchr();
-	if(peekc == 'g') {
+	g := peekc == 'g';
+	if(g)
 		peekc = 0;
-		newline();
-		return 1;
-	}
 	newline();
-	return 0;
+	return (g, rhs, esc);
 }
 
-getsub(): int
+#
+# as sed(1) has it: ^ is the start of the line, not of what is left of
+# it, and an empty match where the last one ended is no match
+#
+dosub(s: string, n, gsubf: int, rhs, esc: string): (int, string)
 {
-	p1, p2: int;
-
-	p1 = 0;
-	if((p2 = linebp) == -1)
-		return EOF;
-	while(linebuf[p1++] = linebuf[p2++])
-		;
-	linebp = -1;
-	return 0;
-}
-
-dosub()
-{
-	lp, sp, rp: int;
-	c, n: int;
-
-#	lp = linebuf;
-#	sp = genbuf;
-#	rp = rhsbuf;
-	lp = 0;	
-	sp = 0;
-	rp = 0;
-	while(lp < loc1)
-		genbuf[sp++] = linebuf[lp++];
-	while(c = rhsbuf[rp++]) {
-		if(c == '&'){
-			sp = place(sp, loc1, loc2);
+	out := "";
+	start := 0;		# what is left to look at
+	copied := 0;		# what of s is in out
+	last := -1;		# where the last match ended
+	done := 0;
+	while(start <= len s) {
+		m := regex->executese(pattern, s, (start, len s), start == 0, 1);
+		if(m == nil)
+			break;
+		(l, r) := m[0];
+		if(l == r && l == last) {
+			start = l+1;
+			last = -1;
 			continue;
 		}
-		if(c == ESCFLG && (c = rhsbuf[rp++]) >= '1' && c < MAXSUB+'0') {
-			n = c-'0';
-			if(n < len subexp && subexp[n].rsp >= 0 && subexp[n].rep >= 0) {
-				sp = place(sp, subexp[n].rsp, subexp[n].rep);
-				continue;
-			}
-			error(Q);
-		}
-		genbuf[sp++] = c;
-		if(sp >= LBSIZE)
-			error(Q);
+		start = last = r;
+		if(--n > 0)
+			continue;
+		out += s[copied:l] + replacement(s, m, rhs, esc);
+		copied = r;
+		done = 1;
+		if(!gsubf)
+			break;
 	}
-	lp = loc2;
-	loc2 = sp;
-	while(genbuf[sp++] = linebuf[lp++])
-		if(sp >= LBSIZE)
-			error(Q);
-	linebuf[0:] = genbuf[0: sp];
+	return (done, out + s[copied:]);
 }
 
-place(sp: int, l1: int, l2: int): int
+replacement(s: string, m: array of (int, int), rhs, esc: string): string
 {
-
-	while(l1 < l2) {
-		genbuf[sp++] = linebuf[l1++];
-		if(sp >= LBSIZE)
+	t := "";
+	for(i := 0; i < len rhs; i++) {
+		c := rhs[i];
+		n := -1;
+		if(c == '&' && !esc[i])
+			n = 0;
+		else if(c >= '1' && c <= '9' && esc[i])
+			n = c - '0';
+		if(n < 0) {
+			t[len t] = c;
+			continue;
+		}
+		if(n >= len m)
 			error(Q);
+		(l, r) := m[n];
+		if(l >= 0 && r >= l)
+			t += s[l:r];
 	}
-	return sp;
+	return t;
 }
 
 move(cflag: int)
@@ -1353,14 +1088,23 @@ move(cflag: int)
 	newline();
 	if(cflag) {
 		ad1 = dol;
-		append(APPEND_GETCOPY, ad1++);
+		l: list of ref Line;
+		for(a1 := addr1; a1 <= addr2; a1++)
+			l = ref Line(zero[a1].s, 0) :: l;
+		insert(ad1++, l, addr2-addr1+1);
 		ad2 = dol;
 	} else {
 		ad2 = addr2;
 		for(ad1 = addr1; ad1 <= ad2;)
-			zero[ad1++] &= ~8r01;
+			zero[ad1++].g = 0;
 		ad1 = addr1;
 	}
+	if(gfirst > addr1)
+		gfirst = addr1;
+	if(gfirst > _adt)
+		gfirst = _adt;
+	if(gfirst < 1)
+		gfirst = 1;
 	ad2++;
 	if(_adt<ad1) {
 		dot = _adt + (ad2-ad1);
@@ -1382,7 +1126,7 @@ move(cflag: int)
 
 reverse(a1, a2: int)
 {
-	t: int;
+	t: ref Line;
 
 	for(;;) {
 		t = zero[--a2];
@@ -1393,19 +1137,11 @@ reverse(a1, a2: int)
 	}
 }
 
-getcopy(): int
-{
-	if(addr1 > addr2)
-		return EOF;
-	getline(zero[addr1++]);
-	return 0;
-}
-
 compile(eof: int)
 {
 	c: int;
 
-	if((c = getchr()) == '\n') {
+	if((c = getchr()) == '\n' || c == EOF) {
 		peekc = c;
 		c = eof;
 	}
@@ -1420,169 +1156,99 @@ compile(eof: int)
 		
 		if(c == '\\') {
 			program[len program] = '\\';
-			if((c = getchr()) == '\n') {
+			if((c = getchr()) == '\n' || c == EOF)
 				error(Q);
-				return;
-			}
 		}
 		program[len program] = c;
-	} while((c = getchr()) != eof && c != '\n');
-	if(c == '\n')
+	} while((c = getchr()) != eof && c != '\n' && c != EOF);
+	if(c == '\n' || c == EOF)
 		peekc = c;
 	diag: string;
-#debug("program " + program + "\n");
 	(pattern, diag) = regex->compile(program, 1);
-#if (diag != nil)
-#	debug("diag " + diag + "\n");
-	if (diag != nil)
+	if(diag != nil || pattern == nil) {
 		pattern = nil;
-}
-
-mkstring(a: array of int): string
-{
-	s: string;
-	for (x := 0; x < len a; x++) {
-		if (a[x] == 0)
-			break;
-		s[x] = a[x];
+		error(Q);
 	}
-	return s;
 }
 
-match(addr: int): int
+match(a: int): int
 {
-	rsp: int;
-	if(pattern == nil)
+	if(a == 0)
 		return 0;
-	if(addr >= 0){
-		if(addr == 0)
-			return 0;
-		rsp = getline(zero[addr]);
-	} else
-		rsp = loc2;
-	s := mkstring(linebuf);
-	subexp = regex->executese(pattern, s, (rsp, len s), rsp == 0, 1);
-	if(subexp != nil) {
-		(loc1, loc2) = subexp[0];
-		return 1;
-	}
-	loc1 = loc2 = -1;
-	return 0;
-}
-
-putd()
-{
-	r: int;
-
-	r = count%10;
-	count /= 10;
-	if(count)
-		putd();
-	putchr(r + '0');
+	return regex->execute(pattern, zero[a].s) != nil;
 }
 
 putst(s: string)
 {
-	col = 0;
+	putstr(s + "\n");
+}
+
+putstr(s: string)
+{
+	f := listf;
+	listf = 0;
 	for(x := 0; x < len s; x++)
 		putchr(s[x]);
-	putchr('\n');
+	listf = f;
 }
 
-putshst(sp: int)
-{
-	col = 0;
-	while(linebuf[sp]) {
-		putchr(linebuf[sp++]);
-	}
-	putchr('\n');
-}
+lastout: int;
 
-putchr(ac: int)
+putchr(c: int)
 {
-	lp: int;
-	c: int;
-	rune: int;
-	lp = linp;
-	c = ac;
 	if(listf) {
 		if(c == '\n') {
-			if(linp != 0 && line[linp - 1] == byte ' ') {
-				line[lp++] = byte '\\';
-				line[lp++] = byte 'n';
-			}
+			if(lastout == ' ')
+				putrunes("\\n");
 		} else {
 			if(col > (72-6-2)) {
 				col = 8;
-				line[lp++] = byte '\\';
-				line[lp++] = byte '\n';
-				line[lp++] = byte '\t';
+				putrunes("\\\n\t");
 			}
 			col++;
-			if(c=='\b' || c=='\t' || c=='\\') {
-				line[lp++] = byte '\\';
-				if(c == '\b')
-					c = 'b';
-				else
-				if(c == '\t')
-					c = 't';
+			case c {
+			'\b' =>
+				putrunes("\\");
+				c = 'b';
 				col++;
-			} else
-			if(c<' ' || c>=8r0177) {
-				line[lp++] = byte '\\';
-				line[lp++] = byte 'x';
-				line[lp++] = byte hex[c>>12];
-				line[lp++] = byte hex[c>>8&16rF];
-				line[lp++] = byte hex[c>>4&16rF];
-				c     =  hex[c&16rF];
-				col += 5;
+			'\t' =>
+				putrunes("\\");
+				c = 't';
+				col++;
+			'\\' =>
+				putrunes("\\");
+				col++;
+			* =>
+				if(c < ' ' || c >= 8r0177) {
+					s := sys->sprint("\\x%.4x", c);
+					putrunes(s[0:len s - 1]);
+					c = s[len s - 1];
+					col += len s - 1;
+				}
 			}
 		}
 	}
+	lastout = c;
+	if(nout > len obuf - Sys->UTFmax)
+		flush();
+	nout += sys->char2byte(c, obuf, nout);
+}
 
-	rune = c;
-	lp += sys->char2byte(rune, line, lp);
+putrunes(s: string)
+{
+	if(nout > len obuf - Sys->UTFmax*len s)
+		flush();
+	for(i := 0; i < len s; i++)
+		nout += sys->char2byte(s[i], obuf, nout);
+}
 
-	if(c == '\n' || lp >= len line - 5) {
-		linp = 0;
-		if (oflag)
-			sys->write(sys->fildes(2), line, lp);
-		else
-			sys->write(sys->fildes(1), line, lp);
+flush()
+{
+	if(nout == 0)
 		return;
-	}
-	linp = lp;
-}
-
-stringfromint(i: int): string
-{
-	s: string;
-	s[0] = i;
-	return s;
-}
-
-mktemp(as: string): string
-{
-	pid: int;
-	s: string;
-
-	s = nil;
-	pid = sys->pctl(0, nil);
-	for (x := len as - 1; x >= 0; x--)
-		if (as[x] == 'X') {
-			s = stringfromint('0' + pid % 10) + s;
-			pid /= 10;
-		}
-		else
-			s = stringfromint(as[x]) + s;
-	s[len s] = 'a';
-	for (;;) {
-		(rv, nil) := sys->stat(s);
-		if (rv < 0)
-			break;
-		if (s[len s - 1] == 'z')
-			return "/";
-		s[len s - 1]++;
-	}
-	return s;
+	fd := 1;
+	if(oflag)
+		fd = 2;
+	sys->write(sys->fildes(fd), obuf, nout);
+	nout = 0;
 }

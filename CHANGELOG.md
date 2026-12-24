@@ -6,6 +6,193 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **An agent's name space holds what it was given and nothing under
+  it.** A confined agent's, tool call's or subagent's name space was
+  made by hiding: every mount of the name space it began from stayed in
+  its table beneath the shadows that hid it, and an `unmount` showed it
+  again (the network to a tool call given none; on a board the card's
+  `/usr`, which `none` could write, and the whole card under `/n`).
+  Once the view is made and the process is `none`, the view is now
+  exported by a process that is `none` and the process takes a new
+  name space whose root is that export and whose mount table is empty:
+  there is nothing to unmount. What it binds afterwards (a fetch tool's
+  legacy pieces, a subagent's view) is in its own table. Each file
+  operation of a confined process crosses one more 9P connection
+  (#1485).
+- **Agents run as `none`.** A confined agent, each of its tool calls and
+  every subagent ran as the session's owner, so the name space alone
+  had to keep it from changing files it was only lent to read, with a
+  read-only flag on its binds that was lost three ways (#1392, #1472).
+  They now run as user `none` (`/dev/user`, set once the name space is
+  made, one way), and what an agent may change is what a file server
+  gives it. A granted folder's writes are staged as before; the
+  scratch directory and the task, memory, todo and plan tools' own
+  state are served to it; what it is lent to read (`/dis`, `/lib` with
+  the user's own prompts in it, a folder granted read-only) comes from
+  read-only exports, which refuse every change whoever asks and
+  whatever is bound or mounted beneath them. Behind them, where the
+  file store checks users (a POSIX host), the owner's files refuse
+  `none` by their permissions; a Windows host, a FAT card and a memory
+  file system hold `none` to nothing, so nothing rests on that alone. An
+  agent's name space has `/dev/user`, which reads `none`. A command an
+  agent runs can no longer make files in `/tmp` itself: its workspace
+  is `/tmp/veltro/scratch`. Directories under `/tmp/veltro` and
+  `/tmp/.veltro-ns` left 0700 by an earlier version are opened to
+  `none` at the next start. The read-only bind flag is no longer used
+  by the agent harness (#1475).
+- **On a board the system's files cannot be changed from a session.** A
+  board's `/dis`, `/lib`, `/fonts`, `/icons`, `/acme` and `/xenith` come
+  from its card, which is FAT: it has no owners, so its file server
+  refused nobody, and any program a session ran could overwrite or remove
+  the system's programs. Boot now binds those trees from a read-only
+  export of the card (`/n/dos.ro`; of a `net` or `gefs` root too, whose
+  server knows only the user boot mounted it as): a create, a write, a
+  truncate, a remove or a rename under them is refused, whoever asks. An update is
+  written to the card itself, `/n/dos/dis` and `/n/dos/lib` (from the
+  console, `disk/gefsroot`, or another computer), and `usr/` is written as
+  before. What a session keeps of its own over `/lib` (the model's
+  settings, the theme, the agent prompts Settings edits, Matrix's pinned
+  compositions) is now in the owner's `lib` on the card's `usr/`
+  (`/usr/inferno/lib`), as a hosted machine keeps it in `~/.infernode/lib`;
+  the card's own copies are no longer changed. A remote `cpu` session has
+  neither `/n/dos` nor `/n/dos.ro`.
+- **The host owner can stop any process.** A process that had become
+  another user (one that wrote `none` to `/dev/user`) could not be killed
+  by the machine's owner through `/prog/n/ctl`, and could keep it so by
+  changing the mode of its files. The host owner now opens any process's
+  files as their owner, on the emulator and the native kernel; another
+  user is refused as before (prog(3)).
+- **`bind -R` and `mount -R` are gone**, and with them the `R` of a
+  name space file (namespace(6)) and `Sys->MREADONLY`: there is no
+  read-only bind or mount, as Inferno and Plan 9 have none. The flag
+  was this system's own (0.4.0), kept in the kernel's mount table, and
+  was lost beneath mount points and unions (#1392, #1472). A bind or
+  mount with it is now a usage error at the shell and `bad arg in
+  system call` from the kernel, on the emulator and on a board. To
+  offer a tree that cannot be changed, export it read-only and mount
+  that: `post -r name dir &` then `mount -A '#sname/fs' there`
+  (post(1)), or `Sys->EXPREADONLY` from Limbo (sys-export(2)); the
+  export refuses every change, at any depth, whoever asks. To keep a
+  program from changing your files, run it as another user (`none`),
+  as a confined agent is. What used the flag has changed with it: the fonts
+  rcpu lends a 9front program, what Charon's launcher
+  (`/lib/charon/confine`) lends to be read, and what a page's script
+  realm may read each come from a read-only export (#1475).
+
+- **CNSA 2.0 by construction of the name space, on every machine by
+  default.** The cryptography a program can use is the set of pieces its
+  name space holds, and the directories a protocol loads them from
+  (`/dis/lib/crypt`) hold CNSA 2.0's set alone as built: the core, which
+  `/lib/sh/core` records. Nothing is bound at startup, so every program,
+  from a machine's first process, speaks CNSA 2.0, and `/prog/n/ns` and
+  security-check(8) show which programs have more. This
+  replaces the CNSA mode flag, which made CNSA optional and is removed:
+  `CNSAMODE`, `CNSATLS`, `/env/cnsamode`, `/env/cnsatls`, a board's
+  `/n/dos/cnsamode`, the native kernel's `cnsamode on`,
+  `Keyring->cnsamode`, login(2)'s `cnsamode`, `Tlssig->CNSA`,
+  `Tlssuite->CNSA` and `X509->Usage_CNSA` are gone, and the phone apps no
+  longer set `CNSAMODE`. This replaces the CNSA mode entries below.
+  - InferNode's own protocols have one form, the one the mode chose.
+    `Keyring->auth` is version 3: ML-KEM-1024 beside a Diffie-Hellman
+    group of 3072 bits or more, ML-DSA-87 keys and certificates over
+    SHA-384 or SHA-512, the exchange signed over SHA-384. login(6) has one
+    suite (AES-256-GCM, SHA-384, ML-KEM-1024). `createsignerkey` makes
+    ML-DSA-87 with a 3072-bit group and nothing else (`-c` is taken and
+    changes nothing; another `-a`, and `-b`, are refused). secstore
+    speaks version 6.
+  - TLS speaks what its name space holds. `/dis/lib/crypt/group`, `sig`
+    and `suite` hold CNSA 2.0's pieces alone (SecP384r1MLKEM1024; ECDSA
+    P-384 and RSA-3072 with SHA-384/512; `TLS_AES_256_GCM_SHA384`), and
+    `/dis/lib/crypt/proto` (the foreign protocols) nothing. Every other
+    piece, the foreign protocols' among them (dp9ik, TLS-PSK, sdg), is in
+    a tree of its own, `/dis/legacy/crypt`, which no protocol loads from.
+    A program with nothing bound speaks the core's TLS: on a board that
+    is factotum, the radios and the desktop, from boot.
+  - Programs that must reach peers that have not moved are exceptions:
+    each binds the legacy tree's directories after the core's in a name
+    space of its own with legacy(2) (`bind -a /dis/legacy/crypt/group
+    /dis/lib/crypt/group`, and so on, which its `/prog/n/ns` shows), and
+    `/lib/sh/core` lists them with their reasons (webfs, the agents'
+    fetch tools, webget's https, llmsrv, mc9p, mailconn (every mail program), slack9p,
+    wallet9p, OAuth, git, speechmodel, rcpu, rimport, factotum's p9any,
+    brick). They reach
+    public servers as before, the hybrid first where offered.
+    `tests/host/crypto_state_test.sh` holds the list to the code and to a
+    booted machine.
+  - A confined program (an agent, a tool call) cannot leave the core:
+    `/dis/legacy` is not in its name space, so an unmount shows the
+    directories as built and `Legacy->bind` fails, saying the legacy
+    pieces are not there. A tool given the network (the fetch tools, git)
+    is given `/dis/legacy` with it, read-only.
+  - **For a tree built before this.** Its legacy pieces are in
+    `dis/lib/crypt`; `mk install` (and `hooks/post-merge`) takes them out,
+    and `tools/verify-dis-build.sh` fails while one is left. A program
+    of your own that needs a legacy piece calls `Legacy->bind`; a script
+    binds the four directories itself.
+  - **What must be done again.** A node of authentication version 2 is
+    refused: update both ends. A key file that is not ML-DSA-87 over a
+    3072-bit group (Ed25519, RSA, or ML-DSA-87 made outside the mode with
+    2048 bits) is refused: make the signer's key again with
+    `createsignerkey` and the users' with `getauthinfo`. A login client
+    or signer of the ChaCha20 suite is refused: update it. An account
+    whose secret is of the old form (SHA-256) is refused: set it again
+    with `changelogin` (or `passwd` with the old password). A secstore
+    account at version 3 or 1 is refused: make it again on the server; one
+    at version 4 is still moved at its next unlock. An httpd
+    `pbkdf2-sha256` password line is left out: make it again with
+    `svc/httpd/passwd`.
+  - **Found by running two nodes, boards and the exceptions in the
+    core**, and fixed:
+    - The core was first a view bound over directories that held every
+      piece, which a confined program could unmount (and which was
+      writable from any process until its binds were made read-only).
+      The legacy pieces now have a tree of their own and nothing is
+      bound. The core's directories are as writable as the rest of
+      `/dis` to a session's own programs on a hosted machine, and
+      read-only to a confined one.
+    - The native kernel refused every read-only bind (its mount-flag mask
+      left out `MREADONLY`), so a Raspberry Pi booted from its card had
+      no core while the core was bound at boot.
+    - Every mail program but mail9p had no exception (`sendmail`, the
+      agents' email source, Xenith's and Acme's readers), and mail9p's,
+      taken in its serve loop, forked its name space, so a factotum
+      started after it was not seen. mailconn(2) is now the exception for
+      every mail program, mail9p included.
+    - webclient(2) loaded TLS at the first https request, in the caller's
+      process, so exceptions that load it in a helper (factotum's OAuth
+      refresh, webget, the fetch tools) spoke the core. It now loads TLS
+      at init.
+    - git(2)'s exception forked its caller's name space, so git/fs's
+      `/mnt/git` mount was lost. It now loads its web client in a helper.
+    - serve-profile (the headless gateway) never ran the core. Now it
+      does.
+    - security-check(8) has `CRYPTO-PROCS`, every process of a running
+      machine against the record.
+    - A TLS refusal names its alert and says what the name space offered.
+    - auth(2)'s server tells the client why it refused the confirmation.
+  - **Upgrading.** A node of an earlier release in its CNSA mode is refused
+    as well: it performs the same exchange, but sends version 2. Both ends
+    of every link are upgraded together. Key files from before this
+    release are refused even where the signer's key is ML-DSA-87, because
+    their group is 2048 bits.
+  - What the name space does not govern: Keyring's primitives, which any
+    program can call (the calls of those that are not CNSA's are listed in
+    `tests/host/crypto_state/primitives`); the radios' ciphers; the random
+    generator and devssl's algorithms, fixed in C. See legacy(2), tls(2)
+    and `docs/compliance/CNSA-2.0.md` §3.9 to §3.11.
+
+- **A signer's key is ML-DSA-87 by default.** `createsignerkey` made
+  Ed25519 keys when no algorithm was asked for, so a node's
+  authentication was classical even though every connection's key
+  exchange was already hybrid: a quantum computer could forge a signer's
+  certificates, and a signer's key lives for years. The default is now
+  ML-DSA-87 (FIPS 204), as CNSA mode requires and factotum's `genkey`
+  already made, its certificates over SHA-384; `serve-llm.sh --gen-key`
+  makes the same. Nothing negotiates, so nothing breaks: a signer made
+  before goes on with the certificates it issued, and `-a ed25519` still
+  makes the old kind. A certificate is about 6 KB where Ed25519's was
+  113 bytes, and a handshake takes about a millisecond more.
+
 - **An agent's prompts are read-only to agents.** `/lib/veltro` is
   given to every agent and tool call read-only, but the login profile
   binds the user's `lib/veltro-agents` inside it, at
@@ -111,6 +298,27 @@ All notable changes to InferNode are documented in this file.
   tested findings about InferNode's own `cpu` are #1356.
 
 ### Fixed
+
+- **A board's screen has the whole font.** The kernel carries one font,
+  cut down to Latin-1, under the name of the system's; it came before the
+  card's, so on a board every program lost what Latin-1 has not: the
+  password field's bullets, dashes, curly quotes, arrows, other scripts.
+  The card's fonts come first now.
+- **Themes: each ground has its text, and glenda is Plan 9's.** Programs
+  borrowed `menuhilit` and `accent` for jobs those colours were not
+  chosen for, so glenda put black text on Plan 9's dark menu green under
+  every Tk widget's pointer and in the shells' selections, and blue fills
+  Plan 9 never draws. A theme now has roles for those jobs
+  (`menuhilittext`, `hover`/`hovertext`, `press`/`presstext`,
+  `selbg`/`seltext`, `windowborderdim`, `desktop`; `module/lucitheme.m`),
+  derived from the old ones when a theme does not set them, and Tk,
+  both menu libraries and every program that drew one role's text on
+  another's ground use them. Glenda now does what Plan 9 does: menus
+  inverted, text selected on acme's DDarkyellow, nothing under a
+  pointer that is not pressing, rio's teal borders by keyboard focus.
+  Every shipped theme holds 4.5:1 for text on each ground it is drawn
+  on (`tests/theme_roles_test.b`), and a theme file past 4K is read
+  whole (its last keys were ignored). docs/GLENDA-REVIEW.md.
 
 - **Each agent session's todo list, plans and memory are its own.**
   They were one an activity, and every session of the headless harness

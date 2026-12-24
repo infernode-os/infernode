@@ -1,0 +1,6 @@
+# what is not there is an error; less than a kilobyte is rounded up
+run	"load std; echo > f; if {du -b 512 f} {echo yes} {echo no}; if {du nofile} {echo yes} {echo no}"
+out	"1    f\nyes\nno\n"
+# a directory in one argument is counted in the next
+run	"mkdir d d/e d/e/g; seq 1000 > d/e/g/f; du -s d d/e"
+out	"4    d\n4    d/e\n"

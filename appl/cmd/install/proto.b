@@ -9,6 +9,8 @@ include "bufio.m";
 	Iobuf : import bufio;
 include "string.m";
 	str: String;
+include "env.m";
+	env: Env;
 include "readdir.m";
 	readdir : Readdir;
 include "proto.m";
@@ -41,14 +43,14 @@ rdproto(proto : string, root : string, pcmod : Protocaller) : int
 		sys = load Sys Sys->PATH;
 		bufio = load Bufio Bufio->PATH;
 		str = load String String->PATH;
+		env = load Env Env->PATH;
 		readdir = load Readdir Readdir->PATH;
 	}
 	cmod = pcmod;
 	oldroot = root;
 	b = bufio->open(proto, Sys->OREAD);
 	if(b == nil){
-		cmod->protoerr(FATAL, lineno, sys->sprint("can't open %s: %r: skipping\n", proto));
-		b.close();
+		cmod->protoerr(FATAL, lineno, sys->sprint("can't open %s: %r", proto));
 		return -1;
 	}
 	lineno = 0;
@@ -248,9 +250,10 @@ getname(p: string, lim: int): (string, string)
 		s = s[0:lim-1];
 	}
 	if(len s > 0 && s[0] == '$'){
-		s = getenv(s[1:]);
+		v := s[1:];
+		s = getenv(v);
 		if(s == nil)
-			cmod->protoerr(ERROR, lineno, sys->sprint("can't read environment variable %s", s));
+			cmod->protoerr(ERROR, lineno, sys->sprint("can't read environment variable %s", v));
 		if(len s >= NAMELEN)
 			s = s[0:NAMELEN-1];
 	}
@@ -261,7 +264,7 @@ getenv(s: string): string
 {
 	if(s == "user")
 		return getuser();
-	return nil;
+	return env->getenv(s);
 }
 
 getuser(): string
@@ -284,15 +287,15 @@ getmode(p: string): (int, string)
 	if(s == nil || s == "-")
 		return (~0, p);
 	m := 0;
-	if(s[0] == 'd'){
+	if(s != nil && s[0] == 'd'){
 		m |= Sys->DMDIR;
 		s = s[1:];
 	}
-	if(s[0] == 'a'){
+	if(s != nil && s[0] == 'a'){
 		#m |= CHAPPEND;
 		s = s[1:];
 	}
-	if(s[0] == 'l'){
+	if(s != nil && s[0] == 'l'){
 		#m |= CHEXCL;
 		s = s[1:];
 	}

@@ -457,7 +457,6 @@ kfwstat(int fd, uchar *buf, int n)
 	}
 	validstat(buf, n);
 	c.c = fdtochan(up->env->fgrp, fd, -1, 1, 1);
-	checkwritable(c.c);
 	n = devtab[c.c->type]->wstat(c.c, buf, n);
 	poperror();
 	cclose(c.c);
@@ -471,13 +470,8 @@ bindmount(Chan *c, char *old, int flag, char *spec)
 	volatile struct { Chan *c; } c1;
 
 	/* (flag>MMASK let a negative flag by, its other bits kept in the mount) */
-	if((flag & ~MMASK) != 0 || (flag&MORDER) == (MBEFORE|MAFTER) ||
-	   (flag&(MCREATE|MREADONLY)) == (MCREATE|MREADONLY))
+	if((flag & ~MMASK) != 0 || (flag&MORDER) == (MBEFORE|MAFTER))
 		error(Ebadarg);
-	if(c->mflag & MREADONLY){
-		flag &= ~MCREATE;
-		flag |= MREADONLY;
-	}
 
 	c1.c = namec(old, Amount, 0, 0);
 	if(waserror()){
@@ -604,25 +598,20 @@ kopen(char *path, int mode)
 long
 unionread(Chan *c, void *va, long n)
 {
-	int i;
-	long nr;
+	volatile long nr;
 	Mhead *m;
-	Mount *mount;
+	Chan *to;
 
 	qlock(&c->umqlock);
 	m = c->umh;
-	rlock(&m->lock);
-	mount = m->mount;
-	/* bring mount in sync with c->uri and c->umc */
-	for(i = 0; mount != nil && i < c->uri; i++)
-		mount = mount->next;
 
 	nr = 0;
-	while(mount != nil) {
+	/* each member is read with m not locked (mountto) */
+	while(mountto(m, c->uri, 0, &to)) {
 		/* Error causes component of union to be skipped */
-		if(mount->to && !waserror()) {
+		if(to != nil && !waserror()) {
 			if(c->umc == nil){
-				c->umc = cclone(mount->to);
+				c->umc = cclone(to);
 				c->umc = devtab[c->umc->type]->open(c->umc, OREAD);
 			}
 	
@@ -632,6 +621,8 @@ unionread(Chan *c, void *va, long n)
 			c->umc->offset = offadd(c->umc->offset, nr);
 			poperror();
 		}
+		if(to != nil)
+			cclose(to);
 		if(nr > 0)
 			break;
 
@@ -641,9 +632,7 @@ unionread(Chan *c, void *va, long n)
 			cclose(c->umc);
 			c->umc = nil;
 		}
-		mount = mount->next;
 	}
-	runlock(&m->lock);
 	qunlock(&c->umqlock);
 	return nr;
 }
@@ -956,7 +945,6 @@ kwstat(char *path, uchar *buf, int n)
 	}
 	validstat(buf, n);
 	c.c = namec(path, Aaccess, 0, 0);
-	checkwritable(c.c);
 	n = devtab[c.c->type]->wstat(c.c, buf, n);
 	poperror();
 	cclose(c.c);

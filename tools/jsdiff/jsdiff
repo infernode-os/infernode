@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# jsdiff - differential testing of InferNode's JavaScript engine against
+# V8 (node): programs from gen.py, run by both, their output compared.
+#
+#	tools/jsdiff/jsdiff [-n count] [-s seed] [-j jobs] [-o dir] [-x file.js]
+#
+# A program whose output differs, or that one engine finishes and the
+# other does not, is kept in the output directory (default
+# $ROOT/tmp/jsdiff) as seed.js with both outputs, and counted.  -x runs
+# one file and prints both outputs.  The emulator is $ROOT/emu/Linux/o.emu
+# (EMU to choose another), run with -c1 (EMUFLAGS); node is NODE or
+# `node` on the path.
+#
+# What differs because V8 is not the standard (an error V8 has fixed or
+# a feature it lacks) is still a difference: read each one.
+
+import argparse, os, subprocess, sys, tempfile, concurrent.futures as cf
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gen
+
+ROOT = os.environ.get('ROOT') or os.path.abspath(os.path.join(HERE, '..', '..'))
+EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', 'Linux', 'o.emu')
+EMUFLAGS = os.environ.get('EMUFLAGS', '-c1').split()
+NODE = os.environ.get('NODE', 'node')
+TIMEOUT = 20
+
+def runnode(path):
+	try:
+		p = subprocess.run([NODE, path], capture_output=True, timeout=TIMEOUT, env=dict(os.environ, TZ='UTC'))
+		return p.stdout.decode('utf-8', 'replace')
+	except subprocess.TimeoutExpired:
+		return '<timeout>\n'
+
+def runours(path):
+	# the program's path as the emulator sees it: under ROOT
+	rel = '/' + os.path.relpath(path, ROOT)
+	try:
+		# local time as node's (TZ=UTC): the tree's zone is London's
+		p = subprocess.run([EMU] + EMUFLAGS + ['-pheap=512m', '-pmain=512m', '-r' + ROOT, 'sh', '-c',
+			'bind /locale/GMT /locale/timezone; /dis/js.dis ' + rel],
+			capture_output=True, timeout=TIMEOUT, env=dict(os.environ, TZ='UTC'))
+		out = p.stdout.decode('utf-8', 'replace')
+		err = p.stderr.decode('utf-8', 'replace')
+	except subprocess.TimeoutExpired:
+		return '<timeout>\n'
+	# the emulator's own lines are not the program's
+	lines = [l for l in out.splitlines(True) if not l.startswith('fs: fsqid')]
+	errs = [l for l in err.splitlines(True) if not l.startswith('fs: fsqid')]
+	return ''.join(lines) + ''.join('stderr: ' + l for l in errs)
+
+def one(seed, work, keep):
+	src = gen.program(seed)
+	path = os.path.join(work, '%d.js' % seed)
+	with open(path, 'w') as f:
+		f.write(src)
+	a = runnode(path)
+	b = runours(path)
+	if a == b:
+		os.remove(path)
+		return None
+	os.replace(path, os.path.join(keep, '%d.js' % seed))
+	with open(os.path.join(keep, '%d.v8' % seed), 'w') as f:
+		f.write(a)
+	with open(os.path.join(keep, '%d.ours' % seed), 'w') as f:
+		f.write(b)
+	return seed
+
+def main():
+	ap = argparse.ArgumentParser()
+	ap.add_argument('-n', type=int, default=200)
+	ap.add_argument('-s', type=int, default=1)
+	ap.add_argument('-j', type=int, default=2)
+	ap.add_argument('-o', default=os.path.join(ROOT, 'tmp', 'jsdiff'))
+	ap.add_argument('-x')
+	a = ap.parse_args()
+	if a.x:
+		path = os.path.abspath(a.x)
+		print('--- v8'); sys.stdout.write(runnode(path))
+		print('--- ours'); sys.stdout.write(runours(path))
+		return 0
+	os.makedirs(a.o, exist_ok=True)
+	work = tempfile.mkdtemp(prefix='jsdiff.', dir=os.path.join(ROOT, 'tmp'))
+	bad = []
+	with cf.ThreadPoolExecutor(a.j) as ex:
+		for r in ex.map(lambda s: one(s, work, a.o), range(a.s, a.s + a.n)):
+			if r is not None:
+				bad.append(r)
+	os.rmdir(work)
+	print('jsdiff: %d programs from seed %d, %d different%s' % (a.n, a.s, len(bad),
+		(': ' + ' '.join(map(str, bad[:30])) + (' ...' if len(bad) > 30 else '')) if bad else ''))
+	return 1 if bad else 0
+
+if __name__ == '__main__':
+	sys.exit(main())

@@ -423,14 +423,6 @@ parsevalid(e: ref Sexp): ref Valid
 	return ref Valid(notbefore, notafter);
 }
 
-isnumeric(s: string): int
-{
-	for(i := 0; i < len s; i++)
-		if(!(s[i]>='0' && s[i]<='9'))
-			return 0;
-	return s != nil;
-}
-
 ckdate(s: string): string
 {
 	if(date2epoch(s) < 0)	# TO DO: prefix/suffix tests
@@ -1739,68 +1731,12 @@ mkset0(mem: list of ref Sexp): ref Sexp
 	return ref Sexp.List(ref Sexp.String("*", nil) :: ref Sexp.String("set", nil) :: mem);
 }
 
-factor(a: array of ref Sexp): ref Sexp
-{
-	mergesort(a, array[len a] of ref Sexp);
-	for(i := 0; i < len a; i++){
-		case tagindex(a[i]) {
-		Astar =>
-			return a[i];
-		Alist =>
-			k := i+1;
-			if(k >= len a)
-				break;
-			if(a[k].islist() && (op := a[i].op()) != "*" && op == a[k].op()){
-				# ensure tag uniqueness within a set by: (* set (a L1) (a L2)) => (a (* set L1 L2))
-				ml := a[i].els();
-				n0 := hd ml;
-				rl := ref Sexp.List(tl ml) :: ref Sexp.String("set", nil) :: ref Sexp.String("*", nil) :: nil;	# reversed
-				# gather tails of adjacent lists with op matching this one
-				for(; k < len a && a[k].islist() && a[k].op() == op; k++){
-					ml = tl a[k].els();
-					if(len ml == 1)
-						rl = hd ml :: rl;
-					else
-						rl = ref Sexp.List(ml) :: rl;
-				}
-				a[i] = ref Sexp.List(n0 :: remake(ref Sexp.List(rev(rl))) :: nil);
-				sys->print("common: %q [%d -> %d] -> %q\n", op, i, k-1, a[i].text());
-				if(k < len a)
-					a[i+1:] = a[k:];
-				a = a[0:i+1+(len a-k)];
-			}
-		}
-	}
-	return mkset0(tolist(a));
-}
-
 tolist(a: array of ref Sexp): list of ref Sexp
 {
 	l: list of ref Sexp;
 	for(i := len a; --i >= 0;)
 		l = a[i] :: l;
 	return l;
-}
-
-mergesort(a, b: array of ref Sexp)
-{
-	r := len a;
-	if(r > 1) {
-		m := (r-1)/2 + 1;
-		mergesort(a[0:m], b[0:m]);
-		mergesort(a[m:], b[m:]);
-		b[0:] = a;
-		for ((i, j, k) := (0, m, 0); i < m && j < r; k++) {
-			if(b[i].islist() || !b[j].islist() && b[i].op() > b[j].op())	# a list is greater than any atom
-				a[k] = b[j++];
-			else
-				a[k] = b[i++];
-		}
-		if(i < m)
-			a[k:] = b[i:m];
-		else if (j < r)
-			a[k:] = b[j:r];
-	}
 }
 
 Val: adt {
@@ -2020,16 +1956,6 @@ utflen(s: string): int
 	return len array of byte s;
 }
 
-append[T](l1, l2: list of T): list of T
-{
-	rl1: list of T;
-	for(; l1 != nil; l1 = tl l1)
-		rl1 = hd l1 :: rl1;
-	for(; rl1 != nil; rl1 = tl rl1)
-		l2 = hd rl1 :: l2;
-	return l2;
-}
-
 rev[T](l: list of T): list of T
 {
 	rl: list of T;
@@ -2065,7 +1991,6 @@ Keyrep: adt {
 	mkpk:	fn(k: self ref Keyrep): (ref Keyring->PK, int);
 	mksk:	fn(k: self ref Keyrep): ref Keyring->SK;
 	get:	fn(k: self ref Keyrep, n: string): ref IPint;
-	getb:	fn(k: self ref Keyrep, n: string): array of byte;
 	eq:	fn(k1: self ref Keyrep, k2: ref Keyrep): int;
 };
 
@@ -2141,14 +2066,6 @@ Keyrep.get(k: self ref Keyrep, n: string): ref IPint
 	return nil;
 }
 
-Keyrep.getb(k: self ref Keyrep, n: string): array of byte
-{
-	v := k.get(n);
-	if(v == nil)
-		return nil;
-	return pre0(v.iptobebytes());
-}
-
 Keyrep.mkpk(k: self ref Keyrep): (ref Keyring->PK, int)
 {
 	case k.alg {
@@ -2182,24 +2099,6 @@ Keyrep.mksk(k: self ref Keyrep): ref Keyring->SK
 			kp.iptob64(), kq.iptob64(), c12.iptob64()));
 	* =>
 		raise "Keyrep: unknown algorithm";
-	}
-}
-
-#
-# account for naming differences between keyring and factotum, and spki.
-# this might not be the best place for this.
-#
-s2f(s: string): string
-{
-	case s {
-	"e" => return "ek";
-	"d" => return "!dk";
-	"p" => return "!q";		# NB: p and q (kp and kq) roles are reversed between libsec and pkcs
-	"q" => return "!p";
-	"a" => return "!kq";
-	"b" => return "!kp";
-	"c" => return "!c2";
-	* =>	return s;
 	}
 }
 
@@ -2342,30 +2241,4 @@ pkcs1_encode(ha: string, hash: array of byte, mlen: int): array of byte
 	out[2+pslen+1:] = prefix;
 	out[2+pslen+1+len prefix:] = hash;
 	return out;
-}
-
-#
-# for debugging
-#
-rsacomp(block: array of byte, akey: ref Key): array of byte
-{
-	key := Keyrep.pk(akey.pk);
-	x := kr->IPint.bebytestoip(block);
-	y := x.expmod(key.get("e"), key.get("n"));
-	ybytes := y.iptobebytes();
-#dump("rsacomp", ybytes);
-	k := 1024; # key.modlen;
-	ylen := len ybytes;
-	if(ylen < k) {
-		a := array[k] of { * =>  byte 0};
-		a[k-ylen:] = ybytes[0:];
-		ybytes = a;
-	}
-	else if(ylen > k) {
-		# assume it has leading zeros (mod should make it so)
-		a := array[k] of byte;
-		a[0:] = ybytes[ylen-k:];
-		ybytes = a;
-	}
-	return ybytes;
 }

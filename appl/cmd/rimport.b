@@ -9,6 +9,8 @@ implement Rimport;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -53,15 +55,40 @@ init(nil: ref Draw->Context, args: list of string)
 	tree := hd tl args;
 	mtpt := hd tl tl args;
 
-	rc = load Rconnect Rconnect->PATH;
-	if(rc == nil)
-		fail(sys->sprint("cannot load %s: %r", Rconnect->PATH));
-	if((e := rc->init()) != nil)
-		fail(e);
-	script := "tree="+rc->rcquote(tree)+"\nexec /bin/exportfs -r $tree\n";
-	(fd, nil, err) := rc->connect(host, keyspec, script);
+	# rimport is an exception to the core (/lib/sh/core): 9front speaks
+	# dp9ik and TLS-PSK, which are not CNSA's.  The connection is made
+	# in a process with the legacy pieces (legacy(2)); the tree is
+	# mounted here, in the caller's name space, which keeps the core.
+	r := chan of (ref Sys->FD, string);
+	spawn connect(host, keyspec, tree, r);
+	(fd, err) := <-r;
 	if(fd == nil)
 		fail(err);
 	if(sys->mount(fd, nil, mtpt, flags, nil) < 0)
 		fail(sys->sprint("mount %s: %r", mtpt));
+}
+
+connect(host, keyspec, tree: string, r: chan of (ref Sys->FD, string))
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= (nil, sys->sprint("cannot load %s: %r", Legacy->PATH));
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= (nil, e);
+		return;
+	}
+	rc = load Rconnect Rconnect->PATH;
+	if(rc == nil) {
+		r <-= (nil, sys->sprint("cannot load %s: %r", Rconnect->PATH));
+		return;
+	}
+	if((e = rc->init()) != nil) {
+		r <-= (nil, e);
+		return;
+	}
+	script := "tree="+rc->rcquote(tree)+"\nexec /bin/exportfs -r $tree\n";
+	(fd, nil, err) := rc->connect(host, keyspec, script);
+	r <-= (fd, err);
 }

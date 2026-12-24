@@ -44,7 +44,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		nomod(Arg->PATH);
 
 	arg->init(args);
-	arg->setusage("mount [-a|-b] [-cRoAP] [-C cryptoalg] [-k keyfile] [-u user] net!addr|file|{command} mountpoint [spec]");
+	arg->setusage("mount [-a|-b] [-coAP] [-C cryptoalg] [-k keyfile] [-u user] net!addr|file|{command} mountpoint [spec]");
 	flags := 0;
 	while((o := arg->opt()) != 0){
 		case o {
@@ -54,8 +54,6 @@ init(ctxt: ref Draw->Context, args: list of string)
 			flags |= Sys->MBEFORE;
 		'c' =>
 			flags |= Sys->MCREATE;
-		'R' =>
-			flags |= Sys->MREADONLY;
 		'C' =>
 			alg = arg->earg();
 		'k' or
@@ -130,8 +128,11 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 				fail("usage", "-u needs an authenticated connection, not a file");
 			return fd;
 		}
-		if(dest[0] == '/')
-			fail("open failed", sys->sprint("can't open %s: %r", dest));
+		# a file that is there is no address: dialled, the error was
+		# that of a machine of its name
+		e := sys->sprint("%r");
+		if(dest[0] == '/' || sys->stat(dest).t0 >= 0)
+			fail("open failed", sys->sprint("can't open %s: %s", dest, e));
 	}
 	dest = netmkaddr(dest, "net", "styx");
 	if(persist){
@@ -148,7 +149,18 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 	(ok, c) := sys->dial(dest, nil);
 	if(ok < 0)
 			fail("dial failed",  sys->sprint("can't dial %s: %r", dest));
+	keepalive(c);
 	return c.dfd;
+}
+
+# A server gone without a word (its machine asleep, its network changed)
+# is found out by asking: nothing is ever sent by a reader of a file that
+# waits, so its connection stood for ever.  Not every network has the
+# request; it is no error to be without.
+keepalive(c: Sys->Connection)
+{
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");
 }
 
 dialler(dialc: chan of chan of ref Sys->FD, dest: string)
@@ -161,6 +173,7 @@ dialler(dialc: chan of chan of ref Sys->FD, dest: string)
 			reply <-= nil;
 			continue;
 		}
+		keepalive(c);
 		# authcvt holds the far end to who it was the first time: a
 		# reconnection was given to whoever answered with a certificate
 		# of the same signer, mid-session and without a word
@@ -300,11 +313,18 @@ include "styx.m";
 	styx: Styx;
 	Rmsg, Tmsg: import styx;
 
+# The longest message either way: what the client offers in its Tversion,
+# as the server may agree to no more.  It was 9000 whatever they agreed,
+# so -S broke the mount at the first read or write that was longer.
+msglim := 8192 + 24;
+
 styxlog(fd: ref Sys->FD): ref Sys->FD
 {
 	if(showstyx){
 		sys->pipe(p := array[2] of ref Sys->FD);
 		styx = load Styx Styx->PATH;
+		if(styx == nil)
+			nomod(Styx->PATH);
 		styx->init();
 		spawn tmsgreader(p[0], fd, p1 := chan[1] of int, p2 := chan[1] of int);
 		spawn rmsgreader(fd, p[0], p2, p1);
@@ -318,9 +338,14 @@ tmsgreader(cfd, sfd: ref Sys->FD, p1, p2: chan of int)
 	p1 <-= sys->pctl(0, nil);
 	m: ref Tmsg;
 	do{
-		m = Tmsg.read(cfd, 9000);
+		m = Tmsg.read(cfd, msglim);
 		if(m == nil)
 			break;	# the end: it was printed, through nil
+		pick v := m {
+		Version =>
+			if(v.msize > msglim)
+				msglim = v.msize;
+		}
 		sys->print("%s\n", m.text());
 		d := m.pack();
 		if(sys->write(sfd, d, len d) != len d)
@@ -334,7 +359,7 @@ rmsgreader(sfd, cfd: ref Sys->FD, p1, p2: chan of int)
 	p1 <-= sys->pctl(0, nil);
 	m: ref Rmsg;
 	do{
-		m = Rmsg.read(sfd, 9000);
+		m = Rmsg.read(sfd, msglim);
 		if(m == nil)
 			break;
 		sys->print("%s\n", m.text());

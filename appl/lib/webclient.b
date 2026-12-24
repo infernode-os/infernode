@@ -31,7 +31,16 @@ include "filter.m";
 include "daytime.m";
 	daytime: Daytime;
 
-MAXREDIRECTS: con 10;
+maxredirects := MAXREDIRECTS;
+
+setredirects(n: int)
+{
+	if(n < 0)
+		n = 0;
+	if(n > MAXREDIRECTS)
+		n = MAXREDIRECTS;
+	maxredirects = n;
+}
 MAXTRAILER: con 64;	# trailer fields read after a chunked body
 
 init(): string
@@ -55,7 +64,14 @@ init(): string
 		return sys->sprint("load Publicnet: %r");
 	publicnet->init();
 
-	# TLS loaded lazily on first HTTPS use
+	# TLS is loaded here, so that it takes its pieces from the name space
+	# init runs in: an exception (legacy(2)) loads webclient in a process
+	# whose name space has the legacy pieces and uses it from others
+	# (oauth(2) in factotum, webget, the agents' fetch tools), and TLS
+	# loaded at the first https request would have come from the caller's
+	# name space, the core's.  If it cannot be loaded now it is loaded at
+	# that first request, as before.
+	loadtls();
 	return nil;
 }
 
@@ -64,12 +80,13 @@ loadtls(): string
 {
 	if(tls != nil)
 		return nil;
-	tls = load TLS TLS->PATH;
-	if(tls == nil)
+	t := load TLS TLS->PATH;
+	if(t == nil)
 		return sys->sprint("load TLS: %r");
-	err := tls->init();
+	err := t->init();
 	if(err != nil)
 		return "tls init: " + err;
+	tls = t;	# (ready: others are looking)
 	return nil;
 }
 
@@ -566,10 +583,14 @@ Ebig: con "too large";
 decompress(data: array of byte, param: string): (array of byte, string)
 {
 	if(inflate == nil) {
-		inflate = load Filter Filter->INFLATEPATH;
-		if(inflate == nil)
+		# given to the others only once it is ready: of two answers
+		# unpacked at once (a page's first few, in webfs) the second
+		# found it loaded and its tables not made, a dereference of nil
+		m := load Filter Filter->INFLATEPATH;
+		if(m == nil)
 			return (nil, sys->sprint("cannot load %s: %r", Filter->INFLATEPATH));
-		inflate->init();
+		m->init();
+		inflate = m;
 	}
 	rq := inflate->start(param);
 	out: list of array of byte;
@@ -612,7 +633,7 @@ decompress(data: array of byte, param: string): (array of byte, string)
 # exact validated address, preventing redirect and DNS-rebinding SSRF.
 request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, public: int, jar: ref Jar, types: list of string): (ref Response, string)
 {
-	for(redir := 0; redir < MAXREDIRECTS; redir++) {
+	for(redir := 0; redir < maxredirects || redir == 0; redir++) {
 		if(rq.over)
 			return (nil, Etimeout);
 		requrl = encodeurl(requrl);
@@ -635,7 +656,7 @@ request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array 
 		case resp.statuscode {
 		301 or 302 or 303 or 307 or 308 =>
 			loc := resp.hdrval("Location");
-			if(loc == nil)
+			if(loc == nil || maxredirects == 0)
 				return (resp, nil);
 			oldorigin := schemehost(requrl);
 			requrl = resolve(requrl, loc);
@@ -806,8 +827,8 @@ redirectheaders(hdrs: list of Header): list of Header
 		# only representation metadata rather than trying to enumerate secrets.
 		if(name != "accept" && name != "accept-encoding" &&
 		   name != "accept-language" && name != "content-type" &&
-		   name != "user-agent")
-			continue;
+		   name != "user-agent" && name != "range")
+			continue;	# (Range is which bytes, no secret: a download sent on to a CDN keeps it)
 		kept = h :: kept;
 	}
 	result: list of Header;
@@ -1695,7 +1716,7 @@ MAXAGE: con 400*24*60*60;	# the longest a cookie is kept (6265bis)
 
 Jar.new(): ref Jar
 {
-	return ref Jar(nil, chan[1] of int);
+	return ref Jar(nil, chan[1] of int, 0);
 }
 
 now(): int
@@ -1866,8 +1887,10 @@ jarheader(j: ref Jar, u: string): string
 	keep: list of ref Cookie;
 	for(l := j.cookies; l != nil; l = tl l) {
 		c := hd l;
-		if(c.expires != 0 && c.expires <= t)
+		if(c.expires != 0 && c.expires <= t) {
+			j.vers++;
 			continue;	# expired: dropped
+		}
 		keep = c :: keep;
 		if(c.hostonly && host != c.domain || !c.hostonly && !domainmatch(host, c.domain))
 			continue;
@@ -1957,6 +1980,8 @@ jarset(j: ref Jar, u, sc: string)
 				tm := daytime->string2tm(v);
 				if(tm != nil)
 					c.expires = daytime->tm2epoch(tm);
+				if(tm != nil && c.expires == 0)
+					c.expires = 1;	# 1970, the usual way to delete: 0 is never
 			}
 		"secure" =>
 			c.secure = 1;
@@ -2012,6 +2037,7 @@ jarset(j: ref Jar, u, sc: string)
 	}
 	if(c.expires == 0 || c.expires > t)
 		keep = c :: keep;
+	j.vers++;
 	j.cookies = nil;
 	for(; keep != nil; keep = tl keep)
 		j.cookies = hd keep :: j.cookies;
@@ -2053,6 +2079,7 @@ jarlimit(j: ref Jar, domain: string)
 	}
 	if(nd <= MAXPERDOMAIN && n <= MAXCOOKIES)
 		return;
+	j.vers++;
 	keep: list of ref Cookie;
 	for(l = j.cookies; l != nil; l = tl l) {
 		o := hd l;
@@ -2153,6 +2180,7 @@ jaradd(j: ref Jar, line: string): string
 		if(!(o.name == c.name && o.domain == c.domain && o.hostonly == c.hostonly && o.path == c.path))
 			keep = o :: keep;
 	}
+	j.vers++;
 	j.cookies = c :: nil;
 	for(; keep != nil; keep = tl keep)
 		j.cookies = hd keep :: j.cookies;
@@ -2169,6 +2197,7 @@ Jar.clear(j: self ref Jar)
 
 jarclear(j: ref Jar)
 {
+	j.vers++;
 	j.cookies = nil;
 }
 

@@ -1,6 +1,11 @@
 #
 # jsbigint.b - BigInt (ECMAScript 2025 §21.2, §6.1.6.2).  Included by js.b.
 #
+# Results past Maxbigbits bits are a RangeError: the value is kept as
+# decimal digits, and a product or shift of millions of bits held the
+# realm for minutes (V8 stops at 2^30).
+Maxbigbits: con 1000000;
+
 # A BigInt value is its canonical decimal digits (with a leading - when
 # negative), in a string row; arithmetic converts to keyring's IPint.
 #
@@ -46,16 +51,6 @@ bigv(s: string): V
 {
 	h := newstr(s);
 	return V(Tbig, h, 0.0);
-}
-
-bigsign(v: V): int
-{
-	s := str(v.x);
-	if(s == "0")
-		return 0;
-	if(s[0] == '-')
-		return -1;
-	return 1;
 }
 
 # ToBigInt
@@ -118,6 +113,15 @@ bigwrap(x: V, bits: real, signed: int): V
 		return bigfromint(0);
 	ip();
 	i := toip(x);
+	# more bits than it has: itself.  2 to the power of a count past what
+	# an int or memory holds came out 0, and i mod 0 ended the engine.
+	neg := i.cmp(IPint.inttoip(0)) < 0;
+	if(bits > real (i.bits() + 1)) {
+		if(signed || !neg)
+			return x;
+		if(bits > 1048576.0)
+			throwerr(RangeError, "BigInt too large");
+	}
 	m := IPint.inttoip(1).shl(int bits);
 	r := i.mod(m);
 	if(r.cmp(IPint.inttoip(0)) < 0)
@@ -172,25 +176,82 @@ bigproto_tostring(this: V, a, n: int, nil: V, nil: int): V
 	}
 	if(r == 10)
 		return V(Tstr, b.x, 0.0);
-	s := str(b.x);
-	neg := s[0] == '-';
+	# by IPint, a word of digits at a time: it divided the decimal
+	# digits by the radix one digit at a time (100,000 bits took 4.8 s)
+	ip();
+	x := toip(b);
+	neg := x.cmp(IPint.inttoip(0)) < 0;
 	if(neg)
-		s = s[1:];
-	# repeated division of the decimal digits
-	out := "";
-	ds := s;
-	while(ds != "0") {
-		(q, rem) := decdivsmall(ds, r);
-		out[len out] = digitchars[rem];
-		ds = q;
+		x = x.neg();
+	# a power of two: the magnitude's bits, a digit at a time from the
+	# low end (linear; a million bits by division took 10 s)
+	if((r & (r - 1)) == 0) {
+		w := 0;
+		for(p := r; p > 1; p >>= 1)
+			w++;
+		mag := x.iptobebytes();
+		rs := "";
+		acc := 0;
+		na := 0;
+		for(bi := len mag - 1; bi >= 0; bi--) {
+			acc |= int mag[bi] << na;
+			na += 8;
+			while(na >= w) {
+				rs[len rs] = digitchars[acc & (r - 1)];
+				acc >>= w;
+				na -= w;
+			}
+		}
+		if(na > 0)
+			rs[len rs] = digitchars[acc & (r - 1)];
+		e := len rs;
+		while(e > 1 && rs[e-1] == '0')
+			e--;
+		if(e == 0)
+			return strv("0");
+		t := "";
+		if(neg)
+			t = "-";
+		for(j := e - 1; j >= 0; j--)
+			t[len t] = rs[j];
+		return strv(t);
 	}
-	if(out == "")
-		out = "0";
+	k := 1;
+	rk := r;
+	while(rk < 16r10000000 / r) {	# rk * r would wrap an int
+		rk *= r;
+		k++;
+	}
+	d := IPint.inttoip(rk);
+	zero := IPint.inttoip(0);
+	chunks: list of int;
+	while(x.cmp(zero) != 0) {
+		(q, rem) := x.div(d);
+		chunks = rem.iptoint() :: chunks;
+		x = q;
+	}
 	t := "";
 	if(neg)
 		t = "-";
-	for(i := len out - 1; i >= 0; i--)
-		t[len t] = out[i];
+	if(chunks == nil)
+		return strv("0");
+	first := 1;
+	for(; chunks != nil; chunks = tl chunks) {
+		c := hd chunks;
+		ds := "";
+		for(j := 0; j < k; j++) {
+			ds[len ds] = digitchars[c % r];
+			c /= r;
+		}
+		# the first chunk without its leading zeros
+		e := len ds;
+		if(first)
+			while(e > 1 && ds[e-1] == '0')
+				e--;
+		first = 0;
+		for(j = e - 1; j >= 0; j--)
+			t[len t] = ds[j];
+	}
 	return strv(t);
 }
 
@@ -223,6 +284,8 @@ bigarith(op: int, a, b: V): V
 	Osub =>
 		return fromip(x.sub(y));
 	Omul =>
+		if(x.bits() + y.bits() > Maxbigbits)
+			throwerr(RangeError, "maximum BigInt size exceeded");
 		return fromip(x.mul(y));
 	Odiv or Omod =>
 		if(y.cmp(zero) == 0)
@@ -243,6 +306,19 @@ bigarith(op: int, a, b: V): V
 	Oexp =>
 		if(y.cmp(zero) < 0)
 			throwerr(RangeError, "exponent must be non-negative");
+		# 0, 1 and -1 to any power are themselves or 1 (they were a
+		# RangeError past 2^31)
+		if(x.cmp(zero) == 0)
+			return bigfromint(y.cmp(zero) == 0);
+		one := IPint.inttoip(1);
+		if(x.cmp(one) == 0)
+			return bigfromint(1);
+		if(x.cmp(one.neg()) == 0) {
+			yb := y.iptobebytes();
+			if(len yb > 0 && (int yb[len yb - 1] & 1))
+				return bigfromint(-1);
+			return bigfromint(1);
+		}
 		e := y.iptoint();
 		if(y.bits() > 31)
 			throwerr(RangeError, "maximum BigInt size exceeded");
@@ -256,7 +332,7 @@ bigarith(op: int, a, b: V): V
 			e >>= 1;
 			if(e > 0)
 				base = base.mul(base);
-			if(r.bits() > 1000000)
+			if(r.bits() > Maxbigbits)
 				throwerr(RangeError, "maximum BigInt size exceeded");
 		}
 		return fromip(r);
@@ -267,6 +343,10 @@ bigarith(op: int, a, b: V): V
 			n = n.neg();
 			left = !left;
 		}
+		# 0 shifted any way is 0 (it was a RangeError past 2^30, as V8
+		# has it not)
+		if(x.cmp(zero) == 0)
+			return bigfromint(0);
 		if(n.bits() > 30) {
 			if(left)
 				throwerr(RangeError, "maximum BigInt size exceeded");
@@ -275,8 +355,11 @@ bigarith(op: int, a, b: V): V
 			return bigfromint(0);
 		}
 		k := n.iptoint();
-		if(left)
+		if(left) {
+			if(x.bits() + k > Maxbigbits)
+				throwerr(RangeError, "maximum BigInt size exceeded");
 			return fromip(x.mul(IPint.inttoip(1).shl(k)));
+		}
 		# arithmetic shift right: floor division by 2^k
 		d := IPint.inttoip(1).shl(k);
 		(q, r) := absip(x).div(d);

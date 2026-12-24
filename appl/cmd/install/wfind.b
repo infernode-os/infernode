@@ -10,7 +10,8 @@ include "arg.m";
 	arg: Arg;
 include "wrap.m";
 	wrap : Wrap;
-include "sh.m";
+include "string.m";
+	str : String;
 include "keyring.m";
 	keyring : Keyring;
 include "readdir.m";
@@ -22,8 +23,10 @@ Wfind: module{
 
 fatal(err : string)
 {
-	sys->fprint(sys->fildes(2), "%s\n", err);
-	exit;
+	sys->fprint(sys->fildes(2), "wfind: %s\n", err);
+	if(wrap != nil)
+		wrap->end();
+	raise "fail:error";
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -35,6 +38,9 @@ init(nil: ref Draw->Context, args: list of string)
 	readdir = load Readdir Readdir->PATH;
 	wrap = load Wrap Wrap->PATH;
 	wrap->init(bufio);
+	str = load String String->PATH;
+	if(str == nil)
+		fatal(sys->sprint("cannot load %s: %r", String->PATH));
 
 	pkgs: list of string;
 	indir := "/install";
@@ -67,6 +73,7 @@ init(nil: ref Draw->Context, args: list of string)
 	else
 		scanpkgs(indir, args);
 	prfiles();
+	wrap->end();
 }
 
 scanpkgs(d : string, files: list of string)
@@ -115,9 +122,9 @@ scanw(w: ref Wrap->Wrapped, i: int, files: list of string, where: int, pkg: stri
 	w.u[i].bmd5.seek(big 0, Bufio->SEEKSTART);
 	while ((p := w.u[i].bmd5.gets('\n')) != nil){
 		# sys->print("%s", p);
-		(n, l) := sys->tokenize(p, " \n");
-		if(n != 2)
-			fatal(sys->sprint("bad md5 file in %s\n", wtype(where)+"/"+w.name+"/"+wrap->now2string(w.u[i].time, 0)));
+		l := str->unquoted(p);
+		if(len l != 2)
+			fatal(sys->sprint("bad md5 file in %s", wtype(where)+"/"+w.name+"/"+wrap->now2string(w.u[i].time, 0)));
 		file := hd l;
 		md5 := hd tl l;
 		for(fs := files; fs != nil; fs = tl fs){
@@ -148,13 +155,13 @@ addfile(file: string, w: ref Wrap->Wrapped, i: int, md5: string, where: int, pkg
 	}
 	digest := array[keyring->MD5dlen] of { * => byte 0 };
 	if (wrap->md5file(file, digest) < 0)
-		str := "non-existent"+blanks(32-12);
+		sum := "non-existent"+blanks(32-12);
 	else
-		str = wrap->md5conv(digest);
+		sum = wrap->md5conv(digest);
 	st := ref Stat;
 	st.name = file;
 	st.occs = (w, i, md5, where, pkg) :: nil;
-	st.md5 = str;
+	st.md5 = sum;
 	stats = st :: stats;
 }
 

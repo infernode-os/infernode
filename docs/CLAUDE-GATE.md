@@ -76,11 +76,21 @@ All endpoints bind `127.0.0.1` only.
 | `/v1/models` | GET | Advertised model aliases (`sonnet`, `opus`, `haiku`) — what llmsrv's `/mnt/llm/models` and the Settings picker show. Full `claude-*` ids are also accepted on requests. |
 | `/health` | GET | Liveness + gauges. |
 
+`/v1/models` gives each model's `context_window`, as the CLI knows it, and
+lists the models requests have named beside the advertised ones: llmsrv sets
+the size at which it compacts a session by it. When llmsrv has compacted a
+history in the middle of a turn, the gate drops the turn it was holding, whose
+CLI session has the whole of the old history, and replays the new one.
+
 `/health` response:
 
 ```json
 {"status": "ok", "backend": "claude-agent-sdk", "held_turns": 0,
- "sessions": true, "conversations": 2, "busy": 0, "effort": "low"}
+ "sessions": true, "conversations": 2, "busy": 0, "effort": "low",
+ "stateless": false, "hardened": true, "cli_version": "2.1.351",
+ "cli_sessions": 3, "foreign_tools": [],
+ "models_served": {"claude-sonnet-5-5": 7},
+ "stop_reasons": {"tool_use": 4, "end_turn": 3}}
 ```
 
 - `status` — always `"ok"` if the daemon is serving.
@@ -95,6 +105,21 @@ All endpoints bind `127.0.0.1` only.
 - `busy` — turns running now (a CLI working on a request). After every
   client has its answer or has hung up, it is 0.
 - `effort` — the effort used when a request names none (`cli`: the CLI's own).
+- `stateless` — nothing of one request is kept for the next
+  (`CLAUDE_GATE_SESSIONS=0`). A turn waiting for tool results is held either way.
+- `hardened` — the SDK takes every option that keeps the CLI's own tools,
+  settings, MCP servers and prompt out of a turn, and no session has been
+  given a tool the caller did not send.
+- `cli_version`, `cli_sessions`, `foreign_tools`, `models_served`,
+  `stop_reasons` — what the CLI has said of itself since the gate started: its
+  version, the sessions that reported their tools, the tools offered that no
+  caller sent (none, if the gate is doing its work), how many API calls each
+  model answered (it need not be the model asked for), and why they ended.
+
+A usage limit is answered with HTTP 429 and an overloaded model with 503, in
+[codex-gate's](CODEX-GATE.md) form: `type`, `code` and `reason` of
+`usage_limit` or `model_capacity`, `retryable: true`, and `retry_after` in
+seconds when the CLI said when the limit ends.
 
 `usage` counts every API call the CLI made for the request: `prompt_tokens`
 is the context of the last call, `completion_tokens` all output (thinking
@@ -184,7 +209,8 @@ gateway is configured, but I can't reach it." Three ways to run it:
 Config (env, read at start): `CLAUDE_GATE_HOST` / `CLAUDE_GATE_PORT`
 (default `127.0.0.1:11435`; a non-loopback host is refused at start, since the
 gate has no authentication, unless `CLAUDE_GATE_ALLOW_REMOTE=1`, which logs a
-warning), `CLAUDE_GATE_MODEL` (default `sonnet`),
+warning), `CLAUDE_GATE_MODEL` (default `sonnet`), `CLAUDE_GATE_MODELS` (comma-separated,
+what `/v1/models` lists; default `sonnet,opus,haiku`),
 `CLAUDE_GATE_HOLD_TIMEOUT` (seconds, default 1800), `CLAUDE_GATE_SESSIONS`
 (default `1`), `CLAUDE_GATE_SESSION_MAX` (8), `CLAUDE_GATE_SESSION_IDLE`
 (seconds, 900), `CLAUDE_GATE_EFFORT` (default `low`; `cli` for the CLI's
@@ -240,7 +266,7 @@ serve script unsets it, and the gate refuses to start if it leaks through
 
 | key | value | meaning |
 |---|---|---|
-| `backend=` | `cli` | CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/llmsrv.sh`, which `lib/lucifer/boot.sh` runs, `lib/sh/profile` and `lib/sh/serve-profile` match `openai cli codex`). |
+| `backend=` | `cli` | CLI gateway. Boot profiles launch `llmsrv -b openai` for it (`lib/lucifer/llmsrv.sh`, which `lib/sh/profile` runs, and `lib/sh/serve-profile`, match `openai cli codex`). |
 | `url=` | `http://127.0.0.1:11435/v1` | Override port via `CLAUDE_GATE_PORT` (gate) + `CLAUDE_GATE_URL` (llmctl). |
 | `model=` | `sonnet` \| `opus` \| `haiku` | Aliases pass straight to the CLI; full `claude-*` ids also work. |
 
@@ -251,6 +277,11 @@ serve script unsets it, and the gate refuses to start if it leaks through
   `CLAUDE_GATE_SESSIONS=0`) is replayed as text into a new session. A kept
   session is the CLI's view of the conversation: compaction in llmsrv
   changes the history, so the request after it starts a new session.
+- **Not as root.** The CLI refuses `--dangerously-skip-permissions`
+  (what the gate's `bypassPermissions` passes) under root or sudo, so a
+  gate started as root, as in most containers, cannot start a turn. The
+  gate logs the CLI's standard error (`cli: ...`) and says so; run it as
+  an ordinary user (`tests/charon/agent/run.py` does, as `GATE_USER`).
 - **`temperature`/`max_tokens` are accepted and ignored** — current Anthropic
   models don't take sampling params, and the CLI owns generation limits.
 - The gate strips the SDK's `mcp__nerva__` prefix from tool names so the

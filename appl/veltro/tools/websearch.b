@@ -18,6 +18,8 @@ implement ToolWebsearch;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "string.m";
@@ -30,6 +32,9 @@ include "factotum.m";
 	factotum: Factotum;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	findstr, stripcr: import toollib;
 
 ToolWebsearch: module {
 	init: fn(): string;
@@ -53,13 +58,14 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		return sys->sprint("cannot load Webclient: %r");
-	err := webclient->init();
+	err := legacyweb();
 	if(err != nil)
 		return "Webclient init: " + err;
 	inited = 1;
@@ -109,7 +115,7 @@ exec(args: string): string
 	if(!inited && (ierr := init()) != nil)
 		return "error: websearch: " + ierr;
 
-	query := strip(args);
+	query := stripcr(args);
 	if(query == "")
 		return "error: usage: websearch <query>";
 	if(len query > MAXQUERY)
@@ -379,25 +385,6 @@ striphtml(s: string): string
 	return result;
 }
 
-# Find substring in string, return position or -1
-findstr(s, sub: string): int
-{
-	if(len sub > len s)
-		return -1;
-	for(i := 0; i <= len s - len sub; i++) {
-		match := 1;
-		for(j := 0; j < len sub; j++) {
-			if(s[i+j] != sub[j]) {
-				match = 0;
-				break;
-			}
-		}
-		if(match)
-			return i;
-	}
-	return -1;
-}
-
 # Find character in string starting from pos, return position or -1
 findchar(s: string, c: int, start: int): int
 {
@@ -486,16 +473,32 @@ findmatchbracket(s: string, start: int): int
 	return -1;
 }
 
-# Strip leading/trailing whitespace
-strip(s: string): string
+# This tool is an exception to the core (/lib/sh/core): the public web
+# has not moved to CNSA's TLS.  Its HTTP client, and the TLS under it,
+# are loaded in a process with the legacy pieces (legacy(2)), and so
+# speak them; the process that loads the tool keeps its name space.
+legacyweb(): string
 {
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
+	r := chan of string;
+	spawn legacyweb0(r);
+	return <-r;
+}
+
+legacyweb0(r: chan of string)
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
+	}
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil) {
+		r <-= sys->sprint("cannot load Webclient: %r");
+		return;
+	}
+	r <-= webclient->init();
 }

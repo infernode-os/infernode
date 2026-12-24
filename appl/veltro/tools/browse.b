@@ -17,6 +17,8 @@ implement ToolBrowse;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "string.m";
@@ -36,6 +38,9 @@ include "html.m";
 include "formatter.m";
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	ctlfield, hasprefix, splitfirst, strip: import toollib;
 
 ToolBrowse: module {
 	init: fn(): string;
@@ -61,13 +66,14 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
-	webclient = load Webclient Webclient->PATH;
-	if(webclient == nil)
-		return "cannot load Webclient";
-	err := webclient->init();
+	err := legacyweb();
 	if(err != nil)
 		return "Webclient init: " + err;
 	publicnet = load Publicnet Publicnet->PATH;
@@ -362,53 +368,32 @@ writebody(winid, text: string): string
 
 # --- Helpers ---
 
-strip(s: string): string
+# This tool is an exception to the core (/lib/sh/core): the public web
+# has not moved to CNSA's TLS.  Its HTTP client, and the TLS under it,
+# are loaded in a process with the legacy pieces (legacy(2)), and so
+# speak them; the process that loads the tool keeps its name space.
+legacyweb(): string
 {
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
+	r := chan of string;
+	spawn legacyweb0(r);
+	return <-r;
 }
 
-splitfirst(s: string): (string, string)
+legacyweb0(r: chan of string)
 {
-	s = strip(s);
-	for(i := 0; i < len s; i++) {
-		if(s[i] == ' ' || s[i] == '\t')
-			return (s[0:i], strip(s[i:]));
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		r <-= sys->sprint("cannot load %s: %r", Legacy->PATH);
+		return;
 	}
-	return (s, "");
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
-ctlfield(s: string): string
-{
-	out := "";
-	lastspace := 1;
-	for(i := 0; i < len s && len out < 120; i++) {
-		c := s[i];
-		if(c == '\n' || c == '\r' || c == '\t' || c < ' ') {
-			if(!lastspace) {
-				out[len out] = ' ';
-				lastspace = 1;
-			}
-			continue;
-		}
-		out[len out] = c;
-		lastspace = (c == ' ');
+	if((e := legacy->bind()) != nil) {
+		r <-= e;
+		return;
 	}
-	while(len out > 0 && out[len out - 1] == ' ')
-		out = out[0:len out - 1];
-	if(out == "")
-		return "untitled";
-	return out;
+	webclient = load Webclient Webclient->PATH;
+	if(webclient == nil) {
+		r <-= "cannot load Webclient";
+		return;
+	}
+	r <-= webclient->init();
 }

@@ -11,6 +11,12 @@ implement Mailconn;
 # writer use the TLS connection directly, not through a pipe and two
 # more processes: nothing is left blocked on a server that says no more.
 #
+# Mail servers have not moved to CNSA's TLS, so this is an exception
+# (legacy(2)): TLS is loaded in a process of its own whose name space has
+# the legacy pieces, and the caller's is left as it is.  Every
+# mail program dials through here (imap(2), pop3(2), smtp(2): mail9p,
+# sendmail, the agents' email source, Xenith's and Acme's readers).
+#
 
 include "sys.m";
 	sys: Sys;
@@ -20,6 +26,8 @@ include "keyring.m";
 include "tls.m";
 	tls: TLS;
 	Conn: import tls;
+
+include "legacy.m";
 
 include "mailconn.m";
 
@@ -32,15 +40,39 @@ init(): string
 	if(sys == nil)
 		sys = load Sys Sys->PATH;
 	if(tls == nil){
-		t := load TLS TLS->PATH;
-		if(t == nil)
-			return sys->sprint("cannot load %s: %r", TLS->PATH);
-		err := t->init();
+		r := chan of (TLS, string);
+		spawn loadtls(r);
+		(t, err) := <-r;
 		if(err != nil)
-			return "tls init: " + err;
+			return err;
 		tls = t;
 	}
 	return nil;
+}
+
+# TLS loaded where the legacy pieces are (legacy(2)); it takes its pieces
+# from that name space at init, so the caller's own is left alone
+loadtls(r: chan of (TLS, string))
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil){
+		r <-= (nil, sys->sprint("cannot load %s: %r", Legacy->PATH));
+		return;
+	}
+	if((e := legacy->bind()) != nil){
+		r <-= (nil, e);
+		return;
+	}
+	t := load TLS TLS->PATH;
+	if(t == nil){
+		r <-= (nil, sys->sprint("cannot load %s: %r", TLS->PATH));
+		return;
+	}
+	if((e = t->init()) != nil){
+		r <-= (nil, "tls init: " + e);
+		return;
+	}
+	r <-= (t, nil);
 }
 
 Link.dial(addr, servername: string, how: int, helo: string, ms: int): (ref Link, string)

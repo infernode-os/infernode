@@ -155,6 +155,10 @@ will be
 (ie, its UTF encoding).
 .PD
 .PP
+A newline in any field but
+.B data
+is sent as a space.
+.PP
 Plumbing messages are created directly using Limbo's
 .B ref
 operator, giving the desired value to each field.

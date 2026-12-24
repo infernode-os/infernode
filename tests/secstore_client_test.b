@@ -15,6 +15,8 @@ implement SecstoreClientTest;
 #   - after any failure at all the older protocol version was tried on
 #     a second connection, and the failure reported in its words (a
 #     wrong password read "account version mismatch");
+#     (the client speaks version 6 now, and version 5 only to move an
+#     account, so these are asked of connect6)
 #   - mu = 1 was taken for the server's public value: the shared value
 #     is then 1 whatever the client's secret (SP 800-56A 5.6.2.3.1);
 #   - a file the server could not give (its own error, text that is no
@@ -220,9 +222,19 @@ has(s, sub: string): int
 	return 0;
 }
 
-keys(): (array of byte, array of byte)
+# what a password gives a client, kept: version 6's root is PBKDF2's
+creds: ref Secstore->Creds;
+mkcreds(): ref Secstore->Creds
 {
-	return (secstore->mkseckey("a password"), secstore->mkseckey2("a password"));
+	if(creds == nil)
+		creds = secstore->mkcreds(USER, "a password");
+	return creds;
+}
+
+# a login as clients make it (version 6, version 5 to move an account)
+connect(addr: string): (ref Dial->Connection, string, string)
+{
+	return secstore->connect6(addr, mkcreds());
 }
 
 # ---- before authentication ----
@@ -232,11 +244,10 @@ testEmptyMessage(t: ref T)
 	(c, addr) := announce(t);
 	saw := chan[4] of string;
 	spawn answerer(c, 1, array[] of {"EMPTY"}, saw);
-	(nil, k2) := keys();
-	(conn, nil, diag) := secstore->connect2(addr, USER, nil, k2);
+	(conn, nil, diag) := connect(addr);
 	t.assert(conn == nil, "no connection");
 	t.assert(diag != nil && diag != "", "and a reason: " + diag);
-	t.assert(hasprefix(got(saw), "secstore3\tPAK\n"), "the server had the hello");
+	t.assert(hasprefix(got(saw), "secstore6\tPAK\n"), "the server had the hello");
 }
 
 testServerText(t: ref T)
@@ -247,8 +258,7 @@ testServerText(t: ref T)
 	while(len long < 480)
 		long += " and again";
 	spawn answerer(c, 1, array[] of {long}, saw);
-	(nil, k2) := keys();
-	(conn, nil, diag) := secstore->connect2(addr, USER, nil, k2);
+	(conn, nil, diag) := connect(addr);
 	t.assert(conn == nil, "no connection");
 	t.assert(has(diag, "go away"), "the server's reason is given: " + diag);
 	t.assert(len diag < 200, sys->sprint("bounded: %d characters", len diag));
@@ -260,24 +270,22 @@ testServerText(t: ref T)
 	got(saw);
 }
 
-# The older version is tried when the server refuses the newer as a
-# version, and only then.
+# The older version (5, to move an account) is tried when the server
+# refuses the newer as a version, and only then.
 testFallback(t: ref T)
 {
-	(k1, k2) := keys();
-
 	# an ordinary refusal: one connection, its own words
 	refusals := array[] of {"!no account", "!account locked; retry in 30s", "garbage", "EMPTY"};
 	for(i := 0; i < len refusals; i++){
 		(c, addr) := announce(t);
 		saw := chan[4] of string;
 		spawn answerer(c, 2, array[] of {refusals[i], "!second"}, saw);
-		(conn, nil, diag) := secstore->connect2(addr, USER, k1, k2);
+		(conn, nil, diag) := connect(addr);
 		t.assert(conn == nil, "refused: " + refusals[i]);
 		t.assert(!has(diag, "second"), "the failure reported is the first's: " + diag);
 		if(refusals[i][0] == '!')
 			t.assert(has(diag, refusals[i][1:]), "in the server's words: " + diag);
-		t.assert(hasprefix(got(saw), "secstore3\tPAK\n"), "the newer version was asked for");
+		t.assert(hasprefix(got(saw), "secstore6\tPAK\n"), "the newer version was asked for");
 		kill(c);	# the listener gone, the answerer says what its second was
 		t.assertseq(got(saw), "-", "and no second connection was made");
 	}
@@ -288,19 +296,21 @@ testFallback(t: ref T)
 		(c, addr) := announce(t);
 		saw := chan[4] of string;
 		spawn answerer(c, 2, array[] of {versions[i], "!second"}, saw);
-		(conn, nil, diag) := secstore->connect2(addr, USER, k1, k2);
+		(conn, nil, diag) := connect(addr);
 		t.assert(conn == nil, "refused");
-		t.assert(hasprefix(got(saw), "secstore3\tPAK\n"), "the newer version was asked for");
-		t.assert(hasprefix(got(saw), "secstore\tPAK\n"), "then the older, after " + versions[i]);
+		t.assert(hasprefix(got(saw), "secstore6\tPAK\n"), "the newer version was asked for");
+		t.assert(hasprefix(got(saw), "secstore5\tPAK\n"), "then version 5, after " + versions[i]);
 		t.assert(has(diag, "second"), "and its outcome reported: " + diag);
 	}
 
-	# with only the newer version's key there is nothing to fall back to
+	# with the older version's keys let go there is nothing to fall back to
+	c2 := secstore->mkcreds(USER, "a password");
+	secstore->forgetold(c2);
 	(c, addr) := announce(t);
 	saw := chan[4] of string;
 	spawn answerer(c, 2, array[] of {"!account version mismatch", "!second"}, saw);
-	(conn, nil, diag) := secstore->connect2(addr, USER, nil, k2);
-	t.assert(conn == nil && has(diag, "version mismatch"), "no older key, no fallback: " + diag);
+	(conn, nil, diag) := secstore->connect6(addr, c2);
+	t.assert(conn == nil && !has(diag, "second"), "no older key, no fallback: " + diag);
 	got(saw);
 	kill(c);
 	t.assertseq(got(saw), "-", "no second connection");
@@ -351,8 +361,12 @@ muone(c: Sys->Connection, hexHi: string, saw: chan of string)
 	C := ex("C=", hd tl f);
 	m := ex("m=", hd tl tl f);
 	one := IPint.inttoip(1).iptostr(64);
-	k := base64->enc(shorthash("server", C, "evil", m, one, one, hexHi));
-	say(fd, "mu=" + one + "\nk=" + k + "\nS=evil\n");
+	if(hasprefix(h, "secstore6") || hasprefix(h, "secstore5"))
+		say(fd, "mu=" + one + "\nS=evil\n");	# version 5's and 6's first answer
+	else{
+		k := base64->enc(shorthash("server", C, "evil", m, one, one, hexHi));
+		say(fd, "mu=" + one + "\nk=" + k + "\nS=evil\n");
+	}
 	r := getrec(fd);
 	if(r == nil)
 		r = "-";
@@ -361,13 +375,12 @@ muone(c: Sys->Connection, hexHi: string, saw: chan of string)
 
 testMuOne(t: ref T)
 {
-	(nil, k2) := keys();
-	hexHi := secstore->mkverifier(USER, "secstore3", k2);
+	hexHi := secstore->mkverifier(USER, "secstore3", secstore->mkseckey2("a password"));
 	t.assert(hexHi != nil, "a verifier");
 	(c, addr) := announce(t);
 	saw := chan[1] of string;
 	spawn muone(c, hexHi, saw);
-	(conn, nil, diag) := secstore->connect2(addr, USER, nil, k2);
+	(conn, nil, diag) := connect(addr);
 	t.assert(conn == nil, "no connection with a server whose mu is 1");
 	t.assert(has(diag, "mu"), "saying why: " + diag);
 	r := got(saw);

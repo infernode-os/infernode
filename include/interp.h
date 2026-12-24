@@ -394,6 +394,7 @@ struct Prog
 	int		quanta;		/* time slice */
 	ulong	ticks;		/* time used */
 	int		flags;		/* error recovery flags */
+	int		ranout;		/* ran its last slice out: the next is timed (emu vmachine) */
 	Prog*		prev;
 	Prog*		next;
 	Prog*	pidlink;	/* next in pid hash chain */
@@ -513,6 +514,19 @@ extern	void	destroyrestore(Dsave*);
 #define gclock()	gchalt++
 #define gcunlock()	gchalt--
 #define gcruns()	(gchalt == 0)
+/*
+ * What the collector's sweep must not do while it sweeps, because it
+ * may wait: closing the file of an FD it frees (freeFD; a 9P clunk
+ * waits for its server).  The sweep holds the collector's lock round
+ * each free, and a close that waited there stopped all collection for
+ * as long.  The free routine queues it and sets gcpending; gcafter
+ * does what is queued, when a round of the sweep is done and nothing
+ * of it is held.
+ */
+extern	int	gcpending;
+extern	void	(*gcafter)(void);
+extern	int	gcdead(void*);
+#define gcidle()	do{ if(gcpending && gchalt == 0 && gcafter != nil) gcafter(); }while(0)
 
 extern	int	bflag;
 extern	int	cflag;
@@ -671,7 +685,7 @@ extern	void		release(void);
 extern	void		releasex(void);
 extern	void		retnstr(char*, int, String**);
 extern	void		retstr(char*, String**);
-extern	void		rungc(Prog*);
+extern	void		rungc(Prog**);
 extern	void		runtime(Module*, Link*, char*, int, uchar*, void(*)(void*), Type*);
 extern	void		safemem(void*, Type*, void (*)(void*));
 extern	int		segflush(void *, ulong);

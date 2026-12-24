@@ -34,7 +34,14 @@ init(nil: ref Draw->Context, args: list of string)
 	now := daytime->now();
 	while((c := arg->opt()) != 0)
 		case c {
-		't' =>		now = int arg->earg();
+		't' =>		
+			s := arg->earg();
+			t := big s;
+			if(!isnum(s) || t > big 16r7FFFFFFF){
+				sys->fprint(stderr, "touch: bad time '%s'\n", s);
+				arg->usage();
+			}
+			now = int t;
 		'c' =>	force = 0;
 		* =>	arg->usage();
 		}
@@ -46,6 +53,14 @@ init(nil: ref Draw->Context, args: list of string)
 		status += touch(force, hd args, now);
 	if(status)
 		raise "fail:touch";
+}
+
+isnum(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return i > 0 && i < 18;
 }
 
 cantload(s: string)
@@ -72,6 +87,9 @@ touch(force: int, name: string, now: int): int
 		sys->fprint(stderr, "touch: %s: cannot create: %r\n", name);
 		return 1;
 	}
-	sys->fwstat(fd, dir);
+	if(sys->fwstat(fd, dir) < 0){
+		sys->fprint(stderr, "touch: %s: cannot change time: %r\n", name);
+		return 1;
+	}
 	return 0;
 }

@@ -15,7 +15,6 @@ DIRS=\
 TARG=\
 	woff2.dis\
 	parread.dis\
-	sdg.dis\
 	bidi.dis\
 	brotli.dis\
 	popup.dis\
@@ -27,7 +26,6 @@ TARG=\
 	auditchain.dis\
 	testing.dis\
 	textwidget.dis\
-	xenithwin.dis\
 	asn1.dis\
 	attrdb.dis\
 	attrhash.dis\
@@ -51,8 +49,9 @@ TARG=\
 	dhcpclient.dis\
 	dial.dis\
 	dialnorm.dis\
+	dialspeech.dis\
+	spoken.dis\
 	dialog.dis\
-	dp9ik.dis\
 	selectfile.dis\
 	tabs.dis\
 	debdata.dis\
@@ -81,6 +80,7 @@ TARG=\
 	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
 	pngload.dis\
@@ -100,6 +100,7 @@ TARG=\
 	smp.dis\
 	hid.dis\
 	libc.dis\
+	legacy.dis\
 	libc0.dis\
 	lists.dis\
 	lock.dis\
@@ -117,6 +118,7 @@ TARG=\
 	nmea.dis\
 	gdl90.dis\
 	sdrdsp.dis\
+	nn.dis\
 	garminav.dis\
 	parseman.dis\
 	plumbing.dis\
@@ -131,7 +133,6 @@ TARG=\
 	rand.dis\
 	random.dis\
 	rconnect.dis\
-	tlspsk.dis\
 	readdir.dis\
 	readavif.dis\
 	readgif.dis\
@@ -223,7 +224,6 @@ SYSMODULES=\
 	acmewin.m\
 	agentlib.m\
 	arg.m\
-	xenithwin.m\
 	asn1.m\
 	attrdb.m\
 	bloomfilter.m\
@@ -247,6 +247,8 @@ SYSMODULES=\
 	devpointer.m\
 	dial.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dict.m\
 	dis.m\
 	diskblocks.m\
@@ -307,6 +309,7 @@ SYSMODULES=\
 	nmea.m\
 	gdl90.m\
 	sdrdsp.m\
+	nn.m\
 	garminav.m\
 	pkcs.m\
 	plumbing.m\
@@ -399,6 +402,8 @@ SYSMODULES=\
 	sdg.m\
 	ics.m\
 	oauth.m\
+	mickey.m\
+	legacy.m\
 
 
 

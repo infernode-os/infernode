@@ -110,7 +110,7 @@ static void	freeheld(Heap*, int);
 
 /*
  * Is this process's Prog being killed (the kernels' dis.c)?  Asked by
- * libsec's searches for a prime between candidates, so that a Prog
+ * libsec's searches for a prime, between candidates and in each, so that a Prog
  * killed in one stops searching: they run with the VM let go, where a
  * kill only marks the Prog, and went on for as long as they took.
  */
@@ -1347,9 +1347,9 @@ IPints_probably_prime(void *fp)
 	if(mpsignif(n) > Maxprimebits)
 		error(exToolarge);
 	release();
-	r = probably_prime(n, f->nrep);
+	r = probably_primestop(n, f->nrep, upkilled);
 	acquire();
-	*f->ret = r;
+	*f->ret = r > 0;	/* -1: this Prog is being killed */
 }
 
 void

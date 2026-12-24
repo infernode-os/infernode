@@ -1,5 +1,8 @@
 #include "limbo.h"
 
+/* half away from zero exactly, as the VM rounds (libinterp/xec.c) */
+#define RHALF	0.49999999999999994	/* 0x3FDFFFFFFFFFFFFF */
+
 /*
  * The exponent is held in a vlong: -n of the most negative int is itself
  * as an int, and n >>= 1 of a negative n never reaches 0, so 3 ** (-2147483647-1)
@@ -61,7 +64,7 @@ Long
 real2fix(double v, Type *t)
 {
 	v /= scale(t);
-	v = v < 0 ? v-0.5: v+0.5;
+	v = v < 0 ? v-RHALF: v+RHALF;
 	return v;
 }
 
@@ -71,7 +74,7 @@ fix2fix(Long v, Type *f, Type *t)
 	double r;
 
 	r = (double)v * (scale(f)/scale(t));
-	r = r < 0 ? r-0.5: r+0.5;
+	r = r < 0 ? r-RHALF: r+RHALF;
 	return r;
 }
 
@@ -319,6 +322,12 @@ folds(Node *n)
 {
 	if(hasside(n, 1))
 		return n;
+	/*
+	 * x - x is NaN for an infinity or a NaN, and a NaN is not
+	 * equal to itself: none of these fold for a real
+	 */
+	if(n->left != nil && n->left->ty == treal)
+		return n;
 	switch(n->op){
 	case Oeq:
 	case Oleq:
@@ -362,6 +371,24 @@ fold(Node *n)
 	n = efold(n);
 	if(debug['F'])
 		print("folded %n\n", n);
+	return n;
+}
+
+/*
+ * the characters of a string constant, which may have NULs among them:
+ * utflen and utfnlen stop at the first
+ */
+static int
+symrunes(Sym *s)
+{
+	char *p, *e;
+	Rune r;
+	int n;
+
+	n = 0;
+	e = s->name + s->len;
+	for(p = s->name; p < e; p += chartorune(&r, p))
+		n++;
 	return n;
 }
 
@@ -446,7 +473,7 @@ efold(Node *n)
 		left = efold(left);
 		n->left = left;
 		if(left->ty == tstring && left->op == Oconst)
-			n = mkconst(&n->src, utflen(left->decl->sym->name));
+			n = mkconst(&n->src, symrunes(left->decl->sym));
 		break;
 	case Oslice:
 		if(right->left->op == Onothing)
@@ -726,7 +753,7 @@ foldcast(Node *n, Node *left)
 		case Tbyte:
 		case Tbig:
 			r = left->rval;
-			left->val = r < 0 ? r - .5 : r + .5;
+			left->val = r < 0 ? r - RHALF : r + RHALF;
 			break;
 		case Tfix:
 			left->val = real2fix(left->rval, n->ty);

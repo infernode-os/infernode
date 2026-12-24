@@ -33,7 +33,8 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 	u := array of byte user;
 	if (sys->write(fd, u, len u) != len u)
 		error(sys->sprint("cannot set user: %r"));
-	sh->run(drawctxt, argv);
+	if ((e := sh->run(drawctxt, argv)) != nil)
+		raise "fail:" + e;
 }
 
 badmodule(p: string)

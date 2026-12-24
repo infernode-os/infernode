@@ -16,6 +16,8 @@ implement TLSProtocolTest;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "tls.m";
@@ -174,13 +176,6 @@ contains(s, sub: string): int
 	return 0;
 }
 
-setcnsatls(v: string)
-{
-	fd := sys->create("/env/cnsatls", Sys->OWRITE, 8r644);
-	if(fd != nil)
-		sys->fprint(fd, "%s", v);
-}
-
 # Fake server: drain ClientHello, write response, close pipe end
 fakeserver(fd: ref Sys->FD, response: array of byte)
 {
@@ -232,19 +227,6 @@ expecterr(t: ref T, response: array of byte, want: string)
 	}
 
 	t.log("got expected error: " + err);
-}
-
-expecterrcnsa(t: ref T, response: array of byte, want: string)
-{
-	setcnsatls("1");
-	{
-		expecterr(t, response, want);
-	} exception e {
-	* =>
-		setcnsatls("0");
-		raise e;
-	}
-	setcnsatls("0");
 }
 
 # ================================================================
@@ -425,7 +407,7 @@ testCNSABadHybridP384Point(t: ref T)
 	body := mkbadcnsa13serverhello();
 	hsmsg := mkhsmsg(2, body);
 	response := mkrecord(22, hsmsg);
-	expecterrcnsa(t, response, "CNSA hybrid key agreement failed");
+	expecterr(t, response, "CNSA hybrid key agreement failed");
 }
 
 # ================================================================
@@ -518,6 +500,11 @@ testCertListLengthTooLong(t: ref T)
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	# every piece, as an exception has them (legacy(2)): a bare
+	# emulator is in the core
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil || (lerr := legacy->bind()) != nil)
+		raise sys->sprint("fail:legacy pieces: %s: %r", lerr);
 	testing = load Testing Testing->PATH;
 	tls = load TLS TLS->PATH;
 

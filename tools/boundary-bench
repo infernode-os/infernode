@@ -35,11 +35,13 @@ EMU=${EMU:-$ROOT/emu/$H/o.emu}
 D=$ROOT/tmp/boundary-bench
 rm -rf "$D"; mkdir -p "$D"
 head -c $((MB * 1048576)) /dev/urandom > "$D/f"
-P=$((21000 + $$ % 20000))
+. "$ROOT/tests/host/freeport.sh"
+P=$(freeport 2)
 I=/tmp/boundary-bench
 
 cat > "$D/run.sh" <<ISH
-load std
+load std expr
+run /tests/inferno/serveon.rc
 ndb/cs
 auth/createsignerkey -f $I/signer bb-signer > /dev/null
 auth/mkauthinfo -k 'key='^$I/signer \$user $I/key
@@ -49,15 +51,19 @@ echo @ pipe3;	time sh -c 'cat $I/f | cat | cat | cat > /dev/null'
 mkdir -p $I/m1 $I/m2 $I/m3
 mount -A {export $I} $I/m1
 echo @ 9pipe;	time sh -c 'cat $I/m1/f > /dev/null'
-listen -A 'tcp!127.0.0.1!$P' {export $I}
-mount -A 'tcp!127.0.0.1!$P' $I/m2
+fn plainsrv { listen -A \$1 {export $I} }
+announce $P plainsrv
+plain=tcp!127.0.0.1!\$port
+mount -A \$plain $I/m2
 echo @ 9tcp;	time sh -c 'cat $I/m2/f > /dev/null'
-listen -k $I/key 'tcp!127.0.0.1!$((P + 1))' {export $I}
-mount -k $I/key 'tcp!127.0.0.1!$((P + 1))' $I/m3
+fn encsrv { listen -k $I/key \$1 {export $I} }
+announce \${expr \$port 1 +} encsrv
+enc=tcp!127.0.0.1!\$port
+mount -k $I/key \$enc $I/m3
 echo @ 9enc;	time sh -c 'cat $I/m3/f > /dev/null'
 echo @ loop;	time sh -c 'load std; for i in \`{seq 200} {cat /dev/null}'
-echo @ bplain;	/dis/tests/ninep_bench.dis -A -m 8192,65536 -c 1 -n 3 -l 300 'tcp!127.0.0.1!$P' /f
-echo @ benc;	/dis/tests/ninep_bench.dis -k $I/key -C aes_256_gcm -m 8192,65536 -c 1 -n 3 -l 300 'tcp!127.0.0.1!$((P + 1))' /f
+echo @ bplain;	/dis/tests/ninep_bench.dis -A -m 8192,65536 -c 1 -n 3 -l 300 \$plain /f
+echo @ benc;	/dis/tests/ninep_bench.dis -k $I/key -C aes_256_gcm -m 8192,65536 -c 1 -n 3 -l 300 \$enc /f
 echo halt > /dev/sysctl
 ISH
 

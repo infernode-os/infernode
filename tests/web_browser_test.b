@@ -461,6 +461,62 @@ testLeftPageFreed(t: ref T)
 	sys->remove(f);
 }
 
+# A page zoomed in and out keeps the words of two layouts, not four:
+# its text runs were kept by node and style, up to four a node, and a
+# zoom makes every style again, so each zoom kept another layout's
+# words that nothing would match (13 MB a time for 1500 lines, 81 MB
+# held where 42 was laid out).  Waited for as LeftPageFreed waits:
+# what a run no longer holds is cycles, the collector's.
+testRelayoutWords(t: ref T)
+{
+	f := "/tmp/web_browser_relayout.html";
+	fd := sys->create(f, Sys->OWRITE, 8r644);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", f));
+	sys->fprint(fd, "<!doctype html><title>Lines</title><body>");
+	words := "";
+	for(i := 0; i < 25; i++)
+		words += sys->sprint(" word%d", i);
+	for(i = 0; i < 2000; i++)
+		sys->fprint(fd, "<p>%d%s</p>\n", i, words);
+	fd = nil;
+	t.assertseq(nav(t, "open file://" + f), "done file://" + f, "load the long page");
+	{
+		h := sess.pageheight();
+		sys->sleep(2000);
+		h0 := heap();
+		t.assertnil(wr("ctl", "zoom 2"), "zoom 2");
+		t.assert(sess.pageheight() > h, "laid out at 2");
+		sys->sleep(2000);
+		h1 := heap();
+		d := h1 - h0;
+		t.assert(d > 4<<20, sys->sprint("a layout's words took memory (%d MB)", d>>20));
+		for(i = 0; i < 3; i++) {
+			t.assertnil(wr("ctl", "zoom 1"), "zoom 1");
+			sess.pageheight();
+			t.assertnil(wr("ctl", "zoom 2"), "zoom 2 again");
+			sess.pageheight();
+		}
+		h2 := 0;
+		waited := 0;
+		for(; waited < Freedms; waited += 500) {
+			sys->sleep(500);
+			h2 = heap();
+			if(h2 - h1 < d/2)
+				break;
+		}
+		t.log(sys->sprint("heap: laid out %d MB, zoomed %d MB, zoomed six times more %d MB after %d ms", h0>>20, h1>>20, h2>>20, waited+500));
+		t.assert(h2 - h1 < d/2, sys->sprint("six zooms more held %d MB more; one layout's words are %d MB", (h2 - h1)>>20, d>>20));
+	} exception e {
+	"*" =>
+		wr("ctl", "zoom 1");
+		sys->remove(f);
+		raise e;
+	}
+	wr("ctl", "zoom 1");
+	sys->remove(f);
+}
+
 # the heap pool in use, in bytes
 heap(): int
 {
@@ -607,13 +663,88 @@ testImageBusy(t: ref T)
 	scripts(t, "off");
 }
 
+# The image of a page whose script runs short tasks one after another:
+# a paint has the session between two of them.  It asked every 10 ms
+# whether the session was free, which it is for microseconds between
+# tasks, and lost each time: the window showed nothing new (and
+# nothing of a scroll) for as long as the scripts went on, though no
+# task was long
+testImageTasks(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "tasksgreen.html", DIR + "tasksgreen.html");
+	sys->sleep(500);	# its tasks are running
+	worst := 0;
+	for(i := 0; i < 5; i++) {
+		t0 := sys->millisec();
+		fd := sys->open(MNT + "/image", Sys->OREAD);
+		if(fd == nil)
+			t.fatal(sys->sprint("open image: %r"));
+		img := disp.readimage(fd);
+		if(img == nil)
+			t.fatal(sys->sprint("read image: %r"));
+		ms := sys->millisec() - t0;
+		if(ms > worst)
+			worst = ms;
+		px := disp.newimage(Rect((0, 0), (1, 1)), Draw->RGB24, 0, Draw->White);
+		px.draw(px.r, img, nil, Point(img.r.dx()/2, img.r.dy()/2));
+		a := array[3] of byte;
+		px.readpixels(px.r, a);
+		t.assert(int a[0] == 0 && int a[1] == 255 && int a[2] == 0,
+			sys->sprint("the page's green: %d %d %d (b g r)", int a[0], int a[1], int a[2]));
+	}
+	t.log(sys->sprint("the slowest of five images: %d ms", worst));
+	t.assert(worst < 1500, sys->sprint("painted between two tasks: the slowest took %d ms", worst));
+	scripts(t, "off");
+}
+
+# A page opened by a process with descriptors of its own (as charonfs's
+# server is, for whoever writes ctl) reads none of them: the page's
+# watchdog read each second what had there the number that /dev/memory
+# has in the browser's group, and took 2K from the middle of a picture on
+# its way through a pipe (one read of the image file in a hundred)
+testFdsLeft(t: ref T)
+{
+	c := chan of string;
+	spawn ownfds(c);
+	t.assertnil(<-c, "what was in the opener's pipes is there still");
+}
+
+ownfds(c: chan of string)
+{
+	sys->pctl(Sys->NEWFD, nil);
+	fds := array[16] of {* => array[2] of ref Sys->FD};
+	for(i := 0; i < len fds; i++) {
+		if(sys->pipe(fds[i]) < 0) {
+			c <-= sys->sprint("pipe: %r");
+			return;
+		}
+		sys->fprint(fds[i][0], "here");
+		sys->fprint(fds[i][1], "here");
+	}
+	sess.configure("scripts on");
+	sess.open(DIR + "tasksgreen.html");
+	sys->sleep(2500);
+	r := "";
+	for(i = 0; i < len fds; i++)
+		for(k := 0; k < 2; k++) {
+			(ok, d) := sys->fstat(fds[i][k]);
+			if(ok < 0 || d.length != big 4)
+				r += sys->sprint(" pipe %d end %d has %bd bytes", i, k, d.length);
+		}
+	sess.configure("scripts off");
+	c <-= r;
+}
+
 # An <img loading=lazy> far below the view is not sent for until the
 # view comes near it: scrolled there through ctl (no window, so nothing
 # calls viewing), it is.  Both images are missing, so each sent for is
 # an error
 testLazy(t: ref T)
 {
-	t.assertseq(nav(t, "open " + DIR + "lazy.html"), "done " + DIR + "lazy.html", "load");
+	t.assertseq(navto(t, "open " + DIR + "lazy.html", DIR + "lazy.html"), "done " + DIR + "lazy.html", "load");
 	errs := "";
 	for(i := 0; i < 30 && !contains(errs, "lazynear.png"); i++) {
 		sys->sleep(100);
@@ -708,6 +839,137 @@ testSelect(t: ref T)
 			(hd rects).min.x, (hd rects).min.y, (hd rects).max.x, (hd rects).max.y, r.min.x, r.min.y, r.max.x, r.max.y));
 }
 
+# A point selected inside a word of 8000 letters, a fragment of its
+# own: the character there is found in time and the selection is that
+# many letters.  Each character's place was measured in turn, each by
+# the text before it: the square of the word's length, and a long word
+# held the session (and its lock) for minutes
+testSelectLongWord(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "longword.html"), "done " + DIR + "longword.html", "load");
+	t0 := sys->millisec();
+	(w, nil) := sess.selection(Point(0, 2), Point(30000, 2), 0, 0);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("selected %d letters in %d ms", len w, ms));
+	t.assert(ms < 3000, sys->sprint("selected in %d ms", ms));
+	t.assert(len w > 100 && len w < 8000, sys->sprint("part of the word: %d letters", len w));
+	for(i := 0; i < len w; i++)
+		if(w[i] != 'm') {
+			t.error(sys->sprint("letter %d is %c", i, w[i]));
+			break;
+		}
+}
+
+# A label (a link's text, an option's, a button's) is the start of
+# what it holds, up to 4096 characters: a link a page's script had put a
+# document into had all of it as its text, made for every such link,
+# and the heap was refused to the session's reader (page-fuzz)
+testBigLabel(t: ref T)
+{
+	scripts(t, "on");
+	{
+		biglabel(t);
+	} exception e {
+	"*" =>
+		scripts(t, "off");
+		raise e;
+	}
+	scripts(t, "off");
+}
+
+biglabel(t: ref T)
+{
+	t.assertseq(navto(t, "open " + DIR + "biglink.html", DIR + "biglink.html"), "done " + DIR + "biglink.html", "load");
+	links: string;
+	for(i := 0; i < 100; i++) {	# its script made the text
+		links = rd("links");
+		if(contains(links, "startmmmm"))
+			break;
+		sys->sleep(100);
+	}
+	t0 := sys->millisec();
+	links = rd("links");
+	l := lines(links);
+	t.asserteq(len l, 2, "two links");
+	if(l != nil) {
+		t.assert(prefix(hd l, "1 " + DIR + "b.html startmmmm"), "the link's text begins as it does");
+		t.assert(len hd l < 4096 + 100, sys->sprint("the link's line is %d long", len hd l));
+	}
+	if(len l == 2)
+		t.assertseq(hd tl l, "2 " + DIR + "a.html small", "the small link");
+	forms := rd("forms");
+	t.assert(len forms < 6*4096, sys->sprint("forms is %d long", len forms));
+	t.assert(contains(forms, "firstmmmm"), "the option's label begins as it does");
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("links %d, forms %d, in %d ms", len links, len forms, ms));
+}
+
+# The same page painted: one line of a megabyte of letters with no break
+# in it (2000 fragments millions of pixels long), and an option and a
+# button labelled with a megabyte each.  Only what is in the window is
+# drawn: every fragment was measured and drawn, each label whole, and
+# each glyph's advance in a CFF face was its charstring run again; a
+# paint never finished (page-fuzz 802932).
+testBigPaint(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "biglink.html", DIR + "biglink.html");
+	# its script done: painted with a third of the text made, the next
+	# paint laid the rest out, and was timed (10.3 s under -c0)
+	for(i := 0; i < 300; i++) {
+		if(contains(rd("title"), "made"))
+			break;
+		sys->sleep(100);
+	}
+	# the first paint lays the page out (three megabytes of text, twenty
+	# seconds under -c0), and is not timed; the ones after paint only.
+	# The file waits ten seconds for a page being laid out and then
+	# gives what there is, so it is read until it did not wait
+	laid := 0;
+	for(i = 0; i < 12 && !laid; i++) {
+		c := chan of string;
+		t0 := sys->millisec();
+		spawn readimage(c);
+		t.assertseq(<-c, nil, "painted, laying out");
+		laid = sys->millisec() - t0 < 9000;
+	}
+	t.assert(laid, "laid out in two minutes");
+	for(i = 1; i < 4; i++) {
+		c := chan of string;
+		spawn readimage(c);
+		tick := chan of int;
+		limit := 20000;
+		spawn ticker(tick, limit);
+		t0 := sys->millisec();
+		alt {
+		e := <-c =>
+			t.assertseq(e, nil, sys->sprint("painted, %d", i));
+			ms := sys->millisec() - t0;
+			t.log(sys->sprint("paint %d: %d ms", i, ms));
+			t.assert(ms < 5000, sys->sprint("paint %d took %d ms", i, ms));
+		<-tick =>
+			t.fatal(sys->sprint("paint %d did not finish in %d s", i, limit/1000));
+		}
+	}
+	scripts(t, "off");
+}
+
+readimage(c: chan of string)
+{
+	fd := sys->open(MNT + "/image", Sys->OREAD);
+	if(fd == nil) {
+		c <-= sys->sprint("open image: %r");
+		return;
+	}
+	if(disp.readimage(fd) == nil) {
+		c <-= sys->sprint("read image: %r");
+		return;
+	}
+	c <-= nil;
+}
+
 # ctl's zoom: the page laid out again at twice the pixels to the CSS
 # px, its text drawn twice the size and the same text; a bad ratio
 # refused; back at 1, as it was
@@ -793,6 +1055,10 @@ navasync(c: chan of string, cmd, url: string)
 # without, and that is waited for (its done must not answer the next)
 scripts(t: ref T, v: string)
 {
+	# as they are already: nothing is loaded again, and no done comes
+	# (a tree whose user had saved "scripts on" waited here for ever)
+	if(contains(rd("settings"), "scripts " + v + "\n"))
+		return;
 	u := chomp(rd("url"));
 	e := navto(t, "scripts " + v, u);
 	if(e != "done " + u)
@@ -808,6 +1074,125 @@ ticker(c: chan of int, ms: int)
 	* =>
 		;
 	}
+}
+
+# A page whose script keeps making and moving forms, controls and links
+# while forms and links are read: each answers (the readers walked the
+# document without the session's lock, with nodes made under them:
+# "array bounds error" in formnumbers, which took the file's server
+# with it)
+testGrowing(t: ref T)
+{
+	scripts(t, "on");
+	navto(t, "open " + DIR + "grow.html", DIR + "grow.html");
+	c := chan of string;
+	spawn readmany(c, 4000);
+	tick := chan of int;
+	spawn ticker(tick, 60000);
+	alt {
+	e := <-c =>
+		t.assertseq(e, "", "forms and links read while the page grows");
+	<-tick =>
+		t.fatal("forms and links not read in 60 s");
+	}
+	t.assertseq(chomp(rd("url")), DIR + "grow.html", "the session still answers");
+	scripts(t, "off");
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
+# Pages laid out while another page's boxes are asked for: Layout keeps
+# the document it reads in a global, and the session's readers (a box,
+# a click, the page's height) set it without the lock layouts take, so
+# a layout under way read its own node numbers in the other document:
+# "dereference of nil" in Dom's attr, raised in Layout (page-fuzz)
+testLayoutWhileAsked(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<div class=c%d><p>para <b>%d</b> <i>x</i></p></div>", i%7, i);
+	large += "</body></html>";
+	little := "<html><body><p>small</p></body></html>";
+	s := sess;
+	done := chan of int;
+	spawn askmany(s, done);
+	errs := 0;
+	err := "";
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 4000; k++) {
+		data := little;
+		if(k % 2 == 0)
+			data = large;
+		if((e := s.show(array of byte data, "text/html", DIR + "laid.html")) != nil) {
+			errs++;
+			err = e;
+		}
+	}
+	done <-= 1;
+	t.assert(errs == 0, sys->sprint("%d pages refused while another's boxes were asked for: %s", errs, err));
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
+# A page's script asking where its boxes are (a grid's tracks, a used
+# margin, an element's scrolling) while another session lays pages out:
+# each asked Layout without its lock, and the other layout went on in
+# the asking page's document
+testScriptAsksWhileLaying(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<div class=c%d><p>para <b>%d</b> <textarea>x</textarea></p></div>", i%7, i);
+	large += "</body></html>";
+	scripts(t, "on");
+	navto(t, "open " + DIR + "asking.html", DIR + "asking.html");
+	other := Session.new(800, 600);
+	errs := 0;
+	err := "";
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 5000; k++)
+		if((e := other.show(array of byte large, "text/html", DIR + "laid.html")) != nil) {
+			errs++;
+			err = e;
+		}
+	other.close();
+	t.assert(errs == 0, sys->sprint("%d of %d pages refused while another's script asked for its boxes: %s", errs, k, err));
+	scripts(t, "off");
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");	# where the tests after expect it
+}
+
+askmany(s: ref Session, done: chan of int)
+{
+	for(;;) alt {
+	<-done =>
+		return;
+	* =>
+		for(n := 1; n < 40; n++) {
+			{
+				s.boxof(n);
+			} exception {
+			"*" =>
+				;
+			}
+		}
+		s.pageheight();
+		sys->sleep(0);
+	}
+}
+
+readmany(c: chan of string, ms: int)
+{
+	t0 := sys->millisec();
+	n := 0;
+	while(sys->millisec() - t0 < ms) {
+		for(l := "forms" :: "links" :: nil; l != nil; l = tl l) {
+			s := rd(hd l);
+			if(len s >= 6 && s[0:6] == "error:") {
+				c <-= sys->sprint("%s after %d reads: %s", hd l, n, s);
+				return;
+			}
+			n++;
+		}
+	}
+	c <-= "";
 }
 
 # A page left as soon as it is shown, while its script engine is still
@@ -837,6 +1222,366 @@ testLeaveEarly(t: ref T)
 	}
 	t.assertseq(rd("title"), "Page B\n", "the files still answer");
 	scripts(t, "off");
+}
+# A select or a textarea in a label that names it, and labels inside
+# labels: a click on the control went up to the label, which clicked
+# its control, which went up to the label again, for ever: the
+# session's process recursed until the heap was full (page-fuzz
+# 883708).  A label does nothing for a click from a control in it
+# (HTML 4.10.4: its labelled control or other interactive content).
+testLabelSelf(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "labelself.html"), "done " + DIR + "labelself.html", "load");
+	f := rd("forms");
+	nodes: list of (string, int);
+	for(l := lines(f); l != nil; l = tl l) {
+		(n, w) := sys->tokenize(hd l, " ");
+		if(n >= 4 && (hd l)[0] != '\t')
+			nodes = (hd tl tl tl w, int hd tl w) :: nodes;
+	}
+	t.asserteq(len nodes, 4, "four controls");
+	for(; nodes != nil; nodes = tl nodes) {
+		(name, node) := hd nodes;
+		r := chan of string;
+		spawn clicker(node, r);
+		tick := chan of int;
+		spawn ticker(tick, 5000);
+		alt {
+		e := <-r =>
+			t.assertnil(e, "click " + name);
+		<-tick =>
+			t.fatal("a click on " + name + " did not return in 5 s");
+		}
+	}
+	t.assertseq(rd("title"), "Labels round their controls\n", "still the page");
+}
+
+clicker(node: int, r: chan of string)
+{
+	e: string;
+	{
+		e = wr("ctl", sys->sprint("click %d", node));
+	} exception x {
+	"*" =>
+		e = "raised " + x;
+	}
+	r <-= e;
+}
+
+
+# A page left while its script waits for a layout it asked for: the
+# realm is killed between asking and being answered, and the realm's
+# layouter, answering no one, held on to the answer for good; the
+# realm's end then waited on it holding the session's lock, and nothing
+# loaded again (page-fuzz 705314, 707706)
+# location.hash = "" or "#" is an empty fragment: the view moves to the
+# top and the page stays (HTML's Location hash setter).  As a URL's hash,
+# it dropped the fragment and the page loaded again; a page that set it
+# as it loaded loaded for ever, a realm each time, until the heap was
+# full (page-fuzz 800158)
+testEmptyHash(t: ref T)
+{
+	scripts(t, "on");
+	ev := sys->open(MNT + "/event", Sys->OREAD);
+	if(ev == nil)
+		t.fatal(sys->sprint("open event: %r"));
+	evc := chan of string;
+	pidc := chan of int;
+	spawn evreader(ev, evc, pidc);
+	rpid := <-pidc;
+	if((err := wr("ctl", "open " + DIR + "hashempty.html")) != nil)
+		t.fatal("ctl: " + err);
+	tick := chan of int;
+	spawn ticker(tick, 3000);
+	loads := 0;
+	shown := 0;
+	for(going := 1; going; ) alt {
+	e := <-evc =>
+		if(e == nil)
+			going = 0;
+		else if(e == "done " + DIR + "hashempty.html")
+			loads++;
+		else if(e == "shown " + DIR + "hashempty.html#")
+			shown++;
+	<-tick =>
+		going = 0;
+	}
+	kill(rpid);
+	ev = nil;
+	t.asserteq(loads, 1, "the page loaded once in 3 s");
+	t.assert(shown >= 1, "the empty fragment moved the view");
+	t.assertseq(rd("url"), DIR + "hashempty.html#\n", "the URL has the empty fragment");
+	t.assertseq(rd("title"), "Empty hash\n", "the page is still there");
+	scripts(t, "off");
+}
+
+# the processes there are
+nprocs(): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	k := 0;
+	while(fd != nil) {
+		(n, nil) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		k += n;
+	}
+	return k;
+}
+
+# a page's title once it begins with "R ", and the most processes there
+# were meanwhile
+result(t: ref T, name: string, ms: int): (string, int)
+{
+	most := 0;
+	if((err := wr("ctl", "open " + DIR + name)) != nil)
+		t.fatal("ctl: " + err);
+	for(t0 := sys->millisec(); sys->millisec() - t0 < ms; ) {
+		if((n := nprocs()) > most)
+			most = n;
+		title := chomp(rd("title"));
+		if(prefix(title, "R "))
+			return (title, most);
+		sys->sleep(20);
+	}
+	return ("no result: " + chomp(rd("title")), most);
+}
+
+# A process each for a page's timers, asleep, and for its fetches: a
+# board's kernel has a thousand for the whole machine, and a page with
+# two thousand timers stopped it (page-fuzz-native 3000148).  Timers wait
+# in a heap with a few sleepers, and fetches for their turn
+# A session closed shows no page again: an agent still having its files
+# sent it to another, which was loaded, its scripts running, and was
+# nobody's to close (page-fuzz 4320065)
+testClosedStays(t: ref T)
+{
+	s := Session.new(400, 300);
+	s.configure("scripts on");
+	if((e := s.show(array of byte "<p>one", "text/html", DIR + "one.html")) != nil)
+		t.fatal("show: " + e);
+	s.close();
+	was := nprocs();
+	s.open(DIR + "busy.html");
+	for(i := 0; i < 20 && s.pg == nil; i++)
+		sys->sleep(50);
+	t.assert(s.pg == nil, "a closed session opens no page");
+	t.asserteq(nprocs(), was, "and has no process loading one");
+	t.assertsne(s.show(array of byte "<p>two", "text/html", DIR + "two.html"), nil, "show says it is closed");
+	t.assert(s.pg == nil, "and shows nothing");
+	scripts(t, "off");
+}
+
+testManyTimers(t: ref T)
+{
+	scripts(t, "on");
+	was := nprocs();
+	(r, most) := result(t, "manytimers.html", 30000);
+	scripts(t, "off");
+	t.log(sys->sprint("%d processes before, %d at most", was, most));
+	t.assertseq(r, "R fired 361 ordered 361 early 0 ticks 20 taken 0", "each timer fired once, in order, none early");
+	t.assert(most < was + 80, sys->sprint("%d processes for a page of 2400 timers (%d before)", most, was));
+}
+
+testManyFetches(t: ref T)
+{
+	scripts(t, "on");
+	for(i := 0; i < 100 && nprocs() > 100; i++)
+		sys->sleep(50);		# (the test before's going)
+	was := nprocs();
+	(r, most) := result(t, "manyfetches.html", 60000);
+	scripts(t, "off");
+	t.log(sys->sprint("%d processes before, %d at most", was, most));
+	t.assertseq(r, "R failed 1000", "each fetch answered once");
+	t.assert(most < was + 300, sys->sprint("%d processes for a page of 1000 fetches (%d before)", most, was));
+}
+
+kill(pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+evreader(fd: ref Sys->FD, c: chan of string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	buf := array[1024] of byte;
+	for(;;) {
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0) {
+			c <-= nil;
+			return;
+		}
+		c <-= chomp(string buf[0:n]);
+	}
+}
+
+testLeaveLaying(t: ref T)
+{
+	scripts(t, "on");
+	for(i := 0; i < 20; i++) {
+		navto(t, "open " + DIR + "laying.html", DIR + "laying.html");
+		sys->sleep(i * 37 % 400);
+		c := chan of string;
+		spawn navasync(c, "open " + DIR + "b.html", DIR + "b.html");
+		tick := chan of int;
+		spawn ticker(tick, 20000);
+		alt {
+		e := <-c =>
+			t.assertseq(e, "done " + DIR + "b.html", sys->sprint("left while laying out, %d: the next page loads", i));
+		<-tick =>
+			t.fatal(sys->sprint("left while laying out, %d: the next page did not load in 20 s", i));
+		}
+	}
+	t.assertseq(rd("title"), "Page B\n", "the files still answer");
+	scripts(t, "off");
+}
+
+# A page left as its script engine starts, before the engine's process
+# had told its pid: the realm was ended with no pid, nothing was killed,
+# "process 0" was found gone and the engine shut down under the realm,
+# which went on: array bounds error, dereference of nil, zero divide,
+# wherever it was (page-fuzz 2500656; one page in two when a page was
+# loaded over and over).  With others wanting the VM the window is wide.
+testLeaveStarting(t: ref T)
+{
+	b := load Browser Browser->PATH;
+	if(b == nil || (disp := draw->Display.allocate(nil)) == nil)
+		t.skip(sys->sprint("no browser or no display: %r"));
+	if((err := b->init(disp)) != nil)
+		t.fatal("init: " + err);
+	errf := "/tmp/web_browser_test.err";
+	fd := sys->create(errf, Sys->ORDWR, 8r600);
+	if(fd == nil)
+		t.fatal(sys->sprint("create %s: %r", errf));
+	old := sys->dup(2, -1);
+	sys->dup(fd.fd, 2);
+	left := chan of int;
+	had := realmprocs();
+	Many: con 4;
+	for(i := 0; i < Many; i++)
+		spawn leaver(b, i, 40, left);
+	for(i = 0; i < Many; i++)
+		<-left;
+	# and with every page closed nothing of one is left: a page left
+	# between being shown and its engine starting had it started after,
+	# ended by nobody, laying out and making objects for ever
+	for(i = 0; i < 100 && realmprocs() > had; i++)
+		sys->sleep(200);
+	t.assert(realmprocs() <= had, sys->sprint("%d processes of pages left are running, %d before", realmprocs(), had));
+	sys->dup(old, 2);
+	sys->fildes(old);
+	sys->seek(fd, big 0, Sys->SEEKSTART);
+	buf := array[8192] of byte;
+	n := sys->read(fd, buf, len buf);
+	sys->remove(errf);
+	if(n > 0)
+		for(l := lines(string buf[0:n]); l != nil; l = tl l)
+			if(prefix(hd l, "charon: "))
+				t.error("an engine ended under its realm: " + hd l);
+}
+
+# the origin filters running, one a page with an engine
+realmprocs(): int
+{
+	n := 0;
+	fd := sys->open("/prog", Sys->OREAD);
+	for(;;) {
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			return n;
+		for(i := 0; i < k; i++) {
+			f := sys->open("/prog/" + d[i].name + "/status", Sys->OREAD);
+			b := array[256] of byte;
+			if(f != nil && (m := sys->read(f, b, len b)) > 0 && contains(string b[0:m], "Originfs"))
+				n++;
+		}
+	}
+}
+
+leaver(b: Browser, k, n: int, left: chan of int)
+{
+	for(i := 0; i < n; i++) {
+		s := b->Session.new(800, 600);
+		s.configure("scripts on");
+		s.open(DIR + "busy.html");
+		sys->sleep((i * 13 + k * 7) % 60);
+		s.open(DIR + "laying.html");
+		sys->sleep((i * 7 + k * 11) % 40);
+		s.goback();
+		s.goforward();
+		sys->sleep((i + k) % 5);
+		s.stop();
+		s.close();
+	}
+	left <-= 1;
+}
+
+# dom listed while its page is left for a smaller one: a node gone
+# since was answered as the list's end, the rest of the list was sent
+# to nobody, and every file of the session waited for ever.  Commands
+# at the ends of the numbers: history of the most negative int was "back
+# -2147483648" pages (dereference of nil); a URL with a newline was two
+# lines of history.
+testFilesMisused(t: ref T)
+{
+	large := "<html><body>";
+	for(i := 0; i < 1500; i++)
+		large += sys->sprint("<p>para <b>%d</b></p>", i);
+	little := "<html><body><p>small</p></body></html>";
+	stop := chan[4] of int;
+	for(i = 0; i < 4; i++)
+		spawn domlister(stop);
+	t0 := sys->millisec();
+	for(k := 0; sys->millisec() - t0 < 3000; k++) {
+		data := little;
+		if(k % 2 == 0)
+			data = large;
+		sess.show(array of byte data, "text/html", DIR + "laid.html");
+	}
+	for(i = 0; i < 4; i++)
+		stop <-= 1;
+	c := chan of string;
+	spawn readtitle(c);
+	tick := chan of int;
+	spawn ticker(tick, 10000);
+	alt {
+	<-c =>
+		;
+	<-tick =>
+		t.fatal("the files do not answer after dom was listed as its page changed");
+	}
+	t.assert(wr("ctl", "history -2147483648") != nil, "the most negative history refused");
+	wr("ctl", "history 2147483647");
+	wr("ctl", "open " + DIR + "a.html\nforged line");
+	for(i = 0; i < 100 && prefix(rd("status"), "loading"); i++)
+		sys->sleep(50);
+	navto(t, "open " + DIR + "b.html", DIR + "b.html");
+	for(l := lines(rd("history")); l != nil; l = tl l)
+		if(hd l != "" && (hd l)[0] != '-' && !((hd l)[0] >= '0' && (hd l)[0] <= '9'))
+			t.error("a line of history that is none: " + hd l);
+	t.assertseq(rd("title"), "Page B\n", "the files still answer");
+}
+
+domlister(stop: chan of int)
+{
+	for(;;) {
+		alt {
+		<-stop =>
+			return;
+		* =>
+			;
+		}
+		fd := sys->open(MNT + "/dom", Sys->OREAD);
+		while(fd != nil && (sys->dirread(fd)).t0 > 0)
+			;
+	}
+}
+
+readtitle(c: chan of string)
+{
+	c <-= rd("title");
 }
 
 testPosted(t: ref T)
@@ -912,15 +1657,32 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Unreachable", testUnreachable);
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
+	run("ImageTasks", testImageTasks);
+	run("FdsLeft", testFdsLeft);
 	run("Lazy", testLazy);
 	run("Source", testSource);
 	run("Select", testSelect);
+	run("SelectLongWord", testSelectLongWord);
+	run("BigLabel", testBigLabel);
+	run("BigPaint", testBigPaint);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
 	run("LeaveEarly", testLeaveEarly);
+	run("LabelSelf", testLabelSelf);
+	run("LeaveLaying", testLeaveLaying);
+	run("LeaveStarting", testLeaveStarting);
+	run("EmptyHash", testEmptyHash);
+	run("Growing", testGrowing);
+	run("LayoutWhileAsked", testLayoutWhileAsked);
+	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);
 	run("Posted", testPosted);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
+	run("ClosedStays", testClosedStays);
+	run("ManyTimers", testManyTimers);
+	run("ManyFetches", testManyFetches);
+	run("RelayoutWords", testRelayoutWords);
+	run("FilesMisused", testFilesMisused);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

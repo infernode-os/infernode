@@ -165,6 +165,8 @@ sbuiltin_index(ctxt: ref Context, val: list of ref Listnode): list of ref Listno
 	if (len val < 2 || (hd tl val).word == nil)
 		builtinusage(ctxt, "index num list");
 	k := int (hd tl val).word - 1;
+	if (k < 0)
+		return nil;		# no such element, as past the end
 	val = tl tl val;
 	for (; k > 0 && val != nil; k--)
 		val = tl val;
@@ -227,7 +229,10 @@ sbuiltin_split(ctxt: ref Context, args: list of ref Listnode): list of ref Listn
 		args = tl args;
 		seps = word(hd args);
 	}
-	(nil, toks) := sys->tokenize(word(hd tl args), seps);
+	w := word(hd tl args);
+	if (seps == nil && w != nil)
+		return ref Listnode(nil, w) :: nil;	# nothing to split at (tokenize gives none)
+	(nil, toks) := sys->tokenize(w, seps);
 	return sh->stringlist2list(toks);
 }
 
@@ -500,24 +505,36 @@ builtin_rescue(ctxt: ref Context, args: list of ref Listnode, last: int) : strin
 	if ((hd args).word == nil && (hd args).cmd != nil)
 		ctxt.fail("usage", "rescue: bad pattern");
 	dolstar := ctxt.get("*");
+	pat := hd args;
 	handler := hd tl args :: dolstar;
 	code := hd tl tl args :: dolstar;
 	{
 		return ctxt.run(code, 0);
 	} exception e {
 	"fail:*" =>
+		if (!ematch(word(pat), e[5:]))
+			raise e;
 		ctxt.push();
-		ctxt.set("exception", ref Listnode(nil, e[5:]) :: nil);
+		ctxt.setlocal("exception", ref Listnode(nil, e[5:]) :: nil);
 		{
 			status := ctxt.run(handler, last);
 			ctxt.pop();
 			return status;
-		} exception {
+		} exception e2 {
 		"fail:*" =>
 			ctxt.pop();
-			raise e;
+			raise e2;
 		}
 	}
+}
+
+# as an exception handler's own patterns: itself, or a prefix and *
+ematch(pat, e: string): int
+{
+	n := len pat;
+	if (n > 0 && pat[n-1] == '*')
+		return len e >= n-1 && e[0:n-1] == pat[0:n-1];
+	return e == pat;
 }
 
 builtin_not(ctxt: ref Context, args: list of ref Listnode, last: int): string

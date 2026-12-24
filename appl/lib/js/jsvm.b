@@ -92,6 +92,62 @@ call(f, this: V, args: array of V): V
 	return r;
 }
 
+# the same with the arguments given: no array is made for them (a sort's
+# comparison, a forEach's callback and their like are called once an element)
+call1(f, this, x: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	r := callv(f, this, a, 1, undef);
+	sp = sp0;
+	return r;
+}
+
+call2(f, this, x, y: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	r := callv(f, this, a, 2, undef);
+	sp = sp0;
+	return r;
+}
+
+call3(f, this, x, y, z: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	push(z);
+	r := callv(f, this, a, 3, undef);
+	sp = sp0;
+	return r;
+}
+
+call4(f, this, x, y, z, w: V): V
+{
+	sp0 := sp;
+	push(f);
+	push(this);
+	a := sp;
+	push(x);
+	push(y);
+	push(z);
+	push(w);
+	r := callv(f, this, a, 4, undef);
+	sp = sp0;
+	return r;
+}
+
 construct(f: V, args: array of V, nt: V): V
 {
 	sp0 := sp;
@@ -199,7 +255,7 @@ setupframe(h: int, d: ref Data.Func, c: ref Code, nb: int, this: V, a, n: int, n
 			vs[nb+Rarg0+i] = all[i];
 		for(i = n; i < np; i++)
 			vs[nb+Rarg0+i] = undef;
-		vs[nb+c.allreg] = objv(arrayof(all));
+		vs[nb+c.allreg] = objv(arrayown(all));
 	} else {
 		i: int;
 		if(a != nb + Rarg0)
@@ -350,14 +406,9 @@ unwind(entry: int): int
 	return 0;
 }
 
-# a finally entered by a generator's return: it must end by returning
-pendingreturn(fbase, reg: int)
-{
-	# the compiled finally tests its completion register (the register before the value)
-	vs[fbase+reg-1] = num(2.0);
-}
-
 genreturning := 0;
+jitany := 0;	# some Code has compiled entries: the loop looks for them
+
 genretval: V;
 
 reg(i: int): V
@@ -369,7 +420,7 @@ loop(entry: int): V
 {
 	for(;;) {
 		op := ops[pc];
-		if(code.jitent != nil && code.jitent[pc] != byte 0) {
+		if(jitany && code.jitent != nil && code.jitent[pc] != byte 0) {
 			# compiled: it runs to an operation it leaves to this loop
 			pc = jitrun(code, pc, base);
 			op = ops[pc];
@@ -450,6 +501,7 @@ loop(entry: int): V
 				oslots[n] = ns;
 			}
 			oshape[n] = oshape[e];
+			ostamp[n] = ostamp[e];
 			odata[n] = odata[e];
 			vs[base+Renv] = objv(n);
 			pc += 1;
@@ -500,7 +552,7 @@ loop(entry: int): V
 		Ogetprop =>
 			o := vs[base+ops[pc+2]];
 			ic := ops[pc+4];
-			if(o.t == Tobj && code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen)
+			if(o.t == Tobj && (ostamp[o.x] == code.icst[ic] || code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen))
 				vs[base+ops[pc+1]] = oslots[o.x][code.icslot[ic]];
 			else
 				vs[base+ops[pc+1]] = getpropic(o, ops[pc+3], ic);
@@ -508,7 +560,7 @@ loop(entry: int): V
 		Osetprop =>
 			o := vs[base+ops[pc+1]];
 			ic := ops[pc+4];
-			if(o.t == Tobj && code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen)
+			if(o.t == Tobj && (ostamp[o.x] == code.icst[ic] || code.ics[ic] == oshape[o.x] && code.icgen[ic] == oshape[o.x].gen))
 				oslots[o.x][code.icslot[ic]] = vs[base+ops[pc+3]];
 			else
 				setpropic(o, ops[pc+2], vs[base+ops[pc+3]], ic);
@@ -665,7 +717,7 @@ loop(entry: int): V
 			if(t <= pc) {
 				if(gcwanted)
 					safepoint(t);
-				if(code.jitstate == 0)
+				if(jiton && code.jitstate == 0)
 					jithot(code);
 			}
 			pc = t;
@@ -905,6 +957,7 @@ loop(entry: int): V
 				l.shape = sh;
 			}
 			oshape[h] = l.shape;
+			ostamp[h] = l.shape.id;
 			oslots[h] = array[len l.keys] of V;
 			vs[base+ops[pc+1]] = objv(h);
 			pc += 3;
@@ -980,22 +1033,22 @@ loop(entry: int): V
 			it := ops[pc+3];
 			(v, done) := iterstep(vs[base+it], vs[base+it+1]);
 			if(done)
-				vs[base+it+1] = undef;	# exhausted: not to be closed
+				vs[base+it+1] = empty;	# exhausted: not to be closed (empty, as no script's next is)
 			vs[base+ops[pc+1]] = v;
 			vs[base+ops[pc+2]] = bool(done);
 			pc += 4;
 		Oiterclose =>
 			frames[nframe-1].pc = pc;
 			it := ops[pc+1];
-			if(vs[base+it+1].t != Tundef)
+			if(vs[base+it+1].t != Tempty)
 				iterclose(vs[base+it]);
-			vs[base+it+1] = undef;
+			vs[base+it+1] = empty;
 			pc += 2;
 		Oiterdone =>
 			# close on a throw completion: the iterator's errors are dropped
 			it := ops[pc+1];
-			if(vs[base+it+1].t != Tundef) {
-				vs[base+it+1] = undef;
+			if(vs[base+it+1].t != Tempty) {
+				vs[base+it+1] = empty;
 				saved := thrown;
 				{
 					iterclose(vs[base+it]);
@@ -1190,7 +1243,7 @@ loop(entry: int): V
 		Oitercall =>
 			it := ops[pc+2];
 			next := vs[base+it+1];
-			if(next.t == Tundef)
+			if(next.t == Tempty)
 				typeerr("iterator is exhausted");
 			vs[base+ops[pc+1]] = call(next, vs[base+it], nil);
 			pc += 3;
@@ -1202,7 +1255,7 @@ loop(entry: int): V
 			if(ops[pc+4] < 0)	# yield*: the value either way
 				vs[base+ops[pc+1]] = getv(r, avalue);
 			else if(done) {
-				vs[base+ops[pc+4]+1] = undef;
+				vs[base+ops[pc+4]+1] = empty;
 				vs[base+ops[pc+1]] = undef;
 			} else
 				vs[base+ops[pc+1]] = getv(r, avalue);
@@ -1211,8 +1264,8 @@ loop(entry: int): V
 		Oitreturn =>
 			it := ops[pc+2];
 			r := empty;
-			if(vs[base+it+1].t != Tundef) {
-				vs[base+it+1] = undef;
+			if(vs[base+it+1].t != Tempty) {
+				vs[base+it+1] = empty;
 				ret := getmethod(vs[base+it], areturn);
 				if(ret.t != Tundef)
 					r = call(ret, vs[base+it], nil);
@@ -1377,6 +1430,7 @@ getpropic(o: V, a: int, ic: int): V
 				code.ics[ic] = sh;
 				code.icslot[ic] = slot;
 				code.icgen[ic] = sh.gen;
+				code.icst[ic] = sh.id - (sh.id == 0);
 				return oslots[h][slot];
 			}
 			if(slot < 0 && (k == Kord || k == Karray) && a != alength && !isidx(a) && atomidx[a] < 0.0)
@@ -1447,6 +1501,7 @@ setpropic(o: V, a: int, v: V, ic: int)
 				code.ics[ic] = sh;
 				code.icslot[ic] = slot;
 				code.icgen[ic] = sh.gen;
+				code.icst[ic] = sh.id - (sh.id == 0);
 				return;
 			}
 			if(slot < 0 && (oflags[h] & Oext) && !sh.owned) {
@@ -1455,6 +1510,7 @@ setpropic(o: V, a: int, v: V, ic: int)
 				if(code.ictfrom != nil && code.ictfrom[ic] == sh && chainis(h, code.icchain[ic])) {
 					t := code.ictto[ic];
 					oshape[h] = t;
+					ostamp[h] = t.id;
 					slot = t.n - 1;
 					s := oslots[h];
 					if(s == nil || slot >= len s) {
@@ -1611,7 +1667,7 @@ arith(op: int, a, b: V): V
 	Oshl => return num(real (toint32(na) << (int touint32(nb) & 31)));
 	Oshr => return num(real (toint32(na) >> (int touint32(nb) & 31)));
 	Oushr =>
-		u := touint32(na);
+		u := touint32(na) + 0.0;	# (-0 >>> 0 is 0)
 		s := int touint32(nb) & 31;
 		for(; s > 0; s--)
 			u = math->floor(u / 2.0);
@@ -1639,101 +1695,13 @@ jsmod(x, y: real): real
 
 jspow(x, y: real): real
 {
-	if(isnan(y))
-		return nan;
-	if(y == 0.0)
-		return 1.0;
-	if((x == 1.0 || x == -1.0) && (y == inf || y == -inf))
-		return nan;
-	# An integer power by squaring in two reals a value (Dekker's
-	# products), so the result is the nearest real: fdlibm's pow is
-	# within one unit in the last place, and Math.pow(10, -5) was
-	# 0.000009999999999999999.
-	if(y == real int y && y <= 1024.0 && y >= -1024.0 && x == x && x != inf && x != -inf && x != 0.0) {
-		n := int y;
-		if(n < 0)
-			n = -n;
-		rh := 1.0;
-		rl := 0.0;
-		bh := x;
-		bl := 0.0;
-		ok := 1;
-		for(;;) {
-			if(n & 1)
-				(rh, rl, ok) = ddmul(rh, rl, bh, bl);
-			n >>= 1;
-			if(n == 0 || !ok)
-				break;
-			(bh, bl, ok) = ddmul(bh, bl, bh, bl);
-			if(!ok)
-				break;
-		}
-		if(ok) {
-			if(y > 0.0)
-				return rh + rl;
-			# 1/(rh+rl): a quotient and its remainder, exactly; a
-			# large divisor scaled down by 2^240 first, so that
-			# the correction is not lost below the least real
-			sc := 1.0;
-			if(rh > 1e100 || rh < -1e100) {
-				sc = 8.673617379884035e-19;
-				sc *= sc;
-				sc *= sc;
-				rh *= sc;
-				rl *= sc;
-			}
-			q := 1.0 / rh;
-			(ph, pl, ok2) := ddmul(q, 0.0, rh, rl);
-			if(ok2)
-				return (q + ((1.0 - ph) - pl) / rh) * sc;
-		}
-	}
-	if(y == 0.5 && x > 0.0 && x != inf)
-		return math->sqrt(x);
-	return math->pow(x, y);
-}
-
-# (ah+al)*(bh+bl) as a real and what it left out; ok is 0 where the
-# split would overflow or the product is too small to carry its tail.
-ddmul(ah, al, bh, bl: real): (real, real, int)
-{
-	p := ah * bh;
-	m := p;
-	if(m < 0.0)
-		m = -m;
-	ma := ah;
-	if(ma < 0.0)
-		ma = -ma;
-	mb := bh;
-	if(mb < 0.0)
-		mb = -mb;
-	if(!(m < 1e308 && m > 1e-250))
-		return (p, 0.0, 0);
-	# halves of 26 bits; a large operand is split scaled down by 2^60
-	# and its product scaled up after, the other being small
-	sa := 1.0;
-	sb := 1.0;
-	if(ma > 1e150) {
-		ah *= 8.673617379884035e-19;
-		al *= 8.673617379884035e-19;
-		sa = 1152921504606846976.0;
-	}
-	if(mb > 1e150) {
-		bh *= 8.673617379884035e-19;
-		bl *= 8.673617379884035e-19;
-		sb = 1152921504606846976.0;
-	}
-	ps := ah * bh;
-	t := 134217729.0 * ah;
-	a1 := t - (t - ah);
-	a2 := ah - a1;
-	t = 134217729.0 * bh;
-	b1 := t - (t - bh);
-	b2 := bh - b1;
-	e := ((a1 * b1 - ps) + a1 * b2 + a2 * b1) + a2 * b2;
-	e = (e + ah * bl + al * bh) * sa * sb;
-	h0 := p + e;
-	return (h0, e - (h0 - p), 1);
+	# V8's pow (jsv8math.b), for Chrome's last bit: the engine's own
+	# integer powers were correctly rounded (Dekker's products) and
+	# V8's are not, so 10 ** -5 was 0.00001 here and
+	# 0.000009999999999999999 in Chrome.  The standard leaves pow
+	# approximate; its special values (NaN, the infinities, the zeros,
+	# 1 ** Infinity is NaN) are the same in both.
+	return v8pow(x, y);
 }
 
 # ---- functions ----
@@ -2030,7 +1998,7 @@ privset(o: V, a: int, v: V)
 	if(at & Aacc) {
 		if(cur.n < 0.0)
 			typeerr("'" + atomstr[a] + "' was defined without a setter");
-		call(objv(int cur.n), o, array[] of {v});
+		call1(objv(int cur.n), o, v);
 		return;
 	}
 	if((at & Awrite) == 0)
@@ -2050,6 +2018,7 @@ privadd(o: V, a: int, v: V, attrs: int)
 		typeerr("cannot initialize " + atomstr[a] + " twice on the same object");
 	sh := addkey(oshape[h], a, attrs);
 	oshape[h] = sh;
+	ostamp[h] = sh.id;
 	slot := sh.n - 1;
 	s := oslots[h];
 	if(s == nil || slot >= len s) {
@@ -2262,7 +2231,7 @@ globalinit(g: ref Gdecl, c: ref Code)
 		a := g.annexb[i];
 		if(glexfind(a) != nil || inlist(lexnames, a))
 			continue;
-		(found, nil) := getown(gh, a);
+		found := ownattrs(gh, a) >= 0;
 		if(!found && isext(gh))
 			definevar(gh, a);
 	}

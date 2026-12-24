@@ -365,6 +365,8 @@ newSet(s: ref ReStr): ref Set
 	set := ref Set(0, array[ASCII/WORD] of {* => 0}, nil);
 	if(s.peek() == '^') {
 		set.neg = 1;
+		# regexp(6): a negated class never matches newline
+		set.ascii['\n'/WORD] |= 1<<'\n'%WORD;
 		s.next();
 	}
 	while(s.n > 0) {

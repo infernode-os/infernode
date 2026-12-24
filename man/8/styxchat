@@ -117,6 +117,7 @@ are ignored.
 The first field on each line is normally the name of a T-message.
 Subsequent fields provide parameter values for
 the corresponding message.
+A line with a number that is none, or a tag out of range, is reported and not sent.
 Integers are given in the format accepted for integers
 by the Limbo compiler (e.g.
 .BR 16rffff ):

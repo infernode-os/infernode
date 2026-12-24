@@ -166,7 +166,17 @@ GState: adt {
 	smask: ref Image;          # GREY8 soft mask from ExtGState SMask (nil = none)
 	cliprect: Rect;            # the clip's bounds on the image (text is clipped to it)
 	textclip: ref Image;       # GREY8: the glyphs shown to clip by (Tr 4-7) until ET
+	within: list of int;       # object numbers of the forms and masks being drawn
+	work: array of int;        # what is left of the page's MAXWORK
 };
+
+# A form draws other forms, a Type 3 glyph text, a mask anything, so a
+# small file can ask for any amount of drawing.  One that would draw
+# itself does not (within), and what is drawn inside a form or glyph,
+# or needs an image of its own, is counted: a page has this much, in
+# bytes of content, each stream WSTREAM more, and eighths of pixels.
+MAXWORK: con 64*1024*1024;
+WSTREAM: con 1024;
 
 PathSeg: adt {
 	pick {
@@ -226,16 +236,18 @@ loadjpg(): string
 			return sys->sprint("cannot load bufio: %r");
 	}
 	if(readjpgmod == nil){
-		readjpgmod = load RImagefile RImagefile->READJPGPATH;
-		if(readjpgmod == nil)
+		m := load RImagefile RImagefile->READJPGPATH;
+		if(m == nil)
 			return sys->sprint("cannot load readjpg: %r");
-		readjpgmod->init(bufio);
+		m->init(bufio);
+		readjpgmod = m;
 	}
 	if(imageremap == nil){
-		imageremap = load Imageremap Imageremap->PATH;
-		if(imageremap == nil)
+		m := load Imageremap Imageremap->PATH;
+		if(m == nil)
 			return sys->sprint("cannot load imageremap: %r");
-		imageremap->init(display);
+		m->init(display);
+		imageremap = m;
 	}
 	return nil;
 }
@@ -562,12 +574,13 @@ nameddest(doc: ref PdfDoc, name: string): ref PdfObj
 	names := resolve(doc, dictget(root.dval, "Names"));
 	if(names == nil || names.kind != Odict)
 		return nil;
-	return nametree(doc, resolve(doc, dictget(names.dval, "Dests")), name, 0);
+	# a tree has no more nodes than the file has objects
+	return nametree(doc, resolve(doc, dictget(names.dval, "Dests")), name, 0, array[1] of { * => doc.nobjs });
 }
 
-nametree(doc: ref PdfDoc, node: ref PdfObj, name: string, depth: int): ref PdfObj
+nametree(doc: ref PdfDoc, node: ref PdfObj, name: string, depth: int, left: array of int): ref PdfObj
 {
-	if(node == nil || node.kind != Odict || depth > 32)
+	if(node == nil || node.kind != Odict || depth > 32 || left[0]-- <= 0)
 		return nil;
 	if((lim := resolve(doc, dictget(node.dval, "Limits"))) != nil && lim.kind == Oarray &&
 	   lim.aval != nil && tl lim.aval != nil){
@@ -584,7 +597,7 @@ nametree(doc: ref PdfDoc, node: ref PdfObj, name: string, depth: int): ref PdfOb
 		}
 	if((kids := resolve(doc, dictget(node.dval, "Kids"))) != nil && kids.kind == Oarray)
 		for(kl := kids.aval; kl != nil; kl = tl kl)
-			if((r := nametree(doc, resolve(doc, hd kl), name, depth + 1)) != nil)
+			if((r := nametree(doc, resolve(doc, hd kl), name, depth + 1, left)) != nil)
 				return r;
 	return nil;
 }
@@ -798,7 +811,9 @@ pageindex(doc: ref PdfDoc): array of ref PdfObj
 	pages := dictget(root.dval, "Pages");
 	l: list of ref PdfObj;
 	n := 0;
-	(l, n) = pageleaves(doc, pages, l, n, 0);
+	# a tree names no more nodes than the file has objects, but for a
+	# writer that names a page twice
+	(l, n) = pageleaves(doc, pages, l, n, nil, array[1] of { * => 4*doc.nobjs });
 	a := array[n] of ref PdfObj;
 	for(; l != nil; l = tl l)
 		a[--n] = hd l;
@@ -807,10 +822,21 @@ pageindex(doc: ref PdfDoc): array of ref PdfObj
 
 # the leaves under the node r names (a reference, or the node itself);
 # a page is kept as its reference, a few bytes rather than its dictionary
-pageleaves(doc: ref PdfDoc, r: ref PdfObj, l: list of ref PdfObj, n, depth: int): (list of ref PdfObj, int)
+# (above: the nodes it is under, by object number, none of which is its
+# child; left: how many more may be looked at)
+pageleaves(doc: ref PdfDoc, r: ref PdfObj, l: list of ref PdfObj, n: int, above: list of int, left: array of int): (list of ref PdfObj, int)
 {
+	if(r == nil || left[0]-- <= 0 || len above > MAXPAGEDEPTH)
+		return (l, n);
+	num := -1;
+	if(r.kind == Oref){
+		num = r.ival;
+		for(a := above; a != nil; a = tl a)
+			if(hd a == num)
+				return (l, n);
+	}
 	node := resolve(doc, r);
-	if(node == nil || depth > MAXPAGEDEPTH)
+	if(node == nil)
 		return (l, n);
 	typ := "";
 	if((t := dictget(node.dval, "Type")) != nil && t.kind == Oname)
@@ -823,7 +849,7 @@ pageleaves(doc: ref PdfDoc, r: ref PdfObj, l: list of ref PdfObj, n, depth: int)
 			kids = resolve(doc, kids);
 		if(kids != nil && kids.kind == Oarray)
 			for(k := kids.aval; k != nil; k = tl k)
-				(l, n) = pageleaves(doc, hd k, l, n, depth + 1);
+				(l, n) = pageleaves(doc, hd k, l, n, num :: above, left);
 	}
 	return (l, n);
 }
@@ -1050,7 +1076,9 @@ newgstate(): ref GState
 		nil,              # clipmask (no clip)
 		nil,              # smask (no soft mask)
 		Rect((-NOCLIP, -NOCLIP), (NOCLIP, NOCLIP)),
-		nil               # textclip
+		nil,              # textclip
+		nil,              # within
+		array[1] of { * => MAXWORK }
 	);
 }
 
@@ -1085,8 +1113,31 @@ copygstate(gs: ref GState): ref GState
 		gs.clipmask,     # shared ref — copy-on-write at W/W*
 		gs.smask,        # shared ref from ExtGState
 		gs.cliprect,
-		gs.textclip
+		gs.textclip,
+		gs.within,
+		gs.work          # one count for the page
 	);
+}
+
+# whether the page may still have n more work done for it
+allowed(gs: ref GState, n: int): int
+{
+	if(n < 0 || n > gs.work[0]){
+		gs.work[0] = 0;
+		return 0;
+	}
+	gs.work[0] -= n;
+	return 1;
+}
+
+# whether o refers to a form or mask being drawn
+drawing(gs: ref GState, o: ref PdfObj): int
+{
+	if(o != nil && o.kind == Oref)
+		for(l := gs.within; l != nil; l = tl l)
+			if(hd l == o.ival)
+				return 1;
+	return 0;
 }
 
 # ---- Content stream interpreter ----
@@ -1101,6 +1152,8 @@ execcontentstream(doc: ref PdfDoc, img: ref Image, data: array of byte,
 	gsstack: list of ref GState;
 	curfont: ref FontMapEntry;
 	tjarraypos := -1;	# start pos of raw TJ array for outline font path
+	if(depth >= 2 && !allowed(gs, WSTREAM + len data))
+		return;
 	while(pos < len data){
 		pos = skipws(data, pos);
 		if(pos >= len data)
@@ -1560,7 +1613,7 @@ execcontentstream(doc: ref PdfDoc, img: ref Image, data: array of byte,
 							xobjs = resolve(doc, xobjs);
 						if(xobjs != nil){
 							xoref := dictget(xobjs.dval, xoname);
-							if(xoref != nil){
+							if(xoref != nil && !drawing(gs, xoref)){
 								xobj := resolve(doc, xoref);
 								if(xobj != nil){
 									subtype := dictget(xobj.dval, "Subtype");
@@ -1571,8 +1624,13 @@ execcontentstream(doc: ref PdfDoc, img: ref Image, data: array of byte,
 										stname = subtype.sval;
 									if(stname == "Image")
 										renderimgxobj(doc, img, gs, xobj);
-									else if(stname == "Form")
+									else if(stname == "Form"){
+										within := gs.within;
+										if(xoref.kind == Oref)
+											gs.within = xoref.ival :: within;
 										renderformxobj(doc, img, gs, xobj, resources, fontmap, depth);
+										gs.within = within;
+									}
 								}
 							}
 						}
@@ -2500,6 +2558,11 @@ nameof(doc: ref PdfDoc, o: ref PdfObj): string
 	return o.sval;
 }
 
+istrue(o: ref PdfObj): int
+{
+	return o != nil && o.kind == Obool && o.ival;
+}
+
 numof(o: ref PdfObj): int
 {
 	if(o == nil)
@@ -3327,15 +3390,19 @@ applyextgstate(doc: ref PdfDoc, gs: ref GState, gsname: string,
 	if(smobj.kind != Odict || display == nil)
 		return;
 
-	maskform := dictget(smobj.dval, "G");
-	if(maskform == nil)
+	maskref := dictget(smobj.dval, "G");
+	if(maskref == nil || drawing(gs, maskref))
 		return;
-	maskform = resolve(doc, maskform);
+	maskform := resolve(doc, maskref);
 	if(maskform == nil)
 		return;
 
 	# Render mask form to GREY8 image
+	within := gs.within;
+	if(maskref.kind == Oref)
+		gs.within = maskref.ival :: within;
 	gs.smask = rendersmaskform(doc, img, gs, maskform, resources, fontmap);
+	gs.within = within;
 }
 
 # Render an SMask form to a GREY8 luminosity mask
@@ -3393,7 +3460,7 @@ rendersmaskform(doc: ref PdfDoc, pageimg: ref Image, gs: ref GState,
 
 	bw := px1 - px0; bh := py1 - py0;
 	if(bw <= 0 || bh <= 0) return nil;
-	if(bw * bh > 4096 * 4096) return nil;
+	if(bw * bh > 4096 * 4096 || !allowed(gs, bw*bh/8)) return nil;
 
 	# Create RGB24 offscreen for mask form rendering
 	bboxr := Rect(Point(px0, py0), Point(px1, py1));
@@ -3403,6 +3470,8 @@ rendersmaskform(doc: ref PdfDoc, pageimg: ref Image, gs: ref GState,
 	# Set up graphics state for mask form
 	maskgs := newgstate();
 	maskgs.ctm[0:] = maskctm;
+	maskgs.within = gs.within;
+	maskgs.work = gs.work;
 
 	# Get mask form's resources
 	formres := dictget(maskform.dval, "Resources");
@@ -3684,6 +3753,14 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 	else if(csname == "DeviceCMYK")
 		ncomp = 4;
 	if(ncomp <= 0) ncomp = 3;
+	# a stencil: a bit a pixel, where to put the fill colour
+	stencil := istrue(resolve(doc, dictget(xobj.dval, "ImageMask")));
+	if(stencil){
+		ncomp = 1;
+		bpc = 1;
+	}
+	if(ncomp > 32 || bpc > 16)
+		return;
 
 	# Compute destination rect (clipped to page) BEFORE decompressing
 	(fdx0, fdy0) := xformpt(0.0, 0.0, gs.ctm);
@@ -3712,6 +3789,8 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 	bytespp := (bpc + 7) / 8;  # bytes per component: ceil(bpc/8)
 	if(bytespp < 1) bytespp = 1;
 	rawbytes := big w * big h * big ncomp * big bytespp;
+	if(csname == "Indexed")
+		rawbytes *= big 3;	# drawn as RGB
 	if(rawbytes > big (128 * 1024 * 1024))
 		return;
 
@@ -3727,7 +3806,7 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 			smaskh = dictgetintres(doc, smaskobj.dval, "Height");
 			if(smaskw > 0 && smaskh > 0){
 				(mdata, nil) := decompressstream(smaskobj);
-				if(mdata != nil && len mdata >= smaskw * smaskh)
+				if(mdata != nil && big len mdata >= big smaskw * big smaskh)
 					smaskdata = mdata;
 			}
 			# SMask successfully extracted
@@ -3786,6 +3865,26 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 		return;
 	}
 
+	if(stencil){
+		# a 0 is painted, or a 1 if Decode is [1 0]
+		on := 0;
+		d := resolve(doc, dictget(xobj.dval, "Decode"));
+		if(d != nil && d.kind == Oarray && d.aval != nil && numof(hd d.aval) == 1)
+			on = 1;
+		bits := samples(sdata, w, h, 1, 0);
+		mask := array[w*h] of { * => byte 0 };
+		for(i := 0; i < len bits; i++)
+			if(int bits[i] == on)
+				mask[i] = byte 255;
+		(r, g, b) := gs.fillcolor;
+		blitpixels(img, array[] of {byte r, byte g, byte b}, 1, 1, 3,
+			fdx0, fdy0, fdw, fdh,
+			cdx0, cdy0, cdx1, cdy1,
+			mask, w, h, gs.alpha,
+			gs.clipmask);
+		return;
+	}
+
 	# For Indexed, decode to RGB first
 	if(csname == "Indexed" && csobj != nil && csobj.kind == Oarray){
 		rgb := decodeindexed(doc, csobj, sdata, w, h, bpc);
@@ -3799,6 +3898,7 @@ renderimgxobj(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 	}
 
 	# Direct blit from raw pixel data
+	sdata = samples(sdata, w*ncomp, h, bpc, 1);
 	blitpixels(img, sdata, w, h, ncomp,
 		fdx0, fdy0, fdw, fdh,
 		cdx0, cdy0, cdx1, cdy1,
@@ -3886,7 +3986,9 @@ blitpixels(pageimg: ref Image,
 			si := (sy * srcw + sx) * ncomp;
 
 			# Get source RGB
-			sr, sg, sb: int;
+			sr := 0;	# black, past the end of the data
+			sg := 0;
+			sb := 0;
 			if(ncomp == 3){
 				if(si + 2 < len sdata){
 					sr = int sdata[si];
@@ -3976,6 +4078,41 @@ blitpixels(pageimg: ref Image,
 	}
 }
 
+# An image's samples, n to a row, a byte each: of 1, 2 or 4 bits they
+# are packed, each row from a byte of its own; of 16, the first byte is
+# kept.  If scale, a sample's largest value is 255.
+samples(data: array of byte, n, h, bpc: int, scale: int): array of byte
+{
+	case bpc {
+	1 or 2 or 4 or 16 =>
+		;
+	* =>
+		return data;
+	}
+	stride := (n*bpc + 7) / 8;
+	if(len data < stride*h)
+		h = len data / stride;	# what there is of it, in whole rows
+	out := array[n*h] of byte;
+	o := 0;
+	max := (1<<bpc) - 1;
+	mul := 1;
+	if(scale)
+		mul = 255 / max;
+	for(y := 0; y < h; y++){
+		row := y*stride;
+		if(bpc == 16){
+			for(x := 0; x < n; x++)
+				out[o++] = data[row + 2*x];
+			continue;
+		}
+		for(x := 0; x < n; x++){
+			bit := x*bpc;
+			out[o++] = byte (((int data[row + (bit>>3)] >> (8 - bpc - (bit&7))) & max) * mul);
+		}
+	}
+	return out;
+}
+
 # Decode an Indexed color space image to RGB24
 decodeindexed(doc: ref PdfDoc, csobj: ref PdfObj, sdata: array of byte,
 	w, h, bpc: int): array of byte
@@ -4005,7 +4142,7 @@ decodeindexed(doc: ref PdfDoc, csobj: ref PdfObj, sdata: array of byte,
 	}
 
 	hival := 255;
-	if(hivalobj != nil && hivalobj.kind == Oint)
+	if(hivalobj != nil && hivalobj.kind == Oint && hivalobj.ival >= 0 && hivalobj.ival < 255)
 		hival = hivalobj.ival;
 
 	# Get lookup table
@@ -4025,35 +4162,12 @@ decodeindexed(doc: ref PdfDoc, csobj: ref PdfObj, sdata: array of byte,
 		return nil;
 
 	npix := w * h;
+	sdata = samples(sdata, w, h, bpc, 0);
 	rgb := array[npix * 3] of byte;
 	for(i := 0; i < npix; i++){
-		# Extract index based on bits per component
 		idx := 0;
-		if(bpc == 8){
-			if(i < len sdata)
-				idx = int sdata[i];
-		} else if(bpc == 4){
-			bi := i / 2;
-			if(bi < len sdata){
-				if(i % 2 == 0)
-					idx = (int sdata[bi] >> 4) & 16rF;
-				else
-					idx = int sdata[bi] & 16rF;
-			}
-		} else if(bpc == 2){
-			bi := i / 4;
-			shift := (3 - (i % 4)) * 2;
-			if(bi < len sdata)
-				idx = (int sdata[bi] >> shift) & 16r3;
-		} else if(bpc == 1){
-			bi := i / 8;
-			shift := 7 - (i % 8);
-			if(bi < len sdata)
-				idx = (int sdata[bi] >> shift) & 1;
-		} else {
-			if(i < len sdata)
-				idx = int sdata[i];
-		}
+		if(i < len sdata)
+			idx = int sdata[i];
 		if(idx > hival) idx = hival;
 		li := idx * basencomp;
 		if(basencomp == 3 && li + 2 < len lookup){
@@ -4198,7 +4312,7 @@ renderformwithsmask(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 	if(py1 > img.r.max.y) py1 = img.r.max.y;
 
 	bw := px1 - px0; bh := py1 - py0;
-	if(bw <= 0 || bh <= 0 || bw * bh > 4096 * 4096){
+	if(bw <= 0 || bh <= 0 || bw * bh > 4096 * 4096 || !allowed(gs, bw*bh/8)){
 		execcontentstream(doc, img, csdata, gs, formres, fontmap, depth + 1);
 		return;
 	}
@@ -4276,7 +4390,7 @@ renderformtransparent(doc: ref PdfDoc, img: ref Image, gs: ref GState,
 	}
 
 	# Limit offscreen size to prevent excessive memory use
-	if(bw * bh > 4096 * 4096){
+	if(bw * bh > 4096 * 4096 || !allowed(gs, bw*bh/8)){
 		execcontentstream(doc, img, csdata, gs, formres, fontmap, depth + 1);
 		return;
 	}
@@ -4894,7 +5008,8 @@ parsestreamdata(data: array of byte, pos: int,
 		if(slen < 0)
 			return (nil, pos, "cannot determine stream length");
 	}
-	if(pos + slen > len data) slen = len data - pos;
+	if(slen > len data - pos)
+		slen = len data - pos;
 
 	# a slice of the file's data, not a copy: the data is kept anyway
 	# (decryption and every filter make new arrays)
@@ -6530,13 +6645,15 @@ fontof(e: ref FontMapEntry): ref PdfFont
 # W array format: [cid_start [w1 w2 ...]] or [cid_start cid_end w]
 parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 {
-	# the largest CID named: c [w ...] or c1 c2 w
+	# a CID is two bytes; the largest named: c [w ...] or c1 c2 w
 	maxgid := 0;
 	for(wl := wlist; wl != nil; wl = tl wl){
 		o := hd wl;
-		if(o.kind != Oint || tl wl == nil)
+		if(o == nil || o.kind != Oint || tl wl == nil)
 			continue;
 		n := hd tl wl;
+		if(n == nil)
+			continue;
 		last := o.ival;
 		if(n.kind == Oarray)
 			last += lenlistobj(n.aval);
@@ -6549,9 +6666,9 @@ parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 			maxgid = last;
 		wl = tl wl;
 	}
+	if(maxgid > 65535)
+		maxgid = 65535;
 	maxgid++;
-	if(maxgid > 65536)
-		maxgid = 65536;
 
 	widths := array[maxgid] of { * => -1 };
 
@@ -6560,12 +6677,14 @@ parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 	while(wl != nil){
 		o := hd wl;
 		wl = tl wl;
-		if(o.kind != Oint)
+		if(o == nil || o.kind != Oint)
 			continue;
 		cid_start := o.ival;
 
 		if(wl == nil) break;
 		next := hd wl;
+		if(next == nil)
+			continue;
 
 		if(next.kind == Oarray){
 			# [cid_start [w1 w2 w3 ...]]
@@ -6574,10 +6693,8 @@ parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 			for(al := next.aval; al != nil; al = tl al){
 				wo := hd al;
 				w := dw;
-				if(wo.kind == Oint)
-					w = wo.ival;
-				else if(wo.kind == Oreal)
-					w = int wo.rval;
+				if(wo != nil && (wo.kind == Oint || wo.kind == Oreal))
+					w = numof(wo);
 				if(ci >= 0 && ci < maxgid)
 					widths[ci] = w;
 				ci++;
@@ -6590,14 +6707,14 @@ parsepdfwidths(wlist: list of ref PdfObj, dw: int): array of int
 			wo := hd wl;
 			wl = tl wl;
 			w := dw;
-			if(wo.kind == Oint)
-				w = wo.ival;
-			else if(wo.kind == Oreal)
-				w = int wo.rval;
-			for(ci := cid_start; ci <= cid_end; ci++){
-				if(ci >= 0 && ci < maxgid)
-					widths[ci] = w;
-			}
+			if(wo != nil && (wo.kind == Oint || wo.kind == Oreal))
+				w = numof(wo);
+			if(cid_start < 0)
+				cid_start = 0;
+			if(cid_end >= maxgid)
+				cid_end = maxgid - 1;
+			for(ci := cid_start; ci <= cid_end; ci++)
+				widths[ci] = w;
 		}
 	}
 

@@ -23,19 +23,13 @@ Status as of 2026-06-01. Package: `io.infernode`. Owner decisions are marked
 
 ## Blockers — must resolve before first upload
 
-- [x] **Restricted SMS permissions — RESOLVED.** `SEND_SMS`/`RECEIVE_SMS`/
-      `READ_SMS` are barred by Play policy for non-default-SMS apps. Stripped
-      from the **release** build (the Play artifact) via the manifest overlay
-      `app/src/release/AndroidManifest.xml` (`tools:node="remove"` on the three
-      permissions and `InfernodeSmsReceiver`). The **debug/dev build keeps SMS**,
-      so the feature stays available for development and sideload. Verified in
-      the merged release manifest. `CALL_PHONE` is unrestricted and kept.
+- [x] **SMS ships again (Dec 2026)**, gated on InferNode being the digital
+      assistant app; needs the SMS and Call Log declaration (Default Assistant
+      handler). See `listing.md`.
 - [x] **`io.infernode` confirmed as the permanent package name.**
-- [x] **Unused FOREGROUND_SERVICE_DATA_SYNC removed from release.** `InfernodeService`
-      is Phase-1c scaffolding never started by the shipping app; declaring the
-      permission triggered a Play demo-video requirement we can't honestly meet.
-      Stripped from the release build (kept in debug) via `app/src/release/AndroidManifest.xml`.
-      Bundle is now versionCode 3.
+- [x] **FOREGROUND_SERVICE_DATA_SYNC stays out of release.** InfernodeService
+      ships (specialUse, location, camera) and needs the foreground service
+      declarations and a demo video. See `listing.md`.
 - [ ] **YOU: generate the upload keystore** (see `keystore.properties.example`)
       and create `android-app/keystore.properties`.
 - [ ] **YOU: Play Console account confirmed**, $25 registration done.

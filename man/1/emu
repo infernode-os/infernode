@@ -28,6 +28,7 @@ emu \- Inferno emulator (hosted Inferno)
 ]
 .RB [ \-L ]
 .RB [ \-D ]
+.RB [ \-E ]
 [
 .RB \-S
 ]
@@ -166,6 +167,17 @@ The default value is
 on most systems, but
 .BR \einferno
 on Windows.
+.TP
+.B \-E
+Print each fault of a program (a dereference of nil, an index out of
+range, a zero divide and their kin) as it is raised, with the program's stack as
+.IR prog (3)'s
+.B stack
+file has it, whether or not a handler catches it.
+A handler for
+.B """*""
+hides where a fault was; this shows it.
+Each place is told three times.
 .TP
 .B \-L
 Link modules strictly: a module is linked to another only if the type digests

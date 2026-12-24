@@ -67,6 +67,7 @@ sess := "";
 actid := 0;
 toolmount := "/tool";		# /tool for activity 0, /tool.N for child N
 convcount := 0;				# conversation message count (index for streaming updates)
+owed := 0;		# a task's report, while agents it sent work to are busy
 userinteracted := 0;		# set once the human sends a message to this activity
 currentpathsraw := "";		# last-seen /tool/paths content (for diffing)
 
@@ -89,6 +90,8 @@ TASKEVENT: con "[task-event] ";
 # A message arrived (msgwatch, with its triage policy): a turn for the agent,
 # shown to the user as a short notice, never as the user's own words.
 MSGEVENT: con "[message-event] ";
+# An agent this one sent work to has answered (treewatch): "<id>".
+AGENTEVENT: con "[agent-event] ";
 TASKEVENT_MAX: con 7600;	# the whole event: one 9P write (msize 8K) is one message
 TASKEVENT_FILEMAX: con 3500;	# bytes of the task's files carried in the event
 
@@ -551,6 +554,32 @@ inputreader()
 }
 
 # The next input: one that came during a turn first, in order.
+isevent(m: string): int
+{
+	return agentlib->hasprefix(m, TASKEVENT) || agentlib->hasprefix(m, MSGEVENT) ||
+		agentlib->hasprefix(m, AGENTEVENT);
+}
+
+# Whether an agent this one sent work to has still to answer, or has and
+# this one has not been told: the states "busy", "late" and "answered" in
+# tools9p's list.  Its own work is not done until then.
+agentsbusy(): int
+{
+	return agentstate("") != "";
+}
+
+# The state of agent id, if it is one of those two; with no id, of any.
+agentstate(id: string): string
+{
+	(nil, l) := sys->tokenize(agentlib->readfile(toolmount + "/agents/ctl"), "\n");
+	for(; l != nil; l = tl l) {
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n >= 2 && (id == "" || hd f == id) && (hd tl f == "busy" || hd tl f == "late" || hd tl f == "answered"))
+			return hd tl f;
+	}
+	return "";
+}
+
 nextinput(): (string, int)
 {
 	if(queued != nil) {
@@ -591,7 +620,7 @@ turninput(m: string)
 		answer("Deny");
 		return;
 	}
-	event := agentlib->hasprefix(m, TASKEVENT) || agentlib->hasprefix(m, MSGEVENT);
+	event := isevent(m);
 	# Delivered task/message events are subsequent turns, never answers to a
 	# permission dialogue. Only the user's own input can resolve the tile.
 	if(awaiting && !event) {
@@ -601,7 +630,7 @@ turninput(m: string)
 	if(event) {
 		nev := 0;
 		for(q := queued; q != nil; q = tl q)
-			if(agentlib->hasprefix((hd q).text, TASKEVENT) || agentlib->hasprefix((hd q).text, MSGEVENT))
+			if(isevent((hd q).text))
 				nev++;
 		if(nev >= MAXQUEUEDEVENTS) {
 			droppedevents++;
@@ -868,17 +897,6 @@ extractpaths(lines: list of string): list of string
 	return rev;
 }
 
-# Permission of a path in "path perm" lines ("" when absent).
-lookuppathperm(lines: list of string, path: string): string
-{
-	for(; lines != nil; lines = tl lines) {
-		(p, perm) := splitpathperm(hd lines);
-		if(p == path)
-			return perm;
-	}
-	return "";
-}
-
 # Reflect /tool/paths into the context zone.  Diffs against the last-seen
 # content and pushes resource events so the namespace view updates
 # immediately; the folders granted for writing are noted (recordgrants).
@@ -999,11 +1017,14 @@ handleslash(cmd: string): int
 		}
 	"voice" =>
 		if(cmdarg == "" || cmdarg == "on") {
-			autospeak = 1;
-			ack = "voice: auto-speak enabled";
+			writefile("/mnt/speech/ctl", "answer aloud");
+			ack = "voice: every answer said aloud";
 		} else if(cmdarg == "off") {
-			autospeak = 0;
-			ack = "voice: auto-speak disabled";
+			writefile("/mnt/speech/ctl", "answer silent");
+			ack = "voice: answers not said";
+		} else if(cmdarg == "voice") {
+			writefile("/mnt/speech/ctl", "answer voice");
+			ack = "voice: answers said to what is spoken";
 		} else {
 			# Set voice name
 			writefile("/mnt/speech/ctl", "voice " + cmdarg);
@@ -1519,7 +1540,11 @@ startharness()
 	spawn runsrv(srv, args);
 	timeout := chan[1] of int;
 	pidc := chan of int;
-	spawn timer(pidc, timeout, 20000);
+	# A phone under its boot's load took more than the 20 s this once
+	# allowed (a Galaxy A55: veltrosrv said "serving" after the bridge
+	# had given up), and with no bridge every message typed or spoken
+	# into the chat went nowhere, with nothing said.
+	spawn timer(pidc, timeout, 120000);
 	tpid := <-pidc;
 	alt {
 	<-srvdone =>
@@ -1659,6 +1684,7 @@ textfollow(offset: big, done: chan of int)
 						endmessage(role, title, body, idx);
 						(role, title) = splitheader(held[3:len held - 1]);
 						body = "";
+						spokento = 0;
 						idx = beginmessage(role, title);
 						changed = 0;
 					} else {
@@ -1681,6 +1707,8 @@ textfollow(offset: big, done: chan of int)
 		}
 		if(changed && idx >= 0)
 			updateliveconvmsg(idx, trimnl(body));
+		if(changed && role == "veltro")
+			speakstream(body);
 	}
 	if(held != "")
 		body += held;
@@ -1770,6 +1798,144 @@ stepone(): int
 	return 1;
 }
 
+# An answer said through speech(4), not waited for.  What is said is
+# the answer as a person would read it out: no code blocks, no marks of
+# emphasis or headings, and not more than a short paragraph's worth (a
+# long answer is on the screen; the voice gives its beginning).
+Speakmax: con 600;
+Speakfirst: con 24;	# a sentence is at least this long, so "Dr. Patel" is not said in two
+
+# Whether this turn's answer is said: speech(4)'s answer setting (the
+# Speech panel's) -- aloud, every one; silent, none; voice, the answer
+# to what was spoken (its count of what it has heard has gone up since
+# the turn before: the message came by the microphone or the wake word).
+speakturn := 0;
+heardbefore := 0;
+
+turnspoken()
+{
+	speakturn = 0;
+	fd := sys->open("/mnt/speech/ctl", Sys->OREAD);
+	if(fd == nil)
+		return;
+	b := array[2048] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return;
+	mode := "voice";
+	heard := 0;
+	(nil, lines) := sys->tokenize(string b[0:n], "\n");
+	for(; lines != nil; lines = tl lines) {
+		(k, f) := sys->tokenize(hd lines, " ");
+		if(k != 2)
+			continue;
+		if(hd f == "answer")
+			mode = hd tl f;
+		else if(hd f == "heard")
+			heard = int hd tl f;
+	}
+	spoken := heard > heardbefore;
+	heardbefore = heard;
+	speakturn = mode == "aloud" || mode == "voice" && spoken;
+}
+
+# An answer said as it is written: each sentence that is whole is given
+# to speech(4) when it is, so the answer begins to be heard at the end
+# of its first sentence and not of its last (speech(4) says what is
+# written to say while it speaks as one flow).  On a Galaxy A55 the
+# whole of a short answer was waited for, 8 to 9.5 s after the
+# question's words (2026-12-12).  An answer with a code block in it is
+# left to its end, where speakable drops the block.
+spokento := 0;		# how much of the message being received has been given to speech
+
+speakstream(body: string)
+{
+	if(!autospeak || !speakturn || spokento >= Speakmax)
+		return;
+	for(i := 0; i + 2 < len body; i++)
+		if(body[i] == '`' && body[i+1] == '`' && body[i+2] == '`')
+			return;
+	# the last sentence's end so far, a few words on from what is said
+	end := -1;
+	for(i = len body - 2; i >= spokento + Speakfirst; i--) {
+		c := body[i];
+		if((c == '.' || c == '!' || c == '?') && (body[i+1] == ' ' || body[i+1] == '\n')) {
+			end = i;
+			break;
+		}
+	}
+	if(end < 0)
+		return;
+	piece := body[spokento:end + 1];
+	spokento = end + 1;
+	speaktext(piece);
+}
+
+speaktext(text: string)
+{
+	t := speakable(text);
+	if(t == "")
+		return;
+	fd := sys->open("/mnt/speech/say", Sys->OWRITE);
+	if(fd == nil) {
+		log(sys->sprint("speak: /mnt/speech/say: %r"));
+		return;
+	}
+	b := array of byte t;
+	if(sys->write(fd, b, len b) < 0)
+		log(sys->sprint("speak: %r"));
+}
+
+speakable(text: string): string
+{
+	out := "";
+	incode := 0;
+	(nil, lines) := sys->tokenize(text, "\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		# a fence is a fence after spaces too: what is left of an answer
+		# whose beginning was said as it came (speakstream) begins with
+		# the space after that sentence, and its block's first fence was
+		# missed, the code said and the words after it left out
+		# (tests/host/lucibridge_speak_test.sh)
+		f := 0;
+		while(f < len l && (l[f] == ' ' || l[f] == '\t'))
+			f++;
+		if(len l >= f + 3 && l[f:f+3] == "```") {
+			incode = !incode;
+			continue;
+		}
+		if(incode)
+			continue;
+		w := "";
+		for(i := 0; i < len l; i++) {
+			c := l[i];
+			if(c == '*' || c == '`' || c == '#' || c == '_' || c == '|' || c == '>')
+				continue;
+			w[len w] = c;
+		}
+		w = agentlib->strip(w);
+		if(w == "")
+			continue;
+		if(out != "")
+			out += " ";
+		out += w;
+		if(len out >= Speakmax)
+			break;
+	}
+	if(len out > Speakmax) {
+		# to the end of a sentence, if one ends in reach
+		cut := Speakmax;
+		for(i := Speakmax - 1; i > Speakmax / 2; i--)
+			if(out[i] == '.' || out[i] == '?' || out[i] == '!') {
+				cut = i + 1;
+				break;
+			}
+		out = out[0:cut];
+	}
+	return out;
+}
+
 endmessage(role, title, body: string, idx: int)
 {
 	body = trimnl(body);
@@ -1777,6 +1943,17 @@ endmessage(role, title, body: string, idx: int)
 	"veltro" =>
 		if(idx >= 0)
 			updateliveconvmsg(idx, body);
+		# auto-speak (-s, /voice on|off): the answer said as well as
+		# shown.  It was set and never used since the session moved to
+		# veltrosrv: Veltro could not be heard at all.
+		# What was said as it came (speakstream) is not said again.
+		if(autospeak && speakturn && body != "") {
+			if(spokento == 0)
+				spawn speaktext(body);
+			else if(spokento < len body && spokento < Speakmax)
+				spawn speaktext(body[spokento:]);
+		}
+		spokento = 0;
 	"note" =>
 		# A titled note is a tile only under a title the harness gives
 		# one.  The text is the session's, the model's words among it: a
@@ -1804,17 +1981,21 @@ logfollow(offset: big, done: chan of int)
 		return;
 	}
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	partial := "";
 	ctxpath := sys->sprint("/mnt/ui/activity/%d/context/ctl", actid);
 	curtool := "";
 	curpath := "";
 	s1chunks := -1;		# step 1's stream's chunks, once it is done
 	for(;;) {
-		n := sys->pread(fd, buf, len buf, offset);
+		n := sys->pread(fd, buf[part:], len buf - part, offset);
 		if(n <= 0)
 			break;
 		offset += big n;
-		partial += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		partial += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		for(;;) {
 			(line, rest) := str->splitl(partial, "\n");
 			if(rest == "")
@@ -1945,9 +2126,11 @@ approver(done: chan of int)
 		(tool, what) := str->splitl(rest, " ");
 		if(tool == "task")
 			what += promotepreview(what);
+		dialoguel <-= 1;
 		awaiting = 1;	# before the tile: a quick answer is the tile's
 		didx := writedialogue("Permission required", tool + ":" + what, "", "Allow,Deny");
 		response := readuserinput();
+		<-dialoguel;
 		answer := approvalanswer(response);
 		writefile(sess + "/approve", answer + " " + callid);
 		if(didx >= 0) {
@@ -1958,6 +2141,170 @@ approver(done: chan of int)
 		}
 	}
 	done <-= 1;
+}
+
+# One dialogue asks at a time: an answer is the tile's that is shown, and
+# the turn's approver and the tree's would each take the other's.
+dialoguel: chan of int;
+treepids: list of int;	# the tree's watcher and its reader: killed with the bridge
+
+# Calls waiting for approval in the agents below this one, anywhere in its
+# tree.  Their tools9p tells the root's of each ("agent <id> <session>
+# blocked #s<spec>", on its event file), and the answer goes back through
+# the agent's operator view, posted in #s: this name space has it, no
+# agent's has, so no agent answers for another.  One asker for each
+# session waiting; an event for one that is being asked says there is
+# more for it to read.
+treewatch()
+{
+	treepids = sys->pctl(0, nil) :: treepids;
+	fd := sys->open(toolmount + "/event", Sys->OREAD);
+	if(fd == nil) {
+		log(sys->sprint("no %s/event: the agents' calls will not be asked about: %r", toolmount));
+		return;
+	}
+	evc := chan of string;
+	spawn treeevents(fd, evc);
+	donec := chan of string;
+	active, again: list of string;
+	for(;;) alt {
+	w := <-evc =>
+		if(w == nil)
+			return;
+		(n, f) := sys->tokenize(w, " ");
+		if(n == 5 && hd f == "agent" && hd tl tl tl f == "answered" && digits(hd tl f)) {
+			inputc <-= AGENTEVENT + hd tl f;
+			continue;
+		}
+		if(n != 5 || hd f != "agent" || hd tl tl tl f != "blocked")
+			continue;
+		id := hd tl f;
+		sid := hd tl tl f;
+		spec := hd tl tl tl tl f;
+		if(!agentspecok(spec, id) || !digits(sid))
+			continue;
+		k := spec + " " + sid;
+		if(strcontains(active, k)) {
+			if(!strcontains(again, k))
+				again = k :: again;
+			continue;
+		}
+		active = k :: active;
+		spawn treeask(id, spec, sid, k, donec);
+	k := <-donec =>
+		if(strcontains(again, k)) {
+			again = strremove(again, k);
+			(nil, f) := sys->tokenize(k, " ");
+			sp := hd f;
+			spawn treeask(lastfield(sp, '.'), sp, hd tl f, k, donec);
+		} else
+			active = strremove(active, k);
+	}
+}
+
+treeevents(fd: ref Sys->FD, evc: chan of string)
+{
+	treepids = sys->pctl(0, nil) :: treepids;
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines)
+			evc <-= hd lines;
+	}
+	evc <-= nil;
+}
+
+# #sagent.<tree>.<id>, as tools9p names a posted agent.
+agentspecok(spec, id: string): int
+{
+	if(!agentlib->hasprefix(spec, "#sagent.") || !digits(id))
+		return 0;
+	(n, f) := sys->tokenize(spec[len "#sagent.":], ".");
+	return n == 2 && digits(hd f) && hd tl f == id;
+}
+
+digits(s: string): int
+{
+	if(s == "" || len s > 9)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+lastfield(s: string, c: int): string
+{
+	for(i := len s - 1; i >= 0; i--)
+		if(s[i] == c)
+			return s[i+1:];
+	return s;
+}
+
+strremove(l: list of string, s: string): list of string
+{
+	out: list of string;
+	for(; l != nil; l = tl l)
+		if(hd l != s)
+			out = hd l :: out;
+	return out;
+}
+
+# Ask the user about each call agent id's session sid waits with, until it
+# has none.  Its operator view is mounted in this name space alone (it was
+# forked at start), on a directory of its own.
+treeask(id, spec, sid, k: string, donec: chan of string)
+{
+	mpt := sys->sprint("/tmp/veltro/.approve.%d.%s.%s", actid, id, sid);
+	if(sys->create(mpt, Sys->OREAD, Sys->DMDIR|8r700) == nil && !agentlib->pathexists(mpt)) {
+		log(sys->sprint("agent %s: cannot make %s: %r", id, mpt));
+		donec <-= k;
+		return;
+	}
+	pfd := sys->open(spec + "/ctl", Sys->ORDWR);
+	if(pfd == nil || sys->mount(pfd, nil, mpt, Sys->MREPL, nil) < 0) {
+		log(sys->sprint("agent %s: cannot mount its operator view: %r", id));
+		sys->remove(mpt);
+		donec <-= k;
+		return;
+	}
+	pfd = nil;
+	afile := mpt + "/" + sid + "/approve";
+	for(;;) {
+		fd := sys->open(afile, Sys->OREAD);
+		if(fd == nil)
+			break;
+		req := blockread(fd);
+		fd = nil;
+		if(req == nil)
+			break;		# the agent's turn is over, or it has no call waiting
+		(callid, rest) := str->splitl(req, " ");
+		rest = str->drop(rest, " ");
+		if(headlessdeny()) {
+			log("pretool: agent " + id + ": denied by headless campaign policy: " + rest);
+			writemsg("veltro", "(agent " + id + ": denied without asking, as " + HEADLESSDENY +
+				" says to: " + rest + ")");
+			writefile(afile, "deny " + callid + " headless");
+			continue;
+		}
+		(tool, what) := str->splitl(rest, " ");
+		dialoguel <-= 1;
+		awaiting = 1;
+		didx := writedialogue("Permission required", "agent " + id + ", " + tool + ":" + what, "", "Allow,Deny");
+		response := readuserinput();
+		<-dialoguel;
+		answer := approvalanswer(response);
+		writefile(afile, answer + " " + callid);
+		if(didx >= 0) {
+			if(answer == "deny")
+				updatedialogue(didx, "", "Denied", "");
+			else
+				updatedialogue(didx, "", "Allowed", "");
+		}
+	}
+	sys->unmount(nil, mpt);
+	sys->remove(mpt);
+	donec <-= k;
 }
 
 # What "task promote N" would change, for the dialogue that asks the user:
@@ -2253,6 +2600,13 @@ filelen(path: string): big
 # Run the agent for one human turn.
 agentturn(input: string)
 {
+	turnto("input", input);
+}
+
+# A turn begun by what is written to file f of the session: input, the
+# user's words, or note, the harness's.
+turnto(f, input: string)
+{
 	# Sync convcount with actual server message count before streaming.
 	syncconvcount();
 
@@ -2272,7 +2626,7 @@ agentturn(input: string)
 	stepoff = logoff;
 	logcur = 0;
 	step1chunks = -1;
-	if(writefile(sess + "/input", input) < 0) {
+	if(writefile(sess + "/" + f, input) < 0) {
 		writemsg("veltro", sys->sprint("(the agent is unavailable: %r)"));
 		setstatus("idle");
 		return;
@@ -2307,6 +2661,10 @@ agentturn(input: string)
 		setstatus("failed: the model service could not be reached");
 	else if(actid > 0 && !userinteracted && laststop == "cancelled")
 		setstatus("stopped");	# by /stop or a close: not "complete"
+	else if(actid > 0 && !userinteracted && agentsbusy()) {
+		setstatus("working");	# agents it sent work to are
+		return;
+	}
 	else if(actid > 0 && !userinteracted)
 		setstatus("complete");
 	else
@@ -2496,7 +2854,7 @@ init(nil: ref Draw->Context, args: list of string)
 					writefile(pctl, "create id=settings type=app dis=/dis/wm/settings.dis label=Settings data=-c llm");
 					writefile(pctl, "center id=settings");
 					writemsg("veltro", "Settings is open on **LLM Service**. Check your LLM configuration, then restart.");
-				} else if(agentlib->hasprefix(choice, TASKEVENT) || agentlib->hasprefix(choice, MSGEVENT)) {
+				} else if(isevent(choice)) {
 					# A task's report or an arrived message, not the user:
 					# there is no model to give it to, and saying so to each
 					# one only filled the chat with the same line.
@@ -2591,6 +2949,9 @@ init(nil: ref Draw->Context, args: list of string)
 	inputc = chan of string;
 	answerc = chan[1] of string;
 	spawn inputreader();
+	dialoguel = chan[1] of int;
+	if(agentlib->pathexists(toolmount + "/agents"))
+		spawn treewatch();
 
 	if(taskbrief != "" || taskinstr != "") {
 		kickoff := "You have been started automatically to carry out an assigned task.";
@@ -2604,25 +2965,61 @@ init(nil: ref Draw->Context, args: list of string)
 			"concise clarifying question; otherwise make a reasonable assumption " +
 			"and proceed.";
 		agentturn(kickoff);
-		notifyparent();
+		# Done, unless it handed work on and waits to be told of it: then
+		# it reports when that is in.
+		owed = agentsbusy();
+		if(!owed)
+			notifyparent();
 	}
 
 	for(;;) {
+		if(owed && queued == nil && !agentsbusy()) {
+			owed = 0;
+			notifyparent();
+		}
+		fresh := queued == nil;
 		(human, shown) := nextinput();
+		# A dialogue an agent below asked for, between this agent's turns:
+		# the user's next words are its answer, as they are in a turn.
+		if(fresh && awaiting && (human == nil || !isevent(human))) {
+			if(human == "/stop")
+				log("human: /stop");
+			if(human == nil || human == "/stop")
+				answer("Deny");
+			else
+				answer(human);
+			if(human != nil)
+				continue;
+		}
 		if(human == nil) {
 			# The activity is closed: stop the agent and give back its
 			# model session, so nothing of it keeps running.
 			log("input closed");
 			ctl("cancel");
 			ctl("close");
+			for(; treepids != nil; treepids = tl treepids)
+				kill(hd treepids);
 			break;
 		}
 		log("human: " + human);
+		turnspoken();
 
 		# A task's report: a turn for the agent, not words from the human.
 		if(actid == 0 && agentlib->hasprefix(human, MSGEVENT)) {
 			writedialogue("New message", msgnotice(human), "", "");
 			agentturn(human);
+			continue;
+		}
+		# An agent it sent work to has answered: the harness's note, not
+		# words from the human.
+		if(agentlib->hasprefix(human, AGENTEVENT)) {
+			aid := human[len AGENTEVENT:];
+			# (read already, or sent more since: nothing to tell)
+			if(!digits(aid) || agentstate(aid) != "answered")
+				continue;
+			writefile(toolmount + "/agents/ctl", "quiet " + aid);
+			turnto("note", sys->sprint("agent %s has answered your last message to it: " +
+				"'agent wait %s' gives its answer.", aid, aid));
 			continue;
 		}
 		if(actid == 0 && agentlib->hasprefix(human, TASKEVENT)) {

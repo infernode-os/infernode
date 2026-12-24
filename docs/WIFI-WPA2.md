@@ -49,7 +49,18 @@ and `ip/wpa` asks for the one matching the network it is joining, so
 nothing has to be edited when the machine moves.
 
 To keep it across reboots, put it in `secstore` the way every other key
-in this system is kept; `factotum` reads them at logon.
+in this system is kept: `factotum` saves a key added to it there while
+secstore is unlocked, and the login screen loads them into it again.
+On a board the login then runs `wifi auto` (wifi(1)), which joins the
+strongest network in range that factotum holds a key for, unless the
+radio is joined already. Before that runs, at boot, nobody has unlocked
+anything: a board that must join with nobody logged in keeps its network
+in `/n/dos/wifi` on the card, in plain text (osinit(8);
+`os/bcm2837/README.md`, "Joining a network before anyone logs in").
+
+`wifi join` (wifi(1)), and Settings' Network panel through it, put the
+key in factotum and do what follows here: start `ip/wpa`, wait for its
+keys, and ask for an address.
 
 ## Joining
 

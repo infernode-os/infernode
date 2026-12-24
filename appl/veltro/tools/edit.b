@@ -36,6 +36,9 @@ include "json.m";
 	JValue: import json;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	checkreadonly, unescape: import toollib;
 
 ToolEdit: module {
 	init: fn(): string;
@@ -50,6 +53,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil)
 		return "cannot load Bufio";
@@ -584,38 +591,6 @@ parseone(s: string): (string, string)
 	return (s[start:i], s[i:]);
 }
 
-# Process escape sequences
-unescape(s: string): string
-{
-	result := "";
-	i := 0;
-	while(i < len s) {
-		if(s[i] == '\\' && i + 1 < len s) {
-			case s[i+1] {
-			'n' =>
-				result[len result] = '\n';
-			't' =>
-				result[len result] = '\t';
-			'r' =>
-				result[len result] = '\r';
-			'\\' =>
-				result[len result] = '\\';
-			'"' =>
-				result[len result] = '"';
-			'\'' =>
-				result[len result] = '\'';
-			* =>
-				result[len result] = s[i+1];
-			}
-			i += 2;
-		} else {
-			result[len result] = s[i];
-			i++;
-		}
-	}
-	return result;
-}
-
 # Escape string for display
 escape(s: string): string
 {
@@ -678,85 +653,4 @@ samebytes(a, b: array of byte): int
 		if(a[i] != b[i])
 			return 0;
 	return 1;
-}
-
-# Permit the private workspace or the most-specific explicit rw grant.
-checkreadonly(path: string): string
-{
-	perr := validatepath(path);
-	if(perr != nil)
-		return "error: invalid path: " + perr;
-
-	tmp := "/tmp/veltro/scratch";
-	if(len path >= len tmp && path[0:len tmp] == tmp &&
-	   (len path == len tmp || path[len tmp] == '/'))
-		return nil;
-
-	fd := sys->open("/tool/paths", Sys->OREAD);
-	if(fd == nil)
-		return "error: cannot verify writable path grants";
-	buf := array[65536] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n < 0)
-		return "error: cannot read writable path grants";
-	if(n == len buf)
-		return "error: writable path grants exceed limit";
-	raw := string buf[0:n];
-
-	bestlen := -1;
-	bestperm := "";
-	i := 0;
-	while(i < len raw) {
-		j := i;
-		while(j < len raw && raw[j] != '\n')
-			j++;
-		line := raw[i:j];
-		i = j + 1;
-		if(line == "")
-			continue;
-
-		sp := -1;
-		for(k := len line - 1; k > 0; k--)
-			if(line[k] == ' ') { sp = k; break; }
-		if(sp < 0)
-			continue;
-		bpath := line[0:sp];
-		perm := line[sp+1:];
-		if((perm == "ro" || perm == "rw") && len bpath > bestlen &&
-		   len path >= len bpath && path[0:len bpath] == bpath &&
-		   (len path == len bpath || path[len bpath] == '/')) {
-			bestlen = len bpath;
-			bestperm = perm;
-		}
-	}
-	if(bestperm == "rw")
-		return nil;
-	if(bestperm == "ro")
-		return sys->sprint("error: %s is read-only", path);
-	return sys->sprint("error: %s is not covered by an rw path grant", path);
-}
-
-# Reject path forms whose lexical spelling can escape a namespace grant.
-validatepath(path: string): string
-{
-	if(path == nil || len path == 0)
-		return "empty path";
-	if(path[0] != '/')
-		return "path must be absolute";
-	for(i := 0; i < len path; i++)
-		if(path[i] == ' ' || path[i] == '\n' || path[i] == '\r' ||
-		   path[i] == '\t' || path[i] == ',' || path[i] == '=')
-			return "path contains control delimiter";
-	start := 1;
-	for(i = 1; i <= len path; i++) {
-		if(i == len path || path[i] == '/') {
-			comp := path[start:i];
-			if(comp == "")
-				return "empty path component";
-			if(comp == "." || comp == "..")
-				return "dot path component";
-			start = i + 1;
-		}
-	}
-	return nil;
 }

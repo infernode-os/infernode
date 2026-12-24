@@ -266,8 +266,8 @@ cswap(felem a, felem b, u64int sw)
  * Montgomery ladder: compute scalar * point on Curve25519.
  * scalar and point are 32 bytes, little-endian.
  */
-void
-x25519(uchar out[32], uchar scalar[32], uchar point[32])
+static void
+x25519work(uchar out[32], uchar scalar[32], uchar point[32])
 {
 	felem x1, x2, z2, x3, z3, tmp0, tmp1;
 	uchar e[32];
@@ -327,6 +327,22 @@ x25519(uchar out[32], uchar scalar[32], uchar point[32])
 	secureZero(z3, sizeof z3);
 	secureZero(tmp0, sizeof tmp0);
 	secureZero(tmp1, sizeof tmp1);
+}
+
+/*
+ * The ladder runs in a frame of its own and the stack it used is cleared
+ * after it: fmul and fsquare leave limbs of the last products in theirs
+ * (see secureStackClear).
+ */
+enum { Xstack = 2048 };
+
+void
+x25519(uchar out[32], uchar scalar[32], uchar point[32])
+{
+	void (*volatile f)(uchar*, uchar*, uchar*) = x25519work;
+
+	f(out, scalar, point);
+	secureStackClear(Xstack);
 }
 
 static uchar basepoint[32] = {9};

@@ -15,7 +15,15 @@ A post's text decides what comes back over the socket:
   "!from bob TEXT"   a message from bob with TEXT in its place
   "!disconnect"      Socket Mode's disconnect, after which the client
                      opens a connection again
+  "!chan ID TEXT"    a message TEXT in a conversation with that id,
+                     whatever it is
+  "!flood N"         N messages, each in a conversation of its own
+                     (F00001 ...)
+  "!long N"          a message of N two-byte letters and " END"
   anything else      the message itself
+
+An app token xapp-plain is answered with a ws:// address for Socket
+Mode, a plain listener that logs "plain socket" for a connection.
 
 --log has a line a request (never a token): the method and what it was
 given; "ack ID" for each acknowledgement, "socket open" for each socket.
@@ -125,6 +133,10 @@ class H(http.server.BaseHTTPRequestHandler):
         method = self.path.rsplit("/", 1)[-1]
         tok = self.headers.get("Authorization", "")
         want = "Bearer xapp-test" if method == "apps.connections.open" else "Bearer xoxp-test"
+        if method == "apps.connections.open" and tok == "Bearer xapp-plain":
+            log("apps.connections.open plain")
+            self.answer({"ok": True, "url": "ws://127.0.0.1:%d/link" % A.plainport})
+            return
         if tok != want:
             log("%s invalid_auth" % method)
             self.answer({"ok": False, "error": "invalid_auth"})
@@ -147,6 +159,14 @@ class H(http.server.BaseHTTPRequestHandler):
             log("post %s %s" % (ch, text.replace("\n", "\\n")))
             if text == "!disconnect":
                 push({"type": "disconnect", "reason": "refresh_requested"})
+            elif text.startswith("!chan "):
+                w = text.split(" ", 2)
+                event(w[1].replace("\\n", "\n"), "U1", w[2] if len(w) > 2 else "")
+            elif text.startswith("!flood "):
+                for i in range(int(text.split()[1])):
+                    event("F%05d" % i, "U1", "flood")
+            elif text.startswith("!long "):
+                event(ch, "U1", "\u00e9" * int(text.split()[1]) + " END")
             elif text.startswith("!from bob "):
                 event(ch, "U2", text[len("!from bob "):])
             else:
@@ -197,6 +217,13 @@ class H(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+def plain(pl):
+    while True:
+        c, _ = pl.accept()
+        log("plain socket")
+        c.close()
+
+
 def main():
     global A
     ap = argparse.ArgumentParser()
@@ -209,6 +236,12 @@ def main():
     ctx.load_cert_chain(A.cert, A.key)
     s.socket = ctx.wrap_socket(s.socket, server_side=True)
     A.port = s.server_address[1]
+    pl = socket.socket()
+    pl.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    pl.bind(("127.0.0.1", 0))
+    pl.listen(8)
+    A.plainport = pl.getsockname()[1]
+    threading.Thread(target=plain, args=(pl,), daemon=True).start()
     print(A.port, flush=True)
     s.serve_forever()
 

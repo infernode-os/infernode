@@ -33,14 +33,14 @@ include "post9p.m";
 include "web/charonfs.m";
 
 Qroot, Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent,
-Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qsource: con iota;
+Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden, Qsource: con iota;
 
-rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qsource};
+rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden, Qsource};
 nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren};
 
 names := array[] of {
 	"/", "ctl", "url", "title", "status", "text", "links", "forms", "find", "image", "event",
-	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "source",
+	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "request", "hidden", "source",
 };
 
 # an open event file
@@ -48,6 +48,7 @@ Evq: adt {
 	srv:	ref Styxserver;	# the connection it is open on
 	fid:	int;
 	lines:	list of string;	# reversed
+	n:	int;	# of them
 	reads:	list of ref Tmsg.Read;	# waiting, reversed
 };
 
@@ -57,6 +58,17 @@ user: string;
 query: string;	# the last thing written to find
 seltext: string;	# the text selected, by ctl's select
 evqs: list of ref Evq;
+
+# A command is one write to ctl, and a write longer than a 9P message
+# reaches us as several: the rest of a long "set" was run as a command
+# of its own ("open ..." in a value typed for a page went there).  A
+# command longer than any client's message is cut short of is refused,
+# so the first piece of a cut write is, and the writer told.
+Maxctl: con 8000;
+# Lines kept for a reader of event that is not reading.
+Maxevents: con 1024;
+# A view's sides: image is this many pixels, four bytes each.
+Maxside: con 4096;
 
 init(): string
 {
@@ -204,6 +216,9 @@ Serve:
 			handle(srv, gm);
 		} exception e {
 		"*" =>
+			# it may have been refused memory holding the session,
+			# which the page's scripts and its window wait for
+			sess.letgo();
 			srv.reply(ref Rmsg.Error(gm.tag, "internal error: " + e));
 		}
 	e := <-evc =>
@@ -211,7 +226,10 @@ Serve:
 			q := hd l;
 			if(q.srv != srv)
 				continue;
+			if(q.n >= Maxevents)
+				dropoldest(q);
 			q.lines = e :: q.lines;
+			q.n++;
 			drain(srv, q);
 		}
 	}
@@ -234,8 +252,8 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			break;
 		t := ftype(f.path);
 		if(t == Qevent)
-			evqs = ref Evq(srv, f.fid, nil, nil) :: evqs;
-		else if(t != Qctl && t != Qfind && (f.qtype & Sys->QTDIR) == 0)
+			evqs = ref Evq(srv, f.fid, nil, 0, nil) :: evqs;
+		else if(t != Qctl && t != Qfind && t != Qreq && (f.qtype & Sys->QTDIR) == 0)
 			f.data = contents(t, fnode(f.path));
 	Read =>
 		(f, err) := srv.canread(m);
@@ -271,6 +289,10 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			srv.reply(ref Rmsg.Error(m.tag, err));
 			break;
 		}
+		if(len m.data > Maxctl) {
+			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("write too long: %d bytes at most", Maxctl)));
+			return;
+		}
 		s := string m.data;
 		while(len s > 0 && (s[len s - 1] == '\n' || s[len s - 1] == ' '))
 			s = s[0:len s - 1];
@@ -282,6 +304,9 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 			}
 		Qfind =>
 			query = s;
+		Qreq =>
+			# this fid's answer: the request the command would post
+			f.data = array of byte sess.request(s);
 		* =>
 			srv.reply(ref Rmsg.Error(m.tag, Eperm));
 			return;
@@ -344,6 +369,7 @@ drain(srv: ref Styxserver, q: ref Evq)
 		m := hd reads;
 		b := array of byte (hd lines + "\n");
 		lines = tl lines;
+		q.n--;
 		if(len b > m.count)
 			b = b[0:m.count];
 		srv.reply(ref Rmsg.Read(m.tag, b));
@@ -354,6 +380,18 @@ drain(srv: ref Styxserver, q: ref Evq)
 	q.lines = nil;
 	for(; lines != nil; lines = tl lines)
 		q.lines = hd lines :: q.lines;
+}
+
+# The oldest line goes.
+dropoldest(q: ref Evq)
+{
+	r: list of string;
+	for(l := q.lines; l != nil && tl l != nil; l = tl l)
+		r = hd l :: r;
+	q.lines = nil;
+	for(; r != nil; r = tl r)
+		q.lines = hd r :: q.lines;
+	q.n--;
 }
 
 ctl(s: string): string
@@ -380,21 +418,38 @@ ctl(s: string): string
 	"follow" =>
 		return sess.follow(num(arg));
 	"click" =>
-		return sess.click(num(arg));
+		(n, a) := split(arg);
+		sess.approve(a);
+		e := sess.click(num(n));
+		sess.approve(nil);
+		return e;
 	"set" =>
 		(n, v) := split(arg);
 		return sess.set(num(n), v);
 	"submit" =>
-		(f, b) := split(arg);
-		return sess.submit(num(f), num(b));
+		(f, rest) := split(arg);
+		(b, a) := split(rest);
+		sess.approve(a);
+		e := sess.submit(num(f), num(b));
+		sess.approve(nil);
+		return e;
+	"signin" =>
+		(f, user) := split(arg);
+		return sess.signin(num(f), user);
+	"gate" =>
+		if(arg != "on")
+			return "usage: gate on";
+		sess.gateon();
 	"width" =>
-		if(num(arg) <= 0)
+		if(num(arg) <= 0 || num(arg) > Maxside)
 			return "bad width";
 		sess.resize(num(arg), sess.height);
 	"size" =>
 		(nil, l) := sys->tokenize(arg, "x ");
 		if(len l != 2 || num(hd l) <= 0 || num(hd tl l) <= 0)
 			return "usage: size <w>x<h>";
+		if(num(hd l) > Maxside || num(hd tl l) > Maxside)
+			return sys->sprint("size: %d pixels a side at most", Maxside);
 		sess.resize(num(hd l), num(hd tl l));
 	"scroll" =>
 		sess.scrollto(num(arg));
@@ -475,6 +530,8 @@ contents(t, n: int): array of byte
 		s = sess.status + "\n";
 	Qtext =>
 		s = sess.text();
+	Qhidden =>
+		s = sess.hidden();
 	Qlinks =>
 		s = browser->linkstext(sess.links());
 	Qforms =>
@@ -507,14 +564,53 @@ contents(t, n: int): array of byte
 
 IMAGEWAIT: con 100;	# paints tried, each waiting up to 100ms for the page
 
-# the viewport as an image(6)
+# the viewport as an image(6).  A picture is up to 4096 pixels a side,
+# made twice over (the image, its file): by a process restricted as the
+# page's readers are (browser.b's Rd), not by this server, which took it
+# from the eighth of memory left for the rest.
 image(): array of byte
 {
 	if(sess.pg == nil || display == nil)
 		return nil;
+	reply := chan[1] of (array of byte, string);
+	spawn imagemark(reply);
+	(a, err) := <-reply;
+	if(err != nil)
+		raise err;
+	return a;
+}
+
+imagemark(reply: chan of (array of byte, string))
+{
+	browser->markrestricted();
+	{
+		spawn imageone(reply);
+	} exception {
+	"*" =>
+		reply <-= (nil, "out of memory: no process to draw the page");
+	}
+}
+
+imageone(reply: chan of (array of byte, string))
+{
+	a: array of byte;
+	err: string;
+	{
+		(a, err) = image0();
+	} exception e {
+	"*" =>
+		sess.letgo();
+		a = nil;
+		err = e;
+	}
+	reply <-= (a, err);
+}
+
+image0(): (array of byte, string)
+{
 	img := display.newimage(Rect((0, 0), (sess.width, sess.height)), Draw->RGB24, 0, Draw->White);
 	if(img == nil)
-		return nil;
+		return (nil, sys->sprint("out of memory: no image for the page: %r"));
 	# the page's scripts may hold it: the window keeps what it showed
 	# then, but a reader of this file has nothing else, and was given a
 	# blank page (usa.gov's, while its scripts ran on after it loaded).
@@ -523,25 +619,47 @@ image(): array of byte
 		;
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
-		return nil;
-	c := chan of array of byte;
+		return (nil, sys->sprint("%r"));
+	c := chan[1] of (array of byte, string);
 	spawn slurp(fds[1], c);
-	display.writeimage(fds[0], img);
+	fds[1] = nil;	# the reader's alone: refused memory, it goes, and the write ends
+	werr: string;
+	{
+		if(display.writeimage(fds[0], img) < 0)
+			werr = sys->sprint("%r");
+	} exception e {
+	"*" =>
+		werr = e;
+	}
 	fds[0] = nil;
-	return <-c;
+	(a, err) := <-c;
+	if(err == nil)
+		err = werr;
+	return (a, err);
 }
 
-slurp(fd: ref Sys->FD, c: chan of array of byte)
+slurp(fd: ref Sys->FD, c: chan of (array of byte, string))
 {
-	r := array[0] of byte;
-	buf := array[Sys->ATOMICIO] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0) {
-		nr := array[len r + n] of byte;
-		nr[0:] = r;
-		nr[len r:] = buf[0:n];
-		r = nr;
+	{
+		r := array[Sys->ATOMICIO] of byte;
+		n := 0;
+		for(;;) {
+			if(n == len r) {
+				nr := array[2*n] of byte;
+				nr[0:] = r;
+				r = nr;
+			}
+			m := sys->read(fd, r[n:], len r - n);
+			if(m <= 0)
+				break;
+			n += m;
+		}
+		c <-= (r[0:n], nil);
+	} exception {
+	"out of memory*" =>
+		fd = nil;
+		c <-= (nil, "out of memory: heap");
 	}
-	c <-= r;
 }
 
 # ---- the tree ----
@@ -594,7 +712,7 @@ dirgen(p: big): (ref Sys->Dir, string)
 		return (dir(p, string n, 8r555), nil);
 	Qctl =>
 		return (dir(p, names[t], 8r222), nil);
-	Qfind =>
+	Qfind or Qreq =>
 		return (dir(p, names[t], 8r666), nil);
 	}
 	if(t < len names)
@@ -652,6 +770,10 @@ navigator(navops: chan of ref Navop)
 				o.reply <-= (nil, "not a directory");
 			}
 		Readdir =>
+			# (an entry is never answered nil but as the end: a node
+			# gone since, its page left for a smaller one, was, and
+			# whoever listed dom stopped there, with the next sent to
+			# nobody and every file of the session waiting for ever)
 			t := ftype(o.path);
 			case t {
 			Qroot =>
@@ -664,7 +786,10 @@ navigator(navops: chan of ref Navop)
 				if(sess.pg != nil)
 					nn = sess.pg.doc.n;
 				for(i := o.offset + 1; i < nn && o.count > 0; i++) {
-					o.reply <-= dirgen(path(i, Qnode));
+					(d, nil) := dirgen(path(i, Qnode));
+					if(d == nil)
+						break;
+					o.reply <-= (d, nil);
 					o.count--;
 				}
 			Qnode =>

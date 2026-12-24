@@ -259,6 +259,10 @@ if {echo reset > $BT/ctl >[2] /dev/null} {
 	raise 'fail:ctl talked to the controller while hci was held'
 }
 sleep 3
+# An address set by bdaddr (btboardaddr's) is written again after the
+# patch, whose Launch_RAM puts back the chip's own, as a turn off and on
+# in Settings does; the board kept the default every board shares.
+echo bdaddr b8:27:eb:ca:4c:8e > $BT/ctl
 echo reset > $BT/ctl
 v=`{cat $BT/status | grep '^up '}
 if {! ~ $"v 'up 0'} {
@@ -279,9 +283,10 @@ if {! ~ $"v 'firmware '^$HCD^' (uploaded 3 records)'} {
 	raise 'fail:after up with firmware, status says: '^$"v
 }
 v=`{cat $BT/addr}
-if {! ~ $"v 'b8:27:eb:00:00:42'} {
+if {! ~ $"v 'b8:27:eb:ca:4c:8e'} {
 	raise 'fail:addr after patched up: '^$"v
 }
+echo bdaddr b8:27:eb:00:00:42 > $BT/ctl
 rm -f $HCD
 
 # Conversations. clone yields a directory; connect to the mock's echo
@@ -832,8 +837,15 @@ for (i in 1 2 3 4 5) {
 	echo forget cc:cc:cc:cc:cc:03 > $BT/ctl
 	{echo pair cc:cc:cc:cc:cc:03 > $BT/ctl} &
 	pid=$apid
-	sleep 0
-	echo kill > /prog/$pid/ctl >[2] /dev/null
+	# killed in its write, not before it: on a busy machine it had not
+	# written yet, and there was no pairing to go on
+	st=`{cat /prog/$pid/status >[2] /dev/null}
+	while {and {! ~ $#st 0} {! ~ $"st *' release '*Echo*}} {
+		sleep 0
+		st=`{cat /prog/$pid/status >[2] /dev/null}
+	}
+	# (it may have paired and gone)
+	rescue '*' {} {echo kill > /prog/$pid/ctl} >[2] /dev/null
 	for (j in 1 2 3 4 5 6 7 8 9 10) {
 		v=`{cat $BT/status >[2=1] | grep '^links '}
 		if {~ $#v 0} {

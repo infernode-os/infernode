@@ -14,6 +14,9 @@ include "regex.m";
 include "string.m";
 	str: String;
 
+include "names.m";
+	names: Names;
+
 include "plumbing.m";
 	plumbing: Plumbing;
 	Pattern, Rule: import plumbing;
@@ -91,6 +94,7 @@ rulesio: ref Sys->FileIO;
 stderr: ref Sys->FD;
 pgrp: int;
 rules: list of ref Rule;
+newrules: chan of (list of ref Rule, chan of string);
 titlectl: chan of string;
 ports: list of ref Port;
 wmstartup := 0;
@@ -116,6 +120,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 	regex = load Regex Regex->PATH;
 	plumbing = load Plumbing Plumbing->PATH;
 	str = load String String->PATH;
+	names = load Names Names->PATH;
 
 	err: string;
 	nogrp := 0;
@@ -158,24 +163,6 @@ init(ctxt: ref Draw->Context, args: list of string)
 	else
 		pgrp = sys->pctl(sys->NEWPGRP, nil);
 
-	r := rules;
-	for(i:=0; i<len rules; i++){
-		rule := hd r;
-		r = tl r;
-		for(j:=0; j<len rule.action; j++)
-			if(rule.action[j].pred == "to" || rule.action[j].pred == "alwaysstart"){
-				p := findport(rule.action[j].arg);
-				if(p == nil){
-					p = ref Port(rule.action[j].arg, nil, rule.action[j].pred == "alwaysstart");
-					ports = p :: ports;
-				}
-				for(k:=0; k<len rule.action; k++)
-					if(rule.action[k].pred == "start")
-						p.startup = rule.action[k].arg;
-				break;
-			}
-	}
-
 	input = ref Input;
 	input.io = makefile("plumb.input");
 	if(input.io == nil)
@@ -189,28 +176,47 @@ init(ctxt: ref Draw->Context, args: list of string)
 	rulesio = makefile("plumb.rules");
 	if(rulesio == nil)
 		shutdown();
+	if(addports(rules) != nil)
+		shutdown();
+	newrules = chan of (list of ref Rule, chan of string);
 	spawn rulesproc(rulesio, pidc);
 	mine = <-pidc :: mine;
 
-	output = array[len ports] of ref Output;
-
-	pp := ports;
-	for(i=0; i<len output; i++){
-		p := hd pp;
-		pp = tl pp;
-		output[i] = ref Output;
-		output[i].name = p.name;
-		output[i].io = makefile("plumb."+p.name);
-		if(output[i].io == nil)
-			shutdown();
-		output[i].outc = chan of string;
-		output[i].started = 0;
-		output[i].startup = p.startup;
-		output[i].waiting = 0;
-	}
-
 	# spawn so we return without needing to run plumb in background
-	spawn sender(input, output);
+	spawn sender(input);
+}
+
+# The ports the rules name, those that are not there yet made.  Rules
+# written to plumb.rules could name only the ports of the first: what they
+# sent to another was an unrecognized port's.
+addports(rl: list of ref Rule): string
+{
+	for(; rl != nil; rl = tl rl){
+		rule := hd rl;
+		for(j:=0; j<len rule.action; j++)
+			if(rule.action[j].pred == "to" || rule.action[j].pred == "alwaysstart"){
+				name := rule.action[j].arg;
+				p := findport(name);
+				if(p == nil){
+					io := makefile("plumb."+name);
+					if(io == nil)
+						return "can't make port "+name;
+					p = ref Port(name, nil, rule.action[j].pred == "alwaysstart");
+					ports = p :: ports;
+					o := array[len output+1] of ref Output;
+					o[0:] = output;
+					o[len output] = ref Output(name, chan of string, io, nil, 0, nil, 0, 0);
+					output = o;
+				}
+				for(k:=0; k<len rule.action; k++)
+					if(rule.action[k].pred == "start")
+						p.startup = rule.action[k].arg;
+				break;
+			}
+	}
+	for(i:=0; i<len output; i++)
+		output[i].startup = findport(output[i].name).startup;
+	return nil;
 }
 
 findport(name: string): ref Port
@@ -259,12 +265,23 @@ receiver(input: ref Input, pidc: chan of int)
 	}
 }
 
-sender(input: ref Input, output: array of ref Output)
+sender(input: ref Input)
 {
 	outputc := array[len output] of chan of (int, int, int, Sys->Rread);
 
 	for(;;){
 		alt{
+		(nr, reply) := <-newrules =>
+			perr := addports(nr);
+			if(perr == nil)
+				rules = nr;
+			if(len outputc < len output){
+				oc := array[len output] of chan of (int, int, int, Sys->Rread);
+				oc[0:] = outputc;
+				outputc = oc;
+			}
+			reply <-= perr;
+
 		in := <-input.inc =>
 			if(in == nil){
 				input.resc <-= HANDLED;
@@ -330,26 +347,21 @@ sender(input: ref Input, output: array of ref Output)
 readrules(crules: list of ref Rule): string
 {
 	s: string;
-	buf: string;
-	
+
 	r := crules;
 	for(i:=0; i<len crules; i++){
 		rule := hd r;
 		r = tl r;
 		for (j:=0; j < len rule.pattern; j++){
 			p := rule.pattern[j];
-			if (p.field == "data" && p.pred == "matches")
-				buf = sys->sprint("%s %s '%s'\n",p.field, p.pred, p.arg);
-			else
-				buf = sys->sprint("%s %s %q\n",p.field, p.pred, p.arg);
-			if (buf == nil)
-				return nil;
-			s = s + buf;
+			s += p.field + " " + p.pred + " " + quote(p.arg, p.pred == "matches") + "\n";
 		}
 		
 		for (k:=0; k< len rule.action; k++){
 			a := rule.action[k];
-			s += sys->sprint("%s %s %q %s", a.field, a.pred, a.arg, str->quoted(a.extra));
+			s += a.field + " " + a.pred + " " + quote(a.arg, 0);
+			for(l := a.extra; l != nil; l = tl l)
+				s += " " + quote(hd l, 0);
 			s += "\n";
 		}
 		s += "\n";
@@ -357,20 +369,23 @@ readrules(crules: list of ref Rule): string
 	return s;
 }
 
-updaterules(urules: list of ref Rule): list of ref Rule
+# a word as plumbing(6) reads it back, whatever is in it
+quote(w: string, must: int): string
 {
-	r: list of ref Rule;
-	while(urules != nil){
-		r = hd urules :: r;
-		urules = tl urules;
+	if(!must && w != nil && w[0] != '#' && w[0] != '\''){
+		for(j := 0; j < len w; j++)
+			if(w[j] == ' ' || w[j] == '\t')
+				break;
+		if(j == len w)
+			return w;
 	}
-	# reverse the rules
-	urules = nil;
-	while(r != nil){
-		urules = hd r :: urules;
-		r = tl r;
+	s := "'";
+	for(i := 0; i < len w; i++){
+		if(w[i] == '\'')
+			s[len s] = '\'';
+		s[len s] = w[i];
 	}
-	return urules;
+	return s + "'";
 }
 
 Maxqueue: con 256;	# messages waiting for one port's reader
@@ -378,34 +393,36 @@ Unread: con 5000;	# ms a message waits unread before its port is taken for unatt
 Statwait: con 2000;	# ms a file named by a message is waited for
 Clickback: con 2048;	# characters before a click a match may begin
 Maxrules: con 256*1024;	# bytes of rules
+Piece: con 8192;	# a write of this many bytes may be a part of more
 
 rulesproc(rulesio: ref Sys->FileIO, pidc: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
+	reply := chan of string;
 	wfid := -1;	# the fid whose writes are being gathered
 	wtext: array of byte;
+	pending: string;	# why what has been gathered is not in use yet
 	for(;;){
 		alt{
 		(off, count, nil, rc) := <- rulesio.read =>
 			if (rc == nil){	# no interest in EOF
 				break;
 			}
-			data := readrules(rules);
-			if (off > len data){
-				rc <-= (nil, "");
-				break;
-			}			
-			if (count < len data - off){
-				rc <-= (nil, "buffer to short for message");
-				break;
-			}
-			rc <-= (array of byte data[off:], nil);
+			data := array of byte readrules(rules);
+			if(off < 0 || off > len data)
+				off = len data;
+			if(count > len data - off)
+				count = len data - off;
+			rc <-= (data[off:off+count], nil);
 			break;
 			
 		(off, data, fid, wc) := <-rulesio.write =>
 			if(wc == nil){
 				# its writer has closed it
 				if(fid == wfid){
+					if(pending != nil)
+						sys->fprint(stderr, "plumb: rules not loaded: %s\n", pending);
+					pending = nil;
 					wfid = -1;
 					wtext = nil;
 				}
@@ -423,6 +440,7 @@ rulesproc(rulesio: ref Sys->FileIO, pidc: chan of int)
 			}else
 				wtext = data;
 			wfid = fid;
+			pending = nil;
 			if(len wtext > Maxrules){
 				wtext = nil;
 				wfid = -1;
@@ -430,11 +448,20 @@ rulesproc(rulesio: ref Sys->FileIO, pidc: chan of int)
 				break;
 			}
 			(urules, err) := plumbing->parse("/chan/plumb.rules", string wtext);
+			if(err == nil){
+				newrules <-= (urules, reply);
+				err = <-reply;
+			}
+			# a full piece may be cut in the middle of a rule: what is
+			# wrong with it is said when no more has come
+			if(err != nil && len data >= Piece){
+				pending = err;
+				err = nil;
+			}
 			if(err != nil){
 				wc <-= (0, err);
 				break;
 			}
-			rules = updaterules (urules);
 			wc <-= (len data, "");
 			break;
 		}
@@ -564,7 +591,8 @@ startup(dir, prog: string, args: list of string, wait: chan of int)
 	# for good and nothing ever started for it again.
 	mod := load Command prog;
 	if(mod == nil){
-		sys->fprint(stderr, "plumb: can't load %s: %r\n", show(prog));
+		# (not stderr: its number is not in the new group of descriptors)
+		sys->fprint(sys->fildes(2), "plumb: can't load %s: %r\n", show(prog));
 		wait <-= 0;
 		return;
 	}
@@ -670,9 +698,9 @@ clarify(in: ref Inmesg): int
 	in.clearclick = 0;
 	in.set = 0;
 	msg := in.msg;
-	if(msg.kind != "text")
-		return 0;
-	in.text = string msg.data;
+	# only text can be looked at, but anything can be sent
+	if(msg.kind == "text")
+		in.text = string msg.data;
 	if(msg.dst != "")
 		return 1;
 	return dorules(in, rules);
@@ -832,7 +860,7 @@ matchpattern(in: ref Inmesg, p: ref Pattern): int
 			return 0;
 		if(len in.msg.dir!=0 && text[0] != '/' && text[0]!='#')
 			text = in.msg.dir+"/"+text;
-		text = cleanname(text);
+		text = names->cleanname(text);
 		(ok, dir) := statfile(text);
 		if(ok < 0)
 			return 0;
@@ -952,10 +980,13 @@ clickmatch(re: ref Regex->Arena, text: string, click: int): array of Match
 
 setvars(in: ref Inmesg, text: string)
 {
-	for(i:=0; i<len in.match && in.match[i].p0>=0; i++)
-		in._n[i] = text[in.match[i].p0:in.match[i].p1];
-	for(; i<len in._n; i++)
-		in._n[i] = "";
+	# a subexpression may have had no part in the match, though one after
+	# it did; and there may be more of them than there are variables
+	for(i:=0; i<len in._n; i++)
+		if(i<len in.match && in.match[i].p0>=0)
+			in._n[i] = text[in.match[i].p0:in.match[i].p1];
+		else
+			in._n[i] = "";
 }
 
 macro(in: ref Inmesg, text: string): string
@@ -1003,56 +1034,6 @@ dollar(in: ref Inmesg, text: string): (string, int)
 	"kind" =>	return (in.msg.kind, 4);
 	}
 	return ("$", 0);
-}
-
-# compress ../ references and do other cleanups
-cleanname(name: string): string
-{
-	# compress multiple slashes
-	n := len name;
-	for(i:=0; i<n-1; i++)
-		if(name[i]=='/' && name[i+1]=='/'){
-			name = name[0:i]+name[i+1:];
-			--i;
-			n--;
-		}
-	#  eliminate ./
-	for(i=0; i<n-1; i++)
-		if(name[i]=='.' && name[i+1]=='/' && (i==0 || name[i-1]=='/')){
-			name = name[0:i]+name[i+2:];
-			--i;
-			n -= 2;
-		}
-	found: int;
-	do{
-		# compress xx/..
-		found = 0;
-		for(i=1; i<=n-3; i++)
-			if(name[i:i+3] == "/.."){
-				if(i==n-3 || name[i+3]=='/'){
-					found = 1;
-					break;
-				}
-			}
-		if(found)
-			for(j:=i-1; j>=0; --j)
-				if(j==0 || name[j-1]=='/'){
-					i += 3;		# character beyond ..
-					if(i<n && name[i]=='/')
-						++i;
-					name = name[0:j]+name[i:];
-					n -= (i-j);
-					break;
-				}
-	}while(found);
-	# eliminate trailing .
-	if(n>=2 && name[n-2]=='/' && name[n-1]=='.')
-		--n;
-	if(n == 0)
-		return ".";
-	if(n != len name)
-		name = name[0:n];
-	return name;
 }
 
 log(s: string)

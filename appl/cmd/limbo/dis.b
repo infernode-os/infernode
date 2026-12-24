@@ -1,5 +1,5 @@
 
-NAMELEN:	con 28;
+NAMELEN:	con 64;	# as limbo/dis.c
 
 cache:		array of byte;
 ncached:	int;

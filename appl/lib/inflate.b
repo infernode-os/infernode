@@ -124,11 +124,7 @@ clenorder := array[Nclen] of
 	16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
 };
 
-# fixed huffman tables
-litlentab: array of Huff;
-offtab: array of Huff;
-
-# their decoding table counterparts
+# the fixed huffman codes' decoding tables
 litlendec: ref DeHuff;
 offdec: ref DeHuff;
 
@@ -161,24 +157,31 @@ State: adt {
 
 init()
 {
+	# Once: called again (by each program that shares it, as init is)
+	# it emptied the tables under whatever was being inflated.  Each
+	# is made whole before it is where another can see it.
+	if(offdec != nil)
+		return;
 	sys = load Sys Sys->PATH;
 
 	# byte reverse table
-	revtab = array[256] of byte;
+	rev := array[256] of byte;
 	for(i := 0; i < 256; i++){
-		revtab[i] = byte 0;
+		rev[i] = byte 0;
 		for(j := 0; j < 8; j++) {
 			if(i & (1 << j))
-				revtab[i] |= byte 16r80 >> j;
+				rev[i] |= byte 16r80 >> j;
 		}
 	}
+	revtab = rev;
 
 	# bit-masking table
-	mask = array[MaxHuffBits+1] of int;
+	msk := array[MaxHuffBits+1] of int;
 	for(i = 0; i <= MaxHuffBits; i++)
-		mask[i] = (1 << i) - 1;
+		msk[i] = (1 << i) - 1;
+	mask = msk;
 
-	litlentab = array[Nlitlen] of Huff;
+	litlentab := array[Nlitlen] of Huff;
 
 	# static litlen bit lengths
 	for(i = 0; i < 144; i++)
@@ -199,7 +202,7 @@ init()
 	hufftabinit(litlentab, Nlitlen, bitcount, 9);
 	litlendec = decodeinit(litlentab, Nlitlen, 9, 0);
 
-	offtab = array[Noff] of Huff;
+	offtab := array[Noff] of Huff;
 
 	# static offset bit lengths
 	for(i = 0; i < Noff; i++)

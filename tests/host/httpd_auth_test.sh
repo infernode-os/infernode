@@ -196,14 +196,14 @@ python3 -c 'print("p" * 256)' | "$EMU" $EMUFLAGS -r"$ROOT" /dis/svc/httpd/passwd
 refuse() {
 	local why=$1 want=$2
 	shift 2
-	with_timeout 30 "$EMU" $EMUFLAGS -r"$ROOT" sh -c "svc/httpd/httpd $* $T/site; echo exited; echo halt > /dev/sysctl" </dev/null >refuse.log 2>&1
+	with_timeout 30 "$EMU" $EMUFLAGS -r"$ROOT" /dis/tests/legacyrun.dis sh -c "svc/httpd/httpd $* $T/site; echo exited; echo halt > /dev/sysctl" </dev/null >refuse.log 2>&1
 	if grep -qE "$want" refuse.log && grep -q exited refuse.log; then
 		echo "PASS: will not start: $why"
 	else
 		echo "FAIL: started, or not saying why: $why (want '$want')"; tail -3 refuse.log; fails=$((fails+1))
 	fi
 }
-P0=$((21000 + $$ % 15000))
+P0=$(freeport 6)
 refuse "-P without TLS" "need TLS" -P $T/pw -a tcp!127.0.0.1!$P0
 refuse "-A without TLS" "need TLS" -A $T/trust.pem -a tcp!127.0.0.1!$P0
 refuse "a rule taking a certificate with no -A" "there is no -A" -c $T/server.pem -k $T/server.key -x $T/certrules -a tcp!127.0.0.1!$P0
@@ -215,11 +215,13 @@ refuse "-r with -P" "TLS server's|need TLS" -r 443 -P $T/pw -a tcp!127.0.0.1!$P0
 refuse "-P with no users in the file" "no users" -c $T/server.pem -k $T/server.key -P $T/rules -a tcp!127.0.0.1!$P0
 
 # ---------------------------------------------------------------- the servers
-P1=$((P0+1)); P2=$((P0+2)); P3=$((P0+3)); P4=$((P0+4)); P5=$((P0+5))
+# each announced from its own port of these, or the next free one
+# (tests/inferno/serveon.rc), the five written to ports
 TLSARGS="-c $T/server.pem -k $T/server.key"
 cat > run.sh <<INFERNO
-load std
+load std expr
 load file2chan
+run /tests/inferno/serveon.rc
 # /alias is /admin under another name: what a host that folds case or
 # keeps 8.3 names makes of /ADMIN or /ADMINI~1
 bind $T/site/admin $T/site/alias
@@ -228,21 +230,45 @@ bind $T/site/admin $T/site/alias
 bind $T/site/pub/dl $T/site/admin/dl
 file2chan /chan/authfeed {sleep 1; rread 'café ☕'} {}
 bind /chan/authfeed $T/site/ev/feed
-svc/httpd/httpd -v -L $TLSARGS -A $T/trust.pem -P $T/pw -x $T/rules -p /led/ctl -w /wiki -l $T/access.log -a tcp!127.0.0.1!$P1 $T/site &
-svc/httpd/httpd -v $TLSARGS -A $T/trust.pem -P $T/pw -p /led/ctl -a tcp!127.0.0.1!$P2 $T/site &
-svc/httpd/httpd -v -x $T/plainrules -a tcp!127.0.0.1!$P3 $T/site &
-svc/httpd/httpd -v $TLSARGS -P $T/pw -x $T/lockrules -a tcp!127.0.0.1!$P4 $T/site &
-svc/httpd/httpd -v $TLSARGS -A $T/nointtrust.pem -P $T/pw -x $T/warnrules -a tcp!127.0.0.1!$P5 $T/site &
+fn web1 { svc/httpd/httpd -v -L $TLSARGS -A $T/trust.pem -P $T/pw -x $T/rules -p /led/ctl -w /wiki -l $T/access.log -a \$1 $T/site }
+serveon \${expr $P0 1 +} web1
+p1=\$port
+fn web2 { svc/httpd/httpd -v $TLSARGS -A $T/trust.pem -P $T/pw -p /led/ctl -a \$1 $T/site }
+serveon \${expr \$port 1 +} web2
+p2=\$port
+fn web3 { svc/httpd/httpd -v -x $T/plainrules -a \$1 $T/site }
+serveon \${expr \$port 1 +} web3
+p3=\$port
+fn web4 { svc/httpd/httpd -v $TLSARGS -P $T/pw -x $T/lockrules -a \$1 $T/site }
+serveon \${expr \$port 1 +} web4
+p4=\$port
+fn web5 { svc/httpd/httpd -v $TLSARGS -A $T/nointtrust.pem -P $T/pw -x $T/warnrules -a \$1 $T/site }
+serveon \${expr \$port 1 +} web5
+echo \$p1 \$p2 \$p3 \$p4 \$port > $T/ports.new
+mv $T/ports.new $T/ports
 # the clock, stepped when auth.py asks (as timesync does)
 while {! ftest -e $T/step} {sleep 1}
 cat $T/step > /dev/time
 echo stepped > $T/stepped
 INFERNO
-"$EMU" $EMUFLAGS -r"$ROOT" sh "$T/run.sh" </dev/null >emu.log 2>&1 &
-pids="$pids $!"
+# (with every piece, tests/legacyrun.b: a bare emulator is in the core,
+# and this test's keys and peers are P-256's and OpenSSL's defaults)
+"$EMU" $EMUFLAGS -r"$ROOT" /dis/tests/legacyrun.dis sh "$T/run.sh" </dev/null >emu.log 2>&1 &
+epid=$!
+pids="$pids $epid"
 up() { python3 -c "import socket; socket.create_connection(('127.0.0.1', $1), timeout=1)" 2>/dev/null; }
-for _ in $(seq 1 100); do up $P1 && up $P2 && up $P3 && up $P4 && up $P5 && break; sleep 0.1; done
-up $P1 && up $P2 && up $P3 && up $P4 && up $P5 || { echo "FAIL: the servers did not start"; cat emu.log; exit 1; }
+# the ports are written once all five have announced on them; five TLS
+# servers compiled on a busy CI runner can take more than 20 s: wait up
+# to 90, and say how long it took
+t0=$(date +%s)
+for _ in $(seq 1 900); do [ -s ports ] && break; kill -0 $epid 2>/dev/null || break; sleep 0.1; done
+read P1 P2 P3 P4 P5 < ports 2>/dev/null
+if up $P1 && up $P2 && up $P3 && up $P4 && up $P5; then
+	echo "the servers listened after $(( $(date +%s) - t0 )) s"
+else
+	kill -0 $epid 2>/dev/null && alive="still running" || alive="gone"
+	echo "FAIL: the servers did not start in $(( $(date +%s) - t0 )) s (the emulator $alive)"; cat emu.log; exit 1
+fi
 
 with_timeout 600 python3 -I "$ROOT/tests/host/httpd/auth.py" $P1 $P2 $P3 $P4 "$W" $P5
 fails=$((fails + $?))

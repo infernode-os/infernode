@@ -24,6 +24,6 @@ is useful when dealing with text in multi-column
 formats (e.g., log files).  It can also be used to
 comment/uncomment, indent/unindent source code.
 .SH SOURCE
-.B /appl/acme/acme/bin/rect.b
+.B /appl/editor/rect.b
 .SH SEE ALSO
 .IR acme (1)

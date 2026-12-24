@@ -93,7 +93,15 @@ Styxserver.reply(srv: self ref Styxserver, m: ref Rmsg): int
 		m = ref Rmsg.Error(m.tag, "Styx reply didn't fit");
 		a = m.pack();
 	}
-	return sys->write(srv.fd, a, len a);
+	# a client that has gone (its end of the pipe closed) is an error
+	# for the server's loop to see, not an exception that breaks it
+	# (a page's memfs, as the page closed, was left Broken and kept)
+	{
+		return sys->write(srv.fd, a, len a);
+	} exception {
+	"write on closed pipe" =>
+		return -1;
+	}
 }
 
 Styxserver.devversion(srv: self ref Styxserver, m: ref Tmsg.Version): int
@@ -255,7 +263,14 @@ Styxserver.devdirread(srv: self ref Styxserver, m: ref Tmsg.Read,
 		return;
 	}
 	offset := int m.offset;
-	data := array[m.count] of byte;
+	count := m.count;
+	if (count < 0 || count > srv.msize)
+		count = srv.msize;
+	if (big offset != m.offset || offset < 0) {
+		srv.reply(ref Rmsg.Read(m.tag, nil));
+		return;
+	}
+	data := array[count] of byte;
 	start := 0;
 	n := 0;
 	for (k := 0;; k++) {
@@ -269,7 +284,7 @@ Styxserver.devdirread(srv: self ref Styxserver, m: ref Tmsg.Read,
 			start += size;
 			continue;
 		}
-		if(n+size > m.count)
+		if(n+size > count)
 			break;
 		data[n:] = styx->packdir(d);
 		n += size;

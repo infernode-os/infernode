@@ -161,7 +161,7 @@ execatidle(void)
 			gcpartial++;
 			break;
 		}
-		rungc(isched.head);
+		rungc(&isched.head);
 		gcidlepass++;
 		if(((ulong)gcidlepass&0xFF) == 0)
 			osyield();
@@ -545,10 +545,21 @@ upkilled(void)
 	if(up->type != Interp)
 		return 0;
 	p = up->iprog;
-	if(p == nil)
+	if(p == nil){
+		/*
+		 * Holding the VM: the Prog it is running, if it is running
+		 * one (vmachine sets up->env to that Prog's). The idle VM's
+		 * own sleep is no Prog's: one queued with an exception
+		 * pending, while the collector let the VM go to close a
+		 * file, was taken for it, and "interrupted" raised in it
+		 * with the registers of the last Prog to have run. The two
+		 * then ran on one stack ("alloc:D2B", an exception nobody
+		 * raised). tests/idle_killed_test.b.
+		 */
 		p = isched.runhd;
-	if(p == nil)
-		return 0;
+		if(p == nil || up->env != p->osenv)
+			return 0;
+	}
 	return p->kill != nil || (p->flags & Pkilled) != 0;
 }
 
@@ -1412,6 +1423,17 @@ vmwatchdog(void *a)
 	}
 }
 
+/*
+ * A Prog's time slice is bounded in time as well as in instructions
+ * (vmachine): a timed slice started at slicet0, and one that ran
+ * longer than Slicelong microseconds has its Prog's count cut.
+ * Both are the VM holder's alone.
+ */
+enum {
+	Slicelong	= 500,
+};
+static vlong	slicet0;
+
 void
 acquire(void)
 {
@@ -1448,6 +1470,7 @@ acquire(void)
 		p = up->iprog;
 		up->iprog = nil;
 		up->intpend = 0;	/* a kill pending for p is p's, not the next Prog's */
+		up->swipend = 0;	/* nor one that marked the host call p has left */
 		unlock(&up->rlock);
 		irestore(p);
 	}
@@ -1459,6 +1482,8 @@ acquire(void)
 	isched.runhd = p;
 	if(p->link == nil)
 		isched.runtl = p;
+
+	slicet0 = osusectime();	/* if the slice in hand is timed, from here */
 
 	strcpy(up->text, "dis");
 }
@@ -1580,6 +1605,13 @@ progexit(void)
 
 	if(*estr == '\0' && r->flags & Pkilled)
 		estr = "killed";
+	/*
+	 * A killed Prog that raised on its way out (a call the kill cut
+	 * short gave it nothing, and it used it) is a killed one: it was
+	 * reported broken and kept, its whole heap with it.
+	 */
+	if(r->flags & Pkilled && up->env->debug == nil)
+		broken = 0;
 
 	m = R.M->m;
 	if(broken){
@@ -1740,8 +1772,9 @@ vmachine(void *a)
 {
 	Prog *r;
 	Osenv *o;
-	int cycles;
-	static int gccounter;
+	int cycles, q, gcq, timed;
+	vlong dt;
+	static int gccounter, gcwork;
 
 	USED(a);
 
@@ -1776,7 +1809,18 @@ vmachine(void *a)
 		if(tready(nil) == 0) {
 			execatidle();
 			strcpy(up->text, "idle");
-			Sleep(&isched.irend, tready, 0);
+			/*
+			 * Only with nothing to run still: the collector lets
+			 * the VM go to close the files it finds, and Progs may
+			 * be ready by now.  Sleep would not have slept, but it
+			 * raises Eintr for a Prog with a kill to come
+			 * (upkilled), and takes the first in the queue for the
+			 * one this proc works for.  Nothing has loaded that
+			 * Prog's registers: R is what the last Prog here left,
+			 * so the error's exit freed another Prog's stack.
+			 */
+			if(tready(nil) == 0)
+				Sleep(&isched.irend, tready, 0);
 			strcpy(up->text, "dis");
 		}
 
@@ -1791,26 +1835,77 @@ vmachine(void *a)
 			o = r->osenv;
 			up->env = o;
 
+			gcq = r->quanta;
+			timed = r->ranout;
+			r->ranout = 0;
+			if(timed)
+				slicet0 = osusectime();
 			FPrestore(&o->fpu);
 			r->xec(r);
 			FPsave(&o->fpu);
 
 			if(isched.runhd != nil)
-			if(r == isched.runhd)
-			if(isched.runhd != isched.runtl) {
-				isched.runhd = r->link;
-				r->link = nil;
-				isched.runtl->link = r;
-				isched.runtl = r;
+			if(r == isched.runhd) {
+				/*
+				 * r is still ready: it ran its slice out. A slice
+				 * is a count of instructions (of backward branches
+				 * and calls, compiled), and one that clears a new
+				 * array of megabytes counts as one: 2048 of them
+				 * held the VM for a second, and a kproc back from a
+				 * system call waits for three slices (above). So
+				 * the count follows the time it took: cut, when a
+				 * slice ran past Slicelong, to what would have
+				 * taken half of that, and doubled again towards
+				 * PQUANTA when a slice is well inside.
+				 *
+				 * Only a Prog that ran its last slice out is timed.
+				 * Progs that pass values over channels block after
+				 * a few instructions, a pass of this loop is some
+				 * 30 ns for them, and reading the clock twice in
+				 * each doubled it. slicet0 is when r last had the
+				 * VM given to it (here, or acquire after a call
+				 * that let it go), so time blocked is not counted.
+				 */
+				if(timed) {
+					dt = osusectime() - slicet0;
+					if(dt > Slicelong) {
+						/* to half of Slicelong at the rate it ran */
+						q = (vlong)r->quanta * (Slicelong/2) / dt;
+						if(q < 1)
+							q = 1;
+						r->quanta = q;
+					} else if(dt < Slicelong/4 && r->quanta < PQUANTA) {
+						r->quanta <<= 1;
+						if(r->quanta > PQUANTA)
+							r->quanta = PQUANTA;
+					}
+				}
+				r->ranout = 1;
+				if(isched.runhd != isched.runtl) {
+					isched.runhd = r->link;
+					r->link = nil;
+					isched.runtl->link = r;
+					isched.runtl = r;
+				}
 			}
 			up->env = &up->defenv;
+
+			/*
+			 * The busy collector's turn comes round by the
+			 * instructions allowed, as it did when every slice was
+			 * PQUANTA of them: short slices do not bring it sooner.
+			 */
+			gcwork += gcq;
+			if(gcwork < PQUANTA)
+				continue;
+			gcwork -= PQUANTA;
 		}
 		if(isched.runhd != nil)
 		if((++gccounter&0xFF) == 0 || memlowpass(gccounter)) {
 			gcbusy++;
 			up->type = BusyGC;
 			pushrun(up->prog);
-			rungc(isched.head);
+			rungc(&isched.head);
 			up->type = Interp;
 			delrunq(up->prog);
 		}

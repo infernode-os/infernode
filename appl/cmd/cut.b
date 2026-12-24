@@ -208,20 +208,6 @@ inrange(n: int): int
 	return 0;
 }
 
-# Find the maximum hi value in ranges (0 if any range is open-ended)
-maxrange(): int
-{
-	m := 0;
-	for(rl := ranges; rl != nil; rl = tl rl) {
-		r := hd rl;
-		if(r.hi == 0)
-			return 0;	# open-ended
-		if(r.hi > m)
-			m = r.hi;
-	}
-	return m;
-}
-
 process(f: ref Iobuf, ob: ref Iobuf)
 {
 	while((line := f.gets('\n')) != nil) {

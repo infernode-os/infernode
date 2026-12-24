@@ -1,5 +1,9 @@
 #!/dis/sh.dis
-# InferNode shell initialization
+# InferNode shell initialization: the login profile of every InferNode,
+# hosted (an emulator: $emuhost names its host) or a board (the native
+# kernel: no $emuhost, and this file is built into the kernel image as
+# /lib/sh/profile).  What differs between them differs because the
+# machine does: a host's files, home and environment, a board's card.
 load std
 
 # Set command search path
@@ -8,22 +12,40 @@ path=(/dis .)
 # Get username
 user=`{cat /dev/user}
 
+# A board whose root is the kernel's built-in one alone (no card, or a
+# card with no userspace): the shell, with its control flow loaded
+# above, is all there is, and everything below is the card's.
+if {~ $#emuhost 0} {
+	if {! ftest -f /lib/lucifer/boot.sh} {
+		raise 'fail:no userspace on this machine''s root, only the shell'
+	}
+}
 
 # ── Networking ──────────────────────────────────────────────
 mount -ac {mntgen} /n >[2] /dev/null
-bind -a '#I' /net >[2] /dev/null
-ndb/cs
+# a board's boot (osinit) has bound it already
+if {! ftest -d /net/tcp} {bind -a '#I' /net >[2] /dev/null}
+# Names: a host resolves them for its emulator; a board asks the name
+# servers its network gave it (DHCP, in /net/ndb) itself.
+if {~ $#emuhost 0} {ndb/dns -r >[2] /dev/null}
+ndb/cs >[2] /dev/null
 
 # ── Telephony / SMS (devphone) ──────────────────────────────
-# /phone is the radio device tree (#f, emu/port/devphone.c). It only
-# binds on hosts that HAVE a radio — i.e. iOS and Android, set up by
-# lib/lucifer/boot-mobile.sh. Desktop hosts don't get an #f device
+# /phone is the radio device tree (#f, emu/port/devphone.c), on hosts
+# that HAVE a radio: the iOS and Android emulators.  Bound here, where
+# there is one, before the model is started below: a phone's remote
+# model can be unlocked by its biometrics (/phone/bio_status,
+# lib/lucifer/llmsrv.sh).  Desktop hosts don't get an #f device
 # (no stub, no silently-swallowed sends); to use a phone's telephony
 # from a desktop, mount the phone's exported /phone over 9P:
 #   mount -A 'tcp!<phone-ip>!<port>' /phone
 # (the phone exports it via `listen -A 'tcp!*!<port>' {export /phone}`).
 # Same userspace API; bytes travel across the wire to the radio.
 # See docs/HELLAPHONE.md for the desktop-mount recipe.
+if {ftest -d '#f'} {
+	mkdir -p /phone >[2] /dev/null
+	bind -a '#f' /phone >[2] /dev/null
+}
 
 # ── Host filesystem + home directory (early — needed for overlays) ──
 # /n/local is the user-visible root of the host filesystem on every
@@ -65,57 +87,44 @@ if {~ $emuhost MacOSX Linux} {
 		echo 'profile: the host gives no home directory (no HOME, none in passwd): ~/.infernode is not used, and nothing under /usr will persist' >[1=2]
 	}
 }
-if {! ~ $#ghome 0}{
-	home=$ghome
+# ── What the session keeps of its own over /lib ─────────────
+# The system's /lib is not the session's to write: an installed app's
+# is read-only, a board's is lent read-only by its boot (osinit), and a
+# source tree stays clean.  What a session does write there -- the
+# model's settings (ndb/llm), the theme chosen and themes made, the
+# agent prompts Settings edits, the marks lucibridge leaves, keys --
+# is kept in a lib directory of its own ($1: ~/.infernode/lib on a
+# host, the owner's lib on a board's card) and bound before the
+# system's, so that names there win and creates land there.
+fn libstate {
+	_ls=$1
+	# Every source exists before its bind: `bind -bc` of a missing one
+	# leaves the system's directory to take the writes.
+	mkdir -p $_ls/ndb
+	mkdir -p $_ls/lucifer/theme
+	mkdir -p $_ls/veltro
+	mkdir -p $_ls/veltro-agents
+	mkdir -p $_ls/veltro-keys
+	mkdir -p $_ls/keyring
+	# Signer keys and API keys are kept here. Tighten existing
+	# installations as well as fresh directories; mkdir does not repair
+	# old modes.
+	chmod 700 $_ls/keyring $_ls/veltro-keys >[2] /dev/null
 
-	# ── Writable overlay from ~/.infernode ──────────────────
-	# User state always goes to ~/.infernode, regardless of whether this
-	# is a bundle, dev checkout, or headless. The emu root stays clean —
-	# no user data mixed with system files.
-	#
-	# ALL of /usr is durable (docs/PERSISTENCE.md): the whole tree is
-	# union-bound from ~/.infernode/usr, so every user home — including
-	# accounts made later with newuser(8) — and everything services put
-	# under /usr (secstore, the audit chain and its venti store,
-	# snapshots) survives app updates and reinstalls. This is the
-	# historical Inferno/Plan 9 contract re-created for hosted installs:
-	# updates replace the system tree; they never touch /usr.
-	infhome=$ghome^/.infernode
-
-	# Ensure every overlay SOURCE dir exists BEFORE the binds below. This runs
-	# unconditionally (not gated on first-run): `bind -bc` of a missing source
-	# silently falls back to the emu-root dir, so a deleted (or never-created)
-	# ~/.infernode/usr would route user state into the emu root / bundle
-	# instead of the user's home — and nothing would persist.
-	mkdir -p $infhome/usr/inferno/secstore
-	mkdir -p $infhome/usr/inferno/tmp
-	mkdir -p $infhome/usr/inferno/lib
-	mkdir -p $infhome/lib/ndb
-	mkdir -p $infhome/lib/lucifer/theme
-	mkdir -p $infhome/lib/veltro
-	mkdir -p $infhome/lib/veltro-agents
-	mkdir -p $infhome/lib/veltro-keys
-	mkdir -p $infhome/lib/keyring
-	mkdir -p $infhome/tmp
-	# The overlay contains secstore material, signer keys, API keys, audit
-	# payloads, and snapshot bearer scores. Tighten existing installations
-	# as well as fresh directories; mkdir does not repair old modes.
-	chmod 700 $infhome $infhome/usr/inferno/secstore $infhome/lib/keyring $infhome/lib/veltro-keys >[2] /dev/null
-
-	# First-run only: seed writable defaults from the emu root (don't clobber
-	# a user's existing config on later boots).
-	if {! ftest -f $infhome/lib/ndb/llm} {
+	# First-run only: seed writable defaults from the system's (don't
+	# clobber a user's existing config on later boots).
+	if {! ftest -f $_ls/ndb/llm} {
 		# /lib/ndb/llm is git-ignored (a developer's endpoints stay
 		# local), so a source tree may not have one — fall back to the
 		# tracked template. Release artifacts ship their own defaults.
 		if {ftest -f /lib/ndb/llm} {
-			cp /lib/ndb/llm $infhome/lib/ndb/llm >[2] /dev/null
+			cp /lib/ndb/llm $_ls/ndb/llm >[2] /dev/null
 		} {
-			cp /lib/ndb/llm.example $infhome/lib/ndb/llm >[2] /dev/null
+			cp /lib/ndb/llm.example $_ls/ndb/llm >[2] /dev/null
 		}
-		cp /lib/lucifer/theme/current $infhome/lib/lucifer/theme/current >[2] /dev/null
-		cp /lib/veltro/meta.txt $infhome/lib/veltro/meta.txt >[2] /dev/null
-		cp /lib/veltro/agents/task.txt $infhome/lib/veltro-agents/task.txt >[2] /dev/null
+		cp /lib/lucifer/theme/current $_ls/lucifer/theme/current >[2] /dev/null
+		cp /lib/veltro/meta.txt $_ls/veltro/meta.txt >[2] /dev/null
+		cp /lib/veltro/agents/task.txt $_ls/veltro-agents/task.txt >[2] /dev/null
 	}
 
 	# The agent prompts follow the shipped default until the user edits
@@ -137,8 +146,48 @@ if {! ~ $#ghome 0}{
 			}
 		}
 	}
-	promptfollow /lib/veltro/meta.txt $infhome/lib/veltro/meta.txt meta.txt
-	promptfollow /lib/veltro/agents/task.txt $infhome/lib/veltro-agents/task.txt task.txt
+	promptfollow /lib/veltro/meta.txt $_ls/veltro/meta.txt meta.txt
+	promptfollow /lib/veltro/agents/task.txt $_ls/veltro-agents/task.txt task.txt
+
+	bind -bc $_ls/ndb              /lib/ndb
+	bind -bc $_ls/lucifer/theme    /lib/lucifer/theme
+	bind -bc $_ls/veltro           /lib/veltro
+	bind -bc $_ls/veltro-agents    /lib/veltro/agents
+	mkdir -p /lib/keyring >[2] /dev/null
+	bind -bc $_ls/keyring          /lib/keyring >[2] /dev/null
+}
+
+if {! ~ $#ghome 0}{
+	home=$ghome
+
+	# ── Writable overlay from ~/.infernode ──────────────────
+	# User state always goes to ~/.infernode, regardless of whether this
+	# is a bundle, dev checkout, or headless. The emu root stays clean —
+	# no user data mixed with system files.
+	#
+	# ALL of /usr is durable (docs/PERSISTENCE.md): the whole tree is
+	# union-bound from ~/.infernode/usr, so every user home — including
+	# accounts made later with newuser(8) — and everything services put
+	# under /usr (secstore, the audit chain and its venti store,
+	# snapshots) survives app updates and reinstalls. This is the
+	# historical Inferno/Plan 9 contract re-created for hosted installs:
+	# updates replace the system tree; they never touch /usr.
+	infhome=$ghome^/.infernode
+
+	# Ensure every overlay SOURCE dir exists BEFORE the binds below
+	# (libstate makes those under lib/). This runs unconditionally (not
+	# gated on first-run): `bind -bc` of a missing source silently falls
+	# back to the emu-root dir, so a deleted (or never-created)
+	# ~/.infernode/usr would route user state into the emu root / bundle
+	# instead of the user's home — and nothing would persist.
+	mkdir -p $infhome/usr/inferno/secstore
+	mkdir -p $infhome/usr/inferno/tmp
+	mkdir -p $infhome/usr/inferno/lib
+	mkdir -p $infhome/tmp
+	# The overlay contains secstore material, signer keys, API keys, audit
+	# payloads, and snapshot bearer scores. Tighten existing installations
+	# as well as fresh directories; mkdir does not repair old modes.
+	chmod 700 $infhome $infhome/usr/inferno/secstore >[2] /dev/null
 
 	# First-run only: seed the default user's home from the shipped
 	# /usr/inferno skeleton (the historical `cp -r /usr/inferno
@@ -167,17 +216,23 @@ if {! ~ $#ghome 0}{
 		cp /usr/inferno/lib/plumbing $infhome/usr/inferno/lib/plumbing
 	}
 
+	# The user's profile (run at the end of this one) was seeded with
+	# the 2006 tree's, which started Acme on $home/README and halted the
+	# emulator when it exited; this profile did not run it then.  A copy
+	# that is one of those, never edited, becomes the current template.
+	if {ftest -f $infhome/usr/inferno/lib/profile} {
+		h=`{sha1sum < $infhome/usr/inferno/lib/profile}
+		if {~ $h b59d5d75705834b4fe39e3a34239a2f545959b60 516ae01ff24ab4787b92ab8e9a82da78e717417f 394dd8443bd9324e9cee99004958129c972a627e} {
+			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
+		}
+	}
+
 	# Writable overlay mounts. /usr is bound WHOLE: names present on the
 	# durable side win, creates land durable, and anything only in the
 	# system tree (e.g. the pristine skeleton, the testnode fixture)
 	# still shows through the union.
 	bind -bc $infhome/usr /usr
-	bind -bc $infhome/lib/ndb              /lib/ndb
-	bind -bc $infhome/lib/lucifer/theme    /lib/lucifer/theme
-	bind -bc $infhome/lib/veltro           /lib/veltro
-	bind -bc $infhome/lib/veltro-agents    /lib/veltro/agents
-	mkdir -p /lib/keyring >[2] /dev/null
-	bind -bc $infhome/lib/keyring          /lib/keyring >[2] /dev/null
+	libstate $infhome/lib
 	bind -bc $infhome/tmp /tmp >[2] /dev/null
 
 	# ── Snapshots (venti archive) — OFF by default ──────────
@@ -202,6 +257,18 @@ if {! ~ $#ghome 0}{
 	# Native hardware and embedded, or a hosted emu with no host home
 	home=/usr/^$user
 	if {! ftest -d $home} { mkdir -p $home }
+	# A board keeps in its owner's home, on the card's usr/, what a
+	# host keeps in ~/.infernode: the card's lib/ is lent read-only
+	# (osinit), and usr/ is what the machine writes.  Matrix's pinned
+	# compositions too, which a host keeps in its tree.
+	if {~ $#emuhost 0} {
+		if {ftest -d $home} {
+			infhome=$home
+			libstate $infhome/lib
+			mkdir -p $infhome/lib/matrix/compositions
+			bind -bc $infhome/lib/matrix/compositions /lib/matrix/compositions >[2] /dev/null
+		}
+	}
 }
 
 # The theme's current and event, served before /lib/lucifer/theme (after
@@ -217,7 +284,7 @@ themefs >[2] /dev/null
 # Disable:               rm /usr/inferno/audit/on; unmount /mnt/audit
 # Mounted BEFORE the auth services so their events are captured (AU-2/AU-9).
 # Compliance deployments require AU-2 logging — a hardened deployment sets
-# the host env AUDITMODE=on (like CNSAMODE) to default it on without an
+# the host env AUDITMODE=on to default it on without an
 # operator step; the general build leaves it unset. See INFR-357 and
 # doc/compliance/SP800-92-audit-log.md. Non-fatal: never blocks boot.
 mkdir -p /usr/inferno/audit >[2] /dev/null
@@ -370,80 +437,42 @@ fn importproxy {
 		}
 	}
 }
+# From the host, so not on a board, which has none.
 if {~ $emuhost Nt} {
 	provisionkeyfile anthropic
 	provisionkeyfile brave
 	provisionkeyfile openai
-}{
+}
+if {~ $emuhost MacOSX Linux} {
 	provisionkey anthropic ANTHROPIC_API_KEY
 	provisionkey brave BRAVE_API_KEY
 	provisionkey openai OPENAI_API_KEY
 	importproxy
 }
 
-# ── LLM + Speech (desktop platforms) ──────────────────────
-if {~ $emuhost MacOSX Linux Nt}{
-	llmmode=`{sed -n 's/^mode=//p' /lib/ndb/llm >[2] /dev/null}
-	if {~ $llmmode remote} {
-		llmdial=`{sed -n 's/^dial=//p' /lib/ndb/llm}
-		llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
-		llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
-		if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
-		# Background: 9P mount has no protocol-level timeout, and the
-		# remote export can degrade to "accepts TCP, never reads
-		# TVERSION". A foreground mount in that state wedges boot.
-		# See docs/postmortems/2026-05-04-local-boot-decoupled-from-remote-llm.md
-		if {~ $llmauth keyring} {
-			if {ftest -f $llmkey} {
-				mount -k $llmkey $llmdial /mnt/llm >[2] /dev/null &
-			}{
-				echo 'profile: keyring auth requested but keyfile not found at' $llmkey
-			}
-		}{
-			mount -A $llmdial /mnt/llm >[2] /dev/null &
-		}
-	}{
-		llmbackend=`{sed -n 's/^backend=//p' /lib/ndb/llm >[2] /dev/null}
-		llmurl=`{sed -n 's/^url=//p' /lib/ndb/llm >[2] /dev/null}
-		llmmodel=`{sed -n 's/^model=//p' /lib/ndb/llm >[2] /dev/null}
-		# autocompact=<tokens>: where a session's history is summarised
-		# (llmsrv -c; its own default when unset).  This llmsrv is the one
-		# a session reaches: lib/lucifer/llmsrv.sh's runs in the boot's
-		# background, in a namespace of its own; it reads the same field.
-		llmcompact=`{sed -n 's/^autocompact=//p' /lib/ndb/llm >[2] /dev/null}
-		# window=<tokens>: the model's context window, where the backend
-		# does not report it (llmsrv -C); the mark follows from it.
-		llmwindow=`{sed -n 's/^window=//p' /lib/ndb/llm >[2] /dev/null}
-		llmopts=()
-		if {! ~ $#llmcompact 0} { llmopts=(-c $llmcompact) }
-		if {! ~ $#llmwindow 0} { llmopts=($llmopts -C $llmwindow) }
-		# backend=cli/codex are the host-side CLI gateways (claude-gate,
-		# codex-gate) — OpenAI-shaped on localhost, so llmsrv dials them
-		# the same way.
-		# In the foreground: llmsrv returns once /mnt/llm is mounted (it
-		# dials nothing until asked), so what follows can count on it.
-		# (A field not set is an empty list, which ~ '' does not match:
-		# its length is the test.)
-		if {~ $llmbackend openai cli codex} {
-			if {! ~ $#llmmodel 0} {
-				llmsrv $llmopts -b openai -u $llmurl -M $llmmodel >[2] /dev/null
-			}{
-				llmsrv $llmopts -b openai -u $llmurl >[2] /dev/null
-			}
-		}{
-			if {! ~ $#llmmodel 0} {
-				llmsrv $llmopts -M $llmmodel >[2] /dev/null
-			}{
-				llmsrv $llmopts >[2] /dev/null
-			}
-		}
-	}
+# ── LLM + Speech ──────────────────────────────────────────
+# The model: the one start (lib/lucifer/llmsrv.sh: a local llmsrv, in
+# the foreground, or a remote /mnt/llm, in the background), on every
+# host.  (Hosts other than these three had a foreground mount of a
+# machine called llmserver in its place: no /lib/ndb/llm, and a boot
+# held for as long as that machine took to answer.)
+run /lib/lucifer/llmsrv.sh
 
-	# Start speech file server (TTS/STT via /mnt/speech)
-	/dis/veltro/speech9p.dis -e cmd &
-}{
-	# Non-desktop: mount remote llm9p
-	mount -A 'tcp!llmserver!5640' /mnt/llm >[2] /dev/null
+if {~ $emuhost MacOSX Linux Nt}{
+	# Speech, both ways (speech(4)): /mnt/speech over the shared audio
+	# device and an engine.  The engine is the emulator's own (#W) when
+	# it was built able to hear and to speak (whisper.cpp and flite),
+	# else the host's programs (speechcmd(4), at /mnt/speechengine): an
+	# emulator built with whisper.cpp alone (Homebrew's whisper-cpp
+	# without flite) could not speak, and said nothing about it.  Each
+	# returns once mounted.
+	mkdir -p /mnt/speechengine /mnt/speech >[2] /dev/null
+	if {grep -s '^stt whisper' '#W/ctl' >[2] /dev/null && grep -s '^tts flite' '#W/ctl' >[2] /dev/null} {
+		/dis/veltro/speech9p.dis -E '#W' >[2] /dev/null
+	}{
+		/dis/veltro/speechcmd.dis >[2] /dev/null
+		/dis/veltro/speech9p.dis >[2] /dev/null
+	}
 }
 
 # ── Dictionaries (dict(7)) ────────────────────────────────
@@ -471,11 +500,15 @@ if {! ~ $#dictdial 0} {
 }
 
 # ── tmp setup ─────────────────────────────────────────────
-if {! ftest -d $home/tmp} {
-	mkdir -p $home/tmp
+# A board's /tmp is the memory file system its boot made (osinit), not
+# a directory of the card.
+if {! ~ $#emuhost 0} {
+	if {! ftest -d $home/tmp} {
+		mkdir -p $home/tmp
+	}
+	mkdir -p /tmp >[2] /dev/null
+	bind -bc $home/tmp /tmp >[2] /dev/null
 }
-mkdir -p /tmp >[2] /dev/null
-bind -bc $home/tmp /tmp >[2] /dev/null
 
 # Clean stale temp files from previous sessions
 for f in /tmp/*.????xenith /tmp/*.????acme /tmp/*.????blks {
@@ -483,3 +516,28 @@ for f in /tmp/*.????xenith /tmp/*.????acme /tmp/*.????blks {
 }
 
 cd $home
+
+# The user's own start-up: /usr/<user>/lib/profile, or for a user with
+# no home of their own /usr/inferno/lib/profile, as the plumbing rules
+# and Xenith's profile are found.  In this shell, so that what it binds
+# and sets is the session's.  A command in it that fails says so itself,
+# and the lines after it run; the login goes on.  (It was run here until
+# 2026-01-21, when a debugging cut of this file dropped the line and
+# nothing put it back: tests/host/profile_user_test.sh.)
+userprofile=/usr/^$user^/lib/profile
+if {! ftest -f $userprofile} {userprofile=/usr/inferno/lib/profile}
+if {ftest -f $userprofile} {run $userprofile}
+
+# A board's desktop, started by its login shell (the console's, which
+# osinit runs) with this session's services, and once: another sh -l
+# typed at the console starts no second one.  In the background, so the
+# console is a shell whatever the card holds; its errors on the console,
+# so a login that dies is seen.  (A board's profile was os/init/profile,
+# a second copy of this one that had drifted: no themefs, no audit, no
+# model, no user profile.)
+if {~ $#emuhost 0} {
+	if {! ftest -e /tmp/.desktop} {
+		> /tmp/.desktop
+		sh /lib/lucifer/boot-baremetal.sh >[2] /dev/cons &
+	}
+}

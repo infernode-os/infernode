@@ -47,6 +47,10 @@ do not update the start of the file.
 .IR sys-file2chan (2),
 .IR srv (3),
 .IR memfs (4)
+.SH DIAGNOSTICS
+.I Ramfile
+sets an error status when it cannot make the file.
+A write that would make it longer than 64 megabytes is refused.
 .SH BUGS
 .I Ramfile
 cannot tell when the

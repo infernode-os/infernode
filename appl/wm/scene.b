@@ -85,7 +85,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	wmclient->init();
 	w := wmclient->window(ctxt, "scene " + dir, Wmclient->Appl);
 	display := w.display;
-	font := Font.open(display, "/fonts/combined/unicode.sans.14.font");
+	font := Font.open(display, "/fonts/combined/go.14.font");
 	if(font == nil)
 		font = Font.open(display, "*default*");
 	scene->init(display, font);
@@ -123,7 +123,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	p := <-w.ctxt.ptr =>
 		if(w.pointer(*p))
 			continue;
-		if(p.buttons & 4) {
+		if(p.buttons & 2) {	# button 2: the menu
 			mc := ref Mousectl(w.ctxt.ptr, p.buttons, p.xy, p.msec);
 			case menuhit->menuhit(p.buttons, mc, menu, nil) {
 			0 =>

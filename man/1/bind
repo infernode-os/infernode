@@ -84,6 +84,16 @@ The command has its end of the connection and the standard files and no
 other file of
 .IR mount 's,
 so it sees the end of its input when it is unmounted.
+.PP
+A connection that
+.I mount
+dials is asked now and then whether its far end is there (the
+.B keepalive
+of
+.IR ip (3)):
+a server gone without a word, its machine asleep or its network changed,
+is given up in some thirteen minutes,
+and what waits on the mount is told.
 If
 .I source
 contains an exclamation mark
@@ -198,11 +208,6 @@ option.
 If that directory has not got write permission,
 the create fails.
 .TP
-.B -R
-Make the mounted view read-only. Write opens, truncation, remove-on-close,
-creation, removal, and metadata changes through the view fail. Rebinding a
-path reached through this view preserves the restriction.
-.TP
 .B -q
 Exit quietly without printing a diagnostic if the bind or mount fails.
 .TP
@@ -281,6 +286,27 @@ only,
 the file server serves the 1995 version of Inferno's Styx protocol, and
 .I mount
 inserts a process that translates to the current version.
+.PP
+There is no read-only
+.I bind
+or
+.IR mount .
+A tree is offered to be read by a read-only export of it, which refuses
+every change itself:
+.IR post (1)
+with
+.BR -r ,
+or
+.B Sys->EXPREADONLY
+of
+.IR sys-export (2).
+.SH DIAGNOSTICS
+Each command says on standard error why it failed.
+The exit status of
+.I unmount
+is
+.B fail:unmount
+when nothing was unmounted.
 .SH SOURCE
 .B /appl/cmd/bind.b
 .br

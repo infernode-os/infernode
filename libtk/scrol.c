@@ -173,17 +173,18 @@ tkfreescrlb(Tk *tk)
 
 /*
  * Brutalism is 2D: the thumb is a flat filled rectangle, no bevel, no
- * arrows.  It sits on the flat trough (the toplevel background) and turns
- * accent while hovered or dragged.
+ * arrows.  Trough and thumb are the theme's scroll bar (editscroll,
+ * editthumb), as an editor's are; the thumb turns accent while hovered
+ * or dragged.
  */
 static void
 drawslider(TkScroll *tks, Image *i, Rectangle r, TkEnv *e)
 {
 	int col;
 
-	col = TkCdisablefgnd;			/* resting: a flat mid-grey thumb */
+	col = TkCthumb;
 	if(tks->flag & (ActiveB1|ButtonB1))
-		col = TkCselectbgnd;		/* hovered / dragged: accent */
+		col = TkCselect;		/* hovered / dragged: accent */
 	draw(i, r, tkgc(e, col), nil, ZP);
 }
 
@@ -284,6 +285,8 @@ tkdrawscrlb(Tk *tk, Point orig)
 	i = tkitmp(e, r.max, TkCbackgnd);
 	if(i == nil)
 		return nil;
+	/* the trough, inside the bar's border (an option's -background still shows round it) */
+	draw(i, insetrect(r, tk->borderwidth), tkgc(e, TkCscroll), nil, ZP);
 
 	if(tks->orient == Tkvertical)
 		tkvscroll(tk, tks, i, r.max);

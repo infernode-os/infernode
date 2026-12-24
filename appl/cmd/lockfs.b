@@ -26,6 +26,9 @@ Lockfs: module {
 };
 
 Elocked: con "file is locked";
+Ebadname: con "bad file name";
+Eopen: con "fid open for I/O";
+Enotopen: con "file not open";
 
 devgen: Dirgenmod;
 
@@ -44,6 +47,8 @@ Lockqueue: adt {
 	get: fn(q: self ref Lockqueue): ref Openreq;
 	peek: fn(q: self ref Lockqueue): ref Openreq;
 	flush: fn(q: self ref Lockqueue, srv: ref Styxserver, tag: int);
+	drop: fn(q: self ref Lockqueue, c: ref Chan);
+	waits: fn(q: self ref Lockqueue, c: ref Chan): int;
 };
 
 Lockfile: adt {
@@ -141,7 +146,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		}
 	}
 	argv = arg->argv();
-	if (argv == nil || (addr != nil && tl argv != nil))
+	if (argv == nil || (addr != nil && tl argv != nil) || (!doauth && algs != nil))
 		usage();
 	if (addr == nil)
 		doauth = 0;		# no authentication necessary for local mount
@@ -156,7 +161,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		keyring = load Keyring Keyring->PATH;
 		if (keyring == nil)
 			badmodule(Keyring->PATH);
-		authinfo = keyring->readauthinfo("/usr/" + user() + "/keyring/default");
+		keyfile := "/usr/" + user() + "/keyring/default";
+		authinfo = keyring->readauthinfo(keyfile);
+		if (authinfo == nil) {
+			sys->fprint(stderr, "lockfs: cannot read %s: %r\n", keyfile);
+			raise "fail:no key";
+		}
 	}
 
 	mountpoint := lockdir = hd argv;
@@ -265,134 +275,161 @@ handletmsg(srv:  ref Styxserver, gm: ref Tmsg, uproc: Uproc): int
 		sys->print("<- %s\n", gm.text());
 	pick m := gm {
 	Readerror =>
-		# could be more efficient...
-		for (cl := srv.chanlist(); cl != nil; cl = tl cl) {
-			c := hd cl;
-			for (ll := locks; ll != nil; ll = tl ll) {
-				if ((hd ll).d.qid.path == c.qid.path) {
-					l := hd ll;
-					l.waitq.flush(srv, -1);
-					if (c.open)
-						unlocked(l);
-					break;
-				}
-			}
-		}
+		release(srv);
 		if (m.error != "eof")
 			sys->fprint(stderr, "lockfs: read error: %s\n", m.error);
 		return -1;
 	Version =>
+		# begins the connection again: nothing of it is kept
+		release(srv);
 		srv.devversion(m);
 	Auth =>
 		srv.devauth(m);
 	Walk =>
 		c := fid2chan(srv, m.fid);
-		qids: array of Sys->Qid;
+		if (c.open) {
+			reply(srv, ref Rmsg.Error(m.tag, Eopen));
+			break;
+		}
 		cc := ref *c;
-		if (len m.names > 0) {
-			qids = array[1] of Sys->Qid;	# it's just one level
+		qids := array[len m.names] of Sys->Qid;
+		err: string;
+		for (i := 0; i < len m.names; i++) {
 			if ((cc.qid.qtype & Sys->QTDIR) == 0) {
-				srv.reply(ref Rmsg.Error(m.tag, Enotdir));
+				err = Enotdir;
 				break;
 			}
-			for (ll := locks; ll != nil; ll = tl ll)
-				if ((hd ll).d.name == m.names[0])
+			if (m.names[i] != "..") {	# it's just one level
+				l := name2lock(m.names[i]);
+				if (l == nil) {
+					err = Enotfound;
 					break;
-			if (ll == nil) {
-				srv.reply(ref Rmsg.Error(m.tag, Enotfound));
-				break;
+				}
+				cc.qid = l.d.qid;
+				cc.path = l.d.name;
 			}
-			d := (hd ll).d;
-			cc.qid = d.qid;
-			cc.path = d.name;
-			qids[0] = c.qid;
+			qids[i] = cc.qid;
+		}
+		if (err != nil) {
+			if (i == 0)
+				reply(srv, ref Rmsg.Error(m.tag, err));
+			else
+				reply(srv, ref Rmsg.Walk(m.tag, qids[0:i]));
+			break;
 		}
 		if(m.newfid != m.fid){
 			nc := srv.clone(cc, m.newfid);
 			if(nc == nil){
-				srv.reply(ref Rmsg.Error(m.tag, Einuse));
+				reply(srv, ref Rmsg.Error(m.tag, Einuse));
 				break;
 			}
 		}else{
+			if ((l := qid2lock(c.qid)) != nil)
+				l.waitq.drop(c);
 			c.qid = cc.qid;
 			c.path = cc.path;
 		}
-		srv.reply(ref Rmsg.Walk(m.tag, qids));
+		reply(srv, ref Rmsg.Walk(m.tag, qids));
 	Open =>
 		c := fid2chan(srv, m.fid);
+		if (c.open) {
+			reply(srv, ref Rmsg.Error(m.tag, Eopen));
+			break;
+		}
 		if (c.qid.qtype & Sys->QTDIR) {
-			srv.reply(ref Rmsg.Open(m.tag, c.qid, Styx->DEFIOUNIT));
-			break;
-		}
-		for (ll := locks; ll != nil; ll = tl ll)
-			if ((hd ll).d.qid.path == c.qid.path)
+			if (m.mode != Sys->OREAD) {
+				reply(srv, ref Rmsg.Error(m.tag, Eperm));
 				break;
-		if (ll == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+			}
+			c.open = 1;
+			c.mode = Sys->OREAD;
+			reply(srv, ref Rmsg.Open(m.tag, c.qid, Styx->DEFIOUNIT));
 			break;
 		}
-		l := hd ll;
-		req := ref Openreq(srv, m.tag, m.mode, c, uproc);
-		if (l.fd == nil || (m.mode == Sys->OREAD && l.writers == 0)) {
-			openlockfile(l, req);
-		} else {
-			l.waitq.put(req);
+		if (m.mode & Sys->ORCLOSE) {
+			reply(srv, ref Rmsg.Error(m.tag, Eperm));
+			break;
 		}
+		l := qid2lock(c.qid);
+		if (l == nil) {
+			reply(srv, ref Rmsg.Error(m.tag, Enotfound));
+			break;
+		}
+		if (l.waitq.waits(c)) {
+			# two opens of one fid would be two locks and one close
+			reply(srv, ref Rmsg.Error(m.tag, Eopen));
+			break;
+		}
+		req := ref Openreq(srv, m.tag, m.mode, c, uproc);
+		if (l.fd == nil || (!writes(m.mode) && l.writers == 0))
+			openlockfile(l, req);
+		else
+			l.waitq.put(req);
 		req = nil;
 	Create =>
 		c := fid2chan(srv, m.fid);
+		if (c.open) {
+			reply(srv, ref Rmsg.Error(m.tag, Eopen));
+			break;
+		}
 		if ((c.qid.qtype & Sys->QTDIR) == 0) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotdir));
+			reply(srv, ref Rmsg.Error(m.tag, Enotdir));
 			break;
 		}
-		if (m.perm & Sys->DMDIR) {
-			srv.reply(ref Rmsg.Error(m.tag, Eperm));
+		if ((m.perm & Sys->DMDIR) || (m.mode & Sys->ORCLOSE)) {
+			reply(srv, ref Rmsg.Error(m.tag, Eperm));
 			break;
 		}
-		for (ll := locks; ll != nil; ll = tl ll)
-			if ((hd ll).d.name == m.name)
-				break;
-		if (ll != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Eexists));
+		if ((err := newname(m.name)) != nil) {
+			reply(srv, ref Rmsg.Error(m.tag, err));
 			break;
 		}
-		(fd, err) := create(uproc, lockdir + "/" + m.name, m.mode, m.perm);
+		fd: ref Sys->FD;
+		(fd, err) = create(uproc, lockdir + "/" + m.name, m.mode, m.perm);
 		if (fd == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
+			reply(srv, ref Rmsg.Error(m.tag, err));
 			break;
 		}
 		(ok, d) := sys->fstat(fd);
 		if (ok == -1) {
-			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("%r")));
+			reply(srv, ref Rmsg.Error(m.tag, sys->sprint("%r")));
 			break;
 		}
 		l := ref Lockfile(ref Lockqueue, fd, 0, 0, d);
 		l.d.qid = (maxqidpath++, 0, Sys->QTFILE);
 		l.d.mtime = l.d.atime = now();
-		if (m.mode == Sys->OREAD)
-			l.readers = 1;
-		else
+		if (writes(m.mode))
 			l.writers = 1;
+		else
+			l.readers = 1;
 		locks = l :: locks;
-		c.qid.path = (hd locks).d.qid.path;
+		c.qid = l.d.qid;
+		c.path = l.d.name;
 		c.open = 1;
-		srv.reply(ref Rmsg.Create(m.tag, c.qid, Styx->DEFIOUNIT));
+		c.mode = m.mode;
+		reply(srv, ref Rmsg.Create(m.tag, c.qid, Styx->DEFIOUNIT));
 	Read =>
 		c := fid2chan(srv, m.fid);
+		if (!c.open || (c.mode & 3) == Sys->OWRITE) {
+			reply(srv, ref Rmsg.Error(m.tag, Enotopen));
+			break;
+		}
 		if (c.qid.qtype & Sys->QTDIR)
 			srv.devdirread(m, devgen, nil);
 		else {
 			l := qid2lock(c.qid);
 			if (l == nil)
-				srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+				reply(srv, ref Rmsg.Error(m.tag, Enotfound));
 			else {
-				d := array[m.count] of byte;
-				sys->seek(l.fd, m.offset, Sys->SEEKSTART);
-				n := sys->read(l.fd, d, m.count);
-				if (n == -1)
-					srv.reply(ref Rmsg.Error(m.tag, sys->sprint("%r")));
+				count := m.count;
+				if (count < 0 || count > srv.msize - Styx->IOHDRSZ)
+					count = srv.msize - Styx->IOHDRSZ;
+				d := array[count] of byte;
+				n := sys->pread(l.fd, d, count, m.offset);
+				if (n < 0)
+					reply(srv, ref Rmsg.Error(m.tag, sys->sprint("%r")));
 				else {
-					srv.reply(ref Rmsg.Read(m.tag, d[0:n]));
+					reply(srv, ref Rmsg.Read(m.tag, d[0:n]));
 					l.d.atime = now();
 				}
 			}
@@ -400,20 +437,23 @@ handletmsg(srv:  ref Styxserver, gm: ref Tmsg, uproc: Uproc): int
 	Write =>
 		c := fid2chan(srv, m.fid);
 		if (c.qid.qtype & Sys->QTDIR) {
-			srv.reply(ref Rmsg.Error(m.tag, Eperm));
+			reply(srv, ref Rmsg.Error(m.tag, Eperm));
+			break;
+		}
+		if (!c.open || (c.mode & 3) != Sys->OWRITE && (c.mode & 3) != Sys->ORDWR) {
+			reply(srv, ref Rmsg.Error(m.tag, Enotopen));
 			break;
 		}
 		l := qid2lock(c.qid);
 		if (l == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+			reply(srv, ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		sys->seek(l.fd, m.offset, Sys->SEEKSTART);
-		n := sys->write(l.fd, m.data, len m.data);
-		if (n == -1)
-			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("%r")));
+		n := sys->pwrite(l.fd, m.data, len m.data, m.offset);
+		if (n < 0)
+			reply(srv, ref Rmsg.Error(m.tag, sys->sprint("%r")));
 		else {
-			srv.reply(ref Rmsg.Write(m.tag, n));
+			reply(srv, ref Rmsg.Write(m.tag, n));
 			nlength := m.offset + big n;
 			if (nlength > l.d.length)
 				l.d.length = nlength;
@@ -422,32 +462,33 @@ handletmsg(srv:  ref Styxserver, gm: ref Tmsg, uproc: Uproc): int
 		}
 	Clunk =>
 		c := srv.devclunk(m);
-		if (c != nil && c.open && (l := qid2lock(c.qid)) != nil)
-			unlocked(l);
+		if (c != nil)
+			closed(c);
 	Flush =>
 		for (ll := locks; ll != nil; ll = tl ll)
-			(hd ll).waitq.flush(srv, m.tag);
-		srv.reply(ref Rmsg.Flush(m.tag));
+			(hd ll).waitq.flush(srv, m.oldtag);
+		reply(srv, ref Rmsg.Flush(m.tag));
 	Stat =>
 		srv.devstat(m, devgen, nil);
 	Remove =>
 		c := fid2chan(srv, m.fid);
 		srv.chanfree(c);
+		closed(c);
 		if (c.qid.qtype & Sys->QTDIR) {
-			srv.reply(ref Rmsg.Error(m.tag, Eperm));
+			reply(srv, ref Rmsg.Error(m.tag, Eperm));
 			break;
 		}
 		l := qid2lock(c.qid);
 		if (l == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+			reply(srv, ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
 		if (l.fd != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Elocked));
+			reply(srv, ref Rmsg.Error(m.tag, Elocked));
 			break;
 		}
-		if ((err := remove(uproc, lockdir + "/" + l.d.name)) == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
+		if ((err := remove(uproc, lockdir + "/" + l.d.name)) != nil) {
+			reply(srv, ref Rmsg.Error(m.tag, err));
 			break;
 		}
 		ll: list of ref Lockfile;
@@ -455,30 +496,42 @@ handletmsg(srv:  ref Styxserver, gm: ref Tmsg, uproc: Uproc): int
 			if (hd locks != l)
 				ll = hd locks :: ll;
 		locks = ll;
-		srv.reply(ref Rmsg.Remove(m.tag));
+		reply(srv, ref Rmsg.Remove(m.tag));
 	Wstat =>
 		c := fid2chan(srv, m.fid);
 		if (c.qid.qtype & Sys->QTDIR) {
-			srv.reply(ref Rmsg.Error(m.tag, Eperm));
+			reply(srv, ref Rmsg.Error(m.tag, Eperm));
 			break;
 		}
 		l := qid2lock(c.qid);
 		if (l == nil) {
-			srv.reply(ref Rmsg.Error(m.tag, Enotfound));
+			reply(srv, ref Rmsg.Error(m.tag, Enotfound));
 			break;
 		}
-		if ((err := wstat(uproc, lockdir + "/" + l.d.name, m.stat)) != nil) {
-			srv.reply(ref Rmsg.Error(m.tag, err));
+		name := l.d.name;
+		err: string;
+		if (m.stat.name != nil && m.stat.name != name) {
+			name = m.stat.name;
+			err = newname(name);
+		}
+		# its length is its contents, which are the writer's
+		if (err == nil && m.stat.length != big ~0 && m.stat.length != l.d.length
+		    && !(c.open && writes(c.mode)) && l.fd != nil)
+			err = Elocked;
+		if (err == nil)
+			err = wstat(uproc, lockdir + "/" + l.d.name, m.stat);
+		if (err != nil) {
+			reply(srv, ref Rmsg.Error(m.tag, err));
 			break;
 		}
-		(ok, d) := sys->stat(lockdir + "/" + m.stat.name);
+		(ok, d) := sys->stat(lockdir + "/" + name);
 		if (ok == -1) {
-			srv.reply(ref Rmsg.Error(m.tag, sys->sprint("%r")));
+			reply(srv, ref Rmsg.Error(m.tag, sys->sprint("%r")));
 			break;
 		}
 		d.qid = l.d.qid;
 		l.d = d;
-		srv.reply(ref Rmsg.Wstat(m.tag));
+		reply(srv, ref Rmsg.Wstat(m.tag));
 	Attach =>
 		srv.devattach(m);
 	}
@@ -487,9 +540,82 @@ handletmsg(srv:  ref Styxserver, gm: ref Tmsg, uproc: Uproc): int
 exception e{
 	"panic:*" =>
 		sys->fprint(stderr, "lockfs: %s\n", e);
-		srv.reply(ref Rmsg.Error(gm.tag, e[len "panic:":]));
+		reply(srv, ref Rmsg.Error(gm.tag, e[len "panic:":]));
+		return 0;
+	"*" =>
+		# one client's request does not end the others' server
+		sys->fprint(stderr, "lockfs: %s\n", e);
 		return 0;
 }
+}
+
+# A client that has gone may have closed the pipe a reply is written to.
+reply(srv: ref Styxserver, m: ref Rmsg)
+{
+	{
+		srv.reply(m);
+	} exception {
+	"*" =>
+		;
+	}
+}
+
+# whether an open with mode may change the file
+writes(mode: int): int
+{
+	m := mode & 3;
+	return m == Sys->OWRITE || m == Sys->ORDWR || (mode & Sys->OTRUNC) != 0;
+}
+
+# why name cannot be a new file's in the directory; nil if it can.
+# It is put after the directory's to make a path, so must be one name.
+newname(name: string): string
+{
+	if (name == nil || name == "." || name == "..")
+		return Ebadname;
+	for (i := 0; i < len name; i++)
+		if (name[i] == '/' || name[i] == 0)
+			return Ebadname;
+	if (name2lock(name) != nil)
+		return Eexists;
+	(ok, nil) := sys->stat(lockdir + "/" + name);
+	if (ok != -1)		# made since lockfs began: a create would empty it
+		return Eexists;
+	return nil;
+}
+
+name2lock(name: string): ref Lockfile
+{
+	for (ll := locks; ll != nil; ll = tl ll)
+		if ((hd ll).d.name == name)
+			return hd ll;
+	return nil;
+}
+
+# c is a fid no more: give up what it holds and what it waits for
+closed(c: ref Chan)
+{
+	l := qid2lock(c.qid);
+	if (l == nil)
+		return;
+	l.waitq.drop(c);
+	if (c.open) {
+		c.open = 0;
+		unlocked(l);
+	}
+}
+
+# all of a connection's fids
+release(srv: ref Styxserver)
+{
+	cl := srv.chanlist();
+	# first what they wait for, so that no lock is given to them
+	for (ll := locks; ll != nil; ll = tl ll)
+		(hd ll).waitq.flush(srv, -1);
+	for (; cl != nil; cl = tl cl) {
+		srv.chanfree(hd cl);
+		closed(hd cl);
+	}
 }
 
 unlocked(l: ref Lockfile)
@@ -500,34 +626,36 @@ unlocked(l: ref Lockfile)
 		l.writers--;
 	if (l.readers > 0)
 		return;
+
 	l.fd = nil;
 
 	# unblock all readers at the head of the queue.
 	# XXX should we queuejump other readers?
 	while ((nreq := l.waitq.peek()) != nil && l.writers == 0) {
-		if (nreq.omode != Sys->OREAD && l.readers > 0)
+		if (writes(nreq.omode) && l.readers > 0)
 			break;
-		openlockfile(l, nreq);
 		l.waitq.get();
+		openlockfile(l, nreq);
 	}
 }
 
 openlockfile(l: ref Lockfile, req: ref Openreq): int
 {
-	err: string;
-	(l.fd, err) = open(req.uproc, lockdir + "/" + l.d.name, req.omode);
-	if (l.fd == nil) {
-		req.srv.reply(ref Rmsg.Error(req.tag, err));
+	(fd, err) := open(req.uproc, lockdir + "/" + l.d.name, req.omode);
+	if (fd == nil) {
+		reply(req.srv, ref Rmsg.Error(req.tag, err));
 		return -1;
 	}
+	l.fd = fd;
 	req.c.open = 1;
+	req.c.mode = req.omode;
 	if (req.omode & Sys->OTRUNC)
 		l.d.length = big 0;
-	req.srv.reply(ref Rmsg.Open(req.tag, l.d.qid, Styx->DEFIOUNIT));
-	if (req.omode == Sys->OREAD)
-		l.readers++;
-	else
+	if (writes(req.omode))
 		l.writers++;
+	else
+		l.readers++;
+	reply(req.srv, ref Rmsg.Open(req.tag, l.d.qid, Styx->DEFIOUNIT));
 	return 0;
 }
 
@@ -624,6 +752,27 @@ Lockqueue.flush(q: self ref Lockqueue, srv: ref Styxserver, tag: int)
 {
 	q.h = doflush(q.h, srv, tag);
 	q.t = doflush(q.t, srv, tag);
+}
+
+# take out what waits for c to be open
+Lockqueue.drop(q: self ref Lockqueue, c: ref Chan)
+{
+	nl: list of ref Openreq;
+	while ((r := q.get()) != nil)
+		if (r.c != c)
+			nl = r :: nl;
+	q.t = nl;
+}
+
+Lockqueue.waits(q: self ref Lockqueue, c: ref Chan): int
+{
+	for (l := q.h; l != nil; l = tl l)
+		if ((hd l).c == c)
+			return 1;
+	for (l = q.t; l != nil; l = tl l)
+		if ((hd l).c == c)
+			return 1;
+	return 0;
 }
 
 # or inline
@@ -733,21 +882,6 @@ doreq(greq: ref Ureq): (ref Sys->FD, string)
 			err = sys->sprint("%r");
 	}
 	return (fd, err);
-}
-
-netmkaddr(addr, net, svc: string): string
-{
-	if(net == nil)
-		net = "net";
-	(n, nil) := sys->tokenize(addr, "!");
-	if(n <= 1){
-		if(svc== nil)
-			return sys->sprint("%s!%s", net, addr);
-		return sys->sprint("%s!%s!%s", net, addr, svc);
-	}
-	if(svc == nil || n > 2)
-		return addr;
-	return sys->sprint("%s!%s", addr, svc);
 }
 
 user(): string

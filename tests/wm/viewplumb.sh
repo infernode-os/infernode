@@ -27,7 +27,7 @@ for i in 1 2 3 {
 	if {~ $#x0 1} {
 		x = `{echo $x0 + 8 | calc}
 		y = `{echo $y0 + 8 | calc}
-		menu 900 100 154
+		menu 900 100 160
 		click $x $y 4
 	}
 	show deleted$i

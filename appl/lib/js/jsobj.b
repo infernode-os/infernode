@@ -161,6 +161,34 @@ Desc: adt {
 
 Hvalue, Hwrite, Hget, Hset, Henum, Hconf: con 1 << iota;
 
+# an own property's attributes (Awrite, Aenum, Aconf, Aacc), or -1 if h
+# has none by that key: getown's answer for a caller that wants no more,
+# with no descriptor made (a for-in, Object.keys and JSON.stringify ask
+# once a key)
+ownattrs(h, k: int): int
+{
+	case okind[h] {
+	Kproxy or Kargs or Kmodns =>
+		(found, d) := getown(h, k);
+		if(!found)
+			return -1;
+		if(isaccdesc(d))
+			return d.attrs & (Aenum|Aconf) | Aacc;
+		return d.attrs & (Awrite|Aenum|Aconf);
+	}
+	(ok, nil, a) := getownprop(h, k);
+	if(!ok)
+		return -1;
+	return a;
+}
+
+# whether h has an own enumerable property k
+ownenum(h, k: int): int
+{
+	a := ownattrs(h, k);
+	return a >= 0 && (a & Aenum) != 0;
+}
+
 # (found, descriptor)
 getown(h, k: int): (int, ref Desc)
 {
@@ -453,7 +481,7 @@ hasprop(h, k: int): int
 			if(istakey(k))
 				return typedhas(h, k);
 		}
-		(found, nil) := getown(h, k);
+		found := ownattrs(h, k) >= 0;
 		if(found)
 			return 1;
 		h = getproto(h);
@@ -464,7 +492,7 @@ hasprop(h, k: int): int
 
 hasown(h, k: int): int
 {
-	(found, nil) := getown(h, k);
+	found := ownattrs(h, k) >= 0;
 	return found;
 }
 
@@ -480,6 +508,8 @@ get(h, k: int, recv: V): V
 				if(a & Aacc) {
 					if(v.x < 0)
 						return undef;
+					if(v.x == ithrowtypeerror && (k == acaller || k == aarguments) && sloppyfn(recv))
+						return legacyprop(recv, k);
 					return call(objv(v.x), recv, nil);
 				}
 				return v;
@@ -493,17 +523,50 @@ get(h, k: int, recv: V): V
 		Ktyped =>
 			if(istakey(k))
 				return typedget(h, k);
-		}
-		(found, d) := getown(h, k);
-		if(found) {
-			if(isaccdesc(d)) {
-				if(d.get.t != Tobj)
-					return undef;
-				return call(d.get, recv, nil);
+		Kargs =>
+			# arguments[i]: argsgetown's answer, with no descriptor made
+			(aok, av, aa) := getownprop(h, k);
+			if(aok) {
+				(env, slot) := argsmap(h, k);
+				if(env >= 0)
+					av = oslots[env][slot];
+				if(aa & Aacc) {
+					if(av.x < 0)
+						return undef;
+					return call(objv(av.x), recv, nil);
+				}
+				return av;
 			}
-			return d.value;
+			h = oproto[h];
+			if(h < 0)
+				return undef;
+			continue;
+		Kmodns =>
+			(found, d) := getown(h, k);
+			if(found) {
+				if(isaccdesc(d)) {
+					if(d.get.t != Tobj)
+						return undef;
+					return call(d.get, recv, nil);
+				}
+				return d.value;
+			}
+			h = oproto[h];
+			if(h < 0)
+				return undef;
+			continue;
 		}
-		h = getproto(h);
+		# the other kinds keep their own properties as a plain object does
+		(ok, v, a) := getownprop(h, k);
+		if(ok) {
+			if(a & Aacc) {
+				if(v.x < 0)
+					return undef;
+				return call(objv(v.x), recv, nil);
+			}
+			return v;
+		}
+		h = oproto[h];
 		if(h < 0)
 			return undef;
 	}
@@ -584,6 +647,20 @@ set(h, k: int, v: V, recv: V): int
 				}
 			}
 		}
+	Kargs or Kmodns =>
+		;
+	* =>
+		# a function's, a regular expression's or another object's own
+		# writable data property, kept in its shape as a plain object's is
+		# (lastIndex, at every match)
+		if(recv.t == Tobj && recv.x == h && !isidx(k)) {
+			sh := oshape[h];
+			slot := slotof(sh, k);
+			if(slot >= 0 && (sh.attrs[slot] & (Awrite|Aacc)) == Awrite) {
+				oslots[h][slot] = v;
+				return 1;
+			}
+		}
 	}
 	(found, d) := getown(h, k);
 	if(!found) {
@@ -612,7 +689,7 @@ set(h, k: int, v: V, recv: V): int
 	}
 	if(d.set.t != Tobj)
 		return 0;
-	call(d.set, recv, array[] of {v});
+	call1(d.set, recv, v);
 	return 1;
 }
 
@@ -637,6 +714,16 @@ createdata(h, k: int, v: V): int
 		(ok, nil, nil) := getownprop(h, k);
 		if(!ok) {
 			addprop(h, k, Adefault, v);
+			return 1;
+		}
+	}
+	# an array's next element, or one it has (the result of a map or a
+	# filter, built an element at a time)
+	if(okind[h] == Karray && isidx(k) && (oflags[h] & (Oext|Oidxprops|Oarrlenro)) == Oext) {
+		i := keyidx(k);
+		if(i <= onelem[h] && addelem(h, i, v)) {
+			if(real i >= oalen[h])
+				oalen[h] = real i + 1.0;
 			return 1;
 		}
 	}
@@ -674,10 +761,10 @@ delete(h, k: int): int
 	Kmodns =>
 		return modnsdelete(h, k);
 	}
-	(found, d) := getown(h, k);
-	if(!found)
+	at := ownattrs(h, k);
+	if(at < 0)
 		return 1;
-	if((d.attrs & Aconf) == 0)
+	if((at & Aconf) == 0)
 		return 0;
 	if(okind[h] == Karray && k == alength)
 		return 0;
@@ -703,7 +790,7 @@ toprim(v: V, hint: int): V
 			hs = "string";
 		sp0 := sp;
 		push(v);
-		r := call(ex, v, array[] of {strv(hs)});
+		r := call1(ex, v, strv(hs));
 		sp = sp0;
 		if(r.t == Tobj)
 			typeerr("cannot convert object to primitive value");
@@ -827,6 +914,8 @@ touint32(v: V): real
 	x = math->fmod(x, 4294967296.0);
 	if(x < 0.0)
 		x += 4294967296.0;
+	else if(x == 0.0)
+		x = 0.0;	# -0 is +0 as a uint32: (-0) >>> 0 is 0
 	return x;
 }
 
@@ -1096,7 +1185,7 @@ instanceof(v, c: V): int
 	if(h.t != Tundef && h.t != Tnull) {
 		if(!iscallable(h))
 			typeerr("Symbol.hasInstance is not a function");
-		return truthy(call(h, c, array[] of {v}));
+		return truthy(call1(h, c, v));
 	}
 	if(!iscallable(c))
 		typeerr("right-hand side of 'instanceof' is not callable");
@@ -1192,6 +1281,17 @@ newarray(n: int): int
 }
 
 # an array of the given values
+# an array of a's values, with a itself as its elements: a is the caller's
+# to give away
+arrayown(a: array of V): int
+{
+	h := newobj(Karray, iarrproto);
+	oelems[h] = a;
+	onelem[h] = len a;
+	oalen[h] = real len a;
+	return h;
+}
+
 arrayof(a: array of V): int
 {
 	h := newobj(Karray, iarrproto);
@@ -1236,4 +1336,66 @@ listfromarraylike(o: V): array of V
 	for(i := 0; i < len a; i++)
 		a[i] = getv(o, idxkey(i));
 	return a;
+}
+
+# An ordinary function of sloppy code has caller and arguments, as V8
+# gives them (the standard leaves them to the implementation, and
+# forbids them elsewhere): while it runs, the function that called it
+# if that is one too, and a copy of its arguments; otherwise null.
+# They were Function.prototype's %ThrowTypeError% for every function,
+# and old pages' arguments.callee.caller threw.
+sloppyfn(v: V): int
+{
+	if(v.t != Tobj || okind[v.x] != Kfunc)
+		return 0;
+	pick d := odata[v.x] {
+	Func =>
+		return d.isfield == 0 && (d.code.flags & (Cstrict|Carrow|Cgen|Casync|Cmethod|Cctor|Cclassfields|Cscript|Ceval|Cmodule|Cgetter|Csetter|Cstatic)) == 0;
+	}
+	return 0;
+}
+
+legacyprop(f: V, k: int): V
+{
+	for(i := nframe - 1; i >= 0; i--) {
+		fr := frames[i];
+		fv := vs[fr.base+Rfn];
+		if(fv.t != Tobj || fv.x != f.x)
+			continue;
+		if(k == aarguments)
+			return objv(legacyargs(fr, f));
+		if(i > 0) {
+			cv := vs[frames[i-1].base+Rfn];
+			if(sloppyfn(cv))
+				return cv;
+		}
+		return null;
+	}
+	return null;
+}
+
+legacyargs(fr: Frame, f: V): int
+{
+	c := fr.code;
+	vals: array of V;
+	if(c.allreg >= 0 && vs[fr.base+c.allreg].t == Tobj) {
+		all := vs[fr.base+c.allreg].x;
+		vals = array[onelem[all]] of V;
+		vals[0:] = oelems[all][0:onelem[all]];
+	} else {
+		vals = array[c.nparams] of V;
+		for(i := 0; i < c.nparams; i++)
+			vals[i] = vs[fr.base+Rarg0+i];
+	}
+	n := len vals;
+	h := newobj(Kargs, iobjproto);
+	e := array[n + 4] of V;
+	e[0:] = vals;
+	oelems[h] = e;
+	onelem[h] = n;
+	addprop(h, alength, Awrite|Aconf, num(real n));
+	addprop(h, asymiterator, Awrite|Aconf, objv(iarrvalues));
+	odata[h] = ref Data.Args(-1, nil);
+	addprop(h, acallee, Awrite|Aconf, f);
+	return h;
 }

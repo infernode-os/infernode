@@ -51,6 +51,8 @@ include "sys.m";
 	sys: Sys;
 	Qid: import Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -162,6 +164,7 @@ LlmSession: adt {
 
 	# Session lifecycle
 	closed:         int;
+	holder:         int;	# the fid that wrote hold to ctl, or -1
 	refs:           int;
 
 	toolserr:       string;  # why the last tools document was refused
@@ -196,7 +199,7 @@ asyncrepl: chan of ref Asyncreply;
 pendingops: list of ref Asyncop;
 nextasyncid: int;
 
-MAXSESSIONS: con 128;
+maxsessions := 128;	# -n: a session holds its history, so there is an end to them
 MAXPROMPT: con 1048576;
 MAXCONTEXT: con 16 * 1048576;	# a whole session, written back
 MAXSYSTEM: con 262144;
@@ -226,7 +229,7 @@ defaultreasoning: string;  # ""|"low"|"medium"|"high" — set via -r flag at
 
 usage()
 {
-	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens]\n");
+	sys->fprint(stderr(), "Usage: llmsrv [-D] [-m mountpt] [-b api|openai] [-u url] [-M model] [-r low|medium|high] [-c autocompact-tokens] [-C window-tokens] [-n sessions]\n");
 	raise "fail:usage";
 }
 
@@ -297,6 +300,10 @@ init(nil: ref Draw->Context, args: list of string)
 				autocompactdefault = 0;
 		}
 		'C' => windowdefault = strtoint(arg->earg());
+		'n' =>
+			maxsessions = strtoint(arg->earg());
+			if(maxsessions <= 0)
+				usage();
 		* =>   usage();
 		}
 	arg = nil;
@@ -306,23 +313,17 @@ init(nil: ref Draw->Context, args: list of string)
 	if(backend == "openai" && !modelset)
 		defaultmodel = "";
 
-	# Factotum is preferred. Environment fallback supports direct headless
-	# daemon startup where no interactive factotum/secstore unlock is possible;
-	# agent namespaces never inherit these environment variables.
-	if(apikey == "" && backend == "api") {
-		apikey = getfactotumkey("anthropic");
-		if(apikey == "")
-			apikey = readenv("ANTHROPIC_API_KEY");
-		if(apikey == "") {
-			sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY\n");
-			raise "fail:apikey";
-		}
-	}
-	if(apikey == "" && backend == "openai") {
-		apikey = getfactotumkey("openai");
-		if(apikey == "")
-			apikey = readenv("OPENAI_API_KEY");
-	}
+	# The key is looked for now and, while there is none, again when a
+	# request needs it (key()): at a login screen's boot it is in
+	# secstore until the user unlocks it, and llmsrv is started before
+	# that.  (It was looked for here alone, and llmsrv exited without
+	# one: so it was started again after the login, by two other
+	# scripts, each start mounting over the last and leaving the server
+	# before it running.)
+	if(apikey == "")
+		apikey = findkey();
+	if(apikey == "" && backend == "api")
+		sys->fprint(stderr(), "llmsrv: no API key in factotum or ANTHROPIC_API_KEY yet; each request looks again\n");
 
 	# Initialize pools
 	sessions = array[16] of ref LlmSession;
@@ -382,16 +383,20 @@ FTYPE(path: big): int
 # --- Session management ---
 
 # Generate an unguessable 128-bit capability token (32 hex chars) from the
-# kernel CSPRNG. Returns nil if /dev/random is unavailable, in which case we
+# kernel CSPRNG. Returns nil if there is no random device, in which case we
 # refuse to mint a session rather than fall back to a guessable name (INFR-321).
+# From /dev/notquiterandom, the DRBG over the host's or the board's generator
+# (cons(3)); hosted, /dev/random is clock jitter at 80 ms a byte, and this is
+# the serving process: each new session stopped every other for 1.3 seconds.
 gentoken(): string
 {
-	fd := sys->open("/dev/random", Sys->OREAD);
-	if(fd == nil)
-		return nil;
 	buf := array[16] of byte;
-	if(sys->readn(fd, buf, len buf) != len buf)
-		return nil;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->readn(fd, buf, len buf) != len buf) {
+		fd = sys->open("/dev/random", Sys->OREAD);
+		if(fd == nil || sys->readn(fd, buf, len buf) != len buf)
+			return nil;
+	}
 	tok := "";
 	for(i := 0; i < len buf; i++)
 		tok += sys->sprint("%.2x", int buf[i]);
@@ -410,8 +415,10 @@ findsessionbyname(name: string): ref LlmSession
 
 newsession(): ref LlmSession
 {
-	if(nsessions >= MAXSESSIONS)
+	if(nsessions >= maxsessions) {
+		sys->werrstr(sys->sprint("too many sessions: %d, the most llmsrv -n allows", maxsessions));
 		return nil;
+	}
 	tok := gentoken();
 	if(tok == nil)
 		return nil;
@@ -446,6 +453,7 @@ newsession(): ref LlmSession
 		0,             # genpid
 		nil,           # pendingwrite
 		0,             # closed
+		-1,            # holder
 		1,             # refs (starts at 1)
 		"",            # toolserr
 		0              # compacting
@@ -499,6 +507,19 @@ closesession(sess: ref LlmSession)
 	sess.closed = 1;
 	cancelgeneration(sess);
 	freesession(sess.id);
+}
+
+# The descriptor a session is held by, closed: whose it was has gone, as
+# a program that is killed goes, saying nothing.  An agent is ended by
+# killing it, and each left its session here with its history: after 128
+# no program on the machine was given one.
+holdergone(fid: int)
+{
+	for(i := 0; i < nsessions; i++)
+		if(sessions[i].holder == fid) {
+			closesession(sessions[i]);
+			return;
+		}
 }
 
 # --- Model aliases ---
@@ -590,7 +611,7 @@ modelwindow(model: string, fetch: int): int
 		fallback = OPENAIWINDOW;
 	if(!fetch)
 		return fallback;
-	(w, why) := llmclient->contextwindow(backend, apiurl, apikey, model);
+	(w, why) := llmclient->contextwindow(backend, apiurl, key(), model);
 	if(w <= 0) {
 		sys->fprint(stderr(), "llmsrv: model %#q: window not known (%s); taking %d (set window= in /lib/ndb/llm)\n",
 			model, why, fallback);
@@ -631,9 +652,12 @@ marklimit(sess: ref LlmSession, fetch: int): int
 
 callbackend(req: ref AskRequest): (ref AskResponse, string)
 {
+	k := key();
 	if(backend == "openai")
-		return llmclient->askopenai(apiurl, apikey, req);
-	return llmclient->askanthropic(apikey, apiurl, req);
+		return llmclient->askopenai(apiurl, k, req);
+	if(k == "")
+		return (nil, NOKEY);
+	return llmclient->askanthropic(k, apiurl, req);
 }
 
 # Top-level /mnt/llm/models read: the backend's available models, one id
@@ -642,7 +666,7 @@ callbackend(req: ref AskRequest): (ref AskResponse, string)
 availablemodels(): (string, string)
 {
 	if(backend == "openai")
-		return llmclient->listmodels(apiurl, apikey);
+		return llmclient->listmodels(apiurl, key());
 	return ("claude-opus-5-5\nclaude-sonnet-5-5\nclaude-haiku-5-5\n", nil);
 }
 
@@ -664,6 +688,7 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver,
 	pidc: chan of int, navops: chan of ref Navop)
 {
 	pidc <-= sys->pctl(Sys->FORKNS|Sys->NEWFD, 1::2::srv.fd.fd::nil);
+	legacybind();
 
 Serve:
 	for(;;) alt {
@@ -717,7 +742,7 @@ Serve:
 				if(c.data == nil) {
 					sess := newsession();
 					if(sess == nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "cannot allocate session"));
+						srv.reply(ref Rmsg.Error(m.tag, sys->sprint("cannot allocate session: %r")));
 						break;
 					}
 					# Return the capability token, not the numeric id: it is the
@@ -1156,6 +1181,10 @@ Serve:
 				"close" =>
 					closesession(sess);
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				"hold" =>
+					# as long as this descriptor is open
+					sess.holder = m.fid;
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				"cancel" =>
 					cerr := cancelgeneration(sess);
 					if(cerr != nil)
@@ -1194,6 +1223,7 @@ Serve:
 
 		Clunk =>
 			finalizewrite(srv, m.fid);
+			holdergone(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -1247,6 +1277,7 @@ reapstale(srv: ref Styxserver, fid: int)
 		# as a clunk commits a whole one: half a system prompt or
 		# history from a client that had gone.
 		c.data = nil;
+		holdergone(fid);
 		srv.delfid(c);
 	}
 }
@@ -2436,6 +2467,30 @@ rf(f: string): string
 	return string b[0:n];
 }
 
+NOKEY: con "no API key: unlock the keys at the login screen, or add one to factotum (proto=pass service=anthropic) or ANTHROPIC_API_KEY";
+
+# The backend's key: factotum's first, the environment's for a headless
+# daemon with neither factotum nor secstore (an agent's name space never
+# inherits these variables).  Kept once found; looked for again while
+# there is none.
+key(): string
+{
+	if(apikey == "")
+		apikey = findkey();
+	return apikey;
+}
+
+findkey(): string
+{
+	(service, env) := ("anthropic", "ANTHROPIC_API_KEY");
+	if(backend == "openai")
+		(service, env) = ("openai", "OPENAI_API_KEY");
+	k := getfactotumkey(service);
+	if(k == "")
+		k = readenv(env);
+	return k;
+}
+
 getfactotumkey(service: string): string
 {
 	if(factotum == nil)
@@ -2560,4 +2615,19 @@ strip(s: string): string
 jquote(s: string): string
 {
 	return "\"" + llmclient->jsonescapestr(s) + "\"";
+}
+
+# llmsrv is an exception to the core (/lib/sh/core): the LLM backends' APIs speak the public web's TLS.  The legacy
+# pieces are bound in this process's name space (legacy(2)) before any
+# protocol is loaded here; what it serves is mounted in the caller's,
+# which keeps the core.
+legacybind()
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil) {
+		sys->fprint(sys->fildes(2), "llmsrv: cannot load %s: %r\n", Legacy->PATH);
+		return;
+	}
+	if((e := legacy->bind()) != nil)
+		sys->fprint(sys->fildes(2), "llmsrv: %s\n", e);
 }

@@ -105,7 +105,6 @@ the job it does, see [PIECES.md](PIECES.md).
 | `sed 's/\(a*\)b/\1/'` | `sed 's/(a*)b/\1/'` | |
 | `sed 's/x*/[&]/'` | `sed 's/x*/[\0]/'` | `&` is an ordinary character |
 | `s/(a*)(.*)/` taking all the `a`s | make a group unable to match what follows it | A group takes the least when the next can take the rest: `(a*)(.*)` on `aaa bbb` gives `\1` empty; `([a-z]+) *(.*)` on `foo  bar` gives `f` |
-| `s/(x)?y/\1/` | avoid | A group that matched nothing, used in the replacement, ends `sed` (`array bounds error`) |
 | `s/x/y/2`, `s/x/y/I` | none | `leftover junk` |
 | `sed '2,+3d'`, `'0~2d'`, `'1a text'` | line numbers, `$`, `/re/`; `a\` and the text on the next line | |
 | `\t`, `\s` in a `sed` script | type the tab; `[ 	]` | `\n` in a replacement is a newline |

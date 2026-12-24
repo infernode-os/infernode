@@ -347,8 +347,8 @@ factotumsrv()
 				break;
 			}
 			# keys are kept a line each
-			if(hasnewline(k.attrs)){
-				wc <-= (0, "key with a line break in it");
+			if(hasnewline(k.attrs) || hasnewline(k.secrets)){
+				wc <-= (0, "key with a line break or control character in it");
 				break;
 			}
 			# its protocol's own check: a key the protocol could
@@ -388,7 +388,7 @@ factotumsrv()
 			galg := lookattrval(gattrs, "alg");
 			if(galg == nil)
 				galg = "mldsa87";
-			# CNSA mode is a rule for every key made in it
+			# CNSA 2.0 is a rule for every key made
 			if((cerr := cnsarefuses(galg)) != nil){
 				wc <-= (0, "genkey: " + cerr);
 				break;
@@ -951,11 +951,6 @@ phase(rpc: ref Rpc, s: string)
 	reply(rpc, "phase "+s);
 }
 
-needkey(rpc: ref Rpc, attrs: list of ref Attr)
-{
-	reply(rpc, "needkey "+attrtext(attrs));
-}
-
 reply(rpc: ref Rpc, s: string)
 {
 	rpc.rc <-= reads(s, 0, rpc.nbytes);
@@ -1034,14 +1029,47 @@ parseline(s: string): list of ref Attr
 	return attrs;
 }
 
+# Whether a key can be written to the key file, where a key is a line
+# and the lines are split before their quoting is read: a value with a
+# line break in it is read back as its first part and a second key
+# made of the rest.  The ctl file refuses such a key; a protocol module
+# sets attributes itself (a refreshed token, from a server's answer),
+# so the save asks again, whoever set them.  A key that cannot be
+# written is left out, said once, and the others saved.
+unsaveable: list of string;
+
+saveable(k: ref Key): int
+{
+	if(!hasnewline(k.attrs) && !hasnewline(k.secrets))
+		return 1;
+	d := "";
+	for(al := sortattrs(k.attrs); al != nil; al = tl al){
+		a := hd al;
+		if(hasnewline(a :: nil))
+			continue;
+		if(d != nil)
+			d[len d] = ' ';
+		d += a.text();
+	}
+	for(l := unsaveable; l != nil; l = tl l)
+		if(hd l == d)
+			return 0;
+	if(len unsaveable < 32)
+		unsaveable = d :: unsaveable;
+	sys->fprint(sys->fildes(2), "factotum: key not saved: a control character in one of its values: %s\n", d);
+	return 0;
+}
+
 # whether an attribute's name or value would end a key's line
 hasnewline(attrs: list of ref Attr): int
 {
 	for(; attrs != nil; attrs = tl attrs){
 		a := hd attrs;
 		t := a.name + a.val;
+		# a tab is a blank within quotes, and comes back as it went;
+		# no other control character is a key's
 		for(i := 0; i < len t; i++)
-			if(t[i] == '\n' || t[i] == '\r')
+			if(t[i] < ' ' && t[i] != '\t' || t[i] == 16r7f)
 				return 1;
 	}
 	return 0;
@@ -1119,47 +1147,12 @@ lookattrval(attrs: list of ref Attr, n: string): string
 	return nil;
 }
 
-anyattr(attrs: list of ref Attr, n: string): ref Attr
-{
-	for(; attrs != nil; attrs = tl attrs)
-		if((a := hd attrs).name == n)
-			return a;
-	return nil;
-}
-
 reverse[T](l: list of T): list of T
 {
 	r: list of T;
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
-}
-
-setattrs(lv: list of ref Attr, rv: list of ref Attr): list of ref Attr
-{
-	# new attributes
-	nl: list of ref Attr;
-	for(rl := rv; rl != nil; rl = tl rl)
-		if(anyattr(lv, (hd rl).name) == nil)
-			nl = ref(*hd rl) :: nl;
-
-	# new values
-	for(; lv != nil; lv = tl lv){
-		a := lookattr(rv, (hd lv).name);	# won't take queries
-		if(a != nil)
-			nl = ref *a :: nl;
-	}
-
-	return reverse(nl);
-}
-
-delattrs(lv: list of ref Attr, rv: list of ref Attr): list of ref Attr
-{
-	nl: list of ref Attr;
-	for(; lv != nil; lv = tl lv)
-		if(anyattr(rv, (hd lv).name) == nil)
-			nl = hd lv :: nl;
-	return reverse(nl);
 }
 
 ignored(s: string): int
@@ -1771,7 +1764,7 @@ savekeyfile(path: string): string
 	s := "";
 	keys := allkeys;
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil)
+		if((k := keys[i]) != nil && saveable(k))
 			s += k.text() + "\n";
 
 	plaintext := array of byte s;
@@ -1977,13 +1970,13 @@ keycheck(k: ref Key): string
 	}
 }
 
-# In CNSA mode (/env/cnsamode: login(2)) the one signature algorithm
-# is ML-DSA-87; nil, or why alg is refused.
+# The one signature algorithm is ML-DSA-87 (CNSA 2.0); nil, or why alg
+# is refused.
 cnsarefuses(alg: string): string
 {
 	login := load Login Login->PATH;
-	if(login == nil || !login->cnsamode())
-		return nil;
+	if(login == nil)
+		return sys->sprint("cannot load %s: %r", Login->PATH);
 	return login->cnsaalg(alg);
 }
 
@@ -2240,7 +2233,7 @@ secstoresave(): string
 	s := "";
 	keys := allkeys;	# each slot read once, as in savekeyfile
 	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil)
+		if((k := keys[i]) != nil && saveable(k))
 			s += "key " + k.text() + "\n";
 
 	plaintext := array of byte s;

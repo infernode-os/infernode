@@ -122,7 +122,7 @@ SECSTORE: con "tcp!127.0.0.1!5356";
 secstoreaddr := SECSTORE;
 Minpass: con 8;	# characters in a new account's password
 
-BODYFONT: con "/fonts/combined/unicode.sans.14.font";
+BODYFONT: con "/fonts/combined/go.14.font";
 SMALLFONT: con "/fonts/combined/unicode.sans.12.font";
 FIELDW:   con 300;
 # The longest password the field takes. Not a policy on passwords: a
@@ -887,6 +887,7 @@ buildform(): int
 	dim := int 16r666666ff;
 	text2 := int 16rbbbbbbff;
 	red := int 16rff4444ff;
+	(selbg, seltext) := (accent, bg);
 	if(lucitheme != nil){
 		th := lucitheme->gettheme();
 		if(th != nil){
@@ -897,6 +898,7 @@ buildform(): int
 			dim = th.dim;
 			text2 = th.text2;
 			red = th.red;
+			(selbg, seltext) = (th.selbg, th.seltext);
 		}
 	}
 
@@ -939,7 +941,7 @@ buildform(): int
 		"entry .f.pw -show • -width " + string FIELDW + " -bd 0 -relief flat"
 			+ " -bg " + tkcol(input) + " -fg " + tkcol(text)
 			+ " -highlightthickness 1 -highlightcolor " + tkcol(accent)
-			+ " -selectbackground " + tkcol(accent)
+			+ " -selectbackground " + tkcol(selbg) + " -selectforeground " + tkcol(seltext)
 			+ bodyf,
 		"label .f.status -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(dim) + bodyf,
 		"label .f.err -bd 0 -justify center -bg " + tkcol(bg) + " -fg " + tkcol(red) + bodyf,
@@ -1282,42 +1284,8 @@ finishunlock()
 {
 	statusmsg = "Unlocked";
 	redraw();
-	ensurellmsrv();
 	statusmsg = "Starting desktop...";
 	redraw();
-}
-
-# Start llmsrv if not already running.
-# llmsrv may have failed during profile because the API key
-# was only in secstore (not yet loaded at profile time).
-ensurellmsrv()
-{
-	(ok, nil) := sys->stat("/mnt/llm");
-	if(ok >= 0)
-		return;	# already running
-
-	sys->fprint(stderr, "logon: /mnt/llm not mounted, starting llmsrv\n");
-	done := chan of int;
-	spawn startllmsrv(done);
-	<-done;	# llmsrv's init returns once /mnt/llm is mounted
-}
-
-# In a process of its own: llmsrv's init takes a new process group.
-startllmsrv(done: chan of int)
-{
-	mod := load Command "/dis/llmsrv.dis";
-	if(mod == nil) {
-		sys->fprint(stderr, "logon: cannot load llmsrv: %r\n");
-		done <-= 0;
-		return;
-	}
-	{
-		mod->init(nil, "llmsrv" :: nil);
-	} exception e {
-	"*" =>
-		sys->fprint(stderr, "logon: llmsrv: %s\n", e);	# no key yet, say
-	}
-	done <-= 1;
 }
 
 connectfactotum(pass, recoverypass, fidopin: string): string

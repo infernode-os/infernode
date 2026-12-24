@@ -38,5 +38,6 @@ installsh:V:
 	cp log.sh $DISBIN/log.sh
 	cp status.sh $DISBIN/status.sh
 	cp diff.sh $DISBIN/diff.sh
+	chmod a+rx $DISBIN/log.sh $DISBIN/status.sh $DISBIN/diff.sh
 
 install:V: installsh

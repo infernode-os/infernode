@@ -20,6 +20,8 @@ implement Slack9p;
 include "sys.m";
 	sys: Sys;
 
+include "legacy.m";
+
 include "draw.m";
 
 include "arg.m";
@@ -62,6 +64,8 @@ Slack9p: module
 Qroot, Qctl, Qws, Qevent, Qchans, Qdms, Qconv, Qinfo, Qhistory, Qfeed, Qpost: con iota;
 
 MAXWS: con 255;
+MAXCONV: con 4096;	# conversations of one workspace: its path has 16 bits for them
+MAXID: con 64;		# a conversation id
 KEEP: con 200;		# messages kept for each conversation, and for event
 DEFAPI: con "https://slack.com/api";
 
@@ -111,6 +115,7 @@ Pos: adt {
 	fid:	int;
 	path:	big;
 	seq:	int;
+	rest:	array of byte;	# of lines begun, what a read had no room for
 };
 
 # history, fetched for a fid at its first read
@@ -180,10 +185,6 @@ init(nil: ref Draw->Context, args: list of string)
 	   websocket == nil || factotum == nil || styxservers == nil)
 		fatal(sys->sprint("cannot load a module: %r"));
 	json->init(bufio);
-	if((e := webclient->init()) != nil)
-		fatal("webclient: " + e);
-	if((e = websocket->init()) != nil)
-		fatal("websocket: " + e);
 	factotum->init();
 	styx = load Styx Styx->PATH;
 	if(styx == nil)
@@ -221,9 +222,12 @@ init(nil: ref Draw->Context, args: list of string)
 	srv.replychan = chan of ref Rmsg;
 	spawn replier(srv.replychan);
 	fds[0] = nil;
-	pidc := chan of int;
-	spawn serveloop(tchan, pidc);
-	<-pidc;
+	# the serve loop loads Slack's HTTP and WebSocket clients, in a
+	# name space of its own (legacynet), and says whether it could
+	errc := chan of string;
+	spawn serveloop(tchan, errc);
+	if((e := <-errc) != nil)
+		fatal(e);
 	if(sys->mount(fds[1], nil, mountpt, Sys->MREPL, nil) < 0)
 		fatal(sys->sprint("mount %s: %r", mountpt));
 }
@@ -398,9 +402,13 @@ mkdir(p: big, name: string, perm: int): ref Sys->Dir
 # The serve loop: 9P, and what the Web API and the sockets bring
 #
 
-serveloop(tchan: chan of ref Tmsg, pidc: chan of int)
+serveloop(tchan: chan of ref Tmsg, errc: chan of string)
 {
-	pidc <-= sys->pctl(0, nil);
+	if((e := legacynet()) != nil) {
+		errc <-= e;
+		return;
+	}
+	errc <-= nil;
 	for(;;) alt {
 	m := <-tchan =>
 		if(m == nil || tagof m == tagof Tmsg.Readerror) {
@@ -436,7 +444,7 @@ serve(m: ref Tmsg)
 		if(t == Qfeed || t == Qevent) {
 			# a reader has what comes after its open
 			lock();
-			poss = ref Pos(gm.fid, c.path, lastseq(c.path)) :: poss;
+			poss = ref Pos(gm.fid, c.path, lastseq(c.path), nil) :: poss;
 			unlock();
 		}
 		srv.open(gm);
@@ -632,6 +640,10 @@ deliver(m: ref Tmsg.Read, p: big): int
 			pos = hd l;
 	if(pos == nil)
 		return 0;
+	if(pos.rest != nil) {
+		sendrest(m, pos);
+		return 1;
+	}
 	w := getws(QWS(p));
 	if(w == nil) {
 		srv.reply(ref Rmsg.Error(m.tag, "workspace gone"));
@@ -655,18 +667,42 @@ deliver(m: ref Tmsg.Read, p: big): int
 	if(pend == nil)
 		return 0;
 	s := "";
+	n := 0;
 	for(; pend != nil; pend = tl pend) {
 		x := hd pend;
-		if(s != "" && len array of byte (s + x.line) > m.count)
+		nb := len array of byte x.line;
+		if(s != "" && n + nb > m.count)
 			break;
 		s += x.line;
+		n += nb;
 		pos.seq = x.seq;
 	}
-	b := array of byte s;
-	if(len b > m.count)
-		b = b[0:m.count];
-	srv.reply(ref Rmsg.Read(m.tag, b));
+	# a line longer than the read is given in pieces, the rest kept
+	pos.rest = array of byte s;
+	sendrest(m, pos);
 	return 1;
+}
+
+# As much of pos.rest as the read takes, cut between runes.
+sendrest(m: ref Tmsg.Read, pos: ref Pos)
+{
+	b := pos.rest;
+	n := m.count;
+	if(n <= 0) {
+		srv.reply(ref Rmsg.Read(m.tag, array[0] of byte));
+		return;
+	}
+	if(len b <= n) {
+		pos.rest = nil;
+		srv.reply(ref Rmsg.Read(m.tag, b));
+		return;
+	}
+	while(n > 0 && (int b[n] & 16rC0) == 16r80)
+		n--;
+	if(n == 0)
+		n = m.count;	# a read shorter than a rune
+	pos.rest = b[n:];
+	srv.reply(ref Rmsg.Read(m.tag, b[0:n]));
 }
 
 wake(p: big)
@@ -750,6 +786,20 @@ ctl(s: string): string
 	return "unknown command: " + verb;
 }
 
+# A conversation id as it is taken from Slack: a name, and short.
+goodid(s: string): int
+{
+	if(len s > MAXID || !goodname(s))
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == ' ' || s[i] >= 16r7f)
+			return 0;
+	return 1;
+}
+
+saidbad := 0;
+saidfull := 0;
+
 goodname(s: string): int
 {
 	if(s == "" || s == "." || s == ".." || s == "ctl")
@@ -830,9 +880,17 @@ result(r: ref Result)
 				ci = i;
 			}
 		if(c == nil) {
-			# a conversation made since the connection: named by its id
-			c = ref Conv(x.chanid, x.chanid, len x.chanid > 0 && x.chanid[0] == 'D', nil, nil, 0, nil, 0);
+			# a conversation made since the connection: named by its id,
+			# which is a file's name
+			if(!goodid(x.chanid)) {
+				if(!saidbad++)
+					sys->fprint(stderr, "slack9p: %s: a message for a conversation whose id is no name: ignored, with any like it\n", w.name);
+				return;
+			}
+			c = ref Conv(x.chanid, x.chanid, x.chanid[0] == 'D', nil, nil, 0, nil, 0);
 			ci = addconv(w, c);
+			if(ci < 0)
+				return;
 			vers++;
 		}
 		line := x.ts + " " + username(w, x.userid) + " " + fold(slacktext(w, x.text)) + "\n";
@@ -878,6 +936,11 @@ addconv(w: ref Ws, c: ref Conv): int
 	for(i := 0; i < w.nconv; i++)
 		if(w.convs[i].id == c.id)
 			return i;
+	if(w.nconv >= MAXCONV) {
+		if(!saidfull++)
+			sys->fprint(stderr, "slack9p: %s: more than %d conversations: the rest, and their messages, are ignored\n", w.name, MAXCONV);
+		return -1;
+	}
 	if(w.nconv == len w.convs) {
 		a := array[2 * len w.convs] of ref Conv;
 		a[0:] = w.convs;
@@ -1036,6 +1099,8 @@ connect(ws, api: string, gen: int)
 			ch := hd m;
 			c := ref Conv;
 			c.id = jstr(ch, "id");
+			if(!goodid(c.id))
+				continue;
 			c.name = jstr(ch, "name");
 			if(istrue(ch.get("is_im"))) {
 				c.dm = 1;
@@ -1130,6 +1195,39 @@ socket(ws, api: string, gen: int)
 	}
 }
 
+haspfx(s, pfx: string): int
+{
+	return len s >= len pfx && s[0:len pfx] == pfx;
+}
+
+# An API URL that is plain HTTP to this machine (a test's).
+plainlocal(api: string): int
+{
+	if(!haspfx(api, "http://"))
+		return 0;
+	h := api[len "http://":];
+	for(i := 0; i < len h; i++)
+		if(h[i] == '/' || h[i] == '?' || h[i] == '#')
+			break;
+	h = h[0:i];
+	if(haspfx(h, "[::1]"))
+		h = h[len "[::1]":];
+	else if(haspfx(h, "127.0.0.1"))
+		h = h[len "127.0.0.1":];
+	else if(haspfx(h, "localhost"))
+		h = h[len "localhost":];
+	else
+		return 0;
+	if(h == "")
+		return 1;
+	if(h[0] != ':')
+		return 0;
+	for(i = 1; i < len h; i++)
+		if(h[i] < '0' || h[i] > '9')
+			return 0;
+	return 1;
+}
+
 socket1(ws, api: string, gen: int): string
 {
 	(tok, terr) := token("slack-socket", ws);
@@ -1141,6 +1239,10 @@ socket1(ws, api: string, gen: int): string
 	url := jstr(o, "url");
 	if(url == nil)
 		return "apps.connections.open: no url";
+	# Socket Mode carries every message: in clear only where the API
+	# itself was asked in clear, on this machine
+	if(!haspfx(url, "wss://") && !(haspfx(url, "ws://") && plainlocal(api)))
+		return "apps.connections.open: its url is not wss://: not dialled";
 	(c, derr) := websocket->dial(url, nil);
 	if(c == nil)
 		return "dial: " + derr;
@@ -1367,4 +1469,23 @@ fatal(s: string)
 {
 	sys->fprint(stderr, "slack9p: %s\n", s);
 	raise "fail:error";
+}
+
+# slack9p is an exception to the core (/lib/sh/core): Slack speaks the
+# public web's TLS.  Its serve loop, and the sockets it starts, have
+# the legacy pieces (legacy(2)), and the HTTP and WebSocket clients are
+# initialised there, as the TLS under them loads its pieces then; the
+# caller's name space, where /mnt/slack is mounted, keeps the core.
+legacynet(): string
+{
+	legacy := load Legacy Legacy->PATH;
+	if(legacy == nil)
+		return sys->sprint("cannot load %s: %r", Legacy->PATH);
+	if((e := legacy->bind()) != nil)
+		return e;
+	if((e = webclient->init()) != nil)
+		return "webclient: " + e;
+	if((e = websocket->init()) != nil)
+		return "websocket: " + e;
+	return nil;
 }

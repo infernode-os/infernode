@@ -1814,7 +1814,14 @@ marklval(n: ref Node): int
 	Odot =>
 		if(n.right.decl.store != Dfield)
 			return 0;
-		if(n.right.decl.cycle != byte 0 && n.right.decl.cyc == byte 0)
+		#
+		# only under -y: a cycle needs no cyclic otherwise. limbo in C
+		# had this test ask always and circlval let it by, but the
+		# answer was still "not an lval", which stopped the checking
+		# of what the assignment was part of: i = p.next = q put a
+		# ref in an int
+		#
+		if(oldcycles && n.right.decl.cycle != byte 0 && n.right.decl.cyc == byte 0)
 			return -1;
 		if(n.left.ty.kind != Tref && marklval(n.left) == 0)
 			nwarn(n, "assignment to "+etconv(n)+" ignored");
@@ -1825,7 +1832,7 @@ marklval(n: ref Node): int
 		return 0;
 	Oind =>
 		for(id := n.ty.ids; id != nil; id = id.next)
-			if(id.cycle != byte 0 && id.cyc == byte 0)
+			if(oldcycles && id.cycle != byte 0 && id.cyc == byte 0)
 				return -1;
 		return 1;
 	Oslice =>

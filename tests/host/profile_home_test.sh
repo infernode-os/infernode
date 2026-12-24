@@ -25,7 +25,15 @@ set -u
 
 T=$(mktemp -d)
 EMUPID=
-trap 'rm -rf "$T"; [ -n "$EMUPID" ] && kill "$EMUPID" 2>/dev/null; true' EXIT HUP INT TERM
+# With no home at all the profile makes /usr/<user> in the tree's root,
+# where it outlived the test: a later boot's login screen then kept its
+# choice of interface there (/usr/<user>/lib/interface) and every test
+# after it that booted as that user started the interface last chosen.
+# Removed afterwards if the test made it.
+U=$(id -un)
+leftusr=
+[ -e "$ROOT/usr/$U" ] || leftusr="$ROOT/usr/$U"
+trap 'rm -rf "$T"; [ -n "$leftusr" ] && rm -rf "$leftusr"; [ -n "$EMUPID" ] && kill "$EMUPID" 2>/dev/null; true' EXIT HUP INT TERM
 
 status=0
 pass() { echo "PASS: $1"; }

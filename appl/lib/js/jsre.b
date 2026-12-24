@@ -25,7 +25,13 @@ R: adt {
 	allnames:	list of string;
 	group:	int;		# groups opened so far
 	names:	array of string;
+	depth:	int;		# groups and classes open, nested
 };
+
+# How deeply a pattern's groups and classes may nest: each level is Dis
+# stack from the emulator's shared main pool (a million nested groups
+# took all of it).
+Maxdepth: con 2000;
 
 init()
 {
@@ -65,7 +71,7 @@ parse(pat: string, flags: int): (ref Pattern, string)
 	if(sys == nil)
 		init();
 	u := (flags & (Fu|Fv)) != 0;
-	r := ref R(pat, 0, u, (flags & Fv) != 0, u, 0, nil, 0, nil);
+	r := ref R(pat, 0, u, (flags & Fv) != 0, u, 0, nil, 0, nil, 0);
 	{
 		scan(r);
 		if(r.allnames != nil)
@@ -198,7 +204,7 @@ scan(r: ref R)
 		if(i + 1 < n && s[i+1] == '?') {
 			if(i + 2 < n && s[i+2] == '<' && i + 3 < n && s[i+3] != '=' && s[i+3] != '!') {
 				r.ngroups++;
-				t := ref R(s, i + 3, r.u, r.v, 1, 0, nil, 0, nil);
+				t := ref R(s, i + 3, r.u, r.v, 1, 0, nil, 0, nil, 0);
 				{
 					r.allnames = groupname(t) :: r.allnames;
 				} exception {
@@ -216,6 +222,15 @@ scan(r: ref R)
 
 # (the tree, the group names within it)
 disjunction(r: ref R): (ref Re, list of string)
+{
+	if(++r.depth > Maxdepth)
+		fail(r, "groups nested too deeply");
+	x := disjunction1(r);
+	r.depth--;
+	return x;
+}
+
+disjunction1(r: ref R): (ref Re, list of string)
 {
 	alts: list of ref Re;
 	names: list of string;
@@ -532,23 +547,20 @@ groupname(r: ref R): string
 		}
 		if(first && !jslex->isidstart(c) || !first && !jslex->isidpart(c))
 			fail(r, "invalid group name");
-		name = putcp(name, c);
+		{
+			pc := c;
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				name[len name] = 16rD800 + (pc >> 10);
+				name[len name] = 16rDC00 + (pc & 16r3FF);
+			} else
+				name[len name] = pc;
+		}
 		first = 0;
 	}
 	if(name == nil)
 		fail(r, "empty group name");
 	return name;
-}
-
-putcp(s: string, c: int): string
-{
-	if(c > 16rFFFF) {
-		c -= 16r10000;
-		s[len s] = 16rD800 + (c >> 10);
-		s[len s] = 16rDC00 + (c & 16r3FF);
-	} else
-		s[len s] = c;
-	return s;
 }
 
 # after \u: XXXX, a pair of \uXXXX surrogates, or (in u mode) {X...};
@@ -796,6 +808,15 @@ lookup(t: array of string, s: string): int
 # after the [
 class(r: ref R): ref Re
 {
+	if(++r.depth > Maxdepth)
+		fail(r, "classes nested too deeply");
+	x := class1(r);
+	r.depth--;
+	return x;
+}
+
+class1(r: ref R): ref Re
+{
 	neg := eat(r, '^');
 	if(r.v) {
 		(set, strs) := classset(r);
@@ -891,6 +912,15 @@ classatom(r: ref R): ref Item
 
 # the contents of a v-mode class, up to and past its ]: (set, whether it may contain strings)
 classset(r: ref R): (ref Set, int)
+{
+	if(++r.depth > Maxdepth)
+		fail(r, "classes nested too deeply");
+	x := classset1(r);
+	r.depth--;
+	return x;
+}
+
+classset1(r: ref R): (ref Set, int)
 {
 	if(eat(r, ']'))
 		return (ref Set(Ounion, nil), 0);
@@ -1019,7 +1049,15 @@ qstrings(r: ref R): (ref Item, int, int)
 			r.pos++;
 			continue;
 		}
-		s = putcp(s, setchar(r));
+		{
+			pc := setchar(r);
+			if(pc > 16rFFFF) {
+				pc -= 16r10000;
+				s[len s] = 16rD800 + (pc >> 10);
+				s[len s] = 16rDC00 + (pc & 16r3FF);
+			} else
+				s[len s] = pc;
+		}
 		n++;
 	}
 	a := array[len l] of string;

@@ -39,6 +39,9 @@ include "string.m";
 	str: String;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	splitfirst, strip, validatepath: import toollib;
 
 ToolEditor: module {
 	init: fn(): string;
@@ -55,6 +58,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -377,13 +384,17 @@ readfile(path: string): (string, string)
 
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n < 0)
 			return (nil, sys->sprint("error: reading %s: %r", path));
 		if(n == 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	fd = nil;
 	return (result, nil);
@@ -485,13 +496,17 @@ checkwritable(path: string): string
 	# were not seen, a narrower "ro" among them
 	raw := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n < 0)
 			return "error: cannot read writable path grants";
 		if(n == 0)
 			break;
-		raw += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		raw += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		if(len raw > 1024*1024)
 			return "error: writable path grants exceed limit";
 	}
@@ -528,55 +543,7 @@ checkwritable(path: string): string
 	return sys->sprint("error: %s is not covered by an rw path grant", path);
 }
 
-# Reject path forms whose lexical spelling can escape a namespace grant.
-validatepath(path: string): string
-{
-	if(path == nil || len path == 0)
-		return "empty path";
-	if(path[0] != '/')
-		return "path must be absolute";
-	for(i := 0; i < len path; i++)
-		if(path[i] == ' ' || path[i] == '\n' || path[i] == '\r' ||
-		   path[i] == '\t' || path[i] == ',' || path[i] == '=')
-			return "path contains control delimiter";
-	start := 1;
-	for(i = 1; i <= len path; i++) {
-		if(i == len path || path[i] == '/') {
-			comp := path[start:i];
-			if(comp == "")
-				return "empty path component";
-			if(comp == "." || comp == "..")
-				return "dot path component";
-			start = i + 1;
-		}
-	}
-	return nil;
-}
-
 # --- String helpers ---
-
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
-}
-
-splitfirst(s: string): (string, string)
-{
-	s = strip(s);
-	for(i := 0; i < len s; i++) {
-		if(s[i] == ' ' || s[i] == '\t')
-			return (s[0:i], strip(s[i:]));
-	}
-	return (s, "");
-}
 
 contains(s, sub: string): int
 {

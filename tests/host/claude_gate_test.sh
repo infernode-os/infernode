@@ -223,13 +223,23 @@ grep -q 'login was refused' "$TMP/apierr" || fail "api error: message does not n
 code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
     -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_API_ERROR rate_limit"}]}')"
 [ "$code" = 429 ] || fail "api error: rate_limit status $code, not 429"
+python3 - "$TMP/apierr" <<'PY' || fail "api error: rate_limit not marked retryable ($(cat "$TMP/apierr"))"
+import json, sys
+e = json.load(open(sys.argv[1]))["error"]
+assert e["type"] == e["code"] == e["reason"] == "usage_limit" and e["retryable"] is True
+assert "rate_limit" in e["message"]
+PY
+grep -q retryable "$TMP/apierr" || fail "api error: no retryable"
+code="$(curl -s -o "$TMP/apierr" -w '%{http_code}' "$BASE/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_API_ERROR billing_error"}]}')"
+[ "$code" = 402 ] && ! grep -q retryable "$TMP/apierr" || fail "api error: billing_error $code marked retryable ($(cat "$TMP/apierr"))"
 r="$(req '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_SAY lemur"},{"role":"assistant","content":"MOCK_SAID: lemur"},{"role":"user","content":"MOCK_API_ERROR authentication_failed"},{"role":"user","content":"MOCK_SAY okapi"}]}' | content)"
 [ "$r" = "MOCK_SAID: okapi REPLAYED" ] || fail "api error: the next turn not served from the history ($r)"
 pass "a failed API call answered 401/429 with its type, the conversation replayed after"
 
 # 12. CLAUDE_GATE_SESSIONS=0 and CLAUDE_GATE_EFFORT=cli: every request
 #     replays the history, and no effort is passed.
-CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
+CLAUDE_GATE_MOCK=1 CLAUDE_GATE_SESSIONS=0 CLAUDE_GATE_EFFORT=cli CLAUDE_GATE_MODELS="claude-a-1, claude-b-2" CLAUDE_GATE_MOCK_WINDOW=1000000 CLAUDE_GATE_PORT=21498 python3 "$GATE" >/dev/null 2>&1 &
 P2=$!
 i=0
 while ! curl -sf -m 1 "http://127.0.0.1:21498/health" >/dev/null 2>&1; do
@@ -240,7 +250,15 @@ curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"mod
 r="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"alpha"},
     {"role":"assistant","content":"MOCK_REPLY: alpha"},{"role":"user","content":"beta"}]}' | content)"
 r2="$(curl -sf "$B2/v1/chat/completions" -H 'Content-Type: application/json' -d '{"model":"sonnet","messages":[{"role":"user","content":"MOCK_EFFORT"}]}' | content)"
+h="$(curl -sf "$B2/health")"; m="$(curl -sf "$B2/v1/models")"
+echo "$m" | python3 -c 'import json,sys; d={x["id"]: x.get("context_window") for x in json.load(sys.stdin)["data"]}; assert d == {"claude-a-1": 1000000, "claude-b-2": 1000000, "sonnet": 1000000}, d' ||
+    { kill $P2; fail "windows, or the model asked for, not in /v1/models ($m)"; }
+curl -sf "$BASE/v1/models" | grep -q context_window && { kill $P2; fail "a window given that is not known"; }
 kill $P2 2>/dev/null || true; wait $P2 2>/dev/null || true
+echo "$h" | grep -q '"stateless": true' || fail "SESSIONS=0: not reported stateless ($h)"
+echo "$out" | grep -q '"stateless": false' || fail "kept sessions reported stateless ($out)"
+echo "$m" | python3 -c 'import json,sys; assert [d["id"] for d in json.load(sys.stdin)["data"]] [:2] == ["claude-a-1", "claude-b-2"]' ||
+    fail "CLAUDE_GATE_MODELS not advertised ($m)"
 echo "$r" | grep -q 'conversation_history' || fail "SESSIONS=0: history not replayed ($r)"
 [ "$r2" = "MOCK_EFFORT: cli" ] || fail "EFFORT=cli: an effort was passed ($r2)"
 pass "CLAUDE_GATE_SESSIONS=0 replays; CLAUDE_GATE_EFFORT=cli passes none"
@@ -273,6 +291,33 @@ for h in ("127.0.0.1", "127.1.2.3", "::1", "[::1]", "localhost"):
 for h in ("0.0.0.0", "", "::", "192.168.1.5", "10.0.0.1", "example.com", "localhost.evil"):
     assert not g.is_loopback(h), h
 PY
+# What /health says the CLI did is from the CLI's messages: a tool it was
+# given that no caller sent, the model that answered, when a limit ends.
+CLAUDE_GATE_MOCK=1 python3 - "$GATE" <<'PY' || fail "what the CLI did"
+import importlib.util, sys, time, types
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+o = g.OBSERVED
+o.init({"claude_code_version": "9.9", "tools": ["mcp__nerva__read"]})
+assert o.health()["foreign_tools"] == [] and o.health()["cli_version"] == "9.9"
+o.init({"tools": ["mcp__nerva__read", "Bash"]})
+assert o.health()["foreign_tools"] == ["Bash"]
+for m in ("a", "a", "b"):
+    o.event({"type": "message_start", "message": {"model": m}})
+o.event({"type": "message_delta", "delta": {"stop_reason": "refusal"}})
+assert o.health()["models_served"] == {"a": 2, "b": 1}
+assert o.health()["stop_reasons"] == {"refusal": 1}
+L = types.SimpleNamespace
+o.limit(L(status="rejected", resets_at=time.time() + 100))
+e = g.api_error_event(("rate_limit", ""))[2]
+assert e[0] == 429 and 90 < e[2]["retry_after"] <= 100, e
+o.limit(L(status="allowed", resets_at=time.time() + 100))
+assert "retry_after" not in g.api_error_event(("rate_limit", ""))[2][2]
+e = g.api_error_event(("server_error", ""), 529)[2]
+assert e[0] == 503 and e[2] == {"reason": "model_capacity", "code": "model_capacity", "retryable": True}, e
+assert g.api_error_event(("server_error", ""), 500)[2] == (502, "api_error", {})
+PY
+pass "/health reports what the CLI said of itself; a limit says when to retry"
 pass "non-loopback bind refused without CLAUDE_GATE_ALLOW_REMOTE=1, warned of with it"
 
 # 13. Edge cases (tools/gate-bench/CAMPAIGN.md, T1): malformed bodies,

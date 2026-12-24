@@ -289,14 +289,14 @@ init(ctxt: ref Draw->Context, args: list of string)
 	yellowcol_g = display_g.color(th.yellow);
 
 	# Load fonts
-	mainfont = Font.open(display_g, "/fonts/combined/unicode.sans.14.font");
+	mainfont = Font.open(display_g, "/fonts/combined/go.14.font");
 	if(mainfont == nil)
 		mainfont = Font.open(display_g, "*default*");
 	if(mainfont == nil) {
 		sys->fprint(stderr, "lucipres: cannot load any font\n");
 		return;
 	}
-	monofont_g = Font.open(display_g, "/fonts/combined/unicode.14.font");
+	monofont_g = Font.open(display_g, "/fonts/combined/gomono.14.font");
 	if(monofont_g == nil)
 		monofont_g = mainfont;
 
@@ -1074,14 +1074,6 @@ handledrag(art: ref Artifact, startpt: Point)
 }
 
 # --- Context menu ---
-
-# Long-press timer: after LONGPRESS_MS, signal the press sequence back to
-# the event loop, which opens the context menu if that press is still held.
-lptimer(seq: int)
-{
-	sys->sleep(LONGPRESS_MS);
-	lpch <-= seq;
-}
 
 # Show a context menu.  When lucifer has handed us the shared presscr
 # (setpresscr), draw on a top-most overlay window so the menu floats
@@ -2395,74 +2387,6 @@ splitlines(text: string): list of string
 }
 
 # --- Attribute parsing (shared) ---
-
-parseattrs(s: string): list of ref Attr
-{
-	kstarts := array[32] of int;
-	eqposs := array[32] of int;
-	nkp := 0;
-
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t'))
-		i++;
-
-	j := i;
-	while(j < len s) {
-		if(s[j] == '=') {
-			kstart := j - 1;
-			while(kstart > i && s[kstart - 1] != ' ' && s[kstart - 1] != '\t')
-				kstart--;
-			if(kstart >= 0 && kstart < j) {
-				if(kstart == 0 || kstart == i || s[kstart - 1] == ' ' || s[kstart - 1] == '\t') {
-					if(nkp >= len kstarts) {
-						nks := array[len kstarts * 2] of int;
-						nks[0:] = kstarts[0:nkp];
-						kstarts = nks;
-						neq := array[len eqposs * 2] of int;
-						neq[0:] = eqposs[0:nkp];
-						eqposs = neq;
-					}
-					kstarts[nkp] = kstart;
-					eqposs[nkp] = j;
-					nkp++;
-				}
-			}
-		}
-		j++;
-	}
-
-	attrs: list of ref Attr;
-	for(k := 0; k < nkp; k++) {
-		key := s[kstarts[k]:eqposs[k]];
-		vstart := eqposs[k] + 1;
-		vend: int;
-		if(key != "text" && key != "data" && k + 1 < nkp) {
-			vend = kstarts[k + 1];
-			while(vend > vstart && (s[vend - 1] == ' ' || s[vend - 1] == '\t'))
-				vend--;
-		} else
-			vend = len s;
-		val := "";
-		if(vstart < vend)
-			val = s[vstart:vend];
-		attrs = ref Attr(key, val) :: attrs;
-		if(key == "text" || key == "data")
-			break;
-	}
-
-	rev: list of ref Attr;
-	for(; attrs != nil; attrs = tl attrs)
-		rev = hd attrs :: rev;
-	return rev;
-}
-
-getattr(attrs: list of ref Attr, key: string): string
-{
-	for(; attrs != nil; attrs = tl attrs)
-		if((hd attrs).key == key)
-			return (hd attrs).val;
-	return nil;
-}
 
 # --- Helpers ---
 

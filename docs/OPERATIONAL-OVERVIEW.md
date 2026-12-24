@@ -48,7 +48,7 @@ When an agent session starts, `nsconstruct` restricts the namespace:
 - `/dis` reduced to `lib/`, `veltro/` (+ `sh.dis` if exec is active)
 - `/dis/veltro/tools/` reduced to only the registered tool `.dis` files
 - `/dev` reduced to `cons`, `null`, `time`
-- `/n` reduced to capability-gated foreign imports; `/mnt/speech` only if explicitly granted via paths (migrated from `/n/speech`, INFR-403); `/mnt/git` is derived only for the fixed `git` tool (migrated from `/n/git`, INFR-401)
+- `/n` reduced to capability-gated foreign imports; `/mnt/speech` derived only for the `say` and `hear` tools, narrowed to `say`, `voices` and `ask` (migrated from `/n/speech`, INFR-403); `/mnt/git` is derived only for the fixed `git` tool (migrated from `/n/git`, INFR-401)
 - `/tmp` writable only at `/tmp/veltro/scratch/`
 
 The agent cannot see files it wasn't granted. Subagents can only narrow further.
@@ -74,7 +74,7 @@ All of this writes to `/mnt/toolctl/ctl`. The agent picks up the new state at th
 
 ## Cross-Host
 
-The same agent stack runs on a Jetson (Linux ARM64) over ZeroTier. 9P mounts work cross-host with Inferno keyring authentication (a hybrid post-quantum STS handshake: ML-KEM-768, or ML-KEM-1024 with ML-DSA-87 keys in CNSA strict mode via `CNSAMODE`) and, by default, `aes_256_gcm` on the link (`mount`, `listen`). You can mount a remote Inferno namespace locally or vice versa.
+The same agent stack runs on a Jetson (Linux ARM64) over ZeroTier. 9P mounts work cross-host with Inferno keyring authentication (a hybrid post-quantum STS handshake: ML-KEM-1024 with ML-DSA-87 keys, the one form) and, by default, `aes_256_gcm` on the link (`mount`, `listen`). You can mount a remote Inferno namespace locally or vice versa.
 
 ---
 

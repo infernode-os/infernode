@@ -15,7 +15,7 @@ stderr: ref Sys->FD;
 usage()
 {
 	  sys->fprint(stderr, "Usage: tokenize string delimiters\n");
-	  raise "fail: usage";
+	  raise "fail:usage";
 }
 
 init(nil: ref Draw->Context, args : list of string)

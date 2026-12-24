@@ -17,7 +17,7 @@
  * equal, are cleared.
  */
 static DigestState*
-hmac_x(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s,
+hmac_work(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s,
 	DigestState*(*x)(uchar*, ulong, uchar*, DigestState*), int xlen, int bsize)
 {
 	int i;
@@ -79,6 +79,26 @@ hmac_x(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *
 	secureZero(&inner, sizeof(inner));
 	secureZero(&outer, sizeof(outer));
 	return nil;
+}
+
+/*
+ * The work is done in a frame of its own and the stack below is cleared
+ * after it: a block function leaves the message schedule and its working
+ * variables in its frame, and the blocks here begin with the key.
+ */
+enum { Hmacstack = 3072 };
+
+static DigestState*
+hmac_x(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s,
+	DigestState*(*x)(uchar*, ulong, uchar*, DigestState*), int xlen, int bsize)
+{
+	DigestState *(*volatile f)(uchar*, ulong, uchar*, ulong, uchar*, DigestState*,
+		DigestState*(*)(uchar*, ulong, uchar*, DigestState*), int, int) = hmac_work;
+	DigestState *r;
+
+	r = f(p, len, key, klen, digest, s, x, xlen, bsize);
+	secureStackClear(Hmacstack);
+	return r;
 }
 
 DigestState*

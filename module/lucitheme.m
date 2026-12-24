@@ -96,7 +96,51 @@ Lucitheme: module
 		# has its own accent and text2. ---
 		editunfocused: int;
 		edithold:     int;
+
+		# --- Interaction, after edithold for the same reason.  Each
+		# ground has the text that goes on it, so no program puts one
+		# role's text on another role's ground and hopes it reads.
+		# Plan 9's model, which every theme can follow in its own
+		# colours: a selection of text keeps the text on a quiet
+		# ground (acme, rio); the item a held button would choose is
+		# shown inverted (menuhit.c); a window shows by its frame
+		# whether it has the keyboard (rio).
+		#
+		# menuhilittext	the text of the menu item under the pointer,
+		#		on menuhilit (menuhit.c's htext)
+		# hover, hovertext	a control under the pointer, button up
+		#		(a Tk button's active state); a theme that wants
+		#		none, as Plan 9 has none, sets hover to bg
+		# press, presstext	a control while a button is held on it
+		# selbg, seltext	selected text: Tk entries, text and
+		#		lists, a shell's selection, a toggle that is on
+		# windowborderdim	the frame of a window without the
+		#		keyboard (rio's lighttitlecol); windowborder is
+		#		the one with it
+		# desktop	wm/wm's screen between windows (rio's 777777,
+		#		which it is when a theme does not set it)
+		#
+		# A theme that sets none of them looks as it did: each comes
+		# from the role it used to borrow (menuhilit, accent,
+		# windowborder), with its text made to read on it. ---
+		menuhilittext:	int;
+		hover:		int;
+		hovertext:	int;
+		press:		int;
+		presstext:	int;
+		selbg:		int;
+		seltext:	int;
+		windowborderdim:	int;
+		desktop:	int;
 	};
+
+	# fg if it reads on bg (4.5:1, WCAG 2), else black or white,
+	# whichever reads better: how a role's text is made when a theme
+	# does not set it.
+	readable: fn(fg, bg: int): int;
+
+	# WCAG 2 contrast of two RRGGBBAA colours, times 100 (450 is 4.5:1).
+	contrast: fn(a, b: int): int;
 
 	# Load the currently active theme.
 	# Reads /lib/lucifer/theme/current for the theme name,

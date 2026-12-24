@@ -1,0 +1,3 @@
+# Classes the timing test (ct_leak_test.sh -t) leaves out: a bad tag is
+# refused before anything is decrypted, and that it was bad is the answer.
+libsec aes256gcm decrypt Case:badtag.*

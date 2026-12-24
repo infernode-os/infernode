@@ -45,6 +45,8 @@ init(nil: ref Draw->Context, argv: list of string)
 				arg->usage();
 		'f' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		*   =>
@@ -175,12 +177,6 @@ rmexportroot(root: string)
 	sys->unmount(nil, root + "/dev");
 	sys->remove(root + "/dev");
 	sys->remove(root);
-}
-
-exists(f: string): int
-{
-	(ok, nil) := sys->stat(f);
-	return ok >= 0;
 }
 
 user(): string

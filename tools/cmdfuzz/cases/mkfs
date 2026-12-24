@@ -1,0 +1,3 @@
+# archfs could not read a name mkfs had quoted.
+run	"mkdir -p t; echo + > proto; echo hi > 't/a b'; disk/mkfs -a -s t proto > in; mkdir m; archfs -m m in; cat 'm/a b'; unmount m"
+out	"hi\n"

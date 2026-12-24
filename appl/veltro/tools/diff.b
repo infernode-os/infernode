@@ -272,7 +272,7 @@ formathunks(edits: list of ref Edit, context, oldlen, newlen: int): string
 	result := "";
 
 	# Convert list to array for easier indexing
-	editarr := array[listlen(edits)] of ref Edit;
+	editarr := array[len edits] of ref Edit;
 	i := 0;
 	for(e := edits; e != nil; e = tl e) {
 		editarr[i] = hd e;
@@ -369,13 +369,4 @@ formathunk(edits: array of ref Edit, start, end: int): string
 	}
 
 	return result;
-}
-
-# Count list length
-listlen(l: list of ref Edit): int
-{
-	n := 0;
-	for(; l != nil; l = tl l)
-		n++;
-	return n;
 }

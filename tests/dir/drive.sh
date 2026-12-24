@@ -7,10 +7,10 @@
 # windows wm/wm lists (/chan/wmwindows: id minx miny maxx maxy, topmost
 # first), and writes the screen to $1/NAME.img.
 #
-# The tree is .., README, notes.md and sub, so the icons are in five
-# cells of 92 pixels (notes.md the widest name, in Inferno's own
-# font), their glyphs' centres at x 50, 142, 234 and 326 and y 46 in
-# the window, which wm/wm puts first at 0 0.
+# The tree is .., README, notes.md and sub, so the icons are in cells
+# as wide as notes.md, the widest name, in Go (Tk's face), right of the
+# scroll bar on the left: their glyphs' centres at x 56, 132, 210 and
+# 286 and y 46 in the window, which wm/wm puts first at 0 0.
 #
 load std expr
 
@@ -25,15 +25,15 @@ sleep 5
 show start
 
 # sub, opened: in this window
-dclick 326 46
+dclick 286 46
 show walked
 
 # .., back up
-dclick 50 46
+dclick 56 46
 show back
 
 # README with no plumber: wm/edit opens it
-dclick 142 46
+dclick 132 46
 sleep 3
 show edit
 
@@ -50,7 +50,7 @@ plumb -s open -d plumb start
 wm/dir $d/tree &
 sleep 5
 w = `{cat /chan/wmwindows}
-x = ${expr ${index 2 $w} 234 +}
+x = ${expr ${index 2 $w} 210 +}
 y = ${expr ${index 3 $w} 46 +}
 dclick $x $y
 sleep 2
@@ -58,7 +58,7 @@ show plumbed
 
 # the first wm/dir deleted, with the wm/edit it started still open: its
 # window goes (wm/edit had a copy of its connection to wm, and kept it)
-ptr 900 700 4; ptr 900 754 4; ptr 900 754 0
+ptr 900 700 4; ptr 900 760 4; ptr 900 760 0
 ptr 50 46 4; ptr 50 46 0
 sleep 3
 show dir-deleted

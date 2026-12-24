@@ -38,8 +38,8 @@ mark swept
 # chosen, under the pointer; Delete below it)
 ptr 700 250 0
 ptr 700 250 4
-ptr 700 304 4
-ptr 700 304 0
+ptr 700 310 4
+ptr 700 310 0
 mark delete
 
 # out of the zone, into the conversation, and back

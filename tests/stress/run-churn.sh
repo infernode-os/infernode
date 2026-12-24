@@ -12,7 +12,7 @@
 #
 # Usage:  run-churn.sh [count [alg [port]]]
 #   count  connection cycles      (default 800)
-#   alg    signer cert algorithm  (default ed25519; e.g. mldsa65)
+#   alg    signer cert algorithm  (default mldsa87, the only one auth takes)
 #   port   loopback TCP port       (default 19500)
 #
 # Exit status: 0 = plateau (PASS), 1 = leak/instability (FAIL), 2 = skipped.
@@ -21,7 +21,7 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COUNT="${1:-800}"
-ALG="${2:-ed25519}"
+ALG="${2:-mldsa87}"
 PORT="${3:-19500}"
 
 emu_bin() {

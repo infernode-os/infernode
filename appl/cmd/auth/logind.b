@@ -153,13 +153,9 @@ dologin1(c: ref Sys->Connection): string
 		sys->fprint(stderr, "logind: can't read signer's own key: %s\n", err);
 		return "login service unavailable";
 	}
-	# In CNSA mode the signer's key is CNSA's or nothing is signed
-	# with it: the mode held the exchange to AES-256 and SHA-384 and
-	# then certified with whatever the file held, an Ed25519 key or a
-	# 512-bit RSA one.
-	cnsa := login->cnsamode();
-	if(cnsa && (err = login->cnsakey(info)) != nil){
-		sys->fprint(stderr, "logind: CNSA mode: /keydb/signerkey is not taken: %s; make one with createsignerkey -c\n", err);
+	# The signer's key is CNSA's or nothing is signed with it.
+	if((err = login->cnsakey(info)) != nil){
+		sys->fprint(stderr, "logind: /keydb/signerkey is not taken: %s; make one with createsignerkey\n", err);
 		return "login service unavailable: signer's key is not CNSA's";
 	}
 
@@ -204,8 +200,7 @@ dologin1(c: ref Sys->Connection): string
 	gid := mingroup;
 	case suite {
 	Login->Chacha =>
-		if(cnsa)
-			return "CNSA mode: AES-256-GCM logins only; set cnsamode on the client";
+		return "ChaCha20 and ML-KEM-768 logins are refused: update the client (login(6))";
 	Login->Aesgcm =>
 		if(gid < 15)
 			gid = 15;	# CNSA: 3072 bits at least
@@ -234,7 +229,7 @@ dologin1(c: ref Sys->Connection): string
 	# Look up the password and expiry. A name that cannot log in -- no
 	# account, one keyfs(4) refuses the secret of (disabled, expired),
 	# an entry that is neither form of secret, one of the old form in
-	# CNSA mode, no expiry, the signer's own name -- is answered as a
+	# no expiry, the signer's own name -- is answered as a
 	# wrong password is: the exchange goes on in the new form under a
 	# random stand-in for the secret, which no client has, so
 	# its proof fails and it is told "name or secret incorrect", as for a
@@ -250,11 +245,10 @@ dologin1(c: ref Sys->Connection): string
 	form := login->secretform(pw);
 	if(why == nil && form == 0)
 		why = sys->sprint("the secret for %s is neither form keys(6) has (%d bytes)", s, len pw);
-	# An account of the old form (the password's SHA-256) logs in in it
-	# and is given the new form by this login; in CNSA mode it is not
-	# taken: log it in once outside the mode, or set it with changelogin.
-	if(why == nil && form == Login->Oldform && cnsa)
-		why = "CNSA mode: the secret for "+s+" is of the old form (SHA-256); log in once outside CNSA mode, or set it with changelogin";
+	# An account of the old form (the password's SHA-256) is not
+	# taken: set it again with changelogin.
+	if(why == nil && form == Login->Oldform)
+		why = "the secret for "+s+" is of the old form (SHA-256); set it again with changelogin";
 	if(why == nil && userexp < 0)
 		why = sys->sprint("expiry time for %s: %r", s);
 	# The signer's own name is certified by its key file alone: a

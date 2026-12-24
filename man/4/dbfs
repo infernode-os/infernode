@@ -4,7 +4,7 @@ dbfs, rawdbfs \- simple database file system
 .SH SYNOPSIS
 .B dbfs
 [
-.B -abcer
+.B -abce
 ]
 .I file mountpoint
 .br
@@ -95,8 +95,13 @@ stores its records in
 .I file
 in a simple text format: the end of a record is indicated
 by an empty line. The file is completely rewritten every time
-a record is written. Storing records containing blank lines
-will lead to confusion when the database is re-read.
+a record is written, as
+.IB file .new
+which is then renamed to
+.IR file ,
+so that a full disk or a stop leaves the one or the other whole.
+A record must be of whole lines, none of them blank; a write of
+anything else is refused.
 .B Rawdbfs
 can store arbitrary data, but the format of the data
 storage is known only to itself. It does not rewrite
@@ -119,8 +124,10 @@ will remain the same between runs of
 .IR ramfile (4),
 .IR calendar (1)
 .SH BUGS
-Write offsets are ignored, so the maximum amount of data
-that can be stored in a record is ATOMICIO bytes (i.e. 8K).
+Write offsets are ignored: each write replaces the record.
+One too long for a single 9P message is refused, as is one of more than
+9999 bytes by
+.BR rawdbfs .
 .PP
 There is no way to compact a file maintained by
 .BR dbfs .

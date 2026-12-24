@@ -50,7 +50,13 @@ init(nil: ref Draw->Context, argv: list of string)
 	if (str->prefix("8r", m))
 		m = m[2:];
 	(mode, s) := str->toint(m, 8);
-	if(s != "" || m == ""){
+	if(m != "" && m[0] >= '0' && m[0] <= '9'){
+		# a bit past the permissions would be dropped, and 1000 be 0
+		if(s != "" || len m > 9 || (mode & ~All)){
+			sys->fprint(stderr, "chmod: bad mode '%s'\n", m);
+			usage();
+		}
+	}else{
 		ok := 0;
 		(ok, mask, mode) = parsemode(m);
 		if(!ok){
@@ -58,18 +64,24 @@ init(nil: ref Draw->Context, argv: list of string)
 			usage();
 		}
 	}
+	err := 0;
 	ndir := sys->nulldir;
 	for(; argv != nil; argv = tl argv){
 		f := hd argv;
 		(ok, dir) := sys->stat(f);
 		if(ok < 0){
 			sys->fprint(stderr, "chmod: cannot stat %s: %r\n", f);
+			err = 1;
 			continue;
 		}
 		ndir.mode = (dir.mode & ~mask) | (mode & mask);
-		if(sys->wstat(f, ndir) < 0)
+		if(sys->wstat(f, ndir) < 0){
 			sys->fprint(stderr, "chmod: cannot wstat %s: %r\n", f);
+			err = 1;
+		}
 	}
+	if(err)
+		raise "fail:errors";
 }
 
 parsemode(spec: string): (int, int, int)

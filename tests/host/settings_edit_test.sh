@@ -67,7 +67,10 @@ grep -q '^R done' "$LOG" || { echo "FAIL: the Lucifer driver did not finish"; gr
 cur() { grep "^R $1 current" "$LOG" | head -1 | cut -d' ' -f4; }
 doc() { grep -F "R $1 posted $2 " "$LOG" | head -1 | cut -d' ' -f5-; }
 neditors() { grep "^R $1 art .*/dis/wm/editor.dis" "$LOG" | wc -l; }
-for s in theme:/lib/lucifer/theme/brimstone theme2:/lib/lucifer/theme/brimstone \
+# the theme button opens the current theme's file: the tree's, or the
+# one this machine has switched to
+TH=$(cat "$ROOT/lib/lucifer/theme/current" 2>/dev/null || echo brimstone)
+for s in theme:/lib/lucifer/theme/$TH theme2:/lib/lucifer/theme/$TH \
 	meta:/lib/veltro/meta.txt task:/lib/veltro/agents/task.txt \
 	profile:/lib/sh/profile email:/lib/veltro/sources/email.conf; do
 	step=${s%%:*} file=${s#*:}
@@ -84,7 +87,7 @@ done
 	&& echo "PASS: typing into the editor leaves it unsaved" \
 	|| { echo "FAIL: typing did not reach the editor: $(doc typed fs)"; failed=1; }
 if [ "$(doc dirty fs)" = "1 /lib/veltro/sources/email.conf 1" ] && [ "$(cur dirty)" != editor ] \
-	&& [ "$(doc dirty fs.1)" = "1 /lib/lucifer/theme/brimstone 0" ]; then
+	&& [ "$(doc dirty fs.1)" = "1 /lib/lucifer/theme/$TH 0" ]; then
 	echo "PASS: unsaved changes kept; the next file in an editor of its own ($(cur dirty))"
 else
 	echo "FAIL: unsaved changes: current $(cur dirty), editor has $(doc dirty fs), next has $(doc dirty fs.1)"; failed=1

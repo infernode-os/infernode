@@ -30,7 +30,7 @@ RESOURCES="$CONTENTS/Resources"
 
 echo "Assembling dev bundle: $APP"
 rm -rf "$APP"
-cp -a "$ROOT/MacOSX/InferNode.app" "$APP"
+cp -a "$ROOT/MacOSX/Infernode.app" "$APP"
 
 mkdir -p "$MACOS" "$RESOURCES"
 
@@ -43,8 +43,9 @@ mkdir -p "$MACOS/tools"
 cp "$ROOT/MacOSX/arm64/bin/limbo" "$MACOS/tools/"
 cp "$ROOT/MacOSX/arm64/bin/mk" "$MACOS/tools/"
 
-# Runtime tree
-for d in dis lib fonts man doc icons module services locale usr mnt n appl; do
+# Runtime tree, as release.yml stages it: acme/ and xenith/ hold the
+# commands each binds before /dis (win, adiff, Mail, Agent, ...)
+for d in dis acme xenith lib fonts man doc icons module services locale usr mnt n appl; do
 	[ -d "$ROOT/$d" ] && cp -a "$ROOT/$d" "$RESOURCES/"
 done
 # appl: the source, and the .sbl files beside it that the debugger and

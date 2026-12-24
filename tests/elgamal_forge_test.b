@@ -301,6 +301,7 @@ authproc(fd: ref Sys->FD, ai: ref Keyring->Authinfo, c: chan of ref Result)
 }
 
 # Keyring->auth with a certificate forged from the signer's public key
+# (an ElGamal signer's key file is refused now, honest or forged)
 testAuth(t: ref T)
 {
 	ssk := kr->genSK("elgamal", "signer", 2048);
@@ -328,7 +329,10 @@ testAuth(t: ref T)
 	fds = nil;
 	rs := <-ca;
 	<-cb;
-	t.assertseq(rs.owner, "client", "the server authenticates a client the signer certified");
+	# Keyring's auth takes ML-DSA-87 key files alone (CNSA 2.0), so an
+	# ElGamal signer's are refused before anything is verified, the
+	# honest client's too; the forged certificate must not pass either
+	t.assert(rs.secret == nil && rs.owner != "client", "a key file of an ElGamal signer is refused: " + rs.owner);
 
 	# the forger: the signer's public key string and nothing of its secret
 	ssk = nil;

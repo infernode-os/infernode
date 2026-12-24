@@ -21,25 +21,27 @@ Ramfile: module {
 	init: fn(nil: ref Draw->Context, argv: list of string);
 };
 
+MAXSIZE: con 64*1024*1024;
+
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
 	if (len argv < 2 || len argv > 3) {
 		sys->fprint(stderr, "usage: ramfile path [data]\n");
-		return;
+		raise "fail:usage";
 	}
 	path := hd tl argv;
 	(dir, f) := pathsplit(path);
 
 	if (sys->bind("#s", dir, Sys->MBEFORE) == -1) {
-		sys->fprint(stderr, "ramfile: %r\n");
-		return;
+		sys->fprint(stderr, "ramfile: %s: %r\n", dir);
+		raise "fail:bind";
 	}
 	fio := sys->file2chan(dir, f);
 	if (fio == nil) {
-		sys->fprint(stderr, "ramfile: file2chan failed: %r\n");
-		return;
+		sys->fprint(stderr, "ramfile: cannot make %s: %r\n", path);
+		raise "fail:file2chan";
 	}
 	data := array[0] of byte;
 	if (tl tl argv != nil)
@@ -57,14 +59,17 @@ server(fio: ref Sys->FileIO, data: array of byte)
 			if (offset > len data)
 				rc <-= (nil, nil);
 			else {
-				end := offset + count;
-				if (end > len data)
-					end = len data;
-				rc <-= (data[offset:end], nil);
+				if (count > len data - offset)
+					count = len data - offset;
+				rc <-= (data[offset:offset+count], nil);
 			}
 		}
 	(offset, d, nil, wc) := <-fio.write =>
 		if (wc != nil) {
+			if (offset > MAXSIZE - len d) {
+				wc <-= (0, "file too big");
+				continue;
+			}
 			if (offset == 0)
 				data = array[0] of byte;
 			end := offset + len d;

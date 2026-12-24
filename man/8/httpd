@@ -337,11 +337,7 @@ iterations unless
 says.
 A line of the form before,
 .BR pbkdf2-sha256 ,
-is still taken, except in CNSA mode
-.RB ( /env/cnsamode
-set when
-.I httpd
-starts), where it is left out, saying so: it is made again with
+is left out, saying so: it is made again with
 .BR svc/httpd/passwd .
 .B Svc/httpd/passwd
 reads the password from its standard input (its first line: at most
@@ -517,21 +513,20 @@ has AES instructions; where this one has none, ChaCha20-Poly1305 is
 several times faster); ALPN
 .BR http/1.1 ;
 no resumption or early data).
-In CNSA mode (the machine's
-.BR CNSAMODE ,
-or
-.B /env/cnsamode
-or
-.BR /env/cnsatls ;
-see
-.IR tls (2))
+That is with every piece; in the core, which is what
+.I httpd
+has unless it is started with the legacy pieces bound
+.RI ( tls (2),
+.IR legacy (2))
 SecP384r1MLKEM1024 and AES-256-GCM alone, a P-384 key, and client
 certificates
 .RB ( -A )
 held to CNSA's algorithms.
 .I Cert
 is a PEM chain, leaf first, whose key is ECDSA P-256 or P-384 (P-384 in
-CNSA mode);
+the core, where a P-256 key has no scheme to sign with and
+.I httpd
+does not start);
 .I key
 is its PEM private key, SEC1
 .RB ( "EC PRIVATE KEY" )

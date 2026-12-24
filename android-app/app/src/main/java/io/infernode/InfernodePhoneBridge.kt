@@ -88,7 +88,11 @@ object InfernodePhoneBridge {
         }
         Handler(Looper.getMainLooper()).post {
             try {
-                val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$number")).apply {
+                // fromParts, not parse("tel:$number"): parse reads a '#'
+                // as the start of the URI's fragment, so "*#06#" or a
+                // carrier's "*67#" reached the dialler cut short at it;
+                // fromParts encodes it (%23) as part of the number.
+                val intent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)).apply {
                     // FLAG_ACTIVITY_NEW_TASK is mandatory when starting an
                     // Activity from a non-Activity Context (we hold an
                     // applicationContext, not an Activity ref — see attach()).
@@ -129,6 +133,11 @@ object InfernodePhoneBridge {
         val ctx = appContext
         if (ctx == null) {
             Log.w(TAG, "sendSms($number): no context attached — call attach() first")
+            return -1
+        }
+        if (!InfernodeAssistantRole.held(ctx)) {
+            // Play: SMS only while InferNode is the phone's assistant.
+            Log.w(TAG, "sendSms($number): InferNode is not the digital assistant app")
             return -1
         }
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS)

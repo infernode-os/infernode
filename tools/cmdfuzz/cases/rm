@@ -1,0 +1,3 @@
+# a directory that goes, and one that stays without -r
+run	"load std; mkdir a a/b c c/d; rm -r a; if {rm c} {echo yes} {echo no}; ls"
+out	"no\nc\nin\n"

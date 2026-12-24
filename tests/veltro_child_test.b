@@ -997,12 +997,13 @@ childprog(r: chan of (int, string))
 	e := nsconstruct->restricttoolns(caps("spawn" :: "read" :: nil, nil, nil, -1));
 	if(e == nil)
 		e = nsconstruct->restrictchildns(caps("read" :: nil, nil, nil, -1), 0);
+	# (its own ctl is its own to write: it can stop itself)
 	if(e == nil) {
 		e = "self only";
 		if(exists("/prog/1"))
 			e = "whole";
-		else if(sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE) != nil)
-			e = "writable";
+		else if(!exists(sys->sprint("/prog/%d/ctl", pid)))
+			e = "without itself";
 	}
 	r <-= (pid, e);
 }

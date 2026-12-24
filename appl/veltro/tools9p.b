@@ -63,20 +63,63 @@ include "tool.m";
 
 include "nsconstruct.m";
 	nsc: NsConstruct;
+	ambientauthoritypath, asciilower, mailaccountancestor, pathhascomponent, pathwithin, prefix, validatepath: import nsc;
 
 include "audit.m";
+
+include "veltrosrv.m";
+
+include "post9p.m";
 
 Tools9p: module {
 	init: fn(nil: ref Draw->Context, nil: list of string);
 	# A child task's tools9p, started by its parent's provisionrun: ready
 	# is sent "" once its first name space is made, or why it was not.
 	provisioned: fn(args: list of string, ready: chan of string);
+
+	# An agent's tool service, started by its parent's tools9p in the
+	# agent's own name space (agentproc): up its account on its parent's
+	# tree file, tree the tree's name, id the agent's.  ready as for
+	# provisioned.
+	agent: fn(args: list of string, up: ref Sys->FD, tree: string, id: int, ready: chan of string);
+
+	# A child this agent has made, alive.
+	Agent: adt {
+		id:	int;
+		pid:	int;			# its process: killtree ends it and all below
+		up:	int;			# its views are posted
+		session: int;			# whose it is: its maker's (sessionkey)
+		stop:	chan of int;		# to its process: stop its turns
+		at:	string;			# not made here: where the user mounted it (lend)
+		convs:	list of ref Conv;	# and the conversations with it
+		lock:	chan of int;		# held while one is opened
+	};
+
+	# A conversation with a lent agent: a session of the far harness's,
+	# one for each view of this server that has written to it.
+	Conv: adt {
+		session: int;			# whose (sessionkey)
+		sess:	string;			# its name there
+		key:	int;			# in notify, late and answered: below 0
+		end:	chan of int;		# to the proc that holds it open
+	};
+	# An account on the tree file: the agents alive below its holder.
+	Account: adt {
+		fid:	int;
+		n:	int;
+		ans:	array of byte;		# the answer to its last request
+	};
+	Limit: adt {
+		name:	string;
+		val:	int;
+	};
 };
 
 # Qid types for synthetic files
 Qroot, Qtools, Qhelp, Qregistry, Qctl, Qpaths, Qbudget, Qactivity, Qprovision,
 	Qmeta, Qmetarole, Qmetaxenith, Qmetaactid, Qmetanodevs, Qgrantable,
-	Qns, Qevent, Qview, Qmetaaudit, Qsessions, Qstore, Qsessnew: con iota;
+	Qns, Qevent, Qview, Qmetaaudit, Qsessions, Qstore, Qsessnew,
+	Qagent, Qagentnew, Qagentctl, Qagentlimits, Qagentk, Qtree: con iota;
 Qtoolbase: con 100;       # Tool qid blocks start at 100
 TOOL_STRIDE: con 5;       # Qids per tool: 0=dir, 1=ctl, 2=doc, 3=schema, 4=run
 Qtool_dir: con 0;         # Offset: tool directory
@@ -93,6 +136,10 @@ ToolInfo: adt {
 	qid:     int;            # Qid for this tool
 	result:  array of byte;  # Last execution result
 };
+
+# What each loaded tool's calls read beyond the agent's grants, from the
+# paths= of its authority manifest, checked when it is loaded.
+manifestgrants: list of (string, list of string);
 
 stderr: ref Sys->FD;
 user: string;
@@ -160,12 +207,25 @@ evpostc: chan of string;    # events posted by procs other than serveloop
 # A call's answer goes to its caller through the serve loop, which knows
 # whether the caller has flushed it meanwhile.
 Callanswer: adt {
-	tag:	int;
+	cr:	ref Callreply;
 	r:	ref Rmsg;
 };
 answerc: chan of ref Callanswer;
 serving := 1;
 nextqid := 0;	# the next tool's block of qids; only grows
+
+# The agent tree this server is part of, and this agent's id in it (0:
+# the root, the tools9p started by hand).  The rest is in files (treereq).
+treename: string;			# agent K is posted as #sagent.<treename>.K
+myid := 0;
+up: ref Sys->FD;			# not the root: its account on its parent's tree file
+agents: list of ref Agent;		# its children, alive; replaced, not changed in place
+agl: chan of int;			# held while agents changes
+accounts: list of ref Account;		# the tree file's fids (serve loop only)
+treel: chan of int;			# held while a request is on up
+limits: list of ref Limit;		# the root's
+nextid := 1;				# the root's: no id is used twice in a tree
+LIMITSFILE: con "/lib/veltro/limits";	# the limits a root starts with
 
 # Mapping from tool name to .dis path
 # Veltro tools are in /dis/veltro/tools/
@@ -221,6 +281,8 @@ TOOL_PATHS := array[] of {
 	("window", "/dis/veltro/tools/window.dis"),
 	# Task delegation (requires luciuisrv)
 	("task",    "/dis/veltro/tools/task.dis"),
+	# Agents made, told, read and closed (/tool/agents)
+	("agent",   "/dis/veltro/tools/agent.dis"),
 	# Structured planning
 	("plan",    "/dis/veltro/tools/plan.dis"),
 	# Knowledge base operations via wiki9p
@@ -244,6 +306,60 @@ TOOL_PATHS := array[] of {
 	("contacts", "/dis/veltro/tools/contacts.dis"),
 };
 
+# Built here and not offered: http dials any host and method, which the
+# fetch tools do with checks of their own; mount is a stub that says the
+# user mounts.  Not taken from /dis/veltro/tools either.
+WITHHELD := array[] of { "http", "mount" };
+
+# A tool tools9p's table does not name is the name space's: a module
+# bound into /dis/veltro/tools, with its authority manifest in
+# /lib/veltro/nsaudit/authorities and its documentation in
+# /lib/veltro/tools.  It is offered only with a manifest that names it,
+# as every tool of the table has one, so that what it may do is written
+# down where nsaudit(8) and a reviewer read it.  (path, nil), or
+# (nil, why not).
+foundtool(name: string): (string, string)
+{
+	if(!validtooltoken(name) || str->tolower(name) != name)
+		return (nil, "not a tool name");
+	for(i := 0; i < len WITHHELD; i++)
+		if(WITHHELD[i] == name)
+			return (nil, "withheld");
+	path := "/dis/veltro/tools/" + name + ".dis";
+	if(sys->stat(path).t0 < 0)
+		return (nil, "no " + path);
+	(err, nil, nil) := nsc->toolmanifest(name);
+	if(err != nil)
+		return (nil, err);
+	(nil, perr) := manifestpaths(name);
+	if(perr != nil)
+		return (nil, perr);
+	return (path, nil);
+}
+
+# The modules in /dis/veltro/tools that the table does not name.
+foundtools(): list of string
+{
+	fd := sys->open("/dis/veltro/tools", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	names: list of string;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++) {
+			nm := d[i].name;
+			if(len nm <= 4 || nm[len nm - 4:] != ".dis")
+				continue;
+			nm = nm[0:len nm - 4];
+			if(tablepath(nm) == nil && !strlist_contains(names, nm))
+				names = nm :: names;
+		}
+	}
+	return names;
+}
+
 usage()
 {
 	sys->fprint(stderr, "Usage: tools9p [-DvN] [-a activityid] [-r role] [-m mountpoint] [-b tool,tool,...] [-p path[:ro|:rw]] ... tool [tool ...]\n");
@@ -259,7 +375,7 @@ usage()
 	sys->fprint(stderr, "\n");
 	sys->fprint(stderr, "Available tools:\n");
 	sys->fprint(stderr, "  Core:    read, list, find, search, grep, write, edit\n");
-	sys->fprint(stderr, "  Execute: exec, launch, spawn\n");
+	sys->fprint(stderr, "  Execute: exec, launch, agent\n");
 	sys->fprint(stderr, "  UI:      xenith, ask, present, gap\n");
 	sys->fprint(stderr, "  Utils:   diff, json, webfetch, git, memory, todo, websearch\n");
 	sys->fprint(stderr, "  Vision:  vision, gpu\n");
@@ -315,6 +431,10 @@ init(nil: ref Draw->Context, args: list of string)
 	daytime = load Daytime Daytime->PATH;
 	if(str == nil)
 		nomod(String->PATH);
+	nsc = load NsConstruct NsConstruct->PATH;
+	if(nsc == nil)
+		nomod(NsConstruct->PATH);
+	nsc->init();
 
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -374,6 +494,12 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	arg = nil;
 	mountpt_g = mountpt;
+	agl = chan[1] of int;
+	treel = chan[1] of int;
+	if(up == nil) {
+		treename = string sys->pctl(0, nil);
+		limits = readlimits(LIMITSFILE);
+	}
 	# Remaining args are tool names to register
 	if(args == nil)
 		usage();  # Need at least one tool
@@ -402,8 +528,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# Write agent name file so the UI can display it.
 	# Done before FORKNS so the file is visible from the user's process.
-	sys->create("/tmp/veltro", Sys->OREAD, 8r700 | Sys->DMDIR);
-	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r700 | Sys->DMDIR);
+	sys->create("/tmp/veltro", Sys->OREAD, 8r755 | Sys->DMDIR);
+	sys->create("/tmp/veltro/.ns", Sys->OREAD, 8r755 | Sys->DMDIR);
 	{
 		afd := sys->create("/tmp/veltro/.ns/agentname", Sys->OWRITE, 8r644);
 		if(afd != nil) {
@@ -465,8 +591,25 @@ provisioned(args: list of string, ready: chan of string)
 	init(nil, args);
 }
 
-# Look up tool path by name
+agent(args: list of string, u: ref Sys->FD, t: string, id: int, ready: chan of string)
+{
+	up = u;
+	treename = t;
+	myid = id;
+	provready = ready;
+	init(nil, args);
+}
+
+# Look up tool path by name: the table's, or one the name space offers
 toolpath(name: string): string
+{
+	p := tablepath(name);
+	if(p == nil)
+		(p, nil) = foundtool(str->tolower(name));
+	return p;
+}
+
+tablepath(name: string): string
 {
 	lname := str->tolower(name);
 	for(i := 0; i < len TOOL_PATHS; i++) {
@@ -486,10 +629,14 @@ inittools(args: list of string)
 
 	for(; args != nil; args = tl args) {
 		name := str->tolower(hd args);
-		path := toolpath(name);
+		path := tablepath(name);
 		if(path == nil) {
-			sys->fprint(stderr, "tools9p: unknown tool '%s', skipping\n", name);
-			continue;
+			why: string;
+			(path, why) = foundtool(name);
+			if(path == nil) {
+				sys->fprint(stderr, "tools9p: unknown tool '%s' (%s), skipping\n", name, why);
+				continue;
+			}
 		}
 
 		# Check for duplicates
@@ -536,6 +683,25 @@ inittools(args: list of string)
 		if((lerr := loadtool(ati)) != nil)
 			sys->fprint(stderr, "tools9p[%s]: pre-load %s failed: %s\n",
 				mountpt_g, pnm, lerr);
+		alltools = ati :: alltools;
+		nall++;
+	}
+	# and those the name space offers
+	for(fl := foundtools(); fl != nil; fl = tl fl) {
+		fnm := hd fl;
+		if(findtool(fnm) != nil)
+			continue;
+		(fpath, why) := foundtool(fnm);
+		if(fpath == nil) {
+			if(why != "withheld")
+				sys->fprint(stderr, "tools9p[%s]: %s.dis not offered: %s\n", mountpt_g, fnm, why);
+			continue;
+		}
+		ati := ref ToolInfo(fnm, fpath, nil, 0, nil);
+		if((lerr := loadtool(ati)) != nil) {
+			sys->fprint(stderr, "tools9p[%s]: pre-load %s failed: %s\n", mountpt_g, fnm, lerr);
+			continue;
+		}
 		alltools = ati :: alltools;
 		nall++;
 	}
@@ -602,6 +768,16 @@ ctladd(name: string): string
 	if(findtool(lname) != nil)
 		return nil;  # already active
 	ti := findalltool(lname);
+	if(ti == nil && tablepath(lname) == nil) {
+		# bound into the name space since this server started
+		(fpath, why) := foundtool(lname);
+		if(fpath == nil)
+			return "unknown tool: " + name + " (" + why + ")";
+		ti = ref ToolInfo(lname, fpath, nil, 0, nil);
+		if((lerr := loadtool(ti)) != nil)
+			return lerr;
+		alltools = ti :: alltools;
+	}
 	if(ti == nil)
 		return "unknown tool: " + name;
 	if(ti.mod == nil)
@@ -649,9 +825,17 @@ loadtool(ti: ref ToolInfo): string
 	if(ti.mod != nil)
 		return nil;
 
+	# What its calls read beyond the agent's grants, checked before
+	# anything of it runs.
+	(grants, gerr) := manifestpaths(ti.name);
+	if(gerr != nil)
+		return sys->sprint("cannot load tool %s: %s", ti.name, gerr);
+
 	ti.mod = load Tool ti.path;
 	if(ti.mod == nil)
 		return sys->sprint("cannot load tool %s: %r", ti.name);
+	if(grants != nil)
+		manifestgrants = (ti.name, grants) :: manifestgrants;
 
 	# Initialize the tool module
 	err := ti.mod->init();
@@ -659,6 +843,31 @@ loadtool(ti: ref ToolInfo): string
 		return sys->sprint("cannot init tool %s: %s", ti.name, err);
 
 	return nil;
+}
+
+# A manifest's paths= are each a path a call of the tool reads: valid,
+# and grantable as a path is to the agent, but for the model service,
+# which a tool that says it sends_llm may open a session on (as spawn and
+# limbo do).  One that is not makes the tool unloadable: a tool that would
+# run without what it was reviewed as reading is not offered.
+manifestpaths(name: string): (list of string, string)
+{
+	(err, auths, paths) := nsc->toolmanifest(name);
+	if(err != nil)
+		return (nil, nil);	# the table's tools are not all required to have one
+	ok: list of string;
+	for(; paths != nil; paths = tl paths) {
+		p := hd paths;
+		if((perr := validatepath(p)) != nil)
+			return (nil, sys->sprint("manifest path %s: %s", p, perr));
+		if(asciilower(p) == "/mnt/llm") {
+			if(!strlist_contains(auths, "sends_llm"))
+				return (nil, "manifest grants /mnt/llm without sends_llm");
+		} else if(!bindpathallowed(p))
+			return (nil, sys->sprint("manifest path %s is not grantable", p));
+		ok = p :: ok;
+	}
+	return (ok, nil);
 }
 
 strlist_contains(l: list of string, s: string): int
@@ -719,10 +928,10 @@ genpathlist(): string
 }
 
 # What a grant's permission is in the name space, which is what this
-# list is read for.  A file tree is bound read-only when its grant says
+# list is read for.  A file tree is lent to be read when its grant says
 # ro.  A service under /mnt is not: its files are the service's own
-# protocol (a request is a write), so the bind does not refuse writes,
-# and a grant shown ro there could be written.  It is shown as it is.
+# protocol (a request is a write), which its server answers, and a
+# grant shown ro there could be written.  It is shown as it is.
 effectiveperm(path, perm: string): string
 {
 	# The message service and the wallet are the exceptions: the name
@@ -771,42 +980,6 @@ baselinepath(p: string): int
 		if(pathwithin(base[i], p))
 			return 1;
 	return 0;
-}
-
-pathwithin(grant, want: string): int
-{
-	if(grant == want)
-		return 1;
-	if(len want > len grant && want[0:len grant] == grant && want[len grant] == '/')
-		return 1;
-	return 0;
-}
-
-validatepath(p: string): string
-{
-	if(p == nil || len p == 0)
-		return "empty path";
-	if(p[0] != '/')
-		return "path must be absolute";
-	if(p == "/")
-		return "root path is not grantable";
-	for(ci := 0; ci < len p; ci++)
-		if(p[ci] == ' ' || p[ci] == '\n' || p[ci] == '\r' ||
-		   p[ci] == '\t' || p[ci] == ',' || p[ci] == '=')
-			return "path contains control delimiter";
-
-	start := 1;
-	for(i := 1; i <= len p; i++) {
-		if(i == len p || p[i] == '/') {
-			comp := p[start:i];
-			if(comp == "")
-				return "empty path component";
-			if(comp == "." || comp == "..")
-				return "dot path component";
-			start = i + 1;
-		}
-	}
-	return nil;
 }
 
 childbudget(): list of string
@@ -865,28 +1038,6 @@ bindpathallowed(path: string): int
 	return 1;
 }
 
-asciilower(s: string): string
-{
-	r := s;
-	for(i := 0; i < len r; i++)
-		if(r[i] >= 'A' && r[i] <= 'Z')
-			r[i] += 'a' - 'A';
-	return r;
-}
-
-ambientauthoritypath(path: string): int
-{
-	if(path == "/chan" || prefix(path, "/chan/") ||
-	   path == "/fd" || prefix(path, "/fd/"))
-		return 1;
-	if(path == "/usr")
-		return 1;
-	return (pathhascomponent(path, "keyring") || pathhascomponent(path, "secstore")) &&
-		(path == "/keyring" || prefix(path, "/keyring/") ||
-		 path == "/secstore" || prefix(path, "/secstore/") ||
-		 prefix(path, "/usr/") || prefix(path, "/mnt/"));
-}
-
 directmailsendpath(path: string): int
 {
 	if(path == "/mnt/mail")
@@ -900,67 +1051,8 @@ directmailsendpath(path: string): int
 	return 0;
 }
 
-prefix(s, p: string): int
-{
-	if(len s < len p)
-		return 0;
-	return s[0:len p] == p;
-}
-
-mailaccountancestor(path: string): int
-{
-	# /mnt/mail/accounts/<acct> exposes compose.
-	if(prefix(path, "/mnt/mail/accounts/") && componentcount(path) <= 4)
-		return 1;
-	# /mnt/mail/accounts/<acct>/boxes/<box>/<uid> exposes draft-reply.
-	if(prefix(path, "/mnt/mail/accounts/") && pathhascomponent(path, "boxes") &&
-	   componentcount(path) <= 7)
-		return 1;
-	return 0;
-}
-
-pathhascomponent(path, want: string): int
-{
-	i := 0;
-	n := len path;
-	while(i < n) {
-		while(i < n && path[i] == '/')
-			i++;
-		j := i;
-		while(j < n && path[j] != '/')
-			j++;
-		if(j > i && path[i:j] == want)
-			return 1;
-		i = j;
-	}
-	return 0;
-}
-
-componentcount(path: string): int
-{
-	nc := 0;
-	i := 0;
-	n := len path;
-	while(i < n) {
-		while(i < n && path[i] == '/')
-			i++;
-		if(i >= n)
-			break;
-		nc++;
-		while(i < n && path[i] != '/')
-			i++;
-	}
-	return nc;
-}
-
 privilegedcontrolpath(path: string): int
 {
-	if(nsc == nil) {
-		nsc = load NsConstruct NsConstruct->PATH;
-		if(nsc == nil)
-			return 1;
-		nsc->init();
-	}
 	return nsc->privilegedcontrolpath(path, nil);
 }
 
@@ -968,16 +1060,8 @@ grantcovers(grant, path: string): int
 {
 	if(!pathwithin(grant, path))
 		return 0;
-	if(grant != path) {
-		if(nsc == nil) {
-			nsc = load NsConstruct NsConstruct->PATH;
-			if(nsc == nil)
-				return 0;
-			nsc->init();
-		}
-		if(nsc->policyroot(grant))
-			return 0;
-	}
+	if(grant != path && nsc->policyroot(grant))
+		return 0;
 	# A lexical ancestor is not authority to invent a child the parent cannot
 	# currently name. This also preserves attenuation for non-policy roots.
 	(ok, nil) := sys->stat(path);
@@ -1045,12 +1129,32 @@ execpaths(): list of string
 {
 	# Raw shell execution can write through the filesystem directly, bypassing
 	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths().
+	# restrictns stages through cowfs via genwritepaths(), and the commands
+	# granted by name: what is given of /dis is an export that refuses every
+	# write (nsconstruct's lend), so a shell cannot change them.  (They were
+	# left out with the rest: no command could be granted, whatever
+	# exec's documentation said.)
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw")
+		if((hd bp).perm == "rw" || iscommand((hd bp).path))
 			paths = (hd bp).path :: paths;
+	for(ep := extpaths; ep != nil; ep = tl ep)
+		if(iscommand(hd ep))
+			paths = addpath(paths, hd ep);
 	return paths;
+}
+
+# A command granted by name: /dis/<name>.dis.  Not one in a directory of
+# /dis, for which the whole directory would be shown.
+iscommand(path: string): int
+{
+	n := len path;
+	if(n <= len "/dis/.dis" || path[0:5] != "/dis/" || path[n-4:] != ".dis")
+		return 0;
+	for(i := 5; i < n; i++)
+		if(path[i] == '/')
+			return 0;
+	return 1;
 }
 
 execwritepaths(): list of string
@@ -1064,12 +1168,6 @@ execwritepaths(): list of string
 	paths = addpath(paths, "/lib/certs");
 	paths = addpath(paths, "/dis/veltro");
 	return paths;
-}
-
-# Check if any BoundPath has the given path string.
-boundpath_contains(path: string): int
-{
-	return findboundpath(path) != nil;
 }
 
 # Generate list of delegatable budget tools (newline-separated for /tool/budget)
@@ -1133,7 +1231,6 @@ gentoollist(): string
 }
 
 # Generate registry list (space-separated for /_registry)
-# Used by spawn.b to validate tools without causing deadlock
 genregistrylist(): string
 {
 	result := "";
@@ -1211,11 +1308,15 @@ readfile(path: string): string
 
 	content := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		content += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		content += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	if(content == "")
 		return nil;
@@ -1277,12 +1378,8 @@ releasetaskcreate(locked: int)
 # A tool worker must not inherit the launcher's environment group.  /env is
 # narrowed later by restrictns(), but the private #e device otherwise names
 # the inherited group directly.  Preserve only the session pointer that the
-# plan and todo tools consume through the canonical /env path, and the
-# machine's CNSA policy (tls(2)): a worker's fetches are the node's, held
-# to the node's TLS.  (The mode itself does not depend on it: tls(2) asks
-# the machine's switch, Keyring->cnsamode, too.  /env/cnsatls is the
-# environment's alone; the servers the user has allowed are factotum's.)
-KEPTENV := array[] of {"VELTRO_SESSION", "cnsamode", "cnsatls"};
+# plan and todo tools consume through the canonical /env path.
+KEPTENV := array[] of {"VELTRO_SESSION"};
 
 isolateenv(): string
 {
@@ -1324,6 +1421,11 @@ Callreply: adt {
 	count:	int;			# Rwrite count
 	rd:	ref Tmsg.Read;		# Rread instead
 	none:	int;			# clunk: no reply
+
+	# with calllock held
+	pid:	int;			# the proc to stop, once its tool runs
+	owngroup:	int;		# it leads a group (a spawn call: its subagents' are below)
+	off:	int;			# its caller gave it up
 };
 
 # The serve loop sends a call's answer, and only while the call is still
@@ -1335,7 +1437,7 @@ answer(cr: ref Callreply, r: ref Rmsg)
 {
 	if(cr.none || !serving)
 		return;
-	answerc <-= ref Callanswer(cr.tag, r);
+	answerc <-= ref Callanswer(cr, r);
 }
 
 replyerr(cr: ref Callreply, e: string)
@@ -1357,43 +1459,56 @@ replydone(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid)
 	answer(cr, styxservers->readbytes(cr.rd, r));
 }
 
-# The calls whose answers are awaited, by tag.
-inflight: list of int;
-
-# The proc running each call, by its tag, and whether it leads a process
-# group of its own (a spawn call: its subagents are in groups below it).
-# A call whose caller gave up (its write flushed: veltrosrv's cancel kills
-# the proc waiting on it) is ended: a cancelled spawn ran its subagents
-# to the end, minutes after the user had stopped the turn.
-callprocs: list of (int, int, int);	# tag, pid, own group
+# The calls whose answers are awaited (serve loop only).  A call is known
+# by itself and not by its tag: the mount gives a flushed call's tag to
+# its next request at once, and an answer queued before the flush, or that
+# of a call flushed before it could be stopped, was the new one's (a write
+# "done", of another's length, before its tool had run).
+inflight: list of ref Callreply;
 calllock: chan of int;
 
-notecall(tag, pid, owngroup: int)
+# The tool of this call is about to run in pid: 0 if the call was given up
+# while its name space was made, and is not to run.
+notecall(cr: ref Callreply, pid, owngroup: int): int
 {
 	calllock <-= 1;
-	callprocs = (tag, pid, owngroup) :: callprocs;
+	go := !cr.off;
+	if(go) {
+		cr.pid = pid;
+		cr.owngroup = owngroup;
+	}
+	<-calllock;
+	return go;
+}
+
+# It has run: there is no more of it to stop.
+ranout(cr: ref Callreply)
+{
+	calllock <-= 1;
+	cr.pid = 0;
 	<-calllock;
 }
 
-# Take the call of tag off the list: its pid (0 if none) and whether it
-# leads its own group.
-takecall(tag: int): (int, int)
+# The caller of the call with this tag gave it up (veltrosrv's cancel
+# kills the proc waiting on its write): it is ended, or never begun.  A
+# cancelled spawn ran its subagents to the end, minutes after the user had
+# stopped the turn.
+flushcall(tag: int)
 {
-	calllock <-= 1;
-	pid := 0;
-	own := 0;
-	rest: list of (int, int, int);
-	for(l := callprocs; l != nil; l = tl l) {
-		(t, p, o) := hd l;
-		if(t == tag && pid == 0) {
-			pid = p;
-			own = o;
-		} else
-			rest = hd l :: rest;
+	for(l := inflight; l != nil; l = tl l) {
+		cr := hd l;
+		if(cr.tag != tag)
+			continue;
+		callend(cr);
+		calllock <-= 1;
+		cr.off = 1;
+		pid := cr.pid;
+		cr.pid = 0;
+		<-calllock;
+		if(pid > 0)
+			spawn stopcall(pid, cr.owngroup);
+		return;
 	}
-	callprocs = rest;
-	<-calllock;
-	return (pid, own);
 }
 
 # End a call whose answer is no longer wanted, and reclaim its shadows
@@ -1411,18 +1526,20 @@ stopcall(pid, owngroup: int)
 	cleanupchan <-= ref Reclaim(pid, 0, nil);
 }
 
-callstart(tag: int)
+callstart(tag, count: int, rd: ref Tmsg.Read): ref Callreply
 {
-	inflight = tag :: inflight;
+	cr := ref Callreply(tag, count, rd, 0, 0, 0, 0);
+	inflight = cr :: inflight;
+	return cr;
 }
 
-# Take tag off the list: 1 if it was there.
-callend(tag: int): int
+# Take a call off the list: 1 if it was there.
+callend(cr: ref Callreply): int
 {
 	found := 0;
-	nl: list of int;
+	nl: list of ref Callreply;
 	for(l := inflight; l != nil; l = tl l)
-		if(hd l == tag && !found)
+		if(hd l == cr)
 			found = 1;
 		else
 			nl = hd l :: nl;
@@ -1539,6 +1656,8 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: s
 	if(ti.name == "charon")
 		mountcharon();
 	case ti.name {
+	"agent" =>
+		mountchildren(session);
 	"editor" or "shell" or "man" or "fractal" =>
 		mountposted("#s" + ti.name + "/fs", "/mnt/" + ti.name);
 	"gps" =>
@@ -1605,14 +1724,18 @@ asyncexec(cr: ref Callreply, ti: ref ToolInfo, c: ref Fid, session: int, data: s
 		releasetaskcreate(locked);
 		return;
 	}
-	if(!cr.none)
-		notecall(cr.tag, mypid, linger);
-	result := exectool(ti.name, data);
-	if(!cr.none && takecall(cr.tag).t0 == 0) {
-		# given up and stopped meanwhile: stopcall reclaims
+	# (a task create, which holds taskcreatelock, is not stopped once
+	# begun: killed, it would hold it for good)
+	npid := mypid;
+	if(locked)
+		npid = 0;
+	if(!notecall(cr, npid, linger)) {
+		cleanupchan <-= ref Reclaim(mypid, 0, nil);
 		releasetaskcreate(locked);
 		return;
 	}
+	result := exectool(ti.name, data);
+	ranout(cr);
 	# Assign result before replying so it is visible for subsequent reads.
 	setresult(ti, c, result);
 	replydone(cr, ti, c);
@@ -1686,6 +1809,9 @@ rfall(f: string, max: int): string
 # siblings.
 removeshadowdir(dir: string)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(dir) >= 0)
+		return;
 	entries: list of (string, int);
 	fd := sys->open(dir, Sys->OREAD);
 	if(fd != nil) {
@@ -1853,6 +1979,17 @@ provisionparse(args: string): (int, string, list of string, string)
 	if(iderr != nil)
 		return (-1, nil, nil, sys->sprint("invalid id %s: %s", idstr, iderr));
 
+	(toollist, pathcaps, derr) := delegation(toks);
+	if(derr != nil)
+		return (id, nil, nil, derr);
+	return (id, "/tool." + string id, childargs("/tool." + string id, id, toollist, pathcaps), nil);
+}
+
+# What a request to delegate (tools=<csv> paths=<csv>) asks for, if this
+# agent may give it: the tools and the path grants, or why not.  Every
+# check refuses the whole request (see provisionparse).
+delegation(toks: list of string): (list of string, list of ref BoundPath, string)
+{
 	# Parse optional tools= and paths= attrs
 	toolsarg := "";
 	pathsarg := "";
@@ -1862,16 +1999,16 @@ provisionparse(args: string): (int, string, list of string, string)
 		tok := hd toks;
 		if(len tok > 6 && tok[0:6] == "tools=") {
 			if(seentools)
-				return (id, nil, nil, "duplicate tools= attr");
+				return (nil, nil, "duplicate tools= attr");
 			seentools = 1;
 			toolsarg = tok[6:];
 		} else if(len tok > 6 && tok[0:6] == "paths=") {
 			if(seenpaths)
-				return (id, nil, nil, "duplicate paths= attr");
+				return (nil, nil, "duplicate paths= attr");
 			seenpaths = 1;
 			pathsarg = tok[6:];
 		} else {
-			return (id, nil, nil, sys->sprint("unknown attr %s", tok));
+			return (nil, nil, sys->sprint("unknown attr %s", tok));
 		}
 	}
 
@@ -1888,9 +2025,9 @@ provisionparse(args: string): (int, string, list of string, string)
 		for(; ttoks != nil; ttoks = tl ttoks) {
 			tname := hd ttoks;
 			if(!validtooltoken(tname))
-				return (id, nil, nil, sys->sprint("invalid tool name %s", tname));
+				return (nil, nil, sys->sprint("invalid tool name %s", tname));
 			if(!strlist_contains(childbudget(), tname) || !toolavailable(tname))
-				return (id, nil, nil, sys->sprint("denied tool %s (not in delegation budget)", tname));
+				return (nil, nil, sys->sprint("denied tool %s (not in delegation budget)", tname));
 			toollist = tname :: toollist;
 		}
 	}
@@ -1915,14 +2052,14 @@ provisionparse(args: string): (int, string, list of string, string)
 		for(; ptoks0 != nil; ptoks0 = tl ptoks0) {
 			raw := hd ptoks0;
 			if(raw == "")
-				return (id, nil, nil, "empty path in paths=");
+				return (nil, nil, "empty path in paths=");
 			(ppath, pperm) := splitpathperm(raw);
 			# Validated before anything is skipped: a name with ".." in it
 			# within the scratch prefix was dropped as the scratch, not
 			# refused, and the request went through.
 			perr := validatepath(ppath);
 			if(perr != nil)
-				return (id, nil, nil, sys->sprint("denied invalid path %s: %s", ppath, perr));
+				return (nil, nil, sys->sprint("denied invalid path %s: %s", ppath, perr));
 			# Every task has its own workspace at /tmp/veltro/scratch
 			# already; asking for it is asking for what it has.  Refused,
 			# it cost a retry and left a dead activity behind.
@@ -1938,15 +2075,23 @@ provisionparse(args: string): (int, string, list of string, string)
 			if(!explicitrw && baselinepath(ppath))
 				continue;
 			if(!childpathallowed(ppath))
-				return (id, nil, nil, sys->sprint("denied path %s (outside this agent's grants)", ppath));
+				return (nil, nil, sys->sprint("denied path %s (outside this agent's grants)", ppath));
 			if(pathperm(ppath) == "ro")
 				pperm = "ro";
 			pathcaps = ref BoundPath(ppath, pperm) :: pathcaps;
 		}
 	}
 
+	return (toollist, pathcaps, nil);
+}
+
+# The argument list of a child's tools9p, mounted at mpt.
+# Its budget is what it was given: a task agent, or one agent made, may give a
+# part of it on, if it was given a delegation tool.  (A task had none: it
+# was refused "tools=read" for its own agent, holding read.)
+childargs(mpt: string, id: int, toollist: list of string, pathcaps: list of ref BoundPath): list of string
+{
 	# Build tools9p args list (reversed, then flip at end)
-	mpt := "/tool." + string id;
 	rargs: list of string;
 	# Tool names go last — prepend in reverse
 	for(tl2 := toollist; tl2 != nil; tl2 = tl tl2)
@@ -1972,11 +2117,19 @@ provisionparse(args: string): (int, string, list of string, string)
 	# nsaudit (INFR-18).
 	rargs = "child" :: rargs;
 	rargs = "-r" :: rargs;
+	if(toollist != nil) {
+		b := "";
+		for(t := toollist; t != nil; t = tl t) {
+			if(b != "")
+				b += ",";
+			b += hd t;
+		}
+		rargs = "-b" :: b :: rargs;
+	}
 	if(verbose)
 		rargs = "-v" :: rargs;
 	rargs = "tools9p" :: rargs;
-
-	return (id, mpt, rargs, nil);
+	return rargs;
 }
 
 # An activity being provisioned, or with its agent running, is not
@@ -2188,11 +2341,1006 @@ provisiontimer(tick: chan of int, ms: int)
 	}
 }
 
+# provisiontimer's, but gone at once when not needed: an agent's
+# processes are all it leaves.
+agenttimer(tick: chan of int, pidc: chan of int, ms: int)
+{
+	pidc <-= sys->pctl(0, nil);
+	provisiontimer(tick, ms);
+}
+
+killpid(pid: int)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
+#
+# Agents (docs/AGENT-TREE.md).  An agent is a tool service (a tools9p at
+# /tool) and a harness (veltrosrv) over it, in a name space of its own,
+# made by the agent above it through /tool/agents/new and gone when that
+# agent closes it.  Its views are posted for whoever may have them:
+# #sagent.<tree>.<id>/fs the client view, what its parent's delegation
+# calls get at /tool/agents/<id>; #sagent.<tree>.<id>/ctl the operator
+# view.  A process with NODEVS cannot attach either.
+#
+# What is made is bounded by limits the user sets (limit <name> <n> to
+# ctl), read at agents/limits, none of them in this code: agents, the
+# most alive in one root's tree; children, the most alive under one
+# agent.  A root reads its first values from LIMITSFILE.
+#
+# The count and the limits are the root's, and reach the rest of the tree
+# through files: each agent's tools9p holds a fid of its parent's tree
+# file (Qtree, at the root of the control plane and in no call's /tool)
+# for its life, its account, and sends what it is asked up it.  An
+# account counts the agents alive below its holder, so the root counts
+# them all, made here or anywhere else; when its fid goes, closed or
+# with its holder's processes killed, what it counted goes with it.
+#
+
+LIMITS := array[] of {"agents", "children", "hops"};
+
+# How far each session's turn is from a person's word (veltrosrv's
+# nexthop, written to its view's agents/ctl), by the view's key: shown
+# in its limits, where the agent tool holds it to the limit "hops".
+hops: list of (int, int, string);
+
+sethop(session, n: int, word: string)
+{
+	rest: list of (int, int, string);
+	for(l := hops; l != nil; l = tl l)
+		if((hd l).t0 != session)
+			rest = hd l :: rest;
+	if(word != "")
+		rest = (session, n, word) :: rest;
+	hops = rest;
+}
+
+genhop(session: int): string
+{
+	for(l := hops; l != nil; l = tl l)
+		if((hd l).t0 == session)
+			return sys->sprint("hop %d %s\n", (hd l).t1, (hd l).t2);
+	return "hop 0\n";
+}
+
+knownlimit(name: string): int
+{
+	for(i := 0; i < len LIMITS; i++)
+		if(LIMITS[i] == name)
+			return 1;
+	return 0;
+}
+
+limitnum(s: string): int
+{
+	if(len s < 1 || len s > 9)
+		return -1;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return -1;
+	return int s;
+}
+
+readlimits(f: string): list of ref Limit
+{
+	l: list of ref Limit;
+	(nil, lines) := sys->tokenize(rfall(f, 8192), "\n");
+	for(; lines != nil; lines = tl lines) {
+		(n, w) := sys->tokenize(hd lines, " \t");
+		if(n == 0 || (hd w)[0] == '#')
+			continue;
+		v := -1;
+		if(n == 2)
+			v = limitnum(hd tl w);
+		if(v < 0 || !knownlimit(hd w)) {
+			sys->fprint(stderr, "tools9p: %s: not a limit: %s\n", f, hd lines);
+			continue;
+		}
+		l = ref Limit(hd w, v) :: l;
+	}
+	return l;
+}
+
+limitval(name: string): int
+{
+	for(l := limits; l != nil; l = tl l)
+		if((hd l).name == name)
+			return (hd l).val;
+	return -1;
+}
+
+# "limit <name> <n>", from ctl: the tree's, so it holds for every agent
+# of it from the next one made.
+setlimit(args: string): string
+{
+	(n, w) := sys->tokenize(args, " \t");
+	if(n != 2 || !knownlimit(hd w))
+		return "usage: limit agents|children|hops <n>";
+	v := limitnum(hd tl w);
+	if(v < 0)
+		return "limit: not a number: " + hd tl w;
+	if(up != nil)
+		return treereq("limit " + args).t1;
+	for(l := limits; l != nil; l = tl l)
+		if((hd l).name == hd w)
+			break;
+	if(l != nil)
+		(hd l).val = v;
+	else
+		limits = ref Limit(hd w, v) :: limits;
+	return nil;
+}
+
+# A request of the tree, answered by the root: here, or up the chain of
+# accounts.  (answer, error).
+treereq(req: string): (string, string)
+{
+	if(up == nil)
+		return treeanswer(req);
+	b := array of byte req;
+	buf := array[1024] of byte;
+	treel <-= 1;
+	err: string;
+	n := 0;
+	if(sys->write(up, b, len b) != len b)
+		err = sys->sprint("%r");
+	else if((n = sys->pread(up, buf, len buf, big 0)) < 0)
+		err = sys->sprint("%r");
+	<-treel;
+	if(err != nil)
+		return (nil, err);
+	return (string buf[0:n], nil);
+}
+
+# The root's answer: reserve <children>, the id of a new agent if the
+# limits leave room for one (children is how many its maker has);
+# limits; limit.
+treeanswer(req: string): (string, string)
+{
+	(n, w) := sys->tokenize(req, " \t");
+	if(n == 0)
+		return (nil, "empty request");
+	case hd w {
+	"reserve" =>
+		if(n != 2 || (nc := limitnum(hd tl w)) < 0)
+			return (nil, "usage: reserve <children>");
+		total := len agents;
+		for(l := accounts; l != nil; l = tl l)
+			total += (hd l).n;
+		ma := limitval("agents");
+		mc := limitval("children");
+		if(ma < 0 || mc < 0)
+			return (nil, "the limits on agents are not set (limit agents|children <n>, to /mnt/toolctl/ctl)");
+		if(total >= ma)
+			return (nil, sys->sprint("limit reached: %d agents alive in this tree (limit agents %d)", total, ma));
+		if(nc >= mc)
+			return (nil, sys->sprint("limit reached: %d children of this agent alive (limit children %d)", nc, mc));
+		return (string nextid++, nil);
+	"limits" =>
+		return (genlimits(), nil);
+	"limit" =>
+		if(n < 2)
+			return (nil, "usage: limit agents|children|hops <n>");
+		return (nil, setlimit(req[len "limit ":]));
+	"release" =>
+		return ("", nil);
+	}
+	return (nil, "unknown request: " + hd w);
+}
+
+findaccount(fid: int): ref Account
+{
+	for(l := accounts; l != nil; l = tl l)
+		if((hd l).fid == fid)
+			return hd l;
+	return nil;
+}
+
+# A write to the tree file, in the serve loop: a request of the account
+# the fid is.  An account's reservations and releases are its, and are
+# passed up as the holder's own, so each account above counts them too.
+treewrite(srv: ref Styxserver, fid: int, req: string): string
+{
+	if(len req > 6 && req[0:6] == "event ") {
+		w := req[6:];
+		if(!blockedline(w))
+			return "event: not an agent's blocked call: " + w;
+		if(up == nil)
+			postevent(srv, w);
+		else
+			spawn treeup(req);
+		return nil;
+	}
+	a := findaccount(fid);
+	if(a == nil) {
+		a = ref Account(fid, 0, nil);
+		accounts = a :: accounts;
+	}
+	a.ans = nil;
+	(n, w) := sys->tokenize(req, " \t");
+	if(n == 2 && hd w == "release") {
+		k := limitnum(hd tl w);
+		if(k < 0 || k > a.n)
+			return "release: not that many: " + hd tl w;
+		a.n -= k;
+		if(up != nil && k > 0)
+			treereq(req);
+		return nil;
+	}
+	ans, err: string;
+	if(up == nil) {
+		# the account's own count is in the total already
+		(ans, err) = treeanswer(req);
+	} else
+		(ans, err) = treereq(req);
+	if(err != nil)
+		return err;
+	if(n > 0 && hd w == "reserve")
+		a.n++;
+	a.ans = array of byte ans;
+	return nil;
+}
+
+# A call waiting for approval anywhere in the tree is told to the root,
+# whose presenter answers it through the agent's operator view (#s, which
+# no agent's name space has): "agent <id> <session> blocked #s<spec>",
+# passed up the tree files as "event <that>".  The other events go to the
+# agent's parent alone.
+blockedline(w: string): int
+{
+	(n, f) := sys->tokenize(w, " \t\n");
+	if(n != 5 || hd f != "agent" || hd tl tl tl f != "blocked")
+		return 0;
+	id := limitnum(hd tl f);
+	sess := limitnum(hd tl tl f);
+	return id > 0 && sess >= 0 && hd tl tl tl tl f == "#s" + agentspec(id);
+}
+
+# Not in the serve loop: the parent's serve loop may be passing a request
+# of its own up, and no tools9p waits on one below it.
+treeup(req: string)
+{
+	(nil, err) := treereq(req);
+	if(err != nil)
+		sys->fprint(stderr, "tools9p: %s: %s\n", req, err);
+}
+
+# The tree file's fid gone: what its account counted goes.
+treeclunk(fid: int)
+{
+	a := findaccount(fid);
+	if(a == nil)
+		return;
+	rest: list of ref Account;
+	for(l := accounts; l != nil; l = tl l)
+		if(hd l != a)
+			rest = hd l :: rest;
+	accounts = rest;
+	if(up != nil && a.n > 0)
+		treereq("release " + string a.n);
+}
+
+genlimits(): string
+{
+	if(up != nil) {
+		(ans, err) := treereq("limits");
+		if(err != nil)
+			return "error " + err + "\n";
+		return ans;
+	}
+	out := "";
+	for(i := 0; i < len LIMITS; i++) {
+		v := limitval(LIMITS[i]);
+		if(v < 0)
+			out += LIMITS[i] + " unset\n";
+		else
+			out += sys->sprint("%s %d\n", LIMITS[i], v);
+	}
+	return out;
+}
+
+# This agent's children, alive.  Read by the navigator too: the list is
+# replaced, never changed in place.
+#
+# Through a session's view (.s/N) they are that session's own, as its
+# stores are: another session's agents were listed to it, and it could
+# talk to them and close them.  Outside one (0) they are all of them.
+mychildren(session: int): list of ref Agent
+{
+	if(session == 0)
+		return agents;
+	own: list of ref Agent;
+	for(l := agents; l != nil; l = tl l)
+		if((hd l).session == session || (hd l).at != nil)
+			own = hd l :: own;
+	return own;
+}
+
+findchild(id, session: int): ref Agent
+{
+	for(a := mychildren(session); a != nil; a = tl a)
+		if((hd a).id == id)
+			return hd a;
+	return nil;
+}
+
+genagents(session: int): string
+{
+	out := "";
+	for(l := mychildren(session); l != nil; l = tl l) {
+		a := hd l;
+		st := "";
+		if(a.at == nil)
+			st = keystate(a.id);
+		else if(session != 0)
+			st = keystate(convkey(a, session));
+		else
+			for(c := a.convs; c != nil && st == ""; c = tl c)
+				st = keystate((hd c).key);
+		if(st == "") {
+			st = "starting";
+			if(a.up)
+				st = "ready";
+		}
+		if(a.at != nil) {
+			sess := "-";		# none yet
+			if((v := findconv(a, session)) != nil)
+				sess = v.sess;
+			out += sys->sprint("%d %s %s %s\n", a.id, st, a.at, sess);
+		} else
+			out += sys->sprint("%d %s #s%s\n", a.id, st, agentspec(a.id));
+	}
+	return out;
+}
+
+keystate(key: int): string
+{
+	if(intlist_contains(notify, key)) {
+		if(intlist_contains(late, key))
+			return "late";		# it was in a turn when written to
+		return "busy";			# its answer is still to be told of
+	}
+	if(intlist_contains(answered, key))
+		return "answered";		# told of, and not read yet
+	return "";
+}
+
+findconv(a: ref Agent, session: int): ref Conv
+{
+	for(l := a.convs; l != nil; l = tl l)
+		if((hd l).session == session)
+			return hd l;
+	return nil;
+}
+
+# What stands for an agent in notify, late and answered: its id, or for
+# one that was lent this session's conversation with it (0, none).
+convkey(a: ref Agent, session: int): int
+{
+	if(a.at == nil)
+		return a.id;
+	if((c := findconv(a, session)) != nil)
+		return c.key;
+	return 0;
+}
+
+forget(key: int)
+{
+	notify = intlist_remove(notify, key);
+	answered = intlist_remove(answered, key);
+	late = intlist_remove(late, key);
+}
+
+agentspec(id: int): string
+{
+	return sys->sprint("agent.%s.%d", treename, id);
+}
+
+# An id for a new child of this agent, if the limits leave room for one.
+# In the serve loop.
+agentreserve(session: int): (int, string)
+{
+	(ans, err) := treereq("reserve " + string len agents);
+	if(err != nil)
+		return (0, err);
+	(nil, w) := sys->tokenize(ans, " \t\n");
+	id := 0;
+	if(w != nil)
+		id = limitnum(hd w);
+	if(id <= 0)
+		return (0, "the tree's answer is no id: " + ans);
+	agl <-= 1;
+	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil, chan[1] of int) :: agents;
+	<-agl;
+	return (id, nil);
+}
+
+# Take a child out: the pid that ends it and all below it (they are its
+# processes), or 0.  What was below it goes from the count with its
+# account; the child itself from this agent's.
+agentdrop(id: int): int
+{
+	agl <-= 1;
+	pid := 0;
+	found := 0;
+	rest: list of ref Agent;
+	for(a := agents; a != nil; a = tl a)
+		if((hd a).id == id) {
+			pid = (hd a).pid;
+			found = 1;
+			for(l := (hd a).convs; l != nil; l = tl l)
+				(hd l).end <-= 1;	# (once: it is in no list now)
+			(hd a).convs = nil;
+		} else
+			rest = hd a :: rest;
+	agents = rest;
+	<-agl;
+	if(found && up != nil)
+		treereq("release 1");
+	return pid;
+}
+
+intlist_contains(l: list of int, v: int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == v)
+			return 1;
+	return 0;
+}
+
+killtree(pid: int)
+{
+	if(pid <= 0)
+		return;
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "killtree");
+}
+
+# End an agent that agentdrop has taken out, and all below it, and take
+# away what its processes kept on disk.
+endagent(id, pid: int)
+{
+	if(pid <= 0)
+		return;
+	sys->remove("/tmp/veltro/.ns/manifest." + agentspec(id));
+	spawn reapagent(pid, agentshadows(id, pid));
+}
+
+# In a proc of its own: a kill returns when the last of the processes has
+# gone, a quarter of a second for each agent of the tree, and twenty of
+# them closed held every session's requests for five seconds.
+reapagent(pid: int, shadows: string)
+{
+	killtree(pid);
+	removeshadowdir(shadows);
+}
+
+# The directory an agent's name space has at SHADOW_BASE, so that what
+# its processes and its agents' make there is under one name, to be
+# removed when the agent is closed.  Its processes are killed, and none
+# is left to say what it had made: each agent made and closed left some
+# seventy directories.  The name begins with the pid, as a shadow's
+# does, so what a killed server leaves is swept with them (cleanshadows).
+agentshadows(id, pid: int): string
+{
+	return sys->sprint("%s/%d-agent-%d", SHADOW_BASE, pid, id);
+}
+
+# "cancel" and "close all", from agents/ctl: the agents made there (a
+# session's, through its view) stop what they are doing, or go.  The
+# harness writes them when the user stops the session's turn and when the
+# session closes: agents a stopped turn was waiting for went on asking the
+# model for minutes, and a closed session's were alive until the server
+# went.  A stopped agent's own harness does the same for those it made.
+agentsstop(session, close: int)
+{
+	for(l := agents; l != nil; l = tl l) {
+		a := hd l;
+		if(a.at != nil) {
+			# lent, for as long as the user likes: this session's
+			# conversation with it is stopped, or ends
+			c := findconv(a, session);
+			if(c == nil)
+				continue;
+			forget(c.key);
+			if(close)
+				endconv(a, c);
+			else
+				spawn writenote(a.at + "/" + c.sess + "/ctl", "cancel");
+			continue;
+		}
+		if(a.session != session)
+			continue;
+		# its answer is no news now: it would begin a turn
+		forget(a.id);
+		if(close)
+			endagent(a.id, agentdrop(a.id));
+		else
+			alt {
+			a.stop <-= 1 =>
+				;
+			* =>
+				;	# told already
+			}
+	}
+}
+
+# "lend <path>", from ctl: an agent this server did not make, at the
+# client view the user has mounted (another machine's, say, exported
+# there and authenticated by the mount).  It is given an id as one made
+# is, and the delegation tool reaches it the same way, at
+# /tool/agents/<id>; no path is granted, so nothing else can write to it,
+# and a write to it is a message sent, never staged with the agent's
+# changes.  What the far harness lists of others' is not chosen from:
+# each session of this server's harness has a conversation of its own with
+# it, opened here (openconv).
+lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
+{
+	err := validatepath(path);
+	for(l := agents; err == nil && l != nil; l = tl l)
+		if((hd l).at == path)
+			err = sys->sprint("lent already: agent %d", (hd l).id);
+	id := 0;
+	if(err == nil)
+		(id, err) = agentreserve(-1);
+	if(err != nil) {
+		srv.reply(ref Rmsg.Error(m.tag, "lend refused: " + err));
+		return;
+	}
+	c.data = nil;
+	spawn lendproc(callstart(m.tag, len m.data, nil), c, id, path);
+}
+
+lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
+{
+	pid := sys->pctl(Sys->NEWPGRP, nil);
+	(sess, hold, why) := newconv(path);
+	if(why == nil && sys->stat(path + "/" + sess + "/approve").t0 >= 0)
+		why = path + " is an operator's view, which may allow what its agent asks: lend the client view (veltrosrv -c)";
+	ev: ref Sys->FD;
+	if(why == nil && (ev = sys->open(path + "/event", Sys->OREAD)) == nil)
+		why = sys->sprint("%s/event: %r", path);
+	agl <-= 1;
+	a := findchild(id, 0);
+	if(why == nil && a != nil) {
+		a.at = path;
+		a.convs = c0 := ref Conv(0, sess, --convkeys, chan[1] of int) :: nil;
+		spawn holdconv(hd c0, hold);
+		a.pid = pid;
+		a.up = 1;
+	}
+	<-agl;
+	hold = nil;
+	if(why != nil) {
+		agentdrop(id);
+		replyerr(cr, "not lent: " + why);
+		return;
+	}
+	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+	evpostc <-= "agents";
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->read(ev, buf, len buf)) > 0) {
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines) {
+			(k, w) := sys->tokenize(hd lines, " ");
+			if(k < 2 || hd tl w != "done" || a == nil)
+				continue;
+			for(l := a.convs; l != nil; l = tl l)
+				if((hd l).sess == hd w)
+					evpostc <-= sys->sprint("agent %d %s done %s", id, hd w, path);
+		}
+	}
+	# the far end has gone, and with it the conversation
+	sys->fprint(stderr, "tools9p: agent %d (%s) has gone\n", id, path);
+	agentdrop(id);
+	evpostc <-= "agents";
+}
+
+# A session of the harness at path, and the descriptor that keeps it: the
+# far harness ends it when that closes ("hold"), so nothing stays there of
+# an asker that was killed or whose link was cut.
+newconv(path: string): (string, ref Sys->FD, string)
+{
+	fd := sys->open(path + "/new", Sys->OREAD);
+	b := array[64] of byte;
+	n := 0;
+	if(fd == nil || (n = sys->read(fd, b, len b)) <= 0)
+		return (nil, nil, sys->sprint("%s is no agent: %r", path));
+	(nil, w) := sys->tokenize(string b[0:n], " \n");
+	if(w == nil || limitnum(hd w) < 0)
+		return (nil, nil, path + " gave no conversation");
+	hold := sys->open(path + "/" + hd w + "/ctl", Sys->OWRITE);
+	if(hold != nil)
+		sys->fprint(hold, "hold");
+	return (hd w, hold, nil);
+}
+
+# In a proc of its own: what it closes may be on a machine that does not
+# answer.
+holdconv(c: ref Conv, hold: ref Sys->FD)
+{
+	<-c.end;
+	if(hold != nil)
+		sys->fprint(hold, "close");
+}
+
+convkeys := 0;		# with agl held
+
+endconv(a: ref Agent, c: ref Conv)
+{
+	agl <-= 1;
+	rest: list of ref Conv;
+	found := 0;
+	for(l := a.convs; l != nil; l = tl l)
+		if(hd l == c)
+			found = 1;
+		else
+			rest = hd l :: rest;
+	a.convs = rest;
+	<-agl;
+	if(found)
+		c.end <-= 1;
+}
+
+# "open <id>", from agents/ctl: the session's own conversation with a lent
+# agent, if it has none.  They had one between them, which the lending
+# opened: two sessions that asked at once were each given the other's
+# answer, and a cancel of one stopped both.
+openconv(cr: ref Callreply, a: ref Agent, session: int)
+{
+	a.lock <-= 1;
+	why: string;
+	if(findconv(a, session) == nil) {
+		(sess, hold, e) := newconv(a.at);
+		why = e;
+		if(why == nil) {
+			agl <-= 1;
+			if(findchild(a.id, 0) == a) {
+				c := ref Conv(session, sess, --convkeys, chan[1] of int);
+				a.convs = c :: a.convs;
+				spawn holdconv(c, hold);
+			} else
+				why = "it was unlent";
+			<-agl;
+		}
+	}
+	<-a.lock;
+	if(why != nil)
+		replyerr(cr, why);
+	else
+		answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+}
+
+# "unlend <path>", from ctl.
+unlend(path: string): string
+{
+	for(l := agents; l != nil; l = tl l)
+		if((hd l).at == path) {
+			a := hd l;
+			for(c := a.convs; c != nil; c = tl c)
+				forget((hd c).key);
+			agentdrop(a.id);
+			# (its reader of events; the conversations' procs end themselves)
+			fd := sys->open(sys->sprint("/prog/%d/ctl", a.pid), Sys->OWRITE);
+			if(fd != nil)
+				sys->fprint(fd, "kill");
+			return nil;
+		}
+	return "not lent: " + path;
+}
+
+# "close <id>", from agents/ctl: a child of this agent and all below it.
+agentclose(args: string, session: int): string
+{
+	(n, w) := sys->tokenize(args, " \t");
+	if(n != 1)
+		return "usage: close <id>";
+	id := limitnum(hd w);
+	if(id <= 0 || findchild(id, session) == nil)
+		return "no agent " + hd w + " of this agent";
+	if(findchild(id, 0).at != nil)
+		return sys->sprint("agent %d was lent by the user, who ends that (unlend)", id);
+	endagent(id, agentdrop(id));
+	return nil;
+}
+
+# A write to agents/new: "[tools=<csv>] [paths=<csv>]", checked here, in
+# the write, as provision is (delegation); the agent is made by a proc of
+# its own, and the write answered when it is ready or has failed.
+agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
+{
+	(nil, toks) := sys->tokenize(spec, " \t");
+	# type=<persona>: its harness's sessions take that role
+	# (/lib/veltro/agents/<persona>.txt); the rest is the grant
+	persona := "";
+	err: string;
+	rest: list of string;
+	for(; toks != nil; toks = tl toks)
+		if(len hd toks > 5 && (hd toks)[0:5] == "type=") {
+			if(persona != "")
+				err = "duplicate type= attr";
+			persona = (hd toks)[5:];
+			if(!personaname(persona) || rf("/lib/veltro/agents/" + persona + ".txt") == nil)
+				err = "no such agent type: " + persona;
+		} else
+			rest = hd toks :: rest;
+	toollist: list of string;
+	pathcaps: list of ref BoundPath;
+	if(err == nil)
+		(toollist, pathcaps, err) = delegation(rest);
+	id := 0;
+	if(err == nil)
+		(id, err) = agentreserve(sessionkey(c.path));
+	if(err != nil) {
+		srv.reply(ref Rmsg.Error(m.tag, "agent refused: " + err));
+		return;
+	}
+	c.data = nil;
+	rargs := childargs("/tool", activityid, toollist, pathcaps);
+	spawn agentstart(callstart(m.tag, len m.data, nil), c, id, rargs, persona);
+}
+
+personaname(s: string): int
+{
+	if(s == "" || len s > 64)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(!(s[i] >= 'a' && s[i] <= 'z' || s[i] >= '0' && s[i] <= '9' || s[i] == '-' || s[i] == '_'))
+			return 0;
+	return 1;
+}
+
+agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, persona: string)
+{
+	ready := chan[1] of string;
+	pidc := chan[1] of int;
+	stop := chan[1] of int;
+	if((sa := findchild(id, 0)) != nil)
+		stop = sa.stop;
+	spawn agentproc(id, rargs, persona, pidc, ready, stop);
+	pid := <-pidc;
+	closed := 0;
+	agl <-= 1;
+	if((ag := findchild(id, 0)) != nil)
+		ag.pid = pid;
+	else
+		closed = 1;
+	<-agl;
+	why: string;
+	if(closed)
+		why = "closed while it was made";
+	else {
+		tick := chan of int;
+		tpid := chan[1] of int;
+		spawn agenttimer(tick, tpid, 30*1000);
+		tp := <-tpid;
+		alt {
+		why = <-ready =>
+			killpid(tp);
+		<-tick =>
+			why = "did not start in 30 s";
+		}
+	}
+	if(why != nil) {
+		agentdrop(id);
+		endagent(id, pid);
+		sys->fprint(stderr, "tools9p: agent %d: %s\n", id, why);
+		replyerr(cr, "agent not made: " + why);
+		return;
+	}
+	agl <-= 1;
+	if((ag = findchild(id, 0)) != nil)
+		ag.up = 1;
+	<-agl;
+	c.data = array of byte (string id + "\n");
+	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+	evpostc <-= "agents";
+}
+
+# The agent's process: its name space, its tool service and harness in
+# it, and its views posted, served by exporting them from here.
+agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string, stop: chan of int)
+{
+	# descriptors of its own: its account's fid goes when it is gone
+	pid := sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	pidc <-= pid;
+	why: string;
+	shadows := agentshadows(id, pid);
+	ensuredir(shadows);
+	if(sys->bind(shadows, SHADOW_BASE, Sys->MREPL|Sys->MCREATE) < 0)
+		sys->fprint(stderr, "tools9p: agent %d: %s: %r\n", id, shadows);
+	acct := sys->open(controlmount(mountpt_g) + "/tree", Sys->ORDWR);
+	if(acct == nil)
+		why = sys->sprint("no account on the tree: %r");
+	else
+		why = agentup(id, acct, rargs, persona);
+	post9p: Post9p;
+	if(why == nil) {
+		post9p = load Post9p Post9p->PATH;
+		if(post9p == nil)
+			why = sys->sprint("cannot load post9p: %r");
+	}
+	cc := chan of ref Sys->FD;
+	oc := chan of ref Sys->FD;
+	if(why == nil) {
+		post9p->init();
+		(pc, e) := post9p->postas(agentspec(id), "fs", cc);
+		if(pc != nil)
+			(pc, e) = post9p->postas(agentspec(id), "ctl", oc);
+		if(pc == nil)
+			why = "cannot post its views: " + e;
+	}
+	ready <-= why;
+	if(why != nil)
+		return;
+	spawn agentwatch(id);
+	for(;;) alt {
+	fd := <-cc =>
+		sys->export(fd, "/mnt/agent", Sys->EXPASYNC);
+	fd := <-oc =>
+		sys->export(fd, "/mnt/veltro", Sys->EXPASYNC);
+	<-stop =>
+		spawn tosessions("ctl", "cancel");
+	}
+}
+
+# The agent's harness's events, to its parent: "agent <id> <session>
+# <what>" on the parent's event file (agentevent).
+agentwatch(id: int)
+{
+	fd := sys->open("/mnt/veltro/event", Sys->OREAD);
+	if(fd == nil) {
+		sys->fprint(stderr, "tools9p: agent %d: no events: %r\n", id);
+		return;
+	}
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0) {
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines)
+			evpostc <-= sys->sprint("agent %d %s #s%s", id, hd lines, agentspec(id));
+	}
+}
+
+# Whom to tell when a child's turn ends: the children the agent said it
+# is not waiting for ("notify <id>", from the delegation tool's send).
+notify: list of int;
+late: list of int;		# and of those, lent agents that were in a turn when written to ("late <id>")
+answered: list of int;		# and of those, whose answer it has not taken up
+
+# A child's event, in the serve loop.  A turn's end the agent asked to
+# be told of is told to it as a harness note, in each of its sessions;
+# its own harness is at /mnt/veltro in this name space (agentup).  A
+# root's harness is its presenter's, which is told on event: "agent <id>
+# <session> answered <spec>".
+agentevent(srv: ref Styxserver, w: string)
+{
+	(n, f) := sys->tokenize(w, " ");
+	if(n != 5 || hd tl tl tl f != "done")
+		return;
+	id := limitnum(hd tl f);
+	key := id;
+	if((a := findchild(id, 0)) != nil && a.at != nil) {
+		key = 0;
+		for(l := a.convs; l != nil; l = tl l)
+			if((hd l).sess == hd tl tl f)
+				key = (hd l).key;
+	}
+	if(!intlist_contains(notify, key))
+		return;
+	forget(key);
+	if(myid == 0) {
+		answered = key :: answered;
+		postevent(srv, sys->sprint("agent %d %s answered %s", id, hd tl tl f, hd tl tl tl tl f));
+	} else
+		spawn note(sys->sprint("agent %d has answered your last message to it: 'agent wait %d' gives its answer.", id, id));
+}
+
+intlist_remove(l: list of int, v: int): list of int
+{
+	out: list of int;
+	for(; l != nil; l = tl l)
+		if(hd l != v)
+			out = hd l :: out;
+	return out;
+}
+
+note(text: string)
+{
+	tosessions("note", text);
+}
+
+# text, written to file f of each session of the harness in this name
+# space.
+tosessions(f, text: string)
+{
+	fd := sys->open("/mnt/veltro", Sys->OREAD);
+	if(fd == nil)
+		return;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(d[i].mode & Sys->DMDIR && limitnum(d[i].name) >= 0)
+				writenote("/mnt/veltro/" + d[i].name + "/" + f, text);
+	}
+}
+
+writenote(f, text: string)
+{
+	fd := sys->open(f, Sys->OWRITE);
+	if(fd == nil)
+		return;
+	b := array of byte text;
+	sys->write(fd, b, len b);
+}
+
+agentup(id: int, acct: ref Sys->FD, rargs: list of string, persona: string): string
+{
+	t9p := load Tools9p "/dis/veltro/tools9p.dis";
+	if(t9p == nil)
+		return sys->sprint("cannot load tools9p: %r");
+	tready := chan[1] of string;
+	{
+		t9p->agent(rargs, acct, treename, id, tready);
+	} exception e {
+	"*" =>
+		return "its tool service did not start: " + e;
+	}
+	if((why := <-tready) != nil)
+		return why;
+	vs := load VeltroSrv VeltroSrv->PATH;
+	if(vs == nil)
+		return sys->sprint("cannot load veltrosrv: %r");
+	vargs := "veltrosrv" :: "-m" :: "/tool" :: "-M" :: "/mnt/veltro" :: "-c" :: "/mnt/agent" ::
+		"-S" :: sys->sprint("/tmp/veltro/scratch/%d", activityid) ::
+		"-a" :: "child=" + agentspec(id) :: nil;
+	if(persona != "")
+		vargs = "veltrosrv" :: "-P" :: persona :: tl vargs;
+	{
+		vs->init(nil, vargs);
+	} exception e {
+	"*" =>
+		return "its harness did not start: " + e;
+	}
+	return nil;
+}
+
+# A delegation call's view of this agent's children: each one's client
+# view at /tool/agents/<id>, mounted here, before NODEVS, from what it
+# posted.
+mountchildren(session: int)
+{
+	# on what the call's /tool will be: its session's view, if it has one
+	tool := mountpt_g;
+	if(session != 0)
+		tool = sys->sprint("%s/.s/%d", mountpt_g, session-1);
+	for(l := mychildren(session); l != nil; l = tl l) {
+		a := hd l;
+		if(!a.up)
+			continue;
+		if(a.at != nil) {
+			if(sys->bind(a.at, sys->sprint("%s/agents/%d", tool, a.id), Sys->MREPL) < 0)
+				sys->fprint(stderr, "tools9p: agent %d: %s: %r\n", a.id, a.at);
+			continue;
+		}
+		fd := sys->open("#s" + agentspec(a.id) + "/fs", Sys->ORDWR);
+		if(fd == nil || sys->mount(fd, nil, sys->sprint("%s/agents/%d", tool, a.id), Sys->MREPL, nil) < 0)
+			sys->fprint(stderr, "tools9p: agent %d: cannot mount its view: %r\n", a.id);
+	}
+}
+
 # Return manifest file path for a given tools9p mount point.
 # /tool → /tmp/veltro/.ns/manifest
 # /tool.N → /tmp/veltro/.ns/manifest.N
 manifestpath(mpt: string): string
 {
+	# an agent's tools9p is at /tool in its own name space
+	if(myid != 0)
+		return sys->sprint("/tmp/veltro/.ns/manifest.agent.%s.%d", treename, myid);
 	if(mpt == "/tool")
 		return "/tmp/veltro/.ns/manifest";
 	# Extract suffix after "/tool."
@@ -2234,9 +3382,6 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(!strlist_contains(allpaths, (hd bp).path))
 			allpaths = (hd bp).path :: allpaths;
-	if(findtool("say") != nil || findtool("hear") != nil)
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
 	if(findtool("wallet") != nil || findtool("payfetch") != nil)
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
 			allpaths = "/mnt/wallet" :: allpaths;
@@ -2312,12 +3457,8 @@ applynsrestriction(invokedtool: string): string
 		for(bp2 := boundpaths; bp2 != nil; bp2 = tl bp2)
 			if(!strlist_contains(allpaths, (hd bp2).path))
 				allpaths = (hd bp2).path :: allpaths;
-	# Auto-grant /mnt/speech when say or hear tool is registered.
-	# speech9p mounts /mnt/speech in the shared namespace; without this,
-	# restrictns() hides it entirely and say/hear tools fail silently.
-	if(invokedtool == "say" || invokedtool == "hear")
-		if(!strlist_contains(allpaths, "/mnt/speech"))
-			allpaths = "/mnt/speech" :: allpaths;
+	# /mnt/speech is not a path grant: nsconstruct derives it from the say
+	# and hear tools, narrowed to their files (say, voices; ask).
 	# Auto-grant /mnt/wallet when wallet or payfetch tool is registered.
 	if(invokedtool == "wallet" || invokedtool == "payfetch")
 		if(!strlist_contains(allpaths, "/mnt/wallet"))
@@ -2407,6 +3548,12 @@ addtoolpaths(paths: list of string, tool: string): list of string
 		paths = addpath(paths, "/module");
 		return addpath(paths, "/mnt/llm");
 	}
+	for(mg := manifestgrants; mg != nil; mg = tl mg) {
+		(mn, mp) := hd mg;
+		if(mn == tool)
+			for(; mp != nil; mp = tl mp)
+				paths = addpath(paths, hd mp);
+	}
 	return paths;
 }
 
@@ -2422,7 +3569,10 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int, navop
 	# stderr keeps its number: it is used by every proc of the server,
 	# whichever descriptor table that proc has.  (Left out, its number
 	# named whatever a call later opened there.)
-	pidc <-= sys->pctl(Sys->NEWFD, 1::2::stderr.fd::srv.fd.fd::nil);
+	keep := 1::2::stderr.fd::srv.fd.fd::nil;
+	if(up != nil)
+		keep = up.fd :: keep;
+	pidc <-= sys->pctl(Sys->NEWFD, keep);
 
 	restricted := 0;
 
@@ -2433,11 +3583,15 @@ Serve:
 		gm = <-tchan =>
 			;
 		w := <-evpostc =>
+			if(len w > 6 && w[0:6] == "agent ")
+				agentevent(srv, w);
+			if(up != nil && blockedline(w))
+				spawn treeup("event " + w);
 			postevent(srv, w);
 			continue;
 		a := <-answerc =>
 			# not if its caller flushed it
-			if(callend(a.tag))
+			if(callend(a.cr))
 				srv.reply(a.r);
 			continue;
 		}
@@ -2521,7 +3675,6 @@ Serve:
 			Qregistry =>
 				# Return space-separated list of tool names
 				# This is a synchronous read that doesn't go through 9P message queue,
-				# avoiding deadlock when spawn.b validates tools
 				data := array of byte genregistrylist();
 				srv.reply(styxservers->readbytes(m, data));
 
@@ -2568,6 +3721,24 @@ Serve:
 			Qprovision =>
 				srv.reply(styxservers->readbytes(m, array of byte genprovisionstates()));
 
+			Qagentnew =>
+				if(c.data == nil)
+					srv.reply(ref Rmsg.Error(m.tag, "no agent made on this fid: write a request first"));
+				else
+					srv.reply(styxservers->readbytes(m, c.data));
+
+			Qagentctl =>
+				srv.reply(styxservers->readbytes(m, array of byte genagents(sessionkey(c.path))));
+
+			Qagentlimits =>
+				srv.reply(styxservers->readbytes(m, array of byte (genlimits() + genhop(sessionkey(c.path)))));
+
+			Qtree =>
+				if((ta := findaccount(m.fid)) == nil || ta.ans == nil)
+					srv.reply(ref Rmsg.Error(m.tag, "no answer on this fid: write a request first"));
+				else
+					srv.reply(styxservers->readbytes(m, ta.ans));
+
 			Qmetarole =>
 				srv.reply(styxservers->readbytes(m, array of byte (agentrole + "\n")));
 
@@ -2606,8 +3777,7 @@ Serve:
 						srv.read(m);  # directory read via navigator
 					Qtool_ctl or Qtool_run =>
 						if((args := takeargs(c.fid)) != nil) {
-							callstart(m.tag);
-							spawn asyncexec(ref Callreply(m.tag, 0, m, 0), ti, c, sessionkey(c.path), argstring(args));
+							spawn asyncexec(callstart(m.tag, 0, m), ti, c, sessionkey(c.path), argstring(args));
 						} else if(c.data != nil)
 							srv.reply(styxservers->readbytes(m, c.data));
 						else {
@@ -2752,6 +3922,20 @@ Serve:
 					budget = nbl;
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					postevent(srv, "budget");
+				} else if(len data > 5 && data[0:5] == "lend ") {
+					lend(c, m, srv, data[5:]);
+				} else if(len data > 7 && data[0:7] == "unlend ") {
+					if((e := unlend(data[7:])) != nil)
+						srv.reply(ref Rmsg.Error(m.tag, e));
+					else {
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
+						postevent(srv, "agents");
+					}
+				} else if(len data > 6 && data[0:6] == "limit ") {
+					if((e := setlimit(data[6:])) != nil)
+						srv.reply(ref Rmsg.Error(m.tag, e));
+					else
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else if(len data > 10 && data[0:10] == "provision ") {
 					# "provision <id> [tools=<csv>] [paths=<csv>]"
 					# Validate inline so a refused delegation fails THIS write
@@ -2784,8 +3968,66 @@ Serve:
 					removestores(storekey(fid0+1));
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
-					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or provision <id> or forget <session>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or limit <name> <n> or lend|unlend <path> or provision <id> or forget <session>"));
 				}
+
+			Qagentnew =>
+				agentnew(srv, m, c, data);
+
+			Qtree =>
+				if((e := treewrite(srv, m.fid, data)) != nil)
+					srv.reply(ref Rmsg.Error(m.tag, e));
+				else
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+
+			Qagentctl =>
+				(nw, w) := sys->tokenize(data, " \t");
+				if(nw == 2 && hd w == "open") {
+					ag := findchild(limitnum(hd tl w), sessionkey(c.path));
+					if(ag == nil)
+						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
+					else if(ag.at == nil || findconv(ag, sessionkey(c.path)) != nil)
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					else {
+						spawn openconv(callstart(m.tag, len m.data, nil), ag, sessionkey(c.path));
+					}
+				} else if(nw == 2 && (hd w == "notify" || hd w == "late" || hd w == "quiet")) {
+					id := limitnum(hd tl w);
+					ag := findchild(id, sessionkey(c.path));
+					if(ag == nil) {
+						srv.reply(ref Rmsg.Error(m.tag, "no agent " + hd tl w + " of this agent"));
+						break;
+					}
+					key := convkey(ag, sessionkey(c.path));
+					if(key == 0) {
+						srv.reply(ref Rmsg.Error(m.tag, "no conversation with agent " + hd tl w + ": open it"));
+						break;
+					}
+					forget(key);
+					if(hd w != "quiet")
+						notify = key :: notify;
+					if(hd w == "late")
+						late = key :: late;
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				} else if(nw == 3 && hd w == "hop" && len hd tl tl w <= 48 && limitnum(hd tl w) >= 0) {
+					sethop(sessionkey(c.path), limitnum(hd tl w), hd tl tl w);
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+				} else if(nw == 1 && hd w == "cancel" || nw == 2 && hd w == "close" && hd tl w == "all") {
+					agentsstop(sessionkey(c.path), nw == 2);
+					if(nw == 2)
+						sethop(sessionkey(c.path), 0, "");
+					srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					if(nw == 2)
+						postevent(srv, "agents");
+				} else if(len data > 6 && data[0:6] == "close ") {
+					if((e := agentclose(data[6:], sessionkey(c.path))) != nil)
+						srv.reply(ref Rmsg.Error(m.tag, e));
+					else {
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
+						postevent(srv, "agents");
+					}
+				} else
+					srv.reply(ref Rmsg.Error(m.tag, "usage: open|close|notify|late|quiet <id> or cancel or close all"));
 
 			Qprovision =>
 				# Agent-visible provisioning is intentionally narrow: the child task
@@ -2849,8 +4091,7 @@ Serve:
 						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 						break;
 					}
-					callstart(m.tag);
-					spawn asyncexec(ref Callreply(m.tag, len m.data, nil, 0), ti, c, sessionkey(c.path), argstring(args));
+					spawn asyncexec(callstart(m.tag, len m.data, nil), ti, c, sessionkey(c.path), argstring(args));
 				} else {
 					srv.reply(ref Rmsg.Error(m.tag, Eperm));
 				}
@@ -2860,10 +4101,11 @@ Serve:
 			if((args := takeargs(m.fid)) != nil) {
 				f := srv.getfid(m.fid);
 				if(f != nil && (ti := findtoolbyqid(TYPE(f.path))) != nil)
-					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1), ti, nil, sessionkey(f.path), argstring(args));
+					spawn asyncexec(ref Callreply(m.tag, 0, nil, 1, 0, 0, 0), ti, nil, sessionkey(f.path), argstring(args));
 			}
 			evclunk(m.fid);
 			viewclunk(m.fid);
+			treeclunk(m.fid);
 			srv.clunk(m);
 
 		Remove =>
@@ -2873,16 +4115,13 @@ Serve:
 			takeargs(m.fid);
 			evclunk(m.fid);
 			viewclunk(m.fid);
+			treeclunk(m.fid);
 			srv.remove(m);
 
 		Flush =>
 			# a flushed call's answer is not sent when it comes, and the
 			# call is ended: nobody waits for it
-			if(callend(m.oldtag)) {
-				(cpid, own) := takecall(m.oldtag);
-				if(cpid > 0)
-					spawn stopcall(cpid, own);
-			}
+			flushcall(m.oldtag);
 			evflush(m.oldtag);
 			for(vl := views; vl != nil; vl = tl vl)
 				alt {
@@ -2989,7 +4228,10 @@ evflush(tag: int)
 # as a call's is (asyncexec), by applynsrestriction, for read: a tool
 # that adds no paths of its own, so what is in it is the grants every
 # call has.  (exec is given only the rw grants; a few tools add their
-# own, as charon adds /mnt/charon.)  The proc is gone after the read.
+# own, as charon adds /mnt/charon.)  The call then leaves the name space
+# its view was made in for one holding the view alone, whose table is
+# empty (nsconstruct's builtns): what is read is the one it was made
+# in, kept by a proc that shares it.  The procs are gone after the read.
 #
 NSVIEWTOOL: con "read";
 
@@ -3010,14 +4252,29 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		err = sys->sprint("cannot disable device attachment: %r");
 	if(err == nil && mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0)
 		err = sys->sprint("cannot bind %s: %r", mountpt_g);
+	keep := chan of int;
+	spawn keepns(keep);
+	nsfd := sys->open(sys->sprint("/prog/%d/ns", <-keep), Sys->OREAD);
+	if(err == nil && nsfd == nil)
+		err = sys->sprint("cannot open the name space: %r");
 	if(err == nil)
 		err = applynsrestriction(NSVIEWTOOL);
-	ns: string;
+	ns := "";
 	if(err == nil) {
-		ns = readfile(sys->sprint("/prog/%d/ns", mypid));
-		if(ns == nil)
+		buf := array[Sys->ATOMICIO] of byte;
+		part := 0;	# bytes of a character that a read's end cut
+		n: int;
+		while((n = sys->read(nsfd, buf[part:], len buf - part)) > 0) {
+			whole := sys->utfbytes(buf, part + n);
+			ns += string buf[0:whole];
+			buf[0:] = buf[whole:part + n];
+			part += n - whole;
+		}
+		if(n < 0)
 			err = sys->sprint("cannot read the name space: %r");
 	}
+	nsfd = nil;
+	keep <-= 1;
 	if(err != nil)
 		srv.reply(ref Rmsg.Error(m.tag, err));
 	else {
@@ -3025,6 +4282,13 @@ nsview(srv: ref Styxserver, m: ref Tmsg.Read, c: ref Fid)
 		srv.reply(styxservers->readbytes(m, c.data));
 	}
 	cleanupchan <-= ref Reclaim(mypid, 0, nil);
+}
+
+# Shares its spawner's name space until told to go.
+keepns(c: chan of int)
+{
+	c <-= sys->pctl(0, nil);
+	<-c;
 }
 
 #
@@ -3346,6 +4610,25 @@ dirgen(p: big): (ref Sys->Dir, string)
 
 	Qview =>
 		return (dir(Qid(p, vers, Sys->QTFILE), "view", big 0, 8r644), nil);
+
+	Qagent =>
+		return (dir(Qid(p, vers, Sys->QTDIR), "agents", big 0, 8r755), nil);
+	Qagentnew =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "new", big 0, 8r644), nil);
+	Qagentctl =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "ctl", big 0, 8r644), nil);
+	Qagentlimits =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "limits", big 0, 8r444), nil);
+	Qtree =>
+		return (dir(Qid(p, vers, Sys->QTFILE), "tree", big 0, 8r600), nil);
+	Qagentk =>
+		# the qid has the id's low 16 bits: the session's are above
+		for(cl := mychildren(sessionkey(p)); cl != nil; cl = tl cl)
+			if(((hd cl).id & 16rFFFF) == (int (p >> 16) & 16rFFFF))
+				break;
+		if(cl == nil)
+			return (nil, Enotfound);
+		return (dir(Qid(p, vers, Sys->QTDIR), string (hd cl).id, big 0, 8r755), nil);
 	}
 
 	# Check if it's a tool directory or subfile
@@ -3384,9 +4667,11 @@ navigator(navops: chan of ref Navop)
 			# high bits of every qid path walked from it, which a call
 			# made on it carries to its name space (sessionkey).
 			key := n.path & ~big 16rFFFF;
+			# an agent's directory has the agent below them (Qagentk)
+			sess := n.path & ~big 16rFFFFFFFF;
 
 			if(qtype == Qroot && key != big 0 &&
-			   (n.name == "ctl" || n.name == "ns" || n.name == "event" || n.name == "view")) {
+			   (n.name == "ctl" || n.name == "ns" || n.name == "event" || n.name == "view" || n.name == "tree")) {
 				# the control tree's, not a session's
 				n.reply <-= (nil, Enotfound);
 			} else if(qtype == Qsessions) {
@@ -3444,6 +4729,10 @@ navigator(navops: chan of ref Navop)
 					n.path = big Qevent;
 				"view" =>
 					n.path = big Qview;
+				"agents" =>
+					n.path = big Qagent;
+				"tree" =>
+					n.path = big Qtree;
 				"provision" =>
 					if(findtool("task") == nil) {
 						n.reply <-= (nil, Enotfound);
@@ -3479,7 +4768,33 @@ navigator(navops: chan of ref Navop)
 					n.reply <-= (nil, Enotfound);
 					continue;
 				}
-				n.reply <-= dirgen(n.path | key);
+				n.reply <-= dirgen(n.path | sess);
+			} else if(qtype == Qagent) {
+				case n.name {
+				".." =>
+					n.path = big Qroot;
+				"new" =>
+					n.path = big Qagentnew;
+				"ctl" =>
+					n.path = big Qagentctl;
+				"limits" =>
+					n.path = big Qagentlimits;
+				* =>
+					id := limitnum(n.name);
+					if(id <= 0 || findchild(id, sessionkey(sess)) == nil) {
+						n.reply <-= (nil, Enotfound);
+						continue;
+					}
+					n.path = (big (id & 16rFFFF) << 16) | big Qagentk;
+				}
+				n.reply <-= dirgen(n.path | sess);
+			} else if(qtype == Qagentk) {
+				if(n.name != "..") {
+					n.reply <-= (nil, Enotfound);
+					continue;
+				}
+				n.path = big Qagent;
+				n.reply <-= dirgen(n.path | sess);
 			} else if(qtype >= Qtoolbase) {
 				# Walk within a tool directory
 				suboff := toolqtype(qtype).t1;
@@ -3618,16 +4933,28 @@ navigator(navops: chan of ref Navop)
 					i++;
 				}
 
-				if(findtool("task") != nil && i <= 13 && count > 0) {
+				if(i <= 13 && count > 0) {
+					n.reply <-= dirgen(big Qagent);
+					count--;
+					i++;
+				}
+				if(i <= 14 && count > 0) {
+					if(sessionkey(m.path) == 0) {
+						n.reply <-= dirgen(big Qtree);
+						count--;
+					}
+					i++;
+				}
+				if(findtool("task") != nil && i <= 15 && count > 0) {
 					n.reply <-= dirgen(big Qprovision);
 					count--;
 					i++;
 				}
 
 				# Remaining entries: registered tool directories
-				baseoff := 13;
+				baseoff := 15;
 				if(findtool("task") != nil)
-					baseoff = 14;
+					baseoff = 16;
 				idx := 0;
 				for(t := tools; t != nil && count > 0; t = tl t) {
 					ti := hd t;
@@ -3638,6 +4965,31 @@ navigator(navops: chan of ref Navop)
 					idx++;
 				}
 
+				n.reply <-= (nil, nil);
+
+			Qagent =>
+				# new, ctl, limits, then a directory for each child
+				i := n.offset;
+				count := n.count;
+				fx := array[] of {Qagentnew, Qagentctl, Qagentlimits};
+				for(k := 0; k < len fx && count > 0; k++)
+					if(i <= k) {
+						n.reply <-= dirgen(big fx[k]);
+						count--;
+						i++;
+					}
+				idx := len fx;
+				for(cl := mychildren(sessionkey(m.path)); cl != nil && count > 0; cl = tl cl) {
+					if(i <= idx) {
+						n.reply <-= dirgen((big ((hd cl).id & 16rFFFF) << 16) | big Qagentk);
+						count--;
+						i++;
+					}
+					idx++;
+				}
+				n.reply <-= (nil, nil);
+
+			Qagentk =>
 				n.reply <-= (nil, nil);
 
 			Qmeta =>

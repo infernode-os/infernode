@@ -172,7 +172,13 @@ leader takes sole responsibilty for recovery.
 .B restricted
 Mark all processes that the process spawns in future as restricted. A restricted
 process is one which can run out of memory when a configured limit has been
-reached and before total memory is exhausted. An unrestricted process can
+reached and before total memory is exhausted: it is refused memory past seven
+eighths of a pool (and never nearer its end than half a megabyte), the last
+eighth kept for the rest.  The process that counts is the one the memory is for, in a system call too.
+Charon runs a page's scripts restricted, and whatever else it makes at a
+page's size (its layout, a paint), each in a process of its own; its small
+helpers are not, as one refused a few bytes does not go on.
+An unrestricted process can
 allocate memory until memory is truly exhausted. Typically a window manager
 or server might be unrestricted as they are processes fundamental to the
 running of a system.
@@ -346,6 +352,65 @@ Examine a module reference, yielding the address of its global data or
 The
 .B text
 file is currently unimplemented.
+.SS Permissions
+A process's files belong to the user the process runs as
+.RB ( /dev/user ;
+see
+.IR cons (3)).
+.BR Status ,
+.BR pgrp ,
+.B nsgrp
+and
+.B grpwait
+can be read by anyone.
+The others take their permissions from a mode that the processes sharing a name space
+have in common, 0644 to begin with:
+.BR ns ,
+.BR stack ,
+.BR fd ,
+.B wait
+and
+.B exception
+can be read by whoever the mode lets read, which is anyone;
+.B ctl
+can be written, and
+.B dbgctl
+and
+.B heap
+opened (they are opened for reading and writing), by whoever it lets write,
+which is the owner alone.
+A
+.B wstat
+(see
+.IR sys-stat (2))
+of any of a process's files, by its owner or the host owner, sets that mode
+from the permission bits of the one given.
+.PP
+The host owner
+.RB ( /dev/hostowner )
+opens the files of any process as their owner, whatever the mode:
+a process that has become another user, as one that wrote
+.B none
+to
+.B /dev/user
+has, is still the host owner's to stop through its
+.BR ctl ,
+and cannot prevent it by changing the mode.
+Anyone else who is not a process's owner has the permissions for others:
+a process that is
+.B none
+cannot write the
+.B ctl
+of a process of the host owner's.
+Processes of one user are not protected from one another;
+every process that is
+.B none
+may control any other that is.
+What guards
+.B dbgctl
+and
+.B heap
+(above) holds for the host owner as for anyone.
 .SH SOURCE
 .B /emu/port/devprog.c
 .br

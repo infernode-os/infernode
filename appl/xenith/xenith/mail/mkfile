@@ -9,7 +9,7 @@ TARG=\
 MODULES=\
 
 SYSMODULES=\
-	xenithwin.m\
+	acmewin.m\
 	arg.m\
 	bufio.m\
 	daytime.m\
@@ -24,3 +24,5 @@ SYSMODULES=\
 DISBIN=$ROOT/xenith/dis
 <$ROOT/mkfiles/mkdis
 
+ACME=Mail.dis Mailpop3.dis mkbox.dis
+<$ROOT/mkfiles/mkacme

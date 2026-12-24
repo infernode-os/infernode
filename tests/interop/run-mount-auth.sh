@@ -17,13 +17,13 @@
 # The same path backs `mount -k <keyfile> tcp!host!5640 /mnt/llm` against the
 # headless LLM daemon (serve-llm.sh).
 #
-# Usage:  run-mount-auth.sh [alg ...]      (default: ed25519 mldsa65)
+# Usage:  run-mount-auth.sh [alg ...]      (default: mldsa87, the only one auth takes)
 # Exit:   0 = all pass, 1 = a failure, 2 = skipped (no emu)
 #
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ALGS=("$@"); [ ${#ALGS[@]} -eq 0 ] && ALGS=(ed25519 mldsa65)
+ALGS=("$@"); [ ${#ALGS[@]} -eq 0 ] && ALGS=(mldsa87)
 
 EMU=""
 for c in "$ROOT/emu/Linux/o.emu" "$ROOT/emu/MacOSX/o.emu"; do
@@ -69,7 +69,7 @@ done
 port=$((port+1))
 key="/tmp/mauth-neg-$port"
 out="$(rc_run "load std
-auth/createsignerkey -a ed25519 -f $key mauthowner
+auth/createsignerkey -f $key mauthowner
 styxlisten -a aes_256_gcm -k $key tcp!*!$port export /lib &
 sleep 2
 if {mount -A tcp!127.0.0.1!$port /n/manon$port} {echo ANON-ACCEPTED-BAD} {echo ANON-REJECTED-GOOD}")"

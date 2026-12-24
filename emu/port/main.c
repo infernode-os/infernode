@@ -13,6 +13,7 @@ extern	char*	hosttype;
 char*	tkfont;	/* for libtk/utils.c */
 int	tkstylus;	/* libinterp/tk.c */
 extern	int	mflag;
+extern	int	faulttrace;	/* exception.c: tell each program fault */
 extern	int	SECURE;		/* devprog.c: refuse dbgctl and heap */
 	int	dflag = 0;
 	int vflag;
@@ -60,6 +61,7 @@ usage(void)
 		"\t-7\n"
 		"\t-B\n"
 		"\t-L\n"
+		"\t-E\n"
 		"\t-D\n"
 		"\t-C<channel string>\n"
 		"\t-S\n");
@@ -207,6 +209,9 @@ option(int argc, char *argv[], void (*badusage)(void))
 		break;
 	case 'D':		/* allow debugging: prog(3)'s dbgctl and heap */
 		SECURE = 0;
+		break;
+	case 'E':		/* tell each program fault, with its stack, as it is raised */
+		faulttrace = 1;
 		break;
 	case 'S':
 		tkstylus = 1;
@@ -400,20 +405,6 @@ emuinit(void *imod)
 
 	if(cputype != nil)
 		ksetenv("cputype", cputype, 1);
-	{
-		/* CNSA 2.0 policy: reflect the host CNSAMODE into Inferno
-		 * /env/cnsamode for the Limbo programs that read it there.  It
-		 * is one mode: the native handshake (keyring.c's getenv), the
-		 * authentication programs and TLS (tls(2), which asks the
-		 * machine's switch, Keyring->cnsamode, as well) all follow it.
-		 * CNSATLS asks for TLS's part of the mode alone. */
-		char *cnsa = getenv("CNSAMODE");
-		if(cnsa != nil && cnsa[0] != 0)
-			ksetenv("cnsamode", cnsa, 1);
-		cnsa = getenv("CNSATLS");
-		if(cnsa != nil && cnsa[0] != 0)
-			ksetenv("cnsatls", cnsa, 1);
-	}
 	putenvqv("emuargs", rebootargv, rebootargc, 1);
 	putenvq("emuroot", rootdir, 1);
 	ksetenv("emuhost", hosttype, 1);

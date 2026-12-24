@@ -28,9 +28,11 @@ include "sys.m";
 include "draw.m";
 include "keyring.m";
 	kr: Keyring;
+	IPint: import kr;
 include "testing.m";
 	testing: Testing;
 	T: import testing;
+include "security.m";
 
 ListenersTest: module
 {
@@ -337,8 +339,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 	sk := kr->genSKfromPK(signerpk, name);
 	pk := kr->sktopk(sk);
 	pkbuf := array of byte kr->pktostr(pk);
-	state := kr->sha256(pkbuf, len pkbuf, nil, nil);
-	cert := kr->sign(signersk, 0, state, "sha256");
+	state := kr->sha384(pkbuf, len pkbuf, nil, nil);
+	cert := kr->sign(signersk, 0, state, "sha384");
 	ai := ref Keyring->Authinfo;
 	ai.mysk = sk;
 	ai.mypk = pk;
@@ -351,8 +353,8 @@ mkauthinfo(signersk: ref Keyring->SK, signerpk: ref Keyring->PK,
 
 testRateShare(t: ref T)
 {
-	signer := kr->genSK("ed25519", "listeners-signer", 0);
-	(alpha, p) := kr->dhparams(2048);
+	signer := kr->genSK("mldsa87", "listeners-signer", 0);
+	(alpha, p) := cnsagroup();
 	if(signer == nil || alpha == nil || p == nil)
 		t.fatal("cannot make a signer or a group");
 	ai := mkauthinfo(signer, kr->sktopk(signer), alpha, p, "listeners-server");
@@ -431,6 +433,34 @@ testNotOwner(t: ref T)
 		"styxlisten says it cannot become its callers: " + said);
 }
 
+# an option that is no number, or no key file, is refused; int took "x"
+# for 0, and -P 0 is no limit at all on one address
+testArgs(t: ref T)
+{
+	addr := "tcp!127.0.0.1!" + freeport(t);
+	bad := array[] of {
+		"-P" :: "x" :: nil, "-P" :: "-1" :: nil, "-P" :: "4 " :: nil, "-L" :: "0" :: nil, "-L" :: "3x" :: nil,
+		"-R" :: "" :: nil, "-R" :: "99999999999" :: nil, "-T" :: "30s" :: nil, "-k" :: "" :: nil,
+	};
+	cmds := array[] of {("/dis/listen.dis", "Listen"), ("/dis/styxlisten.dis", "Styxlisten")};
+	c := chan[1] of string;
+	for(i := 0; i < len cmds; i++){
+		(path, mod) := cmds[i];
+		before := progs(mod);
+		for(j := 0; j < len bad; j++){
+			spawn callproc(path, path :: "-A" :: hd bad[j] :: hd tl bad[j] :: addr :: "echo" :: nil, c);
+			e := <-c;
+			t.assertseq(e, "fail:usage", sys->sprint("%s %s %q", path, hd bad[j], hd tl bad[j]));
+			killall(fresh(progs(mod), before));
+		}
+	}
+	# the reason an init script failed, once
+	before := progs("Listen");
+	spawn callproc("/dis/listen.dis", "listen" :: "-A" :: "-i" :: "{load std; raise boom}" :: addr :: "echo" :: nil, c);
+	t.assertseq(<-c, "fail:boom", "listen -i whose script fails");
+	killall(fresh(progs("Listen"), before));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -459,6 +489,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CommandEnd", testCommandEnd);
 	run("RateShare", testRateShare);
 	run("NotOwner", testNotOwner);
+	run("Args", testArgs);
 
 	sys->remove(D + "/dir/file");
 	sys->remove(D + "/kd/marker");
@@ -469,4 +500,15 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
+}
+
+# RFC 3526's 3072-bit group (generator 2), as createsignerkey gives a
+# signer's realm: Keyring's auth takes no smaller
+cnsagroup(): (ref IPint, ref IPint)
+{
+	login := load Login Login->PATH;
+	if(login == nil)
+		return (nil, nil);
+	(p, nil) := login->group(Login->CNSAgroup);
+	return (IPint.inttoip(2), p);
 }

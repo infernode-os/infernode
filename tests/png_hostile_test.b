@@ -137,8 +137,9 @@ contains(s, sub: string): int
 	return 0;
 }
 
-timer(c: chan of int, ms: int)
+timer(c, pidc: chan of int, ms: int)
 {
+	pidc <-= sys->pctl(0, nil);
 	sys->sleep(ms);
 	c <-= 1;
 }
@@ -189,9 +190,11 @@ decode(which: int, file: array of byte): ref Res
 	spawn loader(which, file, pidc, done);
 	pid := <-pidc;
 	tc := chan[1] of int;
-	spawn timer(tc, 60000);
+	spawn timer(tc, pidc, 60000);
+	tpid := <-pidc;
 	alt{
 	r := <-done =>
+		kill(tpid);	# emu goes when the last process has
 		return r;
 	<-tc =>
 		kill(pid);
@@ -212,7 +215,7 @@ refused(t: ref T, which: int, file: array of byte, want, what: string)
 		return;
 	}
 	if(r.im != nil || r.raw != nil){
-		t.error(what + ": decoded");
+		t.error(what + ": decoded (error: " + r.err + ")");
 		return;
 	}
 	t.assert(contains(r.err, want), what + " is refused: " + r.err);
@@ -270,12 +273,38 @@ testChunks(t: ref T)
 		bad := array[] of {byte 16r78, byte 16r01, byte 16r07, byte 0, byte 0, byte 0, byte 0, byte 0};
 		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunk("IDAT", bad) :: chunk("IEND", nil) :: nil), "inflate error", "an IDAT that is not deflate");
 
-		# a first IDAT with less than the zlib header in it
-		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunk("IDAT", array[1] of {byte 16r78}) :: chunk("IEND", nil) :: nil), "IDAT too short", "a first IDAT of one byte");
+		# less than the zlib header, and no more
+		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunk("IDAT", array[1] of {byte 16r78}) :: chunk("IEND", nil) :: nil), "EOF in IDAT", "an IDAT of one byte");
 
 		# a chunk that says it is longer than the file
 		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunkhdr("tEXt", 1 << 30) :: array[100] of {* => byte 'x'} :: nil), "EOF", "a chunk longer than its file");
 	}
+}
+
+# a file that ends inside an IDAT: inflate, told -1 for its input,
+# ends saying nothing, and the decoders waited for its next message
+# for ever (page-fuzz: a page never finished loading).  A short
+# image may come back as far as it got, as a browser shows one; a
+# large one, which pngload streams, is refused
+testCutIDAT(t: ref T)
+{
+	# a zlib header and a stored block of 65535 bytes, 1000 of them here
+	z := array[2 + 5 + 1000] of {* => byte 0};
+	z[0] = byte 16r78;
+	z[1] = byte 16r01;
+	z[2] = byte 1;
+	(z[3], z[4], z[5], z[6]) = (byte 16rff, byte 16rff, byte 0, byte 0);
+	small := cat(SIG :: ihdr(64, 64, 8, 0, 0) :: chunkhdr("IDAT", 70000) :: z :: nil);
+	r := decode(Small, small);
+	if(r == nil)
+		t.fatal("an IDAT cut short (readpng): the decoder never answered");
+	t.assert(r.exc == nil, "an IDAT cut short (readpng) raises nothing: " + r.exc);
+	t.assert(contains(r.err, "eof"), "an IDAT cut short (readpng) says so: " + r.err);
+	if(display == nil)
+		return;
+	large := cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunkhdr("IDAT", 70000) :: z :: nil);
+	refused(t, Large, large, "EOF", "an IDAT cut short (pngload)");
+	refused(t, Progressive, large, "EOF", "an IDAT cut short (pngload, progressive)");
 }
 
 # raw as a zlib stream of stored blocks
@@ -365,6 +394,126 @@ testLargeDecodes(t: ref T)
 	}
 }
 
+# a large image whose stream stops, at a chunk's end or within one: the
+# decoder waited for an inflater that had gone
+testLargeCut(t: ref T)
+{
+	needdisplay(t);
+	z := stored(array[200000] of {* => byte 0});
+	for(which := Large; which <= Progressive; which++){
+		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunk("IDAT", z[0:100000]) :: chunk("IEND", nil) :: nil), "EOF in IDAT", "a stream that stops at a chunk's end");
+		c := chunk("IDAT", z);
+		refused(t, which, cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: c[0:100000] :: nil), "EOF in IDAT", "a file that stops within a chunk");
+	}
+}
+
+# a small image's stream may be cut into IDATs anywhere: within the zlib
+# header, within the checksum, and with chunks of nothing between
+testSmallChunks(t: ref T)
+{
+	raw := array[] of {byte 0, byte 1, byte 2, byte 3, byte 0, byte 4, byte 5, byte 6};
+	z := stored(raw);
+	for(size := 1; size <= len z; size++){
+		l := chunk("IEND", nil) :: nil;
+		for(e := len z; e > 0; e -= size){
+			b := e - size;
+			if(b < 0)
+				b = 0;
+			l = chunk("IDAT", z[b:e]) :: chunk("IDAT", nil) :: l;
+		}
+		what := sys->sprint("IDATs of %d bytes", size);
+		r := decode(Small, cat(SIG :: ihdr(3, 2, 8, 0, 0) :: l));
+		if(r == nil)
+			t.fatal(what + ": the decoder never answered");
+		if(r.exc != nil || r.raw == nil || r.err != nil)
+			t.fatal(what + ": " + r.exc + r.err);
+		for(i := 0; i < 6; i++)
+			t.asserteq(int r.raw.chans[0][i], i+1, what);
+	}
+}
+
+# an interlaced image a row high has nothing in its last passes: all there,
+# it was said to be short, and its alpha was dropped
+testSmallPasses(t: ref T)
+{
+	# 3 by 1: a pixel in passes 1, 4 and 6
+	raw := array[] of {byte 0, byte 1, byte 10, byte 0, byte 3, byte 30, byte 0, byte 2, byte 20};
+	r := decode(Small, cat(SIG :: ihdr(3, 1, 8, 4, 1) :: chunk("IDAT", stored(raw)) :: chunk("IEND", nil) :: nil));
+	if(r == nil || r.raw == nil || r.err != nil)
+		t.fatal("3 by 1 interlaced: not decoded whole");
+	t.asserteq(r.raw.nchans, 4, "channels");
+	for(i := 0; i < 3; i++){
+		t.asserteq(int r.raw.chans[0][i], i+1, "grey");
+		t.asserteq(int r.raw.chans[3][i], 10*(i+1), "alpha");
+	}
+}
+
+# a decoder that gives up leaves no process
+testSmallCut(t: ref T)
+{
+	file := cat(SIG :: ihdr(100, 100, 8, 0, 0) :: chunk("IDAT", stored(array[101*100] of {* => byte 0})) :: chunk("IEND", nil) :: nil);
+	for(n := len file - 1; n > 8; n -= 211)
+		if((r := decode(Small, file[0:n])) == nil)
+			t.fatal(sys->sprint("cut at %d: the decoder never answered", n));
+		else if(r.exc != nil)
+			t.error(sys->sprint("cut at %d: raised %s", n, r.exc));
+	procs := 0;
+	for(i := 0; i < 40; i++){
+		procs = inflaters();
+		if(procs == 0)
+			break;
+		sys->sleep(50);
+	}
+	t.asserteq(procs, 0, "inflaters left");
+}
+
+# processes running the inflate filter
+inflaters(): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	n := 0;
+	for(;;){
+		(k, d) := sys->dirread(fd);
+		if(k <= 0)
+			return n;
+		for(i := 0; i < k; i++){
+			sfd := sys->open("/prog/" + d[i].name + "/status", Sys->OREAD);
+			b := array[256] of byte;
+			if(sfd != nil && (m := sys->read(sfd, b, len b)) > 0 && contains(string b[0:m], "Filter"))
+				n++;
+		}
+	}
+}
+
+# a transparent colour of a grey or true-colour image: of a grey one under
+# eight bits, the sample as it is in the file, and of sixteen bits all sixteen
+testTransparent(t: ref T)
+{
+	# four grey pixels of two bits: 0 1 2 3, of which 2 is clear
+	r := decode(Small, cat(SIG :: ihdr(4, 1, 2, 0, 0) :: chunk("tRNS", array[] of {byte 0, byte 2}) ::
+		chunk("IDAT", stored(array[] of {byte 0, byte 2r00011011})) :: chunk("IEND", nil) :: nil));
+	if(r == nil || r.raw == nil)
+		t.fatal("two bits: not decoded");
+	t.asserteq(r.raw.transp, 1, "two bits: one is transparent");
+	for(i := 0; i < 4; i++)
+		t.asserteq(r.raw.chans[0][i] == r.raw.trindex, i == 2, sys->sprint("two bits: sample %d", i));
+
+	# two of sixteen bits that differ in the low byte alone
+	r = decode(Small, cat(SIG :: ihdr(2, 1, 16, 0, 0) :: chunk("tRNS", array[] of {byte 16r12, byte 16r34}) ::
+		chunk("IDAT", stored(array[] of {byte 0, byte 16r12, byte 16r34, byte 16r12, byte 16r35})) :: chunk("IEND", nil) :: nil));
+	if(r == nil || r.raw == nil || r.raw.nchans != 4)
+		t.fatal("sixteen bits grey: no alpha");
+	t.asserteq(int r.raw.chans[3][0], 0, "sixteen bits grey: the colour");
+	t.asserteq(int r.raw.chans[3][1], 255, "sixteen bits grey: another");
+
+	r = decode(Small, cat(SIG :: ihdr(2, 1, 16, 2, 0) :: chunk("tRNS", array[] of {byte 0, byte 1, byte 0, byte 2, byte 0, byte 3}) ::
+		chunk("IDAT", stored(array[] of {byte 0, byte 0, byte 1, byte 0, byte 2, byte 0, byte 3, byte 0, byte 1, byte 0, byte 2, byte 0, byte 4})) :: chunk("IEND", nil) :: nil));
+	if(r == nil || r.raw == nil || r.raw.nchans != 4)
+		t.fatal("sixteen bits RGB: no alpha");
+	t.asserteq(int r.raw.chans[3][0], 0, "sixteen bits RGB: the colour");
+	t.asserteq(int r.raw.chans[3][1], 255, "sixteen bits RGB: another");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -390,7 +539,13 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Sizes", testSizes);
 	run("SmallSizes", testSmallSizes);
 	run("Chunks", testChunks);
+	run("CutIDAT", testCutIDAT);
 	run("LargeDecodes", testLargeDecodes);
+	run("LargeCut", testLargeCut);
+	run("SmallChunks", testSmallChunks);
+	run("SmallPasses", testSmallPasses);
+	run("SmallCut", testSmallCut);
+	run("Transparent", testTransparent);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

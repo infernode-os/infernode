@@ -263,9 +263,10 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 		exhausted("mount queue");
 	lock(&mntalloc.l);
 	m = mntalloc.mntfree;
-	if(m != 0)
+	if(m != 0) {
 		mntalloc.mntfree = m->list;
-	else {
+		m->deaf = 0;
+	} else {
 		m = malloc(sizeof(Mnt));
 		if(m == 0) {
 			unlock(&mntalloc.l);
@@ -1006,6 +1007,17 @@ mntorphan(Mnt *m, Mntrpc *r)
 			}
 			continue;
 		}
+		/*
+		 * The buffer is for the request, which has been sent or never
+		 * will be; the reply comes in Blocks.  Kept, it was a message's
+		 * size (64K) held for as long as the server took to answer:
+		 * a few thousand readers killed in their calls were the whole
+		 * of a board's kernel pool, and loads, reads and pictures were
+		 * refused at random after (tools/page-fuzz-native).
+		 */
+		free(f->rpc);
+		f->rpc = nil;
+		f->rpclen = 0;
 		f->orphan = f->request.type == Tflush? 2: 1;
 	}
 	unlock(&m->l);
@@ -1090,6 +1102,8 @@ mountio(Mnt *m, Mntrpc *r)
 		 */
 		/* A killed call sends at most one flush before abandoning the chain. */
 		if(upkilled() && (armed || fired)){
+			if(fired)
+				m->deaf = 1;
 			mntorphan(m, r);
 			nexterror();
 		}
@@ -1110,6 +1124,8 @@ mountio(Mnt *m, Mntrpc *r)
 		poperror();
 		if(upkilled()){
 			mntwatch(&w);
+		if(m->deaf)
+			w.deadline = osmillisec();	/* see Mnt.deaf, mountmux */
 			watched = 1;
 		}
 	}
@@ -1130,6 +1146,8 @@ mountio(Mnt *m, Mntrpc *r)
 	 */
 	if(!watched && (r->request.type == Tclunk || r->request.type == Tremove) && upkilled()){
 		mntwatch(&w);
+		if(m->deaf)
+			w.deadline = osmillisec();	/* see Mnt.deaf, mountmux */
 		watched = 1;
 	}
 
@@ -1328,6 +1346,16 @@ mountmux(Mnt *m, Mntrpc *r)
 	Mntrpc **l, *q, *hl;
 	ulong n;
 
+	/*
+	 * The server has answered something: it is listening.  One that
+	 * left a dying Prog's clunk unanswered for its whole wait is taken
+	 * to be gone, and the clunks after it are sent and not waited for
+	 * (a killed program with a dozen files open on a server killed
+	 * with it waited a second for each, its killer holding the
+	 * collector's lock throughout: a web page's script engine and its
+	 * file servers, at every page left), until it answers again.
+	 */
+	m->deaf = 0;
 	lock(&m->l);
 	l = &m->queue;
 	for(q = *l; q; q = q->list) {
@@ -1508,8 +1536,8 @@ mntralloc(Chan *c, ulong msize)
 			free(new->rpc);
 			new->rpc = mallocz(msize, 0);
 			if(new->rpc == nil){
+				freetag(new->request.tag);	/* (its tag was lost, and used counted down for a call not counted) */
 				free(new);
-				mntalloc.nrpcused--;
 				unlock(&mntalloc.l);
 				exhausted("mount rpc buffer");
 			}

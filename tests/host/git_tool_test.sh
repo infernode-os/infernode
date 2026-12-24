@@ -23,6 +23,8 @@
 #   - rm of a directory removes its files (it said "removed 2" and left
 #     both); add . then add of a file still works (add . left an index
 #     that every later add, commit and rm refused);
+#   - show gives a commit (it looked for a file git/fs does not have:
+#     every object was "not found"); a commit of nothing is refused;
 #   - cat with a ref of 40 characters that is no hash is refused;
 #   - checkout with HEAD on a branch that has no commit does not write
 #     over a file that differs (the check was passed over).
@@ -139,7 +141,8 @@ fi
 cmp -s "$S/repo/.git/config" "$S/config.before" && ok ".git/config is as it was" || bad ".git/config is as it was"
 
 O="$S/out3"
-run repo3 "$O" 'rm sub' 'add .' 'add src/a.txt' 'add nonexistent' 'commit second' status
+run repo3 "$O" 'rm sub' 'add .' 'add src/a.txt' 'add nonexistent' 'commit second' status \
+	'commit again' 'show master' 'rm src/a.txt' 'commit gone' 'cat src/a.txt'
 has "$O" 'rm sub' '^removed 2 file' "rm of a directory answers for its two files"
 if [ -e "$S/repo3/sub/x.txt" ] || [ -e "$S/repo3/sub/y.txt" ]; then
 	bad "rm of a directory removed its files"
@@ -155,10 +158,15 @@ else
 fi
 has "$O" 'commit second' '^\[master ' "a commit after them is made"
 has "$O" status 'HEAD .* second' "and status has it"
+has "$O" 'commit again' '^error: nothing to commit' "a commit with nothing changed is refused"
+has "$O" 'show master' 'second' "show gives a branch's commit"
+has "$O" 'show master' '^Parent: ' "and its parent"
+has "$O" 'commit gone' '^\[master ' "a file's removal is committed"
+has "$O" 'cat src/a.txt' '^error' "the file is not in that commit"
 
 O="$S/out2"
 run repo2 "$O" status 'checkout other'
-has "$O" 'checkout other' '^error:.*write over a.txt' "checkout with no commit yet does not write over a file"
+has "$O" 'checkout other' '^error:.*a.txt .*written over' "checkout with no commit yet does not write over a file"
 if [ "$(cat "$S/repo2/a.txt")" = 'not committed anywhere' ]; then
 	ok "the file not committed is as it was"
 else

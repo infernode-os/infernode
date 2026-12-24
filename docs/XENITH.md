@@ -108,7 +108,7 @@ xenith -t glenda     # this session: Plan 9's acme, exactly
 ```
 
 A theme maps onto Xenith by role: body from the theme's `edit*` colours,
-tags from `header` and `text`, selections from `menuhilit`, frame borders
+tags from `header` and `text`, selections from `selbg` and `seltext`, frame borders
 from `accent` and `border`, and the button 2, button 3 and modified
 colours from `red`, `green` and `yellow`. Any colour can still be set
 directly with environment variables, which win over the theme, as

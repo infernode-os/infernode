@@ -1,0 +1,3 @@
+# a file two directories deep, with no entries for the directories, was not found
+run	"mkdir -p a/b m; echo hi > a/b/c; puttar a/b/c > t; tarfs t m; cat m/a/b/c; unmount m"
+out	"hi\n"

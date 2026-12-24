@@ -376,6 +376,7 @@ progopen(Chan *c, int omode)
 	Prog *p;
 	Osenv *o;
 	Progctl *ctl;
+	char *user;
 	int perm;
 
 	if(c->qid.type & QTDIR)
@@ -391,9 +392,19 @@ progopen(Chan *c, int omode)
 		error(Ethread);
 	o = p->osenv;
 	perm = progdir[QID(c->qid)-1].perm;
-	if((perm & 7) == 0)
+	user = o->user;
+	if(iseve()){
+		/*
+		 * The host owner opens any Prog's files as their owner, by
+		 * the modes above: a Prog that has become another user (a
+		 * confined one is none) is still the host owner's to stop,
+		 * and the mode it gives its own files (progwstat) is no bar,
+		 * as the host owner may set that mode too.
+		 */
+		user = eve;
+	}else if((perm & 7) == 0)
 		perm = (perm|(perm>>3)|(perm>>6)) & o->pgrp->progmode;
-	devpermcheck(o->user, perm, omode);
+	devpermcheck(user, perm, omode);
 	omode = openmode(omode);
 
 	switch(QID(c->qid)){
@@ -741,7 +752,7 @@ pc2dispc(Inst *pc, Module *mod)
 	return 0;
 }
 
-static int
+int
 progstack(REG *reg, int state, char *va, int count, long offset)
 {
 	int n;
@@ -965,6 +976,24 @@ progheap(Heapqry *hq, char *va, int count, ulong offset)
 	return n;
 }
 
+/*
+ * A compiled module's pc as the Dis instruction it is in, as its stack
+ * gives it, where the module kept a pc table: an exception's text gave
+ * the machine address ("raised in Layout pc 94292915373304"), which
+ * names no line of the source.  A return address (after) is the call's.
+ */
+static WORD
+compiledpc(Inst *pc, Modlink *m, int after)
+{
+	Inst *d;
+
+	if(m->m->pctab == nil || (d = pc2dispc(pc, m->m)) == nil)
+		return (WORD)pc;
+	if(after && d > m->prog)
+		d--;
+	return d - m->prog;
+}
+
 WORD
 modstatus(REG *r, char *ptr, int len)
 {
@@ -975,7 +1004,7 @@ modstatus(REG *r, char *ptr, int len)
 		f = (Frame*)r->FP;
 		snprint(ptr, len, "%s[%s]", f->mr->m->name, r->M->m->name);
 		if(f->mr->compiled)
-			return (WORD)f->lr;
+			return compiledpc(f->lr, f->mr, 1);
 		return f->lr - f->mr->prog;
 	}
 	/*
@@ -985,7 +1014,7 @@ modstatus(REG *r, char *ptr, int len)
 	 */
 	snprint(ptr, len, "%s", r->M->m->name);
 	if(r->M->compiled)
-		return (WORD)r->PC;
+		return compiledpc(r->PC, r->M, 0);
 	PC = r->PC;
 	/* should really check for blocked states */
 	if(PC > r->M->prog)
@@ -1007,8 +1036,6 @@ int2flag(int flag, char *s)
 		*s++ = 'b';
 	if(flag & MCREATE)
 		*s++ = 'c';
-	if(flag & MREADONLY)
-		*s++ = 'R';
 	if(flag & MCACHE)
 		*s++ = 'C';
 	*s = '\0';

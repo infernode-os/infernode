@@ -165,7 +165,6 @@ bundledir(path: string, d: Fsdata,
 					(<-c).t1 <-= Quit;
 					quit(errorc);
 				}
-				report(errorc, sys->sprint("added %d null bytes", nb));
 				n += big nb;
 			}
 		}

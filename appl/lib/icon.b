@@ -64,10 +64,11 @@ mask(name: string, size: int): (ref Image, string)
 		return (nil, sys->sprint("icon: %s: %r", name));
 	svg = sized(svg, size);
 	if(readsvg == nil){
-		readsvg = load RImagefile RImagefile->READSVGPATH;
-		if(readsvg == nil)
+		m := load RImagefile RImagefile->READSVGPATH;
+		if(m == nil)
 			return (nil, sys->sprint("icon: cannot load %s: %r", RImagefile->READSVGPATH));
-		readsvg->init(bufio);
+		m->init(bufio);
+		readsvg = m;
 	}
 	(raw, err) := readsvg->read(bufio->sopen(svg));
 	if(raw == nil)

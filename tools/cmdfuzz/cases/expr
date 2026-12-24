@@ -1,0 +1,10 @@
+# ! was the other way about
+run	"load expr; echo ${expr 0 !} ${expr 5 !}"
+out	"1 0\n"
+# radix 1 had no end
+run	"load expr; echo ${expr -r 1 5}"
+status	fail
+err	"invalid radix 1"
+# the least integer has no opposite
+run	"load expr; echo ${expr -9223372036854775808 0 +}"
+out	"-9223372036854775808\n"

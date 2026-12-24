@@ -107,6 +107,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ParseAddrList",        testParseAddrList);
 	run("StrtoBig",             testStrtoBig);
 	run("AddrListQuoted",       testAddrListQuoted);
+	run("AddrComment",          testAddrComment);
 	run("HeaderAll",            testHeaderAll);
 	run("DropHeader",           testDropHeader);
 	run("SmtpKeys",             testSmtpKeys);
@@ -230,6 +231,20 @@ testParseAddrList(t: ref T)
 	t.assertseq(hd tl tl addrs, "c@x.com", "third");
 }
 
+# An address inside a comment, or a quoted name, is not where the mail goes:
+# the last <...> was taken wherever it was, and Ann <a@x> (was <b@y>) went
+# to b@y.  A comment is no part of the address either.
+testAddrComment(t: ref T)
+{
+	addrs := mailparse->parseaddrlist("Ann <a@x> (was <b@y>), (x (y, z)) c@x, d@x (d, e), \"q, <z@z>\" <f@x>, (it\"s) g@x, \"h>\" <h@x>");
+	want := "a@x" :: "c@x" :: "d@x" :: "f@x" :: "g@x" :: "h@x" :: nil;
+	t.asserteq(listlen(addrs), listlen(want), "the number of addresses");
+	for(; addrs != nil && want != nil; (addrs, want) = (tl addrs, tl want))
+		t.assertseq(hd addrs, hd want, "address");
+	t.assertseq(mailparse->trimaddr("Ann <a@x> (was <b@y>)"), "a@x", "trimaddr");
+	t.assertseq(mailparse->trimaddr("Doe, J <a@x>"), "a@x", "trimaddr of a name with a comma");
+}
+
 # A comma inside a quoted name, angle brackets or a comment separates
 # nothing: split at every comma, "Doe, John" <j@x> was two recipients,
 # the first of them `"Doe`.
@@ -240,7 +255,7 @@ testAddrListQuoted(t: ref T)
 	if(listlen(addrs) != 3)
 		return;
 	t.assertseq(hd addrs, "j@x.com", "a quoted name with a comma is one address");
-	t.assertseq(hd tl addrs, "b@x.com (Bob, the builder)", "a comment with a comma is not split");
+	t.assertseq(hd tl addrs, "b@x.com", "a comment with a comma is not split, and is not the address");
 	t.assertseq(hd tl tl addrs, "c@x.com", "an empty entry is left out");
 	t.asserteq(listlen(mailparse->parseaddrlist("")), 0, "nothing gives nobody");
 	t.asserteq(listlen(mailparse->parseaddrlist(" , ")), 0, "nor do blanks and commas");

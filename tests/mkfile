@@ -8,17 +8,21 @@ DIRS=\
 TARG=\
 	authnode.dis\
 	diswrite_test.dis\
+	font_hostile_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
 	gentmpl.dis\
 	originfs_test.dis\
 	9p_export_test.dis\
 	nmea_test.dis\
+	dns_answer_test.dis\
+	nsmodel_test.dis\
 	nsreadonly_test.dis\
 	gdl90_test.dis\
 	gps_capability_test.dis\
 	vision_capability_test.dis\
 	audit_canon_test.dis\
+	speech_capability_test.dis\
 	auditchain_test.dis\
 	auditprov_test.dis\
 	auditsign_test.dis\
@@ -27,22 +31,32 @@ TARG=\
 	i420_test.dis\
 	tensor_test.dis\
 	layers_test.dis\
+	mermaid_charts_test.dis\
 	mermaid_flow_test.dis\
 	visnet_run.dis\
+	charongate.dis\
+	charonsignin.dis\
 	charonsite.dis\
+	formbench.dis\
 	feedrate.dis\
+	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
 	bayer_test.dis\
 	camsrv_test.dis\
 	agentlib_test.dis\
 	agentlib_mcp_test.dis\
+	acmewin_test.dis\
 	agent_test.dis\
 	tooldoc_test.dis\
 	tool_schema_test.dis\
 	tooluse_test.dis\
 	awk_test.dis\
 	asyncio_test.dis\
+	speechfake.dis\
+	mickeytap.dis\
+	webrefuse.dis\
+	audiodev_test.dis\
 	bthci_test.dis\
 	l2cap_test.dis\
 	sdp_test.dis\
@@ -62,11 +76,14 @@ TARG=\
 	cowfs_test.dis\
 	cowfs_control_test.dis\
 	cut_test.dis\
+	daytime_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
 	errlabel_leak_test.dis\
+	crypt_test.dis\
 	crypto_test.dis\
+	csv_test.dis\
 	login_test.dis\
 	signer_test.dis\
 	passwd_test.dis\
@@ -75,6 +92,8 @@ TARG=\
 	destructor_test.dis\
 	dial_test.dis\
 	dialnorm_test.dis\
+	dialspeech_test.dis\
+	spoken_test.dis\
 	edit_test.dis\
 	editor_test.dis\
 	example_test.dis\
@@ -97,6 +116,7 @@ TARG=\
 	factotum_needkey_test.dis\
 	factotum_proto_test.dis\
 	spki_pre0_test.dis\
+	sexprs_test.dis\
 	ninep_disconnect_test.dis\
 	crypto_bench.dis\
 	tcpwatch.dis\
@@ -107,7 +127,11 @@ TARG=\
 	factotum_grant_test.dis\
 	fdclose_test.dis\
 	gc_cycle_test.dis\
+	gc_fdclose_test.dis\
+	gc_sweep_halted_test.dis\
 	killblocked_test.dis\
+	memfs_model_test.dis\
+	lockfs_test.dis\
 	memfs_test.dis\
 	font_format_test.dis\
 	git_test.dis\
@@ -115,12 +139,15 @@ TARG=\
 	limbo_tool_test.dis\
 	tools_truth_test.dis\
 	goroutine_leak_test.dis\
+	hangup_reuse_test.dis\
 	hello_test.dis\
 	appfs_fake.dis\
 	intsem_test.dis\
 	html_test.dis\
 	ics_test.dis\
 	imgload_test.dis\
+	imagpool_compact_test.dis\
+	gif_test.dis\
 	png_hostile_test.dis\
 	devaudio_read_test.dis\
 	devfs_longpath_test.dis\
@@ -129,20 +156,25 @@ TARG=\
 	devip_conv_test.dis\
 	devsrv_devprog_edge_test.dis\
 	dial_edge_test.dis\
+	union_lock_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
+	dossrv_test.dis\
 	draw_release_test.dis\
 	subfont_free_test.dis\
 	pdfrender.dis\
+	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	prog_owner_test.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
+	foundtool.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\
@@ -154,6 +186,7 @@ TARG=\
 	realconv_test.dis\
 	jit_big_test.dis\
 	jit_byte_test.dis\
+	jit_movm_test.dis\
 	sysfuzz.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
@@ -163,6 +196,7 @@ TARG=\
 	jit_ownhandler_test.dis\
 	jit_unload_helper.dis\
 	jit_small_helper.dis\
+	dbfs_test.dis\
 	debug_test.dis\
 	debug_target.dis\
 	print_edge_test.dis\
@@ -179,8 +213,11 @@ TARG=\
 	cnsa_auth_test.dis\
 	cnsa_mode_test.dis\
 	secstored_test.dis\
+	rcpu_tree_test.dis\
 	wstat_owner_test.dis\
 	file2chan_close_test.dis\
+	file2chan_swept_test.dis\
+	idle_kill_test.dis\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\
@@ -198,11 +235,13 @@ TARG=\
 	mailconn_test.dis\
 	wikifs_test.dis\
 	toolcall.dis\
+	nsprobe.dis\
 	tls_closeread_test.dis\
 	llmclient_edge_test.dis\
 	fetchtools_edge_test.dis\
 	fakecs.dis\
 	ftpfs_test.dis\
+	lazyload_test.dis\
 	webclient_body_test.dis\
 	webclient_cookie_test.dis\
 	webclient_deadline_test.dis\
@@ -229,16 +268,20 @@ TARG=\
 	draw_edge_test.dis\
 	drawwarp_test.dis\
 	drawscope_test.dis\
+	devcursor_test.dis\
 	tk_edge_test.dis\
 	string_edge_test.dis\
 	geom_edge_test.dis\
 	pool_nomem_helper.dis\
+	faulttrace.dis\
+	restrict_reserve.dis\
 	mail9p_hold.dis\
 	pop3cli.dis\
 	webgetcli.dis\
 	print_heapfull.dis\
 	timerec.dis\
 	wpadrive.dis\
+	wifi_fakewpa.dis\
 	ipint_nomem.dis\
 	mnt_unexpected.dis\
 	tool9call.dis\
@@ -254,14 +297,22 @@ TARG=\
 	tk_nomem.dis\
 	xenith_race_helper.dis\
 	xenith_fuzz.dis\
+	charon_fuzz.dis\
+	charon_heaplock.dis\
+	charon_imgmem.dis\
+	charon_memstop.dis\
+	charon_restrict.dis\
+	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
 	jit_retslice_test.dis\
 	kill_escape_test.dis\
 	jit_small_test.dis\
 	jit_callresched_test.dis\
+	slice_time_test.dis\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
@@ -292,6 +343,7 @@ TARG=\
 	ninepsrc_watch_test.dis\
 	lucifer_winstart_test.dis\
 	lucitheme_test.dis\
+	theme_roles_test.dis\
 	rlayout_test.dis\
 	mdfmt_test.dis\
 	luciuisrv_test.dis\
@@ -316,6 +368,8 @@ TARG=\
 	limbo_fold_test.dis\
 	limbo_ldt_test.dis\
 	limbo_asgcall_test.dis\
+	limbo_arrayinit_test.dis\
+	limbo_globalcall_test.dis\
 	limbo_stale_test.dis\
 	refadt_zero_test.dis\
 	regex_test.dis\
@@ -324,7 +378,7 @@ TARG=\
 	sed_test.dis\
 	sort_test.dis\
 	spawn_test.dis\
-	speech9p_say_test.dis\
+	trfs_test.dis\
 	task_concurrent_probe.dis\
 	task_consistency_test.dis\
 	taskparse_test.dis\
@@ -336,6 +390,7 @@ TARG=\
 	string_test.dis\
 	taskboard9p_test.dis\
 	tcp_test.dis\
+	telnet_test.dis\
 	tempfile_test.dis\
 	textwidget_test.dis\
 	tk_entry_growth_test.dis\
@@ -345,10 +400,12 @@ TARG=\
 	tkrender.dis\
 	charonshot.dis\
 	charonbatch.dis\
+	cowrevert.dis\
 	web_html_test.dis\
 	web_css_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
+	web_hostile_test.dis\
 	web_browser_test.dis\
 	xenith_htmldoc_test.dis\
 	web_fonts_test.dis\
@@ -360,6 +417,7 @@ TARG=\
 	readjpg_test.dis\
 	jpeg_test.dis\
 	codec_test.dis\
+	codec_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\
@@ -367,7 +425,10 @@ TARG=\
 	tls_protocol_test.dis\
 	tls_hrr_test.dis\
 	tls_server_test.dis\
+	legacy_test.dis\
 	tlsgroup_test.dis\
+	tlssig_test.dis\
+	tlssuite_test.dis\
 	httpd_confine_test.dis\
 	mdhtml_test.dis\
 	webclient_test.dis\
@@ -379,6 +440,7 @@ TARG=\
 	devprog_read_test.dis\
 	devprog_nslock_test.dis\
 	kill_deadserver_test.dis\
+	kill_stray_test.dis\
 	kill_uncalled_test.dis\
 	env_rclose_test.dis\
 	wireformat_test.dis\
@@ -390,6 +452,7 @@ TARG=\
 	veltro_security_test.dis\
 	veltro_store_test.dis\
 	veltro_child_test.dis\
+	veltro_nsgone_test.dis\
 	newns_test.dis\
 	newns_root_test.dis\
 	subagent_edge_test.dis\
@@ -439,9 +502,12 @@ TARG=\
 	matrix_sysmon_test.dis\
 	matrix_test.dis\
 	opus_test.dis\
+	os_test.dis\
 	keyringinst_test.dis\
 	wallet_capability_test.dis\
 	sdrdsp_test.dis\
+	nn_test.dis\
+	nn_bench.dis\
 	secp256k1_test.dis\
 	sdg_test.dis\
 	sdgsrv_test.dis\
@@ -466,6 +532,11 @@ TARG=\
 	llmclient_sse_fallback_test.dis\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
+	legacyrun.dis\
+	fontprobe.dis\
+	docprobe.dis\
+	imgprobe.dis\
+	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -507,6 +578,7 @@ MODULES=\
 	$ROOT/appl/xenith/xfid.m
 
 SYSMODULES=\
+	acmewin.m\
 	dp9ik.m\
 	rconnect.m\
 	factotum.m\
@@ -577,7 +649,10 @@ SYSMODULES=\
 	textwidget.m\
 	tk.m\
 	tls.m\
+	tlsgcm.m\
 	tlsgroup.m\
+	tlssig.m\
+	tlssuite.m\
 	webclient.m\
 	wpakey.m\
 	x509.m\
@@ -592,6 +667,8 @@ SYSMODULES=\
 	convcs.m\
 	dhcp.m\
 	dialnorm.m\
+	dialspeech.m\
+	spoken.m\
 	dis.m\
 	encoding.m\
 	ethcrypto.m\
@@ -641,6 +718,7 @@ SYSMODULES=\
 	ipints.m\
 	sdg.m\
 	sdrdsp.m\
+	nn.m\
 	mermaid.m\
 	filter.m\
 	mdhtml.m\
@@ -663,6 +741,11 @@ SYSMODULES=\
 	wallet.m\
 	debug.m\
 	ics.m\
+	mickey.m\
+	legacy.m\
+	csv.m\
+	rfc822.m\
+	man.m\
 
 DISBIN=$ROOT/dis/tests
 

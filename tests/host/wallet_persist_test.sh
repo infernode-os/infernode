@@ -17,6 +17,9 @@ set -e
 
 ROOT="${ROOT:-.}"
 . "$(dirname "$0")/common.sh"
+# secstored's port, a free one of this test's own (it used a fixed one:
+# tests/inferno/serveon.rc moves it on if something has taken it since)
+PORT=$(freeport)
 PASS="wallettest42"
 TESTUSER="testuser-walletpersist"
 
@@ -26,14 +29,12 @@ if [ ! -x "$EMU" ]; then
 fi
 
 cleanup() {
-    lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
     rm -rf "$ROOT/usr/inferno/secstore/$TESTUSER" 2>/dev/null || true
 }
 
 trap cleanup EXIT INT TERM
 
 # Clean state
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 1
 # Use a dedicated test user so we never touch the real user's secstore
 rm -rf "$ROOT/usr/inferno/secstore/$TESTUSER" 2>/dev/null || true
@@ -66,16 +67,17 @@ echo "--- session 1: create wallet account ---"
 
 mkdir -p "$ROOT/tmp"
 cat > "$ROOT/tmp/persist1.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
 auth/secstore-setup -u $TESTUSER -k $PASS
 sleep 1
 auth/factotum
 sleep 1
-echo secstore tcp!localhost!5356 $TESTUSER $PASS > /mnt/factotum/ctl
+echo secstore tcp!127.0.0.1!\$port $TESTUSER $PASS > /mnt/factotum/ctl
 sleep 1
 /dis/veltro/wallet9p.dis &
 sleep 3
@@ -105,7 +107,6 @@ else
 fi
 
 # Kill everything
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 sleep 2
 
 # ── Session 2: Verify restoration ────────────────────────
@@ -113,12 +114,13 @@ echo ""
 echo "--- session 2: verify wallet restored ---"
 
 cat > "$ROOT/tmp/persist2.sh" << EOF
-load std
+load std expr
+run /tests/inferno/serveon.rc
 bind -a '#I' /net
 ndb/cs
-auth/secstored &
-sleep 2
-auth/factotum -S tcp!localhost!5356 -u $TESTUSER -P $PASS
+fn secsrv { auth/secstored -a \$1 }
+serveon $PORT secsrv
+auth/factotum -S tcp!127.0.0.1!\$port -u $TESTUSER -P $PASS
 sleep 5
 echo '--- factotum keys after reload ---'
 cat /mnt/factotum/ctl
@@ -138,7 +140,6 @@ check "wallet account restored" "$OUTPUT" "persist-regtest"
 check "wallet address restored" "$OUTPUT" "0x"
 
 # Kill and clean up
-lsof -ti :5356 2>/dev/null | xargs kill 2>/dev/null || true
 
 echo ""
 echo "=== $TESTS tests, $FAILURES failures ==="

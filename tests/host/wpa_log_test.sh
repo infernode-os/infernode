@@ -21,6 +21,12 @@
 #    driver takes and does nothing with; it was "installed"), and the
 #    transmit and group keys installed, as os/init looks for them
 #  - a transmit key the driver refuses is not "installed"
+#  - a join the driver refuses ("network not found": a card naming a
+#    network that has gone) is said with the driver's own reason, and
+#    wpa exits, as os/init expects of it (it starts another, osinit(8)).
+#    The reason was taken after wpa's read of ifstats, so whatever that
+#    read left in %r was said instead: on the bench Pi 4, "essid ...:
+#    file does not exist"
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -48,6 +54,7 @@ echo 'key proto=wpapsk role=client essid=infernode !password=InfernodeTest' > /m
 /dis/tests/wpadrive.dis $E/e3 $E/failauth.log failauth > $E/failauth.out >[2=1]
 /dis/tests/wpadrive.dis $E/e4 $E/handshake.log handshake > $E/handshake.out >[2=1]
 /dis/tests/wpadrive.dis $E/e5 $E/txrefused.log txrefused > $E/txrefused.out >[2=1]
+/dis/tests/wpadrive.dis $E/e6 $E/essidrefused.log essidrefused > $E/essidrefused.out >[2=1]
 echo done > $E/done
 echo halt > /dev/sysctl
 ISH
@@ -99,13 +106,21 @@ if has handshake.log "^wpa: pairwise receive key accepted$" && has handshake.log
 else
 	fail "a handshake's log: $(f handshake.log | tr '\n' ';') $(f handshake.out | tail -3 | tr '\n' ';')"
 fi
-[ "$(f handshake.out | grep '^ctl write' | sed 's/ctl write: //' | tr '\n' ' ')" = "connect auth essid auth rxkey txkey rxkey1 " ] &&
+[ "$(f handshake.out | grep '^ctl write' | sed 's/ctl write: //' | tr '\n' ' ')" = "connect essid auth essid auth rxkey txkey rxkey1 " ] &&
 	pass "and the driver was given the keys in order" || fail "ctl writes: $(f handshake.out | grep '^ctl write' | tr '\n' ' ')"
 if has txrefused.log "^wpa: txkey: ether4330: the firmware refused the key" && ! has txrefused.log "transmit key installed" &&
    ! grep -q "ccmp:" "$W"/*.log; then
 	pass "a transmit key the driver refuses is not installed, and no key is in any log"
 else
 	fail "a refused transmit key: $(f txrefused.log | tr '\n' ';')"
+fi
+
+# the join refused
+if has essidrefused.out "^wpa has exited" &&
+   has essidrefused.log "^wpa: essid 'infernode': ether4330: network not found\$\|^wpa: essid infernode: ether4330: network not found\$"; then
+	pass "a refused join is said with the driver's reason, and wpa exits"
+else
+	fail "a refused join: $(f essidrefused.out | grep -v '^ctl' | tr '\n' ';') log: $(f essidrefused.log | tail -2 | tr '\n' ';')"
 fi
 
 [ $failed = 0 ] && echo "wpa_log_test: PASS"

@@ -9,9 +9,6 @@ include "draw.m";
 include "keyring.m";
 	kr: Keyring;
 
-include "msgio.m";
-	msgio: Msgio;
-
 include "security.m";
 	login: Login;
 
@@ -30,13 +27,14 @@ init(nil: ref Draw->Context, nil: list of string)
 	stdout = sys->fildes(1);
 	stderr = sys->fildes(2);
 
-	msgio = load Msgio Msgio->PATH;
+	# Keyring's messages, as verify(8) wrote the record and as the
+	# client reads the answer: msgio's were 4096 bytes at most, and a
+	# blinded ML-DSA-87 certificate is over 6000
 	login = load Login Login->PATH;
-	if(msgio == nil || login == nil){
-		sys->fprint(stderr, "countersigner: can't load %s or %s: %r\n", Msgio->PATH, Login->PATH);
+	if(kr == nil || login == nil){
+		sys->fprint(stderr, "countersigner: can't load %s or %s: %r\n", Keyring->PATH, Login->PATH);
 		raise "fail:load";
 	}
-	msgio->init();
 
 	# The records an operator has approved (verify(8) puts them in
 	# /keydb/countersigned) are all of /keydb in this name space from
@@ -50,7 +48,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	}
 
 	# get boxid
-	buf := msgio->getmsg(stdin);
+	buf := kr->getmsg(stdin);
 	if(buf == nil){
 		sys->fprint(stderr, "countersigner: client hung up\n");
 		raise "fail:hungup";
@@ -67,7 +65,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	e := login->okname(boxid);
 	if(e != nil){
 		sys->fprint(stderr, "countersigner: bad boxid: %s\n", e);
-		msgio->senderrmsg(stdout, "bad id: " + e);
+		kr->senderrmsg(stdout, "bad id: " + e);
 		raise "fail:bad boxid";
 	}
 
@@ -76,16 +74,16 @@ init(nil: ref Draw->Context, nil: list of string)
 	fd := sys->open(file, Sys->OREAD);
 	if(fd == nil){
 		sys->fprint(stderr, "countersigner: can't open countersigned/%s: %r\n", file);
-		msgio->senderrmsg(stdout, "no approved request for that id");
+		kr->senderrmsg(stdout, "no approved request for that id");
 		raise "fail:bad boxid";
 	}
-	blind := msgio->getmsg(fd);
+	blind := kr->getmsg(fd);
 	if(blind == nil){
 		sys->fprint(stderr, "countersigner: can't read countersigned/%s\n", file);
-		msgio->senderrmsg(stdout, "countersigning service unavailable");
+		kr->senderrmsg(stdout, "countersigning service unavailable");
 		raise "fail:no blind";
 	}
 
 	# answer client
-	msgio->sendmsg(stdout, blind, len blind);
+	kr->sendmsg(stdout, blind, len blind);
 }

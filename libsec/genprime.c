@@ -8,8 +8,8 @@
  * the longest size a program may ask for.  A Prog killed in one was
  * gone only when the search ended, and until then it had one of the
  * machine's processors; gensafeprime's search had no end at all but
- * its luck.  Each search now asks, between candidates, whether to
- * stop: the function it is given, or for the callers that give none
+ * its luck.  Each search now asks, between candidates and within each
+ * (one of 16384 bits is seconds of work: mpexpstop), whether to stop: the function it is given, or for the callers that give none
  * (eggen, Keyring's dhparams) secstop, which the kernels set to
  * "is this process's Prog being killed" (libinterp/ipint.c).  A search
  * that stops returns -1, and what it was to make is not a prime.
@@ -21,6 +21,7 @@ int
 genprimestop(mpint *p, int n, int accuracy, int (*stop)(void))
 {
 	mpdigit x;
+	int r;
 
 	// a prime has two bits at least.  with none, the top digit set
 	// below is the word before the number; with a count near the
@@ -46,7 +47,10 @@ genprimestop(mpint *p, int n, int accuracy, int (*stop)(void))
 
 		// keep icrementing till it looks prime
 		for(;;){
-			if(probably_prime(p, accuracy))
+			r = probably_primestop(p, accuracy, stop);
+			if(r < 0)
+				return -1;
+			if(r)
 				break;
 			if(stop != nil && (*stop)())
 				return -1;

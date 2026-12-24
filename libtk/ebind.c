@@ -606,6 +606,11 @@ tksetglobalfocus(TkTop *top, int in)
 	in = (in != 0);
 	if (in != top->focused){
 		top->focused = in;
+		/* the frame shows it (tkdrawrelief, TKsolid) */
+		if(top->root != nil){
+			top->root->dirty = tkrect(top->root, 1);
+			tkdirty(top->root);
+		}
 		tk = top->ctxt->tkkeygrab;
 		if(in){
 			tkdeliver(top->root, TkFocusin, (void*)0);

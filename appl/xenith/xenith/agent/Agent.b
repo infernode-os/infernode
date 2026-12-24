@@ -42,8 +42,8 @@ include "draw.m";
 include "arg.m";
 	arg: Arg;
 include "bufio.m";
-include "xenithwin.m";
-	win: Xenithwin;
+include "acmewin.m";
+	win: Acmewin;
 	Win, Event: import win;
 include "string.m";
 	str: String;
@@ -71,7 +71,11 @@ TOOLS9P: con "/dis/veltro/tools9p.dis";
 # document is drawn whole, as one image, and one of a long session's
 # would be hundreds of megabytes (Render still tries).
 MAXTYPESET: con 200000;
-DEFAULT_TOOLS: con "read,list,find,search,grep,write,edit,diff,exec,git,limbo";
+# Xenith is a text editor: its agent reads and edits.  No exec (it runs
+# what the agent writes) and no git (its worker keeps the name space the
+# tool server started in, so its writes are outside the agent's grants:
+# tests/host/default_budget_test.sh).  -t gives others.
+DEFAULT_TOOLS: con "read,list,find,search,grep,write,edit,diff,limbo";
 
 verbose := 0;
 stderr: ref Sys->FD;
@@ -194,7 +198,7 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	pctl(Sys->NEWPGRP, nil);
 	stderr = fildes(2);
-	win = load Xenithwin Xenithwin->PATH;
+	win = load Acmewin Acmewin->PATH;
 	win->init();
 	str = load String String->PATH;
 	arg = load Arg Arg->PATH;

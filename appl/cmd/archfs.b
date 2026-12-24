@@ -234,7 +234,18 @@ Work:
 				error(fd, m, e);
 				continue;
 			}
-			data := read(f.dir, m.offset, m.count);
+			if(m.count < 0 || m.offset < big 0){
+				error(fd, m, "bad offset or count");
+				continue;
+			}
+			n := m.count;
+			if(n > Styx->DEFIOUNIT)
+				n = Styx->DEFIOUNIT;
+			(data, err) := read(f.dir, m.offset, n);
+			if(err != nil){
+				error(fd, m, err);
+				continue;
+			}
 			reply(fd, ref Rmsg.Read(m.tag, data));
 		Write =>
 			error(fd, m, Eperm);				
@@ -337,6 +348,10 @@ readarch(f: string, args: list of string)
 		fatal(sys->sprint("cannot open %s: %r", f));
 	bio = ar.b;
 	while((a := gethdr(ar)) != nil){
+		if((a.name = clean(a.name)) == nil)
+			fatal("bad file name in archive");
+		if(a.name == "/")
+			continue;
 		if(args != nil){
 			if(!selected(a.name, args)){
 				if(skip)
@@ -355,6 +370,23 @@ readarch(f: string, args: list of string)
 	}
 	if(ar.err != nil)
 		fatal(ar.err);
+}
+
+# a name from the archive in the one form the rest expects, or nil: what
+# would lead out of the archive, or has no place in a directory
+clean(s: string): string
+{
+	(nil, els) := sys->tokenize(s, "/");
+	if(els == nil && s != nil)
+		return "/";
+	r := "";
+	for(; els != nil; els = tl els){
+		e := hd els;
+		if(e == "." || e == ".." || len array of byte e > 255)
+			return nil;
+		r += "/" + e;
+	}
+	return r;
 }
 
 selected(s: string, args: list of string): int
@@ -414,22 +446,22 @@ mkdirs(basedir, name: string)
 	}
 }
 
-read(d: ref Dir, offset: big, n: int): array of byte
+read(d: ref Dir, offset: big, n: int): (array of byte, string)
 {
 	if(d.dir.mode & Sys->DMDIR)
-		return readdir(d, int offset, n);
+		return (readdir(d, offset, n), nil);
 	return readfile(d, offset, n);
 }
 	
-readdir(d: ref Dir, o: int, n: int): array of byte
+readdir(d: ref Dir, o: big, n: int): array of byte
 {
-	k := 0;
+	k := big 0;
 	m := 0;
 	b := array[n] of byte;
 	for(s := d.child; s != nil; s = s.sibling){
 		l := styx->packdirsize(s.dir);
 		if(k < o){
-			k += l;
+			k += big l;
 			continue;
 		}
 		if(m+l > n)
@@ -440,27 +472,16 @@ readdir(d: ref Dir, o: int, n: int): array of byte
 	return b[0: m];
 }
 
-readfile(d: ref Dir, offset: big, n: int): array of byte
+readfile(d: ref Dir, offset: big, n: int): (array of byte, string)
 {
-	if(offset+big n > d.dir.length)
+	if(offset >= d.dir.length)
+		return (nil, nil);
+	if(big n > d.dir.length - offset)
 		n = int(d.dir.length-offset);
-	if(n <= 0 || offset < big 0)
-		return nil;
-	bio.seek(d.offset+offset, Bufio->SEEKSTART);
 	a := array[n] of byte;
-	p := 0;
-	m := 0;
-	for( ; n != 0; n -= m){
-		l := len buf;
-		if(n < l)
-			l = n;
-		m = bio.read(buf, l);
-		if(m <= 0 || m != l)
-			fatal("premature eof");
-		a[p:] = buf[0:m];
-		p += m;
-	}
-	return a;
+	if(bio.seek(d.offset+offset, Bufio->SEEKSTART) < big 0 || bio.read(a, n) != n)
+		return (nil, "archive cut short");
+	return (a, nil);
 }
 
 mkdir(f: string, mode: int, mtime: int, uid: string, gid: string, existsok: int): ref Dir
@@ -488,7 +509,7 @@ addfile(d: ref Dir, path: string, existsok: int)
 		if(path == nil){
 			if(p != nil){
 				if(!existsok && (p.dir.mode&Sys->DMDIR) == 0)
-					sys->fprint(sys->fildes(2), "addfile: %s already there", opath);
+					sys->fprint(sys->fildes(2), "addfile: %s already there\n", opath);
 					# fatal(sys->sprint("addfile: %s already there", opath));
 				return;
 			}
@@ -516,7 +537,7 @@ addfile(d: ref Dir, path: string, existsok: int)
 lookup(p: ref Dir, f: string): ref Dir
 {
 	if((p.dir.mode&Sys->DMDIR) == 0) 
-		fatal("not a directory in lookup");
+		fatal(sys->sprint("%q in archive is both a file and a directory", p.dir.name));
 	if(f == ".")
 		return p;
 	if(f == "..")
@@ -544,13 +565,6 @@ newdir(name, uid, gid: string, mode, mtime: int): ref Dir
 	d.dir = dir;
 	d.offset = big 0;
 	return d;
-}
-
-prd(d: ref Dir)
-{
-	dir := d.dir;
-	sys->print("%q %q %q %bx %x %x %d %d %bd %d %d %bd\n",
-		dir.name, dir.uid, dir.gid, dir.qid.path, dir.qid.vers, dir.mode, dir.atime, dir.mtime, dir.length, dir.dtype, dir.dev, d.offset);
 }
 
 fatal(e: string)
@@ -597,18 +611,22 @@ gethdr(ar: ref Archive): ref Ahdr
 	}
 	if(s == "end of archive\n")
 		return nil;
-	(nf, fs) := sys->tokenize(s, " \t\n");
-	if(nf != NFLDS){
+	fs := str->unquoted(s);
+	if(len fs != NFLDS){
 		ar.err = "too few fields in file header";
 		return nil;
 	}
+	e1, e2, e3: string;
 	a.name = hd fs;						fs = tl fs;
-	(a.d.mode, nil) = str->toint(hd fs, 8);		fs = tl fs;
+	(a.d.mode, e1) = str->toint(hd fs, 8);		fs = tl fs;
 	a.d.uid = hd fs;						fs = tl fs;
 	a.d.gid = hd fs;						fs = tl fs;
-	(a.d.mtime, nil) = str->toint(hd fs, 10);	fs = tl fs;
-	(tmp, nil) := str->toint(hd fs, 10);		fs = tl fs;
-	a.d.length = big tmp;
+	(a.d.mtime, e2) = str->toint(hd fs, 10);	fs = tl fs;
+	(a.d.length, e3) = str->tobig(hd fs, 10);
+	if(e1 != nil || e2 != nil || e3 != nil || a.d.length < big 0){
+		ar.err = "bad number in file header";
+		return nil;
+	}
 	ar.nexthdr = b.offset()+a.d.length;
 	return a;
 }

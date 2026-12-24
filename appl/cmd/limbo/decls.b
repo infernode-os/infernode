@@ -49,10 +49,10 @@ storespace := array[Dend] of
 
 impdecl:	ref Decl;
 impdecls:	ref Dlist;
-scopes :=	array[MaxScope] of ref Decl;
-tails :=	array[MaxScope] of ref Decl;
-scopekind := 	array[MaxScope] of byte;
-scopenode :=	array[MaxScope] of ref Node;
+scopes :=	array[MaxScope+1] of ref Decl;
+tails :=	array[MaxScope+1] of ref Decl;
+scopekind := 	array[MaxScope+1] of byte;
+scopenode :=	array[MaxScope+1] of ref Node;
 iota:		ref Decl;
 zdecl:		Decl;
 
@@ -1148,6 +1148,8 @@ shareloc(d: ref Decl)
 		if(dd.store != Dlocal || dd.nid != byte 1 || dd.link != nil || dd.tref != 0)
 			continue;
 		tt = dd.ty;
+		if(tt == nil)		# its declaration was in error
+			continue;
 		if(t.size != tt.size || t.align != tt.align)
 			continue;
 		z = tzero(t)+tzero(tt);

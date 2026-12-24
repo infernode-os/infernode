@@ -361,6 +361,13 @@ init()
 	mntsetup();
 
 	#
+	# The machine's own copy of the current release over /dis
+	# (/lib/sh/distboot, dist(8)), on a board that asked for updates:
+	# before anything is started that could load a module of it.
+	#
+	distsetup();
+
+	#
 	# One factotum for the machine, as Plan 9's boot program starts one
 	# (sys/src/9/boot/bootauth.c), before anything asks for a key: the
 	# radio's keys from the card go in it, the login screen loads the
@@ -861,11 +868,18 @@ speedname(status: int): string
 	return "full";
 }
 
+#
+# The drivers compiled into this kernel with it, by the kernel's own root
+# (#/) and not by /dis: a release put over that (distsetup) has none of
+# them, and has a touch of its own, touch(1).
+#
+KDIS: con "#//dis/";
+
 touchstart()
 {
-	t := load Command "/dis/touch.dis";
+	t := load Command KDIS+"touch.dis";
 	if(t == nil){
-		sys->print("init: cannot load /dis/touch.dis: %r\n");
+		sys->print("init: cannot load %stouch.dis: %r\n", KDIS);
 		return;
 	}
 	spawn t->init(nil, "touch" :: nil);
@@ -893,7 +907,7 @@ kernelether()
 	for(i := 0; i < 12; i++)
 		if(int buf[i] != '0'){
 			sys->print("init: ether0 is a kernel link driver (%s)\n", string buf[0:12]);
-			runstart("/dis/etherusb.dis", "-k", -1, 0, 0, nil);
+			runstart(KDIS+"etherusb.dis", "-k", -1, 0, 0, nil);
 			return;
 		}
 }
@@ -1374,7 +1388,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	# file) and the subclass (whether it has a boot protocol at all).
 	#
 	if(hidproto == Hidkbd || kbdbydesc)
-		startdriver("/dis/kbdusb.dis", name, hidep, hidmaxpkt, hidival,
+		startdriver(KDIS+"kbdusb.dis", name, hidep, hidmaxpkt, hidival,
 			string hidiface :: sys->sprint("%.4ux:%.4ux", vendor, product) ::
 			string hidsub :: nil);
 	else if(ishid && hidep >= 0)
@@ -1384,7 +1398,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 		# so it is told which interface, and the device's vid:pid for
 		# the card's quirks file.
 		#
-		startdriver("/dis/mouseusb.dis", name, hidep, hidmaxpkt, hidival,
+		startdriver(KDIS+"mouseusb.dis", name, hidep, hidmaxpkt, hidival,
 			string hidiface :: sys->sprint("%.4ux:%.4ux", vendor, product) ::
 			string hidproto :: nil);
 	#
@@ -1394,7 +1408,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	# the same MD5 as the image) and its FAT mounted.
 	#
 	else if(isdisk)
-		startdriver("/dis/diskusb.dis", name, -1, 0, 0, nil);
+		startdriver(KDIS+"diskusb.dis", name, -1, 0, 0, nil);
 
 	#
 	# Hand it to a class driver, which is a program. The bus walk's
@@ -1427,7 +1441,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	serial := (isacm && !isether) ||
 		(isvendorif && (vendor == Vftdi || vendor == Vsilabs));
 	if(serial)
-		startdriver("/dis/usbserial.dis", name, -1, 0, 0, nil);
+		startdriver(KDIS+"usbserial.dis", name, -1, 0, 0, nil);
 	#
 	# Ethernet by the device's class (2), or by an Ethernet interface
 	# in a device that declares itself a composite (class 0 or 239,
@@ -1440,7 +1454,7 @@ enumerate(hubctl: string, hubd: ref Sys->FD, port: int, speed, indent: string): 
 	# would get nothing. Sharing one is not done yet.
 	#
 	else if(class == Clcomm || isether && !isdisk || (class == Clvendor && vendor == Vmicrochip))
-		startdriver("/dis/etherusb.dis", name, -1, 0, 0, nil);
+		startdriver(KDIS+"etherusb.dis", name, -1, 0, 0, nil);
 	return (0, name);
 }
 
@@ -2969,6 +2983,24 @@ mntsetup()
 	fds[0] = nil;
 	if(sys->mount(fds[1], nil, "/mnt", Sys->MAFTER|Sys->MCREATE, nil) < 0)
 		sys->print("init: cannot mount mntgen on /mnt: %r\n");
+}
+
+#
+# Run in this process and so in the name space everything inherits, as
+# the login profile runs it: system() returns when the script has.
+#
+distsetup()
+{
+	if(sys->stat("/usr/inferno/dist/on").t0 < 0 || sys->stat("/lib/sh/distboot").t0 < 0)
+		return;
+	sh := load Sh Sh->PATH;
+	if(sh == nil){
+		sys->print("init: dist: cannot load sh: %r\n");
+		return;
+	}
+	sys->print("init: dist: this machine's copy of the current release\n");
+	if((e := sh->system(nil, "load std; run /lib/sh/distboot start")) != nil)
+		sys->print("init: dist: %s\n", e);
 }
 
 # mntgen serves 9P on its standard input; give it the pipe as that

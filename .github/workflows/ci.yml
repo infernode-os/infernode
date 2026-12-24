@@ -881,6 +881,15 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run yacc fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both yaccs (tools/yaccfuzz): the faults mended, then random and
+        # broken grammars.
+        export ROOT="$PWD" SYSHOST=Linux OBJTYPE=amd64 PATH="$PWD/Linux/amd64/bin:$PATH"
+        (cd utils/iyacc; mk install)
+        python3 tools/yaccfuzz/yaccfuzz -c -H emu/Linux/o.emu
+        python3 tools/yaccfuzz/yaccfuzz -n 300 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run awk differential fuzzing (fixed seeds)
       run: |
         # Random regular expressions, printf conversions, fields and
@@ -901,6 +910,13 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run mk fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both mks (tools/mkfuzz): the faults mended, then random and
+        # broken mkfiles.
+        python3 tools/mkfuzz/mkfuzz -c -H emu/Linux/o.emu
+        python3 tools/mkfuzz/mkfuzz -n 150 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run command fuzzing (kept cases, fixed seeds)
       run: |
         # The commands scripts rely on (tools/cmdfuzz): the faults mended,
@@ -917,6 +933,13 @@ jobs:
         path: tmp/cmdfuzz/fail/
         if-no-files-found: ignore
         retention-days: 14
+
+    - name: Run Limbo compiler fuzzing (kept cases, fixed seeds)
+      run: |
+        # Broken source given to both compilers (tools/limbofuzz): refused
+        # with a reason, alike, with no crash, hang or runaway memory.
+        tests/host/limbo_refuse_test.sh
+        python3 tools/limbofuzz/limbofuzz -n 1000 -s 1 -j 2 -k -H "$PWD/emu/Linux/o.emu"
 
     - name: Run cpu(1) session lifetime test
       run: |
@@ -954,7 +977,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # four parts of 25 to 30 minutes, the build's included (its apt-get
+        # parts of up to 30 minutes, the build's included (its apt-get
         # alone takes 3 to 9): shard 1 of two had grown to 39 of its 40 and
         # failed whenever a runner was slow, and shard 2 to 35. tools9p_
         # integration takes 9.5 minutes by itself, a fresh emulator a check.
@@ -983,7 +1006,7 @@ jobs:
               cs_cancel_test registry_test secstore_cmd_test logon_unlock_test sntp_test
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
-              cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
+              cnsa_auth_test ed25519_test mail9p_send_test sendmail_test visionfs_test file2chan_close_test
               websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
@@ -1026,6 +1049,11 @@ jobs:
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
               dp9ik_core_test
+          # venti and the releases installed from it: 15 minutes, which put
+          # shard 4 past its 40
+          - shard: 5
+            tests: >-
+              hotpatch_test venti_roundtrip_test ventisrv_clients_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -1433,7 +1461,8 @@ jobs:
             xenith_event_test xenith_image_test xenith_browse_test \
             xenith_scroll_focus_test xenith_scroll_quit_test \
             xenith_zerox_typing_test xenith_rescue_test xenith_agent_test \
-            xenith_race_test xenith_doc_test xenith_wrap_test \
+            xenith_race_test xenith_doc_test xenith_table_test \
+            xenith_tablemem_test xenith_wrap_test \
             xenith_ctlcut_test; do
           echo "::group::$t"
           rc=0

@@ -245,7 +245,7 @@ submatch(char *s, Word *a, Word *b, int *nmid, char **enda)
 	end = *enda+*nmid;
 	for(w = b; w; w = w->next){
 		n = strlen(w->s);
-		if(strcmp(w->s, end-n) == 0){
+		if(n <= *nmid && strcmp(w->s, end-n) == 0){
 			*nmid -= n;
 			break;
 		}

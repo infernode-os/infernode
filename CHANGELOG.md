@@ -318,8 +318,7 @@ All notable changes to InferNode are documented in this file.
 - **Typing at a board's serial console while it prints does not stop
   it.** A character typed is echoed on the screen from an interrupt, and
   it waited there up to half a second for the print it had interrupted to
-  finish. The text is left for that print to draw. Under QEMU a Pi could
-  also stop for good with the USB controller interrupting without end.
+  finish. The text is left for that print to draw.
 - **A board's screen has the whole font.** The kernel carries one font,
   cut down to Latin-1, under the name of the system's; it came before the
   card's, so on a board every program lost what Latin-1 has not: the

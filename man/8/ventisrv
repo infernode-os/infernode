@@ -4,7 +4,7 @@ ventisrv \- venti server
 .SH SYNOPSIS
 .B ventisrv
 [
-.B -DcCqv
+.B -DbcCqv
 ] [
 .B -I
 .I indexoffset
@@ -27,9 +27,19 @@ ventisrv \- venti server
 .I maxdatasize
 .I meanblocksize
 .SH DESCRIPTION
-Ventisrv is a venti server that keeps scores partially in memory for fast lookups.  A venti server is a write-once store for data blocks.  The address of a block is the SHA-1
+Ventisrv is a venti server that keeps scores partially in memory for fast lookups.  A venti server is a write-once store for data blocks.  The address of a block is the SHA-384
 .I score
 of that block along with a user-specified type.  Using the score as address has two interesting properties.  First, the address of the data can be used to verify the data are equal to those requested (this also means data "at" an address cannot be overwritten).  Second, multiple writes of the same data can be detected by checking if the score (address) is already present; the data only has to be stored once.  Since venti does not allow removal of blocks, a venti server can be used as permanent archival storage server.
+.PP
+Scores are SHA-384 (48 bytes), and the protocol version is
+.BR 384 :
+this is not Plan 9's venti, whose scores are SHA-1, and neither a
+client of version
+.B 02
+nor a data file of that format is accepted (its headers' magic numbers
+differ).
+Every block read from the data file is hashed and compared with its
+header before it is served.
 .PP
 The scores of the blocks stored in the venti server are kept in memory only partially.  When a request for a block comes in, all partial matches are determined, each specifying a block address in the data file.  The block for each match is read from the data file and returned if the score in the block header is equal to the requested score.  The number of bits kept in memory is the minimum number of bits required for a high probability (0.999) of resulting in a single match if the score is present.  The required number of bits is determined from the arguments passed at startup.
 .I Maxdatasize
@@ -60,6 +70,13 @@ Ventisrv does not compress by default because compression is slow.
 Make ventisrv accept compressed blocks in the data file, default is to not accept them.  Implied by
 .BR -c .
 This uses an additional bit of memory per score.
+.TP
+.B -b
+Go on in the background once ready: the addresses announced and the
+index read.
+.I Ventisrv
+returns to its caller then, in a process group of its own, so a command
+after it can dial at once, without waiting and trying again.
 .TP
 .B -q
 Quit just before reading the index and data files at startup.  This is useful for learning how much memory is needed for the specified data file size and mean block size configuration.

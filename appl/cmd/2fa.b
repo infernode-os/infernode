@@ -20,6 +20,7 @@ include "dial.m";
 include "keyring.m";
 include "security.m";
 	random: Random;
+	login: Login;
 include "secstore.m";
 include "twofa.m";
 	twofa: Twofa;
@@ -56,16 +57,19 @@ auditgate(): string
 	return nil;
 }
 
+# A secret typed with the console's echo off (login(2)'s readsecret).
+# Nothing typed is "", which the PIN may be; a console whose echo cannot
+# be turned off, or one that ends, stops the command before it has
+# changed anything.
 prompt(msg: string): string
 {
-	sys->print("%s", msg);
-	buf := array[512] of byte;
-	n := sys->read(sys->fildes(0), buf, len buf);
-	if(n <= 0)
-		return "";
-	s := string buf[0:n];
-	while(len s > 0 && (s[len s-1] == '\n' || s[len s-1] == '\r'))
-		s = s[0:len s-1];
+	(b, err) := login->readsecret(sys->fildes(0), msg);
+	if(err != nil){
+		sys->fprint(stderr, "2fa: %s\n", err);
+		raise "fail:no input";
+	}
+	s := string b;
+	login->zero(b);
 	return s;
 }
 
@@ -115,9 +119,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
 	random = load Random Random->PATH;
+	login = load Login Login->PATH;
 	twofa = load Twofa Twofa->PATH;
 	ts = load Twofaslot Twofaslot->PATH;
-	if(ts == nil || twofa == nil){
+	if(ts == nil || twofa == nil || login == nil){
 		sys->fprint(stderr, "2fa: cannot load modules: %r\n");
 		return;
 	}
@@ -186,6 +191,12 @@ doenroll(user: string)
 	recpass := prompt("recovery passphrase (anti-lockout, store in vault): ");
 	if(recpass == ""){
 		sys->fprint(stderr, "2fa: recovery passphrase required\n");
+		return;
+	}
+	# typed unseen, and a slip in it would be found only on the day the
+	# key is lost
+	if(prompt("recovery passphrase again: ") != recpass){
+		sys->fprint(stderr, "2fa: the two recovery passphrases differ: nothing changed\n");
 		return;
 	}
 	fidopin := prompt("FIDO2 PIN (UV / AAL3; blank = touch-only): ");

@@ -16,7 +16,7 @@ fninline(d: ref Decl): int
 	left, right: ref Node;
 
 	n := d.init;
-	if(dontinline || d.inline == byte -1 || d.locals != nil || ispoly(d) || n.ty.tof.kind == Tnone || nodes(n) >= 100)
+	if(errors || dontinline || d.inline == byte -1 || d.locals != nil || ispoly(d) || n.ty.tof.kind == Tnone || nodes(n) >= 100)
 		return 0;
 	n = n.right;
 	if(n.op == Oseq && n.right == nil)
@@ -759,9 +759,11 @@ concheck(n: ref Node, isglobal: int)
 exname(d: ref Decl): string
 {
 	s := "";
-	m := impmods.sym;
+	m: ref Sym;
 	if(d.dot != nil)
 		m = d.dot.sym;
+	else if(impmods != nil)
+		m = impmods.sym;
 	if(m != nil)
 		s += m.name+".";
 	if(fndec != nil)
@@ -934,6 +936,11 @@ echeck(n: ref Node, typeok, isglobal: int, par: ref Node): (int, int)
 		t = usetype(n.ty);
 		n.ty = t;
 		tt = left.ty;
+		if(t.kind == Tadt && t.tags != nil || t.kind == Tadtpick){
+			# pickdupcom copies one only from a ref
+			nerror(n, "cannot cast to "+typeconv(t)+", an adt with pick fields");
+			return (0, 0);
+		}
 		if(tcompat(t, tt, 0)){
 			left.ty = t;
 			break;
@@ -2591,9 +2598,10 @@ casecheck(cn: ref Node, ret: ref Type)
 					nerror(left, "case qualifier * duplicated on line "+lineconv(wild.src.start));
 				wild = left;
 			Orange =>
-				if(left.ty != t)
+				if(left.ty != t){
 					nerror(left, "case qualifier "+etconv(left)+" clashes with "+etconv(arg));
-				else if(left.left.op != Oconst || left.right.op != Oconst){
+					ok = 0;
+				}else if(left.left.op != Oconst || left.right.op != Oconst){
 					nerror(left, "case range "+expconv(left)+" is not constant");
 					ok = 0;
 				}
@@ -2786,14 +2794,14 @@ exccheck(en: ref Node, ret: ref Type)
 	}
 	ed.ty = texception;
 	inexcept = oinexcept;
+	ed = popscope();
+	fndecls = appdecls(fndecls, ed);
 	if(!ok)
 		return;
 	c := checklabels(en.right, texception, nlab, "exception qualifier");
 	t = mktype(en.src.start, en.src.stop, Texcept, nil, nil);
 	en.ty = t;
 	t.cse = c;
-	ed = popscope();
-	fndecls = appdecls(fndecls, ed);
 }
 
 #
@@ -3087,7 +3095,7 @@ equals(n: ref Node): ref Elist
 		nn = q.left;
 		if(nn.op == Owild)
 			return nil;
-		if(nn.ty.kind != Texception)
+		if(nn.ty == nil || nn.ty.kind != Texception)	# (nil: a qualifier in error)
 			continue;
 		e = ref Elist(nn.decl, el);
 		el = e;
@@ -3104,7 +3112,7 @@ caught(d: ref Decl, n: ref Node): int
 			nn = q.left;
 			if(nn.op == Owild)
 				return 1;
-			if(nn.ty.kind != Texception)
+			if(nn.ty == nil || nn.ty.kind != Texception)
 				continue;
 			if(d == nn.decl)
 				return 1;

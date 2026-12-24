@@ -797,7 +797,16 @@ tcpmtu(Proto *tcp, uchar *addr, int version, int *scale)
 	Ipifc *ifc;
 	int mtu;
 
+	rlock(&routelock);
 	ifc = findipifc(tcp->f, addr, 0);
+	runlock(&routelock);
+	/* held while its medium is looked at; one being changed is not waited for, as an interface may be held already */
+	if(ifc != nil && !canrlock(&ifc->rwl))
+		ifc = nil;
+	if(ifc != nil && ifc->m == nil){
+		runlock(&ifc->rwl);
+		ifc = nil;
+	}
 	switch(version){
 	default:
 	case V4:

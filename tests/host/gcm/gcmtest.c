@@ -18,6 +18,9 @@
  *				a whole seal through them
  */
 
+/* the numbers the C GHASH multiplies, and those with an upper half of 0 */
+static long muls, smallmuls;
+#define MUL64(a, b)	(muls++, smallmuls += ((a)>>32 == 0) + ((b)>>32 == 0), (a) * (b))
 #include "../../../libsec/aesgcm.c"
 
 #include <stdio.h>
@@ -377,6 +380,34 @@ refusals(void)
 	}
 }
 
+/*
+ * A Cortex-A53 multiplies faster by a number whose upper half is 0: one
+ * in 256 was, and all of a hash key's or a block's that is 0.
+ */
+static void
+smalloperands(void)
+{
+	static uchar data[4096];
+	uchar y[16], h[16];
+	int i;
+
+	muls = smallmuls = 0;
+	for(i = 0; i < 40; i++){
+		memset(y, 0, sizeof y);
+		rnd(h, sizeof h);
+		rnd(data, sizeof data);
+		if(i & 1)
+			memset(h, 0, i % 16 + 1);
+		if(i & 2)
+			memset(data, 0, sizeof data / 2);
+		ghashct(y, h, data, sizeof data);
+	}
+	printf("%s: none of the %ld numbers the C GHASH multiplies has an upper half of 0 (%ld)\n",
+		smallmuls ? "FAIL" : "PASS", 2*muls, smallmuls);
+	if(smallmuls || muls == 0)
+		fails++;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -388,6 +419,7 @@ main(int argc, char **argv)
 	}
 	vectors(argv[1]);
 	refusals();
+	smalloperands();
 	random_cases();
 	ghashcross();
 	speeds();

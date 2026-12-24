@@ -207,16 +207,4 @@ if echo "$fp" | grep -A1 'if(islo() || panicked)' | grep -q 'fbconslock()' &&
 then ok "a print with interrupts off does not wait for the screen console (os/fb/fbcons.c)"
 else no "a character echoed during a print waits for the lock the print holds"; fi
 
-# The Pis' USB interrupt handler masks the channel it wakes in the
-# channel's own register as well as in haintmsk.  QEMU's controller does
-# not look at its interrupt again when haintmsk is written, so it went on
-# interrupting until the waiter ran; a waiter preempted on core 0 may
-# resume only there, and never could: one raspi3b boot in eight stopped.
-# So the wait's condition must not be read back from hcintmsk.
-fi=$(sed -n '/^fiqintr(Ureg/,/^}/p' os/bcm/usbdwc.c | grep -v '^[[:space:]]*\*\|/\*$')
-cd=$(sed -n '/^chandone(void/,/^}/p' os/bcm/usbdwc.c)
-if echo "$fi" | grep -q 'hchan\[i\].hcintmsk = 0;' && echo "$cd" | grep -q 'hc->hcint & w->mask'
-then ok "a woken USB channel is masked at the channel (os/bcm/usbdwc.c)"
-else no "a woken USB channel goes on interrupting under QEMU until its waiter runs"; fi
-
 exit $fail

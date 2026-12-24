@@ -25,7 +25,9 @@ Styxservers: module
 		new:		fn(c: chan of ref Navop): ref Navigator;
 		stat:		fn(t: self ref Navigator, q: big): (ref Sys->Dir, string);
 		walk:	fn(t: self ref Navigator, parentq: big, name: string): (ref Sys->Dir, string);
-		readdir:	fn(t: self ref Navigator, q: big, offset, count: int): array of ref Sys->Dir;
+		# entries, and why there are no more if not the end: an error a
+		# navigator answers is the reader's, not an empty directory
+		readdir:	fn(t: self ref Navigator, q: big, offset, count: int): (array of ref Sys->Dir, string);
 	};
 
 	Navop: adt {

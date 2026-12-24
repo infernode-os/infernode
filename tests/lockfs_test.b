@@ -537,6 +537,20 @@ testAuth(t: ref T)
 
 top: string;
 
+# a port nothing has, and the next with it, below those the host gives to
+# connections going out (32768 and up on Linux: one of them had it)
+freeport(p: int): int
+{
+	for(p = 20000 + p % 12000; p < 32700; p++){
+		(ok, c) := sys->announce(sys->sprint("tcp!127.0.0.1!%d", p));
+		(ok1, c1) := sys->announce(sys->sprint("tcp!127.0.0.1!%d", p+1));
+		c.cfd = c1.cfd = nil;
+		if(ok >= 0 && ok1 >= 0)
+			break;
+	}
+	return p;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -572,7 +586,7 @@ init(nil: ref Draw->Context, args: list of string)
 	put(dir + "/u2", "u");
 	put(dir + "/u3", "u");
 	put(dir + "/w", "www");
-	port = 20000 + now % 20000;
+	port = freeport(now);
 	lockfs->init(nil, "lockfs" :: "-A" :: "-p" :: sys->sprint("tcp!127.0.0.1!%d", port) :: dir :: nil);
 
 	run("Lock", testLock);

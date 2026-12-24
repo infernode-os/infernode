@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""mkfuzz: give mk(1) random and broken mkfiles.
+
+    mkfuzz [-n N] [-s SEED] [-j JOBS] [-m MK] [-H EMU] [-k] [-K good,bad]
+    mkfuzz -r SEED:KIND     cut a failing case down
+    mkfuzz -x SEED:KIND     print a case
+    mkfuzz -c               the faults already mended (CASES)
+
+There are two mks, one program written twice: utils/mk in C, which builds
+the tree on a host (-m), and appl/cmd/mk in Limbo (-H EMU). A case is a
+directory of files with their ages, a mkfile and arguments.
+
+    good    rules of every kind over a graph with no cycle: the recipes
+            write what they were run for in a log. Each prerequisite is
+            made before what needs it; nothing is made twice; the two
+            mks do the same
+    bad     a mkfile of the tree with tokens dropped, doubled, moved and
+            replaced, run with -n: mk may refuse it, and must say why
+
+Either fails if mk dies of a signal, an exception or a sanitizer's report
+(-m an instrumented one), is not done in time or wants a gigabyte, or
+fails and says nothing. A bad mkfile's commands are not run: no backquote
+nor <| is left in it. A failure is kept in $ROOT/tmp/mkfuzz.
+"""
+import getopt, os, pwd, random, re, resource, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.environ.get('ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../..'))
+KEEP = os.path.join(ROOT, 'tmp/mkfuzz')
+TIME, MEM, Batch = 10, 1 << 30, 50
+MK = HOSTED = None
+TOK = re.compile(r"[A-Za-z_][\w./]*|\d+|\s|.", re.S)
+
+class Case:
+    def __init__(self, kind, mkfile, files={}, args=(), after={}, extra={}):
+        self.kind, self.mkfile, self.files, self.args, self.after, self.extra = kind, mkfile, files, list(args), after, extra
+
+def good(r):
+    """a graph, each node made by a rule or a file that is there"""
+    n = r.randrange(2, 12)
+    out, files, after, names = [], {}, {}, []
+    metas = r.sample([('%.o', '%.c'), ('%.y', '%.x %.w'), ('lib/&.a', '&.o'), ('%.p', None)], r.randrange(0, 4))
+    log = 'echo T $target S $stem N $newprereq P $prereq A $alltarget >>log'
+    pre = []
+    for t, p in metas:
+        made = t.replace('%', '$stem').replace('&', '$stem')
+        pre.append('%s:%s %s\n\t%s\n\techo x >%s\n' % (t, r.choice(['', 'Q:', 'n:']), p or 'src0', log, made))
+    files['src0'] = r.randrange(10, 1000)
+    names.append('src0')
+    vars_ = []
+    for i in range(n):
+        ps = r.sample(names, min(len(names), r.choice([0, 1, 1, 2, 3])))
+        x = r.random()
+        if x < .25:
+            t = 'src%d' % (i+1); files[t] = r.randrange(10, 1000); names.append(t); continue
+        if x < .5 and metas:
+            t, p = r.choice(metas)
+            b = r.choice(['a', 'bb', 'c-1', 'x_y']) + str(i)
+            name = t.replace('%', b).replace('&', b)
+            for q in (p or 'src0').split():
+                q = q.replace('%', b).replace('&', b)
+                after.setdefault(name, set()).add(q)
+                if q not in files and q != 'src0':
+                    if q.endswith('.o'):
+                        if ('%.o', '%.c') in metas:
+                            files[b+'.c'] = r.randrange(10, 1000); after[q] = {b+'.c'}
+                            if r.random() < .5: files[q] = r.randrange(10, 1000)
+                            continue
+                    files[q] = r.randrange(10, 1000)
+            if r.random() < .6: files[name] = r.randrange(10, 1000)
+            names.append(name)
+            if ps and r.random() < .4:
+                out.append('%s: %s\n' % (name, ' '.join(ps))); after[name] |= set(ps)
+            continue
+        ts = ['t%d' % i] + (['u%d' % i] if r.random() < .25 else [])
+        virt = r.random() < .3
+        a = ('V' if virt else '') + r.choice(['', '', 'Q', 'D', 'E'])
+        pl = ' '.join(ps)
+        if ps and r.random() < .3:
+            v = 'V%d' % i; vars_.append('%s=%s\n' % (v, pl)); pl = r.choice(['$%s', '${%s}', '${%s:%%=%%}']) % v
+        if len(ps) > 1 and r.random() < .3 and pl[0] != '$':
+            pl = pl.replace(' ', r.choice([' \\\n\t', '  ', '\t']), 1)
+        rule = '%s:%s %s' % (' '.join(ts), a + ':' if a else '', pl)
+        body = '\t%s\n' % log
+        if not virt:
+            body += ''.join('\techo x >%s\n' % t for t in ts)
+        if r.random() < .06:
+            body = '\tnosuchcommand\n' + body
+        if ps and virt and r.random() < .4:
+            body = ''
+        out.append(rule + r.choice(['', '', ' # a comment']) + '\n' + body + r.choice(['', '\n', '# more\n']))
+        for t in ts:
+            after[t] = set(ps); names.append(t)
+            if not virt and r.random() < .6: files[t] = r.randrange(10, 1000)
+    r.shuffle(out)
+    made = [x for x in names if x in after] or names
+    args = r.sample([['-a'], ['-k'], ['-i'], ['-e'], ['-n'], ['-w' + r.choice(names)], ['-t']], r.choice([0, 0, 0, 1, 1, 2]))
+    args = [x for a in args for x in a] + r.sample(made, r.randrange(0, min(3, len(made)) + 1))
+    if r.random() < .2:
+        args += ['X=1']
+    # (the Limbo one makes its arguments one after another, -s or not)
+    args.insert(0, '-s')
+    return Case('good', ''.join(vars_) + ''.join(pre) + '\n' + ''.join(out), files, args, after)
+
+def corpus():
+    r = []
+    for d, ds, fs in os.walk(ROOT):
+        ds[:] = [x for x in ds if x not in ('.git', 'dis', 'tmp') and not os.path.islink(os.path.join(d, x))]
+        r += [os.path.join(d, f) for f in fs if (f.startswith('mkfile') or f in ('mkdis', 'mksubdirs', 'mkconfig', 'mkbinds') or f.startswith('mkone'))
+            and os.path.getsize(os.path.join(d, f)) < 6000]
+    return sorted(r)
+
+CORPUS = []
+BITS = ['%', '&', '$', '${', '}', '(', ')', "'", '"', ':', '=', '<', '#', '\\', '\n', '\t', ':V:', ':R:', ':N:', ':VQ:', ':P', ':n:', ':<:', '=U=', '${x:%=%}', '${x:',
+    '\\1', '\\9', '$stem', '$stem1', '$target', '%.%', '*', '[', '+', '(.*)', '\0', '\u00e9', '\U0001f600', '\r', 'a(b)', '(b)', 'a(', '%(%)', '-', '`']
+
+def bad(r):
+    s = open(r.choice(CORPUS), encoding='utf-8', errors='replace').read()
+    t = TOK.findall(s)
+    if len(t) > 400 and r.random() < .5:
+        i = r.randrange(len(t)-200); t = t[i:i+r.randrange(20, 400)]
+    for _ in range(r.choice([1, 1, 2, 3, 6, 12])):
+        if not t: break
+        i, j, k = r.randrange(len(t)), r.randrange(len(t)), r.randrange(10)
+        if k == 0: del t[i]
+        elif k == 1: t.insert(i, t[j])
+        elif k == 2: t[i], t[j] = t[j], t[i]
+        elif k <= 5: t.insert(i, r.choice(BITS))
+        elif k == 6: t[i] = r.choice(BITS)
+        elif k == 7: t = t[:i]
+        elif k == 8: t[i] = t[i] * r.choice([2, 50, 1100, 21000]) if r.random() < .5 else 'n' * r.choice([255, 999, 1000, 3001, 20001, 70000])
+        else: t.insert(i, '\n' + r.choice(['x: x\n\techo\n', 'a: b\nb: a\n', '%: %.v\n\techo\n', '%.a: %.b\n\techo\n%.b: %.a\n\techo\n', '<mkfile\n', '<nosuch\n', '<.\n',
+            'x=$x $x\n', 'x=${x:%=%$x}\n', 'a b c:V: d\n', '(.*)\\.(.*):R: \\2.\\1\n\techo $stem1\n', 'x:Pcmp -s: y\n\techo\n', 'NREP=2\n', 'NREP=-1\n', 'NPROC=0\n', 'NPROC=100000\n', 'NPROC=x\n', 'MKSHELL=\n', '=\n', ':\n', 'x:Z:\n']))
+    s = ''.join(t)
+    s = re.sub(r'(?m)^<\s*\|', '<', s).replace('`', '')
+    tg = [x for x in TOK.findall(s) if x[0].isalpha()] or ['x']
+    args = ['-n'] + r.sample([['-a'], ['-k'], ['-i'], ['-e'], ['-d'], ['-dp'], ['-w' + r.choice(tg)]], r.choice([0, 0, 1, 2]))
+    args = [x for a in args for x in (a if isinstance(a, list) else [a])]
+    args += [r.choice(tg)[:200] for _ in range(r.choice([0, 0, 1, 2]))]
+    return Case('bad', s, {f: 100 for f in r.sample(tg, min(3, len(tg))) if '/' not in f and len(f) < 100}, args)
+
+KINDS = {'good': good, 'bad': bad}
+
+def make(seed, kind):
+    return KINDS[kind](random.Random('%d:%s' % (seed, kind)))
+
+def lay(c, d):
+    os.makedirs(d + '/lib')
+    now = int(time.time())
+    for f, age in list(c.files.items()):
+        if f in ('mkfile', 'log', 'lib'): continue
+        with open(os.path.join(d, f), 'w') as fd: fd.write('old\n')
+        os.utime(os.path.join(d, f), (now-age, now-age))
+    with open(d + '/mkfile', 'w', encoding='utf-8') as fd: fd.write(c.mkfile)
+
+def nobody():
+    if os.getuid() == 0:
+        u = pwd.getpwnam('nobody'); os.setgroups([]); os.setgid(u.pw_gid); os.setuid(u.pw_uid)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 24, 1 << 24))
+    if not SAN:
+        resource.setrlimit(resource.RLIMIT_AS, (MEM, MEM))
+
+def log(d):
+    try: return open(d + '/log').read()
+    except OSError: return ''
+
+def native(c):
+    """(fault, status, output, log)"""
+    d = tempfile.mkdtemp(prefix='mkf')
+    try:
+        lay(c, d)
+        every = [d] + [os.path.join(a, x) for a, b, f in os.walk(d) for x in b + f]
+        for f in every: os.chmod(f, 0o777)
+        if os.getuid() == 0:
+            u = pwd.getpwnam('nobody')
+            for f in every: os.chown(f, u.pw_uid, u.pw_gid)
+        env = dict(PATH='/nonexistent', TMPDIR=d, ASAN_OPTIONS='detect_leaks=0:hard_rss_limit_mb=1024:allocator_may_return_null=1', UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=1')
+        try:
+            p = subprocess.run([MK] + c.args, cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIME*(3 if SAN else 1), preexec_fn=nobody)
+        except subprocess.TimeoutExpired:
+            return 'not done in time', 0, '', ''
+        o = p.stdout.decode('utf-8', 'replace')
+        if re.search('Sanitizer|runtime error:|hard rss limit', o): return 'sanitizer: ' + site(o), 0, o, ''
+        if p.returncode < 0: return 'signal %d' % -p.returncode, 0, o, ''
+        if p.returncode and not o.strip(): return 'failed and said nothing', 1, o, ''
+        if 'Assertion' in o: return next(l for l in o.split('\n') if 'Assertion' in l), 1, o, ''
+        return None, int(p.returncode != 0), o, log(d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def site(out):
+    m = re.search(r'(?:ERROR: \w+: |runtime error: |hard rss)[^\n]*', out)
+    fr = [f for f in re.findall(r'#\d+ \S+ in (\w+) (?:\S*/)?([\w.]+:\d+)', out) if not re.match('asan|sanitizer|libc', f[1])]
+    return re.sub(r'0x[0-9a-f]+|==\d+==', '', m.group(0) if m else '?')[:110] + ' @ ' + ' < '.join('%s %s' % f for f in fr[:4])
+
+def quote(s):
+    return "'" + s.replace("'", "''") + "'"
+
+def hosted(cs):
+    """the same of each of cs, from the mk in Limbo"""
+    if not HOSTED:
+        return [None] * len(cs)
+    os.makedirs(os.path.join(ROOT, 'tmp'), exist_ok=True)
+    top = tempfile.mkdtemp(prefix='mkf', dir=os.path.join(ROOT, 'tmp'))
+    try:
+        sh = ['load std']
+        for i, c in enumerate(cs):
+            lay(c, '%s/%d' % (top, i))
+            sh.append('cd /tmp/%s/%d; {/dis/mk.dis %s >../%d.out >[2=1]; echo -n $status >../%d.st} </dev/null; cp log ../%d.log >/dev/null >[2=1]; echo done %d' % (
+                os.path.basename(top), i, ' '.join(map(quote, c.args)), i, i, i, i))
+        open(top + '/run', 'w').write('\n'.join(sh) + '\necho end\n')
+        try:
+            o = subprocess.run([HOSTED, '-c1', '-pheap=1024m', '-r' + ROOT, '/dis/sh.dis', '/tmp/%s/run' % os.path.basename(top)], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30 + TIME*2*len(cs)//5).stdout.decode('utf-8', 'replace')
+        except subprocess.TimeoutExpired as e:
+            o = (e.stdout or b'').decode('utf-8', 'replace')
+        n, r = o.count('\ndone ') + o.startswith('done '), []
+        for i, c in enumerate(cs):
+            def rd(x):
+                try: return open('%s/%d.%s' % (top, i, x), encoding='utf-8', errors='replace').read()
+                except OSError: return ''
+            a = [rd('st'), rd('out'), rd('log')]
+            if i >= n:
+                r.append(('hosted: not done in time, or the emulator ended' if i == n else None, 0, a[1], '')); continue
+            w = None
+            if re.search(r'\[Mk\] Broken|array bounds|dereference of nil|out of memory', o + a[1]) and re.search(r'Broken|bounds|nil|memory', a[0] + a[1]):
+                w = 'hosted: ' + (a[0] or a[1][-100:])[:100]
+            elif a[0] and not a[1].strip(): w = 'hosted: failed (%s) and said nothing' % a[0][:60]
+            elif a[0] and a[0] != 'error': w = 'hosted: ' + a[0][:100]
+            elif 'Assertion' in a[1]: w = 'hosted: ' + next(l for l in a[1].split('\n') if 'Assertion' in l)
+            r.append([w, int(a[0] != ''), a[1], a[2]])
+        return r
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+def order(c, l):
+    """is each thing in log l made once and after what it needs"""
+    made = []
+    for x in l.split('\n'):
+        m = re.match(r'T (.*) S ', x)
+        for t in (m.group(1).split() if m else []):
+            # (a virtual one first pretended to be made can be made twice: Plan 9's mk has it so)
+            if t in made and not re.search(r'(?m)^[^:\n]*\b%s\b[^:\n]*:V' % t, c.mkfile): return '%s made twice' % t
+            made.append(t)
+    for i, t in enumerate(made):
+        for p in c.after.get(t, ()):
+            if p in made[i:]: return '%s made before %s, which it needs' % (t, p)
+
+def judge(c, a, b):
+    for who, x in (('', a), ('hosted: ', b)):
+        if x is None: continue
+        if x[0]: return x[0]
+        if c.kind == 'good':
+            one = len([t for t in c.args if t[0] != '-' and '=' not in t]) == 1      # (each target of several is a mk of its own)
+            w = one and order(c, x[3])
+            if w: return who + w
+    if b is None or c.kind == 'bad': return None       # (rc's quotes in the Limbo one, sh's in the other)
+    if a[1] != b[1]: return 'native %d, hosted %d: %s' % (a[1], b[1], (a[2] if a[1] else b[2]).strip().split('\n')[-1][:120])
+    # (which recipes ran: one that makes two targets can run once more in the
+    # Limbo one, which keeps what it read of a directory, as Plan 9's does)
+    x, y = [sorted(set(re.findall(r'(?m)^T.* A (.*)$', l[3]))) for l in (a, b)]
+    # (-w's file is made now, and so may be another in the same second)
+    if x != y and not any(t.startswith('-w') for t in c.args): return 'native ran %s, hosted %s' % ([t for t in x if t not in y], [t for t in y if t not in x])
+
+def run(cs):
+    with ThreadPoolExecutor(2) as ex:
+        return [judge(c, a, b) for c, a, b in zip(cs, ex.map(native, cs), hosted(cs))]
+
+def show(c):
+    return '# args: %s\n# files: %s\n%s' % (' '.join(c.args), ' '.join('%s@%s' % x for x in sorted(c.files.items())), c.mkfile)
+
+def reduce(c, why):
+    kind = lambda w: re.sub(r'\d+|\[.*?\]', '', w or '')[:40]
+    end = time.time() + 60
+    def cutter(parts, put):
+        n = max(1, len(parts)//2)
+        while time.time() < end:
+            cand = [parts[:i] + parts[i+n:] for i in range(0, len(parts), n)]
+            ws = run([put(p) for p in cand]) if cand else []
+            hit = next((p for p, w in zip(cand, ws) if kind(w) == kind(why)), None)
+            if hit is not None: parts = hit
+            elif n == 1: break
+            else: n //= 2
+        return parts
+    mk = lambda m, a, f: Case(c.kind, m, f, a, c.after)
+    a = cutter(c.args, lambda p: mk(c.mkfile, p, c.files))
+    m = ''.join(cutter(re.findall(r'[^\n]*\n|[^\n]+$', c.mkfile), lambda p: mk(''.join(p), a, c.files)))
+    f = dict(cutter(list(c.files.items()), lambda p: mk(m, a, dict(p))))
+    if c.kind == 'bad':
+        m = ''.join(cutter(TOK.findall(m), lambda p: mk(''.join(p), a, f)))
+    return mk(m, a, f)
+
+# name: (arguments, mkfile, status, what must be in the output)
+Q, N = 'q'*3000, 'n'*1500
+CASES = {
+    'braces': ([], 'V=src0 src1\nx:V: ${V}\n\techo got $prereq\n', 0, '\ngot src0 src1\n'),
+    'includes itself': ([], '<mkfile\n', 1, 'too deep'),
+    'pattern with no =': ([], 'A=\nB=${A:%longer}\nC=ab\nD=${C:%longer}\nx:V:\n\techo got $D\n', 0, '\ngot ab\n'),
+    'long word': ([], 'A=%s\nB=$A-%s\nx:V:\n\techo $B\n' % (Q, 'r'*5000), 0, '\n' + Q + '-' + 'r'*5000 + '\n'),
+    'rune at the end of a buffer': ([], 'A=%s\u00e9z\nx:V:\n\techo $A\n' % ('q'*4095), 0, '\n' + 'q'*4095 + '\u00e9z\n'),
+    'long name by a pattern': ([], 'all:V: %s.o\n%%.o: %%.c\n\techo $stem\n' % N, 1, "don't know how to make '%s.o'" % N),
+    'long name by an expression': ([], "all:V: %s.o\n(.*)\\.o:R: \\1\\1.c\n\techo made\n" % N, 1, "don't know how to make '%s.o'" % N),
+    'long target': (['-n'], 'all:V: %s\n%s:V:\n\techo made it\n' % (N*20, N*20), 0, 'echo made it\n'),
+    'long names to compare': (['-n'], 'all:V: %s\n%s:VPcmp: %s\n\techo made\n%s:V:\n\techo that\n' % (N, N, Q, Q), 0, 'echo made\n'),
+    'long expression': ([], '%s:R: b\n\techo a\nx:V:\n\techo got it\n' % Q, 0, '\ngot it\n'),
+    'many mkfiles': (['-f', 'mkfile']*400, 'x:V:\n\techo hi\n', 1, 'too many mkfiles'),
+    'going on after an error': (['-k'], 'all:V: a b\na:V:\n\tnosuchcommand\nb:V:\n\techo got b\n', 1, '\ngot b\n'),
+    'an error after many commands': ([], ''.join('A%d=`{echo %d}\n' % (i, i) for i in range(150)) + 'nonsense\n', 1, 'syntax error'),
+}
+
+def kept():
+    cs = [Case('case', m, {'src0': 1, 'src1': 1}, a) for a, m, st, out in CASES.values()]
+    bad = 0
+    for (name, (a, m, st, out)), n, h in zip(CASES.items(), map(native, cs), hosted(cs)):
+        for who, x in ((MK, n), ('/dis/mk.dis', h)):
+            if x is None: continue
+            w = x[0] or (x[1] != st and 'status %d, not %d' % (x[1], st)) or (out not in '\n' + x[2] and 'did not say %r' % out[:60])
+            if w: bad += 1; print('%s: %s: %s: %r' % (who, name, w, x[2][-100:]))
+    print('mkfuzz: %d kept cases, %d faults' % (len(cs), bad))
+    sys.exit(bool(bad))
+
+def main():
+    global MK, HOSTED, SAN
+    try: o, a = getopt.getopt(sys.argv[1:], 'n:s:j:m:H:K:r:x:ck')
+    except getopt.GetoptError as e: sys.exit('mkfuzz: %s' % e)
+    o = dict(o)
+    MK = os.path.abspath(o.get('-m') or os.path.join(ROOT, os.environ.get('SYSHOST', 'Linux'), os.environ.get('OBJTYPE', 'amd64'), 'bin/mk'))
+    HOSTED = o.get('-H') and os.path.abspath(o['-H'])
+    if '-x' not in o and not os.access(MK, os.X_OK): sys.exit('mkfuzz: no mk at %s' % MK)
+    SAN = os.path.exists(MK) and b'__asan_init' in open(MK, 'rb').read()
+    if '-c' not in o: CORPUS.extend(corpus())
+    one = lambda x: make(int(x.split(':')[0]), x.split(':')[1])
+    if '-c' in o: kept()
+    if '-x' in o:
+        print(show(one(o['-x']))); return
+    if '-r' in o:
+        c = one(o['-r']); w = run([c])[0]
+        if not w: sys.exit('mkfuzz: %s does not fail' % o['-r'])
+        print('# ' + w); c = reduce(c, w); print(show(c)[:6000]); print('#', run([c])[0]); return
+    n, s = int(o.get('-n', 500)), int(o.get('-s', random.randrange(1 << 30)))
+    ids = [(i, k) for k in o.get('-K', 'good,bad').split(',') for i in range(s, s+n)]
+    os.makedirs(KEEP, exist_ok=True)
+    seen = {}
+    def some(j):
+        cs = [make(*x) for x in ids[j:j+Batch]]
+        return list(zip(ids[j:j+Batch], cs, run(cs)))
+    with ThreadPoolExecutor(int(o.get('-j', 2))) as ex:
+        for l in ex.map(some, range(0, len(ids), Batch)):
+            for (i, k), c, w in l:
+                if not w: continue
+                key = k + ' ' + re.sub(r'\d+|\[.*?\]', '', w)[:80]
+                seen.setdefault(key, []).append(i)
+                if len(seen[key]) == 1:
+                    open('%s/%d.%s' % (KEEP, i, k), 'w', encoding='utf-8').write(show(c))
+                    print('%d:%s: %s' % (i, k, w)); sys.stdout.flush()
+            if seen and '-k' not in o: break
+    for k, l in seen.items(): print('  %d of %s: %s' % (len(l), k, ' '.join(map(str, l[:8]))))
+    print('mkfuzz: %d cases from %d, %d failed in %d ways' % (len(ids), s, sum(map(len, seen.values())), len(seen)))
+    sys.exit(bool(seen))
+
+main()

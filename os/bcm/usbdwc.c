@@ -125,12 +125,6 @@ enum
 
 typedef struct Ctlr Ctlr;
 typedef struct Epio Epio;
-typedef struct Chanwait Chanwait;
-
-struct Chanwait {	/* what chanwait waits for */
-	Hostchan *hc;
-	int	mask;		/* of hcint: any of these ends the wait */
-};
 
 struct Ctlr {
 	Dwcregs	*regs;		/* controller registers */
@@ -259,6 +253,7 @@ static ulong nbulkidle;		/* armed bulk INs ended because nothing came */
  * 250us, 500us, 1, 2, 5 ms, and beyond.
  */
 static uvlong chanwaket[16];
+static uint chanmask[16];	/* what chanwait is waiting for: the handler clears hcintmsk */
 static ulong wakehist[8];
 static uvlong wakemax;
 
@@ -528,11 +523,9 @@ sofwait(Ctlr *ctlr, int n)
 static int
 chandone(void *a)
 {
-	Chanwait *w;
 	Hostchan *hc;
 
-	w = a;
-	hc = w->hc;
+	hc = a;
 	/*
 	 * Chhltd|Ack means "phase done, more to come" ONLY for a split
 	 * transaction, where chanintr uses it to schedule the
@@ -545,8 +538,7 @@ chandone(void *a)
 	 */
 	if(hc->hcint == (Chhltd|Ack) && (hc->hcsplt & Spltena))
 		return 0;
-	/* w->mask, not hc->hcintmsk: the handler clears that; see fiqintr */
-	return (hc->hcint & w->mask) != 0;
+	return (hc->hcint & chanmask[hc - dwc.regs->hchan]) != 0;
 }
 
 
@@ -557,11 +549,9 @@ chanwait(Ep *ep, Ctlr *ctlr, Hostchan *hc, int mask)
 	int intr, n, x, ointr, ntmout;
 	ulong start, now;
 	Dwcregs *r;
-	Chanwait w;
 
 	r = ctlr->regs;
 	n = hc - r->hchan;
-	w.hc = hc;
 	ntmout = 0;
 	for(;;){
 restart:
@@ -584,7 +574,7 @@ restart:
 		 */
 		ilock(&ctlr->masklock);
 		r->haintmsk |= 1<<n;
-		w.mask = mask;
+		chanmask[n] = mask;
 		hc->hcintmsk = mask;
 		iunlock(&ctlr->masklock);
 		/*
@@ -649,7 +639,7 @@ restart:
 		 * keep shaving this timeout.
 		 */
 		nchanwait++;
-		if(chandone(&w))
+		if(chandone(hc))
 			nchanfast++;
 		else {
 			uvlong t0, el;
@@ -673,7 +663,7 @@ restart:
 			t0 = fastticks(nil);
 			if(n < nelem(chanwaket))
 				chanwaket[n] = 0;
-			tsleep(&ctlr->chanintr[n], chandone, &w, Chantmout);
+			tsleep(&ctlr->chanintr[n], chandone, hc, Chantmout);
 			el = fastticks2ns(fastticks(nil) - t0);
 			if(n < nelem(chanwaket) && chanwaket[n] != 0 &&
 			   ep->ttype == Tbulk && (hc->hcchar & Epin)){
@@ -701,12 +691,12 @@ restart:
 					bulkoutns += el;
 				}
 			}
-			if(chandone(&w))
+			if(chandone(hc))
 				nchanwake++;
 			else
 				nchantmout++;
 		}
-		if(!chandone(&w)){
+		if(!chandone(hc)){
 			hc->hcintmsk = 0;
 			splx(x);
 			/*
@@ -2063,21 +2053,23 @@ fiqintr(Ureg*, void *a)
 		for(i = 0; haint; i++){
 			if(haint & 1){
 				if(chanintr(ctlr, i) == 0){
-					/*
-					 * The channel's own mask too, not
-					 * haintmsk alone. Hardware drops
-					 * gintsts' Hcintr when haintmsk masks
-					 * the last channel; QEMU's model looks
-					 * again only when a channel register
-					 * is written, and went on interrupting
-					 * until the waiter ran. A waiter that
-					 * had been preempted on this core had
-					 * to resume on it (mayrun, sched.c),
-					 * and never could.
-					 */
 					ilock(&ctlr->masklock);	/* see chanwait */
-					r->hchan[i].hcintmsk = 0;
 					r->haintmsk &= ~(1<<i);
+					/*
+					 * And at the channel itself.  The
+					 * line must fall here, not when the
+					 * waiter runs: if it is this core's
+					 * to run, it never does.  QEMU's
+					 * controller does not look at the
+					 * line again when haintmsk is
+					 * written, so with that alone the
+					 * interrupt was taken for ever
+					 * (haint 1, haintmsk 2, gintsts
+					 * still Hcintr) and nothing else on
+					 * the machine ran: one boot in six.
+					 * chandone has the mask in chanmask.
+					 */
+					r->hchan[i].hcintmsk = 0;
 					iunlock(&ctlr->masklock);
 					wakechan |= 1<<i;
 				}

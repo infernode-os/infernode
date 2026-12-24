@@ -57,8 +57,8 @@ AuditProv: module
 	# A caller building msg writes  "tool=" + value(name).
 	value:		fn(s: string): string;
 
-	# get fetches by score alone and checks nothing against a record:
-	# the score is venti's SHA-1.  Compare sha256() of what it returns
+	# get fetches by score alone (SHA-384, each block checked by the
+	# venti client) and checks nothing against a record.  Compare sha256() of what it returns
 	# with the record's sha256= before relying on it (auditget -s).
 
 	# sha256 of a payload, as the lowercase hex a record carries.

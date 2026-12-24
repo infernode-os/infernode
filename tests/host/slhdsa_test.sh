@@ -121,6 +121,10 @@ fi
 
 # the same under the sanitizers: one known answer a set, every signature
 # from elsewhere at its lengths
+# Apple's AddressSanitizer has no leak detector, and aborts if asked for one
+leaks=1 checked="ASan, UBSan, leaks"
+[ "$(uname -s)" = Darwin ] && leaks=0 checked="ASan, UBSan"
+
 echo 'int main(void){return 0;}' >"$TMP/san.c"
 if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	if ! $CC $SAN $INC -o "$TMP/slhtest-san" "$D/slhtest.c" $SRC 2>"$TMP/cc.log"; then
@@ -128,8 +132,8 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: slhtest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=1 "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
-		echo "PASS: no sanitizer report (ASan, UBSan, leaks) in key generation, signing and verifying"
+	if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
+		echo "PASS: no sanitizer report ($checked) in key generation, signing and verifying"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'
 		echo "FAIL: under ASan and UBSan"

@@ -41,6 +41,14 @@ opens a connection over TLS and authenticates as
 with
 .I password
 (AUTH PLAIN).
+If
+.I server
+is nil it is what
+.B smtp
+is in
+.IR ndb (6),
+for this system or for the site, and the server's certificate must be for
+that name.
 .I Mode
 is
 .B IMPLICIT_TLS

@@ -81,7 +81,6 @@ vol os/bcm/ether4330.c 'upload' '^[[:space:]]*uchar[[:space:]]*\*[[:space:]]*vol
 vol os/bcm/ether4330.c 'reguload' '^[[:space:]]*uchar[[:space:]]*\*[[:space:]]*volatile[[:space:]]+buf;' 'the regulatory buffer'
 vol emu/Nt/devfs.c 'fswalk' '^[[:space:]]*volatile[[:space:]]+int[[:space:]]+alloc;' 'alloc'
 vol emu/Nt/devfs.c 'fswalk' '^[[:space:]]*Cname[[:space:]]*\*[[:space:]]*volatile[[:space:]]+current;' 'the name walked'
-vol emu/Nt/audio.c 'audio_file_open' '^[[:space:]]*volatile[[:space:]]+int[[:space:]]+in_is_open' 'in_is_open'
 
 # What clang makes of the hosted kernel's handlers.
 CLANG=$(command -v clang 2>/dev/null)

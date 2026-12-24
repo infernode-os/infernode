@@ -27,6 +27,10 @@ recovery:	fn(vol, name: string, secret: array of byte):
 open:	fn(s: ref Slot, vol, pin: string, ms: int):
 		(array of byte, string);
 recover:	fn(s: ref Slot, vol, text: string): (array of byte, string);
+seal:	fn(pk: array of byte, what: string, d: array of byte):
+		(array of byte, string);
+unseal:	fn(sk: array of byte, what: string, c: array of byte):
+		(array of byte, string);
 hkdf:	fn(salt, ikm: array of byte, info: string, n: int): array of byte;
 clear:	fn(d: array of byte);
 .EE
@@ -88,6 +92,22 @@ be written down.
 .B Recover
 opens one from the text, blanks and hyphens in it as they may be.
 .PP
+.B Seal
+encrypts
+.I d
+to an ML-KEM-1024 public key
+(see
+.B mlkem1024_keygen
+in
+.BR keyring.m ),
+so that who has that key alone can write what only the private key,
+kept behind slots, can read.
+.I What
+says what it is, and
+.B unseal
+opens it as nothing else.
+It does not say who sealed it: anybody with the public key can.
+.PP
 .B Hkdf
 is HKDF-SHA-384 (RFC 5869) for one block, 48 bytes at most.
 .B Clear
@@ -141,7 +161,21 @@ The device is never told
 so what it gives does not make
 .I k
 for whoever has not the slot; and the slot does not make it without the device.
-Nothing here is public-key, which is what a quantum computer would break.
+A slot has nothing public-key in it, which is what a quantum computer would break.
+.PP
+What is sealed is the ML-KEM-1024 ciphertext (1568 bytes),
+.I d
+encrypted by AES-256-GCM, and its tag, 16; from the shared secret
+.IR ss ,
+.IP
+.EX
+\fIk\fP = HKDF-SHA-384(salt "infernode seal 1", \fIss\fP, info "key")[0:44]
+.EE
+.PP
+is key and nonce as above, and the associated data
+.IR what ,
+a newline and the ML-KEM ciphertext.
+ML-KEM-1024 (FIPS 203) is what CNSA 2.0 has against quantum computers.
 .SH SOURCE
 .B /appl/lib/keyslot.b
 .SH "SEE ALSO"

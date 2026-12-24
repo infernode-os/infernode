@@ -2,10 +2,27 @@
 # The known answers of tests/keyslot_test.b: slots made from the
 # description in keyslot(2), with Python's hashlib and cryptography.  The
 # device is tests/fakekey.b with the secret "kat".
-import hashlib, hmac
+#
+# model.py key DIR makes an ML-KEM-1024 key, DIR/seed and DIR/pk, and
+# model.py open DIR opens DIR/out, which keyslot(2) sealed to it.
+import hashlib, hmac, sys
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
+
+if len(sys.argv) == 3:
+    from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM1024PrivateKey as K
+    d = sys.argv[2]
+    if sys.argv[1] == "key":
+        k = K.generate()
+        open(d + "/seed", "wb").write(k.private_bytes_raw())
+        open(d + "/pk", "wb").write(k.public_key().public_bytes_raw())
+        sys.exit(0)
+    k = K.from_seed_bytes(open(d + "/seed", "rb").read())
+    c = open(d + "/out", "rb").read()
+    kn = HKDF(algorithm=hashes.SHA384(), length=44, salt=b"infernode seal 1", info=b"key").derive(k.decapsulate(c[:1568]))
+    p = AESGCM(kn[:32]).decrypt(kn[32:], c[1568:], b"a test\n" + c[:1568])
+    sys.exit(p != b"sealed for Python")
 
 vol = "0123456789abcdef"
 secret = bytes(range(32))

@@ -40,6 +40,7 @@ It makes one, and has it on the disk before returning, if the last one's period 
 returns every key, for a session's
 .BR keys ;
 those destroyed are among them without their secret, so that reading what one sealed says when it was destroyed.
+So, unless the ring is unlocked, are those of periods that have ended.
 .PP
 The other functions of
 .B ventiring.m

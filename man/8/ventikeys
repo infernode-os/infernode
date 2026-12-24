@@ -64,6 +64,17 @@ ventikeys \- how long sealed venti archives can be read
 .I ring
 ]
 .B recover
+[
+.B -m
+.I minutes
+]
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B lock
 .br
 .B ventikeys
 [
@@ -72,6 +83,9 @@ ventikeys \- how long sealed venti archives can be read
 ]
 .B unlock
 [
+.B -m
+.I minutes
+] [
 .B -t
 .I seconds
 ] [
@@ -136,14 +150,24 @@ The ring is named by
 or by
 .BR $ventikeys ,
 which is where the archive commands look for it.
+.PP
+This machine opens only the keys of the periods it is in, with a secret in
+.IR factotum (4)
+.RB ( "proto=pass service=ventikeys" ),
+so archives are written, and the latest read back, with nobody there.
+Everything earlier needs the ring
+.IR unlocked ,
+by a security key or a recovery key.
+After a period ends, at the next change of the ring (an archive that needs a new key, or
+.BR expire ),
+the machine forgets its key and has a new secret, which opens nothing in older copies of the ring.
 .TP
 .B init
-Make a ring.
-The keys in it are encrypted under a secret given to
-.IR factotum (4)
-.RB ( "proto=pass service=ventikeys" ).
+Make a ring, and leave it unlocked as
+.B unlock
+does.
 Two recovery keys are printed, once, to be written down and kept in two places.
-Either gives the secret back; neither is the secret.
+Either opens the ring.
 .TP
 .BI class " name perioddays keepdays"
 Make a class, or change its rule for keys not yet made.
@@ -157,6 +181,10 @@ An archive can so be read for at least
 and at most
 .I perioddays
 more.
+With a
+.I perioddays
+of 0 each archive has a key of its own, which the machine never keeps: it cannot read back what it wrote.
+That is for a machine that records and may be stolen.
 .TP
 .B ls
 List the slots, the classes, the keys (each
@@ -165,7 +193,9 @@ List the slots, the classes, the keys (each
 .B expired
 or
 .BR destroyed ,
-with when)
+with when, and
+.B local
+if this machine opens it with nobody there)
 and the holds.
 A key's record outlives it.
 .TP
@@ -180,7 +210,9 @@ End what is held for
 .IR matter .
 .TP
 .B expire
-List the keys past their time and not held.
+List the keys past their time and not held,
+and have this machine forget those whose period has ended.
+Run it daily on a machine that may stop archiving.
 With
 .BR -y ,
 destroy them.
@@ -190,10 +222,20 @@ Destroy keys before their time.
 One that is held is refused.
 .TP
 .B recover
-Give a ring's secret back to factotum, from a recovery key on standard input.
+Unlock the ring by a recovery key, on standard input.
+Every key not destroyed can then be read, for 10 minutes or as
+.B -m
+says, by whoever may use this factotum, which holds the secret and never saves it.
+A
+.IR vacfs (4)
+started meanwhile goes on reading.
+On a machine that has lost its own secret, or never had it, this gives it one.
+.TP
+.B lock
+End that now.
 .TP
 .B unlock
-The same, by a security key: that of the
+Unlock the ring by a security key: that of the
 .I slot
 named, or of each slot in turn until one opens.
 It waits for the key to be touched, 60 seconds or as
@@ -209,7 +251,8 @@ List what opens the ring, its
 This needs no secret; what it says is checked only when a slot is opened.
 .TP
 .B slot add
-Add a slot for a security key, whose files are in
+Add a slot for a security key; the ring must be unlocked.
+The key's files are in
 .I dir
 .RB ( /mnt/2fa ,
 where a YubiKey's are bound if nothing is there).
@@ -221,7 +264,7 @@ its PIN is asked for, now and at each
 The directory is given the PIN, so it must be trusted with it.
 .TP
 .B slot recovery
-Add a recovery key, printed once.
+Add a recovery key, printed once; the ring must be unlocked.
 .TP
 .B slot rm
 Take a slot away.
@@ -243,9 +286,10 @@ vacput -k daily /usr/me
 vacput -k accounts /usr/me/accounts
 .EE
 .PP
-Read one back, and keep all daily ones while a dispute lasts:
+Read an old one back, and keep all daily ones while a dispute lasts:
 .IP
 .EX
+ventikeys unlock
 mount {vacfs -k vac:\fIscore\fP} /n/old
 ventikeys hold 'Smith v. Jones' daily
 .EE
@@ -296,13 +340,16 @@ if that is archived, and out of any backup kept longer than the shortest class.
 The old ring's blocks are not overwritten on the disk.
 Whoever has both them and the ring's secret can recover a destroyed key.
 .PP
-Factotum saves the ring's secret with its other keys, so whoever has logged in reads every archive whose key is kept, with no security key.
-The slots are for when factotum has not got it.
+What this machine is archiving now it can read, and so can whoever has it, logged in, until the period ends: a short period is a small loss.
+A program using the machine while the ring is unlocked reads everything.
+.PP
+Whoever has the machine and its secret can put a public key of their own in the ring.
+That is seen, and said, when the ring is next unlocked; what was archived meanwhile is then theirs to read.
 .PP
 A slot taken away still opens an older copy of the ring.
 If a security key or a recovery key was stolen with such a copy, archive again under a new ring.
 .PP
-Lose the ring, or its secret and every slot, and everything sealed is lost.
+Lose the ring, or every slot, and everything sealed in a period that has ended is lost.
 A copy of the ring is wanted elsewhere, made again after each new key, and the copy before it removed; nothing does this.
 .PP
 A hold is on keys, so it keeps everything in the class's period, not one person's files.

@@ -1035,11 +1035,14 @@ parseline(s: string): list of ref Attr
 # made of the rest.  The ctl file refuses such a key; a protocol module
 # sets attributes itself (a refreshed token, from a server's answer),
 # so the save asks again, whoever set them.  A key that cannot be
-# written is left out, said once, and the others saved.
+# written is left out, said once, and the others saved.  A key with
+# save=no is one its owner wants kept here only.
 unsaveable: list of string;
 
 saveable(k: ref Key): int
 {
+	if(lookattrval(k.attrs, "save") == "no")
+		return 0;
 	if(!hasnewline(k.attrs) && !hasnewline(k.secrets))
 		return 1;
 	d := "";

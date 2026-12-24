@@ -42,8 +42,14 @@ one() {
 	want "without keys, it says it is sealed" '^nokey refused .*sealed under key'
 	want "an archive not sealed is read as before" '^plain ok'
 	want "and is refused where keys are asked for" '^plainkeys refused .*not sealed'
-	want "a new key for a new period" '^keys-second 3$'
-	want "the old key reads after a new one" '^oldkey ok'
+	want "a new key for a new period" '^keys-second 2$'
+	want "which the machine reads with" '^newkey ok'
+	want "but an earlier period, not by the machine alone" '^oldlocked refused .*not kept: ventikeys unlock'
+	want "nor what a class of no period wrote" '^sensorlocked refused .*ventikeys unlock'
+	want "each archive of which has a key of its own" '^sensorkeys 2$'
+	want "nor with an old copy of the ring, whose secret has gone" '^oldcopy refused .*has not this machine'
+	want "a recovery key reads the earlier period" '^oldkey ok'
+	want "and what the machine never could" '^sensor ok'
 	want "expire lists the key past its time" '^due 1$'
 	want "and only lists" '^stillreads ok'
 	want "a held key is not expired" '^due-held 0$'
@@ -53,7 +59,7 @@ one() {
 	want "what it sealed cannot be read, and says when that was" '^expired refused .*destroyed on 2027-04-16'
 	want "what others sealed can" '^other ok'
 	want "a key kept 15 years" '^legal ok'
-	grep -q ' legal from 2027-01-15 till 2028-01-15 until 2043-02-05 live' "$D/ls" && echo "PASS: -c$c: dates past 2038" || { echo "FAIL: -c$c: dates"; cat "$D/ls"; r=1; }
+	grep -q ' legal from 2027-01-15 till 2028-01-15 until 2043-02-05 live local' "$D/ls" && echo "PASS: -c$c: dates past 2038" || { echo "FAIL: -c$c: dates"; cat "$D/ls"; r=1; }
 	want "a clock put back changes nothing" '^clockback refused .*set the clock'
 	want "a ring changed by hand" '^edited refused .*changed by'
 	want "one change at a time" '^locked refused .*ring.new'
@@ -63,6 +69,7 @@ one() {
 	want "gives it back" '^found ok'
 	want "and so does the other" '^code2 ok'
 	want "a ring keeps two slots" '^toofew refused .*keeps 2 slots'
+	want "a slot is not added while it is locked" '^addlocked refused .*needs the ring unlocked'
 	want "a slot for a security key" '^addslot ok'
 	want "its name taken" '^sameslot refused .*already'
 	want "the slots are listed with no secret" '^slots 3$'
@@ -75,8 +82,15 @@ one() {
 	want "one that is no device's" '^unlocknone refused .*no slot recovery2 for a device'
 	want "a new recovery key" '^newcode ok'
 	want "a slot changed by hand" '^editslot refused'
+	want "a public key put in place of the ring's" '^pubkey refused .*public key is not its private'
 	want "nobody at the device" '^nobody refused .*no answer in 1 seconds'
 	[ "$(cut -d' ' -f2,3 "$D/slots" | tr '\n' ,)" = "recovery2 recovery,yubi device,safe recovery," ] && echo "PASS: -c$c: ls lists them in order" || { echo "FAIL: -c$c: slots"; cat "$D/slots"; r=1; }
+	want "a change of its secret that was stopped does no harm" '^stopped ok'
+	want "to the next" '^gens 1$'
+	want "the machine opens the current key" '^temp-local 1$'
+	want "and, its period ended with nothing more archived, not after an expire" '^temp-later 0$'
+	want "which destroys nothing" '^temp-kept 1$'
+	want "read all the while its secret is changed" '^raced 0 of 60$'
 	want "ran to its end" '^done$'
 	if grep -aq 'a sentence nobody\|unlikelyfilename' "$D/data"; then echo "FAIL: -c$c: plaintext in the store"; r=1
 	else echo "PASS: -c$c: no name or contents in the store"; fi
@@ -86,9 +100,9 @@ import sys
 d=sys.argv[1]
 secs=[l.replace('-','')[:64] for l in open(d+'/recovery').read().split()]
 now=open(d+'/ring').read(); was=open(d+'/ring.before').read()
-gone=[l.split() for l in now.splitlines() if l.startswith('key') and l.endswith(' -')]
-old=[l.split()[-1] for l in was.splitlines() if l.startswith('key '+gone[0][1])]
-sys.exit(not(len(secs)==2 and all(len(x)==64 and x not in now+was for x in secs) and len(gone)==1 and len(old[0])==120 and old[0] not in now))
+gone=[l.split() for l in now.splitlines() if l.startswith('key') and l.split()[2]=='daily' and l.split()[7]=='-']
+old=[l.split()[7] for l in was.splitlines() if l.startswith('key '+gone[0][1])]
+sys.exit(not(len(secs)==2 and all(len(x)==64 and x not in now+was for x in secs) and len(gone)==1 and len(old[0])==3232 and old[0] not in now))
 PY
 	if [ $r = 0 ]; then rm -rf "$D"; else echo "--- $D/log"; cat "$D/log"; fi
 	return $r
@@ -106,6 +120,14 @@ if python3 -c 'import cryptography' 2>/dev/null; then
 	for v in $(python3 "$ROOT/tests/host/venti_seal/model.py"); do
 		grep -q "\"$v\"" "$ROOT/tests/venti_seal_test.b" || { echo "FAIL: a known answer is not Python's: $v"; rc=1; }
 	done
+	# sealed by keyslot(2) to a key Python made, and opened by Python
+	D=$ROOT/tmp/keyslotseal
+	mkdir -p "$D"
+	python3 "$ROOT/tests/host/keyslot/model.py" key "$D" &&
+	with_timeout 30 "$EMU" -r"$ROOT" /dis/tests/keyslot_test.dis -seal /tmp/keyslotseal/pk /tmp/keyslotseal/out > "$D/log" 2>&1 < /dev/null
+	if python3 "$ROOT/tests/host/keyslot/model.py" open "$D"; then echo "PASS: what is sealed to a public key, Python opens"
+	else echo "FAIL: sealed to a public key"; cat "$D/log"; rc=1; fi
+	rm -rf "$D"
 	python3 "$ROOT/tests/host/keyslot/model.py" | while read -r v; do
 		grep -qF "\"$v\"" "$ROOT/tests/keyslot_test.b" || echo "$v"
 	done | grep -q . && { echo "FAIL: a slot's known answer is not Python's"; rc=1; }

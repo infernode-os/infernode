@@ -41,6 +41,7 @@ echo 'key proto=pass service=blank user=''bob smith'' !password=''pass word''' >
 echo 'key proto=pass service=quote user=''it''''s'' !password=x' > /mnt/factotum/ctl
 echo 'key proto=pass service=inject user=''eve !password=evil role=admin'' !password=real' > /mnt/factotum/ctl
 echo 'key proto=pass service=plain user=alice !password=x' > /mnt/factotum/ctl
+echo 'key proto=pass service=brief user=alice save=no !password=x' > /mnt/factotum/ctl
 echo '--- phase1 keys ---'
 cat /mnt/factotum/ctl | sed 's/!password=x*/!password=X/'
 echo 'sync' > /mnt/factotum/ctl
@@ -98,6 +99,11 @@ if line inject | grep -q "user='eve !password=evil role=admin'" && [ "$(line inj
 	ok "a value that looks like attributes is a value"
 else
 	bad "service=inject came back as: $(line inject | cut -c1-200)"
+fi
+if echo "$OUT1" | grep -q 'service=brief' && ! line brief | grep -q .; then
+	ok "a key with save=no is held and not saved"
+else
+	bad "service=brief: $(echo "$OUT1" | grep -c service=brief) held, came back as: $(line brief | cut -c1-160)"
 fi
 if line plain | grep -q "user=alice "; then
 	ok "a plain value is written as it was"

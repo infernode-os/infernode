@@ -33,13 +33,15 @@ Ventikeys: module
 path: string;
 yes := 0;
 wait := 60;	# seconds a device is given
+openfor := 10;	# minutes a ring is left unlocked
 
 DEVICE: con "/mnt/2fa";
 
 usage()
 {
-	sys->fprint(sys->fildes(2), "usage: ventikeys [-f ring] init | recover | ls\n"+
-		"       ventikeys [-f ring] unlock [-t seconds] [slot]\n"+
+	sys->fprint(sys->fildes(2), "usage: ventikeys [-f ring] init | ls | lock\n"+
+		"       ventikeys [-f ring] recover [-m minutes]\n"+
+		"       ventikeys [-f ring] unlock [-m minutes] [-t seconds] [slot]\n"+
 		"       ventikeys [-f ring] slot\n"+
 		"       ventikeys [-f ring] slot add [-p] [-t seconds] name [dir]\n"+
 		"       ventikeys [-f ring] slot recovery name\n"+
@@ -98,7 +100,8 @@ init(nil: ref Draw->Context, args: list of string)
 			usage();
 		mkring();
 	"recover" =>
-		if(n != 0)
+		(args, nil) = opts(args, 0);
+		if(args != nil)
 			usage();
 		b := array[512] of byte;
 		m := sys->read(sys->fildes(0), b, len b);
@@ -110,6 +113,11 @@ init(nil: ref Draw->Context, args: list of string)
 		if(len args > 1)
 			usage();
 		unlock(args);
+	"lock" =>
+		if(n != 0)
+			usage();
+		(id, nil) := getslots();
+		vr->lock(id, nil);
 	"slot" =>
 		slotcmd(args);
 	"ls" =>
@@ -119,7 +127,7 @@ init(nil: ref Draw->Context, args: list of string)
 	"class" =>
 		if(n != 3)
 			usage();
-		setclass(hd args, days(hd tl args, 1), days(hd tl tl args, 0));
+		setclass(hd args, days(hd tl args, 0), days(hd tl tl args, 0));
 	"hold" =>
 		if(n != 2)
 			usage();
@@ -171,10 +179,38 @@ mkring()
 		sys->print("%s\n", hd texts);
 	sys->fprint(sys->fildes(2), "ventikeys: above are the ring's two recovery keys, shown this once.\n"+
 		"Write them down and keep them in two places: either opens %s.\n"+
-		"Without one of them, or another slot, or factotum's keys, nothing sealed can be read.\n", path);
+		"Without one of them, or another slot, nothing archived in a period that has ended can be read.\n", path);
+	tag := newtag();
+	if((err = vr->hold(r, tag)) != nil)
+		fail(err);
+	leave(r.id, tag);
 }
 
-# -t seconds and, for a new slot, -p: what is left, and whether -p was there
+# What an unlocking is known by, so that its end is not a later one's.
+newtag(): string
+{
+	return string vr->now() + "." + string sys->pctl(0, nil);
+}
+
+# The ring is locked again in openfor minutes, by a process that outlives
+# this command and whatever started it.
+leave(id, tag: string)
+{
+	sys->fprint(sys->fildes(2), "ventikeys: unlocked for %d minutes, or until ventikeys lock\n", openfor);
+	c := chan of int;
+	spawn relock(c, id, tag);
+	<-c;
+}
+
+relock(c: chan of int, id, tag: string)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->NEWFD, nil);
+	c <-= 1;
+	sys->sleep(openfor*60*1000);
+	vr->lock(id, tag);
+}
+
+# -t seconds, -m minutes and, for a new slot, -p: what is left, and whether -p was there
 opts(args: list of string, add: int): (list of string, int)
 {
 	pin := 0;
@@ -188,6 +224,14 @@ opts(args: list of string, add: int): (list of string, int)
 			if(rest != nil || hd args == nil || len hd args > 4 || n < 1)
 				fail(hd args + ": not a number of seconds from 1 to 9999");
 			wait = n;
+		"-m" =>
+			args = tl args;
+			if(add || args == nil)
+				usage();
+			(n, rest) := str->toint(hd args, 10);
+			if(rest != nil || hd args == nil || len hd args > 4 || n < 1 || n > 1440)
+				fail(hd args + ": not a number of minutes from 1 to 1440");
+			openfor = n;
 		"-p" =>
 			if(!add)
 				usage();
@@ -220,11 +264,13 @@ getslots(): (string, list of ref Slot)
 
 opened(id, name: string, secret: array of byte)
 {
-	err := vr->unlock(path, secret);
+	tag := newtag();
+	err := vr->unlock(path, secret, tag);
 	ks->clear(secret);
 	if(err != nil)
 		fail(err);
 	note("unlock", "ring=" + id + " slot=" + v(name));
+	leave(id, tag);
 }
 
 # by whichever recovery key it is
@@ -320,6 +366,7 @@ slotcmd(args: list of string)
 			pin = getpin(dir);
 		# the ring is not held while a person is waited for
 		r := openring();
+		unlocked(r);
 		noslot(r, hd args);
 		sys->fprint(sys->fildes(2), "ventikeys: waiting for %s, twice: to enrol and to try it\n", dir);
 		(s, err) := ks->device(r.id, hd args, dir, r.secret, pin, wait*1000);
@@ -330,6 +377,7 @@ slotcmd(args: list of string)
 		if(len args != 1)
 			usage();
 		r := openring();
+		unlocked(r);
 		noslot(r, hd args);
 		(s, text, err) := ks->recovery(r.id, hd args, r.secret);
 		if(err != nil)
@@ -356,6 +404,12 @@ slotcmd(args: list of string)
 	* =>
 		usage();
 	}
+}
+
+unlocked(r: ref Ring)
+{
+	if(r.secret == nil)
+		fail("a new slot needs the ring unlocked: ventikeys unlock, or ventikeys recover");
 }
 
 openring(): ref Ring
@@ -419,6 +473,8 @@ ls()
 			s = "held";
 		else if(t >= k.until)
 			s = "expired";
+		if(k.local != nil)
+			s += " local";
 		sys->print("key %s %s from %s till %s until %s %s\n", k.id, q(k.class),
 			vr->date(k.from), vr->date(k.till), vr->date(k.until), s);
 	}
@@ -486,6 +542,15 @@ release(matter: string)
 }
 
 # what is past its time is listed; with -y it is destroyed
+# whether this machine still opens a key whose period has ended
+ended(r: ref Ring): int
+{
+	for(l := r.keys; l != nil; l = tl l)
+		if((hd l).local != nil && vr->now() >= (hd l).till)
+			return 1;
+	return 0;
+}
+
 expire()
 {
 	r: ref Ring;
@@ -496,6 +561,11 @@ expire()
 		(r, err) = vr->open(path);
 		if(err != nil)
 			fail(err);
+		# a change makes the machine forget those; they are not destroyed
+		if(ended(r)){
+			r = change();
+			commit(r);
+		}
 	}
 	t := vr->now();
 	gone: list of ref Key;
@@ -508,7 +578,7 @@ expire()
 		gone = k :: gone;
 	}
 	if(yes){
-		if(gone == nil)
+		if(gone == nil && !ended(r))
 			r.abandon();
 		else
 			commit(r);

@@ -9,6 +9,8 @@ implement KeyslotTest;
 include "sys.m";
 	sys: Sys;
 include "draw.m";
+include "keyring.m";
+	kr: Keyring;
 include "keyslot.m";
 	ks: Keyslot;
 	Slot: import ks;
@@ -252,6 +254,56 @@ testChanged(t: ref T)
 	t.assert(s == nil && err != nil, "a directory not from /: " + err);
 }
 
+# sealed to a public key: Python opens one too (tests/host/venti_seal_test.sh)
+testSeal(t: ref T)
+{
+	(pk, sk) := kr->mlkem1024_keygen();
+	(nil, other) := kr->mlkem1024_keygen();
+	for(n := 0; n < 5000; n = n*7+1){
+		d := array[n] of {* => byte n};
+		(c, err) := ks->seal(pk, "what", d);
+		t.assertnil(err, "sealed");
+		t.asserteq(len c, Keyring->MLKEM1024_CTLEN+n+16, "its size");
+		(p, e) := ks->unseal(sk, "what", c);
+		t.assert(e == nil && same(p, d), sys->sprint("%d bytes opened", n));
+	}
+	(c, nil) := ks->seal(pk, "what", secret());
+	(c2, nil) := ks->seal(pk, "what", secret());
+	t.assert(!same(c, c2), "twice is not the same");
+	(p, e) := ks->unseal(sk, "whit", c);
+	t.assert(p == nil && e != nil, "not as something else");
+	(p, e) = ks->unseal(other, "what", c);
+	t.assert(p == nil && e != nil, "not by another key: " + e);
+	for(i := 0; i < len c; i += 13){
+		c[i] ^= byte 4;
+		(p, nil) = ks->unseal(sk, "what", c);
+		if(p != nil)
+			t.error(sys->sprint("opened with byte %d changed", i));
+		c[i] ^= byte 4;
+	}
+	for(l := 0 :: 1 :: 1568 :: 1583 :: len c-1 :: nil; l != nil; l = tl l){
+		(p, e) = ks->unseal(sk, "what", c[0:hd l]);
+		t.assert(p == nil && e != nil, "cut short");
+	}
+	(p, e) = ks->unseal(sk[1:], "what", c);
+	t.assert(p == nil && e != nil, "a private key that is none: " + e);
+	(p, e) = ks->seal(pk[1:], "what", c);
+	t.assert(p == nil && e != nil, "a public key that is none: " + e);
+	(p, e) = ks->seal(array[len pk] of {* => byte 255}, "what", c);
+	t.assert(p == nil && e != nil, "nor one of its size: " + e);
+}
+
+sealfile(pkf, out: string)
+{
+	pk := array[Keyring->MLKEM1024_PKLEN] of byte;
+	if(sys->readn(sys->open(pkf, Sys->OREAD), pk, len pk) != len pk)
+		raise "fail:public key";
+	(c, err) := ks->seal(pk, "a test", array of byte "sealed for Python");
+	if(err != nil)
+		raise "fail:" + err;
+	sys->write(sys->create(out, Sys->OWRITE, 8r600), c, len c);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -270,7 +322,13 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(sys->fildes(2), "keyslot: %s %r\n", err);
 		raise "fail:cannot load keyslot";
 	}
+	kr = load Keyring Keyring->PATH;
+	if(len args == 4 && hd tl args == "-seal"){
+		sealfile(hd tl tl args, hd tl tl tl args);
+		return;
+	}
 	run("Known", testKnown);
+	run("Seal", testSeal);
 	run("Recovery", testRecovery);
 	run("Device", testDevice);
 	run("Pin", testPin);

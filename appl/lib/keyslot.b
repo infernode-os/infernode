@@ -397,3 +397,66 @@ recover(s: ref Slot, vol, text: string): (array of byte, string)
 		return (nil, "slot " + s.name + " is not that recovery key's, or was changed");
 	return (d, nil);
 }
+
+# The shared secret is new with each, so its key and nonce are used once.
+# The ciphertext it came in is in the associated data.
+sealgcm(ss: array of byte, what: string, ct: array of byte): (ref Keyring->AESGCMstate, array of byte)
+{
+	kn := hkdf(array of byte "infernode seal 1", ss, "key", 32+Nonce);
+	st := kr->aesgcmsetup(kn[0:32], kn[32:]);
+	clear(kn);
+	w := array of byte (what + "\n");
+	aad := array[len w + len ct] of byte;
+	aad[0:] = w;
+	aad[len w:] = ct;
+	return (st, aad);
+}
+
+seal(pk: array of byte, what: string, d: array of byte): (array of byte, string)
+{
+	ct, ss: array of byte;
+	{
+		(ct, ss) = kr->mlkem1024_encaps(pk);
+	} exception e {
+	"*" =>
+		return (nil, "cannot seal to that public key: " + e);
+	}
+	if(len ct != Keyring->MLKEM1024_CTLEN)
+		return (nil, "cannot seal to that public key");
+	(st, aad) := sealgcm(ss, what, ct);
+	clear(ss);
+	if(st == nil)
+		return (nil, "cannot set up AES-GCM");
+	(c, tag) := kr->aesgcmencrypt(st, d, aad);
+	if(len c != len d || len tag != Tag)
+		return (nil, "AES-GCM encryption failed");
+	r := array[len ct+len c+Tag] of byte;
+	r[0:] = ct;
+	r[len ct:] = c;
+	r[len ct+len c:] = tag;
+	return (r, nil);
+}
+
+unseal(sk: array of byte, what: string, c: array of byte): (array of byte, string)
+{
+	n := Keyring->MLKEM1024_CTLEN;
+	if(len c < n+Tag)
+		return (nil, what + ": cut short");
+	ss: array of byte;
+	{
+		ss = kr->mlkem1024_decaps(sk, c[0:n]);
+	} exception e {
+	"*" =>
+		return (nil, what + ": not opened: " + e);
+	}
+	if(ss == nil)
+		return (nil, what + ": not opened");
+	(st, aad) := sealgcm(ss, what, c[0:n]);
+	clear(ss);
+	if(st == nil)
+		return (nil, "cannot set up AES-GCM");
+	d := kr->aesgcmdecrypt(st, c[n:len c-Tag], aad, c[len c-Tag:]);
+	if(d == nil)
+		return (nil, what + ": not sealed to this key, or changed");
+	return (d, nil);
+}

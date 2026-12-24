@@ -262,6 +262,13 @@ during any protocols; it is still listed by
 .B ctl
 and removed by
 .BR delkey .
+.PP
+A key with the attribute
+.B save=no
+is used as any other and is never written to
+.IR secstore (1)
+or the key file: it goes with this
+.IR factotum .
 .\" Factotum automatically marks
 .\" keys with
 .\" .B disabled=by.factotum

@@ -13,7 +13,8 @@ included.
 ## The name space
 
     ventisrv -w 'tcp!127.0.0.1!17034' ...     # the store: no change          have
-    mount {auth/factotum} /mnt/factotum       # holds the ring's secret       have
+    mount {auth/factotum} /mnt/factotum       # the machine's own secret      have
+    mount {2fa provider}  /mnt/2fa            # a person's key                have (hosted)
     ventikeys=$infhome/ventikeys              # the keys, outside /usr        new
     mount {vacfs -k vac:score} /n/old         # an old archive                new: -k
 
@@ -35,14 +36,15 @@ proxy's plaintext would never match.
 | The store, or a tape, disc or mirror of it | See block lengths, types, key ids, times, and which blocks are equal. Not read, nor test a guess at a block's contents |
 | The store's server | Also refuse or lose blocks. Not change one: each is checked against its score, and again by its tag |
 | The store and the ring's file | The same: the keys in the file are encrypted |
-| The store, the ring and factotum's secret | Read everything not destroyed |
+| The store, the ring and the machine, logged in | Read the archives of the current period, and those written while they have it. Not earlier ones (once the ring has changed since), nor any of a class of period 0 |
+| An older copy of the ring as well | No more: the machine's secret is new each period |
+| The store, the ring and a person's key (YubiKey, recovery key) | Read everything not destroyed |
 | The above, after a key is destroyed | Not read what it sealed, unless an old copy of the ring survives |
 
-**Quantum computers.** Nothing here is public-key, which is what they
-break. AES-256, SHA-384 and HMAC-SHA-384 are CNSA 2.0's algorithms, and
-this matters more than for a session: a disc can be copied today and
-attacked in thirty years. ML-KEM-1024 will be needed when a machine must
-write archives it cannot read (below).
+**Quantum computers.** The one public-key piece is ML-KEM-1024, which each
+key is sealed to. It, AES-256, SHA-384 and HMAC-SHA-384 are CNSA 2.0's
+algorithms, and this matters more than for a session: a disc can be copied
+today and attacked in thirty years.
 
 **The construction** is in venti(2), "Sealed blocks", exactly enough to
 write it again; `tests/host/venti_seal/model.py` does, and the test's known
@@ -65,6 +67,8 @@ AES key made beside it.
   keys, once. The ring's file must be kept as well, and kept current.
 - **Duplicates are stored again for each key.** A tree archived daily under
   `class daily 30 60` is stored whole once a month, not once ever.
+- About 3 KB in the ring for each key not destroyed: a class of period 0
+  archived every hour and kept a year is 28 MB, near the most a ring may be.
 - 72 bytes a block, and about 34 µs to seal and as long to open 8 KB (x86-64).
 - Sealed blocks do not compress (`ventisrv -c` gains nothing).
 
@@ -89,24 +93,31 @@ settle before anything is sealed by default.
 
 ## What opens the ring
 
-The ring's keys are encrypted under one random secret, and that is wrapped
-once in each *slot* (keyslot(2)): recovery keys, and security keys reached as
-files (`ventikeys slot add`). There are always at least two. A slot is added
-or taken away without touching the archives.
+Each key is sealed to the ring's public key (ML-KEM-1024), so the machine can
+make and store one with nobody there. The private key is in the ring,
+encrypted under a secret that is in no file: it is wrapped once in each *slot*
+(keyslot(2)), a recovery key's or a security key's (`ventikeys slot add`).
+There are always at least two. A slot is added or taken away without touching
+the archives.
+
+The machine also keeps the current period's key under a secret of its own, in
+factotum, so the latest archives are written and read back unattended. When
+the period has ended that goes, and the secret with it, at the next archive that
+needs a new key or the next `ventikeys expire`; a machine that stops archiving
+and never runs `expire` keeps its last key. A class with a period of 0
+leaves nothing at all: each archive has a key the machine never keeps, for a
+recorder that may be stolen.
+
+`ventikeys unlock` lets this machine read everything for ten minutes. factotum
+holds the secret and never saves it (`save=no`, factotum(4)).
 
 A slot names the directory whose `derive` it asks, so whatever serves those
 files can open it: a YubiKey at `/mnt/2fa` today, a phone when one serves
 them. What the device gives is mixed with a part kept in the slot, so neither
 opens it alone. Nothing falls back from one slot to another unasked.
 
-**This is a way back in, not yet a gate.** factotum holds the secret and saves
-it, so that archives can be written with nobody there; whoever has logged in
-can therefore read every archive whose key is kept. Asking for a person's key
-to read *older* archives needs the form that writes to a public key (stage 1
-below), which is why that is next.
-
 There is no panel for it in Settings: nothing uses a ring unless it is set up
-by hand. The panel comes with sealed snapshots (stage 3).
+by hand. The panel comes with sealed snapshots (stage 2).
 
 ## What it does not promise
 
@@ -141,16 +152,12 @@ unless asked.
 **Next**, each a change to what a machine does by itself, so the
 maintainer's decision:
 
-1. Keys wrapped to an ML-KEM-1024 public key, its private half behind the
-   slots: the machine keeps the current period's key alone, and older archives
-   need a person's key (issue #1609). The same lets a machine write what it
-   cannot read back.
-2. The ring's second copy (above).
-3. snapd: `-k class`, `ventikeys` set in the login profile, and the class's
+1. The ring's second copy (above).
+2. snapd: `-k class`, `ventikeys` set in the login profile, and the class's
    days in Settings' Snapshots panel. Until then snapshots are not encrypted.
-4. The audit payload store (auditprov(2)), which has prompts and tool results
+3. The audit payload store (auditprov(2)), which has prompts and tool results
    in it: a class, and the ring outside `/usr/inferno/audit`.
-5. `ventikeys expire` run daily and its list shown, `-y` staying a person's.
+4. `ventikeys expire` run daily and its list shown, `-y` staying a person's.
 
 **Only if**
 

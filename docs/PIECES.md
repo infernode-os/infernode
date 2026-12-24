@@ -143,6 +143,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | State that survives an update | Anywhere under `/usr`; history by snapd(8) |
 | Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
 | One secret, opened by a security key or a written key | keyslot(2), `ventikeys slot` (ventikeys(8)) |
+| Written here, readable only with a person's key | `seal` in keyslot(2); a class of period 0 in ventikeys(8) |
 | Content kept for a set time, encrypted, unreadable after | ventikeys(8), `vacput -k` (vacget(1)), venti(2) "Sealed blocks" |
 | A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`) |
 | A disk file system | gefs(4), kfs(4) |

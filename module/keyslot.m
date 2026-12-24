@@ -35,6 +35,12 @@ Keyslot: module
 	open:	fn(s: ref Slot, vol, pin: string, ms: int): (array of byte, string);
 	recover:	fn(s: ref Slot, vol, text: string): (array of byte, string);
 
+	# d sealed to an ML-KEM-1024 public key (Keyring's), by whoever has
+	# that alone, and opened with the private one; what says what it is,
+	# and it opens as nothing else
+	seal:	fn(pk: array of byte, what: string, d: array of byte): (array of byte, string);
+	unseal:	fn(sk: array of byte, what: string, c: array of byte): (array of byte, string);
+
 	# HKDF-SHA-384 (RFC 5869), n at most 48
 	hkdf:	fn(salt, ikm: array of byte, info: string, n: int): array of byte;
 	clear:	fn(d: array of byte);

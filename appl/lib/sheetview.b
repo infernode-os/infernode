@@ -683,9 +683,33 @@ mark(v: ref View, n: int, r: Rect, col: ref Image)
 		return;
 	sr := v.sheetrect(n);
 	s := v.scale;
+	r = uncovered(v, n, r);
+	if(r.dx() <= 0 || r.dy() <= 0)
+		return;
 	r = turnrect(v, n, r);
 	rr := Rect(r.min.mul(s).div(100), r.max.mul(s).div(100)).addpt(sr.min).inset(-1);
 	v.dst.border(rr, 2, col, Point(0, 0));
+}
+
+# What of r is not under what the engine holds at the top and the left
+# of the view (a table's header and first column): what is drawn there
+# is from another place on the sheet
+uncovered(v: ref View, n: int, r: Rect): Rect
+{
+	(vn, o) := v.at(v.r.min);
+	if(vn != n)
+		return r;
+	p := Point(o.x + 1, o.y + 1);
+	if(r.min.x >= p.x)
+		p.x = r.min.x + 1;
+	(w, nil, nil) := v.eng->source(v.h, n, p);
+	if(w != nil && w.r.max.y <= o.y && r.min.y < o.y + w.r.dy() + 2)
+		r.min.y = o.y + w.r.dy() + 2;
+	p = Point(o.x + 1, r.min.y + 1);
+	(w, nil, nil) = v.eng->source(v.h, n, p);
+	if(w != nil && w.r.max.x <= o.x && r.min.x < o.x + w.r.max.x + 1)
+		r.min.x = o.x + w.r.max.x + 1;
+	return r;
 }
 
 # ---- painting, off the caller's thread ----

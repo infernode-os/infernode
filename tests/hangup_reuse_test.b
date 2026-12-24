@@ -152,9 +152,25 @@ dialproc(addr: string)
 	(nil, nil) = sys->dial(addr, nil);
 }
 
+# what done says, or that it said nothing for Wait
+await(done, tick: chan of int): (int, int)
+{
+	start := sys->millisec();
+	for(;;)
+		alt{
+		ok := <-done =>
+			return (ok, 0);
+		<-tick =>
+			if(sys->millisec() - start > Wait)
+				return (0, 1);
+		}
+}
+
 testClose(t: ref T)
 {
 	nothere(t);
+	tick := chan of int;
+	spawn ticker(tick);
 	end := sys->millisec() + Ms;
 	for(n := 0; sys->millisec() - end < 0; n++){
 		(c, nil) := announce(t);
@@ -169,15 +185,11 @@ testClose(t: ref T)
 		if(n%4 == 3)
 			sys->sleep(20);
 		c.cfd = nil;	# the last close of the conversation
-		tm := chan[1] of int;
-		spawn timer(tm, Wait);
-		alt{
-		ok := <-done =>
-			if(ok != -1)
-				t.fatal(sys->sprint("round %d: a call was taken after the close", n));
-		<-tm =>
+		(ok, late) := await(done, tick);
+		if(late)
 			t.fatal(sys->sprint("round %d: the listener was not told its announcement was closed", n));
-		}
+		if(ok != -1)
+			t.fatal(sys->sprint("round %d: a call was taken after the close", n));
 
 		# whoever announces next (the same conversation, as often as
 		# not) takes a call on it
@@ -187,15 +199,11 @@ testClose(t: ref T)
 		spawn dirlisten(c2.dir, started2, done2);
 		<-started2;
 		spawn dialproc("tcp!127.0.0.1!" + port2);
-		tm2 := chan[1] of int;
-		spawn timer(tm2, Wait);
-		alt{
-		ok := <-done2 =>
-			if(ok < 0)
-				t.fatal(sys->sprint("round %d: the next announcement (%s after %s) took no call: %r", n, c2.dir, dir));
-		<-tm2 =>
+		(ok, late) = await(done2, tick);
+		if(late)
 			t.fatal(sys->sprint("round %d: the next announcement (%s after %s) never took its call", n, c2.dir, dir));
-		}
+		if(ok < 0)
+			t.fatal(sys->sprint("round %d: the next announcement (%s after %s) took no call: %r", n, c2.dir, dir));
 		sys->fprint(c2.cfd, "hangup");
 	}
 	t.log(sys->sprint("%d rounds", n));

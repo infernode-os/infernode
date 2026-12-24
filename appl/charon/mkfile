@@ -25,6 +25,7 @@ SYSMODULES=\
 	web/page.m\
 	web/style.m\
 	keyboard.m\
+	animimage.m\
 
 DISBIN=$ROOT/dis/wm
 

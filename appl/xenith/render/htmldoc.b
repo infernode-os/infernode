@@ -17,6 +17,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;

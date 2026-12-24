@@ -38,6 +38,7 @@ include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
 	layout: Layout;
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
@@ -222,7 +223,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 			sys->fprint(sys->fildes(2), "charonbatch: %s: no load event in 15 s\n", url);
 		# WPT's reftest-wait: the test says when it is ready
 		handled := 0;
-		for(t = 0; t < 3000; t += 20) {
+		for(t = 0; t < 4500; t += 20) {
 			p := s.pg;
 			if(p == nil || p.doc == nil)
 				break;
@@ -253,7 +254,9 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 		painted := 0;
 		for(t = 0; !painted && t < 5000; t += 20) {
 			img.draw(img.r, disp.white, nil, (0, 0));
-			painted = s.paint(img, Point(s.scrollx, viewy(s, img.r.dy())));
+			at := Point(s.scrollx, viewy(s, img.r.dy()));
+			s.advance(img.r.addpt(at));	# (pictures that move)
+			painted = s.paint(img, at);
 			sys->sleep(20);
 			if(painted && s.fetching > 0) {
 				# painting laid out what the scripts had changed, and

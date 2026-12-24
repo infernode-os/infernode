@@ -1,0 +1,73 @@
+.TH ANIMIMAGE 2
+.SH NAME
+animimage \- the frames of an animated picture
+.SH SYNOPSIS
+.EX
+include "draw.m";
+include "animimage.m";
+animimage := load Animimage Animimage->PATH;
+Anim: import animimage;
+
+init: fn(d: ref Draw->Display);
+open: fn(file: array of byte,
+	decode: ref fn(file: array of byte): ref Draw->Image): ref Anim;
+
+Anim: adt {
+	w, h:   int;
+	plays:  int;
+	frames: array of ref Frame;
+
+	at:     fn(a: self ref Anim, ms: int): (int, int);
+	image:  fn(a: self ref Anim, i: int): ref Draw->Image;
+	...
+};
+.EE
+.SH DESCRIPTION
+.I Animimage
+takes apart the bytes of an animated GIF, PNG or WebP file.
+It decodes no picture itself: each frame is made a still picture's file,
+which
+.I decode
+(that of
+.BR /module/imgload.m ,
+say) makes an image.
+.PP
+.B Open
+returns nil if the file is no animation or has one frame, which its
+decoder shows as it is.
+.PP
+An
+.B Anim
+is
+.I w
+by
+.I h
+pixels and runs
+.I plays
+times, 0 for ever.
+.B At
+returns which frame is shown
+.I ms
+milliseconds after the first was, and for how long yet; \-1 if it stays.
+A frame that gives no time, or 10 ms or less, is shown for 100, as
+browsers have it.
+.B Image
+returns frame
+.I i
+as the whole canvas shows it, with what the frames before it left; nil
+if it cannot be decoded.
+Frames asked for in order cost one each, and those of a small picture
+are kept.
+The image is the module's, to be drawn from and not on.
+.PP
+Nothing here keeps time or draws: a program asks
+.BR at ,
+draws the
+.B image
+if the frame is another, and sleeps until the next.
+.SH SOURCE
+.B /appl/lib/animimage.b
+.SH SEE ALSO
+.IR icc (2),
+.IR imagefile (2),
+.IR draw-image (2)

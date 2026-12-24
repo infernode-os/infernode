@@ -44,6 +44,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -204,6 +205,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	act := chan[16] of string;
 	tickc = chan of int;
 	retryc = chan[1] of int;
+	animc = chan[1] of int;
 	hoverc = chan[1] of Point;
 	spawn hovering();
 	tk->namechan(top, act, "act");
@@ -239,6 +241,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	<-retryc =>
 		retrying = 0;
 		redraw();
+	<-animc =>
+		animating = 0;
+		advance();
 	<-themech =>
 		retheme();
 	e := <-ev =>
@@ -475,6 +480,39 @@ retry()
 	retryc <-= 1;
 }
 
+# Pictures that move: after each drawing, and whenever one in view is
+# due its next frame, they are brought up to date and what shows them
+# drawn again.  Nothing runs while there are none.
+animc: chan of int;
+animating := 0;	# a process is asleep until the next
+
+ANIMMS: con 20;	# no oftener
+
+advance()
+{
+	view := Rect((scrollx, scroll), (scrollx + vw, scroll + vh));
+	(r, wait) := sess.advance(view);
+	if(wait >= 0 && !animating) {
+		if(wait < ANIMMS)
+			wait = ANIMMS;
+		animating = 1;
+		spawn animlater(wait);
+	}
+	if(r.dx() <= 0 || r.dy() <= 0 || pageimg == nil)
+		return;
+	if(!r.eq(view))
+		pageimg.clipr = r.subpt(view.min);	# (paint keeps to it)
+	drawpage();
+	if(pageimg != nil)
+		pageimg.clipr = pageimg.r;
+}
+
+animlater(ms: int)
+{
+	sys->sleep(ms);
+	animc <-= 1;
+}
+
 # The page told where the pointer is, by a process of its own: its
 # :hover rules may have it laid out again, and its scripts may be busy.
 # Only the last place matters: one not yet taken is replaced.
@@ -524,6 +562,12 @@ hovering()
 # "update" when the script is done).
 redraw()
 {
+	drawpage();
+	advance();
+}
+
+drawpage()
+{
 	if(pageimg == nil || pageimg.r.dx() != vw || pageimg.r.dy() != vh)
 		pageimg = display.newimage(Rect((0, 0), (vw, vh)), display.image.chans, 0, Draw->White);
 	if(pageimg == nil)
@@ -570,13 +614,14 @@ setscrollbar()
 	tk->cmd(top, sys->sprint(".view.sb set %g %g", real scroll / h, real (scroll + vh) / h));
 	# across, only while the page is wider than the view: over the
 	# page's foot, not beside it, so that the page is not laid out again
-	w := sess.pagewidth();
+	x0 := sess.pageleft();
+	w := sess.pagewidth() - x0;
 	if(w > vw) {
 		if(!hbar)
 			tk->cmd(top, ".view.c create window 0 0 -anchor nw -window .view.c.hb -tags hbar");
 		tk->cmd(top, sys->sprint(".view.c itemconfigure hbar -width %d -height %d", vw, HBAR));
 		tk->cmd(top, sys->sprint(".view.c coords hbar 0 %d", vh - HBAR));
-		tk->cmd(top, sys->sprint(".view.c.hb set %g %g", real scrollx / real w, real (scrollx + vw) / real w));
+		tk->cmd(top, sys->sprint(".view.c.hb set %g %g", real (scrollx - x0) / real w, real (scrollx - x0 + vw) / real w));
 		tk->cmd(top, ".view.c raise hbar");
 	} else if(hbar)
 		tk->cmd(top, ".view.c delete hbar");
@@ -588,8 +633,8 @@ scrollacross(x: int)
 	max := sess.pagewidth() - vw;
 	if(x > max)
 		x = max;
-	if(x < 0)
-		x = 0;
+	if(x < 0 && x < (x0 := sess.pageleft()))
+		x = x0;	# (a right-to-left page goes on to the left)
 	if(x == scrollx)
 		return;
 	scrollx = x;
@@ -798,7 +843,8 @@ action(a: string)
 		(sv, sa) := split(rest);
 		case sv {
 		"moveto" =>
-			scrollacross(int (real sa * real sess.pagewidth()));
+			x0 := sess.pageleft();
+			scrollacross(x0 + int (real sa * real (sess.pagewidth() - x0)));
 		"scroll" =>
 			(n, unit) := split(sa);
 			d := int n * LINE;

@@ -15,6 +15,13 @@ Page: module
 
 	init:	fn(d: ref Draw->Display): string;
 
+	Drawn: adt {
+		canvas, gen, npics:	int;
+		computed:	ref Style->Computed;
+		root:	ref Layout->Box;
+		w, h:	int;
+	};
+
 	Pg: adt {
 		url:	string;		# where it came from, after redirects (<base> changes doc.url only)
 		doc:	ref Dom->Doc;
@@ -53,6 +60,12 @@ Page: module
 		exts:	list of (string, string);	# what its SVG <use>s draw from other documents: by address, as markup
 		bitmaps:	list of (int, ref Draw->Image);	# what its canvases show, by the number in \0bitmap (Canvas; browser.b's)
 
+		asks:	list of ref Style->Tlask;	# its scroll-driven animations, and where they are as last laid out (Style->settimes)
+		times:	list of ref Style->Tltime;
+		wx, wy:	int;	# where its window shows it, as it last said
+		drawn:	ref Drawn;	# a canvas's children as last laid out to be drawn on it
+		shift:	int;	# how much further down that is to be, for what is in view to stay there (Scrollanchor)
+
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
 		update:	fn(p: self ref Pg);	# restyle and relayout after the document changed
@@ -63,8 +76,16 @@ Page: module
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
+		# its pictures that move: the elements showing one (0: as a
+		# background); and those that show on one of the elements given
+		# moved on to the time now: the elements whose picture changed,
+		# and ms until the next does (-1: none will)
+		moves:	fn(p: self ref Pg): int;	# whether it has any
+		moving:	fn(p: self ref Pg): list of int;
+		animate:	fn(p: self ref Pg, on: list of int, now: int): (list of int, int);
 		svgbox:	fn(p: self ref Pg, n: int): array of real;	# getBBox's x, y, width, height; nil: not drawn
 		pageheight:	fn(p: self ref Pg): int;
+		pageleft:	fn(p: self ref Pg): int;	# Layout->left
 		pagewidth:	fn(p: self ref Pg): (int, int);	# Layout->width
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
 		# progressively: the URLs of images it shows and has not got,
@@ -125,6 +146,10 @@ Page: module
 		ctype:	string;
 		src:	array of byte;	# an SVG image's, or some other XML's, as it was fetched
 		final:	string;	# where it came from in the end, after redirects; nil: not said
+		anim:	ref Animimage->Anim;	# one that moves: its frames, or nil
+		frame:	int;	# the one img is
+		since:	int;	# when it began (sys->millisec), on its own clock
+		seen:	int;	# when it was last moved on
 	};
 
 	open:	fn(url: string, width, height: int): (ref Pg, string);
@@ -158,6 +183,8 @@ Page: module
 	# them under the declarations given (font: ..., filter: ...):
 	# nil when one of them is not valid
 	canvastext:	fn(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string);	# advance, ascent, descent, those of the em box, x-height, font size, then left, top, right, bottom of its ink; its glyphs, a path's d
+	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
+	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
 	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names
 	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int);	# ok, RGBA
 	decodeimage:	fn(data: array of byte, ctype, url: string): ref Draw->Image;

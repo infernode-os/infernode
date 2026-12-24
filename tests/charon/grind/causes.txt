@@ -306,9 +306,6 @@ css/css-scroll-snap/scroll-target-align-002.html	bug: a scroll target's snap pos
 css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-	bug: a frame's preferred scheme changed by its page's after it is loaded
 css/css-color-adjust/rendering/dark-color-scheme/prefers-color-scheme-meta-	feature: the preferred color scheme taken from a page's meta (Chromium has it not either)
 css/css-highlight-api/painting/custom-highlight-painting-iframe-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
-css/css-highlight-api/highlight-image	bug: ::highlight()'s paint over images
-css/css-highlight-api/highlight-text	bug: ::highlight()'s decorations and text across elements
-css/css-highlight-api/	bug: ::highlight() details: universal rules inherited, logical metrics, overlaps
 css/css-page/margin-boxes/	bug: margin boxes' sizes a pixel off (print.b's shares of a page's side)
 css/css-page/monolithic-overflow-	bug: a table's header and footer repeated beside what is too tall for a page
 css/css-page/page-size-	feature: pages of different widths by name, each laid out at its own
@@ -331,7 +328,6 @@ html/rendering/widgets/input-checkbox-subpixel-paint-size.html	subpixel: a check
 html/semantics/embedded-content/media-elements/track/	feature: WebVTT cues
 html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
 html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html	feature: a PDF shown in a frame
-html/semantics/embedded-content/the-img-element/animated-	feature: animated images: a picture is its first frame
 html/semantics/embedded-content/the-img-element/document-adopt-base-url.html	bug: an image adopted by a document with another base URL
 html/semantics/embedded-content/the-img-element/image-loading-lazy-slow	bug: what a lazy image not yet come takes up
 html/semantics/embedded-content/the-img-element/responsive-image-select-print.html	bug: the image chosen again for paper, and a <source>'s width and height
@@ -359,8 +355,6 @@ svg/struct/reftests/use-external-resource-with-revalidation.tentative.html	featu
 svg/styling/svg-filter-render-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
 svg/styling/use-element-	feature: a <use>'s instances styled apart from what they copy
 html/canvas/tools/	harness: a generator's template, not a test
-html/canvas/element/manual/draw-element-image/	feature: drawElementImage, an element drawn on a canvas (a tentative API, Chromium alone)
-html/canvas/offscreen/manual/draw-element-image/	feature: drawElementImage (a tentative API, Chromium alone)
 css/css-align/abspos/	bug: a static position's align-self not taken in every container
 css/css-align/baseline-of-scrollable-1	bug: the baseline of a scroll container that is scrolled
 css/css-align/blocks/align-content-block-break-	bug: align-content of a block that is broken across columns
@@ -395,14 +389,26 @@ html/canvas/offscreen/layers/	feature: canvas layers (beginLayer), which Chromiu
 html/canvas/element/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
 webvtt/	feature: Charon plays no video, so no captions over one
 png/apng/	feature: an animated picture shows its first frame
-scroll-animations/	feature: scroll-driven animations made or changed by script, and their pages' own scrolling
 selection/shadow-dom/	feature: a selection across a shadow tree's boundary
 selection/selection-range-painting-after-splitText.html	bug: a selection whose text is split under it
 web-animations/animation-model/	bug: what a running animation makes of stacking and containing blocks before it starts and after it ends
 css/css-scroll-anchoring/nested-overflow-subtree-layout	bug: scroll anchoring in a scroller within one
-css/css-scroll-anchoring/vertical-rl-viewport-size-change	feature: a vertical-rl page scrolled leftward
 dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html	feature: a frame's document reached from script
 html/interaction/focus/anchor-element-focus-ring.html	harness: keys typed by the test (test_driver.send_keys)
 infrastructure/reftest/	harness: a second host, and https
 mathml/presentation-markup/scripts/munderover-align-accent-	subpixel: a script centred at half a pixel
 mathml/relations/text-and-math/non-mathml-children-in-annotation.tentative.html	subpixel: text at a fraction of a pixel
+css/css-highlight-api/painting/custom-highlight-painting-staticrange-004.html	bug: a StaticRange whose ends a change has put out of order
+css/css-highlight-api/painting/custom-highlight-logical-metrics-002.html	bug: border-inline-width in a vertical flow after a viewport unit
+css/css-highlight-api/painting/custom-highlight-dynamic-logical-metrics-001.html	bug: as custom-highlight-logical-metrics-002
+css/css-highlight-api/	subpixel: edges of glyphs a highlight begins or ends at, and the dots of a decoration
+css/css-scroll-anchoring/vertical-rl-viewport-size-change	feature: frames: a frame's scripts do not run (docs/CHARON-FRAMES.md)
+scroll-animations/css/scroll-timeline-default-iframe	feature: frames: a frame's scripts do not run (docs/CHARON-FRAMES.md)
+scroll-animations/	bug: scroll-driven animations: a case of their ranges or triggers
+html/canvas/element/manual/draw-element-image/iframe	feature: frames: a frame in a canvas is not loaded (docs/CHARON-FRAMES.md)
+html/canvas/element/manual/draw-element-image/anchor-positioning.tentative.html	bug: an anchor and what it places drawn on a canvas apart
+html/canvas/element/manual/draw-element-image/animated-clip-path.tentative.html	feature: transition events
+html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html	bug: a backdrop filter in an element drawn on a canvas does not see the canvas behind it
+html/canvas/element/manual/draw-element-image/scale.tentative.html	subpixel: the seams of a picture drawn larger
+html/canvas/element/manual/draw-element-image/	bug: drawElementImage: a case of containment, or of what a highlight or a visited link paints
+html/canvas/offscreen/manual/draw-element-image/	feature: drawElementImage in a worker (a tentative API, Chromium alone)

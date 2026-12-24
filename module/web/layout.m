@@ -48,6 +48,10 @@ Layout: module
 	textwidth:	fn(st: ref Style->St, s: string): real;
 	textpath:	fn(st: ref Style->St, s: string, m: array of real, rtl: int): string;
 	textmetrics:	fn(st: ref Style->St): (real, real, real);
+	canvasdim:	fn(d: ref Dom->Doc, n: int, a: string, dflt: int): int;	# a canvas's width or height attribute
+	drawnbuild:	fn(d: ref Dom->Doc, c: ref Style->Computed, canvas, w, h: int): ref Box;	# a canvas's children, to be drawn on it by a script; foreignlay lays them out
+	drawnbox:	fn(root: ref Box, n: int): (int, Draw->Rect);	# where element n of it is
+	drawnpaint:	fn(root: ref Box, n: int, r: Draw->Rect): ref Draw->Image;	# it alone, with what is in it but the drawable ones: r of it, from its corner
 	foreignbuild:	fn(d: ref Dom->Doc, c: ref Style->Computed, n, w, h: int): ref Box;	# an svg foreignObject's content, a tree of its own
 	foreignlay:	fn(root: ref Box, w, h: int);
 	foreignpaint:	fn(root: ref Box, r: Draw->Rect): ref Draw->Image;
@@ -270,6 +274,7 @@ Layout: module
 	viewbars:	fn(root: ref Box, c: ref Style->Computed, dst: ref Draw->Image, at: Draw->Point);
 	paint:	fn(root: ref Box, dst: ref Draw->Image, origin: Draw->Point, clip: Draw->Rect);
 	height:	fn(root: ref Box): int;		# the page's height, for scrolling
+	leftof:	fn(root: ref Box): int;	# and how far to the left of where it starts (0 or less): a right-to-left page's
 	width:	fn(root: ref Box): (int, int);	# how far it reaches across, and whether the user may scroll there (overflow-x: hidden on the root: only its scripts)
 	pinned:	fn(root: ref Box): int;		# 1 if a box stays where it is in the window as the page scrolls (fixed, sticky)
 	# the viewport's sticky boxes where the page scrolled to x, y shows them,
@@ -324,6 +329,9 @@ Layout: module
 	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
 	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same
+	# where the scroll-driven animations that asked are, the page
+	# scrolled to vx, vy in the window: those whose timeline is active
+	timelines:	fn(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime;
 	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
 	# gives it, in CSS px at dpr device px each; nil for no grid laid out

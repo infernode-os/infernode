@@ -18,6 +18,9 @@ include "imagefile.m";
 	imageremap: Imageremap;
 include "icc.m";
 	icc: Icc;
+include "animimage.m";
+	animimage: Animimage;
+	Anim: import animimage;
 include "imgload.m";
 	imgload: Imgload;
 	jpegscaled: Jpegscaled;
@@ -53,6 +56,8 @@ include "publicnet.m";
 	publicnet: Publicnet;
 include "web/smil.m";
 	smil: Smil;
+include "web/scrollanchor.m";
+	scrollanchor: Scrollanchor;
 include "web/page.m";
 
 display: ref Display;
@@ -166,6 +171,7 @@ init(d: ref Display): string
 	shape->init(style);
 	imgload = load Imgload Imgload->PATH;
 	icc = load Icc Icc->PATH;	# (without it, images are shown as sRGB)
+	animimage = load Animimage Animimage->PATH;	# (without it, a picture that moves shows its first frame)
 	imageremap = load Imageremap Imageremap->PATH;
 	jpegscaled = load Jpegscaled Jpegscaled->PATH;	# (without it, JPEGs decode whole)
 	base64 = load Encoding Encoding->BASE64PATH;
@@ -188,6 +194,8 @@ init(d: ref Display): string
 		imageremap->init(d);
 	if(imgload != nil)
 		imgload->init(d);
+	if(animimage != nil)
+		animimage->init(d);
 	readsettings();
 	return nil;
 }
@@ -363,7 +371,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -411,6 +419,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 		phase("objects");
 		plockp(p);
 		{
+			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);
 			p.computed = style->compute(d, p.styles, p.env);
@@ -451,6 +460,11 @@ rebuild(p: ref Pg)
 	# since (the page is laid out when painted, not after each of their
 	# tasks), and an image coming in builds it again
 	pt0 = sys->millisec();	# (not the time since the last)
+	held: list of ref Scrollanchor->Held;
+	if(p.root != nil && !incq && (p.wy > 0 || p.scrolls != nil) && loadanchors()) {
+		curdoc = p.doc;
+		held = scrollanchor->choice(p.root, p.wy + p.shift, p.height);
+	}
 	if(p.computed == nil || p.doc.nchanged != 0 || len p.computed.st < p.doc.n)
 		styleagain(p);
 	phase("rebuild: styles");
@@ -494,6 +508,41 @@ rebuild(p: ref Pg)
 	old = nil;
 	if(!incq)
 		cqpass(p);
+	for(; held != nil; held = tl held)
+		hold(p, hd held);
+}
+
+loadanchors(): int
+{
+	if(scrollanchor == nil && (scrollanchor = load Scrollanchor Scrollanchor->PATH) != nil)
+		scrollanchor->init(layout);
+	return scrollanchor != nil;
+}
+
+# a scroller moved by as much as its anchor has gone
+hold(p: ref Pg, h: ref Scrollanchor->Held)
+{
+	d := scrollanchor->moved(p.root, p.wy + p.shift, h);
+	if(d == 0)
+		return;
+	if(h.scroller == 0) {
+		p.shift += d;
+		if(p.wy + p.shift < 0)
+			p.shift = -p.wy;
+		return;
+	}
+	for(l := layout->boxes(p.root, h.scroller); l != nil; l = tl l) {
+		(sx, sy, cw, nil, nil, nil) := layout->scrollof(hd l);
+		if((hd l).pse != 0 || cw == 0)
+			continue;
+		(ax, ay) := layout->scrollto(hd l, sx, sy + d);
+		sl: list of (int, int, int);
+		for(o := p.scrolls; o != nil; o = tl o)
+			if((hd o).t0 != h.scroller)
+				sl = hd o :: sl;
+		p.scrolls = (h.scroller, ax, ay) :: sl;
+		return;
+	}
 }
 
 # @container conditions are of the containers' sizes, which only a
@@ -504,8 +553,26 @@ rebuild(p: ref Pg)
 incq := 0;
 cqpass(p: ref Pg)
 {
-	for(pass := 0; pass < 2; pass++) {
+	timed := 0;
+	for(pass := 0; pass < 3; pass++) {
 		cq := style->containersasked();
+		if(!timed && movetimes(p)) {
+			timed = 1;	# (once: what it moves may be what it is timed by)
+			styleagain(p);
+			incq = 1;
+			{
+				rebuild(p);
+			} exception e {
+			"*" =>
+				incq = 0;
+				raise e;
+			}
+			incq = 0;
+			phase("rebuild: scroll timelines");
+			if(cq)
+				style->setcqasked();
+			continue;
+		}
 		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed, p.vx, p.vy)) != nil &&
 		   !samestate(ns, p.state)) {
 			# :target-current, a scroll button's :enabled (Overflow 5 §3):
@@ -539,6 +606,7 @@ cqpass(p: ref Pg)
 				return;
 		}
 		p.cqs = sizes;
+		style->settimes(p.times);
 		style->setcontainers(p.cqs);
 		style->setstate(p.state);
 		p.computed = style->compute(p.doc, p.styles, p.env);
@@ -553,6 +621,48 @@ cqpass(p: ref Pg)
 		incq = 0;
 		phase("rebuild: containers");
 	}
+}
+
+# where p's scroll-driven animations are, as it is laid out and
+# scrolled now: whether any moved, their elements then to be styled
+# again
+movetimes(p: ref Pg): int
+{
+	new := style->timelinesasked(p.doc);
+	if(new == nil && p.asks == nil)
+		return 0;
+	for(l := p.asks; l != nil; l = tl l) {	# (those not styled since)
+		a := hd l;
+		styled := a.n >= p.doc.n || a.n >= len p.computed.st || p.computed.st[a.n] == nil;
+		for(m := new; m != nil && !styled; m = tl m)
+			styled = (hd m).n == a.n && (hd m).pse == a.pse;
+		if(!styled)
+			new = a :: new;
+	}
+	p.asks = new;
+	curdoc = p.doc;
+	times := layout->timelines(p.root, p.asks, p.vx, p.vy);
+	moved := 0;
+	for(l = p.asks; l != nil; l = tl l) {
+		(a, b) := (timeof(p.times, (hd l).key), timeof(times, (hd l).key));
+		if(a == nil && b == nil || a != nil && b != nil && a.p == b.p && a.atend == b.atend)
+			continue;
+		if(a != nil && b != nil && (a.p < 0.0 && b.p < 0.0 || a.p > 1.0 && b.p > 1.0))
+			continue;	# (before it, or past it)
+		moved = 1;
+		dom->restyle(p.doc, (hd l).n);
+	}
+	p.times = times;
+	style->settimes(times);
+	return moved;
+}
+
+timeof(l: list of ref Style->Tltime, key: string): ref Style->Tltime
+{
+	for(; l != nil; l = tl l)
+		if((hd l).key == key)
+			return hd l;
+	return nil;
 }
 
 # what the page's drawings show or are filtered by that is fetched: come
@@ -1074,7 +1184,7 @@ picture(url: string, data: array of byte, ctype, err: string): ref Pic
 picturefor(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic
 {
 	if(err != nil)
-		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil, nil, nil);
+		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
 	src: array of byte;
 	if(len data < Maxownsvg && (issvg(data, ctype, url) || isxml(lower(ctype))))
 		src = data;
@@ -1291,6 +1401,15 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 			dw = sw;
 	}
 	(img, raw, nw, nh) := decodeimage3(data, ctype, url, dw, dh);
+	# one that moves: its first frame, on its own canvas
+	anim: ref Animimage->Anim;
+	if(animimage != nil && raw == nil && (anim = animimage->open(data, stillpicture)) != nil) {
+		if((f := anim.image(0)) != nil)
+			(img, nw, nh) = (f, anim.w, anim.h);
+		else
+			anim = nil;
+	}
+	now := sys->millisec();
 	if(img == nil && issvg(data, ctype, url)) {
 		# a width or height of 0 is a size to lay out by, but no
 		# picture: drawn at a pixel in place of the 0 (its box's size
@@ -1305,9 +1424,9 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 		}
 	}
 	if(img == nil)
-		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil, nil, nil);
+		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
 	if(issvg(data, ctype, url))
-		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil, nil, nil);
+		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil, nil, nil, nil, 0, 0, 0);
 	# no wider than the screen, from the start: pictures wait to be laid
 	# out in batches, several decoding at once, and GitHub's held 100M at
 	# full size.  Layout cuts each to its size (fitimages), and decodes it
@@ -1315,7 +1434,121 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 	if(raw == nil && sw > 0 && img.r.dx() > sw)
 		if((small := layout->scaleimage(img, sw, (nh*sw + nw-1)/nw)) != nil)
 			img = small;
-	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype, nil, nil);
+	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype, nil, nil, anim, 0, now, now);
+}
+
+# a frame's own picture, for animimage
+stillpicture(data: array of byte): ref Image
+{
+	return decodeimage0(data, nil, "");
+}
+
+Pg.moves(p: self ref Pg): int
+{
+	for(l := p.pics; l != nil; l = tl l)
+		if((hd l).anim != nil && (hd l).img != nil)
+			return 1;
+	return 0;
+}
+
+Pg.moving(p: self ref Pg): list of int
+{
+	l: list of int;
+	plock();
+	{
+		bgs: list of string;
+		boxes: list of ref Box;
+		for(pl := p.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.anim == nil || pic.img == nil)
+				continue;
+			if(boxes == nil && p.root != nil) {
+				curdoc = p.doc;
+				boxes = replacedboxes(p.root, nil);
+				bgs = bgurls(p);
+			}
+			for(bl := boxes; bl != nil; bl = tl bl)
+				if((hd bl).url == pic.url && (hd bl).node > 0)
+					l = (hd bl).node :: l;
+			if(member(pic.url, bgs))
+				l = 0 :: l;
+		}
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return l;
+}
+
+# One that runs for ever and was out of view goes on from where it was
+# left: what it would have shown meanwhile is not made to be passed over
+UNSEEN: con 1000;
+
+Pg.animate(p: self ref Pg, on: list of int, now: int): (list of int, int)
+{
+	moved: list of int;
+	wait := -1;
+	plock();
+	{
+		curdoc = p.doc;
+		boxes: list of ref Box;
+		if(p.root != nil)
+			boxes = replacedboxes(p.root, nil);
+		for(pl := p.pics; pl != nil; pl = tl pl) {
+			pic := hd pl;
+			if(pic.anim == nil || pic.img == nil)
+				continue;
+			shows: list of ref Box;
+			for(bl := boxes; bl != nil; bl = tl bl)
+				if((hd bl).url == pic.url && memberi((hd bl).node, on))
+					shows = hd bl :: shows;
+			bg := memberi(0, on) && member(pic.url, bgurls(p));
+			if(shows == nil && !bg)
+				continue;
+			if(pic.anim.plays == 0 && now - pic.seen > UNSEEN)
+				pic.since += now - pic.seen;
+			pic.seen = now;
+			(i, left) := pic.anim.at(now - pic.since);
+			if(left >= 0 && (wait < 0 || left < wait))
+				wait = left;
+			if(i == pic.frame)
+				continue;
+			old := pic.img;
+			img := pic.anim.image(i);
+			if(img != nil && (img.r.dx() != old.r.dx() || img.r.dy() != old.r.dy()))
+				img = layout->scaleimage(img, old.r.dx(), old.r.dy());
+			if(img == nil)
+				continue;
+			pic.frame = i;
+			pic.img = img;
+			layout->unscale(old);
+			for(bl = boxes; bl != nil; bl = tl bl)
+				if((hd bl).img == old && (hd bl).url == pic.url) {
+					(hd bl).img = img;
+					moved = (hd bl).node :: moved;
+				}
+			if(bgpage == p)
+				layout->setbgimage(pic.url, img);
+			if(bg)
+				moved = 0 :: moved;
+		}
+	} exception e {
+	"*" =>
+		punlock();
+		raise e;
+	}
+	punlock();
+	return (moved, wait);
+}
+
+memberi(n: int, l: list of int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == n)
+			return 1;
+	return 0;
 }
 
 # ---- nested documents ----
@@ -1958,14 +2191,21 @@ Pg.update(p: self ref Pg)
 # page is styled and laid out again
 Pg.scrolled(p: self ref Pg)
 {
-	if(p.state == nil || p.root == nil)
+	if(p.state == nil && p.asks == nil || p.root == nil)
 		return;
 	plockp(p);
 	{
+		if(movetimes(p)) {
+			styleagain(p);
+			rebuild(p);
+		}
 		layout->setpins(p.pins);
-		ns := layout->scrollstate(p.root, p.computed, p.vx, p.vy);
+		ns: array of int;
+		if(p.state != nil)
+			ns = layout->scrollstate(p.root, p.computed, p.vx, p.vy);
 		if(ns != nil && !samestate(ns, p.state)) {
 			p.state = ns;
+			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(ns);
 			p.computed = style->compute(p.doc, p.styles, p.env);
@@ -2007,6 +2247,7 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 		} else {
 			if(resheet(p))
 				p.computed = nil;	# (the next styling is of the whole, with these sheets)
+			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);
 			st = style->element(p.doc, p.styles, p.env, n);
@@ -2020,23 +2261,31 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 	return st;
 }
 
+# the texts p highlights, the uppermost last; target: what its address
+# names too (which a script may not learn)
+highlit(p: ref Pg, target: int): list of (string, array of (int, int, int))
+{
+	hl := p.hls;
+	if((p.tts == nil || !target) && p.sel == nil)
+		return hl;
+	rl: list of (string, array of (int, int, int));
+	for(; hl != nil; hl = tl hl)
+		rl = hd hl :: rl;
+	if(p.sel != nil)
+		hl = ("selection", p.sel) :: nil;
+	if(p.tts != nil && target)
+		hl = ("target-text", p.tts) :: hl;
+	for(; rl != nil; rl = tl rl)
+		hl = hd rl :: hl;
+	return hl;
+}
+
 Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 {
 	plockp(p);
 	{
 		usebg(p);
-		hl := p.hls;
-		if(p.tts != nil || p.sel != nil) {
-			rl: list of (string, array of (int, int, int));
-			for(; hl != nil; hl = tl hl)
-				rl = hd hl :: rl;
-			if(p.sel != nil)
-				hl = ("selection", p.sel) :: nil;
-			if(p.tts != nil)
-				hl = ("target-text", p.tts) :: hl;
-			for(; rl != nil; rl = tl rl)
-				hl = hd rl :: hl;
-		}
+		hl := highlit(p, 1);
 		(ck, cr) := (0, Rect((0, 0), (0, 0)));
 		cst: ref Style->St;
 		(cn, co) := p.caret;
@@ -2062,7 +2311,10 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 		if(p.sel != nil)
 			drawn = svgselect(p);
 		layout->onnothing(p.inframe);
-		layout->paint(p.root, dst, dst.r.min.sub(scroll), dst.r);
+		clip := dst.r;
+		if(!dst.clipr.eq(dst.r))
+			(clip, nil) = dst.clipr.clip(dst.r);	# (only this much of it)
+		layout->paint(p.root, dst, dst.r.min.sub(scroll), clip);
 		layout->onnothing(0);
 		if(p.root != nil && p.doc != nil && p.root.node == p.doc.root() && dst.r.dx() == p.width && dst.r.dy() == p.height)
 			if(setting("scrollbars") == "on")
@@ -2085,6 +2337,11 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 Pg.pageheight(p: self ref Pg): int
 {
 	return layout->height(p.root);
+}
+
+Pg.pageleft(p: self ref Pg): int
+{
+	return layout->leftof(p.root);
 }
 
 Pg.pagewidth(p: self ref Pg): (int, int)
@@ -2187,6 +2444,7 @@ animated(d: ref Doc)
 styleagain(p: ref Pg)
 {
 	animated(p.doc);
+	style->settimes(p.times);
 	style->setcontainers(p.cqs);
 	style->setstate(p.state);
 	if(resheet(p) || p.computed == nil)
@@ -2195,6 +2453,7 @@ styleagain(p: ref Pg)
 		p.computed = style->restyle(p.doc, p.styles, p.env, p.computed);
 		if(stylecheck) {
 			# a test's: the whole computed again, element by element
+			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);
 			c := style->compute(p.doc, p.styles, p.env);
@@ -3394,6 +3653,15 @@ findobjects(p: ref Pg)
 # Images for replaced boxes
 curdoc: ref Doc;	# the document whose boxes replacedboxes walks
 
+# what a canvas's box b shows: its bitmap
+canvasbits(p: ref Pg, b: ref Box)
+{
+	id := int b.url[1:];
+	for(l := p.bitmaps; l != nil; l = tl l)
+		if((hd l).t0 == id)
+			b.img = (hd l).t1;
+}
+
 # The images the page has, on the boxes that show them.
 applypics(p: ref Pg, root: ref Box)
 {
@@ -3402,10 +3670,7 @@ applypics(p: ref Pg, root: ref Box)
 	for(l := replacedboxes(root, nil); l != nil; l = tl l) {
 		b := hd l;
 		if(b.url != nil && b.url[0] == 0) {	# a canvas's (layout.b's canvasurl)
-			id := int b.url[1:];
-			for(bl := p.bitmaps; bl != nil; bl = tl bl)
-				if((hd bl).t0 == id)
-					b.img = (hd bl).t1;
+			canvasbits(p, b);
 			continue;
 		}
 		pic := picof(p, b.url);
@@ -3475,7 +3740,10 @@ fitimages(p: ref Pg, root: ref Box)
 			continue;
 		if(img.r.dx() < w || img.r.dy() < h) {
 			# shown larger than it was kept: from its bytes again
-			(img, nil, nil, nil) = decodeimage3(pic.data, pic.ctype, pic.url, w, h);
+			if(pic.anim != nil)
+				img = pic.anim.image(pic.frame);
+			else
+				(img, nil, nil, nil) = decodeimage3(pic.data, pic.ctype, pic.url, w, h);
 			if(img == nil)
 				continue;
 		}
@@ -5738,6 +6006,142 @@ inkof(d: string): (real, real, real, real)
 	return (x0, y0, x1, y1);
 }
 
+# what is in a canvas that draws elements, laid out: kept while the page
+# stays as it is
+drawntree(p: ref Pg, canvas: int): ref Drawn
+{
+	(d, c) := (p.doc, p.computed);
+	if(c == nil || canvas <= 0 || canvas >= len c.st || c.st[canvas] == nil)
+		return nil;
+	curdoc = d;
+	curpg = p;
+	npics := 0;
+	for(l := p.pics; l != nil; l = tl l)
+		if((hd l).img != nil)
+			npics++;
+	k := p.drawn;
+	if(k == nil || k.canvas != canvas || k.gen != d.gen || k.npics != npics || k.computed != c) {
+		z := zdpr(c.st[canvas]);
+		# its content box: as laid out, or its bitmap's size
+		(cw, ch) := (int (real layout->canvasdim(d, canvas, "width", 300) * z), int (real layout->canvasdim(d, canvas, "height", 150) * z));
+		(w, h) := (cw, ch);
+		for(bl := layout->boxes(p.root, canvas); bl != nil; bl = tl bl) {
+			b := hd bl;
+			(w, h) = (b.w - b.bl - b.br - b.pl - b.pr, b.h - b.bt - b.bb - b.pt - b.pb);
+		}
+		root := layout->drawnbuild(d, c, canvas, w, h);
+		if(root == nil)
+			return nil;
+		applypics(p, root);
+		layout->foreignlay(root, w, h);
+		fitimages(p, root);
+		inlinesvg(p, root);
+		curpg = p;
+		(fw, fh) := canvasfitted(c.st[canvas].objectfit, cw, ch, w, h);
+		k = p.drawn = ref Drawn(canvas, d.gen, npics, c, root, fw, fh);
+	}
+	return k;
+}
+
+# for element n in such a canvas, that layout's root; nil for any other
+drawnroot(p: ref Pg, n: int): ref Layout->Box
+{
+	d := p.doc;
+	for(n = d.nodes[n].parent; n > 0; n = d.nodes[n].parent)
+		if(d.nodes[n].tag == Dom->Tcanvas && d.nodes[n].ns == Dom->HTML)
+			break;
+	if(n <= 0 || lower(d.attr(n, "content")) != "drawable")
+		return nil;
+	root: ref Layout->Box;
+	plockp(p);
+	(ocp, oview, oback) := (curpg, svgview, filterback);
+	{
+		if((k := drawntree(p, n)) != nil)
+			root = k.root;
+	} exception {
+	"*" =>
+		;
+	}
+	(curpg, svgview, filterback) = (ocp, oview, oback);
+	punlock();
+	return root;
+}
+
+# A drawable element in a canvas, painted for a script to draw on it
+# (HTML in canvas).  Its canvas's children are laid out here, when one is
+# drawn, and not with the page: nothing of them shows but what is drawn.
+Maxdrawn: con 1 << 24;	# pixels
+Drawnspill: con 256;	# how far outside it what an element paints is kept, when all is asked for
+
+drawnelement(p: ref Pg, canvas, n: int, src: array of real): (ref Image, array of real)
+{
+	img: ref Image;
+	a: array of real;
+	plockp(p);
+	(ocp, oview, oback) := (curpg, svgview, filterback);
+	{
+		(img, a) = drawnelement1(p, canvas, n, src);
+	} exception e {
+	"*" =>
+		sys->fprint(sys->fildes(2), "charon: drawing element %d: %s\n", n, e);
+		img = nil;
+	}
+	(curpg, svgview, filterback) = (ocp, oview, oback);
+	punlock();
+	return (img, a);
+}
+
+drawnelement1(p: ref Pg, canvas, n: int, src: array of real): (ref Image, array of real)
+{
+	d := p.doc;
+	c := p.computed;
+	if(c == nil || canvas <= 0 || n <= 0 || canvas >= len c.st || n >= len c.st || c.st[canvas] == nil || c.st[n] == nil)
+		return (nil, nil);
+	k := drawntree(p, canvas);
+	if(k == nil)
+		return (nil, nil);
+	(ok, at) := layout->drawnbox(k.root, n);
+	if(!ok)
+		return (nil, nil);
+	z := zdpr(c.st[n]);
+	r := Rect((0, 0), (at.dx(), at.dy()));
+	if(len src == 4 && (src[2] <= 0.0 || src[3] <= 0.0))
+		r = r.inset(-Drawnspill);
+	else if(len src == 4) {
+		m := 32000.0;
+		for(i := 0; i < 4; i++)
+			if(!(math->fabs(src[i] * z) < m))
+				return (nil, nil);
+		r = Rect((int math->floor(src[0]*z + 1e-4), int math->floor(src[1]*z + 1e-4)),
+			(int math->ceil((src[0] + src[2])*z - 1e-4), int math->ceil((src[1] + src[3])*z - 1e-4)));
+	}
+	if(r.dx() <= 0 || r.dy() <= 0 || r.dx() > 32000 || r.dy() > 32000 || r.dx() * r.dy() > Maxdrawn)
+		return (nil, nil);
+	usebg(p);
+	hl := highlit(p, 0);
+	if(hl != nil)
+		layout->setsel(k.root, p.doc, hl);
+	img := layout->drawnpaint(k.root, n, r);
+	if(hl != nil)
+		layout->setsel(nil, nil, nil);
+	return (img, array[] of {real at.dx() / z, real at.dy() / z, z, real r.min.x, real r.min.y, real k.w, real k.h, real c.st[n].blend});
+}
+
+# the size a canvas's bitmap, w by h, is shown at in its box, bw by bh
+canvasfitted(fit, w, h, bw, bh: int): (int, int)
+{
+	if(w <= 0 || h <= 0 || fit == 0)
+		return (bw, bh);
+	(kx, ky) := (real bw / real w, real bh / real h);
+	k := 1.0;	# none
+	case fit {
+	1 =>	k = math->fmin(kx, ky);
+	2 =>	k = math->fmax(kx, ky);
+	4 =>	k = math->fmin(1.0, math->fmin(kx, ky));
+	}
+	return (int (real w * k), int (real h * k));
+}
+
 canvasfilter(p: ref Pg, n: int, decls: string): (string, string)
 {
 	plockp(p);
@@ -5774,7 +6178,7 @@ bidi: Bidi;
 textlang(d: ref Doc, n: int): string
 {
 	for(; n != 0; n = d.nodes[n].parent)
-		if((v := d.attr(n, "lang")) != nil || (v = d.attr(n, "xml:lang")) != nil)
+		if((v := d.attr(n, "lang")) != nil || (v = style->xmllang(d, n)) != nil)
 			return v;
 	return d.lang;
 }

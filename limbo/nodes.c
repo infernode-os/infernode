@@ -353,6 +353,22 @@ folds(Node *n)
 }
 
 /*
+ * the length of a string constant: s->len bytes of UTF-8, any of which
+ * may be a rune of zero (utflen stops at one, so len "\u0000a" was 0)
+ */
+static int
+symrunes(Sym *s)
+{
+	Rune r;
+	int i, n;
+
+	n = 0;
+	for(i = 0; i < s->len; i += chartorune(&r, s->name + i))
+		n++;
+	return n;
+}
+
+/*
  * constant folding for typechecked expressions,
  */
 Node*
@@ -449,7 +465,7 @@ efold(Node *n)
 		left = efold(left);
 		n->left = left;
 		if(left->ty == tstring && left->op == Oconst)
-			n = mkconst(&n->src, utflen(left->decl->sym->name));
+			n = mkconst(&n->src, symrunes(left->decl->sym));
 		break;
 	case Oslice:
 		if(right->left->op == Onothing)

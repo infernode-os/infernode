@@ -1196,7 +1196,235 @@ Anim: adt {
 	paused:	int;	# held at its start
 	script:	int;	# a script's (its keyframes the element's own)
 	decl:	ref Decl;	# what names it
+	autodur:	int;	# animation-duration: auto
+	back:	int;	# played backwards
+	tline:	array of ref Tok;	# animation-timeline: nil for auto, the document's
+	range:	array of ref Tok;	# animation-range, nil for normal
 };
+
+# ---- scroll-driven animations (Scroll-driven Animations 1) ----
+#
+# Where a scroller is scrolled and how far it can be, only a layout
+# knows: an animation that a scroll or view progress timeline drives is
+# asked about (Tlask) as it is styled, with none of its effect until
+# the layout has said where it is (Layout->timelines), and what it
+# animates is styled and laid out again when that changes, as for
+# container queries.
+
+tltimes: list of ref Tltime;
+tlasks: list of ref Tlask;
+
+settimes(l: list of ref Tltime)
+{
+	tltimes = l;
+}
+
+timelinesasked(d: ref Doc): list of ref Tlask
+{
+	r, others: list of ref Tlask;
+	for(; tlasks != nil; tlasks = tl tlasks)
+		if((hd tlasks).d == d)
+			r = hd tlasks :: r;
+		else
+			others = hd tlasks :: others;
+	tlasks = others;
+	return r;
+}
+
+tlaxis(s: string): int
+{
+	case s {
+	"block" =>	return TLblock;
+	"inline" =>	return TLinline;
+	"x" =>	return TLx;
+	"y" =>	return TLy;
+	}
+	return -1;
+}
+
+lenctx(st: ref St): ref Ctx
+{
+	env := lastenv;
+	if(env == nil)
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+	return ref Ctx(16.0*dpr, st.fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
+}
+
+# view-timeline-inset, or view()'s: one or two of auto or a length
+tlinset(x: array of ref Tok, ctx: ref Ctx): (int, (Len, Len))
+{
+	r := array[2] of {* => px(0.0)};
+	if(len x == 0 || len x > 2)
+		return (0, (r[0], r[1]));
+	for(i := 0; i < len x; i++) {
+		if(x[i].kind == Kident && lower(x[i].s) == "auto")
+			r[i] = kw(Lauto);
+		else {
+			ok: int;
+			(ok, r[i]) = length(x[i:i+1], ctx);
+			if(!ok)
+				return (0, (r[0], r[1]));
+		}
+	}
+	if(len x == 1)
+		r[1] = r[0];
+	return (1, (r[0], r[1]));
+}
+
+# one side of animation-range (at: 0.0 its start, 100.0 its end) at x[i]:
+# whether it is one, it, and what follows
+tlrange(x: array of ref Tok, i: int, at: real, ctx: ref Ctx): (int, (string, Len), int)
+{
+	r := ("", Len(Lpx, 0.0, at, nil));
+	if(i >= len x)
+		return (0, r, i);
+	nm := "";
+	if(x[i].kind == Kident)
+		case lower(x[i].s) {
+		"normal" =>
+			return (1, r, i+1);
+		"cover" or "contain" or "entry" or "exit" or "entry-crossing" or "exit-crossing" or "scroll" =>
+			nm = lower(x[i].s);
+			i++;
+		* =>
+			return (0, r, i);
+		}
+	if(i < len x && x[i].kind != Kident) {
+		(ok, l) := length(x[i:i+1], ctx);
+		if(!ok)
+			return (0, r, i);
+		return (1, (nm, l), i+1);
+	}
+	return (1, (nm, r.t1), i);
+}
+
+# animation-range: its start and end
+tlranges(v: array of ref Tok, ctx: ref Ctx): (int, (string, Len), (string, Len))
+{
+	x := nows(v);
+	(ok, r0, i) := tlrange(x, 0, 0.0, ctx);
+	r1 := ("", Len(Lpx, 0.0, 100.0, nil));
+	if(!ok)
+		return (0, r0, r1);
+	if(i == len x) {
+		r1.t0 = r0.t0;	# (a name alone, or with a start: to its end)
+		return (1, r0, r1);
+	}
+	(ok, r1, i) = tlrange(x, i, 100.0, ctx);
+	return (ok && i == len x, r0, r1);
+}
+
+# one of animation-timeline: what it asks of the layout, nil if it is
+# none; keyword auto and none are the caller's
+tlparse(v: array of ref Tok, ctx: ref Ctx): ref Tlask
+{
+	x := nows(v);
+	if(len x != 1)
+		return nil;
+	z := px(0.0);
+	a := ref Tlask(nil, 0, "", "", TLnamed, "", TLblock, TLnearest, 0, (kw(Lauto), kw(Lauto)), ("", z), ("", z));
+	if(x[0].kind == Kident) {
+		if(!prefix(x[0].s, "--"))
+			return nil;
+		a.name = x[0].s;
+		return a;
+	}
+	if(x[0].kind != Kfunction)
+		return nil;
+	k := nows(x[0].kids);
+	axis := from := 0;
+	case x[0].s {
+	"scroll" =>
+		a.kind = TLscroll;
+		for(i := 0; i < len k; i++) {
+			if(k[i].kind == Knumber && from++ == 0) {	# (a script's, dom.js)
+				(a.from, a.el) = (TLnode, int k[i].n);
+				continue;
+			}
+			if(k[i].kind != Kident)
+				return nil;
+			s := lower(k[i].s);
+			if((ax := tlaxis(s)) >= 0 && axis++ == 0) {
+				a.axis = ax;
+				continue;
+			}
+			case s {
+			"nearest" =>	a.from = TLnearest;
+			"root" =>	a.from = TLroot;
+			"self" =>	a.from = TLself;
+			* =>	return nil;
+			}
+			if(from++ != 0)
+				return nil;
+		}
+	"view" =>
+		a.kind = TLview;
+		ins: list of ref Tok;
+		for(i := 0; i < len k; i++)
+			if(k[i].kind == Knumber && k[i].n != 0.0 && from++ == 0)
+				a.el = int k[i].n;
+			else if(k[i].kind == Kident && (ax := tlaxis(lower(k[i].s))) >= 0) {
+				if(axis++ != 0)
+					return nil;
+				a.axis = ax;
+			} else
+				ins = k[i] :: ins;
+		if(ins != nil) {
+			ok: int;
+			(ok, a.inset) = tlinset(toarray(ins), ctx);
+			if(!ok)
+				return nil;
+		}
+	* =>
+		return nil;
+	}
+	return a;
+}
+
+# where animation a, that timeline a.tline drives, is: whether it has an
+# effect, and its time
+tlstart: int;	# tltime's last: at its timeline's start
+tltime(a: ref Anim, st: ref St, d: ref Doc, n: int, pse: string): (int, real)
+{
+	if(d == nil || n <= 0)
+		return (0, 0.0);
+	ask := tlparse(a.tline, lenctx(st));
+	if(ask == nil)
+		return (0, 0.0);	# none
+	(ask.d, ask.n, ask.pse) = (d, n, pse);
+	ask.r1 = ("", Len(Lpx, 0.0, 100.0, nil));
+	if(a.range != nil) {
+		(ok, r0, r1) := tlranges(a.range, lenctx(st));
+		if(ok)
+			(ask.r0, ask.r1) = (r0, r1);
+	}
+	ask.key = sys->sprint("%d%s %s/%s", n, pse, css->tostring(a.tline), css->tostring(a.range));
+	tlasks = ask :: tlasks;
+	if(a.autodur)
+		a.dur = 1.0;	# (any: all of the range)
+	if(a.count < 0.0)
+		a.dur = 0.0;
+	total := a.dur;
+	if(a.count > 0.0)
+		total = a.dur * a.count;
+	else
+		total = 0.0;
+	for(l := tltimes; l != nil; l = tl l)
+		if((t := hd l).key == ask.key) {
+			whole0 := a.delay + total;	# (0 to 1 is all of it, its delay too)
+			if(whole0 <= 0.0) {
+				if(t.p < 0.0)
+					return (1, a.delay - 1.0);
+				return (1, whole0 + t.p);
+			}
+			w := t.p * whole0;
+			tlstart = t.atend & 2;
+			if(t.p == 1.0 && t.atend & 1 && a.dur > 0.0)
+				w -= 1.0e-9 * whole0;	# (at the end of its timeline: active still)
+			return (1, w);
+		}
+	return (0, 0.0);
+}
 
 # @keyframes name { selector { declarations } ... }
 keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref Decl))
@@ -1269,7 +1497,9 @@ keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref 
 
 # The declarations an element's animations give it now, each a Md
 # above the normal declarations.
-animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow, xat: string): list of ref Md
+animcurrent := 0;	# SC bits that animdecls' last element has for those of its animations that are current with no effect
+
+animdecls(mds: array of ref Md, st: ref St, idx: ref Index, d: ref Doc, n: int, pse, xanim, xkf, xnow, xat, xtl: string): list of ref Md
 {
 	anims := animations(mds, st);
 	# a script's animations (Element.animate, dom.js), after the
@@ -1279,6 +1509,18 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow, xa
 	if(xanim != nil) {
 		(n0, d0, t0, e0, c0, r0, f0, p0) := animshort(css->tokenize(xanim));
 		x := mkanims(n0, d0, t0, e0, c0, r0, f0, p0);
+		if(xtl != nil) {
+			# "timeline/range start/range end, ..."
+			tls, r0s, r1s: list of array of ref Tok;
+			for(cl := commas(css->tokenize(xtl)); cl != nil; cl = tl cl) {
+				pt := slashes(hd cl);
+				if(len pt == 3)
+					(tls, r0s, r1s) = (pt[0] :: tls, pt[1] :: r0s, pt[2] :: r1s);
+				else
+					(tls, r0s, r1s) = (css->tokenize("auto") :: tls, nil :: r0s, nil :: r1s);
+			}
+			timelined(x, n0, revt(tls), revt(r0s), revt(r1s));
+		}
 		for(; x != nil; x = tl x)
 			anims = appanim(anims, hd x);
 		sh := css->parse(xkf);
@@ -1317,12 +1559,43 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, xanim, xkf, xnow, xa
 			if(hd al == a.name) {
 				if(hd tl al == "off")
 					continue;
-				now = real hd tl al / 1000.0;
+				if(hd tl al != "back")
+					now = real hd tl al / 1000.0;
+			}
+		}
+		if(a.tline != nil) {
+			held := a.paused && !a.script;
+			ok: int;
+			(ok, now) = tltime(a, st, d, n, pse);
+			if(!ok)
+				continue;
+			if(held)
+				now = 0.0;
+			else if(xat != nil && !a.script) {
+				(nil, bl) := sys->tokenize(xat, " ");
+				if(hd tl bl == "back") {	# all of the element's, played backwards: ends that were left out are in, and the other way
+					end := a.delay + a.dur*a.count;
+					now = end - now - 1.0e-9*end;
+					if(tlstart)	# (active still, played backwards)
+						now += 2.0e-9*end;
+				}
 			}
 		}
 		(on, p, before) := animsample(a, now);
-		if(!on)
+		if(!on) {
+			# current all the same (Web Animations 1 4.5.6): yet to
+			# come, it makes the stacking context will-change would
+			if((now < a.delay) != a.back)
+				for(fl0 := frames; fl0 != nil; fl0 = tl fl0)
+					for(k0 := 0; k0 < len (hd fl0).t1; k0++)
+						case (hd fl0).t1[k0].name {
+						"opacity" or "filter" or "backdrop-filter" or "mix-blend-mode" or "clip-path" =>
+							animcurrent |= SCwillchange|SCroot;
+						"transform" or "translate" or "rotate" or "scale" =>
+							animcurrent |= SCwillchange;
+						}
 			continue;
+		}
 		# each property the keyframes name, as longhands, in order
 		props: list of string;
 		for(fl := frames; fl != nil; fl = tl fl) {
@@ -1430,7 +1703,7 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int, xat: string): l
 		}
 		if(t.dst == nil)
 			continue;
-		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0, nil);
+		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0, nil, 0, 0, nil, nil);
 		elapsed := 1.0/60.0;
 		if(xat != nil) {	# where a script put it
 			(nw, al) := sys->tokenize(xat, " ");
@@ -1802,7 +2075,7 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 # (its shorthand and longhands in cascade order).
 animations(mds: array of ref Md, st: ref St): list of ref Anim
 {
-	names, durs, tfs, delays, counts, dirs, fills, plays: list of array of ref Tok;
+	names, durs, tfs, delays, counts, dirs, fills, plays, tls, r0s, r1s: list of array of ref Tok;
 	seen := 0;
 	by: ref Decl;
 	for(i := 0; i < len mds; i++) {
@@ -1817,6 +2090,7 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 			continue;
 		case nm {
 		"animation" =>
+			(tls, r0s, r1s) = (nil, nil, nil);
 			by = d;
 			(names, durs, tfs, delays, counts, dirs, fills, plays) = animshort(v);
 			seen = 1;
@@ -1824,6 +2098,16 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 			if(!animnames(v))
 				continue;
 			(names, by, seen) = (commas(v), d, 1);
+		"animation-timeline" =>	tls = commas(v);
+		"animation-range" =>
+			(r0s, r1s) = (nil, nil);
+			for(rl := commas(v); rl != nil; rl = tl rl) {
+				(a0, a1) := cutrange(hd rl);
+				(r0s, r1s) = (a0 :: r0s, a1 :: r1s);
+			}
+			(r0s, r1s) = (revt(r0s), revt(r1s));
+		"animation-range-start" =>	r0s = commas(v);
+		"animation-range-end" =>	r1s = commas(v);
 		"animation-duration" =>	durs = commas(v);
 		"animation-timing-function" =>	tfs = commas(v);
 		"animation-delay" =>	delays = commas(v);
@@ -1838,7 +2122,61 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 	r := mkanims(names, durs, tfs, delays, counts, dirs, fills, plays);
 	for(l := r; l != nil; l = tl l)
 		(hd l).decl = by;
+	timelined(r, names, tls, r0s, r1s);
 	return r;
+}
+
+# the timelines and ranges of animations al, made of names
+timelined(al: list of ref Anim, names, tls, r0s, r1s: list of array of ref Tok)
+{
+	if(tls == nil)
+		return;
+	j := 0;
+	for(; al != nil && names != nil; names = tl names) {
+		nv := trim(hd names);
+		if(len nv == 1 && nv[0].s == (hd al).name) {
+			t := trim(nth1(tls, j));
+			if(len t != 1 || t[0].kind != Kident || lower(t[0].s) != "auto")
+				(hd al).tline = t;
+			else if(r0s != nil && ident(nth1(r0s, j)) == "back")
+				(hd al).back = 1;	# (dom.js's word for it)
+			if((hd al).tline != nil && (r0s != nil || r1s != nil)) {
+				(b, e) := (trim(nth1(r0s, j)), trim(nth1(r1s, j)));
+				if(len b == 0)
+					b = css->tokenize("normal");
+				if(len e == 0)
+					e = css->tokenize("normal");
+				(hd al).range = cat3(b, e);
+			}
+			al = tl al;
+		}
+		j++;
+	}
+}
+
+cat3(a, b: array of ref Tok): array of ref Tok
+{
+	r := array[len a + 1 + len b] of ref Tok;
+	r[0:] = a;
+	r[len a] = ref Tok(Kws, " ", 0.0, 0, nil);
+	r[len a + 1:] = b;
+	return r;
+}
+
+# animation-range's value as its start's and end's
+cutrange(v: array of ref Tok): (array of ref Tok, array of ref Tok)
+{
+	x := nows(v);
+	i := 1;
+	if(len x > 1 && x[0].kind == Kident && lower(x[0].s) != "normal" && x[1].kind != Kident)
+		i = 2;
+	if(i > len x)
+		i = len x;
+	if(i < len x)
+		return (spaced(x[0:i]), spaced(x[i:]));
+	if(len x > 0 && x[0].kind == Kident && lower(x[0].s) != "normal")
+		return (x, x[0:1]);	# (to that range's end)
+	return (x, css->tokenize("normal"));
 }
 
 # whether v is animation names: none of them empty, or a keyword that
@@ -1907,9 +2245,10 @@ mkanims(names, durs, tfs, delays, counts, dirs, fills, plays: list of array of r
 			j++;
 			continue;
 		}
-		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0, nil);
+		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0, nil, 0, 0, nil, nil);
 		if((t := trim(nth1(durs, j))) != nil)
 			a.dur = seconds(t);
+		a.autodur = len t == 0 || t[0].kind == Kident;
 		if((t = trim(nth1(delays, j))) != nil)
 			a.delay = seconds(t);
 		if((t = trim(nth1(tfs, j))) != nil)
@@ -2034,6 +2373,11 @@ animshort(v: array of ref Tok): (list of array of ref Tok, list of array of ref 
 						nm = t;
 				"running" or "paused" =>
 					pl = t;
+				"auto" =>
+					if(du == nil)
+						du = t;	# (no name: CSS Animations 2 4.1)
+					else
+						nm = t;
 				* =>
 					nm = t;
 				}
@@ -3117,6 +3461,11 @@ setcontainers(sizes: array of (int, int))
 	cqsizes = sizes;
 }
 
+setcqasked()
+{
+	cqasked = 1;
+}
+
 containersasked(): int
 {
 	a := cqasked;
@@ -3909,6 +4258,13 @@ matcher(d: ref Doc, env: ref Env): ref M
 # document's; Nolang if none.  Kept for each node, as :lang() rules
 # are asked of every element (Apple's home page: a fifth of styling
 # was walking up for lang)
+xmllang(d: ref Doc, n: int): string
+{
+	if(!d.xml && d.nodes[n].ns == Dom->HTML)
+		return d.attr(n, "\u0000xmllang");	# (dom.js's setAttributeNS)
+	return d.attr(n, "xml:lang");
+}
+
 elang(m: ref M, n: int): string
 {
 	if(m.langs == nil || n >= len m.langs) {
@@ -3920,7 +4276,7 @@ elang(m: ref M, n: int): string
 	if((l := m.langs[n]) != nil)
 		return l;
 	d := m.d;
-	l = d.attr(n, "xml:lang");	# XHTML's, before lang (HTML §3.2.6.2; lang-pseudo-class-in-has-xhtml)
+	l = xmllang(d, n);	# XHTML's, before lang (HTML §3.2.6.2; lang-pseudo-class-in-has-xhtml)
 	if(l == nil)
 		l = d.attr(n, "lang");
 	if(l != nil)
@@ -5851,6 +6207,35 @@ anyvar(v: array of ref Tok): int
 
 # (property: value): supported if the property is known and the value
 # parses for it.
+holds(cond: string): int
+{
+	v := css->tokenize(cond);
+	if(condition(v, nil, 0) == 1)
+		return 1;
+	return supportsdecl(trim(v));	# (CSS.supports takes one without its parentheses)
+}
+
+# properties taken that change nothing drawn here (nor are they in St)
+idle(nm: string, v: array of ref Tok): int
+{
+	words: list of string;
+	case nm {
+	"scroll-behavior" =>	words = "auto" :: "smooth" :: nil;
+	"scrollbar-gutter" =>	words = "auto" :: "stable" :: nil;
+	"resize" =>	words = "none" :: "both" :: "horizontal" :: "vertical" :: "block" :: "inline" :: nil;
+	"touch-action" =>	words = "auto" :: "none" :: "manipulation" :: "pan-x" :: "pan-y" :: "pinch-zoom" :: nil;
+	* =>	return 0;
+	}
+	v = nows(v);
+	if(len v != 1 || v[0].kind != Kident)
+		return nm == "scrollbar-gutter" && len v == 2 && v[0].kind == Kident && v[1].kind == Kident &&
+			lower(v[0].s) == "stable" && lower(v[1].s) == "both-edges";
+	for(; words != nil; words = tl words)
+		if(lower(v[0].s) == hd words)
+			return 1;
+	return 0;
+}
+
 supportsdecl(v: array of ref Tok): int
 {
 	if(len v < 2 || v[0].kind != Kident || v[1].kind != Kcolon)
@@ -5875,6 +6260,8 @@ supportsdecl(v: array of ref Tok): int
 		return 0;
 	if(anyvar(val))
 		return css->validvars(val);	# a var() anywhere in it makes any value valid at parse time, unless it is malformed itself (Variables 1; variable-supports-09, -13)
+	if(idle(nm, val))
+		return 1;
 	s := St.new();
 	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
 	lh := longhands(nm, val);
@@ -6423,7 +6810,7 @@ St.new(): ref St
 		0, nil, nil, 0, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
-		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil);
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil, nil, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -6526,6 +6913,8 @@ inherit(p: ref St): ref St
 	s.quotes = p.quotes;
 	s.cursor = p.cursor;
 	s.pointer = p.pointer;
+	if(p.usersel != 3)
+		s.usersel = p.usersel;	# (what auto is: Basic UI 4 6.1)
 	s.collapse = p.collapse;
 	s.spacingx = p.spacingx;
 	s.spacingy = p.spacingy;
@@ -7240,7 +7629,7 @@ othernums(a, b: ref St): int
 		a.aligncontent != b.aligncontent || a.justifyitems != b.justifyitems || a.justifyself != b.justifyself || a.order != b.order || a.autoflow != b.autoflow ||
 		a.gridarea != b.gridarea || a.tablefixed != b.tablefixed || a.collapse != b.collapse || a.spacingx != b.spacingx || a.spacingy != b.spacingy ||
 		a.captionbottom != b.captionbottom || a.hideempty != b.hideempty || a.colcount != b.colcount || a.colspan != b.colspan || a.ruleover != b.ruleover ||
-		a.objectfit != b.objectfit || a.cursor != b.cursor || a.pointer != b.pointer || a.appearance != b.appearance || a.accent != b.accent ||
+		a.objectfit != b.objectfit || a.cursor != b.cursor || a.pointer != b.pointer || a.usersel != b.usersel || a.appearance != b.appearance || a.accent != b.accent ||
 		a.caret != b.caret || a.nokern != b.nokern || a.unicodebidi != b.unicodebidi || a.safe != b.safe || a.wasinline != b.wasinline ||
 		a.lanesdir != b.lanesdir || a.lanespack != b.lanespack || a.subcols != b.subcols || a.subrows != b.subrows || a.contain != b.contain ||
 		a.aspectauto != b.aspectauto || a.lbmode != b.lbmode || a.wst != b.wst || a.margintrim != b.margintrim || a.hyphens != b.hyphens ||
@@ -7940,6 +8329,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		matched = hd extra :: matched;
 	vislink := islink(d.nodes[n]) && selflink(d, n);
 	key: string;
+	asks0 := tlasks;
 	if(!vislink)
 		key = sharekey(d, n, parent, matched);
 	slot := 0;
@@ -8006,7 +8396,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	smd := sortmd(mds, nmd);
 	st := cascade(smd, parent, ctx);
 	xanim := d.attr(n, "\u0000animation");
-	if((idx.keyframes != nil || animtrees != nil || xanim != nil) && (am := animdecls(smd, st, idx, xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"))) != nil) {
+	if((idx.keyframes != nil || animtrees != nil || xanim != nil) && (am := animdecls(smd, st, idx, d, n, "", xanim, d.attr(n, "\u0000keyframes"), d.attr(n, "\u0000animnow"), d.attr(n, "\u0000animat"), d.attr(n, "\u0000animline"))) != nil) {
 		# animations: their values above every normal declaration
 		# and below the important ones (Cascade 5 �6.1)
 		ctxs := 0;
@@ -8022,6 +8412,10 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		st = cascade(sortmd(mds, nmd), parent, ctx);
 		st.ctx |= ctxs;
 		nativeback(st, ua, d, n);
+	}
+	if(animcurrent) {
+		st.ctx |= animcurrent;
+		animcurrent = 0;
 	}
 	if(animgiven && (tr := transdecls(smd, st, d, n, d.attr(n, "\u0000animat"))) != nil) {
 		for(; tr != nil; tr = tl tr) {
@@ -8297,7 +8691,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		}
 	}
 	(attrdoc, attrnode) = (oad, oan);
-	if(key != nil && !cqused)	# (a container's length is that container's: container-units-sharing-via-rule-node)
+	if(key != nil && !cqused && tlasks == asks0)	# (a container's length is that container's: container-units-sharing-via-rule-node)
 		share[slot] = (key, ref Shared(st, c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n], c.dcontent[n], c.dbefore[n], c.dafter[n], c.sbutton[n], c.dfline[n], c.dfletter[n], c.colmarker[n])) :: share[slot];
 	return st;
 }
@@ -8691,7 +9085,7 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 		if(psdoc.nodes[psnode].attrs != nil)
 			xanim = psdoc.attr(psnode, xa);
 		if((pseidx.keyframes != nil || xanim != nil) &&
-		   (am := animdecls(smd, st, pseidx, xanim, psdoc.attr(psnode, "\u0000keyframes::" + name), psdoc.attr(psnode, "\u0000animnow"), nil)) != nil) {
+		   (am := animdecls(smd, st, pseidx, psdoc, psnode, "::" + name, xanim, psdoc.attr(psnode, "\u0000keyframes::" + name), psdoc.attr(psnode, "\u0000animnow"), nil, psdoc.attr(psnode, "\u0000animline::" + name))) != nil) {
 			for(; am != nil; am = tl am) {
 				mds = hd am :: mds;
 				n++;
@@ -8699,6 +9093,8 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 			st = cascade(sortmd(mds, n), parent, ctx);
 		}
 	}
+	st.ctx |= animcurrent;
+	animcurrent = 0;
 	cqself = 0;
 	if(name == "marker" || name == "before::marker" || name == "after::marker")
 		st.ancname = nil;	# not a property of its (anchor-position-multicol-011)
@@ -14254,6 +14650,15 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 						r = ("column-width", x[m:m+1]) :: r;
 				return fill(sub, r);
 			}
+		# a width and a count at most, once each
+		(nn, nw) := (0, 0);
+		for(k = 0; k < len x; k++)
+			if(x[k].kind == Knumber && x[k].n != 0.0)
+				nn++;
+			else if(x[k].kind != Kident || lower(x[k].s) != "auto")
+				nw++;
+		if(len x > 2 || nn > 1 || nw > 1)
+			return nil;	# (multicol-columns-invalid-002)
 		return fill(sub, r);
 	"grid-row" or "grid-column" =>
 		for(k := 0; k < len x; k++)
@@ -14312,6 +14717,34 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		return nil;	# only the CSS-wide keywords, handled above
 	"border-image" =>
 		return borderimage(x);
+	"scroll-timeline" or "view-timeline" =>
+		# <name> <axis>? (<inset>, for a view timeline), and more of them
+		nl, al, il: list of ref Tok;
+		comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+		for(cl := commas(v); cl != nil; cl = tl cl) {
+			it := nows(hd cl);
+			if(len it == 0)
+				return nil;
+			if(nl != nil)
+				(nl, al, il) = (comma :: nl, comma :: al, comma :: il);
+			nl = it[0] :: nl;
+			(axis, ins) := (0, 0);
+			for(k := 1; k < len it; k++)
+				if(it[k].kind == Kident && tlaxis(lower(it[k].s)) >= 0 && axis++ == 0)
+					al = it[k] :: al;
+				else if(nm == "scroll-timeline" || ins++ >= 2)
+					return nil;
+				else
+					il = it[k] :: il;
+			if(!axis)
+				al = ref Tok(Kident, "block", 0.0, 0, nil) :: al;
+			if(!ins)
+				il = ref Tok(Kident, "auto", 0.0, 0, nil) :: il;
+		}
+		r := (nm + "-name", listed(nl)) :: (nm + "-axis", listed(al)) :: nil;
+		if(nm == "view-timeline")
+			r = ("view-timeline-inset", listed(il)) :: r;
+		return r;
 	"container" =>
 		# <name>... [/ <type>]
 		parts := slashes(x);
@@ -14703,6 +15136,7 @@ alias(nm: string): string
 		return nm[len "-webkit-":];
 	"-webkit-flex" => return "flex";
 	"-webkit-box-shadow" => return "box-shadow";
+	"-webkit-user-select" or "-moz-user-select" => return "user-select";
 	"-webkit-box-decoration-break" => return "box-decoration-break";
 	"-webkit-border-radius" => return "border-radius";
 	"-webkit-transform" => return "transform";
@@ -14862,6 +15296,8 @@ shorthand(nm: string): list of string
 	"border-image" => return list of {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"};
 	"mask" => return list of {"mask-image", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip", "mask-mode", "mask-composite"};
 	"container" => return list of {"container-name", "container-type"};
+	"scroll-timeline" => return list of {"scroll-timeline-name", "scroll-timeline-axis"};
+	"view-timeline" => return list of {"view-timeline-name", "view-timeline-axis", "view-timeline-inset"};
 	"scroll-margin" => return list of {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"};
 	"scroll-padding" => return list of {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"};
 	"scroll-margin-block" => return list of {"scroll-margin-block-start", "scroll-margin-block-end"};
@@ -14910,6 +15346,21 @@ hasreplaced(d: ref Doc, n: int): int
 		return 1;
 	}
 	return 0;
+}
+
+# a copy of the timelines st names, to change; and st given them
+tldefof(st: ref St): ref Tldef
+{
+	if(st.tline != nil)
+		return ref *st.tline;
+	return ref Tldef(nil, nil, nil, nil, nil, nil);
+}
+
+settldef(st: ref St, t: ref Tldef)
+{
+	if(t.sname == nil && t.saxis == nil && t.vname == nil && t.vaxis == nil && t.vinset == nil && t.scope == nil)
+		t = nil;
+	st.tline = t;
 }
 
 tunder0(): ref Tunder
@@ -17052,6 +17503,83 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 		st.cqtype = t;
 		st.cqkinds = bits & 6;
+	"scroll-timeline-name" or "view-timeline-name" or "timeline-scope" =>
+		nl: list of string;
+		for(cl := commas(v); cl != nil; cl = tl cl) {
+			x := nows(hd cl);
+			if(len x != 1 || x[0].kind != Kident)
+				return 0;
+			s := x[0].s;
+			if(!prefix(s, "--") && (s = lower(s)) != "none" && (nm != "timeline-scope" || s != "all"))
+				return 0;
+			nl = s :: nl;
+		}
+		if(nl == nil || nm == "timeline-scope" && tl nl != nil && (strmember("none", nl) || strmember("all", nl)))
+			return 0;
+		o: list of string;
+		for(; nl != nil; nl = tl nl)
+			o = hd nl :: o;
+		t := tldefof(st);
+		case nm {
+		"scroll-timeline-name" =>	t.sname = o;
+		"view-timeline-name" =>	t.vname = o;
+		* =>	t.scope = o;
+		}
+		settldef(st, t);
+	"scroll-timeline-axis" or "view-timeline-axis" =>
+		al: list of int;
+		for(cl := commas(v); cl != nil; cl = tl cl) {
+			x := nows(hd cl);
+			if(len x != 1 || x[0].kind != Kident || (ax := tlaxis(lower(x[0].s))) < 0)
+				return 0;
+			al = ax :: al;
+		}
+		if(al == nil)
+			return 0;
+		o: list of int;
+		for(; al != nil; al = tl al)
+			o = hd al :: o;
+		t := tldefof(st);
+		if(nm == "scroll-timeline-axis")
+			t.saxis = o;
+		else
+			t.vaxis = o;
+		settldef(st, t);
+	"view-timeline-inset" =>
+		il: list of (Len, Len);
+		for(cl := commas(v); cl != nil; cl = tl cl) {
+			(ok, in) := tlinset(nows(hd cl), ctx);
+			if(!ok)
+				return 0;
+			il = in :: il;
+		}
+		o: list of (Len, Len);
+		for(; il != nil; il = tl il)
+			o = hd il :: o;
+		t := tldefof(st);
+		t.vinset = o;
+		settldef(st, t);
+	"animation-timeline" =>
+		# (read from the declarations, by animations: known here for
+		# @supports, which pages ask before they use it)
+		for(cl := commas(v); cl != nil; cl = tl cl) {
+			x := nows(hd cl);
+			if(len x == 1 && x[0].kind == Kident && ((s := lower(x[0].s)) == "auto" || s == "none"))
+				continue;
+			if((k := tlparse(hd cl, ctx)) == nil || k.from == TLnode || k.el != 0)
+				return 0;
+		}
+	"animation-range" or "animation-range-start" or "animation-range-end" =>
+		for(cl := commas(v); cl != nil; cl = tl cl)
+			if(nm == "animation-range") {
+				if(!tlranges(hd cl, ctx).t0)
+					return 0;
+			} else {
+				x := nows(hd cl);
+				(ok, nil, i) := tlrange(x, 0, 0.0, ctx);
+				if(!ok || i != len x)
+					return 0;
+			}
 	"container-name" =>
 		st.cqnames = nil;
 		if(id != "none") {
@@ -18930,6 +19458,18 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		}
 	"pointer-events" =>
 		st.pointer = id != "none";
+	"user-select" =>
+		case id {
+		"auto" =>
+			st.usersel = 0;
+			if(parent != nil && parent.usersel != 3)
+				st.usersel = parent.usersel;
+		"text" =>	st.usersel = 1;
+		"none" =>	st.usersel = 2;
+		"contain" =>	st.usersel = 3;
+		"all" =>	st.usersel = 4;
+		* =>	return 0;
+		}
 	"appearance" =>
 		st.appearance = id != "none";
 		if(id == "menulist-button")
@@ -19075,6 +19615,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.tryf = nil;
 		for(; r != nil; r = tl r)
 			st.tryf = hd r :: st.tryf;
+	"overflow-anchor" =>
+		case id {
+		"none" => st.noanchor = 1;
+		"auto" => st.noanchor = 0;
+		* => return 0;
+		}
 	"scroll-target-group" =>
 		case id {
 		"none" => st.stgroup = 0;
@@ -20127,6 +20673,30 @@ copyprop(d, s: ref St, nm: string)
 	"shape-image-threshold" => d.shapethresh = s.shapethresh;
 	"container-type" => (d.cqtype, d.cqkinds) = (s.cqtype, s.cqkinds);
 	"container-name" => d.cqnames = s.cqnames;
+	"scroll-timeline-name" =>
+		t := tldefof(d);
+		t.sname = tldefof(s).sname;
+		settldef(d, t);
+	"scroll-timeline-axis" =>
+		t := tldefof(d);
+		t.saxis = tldefof(s).saxis;
+		settldef(d, t);
+	"view-timeline-name" =>
+		t := tldefof(d);
+		t.vname = tldefof(s).vname;
+		settldef(d, t);
+	"view-timeline-axis" =>
+		t := tldefof(d);
+		t.vaxis = tldefof(s).vaxis;
+		settldef(d, t);
+	"view-timeline-inset" =>
+		t := tldefof(d);
+		t.vinset = tldefof(s).vinset;
+		settldef(d, t);
+	"timeline-scope" =>
+		t := tldefof(d);
+		t.scope = tldefof(s).scope;
+		settldef(d, t);
 	"will-change" => d.ctx = d.ctx & ~(SCwillchange|SCroot|SCcb|SCfcb|SCabs|SCzindex) | s.ctx & (SCwillchange|SCroot|SCcb|SCfcb|SCabs|SCzindex);
 	"transform" =>
 		d.tfown = s.tfown;
@@ -20347,8 +20917,10 @@ copyprop(d, s: ref St, nm: string)
 		d.objy = s.objy;
 	"cursor" => d.cursor = s.cursor;
 	"pointer-events" => d.pointer = s.pointer;
+	"user-select" => d.usersel = s.usersel;
 	"appearance" => d.appearance = s.appearance;
 	"scroll-marker-group" => d.smgroup = s.smgroup;
+	"overflow-anchor" => d.noanchor = s.noanchor;
 	"scroll-target-group" => d.stgroup = s.stgroup;
 	"anchor-name" => d.ancname = s.ancname;
 	"anchor-scope" => d.ancscope = s.ancscope;

@@ -26,6 +26,7 @@ include "web/fonts.m";
 include "web/layout.m";
 	layout: Layout;
 	Box, Line, Frag: import layout;
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
@@ -182,9 +183,14 @@ progstatus(pid: int): int
 event(s: ref Session, e: string)
 {
 	lock(s);
-	l := s.listeners;
+	tellall(s, e);
 	unlock(s);
-	for(; l != nil; l = tl l)
+}
+
+# with the lock held
+tellall(s: ref Session, e: string)
+{
+	for(l := s.listeners; l != nil; l = tl l)
 		alt {
 		hd l <-= e =>
 			;
@@ -736,7 +742,7 @@ picsome(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 			pic.final = final;
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
 		}
 		pics = pic :: pics;
 	}
@@ -836,7 +842,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 					u, t1-t0, sys->millisec()-t1, len data, ctype);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
 		}
 		res <-= pic;
 	* =>
@@ -2695,11 +2701,13 @@ Session.scrollto(s: self ref Session, x, y: int)
 {
 	if(y < 0)
 		y = 0;
-	if(x < 0)
-		x = 0;
+	if(x < 0 && x < (lx := s.pageleft()))
+		x = lx;
 	lock(s);
 	s.scroll = y;
 	s.scrollx = x;
+	if(s.pg != nil)
+		(s.pg.wx, s.pg.wy) = (x, y);
 	restyled := viewat(s.pg, x, y);
 	unlock(s);
 	if(restyled)
@@ -2720,6 +2728,8 @@ Session.viewing(s: self ref Session, x, y: int)
 {
 	s.at = Point(x, y);	# (not under the lock, which a busy page may hold: the window's to scroll)
 	lazynear(s, y);
+	if(s.pg != nil)
+		(s.pg.wx, s.pg.wy) = (x, y);
 	if(s.scroll != y || s.scrollx != x) {
 		s.scrollx = x;
 		s.scroll = y;	# what its scripts see: window.scrollY, where things are in the view
@@ -2797,6 +2807,8 @@ update(s: ref Session, pg: ref Pg)
 	"*" =>
 		fault(s, "laying out", e);
 	}
+	if(pg == s.pg)
+		holdview(s);
 }
 
 # ---- pointing ----
@@ -2935,8 +2947,11 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 		lock(s);
 	# laid out as the page's scripts left the document: here, as a
 	# browser does it for a frame, not after each task that changed it
+	was := s.scroll;
 	if(r != nil && r.pg == s.pg)
 		laidout(r);
+	holdview(s);
+	scroll.y += s.scroll - was;	# (the window is told: drawn there already)
 	if(s.pg != nil) {
 		{
 			s.pg.paint(dst, scroll);
@@ -2947,6 +2962,79 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 	}
 	unlock(s);
 	return 1;
+}
+
+Session.advance(s: self ref Session, view: Rect): (Rect, int)
+{
+	none := Rect((0, 0), (0, 0));
+	if(s.pg == nil || !s.pg.moves() && (s.pg.asks == nil || s.pg.vx == view.min.x && s.pg.vy == view.min.y))
+		return (none, -1);
+	if(!trylock(s, 100))
+		return (none, 100);	# (a page's script is at work: when it is done)
+	r := none;
+	wait := -1;
+	{
+		(r, wait) = advance1(s, view);
+	} exception e {
+	"*" =>
+		fault(s, "moving pictures in", e);
+	}
+	unlock(s);
+	return (r, wait);
+}
+
+advance1(s: ref Session, view: Rect): (Rect, int)
+{
+	none := Rect((0, 0), (0, 0));
+	p := s.pg;
+	if(p == nil)
+		return (none, -1);
+	if(p.asks != nil && (p.vx != view.min.x || p.vy != view.min.y)) {
+		viewat(p, view.min.x, view.min.y);
+		return (view, 0);
+	}
+	on: list of int;
+	at: list of (int, Rect);
+	for(l := p.moving(); l != nil; l = tl l) {
+		if(hd l == 0) {
+			on = 0 :: on;
+			continue;
+		}
+		r := none;
+		for(bl := layout->boxes(p.root, hd l); bl != nil; bl = tl bl) {
+			q := Rect((absx(hd bl), absy(hd bl)), (absx(hd bl) + (hd bl).w, absy(hd bl) + (hd bl).h));
+			(tfd, u) := layout->seenrect(hd bl);
+			if(tfd)
+				q = u;
+			if(r.dx() <= 0)
+				r = q;
+			else
+				r = r.combine(q);
+		}
+		if(r.Xrect(view)) {
+			on = hd l :: on;
+			at = (hd l, r) :: at;
+		}
+	}
+	if(on == nil)
+		return (none, -1);
+	(moved, wait) := p.animate(on, sys->millisec());
+	d := none;
+	for(; moved != nil; moved = tl moved) {
+		if(hd moved == 0)
+			return (view, wait);
+		for(m := at; m != nil; m = tl m)
+			if((hd m).t0 == hd moved) {
+				(r, nil) := (hd m).t1.clip(view);
+				if(d.dx() <= 0)
+					d = r;
+				else
+					d = d.combine(r);
+			}
+	}
+	if(d.dx() > 0 && p.pinned())
+		d = view;	# (what stays in the window is painted for all of it)
+	return (d, wait);
 }
 
 # the page laid out as its document now is, if its scripts changed it
@@ -3340,6 +3428,18 @@ Session.pagewidth(s: self ref Session): int
 	if(!may || w <= s.width + 1)	# (a pixel: rounding's)
 		return s.width;
 	return w;
+}
+
+Session.pageleft(s: self ref Session): int
+{
+	freshen(s);
+	if(s.pg == nil)
+		return 0;
+	(nil, may) := s.pg.pagewidth();
+	x := s.pg.pageleft();
+	if(!may || x >= -1)
+		return 0;
+	return x;
 }
 
 Session.pinned(s: self ref Session): int
@@ -4681,6 +4781,26 @@ doctitle(d: ref Doc): string
 }
 
 # the page laid out again if its document has changed (the lock held)
+# the page as laid out again holds what was in view where it was, if it
+# is scrolled further by pg.shift
+holdview(s: ref Session)
+{
+	pg := s.pg;
+	if(pg == nil || pg.shift == 0)
+		return;
+	y := s.scroll + pg.shift;
+	pg.shift = 0;
+	if(y > (m := pg.pageheight() - s.height))
+		y = m;
+	if(y < 0)
+		y = 0;
+	if(y == s.scroll)
+		return;
+	s.scroll = pg.wy = y;
+	tellall(s, scrollevent(s.scrollx, y));
+	tellscroll(s);
+}
+
 laidout(r: ref Realm)
 {
 	d := r.pg.doc;
@@ -4694,6 +4814,8 @@ laidout(r: ref Realm)
 	}
 	r.laidout = d.gen;
 	r.styled = d.gen;
+	if(r.s != nil && r.pg == r.s.pg)
+		holdview(r.s);
 	if(r.imaging) {
 		# images the page's scripts put in after its own were sent
 		# for (JSTOR's logo, in a header its script makes)
@@ -5230,6 +5352,21 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 			styled(q.from);	# (it may be an element of the page's)
 		(t, defs) := page->canvasfilter(mine, node, q.s);
 		return (1, nil, array[] of {t, defs}, nil);
+	"element" =>	# canvas, a drawable element in it, and what of it: x, y, w, h (or nothing: its border box)
+		if(len a < 2 || a[1] <= 0.0 || a[1] >= real mine.doc.n)
+			break;
+		laidout(q.from);
+		(img, m) := page->drawnelement(mine, node, int a[1], a[2:]);
+		if(img == nil || (e := can->new(img.r.dx(), img.r.dy(), 0)) == nil)
+			break;
+		can->put(e, img);
+		# what it shows may be another origin's, or say what the person
+		# has visited or selected: drawn, and never read back
+		e.taint = 1;
+		v := array[3 + len m] of real;
+		v[0:] = array[] of {real e.id, real img.r.dx(), real img.r.dy()};
+		v[3:] = m;
+		return (1, v, nil, nil);
 	"colour" =>	# node; s: a colour
 		(ok, c) := page->canvascolour(mine, node, q.s);
 		if(ok)
@@ -5415,12 +5552,25 @@ hcomputed(id, n: int, prop: string): string
 	d := r.pg.doc;
 	if(n <= 0 || n >= d.n)
 		return "";
+	if(prefix(prop, "\u0000supports ")) {	# (dom.js's CSS.supports)
+		if(style->holds(prop[len "\u0000supports ":]))
+			return "1";
+		return "";
+	}
 	if(prop == "\u0000follows") {	# (dom.js's scrollinto)
 		laidout(r);
 		return string layout->pagefollows(n);
 	}
 	if(prop == "\u0000seen")	# (dom.js's seenbox)
 		return hseen(id, n);
+	if(r.pg.asks != nil)
+		laidout(r);	# (what a scroll timeline drives, by where things are)
+	if(prop == "\u0000along") {	# how far along its scroll timeline (dom.js's scrollfinish)
+		for(tl0 := r.pg.times; tl0 != nil; tl0 = tl tl0)
+			if((hd tl0).n == n)
+				return string (hd tl0).p;
+		return "";
+	}
 	st: ref Style->St;
 	ps := 0;
 	if(prefix(prop, "::")) {	# a pseudo-element's: its name, a blank, the property
@@ -5553,10 +5703,19 @@ haslayout(prop: string): int
 borderbox(r: ref Realm, n: int): (int, int)
 {
 	laidout(r);
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+	for(l := boxesof(r, n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l))
 			return ((hd l).w, (hd l).h);
 	return (0, 0);
+}
+
+# n's boxes in the page, or in the canvas that draws it
+boxesof(r: ref Realm, n: int): list of ref Box
+{
+	l := layout->boxes(r.pg.root, n);
+	if(l == nil && (root := page->drawnroot(r.pg, n)) != nil)
+		l = layout->boxes(root, n);
+	return l;
 }
 
 # whether a length is one without layout
@@ -5626,7 +5785,7 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string): string
 	}
 	laidout(r);
 	b: ref Box;
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+	for(l := boxesof(r, n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l)) {
 			b = hd l;
 			break;
@@ -5837,6 +5996,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 			pw = r.s.width;
 		if(ph < r.s.height)
 			ph = r.s.height;
+		pw -= r.pg.pageleft();
 		return (cssn(r.s.scrollx), cssn(r.s.scroll), cssn(r.s.width), cssn(r.s.height), cssn(pw), cssn(ph));
 	}
 	b: ref Layout->Box;
@@ -5888,7 +6048,7 @@ viewat(pg: ref Pg, x, y: int): int
 		return 0;
 	(pg.vx, pg.vy) = (x, y);
 	keeppin(pg, 0, 0);
-	if(pg.state == nil)
+	if(pg.state == nil && pg.asks == nil)
 		return 0;
 	pg.scrolled();
 	return 1;
@@ -6090,13 +6250,14 @@ hscroll(id, x, y: int)
 	(w, nil) := r.pg.pagewidth();
 	if(px > w - r.s.width)
 		px = w - r.s.width;
-	if(px < 0)
-		px = 0;
+	if(px < 0 && px < (lx := r.pg.pageleft()))
+		px = lx;
 	(px, py) = layout->snapview(r.pg.root, px, py, r.s.width, r.s.height);
 	if(py == r.s.scroll && px == r.s.scrollx)
 		return;
 	r.s.scroll = py;
 	r.s.scrollx = px;
+	(r.pg.wx, r.pg.wy) = (px, py);
 	viewat(r.pg, px, py);
 	alt {
 	r.reqs <-= ref Req.Scroll(px, py) =>

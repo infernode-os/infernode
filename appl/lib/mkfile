@@ -82,6 +82,7 @@ TARG=\
 	imageremap.dis\
 	icon.dis\
 	icc.dis\
+	animimage.dis\
 	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
@@ -277,6 +278,7 @@ SYSMODULES=\
 	imap.m\
 	icon.m\
 	icc.m\
+	animimage.m\
 	touchgest.m\
 	imagefile.m\
 	imgload.m\

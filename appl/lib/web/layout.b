@@ -845,6 +845,127 @@ foreignlay(root: ref Box, w, h: int)
 	(scrolledl, scrollset, snaps, colgs, gridrecs) = (oscr, oset, osnaps, ocolgs, ogrid);
 }
 
+# A canvas's children laid out as a page of its content box's size, w by
+# h, for a script to draw (HTML in canvas, WICG): it is an ordinary block
+# here, and each drawable element holds what is positioned in it.
+drawncanvas := 0;	# the canvas being built so
+drawing := 0;	# the element being painted alone
+
+drawnbuild(d: ref Doc, c: ref Computed, canvas, w, h: int): ref Box
+{
+	if(c.st[canvas] == nil)
+		return nil;
+	was: list of (int, ref St);
+	for(n := canvas; (n = nodeafter(d, canvas, n)) != 0;)
+		if(d.nodes[n].kind == Dom->Element && c.st[n] != nil && d.hasattr(n, "drawable")) {
+			was = (n, c.st[n]) :: was;
+			st := ref *c.st[n];
+			st.ctx |= Style->SCcb|Style->SCfcb|Style->SCisolate;
+			st.contain |= Style->CTlayout;
+			st.blend = 0;	# (drawElementImage's, with what is on the canvas)
+			c.st[n] = st;
+		}
+	ost := c.st[canvas];
+	st := ref *ost;
+	st.overflowx = st.overflowy = Style->Ovisible;
+	st.aspect = 0.0;
+	st.borderbox = 0;
+	st.toplayer = 0;	# (one that is full screen)
+	st.ctx |= Style->SCcb;
+	st.visibility = Style->Vvisible;
+	c.st[canvas] = st;
+	drawncanvas = canvas;
+	root := foreignbuild(d, c, canvas, w, h);
+	drawncanvas = 0;
+	c.st[canvas] = ost;
+	for(; was != nil; was = tl was)
+		c.st[(hd was).t0] = (hd was).t1;
+	return root;
+}
+
+canvasdim(d: ref Doc, n: int, a: string, dflt: int): int
+{
+	return dimattr(d.attr(n, a), dflt);
+}
+
+# where it is on its page
+cornerof(b: ref Box): Point
+{
+	p := Point(0, 0);
+	for(; b != nil; b = b.parent)
+		p = p.add((b.x, b.y));
+	return p;
+}
+
+inlinespans(b: ref Box): list of Rect
+{
+	for(c := b.parent; c != nil && c.lines == nil; c = c.parent)
+		;
+	if(c == nil)
+		return nil;
+	o := cornerof(c);
+	r: list of Rect;
+	for(i := 0; i < len c.lines; i++)
+		for(k := 0; k < len c.lines[i].frags; k++) {
+			f := c.lines[i].frags[k];
+			if(f.kind == Fspan && f.box == b)
+				r = Rect((f.x, f.y), (f.x + f.w, f.y + f.h)).addpt(o) :: r;
+		}
+	return r;
+}
+
+# the node after n in top's tree, in its order; 0 after the last
+nodeafter(d: ref Doc, top, n: int): int
+{
+	if(d.nodes[n].first != 0)
+		return d.nodes[n].first;
+	while(n != top) {
+		if(d.nodes[n].next != 0)
+			return d.nodes[n].next;
+		n = d.nodes[n].parent;
+	}
+	return 0;
+}
+
+drawnof(b: ref Box, n: int): ref Box
+{
+	if(b.node == n && b.kind != Ktext && b.pse == 0)
+		return b;
+	for(i := 0; i < len b.kids; i++)
+		if((k := drawnof(b.kids[i], n)) != nil)
+			return k;
+	if(b.orth != nil)
+		return drawnof(b.orth, n);
+	return nil;
+}
+
+drawnbox(root: ref Box, n: int): (int, Rect)
+{
+	setdoc(root);
+	b := drawnof(root, n);
+	if(b == nil)
+		return (0, Rect((0, 0), (0, 0)));
+	if(b.kind == Kinline && (l := inlinespans(b)) != nil) {
+		u := hd l;
+		for(l = tl l; l != nil; l = tl l)
+			u = u.combine(hd l);
+		return (1, u);
+	}
+	(x, y) := cornerof(b);
+	return (1, Rect((x, y), (x + b.w, y + b.h)));
+}
+
+drawnpaint(root: ref Box, n: int, r: Rect): ref Image
+{
+	(ok, at) := drawnbox(root, n);
+	if(!ok)
+		return nil;
+	drawing = n;
+	img := foreignpaint(root, r.addpt(at.min));
+	drawing = 0;
+	return img;
+}
+
 # it painted, with what of it is in r, its corner at 0 0, on nothing
 foreignpaint(root: ref Box, r: Rect): ref Image
 {
@@ -852,7 +973,8 @@ foreignpaint(root: ref Box, r: Rect): ref Image
 	if(m == nil)
 		return nil;
 	oselimgs := selimgs;
-	selimgs = nil;
+	if(!drawing)
+		selimgs = nil;
 	foreignground = 1;
 	{
 		paint(root, m, (0, 0), r);
@@ -1098,9 +1220,15 @@ pickerbox(b: ref B, n: int, st: ref St): ref Box
 skipped(b: ref B, n: int): int
 {
 	for(p := parentof(b, n); p > 0; p = parentof(b, p))
-		if((st := b.c.st[p]) != nil && (st.cvis == 2 || p != b.d.root() && (st.display == Style->Dtablecolumn || replacedby(b, p, st))))
+		if((st := b.c.st[p]) != nil && (st.cvis == 2 || p != b.d.root() && (st.display == Style->Dtablecolumn || replacedby(b, p, st) && !drawables(b.d, p))))
 			return 1;	# (nor in what makes no boxes of its contents: modal-dialog-in-table-column, -in-object)
 	return 0;
+}
+
+# whether p is a canvas whose contents are there to be drawn
+drawables(d: ref Doc, p: int): int
+{
+	return d.nodes[p].tag == Dom->Tcanvas && lower(d.attr(p, "content")) == "drawable";
 }
 
 # whether element p shows something in its contents' place
@@ -4586,6 +4714,8 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	}
 	b.counters = ctrleave(b.counters, pid);
 	kids = rev(kids);
+	if(kids == nil && v != nil && kind == Kgrid)
+		kids = newbox(Kblock, 0, 0, style->anon(st, Style->Dblock)) :: nil;	# (text of nothing is an item all the same, as Chromium has it)
 	if(st.tcombine && (st.wmode == Style->WMvrl || st.wmode == Style->WMvlr))
 		kids = combine(kids, st);
 	g.kids = fixkids(g, kids);	# a table's text goes in an anonymous row and cell, as an element's would
@@ -5024,7 +5154,7 @@ langquotes(d: ref Doc, n: int): array of string
 	# the language around the quotation, not its own (Content 3 §2.4.1)
 	l := "";
 	for(p := d.nodes[n].parent; p != 0; p = d.nodes[p].parent) {
-		l = d.attr(p, "xml:lang");
+		l = style->xmllang(d, p);
 		if(l == nil)
 			l = d.attr(p, "lang");
 		if(l != nil)
@@ -5342,6 +5472,8 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r.ih = zdp(54, st);
 		return r;
 	Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe or Dom->Tframe =>
+		if(n == drawncanvas && n != 0)
+			return nil;
 		r := newbox(Kreplaced, inl, n, st);
 		r.iw = zdp(300, st);
 		r.ih = zdp(150, st);
@@ -7555,7 +7687,7 @@ snapview(root: ref Box, x, y, w, h: int): (int, int)
 		return (x, y);
 	setdoc(root);
 	(pw, nil) := width(root);
-	return snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), 0, max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0);
+	return snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), leftof(root), max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0);
 }
 
 # the offsets a scroller goes between: with mandatory snapping, its
@@ -26032,7 +26164,7 @@ langof1(n: int): string
 			return nil;
 		return l;
 	}
-	l = curdoc.attr(n, "xml:lang");	# (before lang, as style's elang)
+	l = style->xmllang(curdoc, n);	# (before lang, as style's elang)
 	if(l == nil)
 		l = curdoc.attr(n, "lang");
 	if(l != nil)
@@ -32978,7 +33110,7 @@ lastbaseline(b: ref Box): (int, int)
 		# an inline-block's from a scroll container in it is that
 		# container's bottom margin edge, whatever lines it has
 		# (baseline-block-with-overflow-001)
-		if(ibase && k.kind == Kblock && k.st.overflowy != Style->Ovisible)
+		if(ibase && k.kind == Kblock && k.st.overflowy != Style->Ovisible && k.st.overflowy != Style->Oclip)
 			return (1, k.y + k.h + k.mb);
 		(ok, by) := lastbaseline(k);
 		if(ok)
@@ -33236,6 +33368,37 @@ height(root: ref Box): int
 }
 
 # how far it reaches to the right, and whether the user scrolls there
+# whether the page overflows, and is scrolled, to the left of where it
+# starts: in a right-to-left one, and one whose lines go down and blocks
+# left (CSSOM View 4, the scrolling area)
+leftward(root: ref Box): int
+{
+	st := root.st;
+	if(root.orth != nil)
+		st = root.orth.st;
+	if(vert(st.wmode))
+		return !lrmode(st.wmode);
+	return st.dirrtl;
+}
+
+lroot: ref Box;	# left's last
+lgen, lval: int;
+
+leftof(root: ref Box): int
+{
+	if(root == nil || root.st == nil || !leftward(root) || root.st.overflowx == Style->Oclip)
+		return 0;
+	if(root == lroot && laygen == lgen)
+		return lval;
+	setdoc(root);
+	x := min(0, root.x - max(0, root.ml));
+	(ex, nil) := overflowmin(root, 0, 0);
+	if(ex < x)
+		x = ex;
+	(lroot, lgen, lval) = (root, laygen, x);
+	return x;
+}
+
 width(root: ref Box): (int, int)
 {
 	st := root.st;
@@ -33247,6 +33410,8 @@ width(root: ref Box): (int, int)
 	(ex, nil) := descmax(root, root.x, root.y, 0, 0);
 	if(ex > w)
 		w = ex;
+	if(leftward(root) && w > layvw && layvw > 0)
+		w = layvw;	# (nothing past its start is scrolled to)
 	(wroot, wgen, wval) = (root, laygen, w);
 	return (w, may);
 }
@@ -33401,9 +33566,9 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 		dst.draw(clip, display.white, nil, (0, 0));
 	if(root.st.clip != nil)	# a rectangle clips the canvas's background too; a shape, in layer
 		dst.clipr = intersect(clip, ownclip(root, Rect((origin.x + root.x, origin.y + root.y), (origin.x + root.x + root.w, origin.y + root.y + root.h))));
-	if(visible(bg))
+	if(visible(bg) && !drawing)
 		dst.draw(clip, colorimg(bg), nil, (0, 0));
-	if(bgbox.st.bg != nil) {
+	if(bgbox.st.bg != nil && !drawing) {
 		# its images too, positioned as if on the root element whichever
 		# box they came from (Backgrounds 3 §2.11.2), shown over the canvas
 		bo := origin;
@@ -33445,12 +33610,20 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	ctxclip = noclip;
 	(fixedin1, clippers) = (nil, nil);
 	reanchor(scrolled.x, scrolled.y);
+	inlctxs = 0;
 	claimfixed(root, root);
 	stickscroll(scrolled.x, scrolled.y);
 	{
 		if(group != nil) {
 			paintctx(group, root, origin, clip, bgbox);
 			dst.draw(clip, group, nil, clip.min);
+		} else if(drawing) {
+			# it alone, wherever it is and whatever it is in does to it
+			b := drawnof(root, drawing);
+			if(b != nil && b.kind == Kinline)
+				drawninline(dst, b, origin, clip, bgbox);
+			else if(b != nil)
+				paintctx(dst, b, origin.add(cornerof(b)).sub((b.x, b.y)), clip, bgbox);
 		} else
 			paintctx(dst, root, origin, clip, bgbox);
 	} exception e {
@@ -33462,9 +33635,26 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 	if(selimgs != nil) {
 		# what is replaced and selected, tinted
 		for(l := selimgs; l != nil; l = tl l) {
-			(r, st, nil) := hd l;
-			(c, nil) := selcolours(st);
-			a := (c & 16rFF) / 2;	# half through it, its colour times that
+			(r, st, hk) := hd l;
+			nm := "selection";
+			if(hlnames != nil && hk < len hlnames)
+				nm = hlnames[hk];
+			(c, fg, nil) := hlcolours(st, nm);
+			if(fg == Style->Ccurrent) {
+				# the colour of the highlight under it (highlight-image-currentcolor)
+				fg = st.color;
+				for(u := selimgs; u != l; u = tl u)
+					if((hd u).t0.eq(r) && hlnames != nil && (hd u).t2 < len hlnames) {
+						(nil, ufg, nil) := hlcolours((hd u).t1, hlnames[(hd u).t2]);
+						if(ufg != Style->Ccurrent)
+							fg = ufg;
+					}
+			}
+			if(c == Style->Ccurrent)
+				c = fg;
+			a := c & 16rFF;
+			if(nm == "selection")
+				a /= 2;	# half through it, its colour times that
 			t := a;
 			for(i := 8; i < 32; i += 8)
 				t |= (((c >> i) & 16rFF) * a / 255) << i;
@@ -33484,6 +33674,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 # hero text is fixed with z-index 0 inside a clip-path, and the page's
 # frame scrolls up over it.  claimed holds those whose context is not
 # the root; rootorg is the root's border-box origin, theirs to paint at.
+inlctxs: int;	# an inline box that is not positioned makes one
 claimed: list of ref Box;
 rootorg: Point;
 
@@ -33533,6 +33724,16 @@ fixedin(k: ref Box, owners: list of (ref Box, ref Box, ref Box)): int
 	return 0;
 }
 
+# an inline box that makes a stacking context and is painted with the
+# lines it is in, as nothing about it needs a layer: what is positioned
+# in it is the context's round it (will-change-transform-inline)
+withlines(k: ref Box): int
+{
+	st := k.st;
+	return k.kind == Kinline && !ispositioned(k) &&
+		!(st.opacity < 1.0 || st.blend != 0 || st.filter != nil || st.behind != nil || st.ctx & Style->SCgroup || st.clip != nil || hasmask(st));
+}
+
 claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box))
 {
 	for(pl := b.pos; pl != nil; pl = tl pl)
@@ -33564,8 +33765,12 @@ claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box
 			for(cl := clippers; cl != nil; cl = tl cl)
 				fixedin1 = (k, hd cl) :: fixedin1;
 		c := ctx;
-		if(isctx(k))
-			c = k;
+		if(isctx(k)) {
+			if(k.kind == Kinline && !ispositioned(k) && inlctx(k.st))
+				inlctxs = 1;
+			if(!withlines(k))
+				c = k;
+		}
 		ocl := clippers;
 		if(k.st.cliprect != nil && isabs(k))
 			clippers = k :: clippers;
@@ -33653,7 +33858,10 @@ Lyr: adt {
 	cclip:	Rect;	# and what is clipped there but for the column's own ends
 	pt:	ref Lpart;	# that column, if anything is repeated in it
 	cut:	Rect;	# its piece, a stacking context's (paintcut)
+	fx:	real;	# paintfx, for an inline-block on its line
 };
+lyrfx: real;	# the next layer's
+
 
 Lpart: adt {
 	mc:	ref Mc;
@@ -33676,6 +33884,8 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	st := b.st;
 	if(st.opacity == 0.0)
 		return;
+	if(drawing && b.node != drawing && isdrawable(b))
+		return;	# (drawn by itself, if it is)
 	if((ownlayer(st) || absfade != nil && absfadeof(b) < 1.0) && b.kind != Ktext && b != translucent &&
 	   !(b != warped && scene != nil && ismapped(b))) {	# (a plane among others in space: its own layer is made as it is painted)
 		layer(dst, b, o, clip, canvasbg);
@@ -33796,6 +34006,45 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		intransform--;
 }
 
+isdrawable(b: ref Box): int
+{
+	return b.node > 0 && b.kind != Ktext && curdoc.hasattr(b.node, "drawable");
+}
+
+# an inline box to be drawn alone: the lines it is in, but for what is
+# not its own
+drawninline(dst: ref Image, b: ref Box, origin: Point, clip: Rect, canvasbg: ref Box)
+{
+	for(p := b.parent; p != nil && p.lines == nil; p = p.parent)
+		;
+	if(p == nil)
+		return;
+	drawnin = b;
+	{
+		flowinline(dst, p, origin.add(cornerof(p)), clip, canvasbg);
+		for(l := sortlayers(collectlayers(b, origin.add(cornerof(b)), noclip, nil)); l != nil; l = tl l)
+			paintlayer(dst, hd l, clip, canvasbg);
+	} exception {
+	"*" =>
+		;
+	}
+	drawnin = nil;
+}
+drawnin: ref Box;
+
+# whether a fragment of box b is not to be painted now: of a drawable
+# inline element while another is drawn, or outside the one drawn
+undrawn(b: ref Box): int
+{
+	for(; b != nil; b = b.parent) {
+		if(b == drawnin || b.node == drawing)
+			return 0;
+		if(b.kind == Kinline && isdrawable(b))
+			return 1;
+	}
+	return drawnin != nil;
+}
+
 # the rectangles b's clip-path and clip cut it and all in it to, its
 # border box at r
 ownclip(b: ref Box, r: Rect): Rect
@@ -33886,9 +34135,20 @@ paintlayer(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 
 paintlayer1(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 {
+	(opfx, obox) := (paintfx, pfxbox);
+	paintfx += ly.fx + ly.box.pfx;
+	pfxbox = ly.box;
+	paintlayer2(dst, ly, clip, canvasbg);
+	(paintfx, pfxbox) = (opfx, obox);
+}
+
+paintlayer2(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
+{
 	if(ly.lb == nil) {
 		(opc, opcc) := (paintcol, paintcolclip);
+		opb := paintband;
 		(paintcol, paintcolclip) = (-1, ly.cclip);
+		paintband = (1, 0);
 		if(ly.box.fcol == 0)
 			paintcol = ly.col;
 		ops := pieces;
@@ -33906,6 +34166,7 @@ paintlayer1(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 		}
 		pieces = ops;
 		(paintcol, paintcolclip) = (opc, opcc);
+		paintband = opb;
 		return;
 	}
 	# a positioned inline box: its fragments of its block's lines
@@ -34870,7 +35131,7 @@ emptycaptions(b: ref Box): int
 # a box that is a layer of its stacking context rather than flow content
 islayer(k: ref Box): int
 {
-	return (ispositioned(k) || k.st.translated || zitem(k) || ownlayer(k.st) || backed(k)) && k.kind != Ktext && k.kind != Kinline;	# (opacity and its kin: painted as if positioned, at z-index 0; t32-opacity-zorder-c)
+	return (ispositioned(k) || k.st.translated || zitem(k) || ownctx(k.st) || backed(k) || k.st.ctx & Style->SCzindex && flexitem(k)) && k.kind != Ktext && k.kind != Kinline;	# (opacity and its kin: painted as if positioned, at z-index 0; t32-opacity-zorder-c)
 }
 
 # a flex or grid item with a z-index: painted as if positioned, a
@@ -34932,6 +35193,15 @@ collectlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of r
 		for(mine = rev; mine != nil; mine = tl mine) {
 			ly := hd mine;
 			(y, y1) := lyrextent(ly, o);
+			if(ly.lb == nil)
+				for(al := claimedabs; al != nil; al = tl al)
+					if((hd al).t2 == ly.box) {
+						# what it holds that is placed by a box it is in
+						# (out-of-flow-in-multicolumn-075)
+						k := (hd al).t0;
+						(a, e) := layreach(k, cornerof(k).y - k.y - cornerof(b).y, isctx(k));
+						(y, y1) = (min(y, a), max(y1, e));
+					}
 			acc = mclayer(ly, mc, o, y, y1, clip, acc);
 		}
 		# those it holds itself are in no column
@@ -35108,7 +35378,7 @@ addabs(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 	if(!k.st.zauto)
 		z = k.st.z;
 	(y, y1) := layreach(k, o.y - mo.y, isctx(k));
-	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip, nil, noclip), mcof(m), mo, y, y1, clip, acc);
+	acc = mclayer(ref Lyr(k, o, z, clip, nil, rcsfor(clip), -1, clip, nil, noclip, 0.0), mcof(m), mo, y, y1, clip, acc);
 	if(!isctx(k))
 		acc = collectin(k, o, clip, acc);
 	return acc;
@@ -35251,13 +35521,15 @@ collectlayers0(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of 
 					z := 0;
 					if(!g.st.zauto)
 						z = g.st.z;
-					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip), -1, clip, nil, noclip) :: acc;
+					acc = ref Lyr(g, o, z, clip, b, rcsfor(clip), -1, clip, nil, noclip, 0.0) :: acc;
 					inlayers = g :: inlayers;
 				}
 				if(f.kind != Fatomic)
 					continue;
-				if(islayer(f.box))
+				if(islayer(f.box)) {
+					lyrfx = f.fx - f.wfx;
 					acc = addlayer(f.box, o, clip, acc);
+				}
 				else if(!ownctx(f.box.st))
 					acc = collectin(f.box, o, clip, acc);
 			}
@@ -35368,15 +35640,33 @@ floatlayers(b: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref
 	return acc;
 }
 
+# whether an element's inline box between k and the box holding it, not
+# positioned, makes a stacking context (k itself is hoisted out of it)
+ininlctx(k: ref Box): int
+{
+	if(k.node == 0 || curdoc == nil || curcomp == nil || k.node >= curdoc.n)
+		return 0;
+	for(n := curdoc.nodes[k.node].parent; n > 0 && n < len curcomp.st && (st := curcomp.st[n]) != nil; n = curdoc.nodes[n].parent) {
+		if(st.display != Style->Dinline || st.position != Style->Pstatic)
+			break;
+		if(inlctx(st))
+			return 1;
+	}
+	return 0;
+}
+
 addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Lyr
 {
 	z := 0;
 	if(!k.st.zauto && (ispositioned(k) || zitem(k)))	# (z-index applies to nothing else)
 		z = k.st.z;
+	if(z != 0 && inlctxs && ininlctx(k))
+		z = 0;	# within that inline box's context, itself at 0 (will-change-stacking-context-opacity-2)
 	rc := rcsfor(clip);
 	if(k.st.position == Style->Pfixed)
 		clip = intersect(clip, fixedclip(k));
-	acc = ref Lyr(k, o, z, clip, nil, rc, -1, clip, nil, noclip) :: acc;
+	acc = ref Lyr(k, o, z, clip, nil, rc, -1, clip, nil, noclip, lyrfx) :: acc;
+	lyrfx = 0.0;
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectin(k, o, clip, acc);
 	return acc;
@@ -35982,10 +36272,14 @@ flowoutline(dst: ref Image, b: ref Box, r, clip: Rect)
 		barq = (dst, b, r, intersect(clip, dst.clipr)) :: barq;
 	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone)
 		return;
-	if(outdefer)
+	(ok, oc) := wholein(dst, r);
+	if(!oc.eq(dst.clipr))
+		clip = dst.clipr;
+	if(ok >= 0 && outdefer)
 		outq = (dst, b, focusof(b, r), clip) :: outq;
-	else
+	else if(ok >= 0)
 		paintoutline(dst, b, r, clip);
+	dst.clipr = oc;
 }
 
 # The scrollbars of a scroller whose page styles them (Scrollbars 1),
@@ -36626,6 +36920,13 @@ ownlayer(st: ref St): int
 # a stacking context though not positioned: a layer of its own, or
 # isolated, blended, clipped to a path, or contained (Position 3 §3.4,
 # Compositing 1 §3.2, Masking 1 §3, Containment 2 §3)
+# a box in a line's: transforms, perspective and containment have no
+# effect on one (perspective-untransformable-no-stacking-context)
+inlctx(st: ref St): int
+{
+	return ownlayer(st) || st.ctx & ~(Style->SCabs|Style->SCzindex);
+}
+
 ownctx(st: ref St): int
 {
 	return ownlayer(st) || st.ctx & ~(Style->SCabs|Style->SCzindex) || st.persp >= 0.0 || st.tform & Style->TBpreserve || st.contain & (Style->CTpaint|Style->CTlayout);
@@ -37409,8 +37710,35 @@ blurgrey(buf: array of byte, w, h: int, sigma: real)
 
 paintshadows(dst: ref Image, b: ref Box, r: Rect)
 {
-	if(noeffects)
+	if(noeffects || len b.st.shadows == 0)
 		return;
+	(ok, oc) := wholein(dst, r);
+	if(ok >= 0)
+		paintshadows1(dst, b, r);
+	dst.clipr = oc;
+}
+
+# What a box has round it (a shadow, an outline) is not cut where the
+# column it is in ends, if all of the box is in it, and does not show
+# in the others: box r's, dst clipped for it, and as it was; -1 if it
+# is in another.
+wholein(dst: ref Image, r: Rect): (int, Rect)
+{
+	oc := dst.clipr;
+	if(paintcol < 0)
+		return (0, oc);
+	(y, y1) := paintband;
+	if(y > y1)
+		return (0, oc);	# (a layer's part, which it is cut to)
+	if(r.max.y <= y || r.min.y >= y1)
+		return (-1, oc);
+	if(r.min.y >= y && r.max.y <= y1)
+		dst.clipr = paintcolclip;
+	return (0, oc);
+}
+
+paintshadows1(dst: ref Image, b: ref Box, r: Rect)
+{
 	st := b.st;
 	for(i := len st.shadows - 1; i >= 0; i--) {
 		s := shcol(st.shadows[i], st);
@@ -38106,6 +38434,9 @@ plainbackground(dst: ref Image, b: ref Box, r: Rect)
 		else if(br.eq(r) && hasradius(b) && covers(b) && rectok(r.inset(1)))
 			# not to show at the edge of a border that covers it, as Chromium has it
 			dst.fillpath(rrectv(r.inset(1), movedradii(fitradii(radii(b), r.dx(), r.dy()), -1)), ~0, colorimg(bcolor(st, st.bgcolor)), (0, 0));
+		else if(br.eq(r) && hasradius(b) && !(cr := coveredin(b, r)).eq(r) && rectok(cr))
+			# (or only on the sides it covers: css-break/borders-004)
+			dst.fillpath(rrectv(cr, innerradii(fitradii(radii(b), r.dx(), r.dy()), cr.min.x - r.min.x, cr.min.y - r.min.y, r.max.x - cr.max.x, r.max.y - cr.max.y)), ~0, colorimg(bcolor(st, st.bgcolor)), (0, 0));
 		else
 			fillboxin(dst, b, br, r, bcolor(st, st.bgcolor));	# currentcolor is the box's own colour (currentcolor-001)
 	}
@@ -38173,6 +38504,23 @@ obscured(b: ref Box): int
 }
 
 # whether every side of b's border hides what is under it
+# r, b's border box, a pixel in at each side whose border covers its edge
+coveredin(b: ref Box, r: Rect): Rect
+{
+	st := b.st;
+	if(st.bimage != nil && st.bimage.src != nil || st.bshape != nil)
+		return r;
+	if(obscures(b.bt, st.bst, bcolor(st, st.bct)))
+		r.min.y++;
+	if(obscures(b.br, st.bsr, bcolor(st, st.bcr)))
+		r.max.x--;
+	if(obscures(b.bb, st.bsb, bcolor(st, st.bcb)))
+		r.max.y--;
+	if(obscures(b.bl, st.bsl, bcolor(st, st.bcl)))
+		r.min.x++;
+	return r;
+}
+
 covers(b: ref Box): int
 {
 	st := b.st;
@@ -43659,7 +44007,7 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		m := 0;
 		for(k := 0; k < n; k++) {
 			f := ln.frags[k];
-			if(!fadeok(f, b) || !posok(f, b))
+			if(!fadeok(f, b) || !posok(f, b) || drawing && undrawn(f.box))
 				continue;
 			c := 2 * f.box.node + 1;
 			if(f.kind == Fspan)
@@ -43942,6 +44290,7 @@ Selnode: adt {
 	seen:	int;	# and how many of its were in the fragments before
 	all:	int;
 	past:	int;	# it does not begin with a blank: the blanks before it are not its
+	gap:	int;	# it ends with one
 };
 selwalk: array of list of ref Selnode;	# by node, while a walk looks for them
 selfound:	list of ref Seltext;
@@ -43976,13 +44325,14 @@ selfind(root: ref Box, d: ref Doc, l: array of (int, int, int))
 		(n, b, e) := l[i];
 		if(n <= 0 || n >= d.n)
 			continue;
-		s := ref Selnode(n, 0, 0, 0, 1, 0);
+		s := ref Selnode(n, 0, 0, 0, 1, 0, 0);
 		if(d.nodes[n].kind == Dom->Text) {
 			t := d.nodes[n].text;
 			s.all = b == 0 && e >= len t;
 			s.b = nonblank(t, b);
 			s.past = b >= 0 && b < len t && counts(t[b]);
 			s.e = nonblank(t, e);
+			s.gap = e > b && e > 0 && e <= len t && t[e-1] <= ' ';
 		}
 		else
 			(s.b, s.e) = (b, e);	# (an input's: so much of its value)
@@ -44006,7 +44356,7 @@ selboxes(b: ref Box, ox, oy: int)
 	y := oy + b.y;
 	if(b.kind == Kreplaced && b.node > 0 && (sn := selof(b.node)) != nil && sn.e > sn.b)
 		selvalue = (b.node, sn.b, sn.e);
-	else if(b.kind == Kreplaced && b.node > 0 && selof(b.node) != nil)
+	else if(b.kind == Kreplaced && b.node > 0 && selof(b.node) != nil && !(selecting && b.st.usersel == 2))
 		selimgs = (Rect((x, y), (x + b.w, y + b.h)), b.st, 0) :: selimgs;
 	for(i := 0; i < len b.lines; i++) {
 		ln := b.lines[i];
@@ -44021,25 +44371,26 @@ selboxes(b: ref Box, ox, oy: int)
 			t := f.text;
 			k := s.seen;
 			s.seen += nonblank(t, len t);
+			if(selecting && f.box.st.usersel == 2)
+				continue;	# (user-select: none)
 			fb := 0;
 			fe := len t;
 			if(!s.all) {
-				if(s.seen <= s.b && s.seen > k || k >= s.e || s.b >= s.e)
-					continue;
-				for(m := k; m < s.b && fb < len t; fb++)
-					if(counts(t[fb]))
+				# a letter by its number, a blank by the letters before it
+				# and whether an end is beside one, a mark with its letter
+				(fb, fe) = (len t, 0);
+				(m, in) := (k, 0);
+				for(q := 0; q < len t; q++) {
+					if(counts(t[q])) {
+						in = m >= s.b && m < s.e;
 						m++;
-				while(fb > 0 && fb < len t && clusterext(t[fb]))
-					fb++;
-				while(s.past && k <= s.b && fb < len t && !counts(t[fb]))
-					fb++;
-				if(s.seen > s.e) {
-					m = k;
-					for(fe = 0; m < s.e && fe < len t; fe++)
-						if(counts(t[fe]))
-							m++;
-					while(fe < len t && clusterext(t[fe]))
-						fe++;
+					} else if(q == 0 || !clusterext(t[q]))
+						in = (m > s.b || m == s.b && !s.past) && (m < s.e || m == s.e && s.gap);
+					if(in) {
+						if(fb > q)
+							fb = q;
+						fe = q + 1;
+					}
 				}
 				if(fe <= fb)
 					continue;
@@ -44098,6 +44449,7 @@ selboxes(b: ref Box, ox, oy: int)
 		}
 	}
 }
+selecting: int;	# it is the selection that is looked for
 selrects: int;	# their places in the page are wanted, not to paint them
 
 textrects(root: ref Box, d: ref Doc, l: array of (int, int, int)): list of Rect
@@ -44237,18 +44589,21 @@ setsel(root: ref Box, d: ref Doc, l: list of (string, array of (int, int, int)))
 		hlnames[k] = nm;
 		if(nm == "selection")
 			a = notinert(d, a);
+		selecting = nm == "selection";
 		selfind(root, d, a);
+		selecting = 0;
 		for(; selfound != nil; selfound = tl selfound) {
 			s := hd selfound;
 			s.hl = k;
 			h := s.f.box.node % 61;
 			seltab[h] = s :: seltab[h];
 		}
-		if(nm == "selection")
+		if(nm != "target-text")
 			for(; selimgs != nil; selimgs = tl selimgs)
-				imgs = hd selimgs :: imgs;
+				imgs = ((hd selimgs).t0, (hd selimgs).t1, k) :: imgs;
 	}
-	selimgs = imgs;
+	for(selimgs = nil; imgs != nil; imgs = tl imgs)
+		selimgs = hd imgs :: selimgs;	# (the lowest highlight's first)
 }
 
 # the colours of highlight nm on text styled st, its background's and
@@ -49251,6 +49606,7 @@ mcmap(mc: ref Mc, org, p: Point): Point
 
 paintcol := -1;	# the column being painted, and what its container clips to
 paintcolclip: Rect;
+paintband:	(int, int);	# from where to where down the page it is
 paintcolr, paintcolx: int;	# where the column being painted ends across, and the pixel more what fills it has, its width not a whole number
 
 # a spanner k in b's columns (b at o in the column that is k's)
@@ -49294,7 +49650,9 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		}
 		dst.clipr = intersect(oc, cc);
 		(opc, opcc) := (paintcol, paintcolclip);
+		opb := paintband;
 		(paintcol, paintcolclip) = (c, intersect(oc, clip));
+		paintband = (r.min.y + y, r.min.y + y1);
 		(opr, opx) := (paintcolr, paintcolx);
 		co := r.addpt(mcoff(mc, c));
 		cx := mc.cx[c];
@@ -49318,10 +49676,22 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		if(mc.rep != nil) {
 			dst.clipr = oc;
 			paintreps(dst, b, b, mc, c, mcreps(mc, c), r.min, clip, canvasbg);
+			if(mc.over < 0) {
+				# and its outline
+				dst.clipr = intersect(oc, clip);
+				paintcol = -1;
+				for(l := pieces; l != ops; l = tl l) {
+					k := (hd l).t0;
+					if(k.st.outlinew > 0 && !islayer(k))
+						flowoutline(dst, k, piecerect(k, kidrect(k, r.min.add(mcoff(mc, c)).add(parentat(k, b)))), clip);
+				}
+				dst.clipr = oc;
+			}
 		}
 		pieces = ops;
 		(paintcolr, paintcolx) = (opr, opx);
 		(paintcol, paintcolclip) = (opc, opcc);
+		paintband = opb;
 	}
 	dst.clipr = oc;
 	if(fslegs != nil && (f := fslegof(b)) != nil && !islayer(f.leg)) {
@@ -49382,12 +49752,383 @@ showmarker(g: ref Box, r: array of int)
 	}
 }
 
+# ---- scroll-driven animations (Scroll-driven Animations 1) ----
+
+# A box that names a timeline, or an animated element's own
+Tlbox: adt {
+	b:	ref Box;
+	n:	int;	# its element, and which pseudo-element of it
+	pse:	int;
+};
+tlboxes: list of ref Tlbox;	# those of elements that name a timeline or a scope
+
+timelines(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime
+{
+	if(root == nil || asks == nil)
+		return nil;
+	stview = (vx, vy, layvw, layvh, max(layvw, root.x + root.w) - leftof(root), max(layvh, height(root)));
+	tlboxes = nil;
+	tlwalk(root);
+	for(l := stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
+	r: list of ref Style->Tltime;
+	for(; asks != nil; asks = tl asks)
+		if((t := timeline(root, hd asks)) != nil)
+			r = t :: r;
+	for(l = stuck; l != nil; l = tl l)
+		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
+	tlboxes = nil;
+	return r;
+}
+
+tlwalk(b: ref Box)
+{
+	if(b.st != nil && b.st.tline != nil && b.node > 0 && b.kind != Ktext)
+		tlboxes = ref Tlbox(b, b.node, b.pse) :: tlboxes;
+	for(i := 0; i < len b.kids; i++)
+		tlwalk(b.kids[i]);
+	if(b.orth != nil)
+		for(i = 0; i < len b.orth.kids; i++)
+			tlwalk(b.orth.kids[i]);
+	for(i = 0; i < len b.lines; i++) {
+		fr := b.lines[i].frags;
+		last: ref Box;
+		for(j := 0; j < len fr; j++)
+			for(k := fr[j].box; k != nil && k != b && k != last; k = k.parent)
+				if(k.kind == Kinline && k.st != nil && k.st.tline != nil && k.node > 0 && !tlhas(k))
+					tlboxes = ref Tlbox(k, k.node, k.pse) :: tlboxes;
+	}
+}
+
+tlhas(b: ref Box): int
+{
+	for(l := tlboxes; l != nil; l = tl l)
+		if((hd l).b == b)
+			return 1;
+	return 0;
+}
+
+# the box an element's asks are of (a scroller's own, if it is turned)
+tlboxof(root: ref Box, n: int, pse: string): ref Box
+{
+	want := 0;
+	case pse {
+	"::before" =>	want = 1;
+	"::after" =>	want = 2;
+	}
+	r: ref Box;
+	for(l := boxes(root, n); l != nil; l = tl l)
+		if((hd l).pse == want && (hd l).node == n)
+			r = hd l;
+	return r;
+}
+
+tlparent(b: ref Box): ref Box
+{
+	if(b.shell != nil && (b.parent == nil || b.shell.orth == b))
+		return b.shell.parent;
+	return b.parent;
+}
+
+# the scroller around b, nil for the viewport
+tlscroller(b: ref Box): ref Box
+{
+	for(b = tlparent(b); b != nil && b.parent != nil; b = tlparent(b)) {
+		if(isscroller(b) && b.kind != Kinline)
+			return b;
+		if(b.orth != nil && isscroller(b.orth))
+			return b.orth;
+	}
+	return nil;
+}
+
+timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
+{
+	(kind, axis, in) := (a.kind, a.axis, a.inset);
+	b, sc: ref Box;
+	case kind {
+	Style->TLscroll =>
+		case a.from {
+		Style->TLnode =>
+			if(a.el == curdoc.root())
+				break;
+			sc = tlboxof(root, a.el, "");
+		Style->TLself =>
+			sc = tlboxof(root, a.n, a.pse);
+		Style->TLnearest =>
+			if((b = tlboxof(root, a.n, a.pse)) == nil)
+				return nil;
+			sc = tlscroller(b);
+		}
+		if(sc == nil && (a.from == Style->TLself || a.from == Style->TLnode && a.el != curdoc.root()))
+			return nil;
+	Style->TLview =>
+		if(a.el != 0)
+			b = tlboxof(root, a.el, "");
+		else
+			b = tlboxof(root, a.n, a.pse);
+	* =>
+		(d, i) := tlnamed(a);
+		if(d == nil)
+			return nil;
+		t := d.st.tline;
+		if(i < 0) {	# a view timeline
+			i = -1 - i;
+			(kind, b) = (Style->TLview, d);
+			axis = Style->TLblock;
+			if(t.vaxis != nil)
+				axis = nthint(t.vaxis, i % len t.vaxis);
+			if(t.vinset != nil) {
+				il := t.vinset;
+				for(i %= len il; i > 0; i--)
+					il = tl il;
+				in = hd il;
+			}
+		} else {
+			(kind, sc) = (Style->TLscroll, d);
+			axis = Style->TLblock;
+			if(t.saxis != nil)
+				axis = nthint(t.saxis, i % len t.saxis);
+		}
+	}
+	if(kind == Style->TLview) {
+		if(b == nil)
+			return nil;
+		sc = tlscroller(b);
+	}
+	if(sc != nil && sc.orth != nil && isscroller(sc.orth))
+		sc = sc.orth;
+	if(sc != nil && !isscroller(sc))
+		return nil;	# (its timeline is inactive)
+
+	# the scroller: which of its frame's axes, how far along that it
+	# is, its port and all it scrolls; from the end the axis starts at
+	st := root.st;
+	if(sc != nil)
+		st = sc.st;
+	else if(root.orth != nil)
+		st = root.orth.st;
+	turned := sc != nil && sc.shell != nil;
+	vertical := vert(st.wmode);
+	down := 0;	# the frame's y
+	case axis {
+	Style->TLblock =>	down = turned || !vertical;
+	Style->TLinline =>	down = !turned && vertical;
+	Style->TLy =>	down = !turned;
+	Style->TLx =>	down = turned;
+	}
+	sx, sy, cw, ch, sw, sh, rx, ry: int;
+	if(sc == nil) {
+		(sx, sy, cw, ch, sw, sh) = stview;
+		(rx, ry) = (leftward(root), 0);
+	} else {
+		(sx, sy, cw, ch, sw, sh) = scrollof(sc);
+		for(k := stuck; k != nil; k = tl k)	# (as it left them)
+			((hd k).box.x, (hd k).box.y) = ((hd k).flowx, (hd k).flowy);
+		(rx, ry) = scrollrev(sc);
+	}
+	(pos, port, all, rev) := (sx, cw, sw, rx);
+	if(down)
+		(pos, port, all, rev) = (sy, ch, sh, ry);
+	most := real (all - port);
+	if(most <= 0.0)
+		return nil;	# nothing to scroll: inactive
+	s := real pos;
+	if(rev)
+		s = -s;
+	if(s < 0.0)
+		s = 0.0;
+
+	(from, till) := (0.0, most);	# all of it
+	(off, size, i0, i1) := (0.0, 0.0, 0.0, 0.0);
+	if(kind == Style->TLview) {
+		(x, y) := (0, 0);
+		p := b;
+		for(; p != nil && p != sc; p = p.parent)
+			if(p.shell != nil && p.parent == nil) {
+				# (turned about: from its shell's corner)
+				p = p.shell;
+				(x, y) = (p.x, p.y);
+			} else
+				(x, y) = (x + p.x, y + p.y);
+		(w, h) := (b.w, b.h);
+		if(sc != nil) {
+			(ax, ay) := scrollxy(sc);
+			(x, y) = (x - sc.bl + ax, y - sc.bt + ay);
+		}
+		if(down)
+			(off, size) = (real y, real h);
+		else
+			(off, size) = (real x, real w);
+		if(rev)
+			off = real port - (off + size);
+		(i0, i1) = (tlinset(in.t0, st, port, down, rev), tlinset(in.t1, st, port, down, !rev));
+		from = off - (real port - i1);
+		till = off + size - i0;
+	}
+	vp := real port - i0 - i1;
+	r := array[2] of real;
+	for(e := 0; e < 2; e++) {
+		(nm, at) := a.r0;
+		if(e)
+			(nm, at) = a.r1;
+		(lo, hi) := (from, till);
+		if(kind == Style->TLview) {
+			c0 := off + size - (real port - i1);	# it is all in, at its end edge
+			c1 := off - i0;	# and at its start edge
+			case nm {
+			"contain" =>
+				(lo, hi) = (c0, c1);
+				if(size > vp)
+					(lo, hi) = (c1, c0);
+			"entry" =>
+				hi = c0;
+				if(size > vp)
+					hi = c1;
+			"exit" =>
+				lo = c1;
+				if(size > vp)
+					lo = c0;
+			"entry-crossing" =>	hi = c0;
+			"exit-crossing" =>	lo = c1;
+			"scroll" =>	(lo, hi) = (0.0, most);
+			}
+		}
+		r[e] = lo + at.px + at.pct / 100.0 * (hi - lo);
+		if(at.kind == Style->Lcalc)
+			r[e] = lo + real res(at, int (hi - lo));
+	}
+	t := ref Style->Tltime(a.key, a.n, 0.0, 0);	# where it is
+	if(r[1] > r[0])
+		t.p = (s - r[0]) / (r[1] - r[0]);
+	else if(s >= r[0])
+		t.p = 2.0;
+	else
+		t.p = -1.0;
+	if(t.p > 0.999999 && t.p < 1.000001) {
+		t.p = 1.0;
+		if(s >= most)
+			t.atend |= 1;
+		if(s <= 0.0)
+			t.atend |= 2;
+	}
+	return t;
+}
+
+# one of a view timeline's insets: auto is the scroller's scroll-padding
+tlinset(l: Len, st: ref St, port, down, end: int): real
+{
+	if(l.kind == Style->Lauto) {
+		(pt, pr, pb, pl) := scrollpads(st, port, port);
+		if(down) {
+			if(end)
+				return real pb;
+			return real pt;
+		}
+		if(end)
+			return real pr;
+		return real pl;
+	}
+	return l.px + l.pct / 100.0 * real port;
+}
+
+nthint(l: list of int, i: int): int
+{
+	for(; i > 0 && tl l != nil; i--)
+		l = tl l;
+	return hd l;
+}
+
+# what a.name names for a's element: a box, and which of its scroll
+# timelines (-1 - which: its view timelines).  A name is seen by the
+# element that has it and what is in it, and by all of an ancestor's
+# whose timeline-scope has it, where just one element does
+tlnamed(a: ref Style->Tlask): (ref Box, int)
+{
+	flat := dom->flat(curdoc);
+	own := 0;
+	case a.pse {
+	"::before" =>	own = 1;
+	"::after" =>	own = 2;
+	}
+	if(own)
+		for(o := tlboxes; o != nil; o = tl o)
+			if((hd o).n == a.n && (hd o).pse == own) {
+				(has, which) := tlhasname((hd o).b, a.name);
+				if(has)
+					return ((hd o).b, which);
+			}
+	for(n := a.n; n > 1; n = tlup(flat, n))
+		for(l := tlboxes; l != nil; l = tl l) {
+			t := hd l;
+			if(t.n != n || t.pse != 0)
+				continue;
+			(ok, i) := tlhasname(t.b, a.name);
+			if(ok)
+				return (t.b, i);
+			if(tlmember(a.name, t.b.st.tline.scope) || t.b.st.tline.scope != nil && hd t.b.st.tline.scope == "all") {
+				found: ref Box;
+				nth := 0;
+				for(m := tlboxes; m != nil; m = tl m) {
+					(ok, i) = tlhasname((hd m).b, a.name);
+					if(!ok)
+						continue;
+					for(u := (hd m).n; u > 1 && u != n; u = tlup(flat, u))
+						;
+					if(u != n)
+						continue;
+					if(found != nil)
+						return (nil, 0);	# (more than one)
+					(found, nth) = ((hd m).b, i);
+				}
+				return (found, nth);
+			}
+		}
+	return (nil, 0);
+}
+
+tlmember(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
+tlup(f: ref Dom->Flat, n: int): int
+{
+	if(f != nil && n < len f.parent)
+		return f.parent[n];
+	return curdoc.nodes[n].parent;
+}
+
+tlhasname(b: ref Box, name: string): (int, int)
+{
+	t := b.st.tline;
+	r := -1;
+	i := 0;
+	for(l := t.sname; l != nil; l = tl l) {
+		if(hd l == name)
+			r = i;	# (the last)
+		i++;
+	}
+	if(r >= 0)
+		return (1, r);
+	i = 0;
+	for(l = t.vname; l != nil; l = tl l) {
+		if(hd l == name)
+			r = i;
+		i++;
+	}
+	return (r >= 0, -1 - r);
+}
+
 scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 {
 	d := curdoc;
 	if(root == nil || c == nil || d == nil)
 		return nil;
-	stview = (vx, vy, layvw, layvh, max(layvw, root.x + root.w), max(layvh, height(root)));
+	stview = (vx, vy, layvw, layvh, max(layvw, root.x + root.w) - leftof(root), max(layvh, height(root)));
 	smgroups = nil;
 	r := array[d.n] of {* => 0};
 	(sttargets, stlinks, stids) = (nil, nil, nil);

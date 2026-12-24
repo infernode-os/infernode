@@ -147,6 +147,10 @@ Browser: module
 		# script holds the page (the window keeps what it shows: the
 		# session says "update" when the script is done)
 		paint:	fn(s: self ref Session, dst: ref Draw->Image, scroll: Draw->Point): int;
+		# the pictures that move, in the part of the page view shows,
+		# brought up to now: what of view is to be painted again, and
+		# how many ms until some of it is next (-1: nothing moves)
+		advance:	fn(s: self ref Session, view: Draw->Rect): (Draw->Rect, int);
 		boxof:	fn(s: self ref Session, n: int): (int, Draw->Rect);	# node n's first border box, page coordinates
 		linkat:	fn(s: self ref Session, x, y: int): string;	# the URL of the link under a point
 		findat:	fn(s: self ref Session, what: string, after: int): (int, Draw->Rect);	# next text match below y=after
@@ -158,6 +162,7 @@ Browser: module
 		# how wide the page is, for a view to scroll across it: the
 		# session's own width where nothing is past that, or the page
 		# keeps the user from it (overflow-x: hidden)
+		pageleft:	fn(s: self ref Session): int;	# how far left of where it starts a right-to-left page goes (0 or less)
 		pagewidth:	fn(s: self ref Session): int;
 		pinned:	fn(s: self ref Session): int;	# a box of the page stays put in the window as it scrolls
 		dom:	fn(s: self ref Session, n: int, what: string): (string, string);	# tag attrs text style box children

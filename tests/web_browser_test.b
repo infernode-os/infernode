@@ -20,6 +20,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -936,6 +937,38 @@ testFullscreen(t: ref T)
 	nav(t, "scripts off");
 }
 
+# what a page's own script says of itself in its title, once it is done
+says(t: ref T, name: string): string
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + name;
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	for(i := 0; i < 200 && !contains(rd("title"), " done"); i++)
+		sys->sleep(50);
+	s := rd("title");
+	nav(t, "scripts off");
+	return s;
+}
+
+testStandards(t: ref T)
+{
+	s := says(t, "standards.html");
+	want := array[] of {
+		"blank=3,4,1,3;", "usersel=none,auto;", "closed=translateX(5px);", "supports=10101011011110010011111111111111111111111111111001;",
+		"timeline=150px;", "anchored=0,110;", "drawn=matrix(1, 0, 0, 1, 30, 40);",
+		"taint=SecurityError;", "outside=InvalidStateError done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
+# a page that runs to the left of its start scrolls that way, and no other
+testLeftward(t: ref T)
+{
+	t.assert(contains(says(t, "leftward.html"), "-200,0,true done"), "scrolled left: " + rd("title"));
+}
+
 across(): int
 {
 	if(sess.pg.scrolls == nil)
@@ -1187,6 +1220,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Wheel", testWheel);
 	run("Markers", testMarkers);
 	run("Fullscreen", testFullscreen);
+	run("Standards", testStandards);
+	run("Leftward", testLeftward);
 	run("LeaveEarly", testLeaveEarly);
 	run("Posted", testPosted);
 	run("VerticalBox", testVerticalBox);

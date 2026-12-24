@@ -526,7 +526,51 @@ Style: module
 		picker:	cyclic ref St;	# its ::picker(select)'s, nil if it shows none
 		pickicon:	cyclic ref St;	# a select's ::picker-icon's, an option's ::checkmark's
 		pickpse:	cyclic array of ref St;	# a picker's own ::before's, ::after's, ::first-letter's and ::first-line's; nil for none of them
+		tline:	ref Tldef;	# the timelines it names; nil for none
+		noanchor:	int;	# overflow-anchor: none
+		usersel:	int;	# user-select: 0 auto, 1 text, 2 none, 3 contain, 4 all
 	};
+
+	# Scroll-driven animations (Scroll-driven Animations 1): the
+	# timelines an element's scroll-timeline, view-timeline and
+	# timeline-scope name
+	TLblock, TLinline, TLx, TLy:	con iota;	# an axis
+	Tldef: adt {
+		sname:	list of string;	# scroll-timeline-name ("none": none), and its axes
+		saxis:	list of int;
+		vname:	list of string;	# view-timeline-name, and its axes and insets
+		vaxis:	list of int;
+		vinset:	list of (Len, Len);
+		scope:	list of string;	# timeline-scope; "all"
+	};
+	# an animation that one drives: which, and where in it the
+	# animation begins and ends
+	TLnamed, TLscroll, TLview:	con iota;	# animation-timeline: a name, scroll(), view()
+	TLnearest, TLroot, TLself, TLnode:	con iota;	# scroll()'s scroller; a script's element
+	Tlask: adt {
+		d:	ref Dom->Doc;
+		n:	int;	# the element, and which pseudo-element of it, "" for none
+		pse:	string;
+		key:	string;	# what settimes names it by
+		kind:	int;
+		name:	string;
+		axis:	int;
+		from:	int;	# scroll()'s scroller
+		el:	int;	# TLnode: the scroller or view()'s subject
+		inset:	(Len, Len);
+		r0, r1:	(string, Len);	# animation-range: a range's name, "" for all of the timeline, and how far along it
+	};
+	# where it is, as the last layout has it: 0 where it begins, 1
+	# where it ends; atend: 1 is the timeline's own end, at which it is
+	# still active
+	Tltime: adt {
+		key:	string;
+		n:	int;
+		p:	real;
+		atend:	int;	# 1: at the end of its timeline, and 2: at its start, as its range ends
+	};
+	settimes:	fn(l: list of ref Tltime);
+	timelinesasked:	fn(d: ref Dom->Doc): list of ref Tlask;	# those of d styled since the last call
 
 	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility
 	# a position-area's axis: which, whose start its tracks are from, and them
@@ -700,6 +744,8 @@ Style: module
 	# written, in another space, mixed with one f of the way (a hue going
 	# round as asked) and as a pixel; whether a space has a hue
 	mixspace:	fn(name: string): int;
+	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
+	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
 	convcolour:	fn(p: ref Pcol, space: int): ref Pcol;
 	mixcolours:	fn(a, b: ref Pcol, f: real, hue: int): ref Pcol;	# of one space
@@ -732,6 +778,7 @@ Style: module
 	# layout made it, by node: content width and height, -1 unknown;
 	# @container conditions are of these (the viewport's until known)
 	setcontainers:	fn(sizes: array of (int, int));
+	setcqasked:	fn();	# as if one was (the pass before did not answer it)
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
 	# state only a layout knows, by node (Layout->scrollstate): a scroll
 	# target that is current, the ways a scroller can be scrolled

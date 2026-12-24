@@ -200,7 +200,8 @@ select:-charon-base::picker(select) { appearance: auto; position: fixed; inset: 
 	width: fit-content; height: fit-content; border: 1px solid; padding: 0; overflow: auto;
 	color: CanvasText; background-color: Canvas; min-inline-size: anchor-size(self-inline); min-block-size: 1lh;
 	max-block-size: stretch; position-area: block-end span-inline-end; position-try-order: most-block-size;
-	position-try-fallbacks: block-start span-inline-end, block-end span-inline-start, block-start span-inline-start; }
+	position-try-fallbacks: block-start span-inline-end, block-end span-inline-start, block-start span-inline-start;
+	user-select: text; }
 select:-charon-base:not(:open)::picker(select) { display: none; }
 select:-charon-base::picker(select)::backdrop { display: block; position: fixed; inset: 0; pointer-events: none; background: transparent; }
 option:-charon-base { min-inline-size: 24px; min-block-size: max(24px, 1lh); padding-inline: 0.5em; padding-block: 0;
@@ -280,3 +281,8 @@ m|munderover[accentunder="true" i] > m|*:nth-child(2), m|munderover[accent="true
 m|msub > m|*:nth-child(2), m|msubsup > m|*:nth-child(2), m|mmultiscripts > m|*:nth-child(even), m|mmultiscripts > m|mprescripts ~ m|*:nth-child(odd),
 m|mover[accent="true" i] > m|*:first-child, m|munderover[accent="true" i] > m|*:first-child { math-shift: compact; }
 m|mmultiscripts > m|mprescripts ~ m|*:nth-child(even) { math-shift: inherit; }
+
+/* one whose elements a script draws (HTML in canvas) */
+canvas[content="drawable" i] { isolation: isolate; }
+
+[contenteditable]:not([contenteditable="false" i]) { user-select: text; }

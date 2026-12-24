@@ -1480,6 +1480,9 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.cursor == nil)
 			return "auto";
 		return st.cursor;
+	"user-select" =>
+		us := array[] of {"auto", "text", "none", "contain", "all"};
+		return us[st.usersel];
 	"pointer-events" =>
 		if(st.pointer)
 			return "auto";

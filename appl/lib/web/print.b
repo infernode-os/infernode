@@ -22,6 +22,7 @@ include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
 	layout: Layout;
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;

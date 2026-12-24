@@ -136,6 +136,7 @@ Dom: module
 		roots:	list of (int, int);	# (host, root), as Doc.shadows
 	};
 	flat:	fn(d: ref Doc): ref Flat;	# nil if the document has no shadow roots
+	restyle:	fn(d: ref Doc, n: int);	# n is to be styled again, though nothing of it changed
 	within:	fn(d: ref Doc, n, top: int): int;	# the node after n in tree order, inside top; 0 at its end
 
 	atom:	fn(name: string): int;		# lower-case name -> tag, or Tnone

@@ -219,6 +219,11 @@ Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
 	return n;
 }
 
+restyle(d: ref Doc, n: int)
+{
+	changed(d, n);
+}
+
 # Note that n's subtree may style differently (n and what is under it).
 # :has(), which looks further, style->restyle answers itself.
 Changedmax: con 512;

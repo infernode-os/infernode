@@ -14,6 +14,7 @@ TARG=\
 	hyphen.dis\
 	cssom.dis\
 	counter.dis\
+	scrollanchor.dis\
 	shape.dis\
 	smil.dis\
 	print.dis\
@@ -41,6 +42,7 @@ SYSMODULES=\
 	web/hyphen.m\
 	web/cssom.m\
 	web/counter.m\
+	web/scrollanchor.m\
 	web/shape.m\
 	web/smil.m\
 	web/print.m\
@@ -65,6 +67,7 @@ SYSMODULES=\
 	security.m\
 	factotum.m\
 	icc.m\
+	animimage.m\
 	svgfilter.m\
 
 DISBIN=$ROOT/dis/lib/web

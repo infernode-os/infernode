@@ -144,6 +144,7 @@ TARG=\
 	dial_edge_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
+	animimage_test.dis\
 	icc_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
@@ -704,6 +705,7 @@ SYSMODULES=\
 	legacy.m\
 	icc.m\
 	web/mathml.m\
+	animimage.m\
 
 DISBIN=$ROOT/dis/tests
 

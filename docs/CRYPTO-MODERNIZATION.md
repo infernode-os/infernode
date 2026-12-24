@@ -318,8 +318,9 @@ scalar multiplication, so a handshake no longer pays for two it rarely uses.
 P-256 and P-384 themselves (`libsec/ecc.c`, under keyring's `p256_*` and
 `p384_*`) are constant time with respect to secret scalars: Montgomery
 arithmetic on 64-bit limbs (no libmp), complete projective formulas
-(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window read by masked
-scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
+(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window of odd digits
+(-15 to 15, none of them 0: a Cortex-A53 multiplies by 0 faster) read by
+masked scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
 0.9 ms (P-384), where the libmp version took 11 and 27.
 `tests/host/ecc_test.sh` checks known answers from OpenSSL and, under
 valgrind, that no branch or address depends on a secret.

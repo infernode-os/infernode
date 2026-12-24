@@ -30,16 +30,25 @@ do
 done
 
 findbody=$(sed -n '/^findipifc(/,/^}/p' "$ifc")
-if ! printf '%s\n' "$findbody" | grep -qF 'rlock(&ifc->rwl);' ||
-   ! printf '%s\n' "$findbody" | grep -qF 'canrlock(&x->rwl)' ||
-   ! printf '%s\n' "$findbody" | grep -qF 'x->ifcid == xifcid'; then
-	echo "FAIL: findipifc does not return a stable read-locked interface" >&2
+# findipifc is called with routelock held and waits for no interface: an
+# address being removed holds its interface and waits for routelock.  It
+# reads the addresses under routelock, so whatever links or unlinks one
+# holds that as well.
+if [ -z "$findbody" ] || printf '%s\n' "$findbody" | grep -q 'lock('; then
+	echo "FAIL: findipifc takes a lock with routelock held" >&2
+	exit 1
+fi
+if [ "$(grep -cE '^[[:space:]]*\*l = lifc(->next)?;' "$ifc")" -ne 2 ] ||
+   [ "$(grep -E -B1 -A1 '^[[:space:]]*\*l = lifc(->next)?;' "$ifc" | grep -cE '^[[:space:]]*wu?n?lock\(&routelock\);')" -ne 4 ]; then
+	echo "FAIL: an interface's addresses are changed without routelock" >&2
 	exit 1
 fi
 
 tcpmtu=$(sed -n '/^tcpmtu(/,/^}/p' "$tcp")
-if ! printf '%s\n' "$tcpmtu" | grep -qF 'runlock(&ifc->rwl);'; then
-	echo "FAIL: tcpmtu does not release the interface returned by findipifc" >&2
+if ! printf '%s\n' "$tcpmtu" | grep -qF 'rlock(&routelock);' ||
+   ! printf '%s\n' "$tcpmtu" | grep -qF '!canrlock(&ifc->rwl)' ||
+   ! printf '%s\n' "$tcpmtu" | grep -qF 'runlock(&ifc->rwl);'; then
+	echo "FAIL: tcpmtu does not hold routelock for findipifc, or the interface while it reads its medium" >&2
 	exit 1
 fi
 

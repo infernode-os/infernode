@@ -157,7 +157,7 @@ run()
 			# its ctl opened before its workers start: with -d they can
 			# rename the root's prog directory, and a kill by name later
 			# found nothing, the epoch's Progs left running (nativefuzz)
-			lctl = sys->open(sys->sprint("/prog/%d/ctl", lpid), Sys->OWRITE);
+			lctl = sys->open(sys->sprint("%d/ctl", lpid), Sys->OWRITE);
 			go <-= 1;
 			sys->sleep(epochsecs*1000);
 		} exception e {
@@ -260,6 +260,10 @@ setup()
 		sys->print("sysfuzz: cannot build the name space: %r\n");
 		raise "fail:setup";
 	}
+	if(sys->chdir("/prog") < 0){
+		sys->print("sysfuzz: cannot chdir /prog: %r\n");
+		raise "fail:setup";
+	}
 	sys->pctl(Sys->NODEVS, nil);
 	(n, nil) := sys->stat("#U/dis");
 	if(n >= 0){
@@ -340,11 +344,17 @@ dirs(p: string): list of (string, int)
 	return l;
 }
 
+# The leader can be gone (a worker's killgrp takes it, and spares the
+# worker), and then any worker left is asked for. By names in the current
+# directory, which setup() made /prog: the workers can take the search
+# permission from the root's prog, and with /prog/N/ctl no longer opened
+# the epoch was not killed; the Progs of one after another stayed until
+# the machine had no processes left (a Pi 5, within a minute).
 epochkill(lctl: ref FD, pids: list of int, done: chan of int)
 {
 	if(lctl == nil || sys->fprint(lctl, "killgrp") < 0)
 		for(; pids != nil; pids = tl pids){
-			fd := sys->open(sys->sprint("/prog/%d/ctl", hd pids), Sys->OWRITE);
+			fd := sys->open(sys->sprint("%d/ctl", hd pids), Sys->OWRITE);
 			if(fd != nil && sys->fprint(fd, "killgrp") >= 0)
 				break;
 		}
@@ -376,6 +386,8 @@ worker(r: ref Rng, depth: int)
 	# unmounts and dups over is its own (a dup over fd 1 took the
 	# heartbeat's output, which then blocked on a full pipe)
 	pid := sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
+	if(depth == 0)
+		sys->chdir("/");	# the driver's is /prog, for its kills
 	mine = pid :: mine;
 	epochpids = pid :: epochpids;
 	nmine++;

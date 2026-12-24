@@ -25,6 +25,9 @@
 #       ML-DSA.Sign_internal(sk, MP, RND) (Algorithm 7) is SIG
 #   sig SET EXPECT WHAT PK MSG SIG
 #       ML-DSA.Verify(PK, MSG, SIG, "") is EXPECT
+#
+# After those, signings chosen for what the rejection loop does in them
+# (RARE below), and made.txt's lines, which OpenSSL cannot make.
 # SET is 65 or 87; MSG, CTX and MP are hex, "-" for none.
 import sys, os, hashlib, random
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "slhdsa"))
@@ -87,3 +90,28 @@ for name, alg, Priv, Pub in ((65, "ML-DSA-65", mldsa.MLDSA65PrivateKey, mldsa.ML
 			print("sig %d 0 pure-of-other-msg %s %s %s" % (name, pk.hex(), hx(msg + b"x"), s.hex()))
 			s = key.sign(msg, b"ctx")
 			print("sig %d 0 pure-under-a-context %s %s %s" % (name, pk.hex(), hx(msg), s.hex()))
+
+# Signings in which a candidate is thrown away, or kept, by a hair: each
+# was found by signing 60000 messages with libsec's code and with the
+# same code changed in one place, and is the first message whose
+# signature the change alters.  The key is of the seed SET+i (i = 0..31),
+# the message the number's eight bytes, low first, rnd zeros.
+#	beta one less, or r0's bound taken as "over" only past it
+#	beta one more
+#	r0's first coefficient not looked at
+#	as many hints as omega refused
+#	more hints than omega allowed
+# (ct0's norm is never over in these sets: a coefficient of c*t0 is at most
+# tau * 2^12 in size, 200704 and 245760, under gamma2's 261888.)
+RARE = {65: (143, 135, 453, 927, 435), 87: (192, 15, 193, 102, 146)}
+if have:
+	for name, alg in ((65, "ML-DSA-65"), (87, "ML-DSA-87")):
+		xi = bytes(name + i for i in range(32))
+		pk, sk = ossl.keygen(alg, xi)
+		for n in RARE[name]:
+			mp = b"\0\0" + n.to_bytes(8, "little")
+			s = ossl.sign(alg, sk, mp, params=[(b"message-encoding", 0), (b"test-entropy", bytes(32))])
+			print("int %d %s %s %s %s" % (name, xi.hex(), mp.hex(), bytes(32).hex(), s.hex()))
+for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "made.txt")):
+	if not line.startswith("#"):
+		print(line, end="")

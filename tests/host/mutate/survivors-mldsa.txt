@@ -1,0 +1,247 @@
+# tests/host/mutate/survivors-mldsa.txt: the changes to libsec/mldsa.c, mldsa_poly.c and mldsa_ntt.c
+# that the set's tests do not notice (tests/host/mutate/run.sh mldsa: dsatest on its vectors, the
+# standards note's cases through pqdsa, NIST's ACVP cases, the Decompose test), each read and left,
+# under the reason.  A change that survives and is not here fails the run.
+
+# the challenge hash compared from its second byte, or 'diff == 0' as 'diff <= 0' of an unsigned: a signature wrong in the first byte alone would need a second preimage; with a changed first byte the challenge, and so every byte, differs.
+libsec/mldsa.c verify_core: 0 -> 1 in for(i = 0; i < ctildelen; i++) #1
+libsec/mldsa.c verify_core: == -> <= in result = (diff == 0); #1
+
+# elsewhere: a wipe, a barrier against the compiler or the clearing of the stack; the answers do not change. tests/host/pq_residue_test.sh and ct_leak_test.sh look at what is left.
+libsec/mldsa.c enum: 4608 -> 4607 in enum { Dsastack = 4608 }; #1
+libsec/mldsa.c enum: 4608 -> 4609 in enum { Dsastack = 4608 }; #1
+libsec/mldsa.c keygen: secureZero(xi, sizeof(xi)); -> nothing #1
+libsec/mldsa.c keygen_set: secureStackClear(Dsastack); -> nothing #1
+libsec/mldsa.c keygen_set: volatile -> nothing in int (*volatile f)(int, uchar*, uchar*, const uchar*) = keygen_work; #1
+libsec/mldsa.c keygen_xi: secureZero(&hs, sizeof(hs)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(K, sizeof(K)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(K, sizeof(K)); -> nothing #2
+libsec/mldsa.c keygen_xi: secureZero(buf, sizeof(buf)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #2
+libsec/mldsa.c keygen_xi: secureZero(seed, sizeof(seed)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(seed, sizeof(seed)); -> nothing #2
+libsec/mldsa.c keygen_xi: secureZero(st, sizeof(MLDSAKeygenState)); -> nothing #1
+libsec/mldsa.c keygen_xi: secureZero(st, sizeof(MLDSAKeygenState)); -> nothing #2
+libsec/mldsa.c matvec_mul_dsa: * -> + in secureZero(a_ij, MLDSA_N * sizeof(int32)); #1
+libsec/mldsa.c matvec_mul_dsa: * -> + in secureZero(tmp, MLDSA_N * sizeof(int32)); #1
+libsec/mldsa.c matvec_mul_dsa: secureZero(a_ij, MLDSA_N * sizeof(int32)); -> nothing #1
+libsec/mldsa.c matvec_mul_dsa: secureZero(tmp, MLDSA_N * sizeof(int32)); -> nothing #1
+libsec/mldsa.c sign: secureZero(rnd, sizeof(rnd)); -> nothing #1
+libsec/mldsa.c sign_core: secureZero(&hs, sizeof(hs)); -> nothing #1
+libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #1
+libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #2
+libsec/mldsa.c sign_core: secureZero(K, sizeof(K)); -> nothing #3
+libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #1
+libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #2
+libsec/mldsa.c sign_core: secureZero(rhoprime, sizeof(rhoprime)); -> nothing #3
+libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #1
+libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #2
+libsec/mldsa.c sign_core: secureZero(st, sizeof(MLDSASignState)); -> nothing #3
+libsec/mldsa.c sign_set: secureStackClear(Dsastack); -> nothing #1
+libsec/mldsa.c sign_set: volatile -> nothing in int (*volatile f)(int, uchar*, const uchar*, int, const uchar*, ulong, #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: secureZero(buf, sizeof(buf)); -> nothing #1
+libsec/mldsa_poly.c mldsa_poly_uniform_gamma1: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/mldsa_poly.c mldsa_poly_uniform_gamma1: secureZero(buf, sizeof(buf)); -> nothing #1
+
+# a free taken out: a leak, and the set runs with LeakSanitizer off (a refused verification returns from the middle).
+libsec/mldsa.c keygen_xi: free(st); -> nothing #1
+libsec/mldsa.c keygen_xi: free(st); -> nothing #2
+libsec/mldsa.c matvec_mul_dsa: free(a_ij); -> nothing #1
+libsec/mldsa.c matvec_mul_dsa: free(a_ij); -> nothing #2
+libsec/mldsa.c matvec_mul_dsa: free(tmp); -> nothing #1
+libsec/mldsa.c matvec_mul_dsa: free(tmp); -> nothing #2
+libsec/mldsa.c sign_core: free(st); -> nothing #1
+libsec/mldsa.c sign_core: free(st); -> nothing #2
+libsec/mldsa.c sign_core: free(st); -> nothing #3
+libsec/mldsa.c verify_core: free(st); -> nothing #1
+libsec/mldsa.c verify_core: free(st); -> nothing #2
+libsec/mldsa.c verify_core: free(st); -> nothing #3
+libsec/mldsa.c verify_core: free(st); -> nothing #4
+
+# malloc does not fail in the tests: the branch for it is not taken, and what it returns is not seen; a caller asks only whether the result is 0.
+libsec/mldsa.c keygen_work: 1 -> 0 in return -1; #1
+libsec/mldsa.c keygen_work: 1 -> 2 in return -1; #1
+libsec/mldsa.c keygen_xi: != -> < in if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){ #1
+libsec/mldsa.c keygen_xi: != -> > in if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){ #1
+libsec/mldsa.c keygen_xi: (st == nil) -> (0) in if(st == nil) #1
+libsec/mldsa.c keygen_xi: 1 -> 0 in return -1; #1
+libsec/mldsa.c keygen_xi: 1 -> 0 in return -1; #2
+libsec/mldsa.c keygen_xi: 1 -> 2 in return -1; #1
+libsec/mldsa.c keygen_xi: 1 -> 2 in return -1; #2
+libsec/mldsa.c matvec_mul_dsa: (a_ij == nil || tmp == nil) -> (0) in if(a_ij == nil || tmp == nil){ #1
+libsec/mldsa.c matvec_mul_dsa: 1 -> 0 in return -1; #1
+libsec/mldsa.c matvec_mul_dsa: 1 -> 2 in return -1; #1
+libsec/mldsa.c matvec_mul_dsa: || -> && in if(a_ij == nil || tmp == nil){ #1
+libsec/mldsa.c sign: 0 -> 1 in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
+libsec/mldsa.c sign: 1 -> 2 in return -1; #1
+libsec/mldsa.c sign: 1 -> 2 in return -1; #2
+libsec/mldsa.c sign: > -> < in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
+libsec/mldsa.c sign_core: != -> < in if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){ #1
+libsec/mldsa.c sign_core: != -> > in if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){ #1
+libsec/mldsa.c sign_core: (st == nil) -> (0) in if(st == nil) #1
+libsec/mldsa.c sign_core: 1 -> 0 in return -1; #1
+libsec/mldsa.c sign_core: 1 -> 0 in return -1; #2
+libsec/mldsa.c sign_core: 1 -> 0 in return -1; #3
+libsec/mldsa.c sign_core: 1 -> 2 in return -1; #1
+libsec/mldsa.c sign_core: 1 -> 2 in return -1; #2
+libsec/mldsa.c sign_core: 1 -> 2 in return -1; #3
+libsec/mldsa.c sign_work: 1 -> 0 in return -1; #1
+libsec/mldsa.c sign_work: 1 -> 2 in return -1; #1
+libsec/mldsa.c verify: 0 -> 1 in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
+libsec/mldsa.c verify: > -> < in if(ctxlen < 0 || ctxlen > 255 || (ctxlen > 0 && ctx == nil)) #2
+libsec/mldsa.c verify_core: != -> < in if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){ #1
+libsec/mldsa.c verify_core: != -> > in if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){ #1
+libsec/mldsa.c verify_core: (st == nil) -> (0) in if(st == nil) #1
+libsec/mldsa.c verify_core: 0 -> 1 in return 0; #2
+libsec/mldsa.c verify_core: 0 -> 1 in return 0; #5
+libsec/mldsa_poly.c mldsa_pack_hint: 1 -> 2 in return -1; #1
+libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in return -1; #1
+libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in return -1; #2
+libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in return -1; #3
+
+# not reached through the interface: the signature's length is the set's (the callers pass the constant), an unknown set is asked for by nothing, a context string is refused before these at 256 bytes, and the room past the 255th byte is not used.
+libsec/mldsa.c keygen_work: (set == 87) -> (1) in if(set == 87) #1
+libsec/mldsa.c keygen_work: == -> <= in if(set == 65) #1
+libsec/mldsa.c keygen_work: == -> <= in if(set == 87) #1
+libsec/mldsa.c keygen_work: == -> >= in if(set == 87) #1
+libsec/mldsa.c sign: 0 -> 1 in if(ctxlen > 0) #1
+libsec/mldsa.c sign: 255 -> 256 in uchar pre[2+255], rnd[32]; #1
+libsec/mldsa.c sign_work: (set == 87) -> (1) in if(set == 87) #1
+libsec/mldsa.c sign_work: == -> <= in if(set == 65) #1
+libsec/mldsa.c sign_work: == -> <= in if(set == 87) #1
+libsec/mldsa.c sign_work: == -> >= in if(set == 87) #1
+libsec/mldsa.c verify: 255 -> 256 in uchar pre[2+255]; #1
+libsec/mldsa.c verify_core: != -> < in if(siglen != expected_siglen) #1
+libsec/mldsa.c verify_core: != -> > in if(siglen != expected_siglen) #1
+libsec/mldsa.c verify_core: (siglen != expected_siglen) -> (0) in if(siglen != expected_siglen) #1
+libsec/mldsa.c verify_core: 0 -> 1 in return 0; #1
+libsec/mldsa.c verify_set: (set == 87) -> (1) in if(set == 87) #1
+libsec/mldsa.c verify_set: 0 -> 1 in return 0; #1
+libsec/mldsa.c verify_set: == -> <= in if(set == 65) #1
+libsec/mldsa.c verify_set: == -> <= in if(set == 87) #1
+libsec/mldsa.c verify_set: == -> >= in if(set == 87) #1
+
+# pre[0] left unset, or pre[1] set twice: the byte is whatever the stack had, 0 in these builds. MemorySanitizer would see it; the tests here do not.
+libsec/mldsa.c verify: 0 -> 1 in pre[0] = 0; #1
+libsec/mldsa.c verify: pre[0] = 0; -> nothing #1
+
+# SHAKE's finalize taken out: squeeze finalizes a state that has not been.
+libsec/mldsa.c keygen_xi: shake256_finalize(&hs); -> nothing #1
+libsec/mldsa.c sample_challenge: shake256_finalize(&s); -> nothing #1
+libsec/mldsa.c sign_core: shake256_finalize(&hs); -> nothing #1
+libsec/mldsa.c sign_core: shake256_finalize(&hs); -> nothing #2
+libsec/mldsa.c sign_core: shake256_finalize(&hs); -> nothing #3
+libsec/mldsa.c verify_core: shake256_finalize(&hs); -> nothing #1
+libsec/mldsa.c verify_core: shake256_finalize(&hs); -> nothing #2
+libsec/mldsa_poly.c mldsa_poly_uniform: shake128_finalize(&s); -> nothing #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: shake256_finalize(&s); -> nothing #1
+libsec/mldsa_poly.c mldsa_poly_uniform_gamma1: shake256_finalize(&s); -> nothing #1
+
+# a loop over the rows or columns taken one further: the arrays have MLDSA_MAXK rows and MLDSA_MAXL columns, the row past the set's is worked on and not used; and the two bounds made larger.
+libsec/mldsa.c enum: 7 -> 8 in MLDSA_MAXL = 7, #1
+libsec/mldsa.c enum: 8 -> 9 in MLDSA_MAXK = 8, #1
+libsec/mldsa.c keygen_xi: < -> <= in for(i = 0; i < k; i++){ #1
+libsec/mldsa.c keygen_xi: < -> <= in for(i = 0; i < k; i++){ #3
+libsec/mldsa.c matvec_mul_dsa: < -> <= in for(i = 0; i < k; i++){ #1
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < k; i++){ #4
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < k; i++){ #5
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < l; i++) #2
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < l; i++) #3
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < l; i++){ #2
+libsec/mldsa.c sign_core: < -> <= in for(i = 0; i < l; i++){ #3
+libsec/mldsa.c verify_core: < -> <= in for(i = 0; i < l; i++) #1
+libsec/mldsa.c verify_core: < -> <= in for(i = 0; i < l; i++){ #2
+
+# a reduction taken out or changed where the values are in range without it: Barrett's result is used again only through arithmetic that takes any representative, and the NTT's own reductions follow.
+libsec/mldsa.c keygen_xi: mldsa_poly_reduce(st->t[i]); -> nothing #1
+libsec/mldsa.c matvec_mul_dsa: mldsa_poly_reduce(t[i]); -> nothing #1
+libsec/mldsa.c sign_core: mldsa_poly_reduce(st->tmp); -> nothing #1
+libsec/mldsa.c sign_core: mldsa_poly_reduce(st->tmp); -> nothing #2
+libsec/mldsa.c sign_core: mldsa_poly_reduce(st->w[i]); -> nothing #1
+libsec/mldsa.c sign_core: mldsa_poly_reduce(st->z[i]); -> nothing #1
+libsec/mldsa.c verify_core: mldsa_poly_reduce(st->w1prime[i]); -> nothing #1
+libsec/mldsa.c verify_core: mldsa_poly_reduce(st->w1prime[i]); -> nothing #2
+libsec/mldsa_ntt.c barrett: - -> + in return a - t; #1
+libsec/mldsa_ntt.c barrett: 22 -> 21 in t = (int32)(((int64)a + (1 << 22)) >> 23); #1
+libsec/mldsa_ntt.c barrett: 23 -> 24 in t = (int32)(((int64)a + (1 << 22)) >> 23); #1
+libsec/mldsa_ntt.c barrett: t = (int32)(((int64)a + (1 << 22)) >> 23); -> nothing #1
+libsec/mldsa_ntt.c mldsa_poly_reduce: 0 -> 1 in for(i = 0; i < MLDSA_N; i++) #1
+libsec/mldsa_ntt.c mldsa_poly_reduce: < -> > in for(i = 0; i < MLDSA_N; i++) #1
+libsec/mldsa_ntt.c mldsa_poly_reduce: r[i] = barrett(r[i]); -> nothing #1
+
+# the rejection loop's flags: reject stays set, so a later 'if(reject) continue' does what the one taken out did, and a break taken out only finishes the rows first.
+libsec/mldsa.c sign_core: (reject) -> (0) in if(reject) #1
+libsec/mldsa.c sign_core: (reject) -> (0) in if(reject) #2
+libsec/mldsa.c sign_core: (reject) -> (0) in if(reject) #3
+libsec/mldsa.c sign_core: break; -> nothing #1
+libsec/mldsa.c sign_core: break; -> nothing #2
+libsec/mldsa.c sign_core: continue; -> nothing #1
+libsec/mldsa.c sign_core: continue; -> nothing #2
+libsec/mldsa.c sign_core: continue; -> nothing #3
+
+# ct0's norm is never over in ML-DSA-65 and -87 (a coefficient of c*t0 is at most tau * 2^12 = 200704 and 245760, under gamma2 = 261888), so its rejection is taken by no signing: tests/host/mldsa/gen.py's search of 60000 found none.
+libsec/mldsa.c sign_core: (mldsa_poly_chknorm(st->tmp2, gamma2)) -> (0) in if(mldsa_poly_chknorm(st->tmp2, gamma2)){ #1
+libsec/mldsa.c sign_core: 1 -> 0 in reject = 1; #2
+libsec/mldsa.c sign_core: reject = 1; -> nothing #2
+
+# the bound on rounds: no signing in the tests comes near 814 (dsatest's own build with one round is not in this set), and the counter is used for nothing else.
+libsec/mldsa.c MLDSA_MAXROUNDS: 814 -> 813 in #define MLDSA_MAXROUNDS 814 #1
+libsec/mldsa.c MLDSA_MAXROUNDS: 814 -> 815 in #define MLDSA_MAXROUNDS 814 #1
+libsec/mldsa.c sign_core: (rounds >= MLDSA_MAXROUNDS) -> (0) in if(rounds >= MLDSA_MAXROUNDS){ #1
+libsec/mldsa.c sign_core: ++ -> -- in for(rounds = 0;; rounds++){ #1
+libsec/mldsa.c sign_core: 0 -> 1 in for(rounds = 0;; rounds++){ #1
+libsec/mldsa.c sign_core: >= -> > in if(rounds >= MLDSA_MAXROUNDS){ #1
+
+# an initial 0 taken out of a variable the declaration's storage already has as 0 in these builds, or set again before use.
+libsec/mldsa.c sign_core: sigoff = 0; -> nothing #1
+libsec/mldsa.c sign_core: skoff = 0; -> nothing #1
+libsec/mldsa.c verify_core: sigoff = 0; -> nothing #1
+libsec/mldsa_poly.c mldsa_unpack_hint: idx = 0; -> nothing #1
+
+# the same thing computed: a parameter that has only the sets' two values (eta 2 or 4, gamma2 (q-1)/32), a sign taken with a shift of 30 where the value is under 2^30, a constant whose change does not alter the integer quotient, a mask of bits already clear, a correction for a case that does not arise.
+libsec/mldsa.c keygen_xi: == -> >= in eta_bytes = (eta == 4) ? 128 : 96; #1
+libsec/mldsa.c lowbitsover: 31 -> 30 in sgn = r0 >> 31; #1
+libsec/mldsa.c sign_core: == -> >= in eta_bytes = (eta == 4) ? 128 : 96; #1
+libsec/mldsa_poly.c mldsa_decompose: - -> + in *a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_decompose: 1 -> 2 in *a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_decompose: 2 -> 3 in *a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_decompose: 31 -> 30 in *a0 -= (((MLDSA_Q - 1) / 2 - *a0) >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_decompose: 31 -> 30 in a += (a >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_decompose: 31 -> 30 in r1 ^= ((43 - r1) >> 31) & r1; #1
+libsec/mldsa_poly.c mldsa_decompose: == -> <= in if(gamma2 == (MLDSA_Q - 1) / 88){ #1
+libsec/mldsa_poly.c mldsa_pack_hint: != -> > in if(h[i][j] != 0){ #1
+libsec/mldsa_poly.c mldsa_poly_chknorm: 31 -> 30 in fail |= (u32int)(bound - 1 - t) >> 31; #1
+libsec/mldsa_poly.c mldsa_poly_chknorm: 31 -> 30 in t = r[i] >> 31; #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: == -> >= in if(eta == 4){ #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: == -> <= in if(eta == 2){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: == -> >= in if(eta == 4){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: 7 -> 6 in r[8*i+7] &= 0x1FFF; #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: 7 -> 8 in r[8*i+7] &= 0x1FFF; #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: 8 -> 9 in r[8*i+7] &= 0x1FFF; #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: r[8*i+7] &= 0x1FFF; -> nothing #1
+libsec/mldsa_poly.c mldsa_power2round: 31 -> 30 in a += (a >> 31) & MLDSA_Q; #1
+libsec/mldsa_poly.c mldsa_unpack_hint: 1 -> 2 in prev = -1; #1
+libsec/mldsa_poly.c mldsa_usehint: - -> + in m = (MLDSA_Q - 1) / (2 * gamma2); #1
+libsec/mldsa_poly.c mldsa_usehint: 1 -> 0 in m = (MLDSA_Q - 1) / (2 * gamma2); #1
+libsec/mldsa_poly.c mldsa_usehint: == -> <= in if(h == 0) #1
+libsec/mldsa_poly.c mod5: 205 -> 206 in return a - ((205 * a) >> 10) * 5; #1
+
+# a loop or a buffer bound changed where what is read or written past the end is inside the same structure and written over after, or not looked at.
+libsec/mldsa.c lowbitsover: < -> <= in for(j = 0; j < MLDSA_N; j++){ #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: / -> * in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: 2 -> 1 in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: 8 -> 7 in for(i = 0; i < MLDSA_N/8; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: < -> <= in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_pack_eta: < -> <= in for(i = 0; i < MLDSA_N/8; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_uniform: 3 -> 2 in for(pos = 0; pos + 3 <= (int)sizeof(buf) && ctr < MLDSA_N; pos += 3){ #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: 136 -> 135 in uchar buf[136]; #1
+libsec/mldsa_poly.c mldsa_poly_uniform_eta: < -> <= in if(ctr < MLDSA_N && b < 9) #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: / -> * in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: 2 -> 1 in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: 8 -> 7 in for(i = 0; i < MLDSA_N/8; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: < -> <= in for(i = 0; i < MLDSA_N/2; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_eta: < -> <= in for(i = 0; i < MLDSA_N/8; i++){ #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: 8 -> 9 in for(j = 0; j < 8; j++) #1
+libsec/mldsa_poly.c mldsa_poly_unpack_t0: < -> <= in for(j = 0; j < 8; j++) #1

@@ -246,6 +246,21 @@ document opens not live: a page is laid out again whole, which for
 HTML takes a good part of a second and for a whole book set by troff
 longer. The old drawing stays until the new one is ready.
 
+**Tables** (`.csv`, `.tsv`, `.tab`) are source documents: `Live` in the
+window of the text shows the table beside it. The columns are as wide
+as what is in them, numbers to the right, long cells folded within
+their column, whatever separates the fields (a tab, a comma, a
+semicolon: found from the text); the header stays in view, and so does
+the first column when a table wider than the window is panned (dragged,
+or Left and Right). A row with more or fewer fields than the rest has a
+mark at its left edge. Button 1 on a cell selects it in the text, and
+what you type then replaces it there, with the table following; Tab goes
+on to the next cell and Enter to the one below. Only the text is edited
+and nothing else in it changes, so `Undo`, `Put` and `Edit` are as in
+any window. In the text itself a tab or a newline is one: rows and
+columns are added there. A window showing the table with no text beside
+it (`Render`) goes back to the text, at that cell, when you type.
+
 Markdown and Mermaid are set by `rlayout` (`appl/xenith/render/rlayout.b`),
 the one typesetter, which Lucifer's presentation view uses too:
 headings, emphasis, links, lists, quotes, code, tables and Mermaid

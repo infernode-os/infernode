@@ -183,7 +183,9 @@ newdoc(w: ref Window, k: ref Kind, name: string): ref Doc
 {
 	v := sheetview->new(k, name, evc);
 	setview(w, v);
-	d := ref Doc(v, 1, nil, -1, nil, 0, 0, 0);
+	d := ref Doc(v, 1, nil, -1, nil, 0, 0, 0, 0, 0, 0, 0, -1, nil, nil);
+	if(w.body.file != nil)
+		d.setlen = w.body.file.buf.nc;
 	w.doc = d;
 	views = (v, w.id) :: views;
 	return d;
@@ -330,12 +332,18 @@ nextevent(w: ref Window, e: ref Ev)
 	Opened =>
 		old := d.v;
 		d.v = nv;
+		d.setlen = d.nextlen;
 		d.next = nil;
+		# where the reader has gone while it was being set
+		if(nv.scale == old.scale && nv.rot == old.rot)
+			nv.pan(old.org);
 		dropview(old);
+		repick(w);
 		draw(w);
 		w.settag();
 	Failed =>
 		d.next = nil;
+		unpick(d);
 		dropview(nv);
 		warning(nil, sprint("%s: %s\n", nv.name, n.err));
 	}
@@ -543,6 +551,7 @@ refresh(w: ref Window): string
 	data: array of byte;
 	if(nv.name == f.name)
 		data = array of byte bodytext(w);
+	d.nextlen = f.buf.nc;
 	nv.open(data, nv.name);
 	# the reader's place: where, how large, fitted and turned as before
 	nv.org = d.v.org;
@@ -791,11 +800,20 @@ key(w: ref Window, r: int): int
 	Dat->Kscrollup or Keyboard->Up =>	scroll(w, -lh * 3);
 	Keyboard->Pgdown =>	scroll(w, h - lh);
 	Keyboard->Pgup =>	scroll(w, -(h - lh));
+	Keyboard->Left or Keyboard->Right =>
+		# a document wider than the window (a table)
+		step := w.body.frame.r.dx() / 4;
+		if(r == Keyboard->Left)
+			step = -step;
+		v.pan(Point(v.org.x + step, v.org.y));
+		draw(w);
 	Keyboard->Home =>	scroll(w, -(1<<30));
 	Keyboard->End =>	scroll(w, 1<<30);
 	* =>
 		if(readonly(w))
 			return 1;	# a binary document's text is not typed into
+		if(typed(w, r))
+			return 1;
 		hide(w);	# typing goes to the text
 		return 0;
 	}
@@ -838,11 +856,189 @@ button1(w: ref Window)
 		noted(w, v.result(res));
 		return;
 	}
+	# what knows its place in the text is picked by it
+	(it, q0, q1) := v.eng->source(v.h, n, p);
+	if(it != nil){
+		pickat(w, n, it, q0, q1);
+		draw(w);
+		return;
+	}
 	(word, r, k) := v.wordof(n, p);
 	v.select(n, word, r);
 	if(word != nil)
 		selectword(w, v, n, k, word);
 	draw(w);
+}
+
+# What is set from characters q0 to q1 of the text, clicked on sheet n:
+# marked, and its text selected in the window, so that Snarf and the
+# rest take it, and in the windows showing the text beside it, brought
+# into view. What is typed on the document then goes there (key).
+# While the text is ahead of the document those are not the
+# characters: a live one is set again first, and what is typed
+# meanwhile kept for it (repick)
+pickat(w: ref Window, n: int, it: ref Docengine->Run, q0, q1: int)
+{
+	d := w.doc;
+	f := w.body.file;
+	d.v.select(n, "picked", it.r);
+	unpick(d);
+	if(d.v.name != f.name)
+		return;
+	if(d.stale || d.next != nil || typing(f)){
+		if(!d.live || (u := beside(w)) == nil)
+			return;
+		if(d.next == nil || d.stale || typing(f))
+			refresh(w);
+		# the edit ended at the text's caret: what is after it has
+		# moved by what the text has grown
+		grown := f.buf.nc - d.setlen;
+		if(q0 + grown > u.body.q0)
+			q0 += grown;
+		d.pend = q0;
+		d.was = it.text;
+		return;
+	}
+	if(q0 < 0 || q1 < q0 || q1 > f.buf.nc)
+		return;
+	w.body.q0 = q0;
+	w.body.q1 = q1;
+	f.curtext = w.body;
+	dat->seltext = w.body;
+	dat->argtext = w.body;
+	for(i := 0; i < f.ntext; i++){
+		t := f.text[i];
+		if(t.w != nil && t.w != w && !shown(t.w))
+			t.show(q0, q1);
+	}
+	d.picked = 1;
+	d.at = q0;
+}
+
+unpick(d: ref Doc)
+{
+	d.picked = 0;
+	d.pend = -1;
+	d.was = nil;
+	d.keys = nil;
+}
+
+# A document set again: what is being typed in marked in it, or what was
+# clicked while it was being set picked now, and what was typed since
+# typed. If that is not what was clicked, nothing is: the keys are not
+# another cell's
+repick(w: ref Window)
+{
+	d := w.doc;
+	if(d.v.h < 0 || d.v.eng == nil)
+		return;
+	if(d.pend >= 0){
+		keys := d.keys;
+		(n, it, q0, q1) := d.v.eng->placed(d.v.h, d.pend);
+		u := beside(w);
+		if(it == nil || u == nil || it.text != d.was && (u.body.q0 < q0 || u.body.q0 > q1)){
+			unpick(d);
+			return;
+		}
+		pickat(w, n, it, q0, q1);
+		for(i := 0; i < len keys; i++)
+			key(w, keys[i]);
+	}else if(d.picked){
+		(n, it, nil, nil) := d.v.eng->placed(d.v.h, d.at);
+		if(it != nil)
+			d.v.select(n, "picked", it.r);
+		keys := d.keys;
+		d.keys = nil;
+		for(i := 0; i < len keys; i++)
+			key(w, keys[i]);
+	}
+}
+
+# A key typed on what is picked: into the text beside the document,
+# which stays shown; but a tab goes to what is to the right and a
+# newline to what is below, being in a table's text what divides it.
+# Whether it was taken
+typed(w: ref Window, r: int): int
+{
+	d := w.doc;
+	if(!d.live || !d.picked && d.pend < 0 || (u := beside(w)) == nil)
+		return 0;
+	if(d.pend >= 0 || d.keys != nil){
+		d.keys[len d.keys] = r;
+		return 1;
+	}
+	if(u.body.q0 != d.at)
+		return 0;	# the text's own selection has been moved since
+	if(r != '\t' && r != '\n'){
+		u.typex(u.body, r);
+		d.at = u.body.q0;
+		return 1;
+	}
+	if(d.stale || d.next != nil || typing(w.body.file)){
+		# once the document has what was typed
+		if(d.next == nil || d.stale || typing(w.body.file))
+			refresh(w);
+		d.keys[len d.keys] = r;
+		return 1;
+	}
+	v := d.v;
+	(n, it, nil, nil) := v.eng->placed(v.h, d.at);
+	if(it == nil)
+		return 1;
+	p := Point(it.r.max.x + 1, it.r.min.y + 1);
+	if(r == '\n')
+		p = Point(it.r.min.x + 1, it.r.max.y + 2);
+	# into view first, so that it is not under what is held at the
+	# view's edges (a table's header)
+	inview(w, n, Rect(p, p.add(it.r.size())));
+	(nit, q0, q1) := v.eng->source(v.h, n, p);
+	if(nit != nil){
+		inview(w, n, nit.r);
+		pickat(w, n, nit, q0, q1);
+	}
+	draw(w);
+	return 1;
+}
+
+# Rectangle r of sheet n brought into view, if it is not, with room
+# about it
+inview(w: ref Window, n: int, r: Rect)
+{
+	v := w.doc.v;
+	if(n < 0 || n >= len v.tops)
+		return;
+	r = Rect((r.min.x * v.scale / 100, v.tops[n] + r.min.y * v.scale / 100),
+		(r.max.x * v.scale / 100, v.tops[n] + r.max.y * v.scale / 100));
+	o := v.org;
+	dx := v.r.dx();
+	dy := v.r.dy();
+	if(r.min.x < o.x + dx / 4 && o.x > 0 || r.min.x > o.x + dx)
+		o.x = r.min.x - dx / 3;
+	else if(r.max.x > o.x + dx)
+		o.x = r.max.x - dx * 2 / 3;
+	if(r.min.y < o.y + dy / 6 && o.y > 0 || r.max.y > o.y + dy)
+		o.y = r.min.y - dy / 2;
+	if(o.x != v.org.x || o.y != v.org.y)
+		v.pan(o);
+}
+
+# whether text typed is not yet in the file
+typing(f: ref Filem->File): int
+{
+	for(i := 0; i < f.ntext; i++)
+		if(f.text[i].ncache > 0)
+			return 1;
+	return 0;
+}
+
+# A window showing w's file as text
+beside(w: ref Window): ref Window
+{
+	f := w.body.file;
+	for(i := 0; i < f.ntext; i++)
+		if((u := f.text[i].w) != nil && u != w && !shown(u))
+			return u;
+	return nil;
 }
 
 # The word clicked on the drawing selected in the window's text too,

@@ -175,6 +175,16 @@ runs(nil: int, nil: int): array of Run
 	return nil;
 }
 
+source(nil: int, nil: int, nil: Point): (ref Run, int, int)
+{
+	return (nil, -1, -1);
+}
+
+placed(nil: int, nil: int): (int, ref Run, int, int)
+{
+	return (-1, nil, -1, -1);
+}
+
 links(nil: int): array of Link
 {
 	return nil;

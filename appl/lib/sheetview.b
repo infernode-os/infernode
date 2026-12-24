@@ -213,6 +213,7 @@ View.handle(v: self ref View, e: ref Ev): ref Note
 measure(v: ref View)
 {
 	unband(v);
+	v.foundat = 0;
 	n := v.eng->nsheets(v.h);
 	v.sizes = array[n] of Point;
 	for(i := 0; i < n; i++)
@@ -1082,6 +1083,11 @@ View.wordof(v: self ref View, n: int, p: Point): (string, Rect, int)
 {
 	if(v.h < 0)
 		return (nil, Rect((0, 0), (0, 0)), -1);
+	# an engine that knows what is at a point has no need to list
+	# every word (a table's cells may be a million)
+	(w, nil, nil) := v.eng->source(v.h, n, p);
+	if(w != nil)
+		return (w.text, w.r, -1);
 	runs := v.eng->runs(v.h, n);
 	for(i := 0; i < len runs; i++)
 		if(p.in(runs[i].r))
@@ -1124,6 +1130,7 @@ View.find(v: self ref View, s: string): string
 		return "no document";
 	v.found = nil;
 	v.findstr = nil;
+	v.foundat = 0;
 	if(s == nil)
 		return nil;
 	ls := lower(s);
@@ -1159,6 +1166,16 @@ View.foundon(v: self ref View, n: int): list of Rect
 {
 	if(v.h < 0 || v.findstr == nil)
 		return nil;
+	# asked at every draw: kept until the search or the document changes
+	if(v.foundat != n + 1){
+		v.foundrs = findon(v, n);
+		v.foundat = n + 1;
+	}
+	return v.foundrs;
+}
+
+findon(v: ref View, n: int): list of Rect
+{
 	runs := v.eng->runs(v.h, n);
 	r: list of Rect;
 	for(i := len runs - 1; i >= 0; i--)

@@ -49,6 +49,8 @@ Docengine: module {
 	runs:      fn(h: int, n: int): array of Run;
 	links:     fn(h: int): array of Link;
 	linkat:    fn(h: int, n: int, p: Draw->Point): string;
+	source:    fn(h: int, n: int, p: Draw->Point): (ref Run, int, int);
+	placed:    fn(h: int, q: int): (int, ref Run, int, int);
 	lineto:    fn(h: int, l: int): (int, int);
 	lineat:    fn(h: int, n: int, y: int): int;
 	commands:  fn(h: int): list of string;
@@ -155,6 +157,16 @@ and
 .I lineat
 map a source document's lines to where they are set and back, so a
 window keeps its place going from its text to the document.
+.I Source
+gives what is drawn at
+.I p
+and the characters of the document's text it was set from, first and
+one past the last, the two the same for an empty cell of a table;
+.I placed
+gives the same, its sheet first, for what holds character
+.I q
+of the text.  A table's engine has them, so that a cell clicked on can
+be typed in; the others give nil and -1.
 .I Commands
 are the engine's own, beyond the view's (zoom, fit, paging), and
 .I command

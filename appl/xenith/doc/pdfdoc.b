@@ -254,6 +254,16 @@ runs(h: int, n: int): array of Run
 }
 
 # The document's links: a URI, or "#page=N" for one of its pages
+source(nil: int, nil: int, nil: Point): (ref Run, int, int)
+{
+	return (nil, -1, -1);
+}
+
+placed(nil: int, nil: int): (int, ref Run, int, int)
+{
+	return (-1, nil, -1, -1);
+}
+
 links(h: int): array of Link
 {
 	s := get(h);

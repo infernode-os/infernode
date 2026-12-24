@@ -84,6 +84,15 @@ Docengine: module
 	# what a search found; nil if the engine cannot tell.
 	runs:	fn(h: int, n: int): array of Run;
 
+	# For a source document that keeps where each thing it draws is
+	# in its text: what is drawn at p on sheet n, and the characters
+	# of the text it was set from (an empty cell of a table is a place
+	# between two); (nil, -1, -1) if there is none, or it keeps no such
+	# thing.  And the other way: what is set from character q of the
+	# text, its sheet first.
+	source:	fn(h: int, n: int, p: Draw->Point): (ref Run, int, int);
+	placed:	fn(h: int, q: int): (int, ref Run, int, int);
+
 	# The document's links, and the link at p on sheet n (or nil)
 	links:	fn(h: int): array of Link;
 	linkat:	fn(h: int, n: int, p: Draw->Point): string;

@@ -29,6 +29,8 @@ include "docreg.m";
 	docreg: Docreg;
 	Kind: import docreg;
 
+include "rand.m";
+
 include "testing.m";
 	testing: Testing;
 	T: import testing;
@@ -108,6 +110,8 @@ testKinds(t: ref T)
 	t.assert(k != nil && k.name == "mermaid", "a .mmd is Mermaid");
 	k = docreg->kind("/a/page.html", nil);
 	t.assert(k != nil && k.name == "html", "a .html is HTML");
+	k = docreg->kind("/a/data.TSV", nil);
+	t.assert(k != nil && k.name == "table" && k.class == Docreg->Source, "a .tsv is a table, a source document");
 	k = docreg->kind("/a/pic.webp", nil);
 	t.assert(k != nil && k.name == "image", "a .webp is an image");
 	k = docreg->kind("/a/report", array of byte "%PDF-1.4\n");
@@ -562,6 +566,217 @@ testMarkdownStrips(t: ref T)
 	e->close(h);
 }
 
+# What is in the text's cell holding the first occurrence of s
+incell(e: Docengine, h: int, src, s: string): string
+{
+	for(q := 0; q + len s <= len src; q++)
+		if(src[q:q+len s] == s){
+			(nil, r, nil, nil) := e->placed(h, q);
+			if(r == nil)
+				return "(none)";
+			return r.text;
+		}
+	return "(not in the text)";
+}
+
+testTable(t: ref T)
+{
+	needdisplay(t);
+	src := "name,qty,note\r\n\"Smith, J\",3,\"said \"\"no\"\"\"\r\nJane,1000,\r\n\"two\nlines\",7,5\" pipe\r\n";
+	(e, h) := openfile(t, "table", "/x/a.csv", array of byte src, style(600));
+	t.asserteq(e->nsheets(h), 1, "a table is one sheet");
+	t.asserteq(e->sheetsize(h, 0).x, 600, "as wide as the window, if it fits");
+	t.assert(someink(painted(t, e, h, 0, 100, "table")), "it is painted");
+	t.assertseq(e->text(h), "name\tqty\tnote\nSmith, J\t3\tsaid \"no\"\nJane\t1000\t\ntwo lines\t7\t5\" pipe\n",
+		"its text: a line a row, a tab between cells, no quotes but the cells' own");
+	runs := e->runs(h, 0);
+	t.asserteq(len runs, 11, "a run for each cell that is not empty");
+	for(i := 0; i < len runs; i++){
+		p := runs[i].r.min.add(Point(1, 1));
+		(r, q0, q1) := e->source(h, 0, p);
+		if(r == nil || r.text != runs[i].text || !r.r.eq(runs[i].r)){
+			t.error("what is where " + runs[i].text + " is drawn is something else");
+			continue;
+		}
+		(n, r2, a0, a1) := e->placed(h, q0);
+		t.assert(n == 0 && r2 != nil && r2.r.eq(r.r) && a0 == q0 && a1 == q1, "found by its place in the text: " + r.text);
+	}
+	(r, q0, q1) := e->source(h, 0, runs[3].r.min.add(Point(1, 1)));
+	t.assertseq(src[q0:q1], "Smith, J", "a quoted cell's characters are those inside the quotes");
+	# the empty cell to the right of 1000
+	(r, q0, q1) = e->source(h, 0, Point(runs[7].r.max.x + 2, runs[7].r.min.y + 1));
+	t.assert(r != nil && r.text == nil && q0 == q1 && src[q0-1] == ',' && src[q0] == '\r', "an empty cell is a place between two characters");
+	(nil, y3) := e->lineto(h, 3);
+	(nil, y4) := e->lineto(h, 4);
+	t.asserteq(y3, y4, "both lines of a cell are in its row");
+	e->close(h);
+
+	# what separates the fields is found, whatever the name
+	(e, h) = openfile(t, "table", "/x/b.csv", array of byte "a;b\n1,5;2\n2,5;3\n", style(600));
+	t.assertseq(e->text(h), "a\tb\n1,5\t2\n2,5\t3\n", "semicolons");
+	e->close(h);
+	(e, h) = openfile(t, "table", "/x/c.csv", array of byte "a\tb, c\n1\t2\n", style(600));
+	t.assertseq(e->text(h), "a\tb, c\n1\t2\n", "tabs in a .csv");
+	e->close(h);
+	(e, h) = openfile(t, "table", "/x/d.tsv", array of byte "one, two, three\na\tb\n", style(600));
+	t.assertseq(e->text(h), "one, two, three\na\tb\n", "a tab in a .tsv, before any comma");
+	e->close(h);
+}
+
+# Tables that are not quite
+testTableOdd(t: ref T)
+{
+	needdisplay(t);
+	# a quote that opens nothing takes no rows with it
+	src := "a\tb\n\"12 inch\t1\nmore\t2\nend\"\t3\n5\" x 6\"\t4\n";
+	(e, h) := openfile(t, "table", "/x/q.tsv", array of byte src, style(600));
+	t.assertseq(e->text(h), src, "a stray quote is itself, and its row's end is a row's end");
+	e->close(h);
+	src = "k,v\n\"never closed,1\nnext,2\n";
+	(e, h) = openfile(t, "table", "/x/q.csv", array of byte src, style(600));
+	t.assertseq(incell(e, h, src, "next"), "next", "nor does one never closed");
+	e->close(h);
+	# a title above, a blank line, a row cut short
+	src = "Title of it, all\n\nid,n,s\n1,2,x\n2,3\n3,4,z\n";
+	(e, h) = openfile(t, "table", "/x/r.csv", array of byte src, style(600));
+	t.assertseq(incell(e, h, src, "3,4"), "3", "a row after a short one is in its place");
+	runs := e->runs(h, 0);
+	im := painted(t, e, h, 0, 100, "odd rows");
+	marked := 0;
+	b := array[3] of byte;
+	bg := array[3] of byte;
+	im.readpixels(Rect((im.r.max.x-2, 1), (im.r.max.x-1, 2)), bg);
+	for(y := 1; y < im.r.dy(); y += runs[0].r.dy() + 1){
+		im.readpixels(Rect((1, y), (2, y + 1)), b);
+		if(b[0] != bg[0] || b[1] != bg[1] || b[2] != bg[2])
+			marked++;
+	}
+	# the title has two fields by its comma, the header its own colour
+	t.asserteq(marked, 3, "the header, the title of two fields and the short row stand out");
+	e->close(h);
+}
+
+testTableEdges(t: ref T)
+{
+	needdisplay(t);
+	srcs := array[] of {"", "\n", "\n\n\n", "x", ",", "\"", "\"\"", "\"\n", "\ta", "\r\r\n\r", ",,,\n,", "\u0001\u007f,\u0000",
+		"\ufeffa,b\n1,2\n", "a,b\n1,2", ";;;;\n"};
+	for(i := 0; i < len srcs; i++){
+		(e, h) := openfile(t, "table", "/x/e.csv", array of byte srcs[i], style(200));
+		what := sys->sprint("%q", srcs[i]);
+		sz := e->sheetsize(h, 0);
+		t.assert(sz.x > 0 && sz.y > 0, "has a size: " + what);
+		painted(t, e, h, 0, 100, what);
+		for(q := -1; q <= len srcs[i] + 1; q++)
+			e->placed(h, q);
+		for(y := -2; y < sz.y + 3; y += 5)
+			for(x := -2; x < sz.x + 3; x += 7)
+				e->source(h, 0, Point(x, y));
+		e->text(h);
+		e->lineto(h, 99);
+		e->lineat(h, 0, 9999);
+		t.assertnil(e->restyle(h, style(1)), "one pixel wide: " + what);
+		e->close(h);
+	}
+	(e, h) := openfile(t, "table", "/x/bom.csv", array of byte srcs[12], style(200));
+	t.assertseq(e->text(h), "a\tb\n1\t2\n", "a byte order mark is no part of the first cell");
+	e->close(h);
+	# a cell of one long word, and one of many lines, held to a height
+	s := "k,v\nw,";
+	for(i = 0; i < 5000; i++)
+		s += "wwww";
+	(e, h) = openfile(t, "table", "/x/long.csv", array of byte s, style(300));
+	t.assert(e->sheetsize(h, 0).y < 1000, "a very long cell is cut, in the table");
+	e->close(h);
+}
+
+# A table larger than the view: its header and first column held
+testTableView(t: ref T)
+{
+	needdisplay(t);
+	src := "";
+	for(c := 0; c < 12; c++)
+		src += sys->sprint("column %d\t", c);
+	src += "last\n";
+	for(r := 0; r < 60; r++){
+		for(c = 0; c < 12; c++)
+			src += sys->sprint("r%dc%d\t", r, c);
+		src += "z\n";
+	}
+	(e, h) := openfile(t, "table", "/x/w.tsv", array of byte src, style(400));
+	sz := e->sheetsize(h, 0);
+	t.assert(sz.x > 600, "a table too wide for the window is wider than it");
+	im := display.newimage(Rect((0, 0), (400, 200)), Draw->RGB24, 0, Draw->Blue);
+	org := Point(sz.x - 400, 500);
+	t.assertnil(e->paint(h, 0, 100, im, im.r, org), "a part of it painted");
+	(w, nil, nil) := e->source(h, 0, org.add(Point(395, 5)));
+	t.assert(w != nil && w.text == "last", "the header is at the top of the view, over its column");
+	(w, nil, nil) = e->source(h, 0, org.add(Point(5, 100)));
+	t.assert(w != nil && len w.text > 2 && w.text[len w.text - 2:] == "c0", "the first column at its left");
+	(w, nil, nil) = e->source(h, 0, org.add(Point(5, 5)));
+	t.assert(w != nil && w.text == "column 0", "and its own header in the corner");
+	e->close(h);
+}
+
+# Random cells written as CSV and as TSV, and read back cell by cell
+testTableRandom(t: ref T)
+{
+	needdisplay(t);
+	rand := load Rand Rand->PATH;
+	if(rand == nil)
+		t.fatal("no rand");
+	seed := sys->millisec();
+	rand->init(seed);
+	t.log(sys->sprint("seed %d", seed));
+	bits := array[] of {"a", "bc", " ", "12", "é", "東", "\"", ",", "\n", ";", "-"};
+	for(k := 0; k < 200; k++){
+		nc := 2 + rand->rand(5);
+		nr := 2 + rand->rand(8);
+		src := "";
+		at: list of (int, int, string);
+		for(r := 0; r < nr; r++)
+			for(c := 0; c < nc; c++){
+				s := "";
+				for(n := rand->rand(5); n > 0; n--)
+					s += bits[rand->rand(len bits)];
+				quote := r == 0 || rand->rand(4) == 0;
+				for(i := 0; i < len s; i++)
+					if(s[i] == '"' || s[i] == ',' || s[i] == '\n')
+						quote = 1;
+				q := len src;
+				if(quote){
+					src += "\"";
+					for(i = 0; i < len s; i++){
+						if(s[i] == '"')
+							src += "\"";
+						src[len src] = s[i];
+					}
+					at = (q + 1, len src, s) :: at;
+					src += "\"";
+				}else{
+					src += s;
+					at = (q, len src, s) :: at;
+				}
+				if(c < nc - 1)
+					src += ",";
+				else
+					src += "\n";
+			}
+		# commas the most even: every row has as many
+		(e, h) := openfile(t, "table", "/x/r.csv", array of byte src, style(500));
+		for(; at != nil; at = tl at){
+			(q0, q1, s) := hd at;
+			(nil, w, a0, a1) := e->placed(h, q0);
+			if(w == nil || a0 != q0 || a1 != q1 || w.text != s){
+				t.error(sys->sprint("seed %d table %d: cell %q at %d of %q", seed, k, s, q0, src));
+				e->close(h);
+				return;
+			}
+		}
+		e->close(h);
+	}
+}
+
 sameimage(a, b: ref Image): int
 {
 	if(!a.r.size().eq(b.r.size()))
@@ -671,6 +886,11 @@ init(nil: ref Draw->Context, args: list of string)
 	run("MarkdownStrips", testMarkdownStrips);
 	run("MarkdownLinks", testMarkdownLinks);
 	run("Mermaid", testMermaid);
+	run("Table", testTable);
+	run("TableOdd", testTableOdd);
+	run("TableEdges", testTableEdges);
+	run("TableView", testTableView);
+	run("TableRandom", testTableRandom);
 	run("Html", testHtml);
 	run("AtOnce", testAtOnce);	# last: it loads every engine
 

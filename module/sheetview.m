@@ -106,6 +106,8 @@ Sheetview: module {
 		wordat:	(int, Draw->Rect);
 		findstr:	string;	# what a search is for, in lower case
 		found:	list of int;	# the sheets whose text has it
+		foundat:	int;	# the sheet, from 1, foundon last looked at; 0 for none
+		foundrs:	list of Draw->Rect;	# and where on it
 		# a flowing document painted off dst: the view and half a view
 		# above and below (band, of sheet bandn, bandr in the sheet at
 		# scale), so a scroll copies, and paints only what it exposes

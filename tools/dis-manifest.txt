@@ -1310,6 +1310,7 @@ dis/xenith/doc/imgdoc.dis
 dis/xenith/doc/mddoc.dis
 dis/xenith/doc/mmddoc.dis
 dis/xenith/doc/pdfdoc.dis
+dis/xenith/doc/tabdoc.dis
 dis/xenith/doc/webdoc.dis
 dis/xenith/docreg.dis
 dis/xenith/docview.dis

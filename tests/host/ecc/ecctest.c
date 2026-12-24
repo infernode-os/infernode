@@ -7,12 +7,15 @@
  *			identity, a point with Z != 1, 0*G, n*G, (n+1)*G);
  *			keygen and ECDH round trips, sign then verify;
  *			invalid peer points refused; timing
+ *   ecctest operands	(built -DSMALLOPS) recode's digits, and that the multiplier
+ *			is given as many small numbers whatever the scalar
  *   ecctest ct WHAT	one operation with its secret marked undefined for
  *			valgrind's memcheck (ctgrind): a branch or an address
  *			that depends on it is reported
  *
  * ecc.c is included, so its static functions are reachable.
  */
+#include "smallops.h"
 #include "../../../libsec/ecc.c"
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +37,14 @@ ptbase(const Curve *C, Pt *r)
 	mto(&C->p, r->x, C->gx);
 	mto(&C->p, r->y, C->gy);
 	mone(&C->p, r->z);
+}
+
+static void
+ptidentity(const Curve *C, Pt *r)
+{
+	fzero(r->x, C->p.n);
+	mone(&C->p, r->y);
+	fzero(r->z, C->p.n);
 }
 
 void *mallocz(ulong n, int clr){ void *p = malloc(n); if(p != nil && clr) memset(p, 0, n); return p; }
@@ -120,7 +131,7 @@ isidentity(const Curve *C, const Pt *a)
 /*
  * The base point's table (eccbase.h, made by mkeccbase.py in other
  * arithmetic): every entry is d * 16^(COMBD*t) * G as the general
- * multiplication makes it, and ptbasemul gives what ptmul gives for
+ * multiplication makes it, d odd, and ptbasemul gives what ptmul gives for
  * the scalars at the edges (0, 1, n-1, n, n+1, all ones, one digit
  * alone in each place, all but one digit) and for random ones.
  */
@@ -139,25 +150,22 @@ basetable(const Curve *C, const char *name)
 	mone(&C->p, one);
 	bad = 0;
 	for(t = 0; t < nd/COMBD; t++)
-		for(d = 1; d < 16; d++){
+		for(d = 1; d < 16; d += 2){
 			memset(k, 0, sizeof k);
 			i = COMBD*t;	/* the digit's place, from the least significant */
 			k[C->nbytes-1 - i/2] = d << (i & 1 ? 4 : 0);
 			ptmul(C, &a, k, &G);
-			memmove(b.x, C->gtab + (t*15 + d-1)*2*n, n*sizeof(limb));
-			memmove(b.y, C->gtab + (t*15 + d-1)*2*n + n, n*sizeof(limb));
+			memmove(b.x, C->gtab + (t*NODD + d/2)*2*n, n*sizeof(limb));
+			memmove(b.y, C->gtab + (t*NODD + d/2)*2*n + n, n*sizeof(limb));
 			memmove(b.z, one, n*sizeof(limb));
 			if(!pteq(C, &a, &b))
 				bad++;
-			gselect(C, &b, C->gtab + t*15*2*n, d, one);
+			gselect(C, &b, C->gtab + t*NODD*2*n, d/2, one);
 			if(!pteq(C, &a, &b))
 				bad++;
 		}
 	snprintf(what, sizeof what, "%s: the base point's table is its multiples, and gselect finds each", name);
 	check(bad == 0, what, "");
-	gselect(C, &b, C->gtab, 0, one);
-	snprintf(what, sizeof what, "%s: digit 0 selects the identity", name);
-	check(isidentity(C, &b), what, "");
 
 	bad = 0;
 	ftobytes(nb, C->q.m, C->q.n);
@@ -187,6 +195,87 @@ basetable(const Curve *C, const char *name)
 	}
 	snprintf(what, sizeof what, "%s: k*G by the table is k*G by the general multiplication, %d scalars", name, i);
 	check(bad == 0, what, "");
+}
+
+/* recode's digits are odd and add up to k, or to the order less k; the multiplier is given the same whatever they are */
+static void
+operands(const Curve *C, const char *name)
+{
+	uchar k[48], u[48], nb[48];
+	Pt G, r;
+	felem a, b, d, p16;
+	limb even;
+	char what[96];
+	long n0, n1, m0 = 0, m1 = 0;
+	int i, j, w, nd, v, bad, diff;
+
+	nd = 2*C->nbytes;
+	ptbase(C, &G);
+	ftobytes(nb, C->q.m, C->q.n);
+	bad = diff = 0;
+	for(i = 0; i < 60; i++){
+		genrandom(k, C->nbytes);
+		switch(i){
+		case 0: break;	/* what the others are held to */
+		case 1: case 2: case 3: memset(k, 0, C->nbytes); k[C->nbytes-1] = i; break;
+		case 4: case 5: memmove(k, nb, C->nbytes); k[C->nbytes-1] -= i-3; break;
+		case 6: memset(k, 0, C->nbytes); k[0] = 0x40; break;
+		case 7: memset(k, 0, C->nbytes/2); break;
+		case 8: memset(k + C->nbytes/2, 0, C->nbytes/2); break;
+		case 9: memset(k, 0x11, C->nbytes); break;
+		case 10: memset(k, 0x10, C->nbytes); break;
+		case 11: memset(k, 0, C->nbytes/2 + 7); break;
+		default:
+			if(i < 40)	/* so many digits 0 */
+				for(j = 0; j < i; j++)
+					k[j*7 % C->nbytes] &= j & 1 ? 0x0F : 0xF0;
+		}
+		k[0] &= 0x7F;	/* less than the order */
+		even = recode(C, u, k);
+		/* mod q, most significant first */
+		fzero(a, C->q.n);
+		fzero(p16, C->q.n);
+		p16[0] = 16;
+		mto(&C->q, p16, p16);
+		for(j = 0; j < nd; j++){
+			mmul(&C->q, a, a, p16);
+			v = 2*((u[j/2] >> (j & 1 ? 0 : 4)) & 0xF) - 15;
+			if((digit((v+15)/2, &w) != 0) != (v < 0) || 2*w+1 != abs(v))
+				bad++;
+			fzero(d, C->q.n);
+			d[0] = abs(v);
+			mto(&C->q, d, d);
+			if(v < 0)
+				msub(&C->q, a, a, d);
+			else
+				madd(&C->q, a, a, d);
+		}
+		mfrom(&C->q, a, a);
+		bytestof(b, k, C->q.n);
+		if(even)
+			fsubb(b, C->q.m, b, C->q.n);
+		if(!fequal(a, b, C->q.n) || (even != 0) != !(k[C->nbytes-1] & 1))
+			bad++;
+
+		smallops = 0;
+		ptmul(C, &r, k, &G);
+		n0 = smallops;
+		smallops = 0;
+		ptbasemul(C, &r, k);
+		n1 = smallops;
+		if(i == 0){
+			m0 = n0;
+			m1 = n1;
+		}
+		/* a random limb's upper half is 0 once in 2^32 */
+		if(labs(n0 - m0) > 2 || labs(n1 - m1) > 2)
+			diff++;
+	}
+	snprintf(what, sizeof what, "%s: a scalar's digits are odd and add up to it", name);
+	check(bad == 0, what, "");
+	printf("%s: %ld small numbers in a product, %ld in one of the base point\n", name, m0, m1);
+	snprintf(what, sizeof what, "%s: as many small numbers multiplied (%ld, %ld) whatever the scalar", name, m0, m1);
+	check(diff == 0, what, "");
 }
 
 static void
@@ -741,8 +830,13 @@ main(int argc, char **argv)
 {
 	if(argc == 3 && strcmp(argv[1], "ct") == 0)
 		return ct(argv[2]);
+	if(argc == 2 && strcmp(argv[1], "operands") == 0){
+		operands(&P256, "P-256");
+		operands(&P384, "P-384");
+		return fails != 0;
+	}
 	if(argc != 2){
-		fprintf(stderr, "usage: ecctest vectors.txt | ecctest ct what\n");
+		fprintf(stderr, "usage: ecctest vectors.txt | ecctest operands | ecctest ct what\n");
 		return 2;
 	}
 	vectors(argv[1]);

@@ -16,6 +16,7 @@
  *
  * secp256k1.c is included, so its static functions are reachable.
  */
+#include "../ecc/smallops.h"
 #include "../../../libsec/secp256k1.c"
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,14 @@
 #define VALGRIND_MAKE_MEM_UNDEFINED(p, n)	USED(p)
 #define VALGRIND_MAKE_MEM_DEFINED(p, n)	USED(p)
 #endif
+
+static void
+ptidentity(Pt *r)
+{
+	fzero(r->x);
+	mone(&K1P, r->y);
+	fzero(r->z);
+}
 
 static int secretrng;	/* mark what prng makes undefined (ct mode) */
 
@@ -171,6 +180,82 @@ vectors(const char *file)
 	fclose(f);
 	check(n >= 600, "vectors read", file);
 	printf("%d known answers\n", n);
+}
+
+/* recode's digits are odd and add up to k, or to the order less k; the multiplier is given the same whatever they are */
+static void
+operands(void)
+{
+	uchar k[32], u[32], nb[32];
+	Pt G, r;
+	felem a, b, d, p16;
+	limb even;
+	char what[96];
+	long n0, m0 = 0;
+	int i, j, w, nd, v, bad, diff;
+
+	nd = 64;
+	ptbase(&G);
+	ftobytes(nb, K1N.m);
+	bad = diff = 0;
+	for(i = 0; i < 60; i++){
+		prng(k, 32);
+		switch(i){
+		case 0: break;	/* what the others are held to */
+		case 1: case 2: case 3: memset(k, 0, 32); k[32-1] = i; break;
+		case 4: case 5: memmove(k, nb, 32); k[32-1] -= i-3; break;
+		case 6: memset(k, 0, 32); k[0] = 0x40; break;
+		case 7: memset(k, 0, 32/2); break;
+		case 8: memset(k + 32/2, 0, 32/2); break;
+		case 9: memset(k, 0x11, 32); break;
+		case 10: memset(k, 0x10, 32); break;
+		case 11: memset(k, 0, 32/2 + 7); break;
+		default:
+			if(i < 40)	/* so many digits 0 */
+				for(j = 0; j < i; j++)
+					k[j*7 % 32] &= j & 1 ? 0x0F : 0xF0;
+		}
+		k[0] &= 0x7F;	/* less than the order */
+		even = recode(u, k);
+		/* mod q, most significant first */
+		fzero(a);
+		fzero(p16);
+		p16[0] = 16;
+		mto(&K1N, p16, p16);
+		for(j = 0; j < nd; j++){
+			mmul(&K1N, a, a, p16);
+			v = 2*((u[j/2] >> (j & 1 ? 0 : 4)) & 0xF) - 15;
+			if((digit((v+15)/2, &w) != 0) != (v < 0) || 2*w+1 != abs(v))
+				bad++;
+			fzero(d);
+			d[0] = abs(v);
+			mto(&K1N, d, d);
+			if(v < 0)
+				msub(&K1N, a, a, d);
+			else
+				madd(&K1N, a, a, d);
+		}
+		mfrom(&K1N, a, a);
+		bytestof(b, k);
+		if(even)
+			fsubb(b, K1N.m, b);
+		if(!fequal(a, b) || (even != 0) != !(k[32-1] & 1))
+			bad++;
+
+		smallops = 0;
+		ptmul(&r, k, &G);
+		n0 = smallops;
+		if(i == 0)
+			m0 = n0;
+		/* a random limb's upper half is 0 once in 2^32 */
+		if(labs(n0 - m0) > 2)
+			diff++;
+	}
+	snprintf(what, sizeof what, "a scalar's digits are odd and add up to it");
+	check(bad == 0, what, "");
+	printf("%ld small numbers in a product\n", m0);
+	snprintf(what, sizeof what, "as many small numbers multiplied (%ld) whatever the scalar", m0);
+	check(diff == 0, what, "");
 }
 
 static void
@@ -488,8 +573,12 @@ main(int argc, char **argv)
 {
 	if(argc == 3 && strcmp(argv[1], "ct") == 0)
 		return ct(argv[2]);
+	if(argc == 2 && strcmp(argv[1], "operands") == 0){
+		operands();
+		return fails != 0;
+	}
 	if(argc != 2){
-		fprintf(stderr, "usage: k1test vectors.txt | k1test ct what\n");
+		fprintf(stderr, "usage: k1test vectors.txt | k1test operands | k1test ct what\n");
 		return 2;
 	}
 	vectors(argv[1]);

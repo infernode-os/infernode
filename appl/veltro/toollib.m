@@ -29,6 +29,7 @@ ToolLib: module {
 	# paths a tool is given; nil, or why not
 	validatepath:	fn(path: string): string;
 	checkreadonly:	fn(path: string): string;	# asks /tool/paths
+	stagednote:	fn(path: string): string;	# what to add to "written"; "" if it is where all see it
 
 	# files
 	readfile:	fn(path: string): string;	# whole; "" if it cannot be opened

@@ -1151,6 +1151,7 @@ brokerc: chan of (int, string, string, chan of string, chan of ref Sys->FD);
 # (-1, r) numbers a new one (r gets it, or -1 if the server has none);
 # (n, r) lets view n go, and its stores with it (r when done).
 viewc: chan of (int, chan of int);
+keptc: chan of (int, chan of string);	# (view, what its memory keeps, for its first prompt)
 agentsc: chan of (int, string);	# (view, what to write to its agents' ctl)
 activitystores := 0;	# -A: sessions keep the activity's stores
 toolctlpath := "";	# the tool server's control file, named before /tool is moved
@@ -1195,22 +1196,18 @@ toolbroker(ready: chan of int)
 		if(toolctlpath != "")
 			writefile(toolctlpath, "forget " + string vn);
 		vr <-= 1;
+	(kv, kr) := <-keptc =>
+		al: AgentLib;
+		(al, vlibs) = viewlib(bal, vlibs, kv);
+		if(al == nil)
+			kr <-= "";
+		else
+			spawn keptreply(al, kr);
 	(view, name, args, resultch, pidc) := <-brokerc =>
 		if(resultch == nil)
 			return;		# the server is going
-		al := bal;
-		if(view >= 0) {
-			al = nil;
-			for(vl := vlibs; vl != nil; vl = tl vl)
-				if((hd vl).view == view)
-					al = (hd vl).al;
-			if(al == nil && (al = load AgentLib AgentLib->PATH) != nil) {
-				al->init();
-				al->setverbose(verbose);
-				al->settoolmount(sys->sprint("%s/.s/%d", toolmount, view));
-				vlibs = ref Viewlib(view, al) :: vlibs;
-			}
-		}
+		al: AgentLib;
+		(al, vlibs) = viewlib(bal, vlibs, view);
 		if(al == nil) {
 			resultch <-= "error: tool broker unavailable";
 			continue;
@@ -1220,6 +1217,50 @@ toolbroker(ready: chan of int)
 			continue;
 		}
 		spawn brokered(al, name, args, resultch, pidc);
+	}
+}
+
+# The AgentLib whose tool mount is the view's, made the first time.
+viewlib(bal: AgentLib, vlibs: list of ref Viewlib, view: int): (AgentLib, list of ref Viewlib)
+{
+	if(view < 0)
+		return (bal, vlibs);
+	for(vl := vlibs; vl != nil; vl = tl vl)
+		if((hd vl).view == view)
+			return ((hd vl).al, vlibs);
+	al := load AgentLib AgentLib->PATH;
+	if(al == nil)
+		return (nil, vlibs);
+	al->init();
+	al->setverbose(verbose);
+	al->settoolmount(sys->sprint("%s/.s/%d", toolmount, view));
+	return (al, ref Viewlib(view, al) :: vlibs);
+}
+
+keptreply(al: AgentLib, r: chan of string)
+{
+	r <-= al->memorysection();
+}
+
+# What the session's memory keeps, for its first prompt; "" if nothing is
+# kept, or the tool does not say in time: a session starts all the same.
+KEPTWAIT: con 10*1000;
+
+keptsection(s: ref Session): string
+{
+	if(keptc == nil)
+		return "";
+	r := chan[1] of string;
+	late := chan[1] of int;
+	keptc <-= (s.view, r);
+	d := after(late, KEPTWAIT);
+	alt {
+	t := <-r =>
+		cancel(d);
+		return t;
+	<-late =>
+		log(s, "the memory tool did not answer: what it keeps is not in the prompt");
+		return "";
 	}
 }
 
@@ -2083,6 +2124,8 @@ setsystemprompt(s: ref Session): string
 	if(s.persona != "")
 		persona = readfile("/lib/veltro/agents/" + s.persona + ".txt");
 	suffix := rolesuffix(s);
+	if((kept := keptsection(s)) != "")
+		suffix = "\n\n" + strip(kept) + suffix;
 
 	MAXWRITE: con 65000;
 	suffixbytes := array of byte suffix;
@@ -3250,6 +3293,7 @@ serveloop(tchanc: chan of chan of ref Tmsg, errc: chan of string, caps: ref NsCo
 		brokerc = chan of (int, string, string, chan of string, chan of ref Sys->FD);
 		viewc = chan of (int, chan of int);
 		agentsc = chan of (int, string);
+		keptc = chan of (int, chan of string);
 		bready := chan of int;
 		spawn toolbroker(bready);
 		<-bready;

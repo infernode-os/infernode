@@ -1,4 +1,4 @@
-# The limits on agents that agents make (tools9p(4), docs/AGENT-TREE.md),
+# The limits on agents (tools9p(4), docs/AGENT-TREE.md, docs/AGENT-MEMORY.md),
 # read when a root tool server starts.  Change them while it runs with
 #	echo limit agents 32 > /mnt/toolctl/ctl
 # and read them back from /mnt/toolctl/agents/limits.
@@ -7,6 +7,9 @@
 # children: the most alive under any one agent
 # hops: the most agents' turns one after another, each begun by another
 #	agent's message, since a person last wrote
+# index: the most bytes of a session's first prompt that list what the
+#	memory tool keeps, the newest first; 0 for none
 agents 16
 children 4
 hops 32
+index 16384

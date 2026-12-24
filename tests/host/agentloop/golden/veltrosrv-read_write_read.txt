@@ -12,7 +12,7 @@ assistant-call call_read_write_read_0_2 read {"args": "\/usr\/agentloop\/a.txt"}
 tool-result call_read_write_read_0_0:
   |     1	alpha
 tool-result call_read_write_read_0_1:
-  | wrote 5 bytes to /usr/agentloop/a.txt
+  | wrote 5 bytes to /usr/agentloop/a.txt (staged: nobody else sees it until the user applies it)
 tool-result call_read_write_read_0_2:
   |     1	omega
 
@@ -34,7 +34,7 @@ tool-result call_read_write_read_0_2:
   | tool read: done,     1	alpha\n
   | tool write: args {"args": "/usr/agentloop/a.txt omega"}
   | tool write: calling with 38 bytes
-  | tool write: done, wrote 5 bytes to /usr/agentloop/a.txt
+  | tool write: done, wrote 5 bytes to /usr/agentloop/a.txt (staged: nobody else sees it until the user applies it)
   | tool read: args {"args": "/usr/agentloop/a.txt"}
   | tool read: calling with 32 bytes
   | tool read: done,     1	omega

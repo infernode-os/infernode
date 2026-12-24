@@ -25,7 +25,7 @@ include "draw.m";
 include "../tool.m";
 include "../toollib.m";
 	toollib: ToolLib;
-	checkreadonly, ensuredir, unescape: import toollib;
+	checkreadonly, ensuredir, stagednote, unescape: import toollib;
 
 ToolWrite: module {
 	init: fn(): string;
@@ -131,7 +131,7 @@ exec(args: string): string
 	if(n != len data)
 		return sys->sprint("error: write to %s stopped at %d of %d bytes: the file holds only that much; write it again", path, n, len data);
 
-	return sys->sprint("wrote %d bytes to %s", n, path);
+	return sys->sprint("wrote %d bytes to %s", n, path) + stagednote(path);
 }
 
 # Parse path and content from args

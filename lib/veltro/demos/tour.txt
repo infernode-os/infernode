@@ -220,7 +220,8 @@ SECTION 8: Persistence — I Remember
     - User preferences
     - State across conversations
 
-    Memory is stored in `/tmp/veltro/memory/` — files, of course.
+    Memory is a file for each key — of course. A line of each is in my
+    first prompt when we next talk, so I know what I have kept.
   - in chat: I remembered today's date — memory persists across restarts
   - memory delete tour_date to clean up
   - wait for their reply

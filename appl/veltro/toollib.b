@@ -270,6 +270,28 @@ checkreadonly(path: string): string
 	return sys->sprint("error: %s is not covered by an rw path grant", path);
 }
 
+# What a tool that has written path adds to its answer.  A call's writes
+# go to the activity's overlay (nsconstruct's overlaywritepaths), but for
+# its scratch and the services written directly: until the user applies
+# them nobody else has them.  "wrote 3 bytes to /n/board/claims/3" was read
+# as done, by agents on six machines, each with a claim no other could
+# see (docs/AGENT-LAB.md).
+stagednote(path: string): string
+{
+	if(underpath(path, "/tmp/veltro/scratch") || path == "/mnt/msg/draft" || path == "/mnt/msg/flag")
+		return "";
+	(ok, nil) := sys->stat("/tool/activity");
+	if(ok < 0)
+		return "";
+	return " (staged: nobody else sees it until the user applies it)";
+}
+
+underpath(path, dir: string): int
+{
+	return len path >= len dir && path[0:len dir] == dir &&
+		(len path == len dir || path[len dir] == '/');
+}
+
 # Read entire file contents
 readfile(path: string): string
 {

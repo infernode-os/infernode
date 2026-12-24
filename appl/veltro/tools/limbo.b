@@ -35,7 +35,7 @@ include "string.m";
 include "../tool.m";
 include "../toollib.m";
 	toollib: ToolLib;
-	checkreadonly: import toollib;
+	checkreadonly, stagednote: import toollib;
 
 ToolLimbo: module {
 	init: fn(): string;
@@ -419,7 +419,7 @@ save(resp, outpath: string): string
 	# (a file that was there is cut short by now: say so)
 	if(sys->write(fd, b, len b) != len b)
 		return sys->sprint("\nNot saved to %s: the write failed (%r), and the file now holds only part of the source.", outpath);
-	return "\nSaved to " + outpath + " (change it with edit, check it with limbo compile " + outpath + ").";
+	return "\nSaved to " + outpath + " (change it with edit, check it with limbo compile " + outpath + ")." + stagednote(outpath);
 }
 
 # Extract the first ```limbo ... ``` block from a model response.

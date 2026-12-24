@@ -239,6 +239,15 @@ Where it holds none (a gateway's, or a model that does not think) the
 system prompt is rewritten: a model that ranks the system prompt above
 the conversation did not take a role or a brief given in a note.  A
 change of name space always goes as a note.
+.IP
+The prompt also lists what the session's
+.B memory
+tool keeps, if it has one: each key and the first line of its value, the
+newest first, in at most the bytes of the limit
+.B index
+.RI ( tools9p (8)),
+as notes and not as instructions.
+It is made from the files as the prompt is.
 .TP
 .BI model " name"
 .TP

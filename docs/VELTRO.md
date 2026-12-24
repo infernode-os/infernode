@@ -306,7 +306,7 @@ plan-mode.txt        security.txt         xenith.txt
 
 Two distinct stores:
 
-- **`memory` tool** — agent-controlled key/value store. `memory save K V`, `memory load K`, `memory list`, `memory clear`. Persists to `/tmp/veltro/memory/{agentid}/`.
+- **`memory` tool** — agent-controlled key/value store. `memory save K V`, `memory load K`, `memory list`, `memory find PATTERN`, `memory clear`: a file a key under `/tmp/veltro/memory/{agentid}/`. The main agent's is kept from one session to the next, in `/usr/inferno/veltro/memory`, which the login profile binds there. The first line of each value, newest first, is in a session's first prompt, up to `limit index` bytes (tools9p(8); [AGENT-MEMORY.md](AGENT-MEMORY.md)).
 - **Sessions** — full conversation transcripts for `veltro`, written to `/usr/inferno/veltro/sessions/`. Resume with `veltro -r name` or `veltro -r last`.
 
 ## Common workflows

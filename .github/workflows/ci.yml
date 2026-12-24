@@ -438,6 +438,15 @@ jobs:
         ROOT=. bash tests/host/profile_home_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
 
+    - name: Run agent memory check
+      run: |
+        # The main agent's memory is kept in /usr, where snapshots are
+        # taken and a board's card is, and what was in /tmp moves there.
+        chmod +x tests/host/profile_memory_test.sh
+        rc=0
+        ROOT=. bash tests/host/profile_memory_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+
     - name: Run user profile check
       run: |
         # The user's own profile is run at the end of the login profile,

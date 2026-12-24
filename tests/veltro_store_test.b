@@ -185,6 +185,53 @@ testMemoryLifetime(t: ref T)
 	c0.call("clear");
 }
 
+# list gives each key and the first line of what it holds, the newest
+# first; find looks in every line of every value.
+testMemoryListFind(t: ref T)
+{
+	a := agent(MEMORY, 0);
+	a.call("clear");
+	t.assertseq(a.call("list"), "(no stored keys)", "nothing kept, nothing listed");
+	a.call("save printer \n\nThe office printer is at 10.1.2.3\nIt jams on Mondays.");
+	a.call("save beta Dates are written 9.IV.2026");
+	a.call("save long " + pad(500));
+	old := "/tmp/veltro/memory/0/printer";
+	d := sys->nulldir;
+	(nil, now) := sys->stat(old);
+	d.mtime = now.mtime + 100;
+	t.assert(sys->wstat(old, d) >= 0, "the printer is the newest");
+	l := a.call("list");
+	(n, w) := sys->tokenize(l, "\n");
+	t.asserteq(n, 4, "a line for each: " + l);
+	if(n == 4) {
+		t.assertseq(hd w, "3 keys:", "how many");
+		t.assertseq(hd tl w, "printer: The office printer is at 10.1.2.3", "the newest first, by its first line with anything in it");
+		t.assertseq(hd tl tl w, "beta: Dates are written 9.IV.2026", "those of one second by name");
+		t.assertseq(hd tl tl tl w, "long: " + pad(160) + "...", "a long line cut");
+	}
+	t.assertseq(a.call("find MONDAY|tuesday"), "1 lines:\nprinter: It jams on Mondays. (load has more)", "find looks past the first line, in any case");
+	t.assertseq(a.call("find beta"), "1 lines:\nbeta: Dates are written 9.IV.2026", "and at the key");
+	a.call("save far " + pad(900) + " the match is here");
+	t.assert(contains(a.call("find match is"), "the match is here"), "a match far along a line is shown");
+	a.call("delete far");
+	t.assertseq(a.call("find scanner"), "nothing matches in 3 keys", "and says how many it looked in");
+	t.assert(contains(a.call("find ("), "error: invalid pattern"), "a pattern that is none is refused");
+	t.assert(contains(a.call("find"), "error: usage"), "and no pattern");
+	for(i := 0; i < 120; i++)
+		a.call(sys->sprint("save k%d many of these", i));
+	r := a.call("find many of");
+	t.assert(contains(r, "100 lines:") && contains(r, "stopped at 100 lines"), "a hundred lines, and that there are more");
+	a.call("clear");
+}
+
+pad(n: int): string
+{
+	s := "";
+	while(len s < n)
+		s += "x";
+	return s;
+}
+
 testPlanPerActivity(t: ref T)
 {
 	a1 := agent(PLAN, 1);
@@ -255,6 +302,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("Memory/PerActivity", testMemoryPerActivity);
 	run("Memory/Lifetime", testMemoryLifetime);
+	run("Memory/ListFind", testMemoryListFind);
 	run("Plan/PerActivity", testPlanPerActivity);
 	run("Plan/CurrentIsANumber", testPlanCurrentIsANumber);
 	run("Plan/StepOneLine", testPlanStepOneLine);

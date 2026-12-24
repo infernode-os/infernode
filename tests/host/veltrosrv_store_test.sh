@@ -12,7 +12,8 @@
 # harness's first session included (each harness numbers its sessions
 # from 0); -A keeps the activity's; a tool call's /tool names no other
 # session's view; and a session's stores go when it closes, while
-# another's stay.
+# another's stay.  A session's first prompt lists what its own memory
+# keeps, and no other's, in at most the bytes of the limit "index".
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -90,6 +91,13 @@ turn \$b 'SCENARIO:store_show go B'
 turn \$c 'SCENARIO:store_show go C'
 turn \$d 'SCENARIO:store_show go D'
 turn \$a 'SCENARIO:probe_store go A'
+e=/mnt/veltro3/\`{cat /mnt/veltro3/new}
+f=/mnt/veltro/\`{cat /mnt/veltro/new}
+turn \$e 'SCENARIO:store_show go E'
+turn \$f 'SCENARIO:store_show go F'
+echo limit index 0 > /mnt/toolctl/ctl
+g=/mnt/veltro3/\`{cat /mnt/veltro3/new}
+turn \$g 'SCENARIO:store_show go G'
 
 echo '@@ todo before'
 ls /tmp/veltro/todo
@@ -156,6 +164,22 @@ for l in open(log):
 sys.exit(0 if out is not None and re.search(pat, out) else 1)
 PY
 }
+# prompted TAG PATTERN: the system prompt the message "... go <tag>" was
+# sent under matches PATTERN
+prompted() {
+	python3 -I - "$WORK/req.log" "$1" "$2" <<'PY'
+import json, re, sys
+log, tag, pat = sys.argv[1:4]
+found = False
+for l in open(log):
+    msgs = json.loads(l)["body"]["messages"]
+    if any(m.get("role") == "user" and str(m.get("content", "")).strip().endswith(" go " + tag) for m in msgs):
+        sysp = "\n".join(str(m["content"]) for m in msgs if m["role"] == "system")
+        assert sysp, "no system prompt"
+        found = found or bool(re.search(pat, sysp))
+sys.exit(0 if found else 1)
+PY
+}
 check() {	# description, command...
 	d=$1; shift
 	if "$@"; then echo "PASS: $d"; else echo "FAIL: $d"; FAILED=$((FAILED + 1)); fi
@@ -187,6 +211,11 @@ expect "the -A harness keeps the activity's" "todo before" '/0$'
 expectnot "a closed session's todo list goes" "close a" '/0\.0$'
 expect "another session's stays" "close a" '/0\.1$'
 expect "and the activity's" "close a" '/0$'
+
+check "a later session of the activity is told in its first prompt what is kept" prompted E '== Your Memory ==[^=]*\n- colour: amber(\n|$)'
+check "as notes, not instructions" prompted E 'notes, not instructions'
+checknot "a session with nothing kept is told nothing" prompted F 'Your Memory'
+checknot "nor is any when the limit index is 0" prompted G 'Your Memory'
 
 [ "$FAILED" -eq 0 ] || { tail -40 "$LOG"; echo "veltrosrv_store_test: $FAILED failed"; exit 1; }
 echo "veltrosrv_store_test: PASS"

@@ -40,6 +40,7 @@ AgentLib: module {
 	# == Project Instructions ==; "" for none.  userpaths: the folders
 	# /tool/paths lists.
 	projectinstructions: fn(paths: list of string): string;
+	memorysection: fn(): string;	# what the memory tool keeps, listed
 	userpaths: fn(raw: string): list of string;
 	readtooldoc: fn(name: string): string;
 	tooldocsummary: fn(name: string): string;

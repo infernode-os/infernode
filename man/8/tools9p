@@ -282,11 +282,17 @@ or
 .B agents
 (alive in the whole tree, this server's and all below it) and
 .B children
-(alive of one agent) and
+(alive of one agent),
 .B hops
 (agents' turns one after another, each begun by another agent's message,
 since a person last wrote: agents that answer messages with messages do
-not stop of themselves).  They are read from
+not stop of themselves), and
+.B index
+(the most bytes of a session's first prompt that list what its
+.B memory
+tool keeps, the newest first:
+.IR veltrosrv (4)).
+They are read from
 .B /lib/veltro/limits
 at start and set while it runs by
 .BI "limit " "name n"
@@ -298,7 +304,9 @@ or
 .B children
 unset no agent is made; with
 .B hops
-unset there is no such limit.
+unset there is no such limit; with
+.B index
+unset or 0 nothing is listed.
 A last line,
 .BI hop " n word" ,
 is the reader's own turn's place in such a chain, 0 in one a person began, and the name of what they wrote:

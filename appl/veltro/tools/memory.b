@@ -20,7 +20,8 @@ implement ToolMemory;
 #   memory save <key> <value>     # Store a value
 #   memory load <key>             # Retrieve a value
 #   memory delete <key>           # Delete a key
-#   memory list                   # List all keys
+#   memory list                   # Each key and its first line, newest first
+#   memory find <pattern>         # Lines that match, of every value
 #   memory clear                  # Clear all keys
 #
 # Examples:
@@ -29,7 +30,15 @@ implement ToolMemory;
 #   memory save context "Working on authentication module"
 #   memory list
 #
-# Keys are alphanumeric with underscores. Values are stored as-is.
+# Keys are alphanumeric with underscores. Values are stored as-is, one
+# file a key: list and find read those files each time, so there is no
+# index beside them to go stale. The harness puts list's answer in a
+# session's first prompt (agentlib's memorysection): with keys alone, or
+# nothing said, an agent did not look (docs/AGENT-MEMORY.md).
+#
+# The store is /tmp/veltro/memory/<store> in every program's name space;
+# the login profile binds the main agent's from /usr, where snapshots
+# are taken and a board's card is.
 #
 
 include "sys.m";
@@ -43,6 +52,9 @@ include "bufio.m";
 
 include "string.m";
 	str: String;
+
+include "regex.m";
+	regex: Regex;
 
 include "../tool.m";
 include "../toollib.m";
@@ -62,6 +74,9 @@ ToolMemory: module {
 MEMORY_BASE: con "/tmp/veltro/memory";
 DEFAULT_AGENT: con "default";
 MAIN_AGENT: con "0";	# the activity whose memory is kept across sessions
+LINELEN: con 160;	# characters of a value's first line that list shows
+FINDLEN: con 400;	# and of a line that find shows
+MAXFOUND: con 100;	# lines find gives
 
 # Current agent ID (set at each call: /tool is served to a call, not
 # to the tool server that loads this module)
@@ -83,6 +98,9 @@ init(): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
+	regex = load Regex Regex->PATH;
+	if(regex == nil)
+		return "cannot load Regex";
 
 	agentid = getagentid();
 
@@ -101,7 +119,8 @@ doc(): string
 		"  memory save <key> <value>  # Store a value\n" +
 		"  memory load <key>          # Retrieve a value\n" +
 		"  memory delete <key>        # Delete a key\n" +
-		"  memory list                # List all keys\n" +
+		"  memory list                # Each key and its first line, newest first\n" +
+		"  memory find <pattern>      # The lines that match, in every value\n" +
 		"  memory clear               # Clear all keys\n" +
 		"  memory append <key> <val>  # Append to existing value\n\n" +
 		"Arguments:\n" +
@@ -112,7 +131,11 @@ doc(): string
 		"  memory load project\n" +
 		"  memory save notes \"Working on auth\"\n" +
 		"  memory append notes \" - added login\"\n" +
-		"  memory list\n\n" +
+		"  memory list\n" +
+		"  memory find printer|scanner\n\n" +
+		"find takes a regular expression (. * + ? | () [] ^ $), any case.\n" +
+		"Begin a value with a line that says what it is: list, and the first\n" +
+		"prompt of a later session, show that line.\n\n" +
 		"Each agent has its own memory. The main agent's persists across\n" +
 		"sessions; a task's lasts as long as the task.";
 }
@@ -121,12 +144,12 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"memory\"," +
-		"\"description\":\"Key-value storage of this agent's own: the main agent's survives across sessions, a task's lasts as long as the task. Keys are letters, digits, underscore and hyphen.\"," +
+		"\"description\":\"Key-value storage of this agent's own: the main agent's survives across sessions, a task's lasts as long as the task. list gives each key and its first line; find gives the lines of every value that match a regular expression, in any case (printer|scanner). Keys are letters, digits, underscore and hyphen; begin a value with a line that says what it is.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
-				"\"command\":{\"type\":\"string\",\"description\":\"One of: save, load, delete, list, clear, append.\"}," +
-				"\"args\":{\"type\":\"string\",\"description\":\"For save/append: key followed by value. For load/delete: the key. Omit for list/clear.\"}" +
+				"\"command\":{\"type\":\"string\",\"description\":\"One of: save, load, delete, list, find, clear, append.\"}," +
+				"\"args\":{\"type\":\"string\",\"description\":\"For save/append: key followed by value. For load/delete: the key. For find: the pattern. Omit for list/clear.\"}" +
 			"}," +
 			"\"required\":[\"command\"]" +
 		"}" +
@@ -147,7 +170,7 @@ exec(args: string): string
 
 	args = strip(args);
 	if(args == "")
-		return "error: usage: memory <save|load|delete|list|clear|append> [args...]";
+		return "error: usage: memory <save|load|delete|list|find|clear|append> [args...]";
 
 	# Parse command
 	(cmd, rest) := splitfirst(args);
@@ -162,6 +185,8 @@ exec(args: string): string
 		return dodelete(rest);
 	"list" =>
 		return dolist();
+	"find" =>
+		return dofind(rest);
 	"clear" =>
 		return doclear();
 	"append" =>
@@ -239,39 +264,147 @@ dodelete(args: string): string
 	return "deleted '" + key + "'";
 }
 
-# List all keys
+# What is kept, the newest first: only what this tool could have stored
+# is a key, and a name put there some other way is not echoed to the model.
+entries(): array of Sys->Dir
+{
+	fd := sys->open(memorypath(), Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	l: list of Sys->Dir;
+	n := 0;
+	for(;;) {
+		(nd, dirs) := sys->dirread(fd);
+		if(nd <= 0)
+			break;
+		for(i := 0; i < nd; i++)
+			if(validkey(dirs[i].name)) {
+				l = dirs[i] :: l;
+				n++;
+			}
+	}
+	a := array[n] of Sys->Dir;
+	for(i := 0; l != nil; l = tl l)
+		a[i++] = hd l;
+	sort(a, array[n] of Sys->Dir);
+	return a;
+}
+
+# newest first; those of one second by name
+before(a, b: Sys->Dir): int
+{
+	if(a.mtime != b.mtime)
+		return a.mtime > b.mtime;
+	return a.name < b.name;
+}
+
+sort(a, tmp: array of Sys->Dir)
+{
+	n := len a;
+	if(n < 2)
+		return;
+	m := n / 2;
+	sort(a[0:m], tmp[0:m]);
+	sort(a[m:], tmp[m:]);
+	tmp[0:] = a;
+	i := 0;
+	j := m;
+	for(k := 0; k < n; k++)
+		if(j >= n || (i < m && !before(tmp[j], tmp[i])))
+			a[k] = tmp[i++];
+		else
+			a[k] = tmp[j++];
+}
+
+# Each key and the first line of what it holds.
 dolist(): string
 {
-	path := memorypath();
+	a := entries();
+	if(len a == 0)
+		return "(no stored keys)";
+	result := sys->sprint("%d keys:", len a);
+	for(i := 0; i < len a; i++)
+		result += "\n" + a[i].name + ": " + firstline(keypath(a[i].name));
+	return result;
+}
+
+# The first line with anything in it, at most LINELEN characters.
+firstline(path: string): string
+{
 	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil)
-		return "(no stored keys)";
+		return "";
+	buf := array[4*LINELEN] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	(nil, lines) := sys->tokenize(string buf[0:n], "\r\n");
+	for(; lines != nil; lines = tl lines)
+		if((l := strip(hd lines)) != "")
+			return oneline(l, LINELEN);
+	return "";
+}
 
+# s on one line, with no control characters, cut at max characters.
+oneline(s: string, max: int): string
+{
+	cut := len s > max;
+	if(cut)
+		s = s[0:max];
+	for(i := 0; i < len s; i++)
+		if(s[i] < ' ' || s[i] == 16r7f)
+			s[i] = ' ';
+	if(cut)
+		s += "...";
+	return s;
+}
+
+# The lines of every value that match, and the keys that do, newest first.
+dofind(args: string): string
+{
+	pattern := stripquotes(strip(args));
+	if(pattern == "")
+		return "error: usage: memory find <pattern>";
+	(re, err) := regex->compile(str->tolower(pattern), 0);
+	if(re == nil)
+		return "error: invalid pattern '" + pattern + "': " + err;
+	a := entries();
 	result := "";
-	count := 0;
-
-	for(;;) {
-		(n, dirs) := sys->dirread(fd);
-		if(n <= 0)
-			break;
-		for(i := 0; i < n; i++) {
-			name := dirs[i].name;
-			# only what this tool could have stored is a key: a name
-			# put there some other way is not echoed to the model
-			if(!validkey(name))
-				continue;
-			if(result != "")
-				result += "\n";
-			result += name;
-			count++;
+	n := 0;
+	for(i := 0; i < len a; i++) {
+		(text, rerr) := readtext(keypath(a[i].name));
+		if(rerr != nil) {
+			result += sys->sprint("\n%s: (cannot be read: %s)", a[i].name, rerr);
+			continue;
+		}
+		(nil, lines) := sys->tokenize(text, "\r\n");
+		all := lines != nil && tl lines == nil;
+		named := regex->execute(re, str->tolower(a[i].name)) != nil;
+		for(; lines != nil; lines = tl lines) {
+			line := hd lines;
+			if(!named) {
+				at := regex->execute(re, str->tolower(line));
+				if(at == nil)
+					continue;
+				# a match far along a long line is what is shown
+				(st, nil) := at[0];
+				if(st > FINDLEN - 40)
+					line = "..." + line[st - 60:];
+			}
+			if(n == MAXFOUND)
+				return sys->sprint("%d lines:%s\n... (stopped at %d lines: there are more; use a narrower pattern)", n, result, n);
+			more := "";
+			if(!all)
+				more = " (load has more)";
+			result += "\n" + a[i].name + ": " + oneline(line, FINDLEN) + more;
+			n++;
+			if(named)
+				break;
 		}
 	}
-	fd = nil;
-
-	if(count == 0)
-		return "(no stored keys)";
-
-	return sys->sprint("%d keys:\n%s", count, result);
+	if(result == "")
+		return sys->sprint("nothing matches in %d keys", len a);
+	return sys->sprint("%d lines:%s", n, result);
 }
 
 # Clear all keys

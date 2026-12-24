@@ -9,7 +9,7 @@ tools: list read write
 assistant-call call_write_then_read_0_0 write {"args": "\/usr\/agentloop\/c.txt gamma"}
 assistant-call call_write_then_read_0_1 read {"args": "\/usr\/agentloop\/c.txt"}
 tool-result call_write_then_read_0_0:
-  | wrote 5 bytes to /usr/agentloop/c.txt
+  | wrote 5 bytes to /usr/agentloop/c.txt (staged: nobody else sees it until the user applies it)
 tool-result call_write_then_read_0_1:
   |     1	gamma
 

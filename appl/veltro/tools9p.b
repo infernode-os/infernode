@@ -2368,7 +2368,9 @@ killpid(pid: int)
 # What is made is bounded by limits the user sets (limit <name> <n> to
 # ctl), read at agents/limits, none of them in this code: agents, the
 # most alive in one root's tree; children, the most alive under one
-# agent.  A root reads its first values from LIMITSFILE.
+# agent.  A root reads its first values from LIMITSFILE.  With them is
+# index, the most bytes of what the memory tool keeps that a session's
+# first prompt lists (agentlib's memorysection reads it there).
 #
 # The count and the limits are the root's, and reach the rest of the tree
 # through files: each agent's tools9p holds a fid of its parent's tree
@@ -2379,7 +2381,7 @@ killpid(pid: int)
 # with its holder's processes killed, what it counted goes with it.
 #
 
-LIMITS := array[] of {"agents", "children", "hops"};
+LIMITS := array[] of {"agents", "children", "hops", "index"};
 
 # How far each session's turn is from a person's word (veltrosrv's
 # nexthop, written to its view's agents/ctl), by the view's key: shown
@@ -2457,7 +2459,7 @@ setlimit(args: string): string
 {
 	(n, w) := sys->tokenize(args, " \t");
 	if(n != 2 || !knownlimit(hd w))
-		return "usage: limit agents|children|hops <n>";
+		return "usage: limit agents|children|hops|index <n>";
 	v := limitnum(hd tl w);
 	if(v < 0)
 		return "limit: not a number: " + hd tl w;

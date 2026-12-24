@@ -12,7 +12,7 @@ assistant-call call_read_write_read_0_2 read {"args": "\/usr\/agentloop\/a.txt"}
 tool-result call_read_write_read_0_0:
   |     1	alpha
 tool-result call_read_write_read_0_1:
-  | wrote 5 bytes to /usr/agentloop/a.txt
+  | wrote 5 bytes to /usr/agentloop/a.txt (staged: nobody else sees it until the user applies it)
 tool-result call_read_write_read_0_2:
   |     1	omega
 

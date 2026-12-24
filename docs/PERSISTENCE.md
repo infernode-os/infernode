@@ -18,7 +18,8 @@ out of it:
 2. **`/usr` is bound whole from `~/.infernode/usr`** (`lib/sh/profile`).
    Every user home — `/usr/inferno` and anything `newuser(8)` creates —
    plus service state that lives under `/usr` (secstore, the audit
-   chain and its venti store, snapshot markers and logs) resolves to
+   chain and its venti store, snapshot markers and logs, the main
+   agent's memory and sessions) resolves to
    the durable side. Delete the app, install a newer one: the same
    `~/.infernode` binds over it and nothing is lost. First boot seeds
    `/usr/inferno` from the shipped skeleton, once; afterwards the
@@ -84,7 +85,7 @@ originals had. From the primary sources:
 | State | Lives at (host) | Survives app update | Survives `rm -rf ~/.infernode` |
 |-------|-----------------|--------------------:|-------------------------------:|
 | User documents | host home (via `/n/local`) | yes | yes |
-| `/usr` (homes, secstore, audit chain + store, snapshot log) | `~/.infernode/usr` | yes | no — that *is* the reset switch |
+| `/usr` (homes, secstore, audit chain + store, snapshot log, agent memory) | `~/.infernode/usr` | yes | no — that *is* the reset switch |
 | Config overlays (`/lib/ndb`, theme, veltro, keyring) | `~/.infernode/lib`, `~/.infernode/tmp` | yes | no |
 | Snapshot venti store | `~/.infernode/venti` | yes | no |
 | System tree | the app / checkout | replaced | yes |

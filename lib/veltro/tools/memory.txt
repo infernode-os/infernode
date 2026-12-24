@@ -4,13 +4,21 @@ Usage:
   memory save <key> <value>  Store a value
   memory load <key>          Retrieve a value
   memory delete <key>        Delete a key
-  memory list                List all keys
+  memory list                Each key and its first line, newest first
+  memory find <pattern>      The lines that match, in every value
   memory clear               Clear all keys
   memory append <key> <val>  Append to existing value
 
 Arguments:
   key   - letters, digits, _ and -, at most 64 characters
   value - Any string value
+
+find takes a regular expression (. * + ? | () [] ^ $), any case:
+memory find printer|scanner
+
+Begin a value with a line that says what it is. list shows that line, and
+so does the first prompt of a later session, newest first, up to the size
+the user sets (limit index, in bytes).
 
 Each agent has its own memory. The main agent's persists across
 sessions; a task's lasts as long as the task.

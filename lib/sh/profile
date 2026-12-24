@@ -510,6 +510,29 @@ if {! ~ $#emuhost 0} {
 	bind -bc $home/tmp /tmp >[2] /dev/null
 }
 
+# ── The agent's memory ────────────────────────────────────
+# What the memory tool keeps for the main agent is in /usr, beside its
+# sessions: that is what a snapshot takes (snapd) and what a board's card
+# holds, whose /tmp is memory and was emptied by every reboot.  Bound
+# where every program names it, so none of them knows.  (With no home
+# of the host's there is no /usr to keep it in: it stays in /tmp.)
+if {! ~ $#infhome 0} {
+	mkdir -p /usr/inferno/veltro/memory /tmp/veltro/memory/0
+	chmod 700 /usr/inferno/veltro/memory >[2] /dev/null
+	# What was kept before it was here moves, once; a key in both is the
+	# one here.
+	for k in `{cd /tmp/veltro/memory/0; ls} {
+		if {ftest -e /usr/inferno/veltro/memory/^$k} {
+			rm /tmp/veltro/memory/0/^$k
+		}{
+			if {cp /tmp/veltro/memory/0/^$k /usr/inferno/veltro/memory/^$k} {
+				rm /tmp/veltro/memory/0/^$k
+			}
+		}
+	}
+	bind -c /usr/inferno/veltro/memory /tmp/veltro/memory/0
+}
+
 # Clean stale temp files from previous sessions
 for f in /tmp/*.????xenith /tmp/*.????acme /tmp/*.????blks {
 	rm $f >[2] /dev/null

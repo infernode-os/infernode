@@ -194,7 +194,7 @@ tools/git.dis: tools/git.b toollib.m tool.m $MODDIR/daytime.m $MODDIR/draw.m $MO
 tools/grep.dis: tools/grep.b tool.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/regex.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/grep.dis tools/grep.b
 
-tools/memory.dis: tools/memory.b toollib.m tool.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m
+tools/memory.dis: tools/memory.b toollib.m tool.m $MODDIR/bufio.m $MODDIR/draw.m $MODDIR/regex.m $MODDIR/string.m $MODDIR/sys.m
 	limbo $LIMBOFLAGS -gw -o tools/memory.dis tools/memory.b
 
 tools/todo.dis: tools/todo.b toollib.m tool.m $MODDIR/draw.m $MODDIR/string.m $MODDIR/sys.m

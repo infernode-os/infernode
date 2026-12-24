@@ -38,7 +38,7 @@ include "json.m";
 include "../tool.m";
 include "../toollib.m";
 	toollib: ToolLib;
-	checkreadonly, unescape: import toollib;
+	checkreadonly, stagednote, unescape: import toollib;
 
 ToolEdit: module {
 	init: fn(): string;
@@ -216,7 +216,7 @@ exec(args: string): string
 	if(loose)
 		r += " (matched allowing for the read tool's line numbers, trailing blanks, " +
 			"or curly quotes and dashes)";
-	return r;
+	return r + stagednote(path);
 }
 
 # The changes of a JSON argument object: "edits", a list of {old, new,

@@ -7,12 +7,16 @@ what it protects against, and what is not built yet. The design it comes
 from is issue #1609.
 
     mount {2fa provider}        /mnt/2fa      # a person's key          have (hosted)
-    mount {disk/crypt '#S/nvme0p3'} /n/crypt  # the volume, in clear    have
-    disk/gefs /n/crypt/data                   # any file system on it   have
+    disk/gefs -M main:/n/data '#S/nvme0p3'    # gefs on the volume      have
+    mount {disk/crypt '#S/sdU0.0/data'} /n/crypt   # or the volume as a file, for anything else   have
 
-    ; disk/crypt init '#S/nvme0p3'        # prints two recovery keys
-    ; disk/crypt slot add -r '#S/nvme0p3' yubikey
-    ; disk/crypt '#S/nvme0p3'             # touch the key
+    ; sh -n /lib/sh/volumes new '#S/nvme0p3' /n/data   # prints two recovery keys
+    ; disk/crypt slot add -r '#S/nvme0p3' yubikey      # a security key opens it
+    ; disk/crypt keep -r '#S/nvme0p3'                  # or: it opens at login
+
+volumes(8) keeps the list of a user's volumes; the login opens the ones
+whose key factotum keeps and waits, in the background, for a security
+key for the others that have a slot for one.
 
 ## Where each kind of storage stands
 
@@ -21,7 +25,7 @@ from is issue #1609.
 | A data disk or partition on a board; a file used as a disk | `disk/crypt`, with any file system on it |
 | Venti archives | Sealed blocks (`vacput -k`, VENTI-RETENTION.md), which also expire. The store's own files can sit on a volume as well |
 | secstore, factotum's key file | Their own AES-256-GCM, as before |
-| A hosted machine's `~/.infernode` | The host's disk encryption (FileVault, BitLocker, LUKS). The host's own programs are expected to reach those files, so InferNode does not encrypt them a second time |
+| A hosted machine's `~/.infernode` | The host's disk encryption (FileVault, BitLocker, LUKS). The host's own programs are expected to reach those files, so InferNode does not encrypt them a second time. `sh /lib/sh/hostcrypt` asks the host whether it is on, and the security check reports it (DISK-HOST) |
 | A board's boot partition | In clear: the firmware must read it. Nothing secret belongs there |
 | The disk a board starts from | Not yet (below) |
 
@@ -56,24 +60,28 @@ from is issue #1609.
 
 ## What it costs
 
-Measured on one x86-64 machine with AES instructions, hosted, 16K blocks:
+Measured on one x86-64 machine with AES instructions, hosted, 16K blocks
+(`disk/fsbench`; the machine was busy, so read them against each other):
 
-| | MB/s |
-|---|---|
-| XTS alone, in C's own test | 300 encrypt, 700 decrypt |
-| The volume read by a program that loads diskcrypt(2) | 265 |
-| The same written | 130 |
-| The volume read through `disk/crypt`'s file | 34 |
-| gefs on the plain file: sequential write, read | 28, 44 |
-| gefs on `disk/crypt`: sequential write, read | 12, 20 |
+| | Sequential write | Sequential read |
+|---|---|---|
+| gefs on a plain file | 28 MB/s | 47 |
+| gefs on a volume it opens itself | 24 | 47 |
+| gefs on `disk/crypt`'s file | 18 | 30 |
 
-So the cipher is not what costs. A file server written in Limbo, mounted
-on a pipe, costs some 350 microseconds a 16K message on this machine
-(memfs(4), which encrypts nothing, reads at 21 MB/s), and gefs under
-`disk/crypt` runs at about half its speed for it. That is to be put right
-before a volume is anyone's default: by making that path cheaper, which
-every file server would gain from, or by having gefs load diskcrypt(2)
-itself. Small files and directories are unchanged (within a tenth).
+XTS itself runs at 300 MB/s to encrypt and 700 to decrypt there, and a
+program that loads diskcrypt(2) reads a volume at 265 MB/s. So gefs
+opens a volume itself, in its own process, and loses a seventh of its
+write speed and none of its read speed. Anything else uses the file
+`disk/crypt` serves, which costs what any file server in Limbo costs: a
+request and a reply through a pipe.
+
+That cost was a quarter of a millisecond a request when this was first
+measured, whatever its size (memfs(4), which encrypts nothing, read at
+21 MB/s), because a Prog back from a system call in the hosted emulator
+waited for three changes of host thread to have the VM again. It is now
+none where nothing else is ready (`tests/host/vm_handoff_test.sh`), and
+the file's path went from 12 and 20 MB/s to the 18 and 30 above.
 
 In the constant-time C that a Pi 3, a Pi 4 and a Zero 2 W use, XTS runs at
 about 70 MB/s on this processor and will be less on theirs. Measure on the
@@ -81,13 +89,14 @@ board (`disk/fsbench`).
 
 ## Not built yet
 
-1. A panel in Settings: a volume's state, its slots, adding a key, keeping
-   and forgetting.
-2. A slot opened by a password, so that the login screen's one prompt opens a
-   volume on a machine with no security key.
-3. The security check saying whether a hosted machine's disk is encrypted.
-4. The disk a board starts from: its key has to be had before the system is
-   up.
-5. The cost of the file server's path (above).
-6. A faster constant-time AES for processors without AES instructions, if
-   the measurements ask for it.
+1. A slot opened by a password, and with it the disk a board starts
+   from: its key has to be had before the system, and its secstore, are
+   up. Until then a board's boot card, with its Wi-Fi password, is in
+   clear.
+2. Opening and locking a volume from Settings while a session runs: a
+   mount made there is Settings' own. Settings lists the volumes and
+   changes their keys; a volume is opened at login, or in a shell.
+3. A faster constant-time AES for processors without AES instructions, if
+   the measurements on the boards ask for it.
+4. The host's disk encryption is asked about on macOS and Windows by
+   commands that have not been run there yet.

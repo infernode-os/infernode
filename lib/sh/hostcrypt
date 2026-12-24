@@ -1,0 +1,67 @@
+#!/dis/sh.dis
+# hostcrypt — is the host's disk, where a hosted machine's files are,
+# encrypted?
+#
+#	sh /lib/sh/hostcrypt
+#
+# prints one line:
+#
+#	on what		the host says the disk holding the user's files is
+#			encrypted (FileVault, BitLocker, LUKS or fscrypt)
+#	off what	it says it is not
+#	unknown why	it would not say, or there is no way here to ask
+#	none		there is no host: a board, whose own disks are
+#			diskcrypt(4)'s to encrypt
+#
+# A hosted machine's files (~/.infernode, and all it reads through
+# /n/local) are the host's files, which the host's own programs are
+# expected to reach: InferNode does not encrypt them a second time, and
+# says here whether the host does.  Nothing is changed and nothing but
+# the answer is read.  $INFERNODE_HOSTCRYPT_FAKE, if the host has set
+# it, is printed in place of the answer, for tests.
+load std
+if {~ $#emuhost 0} {
+	echo none
+	exit
+}
+fake=`{os sh -c 'echo $INFERNODE_HOSTCRYPT_FAKE' >[2] /dev/null}
+if {! ~ $#fake 0} {
+	echo $fake
+	exit
+}
+if {~ $emuhost MacOSX} {
+	s=`{os fdesetup status >[2] /dev/null}
+	if {~ $"s '*FileVault is On*'} {
+		echo on FileVault
+	} {~ $"s '*FileVault is Off*'} {
+		echo off FileVault
+	} {
+		echo unknown fdesetup did not say
+	}
+} {~ $emuhost Linux} {
+	# the device under the home directory, and everything under that
+	# device: a dm-crypt layer anywhere below is LUKS (or plain dm-crypt);
+	# fscrypt and ecryptfs encrypt the directory itself
+	s=`{os sh -c 'h=${HOME:-/}; t=$(findmnt -n -o FSTYPE --target "$h" 2>/dev/null); d=$(findmnt -n -o SOURCE --target "$h" 2>/dev/null); case "$t" in ecryptfs) echo on ecryptfs; exit;; esac; if command -v lsattr >/dev/null 2>&1 && lsattr -d "$h" 2>/dev/null | cut -d" " -f1 | grep -q E; then echo on fscrypt; exit; fi; case "$d" in /dev/*) ;; *) echo unknown the home directory is on "${d:-nothing findmnt names}"; exit;; esac; if ! command -v lsblk >/dev/null 2>&1; then echo unknown no lsblk; exit; fi; k=$(lsblk -n -s -o TYPE "$d" 2>/dev/null); if [ -z "$k" ]; then echo unknown lsblk does not know "$d"; elif echo "$k" | grep -q crypt; then echo on LUKS; else echo off "$d"; fi' >[2] /dev/null}
+	if {~ $#s 0} {
+		echo unknown the host answered nothing
+	} {
+		echo $s
+	}
+} {~ $emuhost Nt} {
+	# the shell's own property of the system drive: 1, 3 and 5 are
+	# BitLocker on (protected, encrypting, suspended); it needs no
+	# administrator, as manage-bde does
+	s=`{os powershell -NoProfile -Command '(New-Object -ComObject Shell.Application).NameSpace($env:SystemDrive).Self.ExtendedProperty(''System.Volume.BitLockerProtection'')' >[2] /dev/null}
+	if {~ $#s 0} {
+		echo unknown the host answered nothing
+	} {~ $s 1 3 5} {
+		echo on BitLocker
+	} {~ $s 2 4 6} {
+		echo off BitLocker
+	} {
+		echo unknown BitLocker status $s
+	}
+} {
+	echo unknown no way to ask a $emuhost host
+}

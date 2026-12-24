@@ -94,5 +94,29 @@ grep -q 'FAIL AGENT-AUTHORITY /cmd is visible' <<<"$out" || {
     exit 1
 }
 
+# The host's disk encryption is reported (the running machine's own
+# check; /lib/sh/hostcrypt asks the host, here told what to answer).
+host_check() {
+    INFERNODE_HOSTCRYPT_FAKE="$1" timeout 40 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c \
+        "sh /lib/sh/security-check desktop | grep DISK-HOST" </dev/null 2>&1 || true
+}
+out="$(host_check 'on LUKS')"
+grep -q '^PASS DISK-HOST the host says its disk is encrypted: on LUKS' <<<"$out" || {
+    echo "FAIL: an encrypted host disk was not reported as one"; echo "$out"; rm -rf "$FIX"; exit 1
+}
+out="$(host_check 'off /dev/sda2')"
+grep -q '^WARN DISK-HOST the host says its disk is not encrypted (off /dev/sda2)' <<<"$out" || {
+    echo "FAIL: an unencrypted host disk was not warned of"; echo "$out"; rm -rf "$FIX"; exit 1
+}
+out="$(host_check 'unknown no lsblk')"
+grep -q '^WARN DISK-HOST cannot tell whether the host.s disk is encrypted: unknown no lsblk' <<<"$out" || {
+    echo "FAIL: a host that would not say was not warned of"; echo "$out"; rm -rf "$FIX"; exit 1
+}
+# asked for real, the host answers in one of the four forms
+out="$(timeout 40 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c 'sh /lib/sh/hostcrypt' </dev/null 2>&1 | grep -v fsqid || true)"
+grep -q -E '^(on|off|unknown) .+|^none$' <<<"$out" || {
+    echo "FAIL: hostcrypt answered: $out"; rm -rf "$FIX"; exit 1
+}
+
 rm -rf "$FIX"
-echo 'PASS: security-check accepts safe configuration and rejects anonymous mounts, exports, and agent host authority'
+echo 'PASS: security-check accepts safe configuration and rejects anonymous mounts, exports, and agent host authority, and reports the host'\''s disk encryption'

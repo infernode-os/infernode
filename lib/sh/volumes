@@ -1,0 +1,216 @@
+#!/dis/sh.dis
+# volumes — the encrypted volumes a machine opens (volumes(8))
+#
+#	volumes				list them: device, directory, file
+#					system, open or locked, kept or not
+#	volumes open [-k | -r] [dev]	open them, or one
+#	volumes login			what the login runs: open, then wait in
+#					the background for a security key for
+#					the volumes that have a slot for one
+#	volumes lock dev		close one
+#	volumes new dev dir [fs]	make a volume of an empty device
+#	volumes add dev dir [fs]	list a volume there is already
+#	volumes rm dev			stop listing one (it is not changed)
+#
+# The list is $home/lib/volumes, a line each: device, directory, and
+# the file system on it (gefs, which is the default, or raw: the
+# volume's data file alone, for whatever is to be put there).
+#
+# open with no option opens what can be opened with nobody there: the
+# volumes whose key factotum keeps (disk/crypt keep).  That is what
+# the login runs.  -k waits for a security key; -r reads a recovery
+# key from the standard input.
+#
+# Run it with sh -n, which keeps the caller's name space, or what it
+# mounts is its own alone:
+#	sh -n /lib/sh/volumes open
+load std
+tab=$home/lib/volumes
+fn fail {
+	echo volumes: $* >[1=2]
+	raise 'fail:volumes'
+}
+fn usage {
+	echo 'usage: volumes [open [-k | -r] [dev] | login | lock dev | new dev dir [fs] | add dev dir [fs] | rm dev]' >[1=2]
+	raise 'fail:usage'
+}
+# rows: the list, a word each: dev dir fs dev dir fs ...
+fn rows {
+	if {ftest -e $tab} {sed -e '/^#/d' -e '/^[ 	]*$/d' $tab}
+}
+# isopen dir: something of ours is mounted there
+# (a function's $1 is not seen inside its pipelines and substitutions:
+# the arguments are given names first.  And grep reads all it is given:
+# grep -s leaves at its first match, the command writing to it then
+# fails, and the pipeline with it.)
+fn isopen {
+	where=$1
+	ns | grep '^mount .* '^$where^'( |$)' > /dev/null
+}
+# where a gefs's adm tree is mounted, for its ctl (lock halts it)
+fn adm {
+	where=$1
+	echo $home/lib/volumes.adm/^`{basename $where}
+}
+# open1 dev dir fs [-k | -r]
+fn open1 {
+	(dev dir fs how) = $*
+	if {isopen $dir} {
+		echo $dev open at $dir
+	} {
+		mkdir -p $dir >[2] /dev/null
+		# the server left behind keeps its output open: not ours,
+		# which whoever reads us would wait on for ever
+		err=/tmp/volumes.err.^${pid}
+		if {~ $fs raw} {
+			if {~ $how -k} {how=()}
+			disk/crypt $how $dev $dir > /dev/null >[2] $err
+		} {
+			a=`{adm $dir}
+			mkdir -p $a >[2] /dev/null
+			if {~ $how -r} {how=-K}
+			if {~ $how -k} {how=()}
+			disk/gefs $how -M main:$dir -M adm:$a $dev > /dev/null >[2] $err
+		}
+		cat $err >[1=2]
+		rm -f $err
+		if {isopen $dir} {echo $dev opened at $dir} {echo $dev not opened >[1=2]}
+	}
+}
+# a volume with a slot for a security key
+fn haskey {
+	which=$1
+	disk/crypt ls $which >[2] /dev/null | grep '^slot .* device ' > /dev/null
+}
+fn kept {
+	which=$1
+	disk/crypt ls $which >[2] /dev/null | grep '^kept yes' > /dev/null
+}
+
+args=$*
+verb=list
+if {! ~ $#args 0} {
+	verb=${hd $args}
+	args=${tl $args}
+}
+if {~ $verb list} {
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(dev dir fs r) = $r
+		state=locked
+		if {isopen $dir} {state=open}
+		k=notkept
+		if {! ftest -e $dev} {
+			state=absent
+		} {
+			if {kept $dev} {k=kept}
+		}
+		echo $dev $dir $fs $state $k
+	}
+} {~ $verb login} {
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(dev dir fs r) = $r
+		if {! ftest -e $dev} {
+			echo $dev absent
+		} {isopen $dir} {
+			echo $dev open at $dir
+		} {kept $dev} {
+			open1 $dev $dir $fs
+		} {haskey $dev} {
+			echo $dev waits for its security key
+			{open1 $dev $dir $fs -k} &
+		} {
+			echo $dev locked: its key is not kept
+		}
+	}
+} {~ $verb open} {
+	how=()
+	if {~ $#args 0} {} {~ ${hd $args} -k -r} {
+		how=${hd $args}
+		args=${tl $args}
+	}
+	if {~ $how -r} {
+		if {! ~ $#args 1} {fail open -r takes one device}
+	}
+	r=`{rows}
+	found=0
+	while {! ~ $#r 0} {
+		(dev dir fs r) = $r
+		if {~ $#args 0} {
+			found=1
+			if {~ $#how 0} {
+				if {kept $dev} {open1 $dev $dir $fs} {
+					if {isopen $dir} {echo $dev open at $dir} {echo $dev locked: its key is not kept}
+				}
+			} {
+				open1 $dev $dir $fs $how
+			}
+		} {~ $dev $args} {
+			found=1
+			open1 $dev $dir $fs $how
+		}
+	}
+	if {~ $found 0} {
+		if {! ~ $#args 0} {fail $args is not listed in $tab}
+	}
+} {~ $verb lock} {
+	if {! ~ $#args 1} {usage}
+	r=`{rows}
+	found=0
+	while {! ~ $#r 0} {
+		(dev dir fs r) = $r
+		if {~ $dev $args} {
+			found=1
+			if {! isopen $dir} {
+				echo $dev is not open
+			} {
+				if {! ~ $fs raw} {
+					a=`{adm $dir}
+					echo halt > $a/ctl
+					unmount $a >[2] /dev/null
+				}
+				unmount $dir
+				echo $dev locked
+			}
+		}
+	}
+	if {~ $found 0} {fail $args is not listed in $tab}
+} {~ $verb add new} {
+	if {~ $#args 2} {args=($args gefs)}
+	if {! ~ $#args 3} {usage}
+	(dev dir fs) = $args
+	if {! ~ $fs gefs raw} {fail the file system is gefs or raw}
+	if {! ftest -e $dev} {fail $dev: no such device or file}
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(d x y r) = $r
+		if {~ $d $dev} {fail $dev is listed already}
+		if {~ $x $dir} {fail $dir is the directory of $d}
+	}
+	if {~ $verb new} {
+		keys=/tmp/volumes.^${pid}
+		disk/crypt init $dev > $keys
+		if {! ftest -s $keys} {
+			rm -f $keys
+			fail $dev was not made a volume
+		}
+		if {~ $fs gefs} {
+			sed 1q $keys | disk/gefs -K -r `{cat /dev/user} $dev >[2] /dev/null
+		}
+		cat $keys
+		rm -f $keys
+	} {
+		if {! disk/crypt ls $dev >/dev/null} {fail $dev is not a volume}
+	}
+	mkdir -p $home/lib >[2] /dev/null
+	echo $dev $dir $fs >> $tab
+} {~ $verb rm} {
+	if {! ~ $#args 1} {usage}
+	if {! ftest -e $tab} {fail $args is not listed}
+	if {! grep -s '^'^$args^' ' $tab} {fail $args is not listed in $tab}
+	grep -v '^'^$args^' ' $tab > $tab.new
+	mv $tab.new $tab
+} {
+	usage
+}

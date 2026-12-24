@@ -1,0 +1,145 @@
+.TH VOLUMES 8
+.SH NAME
+volumes \- the encrypted volumes a machine opens
+.SH SYNOPSIS
+.B sh -n /lib/sh/volumes
+.br
+.B sh -n /lib/sh/volumes open
+[
+.B -k
+|
+.B -r
+] [
+.I device
+]
+.br
+.B sh -n /lib/sh/volumes login
+.br
+.B sh -n /lib/sh/volumes lock
+.I device
+.br
+.B sh -n /lib/sh/volumes new
+.I device dir
+[
+.I fs
+]
+.br
+.B sh -n /lib/sh/volumes add
+.I device dir
+[
+.I fs
+]
+.br
+.B sh -n /lib/sh/volumes rm
+.I device
+.SH DESCRIPTION
+.I Volumes
+keeps the list of a user's encrypted volumes
+.RI ( diskcrypt (4))
+and opens them where the list says.
+The list is
+.BR $home/lib/volumes ,
+a line for each: the device (a disk, a partition or a file), the directory
+its files appear at, and the file system on it,
+.B gefs
+(the default; see
+.IR gefs (4))
+or
+.BR raw ,
+which is the volume's
+.B data
+file alone, for whatever is to use it.
+.PP
+With no verb it prints the list, a line each: device, directory, file system,
+.BR open ,
+.B locked
+or
+.B absent
+(the device is not there), and
+.B kept
+or
+.BR notkept .
+.TP
+.B open
+Open every volume that can be opened with nobody there: those whose key
+.IR factotum (4)
+keeps
+.RB ( "disk/crypt keep" ).
+The others are said to be locked, and nothing waits.
+With a
+.IR device ,
+open that one:
+by its kept key or a security key, which is waited for
+.RB ( -k
+says a security key is meant);
+or, with
+.BR -r ,
+by a recovery key read from the standard input.
+.TP
+.B login
+What the login runs, once its keys are in factotum:
+.B open
+for the volumes whose key is kept, so that they are there when the interface starts;
+and for each other volume that has a slot for a security key, a wait in the background
+for the key to be touched, which opens it.
+.TP
+.B lock
+Close a volume: its file system is halted and unmounted, and its key is no longer in any process.
+.TP
+.B new
+Make a volume of an empty
+.IR device ,
+with a
+.I gefs
+on it unless
+.I fs
+is
+.BR raw ,
+list it, and print its two recovery keys, once.
+A device that holds anything is refused.
+.TP
+.B add
+List a volume that exists.
+.TP
+.B rm
+Stop listing one.
+The volume is not changed.
+.PP
+It is run with
+.BR "sh -n" ,
+which keeps the caller's name space: what it mounts is otherwise its own alone.
+A volume's slots and whether its key is kept are
+.IR diskcrypt (4)'s
+to change.
+.SH EXAMPLES
+A data disk that opens at login:
+.IP
+.EX
+sh -n /lib/sh/volumes new '#S/nvme0p3' /n/data   # write the keys down
+sed 1q keys | disk/crypt keep -r '#S/nvme0p3'
+.EE
+.PP
+One that opens only for its owner's security key:
+.IP
+.EX
+disk/crypt slot add -r '#S/sdU0.0/data' yubikey < keys
+sh -n /lib/sh/volumes open -k '#S/sdU0.0/data'
+.EE
+.SH FILES
+.TF $home/lib/volumes.adm
+.TP
+.B $home/lib/volumes
+the list
+.TP
+.B $home/lib/volumes.adm
+where each
+.IR gefs 's
+control tree is mounted
+.SH SOURCE
+.B /lib/sh/volumes
+.SH SEE ALSO
+.IR diskcrypt (4),
+.IR gefs (4),
+.IR factotum (4)
+.SH BUGS
+A name with a blank in it cannot be listed.

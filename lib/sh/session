@@ -314,6 +314,19 @@ if {~ $loggedin 0} {
 	echo 'boot: continuing without factotum/secstore'
 }
 
+# Encrypted volumes, now that the login has put secstore's keys in
+# factotum: those whose key factotum keeps (disk/crypt keep) are opened
+# where $home/lib/volumes says (volumes(8)); one with a slot for a
+# security key is opened when the key is touched, waited for in the
+# background; the rest stay locked until their owner opens them.  The
+# kept ones are not opened in the background: what the interface starts
+# may be on one.  sh -n: the mounts are this name space's.
+if {! ~ $#home 0} {
+	if {ftest -e $home/lib/volumes} {
+		sh -n /lib/sh/volumes login >[2=1] | sed 's/^/boot: volumes: /'
+	}
+}
+
 # Wi-Fi, now that the login has put secstore's keys in factotum: wifi(1)'s
 # auto joins the strongest network in range factotum holds a key for,
 # unless the radio is joined already (the card's join at boot, say) or a

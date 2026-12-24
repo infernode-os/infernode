@@ -29,6 +29,7 @@ include "web/page.m";
 	page: Page;
 	Pg: import page;
 include "web/browser.m";
+include "web/canvas.m";
 include "web/cssom.m";
 	cssom: Cssom;
 include "js.m";
@@ -43,8 +44,11 @@ include "factotum.m";
 # how a navigation changes history
 Hnew, Hback, Hforward, Hreload, Hnone: con iota;
 
+screen: ref Draw->Display;
+
 init(d: ref Draw->Display): string
 {
+	screen = d;
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
 	dom = load Dom Dom->PATH;
@@ -726,11 +730,12 @@ picsome(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 		u := hd urls;
 		pic: ref Page->Pic;
 		{
-			(data, ctype, err) := page->fetchimage(u);
+			(data, ctype, err, final) := page->fetchimage(u);
 			pic = page->picture(u, data, ctype, err);
+			pic.final = final;
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil);
 		}
 		pics = pic :: pics;
 	}
@@ -815,7 +820,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 		pic: ref Page->Pic;
 		{
 			t0 := sys->millisec();
-			(data, ctype, err) := page->fetchimage(u);
+			(data, ctype, err, final) := page->fetchimage(u);
 			t1 := sys->millisec();
 			(mw, mh) := (0, 0);
 			for(sl := sizes; sl != nil; sl = tl sl)
@@ -824,12 +829,13 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 					break;
 				}
 			pic = page->picturefor(u, data, ctype, err, mw, mh);
+			pic.final = final;
 			if(imgtime)
 				sys->fprint(sys->fildes(2), "page: image %s: fetched %d ms, decoded %d ms (%d bytes, %s)\n",
 					u, t1-t0, sys->millisec()-t1, len data, ctype);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil);
+			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil);
 		}
 		res <-= pic;
 	* =>
@@ -3885,6 +3891,15 @@ Realm: adt {
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	scrolling:	int;	# it is being told of a scroll
 	shadow:	string;	# where its name space is made
+	canvases:	chan of ref Canvasreq;	# to the process that has its canvases' bitmaps
+};
+
+Canvasreq: adt {
+	op:	string;
+	a:	array of real;
+	s:	string;
+	d:	array of byte;
+	reply:	chan of (int, array of real, array of string, array of byte);
 };
 
 Req: adt {
@@ -3987,12 +4002,13 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
 		return;
 	lockrealms();
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil, chan of ref Canvasreq);
 	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
 	realms = r :: realms;
 	unlockrealms();
 	pidc := chan of int;
 	spawn realmhelper(r);
+	spawn canvaser(r);
 	spawn realmrun(r, pidc);
 	r.pid = <-pidc;
 	spawn watchdog(r);
@@ -4038,7 +4054,7 @@ realmrun(r: ref Realm, pidc: chan of int)
 			r.js = pjs;
 			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
 				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, jsshared, r.shadow);
+				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas, jsshared, r.shadow);
 			err = pjs->page(h);
 		}
 	} exception e {
@@ -4440,6 +4456,7 @@ realmhelper(r: ref Realm)
 			# ended itself (out of memory) is not endrealm's to reap,
 			# and while one of them lives so does all it made
 			spawn reap(r);
+			r.canvases <-= nil;
 			return;
 		Changed =>
 			# laid out now rather than at the next paint, so images
@@ -4892,6 +4909,163 @@ hbbox(id, n: int): array of real
 		return nil;
 	laidout(r);
 	return r.pg.svgbox(n);
+}
+
+# ---- canvases ----
+#
+# A realm's bitmaps are drawn on by a process of the browser's: the realm
+# is confined, and what draws loads modules and reads pictures as it needs
+# them.  The realm waits for each answer, with the session's lock held.
+
+hcanvas(id: int, op: string, a: array of real, s: string, d: array of byte): (int, array of real, array of string, array of byte)
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return (1, nil, nil, nil);
+	c := chan[1] of (int, array of real, array of string, array of byte);	# (the realm may be gone before it is answered)
+	r.canvases <-= ref Canvasreq(op, a, s, d, c);
+	return <-c;
+}
+
+canvaser(r: ref Realm)
+{
+	can: Canvas;
+	while((q := <-r.canvases) != nil) {
+		v: (int, array of real, array of string, array of byte);
+		v.t0 = 1;
+		{
+			if(can == nil) {
+				can = load Canvas Canvas->PATH;
+				if(can != nil && (e := can->init(screen)) != nil) {
+					sys->fprint(sys->fildes(2), "charon: canvas: %s\n", e);
+					can = nil;
+				}
+			}
+			if(can != nil)
+				v = canvasop(r, can, q);
+		} exception e {
+		"*" =>
+			sys->fprint(sys->fildes(2), "charon: canvas %s: %s\n", q.op, e);
+		}
+		q.reply <-= v;
+	}
+}
+
+canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, array of string, array of byte)
+{
+	pg := r.pg;
+	a := q.a;
+	none := array[0] of real;
+	node := 0;
+	b: ref Canvas->Bitmap;
+	case q.op {
+	"new" =>
+		if(len a >= 3 && a[0] < 1e6 && a[1] < 1e6)
+			b = can->new(int a[0], int a[1], int a[2]);
+		if(b == nil)
+			return (1, array[] of {0.0}, nil, nil);
+		return (1, array[] of {real b.id}, nil, nil);
+	"draw" or "show" or "free" or "get" or "set" or "png" or "tainted" =>
+		if(len a > 0)
+			b = can->find(int a[0]);
+		if(b == nil)
+			return (1, none, nil, nil);
+	* =>
+		if(len a > 0 && a[0] > 0.0 && a[0] < real pg.doc.n)
+			node = int a[0];
+	}
+	case q.op {
+	"draw" =>	# id and those of the bitmaps it draws, named b<id> in the markup
+		pics: list of (string, ref Draw->Image);
+		for(i := 1; i < len a; i++)
+			if((o := can->find(int a[i])) != nil) {
+				pics = ("b" + string o.id, o.img) :: pics;
+				b.taint |= o.taint;
+			}
+		if(b.taint)
+			# (a displacement by what may not be read would show it in
+			# how long it takes, and has no effect: Filter Effects 1 §9.12)
+			q.s = changed(q.s, "feDisplacementMap", "feOffset");
+		if((e := can->render(b, q.s, pics)) != nil)
+			sys->fprint(sys->fildes(2), "charon: canvas: %s\n", e);
+	"show" =>	# (by the id in its element's \0bitmap)
+		l: list of (int, ref Draw->Image);
+		for(bl := pg.bitmaps; bl != nil; bl = tl bl)
+			if((hd bl).t0 != b.id)
+				l = hd bl :: l;
+		pg.bitmaps = (b.id, b.img) :: l;
+		layout->unscale(b.img);
+	"free" =>
+		l: list of (int, ref Draw->Image);
+		for(bl := pg.bitmaps; bl != nil; bl = tl bl)
+			if((hd bl).t0 != b.id)
+				l = hd bl :: l;
+		pg.bitmaps = l;
+		layout->unscale(b.img);
+		can->free(b);
+	"tainted" =>
+		return (1, array[] of {real b.taint}, nil, nil);
+	"get" =>	# id, x, y, w, h
+		if(b.taint)
+			return (0, nil, nil, nil);
+		return (1, none, nil, can->get(b, Rect((int a[1], int a[2]), (int a[1] + int a[3], int a[2] + int a[4]))));
+	"set" =>	# id, x, y, w, h, and the part of the bitmap to be changed: x, y, w, h
+		can->set(b, Rect((int a[1], int a[2]), (int a[1] + int a[3], int a[2] + int a[4])), q.d,
+			Rect((int a[5], int a[6]), (int a[5] + int a[7], int a[6] + int a[8])));
+	"png" =>
+		if(b.taint)
+			return (0, nil, nil, nil);
+		return (1, none, nil, can->png(b));
+	"pic" =>	# img or svg image node (0: s is an address), w, h an SVG is wanted at, as stored
+		return (1, canvaspic(pg, can, node, int a[1], int a[2], int a[3], q.s), nil, nil);
+	"text" =>	# node, right to left; s: declarations, NUL, the text
+		for(i := 0; i < len q.s && q.s[i] != 0; i++)
+			;
+		if(i == len q.s)
+			break;
+		(m, p) := page->canvastext(pg, node, q.s[0:i], q.s[i+1:], int a[1]);
+		if(m == nil)
+			m = array[11] of {* => 0.0};
+		return (1, m, array[] of {p}, nil);
+	"filter" =>	# node; s: declarations
+		if(changed(q.s, "url(", "") != q.s)
+			styled(r);	# (it may be an element of the page's)
+		(t, defs) := page->canvasfilter(pg, node, q.s);
+		return (1, nil, array[] of {t, defs}, nil);
+	"colour" =>	# node; s: a colour
+		(ok, c) := page->canvascolour(pg, node, q.s);
+		if(ok)
+			return (1, array[] of {real (c >> 24 & 255), real (c >> 16 & 255), real (c >> 8 & 255), real (c & 255)}, nil, nil);
+	}
+	return (1, none, nil, nil);
+}
+
+changed(s, old, new: string): string
+{
+	r := "";
+	j := 0;
+	for(i := 0; i + len old <= len s; i++)
+		if(s[i] == old[0] && s[i:i+len old] == old) {
+			r += s[j:i] + new;
+			j = i + len old;
+			i = j - 1;
+		}
+	return r + s[j:];
+}
+
+# a picture as a bitmap: its number, natural size and how many pixels it has
+canvaspic(pg: ref Pg, can: Canvas, node, w, h, stored: int, u: string): array of real
+{
+	(img, raw, readable, nw, nh) := page->picpixels(pg, node, u, w, h);
+	if(stored && raw != nil) {
+		img = raw;
+		(nw, nh) = (img.r.dx(), img.r.dy());
+	}
+	if(img == nil || (b := can->new(img.r.dx(), img.r.dy(), 0)) == nil)
+		return array[0] of real;
+	can->put(b, img);
+	b.taint = !readable;
+	return array[] of {real b.id, real nw, real nh, real (img.r.dx() * img.r.dy())};
 }
 
 hrects(id, n: int): array of int

@@ -5845,11 +5845,6 @@ supportsdecl(v: array of ref Tok): int
 
 resolveurl(base, rel: string): string
 {
-	for(q := 0; q < len rel; q++)
-		if(rel[q] == 1 && prefix(rel[q:], "\u0001canvas=")) {
-			rel = rel[0:q];	# (layout's mark on a canvas's bitmap: no page's to make)
-			break;
-		}
 	rel = urltrim(rel);
 	if(rel == nil || base == nil)
 		return rel;

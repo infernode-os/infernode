@@ -30,6 +30,7 @@ Mod: adt {
 	meta:	int;
 	promise:	int;	# an async module's evaluation, or -1
 	async:	int;
+	inline:	int;	# a page's inline script: its URL is the page's, and not its name
 };
 
 mods: array of ref Mod;
@@ -63,7 +64,7 @@ markmods()
 modbyurl(url: string): ref Mod
 {
 	for(i := 1; i < nmod; i++)
-		if(mods[i] != nil && mods[i].url == url)
+		if(mods[i] != nil && mods[i].url == url && !mods[i].inline)
 			return mods[i];
 	return nil;
 }
@@ -125,12 +126,12 @@ cleanpath(p: string): string
 }
 
 # load a module and (recursively) what it imports; its record
-loadmodule(url, src: string): ref Mod
+loadmodule(url, src: string, inline: int): ref Mod
 {
-	m := modbyurl(url);
-	if(m != nil)
+	m: ref Mod;
+	if(!inline && (m = modbyurl(url)) != nil)
 		return m;
-	if(len url > 5 && url[len url-5:] == ".json")
+	if(!inline && len url > 5 && url[len url-5:] == ".json")
 		src = "export default " + jsonmodulesource(src) + ";";
 	mt0 := sys->millisec();
 	nscripts++;
@@ -162,7 +163,7 @@ loadmodule(url, src: string): ref Mod
 		mods = a;
 	}
 	id := nmod++;
-	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0);
+	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0, inline);
 	mods[id] = m;
 	if(kc != nil) {
 		m.code = kc;
@@ -203,7 +204,7 @@ loadmodule(url, src: string): ref Mod
 			throwerr(SyntaxError, lerr);
 		dep := modbyurl(rurl);
 		if(dep == nil)
-			dep = loadmodule(rurl, rsrc);
+			dep = loadmodule(rurl, rsrc, 0);
 		m.resolved = (spec, dep.id) :: m.resolved;
 	}
 	return m;
@@ -565,9 +566,9 @@ runjobs1()
 }
 
 # a module from source, linked and evaluated (Js->evalmodule)
-runmodule(src, url: string)
+runmodule(src, url: string, inline: int)
 {
-	m := loadmodule(url, src);
+	m := loadmodule(url, src, inline);
 	linkmodule(m);
 	evaluatemodule(m);
 	if(m.async && m.promise >= 0)
@@ -773,7 +774,7 @@ importjob(nil: V, nil, nil: int, nil: V, f: int): V
 		(url, src, err) := ld(referrer, spec);
 		if(err != nil)
 			throwerr(TypeError, err);
-		m := loadmodule(url, src);
+		m := loadmodule(url, src, 0);
 		linkmodule(m);
 		evaluatemodule(m);
 		if(m.async && m.promise >= 0) {

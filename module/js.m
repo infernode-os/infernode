@@ -144,6 +144,12 @@ Js: module
 		# svg element n's bounding box in its own units, x, y, width
 		# and height; nil if it is not drawn
 		bbox:	ref fn(id, n: int): array of real;
+		# called with the lock held: something of the bitmaps its
+		# canvases draw on, by the browser, which has them, says what
+		# may be read of them, and has the page's fonts and pictures.
+		# (0: it may not be), then what the operation gives: numbers,
+		# strings, bytes (browser.b's canvasop)
+		canvas:	ref fn(id: int, op: string, a: array of real, s: string, d: array of byte): (int, array of real, array of string, array of byte);
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by

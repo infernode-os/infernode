@@ -195,7 +195,7 @@ testSkim(t: ref T)
 	t.asserteq(nref, 0, "bodies the lexer would not pass over");
 	t.assert(nok >= len skimsrc, sys->sprint("each body passed over (%d of %d)", nok, len skimsrc));
 	# the engine's own start-up scripts, which every page runs
-	for(l := "/lib/js/dom.js" :: "/lib/js/intl.js" :: nil; l != nil; l = tl l) {
+	for(l := "/lib/js/dom.js" :: "/lib/js/canvas.js" :: "/lib/js/intl.js" :: nil; l != nil; l = tl l) {
 		fd := sys->open(hd l, Sys->OREAD);
 		if(fd == nil) {
 			t.error(sys->sprint("cannot open %s: %r", hd l));

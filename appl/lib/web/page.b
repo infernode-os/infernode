@@ -362,7 +362,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on";
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -681,6 +681,8 @@ Pg.wanted(p: self ref Pg): list of string
 		lazy := p.lazy && !p.allimages;
 		for(l := replacedboxes(p.root, nil); l != nil; l = tl l) {
 			b := hd l;
+			if(b.url != nil && b.url[0] == 0)
+				continue;	# (a canvas's bitmap)
 			y := boxtop(b);
 			if(lazy && b.url != nil && !nearview(p, y, b.h) && islazy(p.doc, b.node))
 				continue;	# later, should the view come near it
@@ -1069,7 +1071,7 @@ picture(url: string, data: array of byte, ctype, err: string): ref Pic
 picturefor(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic
 {
 	if(err != nil)
-		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil, nil);
+		return ref Pic(url, nil, nil, err, nil, 0, 0, nil, nil, nil, nil);
 	src: array of byte;
 	if(len data < Maxownsvg && (issvg(data, ctype, url) || isxml(lower(ctype))))
 		src = data;
@@ -1300,9 +1302,9 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 		}
 	}
 	if(img == nil)
-		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil, nil);
+		return ref Pic(url, nil, nil, "cannot decode " + ctype, nil, 0, 0, nil, nil, nil, nil);
 	if(issvg(data, ctype, url))
-		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil, nil);
+		return ref Pic(url, img, data, nil, raw, img.r.dx(), img.r.dy(), nil, nil, nil, nil);
 	# no wider than the screen, from the start: pictures wait to be laid
 	# out in batches, several decoding at once, and GitHub's held 100M at
 	# full size.  Layout cuts each to its size (fitimages), and decodes it
@@ -1310,7 +1312,7 @@ picture1(url: string, data: array of byte, ctype: string, minw, minh: int): ref 
 	if(raw == nil && sw > 0 && img.r.dx() > sw)
 		if((small := layout->scaleimage(img, sw, (nh*sw + nw-1)/nw)) != nil)
 			img = small;
-	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype, nil);
+	return ref Pic(url, img, nil, nil, raw, nw, nh, data, ctype, nil, nil);
 }
 
 # ---- nested documents ----
@@ -3390,6 +3392,13 @@ applypics(p: ref Pg, root: ref Box)
 	click := !p.allimages && setting("images") == "click";
 	for(l := replacedboxes(root, nil); l != nil; l = tl l) {
 		b := hd l;
+		if(b.url != nil && b.url[0] == 0) {	# a canvas's (layout.b's canvasurl)
+			id := int b.url[1:];
+			for(bl := p.bitmaps; bl != nil; bl = tl bl)
+				if((hd bl).t0 == id)
+					b.img = (hd bl).t1;
+			continue;
+		}
 		pic := picof(p, b.url);
 		if(pic == nil && click && b.url != nil && !local(b.url)) {
 			# left to be clicked for: its alt text, dimmed and framed
@@ -5362,6 +5371,158 @@ settext(d: ref Doc, cs: ref Style->Computed, n, draw: int): (list of (int, strin
 	return (runs, bb);
 }
 
+# ---- a canvas's text, filters and colours ----
+
+nosheets: ref Styles;
+
+# element n's style with decls over it; nil if one of them is not valid
+canvasstyle(p: ref Pg, n: int, decls: string): ref Style->St
+{
+	if(nosheets == nil)
+		nosheets = Styles.new();
+	base: ref Style->St;
+	if(p.computed != nil && n > 0 && n < len p.computed.st)
+		base = p.computed.st[n];
+	if(base == nil) {
+		base = style->paper(nosheets, p.env, nil, "", 0, "font: 10px sans-serif").st;
+		base.color = 16rFF;
+	}
+	return style->paper(nosheets, p.env, base, "", 0, decls).st;
+}
+
+canvastext(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string)
+{
+	plockp(p);
+	m: array of real;
+	d := "";
+	{
+		(m, d) = canvastext1(canvasstyle(p, n, decls), s, rtl);
+	} exception {
+	"*" =>
+		;
+	}
+	punlock();
+	return (m, d);
+}
+
+canvastext1(st0: ref Style->St, s: string, rtl: int): (array of real, string)
+{
+	(st, z) := textsize(st0);
+	(asc, desc, xh) := layout->textmetrics(st);
+	(asc, desc, xh) = (asc / z, desc / z, xh / z);
+	size := st0.fontsize / zdpr(st0);
+	# the em box: the ascent and descent scaled to come to it
+	(ea, ed) := (asc, desc);
+	if(asc + desc > 0.0)
+		(ea, ed) = (asc * size / (asc + desc), desc * size / (asc + desc));
+	c := array[len s] of int;
+	mixed := rtl;
+	for(i := 0; i < len s; i++) {
+		c[i] = s[i];
+		mixed |= s[i] >= 16r590;
+	}
+	order := array[len s] of int;
+	lev := array[len s] of {* => 0};
+	for(i = 0; i < len s; i++)
+		order[i] = i;
+	if(mixed && bidi == nil && (bidi = load Bidi Bidi->PATH) != nil)
+		bidi->init();
+	if(mixed && bidi != nil) {
+		lev = bidi->levels(c, rtl);
+		order = bidi->reorder(lev);
+	}
+	x := 0.0;
+	d := "";
+	for(i = 0; i < len s; ) {
+		# a run seen one way, or a character where they are spaced
+		o := order[i];
+		(from, end) := (o, o + 1);
+		one := st.letterspacing != 0.0 || st.wordspacing != 0.0;
+		back := lev[o] & 1;
+		for(j := i + 1; j < len s && lev[order[j]] == lev[o]; j++) {
+			k := order[j];
+			if(one && !layout->combining(s[k]))
+				break;
+			if(k == end)
+				end++;
+			else if(k == from - 1)
+				from--;
+			else
+				break;
+		}
+		t := s[from:end];
+		w := (layout->textwidth(st, t) + st.letterspacing) / z;
+		if(t == " ")
+			w += st.wordspacing / z;
+		d += layout->textpath(st, t, array[] of {1.0/z, 0.0, 0.0, 1.0/z, x, 0.0}, back);
+		x += w;
+		i = j;
+	}
+	(x0, y0, x1, y1) := inkof(d);
+	return (array[] of {x, asc, desc, ea, ed, xh, size, x0, y0, x1, y1}, d);
+}
+
+# the box about a path's points (all absolute, as fonts writes them)
+inkof(d: string): (real, real, real, real)
+{
+	(x0, y0, x1, y1) := (0.0, 0.0, 0.0, 0.0);
+	n := 0;
+	for(i := 0; i < len d; ) {
+		if(!(d[i] >= '0' && d[i] <= '9' || d[i] == '-' || d[i] == '.')) {
+			i++;
+			continue;
+		}
+		for(j := i + 1; j < len d && (d[j] >= '0' && d[j] <= '9' || d[j] == '.' || d[j] == 'e' || d[j] == '-' && d[j-1] == 'e'); j++)
+			;
+		v := real d[i:j];
+		if(n & 1) {
+			if(n == 1 || v < y0)
+				y0 = v;
+			if(n == 1 || v > y1)
+				y1 = v;
+		} else {
+			if(n == 0 || v < x0)
+				x0 = v;
+			if(n == 0 || v > x1)
+				x1 = v;
+		}
+		n++;
+		i = j;
+	}
+	return (x0, y0, x1, y1);
+}
+
+canvasfilter(p: ref Pg, n: int, decls: string): (string, string)
+{
+	plockp(p);
+	(t, defs) := ("", "");
+	{
+		curpg = p;
+		st := canvasstyle(p, n, decls);
+		t = filtertext(st.filter, st);
+		defs = otherfilters(st.filter);
+		for(i := 0; i < len st.filter; i++)
+			if(st.filter[i].op == Style->Furl && len st.filter[i].u > 1 && st.filter[i].u[0] == '#' && p.computed != nil)
+				defs += svgdefs(p.doc, p.computed, "url(" + st.filter[i].u + ")");
+	} exception {
+	"*" =>
+		t = "";
+	}
+	punlock();
+	return (t, defs);
+}
+
+canvascolour(p: ref Pg, n: int, s: string): (int, int)
+{
+	cur := 16rFF;
+	if(p.computed != nil && n > 0 && n < len p.computed.st && p.computed.st[n] != nil)
+		cur = p.computed.st[n].color;
+	(ok, c) := style->colorin(css->tokenize(s), cur);
+	if(c == Style->Ccurrent)
+		c = cur;
+	return (ok, c);
+}
+
 bidi: Bidi;
 
 textlang(d: ref Doc, n: int): string
@@ -6357,75 +6518,97 @@ fetch(url: string): (array of byte, string, string)
 	return (data, ctype, err);
 }
 
-fetchimage(url: string): (array of byte, string, string)
+fetchimage(url: string): (array of byte, string, string, string)
 {
-	if(prefix(url, "data:"))
-		for(i := len url - 1; i >= 0; i--)
-			if(url[i] == 1 && prefix(url[i:], "\u0001canvas=")) {
-				(d, c, e) := dataurl(url[5:i]);
-				if(e == nil)
-					d = canvasimages(url[i+8:], d);
-				return (d, c, e);
-			}
 	(scheme, nil) := splitscheme(url);
-	if(scheme != "http" && scheme != "https") {
-		(data, ctype, err, nil) := fetchfinal(nil, url, ACCEPTIMAGE);
-		return (data, ctype, err);
-	}
-	if(hasmods(url)) {	# not kept: what it may have depends on who asks
-		(data, ctype, err, nil) := fetchfinal(nil, url, ACCEPTIMAGE);
-		return (data, ctype, err);
-	}
+	if(scheme != "http" && scheme != "https" || hasmods(url))	# (not kept: what it may have depends on who asks)
+		return fetchfinal(nil, url, ACCEPTIMAGE);
 	if((c := cachedimage(url)) != nil)
-		return (c.data, c.ctype, nil);
-	(data, ctype, err, nil, header) := webfsh(url, "GET", nil, nil, ACCEPTIMAGE);
+		return (c.data, c.ctype, nil, c.final);
+	(data, ctype, err, final, header) := webfsh(url, "GET", nil, nil, ACCEPTIMAGE);
 	if(err == nil && data != nil && !nostore(header))
-		keepimage(url, data, ctype);
-	return (data, ctype, err);
+		keepimage(url, data, ctype, final);
+	return (data, ctype, err, final);
 }
 
-# A canvas's drawing with the images its script drew put into it, which
-# it names by address: the page at from asks for them, as it does for
-# those it shows.  (An image that is a drawing itself is as a picture.)
-Maxcanvasimages: con 64;
-
-canvasimages(from: string, svg: array of byte): array of byte
+picpixels(p: ref Pg, n: int, u: string, w, h: int): (ref Image, ref Image, int, int, int)
 {
-	s := string svg;
-	r := "";
-	n := 0;
-	got: list of (string, string);
-	for(;;) {
-		i := index(s, "<image ");
-		if(i < 0)
-			break;
-		j := index(s[i:], "/>");
-		h := index(s[i:], " href=\"");
-		if(j < 0 || h < 0 || h > j)
-			break;
-		h += i + 7;
-		k := h;
-		while(k < len s && s[k] != '"')
-			k++;
-		u := unesc(s[h:k]);
-		raw := index(s[i:h], " data-raw=\"1\"") >= 0 && (rawok(from, u) || index(s[i:h], " data-cors=\"1\"") >= 0);
-		key := string raw + u;
-		v := "";
-		for(l := got; l != nil; l = tl l)
-			if((hd l).t0 == key)
-				v = (hd l).t1;
-		if(v == "" && n++ < Maxcanvasimages && mayload(from, u)) {
-			(data, ctype, err) := fetchimage(u);
-			if(err == nil)
-				v = canvasimage(data, ctype, u, raw);
-			got = (key, v) :: got;
-		}
-		r += s[0:h] + v;
-		s = s[k:];
+	none: (ref Image, ref Image, int, int, int);
+	none.t2 = none.t3 = none.t4 = 0;
+	d := p.doc;
+	if(n > 0 && d.nodes[n].ns == Dom->SVG)
+		u = imagehref(d, n);
+	else if(n > 0) {
+		u = nil;
+		if(p.root != nil)
+			for(l := layout->boxes(p.root, n); l != nil; l = tl l)
+				if((hd l).url != nil)
+					u = (hd l).url;
+		if(u == nil && (src := layout->imgsrc(d, n)) != nil)
+			u = style->resolveurl(d.url, src);
 	}
-	if(r == "")
-		return svg;
-	return array of byte (r + s);
+	if(u == nil)
+		return none;
+	pic := picof(p, u);
+	if(pic == nil) {
+		if(!mayload(p.url, u))
+			return none;
+		(data, ctype, err, final) := fetchimage(u);
+		pic = picture(u, data, ctype, err);
+		pic.final = final;
+	}
+	if(pic.img == nil && pic.svg == nil)
+		return none;
+	readable := mayread(p.url, pic.final);
+	if(!readable && n > 0 && d.hasattr(n, "crossorigin")) {
+		# (what is shown was not asked for in CORS mode: asked for again)
+		cors := "anonymous";
+		if(lower(d.attr(n, "crossorigin")) == "use-credentials")
+			cors = "use-credentials";
+		(data, ctype, err, final) := fetchfinal(p.url, u + "\u0001cors=" + cors + "\u0001base=" + p.url, ACCEPTIMAGE);
+		if(err == nil) {
+			c := picture(u, data, ctype, err);
+			if(c.img != nil || c.svg != nil) {
+				pic = c;
+				pic.final = final;
+				readable = 1;
+			}
+		}
+	}
+	dlk <-= 1;
+	(img, raw) := (pic.img, pic.raw);
+	{
+		if(pic.svg != nil) {
+			if(w > 0 && h > 0)
+				(img, raw) = decodeimage2(layout->svgresize(pic.svg, w, h), "image/svg+xml", nil);
+		} else if(pic.data != nil)
+			(img, raw) = decodeimage2(pic.data, pic.ctype, pic.url);
+	} exception {
+	"*" =>
+		;
+	}
+	<-dlk;
+	if(!readable)
+		raw = nil;
+	return (img, raw, readable, pic.nw, pic.nh);
+}
+
+mayread(from, final: string): int
+{
+	(scheme, nil) := splitscheme(final);
+	case scheme {
+	"data" =>
+		return 1;
+	"http" or "https" =>
+		return urlorigin(final) == urlorigin(from);
+	"file" =>
+		# what is beside the page, as its scripts may (browser.b's grants)
+		(fs, nil) := splitscheme(from);
+		for(i := len from; i > 0 && from[i-1] != '/'; i--)
+			;
+		return fs == "file" && index(final, "/../") < 0 && prefix(final, from[0:i]);
+	}
+	return 0;
 }
 
 canvasimage(data: array of byte, ctype, url: string, raw: int): string
@@ -6498,6 +6681,7 @@ Cached: adt {
 	url:	string;
 	ctype:	string;
 	data:	array of byte;
+	final:	string;
 };
 icache: list of ref Cached;	# most recently used first
 icachebytes := 0;
@@ -6522,7 +6706,7 @@ cachedimage(url: string): ref Cached
 	return found;
 }
 
-keepimage(url: string, data: array of byte, ctype: string)
+keepimage(url: string, data: array of byte, ctype, final: string)
 {
 	if(len data > ICACHEONE)
 		return;
@@ -6538,7 +6722,7 @@ keepimage(url: string, data: array of byte, ctype: string)
 		n += len c.data;
 		keep = c :: keep;
 	}
-	icache = ref Cached(url, ctype, data) :: revc(keep);
+	icache = ref Cached(url, ctype, data, final) :: revc(keep);
 	icachebytes = n;
 	<-iclk;
 }

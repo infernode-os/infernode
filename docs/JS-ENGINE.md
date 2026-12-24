@@ -577,6 +577,7 @@ small separate fix should profiles of Limbo programs justify it.
 | `appl/cmd/js.b` | js(1): files, `-e`, modules, a read-eval-print loop; `-t` timings, `-P` a profile, `-g n` collection stress, `-L n` lazy compilation from n characters |
 | `appl/lib/js/jsdom.b` | A web page's realm (`Js->page`): confinement, the DOM's natives over Charon's `Dom->Doc`, the event loop, fetching through webfs |
 | `lib/js/dom.js` | The DOM and the window in JavaScript over those natives: nodes, elements and the HTML element classes, events, selectors, forms, style and style sheets, geometry, URL, fetch and XMLHttpRequest (with CORS), timers, storage, cookies, observers, custom elements, import maps |
+| `lib/js/canvas.js` | Its part for `<canvas>`, put in at its `// canvas.js` line when it is read: the 2D context and OffscreenCanvas, their calls written as SVG elements and drawn by the browser on bitmaps it keeps (`web/canvas.b`, `readsvg.b`'s `drawon`) |
 | `lib/js/intl.js` | Intl, run before the DOM prelude: number, date, plural, relative-time and list formats, collation, segmentation; English words, a few locales' separators, no time zone database |
 | `appl/lib/web/originfs.b` | originfs(4): the origin filter a page's realm sees as `/mnt/web` |
 | `appl/cmd/jsfs.b` | jsfs(4): realms as files at `/mnt/js` (clone, ctl, status, console, eval, profile) |

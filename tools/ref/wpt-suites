@@ -62,6 +62,7 @@ css/motion
 css/printing
 css/selectors
 quirks
+html/canvas
 html/dom
 html/editing
 html/rendering

@@ -74,3 +74,22 @@ Jpegscaled: module
 	# whole size.
 	scaled:	fn(d: array of byte, minw, minh: int): (ref RImagefile->Rawimage, int, int, string);
 };
+
+Svgdrawn: module
+{
+	PATH:	con "/dis/lib/readsvg.dis";	# readsvg implements this too
+	# The SVG document doc drawn over what img has, a unit a pixel; its
+	# <image>s name pictures of pics (data-crop="x0 y0 x1 y1": that part
+	# of it; data-smooth: enlarged between its pixels, not to them), or
+	# are data: URLs.  A <g> in it may
+	# be composited as a canvas's drawing is (HTML 4.12.5.1.24), over all
+	# of img:
+	#	data-op		a globalCompositeOperation
+	#	data-clip	paths, "n" or "e" (the winding rule) before
+	#			each, a "|" between two: their intersection
+	#	data-shadow	"x y deviation red green blue alpha"
+	# and a <conicGradient>, or a <radialGradient> from a circle (fx,
+	# fy, fr) to another, be painted with
+	init:	fn(bufio: Bufio);
+	drawon:	fn(doc: array of byte, img: ref Draw->Image, pics: list of (string, ref Draw->Image)): string;
+};

@@ -53,6 +53,7 @@ Fetched: adt {
 };
 
 Prelude: con "/lib/js/dom.js";
+Canvassrc: con "/lib/js/canvas.js";	# a part of it, put where it has a line "// canvas.js"
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -122,6 +123,13 @@ page1(h: ref Js->Host): string
 	(src, rerr) := readsrc(Prelude);
 	if(rerr != nil)
 		return rerr;
+	(csrc, cerr) := readsrc(Canvassrc);
+	if(cerr != nil)
+		return cerr;
+	mark := "\n// canvas.js\n";
+	for(ci := len src - len mark; ci > 0 && (src[ci+4] != 'c' || src[ci:ci+len mark] != mark); ci--)
+		;
+	src = src[0:ci+1] + csrc + src[ci+1:];
 	(isrc, ierr) := readsrc(Intlsrc);
 	if(ierr != nil)
 		return ierr;
@@ -742,6 +750,7 @@ domnatives(): int
 	method(o, "nodeat", 2, dn_nodeat);
 	method(o, "rects", 1, dn_rects);
 	method(o, "bbox", 1, dn_bbox);
+	method(o, "canvas", 3, dn_canvas);
 	value(o, "url", strv(tojs(pgh.url)));
 	value(o, "quirks", bool(pgh.doc.quirks == 1));
 	return o;
@@ -1364,6 +1373,60 @@ dn_bbox(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(r));
 }
 
+# canvas(op, numbers, a string or a typed array): null where it may not be;
+# the bytes it gives as an array, clamped for ImageData; [numbers,
+# string] or strings; or numbers (Host.canvas)
+dn_canvas(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := jsarg(a, n, 0);
+	v := arg(a, n, 1);
+	x := array[0] of real;
+	if(v.t == Tobj) {
+		x = array[int lengthof(v)] of real;
+		for(i := 0; i < len x; i++)
+			x[i] = tonumber(getidx(v, real i));
+	}
+	s := "";
+	if((sv := arg(a, n, 2)).t == Tstr)
+		s = string utf8bytes(jsarg(a, n, 2));	# (one character each, however far up)
+	d: array of byte;
+	dv := arg(a, n, 2);
+	if(dv.t == Tobj && okind[dv.x] == Ktyped) {
+		t := tadata(dv.x);
+		l := talength(t) * tysize[t.ty];
+		if(l > 0)
+			d = bufof(t).b[t.off:t.off+l];
+	}
+	if(pgh.canvas == nil)
+		return objv(arrayof(nil));
+	(ok, rn, rs, rb) := pgh.canvas(pgh.id, op, x, s, d);
+	if(!ok)
+		return null;
+	if(rb != nil) {
+		ty := Tu8;
+		if(op == "get")
+			ty = Tu8c;
+		h := newta(ty, len rb, typroto[ty]);
+		bufof(tadata(h)).b[0:] = rb;
+		return objv(h);
+	}
+	r := array[len rs] of V;
+	for(i := 0; i < len rs; i++)
+		r[i] = strv(tojs(rs[i]));
+	if(rn == nil)
+		return objv(arrayof(r));
+	q := array[len rn] of V;
+	for(i = 0; i < len rn; i++)
+		q[i] = num(rn[i]);
+	nv := objv(arrayof(q));
+	if(len rs == 0)
+		return nv;
+	push(nv);
+	av := objv(arrayof(array[] of {nv, r[0]}));
+	sp--;
+	return av;
+}
+
 dn_now(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	return inum(sys->millisec() - pgt0);
@@ -1840,7 +1903,7 @@ dn_evalmodule(nil: V, a, n: int, nil: V, nil: int): V
 	sp0 := sp;
 	nf := nframe;
 	{
-		runmodule(src, url);
+		runmodule(src, url, truthy(arg(a, n, 2)));
 		sp = sp0;
 		return objv(arrayof(array[] of {inum(0), undef}));
 	} exception {

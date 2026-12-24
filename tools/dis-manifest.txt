@@ -613,6 +613,7 @@ dis/lib/wallet.dis
 dis/lib/watchvars.dis
 dis/lib/web.dis
 dis/lib/web/browser.dis
+dis/lib/web/canvas.dis
 dis/lib/web/charonfs.dis
 dis/lib/web/counter.dis
 dis/lib/web/css.dis

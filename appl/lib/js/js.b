@@ -364,7 +364,7 @@ evalmodule(src, url: string): (string, string)
 	sp0 := sp;
 	nf := nframe;
 	{
-		runmodule(src, url);
+		runmodule(src, url, 0);
 		runjobs();
 		sp = sp0;
 		return ("undefined", nil);

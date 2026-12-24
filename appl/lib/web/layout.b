@@ -22631,13 +22631,13 @@ haslines(b: ref Box): int
 	return 0;
 }
 
-# a canvas's bitmap: the drawing its context keeps, and the address of
-# the page whose images are in it (page.b's canvasimages)
+# what a canvas shows, by its number (page.b's bitmaps), after a NUL: no
+# address a page can write
 canvasurl(d: ref Doc, n: int): string
 {
 	bm := d.attr(n, "\u0000bitmap");
 	if(bm != nil)
-		bm += "\u0001canvas=" + d.url;
+		bm = "\u0000" + bm;
 	return bm;
 }
 
@@ -41749,6 +41749,16 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 	for(i := 0; i <= N; i++)
 		lut[4*i:] = premul(gradcolor(g, tlo + span * real i / real N));
 	f := real N / span;	# table entries per unit of t
+	# entries beside where one colour stops and another starts: an entry
+	# is a pixel or more, on a long line or some way from a conic's
+	# centre, and which side of the edge a pixel is on is looked at
+	edge := array[N+2] of {* => byte 0};
+	for(i = 1; i < np; i++)
+		if(pos[i] == pos[i-1] && g.cols[i] != g.cols[i-1] && pos[i] >= tlo && pos[i] <= thi) {
+			e := int ((pos[i] - tlo) * f);
+			for(q := max(e - 1, 0); q <= e + 1 && q <= N; q++)
+				edge[q] = byte 1;
+		}
 	k := 0;
 	TWOPI := 2.0 * Math->Pi;
 	for(y := 0; y < h; y++) {
@@ -41784,6 +41794,11 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 			}
 			else if(t > 0.0)
 				j = int t;	# (rounds)
+			if(edge[j] != byte 0) {
+				buf[k:] = premul(gradcolor(g, tlo + t / f));
+				k += 4;
+				continue;
+			}
 			j *= 4;
 			buf[k] = lut[j];
 			buf[k+1] = lut[j+1];

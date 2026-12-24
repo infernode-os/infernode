@@ -51,6 +51,7 @@ Page: module
 		caret:	(int, int);	# where its scripts have the caret, in what is edited: (text node or element, offset); 0 none
 		inframe:	int;	# it is a frame's: painted on no canvas of its own
 		exts:	list of (string, string);	# what its SVG <use>s draw from other documents: by address, as markup
+		bitmaps:	list of (int, ref Draw->Image);	# what its canvases show, by the number in \0bitmap (Canvas; browser.b's)
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -123,6 +124,7 @@ Page: module
 		data:	array of byte;	# a raster image's encoded bytes, to decode again larger
 		ctype:	string;
 		src:	array of byte;	# an SVG image's, or some other XML's, as it was fetched
+		final:	string;	# where it came from in the end, after redirects; nil: not said
 	};
 
 	open:	fn(url: string, width, height: int): (ref Pg, string);
@@ -145,7 +147,18 @@ Page: module
 	picturefor:	fn(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic;
 	fetch:	fn(url: string): (array of byte, string, string);	# (data, content type, error)
 	# fetch, saying an image will do: image/webp first, as browsers do
-	fetchimage:	fn(url: string): (array of byte, string, string);
+	fetchimage:	fn(url: string): (array of byte, string, string, string);	# data, content type, error, and where it came from in the end
+	# the picture img or svg image n shows, or (n 0) the one at u, for a
+	# canvas: its pixels, all of them (an SVG's drawn at w by h, if they
+	# are not 0); as stored, where its EXIF orientation turned it; whether
+	# p's scripts may read them; and its natural size
+	picpixels:	fn(p: ref Pg, n: int, u: string, w, h: int): (ref Draw->Image, ref Draw->Image, int, int, int);
+	# a canvas's text, filters and colours, as element n (0: none) has
+	# them under the declarations given (font: ..., filter: ...):
+	# nil when one of them is not valid
+	canvastext:	fn(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string);	# advance, ascent, descent, those of the em box, x-height, font size, then left, top, right, bottom of its ink; its glyphs, a path's d
+	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names
+	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int);	# ok, RGBA
 	decodeimage:	fn(data: array of byte, ctype, url: string): ref Draw->Image;
 	# whether the document at from may have url loaded, or the browser
 	# taken to it: one from the network may not have a file: address or

@@ -1,4 +1,4 @@
-implement RImagefile, Svgfiltered;
+implement RImagefile, Svgfiltered, Svgdrawn;
 
 #
 # SVG image rasterizer for Inferno
@@ -35,6 +35,9 @@ include "sys.m";
 include "draw.m";
 	draw: Draw;
 	Display, Image, Path, Point, Rect: import draw;
+
+include "math.m";
+	math: Math;
 
 include "bufio.m";
 	bufio: Bufio;
@@ -152,6 +155,8 @@ Gradient: adt {
 	stops:		list of ref GradStop;
 	transform:	ref Matrix;
 	href:		string;	# the gradient it takes what it does not say from
+	fr:	real;	# the circle it starts from (gconic: the angle, in radians)
+	kind:	int;	# 0, or Gcone, Gconic
 	user:		int;	# gradientUnits="userSpaceOnUse"
 	spread:		int;	# Spad, Sreflect, Srepeat
 	set:		int;	# the G* bits of the attributes it gives
@@ -159,6 +164,7 @@ Gradient: adt {
 };
 
 Spad, Sreflect, Srepeat: con iota;
+Gcone, Gconic: con iota + 1;	# a canvas's (Svgdrawn)
 Gx1, Gy1, Gx2, Gy2, Gcx, Gcy, Gr, Gfx, Gfy, Gunits, Gtransform, Gspread: con 1<<iota;
 
 # SVG rendering context
@@ -204,6 +210,7 @@ init(iomod: Bufio)
 	if(sys == nil)
 		sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
+	math = load Math Math->PATH;
 	bufio = iomod;
 	xml = load Xml Xml->PATH;
 	if(xml != nil)
@@ -311,6 +318,258 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 	return (nil, "SVG: no <svg> element found");
 }
 
+# ---- a canvas's drawing (Svgdrawn) ----
+
+onto: ref Image;	# what drawon draws on, while it does
+ontopics: list of (string, ref Image);
+
+drawon(doc: array of byte, img: ref Image, pics: list of (string, ref Image)): string
+{
+	if(xml == nil)
+		return "SVG: cannot load XML parser";
+	odisplay := display;
+	display = img.display;
+	(onto, ontopics) = (img, pics);
+	err: string;
+	{
+		(parser, perr) := xml->fopen(bufio->aopen(doc), "svg", nil, nil);
+		if(parser == nil)
+			err = "SVG: XML parse error: " + perr;
+		else
+			(nil, err) = parse_svg(parser);
+	} exception e {
+	"*" =>
+		err = "SVG: " + e;
+	}
+	(onto, ontopics) = (nil, nil);
+	curparser = nil;
+	display = odisplay;
+	return err;
+}
+
+# a <g> of it: its children drawn apart, and what that makes, and its
+# shadow first, composited over all the canvas within the clip
+canvasgroup(parser: ref Parser, canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: ref Style)
+{
+	dst := canvas.img;
+	op := attrs.get("data-op");
+	if(op == nil)
+		op = "source-over";
+	sh := parse_numbers(attrs.get("data-shadow"));
+	if(len sh < 7)
+		sh = nil;
+	(cr, cov) := cliparea(dst.clipr, attrs.get("data-clip"));
+	parser.down();
+	if(cr.dx() <= 0 || cr.dy() <= 0) {
+		skip_element(parser);
+		parser.up();
+		return;
+	}
+	if(op == "source-over" && cov == nil && sh == nil) {
+		oclip := dst.clipr;
+		dst.clipr = cr;
+		render_children(parser, canvas, xform, style);
+		dst.clipr = oclip;
+		parser.up();
+		return;
+	}
+	lr := cr;
+	so := Point(0, 0);
+	if(sh != nil) {
+		# (what is off the canvas may have its shadow on it)
+		so = Point(int sh[0], int sh[1]);
+		lr = lr.combine(cr.subpt(so).inset(-int (3.0 * sh[2]) - 2));
+	}
+	if(lr.dx() > 3*MAXLAYER)
+		lr.max.x = lr.min.x + 3*MAXLAYER;
+	if(lr.dy() > 3*MAXLAYER)
+		lr.max.y = lr.min.y + 3*MAXLAYER;
+	layer := display.newimage(lr, Draw->RGBA32, 0, Draw->Transparent);
+	if(layer == nil) {
+		skip_element(parser);
+		parser.up();
+		return;
+	}
+	canvas.img = layer;
+	{
+		render_children(parser, canvas, xform, style);
+	} exception {
+	"*" =>
+		;
+	}
+	canvas.img = dst;
+	parser.up();
+	if(sh != nil && sh[6] > 0.0 && (s := castshadow(layer, sh)) != nil)
+		composite(dst, s, cr, op, cov);
+	composite(dst, layer, cr, op, cov);
+}
+
+# layer's shape in the shadow's colour, blurred and moved
+castshadow(layer: ref Image, sh: array of real): ref Image
+{
+	r := layer.r;
+	n := 4 * r.dx() * r.dy();
+	a := array[n] of byte;
+	if(layer.readpixels(r, a) != n)
+		return nil;
+	if(sh[2] > 0.0) {
+		if(!loadfilters())
+			return nil;
+		for(i := 0; i < n; i += 4)
+			a[i+1] = a[i+2] = a[i+3] = byte 0;
+		svgfilter->blur(a, r.dx(), r.dy(), sh[2], sh[2], Svgfilter->Enone);
+	}
+	t := array[256] of {* => array[4] of byte};
+	for(i := 0; i < 256; i++) {
+		k := real i * sh[6] / 255.0;
+		t[i] = array[] of {byte (k * 255.0 / 1.0), byte (k * sh[5]), byte (k * sh[4]), byte (k * sh[3])};
+	}
+	for(i = 0; i < n; i += 4)
+		a[i:] = t[int a[i]];
+	s := display.newimage(r.addpt(Point(int sh[0], int sh[1])), Draw->RGBA32, 0, Draw->Transparent);
+	if(s != nil)
+		s.writepixels(s.r, a);
+	return s;
+}
+
+# src over dst in cr by op, as much as cov covers (nil: all)
+composite(dst, src: ref Image, cr: Rect, op: string, cov: ref Image)
+{
+	dop := -1;
+	case op {
+	"source-over" =>	dop = Draw->SoverD;
+	"source-in" =>	dop = Draw->SinD;
+	"source-out" =>	dop = Draw->SoutD;
+	"source-atop" =>	dop = Draw->SatopD;
+	"destination-over" =>	dop = Draw->DoverS;
+	"destination-in" =>	dop = Draw->DinS;
+	"destination-out" =>	dop = Draw->DoutS;
+	"destination-atop" =>	dop = Draw->DatopS;
+	"copy" =>	dop = Draw->S;
+	"xor" =>	dop = Draw->SxorD;
+	}
+	if(dop == Draw->SoverD) {
+		dst.gendraw(cr, src, cr.min, cov, cr.min);
+		return;
+	}
+	n := 4 * cr.dx() * cr.dy();
+	# all of cr is composited with, src or no
+	res := display.newimage(cr, Draw->RGBA32, 0, Draw->Transparent);
+	if(res == nil)
+		return;
+	if(dop >= 0) {
+		from := display.newimage(cr, Draw->RGBA32, 0, Draw->Transparent);
+		if(from == nil)
+			return;
+		from.drawop(cr, src, nil, cr.min, Draw->S);
+		res.drawop(cr, dst, nil, cr.min, Draw->S);
+		res.drawop(cr, from, nil, cr.min, dop);
+	} else {
+		if(!loadfilters())
+			return;
+		if(op == "lighter")
+			op = "plus-lighter";
+		(a, b) := (array[n] of byte, array[n] of byte);
+		res.drawop(cr, src, nil, cr.min, Draw->S);
+		if(res.readpixels(cr, a) != n)
+			return;
+		res.drawop(cr, dst, nil, cr.min, Draw->S);
+		if(res.readpixels(cr, b) != n)
+			return;
+		res.writepixels(cr, svgfilter->blend(a, b, op));
+	}
+	if(cov != nil) {
+		(a, b) := (array[n] of byte, array[n] of byte);
+		c := array[n/4] of byte;
+		was := display.newimage(cr, Draw->RGBA32, 0, Draw->Transparent);
+		if(was == nil || res.readpixels(cr, a) != n || cov.readpixels(cr, c) != n/4)
+			return;
+		was.drawop(cr, dst, nil, cr.min, Draw->S);
+		if(was.readpixels(cr, b) != n)
+			return;
+		for(i := 0; i < n; i++) {
+			k := int c[i>>2];
+			a[i] = byte ((int a[i] * k + int b[i] * (255 - k) + 127) / 255);
+		}
+		res.writepixels(cr, a);
+	}
+	dst.drawop(cr, res, nil, cr.min, Draw->S);
+}
+
+# where all the paths of a data-clip are, within r: a rectangle, and how
+# much of each of its pixels where that is not all of them (GREY8, over it)
+cliparea(r: Rect, clip: string): (Rect, ref Image)
+{
+	cov: ref Image;
+	id := ref Matrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+	paths: list of (int, list of ref Segment);
+	for(i := 0; i < len clip; ) {
+		for(j := i; j < len clip && clip[j] != '|'; j++)
+			;
+		path := parse_path_data(clip[i+1:j]);
+		(ok, pr) := wholerect(path);
+		if(ok) {
+			(r, ok) = r.clip(pr);
+			if(!ok)
+				return (Rect((0, 0), (0, 0)), nil);
+		} else {
+			rule := ~0;
+			if(clip[i] == 'e')
+				rule = 1;
+			paths = (rule, path) :: paths;
+		}
+		i = j + 1;
+	}
+	for(; paths != nil; paths = tl paths) {
+		(rule, path) := hd paths;
+		m := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+		if(m == nil)
+			return (Rect((0, 0), (0, 0)), nil);
+		if(path != nil)
+			m.fillpath(topath(path, id), rule, display.white, (0, 0));
+		if(cov != nil) {
+			both := display.newimage(r, Draw->GREY8, 0, Draw->Black);
+			if(both == nil)
+				return (Rect((0, 0), (0, 0)), nil);
+			both.draw(r, cov, m, r.min);
+			m = both;
+		}
+		cov = m;
+	}
+	return (r, cov);
+}
+
+# whether a path is one rectangle whose sides are between pixels
+wholerect(path: list of ref Segment): (int, Rect)
+{
+	none := Rect((0, 0), (0, 0));
+	p := array[4] of Point;
+	n := 0;
+	for(; path != nil; path = tl path) {
+		g := hd path;
+		if(g.stype == SEG_CLOSE) {
+			if(tl path != nil)
+				return (0, none);
+			break;
+		}
+		if(g.stype != SEG_LINETO && (g.stype != SEG_MOVETO || n != 0) || !whole(g.x1) || !whole(g.y1))
+			return (0, none);
+		q := Point(int g.x1, int g.y1);
+		if(n == 4) {
+			if(!q.eq(p[0]))
+				return (0, none);
+			continue;
+		}
+		p[n++] = q;
+	}
+	if(n != 4)
+		return (0, none);
+	if(p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y ||
+	   p[0].y == p[1].y && p[1].x == p[2].x && p[2].y == p[3].y && p[3].x == p[0].x)
+		return (1, Rect(p[0], p[2]).canon());
+	return (0, none);
+}
+
 without(a: Attributes, name: string): Attributes
 {
 	r: list of Xml->Attribute;
@@ -337,6 +596,15 @@ new_canvas(attrs: Attributes): ref Canvas
 	# Clamp to reasonable size
 	if(c.width > 4096) c.width = 4096;
 	if(c.height > 4096) c.height = 4096;
+
+	if(onto != nil) {
+		c.img = onto;
+		(c.width, c.height) = (onto.r.dx(), onto.r.dy());
+		(c.viewbox_x, c.viewbox_y, c.viewbox_w, c.viewbox_h) = (0.0, 0.0, real c.width, real c.height);
+		(vbw, vbh) = (c.viewbox_w, c.viewbox_h);
+		c.transform = ref Matrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+		return c;
+	}
 
 	# transparent where nothing is drawn: a viewer shows it on its own
 	# background, a web page on the page's
@@ -434,8 +702,13 @@ pregradients(parser: ref Parser, canvas: ref Canvas)
 		case r.name {
 		"linearGradient" =>
 			g = parse_linear_gradient(parser, r.attrs);
-		"radialGradient" =>
+		"radialGradient" or "conicGradient" =>
 			g = parse_radial_gradient(parser, r.attrs);
+			if(r.name == "conicGradient")
+				g.kind = Gconic;
+			else if((fr := r.attrs.get("fr")) != nil && onto != nil)
+				g.kind = Gcone;
+			g.fr = real r.attrs.get("fr");
 		}
 		if(g != nil)
 			canvas.defs = g :: canvas.defs;
@@ -708,13 +981,31 @@ render_image(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: re
 	if(h == nil)
 		h = attrs.get("xlink:href");
 	h = trim(h);
+	img: ref Image;
+	for(pl := ontopics; pl != nil && img == nil; pl = tl pl)
+		if((hd pl).t0 == h)
+			img = (hd pl).t1;
+	if(img == nil)
 	if(len h < 5 || lower(h[0:5]) != "data:" || refdepth >= MAXREFDEPTH || style.opacity <= 0.0 || style.hidden)
 		return;
-	if((doc := svgdata(h)) != nil) {
+	if(img == nil && (doc := svgdata(h)) != nil) {
 		drawdocument(canvas, doc, attrs, xform, style);
 		return;
 	}
-	img := dataimage(h);
+	if(img == nil)
+		img = dataimage(h);
+	else {
+		if(style.hidden || style.opacity <= 0.0)
+			return;
+		if(len (cp := parse_numbers(attrs.get("data-crop"))) == 4) {
+			pr := Rect((int cp[0], int cp[1]), (int cp[2], int cp[3]));
+			part := display.newimage(pr, Draw->RGBA32, 0, Draw->Transparent);
+			if(part == nil)
+				return;
+			part.draw(pr, img, nil, pr.min);
+			img = part;
+		}
+	}
 	if(img == nil || img.r.dx() <= 0 || img.r.dy() <= 0)
 		return;
 	(iw, ih) := (img.r.dx(), img.r.dy());
@@ -778,6 +1069,9 @@ render_image(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: re
 	(dw, dh) := (r.dx(), r.dy());
 	buf := array[dw*dh*4] of {* => byte 0};
 	o := 0;
+	if(attrs.get("data-smooth") != nil && nx == 1 && ny == 1 && !(m.b == 0.0 && m.d == 0.0 && m.a == 1.0 && m.e == 1.0 && whole(m.c) && whole(m.f)))
+		bilinear(buf, dw, dh, r.min, inv, sd, iw, ih);
+	else
 	for(j := 0; j < dh; j++) {
 		Y := real (r.min.y + j) + 0.5;
 		for(i := 0; i < dw; i++) {
@@ -821,6 +1115,38 @@ render_image(canvas: ref Canvas, attrs: Attributes, xform: ref Matrix, style: re
 		return;
 	mask.fillpath(topath(path, xform), ~0, grey, (0, 0));
 	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
+}
+
+# the iw by ih picture sd between its pixels, by the four about each
+# point, its edges going on
+bilinear(buf: array of byte, dw, dh: int, at: Point, inv: ref Matrix, sd: array of byte, iw, ih: int)
+{
+	o := 0;
+	for(j := 0; j < dh; j++) {
+		Y := real (at.y + j) + 0.5;
+		for(i := 0; i < dw; i++) {
+			X := real (at.x + i) + 0.5;
+			u := inv.a*X + inv.b*Y + inv.c - 0.5;
+			v := inv.d*X + inv.e*Y + inv.f - 0.5;
+			(fu, fv) := (floor(u), floor(v));
+			(x0, y0) := (int fu, int fv);
+			(wx, wy) := (int ((u - fu) * 256.0), int ((v - fv) * 256.0));
+			(x1, y1) := (x0 + 1, y0 + 1);
+			if(x0 < -1 || y0 < -1 || x0 >= iw || y0 >= ih) {
+				o += 4;
+				continue;
+			}
+			if(x0 < 0) x0 = 0;
+			if(y0 < 0) y0 = 0;
+			if(x1 >= iw) x1 = iw - 1;
+			if(y1 >= ih) y1 = ih - 1;
+			(a, b, c, d) := ((y0*iw + x0)*4, (y0*iw + x1)*4, (y1*iw + x0)*4, (y1*iw + x1)*4);
+			(wa, wb, wc, wd) := ((256-wx)*(256-wy), wx*(256-wy), (256-wx)*wy, wx*wy);
+			for(k := 0; k < 4; k++)
+				buf[o+k] = byte ((int sd[a+k]*wa + int sd[b+k]*wb + int sd[c+k]*wc + int sd[d+k]*wd + 32768) >> 16);
+			o += 4;
+		}
+	}
 }
 
 # the svg document in a data: URL; nil for another kind
@@ -1850,6 +2176,11 @@ render_element(parser: ref Parser, canvas: ref Canvas, name: string, attrs: Attr
 		xform = matrix_multiply(parent_xform, local_xf);
 	}
 
+	if(onto != nil && name == "g" && (attrs.get("data-op") != nil || attrs.get("data-clip") != nil || attrs.get("data-shadow") != nil)) {
+		canvasgroup(parser, canvas, attrs, xform, parent_style);
+		return;
+	}
+
 	# a blend mode, or a group its children blend within: drawn into a
 	# layer of its own and mixed with what is there (Compositing 1 §3)
 	if(noblendnext)
@@ -2312,6 +2643,7 @@ gradattrs(grad: ref Gradient, attrs: Attributes)
 parse_linear_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
 {
 	grad := ref Gradient;
+	(grad.kind, grad.fr) = (0, 0.0);
 	grad.linear = 1;
 	gradattrs(grad, attrs);
 
@@ -2326,6 +2658,7 @@ parse_linear_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
 parse_radial_gradient(parser: ref Parser, attrs: Attributes): ref Gradient
 {
 	grad := ref Gradient;
+	(grad.kind, grad.fr) = (0, 0.0);
 	grad.linear = 0;
 	gradattrs(grad, attrs);
 
@@ -3026,7 +3359,7 @@ paint(c: ref Color, opacity: real): ref Image
 		return nil;
 	if(a > 255)
 		a = 255;
-	v := (c.r*a/255) << 24 | (c.g*a/255) << 16 | (c.b*a/255) << 8 | a;
+	v := ((c.r*a + 127)/255) << 24 | ((c.g*a + 127)/255) << 16 | ((c.b*a + 127)/255) << 8 | a;
 	return display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, v);
 }
 
@@ -3850,7 +4183,19 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 			gx := inv.a*X + inv.b*Y + inv.c;
 			gy := inv.d*X + inv.e*Y + inv.f;
 			t := 0.0;
-			if(g.linear) {
+			if(g.kind != 0) {
+				none := 0;
+				if(g.kind == Gconic) {
+					t = (math->atan2(gy - cy, gx - cx) - g.fr) / (2.0 * Math->Pi);
+					t -= floor(t);
+				} else
+					(none, t) = cone(gx - fx, gy - fy, ex, ey, g.fr, rr - g.fr);
+				if(none) {
+					o := (py*w + px)*4;
+					buf[o] = buf[o+1] = buf[o+2] = buf[o+3] = byte 0;
+					continue;
+				}
+			} else if(g.linear) {
 				if(ll > 0.0)
 					t = ((gx - x1)*lx + (gy - y1)*ly) / ll;
 			} else if(rr > 0.0) {
@@ -3893,9 +4238,9 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 			if(a < 0) a = 0;
 			o := (py*w + px)*4;
 			buf[o] = byte a;
-			buf[o+1] = byte (cb * a / 255);
-			buf[o+2] = byte (cg * a / 255);
-			buf[o+3] = byte (cr * a / 255);
+			buf[o+1] = byte ((cb * a + 127) / 255);
+			buf[o+2] = byte ((cg * a + 127) / 255);
+			buf[o+3] = byte ((cr * a + 127) / 255);
 		}
 	}
 	gimg := display.newimage(r, Draw->RGBA32, 0, Draw->Transparent);
@@ -3908,6 +4253,32 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 	else
 		mask.fillpath(topath(path, xform), style.fill_rule, display.white, (0, 0));
 	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
+}
+
+# where x, y is between the circle of radius r0 about 0, 0 and the one of
+# r0 + dr about ex, ey: the greatest t whose circle is on it and has a
+# radius (HTML §4.12.5.1.11); 1 where none does
+cone(x, y, ex, ey, r0, dr: real): (int, real)
+{
+	a := ex*ex + ey*ey - dr*dr;
+	b := x*ex + y*ey + r0*dr;
+	c := x*x + y*y - r0*r0;
+	if(a > -1e-9 && a < 1e-9) {
+		if(b > -1e-12 && b < 1e-12)
+			return (1, 0.0);
+		t := c / (2.0 * b);
+		return (r0 + t*dr < 0.0, t);
+	}
+	d := b*b - a*c;
+	if(d < 0.0)
+		return (1, 0.0);
+	d = sqrt(d);
+	(t1, t2) := ((b + d) / a, (b - d) / a);
+	if(t2 > t1)
+		(t1, t2) = (t2, t1);
+	if(r0 + t1*dr >= 0.0)
+		return (0, t1);
+	return (r0 + t2*dr < 0.0, t2);
 }
 
 # a coordinate as given: a fraction of the box, or for userSpaceOnUse
@@ -5139,74 +5510,34 @@ if_upper(c, upper, lower: int): int
 }
 
 # Math functions
-# the largest integer not above x (Limbo's int rounds)
 floor(x: real): real
 {
-	if(x > 2e9 || x < -2e9)
-		return x;
-	v := real int x;
-	if(v > x)
-		v -= 1.0;
-	return v;
+	return math->floor(x);
 }
 
 sqrt(x: real): real
 {
 	if(x <= 0.0)
 		return 0.0;
-	r := x;
-	for(i := 0; i < 20; i++)
-		r = (r + x/r) / 2.0;
-	return r;
+	return math->sqrt(x);
 }
 
-# Sine approximation (Taylor series)
 sin(x: real): real
 {
-	pi := 3.14159265358979;
-	# Normalize to [-pi, pi]
-	while(x > pi) x -= 2.0 * pi;
-	while(x < -pi) x += 2.0 * pi;
-	x2 := x * x;
-	return x * (1.0 - x2/6.0 * (1.0 - x2/20.0 * (1.0 - x2/42.0 * (1.0 - x2/72.0))));
+	return math->sin(x);
 }
 
 cos(x: real): real
 {
-	return sin(x + 3.14159265358979 / 2.0);
+	return math->cos(x);
 }
 
 tan(x: real): real
 {
-	c := cos(x);
-	if(c == 0.0) return 1.0e30;
-	return sin(x) / c;
+	return math->tan(x);
 }
 
 atan2(y, x: real): real
 {
-	pi := 3.14159265358979;
-	if(x == 0.0) {
-		if(y > 0.0) return pi / 2.0;
-		if(y < 0.0) return -pi / 2.0;
-		return 0.0;
-	}
-	a := atan_approx(y / x);
-	if(x < 0.0) {
-		if(y >= 0.0) return a + pi;
-		return a - pi;
-	}
-	return a;
-}
-
-atan_approx(x: real): real
-{
-	# Approximation for atan(x)
-	pi := 3.14159265358979;
-	if(x > 1.0)
-		return pi / 2.0 - atan_approx(1.0 / x);
-	if(x < -1.0)
-		return -pi / 2.0 - atan_approx(1.0 / x);
-	x2 := x * x;
-	return x * (1.0 - x2 * (1.0/3.0 - x2 * (1.0/5.0 - x2 * (1.0/7.0 - x2/9.0))));
+	return math->atan2(y, x);
 }

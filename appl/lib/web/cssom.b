@@ -1499,7 +1499,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.accent == Style->Ccurrent || st.accent == 0)
 			return "auto";
 		return colour(st, st.accent);
-	"caret-color" =>	return colour(st, st.caret);
+	"caret-color" =>
+		if(st.carett != nil)
+			return colour(st, st.caret) + " " + colour(st, int st.carett);
+		return colour(st, st.caret);
 	"scrollbar-width" =>
 		case st.sbwidth {
 		1 =>	return "thin";

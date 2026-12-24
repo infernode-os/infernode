@@ -23,14 +23,14 @@ Layout: module
 	setmetrics:	fn(m: ref fn(family: list of string, weight, italic: int, size: real): (real, real), normal, ic: ref fn(family: list of string, weight, italic: int, size: real): real);	# style(2)'s, for the lengths in attributes
 	fontmod:	fn(): Fonts;	# the Fonts instance layout measures with, for @font-face
 	# What each <object>'s data turned out to be, told to build before
-	# it runs: (node, Oimage or Odoc, url).  An <object> not listed shows
+	# it runs: (node, Oimage, Osvg or Odoc, url).  An <object> not listed shows
 	# its contents instead (its fallback).
 	# (node, Osized, height) is an <iframe> with frame-sizing whose
 	# document asked to be sized by its content: its natural height in
 	# pixels, as decimal text.
 	# (0, Obroken, url) is a picture that cannot be shown: an <img> of
 	# it is its alt text, inline.
-	Oimage, Odoc, Osized, Obroken: con 1+iota;
+	Oimage, Odoc, Osized, Obroken, Osvg: con 1+iota;
 	setobjects:	fn(objs: list of (int, int, string));
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the
@@ -236,6 +236,7 @@ Layout: module
 		fcol:	int;	# as Box.fcol
 		cutend:	int;	# where its content ended before text-overflow cut it, 0 if it did not: still scrollable overflow
 		under:	int;	# what ruby annotations under it need below its bottom, where the block ends with it
+		br:	cyclic ref Box;	# the <br> that ends it, or nil
 	};
 
 	# a text decoration of the text it was propagated to

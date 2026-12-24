@@ -1249,7 +1249,13 @@ lenctx(st: ref St): ref Ctx
 	env := lastenv;
 	if(env == nil)
 		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
-	return ref Ctx(16.0*dpr, st.fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
+	k := dpr;
+	if(st.zoom != 1.0) {
+		env = ref *env;
+		env.dpr *= st.zoom;
+		k *= st.zoom;
+	}
+	return ref Ctx(16.0*k, st.fontsize, 19.2*k, env, 0, nil, 400, 0, 1.0, 0, nil);
 }
 
 # view-timeline-inset, or view()'s: one or two of auto or a length
@@ -2138,6 +2144,8 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 		"animation-timeline" =>	tls = commas(v);
 		"animation-range" =>
 			(r0s, r1s) = (nil, nil);
+			if(ident(v) == "inherit")
+				v = tldefof(st).arange;
 			for(rl := commas(v); rl != nil; rl = tl rl) {
 				(a0, a1) := cutrange(hd rl);
 				(r0s, r1s) = (a0 :: r0s, a1 :: r1s);
@@ -6917,7 +6925,7 @@ St.new(): ref St
 		0, nil, nil, 0, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
-		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil, nil, 0, 0);
+		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil, nil, 0, 0, nil);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -7030,6 +7038,7 @@ inherit(p: ref St): ref St
 	s.accent = p.accent;
 	s.caret = p.caret;
 	s.caretshape = p.caretshape;
+	s.carett = p.carett;
 	s.sbcolor = p.sbcolor;
 	s.textfill = p.textfill;
 	s.svgfill = p.svgfill;
@@ -7781,7 +7790,7 @@ othernums(a, b: ref St): int
 		a.authored != b.authored || a.tform != b.tform || a.tbox != b.tbox || a.toz != b.toz || a.persp != b.persp ||
 		a.shapethresh != b.shapethresh || a.orphans != b.orphans || a.widows != b.widows || a.colwrap != b.colwrap || a.fixedin != b.fixedin ||
 		a.tcombine != b.tcombine || a.ruby != b.ruby || a.rubyp != b.rubyp || a.ilsize != b.ilsize || a.ilsink != b.ilsink ||
-		a.tbtrim != b.tbtrim || a.tbedge != b.tbedge || a.hlpair != b.hlpair || a.cset != b.cset || a.caretshape != b.caretshape ||
+		a.tbtrim != b.tbtrim || a.tbedge != b.tbedge || a.hlpair != b.hlpair || a.cset != b.cset || a.caretshape != b.caretshape || a.carett != b.carett ||
 		a.imgrend != b.imgrend || a.zoom != b.zoom || a.zoomown != b.zoomown || a.flog != b.flog || a.unsafe != b.unsafe ||
 		a.posanchor != b.posanchor || a.posarea != b.posarea || a.posvis != b.posvis || a.tryord != b.tryord || a.cqkinds != b.cqkinds ||
 		a.sbwidth != b.sbwidth ||
@@ -9549,8 +9558,10 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	ctx.rootfs = orfs * z / rz;
 	if(oroot != nil && z != rz)
 		ctx.root = rezoom(oroot, z / rz);
-	if(parent != nil && z != pz)
+	if(parent != nil && z != pz) {
+		zoomlh = lineheightpx(parent) * z / pz;
 		parent = rezoom(parent, z / pz);
+	}
 	st: ref St;
 	{
 		st = cascade1(mds, parent, ctx);
@@ -9564,6 +9575,7 @@ cascade(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	st.zoomown = own;
 	return st;
 }
+zoomlh := 0.0;	# the parent's line's height, for the next cascade1: at its own size, a normal one is not so many times as tall at a zoom
 zoominit: ref St;	# the initial values at a zoom, that of the last styled
 zoominitz: real;
 
@@ -9622,6 +9634,15 @@ rezoom(st: ref St, k: real): ref St
 	s.valignlen = zl(s.valignlen, k);
 	if(s.tabsize < 0.0)
 		s.tabsize *= k;	# (a length)
+	if(s.tline != nil && s.tline.vinset != nil) {
+		il: list of (Len, Len);
+		for(l := s.tline.vinset; l != nil; l = tl l)
+			il = (zl((hd l).t0, k), zl((hd l).t1, k)) :: il;
+		s.tline = ref *s.tline;
+		s.tline.vinset = nil;
+		for(; il != nil; il = tl il)
+			s.tline.vinset = hd il :: s.tline.vinset;
+	}
 	s.basis = zl(s.basis, k);
 	s.rowgap = zl(s.rowgap, k); s.colgap = zl(s.colgap, k);
 	s.spacingx *= k; s.spacingy *= k;
@@ -9924,7 +9945,11 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	ctx.fam = pst.family;
 	ctx.weight = pst.weight;
 	ctx.italic = pst.fontstyle != FSnormal;
-	ctx.lh = lineheightpx(pst);	# and in lh the parent's line's (it was the last element cascaded's)
+	plh := lineheightpx(pst);	# and in lh the parent's line's (it was the last element cascaded's)
+	if(zoomlh > 0.0)
+		plh = zoomlh;
+	zoomlh = 0.0;
+	ctx.lh = plh;
 	for(i = 0; i < len mds; i++)
 		if(mds[i].decl.name == "math-depth")	# (font-size: math goes by it)
 			applydecl(st, mds[i].decl, parent, ctx);
@@ -9960,7 +9985,7 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 			ctx.mscale = st.fsadj * st.fontsize / a;
 	}
 	# then the line height, for lh units (its own lh is the parent's)
-	ctx.lh = lineheightpx(pst);
+	ctx.lh = plh;
 	for(i = 0; i < len mds; i++)
 		if(mds[i].decl.name == "line-height")
 			applydecl(st, mds[i].decl, parent, ctx);
@@ -9976,7 +10001,7 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		if(nm == "font")	# its line-height's em is this element's font size
 			applyonly(st, mds[i].decl, parent, ctx, "line-height");
 		else if(nm == "line-height") {	# in cascade order with font's, its lh the parent's
-			ctx.lh = lineheightpx(pst);
+			ctx.lh = plh;
 			applydecl(st, mds[i].decl, parent, ctx);
 			ctx.lh = lineheightpx(st);
 		} else if(nm == "all") {
@@ -15582,12 +15607,12 @@ tldefof(st: ref St): ref Tldef
 {
 	if(st.tline != nil)
 		return ref *st.tline;
-	return ref Tldef(nil, nil, nil, nil, nil, nil);
+	return ref Tldef(nil, nil, nil, nil, nil, nil, nil);
 }
 
 settldef(st: ref St, t: ref Tldef)
 {
-	if(t.sname == nil && t.saxis == nil && t.vname == nil && t.vaxis == nil && t.vinset == nil && t.scope == nil)
+	if(t.sname == nil && t.saxis == nil && t.vname == nil && t.vaxis == nil && t.vinset == nil && t.scope == nil && t.arange == nil)
 		t = nil;
 	st.tline = t;
 }
@@ -17183,6 +17208,26 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 	"border-top-color" or "border-right-color" or "border-bottom-color" or "border-left-color" or
 	"outline-color" or "text-decoration-color" or "text-emphasis-color" or "accent-color" or "caret-color" or
 	"-webkit-text-fill-color" =>
+		if(nm == "caret-color") {
+			carett := "";
+			x := nows(v);
+			if(len x == 2) {
+				# and what a block caret covers (Basic UI 4, 5.2.1)
+				if(x[0].kind == Kident && lower(x[0].s) == "auto")
+					return 0;
+				if(x[1].kind != Kident || lower(x[1].s) != "auto") {
+					(ok2, c2) := color(x[1:]);
+					if(!ok2)
+						return 0;
+					carett = string c2;
+				}
+				if(!color(x[0:1]).t0)
+					return 0;
+				v = x[0:1];
+			} else if(len x == 1 && !(x[0].kind == Kident && lower(x[0].s) == "auto") && !color(v).t0)
+				return 0;
+			st.carett = carett;
+		}
 		(ok, c) := color(v);
 		if(!ok) {
 			if(id == "auto" && (nm == "accent-color" || nm == "caret-color" || nm == "outline-color"))
@@ -17809,6 +17854,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				if(!ok || i != len x)
 					return 0;
 			}
+		if(nm == "animation-range") {
+			t := tldefof(st);
+			t.arange = v;
+			settldef(st, t);
+		}
 	"container-name" =>
 		st.cqnames = nil;
 		if(id != "none") {
@@ -20922,6 +20972,10 @@ copyprop(d, s: ref St, nm: string)
 		t := tldefof(d);
 		t.vinset = tldefof(s).vinset;
 		settldef(d, t);
+	"animation-range" =>
+		t := tldefof(d);
+		t.arange = tldefof(s).arange;
+		settldef(d, t);
 	"timeline-scope" =>
 		t := tldefof(d);
 		t.scope = tldefof(s).scope;
@@ -21190,7 +21244,9 @@ copyprop(d, s: ref St, nm: string)
 			a[sideof(nm)] = s.spadding[sideof(nm)];
 		d.spadding = a;
 	"accent-color" => d.accent = s.accent;
-	"caret-color" => d.caret = s.caret;
+	"caret-color" =>
+		d.caret = s.caret;
+		d.carett = s.carett;
 	"caret-shape" => d.caretshape = s.caretshape;
 	"scrollbar-color" => d.sbcolor = s.sbcolor;
 	"scrollbar-width" => d.sbwidth = s.sbwidth;

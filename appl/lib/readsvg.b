@@ -1456,6 +1456,8 @@ dataimage(u: string): ref Image
 	if(len data > 60 && data[0] == byte ' ' && data[11] == byte ' ' && data[23] == byte ' ')
 		hint = "x.bit";	# image(6), whose bytes do not say so
 	(img, nil) := imgload->readimagedata(data, hint);
+	if(img != nil && (o := imgload->orientation(data)) > 1 && (t := imgload->orient(img, o)) != nil)
+		img = t;
 	return img;
 }
 

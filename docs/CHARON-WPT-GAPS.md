@@ -2,21 +2,23 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29344 of 30759. Of the 1415 it fails, 716 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 164 | 136 |
-| Not looked into yet (Chromium passes) | 169 | 169 |
-| Features Charon lacks | 431 | 315 |
+| Bugs, known | 146 | 118 |
+| Not looked into yet (Chromium passes) | 162 | 162 |
+| Features Charon lacks | 419 | 304 |
 | Needs the user's decision (data, fonts) | 19 | 19 |
 | Needs more of the test harness | 45 | 12 |
-| Sub-pixel placement (held) | 77 | 76 |
-| Cannot pass with the tests beside them | 21 | 20 |
+| Sub-pixel placement (held) | 79 | 78 |
+| Cannot pass with the tests beside them | 25 | 23 |
 | Failing in Chromium too | 520 | 0 |
 
 ## Bugs, known
 
+- ::cue() rules are not held to the properties WebVTT allows (1)
+  - **C** `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/not_allowed_properties.html`
 - A backdrop filter in an element drawn on a canvas does not see the canvas behind it (1)
   - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html`
 - A backdrop-filter in an inline box that has a clip-path is drawn without its backdrop (1)
@@ -29,8 +31,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html`
 - A dotted border's dots in a box turned across its line start at the other end (1)
   - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
-- A drawing's resource in another file that has a style sheet of its own (1)
-  - **C** `svg/as-image/external-resource-inline-sheet.html`
 - A fieldset's legend as part of its first piece (1)
   - **C** `css/css-break/fieldset-003.html`
 - A flex container broken between columns: what is left of it (5)
@@ -44,10 +44,9 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-dynamic.html`
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-used-preferred.html`
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-preferred-change-cross-origin.sub.html`
-- A grid broken between columns: what is left of it (22)
+- A grid broken between columns: what is left of it (21)
   - **C** `css/css-break/grid/grid-item-fragmentation-027.tentative.html`
   - `css/css-break/grid/grid-item-fragmentation-039.html`
-  - **C** `css/css-break/grid/grid-item-oof-012.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-003.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-008.html`
   - **C** `css/css-break/grid/grid-lanes/column-early-breaks-016.html`
@@ -69,8 +68,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-break/grid/monolithic-overflow-006.html`
 - A list box select with appearance: base-select (1)
   - **C** `html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance.html`
-- A mask in a clipped mask, its edge (1)
-  - **C** `css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg`
 - A percentage height across the lines in a stretched flex item, as a container's size (1)
   - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
 - A position-area past the initial containing block in a right-to-left document (1)
@@ -86,9 +83,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
 - A size-contained box in columns: why Chromium breaks it is not clear (1)
   - **C** `css/css-contain/contain-size-breaks-001.html`
-- A static position's align-self not taken in every container (2)
-  - **C** `css/css-align/abspos/align-self-static-position-002.html`
-  - **C** `css/css-align/abspos/align-self-static-position-007.html`
 - A table's header and footer repeated beside what is too tall for a page (4)
   - **C** `css/css-page/monolithic-overflow-016-print.html`
   - **C** `css/css-page/monolithic-overflow-017-print.html`
@@ -104,12 +98,10 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-break/transform-004.html`
   - **C** `css/css-break/transform-005.html`
   - `css/css-break/transform-009.html`
-- Absolutely positioned boxes broken between columns (5)
+- Absolutely positioned boxes broken between columns (3)
   - **C** `css/css-break/out-of-flow-in-multicolumn-018.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-054.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-063.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-105.html`
-  - **C** `css/css-break/out-of-flow-in-multicolumn-106.html`
 - Align-content of a block that is broken across columns (1)
   - **C** `css/css-align/blocks/align-content-block-break-overflow-020.html`
 - An HDR 16-bit interlaced PNG's colours (1)
@@ -122,12 +114,8 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/anchor-position-inline-004.html`
 - An arc's border at its sharp corners (1)
   - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
-- An empty inline box's size (1)
-  - **C** `css/css-inline/empty-span-size-001.html`
 - An image adopted by a document with another base URL (1)
   - **C** `html/semantics/embedded-content/the-img-element/document-adopt-base-url.html`
-- An svg in a foreignObject in an SVG image (1)
-  - **C** `svg/embedded/image-embedding-svg-nested-svg-in-foreignobject.html`
 - Antialiasing at a fraction of a pixel (1)
   - **C** `css/css-text-decor/text-decoration-inset-025.html`
 - Appearance: base-select given to the picker before the select (1)
@@ -179,12 +167,8 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-page/margin-boxes/alignment-001-print.html`
   - `css/css-page/margin-boxes/dimensions-013-print.html`
   - `css/css-page/margin-boxes/dimensions-014-print.html`
-- Margins and heights round a spanner (6)
-  - **C** `css/css-multicol/multicol-span-all-006.html`
-  - **C** `css/css-multicol/multicol-span-all-007.html`
-  - **C** `css/css-multicol/multicol-span-all-009.html`
+- Margins and heights round a spanner (2)
   - **C** `css/css-multicol/multicol-span-all-015.html`
-  - **C** `css/css-multicol/multicol-span-all-block-sibling-003.xht`
   - `css/css-multicol/multicol-span-all-margin-nested-002.xht`
 - No scrollbars drawn for an SVG document's root (1)
   - **C** `css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg`
@@ -221,9 +205,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `scroll-animations/css/printing/scroll-timeline-default-iframe-print.html`
 - Sizes=auto of an image whose width changes (1)
   - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
-- The baseline of a scroll container that is scrolled (2)
-  - **C** `css/css-align/baseline-of-scrollable-1a.html`
-  - **C** `css/css-align/baseline-of-scrollable-1b.html`
 - The gap between pages in the picture of a paged test (1)
   - **C** `css/css-anchor-position/anchor-position-005-print.html`
 - The order highlights' shadows are painted in across lines (2)
@@ -234,25 +215,21 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
 - What a lazy image not yet come takes up (2)
   - **C** `html/semantics/embedded-content/the-img-element/image-loading-lazy-slow-aspect-ratio.html`
   - **C** `html/semantics/embedded-content/the-img-element/image-loading-lazy-slow.html`
-- What is left of multi-column layout, not yet sorted by cause (9)
+- What is left of multi-column layout, not yet sorted by cause (8)
   - `css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html`
   - **C** `css/css-multicol/multicol-fill-balance-031.html`
   - **C** `css/css-multicol/multicol-fill-balance-038.html`
   - **C** `css/css-multicol/multicol-fill-balance-039.html`
-  - **C** `css/css-multicol/multicol-span-float-004.html`
   - `css/css-multicol/multicol-width-005.html`
   - **C** `css/css-multicol/multicol-zero-height-003.html`
   - **C** `css/css-multicol/nested-floated-multicol-with-monolithic-child.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
-- Zoom and what is measured by a script or drawn in an svg (4)
-  - **C** `css/css-viewport/zoom/animation-range.html`
+- Zoom and what is measured by a script or drawn in an svg (1)
   - `css/css-viewport/zoom/block-step-size.html`
-  - **C** `css/css-viewport/zoom/relative-units-from-parent.html`
-  - **C** `css/css-viewport/zoom/view-timeline-inset.html`
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (169)
+- Not looked into yet (162)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -263,11 +240,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
   - **C** `css/css-transforms/perspective-svg-child-001.html`
   - **C** `css/css-transforms/perspective-svg-child-002.html`
-  - **C** `css/css-ui/caret-color-block-shape-text-color-001.html`
-  - **C** `css/css-ui/caret-color-block-shape-text-color-002.html`
-  - **C** `css/css-ui/caret-color-block-shape-text-color-003.html`
-  - **C** `css/css-ui/caret-color-block-shape-text-color-005.html`
-  - **C** `css/css-ui/caret-color-underscore-shape-text-color.html`
   - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
   - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
   - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
@@ -420,8 +392,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `svg/styling/css-linked-parameters/link-parameters-geometry.html`
   - **C** `svg/styling/css-linked-parameters/link-parameters-per-container.html`
   - **C** `svg/text/reftests/textpath-pathlength-css-display-none.tentative.svg`
-  - **C** `webvtt/rendering/cues-with-video/processing-model/navigate_cue_position.html`
-  - **C** `webvtt/rendering/cues-with-video/processing-model/selectors/cue_function/not_allowed_properties.html`
 
 ## Features Charon lacks
 
@@ -498,11 +468,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-post-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas.html`
-- A caret in contenteditable (Charon edits form controls, not a page's elements) (2)
-  - **C** `html/editing/editing-0/contenteditable/contenteditable-caret-rendering.html`
-  - **C** `html/editing/editing-0/contenteditable/contenteditable-caret-stops-rendering-when-attribute-removed.html`
-- A decoration propagated to SVG text (1)
-  - **C** `css/css-text-decor/text-decoration-propagation-display-contents.html`
 - A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
   - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
 - A frame's document reached from script (1)
@@ -544,6 +509,8 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
 - A table's header and footer repeated in each column it goes on in: beside captions, and in nested columns (2)
   - **C** `css/css-break/table/repeated-section/balanced-inner-multicol.html`
   - **C** `css/css-break/table/repeated-section/break-avoidance-in-bottom-caption.tentative.html`
+- A video played past its first frame (1)
+  - **C** `webvtt/rendering/cues-with-video/processing-model/navigate_cue_position.html`
 - Alignment-baseline nested in aligned subtrees, and the ideographic baselines of CJK fonts (37)
   - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=alphabetic`
   - `css/css-inline/alignment-baseline/alignment-baseline-horizontal-002.html?class=baseline`
@@ -582,8 +549,6 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=middle`
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-bottom`
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-top`
-- An <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file (1)
-  - **C** `css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html`
 - An SVG serialised by script drawn as an image (1)
   - **C** `css/filter-effects/fecolormatrix-special-value.html`
 - Anchor names scoped to a shadow tree (2)
@@ -794,14 +759,12 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html`
   - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html`
   - **C** `scroll-animations/css/scroll-timeline-default-iframe.html`
-- Gap rules in the pieces of a flex container broken between columns (8)
+- Gap rules in the pieces of a flex container broken between columns (6)
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-008.html`
-  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-012.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-014.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-020.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-021.html`
-  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-026.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-034.html`
 - Gap rules in the pieces of a grid broken between columns (4)
   - **C** `css/css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-033.html`
@@ -854,20 +817,11 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - `css/css-page/tentative/safe-printable-inset-001-print.html`
   - `css/css-page/tentative/safe-printable-inset-002-print.html`
   - `css/css-page/tentative/safe-printable-inset-003-print.html`
-- Selection in inline SVG text (4)
-  - `css/css-pseudo/svg-text-selection-002.html`
-  - **C** `css/css-pseudo/svg-text-selection-fill-only.html`
-  - **C** `css/css-pseudo/svg-text-selection-stroke-only.html`
-  - **C** `css/css-pseudo/svg-text-selection-transparent-background.html`
 - Text-autospace with Japanese and Chinese fonts' metrics (needs CJK fonts in the tree: decision) (4)
   - `css/css-text/text-autospace/text-autospace-elements-007.html`
   - `css/css-text/text-autospace/text-autospace-preformatted-001.html`
   - `css/css-text/text-autospace/text-autospace-size-001.html`
   - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
-- Text-combine-upright on an outside marker (3)
-  - **C** `css/css-pseudo/marker-text-combine-upright-002.html`
-  - **C** `css/css-pseudo/marker-text-combine-upright-dynamic.html`
-  - **C** `css/css-pseudo/marker-text-combine-upright.html`
 - Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
   - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
 - The Web Animations API (2)
@@ -1075,6 +1029,8 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
 - Bidi marker glyphs a fraction apart (2)
   - **C** `css/css-lists/list-style-type-string-005a.html`
   - **C** `css/css-lists/list-style-type-string-005b.html`
+- Columns balanced to a fraction of a pixel (1)
+  - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-026.html`
 - Edges of glyphs a highlight begins or ends at, and the dots of a decoration (4)
   - **C** `css/css-highlight-api/highlight-text-across-elements.html`
   - **C** `css/css-highlight-api/highlight-text-decorations.html`
@@ -1105,6 +1061,8 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
 - Lanes of half a pixel (33.5 and 41.5) (2)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html`
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html`
+- One level of antialiasing at an edge (1)
+  - **C** `css/css-align/abspos/align-self-static-position-002.html`
 - One level of colour (1)
   - **C** `svg/painting/reftests/marker-context-fill-transform.html`
 - One pixel at the end of the underline of a marker whose width has a fraction (1)
@@ -1179,6 +1137,11 @@ Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (
   - **C** `css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html`
 - The reference has direction: rtl reverse the names of a subgrid's rows, as Chromium does; direction does not touch the block axis (Writing Modes 4 §2.1), and Charon does not copy it (1)
   - **C** `css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-008.html`
+- The reference has no half-pixel outline of the text drawn over the selection; the Chromium here draws one too (4)
+  - `css/css-pseudo/svg-text-selection-002.html`
+  - **C** `css/css-pseudo/svg-text-selection-fill-only.html`
+  - **C** `css/css-pseudo/svg-text-selection-stroke-only.html`
+  - **C** `css/css-pseudo/svg-text-selection-transparent-background.html`
 - The test loads the Ahem font and its reference does not (2)
   - **C** `css/filter-effects/filter-cb-abspos-inline-001.html`
   - **C** `css/filter-effects/filter-cb-abspos-inline-002.html`

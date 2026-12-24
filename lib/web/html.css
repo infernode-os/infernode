@@ -238,6 +238,11 @@ audio:not([controls]) { display: none !important; }
 hr { color: gray; border-style: inset; border-width: 1px; margin-block: 0.5em; margin-inline: auto; overflow: hidden; }
 
 /* §15.3.12 the ::marker */
+address, blockquote, center, dialog, div, figure, figcaption, footer, form,
+header, hr, legend, listing, main, p, plaintext, pre, search, xmp,
+article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section,
+table, caption, colgroup, col, thead, tbody, tfoot, tr, td, th,
+dir, dd, dl, dt, menu, ol, ul, li, details, summary, fieldset, optgroup,
 bdi, output { unicode-bidi: isolate; }
 bdi:dir(rtl) { direction: rtl; }
 bdi:dir(ltr) { direction: ltr; }

@@ -530,6 +530,7 @@ Style: module
 		tline:	ref Tldef;	# the timelines it names; nil for none
 		noanchor:	int;	# overflow-anchor: none
 		usersel:	int;	# user-select: 0 auto, 1 text, 2 none, 3 contain, 4 all
+		carett:	string;	# caret-color's second value, what is under a block caret: nil auto, or the colour in decimal
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -543,6 +544,7 @@ Style: module
 		vaxis:	list of int;
 		vinset:	list of (Len, Len);
 		scope:	list of string;	# timeline-scope; "all"
+		arange:	array of ref Css->Tok;	# animation-range, for a child that inherits it
 	};
 	# an animation that one drives: which, and where in it the
 	# animation begins and ends

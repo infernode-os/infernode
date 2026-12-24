@@ -1599,7 +1599,7 @@ loadframes1(p: ref Pg): int
 		h := b.h - b.bt - b.bb - b.pt - b.pb;
 		if(w <= 0 || h <= 0)
 			continue;
-		if(b.img != nil && b.img.r.dx() == w && b.img.r.dy() == h)
+		if(b.img != nil && b.img.r.dx() == w && b.img.r.dy() == h && ((pic := picof(p, b.url)) == nil || b.img != pic.img))
 			continue;	# a relayout at the same size
 		url := b.url;
 		srcdoc := url == "about:srcdoc";
@@ -1828,7 +1828,7 @@ isframe(p: ref Pg, b: ref Box): int
 	if(nd.tag == Dom->Tobject)
 		for(l := p.objects; l != nil; l = tl l) {
 			(n, kind, u) := hd l;
-			if(n == b.node && kind == Layout->Odoc) {
+			if(n == b.node && kind != Layout->Oimage) {
 				b.url = u;
 				return 1;
 			}
@@ -3646,11 +3646,31 @@ findobjects(p: ref Pg)
 			continue;
 		ct := lower(ctype);
 		if(decodeimage(data, ctype, u) != nil)
-			r = (n, Layout->Oimage, u) :: r;
+			if(issvg(data, ctype, u) && reaches(data))
+				r = (n, Layout->Osvg, u) :: r;	# a document of its own, though as large as it is as a picture
+			else
+				r = (n, Layout->Oimage, u) :: r;
 		else if(prefix(ct, "text/html") || prefix(ct, "application/xhtml") || prefix(ct, "text/plain"))
 			r = (n, Layout->Odoc, u) :: r;
 	}
 	p.objects = r;
+}
+
+# whether an SVG asks for other files, which a picture may not have and
+# a document may (external-resource-inline-sheet)
+reaches(data: array of byte): int
+{
+	s := string data;
+	if(index(s, "<?xml-stylesheet") >= 0 || index(s, "@import") >= 0)
+		return 1;
+	for(i := 0; (j := index(s[i:], "url(")) >= 0; ) {
+		i += j + 4;
+		while(i < len s && (s[i] == ' ' || s[i] == '"' || s[i] == '\''))
+			i++;
+		if(i < len s && s[i] != '#' && !prefix(s[i:], "data:"))
+			return 1;
+	}
+	return 0;
 }
 
 # Images for replaced boxes
@@ -4518,14 +4538,12 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 	if(ex != 0 || ey != 0) {
 		# its edges moved out (svgext): the view box as much larger,
 		# about its middle
-		(vx, vy, vw, vh) := (0.0, 0.0, real w, real h);
-		(ow, oh) := (d.attr(n, "width"), d.attr(n, "height"));
+		(vx, vy, vw, vh) := (0.0, 0.0, real w / zdpr(st), real h / zdpr(st));
 		if((v := d.attr(n, "viewBox")) != nil) {
 			(k, l) := sys->tokenize(v, " ,\t\r\n");
 			if(k == 4)
 				(vx, vy, vw, vh) = (real hd l, real hd tl l, real hd tl tl l, real hd tl tl tl l);
-		} else if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
-			(vw, vh) = (real num(ow), real num(oh));
+		}
 		if(vw > 0.0 && vh > 0.0) {
 			z := real w / vw;
 			if(real h / vh < z)
@@ -4578,21 +4596,16 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 		if((hd pl).t0 != "d")
 			css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
 	s += " style=\"" + xmlesc(css + ";filter:none;background-color:transparent") + "\"";	# (its own filter and background are its box's)
-	if(!vb && ex == 0 && ey == 0) {
-		# without a viewBox the drawing keeps its own units
-		ow := d.attr(n, "width");
-		oh := d.attr(n, "height");
-		# (a percentage is of the box, which its units already are:
-		# svg-intrinsic-size-005)
-		if(ow != nil && oh != nil && !pctattr(ow) && !pctattr(oh))
-			s += " viewBox=\"0 0 " + xmlesc(num(ow)) + " " + xmlesc(num(oh)) + "\"";
-		else if(zdpr(st) != 1.0)
-			s += sys->sprint(" viewBox=\"0 0 %g %g\"", real w / zdpr(st), real h / zdpr(st));
-	}
+	# without a viewBox its units are px, whatever its size
+	if(!vb && ex == 0 && ey == 0 && zdpr(st) != 1.0)
+		s += sys->sprint(" viewBox=\"0 0 %g %g\"", real w / zdpr(st), real h / zdpr(st));
 	s += ">";
 	body := "";
 	oview := svgview;
-	svgview = viewport(d, n, real w, real h);
+	(uw, uh) := (real w / zdpr(st), real h / zdpr(st));
+	svgview = (uw, uh);
+	if(vb || d.attr(n, "viewBox") != nil)
+		svgview = viewport(d, n, uw, uh);
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
 		body += xmlnode(d, cs, c, st);
 	svgview = oview;
@@ -6725,7 +6738,7 @@ svgdecos(d: ref Doc, cs: ref Style->Computed, a: array of ref Svgch, stretch: re
 	for(i := 0; i < len a; i += a[i].n) {
 		c := a[i];
 		for(e := c.el; e != 0 && d.nodes[e].ns == Dom->SVG; e = d.nodes[e].parent) {
-			if(cs.st[e].decoration != 0 && c.path == 0) {
+			if(cs.st[e].decoration != 0 && cs.st[e].display != Style->Dcontents && c.path == 0) {
 				for(l := bars; l != nil; l = tl l)
 					if((hd l).el == e && (hd l).end == last && c.rot == 0.0 && (hd l).si == 0.0 && (hd l).y == c.py && math->fabs((hd l).x1 - c.px) < 0.01)
 						break;
@@ -7292,7 +7305,9 @@ decodeimage2(data: array of byte, ctype, url: string): (ref Image, ref Image)
 # card 400 wide).  With the image's own size, turned.
 decodeimage3(data: array of byte, ctype, url: string, minw, minh: int): (ref Image, ref Image, int, int)
 {
-	o := exiforient(data);
+	o := 1;
+	if(imgload != nil)
+		o = imgload->orientation(data);
 	if(o > 1)
 		minw = minh = 0;	# kept as stored too (raw): all of it
 	(img, nw, nh) := decodeimage1(data, ctype, url, minw, minh);
@@ -7300,7 +7315,7 @@ decodeimage3(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 		return (nil, nil, 0, 0);
 	if(o <= 1)
 		return (img, nil, nw, nh);
-	if((t := orient(img, o)) == nil)
+	if((t := imgload->orient(img, o)) == nil)
 		return (img, nil, nw, nh);
 	return (t, img, t.r.dx(), t.r.dy());
 }
@@ -7405,121 +7420,6 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 		sys->fprint(sys->fildes(2), "charon: %s: %s: %s\n", url, fmt, e);
 		return nil;
 	}
-}
-
-# a JPEG's or PNG's EXIF orientation, 1 to 8; 1 (as stored) if it has none
-exiforient(d: array of byte): int
-{
-	n := len d;
-	if(n > 4 && d[0] == byte 16rFF && d[1] == byte 16rD8) {
-		i := 2;
-		while(i + 4 <= n && d[i] == byte 16rFF) {
-			m := int d[i+1];
-			if(m == 16rD8 || m == 16r01 || m >= 16rD0 && m <= 16rD7) {
-				i += 2;
-				continue;
-			}
-			if(m == 16rDA || m == 16rD9)
-				break;	# the image itself: no more markers
-			l := (int d[i+2] << 8) | int d[i+3];
-			if(m == 16rE1 && i + 10 <= n && string d[i+4:i+8] == "Exif" && d[i+8] == byte 0 && d[i+9] == byte 0) {
-				e := i + 2 + l;
-				if(e > n)
-					e = n;
-				return tifforient(d[i+10:e]);
-			}
-			i += 2 + l;
-		}
-		return 1;
-	}
-	if(n > 8 && d[0] == byte 16r89 && string d[1:4] == "PNG") {
-		i := 8;
-		while(i + 8 <= n) {
-			l := (int d[i] << 24) | (int d[i+1] << 16) | (int d[i+2] << 8) | int d[i+3];
-			ty := string d[i+4:i+8];
-			if(ty == "IDAT" || l < 0)
-				break;	# after the image data, EXIF is ignored (exif-png)
-			if(ty == "eXIf" && i + 8 + l <= n)
-				return tifforient(d[i+8:i+8+l]);
-			i += 12 + l;
-		}
-	}
-	return 1;
-}
-
-# the orientation tag (274) of a TIFF header's first directory
-tifforient(t: array of byte): int
-{
-	if(len t < 8)
-		return 1;
-	le := t[0] == byte 'I';
-	ifd := tiffu32(t, 4, le);
-	if(ifd < 0 || ifd + 2 > len t)
-		return 1;
-	cnt := tiffu16(t, ifd, le);
-	for(k := 0; k < cnt; k++) {
-		e := ifd + 2 + 12*k;
-		if(e + 12 > len t)
-			break;
-		if(tiffu16(t, e, le) == 16r112) {
-			v := tiffu16(t, e + 8, le);
-			if(v >= 1 && v <= 8)
-				return v;
-			return 1;
-		}
-	}
-	return 1;
-}
-
-tiffu16(t: array of byte, i: int, le: int): int
-{
-	if(le)
-		return int t[i] | (int t[i+1] << 8);
-	return (int t[i] << 8) | int t[i+1];
-}
-
-tiffu32(t: array of byte, i: int, le: int): int
-{
-	if(le)
-		return int t[i] | (int t[i+1] << 8) | (int t[i+2] << 16) | (int t[i+3] << 24);
-	return (int t[i] << 24) | (int t[i+1] << 16) | (int t[i+2] << 8) | int t[i+3];
-}
-
-# img turned and flipped as EXIF orientation o says, to be upright
-orient(img: ref Image, o: int): ref Image
-{
-	if(img.depth % 8 != 0)
-		return nil;
-	bpp := img.depth / 8;
-	(w, h) := (img.r.dx(), img.r.dy());
-	src := array[w*h*bpp] of byte;
-	if(img.readpixels(img.r, src) != len src)
-		return nil;
-	(dw, dh) := (w, h);
-	if(o >= 5)
-		(dw, dh) = (h, w);
-	dst := array[len src] of byte;
-	for(y := 0; y < dh; y++)
-		for(x := 0; x < dw; x++) {
-			(sx, sy) := (x, y);
-			case o {
-			2 => (sx, sy) = (w-1-x, y);
-			3 => (sx, sy) = (w-1-x, h-1-y);
-			4 => (sx, sy) = (x, h-1-y);
-			5 => (sx, sy) = (y, x);
-			6 => (sx, sy) = (y, h-1-x);
-			7 => (sx, sy) = (w-1-y, h-1-x);
-			8 => (sx, sy) = (w-1-y, x);
-			}
-			si := (sy*w + sx) * bpp;
-			di := (y*dw + x) * bpp;
-			dst[di:] = src[si:si+bpp];
-		}
-	t := display.newimage(Rect((0, 0), (dw, dh)), img.chans, 0, Draw->Nofill);
-	if(t == nil)
-		return nil;
-	t.writepixels(t.r, dst);
-	return t;
 }
 
 issvg(data: array of byte, ctype, url: string): int
@@ -7703,7 +7603,7 @@ mayread(from, final: string): int
 
 canvasimage(data: array of byte, ctype, url: string, raw: int): string
 {
-	if(!raw && exiforient(data) <= 1 && !issvg(data, ctype, url))
+	if(!raw && (imgload == nil || imgload->orientation(data) <= 1) && !issvg(data, ctype, url))
 		return "data:;base64," + base64->enc(data);
 	(img, stored) := decodeimage2(data, ctype, url);
 	if(raw && stored != nil)

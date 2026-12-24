@@ -451,6 +451,39 @@ testCentred(t: ref T)
 	}
 }
 
+# fractions of a pixel add up down the page as Chromium's do: a padding's,
+# a margin's that collapses through a box, a float's, a line height's
+testFractions(t: ref T)
+{
+	needdisplay(t);
+	for(l := ("paddings of 4.4px", 188, rep("<div style='padding:4.4px 0'><div class=h></div></div>", 10)) ::
+		("a margin through a box", 69, "<div class=h></div><div><div style='margin:18.72px 0;height:22px'></div></div><div style='height:0;border-top:1px solid' id=a></div>") ::
+		("floats of 4.4px paddings", 188, rep("<div style='float:left;clear:left;width:10px;padding:4.4px 0'><div class=h></div></div>", 10) + "<div style='clear:both'></div>") ::
+		("lines of 27.2px", 272, rep("<div style='font:17px/1.6 sans-serif'>x</div>", 10)) :: nil; l != nil; l = tl l) {
+		(what, y, src) := hd l;
+		if(y != 69)
+			src += "<div id=a style='height:5px'></div>";
+		pg := pageof(t, "<!DOCTYPE html><style>body{margin:0}.h{height:10px}</style>" + src, 800, 600);
+		t.asserteq(absy(boxof(pg.doc, pg.root, "a")), y, what);
+	}
+}
+
+rep(s: string, n: int): string
+{
+	r := "";
+	while(n-- > 0)
+		r += s;
+	return r;
+}
+
+absy(b: ref Box): int
+{
+	y := 0;
+	for(; b != nil; b = b.parent)
+		y += b.y;
+	return y;
+}
+
 # the first box of the element with id
 boxof(d: ref Doc, root: ref Box, id: string): ref Box
 {
@@ -496,6 +529,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Lazy", testLazy);
 	run("InstallPlaced", testInstallPlaced);
 	run("Centred", testCentred);
+	run("Fractions", testFractions);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

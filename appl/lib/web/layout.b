@@ -3309,6 +3309,14 @@ ownlabel(d: ref Dom->Doc, n: int): int
 	return 0;
 }
 
+# whether n is an input that is a button with nothing on it, a line high
+# all the same
+emptylabel(n: int): int
+{
+	d := curdoc;
+	return d != nil && n < d.n && d.nodes[n].ns == Dom->HTML && d.nodes[n].tag == Dom->Tinput && ownlabel(d, n) && labelof(d, n) == nil;
+}
+
 labelof(d: ref Dom->Doc, n: int): string
 {
 	if(d.nodes[n].tag == Dom->Toption)
@@ -5471,6 +5479,21 @@ marker(b: ref B, n: int, st: ref St, pseudo: int): ref Box
 # item: its text's properties are its own (Lists 3 §3.1)
 insidemarker(m: ref Box): ref Box
 {
+	if(m.st.tcombine && m.img == nil && m.text != "" && (m.st.wmode == Style->WMvrl || m.st.wmode == Style->WMvlr)) {
+		# one glyph of a vertical line (marker-text-combine-upright);
+		# an outside one is before the line's start
+		st := ref *style->anon(m.st, Style->Dinline);
+		g := newbox(Kinline, 1, m.node, st);
+		t := newbox(Ktext, 1, m.node, st);
+		t.pse = g.pse = 5;
+		t.text = m.text;
+		k := hd combine(t :: nil, st);
+		k.pse = 5;
+		if(!m.st.listinside && !m.st.dirrtl)
+			k.st.mt = Style->Len(Style->Lpx, -st.fontsize, 0.0, nil);
+		g.kids = array[] of {k};
+		return g;
+	}
 	if(!m.st.listinside || m.img != nil || m.text == "" || m.st.listglyph || symbolmarker(m))
 		return m;
 	st := ref *style->anon(m.st, Style->Dinline);
@@ -5594,7 +5617,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			if(on != n)
 				continue;
 			r := newbox(Kreplaced, inl, n, st);
-			if(kind == Oimage)
+			if(kind != Odoc)
 				r.url = url;
 			else {
 				r.iw = zdp(300, st);
@@ -7186,7 +7209,20 @@ overflowmax(b: ref Box, ox, oy: int): (int, int)
 		r := tfreach(b, x, y);
 		return (r.max.x, r.max.y);
 	}
-	return descmax(b, x, y, mx, my);
+	(dx, dy) := descmax(b, x, y, mx, my);
+	# clipped in one axis alone
+	if(b.st.overflowx == Style->Oclip)
+		dx = max(mx, min(dx, mx - b.br + onemargin(b.st)));
+	if(b.st.overflowy == Style->Oclip)
+		dy = max(my, min(dy, my - b.bb + onemargin(b.st)));
+	return (dx, dy);
+}
+
+onemargin(st: ref St): int
+{
+	if(st.clipbox == Style->CBpadding)
+		return st.clipmargin;
+	return 0;
 }
 
 # where a transformed box at x, y and what overflows it are drawn
@@ -7259,7 +7295,12 @@ overflowmin(b: ref Box, ox, oy: int): (int, int)
 		r := tfreach(b, x, y);
 		return (r.min.x, r.min.y);
 	}
-	return descmin(b, x, y, x, y);
+	(dx, dy) := descmin(b, x, y, x, y);
+	if(b.st.overflowx == Style->Oclip)
+		dx = min(x, max(dx, x + b.bl - onemargin(b.st)));
+	if(b.st.overflowy == Style->Oclip)
+		dy = min(y, max(dy, y + b.bt - onemargin(b.st)));
+	return (dx, dy);
 }
 
 descmin(b: ref Box, x, y, mx, my: int): (int, int)
@@ -8619,6 +8660,18 @@ res(v: Len, basis: int): int
 	return ir(v.resolve(real basis));
 }
 
+# the fraction padding p, of length v, was rounded by, it may be having
+# been moved a pixel for it
+padfrac(v: Len, p: int, basis: int): real
+{
+	if(v.kind == Style->Lauto)
+		return 0.0;
+	f := v.resolve(real basis) - real p;
+	if(f <= -1.5 || f >= 1.5)
+		return 0.0;
+	return f;
+}
+
 # the fraction margin m, of length v, was rounded by: none when it is
 # not that length's (auto, or set by the layout)
 mfrac(v: Len, m: int, basis: int): real
@@ -8756,14 +8809,14 @@ Jxunit: con 1024;	# a Frag's jx is in 1/1024 px
 
 # what a box's given height, sh pixels, was rounded by: 62.5px, or 75%
 # of 70, is a half (flexbox-overflow-vert-001-ref)
-spechfrac(b: ref Box, cbh, sh: int): real
+spechfrac(b: ref Box, cbh, sh: int, ef: real): real
 {
 	v := b.st.height;
 	if(v.kind != Style->Lpx && v.kind != Style->Lcalc || cbh < 0 && (v.kind == Style->Lcalc || v.pct != 0.0))
 		return 0.0;
 	r := v.resolve(real cbh);
 	if(!b.st.borderbox)
-		r += real vextra(b);
+		r += real vextra(b) + ef;	# (ef: what its paddings were rounded by)
 	f := r - real sh;
 	if(f <= -1.0 || f >= 1.0)
 		return 0.0;
@@ -9591,6 +9644,16 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	cw := b.w - hextra(b);
 	if(cw < 0)
 		cw = 0;
+	# a padding of 8.4px: what is in it begins where the true sum falls,
+	# as Chromium's snapped boxes do
+	(ctf, pbf) := (tf, 0.0);
+	if(b.kind == Kblock && b.orth == nil && !b.st.collapse && pagehs == nil) {	# (a page's area begins at a whole pixel: page-name-margin-001-print)
+		ctf += padfrac(b.st.pt, b.pt, cbw);
+		s := ir(ctf);
+		b.pt += s;
+		ctf -= real s;
+		pbf = padfrac(b.st.pb, b.pb, cbw);
+	}
 	sh := specheight(b, cbh);
 	ch := -1;		# content height for percentages inside
 	if(sh >= 0)
@@ -9620,9 +9683,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	bot := mbot(b, cbw);
 	contenth := 0;
 	empty := 0;
-	ef := tf;	# where the content's true bottom is below its rounded height
+	ef := ctf;	# where the content's true bottom is below its rounded height
 	if(haslines(b)) {
-		inlinestart = tf;
+		inlinestart = ctf;
 		(sacb, sach) := (autoclampbox, autoclamph);
 		if(b.st.clamp < 0 || b.st.clamp > 0 && b.st.wbox & Style->WBclampht || collapseonly(b))
 			(autoclampbox, autoclamph) = (b, autoclampavail(b, sh, cbh));
@@ -9647,7 +9710,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		pending := Margin(0, 0, 0.0, 0.0);
 		pendingclear := 0;	# the pending margins are an empty cleared box's: they end in this box (§8.3.1)
 		cury := 0;
-		cfrac := tf;	# how far below cury the content's true bottom so far is
+		cfrac := ctf;	# how far below cury the content's true bottom so far is
 		adjoining := passtop;	# still at the top, margins adjoin ours
 		adjfloat := 0;	# a float placed here while they did: it moves with this box
 		# margin-trim: the first in-flow child's start margin and the
@@ -9930,7 +9993,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				}
 			}
 			if(cleared)
-				cfrac = 0.0;	# at the clearance, a whole pixel
+				cfrac = ctf;	# at the clearance: whole pixels from this box's top, as its floats are
 			# the fraction the margins above it were rounded by moves
 			# its true top too: 18.72px margins about a 22px heading
 			# put the text after it at 85.44, not 86 (a whole pixel
@@ -9938,7 +10001,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			mshift := 0;
 			topfrac = cfrac;
 			if(!adjoining && !cleared) {
-				t := cfrac + msumf(collapse(pending, mtop(k, cw)));
+				t := cfrac + msumf(collapse(pending, topmargin(k, cw)));	# (what collapses through its top too)
 				mshift = ir(t);
 				topfrac = t - real mshift;
 			}
@@ -10051,12 +10114,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		fb := floatbottom(fc) - b.bt - b.pt;
 		if(fb > contenth) {
 			contenth = fb;
-			ef = tf;
+			ef = ctf;
 		}
 		if(contenth > 0)
 			empty = 0;
 	}
-	if(contenth == 0 && len b.lines == 0 && len b.kids == 0 && b.node > 0 && edithost(b.node)) {
+	if(contenth == 0 && len b.lines == 0 && len b.kids == 0 && b.node > 0 && (edithost(b.node) || emptylabel(b.node))) {	# (empty-span-size-001)
 		# nothing in it yet: a line's height, for the caret (as Blink
 		# and Gecko have it)
 		contenth = ir(lineheight(b.st, face(b.st)));
@@ -10106,6 +10169,11 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	clampblocks = 0;
 	b.inend = b.bt + b.pt + contenth;
 	h := sh;
+	if(pbf != 0.0 && sh < 0) {
+		s := ir(ef + pbf);
+		b.pb += s;
+		ef += pbf - real s;
+	}
 	if(b.kind == Kcell && h >= 0 && contenth + vextra(b) > h)
 		h = contenth + vextra(b);	# a cell's height is its least (CSS 2 §17.5.3; content-081)
 	if(h < 0) {
@@ -10160,10 +10228,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	if(empty && b.h != 0)
 		empty = 0;
 	# its height its content's: its bottom where the content's true one is
-	if(sh < 0 && b.h == contenth + vextra(b) && ef > -0.5 && ef < 0.5)
+	if(sh < 0 && b.h == contenth + vextra(b) && ef >= -0.5 && ef <= 0.5)
 		endfrac = ef;
 	else if(sh >= 0 && b.h == sh && b.kind == Kblock && b.orth == nil && b != imposed
-	&& (hf := spechfrac(b, cbh, sh)) != 0.0) {
+	&& (hf := spechfrac(b, cbh, sh, ctf - tf + pbf)) != 0.0) {
 		# a height of 62.5px: its edges snapped where they fall and the
 		# fraction carried on, as a replaced box's (flexbox-basic-block-vert-001-ref)
 		if((s2 := ir(tf + real b.h + hf)) != b.h && s2 > 0) {
@@ -19729,7 +19797,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	if(sh < 0)
 		for(cl2 = t.cells; cl2 != nil; cl2 = tl cl2) {
 			c := hd cl2;
-			if(c.rs == 1 && c.box.h == rowh[c.r] && !rowspec2(t.rows[c.r]) && (f := spechfrac(c.box, -1, c.box.h)) > rowf[c.r])
+			if(c.rs == 1 && c.box.h == rowh[c.r] && !rowspec2(t.rows[c.r]) && (f := spechfrac(c.box, -1, c.box.h, 0.0)) > rowf[c.r])
 				rowf[c.r] = f;
 		}
 	rowy := array[nr + 1] of int;
@@ -20450,6 +20518,32 @@ relative(k: ref Box, cbw, cbh: int)
 }
 
 # b is laid out: lay out the absolutely positioned boxes it contains
+# how far past their boxes the text in the inline-blocks between p and
+# cb is, a fraction of a pixel each: what is at its static position in
+# one is as its text is (baseline-of-scrollable-1a)
+atomsfrac(p, cb: ref Box): real
+{
+	x := 0.0;
+	for(; p != nil && p != cb; p = p.parent) {
+		if(!p.inl || p.kind == Kinline || p.kind == Ktext)
+			continue;
+		for(q := p.parent; q != nil && q.kind == Kinline; q = q.parent)
+			;
+		if(q == nil)
+			break;
+	Find:
+		for(i := 0; i < len q.lines; i++)
+			for(j := 0; j < len q.lines[i].frags; j++) {
+				f := q.lines[i].frags[j];
+				if(f.kind == Fatomic && f.box == p) {
+					x += f.fx - f.wfx;
+					break Find;
+				}
+			}
+	}
+	return x;
+}
+
 positioned(l: ref L, b: ref Box)
 {
 	# again for a fixed box inside an absolutely positioned one, which
@@ -22210,6 +22304,8 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		x = sx + k.ml;
 		if(a.rightedge)
 			x = sx - k.w - k.mr;
+		else if(jal == Style->ALnormal)
+			k.pfx += atomsfrac(a.sparent, cb);
 		if(jal != Style->ALnormal) {
 			# across its static parent's content box
 			ox := 0;
@@ -22336,7 +22432,9 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		y = sy + k.mt;
 		if(up)
 			y = sy - k.h - k.mb;
-		if(aal != Style->ALnormal)
+		if(aal == Style->ALend && aoflow == 0 && a.inl > 0 && !st.wasinline)
+			y = sy + a.inl - 1 - h - k.mb;	# (its end at the line's, whatever is above: align-self-static-position-007)
+		else if(aal != Style->ALnormal)
 			y = insetplace(ancc.y, aal, aoflow, sy, sy + max(a.inl - 1, 0), h + k.mt + k.mb, ovr.min.y, ovr.max.y, 0) + k.mt;
 		if(spa) {
 			aa := abspalign(st.alignself);
@@ -22826,7 +22924,7 @@ floatbottom(fc: ref Fctx): int
 # they adjoin (§8.3.1), before it is laid out: for clearance.
 topmargin(k: ref Box, cw: int): Margin
 {
-	m := mval(k.mt);
+	m := mtop(k, cw);
 	for(depth := 0; depth < 32; depth++) {
 		if(k.bt != 0 || k.pt != 0 || isbfc(k) || haslines(k) || k.kind != Kblock)
 			break;
@@ -22841,7 +22939,7 @@ topmargin(k: ref Box, cw: int): Margin
 		if(next == nil || next.inl)
 			break;
 		edges(next, cw);
-		m = collapse(m, mval(next.mt));
+		m = collapse(m, mtop(next, cw));
 		k = next;
 	}
 	return m;
@@ -22902,13 +23000,15 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 	layblock(l, k, cw, ch, nil, 0, 0);	# % heights against a definite one
 	mw := k.ml + k.w + k.mr;	# a table may have come out wider than specified
 	mh := k.mt + k.h + k.mb;
+	fromfloat := 0;	# its top where a float's is or ends: from that true edge
 	if(k.st.clear != Style->Cnone) {
 		c := clearance(fc, k.st.clear);
-		if(c > y)
+		if(c > y) {
 			y = c;
+			fromfloat = 1;
+		}
 	}
 	# not above an earlier float
-	fromfloat := 0;	# its top where a float's is or ends: from that true edge
 	if(k.st.ilsize == 0.0 && fc.ilend > y && (k.st.float == Style->Fleft) == (fc.ilr.min.x <= cx))
 		y = fc.ilend;	# nor beside an initial letter, on its side (initial-letter-float-004)
 	if(k.st.ilsize == 0.0)
@@ -22968,7 +23068,8 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 			}
 		}
 	}
-	tbot := ty + real mh + k.hf;
+	mtf := mfrac(k.st.mt, k.mt, cw);
+	tbot := ty + real mh + k.hf + mtf + mfrac(k.st.mb, k.mb, cw);	# (its margins' fractions too: floats-141)
 	by := y;	# where the band beside it was found
 	if((ny := ir(ty)) >= y - 1 && ny <= y + 1)
 		y = ny;
@@ -23014,7 +23115,12 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 			fc.sh = (r, e) :: fc.sh;
 	}
 	k.x = r.min.x - ox + k.ml + dx;
-	k.y = r.min.y - oy + k.mt;
+	s := ir(ty - real y + mtf);
+	k.y = r.min.y - oy + k.mt + s;
+	if(k.kind == Kblock && k.orth == nil && k.hf != 0.0 && (e := ir(ty - real y + mtf + real k.h + k.hf) - s - k.h) != 0 && k.h + e > 0) {
+		k.h += e;	# its bottom where the true one rounds
+		k.hf -= real e;
+	}
 	relative(k, cw, -1);
 	# the inline boxes it is in move it with their content (CSS 2.2
 	# §9.4.3), where it was placed staying its place for the line
@@ -28448,8 +28554,19 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# a block-level one's is where a block would go: the
 				# start of this line, or under it once content is on it
 				a := ref Abs(it.box, cbof(l, it.box), b, staticx(b), f.y, nil, b.st.dirrtl, nil, icbof(it.box), 0, 0, -2, nil);
-				if(ln.content)
+				if(ln.content) {
 					a.inl = -1;
+					if((q := it.box.parent) != nil && q.kind == Kinline && q.st.dirrtl != (ln.para & 1) && isolating(q.st.unicodebidi)) {
+						# what is before it in an isolate the other way is
+						# after it as the line is read: Blink asks that
+						# (align-self-static-position-007)
+						for(pf := ln.frags; pf != nil; pf = tl pf)
+							if(!within((hd pf).box, q))
+								break;
+						if(pf == nil)
+							a.inl = 0;
+					}
+				}
 				ln.below = a :: ln.below;
 				pend(l, a);
 				if(ln.open != nil)	# (in an inline box: it holds the box's first fragment here, takeopens)
@@ -30807,9 +30924,10 @@ lineheight(st: ref St, f: ref Typeface): real
 {
 	case st.lineheight.kind {
 	Style->Lnum =>
-		return st.lineheight.px * st.fontsize;
+		# in Chromium's layout units: the font size to the nearest, the product down
+		return lu(st.lineheight.px * (real ir(st.fontsize * 64.0) / 64.0) + 0.00001);
 	Style->Lpx =>
-		return st.lineheight.px;
+		return lu(st.lineheight.px + 0.00001);
 	}
 	if(st.fontsize <= 0.0)
 		return 0.0;	# (normal of no size: none, whatever the least face has)
@@ -31080,9 +31198,11 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			# toggle in each, were 28px each); an image scaled to the
 			# width that makes the line's top is its own height,
 			# fraction and all (ECMA-262's logo on a phone)
-			finishh = -1.0;
 			k := frags[i].box;
 			(a, nil, shift, nil, nil) := fms[i];
+			if(k != nil && k.kind == Kreplaced && k.hf == 0.0 && math->fabs(shift - real ir(shift)) < 0.001)
+				continue;	# (an image whole pixels about the baseline: the line's fraction is the text's)
+			finishh = -1.0;
 			if(k != nil && k.kind == Kreplaced && k.hf != 0.0 && a - shift >= above)
 				finishh = real h + k.hf;
 			break;
@@ -31117,7 +31237,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		base = int ta;
 		h = int (ta + td);
 	}
-	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0, 0, 0);
+	line := ref Line(y, h, y + base, frags, nil, b.bl + b.pl + ln.avail, 0, 0, 0, ln.brbox);
 	if(dbgline) sys->fprint(sys->fildes(2), "LINE y=%d h=%d base=%d lf=%g above=%g below=%g finishh=%g\n", y, h, base, linefrac, above, below, finishh);
 	if(clampbal)
 		line.right = b.bl + b.pl + int cutavail(ln);
@@ -31153,6 +31273,18 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 				f.y = ir(fb) - k.h / 2;
 			else
 				f.y = ir(fb) - ir(fa) + k.mt;	# (its baseline as fragmetrics has it: turned over, or a vertical line's middle)
+			if(k.kind == Kreplaced && !turned) {
+				# a picture 19.2px high: its bottom where the true
+				# one rounds (overflow-applies-to-001)
+				hf := k.hf;
+				if(hf == 0.0 && (hv := k.st.height).kind == Style->Lpx && hv.pct == 0.0 && vextra(k) == 0 && k.h == ir(hv.px))
+					hf = lu(hv.px) - real k.h;
+				if(hf != 0.0 && (e := ir(linefrac + real k.h + hf) - k.h) != 0 && k.h + e > 0) {
+					k.h += e;
+					if(k.hf != 0.0)
+						k.hf -= real e;
+				}
+			}
 			k.y = f.y;
 		Fspan =>
 			k := f.box;
@@ -34193,7 +34325,7 @@ paintctx(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	wt := st.translated || st.ctx & Style->SCcb;	# (or will be: transform-fixed-bg-008)
 	if(wt)
 		intransform++;
-	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
+	r := kidrect(b, o);
 	octx := ctxclip;
 	if(b != translucent || st.filter == nil || ismapped(b)) {	# (a filter's picture is clipped after: clip-path-filter-order)
 		cr := ownclip(b, r);
@@ -34421,6 +34553,17 @@ paintlayer2(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 			paintcol = ly.col;
 		if(ly.box.fcol == 0 && ly.col < 0 && opc >= 0 && ly.box.parent != nil)
 			(paintcol, paintcolclip) = (opc, opcc);	# (in a context that is in a column: tall-content-inside-constrained-block-005)
+		(opr, opx) := (paintcolr, paintcolx);
+		if(ly.col >= 0)
+			for(mp := ly.box.parent; mp != nil; mp = mp.parent)
+				if((lmc := mcof(mp)) != nil) {
+					# as its column's own content has it (grid-item-oof-012)
+					if(ly.col < lmc.n) {
+						paintcolr = ly.o.x - parentat(ly.box, mp).x + mp.bl + mp.pl + lmc.w;
+						paintcolx = colseam(lmc, ly.col);
+					}
+					break;
+				}
 		ops := pieces;
 		if((pt := ly.pt) != nil)
 			pieces = mcpieces(pt.mc, pt.c, pt.o.y);
@@ -34435,6 +34578,7 @@ paintlayer2(dst: ref Image, ly: ref Lyr, clip: Rect, canvasbg: ref Box)
 			paintcut = ocut;
 		}
 		pieces = ops;
+		(paintcolr, paintcolx) = (opr, opx);
 		(paintcol, paintcolclip) = (opc, opcc);
 		paintband = opb;
 		return;
@@ -40970,6 +41114,30 @@ joined(s: ref Gseg, brk: int): int
 	return !(s.cov & 2);
 }
 
+# the column in which an item of the flex container b beside its rule
+# from a to z goes past the column's end, where in b that end is, and how
+# far past: the rule goes as far there, and ends that much sooner in the
+# columns after (flex-gap-decorations-fragmentation-012, -014, -021)
+pastcolumn(b: ref Box, a, z: real): (int, int, int)
+{
+	for(p := b.parent; p != nil && mcof(p) == nil; p = p.parent)
+		;
+	if(p == nil)
+		return (0, 0, 0);
+	mc := mcof(p);
+	oy := parentat(b, p).y + b.y;
+	(c, e, d) := (0, 0, 0);
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.fcol <= 0 || k.fcol >= mc.n || isabs(k) || real k.y >= z || real (k.y + k.h) <= a)
+			continue;
+		ke := mc.starts[k.fcol] - oy;
+		if(ke > k.y && k.y + k.h - ke > d)
+			(c, e, d) = (k.fcol - 1, ke, k.y + k.h - ke);
+	}
+	return (c, e, d);
+}
+
 # the rules in b's gaps, its border box's corner at o
 paintrules(dst: ref Image, b: ref Box, o: Point)
 {
@@ -41041,7 +41209,18 @@ paintrules(dst: ref Image, b: ref Box, o: Point)
 					s1 = l.segs[e];
 					z = maxf(z, s1.b - ruleinset(st, ax, s1, s1.jb, s1.wb, !g.back[ax]));
 				}
-				ruleline(dst, st, st.rules[ax], ax, l.i, l.n, oc + l.c, oa + a, oa + z);
+				(ra, rz) := (oa + a, oa + z);
+				occ := dst.clipr;
+				if(ax == 0 && g.kind == Dflex && paintcol >= 0) {
+					(c, e0, d) := pastcolumn(b, a, z);
+					if(d > 0 && paintcol == c) {
+						rz = minf(rz, oa + real (e0 + d));
+						dst.clipr = paintcolclip;
+					} else if(d > 0 && paintcol > c)
+						(ra, rz) = (oa + real e0, rz - real d);
+				}
+				ruleline(dst, st, st.rules[ax], ax, l.i, l.n, oc + l.c, ra, rz);
+				dst.clipr = occ;
 				j = e + 1;
 			}
 		}
@@ -44849,13 +45028,21 @@ caretcolour(st: ref St): int
 	return c;
 }
 
-# A block or an underscore caret (Basic UI 4 §5.2), of what the page's
-# scripts gave the focus; a bar is not drawn.
+# The caret (Basic UI 4, 5.2) of what the page's scripts gave the focus:
+# a block, an underscore, or a bar, which is drawn in what is
+# contenteditable alone (a control's own is its window's).
 caretat(root: ref Box, d: ref Doc, st: ref St, n, o: int): (int, Rect)
 {
 	none := Rect((0, 0), (0, 0));
-	if(root == nil || st == nil || st.caretshape < 2 || n <= 0 || n >= d.n)
+	if(root == nil || st == nil || n <= 0 || n >= d.n)
 		return (0, none);
+	bar := st.caretshape < 2;
+	if(bar) {
+		for(e := n; e > 0 && !edithost(e); e = d.nodes[e].parent)
+			;
+		if(e <= 0)
+			return (0, none);
+	}
 	f := face(st);
 	w := ir(f.width("0"));
 	h := ir(f.ascent + f.descent);
@@ -44869,6 +45056,8 @@ caretat(root: ref Box, d: ref Doc, st: ref St, n, o: int): (int, Rect)
 			if(st.caretshape == 2)
 				return (1, none);
 			r = hd rl;
+		} else if(o > 0 && o <= len t && t[o-1] == '\n' && (cl := newlineat(root, d, st, n, o, w)).t0) {
+			r = cl.t1;	# (collapse-pre-linestart-1)
 		} else {
 			if(o <= 0 || (rl = textrects(root, d, array[] of {(n, o - 1, o)})) == nil)
 				return (0, none);
@@ -44883,8 +45072,12 @@ caretat(root: ref Box, d: ref Doc, st: ref St, n, o: int): (int, Rect)
 		}
 	} else {
 		(b, p) := boxofnode(root, n, 0, 0);
+		if(b == nil && !edithost(n))
+			(b, p) = boxofnode(root, n = d.nodes[n].parent, 0, 0);	# (a <br> that is not shown: editing-host-has-only-invisible-br)
 		if(b == nil)
 			return (0, none);
+		if(b.kind == Kbr && (bl := brline(b)) != nil)
+			return (2, thin(caretline(b, bl, st, w), st));
 		if(b.kind == Kblock && !b.inl) {
 			p.x += b.bl + b.pl;
 			p.y += b.bt + b.pt;
@@ -44894,9 +45087,96 @@ caretat(root: ref Box, d: ref Doc, st: ref St, n, o: int): (int, Rect)
 		}
 		r = Rect(p, (p.x + w, p.y + h));
 	}
+	return (2, thin(r, st));
+}
+
+# r, a character's place, as the caret's shape has it
+thin(r: Rect, st: ref St): Rect
+{
+	if(st.caretshape < 2) {
+		if(vert(st.wmode))
+			r.max.y = r.min.y + 1;
+		else if(st.dirrtl)
+			r.min.x = r.max.x - 1;
+		else
+			r.max.x = r.min.x + 1;
+	}
 	if(st.caretshape == 3 && !vert(st.wmode))
 		r.min.y = r.max.y - max(ir(st.fontsize / 16.0), 1);
-	return (2, r);
+	return r;
+}
+
+# the block whose lines b is on
+lineblock(b: ref Box): ref Box
+{
+	for(b = b.parent; b != nil && b.kind == Kinline; b = b.parent)
+		;
+	return b;
+}
+
+# the line the <br> b ends
+brline(b: ref Box): ref Line
+{
+	q := lineblock(b);
+	for(i := 0; q != nil && i < len q.lines; i++)
+		if(q.lines[i].br == b)
+			return q.lines[i];
+	return nil;
+}
+
+# where the first character of a line of b's block would be, or, at a
+# <br>, the one after the line's last
+caretline(b: ref Box, ln: ref Line, st: ref St, w: int): Rect
+{
+	q := lineblock(b);
+	x := q.bl + q.pl;
+	if(st.dirrtl)
+		x = q.w - q.br - q.pr - w;
+	if(b.kind == Kbr)
+		for(i := 0; i < len ln.frags; i++)
+			if((f := ln.frags[i]).kind == Ftext && f.text != "" || f.kind == Fatomic) {
+				if(st.dirrtl)
+					x = min(x, f.x - w);
+				else
+					x = max(x, f.x + f.w);
+			}
+	(ox, oy) := (0, 0);
+	for(p := q; p != nil; p = p.parent)
+		(ox, oy) = (ox + p.x, oy + p.y);
+	return Rect((ox + x, oy + ln.y), (ox + x + w, oy + ln.y + ln.h));
+}
+
+# where the caret is before offset o of text node n, after a newline that
+# ends a line: at the start of the one it begins
+newlineat(root: ref Box, d: ref Doc, st: ref St, n, o, w: int): (int, Rect)
+{
+	none := Rect((0, 0), (0, 0));
+	(b, nil) := boxofnode(root, n, 0, 0);
+	if(b == nil || (q := lineblock(b)) == nil || st.whitespace == Style->Wnormal || st.whitespace == Style->Wnowrap)
+		return (0, none);
+	t := d.nodes[n].text;
+	at := 0;
+	k := 0;
+	for(j := o - 1; j >= 0; j--) {
+		if(t[j] == '\n') {
+			k++;
+			continue;
+		}
+		rl := textrects(root, d, array[] of {(n, j, j + 1)});
+		if(rl == nil)
+			return (0, none);
+		oy := 0;
+		for(p := q; p != nil; p = p.parent)
+			oy += p.y;
+		y := ((hd rl).min.y + (hd rl).max.y) / 2 - oy;
+		for(at = 0; at < len q.lines; at++)
+			if(y < q.lines[at].y + q.lines[at].h)
+				break;
+		break;
+	}
+	if(vert(st.wmode) || at + k >= len q.lines)
+		return (0, none);
+	return (1, caretline(b, q.lines[at + k], st, w));
 }
 
 caretpaint(dst: ref Image, r: Rect, st: ref St)
@@ -44994,7 +45274,11 @@ hlcolours(st: ref St, nm: string): (int, int, ref St)
 		fg = int 16r000000FF;
 	}
 	if(nm == "caret")
+	{
+		if(st.carett != nil)
+			return (caretcolour(st), int st.carett, nil);
 		return (caretcolour(st), Style->Ccurrent, nil);
+	}
 	s := hlstyle(st, nm);
 	if(s != nil && (s.hlpair || nm[0] == 'h'))
 		(bg, fg) = (s.bgcolor, s.color);
@@ -49623,8 +49907,13 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		for(i = 0; i < r.n && c + i < nc; i++)
 			(mc.at[c+i], mc.cx[c+i]) = (r.at, i);
 	}
-	if(nc == 1 && mc.span != nil && mc.span[0] != nil && mc.span[0].fcol > 0)
+	if(nc == 1 && mc.span != nil && mc.span[0] != nil && mc.span[0].fcol > 0) {
 		mc.span[0].fcol = 0;	# (alone, it is painted as any box, by the outer columns: spanner-fragmentation-009)
+		# and what it is in is above it, with nothing in it (multicol-span-float-004)
+		for(p := mc.span[0].parent; p != nil && p != b; p = p.parent)
+			if(p.bt + p.bb + p.pt + p.pb == 0)
+				p.h = 0;
+	}
 	(mc.n, mc.colh) = (nc, colh);
 	mc.rep = nil;
 	mc.past = fgstart(f, nc);
@@ -50152,6 +50441,17 @@ parentat(k, b: ref Box): Point
 	return o;
 }
 
+# the pixel more what fills column c has, if its width is not a whole number
+colseam(mc: ref Mc, c: int): int
+{
+	(b, cx) := (mc.box, mc.cx[c]);
+	if(!b.st.dirrtl && ruled(b.st))	# (nor between one and its rule: equal-gap-and-rule)
+		return max(0, min(1, int math->floor(real cx * (mc.wf + real mc.g) + mc.wf + 0.5) - mcx(mc, cx) - mc.w));
+	if(!b.st.dirrtl && mc.g == 0)	# (columns that touch show no seam between them: column-scroll-marker-004)
+		return max(0, min(1, int math->ceil(real cx * (mc.wf + real mc.g) + mc.wf - 0.5) - mcx(mc, cx) - mc.w));
+	return 0;
+}
+
 # b's content painted column by column, each its piece of the flow
 paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: ref Box)
 {
@@ -50178,13 +50478,8 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		paintband = (r.min.y + y, r.min.y + y1);
 		(opr, opx) := (paintcolr, paintcolx);
 		co := r.addpt(mcoff(mc, c));
-		cx := mc.cx[c];
 		paintcolr = co.min.x + b.bl + b.pl + mc.w;
-		paintcolx = 0;
-		if(!b.st.dirrtl && ruled(b.st))	# (nor between one and its rule: equal-gap-and-rule)
-			paintcolx = max(0, min(1, int math->floor(real cx * (mc.wf + real mc.g) + mc.wf + 0.5) - mcx(mc, cx) - mc.w));
-		else if(!b.st.dirrtl && mc.g == 0)	# (columns that touch show no seam between them: column-scroll-marker-004)
-			paintcolx = max(0, min(1, int math->ceil(real cx * (mc.wf + real mc.g) + mc.wf - 0.5) - mcx(mc, cx) - mc.w));
+		paintcolx = colseam(mc, c);
 		ops := pieces;
 		if(mc.rep != nil && mc.over < 0) {
 			pieces = mcpieces(mc, c, r.min.y);

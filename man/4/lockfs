@@ -56,6 +56,10 @@ If the
 .B -A
 option is given, then no authentication
 will be performed.
+A client has ten seconds to authenticate.
+One that does not read the replies to its requests
+is answered no more until it does;
+the others are not affected.
 .PP
 If the
 .B -p

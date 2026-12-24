@@ -2616,9 +2616,14 @@ handleresize()
 			mobile, expanded_zone, r2s(convr), r2s(presr), r2s(ctxr));
 		return;
 	}
-	presscr = Screen.allocate(pressubimg, bgcol, 0);
-	if(presscr == nil)
+	# Made in a local: an assignment from Screen.allocate leaves the
+	# global nil while the screen is drawn, with other procs running,
+	# and preswmloop, still at the last resize, called through it
+	# ("nil Screen", and Lucifer gone).
+	nscr := Screen.allocate(pressubimg, bgcol, 0);
+	if(nscr == nil)
 		return;
+	presscr = nscr;
 	pressubimg.name("lucifer-pres", 1);
 
 	# presscr was just reallocated — refresh lucipres's handle so its

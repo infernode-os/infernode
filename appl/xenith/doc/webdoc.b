@@ -342,6 +342,11 @@ placed(nil: int, nil: int): (int, ref Run, int, int)
 	return (-1, nil, -1, -1);
 }
 
+find(nil, nil: int, nil: string): (int, array of Rect)
+{
+	return (0, nil);
+}
+
 links(nil: int): array of Link
 {
 	return nil;

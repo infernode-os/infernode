@@ -93,6 +93,11 @@ Docengine: module
 	source:	fn(h: int, n: int, p: Draw->Point): (ref Run, int, int);
 	placed:	fn(h: int, q: int): (int, ref Run, int, int);
 
+	# Where on sheet n s (in lower case) is, in capitals or not; and 0
+	# first if the engine leaves that to its runs, as it may unless
+	# they are too many to list (a table's cells).
+	find:	fn(h: int, n: int, s: string): (int, array of Draw->Rect);
+
 	# The document's links, and the link at p on sheet n (or nil)
 	links:	fn(h: int): array of Link;
 	linkat:	fn(h: int, n: int, p: Draw->Point): string;

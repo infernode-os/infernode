@@ -777,6 +777,53 @@ testTableRandom(t: ref T)
 	}
 }
 
+# A quarter of a million rows, in a wide window: the last of them drawn
+# as the same rows are alone in a small table (the draw device takes no
+# image that far down a sheet; a table was blank from there on), told by
+# a point, by their place in the text and by a search
+testTableTall(t: ref T)
+{
+	needdisplay(t);
+	N: con 250000;
+	W: con 3000;
+	last := array[30] of string;
+	b := array[N * 12 + 64] of byte;
+	hdr := "number\tword\n";
+	b[0:] = array of byte hdr;
+	n := len hdr;
+	for(i := 0; i < N; i++){
+		a := array of byte sys->sprint("%d\trow\n", 100000 + i);
+		b[n:] = a;
+		n += len a;
+		if(i >= N - len last)
+			last[i - (N - len last)] = string a;
+	}
+	(e, h) := openfile(t, "table", "/x/tall.tsv", b[0:n], style(W));
+	sz := e->sheetsize(h, 0);
+	src := hdr;
+	for(i = 0; i < len last; i++)
+		src += last[i];
+	(nil, s) := openfile(t, "table", "/x/short.tsv", array of byte src, style(W));
+	ssz := e->sheetsize(s, 0);
+	rowh := ssz.y / (len last + 1);
+	t.asserteq(sz.y, rowh * (N + 1), "every row has its place");
+	im := array[2] of ref Image;
+	for(k := 0; k < 2; k++)
+		im[k] = display.newimage(Rect((0, 0), (W, ssz.y - 2*rowh)), Draw->RGB24, 0, Draw->Blue);
+	t.assertnil(e->paint(h, 0, 100, im[0], im[0].r, Point(0, sz.y - im[0].r.dy())), "the last rows painted");
+	t.assertnil(e->paint(s, 0, 100, im[1], im[1].r, Point(0, ssz.y - im[1].r.dy())), "and in a small table");
+	t.assert(sameimage(im[0], im[1]), "the last rows are drawn as they are in a small table");
+	want := string (100000 + N - 1);
+	(w, q0, q1) := e->source(h, 0, Point(6, sz.y - 5));
+	t.assert(w != nil && w.text == want && string b[q0:q1] == want, "the last row is where it is drawn");
+	(nil, w, nil, nil) = e->placed(h, q0);
+	t.assert(w != nil && w.text == want, "and by its place in the text");
+	(nil, rs) := e->find(h, 0, want);
+	t.assert(len rs == 1 && w != nil && rs[0].eq(w.r), "and found by a search");
+	e->close(h);
+	e->close(s);
+}
+
 sameimage(a, b: ref Image): int
 {
 	if(!a.r.size().eq(b.r.size()))
@@ -891,6 +938,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TableEdges", testTableEdges);
 	run("TableView", testTableView);
 	run("TableRandom", testTableRandom);
+	run("TableTall", testTableTall);
 	run("Html", testHtml);
 	run("AtOnce", testAtOnce);	# last: it loads every engine
 

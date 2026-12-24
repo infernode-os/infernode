@@ -138,15 +138,20 @@ open(w: ref Window, name: string, k: ref Kind): string
 	org := Point(0, 0);
 	if(w.doc != nil && w.doc.v.name == name)
 		org = w.doc.v.org;
-	drop(w);
-	d := newdoc(w, k, name);
 	# a source document is the window's text, unsaved changes and
 	# all, when it is the window's file; another file is read
 	data: array of byte;
+	line := -1;
 	if(k.class == Docreg->Source && name == w.body.file.name){
-		data = array of byte bodytext(w);
-		d.line = lineof(w.body, w.body.org);
+		err: string;
+		(data, err) = bodybytes(w);
+		if(err != nil)
+			return err;
+		line = lineof(w.body, w.body.org);
 	}
+	drop(w);
+	d := newdoc(w, k, name);
+	d.line = line;
 	d.v.org = org;
 	hideframe(w);
 	draw(w);
@@ -280,7 +285,7 @@ handle1(w: ref Window, e: ref Ev)
 			(s, y) := v.eng->lineto(v.h, d.line);
 			v.layout();
 			if(s >= 0 && s < len v.tops)
-				v.org = Point(0, v.tops[s] + y * v.scale / 100);
+				v.org = Point(0, v.tops[s] + sheetview->by(y, v.scale, 100));
 			d.line = -1;
 		}
 		draw(w);
@@ -345,6 +350,8 @@ nextevent(w: ref Window, e: ref Ev)
 		d.next = nil;
 		unpick(d);
 		dropview(nv);
+		if(len n.err >= 13 && n.err[0:13] == "out of memory")
+			d.live = 0;	# nor will there be at the next edit
 		warning(nil, sprint("%s: %s\n", nv.name, n.err));
 	}
 }
@@ -395,6 +402,41 @@ bodytext(w: ref Window): string
 	return s;
 }
 
+# The text as an engine is given it, in one copy but for a piece at a
+# time: a large table's is most of what memory there may be, and running
+# out of it is an answer, not the end of the proc that asks (which holds
+# the row: Xenith froze)
+bodybytes(w: ref Window): (array of byte, string)
+{
+	{
+		nc := w.body.file.buf.nc;
+		a := array[nc + 1] of byte;
+		n := 0;
+		for(p := 0; p < nc; ){
+			m := nc - p;
+			if(m > 32*1024)
+				m = 32*1024;
+			r := stralloc(m);
+			w.body.file.buf.read(p, r, 0, m);
+			b := array of byte r.s[0:m];
+			strfree(r);
+			p += m;
+			if(n + len b + (nc - p) > len a){
+				# characters of more than a byte
+				na := array[n + len b + (nc - p) + (nc - p) / 4 + 1] of byte;
+				na[0:] = a[0:n];
+				a = na;
+			}
+			a[n:] = b;
+			n += len b;
+		}
+		return (a[0:n], nil);
+	} exception {
+	"out of memory*" =>
+		return (nil, "no memory to set it");
+	}
+}
+
 # ---- going back to the text ----
 
 render(w: ref Window): string
@@ -435,7 +477,7 @@ hide(w: ref Window)
 		n := v.sheetat(v.org.y);
 		y := 0;
 		if(n >= 0 && n < len v.tops)
-			y = (v.org.y - v.tops[n]) * 100 / v.scale;
+			y = sheetview->by(v.org.y - v.tops[n], 100, v.scale);
 		line = v.eng->lineat(v.h, n, y);
 	}
 	if(v.kind == nil || v.kind.class == Docreg->Source && !v.web)
@@ -542,15 +584,24 @@ refresh(w: ref Window): string
 			break;
 		}
 	}
-	if(d.next != nil)
+	if(d.next != nil){
 		dropview(d.next);
+		d.next = nil;
+	}
+	d.liveat = 0;
+	data: array of byte;
+	if(d.v.name == f.name){
+		err: string;
+		(data, err) = bodybytes(w);
+		if(err != nil){
+			d.live = 0;
+			return err + "; Live to try again";
+		}
+	}
 	nv := sheetview->new(d.v.kind, d.v.name, evc);
 	setview(w, nv);
 	views = (nv, w.id) :: views;
 	d.next = nv;
-	data: array of byte;
-	if(nv.name == f.name)
-		data = array of byte bodytext(w);
 	d.nextlen = f.buf.nc;
 	nv.open(data, nv.name);
 	# the reader's place: where, how large, fitted and turned as before
@@ -558,7 +609,6 @@ refresh(w: ref Window): string
 	nv.scale = d.v.scale;
 	nv.fit = d.v.fit;
 	nv.rot = d.v.rot;
-	d.liveat = 0;
 	d.stale = 0;
 	return nil;
 }
@@ -656,7 +706,16 @@ livetask()
 			sys->sleep(LIVEMS / 3);
 			row := dat->row;
 			row.qlock.lock();
-			n = livedue();
+			{
+				n = livedue();
+			} exception e {
+			"*" =>
+				# the row let go whatever happened, and none tried again
+				# (its documents wait for the next edit)
+				livewins = nil;
+				n = 0;
+				sys->fprint(sys->fildes(2), "xenith: live: %s\n", e);
+			}
 			row.qlock.unlock();
 		}
 	}
@@ -672,7 +731,9 @@ livedue(): int
 		d := w.doc;
 		if(d == nil || d.liveat == 0 || !d.live || !d.shown)
 			continue;
-		if(now - d.liveat < LIVEMS){
+		# one at a time: a large one takes longer to set than the
+		# pause, and each would hold all of it, and none be shown
+		if(now - d.liveat < LIVEMS || d.next != nil){
 			keep = w :: keep;
 			continue;
 		}
@@ -708,7 +769,7 @@ viewing(v: ref View)
 	n := v.sheetat(v.org.y);
 	if(n < 0 || n >= len v.tops)
 		return;
-	v.eng->viewing(v.h, n, (v.org.y - v.tops[n]) * 100 / v.scale);
+	v.eng->viewing(v.h, n, sheetview->by(v.org.y - v.tops[n], 100, v.scale));
 }
 
 # The scroll bar's thumb where the view is in the column
@@ -777,7 +838,7 @@ scrollclick(w: ref Window, but: int, y: int)
 	3 =>	scroll(w, off);
 	2 =>
 		if(sr.dy() > 0){
-			d.v.pan(Point(d.v.org.x, d.v.colh * off / sr.dy()));
+			d.v.pan(Point(d.v.org.x, sheetview->by(d.v.colh, off, sr.dy())));
 			draw(w);
 		}
 	}
@@ -1007,8 +1068,9 @@ inview(w: ref Window, n: int, r: Rect)
 	v := w.doc.v;
 	if(n < 0 || n >= len v.tops)
 		return;
-	r = Rect((r.min.x * v.scale / 100, v.tops[n] + r.min.y * v.scale / 100),
-		(r.max.x * v.scale / 100, v.tops[n] + r.max.y * v.scale / 100));
+	s := v.scale;
+	r = Rect((sheetview->by(r.min.x, s, 100), v.tops[n] + sheetview->by(r.min.y, s, 100)),
+		(sheetview->by(r.max.x, s, 100), v.tops[n] + sheetview->by(r.max.y, s, 100)));
 	o := v.org;
 	dx := v.r.dx();
 	dy := v.r.dy();
@@ -1278,8 +1340,10 @@ find(w: ref Window, s: string): string
 # Where the search's string is, one place a line: sheet x0 y0 x1 y1,
 # for the first MAXFOUND sheets that have it; then each further sheet
 # that has it, by its number alone (where on a sheet takes reading
-# its words, and a long document's are many).
+# its words, and a long document's are many).  Of more places on a
+# sheet than MAXPLACES, how many more there are.
 MAXFOUND: con 100;
+MAXPLACES: con 5000;	# on one sheet
 
 foundread(w: ref Window): string
 {
@@ -1293,8 +1357,13 @@ foundread(w: ref Window): string
 			s += sprint("%d\n", hd l + 1);
 			continue;
 		}
-		for(rl := d.v.foundon(hd l); rl != nil; rl = tl rl){
-			r := hd rl;
+		rl := d.v.foundon(hd l);
+		for(i := 0; i < len rl; i++){
+			if(i >= MAXPLACES){
+				s += sprint("%d %d more\n", hd l + 1, len rl - i);
+				break;
+			}
+			r := rl[i];
 			s += sprint("%d %d %d %d %d\n", hd l + 1, r.min.x, r.min.y, r.max.x, r.max.y);
 		}
 	}

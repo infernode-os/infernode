@@ -261,6 +261,15 @@ any window. In the text itself a tab or a newline is one: rows and
 columns are added there. A window showing the table with no text beside
 it (`Render`) goes back to the text, at that cell, when you type.
 
+A table's size is bounded by memory and the time you will wait, not by a
+number of rows (the drawing ends at some ten million, and says how many
+more the text has). The table takes some three times the file's size in
+the heap, and twice that while it is set again after an edit: a 107 MB
+file of 1.2 million rows (a 1.5 GB heap, as `tools/xen` gives) is shown
+in seven seconds or so and follows an edit in ten, one of 100,000 rows
+in half a second and two. With no memory to set it again, `+Errors` says
+so and `Live` stops; the table there was, and the text, stay.
+
 Markdown and Mermaid are set by `rlayout` (`appl/xenith/render/rlayout.b`),
 the one typesetter, which Lucifer's presentation view uses too:
 headings, emphasis, links, lists, quotes, code, tables and Mermaid

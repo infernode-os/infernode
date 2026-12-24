@@ -45,8 +45,9 @@ MAXCH: con 40;		# a column's width in digits, when there is not room for all
 MAXLINES: con 20;	# of one cell; the last ends in ...
 SNIFF: con 20;		# rows looked at for the separator,
 SNIFFCH: con 65536;	# in so much of the text
-# The view multiplies heights by a scale of up to 800 percent in an int
-MAXY: con 2600000;
+# A sheet's height is an int, and the view's scale up to 800 percent:
+# some ten million rows
+MAXY: con 250000000;
 
 Quoted, Doubled, Multi: con byte (1<<iota);	# how a cell is written
 
@@ -516,6 +517,8 @@ columns(st: ref State, width: int)
 			if(w[i] > cap)
 				w[i] = cap;
 			total += w[i] + 2*PADX;
+			if(total > MAXY)
+				total = MAXY;
 		}
 		while(total < width){
 			k := 0;
@@ -540,7 +543,8 @@ columns(st: ref State, width: int)
 	x := array[n + 1] of int;
 	x[0] = MARKW;
 	for(i = 0; i < n; i++)
-		x[i+1] = x[i] + w[i] + 2*PADX;
+		if((x[i+1] = x[i] + w[i] + 2*PADX) > MAXY)
+			x[i+1] = x[i];		# past what a sheet can be
 	st.x = x;
 	st.width = width;
 	st.size.x = width;
@@ -548,11 +552,20 @@ columns(st: ref State, width: int)
 		st.size.x = x[n];
 }
 
+# where a note ends: the window's edge, and never short of the first
+# column's
+noteright(st: ref State): int
+{
+	if(st.width > st.x[1])
+		return st.width;
+	return st.x[1];
+}
+
 # the room for what is in the i'th cell of row r
 room(st: ref State, r, i: int): int
 {
 	if(isnote(st, r))
-		return st.width - MARKW - 2*PADX;
+		return noteright(st) - st.x[0] - 2*PADX;
 	return st.x[i+1] - st.x[i] - 2*PADX;
 }
 
@@ -679,7 +692,10 @@ paint(h: int, n: int, nil: int, dst: ref Image, r: Rect, org: Point): string
 	if(r.dx() <= 0 || r.dy() <= 0)
 		return nil;
 	sty := st.style;
-	strip := Rect(org, org.add(r.size()));
+	# painted at (0,0), not where it is on the sheet: the draw device
+	# takes no image whose top times its width is past 32 bits
+	strip := Rect((0, 0), r.size());
+	bottom := org.y + strip.max.y;
 	im := display.newimage(strip, Draw->RGB24, 0, Draw->Nofill);
 	if(im == nil)
 		return sys->sprint("no image memory for a strip %d by %d", strip.dx(), strip.dy());
@@ -687,16 +703,16 @@ paint(h: int, n: int, nil: int, dst: ref Image, r: Rect, org: Point): string
 	st.left = org.x;
 	im.draw(strip, sty.bg, nil, Point(0, 0));
 	if(st.shown > 0){
-		for(i := rowat(st, org.y); i < st.shown && st.ys[i] < strip.max.y; i++)
-			drawrow(st, im, i, st.ys[i], strip);
-		if(st.shown < st.nrow && st.ys[st.shown] < strip.max.y)
-			im.text(Point(org.x + PADX, st.ys[st.shown] + PADY), sty.accent, Point(0, 0), st.font,
+		for(i := rowat(st, org.y); i < st.shown && st.ys[i] < bottom; i++)
+			drawrow(st, im, i, st.ys[i] - org.y, strip);
+		if(st.shown < st.nrow && st.ys[st.shown] < bottom)
+			im.text(Point(PADX, st.ys[st.shown] - org.y + PADY), sty.accent, Point(0, 0), st.font,
 				sys->sprint("%d more rows are in the text", st.nrow - st.shown));
 		# the header, where it is or at the top of the view
 		if(st.hdr >= 0 && st.hdr < st.shown){
-			y := st.ys[st.hdr];
-			if(y < org.y)
-				y = org.y;
+			y := st.ys[st.hdr] - org.y;
+			if(y < 0)
+				y = 0;
 			if(y < strip.max.y){
 				hh := rowheight(st, st.hdr);
 				im.draw(Rect((strip.min.x, y), (strip.max.x, y + hh)), sty.codebg, nil, Point(0, 0));
@@ -705,11 +721,11 @@ paint(h: int, n: int, nil: int, dst: ref Image, r: Rect, org: Point): string
 			}
 		}
 	}
-	dst.draw(r, im, nil, org);
+	dst.draw(r, im, nil, Point(0, 0));
 	return nil;
 }
 
-# Row r with its top at y
+# Row r with its top at y of the strip, which is what is right of st.left
 drawrow(st: ref State, im: ref Image, r, y: int, strip: Rect)
 {
 	sty := st.style;
@@ -719,24 +735,25 @@ drawrow(st: ref State, im: ref Image, r, y: int, strip: Rect)
 	note := isnote(st, r);
 	# a title above the header is not an odd row
 	if(n != st.want && !isblank(st, r) && !(note && r < st.hdr))
-		im.draw(Rect((0, y), (MARKW, y + hh - 1)), sty.accent, nil, Point(0, 0));
+		im.draw(Rect((-st.left, y), (MARKW - st.left, y + hh - 1)), sty.accent, nil, Point(0, 0));
 	if(note || !held(st)){
-		drawcells(st, im, r, 0, n, y, 0, strip);
+		drawcells(st, im, r, 0, n, y, -st.left, strip);
 		return;
 	}
-	drawcells(st, im, r, 1, n, y, 0, strip);
-	hr := Rect((strip.min.x, y), (strip.min.x + st.x[1], y + hh - 1));
+	drawcells(st, im, r, 1, n, y, -st.left, strip);
+	hr := Rect((0, y), (st.x[1], y + hh - 1));
 	bg := sty.bg;
 	if(r == st.hdr)
 		bg = sty.codebg;
 	im.draw(hr, bg, nil, Point(0, 0));
 	if(n != st.want && !isblank(st, r))
 		im.draw(Rect(hr.min, (hr.min.x + MARKW, hr.max.y)), sty.accent, nil, Point(0, 0));
-	drawcells(st, im, r, 0, 1, y, strip.min.x, strip);
+	drawcells(st, im, r, 0, 1, y, 0, strip);
 	im.draw(Rect((hr.max.x - 1, y), (hr.max.x, y + hh)), sty.accent, nil, Point(0, 0));
 }
 
-# Cells i to n of row r, whose top is at y, dx to the right of their place
+# Cells i to n of row r, whose top is at y, dx to the right of their
+# place on the sheet
 drawcells(st: ref State, im: ref Image, r, i, n, y, dx: int, strip: Rect)
 {
 	sty := st.style;
@@ -776,7 +793,7 @@ cellrect(st: ref State, r, i: int): Rect
 {
 	x1 := st.x[i+1];
 	if(isnote(st, r))
-		x1 = st.width;
+		x1 = noteright(st);
 	return Rect((st.x[i], st.ys[r]), (x1, st.ys[r+1] - 1));
 }
 
@@ -950,17 +967,76 @@ blankin(s: string): int
 
 links(h: int): array of Link
 {
-	a := runs(h, 0);
+	st := get(h);
+	if(st == nil)
+		return nil;
+	l: list of Link;
 	n := 0;
-	for(i := 0; i < len a; i++)
-		if(isurl(a[i].text))
-			n++;
-	l := array[n] of Link;
-	n = 0;
-	for(i = 0; i < len a; i++)
-		if(isurl(a[i].text))
-			l[n++] = Link(0, a[i].r, a[i].text);
-	return l;
+	for(r := 0; r < st.shown; r++)
+		for(i := 0; i < fields(st, r); i++){
+			c := st.row[r] + i;
+			if(st.c1[c] - st.c0[c] > 7 && st.src[st.c0[c]] == 'h' && isurl(t := cell(st, c))){
+				l = Link(0, cellrect(st, r, i), t) :: l;
+				n++;
+			}
+		}
+	a := array[n] of Link;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+# The cells that have s in them
+find(h, n: int, s: string): (int, array of Rect)
+{
+	st := get(h);
+	if(st == nil || n != 0 || s == nil)
+		return (1, nil);
+	a := array[64] of Rect;
+	k := 0;
+	for(r := 0; r < st.shown; r++)
+		for(i := 0; i < fields(st, r); i++){
+			c := st.row[r] + i;
+			if(st.c1[c] - st.c0[c] < len s)
+				continue;
+			if(int (st.how[c] & Doubled)){
+				t := cell(st, c);
+				if(!within(t, 0, len t, s))
+					continue;
+			}else if(!within(st.src, st.c0[c], st.c1[c], s))
+				continue;
+			if(k == len a){
+				b := array[2*k] of Rect;
+				b[0:] = a;
+				a = b;
+			}
+			a[k++] = cellrect(st, r, i);
+		}
+	return (1, a[0:k]);
+}
+
+# whether s, in lower case, is in t[p:q]
+within(t: string, p, q: int, s: string): int
+{
+	n := len s;
+	f := s[0];
+	for(q -= n; p <= q; p++){
+		c := t[p];
+		if(c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		if(c != f)
+			continue;
+		for(i := 1; i < n; i++){
+			c = t[p+i];
+			if(c >= 'A' && c <= 'Z')
+				c += 'a' - 'A';
+			if(c != s[i])
+				break;
+		}
+		if(i >= n)
+			return 1;
+	}
+	return 0;
 }
 
 linkat(h: int, n: int, p: Point): string

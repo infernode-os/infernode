@@ -47,6 +47,7 @@ Docengine: module {
 	text:      fn(h: int): string;
 	sheettext: fn(h: int, n: int): string;
 	runs:      fn(h: int, n: int): array of Run;
+	find:      fn(h: int, n: int, s: string): (int, array of Draw->Rect);
 	links:     fn(h: int): array of Link;
 	linkat:    fn(h: int, n: int, p: Draw->Point): string;
 	source:    fn(h: int, n: int, p: Draw->Point): (ref Run, int, int);
@@ -144,6 +145,10 @@ source one.
 are the words on a sheet as drawn, with their boxes at scale 100, for
 hitting a word with the mouse and marking what a search finds; nil if
 the engine cannot tell.
+.I Find
+gives where on a sheet a string in lower case is, whatever the case
+there; its first value is 0 if the engine leaves that to its runs.  A
+table's, whose cells may be millions, does not.
 .I Links
 and
 .I linkat

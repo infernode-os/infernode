@@ -43,11 +43,12 @@ View: adt {
 	linkat:   fn(v: self ref View, n: int, p: Draw->Point): (string, int);
 	select:   fn(v: self ref View, n: int, word: string, r: Draw->Rect);
 	find:     fn(v: self ref View, s: string): string;
-	foundon:  fn(v: self ref View, n: int): list of Draw->Rect;
+	foundon:  fn(v: self ref View, n: int): array of Draw->Rect;
 	result:   fn(v: self ref View, res: string): ref Note;
 	command:  fn(v: self ref View, cmd, arg: string): (int, string);
 	commands: fn(v: self ref View): list of string;
 };
+by: fn(n, a, b: int): int;
 .EE
 .SH DESCRIPTION
 .I Sheetview
@@ -183,6 +184,11 @@ and the engine's own;
 lists them.
 .I Result
 does what an engine's answer to a click or a key asks.
+.I By
+is
+.IR n * a / b ,
+right though the product is past an int, as the height of a tall
+document times a scale is.
 .SH SOURCE
 .B /appl/lib/sheetview.b
 .SH SEE ALSO

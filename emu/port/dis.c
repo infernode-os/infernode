@@ -129,6 +129,28 @@ static int idlebig;		/* it began after a large change */
 static long idlegap;		/* the rest after the last round, ms */
 static long idlenext;		/* osmillisec() when that rest ends */
 
+/*
+ * Whether execatidle() would do anything now: asked by release(), which
+ * need wake nobody for an idle VM with nothing to collect.  The same
+ * questions execatidle asks before it begins or goes on with a round.
+ */
+static int
+idlegcdue(void)
+{
+	long d;
+
+	if(idleknown && heapactivity() == idleseen)
+		return 0;
+	if(idleround)
+		return 1;
+	if(idleknown && heapactivity() - idleseen <= heaplive()/4) {
+		d = idlenext - osmillisec();
+		if(d > 0 && d <= Idlegcmax)
+			return 0;
+	}
+	return 1;
+}
+
 static void
 execatidle(void)
 {
@@ -1573,7 +1595,7 @@ release(void)
 {
 	Proc *p, **pq;
 	Prog *r;
-	int f;
+	int f, quiet;
 
 	vmclearowner();
 
@@ -1588,9 +1610,23 @@ release(void)
 	else
 		delrun(Prelease);
 
+	/*
+	 * With no Prog ready and nothing for the idle collector, the VM
+	 * is left free and no proc is woken to find that out: the proc
+	 * woken would be on its way back to sleep when this one's call
+	 * returned, and that one had to wait for it (idlepark).  Both
+	 * are asked while the VM is still this proc's.
+	 */
+	quiet = isched.runhd == nil && !idlegcdue();
+
 	lock(&isched.l);
-	if(*(pq = &isched.vmq) == nil && *(pq = &isched.idlevmq) == nil) {
+	if(*(pq = &isched.vmq) == nil && (*(pq = &isched.idlevmq) == nil || quiet)) {
 		isched.idle = 1;
+		if(*pq != nil) {	/* a proc waits for work, and there is none */
+			unlock(&isched.l);
+			strcpy(up->text, "released");
+			return;
+		}
 		f = isched.creating;
 		isched.creating = 1;
 		unlock(&isched.l);
@@ -1846,6 +1882,28 @@ jitfaultfp(uintptr pc, uintptr fp)
 		R.FP = (uchar*)fp;
 	return 1;
 }
+/*
+ * The VM's holder has nothing to run: leave the VM free and wait to be
+ * given it again (by release()); or return at once, still holding
+ * it, if a proc came for it meanwhile.
+ */
+static void
+idlepark(void)
+{
+	lock(&isched.l);
+	if(isched.vmq != nil) {
+		unlock(&isched.l);
+		return;
+	}
+	vmclearowner();
+	isched.idle = 1;
+	up->qnext = isched.idlevmq;
+	isched.idlevmq = up;
+	unlock(&isched.l);
+	osblock();
+	vmsetowner();
+}
+
 
 void
 vmachine(void *a)
@@ -1898,9 +1956,21 @@ vmachine(void *a)
 			 * one this proc works for.  Nothing has loaded that
 			 * Prog's registers: R is what the last Prog here left,
 			 * so the error's exit freed another Prog's stack.
+			 *
+			 * It does not sleep holding the VM.  A Prog back from a
+			 * system call then had to queue, wake this proc and be
+			 * woken by it in turn: three changes of thread for each
+			 * call, where nothing else was ready, and a file server
+			 * in Limbo makes four or five calls a request (a quarter
+			 * of a millisecond each, whatever its size).  It leaves
+			 * the VM free instead (isched.idle), as the first proc
+			 * to release does, and waits among the procs wanting
+			 * work: acquire() takes a free VM with no change of
+			 * thread, and release() hands the VM to this proc when
+			 * there may be something to run or collect.
 			 */
 			if(tready(nil) == 0)
-				Sleep(&isched.irend, tready, 0);
+				idlepark();
 			strcpy(up->text, "dis");
 		}
 

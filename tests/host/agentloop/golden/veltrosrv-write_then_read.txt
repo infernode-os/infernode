@@ -32,7 +32,7 @@ tool-result call_write_then_read_0_1:
   | tool read: args {"args": "/usr/agentloop/c.txt"}
   | tool read: calling with 32 bytes
   | tool read: done,     1	gamma
-  | step 2: writing 121 bytes to LLM
+  | step 2: writing 177 bytes to LLM
   | stream: reading /mnt/llm/<llm>/stream
   | stream: done (1 chunks, 15 bytes)
   | step 2: waiting for LLM response...

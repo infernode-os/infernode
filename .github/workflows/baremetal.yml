@@ -144,8 +144,9 @@ jobs:
           # which quietly did a tenth of the work cannot pass. `last` is
           # a check near the end of that machine's list, required by
           # name, because a run that reached it ran what came before.
+          # 28 minutes, and 16 for dist_board.py's four boots from a card
           - platform: virt
-            timeout: 40
+            timeout: 60
             least: 100
             last: 'PASS: virt: Lucifer draws the desktop on the ramfb screen'
           - platform: bcm2837

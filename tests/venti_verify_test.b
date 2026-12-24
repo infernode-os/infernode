@@ -71,7 +71,7 @@ run(name: string, testfn: ref fn(t: ref T))
 }
 
 # What a server does with each request
-Honest, Lie, Short: con iota;
+Honest, Lie, Short, Silent: con iota;
 
 blkscore(d: array of byte): Score
 {
@@ -105,6 +105,10 @@ server(fd: ref Sys->FD, blocks: list of array of byte, mode: int)
 					d = hd l;
 			if(d == nil) {
 				r = ref Vmsg.Rerror(0, t.tid, "no such block");
+				break;
+			}
+			if(mode == Silent) {
+				r = ref Vmsg.Rerror(0, t.tid, "");
 				break;
 			}
 			case mode {
@@ -192,6 +196,16 @@ testShortRead(t: ref T)
 	t.assert(s.read(blkscore(blk), Venti->Datatype, 8192) == nil, "a block cut short is refused");
 }
 
+# vacfs took an error of no text for the end of a directory
+testSilentRead(t: ref T)
+{
+	blk := array of byte BLOCK;
+	s := session(t, blk :: nil, Silent);
+	sys->werrstr("");
+	t.assert(s.read(blkscore(blk), Venti->Datatype, 8192) == nil, "a block refused with no reason is refused");
+	t.assertnotnil(sys->sprint("%r"), "and the error is not an empty one");
+}
+
 testHonestWrite(t: ref T)
 {
 	s := session(t, nil, Honest);
@@ -265,6 +279,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("EmptyBlock", testEmptyBlock);
 	run("LyingRead", testLyingRead);
 	run("ShortRead", testShortRead);
+	run("SilentRead", testSilentRead);
 	run("HonestWrite", testHonestWrite);
 	run("LyingWrite", testLyingWrite);
 	run("OldFormat", testOldFormat);

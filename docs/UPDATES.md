@@ -199,7 +199,8 @@ shipped: a machine is given them, or takes no releases.
   ```
   dist release 43 vac:<sha384 vac root>
   ```
-  The log is append-only, each line chained to the ones before, so what was
+  The archive has the release's `dis` and `list`, its files and their SHA-384
+  hashes as dist(8) writes them, so the score covers both. The log is append-only, each line chained to the ones before, so what was
   once signed cannot be dropped, and a machine shown another history refuses
   it. Each key has a log of its own, and **every key a machine trusts must
   have signed for the same newest release**: one key is one signature, and
@@ -228,7 +229,9 @@ shipped: a machine is given them, or takes no releases.
      Then the newest release must be the same in all.
    - It mounts the release from the store by its score (vacfs), the venti
      client checking every block as it arrives, and a release with anything
-     that could not be read, a directory too, refused; installs it (dist(8)), and
+     that could not be read, a directory too, refused, and so is a tree that is not
+     the archive's `list`: that a release is whole does not rest on every layer
+     beneath saying what it could not read; installs it (dist(8)), and
      writes a line to the machine's own audit log, if it has one.
    - **It reports, if the server has a `report` file**: after each look, one line,
      `ok 43 running 43`, or `failed 43 running 42` and why. With a certificate
@@ -243,11 +246,12 @@ shipped: a machine is given them, or takes no releases.
      whatever became of the heads seen (a full disk, a restored backup).
    - It waits until a boot is a minute over before the first (section 6).
    - **One at a time.** A user may have several emulators on one home. The one
-     that holds a loopback port made from the state directory's name (the next,
-     if some other program has it: the holder must answer a question, made
-     for it, with a hash that takes what is in a file only the owner can
-     read, and gives nobody that) boots the
-     copies and watches; the others run from the copy it runs, and wait in a
+     that holds a loopback port boots the
+     copies and watches: `listen -k` with a key made on the machine, in the file
+     `lock`, which only the owner can read, and `dial -k` with the same to ask who
+     has it. A port some other program has is passed over for the next, of three made
+     from the key; with none to be had the console says that nothing is watched for.
+     `listen` hangs up on callers that show no key, and has few at a time; the others run from the copy it runs, and wait in a
      read for it to end.
    - **Rollback** is the owner installing an earlier release by hand, or
      every signer signing for it again.
@@ -409,7 +413,8 @@ Each is fixed, with a test that fails without the fix.
 
 | The watcher cut a log at what awk took for a checkpoint, and asked `auditverify` only whether the chain held | `lib/sh/distwatch` | A tab in a record nobody signed made awk see a checkpoint: a file server, or anything on the path, could add a release or a change of keys to a true log |
 | A directory `fs` could not list was only said on its standard error | `lib/sh/dist` | A store that refused a directory's block had the release installed without its files |
-| The lock's holder gave its secret to whoever connected | `lib/sh/dist` | Any program of the host could then hold the lock and stop updates |
+| The lock's holder gave its secret to whoever connected; then, with an exchange written for it, had no end to the callers it kept, and ports anyone could work out. It is listen(1)'s and dial(1)'s own authentication now | `lib/sh/dist` | Any program of the host could hold the lock and stop updates, or fill the emulator with calls that said nothing |
+| An error with no text was no error | `appl/lib/venti.b`, `appl/cmd/vacfs.b` | A store that refused a block and gave no reason had the directory listed without it, and a signed release installed with parts cut out |
 | Numbers in a vac archive used before they were looked at | `appl/lib/vac.b`, `appl/lib/venti.b`, `appl/cmd/vacfs.b` | An archive made to do it ended vacfs's server with its mount still there, and what used the mount waited for ever |
 | A client killed for what it asked kept its place | `appl/cmd/ventisrv.b` | 64 of them and the store took nobody |
 
@@ -428,7 +433,8 @@ last, the releases are copies of the built `/dis` archived in a real
 | Whoever can put a file in a release | Two blocks with one SHA-1 | SHA-384 scores | **Done** (`venti_roundtrip_test.sh`, `venti_verify_test.b`) |
 | Anyone | Replays an old signed release | Each key's log must hold what was last seen of it | **Done** (`distwatch_test.sh`). At a machine's first sight of a key, nothing from before its application was built |
 | The file server | Withholds updates | It can. `dist status` says when each key last signed | **Done** (`distwatch_test.sh`) |
-| Another program or user of the host | Takes the port the machine's emulators agree by, and updates stop | It cannot answer with the key, and is passed over | **Done** (`distwatch_test.sh`) |
+| Another program or user of the host | Takes the port the machine's emulators agree by, or calls it without end, and updates stop | It has not the key, and is passed over or hung up on; with all three ports taken the console says so. One that calls without end while a second emulator starts can have that one think the port a stranger's, and both update | **Done** (`distwatch_test.sh` L); the last accepted |
+| A store, or anything on the path | Refuses parts of a release, saying so or not | Not installed unless the tree is the list signed with it | **Done** (`distwatch_test.sh` A, `vacfs_gone_test.sh`) |
 | The file server | A log edited, another key's, none, one without end; a line no signature covers; a store without the release | Refused, saying why, the machine left as it was; the next true log is taken | **Done** (`distwatch_test.sh`, `auditverify_test.b`) |
 | Whoever has one key of several | Releases alone, or replaces the others with their own | Every key must sign a release, and a change of keys needs as many signatures (section 5a) | **Done** (`distwatch_test.sh`) |
 | Whoever has every key a machine trusts | Releases anything | None: that is what the keys mean | Accepted |
@@ -467,7 +473,7 @@ checks at each boot, rather than venti at each read.
 | SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
 | vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
 | Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on boards and Windows |
-| A copy's list signed with the release, so that boot checks who made it | Not done |
+| The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |
 | The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |
 | What became of each release, written to the server's `report` file | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (E, C) |
 | Releases signed in an auditfs log; the watcher; any number of keys, all to agree | **Done**: `lib/sh/distwatch`, dist(8), `tests/host/distwatch_test.sh`; off until a machine is given an address and a key. Run in the hosted emulator on Linux; not yet on a board, macOS or Windows |

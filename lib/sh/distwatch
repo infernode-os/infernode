@@ -9,7 +9,8 @@
 # dir/from has two addresses: a file server and a venti.  The first serves
 #	event		read again and again: a read waits for the next release
 #	releases/k	for each key, an auditfs(4) log, signed by it, with a line
-#			dist release name vac:score  for each release
+#			dist release name vac:score  for each release:
+#			an archive of dis, and of list, its files (dist(8))
 #	report		if it is there, how this machine stands, written after
 #			each look: a line of ok, restart or failed, the release,
 #			what runs, and why
@@ -191,7 +192,7 @@ fn look {
 			if {sh /lib/sh/dist $distdir passed $time} {say release $name was signed before one this machine has: not installed; raise refused}
 			say release $name
 			if {! mount {vacfs -a $store $score >[2] /tmp/vacerr} /tmp/rel} {show /tmp/vacerr; raise store}
-			run /lib/sh/distboot install /tmp/rel/dis $name $time > /tmp/inst >[2=1]
+			run /lib/sh/distboot install /tmp/rel/dis $name $time /tmp/rel/list > /tmp/inst >[2=1]
 			s=$status
 			show /tmp/inst
 			unmount /tmp/rel

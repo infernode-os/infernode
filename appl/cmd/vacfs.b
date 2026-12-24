@@ -157,13 +157,13 @@ walk(ed: ref Elem.Dir, name: string): (ref Elem, string)
 
 	de := ed.vd.walk(name);
 	if(de == nil)
-		return (nil, sprint("%r"));
+		return (nil, why());
 	ne := childget(ed.qid, de.elem);
 	if(ne == nil) {
 		nqid := childput(ed.qid, de.elem);
 		ne = Elem.new(nqid, ed.vd, de, ed.qid);
 		if(ne == nil)
-			return (nil, sprint("%r"));
+			return (nil, why());
 		set(ne);
 	}
 	return (ne, nil);
@@ -397,12 +397,22 @@ openroot(score: Score): (ref Vacdir, ref Direntry, string)
 	}
 }
 
+# The error string, for who asked.  Never none: an empty one ends a directory
+# (it is what styxservers has at the end of one), and is no error elsewhere.
+why(): string
+{
+	e := sprint("%r");
+	if(e == nil)
+		e = "cannot be read, and no reason given";
+	return e;
+}
+
 readfile(ef: ref Elem.File, a: array of byte, offset: big): (int, string)
 {
 	{
 		have := ef.vf.pread(a, len a, offset);
 		if(have < 0)
-			return (have, sprint("%r"));
+			return (have, why());
 		return (have, nil);
 	} exception e {
 	"*" =>
@@ -467,7 +477,7 @@ navigate(navop: ref Navop)
 			(ok, de) := ed.vd.readdir();
 			if(ok < 0) {
 				say(sprint("readdir error: %r"));
-				n.reply <-= (nil, sprint("reading directory: %r"));
+				n.reply <-= (nil, "reading directory: "+why());
 				err = 1;
 				break;
 			}
@@ -478,7 +488,7 @@ navigate(navop: ref Navop)
 				nqid := childput(ed.qid, de.elem);
 				ne = Elem.new(nqid, ed.vd, de, ed.qid);
 				if(ne == nil) {
-					n.reply <-= (nil, sprint("%r"));
+					n.reply <-= (nil, why());
 					err = 1;
 					break;
 				}
@@ -491,8 +501,16 @@ navigate(navop: ref Navop)
 			}
 			ed.prev[ed.nprev++] = ne.stat();
 		}
-		if(err)
+		if(err) {
+			# from the start when it is asked for again: the
+			# directory is past the entry that could not be had,
+			# and would go on without it
+			ed.vd.rewind();
+			ed.offset = 0;
+			ed.nprev = 0;
+			ed.prev = array[0] of ref Sys->Dir;
 			return;
+		}
 		# those before the offset are not asked for again
 		if((k := n.offset-ed.offset) > 0) {
 			if(k > ed.nprev)

@@ -15,6 +15,10 @@
 # answering without closing is waited for: nothing that must go on may
 # run from it (docs/UPDATES.md: a release is copied to the disk first).
 #
+# Then a store that refuses one read, whichever it is, with an error of no text
+# at all (tests/host/venti/emptyerr.py): a whole tree, or an error, and never a
+# tree with files or directories cut out of it and nothing said.
+#
 # Skips (exit 77) when there is no emulator.
 #
 . "$(dirname "$0")/common.sh"
@@ -47,6 +51,21 @@ for c in 1 0; do
 		echo "PASS: -c$c: the root, listed again with venti gone, fails with the error, not an empty directory"
 	else
 		echo "FAIL: -c$c: the root listed with venti gone:"; echo "$out" | grep '^root'; rc=1
+	fi
+	rm -rf "$D"
+
+	command -v python3 > /dev/null || { echo "SKIP: -c$c: no python3"; continue; }
+	mkdir -p "$D/src/many"; long=$(printf %200s '' | tr ' ' n)	# more than one block of a directory, and one reply
+	for i in 1 2 3; do mkdir -p "$D/src/d$i/e"; echo $i > "$D/src/d$i/f"; echo $i > "$D/src/d$i/e/g"; done
+	i=0; while [ $i -lt 35 ]; do echo $i > "$D/src/many/$long$i"; i=$((i+1)); done
+	: > "$D/data"; : > "$D/index"
+	python3 -I "$ROOT/tests/host/venti/emptyerr.py" 17397 17398 > "$D/liar" 2>&1 & liar=$!
+	with_timeout 120 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "sh /tests/venti/silent.sh /tmp/vacfsgone$c 17398 17397; echo halt > /dev/sysctl" > "$D/out" 2>&1 < /dev/null
+	kill $liar 2>/dev/null; wait $liar 2>/dev/null
+	if grep -q '^want 41$' "$D/out" && ! grep -q CUT "$D/out" && grep -q ' said ' "$D/out" && grep -q ' whole$' "$D/out"; then
+		echo "PASS: -c$c: a read refused with an error of no text is an error, never a tree with something cut out"
+	else
+		echo "FAIL: -c$c: a read refused with an error of no text:"; grep -v ' whole$' "$D/out" | cut -c1-200; rc=1
 	fi
 	rm -rf "$D"
 done

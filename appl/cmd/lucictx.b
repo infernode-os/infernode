@@ -2165,7 +2165,8 @@ loadpinnedpaths()
 			continue;
 		# Parse "path perm" — default perm is "rw" for backward compat
 		(src, perm) := splitpathperm(line);
-		if(src == "")
+		# the scratch is tools9p's own and in the manifest: no pin of the user's
+		if(src == "" || perm == "cow")
 			continue;
 		base := pathbase(src);
 		if(base == nil || base == "")
@@ -2185,7 +2186,7 @@ splitpathperm(s: string): (string, string)
 	for(i := len s - 1; i > 0; i--) {
 		if(s[i] == ' ') {
 			tail := s[i+1:];
-			if(tail == "ro" || tail == "rw" || tail == "live")
+			if(tail == "ro" || tail == "rw" || tail == "live" || tail == "cow")
 				return (s[0:i], tail);
 			break;
 		}

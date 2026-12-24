@@ -3,7 +3,8 @@ implement Ventiring;
 #
 # The file is text, one record a line, words quoted as sh(1) does:
 #
-#	ventikeys 1 ringid saved
+#	ventikeys 2 ringid saved
+#	slot ...			(keyslot(2))
 #	class name period keep
 #	key id class from till until destroyed wrapped
 #	hold matter target when
@@ -14,9 +15,12 @@ implement Ventiring;
 # wrapped.  A key is wrapped by AES-256-GCM with its id the associated
 # data; the last line is HMAC-SHA-384 of all before it, so that no
 # date, hold or record is changed by whoever has the file alone.  Both
-# keys are made from the ring's secret, which is in factotum:
+# keys are made from the ring's secret by HKDF-SHA-384, salt "infernode
+# ventikeys 2", info "wrap" and "mac".  The secret is in factotum:
 #
 #	proto=pass service=ventikeys user=ringid !password=secret
+#
+# and in each slot, for when factotum has not got it.
 #
 # A change is written whole to file.new, made for exclusive use (so it
 # is the lock too), and renamed over the file.
@@ -39,6 +43,9 @@ include "factotum.m";
 include "venti.m";
 	venti: Venti;
 	Sealkey: import venti;
+include "keyslot.m";
+	ks: Keyslot;
+	Slot: import ks;
 include "ventiring.m";
 
 Maxring: con 4*1024*1024;
@@ -60,6 +67,11 @@ init(): string
 	if(kr == nil || random == nil || str == nil || daytime == nil || factotum == nil)
 		return sprint("ventiring: cannot load a module: %r");
 	factotum->init();
+	ks = load Keyslot Keyslot->PATH;
+	if(ks == nil)
+		return sprint("ventiring: cannot load %s: %r", Keyslot->PATH);
+	if((err := ks->init()) != nil)
+		return err;
 	v := load Venti Venti->PATH;
 	if(v == nil)
 		return sprint("ventiring: cannot load %s: %r", Venti->PATH);
@@ -156,12 +168,12 @@ hmac(key, d: array of byte): array of byte
 
 wrapkey(r: ref Ring): array of byte
 {
-	return hmac(r.secret, array of byte "infernode ventikeys 1 wrap")[0:32];
+	return ks->hkdf(array of byte "infernode ventikeys 2", r.secret, "wrap", 32);
 }
 
 macof(r: ref Ring, text: string): string
 {
-	return hex(hmac(hmac(r.secret, array of byte "infernode ventikeys 1 mac"), array of byte text));
+	return hex(hmac(ks->hkdf(array of byte "infernode ventikeys 2", r.secret, "mac", 48), array of byte text));
 }
 
 wrap(r: ref Ring, id: string, k: array of byte): (array of byte, string)
@@ -206,10 +218,12 @@ clear(d: array of byte)
 		d[i] = byte 0;
 }
 
+# From HMAC_DRBG (SP 800-90A) over the host's generator, as Keyring's keys
+# are: /dev/random is made of the clock's jitter, and takes seconds.
 rand(n: int): (array of byte, string)
 {
 	{
-		b := random->randombuf(Random->ReallyRandom, n);
+		b := random->randombuf(Random->NotQuiteRandom, n);
 		if(len b == n)
 			return (b, nil);
 	} exception e {
@@ -294,7 +308,9 @@ Ring.sealkeys(r: self ref Ring): (list of ref Sealkey, string)
 
 text(r: ref Ring): string
 {
-	s := sprint("ventikeys 1 %s %bd\n", r.id, r.saved);
+	s := sprint("ventikeys 2 %s %bd\n", r.id, r.saved);
+	for(sl := r.slots; sl != nil; sl = tl sl)
+		s += (hd sl).text() + "\n";
 	for(cl := r.classes; cl != nil; cl = tl cl)
 		s += sprint("class %s %d %d\n", str->quoted((hd cl).name :: nil), (hd cl).period, (hd cl).keep);
 	for(kl := r.keys; kl != nil; kl = tl kl){
@@ -327,10 +343,10 @@ parse(path, s: string, secret: array of byte): (ref Ring, string)
 	if(len last != 2 || hd last != "mac" || lines == nil)
 		return (nil, bad + ", or cut short");
 	h := str->unquoted(hd lines);
-	if(len h != 4 || hd h != "ventikeys" || hd tl h != "1")
+	if(len h != 4 || hd h != "ventikeys" || hd tl h != "2")
 		return (nil, bad);
 	h = tl tl h;
-	r := ref Ring(path, hd h, secret, number(hd tl h), nil, nil, nil, nil);
+	r := ref Ring(path, hd h, secret, number(hd tl h), nil, nil, nil, nil, nil);
 	if(len r.id != 16 || unhex(r.id) == nil || r.saved < big 0)
 		return (nil, bad);
 	if(r.secret == nil){
@@ -342,6 +358,13 @@ parse(path, s: string, secret: array of byte): (ref Ring, string)
 	if(!samestr(macof(r, body), hd tl last))
 		return (nil, path + ": changed by something that has not its secret, or its secret is another's");
 	for(lines = tl lines; lines != nil; lines = tl lines){
+		if(len hd lines > 5 && (hd lines)[0:5] == "slot "){
+			sl := Slot.parse(hd lines);
+			if(sl == nil)
+				return (nil, bad);
+			r.slots = sl :: r.slots;
+			continue;
+		}
 		f := array[8] of string;
 		n := 0;
 		for(l := str->unquoted(hd lines); l != nil; l = tl l){
@@ -364,6 +387,7 @@ parse(path, s: string, secret: array of byte): (ref Ring, string)
 		else
 			return (nil, bad);
 	}
+	r.slots = backwards(r.slots);
 	cl: list of ref Class;
 	for(; r.classes != nil; r.classes = tl r.classes)
 		cl = hd r.classes :: cl;
@@ -377,6 +401,32 @@ parse(path, s: string, secret: array of byte): (ref Ring, string)
 		hl = hd r.holds :: hl;
 	r.holds = hl;
 	return (r, nil);
+}
+
+backwards(l: list of ref Slot): list of ref Slot
+{
+	r: list of ref Slot;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+slots(path: string): (string, list of ref Slot, string)
+{
+	(s, err) := readfile(path);
+	if(err != nil)
+		return (nil, nil, err);
+	(nil, lines) := sys->tokenize(s, "\n");
+	h: list of string;
+	if(lines != nil)
+		h = str->unquoted(hd lines);
+	if(len h != 4 || hd h != "ventikeys" || hd tl h != "2")
+		return (nil, nil, path + ": not a ring of venti keys");
+	l: list of ref Slot;
+	for(lines = tl lines; lines != nil; lines = tl lines)
+		if((sl := Slot.parse(hd lines)) != nil)
+			l = sl :: l;
+	return (hd tl tl h, backwards(l), nil);
 }
 
 samestr(a, b: string): int
@@ -399,7 +449,7 @@ getsecret(id: string): (array of byte, string)
 	# asked whether it has it first: asking for a key it has not would
 	# have it ask the user for a password nobody knows
 	if(!factotum->haskey(spec(id)))
-		return (nil, "factotum has no secret for this ring (" + spec(id) + "): unlock it, or ventikeys recover");
+		return (nil, "factotum has no secret for this ring (" + spec(id) + "): unlock it, or ventikeys unlock, or ventikeys recover");
 	(nil, pw) := factotum->getuserpasswd(spec(id));
 	d := unhex(pw);
 	if(len d != Secret)
@@ -513,66 +563,50 @@ Ring.commit(r: self ref Ring): string
 	return nil;
 }
 
-create(path: string): (ref Ring, string)
+create(path: string): (ref Ring, list of string, string)
 {
 	(ok, nil) := sys->stat(path);
 	if(ok >= 0)
-		return (nil, path + ": there already");
+		return (nil, nil, path + ": there already");
 	(fd, err) := takelock(path);
 	if(err != nil)
-		return (nil, err);
-	r := ref Ring(path, nil, nil, big 0, nil, nil, nil, fd);
+		return (nil, nil, err);
+	r := ref Ring(path, nil, nil, big 0, nil, nil, nil, nil, fd);
+	texts: list of string;
 	b: array of byte;
 	(b, err) = rand(8+Secret);
 	if(err == nil){
 		r.id = hex(b[0:8]);
 		r.secret = array[Secret] of byte;
 		r.secret[0:] = b[8:];
-		err = givesecret(r.id, r.secret);
+		# two, as one that is lost must not lose the ring
+		for(i := Keyslot->Least; i > 0 && err == nil; i--){
+			s: ref Slot;
+			t: string;
+			(s, t, err) = ks->recovery(r.id, "recovery" + string i, r.secret);
+			r.slots = s :: r.slots;
+			texts = t :: texts;
+		}
 	}
+	if(err == nil)
+		err = givesecret(r.id, r.secret);
 	if(err != nil){
 		r.abandon();
-		return (nil, err);
+		return (nil, nil, err);
 	}
 	err = r.commit();
 	if(err != nil)
-		return (nil, err);
-	return (r, nil);
+		return (nil, nil, err);
+	return (r, texts, nil);
 }
 
-recovery(r: ref Ring): string
+unlock(path: string, secret: array of byte): string
 {
-	# four digits of a digest catch a slip in copying it out
-	d := array[Keyring->SHA384dlen] of byte;
-	kr->sha384(r.secret, len r.secret, d, nil);
-	t := hex(r.secret) + hex(d[0:2]);
-	s := "";
-	for(i := 0; i < len t; i += 4){
-		if(i > 0)
-			s += "-";
-		s += t[i:i+4];
-	}
-	return s;
-}
-
-recover(path, t: string): string
-{
-	s := "";
-	for(i := 0; i < len t; i++)
-		if(t[i] != '-' && t[i] != ' ' && t[i] != '\n' && t[i] != '\t' && t[i] != '\r')
-			s[len s] = t[i];
-	b := unhex(s);
-	if(len b != Secret+2)
-		return "that is not a ring's recovery key";
-	d := array[Keyring->SHA384dlen] of byte;
-	kr->sha384(b, Secret, d, nil);
-	if(d[0] != b[Secret] || d[1] != b[Secret+1])
-		return "the recovery key was not copied right";
 	(txt, err) := readfile(path);
 	if(err != nil)
 		return err;
 	r: ref Ring;
-	(r, err) = parse(path, txt, b[0:Secret]);
+	(r, err) = parse(path, txt, secret);
 	if(err != nil)
 		return err;
 	return givesecret(r.id, r.secret);

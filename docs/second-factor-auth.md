@@ -15,6 +15,11 @@ provider-agnostic design (YubiKey first, mobile biometrics second, others later)
 
 ---
 
+> **Other secrets.** The slots described here are secstore's own. Anything
+> else that a security key or a written recovery key should open uses
+> keyslot(2), which asks whatever directory serves these files. Venti's key
+> ring does (`ventikeys slot add`, ventikeys(8)).
+
 ## 1. Goal
 
 Let a user gate the InferNode **secstore unlock** (the login moment in

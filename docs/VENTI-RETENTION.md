@@ -61,8 +61,8 @@ AES key made beside it.
 
 ## What it costs
 
-- **Lose the keys and the data is lost.** `ventikeys init` prints a recovery
-  key once. The ring's file must be kept as well, and kept current.
+- **Lose the keys and the data is lost.** `ventikeys init` prints two recovery
+  keys, once. The ring's file must be kept as well, and kept current.
 - **Duplicates are stored again for each key.** A tree archived daily under
   `class daily 30 60` is stored whole once a month, not once ever.
 - 72 bytes a block, and about 34 µs to seal and as long to open 8 KB (x86-64).
@@ -71,12 +71,13 @@ AES key made beside it.
 ## Restoring on a blank machine
 
 Three things are needed: the store (or a copy of it), the archive's score,
-and the keys. The keys are the ring's file **and** its recovery key; the
-recovery key alone opens nothing. A ring gains a key each period, so a copy
+and the keys. The keys are the ring's file **and** something that opens it: a
+recovery key, or a YubiKey given a slot. A recovery key alone opens nothing. A ring gains a key each period, so a copy
 made in January does not read what was archived in March.
 
     ; ventikeys=/n/usb/ventikeys
-    ; ventikeys recover        # type the recovery key
+    ; ventikeys recover        # type a recovery key
+    ; ventikeys unlock         # or touch the YubiKey
     ; mount {vacfs -k vac:score} /n/old
 
 So the ring needs a second home: another machine or a USB stick, replaced
@@ -86,7 +87,32 @@ one current copy, not a history, or expired keys come back. **Nothing makes
 that copy yet, and nothing warns when it is old.** It is the first thing to
 settle before anything is sealed by default.
 
+## What opens the ring
+
+The ring's keys are encrypted under one random secret, and that is wrapped
+once in each *slot* (keyslot(2)): recovery keys, and security keys reached as
+files (`ventikeys slot add`). There are always at least two. A slot is added
+or taken away without touching the archives.
+
+A slot names the directory whose `derive` it asks, so whatever serves those
+files can open it: a YubiKey at `/mnt/2fa` today, a phone when one serves
+them. What the device gives is mixed with a part kept in the slot, so neither
+opens it alone. Nothing falls back from one slot to another unasked.
+
+**This is a way back in, not yet a gate.** factotum holds the secret and saves
+it, so that archives can be written with nobody there; whoever has logged in
+can therefore read every archive whose key is kept. Asking for a person's key
+to read *older* archives needs the form that writes to a public key (stage 1
+below), which is why that is next.
+
+There is no panel for it in Settings: nothing uses a ring unless it is set up
+by hand. The panel comes with sealed snapshots (stage 3).
+
 ## What it does not promise
+
+- **A slot taken away still opens older copies of the ring.** If a security
+  key or recovery key was stolen along with such a copy, archive again under a
+  new ring.
 
 - **Backups of the ring undo it.** So the ring is not under `/usr`, which
   snapd(8) archives, and must not be in a backup (Time Machine, say) kept
@@ -115,17 +141,18 @@ unless asked.
 **Next**, each a change to what a machine does by itself, so the
 maintainer's decision:
 
-1. The ring's second copy (above).
-2. snapd: `-k class`, `ventikeys` set in the login profile, and the class's
+1. Keys wrapped to an ML-KEM-1024 public key, its private half behind the
+   slots: the machine keeps the current period's key alone, and older archives
+   need a person's key (issue #1609). The same lets a machine write what it
+   cannot read back.
+2. The ring's second copy (above).
+3. snapd: `-k class`, `ventikeys` set in the login profile, and the class's
    days in Settings' Snapshots panel. Until then snapshots are not encrypted.
-3. The audit payload store (auditprov(2)), which has prompts and tool results
+4. The audit payload store (auditprov(2)), which has prompts and tool results
    in it: a class, and the ring outside `/usr/inferno/audit`.
-4. `ventikeys expire` run daily and its list shown, `-y` staying a person's.
+5. `ventikeys expire` run daily and its list shown, `-y` staying a person's.
 
 **Only if**
 
-- A machine must archive and not be able to read back (a server backing up to
-  a store it does not own): each key wrapped to an ML-KEM-1024 public key, its
-  private half elsewhere.
 - Destroyed keys must be proof against the ring's own disk: the ring's secret
   in hardware that can forget it.

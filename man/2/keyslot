@@ -1,0 +1,164 @@
+.TH KEYSLOT 2
+.SH NAME
+keyslot \- a secret wrapped once for each thing that may open it
+.SH SYNOPSIS
+.EX
+include "keyslot.m";
+ks := load Keyslot Keyslot->PATH;
+Slot: import ks;
+
+Slot: adt {
+	name:	string;
+	kind:	string;	# "device" or "recovery"
+	made:	big;
+	pin:	int;
+	dir, cred:	string;
+	salt, part, wrapped:	array of byte;
+
+	text:	fn(s: self ref Slot): string;
+	parse:	fn(line: string): ref Slot;
+};
+
+init:	fn(): string;
+device:	fn(vol, name, dir: string, secret: array of byte, pin: string,
+		ms: int): (ref Slot, string);
+recovery:	fn(vol, name: string, secret: array of byte):
+		(ref Slot, string, string);
+open:	fn(s: ref Slot, vol, pin: string, ms: int):
+		(array of byte, string);
+recover:	fn(s: ref Slot, vol, text: string): (array of byte, string);
+hkdf:	fn(salt, ikm: array of byte, info: string, n: int): array of byte;
+clear:	fn(d: array of byte);
+.EE
+.SH DESCRIPTION
+Something encrypted under one random secret can be opened by several
+things, and each added or taken away without encrypting it again, if the
+secret is kept wrapped once for each: a
+.IR slot .
+.I Keyslot
+makes and opens slots.
+It writes no file: a slot is a line of text, for whoever keeps the secret to store.
+.PP
+.B Init
+must be called first; it returns an error or nil.
+.I Vol
+names what the secret is of, and a slot opens for that name alone.
+A secret is
+.B Secretsize
+(32) bytes.
+.PP
+.B Device
+makes a slot opened by whatever serves the files
+.BR ctl ,
+.B cred
+and
+.B derive
+in
+.IR dir ,
+as a YubiKey does at
+.BR /mnt/2fa :
+.B enroll
+is written to
+.BR ctl ,
+the credential read from
+.BR cred ,
+and
+.RI ` "credential salt" '
+in hexadecimal written to
+.BR derive ,
+whose secret is read back on the same open.
+.I Pin
+is nil for a device that is only touched; otherwise it is given with each,
+and
+.B Slot.pin
+records that it is wanted.
+.B Open
+asks the device again.
+A person, or another machine, may be waited for: after
+.I ms
+milliseconds the attempt is given up.
+Both return an error with the device's own reason.
+Neither goes on to another slot: that is the caller's to choose, and a
+.B PIN
+refused should not be tried again.
+.PP
+.B Recovery
+makes a slot opened by a key made for it, and returns that key as text to
+be written down.
+.B Recover
+opens one from the text, blanks and hyphens in it as they may be.
+.PP
+.B Hkdf
+is HKDF-SHA-384 (RFC 5869) for one block, 48 bytes at most.
+.B Clear
+fills an array with zeros.
+.SS Format
+A slot is these words, separated by a blank and quoted as
+.IR sh (1)
+does:
+.IP
+.EX
+slot \fIname kind made pin dir cred salt part wrapped\fP
+.EE
+.PP
+.I Made
+is seconds since 1970;
+.I pin
+is
+.B pin
+or
+.BR nopin ;
+.I salt
+and
+.I part
+are 32 random bytes and
+.I wrapped
+48, in lower-case hexadecimal;
+.IR dir ,
+.I cred
+and
+.I salt
+are
+.B -
+for a recovery key's.
+.I X
+is what the device derives, or the recovery key's 32 bytes, and
+.IP
+.EX
+\fIk\fP = HKDF-SHA-384(salt \fIpart\fP, \fIx\fP, info "infernode slot 1")[0:44]
+\fIwrapped\fP = AES-256-GCM(key \fIk\fP[0:32], nonce \fIk\fP[32:44], \fIsecret\fP)
+.EE
+.PP
+with the tag at its end, the associated data being
+.IR vol ,
+a newline, and the line up to the blank before
+.IR wrapped .
+A recovery key's text is its bytes and the first two of their SHA-384, in
+hexadecimal, four digits at a time.
+.PP
+The device is never told
+.IR part ,
+so what it gives does not make
+.I k
+for whoever has not the slot; and the slot does not make it without the device.
+Nothing here is public-key, which is what a quantum computer would break.
+.SH SOURCE
+.B /appl/lib/keyslot.b
+.SH "SEE ALSO"
+.IR ventiring (2),
+.IR ventikeys (8)
+.br
+.B /docs/second-factor-auth.md
+.SH BUGS
+A slot's
+.I dir
+is checked only by opening it, which gives the directory the credential, the
+salt and any PIN.
+Who can write the slot, or bind over the directory, can so have the PIN.
+.PP
+Taking a slot away does not reach the copies of it made before.
+.PP
+.IR Secstore (1)'s
+own slots (the
+.B 2fa
+command) are an older form, of another format.

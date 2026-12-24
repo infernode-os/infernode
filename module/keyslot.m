@@ -1,0 +1,41 @@
+# A secret wrapped once for each thing that may open it: keyslot(2).
+Keyslot: module
+{
+	PATH:	con "/dis/lib/keyslot.dis";
+
+	Secretsize:	con 32;		# of the secret, and of a recovery key
+	Least:	con 2;		# slots a secret should have: one lost must not lose it
+
+	Slot: adt {
+		name:	string;
+		kind:	string;		# "device" or "recovery"
+		made:	big;		# seconds since 1970
+		pin:	int;		# the device is to be given a PIN
+		dir:	string;		# whose derive is asked, as /mnt/2fa (device)
+		cred:	string;		# the credential there (device)
+		salt:	array of byte;	# what derive is given
+		part:	array of byte;	# what it is not given: kept with the slot
+		wrapped:	array of byte;
+
+		# one line, with no newline, and back
+		text:	fn(s: self ref Slot): string;
+		parse:	fn(line: string): ref Slot;
+	};
+
+	init:	fn(): string;
+
+	# new slots for a volume's secret.  device enrols a credential with
+	# the device whose files are in dir; recovery makes a key to be
+	# written down, given as text.  ms is how long a device may take.
+	device:	fn(vol, name, dir: string, secret: array of byte, pin: string, ms: int): (ref Slot, string);
+	recovery:	fn(vol, name: string, secret: array of byte): (ref Slot, string, string);
+
+	# the secret, by the device (pin nil if it takes none) or by the
+	# recovery key's text; nil and why
+	open:	fn(s: ref Slot, vol, pin: string, ms: int): (array of byte, string);
+	recover:	fn(s: ref Slot, vol, text: string): (array of byte, string);
+
+	# HKDF-SHA-384 (RFC 5869), n at most 48
+	hkdf:	fn(salt, ikm: array of byte, info: string, n: int): array of byte;
+	clear:	fn(d: array of byte);
+};

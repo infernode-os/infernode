@@ -88,6 +88,50 @@ rm $d/ring.new
 {echo -n 'delkey proto=pass service=ventikeys'} > /mnt/factotum/ctl
 try lost vacget -k -a $a $s2
 try badcode ventikeys recover < $d/badrecovery
-try code ventikeys recover < $d/recovery
+sed 1q $d/recovery > $d/r1
+sed 1d $d/recovery > $d/r2
+try code ventikeys recover < $d/r1
 try found vacget -k -a $a $s2
+fn lose {echo -n 'delkey proto=pass service=ventikeys' > /mnt/factotum/ctl}
+lose
+try code2 ventikeys recover < $d/r2
+
+# its slots: a device (tests/fakekey.b), and keys taken away
+mkdir -p $d/key
+bind -c '#ssealkey' $d/key
+/dis/tests/fakekey.dis touch one $d/key
+try toofew ventikeys slot rm recovery1
+try addslot ventikeys slot add yubi $d/key
+try sameslot ventikeys slot add yubi $d/key
+lose
+echo slots `{ventikeys slot | wc -l}
+try stilllost ventikeys ls
+try unlock ventikeys unlock
+try unlocked vacget -k -a $a $s2
+try rmslot ventikeys slot rm recovery1
+lose
+try oldcode ventikeys recover < $d/r1
+try unlockname ventikeys unlock yubi
+try unlocknone ventikeys unlock recovery2
+ventikeys slot recovery safe > $d/r3
+lose
+try newcode ventikeys recover < $d/r3
+ventikeys ls | grep '^slot' > $d/slots
+
+# a slot's line changed by hand: its directory another's
+cp $d/ring $d/ring.good
+mkdir -p $d/key2
+bind -c '#ssealkey2' $d/key2
+/dis/tests/fakekey.dis touch one $d/key2
+ventikeys slot add other $d/key2
+cp $d/ring $d/ring.good
+sed '/^slot other/s;/key2 ;/key ;' $d/ring.good > $d/ring
+lose
+try editslot ventikeys unlock other
+cp $d/ring.good $d/ring
+mkdir -p $d/key3
+bind -c '#ssealkey3' $d/key3
+/dis/tests/fakekey.dis hang one $d/key3
+ventikeys unlock other >[2] /dev/null
+try nobody ventikeys slot add -t 1 slow $d/key3
 echo done

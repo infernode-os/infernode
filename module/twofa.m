@@ -34,4 +34,10 @@ Twofa: module
 	# Deterministic: same key + credential + salt -> same secret. cred is the
 	# hex credential id from enroll(). Returns (secret-bytes, nil) or (nil, error).
 	derive:	fn(cred: string, salt: array of byte, pin: string): (array of byte, string);
+
+	# The same, of whatever serves these files in dir (another machine's,
+	# say), forgotten there afterwards (its ctl's clear).  At Dev, #h is
+	# bound if nothing is there.
+	enrollin:	fn(dir, pin: string): (string, string);
+	derivein:	fn(dir, cred: string, salt: array of byte, pin: string): (array of byte, string);
 };

@@ -4,6 +4,7 @@ ventiring \- keys of sealed venti archives
 .SH SYNOPSIS
 .EX
 include "venti.m";
+include "keyslot.m";
 include "ventiring.m";
 vr := load Ventiring Ventiring->PATH;
 
@@ -48,5 +49,6 @@ changes a ring with.
 .SH SOURCE
 .B /appl/lib/ventiring.b
 .SH "SEE ALSO"
+.IR keyslot (2),
 .IR venti (2),
 .IR ventikeys (8)

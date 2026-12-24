@@ -20,6 +20,7 @@ include "tables.m";
 include "venti.m";
 	venti: Venti;
 	Root, Entry, Score, Session: import venti;
+include "keyslot.m";
 include "ventiring.m";
 	vr: Ventiring;
 include "vac.m";

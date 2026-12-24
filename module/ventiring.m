@@ -1,6 +1,7 @@
 # The keys sealed venti archives are under (venti(2), ventikeys(8)): a
-# file of them, each wrapped under one secret factotum holds.  Include
-# venti.m first.
+# file of them, each wrapped under one secret, which factotum holds and
+# keyslot(2)'s slots in the file give back.  Include venti.m and keyslot.m
+# first.
 Ventiring: module
 {
 	PATH:	con "/dis/lib/ventiring.dis";
@@ -37,6 +38,7 @@ Ventiring: module
 		id:	string;
 		secret:	array of byte;
 		saved:	big;
+		slots:	list of ref Keyslot->Slot;
 		classes:	list of ref Class;
 		keys:	list of ref Key;	# oldest first
 		holds:	list of ref Hold;
@@ -55,12 +57,14 @@ Ventiring: module
 	init:	fn(): string;
 	# the ring's file: $ventikeys, nil if it is not set
 	defpath:	fn(): string;
-	# a new ring, its secret given to factotum
-	create:	fn(path: string): (ref Ring, string);
-	# recovery text, and back: the secret of a ring, checked and given
-	# to factotum
-	recovery:	fn(r: ref Ring): string;
-	recover:	fn(path, text: string): string;
+	# a new ring, its secret given to factotum; and the text of its two
+	# recovery keys
+	create:	fn(path: string): (ref Ring, list of string, string);
+	# a ring's id and slots, without its secret: what they say is
+	# checked only once one of them has opened it
+	slots:	fn(path: string): (string, list of ref Keyslot->Slot, string);
+	# a slot's secret, checked to be the ring's and given to factotum
+	unlock:	fn(path: string, secret: array of byte): string;
 	# to read; and to change, held until commit or abandon
 	open:	fn(path: string): (ref Ring, string);
 	change:	fn(path: string): (ref Ring, string);

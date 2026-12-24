@@ -59,20 +59,36 @@ one() {
 	want "one change at a time" '^locked refused .*ring.new'
 	want "no secret, no reading" '^lost refused .*recover'
 	want "a recovery key that is none" '^badcode refused'
-	want "the recovery key" '^code ok'
+	want "a recovery key" '^code ok'
 	want "gives it back" '^found ok'
+	want "and so does the other" '^code2 ok'
+	want "a ring keeps two slots" '^toofew refused .*keeps 2 slots'
+	want "a slot for a security key" '^addslot ok'
+	want "its name taken" '^sameslot refused .*already'
+	want "the slots are listed with no secret" '^slots 3$'
+	want "and nothing else is" '^stilllost refused .*unlock'
+	want "the security key opens the ring" '^unlock ok'
+	want "and the archive is read" '^unlocked ok'
+	want "a slot is taken away" '^rmslot ok'
+	want "and its recovery key opens nothing" '^oldcode refused .*recovery key'
+	want "a slot opened by its name" '^unlockname ok'
+	want "one that is no device's" '^unlocknone refused .*no slot recovery2 for a device'
+	want "a new recovery key" '^newcode ok'
+	want "a slot changed by hand" '^editslot refused'
+	want "nobody at the device" '^nobody refused .*no answer in 1 seconds'
+	[ "$(cut -d' ' -f2,3 "$D/slots" | tr '\n' ,)" = "recovery2 recovery,yubi device,safe recovery," ] && echo "PASS: -c$c: ls lists them in order" || { echo "FAIL: -c$c: slots"; cat "$D/slots"; r=1; }
 	want "ran to its end" '^done$'
 	if grep -aq 'a sentence nobody\|unlikelyfilename' "$D/data"; then echo "FAIL: -c$c: plaintext in the store"; r=1
 	else echo "PASS: -c$c: no name or contents in the store"; fi
 	grep -aq public "$D/data" && echo "PASS: -c$c: (and an archive not sealed is there to be seen)" || { echo "FAIL: -c$c: control"; r=1; }
-	python3 - "$D" <<'PY' && echo "PASS: -c$c: the secret is not in the ring's file, nor a destroyed key" || { echo "FAIL: -c$c: ring's file"; r=1; }
+	python3 - "$D" <<'PY' && echo "PASS: -c$c: no recovery key is in the ring's file, nor a destroyed key" || { echo "FAIL: -c$c: ring's file"; r=1; }
 import sys
 d=sys.argv[1]
-sec=open(d+'/recovery').read().replace('-','').strip()[:64]
+secs=[l.replace('-','')[:64] for l in open(d+'/recovery').read().split()]
 now=open(d+'/ring').read(); was=open(d+'/ring.before').read()
 gone=[l.split() for l in now.splitlines() if l.startswith('key') and l.endswith(' -')]
 old=[l.split()[-1] for l in was.splitlines() if l.startswith('key '+gone[0][1])]
-sys.exit(not(len(sec)==64 and sec not in now and len(gone)==1 and len(old[0])==120 and old[0] not in now))
+sys.exit(not(len(secs)==2 and all(len(x)==64 and x not in now+was for x in secs) and len(gone)==1 and len(old[0])==120 and old[0] not in now))
 PY
 	if [ $r = 0 ]; then rm -rf "$D"; else echo "--- $D/log"; cat "$D/log"; fi
 	return $r
@@ -90,6 +106,9 @@ if python3 -c 'import cryptography' 2>/dev/null; then
 	for v in $(python3 "$ROOT/tests/host/venti_seal/model.py"); do
 		grep -q "\"$v\"" "$ROOT/tests/venti_seal_test.b" || { echo "FAIL: a known answer is not Python's: $v"; rc=1; }
 	done
+	python3 "$ROOT/tests/host/keyslot/model.py" | while read -r v; do
+		grep -qF "\"$v\"" "$ROOT/tests/keyslot_test.b" || echo "$v"
+	done | grep -q . && { echo "FAIL: a slot's known answer is not Python's"; rc=1; }
 	[ $rc = 0 ] && echo "PASS: the known answers are Python's"
 fi
 exit $rc

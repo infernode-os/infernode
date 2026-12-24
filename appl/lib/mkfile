@@ -176,6 +176,7 @@ TARG=\
 	vac.dis\
 	venti.dis\
 	ventiring.dis\
+	keyslot.dis\
 	wait.dis\
 	wallet.dis\
 	watchvars.dis\
@@ -356,6 +357,7 @@ SYSMODULES=\
 	url.m\
 	vac.m\
 	venti.m\
+	keyslot.m\
 	ventiring.m\
 	wait.m\
 	wallet.m\

@@ -64,6 +64,59 @@ ventikeys \- how long sealed venti archives can be read
 .I ring
 ]
 .B recover
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B unlock
+[
+.B -t
+.I seconds
+] [
+.I slot
+]
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B slot
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B slot add
+[
+.B -p
+] [
+.B -t
+.I seconds
+]
+.I name
+[
+.I dir
+]
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B slot recovery
+.I name
+.br
+.B ventikeys
+[
+.B -f
+.I ring
+]
+.B slot rm
+.I name
 .SH DESCRIPTION
 A venti store never removes a block.
 What
@@ -89,7 +142,8 @@ Make a ring.
 The keys in it are encrypted under a secret given to
 .IR factotum (4)
 .RB ( "proto=pass service=ventikeys" ).
-The secret is printed once as a recovery key, to be written down.
+Two recovery keys are printed, once, to be written down and kept in two places.
+Either gives the secret back; neither is the secret.
 .TP
 .BI class " name perioddays keepdays"
 Make a class, or change its rule for keys not yet made.
@@ -105,7 +159,7 @@ and at most
 more.
 .TP
 .B ls
-List the classes, the keys (each
+List the slots, the classes, the keys (each
 .BR live ,
 .BR held ,
 .B expired
@@ -136,7 +190,42 @@ Destroy keys before their time.
 One that is held is refused.
 .TP
 .B recover
-Give a ring's secret back to factotum, from the recovery key on standard input.
+Give a ring's secret back to factotum, from a recovery key on standard input.
+.TP
+.B unlock
+The same, by a security key: that of the
+.I slot
+named, or of each slot in turn until one opens.
+It waits for the key to be touched, 60 seconds or as
+.B -t
+says, and asks for its PIN if the slot was made with one.
+A PIN refused is not tried on another slot.
+.TP
+.B slot
+List what opens the ring, its
+.I slots
+(see
+.IR keyslot (2)).
+This needs no secret; what it says is checked only when a slot is opened.
+.TP
+.B slot add
+Add a slot for a security key, whose files are in
+.I dir
+.RB ( /mnt/2fa ,
+where a YubiKey's are bound if nothing is there).
+It is touched twice: to enrol, and to try it.
+With
+.BR -p ,
+its PIN is asked for, now and at each
+.BR unlock .
+The directory is given the PIN, so it must be trusted with it.
+.TP
+.B slot recovery
+Add a recovery key, printed once.
+.TP
+.B slot rm
+Take a slot away.
+A ring keeps at least two, so that losing one does not lose it.
 .PP
 Each change, and each key destroyed, is recorded in the audit log
 (see
@@ -161,6 +250,14 @@ mount {vacfs -k vac:\fIscore\fP} /n/old
 ventikeys hold 'Smith v. Jones' daily
 .EE
 .PP
+A YubiKey, and a recovery key that has been lost replaced:
+.IP
+.EX
+ventikeys slot add yubikey
+ventikeys slot recovery safe
+ventikeys slot rm recovery2
+.EE
+.PP
 What has expired, then the same destroyed:
 .IP
 .EX
@@ -181,6 +278,7 @@ the ring while it is being changed
 .B /appl/lib/ventiring.b
 .SH "SEE ALSO"
 .IR vacget (1),
+.IR keyslot (2),
 .IR venti (2),
 .IR auditfs (4),
 .IR factotum (4),
@@ -198,7 +296,13 @@ if that is archived, and out of any backup kept longer than the shortest class.
 The old ring's blocks are not overwritten on the disk.
 Whoever has both them and the ring's secret can recover a destroyed key.
 .PP
-Lose the ring, or its secret and the recovery key, and everything sealed is lost.
+Factotum saves the ring's secret with its other keys, so whoever has logged in reads every archive whose key is kept, with no security key.
+The slots are for when factotum has not got it.
+.PP
+A slot taken away still opens an older copy of the ring.
+If a security key or a recovery key was stolen with such a copy, archive again under a new ring.
+.PP
+Lose the ring, or its secret and every slot, and everything sealed is lost.
 A copy of the ring is wanted elsewhere, made again after each new key, and the copy before it removed; nothing does this.
 .PP
 A hold is on keys, so it keeps everything in the class's period, not one person's files.

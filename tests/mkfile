@@ -428,6 +428,7 @@ TARG=\
 	tls_server_test.dis\
 	hotpatch_test.dis\
 	venti_seal_test.dis\
+	keyslot_test.dis\
 	vac_hostile_test.dis\
 	venti_verify_test.dis\
 	distmod.dis\
@@ -546,6 +547,7 @@ TARG=\
 	parseprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
+	fakekey.dis\
 	tlsverify.dis\
 	x509_chain.dis\
 	tlspinclient.dis\
@@ -711,6 +713,7 @@ SYSMODULES=\
 	twofaslot.m\
 	url.m\
 	venti.m\
+	keyslot.m\
 	ventiring.m\
 	web/originfs.m\
 	wirefmt.m\

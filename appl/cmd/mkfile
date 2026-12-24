@@ -328,6 +328,7 @@ SYSMODULES=\
 	vac.m\
 	web.m\
 	venti.m\
+	keyslot.m\
 	ventiring.m\
 	wmclient.m\
 	wmlib.m\

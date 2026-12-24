@@ -109,7 +109,12 @@ available(): int
 
 enroll(pin: string): (string, string)
 {
-	fd := sys->open(Dev + "/ctl", Sys->OWRITE);
+	return enrollat(Dev, pin);
+}
+
+enrollat(dir, pin: string): (string, string)
+{
+	fd := sys->open(dir + "/ctl", Sys->OWRITE);
 	if(fd == nil)
 		return (nil, sys->sprint("open ctl: %r"));
 	cmd := "enroll";
@@ -119,7 +124,7 @@ enroll(pin: string): (string, string)
 	if(sys->write(fd, b, len b) < 0)		# blocks on touch (+PIN if UV)
 		return (nil, sys->sprint("enroll: %r"));
 	fd = nil;
-	(cred, err) := readfile(Dev + "/cred");
+	(cred, err) := readfile(dir + "/cred");
 	if(err != nil)
 		return (nil, err);
 	cred = strip(cred);
@@ -130,11 +135,18 @@ enroll(pin: string): (string, string)
 
 derive(cred: string, salt: array of byte, pin: string): (array of byte, string)
 {
+	return deriveat(Dev, cred, salt, pin);
+}
+
+# Asked and answered on one open, so that a server of these files can keep
+# each asker's answer its own.
+deriveat(dir, cred: string, salt: array of byte, pin: string): (array of byte, string)
+{
 	if(len salt != 32)
 		return (nil, "salt must be 32 bytes");
 	if(cred == nil || cred == "")
 		return (nil, "no credential id");
-	fd := sys->open(Dev + "/derive", Sys->OWRITE);
+	fd := sys->open(dir + "/derive", Sys->ORDWR);
 	if(fd == nil)
 		return (nil, sys->sprint("open derive: %r"));
 	cmd := cred + " " + tohex(salt);
@@ -143,12 +155,46 @@ derive(cred: string, salt: array of byte, pin: string): (array of byte, string)
 	b := array of byte cmd;
 	if(sys->write(fd, b, len b) < 0)		# blocks on touch (+PIN if UV)
 		return (nil, sys->sprint("derive: %r"));
-	fd = nil;
-	(sec, err) := readfile(Dev + "/derive");
-	if(err != nil)
-		return (nil, err);
-	raw := fromhex(strip(sec));
+	buf := array[1024] of byte;
+	n := sys->pread(fd, buf, len buf, big 0);
+	if(n < 0)
+		return (nil, sys->sprint("read derive: %r"));
+	raw := fromhex(strip(string buf[0:n]));
+	for(i := 0; i < n; i++)
+		buf[i] = byte 0;
 	if(raw == nil)
 		return (nil, "derive returned malformed secret");
 	return (raw, nil);
+}
+
+ready(dir: string)
+{
+	if(dir != Dev)
+		return;
+	(ok, nil) := sys->stat(dir + "/derive");
+	if(ok < 0)
+		mount();
+}
+
+forget(dir: string)
+{
+	fd := sys->open(dir + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "clear");
+}
+
+enrollin(dir, pin: string): (string, string)
+{
+	ready(dir);
+	(cred, err) := enrollat(dir, pin);
+	forget(dir);
+	return (cred, err);
+}
+
+derivein(dir, cred: string, salt: array of byte, pin: string): (array of byte, string)
+{
+	ready(dir);
+	(r, err) := deriveat(dir, cred, salt, pin);
+	forget(dir);
+	return (r, err);
 }

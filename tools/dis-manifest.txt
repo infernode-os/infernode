@@ -520,6 +520,7 @@ dis/lib/url.dis
 dis/lib/vac.dis
 dis/lib/venti.dis
 dis/lib/ventiring.dis
+dis/lib/keyslot.dis
 dis/lib/viewport.dis
 dis/lib/visnet.dis
 dis/lib/visrec.dis
@@ -862,6 +863,7 @@ dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
 dis/tests/hotpatch_test.dis
 dis/tests/venti_seal_test.dis
+dis/tests/keyslot_test.dis
 dis/tests/vac_hostile_test.dis
 dis/tests/venti_verify_test.dis
 dis/tests/distmod.dis
@@ -1092,6 +1094,7 @@ dis/tests/tls_protocol_test.dis
 dis/tests/legacyrun.dis
 dis/tests/tlsclient.dis
 dis/tests/fakebio.dis
+dis/tests/fakekey.dis
 dis/tests/tlspinclient.dis
 dis/tests/tool_schema_test.dis
 dis/tests/tooldoc_test.dis

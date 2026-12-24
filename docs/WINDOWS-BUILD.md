@@ -83,6 +83,28 @@ You can also point to a custom SDL3 location:
 powershell -ExecutionPolicy Bypass -File build-windows-sdl3.ps1 -SDL3Dir "C:\path\to\SDL3"
 ```
 
+## Speech (optional)
+
+The emulator's own speech engine (`#W`, speech(3)) is the one every
+platform has: flite speaks, whisper.cpp listens. Build the two once, from
+the same x64 Native Tools prompt, before the emulator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build-speech-windows.ps1
+```
+
+It needs `git` and the CMake that comes with the C++ workload, fetches the
+two sources at pinned commits, and installs to
+`%USERPROFILE%\sdks\speech-windows-amd64` (`SPEECH_PREFIX` names another
+place to the emulator's build scripts). Both build scripts link them where
+they are found and put `infernode-whisper.dll` beside `o.emu.exe`: ship it
+with the emulator. Without it the emulator runs and speaks, and says why it
+cannot listen. Listening needs a processor with AVX2.
+
+No model is shipped: fetch one in Settings, Speech, or with
+`speechmodel ggml-base.en.bin`. `tests\host\nt_speech_test.ps1` checks the
+result.
+
 ## Running
 
 All commands are run from the project root directory.

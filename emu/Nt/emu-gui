@@ -18,7 +18,8 @@ dev
 	draw
 
 	ip	ipif ipaux
-	audio	audio audiomix
+	audio	audio-sdl3 audiomix
+	speech
 	pointer
 	snarf
 	wmsz

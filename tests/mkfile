@@ -754,6 +754,7 @@ SYSMODULES=\
 	rfc822.m\
 	man.m\
 	vac.m\
+	wmsrv.m\
 
 DISBIN=$ROOT/dis/tests
 

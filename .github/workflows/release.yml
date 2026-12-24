@@ -1835,9 +1835,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$Stage\Nt\amd64\bin" | Out-Null
           Copy-Item "Nt\amd64\bin\limbo.exe" "$Stage\Nt\amd64\bin\"
           Copy-Item "Nt\amd64\bin\mk.exe"    "$Stage\Nt\amd64\bin\"
-          foreach ($d in @("dis", "acme", "xenith", "lib", "fonts", "module", "services", "locale", "usr", "mnt")) {
-            if (Test-Path $d) { Copy-Item -Recurse $d "$Stage\$d" }
+          # n: the profile mounts C:\ at /n/local. Without it a fresh package's
+          # first start had none of the user's files, and made their home
+          # inside the package (tests/host/release_dirs_test.sh).
+          foreach ($d in @("dis", "acme", "xenith", "lib", "fonts", "man", "doc", "icons", "module", "services", "locale", "usr", "mnt", "n", "appl")) {
+            if (-not (Test-Path $d)) { throw "no $d in the tree to package" }
+            Copy-Item -Recurse $d "$Stage\$d"
           }
+          # appl: the source, and the .sbl files beside it that the debugger and
+          # profiler read (/dis/x.dis -> /appl/x.sbl); not its .dis, which dis/ has
+          Get-ChildItem "$Stage\appl" -Recurse -Filter *.dis | Remove-Item -Force
           # The tree's usr/inferno/keyring/default is a test key: every file
           # under a keyring\ goes, and the package is refused if a private
           # key is left anywhere in it (tools/release-scrub.sh, in PowerShell).

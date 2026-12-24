@@ -407,6 +407,10 @@ All notable changes to InferNode are documented in this file.
   user's word. Tap-to-talk tells the talker from another voice by
   loudness alone, which holds to a second voice about 16 dB under;
   hold-to-talk is the way in a loud room.
+  The engine is not in this release's desktop downloads. On Linux and
+  macOS, build the emulator with flite and whisper.cpp installed, or use
+  the host's own programs (QUICKSTART.md, "Speech"). The Windows
+  downloads have no sound and no voice: neither `#A` nor `#W` is in them.
 - **TLS's signature schemes and cipher suites are modules** (#1394),
   as its key-exchange groups are (#1382): each is loaded from
   `/dis/lib/crypt/sig`, `/dis/lib/crypt/suite` or
@@ -619,6 +623,15 @@ All notable changes to InferNode are documented in this file.
   wrote** (#1459), which no longer compile and which mk never made
   again; and `mk nuke` no longer fails where a Dis directory is missing
   (#1463).
+- **The Windows downloads work on their first launch** (#1615). The
+  packages left out the `n` directory, so the first time a new copy was
+  started `C:\` was not at `/n/local`: Xenith opened none of the files it
+  was given, and the user's home was made inside the package's folder.
+  Later launches worked. 0.12.1's packages have this. They now carry `n`,
+  and `man`, `doc`, `icons` and `appl` as the other platforms' do.
+- **regstyxlisten's command ends when its listener does** (#1616). The
+  command held the listener's end of its own pipe, so it never saw the
+  end of its input and stayed for good.
 
 ## [0.12.1] - 2026-11-24
 

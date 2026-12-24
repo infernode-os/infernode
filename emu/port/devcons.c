@@ -898,7 +898,20 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			error(Ebadarg);
 		/* renameuser(eve, buf); */
 		/* renameproguser(eve, buf); */
-		kstrdup(&eve, buf);
+		/*
+		 * The name before is not freed: eve is read with no lock (iseve,
+		 * devprog's owner of a Prog's files, every device that asks) by
+		 * processes that do not hold what this one does, and kstrdup
+		 * freed it under them.  Only the host owner writes here, and a
+		 * name is a few bytes.
+		 */
+		{
+			char *t;
+
+			t = smalloc(n+1);
+			memmove(t, buf, n+1);
+			eve = t;
+		}
 		setuser(up->env, buf);
 		break;
 

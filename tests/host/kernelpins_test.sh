@@ -192,4 +192,13 @@ if ! echo "$at" | grep -q 'swcurson\|swcursoff' &&
 then ok "the software cursor is moved and reshaped under the draw device's lock (os/fb/screen.c)"
 else no "the software cursor is painted while devdraw may be drawing: a dragged window keeps a copy of it"; fi
 
+# The host owner's name is read with no lock by whoever asks who eve is
+# (iseve, devprog's owner of a Prog's files).  A write of #c/hostowner
+# replaced it with kstrdup, which frees the name before under them.  It
+# is replaced and the old one kept.
+if ! sed -n '/case Qhostowner:/,/break;/p' emu/port/devcons.c os/port/devcons.c | grep -q 'kstrdup(&eve' &&
+   [ "$(sed -n '/case Qhostowner:/,/break;/p' emu/port/devcons.c os/port/devcons.c | grep -c 'eve = t;')" = 2 ]
+then ok "a write of hostowner does not free the name its readers hold (both kernels' devcons.c)"
+else no "hostowner's write frees eve under iseve and devprog"; fi
+
 exit $fail

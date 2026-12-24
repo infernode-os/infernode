@@ -536,7 +536,9 @@ ipifcadd(Ipifc *ifc, char **argv, int argc, int tentative, Iplifc *lifcp)
 
 	for(l = &ifc->lifc; *l; l = &(*l)->next)
 		;
+	wlock(&routelock);	/* see findipifc */
 	*l = lifc;
+	wunlock(&routelock);
 
 	/* check for point-to-point interface */
 	if(ipcmp(ip, v6loopback))  /* skip v6 loopback, it's a special address */
@@ -636,7 +638,9 @@ ipifcremlifc(Ipifc *ifc, Iplifc *lifc)
 		;
 	if(*l == nil)
 		return "address not on this interface";
+	wlock(&routelock);	/* see findipifc */
 	*l = lifc->next;
+	wunlock(&routelock);
 
 	/* disassociate any addresses */
 	while(lifc->link)
@@ -1250,8 +1254,21 @@ ipforme(Fs *f, uchar *addr)
 }
 
 /*
- *  find the ifc on same net as the remote system.
- *  returns the read-locked ifc, otherwise nil.
+ *  find the ifc on same net as the remote system, otherwise nil.
+ *  called with routelock held.
+ *
+ *  The interfaces' addresses are read under routelock, which whoever
+ *  changes them holds as well as the interface's own lock.  They were
+ *  read under that lock alone, waited for here with routelock held,
+ *  while an address being removed (dhcp's 0.0.0.0) holds it and waits
+ *  for routelock to take its route out: each waited for the other, and
+ *  no packet was routed on that machine again.  And a caller that has
+ *  a packet in hand holds the interface it came by already, so a wait
+ *  here behind a writer was a wait for itself.
+ *
+ *  The ifc is not locked: a caller that looks at its medium takes its
+ *  lock, and does not wait for it.  Its ifcid, read before routelock
+ *  is let go, is counted on after any change made since.
  */
 Ipifc*
 findipifc(Fs *f, uchar *remote, int type)
@@ -1259,12 +1276,10 @@ findipifc(Fs *f, uchar *remote, int type)
 	Ipifc *ifc, *x;
 	Iplifc *lifc;
 	Conv **cp, **e;
-	uchar xifcid;
 	uchar gnet[IPaddrlen];
 	uchar xmask[IPaddrlen];
 
 	x = nil;
-	xifcid = 0;
 	memset(xmask, 0, IPaddrlen);
 
 	/* find most specific match */
@@ -1272,27 +1287,19 @@ findipifc(Fs *f, uchar *remote, int type)
 	for(cp = f->ipifc->conv; cp < e; cp++){
 		if(*cp == 0)
 			continue;
-
 		ifc = (Ipifc*)(*cp)->ptcl;
-		rlock(&ifc->rwl);
-
 		for(lifc = ifc->lifc; lifc; lifc = lifc->next){
 			maskip(remote, lifc->mask, gnet);
 			if(ipcmp(gnet, lifc->net) == 0){
 				if(x == nil || ipcmp(lifc->mask, xmask) > 0){
 					x = ifc;
-					xifcid = ifc->ifcid;
 					ipmove(xmask, lifc->mask);
 				}
 			}
 		}
-		runlock(&ifc->rwl);
 	}
-	if(x != nil && canrlock(&x->rwl)){
-		if(x->ifcid == xifcid)
-			return x;
-		runlock(&x->rwl);
-	}
+	if(x != nil)
+		return x;
 
 	/* for now for broadcast and multicast, just use first interface */
 	if(type & (Rbcast|Rmulti)){
@@ -1300,10 +1307,8 @@ findipifc(Fs *f, uchar *remote, int type)
 			if(*cp == 0)
 				continue;
 			ifc = (Ipifc*)(*cp)->ptcl;
-			rlock(&ifc->rwl);
 			if(ifc->lifc != nil)
 				return ifc;
-			runlock(&ifc->rwl);
 		}
 	}
 		

@@ -1,0 +1,63 @@
+#!/dis/sh
+#
+# distboot: the system tree from the machine's own copy of the current
+# release (dist(8), docs/UPDATES.md).  Run by the login profile, and by a
+# board's osinit:
+#
+#	run /lib/sh/distboot start	# before anything is bound on /dis
+#	run /lib/sh/distboot done	# at the end: the boot completed
+#	run /lib/sh/distboot watch	# after it: releases as they are published
+#	run /lib/sh/distboot install tree release [time [list]]	# a release, from its tree
+#	run /lib/sh/distboot status
+#
+# The work is /lib/sh/dist's, in a shell of its own: this file is run in the
+# user's, and leaves nothing in it but the bind and _dist, whether this
+# emulator has the copies: with several, one boots and updates them, and
+# the others run from the copy it runs.
+#
+# It does nothing unless the machine has asked for it: the file on in the
+# state directory ($distdir, default /usr/inferno/dist).
+#
+# start puts the copy at /mnt/dist, served by post -r (post(1)), which refuses
+# every change (a release changes by dist(8) alone), and that over /dis.  It comes
+# before anything is bound on /dis (legacy(2), Acme's commands), which it
+# would uncover: where /mnt/dist is there already, a login shell of a machine
+# that is up, it changes nothing.  Where it cannot be, it says so, the
+# application's own tree runs, and no copy is marked as booted.
+#
+load std
+if {~ $#distdir 0} {distdir=/usr/inferno/dist}
+if {ftest -f $distdir/on} {
+	if {~ $1 start} {
+		if {! ftest -f /mnt/dist/sh.dis} {
+			sh /lib/sh/dist $distdir lock
+			_dist=$status
+			# one that waits runs what the other does, unless its own tree is newer
+			if {if {~ $_dist busy} {! sh /lib/sh/dist $distdir older} {sh /lib/sh/dist $distdir start}} {
+				_dt=`{cat $distdir/run >[2] /dev/null}
+				if {! ~ $_dt a b} {status ''} {
+					_dp='#sdist'^${pid}
+					post -r dist^${pid} $distdir/$_dt/dis &
+					for _i in 1 2 3 4 5 6 7 8 9 10 {if {! ftest -e $_dp/fs} {sleep 1}}
+					if {! mount -A $_dp/fs /mnt/dist || ! bind /mnt/dist /dis} {
+						echo dist: copy $_dt cannot be put over /dis: the tree of this application runs >[1=2]
+						if {! ~ $_dist busy} {echo none > $distdir/run}
+					} {status ''}
+				}
+			}
+			# started, for those that wait to see what this runs (dist's await)
+			if {~ $_dist ''} {rm -f $distdir/starting}
+		}
+	} {~ $1 watch} {
+		if {ftest -f $distdir/from} {
+			_t=$2	# a {} in the background has arguments of its own
+			{
+				# this shell is not the one that booted, or found no loopback then
+				if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
+				sh /lib/sh/distwatch $distdir $_t
+			} >[2] /dev/cons &
+		}
+	} {! ~ $1 done || ! ~ $_dist busy} {
+		sh /lib/sh/dist $distdir $*
+	}
+}

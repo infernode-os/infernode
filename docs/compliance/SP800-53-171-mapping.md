@@ -133,7 +133,7 @@ integrity"). Tracked under INFR-340.
 
 ### 5.AU — Audit & Accountability (now built)
 The single, tamper-evident, hash-chained audit service is **built** (`auditfs` at
-`/mnt/audit`): a SHA-256 hash chain with namespace access control, signed checkpoints,
+`/mnt/audit`): a SHA-384 hash chain with namespace access control, signed checkpoints,
 an offline verifier, and emitters on the auth/identity/credential path. This lands the
 high-leverage integrity controls — **AU-3/8/9/9(3)/10 Met**, AU-2/12 substantially met —
 which underwrite AU-9 integrity-of-audit, SOC 2, and PCI-10 simultaneously. Evidence:

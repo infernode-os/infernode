@@ -875,7 +875,7 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	const Mont *Q;
 	Noncestate ns;
 	uchar k[48], xb[48], hb[48];
-	felem e, d, r, s, km, t;
+	felem e, d, r, s, km, t, du, u;
 	Pt R;
 	int i, rv;
 
@@ -893,7 +893,6 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	ftobytes(xb, d, Q->n);
 	ftobytes(hb, e, Q->n);
 	noncestart(&ns, noncehlen(8*C->nbytes), xb, C->nbytes, hb, C->nbytes, (uchar*)rnd, nrnd);
-	mto(Q, d, d);
 	mto(Q, e, e);
 	rv = -1;
 	for(i = 0; i < 100; i++){
@@ -914,11 +913,21 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 			continue;
 		ftobytes(sig, r, Q->n);
 
-		/* s = k^-1 (e + r d) mod n */
+		/*
+		 * s = k^-1 (e + r d) mod n, r d as r (d-u) + r u, where u is
+		 * k^-1's limbs: a key with limbs of 0, as it is or in the
+		 * Montgomery domain (1/2 is), is multiplied faster on a
+		 * Cortex-A53, and d-u and u are like any other number
+		 */
 		mto(Q, km, km);
 		minv(Q, km, km);
 		mto(Q, t, r);
-		mmul(Q, t, t, d);
+		msub(Q, du, d, km);
+		mto(Q, du, du);
+		mmul(Q, du, du, t);
+		mto(Q, u, km);
+		mmul(Q, u, u, t);
+		madd(Q, t, du, u);
 		madd(Q, t, t, e);
 		mmul(Q, s, km, t);
 		mfrom(Q, s, s);
@@ -934,6 +943,8 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	secureZero(hb, sizeof hb);
 	secureZero(km, sizeof km);
 	secureZero(d, sizeof d);
+	secureZero(du, sizeof du);
+	secureZero(u, sizeof u);
 	secureZero(t, sizeof t);
 	secureZero(&R, sizeof R);
 	return rv;

@@ -950,7 +950,7 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
 	const Mont *Q;
 	uchar k[32], h1[32];
-	felem e, d, r, s, km, t, x, y;
+	felem e, d, r, s, km, t, du, u, x, y;
 	limb high, recid;
 	Pt g, R;
 	int rv;
@@ -974,16 +974,23 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 	if(fiszero(r))
 		goto out;
 
-	/* s = k^-1 (e + r d) mod n */
-	bytestof(d, priv);
-	mto(Q, d, d);
-	mto(Q, t, r);
-	mmul(Q, t, t, d);
-	mto(Q, e, e);
-	madd(Q, t, t, e);
+	/*
+	 * s = k^-1 (e + r d) mod n, r d as r (d-u) + r u, where u is k^-1's
+	 * limbs: ecc.c's ecdsasignrnd says why
+	 */
 	bytestof(km, k);
 	mto(Q, km, km);
 	ninv(km, km);
+	bytestof(d, priv);
+	mto(Q, t, r);
+	msub(Q, du, d, km);
+	mto(Q, du, du);
+	mmul(Q, du, du, t);
+	mto(Q, u, km);
+	mmul(Q, u, u, t);
+	madd(Q, t, du, u);
+	mto(Q, e, e);
+	madd(Q, t, t, e);
 	mmul(Q, s, km, t);
 	mfrom(Q, s, s);
 	if(fiszero(s))
@@ -1002,6 +1009,8 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 out:
 	secureZero(k, sizeof k);
 	secureZero(d, sizeof d);
+	secureZero(du, sizeof du);
+	secureZero(u, sizeof u);
 	secureZero(km, sizeof km);
 	secureZero(t, sizeof t);
 	secureZero(&R, sizeof R);

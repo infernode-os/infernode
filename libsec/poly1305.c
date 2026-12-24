@@ -76,12 +76,22 @@ poly1305_block(Poly1305state *s, const uchar *m, int final)
 	s->h[0] = h0; s->h[1] = h1; s->h[2] = h2; s->h[3] = h3; s->h[4] = h4;
 }
 
+/*
+ * A block's products are made from the key and the accumulator.  The
+ * block function is called through a volatile pointer, so that it has a
+ * frame of its own, and a call that ran it clears where it ran
+ * (secureStackClear, securezero.c; tests/host/ct_leak_test.sh).
+ */
+enum { Polystack = 512 };
+static void (*volatile block_fn)(Poly1305state*, const uchar*, int) = poly1305_block;
+
 void
 poly1305_update(Poly1305state *s, uchar *msg, int len)
 {
 	DITON;
-	int want;
+	int want, ran;
 
+	ran = 0;
 	/* handle buffered data */
 	if(s->mlen > 0){
 		want = 16 - s->mlen;
@@ -91,7 +101,8 @@ poly1305_update(Poly1305state *s, uchar *msg, int len)
 			return;
 		}
 		memmove(s->mbuf + s->mlen, msg, want);
-		poly1305_block(s, s->mbuf, 0);
+		block_fn(s, s->mbuf, 0);
+		ran = 1;
 		msg += want;
 		len -= want;
 		s->mlen = 0;
@@ -99,7 +110,8 @@ poly1305_update(Poly1305state *s, uchar *msg, int len)
 
 	/* process full blocks */
 	while(len >= 16){
-		poly1305_block(s, msg, 0);
+		block_fn(s, msg, 0);
+		ran = 1;
 		msg += 16;
 		len -= 16;
 	}
@@ -109,12 +121,13 @@ poly1305_update(Poly1305state *s, uchar *msg, int len)
 		memmove(s->mbuf, msg, len);
 		s->mlen = len;
 	}
+	if(ran)
+		secureStackClear(Polystack);
 }
 
-void
-poly1305_finish(uchar tag[16], Poly1305state *s)
+static void
+finish_work(uchar tag[16], Poly1305state *s)
 {
-	DITON;
 	u64int h0, h1, h2, h3, h4;
 	u64int g0, g1, g2, g3, g4;
 	u64int c, mask;
@@ -124,7 +137,7 @@ poly1305_finish(uchar tag[16], Poly1305state *s)
 	if(s->mlen > 0){
 		s->mbuf[s->mlen] = 1;
 		memset(s->mbuf + s->mlen + 1, 0, 16 - s->mlen - 1);
-		poly1305_block(s, s->mbuf, 1);
+		block_fn(s, s->mbuf, 1);
 	}
 
 	h0 = s->h[0]; h1 = s->h[1]; h2 = s->h[2]; h3 = s->h[3]; h4 = s->h[4];
@@ -177,4 +190,15 @@ poly1305_finish(uchar tag[16], Poly1305state *s)
 	 * is zero, not a second tag under the first key.
 	 */
 	secureZero(s, sizeof(*s));
+}
+
+/* the last reduction's limbs are the tag less the pad */
+void
+poly1305_finish(uchar tag[16], Poly1305state *s)
+{
+	DITON;
+	void (*volatile f)(uchar*, Poly1305state*) = finish_work;
+
+	f(tag, s);
+	secureStackClear(Polystack);
 }

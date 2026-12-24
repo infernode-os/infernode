@@ -761,7 +761,7 @@ pubbytes(uchar pub[65], const limb *x, const limb *y)
 
 /* pub = priv * G; -1 if priv is out of range */
 static int
-pubfrompriv(uchar pub[65], const uchar priv[32])
+pubwork(uchar pub[65], const uchar priv[32])
 {
 	Pt g, r;
 	felem x, y;
@@ -827,6 +827,26 @@ rfc6979(uchar kout[32], const uchar priv[32], const uchar h1[32])
  * Public API
  */
 
+/*
+ * The field arithmetic leaves sums, products and the last window's
+ * table entry in its frames, made from the key and the nonce.  The
+ * functions that work on a key call their workers through volatile
+ * pointers, so that each has a frame of its own, and clear where it
+ * ran (secureStackClear, securezero.c; tests/host/ct_leak_test.sh).
+ */
+enum { K1stack = 6144 };
+
+static int
+pubfrompriv(uchar pub[65], const uchar priv[32])
+{
+	int (*volatile f)(uchar*, const uchar*) = pubwork;
+	int rv;
+
+	rv = f(pub, priv);
+	secureStackClear(K1stack);
+	return rv;
+}
+
 /* 1 if 0 < priv < n, else 0 */
 int
 secp256k1_privkey_valid(uchar priv[32])
@@ -875,10 +895,9 @@ secp256k1_pubkey(uchar pub[65], uchar priv[32])
  * and S is low (BIP-62, EIP-2): s > n/2 is replaced by n - s, and v
  * flipped with it.
  */
-int
-secp256k1_sign(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
+static int
+signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
-	DITON;
 	const Mont *Q;
 	uchar k[32], h1[32];
 	felem e, d, r, s, km, t, x, y;
@@ -936,6 +955,18 @@ out:
 	secureZero(km, sizeof km);
 	secureZero(t, sizeof t);
 	secureZero(&R, sizeof R);
+	return rv;
+}
+
+int
+secp256k1_sign(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
+{
+	DITON;
+	int (*volatile f)(uchar*, uchar*, uchar*, int) = signwork;
+	int rv;
+
+	rv = f(sig, priv, hash, hashlen);
+	secureStackClear(K1stack);
 	return rv;
 }
 

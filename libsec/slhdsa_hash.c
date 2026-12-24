@@ -188,6 +188,7 @@ slhdsa_H(uchar *out, int n,
 	shake256_absorb(&s, m2, m2len);
 	shake256_finalize(&s);
 	shake256_squeeze(&s, out, n);
+	secureZero(&s, sizeof(s));	/* nodes on the way to the public key, but cleared as the rest are */
 }
 
 /*
@@ -211,6 +212,7 @@ slhdsa_Tl(uchar *out, int n,
 	shake256_absorb(&s, m, mlen);
 	shake256_finalize(&s);
 	shake256_squeeze(&s, out, n);
+	secureZero(&s, sizeof(s));	/* nodes on the way to the public key, but cleared as the rest are */
 }
 
 /*
@@ -299,4 +301,5 @@ slhdsa_H_msg(uchar *out, int outlen,
 	shake256_absorb(&s, msg, msglen);
 	shake256_finalize(&s);
 	shake256_squeeze(&s, out, outlen);
+	secureZero(&s, sizeof(s));	/* nodes on the way to the public key, but cleared as the rest are */
 }

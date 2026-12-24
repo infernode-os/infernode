@@ -49,7 +49,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 PORT=$(freeport)
 HP=$(freeport)
-U="http://127.0.0.1:$HP"
+# the charon tool is not sent to a local address: the site has a name
+# of the test's own, which a database given to cs makes the loopback's
+U="http://testsite:$HP"
+echo 'ip=127.0.0.1 sys=testsite' > "$W/ndb"
 
 : > "$W/posts"
 python3 "$ROOT/tests/host/charon_gate/site.py" "$HP" "$W/posts" &
@@ -57,7 +60,7 @@ spid=$!
 
 cat > "$W/run.sh" <<RUN
 load std
-ndb/cs
+ndb/cs -f $E/ndb
 user=\`{cat /dev/user}
 mkdir -p /usr/\$user/keyring $E/keys
 auth/createsignerkey -f $E/keys/signer watch-signer

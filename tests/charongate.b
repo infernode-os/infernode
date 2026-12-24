@@ -122,7 +122,37 @@ init(nil: ref Draw->Context, args: list of string)
 	sys->sleep(1500);
 	check(!contains(log(), "by=script"), "a script's post not sent");
 	check(contains(readfile(D + "/console"), "a script's post is not sent"), "and the page's console says so");
+
+	# nor does a script's own request that is not a GET or HEAD: a
+	# click on a button whose handler sends posts nothing itself, so
+	# nobody is asked about it
+	go("/spa");
+	for(b := "fetch" :: "put" :: "delete" :: "xhr" :: "xhrsync" :: "beacon" :: "request" :: "submit" :: "get" :: nil; b != nil; b = tl b) {
+		n := node("b" + hd b);	# (a control's name is in scope in its form's handlers: one named fetch hides fetch)
+		rq := request(sys->sprint("click %d", n));
+		ce := ctl(sys->sprint("click %d", n));
+		check(n != 0 && rq == "" && ce == nil, "a click on a button whose script sends (" + hd b + ") posts nothing itself: " + ce);
+	}
+	ctl(sys->sprint("submit 2 %d", node("own")));
+	sys->sleep(1500);
+	l := log();
+	check(!contains(l, "/api/"), "none of the scripts' requests sent: " + apis(l));
+	check(contains(l, "GET /find?by=spa-get"), "a script's GET still is");
+	c := readfile(D + "/console");
+	check(contains(c, "/api/fetch refused: a script's POST is not sent") && contains(c, "/api/put refused: a script's PUT") &&
+		contains(c, "/api/beacon refused") && contains(c, "/api/onsubmit refused"), "and the page's console says so of each: " + c);
 	done();
+}
+
+# the log's lines of a script's requests
+apis(l: string): string
+{
+	r := "";
+	(nil, ll) := sys->tokenize(l, "\n");
+	for(; ll != nil; ll = tl ll)
+		if(contains(hd ll, "/api/"))
+			r += hd ll + "; ";
+	return r;
 }
 
 done()

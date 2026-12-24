@@ -63,6 +63,17 @@ it, by the tree it serves, not by a check.
 Words written to `input` through the client view are another agent's;
 through the operator view, the user's. The server heads them so.
 
+Each attach of the client view (each `-c`) is a view of its own: it holds
+the sessions made through its `new`, at most 16 alive at once, and no
+others. The owner's conversation (made through the operator view) and
+another client view's are not in its tree, by number or through `..`, and
+its `event` does not tell of them; the operator view holds all. It was
+one tree for every client: the machine a view was lent to read the
+owner's conversation, wrote to it and closed it
+(`tests/host/veltrosrv_clientview_test.sh`). Peers served one export of
+one view share its sessions; a peer to be kept apart from another is
+given a `-c` of its own.
+
 ## How an agent is made (stage 2)
 
     parent's tool server (tools9p)            the agent's own name space
@@ -121,7 +132,8 @@ through the operator view, the user's. The server heads them so.
   there, held by a descriptor, so it ends with the session or the link:
   one between them gave two sessions that asked at once each the other's
   answer. The mount authenticates the machines; what the
-  peer's harness lets a client do is its client view. What it says is
+  peer's harness lets a client do is its client view, which holds the
+  sessions made through it and none of its owner's. What it says is
   another agent's word, framed so (`tests/host/agent_lend_test.sh`).
 - **An agent stops, and ends, with what it was made for.** The harness
   of a session whose turn the user stops writes `cancel` to `agents/ctl`

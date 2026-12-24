@@ -8,6 +8,9 @@ implement CryptTest;
 # authenticated and nothing said which was the last: a file cut short was
 # decrypted as far as it went, and that was success.
 #
+# And the header, in clear, names the algorithm: one that said "clear",
+# which ssl(3) takes with no key, was decrypted under any key.
+#
 # crypt_test [-v] [-n files] [-s seed]
 #
 
@@ -43,6 +46,11 @@ seed := 1;
 
 # "an older file\n" under abc, by crypt as it was before the end mark
 Old: con "303031350a616c67206165735f3235365f67636d303038350a70626b6466325f736861333834203230303030302033623536373630353538623865613730306565626434653936316663323463386266396466613638663266656262343933356530386665373731396165636637801e9a2263c45be6a24d6f774f540d27848acbd67e01c654f102454983cc3a7b";
+
+# "a current file\n" under abc, by crypt as it was with the end mark and
+# before the algorithm went into the key: aes_256_gcm, then hmac_sha384
+Ended: con "303031350a616c67206165735f3235365f67636d303038390a70626b6466325f73686133383420323030303030203964343936393366356566653633636461663963626363326336633030333737306461396162663364323162616638363461323332653534616637373132356620656e64801f36f7db46e0540d2ece3fb3f935de486dcb91d7690f53e69ea3830050c6afa580214e1c6da3bae5493d5f28c36c24ffc04445baf1e90c358cfe4d5ee48924381645c0";
+Endedhmac: con "303031350a616c6720686d61635f736861333834303038390a70626b6466325f73686133383420323030303030203565313561303632326632626339653838616261633130666231303266613734303139666437613431303832373634306362323662366233393132623433336420656e64803f0030317e06f22ed499376dba22ce8beb8aa4d7da9a5d08839f85f020f5ee8e12ae8f4cb95144702b2142b3411da28a31612063757272656e742066696c650a80418da5bb2e36213900525b8a421bc3aa61db106636d67e0d3ab09c116a1ae80fc5f47407138b4f9b6722c081c0a946ac37637279707420656e64000000000000000f";
 
 run(name: string, testfn: ref fn(t: ref T))
 {
@@ -216,21 +224,27 @@ testHeader(t: ref T)
 {
 	b := array of byte "pay the bearer";
 	(nil, c) := crypt("-k" :: Key :: nil, b);
-	i := find(c, " end");
+	i := find(c, " end alg");
 	if(i < 0)
-		t.fatal("no end in the header");
+		t.fatal("no end alg in the header");
 	# the message's length is written before it, as decimal text
-	(hs, he) := (find(c, "pbkdf2_sha384"), i + 4);
+	(hs, he) := (find(c, "pbkdf2_sha384"), i + 8);
 	n := he - hs;
 	old := sys->sprint("%.4d\n", n);
 	at := find(c, old);
 	t.assertne(at, -1, "the header's message is found");
-	d := array[len c - 4] of byte;
+	d := array[len c - 8] of byte;
 	d[0:] = c[0:i];
 	d[i:] = c[he:];
-	d[at:] = array of byte sys->sprint("%.4d\n", n-4);
+	d[at:] = array of byte sys->sprint("%.4d\n", n-8);
 	(e, p) := crypt("-d" :: "-k" :: Key :: nil, d);
 	t.assert(e != nil && len p == 0, "a file whose header no longer says it has an end is refused");
+	d = array[len c - 4] of byte;
+	d[0:] = c[0:i+4];
+	d[i+4:] = c[he:];
+	d[at:] = array of byte sys->sprint("%.4d\n", n-4);
+	(e, p) = crypt("-d" :: "-k" :: Key :: nil, d);
+	t.assert(e != nil && len p == 0, "a file whose header no longer says the algorithm is in the key is refused");
 
 	j := find(c, "200000");
 	d = copy(c);
@@ -246,6 +260,88 @@ testHeader(t: ref T)
 	was := sys->millisec();
 	(e, nil) = crypt("-d" :: "-k" :: Key :: nil, big1);
 	t.assert(e != nil && sys->millisec() - was < 5000, "a header that asks for years of work is refused at once");
+}
+
+# a message as msgio writes it
+msg(s: string): array of byte
+{
+	return array of byte (sys->sprint("%.4d\n", len array of byte s) + s);
+}
+
+# an ssl(3) record with no cipher and no digest: the length, then the bytes
+record(b: array of byte): array of byte
+{
+	r := array[2 + len b] of byte;
+	r[0] = byte (16r80 | len b >> 8);
+	r[1] = byte len b;
+	r[2:] = b;
+	return r;
+}
+
+cat(l: list of array of byte): array of byte
+{
+	n := 0;
+	for(m := l; m != nil; m = tl m)
+		n += len hd m;
+	b := array[n] of byte;
+	n = 0;
+	for(; l != nil; l = tl l){
+		b[n:] = hd l;
+		n += len hd l;
+	}
+	return b;
+}
+
+# a file with no key in it: its header names alg, its records are in
+# clear, and its end mark (no secret) is right
+forged(alg, kdf: string, body: array of byte): array of byte
+{
+	mark := array[9 + 8] of {* => byte 0};
+	mark[0:] = array of byte "crypt end";
+	mark[9 + 7] = byte len body;
+	return cat(msg("alg " + alg) :: msg("pbkdf2_sha384 200000 109cec46ca651ea1254c1b66ae99754e7a3013ec87c8bbea391cc366270d79d4" + kdf) :: record(body) :: record(mark) :: nil);
+}
+
+# the header names the algorithm, and whoever makes the file writes it
+testAlgorithm(t: ref T)
+{
+	body := array of byte "attacker text\n";
+	kdfs := array[] of {" end alg", " end", ""};
+	names := array[] of {"clear", "none", "null", "", "clear clear", "aes_256_gcm clear", "clear aes_256_gcm", "hmac_sha384 clear", "CLEAR", "rc4_256", "sha1", "md5"};
+	for(i := 0; i < len names; i++)
+		for(k := 0; k < len kdfs; k++){
+			(e, p) := crypt("-d" :: "-k" :: "the owner's key" :: nil, forged(names[i], kdfs[k], body));
+			t.assert(e != nil && len p == 0, sys->sprint("a file in clear whose header says \"alg %s\" and \"%s\" is refused under a key, nothing written (status %q, %d bytes written)", names[i], kdfs[k], e, len p));
+		}
+	# and the algorithms that do take the key do not take its records
+	for(k = 0; k < len kdfs; k++){
+		(e, p) := crypt("-d" :: "-k" :: "the owner's key" :: nil, forged("aes_256_gcm", kdfs[k], body));
+		t.assert(e != nil && len p == 0, "a file in clear whose header says aes_256_gcm is refused");
+		(e, p) = crypt("-d" :: "-k" :: "the owner's key" :: nil, forged("hmac_sha384", kdfs[k], body));
+		t.assert(e != nil && len p == 0, "a file in clear whose header says hmac_sha384 is refused");
+	}
+
+	# nor is one made
+	for(i = 0; i < len names; i++){
+		(e, c) := crypt("-a" :: names[i] :: "-k" :: Key :: nil, body);
+		t.assert(e != nil && len c == 0, sys->sprint("-a '%s' is refused, nothing written", names[i]));
+	}
+
+	# the name is in the key: a header changed to the other algorithm
+	# (their names are as long) is another key, whatever the records
+	(nil, c) := crypt("-k" :: Key :: nil, body);
+	at := find(c, "alg aes_256_gcm");
+	t.assertne(at, -1, "the header names aes_256_gcm");
+	d := copy(c);
+	d[at:] = array of byte "alg hmac_sha384";
+	(e, p) := crypt("-d" :: "-k" :: Key :: nil, d);
+	t.assert(e != nil && len p == 0, "a header changed to hmac_sha384 is refused");
+	(nil, c) = crypt("-a" :: "hmac_sha384" :: "-k" :: Key :: nil, body);
+	at = find(c, "alg hmac_sha384");
+	d = copy(c);
+	d[at:] = array of byte "alg aes_256_gcm";
+	(e, p) = crypt("-d" :: "-k" :: Key :: nil, d);
+	t.assert(e != nil && len p == 0, "a header changed to aes_256_gcm is refused");
 }
 
 testKeys(t: ref T)
@@ -272,12 +368,26 @@ testKeys(t: ref T)
 
 testOlder(t: ref T)
 {
-	b := array[len Old / 2] of byte;
-	for(i := 0; i < len b; i++)
-		b[i] = byte (hexd(Old[2*i])*16 + hexd(Old[2*i+1]));
+	b := unhex(Old);
 	(e, p) := crypt("-d" :: "-k" :: "abc" :: nil, b);
 	t.assertnil(e, "a file by the crypt before this one is decrypted");
 	t.assertseq(string p, "an older file\n", "and is what it was");
+
+	# and one by the crypt that marked the end, the algorithm not yet in the key
+	(e, p) = crypt("-d" :: "-k" :: "abc" :: nil, unhex(Ended));
+	t.assert(e == nil && string p == "a current file\n", "a file with the end mark alone is decrypted (aes_256_gcm)");
+	(e, p) = crypt("-d" :: "-k" :: "abc" :: nil, unhex(Endedhmac));
+	t.assert(e == nil && string p == "a current file\n", "a file with the end mark alone is decrypted (hmac_sha384)");
+	(e, p) = crypt("-d" :: "-k" :: "abd" :: nil, unhex(Ended));
+	t.assert(e != nil && len p == 0, "and not under another key");
+}
+
+unhex(s: string): array of byte
+{
+	b := array[len s / 2] of byte;
+	for(i := 0; i < len b; i++)
+		b[i] = byte (hexd(s[2*i])*16 + hexd(s[2*i+1]));
+	return b;
 }
 
 hexd(c: int): int
@@ -319,6 +429,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RoundTrip", testRoundTrip);
 	run("Damage", testDamage);
 	run("Header", testHeader);
+	run("Algorithm", testAlgorithm);
 	run("Keys", testKeys);
 	run("Older", testOlder);
 

@@ -67,30 +67,54 @@ if {! ftest -f $root^/lib/sh/core} {
 }
 
 # Every process of the running machine against the record: one in the
-# core has nothing bound or mounted on /dis/lib/crypt or beneath it;
-# one with the legacy tree's directories bound after the core's four
-# (legacy(2)) is a module /lib/sh/core lists as an exception; anything
-# else there fails.  A process can change its own name space: this is
-# what an operator reads to see that none has, beyond what the record
-# allows.
+# core has nothing bound or mounted on /dis/lib/crypt or beneath it,
+# nothing on the directories above it but what this shell has from
+# boot, and has not bound the tree under another name; one with the
+# legacy tree's directories bound after the core's four (legacy(2)) is
+# a module /lib/sh/core lists as an exception; anything else there
+# fails.  A process whose root is not this shell's (a confined
+# program's view, a name space made new) is counted apart: its /dis is
+# not read from here.  A process that could not be read fails, and so
+# does a machine with none read: the check passes only for what it
+# looked at.  A process can change its own name space: this is what an
+# operator reads to see that none has, beyond what the record allows,
+# by the names the binds were made with (CNSA-2.0.md 3.10 says what
+# that leaves out).
 if {~ $root '' && ftest -f /lib/sh/core} {
 	exc=`{grep '^exceptions=' /lib/sh/core | tr -d '()' | sed 's/^exceptions=//'}
 	ncore=()
 	nexc=()
+	nown=()
 	nbad=()
+	nunk=()
 	for d in /prog/* {
 		if {ftest -f $d/ns} {
-			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass $d/status $d/ns >[2] /dev/null}
-			if {! ~ $#r 0} {
-				c=${hd $r}
-				if {~ $c core} { ncore=($ncore x) }
-				if {~ $c exception} { nexc=($nexc x) }
-				if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
+			r=`{awk -v 'exc= '^$"exc^' ' -f /lib/sh/cryptoclass /prog/^${pid}^/ns $d/status $d/ns /lib/sh/core >[2] /dev/null}
+			c=none
+			if {! ~ $#r 0} { c=${hd $r} }
+			if {~ $c core} { ncore=($ncore x) }
+			if {~ $c exception} { nexc=($nexc x) }
+			if {~ $c own} { nown=($nown x) }
+			if {~ $c bad} { nbad=($nbad x); fail CRYPTO-PROCS $"{tl $r} }
+			# nothing printed, or not one of the four words: not read.
+			# A process that went while it was read is not one.
+			if {! ~ $c core exception own bad} {
+				if {ftest -f $d/ns} { nunk=($nunk $d) }
 			}
 		}
 	}
-	if {~ $#nbad 0} {
-		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions'
+	if {! ~ $#nunk 0} {
+		fail CRYPTO-PROCS $#nunk^' processes could not be classified (awk and /lib/sh/cryptoclass over their status and ns said nothing): '^$"nunk
+	}
+	if {~ $#ncore 0 && ~ $#nexc 0 && ~ $#nown 0 && ~ $#nbad 0 && ~ $#nunk 0} {
+		fail CRYPTO-PROCS 'no process was read (nothing in /prog with an ns)'
+	}
+	if {~ $#nbad 0 && ~ $#nunk 0 && ! ~ $#ncore^$#nexc^$#nown 000} {
+		own=''
+		if {! ~ $#nown 0} {
+			own='; '^$#nown^' with a name space of their own, not read (made new, or a confined program''s view)'
+		}
+		pass CRYPTO-PROCS $#ncore^' processes in the core, '^$#nexc^' listed exceptions'^$own
 	}
 }
 

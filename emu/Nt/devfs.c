@@ -293,7 +293,7 @@ setid(char *name, int owner)
 	if(owner && !iseve())
 		return;
 
-	kstrdup(&up->env->user, name);
+	setuser(up->env, name);
 
 	if(!usesec)
 		return;

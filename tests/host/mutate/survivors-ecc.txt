@@ -1,0 +1,113 @@
+# tests/host/mutate/survivors-ecc.txt: the changes to libsec/ecc.c that tests/host/ecc_test.sh's
+# program does not notice (tests/host/mutate/run.sh ecc), each read and left, under the reason.
+# A change that survives and is not here fails the run.
+
+# elsewhere: a wipe, a barrier against the compiler or the clearing of the stack; the answers do not change. tests/host/ct_leak_test.sh (what is left on the stack, and branches a compiler makes of a mask) and ecc_test.sh's valgrind stage are the tests of these
+libsec/ecc.c barrier: __asm__("" : "+r"(x)); -> nothing #1
+libsec/ecc.c bitmask: barrier -> nothing in return barrier((limb)0 - bit); #1
+libsec/ecc.c ecdh: secureZero(&r, sizeof r); -> nothing #1
+libsec/ecc.c ecdh: secureZero(&r, sizeof r); -> nothing #2
+libsec/ecc.c ecdh: secureZero(x, sizeof x); -> nothing #1
+libsec/ecc.c ecdhclear: secureStackClear(Eccstack); -> nothing #1
+libsec/ecc.c ecdhclear: volatile -> nothing in int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, co #1
+libsec/ecc.c ecdsasign: secureZero(rnd, sizeof rnd); -> nothing #1
+libsec/ecc.c ecdsasignclear: secureStackClear(Eccstack); -> nothing #1
+libsec/ecc.c ecdsasignclear: volatile -> nothing in int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, in #1
+libsec/ecc.c ecdsasignrnd: nonceclear(&ns); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(&R, sizeof R); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(d, sizeof d); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(hb, sizeof hb); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(k, sizeof k); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(km, sizeof km); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(t, sizeof t); -> nothing #1
+libsec/ecc.c ecdsasignrnd: secureZero(xb, sizeof xb); -> nothing #1
+libsec/ecc.c fselect: barrier -> nothing in mask = barrier(mask); #1
+libsec/ecc.c fselect: mask = barrier(mask); -> nothing #1
+libsec/ecc.c keygenclear: secureStackClear(Eccstack); -> nothing #1
+libsec/ecc.c keygenclear: volatile -> nothing in int (*volatile f)(const Curve*, uchar*, uchar*, uchar*) = keygen; #1
+libsec/ecc.c ptbasemul: secureZero(&acc, sizeof acc); -> nothing #1
+libsec/ecc.c ptbasemul: secureZero(&t, sizeof t); -> nothing #1
+libsec/ecc.c ptmul: secureZero(&acc, sizeof acc); -> nothing #1
+libsec/ecc.c ptmul: secureZero(&t, sizeof t); -> nothing #1
+libsec/ecc.c ptmul: secureZero(tab, sizeof tab); -> nothing #1
+libsec/ecc.c randscalar: secureZero(s, sizeof s); -> nothing #1
+libsec/ecc.c randscalar: secureZero(s, sizeof s); -> nothing #2
+
+# equivalent: callers ask only whether the result is below zero, or not zero
+libsec/ecc.c ecdh: 1 -> 2 in return -1; #1
+libsec/ecc.c ecdh: 1 -> 2 in return -1; #2
+libsec/ecc.c ecdsasignrnd: 1 -> 2 in return -1; #1
+libsec/ecc.c ecdsasignrnd: 1 -> 2 in rv = -1; #1
+libsec/ecc.c keygen: 1 -> 2 in return -1; #1
+libsec/ecc.c keygen: 1 -> 2 in return -1; #2
+libsec/ecc.c keygen: 1 -> 2 in return -1; #3
+libsec/ecc.c ptaffine: 1 -> 2 in return -1; #1
+libsec/ecc.c ptload: 0 -> 1 in return 0; #1
+libsec/ecc.c ptload: 1 -> 2 in return -1; #1
+libsec/ecc.c ptload: 1 -> 2 in return -1; #2
+
+# equivalent: room that is not used, or used and never read: MAXLIMB and Eccstack a little larger or smaller, mmul's top word (zero after the last step for a modulus of whole limbs), bytestof's zeroing of limbs the loop after it sets
+libsec/ecc.c bytestof: 0 -> 1 in r[i] = 0; #1
+libsec/ecc.c bytestof: r[i] = 0; -> nothing #1
+libsec/ecc.c enum: 6 -> 7 in MAXLIMB = 6, #1
+libsec/ecc.c enum: 6144 -> 6143 in enum { Eccstack = 6144 }; #1
+libsec/ecc.c enum: 6144 -> 6145 in enum { Eccstack = 6144 }; #1
+libsec/ecc.c mmul: 2 -> 1 in for(i = 0; i < n + 2; i++) #1
+libsec/ecc.c mmul: 2 -> 3 in limb t[MAXLIMB + 2], s[MAXLIMB], m, c, borrow; #1
+libsec/ecc.c mmul: t[n+1] = HI128(x); -> nothing #1
+
+# equivalent: ptmul's table and ptbasemul's first doublings. The formulas are complete, so 2P by addition is 2P by doubling, and doubling the point at infinity before the first digits are added changes nothing
+libsec/ecc.c ptbasemul: != -> < in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: (j != COMBD-1) -> (1) in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: - -> + in if(j != COMBD-1) #1
+libsec/ecc.c ptbasemul: 1 -> 0 in if(j != COMBD-1) #1
+libsec/ecc.c ptmul: != -> > in if(i != 0) #1
+libsec/ecc.c ptmul: & -> | in if(i & 1) #1
+libsec/ecc.c ptmul: (i != 0) -> (1) in if(i != 0) #1
+libsec/ecc.c ptmul: (i & 1) -> (1) in if(i & 1) #1
+libsec/ecc.c ptmul: 2 -> 1 in for(i = 2; i < (1<<WBITS); i++){ #1
+
+# equivalent: a hash as long as the order is cut to the same bytes either way, and a Montgomery product takes any number below 2^bits, so e need not be reduced first
+libsec/ecc.c hashtoscalar: >= -> > in if(hashlen >= C->nbytes) #1
+libsec/ecc.c hashtoscalar: freduce(&C->q, e, e); -> nothing #1
+
+# equivalent: how many candidates are tried before giving up (64 scalars, 100 nonces): no test can make that many fail
+libsec/ecc.c ecdsasignrnd: ++ -> -- in for(i = 0; i < 100; i++){ #1
+libsec/ecc.c ecdsasignrnd: 0 -> 1 in for(i = 0; i < 100; i++){ #1
+libsec/ecc.c ecdsasignrnd: 100 -> 101 in for(i = 0; i < 100; i++){ #1
+libsec/ecc.c ecdsasignrnd: 100 -> 99 in for(i = 0; i < 100; i++){ #1
+libsec/ecc.c ecdsasignrnd: < -> <= in for(i = 0; i < 100; i++){ #1
+libsec/ecc.c randscalar: 0 -> 1 in for(i = 0; i < 64; i++){ #1
+libsec/ecc.c randscalar: 64 -> 63 in for(i = 0; i < 64; i++){ #1
+libsec/ecc.c randscalar: 64 -> 65 in for(i = 0; i < 64; i++){ #1
+libsec/ecc.c randscalar: < -> <= in for(i = 0; i < 64; i++){ #1
+
+# elsewhere: the nonce's derivation (the hash length it is told): tests/host/sign_nonce_test.sh has its known answers; here a signature is checked by verifying it
+libsec/ecc.c ecdsasignrnd: 8 -> 7 in noncestart(&ns, noncehlen(8*C->nbytes), xb, C->nbytes, hb, C->nbytes,  #1
+
+# unreachable: a nonce out of range, r = 0 or s = 0 in signing, and the failure after every try: each needs a nonce nobody can find (ecc_test.sh scripts the generator for key generation, where candidates can be chosen; a signing nonce comes out of HMAC)
+libsec/ecc.c ecdsasignrnd: (fiszero(km, Q->n) || !fless(km, Q->m, Q->n)) -> (0) in if(fiszero(km, Q->n) || !fless(km, Q->m, Q->n)) #1
+libsec/ecc.c ecdsasignrnd: (fiszero(r, Q->n)) -> (0) in if(fiszero(r, Q->n)) #1
+libsec/ecc.c ecdsasignrnd: (fiszero(s, Q->n)) -> (0) in if(fiszero(s, Q->n)) #1
+libsec/ecc.c ecdsasignrnd: 1 -> 0 in rv = -1; #1
+libsec/ecc.c ecdsasignrnd: < -> > in if(ptaffine(C, r, nil, &R) < 0) #1
+libsec/ecc.c ecdsasignrnd: continue; -> nothing #1
+libsec/ecc.c ecdsasignrnd: continue; -> nothing #2
+libsec/ecc.c ecdsasignrnd: continue; -> nothing #3
+libsec/ecc.c ecdsasignrnd: continue; -> nothing #4
+libsec/ecc.c ecdsasignrnd: freduce(Q, r, r); -> nothing #1
+libsec/ecc.c ecdsasignrnd: rv = -1; -> nothing #1
+libsec/ecc.c ecdsasignrnd: || -> && in if(fiszero(km, Q->n) || !fless(km, Q->m, Q->n)) #1
+
+# unreachable: key generation's checks of the point it has just made (not at infinity, on the curve)
+libsec/ecc.c keygen: (ptload(C, &g, pubx, puby) < 0) -> (0) in if(ptload(C, &g, pubx, puby) < 0) #1
+libsec/ecc.c keygen: 1 -> 0 in return -1; #2
+libsec/ecc.c keygen: 1 -> 0 in return -1; #3
+libsec/ecc.c keygen: < -> > in if(ptaffine(C, x, y, &r) < 0) #1
+libsec/ecc.c keygen: < -> > in if(ptload(C, &g, pubx, puby) < 0) #1
+
+# redundant: verification with one of its range checks or its key check weakened still refuses every case there is, by the checks after it (r compared with x mod n); no forged case is known that passes them
+libsec/ecc.c ecdsaverify: < -> > in if(ptaffine(C, x, nil, &p1) < 0) #1
+libsec/ecc.c ecdsaverify: < -> > in if(ptload(C, &pub, pubx, puby) < 0) #1
+libsec/ecc.c ecdsaverify: || -> && in if(fiszero(r, Q->n) || fiszero(s, Q->n) || !fless(r, Q->m, Q->n) || !f #1
+libsec/ecc.c ecdsaverify: || -> && in if(fiszero(r, Q->n) || fiszero(s, Q->n) || !fless(r, Q->m, Q->n) || !f #2

@@ -32,11 +32,23 @@ object AssetExtractor {
         // but my fix isn't there", and the only escape was `pm clear`.
         // copyAssetTree overwrites in place, so user-added files outside the
         // asset tree (e.g. anything under usr/inferno/) survive.
+        //
+        // Overwriting alone removes nothing, and a file this APK no longer
+        // ships must go: /dis/lib/crypt/{group,sig,suite}, /dis/auth/proto
+        // and /dis/veltro/tools are read by listing, so a cryptographic
+        // piece, a protocol or a tool taken out of the tree would be loaded
+        // on every upgraded phone for good. ExtractedTree removes what the
+        // last extraction wrote and this one did not (and, after a build
+        // that kept no record, what is in dis/ and not in this APK), and
+        // nothing the app did not ship.
         val installTime = try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
         } catch (e: Exception) { 0L }
         if (marker.exists() && marker.lastModified() >= installTime) return
-        copyAssetTree(ctx.assets, "inferno-root", root)
+        val shipped = HashSet<String>()
+        copyAssetTree(ctx.assets, "inferno-root", root, "", shipped)
+        ExtractedTree.removeStale(root, shipped)
+        ExtractedTree.writeManifest(root, shipped)
         marker.createNewFile()
         marker.setLastModified(System.currentTimeMillis())
     }
@@ -50,7 +62,7 @@ object AssetExtractor {
      * mounting the phone's camera). Android's sandbox is the app's data
      * directory, private to the app whatever these bits say.
      */
-    private fun copyAssetTree(am: AssetManager, src: String, dst: File) {
+    private fun copyAssetTree(am: AssetManager, src: String, dst: File, rel: String, shipped: MutableSet<String>) {
         val children = am.list(src) ?: emptyArray()
         if (children.isEmpty()) {
             dst.parentFile?.mkdirs()
@@ -58,6 +70,7 @@ object AssetExtractor {
                 FileOutputStream(dst).use { output -> input.copyTo(output) }
             }
             dst.setReadable(true, false)
+            shipped.add(rel)
             return
         }
         dst.mkdirs()
@@ -65,7 +78,7 @@ object AssetExtractor {
         dst.setExecutable(true, false)
         for (child in children) {
             val childSrc = if (src.isEmpty()) child else "$src/$child"
-            copyAssetTree(am, childSrc, File(dst, child))
+            copyAssetTree(am, childSrc, File(dst, child), if (rel.isEmpty()) child else "$rel/$child", shipped)
         }
     }
 }

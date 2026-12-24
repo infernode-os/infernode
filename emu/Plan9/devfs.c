@@ -342,7 +342,7 @@ void
 setid(char *name, int owner)
 {
 	if(!owner || iseve())
-		kstrdup(&up->env->user, name);
+		setuser(up->env, name);
 }
 
 Dev fsdevtab = {

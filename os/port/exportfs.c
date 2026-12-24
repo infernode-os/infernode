@@ -860,7 +860,7 @@ exslave(void *a)
 		}
 		up->env->uid = q->export->uid;
 		up->env->gid = q->export->gid;
-		kstrdup(&up->env->user, q->export->user);
+		setuser(up->env, q->export->user);
 
 		if(exdebug > 1)
 			print("exslave %ld dispatch %F\n", up->pid, &q->in);

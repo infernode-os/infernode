@@ -66,8 +66,8 @@ static const int32 mldsa_zetas[256] = {
  * since q ≈ 2^23 (q = 8380417, 2^23 = 8388608), dividing by 2^23
  * approximates division by q with sufficient precision.
  */
-int32
-mldsa_barrett_reduce(int32 a)
+static inline int32
+barrett(int32 a)
 {
 	int32 t;
 
@@ -80,14 +80,32 @@ mldsa_barrett_reduce(int32 a)
  * Montgomery reduction for q = 8380417.
  * Given a 64-bit integer a, compute a * 2^{-32} mod q.
  */
-int32
-mldsa_montgomery_reduce(int64 a)
+static inline int32
+montgomery(int64 a)
 {
 	int32 t;
 
 	t = (int32)((u32int)(int32)a * (u32int)MLDSA_QINV);
 	t = (int32)((a - (int64)t * MLDSA_Q) >> 32);
 	return t;
+}
+
+/*
+ * The same for the other files.  In this one the loops use the two
+ * above, which the compiler puts in line: called as functions (the
+ * emulator's -O does not put a function with a public name in line)
+ * they were a sixth of ML-DSA's instructions.
+ */
+int32
+mldsa_barrett_reduce(int32 a)
+{
+	return barrett(a);
+}
+
+int32
+mldsa_montgomery_reduce(int64 a)
+{
+	return montgomery(a);
 }
 
 /*
@@ -104,7 +122,7 @@ mldsa_ntt(int32 r[MLDSA_N])
 		for(start = 0; start < MLDSA_N; start += 2*len){
 			zeta = mldsa_zetas[++k];
 			for(j = start; j < start + len; j++){
-				t = mldsa_montgomery_reduce((int64)zeta * r[j + len]);
+				t = montgomery((int64)zeta * r[j + len]);
 				r[j + len] = r[j] - t;
 				r[j] = r[j] + t;
 			}
@@ -130,12 +148,12 @@ mldsa_invntt(int32 r[MLDSA_N])
 				t = r[j];
 				r[j] = t + r[j + len];
 				r[j + len] = t - r[j + len];
-				r[j + len] = mldsa_montgomery_reduce((int64)zeta * r[j + len]);
+				r[j + len] = montgomery((int64)zeta * r[j + len]);
 			}
 		}
 	}
 	for(j = 0; j < MLDSA_N; j++)
-		r[j] = mldsa_montgomery_reduce((int64)f * r[j]);
+		r[j] = montgomery((int64)f * r[j]);
 }
 
 /*
@@ -147,7 +165,7 @@ mldsa_poly_pointwise(int32 r[MLDSA_N], const int32 a[MLDSA_N], const int32 b[MLD
 	int i;
 
 	for(i = 0; i < MLDSA_N; i++)
-		r[i] = mldsa_montgomery_reduce((int64)a[i] * b[i]);
+		r[i] = montgomery((int64)a[i] * b[i]);
 }
 
 /*
@@ -183,5 +201,5 @@ mldsa_poly_reduce(int32 r[MLDSA_N])
 	int i;
 
 	for(i = 0; i < MLDSA_N; i++)
-		r[i] = mldsa_barrett_reduce(r[i]);
+		r[i] = barrett(r[i]);
 }

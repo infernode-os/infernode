@@ -651,7 +651,7 @@ ipopen(Chan *c, int omode)
 static void
 closeconv(Conv *cv)
 {
-	int fd;
+	int fd, busy;
 
 	qlock(&cv->l);
 
@@ -669,9 +669,31 @@ closeconv(Conv *cv)
 	/* cv->p->close(cv); */
 	cv->state = Idle;
 	cv->restricted = 0;
+	/*
+	 * A call may be out on the socket still: an open of listen waits
+	 * in accept and holds no count of the conversation, so the last
+	 * close of ctl comes here with it there.  The socket was closed
+	 * under it, as hangup once did (sockuse): the host gave its number
+	 * to the next socket made, and the accepter, which a close does
+	 * not wake, waited on for good with the conversation's listenq,
+	 * where whoever was given the conversation next waited behind it.
+	 * As hangup: the call is woken and the number kept until it is done.
+	 */
+	lock(&cv->slk);
 	fd = cv->sfd;
 	cv->sfd = -1;
-	if(fd >= 0)
+	busy = fd >= 0 && cv->nsock > 0;
+	if(busy)
+		cv->nsock++;	/* ours */
+	unlock(&cv->slk);
+	if(busy){
+		if(so_hangheld(fd)){
+			lock(&cv->slk);
+			cv->gone = fd;
+			unlock(&cv->slk);
+		}
+		sockdone(cv);
+	}else if(fd >= 0)
 		so_close(fd);
 	poperror();
 	qunlock(&cv->l);
@@ -1192,7 +1214,12 @@ protoclone(Proto *p, char *user, int nfd)
 			break;
 		}
 		if(canqlock(&c->l)){
-			if(c->inuse == 0)
+			/*
+			 * not one a call is still out on (closeconv): its
+			 * count and the socket kept for it are that call's,
+			 * and nsock only falls while there is no socket
+			 */
+			if(c->inuse == 0 && c->nsock == 0)
 				break;
 			qunlock(&c->l);
 		}

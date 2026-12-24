@@ -2757,7 +2757,7 @@ Keyring_auth(void *fp)
 
 	cmp = memcmp(myek, hisek, pklen);
 	if(cmp == 0){
-		memset(cvb, 0, n);
+		secureZero(cvb, n);
 		free(cvb);
 		err = "ml-kem public key collision";
 		goto out;
@@ -2788,9 +2788,9 @@ Keyring_auth(void *fp)
 		memmove(buf+m, ek_hi, pklen); m += pklen;
 		sha512((uchar*)buf, m, dig, nil);
 		f->ret->t1 = mem2array(dig, SHA512dlen);
-		memset(dig, 0, sizeof(dig));
+		secureZero(dig, sizeof(dig));
 	}
-	memset(cvb, 0, n);
+	secureZero(cvb, n);
 	free(cvb);
 
 out:
@@ -2855,7 +2855,7 @@ out:
 	secureZero(kem, sizeof(Kembuf));
 	free(kem);
 	/* scrub the combiner buffer: it held the DH secret and both ML-KEM shared secrets */
-	memset(buf, 0, Maxbuf);
+	secureZero(buf, Maxbuf);
 	free(buf);
 	if(r0 != nil){
 		/* scrub the ephemeral DH private exponents and the DH shared secret */

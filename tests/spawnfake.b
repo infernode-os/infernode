@@ -504,6 +504,8 @@ tool(n: int, name, args: string): string
 #	probe	looks at /tool, /mnt and the model service with read and
 #		list, then says what each call returned
 #	big	answers with 3 MB
+#	call	calls the tool TOOL:name with ARG:word, then says what the
+#		call returned
 reply(scenario: string, step: int, prompt, hist: string): string
 {
 	case scenario {
@@ -537,6 +539,10 @@ reply(scenario: string, step: int, prompt, hist: string): string
 		if(step == 1)
 			return tool(step, "read", word(prompt, "FILE:"));
 		return "STOP:end_turn\nECHO " + prompt + "\n";
+	"call" =>
+		if(step == 1)
+			return tool(step, word(prompt, "TOOL:"), word(prompt, "ARG:"));
+		return "STOP:end_turn\nCALLED\n" + hist + "\nCALLED DONE\n";
 	"big" =>
 		b := array[3*1024*1024] of {* => byte 'x'};
 		return "STOP:end_turn\n" + string b + "\n";

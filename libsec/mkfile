@@ -27,6 +27,7 @@ HFILES=\
 	../include/mp.h\
 	../libmp/os.h\
 	uint128.h\
+	eccbase.h\
 
 CFLAGS=$CFLAGS -I../libmp
 

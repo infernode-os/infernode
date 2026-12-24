@@ -37,7 +37,11 @@ trap cleanup EXIT INT TERM
 # why not ones made from the pid: 39128 was another connection's in CI)
 SPORT=$(freeport 2) || exit 1
 PORT=$((SPORT + 1))
-U="http://127.0.0.1:$SPORT"
+# The charon tool is not sent to a local address: the site has a name
+# of the test's own, which a database given to cs (on the browser's
+# machine, whose webfs dials) makes the loopback's.
+U="http://testsite:$SPORT"
+echo 'ip=127.0.0.1 sys=testsite' > "$W/ndb"
 python3 -I "$ROOT/tests/host/charon_remote/site.py" $SPORT "$W/site.log" &
 spid=$!
 
@@ -50,7 +54,7 @@ TIMED="'read title' 'read title' 'read title' 'read title' 'read title' 'read bo
 cat > "$W/b.sh" <<INFERNO
 load std
 bind -a '#I' /net
-ndb/cs
+ndb/cs -f $T/ndb
 user=\`{cat /dev/user}
 mkdir -p $T/keys $T/other
 auth/createsignerkey -f $T/keys/signer browser-signer

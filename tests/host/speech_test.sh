@@ -185,7 +185,7 @@ fi
 
 # The host's programs, through speechcmd(4): espeak-ng speaking for
 # real, and a stand-in for whisper-cli answering with the size of the
-# WAV it was handed (whisper itself is not packaged here)
+# WAV on its standard input (whisper itself is not packaged here)
 if ! command -v espeak-ng >/dev/null 2>&1; then
 	echo "SKIP: speechcmd with the host's programs (no espeak-ng)"
 	exit $failed
@@ -193,12 +193,13 @@ fi
 [ -f "$ROOT/dis/veltro/speechcmd.dis" ] || { fail "speechcmd.dis not built"; exit 1; }
 cat > "$ROOT/$T/whisper" <<'SH'
 #!/bin/sh
-# a stand-in for whisper-cli: the size of the WAV given with -f
+# a stand-in for whisper-cli: the size of the WAV given on its standard
+# input (-f -)
 while [ $# -gt 0 ]; do
-	[ "$1" = -f ] && { echo "heard $(wc -c < "$2" | tr -d ' ') bytes"; exit 0; }
+	[ "$1" = -f ] && [ "$2" = - ] && { echo "heard $(wc -c | tr -d ' ') bytes"; exit 0; }
 	shift
 done
-echo "no -f" >&2; exit 1
+echo "no -f -" >&2; exit 1
 SH
 chmod +x "$ROOT/$T/whisper"
 LOG2="$ROOT/$T/log.cmd"

@@ -381,7 +381,7 @@ montexp(Mont *M, limb *acc, limb *x, limb *one, mpint *e, int nbits, int w, limb
 
 // res = b**e mod m: m odd and positive, e > 0
 static int
-mpexpmont(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
+expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
 	Mont M;
 	mpint *tb;
@@ -478,10 +478,39 @@ limbsof(int top)
 // prime's length.  Garner's h = (v2 - v1)*c2 mod q is a product and a
 // masked subtraction mod q, and v1 + p*h a plain product, every digit
 // of both multiplied whatever it is.
+/*
+ * The workers are called through volatile pointers, so that each has
+ * frames of its own, and what they leave there is cleared
+ * (mpstackclear, mpaux.c).
+ */
+static int
+mpexpmont(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
+{
+	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, int (*)(void)) = expwork;
+	int r;
+
+	r = f(b, e, m, res, stop);
+	mpstackclear();
+	return r;
+}
+
+static int	crtwork(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*);
+
 int
 mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
 {
 	DITON;
+	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*) = crtwork;
+	int r;
+
+	r = f(x, p, q, kp, kq, c2, res);
+	mpstackclear();
+	return r;
+}
+
+static int
+crtwork(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
+{
 	Mont P, Q;
 	limb *mem, *rr, *one, *xh, *xl, *v1, *v2, *h, *acc, *tmp, *tab, *prod, c;
 	dlimb t;
@@ -597,10 +626,21 @@ mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *r
 // not be below it).  c may be nil, for a*b mod m.  Otherwise (an even
 // modulus, as ElGamal's p-1) it is libmp's general product, sum and
 // division, whose time follows the numbers.
+static void	muladdwork(mpint*, mpint*, mpint*, mpint*, mpint*);
+
 void
 mpmuladdmod(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
 {
 	DITON;
+	void (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*) = muladdwork;
+
+	f(a, b, c, m, res);
+	mpstackclear();
+}
+
+static void
+muladdwork(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
+{
 	Mont M;
 	mpint *t;
 	limb *mem, *rr, *x, *y;

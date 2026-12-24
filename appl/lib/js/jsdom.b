@@ -2213,12 +2213,31 @@ fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array o
 {
 	f: ref Fetched;
 	{
-		f = webget(id, method, url, hdr, body);
+		why: string;
+		if(!reads(method) && pgh != nil && pgh.maysend != nil)
+			why = pgh.maysend(pgh.id, method, url);
+		if(why != nil)
+			f = ref Fetched(id, 0, "", url, "", "", nil, why);
+		else
+			f = webget(id, method, url, hdr, body);
 	} exception e {
 	"*" =>
 		f = ref Fetched(id, 0, "", url, "", "", nil, "internal error: " + e);
 	}
 	c <-= f;
+}
+
+# a request that only reads: GET or HEAD (none given is GET)
+reads(method: string): int
+{
+	m := "";
+	for(i := 0; i < len method; i++) {
+		c := method[i];
+		if(c >= 'a' && c <= 'z')
+			c += 'A' - 'a';
+		m[len m] = c;
+	}
+	return m == "" || m == "GET" || m == "HEAD";
 }
 
 # fetchsync(url): [status, content type, body, url] or [0, error]

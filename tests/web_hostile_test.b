@@ -633,18 +633,27 @@ testExifLengths(t: ref T)
 # are made of
 testBigGradient(t: ref T)
 {
+	large := gradframes(t, "biggrad", 4000, 3000);
+	small := gradframes(t, "smallgrad", 1000, 1000);
+	t.assert(large < 5*small + 1000, sys->sprint("frames with large gradients took %d ms, with small ones %d", large, small));
+}
+
+# the time to show four frames of w by h, each with a gradient of its own
+gradframes(t: ref T, name: string, w, h: int): int
+{
 	s := "";
 	cols := array[] of {"orange", "red", "blue", "green"};
 	for(i := 0; i < len cols; i++) {
-		writefile(t, "gradframe" + string i + ".html", "<style>html { height: 100%; background: radial-gradient(circle at 0 0, black 0, " + cols[i] + " 200%) }</style>x");
-		s += "<iframe style='width: 4000px; height: 3000px; border: 0' src='gradframe" + string i + ".html'></iframe>";
+		f := sys->sprint("%sframe%d.html", name, i);
+		writefile(t, f, "<style>html { height: 100%; background: radial-gradient(circle at 0 0, black 0, " + cols[i] + " 200%) }</style>x");
+		s += sys->sprint("<iframe style='width: %dpx; height: %dpx; border: 0' src='%s'></iframe>", w, h, f);
 	}
-	writefile(t, "biggrad.html", s);
+	writefile(t, name + ".html", s);
 	t0 := sys->millisec();
-	renderclean(t, "biggrad.html", 800, 600);
+	renderclean(t, name + ".html", 800, 600);
 	ms := sys->millisec() - t0;
-	t.log(sys->sprint("biggrad.html %d ms", ms));
-	t.assert(ms < 6000, sys->sprint("frames with large gradients took %d ms", ms));
+	t.log(sys->sprint("%s.html %d ms", name, ms));
+	return ms;
 }
 
 # Positioned boxes nested 40 deep, each with a sibling, and inline-blocks
@@ -684,16 +693,25 @@ testNestedPositioned(t: ref T)
 # is now looked for among the siblings or children alone.
 testHasSiblings(t: ref T)
 {
+	few := siblings(t, 1000);
+	many := siblings(t, 3000);
+	t.assert(many < 5*few + 500, sys->sprint("3000 pairs of siblings took %d ms, 1000 took %d", many, few));
+}
+
+# the time to show n pairs of siblings that :has() is asked about
+siblings(t: ref T, n: int): int
+{
 	s := "<style>p:has(+ p) { color: red } p:has(~ i) { color: blue } div:has(> img) { color: green } div:has(+ div p) { color: gray }</style>";
-	for(i := 0; i < 3000; i++)
+	for(i := 0; i < n; i++)
 		s += "<p>x</p><div><b>y</b></div>";
 	s += "<i>z</i>";
-	writefile(t, "hassib.html", s);
+	name := sys->sprint("hassib%d.html", n);
+	writefile(t, name, s);
 	t0 := sys->millisec();
-	renderclean(t, "hassib.html", 800, 600);
+	renderclean(t, name, 800, 600);
 	ms := sys->millisec() - t0;
-	t.log(sys->sprint("hassib.html %d ms", ms));
-	t.assert(ms < 5000, sys->sprint("hassib.html took %d ms", ms));
+	t.log(sys->sprint("%s %d ms", name, ms));
+	return ms;
 }
 
 # CSS functions with nothing in them, a blank, or commas alone: "rgb( )"

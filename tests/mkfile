@@ -752,6 +752,7 @@ SYSMODULES=\
 	csv.m\
 	rfc822.m\
 	man.m\
+	wmsrv.m\
 
 DISBIN=$ROOT/dis/tests
 

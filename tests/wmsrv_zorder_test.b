@@ -32,6 +32,10 @@ include "sys.m";
 
 include "draw.m";
 
+include "wmsrv.m";
+	wmsrv: Wmsrv;
+	Client: import wmsrv;
+
 include "testing.m";
 	testing: Testing;
 	T: import testing;
@@ -452,6 +456,158 @@ testXenithRaceCondition(t: ref T)
 
 # ─── init ─────────────────────────────────────────────────────────────────────
 
+# ── wmsrv.b's own list ───────────────────────────────────────────────
+# Clients with no windows, so nothing is drawn.
+
+realclients(t: ref T, n: int): array of ref Client
+{
+	wmsrv = load Wmsrv Wmsrv->PATH;
+	if(wmsrv == nil)
+		t.fatal(sys->sprint("load %s: %r", Wmsrv->PATH));
+	(wm, nil, nil) := wmsrv->init("zordertest");
+	if(wm == nil)
+		t.skip(sys->sprint("no /chan to serve in: %r"));
+	a := array[n] of ref Client;
+	for(i := 0; i < n; i++) {
+		a[i] = ref Client(nil, nil, nil, nil, 0, 0, nil, nil, nil, nil, i, i, i, nil);
+		a[i].top();
+	}
+	return a;
+}
+
+# the clients' numbers, top first, no more than ten
+realorder(): string
+{
+	s := "";
+	n := 0;
+	for(z := wmsrv->top(); z != nil && n < 10; z = z.znext) {
+		s += string z.id;
+		n++;
+	}
+	return s;
+}
+
+testRealOrder(t: ref T)
+{
+	a := realclients(t, 4);
+	t.assertseq(realorder(), "3210", "each on top of the one before");
+	a[1].top();
+	t.assertseq(realorder(), "1320", "one from the middle raised");
+	a[1].top();
+	t.assertseq(realorder(), "1320", "the top one raised");
+	a[1].bottom();
+	t.assertseq(realorder(), "3201", "the top one lowered");
+	a[1].bottom();
+	t.assertseq(realorder(), "3201", "the bottom one lowered");
+	a[2].bottom();
+	t.assertseq(realorder(), "3012", "one from the middle lowered");
+	a[3].remove();
+	t.assertseq(realorder(), "012", "the top one removed");
+	a[2].remove();
+	t.assertseq(realorder(), "01", "the bottom one removed");
+	a[0].remove();
+	a[1].remove();
+	t.assertseq(realorder(), "", "all removed");
+	a[1].top();
+	t.assertseq(realorder(), "1", "one put back");
+	wmsrv->stop();
+}
+
+lower(c: ref Client, done: chan of int)
+{
+	c.bottom();
+	done <-= 1;
+}
+
+mover(a: array of ref Client, me, n: int, done: chan of int)
+{
+	for(i := 0; n < 0 || i < n; i++) {
+		c := a[(i*7 + me*3) % len a];
+		if((i + me) & 1)
+			c.bottom();
+		else
+			c.top();
+	}
+	done <-= 1;
+}
+
+waitfor(done: chan of int, n: int): int
+{
+	tick := chan[1] of int;
+	spawn timeout(tick, 20000);
+	while(n > 0)
+		alt {
+		<-done =>
+			n--;
+		<-tick =>
+			return 0;
+		}
+	return 1;
+}
+
+timeout(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+# A client that has left lowered or raised: its old place in the list was
+# joined to the list's end, a loop, and the call never returned.
+testRealRemoved(t: ref T)
+{
+	a := realclients(t, 3);
+	a[2].remove();
+	done := chan[1] of int;
+	spawn lower(a[2], done);
+	if(!waitfor(done, 1))
+		t.fatal("lowering a client that has left did not end");
+	t.assertseq(realorder(), "10", "it is not back in the list");
+	a[2].top();
+	t.assertseq(realorder(), "210", "raised, it is");
+	wmsrv->stop();
+}
+
+# Lucifer's presentation zone raises and lowers from several procs
+testRealManyProcs(t: ref T)
+{
+	a := realclients(t, 6);
+	done := chan[4] of int;
+	for(i := 0; i < 4; i++)
+		spawn mover(a, i, 5000, done);
+	if(!waitfor(done, 4))
+		t.fatal("procs raising and lowering at once did not end");
+	t.asserteq(len realorder(), len a, "each client is in the list once");
+	wmsrv->stop();
+}
+
+# and one of them may be killed at any point
+testRealKilled(t: ref T)
+{
+	a := realclients(t, 6);
+	never := chan of int;
+	done := chan[1] of int;
+	for(i := 0; i < 100; i++) {
+		pidc := chan of int;
+		spawn victim(a, i, never, pidc);
+		pid := <-pidc;
+		sys->sleep(i & 1);
+		fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+		if(fd == nil || sys->fprint(fd, "kill") < 0)
+			t.fatal(sys->sprint("kill: %r"));
+	}
+	spawn lower(a[0], done);
+	if(!waitfor(done, 1))
+		t.fatal("a proc killed as it raised a window left the list held");
+	t.asserteq(len realorder(), len a, "each client is in the list once");
+	wmsrv->stop();
+}
+
+victim(a: array of ref Client, me: int, never, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	mover(a, me, -1, never);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -491,6 +647,12 @@ init(nil: ref Draw->Context, args: list of string)
 	# Sequence: xenith launch + exit
 	run("XenithLaunchExit",     testXenithLaunchExit);
 	run("XenithRaceCondition",  testXenithRaceCondition);
+
+	# wmsrv itself
+	run("RealOrder",            testRealOrder);
+	run("RealRemoved",          testRealRemoved);
+	run("RealManyProcs",        testRealManyProcs);
+	run("RealKilled",           testRealKilled);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

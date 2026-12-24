@@ -31,6 +31,7 @@ HangupReuseTest: module
 SRCFILE: con "/tests/hangup_reuse_test.b";
 Ms: con 4000;		# each case goes on so long
 Wait: con 8000;		# and nothing in it takes this long
+Tick: con 500;		# how often that is looked at
 
 passed := 0;
 failed := 0;
@@ -58,10 +59,16 @@ run(name: string, testfn: ref fn(t: ref T))
 		failed++;
 }
 
-timer(c: chan of int, ms: int)
+# One for a whole case, never one a round: a Prog asleep has a thread of
+# the host's, and thousands of rounds left as many asleep at once.  The
+# threads outlast the sleep: they made every test after this one slower,
+# or there were no more to be had ("panic: thr_create failed").
+ticker(c: chan of int)
 {
-	sys->sleep(ms);
-	c <-= -1;
+	for(;;){
+		sys->sleep(Tick);
+		c <-= 1;
+	}
 }
 
 announce(t: ref T): (Sys->Connection, string)
@@ -98,6 +105,8 @@ listenproc(c: Sys->Connection, go, done: chan of int)
 testListen(t: ref T)
 {
 	nothere(t);
+	tick := chan of int;
+	spawn ticker(tick);
 	end := sys->millisec() + Ms;
 	for(n := 0; sys->millisec() - end < 0; n++){
 		(c, port) := announce(t);
@@ -109,15 +118,17 @@ testListen(t: ref T)
 			sys->sleep(0);
 		sys->fprint(c.cfd, "hangup");
 		(nil, nil) = sys->dial("tcp!127.0.0.1!" + port, nil);
-		tm := chan[1] of int;
-		spawn timer(tm, Wait);
-		alt{
-		ok := <-done =>
-			if(ok != -1)
-				t.fatal(sys->sprint("round %d: a call was taken after the hangup", n));
-		<-tm =>
-			t.fatal(sys->sprint("round %d: the listener was not told of the hangup", n));
-		}
+		start := sys->millisec();
+		for(told := 0; !told; )
+			alt{
+			ok := <-done =>
+				if(ok != -1)
+					t.fatal(sys->sprint("round %d: a call was taken after the hangup", n));
+				told = 1;
+			<-tick =>
+				if(sys->millisec() - start > Wait)
+					t.fatal(sys->sprint("round %d: the listener was not told of the hangup", n));
+			}
 	}
 	t.log(sys->sprint("%d rounds", n));
 }
@@ -238,6 +249,8 @@ reader(fd: ref Sys->FD, me: string, bad: chan of string, done: chan of int)
 
 hanger(port: string, id: int, end: int, bad: chan of string, fin: chan of string)
 {
+	tick := chan of int;
+	spawn ticker(tick);
 	for(n := 0; sys->millisec() - end < 0; n++){
 		(ok, c) := sys->dial("tcp!127.0.0.1!" + port, nil);
 		if(ok < 0){
@@ -252,15 +265,16 @@ hanger(port: string, id: int, end: int, bad: chan of string, fin: chan of string
 			sys->sleep(0);
 		sys->fprint(c.cfd, "hangup");
 		c.dfd = c.cfd = nil;
-		tm := chan[1] of int;
-		spawn timer(tm, Wait);
-		for(i = 0; i < 3; i++)
+		start := sys->millisec();
+		for(told := 0; told < 3; )
 			alt{
 			<-done =>
-				;
-			<-tm =>
-				fin <-= sys->sprint("round %d: a reader was not told of the hangup", n);
-				return;
+				told++;
+			<-tick =>
+				if(sys->millisec() - start > Wait){
+					fin <-= sys->sprint("round %d: a reader was not told of the hangup", n);
+					return;
+				}
 			}
 	}
 	fin <-= nil;

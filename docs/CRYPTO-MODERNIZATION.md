@@ -605,8 +605,8 @@ Under it:
   to known answers (RFC 6979's own for P-256 and P-384) and to valgrind.
   Ed25519 (`libkeyring/ed25519alg.c`) multiplies the base point by the
   secret scalar and by a signature's nonce four bits at a time, always
-  adding one of sixteen multiples chosen by a mask (it was
-  double-and-add, an addition for each set bit), and makes S = (r + ha)
+  adding or taking away one of eight odd multiples chosen by a mask (it
+  was double-and-add, an addition for each set bit), and makes S = (r + ha)
   mod L in fixed limbs (it was `libmp`'s multiplication and division);
   `tests/host/ed25519_test.sh` holds the signatures to the same bytes,
   the scalar arithmetic to `libmp`'s, and both to valgrind.

@@ -797,6 +797,28 @@ fe_tobytes(uchar *s, const fe h)
 	s[31] = (uchar)(t[9] >> 18);
 }
 
+/*
+ * a + x*y, by SMADDL on arm64.  Left to C the compilers widen x and y
+ * and use MUL, which a Cortex-A53 does a cycle faster when the upper
+ * half of a number is 0: when a limb is not below 0, so that the time
+ * was the signs of the limbs, and the same for a key each time.
+ */
+static i64
+mla(i64 a, i32 x, i32 y)
+{
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+	__asm__("smaddl %0, %w1, %w2, %0" : "+r"(a) : "r"(x), "r"(y));
+	return a;
+#else
+	return a + (i64)x*y;
+#endif
+}
+
+/*
+ * h = f*g.  |f|, |g| < 1.65*2^26 for the even limbs, 1.65*2^25 for the
+ * odd (19 times one of g's is then an i32): sums of three of fe_mul's
+ * or fe_sq2's, whose limbs are within 1.01*2^25 and 1.01*2^24.
+ */
 static void
 fe_mul(fe h, const fe f, const fe g)
 {
@@ -804,23 +826,55 @@ fe_mul(fe h, const fe f, const fe g)
 	i32 f5 = f[5], f6 = f[6], f7 = f[7], f8 = f[8], f9 = f[9];
 	i32 g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3], g4 = g[4];
 	i32 g5 = g[5], g6 = g[6], g7 = g[7], g8 = g[8], g9 = g[9];
-	i64 g1_19 = 19 * (i64)g1, g2_19 = 19 * (i64)g2, g3_19 = 19 * (i64)g3, g4_19 = 19 * (i64)g4, g5_19 = 19 * (i64)g5;
-	i64 g6_19 = 19 * (i64)g6, g7_19 = 19 * (i64)g7, g8_19 = 19 * (i64)g8, g9_19 = 19 * (i64)g9;
-	i64 f1_2 = 2 * (i64)f1, f3_2 = 2 * (i64)f3, f5_2 = 2 * (i64)f5, f7_2 = 2 * (i64)f7, f9_2 = 2 * (i64)f9;
+	i32 g1_19 = 19 * g1, g2_19 = 19 * g2, g3_19 = 19 * g3;
+	i32 g4_19 = 19 * g4, g5_19 = 19 * g5, g6_19 = 19 * g6;
+	i32 g7_19 = 19 * g7, g8_19 = 19 * g8, g9_19 = 19 * g9;
+	i32 f1_2 = 2 * f1, f3_2 = 2 * f3, f5_2 = 2 * f5;
+	i32 f7_2 = 2 * f7, f9_2 = 2 * f9;
 	i64 h0, h1, h2, h3, h4, h5, h6, h7, h8, h9;
 	i64 carry0, carry1, carry2, carry3, carry4;
 	i64 carry5, carry6, carry7, carry8, carry9;
 
-	h0 = (i64)f0*g0 + (i64)f1_2*g9_19 + (i64)f2*g8_19 + (i64)f3_2*g7_19 + (i64)f4*g6_19 + (i64)f5_2*g5_19 + (i64)f6*g4_19 + (i64)f7_2*g3_19 + (i64)f8*g2_19 + (i64)f9_2*g1_19;
-	h1 = (i64)f0*g1 + (i64)f1*g0 + (i64)f2*g9_19 + (i64)f3*g8_19 + (i64)f4*g7_19 + (i64)f5*g6_19 + (i64)f6*g5_19 + (i64)f7*g4_19 + (i64)f8*g3_19 + (i64)f9*g2_19;
-	h2 = (i64)f0*g2 + (i64)f1_2*g1 + (i64)f2*g0 + (i64)f3_2*g9_19 + (i64)f4*g8_19 + (i64)f5_2*g7_19 + (i64)f6*g6_19 + (i64)f7_2*g5_19 + (i64)f8*g4_19 + (i64)f9_2*g3_19;
-	h3 = (i64)f0*g3 + (i64)f1*g2 + (i64)f2*g1 + (i64)f3*g0 + (i64)f4*g9_19 + (i64)f5*g8_19 + (i64)f6*g7_19 + (i64)f7*g6_19 + (i64)f8*g5_19 + (i64)f9*g4_19;
-	h4 = (i64)f0*g4 + (i64)f1_2*g3 + (i64)f2*g2 + (i64)f3_2*g1 + (i64)f4*g0 + (i64)f5_2*g9_19 + (i64)f6*g8_19 + (i64)f7_2*g7_19 + (i64)f8*g6_19 + (i64)f9_2*g5_19;
-	h5 = (i64)f0*g5 + (i64)f1*g4 + (i64)f2*g3 + (i64)f3*g2 + (i64)f4*g1 + (i64)f5*g0 + (i64)f6*g9_19 + (i64)f7*g8_19 + (i64)f8*g7_19 + (i64)f9*g6_19;
-	h6 = (i64)f0*g6 + (i64)f1_2*g5 + (i64)f2*g4 + (i64)f3_2*g3 + (i64)f4*g2 + (i64)f5_2*g1 + (i64)f6*g0 + (i64)f7_2*g9_19 + (i64)f8*g8_19 + (i64)f9_2*g7_19;
-	h7 = (i64)f0*g7 + (i64)f1*g6 + (i64)f2*g5 + (i64)f3*g4 + (i64)f4*g3 + (i64)f5*g2 + (i64)f6*g1 + (i64)f7*g0 + (i64)f8*g9_19 + (i64)f9*g8_19;
-	h8 = (i64)f0*g8 + (i64)f1_2*g7 + (i64)f2*g6 + (i64)f3_2*g5 + (i64)f4*g4 + (i64)f5_2*g3 + (i64)f6*g2 + (i64)f7_2*g1 + (i64)f8*g0 + (i64)f9_2*g9_19;
-	h9 = (i64)f0*g9 + (i64)f1*g8 + (i64)f2*g7 + (i64)f3*g6 + (i64)f4*g5 + (i64)f5*g4 + (i64)f6*g3 + (i64)f7*g2 + (i64)f8*g1 + (i64)f9*g0;
+	h0 = mla(0, f0, g0); h0 = mla(h0, f1_2, g9_19); h0 = mla(h0, f2, g8_19);
+	h0 = mla(h0, f3_2, g7_19); h0 = mla(h0, f4, g6_19); h0 = mla(h0, f5_2, g5_19);
+	h0 = mla(h0, f6, g4_19); h0 = mla(h0, f7_2, g3_19); h0 = mla(h0, f8, g2_19);
+	h0 = mla(h0, f9_2, g1_19);
+	h1 = mla(0, f0, g1); h1 = mla(h1, f1, g0); h1 = mla(h1, f2, g9_19);
+	h1 = mla(h1, f3, g8_19); h1 = mla(h1, f4, g7_19); h1 = mla(h1, f5, g6_19);
+	h1 = mla(h1, f6, g5_19); h1 = mla(h1, f7, g4_19); h1 = mla(h1, f8, g3_19);
+	h1 = mla(h1, f9, g2_19);
+	h2 = mla(0, f0, g2); h2 = mla(h2, f1_2, g1); h2 = mla(h2, f2, g0);
+	h2 = mla(h2, f3_2, g9_19); h2 = mla(h2, f4, g8_19); h2 = mla(h2, f5_2, g7_19);
+	h2 = mla(h2, f6, g6_19); h2 = mla(h2, f7_2, g5_19); h2 = mla(h2, f8, g4_19);
+	h2 = mla(h2, f9_2, g3_19);
+	h3 = mla(0, f0, g3); h3 = mla(h3, f1, g2); h3 = mla(h3, f2, g1);
+	h3 = mla(h3, f3, g0); h3 = mla(h3, f4, g9_19); h3 = mla(h3, f5, g8_19);
+	h3 = mla(h3, f6, g7_19); h3 = mla(h3, f7, g6_19); h3 = mla(h3, f8, g5_19);
+	h3 = mla(h3, f9, g4_19);
+	h4 = mla(0, f0, g4); h4 = mla(h4, f1_2, g3); h4 = mla(h4, f2, g2);
+	h4 = mla(h4, f3_2, g1); h4 = mla(h4, f4, g0); h4 = mla(h4, f5_2, g9_19);
+	h4 = mla(h4, f6, g8_19); h4 = mla(h4, f7_2, g7_19); h4 = mla(h4, f8, g6_19);
+	h4 = mla(h4, f9_2, g5_19);
+	h5 = mla(0, f0, g5); h5 = mla(h5, f1, g4); h5 = mla(h5, f2, g3);
+	h5 = mla(h5, f3, g2); h5 = mla(h5, f4, g1); h5 = mla(h5, f5, g0);
+	h5 = mla(h5, f6, g9_19); h5 = mla(h5, f7, g8_19); h5 = mla(h5, f8, g7_19);
+	h5 = mla(h5, f9, g6_19);
+	h6 = mla(0, f0, g6); h6 = mla(h6, f1_2, g5); h6 = mla(h6, f2, g4);
+	h6 = mla(h6, f3_2, g3); h6 = mla(h6, f4, g2); h6 = mla(h6, f5_2, g1);
+	h6 = mla(h6, f6, g0); h6 = mla(h6, f7_2, g9_19); h6 = mla(h6, f8, g8_19);
+	h6 = mla(h6, f9_2, g7_19);
+	h7 = mla(0, f0, g7); h7 = mla(h7, f1, g6); h7 = mla(h7, f2, g5);
+	h7 = mla(h7, f3, g4); h7 = mla(h7, f4, g3); h7 = mla(h7, f5, g2);
+	h7 = mla(h7, f6, g1); h7 = mla(h7, f7, g0); h7 = mla(h7, f8, g9_19);
+	h7 = mla(h7, f9, g8_19);
+	h8 = mla(0, f0, g8); h8 = mla(h8, f1_2, g7); h8 = mla(h8, f2, g6);
+	h8 = mla(h8, f3_2, g5); h8 = mla(h8, f4, g4); h8 = mla(h8, f5_2, g3);
+	h8 = mla(h8, f6, g2); h8 = mla(h8, f7_2, g1); h8 = mla(h8, f8, g0);
+	h8 = mla(h8, f9_2, g9_19);
+	h9 = mla(0, f0, g9); h9 = mla(h9, f1, g8); h9 = mla(h9, f2, g7);
+	h9 = mla(h9, f3, g6); h9 = mla(h9, f4, g5); h9 = mla(h9, f5, g4);
+	h9 = mla(h9, f6, g3); h9 = mla(h9, f7, g2); h9 = mla(h9, f8, g1);
+	h9 = mla(h9, f9, g0);
 
 	carry0 = (h0 + (i64)(1 << 25)) >> 26; h1 += carry0; h0 -= SHL(carry0, 26);
 	carry4 = (h4 + (i64)(1 << 25)) >> 26; h5 += carry4; h4 -= SHL(carry4, 26);
@@ -845,11 +899,23 @@ fe_sq(fe h, const fe f)
 	fe_mul(h, f, f);
 }
 
+/* h = 2*f*f, carried: ge_p2_dbl takes a difference from it before it multiplies */
 static void
 fe_sq2(fe h, const fe f)
 {
+	static const uchar bits[10] = { 26, 25, 26, 25, 26, 25, 26, 25, 26, 25 };
+	i32 c[10];
+	int i;
+
 	fe_sq(h, f);
-	fe_add(h, h, h);
+	for(i = 0; i < 10; i++){
+		h[i] *= 2;
+		c[i] = (h[i] + (1 << (bits[i]-1))) >> bits[i];
+		h[i] -= c[i] * (1 << bits[i]);
+	}
+	h[0] += 19 * c[9];
+	for(i = 1; i < 10; i++)
+		h[i] += c[i-1];
 }
 
 static void

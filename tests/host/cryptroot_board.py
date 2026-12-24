@@ -35,6 +35,10 @@ def check(what, ok, out=""):
 		print("\n".join(out.splitlines()[-25:]))
 
 if not os.access(emu, os.X_OK):
+	# CI builds one for this; elsewhere it is not an error to have none
+	if os.environ.get("GITHUB_ACTIONS"):
+		check("a hosted emulator at " + emu + " to make the volume with", False)
+		sys.exit(1)
 	print("      virt: cryptroot: no hosted emulator at " + emu + " to make the volume with; not run")
 	sys.exit(0)
 

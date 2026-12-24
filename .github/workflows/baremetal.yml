@@ -84,6 +84,11 @@ on:
       - 'appl/wm/logon.b'
       - 'tests/host/baremetal_test.sh'
       - 'tests/host/dist_board.py'
+      - 'tests/host/cryptroot_board.py'
+      - 'appl/lib/diskcrypt.b'
+      - 'appl/lib/keyslot.b'
+      - 'appl/cmd/disk/gefs/**'
+      - 'appl/cmd/disk/crypt.b'
       - 'tests/host/baremetal_riscv64_test.sh'
       - 'tools/mkrootfs.py'
       - 'tools/mkcard.py'
@@ -111,6 +116,11 @@ on:
       - 'appl/wm/logon.b'
       - 'tests/host/baremetal_test.sh'
       - 'tests/host/dist_board.py'
+      - 'tests/host/cryptroot_board.py'
+      - 'appl/lib/diskcrypt.b'
+      - 'appl/lib/keyslot.b'
+      - 'appl/cmd/disk/gefs/**'
+      - 'appl/cmd/disk/crypt.b'
       - 'tests/host/baremetal_riscv64_test.sh'
       - 'tools/mkcard.py'
       - 'tools/mkpiimage.sh'
@@ -145,8 +155,9 @@ jobs:
           # a check near the end of that machine's list, required by
           # name, because a run that reached it ran what came before.
           # 28 minutes, and 16 for dist_board.py's four boots from a card
+          # and 12 for cryptroot_board.py's three
           - platform: virt
-            timeout: 60
+            timeout: 80
             least: 100
             last: 'PASS: virt: Lucifer draws the desktop on the ramfb screen'
           - platform: bcm2837
@@ -270,6 +281,16 @@ jobs:
             echo "::error::mk install failed in $d"; exit 1; }
         done
         test -f dis/sh.dis && test -f dis/lucifer.dis
+
+    # cryptroot_board.py's card carries an encrypted volume, which the
+    # hosted emulator makes (disk/crypt, disk/gefs): without one that
+    # check would not run, and says so as a failure here.
+    - name: Build the hosted emulator
+      if: matrix.platform == 'virt'
+      run: |
+        set -e
+        ./build-linux-amd64.sh headless > /tmp/emu-build.log 2>&1 || { tail -40 /tmp/emu-build.log; echo "::error::the hosted emulator did not build"; exit 1; }
+        test -x emu/Linux/o.emu
 
     - name: Build the kernel, boot it, and run the checks
       env:

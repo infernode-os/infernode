@@ -79,12 +79,17 @@ while [ ! -s "$d/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 port=$(cat "$d/port")
 [ -n "$port" ] || { echo "FAIL: the server did not start"; exit 1; }
 u="http://127.0.0.1:$port"
+# The charon tool is not sent to a local address (as the agent's fetch
+# tools are not): its navigations name the server by a name of the
+# test's own, which a database given to cs makes the loopback's.
+tu="http://testsite:$port"
+echo 'ip=127.0.0.1 sys=testsite' > "$w/ndb"
 
 mkdir -p "$ROOT/tmp"
 cat >"$ROOT/tmp/charon_netfile.sh" <<SH
 load std
 bind -a '#I' /net
-ndb/cs
+ndb/cs -f $e/ndb
 wm/charon -h about:blank &
 for i in 1 2 3 4 5 6 7 8 9 10 { if {! ftest -e '#scharon/fs'} { sleep 1 } }
 mount -A '#scharon/fs' /mnt/charon
@@ -99,7 +104,7 @@ echo R_TOOL
 echo R_END
 settle
 echo R_NAV
-/tests/toolcall.dis /dis/veltro/tools/charon.dis 'navigate $u/link' 'reload' 'reload' 'reload' 'navigate $u/none' 'back' 'status'
+/tests/toolcall.dis /dis/veltro/tools/charon.dis 'navigate $tu/link' 'reload' 'reload' 'reload' 'navigate $tu/none' 'back' 'status'
 echo R_END
 settle
 echo R_FOLLOW; try follow 1; echo R_END; settle; show AFTERFOLLOW
@@ -135,7 +140,7 @@ kept() {
 	s=$(section "$1")
 	if echo "$s" | grep -q 'c0ffee'; then
 		fail "$2: the file's text is shown: $(echo "$s" | grep c0ffee | head -1)"
-	elif ! echo "$s" | grep -q "^url $u/"; then
+	elif ! echo "$s" | grep -q "^url $u/" && ! echo "$s" | grep -q "^url $tu/"; then
 		fail "$2: the address is $(echo "$s" | grep '^url ')"
 	else
 		pass "$2: the page stays, the file is not shown"

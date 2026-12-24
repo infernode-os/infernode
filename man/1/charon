@@ -220,7 +220,19 @@ gave for that request, and the approval is used up.
 A field changed after the approval (by the page's scripts too), another
 form, an approval forged or used again: the form is not sent, and the
 command says why.
-A page's script that posts is refused, and its console says so.
+A page's script that posts is refused, and its console says so:
+a form its script submits by
+.BR POST ,
+and any request its script makes that is not a
+.B GET
+or
+.B HEAD
+.RB ( fetch ,
+.BR XMLHttpRequest ,
+.BR sendBeacon ),
+whoever's click ran the script.
+A page that sends its form by script cannot be posted to from a gated
+session.
 A form sent by
 .B GET
 is not held: anything a GET can carry, so can a URL opened.
@@ -240,12 +252,16 @@ the key
 .BI user= user\f1,
 if given), where
 .I host
-is the page's host.
+is the host of the page's own address: where it was fetched from,
+after redirects, whatever its
+.B "<base href>"
+says.
+The key is named by host alone, with no port.
 Its user goes into the text or e-mail field before the password field,
 if there is one, and its password into the password field.
 Only on an https page whose form is sent by
 .B POST
-over https to the same host, with one password field (two are taken
+over https to the same host and port, with one password field (two are taken
 for a new password, and not filled).
 The form holding it is then sent only so: a button whose
 .B formmethod
@@ -257,6 +273,7 @@ No file shows the password (see
 nor does the request the user is asked about; the page's scripts and
 the site have it, as with any browser that fills one in.
 The key is in the factotum of the machine the browser runs on.
+If the page is left, or the form changes, while factotum is asked, nothing is filled.
 .TP
 .B request
 Write a command,
@@ -385,9 +402,16 @@ attribute names; it is in form 0 if none.
 Controls in a template's content are not listed.
 A password field's value is
 .B ********
-when it holds anything, here and in its
-.BR attrs :
-the files say that it is filled, not with what.
+when it holds anything, here, in its
+.B attrs
+and in
+.BR text :
+the files say that it is filled, not with what or how much.
+A field
+.B signin
+filled is shown so whatever its type becomes (a page's own
+show-password button makes it a text field), for as long as the page
+is shown, and is drawn masked.
 The page's scripts, and the form when sent, have the value.
 .TP
 .B find

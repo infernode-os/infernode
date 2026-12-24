@@ -82,5 +82,27 @@ else
 	failed "the Windows package copies usr and is not scrubbed"
 fi
 
+# the PowerShell copy is the shell one's: the same algorithm names, in
+# its one pattern, and files as large (it knew four names and looked at
+# files under 64K: an ML-DSA or SLH-DSA key left outside a keyring\ was
+# refused on every platform but Windows)
+shalgs=$(sed -n 's/.*case \$alg in \([a-z0-9|]*\)) true.*/\1/p' tools/release-scrub.sh | tr '|' '\n' | sort -u)
+psalgs=$(sed -n "s/.*\$head\[1\] -match '^(\([a-z0-9|]*\))\$'.*/\1/p" "$W" | tr '|' '\n' | sort -u)
+if [ -z "$shalgs" ] || [ -z "$psalgs" ]; then
+	failed "the algorithm names of release-scrub.sh or of release.yml's PowerShell copy were not found"
+elif [ "$shalgs" = "$psalgs" ]; then
+	pass "the PowerShell copy knows the key files release-scrub.sh knows ($(echo "$shalgs" | wc -l | tr -d ' '))"
+else
+	failed "the PowerShell copy and release-scrub.sh differ in:$(echo "$shalgs
+$psalgs" | sort | uniq -u | tr '\n' ' ')"
+fi
+shk=$(sed -n 's/.*-type f -size -\([0-9]*\)k -print.*/\1/p' tools/release-scrub.sh)
+psb=$(sed -n 's/.*\$_\.Length -le \([0-9]*\) }.*/\1/p' "$W")
+if [ -n "$shk" ] && [ -n "$psb" ] && [ "$psb" = $(( (shk - 1) * 1024 )) ]; then
+	pass "and looks at files as large ($psb bytes)"
+else
+	failed "release-scrub.sh looks at files under ${shk:-?}k and the PowerShell copy at files of ${psb:-?} bytes"
+fi
+
 [ $fail = 0 ] || exit 1
 exit 0

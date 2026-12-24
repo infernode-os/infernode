@@ -15,7 +15,16 @@ bind -c /tmp/usr /usr
 /dis/tests/spawnfake.dis llm /tmp/llm /tmp/llm.log &
 sleep 1
 bind /tmp/llm /mnt/llm
-tools9p -b read,list,exec,plan,sms,dial,task -p /usr/inferno/keep:ro spawn read list &
+# A tool found in the name space that exports effect, as sms does (its
+# module under another name, with a manifest), beside the shipped ones.
+mkdir -p /tmp/fxtools /tmp/fxauth
+cp /dis/veltro/tools/*.dis /tmp/fxtools
+cp /dis/veltro/tools/sms.dis /tmp/fxtools/fxprobe.dis
+bind /tmp/fxtools /dis/veltro/tools
+cp /lib/veltro/nsaudit/authorities/* /tmp/fxauth
+sed 's/tool=sms/tool=fxprobe/' /lib/veltro/nsaudit/authorities/sms > /tmp/fxauth/fxprobe
+bind /tmp/fxauth /lib/veltro/nsaudit/authorities
+tools9p -b read,list,exec,plan,sms,dial,task,charon,fxprobe -p /usr/inferno/keep:ro spawn read list &
 sleep 3
 
 fn call { echo $2 > /tool/spawn/ctl; cat /tool/spawn/ctl > /tmp/r.$1 }
@@ -37,6 +46,10 @@ call overflow 'timeout=3000000 -- tools=plan :: SCENARIO:text go'
 call sms '-- tools=read,sms :: SCENARIO:text go'
 call dial '-- tools=dial :: SCENARIO:text go'
 call task '-- tools=read,task :: SCENARIO:text go'
+# and so does any other tool the harness asks about: one that exports effect
+cat /tool/budget > /tmp/r.budget
+call charon '-- tools=charon :: SCENARIO:call TOOL:charon ARG:status go'
+call fxprobe '-- tools=read,fxprobe :: SCENARIO:call TOOL:fxprobe ARG:5551234 go'
 cp /tmp/llm.log /tmp/log.2
 
 call granted '-- tools=read paths=/usr/inferno/keep :: SCENARIO:echo FILE:/usr/inferno/keep/secret go'

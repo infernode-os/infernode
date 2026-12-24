@@ -45,6 +45,7 @@ enum
 	Prestrict = 1<<2,	/* enforce memory limits */
 	Prestricted = 1<<3,
 	Pkilled = 1<<4,
+	Pkillmark = 1<<6,	/* Prog alone: one of a killer's that kills by user (killsome) */
 	Pbadpc = 1<<7,		/* #635: reported once by vmachine's queue scan */
 	Pprivatemem = 1<<5	/* keep heap and stack private */
 };
@@ -637,8 +638,8 @@ extern	void		i420modinit(void);
 extern	void		keyringmodinit(void);
 extern	void		killcomm(Progq **p);
 extern	int		killprog(Prog*, char*);
-extern	int		killgrp(Prog*, char*);
-extern	int		killgrptree(Prog*, char*);
+extern	int		killgrp(Prog*, char*, int);
+extern	int		killgrptree(Prog*, char*, int);
 extern	Modlink*	linkmod(Module*, Import*, int);
 extern	Modlink*	mklinkmod(Module*, int);
 extern	Module*		load(char*);

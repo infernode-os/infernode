@@ -49,8 +49,8 @@ static const int16 mlkem_zetas[128] = {
  * nearest 0, between about -q/2 and q/2.  It is not in [0, q):
  * mlkem_poly_normalize makes that, where an encoding needs it.
  */
-int16
-mlkem_barrett_reduce(int16 a)
+static inline int16
+barrett(int16 a)
 {
 	int16 t;
 	int32 v;
@@ -66,8 +66,8 @@ mlkem_barrett_reduce(int16 a)
  * Montgomery reduction: given a 32-bit integer a, compute
  * a * 2^{-16} mod q.
  */
-int16
-mlkem_montgomery_reduce(int32 a)
+static inline int16
+montgomery(int32 a)
 {
 	int16 t;
 
@@ -80,12 +80,36 @@ mlkem_montgomery_reduce(int32 a)
  * Conditional subtraction of q.
  * If a >= q, returns a - q; else returns a.
  */
-int16
-mlkem_cond_sub_q(int16 a)
+static inline int16
+condsubq(int16 a)
 {
 	a -= MLKEM_Q;
 	a += (a >> 15) & MLKEM_Q;
 	return a;
+}
+
+/*
+ * The same for the other files.  In this one the loops use the three
+ * above, which the compiler puts in line: called as functions (the
+ * emulator's -O does not put a function with a public name in line)
+ * they were a fifth of ML-KEM's instructions.
+ */
+int16
+mlkem_barrett_reduce(int16 a)
+{
+	return barrett(a);
+}
+
+int16
+mlkem_montgomery_reduce(int32 a)
+{
+	return montgomery(a);
+}
+
+int16
+mlkem_cond_sub_q(int16 a)
+{
+	return condsubq(a);
 }
 
 /*
@@ -107,7 +131,7 @@ mlkem_ntt(int16 r[MLKEM_N])
 		for(start = 0; start < MLKEM_N; start += 2*len){
 			zeta = mlkem_zetas[k++];
 			for(j = start; j < start + len; j++){
-				t = mlkem_montgomery_reduce((int32)zeta * r[j + len]);
+				t = montgomery((int32)zeta * r[j + len]);
 				r[j + len] = r[j] - t;
 				r[j] = r[j] + t;
 			}
@@ -138,29 +162,29 @@ mlkem_invntt(int16 r[MLKEM_N])
 			zeta = mlkem_zetas[k--];
 			for(j = start; j < start + len; j++){
 				t = r[j];
-				r[j] = mlkem_barrett_reduce(t + r[j + len]);
-				r[j + len] = mlkem_montgomery_reduce(
+				r[j] = barrett(t + r[j + len]);
+				r[j + len] = montgomery(
 					(int32)zeta * (r[j + len] - t));
 			}
 		}
 	}
 	for(j = 0; j < MLKEM_N; j++)
-		r[j] = mlkem_montgomery_reduce((int32)f * r[j]);
+		r[j] = montgomery((int32)f * r[j]);
 }
 
 /*
  * Basemul: multiply two NTT-domain elements in Z_q[X]/(X^2 - zeta).
  * Computes r = a * b in each degree-2 quotient ring.
  */
-void
-mlkem_basemul(int16 r[2], const int16 a[2], const int16 b[2], int16 zeta)
+static inline void
+basemul(int16 r[2], const int16 a[2], const int16 b[2], int16 zeta)
 {
-	r[0] = mlkem_montgomery_reduce((int32)a[1] * b[1]);
-	r[0] = mlkem_montgomery_reduce((int32)r[0] * zeta);
-	r[0] += mlkem_montgomery_reduce((int32)a[0] * b[0]);
+	r[0] = montgomery((int32)a[1] * b[1]);
+	r[0] = montgomery((int32)r[0] * zeta);
+	r[0] += montgomery((int32)a[0] * b[0]);
 
-	r[1] = mlkem_montgomery_reduce((int32)a[0] * b[1]);
-	r[1] += mlkem_montgomery_reduce((int32)a[1] * b[0]);
+	r[1] = montgomery((int32)a[0] * b[1]);
+	r[1] += montgomery((int32)a[1] * b[0]);
 }
 
 /*
@@ -173,8 +197,8 @@ mlkem_poly_basemul(int16 r[MLKEM_N], const int16 a[MLKEM_N], const int16 b[MLKEM
 	int i;
 
 	for(i = 0; i < MLKEM_N/4; i++){
-		mlkem_basemul(&r[4*i],   &a[4*i],   &b[4*i],   mlkem_zetas[64 + i]);
-		mlkem_basemul(&r[4*i+2], &a[4*i+2], &b[4*i+2], -mlkem_zetas[64 + i]);
+		basemul(&r[4*i],   &a[4*i],   &b[4*i],   mlkem_zetas[64 + i]);
+		basemul(&r[4*i+2], &a[4*i+2], &b[4*i+2], -mlkem_zetas[64 + i]);
 	}
 }
 
@@ -211,7 +235,7 @@ mlkem_poly_reduce(int16 r[MLKEM_N])
 	int i;
 
 	for(i = 0; i < MLKEM_N; i++)
-		r[i] = mlkem_barrett_reduce(r[i]);
+		r[i] = barrett(r[i]);
 }
 
 /*
@@ -227,6 +251,6 @@ mlkem_poly_normalize(int16 r[MLKEM_N])
 		/* Barrett reduce gives (-q, q); make non-negative first */
 		r[i] += (r[i] >> 15) & MLKEM_Q;
 		/* Now in [0, 2q); subtract q if >= q */
-		r[i] = mlkem_cond_sub_q(r[i]);
+		r[i] = condsubq(r[i]);
 	}
 }

@@ -86,14 +86,30 @@ mkdirp(path: string)
 			mkdirp(path[0:i]);
 			break;
 		}
-	sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755);
+	if(sys->create(path, Sys->OREAD, Sys->DMDIR | 8r755) != nil)
+		setmode(path, Sys->DMDIR | 8r755);
 }
 
 put(path, text: string)
 {
 	fd := sys->create(path, Sys->OWRITE, 8r644);
-	if(fd != nil)
+	if(fd != nil) {
 		sys->fprint(fd, "%s", text);
+		fd = nil;
+		setmode(path, 8r644);
+	}
+}
+
+# A fixture has the mode the test says, not one its directory gave it:
+# create takes from the mode asked for what the directory's lacks, so
+# under a /tmp that is the owner's alone (the emulator's root made with
+# a umask of 077) every fixture was the owner's alone, and a worker,
+# which is none, read nothing of its own tool server's stand-in.
+setmode(path: string, mode: int)
+{
+	d := sys->nulldir;
+	d.mode = mode;
+	sys->wstat(path, d);
 }
 
 get(path: string): string
@@ -817,13 +833,13 @@ gatedchild(r: chan of (int, string))
 	pid := sys->pctl(Sys->FORKNS, nil);
 	e := world();
 	if(e == nil)
-		e = nsconstruct->restricttoolns(caps("spawn" :: "read" :: "sms" :: "dial" :: "task" :: nil, nil, nil, -1));
+		e = nsconstruct->restricttoolns(caps("spawn" :: "read" :: "sms" :: "dial" :: "task" :: "charon" :: nil, nil, nil, -1));
 	if(e != nil) {
 		r <-= (pid, e);
 		return;
 	}
 	e = "";
-	for(tl0 := "sms" :: "dial" :: "task" :: "Task" :: nil; tl0 != nil; tl0 = tl tl0)
+	for(tl0 := "sms" :: "dial" :: "task" :: "Task" :: "charon" :: nil; tl0 != nil; tl0 = tl tl0)
 		if(nsconstruct->restrictchildns(caps("read" :: hd tl0 :: nil, nil, nil, -1), 0) == nil) {
 			e += sys->sprint("a child was given %s; ", hd tl0);
 			break;
@@ -833,12 +849,78 @@ gatedchild(r: chan of (int, string))
 	r <-= (pid, e);
 }
 
+# A tool is gated because its module exports effect, as the harness has
+# it: one found in the name space under a name of its own (here sms's
+# module as fxprobe, read's as plainprobe, in a directory bound over the
+# tools') is gated or not by what it exports, and a child is refused the
+# one and given the other.
+foundgated(r: chan of (int, string))
+{
+	pid := sys->pctl(Sys->FORKNS, nil);
+	e := world();
+	if(e != nil) {
+		r <-= (pid, e);
+		return;
+	}
+	td := sys->sprint("/tmp/vct.%d/fxtools", pid);
+	mkdirp(td);
+	for(l := ("sms", "fxprobe") :: ("read", "plainprobe") :: ("spawn", "spawn") :: ("read", "read") :: nil; l != nil; l = tl l) {
+		(src, dst) := hd l;
+		if((e = copyfile("/dis/veltro/tools/" + src + ".dis", td + "/" + dst + ".dis")) != nil) {
+			r <-= (pid, e);
+			return;
+		}
+	}
+	if(sys->bind(td, "/dis/veltro/tools", Sys->MREPL) < 0) {
+		r <-= (pid, sys->sprint("bind %s: %r", td));
+		return;
+	}
+	e = "";
+	if(!nsconstruct->gatedtool("fxprobe"))
+		e += "a found tool that exports effect is not gated; ";
+	if(nsconstruct->gatedtool("plainprobe"))
+		e += "a found tool that exports no effect is gated; ";
+	if(nsconstruct->gatedtool("absent") || nsconstruct->gatedtool("../tools/fxprobe") || nsconstruct->gatedtool(""))
+		e += "a name that is no tool's is gated; ";
+	if(!nsconstruct->gatedtool("sms") || !nsconstruct->gatedtool("task"))
+		e += "sms and task, their modules not to be seen, are not gated; ";
+	if(nsconstruct->checkchildcaps(caps("read" :: "fxprobe" :: nil, nil, nil, -1)) == nil)
+		e += "a child's grant of a found effect tool passed the check; ";
+	if(nsconstruct->checkchildcaps(caps("read" :: "plainprobe" :: nil, nil, nil, -1)) != nil)
+		e += "a child's grant of a found tool with no effect was refused; ";
+	if(e == "") {
+		e = nsconstruct->restricttoolns(caps("spawn" :: "read" :: "fxprobe" :: "plainprobe" :: nil, nil, nil, -1));
+		if(e == nil && nsconstruct->restrictchildns(caps("read" :: "fxprobe" :: nil, nil, nil, -1), 0) == nil)
+			e = "a child was given a found tool that exports effect";
+	}
+	r <-= (pid, e);
+}
+
+copyfile(src, dst: string): string
+{
+	fd := sys->open(src, Sys->OREAD);
+	if(fd == nil)
+		return sys->sprint("open %s: %r", src);
+	out := sys->create(dst, Sys->OWRITE, 8r644);
+	if(out == nil)
+		return sys->sprint("create %s: %r", dst);
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		if(sys->write(out, buf, n) != n)
+			return sys->sprint("write %s: %r", dst);
+	return nil;
+}
+
 testGatedTools(t: ref T)
 {
 	inworker(t, gatedchild);
+	inworker(t, foundgated);
 	t.assert(nsconstruct->gatedtool("sms") && nsconstruct->gatedtool("dial") && nsconstruct->gatedtool("task"),
 		"sms, dial and task need the user's approval");
-	t.assert(!nsconstruct->gatedtool("read") && !nsconstruct->gatedtool("plan"), "read and plan do not");
+	# the harness asks about the browser's posts: charon exports effect
+	t.assert(nsconstruct->gatedtool("charon") && nsconstruct->gatedtool("Charon"), "so does charon");
+	t.assert(!nsconstruct->gatedtool("read") && !nsconstruct->gatedtool("plan") &&
+		!nsconstruct->gatedtool("exec") && !nsconstruct->gatedtool("spawn"), "read, plan, exec and spawn do not");
 }
 
 # The wallet's view: accounts, and nothing of the wallet's own files

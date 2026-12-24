@@ -421,6 +421,18 @@ authenticatedcommand(c: Sys->Connection, algs: list of string, addr: string,
 	cancel := chan[1] of int;
 	decided := chan[1] of int;
 	spawn authwatchdog(cancel, decided, sys->pctl(0, nil), c.cfd, authtimeout, host);
+	# A process group and a name space of its own, taken before
+	# auth->server makes this process the caller's: a Prog's ctl kills
+	# its process group (killgrp) and sets the mode of every Prog's
+	# files in its name space (prog(3)), and the caller, in the
+	# listener's, ended the listener and whoever started it with a
+	# write to the ctl of this process, which was the caller's own.
+	# The kernel now refuses both to a user who is not the host owner;
+	# this keeps the caller's processes apart from the listener's
+	# anyway, and what the command binds out of the listener's name
+	# space.  After the watchdog is started: it and its timer are the
+	# listener's, and stay in its group.
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	(c.dfd, err) = auth->server(algs, serverkey, c.dfd, 1);
 	alt {
 	decided <-= 1 =>

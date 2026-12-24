@@ -40,6 +40,7 @@ mpint*	mptrycopy(mpint *b);
 // bytes of a number in another form (text decoded, bytes for text,
 // random bytes) are the number, which may be a key
 void	mpwipe(void *p, ulong n);
+void	mpstackclear(void);	/* the dead stack below the caller, where its worker ran: mpaux.c */
 
 // for converting between int's and mpint's
 #define MAXUINT ((uint)-1)

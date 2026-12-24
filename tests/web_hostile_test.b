@@ -530,20 +530,22 @@ bidiline(t: ref T, name, box: string, n: int): int
 # taken columns for every row a cell covered, each searched a column at
 # a time (three million list cells, and the square of 1000 steps for
 # each row; a fuzzed page's cloned rows filled the heap), and a long
-# number wrapped an int
+# number wrapped an int.  The time is compared with that of a colspan of
+# ten on the same machine, whatever its speed
 testTableSpans(t: ref T)
 {
-	spans := tablerows(t, "spans.html", "<td rowspan=0 colspan=1000>a<td colspan=99999999999999999999>b");
-	plain := tablerows(t, "nospans.html", "<td>a<td>b");
-	t.assert(spans < 5*plain + 1000, sys->sprint("a table of spans took %d ms, one with none %d", spans, plain));
+	narrow := spans(t, 10);
+	wide := spans(t, 1000);
+	t.assert(wide < 3*narrow + 1000, sys->sprint("a table with a colspan of 1000 took %d ms, with one of 10 %d", wide, narrow));
 }
 
-# the time to show a table of 3000 rows, the first of them first
-tablerows(t: ref T, name, first: string): int
+# the time to show the table with a first cell n columns wide
+spans(t: ref T, n: int): int
 {
-	s := "<table><tr>" + first;
+	s := sys->sprint("<table><tr><td rowspan=0 colspan=%d>a<td colspan=99999999999999999999>b", n);
 	for(i := 1; i < 3000; i++)
 		s += "<tr><td>c";
+	name := sys->sprint("spans%d.html", n);
 	writefile(t, name, s + "</table>");
 	t0 := sys->millisec();
 	renderclean(t, name, 800, 600);

@@ -108,11 +108,22 @@ chacha_setctr(ChaChastate *s, u32int ctr)
 	s->blen = 0;
 }
 
+/*
+ * The block function's working words are keystream on its way to being
+ * made.  It is called through a volatile pointer, so that it has a
+ * frame of its own, and a call that ran it clears where it ran
+ * (secureStackClear, securezero.c; tests/host/ct_leak_test.sh).
+ */
+enum { Chachastack = 512 };
+static void (*volatile block_fn)(u32int*, const u32int*, int) = chacha_block;
+
 void
 chacha_encrypt(uchar *src, int n, ChaChastate *s)
 {
 	u32int block[16];
-	int i, m;
+	int i, m, ran;
+
+	ran = 0;
 
 	/* use leftover keystream first */
 	while(s->blen > 0 && n > 0){
@@ -122,7 +133,8 @@ chacha_encrypt(uchar *src, int n, ChaChastate *s)
 	}
 
 	while(n > 0){
-		chacha_block(block, s->state, s->rounds);
+		block_fn(block, s->state, s->rounds);
+		ran = 1;
 		s->state[12]++;
 
 		/* serialize to bytes */
@@ -139,4 +151,6 @@ chacha_encrypt(uchar *src, int n, ChaChastate *s)
 			s->blen = ChachaBsize - m;
 	}
 	secureZero(block, sizeof block);	/* a block of keystream */
+	if(ran)
+		secureStackClear(Chachastack);
 }

@@ -275,7 +275,7 @@ confined(kind: int, r: chan of ref View)
 	if(kind == Nettool)
 		tools = "webfetch" :: nil;
 	caps := ref NsConstruct->Capabilities(tools, nil, nil, nil, 0 :: 1 :: 2 :: nil,
-		nil, 0, 0, -1, nil, nil);
+		nil, 0, 0, -1, nil, nil, nil);
 	if(kind != Agent) {
 		# tools9p makes these before it confines a call
 		for(d := "/tmp/veltro" :: "/tmp/veltro/.ns" :: nil; d != nil; d = tl d)

@@ -35,7 +35,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# A typical email task agent: read tool plus the paths explicitly granted
 	# by the parent namespace. actid=-1 => no cowfs.
-	caps := ref NsConstruct->Capabilities("read" :: nil, paths, nil, nil, nil, nil, 0, 0, -1, nil, nil);
+	caps := ref NsConstruct->Capabilities("read" :: nil, paths, nil, nil, nil, nil, 0, 0, -1, nil, nil, nil);
 	sys->pctl(Sys->FORKNS, nil);
 	err := nsc->restrictns(caps);
 	if(err != nil)

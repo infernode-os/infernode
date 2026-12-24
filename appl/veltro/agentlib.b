@@ -995,7 +995,7 @@ editargs(inputjson: string): string
 }
 
 # write <path> <content>: a native call's content goes verbatim (-r), as
-# the file is to hold it.
+# the file is to hold it.  new (-n): only if the file is not there.
 writeargs(inputjson: string): string
 {
 	(jv, jerr) := readjsonstring(inputjson);
@@ -1003,7 +1003,7 @@ writeargs(inputjson: string): string
 		return inputjson;
 	pick obj := jv {
 	Object =>
-		path, content: string;
+		path, content, new: string;
 		for(ml := obj.mem; ml != nil; ml = tl ml) {
 			(name, val) := hd ml;
 			v := "";
@@ -1014,6 +1014,7 @@ writeargs(inputjson: string): string
 			case name {
 			"path" => path = v;
 			"content" => content = v;
+			"new" => new = v;
 			"args" => return v;	# already positional
 			}
 		}
@@ -1023,7 +1024,10 @@ writeargs(inputjson: string): string
 			return "";
 		# tools9p drops one trailing newline from a call's arguments (as
 		# echo leaves it); this one is that, so the file keeps its own.
-		return "-r " + path + " " + content + "\n";
+		r := "-r " + path + " " + content + "\n";
+		if(new == "true" || new == "new" || new == "1")
+			r = "-n " + r;
+		return r;
 	}
 	return inputjson;
 }

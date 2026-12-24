@@ -64,6 +64,9 @@ NsConstruct: module {
 		                                   #   regardless of which servers `paths` granted. The
 		                                   #   names are caller policy; nsconstruct never knows
 		                                   #   what they mean.
+		livepaths:   list of string;       # Granted directories whose writes land where they
+		                                   #   are, unstaged: the user's word (tools9p's
+		                                   #   bindpath PATH live), never an agent's to give
 	};
 
 	# Initialize the module
@@ -190,6 +193,9 @@ NsConstruct: module {
 	# removed, so a call made where the binds are live takes the view
 	# apart and leaves the files it showed.
 	cleanup: fn();
+
+	# Why path cannot be granted live, or nil.
+	livepath: fn(path: string): string;
 	# The shadow directories (under /tmp/.veltro-ns/shadow) this
 	# instance of the module has made, by full name.  Their names hold
 	# the making process's pid, and the pids of an emulator that boots

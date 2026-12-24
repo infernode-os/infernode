@@ -70,7 +70,7 @@ exists(path: string): int
 caps(tools, paths: list of string): ref NsConstruct->Capabilities
 {
 	return ref NsConstruct->Capabilities(tools, paths,
-		nil, nil, nil, nil, 0, 0, -1, nil, nil);
+		nil, nil, nil, nil, 0, 0, -1, nil, nil, nil);
 }
 
 # what an agent with these capabilities sees, from a name space of its

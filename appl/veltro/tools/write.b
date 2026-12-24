@@ -7,7 +7,11 @@ implement ToolWrite;
 # For safety, creates parent directories as needed.
 #
 # Usage:
-#   Write <path> <content>
+#   Write [-n] <path> <content>
+#
+# With -n the file must not be there: one of several that make it at once
+# has it, and the others are told.  That is a claim, in a folder that
+# agents share.
 #
 # The content can span multiple lines and should be quoted if it contains spaces.
 # Use \n for explicit newlines within the content.
@@ -56,8 +60,9 @@ doc(): string
 {
 	return "Write - Write file contents\n\n" +
 		"Usage:\n" +
-		"  Write <path> <content>\n\n" +
+		"  Write [-n] <path> <content>\n\n" +
 		"Arguments:\n" +
+		"  -n      - Only if the file is not there; if it is, it is left as it is and that is an error\n" +
 		"  path    - File path to write (use /tmp/veltro/scratch/ for temp files)\n" +
 		"  content - Content to write (use quotes for spaces, \\n for newlines)\n\n" +
 		"Examples:\n" +
@@ -75,7 +80,8 @@ schema(): string
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
 				"\"path\":{\"type\":\"string\",\"description\":\"File path to create or overwrite (use /tmp/veltro/scratch/ for temporary files).\"}," +
-				"\"content\":{\"type\":\"string\",\"description\":\"What the file is to hold, exactly: line breaks as line breaks, quotes as quotes. Nothing in it is unescaped.\"}" +
+				"\"content\":{\"type\":\"string\",\"description\":\"What the file is to hold, exactly: line breaks as line breaks, quotes as quotes. Nothing in it is unescaped.\"}," +
+				"\"new\":{\"type\":\"boolean\",\"description\":\"true: only if the file is not there. If it is, it is left as it is and the call fails: of several agents making the same file at once, one succeeds.\"}" +
 			"}," +
 			"\"required\":[\"path\",\"content\"]" +
 		"}" +
@@ -92,6 +98,12 @@ exec(args: string): string
 	# what the file is to hold: unescaped again, "%d\\n" in a string in a
 	# program became a line break, a leading quote cut it short, and its
 	# leading blank lines were lost.
+	# -n, before it: the file is made by this call or not at all.
+	mode := Sys->OWRITE;
+	if(len args > 3 && args[0:3] == "-n ") {
+		mode |= Sys->OEXCL;
+		args = args[3:];
+	}
 	raw := 0;
 	path, content: string;
 	if(len args > 3 && args[0:3] == "-r ") {
@@ -117,7 +129,9 @@ exec(args: string): string
 	ensureparent(path);
 
 	# Write file
-	fd := sys->create(path, Sys->OWRITE, 8r644);
+	fd := sys->create(path, mode, 8r644);
+	if(fd == nil && (mode & Sys->OEXCL) && sys->stat(path).t0 >= 0)
+		return sys->sprint("error: %s is already there: left as it is, nothing written", path);
 	if(fd == nil)
 		return sys->sprint("error: cannot create %s: %r", path);
 

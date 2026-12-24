@@ -480,6 +480,8 @@ testToolArgsByName(t: ref T)
 	t.assertseq(a("vision", "{\"thresh\":\"0.5\",\"imagepath\":\"/i.png\",\"classes\":\"person,car\"}"), "-c person,car -t 0.5 /i.png", "vision: classes and thresh are flags");
 	t.assertseq(a("vision", "{\"imagepath\":\"/i.png\"}"), "/i.png", "vision: the picture alone");
 	t.assertseq(a("write", "{\"content\":\"x\",\"path\":\"/lib/f\"}"), "-r /lib/f x\n", "write: the path first, whatever order sent");
+	t.assertseq(a("write", "{\"content\":\"x\",\"path\":\"/lib/f\",\"new\":true}"), "-n -r /lib/f x\n", "write: new is a flag");
+	t.assertseq(a("write", "{\"content\":\"x\",\"path\":\"/lib/f\",\"new\":false}"), "-r /lib/f x\n", "write: new false is none");
 	t.assertseq(a("task", "{\"command\":\"status\",\"args\":\"1\"}"), "status 1", "command and args as before");
 	t.assertseq(a("limbo", "{\"path\":\"/tmp/veltro/scratch/f.b\",\"description\":\"a program\"}"), "-o /tmp/veltro/scratch/f.b a program", "limbo: a path to save to");
 	t.assertseq(a("limbo", "{\"description\":\"compile /tmp/f.b\"}"), "compile /tmp/f.b", "limbo: compile as before");

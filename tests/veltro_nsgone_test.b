@@ -81,7 +81,7 @@ run(name: string, testfn: ref fn(t: ref T))
 caps(tools, paths: list of string): ref NsConstruct->Capabilities
 {
 	return ref NsConstruct->Capabilities(tools, paths,
-		nil, nil, nil, nil, 0, 0, -1, nil, nil);
+		nil, nil, nil, nil, 0, 0, -1, nil, nil, nil);
 }
 
 get(path: string): string

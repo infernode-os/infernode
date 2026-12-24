@@ -881,6 +881,8 @@ approvaltext(s: ref Session, tc: ref Tcall): (string, string)
 			return showwhole(tc.cargs);
 	"write" or "edit" =>
 		pos := tc.cargs;
+		if(tc.name == "write" && hasprefix(pos, "-n "))
+			pos = pos[3:];	# only if it is not there: the rest as ever
 		if(hasprefix(pos, "-r ") || hasprefix(pos, "-j "))
 			pos = pos[3:];	# raw and JSON modes: the path follows
 		(path, rest) := pathword(pos);
@@ -3811,15 +3813,19 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	# -p: register each path with the tool server (so tool workers and
-	# /tool/paths see it) and grant it to this namespace.  :ro/:rw become
+	# /tool/paths see it) and grant it to this namespace.  :ro/:rw/:live become
 	# the tool server's "path perm" form.
 	pathlist: list of string;
 	for(pp := pathargs; pp != nil; pp = tl pp) {
 		parg := hd pp;
 		bare := parg;
-		if(len parg > 3 && (parg[len parg - 3:] == ":ro" || parg[len parg - 3:] == ":rw")) {
-			bare = parg[0:len parg - 3];
-			parg = bare + " " + parg[len parg - 2:];
+		for(pw := ":ro" :: ":rw" :: ":live" :: nil; pw != nil; pw = tl pw) {
+			n := len parg - len hd pw;
+			if(n > 0 && parg[n:] == hd pw) {
+				bare = parg[0:n];
+				parg = bare + " " + (hd pw)[1:];
+				break;
+			}
 		}
 		if(exists(toolmount))
 			writefile(toolctlmount(toolmount) + "/ctl", "bindpath " + parg);
@@ -3867,7 +3873,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	caps := ref NsConstruct->Capabilities(
-		toollist, pathlist, nil, nil, nil, nil, 0, xgrant, wsid, nil, nil);
+		toollist, pathlist, nil, nil, nil, nil, 0, xgrant, wsid, nil, nil, nil);
 
 	# The grants are checked, and the namespace restricted, before
 	# anything else is started or required: a bad grant is refused as

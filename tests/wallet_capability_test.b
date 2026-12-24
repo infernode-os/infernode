@@ -103,7 +103,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	caps := ref NsConstruct->Capabilities("wallet" :: nil, "/mnt/wallet" :: nil,
-		nil, nil, nil, nil, 0, 0, -1, nil, nil);
+		nil, nil, nil, nil, 0, 0, -1, nil, nil, nil);
 	sys->pctl(Sys->FORKNS, nil);
 	err := nsc->restrictns(caps);
 	if(err != nil) {

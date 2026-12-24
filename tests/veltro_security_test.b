@@ -348,7 +348,7 @@ confinedIsNoneWorker(result: chan of string, owner: string, standin: int)
 	caps := ref NsConstruct->Capabilities(
 		"exec" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restricttoolns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restricttoolns failed: %s", err);
@@ -483,7 +483,7 @@ closedTreeWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns failed over a closed tree: %s", err);
@@ -680,7 +680,7 @@ restrictNsWorker(result: chan of string)
 		0,                    # xenith
 		-1,                   # actid
 		nil
-	, nil);
+	, nil, nil);
 
 	# Apply namespace restriction
 	err := nsconstruct->restrictns(caps);
@@ -800,7 +800,7 @@ taskMetadataCapabilityWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"task" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (task tool) failed: %s", err);
@@ -839,7 +839,7 @@ tmpVeltroIpcHiddenWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict tmp IPC worker: %s", err);
@@ -878,7 +878,7 @@ tmpVeltroExplicitGrantWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, "/tmp/veltro/shared" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil, nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict tmp explicit worker: %s", err);
@@ -907,7 +907,7 @@ tmpVeltroTrustedIpcNotGrantableWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, "/mnt/ftree" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil, nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err == nil) {
 		result <-= "trusted ftree IPC grant unexpectedly succeeded";
@@ -1069,7 +1069,7 @@ execTraversalWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, "cat" :: nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, 41004, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict exec traversal worker: %s", err);
@@ -1106,7 +1106,7 @@ traversalWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: "write" :: nil, TRAVERSAL_PROBE :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil, nil, 0, 0, 41003, TRAVERSAL_PROBE :: nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict traversal worker: %s", err);
@@ -1190,7 +1190,7 @@ activityScratchPersistenceReader(result: chan of string, id: int)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, id, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict persistent scratch reader: %s", err);
@@ -1209,7 +1209,7 @@ activityScratchWriter(result: chan of string, id: int)
 	caps := ref NsConstruct->Capabilities(
 		"write" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, id, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict writer scratch: %s", err);
@@ -1230,7 +1230,7 @@ activityScratchReader(result: chan of string, id: int)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, id, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrict reader scratch: %s", err);
@@ -1259,7 +1259,7 @@ networkCapabilityWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"webfetch" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (network tool) failed: %s", err);
@@ -1303,7 +1303,7 @@ shellWorker(result: chan of string)
 		0,                        # xenith
 		-1,                       # actid
 		nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -1375,7 +1375,7 @@ mntWorker(result: chan of string)
 		0,                        # xenith
 		-1,                       # actid
 		nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -1436,7 +1436,7 @@ mntLlmWorker(result: chan of string)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (llm grant) failed: %s", err);
@@ -1514,7 +1514,7 @@ gitToolDerivedWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (git tool) failed: %s", err);
@@ -1536,7 +1536,7 @@ gitGenericHiddenWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (generic tool) failed: %s", err);
@@ -1606,7 +1606,7 @@ wikiaToolDerivedWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (wiki tool) failed: %s", err);
@@ -1628,7 +1628,7 @@ wikiaGenericHiddenWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (generic tool) failed: %s", err);
@@ -1687,7 +1687,7 @@ speechGrantedWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (say tool) failed: %s", err);
@@ -1714,7 +1714,7 @@ speechHiddenWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (generic tool) failed: %s", err);
@@ -1730,7 +1730,7 @@ speechHiddenWorker(result: chan of string)
 		"/mnt/speech" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	if(nsconstruct->restrictns(pcaps) == nil && sys->stat("/mnt/speech").t0 >= 0) {
 		result <-= "a path grant of /mnt/speech exposed it";
 		return;
@@ -1790,7 +1790,7 @@ walletAbsentWorker(result: chan of string)
 		"/mnt/wallet" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (wallet granted, wallet9p absent) failed: %s", err);
@@ -1812,7 +1812,7 @@ walletSubpathWorker(result: chan of string)
 		"/mnt/wallet/alice/pay" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (wallet subpath) failed: %s", err);
@@ -1881,7 +1881,7 @@ wsysOwnWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, WSYSA, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (window tool) failed: %s", err);
@@ -1911,7 +1911,7 @@ wsysGenericHiddenWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, WSYSA, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (generic tool) failed: %s", err);
@@ -1957,7 +1957,7 @@ mntCombinedWorker(result: chan of string)
 		0,
 		-1,
 		nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2032,7 +2032,7 @@ mcpDenyWorker(result: chan of string)
 		-1,
 		nil,
 		"geocode" :: nil
-	);
+	, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2104,7 +2104,7 @@ raceWorker(done: chan of int, errors: chan of string)
 		0,
 		-1,
 		nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil)
@@ -2154,7 +2154,7 @@ verifyNsWorker(result: chan of string)
 		nil, "/mnt/msg" :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 
 	err = nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2287,7 +2287,7 @@ tmpWritableWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2339,7 +2339,7 @@ execGrantsShDisWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2422,7 +2422,7 @@ pathsExposureWorker(result: chan of string)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2543,7 +2543,7 @@ toolCtlHiddenWorker(result: chan of string)
 		nil, nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
@@ -2635,7 +2635,7 @@ invalidGrantPathsWorker(result: chan of string)
 			nil, nil,
 			0 :: 1 :: 2 :: nil,
 			nil, 0, 0, -1, nil
-		, nil);
+		, nil, nil);
 		err := nsconstruct->restrictns(caps);
 		if(err == nil) {
 			result <-= "restrictns accepted invalid grant path: " + bad[i];
@@ -2710,7 +2710,7 @@ invalidCapabilityNameOne(name: string, toolname: int, result: chan of string)
 		0,
 		-1,
 		nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err == nil) {
 		if(toolname)
@@ -2824,7 +2824,7 @@ privilegedGrantPathsWorker(result: chan of string)
 			nil, nil,
 			0 :: 1 :: 2 :: nil,
 			nil, 0, 0, -1, nil
-		, nil);
+		, nil, nil);
 		err := nsconstruct->restrictns(caps);
 		if(err == nil) {
 			result <-= "restrictns accepted privileged grant path: " + bad[i];
@@ -2893,7 +2893,7 @@ calendarToolWorker(result: chan of string)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (calendar tool) failed: %s", err);
@@ -2997,7 +2997,7 @@ mailToolWorker(result: chan of string, view: int)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (mail tool) failed: %s", err);
@@ -3086,7 +3086,7 @@ safeGrantPathOne(path: string, result: chan of string)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= "restrictns rejected safe grant path " + path + ": " + err;
@@ -3116,7 +3116,7 @@ invalidGrantTypeWorker(result: chan of string)
 		nil, nil,
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err == nil) {
 		result <-= "restrictns accepted a grant below a regular file";
@@ -3151,7 +3151,7 @@ testStagedWriteOverlay(t: ref T)
 		0,
 		41,
 		base :: nil
-	, nil);
+	, nil, nil);
 
 	nsconstruct->emitmanifest(caps, nsconstruct->openmanifest(manifest));
 	mdata := readfilecontent(manifest);
@@ -3198,7 +3198,7 @@ directwritemanifest1(t: ref T)
 		0 :: 1 :: 2 :: nil,
 		nil, 0, 0, 42,
 		"/mnt/msg/draft" :: nil
-	, nil);
+	, nil, nil);
 	nsconstruct->emitmanifest(caps, nsconstruct->openmanifest(manifest));
 	mdata := readfilecontent(manifest);
 	t.assert(contains(mdata, "path=/mnt/msg/draft"), "manifest includes transactional endpoint");
@@ -3359,7 +3359,7 @@ baselineCapabilityWorker(result: chan of string, parentpid: int)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns failed: %s", err);
@@ -3469,7 +3469,7 @@ concurrentShadowWorker(ready, probe: chan of int, results: chan of string,
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, TRAVERSAL_PROBE :: nil, nil, nil,
 		0 :: 1 :: 2 :: nil, nil, 0, 0, actid, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		ready <-= 1;
@@ -3495,7 +3495,7 @@ environmentAllowlistWorker(result: chan of string)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns failed: %s", err);
@@ -3526,7 +3526,7 @@ otherCtlWorker(result: chan of string, parentpid: int)
 	caps := ref NsConstruct->Capabilities(
 		"spawn" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restricttoolns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restricttoolns failed: %s", err);
@@ -3585,7 +3585,7 @@ execShellProgAllowlistWorker(result: chan of string, parentpid: int)
 	caps := ref NsConstruct->Capabilities(
 		"exec" :: nil, nil, "cat" :: nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (exec + shellcmds) failed: %s", err);
@@ -3615,7 +3615,7 @@ execProgAllowlistWorker(result: chan of string, parentpid: int)
 	caps := ref NsConstruct->Capabilities(
 		"exec" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns (exec) failed: %s", err);
@@ -3645,7 +3645,7 @@ progAllowlistWorker(result: chan of string, parentpid: int)
 	caps := ref NsConstruct->Capabilities(
 		"read" :: nil, nil, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, -1, nil
-	, nil);
+	, nil, nil);
 	err := nsconstruct->restrictns(caps);
 	if(err != nil) {
 		result <-= sys->sprint("restrictns failed: %s", err);
@@ -3688,7 +3688,7 @@ testBuiltNamespace(t: ref T)
 builtcaps(tools: list of string): ref NsConstruct->Capabilities
 {
 	return ref NsConstruct->Capabilities(tools, nil, nil, nil, 0 :: 1 :: 2 :: nil,
-		nil, 0, 0, -1, nil, nil);
+		nil, 0, 0, -1, nil, nil, nil);
 }
 
 builtWorker(kind: int, result: chan of string)

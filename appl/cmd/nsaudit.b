@@ -77,6 +77,7 @@ Caps: adt {
 	tools:     list of string;
 	paths:     list of string;
 	writepaths: list of string; # paths records whose permission is rw
+	livepaths: list of string; # and live: written as they are, unstaged
 	role:      string;    # "toplevel" | "child"
 	xenith:    int;
 	actid:     int;
@@ -222,6 +223,8 @@ parseCaps(dir: string): ref Caps
 		c.paths = appendstr(c.paths, p);
 		if(perm == "rw" || perm == "cow")
 			c.writepaths = appendstr(c.writepaths, p);
+		if(perm == "live")
+			c.livepaths = appendstr(c.livepaths, p);
 	}
 
 	# The role decides which rules apply (role=toplevel, role=child).  One
@@ -295,7 +298,7 @@ splitPathPerm(s: string): (string, string)
 		if(s[i] == ' ' || s[i] == '\t') {
 			p := trim(s[0:i]);
 			perm := trim(s[i+1:]);
-			if(perm == "ro" || perm == "rw" || perm == "cow")
+			if(perm == "ro" || perm == "rw" || perm == "cow" || perm == "live")
 				return (p, perm);
 			break;
 		}
@@ -432,6 +435,9 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 			}
 			if(a == "writes_fs") {
 				for(pl := caps.writepaths; pl != nil; pl = tl pl)
+					if(!contains(inv.writes_fs, hd pl))
+						inv.writes_fs = hd pl :: inv.writes_fs;
+				for(pl = caps.livepaths; pl != nil; pl = tl pl)
 					if(!contains(inv.writes_fs, hd pl))
 						inv.writes_fs = hd pl :: inv.writes_fs;
 			}

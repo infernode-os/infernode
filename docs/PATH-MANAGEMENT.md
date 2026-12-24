@@ -54,7 +54,8 @@ configuration outside the restricted agent namespace:
 |---------|--------|
 | `add <name>` | Activate a tool; LLM receives its schema on next turn |
 | `remove <name>` | Deactivate a tool; LLM loses its schema on next turn |
-| `bindpath <path>` | Register a path; tools9p exposes it to every later tool call |
+| `bindpath <path> [ro\|rw\|live]` | Register a path; tools9p exposes it to every later tool call. `rw` (the default) is staged until the user applies it; `live` is written in the folder itself at once, for a folder agents share |
+| `setperm <path> <ro\|rw\|live>` | Change a registered path's permission |
 | `unbindpath <path>` | Unregister a path; later tool calls no longer see it |
 
 GUI and launcher code write to the trusted control alias to configure the

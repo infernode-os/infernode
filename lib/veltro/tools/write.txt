@@ -1,11 +1,17 @@
 write - Write file contents
 
 Usage:
-  write <path> <content>
+  write [-n] <path> <content>
 
 Arguments:
   path    - File path (created if needed, parent dirs created)
   content - What the file is to hold
+  -n      - (by name: new) Only if the file is not there; if it is, it is
+            left as it is and the call is an error.  Of several agents that
+            make one file at once, one succeeds: a claim, in a folder they
+            share.  A folder whose permission is live is shared as you
+            write; in one that is rw, what you write is staged, and no other
+            agent sees it until the user applies it.
 
 Called with arguments by name (path, content), content is the text itself:
 line breaks as line breaks, nothing unescaped.  Only the one-line form

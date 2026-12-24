@@ -43,6 +43,8 @@ caps plain toplevel unset 0 read
 caps typo chlid MISSING 0 read
 caps tabrole 'toplevel\tnodevs=set\tnodevs_status=valid' unset 0 read
 caps badactid toplevel set abc write '/n/local/etc rw'
+caps live toplevel set 0 write '/n/local/board live'
+caps staged toplevel set 0 write '/n/local/board rw'
 caps toolpath toplevel set 0 "../../../../tmp/nsaudit_truth_test.$$/mine" '/n/local/etc rw'
 printf 'tool=mine\n\tauthorities=\n' > "$D/mine"
 
@@ -64,6 +66,8 @@ out=o.typo; audit -m typo
 out=o.tabrole; audit -m tabrole
 out=o.badactid; audit -m badactid
 out=o.toolpath; audit -m toolpath
+out=o.live; audit -m live
+out=o.staged; audit -m staged
 bind /$T/norules $R
 out=o.norules; audit plain
 out=o.norules.m; audit -m plain
@@ -87,6 +91,12 @@ if f o.plain | grep -q 'violation=DEVICE_GATE_BYPASS' && f o.plain | grep -q '^s
 	pass "with the rules there, a toplevel agent without nodevs is a high violation"
 else
 	fail "plain: $(one o.plain)"
+fi
+
+if f o.live | grep -q 'writes_fs=/n/local/board.*reversibility=durable' && f o.staged | grep -q 'writes_fs=/n/local/board.*reversibility=cowfs'; then
+	pass "a live grant's writes are reported as durable, a staged one's are not"
+else
+	fail "live: $(one o.live) staged: $(one o.staged)"
 fi
 
 if refused o.norules && f o.norules | grep -q 'no rules' && ! f o.norules | grep -q '(none)' && refused o.norules.m; then

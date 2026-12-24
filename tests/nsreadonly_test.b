@@ -340,7 +340,7 @@ worker(label: string, kind: int, tools, paths, wpaths: list of string, actid: in
 	caps := ref NsConstruct->Capabilities(
 		tools, paths, nil, nil, 0 :: 1 :: 2 :: nil,
 		nil, 0, 0, actid, wpaths
-	, nil);
+	, nil, nil);
 	if(kind == Tool) {
 		# tools9p makes this before it confines a call
 		mkdirp("/tmp/veltro/.ns");

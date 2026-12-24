@@ -148,7 +148,7 @@ rmrf(path: string)
 caps(tools, paths, wpaths: list of string, actid: int): ref NsConstruct->Capabilities
 {
 	return ref NsConstruct->Capabilities(tools, paths, nil, nil,
-		0 :: 1 :: 2 :: nil, nil, 0, 0, actid, wpaths, nil);
+		0 :: 1 :: 2 :: nil, nil, 0, 0, actid, wpaths, nil, nil);
 }
 
 # A world of the test's own before the root of the calling process's

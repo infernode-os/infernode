@@ -148,11 +148,11 @@ alltools: list of ref ToolInfo;  # pre-loaded inactive tools (available for ctl-
 extpaths: list of string;  # Legacy untyped path grants (kept for callers)
 
 # Bound namespace paths with per-path permissions.
-# Each entry is "path perm" where perm is "ro" or "rw".
+# Each entry is "path perm" where perm is "ro", "rw" or "live".
 # Default perm is "rw" for backward compatibility.
 BoundPath: adt {
 	path: string;
-	perm: string;  # "ro" or "rw"
+	perm: string;  # "ro", "rw" (staged) or "live" (writes land at once)
 };
 boundpaths: list of ref BoundPath;  # Explicit ordinary path capabilities
 budget: list of string;    # Tools delegatable to child tasks (-b flag)
@@ -458,10 +458,10 @@ init(nil: ref Draw->Context, args: list of string)
 		'm' =>	mountpt = arg->earg();
 		'p' =>
 			parg := arg->earg();
-			explicitperm := "";
-			if(len parg > 3 && (parg[len parg - 3:] == ":ro" || parg[len parg - 3:] == ":rw"))
-				explicitperm = parg[len parg - 2:];
 			(ppath, pperm) := splitpathperm(parg);
+			explicitperm := "";
+			if(len parg > len ppath && parg[len ppath] == ':')
+				explicitperm = pperm;
 			perr := validatepath(ppath);
 			if(perr != nil) {
 				sys->fprint(stderr, "tools9p: invalid -p path %s: %s\n", ppath, perr);
@@ -469,6 +469,10 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 			if(!bindpathallowed(ppath)) {
 				sys->fprint(stderr, "tools9p: privileged -p path not grantable: %s\n", ppath);
+				raise "fail:usage";
+			}
+			if(pperm == "live" && (perr = nsc->livepath(ppath)) != nil) {
+				sys->fprint(stderr, "tools9p: -p %s: %s\n", parg, perr);
 				raise "fail:usage";
 			}
 			# Scratch is an implicit per-activity cowfs capability. Feeding it
@@ -953,20 +957,13 @@ findboundpath(path: string): ref BoundPath
 	return nil;
 }
 
-# Split "path [perm]" into (path, perm). Default perm is "rw".
+# Split "path [perm]" or "path[:perm]" into (path, perm). Default perm is "rw".
 splitpathperm(s: string): (string, string)
 {
-	if(len s > 3 && s[len s - 3] == ':' && (s[len s - 2:] == "ro" || s[len s - 2:] == "rw"))
-		return (s[0:len s - 3], s[len s - 2:]);
-
-	# Find last space — everything after it is perm if it's "ro" or "rw"
-	for(i := len s - 1; i > 0; i--) {
-		if(s[i] == ' ') {
-			tail := s[i+1:];
-			if(tail == "ro" || tail == "rw")
-				return (s[0:i], tail);
-			break;
-		}
+	for(p := "ro" :: "rw" :: "live" :: nil; p != nil; p = tl p) {
+		n := len s - len hd p - 1;
+		if(n > 0 && (s[n] == ':' || s[n] == ' ') && s[n+1:] == hd p)
+			return (s[0:n], hd p);
 	}
 	return (s, "rw");
 }
@@ -1118,9 +1115,14 @@ pathperm(path: string): string
 
 genwritepaths(): list of string
 {
+	return grantsof("rw");
+}
+
+grantsof(perm: string): list of string
+{
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw")
+		if((hd bp).perm == perm)
 			paths = (hd bp).path :: paths;
 	return paths;
 }
@@ -1129,19 +1131,30 @@ execpaths(): list of string
 {
 	# Raw shell execution can write through the filesystem directly, bypassing
 	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths(), and the commands
+	# restrictns stages through cowfs via genwritepaths(), what the user has
+	# given to be written as it is (live), and the commands
 	# granted by name: what is given of /dis is an export that refuses every
 	# write (nsconstruct's lend), so a shell cannot change them.  (They were
 	# left out with the rest: no command could be granted, whatever
 	# exec's documentation said.)
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw" || iscommand((hd bp).path))
+		if((hd bp).perm != "ro" || iscommand((hd bp).path) || inlive((hd bp).path))
 			paths = (hd bp).path :: paths;
 	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(iscommand(hd ep))
+		if(iscommand(hd ep) || inlive(hd ep))
 			paths = addpath(paths, hd ep);
 	return paths;
+}
+
+# A grant to be read inside a live folder is told to exec too: the shell
+# has the folder whole, and what nobody named in it could be written.
+inlive(path: string): int
+{
+	for(l := grantsof("live"); l != nil; l = tl l)
+		if(pathwithin(hd l, path))
+			return 1;
+	return 0;
 }
 
 # A command granted by name: /dis/<name>.dis.  Not one in a directory of
@@ -2076,6 +2089,11 @@ delegation(toks: list of string): (list of string, list of ref BoundPath, string
 				continue;
 			if(!childpathallowed(ppath))
 				return (nil, nil, sys->sprint("denied path %s (outside this agent's grants)", ppath));
+			# A live grant is the user's word for one agent, and is not
+			# passed on, by whoever holds one: what an agent gives is
+			# staged at most.
+			if(pperm == "live")
+				return (nil, nil, sys->sprint("denied %s: a live grant is the user's to give (ask for rw, which is staged, or ro)", ppath));
 			if(pathperm(ppath) == "ro")
 				pperm = "ro";
 			pathcaps = ref BoundPath(ppath, pperm) :: pathcaps;
@@ -3391,7 +3409,7 @@ emitmanifestnow(mpath: string, ready: chan of int)
 		allpaths = addtoolpaths(allpaths, hd tl3);
 	caps := ref NsConstruct->Capabilities(
 		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, genwritepaths()
-	, nil);
+	, nil, grantsof("live"));
 	# Why the first name space could not be made, for the parent that
 	# provisioned this server: told "", it reported the child confined
 	# and ready when no call of it would run.
@@ -3478,7 +3496,7 @@ applynsrestriction(invokedtool: string): string
 		writepaths = execwritepaths();
 	caps := ref NsConstruct->Capabilities(
 		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, writepaths
-	, nil);
+	, nil, grantsof("live"));
 	err: string;
 	{
 		err = nsconstruct->restricttoolns(caps);
@@ -3849,7 +3867,7 @@ Serve:
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					postevent(srv, "tools");
 				} else if(len data > 9 && data[0:9] == "bindpath ") {
-					# "bindpath <path> [ro|rw]" — default perm is "rw"
+					# "bindpath <path> [ro|rw|live]" — default perm is "rw"
 					rest := data[9:];
 					(bpath, bperm) := splitpathperm(rest);
 					perr := validatepath(bpath);
@@ -3863,6 +3881,10 @@ Serve:
 					}
 					if(bpath == "/tmp/veltro/scratch") {
 						srv.reply(ref Rmsg.Error(m.tag, "activity scratch is an implicit cow capability"));
+						break;
+					}
+					if(bperm == "live" && (perr = nsc->livepath(bpath)) != nil) {
+						srv.reply(ref Rmsg.Error(m.tag, perr));
 						break;
 					}
 					existing := findboundpath(bpath);
@@ -3887,12 +3909,16 @@ Serve:
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					postevent(srv, "paths");
 				} else if(len data > 8 && data[0:8] == "setperm ") {
-					# "setperm <path> <ro|rw>" — change perm on existing bound path
+					# "setperm <path> <ro|rw|live>" — change perm on existing bound path
 					rest := data[8:];
 					(spath, sperm) := splitpathperm(rest);
 					perr := validatepath(spath);
 					if(perr != nil) {
 						srv.reply(ref Rmsg.Error(m.tag, "invalid path: " + perr));
+						break;
+					}
+					if(sperm == "live" && (perr = nsc->livepath(spath)) != nil) {
+						srv.reply(ref Rmsg.Error(m.tag, perr));
 						break;
 					}
 					existing2 := findboundpath(spath);
@@ -3970,7 +3996,7 @@ Serve:
 					removestores(storekey(fid0+1));
 					srv.reply(ref Rmsg.Write(m.tag, len m.data));
 				} else {
-					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw] or setperm <path> <ro|rw> or budget-add|budget-remove <tool> or limit <name> <n> or lend|unlend <path> or provision <id> or forget <session>"));
+					srv.reply(ref Rmsg.Error(m.tag, "usage: add|remove <tool> or bindpath|unbindpath <path> [ro|rw|live] or setperm <path> <ro|rw|live> or budget-add|budget-remove <tool> or limit <name> <n> or lend|unlend <path> or provision <id> or forget <session>"));
 				}
 
 			Qagentnew =>

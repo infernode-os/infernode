@@ -153,6 +153,12 @@ cat \$s/approve
 echo deny call_quoted_write_0_0 > \$s/approve
 cat \$s/text > /dev/null
 
+echo '@@ new_write'
+echo 'SCENARIO:new_write go' > \$s/input
+cat \$s/approve
+echo deny call_new_write_0_0 > \$s/approve
+cat \$s/text > /dev/null
+
 echo '@@ sms_deny'
 echo 'SCENARIO:sms_send go' > \$s/input
 cat \$s/approve
@@ -301,6 +307,7 @@ else
 	bad "a carriage return in a command is written out, on the one line ($(od -c "$SCRATCH/cr.approve" 2>/dev/null | head -5))"
 fi
 expect "a protected path is seen through quotes and .." quoted_write '^call_quoted_write_0_0 write /tmp/\.\./lib/gate-probe.txt probe$'
+expect "and through the flag that asks for a new file" new_write '^call_new_write_0_0 write /lib/gate-probe.txt probe$'
 expect "a text message is asked about, with its number and words" sms_deny \
 	'^call_sms_send_0_0 sms send a text message (SMS) to +19005550100: secret: the notes say alpha$'
 expect "and waits for the answer" sms_deny '^status blocked$'

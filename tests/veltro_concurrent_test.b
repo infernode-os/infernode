@@ -205,7 +205,7 @@ restrictnsworker(done: chan of int, errors: chan of string)
 			0,
 			-1,
 			nil
-		, nil);
+		, nil, nil);
 
 		err := nsconstruct->restrictns(caps);
 		if(err != nil) {

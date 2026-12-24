@@ -319,6 +319,8 @@ checkchildcaps(caps: ref Capabilities): string
 	if(err != nil)
 		return err;
 	err = validatepaths(caps.writepaths, "write path", caps.tools);
+	if(err == nil)
+		err = validatelive(caps);
 	if(err != nil)
 		return err;
 	err = validatechildpaths(caps.paths);
@@ -529,19 +531,134 @@ notmount(path: string): int
 	return ok >= 0 && d.dtype != 'M';
 }
 
-# True if writes to path are staged for the activity (overlaywritepaths).
-staged(path: string, caps: ref Capabilities): int
+# True if path can be written, staged (overlaywritepaths) or as it is
+# (livepaths), or lies in what can: placewrites sees to it.
+writable(path: string, caps: ref Capabilities): int
 {
 	if(caps.actid < 0)
 		return 0;
-	for(w := caps.writepaths; w != nil; w = tl w)
-		if(pathwithin(hd w, path))
-			return 1;
-	return 0;
+	return within(caps.writepaths, path) >= 0 || within(caps.livepaths, path) >= 0;
+}
+
+# The length of the narrowest of grants that covers path, or -1.
+within(grants: list of string, path: string): int
+{
+	best := -1;
+	for(; grants != nil; grants = tl grants)
+		if(pathwithin(hd grants, path) && len hd grants > best)
+			best = len hd grants;
+	return best;
+}
+
+# A live grant: a directory that several agents, or agents and the user,
+# work in at once (docs/AGENT-MEMORY.md).  Staged, what one writes no other
+# sees.  It is given as a tool's own store is (give): written through an
+# export that is still the owner, with nothing between.  Not of what every
+# agent reads or keeps, nor of a service, whose files are its protocol.
+livepath(path: string): string
+{
+	low := asciilower(path);
+	for(l := "/dis" :: "/lib" :: "/dev" :: "/env" :: "/prog" :: "/fd" :: "/chan" ::
+	    "/net" :: "/net.alt" :: "/tool" :: "/mnt" :: "/tmp/veltro" :: nil; l != nil; l = tl l)
+		if(pathwithin(hd l, low) || pathwithin(low, hd l))
+			return sys->sprint("%s cannot be live: %s is the system's", path, hd l);
+	(ok, d) := sys->stat(path);
+	if(ok >= 0 && (d.mode & Sys->DMDIR) == 0)
+		return sys->sprint("%s cannot be live: not a directory", path);
+	return nil;
+}
+
+validatelive(caps: ref Capabilities): string
+{
+	err := validatepaths(caps.livepaths, "live path", caps.tools);
+	for(l := caps.livepaths; l != nil && err == nil; l = tl l)
+		err = livepath(hd l);
+	return err;
+}
+
+servelive(caps: ref Capabilities): (list of (string, ref Sys->FD), string)
+{
+	lives: list of (string, ref Sys->FD);
+	if(caps.actid < 0)
+		return (nil, nil);
+	for(l := caps.livepaths; l != nil; l = tl l) {
+		if(sys->stat(hd l).t0 < 0)
+			continue;
+		(fd, err) := startexport(hd l, 0, Sys->FORKNS|Sys->NEWENV);
+		if(err != nil)
+			return (nil, err);
+		lives = (hd l, fd) :: lives;
+	}
+	return (lives, nil);
+}
+
+# The writable grants put in their places.  With a live one among them,
+# the widest first, so that of a grant inside another the narrower is what
+# is met there; and what is granted to be read inside a live directory is
+# lent after it (inside a staged one a write harms nothing).
+placewrites(caps: ref Capabilities, lives: list of (string, ref Sys->FD)): string
+{
+	if(lives == nil)
+		return overlaywritepaths(caps.writepaths, caps.actid);
+	reads: list of string;
+	for(p := caps.paths; p != nil; p = tl p)
+		if(!inlist(hd p, caps.writepaths) && !inlist(hd p, caps.livepaths) &&
+		   within(caps.livepaths, hd p) > within(caps.writepaths, hd p))
+			reads = hd p :: reads;
+	last := 0;
+	for(;;) {
+		# the next length there is
+		n := 0;
+		for(l := lives; l != nil; l = tl l)
+			n = nextlen(n, last, (hd l).t0);
+		for(p = caps.writepaths; p != nil; p = tl p)
+			n = nextlen(n, last, hd p);
+		for(p = reads; p != nil; p = tl p)
+			n = nextlen(n, last, hd p);
+		if(n == 0)
+			return nil;
+		last = n;
+		for(l = lives; l != nil; l = tl l) {
+			(path, fd) := hd l;
+			if(len path == n && sys->mount(fd, nil, path, Sys->MREPL|Sys->MCREATE, nil) < 0)
+				return sys->sprint("live %s: mount: %r", path);
+		}
+		for(p = caps.writepaths; p != nil; p = tl p)
+			if(len hd p == n && !inlist(hd p, caps.livepaths)) {
+				err := overlaywritepaths(hd p :: nil, caps.actid);
+				if(err != nil)
+					return err;
+			}
+		for(p = reads; p != nil; p = tl p)
+			if(len hd p == n) {
+				err := lendpath(hd p);
+				if(err != nil)
+					return err;
+			}
+	}
+}
+
+nextlen(n, last: int, path: string): int
+{
+	if(len path > last && (n == 0 || len path < n))
+		return len path;
+	return n;
+}
+
+# The perm of a path grant as the manifest shows it.
+grantperm(path: string, caps: ref Capabilities): string
+{
+	if(!writable(path, caps))
+		return "ro";
+	if(inlist(path, caps.livepaths))
+		return "live";
+	if(!inlist(path, caps.writepaths) && within(caps.livepaths, path) > within(caps.writepaths, path))
+		return "ro";
+	return "cow";
 }
 
 # The path grants outside the system's trees (/n/local, and the roots
-# a grant adds), each lent to be read unless its writes are staged.
+# a grant adds), each lent to be read unless it is to be written.
 lendgrants(caps: ref Capabilities, roots: list of string): string
 {
 	for(p := caps.paths; p != nil; p = tl p) {
@@ -551,7 +668,7 @@ lendgrants(caps: ref Capabilities, roots: list of string): string
 			if(!inlist(first, roots))
 				continue;
 		}
-		if(staged(path, caps))
+		if(writable(path, caps))
 			continue;
 		err := lendpath(path);
 		if(err != nil)
@@ -633,6 +750,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	if(err != nil)
 		return err;
 	err = validatepaths(caps.writepaths, "write path", caps.tools);
+	if(err == nil)
+		err = validatelive(caps);
 	if(err != nil)
 		return err;
 	if(kind == Kchild) {
@@ -658,6 +777,14 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		storekey = string caps.actid;
 	if(storekey == nil && kind == Kchild && alldigits(childactivity))
 		storekey = string int childactivity;
+
+	# What is given live is served as it is before any of it is narrowed,
+	# and mounted last (placewrites): the view's binds take no create, and
+	# a grant above it may be lent or staged.
+	lives: list of (string, ref Sys->FD);
+	(lives, err) = servelive(caps);
+	if(err != nil)
+		return err;
 
 	# Set up infrastructure directories first (before any restrictdir calls).
 	# These must exist because: (1) restrictdir creates shadow dirs under
@@ -1332,10 +1459,16 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	if(err != nil)
 		return sys->sprint("lend paths: %s", err);
 
-	if(caps.actid >= 0 && caps.writepaths != nil) {
-		werr := overlaywritepaths(caps.writepaths, caps.actid);
+	if(caps.actid >= 0 && (caps.writepaths != nil || lives != nil)) {
+		werr := placewrites(caps, lives);
 		if(werr != nil)
 			return sys->sprint("overlay writes: %s", werr);
+		# (served from before they were hidden)
+		if(lives != nil && inlist("usr", extradirs)) {
+			werr = hideusercredentials("/usr");
+			if(werr != nil)
+				return sys->sprint("restrict /usr credentials: %s", werr);
+		}
 	}
 
 	# Preserve the public scratch path while giving every activity disjoint
@@ -1434,6 +1567,7 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		"effectivepath=/tmp/veltro/scratch perm=cow" ::
 		("shellcmds=" + joincsv(caps.shellcmds)) ::
 		("writepaths=" + joincsv(caps.writepaths)) ::
+		("livepaths=" + joincsv(caps.livepaths)) ::
 		("paths=" + joincsv(caps.paths)) ::
 		("tools=" + joincsv(caps.tools)) :: nil;
 	if(hidemetadata)
@@ -1909,9 +2043,13 @@ restrictpath(dir: string, paths: list of string): string
 	if(err != nil)
 		return err;
 
-	# Pass 2: for each first component, collect subpaths and recurse
+	# Pass 2: for each first component, collect subpaths and recurse.
+	# One granted whole is whole, with grants inside it or not (granted
+	# a folder and one in it, an agent had the one in it and no more).
 	for(a := allow; a != nil; a = tl a) {
 		name := hd a;
+		if(inlist(name, paths))
+			continue;
 		subpaths: list of string;
 		for(q := paths; q != nil; q = tl q) {
 			(first, rest) := splitfirst(hd q);
@@ -2838,12 +2976,7 @@ emitmanifest(caps: ref Capabilities, fd: ref Sys->FD)
 	for(lp := localpaths; lp != nil; lp = tl lp) {
 		fullpath := "/n/local/" + hd lp;
 		(ok, nil) := sys->stat(fullpath);
-		perm := "ro";
-		for(wp := caps.writepaths; wp != nil; wp = tl wp)
-			if(pathwithin(hd wp, fullpath))
-				perm = "cow";
-		if(caps.actid < 0)
-			perm = "ro";
+		perm := grantperm(fullpath, caps);
 		if(ok >= 0)
 			sys->fprint(fd, "path=%s label=%s perm=%s\n", fullpath, hd lp, perm);
 	}
@@ -2884,10 +3017,7 @@ emitmanifest(caps: ref Capabilities, fd: ref Sys->FD)
 		if(inlist(p, emitted))
 			continue;
 		(ok, nil) := sys->stat(p);
-		perm := "ro";
-		for(wp2 := caps.writepaths; wp2 != nil; wp2 = tl wp2)
-			if(pathwithin(hd wp2, p))
-				perm = "cow";
+		perm := grantperm(p, caps);
 		if(directwritepath(p) && inlist(p, caps.writepaths))
 			perm = "rw";
 		if(caps.actid < 0)

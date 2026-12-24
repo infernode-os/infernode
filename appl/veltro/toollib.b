@@ -226,15 +226,31 @@ checkreadonly(path: string): string
 	   (len path == len tmp || path[len tmp] == '/'))
 		return nil;
 
+	(perm, err) := grantof(path);
+	if(err != nil)
+		return err;
+	case perm {
+	"rw" or "live" =>
+		return nil;
+	"ro" =>
+		return sys->sprint("error: %s is read-only", path);
+	}
+	return sys->sprint("error: %s is not covered by an rw path grant", path);
+}
+
+# The permission of the narrowest grant that covers path ("" if none
+# does): ro, rw (staged) or live, as /tool/paths has them.
+grantof(path: string): (string, string)
+{
 	fd := sys->open("/tool/paths", Sys->OREAD);
 	if(fd == nil)
-		return "error: cannot verify writable path grants";
+		return (nil, "error: cannot verify writable path grants");
 	buf := array[65536] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n < 0)
-		return "error: cannot read writable path grants";
+		return (nil, "error: cannot read writable path grants");
 	if(n == len buf)
-		return "error: writable path grants exceed limit";
+		return (nil, "error: writable path grants exceed limit");
 	raw := string buf[0:n];
 
 	bestlen := -1;
@@ -256,23 +272,19 @@ checkreadonly(path: string): string
 			continue;
 		bpath := line[0:sp];
 		perm := line[sp+1:];
-		if((perm == "ro" || perm == "rw") && len bpath > bestlen &&
+		if((perm == "ro" || perm == "rw" || perm == "live") && len bpath > bestlen &&
 		   len path >= len bpath && path[0:len bpath] == bpath &&
 		   (len path == len bpath || path[len bpath] == '/')) {
 			bestlen = len bpath;
 			bestperm = perm;
 		}
 	}
-	if(bestperm == "rw")
-		return nil;
-	if(bestperm == "ro")
-		return sys->sprint("error: %s is read-only", path);
-	return sys->sprint("error: %s is not covered by an rw path grant", path);
+	return (bestperm, nil);
 }
 
 # What a tool that has written path adds to its answer.  A call's writes
 # go to the activity's overlay (nsconstruct's overlaywritepaths), but for
-# its scratch and the services written directly: until the user applies
+# its scratch, the services written directly and a folder given live: until the user applies
 # them nobody else has them.  "wrote 3 bytes to /n/board/claims/3" was read
 # as done, by agents on six machines, each with a claim no other could
 # see (docs/AGENT-LAB.md).
@@ -282,6 +294,9 @@ stagednote(path: string): string
 		return "";
 	(ok, nil) := sys->stat("/tool/activity");
 	if(ok < 0)
+		return "";
+	(perm, nil) := grantof(path);
+	if(perm == "live")
 		return "";
 	return " (staged: nobody else sees it until the user applies it)";
 }

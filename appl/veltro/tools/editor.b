@@ -529,14 +529,14 @@ checkwritable(path: string): string
 			continue;
 		bpath := line[0:sp];
 		perm := line[sp+1:];
-		if((perm == "ro" || perm == "rw") && len bpath > bestlen &&
+		if((perm == "ro" || perm == "rw" || perm == "live") && len bpath > bestlen &&
 		   len path >= len bpath && path[0:len bpath] == bpath &&
 		   (len path == len bpath || path[len bpath] == '/')) {
 			bestlen = len bpath;
 			bestperm = perm;
 		}
 	}
-	if(bestperm == "rw")
+	if(bestperm == "rw" || bestperm == "live")
 		return nil;
 	if(bestperm == "ro")
 		return sys->sprint("error: %s is read-only", path);

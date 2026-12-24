@@ -45,7 +45,7 @@ PinnedPath: adt {
 	label:   string;
 	srcpath: string;
 	mntdir:  string;
-	perm:    string;  # "ro" or "rw" — from /tool/paths
+	perm:    string;  # "ro", "rw" or "live" — from /tool/paths
 };
 
 Resource: adt {
@@ -896,7 +896,7 @@ drawcontext(zone: Rect)
 					}
 					if(visible) {
 						badgecol := dimcol;
-						if(entry.perm == "rw" || entry.perm == "cow")
+						if(entry.perm == "rw" || entry.perm == "cow" || entry.perm == "live")
 							badgecol = yellowcol;
 						mainwin.text((badgex, rowtexty), badgecol, (0, 0), mainfont, badge);
 					}
@@ -2185,7 +2185,7 @@ splitpathperm(s: string): (string, string)
 	for(i := len s - 1; i > 0; i--) {
 		if(s[i] == ' ') {
 			tail := s[i+1:];
-			if(tail == "ro" || tail == "rw")
+			if(tail == "ro" || tail == "rw" || tail == "live")
 				return (s[0:i], tail);
 			break;
 		}

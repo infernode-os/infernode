@@ -67,6 +67,11 @@ base.SCENARIOS.update({
         {"tools": [tool("write", '"/tmp/../lib/gate-probe.txt" probe')]},
         {"content": "Write handled."},
     ],
+    # The same, made only if it is not there: the flag hides no path.
+    "new_write": [
+        {"tools": [tool("write", "-n /lib/gate-probe.txt probe")]},
+        {"content": "Write handled."},
+    ],
     # Two gated calls in one reply: a stop asks nothing more.
     "two_gated": [
         {"tools": [tool("write", "/dis/gate-a.txt probe"), tool("write", "/dis/gate-b.txt probe")]},

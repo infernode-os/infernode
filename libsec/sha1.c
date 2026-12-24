@@ -52,11 +52,12 @@ sha1(uchar *p, ulong len, uchar *digest, SHA1state *s)
 		i = 64 - s->blen;
 		if(len < i)
 			i = len;
-		if(i != 0)
+		if(i != 0){	/* (p may be nil otherwise) */
 			memmove(s->buf + s->blen, p, i);
+			p += i;
+		}
 		len -= i;
 		s->blen += i;
-		p += i;
 		if(s->blen == 64){
 			_sha1block(s->buf, s->blen, s->state);
 			s->len += s->blen;

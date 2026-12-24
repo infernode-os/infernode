@@ -14,3 +14,7 @@ out	"fail\nfail\n"
 # A name space first loaded in another process was not a command in this one.
 run	"load std mload; {mload p string; echo ${p splitl abc b}} & sleep 1; mload p string; echo ${p splitl abc b}"
 out	"a bc\na bc\n"
+
+# sh-tk took '' for window 0: "tk del ''" deleted it (here, with no window, the error is the other one).
+run	"load std tk; rescue '*' {echo $exception} {tk '' x}; rescue '*' {echo $exception} {tk 0 x}; tk del '' nosuch 7; chan c; send c v &; echo ${recv c}"
+out	"usage\nbad win\nv\n"

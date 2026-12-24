@@ -23,7 +23,19 @@ PAGES = {
         '<input type=submit name=get value=Get formmethod=get>'
         '<input type=submit name=away value=Away formaction=https://localhost:%d/post>'
         '<input type=submit name=plain value=Plain formaction=http://127.0.0.1:%d/post></form>' % (PORT, PORT)),
-    '/two': page('two', '<form method=post action=/post><input name=user><input type=password name=pass><input type=password name=again></form>'),
+    # a page of another host that says it is this one's
+    '/base': page('base', '<base href="https://127.0.0.1:%d/"><form method=post action=/post><input name=user><input type=password name=pass><input type=submit name=go value=Sign></form>' % PORT),
+    '/otherport': page('otherport', '<form method=post action=https://127.0.0.1:%d/post><input name=user><input type=password name=pass></form>' % (PORT + 1)),
+    # a sign-in form with the page's own show-password button
+    '/toggle': page('toggle', '<form method=post action=/post><input name=user><input type=password id=pw name=pass>'
+        '<button type=button name=eye onclick="var p=document.getElementById(\'pw\');p.type=(p.type==\'password\'?\'text\':\'password\')">show</button>'
+        '<input type=submit name=go value=Sign></form>'),
+    # a sign-in page that leaves in two seconds for one whose node of
+    # the password field's number is a select
+    '/leave': page('leave', '<meta http-equiv=refresh content="2;url=/select">' + LOGIN),
+    '/select': page('select', '<meta name=generator content=none><form method=post action=/post><input name=user><select name=pick><option>a<option>b</select><input type=submit name=go value=Sign></form>'),
+    '/two': page('two',
+ '<form method=post action=/post><input name=user><input type=password name=pass><input type=password name=again></form>'),
 }
 
 class H(BaseHTTPRequestHandler):

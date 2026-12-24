@@ -154,6 +154,15 @@ enum
 };
 
 /*
+ * The permutation's temporaries are made from the state, which may hold
+ * a secret.  It is called through a volatile pointer, so that it has a
+ * frame of its own, and a call that ran it clears where it ran
+ * (secureStackClear, securezero.c; tests/host/ct_leak_test.sh).
+ */
+enum { Keccakstack = 512 };
+static void (*volatile permute)(u64int*) = keccakf;
+
+/*
  * Initialize SHA3/SHAKE state with given rate (in bytes).
  * rate = 200 - 2*security_bytes
  *   SHA3-256: rate = 136 (200 - 2*32)
@@ -178,7 +187,9 @@ sha3_update(SHA3state *s, const uchar *in, ulong inlen)
 {
 	uchar *sb;
 	ulong j, n, i;
+	int ran;
 
+	ran = 0;
 	if(s->phase != Absorbing)
 		return;
 	sb = (uchar*)s->a;
@@ -193,11 +204,14 @@ sha3_update(SHA3state *s, const uchar *in, ulong inlen)
 		inlen -= n;
 		j += n;
 		if(j >= (ulong)s->rate){
-			keccakf(s->a);
+			permute(s->a);
+			ran = 1;
 			j = 0;
 		}
 	}
 	s->pt = j;
+	if(ran)
+		secureStackClear(Keccakstack);
 }
 
 /*
@@ -214,7 +228,8 @@ sha3_pad(SHA3state *s, int suffix)
 	sb = (uchar*)s->a;
 	sb[s->pt] ^= suffix;
 	sb[s->rate - 1] ^= 0x80;
-	keccakf(s->a);
+	permute(s->a);
+	secureStackClear(Keccakstack);
 	s->pt = 0;
 	s->phase = Squeezing;
 }
@@ -253,14 +268,17 @@ sha3_squeeze_internal(SHA3state *s, uchar *out, ulong outlen)
 {
 	uchar *sb;
 	ulong j, n;
+	int ran;
 
+	ran = 0;
 	if(s->phase != Squeezing)
 		shake_finalize(s);
 	sb = (uchar*)s->a;
 	j = s->pt;
 	while(outlen > 0){
 		if(j >= (ulong)s->rate){
-			keccakf(s->a);
+			permute(s->a);
+			ran = 1;
 			j = 0;
 		}
 		n = (ulong)s->rate - j;
@@ -272,6 +290,8 @@ sha3_squeeze_internal(SHA3state *s, uchar *out, ulong outlen)
 		j += n;
 	}
 	s->pt = j;
+	if(ran)
+		secureStackClear(Keccakstack);
 }
 
 /*

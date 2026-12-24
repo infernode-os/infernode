@@ -72,3 +72,63 @@ kstrdup(char **p, char *s)
 	*p = t;
 	free(prev);
 }
+
+/*
+ * A process's user name (its Osenv's) is replaced by the process
+ * itself (a write to /dev/user, Keyring's auth, an export's slave) and
+ * read by others: devprog gives it as the owner of the process's files
+ * and in its status, and compares it to decide who opens or kills what.
+ * Those hold the VM and the writer does not: the old name was freed
+ * while it was being read (a use after free in a permission check).
+ * userlk is held to replace a name and to read another process's; a
+ * process reads its own without it, being the only one to replace it.
+ * Nothing sleeps under it.
+ */
+static Lock	userlk;
+
+void
+setuser(Osenv *o, char *name)
+{
+	char *t, *prev;
+
+	t = nil;
+	kstrdup(&t, name);	/* may wait for memory: before the lock */
+	lock(&userlk);
+	prev = o->user;
+	o->user = t;
+	unlock(&userlk);
+	free(prev);
+}
+
+/* o's user's name, as much as fits, in buf */
+void
+userstr(Osenv *o, char *buf, int n)
+{
+	int l;
+	char *u;
+
+	if(n <= 0)
+		return;
+	lock(&userlk);
+	u = o->user;
+	if(u == nil)
+		u = "";
+	l = strlen(u);
+	if(l >= n)
+		l = n-1;
+	memmove(buf, u, l);
+	buf[l] = 0;
+	unlock(&userlk);
+}
+
+/* are a's and b's users the same? */
+int
+sameuser(Osenv *a, Osenv *b)
+{
+	int r;
+
+	lock(&userlk);
+	r = a->user != nil && b->user != nil && strcmp(a->user, b->user) == 0;
+	unlock(&userlk);
+	return r;
+}

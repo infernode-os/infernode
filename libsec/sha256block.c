@@ -20,69 +20,81 @@ u32int sha256const[] = {
 };
 
 
-#define CH(x,y,z)	((x&y) ^ (~x&z))
-#define MAJ(x,y,z)	((x&y) ^ (x&z) ^ (y&z))
-#define ROTR32(n, v)	((v>>n) | (v<<(32-n)))
-#define ROTR64(n, v)	((v>>n) | (v<<(64-n)))
-#define SHR(n, x)	(x>>n)
-
-#define SIGMA0a(x)	(ROTR32(2, x)^ROTR32(13, x)^ROTR32(22, x))
-#define SIGMA1a(x)	(ROTR32(6, x)^ROTR32(11, x)^ROTR32(25, x))
-#define sigma0a(x)	(ROTR32(7, x)^ROTR32(18, x)^SHR(3, x))
-#define sigma1a(x)	(ROTR32(17, x)^ROTR32(19, x)^SHR(10, x))
-
-/* for use in _sha*() */
-#define A	v[0]
-#define B	v[1]
-#define C	v[2]
-#define D	v[3]
-#define E	v[4]
-#define F	v[5]
-#define G	v[6]
-#define H	v[7]
-
+/*
+ * The compression function in C, FIPS 180-4 6.2.2, for the cores with
+ * no SHA-256 instructions (a Raspberry Pi 3 or 4, x86-64): written as
+ * sha512block.c is, which says why.
+ */
 static u32int
 g32(uchar *p)
 {
-	return (u32int)p[0]<<24|p[1]<<16|p[2]<<8|p[3]<<0;
+	return (u32int)p[0]<<24 | (u32int)p[1]<<16 | (u32int)p[2]<<8 | (u32int)p[3];
 }
+
+#define ROTR(n, x)	(((x)>>(n)) | ((x)<<(32-(n))))
+#define SIGMA0(x)	(ROTR(2, x)^ROTR(13, x)^ROTR(22, x))
+#define SIGMA1(x)	(ROTR(6, x)^ROTR(11, x)^ROTR(25, x))
+#define sigma0(x)	(ROTR(7, x)^ROTR(18, x)^((x)>>3))
+#define sigma1(x)	(ROTR(17, x)^ROTR(19, x)^((x)>>10))
+#define CH(e, f, g)	((g) ^ ((e) & ((f) ^ (g))))
+#define MAJ(a, b, c)	(((a) & (b)) | ((c) & ((a) | (b))))
+
+#define RND(a, b, c, d, e, f, g, h, t, x) do{ \
+	t1 = h + SIGMA1(e) + CH(e, f, g) + sha256const[t] + (x); \
+	d += t1; \
+	h = t1 + SIGMA0(a) + MAJ(a, b, c); \
+}while(0)
+
+#define W0(t)	w[(t)&15]
+#define WN(t)	(w[(t)&15] += sigma1(w[((t)-2)&15]) + w[((t)-7)&15] + sigma0(w[((t)-15)&15]))
+
+#define RND8(t, X) do{ \
+	RND(a, b, c, d, e, f, g, h, (t)+0, X((t)+0)); \
+	RND(h, a, b, c, d, e, f, g, (t)+1, X((t)+1)); \
+	RND(g, h, a, b, c, d, e, f, (t)+2, X((t)+2)); \
+	RND(f, g, h, a, b, c, d, e, (t)+3, X((t)+3)); \
+	RND(e, f, g, h, a, b, c, d, (t)+4, X((t)+4)); \
+	RND(d, e, f, g, h, a, b, c, (t)+5, X((t)+5)); \
+	RND(c, d, e, f, g, h, a, b, (t)+6, X((t)+6)); \
+	RND(b, c, d, e, f, g, h, a, (t)+7, X((t)+7)); \
+}while(0)
 
 void
 _sha256block(SHA256state *s, uchar *buf)
 {
-	u32int w[2*SHA256bsize/4];
-	int i, t;
-	u32int t1, t2;
-	u32int v[8];
+	u32int w[16];
+	u32int a, b, c, d, e, f, g, h, t1;
+	int t;
 
 	if(sha256arm64ok()){
 		sha256arm64blocks(s->h32, buf, 1);
 		return;
 	}
-	for(t = 0; t < nelem(w)/2; t++) {
-		if(t < 16) {
-			w[t] = g32(buf);
-			buf += 4;
-		}
+	for(t = 0; t < 16; t++)
+		w[t] = g32(buf + 4*t);
+
+	a = s->h32[0];
+	b = s->h32[1];
+	c = s->h32[2];
+	d = s->h32[3];
+	e = s->h32[4];
+	f = s->h32[5];
+	g = s->h32[6];
+	h = s->h32[7];
+
+	RND8(0, W0);
+	RND8(8, W0);
+	for(t = 16; t < SHA256rounds; t += 16){
+		RND8(t, WN);
+		RND8(t+8, WN);
 	}
 
-	memmove(v, s->h32, sizeof s->h32);
-
-	for(t = 0; t < SHA256rounds; t++) {
-		if(t >= 16)
-			w[t&31] = sigma1a(w[(t-2)&31]) + w[(t-7)&31] + sigma0a(w[(t-15)&31]) + w[(t-16)&31];
-		t1 = H + SIGMA1a(E) + CH(E,F,G) + sha256const[t] + w[t&31];
-		t2 = SIGMA0a(A) + MAJ(A,B,C);
-		H = G;
-		G = F;
-		F = E;
-		E = D+t1;
-		D = C;
-		C = B;
-		B = A;
-		A = t1+t2;
-	}
-
-	for(i = 0; i < nelem(v); i++)
-		s->h32[i] += v[i];
+	s->h32[0] += a;
+	s->h32[1] += b;
+	s->h32[2] += c;
+	s->h32[3] += d;
+	s->h32[4] += e;
+	s->h32[5] += f;
+	s->h32[6] += g;
+	s->h32[7] += h;
 }

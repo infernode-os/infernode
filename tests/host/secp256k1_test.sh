@@ -22,7 +22,7 @@
 #     the rest only in the decisions that are public by design: a key or
 #     an RFC 6979 candidate out of [1, n-1] (scalarok, its callers), a
 #     result that is the identity (ptaffine), a public key checked on the
-#     curve (ptload, pubfrompriv), r or s zero (secp256k1_sign, both
+#     curve (ptload, pubfrompriv's worker pubwork), r or s zero (secp256k1_sign's signwork, both
 #     published in the signature)
 #   - no divide instruction and no libmp in the object: the reduction is
 #     Montgomery's, not a long division
@@ -112,7 +112,7 @@ else
 			fieldmul|fieldinv|scalarmul|scalarinv|ptmul)
 				bad=$(awk '{print $2}' "$TMP/fns.$what") ;;
 			*)
-				bad=$(awk '{print $2}' "$TMP/fns.$what" | grep -v -x 'scalarok\|rfc6979\|ptaffine\|ptload\|pubfrompriv\|secp256k1_keygen\|secp256k1_sign') ;;
+				bad=$(awk '{print $2}' "$TMP/fns.$what" | grep -v -x 'scalarok\|rfc6979\|ptaffine\|ptload\|pubfrompriv\|pubwork\|secp256k1_keygen\|secp256k1_sign\|signwork') ;;
 			esac
 			if ! grep -q 'ERROR SUMMARY' "$TMP/vg.$what"; then
 				echo "FAIL: $cc: $what: valgrind did not run"

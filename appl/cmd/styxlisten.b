@@ -310,6 +310,10 @@ authenticator(dfd, cfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, mfd: ref S
 	cancel := chan[1] of int;
 	decided := chan[1] of int;
 	spawn authwatchdog(cancel, decided, sys->pctl(0, nil), cfd, authtimeout, src);
+	# A process group and a name space of its own before this process
+	# becomes the caller (the watchdog stays the listener's): see
+	# authenticatedcommand in listen.b.
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	(fd, err) := auth->server(algs, authinfo, dfd, 1);
 	alt {
 	decided <-= 1 =>

@@ -1034,7 +1034,8 @@ SBEOF
             libobjs+=("$o")
             continue;;
         esac
-        "$CC" "${CFLAGS[@]}" -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything              -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
+        # INFERNO_NATIVE: each core sets PSTATE.DIT for good at start (include/dit.h)
+        "$CC" "${CFLAGS[@]}" -DINFERNO_NATIVE -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything              -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
         libobjs+=("$o")
     done
 

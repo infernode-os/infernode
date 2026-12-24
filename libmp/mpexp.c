@@ -1,4 +1,5 @@
 #include "os.h"
+#include <dit.h>
 #include <mp.h>
 #include "dat.h"
 
@@ -480,6 +481,7 @@ limbsof(int top)
 int
 mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
 {
+	DITON;
 	Mont P, Q;
 	limb *mem, *rr, *one, *xh, *xl, *v1, *v2, *h, *acc, *tmp, *tab, *prod, c;
 	dlimb t;
@@ -598,6 +600,7 @@ mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *r
 void
 mpmuladdmod(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
 {
+	DITON;
 	Mont M;
 	mpint *t;
 	limb *mem, *rr, *x, *y;
@@ -791,6 +794,7 @@ Nomem:
 int
 mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
+	DITON;
 	// a negative base took the general path, whose time is the
 	// exponent's: it is reduced and keeps the exponent's protection
 	if(m != nil && m->sign > 0 && m->top > 0 && (m->p[0] & 1) != 0
@@ -803,5 +807,6 @@ mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 void
 mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
 {
+	DITON;
 	mpexpstop(b, e, m, res, nil);
 }

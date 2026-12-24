@@ -38,6 +38,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 typedef u64int	u64;
 typedef u32int	u32;
@@ -562,6 +563,7 @@ keysetup(AESstate *s, const uchar *key, int keybytes)
 void
 setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec)
 {
+	DITON;
 	memset(s, 0, sizeof(*s));
 	if(keybytes != 16 && keybytes != 24 && keybytes != 32)
 		return;
@@ -602,6 +604,7 @@ encrypt1(AESstate *s, const uchar *pt, uchar *ct)
 void
 aesCBCencrypt(uchar *p, int len, AESstate *s)
 {
+	DITON;
 	uchar *p2, *ip, *eip;
 	uchar q[AESbsize];
 
@@ -643,6 +646,7 @@ aesCBCencrypt(uchar *p, int len, AESstate *s)
 void
 aesCBCdecrypt(uchar *p, int len, AESstate *s)
 {
+	DITON;
 	uchar *ip, *eip;
 	uchar ct[4*AESbsize], q[AESbsize];
 	u64 b[8];
@@ -695,6 +699,7 @@ aesCBCdecrypt(uchar *p, int len, AESstate *s)
 void
 aesEncryptBlock(AESstate *s, uchar pt[16], uchar ct[16])
 {
+	DITON;
 	if(!aesok(s)){
 		memset(ct, 0, AESbsize);
 		return;
@@ -719,6 +724,7 @@ aesEncryptBlock(AESstate *s, uchar pt[16], uchar ct[16])
 void
 aesCTR32(AESstate *s, const uchar ctr[16], uchar *p, ulong n)
 {
+	DITON;
 	uchar blk[4*AESbsize];
 	u64 q[8];
 	u32 base, v;

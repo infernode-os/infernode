@@ -22,6 +22,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * SLH-DSA-SHAKE-192s parameters (FIPS 205 Table 2)
@@ -448,6 +449,7 @@ int
 slhdsa_keygen_internal(int set, uchar *pk, uchar *sk,
 	const uchar *skseed, const uchar *skprf, const uchar *pkseed)
 {
+	DITON;
 	const Set *p;
 
 	p = setof(set);
@@ -460,6 +462,7 @@ int
 slhdsa_sign_internal(int set, uchar *sig, const uchar *mp, ulong mplen,
 	const uchar *addrnd, const uchar *sk)
 {
+	DITON;
 	const Set *p;
 
 	p = setof(set);
@@ -488,12 +491,14 @@ slhdsa_verify_internal(int set, const uchar *sig, ulong siglen,
 int
 slhdsa192s_keygen(uchar *pk, uchar *sk)
 {
+	DITON;
 	return slhdsa_keygen(pk, sk, S192_N, S192_HPRIME, S192_D);
 }
 
 int
 slhdsa192s_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk)
 {
+	DITON;
 	return sign(&s192, sig, msg, msglen, nil, 0, sk);
 }
 
@@ -501,6 +506,7 @@ int
 slhdsa192s_sign_ctx(uchar *sig, const uchar *msg, ulong msglen,
 	const uchar *ctx, int ctxlen, const uchar *sk)
 {
+	DITON;
 	return sign(&s192, sig, msg, msglen, ctx, ctxlen, sk);
 }
 
@@ -525,12 +531,14 @@ slhdsa192s_verify_ctx(const uchar *sig, ulong siglen,
 int
 slhdsa256s_keygen(uchar *pk, uchar *sk)
 {
+	DITON;
 	return slhdsa_keygen(pk, sk, S256_N, S256_HPRIME, S256_D);
 }
 
 int
 slhdsa256s_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk)
 {
+	DITON;
 	return sign(&s256, sig, msg, msglen, nil, 0, sk);
 }
 
@@ -538,6 +546,7 @@ int
 slhdsa256s_sign_ctx(uchar *sig, const uchar *msg, ulong msglen,
 	const uchar *ctx, int ctxlen, const uchar *sk)
 {
+	DITON;
 	return sign(&s256, sig, msg, msglen, ctx, ctxlen, sk);
 }
 

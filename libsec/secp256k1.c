@@ -44,6 +44,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 enum {
@@ -830,12 +831,14 @@ rfc6979(uchar kout[32], const uchar priv[32], const uchar h1[32])
 int
 secp256k1_privkey_valid(uchar priv[32])
 {
+	DITON;
 	return scalarok(priv) != 0;
 }
 
 int
 secp256k1_keygen(uchar priv[32], uchar pub[65])
 {
+	DITON;
 	uchar k[32];
 	int i;
 
@@ -861,6 +864,7 @@ secp256k1_keygen(uchar priv[32], uchar pub[65])
 int
 secp256k1_pubkey(uchar pub[65], uchar priv[32])
 {
+	DITON;
 	return pubfrompriv(pub, priv);
 }
 
@@ -874,6 +878,7 @@ secp256k1_pubkey(uchar pub[65], uchar priv[32])
 int
 secp256k1_sign(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
+	DITON;
 	const Mont *Q;
 	uchar k[32], h1[32];
 	felem e, d, r, s, km, t, x, y;

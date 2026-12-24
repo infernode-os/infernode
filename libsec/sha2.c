@@ -1,5 +1,6 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 extern void _sha256block(SHA256state*, uchar*);
 extern int sha256arm64ok(void);
@@ -185,12 +186,14 @@ sha256x(uchar *p, ulong len, uchar *digest, SHA256state *s, int smaller)
 SHA256state*
 sha224(uchar *p, ulong len, uchar *digest, SHA256state *s)
 {
+	DITON;
 	return sha256x(p, len, digest, s, 1);
 }
 
 SHA256state*
 sha256(uchar *p, ulong len, uchar *digest, SHA256state *s)
 {
+	DITON;
 	return sha256x(p, len, digest, s, 0);
 }
 
@@ -304,11 +307,13 @@ sha512x(uchar *p, ulong len, uchar *digest, SHA512state *s, int smaller)
 SHA512state*
 sha384(uchar *p, ulong len, uchar *digest, SHA512state *s)
 {
+	DITON;
 	return sha512x(p, len, digest, s, 1);
 }
 
 SHA512state*
 sha512(uchar *p, ulong len, uchar *digest, SHA512state *s)
 {
+	DITON;
 	return sha512x(p, len, digest, s, 0);
 }

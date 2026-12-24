@@ -1,5 +1,6 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /*
  *  rfc1321 requires that I include this.  The code is new.  The constants
@@ -34,6 +35,7 @@ extern void _md5block(uchar*, ulong, u32int*);
 MD5state*
 md5(uchar *p, ulong len, uchar *digest, MD5state *s)
 {
+	DITON;
 	u32int x[16];
 	uchar buf[128];
 	int i;

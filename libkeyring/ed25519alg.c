@@ -11,6 +11,7 @@
  */
 
 #include <lib9.h>
+#include <dit.h>
 #include <kernel.h>
 #include <isa.h>
 #include "interp.h"
@@ -1695,6 +1696,7 @@ sc_lt_L(const uchar *s)
 static void
 ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
 {
+	DITON;
 	ge_p3 A;
 	uchar hash[SHA512dlen];
 	DigestState st;
@@ -1720,6 +1722,7 @@ ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
 static void
 ed25519_sign(uchar *sig, const uchar *m, ulong mlen, const uchar *sk)
 {
+	DITON;
 	uchar hash[SHA512dlen];
 	uchar hram[SHA512dlen];
 	uchar r[SHA512dlen];

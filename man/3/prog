@@ -174,7 +174,10 @@ Mark all processes that the process spawns in future as restricted. A restricted
 process is one which can run out of memory when a configured limit has been
 reached and before total memory is exhausted: it is refused memory past seven
 eighths of a pool (and never nearer its end than half a megabyte), the last
-eighth kept for the rest.  Charon runs a page's scripts restricted.
+eighth kept for the rest.  The process that counts is the one the memory is for, in a system call too.
+Charon runs a page's scripts restricted, and whatever else it makes at a
+page's size (its layout, a paint), each in a process of its own; its small
+helpers are not, as one refused a few bytes does not go on.
 An unrestricted process can
 allocate memory until memory is truly exhausted. Typically a window manager
 or server might be unrestricted as they are processes fundamental to the

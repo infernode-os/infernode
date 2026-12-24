@@ -11,7 +11,8 @@ import sys
 import tempfile
 import threading
 
-ROOT, EMU = [os.path.abspath(a) for a in sys.argv[1:3]]	# CI gives "."
+ROOT, EMU = sys.argv[1:3]
+ROOT = os.path.abspath(ROOT)	# "." as CI gives it
 TMP = tempfile.mkdtemp(prefix="gitremote", dir=os.path.join(ROOT, "tmp"))
 INF = TMP[len(ROOT):]		# as the emulator names it
 ENV = {

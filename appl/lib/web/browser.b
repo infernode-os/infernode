@@ -675,7 +675,7 @@ images(s: ref Session, g: int, pg: ref Pg)
 	# in every node: restricted, as the page's text is read (Rd).  In
 	# this process, not restricted, a document its scripts made was
 	# refused 3.8MB, with the session's lock held.
-	rd := ref Rd(Rwanted, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+	rd := ref Rd(Rwanted, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	lock(s);
 	err := readmarked(rd);
 	urls := rd.urls;
@@ -740,7 +740,7 @@ fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 	imgtime = ok >= 0;
 	# the sizes the layout shows them at, where it knows them: each is
 	# decoded no smaller than that rather than the screen's width
-	rd := ref Rd(Rsizes, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, urls, nil);
+	rd := ref Rd(Rsizes, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, urls, nil, nil);
 	readmarked(rd);
 	sizes := rd.sizes;	# none, if refused
 	if(imgtime)
@@ -1178,7 +1178,7 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	lock(s);	# a layout lets go of the boxes it replaced
 	err := readmarked(rd);
 	unlock(s);
@@ -1217,9 +1217,10 @@ Rd: adt {
 	chosen:	list of (int, string);	# Rfields': the files chosen
 	urls:	list of string;	# Rwanted's; Rsizes' are given
 	sizes:	list of (string, int, int);
+	dst:	ref Draw->Image;	# Rpaint's: the page drawn on it, scrolled by p0
 };
 
-Rtext, Rhidden, Rlinks, Rfields, Rshown, Rsel, Rfind, Rwanted, Rsizes: con iota;
+Rtext, Rhidden, Rlinks, Rfields, Rshown, Rsel, Rfind, Rwanted, Rsizes, Rpaint: con iota;
 
 readmarked(rd: ref Rd): string
 {
@@ -1262,6 +1263,8 @@ readone(rd: ref Rd, reply: chan of string)
 			rd.urls = rd.pg.wanted();
 		Rsizes =>
 			rd.sizes = rd.pg.shown(rd.urls);
+		Rpaint =>
+			rd.pg.paint(rd.dst, rd.p0);
 		}
 	} exception e {
 	"*" =>
@@ -1296,7 +1299,7 @@ Session.hidden(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
-	rd := ref Rd(Rhidden, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+	rd := ref Rd(Rhidden, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	lock(s);
 	err := readmarked(rd);
 	unlock(s);
@@ -1608,7 +1611,7 @@ Session.find(s: self ref Session, what: string): string
 	if(pg == nil)
 		return "";
 	# the page's text split and searched restricted, as it is read (Rd)
-	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	err := readmarked(rd);
 	if(err != nil)
 		rd.text = nil;
@@ -1633,7 +1636,7 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -2102,7 +2105,7 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, chosenof(s, pg), nil, nil);
+	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, chosenof(s, pg), nil, nil, nil);
 	lock(s);	# the page's scripts change the document holding it
 	err := readmarked(rd);
 	unlock(s);
@@ -3250,12 +3253,12 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 	if(r != nil && r.pg == s.pg)
 		laidout(r);
 	if(s.pg != nil) {
-		{
-			s.pg.paint(dst, scroll);
-		} exception e {
-		"*" =>
+		# restricted, as the page is read (Rd): what is turned or
+		# filtered is painted through arrays of its own size, and the
+		# session's own process took them from the last eighth
+		e := readmarked(ref Rd(Rpaint, s.pg, nil, nil, nil, 0, scroll, Point(0, 0), 0, 0, nil, nil, nil, nil, dst));
+		if(e != nil)
 			fault(s, "painting", e);
-		}
 	}
 	unlock(s);
 	return 1;
@@ -3468,7 +3471,7 @@ Session.selection(s: self ref Session, p0, p1: Point, words, every: int): (strin
 	# read restricted, as the page's text is (Rd): the fragments of a
 	# page its scripts made large were listed in the asker's process,
 	# and it was refused (page-fuzz 924192)
-	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil, nil, nil, nil);
+	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil, nil, nil, nil, nil);
 	err := readmarked(rd);
 	if(locked)
 		unlock(s);
@@ -4005,7 +4008,7 @@ domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil);
+		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 		readerr(s, pg, "the text of a node of", readmarked(rd));
 		return (rd.text, nil);
 	"style" =>

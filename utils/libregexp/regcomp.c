@@ -234,7 +234,7 @@ optimize(Reprog *pp)
 	int size;
 	Reprog *npp;
 	Reclass *cl;
-	int diff;
+	vlong diff;		/* between two blocks: more than an int on 64 bits */
 
 	/*
 	 *  get rid of NOOP chains

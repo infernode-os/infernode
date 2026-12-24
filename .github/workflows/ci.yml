@@ -901,6 +901,13 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run mk fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both mks (tools/mkfuzz): the faults mended, then random and
+        # broken mkfiles.
+        python3 tools/mkfuzz/mkfuzz -c -H emu/Linux/o.emu
+        python3 tools/mkfuzz/mkfuzz -n 150 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run command fuzzing (kept cases, fixed seeds)
       run: |
         # The commands scripts rely on (tools/cmdfuzz): the faults mended,

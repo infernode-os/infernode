@@ -5,6 +5,7 @@ typedef struct PK PK;
 typedef struct Certificate Certificate;
 typedef struct XDigestState XDigestState;
 typedef struct XAESstate XAESstate;
+typedef struct XAESXTSstate XAESXTSstate;
 typedef struct XRC4state XRC4state;
 
 enum
@@ -37,6 +38,12 @@ struct XDigestState
 };
 
 /* AES state */
+struct XAESXTSstate
+{
+	Keyring_AESXTSstate	x;
+	AESXTSstate	state;
+};
+
 struct XAESstate
 {
 	Keyring_AESstate	x;

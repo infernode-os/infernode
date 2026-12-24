@@ -7,6 +7,14 @@
 # libsec/sha256arm64.c) and x86-64's AES-NI and PCLMULQDQ
 # (libsec/aesamd64.c, libsec/ghashamd64.c), built on the host:
 #
+#   - tests/host/xts/xtstest.c: XTS-AES-256 (aesxts.c, SP 800-38E): 97
+#     known answers made twice (OpenSSL's XTS, and a reference written
+#     from IEEE 1619 with only the AES block: tests/host/xts/gen.py),
+#     the standard's vectors 10 and 11 among them, both ways through the
+#     C and the instructions; whole blocks against a block at a time; a
+#     changed bit changing its block alone; equal key halves, keys not
+#     64 bytes and units not whole blocks refused; under ASan and UBSan;
+#     constant time with valgrind; speeds
 #   - tests/host/aes/aestest.c: FIPS-197 blocks and NIST SP 800-38A's
 #     CBC vectors for AES-128, -192 and -256 through aes.c's
 #     constant-time C (bit planes) and through the instructions; the
@@ -127,6 +135,31 @@ for c in $ccs; do
 	else
 		echo "SKIP: $c: AES constant-time check (needs valgrind and its headers)"
 	fi
+	# XTS-AES-256 (aesxts.c), the mode for storage
+	XTS="$ROOT/tests/host/xts/xtstest.c $S/aes.c $AESHW $S/securezero.c"
+	if $c $CFLAGS $INC -o "$TMP/xtstest" $XTS 2>"$TMP/cc.log"; then
+		"$TMP/xtstest" "$ROOT/tests/host/xts/vectors.txt" >"$TMP/out" 2>&1 || { echo "FAIL: $c: xtstest"; fails=$((fails+1)); }
+		sed "s/^/$c: /" "$TMP/out"
+	else
+		cat "$TMP/cc.log"
+		echo "FAIL: $c: xtstest does not compile"
+		fails=$((fails+1))
+	fi
+	if $c $CFLAGS -fsanitize=address,undefined $INC -o "$TMP/xtstest-san" $XTS 2>/dev/null; then
+		"$TMP/xtstest-san" "$ROOT/tests/host/xts/vectors.txt" >"$TMP/out" 2>&1 && echo "$c: XTS under ASan and UBSan" ||
+			{ tail -5 "$TMP/out"; echo "FAIL: $c: xtstest under ASan and UBSan"; fails=$((fails+1)); }
+	fi
+	if command -v valgrind >/dev/null 2>&1 && [ -f /usr/include/valgrind/memcheck.h ]; then
+		if $c $CFLAGS -DCTGRIND $INC -o "$TMP/xtstest-ct" $XTS 2>"$TMP/cc.log"; then
+			ctgrind "XTS in C" "$TMP/xtstest-ct" ct
+			ctgrind "XTS by the instructions" "$TMP/xtstest-ct" ct hw
+		else
+			cat "$TMP/cc.log"
+			echo "FAIL: $c: xtstest -DCTGRIND does not compile"
+			fails=$((fails+1))
+		fi
+	fi
+
 	if $c $CFLAGS $INC -o "$TMP/gcmtest" "$ROOT/tests/host/gcm/gcmtest.c" "$S/aes.c" $AESHW \
 		$GHASHHW "$S/securezero.c" 2>"$TMP/cc.log"; then
 		if "$TMP/gcmtest" "$ROOT/tests/host/gcm/vectors.txt" >"$TMP/out" 2>&1; then

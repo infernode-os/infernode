@@ -100,6 +100,13 @@ Keyring: module
 		# all the state is hidden
 	};
 
+	# the two expanded keys of XTS-AES-256
+	AESXTSstate: adt
+	{
+		x:	int;		# dummy for C compiler for runt.h
+		# all the state is hidden
+	};
+
 	# AES-GCM state
 	AESGCMstate: adt
 	{
@@ -226,6 +233,14 @@ Keyring: module
 
 	aessetup: fn(key: array of byte, ivec: array of byte): ref AESstate;
 	aescbc: fn(state: ref AESstate, buf: array of byte, n: int, direction: int);
+
+	# XTS-AES-256 (SP 800-38E), for storage: key is 64 bytes, two AES-256
+	# keys that differ; buf[0:n] is one data unit (a sector), whole
+	# blocks, enciphered in place by its number.  It hides; it does not
+	# authenticate.  nil, or an exception, for what is no key or unit.
+	AESXTSkeylen:	con 64;
+	aesxtssetup: fn(key: array of byte): ref AESXTSstate;
+	aesxts: fn(state: ref AESXTSstate, unit: big, buf: array of byte, n: int, direction: int);
 
 	aesgcmsetup: fn(key: array of byte, iv: array of byte): ref AESGCMstate;
 	aesgcmencrypt: fn(state: ref AESGCMstate, dat: array of byte, aad: array of byte):

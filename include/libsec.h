@@ -41,6 +41,27 @@ void	aesCBCdecrypt(uchar *p, int len, AESstate *s);
 void	aesEncryptBlock(AESstate *s, uchar pt[16], uchar ct[16]);
 void	aesCTR32(AESstate *s, const uchar ctr[16], uchar *p, ulong n);
 void	clearAESstate(AESstate *s);	/* when done with one: it holds the key */
+void	aesECBencrypt(uchar *p, ulong nblocks, AESstate *s);	/* for aesxts.c; not for data as it is */
+void	aesECBdecrypt(uchar *p, ulong nblocks, AESstate *s);
+
+/* XTS-AES-256 (SP 800-38E, IEEE 1619): storage, a data unit at a time */
+enum
+{
+	AESXTSkeylen=	64,
+	AESXTSmaxunit=	1<<24,	/* bytes: 2^20 blocks, SP 800-38E's limit */
+};
+
+typedef struct AESXTSstate AESXTSstate;
+struct AESXTSstate
+{
+	AESstate	data;	/* Key1 */
+	AESstate	tweak;	/* Key2 */
+	u32int	setup;
+};
+
+int	setupAESXTSstate(AESXTSstate *s, uchar *key, int keylen);
+int	aesXTSencrypt(AESXTSstate *s, uvlong unit, uchar *p, ulong n);
+int	aesXTSdecrypt(AESXTSstate *s, uvlong unit, uchar *p, ulong n);
 
 /* ===================================================== */
 /* AES-GCM */

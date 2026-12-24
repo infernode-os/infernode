@@ -727,6 +727,99 @@ aesCBCdecrypt(uchar *p, int len, AESstate *s)
 		secureStackClear(Aesstack);
 }
 
+/*
+ * Whole blocks, each by itself (SP 800-38A's ECB), in place: for XTS
+ * (aesxts.c), which makes each block's input differ.  Not a mode to use
+ * on data as it is.  In C, four at a time; by the instructions, with
+ * the functions the other modes are tested through: a block at a time
+ * to encrypt, and CBC's decryption, which is each block decrypted and
+ * exclusive-ored with the ciphertext before it, undone.
+ */
+void
+aesECBencrypt(uchar *p, ulong nblocks, AESstate *s)
+{
+	u64 q[8];
+	int n, hw;
+
+	if(!aesok(s)){
+		if(nblocks > 0)
+			memset(p, 0, nblocks*AESbsize);
+		return;
+	}
+	hw = aesarm64ok() ? 1 : aesamd64ok() ? 2 : 0;
+	if(hw){
+		for(; nblocks > 0; nblocks--, p += AESbsize){
+			if(hw == 1)
+				aesarm64encryptblock(s->ekey, s->rounds, p, p);
+			else
+				aesamd64encryptblock(s->ekey, s->rounds, p, p);
+		}
+		return;
+	}
+	if(nblocks == 0)
+		return;
+	while(nblocks > 0){
+		n = nblocks > 4 ? 4 : nblocks;
+		load(q, p, n);
+		cipher_fn(s->bkey, s->rounds, q);
+		store(p, q, n);
+		p += n*AESbsize;
+		nblocks -= n;
+	}
+	secureZero(q, sizeof q);
+	secureStackClear(Aesstack);
+}
+
+void
+aesECBdecrypt(uchar *p, ulong nblocks, AESstate *s)
+{
+	enum { Chunk = 32 };
+	uchar ct[Chunk*AESbsize], iv[AESbsize];
+	u64 q[8], x, y;
+	int n, i, hw;
+
+	if(!aesok(s)){
+		if(nblocks > 0)
+			memset(p, 0, nblocks*AESbsize);
+		return;
+	}
+	hw = aesarm64ok() ? 1 : aesamd64ok() ? 2 : 0;
+	if(hw){
+		while(nblocks > 0){
+			n = nblocks > Chunk ? Chunk : nblocks;
+			memmove(ct, p, n*AESbsize);
+			memset(iv, 0, sizeof iv);
+			if(hw == 1)
+				aesarm64cbcdecrypt(p, n, s->dkey, s->rounds, iv);
+			else
+				aesamd64cbcdecrypt(p, n, s->dkey, s->rounds, iv);
+			for(i = AESbsize; i < n*AESbsize; i += 8){
+				memmove(&x, p + i, 8);
+				memmove(&y, ct + i - AESbsize, 8);
+				x ^= y;
+				memmove(p + i, &x, 8);
+			}
+			p += n*AESbsize;
+			nblocks -= n;
+		}
+		secureZero(ct, sizeof ct);
+		secureZero(iv, sizeof iv);
+		return;
+	}
+	if(nblocks == 0)
+		return;
+	while(nblocks > 0){
+		n = nblocks > 4 ? 4 : nblocks;
+		load(q, p, n);
+		invcipher_fn(s->bkey, s->rounds, q);
+		store(p, q, n);
+		p += n*AESbsize;
+		nblocks -= n;
+	}
+	secureZero(q, sizeof q);
+	secureStackClear(Aesstack);
+}
+
 /* single-block AES encrypt, for GCM's H and tag and the generator */
 void
 aesEncryptBlock(AESstate *s, uchar pt[16], uchar ct[16])

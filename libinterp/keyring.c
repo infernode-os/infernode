@@ -21,6 +21,7 @@ extern int	upkilled(void);	/* is this Prog being killed (the kernels' dis.c)? */
 static Type*	TDigestState;
 static Type*	TAESstate;
 static Type*	TAESGCMstate;
+static Type*	TAESXTSstate;
 static Type*	TChaChastate;
 static Type*	TECpoint;
 static Type*	TRC4state;
@@ -77,6 +78,7 @@ typedef char maxmsgcheck[Maxmsg == Keyring_Maxmsg? 1: -1];
 static uchar DigestStatemap[] = Keyring_DigestState_map;
 static uchar AESstatemap[] = Keyring_AESstate_map;
 static uchar AESGCMstatemap[] = Keyring_AESGCMstate_map;
+static uchar AESXTSstatemap[] = Keyring_AESXTSstate_map;
 static uchar ChaChastatemap[] = Keyring_ChaChastate_map;
 static uchar ECpointmap[] = Keyring_ECpoint_map;
 static uchar RC4statemap[] = Keyring_RC4state_map;
@@ -3131,6 +3133,8 @@ keyringmodinit(void)
 		sizeof(DigestStatemap));
 	TAESstate = dtype(freestate, sizeof(XAESstate), AESstatemap,
 		sizeof(AESstatemap));
+	TAESXTSstate = dtype(freestate, sizeof(XAESXTSstate), AESXTSstatemap,
+		sizeof(AESXTSstatemap));
 	TAESGCMstate = dtype(freestate, sizeof(XAESGCMstate), AESGCMstatemap,
 		sizeof(AESGCMstatemap));
 	TChaChastate = dtype(freestate, sizeof(XChaChastate), ChaChastatemap,
@@ -3491,6 +3495,59 @@ Keyring_aescbc(void *fp)
 		aesCBCencrypt(p, f->n, &is->state);
 	else
 		aesCBCdecrypt(p, f->n, &is->state);
+}
+
+/*
+ * XTS-AES-256 (libsec/aesxts.c): a key is 64 bytes whose halves differ,
+ * a data unit whole blocks and no more than SP 800-38E allows.  What is
+ * neither is an exception, and the data is not touched.
+ */
+void
+Keyring_aesxtssetup(void *fp)
+{
+	F_Keyring_aesxtssetup *f;
+	Heap *h;
+	XAESXTSstate *is;
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->key == H || f->key->len != AESXTSkeylen)
+		error(exBadKey);
+	h = heap(TAESXTSstate);
+	is = H2D(XAESXTSstate*, h);
+	if(setupAESXTSstate(&is->state, f->key->data, f->key->len) < 0){
+		destroy(is);
+		error(exBadKey);
+	}
+	*f->ret = (Keyring_AESXTSstate*)is;
+}
+
+void
+Keyring_aesxts(void *fp)
+{
+	F_Keyring_aesxts *f;
+	XAESXTSstate *is;
+	int r;
+
+	f = fp;
+
+	is = checktype(f->state, TAESXTSstate, exBadState, 0);
+	if(f->buf == H)
+		error(exBounds);
+	if(f->n <= 0 || f->n > f->buf->len || f->n % AESbsize != 0 || f->n > AESXTSmaxunit)
+		error(exBounds);
+	if(f->direction != 0 && f->direction != 1)
+		error(exBadState);
+	if(f->direction == 0)
+		r = aesXTSencrypt(&is->state, f->unit, f->buf->data, f->n);
+	else
+		r = aesXTSdecrypt(&is->state, f->unit, f->buf->data, f->n);
+	if(r < 0)
+		error(exBadState);
 }
 
 void

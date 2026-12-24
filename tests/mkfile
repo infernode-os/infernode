@@ -436,6 +436,7 @@ TARG=\
 	hotpatch_test.dis\
 	venti_seal_test.dis\
 	keyslot_test.dis\
+	aesxts_test.dis\
 	vac_hostile_test.dis\
 	venti_verify_test.dis\
 	distmod.dis\

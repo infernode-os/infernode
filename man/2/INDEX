@@ -125,6 +125,8 @@ strtopk keyring-certtostr
 strtosk keyring-certtostr
 aescbc keyring-crypt
 aessetup keyring-crypt
+aesxts keyring-crypt
+aesxtssetup keyring-crypt
 keyring keyring-crypt
 keyring-crypt keyring-crypt
 dhparams keyring-gensk

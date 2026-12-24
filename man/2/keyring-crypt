@@ -1,6 +1,6 @@
 .TH KEYRING-CRYPT 2
 .SH NAME
-keyring: aessetup, aescbc \- data encryption
+keyring: aessetup, aescbc, aesxtssetup, aesxts \- data encryption
 .SH SYNOPSIS
 .EX
 include "keyring.m";
@@ -13,6 +13,12 @@ AESbsize:  con 16;
 
 aessetup:  fn(key: array of byte, ivec: array of byte): ref AESstate;
 aescbc:    fn(state: ref AESstate, buf: array of byte,
+             n: int, direction: int);
+
+AESXTSkeylen: con 64;
+
+aesxtssetup: fn(key: array of byte): ref AESXTSstate;
+aesxts:    fn(state: ref AESXTSstate, unit: big, buf: array of byte,
              n: int, direction: int);
 .EE
 .SH DESCRIPTION
@@ -74,6 +80,32 @@ or
 .B ccpolyencrypt
 in
 .BR keyring.m ).
+.PP
+.B Aesxtssetup
+and
+.B aesxts
+are XTS-AES-256 (NIST SP 800-38E), the mode for storage:
+what is encrypted is as long as what it was, and each sector can be
+read and written by itself.
+The
+.I key
+is 64 bytes, two AES-256 keys, which must differ.
+.B Aesxts
+encrypts or decrypts in place one
+.IR "data unit" ,
+.IB buf [0: n ],
+by its number
+.I unit
+(a sector's, say).
+A unit is whole 16-byte blocks, at most 2\u\s-224\s0\d bytes.
+A state holds no chaining value, so several processes may use one at once.
+A key or a unit that is neither raises an exception and changes nothing.
+.PP
+The same block of plaintext in the same place of the same unit gives
+the same ciphertext, so whoever can read the storage twice sees which
+blocks changed.
+XTS gives no integrity: a changed sector decrypts, to noise in the
+16-byte blocks that were changed.
 .PP
 The DES, IDEA and Blowfish functions that were here are gone.
 The DES ones had only raised an error for some time;

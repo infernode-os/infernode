@@ -200,11 +200,19 @@ consuartputc(Queue *q, int c)
 	 * across it (riscvvirt, CI, 2026-10-03). Interrupts are off while
 	 * a core holds it, so this core is never the holder here.
 	 */
-	held = uartlock();
-	if(c == '\n')
-		uartputc('\r');
-	uartputc(c);
-	uartunlock(held);
+	/*
+	 * Not while the console is raw (consctl's rawon): its reader has
+	 * asked for no echo, as devcons's own echo() honours, and what is
+	 * typed then is a password as often as not. This echoed every
+	 * one typed at a serial console.
+	 */
+	if(!kbdraw){
+		held = uartlock();
+		if(c == '\n')
+			uartputc('\r');
+		uartputc(c);
+		uartunlock(held);
+	}
 	return kbdputbyte(kbdq, c);
 }
 

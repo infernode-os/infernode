@@ -28,6 +28,25 @@ match(char *name, char *template, char *stem)
 	return 1;
 }
 
+/*
+ * room for what subst or regsub makes of template, each thing
+ * it puts in no longer than n
+ */
+char *
+substbuf(char *template, int n)
+{
+	char *p;
+	int l;
+
+	l = 1;
+	for(p = template; *p; p++){
+		l++;
+		if(PERCENT(*p) || *p == '\\')
+			l += n;
+	}
+	return (char *)Malloc(l);
+}
+
 void
 subst(char *stem, char *template, char *dest)
 {

@@ -3,7 +3,7 @@
 int
 dorecipe(Node *node)
 {
-	char buf[BIGBLOCK];
+	char *buf;
 	register Node *n;
 	Rule *r = 0;
 	Arc *a, *aa;
@@ -51,12 +51,15 @@ dorecipe(Node *node)
 		aw->next = newword(node->name);
 	} else {
 		for(w = r->alltargets; w; w = w->next){
+			buf = substbuf(w->s, strlen(aa->stem));
 			if(r->attr&META)
 				subst(aa->stem, w->s, buf);
 			else
 				strcpy(buf, w->s);
 			aw->next = newword(buf);
 			aw = aw->next;
+			free(buf);
+			buf = aw->s;
 			if((s = symlook(buf, S_NODE, 0)) == 0)
 				continue;	/* not a node we are interested in */
 			n = (Node *)s->value;

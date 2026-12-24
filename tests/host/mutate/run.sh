@@ -43,12 +43,14 @@ mlkem)
 	rm -rf "$G/kem"; mkdir -p "$G/kem"
 	(cd "$N" && python3 -I tools/random/Fips203.py 1 300) >"$G/kem/g203.vec" || { echo "FAIL: the generator did not run"; exit 1; }
 	cp "$N"/vectors/Fips203/sample/*.vec "$N"/vectors/Fips203/checks.vec "$G/kem/"
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^mlkem' >"$G/acvp-kem.txt"	# NIST's, as acvp_pq_test.sh runs them
 	;;
 mldsa)
 	[ -f "$N/tools/random/Fips204.py" ] || { echo "SKIP: no standards note at $N (set CN_STANDARDS)"; exit 77; }
 	rm -rf "$G/dsa"; mkdir -p "$G/dsa"
 	(cd "$N" && python3 -I tools/random/Fips204.py 1 300) >"$G/dsa/g204.vec" || { echo "FAIL: the generator did not run"; exit 1; }
 	cp "$N"/vectors/Fips204/sample/*.vec "$N"/second/vectors/Fips204Second/*.vec "$G/dsa/"
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^mldsa' >"$G/acvp-dsa.txt"
 	;;
 esac
 

@@ -171,6 +171,7 @@ dis/disk/format.dis
 dis/disk/fsbench.dis
 dis/disk/gefs.dis
 dis/disk/ftl.dis
+dis/disk/crypt.dis
 dis/disk/kfs.dis
 dis/disk/kfscmd.dis
 dis/disk/mbr.dis
@@ -521,6 +522,7 @@ dis/lib/vac.dis
 dis/lib/venti.dis
 dis/lib/ventiring.dis
 dis/lib/keyslot.dis
+dis/lib/diskcrypt.dis
 dis/lib/viewport.dis
 dis/lib/visnet.dis
 dis/lib/visrec.dis
@@ -867,6 +869,7 @@ dis/tests/hotpatch_test.dis
 dis/tests/venti_seal_test.dis
 dis/tests/keyslot_test.dis
 dis/tests/aesxts_test.dis
+dis/tests/diskcrypt_test.dis
 dis/tests/vac_hostile_test.dis
 dis/tests/venti_verify_test.dis
 dis/tests/distmod.dis

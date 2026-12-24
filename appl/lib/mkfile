@@ -177,6 +177,7 @@ TARG=\
 	venti.dis\
 	ventiring.dis\
 	keyslot.dis\
+	diskcrypt.dis\
 	wait.dis\
 	wallet.dis\
 	watchvars.dis\
@@ -358,6 +359,7 @@ SYSMODULES=\
 	vac.m\
 	venti.m\
 	keyslot.m\
+	diskcrypt.m\
 	ventiring.m\
 	wait.m\
 	wallet.m\

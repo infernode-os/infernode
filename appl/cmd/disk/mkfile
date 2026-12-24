@@ -13,6 +13,7 @@ TARG=\
 	kfscmd.dis\
 	format.dis\
 	ftl.dis\
+	crypt.dis\
 
 SYSMODULES=\
 	arg.m\
@@ -23,6 +24,12 @@ SYSMODULES=\
 	daytime.m\
 	disks.m\
 	styx.m\
+	keyring.m\
+	security.m\
+	styxservers.m\
+	audit.m\
+	keyslot.m\
+	diskcrypt.m\
 
 DISBIN=$ROOT/dis/disk
 

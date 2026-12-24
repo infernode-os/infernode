@@ -1030,7 +1030,7 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test venti_seal_test ventisrv_clients_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
+              hotpatch_test venti_roundtrip_test venti_seal_test diskcrypt_test ventisrv_clients_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test

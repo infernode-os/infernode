@@ -147,6 +147,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Content kept for a set time, encrypted, unreadable after | ventikeys(8), `vacput -k` (vacget(1)), venti(2) "Sealed blocks" |
 | A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`) |
 | A disk file system | gefs(4), kfs(4) |
+| A disk, partition or file kept encrypted, under any of them | diskcrypt(4) (`disk/crypt`); in a program, diskcrypt(2) |
 | A key used without being held | factotum(4), factotum(2) |
 | Secrets at rest | secstore(1), secstored(8), keyfs(4) |
 | A certificate to mount with | getauthinfo(8), createsignerkey(8) |

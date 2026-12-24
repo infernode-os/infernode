@@ -52,7 +52,7 @@ Every "Met/Substantially" row points at code/test or an evidence artifact.
 | **SC-12** Crypto Key Establishment & Management | Establish/manage keys | **Hybrid X25519+ML-KEM** (TLS) and DH+ML-KEM (native). [`NIST-PQC-migration.md`](NIST-PQC-migration.md) | **Met** |
 | **SC-13** Cryptographic Protection (approved/validated) | FIPS-validated crypto | Approved algorithms present (AES-256, SHA-384/512, FIPS 203/204/205 PQC) — but the module is **not FIPS-140-validated** yet. [`CNSA-2.0.md`](CNSA-2.0.md); [`FIPS-140-3-readiness.md`](FIPS-140-3-readiness.md) | Partial (algorithms ✅; validated module ☐) |
 | **SC-23** Session Authenticity | Protect session authenticity | TLS/STS session keys; transcript binding rejects active MITM (`tests/pqauth_test.b` *TamperedEkRejected*) | **Met** |
-| **SC-28** Protection of Information at Rest | Encrypt data at rest | **AES-256-GCM** secstore vault, DK-wrapped, factor-gated. [`SP800-63B-AAL3.md`](SP800-63B-AAL3.md) §1; `docs/yubikey-2fa-operations.md` §9. Venti archives sealed on request (`vacput -k`, [`VENTI-RETENTION.md`](../VENTI-RETENTION.md)). **Not covered:** gefs, a board's boot card (its Wi-Fi password with it), venti blocks written with no key; a hosted machine relies on its host's disk encryption | Partial (secstore ✅; sealed archives on request ✅; file systems and boot media ☐) |
+| **SC-28** Protection of Information at Rest | Encrypt data at rest | **AES-256-GCM** secstore vault, DK-wrapped, factor-gated. [`SP800-63B-AAL3.md`](SP800-63B-AAL3.md) §1; `docs/yubikey-2fa-operations.md` §9. Venti archives sealed on request (`vacput -k`, [`VENTI-RETENTION.md`](../VENTI-RETENTION.md)). A disk, partition or file encrypted on request with XTS-AES-256 (SP 800-38E), opened by a security key or a recovery key (`disk/crypt`, [`DISK-ENCRYPTION.md`](../DISK-ENCRYPTION.md)). **Not covered:** nothing is encrypted by default; a board's boot card (its Wi-Fi password with it) and the disk a board starts from; venti blocks written with no key; a hosted machine relies on its host's disk encryption | Partial (secstore ✅; sealed archives on request ✅; encrypted volumes on request ✅; by default, and boot media ☐) |
 | **SC-39** Process Isolation | Isolate processes | Per-process namespaces; Dis VM memory/type safety | **Met** |
 
 ## AU — Audit & Accountability
@@ -76,8 +76,8 @@ Every "Met/Substantially" row points at code/test or an evidence artifact.
   evidence as cleanly (namespace = capability; formally verified isolation; hybrid-PQC
   transport; AAL3 hardware auth; verifier-side failed-attempt lockout).
 - **Honest partials:** SC-13 (validated module — Tier 2 FIPS work), IA-5 (dual-key/DK
-  save-back — EPIC 1), SC-8 (client-cert mTLS — INFR-344), SC-28 (secstore and sealed archives
-  only: no file system or boot medium is encrypted), AC-4 (CDS guard — EPIC 5).
+  save-back — EPIC 1), SC-8 (client-cert mTLS — INFR-344), SC-28 (secstore, sealed archives and
+  encrypted volumes on request: nothing by default, no boot medium), AC-4 (CDS guard — EPIC 5).
 - **AU core now built:** the tamper-evident audit-log service lands AU-3/8/9/9(3)/10 as
   **Met** and AU-2/12 as substantially met (carries SOC 2 + PCI-10); AU-4/5/6/7 operational
   tooling remains open. The unsigned-tail bound, factotum-held signing key and agent

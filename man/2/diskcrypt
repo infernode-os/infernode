@@ -1,0 +1,187 @@
+.TH DISKCRYPT 2
+.SH NAME
+diskcrypt \- an encrypted volume on a device
+.SH SYNOPSIS
+.EX
+include "sys.m";
+include "keyring.m";
+include "keyslot.m";
+include "diskcrypt.m";
+dc := load Diskcrypt Diskcrypt->PATH;
+Header, Vol: import dc;
+
+Hdrsize:  con 65536;
+Unit:     con 4096;
+Dataoff:  con 1024*1024;
+Minsize:  con 4*1024*1024;
+Maxslots: con 16;
+
+Header: adt {
+	id:      string;
+	gen:     int;
+	unit:    int;
+	dataoff: big;
+	datalen: big;
+	backup:  big;
+	slots:   list of ref Keyslot->Slot;
+	check:   string;
+};
+
+Vol: adt {
+	dev:     string;
+	fd:      ref Sys->FD;
+	hdr:     ref Header;
+	xts:     ref Keyring->AESXTSstate;
+	rdonly:  int;
+
+	read:    fn(v: self ref Vol, buf: array of byte, n: int, off: big): int;
+	write:   fn(v: self ref Vol, buf: array of byte, n: int, off: big): int;
+	setslots: fn(v: self ref Vol, secret: array of byte,
+	             slots: list of ref Keyslot->Slot): string;
+};
+
+init:    fn(): string;
+create:  fn(dev: string, force: int):
+           (ref Vol, array of byte, list of string, string);
+headers: fn(dev: string): (list of ref Header, string);
+open:    fn(dev: string, secret: array of byte, rdonly: int): (ref Vol, string);
+haskept: fn(id: string): int;
+kept:    fn(id: string): array of byte;
+keep:    fn(id: string, secret: array of byte): string;
+forget:  fn(id: string): string;
+.EE
+.SH DESCRIPTION
+.B Diskcrypt
+is the volume that
+.IR diskcrypt (4)
+serves: a device, partition or file whose data is encrypted with
+XTS-AES-256 under a key that
+.IR keyslot (2)'s
+slots open.
+A program that wants a volume's bytes without a file server between uses this module.
+.PP
+.B Init
+loads what the module needs and returns nil, or why it could not.
+.PP
+.B Create
+makes a volume of
+.I dev
+and returns it open, its secret (32 random bytes, for the caller to clear),
+and the text of its two recovery keys.
+A device smaller than
+.BR Minsize ,
+one that is a volume already, and, unless
+.I force
+is set, one whose first 64K is not zero bytes, is refused.
+.PP
+.B Headers
+returns what the copies of the header on
+.I dev
+say, the newer first, without a key: for the slots to try, and to show.
+Nothing in them is to be believed until
+.B open
+has taken the secret a slot gave.
+.PP
+.B Open
+returns the volume if
+.I secret
+is its secret.
+If one copy of the header is missing, damaged or older, and
+.I rdonly
+is not set, it is made the same as the other.
+.PP
+.B Vol.read
+and
+.B Vol.write
+read and write
+.I n
+bytes of the data at
+.IR off ,
+in clear, and return the count, or \-1 with the error string set.
+A read at or past the end returns what there is; a write past the end is refused.
+A write of part of a unit reads the unit first.
+One
+.B Vol
+may be used by several processes; a write of part of a unit beside another
+write to the same unit is for the caller to order.
+.PP
+.B Vol.setslots
+writes the header again with
+.IR slots ,
+at least
+.B Keyslot->Least
+and at most
+.BR Maxslots ,
+for whoever has the secret.
+.PP
+.B Keep
+gives
+.IR factotum (4)
+the secret of volume
+.IR id ,
+to be saved with its keys;
+.B kept
+returns it, or nil;
+.B haskept
+says whether there is one without asking for it;
+.B forget
+removes it.
+.SS Format
+The device holds
+.IP
+.EX
+0        the header, 64K
+1M       the data: datalen bytes, in 4096-byte units
+backup   the header again, 64K: the last whole 64K of the device
+.EE
+.PP
+A header is lines of text, then zero bytes:
+.IP
+.EX
+diskcrypt 1 \fIid gen unit dataoff datalen backup\fP
+slot ...              (keyslot(2); two to sixteen)
+check \fIhmac\fP
+.EE
+.PP
+Each slot gives the secret
+.IR s .
+With HKDF-SHA-384 and the salt
+.BR "infernode diskcrypt 1" :
+.IP
+.EX
+\fIk1\fP = HKDF(\fIs\fP, info "xts 1 \fIid\fP")[0:32]
+\fIk2\fP = HKDF(\fIs\fP, info "xts 2 \fIid\fP")[0:32]
+\fIkc\fP = HKDF(\fIs\fP, info "check")[0:48]
+.EE
+.PP
+.I Check
+is HMAC-SHA-384 under
+.I kc
+of every byte of the header before the word
+.BR check ,
+so a header is taken only with the secret that made it, and no number in it is used before that.
+Unit
+.I n
+of the data, counted from 0, is XTS-AES-256 (NIST SP 800-38E) under the key
+.I k1
+.IR k2 ,
+its tweak the number
+.I n
+as 16 bytes, least significant first.
+.PP
+A change of the header adds one to
+.I gen
+and writes the copy at the end, reads it back, then writes the first.
+The copy with the greater
+.I gen
+that checks is the header.
+.SH SOURCE
+.B /appl/lib/diskcrypt.b
+.SH SEE ALSO
+.IR keyring-crypt (2),
+.IR keyslot (2),
+.IR diskcrypt (4)
+.SH BUGS
+See
+.IR diskcrypt (4):
+the data is hidden and not authenticated.

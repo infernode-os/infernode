@@ -1,0 +1,258 @@
+.TH DISKCRYPT 4
+.SH NAME
+disk/crypt \- an encrypted volume served as a file
+.SH SYNOPSIS
+.B disk/crypt
+[
+.B -R
+] [
+.B -r
+] [
+.B -k
+.I slot
+] [
+.B -t
+.I seconds
+]
+.I device
+[
+.I dir
+]
+.br
+.B disk/crypt init
+[
+.B -f
+]
+.I device
+.br
+.B disk/crypt ls
+.I device
+.br
+.B disk/crypt slot add
+[
+.B -p
+] [
+.B -r
+] [
+.B -k
+.I slot
+] [
+.B -t
+.I seconds
+]
+.I device name
+[
+.I 2fadir
+]
+.br
+.B disk/crypt slot recovery
+[
+.B -r
+] [
+.B -k
+.I slot
+]
+.I device name
+.br
+.B disk/crypt slot rm
+[
+.B -r
+] [
+.B -k
+.I slot
+]
+.I device name
+.br
+.B disk/crypt keep
+[
+.B -r
+] [
+.B -k
+.I slot
+]
+.I device
+.br
+.B disk/crypt forget
+.I device
+.SH DESCRIPTION
+.I Disk/crypt
+keeps what is stored on a
+.I device
+(a disk, a partition, or a file) encrypted, and serves it in clear as one file
+to whatever would have used the device: a file system such as
+.IR gefs (4),
+or any program that reads and writes a disk.
+What is on the device is unreadable without one of the volume's keys.
+.PP
+.B Init
+makes a volume of an empty device and prints two recovery keys, once,
+to be written down and kept in two places.
+A device that holds something is refused unless
+.B -f
+is given, and a volume is never made over a volume.
+What the device held before stays on it, unreadable through the volume, until written over.
+.PP
+With no verb,
+.I disk/crypt
+opens the volume and mounts on
+.I dir
+(default
+.BR /n/crypt ):
+.TF status
+.TP
+.B data
+The volume, in clear, read and written at any offset.
+It is the owner's alone.
+.TP
+.B status
+A line each:
+.BR vol ,
+its name;
+.BR device ;
+.BR size ,
+in bytes;
+.BR unit ;
+.B mode
+.RB ( rw
+or
+.BR ro );
+.BR slots ,
+how many;
+.BR kept ;
+and how many
+.B reads
+and
+.B writes
+it has served.
+.PD
+.PP
+The volume is locked again by unmounting
+.IR dir ,
+which ends the server; the key was in that process and in no file.
+.B -R
+opens it to read only.
+.PP
+A volume is opened by one of its
+.IR slots
+(see
+.IR keyslot (2)),
+of which it always has at least two, so that one lost key does not lose it:
+.IP \(bu
+by default, a security key: each slot for a device is tried, or the one
+.B -k
+names.
+It waits for the key to be touched, 60 seconds or as
+.B -t
+says, and asks for a PIN if the slot was made with one;
+.IP \(bu
+with
+.BR -r ,
+a recovery key, read from the standard input;
+.IP \(bu
+with neither, and if
+.B keep
+was used, the key kept in
+.IR factotum (4).
+.PP
+Nothing is tried that was not asked for.
+.TP
+.B ls
+Print the volume's name, size and slots, and whether its key is kept.
+This needs no key; what it prints is whatever the device says.
+.TP
+.B "slot add"
+Add a slot for a security key, whose files are in
+.I 2fadir
+(default
+.BR /mnt/2fa ).
+The key is touched twice, to enrol and to try the slot;
+.B -p
+has it ask for the key's PIN each time the slot is opened.
+.TP
+.B "slot recovery"
+Add a recovery key, printed once.
+.TP
+.B "slot rm"
+Take a slot away.
+The last two are not taken away.
+.TP
+.B keep
+Keep the volume's key in
+.IR factotum (4),
+which saves it with its other keys
+.RB ( "proto=pass service=diskcrypt" ):
+the volume then opens with nobody there, for whoever has unlocked factotum.
+That is how a volume opens at login without a second prompt, and how
+a machine that must start alone opens one.
+.TP
+.B forget
+Stop keeping it.
+.PP
+.BR "Slot add" ,
+.BR "slot recovery" ,
+.B "slot rm"
+and
+.B keep
+each open the volume first, as above: only who can open it changes its keys.
+.SH EXAMPLES
+A volume on an NVMe partition, with
+.IR gefs (4)
+on it:
+.IP
+.EX
+disk/crypt init '#S/nvme0p3' > /tmp/keys   # write them down
+disk/crypt slot add -r '#S/nvme0p3' yubikey < /tmp/keys
+disk/crypt '#S/nvme0p3'                    # touch the key
+disk/gefs -r $user /n/crypt/data
+disk/gefs /n/crypt/data
+.EE
+.PP
+The same in a file on a machine that has no disk to spare:
+.IP
+.EX
+zeros 1024 1048576 > $home/vault
+disk/crypt init $home/vault
+.EE
+.SH FILES
+.TF /mnt/factotum
+.TP
+.B /mnt/2fa
+a security key's files
+.TP
+.B /mnt/factotum
+where a kept key is
+.SH SOURCE
+.B /appl/cmd/disk/crypt.b
+.br
+.B /appl/lib/diskcrypt.b
+.SH SEE ALSO
+.IR diskcrypt (2),
+.IR keyslot (2),
+.IR gefs (4),
+.IR ventikeys (8)
+.SH DIAGNOSTICS
+What is done to a volume's keys, and each opening by a slot, is recorded in the audit log
+(event
+.BR diskcrypt );
+where auditing is required and cannot be done, nothing is changed.
+.SH BUGS
+A volume hides what it holds; it does not show that it was changed.
+Whoever can write the device can turn a 16-byte block of it into noise,
+or put back what a unit held before, and that is seen only if what is
+stored there checks itself, as
+.IR gefs (4)
+does its blocks (with a checksum that is not cryptographic).
+.PP
+Whoever can read the device twice sees which 4096-byte units changed between.
+.PP
+A running machine with the volume open is not protected by it.
+.PP
+A slot taken away still opens a copy of the header made while it was there.
+If such a copy and the key may both be in someone's hands, make a new volume.
+.PP
+Destroying a volume by destroying its header is sure only where the
+device overwrites in place.
+An SD card or SSD may keep the old header somewhere:
+there, a slot whose key was a security key's is gone when that key is reset, and a recovery key written down is gone when burned.
+.PP
+An existing file system is not converted in place: make a volume, and copy.

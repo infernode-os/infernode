@@ -76,6 +76,7 @@ says so.
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
 | `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
+| `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
 | `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
@@ -169,6 +170,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | the collector | it went on with its sweep while another program was part way through freeing: a fault, rarely, in whatever ran (`gc_sweep_halted_test`) |
 | `filepat(2)` (the shell's `*`, `~`; `fs`; the agent's `find`) | seven `*` in a pattern and a name of 48 characters took 16 seconds, and each more many times that; `[\\]`, a set of a backslash, did not end |
 | `mv` | a file that had to be copied was removed though the copy failed: moved to a full disk, it was gone; a directory named with a `/` after it was not renamed |
+| `yacc` | past 63 levels of precedence (`%left` and its kin) the levels wrapped, and the parser made was wrong with nothing said; more than 62 types were stored past the table; in Limbo `''` was an array bounds error; in C a grammar larger than the table, and a quoted token of many `"`, were written past it, and an error message that named something printed whatever was in memory (`tools/yaccfuzz`, `CASES`) |
 | `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
 | `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |

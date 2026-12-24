@@ -29,7 +29,7 @@ fi
 H=$(mktemp -d)
 EMU_PID=
 cleanup() {
-	[ -z "$EMU_PID" ] || kill "$EMU_PID" 2>/dev/null || true
+	[ -z "$EMU_PID" ] || { kill "$EMU_PID" 2>/dev/null; wait "$EMU_PID" 2>/dev/null; } || true
 	[ -z "${KEEP:-}" ] || cp "$H"/log "$H"/tmp/*.img "$KEEP"/ 2>/dev/null || true
 	rm -rf "$H"
 }
@@ -70,7 +70,10 @@ DRV
 
 LOG=$H/log
 cd "$ROOT"
-SDL_VIDEODRIVER=dummy HOME=$H with_timeout 240 "$EMU" -c1 -pheap=1024m -pmain=1024m -pimage=1024m -g1280x800 -r"$ROOT" \
+# Not under with_timeout: $! is then the shell round it, and a kill of that
+# leaves the emulator, whose secstored has the port the next test wants.
+# Each wait below has an end of its own.
+SDL_VIDEODRIVER=dummy HOME=$H "$EMU" -c1 -pheap=1024m -pmain=1024m -pimage=1024m -g1280x800 -r"$ROOT" \
 	/dis/sh.dis -l -c "skiplogon=1; run /lib/lucifer/boot.sh & sleep 30; run /tmp/drv.sh" \
 	</dev/null >"$LOG" 2>&1 &
 EMU_PID=$!

@@ -141,7 +141,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tarfs` | files two directories deep not found |
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
-| `url` | `http:////evil/x`, which has no host, written as `http://evil/x` |
+| `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |

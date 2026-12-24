@@ -600,12 +600,15 @@ class Work:
 		if not force:
 			if self.index != old or over or any(self.tree.get(p, (0, None))[1] != old[p][1] for p in old):
 				return False
+		# a file both have is left as it is, its mode too
+		kept = {} if force else {p: self.tree[p] for p in new if p in self.tree and old.get(p) == new[p]}
 		for p in old:
 			self.tree.pop(p, None)
 		if force:
 			# what was added and is not the new branch's is left, untracked
 			pass
 		self.tree.update(new)
+		self.tree.update(kept)
 		self.index = dict(new)
 		return True
 

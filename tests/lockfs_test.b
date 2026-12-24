@@ -399,7 +399,8 @@ init(nil: ref Draw->Context, args: list of string)
 	put(dir + "/h", "hhh");
 	put(dir + "/r", "rrr");
 	put(dir + "/w", "www");
-	port = 20000 + now % 20000;
+	# below 32768, where Linux's own choices for outgoing calls begin
+	port = 20000 + now % 12000;
 	lockfs->init(nil, "lockfs" :: "-A" :: "-p" :: sys->sprint("tcp!127.0.0.1!%d", port) :: dir :: nil);
 
 	run("Lock", testLock);

@@ -192,4 +192,31 @@ if ! echo "$at" | grep -q 'swcurson\|swcursoff' &&
 then ok "the software cursor is moved and reshaped under the draw device's lock (os/fb/screen.c)"
 else no "the software cursor is painted while devdraw may be drawing: a dragged window keeps a copy of it"; fi
 
+# A character typed at the serial line is echoed on the screen from the
+# uart's interrupt.  fbconsputs waited there up to half a second for the
+# screen console's lock, which the print it had interrupted held: a line
+# typed while the machine printed stopped it for as many half seconds as
+# it had characters.  With interrupts off the text is left for the
+# holder, which looks for it after it lets go and not before.
+fp=$(sed -n '/^fbconsputs(char \*s, int n)$/,/^}/p' os/fb/fbcons.c)
+fu=$(sed -n '/^fbconsunlock(void)$/,/^}/p' os/fb/fbcons.c)
+if echo "$fp" | grep -A1 'if(islo() || panicked)' | grep -q 'fbconslock()' &&
+   [ "$(echo "$fp" | grep -c 'fbconslock()')" = 1 ] &&
+   echo "$fp" | grep -A1 'fbconsdefer(s, n);' | grep -q '_tas(&fbmutex) == 0' &&
+   [ "$(echo "$fu" | grep -n 'fbmutex = 0;' | cut -d: -f1)" -lt "$(echo "$fu" | grep -n 'deferred.n == 0' | cut -d: -f1)" ]
+then ok "a print with interrupts off does not wait for the screen console (os/fb/fbcons.c)"
+else no "a character echoed during a print waits for the lock the print holds"; fi
+
+# The Pis' USB interrupt handler masks the channel it wakes in the
+# channel's own register as well as in haintmsk.  QEMU's controller does
+# not look at its interrupt again when haintmsk is written, so it went on
+# interrupting until the waiter ran; a waiter preempted on core 0 may
+# resume only there, and never could: one raspi3b boot in eight stopped.
+# So the wait's condition must not be read back from hcintmsk.
+fi=$(sed -n '/^fiqintr(Ureg/,/^}/p' os/bcm/usbdwc.c | grep -v '^[[:space:]]*\*\|/\*$')
+cd=$(sed -n '/^chandone(void/,/^}/p' os/bcm/usbdwc.c)
+if echo "$fi" | grep -q 'hchan\[i\].hcintmsk = 0;' && echo "$cd" | grep -q 'hc->hcint & w->mask'
+then ok "a woken USB channel is masked at the channel (os/bcm/usbdwc.c)"
+else no "a woken USB channel goes on interrupting under QEMU until its waiter runs"; fi
+
 exit $fail

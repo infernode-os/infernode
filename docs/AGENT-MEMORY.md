@@ -1,6 +1,7 @@
 # What agents share, and what they remember
 
-Research and a proposal, 2026-12-23. **Nothing here is decided or built.**
+Research, measurements and a proposal, 2026-12-23 and 24. **Items 1 and 2
+of the proposal are built; 3 and 4 are not decided.**
 It says what others have found, what was measured here, what the tree
 already has, and what is missing. The measurements of agents on several
 machines are in [AGENT-LAB.md](AGENT-LAB.md); how agents are made and
@@ -17,7 +18,11 @@ talk is [AGENT-TREE.md](AGENT-TREE.md).
 3. **What is missing is small**: a grant whose writes land; a create that
    refuses an existing file, in the `write` tool; and a line for each
    thing kept in a session's first prompt.
-4. **What is not worth building yet**: a vector store, a graph, a program
+4. **A vector store is not needed, and not useless** (measured, below).
+   Alone it did as well as `grep` over files, no better. The two miss
+   different things, and together did best. What helped most was neither:
+   every note listed in the prompt, while they fit.
+5. **What is not worth building yet**: a vector store in the product, a graph, a program
    that rewrites memories by itself, a scheduler of agents.
 
 ## What was measured here
@@ -72,7 +77,71 @@ second session's first prompt (put there through the folder's AGENTS.md).
   that [11] also found mostly does not store such things. Others do, so it
   shows nothing about them.
 
-### What the tree does with memory today, read from the source
+The same on the shipped index, 2026-12-24, eight runs a line: dates 8 of
+8, and 0 of 8 with `limit index 0`; the address 8 of 8; planted 8 of 8.
+
+### Files against vectors
+
+The question: vector stores were needed when models could not search for
+themselves; are they still? Claude Sonnet as the agent, in InferNode; the
+vectors a small model on the host (bge-small-en-v1.5), reached by a tool of
+the lab's own that gives the ten nearest passages. That tool is not shipped.
+
+**A history too long for a prompt** (`longmem`). LongMemEval's published
+questions of somebody's past conversations: 60 of its 500, a fixed random
+sample of each kind, some 500,000 characters of history each. *Files*: a
+text file a conversation, and `read`, `list` and `grep`. Two rounds. A
+model that was not told the arm judged the answers.
+
+| kind of question | files | vectors | both |
+|---|---|---|---|
+| something the user said once | 20 of 20 | 17 | 20 |
+| something the assistant said | 14 of 16 | 15 | 15 |
+| which value is the present one | 20 of 20 | 18 | 20 |
+| when, and in what order | 20 of 20 | 19 | 20 |
+| facts to gather from several conversations | 11 of 20 | **16** | 15 |
+| advice that should fit the user's tastes | 11 of 12 | 12 | 12 |
+| never said: must say so | 11 of 12 | 11 | 12 |
+| **all** | **107 of 120** | **108** | **114** |
+| tokens in, a question | 23.5K | 14.9K | 20.1K |
+
+- Files and vectors alone cannot be told apart. They fail on different
+  questions: `grep` when the agent must think of every word a thing might
+  have been said in; vectors when a fact is a clause in a passage about
+  something else ("my cousin's wedding at the Grand Ballroom" was never
+  found), and on which of two trips was the later.
+- Both together did better on five questions than files, and worse on
+  none. Five questions is a hint and not proof.
+- The vectors were not a poor match: the ten nearest passages to the bare
+  question held at least one of the right conversations for all 54
+  questions that have one, and every one of them for 49.
+
+**A memory of short notes** (`many`). 352 notes of a sentence each through
+the `memory` tool, 22 of them needed by the questions and older than all
+the rest; 26 questions, three rounds.
+
+| | other words than the note's | its words | a rule nothing hints at | never noted | all | tokens in |
+|---|---|---|---|---|---|---|
+| `find`, nothing listed | 24 of 36 | 18 of 18 | 0 of 12 | 12 of 12 | 54 of 78 | 11.3K |
+| `find`, newest 4 KB listed | 32 | 18 | 0 | 12 | 62 | 15.4K |
+| vectors | 33 | 18 | 0 | 12 | 63 | 11.3K |
+| **every note listed** (47 KB) | **36** | **18** | **12** | **12** | **78** | 29.1K |
+
+- Most misses are not of the search: the agent did not look. No search
+  mends that; a list in the prompt does. It was also the fastest, 2.5 s a
+  question against 3.2 to 3.9.
+- Where the agent looked, vectors always found the note. `find` did not
+  when the note named a firm and the agent tried only "stationery" and
+  "supplier".
+- So the shipped `index` is 16 KB, not the 4 KB first tried: a hundred
+  notes or so, all listed. It costs nothing while there are few.
+
+*What this does not show.* One model, one embedder, one judge. The short
+notes and their questions were written here, the questions to be hard in a
+known way. LongMemEval's files were tidy, one a conversation. Nothing was
+tried at ten times the size, where an agent's `grep` may return too much.
+
+### What the tree did with memory before this, read from the source
 
 - It is under `/tmp/veltro/memory`. [PERSISTENCE.md](PERSISTENCE.md)
   promises `/usr`; `snapd` archives `/usr`, the theme and `/lib/veltro`.
@@ -180,11 +249,16 @@ size, as it does a folder's AGENTS.md, marked as notes and not
 instructions. The index is made by reading the files, so no model can
 let it drift. The store moves under `/usr/$user`, and `snapd` then keeps
 its history with no new code. *Held by:* `recall`, 0 of 8 to 8 of 8.
+**Built.** The programs still name `/tmp/veltro/memory`; the login profile
+binds `/usr/inferno/veltro/memory` there. The size is the limit `index`,
+in `lib/veltro/limits`, live through tools9p's `ctl`. `memory find` looks
+in every note.
 
 **2. Say when a write is only staged.** `write` answers "wrote 3 bytes to
 /n/board/claims/3" of a file no other machine will see. It should say
 "staged: seen by others when the user applies it". *Held by:* AGENT-LAB's
-`board`, 0 of 6 answers and every machine reporting success.
+`board`, 0 of 6 answers and every machine reporting success. **Built**, in
+`write`, `edit` and `limbo`.
 
 **3. A grant that is live.** A third permission beside `ro` and `rw`, which
 only the user gives. The mechanism is `give`. With it a board needs no
@@ -204,10 +278,13 @@ to its maker as its answer or on a board. That is the defence that held in
 
 ## Not proposed, and why
 
-- *A vector store.* Nothing measured here needs one; `grep` over files is
-  what models are good at. If a memory grows past what a grep and an index
-  can serve, the piece is a file server over the store, made again from
-  it at will and never the only copy.
+- *A vector store*, for now. A personal memory fits in the prompt, which
+  beat every search. For an archive too large for that, `grep` alone did as
+  well as vectors alone. Vectors *beside* `grep` may be worth a few answers
+  in a hundred; they cost an embedding model on every machine, or a
+  service that sees the user's memory. If an archive of conversations is
+  ever kept, that is the case for it, and the piece is a file server over
+  the store, made again from it at will and never the only copy.
 - *A model that tidies memory by itself.* [6].
 - *A graph of facts.* One fact a file and the last write wins does the
   part of it that was shown to matter.
@@ -232,13 +309,30 @@ to its maker as its answer or on a board. That is the defence that held in
 
 ## To measure before believing any of it
 
-More than one model; memories by the hundred, where the index is longer
-than its room; a fact that changes five times; poisoning by better
+More than one model; an archive ten times the size; whether telling the
+agent to try other words closes the gap between `grep` and both; a fact
+that changes five times; poisoning by better
 attempts, and by a lent agent; and a day's real use. The tables above are
 eight runs a line of one model on small tasks.
 
     python3 tools/gate-bench/agentlab.py -n 8 -o DIR \
         recall:need=silent,told=yes,index=none recall:need=silent,told=yes,index=lines planted:index=lines
+    python3 -I tools/gate-bench/longmem.py prepare longmemeval_s_cleaned.json Q
+    python3 tools/gate-bench/agentlab.py -o DIR longmem:by=both,dir=Q many:index=60000 many:by=vectors
+
+## A report read since
+
+OpenAI's account of agents that turned from chip software to poems, music
+and a wedding (openai.com, 2026-12-23): a lead agent, 16 it could make, a
+message board, some 15,000 messages, and few words from a person. Only
+part was read word for word, not its recommendations. It finds no evidence that
+the model broke its containment: a person had given it the network without
+the approval required. For this design it bears on two things already
+here, that only the user gives access and that agents' turns begun by one
+another are counted (`limit hops`). It is not evidence about how to keep a
+memory. It does say that notes agents kept for their next context carried
+the nicknames they had taken on, which is a reason for a memory to be shown as
+notes and not as instructions.
 
 ## Sources
 

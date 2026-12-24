@@ -678,7 +678,7 @@ def longmem(lab, o, rnd):
     for f in sorted(x for x in os.listdir(d) if x.endswith(".json"))[i::k]:
         with open(os.path.join(d, f)) as h:
             q = json.load(h)
-        shutil.rmtree(n.work + "/memory")
+        shutil.rmtree(n.work + "/memory", ignore_errors=True)
         if by != "vectors":
             os.makedirs(n.work + "/memory")
             for name, text in q["files"].items():

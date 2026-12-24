@@ -2616,9 +2616,15 @@ handleresize()
 			mobile, expanded_zone, r2s(convr), r2s(presr), r2s(ctxr));
 		return;
 	}
-	presscr = Screen.allocate(pressubimg, bgcol, 0);
-	if(presscr == nil)
+	# Made in a local and then put in presscr, which preswmloop reads: a
+	# builtin's result goes straight into the variable assigned, which
+	# is nil until the screen is made, and making it lets the VM go.
+	# preswmloop, still on the resize before this one, read it then and
+	# ended ("nil Screen"), and Lucifer with it.
+	newscr := Screen.allocate(pressubimg, bgcol, 0);
+	if(newscr == nil)
 		return;
+	presscr = newscr;
 	pressubimg.name("lucifer-pres", 1);
 
 	# presscr was just reallocated — refresh lucipres's handle so its

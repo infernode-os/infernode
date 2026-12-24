@@ -31,6 +31,8 @@ gefs \- copy-on-write disk file system with snapshots
 .BI -k " slot"
 ] [
 .B -K
+|
+.B -P
 ] [
 .BI -W " journal"
 ]
@@ -235,7 +237,9 @@ if
 .B -k
 names one; or, with
 .BR -K ,
-by a recovery key read from the standard input (so with
+by a recovery key, or with
+.B -P
+a password, read from the standard input (so with
 .BR -M ,
 .B -r
 or

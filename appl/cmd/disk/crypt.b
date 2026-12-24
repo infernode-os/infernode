@@ -59,6 +59,7 @@ Qdir, Qdata, Qstatus: con iota;
 force := 0;		# -f: init on a device that is not empty
 rdonly := 0;		# -R
 recov := 0;		# -r: a recovery key on standard input
+pass := 0;		# -P: a password on standard input
 slotname: string;	# -k: the slot to open by
 usepin := 0;		# -p: a new slot's device is given a PIN
 wait := 60;		# -t: seconds a device is given
@@ -69,11 +70,12 @@ writes := big 0;
 usage()
 {
 	sys->fprint(sys->fildes(2),
-		"usage: disk/crypt [-R] [-r] [-k slot] [-t seconds] dev [dir]\n"+
+		"usage: disk/crypt [-R] [-r | -P] [-k slot] [-t seconds] dev [dir]\n"+
 		"       disk/crypt init [-f] dev\n"+
 		"       disk/crypt ls dev\n"+
 		"       disk/crypt slot add [-p] [-r] [-k slot] [-t seconds] dev name [2fadir]\n"+
 		"       disk/crypt slot recovery [-r] [-k slot] dev name\n"+
+		"       disk/crypt slot password [-r] [-k slot] dev name\n"+
 		"       disk/crypt slot rm [-r] [-k slot] dev name\n"+
 		"       disk/crypt keep [-r] [-k slot] dev\n"+
 		"       disk/crypt forget dev\n");
@@ -117,7 +119,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(args == nil)
 			usage();
 		case hd args {
-		"add" or "recovery" or "rm" =>
+		"add" or "recovery" or "password" or "rm" =>
 			verb = "slot " + hd args;
 		* =>
 			usage();
@@ -189,6 +191,19 @@ init(nil: ref Draw->Context, args: list of string)
 			fail(e);
 		addslot(v, secret, s);
 		sys->print("%s\n", text);
+	"slot password" =>
+		# the new password is the standard input's next line, after the
+		# recovery key or password the volume was opened by, if one was
+		if(len args != 2)
+			usage();
+		gate();
+		(v, secret) := unlock(hd args, 0);
+		noslot(v, hd tl args);
+		pw := dc->secretline();
+		(s, e) := ks->password(v.hdr.id, hd tl args, pw, secret);
+		if(e != nil)
+			fail(e);
+		addslot(v, secret, s);
 	"slot rm" =>
 		if(len args != 2)
 			usage();
@@ -224,6 +239,8 @@ opts(args: list of string, verb: string): list of string
 			rdonly = 1;
 		"-r" =>
 			recov = 1;
+		"-P" =>
+			pass = 1;
 		"-p" =>
 			if(verb != "slot add")
 				usage();
@@ -244,7 +261,9 @@ opts(args: list of string, verb: string): list of string
 		* =>
 			usage();
 		}
-	if((recov || slotname != nil) && (verb == "init" || verb == "ls" || verb == "forget"))
+	if((recov || pass || slotname != nil) && (verb == "init" || verb == "ls" || verb == "forget"))
+		usage();
+	if(recov && pass)
 		usage();
 	return args;
 }
@@ -304,7 +323,7 @@ ls(dev: string)
 # always a slot: it is the proof that whoever asks may have it kept).
 unlock(dev: string, nokept: int): (ref Vol, array of byte)
 {
-	(v, secret, slot, err) := dc->unlock(dev, ref Diskcrypt->How(recov, slotname, nokept, wait, rdonly));
+	(v, secret, slot, err) := dc->unlock(dev, ref Diskcrypt->How(recov, slotname, nokept, wait, rdonly, pass));
 	if(err != nil)
 		fail(err);
 	if(slot != nil)

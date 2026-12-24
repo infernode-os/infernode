@@ -132,6 +132,10 @@ head(s: ref Slot): string
 		cred = s.cred;
 		salt = hex(s.salt);
 	}
+	if(s.kind == "password"){
+		cred = s.cred;
+		salt = hex(s.salt);
+	}
 	return sprint("slot %s %s %bd %s %s %s %s %s", str->quoted(s.name :: nil), s.kind, s.made,
 		pin, dir, cred, salt, hex(s.part));
 }
@@ -169,6 +173,11 @@ Slot.parse(line: string): ref Slot
 			return nil;
 	"recovery" =>
 		if(s.pin || f[5] != "-" || f[6] != "-" || f[7] != "-")
+			return nil;
+	"password" =>
+		s.cred = f[6];
+		s.salt = unhex(f[7]);
+		if(s.pin || f[5] != "-" || len s.salt != 32 || iterations(s.cred) == 0)
 			return nil;
 	* =>
 		return nil;
@@ -395,6 +404,90 @@ recover(s: ref Slot, vol, text: string): (array of byte, string)
 	clear(b);
 	if(d == nil)
 		return (nil, "slot " + s.name + " is not that recovery key's, or was changed");
+	return (d, nil);
+}
+
+# The iterations a password slot names: a decimal number from Itermin to
+# Itermax, written one way; 0 for anything else.  They are read before
+# the slot is known to be whole (the tag covers them, but is checked
+# with the key they make), so what a changed slot can ask for is bounded:
+# too few would be refused by the tag, too many would be a long wait.
+Itermin: con 100000;
+Itermax: con 5000000;
+
+iterations(s: string): int
+{
+	if(s == nil || len s > 7 || s[0] == '0')
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	n := int s;
+	if(n < Itermin || n > Itermax)
+		return 0;
+	return n;
+}
+
+# PBKDF2 (RFC 8018 5.2, SP 800-132) with HMAC-SHA-384, one block: 48
+# bytes.  The salt is the slot's, after what says what it is for.
+pbkdf2(pass: string, salt: array of byte, iter: int): array of byte
+{
+	p := array of byte pass;
+	label := array of byte "keyslot password 1";
+	u := array[len label + 1 + len salt + 4] of byte;
+	u[0:] = label;
+	u[len label] = byte 0;
+	u[len label+1:] = salt;
+	u[len u-4:] = array[] of {byte 0, byte 0, byte 0, byte 1};
+	t := array[Keyring->SHA384dlen] of byte;
+	kr->hmac_sha384(u, len u, p, t, nil);
+	u = array[Keyring->SHA384dlen] of byte;
+	u[0:] = t;
+	v := array[Keyring->SHA384dlen] of byte;
+	for(i := 1; i < iter; i++){
+		kr->hmac_sha384(u, len u, p, v, nil);
+		for(j := 0; j < len t; j++)
+			t[j] ^= v[j];
+		(u, v) = (v, u);
+	}
+	clear(u);
+	clear(v);
+	clear(p);
+	return t;
+}
+
+password(vol, name, pass: string, secret: array of byte): (ref Slot, string)
+{
+	if((err := nameok(name)) != nil)
+		return (nil, err);
+	if(len pass < Passmin)
+		return (nil, sprint("a password is at least %d characters", Passmin));
+	(b, rerr) := rand(32+Partsize);
+	if(rerr != nil)
+		return (nil, rerr);
+	s := ref Slot(name, "password", big daytime->now(), 0, nil, string Passiter, b[0:32], b[32:], nil);
+	k := pbkdf2(pass, s.salt, Passiter);
+	err = wrap(s, vol, k, secret);
+	clear(k);
+	if(err != nil)
+		return (nil, err);
+	return (s, nil);
+}
+
+passopen(s: ref Slot, vol, pass: string): (array of byte, string)
+{
+	if(s.kind != "password")
+		return (nil, "slot " + s.name + " is not a password's");
+	n := iterations(s.cred);
+	if(n == 0 || len s.salt != 32)
+		return (nil, "slot " + s.name + " is not a password slot as one is made");
+	if(pass == nil)
+		return (nil, "no password given");
+	k := pbkdf2(pass, s.salt, n);
+	d := unwrap(s, vol, k);
+	clear(k);
+	if(d == nil)
+		return (nil, "slot " + s.name + " is not that password's, or was changed");
 	return (d, nil);
 }
 

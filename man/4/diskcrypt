@@ -7,6 +7,8 @@ disk/crypt \- an encrypted volume served as a file
 .B -R
 ] [
 .B -r
+|
+.B -P
 ] [
 .B -k
 .I slot
@@ -46,6 +48,15 @@ disk/crypt \- an encrypted volume served as a file
 ]
 .br
 .B disk/crypt slot recovery
+[
+.B -r
+] [
+.B -k
+.I slot
+]
+.I device name
+.br
+.B disk/crypt slot password
 [
 .B -r
 ] [
@@ -147,9 +158,13 @@ says, and asks for a PIN if the slot was made with one;
 .IP \(bu
 with
 .BR -r ,
-a recovery key, read from the standard input;
+a recovery key, a line read from the standard input;
 .IP \(bu
-with neither, and if
+with
+.BR -P ,
+a password, a line read from the standard input;
+.IP \(bu
+with none of these, and if
 .B keep
 was used, the key kept in
 .IR factotum (4).
@@ -171,6 +186,16 @@ has it ask for the key's PIN each time the slot is opened.
 .TP
 .B "slot recovery"
 Add a recovery key, printed once.
+.TP
+.B "slot password"
+Add a slot opened by a password, of at least 8 characters, which is the
+next line of the standard input (after the recovery key or password the
+volume was opened by, if one was).
+A password is the weakest thing a volume can be opened by: whoever has
+the device can try passwords against the slot for as long as they like,
+some two a second on one processor.
+It is for a volume that must be opened where there is no security key
+and nothing to keep its key; elsewhere prefer a security key.
 .TP
 .B "slot rm"
 Take a slot away.

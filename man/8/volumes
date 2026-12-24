@@ -9,6 +9,8 @@ volumes \- the encrypted volumes a machine opens
 .B -k
 |
 .B -r
+|
+.B -p
 ] [
 .I device
 ]
@@ -74,7 +76,10 @@ by its kept key or a security key, which is waited for
 says a security key is meant);
 or, with
 .BR -r ,
-by a recovery key read from the standard input.
+by a recovery key read from the standard input;
+or, with
+.BR -p ,
+by a password read from there.
 .TP
 .B login
 What the login runs, once its keys are in factotum:

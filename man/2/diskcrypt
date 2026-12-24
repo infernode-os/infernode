@@ -112,7 +112,9 @@ and
 do it:
 by a recovery key read from the standard input if
 .B how.recov
-is set; else by the slots for a device, or the one
+is set, or a password if
+.B how.pass
+is; else by the slots for a device, or the one
 .B how.slot
 names, each given
 .B how.wait

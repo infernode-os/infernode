@@ -633,7 +633,7 @@ unlock(dev: string, how: ref How): (ref Vol, array of byte, string, string)
 	(l, err) := headers(dev);
 	if(err != nil)
 		return (nil, nil, nil, err);
-	if(!how.recov && how.slot == nil && !how.nokept){
+	if(!how.recov && !how.pass && how.slot == nil && !how.nokept){
 		secret := kept((hd l).id);
 		if(secret != nil){
 			(v, e) := open(dev, secret, how.rdonly);
@@ -645,17 +645,19 @@ unlock(dev: string, how: ref How): (ref Vol, array of byte, string, string)
 		}
 	}
 	text: string;
-	if(how.recov){
-		b := array[512] of byte;
-		n := sys->read(sys->fildes(0), b, len b);
-		if(n <= 0)
+	if(how.recov || how.pass){
+		text = secretline();
+		if(text == nil){
+			if(how.pass)
+				return (nil, nil, nil, "no password on standard input");
 			return (nil, nil, nil, "no recovery key on standard input");
-		text = string b[0:n];
-		ks->clear(b);
+		}
 	}
-	why := dev + " has no slot for a device (a recovery key is read with -r)";
+	why := dev + " has no slot for a device (a recovery key is read with -r, a password with -P)";
 	if(how.recov)
 		why = dev + " has no slot for a recovery key";
+	if(how.pass)
+		why = dev + " has no slot for a password";
 	if(how.slot != nil)
 		why = dev + " has no slot " + how.slot;
 	pins: list of (string, string);
@@ -675,6 +677,12 @@ unlock(dev: string, how: ref How): (ref Vol, array of byte, string, string)
 				(secret, e) = ks->recover(s, h.id, text);
 				if(secret == nil && str->splitstrl(e, "not that recovery key").t1 != nil && ++wrong > 1)
 					e = "that recovery key opens none of the slots of " + dev;
+			}else if(how.pass){
+				if(s.kind != "password")
+					continue;
+				(secret, e) = ks->passopen(s, h.id, text);
+				if(secret == nil && str->splitstrl(e, "not that password").t1 != nil && ++wrong > 1)
+					e = "that password opens none of the slots of " + dev;
 			}else{
 				if(s.kind != "device")
 					continue;
@@ -708,6 +716,21 @@ unlock(dev: string, how: ref How): (ref Vol, array of byte, string, string)
 		}
 	}
 	return (nil, nil, nil, why);
+}
+
+secretline(): string
+{
+	b := array[1] of byte;
+	line := array[1024] of byte;
+	n := 0;
+	fd := sys->fildes(0);
+	while(n < len line && sys->read(fd, b, 1) == 1 && b[0] != byte '\n')
+		line[n++] = b[0];
+	if(n > 0 && line[n-1] == byte '\r')
+		n--;
+	s := string line[0:n];
+	ks->clear(line);
+	return s;
 }
 
 refusedpin(e: string): int

@@ -45,16 +45,21 @@ Diskcrypt: module
 	create:	fn(dev: string, force: int): (ref Vol, array of byte, list of string, string);
 
 	# the header's copies that can be read, the newer first
-	# How a volume is to be opened: by a recovery key read from the
-	# standard input, by a device's slot (the one named, or any), or,
-	# with neither and unless nokept, by the key factotum keeps.
+	# How a volume is to be opened: by a recovery key or a password, a
+	# line read from the standard input, by a device's slot (the one
+	# named, or any), or, with none of them and unless nokept, by the
+	# key factotum keeps.
 	How: adt {
 		recov:	int;
 		slot:	string;
 		nokept:	int;
 		wait:	int;	# seconds a device is given
 		rdonly:	int;
+		pass:	int;
 	};
+	# a line of the standard input, without its newline, read a byte at
+	# a time so that what follows it is left
+	secretline:	fn(): string;
 	unlock:	fn(dev: string, how: ref How): (ref Vol, array of byte, string, string);
 	headers:	fn(dev: string): (list of ref Header, string);
 

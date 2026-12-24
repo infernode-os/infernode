@@ -151,8 +151,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	cachemb := 64;
 	mounts: list of (string, string);
 	arg->init(argv);
-	arg->setusage("disk/gefs [-r user] [-cRSd] [-k slot] [-K] [-m cachemb] [-M aname:dir]... [-W journal] dev");
-	volhow = ref Diskcrypt->How(0, nil, 0, 60, 0);
+	arg->setusage("disk/gefs [-r user] [-cRSd] [-k slot] [-K | -P] [-m cachemb] [-M aname:dir]... [-W journal] dev");
+	volhow = ref Diskcrypt->How(0, nil, 0, 60, 0, 0);
 	while((c := arg->opt()) != 0)
 		case c {
 		'r' =>
@@ -166,6 +166,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		'm' =>	cachemb = int arg->earg();
 		'k' =>	volhow.slot = arg->earg();
 		'K' =>	volhow.recov = 1;
+		'P' =>	volhow.pass = 1;
 		'W' =>
 			wj := arg->earg();
 			wjfd = sys->create(wj, Sys->OWRITE, 8r644);
@@ -186,8 +187,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(len argv != 1)
 		arg->usage();
 	dev := hd argv;
-	if(volhow.recov && mounts == nil && !ream && !checkonly){
-		sys->fprint(sys->fildes(2), "gefs: -K reads the standard input, which serves the file system: use -M\n");
+	if(volhow.recov && volhow.pass)
+		arg->usage();
+	if((volhow.recov || volhow.pass) && mounts == nil && !ream && !checkonly){
+		sys->fprint(sys->fildes(2), "gefs: -K and -P read the standard input, which serves the file system: use -M\n");
 		raise "fail:usage";
 	}
 	volhow.rdonly = rdonly;

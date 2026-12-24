@@ -3,7 +3,7 @@
 #
 #	volumes				list them: device, directory, file
 #					system, open or locked, kept or not
-#	volumes open [-k | -r] [dev]	open them, or one
+#	volumes open [-k | -r | -p] [dev]	open them, or one
 #	volumes login			what the login runs: open, then wait in
 #					the background for a security key for
 #					the volumes that have a slot for one
@@ -31,7 +31,7 @@ fn fail {
 	raise 'fail:volumes'
 }
 fn usage {
-	echo 'usage: volumes [open [-k | -r] [dev] | login | lock dev | new dev dir [fs] | add dev dir [fs] | rm dev]' >[1=2]
+	echo 'usage: volumes [open [-k | -r | -p] [dev] | login | lock dev | new dev dir [fs] | add dev dir [fs] | rm dev]' >[1=2]
 	raise 'fail:usage'
 }
 # rows: the list, a word each: dev dir fs dev dir fs ...
@@ -52,7 +52,7 @@ fn adm {
 	where=$1
 	echo $home/lib/volumes.adm/^`{basename $where}
 }
-# open1 dev dir fs [-k | -r]
+# open1 dev dir fs [-k | -r | -p]
 fn open1 {
 	(dev dir fs how) = $*
 	if {isopen $dir} {
@@ -64,11 +64,13 @@ fn open1 {
 		err=/tmp/volumes.err.^${pid}
 		if {~ $fs raw} {
 			if {~ $how -k} {how=()}
+			if {~ $how -p} {how=-P}
 			disk/crypt $how $dev $dir > /dev/null >[2] $err
 		} {
 			a=`{adm $dir}
 			mkdir -p $a >[2] /dev/null
 			if {~ $how -r} {how=-K}
+			if {~ $how -p} {how=-P}
 			if {~ $how -k} {how=()}
 			disk/gefs $how -M main:$dir -M adm:$a $dev > /dev/null >[2] $err
 		}
@@ -126,12 +128,12 @@ if {~ $verb list} {
 	}
 } {~ $verb open} {
 	how=()
-	if {~ $#args 0} {} {~ ${hd $args} -k -r} {
+	if {~ $#args 0} {} {~ ${hd $args} -k -r -p} {
 		how=${hd $args}
 		args=${tl $args}
 	}
-	if {~ $how -r} {
-		if {! ~ $#args 1} {fail open -r takes one device}
+	if {~ $how -r -p} {
+		if {! ~ $#args 1} {fail open $how takes one device}
 	}
 	r=`{rows}
 	found=0

@@ -124,6 +124,80 @@ testKnown(t: ref T)
 	t.assert(same(d, secret()), "it has Python's secret");
 }
 
+KATPASS: con "slot login password 1900000000 nopin - 200000 0a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20212223242526272829 3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b 24e9b2f4731f8c8e4dcea72ad21adeb3066a425bb74999323fc90d94324fc6d611ddfaadc9eb08c7e541db2c92cc3d1b";
+KATPW: con "correct horse 電池";
+
+# a password's slot: Python's (hashlib's PBKDF2), and ones made here
+testPassword(t: ref T)
+{
+	s := Slot.parse(KATPASS);
+	t.assert(s != nil, "a password's slot is read");
+	t.assertseq(s.text(), KATPASS, "and written as it was");
+	(d, err) := ks->passopen(s, VOL, KATPW);
+	t.assertnil(err, "opened by its password");
+	t.assert(same(d, secret()), "it has Python's secret");
+	(d, err) = ks->passopen(s, VOL, KATPW + " ");
+	t.assert(d == nil && err != nil, "another password: " + err);
+	(d, err) = ks->passopen(s, "another volume", KATPW);
+	t.assert(d == nil, "another volume");
+	(d, err) = ks->passopen(s, VOL, "");
+	t.assert(d == nil && err != nil, "no password: " + err);
+	(d, err) = ks->recover(s, VOL, KATKEY);
+	t.assert(d == nil, "not a recovery key's slot");
+	(d, err) = ks->open(s, VOL, nil, 1000);
+	t.assert(d == nil, "nor a device's");
+
+	# a changed character in each field it has: no slot, or not opened
+	(nil, f) := sys->tokenize(KATPASS, " ");
+	off := 0;
+	n := 0;
+	for(i := 0; f != nil; f = tl f){
+		w := hd f;
+		at := off + len w - 1;
+		if(i == 7)
+			at = off;	# 200000 to 100000: fewer iterations, another key
+		x := KATPASS;
+		if(x[at] == '1')
+			x[at] = '2';
+		else
+			x[at] = '1';
+		ps := Slot.parse(x);
+		if(ps != nil){
+			(d, nil) = ks->passopen(ps, VOL, KATPW);
+			t.assert(d == nil, sys->sprint("field %d changed: not opened", i));
+			n++;
+		}
+		off += len w + 1;
+		i++;
+	}
+	t.assert(n >= 4, sys->sprint("%d changed slots were still slots", n));
+
+	# iterations that are none: refused before any are done
+	for(l := "0" :: "1" :: "99999" :: "5000001" :: "20000000000" :: "0200000" :: "200000x" :: "-" :: "2e5" :: nil; l != nil; l = tl l){
+		x := KATPASS[0:len "slot login password 1900000000 nopin - "] + hd l + KATPASS[len "slot login password 1900000000 nopin - 200000":];
+		t.assert(Slot.parse(x) == nil, "no slot with iterations " + hd l);
+	}
+	t.assert(Slot.parse("slot login password 1900000000 pin" + KATPASS[len "slot login password 1900000000 nopin":]) == nil, "a password slot takes no PIN");
+
+	(s, err) = ks->password(VOL, "mine", "pass word", secret());
+	t.assertnil(err, "a slot made");
+	t.assertseq(s.kind, "password", "its kind");
+	t.assertseq(s.cred, string Keyslot->Passiter, "its iterations");
+	s2 := Slot.parse(s.text());
+	t.assert(s2 != nil, "read back");
+	(d, err) = ks->passopen(s2, VOL, "pass word");
+	t.assertnil(err, "opened");
+	t.assert(same(d, secret()), "with the secret");
+	(d, err) = ks->passopen(s2, VOL, "pass ward");
+	t.assert(d == nil, "not by another");
+	(s3, nil) := ks->password(VOL, "mine", "pass word", secret());
+	t.assert(s3 != nil && s3.text() != s.text(), "the same password twice, two slots");
+	(s, err) = ks->password(VOL, "short", "1234567", secret());
+	t.assert(s == nil && err != nil, "a password of 7 characters: " + err);
+	(s, err) = ks->password(VOL, "a\nb", "12345678", secret());
+	t.assert(s == nil && err != nil, "a name with a line in it");
+}
+
 testRecovery(t: ref T)
 {
 	(a, ta, err) := ks->recovery(VOL, "a", secret());
@@ -330,6 +404,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Known", testKnown);
 	run("Seal", testSeal);
 	run("Recovery", testRecovery);
+	run("Password", testPassword);
 	run("Device", testDevice);
 	run("Pin", testPin);
 	run("Nobody", testNobody);

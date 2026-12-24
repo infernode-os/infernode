@@ -82,6 +82,33 @@ try oldkey disk/crypt -r $d/img $d/m < $d/r2
 disk/crypt slot rm -r $d/img third < $d/r1
 try toofew disk/crypt slot rm -r $d/img yubi < $d/r1
 echo slots `{disk/crypt ls $d/img | grep '^slot' | wc -l}
+
+# a password's slot: the recovery key's line, then the new password's
+{cat $d/r1; echo short} > $d/in
+try pwshort disk/crypt slot password -r $d/img word < $d/in
+{cat $d/r1; echo 'a pass phrase'} > $d/in
+disk/crypt slot password -r $d/img word < $d/in >[2] /dev/null
+echo pwslot $status
+disk/crypt ls $d/img | grep '^slot word' | sed 's/^/ls /'
+echo 'a pass phrase' > $d/pw
+echo 'a pass phrasf' > $d/pwbad
+try pwopen disk/crypt -P $d/img $d/m < $d/pw
+mid bypassword
+unmount $d/m
+try pwwrong disk/crypt -P $d/img $d/m < $d/pwbad
+try pwasrec disk/crypt -r $d/img $d/m < $d/pw
+try pwboth disk/crypt -r -P $d/img $d/m < $d/pw
+# the password opens it to change its slots, and to be kept
+{cat $d/pw; echo 'another phrase'} > $d/in
+disk/crypt slot password -P $d/img word2 < $d/in >[2] /dev/null
+echo 'another phrase' > $d/pw2
+try pw2open disk/crypt -P -k word2 $d/img $d/m < $d/pw2
+unmount $d/m
+try pw2wrongslot disk/crypt -P -k word $d/img $d/m < $d/pw2
+disk/crypt slot rm -P $d/img word2 < $d/pw
+disk/crypt slot rm -r $d/img word < $d/r1
+try pwgone disk/crypt -P $d/img $d/m < $d/pw
+echo slotsafter `{disk/crypt ls $d/img | grep '^slot' | wc -l}
 cp $d/img $d/img.copy
 
 # a copy of the header lost: said, opened all the same, made again

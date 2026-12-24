@@ -41,3 +41,8 @@ mac = lambda s: hmac.new(b"kat", s.encode(), hashlib.sha256).hexdigest()
 cred = mac("credential 0")[:32]; salt = bytes(range(50, 82)); part = bytes(range(150, 182))
 print(slot("slot yubi device 4000000000 nopin /tmp/katkey %s %s %s" % (cred, salt.hex(), part.hex()),
     part, bytes.fromhex(mac(cred + " " + salt.hex()))))
+
+pw = "correct horse 電池"
+salt = bytes(range(10, 42)); part = bytes(range(60, 92))
+ikm = hashlib.pbkdf2_hmac("sha384", pw.encode(), b"keyslot password 1\0" + salt, 200000, 48)
+print(slot("slot login password 1900000000 nopin - 200000 %s %s" % (salt.hex(), part.hex()), part, ikm))

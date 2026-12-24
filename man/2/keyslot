@@ -9,7 +9,7 @@ Slot: import ks;
 
 Slot: adt {
 	name:	string;
-	kind:	string;	# "device" or "recovery"
+	kind:	string;	# "device", "recovery" or "password"
 	made:	big;
 	pin:	int;
 	dir, cred:	string;
@@ -27,6 +27,9 @@ recovery:	fn(vol, name: string, secret: array of byte):
 open:	fn(s: ref Slot, vol, pin: string, ms: int):
 		(array of byte, string);
 recover:	fn(s: ref Slot, vol, text: string): (array of byte, string);
+password:	fn(vol, name, pass: string, secret: array of byte):
+		(ref Slot, string);
+passopen:	fn(s: ref Slot, vol, pass: string): (array of byte, string);
 seal:	fn(pk: array of byte, what: string, d: array of byte):
 		(array of byte, string);
 unseal:	fn(sk: array of byte, what: string, c: array of byte):
@@ -141,8 +144,24 @@ and
 are
 .B -
 for a recovery key's.
+A password's slot has
+.B -
+for
+.IR dir ,
+the number of iterations as
+.I cred
+(a decimal number from 100000 to 5000000;
+.B Passiter
+when the slot is made) and its salt as
+.IR salt .
 .I X
-is what the device derives, or the recovery key's 32 bytes, and
+is what the device derives, or the recovery key's 32 bytes, or for a password
+.IP
+.EX
+PBKDF2-HMAC-SHA-384(\fIpassword\fP, "keyslot password 1" 00 \fIsalt\fP, \fIiterations\fP)
+.EE
+.PP
+(48 bytes, the password in UTF-8), and
 .IP
 .EX
 \fIk\fP = HKDF-SHA-384(salt \fIpart\fP, \fIx\fP, info "infernode slot 1")[0:44]
@@ -155,6 +174,19 @@ a newline, and the line up to the blank before
 .IR wrapped .
 A recovery key's text is its bytes and the first two of their SHA-384, in
 hexadecimal, four digits at a time.
+.PP
+.B Password
+makes a slot opened by
+.I pass
+(at least
+.B Passmin
+characters) and
+.B passopen
+opens one.
+What such a slot is worth is what the password is worth: the slot is all
+that is needed to try passwords, each costing the iterations.
+A slot whose iterations are outside the range is no slot, so that a
+changed one cannot ask for a wait without end.
 .PP
 The device is never told
 .IR part ,

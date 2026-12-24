@@ -35,6 +35,7 @@ key for the others that have a slot for one.
 |---|---|
 | The device, off or locked | Nothing: not names, sizes or contents. They see which 4096-byte units changed between two looks |
 | The device and a recovery key, or a security key and its PIN | Everything |
+| The device, if a password slot was added | Try passwords against it, about two a second a processor, for as long as they have it: such a volume is as strong as its password |
 | The machine, running, volume open | Everything the user can |
 | The machine, off, with `disk/crypt keep` used | Whatever factotum's own protection allows: the volume's key is saved with factotum's keys |
 | Write access to the device, more than once | Turn blocks into noise, or put old ones back. They cannot read it or choose what it decrypts to |
@@ -54,8 +55,12 @@ key for the others that have a slot for one.
 - **Two copies of the header**, at the start and the end, each checked with
   the key, written one after the other.
 - **Nothing is tried that was not asked for.** A volume opens by a security
-  key, by a recovery key, or, only if its owner ran `disk/crypt keep`, by a
-  key factotum holds. There is no falling back from one to another.
+  key, by a recovery key, by a password if a slot was made for one, or,
+  only if its owner ran `disk/crypt keep`, by a key factotum holds. There is no falling back from one to another.
+- **A password only if asked for.** No volume has a password slot unless
+  its owner adds one: a password can be guessed at by whoever has the
+  device, and a recovery or security key cannot. PBKDF2-HMAC-SHA-384
+  (SP 800-132), 200000 iterations, at least 8 characters (SP 800-63B).
 - **No conversion in place.** Make a volume and copy to it.
 
 ## What it costs
@@ -89,10 +94,11 @@ board (`disk/fsbench`).
 
 ## Not built yet
 
-1. A slot opened by a password, and with it the disk a board starts
-   from: its key has to be had before the system, and its secstore, are
-   up. Until then a board's boot card, with its Wi-Fi password, is in
-   clear.
+1. The disk a board starts from: its key has to be had before the
+   system, and its secstore, are up. A slot opened by a password
+   (`disk/crypt slot password`, `-P`) is there for it; what asks for the
+   password at boot is not. Until then a board's boot card, with its
+   Wi-Fi password, is in clear.
 2. Opening and locking a volume from Settings while a session runs: a
    mount made there is Settings' own. Settings' Disks panel lists the
    volumes, says whether each opens at login, adds and removes their

@@ -5910,7 +5910,9 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 hmaysend(id: int, method, url: string): string
 {
 	r := realmbyid(id);
-	if(r == nil || !r.s.gate)
+	if(r == nil)
+		return "the page has gone";	# its realm ended: nothing to ask whether it is gated
+	if(!r.s.gate)
 		return nil;
 	e := "a script's " + word(method) + " is not sent: a gated session posts only a form the user approved";
 	toconsole(r.pg, "request to " + url + " refused: " + e);

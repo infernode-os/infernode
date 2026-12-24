@@ -1,3 +1,11 @@
 # a block made text and read again: a word with " in it was not quoted
 run	"b={echo 'x\"y' '\"'}; c=\"{echo $b}; $b; $c"
 out	"x\"y \"\nx\"y \"\n"
+
+# a substitution in a pipeline's later command: the first command's exit
+# was read by the substitution's wait and dropped, so the pipeline waited
+# for it for ever
+run	"echo one | cat `{echo /dev/null}; echo after"
+out	"after\n"
+run	"echo a | sed s/a/b/ | cat `{echo /dev/null} -; echo x `{echo y} | cat `{echo /dev/null} -"
+out	"b\nx y\n"

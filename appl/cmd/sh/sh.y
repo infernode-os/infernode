@@ -1149,6 +1149,61 @@ waitfd(): ref Sys->FD
 	return waitfd;
 }
 
+# A wait record for a process this waitfor is not waiting for is kept
+# for the waitfor that is.  It was dropped: in
+#	echo one | cat `{echo /dev/null}
+# the pipeline's first command is started, then the substitution in its
+# second is run and waited for, and if the first had ended by then its
+# record was read there and thrown away; the pipeline then waited for it
+# for ever.  The records are those of this process's wait file (owner),
+# and only the newest are kept: nobody waits for a command started
+# with &.
+Stray: adt {
+	owner:	int;
+	rec:	string;
+};
+strays: list of ref Stray;
+Maxstrays: con 64;
+
+straykeep(owner: int, rec: string)
+{
+	n := 0;
+	l: list of ref Stray;
+	for (s := strays; s != nil && n < Maxstrays-1; s = tl s) {
+		l = hd s :: l;
+		n++;
+	}
+	strays = nil;
+	for (; l != nil; l = tl l)
+		strays = hd l :: strays;
+	strays = ref Stray(owner, rec) :: strays;
+}
+
+# the oldest record kept for owner that is one of pids', or nil
+straytake(owner: int, pids: list of int): string
+{
+	found: ref Stray;
+	for (s := strays; s != nil; s = tl s) {
+		x := hd s;
+		if (x.owner != owner)
+			continue;
+		who := int x.rec;
+		for (pl := pids; pl != nil; pl = tl pl)
+			if (who == hd pl)
+				found = x;
+	}
+	if (found == nil)
+		return nil;
+	l: list of ref Stray;
+	for (s = strays; s != nil; s = tl s)
+		if (hd s != found)
+			l = hd s :: l;
+	strays = nil;
+	for (; l != nil; l = tl l)
+		strays = hd l :: strays;
+	return found.rec;
+}
+
 waitfor(ctxt: ref Context, pids: list of int): string
 {
 	if (pids == nil)
@@ -1157,15 +1212,21 @@ waitfor(ctxt: ref Context, pids: list of int): string
 	wcount := len status;
 	buf := array[Sys->WAITLEN] of byte;
 	onebad := 0;
+	me := sys->pctl(0, nil);
 	for(;;){
-		n := sys->read(ctxt.waitfd, buf, len buf);
-		if(n < 0)
-			panic(sys->sprint("error on wait read: %r"));
-		(who, line, s) := parsewaitstatus(ctxt, string buf[0:n]);
+		rec := straytake(me, pids);
+		kept := rec != nil;
+		if (!kept) {
+			n := sys->read(ctxt.waitfd, buf, len buf);
+			if(n < 0)
+				panic(sys->sprint("error on wait read: %r"));
+			rec = string buf[0:n];
+		}
+		(who, line, s) := parsewaitstatus(ctxt, rec);
 		if (s != nil) {
 			if (len s >= 5 && s[0:5] == "fail:")
 				s = failurestatus(s);
-			else
+			else if (!kept)		# said when it was read
 				diagnostic(ctxt, line);
 		}
 		for ((i, pl) := (0, pids); pl != nil; (i, pl) = (i+1, tl pl))
@@ -1179,7 +1240,8 @@ waitfor(ctxt: ref Context, pids: list of int): string
 				if (wcount-- <= 1)
 					break;
 			}
-		}
+		} else
+			straykeep(me, rec);
 	}
 	if (!onebad)
 		return nil;

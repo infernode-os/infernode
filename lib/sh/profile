@@ -21,6 +21,25 @@ if {~ $#emuhost 0} {
 	}
 }
 
+# The core (/lib/sh/core): a protocol speaks every piece its directory
+# under /dis/lib/crypt holds, and the core is those directories holding
+# CNSA 2.0's pieces alone.  A tree written over an older one (an archive
+# unpacked onto the last release, a build over a tree from before the
+# legacy pieces moved out) keeps that release's pieces there, and every
+# program would offer and take them with nothing said.  Said here, once
+# a login; security-check(8) fails on it (CRYPTO-CNSA).
+if {ftest -f /lib/sh/core} {
+	_cw=`{grep '^corepieces=' /lib/sh/core | tr -d '()' | sed 's/^corepieces=//'}
+	_cx=()
+	for _c in `{ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto >[2] /dev/null | sed -n 's;^/dis/lib/crypt/(.*)\.dis$;\1;p'} {
+		if {! ~ $_c $_cw} {_cx=($_cx $_c)}
+	}
+	if {! ~ $#_cx 0} {
+		echo 'profile: /dis/lib/crypt holds pieces that are not the core''s (/lib/sh/core): '^$"_cx^'; every program here speaks them. Left by an older tree? Remove them (legacy(2) says where the legacy pieces are kept)' >[1=2]
+	}
+	_cw=(); _cx=(); _c=()
+}
+
 # ── Networking ──────────────────────────────────────────────
 mount -ac {mntgen} /n >[2] /dev/null
 # a board's boot (osinit) has bound it already

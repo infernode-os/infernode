@@ -190,7 +190,7 @@ vacput(): string
 		}
 	}
 	sys->remove(outpath);
-	# vacput prints "vac:<40 hex>" on its last line
+	# vacput prints "vac:<96 hex>" (a SHA-384 score) on its last line
 	(nil, lines) := sys->tokenize(out, "\n");
 	for(; lines != nil; lines = tl lines)
 		if(len hd lines > 4 && (hd lines)[0:4] == "vac:")

@@ -144,17 +144,17 @@ init(nil: ref Draw->Context, argl: list of string)
 	dict = load Dictm dictinfo.modpath;
 	if(dict == nil){
 		err(sprint("can't load module %s: %r", dictinfo.modpath));
-		exit;
+		raise "fail:open";
 	}
 	bdict = bufio->open(dictinfo.path, Sys->OREAD);
 	if(bdict == nil){
 		err("can't open dictionary " + dictinfo.path);
-		exit;
+		raise "fail:open";
 	}
 	bindex = bufio->open(dictinfo.indexpath, Sys->OREAD);
 	if(bindex == nil){
 		err("can't open index " + dictinfo.indexpath);
-		exit;
+		raise "fail:open";
 	}
 	
 	dict->init(bufio, utils, bdict, bout);
@@ -222,6 +222,8 @@ parsecmd(line: string): int
 	(n, line) = parseaddr(line);
 	if(n < 0)
 		return 0;
+	if(line == nil)
+		line = "\n";
 	cmd = line[0];
 	ans = cmd;
 	if(libc->isupper(cmd))
@@ -299,6 +301,8 @@ parseaddr(line: string): (int, string)
 	e: string;
 	pat := "";
 
+	if(line == nil)
+		return (0, line);
 	if(line[0] == '/' || line[0] == '!'){
 		#  anchored regular expression match; '!' means no folding 
 		if(line[0] ==  '/'){
@@ -314,8 +318,9 @@ parseaddr(line: string): (int, string)
 			err("pattern too big");
 			return (-1, nil);
 		}
-		pat = "^" + e + "$";
-		line = line[1:];
+		pat = e;
+		if(line != nil)
+			line = line[1:];
 		if(!search(pat, delim == '/')){
 			err("pattern not found");
 			return (-1, nil);
@@ -388,7 +393,7 @@ acomp(s, t: string): int
 # Then go through index until prefix no longer matches,
 # adding each line that matches real pattern to dot.
 # Finally, sort dot offsets (uniquing).
-# We know pat len < Plen, and that it is surrounded by ^..$
+# We know pat len < Plen
 
 search(pat: string, dofold: int): int
 {
@@ -402,8 +407,8 @@ search(pat: string, dofold: int): int
 	entry : string;
 	fpat : string;
 
-	(pre, nil) = getpref(pat[1:]);
-	if(len pat == len pre || pat[len pre+1] ==  '$'){
+	(pre, lit) = getpref(pat);
+	if(lit == nil){
 		lit = pre;
 		if(dofold)
 			lit = fold(lit);
@@ -411,12 +416,10 @@ search(pat: string, dofold: int): int
 		re = nil;
 	}else{
 		needre = 1;
-		if(dofold){
-			fpat = fold(pat);
-			(re, nil) = regex->compile(fpat, 0);
-		}
-		else
-			(re, nil) = regex->compile(pat, 0);
+		fpat = "^(" + pat + ")$";
+		if(dofold)
+			fpat = fold(fpat);
+		(re, nil) = regex->compile(fpat, 0);
 	}
 	pre = fold(pre);
 	ioff = locate(pre);
@@ -508,7 +511,7 @@ locate(pre: string): int
 	# Use linear search from bot to find first line that pre is a
 	# prefix of
 
-	while((bot = seeknextline(bindex, bot)) <= top){  # we'll be missing the first line
+	for(bindex.seek(big bot, 0); bot <= top; bot = seeknextline(bindex, bot)){
 		if((entry = getfield()) == nil)
 			return -1;
 		if(debug > 1)
@@ -528,25 +531,34 @@ locate(pre: string): int
 	return -1;
 }
 
-# Get prefix of non re-metacharacters, runified, into pre,
-# and return length
+# Get the text every match of pat begins with, and what is left of pat
 
 getpref(pat: string): (string, string)
 {
-	n := 0;
-	while(n < len pat){
-		case(pat[n]){
-		'.' or '*' or '+' or '?' or
-		'[' or ']' or '(' or  ')' or
-		'|' or '^' or '$'  =>
-			return (pat[:n], pat[n:]);
-		'\\' =>
-			n += 2;
-		* =>
+	pre := "";
+	for(n := 0; n < len pat; n++)
+		if(pat[n] == '\\')
 			n++;
+		else if(pat[n] == '|')
+			return ("", pat);
+	for(n = 0; n < len pat; n++){
+		case(pat[n]){
+		'*' or '?' =>
+			# there may be none of the character before
+			if(pre != nil)
+				pre = pre[:len pre-1];
+			return (pre, pat[n:]);
+		'.' or '+' or
+		'[' or ']' or '(' or  ')' or
+		'^' or '$'  =>
+			return (pre, pat[n:]);
+		'\\' =>
+			if(++n >= len pat)
+				return (pre, "\\");
 		}
+		pre[len pre] = pat[n];
 	}
-	return (pat[:n], pat[n:]);
+	return (pre, nil);
 }
 
 seeknextline(b: ref Iobuf, off: int): int
@@ -640,6 +652,12 @@ getentry(i: int): Entry
 	e = dict->nextoff(b+ big 1);
 	ans.doff =  b;
 	if(e < big 0){
+		# the last entry has none after it
+		e = bdict.seek(big 0, 2);
+		if(b >= e)
+			e = big -1;
+	}
+	if(e < big 0){
 		err("couldn't seek to entry");
 		ans.start = nil;
 		ans.end = nil;
@@ -665,7 +683,7 @@ setdotnext()
 	b: big;
 
 	b = dict->nextoff(dot.doff[dot.cur] + big 1);
-	if(b < big 0){
+	if(b < big 0 || b >= bdict.seek(big 0, 2)){
 		err("couldn't find a next entry");
 		return;
 	}

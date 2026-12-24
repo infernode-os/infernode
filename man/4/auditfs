@@ -24,7 +24,7 @@ Write-only. A write of the form
 .RI `` source\  event\  message ''
 is sealed into one record: the server assigns the sequence
 number and timestamp (so a writer cannot forge ordering or
-backdate an entry) and extends a SHA-256 hash chain over the
+backdate an entry) and extends a SHA-384 hash chain over the
 record. Reads return empty.
 The record is put in one canonical text before it is hashed: every
 character that is no visible mark (CR, LF, tab and the other
@@ -80,15 +80,27 @@ above, giving non-repudiation without sharing any secret.
 .PP
 Integrity is a linear hash chain:
 .IR H [0]
-= SHA-256(genesis), and
+= SHA-384(genesis), and
 .IR H [ n ]
-= SHA-256(\fIH\fP[\fIn\fP\-1] \(em record). Editing, reordering,
+= SHA-384(\fIH\fP[\fIn\fP\-1] \(em record). Editing, reordering,
 or deleting any record changes that hash and every later one,
 so a recomputation that disagrees with the stored chain proves
 tampering. The chain is tamper-\fIevident\fP: an externally
 anchored
 .B head
 detects even a full rewrite of the backing file.
+A checkpoint's signature is over the head and number of the record before
+it and the time in its own record.
+.PP
+The chain was SHA-256 before.
+A log begun so verifies as it is, against its old anchors too, and goes on
+in SHA-384 from its next record; nothing is rewritten or set aside.
+A record of the old form after one of the new is a break.
+An
+.I auditfs
+or
+.IR auditverify (8)
+from before the change cannot read a log that has gone on.
 .PP
 A line of the backing file is a record only if it is exactly the
 line the server writes for its fields, and a record follows from the
@@ -207,4 +219,5 @@ are content-addressed into a
 .IR ventisrv (8)
 store via
 .IR auditprov (2),
-with the SHA-256 pin sealed under the chain.
+with the payload's SHA-256 sealed under the chain (the score, which the
+Venti client checks, is SHA-384).

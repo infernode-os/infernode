@@ -190,6 +190,8 @@ and
 .B Dbf.open
 return nil on failure to access the database,
 setting the error string to a more detailed diagnostic.
+A damaged database, or a failure to read or write it, raises an exception beginning
+.BR dbm: .
 .SH BUGS
 On some systems (notably Plan 9 but also some Unix systems),
 the

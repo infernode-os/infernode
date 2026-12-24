@@ -1,0 +1,352 @@
+.TH DIST 8
+.SH NAME
+dist, distboot, distwatch \- the machine's own copies of the system tree, and releases put into them
+.SH SYNOPSIS
+.B run /lib/sh/distboot start
+.br
+.B run /lib/sh/distboot done
+.br
+.B run /lib/sh/distboot watch
+[
+.I seconds
+]
+.br
+.B run /lib/sh/distboot install
+.I tree release
+[
+.I time
+]
+.br
+.B run /lib/sh/distboot status
+.PP
+.B sh /lib/sh/dist
+.I dir request
+[
+.I tree release
+[
+.I time
+[
+.I list
+]]]
+.SH DESCRIPTION
+.I Dist
+keeps up to two copies of the system tree
+.RB ( /dis )
+in
+.I dir
+(default
+.BR /usr/inferno/dist ):
+one that runs, and one to fall back to.
+Each has a list of its files and their SHA-384 hashes, and is used only
+if it is exactly that: every file with its hash, and no other file.
+.PP
+.I Install
+makes a copy the
+.IR tree ,
+any directory named from the root, and calls it
+.IR release ,
+one word.
+A tree with a file or directory that cannot be read, or without one of the core's pieces
+.RB ( /lib/sh/core ),
+is not installed.
+On a Linux or macOS host the running copy is changed while it runs.
+Every new file is written first, beside the one it is for, and then each is
+moved into its place by
+.IR mv (1).
+The next program started, and the next module loaded by any program in
+any name space, is the release's;
+a module already loaded goes on, and an open file is the one opened.
+Directories stay the ones they were, so what is bound over them stays.
+.PP
+Anywhere else
+.RB ( dossrv ,
+.B kfs
+and
+.IR gefs (4)
+on a board, and Windows) a file cannot be replaced under a bind of it or a
+program that has it open, so the release goes into the copy that does not
+run, and is started at the next restart.
+.PP
+.I Start
+chooses the copy to boot.
+A new release is tried in up to three boots until one is
+.IR done ;
+then it is the release to fall back to, and
+.I done
+puts it in the other copy, where a release may be installed into the
+running one.
+One that is not done in three is given up, and not installed again.
+A copy that is not its list is not used, and the reason is printed;
+with neither copy whole, the tree the machine shipped with is used.
+.PP
+The newest runs.
+Each copy has the
+.I time
+its release was signed, in seconds (now, if
+.I install
+is not told), and one from before the application was built, by the date in
+.BR /dev/sysctl ,
+is not used: after the application is upgraded its own tree runs, until a
+release signed since.
+An application built by hand with no date in its version is taken as older
+than any release; remove
+.B a
+and
+.B b
+to run its tree.
+.PP
+.I Status
+prints the copy that is running, each copy as new or good with its release,
+the release given up, and, for each key watched, when it last signed
+anything.
+.PP
+.I Distboot
+is run by the login profile and a board's
+.IR osinit (8).
+It does nothing unless the file
+.B on
+is in the state directory, which is
+.B $distdir
+if set.
+It mounts the copy chosen on
+.BR /mnt/dist ,
+read-only
+.RB ( "post -r" ,
+.IR post (1)),
+and binds that over
+.BR /dis ,
+before anything else is bound there.
+If it cannot, it says so and the application's own tree runs.
+.IR Osinit 's
+own drivers, for a board's USB devices and touch screen, are the kernel's
+whatever is over
+.BR /dis :
+a new kernel brings new ones, not a release.
+.I Dist
+does the work, in a shell of its own.
+.PP
+Of several emulators with one
+.IR dir ,
+one boots, updates and watches, and the others run from the copy it runs.
+It is the one that holds a port of the loopback, until it ends, and then another has it.
+.IR Listen (1)
+is there with the key in the file
+.BR lock ,
+made here, which only the owner can read, and an emulator that asks who has the
+port calls with the same key.
+One that starts while that one is still starting waits, two minutes at most, to
+see which copy that is.
+A port that some other program has is passed over for the next, of three made from
+the key; with none to be had the console says that releases are not watched for.
+.SS Releases as they are published
+.I Watch
+starts
+.I distwatch
+in the background, if the file
+.B from
+is in the state directory: two addresses, of a file server and a venti.
+The keys trusted are the public keys in
+.BR keys ;
+each has a name.
+The file server has
+.TP
+.BI releases/ name
+the log of
+.IR auditfs (4)
+that key
+.I name
+signs, with a record from source
+.B dist
+for each release:
+.IP
+.EX
+echo dist release 43 vac:\fIscore\fP > /mnt/audit/log
+echo checkpoint > /mnt/audit/ctl
+.EE
+.TP
+.B event
+a file whose read waits until there is something new, such as
+.IR logfile (4)'s.
+.TP
+.B report
+if it is there, a file each machine writes a line to after each look, and so
+as soon as a release is installed or is not:
+.B ok
+(it runs),
+.B restart
+(it runs at the next one) or
+.BR failed ;
+the release, or
+.B -
+if none could be read; the word
+.B running
+and what does; and, unless all is well, why.
+.IP
+.EX
+ok 43 running 43
+failed 43 running 42 dist: release 43: its tree cannot be read
+.EE
+.PP
+and the venti the archive of each release: its
+.BR dis ,
+and
+.BR list ,
+that tree's files and their hashes, as
+.B sh /lib/sh/dist
+.I dir
+.B list
+.I tree
+prints them.
+A release whose tree is not its list is not installed.
+.IP
+.EX
+sh /lib/sh/dist /tmp list /n/43/dis > /n/43/list
+cd /n/43; vacput -a tcp!store!17035 dis list
+.EE
+.PP
+If the state directory has a file
+.BR cert ,
+a certificate as
+.IR getauthinfo (8)
+makes, the connection to the file server is authenticated with it and
+encrypted
+.RB ( dial
+.BR -k ,
+.IR listen (1)):
+the server then knows whose machine each report is from.
+Nothing polls: the watcher waits in a read of
+.BR event ,
+and looks when it connects and each time that returns.
+A connection lost is dialled again a minute
+.RI ( seconds )
+later.
+.PP
+A log is used as far as its last signature, and no further.
+It must hold what was last seen of it, which is kept in
+.BR seen .
+.B Every
+key must have signed for the same newest release: with one key that is one
+signature, and with two neither signer can do anything alone, go back
+included.
+.PP
+A key whose name begins
+.B recovery
+signs no releases.
+The keys are changed by a line in the logs with the whole of the next set,
+numbered (the machine's first is 1), each key by the SHA-384 of its public half:
+.IP
+.EX
+echo dist keys 2 a=\fIhash\fP c=\fIhash\fP recovery=\fIhash\fP > /mnt/audit/log
+.EE
+.PP
+It is taken when as many of the machine's keys, recovery keys among them, have signed
+it as a release needs, and the file server's
+.BI keys/ hash
+are the public halves; then the next number is looked for.
+A new key has a new name, and signs the newest release before the change is signed.
+.PP
+The tree is mounted from the store by its score, which checks every block of
+it, and installed, unless it was signed before the application was built.
+Whoever runs the servers, or is on the path to them, can keep releases back and
+nothing else; it does not show unless the signers write something regularly, as
+.IP
+.EX
+echo dist current > /mnt/audit/log
+.EE
+.PP
+and then
+.I status
+has the date of the last that arrived.
+.PP
+On a host the directory must be named from its device, as the login profile sets
+.BR $distdir :
+.BR "#U*/home/user/.infernode/usr/inferno/dist" .
+Each attach of a device is an instance of its own, and a bind is over a
+directory of one instance;
+by a path of the name space the running copy has the core's few pieces
+where the release has more.
+.SH EXAMPLES
+Ask for updates, from the next login on:
+.IP
+.EX
+mkdir -p /usr/inferno/dist; touch /usr/inferno/dist/on
+.EE
+.PP
+Have releases installed as they are published:
+.IP
+.EX
+cd /usr/inferno/dist; mkdir -p keys
+cp /n/usb/release.pub keys/release
+echo tcp!dist.example.org!17036 tcp!dist.example.org!17034 > from
+.EE
+.PP
+Install a release from a venti archive:
+.IP
+.EX
+mount {vacfs -a tcp!store!17034 vac:\fIscore\fP} /n/rel
+run /lib/sh/distboot install /n/rel/dis 43
+.EE
+.PP
+Use one for this name space alone, installing nothing:
+.IP
+.EX
+bind -b /n/rel/dis /dis
+.EE
+.SH FILES
+.TF "/usr/inferno/dist/a/dis, a/list"
+.TP
+.B /usr/inferno/dist/on
+updates are asked for
+.TP
+.B /usr/inferno/dist/a/dis, a/list
+a copy and its list
+.TP
+.B /usr/inferno/dist/a/ok, a/try1
+made as a boot of the copy ends, and begins
+.TP
+.B /usr/inferno/dist/from, keys, keys.\fIn\fP, cert, seen
+where releases come from, whose they are (the set of keys used is the highest
+.I n
+that is whole), whose this machine is, and what has
+been seen
+.TP
+.B /usr/inferno/dist/lock, port, starting
+the key of the emulator that has the copies, where it is, and there until it has
+a copy to run
+.SH SOURCE
+.B /lib/sh/dist
+.br
+.B /lib/sh/distboot
+.br
+.B /lib/sh/distwatch
+.SH SEE ALSO
+.IR auditfs (4),
+.IR auditverify (8),
+.IR fs (1),
+.IR listen (1),
+.IR mv (1),
+.IR sha1sum (1),
+.IR vacfs (4),
+.IR ventisrv (8),
+.IR legacy (2),
+.B docs/UPDATES.md
+.SH BUGS
+.I Install
+by hand trusts the tree it is given: only
+.I distwatch
+looks for signatures.
+.br
+The first log a machine sees of a key can be an old one, truly signed; it is
+held to nothing but the date the application was built.
+.br
+A list says that a copy is whole, not who made it: someone who can write
+.I dir
+can write both.
+.br
+One
+.I install
+at a time by hand: only the watcher has a lock.
+.br
+Nothing is forced to the disk.
+The power lost within half a minute or so of a boot's end, while a release
+is being installed, may leave neither copy whole.

@@ -3,14 +3,17 @@ implement Auditchain;
 #
 # auditchain - the cryptographic spine of the InferNode audit log.
 #
-# A linear SHA-256 hash chain: H[0] = SHA-256(GENESIS), and for each
-# record H[n] = SHA-256(H[n-1] ‖ record). Any edit, reorder, or deletion
+# A linear SHA-384 hash chain: H[0] = SHA-384(GENESIS), and for each
+# record H[n] = SHA-384(H[n-1] ‖ record). Any edit, reorder, or deletion
 # of a past record changes H[n] and every later hash, so a recomputation
 # that disagrees with the stored chain proves tampering.
 #
 # This module is pure and deterministic (no I/O, no clock) so it can be
 # unit-tested directly and reused by both the auditfs server and the
-# offline verifier. It composes keyring->sha256; it adds no new crypto.
+# offline verifier. It composes keyring's digests; it adds no new crypto.
+#
+# The first form of the chain was SHA-256.  It is still read (follow), and
+# a log begun in it goes on in SHA-384.
 #
 # See docs/compliance/audit-log-design.md.
 #
@@ -31,26 +34,55 @@ init()
 		raise "fail:auditchain: cannot load keyring";
 }
 
-hash1(b: array of byte): array of byte
+digest(n: int, b: array of byte): array of byte
 {
-	d := array[HASHLEN] of byte;
-	kr->sha256(b, len b, d, nil);
+	d := array[n] of byte;
+	if(n == HASHLEN1)
+		kr->sha256(b, len b, d, nil);
+	else
+		kr->sha384(b, len b, d, nil);
 	return d;
 }
 
 genesis(): array of byte
 {
-	return hash1(array of byte GENESIS);
+	return digest(HASHLEN, array of byte GENESIS);
 }
 
 extend(prev: array of byte, record: array of byte): array of byte
+{
+	return step(HASHLEN, prev, record);
+}
+
+follow(prev: array of byte, hash: string, record: array of byte): (array of byte, array of byte)
+{
+	n := len hash / 2;
+	if(prev == nil) {
+		if(n == HASHLEN1)
+			prev = digest(n, array of byte GENESIS1);
+		else
+			prev = genesis();
+	} else if(n < len prev)
+		return (prev, nil);
+	return (prev, step(n, prev, record));
+}
+
+checkpoint(hash: string, head, seq: string, t: int): string
+{
+	s := "audit-checkpoint " + head + " " + seq;
+	if(len hash != 2*HASHLEN1)
+		s += " " + string t;
+	return s;
+}
+
+step(n: int, prev, record: array of byte): array of byte
 {
 	buf := array[len prev + len record] of byte;
 	for(i := 0; i < len prev; i++)
 		buf[i] = prev[i];
 	for(i = 0; i < len record; i++)
 		buf[len prev + i] = record[i];
-	return hash1(buf);
+	return digest(n, buf);
 }
 
 canon(seq, t: int, source, event, msg: string): string
@@ -170,7 +202,7 @@ parse(line: string): (int, int, string, string, string, string, int)
 			msg += " ";
 		msg += hd toks;
 	}
-	if(seq < 1 || len hash != 2*HASHLEN || !ishex(hash, 0) ||
+	if(seq < 1 || len hash != 2*HASHLEN && len hash != 2*HASHLEN1 || !ishex(hash, 0) ||
 	   record(seq, t, source, event, hash, msg) != line)
 		return (0, 0, "", "", "", "", 0);
 	return (seq, t, source, event, hash, msg, 1);

@@ -1,8 +1,8 @@
 #!/bin/sh
 #
-# listen_exhausted_test.sh - listen(1) and styxlisten when the system has
-# no descriptor left for a call.  A client opens connections until there
-# are none (the emulator is held to 128) and closes them: the listener
+# listen_exhausted_test.sh - listen(1), styxlisten, the grid's two of them,
+# ventisrv(8) and lockfs(4) when the system has no descriptor left for a call.  A client opens connections until there
+# are none (the emulator is held to 128, or fewer) and closes them: the listener
 # must take the next call.  Each ended at the first call it could not
 # take, so whoever could connect ended the service for everybody.
 #
@@ -12,16 +12,17 @@ set -u
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: no python3"; exit 77; }
-for f in dis/listen.dis dis/styxlisten.dis dis/export.dis; do
+for f in dis/listen.dis dis/styxlisten.dis dis/export.dis dis/grid/reglisten.dis dis/grid/regstyxlisten.dis dis/ventisrv.dis dis/lockfs.dis; do
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 
 P="$ROOT/.listen_exhausted_test"
 PID=
-trap 'rm -f "$P".*; [ -z "$PID" ] || kill $PID 2>/dev/null || true' EXIT
+trap 'rm -f "$P".*[!d]; rmdir "$P.d" 2>/dev/null; [ -z "$PID" ] || kill $PID 2>/dev/null || true' EXIT
 failed=0
 
-# try NAME COMMAND: COMMAND announces tcp!127.0.0.1!PORT
+# try NAME COMMAND [LIMIT]: COMMAND announces tcp!127.0.0.1!PORT; the
+# emulator has LIMIT descriptors (fewer for those that hold few calls)
 try() {
 	port=$(freeport)
 	{
@@ -29,12 +30,13 @@ try() {
 		echo "$2" | sed "s/PORT/$port/"
 		echo "sleep 60"
 	} > "$P.sh"
-	(ulimit -n 128; exec "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.listen_exhausted_test.sh) </dev/null >"$P.log" 2>&1 &
+	(ulimit -n ${3:-128}; exec "$EMU" -c1 -r"$ROOT" /dis/sh.dis /.listen_exhausted_test.sh) </dev/null >"$P.log" 2>&1 &
 	PID=$!
 	if python3 - "$port" "$1" <<'PY'
 import socket, struct, sys, time
 port, name = int(sys.argv[1]), sys.argv[2]
-tversion = struct.pack('<IBHI', 19, 100, 0xffff, 8192) + struct.pack('<H', 6) + b'9P2000'
+hello = b'venti-02-test\n'
+tversion = hello if name == 'ventisrv' else struct.pack('<IBHI', 19, 100, 0xffff, 8192) + struct.pack('<H', 6) + b'9P2000'
 
 def served(wait):
     "a call is answered: echoed, or its Tversion with an Rversion"
@@ -44,7 +46,7 @@ def served(wait):
         s.sendall(tversion)
         r = s.recv(19)
         s.close()
-        return len(r) > 4 and (r == tversion or r[4] == 101)
+        return len(r) > 4 and (r == tversion or r[4] == 101 or r[:6] == b'venti-')
     except OSError:
         return False
 
@@ -85,6 +87,10 @@ PY
 
 try listen "listen -A 'tcp!127.0.0.1!PORT' {cat}"
 try styxlisten "styxlisten -A 'tcp!127.0.0.1!PORT' export /lib"
+try grid/reglisten "grid/reglisten -A 'tcp!127.0.0.1!PORT' {cat <[0=1] &}"
+try grid/regstyxlisten "grid/regstyxlisten -A 'tcp!127.0.0.1!PORT' export /lib"
+try lockfs "mkdir /.listen_exhausted_test.d >[2] /dev/null; lockfs -A -p 'tcp!127.0.0.1!PORT' /.listen_exhausted_test.d" 24
+try ventisrv "echo -n >/.listen_exhausted_test.data; echo -n >/.listen_exhausted_test.index; ventisrv -d /.listen_exhausted_test.data -i /.listen_exhausted_test.index -w 'tcp!127.0.0.1!PORT' 8192 1024 &" 48
 
 [ $failed = 0 ] && echo "listen_exhausted_test: passed"
 exit $failed

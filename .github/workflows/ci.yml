@@ -954,7 +954,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # four parts of 25 to 30 minutes, the build's included (its apt-get
+        # parts of up to 30 minutes, the build's included (its apt-get
         # alone takes 3 to 9): shard 1 of two had grown to 39 of its 40 and
         # failed whenever a runner was slow, and shard 2 to 35. tools9p_
         # integration takes 9.5 minutes by itself, a fresh emulator a check.
@@ -983,7 +983,7 @@ jobs:
               cs_cancel_test registry_test secstore_cmd_test logon_unlock_test sntp_test
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
-              cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
+              cnsa_auth_test ed25519_test mail9p_send_test sendmail_test visionfs_test file2chan_close_test
               websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
@@ -1026,6 +1026,11 @@ jobs:
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
               dp9ik_core_test
+          # venti and the releases installed from it: 15 minutes, which put
+          # shard 4 past its 40
+          - shard: 5
+            tests: >-
+              hotpatch_test venti_roundtrip_test ventisrv_clients_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -1394,7 +1399,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1433,7 +1438,8 @@ jobs:
             xenith_event_test xenith_image_test xenith_browse_test \
             xenith_scroll_focus_test xenith_scroll_quit_test \
             xenith_zerox_typing_test xenith_rescue_test xenith_agent_test \
-            xenith_race_test xenith_doc_test xenith_wrap_test \
+            xenith_race_test xenith_doc_test xenith_table_test \
+            xenith_tablemem_test xenith_wrap_test \
             xenith_ctlcut_test; do
           echo "::group::$t"
           rc=0
@@ -2439,7 +2445,7 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test lucictx_event_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test adict_test lucictx_event_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=

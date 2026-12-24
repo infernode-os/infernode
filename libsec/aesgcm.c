@@ -49,26 +49,46 @@ put64(uchar *b, u64int v)
  * split into four interleaved bit sets (every fourth bit), so the carries
  * of the ordinary multiplications land in bits that are masked away.  The
  * high halves come from the same multiply of the bit-reversed operands.
- * A 64-bit MUL takes the same time whatever its operands on the Cortex-A53,
- * A72 and A76 these run on.
+ *
+ * A Cortex-A53 multiplies a cycle faster when the upper half of either
+ * number is 0, and one bit in four is often that: 1 number in 256.  So
+ * each set is moved down to bits 0, 4, 8 ... and has bit 63 set too, which
+ * adds only to bit 63 of a product: masked away in the first, and moved
+ * out by the shift that puts each of the others back in its place.
+ * The compiler could work that out and leave the bit unset, so it is
+ * hidden from it.
  */
+static u64int
+mulbits(u64int x)
+{
+	x = (x & 0x1111111111111111ULL) | 0x8000000000000000ULL;
+#if defined(__GNUC__) || defined(__clang__)
+	__asm__("" : "+r"(x));
+#endif
+	return x;
+}
+
+#ifndef MUL64	/* the test counts what is multiplied */
+#define MUL64(a, b)	((a) * (b))
+#endif
+
 static u64int
 bmul64(u64int x, u64int y)
 {
 	u64int x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3;
 
-	x0 = x & 0x1111111111111111ULL;
-	x1 = x & 0x2222222222222222ULL;
-	x2 = x & 0x4444444444444444ULL;
-	x3 = x & 0x8888888888888888ULL;
-	y0 = y & 0x1111111111111111ULL;
-	y1 = y & 0x2222222222222222ULL;
-	y2 = y & 0x4444444444444444ULL;
-	y3 = y & 0x8888888888888888ULL;
-	z0 = (x0 * y0) ^ (x1 * y3) ^ (x2 * y2) ^ (x3 * y1);
-	z1 = (x0 * y1) ^ (x1 * y0) ^ (x2 * y3) ^ (x3 * y2);
-	z2 = (x0 * y2) ^ (x1 * y1) ^ (x2 * y0) ^ (x3 * y3);
-	z3 = (x0 * y3) ^ (x1 * y2) ^ (x2 * y1) ^ (x3 * y0);
+	x0 = mulbits(x);
+	x1 = mulbits(x >> 1);
+	x2 = mulbits(x >> 2);
+	x3 = mulbits(x >> 3);
+	y0 = mulbits(y);
+	y1 = mulbits(y >> 1);
+	y2 = mulbits(y >> 2);
+	y3 = mulbits(y >> 3);
+	z0 = MUL64(x0, y0) ^ ((MUL64(x1, y3) ^ MUL64(x2, y2) ^ MUL64(x3, y1)) << 4);
+	z1 = ((MUL64(x0, y1) ^ MUL64(x1, y0)) << 1) ^ ((MUL64(x2, y3) ^ MUL64(x3, y2)) << 5);
+	z2 = ((MUL64(x0, y2) ^ MUL64(x1, y1) ^ MUL64(x2, y0)) << 2) ^ (MUL64(x3, y3) << 6);
+	z3 = (MUL64(x0, y3) ^ MUL64(x1, y2) ^ MUL64(x2, y1) ^ MUL64(x3, y0)) << 3;
 	z0 &= 0x1111111111111111ULL;
 	z1 &= 0x2222222222222222ULL;
 	z2 &= 0x4444444444444444ULL;

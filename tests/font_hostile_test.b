@@ -320,6 +320,23 @@ testLookupsAllOne(t: ref T)
 	intime(t, "lookups", sfnt(with(l, "GSUB", layout(4, 9000, 9000, 1, 1))), "ttf");
 	intime(t, "names of lookups", sfnt(with(l, "GSUB", layout(1, 1, 1, 5000, 9000))), "ttf");
 	intime(t, "subtables", sfnt(with(l, "GPOS", layout(2, 20, 9000, 1, 1))), "ttf");
+	intime(t, "alternates", sfnt(with(l, "GSUB", alternates(9000, 9000))), "ttf");
+}
+
+# a layout whose variations give each of n features another list, all
+# the one list of so many names
+alternates(n, names: int): array of byte
+{
+	o := layout(1, 1, 1, n, 1);
+	recs: list of array of byte;
+	for(i := n - 1; i >= 0; i--)
+		recs = u16(i) :: u32(6 + 6*n) :: recs;
+	fts := cat(words(1 :: 0 :: n :: nil) ::
+		cat(recs) ::
+		u16(0) :: u16(names) :: times(u16(0), names) :: nil);
+	# version 1.1, the table's offsets four further on, and that of the variations
+	return cat(words(1 :: 1 :: 0 :: 14 :: 14 + (int o[8]<<8 | int o[9]) - 10 :: nil) :: u32(14 + len o - 10) :: o[10:] ::
+		words(1 :: 0 :: nil) :: u32(1) :: u32(16) :: u32(18) :: u16(0) :: fts :: nil);
 }
 
 # segments that are each the whole of the map

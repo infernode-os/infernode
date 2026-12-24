@@ -301,6 +301,7 @@ TARG=\
 	charon_heaplock.dis\
 	charon_imgmem.dis\
 	charon_memstop.dis\
+	charon_restrict.dis\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
@@ -745,6 +746,7 @@ SYSMODULES=\
 	csv.m\
 	rfc822.m\
 	man.m\
+	wmsrv.m\
 
 DISBIN=$ROOT/dis/tests
 

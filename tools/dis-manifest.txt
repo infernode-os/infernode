@@ -779,6 +779,7 @@ dis/tests/charon_fuzz.dis
 dis/tests/charon_heaplock.dis
 dis/tests/charon_imgmem.dis
 dis/tests/charon_memstop.dis
+dis/tests/charon_restrict.dis
 dis/tests/faulttrace.dis
 dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis

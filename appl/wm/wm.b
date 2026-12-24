@@ -1317,7 +1317,6 @@ dropwindows(c: ref Client)
 			w.img.origin(w.img.r.min, off);
 	}
 	forgetclient(c);
-	c.znext = nil;		# top() relinks it: remove() leaves it set
 }
 
 forgetclient(c: ref Client)
@@ -1386,7 +1385,6 @@ hide(c: ref Client)
 	}
 	hiddenat = ref Hidden(c, rs) :: hiddenat;
 	c.remove();
-	c.znext = nil;		# top() relinks it: remove() leaves it set
 	hidden = c :: hidden;
 	if(kbdfocus == c)
 		setkbdfocus(wmsrv->top());

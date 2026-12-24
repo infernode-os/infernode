@@ -189,6 +189,42 @@ testP3(t: ref T)
 	check(t, "iccp3.webp", P3);
 }
 
+# a PNG's cICP chunk: Display P3's code points give what its profile
+# does, sRGB's nothing, over a profile there is
+testCicp(t: ref T)
+{
+	p3 := icc->ofimage(cicppng(t, 12, 13));
+	if(p3 == nil)
+		t.fatal("Display P3: no way to sRGB");
+	c := cube();
+	icc->apply(p3, ref RImagefile->Rawimage(((0, 0), (216, 1)), nil, 0, byte 0, 3, c, RImagefile->CRGB, 0));
+	worst := 0;
+	for(i := 0; i < 216; i++)
+		for(k := 0; k < 3; k++) {
+			d := int c[k][i] - P3[3*i + k];
+			if(d < 0)
+				d = -d;
+			if(d > worst)
+				worst = d;
+		}
+	t.assert(worst <= 2, sys->sprint("Display P3: %d levels off", worst));
+	t.assert(icc->ofimage(cicppng(t, 1, 13)) == nil, "sRGB's: nothing to do");
+	t.assert(icc->ofimage(cicppng(t, 200, 13)) == nil, "primaries there are none of");
+	t.assert(icc->ofimage(cicppng(t, 9, 16)) != nil, "BT.2020 with PQ");
+	t.assert(icc->ofimage(file(t, "iccp3.png")) != nil, "a profile, for want of one");
+}
+
+# iccp3.png with a cICP chunk after its header, its profile kept
+cicppng(t: ref T, prim, trans: int): array of byte
+{
+	d := file(t, "iccp3.png");
+	a := array[len d + 16] of {* => byte 0};
+	a[0:] = d[0:33];
+	a[33:] = array[] of {byte 0, byte 0, byte 0, byte 4, byte 'c', byte 'I', byte 'C', byte 'P', byte prim, byte trans, byte 0, byte 1};
+	a[49:] = d[33:];
+	return a;
+}
+
 testAdobe(t: ref T)
 {
 	check(t, "iccadobe.jpg", ADOBE);
@@ -278,6 +314,7 @@ init(nil: ref Draw->Context, args: list of string)
 	if(icc == nil)
 		raise "fail:cannot load icc";
 	run("DisplayP3", testP3);
+	run("Cicp", testCicp);
 	run("AdobeRGB", testAdobe);
 	run("None", testNone);
 	run("Shared", testShared);

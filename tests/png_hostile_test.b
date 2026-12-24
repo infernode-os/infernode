@@ -365,6 +365,46 @@ testLargeDecodes(t: ref T)
 	}
 }
 
+# A file that ends before its image does: readpng gives the rows that
+# came, the rest transparent, and says it was cut short.  An inflater
+# held for want of input was waited for until it said so and what it
+# had was thrown away.
+testTruncated(t: ref T)
+{
+	(w, h) := (8, 8);
+	rows := array[h * (1 + w)] of {* => byte 200};
+	for(y := 0; y < h; y++)
+		rows[y * (1 + w)] = byte 0;
+	z := array[2 + 5 + len rows + 4] of {* => byte 0};
+	(z[0], z[1], z[2]) = (byte 16r78, byte 1, byte 1);
+	(z[3], z[4], z[5], z[6]) = (byte len rows, byte 0, byte (len rows ^ 16rFF), byte 16rFF);
+	z[7:] = rows;
+	whole := cat(SIG :: ihdr(w, h, 8, 0, 0) :: chunk("IDAT", z) :: chunk("IEND", nil) :: nil);
+	head := len SIG + 25 + 8 + 7;	# as far as the first row
+	for(n := head + 3*(1+w) + 2; n <= len whole - 12 - 12; n += 5) {
+		(raw, err) := readpng->read(bufio->aopen(whole[0:n]));
+		if(raw == nil)
+			t.fatal(sys->sprint("%d bytes: nothing: %s", n, err));
+		t.assertseq(err, "truncated", sys->sprint("%d bytes", n));
+		t.asserteq(raw.nchans, 4, "with an alpha channel");
+		got := (n - head) / (1 + w);
+		if(got > h)
+			got = h;
+		bad := 0;
+		for(y = 0; y < h; y++)
+			for(x := 0; x < w; x++) {
+				a := 0;
+				if(y < got)
+					a = 255;
+				if(int raw.chans[3][y*w + x] != a || a && int raw.chans[0][y*w + x] != 200)
+					bad++;
+			}
+		t.asserteq(bad, 0, sys->sprint("%d bytes, %d rows: pixels wrong", n, got));
+	}
+	(raw, err) := readpng->read(bufio->aopen(whole));
+	t.assert(raw != nil && err == nil, "the whole of it");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -391,6 +431,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("SmallSizes", testSmallSizes);
 	run("Chunks", testChunks);
 	run("LargeDecodes", testLargeDecodes);
+	run("Truncated", testTruncated);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

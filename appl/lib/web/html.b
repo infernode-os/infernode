@@ -361,9 +361,7 @@ lookupns(scope: list of (string, string), prefix: string): string
 	for(; scope != nil; scope = tl scope)
 		if((hd scope).t0 == prefix)
 			return (hd scope).t1;
-	if(prefix == "")
-		return XHTMLNS;	# no declaration: as browsers treat a bare document
-	return nil;
+	return nil;	# (no declaration: in no namespace)
 }
 
 xmltext(d: ref Doc, parent: int, t: string)

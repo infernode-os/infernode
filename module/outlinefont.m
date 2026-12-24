@@ -97,6 +97,10 @@ OutlineFont: module {
 		emascent:	fn(f: self ref Face): real;	# how much of its em box is above the baseline: its typographic ascent's part of ascent and descent; 0.0 unknown
 		# how far across the glyph's outline reaches between the heights y0 and y1 (above the baseline), all in its units: (there is any, from, to)
 		ink:	fn(f: self ref Face, gid: int, y0, y1: real): (int, real, real);
+		# the same up and down: the top and bottom of the glyph's outline, y up: (there is any, top, bottom)
+		yink:	fn(f: self ref Face, gid: int): (int, int, int);
+		# one of the font's tables, as it is in the file, or nil
+		table:	fn(f: self ref Face, tag: string): array of byte;
 		# the gap between lines the font asks for, in its units (hhea's or OS/2's)
 		linegap:	fn(f: self ref Face): int;
 

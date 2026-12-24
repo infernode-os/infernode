@@ -38,6 +38,110 @@ init()
 	out = o;
 }
 
+ofimage(d: array of byte): ref Xform
+{
+	init();
+	if(len d >= 16 && d[0] == byte 16r89 && tag(d, 1) == "PNG\r")
+		for(i := 8; i + 12 <= len d; ) {
+			n := be32(d, i);
+			if(n < 0 || n > len d - i - 12)
+				break;
+			case tag(d, i+4) {
+			"cICP" =>
+				if(n == 4 && d[i+10] == byte 0)
+					return cicp(int d[i+8], int d[i+9]);	# (it is over an ICC profile)
+			"PLTE" or "IDAT" or "IEND" =>
+				n = len d;	# it comes before these
+			}
+			if(n == len d)
+				break;
+			i += 12 + n;
+		}
+	p := profile(d);
+	if(p == nil)
+		return nil;
+	return tosrgb(p);
+}
+
+# XYZ (D65) to linear sRGB
+FROMXYZ65 := array[] of {
+	3.2409699, -1.5373832, -0.4986108,
+	-0.9692436, 1.8759675, 0.0415551,
+	0.0556301, -0.2039770, 1.0569715,
+};
+
+# the colours of ITU-T H.273's code points: those primaries that have
+# D65 for white, those transfer functions an image has
+cicp(prim, trans: int): ref Xform
+{
+	xy: array of real;
+	case prim {
+	1 =>	xy = array[] of {0.640, 0.330, 0.300, 0.600, 0.150, 0.060};	# BT.709, sRGB
+	5 =>	xy = array[] of {0.640, 0.330, 0.290, 0.600, 0.150, 0.060};	# BT.601, 625 lines
+	6 or 7 =>	xy = array[] of {0.630, 0.340, 0.310, 0.595, 0.155, 0.070};	# and 525
+	9 =>	xy = array[] of {0.708, 0.292, 0.170, 0.797, 0.131, 0.046};	# BT.2020
+	12 =>	xy = array[] of {0.680, 0.320, 0.265, 0.690, 0.150, 0.060};	# Display P3
+	* =>	return nil;
+	}
+	a := array[256] of int;
+	for(i := 0; i < 256; i++) {
+		v := real i / 255.0;
+		case trans {
+		1 or 6 or 14 or 15 =>
+			if(v < 0.081)
+				v /= 4.5;
+			else
+				v = math->pow((v + 0.099) / 1.099, 1.0/0.45);
+		4 =>	v = math->pow(v, 2.2);
+		5 =>	v = math->pow(v, 2.8);
+		8 =>	;
+		13 =>
+			if(v <= 0.04045)
+				v /= 12.92;
+			else
+				v = math->pow((v + 0.055) / 1.055, 2.4);
+		16 =>
+			# PQ: light to 10000 cd/m2, white at 203 (BT.2408)
+			e := math->pow(v, 32.0/2523.0);
+			t := e - 0.8359375;
+			if(t < 0.0)
+				t = 0.0;
+			v = math->pow(t / (18.8515625 - 18.6875 * e), 8192.0/1305.0) * 10000.0 / 203.0;
+			if(v > 1.0)
+				v = 1.0;
+		* =>	return nil;
+		}
+		a[i] = int (v * real One);
+	}
+	# each primary's XYZ for a luminance of 1, then so much of each as
+	# makes white
+	p := array[3] of array of real;
+	for(i = 0; i < 3; i++) {
+		(x, y) := (xy[2*i], xy[2*i+1]);
+		p[i] = array[] of {x/y, 1.0, (1.0 - x - y)/y};
+	}
+	w := array[] of {0.95047, 1.0, 1.08883};
+	d := det(p[0], p[1], p[2]);
+	k := array[] of {det(w, p[1], p[2]) / d, det(p[0], w, p[2]) / d, det(p[0], p[1], w) / d};
+	m := array[9] of int;
+	for(r := 0; r < 3; r++)
+		for(c := 0; c < 3; c++) {
+			v := 0.0;
+			for(j := 0; j < 3; j++)
+				v += FROMXYZ65[r*3 + j] * p[c][j] * k[c];
+			m[r*3 + c] = int (v * real One);
+		}
+	q := ref Xform(array[] of {a, a, a}, m);
+	if(same(q))
+		return nil;
+	return q;
+}
+
+det(a, b, c: array of real): real
+{
+	return a[0]*(b[1]*c[2] - b[2]*c[1]) - b[0]*(a[1]*c[2] - a[2]*c[1]) + c[0]*(a[1]*b[2] - a[2]*b[1]);
+}
+
 profile(d: array of byte): array of byte
 {
 	init();

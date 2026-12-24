@@ -5,6 +5,7 @@
  */
 
 @namespace url(http://www.w3.org/1999/xhtml);
+@namespace m url(http://www.w3.org/1998/Math/MathML);
 
 /* §15.3.1 hidden elements */
 area, base, basefont, datalist, head, link, meta, noembed,
@@ -254,3 +255,28 @@ bdo, bdo[dir] { unicode-bidi: isolate-override; }
    links are (scroll-marker-011's reference: <a href>) */
 ::scroll-marker, ::column::scroll-marker { color: #0000EE; text-decoration: underline; cursor: pointer; }
 ::scroll-marker-group { display: block; }
+
+/* MathML (MathML Core, appendix A) */
+m|* { font-size: math; display: block math; writing-mode: horizontal-tb !important; }
+m|math { direction: ltr; text-indent: 0; letter-spacing: normal; line-height: normal; word-spacing: normal; font-family: math; font-size: inherit; font-style: normal; font-weight: normal; display: inline math; math-shift: normal; math-style: compact; math-depth: 0; }
+m|math[display="block" i] { display: block math; math-style: normal; }
+m|math[display="inline" i] { display: inline math; math-style: compact; }
+m|semantics > m|*:not(:first-child), m|maction > m|*:not(:first-child) { display: none; }
+m|merror { border: 1px solid red; background-color: lightyellow; }
+m|mphantom { visibility: hidden; }
+m|mi { text-transform: math-auto; }
+m|mtable { display: inline-table; math-style: compact; }
+m|mtr { display: table-row; }
+m|mtd { display: table-cell; text-align: center; padding: 0.5ex 0.4em; }
+m|mfrac { padding-inline: 1px; }
+m|mfrac > m|* { math-depth: auto-add; math-style: compact; }
+m|mfrac > m|*:nth-child(2) { math-shift: compact; }
+m|mroot > m|*:not(:first-child) { math-depth: add(2); math-style: compact; }
+m|mroot, m|msqrt { math-shift: compact; }
+m|msub > m|*:not(:first-child), m|msup > m|*:not(:first-child), m|msubsup > m|*:not(:first-child), m|mmultiscripts > m|*:not(:first-child),
+m|munder > m|*:not(:first-child), m|mover > m|*:not(:first-child), m|munderover > m|*:not(:first-child) { math-depth: add(1); math-style: compact; }
+m|munder[accentunder="true" i] > m|*:nth-child(2), m|mover[accent="true" i] > m|*:nth-child(2),
+m|munderover[accentunder="true" i] > m|*:nth-child(2), m|munderover[accent="true" i] > m|*:nth-child(3) { font-size: inherit; }
+m|msub > m|*:nth-child(2), m|msubsup > m|*:nth-child(2), m|mmultiscripts > m|*:nth-child(even), m|mmultiscripts > m|mprescripts ~ m|*:nth-child(odd),
+m|mover[accent="true" i] > m|*:first-child, m|munderover[accent="true" i] > m|*:first-child { math-shift: compact; }
+m|mmultiscripts > m|mprescripts ~ m|*:nth-child(even) { math-shift: inherit; }

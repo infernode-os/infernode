@@ -44,6 +44,7 @@ Png: adt {
 	done: int;
 	error: string;
 	row, rowstep, colstart, colstep: int;
+	short: int;	# the file ends before its image does
 	phase: int;
 	phasecols: int;
 	phaserows: int;
@@ -183,8 +184,12 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 
 	png.error = nil;
 	rq = nil;
-	while (png.error == nil) {
+	readchunks: while (png.error == nil) {
 		if (!get_chunk_header(fd, chunk)) {
+			if (seenIDAT) {
+				png.short = 1;
+				break;
+			}
 			if (!seenIEND)
 				png.error = "duff header";
 			break;
@@ -338,13 +343,19 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 					toget := len m.buf;
 					if (toget > remaining)
 						toget = remaining;
-					if (!get_bytes(fd, chunk.crc_state, m.buf, toget)) {
-						m.reply <-= -1;
-						png.error = "eof during IDAT";
-						break;
-					}
-					m.reply <-= toget;
-					remaining -= toget;
+					got := fd.read(m.buf, toget);
+					if (got < toget) {
+						# cut short: what there is of it is shown
+						png.short = 1;
+						if (got < 0)
+							got = 0;
+						m.reply <-= got;
+						if (got == 0)
+							break readchunks;
+						remaining = got;
+					} else
+						m.reply <-= toget;
+					remaining -= got;
 				Result =>
 #					sys->print("Result(%d)\n", len m.buf);
 					m.reply <-= 0;
@@ -359,6 +370,8 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 				}
 			}
 			seenIDAT = 1;
+			if (png.short)
+				break readchunks;
 		* =>
 			# skip the blighter
 			if (!skip_bytes(fd, chunk.crc_state, chunk.size))
@@ -373,7 +386,7 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 	}
 	# can only get here if IEND was last chunk, or png.error set
 	
-	if (png.error == nil && !seenIDAT) {
+	if (png.error == nil && !seenIDAT && !png.short) {
 		png.error = "no IDAT!";
 		inflateFinished = 1;
 	}
@@ -381,9 +394,13 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 		pick m := <-rq {
 		Fill =>
 #			sys->print("Fill(%d)\n", len m.buf);
-			png.error = "eof in zlib stream";
-			m.reply <-= -1;
-			inflateFinished = 1;
+			if (png.short)
+				m.reply <-= 0;	# (it gives what it has)
+			else {
+				png.error = "eof in zlib stream";
+				m.reply <-= -1;
+				inflateFinished = 1;
+			}
 		Result =>
 #			sys->print("Result(%d)\n", len m.buf);
 			if (png.error != nil) {
@@ -401,12 +418,13 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 			inflateFinished = 1;
 			break;
 		Error =>
-			png.error = "inflate error\n";
+			if (!png.short)
+				png.error = "inflate error\n";
 			inflateFinished = 1;
 		}
 		
 	}
-	if (png.error == nil && !png.done)
+	if (png.error == nil && !png.done && !png.short)
 		png.error = "insufficient data";
 	if (png.error == nil && png.trgb != nil && raw.nchans == 3)
 		addalpha(raw, png.trgb);
@@ -419,7 +437,56 @@ read(fd: ref Iobuf): (ref Rawimage, string)
 	}
 	if (png.error == nil && png.palpha && raw.cmap != nil)
 		palalpha(raw, png.tRNS);
+	if (png.error == nil && png.short && !png.done) {
+		unread(png, raw);
+		return (raw, "truncated");
+	}
 	return (raw, png.error);
+}
+
+# of an image cut short, the pixels that did not come are transparent
+unread(png: ref Png, raw: ref Rawimage)
+{
+	(w, h) := (raw.r.max.x, raw.r.max.y);
+	if (raw.nchans != 4) {
+		a := array[w * h] of { * => byte 255 };
+		if (raw.cmap != nil) {
+			trns: array of byte;
+			if (raw.transp) {
+				trns = array[256] of { * => byte 255 };
+				trns[int raw.trindex] = byte 0;
+			}
+			palalpha(raw, trns);
+		} else {
+			y := raw.chans[0];
+			if (raw.nchans == 3)
+				raw.chans = array[] of {y, raw.chans[1], raw.chans[2], a};
+			else {
+				if (raw.transp)
+					for (i := 0; i < len y; i++)
+						if (y[i] == raw.trindex)
+							a[i] = byte 0;
+				raw.chans = array[] of {y, y, y, a};
+			}
+			raw.nchans = 4;
+			raw.chandesc = RImagefile->CRGBA;
+			raw.transp = 0;
+		}
+	}
+	a := raw.chans[3];
+	if (png.interlacemethod == 0) {
+		for (i := png.row * w; i < len a; i++)
+			a[i] = byte 0;
+		return;
+	}
+	for (p := png.phase; p <= 7; p++) {
+		(row, rowstep, col, colstep) := phase2stepping(p);
+		if (p == png.phase)
+			row = png.row;
+		for (; row < h; row += rowstep)
+			for (x := col; x < w; x += colstep)
+				a[row * w + x] = byte 0;
+	}
 }
 
 # a palette image whose tRNS has translucent entries, or more than one
@@ -926,8 +993,13 @@ get_type(fd: ref Iobuf, crc_state: ref CRCstate): string
 	for (x = 0; x < 4; x++) {
 		c: int;
 		c = int buf[x];
-		if (c == bufio->EOF || (c < 65 || c > 90 && c < 97) || c > 122)
-			return nil;
+		if ((c < 65 || c > 90 && c < 97) || c > 122) {
+			# no letter: not a chunk known, and one that says it
+			# may be left out (its first letter small) is
+			if (x == 0 || (buf[0] & byte 16r20) == byte 0)
+				return nil;
+			return "?";
+		}
 	}
 	return string buf;
 }

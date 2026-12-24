@@ -6420,7 +6420,7 @@ St.new(): ref St
 		0, 0, kw(Lnormal), 0, 0, 0, 0, 0, kw(Lnone), kw(Lnone), 0, nil, 0, 1, "\u2010", 0, 0, 1, 0, nil, nil, nil, nil, 0, nil, 100.0, 0.0, 15, nil, 0,
 		Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), 0, Ccurrent, 0, 0, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, 0, nil, 0, CBpadding, 1.0, 0, nil, 1, 0, 0, 0, "\u2026", 0, 0, nil, -1, 0.0, 0, 0, WMhtb, 0, 0, 0, 0, 0, 0, 0.0, nil, nil, 0, nil, 0, 0, nil, 0,
-		0, nil, nil, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
+		0, nil, nil, 0, 0, 0, 0, nil, 0, 0, nil, nil, 0, 0,
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
 		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil);
@@ -6464,6 +6464,7 @@ inherit(p: ref St): ref St
 	s.hls = p.hls;
 	s.mathdepth = p.mathdepth;
 	s.mathcompact = p.mathcompact;
+	s.mathcramped = p.mathcramped;
 	s.imgorient = p.imgorient;
 	s.imgrend = p.imgrend;
 	s.zoom = p.zoom;
@@ -6570,7 +6571,7 @@ isinherited(nm: string): int
 	"cursor" or "pointer-events" or "border-collapse" or "border-spacing" or
 	"caption-side" or "empty-cells" or "accent-color" or "caret-color" or "caret-shape" or "scrollbar-color" or "-webkit-text-fill-color" or "fill" or "stroke" or
 	"font-kerning" or "font-optical-sizing" or "font-feature-settings" or "font-variation-settings" or "font-language-override" or "font-palette" or "image-orientation" or "image-rendering" or "block-ellipsis" or
-	"font-size-adjust" or "math-depth" or "math-style" =>
+	"font-size-adjust" or "math-depth" or "math-style" or "math-shift" =>
 		return 1;
 	}
 	return 0;
@@ -7252,7 +7253,7 @@ othernums(a, b: ref St): int
 		a.fsadjkind != b.fsadjkind || a.fsadj != b.fsadj || a.framesizing != b.framesizing || a.smgroup != b.smgroup || a.wmode != b.wmode ||
 		a.torient != b.torient || a.xposed != b.xposed || a.colfill != b.colfill || a.stgroup != b.stgroup || a.fitmode != b.fitmode ||
 		a.fitmethod != b.fitmethod || a.fitlimit != b.fitlimit || a.noopsz != b.noopsz || a.brkavoid != b.brkavoid || a.brkcol != b.brkcol ||
-		a.tgalign != b.tgalign || a.toplayer != b.toplayer || a.mathdepth != b.mathdepth || a.mathcompact != b.mathcompact || a.blend != b.blend ||
+		a.tgalign != b.tgalign || a.toplayer != b.toplayer || a.mathdepth != b.mathdepth || a.mathcompact != b.mathcompact || a.mathcramped != b.mathcramped || a.blend != b.blend ||
 		a.fontpalette != b.fontpalette || a.snaptype != b.snaptype || a.snapalign != b.snapalign || a.cvis != b.cvis || a.colsnap != b.colsnap ||
 		a.authored != b.authored || a.tform != b.tform || a.tbox != b.tbox || a.toz != b.toz || a.persp != b.persp ||
 		a.shapethresh != b.shapethresh || a.orphans != b.orphans || a.widows != b.widows || a.colwrap != b.colwrap || a.fixedin != b.fixedin ||
@@ -8385,6 +8386,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 				return nil;	# (its script's animations are its own)
 			"font-size" or "letter-spacing" or "font-family" or "font-weight" or "font-style" or "font-variant" or "font-stretch" or "text-decoration" or "text-overflow" or "visibility" or "display" or	# (svgfontattrs)
 			"writing-mode" or "direction" or "unicode-bidi" or
+			"mathcolor" or "mathbackground" or "mathsize" or "dir" or "mathvariant" or "displaystyle" or "scriptlevel" or	# (mathhints)
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
 			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
@@ -9344,8 +9346,14 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		if(mds[i].decl.name == "line-height")
 			applydecl(st, mds[i].decl, parent, ctx);
 	ctx.lh = lineheightpx(st);
+	anyall := 0;
+	for(i = 0; i < len mds; i++)
+		if(mds[i].decl.name == "all")
+			anyall = 1;
 	for(i = 0; i < len mds; i++) {
 		nm := mds[i].decl.name;
+		if((nm == "writing-mode" || nm == "direction") && !anyall)
+			continue;	# (settled above: one that loses must not turn the logical properties before the one that wins)
 		if(nm == "font")	# its line-height's em is this element's font size
 			applyonly(st, mds[i].decl, parent, ctx, "line-height");
 		else if(nm == "line-height") {	# in cascade order with font's, its lh the parent's
@@ -10059,6 +10067,12 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 	# (a shadow's currentcolor stays the keyword, inherited as one, and is
 	# the box's colour when painted: box-shadow-currentcolor)
 	# blockification (CSS Display 3 §2.7)
+	if(st.display >= Dmath && !(d != nil && n > 0 && d.nodes[n].kind == Dom->Element && d.nodes[n].ns == Dom->MathML)) {
+		if(st.display == Dmath)
+			st.display = Dblock;
+		else
+			st.display = Dinline;
+	}
 	blockify := 0;
 	if(st.position == Pabsolute || st.position == Pfixed) {
 		st.float = Fnone;
@@ -10070,6 +10084,10 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		case boxparent.display {
 		Dflex or Dinlineflex or Dgrid or Dinlinegrid or Dgridlanes or Dinlinegridlanes =>
 			blockify = 1;
+		Dmath or Dinlinemath =>
+			# (a token's elements too, as Chromium has it: first-line-first-letter-pseudo-elements-004)
+			if(d != nil && n > 0 && (d.nodes[n].ns == Dom->MathML || mathtoken(d, parentel(d, n))))
+				blockify = 1;
 		}
 	if(d != nil && isroot(d, n))
 		blockify = 1;
@@ -10098,6 +10116,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.display = Dgridlanes;
 		Dinlinetable =>
 			st.display = Dtable;
+		Dinlinemath =>
+			st.display = Dmath;
 		}
 	}
 	if(st.cvis != 0 && (st.display == Dtable || st.display == Dinlinetable))
@@ -11386,7 +11406,10 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 			return (1, n*fontic(ctx.fam, ctx.weight, ctx.italic, ctx.fs));	# (ic-unit-013 to -015)
 		return (1, n*ctx.fs);
 	"lh" => return (1, n*ctx.lh);
-	"rlh" => return (1, n*ctx.rootfs*1.2);
+	"rlh" =>
+		if(ctx.root != nil)
+			return (1, n*lineheightpx(ctx.root));
+		return (1, n*ctx.rootfs*1.2);
 	"vi" or "svi" or "lvi" or "dvi" or "vb" or "svb" or "lvb" or "dvb" =>
 		# the inline axis or the block axis, vertical or not
 		if((u[len u - 1] == 'i') == ((ctx.pct & 2) == 0))
@@ -17841,6 +17864,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"compact" => st.mathcompact = 1;
 		* => return 0;
 		}
+	"math-shift" =>
+		case id {
+		"normal" => st.mathcramped = 0;
+		"compact" => st.mathcramped = 1;
+		* => return 0;
+		}
 	"math-depth" =>
 		pd := 0;
 		if(parent != nil)
@@ -19148,10 +19177,10 @@ display(x: array of ref Tok): int
 		if(li)
 			return -1;
 		if(outer == "block")
-			return Dblock;
+			return Dmath;
 		if(outer == "run-in")
 			return -1;
-		return Dinline;
+		return Dinlinemath;
 	}
 	if(li && outer == "inline" && (inner == "" || inner == "flow" || inner == "flow-root")) {
 		sawinlineli = 1;
@@ -20182,6 +20211,7 @@ copyprop(d, s: ref St, nm: string)
 	"font-optical-sizing" => d.noopsz = s.noopsz;
 	"math-depth" => d.mathdepth = s.mathdepth;
 	"math-style" => d.mathcompact = s.mathcompact;
+	"math-shift" => d.mathcramped = s.mathcramped;
 	"font-feature-settings" => d.ffs = s.ffs;
 	"font-language-override" => d.langover = s.langover;
 	"font-palette" => d.fontpalette = s.fontpalette;
@@ -20513,6 +20543,73 @@ frametracks(v: string): string
 	return s;
 }
 
+# whether MathML element n is a token, which holds text
+mathtoken(d: ref Doc, n: int): int
+{
+	if(n <= 0 || d.nodes[n].ns != Dom->MathML)
+		return 0;
+	case d.nodes[n].name {
+	"mi" or "mn" or "mo" or "mtext" or "ms" or "annotation" or "annotation-xml" =>
+		return 1;
+	}
+	return 0;
+}
+
+# the attributes of a MathML element that are its style (MathML Core 2.1.3)
+mathhints(d: ref Doc, n: int): string
+{
+	s := "";
+	for(l := d.nodes[n].attrs; l != nil; l = tl l) {
+		(k, v) := hd l;
+		if(index(v, ";", 0) >= 0)
+			continue;
+		case k {
+		"mathcolor" =>	s += "color:" + v + ";";
+		"mathbackground" =>	s += "background-color:" + v + ";";
+		"mathsize" =>
+			# (a length or percentage: the names MathML 3 had, and CSS's, are none)
+			(nil, ms) := sys->tokenize(v, " \t\n\r\f");
+			if(ms != nil && tl ms == nil && (hd ms)[0] < 'A' && !alldigits(hd ms))
+				s += "font-size:" + hd ms + ";";
+		"dir" =>
+			case lower(v) {
+			"ltr" or "rtl" =>	s += "direction:" + v + ";";
+			}
+		"mathvariant" =>
+			if(d.nodes[n].name == "mi" && lower(v) == "normal")
+				s += "text-transform:none;";
+		"displaystyle" =>
+			case lower(v) {
+			"true" =>	s += "math-style:normal;";
+			"false" =>	s += "math-style:compact;";
+			}
+		"scriptlevel" =>
+			(nil, w) := sys->tokenize(v, " \t\n\r\f");
+			if(w == nil || tl w != nil)
+				continue;
+			v = hd w;
+			i := 0;
+			if(v[0] == '+' || v[0] == '-')
+				i = 1;
+			if(!alldigits(v[i:]))
+				continue;
+			if(i)
+				s += "math-depth:add(" + v + ");";
+			else
+				s += "math-depth:" + v + ";";
+		}
+	}
+	return s;
+}
+
+alldigits(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return len s > 0;
+}
+
 hints(d: ref Doc, n: int): list of ref Decl
 {
 	nd := d.nodes[n];
@@ -20526,6 +20623,8 @@ hints(d: ref Doc, n: int): list of ref Decl
 	}
 	if(nd.ns == Dom->SVG)
 		return declsof(svghints(d, n));
+	if(nd.ns == Dom->MathML)
+		return declsof(mathhints(d, n));
 	if(nd.ns != Dom->HTML)
 		return nil;
 	# a cell's hints come from its table's attributes (cellpadding,

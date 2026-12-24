@@ -10,6 +10,7 @@ icc := load Icc Icc->PATH;
 
 Xform: adt { ... };
 
+ofimage: fn(file: array of byte): ref Xform;
 profile: fn(file: array of byte): array of byte;
 tosrgb:  fn(profile: array of byte): ref Xform;
 apply:   fn(x: ref Xform, raw: ref RImagefile->Rawimage);
@@ -18,6 +19,14 @@ apply:   fn(x: ref Xform, raw: ref RImagefile->Rawimage);
 A photograph is often in a wider colour space than sRGB, and says so in
 an ICC profile inside its file; its numbers shown as sRGB's are dull or
 wrong.
+.PP
+.B Ofimage
+returns the way from the colours of an image file to sRGB's, or nil if
+there is nothing to do: by a PNG's
+.B cICP
+chunk, which names a colour space by the code points of ITU-T H.273
+(BT.709's, BT.601's, BT.2020's and Display P3's primaries, with their
+transfer functions, sRGB's, linear or PQ's), or by its profile.
 .PP
 .B Profile
 returns the profile in the bytes of a PNG, JPEG or WebP file, or nil if
@@ -39,7 +48,7 @@ decoded to
 .BR raw :
 .IP
 .EX
-if((x := icc->tosrgb(icc->profile(data))) != nil)
+if((x := icc->ofimage(data)) != nil)
 	icc->apply(x, raw);
 .EE
 .SH SOURCE

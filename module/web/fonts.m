@@ -44,6 +44,9 @@ Fonts: module
 		drawat:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, dx: real, s: string, src: ref Draw->Image, rtl: int): real;	# as draw, from dx (a fraction) past p: each glyph is placed by its own position from there, rounded once
 	};
 
+	outlines:	fn(): OutlineFont;	# the module its faces are of, for their methods
+	# the outlines that have a glyph for c, f's or its fallbacks', and it; -1 where none has
+	glyph:	fn(f: ref Typeface, c: int): (ref OutlineFont->Face, int);
 	# where f's underline goes by its own word: its top below the
 	# baseline and its thickness, in px, 0.0 where it does not say
 	underline:	fn(f: ref Typeface): (real, real);

@@ -183,6 +183,7 @@ init(d: ref Display): string
 	style->setvch(fontvch);
 	if((err = layout->init(d)) != nil)
 		return err;
+	layout->setmetrics(fontmetrics, fontnormal, fontic);
 	if(imageremap != nil)
 		imageremap->init(d);
 	if(imgload != nil)
@@ -359,7 +360,7 @@ document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 document1(data: array of byte, ctype, url: string, width, height: int, lang: string): ref Pg
 {
 	charset := param(ctype, "charset");
-	scripting := setting("scripts") == "on";
+	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
 		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil);
@@ -1440,6 +1441,12 @@ framegives(p, fp: ref Pg, n: int)
 	}
 	if(fp.computed != nil && n < len fp.computed.st && (st := fp.computed.st[n]) != nil)
 		p.env.dark = st.dark;
+}
+
+# whether a frame element's sandbox lets no script run
+noscripts(d: ref Dom->Doc, n: int): int
+{
+	return d.hasattr(n, "sandbox") && index(" " + lower(d.attr(n, "sandbox")) + " ", " allow-scripts ") < 0;
 }
 
 # whether what frame n of p shows is another origin's than p
@@ -5624,7 +5631,9 @@ canvasstyle(p: ref Pg, n: int, decls: string): ref Style->St
 		base = style->paper(nosheets, p.env, nil, "", 0, "font: 10px sans-serif").st;
 		base.color = 16rFF;
 	}
-	return style->paper(nosheets, p.env, base, "", 0, decls).st;
+	st := style->paper(nosheets, p.env, base, "", 0, decls).st;
+	(st.wmode, st.torient) = (Style->WMhtb, 0);	# (a canvas's text runs across whatever its element's does: 2d.text.writingmode)
+	return st;
 }
 
 canvastext(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string)
@@ -6659,7 +6668,7 @@ decodeimage1(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 # Display P3's), as sRGB
 tosrgb(data: array of byte, raw: ref RImagefile->Rawimage)
 {
-	if(icc != nil && (p := icc->profile(data)) != nil && (x := icc->tosrgb(p)) != nil)
+	if(icc != nil && (x := icc->ofimage(data)) != nil)
 		icc->apply(x, raw);
 }
 
@@ -6721,8 +6730,8 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 	# a decoder that faults on one image costs that image, not the page
 	{
 		(raw, err) := rd->read(bufio->aopen(data));
-		if(raw == nil || err != nil)
-			return nil;
+		if(raw == nil || err != nil && err != "truncated")
+			return nil;	# (one cut short shows what there is of it)
 		tosrgb(data, raw);
 		(img, nil) := imageremap->remap(raw, display, 0);
 		return img;

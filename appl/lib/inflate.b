@@ -731,8 +731,12 @@ need(s: ref State, n: int)
 			s.ein = <- s.rc;
 			if (s.ein < 0)
 				exit;
-			if (s.ein == 0)
+			if (s.ein == 0) {
+				# what came of it before it was cut short, first
+				if(s.out > 0)
+					flushout(s);
 				fatal(s, "premature end of stream");
+			}
 			s.in = 0;
 		}
 		s.reg = ((int s.ibuf[s.in++]) << s.nbits) | s.reg;

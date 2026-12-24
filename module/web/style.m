@@ -69,7 +69,8 @@ Style: module
 	Dflex, Dinlineflex, Dgrid, Dinlinegrid, Dtable, Dinlinetable,
 	Dtablerowgroup, Dtableheadergroup, Dtablefootergroup, Dtablerow,
 	Dtablecell, Dtablecolumngroup, Dtablecolumn, Dtablecaption,
-	Dgridlanes, Dinlinegridlanes: con iota;
+	Dgridlanes, Dinlinegridlanes,
+	Dmath, Dinlinemath: con iota;	# (on MathML elements alone: any other's is block or inline)
 
 	Pstatic, Prelative, Pabsolute, Pfixed, Psticky: con iota;	# position
 	Fnone, Fleft, Fright: con iota;			# float
@@ -455,6 +456,7 @@ Style: module
 		selst:	cyclic ref St;	# its ::selection's, or the nearest ancestor's, nil for none (Pseudo 4 §3.6)
 		mathdepth:	int;	# math-depth (MathML Core §4), by which font-size: math scales
 		mathcompact:	int;	# math-style: compact
+		mathcramped:	int;	# math-shift: compact
 		blend:	int;	# mix-blend-mode (BMnormal ...)
 		fontpalette:	string;	# font-palette (inherited): nil for normal, "light", "dark" or an @font-palette-values rule's name
 		snaptype:	int;	# scroll-snap-type: SNx, SNy, SNblock, SNinline or SNboth, | SNmandatory; 0 none

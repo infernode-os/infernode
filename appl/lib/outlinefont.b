@@ -1288,6 +1288,79 @@ itemdelta(d: array of byte, p, outer, inner: int, coords: array of real): real
 	return r;
 }
 
+# how far a glyph's outline goes up and down, in font units: (found, top, bottom)
+Face.yink(f: self ref Face, gid: int): (int, int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil || (g := getoutline(fd, gid)) == nil || g.path == nil)
+		return (0, 0, 0);
+	lo := 1e30;
+	hi := -1e30;
+	(y, sy) := (0.0, 0.0);
+	for(l := revsegs(g.path); l != nil; l = tl l) {
+		pick s := hd l {
+		Move =>
+			y = sy = s.y;
+			continue;
+		Curve =>
+			for(i := 1; i < 16; i++) {
+				t := real i / 16.0;
+				u := 1.0 - t;
+				v := u*u*u*y + 3.0*u*u*t*s.y1 + 3.0*u*t*t*s.y2 + t*t*t*s.y3;
+				if(v < lo)
+					lo = v;
+				if(v > hi)
+					hi = v;
+			}
+		}
+		if(y < lo)
+			lo = y;
+		if(y > hi)
+			hi = y;
+		pick s := hd l {
+		Line =>	y = s.y;
+		Curve =>	y = s.y3;
+		Close =>	y = sy;
+		}
+		if(y < lo)
+			lo = y;
+		if(y > hi)
+			hi = y;
+	}
+	if(hi < lo)
+		return (0, 0, 0);
+	return (1, int hi, int lo);
+}
+
+# a table of the font's file, by its tag
+Face.table(f: self ref Face, tag: string): array of byte
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return nil;
+	d := fd.ttfdata;
+	if(d != nil)
+		;
+	else if(fd.gsub != nil)
+		d = fd.gsub.data;
+	else if(fd.gpos != nil)
+		d = fd.gpos.data;
+	if(len d < 12)
+		return nil;
+	n := getu16be(d, 4);
+	for(i := 0; i < n && 12 + i*16 + 16 <= len d; i++) {
+		e := 12 + i*16;
+		if(string d[e:e+4] == tag) {
+			o := getu32be(d, e + 8);
+			sz := getu32be(d, e + 12);
+			if(o < 0 || sz < 0 || o > len d || sz > len d - o)
+				return nil;
+			return d[o:o+sz];
+		}
+	}
+	return nil;
+}
+
 # what a glyph has in a band, for an underline to skip (Text Decoration
 # 4 §5.1): the outline's edges, curves as a few lines each, cut to it
 Face.ink(f: self ref Face, gid: int, y0, y1: real): (int, real, real)
@@ -2700,6 +2773,17 @@ interpcharstring(csdata: array of byte, gsubrs, lsubrs: ref CffIndex,
 			b1 := int data[pos]; pos++;
 			if(sp < T2MAXSTACK)
 				stack[sp++] = real (-(b0 - 251) * 256 - b1 - 108);
+			continue;
+		}
+		if(b0 == 28){
+			# a 16-bit integer: any past 1131 either way
+			if(pos + 2 > len data) break;
+			v := (int data[pos] << 8) | int data[pos+1];
+			pos += 2;
+			if(v >= 16r8000)
+				v -= 16r10000;
+			if(sp < T2MAXSTACK)
+				stack[sp++] = real v;
 			continue;
 		}
 		if(b0 == 255){

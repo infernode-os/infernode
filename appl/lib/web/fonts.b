@@ -152,7 +152,7 @@ family(nm: string): int
 {
 	case nm {
 	"serif" or "ui-serif" or "times" or "times new roman" or "liberation serif" or "tinos" or
-	"nimbus roman" or "nimbus roman no9 l" or "tex gyre termes" =>
+	"nimbus roman" or "nimbus roman no9 l" or "tex gyre termes" or "math" =>
 		return Times;
 	"georgia" or "garamond" or
 	"cambria" or "palatino" or "palatino linotype" or "book antiqua" or "baskerville" or
@@ -171,7 +171,7 @@ family(nm: string): int
 	"tex gyre heros" or "lato" or "source sans pro" or "pt sans" or "ibm plex sans" =>
 		return Helv;	# (the system faces are within a few per cent of Arial)
 	"verdana" or "tahoma" or "dejavu sans" or "bitstream vera sans" or "montserrat" or
-	"cursive" or "fantasy" or "math" or "emoji" =>
+	"cursive" or "fantasy" or "emoji" =>
 		return Sans;
 	# Lucida Grande and Geneva are the Mac's alone: elsewhere a browser
 	# takes the next family (arXiv's "Lucida Grande", helvetica, arial),
@@ -500,6 +500,11 @@ lookup(o: ref OutlineFont->Face, c: int): int
 
 # The face and glyph that draw c: this family's faces whose range
 # covers it, the next family's, else (nil, -1) for the bitmap fallback.
+outlines(): OutlineFont
+{
+	return ofont;
+}
+
 glyph(f: ref Typeface, c: int): (ref OutlineFont->Face, int)
 {
 	rc := c;	# what a face's unicode-range is asked about: a no-break space as itself (font-face-unicode-range-nbsp)

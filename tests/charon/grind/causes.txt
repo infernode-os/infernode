@@ -383,7 +383,6 @@ css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg	bug: no scrollbars d
 css/cssom/HTMLLinkElement-disabled-alternate.html	bug: an alternate style sheet switched on by its link's disabled
 css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html	bug: scrollIntoView through a slot that scrolls
 css/cssom-view/scrollTo-zoom.html	bug: scrollTo under zoom
-html/canvas/element/text/2d.text.writingmode.html	bug: a canvas's own writing-mode turns its text
 svg/animations/animate-rewind-freeze-indefinite.svg	feature: SMIL's clock set by script (setCurrentTime)
 svg/embedded/image-fractional-width-vertical-fidelity.svg	subpixel: a picture's edge at a fraction of a pixel
 svg/linking/reftests/url-reference-local-textpath.svg	decision: Ahem as a font the system has
@@ -394,3 +393,16 @@ svg/text/reftests/lang-attribute.svg	decision: fonts for Chinese and Japanese, w
 svg/text/reftests/xml-lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
 html/canvas/offscreen/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
 html/canvas/element/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
+webvtt/	feature: Charon plays no video, so no captions over one
+png/apng/	feature: an animated picture shows its first frame
+scroll-animations/	feature: scroll-driven animations made or changed by script, and their pages' own scrolling
+selection/shadow-dom/	feature: a selection across a shadow tree's boundary
+selection/selection-range-painting-after-splitText.html	bug: a selection whose text is split under it
+web-animations/animation-model/	bug: what a running animation makes of stacking and containing blocks before it starts and after it ends
+css/css-scroll-anchoring/nested-overflow-subtree-layout	bug: scroll anchoring in a scroller within one
+css/css-scroll-anchoring/vertical-rl-viewport-size-change	feature: a vertical-rl page scrolled leftward
+dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html	feature: a frame's document reached from script
+html/interaction/focus/anchor-element-focus-ring.html	harness: keys typed by the test (test_driver.send_keys)
+infrastructure/reftest/	harness: a second host, and https
+mathml/presentation-markup/scripts/munderover-align-accent-	subpixel: a script centred at half a pixel
+mathml/relations/text-and-math/non-mathml-children-in-annotation.tentative.html	subpixel: text at a fraction of a pixel

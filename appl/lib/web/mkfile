@@ -19,6 +19,7 @@ TARG=\
 	print.dis\
 	originfs.dis\
 	canvas.dis\
+	mathml.dis\
 
 MODULES=
 
@@ -45,6 +46,7 @@ SYSMODULES=\
 	web/print.m\
 	web/originfs.m\
 	web/canvas.m\
+	web/mathml.m\
 	styx.m\
 	styxservers.m\
 	js.m\

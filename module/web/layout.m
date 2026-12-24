@@ -20,6 +20,7 @@ Layout: module
 	PATH:	con "/dis/lib/web/layout.dis";
 
 	init:	fn(d: ref Draw->Display): string;
+	setmetrics:	fn(m: ref fn(family: list of string, weight, italic: int, size: real): (real, real), normal, ic: ref fn(family: list of string, weight, italic: int, size: real): real);	# style(2)'s, for the lengths in attributes
 	fontmod:	fn(): Fonts;	# the Fonts instance layout measures with, for @font-face
 	# What each <object>'s data turned out to be, told to build before
 	# it runs: (node, Oimage or Odoc, url).  An <object> not listed shows
@@ -184,6 +185,23 @@ Layout: module
 		inpar:	cyclic ref Box;	# an absolutely positioned box's parent as built: parent is its containing block once laid out
 		pctb:	int;	# a shell's: what the percentages of its padding and margins are of, when last known
 		alien:	int;	# a frame that shows a page of another origin
+		math:	ref Mbox;	# a MathML element's, laid out by its own rules (kind Kflex)
+	};
+
+	# what a formula's box is besides its children
+	Mbox: adt {
+		asc:	int;	# its baseline, from its border box's top
+		ital:	real;	# an operator's italic correction
+		props, up:	int;	# an operator's: Mathml->Stretchy ..., and whether it stretches up and down
+		lspace, rspace:	real;
+		want:	int;	# it is to be as tall as wasc and wdesc (1), or as wide as wasc (2)
+		wasc, wdesc:	real;
+		inka, inkd:	real;	# how far what is seen of it goes above and below its baseline
+		rule:	array of real;	# a fraction's bar or a radical's: left, top, width, height, in its border box
+		g:	list of (int, real, real);	# an operator's or radical sign's glyphs, from gx, gy; an operator's in place of its text
+		face:	ref OutlineFont->Face;
+		size, gx, gy:	real;
+		flip:	int;	# turned round, left to right
 	};
 
 	# one border of a table's collapsed model: what won at a grid

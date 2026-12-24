@@ -19,6 +19,11 @@ Icc: module
 	};
 	One:	con 1 << 14;
 
+	# the way from an image file's colours to sRGB's: a PNG's cICP chunk
+	# (PNG 3rd edition, 11.3.2.6), or its ICC profile; nil if there is
+	# nothing to do
+	ofimage:	fn(file: array of byte): ref Xform;
+
 	# the profile in a PNG, JPEG or WebP file; nil if it has none
 	profile:	fn(file: array of byte): array of byte;
 

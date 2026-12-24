@@ -700,7 +700,7 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 				case a.name {
 				"namespace" =>
 					# only before every rule but @charset and @import
-					if(top && onlyimports(r))
+					if(top && onlyimports(r) && a.block == nil)
 						atnamespace(a.prelude);
 					late = 1;
 				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
@@ -1938,7 +1938,7 @@ onlyimports(r: list of ref Rule): int
 		Import =>
 			;
 		Other =>
-			if(x.name != "namespace")
+			if(x.name != "namespace" && x.name != "charset")
 				return 0;
 		* =>
 			return 0;

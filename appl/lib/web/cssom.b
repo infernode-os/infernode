@@ -195,7 +195,7 @@ displays := array[] of {
 	"flex", "inline-flex", "grid", "inline-grid", "table", "inline-table",
 	"table-row-group", "table-header-group", "table-footer-group", "table-row",
 	"table-cell", "table-column-group", "table-column", "table-caption",
-	"grid-lanes", "inline-grid-lanes",
+	"grid-lanes", "inline-grid-lanes", "block math", "math",
 };
 positions := array[] of {"static", "relative", "absolute", "fixed", "sticky"};
 floats := array[] of {"none", "left", "right"};
@@ -1626,6 +1626,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return sys->sprint("rgb(%d, %d, %d)", hex(c[1:3]), hex(c[3:5]), hex(c[5:7]));
 		return c;
 	"math-depth" =>	return string st.mathdepth;
+	"math-shift" =>
+		if(st.mathcramped)
+			return "compact";
+		return "normal";
 	"math-style" =>
 		if(st.mathcompact)
 			return "compact";
@@ -1833,7 +1837,7 @@ longhands := array[] of {
 	"isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
 	"line-height", "list-style-image", "list-style-position", "list-style-type", "margin-block-end", "margin-block-start",
 	"margin-bottom", "margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top", "mask-clip", "mask-composite",
-	"mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-style", "max-block-size",
+	"mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "math-depth", "math-shift", "math-style", "max-block-size",
 	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
 	"mix-blend-mode", "object-fit", "object-position", "object-view-box", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",

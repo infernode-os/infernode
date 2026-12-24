@@ -623,6 +623,7 @@ dis/lib/web/fonts.dis
 dis/lib/web/html.dis
 dis/lib/web/hyphen.dis
 dis/lib/web/layout.dis
+dis/lib/web/mathml.dis
 dis/lib/web/originfs.dis
 dis/lib/web/page.dis
 dis/lib/web/print.dis
@@ -1283,6 +1284,7 @@ dis/tests/web_css_test.dis
 dis/tests/web_fonts_test.dis
 dis/tests/web_html_test.dis
 dis/tests/web_hyphen_test.dis
+dis/tests/web_mathml_test.dis
 dis/tests/web_page_test.dis
 dis/tests/web_status_test.dis
 dis/tests/web_style_test.dis

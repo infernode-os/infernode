@@ -378,6 +378,7 @@ TARG=\
 	web_fonts_test.dis\
 	web_wordbreak_test.dis\
 	web_hyphen_test.dis\
+	web_mathml_test.dis\
 	bidi_test.dis\
 	brotli_test.dis\
 	readwebp_test.dis\
@@ -702,6 +703,7 @@ SYSMODULES=\
 	mickey.m\
 	legacy.m\
 	icc.m\
+	web/mathml.m\
 
 DISBIN=$ROOT/dis/tests
 

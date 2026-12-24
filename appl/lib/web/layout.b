@@ -28,6 +28,8 @@ include "web/shape.m";
 	shape: Shape;
 	Outline: import shape;
 include "outlinefont.m";
+	outlinefont: OutlineFont;
+	Face: import outlinefont;
 include "web/fonts.m";
 include "bidi.m";
 include "bufio.m";
@@ -44,6 +46,9 @@ include "imagefile.m";
 	Typeface: import fonts;
 include "svgfilter.m";
 include "web/layout.m";
+include "web/mathml.m";
+	mathml: Mathml;	# (loaded with the first formula)
+	Font, Glyphs, Part, Whole: import mathml;
 
 display: ref Display;
 
@@ -144,9 +149,15 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		snaps = 1;
 	if(st != nil && (st.anch != 0 || st.ancname != nil))
 		anchseen = 1;
+	mb: ref Mbox;
+	if(st != nil && st.display >= Style->Dmath && kind == Kflex && node != 0) {
+		loadmathml();
+		if(mathml != nil)
+			mb = ref Mbox(0, 0.0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, nil, nil, nil, 0.0, 0.0, 0.0, 0);
+	}
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1, 0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1, 0, mb);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -1297,6 +1308,11 @@ boxkind(st: ref St): (int, int)
 	Style->Dinlineflex =>
 		kind = Kflex;
 		inl = 1;
+	Style->Dmath =>
+		kind = Kflex;
+	Style->Dinlinemath =>
+		kind = Kflex;
+		inl = 1;
 	Style->Dgrid =>
 		kind = Kgrid;
 	Style->Dinlinegrid =>
@@ -1553,6 +1569,7 @@ inlinize(k: ref Box)
 	case k.st.display {
 	Style->Dtable =>	k.st.display = Style->Dinlinetable;
 	Style->Dflex =>	k.st.display = Style->Dinlineflex;
+	Style->Dmath =>	k.st.display = Style->Dinlinemath;
 	Style->Dgrid =>	k.st.display = Style->Dinlinegrid;
 	Style->Dblock or Style->Dlistitem or Style->Dflowroot =>	k.st.display = Style->Dinlineblock;
 	}
@@ -2473,6 +2490,8 @@ orthshell(k: ref Box, pwm: int): ref Box
 		is.display = Style->Dblock;
 	else if(is.display == Style->Dinlineflex)
 		is.display = Style->Dflex;
+	else if(is.display == Style->Dinlinemath)
+		is.display = Style->Dmath;
 	else if(is.display == Style->Dinlinegrid)
 		is.display = Style->Dgrid;
 	else if(is.display == Style->Dinlinegridlanes)
@@ -2944,6 +2963,8 @@ element1a(b: ref B, n: int): list of ref Box
 	}
 	if(islistitem(st) && kind == Kblock)
 		kids = placemarker(kids);
+	if(box.kind == Kcell && b.d.nodes[n].ns == Dom->MathML)
+		kids = mathcell(box, kids);
 	box.kids = fixkids(box, kids);
 	if((kind == Kblock || kind == Kcell) && (fs := b.c.firstletter[n]) != nil)
 		firstletter(box, fs, b.c.firstline[n]);
@@ -4001,6 +4022,8 @@ children(b: ref B, n: int, st: ref St): list of ref Box
 				continue;	# a list box shows its options alone (select-4-option-optgroup-display-none)
 			t := newbox(Ktext, 1, c, st);
 			t.text = cn.text;
+			if(b.d.nodes[n].ns == Dom->MathML)
+				mathtokentext(b.d, n, t);
 			r = t :: r;
 		Dom->Element =>
 			for(l := element(b, c); l != nil; l = tl l)
@@ -4217,6 +4240,23 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 		}
 	}
 	return rev(r);
+}
+
+# what a mtd holds is a row (MathML Core 3.5.3)
+mathcell(box: ref Box, kids: list of ref Box): list of ref Box
+{
+	for(l := kids; l != nil; l = tl l) {
+		k := hd l;
+		if(k.math == nil && k.kind != Ktable || isoof(k))
+			continue;
+		a := anonblock(box, nil);
+		a.st.display = Style->Dmath;
+		a.kind = Kflex;
+		a.math = ref Mbox(0, 0.0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, nil, nil, nil, 0.0, 0.0, 0.0, 0);
+		a.kids = fixkids(a, kids);
+		return a :: nil;
+	}
+	return kids;
 }
 
 # Children of a block container are all block-level or all inline-level:
@@ -5207,7 +5247,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 	nd := b.d.nodes[n];
 	inl := 1;
 	case st.display {
-	Style->Dblock or Style->Dlistitem or Style->Dflowroot or Style->Dflex or Style->Dgrid or Style->Dgridlanes or Style->Dtable =>
+	Style->Dblock or Style->Dlistitem or Style->Dflowroot or Style->Dflex or Style->Dgrid or Style->Dgridlanes or Style->Dtable or Style->Dmath =>
 		inl = 0;
 	}
 	if((v := st.content) != nil && v[0].kind == Css->Kurl && (len v == 1 || v[1].kind == Css->Kdelim && v[1].s == "/")) {
@@ -9063,7 +9103,7 @@ layblock0(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 {
 	if(b != fsbusy && b.kind == Kblock && istag(b, Dom->Tfieldset) && (li := legendof(b)) >= 0)
 		return layfieldset(l, b, li, cbw, cbh, fc, ox, oy);
-	if(fc != nil || pcthbox != nil || b.subcw != nil || b.subrh != nil)
+	if(fc != nil || pcthbox != nil || b.subcw != nil || b.subrh != nil || b.math != nil)
 		return layblock1(l, b, cbw, cbh, fc, ox, oy);
 	tf := topfrac;
 	(flags, imph) := memokey(b);
@@ -9228,7 +9268,10 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		endfrac = tf + b.hf;
 		return (mtop(b, cbw), mbot(b, cbw), 0);
 	Kflex =>
-		layflex(l, b, cbw, cbh);
+		if(b.math != nil)
+			laymath(l, b, cbw, cbh);
+		else
+			layflex(l, b, cbw, cbh);
 		positioned(l, b);
 		endfrac = tf;	# (its items laid out since set it)
 		return (mtop(b, cbw), mbot(b, cbw), 0);
@@ -18037,7 +18080,10 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			cs := 1;
 			rs := 1;
 			if(cell.node != 0 && d != nil) {
-				cs = spanattr(d.attr(cell.node, "colspan"), 1000);
+				cname := "colspan";
+				if(d.nodes[cell.node].ns == Dom->MathML)
+					cname = "columnspan";
+				cs = spanattr(d.attr(cell.node, cname), 1000);
 				rs = spanattr(d.attr(cell.node, "rowspan"), 65534);
 				if(d.attr(cell.node, "rowspan") == "0")
 					rs = len t.rows - r;	# (to its group's end, below)
@@ -18071,6 +18117,17 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			if(c > t.ncols)
 				t.ncols = c;
 		}
+	}
+	# columns at the end that cells only span into are none: they are one
+	# with the last a cell begins in (munderover-align-accent-false)
+	nc0 := 0;
+	for(tl0 := t.cells; tl0 != nil; tl0 = tl tl0)
+		nc0 = max(nc0, (hd tl0).c + 1);
+	if(nc0 < t.ncols && cols == nil) {
+		t.ncols = nc0;
+		for(tl0 = t.cells; tl0 != nil; tl0 = tl tl0)
+			if((hd tl0).c + (hd tl0).cs > nc0)
+				(hd tl0).cs = nc0 - (hd tl0).c;
 	}
 	# column widths from <col> and <colgroup>; a column element with
 	# a definite width is a column even with no cells in it, one
@@ -23934,6 +23991,16 @@ intrinsic1(b: ref Box): (int, int)
 				mx = nw;
 		}
 		return (mn, mx);
+	}
+	if(b.math != nil) {
+		# as wide as it comes to, laid out
+		(ow, oh, omf) := (b.w, b.h, mathfit);
+		mathfit = b;
+		laymath(ref L(layvw, layvh, b, nil), b, 0, -1);
+		mathfit = omf;
+		w := b.w + mgs(b);
+		(b.w, b.h) = (ow, oh);
+		return (w, w);
 	}
 	if(b.kind == Ktable) {
 		(tmn, tmx) := tableintrinsic(b);
@@ -32794,6 +32861,8 @@ flowbases(b: ref Box, y: int, ys: list of int): list of int
 
 firstbaseline(b: ref Box): (int, int)
 {
+	if(b.math != nil)
+		return (1, b.math.asc);
 	if(b.st.contain & Style->CTlayout)
 		return (0, 0);	# (contain-layout-baseline-001)
 	if(mcon(b))
@@ -32892,6 +32961,8 @@ ibase: int;	# lastbaseline finding an inline-block's
 
 lastbaseline(b: ref Box): (int, int)
 {
+	if(b.math != nil)
+		return (1, b.math.asc);
 	if(b.st.contain & Style->CTlayout)
 		return (0, 0);	# (contain-layout-baseline-001)
 	if(mcon(b))
@@ -35482,7 +35553,7 @@ roundclip(k: ref Box): int
 
 hasitems(b: ref Box): int
 {
-	return (b.kind == Kflex || b.kind == Kgrid) && b.lines == nil;
+	return (b.kind == Kflex || b.kind == Kgrid) && b.lines == nil && b.math == nil;
 }
 
 paintitems(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
@@ -35682,6 +35753,11 @@ flowinline1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	if(b.lines != nil) {
 		paintlines(dst, b, o, clip, canvasbg);
 		return;
+	}
+	if(b.math != nil) {
+		paintmath(dst, b, o);
+		if(b.math.g != nil && mathname(b) == "mo")
+			return;	# (in place of its text)
 	}
 	for(i := 0; i < len b.kids; i++) {
 		k := b.kids[i];
@@ -50076,4 +50152,847 @@ fitst(st: ref St, s: real): ref St
 	ns.wordspacing = ns.wsabs + ns.wspct * ns.fontsize;
 	fitcache = (st, s, ns) :: fitcache;
 	return ns;
+}
+
+# ---- MathML (MathML Core) ----
+#
+# A MathML element of display: math is a Kflex box with a Mbox: its
+# children are items, blocks all, placed not by flexbox but by the
+# element's own layout, whose arithmetic is mathml(2)'s.  A token's text
+# is in an anonymous block, its one child.
+
+Mrow, Mtoken, Mfrac, Msqrt, Mroot, Mscripts, Munderover, Mspace, Mpadded: con iota;
+
+mathfit: ref Box;	# the box whose width is to be its content's
+setmetrics(m: ref fn(family: list of string, weight, italic: int, size: real): (real, real), normal, ic: ref fn(family: list of string, weight, italic: int, size: real): real)
+{
+	style->setmetrics(m);
+	style->setnormal(normal);
+	style->setic(ic);
+}
+
+mathdeep := 0;	# how many formulas' boxes are being laid out, one in another
+
+loadmathml()
+{
+	if(mathml != nil)
+		return;
+	mathml = load Mathml Mathml->PATH;
+	if(mathml != nil)
+		mathml->init(outlinefont = fonts->outlines());
+}
+
+mathname(b: ref Box): string
+{
+	if(b.math == nil || b.node == 0 || curdoc == nil)
+		return "";
+	return curdoc.nodes[b.node].name;
+}
+
+# the children a formula's box places
+mathkids(b: ref Box): array of ref Box
+{
+	n := 0;
+	for(i := 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]))
+			n++;
+	a := array[n] of ref Box;
+	n = 0;
+	for(i = 0; i < len b.kids; i++)
+		if(!isabs(b.kids[i]))
+			a[n++] = b.kids[i];
+	return a;
+}
+
+# what an element is laid out as: one without the children it should
+# have is a row (MathML Core 3.1.3)
+mathrole(b: ref Box, n: int): int
+{
+	nm := mathname(b);
+	case nm {
+	"mi" or "mn" or "mo" or "mtext" or "ms" or "annotation" or "annotation-xml" =>
+		return Mtoken;
+	"mspace" =>
+		return Mspace;
+	"mpadded" =>
+		return Mpadded;
+	"msqrt" =>
+		return Msqrt;
+	"mfrac" =>
+		if(n == 2)
+			return Mfrac;
+	"mroot" =>
+		if(n == 2)
+			return Mroot;
+	"msub" or "msup" =>
+		if(n == 2)
+			return Mscripts;
+	"msubsup" =>
+		if(n == 3)
+			return Mscripts;
+	"munder" or "mover" =>
+		if(n == 2)
+			return Munderover;
+	"munderover" =>
+		if(n == 3)
+			return Munderover;
+	"mmultiscripts" =>
+		if(multiscripts(b) >= 0)
+			return Mscripts;
+	}
+	return Mrow;
+}
+
+isprescripts(k: ref Box): int
+{
+	return mathname(k) == "mprescripts";
+}
+
+# where the scripts before the base of a mmultiscripts begin, the number
+# of its children if there are none, -1 if it is not one
+multiscripts(b: ref Box): int
+{
+	ks := mathkids(b);
+	n := len ks;
+	at := n;
+	for(i := 0; i < n; i++)
+		if(isprescripts(ks[i])) {
+			if(at != n || i == 0)
+				return -1;
+			at = i;
+		}
+	if(n == 0 || (at - 1) % 2 != 0 || at < n && (n - at - 1) % 2 != 0)
+		return -1;
+	return at;
+}
+
+# whether a box is nothing to look at: what an embellished operator may
+# have beside it (MathML Core 3.2.4.1)
+spacelike(b: ref Box): int
+{
+	if(b.math == nil)
+		return 0;
+	case mathname(b) {
+	"mtext" or "mspace" =>
+		return 1;
+	"mrow" or "mstyle" or "mphantom" or "mpadded" or "maction" or "semantics" =>
+		ks := mathkids(b);
+		for(i := 0; i < len ks; i++)
+			if(!spacelike(ks[i]))
+				return 0;
+		return 1;
+	}
+	return 0;
+}
+
+# the operator an embellished one is of, nil for anything else
+coreop(b: ref Box): ref Box
+{
+	for(depth := 0; depth < 200; depth++) {
+		if(b.math == nil)
+			return nil;
+		ks: array of ref Box;
+		case mathname(b) {
+		"mo" =>
+			return b;
+		"msub" or "msup" or "msubsup" or "munder" or "mover" or "munderover" or "mmultiscripts" or "mfrac" or "semantics" or "maction" =>
+			ks = mathkids(b);
+			if(len ks == 0)
+				return nil;
+			b = ks[0];
+		"mrow" or "mstyle" or "mphantom" or "mpadded" =>
+			ks = mathkids(b);
+			b = nil;
+			for(i := 0; i < len ks; i++)
+				if(!spacelike(ks[i])) {
+					if(b != nil)
+						return nil;
+					b = ks[i];
+				}
+			if(b == nil)
+				return nil;
+		* =>
+			return nil;
+		}
+	}
+	return nil;
+}
+
+mathfont(st: ref St): ref Font
+{
+	f := face(st);
+	(o, nil) := fonts->glyph(f, ' ');
+	if(o == nil)
+		o = f.outline;
+	return mathtall(st, mathml->font(o, st.fontsize, f.xheight()));
+}
+
+# with DejaVu Serif's larger glyphs, for the generic font math, whose
+# first face has none
+mathtall(st: ref St, f: ref Font): ref Font
+{
+	if(f.data != nil || st.family == nil || hd st.family != "math")
+		return f;
+	(o, nil) := fonts->glyph(fonts->face("dejavu serif" :: nil, 400, 0, st.fontsize), 16r221A);
+	if(o != nil) {
+		f.tall = mathml->font(o, st.fontsize, f.xheight);
+		f.k[Mathml->CDisplayOperatorMinHeight] = f.tall.k[Mathml->CDisplayOperatorMinHeight];
+	}
+	return f;
+}
+
+# an attribute that is a length, in device pixels, a percentage of pct
+mathlen(b: ref Box, nm: string, pct: real): (int, real)
+{
+	if(b.node == 0 || curdoc == nil || (v := curdoc.attr(b.node, nm)) == nil)
+		return (0, 0.0);
+	(n, l) := sys->tokenize(v, " \t\n\r\f");
+	if(n != 1)
+		return (0, 0.0);
+	v = hd l;
+	c := v[len v - 1];
+	if(c == '%') {
+		if(pct < 0.0 || !numeric(v[0:len v - 1]))
+			return (0, 0.0);
+		return (1, real v[0:len v - 1] * pct / 100.0);
+	}
+	if(numeric(v)) {
+		if(real v == 0.0)
+			return (1, 0.0);
+		return (0, 0.0);	# (a number is no length)
+	}
+	env := layenv;
+	if(env == nil)
+		return (0, 0.0);
+	root: ref St;
+	for(rb := b; rb != nil; rb = rb.parent)
+		if(rb.node != 0)
+			root = rb.st;
+	(ok, x) := style->attrlength(v, b.st, root, env);
+	if(!ok)
+		return (0, 0.0);
+	z := b.st.zoom;
+	if(env.dpr > 0.0)
+		z *= env.dpr;
+	return (1, x * z);
+}
+
+numeric(s: string): int
+{
+	digits := 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] >= '0' && s[i] <= '9')
+			digits = 1;
+		else if(s[i] != '.' && !(i == 0 && (s[i] == '+' || s[i] == '-')))
+			return 0;
+	return digits;
+}
+
+mathbool(b: ref Box, nm: string, was: int): int
+{
+	case lower(curdoc.attr(b.node, nm)) {
+	"true" =>	return 1;
+	"false" =>	return 0;
+	}
+	return was;
+}
+
+# a token's text: a hyphen as an operator is a minus sign (MathML Core
+# 3.2.4), and a variable of one letter is in mathematical italic, or,
+# where no font has that, in the font's own italic
+mathtokentext(d: ref Doc, n: int, t: ref Box)
+{
+	s := squash(t.text);
+	if(len s != 1)
+		return;
+	if(s == "-" && d.nodes[n].name == "mo")
+		t.text = "\u2212";
+	if(t.st == nil || !(t.st.transform & Style->TTmath))
+		return;
+	t.text = s;
+	(c, m) := (s[0], mathitalic(s[0]));
+	if(c == m)
+		return;
+	(o, g) := fonts->glyph(face(t.st), m);
+	if(o != nil && g > 0)
+		return;
+	t.st = ref *t.st;
+	t.st.transform &= ~Style->TTmath;
+	t.st.fontstyle = Style->FSitalic;
+}
+
+mathtext(b: ref Box): string
+{
+	return squash(curdoc.textof(b.node));
+}
+
+# an operator's: none if it holds an element
+optext(b: ref Box): string
+{
+	for(c := curdoc.nodes[b.node].first; c != 0; c = curdoc.nodes[c].next)
+		if(curdoc.nodes[c].kind == Dom->Element)
+			return "";
+	return mathtext(b);
+}
+
+# mo's properties: the dictionary's for its text and form, unless its
+# attributes say otherwise (MathML Core 3.2.4.2)
+setop(b: ref Box)
+{
+	m := b.math;
+	form := Mathml->Infix;
+	said := 1;
+	case lower(curdoc.attr(b.node, "form")) {
+	"infix" =>	;
+	"prefix" =>	form = Mathml->Prefix;
+	"postfix" =>	form = Mathml->Postfix;
+	* =>
+		said = 0;
+		# where it is in the row its outermost embellished operator is in
+		e := b;
+		while(e.parent != nil && e.parent.math != nil && coreop(e.parent) == b)
+			e = e.parent;
+		if((p := e.parent) != nil && p.math != nil) {
+			ks := mathkids(p);
+			case mathrole(p, len ks) {
+			Mrow or Msqrt or Mpadded =>
+				if(len ks > 1)
+					if(ks[0] == e)
+						form = Mathml->Prefix;
+					else if(ks[len ks - 1] == e)
+						form = Mathml->Postfix;
+			Mscripts or Munderover =>
+				if(len ks > 0 && ks[0] != e)
+					form = Mathml->Postfix;
+			}
+		}
+	}
+	o := mathml->operator(optext(b), form, said);
+	m.props = 0;
+	names := array[] of {("stretchy", Mathml->Stretchy), ("symmetric", Mathml->Symmetric), ("largeop", Mathml->Largeop), ("movablelimits", Mathml->Movable)};
+	for(i := 0; i < len names; i++) {
+		(nm, bit) := names[i];
+		if(mathbool(b, nm, o.props & bit))
+			m.props |= bit;
+	}
+	m.up = o.up;
+	sz := b.st.fontsize;
+	(m.lspace, m.rspace) = (o.lspace * sz, o.rspace * sz);
+	(ok, v) := mathlen(b, "lspace", -1.0);
+	if(ok)
+		m.lspace = v;
+	(ok, v) = mathlen(b, "rspace", -1.0);
+	if(ok)
+		m.rspace = v;
+}
+
+# lay out k, an item, as wide as it is, and give its margin box
+mathpart(l: ref L, k: ref Box, cbw, cbh: int): ref Part
+{
+	edges(k, cbw);
+	w := specw(k, k.st.width, cbw);
+	if(k.math != nil && w < 0) {
+		omf := mathfit;
+		mathfit = k;
+		layblock(l, k, cbw, cbh, nil, 0, 0);
+		mathfit = omf;
+		cw := clampw(k, k.w, cbw);
+		if(cw != k.w) {
+			k.w = cw;
+			layblock(l, k, cbw, cbh, nil, 0, 0);
+		}
+	} else {
+		if(w < 0) {
+			(nil, mx) := intrinsic(k);
+			w = mx - mgs(k);
+		}
+		k.w = clampw(k, w, cbw);
+		if(k.st.ml.kind == Style->Lauto)
+			k.ml = 0;
+		if(k.st.mr.kind == Style->Lauto)
+			k.mr = 0;
+		layblock(l, k, cbw, cbh, nil, 0, 0);
+	}
+	h := k.mt + k.h + k.mb;
+	(ok, base) := firstbaseline(k);
+	if(k.kind == Ktable && mathtable(k))
+		base = k.h / 2 + ir(mathfont(k.st).k[Mathml->CAxisHeight]);
+	else if(!ok)
+		base = k.h + k.mb;
+	k.base = k.mt + base;
+	ital := 0.0;
+	if((c := coreop(k)) != nil)
+		ital = c.math.ital;
+	(inka, inkd) := (real k.base, real (h - k.base));
+	if(k.math != nil && vextra(k) == 0 && k.st.height.kind == Style->Lauto)
+		(inka, inkd) = (real k.mt + k.math.inka, k.math.inkd + real k.mb);
+	return ref Part(real (k.w + mgs(k)), real k.base, real (h - k.base), ital, inka, inkd, 0.0, 0.0);
+}
+
+# how far a token's text goes above and below its baseline; -1e9 if
+# there is none or what it holds is not all text
+textink(b: ref Box): (real, real)
+{
+	(a, d) := (0.0, 0.0);
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind != Ktext)
+			return (-1e9, -1e9);
+		f := face(k.st);
+		for(j := 0; j < len k.text; j++) {
+			(o, g) := fonts->glyph(f, k.text[j]);
+			if(o == nil || g < 0 || o.upem <= 0)
+				continue;
+			(ok, hi, lo) := o.yink(g);
+			if(!ok)
+				continue;
+			z := k.st.fontsize / real o.upem;
+			a = fmax(a, real hi * z);
+			d = fmax(d, -real lo * z);
+		}
+	}
+	return (a, d);
+}
+
+# whether a table is a formula's mtable
+mathtable(b: ref Box): int
+{
+	return b.node != 0 && curdoc != nil && curdoc.nodes[b.node].ns == Dom->MathML;
+}
+
+# the parts of a row, laid out, the operators that stretch up and down as
+# tall as the rest (MathML Core 3.3.1.2)
+mathrow(l: ref L, b: ref Box, ks: array of ref Box, cbw, cbh: int): (array of ref Part, ref Whole)
+{
+	n := len ks;
+	ps := array[n] of ref Part;
+	core := array[n] of ref Box;
+	grow := array[n] of { * => 0 };
+	ngrow := 0;
+	asc := desc := 0.0;
+	for(i := 0; i < n; i++) {
+		if((c := core[i] = coreop(ks[i])) != nil) {
+			setop(c);
+			if(c.math.want == 0 && c.math.props & Mathml->Stretchy && c.math.up) {
+				grow[i] = 1;
+				ngrow++;
+				continue;
+			}
+		}
+		ps[i] = mathpart(l, ks[i], cbw, cbh);
+		asc = fmax(asc, ps[i].inka);
+		desc = fmax(desc, ps[i].inkd);
+	}
+	if(ngrow == n)
+		for(i = 0; i < n; i++) {
+			ps[i] = mathpart(l, ks[i], cbw, cbh);
+			asc = fmax(asc, ps[i].inka);
+			desc = fmax(desc, ps[i].inkd);
+		}
+	if(!(ngrow == n && mathdeep > 24))
+		for(i = 0; i < n; i++)
+			if(grow[i]) {
+				m := core[i].math;
+				(m.want, m.wasc, m.wdesc) = (1, asc, desc);
+				ps[i] = mathpart(l, ks[i], cbw, cbh);
+				m.want = 0;
+			}
+	r := ref Whole(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, nil);
+	x := 0.0;
+	# an operator's space is outside the row that is all it is in
+	spaced := mathname(b) == "math" || coreop(b) == nil;
+	for(i = 0; i < n; i++) {
+		p := ps[i];
+		if(spaced && core[i] != nil)
+			x += core[i].math.lspace;
+		p.x = x;
+		x += p.w;
+		if(spaced && core[i] != nil)
+			x += core[i].math.rspace;
+		if(i == 0) {
+			r.asc = p.asc;
+			r.desc = p.desc;
+		} else {
+			r.asc = fmax(r.asc, p.asc);
+			r.desc = fmax(r.desc, p.desc);
+		}
+	}
+	r.w = fmax(0.0, x);
+	return (ps, r);
+}
+
+# those of a munder, mover or munderover, the operators that stretch
+# across as wide as the rest (3.4.2.3)
+mathwide(l: ref L, ks: array of ref Box, cbw, cbh: int): (array of ref Part, int)
+{
+	n := len ks;
+	ps := array[n] of ref Part;
+	core := array[n] of ref Box;
+	grow := array[n] of { * => 0 };
+	ngrow := 0;
+	w := 0.0;
+	for(i := 0; i < n; i++) {
+		if((c := core[i] = coreop(ks[i])) != nil) {
+			setop(c);
+			if(c.math.want == 0 && c.math.props & Mathml->Stretchy && !c.math.up) {
+				grow[i] = 1;
+				ngrow++;
+				continue;
+			}
+		}
+		ps[i] = mathpart(l, ks[i], cbw, cbh);
+		w = fmax(w, ps[i].w);
+	}
+	if(ngrow == n)
+		for(i = 0; i < n; i++) {
+			ps[i] = mathpart(l, ks[i], cbw, cbh);
+			w = fmax(w, ps[i].w);
+		}
+	if(!(ngrow == n && mathdeep > 24))
+		for(i = 0; i < n; i++)
+			if(grow[i]) {
+				m := core[i].math;
+				(m.want, m.wasc) = (2, w);
+				ps[i] = mathpart(l, ks[i], cbw, cbh);
+				m.want = 0;
+			}
+	kind := Mathml->Plain;
+	if(core[0] != nil)
+		if(grow[0])
+			kind = Mathml->Stretched;
+		else if(core[0].math.props & Mathml->Largeop && !core[0].st.mathcompact)
+			kind = Mathml->Limits;
+	return (ps, kind);
+}
+
+fmax(a, b: real): real
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
+# a token: its text, or an operator's glyph made larger (3.2.4.3)
+mathtokens(l: ref L, b: ref Box, ks: array of ref Box, cbw, cbh: int): (array of ref Part, ref Whole)
+{
+	m := b.math;
+	r := ref Whole(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, nil);
+	ps := array[len ks] of ref Part;
+	y := 0.0;
+	for(i := 0; i < len ks; i++) {
+		p := ps[i] = mathpart(l, ks[i], cbw, cbh);
+		if(i == 0 || r.asc + r.desc == 0.0) {	# (an empty block has no baseline)
+			r.asc = p.asc;
+			r.desc = p.desc;
+		} else {
+			p.y = y + p.asc;
+			r.desc = p.y + p.desc;
+		}
+		y = r.desc;
+		r.w = fmax(r.w, p.w);
+	}
+	m.ital = 0.0;
+	if(mathname(b) != "mo")
+		return (ps, r);
+	setop(b);
+	large := m.props & Mathml->Largeop && !b.st.mathcompact;
+	if(!(large || m.want && m.props & Mathml->Stretchy && m.up == (m.want == 1)))
+		return (ps, r);
+	s := optext(b);
+	if(len s != 1 && !(len s == 2 && s[1] >= 16rFE00 && s[1] <= 16rFE0F))
+		return (ps, r);
+	c := s[0];
+	if(b.st.dirrtl && bidi != nil)
+		c = bidi->mirror(c);
+	(o, nil) := fonts->glyph(face(b.st), c);
+	if(o == nil)
+		return (ps, r);
+	f := mathtall(b.st, mathml->font(o, b.st.fontsize, face(b.st).xheight()));
+	if(f.data == nil && f.tall == nil)
+		return (ps, r);
+	g: ref Glyphs;
+	if(m.want == 1) {
+		u := r.asc + r.desc;
+		if((g0 := f.stretch(c, 1, 0.0)) != nil)
+			u = g0.asc + g0.desc;
+		lo := u;
+		hi := 1e6;
+		(ok, v) := mathlen(b, "minsize", u);
+		if(ok)
+			lo = fmax(0.0, v);
+		(ok, v) = mathlen(b, "maxsize", u);
+		if(ok)
+			hi = fmax(0.0, v);
+		(ta, td) := mathml->target(f, m.wasc, m.wdesc, lo, hi, m.props & Mathml->Symmetric);
+		g = f.stretch(c, 1, ta + td);
+		if(g == nil)
+			return (ps, r);
+		h := (g.asc + g.desc) / 2.0;
+		mid := (ta - td) / 2.0;
+		r.asc = h + mid;
+		r.desc = h - mid;
+	} else if(m.want == 2) {
+		g = f.stretch(c, 0, m.wasc);
+		if(g == nil)
+			return (ps, r);
+		r.asc = g.asc;
+		r.desc = g.desc;
+	} else {
+		g = f.stretch(c, 1, f.k[Mathml->CDisplayOperatorMinHeight]);
+		if(g == nil)
+			return (ps, r);
+		h := (g.asc + g.desc) / 2.0;
+		mid := f.k[Mathml->CAxisHeight];
+		r.asc = h + mid;
+		r.desc = h - mid;
+	}
+	r.w = g.w;
+	r.g = g;
+	r.gy = g.asc - r.asc;
+	m.ital = g.ital;
+	m.face = g.face;
+	m.size = b.st.fontsize;
+	return (ps, r);
+}
+
+laymath(l: ref L, b: ref Box, cbw, cbh: int)
+{
+	mathdeep++;
+	{
+		laymath1(l, b, cbw, cbh);
+	} exception e {
+	"*" =>
+		mathdeep--;
+		raise e;
+	}
+	mathdeep--;
+}
+
+laymath1(l: ref L, b: ref Box, cbw, cbh: int)
+{
+	m := b.math;
+	st := b.st;
+	fits := mathfit == b;
+	mathfit = nil;
+	(m.g, m.rule) = (nil, nil);
+	ks := mathkids(b);
+	icw := cbw;	# what its items' percentages are of
+	if(!fits)
+		icw = max(0, b.w - hextra(b));
+	ps: array of ref Part;
+	r: ref Whole;
+	role := mathrole(b, len ks);
+	f: ref Font;
+	case role {
+	Mtoken =>
+		(ps, r) = mathtokens(l, b, ks, icw, -1);
+	Mspace =>
+		ps = array[0] of ref Part;
+		ks = nil;
+		r = ref Whole(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, nil);
+		(nil, r.w) = mathlen(b, "width", -1.0);
+		(nil, r.asc) = mathlen(b, "height", -1.0);
+		(nil, r.desc) = mathlen(b, "depth", -1.0);
+		if(r.w < 0.0)
+			r.w = 0.0;
+		if(r.asc + r.desc < 0.0)
+			r.desc = -r.asc;
+	Mfrac =>
+		f = mathfont(st);
+		ps = array[] of {mathpart(l, ks[0], icw, -1), mathpart(l, ks[1], icw, -1)};
+		rule := f.k[Mathml->CRule];
+		(ok, v) := mathlen(b, "linethickness", rule);
+		if(ok)
+			rule = fmax(0.0, v);
+		r = mathml->fraction(f, ps[0], ps[1], rule, !st.mathcompact, Mathml->Centre, Mathml->Centre);
+		if(!fits && r.rh > 0.0)
+			(r.rx, r.rw) = (-real ((icw - ir(r.w)) / 2), real icw);	# (its bar as wide as it is)
+	Msqrt or Mroot =>
+		f = mathfont(st);
+		base, index: ref Part;
+		br: ref Whole;
+		if(role == Msqrt) {
+			(ps, br) = mathrow(l, b, ks, icw, -1);
+			base = ref Part(br.w, br.asc, br.desc, 0.0, br.asc, br.desc, 0.0, 0.0);
+		} else {
+			ps = array[] of {mathpart(l, ks[0], icw, -1), mathpart(l, ks[1], icw, -1)};
+			(base, index) = (ps[0], ps[1]);
+		}
+		r = mathml->radical(f, base, index, !st.mathcompact);
+		if(role == Msqrt)
+			for(i := 0; i < len ps; i++)
+				ps[i].x += base.x;
+		m.face = f.face;
+		if(r.g != nil)
+			m.face = r.g.face;
+		m.size = f.size;
+	Mscripts or Munderover =>
+		f = mathfont(st);
+		nm := mathname(b);
+		kind := 0;
+		if(role == Munderover) {
+			c := coreop(ks[0]);
+			if(c != nil)
+				setop(c);
+			if(c != nil && c.math.props & Mathml->Movable && st.mathcompact)
+				role = Mscripts;
+			else
+				(ps, kind) = mathwide(l, ks, icw, -1);
+		}
+		if(role == Munderover) {
+			under, over: ref Part;
+			if(nm != "mover")
+				under = ps[1];
+			if(nm == "mover")
+				over = ps[1];
+			else if(nm == "munderover")
+				over = ps[2];
+			r = mathml->underover(f, ps[0], under, over, kind, mathbool(b, "accentunder", 0), mathbool(b, "accent", 0));
+			break;
+		}
+		ps = array[len ks] of ref Part;
+		for(i := 0; i < len ks; i++)
+			ps[i] = mathpart(l, ks[i], icw, -1);
+		large := 0;
+		if((c := coreop(ks[0])) != nil)
+			large = c.math.props & Mathml->Largeop;
+		post := array[1] of (ref Part, ref Part);
+		pre: array of (ref Part, ref Part);
+		case nm {
+		"msub" or "munder" =>
+			post[0] = (ps[1], nil);
+		"msup" or "mover" =>
+			post[0] = (nil, ps[1]);
+		"msubsup" or "munderover" =>
+			post[0] = (ps[1], ps[2]);
+		"mmultiscripts" =>
+			at := multiscripts(b);
+			post = array[(at - 1) / 2] of (ref Part, ref Part);
+			for(i = 0; i < len post; i++)
+				post[i] = (ps[1 + 2*i], ps[2 + 2*i]);
+			if(at < len ks) {
+				pre = array[(len ks - at - 1) / 2] of (ref Part, ref Part);
+				for(i = 0; i < len pre; i++)
+					pre[i] = (ps[at + 1 + 2*i], ps[at + 2 + 2*i]);
+			}
+		}
+		r = mathml->scripts(f, ps[0], post, pre, st.mathcramped, large);
+	* =>
+		(ps, r) = mathrow(l, b, ks, icw, -1);
+		if(role == Mpadded) {
+			(ok, v) := mathlen(b, "width", -1.0);
+			if(ok)
+				r.w = fmax(0.0, v);
+			(ok, v) = mathlen(b, "height", -1.0);
+			if(ok)
+				r.asc = fmax(0.0, v);
+			(ok, v) = mathlen(b, "depth", -1.0);
+			if(ok)
+				r.desc = fmax(0.0, v);
+			(nil, dx) := mathlen(b, "lspace", -1.0);
+			(nil, dy) := mathlen(b, "voffset", -1.0);
+			for(i := 0; i < len ps; i++) {
+				ps[i].x += fmax(0.0, dx);
+				ps[i].y -= dy;
+			}
+		}
+	}
+	w := ir(r.w);
+	asc := ir(r.asc);
+	h := asc + ir(r.desc);
+	if(h < 0)
+		h = 0;
+	if(fits)
+		b.w = w + hextra(b);
+	room := b.w - hextra(b) - w;
+	dx := 0;
+	if(room > 0 && (!b.inl && mathname(b) == "math" || role == Mfrac || role == Munderover))
+		dx = room / 2;	# a formula on its own is in the middle
+	else if(room > 0 && (role == Mtoken || b.node == 0) && st.align == Style->Acenter)
+		dx = room / 2;
+	else if(st.dirrtl)
+		dx = room;
+	x0 := b.bl + b.pl + dx;
+	y0 := b.bt + b.pt + asc;
+	for(i := 0; i < len ps; i++) {
+		(k, p) := (ks[i], ps[i]);
+		x := p.x;
+		if(st.dirrtl)
+			x = r.w - p.x - p.w;
+		k.x = x0 + ir(x) + k.ml;
+		k.y = y0 + ir(p.y) - k.base + k.mt;
+	}
+	if(r.rh > 0.0 && r.rw > 0.0) {
+		x := r.rx;
+		if(st.dirrtl)
+			x = r.w - r.rx - r.rw;
+		m.rule = array[] of {real x0 + x, real y0 + r.ry, r.rw, r.rh};
+	}
+	if(r.g != nil) {
+		m.g = r.g.g;
+		m.gx = real x0 + r.gx;
+		m.gy = real y0 + r.gy;
+		m.flip = 0;
+		if(st.dirrtl && role != Mtoken) {
+			# (a radical sign is turned round)
+			m.gx = real x0 + r.w - r.gx;
+			m.flip = 1;
+		} else if(st.dirrtl)
+			m.gx = real x0 + r.w - r.g.w;
+	}
+	m.asc = y0;
+	(m.inka, m.inkd) = (0.0, 0.0);
+	if(role == Mtoken && r.g == nil && len ks == 1 && ks[0].math == nil)
+		(m.inka, m.inkd) = textink(ks[0]);
+	else if(role == Mtoken || role == Mspace || role == Mpadded || r.g != nil)
+		m.inka = -1e9;
+	else {
+		for(i = 0; i < len ps; i++) {
+			m.inka = fmax(m.inka, ps[i].inka - ps[i].y);
+			m.inkd = fmax(m.inkd, ps[i].inkd + ps[i].y);
+		}
+		if(r.rh > 0.0) {
+			m.inka = fmax(m.inka, -r.ry);
+			m.inkd = fmax(m.inkd, r.ry + r.rh);
+		}
+	}
+	if(m.inka < -1e8)
+		(m.inka, m.inkd) = (r.asc, fmax(0.0, r.desc));
+	for(i = 0; i < len b.kids; i++)
+		if(isabs(k := b.kids[i]))
+			pend(l, ref Abs(k, cbof(l, k), b, b.bl + b.pl, b.bt + b.pt, nil, 0, nil, icbof(k), 0, 0, 0, nil));
+	sh := specheight(b, cbh);
+	if(sh < 0)
+		sh = h + vextra(b);
+	b.h = clamph(b, sh, cbh);
+}
+
+# its rule, and an operator's or a radical's glyphs
+paintmath(dst: ref Image, b: ref Box, o: Point)
+{
+	m := b.math;
+	if(b.st.visibility != Style->Vvisible || m.g == nil && m.rule == nil)
+		return;
+	c := b.st.color;
+	if(!visible(c))
+		return;
+	img := colorimg(c);
+	if(m.rule != nil) {
+		x0 := ir(m.rule[0]);
+		y0 := ir(m.rule[1]);
+		t := max(1, ir(m.rule[3]));
+		dst.draw(Rect((x0, y0), (ir(m.rule[0] + m.rule[2]), y0 + t)).addpt(o), img, nil, (0, 0));
+	}
+	if(m.g == nil || m.face == nil || m.face.upem <= 0)
+		return;
+	s := m.size / real m.face.upem;
+	sx := s;
+	if(m.flip)
+		sx = -s;
+	for(l := m.g; l != nil; l = tl l) {
+		(gid, x, y) := hd l;
+		if(m.flip)
+			x = -x;
+		m.face.drawglyphm(gid, array[] of {sx, 0.0, 0.0, -s}, dst, real o.x + m.gx + x, real o.y + m.gy + y, img);
+	}
 }

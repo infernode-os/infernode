@@ -881,6 +881,15 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run yacc fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both yaccs (tools/yaccfuzz): the faults mended, then random and
+        # broken grammars.
+        export ROOT="$PWD" SYSHOST=Linux OBJTYPE=amd64 PATH="$PWD/Linux/amd64/bin:$PATH"
+        (cd utils/iyacc; mk install)
+        python3 tools/yaccfuzz/yaccfuzz -c -H emu/Linux/o.emu
+        python3 tools/yaccfuzz/yaccfuzz -n 300 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run awk differential fuzzing (fixed seeds)
       run: |
         # Random regular expressions, printf conversions, fields and

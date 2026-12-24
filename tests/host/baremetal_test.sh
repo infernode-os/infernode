@@ -567,6 +567,8 @@ build_kernel() {
             # ...and cpu(1), both ends: the listener boot-baremetal.sh
             # starts when the card has cpulisten, checked below
             "/dis/cpu.dis=$ROOT/dis/cpu.dis"
+            "/dis/lib/lenddev.dis=$ROOT/dis/lib/lenddev.dis"
+            "/dis/lib/memfs.dis=$ROOT/dis/lib/memfs.dis"
             "/dis/auxi/rstyxd.dis=$ROOT/dis/auxi/rstyxd.dis"
             "/dis/auxi/cpuslave.dis=$ROOT/dis/auxi/cpuslave.dis"
             "/dis/lib/ssl.dis=$ROOT/dis/lib/ssl.dis"

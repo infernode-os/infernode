@@ -5,6 +5,7 @@ include "draw.m";
 include "arg.m";
 include "keyring.m";
 include "security.m";
+include "lenddev.m";
 
 Rcmd: module
 {
@@ -121,16 +122,19 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(!legacy)
 		expectack(fd);
 
-	private := 0;
 	if(exportpath == nil){
+		# a console, and a screen if this one is free: lenddev(2)
 		if(sys->pctl(Sys->FORKNS, nil) < 0)
 			error(sys->sprint("cannot fork export namespace: %r"));
-		exportpath = mkexportroot();
-		private = 1;
+		lenddev := load Lenddev Lenddev->PATH;
+		if(lenddev == nil)
+			badmodule(Lenddev->PATH);
+		e: string;
+		(exportpath, e) = lenddev->mkroot();
+		if(e != nil)
+			error("cannot make the tree to export: "+e);
 	}
 	rc := sys->export(fd, exportpath, sys->EXPWAIT);
-	if(private)
-		rmexportroot(exportpath);
 	if(rc < 0) {
 		sys->fprint(stderr(), "rcmd: export: %r\n");
 		raise "fail:export failed";
@@ -142,41 +146,6 @@ expectack(fd: ref Sys->FD)
 	b := array[len Rstyx2ok] of byte;
 	if(sys->readn(fd, b, len b) != len b || string b != Rstyx2ok)
 		error("server rejected request before export");
-}
-
-mkexportroot(): string
-{
-	base := "/tmp/rcmd-export-" + string sys->pctl(0, nil) + "-" + string sys->millisec();
-	root := base;
-	for(i := 0; i < 10; i++){
-		if(i > 0)
-			root = base + "-" + string i;
-		fd := sys->create(root, Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil)
-			continue;
-		fd = nil;
-		fd = sys->create(root + "/dev", Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil){
-			sys->remove(root);
-			continue;
-		}
-		fd = nil;
-		if(sys->bind("/dev", root + "/dev", Sys->MREPL) < 0){
-			sys->remove(root + "/dev");
-			sys->remove(root);
-			continue;
-		}
-		return root;
-	}
-	error(sys->sprint("cannot make private export root: %r"));
-	return nil;
-}
-
-rmexportroot(root: string)
-{
-	sys->unmount(nil, root + "/dev");
-	sys->remove(root + "/dev");
-	sys->remove(root);
 }
 
 user(): string

@@ -366,6 +366,7 @@ dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
+dis/lib/lenddev.dis
 dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dict.dis

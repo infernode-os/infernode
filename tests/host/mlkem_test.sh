@@ -41,6 +41,9 @@ command -v "$CC" >/dev/null 2>&1 || { echo "SKIP: no C compiler"; exit 77; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
+# the leak checker is Linux's
+LEAKS=0; [ "$(uname)" = Linux ] && LEAKS=1
+
 INC="-I$ROOT/$EMUHOST/$OBJTYPE/include -I$ROOT/include -I$ROOT/libmp"
 SRC=""
 for f in mlkem mlkem_poly mlkem_ntt sha3 securezero; do
@@ -73,7 +76,7 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: kemtest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=1 "$TMP/kemtest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
+	if ASAN_OPTIONS=detect_leaks=$LEAKS "$TMP/kemtest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
 		echo "PASS: no sanitizer report (ASan, UBSan, leaks)"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'

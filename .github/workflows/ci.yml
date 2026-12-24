@@ -641,12 +641,14 @@ jobs:
         # summary line, then stop it. The backstop (<< the job's
         # timeout-minutes) only bounds a genuine hang. No `timeout` (absent
         # on macOS) so the same shape works everywhere.
+        # 2400: 1200 to 1290 s as a rule, and at 1500 a slower runner was
+        # stopped with the last few tests to go.
         ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 &
         EMU_PID=$!
         START=$SECONDS
         while kill -0 $EMU_PID 2>/dev/null; do
           grep -q "^Total:" test-output.txt 2>/dev/null && break
-          [ $((SECONDS-START)) -ge 1500 ] && { echo "Backstop hit (1500s) with no Total: line — possible hang."; break; }
+          [ $((SECONDS-START)) -ge 2400 ] && { echo "Backstop hit (2400s) with no Total: line — possible hang."; break; }
           sleep 2
         done
         kill -9 $EMU_PID 2>/dev/null || true

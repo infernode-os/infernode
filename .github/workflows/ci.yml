@@ -927,6 +927,13 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run Limbo compiler fuzzing (kept cases, fixed seeds)
+      run: |
+        # Broken source given to both compilers (tools/limbofuzz): refused
+        # with a reason, alike, with no crash, hang or runaway memory.
+        tests/host/limbo_refuse_test.sh
+        python3 tools/limbofuzz/limbofuzz -n 1000 -s 1 -j 2 -k -H "$PWD/emu/Linux/o.emu"
+
     - name: Run cpu(1) session lifetime test
       run: |
         # A cpu session ends when its command does, or when its caller

@@ -80,7 +80,8 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
-| `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
+| `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
+| `mk` `yacc` `troff` | later: they read the user's own files |
 
 ### 3. Readers of a stranger's bytes: libraries
 
@@ -167,6 +168,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
 | `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
+| `limbo` | died of source with an error in it: a call of an undeclared function in a `case` label, a range or exception label of the wrong type, `(a, 1) := x`, a pick adt in a cast, `include "";`, an expression of 4096 characters quoted, 61 blocks deep, a directory name of 256, `return;` in a function with a value that is inlined, a type that is itself (`g: g->a`); succeeded after errors and a fatal one. Refused what is Limbo: fifty `else if`s, `int "12x"` (`tools/limbofuzz/cases`, `limbo_fold_test`) |
 | `libtk` | a window's image was stored before its reference was counted, and freed while still named: other programs run between |
 | the collector | it went on with its sweep while another program was part way through freeing: a fault, rarely, in whatever ran (`gc_sweep_halted_test`) |
 | `filepat(2)` (the shell's `*`, `~`; `fs`; the agent's `find`) | seven `*` in a pattern and a name of 48 characters took 16 seconds, and each more many times that; `[\\]`, a set of a backslash, did not end |

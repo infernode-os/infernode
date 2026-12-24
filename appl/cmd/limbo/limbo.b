@@ -2880,8 +2880,8 @@ yyval.node = yys[yyp+1].yyv.node;
 {
 #		$$ = fnfinishdef($<node>3, $4);
 #		$$ = mkdeclname($1, $$.left.decl);
-		yyerror("urt unk");
-		yyval.node = nil;
+		yyerror("syntax error: a function has no value here");
+		yyval.node = mkn(Onothing, nil, nil); yyval.node.src = yys[yypt-3].yyv.tok.src;
 	}
 242=>
 #line	1428	"limbo.y"

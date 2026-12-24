@@ -71,8 +71,8 @@ ccpoly_mac(uchar tag[16], uchar *aad, int naad, uchar *ct, int nct, uchar otk[32
 /*
  * Encrypt dat in place and produce authentication tag.
  */
-void
-ccpoly_encrypt(uchar *dat, int ndat, uchar *aad, int naad,
+static void
+encrypt_work(uchar *dat, int ndat, uchar *aad, int naad,
 	uchar tag[16], uchar key[32], uchar nonce[12])
 {
 	ChaChastate s;
@@ -97,8 +97,8 @@ ccpoly_encrypt(uchar *dat, int ndat, uchar *aad, int naad,
  * Verify tag, then decrypt dat in place.
  * Returns 0 on success, -1 on authentication failure.
  */
-int
-ccpoly_decrypt(uchar *dat, int ndat, uchar *aad, int naad,
+static int
+decrypt_work(uchar *dat, int ndat, uchar *aad, int naad,
 	uchar tag[16], uchar key[32], uchar nonce[12])
 {
 	ChaChastate s;
@@ -135,4 +135,35 @@ ccpoly_decrypt(uchar *dat, int ndat, uchar *aad, int naad,
 	secureZero(computed, sizeof(computed));
 
 	return 0;
+}
+
+/*
+ * The workers are called through volatile pointers, to have frames of
+ * their own, and the stack they and what they call used is cleared
+ * after them (secureStackClear, securezero.c): the registers a
+ * function saves on entry are its caller's, and held the difference
+ * of the tags.
+ */
+enum { Ccpolystack = 1024 };
+
+void
+ccpoly_encrypt(uchar *dat, int ndat, uchar *aad, int naad,
+	uchar tag[16], uchar key[32], uchar nonce[12])
+{
+	void (*volatile f)(uchar*, int, uchar*, int, uchar*, uchar*, uchar*) = encrypt_work;
+
+	f(dat, ndat, aad, naad, tag, key, nonce);
+	secureStackClear(Ccpolystack);
+}
+
+int
+ccpoly_decrypt(uchar *dat, int ndat, uchar *aad, int naad,
+	uchar tag[16], uchar key[32], uchar nonce[12])
+{
+	int (*volatile f)(uchar*, int, uchar*, int, uchar*, uchar*, uchar*) = decrypt_work;
+	int r;
+
+	r = f(dat, ndat, aad, naad, tag, key, nonce);
+	secureStackClear(Ccpolystack);
+	return r;
 }

@@ -111,7 +111,7 @@ mpkaratsuba(mpdigit *a, int alen, mpdigit *b, int blen, mpdigit *p)
 	memmove(p, res, (alen+blen)*Dbytes);
 
 	// the halves' products and the product: cleared as mpfree clears
-	memset(t, 0, Dbytes*5*((ulong)2*n+1));
+	mpwipe(t, Dbytes*5*((ulong)2*n+1));
 	free(t);
 }
 

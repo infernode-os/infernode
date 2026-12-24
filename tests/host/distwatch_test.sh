@@ -421,6 +421,8 @@ B() {
 	start first -c "sh /lib/sh/dist '#U*$D/st' lock; echo locked; sleep 1000"; first=$pid
 	until_ 40 said first '^locked$' || fail "the lock not had"
 	[ -f "$D/st/starting" ] && pass "who has the lock says that it is starting" || fail "who has the lock says that it is starting"
+	with_timeout 60 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "sh /lib/sh/dist '#U*$D/st' start; echo halt > /dev/sysctl" < /dev/null >> "$D/key.out" 2>&1
+	[ -f "$D/st/starting" ] && pass "one without the lock leaves its mark" || fail "one without the lock leaves its mark"
 	echo none > "$D/st/run"
 	start second /tests/dist/watch.sh "#U*$D/st"; second=$pid
 	sleep 6

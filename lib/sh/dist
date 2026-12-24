@@ -139,7 +139,6 @@ fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
 fn other {if {~ $1 a} {echo b} {echo a}}
 
 fn start {
-	> starting	# lock made it, if this has the lock
 	echo none > run
 	r=()
 	for c in a b {
@@ -175,7 +174,6 @@ fn start {
 	}
 	if {~ $#r 0} {r=none}
 	echo $r > run
-	drop starting
 }
 
 # Keep what runs in the other copy, to fall back to.  Done as a boot ends, not as a
@@ -250,9 +248,11 @@ fn ours {	# port: held by an emulator of this directory's
 	~ $"k yes
 }
 #
-# Who takes it says so at once, in the file starting, which start removes when
-# run says what this boot runs: until then run says none, and another emulator
-# that took it at its word would run the tree shipped for as long as it lived.
+# Who takes it says so at once, in the file starting, which distboot removes
+# when it has the copy that run names over /dis (not start: one that found no
+# port to lock with runs that too, and the mark may be another's).  Until then
+# run says none, and another emulator that took it at its word would run the
+# tree shipped for as long as it lived.
 fn lock1 {
 	addrs
 	last=`{cat port >[2] /dev/null}
@@ -288,7 +288,7 @@ fn await {
 		sleep 1
 		lock; s=$status; n=($n x)
 	}
-	if {~ $s busy && has starting} {say another emulator has been starting for two minutes: the tree of this application runs}
+	if {~ $s busy && has starting} {say another emulator has been starting for two minutes: not waited for longer}
 	status $s
 }
 fn hold {

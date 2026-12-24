@@ -88,7 +88,7 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork: con iota;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork, CatDisks: con iota;
 NCATS: con 14;
 
 catnames := array[] of {
@@ -106,6 +106,7 @@ catnames := array[] of {
 	"Speech",
 	"Theme",
 	"Network",
+	"Disks",
 };
 
 # Short aliases for -c <name>: tab-friendly identifiers a launcher can
@@ -126,6 +127,7 @@ catshortnames := array[] of {
 	"speech",
 	"theme",
 	"network",
+	"disks",
 };
 
 # ── State ──────────────────────────────────────────────────────
@@ -281,6 +283,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tk->namechan(top, actch, "act");
 	netch = chan[8] of string;
 	speechch = chan[8] of string;
+	dskch = chan[8] of string;
 
 	category = startcat;
 	listfirst = mobile && !asked;
@@ -321,6 +324,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			tk->cmd(top, "update");
 		r := <-speechch =>
 			speechresult(r);
+			tk->cmd(top, "update");
+		r := <-dskch =>
+			dskresult(r);
 			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
@@ -449,6 +455,7 @@ buildpanel(cat: int)
 	CatWeb =>	panelweb();
 	CatSpeech =>	panelspeech();
 	CatNetwork =>	panelnetwork();
+	CatDisks =>	paneldisks();
 	}
 	tk->cmd(top, "update");
 	if(mobile){
@@ -2026,6 +2033,450 @@ setpanellbl(name, text: string)
 	tk->cmd(top, sys->sprint(".cv yview moveto %g; update", real off / real h));
 }
 
+# ── Disks panel ────────────────────────────────────────────────
+# The user's encrypted volumes (volumes(8), diskcrypt(4)): what there
+# is, how each opens, its keys.  A client of the commands: the list is
+# lib/sh/volumes', a volume's slots are disk/crypt ls's, and every
+# change is disk/crypt's, run by a worker of its own (a security key is
+# waited for for a minute) that reports on dskch.
+#
+# A volume is not opened or locked from here: a mount made by Settings
+# is Settings' own.  It is opened at login (volumes login), or in a
+# shell.
+
+Dvol: adt {
+	dev:	string;
+	dir:	string;
+	fs:	string;
+	state:	string;
+	kept:	int;
+};
+dsk_vols: array of ref Dvol;
+dsk_sel: int;
+dsk_result: string;
+dsk_keys: list of string;	# just made: shown until dismissed
+dsk_busy: int;
+dskch: chan of string;
+Waitkey: con 150000;	# a security key touched twice, a minute each
+
+paneldisks()
+{
+	# keys just made are shown alone, whole, until they are written down
+	if(dsk_keys != nil){
+		hdr("dskh", "Write this down");
+		lbl("dskkm", fold(dsk_result));
+		i := 0;
+		for(k := dsk_keys; k != nil; k = tl k){
+			(a, b) := halves(hd k);
+			hdr(sys->sprint("dskka%d", i), a);
+			hdr(sys->sprint("dskkb%d", i), b);
+			lbl(sys->sprint("dskkc%d", i++), " ");
+		}
+		lbl("dskkn", fold("It is not shown again. Without a key that opens it, what a volume holds is lost."));
+		btn("dskdone", "I have written it down", "dskdone");
+		return;
+	}
+	hdr("dskh", "Encrypted volumes");
+	lbl("dskhost", fold(dskhost()));
+	dsk_vols = dskvolumes();
+	if(len dsk_vols == 0)
+		lbl("dsknone", "None listed. A disk, partition or file is made one below.");
+	else{
+		if(dsk_sel < 0 || dsk_sel >= len dsk_vols)
+			dsk_sel = 0;
+		tk->cmd(top, sys->sprint("listbox .content.dsklb -height %dh -font %s -selectmode browse" +
+			" -background %s -foreground %s -selectbackground %s -selectforeground %s",
+			dsklbrows(len dsk_vols), SFONT, c_bg, c_fg, c_selbg, c_seltext));
+		for(i := 0; i < len dsk_vols; i++){
+			v := dsk_vols[i];
+			tk->cmd(top, ".content.dsklb insert end " +
+				tk->quote(v.dev + " at " + v.dir + " (" + v.fs + "): " + v.state));
+		}
+		tk->cmd(top, sys->sprint(".content.dsklb selection set %d", dsk_sel));
+		tk->cmd(top, "bind .content.dsklb <ButtonRelease-1> +{send act dsksel}");
+		tk->cmd(top, "pack .content.dsklb -side top -anchor w -fill x -pady 2");
+		v := dsk_vols[dsk_sel];
+		if(v.state != "absent")
+			lbl("dskl", fold(dskslots(v.dev)));
+		else
+			lbl("dskl", "the device is not there");
+		tk->cmd(top, "frame .content.dskb -background " + c_bg);
+		if(v.kept)
+			dskbtn(".content.dskb", "f", "At login: opens", "dskforget");
+		else
+			dskbtn(".content.dskb", "k", "At login: locked", "dskkeep");
+		dskbtn(".content.dskb", "r", "Add recovery key", "dskrec");
+		dskbtn(".content.dskb", "s", "Add security key", "dsksk");
+		tk->cmd(top, "pack .content.dskb -side top -anchor w -pady 2");
+		tk->cmd(top, "frame .content.dskc -background " + c_bg);
+		dskbtn(".content.dskc", "d", "Remove key", "dskdel");
+		dskbtn(".content.dskc", "u", "Unlist", "dskrm");
+		tk->cmd(top, "pack .content.dskc -side top -anchor w -pady 2");
+		lbl("dskal", "To change these give a recovery key, or none and");
+		lbl("dskal2", "touch a security key when it blinks.");
+		dskentry("dskkey", "recovery key:", 1);
+		dskentry("dskname", "name of the key to add or remove:", 0);
+	}
+	hdr("dsknh", "New volume (opened at the next login)");
+	dskentry("dskdev", "device, which must be empty:", 0);
+	dskentry("dskdir", "directory its files appear at:", 0);
+	btn("dsknew", "Make an encrypted volume", "dsknew");
+	lbl("dskres", fold(dsk_result));
+}
+
+# a recovery key in two lines, cut between its groups
+halves(k: string): (string, string)
+{
+	n := len k / 2;
+	n -= n % 5;
+	if(n <= 0 || n >= len k)
+		return (k, "");
+	return (k[0:n-1], k[n:]);
+}
+
+# (a row is taller than a line of its font)
+dsklbrows(n: int): int
+{
+	if(n <= 1)
+		return 1;
+	if(n > 3)
+		n = 3;
+	return n + 1;
+}
+
+# a label and its entry on one row
+dskentry(name, prompt: string, secret: int)
+{
+	row := ".content." + name + "f";
+	tk->cmd(top, "frame " + row + " -background " + c_bg);
+	tk->cmd(top, sys->sprint("label %s.l -anchor w -background %s -foreground %s -text %s",
+		row, c_bg, c_dim, tk->quote(prompt)));
+	show := "";
+	if(secret)
+		show = " -show *";
+	tk->cmd(top, sys->sprint("entry .content.%s%s -background %s -foreground %s", name, show, c_bg, c_fg));
+	if(mobile){
+		tk->cmd(top, "pack " + row + ".l -side top -anchor w");
+		tk->cmd(top, "pack " + row + " -side top -anchor w -fill x");
+		tk->cmd(top, "pack .content." + name + " -side top -anchor w -fill x -pady 2");
+	}else{
+		tk->cmd(top, "pack " + row + ".l -side left");
+		tk->cmd(top, "pack .content." + name + " -in " + row + " -side left -fill x -expand 1");
+		tk->cmd(top, "pack " + row + " -side top -anchor w -fill x -pady 2");
+	}
+}
+
+# The desktop's window is as wide as it is made: a line is folded at
+# some sixty characters there (a phone's labels are wrapped to its
+# width by lbl).
+Foldat: con 52;
+fold(s: string): string
+{
+	if(mobile)
+		return s;
+	out := "";
+	for(l := lines(s); l != nil; l = tl l){
+		line := "";
+		(nil, w) := sys->tokenize(hd l, " ");
+		for(; w != nil; w = tl w){
+			if(line != "" && len line + 1 + len hd w > Foldat){
+				out += line + "\n";
+				line = hd w;
+			}else if(line == "")
+				line = hd w;
+			else
+				line += " " + hd w;
+		}
+		out += line;
+		if(tl l != nil)
+			out += "\n";
+	}
+	return out;
+}
+
+dskbtn(row, name, text, verb: string)
+{
+	tk->cmd(top, sys->sprint("button %s.%s -text %s -command {send act %s}", row, name, tk->quote(text), verb));
+	tk->cmd(top, sys->sprint("pack %s.%s -side left -padx 2", row, name));
+}
+
+# whether the host's disk, where a hosted machine's files are, is encrypted
+dskhost(): string
+{
+	(out, nil) := runwait("sh" :: "/lib/sh/hostcrypt" :: nil, nil, 8000);
+	(n, f) := sys->tokenize(lastline(out), " ");
+	if(n == 0)
+		return "This machine's own files: cannot tell whether the host's disk is encrypted.";
+	rest := "";
+	for(l := tl f; l != nil; l = tl l)
+		rest += " " + hd l;
+	case hd f {
+	"on" =>
+		return "This machine's own files are on the host's disk, which is encrypted (" + rest[1:] + ").";
+	"off" =>
+		return "This machine's own files are on the host's disk, which is NOT encrypted: turn on the host's disk encryption.";
+	"none" =>
+		return "This machine has no host: what is not on a volume below is in clear.";
+	}
+	return "This machine's own files are on the host's disk: it would not say whether it is encrypted (" + rest[1:] + ").";
+}
+
+dskvolumes(): array of ref Dvol
+{
+	(out, nil) := runwait("sh" :: "-n" :: "/lib/sh/volumes" :: nil, nil, 10000);
+	l: list of ref Dvol;
+	n := 0;
+	for(ll := lines(out); ll != nil; ll = tl ll){
+		(nf, f) := sys->tokenize(hd ll, " ");
+		if(nf != 5)
+			continue;
+		a := array[5] of string;
+		for(i := 0; i < 5; i++){
+			a[i] = hd f;
+			f = tl f;
+		}
+		l = ref Dvol(a[0], a[1], a[2], a[3], a[4] == "kept") :: l;
+		n++;
+	}
+	v := array[n] of ref Dvol;
+	for(; l != nil; l = tl l)
+		v[--n] = hd l;
+	return v;
+}
+
+# a volume's keys, by name and kind
+dskslots(dev: string): string
+{
+	(out, err) := runwait("disk/crypt" :: "ls" :: dev :: nil, nil, 8000);
+	if(err != nil)
+		return "its keys cannot be listed: " + err;
+	s := "";
+	for(l := lines(out); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n < 3 || hd f != "slot")
+			continue;
+		if(s != nil)
+			s += ", ";
+		s += hd tl f;
+		if(hd tl tl f == "device")
+			s += " (security key)";
+	}
+	if(s == nil)
+		return "no keys listed";
+	return "keys: " + s;
+}
+
+dskaction(verb: string)
+{
+	if(dsk_busy){
+		flashstatus("still at work on the last one");
+		return;
+	}
+	if(verb == "dskdone"){
+		dsk_keys = nil;
+		dsk_result = nil;
+		buildpanel(CatDisks);
+		return;
+	}
+	if(verb == "dsknew"){
+		dev := strip(eget(".content.dskdev"));
+		dir := strip(eget(".content.dskdir"));
+		if(dev == nil || dir == nil){
+			dsksay("Name the device and the directory.");
+			return;
+		}
+		if(hasblank(dev) || hasblank(dir)){
+			dsksay("A name with a blank in it cannot be listed.");
+			return;
+		}
+		dsk_busy = 1;
+		dsksay("Making " + dev + " a volume ...");
+		spawn dskworker("new", "sh" :: "-n" :: "/lib/sh/volumes" :: "new" :: dev :: dir :: nil, nil, 120000);
+		return;
+	}
+	if(len dsk_vols > 0){
+		s := tk->cmd(top, ".content.dsklb curselection");
+		if(s != nil && s[0] >= '0' && s[0] <= '9')
+			dsk_sel = int s;
+	}
+	if(verb == "dsksel"){
+		buildpanel(CatDisks);
+		return;
+	}
+	if(dsk_sel < 0 || dsk_sel >= len dsk_vols)
+		return;
+	v := dsk_vols[dsk_sel];
+	if(verb == "dskrm"){
+		dsk_busy = 1;
+		spawn dskworker("rm", "sh" :: "-n" :: "/lib/sh/volumes" :: "rm" :: v.dev :: nil, nil, 10000);
+		return;
+	}
+	if(verb == "dskforget"){
+		dsk_busy = 1;
+		spawn dskworker("forget", "disk/crypt" :: "forget" :: v.dev :: nil, nil, 10000);
+		return;
+	}
+	# the rest open the volume first: by the recovery key given, or by
+	# what disk/crypt tries with none (the kept key, a security key)
+	key := strip(eget(".content.dskkey"));
+	name := strip(eget(".content.dskname"));
+	tk->cmd(top, ".content.dskkey delete 0 end");
+	auth: list of string;
+	input: string;
+	if(key != nil){
+		auth = "-r" :: nil;
+		input = key + "\n";
+	}
+	argv: list of string;
+	what := "";
+	case verb {
+	"dskkeep" =>
+		what = "keep";
+		argv = "disk/crypt" :: "keep" :: append2(auth, v.dev :: nil);
+	"dskrec" or "dsksk" or "dskdel" =>
+		if(name == nil || hasblank(name)){
+			dsksay("Give the key a name, one word.");
+			return;
+		}
+		case verb {
+		"dskrec" =>
+			what = "recovery";
+			argv = "disk/crypt" :: "slot" :: "recovery" :: append2(auth, v.dev :: name :: nil);
+		"dsksk" =>
+			what = "seckey";
+			argv = "disk/crypt" :: "slot" :: "add" :: append2(auth, v.dev :: name :: nil);
+		"dskdel" =>
+			what = "del";
+			argv = "disk/crypt" :: "slot" :: "rm" :: append2(auth, v.dev :: name :: nil);
+		}
+	* =>
+		return;
+	}
+	dsk_busy = 1;
+	if(key == nil)
+		dsksay("Touch the security key when it blinks ...");
+	else
+		dsksay("...");
+	spawn dskworker(what, argv, input, Waitkey);
+}
+
+rev(l: list of string): list of string
+{
+	r: list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+append2(a, b: list of string): list of string
+{
+	r: list of string;
+	for(; a != nil; a = tl a)
+		r = hd a :: r;
+	for(; r != nil; r = tl r)
+		b = hd r :: b;
+	return b;
+}
+
+hasblank(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == ' ' || s[i] == '\t' || s[i] == '\n')
+			return 1;
+	return 0;
+}
+
+dsksay(s: string)
+{
+	dsk_result = s;
+	if(category == CatDisks)
+		buildpanel(CatDisks);
+}
+
+dskworker(what: string, argv: list of string, input: string, ms: int)
+{
+	(out, err) := runwait(argv, input, ms);
+	dskch <-= what + "\n" + err + "\n" + out;
+}
+
+# what\nerror\noutput
+dskresult(r: string)
+{
+	dsk_busy = 0;
+	l := lines2(r);
+	what := hd l;
+	err := hd tl l;
+	out := tl tl l;
+	msg := "";
+	if(err != nil){
+		# the command's own words are its last line of output
+		msg = err;
+		for(o := out; o != nil; o = tl o)
+			if(hd o != nil)
+				msg = hd o;
+	}else case what {
+	"new" =>
+		msg = "The volume is made. These are its two recovery keys, each in two lines: either opens it. Keep them in two places.";
+		for(o := out; o != nil; o = tl o)
+			if(iskey(hd o))
+				dsk_keys = hd o :: dsk_keys;
+		dsk_keys = append2(nil, rev(dsk_keys));
+	"recovery" =>
+		msg = "The new recovery key, which opens it from now on (one key, in two lines):";
+		for(o := out; o != nil; o = tl o)
+			if(iskey(hd o))
+				dsk_keys = hd o :: dsk_keys;
+	"seckey" =>
+		msg = "The security key now opens it.";
+	"del" =>
+		msg = "That key no longer opens it.";
+	"keep" =>
+		msg = "It opens at login from now on: its key is kept with your other keys.";
+	"forget" =>
+		msg = "Its key is no longer kept: it opens by a recovery or security key.";
+	"rm" =>
+		msg = "No longer listed. The volume itself is as it was.";
+	}
+	dsk_result = msg;
+	if(category == CatDisks)
+		buildpanel(CatDisks);
+}
+
+# a recovery key as disk/crypt prints one: groups of four hex digits
+iskey(s: string): int
+{
+	if(len s < 40)
+		return 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(i%5 == 4){
+			if(c != '-')
+				return 0;
+		}else if(!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+			return 0;
+	}
+	return 1;
+}
+
+# lines, the empty ones kept
+lines2(s: string): list of string
+{
+	r: list of string;
+	j := 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n'){
+			r = s[j:i] :: r;
+			j = i+1;
+		}
+	r = s[j:] :: r;
+	l: list of string;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	while(len l < 3)
+		l = append2(l, "" :: nil);
+	return l;
+}
+
 # ── Action dispatch ────────────────────────────────────────────
 
 handleaction(a: string)
@@ -2039,6 +2490,10 @@ handleaction(a: string)
 		arg = int hd tl toks;
 	if((len tok > 4 && tok[0:4] == "wifi") || (len tok > 2 && tok[0:2] == "bt")){
 		netaction(tok);
+		return;
+	}
+	if(len tok > 3 && tok[0:3] == "dsk"){
+		dskaction(tok);
 		return;
 	}
 	case tok {

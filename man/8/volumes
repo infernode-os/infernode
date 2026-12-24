@@ -111,6 +111,14 @@ which keeps the caller's name space: what it mounts is otherwise its own alone.
 A volume's slots and whether its key is kept are
 .IR diskcrypt (4)'s
 to change.
+.PP
+The Disks panel of
+.B wm/settings
+is a client of this list and of
+.IR diskcrypt (4):
+it shows each volume and its keys, says whether it opens at login,
+adds and removes keys and makes a new volume.
+It does not open or lock one: a mount it made would be its own.
 .SH EXAMPLES
 A data disk that opens at login:
 .IP

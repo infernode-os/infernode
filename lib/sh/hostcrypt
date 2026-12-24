@@ -20,16 +20,17 @@
 # the answer is read.  $INFERNODE_HOSTCRYPT_FAKE, if the host has set
 # it, is printed in place of the answer, for tests.
 load std
+# (no exit: a program that runs this in its own process, as Settings
+# does, waits for it to return)
+fake=()
+if {! ~ $#emuhost 0} {
+	fake=`{os sh -c 'echo $INFERNODE_HOSTCRYPT_FAKE' >[2] /dev/null}
+}
 if {~ $#emuhost 0} {
 	echo none
-	exit
-}
-fake=`{os sh -c 'echo $INFERNODE_HOSTCRYPT_FAKE' >[2] /dev/null}
-if {! ~ $#fake 0} {
+} {! ~ $#fake 0} {
 	echo $fake
-	exit
-}
-if {~ $emuhost MacOSX} {
+} {~ $emuhost MacOSX} {
 	s=`{os fdesetup status >[2] /dev/null}
 	if {~ $"s '*FileVault is On*'} {
 		echo on FileVault

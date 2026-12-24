@@ -359,6 +359,15 @@ testGrep(t: ref T)
 	r = grep->exec("needle " + dir + "/plain.txt");
 	t.assertseq(r, "no matches found", "a file without the pattern has no matches");
 
+	# a directory of directories, with no -r: nothing was looked into
+	mkdir(dir + "/tree");
+	mkdir(dir + "/tree/a");
+	put(dir + "/tree/a/f", "needle\n");
+	r = grep->exec("needle " + dir + "/tree");
+	t.assert(contains(r, "0 files looked into") && contains(r, "1 directories") && contains(r, "-r"),
+		"directories not searched are said not to be: " + r);
+	t.assert(contains(grep->exec("-r needle " + dir + "/tree"), "1 matches"), "and -r searches them");
+
 	# three files of 150 matching lines: 200 are reported, and said to be
 	body := "";
 	for(i := 0; i < 150; i++)

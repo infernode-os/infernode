@@ -121,6 +121,20 @@ given a `-c` of its own.
   `working` until every answer is in, and reports to agent 0 once, then
   (`tests/host/agent_report_test.sh`); it was not told, and what it had
   said by then was its report.
+- **What is taken from an agent is taken from those it made.** An agent
+  given a path has a copy of its maker's grant; `unbindpath` and
+  `setperm ... ro` on the maker left the copy, all the way down. tools9p
+  keeps what it gave each agent and, when its own grants change, writes to
+  that agent's ctl what it no longer has the right to; that one does the
+  same before it answers, and one that does not answer is ended. A task
+  agent, with its own tab and grants, is not reached (the user takes the
+  path from it there), nor is a subagent `spawn` has set to run at a
+  time, whose name space is that of the call which set it.
+- **Handing on some of what one has is `paths=` with those paths.** The
+  agent made sees them alone, in their place in the tree: 120 folders of
+  400 are a view of 120, with no bind and nothing to build. Asked to have
+  an agent look at 40 of 200 folders, a model gave it the 200 and a list
+  until `agent`'s documentation said this.
 - **An agent on another machine is lent, not granted as a path.** The
   user mounts its client view and writes `lend <path>` to
   `/mnt/toolctl/ctl`; the `agent` tool then has it at

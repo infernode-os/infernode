@@ -187,6 +187,34 @@ procs
 sh -c 'echo close 1 > /mnt/toolctl/agents/ctl'
 newagent
 cat /mnt/toolctl/agents/ctl
+
+echo '@@ revoke'
+echo close 1 > /mnt/toolctl/agents/ctl
+for i in \`{cat /mnt/toolctl/agents/ctl | sed 's/ .*//'} { echo close \$i > /mnt/toolctl/agents/ctl }
+sleep 1
+turn 'SCENARIO:agent_ask go'
+turn 'SCENARIO:tree_note go'
+sleep 5
+cat /mnt/toolctl/agents/ctl
+# the two just made and the one the second made: ids follow one another
+pre=\`{sed 1q /mnt/toolctl/agents/ctl | spec | sed 's/[0-9]+\$//'}
+kids=()
+for i in 13 14 15 16 17 { if {ftest -e \$pre^\$i/ctl} {kids=\$kids \$pre^\$i} }
+fn asked {	# each agent, a grandchild among them, told to read the file
+	echo '-- '\$1
+	for k in \$kids {
+		mount -A \$k/ctl /n/o1
+		s=\`{cat /n/o1/new}
+		echo 'SCENARIO:kid_read go' > /n/o1/\$s/input
+		cat /n/o1/\$s/text > /dev/null
+		echo read: \`{grep 'tool read: done' /n/o1/\$s/log}
+		unmount /n/o1
+	}
+}
+asked before
+echo unbindpath /usr/agentloop > /mnt/toolctl/ctl
+echo paths \`{grep agentloop /mnt/toolctl/paths}
+asked after
 echo DRIVER_DONE
 EOF
 chmod +x "$SCRIPT"
@@ -317,6 +345,18 @@ fi
 
 expect "every agent closed, none is left" close '^left 0$'
 expect "nor any post" close '^posts 0$'
+n=$(section revoke | sed -n '/^-- before/,/^paths/p' | grep -c 'done, .*alpha')
+if [ "$n" -eq 3 ]; then
+	echo "PASS: two agents and one of theirs read what the path given them has"
+else
+	echo "FAIL: two agents and one of theirs read what the path given them has ($n)"; FAILED=$((FAILED + 1))
+fi
+if section revoke | grep -q '^paths$' &&
+   [ "$(section revoke | sed '1,/^-- after/d' | grep -c '^read: .*does not exist')" -eq 3 ]; then
+	echo "PASS: the path taken from their maker is gone from all three"
+else
+	echo "FAIL: the path taken from their maker is gone from all three"; FAILED=$((FAILED + 1))
+fi
 expect "an id closed is not known" close 'no agent 1 of this agent'
 expectnot "and is not used again" close '^1 ready'
 expect "a new agent takes a new id" close '^12 ready'

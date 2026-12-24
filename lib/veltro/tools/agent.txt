@@ -11,6 +11,11 @@ An agent has only what you give it: tools of your own (read, list, find,
 search and grep if you name none) and paths you hold, ":ro" after a path
 to give it read-only.  Give it what its work needs and no more.  Its
 workspace is yours: what it writes is staged with your own writes.
+Its paths are its world: they are the boundary, not what you tell it.
+To have it work on some of what is in a folder, give it those and not
+the folder with a list of what to look at, however many there are:
+paths=/x/a:ro,/x/b:ro,...  It then sees /x with a and b in it and nothing
+else, and can search it whole (grep -r).
 type= gives it a role, /lib/veltro/agents/<role>.txt: explore, plan,
 research, verify or task.
 
@@ -23,6 +28,11 @@ Work in parallel: make one agent per independent part, send each its
 brief, then wait for each.  After send you are told, in a note, when it
 has answered.  Close each agent when its work is done; how many may be
 alive at once is a limit the user sets ("agent list" shows it).
+
+When several agents have changed one thing, it is not done when the last
+of them is: one that finished early worked on what another then changed.
+Read the whole as it now is, or have an agent of type verify do it, and
+put right what does not fit, before you say it is done.
 
 Do not answer a message only to acknowledge it.  Agents whose messages
 each begin the other's next turn go on for ever, so a send is refused

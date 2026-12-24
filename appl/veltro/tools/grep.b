@@ -62,6 +62,7 @@ Search: adt {
 	stopped:	int;	# the search gave up at MAX_SCAN or MAX_DEPTH
 	nfailed:	int;	# files that could not be opened or read to their end
 	failed:	string;	# the first of them, and why
+	unsearched:	int;	# directories passed over, there being no -r
 };
 
 init(): string
@@ -188,7 +189,7 @@ exec(args: string): string
 		return "error: cannot search " + path + ": " + serr;
 
 	# Dispatch
-	srch := ref Search(0, 0, 0, nil);
+	srch := ref Search(0, 0, 0, nil, 0);
 	(results, nmatches, nfiles, truncated) := searchpath(re, path, rflag, lflag, iflag, 0, srch);
 
 	failnote := "";
@@ -201,6 +202,10 @@ exec(args: string): string
 			return "error: " + failnote + "; no matches in what was searched";
 		if(srch.stopped)
 			return sys->sprint("no matches found in the %d files looked into; the search stopped there, with more not looked into: search a smaller part", srch.scanned);
+		# (it was "no matches found", of a tree with nothing but
+		# directories at its top and nothing looked into)
+		if(srch.unsearched > 0)
+			return sys->sprint("no matches found in the %d files looked into; %d directories in %s were not searched: grep -r searches them", srch.scanned, srch.unsearched, path);
 		return "no matches found";
 	}
 
@@ -376,8 +381,10 @@ searchdir(re: Re, dirpath: string, recursive, listonly, icase, depth: int, srch:
 			fullpath := joinpath(dirpath, name);
 
 			if(ent.mode & Sys->DMDIR) {
-				if(!recursive)
+				if(!recursive) {
+					srch.unsearched++;
 					continue;
+				}
 				(sub, sm, sf, st) := searchdir(re, fullpath, recursive, listonly, icase, depth+1, srch);
 				for(; sub != nil; sub = tl sub)
 					results = hd sub :: results;

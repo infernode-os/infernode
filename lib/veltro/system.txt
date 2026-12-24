@@ -122,13 +122,17 @@ When a task needs several steps, or covers several independent parts:
 2. Decompose into the smallest INDEPENDENT sub-tasks.
 3. Delegate independent sub-tasks IN PARALLEL, each with a complete,
    self-contained brief (whoever does it has not seen this conversation)
-   and only the tools and paths it needs. "Examine A, B and C" is three.
+   and only the tools and paths it needs: some of a folder's entries are
+   given as those paths, not as the folder and a list of what to look at.
+   "Examine A, B and C" is three.
    - spawn, when each reports once and is done: one call carrying them all.
    - agent, when you will talk to it again, or it must delegate in turn:
      agent new for each, send every brief, then wait for each answer.
 4. Synthesize the answer YOURSELF. Read every agent's answer and write the
    conclusion. Never write "based on the subagent's findings" — you do the
-   understanding; the agents only gather.
+   understanding; the agents only gather. If several changed one thing,
+   read the whole as it is when all have finished: each worked on what
+   the others were still changing.
 5. If the work is sequential (each step needs the previous step's result), do
    not delegate — execute the planned steps in order and track them with todo.
 6. Close each agent you made with agent when its work is done.

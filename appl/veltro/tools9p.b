@@ -93,6 +93,8 @@ Tools9p: module {
 		at:	string;			# not made here: where the user mounted it (lend)
 		convs:	list of ref Conv;	# and the conversations with it
 		lock:	chan of int;		# held while one is opened
+		paths:	list of ref BoundPath;	# what it was given of its maker's grants
+		cut:	chan of (string, chan of string);	# to its process: lines for its ctl
 	};
 
 	# A conversation with a lent agent: a session of the far harness's,
@@ -2760,7 +2762,7 @@ agentspec(id: int): string
 
 # An id for a new child of this agent, if the limits leave room for one.
 # In the serve loop.
-agentreserve(session: int): (int, string)
+agentreserve(session: int, paths: list of ref BoundPath): (int, string)
 {
 	(ans, err) := treereq("reserve " + string len agents);
 	if(err != nil)
@@ -2772,7 +2774,8 @@ agentreserve(session: int): (int, string)
 	if(id <= 0)
 		return (0, "the tree's answer is no id: " + ans);
 	agl <-= 1;
-	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil, chan[1] of int) :: agents;
+	agents = ref Agent(id, 0, 0, session, chan[1] of int, nil, nil, chan[1] of int,
+		paths, chan[1] of (string, chan of string)) :: agents;
 	<-agl;
 	return (id, nil);
 }
@@ -2905,7 +2908,7 @@ lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
 			err = sys->sprint("lent already: agent %d", (hd l).id);
 	id := 0;
 	if(err == nil)
-		(id, err) = agentreserve(-1);
+		(id, err) = agentreserve(-1, nil);
 	if(err != nil) {
 		srv.reply(ref Rmsg.Error(m.tag, "lend refused: " + err));
 		return;
@@ -3093,7 +3096,7 @@ agentnew(srv: ref Styxserver, m: ref Tmsg.Write, c: ref Fid, spec: string)
 		(toollist, pathcaps, err) = delegation(rest);
 	id := 0;
 	if(err == nil)
-		(id, err) = agentreserve(sessionkey(c.path));
+		(id, err) = agentreserve(sessionkey(c.path), pathcaps);
 	if(err != nil) {
 		srv.reply(ref Rmsg.Error(m.tag, "agent refused: " + err));
 		return;
@@ -3118,9 +3121,12 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 	ready := chan[1] of string;
 	pidc := chan[1] of int;
 	stop := chan[1] of int;
-	if((sa := findchild(id, 0)) != nil)
+	cut := chan[1] of (string, chan of string);
+	if((sa := findchild(id, 0)) != nil) {
 		stop = sa.stop;
-	spawn agentproc(id, rargs, persona, pidc, ready, stop);
+		cut = sa.cut;
+	}
+	spawn agentproc(id, rargs, persona, pidc, ready, stop, cut);
 	pid := <-pidc;
 	closed := 0;
 	agl <-= 1;
@@ -3162,7 +3168,8 @@ agentstart(cr: ref Callreply, c: ref Fid, id: int, rargs: list of string, person
 
 # The agent's process: its name space, its tool service and harness in
 # it, and its views posted, served by exporting them from here.
-agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string, stop: chan of int)
+agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, ready: chan of string, stop: chan of int,
+	cut: chan of (string, chan of string))
 {
 	# descriptors of its own: its account's fid goes when it is gone
 	pid := sys->pctl(Sys->FORKNS|Sys->FORKFD, nil);
@@ -3204,7 +3211,116 @@ agentproc(id: int, rargs: list of string, persona: string, pidc: chan of int, re
 		sys->export(fd, "/mnt/veltro", Sys->EXPASYNC);
 	<-stop =>
 		spawn tosessions("ctl", "cancel");
+	(cmds, rc) := <-cut =>
+		spawn cutpaths(cmds, rc);
 	}
+}
+
+# In the agent's name space: what its maker no longer holds taken from
+# it, by its own ctl, which does the same for the agents it made before
+# it answers.
+cutpaths(cmds: string, rc: chan of string)
+{
+	why: string;
+	fd := sys->open(controlmount("/tool") + "/ctl", Sys->OWRITE);
+	if(fd == nil)
+		why = sys->sprint("its ctl: %r");
+	(nil, l) := sys->tokenize(cmds, "\n");
+	for(; l != nil && why == nil; l = tl l) {
+		b := array of byte hd l;
+		if(sys->write(fd, b, len b) != len b)
+			why = sys->sprint("%s: %r", hd l);
+	}
+	rc <-= why;
+}
+
+# What this agent's children hold of its grants that it holds no more, or
+# no more to write, and the lines that take it from each.  A child was
+# given a copy, and the user's taking a path back from its maker left it
+# there.  In the serve loop, after a change to the grants.
+overgrants(): list of (ref Agent, string)
+{
+	cuts: list of (ref Agent, string);
+	for(l := agents; l != nil; l = tl l) {
+		a := hd l;
+		cmds := "";
+		keep: list of ref BoundPath;
+		for(pl := a.paths; pl != nil; pl = tl pl) {
+			b := hd pl;
+			if(!childpathallowed(b.path)) {
+				cmds += "unbindpath " + b.path + "\n";
+				continue;
+			}
+			if(b.perm != "ro" && pathperm(b.path) == "ro") {
+				cmds += "setperm " + b.path + " ro\n";
+				b = ref BoundPath(b.path, "ro");
+			}
+			keep = b :: keep;
+		}
+		a.paths = keep;
+		if(cmds != "")
+			cuts = (a, cmds) :: cuts;
+	}
+	return cuts;
+}
+
+# The grants have changed: the write that did it is answered once every
+# agent below has lost what was taken.
+grantschanged(srv: ref Styxserver, m: ref Tmsg.Write)
+{
+	cuts := overgrants();
+	if(cuts == nil)
+		srv.reply(ref Rmsg.Write(m.tag, len m.data));
+	else
+		spawn narrowagents(callstart(m.tag, len m.data, nil), cuts);
+	postevent(srv, "paths");
+}
+
+CUTTIME: con 35;	# s: one being made is told when it is up, 30 s at most
+
+narrowagents(cr: ref Callreply, cuts: list of (ref Agent, string))
+{
+	done := chan of int;
+	n := 0;
+	for(l := cuts; l != nil; l = tl l) {
+		(a, cmds) := hd l;
+		spawn narrowagent(a, cmds, done);
+		n++;
+	}
+	for(; n > 0; n--)
+		<-done;
+	answer(cr, ref Rmsg.Write(cr.tag, cr.count));
+}
+
+# One that does not do as it is told is ended, and all below it: it is
+# not left with what was taken.
+narrowagent(a: ref Agent, cmds: string, done: chan of int)
+{
+	tick := chan of int;
+	tpid := chan[1] of int;
+	spawn agenttimer(tick, tpid, CUTTIME*1000);
+	tp := <-tpid;
+	rc := chan[1] of string;
+	why := "it did not answer";
+	told := 0;
+	alt {
+	a.cut <-= (cmds, rc) =>
+		told = 1;
+	<-tick =>
+		;
+	}
+	if(told)
+		alt {
+		why = <-rc =>
+			killpid(tp);
+		<-tick =>
+			;
+		}
+	if(why != nil && findchild(a.id, 0) == a) {
+		sys->fprint(stderr, "tools9p: agent %d ended: a path taken from it: %s\n", a.id, why);
+		endagent(a.id, agentdrop(a.id));
+	}
+	done <-= 0;
 }
 
 # The agent's harness's events, to its parent: "agent <id> <session>
@@ -3892,8 +4008,7 @@ Serve:
 						existing.perm = bperm;  # update perm on re-bind
 					else
 						boundpaths = ref BoundPath(bpath, bperm) :: boundpaths;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "paths");
+					grantschanged(srv, m);
 				} else if(len data > 11 && data[0:11] == "unbindpath ") {
 					p := data[11:];
 					perr := validatepath(p);
@@ -3906,8 +4021,14 @@ Serve:
 						if((hd bl).path != p)
 							nl = hd bl :: nl;
 					boundpaths = nl;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "paths");
+					# (and one given at start with no permission named,
+					# as /dis/wm is: it stayed, and this said it was done)
+					nx: list of string;
+					for(xl := extpaths; xl != nil; xl = tl xl)
+						if(hd xl != p)
+							nx = hd xl :: nx;
+					extpaths = nx;
+					grantschanged(srv, m);
 				} else if(len data > 8 && data[0:8] == "setperm ") {
 					# "setperm <path> <ro|rw|live>" — change perm on existing bound path
 					rest := data[8:];
@@ -3924,8 +4045,7 @@ Serve:
 					existing2 := findboundpath(spath);
 					if(existing2 != nil) {
 						existing2.perm = sperm;
-						srv.reply(ref Rmsg.Write(m.tag, len m.data));
-						postevent(srv, "paths");
+						grantschanged(srv, m);
 					} else {
 						srv.reply(ref Rmsg.Error(m.tag, "path not bound: " + spath));
 					}

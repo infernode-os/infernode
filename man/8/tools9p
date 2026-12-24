@@ -76,6 +76,16 @@ To claim something there,
 .RB ( new
 by name) makes a file or fails, so of several agents one has it.
 .PP
+A path taken away with
+.B unbindpath
+or made
+.B ro
+with
+.B setperm
+is taken from, or made read-only for, the agents this one has made and given it
+or a part of it, and those they have made;
+the write is answered when that is done.
+.PP
 Activity scratch is always
 .B /tmp/veltro/scratch cow
 and is constructed specially. Passing that path with

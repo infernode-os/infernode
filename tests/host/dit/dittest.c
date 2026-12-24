@@ -23,12 +23,18 @@ is(void)
 	return (v & DITBIT) != 0;
 }
 
+#else
+static int is(void) { return 0; }
+#endif
+
+/* on every machine: sha2.c is linked without its own */
 static void look(void) { seen++; if(!is()) unset++; }
 void _sha256block(SHA256state *s, uchar *p) { USED(s); USED(p); look(); }
 int sha256arm64ok(void) { return 0; }
 void sha256arm64blocks(u32int *h, const uchar *p, ulong n) { USED(h); USED(p); USED(n); look(); }
 void _sha512block(SHA512state *s, uchar *p) { USED(s); USED(p); look(); }
 
+#ifdef DITGET
 static int inner(void) { DITON; return is(); }
 static int outer(int way) { DITON; if(way == 0) return inner() && is(); if(way == 1){ inner(); return is(); } return is(); }
 static void *thread(void *a) { USED(a); return (void*)(uintptr_t)(is() | inner()<<1 | is()<<2); }

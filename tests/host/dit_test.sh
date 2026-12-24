@@ -85,7 +85,7 @@ if build "$TMP/t" $CC; then
 		fail "on this machine: $out"
 	fi
 else
-	fail "dittest.c does not build: $(head -5 "$TMP/cc.log")"
+	fail "dittest.c does not build: $(grep -v warning: "$TMP/cc.log" | grep -m5 "error\|undefined" || tail -5 "$TMP/cc.log")"
 fi
 
 X=aarch64-linux-gnu-gcc; Q=$(command -v qemu-aarch64 || command -v qemu-aarch64-static)
@@ -95,7 +95,7 @@ if command -v $X >/dev/null 2>&1 && [ -n "$Q" ]; then
 		out="$($Q -cpu max "$TMP/x")" && [ "$out" != NODIT ] && pass "qemu-aarch64 -cpu max: $out" || fail "qemu-aarch64 -cpu max: $out"
 		out="$($Q -cpu cortex-a72 "$TMP/x")" && [ "$out" = NODIT ] && pass "qemu-aarch64 -cpu cortex-a72, which has none: does nothing" || fail "qemu-aarch64 -cpu cortex-a72: $out"
 	else
-		fail "dittest.c does not cross-build: $(head -5 "$TMP/cc.log")"
+		fail "dittest.c does not cross-build: $(grep -v warning: "$TMP/cc.log" | grep -m5 "error\|undefined" || tail -5 "$TMP/cc.log")"
 	fi
 else
 	echo "note: no $X with qemu-aarch64: Linux on a core with DIT not checked"

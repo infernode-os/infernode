@@ -202,9 +202,19 @@ on it:
 .EX
 disk/crypt init '#S/nvme0p3' > /tmp/keys   # write them down
 disk/crypt slot add -r '#S/nvme0p3' yubikey < /tmp/keys
+disk/gefs -k yubikey -r $user '#S/nvme0p3' # touch the key
+disk/gefs -k yubikey -M main:/n/gefs '#S/nvme0p3'
+.EE
+.PP
+.IR Gefs (4)
+opens a volume itself, which is quicker than its using the
+.B data
+file.
+Any other file system, or program, uses the file:
+.IP
+.EX
 disk/crypt '#S/nvme0p3'                    # touch the key
-disk/gefs -r $user /n/crypt/data
-disk/gefs /n/crypt/data
+disk/kfs /n/crypt/data
 .EE
 .PP
 The same in a file on a machine that has no disk to spare:

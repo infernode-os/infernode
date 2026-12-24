@@ -104,6 +104,16 @@ one() {
 	want "its file" '^gefs a file in gefs on an encrypted volume$'
 	want "its megabyte" '^gefs big same$'
 	want "its directory and snapshot" '^gefs files 199 snap 200$'
+	want "gefs opening the volume itself: its check" '^direct check $'
+	want "the file made through the server" '^direct a file in gefs on an encrypted volume$'
+	want "the megabyte" '^direct big same$'
+	want "-K with the file system served on the standard input refused" '^direct stdin gefs: -K reads the standard input'
+	want "a wrong recovery key refused" '^direct badkey gefs: .*recovery key'
+	want "no key asked for and none kept: refused" '^direct nokey gefs: .*no slot for a device'
+	want "-K on what is no volume refused" '^direct notvol gefs: .*not an encrypted volume'
+	want "opened by the kept key, with nobody there" '^direct kept $'
+	want "what it wrote read back" '^direct written with no server between$'
+	want "the same file system through the server afterwards" '^layered after direct $'
 	want "ran to its end" '^done$'
 
 	# Python, from the description: the same bytes, by either key left
@@ -114,7 +124,7 @@ one() {
 	ok "Python reads what InferNode wrote into its volume" '$PY read "$D/pyimg" "$D/pyrec" 20480 40 | grep -q "written by InferNode into a volume of Py"'
 	# nothing in clear on the devices
 	ok "none of it in clear on the device" '! grep -q -a "nobody else should read\|in the middle of a unit" "$D/img"'
-	ok "nor the names and contents gefs was given" '! grep -q -a "unlikelyname\|a file in gefs\|nobody else should read" "$D/gimg"'
+	ok "nor the names and contents gefs was given" '! grep -q -a "unlikelyname\|a file in gefs\|nobody else should read\|no server between" "$D/gimg"'
 	ok "nor any key in the logs" '! grep -q -f <(tr -d - < "$D/rec" | cut -c1-24) "$D/log" "$D/init.err"'
 	[ $r = 0 ] || { echo "--- $D/log"; cat "$D/log" | cut -c1-300; }
 	[ $r = 0 ] && rm -rf "$D"

@@ -304,102 +304,16 @@ ls(dev: string)
 # always a slot: it is the proof that whoever asks may have it kept).
 unlock(dev: string, nokept: int): (ref Vol, array of byte)
 {
-	(l, err) := dc->headers(dev);
+	(v, secret, slot, err) := dc->unlock(dev, ref Diskcrypt->How(recov, slotname, nokept, wait, rdonly));
 	if(err != nil)
 		fail(err);
-	if(!recov && slotname == nil && !nokept){
-		secret := dc->kept((hd l).id);
-		if(secret != nil){
-			(v, e) := dc->open(dev, secret, rdonly);
-			if(e != nil)
-				fail(e + " (the key kept in factotum; disk/crypt forget drops it)");
-			return (v, secret);
-		}
-	}
-	text: string;
-	if(recov)
-		text = readline();
-	why := dev + " has no slot for a " + kindwanted();
-	if(slotname != nil)
-		why = dev + " has no slot " + slotname;
-	pins: list of (string, string);
-	wrong := 0;
-	for(; l != nil; l = tl l){
-		h := hd l;
-    Slots:
-		for(sl := h.slots; sl != nil; sl = tl sl){
-			s := hd sl;
-			if(slotname != nil && s.name != slotname)
-				continue;
-			secret: array of byte;
-			e: string;
-			if(recov){
-				if(s.kind != "recovery")
-					continue;
-				(secret, e) = ks->recover(s, h.id, text);
-				if(secret == nil && str->splitstrl(e, "not that recovery key").t1 != nil && ++wrong > 1)
-					e = "that recovery key opens none of the slots of " + dev;
-			}else{
-				if(s.kind != "device")
-					continue;
-				pin: string;
-				if(s.pin){
-					for(p := pins; p != nil; p = tl p)
-						if((hd p).t0 == s.dir)
-							pin = (hd p).t1;
-					if(pin == nil){
-						pin = getpin(s.dir);
-						pins = (s.dir, pin) :: pins;
-					}
-				}
-				sys->fprint(sys->fildes(2), "disk/crypt: slot %s: waiting for %s\n", q(s.name), s.dir);
-				(secret, e) = ks->open(s, h.id, pin, wait*1000);
-			}
-			if(secret != nil){
-				(v, oe) := dc->open(dev, secret, rdonly);
-				if(oe == nil){
-					note("open", "vol=" + v.hdr.id + " slot=" + val(s.name));
-					return (v, secret);
-				}
-				ks->clear(secret);
-				e = oe;
-			}
-			why = e;
-			# a device allows few wrong PINs before it locks, and the
-			# next slot would be given the same one
-			if(refusedpin(e))
-				break Slots;
-		}
-	}
-	fail(why);
-	return (nil, nil);
+	if(slot != nil)
+		note("open", "vol=" + v.hdr.id + " slot=" + val(slot));
+	return (v, secret);
 }
 
-kindwanted(): string
-{
-	if(recov)
-		return "recovery key";
-	return "device (a recovery key is read with -r)";
-}
 
-refusedpin(e: string): int
-{
-	for(l := "PIN_INVALID" :: "PIN_AUTH_INVALID" :: "PIN_BLOCKED" :: "PIN_AUTH_BLOCKED" :: "UV_BLOCKED" :: nil; l != nil; l = tl l)
-		if(str->splitstrl(e, hd l).t1 != nil)
-			return 1;
-	return 0;
-}
 
-readline(): string
-{
-	b := array[512] of byte;
-	n := sys->read(sys->fildes(0), b, len b);
-	if(n <= 0)
-		fail("no recovery key on standard input");
-	s := string b[0:n];
-	ks->clear(b);
-	return s;
-}
 
 getpin(dir: string): string
 {

@@ -53,6 +53,7 @@ include "factotum.m";
 	factotum: Factotum;
 include "keyslot.m";
 	ks: Keyslot;
+	login: Login;
 	Slot: import ks;
 include "diskcrypt.m";
 
@@ -623,4 +624,112 @@ forget(id: string): string
 	if(!ishex(id, 8) || !factotum->haskey(spec(id)))
 		return nil;
 	return tell("delkey " + spec(id));
+}
+
+# Open dev as how says.  Returns the volume, its secret (the caller's
+# to clear), the slot that opened it (nil for the kept key) and an error.
+unlock(dev: string, how: ref How): (ref Vol, array of byte, string, string)
+{
+	(l, err) := headers(dev);
+	if(err != nil)
+		return (nil, nil, nil, err);
+	if(!how.recov && how.slot == nil && !how.nokept){
+		secret := kept((hd l).id);
+		if(secret != nil){
+			(v, e) := open(dev, secret, how.rdonly);
+			if(e != nil){
+				ks->clear(secret);
+				return (nil, nil, nil, e + " (the key kept in factotum; disk/crypt forget drops it)");
+			}
+			return (v, secret, nil, nil);
+		}
+	}
+	text: string;
+	if(how.recov){
+		b := array[512] of byte;
+		n := sys->read(sys->fildes(0), b, len b);
+		if(n <= 0)
+			return (nil, nil, nil, "no recovery key on standard input");
+		text = string b[0:n];
+		ks->clear(b);
+	}
+	why := dev + " has no slot for a device (a recovery key is read with -r)";
+	if(how.recov)
+		why = dev + " has no slot for a recovery key";
+	if(how.slot != nil)
+		why = dev + " has no slot " + how.slot;
+	pins: list of (string, string);
+	wrong := 0;
+	for(; l != nil; l = tl l){
+		h := hd l;
+    Slots:
+		for(sl := h.slots; sl != nil; sl = tl sl){
+			s := hd sl;
+			if(how.slot != nil && s.name != how.slot)
+				continue;
+			secret: array of byte;
+			e: string;
+			if(how.recov){
+				if(s.kind != "recovery")
+					continue;
+				(secret, e) = ks->recover(s, h.id, text);
+				if(secret == nil && str->splitstrl(e, "not that recovery key").t1 != nil && ++wrong > 1)
+					e = "that recovery key opens none of the slots of " + dev;
+			}else{
+				if(s.kind != "device")
+					continue;
+				pin: string;
+				if(s.pin){
+					for(p := pins; p != nil; p = tl p)
+						if((hd p).t0 == s.dir)
+							pin = (hd p).t1;
+					if(pin == nil){
+						(pin, e) = askpin(s.dir);
+						if(e != nil)
+							return (nil, nil, nil, e);
+						pins = (s.dir, pin) :: pins;
+					}
+				}
+				sys->fprint(sys->fildes(2), "%s: slot %s: waiting for %s\n", dev, s.name, s.dir);
+				(secret, e) = ks->open(s, h.id, pin, how.wait*1000);
+			}
+			if(secret != nil){
+				(v, oe) := open(dev, secret, how.rdonly);
+				if(oe == nil)
+					return (v, secret, s.name, nil);
+				ks->clear(secret);
+				e = oe;
+			}
+			why = e;
+			# a device allows few wrong PINs before it locks, and the
+			# next slot would be given the same one
+			if(refusedpin(e))
+				break Slots;
+		}
+	}
+	return (nil, nil, nil, why);
+}
+
+refusedpin(e: string): int
+{
+	for(l := "PIN_INVALID" :: "PIN_AUTH_INVALID" :: "PIN_BLOCKED" :: "PIN_AUTH_BLOCKED" :: "UV_BLOCKED" :: nil; l != nil; l = tl l)
+		if(str->splitstrl(e, hd l).t1 != nil)
+			return 1;
+	return 0;
+}
+
+askpin(dir: string): (string, string)
+{
+	if(login == nil)
+		login = load Login Login->PATH;
+	if(login == nil)
+		return (nil, sprint("cannot load %s: %r", Login->PATH));
+	(b, err) := login->readsecret(sys->fildes(0), "PIN for " + dir + ": ");
+	if(err != nil)
+		return (nil, err);
+	s := string b;
+	login->zero(b);
+	if(s == nil)
+		return (nil, "no PIN given");
+	return (s, nil);
 }

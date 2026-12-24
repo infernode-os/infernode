@@ -41,3 +41,5 @@ tarfs tarfs
 veltrosrv veltrosrv
 visionfs visionfs
 wercfs wercfs
+diskcrypt diskcrypt
+crypt diskcrypt

@@ -6,7 +6,10 @@ TARG=\
 SYSMODULES=\
 	arg.m\
 	daytime.m\
+	diskcrypt.m\
 	draw.m\
+	keyring.m\
+	keyslot.m\
 	styx.m\
 	sys.m\
 

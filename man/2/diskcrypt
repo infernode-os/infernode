@@ -40,11 +40,21 @@ Vol: adt {
 	             slots: list of ref Keyslot->Slot): string;
 };
 
+How: adt {
+	recov:   int;
+	slot:    string;
+	nokept:  int;
+	wait:    int;
+	rdonly:  int;
+};
+
 init:    fn(): string;
 create:  fn(dev: string, force: int):
            (ref Vol, array of byte, list of string, string);
 headers: fn(dev: string): (list of ref Header, string);
 open:    fn(dev: string, secret: array of byte, rdonly: int): (ref Vol, string);
+unlock:  fn(dev: string, how: ref How):
+           (ref Vol, array of byte, string, string);
 haskept: fn(id: string): int;
 kept:    fn(id: string): array of byte;
 keep:    fn(id: string, secret: array of byte): string;
@@ -89,6 +99,31 @@ is its secret.
 If one copy of the header is missing, damaged or older, and
 .I rdonly
 is not set, it is made the same as the other.
+.PP
+.B Unlock
+is
+.B headers
+and
+.B open
+with the asking between, as
+.IR diskcrypt (4)
+and
+.IR gefs (4)
+do it:
+by a recovery key read from the standard input if
+.B how.recov
+is set; else by the slots for a device, or the one
+.B how.slot
+names, each given
+.B how.wait
+seconds, a PIN asked for at the console where a slot wants one;
+or, with neither and unless
+.B how.nokept
+is set, by the key
+.IR factotum (4)
+keeps, if it keeps one.
+It returns the volume, its secret, the name of the slot that opened it
+(nil for the kept key), and an error.
 .PP
 .B Vol.read
 and

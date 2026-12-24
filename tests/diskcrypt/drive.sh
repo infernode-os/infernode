@@ -129,4 +129,31 @@ echo gefs files `{ls $d/g/dir | wc -l} snap `{ls $d/gd/s1/dir | wc -l}
 echo halt > $d/ga/ctl
 unmount $d/g; unmount $d/ga; unmount $d/gd
 unmount $d/m
+
+# gefs opening the volume itself: the same file system, no server between
+disk/gefs -K -c $d/gimg < $d/g1 >[2] /dev/null
+echo direct check $status
+disk/gefs -K -M main:$d/g -M adm:$d/ga $d/gimg < $d/g1
+cat $d/g/hello | sed 's/^/direct /'
+cmp $d/plain $d/g/big && echo direct big same
+echo written with no server between > $d/g/direct
+echo halt > $d/ga/ctl
+unmount $d/g; unmount $d/ga
+disk/gefs -K $d/gimg < $d/g1 >[2=1] | sed 's/^/direct stdin /'
+echo wrong-wrong-wrong | disk/gefs -K -c $d/gimg >[2=1] | sed 1q | sed 's/^/direct badkey /'
+disk/gefs -c $d/gimg >[2=1] | sed 1q | sed 's/^/direct nokey /'
+disk/gefs -K -c $d/plain < $d/g1 >[2=1] | sed 1q | sed 's/^/direct notvol /'
+disk/crypt keep -r $d/gimg < $d/g1
+disk/gefs -c $d/gimg >[2] /dev/null
+echo direct kept $status
+disk/gefs -M main:$d/g -M adm:$d/ga $d/gimg
+cat $d/g/direct | sed 's/^/direct /'
+echo halt > $d/ga/ctl
+unmount $d/g; unmount $d/ga
+disk/crypt forget $d/gimg
+# and through the server it is the same file system still
+disk/crypt -r $d/gimg $d/m < $d/g1
+disk/gefs -c $d/m/data >[2] /dev/null
+echo layered after direct $status
+unmount $d/m
 echo done

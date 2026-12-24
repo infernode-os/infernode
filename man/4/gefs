@@ -28,6 +28,10 @@ gefs \- copy-on-write disk file system with snapshots
 .BI -M " aname" : dir
 ] ...
 [
+.BI -k " slot"
+] [
+.B -K
+] [
 .BI -W " journal"
 ]
 .I file
@@ -212,6 +216,36 @@ anyone may attach to
 .BI -m " cachemb"
 the size of the block cache, in megabytes (default 64).
 .TP
+.BI -k " slot"
+.TP
+.B -K
+.I File
+is an encrypted volume
+.RI ( diskcrypt (4)),
+which
+.I gefs
+sees for itself and opens, with any of its options:
+by the key
+.IR factotum (4)
+keeps for it
+.RB ( "disk/crypt keep" ),
+or else by a security key's slot,
+.I slot
+if
+.B -k
+names one; or, with
+.BR -K ,
+by a recovery key read from the standard input (so with
+.BR -M ,
+.B -r
+or
+.BR -c ).
+The file system is the one
+.I gefs
+would find on the volume's
+.B data
+file, without that file's server between it and the disk.
+.TP
 .BI -W " journal"
 write every block written, and every device flush, to the file
 .IR journal ,
@@ -266,6 +300,7 @@ Run again to update; the next boot uses the new trees.
 .B /dis/disk/gefsroot
 .SH SEE ALSO
 .IR kfs (4),
+.IR diskcrypt (4),
 .IR sd (3),
 .IR osinit (8),
 .IR mount (1)

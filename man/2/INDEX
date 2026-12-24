@@ -436,3 +436,5 @@ tlspsk dp9ik
 tls tls
 legacy legacy
 nn nn
+diskcrypt diskcrypt
+keyslot keyslot

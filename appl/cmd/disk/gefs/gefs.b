@@ -7,7 +7,7 @@ implement Gefs;
 # the design in 9front's sys/doc/gefs.ms). The disk format is 9front's,
 # byte for byte, so a disk made by either is read by the other.
 #
-#	disk/gefs [-r user] [-cRSAd] [-m cachemb] [-M aname:dir]... [-W journal] dev
+#	disk/gefs [-r user] [-cRSAd] [-k slot] [-K] [-m cachemb] [-M aname:dir]... [-W journal] dev
 #
 # serves the file system on fd 0, as kfs does:
 #
@@ -26,6 +26,8 @@ implement Gefs;
 # -S		permissive: anyone may attach to adm
 # -m mb		block cache size in megabytes (default 64)
 # -M an:dir	mount the attach name an (main, adm, dump, a label) on dir
+# -k slot	dev is an encrypted volume (diskcrypt(4)): open it by this slot
+# -K		... by a recovery key read from the standard input
 # -W file	write a journal of every block written and every device
 #		flush to file, from which tests/host/gefs_crash_test.sh
 #		makes the disks a power cut could leave
@@ -50,6 +52,11 @@ include "daytime.m";
 include "styx.m";
 	styx: Styx;
 	Tmsg, Rmsg: import styx;
+include "keyring.m";
+include "keyslot.m";
+include "diskcrypt.m";
+	dc: Diskcrypt;
+	Vol: import dc;
 
 Gefs: module
 {
@@ -120,6 +127,13 @@ admid := -1;
 srvfd: ref Sys->FD;
 wjfd: ref Sys->FD;	# -W: the write journal, for crash tests
 
+# An encrypted volume (diskcrypt(4)) is opened here, not through a file
+# server: one process between the file system and its disk, where a
+# mount of disk/crypt's file is three and half the speed.  Blocks are
+# whole units of the volume, so each is one read or write of the device.
+vol: ref Vol;
+volhow: ref Diskcrypt->How;
+
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -137,7 +151,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	cachemb := 64;
 	mounts: list of (string, string);
 	arg->init(argv);
-	arg->setusage("disk/gefs [-r user] [-cRSd] [-m cachemb] [-M aname:dir]... [-W journal] dev");
+	arg->setusage("disk/gefs [-r user] [-cRSd] [-k slot] [-K] [-m cachemb] [-M aname:dir]... [-W journal] dev");
+	volhow = ref Diskcrypt->How(0, nil, 0, 60, 0);
 	while((c := arg->opt()) != 0)
 		case c {
 		'r' =>
@@ -149,6 +164,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		'A' =>	;	# no authentication either way
 		'd' =>	debug++;
 		'm' =>	cachemb = int arg->earg();
+		'k' =>	volhow.slot = arg->earg();
+		'K' =>	volhow.recov = 1;
 		'W' =>
 			wj := arg->earg();
 			wjfd = sys->create(wj, Sys->OWRITE, 8r644);
@@ -169,6 +186,11 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(len argv != 1)
 		arg->usage();
 	dev := hd argv;
+	if(volhow.recov && mounts == nil && !ream && !checkonly){
+		sys->fprint(sys->fildes(2), "gefs: -K reads the standard input, which serves the file system: use -M\n");
+		raise "fail:usage";
+	}
+	volhow.rdonly = rdonly;
 	initfs(cachemb, rdonly, dev);
 	{
 		if(ream){

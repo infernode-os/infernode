@@ -48,6 +48,8 @@ loadarena(a: ref Arena, head: Bptr)
 
 devsize(fd: ref Sys->FD): big
 {
+	if(vol != nil)
+		return vol.hdr.datalen;
 	(ok, d) := sys->fstat(fd);
 	if(ok < 0)
 		error(sys->sprint("stat: %r"));
@@ -65,9 +67,7 @@ loadfs(dev: string)
 	fs.narena = 1;
 	fs.dropdl.head = Zb();
 	fs.dropdl.tail = Zb();
-	fs.fd = sys->open(dev, Sys->ORDWR);
-	if(fs.fd == nil)
-		error(sys->sprint("open %s: %r", dev));
+	opendev(dev);
 	eb := devsize(fs.fd);
 	eb = eb - (eb % big Blksz) - big Blksz;
 	fs.sb0 = getblk(Bptr(big 0, big -1, big -1), GBnochk);
@@ -249,11 +249,36 @@ initarena(a: ref Arena, hdaddr, asz: big)
 	a.h1 = h1;
 }
 
-reamfs(dev: string)
+# Open the device; if it is an encrypted volume, open that (vol), and
+# every block goes through it.
+opendev(dev: string)
 {
 	fs.fd = sys->open(dev, Sys->ORDWR);
 	if(fs.fd == nil)
 		error(sys->sprint("open %s: %r", dev));
+	magic := array[12] of byte;
+	if(sys->pread(fs.fd, magic, len magic, big 0) != len magic || string magic != "diskcrypt 1 "){
+		if(volhow.slot != nil || volhow.recov)
+			error(dev + " is not an encrypted volume");
+		return;
+	}
+	dc = load Diskcrypt Diskcrypt->PATH;
+	if(dc == nil)
+		error(sys->sprint("%s is an encrypted volume: cannot load %s: %r", dev, Diskcrypt->PATH));
+	if((e := dc->init()) != nil)
+		error(e);
+	(v, secret, nil, err) := dc->unlock(dev, volhow);
+	if(err != nil)
+		error(err);
+	for(i := 0; i < len secret; i++)
+		secret[i] = byte 0;
+	vol = v;
+	fs.fd = v.fd;
+}
+
+reamfs(dev: string)
+{
+	opendev(dev);
 	sz := devsize(fs.fd);
 	sys->fprint(sys->fildes(2), "gefs: reaming %s\n", dev);
 	if(sz < big 128*MiB + big Blksz)

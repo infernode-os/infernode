@@ -54,8 +54,12 @@ pids=
 bad=0
 pass() { echo "PASS: $P: $1"; }
 fail() { echo "FAIL: $P: $1"; for f in "$D"/*.out; do echo "  $f"; tail -n 8 "$f" | cut -c1-240; done; bad=1; }
+# The seconds given are a quiet machine's, and four times that is allowed: a
+# machine's first boot copies and hashes the whole tree before it says anything,
+# 15 s alone and over 40 with the other parts' beside it.  A check that passes
+# does not wait for the rest.
 until_() {	# seconds command...
-	n=$(($1*5)); shift
+	n=$(($1*20)); shift
 	while ! "$@" >/dev/null 2>&1; do n=$((n-1)); [ $n -gt 0 ] || return 1; sleep .2; done
 }
 said() { grep -qE -- "$2" "$D/$1.out"; }
@@ -475,7 +479,7 @@ trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
 for batch in "${1:-E A T}" "U C L K N B"; do
 	for p in $batch; do
-		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
+		PART=$p with_timeout 900 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"
 	done
 	for p in $batch; do

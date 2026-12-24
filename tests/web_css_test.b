@@ -135,6 +135,8 @@ testRules(t: ref T)
 	d := css->parsedecls("color: blue; background: url(a.png) no-repeat; ;; bogus; width: 10px !IMPORTANT");
 	t.asserteq(len d, 3, "style attribute decls");
 	t.assert(d[2].important, "important");
+	d = css->parsedecls("a: lime; {a: red; a: red; } a: red; color: green");
+	t.asserteq(len d, 2, "a block among declarations is part of one that is none");
 }
 
 testNesting(t: ref T)

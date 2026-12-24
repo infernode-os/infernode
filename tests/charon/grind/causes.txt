@@ -7,12 +7,10 @@
 #   harness   the test needs what wptrun.py cannot do (clicks, scrolling by hand, print)
 #   conflict  the test and another, or its reference, cannot both pass
 #   bug       a fault to fix; what is known of it
-css/css-overflow/scroll-markers/scroll-marker-group-016.html	feature: anchor positioning (anchor-name, position-area)
 css/css-overflow/scroll-markers/column-scroll-marker-008.html	subpixel: one pixel at the end of the underline of a marker whose width has a fraction
 css/css-backgrounds/animations/	feature: the Web Animations API (element.animate, document.getAnimations)
 css/css-position/overlay/	feature: overlay transitions (transition-behavior: allow-discrete on overlay), with the Web Animations API
 css/css-sizing/responsive-iframe/	feature: responsive iframes (frame-sizing: content-size from the embedded document's meta and requestResize)
-css/css-fonts/palette-values-	decision: color fonts (COLR/CPAL palettes): a color glyph renderer in the font engine
 css/css-fonts/font-variant-emoji-	decision: a color emoji font (Noto Color Emoji) and its renderer
 css/css-overflow/text-overflow-string-003.html	decision: a color emoji font (Noto Color Emoji subset) for the ellipsis string
 css/css-fonts/variations/	feature: variable fonts' avar 2 and GPOS variation in the font engine
@@ -40,12 +38,8 @@ css/css-grid/subgrid/grid-gap-001.html	subpixel: fractional track sizes summed
 css/css-lists/list-style-type-string-005a.html	subpixel: bidi marker glyphs a fraction apart
 css/css-lists/list-style-type-string-005b.html	subpixel: bidi marker glyphs a fraction apart
 css/css-text/text-stroke-width-subpixel.html	subpixel: a stroke of a fraction of a pixel
-css/css-text/text-transform/text-transform-cap-003.xht	subpixel
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html	bug: safe center of an abspos against its inset-modified containing block (3 of 4 boxes done in a draft), and an abspos inside an orthogonal flex container laid out against it, not its real containing block
 css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html	bug: safe center of an abspos against its inset-modified containing block, as -001
-css/css-values/urls/cross-origin/url-svg-filter-	feature: an SVG filter in another document, referenced by url() (filter: url(other.svg#f))
-css/css-values/urls/integrity/url-svg-filter-integrity.sub.html	feature: an SVG filter in another document, referenced by url()
-css/css-values/urls/referrer-policy/no-referrer/url-svg-filter-referrer-policy.sub.html	feature: an SVG filter in another document, referenced by url()
 css/css-overflow/line-clamp/line-clamp-form-button-001.tentative.html	feature: a button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it
 css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
 css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html	subpixel: an item centred in an odd room, half a pixel rounded the other way
@@ -53,15 +47,12 @@ css/css-grid/grid-lanes/track-sizing/auto-repeat/intrinsic-auto-repeat/	subpixel
 css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html	subpixel: an item centred in its lane a pixel apart
 css/css-grid/grid-lanes/alignment/column-justify-items-end-justify-self-start-001.html	subpixel: anti-aliased edges, 8 pixels
 css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html	subpixel: one row of pixels, gaps of a pixel rounded
-css/css-backgrounds/background-rounded-image-clip-001.html	subpixel: a rounded content-box clip's curve, anti-aliased differently
-css/css-backgrounds/background-size/background-size-cover-svg-view.html	feature: an SVG image's view fragment (#view) choosing its viewBox
 css/CSS2/generated-content/content-177.xht	harness: an antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here)
 css/CSS2/pagination/float-page-break-inside-avoid-2-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/CSS2/pagination/float-page-break-inside-avoid-8-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-backgrounds/background-clip/clip-text-constrain-geometry.html	harness: an antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here)
 css/css-backgrounds/background-gradient-subpixel-fills-area.html	subpixel: a box between pixels, its gradient to its painted edge
 css/css-backgrounds/background-image-shared-stylesheet.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
-css/css-backgrounds/background-position-subpixel-at-border.tentative.html	subpixel: a background position of a fraction of a pixel
 css/css-backgrounds/box-shadow-radius-000.html	subpixel: a blurred rounded shadow, five levels of 255 off at the most
 css/css-display/display-change-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-display/display-change-object-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
@@ -72,13 +63,11 @@ css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html	decision:
 css/css-fonts/variation-sequences.html	feature: cmap format 14 (a variation selector choosing a glyph)
 css/css-grid/alignment/grid-item-self-baseline-001.html	subpixel: glyphs of vertical text a pixel off across the line
 css/css-grid/subgrid/subgrid-baseline-004.html	bug: baselines through an orthogonal subgrid
-css/css-overflow/overflow-video-hidden.html	feature: video
 css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-tables/collapsed-border-fragmentation-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/collapsed-border-fragmentation-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-tables/table-cell-percent-height-row-groups-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-values/vh-update-and-transition-in-subframe.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
-css/css-values/viewport-page-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 quirks/class-names-across-iframes.html	decision: a page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first
 css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
 css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-flex.html	conflict: the reference at the pinned commit is wrong, put right upstream since; Charon passes the test with upstream's reference (web-platform-tests c154e12b61)
@@ -96,7 +85,6 @@ css/css-gaps/flex/fragmentation/	feature: gap rules in the pieces of a flex cont
 css/css-gaps/grid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
 css/css-gaps/grid/subgrid/fragmentation/	feature: gap rules in the pieces of a grid broken between columns
 css/css-break/box-decoration-break-clone	feature: box-decoration-break: clone in the pieces of a block broken between columns
-css/css-break/background-image-00	feature: box-decoration-break: clone in the pieces of a block broken between columns
 css/css-break/table/repeated-section/	feature: a table's header and footer repeated in each column it goes on in: beside captions, and in nested columns
 css/css-break/table/	bug: cells and captions stretched as a table is broken between columns
 css/css-break/transform-	bug: a transformed box broken between columns: each piece about its own origin
@@ -106,7 +94,6 @@ css/css-break/grid/	bug: a grid broken between columns: what is left of it
 css/css-break/fieldset-	bug: a fieldset's legend as part of its first piece
 css/css-break/	bug: breaking between columns: what is left of it, not yet sorted by cause
 css/css-break/box-decoration-break-clone-	feature: box-decoration-break: clone (borders and padding again in each piece)
-css/css-break/borders-	feature: box-decoration-break: clone, and corners by a pixel's antialiasing
 css/css-break/out-of-flow-in-multicolumn-	bug: absolutely positioned and fixed boxes broken between columns: inline containing blocks with a filter, and static positions through nested columns
 css/css-break/transform-	bug: translations in a vertical-rl box broken between columns
 css/css-break/flexbox/	bug: flex containers broken between columns: lines beside each other and what an item grows by
@@ -116,89 +103,24 @@ css/css-break/table/repeated-section/	bug: repeated table headers and footers: b
 css/css-multicol/	bug: what is left of multi-column layout, not yet sorted by cause
 css/css-multicol/multicol-span-all-	bug: margins and heights round a spanner
 css/css-multicol/multicol-nested-	bug: columns in columns: balancing and margins at a break
-css/css-break/abspos-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/abspos-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/abspos-in-clipped-overflow-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/abspos-overflow-hidden-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/block-001-wm-vlr-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/block-001-wm-vrl-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/block-002-wm-vlr-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/block-002-wm-vrl-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/block-in-inline-015-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/break-inside-avoid-multicol-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/break-inside-avoid-multicol-iframe-crash-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/break-nested-float-in-table-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/firefox-bug-2026295-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/flexbox/multi-line-row-flex-fragmentation-063-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-080-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-081a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-081b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-081c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-081d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-082a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-082b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-082c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/multi-line-row-flex-fragmentation-082d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-060-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-065-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-066-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-068a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-068b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-068c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-068d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-069a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-069b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-069c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-column-flex-fragmentation-069d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/flexbox/single-line-row-flex-fragmentation-046-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/float-with-large-margin-bottom-cross-page-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/float-with-large-margin-bottom-cross-page-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/grid/monolithic-overflow-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/ink-overflow-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/overflowed-abs-pos-with-percentage-height-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/overflowing-block-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/overflowing-block-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/root-margin-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-001a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-001b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-001c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-001d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-002a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-002b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-002c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-fragmentation-002d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/table/table-fragmentation-003a-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/table/table-fragmentation-003b-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/table/table-fragmentation-003c-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/table/table-fragmentation-003d-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-row-break-inside-avoid-later-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-row-group-break-inside-avoid-forced-break-moved-by-rowspan-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/table/table-row-group-break-inside-avoid-later-forced-break-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/transform-022-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/transform-023-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/transform-024-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-break/underflow-from-next-page-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-break/zero-height-page-break-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-multicol/auto-fill-auto-size-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-multicol/auto-fill-auto-size-002-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-multicol/column-balancing-paged-001-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
-css/css-multicol/crashtests/multicol-at-page-boundary-print.html	feature: paged output: the runner renders print tests on a screen, and Charon has no pages
 css/css-writing-modes/ch-units-vrl-007.html	harness: the Chromium installed here fails it too, with the same picture
 css/css-writing-modes/ch-units-vrl-008.html	harness: the Chromium installed here fails it too, with the same picture
 css/css-writing-modes/wm-propagation-body-049.html	harness: the Chromium installed here fails it too: ::after keeps the root's own sideways-rl, whose letters are never upright
 css/css-writing-modes/text-combine-upright-shadow.html	harness: the Chromium installed here fails it too
 css/css-writing-modes/forms/range-input-appearance-	subpixel: a range input drawn from its other end: one level in 6 or 8 antialiased pixels
-css/css-writing-modes/sizing-orthog-	bug: the size of a horizontal box in a vertical one, when neither its height nor its container's is given
+css/css-writing-modes/sizing-orthog-	subpixel: rotated glyphs a fraction of a pixel along
 css/css-writing-modes/bidi-dynamic-iframe-001.html	feature: a frame's document changed by its parent's script (docs/CHARON-FRAMES.md)
 css/css-contain/content-visibility/content-visibility-svg-	feature: content-visibility on SVG content
 css/css-contain/content-visibility/content-visibility-animation-	feature: the Web Animations API
-css/css-contain/contain-paint-size-	bug: a table caption with contain: size
 css/css-text-decor/text-decoration-inset-025.html	bug: antialiasing at a fraction of a pixel
 css/css-text-decor/text-decoration-propagation-display-contents.html	feature: a decoration propagated to SVG text
 css/css-text-decor/text-emphasis-style-010.html	bug: the place of an emphasis mark over a monospace letter, by a pixel
@@ -219,8 +141,6 @@ css/css-pseudo/grammar-	feature: ::spelling-error and ::grammar-error (no spelli
 css/css-pseudo/spelling-error	feature: ::spelling-error (no spelling checker)
 css/css-pseudo/selection-overlay-and-	feature: ::spelling-error and ::grammar-error (no spelling checker)
 css/css-pseudo/first-letter-digraph	feature: a language's digraphs as one first letter (Dutch ij; Chromium has none)
-css/css-pseudo/backdrop-animate-002.html	feature: scriptable CSS animations of pseudo-elements
-css/css-pseudo/marker-animate-002.html	feature: scriptable CSS animations of pseudo-elements
 css/css-pseudo/svg-text-selection	feature: selection in inline SVG text
 css/css-pseudo/marker-text-combine-upright	feature: text-combine-upright on an outside marker
 css/css-pseudo/first-letter-with-	conflict: punctuation in one text and the letter in the next: CSS 2's first-letter-quote-002 and -004 (passing, failing in Chromium) gather both
@@ -231,34 +151,25 @@ css/css-pseudo/first-letter-002.html	subpixel: two pixels at a letter's edge
 css/css-pseudo/first-line-font-relative-units-001.html	bug: em in an inline box on the ::first-line is its element's font's
 css/css-pseudo/selection-intercharacter-01	subpixel: a selection's end in inter-character justified text, one column
 css/css-pseudo/highlight-painting-shadows-	bug: the order highlights' shadows are painted in across lines
-css/css-pseudo/highlight-cascade/highlight-currentcolor-root-implicit-default-	bug: a range over an element whose text is replaced after it is made
 css/filter-effects/backdrop-filter-on-transformed-layer.html	subpixel: the backdrop of a transformed box is filtered at the box's own scale, then drawn at the transform's (7 levels at most)
 css/filter-effects/backdrop-filter-in-transform-clip-surface.html	subpixel: the antialiased edge of a rounded clip round a backdrop-filter is painted twice
 css/filter-effects/backdrop-filter-backdrop-root-clip-path-2.html	bug: a backdrop-filter in an inline box that has a clip-path is drawn without its backdrop
 css/filter-effects/backdrop-filter-svg-foreignObject.html	feature: backdrop-filter in an SVG foreignObject
-css/filter-effects/feTile-01.html	feature: a canvas context's filter property
 css/filter-effects/fecolormatrix-special-value.html	feature: an SVG serialised by script drawn as an image
 css/filter-effects/filter-cb-abspos-inline-001.html	conflict: the test loads the Ahem font and its reference does not
 css/filter-effects/filter-cb-abspos-inline-002.html	conflict: the test loads the Ahem font and its reference does not
 css/filter-effects/filter-region-transformed-child	subpixel: a filter region round a scaled child ends a pixel from the reference's
-css/filter-effects/filter-subregion-01.html	subpixel: one level of colour
-css/filter-effects/filtered-inline-is-container.html	bug: an absolutely positioned box whose containing block is a filtered inline in a scroller is not shown
 css/filter-effects/svg-relative-urls-001.html	feature: a frame's document reached from script (contentDocument)
 css/filter-effects/filter-function/	feature: the filter() image function; Chromium has none either
 css/filter-effects/backdrop-filter-svg-blur.html	feature: backdrop-filter in SVG; Chromium fails it too
 css/css-images/object-fit-dyn-aspect-ratio-	feature: a frame's document reached from script (contentDocument)
-css/css-images/cross-fade-basic.html	feature: mix-blend-mode in an SVG image, which the reference uses
 css/css-images/css-image-fallbacks-and-annotations	feature: the image() function; Chromium has none either
 css/css-images/object-view-box-fit-	feature: object-view-box on an <object> that shows an SVG
 css/css-images/image-orientation/image-orientation-none-cross-origin-svg.html	feature: an <img> in an SVG foreignObject, and the EXIF orientation of a picture inside an SVG file
-css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-pattern.html	feature: a canvas context's createPattern
-css/css-images/image-orientation/image-orientation-none-cross-origin-canvas-css-image-value.sub.html	feature: computedStyleMap (CSS Typed OM)
 css/css-backgrounds/background-position/subpixel-position-center.tentative.html	subpixel: a background centred at half a pixel
 css/css-borders/border-radius-greater-than-width.html	subpixel: where two sides of a rounded border meet is not antialiased
-css/css-borders/border-shape/border-shape-clips-background.html	subpixel: one level of colour along an antialiased edge
 css/css-borders/border-shape/border-shape-outline-auto-forms.html	subpixel: up to three levels of colour along antialiased edges
 css/css-borders/border-shape/border-shape-outline-auto-with-border.html	subpixel: up to three levels of colour along antialiased edges
-css/css-borders/border-shape/border-shape-polygon-miter-limit.html	subpixel: one level of colour along an antialiased edge
 css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html	bug: an arc's border at its sharp corners
 css/css-borders/corner-shape/corner-shape-bevel-overflow.html	subpixel: eight pixels at the corners of a bevelled clip
 css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html	bug: a shaped corner's clip in a preserve-3d context
@@ -266,7 +177,6 @@ css/css-borders/corner-shape/corner-shape-offset-path-	feature: offset-path (Mot
 css/css-gaps/grid/grid-gap-decorations-017.html	subpixel: the shades of a dotted and a grooved rule's edges
 css/css-masking/mask-image/mask-image-cors-001.sub.html	feature: a frame's document reached from script (contentDocument)
 css/css-pseudo/first-letter-003.html	subpixel: two pixels of a glyph
-css/css-pseudo/first-letter-of-html-root-refcrash.html	bug: text put straight in <html> by a script, with no body, is not shown
 css/css-pseudo/highlight-painting-004.html	subpixel: the antialiasing of a wavy line
 css/css-pseudo/highlight-painting-currentcolor-003b.html	subpixel: four pixels of a line's end
 css/css-ruby/ruby-annotation-with-margin.html	subpixel: an annotation of odd width centred on a vertical line
@@ -280,7 +190,6 @@ css/css-contain/contain-paint-025.html	subpixel: a glyph's ink past its advance,
 css/css-contain/contain-size-flexbox-002.html	feature: classic scrollbars that take room
 css/css-contain/contain-size-breaks-001.html	bug: a size-contained box in columns: why Chromium breaks it is not clear
 css/css-transforms/transform-compound-001.html	subpixel: the antialiased edge of nested warps
-css/css-transforms/svg-transform-nested-008.html	subpixel: one level in 93 pixels
 css/css-masking/clip-path/animations/	feature: animation of an SVG shape, SMIL, and the Web Animations API
 css/css-anchor-position/anchor-center-safe-rtl.html	subpixel: a glyph a pixel along
 css/css-anchor-position/anchor-position-005-print.html	bug: the gap between pages in the picture of a paged test
@@ -312,16 +221,13 @@ css/css-page/tentative/safe-printable-inset-	feature: safe-printable-inset (Chro
 css/css-page/	bug: page contexts in vertical writing, and page names' propagation
 css/css-shadow/has-slotted-	feature: :has-slotted (Chromium has it not either)
 css/css-viewport/zoom/	bug: zoom and what is measured by a script or drawn in an svg
-css/css-will-change/	bug: will-change's containing block and stacking context on inline boxes
 css/cssom/adoptedstylesheets-adopt-	feature: a style element's sheet adopted (Chromium has it not either)
 css/motion/	bug: offset-path's interpolation, and shapes in a box with a transform
 css/printing/	feature: animations and transitions on paper
-html/dom/elements/global-attributes/lang-xmllang-01.html	bug: xml:lang written in an HTML document has no namespace, and says nothing of the language
 html/editing/editing-0/contenteditable/	feature: a caret in contenteditable (Charon edits form controls, not a page's elements)
 html/editing/the-hidden-attribute/hidden-until-found-	feature: hidden=until-found revealed by a fragment or find-in-page
 html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html	bug: a table's row cut between pages
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt.html	bug: an <input type=image> with no image, as an inline of its alt text
-html/rendering/replaced-elements/images/revoked-blob-print.html	bug: an image of a blob: URL revoked before the page is printed
 html/rendering/replaced-elements/the-select-element/select-adopted.html	bug: a select moved to another document
 html/rendering/widgets/input-checkbox-subpixel-paint-size.html	subpixel: a checkbox at fractions of a pixel is the same size everywhere
 html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
@@ -346,7 +252,6 @@ svg/embedded/image-preserveaspectratio-none-animated-viewbox.html	feature: SMIL 
 svg/extensibility/foreignObject/stacking-context.html	subpixel: 24 pixels at a foreignObject's edge
 svg/painting/reftests/marker-context-fill-transform.html	subpixel: one level of colour
 svg/painting/reftests/text-shadow-0	subpixel: the drawing is as Chromium's; the HTML text it is compared with is set at a fraction of a pixel there and a whole one here
-svg/struct/reftests/use-external-resource-nested-symbol.html	bug: a <use> of another file's symbol that uses another
 svg/struct/reftests/use-external-resource-with-revalidation.tentative.html	feature: a <use> of another file has a load event
 svg/styling/svg-filter-render-	feature: a page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md)
 html/canvas/tools/	harness: a generator's template, not a test
@@ -357,7 +262,6 @@ css/css-align/self-alignment/block-justify-self.html	subpixel: an item's place b
 css/css-anchor-position/position-area-overflow-icb-004-rtl.html	bug: a position-area past the initial containing block in a right-to-left document
 css/css-borders/border-radius-clip-002.htm	subpixel: a round clip's edge
 css/css-color-adjust/rendering/dark-color-scheme/	bug: color-scheme changed by a control's state, on the root of a frame, or on a visited link
-css/css-contain/content-visibility/content-visibility-vs-scrollIntoView-002.html	bug: scrollIntoView of what is in skipped contents
 css/css-masking/animations/	feature: real CSS animations of shapes, with their time
 css/css-masking/clip-path-svg-content/mask-nested-clip-path-010.svg	bug: a mask in a clipped mask, its edge
 css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html	harness: a picture held back by the server while the page is drawn
@@ -377,15 +281,10 @@ svg/embedded/image-fractional-width-vertical-fidelity.svg	subpixel: a picture's 
 svg/linking/reftests/url-reference-local-textpath.svg	decision: Ahem as a font the system has
 svg/painting/reftests/paint-context-006.svg	subpixel: a level of difference at a marker's edge
 svg/painting/reftests/paint-order-text-decorations.svg	bug: paint-order of a decoration's fill and stroke
-svg/struct/reftests/use-inheritance-	bug: selectors see a <use>'s copies where the originals are
 svg/text/reftests/lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
 svg/text/reftests/xml-lang-attribute.svg	decision: fonts for Chinese and Japanese, which differ by language
 html/canvas/offscreen/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
 html/canvas/element/layers/	feature: canvas layers (beginLayer), which Chromium does not have either
-png/apng/	feature: an animated picture shows its first frame
-selection/shadow-dom/	feature: a selection across a shadow tree's boundary
-selection/selection-range-painting-after-splitText.html	bug: a selection whose text is split under it
-web-animations/animation-model/	bug: what a running animation makes of stacking and containing blocks before it starts and after it ends
 css/css-scroll-anchoring/nested-overflow-subtree-layout	bug: scroll anchoring in a scroller within one
 dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html	feature: a frame's document reached from script
 html/interaction/focus/anchor-element-focus-ring.html	harness: keys typed by the test (test_driver.send_keys)
@@ -408,3 +307,6 @@ html/canvas/element/manual/draw-element-image/	bug: drawElementImage: a case of 
 html/canvas/offscreen/manual/draw-element-image/	feature: drawElementImage in a worker (a tentative API, Chromium alone)
 css/css-content/quotes-first-letter-002.html	conflict: a quote made by a child's ::before then the letter; CSS2/selectors/first-letter-quote-002.xht (passing, and Chromium fails it) takes both, this one the quote alone
 css/css-content/quotes-first-letter-005.html	conflict: a quote made by a child's ::before then the letter; CSS2/selectors/first-letter-quote-002.xht (passing, and Chromium fails it) takes both, this one the quote alone
+html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html	bug: a cue placed by a percentage of the video's height, not by lines
+html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html	subpixel: a colour one level off in a decoded WebP
+png/progressive/I16_3x5-hdr-progressive	bug: an HDR 16-bit interlaced PNG's colours

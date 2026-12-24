@@ -208,6 +208,7 @@ Style: module
 		pos:	int;	# offset-position: MPnormal ..., px, py
 		px, py:	Len;
 		src:	string;	# offset-path as it was written
+		own:	int;	# path() between two: from the box's own place
 	};
 	Shcmd: adt {
 		op:	int;	# m l h v c s a z

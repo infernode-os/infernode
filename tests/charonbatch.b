@@ -43,7 +43,6 @@ include "web/page.m";
 	page: Page;
 	Pg: import page;
 include "web/print.m";
-	print: Print;
 include "web/browser.m";
 	browser: Browser;
 	Session: import browser;
@@ -119,15 +118,15 @@ init(nil: ref Draw->Context, args: list of string)
 }
 
 # a page printed, on WPT's paper
-printed(disp: ref Display, p: ref Pg, out: string): string
+printed(disp: ref Display, pg: Page, p: ref Pg, out: string): string
 {
-	if(print == nil) {
-		print = load Print Print->PATH;
-		if(print == nil)
-			return sys->sprint("load print: %r");
-		if((err := print->init(page)) != nil)
-			return err;
-	}
+	# (a session's page is of the browser's own modules, whose class
+	# names are numbered apart)
+	print := load Print Print->PATH;
+	if(print == nil)
+		return sys->sprint("load print: %r");
+	if((err := print->init(pg)) != nil)
+		return err;
 	l := print->pages(p, 480.0, 288.0, 48.0, 100);
 	(w, h) := (1, 0);
 	s := "";
@@ -162,7 +161,7 @@ render(disp: ref Display, img: ref Draw->Image, url, out: string, w, h: int, opt
 		if(p == nil)
 			return err;
 		if(opt == "-p")
-			return printed(disp, p, out);
+			return printed(disp, page, p, out);
 		img.draw(img.r, disp.white, nil, (0, 0));
 		p.paint(img, Point(0, fragscroll(p, url)));
 		if(opt == "-d") {
@@ -245,7 +244,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 		      s.fetching > 0 && sys->millisec() - t0 < 5000)	# (and the images of that)
 			sys->sleep(10);
 		if(paged) {
-			e = printed(disp, s.pg, out);
+			e = printed(disp, browser->pagemod(), s.pg, out);
 			finish(s, ev, quit);
 			return e;
 		}

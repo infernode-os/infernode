@@ -48,6 +48,11 @@ Hnew, Hback, Hforward, Hreload, Hnone: con iota;
 
 screen: ref Draw->Display;
 
+pagemod(): Page
+{
+	return page;
+}
+
 init(d: ref Draw->Display): string
 {
 	screen = d;
@@ -4261,8 +4266,12 @@ workerwait(w: ref Realm)
 
 startrealm(s: ref Session, g: int, pg: ref Pg)
 {
-	if(page->setting("scripts") != "on" || !hasscripts(pg.doc))
+	if(page->setting("scripts") != "on")
 		return;
+	if(!hasscripts(pg.doc)) {
+		event(s, "loaded " + pg.url);	# (nothing is to say so later)
+		return;
+	}
 	lockrealms();
 	r := newrealm(s, g, pg);
 	r.canvases = chan of ref Canvasreq;
@@ -6023,8 +6032,10 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		}
 	if(b == nil)
 		return (-1, -1, -1, -1, -1, -1);
+	d := page->dpr();
+	if(b.st.zoom > 0.0)
+		d *= b.st.zoom;	# (its lengths are before its zoom: scrollTo-zoom)
 	if(set) {
-		d := page->dpr();
 		(nil, nil, fcw, nil, nil, nil) := layout->scrollof(b);
 		if(!isscrollbox(b) && fcw == 0)	# (a text field scrolls its value)
 			return (-1, -1, -1, -1, -1, -1);
@@ -6048,7 +6059,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	(sx, sy) = layout->toframe(b, sx, sy, 1);
 	if(layout->toframe(b, 1, 0, 1).t0 == 0)
 		(cw, ch, sw, sh) = (ch, cw, sh, sw);
-	return (cssn(sx), cssn(sy), cssn(cw), cssn(ch), cssn(sw), cssn(sh));
+	return (int (real sx / d), int (real sy / d), int (real cw / d), int (real ch / d), int (real sw / d), int (real sh / d));
 }
 
 # the window has pg scrolled to x, y: which of the viewport's scroll

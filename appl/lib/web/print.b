@@ -361,11 +361,17 @@ markup(p: ref Pg, gs: array of ref Geom, k, total: int, sizes: array of ref Mbox
 	under := "";
 	edge := "";
 	own := "";
+	bbox := 0;	# its background-origin is its border box
 	for(i := 0; i < len pp.decls; i++) {
 		d := pp.decls[i];
 		t := d.name + ":" + css->tostring(d.val) + ";";
-		if(prefix(d.name, "background"))
+		if(prefix(d.name, "background")) {
 			under += t;
+			if(d.name == "background-origin") {
+				v := nows(d.val);
+				bbox = len v > 0 && v[0].kind == Css->Kident && v[0].s == "border-box";
+			}
+		}
 		else if(prefix(d.name, "border") || prefix(d.name, "outline") || d.name == "box-shadow")
 			edge += t;
 		else if(passed(d.name))
@@ -402,8 +408,21 @@ markup(p: ref Pg, gs: array of ref Geom, k, total: int, sizes: array of ref Mbox
 			}
 		return (s + "</style>" + counted(p, gs, k, total, own, html), mb);
 	}
-	if(under != "" && !top)
-		html += sys->sprint("<div style=\"position:absolute;left:0;top:0;width:%gpx;height:%gpx;%s\"></div>", g.w, g.h, attr(under));
+	if(under != "" && !top) {
+		# over the whole paper, placed in the page's box
+		# (page-background-005): what is round that a border here
+		st := pp.st;
+		(b0, b1, b2, b3) := (g.mt, g.mr, g.mb, g.ml);
+		(p0, p1, p2, p3) := (g.y - b0, g.w - b1 - g.x - g.aw, g.h - b2 - g.y - g.ah, g.x - b3);
+		if(bbox)
+			under += "background-origin:padding-box;";
+		else {
+			(b0, b1, b2, b3) = (b0 + real st.bt, b1 + real st.br, b2 + real st.bb, b3 + real st.bl);
+			(p0, p1, p2, p3) = (p0 - real st.bt, p1 - real st.br, p2 - real st.bb, p3 - real st.bl);
+		}
+		html += sys->sprint("<div style=\"position:absolute;box-sizing:border-box;left:0;top:0;width:%gpx;height:%gpx;border:solid transparent;border-width:%gpx %gpx %gpx %gpx;padding:%gpx %gpx %gpx %gpx;%sbackground-clip:border-box\"></div>",
+			g.w, g.h, max2(b0, 0.0), max2(b1, 0.0), max2(b2, 0.0), max2(b3, 0.0), max2(p0, 0.0), max2(p1, 0.0), max2(p2, 0.0), max2(p3, 0.0), attr(under));
+	}
 	if(edge != "" && !top)
 		html += sys->sprint("<div style=\"position:absolute;box-sizing:border-box;left:%gpx;top:%gpx;width:%gpx;height:%gpx;%s\"></div>", g.ml, g.mt, g.x + g.aw + g.pr + real g.pp.st.br - g.ml, g.y + g.ah + g.pb + real g.pp.st.bb - g.mt, attr(edge));
 	for(i = 0; i < len sizes; i++) {
@@ -628,6 +647,16 @@ passed(nm: string): int
 
 # the edge a margin box is on: 0 the top, 1 the right, 2 the bottom, 3
 # the left; a corner's the one it begins
+nows(v: array of ref Tok): array of ref Tok
+{
+	n := 0;
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Css->Kws)
+			r[n++] = v[i];
+	return r[0:n];
+}
+
 side(i: int): int
 {
 	return i / 4;
@@ -844,13 +873,21 @@ share(x: array of ref Mbox, size: real, horiz: int, fix: array of real): array o
 	if(set[1] >= 0.0)
 		r[1] = set[1];
 	else {
-		s2 := -1.0;
-		if((set[0] >= 0.0 || set[2] >= 0.0) && (set[0] >= 0.0 && set[2] >= 0.0 || set[0] >= hi[2] || set[2] >= hi[0]))	# (the greater of them has its size)
-			s2 = 2.0 * max2(set[0], set[2]);
-		(l2, h2) := (2.0 * max2(lo[0], lo[2]), 2.0 * max2(hi[0], hi[2]));
-		if(hi[1] <= 0.0 && h2 <= 0.0 && s2 < 0.0)
-			(lo[1], hi[1], l2, h2) = (0.001, 0.001, 0.002, 0.002);	# (all alike: a third each)
-		(r[1], nil) = two(-1.0, lo[1], hi[1], s2, l2, h2, size);
+		# each of them tried, and the one that leaves it the less
+		# taken (dimensions-007)
+		r[1] = size;
+		for(i = 0; i < 3; i += 2) {
+			(l1, h1, l2, h2) := (lo[1], hi[1], 2.0 * lo[i], 2.0 * hi[i]);
+			s2 := -1.0;
+			if(set[i] >= 0.0)
+				s2 = 2.0 * set[i];
+			else if(h1 <= 0.0 && h2 <= 0.0)
+				(l1, h1, l2, h2) = (0.001, 0.001, 0.002, 0.002);	# (all alike: a third each)
+			(v, nil) := two(-1.0, l1, h1, s2, l2, h2, size);
+			if(v < r[1])
+				r[1] = v;
+		}
+		r[1] = max2(r[1], 0.0);
 	}
 	rest := (size - r[1]) / 2.0;
 	for(i = 0; i < 3; i += 2)

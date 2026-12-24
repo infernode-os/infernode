@@ -979,6 +979,9 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 					nested = hd l :: nested;
 		}
 		i = e+1;
+		if(parent == nil)	# declarations alone: a block is part of one that is none, up to its ';' (style-attr-braces-003)
+			while(i < len v && v[i].kind != Ksemicolon)
+				i++;
 	}
 	if(pend != nil)
 		nested = ref Rule.Style(parent, revdecls(pend)) :: nested;

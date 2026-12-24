@@ -2571,7 +2571,7 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			# them whether or not it runs (Smashing Magazine's main.css)
 			if(index(rel, " preload ") >= 0 && lower(d.attr(n, "as")) == "style" && lower(assigned(onload, "rel")) == "stylesheet")
 				rel = " stylesheet ";
-			if(index(rel, " stylesheet ") < 0 || index(rel, " alternate ") >= 0)
+			if(index(rel, " stylesheet ") < 0 || index(rel, " alternate ") >= 0 && !d.hasattr(n, "\0enabled"))
 				continue;
 			if(d.hasattr(n, "disabled") || !indoc(d, n) || !csstype(d.attr(n, "type"), 1))
 				continue;
@@ -4563,6 +4563,17 @@ svgmarkup(d: ref Doc, cs: ref Style->Computed, n, w, h, ex, ey: int, st: ref Sty
 		}
 		s += " " + k + "=\"" + xmlesc(attrvars(v, st)) + "\"";
 	}
+	for(q := d.nodes[n].parent; q != 0 && cs != nil && q < len cs.st; q = d.nodes[q].parent)
+		if(cs.st[q] != nil && d.nodes[q].ns != Dom->SVG)
+			for(il := cs.st[q].svgp; il != nil; il = tl il) {
+				# what an element round it hands down
+				nm := (hd il).t0;
+				if(!prefix(nm, "stroke-") && nm != "fill-opacity" && nm != "fill-rule" && nm != "clip-rule" && nm != "text-anchor" &&
+				   nm != "paint-order" && nm != "color-interpolation-filters")
+					continue;
+				if(d.attr(n, nm) == nil && index(css, ";" + nm + ":") < 0)
+					css += ";" + nm + ":" + (hd il).t1;
+			}
 	for(pl := st.svgp; pl != nil; pl = tl pl)
 		if((hd pl).t0 != "d")
 			css += ";" + (hd pl).t0 + ":" + (hd pl).t1;
@@ -5195,7 +5206,10 @@ svgdefs(d: ref Doc, cs: ref Style->Computed, body: string): string
 			if(member(id, have))
 				continue;
 			have = id :: have;
-			if((m := elementid(d, id)) != 0 && d.nodes[m].ns == Dom->SVG)
+			if((m := elementid(d, id)) != 0 && d.nodes[m].ns == Dom->SVG && skipped(d, cs, m)) {
+				if(d.nodes[m].name == "mask")
+					more += "<mask id=\"" + xmlesc(id) + "\"></mask>";	# (nothing of what it masks)
+			} else if(m != 0 && d.nodes[m].ns == Dom->SVG)
 				more += xmlnode(d, cs, m, ofclip(d, cs, m));
 		}
 		defs += more;
@@ -5206,13 +5220,31 @@ svgdefs(d: ref Doc, cs: ref Style->Computed, body: string): string
 	return "<defs data-own=\"1\">" + defs + "</defs>";
 }
 
+# whether n is in what content-visibility: hidden skips: no resource
+# of anything's then (content-visibility-svg-gradient)
+skipped(d: ref Doc, cs: ref Style->Computed, n: int): int
+{
+	if(cs == nil)
+		return 0;
+	fl := dom->flat(d);
+	for(k := 0; n != 0 && k < 1000; k++) {
+		if(n < len cs.st && cs.st[n] != nil && cs.st[n].cvis == 2)
+			return 1;
+		if(fl != nil && n < len fl.parent)
+			n = fl.parent[n];
+		else
+			n = d.nodes[n].parent;
+	}
+	return 0;
+}
+
 # a clip path is written with its style, over its parent's: it is not
 # drawn where it is named, with what that passes down, as a symbol is
 # (clip-path-transform-mutated-001)
 ofclip(d: ref Doc, cs: ref Style->Computed, n: int): ref Style->St
 {
 	p := d.nodes[n].parent;
-	if(d.nodes[n].name != "clipPath" || cs == nil || n >= len cs.st || cs.st[n] == nil || p >= len cs.st)
+	if(d.nodes[n].name != "clipPath" && d.nodes[n].name != "pattern" || cs == nil || n >= len cs.st || cs.st[n] == nil || p >= len cs.st)
 		return nil;
 	return cs.st[p];
 }

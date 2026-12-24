@@ -2,25 +2,21 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29313 of 30759. Of the 1446 it fails, 747 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 211 | 183 |
-| Not looked into yet (Chromium passes) | 172 | 172 |
-| Features Charon lacks | 439 | 323 |
+| Bugs, known | 164 | 136 |
+| Not looked into yet (Chromium passes) | 169 | 169 |
+| Features Charon lacks | 431 | 315 |
 | Needs the user's decision (data, fonts) | 19 | 19 |
 | Needs more of the test harness | 45 | 12 |
-| Sub-pixel placement (held) | 75 | 74 |
+| Sub-pixel placement (held) | 77 | 76 |
 | Cannot pass with the tests beside them | 21 | 20 |
 | Failing in Chromium too | 520 | 0 |
 
 ## Bugs, known
 
-- ::first-line in a ruby base (1)
-  - **C** `css/css-ruby/pseudo-first-line.html`
-- A StaticRange whose ends a change has put out of order (1)
-  - **C** `css/css-highlight-api/painting/custom-highlight-painting-staticrange-004.html`
 - A backdrop filter in an element drawn on a canvas does not see the canvas behind it (1)
   - **C** `html/canvas/element/manual/draw-element-image/css-backdrop-filter.tentative.html`
 - A backdrop-filter in an inline box that has a clip-path is drawn without its backdrop (1)
@@ -29,6 +25,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/inherit-height-from-fallback.html`
 - A container beside floats, tried at each width (1)
   - **C** `css/css-conditional/container-queries/inline-size-bfc-floats.html`
+- A cue placed by a percentage of the video's height, not by lines (1)
+  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html`
 - A dotted border's dots in a box turned across its line start at the other end (1)
   - **C** `css/css-writing-modes/inline-box-orthogonal-child-with-margins.html`
 - A drawing's resource in another file that has a style sheet of its own (1)
@@ -77,12 +75,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
 - A position-area past the initial containing block in a right-to-left document (1)
   - **C** `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
-- A rule in a shadow tree changed or matched through ::part or a slot (5)
+- A rule in a shadow tree changed or matched through ::part or a slot (1)
   - `css/css-shadow/part/exportparts-layered.html`
-  - **C** `css/css-shadow/part/interaction-with-nested-pseudo-class.html`
-  - **C** `css/css-shadow/shadow-disabled-sheet-001.html`
-  - **C** `css/css-shadow/shadow-fallback-dynamic-001.html`
-  - **C** `css/css-shadow/slotted-details-content.html`
 - A scroll target's snap position (Chromium fails it too) (2)
   - **C** `css/css-scroll-snap/scroll-target-align-001.html`
   - **C** `css/css-scroll-snap/scroll-target-align-002.html`
@@ -95,12 +89,9 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
 - A static position's align-self not taken in every container (2)
   - **C** `css/css-align/abspos/align-self-static-position-002.html`
   - **C** `css/css-align/abspos/align-self-static-position-007.html`
-- A table's header and footer repeated beside what is too tall for a page (7)
+- A table's header and footer repeated beside what is too tall for a page (4)
   - **C** `css/css-page/monolithic-overflow-016-print.html`
   - **C** `css/css-page/monolithic-overflow-017-print.html`
-  - **C** `css/css-page/monolithic-overflow-026-print.html`
-  - **C** `css/css-page/monolithic-overflow-027-print.html`
-  - **C** `css/css-page/monolithic-overflow-029-print.html`
   - **C** `css/css-page/monolithic-overflow-031-print.html`
   - `css/css-page/monolithic-overflow-032-print.tentative.html`
 - A table's row cut between pages (1)
@@ -119,33 +110,22 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-break/out-of-flow-in-multicolumn-063.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-105.html`
   - **C** `css/css-break/out-of-flow-in-multicolumn-106.html`
-- Align-content of a block that is broken across columns (4)
-  - **C** `css/css-align/blocks/align-content-block-break-content-010.html`
-  - **C** `css/css-align/blocks/align-content-block-break-content-020.html`
-  - **C** `css/css-align/blocks/align-content-block-break-overflow-010.html`
+- Align-content of a block that is broken across columns (1)
   - **C** `css/css-align/blocks/align-content-block-break-overflow-020.html`
-- An <input type=image> with no image, as an inline of its alt text (1)
-  - **C** `html/rendering/replaced-elements/attributes-for-embedded-content-and-images/input-image-inline-alt.html`
-- An SVG image's own external style sheet, which an image does not fetch (1)
-  - **C** `html/semantics/embedded-content/the-img-element/svg-img-with-external-stylesheet.html`
-- An alternate style sheet switched on by its link's disabled (1)
-  - **C** `css/cssom/HTMLLinkElement-disabled-alternate.html`
+- An HDR 16-bit interlaced PNG's colours (1)
+  - **C** `png/progressive/I16_3x5-hdr-progressive.html`
 - An anchor and what it places drawn on a canvas apart (1)
   - **C** `html/canvas/element/manual/draw-element-image/anchor-positioning.tentative.html`
 - An anchor in columns in columns (1)
   - **C** `css/css-anchor-position/anchor-position-multicol-nested-001.html`
 - An anchor in lines that go on in the next column (1)
   - **C** `css/css-anchor-position/anchor-position-inline-004.html`
-- An annotation with no base beside a larger one's (1)
-  - **C** `css/css-ruby/ruby-base-different-size.html`
 - An arc's border at its sharp corners (1)
   - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
 - An empty inline box's size (1)
   - **C** `css/css-inline/empty-span-size-001.html`
 - An image adopted by a document with another base URL (1)
   - **C** `html/semantics/embedded-content/the-img-element/document-adopt-base-url.html`
-- An object shown only on paper (1)
-  - **C** `html/semantics/embedded-content/the-object-element/object-image-display-none-loading-for-print.html`
 - An svg in a foreignObject in an SVG image (1)
   - **C** `svg/embedded/image-embedding-svg-nested-svg-in-foreignobject.html`
 - Antialiasing at a fraction of a pixel (1)
@@ -159,8 +139,6 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-grid/subgrid/subgrid-baseline-004.html`
 - Border-inline-width in a vertical flow after a viewport unit (1)
   - **C** `css/css-highlight-api/painting/custom-highlight-logical-metrics-002.html`
-- Braces in a style attribute (1)
-  - **C** `css/css-style-attr/style-attr-braces-003.xht`
 - Breaking between columns: what is left of it, not yet sorted by cause (5)
   - **C** `css/css-break/clearance-parallel-flow-002.html`
   - **C** `css/css-break/fragmented-autowidth-fc-root-beside-floats.html`
@@ -174,14 +152,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-break/table/table-collapsed-borders-paint-at-boundary.tentative.html`
   - **C** `css/css-break/table/table-collapsed-borders-paint-vlr-rtl.html`
   - **C** `css/css-break/table/table-grid-paint-vlr-rtl.html`
-- Color-scheme changed by a control's state, on the root of a frame, or on a visited link (3)
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-change-checkbox.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-should-apply-to-root.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-visited-link-initial.html`
-- Column rules beside spanners and in the rows of column-height, by fractions and at the ends (3)
+- Column rules beside spanners and in the rows of column-height, by fractions and at the ends (1)
   - `css/css-gaps/multicol/multicol-gap-decorations-007.html`
-  - **C** `css/css-gaps/multicol/multicol-gap-decorations-017.html`
-  - **C** `css/css-gaps/multicol/multicol-gap-decorations-029.html`
 - Columns in columns: balancing and margins at a break (4)
   - **C** `css/css-multicol/multicol-nested-015.html`
   - `css/css-multicol/multicol-nested-column-rule-002.html`
@@ -203,41 +175,31 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-ruby/ruby-overhang-spaces-015.html`
 - Lengths past what a layout's coordinates hold, scaled down (1)
   - **C** `css/css-transforms/huge-length-tiny-scale.html`
-- Margin boxes' sizes a pixel off (print.b's shares of a page's side) (5)
+- Margin boxes' sizes a pixel off (print.b's shares of a page's side) (3)
   - **C** `css/css-page/margin-boxes/alignment-001-print.html`
-  - **C** `css/css-page/margin-boxes/auto-margins-001-print.html`
-  - **C** `css/css-page/margin-boxes/dimensions-007-print.html`
   - `css/css-page/margin-boxes/dimensions-013-print.html`
   - `css/css-page/margin-boxes/dimensions-014-print.html`
-- Margins and heights round a spanner (8)
+- Margins and heights round a spanner (6)
   - **C** `css/css-multicol/multicol-span-all-006.html`
   - **C** `css/css-multicol/multicol-span-all-007.html`
   - **C** `css/css-multicol/multicol-span-all-009.html`
   - **C** `css/css-multicol/multicol-span-all-015.html`
-  - **C** `css/css-multicol/multicol-span-all-018.html`
   - **C** `css/css-multicol/multicol-span-all-block-sibling-003.xht`
-  - **C** `css/css-multicol/multicol-span-all-children-height-005.html`
   - `css/css-multicol/multicol-span-all-margin-nested-002.xht`
 - No scrollbars drawn for an SVG document's root (1)
   - **C** `css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg`
-- Offset-path's interpolation, and shapes in a box with a transform (11)
-  - **C** `css/motion/animation/reftests/offset-path-path-interpolation-001.html`
-  - **C** `css/motion/animation/reftests/offset-path-with-transforms-001.html`
-  - **C** `css/motion/animation/reftests/offset-rotate-interpolation-001.html`
-  - **C** `css/motion/offset-path-ray-019.html`
+- Offset-path's interpolation, and shapes in a box with a transform (6)
   - **C** `css/motion/offset-path-shape-circle-003.html`
   - **C** `css/motion/offset-path-shape-circle-007.html`
   - **C** `css/motion/offset-path-shape-inset-002.html`
-  - **C** `css/motion/offset-path-shape-shape-003.html`
   - `css/motion/offset-path-url-008.html`
   - `css/motion/offset-path-url-009.html`
   - `css/motion/offset-path-url-010.html`
-- Page contexts in vertical writing, and page names' propagation (12)
+- Page contexts in vertical writing, and page names' propagation (11)
   - `css/css-page/body-background-slr-print.html`
   - `css/css-page/body-background-srl-print.html`
   - `css/css-page/body-background-vlr-print.html`
   - `css/css-page/body-background-vrl-print.html`
-  - **C** `css/css-page/page-background-005-print.html`
   - **C** `css/css-page/page-margin-002-print.html`
   - `css/css-page/page-name-abspos-002-print.html`
   - `css/css-page/page-name-flex-001-print.html`
@@ -257,10 +219,6 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
   - **C** `scroll-animations/css/printing/scroll-timeline-default-iframe-print.html`
-- ScrollIntoView through a slot that scrolls (1)
-  - **C** `css/cssom-view/scrollIntoView-should-treat-slot-as-scroll-container.html`
-- ScrollTo under zoom (1)
-  - **C** `css/cssom-view/scrollTo-zoom.html`
 - Sizes=auto of an image whose width changes (1)
   - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
 - The baseline of a scroll container that is scrolled (2)
@@ -268,50 +226,33 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-align/baseline-of-scrollable-1b.html`
 - The gap between pages in the picture of a paged test (1)
   - **C** `css/css-anchor-position/anchor-position-005-print.html`
-- The image chosen again for paper, and a <source>'s width and height (1)
-  - **C** `html/semantics/embedded-content/the-img-element/responsive-image-select-print.html`
 - The order highlights' shadows are painted in across lines (2)
   - **C** `css/css-pseudo/highlight-painting-shadows-horizontal.html`
   - **C** `css/css-pseudo/highlight-painting-shadows-vertical.html`
 - The place of an emphasis mark over a monospace letter, by a pixel (1)
   - **C** `css/css-text-decor/text-emphasis-style-010.html`
-- The size of a horizontal box in a vertical one, when neither its height nor its container's is given (5)
-  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-008.xht`
-  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-020.xht`
-  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-008.xht`
-  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-013.xht`
-  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
-- The white space of a ruby base at a line's end (1)
-  - **C** `css/css-ruby/collapse-trailing-whitespace.html`
 - What a lazy image not yet come takes up (2)
   - **C** `html/semantics/embedded-content/the-img-element/image-loading-lazy-slow-aspect-ratio.html`
   - **C** `html/semantics/embedded-content/the-img-element/image-loading-lazy-slow.html`
-- What is left of multi-column layout, not yet sorted by cause (13)
-  - **C** `css/css-multicol/equal-gap-and-rule.html`
-  - **C** `css/css-multicol/fixed-size-child-with-overflow.html`
+- What is left of multi-column layout, not yet sorted by cause (9)
   - `css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html`
   - **C** `css/css-multicol/multicol-fill-balance-031.html`
   - **C** `css/css-multicol/multicol-fill-balance-038.html`
   - **C** `css/css-multicol/multicol-fill-balance-039.html`
-  - **C** `css/css-multicol/multicol-list-item-008.html`
   - **C** `css/css-multicol/multicol-span-float-004.html`
   - `css/css-multicol/multicol-width-005.html`
   - **C** `css/css-multicol/multicol-zero-height-003.html`
   - **C** `css/css-multicol/nested-floated-multicol-with-monolithic-child.html`
-  - **C** `css/css-multicol/spanner-fragmentation-009.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
-- Zoom and what is measured by a script or drawn in an svg (7)
+- Zoom and what is measured by a script or drawn in an svg (4)
   - **C** `css/css-viewport/zoom/animation-range.html`
   - `css/css-viewport/zoom/block-step-size.html`
-  - **C** `css/css-viewport/zoom/border-image-outset.html`
   - **C** `css/css-viewport/zoom/relative-units-from-parent.html`
-  - **C** `css/css-viewport/zoom/stroke.html`
-  - **C** `css/css-viewport/zoom/svg.html`
   - **C** `css/css-viewport/zoom/view-timeline-inset.html`
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (172)
+- Not looked into yet (169)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -434,9 +375,7 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-rtl-scrolled.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-scrolled.html`
-  - **C** `html/semantics/embedded-content/media-elements/track/track-element/track-webvtt-non-snap-to-lines.html`
   - **C** `html/semantics/embedded-content/the-img-element/adopt-from-image-document.html`
-  - **C** `html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html`
   - **C** `html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html`
   - **C** `html/semantics/forms/the-input-element/input-text-overflow-ellipsis-scroll.html`
   - **C** `html/semantics/forms/the-select-element/customizable-select-multiple-popup/select-multiple-popup-appearance.tentative.html`
@@ -451,7 +390,6 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `mathml/relations/html5-tree/href-click-001.html`
   - **C** `mathml/relations/html5-tree/href-click-002.html`
   - **C** `mathml/relations/html5-tree/link-color-001.html`
-  - **C** `png/progressive/I16_3x5-hdr-progressive.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-img-element.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-last-wins.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-overflow-clamped-nonzero-origin.html`
@@ -664,10 +602,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-transition-allow-discrete.html`
-- Animations and transitions on paper (3)
-  - **C** `css/printing/existing-transition-in-media-print.tentative.html`
+- Animations and transitions on paper (1)
   - **C** `css/printing/page-overflow-crash-print.html`
-  - **C** `css/printing/zero-size-003-print.tentative.html`
 - Backdrop-filter in SVG; Chromium fails it too (1)
   - `css/filter-effects/backdrop-filter-svg-blur.html`
 - Backdrop-filter in an SVG foreignObject (1)
@@ -847,10 +783,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-flexbox/scrollbars-auto.html`
 - Cmap format 14 (a variation selector choosing a glyph) (1)
   - **C** `css/css-fonts/variation-sequences.html`
-- Content-visibility on SVG content (3)
+- Content-visibility on SVG content (1)
   - **C** `css/css-contain/content-visibility/content-visibility-svg-gradient-unlock.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-svg-gradient.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-svg-resources.html`
 - DrawElementImage in a worker (a tentative API, Chromium alone) (1)
   - **C** `html/canvas/offscreen/manual/draw-element-image/scale-worker.tentative.html`
 - Frames: a frame in a canvas is not loaded (docs/CHARON-FRAMES.md) (2)
@@ -876,11 +810,6 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-gaps/grid/subgrid/fragmentation/subgrid-gap-decorations-fragmentation-017.html`
 - Hanging-punctuation with CJK fonts (decision: the fonts) (1)
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
-- Hidden=until-found revealed by a fragment or find-in-page (4)
-  - **C** `html/editing/the-hidden-attribute/hidden-until-found-001.html`
-  - **C** `html/editing/the-hidden-attribute/hidden-until-found-004.html`
-  - **C** `html/editing/the-hidden-attribute/hidden-until-found-005.html`
-  - **C** `html/editing/the-hidden-attribute/hidden-until-found-007.html`
 - No video decoder (1)
   - **C** `css/compositing/mix-blend-mode/mix-blend-mode-video.html`
 - Object-view-box on an <object> that shows an SVG (3)
@@ -1103,6 +1032,8 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-pseudo/marker-letter-spacing.html`
 - A checkbox at fractions of a pixel is the same size everywhere (1)
   - **C** `html/rendering/widgets/input-checkbox-subpixel-paint-size.html`
+- A colour one level off in a decoded WebP (1)
+  - **C** `html/semantics/embedded-content/the-img-element/animated-webp-update.tentative.html`
 - A filter region round a scaled child ends a pixel from the reference's (1)
   - **C** `css/filter-effects/filter-region-transformed-child-001.html`
 - A glyph a pixel along (3)
@@ -1137,11 +1068,6 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-animations/translation-animation-subpixel-offset.html`
 - An annotation of odd width centred on a vertical line (1)
   - **C** `css/css-ruby/ruby-annotation-with-margin.html`
-- An item centred in an odd room, half a pixel rounded the other way (2)
-  - **C** `css/css-grid/grid-lanes/alignment/column-dense-packing-align-items-multi-span-002.html`
-  - **C** `css/css-grid/grid-lanes/alignment/row-dense-packing-justify-items-multi-span-002.html`
-- An item centred in its lane a pixel apart (1)
-  - **C** `css/css-grid/grid-lanes/alignment/column-justify-items-center-001.html`
 - An item's place by a fraction of a pixel (1)
   - **C** `css/css-align/self-alignment/block-justify-self.html`
 - Anti-aliased edges, 8 pixels (1)
@@ -1185,6 +1111,11 @@ Charon passes 29257 of 30759. Of the 1502 it fails, 803 pass in Chrome or Edge (
   - **C** `css/css-overflow/scroll-markers/column-scroll-marker-008.html`
 - One row of pixels, gaps of a pixel rounded (1)
   - **C** `css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-intrinsic-sizing-cols-006.html`
+- Rotated glyphs a fraction of a pixel along (4)
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-008.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vlr-020.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-008.xht`
+  - **C** `css/css-writing-modes/sizing-orthog-htb-in-vrl-020.xht`
 - Text at a fraction of a pixel (1)
   - **C** `mathml/relations/text-and-math/non-mathml-children-in-annotation.tentative.html`
 - The antialiased edge of a rounded clip round a backdrop-filter is painted twice (1)

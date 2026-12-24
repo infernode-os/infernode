@@ -298,6 +298,8 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 				parser.down();
 				scanids(parser, canvas, ref Idref(nil, "svg", t.attrs, m0, nil));
 				parser.up();
+				if(rules != nil)
+					rootback(canvas, sheetattrs("svg", t.attrs));	# (what its <style> gives it: svg-img-with-external-stylesheet)
 				pregradients(parser, canvas);
 				parser.goto(m0);
 				parser.down();
@@ -582,6 +584,17 @@ without(a: Attributes, name: string): Attributes
 }
 
 # Create a new canvas from SVG attributes
+rootback(c: ref Canvas, attrs: Attributes)
+{
+	if((rs := attrs.get("style")) != nil) {
+		bg := extract_style_prop(rs, "background-color");
+		if(bg == nil)
+			bg = extract_style_prop(rs, "background");
+		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil)
+			c.img.draw(c.img.r, bsrc, nil, (0, 0));
+	}
+}
+
 new_canvas(attrs: Attributes): ref Canvas
 {
 	# a percentage is of a viewport this image has not got: the default
@@ -613,13 +626,7 @@ new_canvas(attrs: Attributes): ref Canvas
 	c.img = display.newimage(Rect((0, 0), (c.width, c.height)), Draw->RGBA32, 0, Draw->Transparent);
 	# the root element's CSS background covers the whole canvas
 	# (aspect-ratio/replaced-element-004)
-	if((rs := attrs.get("style")) != nil) {
-		bg := extract_style_prop(rs, "background-color");
-		if(bg == nil)
-			bg = extract_style_prop(rs, "background");
-		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil)
-			c.img.draw(c.img.r, bsrc, nil, (0, 0));
-	}
+	rootback(c, attrs);
 
 	c.viewbox_x = 0.0;
 	c.viewbox_y = 0.0;

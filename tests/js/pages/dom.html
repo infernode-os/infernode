@@ -24,6 +24,20 @@ function test(name, f) { console.log('group ' + name); try { f(); } catch (e) { 
 
 test('basics', () => {
 	check('nodeType', document.nodeType, 9);
+	{
+		// put in at the end while the page is still read: in the order they were
+		const l = [1, 2, 3].map((k) => { const e = document.createElement('i'); e.id = 'ap' + k; return document.body.appendChild(e); });
+		check('appended while loading', [...document.body.children].filter((e) => /^ap/.test(e.id)).map((e) => e.id), ['ap1', 'ap2', 'ap3']);
+		l[1].setAttribute('hidden', 'until-found');
+		let m = 0;
+		l[1].addEventListener('beforematch', () => m++);
+		const h = location.href;
+		location.hash = '#ap2';
+		check('hidden until found, shown for its fragment', [l[1].hasAttribute('hidden'), m], [false, 1]);
+		history.replaceState(null, '', h);
+		for (const e of l)
+			e.remove();
+	}
 	check('documentElement', document.documentElement.tagName, 'HTML');
 	check('head', document.head.localName, 'head');
 	check('body', document.body.nodeName, 'BODY');

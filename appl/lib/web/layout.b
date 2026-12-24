@@ -1968,6 +1968,21 @@ rubyplace(c: ref Box)
 		c.rup = maxf(c.rup, u);
 		c.rdown = maxf(c.rdown, d);
 	}
+	if((t0 := rubytext(b, "").t0) == "\u200B" && c.parent != nil) {
+		# no base: over what the column before it is (ruby-base-different-size)
+		q: ref Box;
+		for(i := 0; i < len c.parent.kids && c.parent.kids[i] != c; i++)
+			q = c.parent.kids[i];
+		if(q != nil && q.ruby == 1 && len q.kids == 2) {
+			if(q.kids[0].y > 0)
+				c.rdown = maxf(c.rdown, q.rdown - q.kids[0].rup);
+			else
+				c.rup = maxf(c.rup, q.rup - q.kids[0].rup);
+		}
+	}
+	(ep, ei) := rubyedge(b, 1);
+	if(ep != nil)
+		ep.kids[ei].keptsp &= 3;
 	(au, ad) := (real a.h, 0.0);	# the annotation's extent about its own baseline
 	ab := a.h;
 	if(len a.lines > 0) {
@@ -2089,9 +2104,9 @@ rubyspaces(b: ref Box, spaced: int): int
 			c := t.text[0];
 			if(iswhite(c) && !spaced)
 				t.text = "\u00A0" + t.text[1:];
-			else if(c == 16rA0 && spaced && t.keptsp)
+			else if(c == 16rA0 && spaced && t.keptsp & 1)
 				t.text = " " + t.text[1:];
-			t.keptsp = iswhite(c) || t.keptsp;
+			t.keptsp |= iswhite(c);
 		}
 	}
 	(p, i) = rubyedge(b, 1);
@@ -2104,6 +2119,7 @@ rubyspaces(b: ref Box, spaced: int): int
 	while(n > 1 && iswhite(t.text[n-2]))
 		n--;
 	t.text = t.text[0:n-1] + "\u00A0";
+	t.keptsp |= 2;
 	return 1;
 }
 
@@ -2554,10 +2570,16 @@ breaktext(k: ref Box): string
 	if(k != nil && k.ruby == 1 && len k.kids == 2) {
 		# a ruby column breaks as its base's text does
 		(t, nil) := rubytext(k.kids[1], "");
+		(p, i) := rubyedge(k.kids[1], 1);
+		sp := p != nil && p.kids[i].keptsp & 2 && t != "" && (iswhite(t[len t - 1]) || t[len t - 1] == 16rA0);
+		if(sp)
+			t = t[0:len t - 1];
 		t = trimmed(t);
-		if(t != "\u200B")
-			return t;
-		return "";
+		if(t == "\u200B")
+			return "";
+		if(sp)
+			t += " ";	# (a break may follow it: collapse-trailing-whitespace)
+		return t;
 	}
 	return combined(k);
 }
@@ -3044,7 +3066,8 @@ element1a(b: ref B, n: int): list of ref Box
 	if(nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton && kind == Ktable ||
 	   nd.tag == Dom->Tinput && own1 && (kind == Ktable || kind == Kflex || kind == Kgrid)))
 		kind = Kblock;	# a button is no table; what an input's label is in is a block whatever its display (HTML §15.5.4)
-	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag))
+	if(kind == Kinline && nd.ns == Dom->HTML && inlinedblock(nd.tag) && !(own1 && lower(b.d.attr(n, "type")) == "image"))	# (an image button's alt text is in the lines, input-image-inline-alt)
+		
 		kind = Kblock;	# a form control or fieldset is never an inline box: inline-block (display-inline-on-block-container)
 	if(kind == Kblock && !inl && nd.ns == Dom->HTML && (nd.tag == Dom->Tbutton || nd.tag == Dom->Tinput) && st.width.kind == Style->Lauto && !st.xposed && st.position != Style->Pabsolute && st.position != Style->Pfixed &&
 	   nd.parent > 0 && (ps := b.c.st[nd.parent]) != nil && (pk := boxkind(ps).t0) != Kflex && pk != Kgrid) {
@@ -3363,6 +3386,8 @@ detailscontent(b: ref B, n: int, ds: ref St, kids: list of ref Box): list of ref
 		} else if(sum != 0 && k.node == sum)
 			pre = k :: pre;
 		else {
+			if(k.kind == Ktext && k.st != nil && b.c.st[n] != nil && k.st.sid == b.c.st[n].sid)
+				k.st = ds;
 			in = k :: in;
 			seen = 1;
 		}
@@ -3481,6 +3506,8 @@ placemarker(kids: list of ref Box): list of ref Box
 			continue;
 		if(!isblocklevel(k))
 			return kids;
+		if(isbare(k))
+			continue;
 		t := firstlinebox(k);
 		if(t == nil)
 			return kids;
@@ -3504,11 +3531,20 @@ firstlinebox(k: ref Box): ref Box
 		j := k.kids[i];
 		if(isoof(j) || j.kind == Ktext && isblankrun(j.text) && collapsible(j.st))
 			continue;
+		if(isbare(j))
+			continue;
 		if(isblocklevel(j))
 			return firstlinebox(j);
 		return k;
 	}
 	return nil;
+}
+
+# a block with nothing in it, which can have no line: the first line is
+# after it (multicol-list-item-008)
+isbare(k: ref Box): int
+{
+	return k.kind == Kblock && !k.inl && k.node != 0 && len k.kids == 0;
 }
 
 # A line holding only an outside marker, in the anonymous block before
@@ -3582,7 +3618,7 @@ shiftmarkers(b: ref Box)
 			nt: ref Box;
 			for(i := 0; i < len t.kids; i++) {
 				k := t.kids[i];
-				if(!isoof(k) && isblocklevel(k)) {
+				if(!isoof(k) && isblocklevel(k) && !isbare(k)) {
 					nt = k;
 					break;
 				}
@@ -6450,7 +6486,7 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 	room := cw - (k.ml + k.w + k.mr);
 	if(room > 0) {
 		if(k.st.ml.kind == Style->Lauto && k.st.mr.kind == Style->Lauto)
-			x += room / 2;
+			x += half(room);
 		else if(k.st.ml.kind == Style->Lauto)
 			x += room;
 	}
@@ -6465,7 +6501,7 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 		Style->ALend =>	end = !end;
 		}
 		if(mid)
-			x += room / 2;
+			x += half(room);
 		else if(end)
 			x += room;
 	}
@@ -9159,6 +9195,13 @@ sizew1(b: ref Box, cbw, cbh: int)
 	automargins(b, cbw);
 }
 
+# half of what is left over, before what is centred in it: at half a
+# pixel the box is drawn at the next one, as Chrome has it
+half(n: int): int
+{
+	return (n + 1) >> 1;
+}
+
 # auto margins share what is left over of the width cbw (§10.3.3); the
 # margins hold their non-auto values (an auto one 0) on entry
 automargins(b: ref Box, cbw: int)
@@ -9169,7 +9212,7 @@ automargins(b: ref Box, cbw: int)
 	lauto := st.ml.kind == Style->Lauto;
 	rauto := st.mr.kind == Style->Lauto;
 	if(lauto && rauto) {
-		b.ml = free/2;
+		b.ml = half(free);
 		if(b.ml < 0)
 			b.ml = 0;
 		b.mr = cbw - w - b.ml;
@@ -9183,8 +9226,8 @@ automargins(b: ref Box, cbw: int)
 		case bj.t0 {
 		Style->ALcenter =>
 			if(free >= 0 || bj.t1 != 1) {
-				b.ml += free/2;
-				b.mr += free - free/2;
+				b.ml += half(free);
+				b.mr += free - half(free);
 				free = 0;
 			}
 		Style->ALend =>
@@ -9201,14 +9244,14 @@ automargins(b: ref Box, cbw: int)
 		# align=center>, were at its left
 		case ka {
 		Style->Acenter =>
-			b.ml += free/2;
-			b.mr += free - free/2;
+			b.ml += half(free);
+			b.mr += free - half(free);
 		Style->Aright =>
 			b.ml += free;
 		* =>
 			b.mr += free;
 		}
-	} else if(free != 0 && b.parent != nil && b.parent.st.dirrtl)
+	} else if(free != 0 && (b.parent != nil && b.parent.st.dirrtl || b.parent == nil && b.node != 0 && curdoc != nil && b.node == curdoc.root() && st.dirrtl && b.orth == nil))	# (the initial containing block's is the root's: sizing-orthog-htb-in-vrl-013)
 		b.ml += free;	# over-constrained in a right-to-left block: margin-left gives (§10.3.3)
 }
 
@@ -9649,7 +9692,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 					if(b.st.dirrtl && al == Style->Astart || !b.st.dirrtl && al == Style->Aend)
 						al = Style->Aright;
 					case al {
-					Style->Acenter =>	sx += (rx - lx)/2;
+					Style->Acenter =>	sx += half(rx - lx);
 					Style->Aright =>	sx += rx - lx;
 					}
 					# on the first line: past its text-indent, at the
@@ -10139,12 +10182,12 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	ac := b.st.aligncontent;
 	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && btnbox(b))
 		ac = Style->ALcenter;
-	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch)
+	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch && !brokenup(b))
 	if((free := b.h - vextra(b) - contenth) > 0 || free < 0 && b.st.safe & 16r1000) {
 		dy := 0;
 		case ac {
 		Style->ALcenter or Style->ALaround or Style->ALevenly =>
-			dy = free/2;
+			dy = half(free);
 		Style->ALend or Style->ALflowend =>
 			dy = free;
 		}
@@ -10156,6 +10199,17 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 }
 
 # ---- flex layout (CSS Flexbox 1 §9) ----
+
+# whether b is taller than the columns it is in, and so in more than
+# one: its content is not aligned then, as in Chromium
+# (align-content-block-break-content-010)
+brokenup(b: ref Box): int
+{
+	for(p := b.parent; p != nil; p = p.parent)
+		if((p.st.colcount > 0 || p.st.colwidth.kind != Style->Lauto) && p.kind == Kblock)
+			return p.st.height.kind == Style->Lpx && p.st.height.pct == 0.0 && real b.h > p.st.height.px;
+	return 0;
+}
 
 Fi: adt {
 	box:	ref Box;
@@ -11635,7 +11689,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				}
 				outer := k.h + k.mt + k.mb;
 				if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
-					cpos = (lc - outer)/2;
+					cpos = half(lc - outer);
 				else if(ks.mt.kind == Style->Lauto)
 					cpos = lc - outer;
 				else if(ks.mb.kind == Style->Lauto && lc >= outer)
@@ -11696,8 +11750,8 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				outer := k.w + k.ml + k.mr;
 				k.pfx = lfr[i];	# (where its line's true place puts it)
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto) {
-					cpos = (lc - outer)/2;
-					if(cpos > 0 && st.dirrtl)
+					cpos = half(lc - outer);
+					if(cpos > 0)
 						(cpos, k.pfx) = centrefrac(b, k, cw, lc - outer, lfr[i]);
 				} else if(ks.ml.kind == Style->Lauto && lc >= outer)
 					cpos = lc - outer;
@@ -11723,7 +11777,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					}
 					if(cpos == lc - outer && cpos != 0)
 						k.pfx = fitfrac(b, cw) - boxfrac(k);	# at the end, the container's unrounded: its text from its unrounded width there, as a right float's
-					else if(al == Style->ALcenter && cpos > 0 && st.dirrtl)
+					else if(al == Style->ALcenter && cpos > 0)
 						(cpos, k.pfx) = centrefrac(b, k, cw, lc - outer, lfr[i]);
 				}
 				k.x = b.bl + b.pl + ln.pos + cpos + k.ml;
@@ -11768,15 +11822,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 	b.h = clamph(b, h, cbh);
 }
 
-# an item centred across a right-to-left column's line: on the unrounded
-# widths, the box at the nearest pixel, its text the fraction from
-# there, as an inline-block centred in a right-to-left line is
-# (flexbox-align-self-vert-rtl-001; a left-to-right one truncated, as
-# its line's is: flexbox-align-self-vert-001)
+# an item centred across a column's line: on the unrounded widths, the
+# box at the nearest pixel, its text the fraction from there in a
+# right-to-left one, as an inline-block centred in such a line has it
+# (flexbox-align-self-vert-rtl-001, flexbox-align-self-vert-001)
 centrefrac(b, k: ref Box, cw, free: int, lf: real): (int, real)
 {
 	cr := (real free + fitfrac(b, cw) - boxfrac(k)) / 2.0;
 	cpos := int math->floor(cr + 0.5);
+	if(!b.st.dirrtl)
+		return (cpos, lf);
 	return (cpos, lf + cr - real cpos);
 }
 
@@ -11786,7 +11841,7 @@ crossoff(al, space, outer: int): int
 	Style->ALend or Style->ALright or Style->ALflowend =>
 		return space - outer;
 	Style->ALcenter =>
-		return (space - outer)/2;
+		return half(space - outer);
 	}
 	return 0;
 }
@@ -13166,7 +13221,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		else if(bside[i] == 2)
 			x = ax + aw - k.mr - k.w - bshim[i];
 		if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-			x = ax + max(0, (aw - k.w)/2);	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
+			x = ax + max(0, half(aw - k.w));	# (auto margins are never negative: an item larger than its area is at its start, grid-item-auto-margins-001)
 		if(st.dirrtl && !islanes(b)) {
 			# the columns run from the right (Grid 2 §7.1): the area
 			# is mirrored, start being its right edge; left and right
@@ -13176,7 +13231,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			if(js == Style->ALleft || js == Style->ALright)
 				x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 			if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-				x = cw - ax - aw + (aw - k.w) - max(0, (aw - k.w)/2);
+				x = cw - ax - aw + (aw - k.w) - max(0, half(aw - k.w));
 			# a baseline group's side is physical: the mirrored area's
 			# left or right edge (grid-justify-baseline-001)
 			if(bside[i] == 1)
@@ -13204,7 +13259,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		k.pfx = pf - real ir(pf);
 		y := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 		if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
-			y = ay + max(0, (ah - k.h)/2);
+			y = ay + max(0, half(ah - k.h));
 		else if(ks.mt.kind == Style->Lauto)
 			y = ay + max(0, ah - k.mb - k.h);	# the auto margin takes the space, before any alignment (Grid 2 §11.2; grid-baseline-001)
 		else if(ks.mb.kind == Style->Lauto)
@@ -15606,7 +15661,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		Style->ALend or Style->ALright =>
 			off = free;
 		Style->ALcenter or Style->ALaround or Style->ALevenly =>
-			off = free/2;	# (distributed: one subject, its fallback, Align 3 §4.3; row-subgrid-grid-gap-006)
+			off = half(free);	# (distributed: one subject, its fallback, Align 3 §4.3; row-subgrid-grid-gap-006)
 		Style->ALnormal or Style->ALstretch =>
 			if(fillrev)
 				off = free;
@@ -15627,7 +15682,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		Style->ALend or Style->ALright =>
 			off = free;
 		Style->ALcenter =>
-			off = free/2;
+			off = half(free);
 		* =>
 			if(fillrev)
 				off = free;
@@ -15796,7 +15851,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			else if(lbside != nil && lbside[i] == 2)
 				x = ax + aw - k.mr - k.w - lbshim[i];
 			if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-				x = ax + (aw - k.w)/2;
+				x = ax + half(aw - k.w);
 			if(st.dirrtl) {
 				# the lanes run from the right, as a grid's columns do
 				# (grid-lanes-item-placement-004)
@@ -15804,7 +15859,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				if(js == Style->ALleft || js == Style->ALright)
 					x = cw - ax - aw + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 				if(ks.ml.kind == Style->Lauto && ks.mr.kind == Style->Lauto)
-					x = cw - ax - aw + (aw - k.w)/2;
+					x = cw - ax - aw + half(aw - k.w);
 				if(lbside != nil && lbside[i] == 1)
 					x = cw - ax - aw + k.ml + lbshim[i];	# (physical, as a grid's)
 				else if(lbside != nil && lbside[i] == 2)
@@ -15845,7 +15900,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 				as = Style->ALstart;
 			yy := ay + k.mt + crossoff(as, ah, k.h + k.mt + k.mb);
 			if(ks.mt.kind == Style->Lauto && ks.mb.kind == Style->Lauto)
-				yy = ay + (ah - k.h)/2;
+				yy = ay + half(ah - k.h);
 			else if(((pbk, psh) := pshimof(opshims, k)).t0 != 0) {
 				# a subgrid's item in its parent's group
 				if(pbk == 1)
@@ -18086,7 +18141,7 @@ trackpos(t: array of ref Track, gap, avail, align, safe: int): array of int
 		Style->ALend or Style->ALright or Style->ALflowend =>
 			start = free;
 		Style->ALcenter =>
-			start = real (int free/2);
+			start = free/2.0;
 		Style->ALbetween =>
 			if(nv > 1)
 				extra = free / real (nv - 1);
@@ -18104,7 +18159,7 @@ trackpos(t: array of ref Track, gap, avail, align, safe: int): array of int
 		Style->ALend or Style->ALright or Style->ALflowend =>
 			start = free;
 		Style->ALcenter =>
-			start = real (int free/2);
+			start = free/2.0;
 		}
 	# accumulate in reals and round each edge, so fractional tracks
 	# tile without gaps
@@ -19807,7 +19862,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		case va {
 		Style->VAmiddle =>
-			dy = (h - contenth)/2;
+			dy = half(h - contenth);
 		Style->VAbottom =>
 			dy = h - contenth;
 		Style->VAbaseline =>
@@ -20969,8 +21024,8 @@ onpath(b: ref Box, ox, oy: real): array of real
 		Style->MRclosestcorner =>	far = math->hypot(minf(al, ar), minf(at, au));
 		Style->MRfarthestcorner =>	far = math->hypot(maxf(al, ar), maxf(at, au));
 		Style->MRsides =>
-			if(l <= 0.0 || r <= 0.0 || t <= 0.0 || u <= 0.0) {
-				# on a side or outside: what of it is still ahead is none
+			if(l < 0.0 || r < 0.0 || t < 0.0 || u < 0.0) {
+				# outside: what of it is still ahead is none
 				far = 0.0;
 				break;
 			}
@@ -21018,6 +21073,13 @@ onpath(b: ref Box, ox, oy: real): array of real
 		* =>
 			o = shape->outline(sh, cw, ch);
 		}
+		if(m.own)
+			(bx, by) = (0.0, 0.0);
+		cl := sh.cmds;
+		while(cl != nil && tl cl != nil)
+			cl = tl cl;
+		if(sh.kind == Style->SHcmds && cl != nil && (hd cl).op != 'z' && o != nil && o.n > 0 && int o.op[o.n-1] == 'z')
+			o.n--;	# (closed to be filled, not to go along: offset-path-shape-shape-003)
 		if(o != nil && o.n > 0) {
 			(px, py, way) = shape->along(o, m.dist);
 			(px, py) = (px + bx, py + by);
@@ -21879,6 +21941,19 @@ insetplace(c, al, ov, lo, hi, n, cmin, cmax, rev: int): int
 	return p;
 }
 
+# the part of containing block pr that is centred where r is, across or down
+safearea(r, pr: Rect, horiz: int): Rect
+{
+	if(horiz) {
+		c := r.min.x + r.max.x;
+		n := min(c - 2*pr.min.x, 2*pr.max.x - c);
+		return Rect(((c - n) / 2, r.min.y), ((c + n) / 2, r.max.y));
+	}
+	c := r.min.y + r.max.y;
+	n := min(c - 2*pr.min.y, 2*pr.max.y - c);
+	return Rect((r.min.x, (c - n) / 2), (r.max.x, (c + n) / 2));
+}
+
 layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 {
 	k := a.box;
@@ -22102,7 +22177,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	if(!lauto && !rauto && (mlauto || mrauto)) {
 		free := cbw - left - right - k.w;
 		if(mlauto && mrauto) {
-			k.ml = free/2;
+			k.ml = half(free);
 			k.mr = free - k.ml;
 			if(free < 0) {
 				# not negative: the one at the direction's start is 0
@@ -22168,13 +22243,23 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				if(a.sparent.st.dirrtl)
 					ja = Style->ALend;
 			}
+			if((a.flexsp == 1 || a.flexsp == 2) && jsafe && flexspalign(a, k, 1) == Style->ALcenter && a.cb != a.sparent && !(a.cb != nil && a.cb.orthcb)) {
+				# safe in what the static position leaves of the
+				# containing block, as far either side of the centre
+				# (flex-abspos-align-self-safe-outer-cb-001)
+				jsr = safearea(sr, pr, 1);
+				if(k.w + k.ml + k.mr > jsr.dx())
+					ja = Style->ALstart;
+				else
+					ja = Style->ALcenter;
+			}
 			case ja {
 			Style->ALstart or Style->ALleft =>
 				x = jsr.min.x + k.ml;
 			Style->ALend or Style->ALright =>
 				x = jsr.max.x - k.mr - k.w;
 			Style->ALcenter =>
-				x = jsr.min.x + (jsr.dx() - k.w - k.ml - k.mr)/2 + k.ml;
+				x = jsr.min.x + half(jsr.dx() - k.w - k.ml - k.mr) + k.ml;
 			}
 			# safe: not past the containing block's start either
 			# (grid-abspos-staticpos-align-self-safe-outer-cb-001)
@@ -22211,8 +22296,8 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		vfree := cbh - top - bottom - h - k.mt - k.mb;
 		if(vfree != 0 && (mta || mba)) {
 			if(mta && mba) {
-				k.mt += vfree/2;
-				k.mb += vfree - vfree/2;
+				k.mt += half(vfree);
+				k.mb += vfree - half(vfree);
 			} else if(mta)
 				k.mt += vfree;
 			else
@@ -22233,7 +22318,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		# auto margins take what the insets and height leave (§10.6.4)
 		free := cbh - top - bottom - h;
 		if(st.mt.kind == Style->Lauto && st.mb.kind == Style->Lauto) {
-			k.mt = free/2;
+			k.mt = half(free);
 			k.mb = free - k.mt;
 		} else if(st.mt.kind == Style->Lauto)
 			k.mt = free - k.mb;
@@ -22270,13 +22355,20 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				asr = cbr;
 				aa = Style->ALstart;
 			}
+			if((a.flexsp == 1 || a.flexsp == 2) && asafe && flexspalign(a, k, 0) == Style->ALcenter && a.cb != a.sparent && !(a.cb != nil && a.cb.orthcb)) {
+				asr = safearea(sr, pr, 0);
+				if(h + k.mt + k.mb > asr.dy())
+					aa = Style->ALstart;
+				else
+					aa = Style->ALcenter;
+			}
 			case aa {
 			Style->ALstart =>
 				y = asr.min.y + k.mt;
 			Style->ALend =>
 				y = asr.max.y - k.mb - h;
 			Style->ALcenter =>
-				y = asr.min.y + (asr.dy() - h - k.mt - k.mb)/2 + k.mt;
+				y = asr.min.y + half(asr.dy() - h - k.mt - k.mb) + k.mt;
 			}
 			if(asafe && !garea && y - k.mt < pr.min.y && !(a.cb != nil && a.cb.orthcb))
 				y = pr.min.y + k.mt;
@@ -29506,7 +29598,7 @@ groupalign(b: ref Box, a: array of ref Line, x0, cw: int)
 	gwi := int gw;
 	if(real gwi < gw)
 		gwi++;
-	g := x0 + (cw - gwi) * int (2.0 * place[0]) / 2;
+	g := x0 + half((cw - gwi) * int (2.0 * place[0]));
 	for(i = 0; i < len a; i++) {
 		if(hi[i] < lo[i])
 			continue;
@@ -30015,6 +30107,8 @@ atomicbreak(ln: ref Ln, k: ref Box): int
 			pt := f.text;
 			if(f.kind == Fatomic)
 				pt = breaktext(f.box);
+			if(f.kind == Fatomic && pt != "" && pt[len pt - 1] == ' ')
+				return 1;	# the space its base ends with
 			if(pt != "" && pt != " " && pt != "\u00AD" && !isblankrun(pt) && !hangsep(pt))
 				return wordgap(f.box, pt, ref Item(Iword, ct, 0.0, k, nil, 0, nil, 0, 0, 0.0, 0), 0);
 		}
@@ -30826,6 +30920,24 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 		if(ishanging(f, hanging) || f.kind == Ftext && f.text == " " && f.w == 0)
 			continue;
+		if(f.kind == Fatomic && f.box.ruby == 1 && len f.box.kids == 2) {
+			# the space a ruby's base ends with goes too, and the
+			# annotation is over what is left (collapse-trailing-whitespace)
+			(rp, ri) := rubyedge(f.box.kids[1], 1);
+			if(rp != nil && (rp.kids[ri].keptsp & 6) == 2 && (rf := face(rp.kids[ri].st)) != nil) {
+				rw := ir(rf.width(" "));
+				rk := f.box.kids[0];
+				rt := 0;
+				if(len rk.lines > 0)
+					for(ri2 := 0; ri2 < len rk.lines[0].frags; ri2++)
+						rt += rk.lines[0].frags[ri2].w;
+				if(rt <= f.box.kids[1].w - rw) {
+					rp.kids[ri].keptsp |= 4;
+					rk.x -= rw / 2;
+					ln.x -= real rw;
+				}
+			}
+		}
 		if(f.kind == Ftext && f.tls > 0) {
 			f.w -= f.tls;
 			ln.x -= real f.tls;
@@ -30845,6 +30957,29 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	i := len frags - 1;
 	for(fl = ln.frags; fl != nil; fl = tl fl)
 		frags[i--] = hd fl;
+
+	# a ruby in it is in the first line, its base and its annotation
+	# (css-ruby/pseudo-first-line)
+	if((rfl := firstlinest(b)) != nil)
+		for(i = 0; i < len frags; i++)
+			if(frags[i].kind == Fatomic && (rc := frags[i].box).ruby == 1 && len rc.kids == 2) {
+				lfl := rfl;
+				if(!first)
+					lfl = nil;
+				for(rk := 0; rk < 2; rk++)
+					if(len rc.kids[rk].lines > 0)
+						rc.kids[rk].lines[0].fl = lfl;
+				up := b.st.rubyp;
+				if(first)
+					up = rfl.rubyp;
+				if(rfl.rubyp != b.st.rubyp && (rc.st.rubyp == b.st.rubyp || rc.st.rubyp == rfl.rubyp) && rc.st.rubyp != up) {
+					rc.st = ref *rc.st;
+					rc.st.rubyp = up;
+					rh := rc.h;
+					rubyplace(rc);
+					rc.h = rh;
+				}
+			}
 
 	# vertical: each fragment's extent above and below the baseline
 	sf := face(b.st);
@@ -31115,10 +31250,12 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		if(ltrover)
 			;
 		else
-		# a half pixel left over goes after, as an auto margin's and a
-		# flex item's centring has it (free/2): a box of odd width
-		# centred either way is on the same pixel
-		off = extra/2.0 - 1.0/128.0;
+		off = extra/2.0;
+		# (text alone goes at the pixel before)
+		for(i = 0; i < len frags && frags[i].kind != Fatomic; i++)
+			;
+		if(i == len frags)
+			off -= 1.0/128.0;
 	Style->Ajustify =>
 		if(b.st.textjustify == 3 || b.st.textjustify == 0 && cjkline(frags, hanging)) {
 			# inter-character: every gap between characters (and
@@ -33691,7 +33828,7 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 			bg = bgbox.st.bgcolor;
 		}
 	}
-	if(!foreignground && root.st.dark && istag(root, Dom->Thtml))
+	if(!foreignground && root.st.dark && (istag(root, Dom->Thtml) || curdoc != nil && root.node != 0 && root.node == curdoc.root() && curdoc.nodes[root.node].ns == Dom->HTML))
 		dst.draw(clip, colorimg(int 16r121212FF), nil, (0, 0));	# the canvas of its color-scheme
 	else if(!foreignground)
 		dst.draw(clip, display.white, nil, (0, 0));
@@ -40105,9 +40242,9 @@ squaresides(dst: ref Image, b: ref Box, r: Rect)
 		side(dst, Rect((r.min.x, r.max.y - b.bb), r.max), b.bb, st.bcb, st.bsb, 0, 0);
 	smoothside = nv;
 	if(!doubleside(dst, array[] of {Point(x0, y0), Point(x0, y1), Point(ix0, iy1), Point(ix0, iy0)}, b.bl, st.bcl, st.bsl, 1))
-		side(dst, Rect((r.min.x, r.min.y + b.bt), (r.min.x + b.bl, r.max.y - b.bb)), b.bl, st.bcl, st.bsl, 1, 1);
+		side(dst, Rect((r.min.x, vside(st.bsl, r, b.bt, b.bb).t0), (r.min.x + b.bl, vside(st.bsl, r, b.bt, b.bb).t1)), b.bl, st.bcl, st.bsl, 1, 1);
 	if(!doubleside(dst, array[] of {Point(x1, y0), Point(x1, y1), Point(ix1, iy1), Point(ix1, iy0)}, b.br, st.bcr, st.bsr, 0))
-		side(dst, Rect((r.max.x - b.br, r.min.y + b.bt), (r.max.x, r.max.y - b.bb)), b.br, st.bcr, st.bsr, 1, 0);
+		side(dst, Rect((r.max.x - b.br, vside(st.bsr, r, b.bt, b.bb).t0), (r.max.x, vside(st.bsr, r, b.bt, b.bb).t1)), b.br, st.bcr, st.bsr, 1, 0);
 	smoothside = osm;
 }
 
@@ -40882,8 +41019,12 @@ paintrules(dst: ref Image, b: ref Box, o: Point)
 				z := s1.b - ruleinset(st, ax, s1, s1.jb, s1.wb, !g.back[ax]);
 				if(brk == Style->RBnone && vis == Style->RVaround && g.kind != Dgrid) {
 					# unbroken by gutters, it has those at its ends too
+					# (a spanner between them too: multicol-gap-decorations-029)
 					if(j > 0)
-						a -= s0.wa;
+						if(g.kind == Dcols)
+							a -= maxf(s0.wa, s0.a - l.segs[j-1].b);
+						else
+							a -= s0.wa;
 					if(e + 1 < len l.segs)
 						z += s1.wb;
 				}
@@ -40961,6 +41102,97 @@ ruleinset(st: ref St, ax: int, s: ref Gseg, j: ref Gjn, w: real, end: int): real
 	return v.resolve(w);
 }
 
+# A dotted or dashed side, r, w thick, as browsers draw one: a dot or a
+# dash at each end and the gaps between stretched to fit, dots of over
+# 3px round
+dashes(dst: ref Image, r: Rect, w, c, sty, vert: int)
+{
+	(p0, n, c0, c1) := (r.min.x, r.dx(), dst.clipr.min.x, dst.clipr.max.x);
+	if(vert)
+		(p0, n, c0, c1) = (r.min.y, r.dy(), dst.clipr.min.y, dst.clipr.max.y);
+	img := colorimg(c);
+	(dash, gap) := (real w, real w);
+	if(sty == Style->Bdashed) {
+		if(w >= 3)
+			dash *= 2.0;
+		else
+			(dash, gap) = (3.0 * dash, 2.0 * gap);
+		if(real n <= 2.0 * dash) {
+			dst.draw(r, img, nil, (0, 0));
+			return;
+		}
+		if(real n <= 2.0 * dash + gap) {
+			m := real n / (2.0 * dash + gap);
+			(dash, gap) = (dash * m, gap * m);
+		}
+	} else if(n <= w) {
+		if(w > 3)
+			dst.fillpath(rrect(r, n/2, n/2, n/2, n/2), 1, img, (0, 0));
+		else
+			dst.draw(r, img, nil, (0, 0));
+		return;
+	}
+	gap = dashgap(real n, dash, gap);
+	if(gap < 0.0)
+		gap = 0.0;
+	step := dash + gap;
+	if(sty == Style->Bdotted && w <= 3)
+		(gap, step) = (dash, 2.0 * dash);
+	k := int math->floor((real n + gap) / step + 0.01);	# how many
+	if(w == 1 && sty == Style->Bdotted)
+		k = n/2 + 1;
+	i := int (real (c0 - p0) / step) - 2;	# the first that can be seen
+	if(i < 0)
+		i = 0;
+	round := sty == Style->Bdotted && w > 3;
+	if(round || sty == Style->Bdashed) {
+		p := Path.new();
+		some := 0;
+		for(; i < k; i++) {
+			a := real p0 + real i * step;
+			if(a > real c1)
+				break;
+			b := a + dash;
+			if(b > real (p0 + n))
+				b = real (p0 + n);
+			some = 1;
+			if(round && vert)
+				p.ellipse(real r.min.x + dash/2.0, a + dash/2.0, dash/2.0, dash/2.0);
+			else if(round)
+				p.ellipse(a + dash/2.0, real r.min.y + dash/2.0, dash/2.0, dash/2.0);
+			else if(vert)
+				p.moveto(real r.min.x, a).lineto(real r.max.x, a).lineto(real r.max.x, b).lineto(real r.min.x, b).close();
+			else
+				p.moveto(a, real r.min.y).lineto(b, real r.min.y).lineto(b, real r.max.y).lineto(a, real r.max.y).close();
+		}
+		if(some)
+			dst.fillpath(p, 1, img, (0, 0));
+		return;
+	}
+	for(; i < k; i++) {
+		# whole pixels, any odd one before the last (as Chrome has it)
+		a := 2 * w * i;
+		if(i == k - 1 || a > n - w)
+			a = n - w;
+		a += p0;
+		if(a > c1)
+			break;
+		if(vert)
+			dst.draw(Rect((r.min.x, a), (r.max.x, a + w)), img, nil, (0, 0));
+		else
+			dst.draw(Rect((a, r.min.y), (a + w, r.max.y)), img, nil, (0, 0));
+	}
+}
+
+# the ends of a left or right side in r: patterned, it has the corners
+# as its neighbours do, solid it is between them
+vside(sty: int, r: Rect, t, b: int): (int, int)
+{
+	if(sty == Style->Bdotted || sty == Style->Bdashed)
+		return (r.min.y, r.max.y);
+	return (r.min.y + t, r.max.y - b);
+}
+
 # One border side as a rectangle, in its style.
 # vert: a left/right side; topleft: the top or left side (for 3-D styles)
 side(dst: ref Image, r: Rect, w, c, sty, vert, topleft: int)
@@ -40971,17 +41203,7 @@ side(dst: ref Image, r: Rect, w, c, sty, vert, topleft: int)
 	Style->Bnone or Style->Bhidden =>
 		return;
 	Style->Bdotted or Style->Bdashed =>
-		seg := w;
-		if(sty == Style->Bdashed)
-			seg = 3*w;
-		img := colorimg(c);
-		if(vert) {
-			for(y := r.min.y; y < r.max.y; y += 2*seg)
-				dst.draw(Rect((r.min.x, y), (r.max.x, min(y + seg, r.max.y))), img, nil, (0, 0));
-		} else {
-			for(x := r.min.x; x < r.max.x; x += 2*seg)
-				dst.draw(Rect((x, r.min.y), (min(x + seg, r.max.x), r.max.y)), img, nil, (0, 0));
-		}
+		dashes(dst, r, w, c, sty, vert);
 		return;
 	Style->Bdouble =>
 		if(w >= 3) {
@@ -41042,8 +41264,9 @@ edge(dst: ref Image, r: Rect, w, c, sty: int)
 	}
 	side(dst, Rect(r.min, (r.max.x, r.min.y + w)), w, c, sty, 0, 1);
 	side(dst, Rect((r.min.x, r.max.y - w), r.max), w, c, sty, 0, 0);
-	side(dst, Rect((r.min.x, r.min.y + w), (r.min.x + w, r.max.y - w)), w, c, sty, 1, 1);
-	side(dst, Rect((r.max.x - w, r.min.y + w), (r.max.x, r.max.y - w)), w, c, sty, 1, 0);
+	(y0, y1) := vside(sty, r, w, w);
+	side(dst, Rect((r.min.x, y0), (r.min.x + w, y1)), w, c, sty, 1, 1);
+	side(dst, Rect((r.max.x - w, y0), (r.max.x, y1)), w, c, sty, 1, 0);
 }
 
 # ---- background images ----
@@ -43061,6 +43284,8 @@ accentof(st: ref St): int
 {
 	case st.accent {
 	0 =>
+		if(st.dark)
+			return int 16r99C8FFFF;
 		return int 16r0075FFFF;
 	Style->Ccurrent =>
 		return st.color;
@@ -43109,8 +43334,11 @@ metercolour(n: int): int
 }
 
 # A control's bar: a rounded track 8 pixels thick, filled from x0 to x1
-paintbar(dst: ref Image, r: Rect, x0, x1: int, fill, line, edgec: int)
+paintbar(dst: ref Image, r: Rect, x0, x1: int, fill, line, edgec, dark: int)
 {
+	back := int 16rEFEFEFFF;
+	if(dark)
+		(back, edgec) = (int 16r3B3B3BFF, int 16r858585FF);
 	h := dp(8);
 	if(h > r.dy())
 		h = r.dy();
@@ -43120,7 +43348,7 @@ paintbar(dst: ref Image, r: Rect, x0, x1: int, fill, line, edgec: int)
 	dst.fillpath(rrect(t, rad, rad, rad, rad), ~0, colorimg(edgec), (0, 0));
 	in := t.inset(1);
 	rad = in.dy() / 2;
-	dst.fillpath(rrect(in, rad, rad, rad, rad), ~0, colorimg(int 16rEFEFEFFF), (0, 0));
+	dst.fillpath(rrect(in, rad, rad, rad, rad), ~0, colorimg(back), (0, 0));
 	(c, ok) := Rect((x0, t.min.y), (x1, t.max.y)).clip(dst.clipr);
 	if(x1 <= x0 || !ok)
 		return;
@@ -43197,7 +43425,7 @@ paintwidget(dst: ref Image, b: ref Box, r: Rect): int
 			edgec = int 16rD9D9D9FF;
 		}
 		if(st.appearance)
-			paintbar(dst, r, x0, x1, accent, line, edgec);
+			paintbar(dst, r, x0, x1, accent, line, edgec, st.dark);
 		if(st.appearance)
 			for(tl0 := tickmarks(b); tl0 != nil; tl0 = tl tl0) {
 				# a mark under the bar where each value its list
@@ -43225,7 +43453,7 @@ paintwidget(dst: ref Image, b: ref Box, r: Rect): int
 			back = int 16rDDDDDDFF;
 		}
 		if(st.appearance && !st.authored)
-			paintbar(dst, r, x0, x1, fill, line, edgec);
+			paintbar(dst, r, x0, x1, fill, line, edgec, st.dark);
 		else {
 			if(kind == "progress")
 				fill = int 16r008000FF;
@@ -43344,8 +43572,11 @@ paintcheck(dst: ref Image, b: ref Box, r: Rect)
 	radio := lower(curdoc.attr(b.node, "type")) == "radio";
 	on := curdoc.hasattr(b.node, "checked");
 	accent := accentof(b.st);
-	grey := colorimg(int 16r767676FF);
-	white := colorimg(int 16rFFFFFFFF);
+	(gc, wc) := (int 16r767676FF, int 16rFFFFFFFF);
+	if(b.st.dark)
+		(gc, wc) = (int 16r858585FF, int 16r3B3B3BFF);
+	grey := colorimg(gc);
+	white := colorimg(wc);
 	fill := colorimg(accent);
 	if(radio) {
 		c := Point((r.min.x + r.max.x) / 2, (r.min.y + r.max.y) / 2);
@@ -46500,6 +46731,8 @@ Fg: adt {
 	spl:	list of (int, int);	# where spanners came in the flow, last first, and what each added to it
 	out:	list of ref Fgf;	# the floats outside it that outb goes on after, in the columns they went to
 	outb:	ref Box;
+	nh, nskh:	int;	# the height of the columns being filled, as g.h and g.skh are the last row's
+	flowed:	int;	# where the flow ends, -1 for lines
 };
 
 # a float broken: across, where it ended before and where it does now
@@ -46683,6 +46916,18 @@ fgput(g: ref Fg, y, y1: int)
 	g.last = c1;
 }
 
+# how high the columns at y are, and those in the next outer column
+fgrowh(g: ref Fg, y: int)
+{
+	(g.nh, g.nskh) = (g.h, g.skh);
+	if(y < g.top)
+		for(r := g.rows; r != nil; r = tl r)
+			if(y >= (hd r).y || tl r == nil) {
+				(g.nh, g.nskh) = ((hd r).h, (hd r).skh);
+				return;
+			}
+}
+
 fgshort(g: ref Fg, d: int)
 {
 	if(d > 0 && (g.short < 0 || d < g.short))
@@ -46835,14 +47080,14 @@ fgneed1(g: ref Fg, k: ref Box): int
 		(o, widows) := linesapart(g, k);
 		if(o > n)
 			o = n;
-		if(n > 1 && n - o < widows && !(k.parent != nil && k.parent.kind == Kgrid) && k.lines[n-1].y + k.lines[n-1].h - k.lines[0].y <= max(g.h, g.skh))
+		if(n > 1 && n - o < widows && !(k.parent != nil && k.parent.kind == Kgrid) && k.lines[n-1].y + k.lines[n-1].h - k.lines[0].y <= max(g.nh, g.nskh))
 			o = n;
 		if(g.loose)
 			o = 1;
 		for(i := 1; i < o && brclears(k); i++)
 			if(k.lines[i].y > k.lines[i-1].y + k.lines[i-1].h)
 				o = i;	# (nor kept across clearance: float-with-large-margin-bottom-cross-page-001-print)
-		while(o > 1 && k.lines[o-1].y + k.lines[o-1].h > max(g.h, g.skh))
+		while(o > 1 && k.lines[o-1].y + k.lines[o-1].h > max(g.nh, g.nskh))
 			o--;
 		if(k.lines[0].y > k.bt + k.pt)
 			return 0;	# (a break may come in the clearance above them)
@@ -46851,13 +47096,13 @@ fgneed1(g: ref Fg, k: ref Box): int
 			(nil, u) := textedges(k.st, k);
 			m -= ir(real (m - k.lines[o-1].base) - u);
 		}
-		if(o == n && (e := fgtail(k)) > 0 && m + e <= g.h)
+		if(o == n && (e := fgtail(k)) > 0 && m + e <= g.nh)
 			m += e;
 		return m;
 	}
 	a := fgkids(k);
 	if(len a == 0) {
-		if(k.bt + k.pt > 0 && k.bt + k.pt < g.h && k.h > 0)
+		if(k.bt + k.pt > 0 && k.bt + k.pt < g.nh && k.h > 0)
 			return min(k.h, k.bt + k.pt + 1);	# (its top border is not broken: borders-000)
 		return 0;
 	}
@@ -46931,10 +47176,10 @@ fgchain(g: ref Fg, a: array of ref Box, i: int): int
 		return n;
 	for(j := i; j + 1 < len a && fgkeep(a[j], a[j+1]) && !fgaftr(a[j]) && !fgbefore(a[j+1]) && (fgwhole(a[j]) || n >= a[j].y + a[j].h - a[i].y); j++) {
 		m := a[j+1].y - a[i].y + fgpart(g, fgneed(g, a[j+1]), a[j+1].h);
-		if(m > g.h && len a[i].kids == 0 && len a[i].lines == 0 && !fgmono(a[i]) && !a[i].st.brkavoid)
+		if(m > g.nh && len a[i].kids == 0 && len a[i].lines == 0 && !fgmono(a[i]) && !a[i].st.brkavoid)
 			return n;	# (a break can come in it)
-		if(m > g.h)
-			return max(n, g.h);
+		if(m > g.nh)
+			return max(n, g.nh);
 		n = max(n, m);
 	}
 	return n;
@@ -47086,6 +47331,7 @@ fgclone(g: ref Fg, b: ref Box, oy: int): ref Fgrep
 # b, its border box at oy, broken where columns end
 fgwalk(g: ref Fg, l: ref L, b: ref Box, oy: int)
 {
+	fgrowh(g, oy);
 	sh := g.sh;
 	g.sh += g.dk;
 	g.dk = 0;
@@ -47220,11 +47466,18 @@ fgwalk1(g: ref Fg, l: ref L, b: ref Box, oy: int)
 {
 	forget(b);
 	b.fcol = 0;
-	if(b.h > g.h && ispages(g) && fgmono(b)) {
+	if(ispages(g) && fgmono(b)) {
 		# taller than a page: on as many as it takes, cut where
-		# they end (css-page/monolithic-overflow-001)
-		fgput(g, oy, oy + b.h);
-		return;
+		# they end (css-page/monolithic-overflow-001); so is what
+		# overflows it, with no page after taken by it
+		# (monolithic-overflow-026, -029)
+		re := oy + b.h;
+		if(b.kind == Kblock && !b.inl && !isscroller(b))
+			(nil, re) = layreach(b, oy - b.y, 0);
+		if(b.h > g.h || re > oy + b.h && re > fgnext(g, oy)) {
+			fgput(g, oy, max(re, oy + b.h));
+			return;
+		}
 	}
 	if(fgmono(b)) {
 		if(g.span == nil)
@@ -47486,15 +47739,15 @@ fgtracks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, i
 			if(t > 0 && y > end && (m := fgafter(g, end)) <= y)
 				y = m;	# the gap ends with the column
 			need := r.need;
-			open := t + 1 < n && rows[t+1].y0 - r.y0 + rows[t+1].need > g.h;
+			open := t + 1 < n && rows[t+1].y0 - r.y0 + rows[t+1].need > g.nh;
 			for(i = r.i; i < r.j && open; i++)
 				if(len (ob := it[i].b).kids > 0 || len ob.lines > 0 || fgmono(ob) || ob.st.brkavoid)
 					open = 0;	# (else a break can come in it: grid-item-fragmentation-038)
 			if(!kept && !open)
 				for(q := t; q + 1 < n && ((rows[q].after | rows[q+1].before) & 3) == 2 && (rows[q].whole || need >= rows[q].y1 - r.y0); q++) {
 					m := rows[q+1].y0 - r.y0 + fgpart(g, rows[q+1].need, rows[q+1].y1 - rows[q+1].y0);
-					if(m > g.h) {
-						need = max(need, g.h);
+					if(m > g.nh) {
+						need = max(need, g.nh);
 						break;
 					}
 					need = max(need, m);
@@ -47957,7 +48210,7 @@ mcofw(b: ref Box): int
 # the outer container's columns, as a spanner in row r is broken by them
 fgspanner(g: ref Fg, r: ref Fgr): ref Fg
 {
-	return ref Fg(r.y + r.room, r.oh, ref Fgr(r.y, r.room, 1, 0, nil, 0, 0, 0, 0, 0) :: nil, 1, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, g.mc, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0, nil, nil, nil);
+	return ref Fg(r.y + r.room, r.oh, ref Fgr(r.y, r.room, 1, 0, nil, 0, 0, 0, 0, 0) :: nil, 1, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, g.mc, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0, nil, nil, nil, 1, 0, -1);
 }
 
 revfl(l: list of ref Fgf): list of ref Fgf
@@ -48086,13 +48339,14 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			(nil, rel) = reloffset(k, cw, -1);
 		y0 := oy + k.y - rel;
 		y := y0 + d;
+		fgrowh(g, y);
 		if(rep != nil && n == ib) {
 			rep.c0 = fgcol(g, y);
 			if(ih >= 0)
 				rep.c0 = fgcol(g, end - 1);
 			g.rep = rep :: g.rep;
 		}
-		if(rep != nil && n == ib && ih >= 0 && fgneed(g, k) > g.h - rep.hh)
+		if(rep != nil && n == ib && ih >= 0 && fgneed(g, k) > g.nh - rep.hh)
 			g.last = min(g.last, fgcol(g, y) - 1);	# (no better under it in the next: tall-monolithic-after-repeated-header)
 		if(k.st.clear != Style->Cnone) {
 			for(f := g.fl; f != nil; f = tl f)
@@ -48141,7 +48395,7 @@ fgblocks(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			# parted, multicol-nested-019)
 			g.tail = a[n+1].y - (k.y + k.h);
 			(nd, ol) := (fgneed(g, a[n+1]), g.loose);
-			if(!ol && k.h + g.tail + nd > g.h) {
+			if(!ol && k.h + g.tail + nd > g.nh) {
 				g.loose = 1;
 				nd = fgneed(g, a[n+1]);
 				g.loose = ol;
@@ -48337,13 +48591,13 @@ fgrows(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 			if(ri > 0 && y > end && (m := fgafter(g, end)) <= y)
 				y = m;	# the gap ends with the column
 			need := r.need;
-			if(ri == len rows - 1 && flex && g.tail > 0 && r.y1 - r.y0 + g.tail <= g.h)
+			if(ri == len rows - 1 && flex && g.tail > 0 && r.y1 - r.y0 + g.tail <= g.nh)
 				need = max(need, r.y1 - r.y0 + g.tail);
 			if(!kept)
 				for(q := ri; q + 1 < len rows && ((rows[q].after | rows[q+1].before) & 3) == 2 && (rows[q].whole || need >= rows[q].y1 - r.y0); q++) {
 					m := rows[q+1].y0 - r.y0 + fgpart(g, rows[q+1].need, rows[q+1].y1 - rows[q+1].y0);
-					if(m > g.h) {
-						need = max(need, g.h);
+					if(m > g.nh) {
+						need = max(need, g.nh);
 						break;
 					}
 					need = max(need, m);
@@ -48535,12 +48789,12 @@ fgstacks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, i
 			need := fgneed(g, k);
 			if(j < 0 || !fgkeep(a[j], k)) {
 				(q, nx) := (i, down[i]);
-				if(len k.kids == 0 && len k.lines == 0 && !fgmono(k) && !k.st.brkavoid && nx >= 0 && a[nx].y - k.y + fgneed(g, a[nx]) > g.h)
+				if(len k.kids == 0 && len k.lines == 0 && !fgmono(k) && !k.st.brkavoid && nx >= 0 && a[nx].y - k.y + fgneed(g, a[nx]) > g.nh)
 					nx = -1;	# (a break can come in it)
 				for(; nx >= 0 && fgkeep(a[q], a[nx]) && !fgaftr(a[q]) && !fgbefore(a[nx]) && (fgwhole(a[q]) || need >= a[q].y + a[q].h - k.y); (q, nx) = (nx, down[nx])) {
 					m := a[nx].y - k.y + fgpart(g, fgneed(g, a[nx]), a[nx].h);
-					if(m > g.h) {
-						need = max(need, g.h);
+					if(m > g.nh) {
+						need = max(need, g.nh);
 						break;
 					}
 					need = max(need, m);
@@ -48548,7 +48802,7 @@ fgstacks(g: ref Fg, l: ref L, b: ref Box, a: array of ref Box, oy: int): (int, i
 			}
 			if(k.mt > 0)
 				g.last = fgcol(g, y);
-			if(tail > 0 && down[i] < 0 && was1[i] == bot && g.span == nil && k.h + tail <= g.h && (n == 1 || !fgfixed(b)))
+			if(tail > 0 && down[i] < 0 && was1[i] == bot && g.span == nil && k.h + tail <= g.nh && (n == 1 || !fgfixed(b)))
 				need = max(need, k.h + max(0, k.mb) + tail);	# (its container's end is kept with it: single-line-column-flex-fragmentation-023)
 			y = fgfit(g, y, need);
 		}
@@ -48759,15 +49013,15 @@ fglines(g: ref Fg, l: ref L, b: ref Box, oy: int): (int, int)
 		h := ln.h - te[i];
 		if(i == s)
 			h -= ts[i];
-		if(i == n - 1 && g.tail > 0 && h + g.tail <= g.h)
+		if(i == n - 1 && g.tail > 0 && h + g.tail <= g.nh)
 			h += g.tail;
 		if(y + h > e && (i > s || (under || fgcol(g, y) == g.last) && !fgat(g, y))) {
 			j := i;
-			if((w := n - widows) < i && w >= 0 && ys[n-1] + b.lines[n-1].h - ys[w] <= g.h)
+			if((w := n - widows) < i && w >= 0 && ys[n-1] + b.lines[n-1].h - ys[w] <= g.nh)
 				j = w;
 			if(i > s && j < s + orphans)
 				j = min(i, s + orphans);
-			if(j != bs || i == s && under && h <= g.h && nmoves++ < 100) {	# (or once more, under a float in the column it went to)
+			if(j != bs || i == s && under && h <= g.nh && nmoves++ < 100) {	# (or once more, under a float in the column it went to)
 				if(j - s > 0 && j - s < orphans && g.span == nil && ys[min(n - 1, s + orphans - 1)] + b.lines[min(n - 1, s + orphans - 1)].h - ys[s] > e - (oy + ys[s] + ds[s]))
 					g.over = 1;	# (fewer than orphans asks: longer columns, if they can be: widows-orphans-007)
 				if(j == i)
@@ -48974,7 +49228,7 @@ fgrun(l: ref L, b: ref Box, mc: ref Mc, rows: list of ref Fgr, h, skh: int): ref
 	fgback(mc.was);
 	for(pl := mc.wasp; pl != nil; pl = tl pl)
 		(hd pl).t0.sy = (hd pl).t1;
-	g := ref Fg(b.bt + b.pt, h, rows, 0, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, b, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0, nil, nil, nil);
+	g := ref Fg(b.bt + b.pt, h, rows, 0, -1, -1, 0, array[8] of {* => 0}, 0, 0, array[8] of {* => 0}, 0, 0, 0, 0, nil, -1, 0, 0, 0, nil, 16r3fffffff, b, nil, -1, 0, 0, -1, -1, nil, 0, 0, 0, nil, 0, 0, nil, nil, nil, 1, 0, -1);
 	if(rows != nil)
 		g.top = (hd rows).y + fgrlen(hd rows);
 	for(; rows != nil; rows = tl rows)
@@ -48983,6 +49237,7 @@ fgrun(l: ref L, b: ref Box, mc: ref Mc, rows: list of ref Fgr, h, skh: int): ref
 		(g.skc, g.skh) = (g.c0 + mc.want, skh);
 	ofe := fgfixend;
 	fgfixend = NOCLIP;
+	fgrowh(g, 0);
 	if(len b.lines > 0)
 		fglines(g, l, b, 0);
 	else {
@@ -48995,7 +49250,9 @@ fgrun(l: ref L, b: ref Box, mc: ref Mc, rows: list of ref Fgr, h, skh: int): ref
 			if((me := min(end + m, fgafter(g, end))) > end)
 				fgput(g, end, me);
 			g.last = ol;
+			end = max(end, me);
 		}
+		g.flowed = end;
 	}
 	fgfixend = ofe;
 	fgposd(g, l, b, 0, 0);
@@ -49291,6 +49548,8 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 	}
 	if(!b.st.colfill)
 		colh = max(colh, ocolh);
+	else if(og == nil && lim <= 0 && nc - c0 == 1 && f.flowed >= fgstart(f, c0))
+		colh = min(colh, f.flowed - fgstart(f, c0));	# (not what is past a height set in it: multicol-span-all-children-height-005)
 	if(ch > 0 && f.n > c0)
 		colh = max(min(colh, ch0), ch0 - (at - rtop) % (ch0 + rg + (ch0 + rg == 0)));
 	else if(rows != nil && f.n <= c0 && ch > 0 && (hd rows).span == nil)
@@ -49364,6 +49623,8 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		for(i = 0; i < r.n && c + i < nc; i++)
 			(mc.at[c+i], mc.cx[c+i]) = (r.at, i);
 	}
+	if(nc == 1 && mc.span != nil && mc.span[0] != nil && mc.span[0].fcol > 0)
+		mc.span[0].fcol = 0;	# (alone, it is painted as any box, by the outer columns: spanner-fragmentation-009)
 	(mc.n, mc.colh) = (nc, colh);
 	mc.rep = nil;
 	mc.past = fgstart(f, nc);
@@ -49920,7 +50181,9 @@ paintcolumnsmc(dst: ref Image, b: ref Box, mc: ref Mc, r, clip: Rect, canvasbg: 
 		cx := mc.cx[c];
 		paintcolr = co.min.x + b.bl + b.pl + mc.w;
 		paintcolx = 0;
-		if(!b.st.dirrtl && mc.g == 0)	# (columns that touch show no seam between them: column-scroll-marker-004)
+		if(!b.st.dirrtl && ruled(b.st))	# (nor between one and its rule: equal-gap-and-rule)
+			paintcolx = max(0, min(1, int math->floor(real cx * (mc.wf + real mc.g) + mc.wf + 0.5) - mcx(mc, cx) - mc.w));
+		else if(!b.st.dirrtl && mc.g == 0)	# (columns that touch show no seam between them: column-scroll-marker-004)
 			paintcolx = max(0, min(1, int math->ceil(real cx * (mc.wf + real mc.g) + mc.wf - 0.5) - mcx(mc, cx) - mc.w));
 		ops := pieces;
 		if(mc.rep != nil && mc.over < 0) {
@@ -51022,7 +51285,7 @@ fitline(b: ref Box, ln: ref Line, s: real): int
 	if(free < 0 && al != 0)
 		shift = x0 - lo;
 	else if(al == 1)
-		shift = x0 + free/2 - lo;
+		shift = x0 + half(free) - lo;
 	else if(al == 2)
 		shift = ln.right - hi;
 	if(shift != 0)
@@ -51588,7 +51851,11 @@ mathrow(l: ref L, b: ref Box, ks: array of ref Box, cbw, cbh: int): (array of re
 	}
 	if(ngrow == n)
 		for(i = 0; i < n; i++) {
+			# (stretched to nothing: what else is in them says how far; padding-border-margin-003)
+			m := core[i].math;
+			(m.want, m.wasc, m.wdesc) = (1, 0.0, 0.0);
 			ps[i] = mathpart(l, ks[i], cbw, cbh);
+			m.want = 0;
 			asc = fmax(asc, ps[i].inka);
 			desc = fmax(desc, ps[i].inkd);
 		}
@@ -51809,7 +52076,7 @@ laymath1(l: ref L, b: ref Box, cbw, cbh: int)
 			rule = fmax(0.0, v);
 		r = mathml->fraction(f, ps[0], ps[1], rule, !st.mathcompact, Mathml->Centre, Mathml->Centre);
 		if(!fits && r.rh > 0.0)
-			(r.rx, r.rw) = (-real ((icw - ir(r.w)) / 2), real icw);	# (its bar as wide as it is)
+			(r.rx, r.rw) = (-real half(icw - ir(r.w)), real icw);	# (its bar as wide as it is)
 	Msqrt or Mroot =>
 		f = mathfont(st);
 		base, index: ref Part;
@@ -51910,11 +52177,13 @@ laymath1(l: ref L, b: ref Box, cbw, cbh: int)
 	room := b.w - hextra(b) - w;
 	dx := 0;
 	if(room > 0 && (!b.inl && mathname(b) == "math" || role == Mfrac || role == Munderover))
-		dx = room / 2;	# a formula on its own is in the middle
+		dx = half(room);	# a formula on its own is in the middle
 	else if(room > 0 && (role == Mtoken || b.node == 0) && st.align == Style->Acenter)
-		dx = room / 2;
+		dx = half(room);
 	else if(st.dirrtl)
 		dx = room;
+	if(st.dirrtl && dx != room && (role == Mfrac || role == Munderover))
+		dx = room - dx;	# (from its right, as a line's is)
 	x0 := b.bl + b.pl + dx;
 	y0 := b.bt + b.pt + asc;
 	for(i := 0; i < len ps; i++) {

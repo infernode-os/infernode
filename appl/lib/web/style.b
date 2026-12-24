@@ -857,6 +857,8 @@ pagesize(p: ref Paper, v: array of ref Tok, ctx: ref Ctx)
 			(w, h) = (mw * k, mh * k);
 		}
 	}
+	if(w <= 0.0 || h <= 0.0)
+		w = h = 0.0;	# (no page: the paper's own size, zero-size-003-print)
 	if(w > 0.0 && turn == 2 && nl == 0)
 		(w, h) = (h, w);
 	(p.w, p.h, p.turn) = (w, h, turn);
@@ -2075,11 +2077,35 @@ underlying(mds: array of ref Md, pn: string, st: ref St): array of ref Tok
 			r = css->tokenize("initial");
 			if(isinherited(pn))
 				r = css->tokenize("inherit");
+			if((v := initialvalue(pn)) != nil)
+				r = css->tokenize(v);
 			if(prefix(pn, "column-rule-inset") || prefix(pn, "row-rule-inset"))
 				r = css->tokenize("0px");
 		}
 	}
 	return r;
+}
+
+# the initial value of a property whose values are numbers or lengths,
+# written as one, so that it goes with a keyframe's
+initialvalue(pn: string): string
+{
+	case pn {
+	"opacity" or "flex-shrink" or "fill-opacity" or "stroke-opacity" or "stop-opacity" or "flood-opacity" =>
+		return "1";
+	"flex-grow" =>
+		return "0";
+	"offset-distance" or "padding-top" or "padding-right" or "padding-bottom" or "padding-left" or
+	"margin-top" or "margin-right" or "margin-bottom" or "margin-left" or
+	"border-top-left-radius" or "border-top-right-radius" or "border-bottom-right-radius" or "border-bottom-left-radius" or
+	"outline-offset" =>
+		return "0px";
+	"offset-rotate" =>
+		return "auto";
+	"transform-origin" or "perspective-origin" or "object-position" =>
+		return "50% 50%";
+	}
+	return nil;
 }
 
 # The element's animations, from the longhands as the cascade has them
@@ -2707,10 +2733,47 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 			v[i] = asshape(y[i]);
 		}
 		r = interplist(u, v, q);
+		if(pn == "offset-path" && r != nil && len r == 1 && r[0].kind == Kfunction && lower(x[0].s) == "path" && lower(y[0].s) == "path") {
+			r[0] = ref *r[0];
+			r[0].s = "-x-path";	# (unlike shape()'s, from the box's own place)
+		}
+	"offset-rotate" =>
+		# auto and an angle, or an angle alone (Motion Path 1 §2.4)
+		(k0, d0) := turnedby(x);
+		(k1, d1) := turnedby(y);
+		if(k0 < 0 || k0 != k1)
+			break;
+		s := sys->sprint("%.17gdeg", d0 + (d1 - d0) * q);
+		if(k0)
+			s = "auto " + s;
+		r = css->tokenize(s);
 	}
 	if(r != nil)
 		return r;
 	return interpolate(a, b, q);
+}
+
+# offset-rotate's value: whether it turns with the path, -1 if it is
+# none, and by how many degrees
+turnedby(x: array of ref Tok): (int, real)
+{
+	(auto, d) := (0, 0.0);
+	for(i := 0; i < len x; i++) {
+		if(x[i].kind == Kident) {
+			auto = 1;
+			case lower(x[i].s) {
+			"auto" =>	;
+			"reverse" =>	d += 180.0;
+			* =>	return (-1, 0.0);
+			}
+			continue;
+		}
+		(ok, a) := angle(x[i:i+1], nil);
+		if(!ok)
+			return (-1, 0.0);
+		d += a * 180.0 / Math->Pi;
+	}
+	return (auto, d);
 }
 
 # v with each calculation of a number that number
@@ -5108,8 +5171,10 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return composedcontains(d, n, m.env.hover);
 	"active" =>
 		return composedcontains(d, n, m.env.active);
-	"focus" or "focus-visible" =>
+	"focus" =>
 		return n == m.env.focus;
+	"focus-visible" =>
+		return n == m.env.focus && !d.hasattr(n, "\u0000noring");	# (dom.js's mark: the pointer focused it)
 	"focus-within" =>
 		if(m.flat != nil && m.env.focus > 0 && m.env.focus < len m.flat.parent) {
 			# the flat tree: through the slot it is assigned to (focus-within-shadow-006)
@@ -6974,6 +7039,23 @@ inherit(p: ref St): ref St
 }
 
 # The style of an anonymous box: inherited values, initial otherwise.
+# what n inherits from: its parent p's style, or, for what a details
+# element holds besides its summary, its ::details-content's
+# (slotted-details-content)
+kidparent(d: ref Doc, c: ref Computed, p, n: int): ref St
+{
+	if(d.nodes[p].tag != Dom->Tdetails || d.nodes[p].ns != Dom->HTML || c.st[p] == nil || c.dcontent[p] == nil)
+		return c.st[p];
+	if(d.nodes[n].tag == Dom->Tsummary)
+		for(k := d.nodes[p].first; k != 0; k = d.nodes[k].next)
+			if(d.nodes[k].tag == Dom->Tsummary) {
+				if(k == n)
+					return c.st[p];
+				break;
+			}
+	return c.dcontent[p];
+}
+
 anon(parent: ref St, display: int): ref St
 {
 	s := inherit(parent);
@@ -7148,7 +7230,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 			}
 			ps: ref St;
 			if(pp != 0)
-				ps = c.st[pp];
+				ps = kidparent(d, c, pp, n);
 			if(pp != 0 && ps == nil)
 				skip = 1;	# inside display: none
 			else {
@@ -7218,6 +7300,8 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			changes = sibchanges(d, s.idx.sibs, p, at, changes);
 		else if(isshadowroot(d, p))
 			changes = p :: changes;	# its host's (restyleflat)
+		if(ishostel(d, p))
+			changes = p :: changes;	# a slot of its may now show its fallback, or no longer (shadow-fallback-dynamic-001)
 	}
 	d.kids = nil;
 	touched := d.changed;
@@ -7356,7 +7440,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			skip := 0;
 			if(nd.kind == Dom->Element) {
 				pp := parentel(d, n);
-				ps := c.st[pp];
+				ps := kidparent(d, c, pp, n);
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
 				c.colmarker[n] = nil;
@@ -7435,6 +7519,14 @@ sibchanges(d: ref Doc, sibs: int, p, at: int, changes: list of int): list of int
 	for(; add != nil; add = tl add)
 		changes = hd add :: changes;
 	return changes;
+}
+
+ishostel(d: ref Doc, n: int): int
+{
+	for(l := d.shadows; l != nil; l = tl l)
+		if((hd l).t0 == n)
+			return 1;
+	return 0;
 }
 
 isshadowroot(d: ref Doc, n: int): int
@@ -7565,7 +7657,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 				c.colmarker[n] = nil;
 				ps: ref St;
 				if(pp != 0)
-					ps = c.st[pp];
+					ps = kidparent(d, c, pp, n);
 				if(pp != 0 && ps == nil)
 					skip = 1;	# inside display: none
 				else {
@@ -8662,6 +8754,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		# a script removed, has no style: none either; -006)
 		if((b := bodyel(d)) != 0 && c.st[b] != nil)
 			st.color = c.st[b].color;
+		else if(st.dark)
+			st.color = int 16rFFFFFFFF;	# CanvasText
 		else
 			st.color = initial.color;
 	}
@@ -9406,6 +9500,9 @@ attrcalc(v: string, st, root: ref St, env: ref Env): (int, real, real)
 	(ok, l) := length(t, ctx);
 	if(!ok || l.kind != Lpx)
 		return (0, 0.0, 0.0);
+	u := lower(t[0].s);
+	if(t[0].kind == Css->Kdimension && len u > 1 && (u[0] == 'v' || len u > 2 && u[1] == 'v'))
+		return (1, l.px / dpr, l.pct);	# (the viewport's, which no zoom makes larger: css-viewport/zoom/svg)
 	return (1, l.px / e.dpr, l.pct);
 }
 
@@ -11209,7 +11306,7 @@ motionof(st: ref St): ref Motion
 	if(st.motion != nil)
 		return ref *st.motion;
 	z := px(0.0);
-	return ref Motion(nil, MRnone, 0.0, 0, 0, z, z, SBnone, z, 1, 0.0, 0, z, z, MPnormal, z, z, "none");
+	return ref Motion(nil, MRnone, 0.0, 0, 0, z, z, SBnone, z, 1, 0.0, 0, z, z, MPnormal, z, z, "none", 0);
 }
 
 # offset-path's value into mo: a shape, a url or a ray, and a box
@@ -11218,6 +11315,12 @@ motionpath(mo: ref Motion, x: array of ref Tok, ctx: ref Ctx): int
 	for(k := 0; k < len x; k++)
 		if(x[k].kind == Kfunction && lower(x[k].s) == "ray")
 			break;
+	mo.own = 0;
+	if(len x == 1 && x[0].kind == Kfunction && x[0].s == "-x-path") {
+		x = array[] of {ref *x[0]};
+		x[0].s = "shape";
+		mo.own = 1;
+	}
 	if(k == len x) {
 		sh := shapeof(x, ctx, 0);
 		if(sh == nil || sh.box == SBmargin)
@@ -20841,7 +20944,10 @@ copyprop(d, s: ref St, nm: string)
 		d.tox = s.tox;
 		d.toy = s.toy;
 		d.toz = s.toz;
-	"color" => (d.color, d.cset) = (s.color, d.cset & ~1);
+	"color" =>
+		(d.color, d.cset) = (s.color, d.cset & ~1);
+		if(s == initial && d.dark)
+			d.color = int 16rFFFFFFFF;	# CanvasText (color-scheme-visited-link-initial)
 	"background-color" =>
 		d.bgcolor = s.bgcolor;
 		d.bgexpr = s.bgexpr;
@@ -20857,7 +20963,16 @@ copyprop(d, s: ref St, nm: string)
 	"outline-style" => d.outlines = s.outlines;
 	"outline-color" => d.outlinec = s.outlinec; if(s.bkeep != nil && len s.bkeep > 8) d.outlinec = s.bkeep[8];
 	"outline-offset" => d.outlineoff = s.outlineoff;
-	"border-image-source" or "border-image-slice" or "border-image-width" or "border-image-outset" or "border-image-repeat" => d.bimage = s.bimage;
+	"border-image-source" or "border-image-slice" or "border-image-width" or "border-image-outset" or "border-image-repeat" =>
+		(bi, f) := (bimageof(d), bimageof(s));
+		case nm {
+		"border-image-source" =>	bi.src = f.src;
+		"border-image-slice" =>	(bi.slice, bi.fill) = (f.slice, f.fill);
+		"border-image-width" =>	bi.width = f.width;
+		"border-image-outset" =>	bi.outset = f.outset;
+		* =>	(bi.repx, bi.repy) = (f.repx, f.repy);
+		}
+		d.bimage = bi;
 	"font-family" => d.family = s.family;
 	"font-size" =>
 		d.fontsize = s.fontsize;
@@ -21329,7 +21444,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 	# border) whether or not it has any of its own
 	if(nd.tag == Dom->Tframeset)
 		return declsof(framesethint(d, n));
-	if(nd.attrs == nil && nd.tag != Dom->Ttd && nd.tag != Dom->Tth && !rowish(nd.tag))
+	if(nd.attrs == nil && nd.tag != Dom->Ttd && nd.tag != Dom->Tth && nd.tag != Dom->Timg && !rowish(nd.tag))	# (an img's may be its <source>'s)
 		return nil;
 	s := "";
 	rules := tablerules(d, n);

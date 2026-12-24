@@ -432,6 +432,25 @@ testSvgVars(t: ref T)
 	}
 }
 
+# A box centred with an odd pixel left over is at the later pixel,
+# however it is centred, as Chromium draws it
+testCentred(t: ref T)
+{
+	needdisplay(t);
+	i := "<div id=a style='width:31px;height:9px";
+	for(l := ("auto margins", "<div class=o>" + i + ";margin:0 auto'></div></div>") ::
+		("flex justify-content", "<div class=o style='display:flex;justify-content:center'>" + i + "'></div></div>") ::
+		("flex auto margins", "<div class=o style='display:flex'>" + i + ";margin:auto'></div></div>") ::
+		("grid", "<div class=o style='display:grid;justify-items:center'>" + i + "'></div></div>") ::
+		("grid auto margins", "<div class=o style='display:grid'>" + i + ";margin:auto'></div></div>") ::
+		("absolute", "<div class=o style='position:relative'>" + i + ";position:absolute;inset:0;margin:auto'></div></div>") ::
+		("text-align", "<div class=o style='text-align:center'>" + i + ";display:inline-block'></div></div>") :: nil; l != nil; l = tl l) {
+		(what, src) := hd l;
+		pg := pageof(t, "<!DOCTYPE html><style>body{margin:0}.o{width:100px;height:20px}</style>" + src, 800, 600);
+		t.asserteq(absx(boxof(pg.doc, pg.root, "a")), 35, what);
+	}
+}
+
 # the first box of the element with id
 boxof(d: ref Doc, root: ref Box, id: string): ref Box
 {
@@ -476,6 +495,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Shown", testShown);
 	run("Lazy", testLazy);
 	run("InstallPlaced", testInstallPlaced);
+	run("Centred", testCentred);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

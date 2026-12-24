@@ -25,6 +25,7 @@ Browser: module
 	PATH:	con "/dis/lib/web/browser.dis";
 
 	init:	fn(d: ref Draw->Display): string;
+	pagemod:	fn(): Page;	# the Page its sessions' pages are of, for Print
 
 	Link: adt {
 		node:	int;

@@ -116,7 +116,7 @@ Times are one x86-64 server core (gcc `-O`), which says little about a
 board: `tests/crypto_bench.b` is the thing to run on each board before and
 after, and its numbers belong here.
 
-**Deferred (the bench was in use): run it on a Pi 4 and a Pi 5.**  At the
+**The board run** (a Pi 4 is still to do).  At the
 board's console, from a card built from this branch and again from one
 built from the commit before it (`d6be1038`):
 
@@ -131,6 +131,43 @@ worth bringing in the notes' code (below).  A handshake does one of each
 ML-KEM operation between its two ends and a signature and a verification
 or two; if those come to a few milliseconds, they are not what a user
 waits for.
+
+**Run, 24 December 2026** (the maintainer; native kernel, `-t 2`, two
+passes, `d6be1038` against `4572572b`):
+
+| | Pi 5 before | after | Zero 2 W before | after |
+|---|---|---|---|---|
+| sha384, MB/s | 226 | 338 | 49.6 | 87.5 |
+| hmac_sha384, MB/s | 222 | 332 | 48.7 | 85.3 |
+| sha256, MB/s | same | same | 29.9 | 55.0 |
+| ssl hmac_sha384, MB/s | 49-51 | 70-75 | 38.9 | 59.1 |
+| ssl aes_256_gcm, MB/s | 150 | 247-254 | 10.0 | 10.0 |
+| aes256_gcm, MB/s | 369 | 360 | 10.5 | 10.5 |
+| ML-KEM-1024 key, encaps, decaps, µs | 125, 122, 146 | 122, 120, 145 | 758, 862, 1058 | 738, 855, 1062 |
+| ML-DSA-87 key, sign, verify, µs | 385, 1900, 412 | 385, 1900, 415 | 2062, 11500, 2297 | 2050, 10600, 2285 |
+| P-384 key, µs | 2070 | 704 | 10542 | 3605 |
+| P-384 ECDH, µs | 2057 | 2057 | 10492 | 10518 |
+| P-384 sign, µs | 2257 | 888 | 11500 | 4537 |
+| P-384 verify, µs | 4115 | 2747 | 20958 | 14062 |
+
+What it says: SHA-384 is half as fast again on the Pi 5 and three quarters
+faster on the Zero, and P-384's keys and signatures about three times.  The
+reductions put in line gained nothing on ARM64 (the gain was gcc's on
+x86-64).  The largest costs left are P-384 ECDH, which nothing here
+changed (2 ms on a Pi 5, 10 ms on a Zero), and ML-DSA-87 signing on the
+Zero (10 ms).  ML-KEM-1024 is a seventh of a millisecond an operation on a
+Pi 5 and a millisecond on a Zero: not what a handshake waits for.  AES-GCM
+alone read 2.5% slower on the Pi 5 (369 to 360); nothing here changed
+AES-GCM, and it is not explained.
+
+Also from that run, open: `tests/host/ctleak/accept` does not match
+armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
+public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
+`ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
+Linux, on master too (their allowance goes by function names); scan says
+"the sizes of heap or mappings follow the secret" of ML-DSA signing, not
+traced (the number of rejections is the likely cause); the timing test and
+a Pi 4 were not run.
 
 For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
 this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384

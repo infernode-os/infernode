@@ -1,0 +1,22 @@
+# a size no page has was made, in blanks
+run	"man2txt in | wc -l"
+in	b".RS 99999999999\nx\n.HP 99999999999\ny\n.sp 99999999999\nz\n"
+status	ok
+run	"man2html in | wc -l"
+in	b".TH a 1\nx\n.sp 2000000000\ny\n"
+status	ok
+# a last line with no newline was left out
+run	"man2html in | sed 1q"
+in	b".B last"
+out	"<B>last</B>\n"
+# text joined to its macro was left out
+run	"man2html in | sed 1q"
+in	b".SHNAME\n"
+out	"<DT><H4>NAME</H4>\n"
+# what could not be opened was success, and the message was in the text
+run	"man2txt nofile"
+out	""
+status	fail
+err	"cannot open"
+run	"man2html nofile"
+status	fail

@@ -118,6 +118,7 @@ Dbf.store(db: self ref Dbf, key: Datum, dat: Datum, replace: int): int
 {
 	if(db.isrdonly())
 		return -1;
+	old: Datum;
 	for(;;){
 		access(db, calchash(key));
 		for(i:=0;; i+=2){
@@ -127,6 +128,7 @@ Dbf.store(db: self ref Dbf, key: Datum, dat: Datum, replace: int): int
 			if(cmpdatum(key, item) == 0){
 				if(!replace)
 					return 1;
+				old = copy(makdatum(db.pagbuf, i+1));
 				delitem(db.pagbuf, i);
 				delitem(db.pagbuf, i);
 				break;
@@ -138,8 +140,16 @@ Dbf.store(db: self ref Dbf, key: Datum, dat: Datum, replace: int): int
 				break;
 			delitem(db.pagbuf, i);
 		}
-		if(!split(db, key, dat))
+		if(!split(db, key, dat)){
+			if(old == nil)
+				return -1;
+			# the new value does not fit: keep the one there was
+			additem(db.pagbuf, key);
+			additem(db.pagbuf, old);
+			sys->seek(db.pagf, big db.blkno*big PBLKSIZ, 0);
+			write(db.pagf, db.pagbuf, PBLKSIZ);
 			return -1;
+		}
 	}
 	sys->seek(db.pagf, big db.blkno*big PBLKSIZ, 0);
 	write(db.pagf, db.pagbuf, PBLKSIZ);
@@ -150,6 +160,8 @@ Dbf.store(db: self ref Dbf, key: Datum, dat: Datum, replace: int): int
 split(db: ref Dbf, key: Datum, dat: Datum): int
 {
 	if(len key+len dat+3*SHORTSIZ >= PBLKSIZ)
+		return 0;
+	if(!separable(db.pagbuf, calchash(key)))
 		return 0;
 	ovfbuf := array[PBLKSIZ] of {* => byte 0};
 	for(i:=0;;){
@@ -178,6 +190,16 @@ split(db: ref Dbf, key: Datum, dat: Datum): int
 	write(db.pagf, ovfbuf, PBLKSIZ);
 	setbit(db);
 	return 1;
+}
+
+# whether splitting can part the page's items from a key with this hash:
+# block and bit numbers are ints, so 30 bits of the hash are used
+separable(buf: array of byte, hash: int): int
+{
+	for(i:=0; (item := makdatum(buf, i)) != nil; i+=2)
+		if((calchash(item)^hash) & 16r3FFFFFFF)
+			return 1;
+	return 0;
 }
 
 Dbf.firstkey(db: self ref Dbf): Datum
@@ -239,7 +261,12 @@ access(db: ref Dbf, hash: int)
 	if(db.blkno != db.pagbno){
 		sys->seek(db.pagf, big db.blkno * big PBLKSIZ, 0);
 		read(db.pagf, db.pagbuf, PBLKSIZ);
+		db.pagbno = -1;
 		chkblk(db.pagbuf);
+		# an item in the wrong block would send nextkey round for ever
+		for(i:=0; (item := makdatum(db.pagbuf, i)) != nil; i+=2)
+			if((calchash(item) & db.hmask) != db.blkno)
+				badblk();
 		db.pagbno = db.blkno;
 	}
 }
@@ -417,6 +444,8 @@ chkblk(buf: array of byte)
 {
 	t := PBLKSIZ;
 	ne := GETS(buf, 0);
+	if((ne+1)*SHORTSIZ > PBLKSIZ || ne & 1)
+		badblk();
 	for(i:=0; i<ne; i++){
 		v := GETS(buf, i+1);
 		if(v > t)
@@ -433,7 +462,9 @@ read(fd: ref Sys->FD, buf: array of byte, n: int)
 	if(nr == 0){
 		for(i := 0; i < len buf; i++)
 			buf[i] = byte 0;
-	}else if(nr != n)
+	}else if(nr > 0 && nr != n)
+		raise "dbm: read error: short block";
+	else if(nr != n)
 		raise "dbm: read error: "+sys->sprint("%r");
 }
 

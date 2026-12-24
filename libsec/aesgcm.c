@@ -67,6 +67,10 @@ mulbits(u64int x)
 	return x;
 }
 
+#ifndef MUL64	/* the test counts what is multiplied */
+#define MUL64(a, b)	((a) * (b))
+#endif
+
 static u64int
 bmul64(u64int x, u64int y)
 {
@@ -80,10 +84,10 @@ bmul64(u64int x, u64int y)
 	y1 = mulbits(y >> 1);
 	y2 = mulbits(y >> 2);
 	y3 = mulbits(y >> 3);
-	z0 = (x0 * y0) ^ (((x1 * y3) ^ (x2 * y2) ^ (x3 * y1)) << 4);
-	z1 = (((x0 * y1) ^ (x1 * y0)) << 1) ^ (((x2 * y3) ^ (x3 * y2)) << 5);
-	z2 = (((x0 * y2) ^ (x1 * y1) ^ (x2 * y0)) << 2) ^ ((x3 * y3) << 6);
-	z3 = ((x0 * y3) ^ (x1 * y2) ^ (x2 * y1) ^ (x3 * y0)) << 3;
+	z0 = MUL64(x0, y0) ^ ((MUL64(x1, y3) ^ MUL64(x2, y2) ^ MUL64(x3, y1)) << 4);
+	z1 = ((MUL64(x0, y1) ^ MUL64(x1, y0)) << 1) ^ ((MUL64(x2, y3) ^ MUL64(x3, y2)) << 5);
+	z2 = ((MUL64(x0, y2) ^ MUL64(x1, y1) ^ MUL64(x2, y0)) << 2) ^ (MUL64(x3, y3) << 6);
+	z3 = (MUL64(x0, y3) ^ MUL64(x1, y2) ^ MUL64(x2, y1) ^ MUL64(x3, y0)) << 3;
 	z0 &= 0x1111111111111111ULL;
 	z1 &= 0x2222222222222222ULL;
 	z2 &= 0x4444444444444444ULL;

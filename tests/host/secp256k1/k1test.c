@@ -186,7 +186,7 @@ vectors(const char *file)
 static void
 operands(void)
 {
-	uchar k[32], u[32], nb[32];
+	uchar k[32], u[32], nb[32], sig[65], h[32];
 	Pt G, r;
 	felem a, b, d, p16;
 	limb even;
@@ -256,6 +256,38 @@ operands(void)
 	printf("%ld small numbers in a product\n", m0);
 	snprintf(what, sizeof what, "as many small numbers multiplied (%ld) whatever the scalar", m0);
 	check(diff == 0, what, "");
+
+	/* a signature by keys with limbs of 0, as ecctest.c's */
+	diff = 0;
+	memset(h, 0x5A, sizeof h);
+	for(i = 0; i < 12; i++){
+		prng(k, 32);
+		k[0] &= 0x7F;
+		if(i == 1 || i == 3){
+			memset(k, 0, 32);
+			k[i == 1 ? 31 : 5] = 1;
+		}
+		if(i == 2){	/* (n+1)/2 */
+			fcopy(a, K1N.m);
+			a[0]++;
+			for(j = 0; j < 4; j++)
+				a[j] = a[j]>>1 | (j+1 < 4 ? a[j+1]<<63 : 0);
+			ftobytes(k, a);
+		}
+		if(i == 4)
+			memset(k, 0, 16);
+		if(i == 5)
+			memset(k + 16, 0, 16);
+		smallops = 0;
+		if(signwork(sig, k, h, 32) < 0)
+			bad++;
+		if(i == 0)
+			m0 = smallops;
+		if(labs(smallops - m0) > 2)
+			diff++;
+	}
+	snprintf(what, sizeof what, "as many small numbers multiplied (%ld) in a signature whatever the key", m0);
+	check(bad == 0 && diff == 0, what, "");
 }
 
 static void

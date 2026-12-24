@@ -201,7 +201,7 @@ basetable(const Curve *C, const char *name)
 static void
 operands(const Curve *C, const char *name)
 {
-	uchar k[48], u[48], nb[48];
+	uchar k[48], u[48], nb[48], sig[96], h[48];
 	Pt G, r;
 	felem a, b, d, p16;
 	limb even;
@@ -276,6 +276,42 @@ operands(const Curve *C, const char *name)
 	printf("%s: %ld small numbers in a product, %ld in one of the base point\n", name, m0, m1);
 	snprintf(what, sizeof what, "%s: as many small numbers multiplied (%ld, %ld) whatever the scalar", name, m0, m1);
 	check(diff == 0, what, "");
+
+	/*
+	 * A signature by keys with limbs of 0: 1, 1/2 (one bit in the
+	 * Montgomery domain), 2^k and the half of a key.  The key was
+	 * multiplied as it is, and 1/2 took 73 cycles less.
+	 */
+	diff = 0;
+	memset(h, 0x5A, sizeof h);
+	for(i = 0; i < 12; i++){
+		genrandom(k, C->nbytes);
+		k[0] &= 0x7F;
+		if(i == 1 || i == 3){
+			memset(k, 0, C->nbytes);
+			k[i == 1 ? C->nbytes-1 : 5] = 1;
+		}
+		if(i == 2){	/* (q+1)/2 */
+			fcopy(a, C->q.m, C->q.n);
+			a[0]++;
+			for(j = 0; j < C->q.n; j++)
+				a[j] = a[j]>>1 | (j+1 < C->q.n ? a[j+1]<<63 : 0);
+			ftobytes(k, a, C->q.n);
+		}
+		if(i == 4)
+			memset(k, 0, C->nbytes/2);
+		if(i == 5)
+			memset(k + C->nbytes/2, 0, C->nbytes/2);
+		smallops = 0;
+		if(ecdsasignrnd(C, sig, k, h, C->nbytes, h, 32) < 0)
+			bad++;
+		if(i == 0)
+			m0 = smallops;
+		if(labs(smallops - m0) > 2)
+			diff++;
+	}
+	snprintf(what, sizeof what, "%s: as many small numbers multiplied (%ld) in a signature whatever the key", name, m0);
+	check(bad == 0 && diff == 0, what, "");
 }
 
 static void

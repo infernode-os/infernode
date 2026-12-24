@@ -41,7 +41,13 @@ instead of the default venti server.
 .IR vcache (1),
 .IR venti (2),
 .IR ventisrv (8)
+.PP
+Every block is checked against its score as it is read (see
+.IR venti (2)),
+so a server that answers with other bytes is refused, not served.
+When the venti connection is broken, each request fails with the
+connection's error; a directory is not listed as empty.
 .SH BUGS
-Vacfs needs more testing.
-.br
-When the venti connection is broken, directories appear empty.
+Vacfs does not dial its server again: once the connection is broken it
+fails every request until it is mounted again, and a server that stops
+answering without closing the connection is waited for.

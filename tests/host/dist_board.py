@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# A board that asked for updates (dist(8), docs/UPDATES.md): the native
+# kernel booted from one card, again and again, as restarts are.
+# baremetal_test.sh runs it on QEMU's virt machine:
+#
+#	dist_board.py qemu kernel "qemu's arguments" root builddir
+#
+#  1  nothing installed: the tree on the card runs, and a release is put
+#     in a copy of the card's for the next restart
+#  2  osinit puts that over /dis, read-only, before it starts anything;
+#     the login's end marks it good; the drivers compiled into the kernel
+#     are the kernel's still
+#  3  a file of the copy changed on the card: said, not used, and the
+#     tree on the card runs
+import os, shutil, subprocess, sys, threading, time
+
+qemu, img, extra, root, build = sys.argv[1:6]
+card, rel = build + "/dist-card.img", build + "/dist-rel"
+rc = 0
+
+def check(what, ok, out=""):
+	global rc
+	print(("PASS: " if ok else "FAIL: ") + "virt: dist: " + what, flush=True)
+	if not ok:
+		rc = 1
+		print("\n".join(l for l in out.splitlines() if "dist" in l or "^" in l or "DIST" in l)[-1500:])
+
+# what is waited for is written A^B, which the shell prints as AB: the
+# console echoes what is typed
+def boot(lines, secs=600):
+	p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
+		"-drive", f"file={card},if=none,format=raw,id=sd", "-device", "virtio-blk-device,drive=sd",
+		"-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0", "-device", "usb-kbd"],
+		stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+	buf = bytearray()
+	def reader():
+		while d := p.stdout.read1(4096):
+			buf.extend(d)
+	threading.Thread(target=reader, daemon=True).start()
+	def waitfor(what):
+		end = time.time() + secs
+		while time.time() < end and what not in buf:
+			time.sleep(.2)
+		return what in buf
+	try:
+		if waitfor(b"running headless"):
+			time.sleep(3)
+			for i, l in enumerate(lines):
+				p.stdin.write(f"{l}; echo DIST^{i}\r".encode())
+				p.stdin.flush()
+				t0 = time.time()
+				if not waitfor(b"DIST%d" % i):
+					break
+				if time.time() - t0 > 30:
+					print(f"virt: dist: {l.split(';')[0]}: {time.time() - t0:.0f} s", flush=True)
+		time.sleep(2)	# the card's last writes
+	finally:
+		p.kill()
+		p.wait()
+	return buf.decode(errors="replace").replace("\r", "")
+
+shutil.rmtree(rel, ignore_errors=True)
+# the tests are most of a tree's files after the programs, and a card is slow
+shutil.copytree(root + "/dis", rel, ignore=lambda d, n: ["tests"] if d == root + "/dis" else [])
+open(rel + "/distmark", "w").write("release1\n")
+os.makedirs(build + "/dist-st", exist_ok=True)
+open(build + "/dist-st/on", "w").close()
+# most of the copy is there already, as after any release but the first:
+# all of it is a thousand files, five minutes of an emulated card
+shutil.rmtree(build + "/dist-st/a", ignore_errors=True)
+shutil.copytree(rel, build + "/dist-st/a/dis")
+shutil.rmtree(build + "/dist-st/a/dis/lib/crypt")
+shutil.rmtree(build + "/dist-st/a/dis/ndb")
+open(build + "/dist-st/a/dis/gone.dis", "w").write("not in the release")
+open(build + "/dist-rootpath", "w").write("local\n")
+open(build + "/dist-skip", "w").close()
+subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "192"] + [f"/{d}={root}/{d}" for d in
+	("dis", "lib", "fonts", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
+	"/rel1=" + rel, "/rootpath=" + build + "/dist-rootpath", "/skiplogon=" + build + "/dist-skip"], check=True, stdout=subprocess.DEVNULL)
+
+t = time.time()
+o = boot(["run /lib/sh/distboot status", "run /lib/sh/distboot install /n/dos/rel1 1"])
+check("the tree on the card, before any release", "\nrunning the tree shipped\n" in o, o)
+check("a release put on the card for the next restart", "\nrelease 1 starts at the next restart\n" in o, o)
+check("nothing panics", "panic:" not in o, o)
+
+o = boot(["cat /dis/distmark", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
+	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep mnt/dist | wc -l}"])
+i, j = o.find("init: dist:"), o.find("release1\n")
+check("the next boot runs the release", j >= 0 and "\nrunning a 1\n" in o, o)
+check("put there by osinit", 0 <= i < j, o)
+check("good once the boot is through", "\ngood a 1\n" in o, o)
+check("which cannot be written", "scribble: mounted directory forbids creation" in o or "scribble: file system read only" in o or "scribble: permission denied" in o, o)
+check("nor removed", "rm: /dis/distmark:" in o, o)
+check("its empty directory there", "PROTODIR /dis/lib/crypt/proto\n" in o, o)
+check("what the release has not, gone", "GONEIS false\n" in o, o)
+check("once, whatever logs in", "MOUNTSIS 1\n" in o, o)
+check("the kernel's own drivers still loaded, from its own root", "kbdusb" in o and "cannot load" not in o and "usage: touch" not in o, o)
+check("the login finished on it", "running headless" in o and "panic:" not in o, o)
+
+o = boot(["echo x >> /n/dos/usr/inferno/dist/a/dis/date.dis"])
+o = boot(["run /lib/sh/distboot status"])
+check("a changed file said", "date.dis is not as in the release" in o, o)
+check("and the tree on the card runs instead", "\nrunning the tree shipped\n" in o and "panic:" not in o, o)
+print(f"virt: dist: {time.time() - t:.0f} s")
+shutil.rmtree(rel); os.remove(card)
+sys.exit(rc)

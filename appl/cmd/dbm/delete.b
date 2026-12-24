@@ -21,7 +21,22 @@ init(nil: ref Draw->Context, args: list of string)
 
 	dbm->init();
 
+	if(len args != 3){
+		sys->fprint(sys->fildes(2), "usage: dbm/delete database key\n");
+		raise "fail:usage";
+	}
 	args = tl args;
+	{
+		deletedb(args);
+	}exception e{
+	"dbm:*" =>
+		sys->fprint(sys->fildes(2), "dbm/delete: %s: %s\n", hd args, e);
+		raise "fail:dbm";
+	}
+}
+
+deletedb(args: list of string)
+{
 	db := Dbf.open(hd args, Sys->ORDWR);
 	if(db == nil){
 		sys->fprint(sys->fildes(2), "dbm/delete: %s: %r\n", hd args);
@@ -29,6 +44,8 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	args = tl args;
 	key := hd args;
-	if(db.delete(array of byte key) < 0)
+	if(db.delete(array of byte key) < 0){
 		sys->fprint(sys->fildes(2), "not found\n");
+		raise "fail:not found";
+	}
 }

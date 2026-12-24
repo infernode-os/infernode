@@ -75,17 +75,93 @@ in the native kernel).
    (`tests/host/armcrypto_test.sh` prints speeds); if it matters for 9P
    over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
 
-5. **The timing test on a quiet machine.** `./tests/host/ct_leak_test.sh -t`
-   on a machine with nothing else running, and the same by hand on a
-   board (`run.py --dit` on cores that have DIT). Not yet timed at all:
-   ML-DSA signing and both key generations, P-384 ECDSA signing and key
-   generation, and every clang and `-O2` build.
+5. **The timing test.** Done on a Pi 5 (Cortex-A76) and a Pi Zero 2 W
+   (Cortex-A53), in the native kernel and under Linux: see TIMING, below.
+   Left to do: a Pi 4 (Cortex-A72), and an Apple M4 with nothing else
+   running (P-384 was too noisy to judge there on a desk in use).
 
 6. **DIT.** Arm cores promise data-independent timing for the instructions
    the constant-time code uses only while `PSTATE.DIT` is set. Neither
    the emulator nor the native kernels set it. `armtaint.py --dit` lists
    the functions that run with it clear. Deciding to set it (the kernel
    at boot; the emulator round its crypto calls) is a design question.
+
+## TIMING
+
+24 December 2026, in the native kernel, cycles by the processor's own
+counter with interrupts off, each operation on inputs of many classes (a
+secret of zeros, of ones, sparse, dense, half zero, random and so on)
+interleaved with a fixed one; delays of 1, 4 and 16 cycles put in on
+purpose show what a run could see.
+
+**A Cortex-A53's 64-bit `mul` takes a cycle less when the upper half of
+either number is 0.** One instruction timed alone: 1024 fewer cycles for
+1024 multiplies; `umulh` and `adds` do not vary, and on the A76 none
+does. No tool that follows branches and addresses sees it (valgrind,
+steptaint and armtaint passed all of these). What it told, and now does
+not:
+
+| on the Zero 2 W | before | now |
+|---|---|---|
+| P-384 ECDH, key generation, signature | a scalar's digits that were 0 | no digit is 0 |
+| P-256, secp256k1 | the same code | the same |
+| Diffie-Hellman, 2048 bits | windows of the exponent that were 0: 3800 cycles of 8.1 million | worked modulo c\*m |
+| Ed25519 signature | the signs of the limbs: 1000 cycles of 2.0 million, a key's own each time | 32-bit products |
+| ML-DSA's transforms | the signs of the coefficients: 260 cycles of 64600 | 32-bit products |
+| X25519 with the base point | the scalar's top four bits: 26 cycles of 715000, every key | 2p added to each number first |
+| AES-256-GCM in C (GHASH, where there are no AES and PMULL instructions) | the hash key and the data: 10 cycles of 63300, one input 49 | a bit set above each number's own |
+| ECDSA signature, P-256, P-384, secp256k1 | a key with limbs of 0, in Montgomery's form or out of it: 1/2 took 73 cycles less of 5.06 million on P-384; a random key has none | the key multiplied in two parts, by the nonce's inverse |
+
+The last three were found under Linux, below, and not in the native
+kernel, whose classes and limits missed them.
+
+With the first five changes nothing varied with a secret beyond what a
+run in the native kernel can see, on either board: P-384 (three operations), P-256 (two), secp256k1's
+public key, Ed25519, X25519, Diffie-Hellman with the generator 2 and a
+random base, ML-KEM-768 and -1024 encapsulation and decapsulation,
+AES-256-GCM, HMAC-SHA-384, ML-DSA's transforms.
+
+ML-KEM and ML-DSA key generation do vary, by the standards' rejection
+sampling. On the Pi 5 the samplers timed alone on the same seeds go with
+the whole (r 0.989 to 0.9995); on the Zero 2 W the counts of numbers
+tried and refused account for 94 to 99.97% of the variance. ML-DSA's
+signature varies with the number of its attempts, which is public.
+
+**Under Linux**, the same day: the timing test (`ct_leak_test.sh -t`'s
+adapters and runner) in a Linux 6.18 run from memory by `tryboot`, three
+cores isolated, eight links of the code, gcc `-O`. The limit is the
+difference a run would find nine times in ten.
+
+| | Pi 5: cycles, limit | Zero 2 W: cycles, limit |
+|---|---|---|
+| P-384 ECDH | 5009154, 61 | 12294274, 36 |
+| P-384 signature | 2136777, 33 | 5086947, 72 |
+| P-384 key generation | 1691500, 29 | 4144083, 33 |
+| P-256 ECDH | 1747141, 46 | 4493616, 36 |
+| P-256 signature | 767853, 23 | 1987431, 54 |
+| P-256 key generation | 617870, 13 | 1587752, 64 |
+| secp256k1 signature | 1294785, 28 | 3358032, 91 |
+| secp256k1 public key | 1185829, 23 | 3074188, 57 |
+| Ed25519 signature | 938983, 19 | 2449329, 100 |
+| X25519 | pass, 6.3 | 745453, 3.8 |
+| X25519, base point | pass, 7.3 | 744900, 5.9 |
+| ML-KEM-768 encapsulation, decapsulation | pass, 8.8 and 23 | 562699, 73; 778368, 110 |
+| ML-KEM-1024 encapsulation, decapsulation | pass, 13 and 23 | 850802, 100; 1019637, 150 |
+| AES-256-GCM encryption, decryption | pass, under 1 | 64069, 3.4; 64101, 3.7 |
+| ChaCha20-Poly1305 encryption, decryption | pass, 0.28; pass | 11248, 0.02; 11423, 0.03 |
+| HMAC-SHA-384 | pass, 0.28 | 15808, 0.21 |
+
+All pass. The Pi 5 ran the code before the last three changes, and
+showed none of what they are for; the Zero ran each operation with the
+code as it is now, or with code that has not changed since. Decryption
+is without the class of a bad tag, which is refused early: that it was
+bad is the answer. Key generation in ML-KEM and ML-DSA differs, by the
+rejection sampling; ML-DSA's whole signature is too noisy for this test
+to judge. The controls with a leak put in were found on both boards. On
+the Zero the control that has none was found to differ as well: its own
+arithmetic (`a = a*b + c`) goes to 0 for one input in four, which the
+core multiplies faster. With the top bit of a and b set it passes, at a
+limit of 0.02 cycles.
 
 ## COST
 

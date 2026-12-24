@@ -1,0 +1,199 @@
+#!/bin/sh
+#
+# tests/host/distboot_test.sh
+#
+# A machine's own copies of the system tree (dist(8), lib/sh/distboot,
+# docs/UPDATES.md): a release put into a running machine, and the copy to
+# fall back to.  The releases are copies of the built /dis (each with a
+# file distmark and a tests/distmod.dis that answers with its number)
+# archived into a real ventisrv; each boot is an emulator of its own on
+# one state directory, as a machine's restarts are.
+#  F  a machine that has not asked: the tree shipped, nothing made
+#  S  the first start: the tree shipped copied, and /dis is the copy,
+#     read-only, nothing bound over its core; one that cannot be put over
+#     /dis said, and the application's own tree run
+#  P  the login profile itself (sh -l), as every session has it: a release
+#     tried is good once the profile is through, a second login shell of
+#     the machine changes nothing, and the name server is the release's
+#  L  releases 1 and 2 installed while it runs (tests/dist/live.sh): what
+#     is bound over /dis stays (the core, an agent's two tools, Acme's
+#     commands); the next load of a module is the new one, by its name and
+#     through a bind of the old; one already loaded goes on; an open file
+#     is the old one; a patched piece is the core's; a file the release
+#     has dropped is gone; a release without a piece of the core is not
+#     installed; a release bound by one process for itself is seen by it
+#     alone, with no install
+#  B  release 2 does not finish booting, three times: the last release
+#     that did is booted, said, and release 2 not installed again
+#  D  a file added to the new copy, or both copies damaged: said, and
+#     the other copy, or the tree shipped again
+#  N  a file system where a file cannot be replaced under what is bound
+#     from it (a FAT card, dossrv): installed for the next restart, and
+#     booted then
+#  R  a tree that cannot be read whole: not installed
+#  K P L F  killed at random moments, the power gone, a release the
+#     installer's own commands cannot run from, the disk full: dist_cuts.py
+# The core is over /dis in every boot.
+#
+# An argument runs one mode alone (1 or 0).  Skips (exit 77) when there
+# is no emulator or compiler.
+#
+. "$(dirname "$0")/common.sh"
+
+[ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
+LIMBO=$(command -v limbo)
+[ -n "$LIMBO" ] || LIMBO=$(ls "$ROOT/$EMUHOST"/*/bin/limbo 2>/dev/null | head -1)
+[ -x "$LIMBO" ] || { echo "SKIP: no native limbo (on PATH or under $ROOT/$EMUHOST)"; exit 77; }
+
+rc=0
+for c in ${1:-1 0}; do
+	S=$ROOT/tmp/distboot$c
+	I=/tmp/distboot$c
+	D="'#U*$S/st'"	# by the device's own name (dist(8))
+	rm -rf "$S"
+	mkdir -p "$S/st"
+	aes=lib/crypt/suite/aes-256-gcm-sha384.dis
+	for r in 1 2 3; do
+		mkdir -p "$S/rel$r"
+		cp -r "$ROOT/dis" "$S/rel$r/dis"
+		rm -f "$S/rel$r/dis/xenith/render/.gitkeep"	# as a card's tree is
+		echo "release$r" > "$S/rel$r/dis/distmark"
+		sed "s/return 0/return $r/" "$ROOT/tests/distmod.b" > "$S/distmod.b"
+		"$LIMBO" -I"$ROOT/tests" -o "$S/rel$r/dis/tests/distmod.dis" "$S/distmod.b" || { echo "FAIL: distmod does not compile"; exit 1; }
+	done
+	echo gone > "$S/rel1/dis/gone.dis"
+	printf patched >> "$S/rel2/dis/$aes"
+	mv "$S/rel3/dis/$aes" "$S/rel3/dis/lib/crypt/suite/renamed.dis"
+	size=$(wc -c < "$S/rel1/dis/$aes")
+
+	emu() {	# shell command
+		with_timeout 100 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "$1; echo halt > /dev/sysctl" 2>&1 < /dev/null
+	}
+	check() {	# label, pattern
+		if echo "$out" | grep -qE "$2"; then echo "PASS: -c$c: $1"; else echo "FAIL: -c$c: $1"; echo "$out" | grep -vE 'fsqid' | tail -12; rc=1; fi
+	}
+	core() {
+		check "$1: nothing bound over the core" '^core-binds 0$'
+		check "$1: one suite, one group" '^suites aes-256-gcm-sha384.dis groups secp384r1mlkem1024.dis$'
+		check "$1: its suite whole" '^piece whole$'
+	}
+
+	out=$(emu "sh /tests/dist/setup.sh $I")
+	for r in 1 2 3; do
+		grep -qE '^vac:[0-9a-f]{96}$' "$S/score$r" || { echo "FAIL: -c$c: setting up the releases:"; echo "$out" | tail -5; exit 1; }
+	done
+
+	out=$(emu "sh /tests/dist/boot.sh $D done")
+	check "F: the tree shipped" '^mark$'
+	if [ -z "$(ls "$S/st")" ]; then echo "PASS: -c$c: F: nothing made"; else echo "FAIL: -c$c: F: made $(ls "$S/st")"; rc=1; fi
+	core F
+
+	touch "$S/st/on"
+	out=$(emu "sh /tests/dist/boot.sh $D done")
+	check "S: running the copy of the tree shipped" '^running a shipped$'
+	check "S: a copy to fall back to made as the boot ends" '^good b shipped$'
+	check "S: a program loaded from it runs" '^date-ran [1-9]'
+	if [ -e "$S/st/a/dis/scribble" ] || [ -e "$ROOT/dis/scribble" ]; then rm -f "$ROOT/dis/scribble"; echo "FAIL: -c$c: S: /dis can be written"; rc=1; else echo "PASS: -c$c: S: /dis is read-only"; fi
+	core S
+
+	# a directory with nothing in it is part of a release (the core's proto,
+	# which legacy(2) binds on)
+	if [ -d "$S/st/a/dis/lib/crypt/proto" ] && [ -d "$S/st/b/dis/lib/crypt/proto" ]; then echo "PASS: -c$c: S: an empty directory copied"; else echo "FAIL: -c$c: S: an empty directory not copied"; rc=1; fi
+	out=$(emu "load std; bind /dis/echo.dis /dis/post.dis; sh /tests/dist/boot.sh $D done")
+	check "S: a copy that cannot be put over /dis: said" 'copy a cannot be put over /dis: the tree of this application runs'
+	check "S: the application's own tree instead" '^mark$'
+	check "S: and nothing said to be running" '^running the tree shipped$'
+	rm -f "$ROOT/dis/scribble"	# boot.sh tries to write: there /dis is the tree itself
+
+	mkdir -p "$S/home/.infernode/usr/inferno/dist"; touch "$S/home/.infernode/usr/inferno/dist/on"
+	login() {	# shell command: a login shell's; its services go on, so halted
+		out=$(HOME="$S/home" with_timeout 100 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -l -c "$1; echo halt > /dev/sysctl" 2>&1 < /dev/null)
+	}
+	login "run /lib/sh/distboot status; run /lib/sh/distboot install $I/rel1/dis 1"
+	check "P: a login runs the copy of the tree shipped" '^running a shipped$'
+	check "P: and marks it good" '^good a shipped$'
+	login "echo mark \`{cat /dis/distmark}; sh -l -c {run /lib/sh/distboot status; echo mounts \`{ns | grep /mnt/dist | wc -l}}"
+	check "P: the release installed, live" '^mark release1$'
+	check "P: good once the profile was through, a second login changing nothing" '^good a 1$'
+	check "P: put over /dis once" '^mounts 1$'
+	if awk '/^run .*distboot start/ {d=NR} /^ndb\/cs/ {c=NR} /^run .*distboot done/ {e=NR} /^run .*distboot watch/ {w=NR} END {exit !(d && d<c && c<e && e<w)}' "$ROOT/lib/sh/profile"; then
+		echo "PASS: -c$c: P: started before the name server, done and watch at the end"
+	else echo "FAIL: -c$c: P: the profile's order"; rc=1; fi
+
+	out=$(emu "sh /tests/dist/live.sh $D $I")
+	check "L: a release bound by one process is its own" '^contrib-mine release2$'
+	check "L: and nobody else's" '^contrib-others$'
+	check "L: release 1 installed while running" '^before mark release1$'
+	check "L: release 2 after it" '^after mark release2$'
+	check "L: the core still over /dis" '^after suites aes-256-gcm-sha384.dis groups secp384r1mlkem1024.dis$'
+	check "L: the core's suite was release 1's" "^before piece $size\$"
+	check "L: and is release 2's (a patch reaches it)" "^after piece $((size + 7))\$"
+	check "L: Acme's commands still in front" '^after union yes$'
+	check "L: a file release 1 had" '^before gone there$'
+	check "L: is gone with release 2" '^after gone no$'
+	check "L: an agent given two tools has them" '^agent-before (read.dis list.dis|list.dis read.dis)$'
+	check "L: and no more after" '^agent-after (read.dis list.dis|list.dis read.dis)$'
+	check "L: a running program had release 1's module" '^module-before 1$'
+	check "L: goes on with the one it loaded" '^module-held 1$'
+	check "L: loads release 2's next" '^module-loaded 2$'
+	check "L: through a bind of the old one too" '^module-bound 2$'
+	check "L: an open file is release 1's" '^open-file release1$'
+	check "L: a release without a piece of the core refused" "release 3 has no $aes: not installed"
+	check "L: and release 2 left as it was" '^after3 mark release2$'
+	check "L: kept to fall back to, the last that booted" '^good b shipped$'
+
+	out=$(emu "load std; distdir=$D; run /lib/sh/distboot install $I/nosuch 5; run /lib/sh/distboot install $I/rel2/dis 'two words'; load file2chan; file2chan $I/rel2/dis/unread {rerror ioerr} {}; run /lib/sh/distboot install $I/rel2/dis 5; run /lib/sh/distboot status")
+	check "R: no such tree: refused" 'release 5 has no '
+	check "R: a file that cannot be read: refused" 'release 5: its tree cannot be read'
+	check "R: a release's name of two words" 'name is one word'
+	check "R: what there was, left" '^new a 2'
+
+	for t in 1 2 3; do
+		out=$(emu "sh /tests/dist/boot.sh $D crash")
+		check "B: release 2 tried, $t" "^new a 2 tries $t\$"
+		check "B: and served" '^mark release2$'
+	done
+	core B
+	out=$(emu "sh /tests/dist/boot.sh $D done $I/rel2/dis 2")
+	check "B: given up, said" 'release 2 did not finish booting in 3 tries: given up'
+	check "B: the last that booted, instead" '^running b shipped$'
+	check "B: release 2 not installed again" 'release 2 did not boot here'
+
+	# D: both copies the same release first
+	cp -r "$S/rel2" "$S/rel4"; echo release4 > "$S/rel4/dis/distmark"
+	out=$(emu "sh /tests/dist/boot.sh $D done $I/rel4/dis 4")
+	out=$(emu "sh /tests/dist/boot.sh $D done")
+	check "D: release 4 booted and good" '^good b 4$'
+	for x in a b; do printf x | dd of="$S/st/$x/dis/date.dis" bs=1 seek=20 conv=notrunc 2>/dev/null; done
+	out=$(emu "sh /tests/dist/boot.sh $D done")
+	check "D: a damaged file, said" 'release 4: date.dis is not as in the release'
+	check "D: the tree shipped copied again" '^running a shipped$'
+	core D
+	out=$(emu "sh /tests/dist/boot.sh $D done $I/rel4/dis 4")
+	echo extra > "$S/st/a/dis/lib/extra.dis"
+	out=$(emu "sh /tests/dist/boot.sh $D done")
+	check "D: a file that is not the release's, said" 'release 4: lib/extra.dis is not as in the release: not booted'
+	check "D: the copy fallen back to" '^running b shipped$'
+
+	if command -v python3 >/dev/null 2>&1; then
+		cp -r "$ROOT/dis" "$S/shipped"; rm -f "$S/shipped/xenith/render/.gitkeep"
+		mkdir -p "$S/seed/st"; touch "$S/seed/st/on"
+		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 128 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: N: no card"; rc=1; }
+		card="load std; bind $I/shipped /dis; mkdir -p $I/card; dossrv -f $I/card.img -m $I/card; run /tests/dist/boot.sh $I/card/dist/st done"
+		out=$(emu "$card $I/rel1/dis 1")
+		check "N: on a FAT card, the tree shipped, not a copy" '^running the tree shipped$'
+		check "N: release 1 for the next restart" '^release 1 starts at the next restart$'
+		out=$(emu "$card")
+		check "N: and booted then" '^mark release1$'
+		check "N: good" '^good a 1$'
+		core N
+		out=$(emu "$card $I/rel2/dis 2")
+		out=$(emu "$card")
+		check "N: the next in the other copy" '^running b 2$'
+		python3 "$ROOT/tests/host/dist_cuts.py" "$EMU" "$ROOT" "$S" $c || rc=1
+	else
+		echo "SKIP: -c$c: N, K: no python3"
+	fi
+	rm -rf "$S"
+done
+exit $rc

@@ -35,12 +35,27 @@ The module assumes that the physical connection
 to the server has already been established
 (for example, by
 .IR dial (2)).
-On a Venti server, a block is addressed by the SHA1 hash of
+On a Venti server, a block is addressed by the SHA-384 hash of
 the contents of that block, known as a
-.IR score ,
+.IR score
+.RB ( Scoresize ,
+48 bytes),
 and represented as a
 .B Score
 adt.
+.I Read
+computes the score of the block it is given and returns it only if it
+is the score asked for;
+.I write
+accepts the server's score only if it is the block's.
+A server is so trusted to keep blocks and to hand them back, never to
+say what they are.
+This is not Plan 9's venti, whose scores are SHA-1: the handshake
+offers version
+.B 384
+alone, and a server of version
+.B 02
+is refused.
 Blocks are additionally tagged with a
 .IR type ,
 facilitating recovery in the event of corruption.

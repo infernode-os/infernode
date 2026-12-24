@@ -5,6 +5,7 @@
  *
  * x25519.c is included, so its static field functions are reachable.
  */
+#include "../ecc/smallops.h"	/* counts the small numbers it multiplies */
 #include "../../../libsec/x25519.c"
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,46 @@ hex(uchar *b)
 	for(i = 0; i < 32; i++)
 		sprintf(s[w]+2*i, "%02x", b[i]);
 	return s[w];
+}
+
+/*
+ * A Cortex-A53 multiplies faster when the upper half of a number is 0: the
+ * ladder's 121666 is such at each of its five limbs, 255 times, and nothing
+ * else may be, whatever the scalar and the point.
+ */
+static void
+smalloperands(void)
+{
+	uchar k[32], u[32], out[32];
+	u32int r;
+	int i, j;
+
+	r = 1;
+	for(i = 0; i < 512; i++){
+		for(j = 0; j < 32; j++){
+			r = r*1664525 + 1013904223;
+			k[j] = i < 256? 0: r>>24;
+			r = r*1664525 + 1013904223;
+			u[j] = i < 256? 0: r>>24;
+		}
+		k[31] = i;
+		if(i < 256)
+			u[0] = i>>4;
+		for(j = 0; j < 2; j++){
+			smallops = 0;
+			if(j == 0)
+				x25519_base(out, k);
+			else
+				x25519(out, k, u);
+			checks++;
+			if(smallops != 255*5){
+				fails++;
+				if(fails < 12)
+					printf("FAIL: %ld small numbers multiplied, not %d, by the scalar %s, point %s\n",
+						smallops, 255*5, hex(k), j == 0? "9": hex(u));
+			}
+		}
+	}
 }
 
 int
@@ -90,6 +131,7 @@ main(int argc, char **argv)
 		}
 	}
 	fclose(f);
+	smalloperands();
 	if(nx < 60 || nc < 800){
 		printf("FAIL: only %d X25519 and %d field vectors\n", nx, nc);
 		fails++;

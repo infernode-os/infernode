@@ -26,7 +26,22 @@ init(nil: ref Draw->Context, args: list of string)
 
 	dbm->init();
 
+	if(len args != 2 && len args != 4){
+		sys->fprint(sys->fildes(2), "usage: dbm/store database [key value]\n");
+		raise "fail:usage";
+	}
 	args = tl args;
+	{
+		storedb(args);
+	}exception e{
+	"dbm:*" =>
+		sys->fprint(sys->fildes(2), "dbm/store: %s: %s\n", hd args, e);
+		raise "fail:dbm";
+	}
+}
+
+storedb(args: list of string)
+{
 	db := Dbf.open(hd args, Sys->ORDWR);
 	if(db == nil){
 		sys->fprint(sys->fildes(2), "dbm/store: %s: %r\n", hd args);
@@ -37,7 +52,8 @@ init(nil: ref Draw->Context, args: list of string)
 		err := 0;
 		f := bufio->fopen(sys->fildes(0), Bufio->OREAD);
 		while((s := f.gets('\n')) != nil){
-			s = s[0:len s-1];
+			if(s[len s-1] == '\n')
+				s = s[0:len s-1];
 			key: string;
 			for(i :=0; i < len s; i++)
 				if(s[i] == ' ' || s[i] == '\t'){

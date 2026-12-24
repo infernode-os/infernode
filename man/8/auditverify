@@ -49,6 +49,11 @@ With it, every checkpoint must carry a signature that verifies under
 the key, and there must be at least one: a log rewritten whole can be
 given new hashes but not new signatures.
 Without it, signatures are not looked at.
+The last record a signature covers is printed, with the time it was signed
+(which is signed too, except in a log's older, SHA-256 records), and how many
+records come after that checkpoint.
+Anyone who can write the file can add those: a reader who is to act on what a
+log says, and not only keep it, takes nothing after the last signature.
 .TP
 .BI -a " anchorfile"
 A copy of
@@ -89,6 +94,12 @@ cat /mnt/audit/pubkey > /tmp/auditpub
 echo checkpoint > /mnt/audit/ctl
 cat /mnt/audit/chain | auditverify -k /tmp/auditpub
 .EE
+.PP
+which prints
+.IP
+.EX
+ok: 5 records, 1 checkpoints, 1 signatures verified, signed to seq 4 at 1797926485
+.EE
 .SH SOURCE
 .B /appl/cmd/auditverify.b
 .br
@@ -116,6 +127,9 @@ Both are followed by the count of breaks and the last sequence number.
 .TP
 .BI "bad checkpoint signature at seq " n
 .TP
+.BI "malformed checkpoint at seq " n
+not the line the server writes: another source, or a word added.
+.TP
 .B "no signed checkpoints"
 with
 .BR -k .
@@ -127,3 +141,4 @@ the record is there with another hash: history rewritten.
 the log is shorter than the anchor: cut short.
 .SH BUGS
 Records after the last signed checkpoint are held by the chain alone.
+A running log usually has some, so they are counted and are no failure.

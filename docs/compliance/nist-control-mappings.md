@@ -59,7 +59,7 @@ and the four-family itemization in
 | **AU-3** / 3.3.1 | Sufficient record content | Record `seq time source event hash msg`; server-assigned seq+time | By construction | `appl/cmd/auditfs.b` (`appendrec`) | FAU_GEN.1/.2 | |
 | **AU-6** / 3.3.5 | Review/analysis/reporting | Offline verifier; correlation tooling limited | Partial | `appl/cmd/auditverify.b` | FAU_SAR.1 | AU-4/5/6/7 tooling open — **gap (F-4)** |
 | **AU-8** / 3.3.7 | Trustworthy timestamps | Server assigns `daytime->now()` at seal; writer cannot backdate | By construction | `appl/cmd/auditfs.b` | FAU_GEN.1 | AU-8(1) authoritative time-source open |
-| **AU-9** / 3.3.8 | Protect audit info from tampering | SHA-256 hash chain + namespace ACL + external anchor | By construction (cryptographic) | `appl/lib/auditchain.b`; `tests/auditchain_test.b` | FAU_STG.2 | Tamper/reorder/delete detectable |
+| **AU-9** / 3.3.8 | Protect audit info from tampering | SHA-384 hash chain + namespace ACL + external anchor | By construction (cryptographic) | `appl/lib/auditchain.b`; `tests/auditchain_test.b` | FAU_STG.2 | Tamper/reorder/delete detectable |
 | **AU-9(3)** | Cryptographic protection of audit info | Hash chain + signed checkpoints | By construction | `SP800-92-audit-log.md` | FAU_STG.2 | |
 | **AU-10** / 3.3.x | Non-repudiation | Keyring-signed checkpoints; `auditverify -k pubkey` offline | Partial | `appl/cmd/auditverify.b` | FAU_STG.2, FAU_SAR.1 | Unsigned-tail window; factotum-held key — **gap (F-5)** (INFR-356) |
 | **AU-12** / 3.3.1 | Record generation across components | Emitters at auth/identity/credential chokepoints + veltro agent-provenance trajectory (INFR-355) | Substantial | `appl/lib/audit.b`, `appl/lib/auditprov.b` | FAU_GEN.1 | CDS emitters follow the CDS guard itself |

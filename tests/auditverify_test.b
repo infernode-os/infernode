@@ -12,6 +12,9 @@ implement AuditverifyTest;
 #     under -k (signatures are mandatory when the public key is given)
 #   - a truncated chain must FAIL against an off-host head copy (-a)
 #   - a forged checkpoint whose head does not match the chain must FAIL
+#   - a log begun in the first form (SHA-256) verifies and goes on in the
+#     second; a record of the first after one of the second must FAIL
+#   - the time of a checkpoint is signed, and what no signature covers said
 #
 # The one mldsa87 signer key is generated once and shared by all tests.
 #
@@ -111,8 +114,8 @@ mkcheck(prev: array of byte, cseq, t: int, signit: int): (array of byte, string)
 	head := ac->hex(prev);
 	msg := sys->sprint("head=%s seq=%d", head, cseq-1);
 	if(signit) {
-		content := array of byte sys->sprint("audit-checkpoint %s %d", head, cseq-1);
-		cert := kr->sign(sk, 0, kr->sha256(content, len content, nil, nil), "sha256");
+		content := array of byte sys->sprint("audit-checkpoint %s %d %d", head, cseq-1, t);
+		cert := kr->sign(sk, 0, kr->sha384(content, len content, nil, nil), "sha384");
 		if(cert == nil)
 			raise "fail:sign failed";
 		msg += " sig=" + ac->hex(array of byte kr->certtostr(cert));
@@ -366,7 +369,7 @@ testCheckpointSeqFails(t: ref T)
 	(prev, line) = mkrec(prev, 2, 1002, "login", "unlock", "user=bob");
 	s += line;
 	head := ac->hex(prev);
-	content := array of byte sys->sprint("audit-checkpoint %s %d", head, 7);
+	content := array of byte sys->sprint("audit-checkpoint %s %d %d", head, 7, 1003);
 	cert := kr->sign(sk, 0, kr->sha256(content, len content, nil, nil), "sha256");
 	if(cert == nil)
 		t.fatal("sign failed");
@@ -396,6 +399,155 @@ testNotTheLineWrittenFails(t: ref T)
 	writefile("/tmp/avtest.head5x", sys->sprint("%s 5x\n", ac->hex(tip)));
 	t.asserteq(runverify("-a" :: "/tmp/avtest.head5x" :: "/tmp/avtest.a5b" :: nil), -1,
 		"an anchor whose number has something after it is refused");
+}
+
+# The first form as it was, made here from its description and not by
+# auditchain: SHA-256 throughout, a checkpoint's time not signed.
+old256(s: array of byte): array of byte
+{
+	d := array[Keyring->SHA256dlen] of byte;
+	kr->sha256(s, len s, d, nil);
+	return d;
+}
+
+oldrec(prev: array of byte, seq, t: int, source, event, msg: string): (array of byte, string)
+{
+	r := array of byte sys->sprint("%d %d %s %s %s", seq, t, source, event, msg);
+	b := array[len prev + len r] of byte;
+	b[0:] = prev;
+	b[len prev:] = r;
+	h := old256(b);
+	return (h, sys->sprint("%d %d %s %s %s %s\n", seq, t, source, event, ac->hex(h), msg));
+}
+
+oldcheck(prev: array of byte, cseq, t: int): (array of byte, string)
+{
+	head := ac->hex(prev);
+	content := array of byte sys->sprint("audit-checkpoint %s %d", head, cseq-1);
+	cert := kr->sign(sk, 0, kr->sha384(content, len content, nil, nil), "sha384");
+	return oldrec(prev, cseq, t, "-", "checkpoint",
+		sys->sprint("head=%s seq=%d sig=%s", head, cseq-1, ac->hex(array of byte kr->certtostr(cert))));
+}
+
+testFirstForm(t: ref T)
+{
+	line: string;
+	prev := old256(array of byte "infernode-audit-v1");
+	writefile("/tmp/avtest.ohead0", ac->hex(prev) + " 0\n");
+	(prev, line) = oldrec(prev, 1, 1001, "login", "unlock", "user=alice");
+	s := line;
+	(prev, line) = oldcheck(prev, 2, 1002);
+	s += line;
+	oldtip := prev;
+	writefile("/tmp/avtest.old", s);
+	writefile("/tmp/avtest.ohead2", ac->hex(prev) + " 2\n");
+	t.asserteq(runverify("-k" :: pubfile :: "-a" :: "/tmp/avtest.ohead2" :: "/tmp/avtest.old" :: nil), 0,
+		"a log of the first form verifies, signed and anchored");
+	t.asserteq(runverify("-a" :: "/tmp/avtest.ohead0" :: "/tmp/avtest.old" :: nil), 0,
+		"and from its empty head");
+
+	# carried on in the second form
+	(prev, line) = mkrec(prev, 3, 1003, "login", "unlock", "user=bob");
+	s += line;
+	(prev, line) = mkcheck(prev, 4, 1004, 1);
+	s += line;
+	writefile("/tmp/avtest.carried", s);
+	t.asserteq(runverify("-k" :: pubfile :: "-a" :: "/tmp/avtest.ohead2" :: "/tmp/avtest.carried" :: nil), 0,
+		"the same log carried on in the second verifies, against its old head");
+	(nil, line) = oldrec(prev, 5, 1005, "login", "unlock", "user=eve");
+	writefile("/tmp/avtest.back", s + line);
+	t.asserteq(runverify("/tmp/avtest.back" :: nil), -1, "a record going back to SHA-256 fails");
+
+	# the second form begun from anything but the last record's hash
+	(nil, line) = mkrec(old256(oldtip), 3, 1003, "login", "unlock", "user=bob");
+	olds := s[0:find(s, "\n3 ") + 1];
+	writefile("/tmp/avtest.wrongtip", olds + line);
+	t.asserteq(runverify("/tmp/avtest.wrongtip" :: nil), -1, "a second form from another tip fails");
+}
+
+# The time of the last checkpoint had nothing over it.
+testCheckpointTimeSigned(t: ref T)
+{
+	line: string;
+	(tip, s) := chainof(2);
+	head := ac->hex(tip);
+	content := array of byte sys->sprint("audit-checkpoint %s 2 1003", head);
+	cert := kr->sign(sk, 0, kr->sha384(content, len content, nil, nil), "sha384");
+	msg := sys->sprint("head=%s seq=2 sig=%s", head, ac->hex(array of byte kr->certtostr(cert)));
+	(nil, line) = mkrec(tip, 3, 1003, "-", "checkpoint", msg);
+	writefile("/tmp/avtest.time", s + line);
+	t.asserteq(runverify("-k" :: pubfile :: "/tmp/avtest.time" :: nil), 0, "the time signed verifies");
+	(nil, line) = mkrec(tip, 3, 9999, "-", "checkpoint", msg);
+	writefile("/tmp/avtest.time2", s + line);
+	t.asserteq(runverify("-k" :: pubfile :: "/tmp/avtest.time2" :: nil), -1,
+		"another time, its hash made again, fails");
+	(nil, line) = mkrec(tip, 3, 1003, "x", "checkpoint", msg);
+	writefile("/tmp/avtest.src", s + line);
+	t.asserteq(runverify("-k" :: pubfile :: "/tmp/avtest.src" :: nil), -1, "another source fails");
+	(nil, line) = mkrec(tip, 3, 1003, "-", "checkpoint", msg + " note=x");
+	writefile("/tmp/avtest.word", s + line);
+	t.asserteq(runverify("-k" :: pubfile :: "/tmp/avtest.word" :: nil), -1, "a word added fails");
+
+	# the first form's signature, without the time, is not the second's
+	(nil, line) = oldcheck(tip, 3, 1003);
+	sig := line[len line - 1 - 2*len array of byte kr->certtostr(cert):len line - 1];
+	(nil, line) = mkrec(tip, 3, 1003, "-", "checkpoint", sys->sprint("head=%s seq=2 sig=%s", head, sig));
+	writefile("/tmp/avtest.notime", s + line);
+	t.asserteq(runverify("-k" :: pubfile :: "/tmp/avtest.notime" :: nil), -1,
+		"a signature over head and number alone fails");
+}
+
+# "ok" said nothing of records after the last signature.
+testUnsignedTailSaid(t: ref T)
+{
+	line: string;
+	(prev, s) := chainof(1);
+	(prev, line) = mkcheck(prev, 2, 1002, 1);
+	s += line;
+	writefile("/tmp/avtest.covered", s);
+	t.assertseq(saidby("/tmp/avtest.covered"),
+		"ok: 2 records, 1 checkpoints, 1 signatures verified, signed to seq 1 at 1002\n", "all signed");
+	(prev, line) = mkrec(prev, 3, 1003, "login", "unlock", "user=mallory");
+	s += line;
+	(nil, line) = mkrec(prev, 4, 1004, "login", "unlock", "user=mallory");
+	s += line;
+	writefile("/tmp/avtest.tail", s);
+	t.assertseq(saidby("/tmp/avtest.tail"),
+		"ok: 4 records, 1 checkpoints, 1 signatures verified, signed to seq 1 at 1002, 2 after it not signed\n",
+		"two records no signature covers");
+}
+
+# what auditverify -k prints of a file
+saidby(path: string): string
+{
+	p := array[2] of ref Sys->FD;
+	sys->pipe(p);
+	done := chan of int;
+	spawn verifyto(path, p[1], done);
+	p[1] = nil;
+	buf := array[512] of byte;
+	n := sys->read(p[0], buf, len buf);
+	<-done;
+	if(n < 0)
+		n = 0;
+	return string buf[0:n];
+}
+
+verifyto(path: string, fd: ref Sys->FD, done: chan of int)
+{
+	sys->pctl(Sys->FORKFD, nil);
+	sys->dup(fd.fd, 1);
+	fd = nil;
+	runverify("-k" :: pubfile :: path :: nil);
+	done <-= 1;
+}
+
+find(s, pat: string): int
+{
+	for(i := 0; i + len pat <= len s; i++)
+		if(s[i:i+len pat] == pat)
+			return i;
+	return -1;
 }
 
 replace(s, pat, sub: string): string
@@ -432,6 +584,9 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:genSK mldsa87 failed";
 	writefile(pubfile, kr->pktostr(kr->sktopk(sk)));
 
+	run("FirstForm", testFirstForm);
+	run("CheckpointTimeSigned", testCheckpointTimeSigned);
+	run("UnsignedTailSaid", testUnsignedTailSaid);
 	run("IntactOk", testIntactOk);
 	run("TamperFails", testTamperFails);
 	run("AnchorOk", testAnchorOk);

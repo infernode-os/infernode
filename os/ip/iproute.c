@@ -649,7 +649,6 @@ resolve:
 		else {
 			q->ifc = ifc;
 			q->ifcid = ifc->ifcid;
-			runlock(&ifc->rwl);
 		}
 	}
 
@@ -738,7 +737,6 @@ resolve:
 		else {
 			q->ifc = ifc;
 			q->ifcid = ifc->ifcid;
-			runlock(&ifc->rwl);
 		}
 	}
 

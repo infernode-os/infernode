@@ -802,6 +802,7 @@ dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis
 dis/tests/daytime_test.dis
+dis/tests/dbm_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
@@ -860,6 +861,11 @@ dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
 dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
+dis/tests/hotpatch_test.dis
+dis/tests/vac_hostile_test.dis
+dis/tests/venti_verify_test.dis
+dis/tests/distmod.dis
+dis/tests/distview.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
@@ -892,6 +898,7 @@ dis/tests/kill_escape_test.dis
 dis/tests/jit_small_helper.dis
 dis/tests/jit_small_test.dis
 dis/tests/jit_callresched_test.dis
+dis/tests/sh_rescue_test.dis
 dis/tests/shift_count_test.dis
 dis/tests/jit_unload_helper.dis
 dis/tests/keyring_degenerate_test.dis
@@ -1064,6 +1071,7 @@ dis/tests/sysfuzz.dis
 dis/tests/task_concurrent_probe.dis
 dis/tests/task_consistency_test.dis
 dis/tests/taskparse_test.dis
+dis/tests/tablefuzz_test.dis
 dis/tests/tcp_test.dis
 dis/tests/tempfile_test.dis
 dis/tests/js/jsfuzz.dis
@@ -1309,6 +1317,7 @@ dis/xenith/doc/imgdoc.dis
 dis/xenith/doc/mddoc.dis
 dis/xenith/doc/mmddoc.dis
 dis/xenith/doc/pdfdoc.dis
+dis/xenith/doc/tabdoc.dis
 dis/xenith/doc/webdoc.dis
 dis/xenith/docreg.dis
 dis/xenith/docview.dis

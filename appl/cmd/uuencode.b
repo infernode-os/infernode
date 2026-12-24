@@ -12,7 +12,7 @@ Uuencode : module
 fatal(s : string)
 {
 	sys->fprint(sys->fildes(2), "%s\n", s);
-	exit;
+	raise "fail:error";
 }
 
 usage()

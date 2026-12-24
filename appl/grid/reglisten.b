@@ -239,8 +239,10 @@ listen1(drawctxt: ref Draw->Context, addr: string, argv: list of string,
 		ccon: Sys->Connection;
 		alt {
 		(lok, c) := <-listench =>
-			if (lok == -1)
+			if (lok == -1) {
 				sync <-= "listen";
+				exit;
+			}
 			if (algs != nil) {
 				if(!rateallow()) {
 					nethangup(c.cfd);
@@ -289,13 +291,27 @@ rateallow(): int
 
 listener(listench: chan of (int, Sys->Connection), c: Sys->Connection, addr: string)
 {
+	statfd := sys->open(c.dir + "/status", Sys->OREAD);
+	wait := 0;
 	for (;;) {
 		(ok, nc) := sys->listen(c);
 		if (ok == -1) {
-			sys->fprint(stderr(), "listen: listen error on '%s': %r\n", addr);
+			e := sys->sprint("%r");
+			if(stillannounced(statfd)){
+				if(wait == 0){
+					sys->fprint(stderr(), "listen: cannot take a call on '%s', trying again: %s\n", addr, e);
+					wait = 50;
+				}
+				if((wait *= 2) > 1000)
+					wait = 1000;
+				sys->sleep(wait);
+				continue;
+			}
+			sys->fprint(stderr(), "listen: listen error on '%s': %s\n", addr, e);
 			listench <-= (-1, nc);
 			exit;
 		}
+		wait = 0;
 		if (verbose)
 			sys->fprint(stderr(), "listen: got connection on %s from %s",
 					addr, readfile(nc.dir + "/remote"));
@@ -327,6 +343,27 @@ authenticatedcommand(c: Sys->Connection, algs: list of string, addr: string,
 	sys->dup(c.dfd.fd, 1);
 	c.dfd = c.cfd = nil;
 	ctxt.run(cmd, 0);
+}
+
+# A call that cannot be taken is not the end of the service: as in
+# listen(1), while the address is still announced (statfd is its status
+# file, opened when it was, as there may be no descriptor for it now) the
+# next is tried after a rest.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
 }
 
 timerproc(c: chan of int, ms: int)

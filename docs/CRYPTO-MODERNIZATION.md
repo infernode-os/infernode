@@ -318,8 +318,9 @@ scalar multiplication, so a handshake no longer pays for two it rarely uses.
 P-256 and P-384 themselves (`libsec/ecc.c`, under keyring's `p256_*` and
 `p384_*`) are constant time with respect to secret scalars: Montgomery
 arithmetic on 64-bit limbs (no libmp), complete projective formulas
-(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window read by masked
-scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
+(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window of odd digits
+(-15 to 15, none of them 0: a Cortex-A53 multiplies by 0 faster) read by
+masked scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
 0.9 ms (P-384), where the libmp version took 11 and 27.
 `tests/host/ecc_test.sh` checks known answers from OpenSSL and, under
 valgrind, that no branch or address depends on a secret.
@@ -604,8 +605,8 @@ Under it:
   to known answers (RFC 6979's own for P-256 and P-384) and to valgrind.
   Ed25519 (`libkeyring/ed25519alg.c`) multiplies the base point by the
   secret scalar and by a signature's nonce four bits at a time, always
-  adding one of sixteen multiples chosen by a mask (it was
-  double-and-add, an addition for each set bit), and makes S = (r + ha)
+  adding or taking away one of eight odd multiples chosen by a mask (it
+  was double-and-add, an addition for each set bit), and makes S = (r + ha)
   mod L in fixed limbs (it was `libmp`'s multiplication and division);
   `tests/host/ed25519_test.sh` holds the signatures to the same bytes,
   the scalar arithmetic to `libmp`'s, and both to valgrind.

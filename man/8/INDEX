@@ -13,6 +13,8 @@ wfind create
 createsignerkey createsignerkey
 cs cs
 csquery cs
+dist dist
+distboot dist
 dns dns
 dnsquery dns
 format format

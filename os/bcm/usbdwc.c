@@ -253,6 +253,7 @@ static ulong nbulkidle;		/* armed bulk INs ended because nothing came */
  * 250us, 500us, 1, 2, 5 ms, and beyond.
  */
 static uvlong chanwaket[16];
+static uint chanmask[16];	/* what chanwait is waiting for: the handler clears hcintmsk */
 static ulong wakehist[8];
 static uvlong wakemax;
 
@@ -537,7 +538,7 @@ chandone(void *a)
 	 */
 	if(hc->hcint == (Chhltd|Ack) && (hc->hcsplt & Spltena))
 		return 0;
-	return (hc->hcint & hc->hcintmsk) != 0;
+	return (hc->hcint & chanmask[hc - dwc.regs->hchan]) != 0;
 }
 
 
@@ -573,6 +574,7 @@ restart:
 		 */
 		ilock(&ctlr->masklock);
 		r->haintmsk |= 1<<n;
+		chanmask[n] = mask;
 		hc->hcintmsk = mask;
 		iunlock(&ctlr->masklock);
 		/*
@@ -2053,6 +2055,21 @@ fiqintr(Ureg*, void *a)
 				if(chanintr(ctlr, i) == 0){
 					ilock(&ctlr->masklock);	/* see chanwait */
 					r->haintmsk &= ~(1<<i);
+					/*
+					 * And at the channel itself.  The
+					 * line must fall here, not when the
+					 * waiter runs: if it is this core's
+					 * to run, it never does.  QEMU's
+					 * controller does not look at the
+					 * line again when haintmsk is
+					 * written, so with that alone the
+					 * interrupt was taken for ever
+					 * (haint 1, haintmsk 2, gintsts
+					 * still Hcintr) and nothing else on
+					 * the machine ran: one boot in six.
+					 * chandone has the mask in chanmask.
+					 */
+					r->hchan[i].hcintmsk = 0;
 					iunlock(&ctlr->masklock);
 					wakechan |= 1<<i;
 				}

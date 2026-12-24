@@ -1066,6 +1066,8 @@ getspec(f: string): (string, string)
 		if(f[i] == ';')
 			break;
 	}
+	if(i >= len f)
+		return (f, nil);
 	return (f[:i], f[i+1:]);
 }
 
@@ -1083,6 +1085,8 @@ gettag(f: string): string
 {
 	tag = "";
 	k := 0;
+	if(f == nil)
+		return nil;
 	if(f[0] == '/')
 		tagstarts = 0;
 	else {

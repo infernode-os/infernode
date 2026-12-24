@@ -36,6 +36,7 @@ TARG=\
 	visnet_run.dis\
 	charongate.dis\
 	charonsignin.dis\
+	slowfactotum.dis\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
@@ -77,6 +78,7 @@ TARG=\
 	cowfs_control_test.dis\
 	cut_test.dis\
 	daytime_test.dis\
+	dbm_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
@@ -172,6 +174,10 @@ TARG=\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
 	prog_owner_test.dis\
+	prog_user_test.dis\
+	user_race_test.dis\
+	listen_caller.dis\
+	owner_none.dis\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
@@ -419,6 +425,7 @@ TARG=\
 	jpeg_test.dis\
 	codec_test.dis\
 	codec_race.dis\
+	speech_race.dis\
 	vidcodec_test.dis\
 	vidjpeg_test.dis\
 	tls_crypto_test.dis\
@@ -759,6 +766,8 @@ SYSMODULES=\
 	rfc822.m\
 	man.m\
 	vac.m\
+	dbm.m\
+	wmsrv.m\
 
 DISBIN=$ROOT/dis/tests
 

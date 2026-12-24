@@ -36,14 +36,25 @@ Saltlen: con 32;
 # the last, so a file cut short was whatever came before the cut.  The
 # word goes into the key's derivation too: taken out of the header, the
 # key is another.
+#
+# A file whose derivation says "end alg" has the algorithm's name in the
+# key's derivation as well.  The header is in clear and names the
+# algorithm; ssl(3) takes "clear", which needs no key, so a file whose
+# header said so was decrypted under any key, end mark and all (the mark
+# is no secret).  Only an algorithm that authenticates is taken, to
+# encrypt or to decrypt, and a header changed to name another is another
+# key.  A file with "end" alone is one made before that: still read,
+# under the same two algorithms.
 Endmark: con "crypt end";
 Endlen: con 9 + 8;
 
 usage()
 {
 	sys->fprint(stderr, "usage: crypt [-?] [-d] [-k secret] [-f secretfile] [-a alg]\n");
-	sys->fprint(stderr, "available algorithms:\n");
-	showalgs(stderr);
+	sys->fprint(stderr, "algorithms:");
+	for (i := 0; i < len algs; i++)
+		sys->fprint(stderr, " %s", algs[i]);
+	sys->fprint(stderr, "\n");
 	fail("bad usage");
 }
 
@@ -54,6 +65,22 @@ badmodule(m: string)
 }
 
 headers: con 1;
+
+# what ssl(3) has that authenticates what it carries
+algs := array[] of {"aes_256_gcm", "hmac_sha384"};
+
+checkalg(alg: string)
+{
+	for (i := 0; i < len algs; i++)
+		if (algs[i] == alg)
+			return;
+	if (len alg > 32)	# a header's, in clear: anyone's
+		alg = alg[0:32] + "...";
+	what := "";
+	for (i = 0; i < len algs; i++)
+		what += " " + algs[i];
+	error(sys->sprint("%q is not an algorithm that authenticates what it carries: those are%s", alg, what));
+}
 verbose := 0;
 
 init(nil: ref Draw->Context, argv: list of string)
@@ -82,6 +109,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	secret: array of byte;
 	fromfile := 0;
 	ended := 1;
+	bound := 1;
 	alg := DEFAULTALG;
 
 	arg->init(argv);
@@ -104,7 +132,8 @@ init(nil: ref Draw->Context, argv: list of string)
 			if ((alg = arg->arg()) == nil)
 				usage();
 		'?' =>
-			showalgs(sys->fildes(1));
+			for (i := 0; i < len algs; i++)
+				sys->print("%s\n", algs[i]);
 			return;
 		'v' =>
 			verbose = 1;
@@ -115,6 +144,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	argv = arg->argv();
 	if (argv != nil)
 		usage();
+	if (!decrypt)
+		checkalg(alg);
 	if(secret == nil)
 		secret = array of byte readpassword();
 	if(len secret == 0)
@@ -131,13 +162,16 @@ init(nil: ref Draw->Context, argv: list of string)
 			if (msg == nil || len alg < len ALGSTR || alg[0:len ALGSTR] != ALGSTR)
 				error("couldn't get decrypt algorithm");
 			alg = alg[len ALGSTR:];
+			checkalg(alg);
 			msg = msgio->getmsg(sys->fildes(0));
 			kdf := string msg;
 			if (msg == nil || len kdf < len KDFSTR || kdf[0:len KDFSTR] != KDFSTR)
 				error("no key derivation in the header: not made by this crypt");
 			(n, f) := sys->tokenize(kdf[len KDFSTR:], " ");
-			ended = 0;
-			if (n == 3 && hd tl tl f == "end")
+			ended = bound = 0;
+			if (n == 4 && hd tl tl f == "end" && hd tl tl tl f == "alg")
+				ended = bound = 1;
+			else if (n == 3 && hd tl tl f == "end")
 				ended = 1;
 			else if (n != 2)
 				error("bad key derivation in the header");
@@ -150,7 +184,7 @@ init(nil: ref Draw->Context, argv: list of string)
 			e := msgio->sendmsg(sys->fildes(1),  msg, len msg);
 			if (e == -1)
 				error("couldn't write algorithm string");
-			msg = array of byte sys->sprint("%s%d %s end", KDFSTR, iter, hex(salt));
+			msg = array of byte sys->sprint("%s%d %s end alg", KDFSTR, iter, hex(salt));
 			if (msgio->sendmsg(sys->fildes(1), msg, len msg) == -1)
 				error("couldn't write the key's derivation");
 		}
@@ -159,9 +193,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		if (fromfile)
 			while (len secret > 1 && secret[len secret-1] == byte '\n')
 				secret = secret[0:len secret-1];
-		nsalt := array[len salt + 3] of byte;
+		more := array of byte "end";
+		if (bound)
+			more = array of byte ("end alg " + alg);
+		nsalt := array[len salt + len more] of byte;
 		nsalt[0:] = salt;
-		nsalt[len salt:] = array of byte "end";
+		nsalt[len salt:] = more;
 		salt = nsalt;
 	}
 	sk := pbkdf2(secret, salt, iter);
@@ -316,37 +353,6 @@ cryptpipe(decrypt: int, alg: string, sk: array of byte): (string, array of ref S
 		fds[0] = pfd[0];
 	}
 	return (nil, fds, c.cfd, c.dir);
-}
-
-algnames := array[] of {("crypt", "encalgs"), ("hash", "hashalgs")};
-
-# find available algorithms and return as tuple of two lists:
-# (err, hashalgs, cryptalgs)
-algs(): (string, array of list of string)
-{
-	(err, nil, nil, dir) := cryptpipe(0, nil, array[100] of byte);
-	if (err != nil)
-		return (err, nil);
-	alglists := array[len algnames] of list of string;
-	for (i := 0; i < len algnames; i++) {
-		(nil, f) := algnames[i];
-		(nil, alglists[i]) = sys->tokenize(string readfile(dir + "/"  + f), " ");
-	}
-	return (nil, alglists);
-}
-
-showalgs(fd: ref Sys->FD)
-{
-	(err, alglists) := algs();
-	if (err != nil)
-		error("cannot get algorithms: " + err);
-	for (j := 0; j < len alglists; j++) {
-		(name, nil) := algnames[j];
-		sys->fprint(fd, "%s:", name);
-		for (l := alglists[j]; l != nil; l = tl l)
-			sys->fprint(fd, " %s", hd l);
-		sys->fprint(fd, "\n");
-	}
 }
 
 #

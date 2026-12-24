@@ -361,7 +361,7 @@ parsemacro[T](state: ref ParseState[T], t: string)
 				i = tval(state.metrics, hd params, 'n');
 			state.mstack = state.margin :: state.mstack;
 			state.istack = state.prevailindent :: state.istack;
-			state.margin += i;
+			state.margin = int clip(real (state.margin + i), real Maxsize * real state.metrics.dpi);
 			state.indent = 2 * state.metrics.indent;
 			state.prevailindent = state.indent;
 		"SH" =>
@@ -737,25 +737,37 @@ tval(m: Metrics, v: string, defunits: int): int
 		val = real v;
 		units = defunits;
 	}
-	r := 0;
+	r: real;
 	case units {
 	'i' =>
-		r = int (real m.dpi * val);
+		r = real m.dpi * val;
 	'c' =>
-		r =  int ((real m.dpi * val)/2.54);
+		r = (real m.dpi * val)/2.54;
 	'P' =>
-		r =  int ((real m.dpi * val)/ 6.0);
+		r = (real m.dpi * val)/6.0;
 	'm' =>
-		r =  int (real m.em * val);
+		r = real m.em * val;
 	'n' =>
-		r =  int (real m.en * val);
+		r = real m.en * val;
 	'p' =>
-		r =  int ((real m.dpi * val)/72.0);
+		r = (real m.dpi * val)/72.0;
 	'u' =>
-		r =  int val;
+		r = val;
 	'v' =>
-		r =  int (real m.V * val);
+		r = real m.V * val;
 	}
+	return int clip(r, real Maxsize * real m.dpi);
+}
+
+# no page is larger: a size past it is a mistake, and would be made of blanks
+Maxsize: con 100;	# inches
+
+clip(r, max: real): real
+{
+	if (r > max)
+		return max;
+	if (r < -max)
+		return -max;
 	return r;
 }
 

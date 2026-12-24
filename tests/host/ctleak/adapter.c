@@ -46,36 +46,42 @@ static int sign_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (v
 static void kg_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) { (void)op; scalar(w, in); memset(sec, 1, 48); }
 static int kg_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; feed(w, 48); return p384_keygen(out, (ECpoint384 *)(out + 48)); }
 
-/* ML-KEM-1024 */
-static int kemkg_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; feed(w, 64); return mlkem1024_keygen(out, out + MLKEM1024_PKLEN); }
-/* inputs seed:64,M:32   work: pk | m */
-static void enc_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) {
-    static uchar sk[MLKEM1024_SKLEN]; (void)op;
-    feed(in, 64); mlkem1024_keygen(w, sk); memmove(w + MLKEM1024_PKLEN, in + 64, 32); memset(sec + MLKEM1024_PKLEN, 1, 32);
-}
-static int enc_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; feed(w + MLKEM1024_PKLEN, 32); return mlkem1024_encaps(out, out + MLKEM1024_CTLEN, w); }
-/* inputs Case:good|changed|garbage,Seed:64,m:32   work: sk | ct.  In sk the encapsulation key and its hash are public. */
-static void dec_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) {
-    static uchar pk[MLKEM1024_PKLEN], ss[32]; uchar *ct = w + MLKEM1024_SKLEN; int i; (void)op;
-    feed(in + 1, 64); mlkem1024_keygen(pk, w);
-    feed(in + 65, 32); mlkem1024_encaps(ct, ss, pk);
-    if (in[0] == 1) ct[MLKEM1024_CTLEN - 1] ^= 1;
-    if (in[0] == 2) for (i = 0; i < MLKEM1024_CTLEN; i++) ct[i] = in[65 + i % 32] + i;
-    memset(sec, 1, 4 * 384); memset(sec + MLKEM1024_SKLEN - 32, 1, 32);
-}
-static int dec_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; return mlkem1024_decaps(out, w + MLKEM1024_SKLEN, w); }
+/* ML-KEM-768 and -1024 (N the name's number, K the rank) */
+#define KEM(N, K) \
+static int kemkg##N##_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; feed(w, 64); return mlkem##N##_keygen(out, out + MLKEM##N##_PKLEN); } \
+/* inputs seed:64,M:32   work: pk | m */ \
+static void enc##N##_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) { \
+    static uchar sk[MLKEM##N##_SKLEN]; (void)op; \
+    feed(in, 64); mlkem##N##_keygen(w, sk); memmove(w + MLKEM##N##_PKLEN, in + 64, 32); memset(sec + MLKEM##N##_PKLEN, 1, 32); \
+} \
+static int enc##N##_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; feed(w + MLKEM##N##_PKLEN, 32); return mlkem##N##_encaps(out, out + MLKEM##N##_CTLEN, w); } \
+/* inputs Case:good|changed|garbage,Seed:64,m:32   work: sk | ct.  In sk the encapsulation key and its hash are public. */ \
+static void dec##N##_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) { \
+    static uchar pk[MLKEM##N##_PKLEN], ss[32]; uchar *ct = w + MLKEM##N##_SKLEN; int i; (void)op; \
+    feed(in + 1, 64); mlkem##N##_keygen(pk, w); \
+    feed(in + 65, 32); mlkem##N##_encaps(ct, ss, pk); \
+    if (in[0] == 1) ct[MLKEM##N##_CTLEN - 1] ^= 1; \
+    if (in[0] == 2) for (i = 0; i < MLKEM##N##_CTLEN; i++) ct[i] = in[65 + i % 32] + i; \
+    memset(sec, 1, K * 384); memset(sec + MLKEM##N##_SKLEN - 32, 1, 32); \
+} \
+static int dec##N##_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; return mlkem##N##_decaps(out, w + MLKEM##N##_SKLEN, w); }
+KEM(768, 3)
+KEM(1024, 4)
 
-/* ML-DSA-87 */
-static int dsakg_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; return mldsa_keygen_internal(87, out, out + MLDSA87_PKLEN, w); }
-/* inputs Xi:32,msg:64,Rnd:32   work: sk | msg | rnd.  In sk rho (32) and tr (64, after K) are public. */
-static void dsasign_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) {
-    static uchar pk[MLDSA87_PKLEN]; (void)op;
-    mldsa_keygen_internal(87, pk, w, in); memmove(w + MLDSA87_SKLEN, in + 32, 96);
-    memset(sec + 32, 1, 32); memset(sec + 128, 1, MLDSA87_SKLEN - 128); memset(sec + MLDSA87_SKLEN + 64, 1, 32);
+/* ML-DSA-65 and -87 */
+#define DSA(N) \
+static int dsakg##N##_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { (void)op; return mldsa_keygen_internal(N, out, out + MLDSA##N##_PKLEN, w); } \
+/* inputs Xi:32,msg:64,Rnd:32   work: sk | msg | rnd.  In sk rho (32) and tr (64, after K) are public. */ \
+static void dsasign##N##_prep(const struct ct_op *op, uint8_t *w, uint8_t *sec, const uint8_t *in) { \
+    static uchar pk[MLDSA##N##_PKLEN]; (void)op; \
+    mldsa_keygen_internal(N, pk, w, in); memmove(w + MLDSA##N##_SKLEN, in + 32, 96); \
+    memset(sec + 32, 1, 32); memset(sec + 128, 1, MLDSA##N##_SKLEN - 128); memset(sec + MLDSA##N##_SKLEN + 64, 1, 32); \
+} \
+static int dsasign##N##_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) { \
+    (void)op; return mldsa_sign_internal(N, out, w + MLDSA##N##_SKLEN, 64, nil, w + MLDSA##N##_SKLEN + 64, w); \
 }
-static int dsasign_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) {
-    (void)op; return mldsa_sign_internal(87, out, w + MLDSA87_SKLEN, 64, nil, w + MLDSA87_SKLEN + 64, w);
-}
+DSA(65)
+DSA(87)
 
 /* AES-256-GCM.  inputs Key:32,iv:12,aad:16,Dat:80 */
 static int gcm_run(const struct ct_op *op, uint8_t *out, const uint8_t *w) {
@@ -111,11 +117,16 @@ static const struct ct_op ops[] = {
     {"p384", "ecdh", "Priv:48,peer:48", 48, 0, 144, ecdh_prep, ecdh_run, 0, 0},
     {"p384", "ecdsa_sign", "Priv:48,hash:48,Rnd:64", 96, 0, 160, sign_prep, sign_run, 0, 0},
     {"p384", "keygen", "Rnd:48", 144, 0, 48, kg_prep, kg_run, 0, 0},
-    {"mlkem1024", "keygen", "Rnd:64", MLKEM1024_PKLEN + MLKEM1024_SKLEN, 0, 0, 0, kemkg_run, 0, 0},
-    {"mlkem1024", "encaps", "seed:64,M:32", MLKEM1024_CTLEN + 32, 0, MLKEM1024_PKLEN + 32, enc_prep, enc_run, 0, 0},
-    {"mlkem1024", "decaps", "Case:good|changed|garbage,Seed:64,m:32", 32, 0, MLKEM1024_SKLEN + MLKEM1024_CTLEN, dec_prep, dec_run, 0, 0},
-    {"mldsa87", "keygen", "Xi:32", MLDSA87_PKLEN + MLDSA87_SKLEN, 0, 0, 0, dsakg_run, 0, 0},
-    {"mldsa87", "sign", "Xi:32,msg:64,Rnd:32", MLDSA87_SIGLEN, CT_VARIES, MLDSA87_SKLEN + 96, dsasign_prep, dsasign_run, 0, 0},
+    {"mlkem768", "keygen", "Rnd:64", MLKEM768_PKLEN + MLKEM768_SKLEN, 0, 0, 0, kemkg768_run, 0, 0},
+    {"mlkem768", "encaps", "seed:64,M:32", MLKEM768_CTLEN + 32, 0, MLKEM768_PKLEN + 32, enc768_prep, enc768_run, 0, 0},
+    {"mlkem768", "decaps", "Case:good|changed|garbage,Seed:64,m:32", 32, 0, MLKEM768_SKLEN + MLKEM768_CTLEN, dec768_prep, dec768_run, 0, 0},
+    {"mlkem1024", "keygen", "Rnd:64", MLKEM1024_PKLEN + MLKEM1024_SKLEN, 0, 0, 0, kemkg1024_run, 0, 0},
+    {"mlkem1024", "encaps", "seed:64,M:32", MLKEM1024_CTLEN + 32, 0, MLKEM1024_PKLEN + 32, enc1024_prep, enc1024_run, 0, 0},
+    {"mlkem1024", "decaps", "Case:good|changed|garbage,Seed:64,m:32", 32, 0, MLKEM1024_SKLEN + MLKEM1024_CTLEN, dec1024_prep, dec1024_run, 0, 0},
+    {"mldsa65", "keygen", "Xi:32", MLDSA65_PKLEN + MLDSA65_SKLEN, 0, 0, 0, dsakg65_run, 0, 0},
+    {"mldsa65", "sign", "Xi:32,msg:64,Rnd:32", MLDSA65_SIGLEN, CT_VARIES, MLDSA65_SKLEN + 96, dsasign65_prep, dsasign65_run, 0, 0},
+    {"mldsa87", "keygen", "Xi:32", MLDSA87_PKLEN + MLDSA87_SKLEN, 0, 0, 0, dsakg87_run, 0, 0},
+    {"mldsa87", "sign", "Xi:32,msg:64,Rnd:32", MLDSA87_SIGLEN, CT_VARIES, MLDSA87_SKLEN + 96, dsasign87_prep, dsasign87_run, 0, 0},
     {"aes256gcm", "encrypt", "Key:32,iv:12,aad:16,Dat:80", 96, 0, 0, 0, gcm_run, 0, 0},
     {"aes256gcm", "decrypt", "Case:good|badtag,Key:32,iv:12,aad:16,Dat:80", 81, 0, 156, gcmd_prep, gcmd_run, 0, 0},
     {"sha384", "hmac", "Key:48,msg:100", 48, 0, 0, 0, hmac_run, 0, 0},
@@ -125,11 +136,16 @@ static const struct ct_op opsfixed[] = {
     {"p384", "ecdh", "Priv:48,peer:48", 48, 0, 144, ecdh_prep, ecdh_run, 0, 0},
     {"p384", "ecdsa_sign", "Priv:48,hash:48,Rnd:64", 96, 0, 160, sign_prep, sign_run, 0, 0},
     {"p384", "keygen", "Rnd:48", 144, 0, 48, kg_prep, kg_run, 0, 0},
-    {"mlkem1024", "keygen", "Rnd:64", MLKEM1024_PKLEN + MLKEM1024_SKLEN, 0, 0, 0, kemkg_run, 0, 0},
-    {"mlkem1024", "encaps", "seed=64,M:32", MLKEM1024_CTLEN + 32, 0, MLKEM1024_PKLEN + 32, enc_prep, enc_run, 0, 0},
-    {"mlkem1024", "decaps", "Case:good|changed|garbage,seed=64,M:32", 32, 0, MLKEM1024_SKLEN + MLKEM1024_CTLEN, dec_prep, dec_run, 0, 0},
-    {"mldsa87", "keygen", "Xi:32", MLDSA87_PKLEN + MLDSA87_SKLEN, 0, 0, 0, dsakg_run, 0, 0},
-    {"mldsa87", "sign", "Xi:32,msg:64,Rnd:32", MLDSA87_SIGLEN, CT_VARIES, MLDSA87_SKLEN + 96, dsasign_prep, dsasign_run, 0, 0},
+    {"mlkem768", "keygen", "Rnd:64", MLKEM768_PKLEN + MLKEM768_SKLEN, 0, 0, 0, kemkg768_run, 0, 0},
+    {"mlkem768", "encaps", "seed=64,M:32", MLKEM768_CTLEN + 32, 0, MLKEM768_PKLEN + 32, enc768_prep, enc768_run, 0, 0},
+    {"mlkem768", "decaps", "Case:good|changed|garbage,seed=64,M:32", 32, 0, MLKEM768_SKLEN + MLKEM768_CTLEN, dec768_prep, dec768_run, 0, 0},
+    {"mlkem1024", "keygen", "Rnd:64", MLKEM1024_PKLEN + MLKEM1024_SKLEN, 0, 0, 0, kemkg1024_run, 0, 0},
+    {"mlkem1024", "encaps", "seed=64,M:32", MLKEM1024_CTLEN + 32, 0, MLKEM1024_PKLEN + 32, enc1024_prep, enc1024_run, 0, 0},
+    {"mlkem1024", "decaps", "Case:good|changed|garbage,seed=64,M:32", 32, 0, MLKEM1024_SKLEN + MLKEM1024_CTLEN, dec1024_prep, dec1024_run, 0, 0},
+    {"mldsa65", "keygen", "Xi:32", MLDSA65_PKLEN + MLDSA65_SKLEN, 0, 0, 0, dsakg65_run, 0, 0},
+    {"mldsa65", "sign", "Xi:32,msg:64,Rnd:32", MLDSA65_SIGLEN, CT_VARIES, MLDSA65_SKLEN + 96, dsasign65_prep, dsasign65_run, 0, 0},
+    {"mldsa87", "keygen", "Xi:32", MLDSA87_PKLEN + MLDSA87_SKLEN, 0, 0, 0, dsakg87_run, 0, 0},
+    {"mldsa87", "sign", "Xi:32,msg:64,Rnd:32", MLDSA87_SIGLEN, CT_VARIES, MLDSA87_SKLEN + 96, dsasign87_prep, dsasign87_run, 0, 0},
     {"aes256gcm", "encrypt", "Key:32,iv:12,aad:16,Dat:80", 96, 0, 0, 0, gcm_run, 0, 0},
     {"aes256gcm", "decrypt", "Case:good|badtag,Key:32,iv:12,aad:16,Dat:80", 81, 0, 156, gcmd_prep, gcmd_run, 0, 0},
     {"sha384", "hmac", "Key:48,msg:100", 48, 0, 0, 0, hmac_run, 0, 0},

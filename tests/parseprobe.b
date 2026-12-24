@@ -141,8 +141,10 @@ dojson(in: array of byte)
 		w.close();
 		w = nil;
 		b := <-c;
-		if(r < 0)
-			p("cannot write");
+		if(r < 0){
+			if(!inf(v))
+				p("cannot write");
+		}
 		else
 			again(v, string b, "write");
 	}

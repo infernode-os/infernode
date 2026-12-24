@@ -140,6 +140,11 @@ Js: module
 		# the rest in place of parsing and compiling them again.  nil:
 		# each realm compiles its own.
 		shared:	ref Shared;
+		# called unlocked, before a script's request (fetch, an
+		# XMLHttpRequest, sendBeacon) that is not a GET or HEAD is
+		# sent: nil, or why the host refuses it (a session whose posts
+		# wait for approval).  nil function: all are sent.
+		maysend:	ref fn(id: int, method, url: string): string;
 	};
 
 	Shared: adt {

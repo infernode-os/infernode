@@ -209,6 +209,10 @@ testWritten(t: ref T)
 	same(t, "http://[::1]:80/x");
 	same(t, "file://[::1]/x");
 	same(t, "mailto:a@b");
+	same(t, ":javascript:x");
+	same(t, ":a:1/x");
+	same(t, "//h/x:");
+	same(t, "x#a:");
 	u := url->makeurl("http:////evil/x");
 	t.assertseq(u.host, "", "http:////evil/x has no host");
 }

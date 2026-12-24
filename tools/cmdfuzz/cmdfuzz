@@ -26,6 +26,8 @@
 #		tests/parseprobe.b
 #	images.py	the image decoders, through tests/imgprobe.b
 #	fonts.py	Brotli and the font readers, through tests/fontprobe.b
+#	formats.py	tsort, uuencode, man2html, man2txt and the dbm(2) commands
+#	dicts.py	dict(7), on dictionaries made here
 #	docs.py		Markdown, Mermaid, manual pages and PDF, through
 #		tests/docprobe.b
 #
@@ -106,6 +108,8 @@ import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
 import shmods  # noqa: E402,F401
 import logs  # noqa: E402,F401
+import formats  # noqa: E402,F401
+import dicts  # noqa: E402,F401
 
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints
@@ -162,6 +166,16 @@ def gather(d):
 	return fs
 
 
+def openup(d):
+	"""give back what a case took from its directories' and files' modes
+	(an archive can say mode 0), to read them and, next time, to clear them"""
+	for top, dirs, names in os.walk(d):
+		for n in dirs + names:
+			p = os.path.join(top, n)
+			if not os.path.islink(p):
+				os.chmod(p, os.stat(p).st_mode | (0o700 if n in dirs else 0o600))
+
+
 def run(emu, mode, cases, wd, timeout):
 	"""key -> Result, or None for one that was not finished"""
 	shutil.rmtree(wd, ignore_errors=True)
@@ -188,6 +202,8 @@ def run(emu, mode, cases, wd, timeout):
 		os.killpg(p.pid, signal.SIGKILL)
 	except OSError:
 		pass
+
+	openup(wd)
 
 	def rd(n):
 		try:

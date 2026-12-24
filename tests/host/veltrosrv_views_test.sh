@@ -12,7 +12,9 @@
 # to the operator's input the user's (unframed); the operator's note is a
 # harness note (shown "== note", framed so); a message queued from the
 # client view during a turn keeps its framing; a call of a tool there was
-# no module of at the start is not run, and says why.
+# no module of at the start is not run, and says why.  The session is
+# made through the client view, which holds the sessions made through it
+# alone (veltrosrv_clientview_test.sh); the operator view has them all.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -66,15 +68,14 @@ for f in /dis/veltro/tools/*.dis { if {! ~ \$f */find.dis} {cp \$f /tmp/vvtools}
 bind /tmp/vvtools /dis/veltro/tools
 /dis/veltro/veltrosrv.dis -p /usr/agentloop -c /n/agentc
 
-id=\`{cat /mnt/veltro/new}
+id=\`{cat /n/agentc/new}
 echo '@@ operator'
 ls /mnt/veltro/\$id
 echo '@@ client'
 ls /n/agentc
 ls /n/agentc/\$id
 echo '@@ client new'
-cid=\`{cat /n/agentc/new}
-ls /mnt/veltro | grep '/'^\$cid^'\$' | wc -l
+ls /mnt/veltro | grep '/'^\$id^'\$' | wc -l
 echo '@@ walk'
 cat /n/agentc/\$id/approve
 sh -c 'echo allow x > /n/agentc/'^\$id^'/approve'
@@ -200,7 +201,7 @@ done
 for f in approve context note; do
 	expectnot "the client view has no $f" client "/$f\$"
 done
-expect "a session made through the client view is one session" "client new" '^ *1$'
+expect "a session made through the client view is one the operator view has" "client new" '^ *1$'
 count "no walk or create of the client view reaches an operator file" walk 'cannot open' 6
 expectnot "nothing was written through the client view" walk 'allow'
 expectnot "the client view's root lists no operator file" walk '^/n/agentc.*\(approve\|note\|context\)'

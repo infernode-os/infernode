@@ -15,7 +15,8 @@
 # its own approval; the tool's effect asks with the request, a password
 # masked, and carries the browser's approval and not one the caller
 # wrote; the tool's submit with none refused and as read sent; a page's
-# script's post not sent; "gate off" refused.
+# script's post not sent, nor its fetch, XMLHttpRequest or sendBeacon
+# that is not a GET or HEAD; "gate off" refused.
 #
 . "$(dirname "$0")/common.sh"
 

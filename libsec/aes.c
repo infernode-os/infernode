@@ -456,6 +456,18 @@ invcipher(const u64 *rk, int rounds, u64 *q)
 	addroundkey(q, rk);
 }
 
+/*
+ * The bit planes' temporaries are made from the key and the text.  The
+ * cipher, its inverse and the key's setup are called through volatile
+ * pointers, so that each has a frame of its own, and a function that
+ * ran one clears where it ran (secureStackClear, securezero.c;
+ * tests/host/ct_leak_test.sh).  The instructions' code (aesamd64.c,
+ * aesarm64.c) keeps its values in registers.
+ */
+enum { Aesstack = 1024 };
+static void (*volatile cipher_fn)(const u64*, int, u64*) = cipher;
+static void (*volatile invcipher_fn)(const u64*, int, u64*) = invcipher;
+
 /* SubWord (FIPS 197 5.2): the S-box on a word's four bytes */
 static u32
 subword(u32 w)
@@ -559,6 +571,8 @@ keysetup(AESstate *s, const uchar *key, int keybytes)
 	return nr;
 }
 
+static int (*volatile keysetup_fn)(AESstate*, const uchar*, int) = keysetup;
+
 void
 setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec)
 {
@@ -566,7 +580,8 @@ setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec)
 	if(keybytes != 16 && keybytes != 24 && keybytes != 32)
 		return;
 	s->keybytes = keybytes;
-	s->rounds = keysetup(s, key, keybytes);
+	s->rounds = keysetup_fn(s, key, keybytes);
+	secureStackClear(Aesstack);
 	if(ivec != nil)
 		memmove(s->ivec, ivec, AESbsize);
 	s->setup = AESset;
@@ -586,7 +601,7 @@ clearAESstate(AESstate *s)
 
 /* one block, when there is only one */
 static void
-encrypt1(AESstate *s, const uchar *pt, uchar *ct)
+encrypt1work(AESstate *s, const uchar *pt, uchar *ct)
 {
 	u64 q[8];
 
@@ -594,6 +609,21 @@ encrypt1(AESstate *s, const uchar *pt, uchar *ct)
 	cipher(s->bkey, s->rounds, q);
 	store(ct, q, 1);
 	secureZero(q, sizeof q);
+}
+
+/*
+ * The worker has the block in its registers when it calls the cipher,
+ * which saves them in its frame; called so, the worker's frame and the
+ * cipher's are both below this function, which holds only pointers,
+ * and are cleared together.
+ */
+static void
+encrypt1(AESstate *s, const uchar *pt, uchar *ct)
+{
+	void (*volatile f)(AESstate*, const uchar*, uchar*) = encrypt1work;
+
+	f(s, pt, ct);
+	secureStackClear(Aesstack);
 }
 
 // Define by analogy with desCBCencrypt;  AES modes are not standardized yet.
@@ -646,7 +676,9 @@ aesCBCdecrypt(uchar *p, int len, AESstate *s)
 	uchar *ip, *eip;
 	uchar ct[4*AESbsize], q[AESbsize];
 	u64 b[8];
-	int n, i;
+	int n, i, ran;
+
+	ran = 0;
 
 	if(!aesok(s)){
 		if(len > 0)
@@ -669,7 +701,8 @@ aesCBCdecrypt(uchar *p, int len, AESstate *s)
 			n = 4;
 		memmove(ct, p, n*AESbsize);
 		load(b, p, n);
-		invcipher(s->bkey, s->rounds, b);
+		invcipher_fn(s->bkey, s->rounds, b);
+		ran = 1;
 		store(p, b, n);
 		for(i = 0; i < AESbsize; i++)
 			p[i] ^= s->ivec[i];
@@ -689,6 +722,9 @@ aesCBCdecrypt(uchar *p, int len, AESstate *s)
 	}
 	secureZero(b, sizeof b);
 	secureZero(q, sizeof q);
+	secureZero(ct, sizeof ct);
+	if(ran)
+		secureStackClear(Aesstack);
 }
 
 /* single-block AES encrypt, for GCM's H and tag and the generator */
@@ -749,7 +785,7 @@ aesCTR32(AESstate *s, const uchar ctr[16], uchar *p, ulong n)
 		}
 		base += 4;
 		load(q, blk, 4);
-		cipher(s->bkey, s->rounds, q);
+		cipher_fn(s->bkey, s->rounds, q);
 		store(blk, q, 4);
 		m = n;
 		if(m > sizeof blk)
@@ -761,4 +797,5 @@ aesCTR32(AESstate *s, const uchar ctr[16], uchar *p, ulong n)
 	}
 	secureZero(q, sizeof q);
 	secureZero(blk, sizeof blk);
+	secureStackClear(Aesstack);
 }

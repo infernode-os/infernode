@@ -995,13 +995,13 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test codec_race_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
-              listen_announce_test listen_plain_test listen_exhausted_test listen_rate_fairness_test net_import_test mail9p_test
+              listen_announce_test listen_plain_test listen_caller_test owner_none_test listen_exhausted_test listen_rate_fairness_test net_import_test mail9p_test
               modifier_mouse_emulation_test mount_clone_walk_test
-              nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
+              nsaudit_metadata_test nosystemkeyboard_test android_extract_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
               security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test stale_dis_test
@@ -1010,7 +1010,7 @@ jobs:
               tools9p_basics_test tools9p_write_exec_view_test
               write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test
               git_tool_test git_remote_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
-              agent_tree_test agent_stop_test agent_report_test agent_lend_test agent_stress_test
+              agent_tree_test agent_stop_test agent_report_test agent_lend_test agent_stress_test veltrosrv_clientview_test
               lucibridge_treegate_test exec_command_test
               spawn_life_test spawn_provenance_test tools9p_call_test tools9p_found_test overlay_race_test nsaudit_truth_test default_budget_test
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
@@ -1399,7 +1399,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -2438,7 +2438,7 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test lucictx_event_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test adict_test lucictx_event_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=

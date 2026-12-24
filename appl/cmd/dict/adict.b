@@ -415,7 +415,8 @@ handle(w: ref Win, wintype: int)
 			if(wintype == Entrywin)
 				spawn procpexec(lprog :: "-d" :: dict :: string e.b[:e.nb] :: nil);
 			if(wintype == Matchwin){
-				tmp := str->toint(string e.b[:e.nb], 10).t0;
+				# the matches are numbered from 1
+				tmp := str->toint(string e.b[:e.nb], 10).t0 - 1;
 				if((tmp >= 0) && (tmp < MAXMATCH) && (curaddr[tmp] != nil)){
 					curindex = tmp;
 					curone = curaddr[curindex];

@@ -1497,6 +1497,11 @@ atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 	if(b.kind == Layout->Kreplaced) {
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Timg)
 			return pg.doc.attr(b.node, "alt");
+		# a password is drawn a bullet a character; read, it says
+		# only that there is one, not how long (masked)
+		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Tinput && pg.doc.attr(b.node, "value") != "" &&
+		   (lower(pg.doc.attr(b.node, "type")) == "password" || issecret(pg.doc, b.node)))
+			return masked(b.text);
 		return b.text;
 	}
 	blocktext(pg, b, nil, a);
@@ -2018,7 +2023,7 @@ kindof(d: ref Doc, n: int): string
 field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
 	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
-		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil, issecret(d, n));
 	case f.kind {
 	"file" =>
 		for(; chosen != nil; chosen = tl chosen)
@@ -2171,7 +2176,7 @@ fieldstext(a: array of ref Field): string
 		if(name == "")
 			name = "-";
 		v := oneline(f.value);
-		if(f.kind == "password")
+		if(f.kind == "password" || f.secret)
 			v = masked(v);
 		kind := f.kind;
 		if(f.multiple)
@@ -2301,11 +2306,23 @@ accname(d: ref Doc, n: int, labels: list of (int, string)): string
 # holds anything, not what or how much.  The files are read by whatever
 # has the window's name space, an agent among them; the page is drawn
 # masked too (layout), and its own scripts still see the value.
+# A field signin filled (Doc.secret) is masked so whatever its type
+# becomes: a page's own show-password button makes it a text field,
+# and forms, its attrs, the page's text and the request then gave the
+# password to whoever clicked it.
 masked(v: string): string
 {
 	if(v == "")
 		return "";
 	return "********";
+}
+
+issecret(d: ref Doc, n: int): int
+{
+	for(l := d.secret; l != nil; l = tl l)
+		if(hd l == n)
+			return 1;
+	return 0;
 }
 
 Session.set(s: self ref Session, n: int, value: string): string
@@ -2556,19 +2573,55 @@ Session.signin(s: self ref Session, form: int, user: string): string
 	(u, p) := fac->getuserpasswd(spec);
 	if(p == nil)
 		return sys->sprint("not filled: no key %s in factotum: %r", spec);
-	if(uf != 0 && u != "") {
-		if((err = s.set(uf, u)) != nil)
-			return err;
-	}
-	if((err = s.set(pw, p)) != nil)
-		return err;
+	# The lock was let go to ask factotum, which may wait for a person
+	# (needkey).  The values went in by node number into whatever page
+	# the session then showed: a page that had replaced the one
+	# checked (a refresh, a script, another connection's command) got
+	# the password in its node of that number, and if that was a
+	# select the error named the value.  They go into the document
+	# that was checked, if it is still the page shown and the form
+	# still what it was, under one hold of the lock; no error here is
+	# made from a value.
 	lock(s);
-	if(s.filledpg != pg)
-		s.filled = nil;
-	s.filledpg = pg;
-	s.filled = pw :: s.filled;
-	s.filledhost = host;
+	{
+		if(s.pg != pg || pg.closed)
+			err = "not filled: the page was left while the key was fetched";
+		else {
+			(e2, host2, pw2, uf2) := signinform(s, pg, form);
+			if(e2 != nil || host2 != host || pw2 != pw || uf2 != uf)
+				err = "not filled: the form changed while the key was fetched";
+		}
+		if(err == nil) {
+			if(!issecret(d, pw))
+				d.secret = pw :: d.secret;	# before it holds the value
+			if(uf != 0 && u != "" && setfield(d, uf, u) != nil || setfield(d, pw, p) != nil)
+				err = "not filled: a field of the form could not be set";
+			else {
+				if(s.filledpg != pg)
+					s.filled = nil;
+				s.filledpg = pg;
+				s.filled = pw :: s.filled;
+				s.filledhost = host;
+			}
+			update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
 	unlock(s);
+	if(err != nil)
+		return err;
+	event(s, "update");
+	# the page's scripts hear of each, as when a person types
+	for(l := uf :: pw :: nil; l != nil; l = tl l) {
+		r := realmof(s);
+		if(hd l == 0 || r == nil || r.pg != pg)
+			continue;
+		reply := chan[1] of int;
+		ask(s, ref Event.Input(hd l, reply), reply);
+	}
 	return nil;
 }
 
@@ -2585,11 +2638,17 @@ signinform(s: ref Session, pg: ref Pg, form: int): (string, string, int, int)
 		return (err, nil, 0, 0);
 	if(r.method != "POST")
 		return ("not filled: a password goes only into a form sent by POST", nil, 0, 0);
-	if(lower(scheme(d.url)) != "https" || lower(scheme(r.url)) != "https")
+	# the page's own address (where it was fetched from, after
+	# redirects), not d.url, which <base href> sets: a page at one
+	# host saying <base href="https://bank/"> was taken for bank's,
+	# its form's action resolved there too, and given bank's password
+	if(lower(scheme(pg.url)) != "https" || lower(scheme(r.url)) != "https")
 		return ("not filled: a password goes only into an https page's form sent over https", nil, 0, 0);
-	host := urlhost(d.url);
+	host := urlhost(pg.url);
 	if(host == nil || urlhost(r.url) != host)
 		return ("not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host, nil, 0, 0);
+	if(urlport(r.url) != urlport(pg.url))
+		return ("not filled: the form is sent to port " + urlport(r.url) + ", not to the page's own, " + urlport(pg.url), nil, 0, 0);
 	pw := 0;
 	uf := 0;
 	for(i := 0; i < len order; i++) {
@@ -2625,7 +2684,8 @@ secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
 		n := hd l;
 		if(n >= len forms || forms[n] != form)
 			continue;
-		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost)
+		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost ||
+		   urlhost(pg.url) != s.filledhost || urlport(r.url) != urlport(pg.url))
 			return "form not sent: it holds the password of " + s.filledhost + ", which goes only to it, by POST over https";
 	}
 	return nil;
@@ -2672,6 +2732,51 @@ urlhost(u: string): string
 	return u;
 }
 
+# a URL's port, as written or its scheme's own; "" if it is not a number
+urlport(u: string): string
+{
+	sch := lower(scheme(u));
+	for(i := 0; i + 2 < len u; i++)
+		if(u[i] == ':') {
+			if(u[i+1] != '/' || u[i+2] != '/')
+				return "";
+			u = u[i+3:];
+			break;
+		}
+	for(i = 0; i < len u; i++)
+		if(u[i] == '/' || u[i] == '?' || u[i] == '#') {
+			u = u[0:i];
+			break;
+		}
+	for(i = len u - 1; i >= 0; i--)
+		if(u[i] == '@') {
+			u = u[i+1:];
+			break;
+		}
+	p := "";
+	for(i = len u - 1; i >= 0; i--) {
+		if(u[i] == ']')
+			break;
+		if(u[i] == ':') {
+			p = u[i+1:];
+			break;
+		}
+	}
+	if(p == "")
+		case sch {
+		"https" =>
+			return "443";
+		"http" =>
+			return "80";
+		* =>
+			return "";
+		}
+	for(i = 0; i < len p; i++)
+		if(p[i] < '0' || p[i] > '9')
+			return "";
+	return string int p;
+}
+
 # A form's submission, as HTML has it made (§4.10.21.3): where, how, and
 # the entries, in the document's order.  A GET's url carries them.
 Formreq: adt {
@@ -2713,11 +2818,14 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		f := field(d, form, n, chosen);
 		if(f.name == "")
 			continue;
+		sk := "";
+		if(f.secret)
+			sk = "password";	# shown masked, whatever its kind now is
 		case f.kind {
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		"file" =>
 			# multipart: the file, or a part saying none is chosen, as
 			# a browser's does; otherwise its name alone (HTML 4.10.21.4)
@@ -2729,7 +2837,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = (f.name, f.value, "") :: q;
+				q = (f.name, f.value, sk) :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
@@ -2739,7 +2847,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		"password" =>
 			q = (f.name, f.value, "password") :: q;
 		* =>
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		}
 	}
 	fl: list of (string, string, string);
@@ -3997,7 +4105,7 @@ domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
 		return ("#document\n", nil);
 	"attrs" =>
 		r := "";
-		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password";
+		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password" || issecret(d, n);
 		for(l := nd.attrs; l != nil; l = tl l) {
 			v := oneline((hd l).t1);
 			if(pw && (hd l).t0 == "value")
@@ -4670,7 +4778,7 @@ runjs(r: ref Realm): string
 	r.js = pjs;
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared);
+		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, jsshared, hmaysend);
 	return pjs->page(h);
 }
 
@@ -5123,7 +5231,19 @@ realmhelper(r: ref Realm)
 			if(rq.replace)
 				hist = Hnone;
 			e: string;
-			if(rq.method == "POST" && s.gate)
+			# It is this realm's page that asks, and its address
+			# the request is judged by.  It was the session's
+			# (navigate): a request still queued when the user
+			# took the session to a file: page was then a file:
+			# page's, and a network page's script opened a file.
+			if(r.pg != s.pg)
+				e = "the page has been left";
+			else if(!page->mayload(r.pg.url, rq.url)) {
+				sch := lower(scheme(rq.url));
+				if(sch == "")
+					sch = "file";
+				e = "a page from the network may not open a " + sch + ": address";
+			} else if(rq.method == "POST" && s.gate)
 				e = "a script's post is not sent: a gated session posts only a form the user approved";
 			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
@@ -5778,6 +5898,23 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		r.reqs <-= ref Req.Navigate(url, replace, method, ctype, body);
+}
+
+# A script's request that is not a GET or HEAD (fetch, XMLHttpRequest,
+# sendBeacon), in a session whose posts wait for approval: refused, as
+# its form.submit() is (realmhelper).  It went out unasked: a click on
+# a button whose handler posts has an empty request, so nobody was
+# asked, and the handler sent what the fields held.  The gate is the
+# session's and may go on after the realm started, so it is asked here
+# for each request.
+hmaysend(id: int, method, url: string): string
+{
+	r := realmbyid(id);
+	if(r == nil || !r.s.gate)
+		return nil;
+	e := "a script's " + word(method) + " is not sent: a gated session posts only a form the user approved";
+	toconsole(r.pg, "request to " + url + " refused: " + e);
+	return e;
 }
 
 hloaded(id: int)

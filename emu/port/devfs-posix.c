@@ -121,6 +121,15 @@ fssetname(Chan *c, Cname *n)
 	cnameclose(o);
 }
 
+/*
+ * An owner with no read permission may still change a file's mode and
+ * group.  Linux opens such a file for its name alone (O_PATH); fchmod and
+ * fchown refuse that descriptor, but it is a file in /proc.
+ */
+#if defined(__linux__) && !defined(O_PATH)
+#define	O_PATH	010000000
+#endif
+
 static int
 fsattrfd(Chan *c, struct stat *expected)
 {
@@ -134,6 +143,10 @@ fsattrfd(Chan *c, struct stat *expected)
 #else
 	nm = fsname(c);
 	fd = open(nm->s, O_RDONLY|O_NONBLOCK|O_NOFOLLOW);	/* Flawfinder: ignore — O_NOFOLLOW, and the device and inode are checked against the walk's stat below */
+#ifdef O_PATH
+	if(fd < 0 && errno == EACCES)
+		fd = open(nm->s, O_PATH|O_NOFOLLOW);	/* Flawfinder: ignore — as above */
+#endif
 	oerrno = errno;
 	cnameclose(nm);
 	errno = oerrno;
@@ -152,6 +165,40 @@ fsattrfd(Chan *c, struct stat *expected)
 	}
 	return fd;
 #endif
+}
+
+static int
+fsfchmod(int fd, int mode)
+{
+	int rv;
+
+	rv = fchmod(fd, mode);
+#ifdef O_PATH
+	if(rv < 0 && errno == EBADF){
+		char buf[40];
+
+		snprint(buf, sizeof buf, "/proc/self/fd/%d", fd);
+		rv = chmod(buf, mode);	/* Flawfinder: ignore — the file fd is open on, whatever its name is now */
+	}
+#endif
+	return rv;
+}
+
+static int
+fsfchown(int fd, int uid, int gid)
+{
+	int rv;
+
+	rv = fchown(fd, uid, gid);
+#ifdef O_PATH
+	if(rv < 0 && errno == EBADF){
+		char buf[40];
+
+		snprint(buf, sizeof buf, "/proc/self/fd/%d", fd);
+		rv = chown(buf, uid, gid);	/* Flawfinder: ignore — the file fd is open on, whatever its name is now */
+	}
+#endif
+	return rv;
 }
 
 /*
@@ -765,7 +812,7 @@ fswstat(Chan *c, uchar *buf, int nb)
 			fd = fsattrfd(c, &st);
 			if(fd < 0)
 				oserror();
-			rv = fchmod(fd, d->mode&0777);
+			rv = fsfchmod(fd, d->mode&0777);
 			oerrno = errno;
 			close(fd);
 			errno = oerrno;
@@ -813,7 +860,7 @@ fswstat(Chan *c, uchar *buf, int nb)
 				fd = fsattrfd(c, &st);
 				if(fd < 0)
 					oserror();
-				rv = fchown(fd, st.st_uid, p->id);
+				rv = fsfchown(fd, st.st_uid, p->id);
 				oerrno = errno;
 				close(fd);
 				errno = oerrno;
@@ -1145,7 +1192,7 @@ setid(char *name, int owner)
 
 	if(owner && !iseve())
 		return;
-	kstrdup(&up->env->user, name);
+	setuser(up->env, name);
 
 	qlock(&idl);
 	u = name2user(uidmap, name, newuname);

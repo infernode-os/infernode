@@ -111,28 +111,41 @@ given a `dp9ik` key; the draw device's `w` message and its scopes are
 reachable by every program that draws, so each is tested as such
 (`drawwarp_test`, `drawwarp_fuzz_test`, `drawscope_test`).
 
-**CNSA 2.0's core.** Every machine's login profile, and a board's init,
-run `/lib/sh/core`, which leaves `/dis/lib/crypt/proto` (dp9ik, TLS-PSK)
-empty and read-only, so no program started after it can load 9front's
-cryptography. Reaching 9front needs it, so three programs are exceptions,
-listed in `/lib/sh/core`; each takes the core off its own name space
-(legacy(2): `FORKNS`, then the core's binds undone) and no other's:
+**CNSA 2.0's core.** 9front's cryptography (dp9ik, TLS-PSK) is not among the
+pieces a protocol finds: they are loaded from `/dis/lib/crypt/proto`, which
+as built is empty, on every machine and from its first process; the pieces
+themselves are built to a tree of their own, `/dis/legacy/crypt`
+(docs/compliance/CNSA-2.0.md §3.9). Nothing is bound at boot and nothing is
+run to make this so: `/lib/sh/core` is the record of it, which
+security-check(8) and `crypto_state_test` read. Reaching 9front needs the
+pieces, so three programs are exceptions, listed in `/lib/sh/core`; each
+binds the legacy tree's directories after the core's in a name space of its
+own (legacy(2): `FORKNS`, then the binds) and no other's:
 
-| Exception | Without the core | Keeps the core |
+| Exception | With the legacy pieces | Keeps the core |
 |-|-|-|
 | `rcpu` | the whole command, from its start, and the helpers serving its tree | the shell that ran it, and every other program |
 | `rimport` | the process that dials and authenticates | the caller, in whose name space the tree is mounted |
 | factotum's `p9any` | a helper process loading dp9ik, made when a session first asks for `p9any` or a `dp9ik` key is checked | factotum itself and its other protocols |
 
-So the rule holds for the core too: with no 9front session, nothing runs
-without the core on 9front's account. What the exceptions do with the
-legacy pieces is what they did before the core (§4; the far end runs
-nothing here, so it cannot load a piece through them).
+So the rule holds for the core too: with no 9front session, no program has
+the legacy pieces bound on 9front's account. What the exceptions do with
+them is what they did before the core (§4; the far end runs nothing here,
+so it cannot load a piece through them).
 
-Evidence: `dp9ik_live_test` passes with every emulator it starts running the
-core first (`CORE=1`, `tests/host/coreemu`) and without, real 9front 11952
-under QEMU, the graphical half included (**tested**, 2026-12-20, 46 of 46
-each way); `dp9ik_core_test` (factotum's dp9ik in the core, against scripted
-9front servers); `legacy_test` (an exception has every piece, the process
+This is a default and a record, not a barrier. The legacy pieces are files
+the owner's programs can read: a program of the owner's login that sets
+out to can bind them as an exception does, or load one by its path in the
+legacy tree with nothing bound, and nothing makes `/dis/lib/crypt`
+read-only (CNSA-2.0.md §3.10, §3.11). A confined program that was not
+given the network has no legacy tree in its name space. security-check(8)'s
+`CRYPTO-PROCS` names a process that has the pieces bound and is not a
+listed exception.
+
+Evidence: `dp9ik_live_test` against real 9front 11952 under QEMU, the
+graphical half included (**tested**, 2026-12-20, 46 of 46: that run was
+with the core as a cover the profile bound, which is not how the core is
+made now, and no run since is recorded here); `dp9ik_core_test`
+(factotum's dp9ik in the core, against scripted 9front servers); `legacy_test` (an exception has every piece, the process
 beside it the core's alone); `crypto_state_test` (the exceptions held to
 the code, and to the processes of a booted machine).

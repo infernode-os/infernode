@@ -311,6 +311,10 @@ includef(Sym *file)
 	char *p, buf[MaxPath];
 	int i;
 
+	if(file->name[0] == '\0'){		/* it would be the directory */
+		yyerror("can't include a file with no name");
+		return;
+	}
 	linestack[bstack].line = lineno;
 	linestack[bstack].pos = linepos;
 	bstack++;
@@ -1391,7 +1395,7 @@ fatal(char *fmt, ...)
 		remove(symfile);
 	if(isfatal)
 		abort();
-	exits(buf);
+	exits("errors");	/* (buf has nothing in it if there were errors: it could be success) */
 }
 
 int

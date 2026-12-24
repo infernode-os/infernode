@@ -1,0 +1,20 @@
+# the first word of the index was never found
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple a"
+file simple	b"a\tone\nb\ttwo\n"
+file simpleindex	b"a\t0\nb\t6\n"
+out	"1\ta one\n\n"
+# a character a * lets be absent was taken for one there must be
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple 'bc*'"
+file simple	b"a\tone\nb\ttwo\n"
+file simpleindex	b"a\t0\nb\t6\n"
+out	"1\tb two\n\n"
+# the second of two alternatives
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple 'a|b'"
+file simple	b"x\tone\nb\ttwo\n"
+file simpleindex	b"b\t6\nx\t0\n"
+out	"1\tb two\n\n"
+# a dictionary that is not there was success
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple a"
+out	""
+status	fail
+err	"can't open"

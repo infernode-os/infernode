@@ -78,6 +78,7 @@ TARG=\
 	cowfs_control_test.dis\
 	cut_test.dis\
 	daytime_test.dis\
+	dbm_test.dis\
 	dhcp_test.dis\
 	dp9ik_test.dis\
 	dp9ik_proto_test.dis\
@@ -760,6 +761,7 @@ SYSMODULES=\
 	rfc822.m\
 	man.m\
 	vac.m\
+	dbm.m\
 	wmsrv.m\
 
 DISBIN=$ROOT/dis/tests

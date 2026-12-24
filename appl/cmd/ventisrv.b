@@ -403,11 +403,26 @@ listen(conns: list of (Sys->Connection, int))
 
 listener(aconn: Sys->Connection, readonly: int)
 {
+	statfd := sys->open(aconn.dir+"/status", sys->OREAD);
+	wait := 0;
 	for(;;) {
 		if(debug) say("listener: listening");
 		(ok, conn) := sys->listen(aconn);
-		if(ok < 0)
-			fail(sprint("listen: %r"));
+		if(ok < 0) {
+			e := sys->sprint("%r");
+			if(stillannounced(statfd)){
+				if(wait == 0){
+					sys->fprint(sys->fildes(2), "ventisrv: cannot take a call, trying again: %s\n", e);
+					wait = 50;
+				}
+				if((wait *= 2) > 1000)
+					wait = 1000;
+				sys->sleep(wait);
+				continue;
+			}
+			fail("listen: "+e);
+		}
+		wait = 0;
 		if(debug) say("listener: have client");
 		dfd := sys->open(conn.dir+"/data", sys->ORDWR);
 		cfd := sys->open(conn.dir+"/ctl", sys->OWRITE);
@@ -420,6 +435,27 @@ listener(aconn: Sys->Connection, readonly: int)
 			spawn clientguard(dfd, cfd, readonly);
 		}
 	}
+}
+
+# A call that cannot be taken is not the end of the service: as in
+# listen(1), while the address is still announced (statfd is its status
+# file, opened when it was, as there may be no descriptor for it now) the
+# next is tried after a rest.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
 }
 
 clientguard(fd, cfd: ref Sys->FD, readonly: int)
@@ -437,8 +473,9 @@ clientguard(fd, cfd: ref Sys->FD, readonly: int)
 		clienttokens <-= 1;
 }
 
-handshaketimer(cfd: ref Sys->FD, done: chan of int)
+handshaketimer(cfd: ref Sys->FD, done, pidc: chan of int)
 {
+	pidc <-= sys->pctl(0, nil);
 	sys->sleep(Handshakems);
 	alt {
 	<-done =>
@@ -447,6 +484,13 @@ handshaketimer(cfd: ref Sys->FD, done: chan of int)
 		if(cfd != nil)
 			sys->fprint(cfd, "hangup");
 	}
+}
+
+kill(pid: int)
+{
+	fd := sys->open("#p/"+string pid+"/ctl", sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
 }
 
 filesize(fd: ref Sys->FD): big
@@ -1246,9 +1290,12 @@ client(fd, cfd: ref Sys->FD, readonly: int): int
 {
 	conntime := big daytime->now();
 	hsdone := chan[1] of int;
-	spawn handshaketimer(cfd, hsdone);
+	spawn handshaketimer(cfd, hsdone, tpidc := chan of int);
+	cfd = nil;
+	tpid := <-tpidc;
 	herr := handshake(fd);
 	hsdone <-= 1;
+	kill(tpid);	# it has the connection's ctl open: calls hung up on at once were held for its time
 	if(herr != nil) {
 		if(debug) say("handshake failed: "+herr);
 		return 0;

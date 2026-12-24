@@ -33,6 +33,25 @@ set="$1"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP" "$ROOT/mutants.toml"' EXIT INT TERM
 
+# the post-quantum sets' cases come of crypto-notes' generators and its
+# stored vectors (CN_STANDARDS, its standards note), as cn_pq_test.sh's do
+N="${CN_STANDARDS:-$ROOT/../crypto-notes/notes/000014-standards}"
+G="$D/gen"
+case "$set" in
+mlkem)
+	[ -f "$N/tools/random/Fips203.py" ] || { echo "SKIP: no standards note at $N (set CN_STANDARDS)"; exit 77; }
+	rm -rf "$G/kem"; mkdir -p "$G/kem"
+	(cd "$N" && python3 -I tools/random/Fips203.py 1 300) >"$G/kem/g203.vec" || { echo "FAIL: the generator did not run"; exit 1; }
+	cp "$N"/vectors/Fips203/sample/*.vec "$N"/vectors/Fips203/checks.vec "$G/kem/"
+	;;
+mldsa)
+	[ -f "$N/tools/random/Fips204.py" ] || { echo "SKIP: no standards note at $N (set CN_STANDARDS)"; exit 77; }
+	rm -rf "$G/dsa"; mkdir -p "$G/dsa"
+	(cd "$N" && python3 -I tools/random/Fips204.py 1 300) >"$G/dsa/g204.vec" || { echo "FAIL: the generator did not run"; exit 1; }
+	cp "$N"/vectors/Fips204/sample/*.vec "$N"/second/vectors/Fips204Second/*.vec "$G/dsa/"
+	;;
+esac
+
 # the tool reads mutants.toml where it is run, and the paths are the tree's
 cp "$D/mutants.toml" "$ROOT/mutants.toml"
 (cd "$ROOT" && python3 "$MUTATE/mutate.py" run "$set" $2) | tee "$TMP/out"

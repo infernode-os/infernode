@@ -13,3 +13,24 @@ build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -
 env = { ASAN_OPTIONS = "detect_leaks=0" }
 test = { vectors = "./ecctest tests/host/ecc/vectors.txt" }
 same = "sha256sum ecctest"
+
+# ML-KEM (libsec/mlkem*.c) against tests/host/cnvectors/pqkem.c on the
+# cases of crypto-notes' Fips203 generator and its stored ones, which
+# run.sh puts in tests/host/mutate/gen/kem (not kept in the tree).
+[mlkem]
+mutate = ["libsec/mlkem.c", "libsec/mlkem_poly.c", "libsec/mlkem_ntt.c"]
+files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mutate/gen/kem"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqkem tests/host/cnvectors/pqkem.c libsec/mlkem.c libsec/mlkem_ntt.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c"
+env = { ASAN_OPTIONS = "detect_leaks=0" }
+test = { vectors = "./pqkem tests/host/mutate/gen/kem/*" }
+same = "sha256sum pqkem"
+
+# ML-DSA (libsec/mldsa*.c) the same way, with pqdsa.c and the Fips204
+# generator's cases in tests/host/mutate/gen/dsa.
+[mldsa]
+mutate = ["libsec/mldsa.c", "libsec/mldsa_poly.c", "libsec/mldsa_ntt.c"]
+files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mutate/gen/dsa"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqdsa tests/host/cnvectors/pqdsa.c libsec/mldsa_ntt.c libsec/mldsa_poly.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c"
+env = { ASAN_OPTIONS = "detect_leaks=0" }
+test = { vectors = "./pqdsa tests/host/mutate/gen/dsa/*" }
+same = "sha256sum pqdsa"

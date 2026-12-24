@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, 'tmp', 'js-fuzz')
-EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', 'Linux', 'o.emu')
+EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', 'MacOSX' if sys.platform == 'darwin' else 'Linux', 'o.emu')
 
 PRELUDE = r'''
 var OUT=[];

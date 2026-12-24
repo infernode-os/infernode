@@ -51,9 +51,6 @@ command -v "$CC" >/dev/null 2>&1 || { echo "SKIP: no C compiler"; exit 77; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-# the leak checker is Linux's
-LEAKS=0; [ "$(uname)" = Linux ] && LEAKS=1
-
 INC="-I$ROOT/$EMUHOST/$OBJTYPE/include -I$ROOT/include -I$ROOT/libmp"
 SRC=""
 for f in slhdsa slhdsa_fors slhdsa_wots slhdsa_tree slhdsa_hash securezero; do
@@ -124,6 +121,10 @@ fi
 
 # the same under the sanitizers: one known answer a set, every signature
 # from elsewhere at its lengths
+# Apple's AddressSanitizer has no leak detector, and aborts if asked for one
+leaks=1 checked="ASan, UBSan, leaks"
+[ "$(uname -s)" = Darwin ] && leaks=0 checked="ASan, UBSan"
+
 echo 'int main(void){return 0;}' >"$TMP/san.c"
 if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	if ! $CC $SAN $INC -o "$TMP/slhtest-san" "$D/slhtest.c" $SRC 2>"$TMP/cc.log"; then
@@ -131,8 +132,8 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: slhtest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=$LEAKS "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
-		echo "PASS: no sanitizer report (ASan, UBSan, leaks) in key generation, signing and verifying"
+	if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
+		echo "PASS: no sanitizer report ($checked) in key generation, signing and verifying"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'
 		echo "FAIL: under ASan and UBSan"

@@ -41,9 +41,6 @@ command -v "$CC" >/dev/null 2>&1 || { echo "SKIP: no C compiler"; exit 77; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-# the leak checker is Linux's
-LEAKS=0; [ "$(uname)" = Linux ] && LEAKS=1
-
 INC="-I$ROOT/$EMUHOST/$OBJTYPE/include -I$ROOT/include -I$ROOT/libmp"
 SRC=""
 for f in mlkem mlkem_poly mlkem_ntt sha3 securezero; do
@@ -69,6 +66,10 @@ else
 	fails=$((fails+1))
 fi
 
+# Apple's AddressSanitizer has no leak detector, and aborts if asked for one
+leaks=1 checked="ASan, UBSan, leaks"
+[ "$(uname -s)" = Darwin ] && leaks=0 checked="ASan, UBSan"
+
 echo 'int main(void){return 0;}' >"$TMP/san.c"
 if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	if ! $CC $SAN $INC -o "$TMP/kemtest-san" "$D/kemtest.c" $SRC 2>"$TMP/cc.log"; then
@@ -76,8 +77,8 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: kemtest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=$LEAKS "$TMP/kemtest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
-		echo "PASS: no sanitizer report (ASan, UBSan, leaks)"
+	if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/kemtest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
+		echo "PASS: no sanitizer report ($checked)"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'
 		echo "FAIL: under ASan and UBSan"

@@ -602,8 +602,12 @@ v4lookup(Fs *f, uchar *a, Conv *c)
 	u32int la;
 	uchar gate[IPaddrlen];
 	Ipifc *ifc;
+	int busy;
+	ulong start;
 
 	la = nhgetl(a);
+	start = NOW;
+again:
 	q = nil;
 	rlock(&routelock);
 	/*
@@ -643,7 +647,22 @@ resolve:
 			memmove(gate, v4prefix, IPv4off);
 		} else
 			v4tov6(gate, q->v4.gate);
-		ifc = findipifc(f, gate, q->type);
+		ifc = findipifc(f, gate, q->type, &busy);
+		if(busy){
+			/*
+			 * An interface is being changed.  Not waited for
+			 * here: who changes it holds it and, to add or
+			 * remove its route, wants routelock (ipifcaddlifc,
+			 * ipifcremlifc), so each waited for the other, and
+			 * every packet and connection after for them both.
+			 */
+			if(ifc != nil)
+				runlock(&ifc->rwl);
+			runlock(&routelock);
+			if(ifcretry(start))
+				goto again;
+			return nil;	/* as with no route: the packet is dropped */
+		}
 		if(ifc == nil)
 			q = nil;
 		else {
@@ -672,6 +691,8 @@ v6lookup(Fs *f, uchar *a, Conv *c)
 	u32int x, y;
 	uchar gate[IPaddrlen];
 	Ipifc *ifc;
+	int busy;
+	ulong start;
 
 	if(memcmp(a, v4prefix, IPv4off) == 0){
 		q = v4lookup(f, a+IPv4off, c);
@@ -682,6 +703,8 @@ v6lookup(Fs *f, uchar *a, Conv *c)
 	for(h = 0; h < IPllen; h++)
 		la[h] = nhgetl(a+4*h);
 
+	start = NOW;
+again:
 	q = 0;
 	rlock(&routelock);
 	if(c != nil && c->r != nil && (c->r->type & Rv4) == 0 && c->rgen == v6routegeneration){
@@ -730,9 +753,24 @@ resolve:
 		if(q->type & Rifc) {
 			for(h = 0; h < IPllen; h++)
 				hnputl(gate+4*h, q->v6.address[h]);
-			ifc = findipifc(f, gate, q->type);
+			ifc = findipifc(f, gate, q->type, &busy);
 		} else
-			ifc = findipifc(f, q->v6.gate, q->type);
+			ifc = findipifc(f, q->v6.gate, q->type, &busy);
+		if(busy){
+			/*
+			 * An interface is being changed.  Not waited for
+			 * here: who changes it holds it and, to add or
+			 * remove its route, wants routelock (ipifcaddlifc,
+			 * ipifcremlifc), so each waited for the other, and
+			 * every packet and connection after for them both.
+			 */
+			if(ifc != nil)
+				runlock(&ifc->rwl);
+			runlock(&routelock);
+			if(ifcretry(start))
+				goto again;
+			return nil;	/* as with no route: the packet is dropped */
+		}
 		if(ifc == nil)
 			q = nil;
 		else {

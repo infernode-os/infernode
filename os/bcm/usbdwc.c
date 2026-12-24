@@ -519,12 +519,25 @@ sofwait(Ctlr *ctlr, int n)
 	}
 }
 
+/*
+ * What a wait is for.  The mask is kept here and not read back from
+ * hcintmsk, which the interrupt handler clears when it wakes the waiter.
+ */
+typedef struct Chanwait Chanwait;
+struct Chanwait
+{
+	Hostchan	*hc;
+	uint	mask;
+};
+
 static int
 chandone(void *a)
 {
+	Chanwait *w;
 	Hostchan *hc;
 
-	hc = a;
+	w = a;
+	hc = w->hc;
 	/*
 	 * Chhltd|Ack means "phase done, more to come" ONLY for a split
 	 * transaction, where chanintr uses it to schedule the
@@ -537,7 +550,7 @@ chandone(void *a)
 	 */
 	if(hc->hcint == (Chhltd|Ack) && (hc->hcsplt & Spltena))
 		return 0;
-	return (hc->hcint & hc->hcintmsk) != 0;
+	return (hc->hcint & w->mask) != 0;
 }
 
 
@@ -548,10 +561,12 @@ chanwait(Ep *ep, Ctlr *ctlr, Hostchan *hc, int mask)
 	int intr, n, x, ointr, ntmout;
 	ulong start, now;
 	Dwcregs *r;
+	Chanwait w;
 
 	r = ctlr->regs;
 	n = hc - r->hchan;
 	ntmout = 0;
+	w.hc = hc;
 	for(;;){
 restart:
 		x = splhi();
@@ -573,6 +588,7 @@ restart:
 		 */
 		ilock(&ctlr->masklock);
 		r->haintmsk |= 1<<n;
+		w.mask = mask;
 		hc->hcintmsk = mask;
 		iunlock(&ctlr->masklock);
 		/*
@@ -637,7 +653,7 @@ restart:
 		 * keep shaving this timeout.
 		 */
 		nchanwait++;
-		if(chandone(hc))
+		if(chandone(&w))
 			nchanfast++;
 		else {
 			uvlong t0, el;
@@ -661,7 +677,7 @@ restart:
 			t0 = fastticks(nil);
 			if(n < nelem(chanwaket))
 				chanwaket[n] = 0;
-			tsleep(&ctlr->chanintr[n], chandone, hc, Chantmout);
+			tsleep(&ctlr->chanintr[n], chandone, &w, Chantmout);
 			el = fastticks2ns(fastticks(nil) - t0);
 			if(n < nelem(chanwaket) && chanwaket[n] != 0 &&
 			   ep->ttype == Tbulk && (hc->hcchar & Epin)){
@@ -689,12 +705,12 @@ restart:
 					bulkoutns += el;
 				}
 			}
-			if(chandone(hc))
+			if(chandone(&w))
 				nchanwake++;
 			else
 				nchantmout++;
 		}
-		if(!chandone(hc)){
+		if(!chandone(&w)){
 			hc->hcintmsk = 0;
 			splx(x);
 			/*
@@ -2053,6 +2069,17 @@ fiqintr(Ureg*, void *a)
 				if(chanintr(ctlr, i) == 0){
 					ilock(&ctlr->masklock);	/* see chanwait */
 					r->haintmsk &= ~(1<<i);
+					/*
+					 * And at the channel.  QEMU lowers the
+					 * line only when a channel's own
+					 * registers are written: it stayed
+					 * asserted until the waiter ran, and a
+					 * waiter preempted on this core (mayrun)
+					 * could not run for the interrupts, nor
+					 * could the process it had preempted,
+					 * which held the VM.
+					 */
+					r->hchan[i].hcintmsk = 0;
 					iunlock(&ctlr->masklock);
 					wakechan |= 1<<i;
 				}

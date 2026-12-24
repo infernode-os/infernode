@@ -795,9 +795,12 @@ int
 tcpmtu(Proto *tcp, uchar *addr, int version, int *scale)
 {
 	Ipifc *ifc;
-	int mtu;
+	int mtu, busy;
+	ulong start;
 
-	ifc = findipifc(tcp->f, addr, 0);
+	start = NOW;
+	while((ifc = findipifc(tcp->f, addr, 0, &busy)) == nil && busy && ifcretry(start))
+		;
 	switch(version){
 	default:
 	case V4:

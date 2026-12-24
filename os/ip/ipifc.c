@@ -1250,11 +1250,34 @@ ipforme(Fs *f, uchar *addr)
 }
 
 /*
+ *  An interface was busy when findipifc looked: let the process changing
+ *  it run, and say whether to look again.  For Ifcretryms from start and
+ *  no longer, as the caller may itself be a reader of that interface (a
+ *  medium's, giving a packet to TCP), which the change is waiting for.
+ *  sched and not tsleep: a sleep can be interrupted, by an error most
+ *  callers, with locks held, have no handler for.
+ */
+enum { Ifcretryms = 50 };
+
+int
+ifcretry(ulong start)
+{
+	if((ulong)NOW - start >= Ifcretryms)
+		return 0;
+	sched();
+	return 1;
+}
+
+/*
  *  find the ifc on same net as the remote system.
  *  returns the read-locked ifc, otherwise nil.
+ *  Never waits for an interface: one being changed is passed over and
+ *  *busy set, and the caller lets go what it holds and calls again
+ *  (ifcretry).  Callers hold routelock, which who changes an interface
+ *  takes with the interface held.
  */
 Ipifc*
-findipifc(Fs *f, uchar *remote, int type)
+findipifc(Fs *f, uchar *remote, int type, int *busy)
 {
 	Ipifc *ifc, *x;
 	Iplifc *lifc;
@@ -1263,6 +1286,7 @@ findipifc(Fs *f, uchar *remote, int type)
 	uchar gnet[IPaddrlen];
 	uchar xmask[IPaddrlen];
 
+	*busy = 0;
 	x = nil;
 	xifcid = 0;
 	memset(xmask, 0, IPaddrlen);
@@ -1274,7 +1298,10 @@ findipifc(Fs *f, uchar *remote, int type)
 			continue;
 
 		ifc = (Ipifc*)(*cp)->ptcl;
-		rlock(&ifc->rwl);
+		if(!canrlock(&ifc->rwl)){
+			*busy = 1;
+			continue;
+		}
 
 		for(lifc = ifc->lifc; lifc; lifc = lifc->next){
 			maskip(remote, lifc->mask, gnet);
@@ -1288,10 +1315,13 @@ findipifc(Fs *f, uchar *remote, int type)
 		}
 		runlock(&ifc->rwl);
 	}
-	if(x != nil && canrlock(&x->rwl)){
-		if(x->ifcid == xifcid)
-			return x;
-		runlock(&x->rwl);
+	if(x != nil){
+		if(canrlock(&x->rwl)){
+			if(x->ifcid == xifcid)
+				return x;
+			runlock(&x->rwl);
+		}
+		*busy = 1;	/* it changed after it was looked at */
 	}
 
 	/* for now for broadcast and multicast, just use first interface */
@@ -1300,7 +1330,10 @@ findipifc(Fs *f, uchar *remote, int type)
 			if(*cp == 0)
 				continue;
 			ifc = (Ipifc*)(*cp)->ptcl;
-			rlock(&ifc->rwl);
+			if(!canrlock(&ifc->rwl)){
+				*busy = 1;
+				continue;
+			}
 			if(ifc->lifc != nil)
 				return ifc;
 			runlock(&ifc->rwl);

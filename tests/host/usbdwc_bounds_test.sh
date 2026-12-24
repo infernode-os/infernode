@@ -180,5 +180,18 @@ else
 	fail "epread frees a read buffer an IN may still be written to"
 fi
 
+# The handler that wakes a channel's waiter quiets the channel itself, and
+# the waiter does not need the mask it cleared.
+awk '/^fiqintr\(/,/^}/' "$SRCFILE" > "$BUILD/intr.c"
+m1=$(grep -n 'r->haintmsk &= ~(1<<i)' "$BUILD/intr.c" | head -1 | cut -d: -f1)
+m2=$(grep -n 'r->hchan\[i\].hcintmsk = 0' "$BUILD/intr.c" | head -1 | cut -d: -f1)
+ul=$(grep -n 'iunlock(&ctlr->masklock)' "$BUILD/intr.c" | head -1 | cut -d: -f1)
+if [ -n "$m1" ] && [ -n "$m2" ] && [ -n "$ul" ] && [ "$m1" -lt "$m2" ] && [ "$m2" -lt "$ul" ] &&
+   ! awk '/^chandone\(/,/^}/' "$SRCFILE" | grep -q 'hcintmsk'; then
+	pass "a channel done is masked at the channel too, and its waiter keeps its own mask"
+else
+	fail "an interrupt can stay asserted until the waiter runs (haintmsk ${m1:-none}, hcintmsk ${m2:-none}, unlock ${ul:-none})"
+fi
+
 echo "Passed: $PASSED  Failed: $FAILED"
 [ "$FAILED" -eq 0 ]

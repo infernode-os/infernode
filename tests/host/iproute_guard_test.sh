@@ -10,7 +10,8 @@
 # hold, and a delete counts the generation before it lets go; a
 # conversation's cached route is used only if it is of the family
 # being looked up; an empty write to the route file is refused before
-# its first field is read.
+# its first field is read; a lookup never waits for an interface with
+# the table held.
 
 ROOT=${ROOT:-$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)}
 SRCFILE=$ROOT/os/ip/iproute.c
@@ -172,6 +173,28 @@ if [ -n "$chk" ] && [ -n "$use" ] && [ "$chk" -lt "$use" ] && grep -q 'cb->nf < 
 else
 	fail "routewrite reads cb->f[0] of a write that has none"
 fi
+
+# A lookup holds routelock and must not wait for an interface: who
+# changes one holds it and wants routelock, and each waited for the
+# other, with every packet and dial after behind them.
+IFC=$ROOT/os/ip/ipifc.c
+awk '/^findipifc\(/,/^}/' "$IFC" > "$BUILD/find.c"
+if [ "$(grep -c 'if(!canrlock(&ifc->rwl))' "$BUILD/find.c")" -eq 2 ] && ! grep -Eq '[^n]rlock\(' "$BUILD/find.c" &&
+   grep -q '\*busy = 1' "$BUILD/find.c"; then
+	pass "findipifc waits for no interface, and says when one was busy"
+else
+	fail "findipifc waits for an interface its caller, holding routelock, may be keeping from finishing"
+fi
+for v in 4 6; do
+	awk "/^v${v}lookup\\(/,/^}/" "$SRCFILE" | awk '/if\(busy\)/,/return nil/' > "$BUILD/busy$v.c"
+	ul=$(grep -n 'runlock(&routelock)' "$BUILD/busy$v.c" | head -1 | cut -d: -f1)
+	rt=$(grep -n 'ifcretry(start)' "$BUILD/busy$v.c" | head -1 | cut -d: -f1)
+	if [ -n "$ul" ] && [ -n "$rt" ] && [ "$ul" -lt "$rt" ]; then
+		pass "v${v}lookup lets the route table go before it tries a busy interface again"
+	else
+		fail "v${v}lookup keeps routelock while an interface is busy (unlock ${ul:-none}, retry ${rt:-none})"
+	fi
+done
 
 echo "Passed: $PASSED  Failed: $FAILED"
 [ "$FAILED" -eq 0 ]

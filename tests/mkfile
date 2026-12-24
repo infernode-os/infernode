@@ -170,6 +170,7 @@ TARG=\
 	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
+	tablefuzz_test.dis\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\

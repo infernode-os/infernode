@@ -12,3 +12,4 @@ image	binary	/dis/xenith/doc/imgdoc.dis	.png .jpg .jpeg .jpe .gif .webp .avif .s
 markdown	source	/dis/xenith/doc/mddoc.dis	.md .markdown
 mermaid	source	/dis/xenith/doc/mmddoc.dis	.mmd .mermaid	magic=flowchart magic=sequenceDiagram
 html	source	/dis/xenith/doc/webdoc.dis	.html .htm
+table	source	/dis/xenith/doc/tabdoc.dis	.csv .tsv .tab

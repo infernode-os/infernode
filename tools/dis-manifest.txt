@@ -1071,6 +1071,7 @@ dis/tests/sysfuzz.dis
 dis/tests/task_concurrent_probe.dis
 dis/tests/task_consistency_test.dis
 dis/tests/taskparse_test.dis
+dis/tests/tablefuzz_test.dis
 dis/tests/tcp_test.dis
 dis/tests/tempfile_test.dis
 dis/tests/js/jsfuzz.dis
@@ -1316,6 +1317,7 @@ dis/xenith/doc/imgdoc.dis
 dis/xenith/doc/mddoc.dis
 dis/xenith/doc/mmddoc.dis
 dis/xenith/doc/pdfdoc.dis
+dis/xenith/doc/tabdoc.dis
 dis/xenith/doc/webdoc.dis
 dis/xenith/docreg.dis
 dis/xenith/docview.dis

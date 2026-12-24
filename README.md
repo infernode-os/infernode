@@ -1,31 +1,31 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-23T14:51:30+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-24T13:41:44+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
 | Metric | Current | Δ 7d | Δ 30d |
 |---|---:|---:|---:|
-| Stars | 60 | +3 | +21 |
+| Stars | 60 | +3 | +19 |
 | Forks | 8 | +1 | +2 |
-| Watchers | 60 | +3 | +21 |
-| Subscribers | 4 | 0 | +1 |
+| Watchers | 60 | +3 | +19 |
+| Subscribers | 4 | 0 | 0 |
 
 ## Issues & pull requests
 
 | State | Issues | PRs |
 |---|---:|---:|
-| Open | 62 | 9 |
-| Merged | — | 1399 |
+| Open | 63 | 21 |
+| Merged | — | 1412 |
 | Closed (unmerged) | 65 | 64 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **2212** (Δ 7d +182, Δ 30d +768).
+Lifetime downloads across published releases: **2257** (Δ 7d +223, Δ 30d +737).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 599 |
+| `v0.12.1` | 2026-11-25 | 644 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -58,16 +58,16 @@ Lifetime downloads across published releases: **2212** (Δ 7d +182, Δ 30d +768)
 
 | Release | Asset | Downloads |
 |---|---|---:|
-| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 74 |
-| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 68 |
+| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 79 |
+| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 73 |
 | `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 66 |
 | `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 63 |
-| `v0.12.1` | `xenith-0.12.1-macos-arm64.dmg` | 31 |
-| `v0.12.1` | `infernode-0.12.1-rpi5.img.xz` | 28 |
+| `v0.12.1` | `xenith-0.12.1-macos-arm64.dmg` | 37 |
+| `v0.12.1` | `infernode-0.12.1-rpi5.img.xz` | 34 |
+| `v0.12.1` | `infernode-0.12.1-rpi4b.img.xz` | 28 |
 | `v0.1.3` | `infernode-0.1.3-linux-amd64-gui.tar.gz` | 28 |
-| `v0.12.1` | `infernode-0.12.1-rpi4b.img.xz` | 22 |
-| `v0.12.1` | `infernode-0.12.1-rpizero2w.img.xz` | 20 |
-| `v0.12.0` | `infernode-0.12.0-macos-arm64.dmg` | 20 |
+| `v0.12.1` | `infernode-0.12.1-rpizero2w.img.xz` | 26 |
+| `v0.12.1` | `infernode-0.12.1-rpi3bplus.img.xz` | 25 |
 
 ## Traffic (last 14 days)
 

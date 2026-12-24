@@ -21,6 +21,7 @@
 #	wedged	the kernel did not answer the check at the end (a file made,
 #		written, read and removed; a pipe; a spawn)
 #	hang	no "sysfuzz: done" within secs + 60 seconds
+#	ended	emu exited of itself with no "sysfuzz: done"
 #
 # A failed run keeps its output (and any sanitizer report) in
 # $ROOT/tmp/sysfuzz/fail/<seed>/; rerun it with -n 1 -s <seed>. The same
@@ -147,8 +148,10 @@ def one(seed, a, emu, env):
 		kind, why = "crash", "sanitizer report: " + reports[0].strip().splitlines()[1][:200] if len(reports[0].strip().splitlines()) > 1 else "sanitizer report"
 	elif "sysfuzz: wedged" in text:
 		kind, why = "wedged", [l for l in text.splitlines() if "wedged" in l][0]
-	elif hung or "sysfuzz: done" not in text:
+	elif hung:
 		kind, why = "hang", "no done in %ds" % (a.t + 60)
+	elif "sysfuzz: done" not in text:
+		kind, why = "ended", "emu exited (status %s) and never said done" % rc
 	# what the run left in its scratch directory
 	shutil.rmtree(os.path.join(ROOT, "tmp", "sysfuzz", str(seed)), ignore_errors=True)
 	shutil.rmtree(os.path.join(ROOT, "tmp", "sysfuzz", "m%d" % seed), ignore_errors=True)

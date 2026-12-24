@@ -6478,6 +6478,11 @@ PYEOF
     for m in Llmsrv Wallet9p Msg9p Tools9p LuciBridge Plumber Luciuisrv; do
         if grep -qE "[[:space:]]$m(\[\\\$Sys\])?[[:space:]]*\$" <<<"$OUT"; then
             pass "virt: the board's Assistant runs $m, as a hosted one does"
+        elif [[ "$m" == LuciBridge ]] && grep -qE "[[:space:]]AgentLib(\[\\\$Sys\])?[[:space:]]*\$" <<<"$OUT" &&
+             grep -q "lucibridge: agent session at" <<<"$OUT"; then
+            # ps prints the module a Prog is in: the bridge's one Prog was
+            # in its library, and its log says it is up
+            pass "virt: the board's Assistant runs $m, as a hosted one does (in AgentLib)"
         else
             fail "virt: no $m among the board's Progs (ps)"
         fi

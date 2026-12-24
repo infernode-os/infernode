@@ -229,12 +229,20 @@ if {~ $profile agent} {
 
 # Encryption at rest (SC-28).  A hosted machine's files are its host's
 # files: whether they are encrypted is the host's disk encryption, which
-# /lib/sh/hostcrypt asks the host about.  A board's own disks are
-# diskcrypt(4)'s; what it opens is in volumes(8)'s list.
+# /lib/sh/hostcrypt asks the host about; on a board it says whether
+# the disk /usr is on is an encrypted volume (diskcrypt(4)).
 if {~ $root ''} {
 	hc=`{sh /lib/sh/hostcrypt >[2] /dev/null}
 	if {~ $#hc 0} {hc=(unknown no answer)}
-	if {~ ${hd $hc} on} {
+	if {~ $#emuhost 0} {
+		if {~ ${hd $hc} on} {
+			pass DISK-HOST 'this machine''s files are on an encrypted volume: '^$"hc
+		} {~ ${hd $hc} off} {
+			warn DISK-HOST 'this machine''s files are in clear ('^$"hc^'): whoever takes it reads them (docs/DISK-ENCRYPTION.md)'
+		} {
+			warn DISK-HOST 'cannot tell what this machine''s files are on'
+		}
+	} {~ ${hd $hc} on} {
 		pass DISK-HOST 'the host says its disk is encrypted: '^$"hc
 	} {~ ${hd $hc} none} {
 		pass DISK-HOST 'no host: this machine''s disks are its own to encrypt (diskcrypt(4))'

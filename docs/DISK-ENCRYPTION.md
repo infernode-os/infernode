@@ -115,6 +115,13 @@ locked by something a person types. Leave its disk in clear and keep
 its secrets in a volume that a person opens when they are there, or
 accept that it waits for one.
 
+To change the password, add a slot for the new one and take the old
+one away (`disk/crypt slot password`, `disk/crypt slot rm`), opening the
+volume by a recovery key or the old password. `sh /lib/sh/hostcrypt`
+says `on volume <device>` when the machine's files are on such a disk
+and `off` when they are in clear; the security check (DISK-HOST) and
+Settings' Disks panel report it.
+
 The prompt is at the console: the serial line, or the screen's text
 with a keyboard. `tests/host/cryptroot_board.py` boots it under QEMU;
 it has not been run on a board.

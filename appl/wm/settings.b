@@ -2210,13 +2210,22 @@ dskhost(): string
 	rest := "";
 	for(l := tl f; l != nil; l = tl l)
 		rest += " " + hd l;
+	board := 0;
+	fd := sys->open("/env/emuhost", Sys->OREAD);
+	if(fd == nil)
+		board = 1;
+	fd = nil;
 	case hd f {
 	"on" =>
+		if(board)
+			return "This machine's own files are on an encrypted " + rest[1:] + ", opened by its password at boot.";
 		return "This machine's own files are on the host's disk, which is encrypted (" + rest[1:] + ").";
 	"off" =>
+		if(board)
+			return "This machine's own files are in clear (" + rest[1:] + "): whoever takes it reads them. See docs/DISK-ENCRYPTION.md, A board's own disk.";
 		return "This machine's own files are on the host's disk, which is NOT encrypted: turn on the host's disk encryption.";
 	"none" =>
-		return "This machine has no host: what is not on a volume below is in clear.";
+		return "There is no telling what this machine's own files are on: what is not on a volume below may be in clear.";
 	}
 	return "This machine's own files are on the host's disk: it would not say whether it is encrypted (" + rest[1:] + ").";
 }

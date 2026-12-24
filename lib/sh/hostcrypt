@@ -10,8 +10,13 @@
 #			encrypted (FileVault, BitLocker, LUKS or fscrypt)
 #	off what	it says it is not
 #	unknown why	it would not say, or there is no way here to ask
-#	none		there is no host: a board, whose own disks are
-#			diskcrypt(4)'s to encrypt
+#
+# and on a board, which has no host, of the disk its /usr is on:
+#
+#	on volume dev	it is a gefs on an encrypted volume (diskcrypt(4)),
+#			named in the card's rootpath and opened at boot
+#	off what	it is the card, or a disk, in clear
+#	none		there is no telling
 #
 # A hosted machine's files (~/.infernode, and all it reads through
 # /n/local) are the host's files, which the host's own programs are
@@ -27,7 +32,22 @@ if {! ~ $#emuhost 0} {
 	fake=`{os sh -c 'echo $INFERNODE_HOSTCRYPT_FAKE' >[2] /dev/null}
 }
 if {~ $#emuhost 0} {
-	echo none
+	# a board: /usr is from the first rootpath source that has one
+	dev=()
+	if {ftest -d /n/gefs/usr} {
+		dev=`{grep '^gefs' /n/dos/rootpath >[2] /dev/null | sed 1q}
+	}
+	if {~ $#dev 0 1} {
+		if {ftest -d /n/dos/usr} {echo off the card} {echo none}
+	} {
+		dev=${index 2 $dev}
+		if {! ~ $dev '#*' '/*'} {dev='#S/'^$dev}
+		if {disk/crypt ls $dev > /dev/null >[2] /dev/null} {
+			echo on volume $dev
+		} {
+			echo off $dev
+		}
+	}
 } {! ~ $#fake 0} {
 	echo $fake
 } {~ $emuhost MacOSX} {

@@ -14,7 +14,8 @@
 #     is refused, and the right one opens it: gefs on /n/gefs, where a
 #     home is made
 #  2  booted again, /usr is the volume's: the home read and written;
-#     nothing typed is in what the console printed
+#     nothing typed is in what the console printed; lib/sh/hostcrypt
+#     says the machine's files are on an encrypted volume
 #  3  nothing typed at the prompt three times: the volume stays locked,
 #     the machine comes up on its card, and the device holds none of
 #     the home's words in clear
@@ -137,15 +138,17 @@ check("neither password is on the console", PW not in out and BAD not in out, ou
 check("nothing panics", "panic:" not in out, out)
 
 out = run([PW], ["cat /usr/inferno/witness", "echo written on the board > /usr/inferno/onboard",
-	"cat /usr/inferno/onboard", HALT])
+	"cat /usr/inferno/onboard", "echo HC `{sh /lib/sh/hostcrypt}", HALT])
 check("booted again, /usr is the volume's", "init: /usr from /n/gefs/usr" in out, out)
 check("the home made there is read", WITNESS + "\n" in out.split("cat /usr/inferno/witness", 1)[-1], out)
 check("and written", "written on the board\n" in out.split("cat /usr/inferno/onboard", 1)[-1], out)
 check("the password is not on the console", PW not in out, out)
+check("hostcrypt says the machine's files are on an encrypted volume", "HC on volume /n/dos/vol.img\n" in out, out)
 
-out = run([""], ["ls /usr/inferno/witness", "ls /n/gefs"])
+out = run([""], ["ls /usr/inferno/witness", "ls /n/gefs", "echo HC `{sh /lib/sh/hostcrypt}"])
 check("no password given: the volume stays locked", "stays locked" in out, out)
 check("and the machine comes up on its card", "running headless" in out and "CRYPT1" in out, out)
+check("and hostcrypt does not say they are", "\nHC " in out and "HC on" not in out, out)
 check("without the volume's home", WITNESS + "\n" not in out and "init: gefs /n/dos/vol.img on /n/gefs" not in out, out)
 dev = open(card, "rb").read()
 check("the card holds none of the home in clear", WITNESS.encode() not in dev and b"written on the board" not in dev)

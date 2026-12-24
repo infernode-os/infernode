@@ -314,6 +314,7 @@ MOBILE_TITLEBARH: con MOBILE_TAPMIN;  # per-zone title bar = one tap target tall
 
 # nslistener process ID — killed and respawned on activity switch
 nslistenerpid := -1;
+nslock: chan of int;	# nslistener has it while other locks may be its: it is killed only without
 
 # Zone channels
 convMouseCh: chan of ref Pointer;
@@ -699,8 +700,10 @@ init(ctxt: ref Draw->Context, args: list of string)
 	spawn mouseproc();
 	spawn kbdproc();
 	startosk();
+	nslock = chan[1] of int;
+	nslock <-= 1;
 	if(actid >= 0)
-		spawn nslistener();
+		startnslistener();
 	spawn globallistener();
 	spawn themewatcher();
 	blinkwake = chan[1] of int;
@@ -2420,12 +2423,16 @@ switchactivity(newid: int)
 	# Kill and respawn nslistener so it reads events for the new activity.
 	# nslistener blocks on sys->read() of the per-activity event file;
 	# killing it is the only way to redirect it to the new activity.
+	# Killed holding applock or tilelock, it left the zone waiting for
+	# them for good.
+	<-nslock;
 	if(nslistenerpid >= 0) {
 		fd := sys->open("/prog/" + string nslistenerpid + "/ctl", Sys->OWRITE);
 		if(fd != nil)
 			sys->fprint(fd, "kill");
 	}
-	spawn nslistener();
+	nslock <-= 1;
+	startnslistener();
 
 	# Signal zone modules to switch to new activity
 	ev := "switchactivity " + string newid;
@@ -3041,13 +3048,20 @@ tileblinker()
 	}
 }
 
-nslistener()
+startnslistener()
+{
+	pidc := chan of int;
+	spawn nslistener(pidc);
+	nslistenerpid = <-pidc;
+}
+
+nslistener(pidc: chan of int)
 {
 	# INFR-28: same long-lived fid + seek-to-0 pattern as
 	# globallistener.  Per-activity events also get lost when
 	# the open-close-reopen gap straddles a publish.
-	nslistenerpid = sys->pctl(0, nil);
 	evpath := sys->sprint("%s/activity/%d/event", mountpt, actid);
+	pidc <-= sys->pctl(0, nil);
 	fd: ref Sys->FD;
 	backoff := 500;
 	for(;;) {
@@ -3072,6 +3086,15 @@ nslistener()
 		backoff = 500;	# reset on successful read
 		ev := strip(string buf[0:n]);
 		sys->seek(fd, big 0, Sys->SEEKSTART);
+		if(hasprefix(ev, "conversation ")) {
+			convEvCh <-= ev;
+			continue;
+		}
+		if(ev == "catalog" || hasprefix(ev, "context ")) {
+			ctxEvCh <-= ev;
+			continue;
+		}
+		<-nslock;
 		if(ev == "status") {
 			loadstatus();
 			updatetile(actid, "status", actstatus);
@@ -3085,10 +3108,6 @@ nslistener()
 			if(s != nil)
 				updatetile(actid, "urgency", strip(s));
 			alt { uievent <-= 1 => ; * => ; }
-		} else if(hasprefix(ev, "conversation ")) {
-			convEvCh <-= ev;
-		} else if(ev == "catalog" || hasprefix(ev, "context ")) {
-			ctxEvCh <-= ev;
 		} else if(hasprefix(ev, "presentation ")) {
 			# Always deliver to lucipres for tab/artifact updates
 			if(lucipres_g != nil)
@@ -3106,6 +3125,7 @@ nslistener()
 				handleprescurrent();
 			}
 		}
+		nslock <-= 1;
 	}
 }
 

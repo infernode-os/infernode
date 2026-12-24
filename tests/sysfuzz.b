@@ -364,6 +364,15 @@ epochkill(lctl: ref FD, pids: list of int, done: chan of int)
 epochleader(pidc: chan of int, go: chan of int, s: int)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD|Sys->FORKNS, nil);
+	# the workers print on an open of their own: a dup of the driver's
+	# is the same open, and one moved by a seek to the largest offset
+	# refused all the driver printed after, "sysfuzz: done" with it
+	out := sys->open("/dev/cons", Sys->OWRITE);
+	if(out != nil){
+		sys->dup(out.fd, 1);
+		sys->dup(out.fd, 2);
+	}
+	out = nil;
 	pidc <-= sys->pctl(0, nil);
 	<-go;
 	for(i := 0; i < nprocs; i++)

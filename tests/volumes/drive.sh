@@ -41,6 +41,14 @@ disk/crypt forget $d/b.img
 sed 1d $d/bkeys | sh -n $v open -r $d/b.img | sed 's/^/raw /'
 ls -l $d/mb/data | sed 's/^/rawfile /'
 sh -n $v lock $d/b.img | sed 's/^/rawlock /'
+# by a password: a slot added by a recovery key, then open -p
+{sed 1q $d/bkeys; echo 'the volume phrase'} | disk/crypt slot password -r $d/b.img word >[2] /dev/null
+echo 'the volume phrase' | sh -n $v open -p $d/b.img | sed 's/^/rawpw /'
+sh -n $v lock $d/b.img > /dev/null
+echo 'the volume phrasf' | sh -n $v open -p $d/b.img >[2=1] | sed 1q | sed 's/^/rawpwbad /'
+{sed 1q $d/akeys; echo 'the volume phrase'} | disk/crypt slot password -r $d/a.img word >[2] /dev/null
+echo 'the volume phrase' | sh -n $v open -p $d/a.img | sed 's/^/gefspw /'
+sh -n $v lock $d/a.img > /dev/null
 sh -n $v rm $d/b.img
 sh -n $v rm $d/b.img >[2=1] | sed 's/^/rmagain /'
 sh -n $v | sed 's/^/list4 /'

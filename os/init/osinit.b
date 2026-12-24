@@ -3423,16 +3423,106 @@ gefsroot(part: string): int
 	dev := part;
 	if(dev[0] != '#' && dev[0] != '/')
 		dev = "#S/" + dev;
+	if(!isvolume(dev))
+		return gefsrun(dev, nil);
+	#
+	# An encrypted volume (diskcrypt(4)), which gefs opens itself.
+	# Nothing that keeps a key is up yet -- factotum and its secstore
+	# are on the disk being opened -- so it is opened by a password's
+	# slot, asked for here, at the console, three times at most. A
+	# volume with no such slot is said by gefs. Not opened, the
+	# machine runs from what else rootpath names: its recovery root
+	# and the card.
+	#
+	sys->print("init: gefs %s is an encrypted volume\n", dev);
+	for(try := 0; try < 3; try++){
+		pw := askpass("password for " + dev + ": ");
+		if(pw == nil){
+			sys->print("init: rootpath: no password given; %s stays locked\n", dev);
+			return 0;
+		}
+		sys->print("init: opening %s ...\n", dev);
+		if(gefsrun(dev, pw))
+			return 1;
+	}
+	sys->print("init: rootpath: %s stays locked\n", dev);
+	return 0;
+}
+
+isvolume(dev: string): int
+{
+	fd := sys->open(dev, Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	magic := array[12] of byte;
+	return sys->pread(fd, magic, len magic, big 0) == len magic && string magic == "diskcrypt 1 ";
+}
+
+# A line typed at the console with its echo off; nil if there is no
+# console to ask at, or nothing was typed.
+askpass(prompt: string): string
+{
+	cons := sys->open("/dev/cons", Sys->OREAD);
+	ctl := sys->open("/dev/consctl", Sys->OWRITE);
+	if(cons == nil || ctl == nil || sys->fprint(ctl, "rawon") < 0){
+		sys->print("init: no console to ask for a password at: %r\n");
+		return nil;
+	}
+	sys->print("%s", prompt);
+	line := array[256] of byte;
+	n := 0;
+	b := array[1] of byte;
+    Read:
+	while(sys->read(cons, b, 1) == 1){
+		case int b[0] {
+		'\n' or '\r' =>
+			break Read;
+		16r08 or 16r7f =>
+			# a rune back: its last byte and the bytes continuing it
+			while(n > 0 && (int line[--n] & 16rC0) == 16r80)
+				;
+		16r15 =>
+			n = 0;
+		* =>
+			if(n < len line)
+				line[n++] = b[0];
+		}
+	}
+	sys->fprint(ctl, "rawoff");
+	sys->print("\n");
+	s := string line[0:n];
+	for(i := 0; i < len line; i++)
+		line[i] = byte 0;
+	return s;
+}
+
+# gefs on dev, at /n/gefs; pw, if there is one, the password of the
+# volume dev is, which gefs reads from its standard input (-P).
+gefsrun(dev, pw: string): int
+{
 	gefs := load Command "/dis/disk/gefs.dis";
 	if(gefs == nil){
 		sys->print("init: rootpath: cannot load /dis/disk/gefs.dis: %r\n");
 		return 0;
 	}
-	{
-		gefs->init(nil, "disk/gefs" :: "-M" :: "main:/n/gefs" ::
-			"-M" :: "adm:/n/gefs.adm" :: "-M" :: "dump:/n/dump" :: dev :: nil);
-	} exception e {
-	"*" =>
+	args := "-M" :: "main:/n/gefs" :: "-M" :: "adm:/n/gefs.adm" :: "-M" :: "dump:/n/dump" :: dev :: nil;
+	done := chan of string;
+	if(pw != nil){
+		p := array[2] of ref Sys->FD;
+		if(sys->pipe(p) < 0){
+			sys->print("init: rootpath: pipe: %r\n");
+			return 0;
+		}
+		b := array of byte (pw + "\n");
+		sys->write(p[1], b, len b);
+		for(i := 0; i < len b; i++)
+			b[i] = byte 0;
+		p[1] = nil;
+		spawn gefsproc(gefs, "disk/gefs" :: "-P" :: args, p[0], done);
+		p[0] = nil;
+	}else
+		spawn gefsproc(gefs, "disk/gefs" :: args, nil, done);
+	if((e := <-done) != nil){
 		sys->print("init: rootpath: gefs %s: %s\n", dev, e);
 		return 0;
 	}
@@ -3443,6 +3533,24 @@ gefsroot(part: string): int
 	}
 	sys->print("init: gefs %s on /n/gefs\n", dev);
 	return 1;
+}
+
+# In file descriptors of its own (the name space is still everyone's),
+# so that a password's pipe can be its standard input.
+gefsproc(gefs: Command, argv: list of string, in: ref Sys->FD, done: chan of string)
+{
+	sys->pctl(Sys->FORKFD, nil);
+	if(in != nil)
+		sys->dup(in.fd, 0);
+	in = nil;
+	{
+		gefs->init(nil, argv);
+	} exception e {
+	"*" =>
+		done <-= e;
+		exit;
+	}
+	done <-= nil;
 }
 
 #

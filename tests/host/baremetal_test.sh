@@ -396,6 +396,13 @@ build_kernel() {
             # the card is, and must be the build that matches the disk.
             # Everything it loads is here already (arg, daytime, styx).
             "/dis/disk/gefs.dis=$ROOT/dis/disk/gefs.dis"
+            # ...and, for a root that is an encrypted volume
+            # (diskcrypt(4)), what gefs opens one with: it is opened
+            # before the card's /dis is anybody's.
+            "/dis/lib/diskcrypt.dis=$ROOT/dis/lib/diskcrypt.dis"
+            "/dis/lib/keyslot.dis=$ROOT/dis/lib/keyslot.dis"
+            "/dis/lib/random.dis=$ROOT/dis/lib/random.dis"
+            "/dis/lib/twofa.dis=$ROOT/dis/lib/twofa.dis"
             "/dev="
             "/net="
             "/prog="
@@ -6770,6 +6777,20 @@ PYEOF
         *) echo "      $l" ;;
         esac
     done < <(python3 "$ROOT/tests/host/dist_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
+
+    #
+    # A board whose disk is an encrypted volume (diskcrypt(4)): opened
+    # by a password asked for at the console, before anything that
+    # keeps a key is up; a wrong one refused; none, and the machine
+    # comes up on its card.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/cryptroot_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
 
     #
     # The login screen a board shows, and the Desktop chosen on it.

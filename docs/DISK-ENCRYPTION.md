@@ -27,7 +27,7 @@ key for the others that have a slot for one.
 | secstore, factotum's key file | Their own AES-256-GCM, as before |
 | A hosted machine's `~/.infernode` | The host's disk encryption (FileVault, BitLocker, LUKS). The host's own programs are expected to reach those files, so InferNode does not encrypt them a second time. `sh /lib/sh/hostcrypt` asks the host whether it is on, and the security check reports it (DISK-HOST) |
 | A board's boot partition | In clear: the firmware must read it. Nothing secret belongs there |
-| The disk a board starts from | Not yet (below) |
+| The disk a board keeps its users on | A gefs on a volume, named in `rootpath`, opened by a password at boot (below) |
 
 ## Who can read what
 
@@ -92,13 +92,41 @@ In the constant-time C that a Pi 3, a Pi 4 and a Zero 2 W use, XTS runs at
 about 70 MB/s on this processor and will be less on theirs. Measure on the
 board (`disk/fsbench`).
 
+## A board's own disk
+
+A board takes its `/usr`, and with it its keys, from the first source
+its card's `rootpath` names that has one. That source can be a gefs on
+an encrypted volume:
+
+    ; disk/crypt init '#S/nvme0p3' > /tmp/keys      # two recovery keys: write them down
+    ; {sed 1q /tmp/keys; echo 'the password'} | disk/crypt slot password -r '#S/nvme0p3' boot
+    ; sed 1q /tmp/keys | disk/gefs -K -r inferno '#S/nvme0p3'
+    ; echo 'gefs nvme0p3' > /n/dos/rootpath; echo local >> /n/dos/rootpath
+
+At the next boot the console says the disk is an encrypted volume and
+asks for its password, echoing nothing, three times at most. Nothing
+that keeps a key is running yet (factotum and its secstore are on the
+disk being opened), so it is a password's slot that opens it. With no
+password given, or three wrong ones, the disk stays locked and the
+machine comes up on its card, where a recovery key can be used by hand.
+
+A machine that must restart with nobody there cannot have its disk
+locked by something a person types. Leave its disk in clear and keep
+its secrets in a volume that a person opens when they are there, or
+accept that it waits for one.
+
+The prompt is at the console: the serial line, or the screen's text
+with a keyboard. `tests/host/cryptroot_board.py` boots it under QEMU;
+it has not been run on a board.
+
 ## Not built yet
 
-1. The disk a board starts from: its key has to be had before the
-   system, and its secstore, are up. A slot opened by a password
-   (`disk/crypt slot password`, `-P`) is there for it; what asks for the
-   password at boot is not. Until then a board's boot card, with its
-   Wi-Fi password, is in clear.
+1. A board's boot card itself. Its firmware, kernel and the system's
+   trees are read by the boot ROM and the kernel before anything can be
+   opened, and stay in clear; they are the same for everyone. What is
+   a user's is on the encrypted disk (below). A Wi-Fi password in the
+   card's `wifi` file is in clear: join with wifi(1), which keeps the
+   key in factotum, on the encrypted disk, and remove the file.
 2. Opening and locking a volume from Settings while a session runs: a
    mount made there is Settings' own. Settings' Disks panel lists the
    volumes, says whether each opens at login, adds and removes their

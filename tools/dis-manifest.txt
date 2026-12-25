@@ -366,6 +366,7 @@ dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
+dis/lib/lenddev.dis
 dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dict.dis
@@ -782,6 +783,7 @@ dis/tests/charon_memstop.dis
 dis/tests/charon_restrict.dis
 dis/tests/faulttrace.dis
 dis/tests/ftree_fuzz.dis
+dis/tests/filetimes_test.dis
 dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis

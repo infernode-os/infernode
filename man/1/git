@@ -140,6 +140,16 @@ makes the index hold each
 .I path
 as the work tree has it, a directory with all that is in it; a file
 that has gone from the work tree goes from the index.
+A file that may be executed is recorded as one, unless
+.B filemode
+in the
+.B [core]
+section of
+.B .git/config
+is
+.BR false ,
+as it is taken to be on Windows, where permissions do not say:
+a file then keeps the mode the index has for it.
 .I Rm
 removes files from the index and the work tree, with
 .B -c

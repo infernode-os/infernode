@@ -632,7 +632,9 @@ Rig: adt {
 rig(r: ref Responder): ref Rig
 {
 	for(try := 0; try < 20; try++){
-		port := 20000 + int (random->randombuf(Random->NotQuiteRandom, 2)[0]) * 150 + try;
+		# Below 32768, where Linux's own choices for outgoing calls begin;
+		# Windows's begin at 49152.
+		port := 20000 + int (random->randombuf(Random->NotQuiteRandom, 2)[0]) * 45 + try;
 		# On every address: one announced on 127.0.0.1 is an IPv6 socket
 		# bound to the v4-mapped address, which macOS will not send from
 		# ("No route to host").

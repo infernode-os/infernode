@@ -21,6 +21,7 @@ if {~ $case llmro} {
 	mount -A '#ssettingssave/fs' /lib/ndb
 }
 if {~ $case email} {
+	mkdir -p /mnt/msg
 	memfs /mnt/msg
 	> /mnt/msg/ctl
 	> /mnt/msg/status

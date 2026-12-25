@@ -4,6 +4,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 #define ROTL(x, n) (((x) << (n)) | ((x) >> (32-(n))))
 
@@ -55,6 +56,7 @@ put32(uchar *p, u32int v)
 void
 setupChaChastate(ChaChastate *s, uchar *key, int keylen, uchar *nonce, int noncelen, int rounds)
 {
+	DITON;
 	memset(s, 0, sizeof(*s));
 	s->rounds = rounds;
 
@@ -120,6 +122,7 @@ static void (*volatile block_fn)(u32int*, const u32int*, int) = chacha_block;
 void
 chacha_encrypt(uchar *src, int n, ChaChastate *s)
 {
+	DITON;
 	u32int block[16];
 	int i, m, ran;
 

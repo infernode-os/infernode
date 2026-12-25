@@ -1,6 +1,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * Whether p and q can be a DSA key's (FIPS 186-4 4.1): q divides p-1
@@ -40,6 +41,7 @@ dsaparamsok(mpint *p, mpint *q)
 DSApriv*
 dsagen(DSApub *opub)
 {
+	DITON;
 	DSApub *pub;
 	DSApriv *priv;
 	mpint *exp;

@@ -13,7 +13,8 @@ from common import Case, Skip
 PREC = {"**": 14, "*": 13, "/": 13, "%": 13, "//": 13, "+": 12, "-": 12, "<<": 11, ">>": 11, ">": 10, ">=": 10, "<": 10, "<=": 10, "<->": 10,
 	"==": 9, "!=": 9, "->": 9, "<-": 9, "&": 8, "↑": 8, "^": 7, "|": 6, "↓": 6, "&&": 5, "||": 4, "?": 3}
 FUNS = {"abs": abs, "ceiling": math.ceil, "floor": math.floor, "sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "exp": math.exp, "log": math.log,
-	"atan": math.atan, "cbrt": math.cbrt, "sign": lambda x: (x > 0) - (x < 0), "int": math.trunc, "frac": lambda x: math.modf(x)[0], "round": round, "tanh": math.tanh}
+	"atan": math.atan, "cbrt": getattr(math, "cbrt", lambda x: math.copysign(abs(x) ** (1/3), x)),	# math.cbrt is Python 3.11's
+	 "sign": lambda x: (x > 0) - (x < 0), "int": math.trunc, "frac": lambda x: math.modf(x)[0], "round": round, "tanh": math.tanh}
 FUNS2 = {"max": max, "min": min, "atan2": math.atan2, "pow": None}
 WHOLE = ("abs", "ceiling", "floor", "sign", "int", "frac", "round", "max", "min")
 

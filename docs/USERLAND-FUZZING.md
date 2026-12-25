@@ -247,7 +247,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/keyring` `wm/wallet` `wm/settings` `wm/rt` Matrix's `comp-list` | `tests/host/wm_names_test.sh`, looked for after `wm/ftree` | a name from outside (an LLM server's model, a wallet's account, a path, a composition, a key's attribute) was run as Tk commands |
 | `wm/keyring` | `tests/host/wm_keyring_test.sh` | deleting a key deleted others that had its attributes; a password with a blank was cut there, the rest shown in the clear as attributes; a key with a blank in an attribute could not be deleted; a failed save was reported as done |
 | `wm/settings` | `tests/host/settings_save_test.sh`; its files read-only, missing and in odd forms | a configuration that could not be written was "saved"; the settings after `email.conf`'s first line were not registered |
-| `wm/sam` | `tools/cmdfuzz/sam.py`, a model of its command language, through `tests/samprobe.b`; `tests/host/sam_large_test.sh` | `^` and `$` not matched at a range's or the file's end; line 4294967297 taken for line 1; a file whose read failed part way taken as whole and written so; a file of 6MB, or a command too large for the heap, ended it, the text unsaved; a substitution all through a large file took time by the square of its size |
+| `wm/sam` | `tools/cmdfuzz/sam.py`, a model of its command language, through `tests/samprobe.b`; `tests/host/sam_large_test.sh` | line 4294967297 taken for line 1; a file whose read failed part way taken as whole and written so; a file of 6MB, or a command too large for the heap, ended it, the text unsaved; a substitution all through a large file took time by the square of its size |
 
 ## Next
 

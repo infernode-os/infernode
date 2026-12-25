@@ -507,7 +507,7 @@ execute(r: string, startp: int, eof: int): array of (int, int)
 			nl[0].inst = nil;
 			ntl := nnl;
 			nnl = 0;
-			if(sel[0].q0 < 0 && (wrapped != 2 || p < startp || startp == eof)){
+			if(sel[0].q0 < 0 && (!wrapped || p < startp || startp == eof)){
 				# add first instruction to this list
 				if(++ntl >= NLIST)
 					raise OVERFLOW;
@@ -541,8 +541,7 @@ execute(r: string, startp: int, eof: int): array of (int, int)
 						continue;
 					}
 				EOL =>
-					# not c: there is none at the range's end
-					if(p >= nc || r[p] == '\n'){
+					if(c == '\n' || p >= nc){
 						inst = inst.next;
 						continue;
 					}
@@ -642,7 +641,7 @@ bexecute(r: string, startp: int): array of (int, int)
 			nl[0].inst = nil;
 			ntl := nnl;
 			nnl = 0;
-			if(sel[0].q0 < 0 && (wrapped != 2 || p > startp)){
+			if(sel[0].q0 < 0 && (!wrapped || p > startp)){
 				# add first instruction to this list
 				if(++ntl >= NLIST)
 					raise OVERFLOW;

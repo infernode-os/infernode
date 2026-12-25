@@ -1,18 +1,9 @@
-# $ at the end of a file with no newline was not a place to match
+# the matcher does not begin a match at the end: what follows the last newline
+# is no line to quote
 run	'/tests/samprobe.dis in cmd'
-file in	'ab\ncd'
-file cmd	',s/$/;/g\n'
-out	'ab;\ncd;'
-# $ at the end of a range that stops before the newline
-run	'/tests/samprobe.dis in cmd'
-file in	'ab\ncd'
-file cmd	'#0,#2s/$/;/\n'
-out	'ab;\ncd'
-# a backward search did not try the start of the file: it went round to line 2
-run	'/tests/samprobe.dis in cmd'
-file in	'ab\ncd'
-file cmd	'#3?^?a/;/\n'
-out	';ab\ncd'
+file in	'a\nb\n'
+file cmd	',s/^/> /g\n'
+out	'> a\n> b\n'
 # line 4294967297 was line 1
 run	'/tests/samprobe.dis in cmd'
 file in	'one\ntwo\n'

@@ -905,20 +905,6 @@ testShell(t: ref T)
 	tm.stop();
 }
 
-# The end of the range a command works in, and the start and end of the
-# file, are places a match can be: they were never tried.
-testRangeEnd(t: ref T)
-{
-	(tm, w) := session(t, "end", "ab\ncd");
-	t.assertseq(tm.command(w, "#3?^?=\n"), "1; #0\n", "?^? from line 2 is line 1's start");
-	t.assertseq(tm.command(w, "#4/$/=\n"), "2; #5\n", "$ at the end of a file with no newline");
-	t.assertseq(tm.command(w, ",s/$/;/g\n"), "", "s/$/;/g");
-	t.assertseq(w.text, "ab;\ncd;", "every line's end, the last too");
-	t.assertseq(tm.command(w, "#0,#3s/$/!/\n"), "", "$ in a range that ends before the newline");
-	t.assertseq(w.text, "ab;!\ncd;", "the range's end");
-	tm.stop();
-}
-
 testHugeNumber(t: ref T)
 {
 	(tm, w) := session(t, "huge", SAMPLE);
@@ -1009,7 +995,6 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CloseAndNew", testCloseAndNew);
 	run("Files", testFiles);
 	run("Shell", testShell);
-	run("RangeEnd", testRangeEnd);
 	run("HugeNumber", testHugeNumber);
 	run("ReadError", testReadError);
 

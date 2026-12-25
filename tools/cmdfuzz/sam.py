@@ -17,9 +17,12 @@ class Err(Exception):
 	pass
 
 
-def find(x, s, start, stop, back=False):
+def find(x, s, start, stop, back=False, addr=False):
 	"""the leftmost longest match of x in s from start, ending by stop; back:
-	the one that ends last, by start, and begins first"""
+	the one that ends last, by start, and begins first.  As Plan 9's, it
+	does not begin a match at stop, so that ,s/^/> /g leaves alone what
+	follows the last newline, nor end one at 0 going back; and a newline
+	at stop is not seen by $"""
 	memo = {}
 
 	def ends(x, i):
@@ -46,7 +49,7 @@ def find(x, s, start, stop, back=False):
 		if t == "bol":
 			return {i} if i == 0 or s[i - 1] == "\n" else set()
 		if t == "eol":
-			return {i} if i == len(s) or s[i] == "\n" else set()
+			return {i} if i == len(s) or s[i] == "\n" and (back or i < stop) else set()
 		if t == "cat":
 			r = {i}
 			for y in x[1]:
@@ -67,9 +70,9 @@ def find(x, s, start, stop, back=False):
 		return r
 
 	if back:
-		l = [(e, -b) for b in range(start + 1) for e in ends(x, b) if e <= start]
+		l = [(e, -b) for b in range(start + 1) for e in ends(x, b) if 0 < e <= start]
 		return (-max(l)[1], max(l)[0]) if l else None
-	for b in range(start, stop + 1):
+	for b in range(start, stop + (start == stop and not addr)):
 		r = ends(x, b)
 		if r:
 			return b, max(r)
@@ -161,10 +164,10 @@ class Sam:
 			elif k == "/":
 				p = q[1]
 				n = len(self.t)
-				m = find(v, self.t, p, n) or find(v, self.t, 0, n)
+				m = find(v, self.t, p, n, addr=True) or find(v, self.t, 0, n, addr=True)
 				if m == (p, p):
 					p = p + 1 if p < n else 0
-					m = find(v, self.t, p, n) or find(v, self.t, 0, n)
+					m = find(v, self.t, p, n, addr=True) or find(v, self.t, 0, n, addr=True)
 				if m is None:
 					raise Err()
 				q = m

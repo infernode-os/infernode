@@ -98,6 +98,7 @@ TARG=\
 	spoken_test.dis\
 	edit_test.dis\
 	editor_fuzz.dis\
+	ftree_fuzz.dis\
 	editor_test.dis\
 	example_test.dis\
 	kbdecode_test.dis\

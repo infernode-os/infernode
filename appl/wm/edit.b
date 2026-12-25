@@ -381,8 +381,9 @@ do_limbo_check(s : string)
 		last_kw_is_block = 0;
 	# If the line is just indentation plus '}', rewrite it
 	# to have one less indent.
-		if ( first_char ) {
-			current := int cmd(ed, ".b.t index insert");
+		current := int cmd(ed, ".b.t index insert");
+		if ( first_char && isindent(tk->cmd(ed, ".b.t get " +
+						string current + ".0 insert-1chars")) ) {
 			cmd(ed, ".b.t delete " +
 						string current + ".0 insert");
 			add_indent();
@@ -412,6 +413,14 @@ do_limbo_check(s : string)
 	if ( in_comment )
 		cmd(ed, ".b.t tag add comment insert-1chars");
 	first_char = 0;
+}
+
+isindent(s : string) : int
+{
+	for ( i := 0; i < len s; i++ )
+		if ( s[i] != ' ' && s[i] != '\t' )
+			return 0;
+	return 1;
 }
 
 look_keyword(word : string)
@@ -448,7 +457,6 @@ do_open(): int
 		fname := selectfile->filename(context, ed.image, "", nil, path);
 		if(fname == "")
 			break;
-		cmd(ed, ".b.t delete 1.0 end");
 		e := loadtfile(fname);
 		if(e == nil) {
 			basepath(fname);
@@ -607,10 +615,10 @@ do_replaceall()
 }
 	
 
+# The file in place of the text, once it has been read: one that cannot
+# be leaves the text, and the name Save would write it to, as they were.
 loadtfile(path: string): string
 {
-	if ( path != nil && path[0] == '/' )
-		basepath(path);
 	fd := sys->open(path, sys->OREAD);
 	if(fd == nil)
 		return "Can't open "+path+", the error was:\n"+sys->sprint("%r");
@@ -622,20 +630,25 @@ loadtfile(path: string): string
 
 	cmd(ed, "cursor -bitmap cursor.wait");
 	BLEN: con 8192;
-	buf := array[BLEN+Sys->UTFmax] of byte;
+	buf := array[BLEN] of byte;
 	inset := 0;
-	for(;;) {
-		n := sys->read(fd, buf[inset:], BLEN);
-		if(n <= 0)
-			break;
-		n += inset;
-		nutf := sys->utfbytes(buf, n);
-		s := string buf[0:nutf];
-		# move any partial rune to beginning of buffer
-		inset = n-nutf;
-		buf[0:] = buf[nutf:n];
-		cmd(ed, ".b.t insert end '" + s);
+	while((n := sys->read(fd, buf[inset:], len buf - inset)) > 0) {
+		inset += n;
+		if(inset == len buf) {
+			nbuf := array[2*len buf] of byte;
+			nbuf[0:] = buf;
+			buf = nbuf;
+		}
 	}
+	if(n < 0) {
+		e := "Can't read "+path+", the error was:\n"+sys->sprint("%r");
+		cmd(ed, "cursor -default");
+		return e;
+	}
+	cmd(ed, ".b.t delete 1.0 end");
+	cmd(ed, ".b.t insert end '" + string buf[0:inset]);
+	if ( path != nil && path[0] == '/' )
+		basepath(path);
 	if ( is_limbo )
 		mark_keyw_comm();
 	curfile = path;

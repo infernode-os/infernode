@@ -140,7 +140,16 @@ supports commands:
 .BR clean ","
 .BR dirty ","
 .BR "insert line col text" ","
-.BR "delete sl sc el ec" "."
+.BR "delete sl sc el ec" ","
+.BR "replace find\etrepl" ","
+.BR "replaceall find\etrepl" "."
+(\fB\et\fP is a tab.)
+The text of
+.BR insert ,
+.B replace
+and
+.B replaceall
+is taken as it is, its blanks and newlines included.
 .PP
 A write to
 .B body

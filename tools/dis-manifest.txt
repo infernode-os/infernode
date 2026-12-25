@@ -828,6 +828,7 @@ dis/tests/docprobe.dis
 dis/tests/draw_release_test.dis
 dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
+dis/tests/editor_fuzz.dis
 dis/tests/editor_test.dis
 dis/tests/env_rclose_test.dis
 dis/tests/ethcrypto_test.dis

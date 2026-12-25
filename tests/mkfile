@@ -97,6 +97,7 @@ TARG=\
 	dialspeech_test.dis\
 	spoken_test.dis\
 	edit_test.dis\
+	editor_fuzz.dis\
 	editor_test.dis\
 	example_test.dis\
 	kbdecode_test.dis\

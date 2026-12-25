@@ -233,6 +233,15 @@ documents' by `pdf_hostile_test`, `mermaid_charts_test` and
 by CI. That one is `brotli`: it needs Python's `brotli` module, and
 makes no case where there is none, as in CI.
 
+### Programs with a window
+
+Each has a fuzzer of its own, run under `wm/wm` with the SDL dummy
+driver: keys, clicks and its files, held to a model.
+
+| Program | Fuzzer | Found |
+|---|---|---|
+| `wm/editor` | `tests/editor_fuzz.b`, run by `tests/host/editor_fuzz_test.sh` | a paste was not undone, and the undo before it cut the wrong text; a delete past the end, and an undo after another file was opened, ended it, the text unsaved |
+
 ## Next
 
 What the tables above leave out of `appl/cmd`, by how much rests on it.
@@ -245,6 +254,9 @@ Many servers here have tests of their own already; these have few or none. Read 
 
 ## Known and left
 
+- `wm/editor` drops unsaved text without asking when its window is deleted
+  from the window manager, or its `ctl` is written `open` or `new`.
+  A file that is not UTF-8 is saved with U+FFFD for each bad byte.
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.
 - `url` takes a scheme with nothing after it (`http:`) for a path, and
@@ -255,7 +267,6 @@ Many servers here have tests of their own already; these have few or none. Read 
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as
   their manual pages have it. Do not give them a stranger's file.
-- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.

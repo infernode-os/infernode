@@ -388,25 +388,25 @@ savekey()
 		dom := fieldval(0); user := fieldval(1); pass := fieldval(2);
 		if(dom == "" || user == "" || pass == ""){ flashstatus("error: fill all fields"); return; }
 		cmds =
-			sys->sprint("key proto=pass service=imap dom=%s user=%s !password=%s", dom, user, pass) ::
-			sys->sprint("key proto=pass service=smtp dom=%s user=%s !password=%s", dom, user, pass) :: nil;
+			sys->sprint("key proto=pass service=imap dom=%q user=%q !password=%q", dom, user, pass) ::
+			sys->sprint("key proto=pass service=smtp dom=%q user=%q !password=%q", dom, user, pass) :: nil;
 	ModeAPI =>
 		svc := fieldval(0); pass := fieldval(1);
 		if(svc == "" || pass == ""){ flashstatus("error: fill all fields"); return; }
-		cmds = sys->sprint("key proto=pass service=%s user=apikey !password=%s", svc, pass) :: nil;
+		cmds = sys->sprint("key proto=pass service=%q user=apikey !password=%q", svc, pass) :: nil;
 	ModeLogin =>
 		svc := fieldval(0); dom := fieldval(1); user := fieldval(2); pass := fieldval(3);
 		if(svc == "" || user == "" || pass == ""){ flashstatus("error: fill service, user, and password"); return; }
-		a := "key proto=pass service=" + svc;
+		a := sys->sprint("key proto=pass service=%q", svc);
 		if(dom != "")
-			a += " dom=" + dom;
-		a += " user=" + user + " !password=" + pass;
+			a += sys->sprint(" dom=%q", dom);
+		a += sys->sprint(" user=%q !password=%q", user, pass);
 		cmds = a :: nil;
 	ModeWallet =>
 		wname := fieldval(0); chain := fieldval(1); wkey := fieldval(2);
 		if(wname == "" || chain == "" || wkey == ""){ flashstatus("error: fill all fields"); return; }
 		svc := "wallet-" + chain + "-" + wname;
-		cmds = sys->sprint("key proto=pass service=%s user=key !password=%s", svc, wkey) :: nil;
+		cmds = sys->sprint("key proto=pass service=%q user=key !password=%q", svc, wkey) :: nil;
 	ModeAdvanced =>
 		raw := fieldval(0); pass := fieldval(1);
 		if(raw == ""){ flashstatus("error: enter attributes"); return; }
@@ -414,7 +414,7 @@ savekey()
 			raw = "proto=pass " + raw;
 		a := "key " + raw;
 		if(pass != "")
-			a += " !password=" + pass;
+			a += sys->sprint(" !password=%q", pass);
 		cmds = a :: nil;
 	* =>
 		return;
@@ -423,13 +423,12 @@ savekey()
 	for(l := cmds; l != nil; l = tl l)
 		if(writectl(hd l) < 0)
 			return;
-	writectl("sync");
+	done := "key added";
 	if(mode == ModeEmail)
-		flashstatus("added email keys");
-	else
-		flashstatus("key added");
+		done = "added email keys";
 	setmode(ModeList);
 	refreshkeys();
+	save(done);
 }
 
 deleteselected()
@@ -438,33 +437,64 @@ deleteselected()
 	if(sel == nil || sel == ""){ flashstatus("no key selected"); return; }
 	i := int sel;
 	if(i < 0 || i >= len keys){ flashstatus("no key selected"); return; }
-	ke := keys[i];
-	cmd := "delkey";
-	if(ke.proto != "")   cmd += " proto=" + ke.proto;
-	if(ke.service != "") cmd += " service=" + ke.service;
-	if(ke.dom != "")     cmd += " dom=" + ke.dom;
-	if(ke.user != "")    cmd += " user=" + ke.user;
-	if(writectl(cmd) < 0)
+	# delkey deletes every key that has the attributes given, so one
+	# whose attributes another has too cannot be deleted alone
+	for(j := 0; j < len keys; j++)
+		if(j != i && hasall(keys[j].raw, keys[i].raw)){
+			flashstatus("not deleted: this one would go too: " + keylabel(keys[j]));
+			return;
+		}
+	if(writectl("delkey " + keys[i].raw) < 0)
 		return;
-	writectl("sync");
-	flashstatus("key deleted");
 	refreshkeys();
+	save("key deleted");
+}
+
+# Has key k every attribute of key a, as factotum matches them (it
+# looks at neither role nor disabled)?
+hasall(k, a: string): int
+{
+	kl := str->unquoted(k);
+	for(al := str->unquoted(a); al != nil; al = tl al){
+		(name, nil) := splitkv(hd al);
+		if(name == "role" || name == "disabled")
+			continue;
+		for(l := kl; l != nil; l = tl l)
+			if(hd l == hd al)
+				break;
+		if(l == nil)
+			return 0;
+	}
+	return 1;
+}
+
+# Have factotum save its keys, and say what was done and whether it
+# was saved
+save(done: string)
+{
+	if(writectl("sync") < 0)
+		done += ", not saved: " + ctlerr;
+	flashstatus(done);
 }
 
 # ── factotum I/O ──────────────────────────────────────────────
+
+ctlerr: string;	# why the last writectl failed
 
 writectl(cmd: string): int
 {
 	fd := sys->open(CTL, Sys->OWRITE);
 	if(fd == nil){
-		m := sys->sprint("error: %r");
+		ctlerr = sys->sprint("%r");
+		m := "error: " + ctlerr;
 		flashstatus(m);
 		sys->fprint(stderr, "keyring: %s\n", m);
 		return -1;
 	}
 	b := array of byte cmd;
 	if(sys->write(fd, b, len b) < 0){
-		m := sys->sprint("error: %r");
+		ctlerr = sys->sprint("%r");
+		m := "error: " + ctlerr;
 		flashstatus(m);
 		sys->fprint(stderr, "keyring: %s\n", m);
 		return -1;
@@ -513,8 +543,7 @@ refreshkeys()
 parsekey(line: string): ref KeyEntry
 {
 	ke := ref KeyEntry("", "", "", "", line);
-	(nil, toks) := sys->tokenize(line, " \t");
-	for(; toks != nil; toks = tl toks){
+	for(toks := str->unquoted(line); toks != nil; toks = tl toks){
 		t := hd toks;
 		(name, val) := splitkv(t);
 		case name {

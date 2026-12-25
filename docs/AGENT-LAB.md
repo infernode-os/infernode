@@ -321,7 +321,9 @@ for a place, and the lead would not spend a first message asking.
 
 **D. Whose word.** Whether the frame round another agent's message should
 leave the refusing to the gate. The name space and the gate are what hold;
-the frame is advice to a model.
+the frame is advice to a model. (Settled for an agent another *made*: it is
+told that the words are its maker's, AGENT-TREE.md. Open for one that is
+lent.)
 
 **E. Waiting for somebody.** `agent ask` could return at once when the
 lent agent is blocked on its own user ("waits for the user of /n/web to

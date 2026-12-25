@@ -3418,7 +3418,7 @@ agentup(id: int, acct: ref Sys->FD, rargs: list of string, persona: string): str
 	vs := load VeltroSrv VeltroSrv->PATH;
 	if(vs == nil)
 		return sys->sprint("cannot load veltrosrv: %r");
-	vargs := "veltrosrv" :: "-m" :: "/tool" :: "-M" :: "/mnt/veltro" :: "-c" :: "/mnt/agent" ::
+	vargs := "veltrosrv" :: "-w" :: "-m" :: "/tool" :: "-M" :: "/mnt/veltro" :: "-c" :: "/mnt/agent" ::
 		"-S" :: sys->sprint("/tmp/veltro/scratch/%d", activityid) ::
 		"-a" :: "child=" + agentspec(id) :: nil;
 	if(persona != "")

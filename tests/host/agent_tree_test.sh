@@ -290,8 +290,8 @@ expect "the client view has its session" ask '^/n/c1/[0-9]'
 expectnot "and no operator file" ask '^/n/c1/[0-9]*/\(approve\|note\|context\)$'
 expect "the operator view has its words, headed agent" ask '^== agent$'
 expect "the agent made used its own read" ask 'tool read: done'
-pycheck "the agent made heard the message as another agent's" \
-	'sys.exit(0 if any(u.startswith("[harness: what follows was written to your input by another agent") and "SCENARIO:kid_read go" in u for u in allu) else 1)'
+pycheck "the agent made heard the message as its maker's, and not the user's" \
+	'sys.exit(0 if any(u.startswith("[harness: what follows is from the agent that made you, not from the user") and "SCENARIO:kid_read go" in u for u in allu) else 1)'
 
 expect "a tool it does not hold is refused in the call" greedy 'denied tool exec (not in delegation budget)'
 expectnot "and nothing is made for it" greedy 'agent [0-9]* made'

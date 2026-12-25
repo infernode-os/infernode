@@ -4,7 +4,7 @@ veltrosrv \- the Veltro agent harness, served as files
 .SH SYNOPSIS
 .B veltrosrv
 [
-.B -Av
+.B -Avw
 ] [
 .B -n
 .I maxsteps
@@ -172,6 +172,13 @@ mount a client view at
 .I clientmount
 too.  It may be given more than once: each is a client view of its own,
 with its own sessions.
+.TP
+.B -w
+the client view is that of the agent this one was made by
+.RI ( tools9p (8)'s
+.BR agents ):
+what comes through it is given to the model as its maker's words, the
+work it was made for, and still not the user's.
 .TP
 .B -A
 its sessions keep the activity's todo list, plans and memory, as

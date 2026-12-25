@@ -61,7 +61,13 @@ it, by the tree it serves, not by a check.
         S/ctl  cancel | close            S/ctl       gate, role, maxsteps
 
 Words written to `input` through the client view are another agent's;
-through the operator view, the user's. The server heads them so.
+through the operator view, the user's. The server heads them so. An agent
+that another made is told that they are its maker's and the work it was
+made for (`veltrosrv -w`): told only that they were another agent's and
+granted nothing, Haiku declined 22 of 66 first briefs, waiting for a user
+it does not have, and 7 of 18 pieces of work failed for it; told whose they
+are, none of 54 and none. Sonnet declined none either way. A lent agent
+is told what it was: whoever writes to it did not make it.
 
 Each attach of the client view (each `-c`) is a view of its own: it holds
 the sessions made through its `new`, at most 16 alive at once, and no

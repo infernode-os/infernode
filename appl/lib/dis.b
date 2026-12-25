@@ -203,6 +203,26 @@ init()
 
 loadobj(disfile: string): (ref Mod, string)
 {
+	# a file cut short or damaged is an error, not its reader's end
+	{
+		return readobj(disfile);
+	} exception e {
+	"*" =>
+		disobj = nil;
+		return (nil, "malformed module: "+e);
+	}
+}
+
+# A count of things in the file, each of a byte at least.
+count(n: int): int
+{
+	if(n < 0 || n > len disobj)
+		raise "bad count";
+	return n;
+}
+
+readobj(disfile: string): (ref Mod, string)
+{
 	fd := sys->open(disfile, sys->OREAD);
 	if(fd == nil)
 		return (nil, "open failed: "+sprint("%r"));
@@ -242,7 +262,7 @@ loadobj(disfile: string): (ref Mod, string)
 	m.entry = operand();
 	m.entryt = operand();
 
-	m.inst = array[m.isize] of ref Inst;
+	m.inst = array[count(m.isize)] of ref Inst;
 	for(i := 0; i < m.isize; i++) {
 		o := ref Inst;
 		o.op = int disobj[disptr++];
@@ -278,7 +298,7 @@ loadobj(disfile: string): (ref Mod, string)
 		m.inst[i] = o;
 	}
 
-	m.types = array[m.tsize] of ref Type;
+	m.types = array[count(m.tsize)] of ref Type;
 	for(i = 0; i < m.tsize; i++) {
 		h := ref Type;
 		operand();	# type id (unused)
@@ -306,7 +326,7 @@ loadobj(disfile: string): (ref Mod, string)
 			dat = ref Data.Bytes(op, n, offset, disobj[disptr:disptr+n]);
 			disptr += n;
 		DEFW =>
-			words := array[n] of int;
+			words := array[count(n)] of int;
 			for(i = 0; i < n; i++)
 				words[i] = getw();
 			dat = ref Data.Words(op, n, offset, words);
@@ -315,7 +335,7 @@ loadobj(disfile: string): (ref Mod, string)
 			disptr += n;
 		DEFF =>
 			if(math != nil){
-				reals := array[n] of real;
+				reals := array[count(n)] of real;
 				for(i = 0; i < n; i++)
 					reals[i] = math->bits64real(getl());
 				dat = ref Data.Reals(op, n, offset, reals);
@@ -333,7 +353,7 @@ loadobj(disfile: string): (ref Mod, string)
 		DAPOP =>
 			dat = ref Data.Arestore(op, n, offset);
 		DEFL =>
-			bigs := array[n] of big;
+			bigs := array[count(n)] of big;
 			for(i = 0; i < n; i++)
 				bigs[i] = getl();
 			dat = ref Data.Bigs(op, n, offset, bigs);
@@ -347,7 +367,7 @@ loadobj(disfile: string): (ref Mod, string)
 
 	m.name = gets();
 
-	m.links = array[m.lsize] of ref Link;
+	m.links = array[count(m.lsize)] of ref Link;
 	for(i = 0; i < m.lsize; i++) {
 		l := ref Link;
 		l.pc = operand();
@@ -363,10 +383,10 @@ loadobj(disfile: string): (ref Mod, string)
 
 	if(m.rt & Dis->HASLDT){
 		nl := operand();
-		imps := array[nl] of array of ref Import;
+		imps := array[count(nl)] of array of ref Import;
 		for(i = 0; i < nl; i++){
 			n := operand();
-			imps[i] = array[n] of ref Import;
+			imps[i] = array[count(n)] of ref Import;
 			for(j := 0; j < n; j++){
 				imps[i][j] = im := ref Import;
 				im.sig = getw();
@@ -379,7 +399,7 @@ loadobj(disfile: string): (ref Mod, string)
 
 	if(m.rt & Dis->HASEXCEPT){
 		nh := operand();	# number of handlers
-		hs := array[nh] of ref Handler;
+		hs := array[count(nh)] of ref Handler;
 		for(i = 0; i < nh; i++){
 			h := hs[i] = ref Handler;
 			h.eoff = operand();
@@ -538,7 +558,7 @@ inst2s(o: ref Inst): string
 {
 	fi := 0;
 	si := 0;
-	s := sprint("%-10s", optab[o.op]);
+	s := sprint("%-10s", op2s(o.op));
 	src := "";
 	dst := "";
 	mid := "";

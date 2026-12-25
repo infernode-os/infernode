@@ -314,6 +314,7 @@ TARG=\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	wmshell_fuzz.dis\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\

@@ -415,7 +415,7 @@ isnum(s: string): int
 	for (i := 0; i < len s; i++)
 		if (s[i] > '9' || s[i] < '0')
 			return 0;
-	return 1;
+	return len s > 0;	# (int "" is 0, a window's id)
 }
 
 concat(argv: list of ref Listnode): string

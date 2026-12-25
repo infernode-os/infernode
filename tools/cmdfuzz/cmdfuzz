@@ -26,6 +26,8 @@
 #		tests/parseprobe.b
 #	images.py	the image decoders, through tests/imgprobe.b
 #	fonts.py	Brotli and the font readers, through tests/fontprobe.b
+#	formats.py	tsort, uuencode, man2html, man2txt and the dbm(2) commands
+#	dicts.py	dict(7), on dictionaries made here
 #	docs.py		Markdown, Mermaid, manual pages and PDF, through
 #		tests/docprobe.b
 #
@@ -106,6 +108,8 @@ import fonts  # noqa: E402,F401
 import docs  # noqa: E402,F401
 import shmods  # noqa: E402,F401
 import logs  # noqa: E402,F401
+import formats  # noqa: E402,F401
+import dicts  # noqa: E402,F401
 
 WINDOWS = os.name == "nt"
 if WINDOWS:

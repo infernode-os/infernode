@@ -12,7 +12,8 @@
 # a length or packet size it cannot program before it programs one and
 # a DMA pointer that went backwards before counting with it, epread
 # copying only a positive count and keeping an outgrown read buffer
-# until the endpoint closes.
+# until the endpoint closes; a finished channel's interrupt masked at
+# the channel by the handler, and what was waited for kept beside it.
 
 ROOT=${ROOT:-$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)}
 SRCFILE=$ROOT/os/bcm/usbdwc.c
@@ -178,6 +179,31 @@ if grep -q 'epio->retired = b;' "$BUILD/epread.c" && ! grep -q 'freeb(b)' "$BUIL
 	pass "a read buffer outgrown is kept until the endpoint closes"
 else
 	fail "epread frees a read buffer an IN may still be written to"
+fi
+
+# A finished channel is masked at the channel by the handler, not only
+# in haintmsk: QEMU's controller does not look at its line again when
+# haintmsk is written, so the interrupt was taken for ever and the
+# waiter, which cleared hcintmsk, never ran. The waiter then knows what
+# it waited for from chanmask, which it sets before the controller's.
+awk '/^fiqintr\(/,/^}/' "$SRCFILE" > "$BUILD/fiqintr.c"
+awk '/^chandone\(/,/^}/' "$SRCFILE" > "$BUILD/chandone.c"
+awk '/^chanwait\(/,/^}/' "$SRCFILE" > "$BUILD/chanwait.c"
+ha=$(grep -n 'r->haintmsk &= ~(1<<i);' "$BUILD/fiqintr.c" | head -1 | cut -d: -f1)
+ch=$(grep -n 'r->hchan\[i\].hcintmsk = 0;' "$BUILD/fiqintr.c" | head -1 | cut -d: -f1)
+ul=$(awk -v h="${ha:-0}" 'NR > h && /iunlock\(&ctlr->masklock\)/ { print NR; exit }' "$BUILD/fiqintr.c")
+sw=$(grep -n 'chanmask\[n\] = mask;' "$BUILD/chanwait.c" | head -1 | cut -d: -f1)
+hw=$(grep -n 'hc->hcintmsk = mask;' "$BUILD/chanwait.c" | head -1 | cut -d: -f1)
+if [ -n "$ha" ] && [ -n "$ch" ] && [ -n "$ul" ] && [ "$ha" -lt "$ch" ] && [ "$ch" -lt "$ul" ]; then
+	pass "a finished channel's interrupt is masked at the channel, in the handler"
+else
+	fail "the handler leaves a finished channel's own mask set (haintmsk ${ha:-none}, hcintmsk ${ch:-none}, unlock ${ul:-none})"
+fi
+if [ -n "$sw" ] && [ -n "$hw" ] && [ "$sw" -lt "$hw" ] && grep -q 'chanmask\[' "$BUILD/chandone.c" &&
+   ! grep -q 'hcint & hc->hcintmsk' "$BUILD/chandone.c"; then
+	pass "chandone asks chanmask, not the register the handler clears"
+else
+	fail "chandone depends on the mask the handler clears"
 fi
 
 echo "Passed: $PASSED  Failed: $FAILED"

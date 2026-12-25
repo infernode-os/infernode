@@ -123,14 +123,15 @@ authopen1(user, password, server : string, mode, bearer: int): (int, string)
 	* =>
 		return (-1, "authopen: unknown mode " + string mode);
 	}
+	domain := heloname();
+	# the certificate has the server's name, not the symbol for it
 	if (server == nil)
-		server = "$smtp";
+		server = smtpname();
 	# server is a host, or host!port for a port of its own
 	(host, p) := split(server, '!');
 	if (p != nil)
 		port = p;
 	addr := "tcp!" + host + "!" + port;
-	domain := heloname();
 
 	(nc, derr) := Link.dial(addr, host, how, domain, iotime);
 	if(derr != nil){
@@ -219,6 +220,23 @@ heloname(): string
 	if(err != nil || domain == nil || !okaddr(domain))
 		return hostname;
 	return domain;
+}
+
+# What $smtp stands for, found as ndb/cs finds it: this system's attribute or
+# its networks', then the site's.  heloname has opened the database.
+smtpname(): string
+{
+	if(db == nil)
+		return "$smtp";
+	(name, nil) := ipattr->findnetattr(db, "sys", readfile("/dev/sysname"), "smtp");
+	if(name == nil){
+		(e, nil) := db.findbyattr(nil, "infernosite", "", "smtp");
+		if(e != nil)
+			name = e.findfirst("smtp");
+	}
+	if(name == nil)
+		return "$smtp";
+	return name;
 }
 
 okaddr(addr: string): int

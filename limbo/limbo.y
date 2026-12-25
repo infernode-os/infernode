@@ -1944,13 +1944,16 @@ static char *
 cleann(char *s)
 {
 	char *p, *r, *t;
-	char buf[256];
+	char buf[4096];
 
 	r = t = malloc(strlen(s)+1);
 	strcpy(t, s);
 	t = win2inf(t);
-	if(*t != '/'){
-		p = win2inf(getwd(buf, sizeof(buf)));
+	p = nil;
+	if(*t != '/')
+		p = getwd(buf, sizeof(buf));
+	if(p != nil){
+		p = win2inf(p);
 		s = malloc(strlen(p)+strlen(t)+2);
 		strcpy(s, p);
 		strcat(s, "/");

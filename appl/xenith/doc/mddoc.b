@@ -228,6 +228,21 @@ runs(h: int, n: int): array of Run
 	return r;
 }
 
+source(nil: int, nil: int, nil: Point): (ref Run, int, int)
+{
+	return (nil, -1, -1);
+}
+
+placed(nil: int, nil: int): (int, ref Run, int, int)
+{
+	return (-1, nil, -1, -1);
+}
+
+find(nil, nil: int, nil: string): (int, array of Rect)
+{
+	return (0, nil);
+}
+
 links(h: int): array of Link
 {
 	s := get(h);

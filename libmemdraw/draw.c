@@ -1679,6 +1679,30 @@ writecmap(Param *p, uchar *w, Buffer src)
 		*w++ = cmap[(*red>>4)*256+(*grn>>4)*16+(*blu>>4)];
 }
 
+/*
+ * A pixel of nb whole bytes, and those bytes alone.  Four were read, and
+ * by writebyte written back, whatever the pixel's size: up to three past
+ * the image at its last pixel, and another row's or image's elsewhere.
+ */
+static ulong
+getpix(uchar *p, int nb)
+{
+	ulong u;
+
+	u = p[0];
+	switch(nb){
+	case 4:
+		u |= (ulong)p[3]<<24;
+		/* fall through */
+	case 3:
+		u |= p[2]<<16;
+		/* fall through */
+	case 2:
+		u |= p[1]<<8;
+	}
+	return u;
+}
+
 #define DBG if(0)
 static Buffer
 readbyte(Param *p, uchar *buf, int y)
@@ -1737,7 +1761,7 @@ DBG print("2\n");
 	krepl = replbit[img->nbits[CGrey]];
 
 	for(i=0; i<dx; i++){
-		u = r[0] | (r[1]<<8) | (r[2]<<16) | (r[3]<<24);
+		u = getpix(r, nb);
 		if(copyalpha) {
 			*w++ = arepl[(u>>img->shift[CAlpha]) & img->mask[CAlpha]];
 DBG print("a %x\n", w[-1]);
@@ -1820,7 +1844,7 @@ writebyte(Param *p, uchar *w, Buffer src)
 	}
 
 	for(i=0; i<dx; i++){
-		u = w[0] | (w[1]<<8) | (w[2]<<16) | (w[3]<<24);
+		u = getpix(w, nb);
 DBG print("u %.8lux...", u);
 		u &= mask;
 DBG print("&mask %.8lux...", u);
@@ -1844,10 +1868,19 @@ DBG print("|rgb %.8lux...", u);
 DBG print("|alpha %.8lux...", u);
 		}
 
-		w[0] = u;
-		w[1] = u>>8;
-		w[2] = u>>16;
-		w[3] = u>>24;
+		switch(nb){
+		case 4:
+			w[3] = u>>24;
+			/* fall through */
+		case 3:
+			w[2] = u>>16;
+			/* fall through */
+		case 2:
+			w[1] = u>>8;
+			/* fall through */
+		default:
+			w[0] = u;
+		}
 		w += nb;
 	}
 }

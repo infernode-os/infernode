@@ -100,6 +100,7 @@ Engines:
 | `imgdoc` | binary | `imgload(2)` | one |
 | `mddoc` | source | `rlayout(2)` (and `mermaid(2)` for a diagram in it) | one, flowing |
 | `mmddoc` | source | `mermaid(2)` | one |
+| `tabdoc` | source | nothing: it reads CSV and TSV itself, for where each cell is in the text | one, flowing, panned if too wide |
 | `htmldoc` | source | browser(2), Charon's engine | one, flowing |
 
 Markdown and Mermaid never load Charon: `rlayout` is the common
@@ -115,6 +116,7 @@ image	binary	/dis/xenith/doc/imgdoc.dis	.png .jpg ... .bit	magic=\x89PNG ...
 markdown	source	/dis/xenith/doc/mddoc.dis	.md .markdown
 mermaid	source	/dis/xenith/doc/mmddoc.dis	.mmd .mermaid
 html	source	/dis/xenith/doc/webdoc.dis	.html .htm
+table	source	/dis/xenith/doc/tabdoc.dis	.csv .tsv .tab
 ```
 
 Reading it loads nothing; an engine is loaded the first time a
@@ -225,8 +227,11 @@ browser window's `web` file still names the page's own file tree
 
 - Selecting a range of text on the drawing (dragging): button 1 drag
   is grab and pan, which is kept. A word is selected by a click.
-- A source document's offsets are not mapped to its text's: a word
+- Only a table's drawing is mapped to its text (`source`, `placed`), so
+  that a cell clicked is a place to type in. In Markdown a word
   selected on the drawing is a word, not a position in the source.
+- A table has no formulas, and what is typed in a cell is not quoted
+  for it: a comma typed in a CSV's bare cell divides it.
 - HTML is not hit-tested word by word: Charon's display list has no
   text offsets yet. Links are (`linkat`), and so is a click on a page.
 - An image is zoomed by scaling in software (the draw device has no

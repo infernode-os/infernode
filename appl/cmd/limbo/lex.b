@@ -268,6 +268,10 @@ addfile(f: ref File): int
 #
 includef(file: ref Sym)
 {
+	if(file.name == nil){		# it would be the directory
+		yyerror("can't include a file with no name");
+		return;
+	}
 	linestack[bstack] = (lineno, linepos);
 	bstack++;
 	if(bstack >= MaxInclude)

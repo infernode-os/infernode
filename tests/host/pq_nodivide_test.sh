@@ -27,6 +27,11 @@
 #     target), the object code has no divide instruction and no call to
 #     a divide helper
 #
+# And ML-DSA's transforms (libsec/mldsa_ntt.c, whole) multiply 32 bits
+# by 32 on aarch64: a Cortex-A53's 64-bit multiply takes a cycle less
+# when the upper half of a number is 0, so a coefficient widened to 64
+# bits told its sign (seen on a Raspberry Pi Zero 2 W).
+#
 # Run from project root: ./tests/host/pq_nodivide_test.sh
 #
 
@@ -187,7 +192,6 @@ main(void)
 	return bad;
 }
 EOF2
-	sed -i 's/^static int32$/int32/' "$BUILD/mod5.c"
 	if "$CC" -O2 -o "$BUILD/mod5_t" "$BUILD/mod5.c" "$BUILD/mod5_main.c" 2>"$BUILD/cc.log" && "$BUILD/mod5_t" >"$BUILD/out" 2>&1; then
 		pass "ML-DSA mod5 is a mod 5 for every half byte"
 	else
@@ -204,6 +208,40 @@ if extract "$ROOT/libsec/mldsa_poly.c" void mldsa_poly_uniform_eta "$BUILD/eta_f
 	nodivide "ML-DSA's sampler of s1 and s2 (mldsa_poly_uniform_eta)" "$BUILD/eta.c"
 else
 	fail "could not take mldsa_poly_uniform_eta out of libsec/mldsa_poly.c"
+fi
+
+# aarch64's 64-bit multiplies in mldsa_ntt.c: mul, madd or msub of x registers
+mkdir -p "$BUILD/inc"
+echo "$PRE typedef long long int64;" >"$BUILD/inc/os.h"
+: >"$BUILD/inc/libsec.h"
+bad=""; n=0
+for cc in "$CC" clang; do
+	command -v "$cc" >/dev/null 2>&1 || continue
+	case "$("$cc" -dumpmachine 2>/dev/null)" in
+	aarch64*|arm64*) tf="" ;;
+	*)	"$cc" --version 2>/dev/null | grep -qi clang || continue
+		tf="--target=aarch64-elf -ffreestanding" ;;
+	esac
+	"$cc" $tf -c -o "$BUILD/probe.o" "$BUILD/probe.c" >/dev/null 2>&1 && "$OBJDUMP" -d "$BUILD/probe.o" >/dev/null 2>&1 || continue
+	for opt in -O0 -O1 -O2 -Os; do
+		if ! "$cc" $tf $opt -I"$BUILD/inc" -c -o "$BUILD/ntt.o" "$ROOT/libsec/mldsa_ntt.c" 2>"$BUILD/cc.log"; then
+			head -5 "$BUILD/cc.log"
+			bad="$bad $(basename "$cc") $opt: does not compile;"
+			continue
+		fi
+		n=$((n+1))
+		"$OBJDUMP" -d "$BUILD/ntt.o" >"$BUILD/dis"
+		w=$(grep -cE '[[:space:]](mul|madd|msub)[[:space:]]+x' "$BUILD/dis")
+		l=$(grep -cE '[[:space:]]smull[[:space:]]' "$BUILD/dis")
+		[ "$w" -eq 0 ] && [ "$l" -gt 0 ] || bad="$bad $(basename "$cc") $opt: $w of 64 bits, $l SMULL;"
+	done
+done
+if [ -n "$bad" ]; then
+	fail "ML-DSA's transforms multiply 64-bit numbers on aarch64:$bad"
+elif [ "$n" -gt 0 ]; then
+	pass "ML-DSA's transforms multiply 32 bits by 32 on aarch64, $n compilations"
+else
+	skip "ML-DSA's multiplies on aarch64: no compiler for it here"
 fi
 
 summary

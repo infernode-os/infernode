@@ -73,6 +73,10 @@ else
 fi
 
 havesan=0
+# Apple's AddressSanitizer has no leak detector, and aborts if asked for one
+leaks=1 checked="ASan, UBSan, leaks"
+[ "$(uname -s)" = Darwin ] && leaks=0 checked="ASan, UBSan"
+
 echo 'int main(void){return 0;}' >"$TMP/san.c"
 if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	havesan=1
@@ -81,8 +85,8 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: dsatest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=1 "$TMP/dsatest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
-		echo "PASS: no sanitizer report (ASan, UBSan, leaks)"
+	if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/dsatest-san" "$D/vectors.txt" >"$TMP/out" 2>&1; then
+		echo "PASS: no sanitizer report ($checked)"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'
 		echo "FAIL: under ASan and UBSan"
@@ -101,7 +105,7 @@ if ! $CC $f -DMLDSA_MAXROUNDS=1 $INC -o "$TMP/dsatest-1" "$D/dsatest.c" $SRC 2>"
 	echo "FAIL: dsatest -DMLDSA_MAXROUNDS=1 does not compile"
 	exit 1
 fi
-if ASAN_OPTIONS=detect_leaks=1 "$TMP/dsatest-1" rounds >"$TMP/out" 2>&1; then
+if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/dsatest-1" rounds >"$TMP/out" 2>&1; then
 	sed 's/^/  /' "$TMP/out"
 	echo "PASS: the rejection loop gives up at its bound, with nothing written"
 else

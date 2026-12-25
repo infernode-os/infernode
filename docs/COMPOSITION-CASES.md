@@ -25,6 +25,7 @@ the job in hand, not all of them.
 | something the system truly lacks | 6, 7 |
 | a controller, a daemon, a scheduler | 8, 9, 12 |
 | copying data between machines (sync, ship, upload, replicate, back up) | 9 first, then 12, 1 |
+| installing, updating, comparing trees of files | 15 |
 
 
 ## 1. A VPN
@@ -484,3 +485,43 @@ name with whatever it resolves to.
 *What would change it:* a need to tell `http` from `https` on one port,
 or to limit paths within a site: those are a URL's, not an address's,
 and would be a filter of webfs's requests, with redirects judged there.
+
+## 15. Putting a release into a running machine
+
+*Asked:* a release of `/dis` put into the machine's own copy while
+programs run from it, each file checked by its hash, with a release to
+fall back to if the new one does not boot (dist(8)).
+
+*First proposed:* a file server (`distfs`, about 1,000 lines), then a
+program (`dist.b`, 600). Both were written, tested and thrown away. The
+second did the job. Nobody had first asked which commands already list a
+tree, hash it, compare two lists and copy a file.
+
+*Weighed:* all of them do.
+
+    fs exec {sha1sum -2 384 $file} {walk .} | sort    # a tree's list     have, but for -2
+    comm new old                                      # what changed      have
+    cp; mv; rm                                        # change it         have
+    a file made as each boot begins and ends          # which copy boots  have
+
+The one thing missing was an option Plan 9's `sha1sum` has and this one
+lacked. The rest is `lib/sh/dist`, some 180 lines of shell, held to the
+tests written for the program.
+
+*What the script had to learn,* each found by a test, none by reading it:
+a pipeline hides an error, so a list says at its end that it is whole, and
+in a line of its own that a file could not be read; a copy that fails is
+looked at, or a full disk puts files cut short under running programs; the
+copy to fall back to is made long before it is needed, since nothing here
+forces a file to the disk (docs/UPDATES.md, section 6).
+
+*What the program did that the script does not:* it forced each file to
+the disk (a wstat that changes nothing: `man 5 stat`) before going on; it
+replaced a file by one rename where the host allows that, so no load ever
+found it missing, though the protocol calls that rename an error; it kept its
+state in two files written in turn, each with a hash; it took about 0.3 s
+less at each boot and half the time at the first.
+
+*What would change it:* updates so close to a boot that the disk has not
+been written; loads seen to fail in the instant `mv` leaves; a tree so
+large that the check at boot is felt. The program itself was not kept.

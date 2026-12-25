@@ -385,9 +385,9 @@ dowrite(tm: ref Tmsg.Write)
 			wb = ref Wbuf(c.fid, array of byte filetext(c.path));
 			wbufs = wb :: wbufs;
 		}
-		off := int tm.offset;
-		if(off > len wb.buf)
-			off = len wb.buf;
+		off := len wb.buf;
+		if(tm.offset < big off)
+			off = int tm.offset;
 		end := off + len tm.data;
 		if(end > len wb.buf) {
 			nb := array[end] of byte;

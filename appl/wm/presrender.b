@@ -395,7 +395,7 @@ handleevent(ev: string)
 		if(hasprefix(rest, "update "))
 			rest = strip(rest[len "update ":]);
 		if(!hasprefix(rest, "new ") && !hasprefix(rest, "delete ") &&
-				!hasprefix(rest, "kill ") && !hasprefix(rest, "app ")) {
+				!hasprefix(rest, "kill ") && !hasprefix(rest, "close ") && !hasprefix(rest, "app ")) {
 			if(cur != nil && rest == cur.id) {
 				loadcurrent();
 				if(cur != nil)

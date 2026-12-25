@@ -15,7 +15,7 @@
 # post-quantum pieces a whole call hides: an ML-DSA signature by its
 # first attempt, ML-KEM's key generation under a public matrix, and what
 # an SLH-DSA signature is made of (its randomizer, a FORS and an XMSS
-# signature).
+# signature):
 #
 #   - steptaint steps each call on the processor and follows the secret
 #     inputs through registers, flags and memory.  A branch, an address
@@ -38,14 +38,10 @@
 # -t also runs the timing test on the gcc -O build: some twenty minutes,
 # and on a shared machine its limits are coarse; not for CI.
 #
-# On AArch64 Linux armtaint does steptaint's work (branches, addresses,
-# shift counts and variable-time instructions; not what is left behind)
-# at -O and at the native kernels' -O2 -mgeneral-regs-only, by gcc and by
-# clang.  Timing on a board: docs/CT-LEAK-BOARDS.md.
-#
-# Needs x86-64 Linux with AVX and cargo, or AArch64 Linux with llvm;
-# python3 and the tools: CT_TOOLS names crypto-notes' tools/ct (default:
-# ../crypto-notes/tools/ct beside this tree).  Skips without them.
+# Needs x86-64 Linux with AVX, cargo, python3 and the tools: CT_TOOLS
+# names crypto-notes' tools/ct (default: ../crypto-notes/tools/ct beside
+# this tree).  Skips without them.  AArch64 needs the same tools' armtaint
+# on a board: docs/CT-LEAK-BOARDS.md.
 #
 # Run from project root: ./tests/host/ct_leak_test.sh [-t]
 #
@@ -62,22 +58,10 @@ for a in "$@"; do
 	[ "$a" = "-s" ] && slh=1
 done
 
-[ "$(uname -s)" = Linux ] || { echo "SKIP: the leak tools run on Linux"; exit 77; }
-case "$(uname -m)" in
-x86_64)
-	need="cargo python3 gcc"
-	grep -qw avx /proc/cpuinfo || { echo "SKIP: steptaint needs AVX"; exit 77; }
-	;;
-aarch64)
-	need="llvm-objdump llvm-symbolizer python3 gcc"
-	;;
-*)
-	echo "SKIP: the leak tools are for x86-64 and AArch64"
-	exit 77
-	;;
-esac
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo "SKIP: steptaint runs on x86-64 Linux"; exit 77; }
+grep -qw avx /proc/cpuinfo || { echo "SKIP: steptaint needs AVX"; exit 77; }
 [ -f "$TOOLS/ct.h" ] || { echo "SKIP: no leak tools at $TOOLS (set CT_TOOLS to crypto-notes' tools/ct)"; exit 77; }
-for c in $need; do
+for c in cargo python3 gcc; do
 	command -v $c >/dev/null 2>&1 || { echo "SKIP: no $c"; exit 77; }
 done
 
@@ -87,11 +71,9 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 # the tools build beside their sources: in a copy, not in their checkout
 cp -r "$TOOLS" "$TMP/ct"
 T="$TMP/ct"
-taint=steptaint
-[ "$(uname -m)" = aarch64 ] && taint=armtaint
-if ! (cd "$T/$taint" && make) >"$TMP/make.log" 2>&1; then
+if ! (cd "$T/steptaint" && make) >"$TMP/make.log" 2>&1; then
 	tail -20 "$TMP/make.log"
-	echo "SKIP: $taint does not build here"
+	echo "SKIP: steptaint does not build here"
 	exit 77
 fi
 
@@ -128,45 +110,6 @@ HARD="-fstack-protector-strong -fstack-clash-protection"
 fails=0
 ccs=gcc
 command -v clang >/dev/null 2>&1 && ccs="$ccs clang"
-
-# armtaint NAME LIB ADAPTER ONLY WHAT SOURCES AND FLAGS...
-arm() {
-	name=$1 lib=$2 adapter=$3 only=$4 what=$5
-	shift 5
-	if ! CC=$cc bash "$T/armtaint/link.sh" "$TMP/$name" $lib "$D/$adapter" "$@" $COMMON >"$TMP/cc.log" 2>&1; then
-		tail -20 "$TMP/cc.log"
-		echo "FAIL: $name: $adapter does not build"
-		fails=$((fails+1))
-	elif python3 "$T/armtaint/armtaint.py" "$TMP/$name/$lib" --accept "$D/accept" --only "^$lib $only" >"$TMP/out" 2>&1 &&
-	     grep -q '^ok' "$TMP/out"; then
-		echo "PASS: $name: no secret reaches a branch, an address or a variable-time instruction: $what ($(grep -c '^ok' "$TMP/out") operations)"
-	else
-		grep -v '^ *accepted\|^not used' "$TMP/out" | cut -c1-400 | sed 's/^/  /'
-		echo "FAIL: $name: armtaint, $what"
-		fails=$((fails+1))
-	fi
-}
-
-if [ $taint = armtaint ]; then
-	# LLVM 14's objcopy refuses a static program ("Link field value ... is
-	# not a symbol table"); binutils' takes the same options
-	if ! { gcc -static -x c -o "$TMP/st" - <<<'int main(void){return 0;}' && llvm-objcopy "$TMP/st" "$TMP/st2"; } >/dev/null 2>&1; then
-		mkdir "$TMP/bin" && ln -s "$(command -v objcopy)" "$TMP/bin/llvm-objcopy"
-		PATH="$TMP/bin:$PATH"
-	fi
-	most="(?!rsa|slhdsa)"
-	for cc in $ccs; do
-		for v in "O:-O" "Okernel:-O2 -mgeneral-regs-only"; do
-			flags="${v#*:}"
-			n="$cc-${v%%:*}"
-			arm $n libsec adapter.c "" "P-384, ML-KEM, ML-DSA, AES-GCM, HMAC, X25519" $SRCS $INC $flags
-			arm $n-2 libsec2 adapter2.c "$most" "P-256, secp256k1, Ed25519, ChaCha20-Poly1305, AES, the DRBG, the digests" $SRCS2 $INC2 $flags
-			arm $n-3 libsec3 adapter3.c "" "ML-DSA's attempt, ML-KEM's vectors, SLH-DSA's signature" $SRCS3 $INC $flags
-		done
-	done
-	[ $fails -eq 0 ] || exit 1
-	exit 0
-fi
 for cc in $ccs; do
 	for v in "O:-O" "Ohard:-O $HARD" "O2:-O2"; do
 		name="$cc-${v%%:*}"

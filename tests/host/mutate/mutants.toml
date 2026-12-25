@@ -55,3 +55,17 @@ build = "cc -O3 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude
 env = { ASAN_OPTIONS = "detect_leaks=0" }
 test = { small = "./pqslh -s tests/host/mutate/gen/slh/*", fault = "./slhfault", real = "sh -c './acvpslh <tests/host/mutate/gen/acvp-slh-kv.txt'", sign = "sh -c './acvpslh <tests/host/mutate/gen/acvp-slh-sg.txt'", kat = "./slhtest tests/host/slhdsa/vectors.txt", forge = "./slhtest forge" }
 same = "sha256sum pqslh acvpslh slhtest slhfault"
+
+# SHA-3 and SHAKE (libsec/sha3.c), which ML-KEM, ML-DSA and SLH-DSA are
+# made of, against tests/host/sha3/sha3test.c: hashlib's answers at
+# lengths either side of every rate, the SHAKEs absorbed and squeezed in
+# pieces, random messages against a sponge written from the standard,
+# calls out of turn.  Under ASan and UBSan.  The wipes and the stack
+# clearing are other tests' (ct_leak_test.sh, pq_residue_test.sh).
+[sha3]
+mutate = ["libsec/sha3.c"]
+files = ["libsec/sha3.c", "libsec/securezero.c", "include", "Linux/amd64/include", "libmp", "tests/host/sha3"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o sha3test tests/host/sha3/sha3test.c libsec/sha3.c libsec/securezero.c"
+env = { ASAN_OPTIONS = "detect_leaks=0" }
+test = { vectors = "./sha3test tests/host/sha3/vectors.txt" }
+same = "sha256sum sha3test"

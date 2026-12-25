@@ -115,7 +115,7 @@ wots_chain(uchar *out, const uchar *in, int n,
 	int i;
 
 	memmove(out, in, n);
-	for(i = start; i < start + steps; i++){
+	for(i = start; i < start + steps; i++){	/* public: steps is a digit of the value signed, which who verifies works out */
 		slhdsa_adrs_set_hash(adrs, i);
 		slhdsa_F(out, n, pkseed, seedlen, adrs, out, n);
 	}

@@ -1930,6 +1930,17 @@ presctl(a: ref Activity, data: string): string
 		pushevent(a.id, "presentation delete " + id);
 		return nil;
 	}
+	if(hasprefix(data, "close ")) {
+		# asks the app, which may have changes not saved: the artifact
+		# goes when the app has (lucifer's appreaper)
+		id := getattr(parseattrs(data[len "close ":]), "id");
+		if(id == nil || id == "")
+			return "missing id";
+		if(findartifact(a, id) == nil)
+			return "unknown artifact: " + id;
+		pushevent(a.id, "presentation close " + id);
+		return nil;
+	}
 	if(hasprefix(data, "kill ")) {
 		attrs := parseattrs(data[len "kill ":]);
 		id := getattr(attrs, "id");

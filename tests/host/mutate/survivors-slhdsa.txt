@@ -154,12 +154,11 @@ libsec/slhdsa.c mheader: 1 -> 2 in return -1; #1
 libsec/slhdsa.c sign: 1 -> 2 in return -1; #1
 libsec/slhdsa.c sign: 1 -> 2 in return -1; #2
 libsec/slhdsa.c sign_core: != -> < in idx_tree, idx_leaf, hprime, d) != 0) #1
-libsec/slhdsa.c sign_core: != -> < in idx_tree, idx_leaf, hprime, d) != 1) #1
+libsec/slhdsa.c sign_core: != -> < in if(ok != 1) #1
 libsec/slhdsa.c sign_core: != -> < in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
 libsec/slhdsa.c sign_core: != -> < in if(slhdsa_fors_sign(sig, n, digest, pkseed, n, skseed, n, adrs, k, a)  #1
 libsec/slhdsa.c sign_core: != -> > in idx_tree, idx_leaf, hprime, d) != 0) #1
 libsec/slhdsa.c sign_core: != -> > in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
-libsec/slhdsa.c sign_core: (slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot, idx_tree, idx_le -> (0) in if(slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot, idx_tree, idx_ #1
 libsec/slhdsa.c sign_core: 1 -> 0 in return -1; #1
 libsec/slhdsa.c sign_core: 1 -> 2 in return -1; #1
 libsec/slhdsa.c verify_core: != -> < in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1

@@ -21,18 +21,18 @@ same = "sha256sum ecctest"
 # tests/host/mutate/gen/kem (not kept in the tree).
 [mlkem]
 mutate = ["libsec/mlkem.c", "libsec/mlkem_poly.c", "libsec/mlkem_ntt.c"]
-files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mlkem", "tests/host/mutate/gen/kem"]
-build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o kemtest tests/host/mlkem/kemtest.c libsec/mlkem.c libsec/mlkem_poly.c libsec/mlkem_ntt.c libsec/sha3.c libsec/securezero.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqkem tests/host/cnvectors/pqkem.c libsec/mlkem.c libsec/mlkem_ntt.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c"
+files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mlkem", "tests/host/mutate/gen/kem", "tests/host/acvp", "tests/host/mutate/gen/acvp-kem.txt"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o kemtest tests/host/mlkem/kemtest.c libsec/mlkem.c libsec/mlkem_poly.c libsec/mlkem_ntt.c libsec/sha3.c libsec/securezero.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqkem tests/host/cnvectors/pqkem.c libsec/mlkem.c libsec/mlkem_ntt.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o acvptest tests/host/acvp/acvptest.c libsec/mlkem.c libsec/mlkem_poly.c libsec/mlkem_ntt.c libsec/mldsa.c libsec/mldsa_poly.c libsec/mldsa_ntt.c libsec/slhdsa.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/sha3.c libsec/securezero.c"
 env = { ASAN_OPTIONS = "detect_leaks=0" }
-test = { kat = "./kemtest tests/host/mlkem/vectors.txt", vectors = "./pqkem tests/host/mutate/gen/kem/*" }
-same = "sha256sum kemtest pqkem"
+test = { kat = "./kemtest tests/host/mlkem/vectors.txt", vectors = "./pqkem tests/host/mutate/gen/kem/*", acvp = "sh -c './acvptest <tests/host/mutate/gen/acvp-kem.txt'" }
+same = "sha256sum kemtest pqkem acvptest"
 
 # ML-DSA (libsec/mldsa*.c) the same way: dsatest.c, then pqdsa.c with
 # the Fips204 generator's cases in tests/host/mutate/gen/dsa.
 [mldsa]
 mutate = ["libsec/mldsa.c", "libsec/mldsa_poly.c", "libsec/mldsa_ntt.c"]
-files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mldsa", "tests/host/mutate/gen/dsa"]
-build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o dsatest tests/host/mldsa/dsatest.c libsec/mldsa.c libsec/mldsa_poly.c libsec/mldsa_ntt.c libsec/sha3.c libsec/securezero.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqdsa tests/host/cnvectors/pqdsa.c libsec/mldsa_ntt.c libsec/mldsa_poly.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c"
+files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/mldsa", "tests/host/mutate/gen/dsa", "tests/host/acvp", "tests/host/mutate/gen/acvp-dsa.txt", "tests/host/mldsa_decompose_test.sh", "tests/host/common.sh"]
+build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o dsatest tests/host/mldsa/dsatest.c libsec/mldsa.c libsec/mldsa_poly.c libsec/mldsa_ntt.c libsec/sha3.c libsec/securezero.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqdsa tests/host/cnvectors/pqdsa.c libsec/mldsa_ntt.c libsec/mldsa_poly.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c && cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o acvptest tests/host/acvp/acvptest.c libsec/mlkem.c libsec/mlkem_poly.c libsec/mlkem_ntt.c libsec/mldsa.c libsec/mldsa_poly.c libsec/mldsa_ntt.c libsec/slhdsa.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/sha3.c libsec/securezero.c"
 env = { ASAN_OPTIONS = "detect_leaks=0" }
-test = { kat = "./dsatest tests/host/mldsa/vectors.txt", vectors = "./pqdsa tests/host/mutate/gen/dsa/*" }
-same = "sha256sum dsatest pqdsa"
+test = { kat = "./dsatest tests/host/mldsa/vectors.txt", vectors = "./pqdsa tests/host/mutate/gen/dsa/*", acvp = "sh -c './acvptest <tests/host/mutate/gen/acvp-dsa.txt'", decompose = "env -u ROOT -u SRCFILE bash tests/host/mldsa_decompose_test.sh" }
+same = "sha256sum dsatest pqdsa acvptest"

@@ -44,6 +44,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 enum {
@@ -904,12 +905,14 @@ pubfrompriv(uchar pub[65], const uchar priv[32])
 int
 secp256k1_privkey_valid(uchar priv[32])
 {
+	DITON;
 	return scalarok(priv) != 0;
 }
 
 int
 secp256k1_keygen(uchar priv[32], uchar pub[65])
 {
+	DITON;
 	uchar k[32];
 	int i;
 
@@ -935,6 +938,7 @@ secp256k1_keygen(uchar priv[32], uchar pub[65])
 int
 secp256k1_pubkey(uchar pub[65], uchar priv[32])
 {
+	DITON;
 	return pubfrompriv(pub, priv);
 }
 
@@ -1020,6 +1024,7 @@ out:
 int
 secp256k1_sign(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
+	DITON;
 	int (*volatile f)(uchar*, uchar*, uchar*, int) = signwork;
 	int rv;
 

@@ -64,10 +64,10 @@ AgentLib: module {
 	toolargs: fn(tool, inputjson: string): string;
 	writescratch: fn(content: string, step: int): string;
 
-	# Read-cache (dedup): short-circuit identical read-only tool calls in a turn.
+	# Read-cache (dedup): a read-only call repeated in a turn with the same
+	# result is answered with a line saying so.
 	dedupreset: fn();
-	dedupcheck: fn(name, args: string): string;
-	deduprecord: fn(name, args, result: string, step: int);
+	dedupresult: fn(name, args, result: string): string;
 
 	# Native tool_use protocol (Anthropic JSON API)
 	buildtooldefs: fn(toollist: list of string): string;

@@ -51,46 +51,6 @@ mkpopupmenu(win: ref Tk->Toplevel, a: array of string)
 
 Blank: con "-----";
 
-# XXX what should we do about popups containing no items.
-mkbutton(win: ref Tk->Toplevel, w: string, a: array of string, n: int): chan of string
-{
-	c := chan of string;
-	if (len a == 0) {
-		cmd(win, "label " + w + " -bd 2 -relief raised -text '" + Blank);
-		return c;
-	}
-	tk->namechan(win, c, "c" + w);
-	mkpopupmenu(win, a);
-	cmd(win, "label " + w + " -bd 2 -relief raised -width [.popup cget -width] -text '" + a[n]);
-	cmd(win, "bind " + w + " <Button-1> {send c" + w + " " + w + "}");
-	cmd(win, "destroy .popup");
-	return c;
-}
-
-changebutton(win: ref Tk->Toplevel, w: string, a: array of string, n: int)
-{
-	if (len a > 0) {
-		mkpopupmenu(win, a);
-		cmd(win, w + " configure -width [.popup cget -width] -text '" + a[n]);
-		cmd(win, "bind " + w + " <Button-1> {send c" + w + " " + w + "}");
-		cmd(win, "destroy .popup");
-	} else {
-		cmd(win, w + " configure -text '" + Blank);
-		cmd(win, "bind " + w + " <Button-1> {}");
-	}
-}
-
-add(a: array of string, s: string): (array of string, int)
-{
-	for (i := 0; i < len a; i++)
-		if (s == a[i])
-			return (a, i);
-	na := array[len a + 1] of string;
-	na[0:] = a;
-	na[len a] = s;
-	return (na, len a);
-}
-
 #event(win: ref Tk->Toplevel, e: string, a: array of string): int
 #{
 #	w := e;

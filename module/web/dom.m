@@ -103,6 +103,12 @@ Dom: module
 		# is what setattr and delattr change, and own gives
 		under:	list of (int, string, int, string);
 
+		# controls holding a secret the browser put there (a saved
+		# password, Browser's signin): shown masked by whatever shows
+		# the document, drawn or read, whatever type their page gives
+		# them afterwards.  Not for the page's scripts, which have the
+		# value itself.
+		secret:	list of int;
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
 		append:	fn(d: self ref Doc, parent, child: int);

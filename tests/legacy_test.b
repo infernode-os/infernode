@@ -10,7 +10,8 @@ implement LegacyTest;
 # tests/host/crypto_state_test.sh reads it.  A confined program (an
 # agent, a tool call with exec) cannot leave the core: the legacy tree
 # is not in its name space.  A tool call given the network has it, and
-# after Legacy->bind there no piece opens for writing.
+# after Legacy->bind there no piece opens for writing.  A path grant of
+# /dis/legacy gives nothing, in any case of its name.
 #
 
 include "sys.m";
@@ -434,6 +435,71 @@ testNetToolGivenLegacy(t: ref T)
 	t.assertnil(v.wrote, "no piece beneath /dis/lib/crypt or /dis/legacy opens for writing or is made");
 }
 
+# An agent granted /dis/<name> as a path, for each name: what of /dis
+# it then has whose name is "legacy" in any case, and whether it has
+# /dis/wm (granted beside it, to show that a path grant of /dis gives
+# what it names).  On a host whose file names fold case /dis/Legacy is
+# the legacy tree; on one that does not, a directory of that name is
+# put in /dis for the test (bound after it, in this process alone).
+FOLD: con "/tmp/legacytest-fold.";
+
+granted(name: string, r: chan of (string, string, int))
+{
+	if(sys->pctl(Sys->FORKNS|Sys->FORKENV, nil) < 0) {
+		r <-= (sys->sprint("pctl FORKNS: %r"), nil, 0);
+		return;
+	}
+	if(sys->stat("/dis/" + name).t0 < 0) {
+		scratch := FOLD + name;
+		sys->create(scratch, Sys->OREAD, Sys->DMDIR | 8r755);
+		sys->create(scratch + "/" + name, Sys->OREAD, Sys->DMDIR | 8r755);
+		if(sys->bind(scratch, "/dis", Sys->MAFTER) < 0 || sys->stat("/dis/" + name).t0 < 0) {
+			r <-= (sys->sprint("cannot put %s in /dis: %r", name), nil, 0);
+			return;
+		}
+	}
+	caps := ref NsConstruct->Capabilities("read" :: "list" :: nil, "/dis/" + name :: "/dis/wm" :: nil,
+		nil, nil, 0 :: 1 :: 2 :: nil, nil, 0, 0, -1, nil, nil);
+	err := nsconstruct->restrictns(caps);
+	if(err != nil) {
+		r <-= ("restrictns: " + err, nil, 0);
+		return;
+	}
+	got := "";
+	for(l := names("/dis"); l != nil; l = tl l) {
+		n := hd l;
+		low := "";
+		for(i := 0; i < len n; i++) {
+			c := n[i];
+			if(c >= 'A' && c <= 'Z')
+				c += 'a' - 'A';
+			low[len low] = c;
+		}
+		if(low == "legacy")
+			got += " " + n;
+	}
+	r <-= (nil, got, sys->stat("/dis/wm").t0 >= 0);
+}
+
+# A path grant of /dis/legacy gives nothing, however its name is
+# cased: on a host that folds case /dis/Legacy is the same directory,
+# and the grant was refused only as "legacy"
+testPathGrantAnyCase(t: ref T)
+{
+	needconfined(t);
+	r := chan of (string, string, int);
+	for(l := "legacy" :: "Legacy" :: "LEGACY" :: "legacY" :: nil; l != nil; l = tl l) {
+		spawn granted(hd l, r);
+		(err, got, wm) := <-r;
+		sys->remove(FOLD + hd l + "/" + hd l);
+		sys->remove(FOLD + hd l);
+		if(err != nil)
+			t.fatal(hd l + ": " + err);
+		t.assert(wm, "a path grant of /dis/wm, beside /dis/" + hd l + ", gives /dis/wm");
+		t.assertnil(got, "a path grant of /dis/" + hd l + " puts no legacy tree in the agent's /dis");
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -452,6 +518,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ConfinedBeginsInCore", testConfinedBeginsInCore);
 	run("ConfinedStaysInCore", testConfinedStaysInCore);
 	run("NetToolGivenLegacy", testNetToolGivenLegacy);
+	run("PathGrantAnyCase", testPathGrantAnyCase);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

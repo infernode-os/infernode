@@ -1,0 +1,6 @@
+# a move to where there was no room for it took the file away
+run	"load std; mkdir m; memfs -m 4096 m; seq 3000 > f; if {mv f m/f} {echo yes} {echo no}; tail -n 1 f; unmount m"
+out	"no\n3000\n"
+# a directory with a / after it, renamed
+run	"load std; mkdir d; mv d/ e; ftest -d e; echo $status"
+out	"\n"

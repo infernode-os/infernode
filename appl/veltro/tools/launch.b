@@ -26,6 +26,9 @@ include "publicnet.m";
 	publicnet: Publicnet;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, strip: import toollib;
 
 Maxurl: con 2048;	# of a URL given to the browser
 
@@ -44,6 +47,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -311,11 +318,6 @@ contains(s, sub: string): int
 	return 0;
 }
 
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[0:len prefix] == prefix;
-}
-
 # Read this tool's own activity ID from tools9p.
 # /tool/activity is served by the tools9p instance this tool belongs to.
 # Falls back to /mnt/ui/activity/current for backward compatibility.
@@ -341,19 +343,6 @@ readfile(path: string): string
 	if(n <= 0)
 		return nil;
 	return string buf[0:n];
-}
-
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 # List available (non-Tk) apps from /dis/wm/ plus known top-level apps.

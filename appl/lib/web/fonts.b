@@ -446,8 +446,10 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 		i += 1;
 	if(italic)
 		i += 2;
-	h := (i*131 + int (size*4.0)) & 16r7FFFFFFF;
-	h %= Nfaces;
+	# masked, as face's is: a size past 2^29 px (font-size: 1e9px) is
+	# no int, and the conversion gave a negative one on amd64, which
+	# indexed the cache before its start (array bounds error)
+	h := ((i*131 + int (size*4.0)) & 16r7FFFFFFF) % Nfaces;
 	for(cl := cache[h]; cl != nil; cl = tl cl) {
 		c := hd cl;
 		if(c.size == size && c.parts == nil && c.outline == loaded[i])
@@ -2144,12 +2146,19 @@ fontheader(d: array of byte): string
 
 addface(family: string, weight, italic: int, ranges: array of int, data: array of byte): string
 {
+	(nil, err) := addface1(family, weight, italic, ranges, data);
+	return err;
+}
+
+addface1(family: string, weight, italic: int, ranges: array of int, data: array of byte): (ref Web, string)
+{
 	# what is no font at all is refused now, as it was read (an EOT, an
 	# SVG font); the rest is read when it is used (ready)
 	if((err := fontheader(data)) != nil)
-		return "cannot read the font: " + err;
-	webfaces = ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0, nil) :: webfaces;
-	return nil;
+		return (nil, "cannot read the font: " + err);
+	wf := ref Web(family, weight, italic, ref Part(nil, ranges, nil, nil, nil), nil, data, 0, nil);
+	webfaces = wf :: webfaces;
+	return (wf, nil);
 }
 
 addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of byte, key: string): string
@@ -2157,9 +2166,12 @@ addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of by
 	w := 400;
 	if(d.wmin > 0)
 		w = d.wmin;
-	if((err := addface(family, w, d.style > 0, ranges, data)) != nil)
+	# the face made, not the head of the list: another page's fonts
+	# (a frame's), or a reset, may have changed that since ("dereference
+	# of nil" from a fuzzed page)
+	(wf, err) := addface1(family, w, d.style > 0, ranges, data);
+	if(err != nil)
 		return err;
-	wf := hd webfaces;
 	wf.desc = d;	# (an auto weight is the face's own, which ready reads)
 	wf.part.ov = d.ov;
 	wf.key = key;
@@ -2171,20 +2183,6 @@ addfacedesc(family: string, d: ref Desc, ranges: array of int, data: array of by
 		partfeats = 1;
 	}
 	return nil;
-}
-
-# the sfnt inside a WOFF or WOFF2, as addface unpacked it, or the data
-sfntof(data: array of byte): array of byte
-{
-	if(len data >= 4 && string data[0:4] == "wOFF") {
-		(d, nil) := woff(data);
-		return d;
-	}
-	if(len data >= 4 && string data[0:4] == "wOF2" && woff2 != nil) {
-		(d, nil) := woff2->decode(data);
-		return d;
-	}
-	return data;
 }
 
 # OS/2 usWeightClass, or 0
@@ -2649,10 +2647,14 @@ woff(d: array of byte): (array of byte, string)
 unzlib(data: array of byte, size: int): array of byte
 {
 	if(inflate == nil) {
-		inflate = load Filter Filter->INFLATEPATH;
-		if(inflate == nil)
+		# given to the others only once it is ready: two of a page's
+		# fonts opened at once, the second found it loaded and its
+		# tables not made ("dereference of nil" in inflate)
+		m := load Filter Filter->INFLATEPATH;
+		if(m == nil)
 			return nil;
-		inflate->init();
+		m->init();
+		inflate = m;
 	}
 	out := array[size] of byte;
 	n := 0;

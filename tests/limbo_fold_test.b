@@ -99,6 +99,73 @@ testFolds(t: ref T)
 	t.assert(4.9e-324 > 0.0, "4.9e-324 is the least denormal, not 0");
 }
 
+# the same real on both sides of an operator: x - x, x == x, x != x,
+# x <= x and x >= x folded to constants, as for an int; for an infinity
+# or a NaN each is wrong (Math.pow(1, Infinity) came out 0 in the JS
+# engine's port of V8's pow, whose y - y is its NaN)
+selfsub(y: real): real { return y - y; }
+selfeq(y: real): int { return y == y; }
+selfne(y: real): int { return y != y; }
+selfle(y: real): int { return y <= y; }
+selfge(y: real): int { return y >= y; }
+selflt(y: real): int { return y < y; }
+selfnotlt(y: real): int { if(!(y < 1.0)) return 1; return 0; }
+
+testRealSelf(t: ref T)
+{
+	huge := 1e300;
+	inf := huge * huge;
+	nan := inf - inf;
+	t.assert(selfsub(inf) != 0.0, "inf - inf is not 0");
+	t.assert(selfsub(nan) != 0.0, "nan - nan is not 0");
+	t.asserteq(selfsub(2.5) == 0.0, 1, "2.5 - 2.5 is 0");
+	t.asserteq(selfeq(nan), 0, "nan == nan");
+	t.asserteq(selfne(nan), 1, "nan != nan");
+	t.asserteq(selfle(nan), 0, "nan <= nan");
+	t.asserteq(selfge(nan), 0, "nan >= nan");
+	t.asserteq(selflt(nan), 0, "nan < nan");
+	t.asserteq(selfeq(2.5) + selfle(2.5) + selfge(2.5), 3, "2.5 equals itself");
+	t.asserteq(selfnotlt(nan), 1, "!(nan < 1.0)");
+	t.asserteq(selfnotlt(0.5), 0, "!(0.5 < 1.0)");
+}
+
+# a constant argument an inlined function uses more than once: each use
+# folds on its own.  The compiler in Limbo kept one cell for them all, and
+# byte v, folded first, cut the others: the bytes were f5 0 0 0
+le32(v: int): array of byte
+{
+	return array[] of {byte v, byte (v>>8), byte (v>>16), byte (v>>24)};
+}
+twice(v: big): (int, big) { return (int v, v); }
+halves(r: real): (int, real) { return (int r, r); }
+
+testInlinedConst(t: ref T)
+{
+	a := le32(16r7ffffff5);
+	t.assertseq(sys->sprint("%d %d %d %d", int a[0], int a[1], int a[2], int a[3]), "245 255 255 127", "le32 of a constant");
+	(i, b) := twice(16r123456789a);
+	t.assert(i == 16r3456789a && b == 16r123456789a, "a big constant used as an int and as itself");
+	(j, r) := halves(2.25);
+	t.assert(j == 2 && r == 2.25, "a real constant used as an int and as itself");
+}
+
+# len of a string constant with a NUL in it, folded: it was the
+# characters before the NUL
+testLenNul(t: ref T)
+{
+	s := "ab\u0000\u00e9\u0000";
+	t.asserteq(len "ab\u0000\u00e9\u0000", len s, "len of a constant with NULs in it");
+	t.asserteq(len "ab\u0000\u00e9\u0000", 5, "is all its characters");
+	t.asserteq(len "\u0000", 1, "a NUL alone is one");
+	t.asserteq(slen("\u0000\u0001"), 2, "and through a call that is inlined");
+	t.asserteq(len "\u20ac\u00e9a", 3, "characters, not bytes");
+}
+
+slen(s: string): int
+{
+	return len s;
+}
+
 nl(): list of int { return nil; }
 nai(): array of int { return nil; }
 
@@ -202,7 +269,10 @@ init(nil: ref Draw->Context, args: list of string)
 
 	run("ExpZero", testExpZero);
 	run("Folds", testFolds);
+	run("RealSelf", testRealSelf);
+	run("InlinedConst", testInlinedConst);
 	run("InlinedNil", testInlinedNil);
+	run("LenNul", testLenNul);
 	run("ZeroPowerAndFixedDivide", testZeroPowerAndFixedDivide);
 
 	if(testing->summary(passed, failed, skipped) > 0)

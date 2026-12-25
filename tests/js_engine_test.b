@@ -83,6 +83,98 @@ testValues(t: ref T)
 	js->shutdown();
 }
 
+# A sort of a long array with few elements: [3, 1, 2] given a length of
+# 2^32-1 was asked after each of four billion indices, before and after
+# sorting, and ran until the browser's watchdog ended the page's scripts
+# (page-fuzz 864609).  The indices there are found from its keys and
+# its prototypes', and what the specification says comes out.
+testSparseSort(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [3, 1, 2]; a.length = 2**32-1; a.sort(); [a[0], a[1], a[2], a.length, 3 in a].join() }"),
+		"1,2,3,4294967295,false", "a long array of three sorted");
+	t.assertseq(ev(js, "{ let a = []; a[4294967290] = 'z'; a[5] = 'b'; a[0] = 'c'; a.sort(); [a[0], a[1], a[2], 5 in a, 4294967290 in a, a.length].join() }"),
+		"b,c,z,false,false,4294967291", "holes and an index past an int's keys");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a'}; Object.setPrototypeOf(o, {3: 'c'}); Array.prototype.sort.call(o); [o[0], o[1], o[2], o.hasOwnProperty(3), o[3], 9 in o].join() }"),
+		"a,b,c,false,c,false", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ let a = [5, , 1, undefined, 3]; a.length = 70000; a.sort((x, y) => y - x); [a.slice(0, 6).join('|'), 3 in a, 4 in a].join() }"),
+		"5|3|1|||,true,false", "a comparator, undefined last, holes after");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
+# A splice of a long array with few elements: [1, 2, 3, 4, 5] given a
+# length of 2^32-1 and spliced from 0 copied, then moved, each of four
+# billion indices, until the browser's watchdog ended the page's scripts,
+# and the page's next load ran it again (page-fuzz 974252).  The steps
+# taken are those where an index read or written is there, in the
+# specification's order (a random comparison with V8, at lengths it
+# finishes, agreed on 3300 splices).
+# what tools/js-fuzz found, each against Node's answer: the first few
+# ended the engine ("array bounds error", "mpdiv: divide by zero", no
+# memory left) rather than giving one
+testFuzzed(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	try := "(f => { try { return String(f()) } catch(e) { return e.name } })";
+	cases := array[] of {
+		("() => decodeURI('%E4%A')", "URIError", "an escape cut short"),
+		("() => decodeURIComponent('%F0%9F%98%8')", "URIError", "one cut short further on"),
+		("() => decodeURIComponent('%F0%9F%98%80') == '\\u{1f600}'", "true", "a whole one"),
+		("() => new Uint8Array(4).indexOf(0, 2147483648)", "-1", "a typed array looked in from past an int"),
+		("() => new Uint8Array(4).includes(0, 2147483648)", "false", "and asked"),
+		("() => BigInt.asUintN(8.64e15, 5n)", "5", "more bits than there are"),
+		("() => BigInt.asIntN(8.64e15, -7n)", "-7", "the same, signed"),
+		("() => BigInt.asUintN(8.64e15, -1n)", "RangeError", "a number nothing holds"),
+		("() => [BigInt.asUintN(64, -1n), BigInt.asIntN(8, 255n), BigInt.asIntN(8, 128n), BigInt.asIntN(8, -129n)]", "18446744073709551615,-1,-128,127", "bits that count"),
+		("() => /(?:){99999999999}/.exec('ab').index", "0", "nothing, a great many times"),
+		("() => /(a|){5000}b/.exec('aab')[0]", "aab", "something or nothing, many times"),
+		("() => { var n = 0; function f() { n++ } try { f() = (n = 5) } catch(e) { return e.name + n } }", "ReferenceError1", "a call assigned to"),
+		("() => { function f() {} for(f() of [1]); }", "ReferenceError", "and in a for"),
+		("() => (function(a = function*() { yield 1 }) { return a().next().value })()", "1", "yield in a function in a parameter"),
+		("() => Function('async function g(a = async () => { await 1 }) {}') && 1", "1", "await in one"),
+		("() => (class A { constructor() { } m() { } }).toString()", "class A { constructor() { } m() { } }", "a class's text"),
+		("() => Object.getOwnPropertyNames(new String(''))", "length", "an empty String's keys"),
+		("() => [...'\\ud83d\\ude00'.matchAll()].map(m => m.index)", "0,1,2", "matchAll by units with no u"),
+		("() => 1/(-0 >>> 0) + 1/[...new Set([-0])][0] + 1/new Date(-864e5).getUTCHours()", "Infinity", "no -0"),
+		("() => JSON.stringify([1], null, -2147483649)", "[1]", "an indent below an int's range"),
+		("() => { var v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, NaN); return v.getInt32(0) }", "2146959360", "a NaN's bytes"),
+		("() => [2 ** -24, 5e-324, 0.1, 1/3, 2 ** -44]", "5.960464477539063e-8,5e-324,0.1,0.3333333333333333,5.684341886080802e-14", "the fewest digits that are the number"),
+		("() => new Date(0).setUTCMonth(1, 2, Symbol())", "2764800000", "arguments past the last"),
+	};
+	for(i := 0; i < len cases; i++) {
+		(src, want, what) := cases[i];
+		t.assertseq(ev(js, try + "(" + src + ")"), want, what);
+	}
+	ms := sys->millisec() - t0;
+	t.assert(ms < 5000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
+testSparseSplice(t: ref T)
+{
+	js := realm(t);
+	t0 := sys->millisec();
+	t.assertseq(ev(js, "{ let a = [1, 2, 3, 4, 5]; a.length = 2**32-1; let r = a.splice(NaN, Infinity); [r.length, Object.keys(r).join('|'), r[4], a.length].join() }"),
+		"4294967295,0|1|2|3|4,5,0", "all of a long array of five taken");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-1; a[4294967290] = 'z'; let r = a.splice(1, 1); [r.join(), a[0], a[1], a[2], a[4294967289], 4294967290 in a, a.length].join() }"),
+		"b,a,c,,z,false,4294967294", "one taken from a long array, its last index moved down");
+	t.assertseq(ev(js, "{ let a = ['a', 'b', 'c']; a.length = 2**32-3; a[4294967290] = 'z'; let r = a.splice(1, 0, 'x', 'y'); [r.length, a.slice(0, 5).join('|'), a[4294967292], 4294967290 in a, a.length].join() }"),
+		"0,a|x|y|b|c,z,false,4294967295", "two put into a long array, its last index moved up");
+	t.assertseq(ev(js, "{ let o = {length: 2**32-1, 0: 'b', 9: 'a', 70000: 'e'}; Object.setPrototypeOf(o, {3: 'c'}); let r = Array.prototype.splice.call(o, 2, 5); [r.length, Object.keys(r).join('|'), Object.keys(o).join('|'), o.length].join() }"),
+		"5,1,0|4|69995|length,4294967290", "an array-like with an index on its prototype");
+	t.assertseq(ev(js, "{ var a = ['x'.repeat(5), () => 1, {}, 4, '<b>']; a.length = 2**32-1; a.sort((x, y) => 1); a.splice(new Date(NaN), Infinity).length }"),
+		"4294967295", "the fuzzed page's splice");
+	t.assertseq(ev(js, "{ let o = {length: 2**53-1, 9007199254740989: 'a', 9007199254740990: 'b', 5: 'c'}; let r = Array.prototype.splice.call(o, 9007199254740989, 2**53); [r.length, r.join(), Object.keys(o).join('|'), o.length].join() }"),
+		"2,a,b,5|length,9007199254740989", "an array-like's indices past 2^32, which are plain keys");
+	ms := sys->millisec() - t0;
+	t.assert(ms < 3000, sys->sprint("took %d ms", ms));
+	js->shutdown();
+}
+
 testControl(t: ref T)
 {
 	js := realm(t);
@@ -102,10 +194,12 @@ testControl(t: ref T)
 testPow(t: ref T)
 {
 	js := realm(t);
-	t.assertseq(ev(js, "{ let bad = []; for (let e = -308; e <= 308; e++) if (Math.pow(10, e) !== Number('1e' + e) || 10 ** e !== Math.pow(10, e)) bad.push(e); bad.join() }"),
-		"", "every power of ten is the decimal's value");
+	t.assertseq(ev(js, "{ let bad = []; for (let e = -308; e <= 308; e++) if (Math.pow(10, e) !== Number('1e' + e) || 10 ** e !== Math.pow(10, e)) bad.push(e); bad.length + ' ' + bad.slice(0, 8).join() }"),
+		"69 -307,-306,-303,-278,-268,-246,-222,-207", "powers of ten as V8 gives them: 69 not the decimal's value");
 	t.assertseq(ev(js, "{ [Math.pow(10, -5), 10 ** -17, 10 ** -20, 10 ** 23, 2 ** -1074, 2 ** 1023, 2 ** 1024, 2 ** -1075, 123456789 ** 2, (-10) ** -3, (-2) ** 63, 0.1 ** 3, 1.1 ** -7, 3 ** -3, 7 ** 0, (-0) ** 3, (-0) ** -3, 0 ** -2, Infinity ** -1, (-Infinity) ** 3, NaN ** 2, 1 ** Infinity, 4 ** 0.5, 2 ** 0.5 === Math.SQRT2, (-0) ** 0.5, 5e-324 ** 2, 1e200 ** 2, (-1e200) ** 3].join(' ') }"),
-		"0.00001 1e-17 1e-20 1e+23 5e-324 8.98846567431158e+307 Infinity 0 15241578750190520 -0.001 -9223372036854776000 0.0010000000000000002 0.5131581182307065 0.037037037037037035 1 0 -Infinity Infinity 0 -Infinity NaN NaN 2 true 0 0 Infinity -Infinity", "integer powers, the ends of the range and the special values");
+		"0.000009999999999999999 9.999999999999999e-18 1.0000000000000001e-20 1e+23 5e-324 8.98846567431158e+307 Infinity 0 15241578750190520 -0.001 -9223372036854776000 0.0010000000000000002 0.5131581182307065 0.037037037037037035 1 0 -Infinity Infinity 0 -Infinity NaN NaN 2 true 0 0 Infinity -Infinity", "integer powers, the ends of the range and the special values");
+	t.assertseq(ev(js, "{ [1.1 ** 10, 3 ** 127, Math.log2(3), Math.log2(1024), Math.log2(0.1), Math.cbrt(27), Math.cbrt(-0.001), Math.cbrt(2), Math.pow(1, Infinity), Math.pow(-1, -Infinity), Math.cbrt(-0) === 0 && 1 / Math.cbrt(-0)].join(' ') }"),
+		"2.5937424601000023 3.9300615259128614e+60 1.584962500721156 10 -3.321928094887362 3 -0.1 1.2599210498948732 NaN NaN -Infinity", "pow, log2 and cbrt bit for bit as V8 (its ieee754.cc)");
 	t.assertseq(ev(js, "{ [1e-305, 1e-304, 1e-303, 1e-302, 2.2250738585072011e-308, 4.9e-324, 2e-320, Number('1e-304'), Number('9.9999999999999997e-305'), Number('1.7976931348623157e308'), Number('1.7976931348623159e308'), Number('2.4703282292062328e-324'), 1e-304 === Number('1e-304'), JSON.parse('1e-303')].join(' ') }"),
 		"1e-305 1e-304 1e-303 1e-302 2.225073858507201e-308 5e-324 2e-320 1e-304 1e-304 1.7976931348623157e+308 Infinity 5e-324 true 1e-303", "decimals at the ends of the range, as literals and as strings");
 }
@@ -472,6 +566,149 @@ testRealmsApart(t: ref T)
 	b->shutdown();
 }
 
+# what tools/jsdiff found against V8 (docs/JS-ENGINE.md, "Conformance
+# against V8"): each was a difference, and the first a Limbo exception
+# out of the engine
+testJsdiff(t: ref T)
+{
+	js := realm(t);
+	# ToUint32 of -0 is +0: (-0) >>> 0 was -0
+	t.assertseq(ev(js, "[(-0) >>> 0, (-0) >>> (2 ** 31), (-0) >>> 1, -0 >>> 32].map(x => Object.is(x, 0)).join()"), "true,true,true,true", "(-0) >>> n is +0");
+	# a String object of "" has its length: own keys left it out
+	t.assertseq(ev(js, "[Object.getOwnPropertyNames(Object('')).join(), Reflect.ownKeys(new String('')).join(), Object.getOwnPropertyNames(Object('ab')).join()].join(';')"), "length;length;0,1,length", "an empty String object's own keys");
+	# a %XX cut short after a multi-byte lead: it read past the string
+	t.assertseq(ev(js, "try { decodeURIComponent('%E0%A4%A'); 'no' } catch (e) { e.name }"), "URIError", "a cut escape is a URIError");
+	t.assertseq(ev(js, "try { decodeURI('%C3%'); 'no' } catch (e) { e.name }"), "URIError", "and in decodeURI");
+	t.assertseq(ev(js, "decodeURIComponent('%E0%A4%A4x')"), "\u0924x", "a whole one decoded");
+	# sort deletes the places past its values without asking first
+	t.assertseq(ev(js, "const l = []; const p = new Proxy([1,,3], {has(o, k) { l.push('has:' + k); return Reflect.has(o, k); }, deleteProperty(o, k) { l.push('del:' + k); return Reflect.deleteProperty(o, k); }}); Array.prototype.sort.call(p); l.join(' ')"),
+		"has:0 has:1 has:2 del:2", "sort's deletes");
+	# normalize was the identity
+	cases := array[] of {
+		("'\\u00e9'.normalize('NFD').length", "2"),
+		("'e\\u0301'.normalize() === '\\u00e9'", "true"),
+		("'\\ufb00'.normalize('NFKC')", "ff"),
+		("'\\ufb00'.normalize('NFC')", "\ufb00"),
+		("[...'\\u0130'.normalize('NFKD')].map(c => c.codePointAt(0).toString(16)).join()", "49,307"),
+		("'\\u212b'.normalize('NFC') === '\\u00c5'", "true"),
+		("'\\u0958'.normalize('NFC') === '\\u0915\\u093c'", "true"),
+		("'\\uac01'.normalize('NFD').length", "3"),
+		("'\\u1100\\u1161\\u11a8'.normalize() === '\\uac01'", "true"),
+		("'a\\u0323\\u0302'.normalize() === '\\u1ead'", "true"),
+		("'\\u{1d15e}'.normalize('NFC').length", "4"),
+		("'\\ud800x'.normalize('NFD') === '\\ud800x'", "true"),
+		("try { 'a'.normalize('nfc') } catch (e) { e.name }", "RangeError"),
+	};
+	for(i := 0; i < len cases; i++)
+		t.assertseq(ev(js, cases[i].t0), cases[i].t1, "normalize: " + cases[i].t0);
+	# BigInt: 0n shifted any way, sizes past the limit refused, toString
+	# by radix (36's word of digits wrapped an int: it never returned)
+	more := array[] of {
+		("String(0n << 2n**64n) + String(0n >> -(2n**64n))", "00"),
+		("try { 1n << 2000000n } catch (e) { e.name }", "RangeError"),
+		("try { (1n << 600000n) * (1n << 600000n) } catch (e) { e.name }", "RangeError"),
+		("(2n**64n).toString(36)", "3w5e11264sgsg"),
+		("(-(2n**63n)).toString(2).length", "65"),
+		("(123456789012345678901234567890n).toString(7)", "21653251153414601406403630240331250"),
+		("(255n).toString(16) + (-255n).toString(32) + (0n).toString(2)", "ff-7v0"),
+		("((1n << 4000n) - 1n).toString(16).length", "1000"),
+		# NaN's bytes are V8's quiet NaN, its sign kept
+		("const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, NaN); v.getUint32(0).toString(16) + ' ' + v.getUint32(4)", "7ff80000 0"),
+		("const w = new DataView(new ArrayBuffer(4)); w.setFloat32(0, -NaN); w.getUint32(0).toString(16)", "ffc00000"),
+	};
+	for(i = 0; i < len more; i++)
+		t.assertseq(ev(js, more[i].t0), more[i].t1, more[i].t0);
+	# an iterator with no next is a TypeError when stepped: it was taken
+	# for done everywhere, and flatMap asked its mapper for ever
+	nonext := array[] of {"for (const x of bad);", "[...bad]", "const [a] = bad", "Array.from(bad)", "new Map(bad)",
+		"Object.fromEntries(bad)", "Iterator.concat(bad).next()", "(function*(){ yield* bad })().next()",
+		"class I extends Iterator { next() { return {done: false, value: 0} } }; new I().flatMap(x => ({})).next()"};
+	for(i = 0; i < len nonext; i++)
+		t.assertseq(ev(js, "{ const bad = {[Symbol.iterator]() { return {} }}; try { " + nonext[i] + "; 'no' } catch (e) { e.name } }"), "TypeError", "no next: " + nonext[i]);
+	t.assertseq(ev(js, "{ let n = 0; for (const x of [1, 2, 3]) n += x; for (const [a, b] of new Map([[1, 2]])) n += a + b; const [p, ...q] = new Set([5, 6, 7]); n + p + q.length }"), "16", "iteration still ends");
+	# a call as an assignment target (Annex B): called, then a
+	# ReferenceError before the value (the compiler recursed for ever)
+	t.assertseq(ev(js, "{ let fc = 0, gc = 0; function f() { fc++ } function g() { gc++ } try { f() = g() } catch (e) { e.name + fc + gc } }"), "ReferenceError10", "f() = g()");
+	t.assertseq(ev(js, "{ function f() {} let n = 0; try { for (f() in {a: 1}) n++ } catch (e) { e.name + n } }"), "ReferenceError0", "for (f() in o)");
+	t.assertseq(ev(js, "{ function f() {} try { for (f() of [1]); } catch (e) { e.name } }"), "ReferenceError", "for (f() of a)");
+	# nesting past the parser's and the pattern parser's limits is a
+	# SyntaxError, not the emulator's main pool spent on Dis stack; deep
+	# code within them still parses
+	deep := array[] of {
+		("'('.repeat(100000) + '1' + ')'.repeat(100000)", "SyntaxError"),
+		("'{'.repeat(100000) + '}'.repeat(100000)", "SyntaxError"),
+		("'!'.repeat(100000) + '1'", "SyntaxError"),
+		("'{'.repeat(3000) + '}'.repeat(3000)", "ok"),
+		("'x?1:'.repeat(3000) + '0'", "ok"),
+	};
+	for(i = 0; i < len deep; i++)
+		t.assertseq(ev(js, "{ let x = 0; try { eval(" + deep[i].t0 + "); 'ok' } catch (e) { e.name } }"), deep[i].t1, "nesting: " + deep[i].t0);
+	t.assertseq(ev(js, "try { new RegExp('('.repeat(100000) + 'a' + ')'.repeat(100000)) } catch (e) { e.name }"), "SyntaxError", "nested groups");
+	t.assertseq(ev(js, "try { new RegExp('['.repeat(100000) + 'a' + ']'.repeat(100000), 'v') } catch (e) { e.name }"), "SyntaxError", "nested classes");
+	t.assertseq(ev(js, "new RegExp('('.repeat(1000) + 'a' + ')'.repeat(1000)).test('a')"), "true", "a thousand groups");
+	# a word followed by white space beyond ASCII is still a word
+	t.assertseq(ev(js, "{ var x = 0; eval('typeof\\u00a0x') + eval('void\\u2003 0') + eval('x\\ufeffinstanceof\\u00a0Object') }"), "numberundefinedfalse", "words before a no-break space");
+	# typeof of an undeclared name in parentheses is "undefined"
+	t.assertseq(ev(js, "(() => typeof (notdeclared) + typeof ((notdeclared)))()"), "undefinedundefined", "typeof (x)");
+	# a destructuring assignment's property target is evaluated before the
+	# value is taken; its key converted and the store made after
+	t.assertseq(ev(js, "{ const log = []; const src = { [Symbol.iterator]() { let i = 0; return { next() { log.push('step'); return {done: i++ > 0, value: i} } } } }; const tgt = () => { log.push('target'); return { set p(v) { log.push('set') } } }; const key = () => { log.push('key'); return { toString() { log.push('str'); return 'p' } } }; [tgt()[key()]] = src; ({ a: tgt().p } = { get a() { log.push('get') } }); log.join() }"),
+		"target,key,step,str,set,target,get,set", "destructuring order");
+	# JSON.stringify's replacer array: the key 0, String and Number objects
+	t.assertseq(ev(js, "JSON.stringify({0: 0, 1: 1, toString: 2, x: 3}, [-0, new Number(1), new String('toString')])"), "{\"0\":0,\"1\":1,\"toString\":2}", "replacer array keys");
+	# each collection's methods take only their own kind
+	t.assertseq(ev(js, "{ const r = []; for (const f of [() => Map.prototype.has.call(new Set(), 1), () => Set.prototype.has.call(new Map(), 1), () => WeakMap.prototype.get.call(new Map(), {}), () => Object.getOwnPropertyDescriptor(Map.prototype, 'size').get.call(new Set())]) { try { f(); r.push('no') } catch (e) { r.push(e.name) } } r.join() }"),
+		"TypeError,TypeError,TypeError,TypeError", "collection brand checks");
+	# a sloppy function's caller and arguments, as V8 has them
+	t.assertseq(ev(js, "{ function f() { return [f.caller === g, f.arguments.length, arguments.callee.caller === g].join() } function g() { return f(1, 2, 3) } g() + '|' + f.caller + '|' + f.arguments }"), "true,3,true|null|null", "caller and arguments");
+	t.assertseq(ev(js, "{ function f() { return f.caller } function s() { 'use strict'; return f() } String(s()) }"), "null", "a strict caller is null");
+	t.assertseq(ev(js, "try { (function () { 'use strict' }).caller } catch (e) { e.name }"), "TypeError", "a strict function's is not there");
+	# join and JSON.stringify stop at Maxnest levels, as V8 does
+	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 20000; i++) x = [x]; let r = []; for (const f of [() => JSON.stringify(x), () => String(x)]) { try { f(); r.push('ok') } catch (e) { r.push(e.name) } } r.join() }"), "RangeError,RangeError", "deep nesting refused");
+	t.assertseq(ev(js, "{ let x = []; for (let i = 0; i < 1000; i++) x = [x]; JSON.stringify(x).length + String(x).length }"), "2002", "nesting within it");
+	# a method's text begins at async, * or get and set, as V8's does
+	t.assertseq(ev(js, "const o = { get /* a */ p() { return 1 }, async * g() {} }; Object.getOwnPropertyDescriptor(o, 'p').get + '|' + o.g"), "get /* a */ p() { return 1 }|async * g() {}", "accessor and async generator text");
+	t.assertseq(ev(js, "class K { static set s(v) {} }; String(Object.getOwnPropertyDescriptor(K, 's').set)"), "set s(v) {}", "a static setter's (static is not)");
+	# a class's name is bound before its static fields and blocks run,
+	# and not while its computed keys are evaluated
+	t.assertseq(ev(js, "class C { static #n = 1; static { C.s = C.#n + 1 } }; C.s"), "2", "static block sees its class");
+	t.assertseq(ev(js, "const E = class F { static g = F.name; static { this.h = F === this } }; E.g + E.h"), "Ftrue", "and a static field");
+	t.assertseq(ev(js, "try { class D { static [D] = 1 } } catch (e) { e.name }"), "ReferenceError", "a computed key does not");
+	# Number toString by radix: V8's digits (V8's algorithm; Limbo's
+	# int rounds where C's cast truncates), and BigInt powers of 0, 1, -1
+	radix := array[] of {
+		("(0.1).toString(3)", "0.0022002200220022002200220022002201"),
+		("(123.456).toString(36)", "3f.gez4w97ry"),
+		("(1e-7).toString(36)", "0.000061oezo085tl"),
+		("(-8.57789382212775e+204).toString(7).slice(0, 24)", "-24253154425056565636000"),
+		("(2**53+2).toString(3)", "1121202011211211122211100012101111"),
+		("(255.255).toString(16)", "ff.4147ae147ae"),
+		("String(1n ** 123456789012345678901234567890n) + String((-1n) ** (2n**64n + 1n)) + String(0n ** (2n**64n))", "1-10"),
+	};
+	for(i = 0; i < len radix; i++)
+		t.assertseq(ev(js, radix[i].t0), radix[i].t1, radix[i].t0);
+	# dates in the forms V8 reads beyond the standard's (each was NaN)
+	dates := array[] of {
+		("Sun, 05 Jan 2020 10:20:30 +0200", "2020-01-05T08:20:30.000Z"),
+		("2020/01/05 10:20 UTC", "2020-01-05T10:20:00.000Z"),
+		("01/05/2020 10:20:30 GMT", "2020-01-05T10:20:30.000Z"),
+		("2020-01-05 10:20:30 UTC", "2020-01-05T10:20:30.000Z"),
+		("2020-01-05 10:20 +0530", "2020-01-05T04:50:00.000Z"),
+		("5 January 2020 10:20 PM GMT", "2020-01-05T22:20:00.000Z"),
+		("01 Jan 70 00:00:00 GMT", "1970-01-01T00:00:00.000Z"),
+		("Dec 21 2020 7:20 am EST", "2020-12-21T12:20:00.000Z"),
+		("Sep 2026 GMT", "2026-09-01T00:00:00.000Z"),
+		("2026/11 UTC", "2026-11-01T00:00:00.000Z"),
+		("Wed Dec 31 1969 19:00:00 GMT-0500 (EST)", "1970-01-01T00:00:00.000Z"),
+	};
+	for(i = 0; i < len dates; i++)
+		t.assertseq(ev(js, "new Date('" + dates[i].t0 + "').toISOString()"), dates[i].t1, "Date: " + dates[i].t0);
+	bad := array[] of {"Mon, 32 Jan 2020 00:00:00 GMT", "Dec 04 6 PM GMT", "1/13 5:51.7888 GMT", "Sep 30 -0530"};
+	for(i = 0; i < len bad; i++)
+		t.assertseq(ev(js, "String(Date.parse('" + bad[i] + "'))"), "NaN", "Date: not a date: " + bad[i]);
+	js->shutdown();
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -490,6 +727,8 @@ init(nil: ref Draw->Context, args: list of string)
 			testing->verbose(1);
 	run("Values", testValues);
 	run("Control", testControl);
+	run("SparseSort", testSparseSort);
+	run("SparseSplice", testSparseSplice);
 	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);
@@ -498,10 +737,12 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Jit", testJit);
 	run("JitInline", testJitInline);
 	run("JitVerify", testJitVerify);
+	run("Fuzzed", testFuzzed);
 	run("Errors", testErrors);
 	run("Jobs", testJobs);
 	run("HostFunctions", testHostFunctions);
 	run("RealmsApart", testRealmsApart);
+	run("Jsdiff", testJsdiff);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

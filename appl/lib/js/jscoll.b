@@ -12,19 +12,19 @@ collectionsinit()
 	getter(c, asymspecies, "[Symbol.species]", returnthis);
 	method(c, "groupBy", 2, map_groupby);
 	p := imapproto;
-	method(p, "clear", 0, map_clear);
-	method(p, "delete", 1, map_delete);
+	method(p, "clear", 0, mk_clear);
+	method(p, "delete", 1, mk_delete);
 	entries := method(p, "entries", 0, map_entries);
 	defown(p, asymiterator, Awrite|Aconf, objv(entries));
 	method(p, "forEach", 1, map_foreach);
-	method(p, "get", 1, map_get);
-	method(p, "has", 1, map_has);
+	method(p, "get", 1, mk_get);
+	method(p, "has", 1, mk_has);
 	method(p, "keys", 0, map_keys);
-	method(p, "set", 2, map_set);
-	getter(p, intern("size"), "size", map_size);
+	method(p, "set", 2, mk_set);
+	getter(p, intern("size"), "size", mk_size);
 	method(p, "values", 0, map_values);
-	method(p, "getOrInsert", 2, map_getorinsert);
-	method(p, "getOrInsertComputed", 2, map_getorinsertcomputed);
+	method(p, "getOrInsert", 2, mk_getorinsert);
+	method(p, "getOrInsertComputed", 2, mk_getorinsertcomputed);
 	tag(p, "Map");
 	method(imapiterproto, "next", 0, mapiter_next);
 	tag(imapiterproto, "Map Iterator");
@@ -32,13 +32,13 @@ collectionsinit()
 	c = ctor("Set", 0, setctor, isetproto);
 	getter(c, asymspecies, "[Symbol.species]", returnthis);
 	p = isetproto;
-	method(p, "add", 1, set_add);
-	method(p, "clear", 0, map_clear);
-	method(p, "delete", 1, map_delete);
+	method(p, "add", 1, sk_add);
+	method(p, "clear", 0, sk_clear);
+	method(p, "delete", 1, sk_delete);
 	method(p, "entries", 0, set_entries);
 	method(p, "forEach", 1, set_foreach);
-	method(p, "has", 1, map_has);
-	getter(p, intern("size"), "size", map_size);
+	method(p, "has", 1, sk_has);
+	getter(p, intern("size"), "size", sk_size);
 	values := method(p, "values", 0, set_values);
 	defown(p, intern("keys"), Awrite|Aconf, objv(values));
 	defown(p, asymiterator, Awrite|Aconf, objv(values));
@@ -55,18 +55,18 @@ collectionsinit()
 
 	ctor("WeakMap", 0, weakmapctor, iweakmapproto);
 	p = iweakmapproto;
-	method(p, "delete", 1, map_delete);
-	method(p, "get", 1, map_get);
-	method(p, "has", 1, map_has);
-	method(p, "set", 2, map_set);
-	method(p, "getOrInsert", 2, map_getorinsert);
-	method(p, "getOrInsertComputed", 2, map_getorinsertcomputed);
+	method(p, "delete", 1, wmk_delete);
+	method(p, "get", 1, wmk_get);
+	method(p, "has", 1, wmk_has);
+	method(p, "set", 2, wmk_set);
+	method(p, "getOrInsert", 2, wmk_getorinsert);
+	method(p, "getOrInsertComputed", 2, wmk_getorinsertcomputed);
 	tag(p, "WeakMap");
 	ctor("WeakSet", 0, weaksetctor, iweaksetproto);
 	p = iweaksetproto;
-	method(p, "add", 1, set_add);
-	method(p, "delete", 1, map_delete);
-	method(p, "has", 1, map_has);
+	method(p, "add", 1, wsk_add);
+	method(p, "delete", 1, wsk_delete);
+	method(p, "has", 1, wsk_has);
 	tag(p, "WeakSet");
 	wrp := keep(newobj(Kord, iobjproto));
 	ctor("WeakRef", 1, weakrefctor, wrp);
@@ -78,6 +78,148 @@ collectionsinit()
 	method(frp, "unregister", 1, finreg_unregister);
 	method(frp, "cleanupSome", 0, finreg_cleanupsome);
 	tag(frp, "FinalizationRegistry");
+}
+
+
+# Each prototype's methods take only their own kind of receiver (they
+# share their bodies: Map.prototype.has took a Set, a WeakMap or a
+# WeakSet, and the rest the same)
+iskind(this: V, kind: int, name: string)
+{
+	if(this.t != Tobj || okind[this.x] != kind)
+		typeerr(name + " called on incompatible receiver " + show(this));
+}
+
+mk_clear(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.clear");
+	return map_clear(this, a, n, nt, f);
+}
+
+mk_delete(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.delete");
+	return map_delete(this, a, n, nt, f);
+}
+
+mk_get(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.get");
+	return map_get(this, a, n, nt, f);
+}
+
+mk_has(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.has");
+	return map_has(this, a, n, nt, f);
+}
+
+mk_set(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.set");
+	return map_set(this, a, n, nt, f);
+}
+
+mk_getorinsert(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.getOrInsert");
+	return map_getorinsert(this, a, n, nt, f);
+}
+
+mk_getorinsertcomputed(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "Map.prototype.getOrInsertComputed");
+	return map_getorinsertcomputed(this, a, n, nt, f);
+}
+
+sk_add(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kset, "Set.prototype.add");
+	return set_add(this, a, n, nt, f);
+}
+
+sk_clear(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kset, "Set.prototype.clear");
+	return map_clear(this, a, n, nt, f);
+}
+
+sk_delete(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kset, "Set.prototype.delete");
+	return map_delete(this, a, n, nt, f);
+}
+
+sk_has(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kset, "Set.prototype.has");
+	return map_has(this, a, n, nt, f);
+}
+
+wmk_delete(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.delete");
+	return map_delete(this, a, n, nt, f);
+}
+
+wmk_get(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.get");
+	return map_get(this, a, n, nt, f);
+}
+
+wmk_has(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.has");
+	return map_has(this, a, n, nt, f);
+}
+
+wmk_set(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.set");
+	return map_set(this, a, n, nt, f);
+}
+
+wmk_getorinsert(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.getOrInsert");
+	return map_getorinsert(this, a, n, nt, f);
+}
+
+wmk_getorinsertcomputed(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakmap, "WeakMap.prototype.getOrInsertComputed");
+	return map_getorinsertcomputed(this, a, n, nt, f);
+}
+
+wsk_add(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakset, "WeakSet.prototype.add");
+	return set_add(this, a, n, nt, f);
+}
+
+wsk_delete(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakset, "WeakSet.prototype.delete");
+	return map_delete(this, a, n, nt, f);
+}
+
+wsk_has(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kweakset, "WeakSet.prototype.has");
+	return map_has(this, a, n, nt, f);
+}
+
+mk_size(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kmap, "get Map.prototype.size");
+	return map_size(this, a, n, nt, f);
+}
+
+sk_size(this: V, a, n: int, nt: V, f: int): V
+{
+	iskind(this, Kset, "get Set.prototype.size");
+	return map_size(this, a, n, nt, f);
 }
 
 # FinalizationRegistry: cells are kept (target weakly in a weak map, the
@@ -488,6 +630,8 @@ set_add(this: V, a, n: int, nil: V, nil: int): V
 	v := arg(a, n, 0);
 	if(isweak(this) && !canbeheldweakly(v))
 		typeerr("invalid value used in weak set");
+	if(v.t == Tnum && v.n == 0.0)
+		v = num(0.0);	# -0 is 0, as a value too
 	if(mapfind(d, v) < 0)
 		mapput(d, v, v);
 	return this;

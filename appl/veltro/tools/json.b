@@ -175,11 +175,15 @@ readfile(path: string): (string, string)
 	# Read entire file (up to reasonable limit)
 	content := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		content += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		content += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 
 	return (content, nil);

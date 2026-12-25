@@ -2827,10 +2827,11 @@ ipliteral(s: string): (int, IPaddr)
 	if(!colon && !numeric || s == "")
 		return (0, IPaddr(nil));
 	if(ip == nil) {
-		ip = load IP IP->PATH;
-		if(ip == nil)
+		m := load IP IP->PATH;
+		if(m == nil)
 			return (0, IPaddr(nil));
-		ip->init();
+		m->init();
+		ip = m;	# (ready: other connections are looking)
 	}
 	(ok, a) := IPaddr.parse(s);
 	if(ok < 0)
@@ -2913,11 +2914,6 @@ strindex(s: string, c: int): int
 	return -1;
 }
 
-verifycertverify(cs: ref ConnState, data: array of byte, certs: list of array of byte): string
-{
-	return verifycertverify_hash(cs, data, certs, hashcurrent(cs));
-}
-
 # certverify_fail_context — wrap a CertificateVerify failure with the
 # context users actually need to diagnose it: the negotiated version /
 # suite, the expected hostname, and the leaf cert's subject CN. When a
@@ -2988,11 +2984,6 @@ verifycertverify_hash(cs: ref ConnState, data: array of byte, certs: list of arr
 	return nil;
 }
 
-
-verifyfinished13(cs: ref ConnState, data: array of byte, traffic_secret: array of byte): string
-{
-	return verifyfinished13_hash(cs, data, traffic_secret, hashcurrent(cs));
-}
 
 verifyfinished13_hash(cs: ref ConnState, data: array of byte, traffic_secret: array of byte,
 	transcript_hash: array of byte): string

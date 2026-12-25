@@ -1001,6 +1001,7 @@ OP(iload)
 	Module *m;
 	Modlink *ml, **mp, *t;
 	Heap *h;
+	Prog *p;
 	int nn;
 	char path[1024];
 
@@ -1051,6 +1052,15 @@ OP(iload)
 	t = *mp;
 	*mp = ml;
 	destroy(t);
+
+	/*
+	 * Killed while the file was read: the load gave nothing, and the
+	 * Prog went on to use it and died of "module not loaded" instead,
+	 * broken and kept (progexit).  As after any call that lets the VM go.
+	 */
+	p = currun();
+	if(p->kill != nil)
+		error(p->kill);
 }
 OP(mcall)
 {

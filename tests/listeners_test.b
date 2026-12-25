@@ -239,6 +239,9 @@ testNsKept(t: ref T)
 	e := <-c;
 	t.assert(e == nil, "styxlisten -A starts: " + e);
 	t.assert(sys->stat("/mnt/keys/marker").t0 >= 0, "styxlisten -A leaves /mnt/keys mounted for whoever started it");
+	# (its command first: one that had not started yet was missed here
+	# and counted by ListenerEnd as its own)
+	appear("Export", ex, 5000);
 	killall(fresh(progs("Styxlisten"), sl));
 	killall(fresh(progs("Export"), ex));
 
@@ -264,18 +267,19 @@ testNsKept(t: ref T)
 	e = <-c;
 	t.assert(e == nil, "regstyxlisten -A starts: " + e);
 	t.assert(sys->stat("/mnt/keys/marker").t0 >= 0, "regstyxlisten -A leaves /mnt/keys mounted for whoever started it");
+	appear("Export", ex, 5000);
 	killall(fresh(progs("Styxlisten"), rs));
 	killall(fresh(progs("Export"), ex));
 }
 
-startstyx(t: ref T, port: string): (list of int, list of int)
+startstyx(t: ref T, path, port: string): (list of int, list of int)
 {
 	sl := progs("Styxlisten");
 	ex := progs("Export");
 	c := chan[1] of string;
-	spawn callproc("/dis/styxlisten.dis", "styxlisten" :: "-A" :: "tcp!127.0.0.1!" + port :: "export" :: D + "/dir" :: nil, c);
+	spawn callproc(path, path :: "-A" :: "tcp!127.0.0.1!" + port :: "export" :: D + "/dir" :: nil, c);
 	if((e := <-c) != nil)
-		t.fatal("styxlisten: " + e);
+		t.fatal(path + ": " + e);
 	if(appear("Export", ex, 5000) == nil)
 		t.fatal("styxlisten's command did not start");
 	return (sl, ex);
@@ -283,11 +287,18 @@ startstyx(t: ref T, port: string): (list of int, list of int)
 
 testListenerEnd(t: ref T)
 {
-	(sl, ex) := startstyx(t, freeport(t));
+	listenerend(t, "/dis/styxlisten.dis");
+	# the grid's kept the listener's end of the pipe in its command
+	listenerend(t, "/dis/grid/regstyxlisten.dis");
+}
+
+listenerend(t: ref T, path: string)
+{
+	(sl, ex) := startstyx(t, path, freeport(t));
 	l := fresh(progs("Styxlisten"), sl);
-	t.assert(l != nil, "the listener runs");
+	t.assert(l != nil, path + ": the listener runs");
 	killall(l);
-	t.assert(gone("Export", ex, 5000), "the command sees the end of its input once the listener has gone");
+	t.assert(gone("Export", ex, 5000), path + ": the command sees the end of its input once the listener has gone");
 	killall(fresh(progs("Export"), ex));
 }
 
@@ -299,7 +310,7 @@ mountproc(fd: ref Sys->FD, on: string, c: chan of int)
 testCommandEnd(t: ref T)
 {
 	port := freeport(t);
-	(sl, ex) := startstyx(t, port);
+	(sl, ex) := startstyx(t, "/dis/styxlisten.dis", port);
 	(ok, conn) := sys->dial("tcp!127.0.0.1!" + port, nil);
 	if(ok < 0)
 		t.fatal(sys->sprint("dial: %r"));
@@ -433,6 +444,34 @@ testNotOwner(t: ref T)
 		"styxlisten says it cannot become its callers: " + said);
 }
 
+# an option that is no number, or no key file, is refused; int took "x"
+# for 0, and -P 0 is no limit at all on one address
+testArgs(t: ref T)
+{
+	addr := "tcp!127.0.0.1!" + freeport(t);
+	bad := array[] of {
+		"-P" :: "x" :: nil, "-P" :: "-1" :: nil, "-P" :: "4 " :: nil, "-L" :: "0" :: nil, "-L" :: "3x" :: nil,
+		"-R" :: "" :: nil, "-R" :: "99999999999" :: nil, "-T" :: "30s" :: nil, "-k" :: "" :: nil,
+	};
+	cmds := array[] of {("/dis/listen.dis", "Listen"), ("/dis/styxlisten.dis", "Styxlisten")};
+	c := chan[1] of string;
+	for(i := 0; i < len cmds; i++){
+		(path, mod) := cmds[i];
+		before := progs(mod);
+		for(j := 0; j < len bad; j++){
+			spawn callproc(path, path :: "-A" :: hd bad[j] :: hd tl bad[j] :: addr :: "echo" :: nil, c);
+			e := <-c;
+			t.assertseq(e, "fail:usage", sys->sprint("%s %s %q", path, hd bad[j], hd tl bad[j]));
+			killall(fresh(progs(mod), before));
+		}
+	}
+	# the reason an init script failed, once
+	before := progs("Listen");
+	spawn callproc("/dis/listen.dis", "listen" :: "-A" :: "-i" :: "{load std; raise boom}" :: addr :: "echo" :: nil, c);
+	t.assertseq(<-c, "fail:boom", "listen -i whose script fails");
+	killall(fresh(progs("Listen"), before));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -461,6 +500,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CommandEnd", testCommandEnd);
 	run("RateShare", testRateShare);
 	run("NotOwner", testNotOwner);
+	run("Args", testArgs);
 
 	sys->remove(D + "/dir/file");
 	sys->remove(D + "/kd/marker");

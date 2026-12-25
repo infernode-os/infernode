@@ -196,16 +196,22 @@ starttime(s: string): int
 	if(s == nil)
 		return t;
 	for(i = 0; i < 6; i++)
-		if(s[i] <  '0' || s[i] >  '9'){
+		if(i >= len s || s[i] <  '0' || s[i] >  '9'){
 			sys->fprint(sys->fildes(2), "bad start time: %s\n", s);
 			return t;
 		}
 	yr = (int s[0]-'0')*10+int s[1]-'0';
 	mo = (int s[2]-'0')*10+int s[3]-'0'-1;
 	da = (int s[4]-'0')*10+int s[5]-'0';
+	if(yr < 70)
+		yr += 100;	# tm.year is since 1900
 	t = 0;
 	dt = 10*60*60*24*360;
-	for(i = 0; i < 50; i++){
+	for(i = 0; i < 90; i++){
+		if(t+dt < t){	# past 2038
+			dt /= 2;
+			continue;
+		}
 		tm = local(t+dt);
 		if(yr > tm.year || yr == tm.year && mo > tm.mon || yr == tm.year && mo == tm.mon && da > tm.mday){
 			t += dt;

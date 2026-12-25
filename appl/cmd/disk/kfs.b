@@ -3342,7 +3342,6 @@ Map: adt {
 	nmark:	int;
 
 	new:	fn(lo, hi: int): ref Map;
-	isset:	fn(b: self ref Map, a: int): int;
 	mark:	fn(b: self ref Map, a: int): string;
 };
 
@@ -3868,14 +3867,6 @@ Map.new(lo, hi: int): ref Map
 	m.ndup = 0;
 	m.nmark = 0;
 	return m;
-}
-
-Map.isset(m: self ref Map, i: int): int
-{
-	if(i < m.lo || i >= m.hi)
-		return -1;	# hard to say
-	i -= m.lo;
-	return (m.bits[i>>3] & byte (1<<(i&7))) != byte 0;
 }
 
 Map.mark(m: self ref Map, i: int): string

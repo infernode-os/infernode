@@ -88,7 +88,7 @@ Navigator: adt {
     walk:   fn(t: self ref Navigator, parent: big, name: string)
                : (ref Sys->Dir, string);
     readdir:fn(t: self ref Navigator, path: big,
-               offset, count: int): array of ref Sys->Dir;
+               offset, count: int): (array of ref Sys->Dir, string);
 };
 
 init:      fn(styx: Styx);
@@ -784,6 +784,8 @@ Get information on selected files in the directory with the given
 In this case, the reply channel is used to send
 a sequence of values, one for each entry in the directory, finishing with a tuple value
 .BR (nil,nil) .
+The first value with a nil directory entry ends the listing, whatever its error string:
+an entry that no longer exists should be left out, not answered with an error.
 The entries to return are those selected by an
 .B offset
 that is the index (origin 0) of the first directory entry to return,
@@ -835,7 +837,10 @@ starting at entry
 .I offset
 for
 .I count
-entries.
+entries, and the error the navigator answered if it could not go on
+(nil at the end of the directory).
+A directory read that gets an error before any entry fails with it:
+a directory that cannot be read is not listed as empty.
 .SS Other functions
 The following functions provide some commonly used functionality:
 .TP 10

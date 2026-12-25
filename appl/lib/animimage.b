@@ -30,6 +30,14 @@ init(d: ref Display)
 }
 
 clear: ref Image;	# nothing, however large
+SHORT: con "cut short";
+
+# whether d has n bytes at i, asked before they are read
+need(d: array of byte, i, n: int)
+{
+	if(i < 0 || n > len d - i)
+		raise SHORT;
+}
 
 open(d: array of byte, decode: ref fn(file: array of byte): ref Image): ref Anim
 {
@@ -44,7 +52,7 @@ open(d: array of byte, decode: ref fn(file: array of byte): ref Image): ref Anim
 		else if(len d > 32 && be32(d, 0) == 16r1A45DFA3)
 			a = webm(d);
 	} exception {
-	"array bounds*" =>
+	SHORT or "array bounds*" =>
 		return nil;	# cut short, or not what it says: a still picture, if it is one
 	}
 	if(a == nil || len a.frames < 2 && !a.apart || a.w <= 0 || a.h <= 0 || big a.w * big a.h > big MAXPIXELS)
@@ -297,6 +305,7 @@ gif(d: array of byte): ref Anim
 	i := 13;
 	if(int d[10] & 16r80)
 		i += 3 << ((int d[10] & 7) + 1);
+	need(d, 0, i);
 	head := d[0:i];
 	gce: array of byte;
 	frames: list of ref Frame;
@@ -304,6 +313,7 @@ gif(d: array of byte): ref Anim
 	while(i < len d && n < MAXFRAMES)
 		case int d[i] {
 		16r21 =>
+			need(d, i, 3);
 			e := blocks(d, i + 2);
 			case int d[i+1] {
 			16rF9 =>
@@ -320,6 +330,7 @@ gif(d: array of byte): ref Anim
 		16r2C =>
 			s := i;
 			(x, y, w, h) := (le16(d, i+1), le16(d, i+3), le16(d, i+5), le16(d, i+7));
+			need(d, i, 11);
 			i += 10;
 			if(int d[s+9] & 16r80)
 				i += 3 << ((int d[s+9] & 7) + 1);
@@ -362,6 +373,7 @@ gif(d: array of byte): ref Anim
 # past the sub-blocks that begin at i
 blocks(d: array of byte, i: int): int
 {
+	need(d, i, 1);
 	while(d[i] != byte 0) {
 		i += 1 + int d[i];
 		if(i >= len d)
@@ -390,6 +402,7 @@ webp(d: array of byte): ref Anim
 			a.plays = le16(b, 4);
 		"ANMF" =>
 			(x, y, w, h) := (2 * le24(b, 0), 2 * le24(b, 3), 1 + le24(b, 6), 1 + le24(b, 9));
+			need(b, 15, 1);
 			f := ref Frame(nil, Rect((x, y), (x+w, y+h)), shown(le24(b, 12)), Keep, (int b[15] & 2) == 0);
 			if(int b[15] & 1)
 				f.dispose = Clear;
@@ -564,6 +577,7 @@ real64(v: big): real
 
 text(d: array of byte, i, n: int): string
 {
+	need(d, i, n);
 	s := "";
 	for(k := 0; k < n; k++)
 		s[k] = int d[i+k];
@@ -572,21 +586,25 @@ text(d: array of byte, i, n: int): string
 
 be32(d: array of byte, i: int): int
 {
+	need(d, i, 4);
 	return int d[i] << 24 | int d[i+1] << 16 | int d[i+2] << 8 | int d[i+3];
 }
 
 be16(d: array of byte, i: int): int
 {
+	need(d, i, 2);
 	return int d[i] << 8 | int d[i+1];
 }
 
 le16(d: array of byte, i: int): int
 {
+	need(d, i, 2);
 	return int d[i] | int d[i+1] << 8;
 }
 
 le24(d: array of byte, i: int): int
 {
+	need(d, i, 3);
 	return int d[i] | int d[i+1] << 8 | int d[i+2] << 16;
 }
 

@@ -1,0 +1,9 @@
+# An IPv6 address was asked for as though its colons were an IPv4 one's dots.
+run	"echo -n > srv; ndb/dnsquery -s srv 2001:db8::1"
+out	"1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa ptr\n"
+# The last question typed lost its last character when it had no newline.
+run	"echo -n > srv; echo -n 'a.com ip' | ndb/dnsquery -s srv; echo; echo -n > srv; echo -n 'net!a!b' | ndb/csquery -s srv"
+out	"> a.com ip\n> \n> net!a!b\n> "
+# A question with no answer was success.
+run	"ndb/dnsquery -s /dev/sysctl a.com > /dev/null; echo $status; ndb/csquery -s /dev/sysctl x > /dev/null; echo $status"
+out	"error\nerror\n"

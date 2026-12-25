@@ -1,0 +1,4 @@
+run	"diff f1 f2"
+file f1	"a\nb\n"
+file f2	"a\nc\n"
+out	"2c2\n< b\n---\n> c\n"

@@ -1,0 +1,11 @@
+# the sign was dropped
+run	"load mpexpr; echo ${expr -7 2 +}"
+out	"-5\n"
+# two's complement, for a negative power of two
+run	"load mpexpr; echo ${expr 2147483647 -2147483648 or} ${expr -4 -1 and}"
+out	"-1 -4\n"
+# a shift right goes down, not towards zero
+run	"load mpexpr; echo ${expr -7 1 shr}"
+out	"-4\n"
+run	"load mpexpr; echo ${expr -r 1 5}"
+status	fail

@@ -77,11 +77,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 
 	argv = arg->argv();
+	status: string;
 	for (; argv != nil ; argv = tl argv) {
 		fname := hd argv;
 		fd := sys->open(fname, Sys->OREAD);
 		if (fd == nil) {
-			sys->print("man2txt: cannot open %s: %r\n", fname);
+			sys->fprint(sys->fildes(2), "man2txt: cannot open %s: %r\n", fname);
+			status = "fail:open";
 			continue;
 		}
 		font := ROMAN;
@@ -122,6 +124,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		output.flush();
 	}
 	output.close();
+	if(status != nil)
+		raise status;
 }
 
 str2int(s: string): (int, string)

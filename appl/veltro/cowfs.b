@@ -1387,7 +1387,9 @@ applywhiteout(basepath, overlaydir, relpath: string): int
 
 removefile(path: string)
 {
-	# Try removing file. If directory, remove contents first.
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, dir) := sys->stat(path);
 	if(ok < 0)
 		return;
@@ -1570,11 +1572,15 @@ rf(f: string): string
 		return nil;
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	return result;
 }
@@ -1614,11 +1620,4 @@ ensureparent(path: string)
 			return;
 		}
 	}
-}
-
-hasprefix(s, prefix: string): int
-{
-	if(len prefix > len s)
-		return 0;
-	return s[0:len prefix] == prefix;
 }

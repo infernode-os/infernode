@@ -78,10 +78,12 @@ init(d: ref Display): string
 	shape->init(style);
 	hyphen = load Hyphen Hyphen->PATH;	# (without it, hyphens: auto is manual)
 	bidi = load Bidi Bidi->PATH;
-	if(bidi != nil && bidi->init() != nil)
-		bidi = nil;
-	if(dom == nil || css == nil || style == nil || fonts == nil || math == nil)
+	if(dom == nil || css == nil || style == nil || fonts == nil || math == nil || bidi == nil)
 		return sys->sprint("cannot load modules: %r");
+	# every line asks it what joins: without its table each page raised
+	# "module not loaded", and nothing said which
+	if((berr := bidi->init()) != nil)
+		return "bidi: " + berr;
 	display = d;
 	if((err := style->init()) != nil)
 		return err;
@@ -245,6 +247,12 @@ forgetdoc(d: ref Doc)
 {
 	if(d == nil)
 		return;
+	# the pictures made of its pictures (other pages' are made again)
+	scaled = nil;
+	subimages = nil;
+	bimgrads = nil;
+	gradtiles = nil;
+	gradbytes = 0;
 	keep: list of ref Reuse;
 	for(l := reuses; l != nil; l = tl l)
 		if((hd l).doc != d)
@@ -276,6 +284,44 @@ forgetdoc(d: ref Doc)
 	# scripts after it: for good)
 	if((x := index) != nil && x.root != nil && x.root.doc == d)
 		index = nil;
+	if(lroot != nil && lroot.doc == d)
+		lroot = nil;
+	if(wroot != nil && wroot.doc == d)
+		wroot = nil;
+	# what the last layout noted of the boxes it laid out, which each
+	# layout begins without: kept until the next one, the last page
+	# closed stayed whole, its frames' pictures too (150 MB of images
+	# for one of two frames, page-fuzz 4320072)
+	memos = nil;
+	nmemo = 0;
+	orthc = nil;
+	colgs = nil;
+	fstrut = nil;
+	if(lastroot == nil || lastroot.doc == d || curdoc == nil || curdoc == d) {
+		gridrecs = nil;
+		mcs = nil;
+		absicbs = nil;
+		fslegs = nil;
+		stuck = nil;
+		stucka = nil;
+		stuckf = nil;
+		mirrored = nil;
+		claimed = nil;
+		claimedabs = nil;
+		cbclips = nil;
+		absfade = nil;
+		rootshell = nil;
+		painted = nil;
+		lastlaid = nil;
+		orthouts = nil;
+		celldys = nil;
+		absareas = nil;
+		fixedin1 = nil;
+		clippers = nil;
+		smgroups = nil;
+		seconds = nil;
+		pieces = nil;
+	}
 	if(lastroot != nil && lastroot.doc == d) {
 		lastroot = nil;
 		(ancs, ancdefs, ancfols, ancmine, stuckv) = (nil, nil, nil, nil, nil);
@@ -5682,6 +5728,12 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		return r;
 	Dom->Tinput =>
 		t := lower(b.d.attr(n, "type"));
+		# what the browser's signin put a password in is drawn as a
+		# password field whatever type the page's script has since
+		# given it (its show-password button): Doc.secret
+		for(sl := b.d.secret; sl != nil; sl = tl sl)
+			if(hd sl == n)
+				t = "password";
 		case t {
 		"submit" or "reset" or "button" =>
 			return nil;	# a block of its label
@@ -13870,6 +13922,20 @@ gridplace(b: ref Box, lencols, lenrows: int, colnames, rownames: array of list o
 	return (items, ncols, nrows);
 }
 
+# an item's lines in a subgrid of n tracks: none where it was placed
+# past the last (column-subgrid-auto-fit-001: it is in no track of the
+# parent's when they are sized), never a start past the end
+sublines(a0, a1, n: int): (int, int)
+{
+	if(a1 > n)
+		a1 = n;
+	if(a1 < 0)
+		a1 = 0;
+	if(a0 > a1)
+		a0 = a1;
+	return (a0, a1);
+}
+
 clamplines(a0, a1, n: int): (int, int)
 {
 	if(n < 1)
@@ -14588,20 +14654,14 @@ subitems(k0: ref Box, g: ref Gi, cols, pgap: int): list of ref Gi
 				setlines(v, !cols, -1, -1);
 		} else {
 		if(ks.subcols && g.c0 >= 0) {
-			v.c0 = g.c0 + ig.c0;
-			v.c1 = g.c0 + ig.c1;
-			if(v.c1 > g.c1)
-				v.c1 = g.c1;
-			if(rev) {
-				v.c0 = g.c1 - min(ig.c1, g.c1 - g.c0);
-				v.c1 = g.c1 - ig.c0;
-			}
+			(a0, a1) := sublines(ig.c0, ig.c1, g.c1 - g.c0);
+			(v.c0, v.c1) = (g.c0 + a0, g.c0 + a1);
+			if(rev)
+				(v.c0, v.c1) = (g.c1 - a1, g.c1 - a0);
 		}
 		if(ks.subrows && g.r0 >= 0) {
-			v.r0 = g.r0 + ig.r0;
-			v.r1 = g.r0 + ig.r1;
-			if(v.r1 > g.r1)
-				v.r1 = g.r1;
+			(a0, a1) := sublines(ig.r0, ig.r1, g.r1 - g.r0);
+			(v.r0, v.r1) = (g.r0 + a0, g.r0 + a1);
 		}
 		if(cols) {
 			if(ks.subcols) {
@@ -16038,6 +16098,11 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 		gridabs(l, b, ptr, pos, tgap, names, n, none, nil, 0, nil, 0, nil);
 	else
 		gridabs(l, b, none, nil, 0, nil, 0, ptr, pos, tgap, names, n, nil);
+	# its tracks for getComputedStyle, as a grid's (the axis with none "none")
+	if(down)
+		gridrecord(b, ptr, names, none, nil, lastend(ptr, pos, tgap), 0);
+	else
+		gridrecord(b, none, nil, ptr, names, 0, lastend(ptr, pos, tgap));
 }
 
 # flow-start and flow-end name the ends of the flow in an axis: the
@@ -18440,8 +18505,17 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 		(t.rows[i], t.groups[i]) = hd all;
 		i++;
 	}
-	# slots: occupied[r] is a list of taken columns
-	taken := array[len t.rows] of list of int;
+	# slots: column c is taken in row r while r < until[c], the row
+	# below the lowest cell placed over it so far (a list of taken
+	# columns for each row of each cell made rowspan=0 with colspan=1000
+	# millions of list cells, searched one by one: page-fuzz 982283)
+	until := array[16] of {* => 0};
+	gend := array[len t.rows] of int;	# the row past the end of each one's group
+	for(i = len t.rows - 1; i >= 0; i--)
+		if(i+1 < len t.rows && t.groups[i+1] == t.groups[i])
+			gend[i] = gend[i+1];
+		else
+			gend[i] = i + 1;
 	for(r := 0; r < len t.rows; r++) {
 		row := t.rows[r];
 		c := 0;
@@ -18449,7 +18523,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			cell := row.kids[j];
 			if(cell.kind != Kcell && (cell.inl || isoof(cell)))
 				continue;
-			while(intlist(taken[r], c))
+			while(c < len until && until[c] > r)
 				c++;
 			cs := 1;
 			rs := 1;
@@ -18478,14 +18552,19 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 				rs = max(rs - hid, 1);
 			}
 			# no further than its row group (HTML §4.9.12.1, collapsed-border-large-rowgroup-002)
-			ge := r + 1;
-			while(ge < len t.rows && t.groups[ge] == t.groups[r])
-				ge++;
-			if(r + rs > ge)
-				rs = ge - r;
-			for(rr := r; rr < r + rs; rr++)
-				for(cc := c; cc < c + cs; cc++)
-					taken[rr] = cc :: taken[rr];
+			if(r + rs > gend[r])
+				rs = gend[r] - r;
+			if(c + cs > len until) {
+				n := 2 * len until;
+				if(n < c + cs)
+					n = c + cs;
+				nu := array[n] of {* => 0};
+				nu[0:] = until;
+				until = nu;
+			}
+			for(cc := c; cc < c + cs; cc++)
+				if(until[cc] < r + rs)
+					until[cc] = r + rs;
 			t.cells = ref Tcell(cell, row, r, c, rs, cs, -1, hid) :: t.cells;
 			c += cs;
 			if(c > t.ncols)
@@ -18984,19 +19063,11 @@ rev2(l: list of (ref Box, ref Box)): list of (ref Box, ref Box)
 	return r;
 }
 
-intlist(l: list of int, v: int): int
-{
-	for(; l != nil; l = tl l)
-		if(hd l == v)
-			return 1;
-	return 0;
-}
-
 spanattr(s: string, max: int): int
 {
 	v := 0;
-	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
-		v = v*10 + s[i] - '0';
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9' && v <= max; i++)
+		v = v*10 + s[i] - '0';	# (stopping past max: a long number wrapped)
 	if(v < 1)
 		return 1;
 	if(v > max)
@@ -23136,14 +23207,6 @@ placefloat(l: ref L, k: ref Box, fc: ref Fctx, cx, y, cw, ch, ox, oy: int)
 
 
 
-asblock(l: ref L, b: ref Box, cbw, cbh: int)
-{
-	k := b.kind;
-	b.kind = Kblock;
-	layblock(l, b, cbw, cbh, nil, 0, 0);
-	b.kind = k;
-}
-
 haslines(b: ref Box): int
 {
 	if(b.kind != Kblock && b.kind != Kcell && b.kind != Kflex && b.kind != Kgrid && b.kind != Ktable && b.kind != Krow)
@@ -27124,6 +27187,7 @@ Tseg: adt {
 	fc:	ref Typeface;
 	lang:	string;
 	segs:	list of ref Seg;
+	used:	int;	# the layout (laygen) that last used it
 };
 tsegs: array of list of ref Tseg;
 tsegdoc: ref Doc;
@@ -27134,10 +27198,29 @@ cachedsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string): (int, list o
 		return (0, nil);
 	for(l := tsegs[b.node]; l != nil; l = tl l) {
 		t := hd l;
-		if(t.st == st && t.fc == fc && t.lang == lang && t.text == b.text)
+		if(t.st == st && t.fc == fc && t.lang == lang && t.text == b.text) {
+			t.used = laygen;
+			if(tl tsegs[b.node] != nil)
+				tsegs[b.node] = recent(tsegs[b.node]);
 			return (1, t.segs);
+		}
 	}
 	return (0, nil);
+}
+
+# a node's runs used by this layout or the one before: a run of a style
+# a restyle has replaced (a zoom, a new width's media queries make every
+# St again) is never matched again, and four layouts' words were kept
+recent(l: list of ref Tseg): list of ref Tseg
+{
+	keep: list of ref Tseg;
+	for(; l != nil; l = tl l)
+		if((hd l).used >= laygen-1)
+			keep = hd l :: keep;
+	r: list of ref Tseg;
+	for(; keep != nil; keep = tl keep)
+		r = hd keep :: r;
+	return r;
 }
 
 keepsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, segs: list of ref Seg)
@@ -27157,12 +27240,12 @@ keepsegs(b: ref Box, st: ref St, fc: ref Typeface, lang: string, segs: list of r
 	# (no more than a few: a run whose style keeps changing)
 	keep: list of ref Tseg;
 	k := 0;
-	for(l := tsegs[b.node]; l != nil && k < 3; l = tl l)
+	for(l := recent(tsegs[b.node]); l != nil && k < 3; l = tl l)
 		if((hd l).text == b.text || k < 1) {
 			keep = hd l :: keep;
 			k++;
 		}
-	tsegs[b.node] = ref Tseg(b.text, st, fc, lang, segs) :: keep;
+	tsegs[b.node] = ref Tseg(b.text, st, fc, lang, segs, laygen) :: keep;
 }
 
 # word-space-transform (Text 4 §8.3): a zero-width space (a <wbr> is
@@ -28200,6 +28283,12 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 			avoidon = 1;
 			break;
 		}
+	shys := 0;	# a soft hyphen is among them (hyphens: auto's too): with none, a segment's width is asked alone (each asked for one through all the rest of its word, page-fuzz 2200127)
+	for(al = items; al != nil; al = tl al)
+		if((hd al).kind == Ispace && (hd al).text == "\u00AD") {
+			shys = 1;
+			break;
+		}
 	opened: list of ref Box;	# inline boxes open, outermost last
 	iidx := -1;	# (::first-line's trial counts the items)
 	flbad := 0;
@@ -28338,13 +28427,25 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				ln.content = 1;
 				continue;
 			}
-			gt := gluetail(il);	# a no-break space that ends the line hangs
-			if(avoidon && ln.content)
-				segavoid = brkdepth(ln, it);
-			segx0 = ln.x - gt;
-			brk := it.hang != 2 && ln.content && gt < it.w && ln.x + shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack)) - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il) && (!it.nowrap || spacebefore(ln, it) || wordbefore(ln, it)) && canbreak(ln, it);
-			segx0 = -1.0;
-			segavoid = -1;
+			# (whether it may break here is asked first: segwidth measures
+			# the run to the next opportunity, and asked at each word of a
+			# run with none, all the rest of a nowrap line, it was the
+			# square of the run's words)
+			brk := it.hang != 2 && ln.content && (!it.nowrap || spacebefore(ln, it) || wordbefore(ln, it)) && canbreak(ln, it);
+			if(brk) {
+				gt := gluetail(il);	# a no-break space that ends the line hangs
+				if(avoidon)
+					segavoid = brkdepth(ln, it);
+				segx0 = ln.x - gt;
+				sgw: real;
+				if(shys)
+					sgw = shywidth(il, ln.x - gt, cutavail(ln) + rmax(FITSLACK, f.slack));
+				else
+					sgw = segwidth(il);
+				brk = gt < it.w && ln.x + sgw - gt > cutavail(ln) + rmax(FITSLACK, f.slack) && !endhangs(ln, il);
+				segx0 = -1.0;
+				segavoid = -1;
+			}
 			if(brk) {
 				mv := takeopens(ln);
 				hyphenate(ln);
@@ -28359,7 +28460,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				# may break anywhere, before it (Text 3 §5.5;
 				# overflow-wrap-anywhere-010, -span-001, -inline-004)
 				room := room(ln) + rmax(0.01, f.slack) - ln.x;
-				if(it.box.st.anywhere && (c1 := clusterend(it.text, 0)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
+				if(it.box.st.anywhere && (c1 := firstcluster(it.text)) < len it.text && it.face.width(it.text[0:c1]) <= room) {
 					(head, tail) := splitword(it, room);
 					flbad = 1;
 					ln.frags = textfrag(ln, head) :: ln.frags;
@@ -30576,13 +30677,31 @@ newline1(f: ref Ifc, old: ref Ln, opened: list of ref Box, forced: int): ref Ln
 	return ln;
 }
 
+# The end of the first letter of s, with the joiners before it.  What
+# is left of a word cut between letters that join begins with a joiner
+# (splitword): taken for a letter, it fitted a line the next letter did
+# not, the word was cut after it, and what was left began with another,
+# no shorter: an Arabic word under overflow-wrap: break-word in a box
+# narrower than a letter made lines until the heap was full.
+firstcluster(s: string): int
+{
+	k := 0;
+	while(k < len s && s[k] == 16r200D)
+		k++;
+	if(k >= len s)
+		return len s;
+	return clusterend(s, k);
+}
+
 splitword(it: ref Item, avail: real): (ref Item, ref Item)
 {
 	s := it.text;
 	w := 0.0;
 	k := 0;
 	while(k < len s) {
-		ke := clusterend(s, k);	# (whole grapheme clusters)
+		ke := firstcluster(s);
+		if(k > 0)
+			ke = clusterend(s, k);	# (whole grapheme clusters)
 		if(ke >= len s)
 			break;
 		cw := it.face.width(s[k:ke]);
@@ -30594,7 +30713,7 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 		k = ke;
 	}
 	if(k == 0)
-		k = clusterend(s, 0);
+		k = firstcluster(s);
 	if(k >= len s)
 		return (nil, nil);
 	# letters that join either side of the break keep their joining
@@ -30605,7 +30724,12 @@ splitword(it: ref Item, avail: real): (ref Item, ref Item)
 	h.w = it.face.width(h.text);
 	t := ref *it;
 	t.text = zj + s[k:];
-	t.w = it.face.width(t.text);
+	# the rest is measured only when it may fit a line: a word far wider
+	# is cut again, and was measured whole for every line it was cut
+	# into (6000 letters under word-break: break-word took a minute)
+	t.w = it.w - h.w;
+	if(t.w < 4.0*avail + 64.0)
+		t.w = it.face.width(t.text);
 	return (h, t);
 }
 
@@ -31153,6 +31277,9 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 	# keeps its place relative to it (CSS 2.2 §10.8.1).
 	subtrees: list of (ref Box, real, real);	# (box, above, below)
 	fms := array[len frags] of Fm;	# each fragment's metrics, for placing it below
+	direct: array of list of ref Box;
+	if(quirky)
+		direct = directtexts(frags);
 	# ::first-line aligned to the line box is an aligned subtree of
 	# the whole first line, of its own height at least (CSS 2.2 §5.12.1;
 	# first-line-pseudo-013, -016); the block is its key
@@ -31179,7 +31306,7 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 			subtrees = extend(subtrees, anchor, a - shift, d + shift);
 			continue;
 		}
-		if(quirky && f.kind == Fspan && !vedged(f.box) && !directtext(frags, f.box))
+		if(quirky && f.kind == Fspan && !vedged(f.box) && !texted(direct, f.box))
 			continue;
 		if(quirky && f.kind == Ftext && blanks(f.text))
 			continue;	# collapsed white space is no text to the quirk
@@ -32247,9 +32374,7 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 	v := array[n] of ref Vis;
 	for(k := n - 1; vl != nil; vl = tl vl)
 		v[k--] = hd vl;
-	for(i = 1; i < n; i++)
-		for(j := i; j > 0 && visbefore(v[j], v[j-1]); j--)
-			(v[j], v[j-1]) = (v[j-1], v[j]);
+	vissort(v, array[n] of ref Vis);
 	lev := array[n] of int;
 	for(i = 0; i < n; i++)
 		lev[i] = v[i].level;
@@ -32266,14 +32391,15 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 	# would be, rounded once (Frag.fx), as one run of them drawn whole
 	# (an isolate's ends too, where the glyphs before them end:
 	# bidi-isolate-002)
+	edges := lineedges(frags);
 	if(n > 1 && v[0].edge == 1) {
-		r := v[1].logr - real edgesin(frags, v[0].logx, v[1].logx);
+		r := v[1].logr - real edgesin(edges, v[0].logx, v[1].logx);
 		if(r - v[0].logr < 1.0 && v[0].logr - r < 1.0)
 			v[0].logr = r;	# (bidi-isolate-009)
 	}
 	for(k = 1; k < n; k++)
 		if(v[k].edge != 0) {
-			r := v[k-1].logr + fragrw(v[k-1]) + real edgesin(frags, v[k-1].logx + v[k-1].w, v[k].logx);
+			r := v[k-1].logr + fragrw(v[k-1]) + real edgesin(edges, v[k-1].logx + v[k-1].w, v[k].logx);
 			if(r - v[k].logr < 1.0 && v[k].logr - r < 1.0)
 				v[k].logr = r;
 		}
@@ -32283,7 +32409,7 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 		if(v[k].edge == 0 && v[k].w == 0 && v[k].frag.kind == Ftext && len v[k].frag.text > 0 && isblankrun(v[k].frag.text))
 			room[k] = 0.0;	# hanging (set to no width) or removed: no room, wherever it was (trailing-space-and-text-alignment-rtl-001)
 		else if(k + 1 < n)
-			room[k] = v[k+1].logr - v[k].logr - real edgesin(frags, v[k].logx + v[k].w, v[k+1].logx);
+			room[k] = v[k+1].logr - v[k].logr - real edgesin(edges, v[k].logx + v[k].w, v[k+1].logx);
 	}
 	x := real x0;
 	if(v[0].logx == x0)
@@ -32299,42 +32425,80 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 	# at the line-right end if not; the end edge at the other.  Inner
 	# boxes first (the fragments come in closing order), so that an
 	# outer box covers their edges too.
+	# What is inside a box is found without a walk of the whole line
+	# for each box (the square of a line's boxes): the content, v[0:n0],
+	# is in logical order, so a box's is a run of it; the edges are
+	# added in closing order, so those of the boxes inside it are the
+	# last added.
+	# The edges are put in with a shift of everything at or past their
+	# place, which does not change the visual order of what is there:
+	# each one's place is its x as reordered plus a sum of shifts, kept
+	# by its rank in that order (Shifts), not added to each in turn (the
+	# square of a line's boxes).
+	n0 := n;
+	nspan := 0;
+	for(i = 0; i < len frags; i++)
+		if(frags[i].kind == Fspan)
+			nspan++;
+	v1 := array[n0 + 2*nspan] of ref Vis;
+	v1[0:] = v[0:n0];
+	v = v1;
+	sh := Shifts.new(v[0:n0]);
+	# The boxes placed are moved by the edges put in after them, as the
+	# content they cover is (bidi-span-003): each stands among the
+	# shifts as an edge of no width does.
+	eid := array[2*nspan] of int;	# each edge's number there (v's, from n0)
+	sid := array[len frags] of int;	# and each box's
+	ends := array[len frags] of int;	# how many of v there were once it was placed
+	neww := array[len frags] of int;	# and its width then
+	nid := n0;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
 		if(f.kind != Fspan)
 			continue;
 		lo := 1 << 30;
 		hi := -(1 << 30);
-		for(k = 0; k < n; k++) {
+		for(k = vislogat(v[0:n0], f.x - 1); k < n0 && v[k].logx <= f.x + f.w + 1; k++) {
 			e := v[k];
 			if(oldin(e, f)) {
-				if(e.x < lo)
-					lo = e.x;
+				ex := sh.at(k);
+				if(ex < lo)
+					lo = ex;
 				# a run's end where its glyphs end, unrounded, rounded
 				# once, for an edge drawn after it (bidi-001)
-				he := e.x + e.w;
+				he := ex + e.w;
 				if(rightedge(f) && f.box.mr + f.box.br + f.box.pr > 0 &&
-				   k < len room && e.edge == 0 && e.frag.kind == Ftext && room[k] > 0.0)
-					he = e.x + ir(e.fx + room[k]);
+				   e.edge == 0 && e.frag.kind == Ftext && room[k] > 0.0)
+					he = ex + ir(e.fx + room[k]);
 				if(he > hi)
 					hi = he;
 			}
+		}
+		for(k = n - 1; k >= n0 && oldin(v[k], f); k--) {
+			ex := sh.at(eid[k-n0]);
+			if(ex < lo)
+				lo = ex;
+			if(ex + v[k].w > hi)
+				hi = ex + v[k].w;
 		}
 		if(hi < lo) {
 			# a box holding only a hanging space: where the space
 			# hangs, its width beyond the line's end, at the left
 			# of a right-to-left line (eol-spaces-bidi-003)
-			for(k = 0; k < n; k++) {
+			sx := f.x;
+			for(k = vislogat(v[0:n0], f.x); k < n0 && v[k].logx < f.x + f.w; k++) {
 				e := v[k];
-				if(e.edge == 0 && e.w == 0 && e.frag.kind == Ftext && len e.frag.text > 0 && isblankrun(e.frag.text) &&
-				   e.logx >= f.x && e.logx < f.x + f.w) {
+				if(e.edge == 0 && e.w == 0 && e.frag.kind == Ftext && len e.frag.text > 0 && isblankrun(e.frag.text)) {
+					sx = sh.at(k);
 					if(para % 2)
-						f.x = e.x - f.w;
-					else
-						f.x = e.x;
+						sx -= f.w;
 					break;
 				}
 			}
+			sid[i] = nid;
+			sh.insert(nid++, sx, 0);
+			ends[i] = n;
+			neww[i] = f.w;
 			continue;
 		}
 		b := f.box;
@@ -32345,25 +32509,33 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 		if(rightedge(f))
 			er = b.mr + b.br + b.pr;
 		if(el > 0) {
-			for(k = 0; k < n; k++)
-				if(v[k].x >= lo)
-					v[k].x += el;
-			shiftspans(frags, i, lo, el);	# (inner boxes placed already: bidi-span-003)
-			v = append(v, ref Vis(f, 1, f.x, lo, el, 0, real f.x, 0.0));
+			v[n] = ref Vis(f, 1, f.x, lo, el, 0, real f.x, 0.0);
+			eid[n-n0] = nid;
+			sh.insert(nid++, lo, el);
 			n++;
 			hi += el;
 		}
 		if(er > 0) {
-			for(k = 0; k < n; k++)
-				if(v[k].x >= hi)
-					v[k].x += er;
-			shiftspans(frags, i, hi, er);
-			v = append(v, ref Vis(f, 2, f.x + f.w - er, hi, er, 0, real (f.x + f.w - er), 0.0));
+			v[n] = ref Vis(f, 2, f.x + f.w - er, hi, er, 0, real (f.x + f.w - er), 0.0);
+			eid[n-n0] = nid;
+			sh.insert(nid++, hi, er);
 			n++;
 		}
-		f.x = lo;
-		f.w = hi + er - lo;
+		sid[i] = nid;
+		sh.insert(nid++, lo, 0);
+		ends[i] = n;
+		neww[i] = hi + er - lo;
 	}
+	for(i = 0; i < len frags; i++)
+		if(frags[i].kind == Fspan) {
+			frags[i].x = sh.at(sid[i]);
+			frags[i].w = neww[i];
+		}
+	for(k = 0; k < n0; k++)
+		v[k].x = sh.at(k);
+	for(k = n0; k < n; k++)
+		v[k].x = sh.at(eid[k-n0]);
+	v = v[0:n];
 	for(k = 0; k < n; k++)
 		if(v[k].edge == 0) {
 			f := v[k].frag;
@@ -32372,7 +32544,7 @@ reorderline(frags: array of ref Frag, para: int, keep: int): array of ref Frag
 				f.x += f.box.ml;
 			f.fx = v[k].fx;	# its glyphs where it now is, unrounded
 		}
-	return splitspans(frags, logs, v);
+	return splitspans(frags, logs, v, n0, ends);
 }
 
 # whether the reordering keeps the line as it is: what has width in
@@ -32406,29 +32578,28 @@ sameorder(v: array of ref Vis, order: array of int, frags: array of ref Frag): i
 	return 1;
 }
 
-# the inline box fragments before i, placed already, that are at or
-# past x: moved by d, as the content they cover was
-shiftspans(frags: array of ref Frag, i, x, d: int)
-{
-	for(j := 0; j < i; j++)
-		if(frags[j].kind == Fspan && frags[j].x >= x)
-			frags[j].x += d;
-}
-
 # An inline box whose content the reordering has parted, other content
 # now between (bidi-001: an override opened in a box and closed after
 # it), is in as many pieces as there are runs of its own; the leftmost
 # carries its left edge, the rightmost its right, those between
 # neither (CSS 2.2 §9.10)
-splitspans(frags: array of ref Frag, logs: array of (int, int), v: array of ref Vis): array of ref Frag
+# (v[0:n0] is the content, in logical order, and the edges follow as they
+# were put in, ends[i] of them all when fragment i was placed)
+splitspans(frags: array of ref Frag, logs: array of (int, int), v: array of ref Vis, n0: int, ends: array of int): array of ref Frag
 {
 	n := len v;
 	# what is on the line, left to right
+	by := array[n] of int;
+	for(i := 0; i < n; i++)
+		by[i] = i;
+	xsort(v, by, array[n] of int);
 	ord := array[n] of ref Vis;
-	ord[0:] = v;
-	for(i := 1; i < n; i++)
-		for(j := i; j > 0 && ord[j].x < ord[j-1].x; j--)
-			(ord[j], ord[j-1]) = (ord[j-1], ord[j]);
+	wide := array[n+1] of int;	# how many before each have any width
+	wide[0] = 0;
+	for(i = 0; i < n; i++) {
+		ord[i] = v[by[i]];
+		wide[i+1] = wide[i] + (ord[i].w > 0);
+	}
 	out: list of ref Frag;
 	for(i = 0; i < len frags; i++) {
 		f := frags[i];
@@ -32437,14 +32608,35 @@ splitspans(frags: array of ref Frag, logs: array of (int, int), v: array of ref 
 			continue;	# (only what is drawn shows where the pieces are)
 		(lx, lw) := logs[i];
 		# its own: its edges, its content, and the edges of boxes in it
-		mine := array[n] of int;
 		mn := 1 << 30;
 		mx := -(1 << 30);
-		for(k := 0; k < n; k++) {
+		# Whole, as most are, if nothing between its ends is not its
+		# own: found from its own alone, not a walk of the line for
+		# each box (the square of a line's boxes)
+		m := 0;
+		for(k := vislogat(v[0:n0], lx - 1); k < ends[i]; k++) {
+			if(k < n0 && v[k].logx > lx + lw + 1)
+				k = n0;
+			if(k >= n0)
+				break;
+			if(isown(v[k], f, lx, lw)) {
+				m++;
+				mn = min(mn, v[k].x);
+				mx = max(mx, v[k].x + v[k].w);
+			}
+		}
+		for(k = ends[i] - 1; k >= n0 && v[k].logx >= lx && v[k].logx + v[k].w <= lx + lw; k--)
+			if(isown(v[k], f, lx, lw)) {
+				m++;
+				mn = min(mn, v[k].x);
+				mx = max(mx, v[k].x + v[k].w);
+			}
+		if(m == 0 || wide[ordat(ord, mx)] - wide[ordat(ord, mn)] == m)
+			continue;
+		mine := array[n] of int;
+		for(k = 0; k < n; k++) {
 			e := ord[k];
-			mine[k] = e.w > 0 && (e.frag == f || e.logx >= lx && e.logx + e.w <= lx + lw &&
-				(e.edge == 0 || inbox(e.frag.box, f.box)) ||
-				e.edge == 0 && e.logx >= lx - 1 && e.logx + e.w <= lx + lw + 1 && inbox(e.frag.box, f.box));
+			mine[k] = isown(e, f, lx, lw);
 			if(mine[k]) {
 				mn = min(mn, e.x);
 				mx = max(mx, e.x + e.w);
@@ -32498,6 +32690,30 @@ splitspans(frags: array of ref Frag, logs: array of (int, int), v: array of ref 
 	return a;
 }
 
+# is e the inline box fragment f's own, f logically at lx and lw wide:
+# its edge, its content, or an edge of a box in it
+isown(e: ref Vis, f: ref Frag, lx, lw: int): int
+{
+	return e.w > 0 && (e.frag == f || e.logx >= lx && e.logx + e.w <= lx + lw &&
+		(e.edge == 0 || inbox(e.frag.box, f.box)) ||
+		e.edge == 0 && e.logx >= lx - 1 && e.logx + e.w <= lx + lw + 1 && inbox(e.frag.box, f.box));	# (as oldin has it)
+}
+
+# the first of ord, left to right, at x or past it
+ordat(ord: array of ref Vis, x: int): int
+{
+	lo := 0;
+	hi := len ord;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(ord[m].x < x)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
 # does an inline box draw anything of its own: an edge, a background
 paintsbox(b: ref Box): int
 {
@@ -32526,6 +32742,139 @@ fragw(f: ref Frag): real
 	if(f.kind == Ftext && ir(f.fw) == f.w)
 		return f.fw;	# (w changed since, as a split's or a trim's: as it is now)
 	return real f.w;
+}
+
+# the first of v (in logical order) whose logical place is x or past it
+vislogat(v: array of ref Vis, x: int): int
+{
+	lo := 0;
+	hi := len v;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(v[m].logx < x)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
+# The places of a line's content and edges as edges are put in
+# (reorderline): content k is at its x as reordered plus the shifts at
+# or before its rank in visual order, a Fenwick tree's prefix sum; an
+# edge is in the gap before a rank, at its own place there plus the
+# shifts at or before that rank.
+Shifts: adt {
+	v:	array of ref Vis;	# content, then edges as they are put in
+	n0:	int;			# how many are content
+	rank:	array of int;		# content k's place in visual order
+	byrank:	array of int;
+	fen:	array of int;		# the shifts, by rank, as a Fenwick tree
+	gap:	array of array of int;	# the edges before each rank (n0: after the last), in order
+	egap:	array of int;		# edge j's gap (indexed by j - n0)
+	erel:	array of int;		# and its place, less the shifts at its gap
+
+	new:	fn(v: array of ref Vis): ref Shifts;
+	sum:	fn(s: self ref Shifts, r: int): int;
+	add:	fn(s: self ref Shifts, r, d: int);
+	at:	fn(s: self ref Shifts, k: int): int;
+	insert:	fn(s: self ref Shifts, j, x, d: int);
+};
+
+Shifts.new(v: array of ref Vis): ref Shifts
+{
+	n := len v;
+	by := array[n] of int;
+	for(k := 0; k < n; k++)
+		by[k] = k;
+	xsort(v, by, array[n] of int);
+	rank := array[n] of int;
+	for(r := 0; r < n; r++)
+		rank[by[r]] = r;
+	return ref Shifts(v, n, rank, by, array[n+2] of {* => 0}, array[n+1] of array of int, nil, nil);
+}
+
+Shifts.sum(s: self ref Shifts, r: int): int
+{
+	t := 0;
+	for(i := r + 1; i > 0; i -= i & -i)
+		t += s.fen[i];
+	return t;
+}
+
+Shifts.add(s: self ref Shifts, r, d: int)
+{
+	for(i := r + 1; i < len s.fen; i += i & -i)
+		s.fen[i] += d;
+}
+
+Shifts.at(s: self ref Shifts, k: int): int
+{
+	if(k < s.n0)
+		return s.v[k].x + s.sum(s.rank[k]);
+	j := k - s.n0;
+	return s.erel[j] + s.sum(s.egap[j]);
+}
+
+# edge k goes at x, width d: everything at x or past it is moved d on,
+# and the edge put before the first of them
+Shifts.insert(s: self ref Shifts, k, x, d: int)
+{
+	# the first content at x or past it
+	lo := 0;
+	hi := s.n0;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(s.at(s.byrank[m]) < x)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	r := lo;
+	# the edges before it: those at x or past it move too
+	g := s.gap[r];
+	for(p := 0; p < len g; p++)
+		if(s.at(s.n0 + g[p]) >= x)
+			break;
+	s.add(r, d);
+	for(q := 0; q < p; q++)
+		s.erel[g[q]] -= d;
+	j := k - s.n0;
+	if(j >= len s.egap) {
+		m := 2*len s.egap + 8;
+		ne := array[m] of int;
+		ne[0:] = s.egap;
+		s.egap = ne;
+		ne = array[m] of int;
+		ne[0:] = s.erel;
+		s.erel = ne;
+	}
+	s.egap[j] = r;
+	s.erel[j] = x - s.sum(r);
+	ng := array[len g + 1] of int;
+	ng[0:] = g[0:p];
+	ng[p] = j;
+	ng[p+1:] = g[p:];
+	s.gap[r] = ng;
+}
+
+# by into the order of v's places, stably
+xsort(v: array of ref Vis, by, t: array of int)
+{
+	n := len by;
+	if(n < 2)
+		return;
+	h := n / 2;
+	xsort(v, by[0:h], t[0:h]);
+	xsort(v, by[h:], t[h:]);
+	t[0:] = by;
+	i := 0;
+	j := h;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < h && v[t[i]].x <= v[t[j]].x)
+			by[k] = t[i++];
+		else
+			by[k] = t[j++];
 }
 
 isolating(ub: int): int
@@ -32561,10 +32910,43 @@ visrank(e: ref Vis): int
 	return 2;
 }
 
-# the inline box edges whose logical place lies within [a, b]
-edgesin(frags: array of ref Frag, a, b: int): int
+# A stable merge sort into logical order (visbefore).  It was an
+# insertion sort, the square of a line's fragments when they are not
+# in order already.
+vissort(v, t: array of ref Vis)
 {
-	w := 0;
+	n := len v;
+	if(n < 2)
+		return;
+	m := n / 2;
+	vissort(v[0:m], t[0:m]);
+	vissort(v[m:], t[m:]);
+	if(!visbefore(v[m], v[m-1]))
+		return;
+	t[0:] = v;
+	i := 0;
+	j := m;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < m && !visbefore(t[j], t[i]))
+			v[k] = t[i++];
+		else
+			v[k] = t[j++];
+}
+
+# The inline box edges of a line, each as the doubled middle of the
+# edge (its logical place) and its width, in order of place, with the
+# widths summed up to each: edgesin asks of it for each pair of runs,
+# which, a walk of the line's fragments each, was the square of them
+# (a line of the whole of a page in an iframe 2^31 px wide never ended).
+Edges: adt {
+	at:	array of int;	# 2 * the place of each edge's middle, ascending
+	sum:	array of int;	# sum[i]: the widths of the edges before i
+};
+
+lineedges(frags: array of ref Frag): ref Edges
+{
+	l: list of (int, int);
+	n := 0;
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
 		if(f.kind != Fspan)
@@ -32575,12 +32957,67 @@ edgesin(frags: array of ref Frag, a, b: int): int
 		(sw, ew) := (k.ml + k.bl + k.pl, k.mr + k.br + k.pr);
 		if(k.st.dirrtl)
 			(sw, ew) = (ew, sw);
-		if(f.first && (e := sw) > 0 && 2*f.x + e >= 2*a && 2*f.x + e <= 2*b)
-			w += e;
-		if(f.last && (e = ew) > 0 && 2*(f.x + f.w) - e >= 2*a && 2*(f.x + f.w) - e <= 2*b)
-			w += e;
+		if(f.first && sw > 0) {
+			l = (2*f.x + sw, sw) :: l;
+			n++;
+		}
+		if(f.last && ew > 0) {
+			l = (2*(f.x + f.w) - ew, ew) :: l;
+			n++;
+		}
 	}
-	return w;
+	a := array[n] of (int, int);
+	for(i = 0; l != nil; l = tl l)
+		a[i++] = hd l;
+	pairsort(a, array[n] of (int, int));
+	ed := ref Edges(array[n] of int, array[n+1] of int);
+	ed.sum[0] = 0;
+	for(i = 0; i < n; i++) {
+		(ed.at[i], nil) = a[i];
+		ed.sum[i+1] = ed.sum[i] + a[i].t1;
+	}
+	return ed;
+}
+
+pairsort(a, t: array of (int, int))
+{
+	n := len a;
+	if(n < 2)
+		return;
+	m := n / 2;
+	pairsort(a[0:m], t[0:m]);
+	pairsort(a[m:], t[m:]);
+	t[0:] = a;
+	i := 0;
+	j := m;
+	for(k := 0; k < n; k++)
+		if(j >= n || i < m && t[i].t0 <= t[j].t0)
+			a[k] = t[i++];
+		else
+			a[k] = t[j++];
+}
+
+# the first edge of ed at or past p (a doubled place)
+edgeat(ed: ref Edges, p: int): int
+{
+	lo := 0;
+	hi := len ed.at;
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		if(ed.at[m] < p)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
+# the widths of the inline box edges whose logical place lies within [a, b]
+edgesin(ed: ref Edges, a, b: int): int
+{
+	if(b < a)
+		return 0;
+	return ed.sum[edgeat(ed, 2*b + 1)] - ed.sum[edgeat(ed, 2*a)];
 }
 
 # Which physical edges an inline box's fragment carries: the box's
@@ -32599,14 +33036,6 @@ rightedge(f: ref Frag): int
 	if(f.box.st.dirrtl)
 		return f.first;
 	return f.last;
-}
-
-append(v: array of ref Vis, e: ref Vis): array of ref Vis
-{
-	a := array[len v + 1] of ref Vis;
-	a[0:] = v;
-	a[len v] = e;
-	return a;
 }
 
 # was content e within the inline box fragment f, before anything moved?
@@ -32825,6 +33254,32 @@ directtext(frags: array of ref Frag, k: ref Box): int
 		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k && !blanks(f.text))
 			return 1;
 	}
+	return 0;
+}
+
+# The boxes on the line directtext is true of, by their elements'
+# numbers: asked of each inline box in turn it read the whole line for
+# each (10000 spans on one line, 20 s interpreted)
+directtexts(frags: array of ref Frag): array of list of ref Box
+{
+	t := array[len frags + 1] of list of ref Box;
+	for(i := 0; i < len frags; i++) {
+		f := frags[i];
+		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil || blanks(f.text))
+			continue;
+		k := f.box.parent;
+		h := (k.node & 16r7fffffff) % len t;
+		if(t[h] == nil || hd t[h] != k)
+			t[h] = k :: t[h];
+	}
+	return t;
+}
+
+texted(t: array of list of ref Box, k: ref Box): int
+{
+	for(l := t[(k.node & 16r7fffffff) % len t]; l != nil; l = tl l)
+		if(hd l == k)
+			return 1;
 	return 0;
 }
 
@@ -33668,6 +34123,16 @@ colorimg(c: int): ref Image
 		pc = (r << 24) | (g << 16) | (b << 8) | a;
 	}
 	img := display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, pc);
+	if(img == nil) {
+		# no memory for it now: nil was kept as the colour's image for
+		# good, and what was drawn in it black ever after.  The
+		# display's own nearest it does until there is
+		if(a < 128)
+			return display.transparent;
+		if(((c >> 24) & 255) * 3 + ((c >> 16) & 255) * 6 + ((c >> 8) & 255) < 1280)
+			return display.black;
+		return display.white;
+	}
 	colors[h] = (c, img) :: colors[h];
 	return img;
 }
@@ -33853,7 +34318,7 @@ haspinned(b: ref Box): int
 	}
 	for(i = 0; i < len b.lines; i++)
 		for(j := 0; j < len b.lines[i].frags; j++)
-			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && haspinned(f.box))
+			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && !kidof(b, f.box) && haspinned(f.box))
 				return 1;
 	return 0;
 }
@@ -34179,12 +34644,24 @@ claimfixed1(b: ref Box, ctx: ref Box, owners: list of (ref Box, ref Box, ref Box
 	}
 	for(i = 0; i < len b.lines; i++)
 		for(j := 0; j < len b.lines[i].frags; j++)
-			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil) {
+			if((f := b.lines[i].frags[j]).kind == Fatomic && f.box != nil && !kidof(b, f.box)) {
 				c := ctx;
 				if(isctx(f.box))
 					c = f.box;
 				claimfixed1(f.box, c, owners);
 			}
+}
+
+# whether k is among b's kids or its inline kids', which a walk of the
+# kids reaches: an inline-block in a span is also in its block's lines,
+# and a walk taking both took it twice, and so on down, 2^40 times for 40
+# levels nested (page-fuzz 822900)
+kidof(b, k: ref Box): int
+{
+	p := k.parent;
+	while(p != nil && p != b && p.kind == Kinline)
+		p = p.parent;
+	return p == b;
 }
 
 # the containing block of a claimed absolutely positioned box, or nil
@@ -34796,6 +35273,12 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 	Style->SBcontent or Style->SBfill =>
 		tb = shapebox(b, r, Style->SBcontent);
 	}
+	if(scene == nil) {
+		# (nothing past what of dst can be drawn on is made)
+		clip = intersect(clip, intersect(dst.clipr, dst.r));
+		if(!rectok(clip))
+			return;
+	}
 	tb = cutpiece(tb);
 	(tw, th) := (real tb.dx(), real tb.dy());
 	(ox, oy) := (real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th));
@@ -34850,8 +35333,10 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		(src, ok) = src.clip(r.inset(-1024));
 	if(ok && (src.dx() > 8192 || src.dy() > 8192))
 		(src, ok) = src.clip(Rect(src.min, src.min.add(Point(8192, 8192))));
-	if(!ok)
+	if(!ok || !rectok(src))
 		return;
+	if(big src.dx() * big src.dy() > big Maxwarp)
+		src.max.y = src.min.y + Maxwarp / src.dx();
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
@@ -35025,6 +35510,14 @@ drawplanes(dst: ref Image, pl: array of ref Plane, clip: Rect)
 	if(!got || !rectok(dr))
 		return;
 	(dw, dh) := (dr.dx(), dr.dy());
+	if(n == 1) {
+		for(i = 0; pl[i] == nil; )
+			i++;
+		if(enlarged(dst, pl[i], dr))
+			return;
+	}
+	if(big dw*big dh*big n > big (4*Maxwarp))
+		return;
 	dp := array[dw*dh*4] of {* => byte 0};
 	cols: array of array of byte;	# where there are several: each one's pixels and depths
 	zs: array of array of real;
@@ -35054,6 +35547,26 @@ drawplanes(dst: ref Image, pl: array of ref Plane, clip: Rect)
 		return;
 	pic.writepixels(dr, dp);
 	dst.draw(dr, pic, nil, dr.min);
+}
+
+# a small picture made large is drawn as a polygon for each of its
+# pixels, which the draw device fills: each of the destination's pixels
+# mapped in Limbo was 144 million of them for a 2x2 box scaled to a
+# strip 65536 high, and its bytes 578 MB, at every paint.  (One turned
+# too, whose edges mapplane smooths, only where that is a great many.)
+enlarged(dst: ref Image, p: ref Plane, dr: Rect): int
+{
+	m := p.m;
+	src := p.img.r;
+	npix := big src.dx() * big src.dy();
+	nout := big dr.dx() * big dr.dy();
+	if(m[3] != 0.0 || m[7] != 0.0 || m[15] <= 0.0 || npix > big Maxwarppolys || npix * big 16 >= nout)
+		return 0;
+	if(!(near0(m[1]) && near0(m[4]) || near0(m[0]) && near0(m[5])) && nout < big (1 << 20))
+		return 0;
+	w := m[15];
+	warppolys(dst, p.img, src, array[] of {m[0]/w, m[1]/w, m[4]/w, m[5]/w, m[12]/w, m[13]/w}, dr);
+	return 1;
 }
 
 near0(r: real): int
@@ -35254,6 +35767,91 @@ inrange(v: real): int
 	return int v;
 }
 
+Maxwarp: con 16*1024*1024;	# the most pixels a transformed box's picture is painted in
+Maxwarppolys: con 64*1024;	# the most of its pixels a picture made large is drawn as polygons
+
+# src's pixels of img through m, each the parallelogram it maps to cut
+# to dr, filled with that pixel (a replicated image of one, so its
+# alpha is kept); the corners are shared, so the pieces meet
+warppolys(dst, img: ref Image, src: Rect, m: array of real, dr: Rect)
+{
+	one := display.newimage(Rect((0, 0), (1, 1)), Draw->RGBA32, 1, Draw->Transparent);
+	if(one == nil)
+		return;
+	oclip := dst.clipr;
+	dst.clipr = intersect(oclip, dr);
+	lim := Rect(dr.min.sub((2, 2)), dr.max.add((2, 2)));
+	for(y := src.min.y; y < src.max.y; y++)
+		for(x := src.min.x; x < src.max.x; x++) {
+			q := array[4] of (real, real);
+			for(k := 0; k < 4; k++) {
+				px := real (x + (k == 1 || k == 2));
+				py := real (y + (k >= 2));
+				q[k] = (m[0]*px + m[2]*py + m[4], m[1]*px + m[3]*py + m[5]);
+			}
+			pts := cutquad(q, lim);
+			if(len pts < 3)
+				continue;
+			one.drawop(one.r, img, nil, Point(x, y), Draw->S);
+			dst.fillpoly(pts, ~0, one, Point(0, 0));
+		}
+	dst.clipr = oclip;
+}
+
+# a convex polygon cut to r (Sutherland and Hodgman), its corners
+# rounded: the points the draw device is given stay near r
+cutquad(q: array of (real, real), r: Rect): array of Point
+{
+	for(e := 0; e < 4 && len q > 0; e++) {
+		o: list of (real, real);
+		n := 0;
+		for(i := 0; i < len q; i++) {
+			(ax, ay) := q[i];
+			(bx, by) := q[(i+1) % len q];
+			ina := inside(e, ax, ay, r);
+			inb := inside(e, bx, by, r);
+			if(ina) {
+				o = (ax, ay) :: o;
+				n++;
+			}
+			if(ina != inb) {
+				lim := real r.min.x;
+				case e {
+				1 => lim = real r.max.x;
+				2 => lim = real r.min.y;
+				3 => lim = real r.max.y;
+				}
+				t: real;
+				if(e < 2)
+					t = (lim - ax) / (bx - ax);
+				else
+					t = (lim - ay) / (by - ay);
+				o = (ax + t*(bx - ax), ay + t*(by - ay)) :: o;
+				n++;
+			}
+		}
+		q = array[n] of (real, real);
+		for(; o != nil; o = tl o)
+			q[--n] = hd o;
+	}
+	p := array[len q] of Point;
+	for(i := 0; i < len q; i++) {
+		(fx, fy) := q[i];
+		p[i] = Point(int math->floor(fx + 0.5), int math->floor(fy + 0.5));
+	}
+	return p;
+}
+
+inside(e: int, x, y: real, r: Rect): int
+{
+	case e {
+	0 => return x >= real r.min.x;
+	1 => return x <= real r.max.x;
+	2 => return y >= real r.min.y;
+	* => return y <= real r.max.y;
+	}
+}
+
 # a shell's content, painted in its own frame into an image of its
 # own and turned onto dst: a quarter clockwise from a vertical frame
 # into a horizontal one, a quarter back from a horizontal into a
@@ -35273,7 +35871,15 @@ bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	p := ref *b;
 	st := ref *b.st;
 	(w, h) := (r.dx(), r.dy());
+	# only what shows of it is made and turned: the whole of a box
+	# thousands of pixels each way was, at every paint (page-fuzz
+	# 2200177: a page never finished)
+	vr := intersect(intersect(r, dst.clipr), dst.r);
+	if(!rectok(vr))
+		return;
+	v := vr.subpt(r.min);
 	for(i := 0; i < k; i++) {
+		v = Rect((h - v.max.y, v.min.x), (h - v.min.y, v.max.x));
 		# a quarter clockwise: the top edge goes to the right, the
 		# left to the top
 		(p.bt, p.br, p.bb, p.bl) = (p.bl, p.bt, p.br, p.bb);
@@ -35284,16 +35890,16 @@ bgturned(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	}
 	p.st = st;
 	(p.w, p.h) = (w, h);
-	img := display.newimage(Rect((0, 0), (w, h)), Draw->RGBA32, 0, Draw->Transparent);
+	img := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
 	turn = 0;
-	paintbg(img, p, img.r, bg);
+	paintbg(img, p, Rect((0, 0), (w, h)), bg);
 	turn = k;
 	img = rotimg(img, 4 - k);
 	if(img == nil)
 		return;
-	dst.draw(r, img, nil, img.r.min);
+	dst.draw(vr, img, nil, img.r.min);
 }
 
 # an image turned k quarter turns clockwise, at the origin
@@ -35306,28 +35912,16 @@ rotimg(img: ref Image, k: int): ref Image
 	sh := img.r.dy();
 	if(sw <= 0 || sh <= 0)
 		return img;
-	sp := array[sw*sh*4] of byte;
 	src := display.newimage(Rect((0, 0), (sw, sh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(src == nil)
 		return img;
+	sp := array[sw*sh*4] of byte;	# (after: an image there is no room for has more bytes than an int)
 	src.draw(src.r, img, nil, img.r.min);
 	src.readpixels(src.r, sp);
 	(dw, dh) := (sh, sw);
 	if(k == 2)
 		(dw, dh) = (sw, sh);
-	dp := array[sw*sh*4] of byte;
-	for(sy := 0; sy < sh; sy++)
-		for(sx := 0; sx < sw; sx++) {
-			dx, dy: int;
-			case k {
-			1 => (dx, dy) = (sh - 1 - sy, sx);
-			2 => (dx, dy) = (sw - 1 - sx, sh - 1 - sy);
-			* => (dx, dy) = (sy, sw - 1 - sx);
-			}
-			si := (sy*sw + sx)*4;
-			di := (dy*dw + dx)*4;
-			dp[di:] = sp[si:si+4];
-		}
+	dp := quarters(sp, sw, sh, k);
 	out := display.newimage(Rect((0, 0), (dw, dh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(out == nil)
 		return img;
@@ -35346,6 +35940,33 @@ unturn(cw: int, in: ref Box, o: Point, r: Rect): Rect
 	return Rect((o.y + in.w - r.max.y, r.min.x - o.x), (o.y + in.w - r.min.y, r.max.x - o.x));
 }
 
+# sw by sh pixels of four bytes, turned k (1, 2 or 3) quarters clockwise
+quarters(sp: array of byte, sw, sh, k: int): array of byte
+{
+	dp := array[sw*sh*4] of byte;
+	si := 0;
+	for(sy := 0; sy < sh; sy++) {
+		# where the row's first pixel goes, and the step to the next's
+		di, step: int;
+		case k {
+		1 =>	(di, step) = (sh - 1 - sy, sh);
+		2 =>	(di, step) = ((sh - 1 - sy)*sw + sw - 1, -1);
+		* =>	(di, step) = ((sw - 1)*sh + sy, -sh);
+		}
+		di *= 4;
+		step *= 4;
+		for(sx := 0; sx < sw; sx++) {
+			dp[di] = sp[si];
+			dp[di+1] = sp[si+1];
+			dp[di+2] = sp[si+2];
+			dp[di+3] = sp[si+3];
+			si += 4;
+			di += step;
+		}
+	}
+	return dp;
+}
+
 orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 {
 	in := b.orth;
@@ -35353,8 +35974,16 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	if(mcs != nil && (mx := mcreach(in, in.x, src.max.x)) > src.max.x)
 		src.max.x = mx + 64;	# a multicol's columns past its end (vrl-in-multicol-ref)
 	cw := clockwise(in);
-	# (of it, what clip shows)
-	src = intersect(src, unturn(cw, in, Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt), clip));
+	W := in.w;
+	H := in.h;
+	o := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
+	# only what shows: all of a vertical page was painted and turned at
+	# each paint, and one of more than 2^29 pixels had an array of a
+	# negative size
+	v := intersect(intersect(dst.clipr, clip), dst.r);
+	if(!rectok(v))
+		return;
+	src = intersect(src, unturn(cw, in, o, v));
 	if(!rectok(src))
 		return;
 	img := display.newimage(src, Draw->RGBA32, 0, Draw->Transparent);
@@ -35378,9 +36007,6 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	paintctx(img, in, Point(0, 0), src, canvasbg);
 	(viewport, scrolled, ctxclip) = (oview, oscrolled, octx);
 	turn = ot;
-	W := in.w;
-	H := in.h;
-	o := Point(r.min.x + b.bl + b.pl, r.min.y + b.bt + b.pt);
 	dr: Rect;
 	if(cw)
 		dr = Rect((o.x + H - src.max.y, o.y + src.min.x), (o.x + H - src.min.y, o.y + src.max.x));
@@ -35390,20 +36016,10 @@ orthpaint(dst: ref Image, b: ref Box, r, clip: Rect, canvasbg: ref Box)
 	sh := src.dy();
 	sp := array[sw*sh*4] of byte;
 	img.readpixels(src, sp);
-	dw := dr.dx();
-	dp := array[sw*sh*4] of byte;
-	for(sy := 0; sy < sh; sy++)
-		for(sx := 0; sx < sw; sx++) {
-			# the destination pixel, from dr.min
-			dx, dy: int;
-			if(cw)
-				(dx, dy) = (sh - 1 - sy, sx);
-			else
-				(dx, dy) = (sy, sw - 1 - sx);
-			si := (sy*sw + sx)*4;
-			di := (dy*dw + dx)*4;
-			dp[di:] = sp[si:si+4];
-		}
+	q := 3;
+	if(cw)
+		q = 1;
+	dp := quarters(sp, sw, sh, q);
 	out := display.newimage(dr, Draw->RGBA32, 0, Draw->Transparent);
 	if(out == nil)
 		return;
@@ -36091,6 +36707,44 @@ addlayer(k: ref Box, o: Point, clip: Rect, acc: list of ref Lyr): list of ref Ly
 	if(!isctx(k))	# its own layers belong to this context
 		acc = collectin(k, o, clip, acc);
 	return acc;
+}
+
+inner(b: ref Box): list of ref Box
+{
+	l: list of ref Box;
+	if(b.orth != nil)
+		l = b.orth :: nil;	# what is in it, in the other writing mode
+	if(b.lines != nil) {
+		for(i := 0; i < len b.lines; i++) {
+			ln := b.lines[i];
+			for(j := 0; j < len ln.frags; j++)
+				if(ln.frags[j].kind == Fatomic && ln.frags[j].box != nil)
+					l = ln.frags[j].box :: l;
+		}
+		l = outofline(b, l);
+	} else
+		for(i := 0; i < len b.kids; i++) {
+			k := b.kids[i];
+			if(k.kind == Ktext || k.kind == Kmarker || k.st == nil || !isabs(k))
+				l = k :: l;
+		}
+	for(pl := b.pos; pl != nil; pl = tl pl)
+		l = hd pl :: l;
+	return revboxes(l);
+}
+
+# the boxes among b's kids, and inside its inline kids, that are not in
+# its lines: floats (positioned ones are in pos lists)
+outofline(b: ref Box, l: list of ref Box): list of ref Box
+{
+	for(i := 0; i < len b.kids; i++) {
+		k := b.kids[i];
+		if(k.kind == Kinline)
+			l = outofline(k, l);
+		else if(!k.inl && k.kind != Ktext && k.kind != Kmarker && (k.st == nil || !isabs(k)))
+			l = k :: l;
+	}
+	return l;
 }
 
 revboxes(l: list of ref Box): list of ref Box
@@ -38979,6 +39633,11 @@ roundeddraw(dst: ref Image, r: Rect, src: ref Image, sp: Point, path: ref Path)
 # the slices; the corners go into the corners of the border image
 # area, the edges along its sides, stretched or tiled, the middle into
 # the rest when fill is asked; it takes the place of the border styles
+Maxgradimg: con 1 << 19;	# pixels of a gradient made for a border image
+Maxgradside: con 8192;	# and along either side
+
+bimgrads: list of (ref St, int, int, ref Image);	# gradients made for border images
+
 paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 {
 	bi := b.st.bimage;
@@ -38991,17 +39650,50 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	ol := bimoutset(bi.outset[3], b.bl);
 	area := Rect((r.min.x - ol, r.min.y - ot), (r.max.x + oright, r.max.y + ob));
 	img: ref Image;
+	(gsx, gsy) := (1.0, 1.0);	# the image's pixels to one of the area's, across and down (a gradient's)
+	gbg: ref Style->Bg;	# the gradient, made once the slices are known
 	u := bgurl(bi.src);
 	if(u == nil) {
 		# a gradient: it has no size of its own, so it is the area's
 		# (border-image-outset-003)
 		if(bi.src.kind != Css->Kfunction || !rectok(area))
 			return 0;
-		img = display.newimage(Rect((0, 0), (area.dx(), area.dy())), Draw->RGBA32, 0, Draw->Transparent);
-		if(img == nil)
-			return 0;
-		paintgradient(img, b, img.r, ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
-			Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0));
+		# made a pixel at a time (below, only where it is drawn from): a
+		# large box's at no more than Maxgradimg pixels, its slices
+		# given in the area's pixels scaled with it (a box 583pt padded
+		# made millions of pixels for each paint, of each of a list's
+		# items, and a page never finished)
+		# (and no more than Maxgradside along either: a box 33 million
+		# pixels wide and 20 high was made 937877 by 1, every paint,
+		# page-fuzz 808833)
+		(gw, gh) := (area.dx(), area.dy());
+		if(real gw * real gh > real Maxgradimg) {
+			gs := math->sqrt(real Maxgradimg / (real gw * real gh));
+			(gsx, gsy) = (gs, gs);
+		}
+		if(real gw * gsx > real Maxgradside)
+			gsx = real Maxgradside / real gw;
+		if(real gh * gsy > real Maxgradside)
+			gsy = real Maxgradside / real gh;
+		gw = max(1, ir(real gw * gsx));
+		gh = max(1, ir(real gh * gsy));
+		# made once for a style and an area (a page's paints made it
+		# again each time, half a million pixels in Limbo, for every
+		# box with it: page-fuzz 808833)
+		for(gl := bimgrads; gl != nil; gl = tl gl) {
+			(gst, gaw, gah, gimg) := hd gl;
+			if(gst == b.st && gaw == area.dx() && gah == area.dy()) {
+				img = gimg;
+				break;
+			}
+		}
+		if(img == nil) {
+			img = display.newimage(Rect((0, 0), (gw, gh)), Draw->RGBA32, 0, Draw->Transparent);
+			if(img == nil)
+				return 0;
+			gbg = ref Style->Bg(bi.src, Style->Rrepeat, Style->Rrepeat, Style->Len(Style->Lpx, 0.0, 0.0, nil), Style->Len(Style->Lpx, 0.0, 0.0, nil),
+				Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0);
+		}
 	} else if((svg := bgsvgof(u)) != nil) {
 		# an SVG at its own size, or the area's where it has none
 		# (border-image-image-type-001)
@@ -39038,10 +39730,10 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 	# that overlap are scaled down together, to whole pixels rounded
 	# up, so that a 1 by 1 image sliced at 100% still has its corners
 	# (§6.2; border-image-006)
-	st := slicev(bi.slice[0], ih);
-	sr := slicev(bi.slice[1], iw);
-	sb := slicev(bi.slice[2], ih);
-	sl := slicev(bi.slice[3], iw);
+	st := slicev(bi.slice[0], ih, gsy);
+	sr := slicev(bi.slice[1], iw, gsx);
+	sb := slicev(bi.slice[2], ih, gsy);
+	sl := slicev(bi.slice[3], iw, gsx);
 	if(st + sb > ih) {
 		f := real ih / real (st + sb);
 		st = ceil(real st * f);
@@ -39052,13 +39744,31 @@ paintborderimage(dst: ref Image, b: ref Box, r: Rect): int
 		sl = ceil(real sl * f);
 		sr = ceil(real sr * f);
 	}
+	# a gradient is made only where it is drawn from: the edges, and
+	# the middle if it is filled
+	if(gbg != nil) {
+		parts := Rect((0, 0), (iw, st)) :: Rect((0, ih - sb), (iw, ih)) ::
+			Rect((0, st), (sl, ih - sb)) :: Rect((iw - sr, st), (iw, ih - sb)) :: nil;
+		if(bi.fill)
+			parts = Rect((sl, st), (iw - sr, ih - sb)) :: parts;
+		for(; parts != nil; parts = tl parts) {
+			if(!rectok(hd parts))
+				continue;
+			img.clipr = hd parts;
+			paintgradient(img, b, img.r, gbg);
+		}
+		img.clipr = img.r;
+		if(len bimgrads >= 16)
+			bimgrads = nil;
+		bimgrads = (b.st, area.dx(), area.dy(), img) :: bimgrads;
+	}
 	# widths: a number is that many border widths, auto the slice, else
 	# a length or a percentage of the image area; too wide, they are
 	# scaled down together (§6.3)
-	wt := bimwidth(bi.width[0], b.bt, st, area.dy());
-	wr := bimwidth(bi.width[1], b.br, sr, area.dx());
-	wb := bimwidth(bi.width[2], b.bb, sb, area.dy());
-	wl := bimwidth(bi.width[3], b.bl, sl, area.dx());
+	wt := bimwidth(bi.width[0], b.bt, ir(real st / gsy), area.dy());
+	wr := bimwidth(bi.width[1], b.br, ir(real sr / gsx), area.dx());
+	wb := bimwidth(bi.width[2], b.bb, ir(real sb / gsy), area.dy());
+	wl := bimwidth(bi.width[3], b.bl, ir(real sl / gsx), area.dx());
 	f := 1.0;
 	if(wl + wr > area.dx() && wl + wr > 0)
 		f = real area.dx() / real (wl + wr);
@@ -39111,9 +39821,9 @@ ceil(x: real): int
 	return n;
 }
 
-slicev(l: Style->Len, size: int): int
+slicev(l: Style->Len, size: int, scale: real): int
 {
-	v := ir(l.px + l.pct * real size / 100.0);
+	v := ir(l.px * scale + l.pct * real size / 100.0);
 	if(v < 0)
 		v = 0;
 	if(v > size)
@@ -39171,56 +39881,142 @@ bimpart(dst, img: ref Image, src, dr: Rect, repx, repy: int, fx, fy: real, st: r
 	(cr, ok) := oclip.clip(dr);
 	if(!ok)
 		return;
+	# Only the tiles that meet what is drawn, found by arithmetic: a
+	# part's tiles were each scaled whole and listed from the first,
+	# so an edge 10^6 pixels long took millions of column draws, or
+	# a tile of a pixel millions of tiles (page-fuzz 808833)
+	(xs, xn) := bimplaces(repx, dr.min.x, dw, tw, cr.min.x, cr.max.x, Bimfew);
+	(ys, yn) := bimplaces(repy, dr.min.y, dh, th, cr.min.y, cr.max.y, Bimfew);
+	if(xs == nil || ys == nil)
+		return;
 	dst.clipr = cr;
-	for(yl := bimplaces(repy, dr.min.y, dh, th); yl != nil; yl = tl yl) {
-		(y, h) := hd yl;
-		for(xl := bimplaces(repx, dr.min.x, dw, tw); xl != nil; xl = tl xl) {
-			(x, w) := hd xl;
-			t := scale(sub, w, h, st.imgrend);
-			if(t != nil)
-				dst.draw(Rect((x, y), (x + w, y + h)), t, nil, t.r.min);
+	if(xn <= Bimfew && yn <= Bimfew && bimsmall(xs, 2*cr.dx()) && bimsmall(ys, 2*cr.dy())) {
+		# a few tiles, none much larger than what is shown: each
+		# scaled (and kept) and drawn
+		for(yl := ys; yl != nil; yl = tl yl) {
+			(y, h) := hd yl;
+			for(xl := xs; xl != nil; xl = tl xl) {
+				(x, w) := hd xl;
+				t := scale(sub, w, h, st.imgrend);
+				if(t != nil)
+					dst.draw(Rect((x, y), (x + w, y + h)), t, nil, t.r.min);
+			}
+		}
+	} else {
+		# what is shown made at once, a column and a row at a time
+		(xs, nil) = bimplaces(repx, dr.min.x, dw, tw, cr.min.x, cr.max.x, cr.dx() + 2);
+		(ys, nil) = bimplaces(repy, dr.min.y, dh, th, cr.min.y, cr.max.y, cr.dy() + 2);
+		mx := bimmap(xs, sw, cr.min.x, cr.max.x);
+		my := bimmap(ys, sh, cr.min.y, cr.max.y);
+		strip := display.newimage(Rect((0, 0), (len mx, sh)), sub.chans, 0, Draw->Transparent);
+		if(strip != nil) {
+			for(x := 0; x < len mx; x++)
+				if(mx[x] >= 0)
+					strip.draw(Rect((x, 0), (x+1, sh)), sub, nil, (sub.r.min.x + mx[x], sub.r.min.y));
+			for(y := 0; y < len my; y++)
+				if(my[y] >= 0)
+					dst.draw(Rect((cr.min.x, cr.min.y + y), (cr.max.x, cr.min.y + y + 1)), strip, nil, (0, my[y]));
 		}
 	}
 	dst.clipr = oclip;
 }
 
-# the tiles along one axis of a part: (start, size) each
-bimplaces(rep, x0, dw, tw: int): list of (int, int)
+Bimfew: con 64;	# tiles a part may be drawn as, along an axis
+
+bimsmall(l: list of (int, int), most: int): int
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t1 > most)
+			return 0;
+	return 1;
+}
+
+# for each place from c0 to c1, the source pixel (of sw) the tile there
+# shows, -1 where none does
+bimmap(l: list of (int, int), sw, c0, c1: int): array of int
+{
+	m := array[c1 - c0] of {* => -1};
+	for(; l != nil; l = tl l) {
+		(a, w) := hd l;
+		if(w <= 0)
+			continue;
+		p0 := max(a, c0);
+		p1 := min(a + w, c1);
+		for(p := p0; p < p1; p++)
+			m[p - c0] = int (big (p - a) * big sw / big w);
+	}
+	return m;
+}
+
+# the tiles along one axis of a part (start, size) that meet [c0, c1),
+# at most most of them, and how many there are (more than most: most+1)
+bimplaces(rep, x0, dw, tw, c0, c1, most: int): (list of (int, int), int)
 {
 	l: list of (int, int);
+	n := 0;
 	case rep {
 	Style->BIrepeat =>
 		if(tw <= 0)
-			return nil;
+			return (nil, 0);
 		start := x0 + (dw - tw)/2;
-		while(start > x0)
-			start -= tw;
-		for(x := start; x < x0 + dw; x += tw)
+		if(start > x0)
+			start -= ((start - x0 + tw - 1) / tw) * tw;
+		i := 0;
+		if(c0 > start)
+			i = (c0 - start) / tw;
+		for(x := start + i*tw; x < x0 + dw && x < c1; x += tw) {
+			if(x + tw <= c0)
+				continue;
+			if(++n > most)
+				break;
 			l = (x, tw) :: l;
+		}
 	Style->BIround =>
 		if(tw <= 0)
-			return nil;
-		n := nearest(real dw / real tw);
-		if(n < 1)
-			n = 1;
-		for(i := n - 1; i >= 0; i--) {
-			a := x0 + ir(real i * real dw / real n);
-			e := x0 + ir(real (i + 1) * real dw / real n);
+			return (nil, 0);
+		k := nearest(real dw / real tw);
+		if(k < 1)
+			k = 1;
+		i := int (real (c0 - x0) * real k / real dw) - 1;
+		if(i < 0)
+			i = 0;
+		for(; i < k; i++) {
+			a := x0 + ir(real i * real dw / real k);
+			e := x0 + ir(real (i + 1) * real dw / real k);
+			if(a >= c1)
+				break;
+			if(e <= c0)
+				continue;
+			if(++n > most)
+				break;
 			l = (a, e - a) :: l;
 		}
 	Style->BIspace =>
 		if(tw <= 0)
-			return nil;
-		n := dw / tw;
-		if(n == 0)
-			return nil;
-		gap := real (dw - n*tw) / real (n + 1);
-		for(i := n - 1; i >= 0; i--)
-			l = (x0 + ir(real (i + 1) * gap + real (i * tw)), tw) :: l;
+			return (nil, 0);
+		k := dw / tw;
+		if(k == 0)
+			return (nil, 0);
+		gap := real (dw - k*tw) / real (k + 1);
+		i := int (real (c0 - x0) / (gap + real tw)) - 1;
+		if(i < 0)
+			i = 0;
+		for(; i < k; i++) {
+			a := x0 + ir(real (i + 1) * gap + real (i * tw));
+			if(a >= c1)
+				break;
+			if(a + tw <= c0)
+				continue;
+			if(++n > most)
+				break;
+			l = (a, tw) :: l;
+		}
 	* =>
-		return (x0, dw) :: nil;
+		if(x0 >= c1 || x0 + dw <= c0)
+			return (nil, 0);
+		return ((x0, dw) :: nil, 1);
 	}
-	return l;
+	return (l, n);
 }
 
 # the part of an image within sr, as an image of its own (kept, as
@@ -39238,7 +40034,12 @@ subimage(img: ref Image, sr: Rect): ref Image
 	if(d == nil)
 		return nil;
 	d.draw(d.r, img, nil, sr.min);
-	if(len subimages >= 32)
+	pix := pixels(d);
+	for(l = subimages; l != nil; l = tl l) {
+		(nil, nil, o) := hd l;
+		pix += pixels(o);
+	}
+	if(len subimages >= 32 || pix > big Maxkeptpix)
 		subimages = nil;
 	subimages = (img, sr, d) :: subimages;
 	return d;
@@ -41596,14 +42397,13 @@ svgraster(url: string, data: array of byte, w, h, dark: int): ref Image
 	}
 	if(readsvg == nil) {
 		bufio = load Bufio Bufio->PATH;
-		readsvg = load RImagefile RImagefile->READSVGPATH;
+		m := load RImagefile RImagefile->READSVGPATH;
 		imageremap = load Imageremap Imageremap->PATH;
-		if(bufio == nil || readsvg == nil || imageremap == nil) {
-			readsvg = nil;
+		if(bufio == nil || m == nil || imageremap == nil)
 			return nil;
-		}
-		readsvg->init(bufio);
+		m->init(bufio);
 		imageremap->init(display);
+		readsvg = m;
 	}
 	raw: ref RImagefile->Rawimage;
 	err: string;
@@ -41618,7 +42418,12 @@ svgraster(url: string, data: array of byte, w, h, dark: int): ref Image
 	(img, nil) := imageremap->remap(raw, display, 0);
 	if(img == nil)
 		return nil;
-	if(len svgrasters > 64)
+	pix := pixels(img);
+	for(l = svgrasters; l != nil; l = tl l) {
+		(nil, nil, nil, o) := hd l;
+		pix += pixels(o);
+	}
+	if(len svgrasters > 64 || pix > big Maxkeptpix)
 		svgrasters = nil;
 	svgrasters = (url, w, h, img) :: svgrasters;
 	return img;
@@ -42017,12 +42822,16 @@ paintbg(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 	# background-position: a percentage of the room left over
 	px := area.min.x + int bg.posx.resolve(real (aw - tw));	# (min() of percentages of a negative room: background-position-calc-minmax-001)
 	py := area.min.y + int bg.posy.resolve(real (ah - th));
-	xs := tileplaces(bg.rx, px, tw, area.min.x, aw, clip.min.x, clip.max.x);
-	ys := tileplaces(bg.ry, py, th, area.min.y, ah, clip.min.y, clip.max.y);
+	# the tiles where they are drawn, the destination's clip and the
+	# background's: a box a billion pixels across (margin: -1e9px) had
+	# all its places listed, a gradient's tile one pixel wide, and the
+	# list filled the heap
 	oclip := dst.clipr;
 	(cr, ok) := oclip.clip(clip);
 	if(!ok)
 		return;
+	xs := tileplaces(bg.rx, px, tw, area.min.x, aw, cr.min.x, cr.max.x);
+	ys := tileplaces(bg.ry, py, th, area.min.y, ah, cr.min.y, cr.max.y);
 	dst.clipr = cr;
 	if(grad && !iscrossfade(bg.img))
 		img = gradtile(b, bg, tw, th);	# nil: painted where it falls, a tile at a time
@@ -42164,6 +42973,14 @@ gradtile(b: ref Box, bg: ref Style->Bg, w, h: int): ref Image
 	return img;
 }
 
+revgi(l: list of ref GradImg): list of ref GradImg
+{
+	r: list of ref GradImg;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
 revgt(l: list of ref GradTile): list of ref GradTile
 {
 	r: list of ref GradTile;
@@ -42190,9 +43007,18 @@ tileplaces(rep, p, t, a0, aw, c0, c1: int): list of int
 		# the same spacing goes on past the positioning area, into
 		# the rest of the painting area (gradient-repeat-spaced-with-borders)
 		step := real (aw - t) / real (n - 1);
-		i := 0;
+		# the first place at or before c0, found by arithmetic: a step
+		# at a time was a billion steps from a box that far off
+		fi := math->floor(real c0 - real a0) / step;
+		if(fi > 2.0e9)
+			fi = 2.0e9;
+		else if(fi < -2.0e9)
+			fi = -2.0e9;
+		i := int math->floor(fi);
 		while(a0 + ir(real i * step) > c0)
 			i--;
+		while(a0 + ir(real (i+1) * step) <= c0)
+			i++;
 		for(; a0 + ir(real i * step) < c1; i++)
 			l = a0 + ir(real i * step) :: l;
 		r: list of int;
@@ -42200,9 +43026,13 @@ tileplaces(rep, p, t, a0, aw, c0, c1: int): list of int
 			r = hd l :: r;
 		return r;
 	}
-	x0 := p;
-	while(x0 > c0)
-		x0 -= t;
+	# the last place at or before c0 that is p by whole tiles, taken in
+	# big: p and c0 can be two billion apart
+	d := big p - big c0;
+	k := d / big t;
+	if(d > big 0 && d % big t != big 0)
+		k++;
+	x0 := int (big p - k * big t);
 	for(x := x0; x < c1; x += t)
 		l = x :: l;
 	r: list of int;
@@ -42746,15 +43576,75 @@ turns(t: ref Css->Tok): ref Css->Tok
 # and ay the radii.  Conic: (cx, cy) the centre, ax the start angle in
 # radians.  t is where a pixel's centre falls: 0 at the first stop's
 # place, 1 at the line's end, on the ending shape, or a turn round.
+# A gradient's pixels, kept by what they are made of: the gradient as
+# resolved (kind, centre and axes from the rectangle's corner, stops
+# and colours) and the rectangle's size.  Tiles are kept by style
+# (gradtile), but a page whose script changes the document restyles at
+# every frame, new styles each time, and every gradient on it was made
+# again a pixel at a time at every paint: 23 million pixels in 40 s
+# for one fuzzed page (page-fuzz 824384).  Up to GRADKEEP bytes, the
+# least recently used going first.
+GradImg: adt {
+	key:	string;
+	img:	ref Image;
+};
+gradimgs: list of ref GradImg;
+
+gradkey(cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: real, g: ref Grad): string
+{
+	k := sys->sprint("%d %d %d %d %.17g %.17g %.17g %.17g %.17g %d %d", kind, repeating, cr.dx(), cr.dy(),
+		cx - real cr.min.x, cy - real cr.min.y, ax, ay, l, g.space, g.hue);
+	for(i := 0; i < len g.pos; i++)
+		k += sys->sprint(" %ux@%.17g", g.cols[i], g.pos[i]);
+	for(i = 0; i < len g.hints; i++)
+		k += sys->sprint(" h%.17g", g.hints[i]);
+	return k;
+}
+
 gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: real, g: ref Grad)
 {
 	w := cr.dx();
 	h := cr.dy();
 	if(w <= 0 || h <= 0)
 		return;
-	img := display.newimage(cr, Draw->RGBA32, 0, Draw->Transparent);
+	key := gradkey(cr, kind, repeating, cx, cy, ax, ay, l, g);
+	keep: list of ref GradImg;
+	found: ref GradImg;
+	for(gl := gradimgs; gl != nil; gl = tl gl)
+		if(found == nil && (hd gl).key == key)
+			found = hd gl;
+		else
+			keep = hd gl :: keep;
+	if(found != nil) {
+		gradimgs = found :: revgi(keep);
+		stretchdraw(dst, cr, found.img);
+		return;
+	}
+	# A region past Gradfull pixels made at a resolution with no more
+	# than that, and stretched: each pixel is worked out in Limbo, and
+	# a frame 8106 by 5961 had a radial gradient of 14 million pixels,
+	# 25 s, at every paint (page-fuzz 824384).  A gradient is smooth;
+	# a hard stop is drawn in blocks of a few pixels, on an area past
+	# a 1280 by 800 window
+	(sw, sh) := (w, h);
+	if(real w * real h > real Gradfull) {
+		sc := math->sqrt(real Gradfull / (real w * real h));
+		sw = max(1, int math->ceil(real w * sc));
+		sh = max(1, int math->ceil(real h * sc));
+	}
+	img := display.newimage(Rect((0, 0), (sw, sh)), Draw->RGBA32, 0, Draw->Transparent);
 	if(img == nil)
 		return;
+	n := 4 * sw * sh;
+	keep = nil;
+	for(gl = gradimgs; gl != nil; gl = tl gl) {
+		r := (hd gl).img.r;
+		if(n + 4 * r.dx() * r.dy() > GRADKEEP)
+			break;
+		n += 4 * r.dx() * r.dy();
+		keep = hd gl :: keep;
+	}
+	gradimgs = ref GradImg(key, img) :: revgi(keep);
 	pos := g.pos;
 	np := len pos;
 	# the table spans the stops, and the whole line, ray or turn
@@ -42774,22 +43664,25 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 	if(!repeating && kind != Gconic && (thi - tlo) * gradlen(kind, ax, ay, l) > 8192.0)
 		(tlo, thi) = gradrange(cr, kind, cx, cy, ax, ay, l);	# a pixel is less than an entry of so long a table: only what is seen
 	span := thi - tlo;
-	buf := array[w*h*4] of byte;
-	if(span <= 0.0 || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
+	buf := array[sw*sh*4] of byte;
+	if(!(span > 0.0) || kind == Gradial && (ax <= 0.0 || ay <= 0.0) || kind == Glinear && l <= 0.0) {
 		# nothing to spread over: the average colour, or the last
 		c := g.cols[np-1];
 		px := premul(c);
 		for(q := 0; q < len buf; q += 4)
 			buf[q:] = px;
-		img.writepixels(cr, buf);
-		dst.draw(cr, img, nil, cr.min);
+		img.writepixels(img.r, buf);
+		stretchdraw(dst, cr, img);
 		return;
 	}
+	# held to 8192 as a real: a span past an int's range (stops millions
+	# of lengths apart) converted first wraps, and came out negative,
+	# under the bound, and 4*(N+1) a request for gigabytes
 	N := 1024;
-	if(span > 1.0)
-		N = int (1024.0 * span);
-	if(N > 8192)
+	if(span >= 8.0)
 		N = 8192;
+	else if(span > 1.0)
+		N = int (1024.0 * span);
 	lut := array[4*(N+2)] of byte;
 	lut[4*(N+1):] = premul(gradcolor(g, maxf(thi, pos[np-1]) + 1.0));
 	for(i := 0; i <= N; i++)
@@ -42807,10 +43700,11 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 		}
 	k := 0;
 	TWOPI := 2.0 * Math->Pi;
-	for(y := 0; y < h; y++) {
-		py := real (cr.min.y + y) + 0.5 - cy;
-		for(x := 0; x < w; x++) {
-			px := real (cr.min.x + x) + 0.5 - cx;
+	(xs, ys) := (real w / real sw, real h / real sh);	# a pixel made, in pixels shown
+	for(y := 0; y < sh; y++) {
+		py := real cr.min.y + (real y + 0.5) * ys - cy;
+		for(x := 0; x < sw; x++) {
+			px := real cr.min.x + (real x + 0.5) * xs - cx;
 			t: real;
 			case kind {
 			Glinear =>
@@ -42853,8 +43747,36 @@ gradpixels(dst: ref Image, cr: Rect, kind, repeating: int, cx, cy, ax, ay, l: re
 			k += 4;
 		}
 	}
-	img.writepixels(cr, buf);
-	dst.draw(cr, img, nil, cr.min);
+	img.writepixels(img.r, buf);
+	stretchdraw(dst, cr, img);
+}
+
+Gradfull: con 1 << 20;	# pixels of a gradient worked out for one region
+
+# img drawn over r, stretched nearest neighbour where it is smaller,
+# only where dst's clip lets it show: a column then a row at a time
+stretchdraw(dst: ref Image, r: Rect, img: ref Image)
+{
+	(w, h) := (r.dx(), r.dy());
+	(sw, sh) := (img.r.dx(), img.r.dy());
+	if(sw == w && sh == h) {
+		dst.draw(r, img, nil, img.r.min);
+		return;
+	}
+	(cr, ok) := dst.clipr.clip(r);
+	if(!ok)
+		return;
+	strip := display.newimage(Rect((0, 0), (cr.dx(), sh)), img.chans, 0, Draw->Transparent);
+	if(strip == nil)
+		return;
+	for(x := cr.min.x; x < cr.max.x; x++) {
+		sx := int (big (x - r.min.x) * big sw / big w);
+		strip.draw(Rect((x - cr.min.x, 0), (x - cr.min.x + 1, sh)), img, nil, (img.r.min.x + sx, img.r.min.y));
+	}
+	for(y := cr.min.y; y < cr.max.y; y++) {
+		sy := int (big (y - r.min.y) * big sh / big h);
+		dst.draw(Rect((cr.min.x, y), (cr.max.x, y + 1)), strip, nil, (0, sy));
+	}
 }
 
 gradlen(kind: int, ax, ay, l: real): real
@@ -43148,19 +44070,6 @@ calcterm(c: ref Calc): real
 	}
 	c.ok = 0;
 	return 0.0;
-}
-
-# one band of a gradient: c, or with a mask c opaque and its alpha into
-# the mask as a grey
-gradband(dst, mask: ref Image, p: ref Path, c: int)
-{
-	if(mask == nil) {
-		dst.fillpath(p, ~0, colorimg(c), (0, 0));
-		return;
-	}
-	a := c & 255;
-	dst.fillpath(p, ~0, colorimg(c | 255), (0, 0));
-	mask.fillpath(p, ~0, colorimg(a << 24 | a << 16 | a << 8 | 255), (0, 0));
 }
 
 # the colour at t along a gradient: between the stops either side,
@@ -43832,7 +44741,6 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 				(pw, ph) = (dh, dw);
 			if(img.r.dx() != pw || img.r.dy() != ph)
 				img = scale(img, pw, ph, b.st.imgrend);
-			img = rotimg(img, 4 - turn);
 		} else if(img.r.dx() != dw || img.r.dy() != dh)
 			img = scale(img, dw, dh, b.st.imgrend);
 		if(img == nil)
@@ -43845,6 +44753,27 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 		if(!ok || !rectok(vis))
 			return;
 		sp := img.r.min.add(vis.min.sub(dr.min));
+		if(turn != 0) {
+			# what shows of it alone: all of it was turned at every
+			# paint (page-fuzz 2500184: a page never finished)
+			vis = intersect(vis, intersect(dst.clipr, dst.r));
+			if(!rectok(vis))
+				return;
+			v := vis.subpt(dr.min);
+			(w, h) := (dw, dh);
+			for(i := 0; i < turn; i++) {
+				v = Rect((h - v.max.y, v.min.x), (h - v.min.y, v.max.x));
+				(w, h) = (h, w);
+			}
+			part := display.newimage(v, Draw->RGBA32, 0, Draw->Transparent);
+			if(part == nil)
+				return;
+			part.draw(v, img, nil, img.r.min.add(v.min));
+			img = rotimg(part, 4 - turn);
+			if(img == nil)
+				return;
+			sp = img.r.min;
+		}
 		if(hasradius(b) && !seen) {
 			# clipped to the content box's curve: the corners' radii
 			# less the border and padding (Backgrounds 3 §5.3)
@@ -43901,7 +44830,19 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			x := cr.min.x;
 			if(b.url != nil && b.hint == 1)
 				x += 4;	# inside its frame
+			# only what reaches the clip's right edge is seen: the
+			# text drawn is cut to as many characters as a quarter of
+			# a pixel each would take there (a button or option holding
+			# a megabyte was measured and drawn whole at every paint,
+			# and the page never finished, page-fuzz 802932)
 			t := b.text;
+			if(!b.st.dirrtl) {	# (one that begins at the right shows its end)
+				far := cl.max.x - x;
+				if((so := scrolledof(b)) != nil && so.x > 0)
+					far += so.x;
+				if((n := far * 4 + 256) < len t)
+					t = t[0:max(n, 256)];
+			}
 			if(b.st.ellipsis && b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tinput &&
 			   textfield(curdoc, b.node) && !(layenv != nil && b.node == layenv.focus) && f.width(t) > real cr.dx()) {
 				# text-overflow: a text field's value that does not fit
@@ -44107,9 +45048,16 @@ objectsize(fit, iw, ih, cw, ch: int): (int, int)
 }
 
 # Scaling, for images drawn at other than their size, smooth, or by the
-# nearest pixel where image-rendering asks for it.  The last few are kept: a page repaints at every scroll, and
-# scaling a photograph each time is most of the cost.
+# nearest pixel where image-rendering asks for it.  The last few are
+# kept: a page repaints at every scroll, and scaling a photograph each
+# time is most of the cost.  Few, by their
+# pixels too, and only while there is a page they may be on
+# (forgetdoc): each holds its source as well, and the last 24, however
+# large, were kept for good, 118 MB for one visit to one fuzzed page
+# (4310034).  Three such visits filled a Pi's image memory, where every
+# image after was refused.
 Nscaled: con 24;
+Maxkeptpix: con 8*1024*1024;	# 32 MB, but for one larger, the newest
 scaled: list of (ref Image, int, int, int, ref Image);
 
 scale(src: ref Image, w, h, rend: int): ref Image
@@ -44125,18 +45073,27 @@ scale(src: ref Image, w, h, rend: int): ref Image
 	else
 		d = scale1(src, w, h);
 	if(d != nil) {
-		if(len scaled >= Nscaled) {
-			r: list of (ref Image, int, int, int, ref Image);
-			n := 0;
-			for(l = scaled; l != nil && n < Nscaled - 1; l = tl l)
-				r = hd l :: r;
-			scaled = nil;
-			for(; r != nil; r = tl r)
-				scaled = hd r :: scaled;
+		r: list of (ref Image, int, int, int, ref Image);
+		pix := pixels(d);
+		n := 1;
+		for(l = scaled; l != nil && n < Nscaled; l = tl l) {
+			(nil, nil, nil, nil, o) := hd l;
+			if((pix += pixels(o)) > big Maxkeptpix)
+				break;
+			r = hd l :: r;
+			n++;
 		}
+		scaled = nil;
+		for(; r != nil; r = tl r)
+			scaled = hd r :: scaled;
 		scaled = (src, w, h, rend, d) :: scaled;
 	}
 	return d;
+}
+
+pixels(i: ref Image): big
+{
+	return big i.r.dx() * big i.r.dy();
 }
 
 noeffects := 0;
@@ -44587,12 +45544,12 @@ paintlines1(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 				if(f.box.st.visibility == Style->Vvisible)
 					paintspan(dst, f, o, ln);
 			Ftext =>
-				if(f.box.st.visibility == Style->Vvisible && (f.box.kind != Kmarker || markerlayer(b, f) == nil))
+				if(f.box.st.visibility == Style->Vvisible && (f.box.kind != Kmarker || markerlayer(b, f) == nil) && !textoff(f, o, clip))
 				{
 					# the frags of one text box side by side are one
 					# stretch for its decorations and shadows
 					n := k + 1;
-					while(n < m && samerun(ord[n-1], ord[n]))
+					while(n < m && samerun(ord[n-1], ord[n]) && !textoff(ord[n], o, clip))
 						n++;
 					painttext(dst, ord[k:n], o);
 					k = n - 1;
@@ -45506,6 +46463,28 @@ ownscolor(b: ref Box): int
 		if(p.kind == Kinline && p.st.cset & 1)
 			return 1;
 	return b.st.color != lineflbase;
+}
+
+# whether a text fragment is wholly left or right of the clip, with room
+# for its glyphs' overhang and its shadows: one line of a megabyte of
+# letters with no break in it is 2000 fragments millions of pixels long,
+# and each was measured and drawn at every paint (page-fuzz 802932)
+textoff(f: ref Frag, o: Point, clip: Rect): int
+{
+	pad := 2*f.h + 32;
+	sh := f.box.st.textshadows;
+	for(i := 0; i < len sh; i++) {
+		s := sh[i];
+		e := s.x;
+		if(e < 0.0)
+			e = -e;
+		e += s.blur + s.spread;
+		if(e > 1e6 || e != e)
+			return 0;	# too far to reckon with: drawn
+		pad += int e + 1;
+	}
+	x0 := o.x + f.x;
+	return x0 + f.w + pad < clip.min.x || x0 - pad > clip.max.x;
 }
 
 # f's style in its line: the first line's colour
@@ -46697,6 +47676,8 @@ nbuilt := 0;	# builds so far
 boxes(root: ref Box, n: int): list of ref Box
 {
 	setdoc(root);
+	if(root == nil)
+		return nil;
 	x := index;
 	if(x == nil || x.root != root || x.gen != nbuilt){
 		x = ref Index(root, nbuilt, nil);

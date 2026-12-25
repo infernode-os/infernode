@@ -85,6 +85,9 @@ struct Conv
 	void*	ptcl;	/* protocol specific stuff */
 
 	int	sfd;
+	Lock	slk;	/* sfd, nsock and gone; see sockuse */
+	int	nsock;	/* calls out on the socket */
+	int	gone;	/* socket hung up with calls out on it, or -1 */
 	QLock	wlock;	/* prevent data from being split by concurrent writes */
 };
 
@@ -149,6 +152,45 @@ static	Conv*	protoclone(Proto*, char*, int);
 static	Conv*	newconv(Proto*, Conv **);
 static	void	setladdr(Conv*);
 static	void	closeconv(Conv*);
+
+/*
+ * The socket of a conversation, for a call that may wait on it with the
+ * conversation not locked.  A hangup meanwhile closed it, and the host
+ * gives a closed socket's number to the next one made: a call that had
+ * the number and had not yet reached the host then read, wrote or
+ * accepted on another conversation's, or waited there for good.  So the
+ * number is kept until the last such call is done: sockdone closes it.
+ */
+static int
+sockuse(Conv *c, char *err)
+{
+	int fd;
+
+	lock(&c->slk);
+	fd = c->sfd;
+	if(fd >= 0)
+		c->nsock++;
+	unlock(&c->slk);
+	if(fd < 0)
+		error(err);
+	return fd;
+}
+
+static void
+sockdone(Conv *c)
+{
+	int fd;
+
+	fd = -1;
+	lock(&c->slk);
+	if(--c->nsock == 0){
+		fd = c->gone;
+		c->gone = -1;
+	}
+	unlock(&c->slk);
+	if(fd >= 0)
+		so_close(fd);
+}
 
 static int
 ip3gen(Chan *c, int i, Dir *dp)
@@ -567,7 +609,14 @@ ipopen(Chan *c, int omode)
 			nexterror();
 		}
 
-		sfd = so_accept(cv->sfd, raddr, &rport);
+		sfd = sockuse(cv, "not announced");
+		if(waserror()){
+			sockdone(cv);
+			nexterror();
+		}
+		sfd = so_accept(sfd, raddr, &rport);
+		poperror();
+		sockdone(cv);
 
 		/* the call's socket, then its conversation, are ours to
 		 * give back if the rest fails */
@@ -602,7 +651,7 @@ ipopen(Chan *c, int omode)
 static void
 closeconv(Conv *cv)
 {
-	int fd;
+	int fd, busy;
 
 	qlock(&cv->l);
 
@@ -620,9 +669,31 @@ closeconv(Conv *cv)
 	/* cv->p->close(cv); */
 	cv->state = Idle;
 	cv->restricted = 0;
+	/*
+	 * A call may be out on the socket still: an open of listen waits
+	 * in accept and holds no count of the conversation, so the last
+	 * close of ctl comes here with it there.  The socket was closed
+	 * under it, as hangup once did (sockuse): the host gave its number
+	 * to the next socket made, and the accepter, which a close does
+	 * not wake, waited on for good with the conversation's listenq,
+	 * where whoever was given the conversation next waited behind it.
+	 * As hangup: the call is woken and the number kept until it is done.
+	 */
+	lock(&cv->slk);
 	fd = cv->sfd;
 	cv->sfd = -1;
-	if(fd >= 0)
+	busy = fd >= 0 && cv->nsock > 0;
+	if(busy)
+		cv->nsock++;	/* ours */
+	unlock(&cv->slk);
+	if(busy){
+		if(so_hangheld(fd)){
+			lock(&cv->slk);
+			cv->gone = fd;
+			unlock(&cv->slk);
+		}
+		sockdone(cv);
+	}else if(fd >= 0)
 		so_close(fd);
 	poperror();
 	qunlock(&cv->l);
@@ -646,6 +717,7 @@ ipclose(Chan *c)
 static long
 ipread(Chan *ch, void *a, long n, vlong off)
 {
+	int sfd;
 	int r, hdrs;
 	Conv *c;
 	Proto *x;
@@ -696,14 +768,19 @@ ipread(Chan *ch, void *a, long n, vlong off)
 	case Qdata:
 		x = f->p[PROTO(ch->qid)];
 		c = x->conv[CONV(ch->qid)];
-		if(c->sfd < 0)
-			error(Ehungup);
 		/* once: a ctl write changes it, and the length checked
 		 * must be the length used */
 		hdrs = c->headers;
 		if(hdrs) {
 			if(n < hdrs)
 				error(Ebadarg);
+		}
+		sfd = sockuse(c, Ehungup);
+		if(waserror()){
+			sockdone(c);
+			nexterror();
+		}
+		if(hdrs) {
 			p = a;
 			/*
 			 * A datagram of no bytes is its header: it was
@@ -711,13 +788,15 @@ ipread(Chan *ch, void *a, long n, vlong off)
 			 * (so one empty datagram from anyone ended a
 			 * listener's reading).
 			 */
-			r = so_recv(c->sfd, p + hdrs, n - hdrs, p, hdrs);
+			r = so_recv(sfd, p + hdrs, n - hdrs, p, hdrs);
 			if(r >= 0)
 				r += hdrs;
 		} else
-			r = so_recv(c->sfd, a, n, nil, 0);
+			r = so_recv(sfd, a, n, nil, 0);
 		if(r < 0)
 			oserror();
+		poperror();
+		sockdone(c);
 		return r;
 	case Qstats:
 		error("stats not implemented");
@@ -931,7 +1010,7 @@ ipwrite(Chan *ch, void *a, long n, vlong off)
 	Conv *c;
 	Proto *x;
 	char *p;
-	int hdrs, sfd;
+	int hdrs, sfd, busy;
 	Cmdbuf *cb;
 	Fs *f;
 
@@ -943,27 +1022,32 @@ ipwrite(Chan *ch, void *a, long n, vlong off)
 	case Qdata:
 		x = f->p[PROTO(ch->qid)];
 		c = x->conv[CONV(ch->qid)];
-		if(c->sfd < 0)
-			error(Ehungup);
 		qlock(&c->wlock);
 		if(waserror()){
 			qunlock(&c->wlock);
 			nexterror();
 		}
 		hdrs = c->headers;	/* once, as in ipread */
+		if(hdrs && n < hdrs)
+			error(Eshort);
+		sfd = sockuse(c, Ehungup);
+		if(waserror()){
+			sockdone(c);
+			nexterror();
+		}
 		if(hdrs) {
-			if(n < hdrs)
-				error(Eshort);
 			p = a;
-			n = so_send(c->sfd, p + hdrs, n - hdrs, p, hdrs);
+			n = so_send(sfd, p + hdrs, n - hdrs, p, hdrs);
 			if(n >= 0)
 				n += hdrs;
 		} else
-			n = so_send(c->sfd, a, n, nil, 0);
-		poperror();
-		qunlock(&c->wlock);
+			n = so_send(sfd, a, n, nil, 0);
 		if(n < 0)
 			oserror();
+		poperror();
+		sockdone(c);
+		poperror();
+		qunlock(&c->wlock);
 		break;
 	case Qarp:
 		return arpwrite(a, n);
@@ -1022,8 +1106,13 @@ ipwrite(Chan *ch, void *a, long n, vlong off)
 			 * there and each closed it, the second closing whatever
 			 * had been given its number since.
 			 */
+			lock(&c->slk);
 			sfd = c->sfd;
 			c->sfd = -1;
+			busy = sfd >= 0 && c->nsock > 0;
+			if(busy)
+				c->nsock++;	/* ours */
+			unlock(&c->slk);
 			c->state = Hungup;
 			qunlock(&c->l);
 			if(waserror()){
@@ -1031,7 +1120,14 @@ ipwrite(Chan *ch, void *a, long n, vlong off)
 				nexterror();
 			}
 			/* TO DO: check fd status if socket close/hangup interrupted */
-			if(sfd >= 0 && so_hangup(sfd, 1) < 0)
+			if(busy){
+				if(so_hangheld(sfd)){
+					lock(&c->slk);
+					c->gone = sfd;
+					unlock(&c->slk);
+				}
+				sockdone(c);
+			}else if(sfd >= 0 && so_hangup(sfd, 1) < 0)
 				oserror();
 			qlock(&c->l);
 			poperror();
@@ -1118,7 +1214,12 @@ protoclone(Proto *p, char *user, int nfd)
 			break;
 		}
 		if(canqlock(&c->l)){
-			if(c->inuse == 0)
+			/*
+			 * not one a call is still out on (closeconv): its
+			 * count and the socket kept for it are that call's,
+			 * and nsock only falls while there is no socket
+			 */
+			if(c->inuse == 0 && c->nsock == 0)
 				break;
 			qunlock(&c->l);
 		}
@@ -1183,6 +1284,8 @@ newconv(Proto *p, Conv **pp)
 	c->inuse = 1;
 	c->p = p;
 	c->x = pp - p->conv;
+	c->sfd = -1;	/* 0, as malloc leaves it, is somebody's */
+	c->gone = -1;
 	p->ac++;
 	return c;
 }

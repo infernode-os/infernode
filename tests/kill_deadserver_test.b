@@ -19,6 +19,10 @@ implement KillDeadserverTest;
 # Exiter: a Prog exiting of itself waited for its mount's clunk without
 # end.
 #
+# Loader: a Prog killed while it loads a module went on with no module,
+# raised "module not loaded", and was kept, broken, with all it held
+# (tools/page-fuzz-native: a page left as its scripts' engine loaded).
+#
 # All now wait a bounded time, then leave the call on the mount's queue,
 # its tag held for an answer, and go (devmnt, mntorphan).
 #
@@ -60,6 +64,8 @@ run(name: string)
 			testCaughtKillDoesNotSurvive(t);
 		"ExiterNotHeld" =>
 			testExiterNotHeld(t);
+		"KilledLoading" =>
+			testKilledLoading(t);
 		}
 	} exception e {
 	"fail:fatal" =>
@@ -133,6 +139,7 @@ serve(fd: ref Sys->FD, pidc: chan of int, clunked: chan of int)
 			d.uid = d.gid = d.muid = "none";
 			d.qid = fileqid;
 			d.mode = 8r666;
+			d.length = big 100;
 			r = ref Rmsg.Stat(x.tag, d);
 		Read =>
 			continue;	# never
@@ -368,6 +375,49 @@ testExiterNotHeld(t: ref T)
 	}
 }
 
+Loaded: module
+{
+	init: fn();
+};
+
+loader(dir: string, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	m := load Loaded dir + "/f";
+	m->init();
+}
+
+testKilledLoading(t: ref T)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	dir := "/tmp/killdead5";
+	mountstall(t, dir);
+	pidc := chan of int;
+	spawn loader(dir, pidc);
+	pid := <-pidc;
+	sys->sleep(300);	# into the load's read
+	st := sys->sprint("/prog/%d/status", pid);
+	ctl := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(ctl == nil)
+		t.fatal(sys->sprint("open ctl: %r"));
+	sys->fprint(ctl, "kill");
+	ctl = nil;
+	fd: ref Sys->FD;
+	for(i := 0; i < 50; i++){
+		fd = sys->open(st, Sys->OREAD);
+		if(fd == nil)
+			break;
+		sys->sleep(100);
+	}
+	if(fd != nil){
+		b := array[256] of byte;
+		n := sys->read(fd, b, len b);
+		if(n < 0)
+			n = 0;
+		t.error("killed as it loaded a module, and still there: " + string b[0:n]);
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -387,6 +437,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("KilledNotHeld");
 	run("CaughtKillDoesNotSurvive");
 	run("ExiterNotHeld");
+	run("KilledLoading");
 
 	for(; stalls != nil; stalls = tl stalls)
 		sys->fprint(sys->open(sys->sprint("/prog/%d/ctl", hd stalls), Sys->OWRITE), "kill");

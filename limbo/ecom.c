@@ -842,6 +842,36 @@ globalcall(Node *left, Node *right)
 	return left->op == Oname && left->decl != nil && left->decl->store == Dglobal && hascall(right);
 }
 
+/*
+ * can n's value come from a name: anything but constants?
+ */
+static int
+hasname(Node *n)
+{
+	for(; n != nil; n = n->right){
+		if(n->op == Oname && n->decl != nil && n->decl->store != Dconst)
+			return 1;
+		if(hasname(n->left))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * an array made straight in its destination is there before its
+ * elements are, and one that reads what was there is given the new
+ * array's: a = array[] of {a[1], a[0]}.  A name of the frame's is read
+ * by that name alone; a global also by a call; anything else, a field or an
+ * element, perhaps by another name of the same thing.
+ */
+static int
+arrayaliased(Node *nto, Node *elems)
+{
+	if(nto->op == Oname)
+		return tupaliased(nto, elems) || globalcall(nto, elems);
+	return hasname(elems);
+}
+
 /* for cprof */
 #define esrc(src, osrc, nto) (src != nil && nto != nil ? src : osrc)
 
@@ -1437,26 +1467,16 @@ ecom(Src *src, Node *nto, Node *n)
 	case Oarray:
 		if(left->addable >= Rcant)
 			left = eacom(left, &tl, nto);
-		/*
-		 * the new array is in place before its elements are
-		 * computed, and they can want what was there:
-		 * a = array[] of {a[1], a[0]} read the new one, zeros.
-		 * So where they name the destination, or a call among
-		 * them can reach it, it is built in a temporary.
-		 */
-		if(right != nil && (nto->op != Oname || tupaliased(nto, right) || globalcall(nto, right))){
-			talloc(&tr, n->ty, nil);
-			genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), &tr);
-			arraycom(&tr, right);
-			genmove(src, Mas, n->ty, &tr, nto);
-			tfree(&tr);
-			tfree(&tl);
-			break;
-		}
-		genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), nto);
+		tn = nto;
+		if(right != nil && arrayaliased(nto, right))
+			tn = talloc(&tto, n->ty, nil);
+		genrawop(esrc(src, &left->src, nto), arrayz ? INEWAZ : INEWA, left, mktn(n->ty->tof), tn);
 		if(right != nil)
-			arraycom(nto, right);
+			arraycom(tn, right);
+		if(tn != nto)
+			genmove(src, Mas, n->ty, tn, nto);
 		tfree(&tl);
+		tfree(&tto);
 		break;
 	case Oslice:
 		tn = right->right;
@@ -2304,9 +2324,9 @@ tuplrcom(Node *n, Node *nto)
 Inst*
 bcom(Node *n, int iftrue, Inst *b)
 {
-	Inst *bb;
+	Inst *bb, *bs;
 	Node tl, tr, *t, *left, *right, *tn;
-	int op;
+	int op, skip;
 
 	if(n->op == Ocomma){
 		tn = n->left->left;
@@ -2355,8 +2375,18 @@ bcom(Node *n, int iftrue, Inst *b)
 		return b;
 	}
 
-	if(iftrue)
-		op = oprelinvert[op];
+	/*
+	 * an ordered comparison of reals is false for a NaN, and so is the
+	 * one inverted: !(a < b) is not a >= b.  such a branch is made as
+	 * the comparison, over a jump to b
+	 */
+	skip = 0;
+	if(iftrue){
+		if(left->ty == treal && op != Oeq && op != Oneq)
+			skip = 1;
+		else
+			op = oprelinvert[op];
+	}
 
 	if(left->addable < right->addable){
 		t = left;
@@ -2379,6 +2409,11 @@ bcom(Node *n, int iftrue, Inst *b)
 		right = ecom(&right->src, talloc(&tr, right->ty, nil), right);
 	}
 	bb = genbra(&n->src, op, left, right);
+	if(skip){
+		bs = bb;
+		bb = genrawop(&n->src, IJMP, nil, nil, nil);
+		patch(bs, nextinst());
+	}
 	bb->branch = b;
 	tfree(&tl);
 	tfree(&tr);

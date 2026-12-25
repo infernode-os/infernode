@@ -572,7 +572,9 @@ small separate fix should profiles of Limbo programs justify it.
 | `jsjit.b` (`jsjit.dis`), `jsjit.m`, `jsjitt.b` | The compiled tier, a module of its own, loaded only when an embedder asks (`Js->jit`): a hot function made into a Dis module (`Dis->writeobj`) the JIT compiles.  Never loaded for a page |
 | `jsrt.b` | Generators, async functions, promises and jobs, iteration, eval |
 | `jsbuiltin.b` and the rest | The built-ins: Object to Date, typed arrays, Proxy, BigInt, iterator helpers, modules, explicit resource management |
-| `tests/js/t262.b` | test262, for parsing or (`-r`) running, each test in a fresh realm |
+| `tests/js/t262.b` | test262, for parsing or (`-r`) running, each test in a fresh realm; `-I` with a page's Intl |
+| `tools/jsdiff/` | `jsdiff` and `gen.py`: random programs run by the engine and by node, outputs compared; `t262cmp.py`: test262 beside V8's run, test by test |
+| `lib/js/normalize`, `tools/unicode/mknorm.py` | Unicode 17.0's normalization data for String.prototype.normalize, and what makes it from the UCD |
 | `tests/js/jsrun.b` | Run scripts in a realm; `$262.disasm(f)` shows a function's bytecode |
 | `appl/cmd/js.b` | js(1): files, `-e`, modules, a read-eval-print loop; `-t` timings, `-P` a profile, `-g n` collection stress, `-L n` lazy compilation from n characters |
 | `appl/lib/js/jsdom.b` | A web page's realm (`Js->page`): confinement, the DOM's natives over Charon's `Dom->Doc`, the event loop, fetching through webfs |
@@ -616,6 +618,152 @@ Skipped: proposals no browser ships (decorators, import defer and source
 phase imports, Temporal, ShadowRealm, the iterator proposals in
 progress, await dictionaries, the error stack accessor, immutable array
 buffers), Atomics and SharedArrayBuffer, cross-realm tests.
+
+### Conformance against V8 (2026-12-15)
+
+What matters to pages is not a test262 score but where the engine
+differs from the engine pages are written against.  Two measures of
+that, kept so they can be run again:
+
+- **test262 beside V8.** The whole of test262 (`tc39/test262` at
+  e4a5a93b, 2026-12-12: `language`, `built-ins`, `annexB`, `intl402`,
+  `staging`, `harness`) run by the engine (`tests/js/t262 -r`, and a
+  parse-only run for the negative syntax tests) and by V8 (node 22,
+  V8 12.4, through `test262-harness`), compared test by test by
+  `tools/jsdiff/t262cmp.py`.  The gap is the tests V8 passes and the
+  engine fails; `ahead` the reverse (V8 12.4 lacks some newer
+  features the engine has).
+- **jsdiff** (`tools/jsdiff/jsdiff`, `gen.py`): random programs
+  whose output the standard fixes (built-ins, operators and their
+  conversion order, the internal operations a Proxy sees, enumeration
+  order, classes and private members, generators, destructuring,
+  promise jobs' order, dates, typed arrays, BigInt) run by the engine
+  and by node, their output compared.  Error messages, Math's
+  approximated functions, local time and locales are left out.
+
+Of the 45,292 tests both engines run (Temporal and the proposals no
+browser ships left out), after the fixes below:
+
+| test262 | tests run by both | engine passes | V8 passes | gap (V8 passes, engine fails) | engine ahead |
+|---|---|---|---|---|---|
+| language | 23,434 | 23,172 | 22,212 | 112 | 1,072 |
+| built-ins | 18,036 | 17,941 | 17,048 | 63 | 956 |
+| annexB | 1,079 | 912 | 1,038 | 147 | 21 |
+| staging | 1,469 | 1,306 | 1,323 | 135 | 118 |
+| intl402 (with a page's Intl) | 1,274 | 582 | 1,047 | 479 | 14 |
+| total | 45,292 | 43,913 | 42,668 | 936 | 2,181 |
+
+The engine's own runs: language 18,815 passed and 262 failed (was
+18,746 and 331 this morning), built-ins 17,749 and 95 (was 17,671 and
+173), annexB 905 and 167 (896 and 176), staging 1,299 and 163 (605 and
+857: one runaway test, below, left the runner unable to load the
+engine for the rest), intl402 with `-I` 582 (25 without).  The parse
+runs: language 23,453 of 23,455.  jsdiff: of the last 2,000 programs
+32 differed, 28 of them `typeof (document)`, fixed after.
+
+What they found, each fixed with a test in `js_engine_test`'s Jsdiff
+(or the test262 directory named):
+
+- **Faults and runaways.** `decodeURIComponent("%E0%A4%A")` read past
+  the string: a Limbo exception out of the engine and the realm
+  Broken.  A call as an assignment target (`f() = v`, Annex B) sent
+  the compiler round two functions for ever until the emulator's
+  main pool was gone.  `Iterator.prototype.flatMap` with a mapper
+  returning an object with no `next` asked the mapper for ever,
+  filling the heap; the cause, an undefined `next` taken for "done"
+  everywhere, also made `for-of`, spread, destructuring,
+  `Array.from`, `Map`, `Set` and `Object.fromEntries` over such an
+  iterator do nothing where they throw TypeError.  test262 has
+  none of the first and the third's cause.
+- **Resources a page can take from everything else.** The parser, the
+  compiler and the pattern parser recurse a level for each level a
+  source nests, on Dis stack from the emulator's shared main pool,
+  with no bound: 100,000 `(` took 128 MB of it (and the shell running
+  the test broke with the pool), a pattern of a million nested groups
+  all of 256 MB.  Now 4,000 levels of statements, expressions and
+  unary operators and 2,000 of a pattern's groups and classes; past
+  that a SyntaxError.  No script of the mirror and no test262 source
+  comes near.  `JSON.stringify` and `join` of 100,000 nested arrays
+  took 33 and 42 s (the cycle check and the copies are the square of
+  the depth); past 10,000 levels each is a RangeError, as V8's stack
+  makes it.  A BigInt product or left shift past a million bits is
+  refused up front (two 500,000-bit numbers held the realm for
+  minutes: the value is kept as decimal digits).
+- **Missing.** `String.prototype.normalize` returned its argument; it
+  is UAX #15 over `lib/js/normalize` (Unicode 17.0, made by
+  `tools/unicode/mknorm.py`), all 20,034 cases of
+  `NormalizationTest.txt` in the four forms in 3 s.  An ordinary
+  sloppy function had no `caller` or `arguments` (they threw, through
+  Function.prototype's %ThrowTypeError%); they are V8's now, so old
+  pages' `arguments.callee.caller` works.
+- **V8's readings where the standard leaves it open.** `Date.parse`
+  read only the ISO format and Date's own strings: `2020/01/05`,
+  `01/05/2020`, `2020-01-05 10:20:30`, `+0200`, AM/PM, EST, two-digit
+  years were NaN (16 of 42 common strings); it is V8's legacy parser's
+  rules now, 5 of 3,000 random date strings differing (minutes of 60
+  and 61, which V8 reads inconsistently).  Number's `toString(radix)`
+  is V8's algorithm (0 of 17,994 random doubles differ; 594 did), and
+  NaN's bytes in a typed array V8's quiet NaN.
+- **Order and checks.** A destructuring assignment's property target
+  is evaluated before the value is taken (assignment +19, for-of +16);
+  `Array.prototype.sort` asked a proxy `has` before each delete; a
+  class's name was not bound when its static blocks ran; Map, Set,
+  WeakMap and WeakSet methods took any of the four as receiver;
+  `JSON.stringify`'s replacer array dropped the key 0 and wrapped
+  keys; `typeof (x)` threw for an undeclared x; a word followed by a
+  no-break space or other white space past ASCII was taken for a name
+  (`typeof\u00a0x` a syntax error); a method's source text began at
+  its name, not at `get`, `async` or `*`; `0n << 2n**64n`, `1n **
+  huge` and `(-1n) ** huge` were RangeErrors; BigInt `toString(radix)`
+  was a digit at a time (a million bits in hex: minutes, 1 s now).
+
+- **V8's own arithmetic.** `Math.pow` (and `**`), `Math.cbrt` and
+  `Math.log2` differed from V8 in the last bit for some arguments
+  (pow 160, cbrt 231, log2 957 of 3,000 random ones; the other fdlibm
+  functions matched).  The engine's integer powers were correctly
+  rounded and V8's are not, but pages are written against Chrome, so
+  they are V8's now: `jsv8math.b` is a port of V8 12.4's
+  `src/base/ieee754.cc` (FreeBSD's msun), 0 of 60,000 random arguments
+  differing from node in value.  `10 ** -5` is `0.000009999999999999999`
+  here as in Chrome, and 69 of the powers of ten from 1e-308 to 1e308
+  are not the decimal's value.  A NaN's bits differ (V8's pow gives
+  `7ff4...`, the engine its one NaN), which only a typed array shows.
+  Nothing of layout depends on them: CSS is laid out in Limbo.
+- **Two found once Math matched.** `(-0) >>> n` was `-0` (ToUint32 kept
+  the sign of zero), and a String object of `""` had no own `length`
+  key (`Object.getOwnPropertyNames(Object(''))` was empty).  After them
+  3,000 random programs differ from node in nothing.
+
+Left as they are, and why:
+
+- **intl402.** With a page's `Intl` (`t262 -I`) 582 of 1,274 pass, V8
+  1,047.  `lib/js/intl.js` formats English with a few locales'
+  separators and has no locale data: the gap is CLDR's data and the
+  option checks, a project of its own.
+- **Direct eval and Annex B's block functions** (137 of the Annex B
+  gap): functions declared in blocks inside sloppy direct eval code.
+  Rare in pages.
+- **Cross-realm tests** (`$262.createRealm`, 69 of staging's): the
+  runner has no second realm.
+- **The JSON.parse source text proposal** (the reviver's third
+  argument, shipped in Chrome 114) and resizable ArrayBuffers in array
+  iterators: not done.
+
+To run them again:
+
+```sh
+git clone --depth 1 https://github.com/tc39/test262 tmp/t262full
+for d in language built-ins annexB staging; do
+	./emu/Linux/o.emu -c1 -pheap=1024m -pmain=1024m -r$PWD /tests/js/t262.dis -r -f /tmp/r.$d.fail /tmp/t262full/test/$d
+	./emu/Linux/o.emu -c1 -pheap=1024m -pmain=1024m -r$PWD /tests/js/t262.dis -f /tmp/p.$d.fail /tmp/t262full/test/$d
+done
+./emu/Linux/o.emu -c1 -pheap=1024m -r$PWD /tests/js/t262.dis -r -I -f /tmp/r.intl402.fail /tmp/t262full/test/intl402
+npm install test262-harness	# V8's run: node's
+test262-harness --host-type=node --host-path=$(which node) --test262-dir=tmp/t262full \
+	--reporter=json --reporter-keys=file,result,scenario 'test/language/**/*.js' > v8.language.json
+tools/jsdiff/t262cmp.py tmp/t262full DIR DIR	# DIR: DIR.fail, p.DIR.fail, v8.DIR.json
+tools/jsdiff/jsdiff -n 2000 -s 1	# needs node; tmp/jsdiff keeps the programs that differ
+```
 
 ### Web pages
 
@@ -824,14 +972,19 @@ code that runs once (the compiled tier is for loops); and a realm's
 heap, 300–500 MB on the heaviest pages, mostly compile-time structures
 and many small allocations.
 
-### Toolchain bugs found on the way (reported, not fixed here)
+### Toolchain bugs found on the way
 
 - `libmath/dtoa.c` (every Limbo string-to-real conversion) does not
   return, or returns a wrong value, for some subnormal inputs
   (`2.5e-310`, `4.94e-324`, `1e-320`), outside the emulator too.
-- The Limbo compiler folds `x != x` to 0, and branches on the inverse of
-  an ordered real comparison: both are wrong when a value is NaN.  The
-  engine tests for NaN with `math->isnan` before ordered comparisons.
+- The Limbo compiler folded `x - x` to 0 and `x == x`, `x != x`,
+  `x <= x`, `x >= x` to constants for reals, and made a branch on an
+  ordered real comparison by inverting it (`if(a < b)` as `bgef a, b`
+  to the else), all wrong when a value is NaN or infinite: `if(nan <
+  1.0)` was taken, and V8's `y - y` (its NaN in pow) came out 0.  Fixed
+  in both compilers: `folds` leaves reals alone, and `bcom` branches on
+  the comparison over a jump (`tests/limbo_fold_test.b`, RealSelf).
+  The engine's `math->isnan` tests before ordered comparisons stay.
 - The Limbo compiler's inliner writes a small function's result into
   the destination while building it, so `v = f(v)` can read a field it
   has already written; and it freed a temporary argument before the

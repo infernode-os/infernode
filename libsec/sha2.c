@@ -84,10 +84,22 @@ uvvmult8(u64int v[2])
 }
 
 
+/*
+ * The block functions leave the message schedule and the working
+ * variables in their frames: made from the message, which may be a
+ * secret (a seed hashed to a key, a key's pad).  A call that ran one
+ * clears where it ran (secureStackClear, securezero.c;
+ * tests/host/ct_leak_test.sh).
+ */
+enum { Sha256stack = 512, Sha512stack = 1024 };
+
 static void
 _sha256(uchar *p, ulong len, SHA256state *s)
 {
 	u32int take;
+	int ran;
+
+	ran = 0;
 
 	/* complete possible partial block from last time */
 	if(s->blen > 0 && s->blen+len >= SHA256bsize) {
@@ -96,6 +108,7 @@ _sha256(uchar *p, ulong len, SHA256state *s)
 		p += take;
 		len -= take;
 		_sha256block(s, s->buf);
+		ran = 1;
 		s->len += SHA256bsize;
 		s->blen = 0;
 		memset(s->buf, 0, SHA256bsize);
@@ -111,6 +124,7 @@ _sha256(uchar *p, ulong len, SHA256state *s)
 	}
 	while(len >= SHA256bsize) {
 		_sha256block(s, p);
+		ran = 1;
 		s->len += SHA256bsize;
 		p += SHA256bsize;
 		len -= SHA256bsize;
@@ -120,6 +134,8 @@ _sha256(uchar *p, ulong len, SHA256state *s)
 		memmove(s->buf+s->blen, p, len);
 		s->blen += len;
 	}
+	if(ran)
+		secureStackClear(Sha256stack);
 }
 
 static void
@@ -216,6 +232,9 @@ static void
 _sha512(uchar *p, ulong len, SHA512state *s)
 {
 	u32int take;
+	int ran;
+
+	ran = 0;
 
 	/* complete possible partial block from last time */
 	if(s->blen > 0 && s->blen+len >= SHA512bsize) {
@@ -224,6 +243,7 @@ _sha512(uchar *p, ulong len, SHA512state *s)
 		p += take;
 		len -= take;
 		_sha512block(s, s->buf);
+		ran = 1;
 		uvvadd(s->nb128, SHA512bsize);
 		s->blen = 0;
 		memset(s->buf, 0, SHA512bsize);
@@ -231,6 +251,7 @@ _sha512(uchar *p, ulong len, SHA512state *s)
 	/* whole blocks */
 	while(len >= SHA512bsize) {
 		_sha512block(s, p);
+		ran = 1;
 		uvvadd(s->nb128, SHA512bsize);
 		p += SHA512bsize;
 		len -= SHA512bsize;
@@ -240,6 +261,8 @@ _sha512(uchar *p, ulong len, SHA512state *s)
 		memmove(s->buf+s->blen, p, len);
 		s->blen += len;
 	}
+	if(ran)
+		secureStackClear(Sha512stack);
 }
 
 void

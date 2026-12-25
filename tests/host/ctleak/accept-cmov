@@ -1,0 +1,8 @@
+# Conditional moves from memory that tests/host/ct_leak_test.sh's cmov
+# check may find in the second adapter: a regular expression a line,
+# searched in the function's name.
+
+# SLH-DSA's signing takes the caller's randomness or, given none, the
+# key's public seed (FIPS 205's deterministic variant): which, is the
+# caller's choice and not a secret; gcc -O2 selects the pointer so
+^sign_core$

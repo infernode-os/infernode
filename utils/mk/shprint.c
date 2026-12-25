@@ -54,7 +54,7 @@ vexpand(char *w, Envy *env, Bufblock *buf)
 	*q = 0;
 	s = mygetenv(p, env);
 	*q = carry;
-	if (carry == '}')
+	if (carry == '}' && w[1] == '{')	/* its own brace, not one after $name */
 		q++;
 	if (s) {
 		bufcpy(buf, s, strlen(s));

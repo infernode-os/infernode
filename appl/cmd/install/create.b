@@ -15,6 +15,7 @@ include "daytime.m";
 include "keyring.m";
 	keyring : Keyring;
 include "sh.m";
+	sh : Sh;
 include "wrap.m";
 	wrap : Wrap;
 include "arch.m";
@@ -57,7 +58,7 @@ n2o(n: string): string
 	for(onl := onlist; onl != nil; onl = tl onl)
 		if((hd onl).t1 == n)
 			return (hd onl).t0;
-	return n;
+	return pathcat(oldroot, n);
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -148,6 +149,8 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	buf = array [buflen] of byte;
 	name = hd args;
+	if(!update && !xflag && badname(name))
+		fatal(sys->sprint("%q cannot be the name of a package", name));
 	if(update){
 		if(not)
 			notprefix = tl args;
@@ -164,14 +167,17 @@ init(nil: ref Draw->Context, args: list of string)
 		wrapend(digest);
 	if (!xflag)
 		fprint(stderr, "file system made\n");
-	arch->putend(bout);
-	exits();
+	if (!xflag)
+		arch->putend(bout);
+	if(bout.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error writing archive: %r"));
+	exits(nil);
 }
 
 protofile(new : string, old : string, d : ref Sys->Dir)
 {
 	if(xflag && bout != nil){
-		bout.puts(sys->sprint("%s\t%d\t%bd\n", new, d.mtime, d.length));
+		bout.puts(sys->sprint("%q\t%d\t%bd\n", new, d.mtime, d.length));
 		return;
 	}
 	d.uid = uid;
@@ -198,18 +204,12 @@ protoerr(lev : int, line : int, err : string)
 	}
 }
 
-quit()
-{
-	if(bout != nil)
-		bout.flush();
-	exits();
-}
 
 reqarg(what: string): string
 {
 	if((o := arg->arg()) == nil){
 		sys->fprint(stderr, "missing %s\n", what);
-		exits();
+		exits("usage");
 	}
 	return o;
 }
@@ -224,13 +224,13 @@ puthdr(f : string, d: ref Dir)
 error(s: string)
 {
 	fprint(stderr, "%s: %s\n", protof, s);
-	quit();
+	exits("error");
 }
 
 fatal(s: string)
 {
 	fprint(stderr, "fatal: %s\n", s);
-	exits();
+	exits("error");
 }
  
 warn(s: string)
@@ -240,9 +240,9 @@ warn(s: string)
 	
 usage()
 {
-	fprint(stderr, "usage: install/create [-ovx] [-N uid] [-G gid] [-r root] [-d desc] [-s src-fs] [-p proto] name\n");
-	fprint(stderr, "or install/create -u [-ovx] [-N uid] [-G gid] [-r root] [-d desc] [-s src-fs] [-p proto] old-package [prefix ...]\n");
-	exits();
+	fprint(stderr, "usage: install/create [-oPvx] [-N uid] [-G gid] [-r root] [-d desc] [-s src-fs] [-p proto] name\n");
+	fprint(stderr, "or install/create -u [-noPvx] [-N uid] [-G gid] [-r root] [-d desc] [-s src-fs] [-p proto] old-package [prefix ...]\n");
+	exits("usage");
 }
 
 wrapinit(name : string, t : int) : array of byte
@@ -273,7 +273,7 @@ wrapinit(name : string, t : int) : array of byte
 	}
 	(md5file, md5fd) := opentemp("wrap.md5", t);
 	if (md5fd == nil)
-		fatal(sys->sprint("cannot create %s", md5file));
+		fatal(sys->sprint("cannot create %s: %r", md5file));
 	keyring = load Keyring Keyring->PATH;
 	md5s = keyring->md5(nil, 0, nil, nil);
 	md5b := bufio->fopen(md5fd, Bufio->OWRITE);
@@ -292,13 +292,15 @@ wrapinit(name : string, t : int) : array of byte
 	(md5sort, md5sfd) := opentemp("wrap.md5s", t);
 	if (md5sfd == nil)
 		fatal(sys->sprint("cannot create %s", md5sort));
-	endc := chan of int;
 	md5fd = nil;	# close md5file
-	spawn fsort(md5sfd, md5file, endc);
+	sh = load Sh Sh->PATH;
+	if (sh == nil)
+		fatal(sys->sprint("cannot load %s: %r", Sh->PATH));
+	endc := chan of string;
+	spawn fsort(md5sfd, md5file :: nil, endc);
 	md5sfd = nil;
-	res := <- endc;
-	if (res < 0)
-		fatal("sort failed");
+	if ((e := <-endc) != nil)
+		fatal(sys->sprint("sort failed: %s", e));
 	if (update) {
 		(rmfile, rmfd) = opentemp("wrap.rm", t);
 		if (rmfd == nil)
@@ -307,15 +309,12 @@ wrapinit(name : string, t : int) : array of byte
 		for(i := w.nu-1; i >= 0; i--){	# NEW does loop
 			w.u[i].bmd5.seek(big 0, Bufio->SEEKSTART);
 			while ((p := w.u[i].bmd5.gets('\n')) != nil) {
-				if(prefix != nil && !wrap->match(p, prefix))
+				q := hd str->unquoted(p);
+				if(prefix != nil && !wrap->match(q, prefix))
 					continue;
-				if(notprefix != nil && !wrap->notmatch(p, notprefix))
+				if(notprefix != nil && !wrap->notmatch(q, notprefix))
 					continue;
-				(q, nil) := str->splitl(p, " ");
-				q = pathcat(root, q);
-				(ok, nil) := sys->stat(q);
-				if(ok < 0)
-					(ok, nil) = sys->stat(n2o(q));
+				(ok, nil) := sys->stat(n2o(q));
 				if (len q >= 7 && q[len q - 7:] == "emu.new")	# quick hack for now
 					continue;
 				if (ok < 0){
@@ -329,10 +328,20 @@ wrapinit(name : string, t : int) : array of byte
 				}
 			}
 		}
+		(rmnames, rmnfd) := opentemp("wrap.rmn", t);
+		if (rmnfd == nil)
+			fatal(sys->sprint("cannot create %s: %r", rmnames));
 		for(r := rmed; r != nil; r = tl r)
-			sys->fprint(rmfd, "%s\n", hd r);
+			sys->fprint(rmnfd, "%s\n", hd r);
+		rmnfd = nil;
+		# what is in a directory goes before it
+		spawn fsort(rmfd, "-r" :: rmnames :: nil, endc);
+		if ((e = <-endc) != nil)
+			fatal(sys->sprint("sort failed: %s", e));
 		if(remfile != nil){
 			rfd := sys->open(remfile, Sys->OREAD);
+			if(rfd == nil)
+				fatal(sys->sprint("cannot open %s: %r", remfile));
 			rbuf := array[128] of byte;
 			for(;;){
 				n := sys->read(rfd, rbuf, 128);
@@ -349,15 +358,32 @@ wrapinit(name : string, t : int) : array of byte
 		wrap->putwrap(bout, name, t, desc, w.tfull, prefix == nil && notprefix == nil, uid, gid);
 	else
 		wrap->putwrap(bout, name, t, desc, 0, 1, uid, gid);
-	wrap->putwrapfile(bout, name, t, "proto", protof, uid, gid);
-	wrap->putwrapfile(bout, name, t, "md5sum", md5sort, uid, gid);
+	putwrapfile(name, t, "proto", protof);
+	putwrapfile(name, t, "md5sum", md5sort);
 	if (update)
-		wrap->putwrapfile(bout, name, t, "remove", rmfile, uid, gid);
+		putwrapfile(name, t, "remove", rmfile);
 	if(notesf != nil)
-		wrap->putwrapfile(bout, name, t, "notes", notesf, uid, gid);
+		putwrapfile(name, t, "notes", notesf);
 	md5s = keyring->md5(nil, 0, nil, nil);
 	pass = 1;
 	return digest;
+}
+
+putwrapfile(name : string, t : int, elem : string, file : string)
+{
+	if((e := wrap->putwrapfile(bout, name, t, elem, file, uid, gid)) != nil)
+		fatal(e);
+}
+
+# the name is an element of a path, beneath /wrap
+badname(name : string) : int
+{
+	if(name == nil || name == "." || name == "..")
+		return 1;
+	for(i := 0; i < len name; i++)
+		if(name[i] == '/' || name[i] < ' ')
+			return 1;
+	return 0;
 }
 
 wrapend(digest : array of byte)
@@ -377,6 +403,12 @@ mkarch(new : string, old : string, d : ref Dir)
 		return;
 	if(notprefix != nil && !wrap->notmatch(new, notprefix))
 		return;
+	for(i := 0; i < len new; i++)
+		if(new[i] == '\n'){
+			if(pass == 0)
+				warn(sys->sprint("%q: a name with a newline in it cannot be archived", new));
+			return;
+		}
 	digest := array[keyring->MD5dlen] of { * => byte 0 };
 	wrap->md5file(old, digest);
 	(ok, nil) := wrap->getfileinfo(w, new, digest, nil, nil);
@@ -385,50 +417,57 @@ mkarch(new : string, old : string, d : ref Dir)
 	n := array of byte new;
 	keyring->md5(n, len n, nil, md5s);
 	if (pass == 0) {
-		bout.puts(sys->sprint("%s %s\n", new, wrap->md5conv(digest)));
+		bout.puts(sys->sprint("%q %s\n", new, wrap->md5conv(digest)));
 		return;
 	}
 	if(verb)
 		fprint(stderr, "%s\n", new);
 	puthdr(new, d);
 	if(!(d.mode & Sys->DMDIR)) {
-		err := arch->putfile(bout, old, int d.length);
+		err := arch->putfile(bout, old, d.length);
 		if (err != nil)
 			warn(err);
 	}
 }
 
-fsort(fd : ref Sys->FD, file : string, c : chan of int)
+fsort(fd : ref Sys->FD, args : list of string, c : chan of string)
 {
 	sys->pctl(Sys->FORKFD, nil);
 	sys->dup(fd.fd, 1);
-	cmd := "/dis/sort.dis";
-	m := load Command cmd;
-	if(m == nil) {
-		c <-= -1;
-		return;
-	}
-	m->init(nil, cmd :: file :: nil);
-	c <-= 0;
+	c <-= sh->run(nil, "/dis/sort.dis" :: args);
 }
 
 tmpfiles: list of string;
 
 opentemp(prefix: string, t: int): (string, ref Sys->FD)
 {
-	name := sys->sprint("/tmp/%s.%ud.%d", prefix, t, sys->pctl(0, nil));
-	fd := sys->create(name, Sys->ORDWR, 8r666);
-	# fd := sys->create(name, Sys->ORDWR | Sys->ORCLOSE, 8r666); not on Nt
-	tmpfiles = name :: tmpfiles;
-	return (name, fd);
+	name: string;
+	for(i := 0; i < 100; i++){
+		name = sys->sprint("/tmp/%s.%ud.%d.%d", prefix, t, sys->pctl(0, nil), i);
+		# not ORCLOSE, for Nt
+		fd := sys->create(name, Sys->ORDWR|Sys->OEXCL, 8r600);
+		if(fd != nil){
+			tmpfiles = name :: tmpfiles;
+			return (name, fd);
+		}
+	}
+	return (name, nil);
 }
 
-exits()
+exits(status: string)
 {
-	wrap->end();
+	if(wrap != nil)
+		wrap->end();
 	for( ; tmpfiles != nil; tmpfiles = tl tmpfiles)
 		sys->remove(hd tmpfiles);
-	exit;
+	# this module, proto and protocaller hold one another, and until the
+	# collector comes, what they have open: the reader of a pipe would wait
+	bout = nil;
+	w = nil;
+	proto = nil;
+	protocaller = nil;
+	if(status != nil)
+		raise "fail:"+status;
 }
 
 pathcat(s : string, t : string) : string

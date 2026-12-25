@@ -16,7 +16,10 @@
 #    each before any subagent is started;
 #  - a tool whose effect needs the user's approval (sms, dial, task) is
 #    not given to a subagent though the delegation budget holds it: a
-#    subagent's calls are not seen by the coordinator that asks;
+#    subagent's calls are not seen by the coordinator that asks; nor is
+#    any other tool that exports effect, which is what the coordinator
+#    asks by: the browser (charon), and one found in the name space
+#    (they were given, the list being those three names, and called);
 #  - a path the agent holds is granted;
 #  - a subagent past its timeout is stopped: no request to its model
 #    after, its session closed (it went on, up to fifty steps);
@@ -92,6 +95,16 @@ if f r.sms | grep -q '^error: tool sms may not be given to a subagent' &&
 	pass "sms, dial and task are not given to a subagent, though the budget holds them"
 else
 	fail "sms: $(f r.sms | head -2); dial: $(f r.dial | head -2); task: $(f r.task | head -2)"
+fi
+
+if f r.budget | grep -q '^charon$' && f r.budget | grep -q '^fxprobe$' &&
+   f r.charon | grep -q '^error: tool charon may not be given to a subagent' &&
+   f r.fxprobe | grep -q '^error: tool fxprobe may not be given to a subagent' &&
+   ! f r.charon | grep -q CALLED && ! f r.fxprobe | grep -q CALLED &&
+   [ "$(n log.1 ' new ')" = "$(n log.2 ' new ')" ]; then
+	pass "nor is any tool that exports effect: the browser, and one found in the name space"
+else
+	fail "budget: $(f r.budget | tr '\n' ' '); charon: $(f r.charon | head -3 | tr '\n' '|'); fxprobe: $(f r.fxprobe | head -3 | tr '\n' '|')"
 fi
 
 if f r.granted | grep -q 'secret'; then

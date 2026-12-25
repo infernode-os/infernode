@@ -347,9 +347,10 @@ window(int nbits)
 
 // acc = x^e, x and the result in Montgomery form, the exponent taken
 // as nbits bits whatever its value.  one is 1 in Montgomery form; tab
-// has room for 2^w numbers, tmp for one.
-static void
-montexp(Mont *M, limb *acc, limb *x, limb *one, mpint *e, int nbits, int w, limb *tab, limb *tmp)
+// has room for 2^w numbers, tmp for one.  stop, unless it is nil, is
+// asked before each window whether to give up: then -1, else 0.
+static int
+montexp(Mont *M, limb *acc, limb *x, limb *one, mpint *e, int nbits, int w, limb *tab, limb *tmp, int (*stop)(void))
 {
 	int i, n, nent, pos;
 
@@ -367,26 +368,29 @@ montexp(Mont *M, limb *acc, limb *x, limb *one, mpint *e, int nbits, int w, limb
 	pos = ((nbits + w-1)/w - 1)*w;
 	lookup(acc, tab, nent, n, ebits(e, pos, w));
 	while((pos -= w) >= 0){
+		if(stop != nil && (*stop)())
+			return -1;
 		for(i = 0; i < w; i++)
 			montmul(M, acc, acc, acc);
 		lookup(tmp, tab, nent, n, ebits(e, pos, w));
 		montmul(M, acc, acc, tmp);
 	}
+	return 0;
 }
 
 // res = b**e mod m: m odd and positive, e > 0
-static void
-mpexpmont(mpint *b, mpint *e, mpint *m, mpint *res)
+static int
+expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
 	Mont M;
 	mpint *tb;
 	limb *mem, *tab, *acc, *x, *rr, *one;
-	int n, w, nent, nbits, i;
+	int n, w, nent, nbits, i, r;
 	ulong nmem;
 
 	if(m->top == 1 && m->p[0] == 1){
 		mpassign(mpzero, res);
-		return;
+		return 0;
 	}
 	n = (mpsignif(m) + Lbits-1)/Lbits;
 	// the table's size is an int's worth, asked first
@@ -432,17 +436,19 @@ mpexpmont(mpint *b, mpint *e, mpint *m, mpint *res)
 	montmul(&M, x, x, rr);			// bR mod m, whatever b below R
 	mpfree(tb);
 
-	montexp(&M, acc, x, one, e, nbits, w, tab, x);
-
-	// out of Montgomery form
-	for(i = 0; i < n; i++)
-		x[i] = 0;
-	x[0] = 1;
-	montmul(&M, acc, acc, x);
-	fromlimbs(acc, n, res);
+	r = montexp(&M, acc, x, one, e, nbits, w, tab, x, stop);
+	if(r == 0){
+		// out of Montgomery form
+		for(i = 0; i < n; i++)
+			x[i] = 0;
+		x[0] = 1;
+		montmul(&M, acc, acc, x);
+		fromlimbs(acc, n, res);
+	}
 
 	wipe(mem, nmem);
 	free(mem);
+	return r;
 }
 
 // How many limbs a number of top digits takes
@@ -471,8 +477,37 @@ limbsof(int top)
 // prime's length.  Garner's h = (v2 - v1)*c2 mod q is a product and a
 // masked subtraction mod q, and v1 + p*h a plain product, every digit
 // of both multiplied whatever it is.
+/*
+ * The workers are called through volatile pointers, so that each has
+ * frames of its own, and what they leave there is cleared
+ * (mpstackclear, mpaux.c).
+ */
+static int
+mpexpmont(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
+{
+	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, int (*)(void)) = expwork;
+	int r;
+
+	r = f(b, e, m, res, stop);
+	mpstackclear();
+	return r;
+}
+
+static int	crtwork(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*);
+
 int
 mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
+{
+	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*) = crtwork;
+	int r;
+
+	r = f(x, p, q, kp, kq, c2, res);
+	mpstackclear();
+	return r;
+}
+
+static int
+crtwork(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
 {
 	Mont P, Q;
 	limb *mem, *rr, *one, *xh, *xl, *v1, *v2, *h, *acc, *tmp, *tab, *prod, c;
@@ -536,7 +571,7 @@ mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *r
 	montmul(&P, tmp, rr, rr);		// R^3
 	montmul(&P, tmp, xh, tmp);		// xh*R^2
 	montadd(&P, tmp, tmp, acc);		// x*R mod p
-	montexp(&P, acc, tmp, one, kp, nbits, w, tab, h);
+	montexp(&P, acc, tmp, one, kp, nbits, w, tab, h, nil);
 	for(i = 0; i < n; i++)
 		tmp[i] = 0;
 	tmp[0] = 1;
@@ -549,7 +584,7 @@ mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *r
 	montmul(&Q, tmp, rr, rr);
 	montmul(&Q, tmp, xh, tmp);
 	montadd(&Q, tmp, tmp, acc);
-	montexp(&Q, v2, tmp, one, kq, nbits, w, tab, h);
+	montexp(&Q, v2, tmp, one, kq, nbits, w, tab, h, nil);
 
 	// h = (v2 - v1)*c2 mod q
 	montmul(&Q, tmp, v1, rr);		// v1*R mod q: v1 is below R
@@ -589,8 +624,19 @@ mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *r
 // not be below it).  c may be nil, for a*b mod m.  Otherwise (an even
 // modulus, as ElGamal's p-1) it is libmp's general product, sum and
 // division, whose time follows the numbers.
+static void	muladdwork(mpint*, mpint*, mpint*, mpint*, mpint*);
+
 void
 mpmuladdmod(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
+{
+	void (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*) = muladdwork;
+
+	f(a, b, c, m, res);
+	mpstackclear();
+}
+
+static void
+muladdwork(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
 {
 	Mont M;
 	mpint *t;
@@ -777,15 +823,25 @@ Nomem:
 	sysfatal("mpexp: no memory");
 }
 
-void
-mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
+// mpexp for a caller that may have to give up: one power at 16384 bits
+// is seconds of work, and a Prog killed while it looked for a prime of
+// that size went on until its candidate was done.  When stop says so
+// it returns -1, with res unchanged, else 0.  Only the Montgomery path
+// asks; the general one goes on to its end.
+int
+mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
 	// a negative base took the general path, whose time is the
 	// exponent's: it is reduced and keeps the exponent's protection
 	if(m != nil && m->sign > 0 && m->top > 0 && (m->p[0] & 1) != 0
-	&& e->sign > 0 && e->top > 0 && sizeof(mpdigit) <= sizeof(limb)){
-		mpexpmont(b, e, m, res);
-		return;
-	}
+	&& e->sign > 0 && e->top > 0 && sizeof(mpdigit) <= sizeof(limb))
+		return mpexpmont(b, e, m, res, stop);
 	mpexpslow(b, e, m, res);
+	return 0;
+}
+
+void
+mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
+{
+	mpexpstop(b, e, m, res, nil);
 }

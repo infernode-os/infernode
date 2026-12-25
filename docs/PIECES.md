@@ -109,6 +109,11 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Sound played; raw samples given a header | auplay(1) (`raw2iaf`), audio(6), audio(3) |
 | Speech out and in | speech(4) |
 | A radio's samples; as sound | sdrfs(4); sdr(1) (`sdr/fm`, `sdr/am`) |
+| A function fitted to examples, and applied | nn(1) (`nn/fit`, `nn/apply`); the network a file, nn(6) |
+| How good a fitted network is on examples held back; which examples are unlike the rest | nn(1) (`nn/loss`) |
+| What is out of the ordinary in a log, any log (sessions, processes, readings): a network that says what comes next, a count of pairs to set beside it, the lines over a bar | nn-watch(1) (`nn/events`, `nn/window`, `nn/pairs`, `nn/group`, `nn/odd`) |
+| Networks trained apart made one (federated averaging) | nn(1) (`nn/avg`) |
+| The same in a Matrix composition, following their files (headless services, settings as words on the service line) | `nn-fit`, `nn-loss`, and `take` to bring outside files into Matrix's data: `lib/matrix/man`, composition `nn-judge` |
 
 
 ## Place, time, the network
@@ -137,6 +142,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Something done later, or again | A loop with sleep(1) in a process of its own ("Scheduling future work") |
 | State that survives an update | Anywhere under `/usr`; history by snapd(8) |
 | Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
+| A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`) |
 | A disk file system | gefs(4), kfs(4) |
 | A key used without being held | factotum(4), factotum(2) |
 | Secrets at rest | secstore(1), secstored(8), keyfs(4) |
@@ -165,6 +171,7 @@ pwm(3), eia(3) (serial), sd(3), camera(3), touch(3), ether(3).
 | Video frames to RGB | i420(2) |
 | Overlays | layers(2) |
 | A network's arithmetic, in C | tensor(2) |
+| A small network made and trained | nn(2) |
 | GPS and traffic sentences | nmea(2), gdl90(2), garminav(2) |
 | Markdown to HTML | mdhtml(2) |
 | Compression | filter-deflate(2) |

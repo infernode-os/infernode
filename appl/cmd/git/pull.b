@@ -49,9 +49,9 @@ init(nil: ref Draw->Context, args: list of string)
 	if(len argv >= 1)
 		dir = hd argv;
 
-	gitdir := git->findgitdir(dir);
-	if(gitdir == nil)
-		fail("not a git repository");
+	(gitdir, reporoot, nil, rerr) := git->repopath(dir);
+	if(rerr != nil)
+		fail(rerr);
 
 	remoteurl := git->getremoteurl(gitdir, "origin");
 	if(remoteurl == nil)
@@ -70,16 +70,7 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("discover: " + derr);
 
 	# Determine what we need
-	want: list of Hash;
-	seen: list of string;
-	for(rl := refs; rl != nil; rl = tl rl) {
-		r := hd rl;
-		hexstr := r.hash.hex();
-		if(!git->inlist(hexstr, seen) && !repo.hasobj(r.hash)) {
-			want = r.hash :: want;
-			seen = hexstr :: seen;
-		}
-	}
+	want := git->missing(repo, refs);
 
 	if(want != nil) {
 		# Collect hashes we have for negotiation
@@ -141,7 +132,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# Find remote hash for this branch
 	remotehash := git->nullhash();
-	for(rl = refs; rl != nil; rl = tl rl) {
+	for(rl := refs; rl != nil; rl = tl rl) {
 		r := hd rl;
 		if(r.name == "refs/heads/" + branch) {
 			remotehash = r.hash;
@@ -165,20 +156,10 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->fprint(stderr, "fast-forwarding %s: %s -> %s\n",
 			branch, localhash.hex()[:7], remotehash.hex()[:7]);
 
-	# Update local branch ref
+	# the files first: this wrote over what was not committed
+	check(git->switchtree(repo, remotehash, reporoot, 0));
+	check(git->clearindex(gitdir));
 	check(git->writeref(gitdir, headref, remotehash));
-
-	# Checkout new tree
-	(nil, cdata, cerr) := repo.readobj(remotehash);
-	if(cerr != nil)
-		fail("read commit: " + cerr);
-	(commit, cperr) := git->parsecommit(cdata);
-	if(cperr != nil)
-		fail("parse commit: " + cperr);
-
-	coerr := repo.checkout(commit.tree, dir);
-	if(coerr != nil)
-		fail("checkout: " + coerr);
 
 	sys->print("Updated %s: %s..%s\n", branch, localhash.hex()[:7], remotehash.hex()[:7]);
 }

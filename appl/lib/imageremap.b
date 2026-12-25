@@ -706,6 +706,8 @@ remap(i: ref RImagefile->Rawimage, d: ref Display, errdiff: int): (ref Image, st
 	}
 
 	im := d.newimage(i.r, Draw->CMAP8, 0, Draw->Black);
+	if(im == nil)
+		return (nil, "can't allocate CMAP8 image");
 	dx := i.r.max.x-i.r.min.x;
 	dy := i.r.max.y-i.r.min.y;
 	cmap := i.cmap;

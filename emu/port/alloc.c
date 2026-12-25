@@ -19,6 +19,14 @@ enum
 
 #define RESERVED	512*1024
 
+/*
+ * What a restricted Prog (prog(3)) may not take of a pool: an eighth
+ * of it, and at least RESERVED.  It was RESERVED alone, half a
+ * megabyte of a gigabyte heap, which a browser, a window manager and a
+ * shell could not live on while a page's script held the rest.
+ */
+#define	RESSIZE(max)	((max)/8 > RESERVED? (max) - (max)/8: (max) - RESERVED)
+
 struct Pool
 {
 	char*	name;
@@ -53,9 +61,9 @@ struct
 	3,
 	{
 		/* quanta must be 127 for 64-bit (5 pointers + allocpc/reallocpc = 64 bytes min) */
-		{ "main",  0, 	512*1024*1024, 127,  512*1024, 0, 511*1024*1024 },
-		{ "heap",  1, 	512*1024*1024, 127,  512*1024, 0, 511*1024*1024 },
-		{ "image", 2,   256*1024*1024+256, 127, 4*1024*1024, 1, 255*1024*1024 },
+		{ "main",  0, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "heap",  1, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "image", 2,   256*1024*1024+256, 127, 4*1024*1024, 1, RESSIZE(256*1024*1024+256) },
 	}
 };
 
@@ -172,7 +180,7 @@ poolsetsize(char *s, ulong size)
 				panic("pool %s: -p%s=%lud is less than its reserve of %d bytes; give it more",
 					s, s, size, RESERVED);
 			table.pool[i].maxsize = size;
-			table.pool[i].ressize = size-RESERVED;
+			table.pool[i].ressize = RESSIZE(size);
 			return 1;
 		}
 	}
@@ -335,6 +343,51 @@ pooladd(Pool *p, Bhdr *q)
 		tp->right = q;
 }
 
+/*
+ * Chunks with nothing in them, given back to the host; the pool is locked.
+ * A pool grows a chunk at a time and chunks are not joined, so one filled
+ * with small blocks and emptied had no block larger than a chunk, and
+ * could not grow to make one: once small images had filled the image
+ * pool, none over 4 MB could be made again.  Only a pool whose blocks
+ * move is searched: the collector walks the heap's chunks by their links.
+ */
+static int
+poolgiveback(Pool *p)
+{
+	Bhdr *c, *b, *next, **l;
+	ulong n;
+	int given;
+
+	if(p->move == nil)
+		return 0;
+	given = 0;
+	l = &p->chain;
+	for(c = p->chain; c != nil; c = next){
+		next = c->clink;
+		b = B2NB(c);
+		if(b->magic != MAGIC_F || B2NB(b)->magic != MAGIC_E){
+			l = &c->clink;
+			continue;
+		}
+		n = c->csize + p->quanta+1;	/* as it was asked for: csize has one of the two ends */
+		pooldel(p, b);
+		*l = next;
+#ifdef _WIN32
+		if(!sbrkfree(c)){
+#else
+		if(munmap(c, n) < 0){
+#endif
+			*l = c;
+			pooladd(p, b);
+			l = &c->clink;
+			continue;
+		}
+		p->arenasize -= n;
+		given = 1;
+	}
+	return given;
+}
+
 static void*
 dopoolalloc(Pool *p, ulong asize, ulong pc)
 {
@@ -415,7 +468,7 @@ dopoolalloc(Pool *p, ulong asize, ulong pc)
 		ns = p->maxsize-p->arenasize-ldr-ldr;
 		ns &= ~p->quanta;
 		if (ns < size) {
-			if(poolcompact(p)) {
+			if(poolgiveback(p) || poolcompact(p)) {
 				unlock(&p->l);
 				return dopoolalloc(p, osize, pc);
 			}
@@ -578,6 +631,26 @@ poolnomem(Pool *p, ulong size, ulong pc, char *why)
 		n == 10? ", now reporting every 1000th": "");
 }
 
+/*
+ * The Prog an allocation is for, whose restriction (prog(3)) counts; nil
+ * if it is for none.  A Prog in a system call has let the VM go and is
+ * its Proc's iprog.  currun() is then whichever Prog runs meanwhile: an
+ * image is allocated so (the draw device works with the VM let go), and
+ * beside a busy Prog a restricted one took the whole image pool, or an
+ * unrestricted one was refused for it.
+ */
+static Prog*
+asker(void)
+{
+	if(up == nil)
+		return nil;
+	if(up->type != Interp)
+		return up->prog;
+	if(up->iprog != nil)
+		return up->iprog;
+	return currun();
+}
+
 static void*
 pallocpc(Pool *p, ulong asize, ulong pc)
 {
@@ -585,18 +658,25 @@ pallocpc(Pool *p, ulong asize, ulong pc)
 	void *v;
 	char *why;
 
-	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted){
+	int restr;
+
+	restr = (prog = asker()) != nil && prog->flags&Prestricted;
+	/* the request counts: a Prog under the mark by a byte took as much
+	 * as it asked for, the reserve with it (page-fuzz 962448) */
+	if(restr && (asize > p->ressize || p->cursize > p->ressize - asize)){
 		poolnomem(p, asize, pc, "restricted Prog, pool past its reserve");
 		return nil;
 	}
 	v = dopoolalloc(p, asize, pc);
 	if(v == nil){
+		/* a restricted Prog's refusal says so, whatever the reason:
+		 * it is the Prog's, not the system's */
 		if(asize >= 1024*1024*1024)
-			why = "over the 1GB limit on one block";
+			why = restr? "over the 1GB limit on one block, restricted Prog": "over the 1GB limit on one block";
 		else if(p->arenasize + asize > p->maxsize)
-			why = "beyond the pool's maxsize";
+			why = restr? "beyond the pool's maxsize, restricted Prog": "beyond the pool's maxsize";
 		else
-			why = "host refused memory";
+			why = restr? "host refused memory, restricted Prog": "host refused memory";
 		poolnomem(p, asize, pc, why);
 	}
 	return v;

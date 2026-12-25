@@ -27,13 +27,17 @@ init(nil: ref Draw->Context, args: list of string)
 	attrdb = load Attrdb Attrdb->PATH;
 	if(attrdb == nil)
 		error(sys->sprint("can't load %s: %r", Attrdb->PATH));
-	attrdb->init();
+	if((err := attrdb->init()) != nil)
+		error(sys->sprint("can't init Attrdb: %s", err));
 	attrhash = load Attrhash Attrhash->PATH;
 	if(attrhash == nil)
 		error(sys->sprint("can't load %s: %r", Attrhash->PATH));
 
 	if(len args != 3)
-		error("usage: mkhash file attr");
+		{
+		sys->fprint(sys->fildes(2), "usage: mkhash file attr\n");
+		raise "fail:usage";
+	}
 	args = tl args;
 	dbname := hd args;
 	args = tl args;
@@ -47,7 +51,9 @@ init(nil: ref Draw->Context, args: list of string)
 		(e, nil, next) := dbf.readentry(offset, nil, nil, 0);
 		if(e == nil)
 			break;
-		m := len e.find(attr);
+		m := 0;
+		for(l := e.find(attr); l != nil; l = tl l)
+			m += len (hd l).t1;
 		if(0 && m != 0)
 			sys->fprint(sys->fildes(2), "%ud [%d]\n", offset, m);
 		n += m;

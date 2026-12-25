@@ -49,12 +49,14 @@ makeurl(surl: string): ref ParsedUrl
 
 	(sch, url) := split(surl, ":");
 	if(url == "") {
-		url = sch;
+		url = surl;	# a colon at its end and all
 		sch = "";
 	}
 	else {
 		(nil, x) := S->splitl(sch, "^-a-zA-Z0-9.+");
-		if(x != nil) {
+		# one that begins with a colon has no scheme: the colon is the
+		# path's, and without it :javascript:x was javascript:x
+		if(x != nil || sch == "") {
 			url = surl;
 			sch = "";
 		}
@@ -197,21 +199,27 @@ ParsedUrl.tostring(u: self ref ParsedUrl) : string
 	ans := "";
 	if(u.scheme > 0 && u.scheme < len schemes)
 		ans = schemes[u.scheme] + ":";
-	if(u.host != "") {
+	if(u.scheme == FILE && u.host == "localhost" && u.pstart == "")
+		;	# file:x, given that host by makeurl; //localhost and x is the host localhostx
+	else if(u.host != "" || u.user != "" || u.passwd != "" || u.port != "") {
 		ans = ans + "//";
-		if(u.user != "") {
+		if(u.user != "" || u.passwd != "") {
 			ans = ans + u.user;
 			if(u.passwd != "")
 				ans = ans + ":" + u.passwd;
 			ans = ans + "@";
 		}
-		if(hascolon(u.host))
+		if(u.scheme != FILE && hascolon(u.host))
 			ans = ans + "[" + u.host + "]";
 		else
 			ans = ans + u.host;
 		if(u.port != "")
 			ans = ans + ":" + u.port;
 	}
+	else if(u.pstart == "/" && u.path != "" && u.path[0] == '/')
+		# no host, and a path that begins //: written alone, its first
+		# part would be read as the host
+		ans = ans + "//";
 	ans = ans + u.pstart + u.path;
 	if(u.query != "")
 		ans = ans + "?" + u.query;

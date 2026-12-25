@@ -19,11 +19,6 @@ error : import utils;
 
 win: ref Wmclient->Window;
 
-r2s(r: Rect): string
-{
-	return sys->sprint("%d %d %d %d", r.min.x, r.min.y, r.max.x, r.max.y);
-}
-
 init(mods : ref Dat->Mods)
 {
 	sys = mods.sys;

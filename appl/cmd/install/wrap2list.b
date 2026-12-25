@@ -14,6 +14,8 @@ include "bufio.m";
 	Iobuf : import bufio;
 include "crc.m";
 	crcm : Crc;
+include "string.m";
+	str : String;
 include "wrap.m";
 	wrap: Wrap;
 
@@ -113,12 +115,6 @@ List.end(l: self ref List): array of Element
 	return a;
 }
 
-usage()
-{
-	sys->fprint(stderr, "Usage: wrap2list [ file ... ]\n");
-	exit;
-}
-
 init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -126,6 +122,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	crcm = load Crc Crc->PATH;
 	wrap = load Wrap Wrap->PATH;
 	wrap->init(bufio);
+	str = load String String->PATH;
 	if(argv != nil)
 		argv = tl argv;
 	init := 0;
@@ -143,7 +140,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(nd <= 0)
 			break;
 		for(i:=0; i<nd; i++){
-			if((d[0].mode & Sys->DMDIR) && (w := wrap->openwrap(d[i].name, "/", 1)) != nil){
+			if((d[i].mode & Sys->DMDIR) && (w := wrap->openwrap(d[i].name, "/", 1)) != nil){
 				# sys->fprint(stderr, "%s %s %d %d\n", w.name, w.root, w.tfull, w.nu);
 				for(j := 0; j < w.nu; j++){
 					addfiles(w.u[j].bmd5);
@@ -165,8 +162,8 @@ addfiles(b: ref Bufio->Iobuf)
 {
 	b.seek(big 0, Bufio->SEEKSTART);
 	while((s := b.gets('\n')) != nil){
-		(n, l) := sys->tokenize(s, " \n");
-		if(n > 0)
+		l := str->unquoted(s);
+		if(l != nil)
 			flist.add(hd l);
 	}
 }
@@ -175,9 +172,11 @@ subtractfiles(b: ref Bufio->Iobuf)
 {
 	b.seek(big 0, Bufio->SEEKSTART);
 	while((s := b.gets('\n')) != nil){
-		(n, l) := sys->tokenize(s, " \n");
-		if(n > 0)
-			flist.subtract(hd l);
+		# a name to a line, as it is
+		if(s[len s-1] == '\n')
+			s = s[0:len s-1];
+		if(s != nil)
+			flist.subtract(s);
 	}
 }
 

@@ -1,0 +1,9 @@
+# there was no room for it, and it said nothing
+run	"load std; mkdir m; memfs -m 4096 m; seq 3000 > f; if {fcp f m/f} {echo yes} {echo no}; unmount m"
+out	"no\n"
+# all there, and all in its place
+run	"seq 200000 > f; fcp f g; sum < g > /dev/null; cmp f g; echo $status"
+out	"\n"
+# what has no length
+run	"fcp /dev/user u; cmp /dev/user u; echo $status"
+out	"\n"

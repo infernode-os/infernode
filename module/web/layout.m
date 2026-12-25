@@ -75,6 +75,13 @@ Layout: module
 	svgintrinsic:	fn(data: array of byte): (int, int, real, real, real);	# width, height, ratio, percentage width, percentage height
 	# a replaced box's image's size in its content box, by object-fit
 	objectbox:	fn(b: ref Box): (int, int);
+	# the boxes inside b, each once, as painting finds them: what is
+	# placed in its lines (or its kids, where it has none), the floats
+	# among them, and the positioned boxes it contains; a walk of the
+	# tree by kids, lines and pos together reaches an absolutely
+	# positioned box twice and an inline-block twice, twice as many at
+	# each level nested
+	inner:	fn(b: ref Box): list of ref Box;
 	# how far past its content box, each side, an inline svg is drawn
 	svgext:	fn(b: ref Box): (int, int);
 	# src drawn at w by h, as a replaced element's image is (nearest

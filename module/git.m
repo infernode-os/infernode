@@ -41,6 +41,9 @@ Git: module
 		readref:  fn(r: self ref Repo, name: string): (Hash, string);
 		listrefs: fn(r: self ref Repo): list of (string, Hash);
 		head:     fn(r: self ref Repo): (string, string);
+		# HEAD's commit and tree, nil hashes with no commit yet
+		headtree: fn(r: self ref Repo): (Hash, Hash, string);
+		committree: fn(r: self ref Repo, h: Hash): (Hash, string);
 		checkout: fn(r: self ref Repo, treehash: Hash, destpath: string): string;
 	};
 	openrepo: fn(path: string): (ref Repo, string);
@@ -125,6 +128,8 @@ Git: module
 	fetchpack: fn(url: string, want: list of Hash,
 		       have: list of Hash, outpath: string): string;
 	discover_receive: fn(url: string): (list of Ref, list of string, string);
+	# what repo has not of a remote's branches and tags
+	missing: fn(repo: ref Repo, refs: list of Ref): list of Hash;
 	enumobjects: fn(repo: ref Repo, want, have: list of Hash): (list of ref ObjRef, string);
 	writepack: fn(objects: list of ref ObjRef): (array of byte, string);
 	sendpack: fn(url: string, updates: list of ref RefUpdate,
@@ -151,8 +156,20 @@ Git: module
 	inlist:       fn(s: string, l: list of string): int;
 	renamepak:    fn(gitdir, packpath, packname: string): string;
 	updaterefs:   fn(gitdir, remote: string, refs: list of Ref, verbose: int): string;
+	# a ref that is not there yet; a ref removed, packed or not
+	newref:       fn(repo: ref Repo, name: string, h: Hash): string;
+	removeref:    fn(gitdir, name: string): string;
+	config:       fn(gitdir, section, key: string): string;
+	# (.git, the work tree's root, path from there, error)
+	repopath:     fn(path: string): (string, string, string, string);
+	# a file's bytes and the mode a tree gives it; one removed, with
+	# the directories it leaves empty
+	readfile:     fn(path: string): (array of byte, int, string);
+	rmfile:       fn(root, path: string): string;
 	isancestor:   fn(repo: ref Repo, ancestor, descendant: Hash): int;
 	isclean:      fn(repo: ref Repo, treehash: Hash, workdir: string): (int, string);
+	# the work tree made a commit's, from HEAD's
+	switchtree:   fn(repo: ref Repo, commit: Hash, workdir: string, force: int): string;
 
 	# --- Write Path ---
 
@@ -171,4 +188,10 @@ Git: module
 	loadindex:  fn(repopath: string): (list of IndexEntry, string);
 	saveindex:  fn(repopath: string, entries: list of IndexEntry): string;
 	clearindex: fn(repopath: string): string;
+	# its trees written, the root's given
+	writetree:  fn(repopath: string, entries: list of IndexEntry): (Hash, string);
+	# the work tree's file or directory at rel into it: (entries, how many, error)
+	stage:      fn(gitdir, root, rel: string, entries: list of IndexEntry, verbose: int): (list of IndexEntry, int, string);
+	# how many paths differ between them
+	indexdiff:  fn(repo: ref Repo, entries: list of IndexEntry, tree: Hash): (int, string);
 };

@@ -18,7 +18,7 @@ nintr := 0;
 
 # atoms of common keys
 alength, aname, aprototype, aconstructor, amessage, atostring, avalueof, aundefined, anull,
-atrue, afalse, athen, avalue, adone, anext, areturn, athrow, acallee, alastindex, aget, aset,
+atrue, afalse, athen, avalue, adone, anext, areturn, athrow, acallee, acaller, aarguments, alastindex, aget, aset,
 awritable, aenumerable, aconfigurable, acause, aerrors, araw, aindex, ainput, agroups, aflags,
 asource, aglobal, akey: int;
 # well-known symbols
@@ -64,6 +64,8 @@ realminit()
 	areturn = intern("return");
 	athrow = intern("throw");
 	acallee = intern("callee");
+	acaller = intern("caller");
+	aarguments = intern("arguments");
 	alastindex = intern("lastIndex");
 	aget = intern("get");
 	aset = intern("set");
@@ -221,13 +223,6 @@ value(o: int, name: string, v: V)
 tag(o: int, s: string)
 {
 	defown(o, asymtostrtag, Aconf, strv(s));
-}
-
-thisobj(this: V, name: string): int
-{
-	if(this.t != Tobj)
-		typeerr(name + " called on non-object");
-	return this.x;
 }
 
 # ---- Object ----
@@ -1726,9 +1721,9 @@ uridecode(s: string, reserved: string): string
 		} else
 			throwerr(URIError, "URI malformed");
 		for(k := 0; k < need; k++) {
-			if(i + 3 > len s - 0 || s[i+1] != '%' || i + 3 >= len s + 1)
-				throwerr(URIError, "URI malformed");
-			if(i + 3 > len s - 1 + 1 || hexv(s[i+2]) < 0 || hexv(s[i+3]) < 0)
+			# the next %XX whole: s[i+1..i+3] (it read s[i+3] one past
+			# the end: "%E0%A4%A" raised array bounds in the engine)
+			if(i + 3 >= len s || s[i+1] != '%' || hexv(s[i+2]) < 0 || hexv(s[i+3]) < 0)
 				throwerr(URIError, "URI malformed");
 			x := hexv(s[i+2]) * 16 + hexv(s[i+3]);
 			if((x & 16rC0) != 16r80)

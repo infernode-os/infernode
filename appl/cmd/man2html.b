@@ -375,7 +375,7 @@ domanpage(g: ref Global, man: Hit)
 	g.bout = g.bufio->fopen(sys->fildes(1), Bufio->OWRITE);
 	if (g.bin == nil) {
 		fprint(stderr, "Cannot open %s: %r\n", file);
-		return;
+		raise "fail:open";
 	}
 	(err, info) := sys->fstat(g.bin.fd);
 	if (! err) {
@@ -414,8 +414,11 @@ dogoobie(g: ref Global, deferred: int)
 	# read line, translate special chars
 	line: string;
 	while ((token := getnext(g)) != "\n") {
-		if (token == nil)
-			return;
+		if (token == nil) {
+			if (line == nil)
+				return;
+			break;	# the last line has no newline
+		}
 		line += token;
 	}
 
@@ -463,8 +466,8 @@ subgoobie(g: ref Global, argl: list of string)
 	cmd := hd argl;
 	argl = tl argl;
 	if (len cmd > 2) {
+		argl = cmd[2:] :: argl;
 		cmd = cmd[0:2];
-		argl =  cmd[2:] :: argl;
 	}
 
 	case cmd {
@@ -765,6 +768,8 @@ g_sp(g: ref Global, argl: list of string)
 		count = int rcount;	# may be 0 (e.g., ".sp .5")
 		if (count == 0 && rcount > 0.0)
 			count = 1;		# force whitespace for fractional lines
+		if (rcount > 1000.0)
+			count = 1000;	# no page is longer
 	}
 	g.dobreak();
 	for (i := 0; i < count; i++)
@@ -996,11 +1001,6 @@ altfont(g: ref Global, f1, f2: string, argl: list of string, newline: int)
 	g.prevfont = f;
 }
 
-# not yet implemented
-map_font(nil: ref Global, nil: string)
-{
-}
-
 reset_font(g: ref Global)
 {
 	if (g.curfont != nil) {
@@ -1017,19 +1017,6 @@ printargs(g: ref Global, argl: list of string)
 			g.print(hd argl + " ");
 		else
 			g.print(hd argl);
-}
-
-# any parameter can be nil
-addhit(g: ref Global, chap, mtype, page: string)
-{
-	# g.print(sprint("Adding %s / %s (%s) . . .", chap, page, mtype));		# debug
-	# always keep a spare slot at the end
-	if (g.nhits >= len g.hits - 1)
-		g.hits = (array[len g.hits + 32] of Hit)[0:] = g.hits;
-	g.hits[g.nhits].glob = chap + " " + mtype + " " + page;
-	g.hits[g.nhits].chap = chap;
-	g.hits[g.nhits].mtype = mtype;
-	g.hits[g.nhits++].page = page;
 }
 
 Global.dobreak(g: self ref Global)

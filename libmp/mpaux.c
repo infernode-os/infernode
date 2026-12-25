@@ -2,6 +2,19 @@
 #include <mp.h>
 #include "dat.h"
 
+// Clear a number's digits before they are freed.  It was memset, and
+// a store to memory that is then freed is one a compiler is allowed
+// to leave out (gcc and clang as they are now keep it): volatile
+// stores, in mpfree and where a number is given more room.
+static void
+wipedigits(mpdigit *p, int n)
+{
+	volatile mpdigit *v;
+
+	for(v = p; n > 0; n--)
+		*v++ = 0;
+}
+
 static mpdigit _mptwodata[1] = { 2 };
 static mpint _mptwo =
 {
@@ -107,7 +120,7 @@ mpreservetry(mpint *b, int m)
 	if(p == nil)
 		return -1;
 	memmove(p, b->p, b->top*Dbytes);
-	memset(b->p, 0, b->size*Dbytes);
+	wipedigits(b->p, b->size);
 	free(b->p);
 	b->p = p;
 	b->size = n;
@@ -180,7 +193,7 @@ mpbits(mpint *b, int m)
 	if(p == nil)
 		sysfatal("mpbits: %r");
 	memmove(p, b->p, b->top*Dbytes);
-	memset(b->p, 0, b->size*Dbytes);
+	wipedigits(b->p, b->size);
 	free(b->p);
 	b->p = p;
 	memset(&b->p[b->top], 0, Dbytes*(n - b->top));
@@ -197,6 +210,43 @@ mpwipe(void *p, ulong n)
 		*v++ = 0;
 }
 
+/*
+ * mpstackclear: clears the stack below its caller, where a worker the
+ * caller called through a volatile pointer had its frames.  The
+ * arithmetic of mpexp.c keeps its numbers in memory it wipes, but a
+ * multiplication's carries and the digit it was multiplying by are
+ * left in its frame, made from the exponent or a key's prime.  It is
+ * libsec's secureStackClear (securezero.c, which says why it is
+ * written so), kept here so that libmp does not need libsec; the
+ * frames of mpexp.c's workers are a few hundred bytes
+ * (tests/host/ct_leak_test.sh).
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define FRAMETOP()	do{ volatile void *top; top = __builtin_frame_address(0); USED(top); }while(0)
+#else
+#define FRAMETOP()
+#endif
+
+static void
+stackclear(void)
+{
+	volatile uvlong buf[1024/8];
+	int i;
+
+	FRAMETOP();
+	for(i = 0; i < nelem(buf); i++)
+		buf[i] = 0;
+}
+
+static void (*volatile stackclear_fn)(void) = stackclear;
+
+void
+mpstackclear(void)
+{
+	FRAMETOP();
+	stackclear_fn();
+}
+
 void
 mpfree(mpint *b)
 {
@@ -204,7 +254,7 @@ mpfree(mpint *b)
 		return;
 	if(b->flags & MPstatic)
 		sysfatal("freeing mp constant");
-	memset(b->p, 0, b->size*Dbytes);	// information hiding
+	wipedigits(b->p, b->size);	// information hiding
 	free(b->p);
 	free(b);
 }

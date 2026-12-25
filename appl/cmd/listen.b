@@ -132,21 +132,15 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 		't' =>
 			trusted = 1;
 		'T' =>
-			authtimeout = int arg->earg();
+			authtimeout = number(arg->earg(), 0);
 			if(authtimeout < 1000)
 				authtimeout = 1000;
 		'L' =>
-			authlimit = int arg->earg();
-			if(authlimit < 1)
-				arg->usage();
+			authlimit = number(arg->earg(), 1);
 		'R' =>
-			authrate = int arg->earg();
-			if(authrate < 1)
-				arg->usage();
+			authrate = number(arg->earg(), 1);
 		'P' =>
-			perlimit = int arg->earg();
-			if(perlimit < 0)
-				arg->usage();
+			perlimit = number(arg->earg(), 0);
 		* =>
 			arg->usage();
 		}
@@ -220,6 +214,10 @@ listen(drawctxt: ref Draw->Context, addr: string, argv: list of string,
 		listen1(drawctxt, addr, argv, algs, initscript, sync);
 	} exception e {
 	"fail:*" =>
+		sync <-= e[5:];
+	"*" =>
+		# whoever started this waits to hear how it went
+		sys->fprint(stderr(), "listen: %s\n", e);
 		sync <-= e;
 	}
 }
@@ -362,13 +360,27 @@ rateallow(host: string): int
 
 listener(listench: chan of (int, Sys->Connection), c: Sys->Connection, addr: string)
 {
+	statfd := sys->open(c.dir + "/status", Sys->OREAD);
+	wait := 0;
 	for (;;) {
 		(ok, nc) := sys->listen(c);
 		if (ok == -1) {
-			sys->fprint(stderr(), "listen: listen error on '%s': %r\n", addr);
-			listench <-= (-1, nc);
-			exit;
+			e := sys->sprint("%r");
+			if (!stillannounced(statfd)) {
+				sys->fprint(stderr(), "listen: listen error on '%s': %s\n", addr, e);
+				listench <-= (-1, nc);
+				exit;
+			}
+			if (wait == 0) {
+				sys->fprint(stderr(), "listen: cannot take a call on '%s', trying again: %s\n", addr, e);
+				wait = 50;
+			}
+			if ((wait *= 2) > 1000)
+				wait = 1000;
+			sys->sleep(wait);
+			continue;
 		}
+		wait = 0;
 		if (verbose)
 			sys->fprint(stderr(), "listen: got connection on %s from %s",
 					addr, readfile(nc.dir + "/remote"));
@@ -409,6 +421,18 @@ authenticatedcommand(c: Sys->Connection, algs: list of string, addr: string,
 	cancel := chan[1] of int;
 	decided := chan[1] of int;
 	spawn authwatchdog(cancel, decided, sys->pctl(0, nil), c.cfd, authtimeout, host);
+	# A process group and a name space of its own, taken before
+	# auth->server makes this process the caller's: a Prog's ctl kills
+	# its process group (killgrp) and sets the mode of every Prog's
+	# files in its name space (prog(3)), and the caller, in the
+	# listener's, ended the listener and whoever started it with a
+	# write to the ctl of this process, which was the caller's own.
+	# The kernel now refuses both to a user who is not the host owner;
+	# this keeps the caller's processes apart from the listener's
+	# anyway, and what the command binds out of the listener's name
+	# space.  After the watchdog is started: it and its timer are the
+	# listener's, and stay in its group.
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	(c.dfd, err) = auth->server(algs, serverkey, c.dfd, 1);
 	alt {
 	decided <-= 1 =>
@@ -481,6 +505,42 @@ authwatchdog(cancel, decided: chan of int, pid: int, cfd: ref Sys->FD, ms: int, 
 			srcrelease(host);
 		}
 	}
+}
+
+# A call that cannot be taken is not the end of the service.  While the
+# address is still announced (statfd is its status file, opened when it
+# was, as there may be no descriptor for it now) the next is tried after
+# a rest, longer each time up to a second, and what is wrong is said
+# once.  Whoever could open connections until the system had no
+# descriptors left ended the listener for good, for everybody.
+stillannounced(statfd: ref Sys->FD): int
+{
+	if(statfd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->pread(statfd, buf, len buf, big 0);
+	if(n <= 0)
+		return 0;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t\n");
+	for(; f != nil; f = tl f)
+		case hd f {
+		"Announced" or "Listen" or "Open" =>
+			return 1;
+		}
+	return 0;
+}
+
+# an option's number: int alone took "x" for 0, which for -P is no limit
+number(s: string, least: int): int
+{
+	n := big 0;
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9' && n <= big 16r7fffffff; i++)
+		n = n * big 10 + big (s[i] - '0');
+	if(s == nil || i < len s || n < big least || n > big 16r7fffffff){
+		sys->fprint(stderr(), "%s: %#q: not a number from %d to %d\n", PROG, s, least, 16r7fffffff);
+		raise "fail:usage";
+	}
+	return int n;
 }
 
 stderr(): ref Sys->FD

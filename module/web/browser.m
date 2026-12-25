@@ -26,6 +26,9 @@ Browser: module
 
 	init:	fn(d: ref Draw->Display): string;
 	pagemod:	fn(): Page;	# the Page its sessions' pages are of, for Print
+	# what this process spawns from here on is refused memory past seven
+	# eighths of a pool (prog(3))
+	markrestricted:	fn();
 
 	Link: adt {
 		node:	int;
@@ -45,6 +48,7 @@ Browser: module
 		readonly:	int;	# a text field shown, not typed into
 		multiple:	int;	# a select that takes several choices (its kind shown select-multiple)
 		label:	string;	# its name as a person reads it: its label, aria-label, title or placeholder
+		secret:	int;	# signin filled it: its value is shown masked, whatever its kind now is
 	};
 
 	Session: adt {
@@ -58,8 +62,10 @@ Browser: module
 		scrollx:	int;	# and across
 		at:	Draw->Point;	# where the view shows the page from (viewing)
 		gen:	int;
+		want:	ref Page->Want;	# the load under way's
 		lk:	chan of int;
 		listeners:	list of chan of string;
+		over:	int;	# close has been called: it shows no page again
 		lkpid:	int;	# the process holding lk (one that died holding it is taken back from)
 		hops:	int;	# how many pages Back or Fwd goes (gohistory)
 		gate:	int;	# a form posted only with an approval (gateon)
@@ -91,6 +97,7 @@ Browser: module
 		gohistory:	fn(s: self ref Session, n: int): string;
 		reload:	fn(s: self ref Session);
 		stop:	fn(s: self ref Session);
+		letgo:	fn(s: self ref Session);	# for a caller that catches what one of these raised
 		close:	fn(s: self ref Session);	# stopped, and its page let go: done with
 		# show the page from y down: the view a window has follows
 		# (its listeners hear "scroll y", "scroll y x" if x is not 0)
@@ -153,6 +160,7 @@ Browser: module
 		# how many ms until some of it is next (-1: nothing moves)
 		advance:	fn(s: self ref Session, view: Draw->Rect): (Draw->Rect, int);
 		boxof:	fn(s: self ref Session, n: int): (int, Draw->Rect);	# node n's first border box, page coordinates
+		boxes:	fn(s: self ref Session, n: int): list of ref Layout->Box;	# node n's boxes: the engine's own Layout asked, under its lock (another instance of it has another's)
 		linkat:	fn(s: self ref Session, x, y: int): string;	# the URL of the link under a point
 		findat:	fn(s: self ref Session, what: string, after: int): (int, Draw->Rect);	# next text match below y=after
 		# the page's text from p0 to p1 (page coordinates, either order)

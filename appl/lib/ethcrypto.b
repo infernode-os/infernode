@@ -412,19 +412,6 @@ hexdecode(s: string): array of byte
 	return buf;
 }
 
-# Strip leading zero bytes from a byte array (for integer RLP encoding)
-stripzeros(b: array of byte): array of byte
-{
-	if(b == nil)
-		return array[0] of byte;
-	i := 0;
-	while(i < len b - 1 && b[i] == byte 0)
-		i++;
-	if(i == 0)
-		return b;
-	return b[i:];
-}
-
 # Minimal big-endian representation of an unsigned integer:
 # all leading zeros stripped; zero becomes the empty array.
 minimalbe(b: array of byte): array of byte

@@ -81,7 +81,6 @@ findtext := "";
 editing: ref Control;	# the text field being typed into, a Tk widget over it; nil when none
 scrx, scry: int;	# the canvas's origin on the screen, as of the last click
 selpending: ref Field;	# a select pressed on, whose menu the release posts
-layout: Layout;
 hoverurl := "";
 hoverc: chan of Point;	# where the pointer is, for the page's own use of it (hovering)
 
@@ -171,7 +170,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		url = hd argv;
 
 	browser = load Browser Browser->PATH;
-	layout = load Layout Layout->PATH;
 	charonfs = load Charonfs Charonfs->PATH;
 	if(browser == nil || charonfs == nil)
 		fatal(sys->sprint("cannot load the engine: %r"));
@@ -1419,10 +1417,7 @@ istext(kind: string): int
 # the node's border box in page coordinates, and the box
 fieldbox(n: int): (int, Rect, ref Layout->Box)
 {
-	pg := sess.pg;
-	if(pg == nil)
-		return (0, Rect((0, 0), (0, 0)), nil);
-	for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+	for(l := sess.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		x := 0;
 		y := 0;

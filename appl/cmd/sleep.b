@@ -17,10 +17,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		return;
 	argv = tl argv;
 	if(argv != nil && isvalid(hd argv)){
-		t := int hd argv;
-		if(t > 16r7fffffff / 1000)
-			t = 16r7fffffff / 1000;
-		sys->sleep(t * 1000);
+		t := big hd argv;
+		if(len hd argv > 18)
+			t = big 16r7fffffff;
+		if(t > big (16r7fffffff / 1000))
+			t = big (16r7fffffff / 1000);
+		sys->sleep(int t * 1000);
 	} else {
 		sys->fprint(sys->fildes(2), "usage: sleep time\n");
 		raise "fail:usage";

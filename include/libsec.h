@@ -465,6 +465,7 @@ ulong	fastrand(void);
 /* secure memory clearing */
 /* ===================================================== */
 void	secureZero(void *buf, ulong nbytes);
+void	secureStackClear(ulong nbytes);	/* the dead stack below the caller: what the functions it called left */
 
 /* ===================================================== */
 /* primes */
@@ -480,6 +481,7 @@ int	getdhparams(int bits, mpint *p, mpint *alpha);	/* get pre-computed RFC 3526 
 int	genstrongprime(mpint *p, int n, int accuracy);	/* generate an n bit strong prime; -1 if secstop said to stop */
 void	DSAprimes(mpint *q, mpint *p, uchar seed[SHA1dlen]);
 int	probably_prime(mpint *n, int nrep);	/* miller-rabin test */
+int	probably_primestop(mpint *n, int nrep, int (*stop)(void));	/* the same; -1 if stop() said to give up */
 int	smallprimetest(mpint *p);		/* returns -1 if not prime, 0 otherwise */
 
 /* ===================================================== */

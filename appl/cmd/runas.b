@@ -27,13 +27,19 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 	user := hd argv;
 	argv = tl argv;
 
+	# A process group and a name space of its own before the user
+	# changes: a Prog's ctl kills its process group and sets the mode
+	# of every Prog's files in its name space (prog(3)), and the new
+	# user is not to have those of the shell that ran this.
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	fd := sys->open("/dev/user", Sys->OWRITE);
 	if (fd == nil)
 		error(sys->sprint("cannot open /dev/user: %r"));
 	u := array of byte user;
 	if (sys->write(fd, u, len u) != len u)
 		error(sys->sprint("cannot set user: %r"));
-	sh->run(drawctxt, argv);
+	if ((e := sh->run(drawctxt, argv)) != nil)
+		raise "fail:" + e;
 }
 
 badmodule(p: string)

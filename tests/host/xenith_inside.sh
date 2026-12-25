@@ -77,11 +77,12 @@ xenith_inside() {
     if [ -n "$XENITH_INSIDE_SH" ]; then
         _net="$_net $XENITH_INSIDE_SH;"
     fi
+    # XENITH_INSIDE_EMU=flags: the emulator's, -pheap=48m
     # XENITH_INSIDE_PLUMB=rules: a plumber, as a session has
     if [ -n "$XENITH_INSIDE_PLUMB" ]; then
         _net="$_net bind -bc '#splumber' /chan; plumber $XENITH_INSIDE_PLUMB & sleep 1;"
     fi
-    _out=$(SDL_VIDEODRIVER=dummy with_timeout "${XENITH_INSIDE_TIMEOUT:-60}" "$EMU" -c0 -g800x600 -r"$ROOT" /dis/sh.dis -c "
+    _out=$(SDL_VIDEODRIVER=dummy with_timeout "${XENITH_INSIDE_TIMEOUT:-60}" "$EMU" -c0 $XENITH_INSIDE_EMU -g800x600 -r"$ROOT" /dis/sh.dis -c "
 load std
 $_net
 xenith -l /$_d/dump" 2>&1)

@@ -850,8 +850,15 @@ run(m: ref M, pc, pos, nil: int): int
 			# an optional iteration that matched nothing fails
 			if(m.slots[m.p.nslot + code[pc+2]] >= code[pc+3] && m.slots[m.p.nslot + code[pc+1]] == pos)
 				ok = 0;
-			else
+			else {
+				# one still due that matched nothing: so will the rest
+				# of them, and /(?:){99999999999}/ is not to do them
+				# (each remembered, to come back to) until memory ends
+				r := m.p.nslot + code[pc+2];
+				if(m.slots[m.p.nslot + code[pc+1]] == pos && code[pc+3] - m.slots[r] > 1000)
+					setslot(m, r, code[pc+3] - 1);
 				pc += 4;
+			}
 		Xinc =>
 			r := m.p.nslot + code[pc+1];
 			setslot(m, r, m.slots[r] + 1);

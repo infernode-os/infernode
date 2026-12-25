@@ -76,7 +76,7 @@ AU-9, AU-9(3), AU-10, AU-12**; SP 800-92; PCI-DSS Req 10.5; ISO 27001 A.12.4.2; 
         |  write "source event msg"                        |  read + verify
         v                                                  v
    ┌──────────────────────  /mnt/audit  (Limbo styxserver) ─────────────────┐
-   │  log     write-only  → append + extend hash chain (keyring->sha256)    │
+   │  log     write-only  → append + extend hash chain (keyring->sha384)    │
    │  chain   read-only   → records + per-record hash, oldest first         │
    │  head    read-only   → current tip hash + seq  (the anchor)            │
    │  verify  read-only   → "ok N" | "broken at seq K"  (self-check)        │
@@ -88,7 +88,7 @@ AU-9, AU-9(3), AU-10, AU-12**; SP 800-92; PCI-DSS Req 10.5; ISO 27001 A.12.4.2; 
         — or a REMOTE sink, by namespace —         ML-DSA/Ed25519 audit key)
 ```
 
-**Reused (composed), not built:** `keyring->sha256` (the chain), `keyring->sign` / `factotum`
+**Reused (composed), not built:** `keyring->sha384` (the chain), `keyring->sign` / `factotum`
 (the checkpoint signature), `styxservers`/`styx` (the 9P server), the **namespace** (access
 control + off-host placement), and — for the agent-logging extension (§8) — `vac`/`venti`
 (content-addressed blob store) and `vacfs` (audit read path).
@@ -117,7 +117,7 @@ by construction.
 ### 4.2 Record format (line-oriented text, no JSON)
 ```
 seq  time        source   event      hash             message
-1    1783700238  auditfs  start      9ce71e…(64 hex)  host=node2 replay=ok
+1    1783700238  auditfs  start      9ce71e…(96 hex)  host=node2 replay=ok
 1042 1783711504  login    unlock     7b2290…          user=alice aal=3 key=yk-37602882
 1043 1783711800  -        checkpoint 4a90ff…          head=2862aa… seq=1042 sig=6d6c…(hex cert)
 ```
@@ -143,14 +143,19 @@ seq  time        source   event      hash             message
 
 ## 5. Integrity model
 
-- **Genesis:** `H[0] = SHA256("infernode-audit-v1")`.
-- **Chain:** `H[n] = SHA256(H[n-1] ‖ record_n)` where `record_n` includes seq+time+fields.
+- **Genesis:** `H[0] = SHA384("infernode-audit-v2")`.
+- **Chain:** `H[n] = SHA384(H[n-1] ‖ record_n)` where `record_n` includes seq+time+fields.
   Editing/reordering/deleting any record changes `H[n]` and every `H[>n]`.
+- **The first form** was SHA-256 throughout (`infernode-audit-v1`, no time in the
+  signature). CNSA 2.0 has SHA-384. A log begun in it verifies as it is and goes on in
+  the second from its next record, chained from the last SHA-256 hash; a record's form is
+  its hash's length, and going back to the first is a break. No log is migrated.
 - **Checkpoints (the anchor):** the server drives its own cadence — a signed root at least
   every `CHECKEVERY` records and within `CHECKMS` of any new record — and one can be **forced
   on high-value events** via `ctl`. A checkpoint record signs
-  `"audit-checkpoint " ‖ hex(H[tip]) ‖ " " ‖ seq` with an audit key held by **factotum**
-  (ML-DSA-87 default). The record's own time is chained, so the signature needn't repeat it.
+  `"audit-checkpoint " ‖ hex(H[tip]) ‖ " " ‖ seq ‖ " " ‖ time` with an audit key held by **factotum**
+  (ML-DSA-87 default). The time is the record's own: chained, it was signed only by the
+  next checkpoint, so the last one's could be changed.
   Checkpoints are public-verifiable with the audit **public** key — no secret needed by the
   auditor (a CISO win). The chain protects the records *between* checkpoints.
   **Signed-only:** a checkpoint exists only if factotum signs it. An unsigned marker proves
@@ -253,9 +258,9 @@ spawns) dropped in **without reworking the spine**, exactly as designed:
    A caller writes text that is not its own with `value()`, and then it can add no field.
    The chain line stays tiny, identical content dedupes, and the sensitive payload is
    separable from the broadly-auditable trail (confidentiality/minimization).
-   **The SHA-256 pin is deliberate:** venti scores are SHA-1, which is collision-broken, so
-   the score is treated as a *locator* only; the record's SHA-256 — sealed under the chain —
-   is what pins the payload. A chosen-prefix SHA-1 collision buys an attacker nothing.
+   **The SHA-256 pin** dates from when venti's scores were SHA-1 and only a locator. They are
+   SHA-384 now, and the client checks each block, so the score pins a stored payload by
+   itself; a record of one that could not be stored has the SHA-256 alone.
 3. **Same namespace property.** Agents get write-only `log` bound (`spawn` auto-grants
    `/mnt/audit/log`; `auditcontrolpath` keeps `chain`/`ctl`/the root ungrantable) → they
    record their own trajectory but can't read or rewrite it. Children carry a pre-dialed
@@ -283,7 +288,7 @@ The v1→agent path was *add a content-store layer and wire emitters* — no red
 | **AU-3** Record content | Sufficient fields | seq/time/source/event/msg + hash | v1 |
 | **AU-8** Timestamps | Reliable time | server-assigned UTC; trusted-time = deploy policy | v1 (+doc) |
 | **AU-9** Protect audit info | Tamper-evident, append-only | hash chain + signed checkpoints; write-only `log` | v1 |
-| **AU-9(3)** Crypto protection | Cryptographic integrity | SHA-256 chain + ML-DSA/Ed25519 signed roots | v1 |
+| **AU-9(3)** Crypto protection | Cryptographic integrity | SHA-384 chain + ML-DSA/Ed25519 signed roots | v1 |
 | **AU-10** Non-repudiation | Attributable | signed checkpoints (factotum key) | v1 |
 | **AU-12** Record generation | Across components | namespace-placed `log`, many writers | v1→v2 |
 | **AU-11** Retention | Keep ≥ required | backing store + off-host; Plan 9 "retain permanently" ethos | policy/deploy |

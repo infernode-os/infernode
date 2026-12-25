@@ -205,6 +205,11 @@ Veltro (AI Agent)
 #   spawn tools=read,list -- list the contents of /tmp
 #   spawn tools=read,find agenttype=explore -- find error handlers
 
+# Make an agent from within a session, and talk to it:
+#   agent new tools=read,list
+#   agent ask 1 list the contents of /tmp
+#   agent close 1
+
 Veltro Tools
 ------------
 # Files and code
@@ -220,6 +225,7 @@ diff file1 file2      show differences
 # Execution and agents
 exec command          run shell command (requires shellcmds grant)
 spawn options -- task create isolated subagent
+agent new|ask|send|wait|close   make agents and talk to them
 
 # Xenith integration
 xenith list           list open windows

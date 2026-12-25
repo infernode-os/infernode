@@ -1,0 +1,3 @@
+# An archive with nothing in it could not be added to.
+run	"echo -n '!<arch>\n' > x.a; echo -n hi > a; ar r x.a a; ar p x.a"
+out	"hi"

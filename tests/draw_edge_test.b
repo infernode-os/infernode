@@ -664,6 +664,22 @@ testPublished(t: ref T)
 	works(t, display, "after making them");
 }
 
+# A blank, which has no ink, the first character asked of a font: a
+# glyph cache of no width was refused and the blank measured nothing.
+# (A display of its own for each: a font opened again is the same one.)
+testBlankFirst(t: ref T)
+{
+	name := "/fonts/combined/unicode.sans.14.font";
+	blanks := array[] of {" ", "\u00a0", "\u2000", "\u3000"};
+	for(i := 0; i < len blanks; i++) {
+		d := Display.allocate(nil);
+		if(d == nil || (f := Font.open(d, name)) == nil)
+			t.fatal(sys->sprint("open %s: %r", name));
+		first := f.width(blanks[i] + "AB");
+		t.asserteq(first, f.width("AB" + blanks[i]), sys->sprint("U+%.4X first measures as last", blanks[i][0]));
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -701,6 +717,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RemoteLock", testRemoteLock);
 	run("Swept", testSwept);
 	run("Published", testPublished);
+	run("BlankFirst", testBlankFirst);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -25,6 +25,12 @@ implement Spawnfake;
 #	spawnfake callkill file ms text
 #		Write text to file in a process that is killed ms later: a
 #		caller that goes in the middle of its call.
+#	spawnfake giveup n
+#		N times: a caller of the write tool that is killed ms after
+#		its call began, and at once a call of the read tool, by another.
+#		Prints how many callers were gone before an answer, how many
+#		of their files were written all the same, and how many of the
+#		read calls were not answered with their own answer.
 #	spawnfake hold file [text]
 #		Open file for writing, wait for a line on standard input,
 #		then write text (or the line) to it and print what the file
@@ -79,6 +85,10 @@ init(nil: ref Draw->Context, args: list of string)
 		if(len args != 4)
 			raise "fail:usage";
 		callkill(hd tl args, int hd tl tl args, hd tl tl tl args);
+	"giveup" =>
+		if(len args != 2)
+			raise "fail:usage";
+		giveup(int hd tl args);
 	"hold" =>
 		text := "";
 		if(len args > 2)
@@ -87,6 +97,75 @@ init(nil: ref Draw->Context, args: list of string)
 	* =>
 		raise "fail:usage";
 	}
+}
+
+giveup(n: int)
+{
+	gone := wrong := ran := 0;
+	files: list of string;
+	for(i := 0; i < n; i++) {
+		pid := chan of int;
+		done := chan[1] of int;
+		f := sys->sprint("/tmp/veltro/scratch/given%d", i);
+		spawn giver(sys->sprint("%s %s", f, "of a length of its own"), pid, done);
+		p := <-pid;
+		# the write has been sent, and its name space is being made
+		sys->sleep(1 + i % 6);
+		fd := sys->open(sys->sprint("/prog/%d/ctl", p), Sys->OWRITE);
+		if(fd != nil)
+			sys->fprint(fd, "kill");
+		alt {
+		<-done =>
+			;
+		* =>
+			gone++;
+			files = f :: files;
+		}
+		(ok, r) := toolcall("read", "/lib/veltro/limits");
+		if(!ok || !has(r, "hops")) {
+			wrong++;
+			sys->print("wrong %d: %d %s\n", i, ok, r);
+		}
+	}
+	sys->sleep(2000);
+	(nil, l) := toolcall("list", "/tmp/veltro/scratch");
+	for(; files != nil; files = tl files) {
+		(nil, name) := cutlast(hd files);
+		if(has(l, name + "\n") || has(l, name + " "))
+			ran++;
+	}
+	sys->print("gone %d ran %d wrong %d\n", gone, ran, wrong);
+}
+
+cutlast(p: string): (string, string)
+{
+	for(i := len p - 1; i > 0 && p[i] != '/'; i--)
+		;
+	return (p[0:i], p[i+1:]);
+}
+
+giver(args: string, pid: chan of int, done: chan of int)
+{
+	fd := sys->open("/tool/write/ctl", Sys->ORDWR);
+	pid <-= sys->pctl(0, nil);
+	b := array of byte args;
+	sys->write(fd, b, len b);
+	done <-= 1;
+}
+
+toolcall(tool, args: string): (int, string)
+{
+	fd := sys->open("/tool/" + tool + "/ctl", Sys->ORDWR);
+	if(fd == nil)
+		return (0, sys->sprint("%r"));
+	b := array of byte args;
+	if((n := sys->write(fd, b, len b)) != len b)
+		return (0, sys->sprint("%d of %d written: %r", n, len b));
+	r := "";
+	buf := array[8192] of byte;
+	for(o := big 0; (n = sys->pread(fd, buf, len buf, o)) > 0; o += big n)
+		r += string buf[0:n];
+	return (1, r);
 }
 
 killmod(word, mod: string)
@@ -425,6 +504,8 @@ tool(n: int, name, args: string): string
 #	probe	looks at /tool, /mnt and the model service with read and
 #		list, then says what each call returned
 #	big	answers with 3 MB
+#	call	calls the tool TOOL:name with ARG:word, then says what the
+#		call returned
 reply(scenario: string, step: int, prompt, hist: string): string
 {
 	case scenario {
@@ -458,6 +539,10 @@ reply(scenario: string, step: int, prompt, hist: string): string
 		if(step == 1)
 			return tool(step, "read", word(prompt, "FILE:"));
 		return "STOP:end_turn\nECHO " + prompt + "\n";
+	"call" =>
+		if(step == 1)
+			return tool(step, word(prompt, "TOOL:"), word(prompt, "ARG:"));
+		return "STOP:end_turn\nCALLED\n" + hist + "\nCALLED DONE\n";
 	"big" =>
 		b := array[3*1024*1024] of {* => byte 'x'};
 		return "STOP:end_turn\n" + string b + "\n";

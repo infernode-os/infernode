@@ -208,6 +208,19 @@ jobs:
         chmod +x tests/host/js_formpost_test.sh
         ROOT=. bash tests/host/js_formpost_test.sh
 
+    - name: Check pages keep their scripts beside another emulator
+      run: |
+        # Script engines of two emulators of one root were made in one
+        # directory of /tmp, and a page lost its scripts.
+        chmod +x tests/host/charon_twoemus_test.sh
+        ROOT=. bash tests/host/charon_twoemus_test.sh || [ $? = 77 ]
+
+    - name: Grind the JavaScript engine
+      run: |
+        # Awkward programs, looking for faults the engine itself raises
+        # (decodeURI("%E4%A") was an array bounds error).
+        ROOT=$PWD tools/js-fuzz -f -n 1500 -s 1 -m c1,c0
+
     - name: Check a long POST body is sent whole
       run: |
         chmod +x tests/host/charon_bigpost_test.sh
@@ -556,6 +569,18 @@ jobs:
         rc=0
         ROOT=. bash tests/host/wstat_nulldir_test.sh || rc=$?
         [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+        # rm -r removes the symbolic links in a host directory and not
+        # the files they lead to. 77 = skip (no emu).
+        chmod +x tests/host/rm_symlink_test.sh
+        rc=0
+        ROOT=. bash tests/host/rm_symlink_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
+        # newuser(8) gives a new home none of the skeleton's keys or web
+        # sessions. 77 = skip (no emu).
+        chmod +x tests/host/newuser_test.sh
+        rc=0
+        ROOT=. bash tests/host/newuser_test.sh || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 77 ] || exit "$rc"
         # An allocation the pool refuses says how much, why, for whom
         # and how the pool stood (INFR-472). 77 = skip (no emu).
         chmod +x tests/host/pool_nomem_test.sh
@@ -876,6 +901,23 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run command fuzzing (kept cases, fixed seeds)
+      run: |
+        # The commands scripts rely on (tools/cmdfuzz): the faults mended,
+        # then random cases of each kind that has some, held to models of
+        # the manual pages and to Python's libraries.
+        python3 tools/cmdfuzz/cmdfuzz -c -m="-c0;-c1"
+        python3 tools/cmdfuzz/cmdfuzz -G -n 2000 -s 1 -j 2 -m="-c0;-c1"
+
+    - name: Keep cmdfuzz's failures
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linux-cmdfuzz-failures
+        path: tmp/cmdfuzz/fail/
+        if-no-files-found: ignore
+        retention-days: 14
+
     - name: Run cpu(1) session lifetime test
       run: |
         # A cpu session ends when its command does, or when its caller
@@ -912,7 +954,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # four parts of 25 to 30 minutes, the build's included (its apt-get
+        # parts of up to 30 minutes, the build's included (its apt-get
         # alone takes 3 to 9): shard 1 of two had grown to 39 of its 40 and
         # failed whenever a runner was slow, and shard 2 to 35. tools9p_
         # integration takes 9.5 minutes by itself, a fresh emulator a check.
@@ -941,8 +983,8 @@ jobs:
               cs_cancel_test registry_test secstore_cmd_test logon_unlock_test sntp_test
               vid9p_ctl_test wpa_log_test
               acvp_pq_test sha3_test sign_nonce_test tls_keyupdate_test auth_services_test
-              cnsa_auth_test ed25519_test mail9p_send_test visionfs_test file2chan_close_test
-              websocket_test slack9p_test
+              cnsa_auth_test ed25519_test mail9p_send_test sendmail_test visionfs_test file2chan_close_test
+              websocket_test slack9p_test nn_test
           - shard: 2
             tests: >-
               amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
@@ -953,13 +995,13 @@ jobs:
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test codec_race_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
-              listen_announce_test listen_plain_test listen_rate_fairness_test net_import_test mail9p_test
+              listen_announce_test listen_plain_test listen_caller_test owner_none_test listen_exhausted_test listen_rate_fairness_test net_import_test mail9p_test
               modifier_mouse_emulation_test mount_clone_walk_test
-              nsaudit_metadata_test nosystemkeyboard_test prof_test profile_legacykey_test
+              nsaudit_metadata_test nosystemkeyboard_test android_extract_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
               security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test stale_dis_test
@@ -967,7 +1009,9 @@ jobs:
               tls_malformed_server_test tools9p_activity_ns_test
               tools9p_basics_test tools9p_write_exec_view_test
               write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test
-              git_tool_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
+              git_tool_test git_remote_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
+              agent_tree_test agent_stop_test agent_report_test agent_lend_test agent_stress_test veltrosrv_clientview_test
+              lucibridge_treegate_test exec_command_test
               spawn_life_test spawn_provenance_test tools9p_call_test tools9p_found_test overlay_race_test nsaudit_truth_test default_budget_test
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
               x25519_test mnt_unexpected_test ninep_conv_test mldsa_test mlkem_test slhdsa_test
@@ -982,6 +1026,11 @@ jobs:
               debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
               dp9ik_core_test
+          # venti and the releases installed from it: 15 minutes, which put
+          # shard 4 past its 40
+          - shard: 5
+            tests: >-
+              hotpatch_test venti_roundtrip_test ventisrv_clients_test vacfs_gone_test distboot_test distwatch_test sha1sum_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -1350,7 +1399,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1389,7 +1438,8 @@ jobs:
             xenith_event_test xenith_image_test xenith_browse_test \
             xenith_scroll_focus_test xenith_scroll_quit_test \
             xenith_zerox_typing_test xenith_rescue_test xenith_agent_test \
-            xenith_race_test xenith_doc_test xenith_wrap_test \
+            xenith_race_test xenith_doc_test xenith_table_test \
+            xenith_tablemem_test xenith_wrap_test \
             xenith_ctlcut_test; do
           echo "::group::$t"
           rc=0
@@ -2389,7 +2439,7 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test lucictx_event_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test adict_test lucictx_event_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=

@@ -49,7 +49,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'i' =>
 			input++;
 		't' or 'k'=>
-			m.kind = arg->arg();
+			m.kind = arg->earg();
 		'a' =>
 			name := arg->earg();
 			val := arg->earg();
@@ -64,9 +64,9 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(input){
 		m.data = gather(sys->fildes(0));
-		(notfound, nil) := plumbmsg->lookup(plumbmsg->string2attrs(m.attr), "action");
-		if(notfound)
-			tack(attrs, ref Attr("action", "showdata"));
+		(found, nil) := plumbmsg->lookup(attrs, "action");
+		if(!found)
+			attrs = tack(attrs, ref Attr("action", "showdata"));
 		m.attr = plumbmsg->attrs2string(attrs);
 		if(m.send() < 0)
 			err(sys->sprint("can't send message: %r"));

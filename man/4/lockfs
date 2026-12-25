@@ -28,6 +28,9 @@ be obtained.
 serves a single-level directory that initially contains the
 files in
 .IR dir .
+A file is read and written only by those who have it open.
+One made there has a name of its own in the directory: a name with a slash
+in it, or of a file already there, is refused.
 If the
 .B -p
 option is provided,
@@ -53,6 +56,10 @@ If the
 .B -A
 option is given, then no authentication
 will be performed.
+A client has ten seconds to authenticate.
+One that does not read the replies to its requests
+is answered no more until it does;
+the others are not affected.
 .PP
 If the
 .B -p

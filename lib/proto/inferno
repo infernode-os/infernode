@@ -235,8 +235,6 @@ appl
 			applylog.b
 			arch.b
 			arch.m
-			archfs.b
-			archfs.m
 			ckproto.b
 			create.b
 			eproto.b

@@ -64,6 +64,8 @@ init(nil: ref Draw->Context, argv: list of string)
 
 isnumeric(s: string): int
 {
+	if (s == nil || len s > 10 || big s > big 16r7fffffff)
+		return 0;
 	for (i := 0; i < len s; i++)
 		if (s[i] < '0' || s[i] > '9')
 			return 0;

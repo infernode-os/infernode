@@ -12,7 +12,7 @@ mkdir -p /tmp/veltro/scratch/0 /tmp/veltro/vproj
 cp /dis/tests/spawnfake.dis /tmp/veltro/scratch/0/fds.dis
 /dis/tests/spawnfake.dis ui /tmp/ui.log &
 sleep 1
-tools9p -b exec,read -p /mnt/acme:ro -p /tmp/veltro/vproj:ro exec read task json &
+tools9p -b exec,read -p /mnt/acme:ro -p /tmp/veltro/vproj:ro exec read write list task json &
 sleep 3
 
 # what a call's command has open: exec runs a program of the scratch
@@ -22,6 +22,10 @@ echo '/tmp/veltro/scratch/fds.dis fds' > /tool/exec/ctl
 cat /tool/exec/ctl > /tmp/r.fds
 
 cat /tool/paths > /tmp/r.paths
+
+# callers that go at the beginning of their calls, each followed by a
+# call of another's
+/dis/tests/spawnfake.dis giveup 60 > /tmp/r.giveup
 
 # the budget, revoked in another case
 cat /tool/budget > /tmp/r.budget.before
@@ -52,10 +56,10 @@ ls /tmp/veltro/memory /tmp/veltro/plans > /tmp/r.stores >[2=1]
 {sleep 4; echo go} | /dis/tests/spawnfake.dis hold /tool/json/ctl /lib/veltro > /tmp/r.hold &
 sleep 1
 echo remove json > /mnt/toolctl/ctl
-echo add list > /mnt/toolctl/ctl
+echo add grep > /mnt/toolctl/ctl
 sleep 5
-echo /lib/veltro > /tool/list/ctl
-cat /tool/list/ctl > /tmp/r.list
+echo hops /lib/veltro/limits > /tool/grep/ctl
+cat /tool/grep/ctl > /tmp/r.list
 
 echo R done
 echo halt > '#c/sysctl'

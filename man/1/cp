@@ -99,6 +99,9 @@ to copy recursively the named directories
 .I "fromdir ..."
 to the target directory
 .IR todir .
+A directory copied into itself is copied without the copy, and a directory
+that holds one it is in (a loop in the name space) without that one;
+both are said, and the status is an error.
 .PP
 .I Fcp
 behaves like
@@ -110,7 +113,10 @@ and
 .B pwrite
 in
 .IR sys-read (2)),
-which usually excludes files representing devices or services.
+which usually excludes files representing devices or services;
+one that gives its length as 0, as those do, is copied as
+.I cp
+copies it.
 When it applies, however, it is often
 much faster than
 .IR cp .

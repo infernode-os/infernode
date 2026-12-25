@@ -133,9 +133,22 @@ unbundledir(iob: ref Iobuf, c: Fschan,
 			report(errorc, sys->sprint("invalid bundle header %q", p[0:len p - 1]));
 			return -1;
 		}
+		if(!plain(d.name)){
+			# made as it is, it would be outside the directory it is said to be in
+			report(errorc, sys->sprint("%q in bundle is no name for a directory's entry", d.name));
+			return -1;
+		}
+		if(seekable && (d.mode & Sys->DMDIR) == 0 && cutshort(iob, d.length)){
+			report(errorc, sys->sprint("premature eof in %q", d.name));
+			return -1;
+		}
 		if(d.mode & Sys->DMDIR){
-			if(skipping)
+			if(skipping){
+				# to its own end, not that of the first directory in it
+				if(unbundledir(iob, c, 1, seekable, blocksize, errorc) == -1)
+					return -1;
 				continue;
+			}
 			c <-= ((d, nil), reply);
 			case <-reply {
 			Quit =>
@@ -222,6 +235,9 @@ unbundlefile(iob: ref Iobuf, d: ref Sys->Dir,
 				report(errorc, sys->sprint("read error: %r"));
 			else
 				report(errorc, sys->sprint("premature eof"));
+			c <-= ((nil, nil), reply);	# the file ends, for who is reading it
+			if(<-reply == Quit)
+				quit(errorc);
 			return -1;
 		}else if(nr < len buf)
 			buf = buf[0:nr];
@@ -250,10 +266,33 @@ header2dir(s: string): ref Sys->Dir
 		return nil;
 	d := ref Sys->nulldir;
 	(d.name, toks) = (hd toks, tl toks);
-	(d.mode, toks) = (str->toint(hd toks, 8).t0, tl toks);
+	junk: string;
+	(d.mode, junk) = str->toint(hd toks, 8);
+	if(junk != nil)
+		return nil;
+	toks = tl toks;
 	(d.uid, toks) = (hd toks, tl toks);
 	(d.gid, toks) = (hd toks, tl toks);
 	(d.mtime, toks) = (int hd toks, tl toks);
-	(d.length, toks) = (big hd toks, tl toks);
+	(d.length, junk) = str->tobig(hd toks, 10);
+	if(junk != nil || d.length < big 0)
+		return nil;
 	return d;
+}
+
+# whether the file ends before n more bytes
+cutshort(iob: ref Iobuf, n: big): int
+{
+	(ok, d) := sys->fstat(iob.fd);
+	return ok != -1 && d.length > big 0 && n > d.length - iob.offset();
+}
+
+plain(s: string): int
+{
+	if(s == nil || s == "." || s == ".." || s[0] == '#')
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/')
+			return 0;
+	return 1;
 }

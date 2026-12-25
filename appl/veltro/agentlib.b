@@ -92,14 +92,16 @@ settoolmount(path: string)
 #
 # ==================== Read-cache (dedup) ====================
 #
-# Short-circuits identical read-only tool calls within a turn so the model
-# cannot burn its step budget re-reading content already in its context (a
-# measured failure mode — up to 21 identical reads of one file). Keyed on
-# "name args"; a mutating tool invalidates it, so read->edit->read still
-# re-reads the changed file. State is per agentlib instance (one per agent
-# process), so each loop has its own cache. Shared by veltro.b and
-# lucibridge.b — call dedupreset() at the start of each run/turn.
-readcache: list of (string, int);   # (name+args key, step first served)
+# A read-only call the model repeats in a turn, giving what it gave before,
+# is answered with a line saying so and not with the content again (a
+# measured failure mode: up to 21 identical reads of one file).  The call
+# is made each time and its result compared: a file may be changed by a job,
+# the user or another agent as well as by this agent's calls.  Answered
+# unmade, "its output is the same as then", an agent waiting for a status
+# file to change could not see it change.  Keyed on "name args"; a mutating
+# tool empties it.  State is per agentlib instance (veltrosrv has one a
+# session); dedupreset() at the start of each turn.
+readcache: list of (string, string);   # (name+args key, its result)
 
 dedupisreadonly(name: string): int
 {
@@ -124,44 +126,36 @@ dedupreset()
 	readcache = nil;
 }
 
-# Pre-execution check. A mutating tool invalidates the cache and returns "".
-# A read-only call whose identical args already ran returns a skip annotation
-# (caller should short-circuit with it instead of re-executing). Otherwise "".
-dedupcheck(name, args: string): string
+# After a call: "", or what to give the model in place of its result.
+dedupresult(name, args, result: string): string
 {
 	if(dedupismutating(name)) {
 		readcache = nil;
 		return "";
 	}
-	if(!dedupisreadonly(name))
+	if(len result >= 6 && result[0:6] == "error:")
 		return "";
+	k := name + " " + args;
+	old: list of (string, string);
+	seen := "";
 	for(c := readcache; c != nil; c = tl c) {
-		(k, s) := hd c;
-		if(k == name + " " + args) {
-			if(verbose)
-				sys->fprint(stderr(), "agentlib: dedup skip %s (identical call first ran at step %d)\n", name, s);
-			# No step number: the model's count is not this one, and told
-			# "step 12" it took the result from before its own edit for
-			# this one, and said the file had read stale.
-			return sys->sprint("(skipped: you already made the call `%s %s` in this turn, and no call of yours since has changed anything, so its output is the same as then)",
-				name, truncate(args, 120));
-		}
+		(ck, cr) := hd c;
+		if(ck == k)
+			seen = cr;
+		else
+			old = hd c :: old;
 	}
-	return "";
-}
-
-# Post-execution record. A mutating tool invalidates the cache (covers callers
-# that did not pre-check, e.g. parallel batches). A successful read-only result
-# is remembered; errors are not cached (a retry may succeed).
-deduprecord(name, args, result: string, step: int)
-{
-	if(dedupismutating(name)) {
-		readcache = nil;
-		return;
-	}
-	if(!dedupisreadonly(name) || (len result >= 6 && result[0:6] == "error:"))
-		return;
-	readcache = (name + " " + args, step) :: readcache;
+	readcache = (k, result) :: old;
+	if(seen == "" || seen != result)
+		return "";
+	# No step number: the model's count is not this one, and told
+	# "step 12" it took the result from before its own edit for
+	# this one, and said the file had read stale.
+	note := sys->sprint("(the output of `%s %s` is the same as when you made the call before in this turn: nothing in it has changed since)",
+		name, truncate(args, 120));
+	if(len result <= len note)
+		return "";	# shorter said again
+	return note;
 }
 
 #
@@ -183,15 +177,23 @@ createsession(): string
 	buf := array[64] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n <= 0) {
-		sys->fprint(stderr(), "agentlib: read /mnt/llm/new returned %d: %r\n", n);
+		why := sys->sprint("%r");
+		sys->fprint(stderr(), "agentlib: read /mnt/llm/new returned %d: %s\n", n, why);
+		sys->werrstr(why);	# for the caller to say
 		return "";
 	}
 	# Trim newline if present
 	id := string buf[:n];
 	if(len id > 0 && id[len id - 1] == '\n')
 		id = id[:len id - 1];
+	# It lasts as long as this program, however that ends (llmsrv(4)).
+	hold := sys->open("/mnt/llm/" + id + "/ctl", Sys->OWRITE);
+	if(hold != nil && sys->fprint(hold, "hold") > 0)
+		held = (id, hold) :: held;
 	return id;
 }
+
+held: list of (string, ref Sys->FD);
 
 # Close an LLM session by writing "close" to its ctl file.
 # This decrements the server-side self-reference (refs 1→0), freeing the
@@ -208,6 +210,11 @@ closesession(id: string)
 	data := array of byte "close";
 	sys->write(fd, data, len data);
 	fd = nil;
+	rest: list of (string, ref Sys->FD);
+	for(; held != nil; held = tl held)
+		if((hd held).t0 != id)
+			rest = hd held :: rest;
+	held = rest;
 }
 
 # The prefill marker (e.g. "[Veltro]") the agent echoes at the start of each
@@ -271,16 +278,20 @@ queryllmfd(fd: ref Sys->FD, prompt: string): string
 	# Read response using pread from offset 0
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	offset := big 0;
 	for(;;) {
-		n := sys->pread(fd, buf, len buf, offset);
+		n := sys->pread(fd, buf[part:], len buf - part, offset);
 		if(n < 0) {
 			sys->fprint(stderr(), "agentlib: queryllmfd: read error at offset %bd: %r\n", offset);
 			break;
 		}
 		if(n == 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 		offset += big n;
 	}
 	if(result == "")
@@ -425,6 +436,7 @@ buildsystempromptmax(ns, persona: string, max: int): string
 	# Load modular tool docs for non-obvious tools.
 	# exec.txt: Inferno sh differs from POSIX (single quotes, no &&, for-loop syntax)
 	# spawn.txt: complex multi-section parallel subagent syntax
+	# agent.txt: what an agent made is given, and how to talk to it
 	tooldocs := loadtooldocs(toollist);
 
 	# Substitute the agent name so no prompt file hardcodes identity.
@@ -500,11 +512,11 @@ cututf(s: string, n: int): string
 # are silently skipped.
 #
 # Only the tools whose use a description cannot carry have their whole
-# documentation here: exec (the shell is not POSIX's) and spawn (its
-# grants).  Every other tool's is a file the agent reads when it needs
+# documentation here: exec (the shell is not POSIX's), spawn and agent
+# (their grants).  Every other tool's is a file the agent reads when it needs
 # it (TOOLDOCNOTE).  All of them inlined were some 48 KB with every tool
 # on: with the base prompt, past the 65000-byte cap, and cut.
-INLINEDOCS: con "exec spawn";
+INLINEDOCS: con "exec spawn agent";
 TOOLDOCNOTE: con "== Tools ==\nEach tool's description says what it is for.  The full " +
 	"documentation of every tool, with its options and examples, is the file " +
 	"/lib/veltro/tools/<name>.txt: read it before using a tool in a way its " +
@@ -544,13 +556,13 @@ loadreminders(toollist: list of string): string
 	# Determine which reminders are applicable
 	has_git := 0;
 	has_xenith := 0;
-	has_spawn := 0;
+	has_deleg := 0;
 
 	for(t := toollist; t != nil; t = tl t) {
 		case hd t {
 		"git" =>    has_git = 1;
 		"xenith" => has_xenith = 1;
-		"spawn" =>  has_spawn = 1;
+		"spawn" or "agent" => has_deleg = 1;
 		}
 	}
 
@@ -560,7 +572,7 @@ loadreminders(toollist: list of string): string
 	paths := array[3] of string;
 	n := 0;
 	if(has_git)    { paths[n] = "/lib/veltro/reminders/git.txt"; n++; }
-	if(has_spawn)  { paths[n] = "/lib/veltro/reminders/security.txt"; n++; }
+	if(has_deleg)  { paths[n] = "/lib/veltro/reminders/security.txt"; n++; }
 	if(has_xenith) { paths[n] = "/lib/veltro/reminders/xenith.txt"; n++; }
 
 	reminders := "";
@@ -1109,7 +1121,11 @@ positional(tool, inputjson: string): string
 			return "-o " + path + " " + jval(vals, "description");
 		return jval(vals, "description");
 	"find" or "search" => order = "pattern" :: "path" :: nil;
-	"grep" => order = "flags" :: "pattern" :: "path" :: nil;
+	"grep" =>
+		# a pattern with a blank in it was cut there, and the rest of
+		# it taken for the path ("cannot search ada")
+		return joinargs(jval(vals, "flags") :: quoted(jval(vals, "pattern")) ::
+			quoted(jval(vals, "path")) :: nil);
 	"window" => order = "op" :: "id" :: "name" :: nil;
 	"http" => order = "method" :: "url" :: "body" :: nil;
 	"webfetch" => order = "url" :: "prompt" :: nil;
@@ -1130,6 +1146,24 @@ positional(tool, inputjson: string): string
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return joinargs(r);
+}
+
+# One argument for a tool that takes a quoted one (grep): quoted if it has
+# a blank, unless the model quoted it itself, by whichever quote it has not.
+quoted(s: string): string
+{
+	blank := single := double := 0;
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		' ' or '\t' =>	blank = 1;
+		'\'' =>	single = 1;
+		'"' =>	double = 1;
+		}
+	if(!blank || s[0] == '\'' || s[0] == '"' || single && double)
+		return s;
+	if(single)
+		return "\"" + s + "\"";
+	return "'" + s + "'";
 }
 
 nospace(s: string): string
@@ -1230,11 +1264,15 @@ callraw(tool, args: string): string
 	# Read result
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 
 	return result;
@@ -1269,11 +1307,15 @@ readfile(path: string): string
 
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[part:], len buf - part);
 		if(n <= 0)
 			break;
-		result += string buf[0:n];
+		whole := sys->utfbytes(buf, part + n);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + n];
+		part += n - whole;
 	}
 	return result;
 }
@@ -1967,11 +2009,15 @@ mcpcallproc(path, args: string, resc: chan of string)
 	sys->seek(fd, big 0, Sys->SEEKSTART);
 	result := "";
 	buf := array[8192] of byte;
+	part := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		nr := sys->read(fd, buf, len buf);
+		nr := sys->read(fd, buf[part:], len buf - part);
 		if(nr <= 0)
 			break;
-		result += string buf[0:nr];
+		whole := sys->utfbytes(buf, part + nr);
+		result += string buf[0:whole];
+		buf[0:] = buf[whole:part + nr];
+		part += nr - whole;
 	}
 	resc <-= result;
 }

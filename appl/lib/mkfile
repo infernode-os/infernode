@@ -26,7 +26,6 @@ TARG=\
 	auditchain.dis\
 	testing.dis\
 	textwidget.dis\
-	xenithwin.dis\
 	asn1.dis\
 	attrdb.dis\
 	attrhash.dis\
@@ -121,6 +120,7 @@ TARG=\
 	nmea.dis\
 	gdl90.dis\
 	sdrdsp.dis\
+	nn.dis\
 	garminav.dis\
 	parseman.dis\
 	plumbing.dis\
@@ -227,7 +227,6 @@ SYSMODULES=\
 	acmewin.m\
 	agentlib.m\
 	arg.m\
-	xenithwin.m\
 	asn1.m\
 	attrdb.m\
 	bloomfilter.m\
@@ -315,6 +314,7 @@ SYSMODULES=\
 	nmea.m\
 	gdl90.m\
 	sdrdsp.m\
+	nn.m\
 	garminav.m\
 	pkcs.m\
 	plumbing.m\

@@ -1,0 +1,6 @@
+# sources Acme and Xenith share, in appl/editor, each compiled against
+# the headers of the editor whose mkfile this is read by (after mkdis)
+LIMBOFLAGS=-I. -I.. -I$MODDIR
+
+%.dis:	$ROOT/appl/editor/%.b
+	limbo $LIMBOFLAGS -gw $ROOT/appl/editor/$stem.b

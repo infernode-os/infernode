@@ -17,6 +17,15 @@ zorder: ref Client;		# top of z-order list, linked by znext.
 allclients: array of ref Client;	# wm()'s clients array, for wsys()
 stopc: chan of int;		# stop() -> wm()
 
+# The z-order list and the screen's stack are changed by zproc alone,
+# a change at a time.  Lucifer raises and lowers windows from several
+# procs; two in the list at once could link it into a loop, and the next
+# to walk it never came back: a window stayed over all the others, and
+# no tab, launch or close was seen again.  A proc and not a lock, as a
+# caller may be killed at any point (nslistener is).
+Ztop, Zbottom, Zremove: con iota;
+zops: chan of (int, ref Client, chan of string);
+
 ZR: con Rect((0, 0), (0, 0));
 Iqueue: adt {
 	h, t: list of int;
@@ -68,6 +77,8 @@ init(name: string): 	(chan of (string, chan of (string, ref Wmcontext)),
 	join := chan of (ref Client, chan of string);
 	req := chan of (ref Client, array of byte, Sys->Rwrite);
 	stopc = chan of int;
+	zops = chan of (int, ref Client, chan of string);
+	spawn zproc(zops);
 	spawn wm(ctlio, wmreq, join, req);
 	return (wmreq, join, req);
 }
@@ -347,6 +358,9 @@ stop()
 		return;
 	stopc <-= 1;
 	stopc = nil;
+	ops := zops;
+	zops = nil;
+	ops <-= (0, nil, nil);
 }
 
 senderror(rc: chan of (string, ref Wmcontext), e: string)
@@ -454,52 +468,81 @@ clientimages(c: ref Client): array of ref Image
 	return a[0:i];
 }
 
-Client.top(c: self ref Client)
+zproc(ops: chan of (int, ref Client, chan of string))
+{
+	for(;;){
+		(op, c, done) := <-ops;
+		if(c == nil)
+			return;
+		err: string;
+		{
+			restack(op, c);
+		} exception e {
+		"*" =>
+			err = e;
+		}
+		done <-= err;
+	}
+}
+
+zorderop(op: int, c: ref Client)
+{
+	if((ops := zops) == nil){	# not started, or stopped
+		restack(op, c);
+		return;
+	}
+	done := chan[1] of string;	# zproc does not wait for us
+	ops <-= (op, c, done);
+	if((err := <-done) != nil)
+		raise err;
+}
+
+restack(op: int, c: ref Client)
 {
 	imgs := clientimages(c);
 	if(len imgs > 0)
-		imgs[0].screen.top(imgs);
+		case op {
+		Ztop =>
+			imgs[0].screen.top(imgs);
+		Zbottom =>
+			# in the list or not, or its window stays up as a ghost
+			imgs[0].screen.bottom(imgs);
+		}
 
-	if(zorder == c)
-		return;
-
+	# take it from the list
 	prev: ref Client;
-	for(z := zorder; z != nil; (prev, z) = (z, z.znext))
-		if(z == c)
-			break;
-	if(prev != nil)
-		prev.znext = c.znext;
-	c.znext = zorder;
-	zorder = c;
+	for(z := zorder; z != nil && z != c; z = z.znext)
+		prev = z;
+	if(z != nil){
+		if(prev != nil)
+			prev.znext = c.znext;
+		else
+			zorder = c.znext;
+		c.znext = nil;
+	}
+
+	if(op == Ztop){
+		c.znext = zorder;
+		zorder = c;
+	}else if(op == Zbottom && z != nil){
+		if(zorder == nil){
+			zorder = c;
+			return;
+		}
+		for(z = zorder; z.znext != nil; z = z.znext)
+			;
+		z.znext = c;
+	}
+}
+
+Client.top(c: self ref Client)
+{
+	zorderop(Ztop, c);
 }
 
 Client.bottom(c: self ref Client)
 {
-	# Always move the screen image to z-back, regardless of z-list state.
-	# The original early return (c.znext == nil) skipped screen.bottom() for
-	# single-element lists or clients not yet in the list — causing ghost windows
-	# to remain visible when the app was the only entry in the z-list.
-	imgs := clientimages(c);
-	if(len imgs > 0)
-		imgs[0].screen.bottom(imgs);
-	if(c.znext == nil)
-		return;		# already at tail of z-list; no list reordering needed
-	prev: ref Client;
-	for(z := zorder; z != nil; (prev, z) = (z, z.znext))
-		if(z == c)
-			break;
-	if(prev != nil)
-		prev.znext = c.znext;
-	else
-		zorder = c.znext;
-	z = c.znext;
-	c.znext = nil;
-	for(; z != nil; (prev, z) = (z, z.znext))
-		;
-	if(prev != nil)
-		prev.znext = c;
-	else
-		zorder = c;
+	zorderop(Zbottom, c);
 }
 
 Client.hide(nil: self ref Client)
@@ -512,16 +555,7 @@ Client.unhide(nil: self ref Client)
 
 Client.remove(c: self ref Client)
 {
-	prev: ref Client;
-	for(z := zorder; z != nil; (prev, z) = (z, z.znext))
-		if(z == c)
-			break;
-	if(z == nil)
-		return;
-	if(prev != nil)
-		prev.znext = z.znext;
-	else if(z != nil)
-		zorder = zorder.znext;
+	zorderop(Zremove, c);
 }
 
 find(p: Draw->Point): ref Client
@@ -543,12 +577,6 @@ Client.contains(c: self ref Client, p: Point): int
 		if((hd w).r.contains(p))
 			return 1;
 	return 0;
-}
-
-r2s(r: Rect): string
-{
-	return string r.min.x + " " + string r.min.y + " " +
-			string r.max.x + " " + string r.max.y;
 }
 
 newwmcontext(): ref Wmcontext

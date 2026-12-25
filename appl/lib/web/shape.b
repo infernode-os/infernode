@@ -228,7 +228,7 @@ bound(x: real): real
 {
 	if(x > 1e6)
 		return 1e6;
-	if(x < -1e6)
+	if(!(x > -1e6))	# a NaN too (calc(0px/0))
 		return -1e6;
 	return x;
 }

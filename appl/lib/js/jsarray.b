@@ -709,11 +709,21 @@ joining: list of int;
 
 injoin(h: int): int
 {
-	for(l := joining; l != nil; l = tl l)
+	n := 0;
+	for(l := joining; l != nil; l = tl l) {
 		if(hd l == h)
 			return 1;
+		# nested this deep, V8 has run out of stack: past it the
+		# check and the copies made each level cost the square of the
+		# depth (100,000 nested arrays took 42 s)
+		if(++n >= Maxnest)
+			throwerr(RangeError, "maximum call stack size exceeded");
+	}
 	return 0;
 }
+
+# how deeply join and JSON.stringify follow arrays and objects nested
+Maxnest: con 10000;
 
 arr_map(this: V, a, n: int, nil: V, nil: int): V
 {
@@ -989,7 +999,14 @@ sortvalues(o: V, l: real, skipholes: int): array of V
 {
 	sp0 := sp;
 	n := 0;
+	(sparse, ks) := presentidx(o, l, skipholes);
+	j := 0;
 	for(k := 0.0; k < l; k += 1.0) {
+		if(sparse) {
+			if(j >= len ks)
+				break;
+			k = ks[j++];
+		}
 		if(skipholes && !hasidx(o, k))
 			continue;
 		push(getidx(o, k));	# a root while later getters run (the caller resets the stack)
@@ -1017,12 +1034,110 @@ arr_sort(this: V, a, n: int, nil: V, nil: int): V
 	i := 0;
 	for(; i < len vals; i++)
 		setidx(o, real i, vals[i]);
-	for(k := real i; k < l; k += 1.0)
-		if(hasidx(o, k))
+	(sparse, ks) := presentidx(o, l, 1);
+	if(sparse) {
+		for(j := 0; j < len ks; j++)
+			if(ks[j] >= real i && hasidx(o, ks[j]))
+				delidx(o, ks[j]);
+	} else
+		# deleted whether or not there (the specification's
+		# DeletePropertyOrThrow): a proxy saw a has check too
+		for(k := real i; k < l; k += 1.0)
 			delidx(o, k);
 	unkeepall(len vals);
 	sp = sp0;
 	return o;
+}
+
+# A long array's indices that are there, ascending, from it and its
+# prototypes: a sort of [1, 2] given a length of 2^32-1 asked after each
+# of four billion indices, a task that ran until the watchdog ended it
+# (page-fuzz 864609).  Only where holes are skipped, the length is
+# long and no proxy is on the chain (whose ownKeys trap would be seen):
+# (0, nil) otherwise, and the caller asks after each index as before.
+# An array-like's length goes to 2^53-1, and its indices with it.
+Sparselen: con 65536.0;
+
+presentidx(o: V, l: real, skipholes: int): (int, array of real)
+{
+	if(!skipholes || l < Sparselen || o.t != Tobj)
+		return (0, nil);
+	for(h := o.x; h >= 0; h = getproto(h))
+		if(okind[h] == Kproxy || okind[h] == Kargs)
+			return (0, nil);
+	ix: list of real;
+	n := 0;
+	for(h = o.x; h >= 0; h = getproto(h)) {
+		ks := ownkeys(h);
+		for(i := 0; i < len ks; i++)
+			if((x := intkey(ks[i])) >= 0.0 && x < l) {
+				ix = x :: ix;
+				n++;
+			}
+	}
+	a := array[n] of real;
+	for(i := 0; ix != nil; ix = tl ix)
+		a[i++] = hd ix;
+	sortreals(a);
+	# without the same index twice (an index the prototype has too)
+	m := 0;
+	for(i = 0; i < n; i++)
+		if(m == 0 || a[i] != a[m-1])
+			a[m++] = a[i];
+	return (1, a[0:m]);
+}
+
+# a key's value as an integer index of an array-like (to 2^53-1, where
+# a length ends: "4294967295" and above are no array index, and are
+# plain keys), else -1
+intkey(k: int): real
+{
+	if((x := keyindex(k)) >= 0.0)
+		return x;
+	if(k < 0 || atomsym[k] != byte 0)
+		return -1.0;
+	s := atomstr[k];
+	n := len s;
+	if(n < 10 || n > 16 || s[0] == '0')
+		return -1.0;
+	v := 0.0;
+	for(i := 0; i < n; i++) {
+		c := s[i];
+		if(c < '0' || c > '9')
+			return -1.0;
+		v = v * 10.0 + real (c - '0');
+	}
+	if(v > 9007199254740991.0)
+		return -1.0;
+	return v;
+}
+
+sortreals(a: array of real)
+{
+	if(len a < 2)
+		return;
+	t := array[len a] of real;
+	for(w := 1; w < len a; w *= 2) {
+		for(lo := 0; lo < len a; lo += 2*w) {
+			mid := lo + w;
+			if(mid > len a)
+				mid = len a;
+			hi := lo + 2*w;
+			if(hi > len a)
+				hi = len a;
+			(i, j, k) := (lo, mid, lo);
+			while(i < mid && j < hi)
+				if(a[j] < a[i])
+					t[k++] = a[j++];
+				else
+					t[k++] = a[i++];
+			while(i < mid)
+				t[k++] = a[i++];
+			while(j < hi)
+				t[k++] = a[j++];
+		}
+		a[0:] = t;
+	}
 }
 
 # hold values where the collector sees them (the stack), while callbacks run
@@ -1061,11 +1176,16 @@ arr_splice(this: V, a, n: int, nil: V, nil: int): V
 		typeerr("array too long");
 	r := speciescreate(o, dc);
 	push(r);
+	ic := real ins;
+	(sparse, ks) := presentidx(o, l, 1);
+	if(sparse) {
+		splicesparse(o, r, ks, l, start, dc, ic);
+		return splicedone(o, r, a, ins, start, l - dc + ic, sp0);
+	}
 	for(k := 0.0; k < dc; k += 1.0)
 		if(hasidx(o, start + k))
 			createdataorthrow(r.x, idxk(k), getidx(o, start + k));
 	setlength(r, dc);
-	ic := real ins;
 	if(ic < dc) {
 		for(k = start; k < l - dc; k += 1.0) {
 			from := k + dc;
@@ -1087,11 +1207,83 @@ arr_splice(this: V, a, n: int, nil: V, nil: int): V
 				delidx(o, dst);
 		}
 	}
+	return splicedone(o, r, a, ins, start, l - dc + ic, sp0);
+}
+
+splicedone(o, r: V, a, ins: int, start, nl: real, sp0: int): V
+{
 	for(i := 0; i < ins; i++)
 		setidx(o, start + real i, vs[a+2+i]);
-	setlength(o, l - dc + ic);
+	setlength(o, nl);
 	sp = sp0;
 	return r;
+}
+
+# splice of a long array by the indices it has (presentidx): a splice of
+# [1, 2] given a length of 2^32-1 copied, then moved, each of four
+# billion indices, until the watchdog ended the task, and the page's
+# next load ran it again (page-fuzz 974252).  The specification's
+# loops are followed in their order, but only at the steps where the
+# index read or the index written is there: at the others the step
+# deletes an index that is not there, which does nothing.
+splicesparse(o, r: V, ks: array of real, l, start, dc, ic: real)
+{
+	for(j := 0; j < len ks; j++) {
+		x := ks[j];
+		if(x >= start && x < start + dc && hasidx(o, x))
+			createdataorthrow(r.x, idxk(x - start), getidx(o, x));
+	}
+	setlength(r, dc);
+	if(ic < dc) {
+		# k from start up to l-dc: from k+dc, to k+ic
+		st := steps(ks, start + dc, l, dc, start + ic, l - dc + ic, ic);
+		for(j = 0; j < len st; j++) {
+			k := st[j];
+			from := k + dc;
+			dst := k + ic;
+			if(hasidx(o, from))
+				setidx(o, dst, getidx(o, from));
+			else
+				delidx(o, dst);
+		}
+		# then the indices from l-dc+ic up, from the top down
+		for(j = len ks - 1; j >= 0 && ks[j] >= l - dc + ic; j--)
+			delidx(o, ks[j]);
+	} else if(ic > dc) {
+		# k from l-dc down to start+1: from k+dc-1, to k+ic-1
+		st := steps(ks, start + dc, l, dc - 1.0, start + ic, l - dc + ic, ic - 1.0);
+		for(j = len st - 1; j >= 0; j--) {
+			k := st[j];
+			from := k + dc - 1.0;
+			dst := k + ic - 1.0;
+			if(hasidx(o, from))
+				setidx(o, dst, getidx(o, from));
+			else
+				delidx(o, dst);
+		}
+	}
+}
+
+# the steps k of a move whose source k+off1 is in [lo1, hi1) or whose
+# destination k+off2 is in [lo2, hi2) and is one of ks, ascending, once
+steps(ks: array of real, lo1, hi1, off1, lo2, hi2, off2: real): array of real
+{
+	st := array[2 * len ks] of real;
+	n := 0;
+	for(j := 0; j < len ks; j++) {
+		x := ks[j];
+		if(x >= lo1 && x < hi1)
+			st[n++] = x - off1;
+		if(x >= lo2 && x < hi2)
+			st[n++] = x - off2;
+	}
+	st = st[0:n];
+	sortreals(st);
+	m := 0;
+	for(j = 0; j < n; j++)
+		if(m == 0 || st[j] != st[m-1])
+			st[m++] = st[j];
+	return st[0:m];
 }
 
 arr_tolocalestring(this: V, nil, nil: int, nil: V, nil: int): V

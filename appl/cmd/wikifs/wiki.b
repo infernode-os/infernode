@@ -527,15 +527,6 @@ wlink(wtxt: list of ref Wpage): list of ref Wpage
 	return nw;
 }
 
-ismanchar(c: int): int
-{
-	return ('a' <= c && c <= 'z')
-		|| ('A' <= c && c <= 'Z')
-		|| ('0' <= c && c <= '9')
-		|| c=='_' || c=='-' || c=='.' || c=='/'
-		|| (c < 0);	# UTF
-}
-
 
 # map
 
@@ -823,7 +814,12 @@ allocnum(title: string, mustbenew:int): int
 		return n;
 	}
 
-	if((lfd := getlock("d/L.map")) == nil)
+	# Not assigned within the test: a call's result there is kept in a
+	# temporary of the frame as well, so "lfd = nil" let go of one
+	# reference of two, and currentmap below waited for this lock until
+	# it gave up, where the store's server has exclusive files.
+	lfd := getlock("d/L.map");
+	if(lfd == nil)
 		return -1;
 	d := wdirstat("d/map");
 	if(d == nil){

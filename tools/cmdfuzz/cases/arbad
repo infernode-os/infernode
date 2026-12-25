@@ -1,0 +1,12 @@
+# A size below nothing went back to the member's own header, for ever.
+run	"ar t < /dev/null in; echo $status"
+in	"!<arch>\nn               1           0     0     644     -60       `\n"
+out	"error\n"
+# A member was made wherever its name said.
+run	"mkdir d; cd d; ar x ../in; echo $status; ls .."
+in	"!<arch>\n../up/          1           0     0     644     2         `\nhi"
+out	"refused\n../d\n../in\n"
+# What was cut short was listed as whole.
+run	"ar t in; echo $status"
+in	"!<arch>\nn               1           0     0     644     99        `\nhi"
+out	"read error\n"

@@ -1,0 +1,8 @@
+run	"uuencode f x | uudecode -p"
+file f	b"\x00\xffabc"
+out	b"\x00\xffabc"
+# a file that could not be opened was success
+run	"uuencode nofile x"
+out	""
+status	fail
+err	"cannot open"

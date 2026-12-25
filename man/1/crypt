@@ -39,17 +39,21 @@ decrypts the standard input instead, writing the clear text on standard output.
 The options are:
 .TP
 .BI -a " alg"
-Specifies the algorithm, one of those
+Specifies the algorithm, one of the two of
 .IR ssl (3)
-supports:
+that authenticate what they carry:
 .B aes_256_gcm
 (the default) to encrypt and authenticate,
 .B hmac_sha384
-to authenticate alone.
+to authenticate alone (the data is then in clear).
+No other is taken, to encrypt or to decrypt:
+.IR ssl (3)'s
+.B clear
+needs no key, and a file whose header named it was decrypted under any key.
 .TP
 .BI -f " keyfile"
 Read the encryption key from the given file, which obviously should be carefully protected.
-Trailing newlines are ignored.
+Trailing newlines are ignored; no more than the file's first 8192 bytes are used.
 .TP
 .BI -k " key"
 Use
@@ -57,7 +61,7 @@ Use
 as the encryption key.
 .TP
 .B -?
-Print a list of the available encryption and digest algorithms.
+Print the algorithms, one to a line.
 .PP
 If the secret
 .I key
@@ -65,15 +69,38 @@ is not otherwise supplied,
 .I crypt
 prompts for it on
 .BR /dev/cons .
-There is no need to give algorithms when decrypting, because they are taken from the header.
-The key is made from it by PBKDF2 (RFC 8018, NIST SP 800-132) with
+There is no need to give the algorithm when decrypting, because it is taken from the header.
+The key is made from the secret by PBKDF2 (RFC 8018, NIST SP 800-132) with
 HMAC-SHA-384, 200000 iterations, and a 32-byte salt chosen at random for each
 file; the header records the salt and the iterations.
+The header is in clear, so the algorithm's name goes into the key's derivation too:
+a header changed to name the other algorithm gives another key, and the file is refused.
 .PP
 The stream is a run of
 .IR ssl (3)
-records, each authenticated: a change anywhere in it is an error, but a stream
-cut at the end of a record is not detected.
+records, each authenticated, with a mark at the end that gives the length.
+A stream changed or cut short anywhere is an error, said on the standard error
+and in the exit status.
+What had been decrypted by then has already been written to the standard output,
+so do not use it before the status is known.
+.PP
+A stream made by the
+.I crypt
+of release 0.12 or before has no such mark. It is still decrypted, with a warning,
+as one cut short cannot be told; a key given by
+.B -f
+is then the whole of the file, newlines and all.
+That
+.I crypt
+cannot read the streams this one makes.
+.PP
+A stream with the mark but made before the algorithm's name went into the key
+(by a
+.I crypt
+built from the source between releases; no release made one)
+is still decrypted, with no warning, under the same two algorithms:
+each authenticates its records under the key,
+so such a stream cannot be made or changed without it.
 .PP
 .I Aescbc
 encrypts and decrypts using AES (Rijndael) in cypher

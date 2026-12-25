@@ -167,10 +167,8 @@ nextoff(fromoff: big): big
 	n = 0;
 	for(;;){
 		c = bdict.getc();
-		if(c < 0){
-			sys->fprint(sys->fildes(2), "getc: %r\n");
+		if(c < 0)
 			break;
-		}
 		if(c == '<' && bdict.getc() == 't' && bdict.getc() == 'i'){
 			if(bdict.getc() == 't' && bdict.getc() == 'l'
 			&& bdict.getc() == 'e' && bdict.getc() == '>')
@@ -192,18 +190,6 @@ printkey()
 #  Accumulate the special name, starting after the &
 #  and continuing until the next ';'.
 
-getspec(f: string): (string, string)
-{
-	for(i := 0; i < len f; i++){
-		if(f[i] == ';')
-			break;
-	}
-	if(i == len f)
-		return (f, nil);
-	else
-		return (f[:i], f[i+1:]);
-}
-
 #  * f points just after '<'; fe points at end of entry.
 #  * Expect next characters from bin to match:
 #  *  [/][^ >]+( [^>=]+=[^ >]+)*>
@@ -218,6 +204,8 @@ gettag(f: string): string
 {
 	tag = "";
 	k := 0;
+	if(f == nil)
+		return nil;
 	if(f[0] == '/'){
 		tagstarts = 0;
 		f = f[1:];
@@ -231,9 +219,12 @@ gettag(f: string): string
 			for (; i < len f; i++)
 				if(f[i] == '>')
 					break loop;
+			break;
 		}
 		tag[k++] = f[i];
 	}
+	if(i >= len f)
+		return nil;
 	return f[i+1:];
 }
 

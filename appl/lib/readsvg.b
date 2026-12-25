@@ -1,4 +1,4 @@
-implement RImagefile, Svgfiltered, Svgdrawn;
+implement RImagefile, Svgfiltered, Svgdrawn, Svgimage;
 
 #
 # SVG image rasterizer for Inferno
@@ -212,11 +212,11 @@ init(iomod: Bufio)
 	if(sys == nil)
 		sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
-	math = load Math Math->PATH;
 	bufio = iomod;
 	xml = load Xml Xml->PATH;
 	if(xml != nil)
 		xml->init();
+	math = load Math Math->PATH;
 }
 
 read(fd: ref Iobuf): (ref Rawimage, string)
@@ -249,12 +249,38 @@ readarray(fd: ref Iobuf): (array of ref Rawimage, string)
 
 readarray1(fd: ref Iobuf): (array of ref Rawimage, string)
 {
-	if(xml == nil)
-		return (nil, "SVG: cannot load XML parser");
 	if(display == nil)
 		display = Display.allocate(nil);
 	if(display == nil)
 		return (nil, sys->sprint("SVG: cannot open the draw device: %r"));
+	(canvas, err) := drawn(fd);
+	if(canvas == nil)
+		return (nil, err);
+
+	# Convert canvas to Rawimage
+	raw := canvas_to_rawimage(canvas);
+	a := array[1] of { raw };
+	return (a, "");
+}
+
+image(fd: ref Iobuf, d: ref Display): (ref Image, string)
+{
+	display = d;
+	{
+		(canvas, err) := drawn(fd);
+		if(canvas == nil)
+			return (nil, err);
+		return (canvas.img, nil);
+	} exception e {
+	"*" =>
+		return (nil, "SVG: " + e);
+	}
+}
+
+drawn(fd: ref Iobuf): (ref Canvas, string)
+{
+	if(xml == nil)
+		return (nil, "SVG: cannot load XML parser");
 
 	# Parse SVG XML
 	(parser, perr) := xml->fopen(fd, "svg", nil, nil);
@@ -267,11 +293,7 @@ readarray1(fd: ref Iobuf): (array of ref Rawimage, string)
 		return (nil, svgerr);
 	if(canvas.img == nil)
 		return (nil, sys->sprint("SVG: cannot make a %dx%d image: %r", canvas.width, canvas.height));
-
-	# Convert canvas to Rawimage
-	raw := canvas_to_rawimage(canvas);
-	a := array[1] of { raw };
-	return (a, "");
+	return (canvas, nil);
 }
 
 # Parse the SVG document
@@ -289,6 +311,8 @@ parse_svg(parser: ref Parser): (ref Canvas, string)
 		Tag =>
 			if(t.name == "svg") {
 				canvas = new_canvas(t.attrs);
+				if(canvas.img == nil)
+					return (canvas, "");	# no memory for it: drawn says so
 				if(canvas.blank)
 					return (canvas, "");
 				curparser = parser;
@@ -590,7 +614,7 @@ rootback(c: ref Canvas, attrs: Attributes)
 		bg := extract_style_prop(rs, "background-color");
 		if(bg == nil)
 			bg = extract_style_prop(rs, "background");
-		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil)
+		if(bg != nil && (bc := parse_color(bg)) != nil && (bsrc := paint(bc, 1.0)) != nil && c.img != nil)
 			c.img.draw(c.img.r, bsrc, nil, (0, 0));
 	}
 }
@@ -3126,11 +3150,12 @@ faces: array of ref Face;
 textface(st: ref Style): ref Face
 {
 	if(ofont == nil) {
-		ofont = load OutlineFont OutlineFont->PATH;
-		if(ofont == nil)
+		m := load OutlineFont OutlineFont->PATH;
+		if(m == nil)
 			return nil;
-		ofont->init(display);
+		m->init(display);
 		faces = array[len facefiles] of ref Face;
+		ofont = m;
 	}
 	i := st.family*2 + st.bold;
 	if(faces[i] != nil)
@@ -5579,13 +5604,6 @@ parse_length(s: string, dflt: real): real
 	return v;
 }
 
-parse_real(s: string, dflt: real): real
-{
-	if(s == nil || len s == 0)
-		return dflt;
-	return real s;
-}
-
 hexdigit(c: int): int
 {
 	if(c >= '0' && c <= '9')
@@ -5815,13 +5833,6 @@ abs_real(v: real): real
 	return v;
 }
 
-if_upper(c, upper, lower: int): int
-{
-	if(c >= 'A' && c <= 'Z')
-		return upper;
-	return lower;
-}
-
 # Math functions
 floor(x: real): real
 {
@@ -5837,6 +5848,10 @@ sqrt(x: real): real
 
 sin(x: real): real
 {
+	# (an angle past 1e9 radians has no phase left in a real, and
+	# rotate(1e308) is infinite: none)
+	if(!(x > -1e9 && x < 1e9))
+		return 0.0;
 	return math->sin(x);
 }
 
@@ -5852,5 +5867,7 @@ tan(x: real): real
 
 atan2(y, x: real): real
 {
+	if(math->isnan(x) || math->isnan(y))
+		return 0.0;	# an arc of NaN radii has no angle
 	return math->atan2(y, x);
 }

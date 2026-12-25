@@ -464,6 +464,21 @@ notedel(Notes *n, int i)
 	memmove(n->fid+i, n->fid+i+1, (n->nfid-i)*sizeof(int));
 }
 
+/*
+ * Has the server's channel gone, or is it garbage?  A file refers to its
+ * server's channels without counting them, and the collector is not told
+ * of it, so that a server that has exited lets its file go.  Until the
+ * sweep comes to such a channel the file still has it, and the sweep may
+ * already have freed its buffer (gcdead): a close's notice, or a
+ * request, sent on it was stored through freed memory, wherever that
+ * pointed (tests/file2chan_swept_test.b).
+ */
+static int
+chandead(Channel *c)
+{
+	return c == nil || c == H || gcdead(c);
+}
+
 /* will a send on d go at once? */
 static int
 canput(Channel *d)
@@ -507,7 +522,7 @@ notego(Notes *n)
 	Note m;
 
 	d = n->c;
-	if(n->queued)
+	if(n->queued || chandead(d))
 		return;
 	while(n->nfid > 0 && canput(d)){
 		mknote(n, &m, n->fid[0]);
@@ -565,7 +580,7 @@ notestop(Notes *n)
 static void
 noteclose(Notes *n, int fid, int opens)
 {
-	if(n->c == nil)
+	if(chandead(n->c))
 		return;
 	if(notefind(n, fid) < 0){
 		if(n->nfid >= n->mfid){
@@ -634,7 +649,7 @@ noteflush(Notes *n, int fid)
 	int i;
 	Note m;
 
-	if(n->c == nil)
+	if(chandead(n->c))
 		return;
 	notego(n);	/* what could not be queued before */
 	i = notefind(n, fid);
@@ -653,16 +668,33 @@ noteflush(Notes *n, int fid)
 	poperror();
 }
 
+/*
+ * The close is told on both channels, and nothing puts the notice on
+ * one before a request on the other: with c's fid given to the next
+ * open, a server that keeps something for a fid (post9p(2), cs, dns)
+ * took a write from the new open, then the old one's other notice, and
+ * forgot what it had just been given.  So c takes a fid not used before.
+ * A server that never receives on a channel has its notices kept, one
+ * for a fid, and those must not grow without end: past Maxretire the
+ * fids go round again, and the notices are as many as there are fids.
+ */
+enum
+{
+	Maxretire = 4096
+};
+
 static void
-srvunblock(SrvFile *sf, int fid)
+srvunblock(SrvFile *sf, Chan *c)
 {
 	acquire();
 	if(waserror()){
 		release();
 		nexterror();
 	}
-	noteclose(&sf->rnote, fid, sf->opens);
-	noteclose(&sf->wnote, fid, sf->opens);
+	noteclose(&sf->rnote, c->fid, sf->opens);
+	noteclose(&sf->wnote, c->fid, sf->opens);
+	if(sf->rnote.nfid < Maxretire && sf->wnote.nfid < Maxretire)
+		chanfidretire(c);
 	poperror();
 	release();
 }
@@ -807,7 +839,7 @@ srvclunk(Chan *c, int remove)
 			 * server: an error here left dev.l held, for good
 			 */
 			if(!waserror()){
-				srvunblock(sf, c->fid);
+				srvunblock(sf, c);
 				poperror();
 			}
 		}
@@ -963,7 +995,7 @@ srvread(Chan *c, void *va, long count, vlong offset)
 		nexterror();
 	}
 
-	if(sp->read == H)
+	if(chandead(sp->read))
 		error(Ehungup);
 
 	rc = cnewc(dev.Rread, movtmp, 2);	/* the answer, and "interrupted": see gaveup */
@@ -993,7 +1025,7 @@ srvread(Chan *c, void *va, long count, vlong offset)
 
 	noteflush(&sp->rnote, c->fid);
 	rd = sp->read;		/* noteflush can wait */
-	if(rd == H)
+	if(chandead(rd))
 		error(Ehungup);
 
 	req.t0 = srvoffset(offset);
@@ -1069,7 +1101,7 @@ srvwrite(Chan *c, void *va, long count, vlong offset)
 	}
 
 	sp = c->aux;
-	if(sp->write == H)
+	if(chandead(sp->write))
 		error(Ehungup);
 
 	wc = cnewc(dev.Rwrite, movtmp, 2);	/* the answer, and "interrupted": see gaveup */
@@ -1107,7 +1139,7 @@ srvwrite(Chan *c, void *va, long count, vlong offset)
 
 	noteflush(&sp->wnote, c->fid);
 	wr = sp->write;		/* noteflush can wait */
-	if(wr == H)
+	if(chandead(wr))
 		error(Ehungup);
 
 	req.t0 = srvoffset(offset);

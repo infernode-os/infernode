@@ -1,0 +1,66 @@
+# What libsec's core primitives may show of a secret, for crypto-notes'
+# steptaint (tests/host/ct_leak_test.sh).  A line is a regular expression
+# searched in "lib set op: report: place"; each is a decision the code
+# says is public, by function and not by line, so that an edit above it
+# does not unlist it.  A compiler that inlines names the caller.
+
+# the public matrix is sampled by rejection from rho, which comes of the
+# key's seed and is published in the key
+mlkem(768|1024) keygen: branch: .*mlkem_poly_sample_ntt
+mldsa(65|87) keygen: branch: .*mldsa_poly_uniform at
+
+# FIPS 204's RejBoundedPoly: a rejected half byte is not used, and says
+# nothing of those kept
+mldsa(65|87) keygen: branch: .*mldsa_poly_uniform_eta
+
+# P-384: whether a result is the identity, a candidate scalar out of
+# 1..n-1 dropped, a private key of 0 refused, r or s of 0 tried again,
+# and the public key checked to be on the curve
+p384 \w+: branch: (ptaffine|ecdh|keygen|ecdsasign|ecdsasignrnd) at ecc\.c
+p384 keygen: branch: (ptload|randscalar) at ecc\.c
+
+# whether the tag was the message's is the answer
+aes256gcm decrypt: branch: (aesgcm_decrypt|decrypt_work) at aesgcm\.c
+
+# ML-DSA signing: the challenge of each attempt and which check refused
+# it (FIPS 204's own loop; the signature shows the last), and the hint,
+# which is in the signature
+mldsa(65|87) sign: (address|branch): .*sample_challenge
+mldsa(65|87) sign: branch: .*mldsa_pack_hint
+mldsa(65|87) sign: branch: .*lowbitsover
+mldsa(65|87) sign: branch: sign_core at mldsa\.c
+
+# P-256 as P-384
+p256 \w+: branch: (ptaffine|ecdh|keygen|ecdsasign|ecdsasignrnd) at ecc\.c
+p256 keygen: branch: (ptload|randscalar) at ecc\.c
+
+# secp256k1, the same decisions: a result that is the identity, a key
+# or nonce out of 1..n-1 refused or drawn again, r or s of 0, and the
+# recovery bits, which are in the signature
+secp256k1 \w+: branch: (ptaffine|ptload|pubfrompriv|pubwork|rfc6979|secp256k1_sign|signwork) at secp256k1\.c
+
+# whether the tag was the message's is the answer
+chacha20poly1305 decrypt: branch: (ccpoly_decrypt|decrypt_work) at ccpoly\.c
+aes256c gcm_decrypt: branch: (aesgcm_decrypt|decrypt_work) at aesgcm\.c
+
+# RSA.  The adapter's own: it loads the key's numbers from bytes
+# (betomp skips their leading zeros) and writes the answer as bytes
+# (mptobe); a key is not loaded so in use, and Keyring's answer is an
+# mpint.  rsadecrypt's: the check that the result to the public power
+# is what was given (mpveccmp: it is, or the answer is refused), and
+# mpnorm, which trims the zero limbs at the top of a result (the
+# blinded number, the answer): how many there are is one chance in
+# 2^64 a limb, and the numbers are the blinded ones
+rsa2048 decrypt_key: branch: (betomp|mptobe|mpveccmp|mpnorm) at
+# The blinding number is given as known (decrypt_key).  It is drawn
+# afresh for each call and inverted mod n by libmp's general
+# arithmetic, whose time and sizes follow it (rsadecrypt.c says so):
+# with it secret, steptaint reports that arithmetic throughout, of a
+# number used once, multiplied in before the power and out after.
+
+# SLH-DSA: the tree's nodes are hashes on the way to the public key
+# and are in every signature
+slhdsa192s \w+: left on the stack: .*(slhdsa_treehash|sha3_squeeze_internal)
+
+# what a call leaves in the processor's registers is beyond C
+left in registers

@@ -115,6 +115,8 @@ pivotname: string;
 bout: ref Iobuf;
 stderr: ref Sys->FD;
 parts: array of ref Arfile;
+arlen := big 0;	# length of the archive being read; 0 if not known
+refused := 0;
 
 comfun: ref fn(a: string, f: array of ref File);
 
@@ -183,6 +185,8 @@ init(nil: ref Draw->Context, args: list of string)
 	bout.flush();
 	if(!allfound)
 		raise "fail: file not found";
+	if(refused)
+		raise "fail:refused";
 }
 
 #
@@ -284,6 +288,12 @@ xcmd(arname: string, files: array of ref File)
 	while((mem := Armember.rdhdr(bar)) != nil){
 		if((f := match(files, mem.name)) != nil){
 			f.found = 1;
+			if(len files == 0 && !plain(f.name)){
+				sys->fprint(stderr, "ar: %q is no file name for this directory: not extracted\n", f.name);
+				refused = 1;
+				mem.skip(bar);
+				continue;
+			}
 			fd := sys->create(f.name, Sys->OWRITE, mem.mode & 8r777);
 			if(fd == nil){
 				sys->fprint(stderr, "ar: cannot create %s: %r\n", f.name);
@@ -296,7 +306,7 @@ xcmd(arname: string, files: array of ref File)
 					dx.atime = mem.date;
 					dx.mtime = mem.date;
 					if(sys->fwstat(fd, dx) < 0)
-						sys->fprint(stderr, "ar: can't set times on %s: %r", f.name);
+						sys->fprint(stderr, "ar: can't set times on %s: %r\n", f.name);
 				}
 				fd = nil;
 				mem = nil;
@@ -417,7 +427,10 @@ openar(arname: string, mode: int, errok: int): ref Iobuf
 	fd := openrawar(arname, mode, errok);
 	if(fd == nil)
 		return nil;
-	bfd := bufio->fopen(fd, mode);
+	(ok, d) := sys->fstat(fd);
+	if(ok >= 0)
+		arlen = d.length;
+	bfd := bufio->fopen(fd, Sys->OREAD);	# it is only read by this
 	bfd.seek(big SARMAG, 0);
 	return bfd;
 }
@@ -448,12 +461,14 @@ wrerr()
 
 rderr()
 {
+	bout.flush();	# what came before
 	sys->fprint(stderr, "ar: read error: %r\n");
 	raise "fail:read error";
 }
 
 phaseerr(offset: big)
 {
+	bout.flush();
 	sys->fprint(stderr, "ar: phase error at offset %bd\n", offset);
 	raise "fail:phase error";
 }
@@ -533,6 +548,20 @@ mesg(c: int, file: string)
 }
 
 #
+# whether a member's name, which is whoever made the archive's to choose,
+# is one for a file in the current directory
+#
+plain(s: string): int
+{
+	if(s == "" || s == "." || s == ".." || s[0] == '#')
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '/')
+			return 0;
+	return 1;
+}
+
+#
 # return just the file name
 #
 trim(s: string): string
@@ -588,8 +617,16 @@ Armember.rdhdr(b: ref Iobuf): ref Armember
 	mem.gid = intof(buf[Ogid: Ogid+Lgid], 10);
 	mem.mode = intof(buf[Omode: Omode+Lmode], 8);
 	mem.size = intof(buf[Osize: Osize+Lsize], 10);
+	if(mem.size < 0 || mem.size == 16r7FFFFFFF){	# beyond an int, with its padding
+		sys->werrstr("member too big");
+		rderr();
+	}
 	if(buf[Ofmag] != ARFMAG0 || buf[Ofmag+1] != ARFMAG1)
 		phaseerr(b.offset()-big SAR_HDR);
+	if(arlen > big 0 && b.offset() + big mem.size > arlen){
+		sys->werrstr("unexpected end-of-file");
+		rderr();
+	}
 	return mem;
 }
 
@@ -600,12 +637,13 @@ intof(a: array of byte, base: int): int
 			a = a[0:i];
 			break;
 		}
-	(n, s) := str->toint(string a, base);
-	if(s != nil){
+	(n, s) := str->tobig(string a, base);
+	if(s != nil || n < big 0 || n > big 16rFFFFFFFF){
+		bout.flush();
 		sys->fprint(stderr, "ar: invalid integer in archive member's header: %q\n", string a);
 		raise "fail:error";
 	}
-	return n;
+	return int n;
 }
 
 Armember.wrhdr(mem: self ref Armember, fd: ref Sys->FD)
@@ -668,6 +706,8 @@ Armember.read(mem: self ref Armember, b: ref Iobuf): int
 		return len mem.contents;
 	mem.contents = buffer(mem.size + (mem.size&1));
 	n := b.read(mem.contents, len mem.contents);
+	if(n == mem.size && n < len mem.contents)
+		mem.contents[n++] = byte '\n';	# the last member's padding, left out
 	if(n != len mem.contents){
 		if(n >= 0)
 			sys->werrstr("unexpected end-of-file");
@@ -814,7 +854,11 @@ tn := 0;
 Arfile.page(ap: self ref Arfile): int
 {
 	mem := ap.head;
-	if(ap.fd == nil && !warned){
+	if(mem == nil)
+		return 0;
+	if(ap.fd == nil){
+		if(warned)
+			return 0;
 		pid := sys->pctl(0, nil);
 		for(i := 0;; i++){
 			name := sys->sprint("/tmp/art%d.%d.%d", pid, tn, i);

@@ -30,6 +30,7 @@ tflag := 0;
 hflag := 0;
 vflag := 0;
 fflag := 0;
+bad := 0;	# something was not extracted
 stderr: ref Sys->FD;
 bout: ref Iobuf;
 argv0 := "mkext";
@@ -83,11 +84,14 @@ init(nil: ref Draw->Context, args: list of string)
 	while((p := bin.gets('\n')) != nil){
 		if(p == "end of archive\n"){
 			fprint(stderr, "done\n");
+			if(bad)
+				quit("errors");
 			quit(nil);
 		}
 		fields := str->unquoted(p);
 		if(len fields != NFLDS){
 			warn("too few fields in file header");
+			bad = 1;
 			continue;
 		}
 		name := hd fields;
@@ -100,7 +104,22 @@ init(nil: ref Draw->Context, args: list of string)
 		fields = tl fields;
 		(mtime, nil) := str->toint(hd fields, 10);
 		fields = tl fields;
-		(bytes, nil) := str->tobig(hd fields, 10);
+		(bytes, junk) := str->tobig(hd fields, 10);
+		if(junk != nil || bytes < big 0){
+			warn("bad length in file header");
+			bad = 1;
+			continue;
+		}
+		if((cname := clean(name)) == nil){
+			warn(sys->sprint("%q: not extracted: its name leads elsewhere", name));
+			bad = 1;
+			if((mode & Sys->DMDIR) == 0)
+				seekpast(bytes);
+			continue;
+		}
+		name = cname;
+		if(name == "/")
+			continue;
 		if(args != nil){
 			if(!selected(name, args)){
 				if(bytes != big 0)
@@ -133,6 +152,23 @@ quit(s: string)
 	if(s != nil)
 		raise "fail: "+s;
 	exit;
+}
+
+# a name from the archive, which is made under destdir, or nil if some of it
+# is .. and it could be anywhere
+clean(s: string): string
+{
+	(nil, els) := sys->tokenize(s, "/");
+	r := "";
+	for(; els != nil; els = tl els){
+		if(hd els == "..")
+			return nil;
+		if(hd els != ".")
+			r += "/" + hd els;
+	}
+	if(r == "")
+		return "/";
+	return r;
 }
 
 fileprefix(prefix, s: string): int

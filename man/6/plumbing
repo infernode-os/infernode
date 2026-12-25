@@ -155,6 +155,22 @@ action to pass
 .B brutus
 the line number selected by the second parenthesised
 expression in the pattern.
+.PP
+A line whose field is none of those above is an error.
+A port's name cannot be
+.B input
+or
+.BR rules ,
+or have a
+.B /
+in it:
+it names a file of
+.IR plumber (8)'s.
+.PP
+To a rule, the data of a message whose kind is not
+.B text
+is empty.
+It is delivered as it came.
 .SH FILES
 .BI /usr/ user /lib/plumbing
 .SH SEE ALSO

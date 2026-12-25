@@ -251,6 +251,32 @@ readfile(path: string): array of byte
 	return buf[0:n];
 }
 
+# an AVIF damaged anywhere is refused, not an exception in whoever opened it
+testDamagedAvif(t: ref T)
+{
+	(rd, err) := imgload->reader("avif");
+	if(rd == nil)
+		t.fatal(err);
+	whole := readfile(FIXTURES + "/rb.avif");
+	if(len whole < 100)
+		t.fatal(sys->sprint("rb.avif: %r"));
+	vals := array[] of {byte 0, byte 1, byte 16r7f, byte 16rff};
+	for(i := 0; i < len whole && i < 400; i++)
+		for(v := 0; v < len vals; v++){
+			b := array[len whole] of byte;
+			b[0:] = whole;
+			for(j := i; j < i+4 && j < len b; j++)
+				b[j] = vals[v];
+			{
+				rd->read(bufio->aopen(b));
+			} exception e {
+			"*" =>
+				t.error(sys->sprint("bytes from %d made %d: %s", i, int vals[v], e));
+				return;
+			}
+		}
+}
+
 testDecodePng(t: ref T)		{ checkfixture(t, "rb.png", "png", (255, 0, 0), (0, 0, 255), 0); }
 # readpng's alpha that is not an RGBA image's: each made RGBA
 pngraw(t: ref T, name: string): ref RImagefile->Rawimage
@@ -660,6 +686,121 @@ testImageremapLoads(t: ref T)
 # --- PNG decode tests ---
 
 # Test decoding a minimal valid 1x1 red PNG (8-bit RGB, no interlace)
+# a file held in s, decoded; the reason if it is refused
+fromtext(s, name: string): (ref Image, string)
+{
+	return imgload->readimagedata(array of byte s, name);
+}
+
+# a PPM's header is numbers with blanks and comments between them, in lines
+# or not, and its samples are of its own maximum
+testPpmForms(t: ref T)
+{
+	needdisplay(t);
+	heads := array[] of {
+		"P3\n2 1\n255\n", "P3 2 1 255 ", "P3\n2\n1\n255\n", "P3\n# a comment 9 9\n2 1 # another\n255\n", "P3\t2\t1\r\n255\r\n",
+	};
+	for(i := 0; i < len heads; i++){
+		(im, err) := fromtext(heads[i] + "255 0 51\n0 255 102\n", "x.ppm");
+		if(im == nil){
+			t.error(sys->sprint("header %d refused: %s", i, err));
+			continue;
+		}
+		t.asserteq(im.r.dx(), 2, "width");
+		near(t, pixel(im, (0, 0)), (255, 0, 51), 0, "first pixel");
+		near(t, pixel(im, (1, 0)), (0, 255, 102), 0, "second pixel");
+	}
+	(im, err) := fromtext("P2 3 1 15 0 5 15", "x.pgm");
+	if(im == nil)
+		t.fatal("a maximum of 15 refused: " + err);
+	near(t, pixel(im, (1, 0)), (85, 85, 85), 0, "5 of 15");
+	near(t, pixel(im, (2, 0)), (255, 255, 255), 0, "15 of 15");
+}
+
+testXbmForms(t: ref T)
+{
+	needdisplay(t);
+	files := array[] of {
+		"#define a_width 8\n#define a_height 2\nstatic char a_bits[] = { 0x01, 0x80 };\n",
+		"#define a_width 8\n#define a_height 2\nstatic char a_bits[] = { 0X01, 0X80 };\n",
+		"#define a_width 8\n#define a_height 2\nstatic char a_bits[] = { 0x1,0x80};\n",
+		"#define a_width\t8 \r\n#define a_height\t2 \r\nstatic char a_bits[] = { 0x01, 0x80 };\r\n",
+	};
+	for(i := 0; i < len files; i++){
+		(im, err) := fromtext(files[i], "x.xbm");
+		if(im == nil){
+			t.error(sys->sprint("file %d refused: %s", i, err));
+			continue;
+		}
+		near(t, pixel(im, (0, 0)), (0, 0, 0), 0, sys->sprint("file %d: first", i));
+		near(t, pixel(im, (7, 0)), (255, 255, 255), 0, sys->sprint("file %d: end of the first row", i));
+		near(t, pixel(im, (7, 1)), (0, 0, 0), 0, sys->sprint("file %d: last", i));
+	}
+}
+
+timer(c, pidc: chan of int, ms: int)
+{
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+rawread(rd: RImagefile, s: string, c: chan of string)
+{
+	{
+		(im, err) := rd->read(bufio->aopen(array of byte s));
+		if(im != nil)
+			c <-= "decoded";
+		else
+			c <-= "refused: " + err;
+	} exception e {
+	"*" =>
+		c <-= "raised " + e;
+	}
+}
+
+# sizes that wrap an int, or that there is no memory for: PIC's reader read in
+# a process of its own, which died, and its caller waited for ever
+testSimpleSizes(t: ref T)
+{
+	sizes := array[] of {(65536, 65536), (46341, 46341), (30000, 30000), (16r7fffffff, 2)};
+	for(i := 0; i < len sizes; i++){
+		(w, h) := sizes[i];
+		files := array[] of {
+			("xbm", sys->sprint("#define a_width %d\n#define a_height %d\nstatic char a[] = {0x01", w, h)),
+			("pic", sys->sprint("TYPE=dump\nWINDOW=0 0 %d %d\nNCHAN=3\nCHAN=rgb\n\nabcdef", w, h)),
+		};
+		for(j := 0; j < len files; j++){
+			(fmt, s) := files[j];
+			(rd, err) := imgload->reader(fmt);
+			if(rd == nil)
+				t.fatal(err);
+			c := chan[1] of string;
+			spawn rawread(rd, s, c);
+			tc := chan[1] of int;
+			pidc := chan of int;
+			spawn timer(tc, pidc, 20000);
+			tpid := <-pidc;
+			r := "no answer";
+			alt {
+			r = <-c =>
+				;
+			<-tc =>
+				;
+			}
+			# emu goes when the last process has
+			fd := sys->open(sys->sprint("/prog/%d/ctl", tpid), Sys->OWRITE);
+			if(fd != nil)
+				sys->fprint(fd, "kill");
+			t.assert(len r > 8 && r[0:8] == "refused:", sys->sprint("%s of %d by %d: %s", fmt, w, h, r));
+		}
+		if(display != nil){
+			(im, err) := fromtext(sys->sprint("P6 %d %d 255\nabc", w, h), "x.ppm");
+			t.assert(im == nil, sys->sprint("ppm of %d by %d: %s", w, h, err));
+		}
+	}
+}
+
 testDecodePng1x1(t: ref T)
 {
 	if(readpng == nil){
@@ -1140,11 +1281,15 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DecodeWebpLossless", testDecodeWebpLossless);
 	run("DecodeWebpLossy", testDecodeWebpLossy);
 	run("DecodeAvif", testDecodeAvif);
+	run("DamagedAvif", testDamagedAvif);
 	run("DecodeSvg", testDecodeSvg);
 	run("DecodePpm", testDecodePpm);
 	run("DecodePgm", testDecodePgm);
 	run("DecodeXbm", testDecodeXbm);
 	run("DecodePic", testDecodePic);
+	run("PpmForms", testPpmForms);
+	run("XbmForms", testXbmForms);
+	run("SimpleSizes", testSimpleSizes);
 	run("DecodeBit", testDecodeBit);
 	run("WriteWide", testWriteWide);
 	run("BitHeaderFields", testBitHeaderFields);

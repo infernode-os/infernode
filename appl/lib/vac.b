@@ -19,7 +19,7 @@ BIT48SZ:        con 6;
 BIT64SZ:	con 8;
 
 Rootnamelen:	con 128;
-Rootversion:	con 2;
+Rootversion:	con 3;
 Direntrymagic:	con 16r1c4d9072;
 Metablockmagic:	con 16r5656fc79;
 Maxstringsize: con 1000;
@@ -532,6 +532,12 @@ Source.get(s: self ref Source, i: big, d: array of byte): int
 
 	npp := s.e.psize/Scoresize;	# scores per pointer block
 	np := power(npp, s.e.depth-1);	# blocks referenced by score at this depth
+	# a size larger than the depth holds: the one block of depth 0 was
+	# every block of it, and a name looked for in 2^48 bytes of them
+	if(i < big 0 || s.e.depth == 0 && i > big 0 || s.e.depth > 0 && i/np >= big npp) {
+		sys->werrstr("bad archive: block outside its file");
+		return -1;
+	}
 	for(depth := s.e.depth; depth >= 0; depth--) {
 		dtype := Pointertype0+depth-1;
 		if(depth == 0) {
@@ -589,20 +595,40 @@ Vacfile.read(v: self ref Vacfile, d: array of byte, n: int): int
 
 Vacfile.pread(v: self ref Vacfile, d: array of byte, n: int, offset: big): int
 {
+	# n bytes, or to the end of the file: as many blocks as that takes.
+	# One block at most was answered, so a reader that reads a file in
+	# one read (the module loader: every module over a block) was given
+	# part of it and failed.
 	dsize := v.s.dsize;
 if(dflag) say(sprint("vf.preadn, len d %d, n %d, offset %bd", len d, n, offset));
-	have := v.s.get(big (offset/big dsize), buf := array[dsize] of byte);
-	if(have <= 0)
-		return have;
-if(dflag) say(sprint("vacfile.pread: have=%d dsize=%d", have, dsize));
-	o := int (offset % big dsize);
-	have -= o;
-	if(have > n)
-		have = n;
-	if(have <= 0)
-		return 0;
-	d[:] = buf[o:o+have];
-	return have;
+	if(n > len d)
+		n = len d;
+	if(offset < big 0) {
+		sys->werrstr("negative offset");
+		return -1;
+	}
+	buf := array[dsize] of byte;
+	got := 0;
+	while(got < n) {
+		off := offset+big got;
+		blen := v.s.get(off/big dsize, buf);	# its bytes: dsize but in the last block
+		if(blen < 0) {
+			if(got > 0)
+				break;
+			return -1;
+		}
+		o := int (off % big dsize);
+		have := blen-o;
+		if(have <= 0)
+			break;		# the end of the file
+		if(have > n-got)
+			have = n-got;
+		d[got:] = buf[o:o+have];
+		got += have;
+		if(blen < dsize)
+			break;		# the file's last block
+	}
+	return got;
 }
 
 
@@ -625,6 +651,10 @@ mecmp(d: array of byte, i: int, elem: string, fromfossil: int): (int, int)
 	if(me == nil)
 		return (0, 1);
 	o := me.offset+6;
+	if(o+BIT16SZ > len d) {
+		sys->werrstr("bad elem in direntry");
+		return (0, 1);
+	}
 	n := g16(d, o);
 	o += BIT16SZ;
 	if(o+n > len d) {
@@ -684,6 +714,10 @@ Vacdir.walk(v: self ref Vacdir, elem: string): ref Direntry
 vfreadentry(vf: ref Vacfile, entry: int): ref Entry
 {
 if(dflag) say(sprint("vfreadentry: reading entry=%d", entry));
+	if(entry < 0) {
+		sys->werrstr("bad archive, negative entry");
+		return nil;
+	}
 	ebuf := array[Entrysize] of byte;
 	n := vf.pread(ebuf, len ebuf, big entry*big Entrysize);
 	if(n < 0)
@@ -810,7 +844,7 @@ vdroot(session: ref Session, score: Venti->Score): (ref Vacdir, ref Direntry, st
 	if(d == nil)
 		return (nil, nil, sprint("reading rootdir score: %r"));
 	if(len d != 3*Entrysize) {
-		if(len d % Entrysize != 0 && len d == 2*Entrysize != 0)	# what's in the second 40 bytes?  looks like 2nd 20 bytes of it is zero score
+		if(len d < Entrysize || len d % Entrysize != 0)	# what's in the second 40 bytes?  looks like 2nd 20 bytes of it is zero score
 			return (nil, nil, sprint("bad fossil rootdir, have %d bytes, need %d or %d", len d, Entrysize, 2*Entrysize));
 		e := Entry.unpack(d[:Entrysize]);
 		if(e == nil)
@@ -827,8 +861,13 @@ vdroot(session: ref Session, score: Venti->Score): (ref Vacdir, ref Direntry, st
 		e[j] = Entry.unpack(d[i:i+Entrysize]);
 		if(e[j] == nil)
 			return (nil, nil, sprint("reading root entry %d: %r", j));
+		# one not active has had none of its sizes looked at
+		if((e[j].flags & venti->Entryactive) == 0)
+			return (nil, nil, sprint("root entry %d is not active", j));
 		j++;
 	}
+	if(j != len e)
+		return (nil, nil, sprint("bad vac root directory, %d entries, need %d", j, len e));
 if(dflag) say("top entries unpacked");
 
 	mroot := Vacdir.mk(nil, Source.new(session, e[2]));
@@ -839,15 +878,6 @@ if(dflag) say("top entries unpacked");
 	return (Vacdir.new(session, e[0], e[1]), de, nil);
 }
 
-
-checksize(n: int): int
-{
-	if(n < 256 || n > Venti->Maxlumpsize) {
-		sys->werrstr("bad block size");
-		return 0;
-	}
-	return 1;
-}
 
 
 gstring(a: array of byte, o: int): (string, int)
@@ -864,24 +894,6 @@ gstring(a: array of byte, o: int): (string, int)
 	return (string a[o:e], e);
 }
 
-gtstring(a: array of byte, o: int, n: int): string
-{
-	e := o + n;
-	if(e > len a)
-		return nil;
-	for(i := o; i < e; i++)
-		if(a[i] == byte 0)
-			break;
-	return string a[o:i];
-}
-
-gscore(f: array of byte, i: int): Score
-{
-	s := Score(array[Scoresize] of byte);
-	s.a[0:] = f[i:i+Scoresize];
-	return s;
-}
-
 g16(f: array of byte, i: int): int
 {
 	return (int f[i] << 8) | int f[i+1];
@@ -890,11 +902,6 @@ g16(f: array of byte, i: int): int
 g32(f: array of byte, i: int): int
 {
 	return (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
-}
-
-g48(f: array of byte, i: int): big
-{
-	return big g16(f, i)<<32 | (big g32(f, i+2) & 16rFFFFFFFF);
 }
 
 g64(f: array of byte, i: int): big
@@ -916,13 +923,6 @@ p32(d: array of byte, i: int, v: int): int
 	return i+BIT32SZ;
 }
 
-p48(d: array of byte, i: int, v: big): int
-{
-	p16(d, i+0, int (v>>32));
-	p32(d, i+2, int v);
-	return i+BIT48SZ;
-}
-
 p64(d: array of byte, i: int, v: big): int
 {
 	p32(d, i+0, int (v>>32));
@@ -940,37 +940,10 @@ pstring(a: array of byte, o: int, s: string): int
 	return o+BIT16SZ+n;
 }
 
-ptstring(d: array of byte, i: int, s: string, l: int): int
-{
-	a := array of byte s;
-	if(len a > l) {
-		sys->werrstr("string too long: "+s);
-		return -1;
-	}
-	for(j := 0; j < len a; j++)
-		d[i+j] = a[j];
-	while(j < l)
-		d[i+j++] = byte 0;
-	return i+l;
-}
-
-pscore(d: array of byte, i: int, s: Score): int
-{
-	for(j := 0; j < Scoresize; j++)
-		d[i+j] = s.a[j];
-	return i+Scoresize;
-}
-
 echeck(f: array of byte, i: int, l: int)
 {
 	if(i+l > len f)
 		raise sprint("too small: buffer length is %d, requested %d bytes starting at offset %d", len f, l, i);
-}
-
-egscore(f: array of byte, i: int): (Score, int)
-{
-	echeck(f, i, Scoresize);
-	return (gscore(f, i), i+Scoresize);
 }
 
 egstring(a: array of byte, o: int): (string, int)
@@ -991,12 +964,6 @@ eg32(f: array of byte, i: int): (int, int)
 {
 	echeck(f, i, BIT32SZ);
 	return (g32(f, i), i+BIT32SZ);
-}
-
-eg48(f: array of byte, i: int): (big, int)
-{
-	echeck(f, i, BIT48SZ);
-	return (g48(f, i), i+BIT48SZ);
 }
 
 eg64(f: array of byte, i: int): (big, int)

@@ -522,6 +522,27 @@ testToolArgsHeredocExec(t: ref T)
 	t.assertseq(args, "cat <<EOF\nhi\nEOF", "exec heredoc: unchanged");
 }
 
+# A repeated read-only call: said to be the same only when its result is
+# (it was not made, and "nothing has changed" said of a file a job, the
+# user or another agent had changed since).
+testReadCache(t: ref T)
+{
+	long := "";
+	for(i := 0; i < 40; i++)
+		long += "a line of the file\n";
+	agentlib->dedupreset();
+	t.assertseq(agentlib->dedupresult("read", "/x", long), "", "a first read is given");
+	t.assertsne(agentlib->dedupresult("read", "/x", long), "", "the same again is said to be");
+	t.assertseq(agentlib->dedupresult("read", "/x", long + "more\n"), "", "changed since, it is given");
+	t.assertsne(agentlib->dedupresult("read", "/x", long + "more\n"), "", "and that again is the same");
+	t.assertseq(agentlib->dedupresult("read", "/x", long), "", "changed back, it is given");
+	t.assertseq(agentlib->dedupresult("read", "/y", long), "", "another file is its own");
+	t.assertseq(agentlib->dedupresult("read", "/s", "running"), "", "a short one is given");
+	t.assertseq(agentlib->dedupresult("read", "/s", "running"), "", "and again: the note is longer");
+	t.assertseq(agentlib->dedupresult("write", "/z a", "ok"), "", "a write is given");
+	t.assertseq(agentlib->dedupresult("read", "/x", long), "", "and what was read before it is again");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -547,6 +568,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	# parseaction — DONE handling (no /tool needed)
+	run("ReadCache", testReadCache);
 	run("ParseDone", testParseDone);
 	run("ParseDoneLower", testParseDoneLower);
 	run("ParseDoneMarkdown", testParseDoneMarkdown);

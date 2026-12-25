@@ -59,7 +59,10 @@ struct Curve {
 	limb	b[MAXLIMB];	/* y^2 = x^3 - 3x + b */
 	limb	gx[MAXLIMB];
 	limb	gy[MAXLIMB];
+	const limb	*gtab;	/* multiples of the base point: eccbase.h */
 };
+
+#include "eccbase.h"
 
 static const Curve P256 = {
 	32,
@@ -78,6 +81,7 @@ static const Curve P256 = {
 	{0x3BCE3C3E27D2604BULL, 0x651D06B0CC53B0F6ULL, 0xB3EBBD55769886BCULL, 0x5AC635D8AA3A93E7ULL},
 	{0xF4A13945D898C296ULL, 0x77037D812DEB33A0ULL, 0xF8BCE6E563A440F2ULL, 0x6B17D1F2E12C4247ULL},
 	{0xCBB6406837BF51F5ULL, 0x2BCE33576B315ECEULL, 0x8EE7EB4A7C0F9E16ULL, 0x4FE342E2FE1A7F9BULL},
+	p256gtab,
 };
 
 static const Curve P384 = {
@@ -104,6 +108,7 @@ static const Curve P384 = {
 	 0x6E1D3B628BA79B98ULL, 0x8EB1C71EF320AD74ULL, 0xAA87CA22BE8B0537ULL},
 	{0x7A431D7C90EA0E5FULL, 0x0A60B1CE1D7E819DULL, 0xE9DA3113B5F0B8C0ULL,
 	 0xF8F41DBD289A147CULL, 0x5D9E98BF9292DC29ULL, 0x3617DE4A96262C6FULL},
+	p384gtab,
 };
 
 /*
@@ -574,13 +579,83 @@ ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
 	secureZero(&acc, sizeof acc);
 }
 
-/* the base point */
+/*
+ * r = k * G, k nbytes big-endian: the base point's multiples are
+ * constants, so nearly all the doublings of ptmul are done already.
+ * k is 2*nbytes four-bit digits, k = sum d[i] 16^i, and table t of
+ * eccbase.h holds d * 16^(COMBD*t) * G for each digit d but 0.  Taking
+ * the digits COMBD apart together,
+ *	k = sum over j < COMBD of 16^j * (sum over t of d[COMBD*t + j] * 16^(COMBD*t) * G)
+ * which is, from the top j down, four doublings and then one addition
+ * for each table: 28 doublings and 96 additions for P-384, where ptmul
+ * has 380 and 110.  (The method is Lim and Lee's comb, with windows
+ * for teeth; crypto-notes' note 000002 is where the measurements that
+ * chose it are.)  Key generation and signing are this, and
+ * verification's half that is on the base point; they were ptmul on
+ * the base point, nearly four times the field multiplications: a key
+ * is made in a third of the time, a signature in two fifths, and one
+ * is verified in two thirds (x86-64).
+ *
+ * As in ptmul every digit's entry is read whatever the digit, each
+ * addition is the complete one, and a 0 digit adds the identity.
+ */
+enum { COMBD = 8 };
+
+/* r = the table's entry for digit w (1..15), or the identity for 0 */
 static void
-ptbase(const Curve *C, Pt *r)
+gselect(const Curve *C, Pt *r, const limb *tab, int w, const limb *one)
 {
-	mto(&C->p, r->x, C->gx);
-	mto(&C->p, r->y, C->gy);
-	mone(&C->p, r->z);
+	limb mask, d;
+	int i, j, n;
+
+	n = C->p.n;
+	fzero(r->x, n);
+	fzero(r->y, n);
+	for(i = 1; i < 16; i++){
+		d = (limb)(i ^ w);
+		mask = bitmask((d - 1) >> 63);	/* all ones iff d == 0 */
+		for(j = 0; j < n; j++){
+			r->x[j] |= tab[j] & mask;
+			r->y[j] |= tab[n + j] & mask;
+		}
+		tab += 2*n;
+	}
+	/* w == 0: (0 : 1 : 0); otherwise (x : y : 1) */
+	d = (limb)w;
+	mask = bitmask((d - 1) >> 63);
+	for(j = 0; j < n; j++){
+		r->y[j] |= one[j] & mask;
+		r->z[j] = one[j] & ~mask;
+	}
+}
+
+static void
+ptbasemul(const Curve *C, Pt *r, const uchar *k)
+{
+	Pt acc, t;
+	felem bm, one;
+	int i, j, q, n, ntab, w;
+
+	n = C->p.n;
+	ntab = 2*C->nbytes / COMBD;
+	mto(&C->p, bm, C->b);
+	mone(&C->p, one);
+	ptidentity(C, &acc);
+	for(j = COMBD-1; j >= 0; j--){
+		if(j != COMBD-1)
+			for(i = 0; i < 4; i++)
+				ptdouble(C, &acc, &acc, bm);
+		for(q = 0; q < ntab; q++){
+			/* digit COMBD*q + j, counted from the least significant */
+			i = COMBD*q + j;
+			w = (k[C->nbytes-1 - i/2] >> (i & 1 ? 4 : 0)) & 0xF;
+			gselect(C, &t, C->gtab + q*15*2*n, w, one);
+			ptadd(C, &acc, &acc, &t, bm);
+		}
+	}
+	*r = acc;
+	secureZero(&t, sizeof t);
+	secureZero(&acc, sizeof acc);
 }
 
 /*
@@ -670,8 +745,7 @@ keygen(const Curve *C, uchar *priv, uchar *pubx, uchar *puby)
 
 	if(randscalar(C, priv) < 0)
 		return -1;
-	ptbase(C, &g);
-	ptmul(C, &r, priv, &g);
+	ptbasemul(C, &r, priv);
 	if(ptaffine(C, x, y, &r) < 0)
 		return -1;
 	ftobytes(pubx, x, C->p.n);
@@ -733,7 +807,7 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	Noncestate ns;
 	uchar k[48], xb[48], hb[48];
 	felem e, d, r, s, km, t;
-	Pt g, R;
+	Pt R;
 	int i, rv;
 
 	Q = &C->q;
@@ -752,7 +826,6 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	noncestart(&ns, noncehlen(8*C->nbytes), xb, C->nbytes, hb, C->nbytes, (uchar*)rnd, nrnd);
 	mto(Q, d, d);
 	mto(Q, e, e);
-	ptbase(C, &g);
 	rv = -1;
 	for(i = 0; i < 100; i++){
 		/*
@@ -764,7 +837,7 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 		if(fiszero(km, Q->n) || !fless(km, Q->m, Q->n))
 			continue;
 		/* r = x(kG) mod n; x < p < 2n */
-		ptmul(C, &R, k, &g);
+		ptbasemul(C, &R, k);
 		if(ptaffine(C, r, nil, &R) < 0)
 			continue;
 		freduce(Q, r, r);
@@ -816,7 +889,7 @@ ecdsaverify(const Curve *C, const uchar *sig, const uchar *pubx, const uchar *pu
 	const Mont *Q;
 	felem r, s, e, w, u1, u2, x;
 	uchar b1[48], b2[48];
-	Pt g, pub, p1, p2;
+	Pt pub, p1, p2;
 	felem bm;
 
 	Q = &C->q;
@@ -840,8 +913,7 @@ ecdsaverify(const Curve *C, const uchar *sig, const uchar *pubx, const uchar *pu
 	ftobytes(b1, u1, Q->n);
 	ftobytes(b2, u2, Q->n);
 
-	ptbase(C, &g);
-	ptmul(C, &p1, b1, &g);
+	ptbasemul(C, &p1, b1);
 	ptmul(C, &p2, b2, &pub);
 	mto(&C->p, bm, C->b);
 	ptadd(C, &p1, &p1, &p2, bm);
@@ -853,24 +925,65 @@ ecdsaverify(const Curve *C, const uchar *sig, const uchar *pubx, const uchar *pu
 
 /*
  * Public API
+ *
+ * The operations on a private key run in a frame of their own (the call
+ * through a volatile pointer keeps a compiler from merging it with this
+ * one) and the stack they used is cleared after them: the field
+ * arithmetic leaves sums and products made from the scalar in its own
+ * frames, which the functions above cannot reach.  Eccstack is more than
+ * the deepest of them goes (P-384's signature, 4.8K on x86-64).
  */
+enum { Eccstack = 6144 };
+
+static int
+keygenclear(const Curve *C, uchar *priv, uchar *pubx, uchar *puby)
+{
+	int (*volatile f)(const Curve*, uchar*, uchar*, uchar*) = keygen;
+	int rv;
+
+	rv = f(C, priv, pubx, puby);
+	secureStackClear(Eccstack);
+	return rv;
+}
+
+static int
+ecdhclear(const Curve *C, uchar *shared, const uchar *priv, const uchar *peerx, const uchar *peery)
+{
+	int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, const uchar*) = ecdh;
+	int rv;
+
+	rv = f(C, shared, priv, peerx, peery);
+	secureStackClear(Eccstack);
+	return rv;
+}
+
+static int
+ecdsasignclear(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, int hashlen)
+{
+	int (*volatile f)(const Curve*, uchar*, const uchar*, const uchar*, int) = ecdsasign;
+	int rv;
+
+	rv = f(C, sig, priv, hash, hashlen);
+	secureStackClear(Eccstack);
+	return rv;
+}
 
 int
 p256_keygen(uchar priv[32], ECpoint *pub)
 {
-	return keygen(&P256, priv, pub->x, pub->y);
+	return keygenclear(&P256, priv, pub->x, pub->y);
 }
 
 int
 p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub)
 {
-	return ecdh(&P256, shared, priv, peerpub->x, peerpub->y);
+	return ecdhclear(&P256, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen)
 {
-	return ecdsasign(&P256, sig, priv, hash, hashlen);
+	return ecdsasignclear(&P256, sig, priv, hash, hashlen);
 }
 
 int
@@ -882,19 +995,19 @@ p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen)
 int
 p384_keygen(uchar priv[48], ECpoint384 *pub)
 {
-	return keygen(&P384, priv, pub->x, pub->y);
+	return keygenclear(&P384, priv, pub->x, pub->y);
 }
 
 int
 p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub)
 {
-	return ecdh(&P384, shared, priv, peerpub->x, peerpub->y);
+	return ecdhclear(&P384, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen)
 {
-	return ecdsasign(&P384, sig, priv, hash, hashlen);
+	return ecdsasignclear(&P384, sig, priv, hash, hashlen);
 }
 
 int

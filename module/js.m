@@ -98,6 +98,10 @@ Js: module
 		events:	chan of ref Event;	# from the host; Quit ends the page
 		# (where in the realm's namespace, what is bound there, writable)
 		grants:	list of (string, string, int);
+		# the directory the realm's namespace is made in: it makes it,
+		# and the host removes it when the page is gone.  No other realm
+		# has it, another emulator's of the same /tmp included.
+		tree:	string;
 		# around each task
 		lock:	ref fn(id: int);
 		unlock:	ref fn(id: int);
@@ -161,7 +165,11 @@ Js: module
 		# the rest in place of parsing and compiling them again.  nil:
 		# each realm compiles its own.
 		shared:	ref Shared;
-		shadow:	string;	# the directory the page's name space is made in, which the host names and removes
+		# called unlocked, before a script's request (fetch, an
+		# XMLHttpRequest, sendBeacon) that is not a GET or HEAD is
+		# sent: nil, or why the host refuses it (a session whose posts
+		# wait for approval).  nil function: all are sent.
+		maysend:	ref fn(id: int, method, url: string): string;
 	};
 
 	Shared: adt {

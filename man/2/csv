@@ -51,7 +51,7 @@ quoted as required by the
 format:
 the result is quoted if
 .I s
-contains comma, newline, or a quote (and all embedded quotes are doubled).
+contains comma, newline, carriage return, or a quote (and all embedded quotes are doubled).
 .SH SOURCE
 .B /appl/lib/csv.b
 .SH SEE ALSO

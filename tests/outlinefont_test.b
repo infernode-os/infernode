@@ -12,7 +12,7 @@ include "sys.m";
 
 include "draw.m";
 	drawm: Draw;
-	Display: import drawm;
+	Display, Image, Rect: import drawm;
 
 include "testing.m";
 	testing: Testing;
@@ -137,7 +137,7 @@ testOpenInvalidFormat(t: ref T)
 testOpenTooSmall(t: ref T)
 {
 	data := array[2] of { * => byte 0 };
-	(face, err) := outlinefont->open(data, "cff");
+	(face, err) := outlinefont->open(data, "ttf");
 	t.assert(face == nil, "tiny data rejected");
 	t.assert(err != nil, "error message for too small");
 	t.log("error: " + err);
@@ -148,7 +148,7 @@ testOpenBadVersion(t: ref T)
 	data := array[10] of { * => byte 0 };
 	data[0] = byte 2;	# major version 2 (unsupported)
 	data[2] = byte 4;	# hdrsize
-	(face, err) := outlinefont->open(data, "cff");
+	(face, err) := outlinefont->open(data, "ttf");
 	t.assert(face == nil, "CFF version 2 rejected");
 	t.log("error: " + err);
 }
@@ -329,7 +329,205 @@ testBadEndpoints(t: ref T)
 	}
 }
 
+# A GPOS feature list naming lookups past the lookup list (a fuzzed web
+# font's kern and mark features): Face.kern and Face.markanchor indexed
+# the list with them, "array bounds error" in the line breaker.  Such an
+# index names no lookup.
+testBadLookupIndex(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/texgyre/texgyretermes-regular.otf");
+	if(data == nil)
+		t.skip("no /fonts/texgyre/texgyretermes-regular.otf");
+	(gpos, nil) := table(data, "GPOS");
+	if(gpos < 0)
+		t.skip("the font has no GPOS");
+	(kern, nil) := table(data, "kern");
+	if(kern >= 0)
+		t.skip("the font has a kern table");
+	bad := array[len data] of byte;
+	bad[0:] = data;
+	flist := gpos + u16(data, gpos + 6);
+	nl := u16(data, gpos + u16(data, gpos + 8));
+	nf := u16(data, flist);
+	changed := 0;
+	for(i := 0; i < nf; i++) {
+		e := flist + 2 + i*6;
+		tag := string data[e:e+4];
+		if(tag != "kern" && tag != "mark")
+			continue;
+		fo := flist + u16(data, e + 4);
+		cnt := u16(data, fo + 2);
+		for(j := 0; j < cnt; j++) {
+			v := nl + 7*j + 1;
+			bad[fo + 4 + 2*j] = byte (v >> 8);
+			bad[fo + 4 + 2*j + 1] = byte v;
+			changed++;
+		}
+	}
+	if(changed == 0)
+		t.skip("the font has no kern or mark feature");
+	(f, err) := outlinefont->open(bad, "ttf");
+	if(f == nil)
+		t.fatal("open the altered font: " + err);
+	a := f.chartogid('A');
+	v := f.chartogid('V');
+	{
+		t.asserteq(f.kern(a, v), 0, "kern of A V by lookups that are none");
+		f.markanchor(a, v);
+	} exception e {
+	"*" =>
+		t.fatal("kerning it: " + e);
+	}
+	# the font as it was still kerns A V
+	(g, nil) := outlinefont->open(data, "ttf");
+	if(g != nil)
+		t.assertne(g.kern(a, v), 0, "the unchanged font kerns A V");
+}
+
+# A long loca whose offsets have the top bit set, or are large enough to
+# wrap an int added to the glyf table's place (a fuzzed web font's):
+# the glyph was read before the font's data, and ymax (CSS's ex unit,
+# x's height) raised "array bounds error" in the style pass.  Such a
+# glyph is empty; its neighbours as they were.
+testBadLoca(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/ttf/dejavu/DejaVuSans.ttf");
+	if(data == nil)
+		t.skip("no /fonts/ttf/dejavu/DejaVuSans.ttf");
+	(head, nil) := table(data, "head");
+	(loca, nil) := table(data, "loca");
+	if(head < 0 || loca < 0)
+		t.fatal("no head or loca");
+	if(u16(data, head + 50) != 1)
+		t.skip("DejaVu Sans's loca is not long");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, nil) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open DejaVu Sans");
+	gx := f.chartogid('x');
+	go := f.chartogid('o');
+	t.assert(gx > 0 && go > 0, "glyphs for x and o");
+	yx := f.ymax(go);
+	bad := array[len data] of byte;
+	bad[0:] = data;
+	# x's offset negative as an int, o's past 2^31 less the table's place
+	put32(bad, loca + 4*gx, int 16r80000010);
+	put32(bad, loca + 4*go, 16r7FFFFFF0);
+	(bf, berr) := outlinefont->open(bad, "ttf");
+	if(bf == nil)
+		t.fatal("open the altered font: " + berr);
+	img := disp.newimage(((0, 0), (64, 64)), Draw->GREY8, 0, Draw->White);
+	for(l := gx :: go :: nil; l != nil; l = tl l) {
+		{
+			t.asserteq(bf.ymax(hd l), 0, sys->sprint("glyph %d's ymax", hd l));
+			bf.drawglyph(hd l, 32.0, img, (8, 48), disp.black);
+		} exception e {
+		"*" =>
+			t.fatal(sys->sprint("glyph %d: %s", hd l, e));
+		}
+	}
+	gl := bf.chartogid('l');
+	t.assert(bf.ymax(gl) > 0, "l's ymax");
+	t.assert(yx > 0, "o's ymax in the font as it was");
+}
+
+put32(d: array of byte, o: int, v: int)
+{
+	d[o] = byte (v >> 24);
+	d[o+1] = byte (v >> 16);
+	d[o+2] = byte (v >> 8);
+	d[o+3] = byte v;
+}
+
 # a table's offset and length in a TrueType font, -1 if it has none
+# A GSUB whose features all name one list of lookups, and whose lookups
+# all name one list of subtables: each was read as a copy of its own,
+# so a 139K font of a fuzzed page (page-fuzz 977997) took 440MB, the
+# heap was full, and the page broke.  Here 4000 features naming one
+# list of 3000 lookups and 4000 lookups naming one list of 3000
+# subtables, put in TeX Gyre Termes in place of its own: the font opens,
+# and holds a few megabytes, not the 300 the copies would be.
+testAliasedLists(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/texgyre/texgyretermes-regular.otf");
+	if(data == nil)
+		t.skip("no /fonts/texgyre/texgyretermes-regular.otf");
+	rec := -1;
+	for(i := 0; i < u16(data, 4); i++)
+		if(string data[12+16*i:12+16*i+4] == "GSUB")
+			rec = 12 + 16*i;
+	if(rec < 0)
+		t.skip("the font has no GSUB");
+	(nf, nl, n) := (4000, 4000, 3000);
+	ftab := 10 + 2 + nf*6;		# the one feature table
+	llist := ftab + 4 + 2*n;	# the lookup list
+	lk := llist + 2 + 2*nl;	# the one lookup
+	g := array[lk + 6 + 2*n] of {* => byte 0};
+	put16(g, 0, 1);
+	put16(g, 6, 10);		# feature list; no scripts
+	put16(g, 8, llist);
+	put16(g, 10, nf);
+	for(i = 0; i < nf; i++) {
+		g[12+6*i:] = array of byte "liga";
+		put16(g, 12+6*i+4, ftab - 10);
+	}
+	put16(g, ftab + 2, n);	# lookup indices, all 0
+	put16(g, llist, nl);
+	for(i = 0; i < nl; i++)
+		put16(g, llist + 2 + 2*i, lk - llist);
+	put16(g, lk, 1);
+	put16(g, lk + 4, n);
+	for(i = 0; i < n; i++)
+		put16(g, lk + 6 + 2*i, 6);
+	bad := array[len data + len g] of byte;
+	bad[0:] = data;
+	bad[len data:] = g;
+	put16(bad, rec + 8, len data >> 16);
+	put16(bad, rec + 10, len data);
+	put16(bad, rec + 12, len g >> 16);
+	put16(bad, rec + 14, len g);
+	h0 := heapnow();
+	(f, err) := outlinefont->open(bad, "ttf");
+	h1 := heapnow();
+	if(f == nil)
+		t.fatal("open the altered font: " + err);
+	t.assert(f.chartogid('A') > 0, "the font still maps A");
+	t.assert(h1 - h0 < big (8*1024*1024), sys->sprint("opening it took %bd bytes", h1 - h0));
+}
+
+put16(d: array of byte, o, v: int)
+{
+	d[o] = byte (v >> 8);
+	d[o+1] = byte v;
+}
+
+heapnow(): big
+{
+	fd := sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return big 0;
+	buf := array[1024] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return big 0;
+	(nil, l) := sys->tokenize(string buf[0:n], "\n");
+	for(; l != nil; l = tl l) {
+		(nf, f) := sys->tokenize(hd l, " ");
+		if(nf == 8 && hd tl tl tl tl tl tl tl f == "heap")
+			return big hd f;
+	}
+	return big 0;
+}
+
 table(d: array of byte, tag: string): (int, int)
 {
 	n := u16(d, 4);
@@ -512,6 +710,76 @@ testCffWords(t: ref T)
 	t.asserteq(bot, -2000, "its bottom");
 }
 
+# A glyph too large to be worth making whole is made where it shows: the same
+# pixels as the whole one has there, and in the time a small one takes however
+# large it is (one of 8000 pixels took seconds, and a larger one was left out).
+testLargeGlyph(t: ref T)
+{
+	if(outlinefont == nil)
+		t.skip("outlinefont module not available");
+	data := readall("/fonts/go/Go-Regular.ttf");
+	if(data == nil)
+		t.skip("no /fonts/go/Go-Regular.ttf");
+	disp := Display.allocate(nil);
+	if(disp == nil)
+		t.skip("no display");
+	outlinefont->init(disp);
+	(f, err) := outlinefont->open(data, "ttf");
+	if(f == nil)
+		t.fatal("open: " + err);
+	size := 2500.0;
+	o := f.chartogid('o');
+	whole := disp.newimage(((0, 0), (1600, 1600)), Draw->GREY8, 0, Draw->White);
+	if(whole == nil)
+		t.skip("no memory for an image");
+	f.drawglyph(o, size, whole, (0, 1500), disp.black);
+	wb := array[64*64] of byte;
+	pb := array[64*64] of byte;
+	inked := 0;
+	for(y := 0; y < 1600; y += 200)
+		for(x := 0; x < 1600; x += 200) {
+			r := Rect((x, y), (x + 64, y + 64));
+			part := disp.newimage(r, Draw->GREY8, 0, Draw->White);
+			f.drawglyph(o, size, part, (0, 1500), disp.black);
+			whole.readpixels(r, wb);
+			part.readpixels(r, pb);
+			for(i := 0; i < len wb; i++) {
+				if(wb[i] != byte 255)
+					inked++;
+				if(wb[i] != pb[i]) {
+					t.error(sys->sprint("at %d %d: %d, not %d", x + i%64, y + i/64, int pb[i], int wb[i]));
+					break;
+				}
+			}
+		}
+	t.assert(inked > 1000, "the glyph is drawn");
+	# only the clip rectangle, not the image, says what shows
+	whole.clipr = Rect((400, 700), (464, 764));
+	whole.draw(whole.clipr, disp.white, nil, (0, 0));
+	f.drawglyph(o, size, whole, (0, 1500), disp.black);
+	part := disp.newimage(whole.clipr, Draw->GREY8, 0, Draw->White);
+	f.drawglyph(o, size, part, (0, 1500), disp.black);
+	whole.readpixels(part.r, wb);
+	part.readpixels(part.r, pb);
+	for(i := 0; i < len wb && wb[i] == pb[i]; i++)
+		;
+	t.asserteq(i, len wb, "the same through a clip rectangle");
+
+	# inside l's stem
+	t0 := sys->millisec();
+	l := f.chartogid('l');
+	for(size = 5000.0; size < 200000.0; size *= 2.0) {
+		small := disp.newimage(((0, 0), (64, 64)), Draw->GREY8, 0, Draw->White);
+		mid := f.glyphwidth(l, size) / 2;
+		f.drawglyph(l, size, small, (32 - mid, 32 + int (size * 0.4)), disp.black);
+		small.readpixels(small.r, pb);
+		t.asserteq(int pb[32*64 + 32], 0, sys->sprint("l at %g pixels", size));
+	}
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("%d ms", ms));
+	t.assert(ms < 3000, sys->sprint("in time: %d ms", ms));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -545,8 +813,12 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CacheIsolation", testCacheIsolation);
 	run("MultiContourGlyphs", testMultiContourGlyphs);
 	run("BadEndpoints", testBadEndpoints);
+	run("BadLoca", testBadLoca);
+	run("BadLookupIndex", testBadLookupIndex);
+	run("AliasedLists", testAliasedLists);
 	run("Substitute", testSubstitute);
 	run("CffWords", testCffWords);
+	run("LargeGlyph", testLargeGlyph);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

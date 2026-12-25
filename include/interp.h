@@ -45,6 +45,7 @@ enum
 	Prestrict = 1<<2,	/* enforce memory limits */
 	Prestricted = 1<<3,
 	Pkilled = 1<<4,
+	Pkillmark = 1<<6,	/* Prog alone: one of a killer's that kills by user (killsome) */
 	Pbadpc = 1<<7,		/* #635: reported once by vmachine's queue scan */
 	Pprivatemem = 1<<5	/* keep heap and stack private */
 };
@@ -525,6 +526,7 @@ extern	void	destroyrestore(Dsave*);
  */
 extern	int	gcpending;
 extern	void	(*gcafter)(void);
+extern	int	gcdead(void*);
 #define gcidle()	do{ if(gcpending && gchalt == 0 && gcafter != nil) gcafter(); }while(0)
 
 extern	int	bflag;
@@ -636,8 +638,8 @@ extern	void		i420modinit(void);
 extern	void		keyringmodinit(void);
 extern	void		killcomm(Progq **p);
 extern	int		killprog(Prog*, char*);
-extern	int		killgrp(Prog*, char*);
-extern	int		killgrptree(Prog*, char*);
+extern	int		killgrp(Prog*, char*, int);
+extern	int		killgrptree(Prog*, char*, int);
 extern	Modlink*	linkmod(Module*, Import*, int);
 extern	Modlink*	mklinkmod(Module*, int);
 extern	Module*		load(char*);
@@ -684,7 +686,7 @@ extern	void		release(void);
 extern	void		releasex(void);
 extern	void		retnstr(char*, int, String**);
 extern	void		retstr(char*, String**);
-extern	void		rungc(Prog*);
+extern	void		rungc(Prog**);
 extern	void		runtime(Module*, Link*, char*, int, uchar*, void(*)(void*), Type*);
 extern	void		safemem(void*, Type*, void (*)(void*));
 extern	int		segflush(void *, ulong);

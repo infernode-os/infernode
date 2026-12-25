@@ -63,8 +63,13 @@ init(nil: ref Draw->Context, args: list of string)
 	draw = load Draw Draw->PATH;
 	bufio = load Bufio Bufio->PATH;
 	stdout := sys->fildes(1);
+	harness := 0;	# -j: testharness.js tests (tools/ref/wptjs.py): each line "url number -seconds"
+	if(len args == 5 && hd tl args == "-j") {
+		harness = 1;
+		args = tl args;
+	}
 	if(len args != 4) {
-		sys->fprint(sys->fildes(2), "usage: charonbatch width height list\n");
+		sys->fprint(sys->fildes(2), "usage: charonbatch [-j] width height list\n");
 		halt();
 		return;
 	}
@@ -73,7 +78,8 @@ init(nil: ref Draw->Context, args: list of string)
 	lfile := hd tl tl tl args;
 	# animations as a reftest's screenshot has them: a few frames
 	# after the page loads (style(2)'s /env/animtime)
-	if((af := sys->create("/env/animtime", Sys->OWRITE, 8r666)) != nil)
+	# (a testharness.js test watches them run)
+	if(!harness && (af := sys->create("/env/animtime", Sys->OWRITE, 8r666)) != nil)
 		sys->fprint(af, "0.1");
 	af = nil;
 	disp := Display.allocate(nil);
@@ -105,7 +111,9 @@ init(nil: ref Draw->Context, args: list of string)
 		opt := "";
 		if(n == 3)
 			opt = hd tl tl fl;
-		if(opt == "-s" || opt == "-sp")
+		if(harness)
+			e = harnessed(disp, url, w, h, int opt[1:] * 1000);
+		else if(opt == "-s" || opt == "-sp")
 			e = scripted(disp, img, url, out, w, h, opt == "-sp");
 		else
 			e = render(disp, img, url, out, w, h, opt);
@@ -275,6 +283,50 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 		page->set("scripts off");
 		return "exception: " + x + where();
 	}
+}
+
+# a testharness.js test, in a session of its own, until its results have
+# been posted (testharnessreport.js says so on the console) or ms are up
+harnessed(disp: ref Display, url: string, w, h, ms: int): string
+{
+	if(browser == nil) {
+		browser = load Browser Browser->PATH;
+		dom = load Dom Dom->PATH;
+		if(browser == nil || dom == nil)
+			return sys->sprint("load browser: %r");
+		if((err := browser->init(disp)) != nil)
+			return err;
+	}
+	s := Session.new(w, h);
+	e := "no result";
+	{
+		s.configure("scripts on");
+		s.open(url);
+		t0 := sys->millisec();
+		handled := 0;
+		pg: ref Pg;
+	Wait:	while(sys->millisec() - t0 < ms) {
+			sys->sleep(10);
+			if((p := s.pg) == nil)
+				continue;
+			if(p != pg) {	# (a page the test went to)
+				pg = p;
+				handled = 0;
+			}
+			for(l := p.console; l != nil; l = tl l)
+				if(hd l == "WPTDONE") {
+					e = nil;
+					break Wait;
+				}
+			handled = hand(s, url, handled);
+		}
+	} exception x {
+	"*" =>
+		e = "exception: " + x + where();
+	}
+	s.close();
+	page->set("scripts off");
+	return e;
 }
 
 # what the page's console has asked for since n were done ("TESTDRIVER

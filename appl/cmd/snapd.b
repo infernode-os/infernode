@@ -85,7 +85,10 @@ init(nil: ref Draw->Context, args: list of string)
 		'1' =>	oneshot = 1;
 		'a' =>	addr = arg->earg();
 		'p' =>	trees = arg->earg() :: trees;
-		'm' =>	maxdata = big arg->earg();
+		'm' =>
+			maxdata = big arg->earg();
+			if(maxdata <= big 0)
+				arg->usage();
 		* =>	arg->usage();
 		}
 	if(arg->argv() != nil)
@@ -187,7 +190,7 @@ vacput(): string
 		}
 	}
 	sys->remove(outpath);
-	# vacput prints "vac:<40 hex>" on its last line
+	# vacput prints "vac:<96 hex>" (a SHA-384 score) on its last line
 	(nil, lines) := sys->tokenize(out, "\n");
 	for(; lines != nil; lines = tl lines)
 		if(len hd lines > 4 && (hd lines)[0:4] == "vac:")

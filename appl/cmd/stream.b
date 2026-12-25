@@ -67,18 +67,23 @@ init(nil: ref Draw->Context, argv: list of string)
 		spawn stream(f1, f2, bsize, sync);
 	}
 	if(sync != nil){	# count them back in
-		<-sync;
+		bad := <-sync;
 		if(argc > 1)
-			<-sync;
+			bad |= <-sync;
+		if(bad)
+			fail("stream");
 	}
 }
 
 stream(source: ref Sys->FD, sink: ref Sys->FD, bufsize: int, sync: chan of int)
 {
-	if(sys->stream(source, sink, bufsize) < 0)
+	bad := 0;
+	if(sys->stream(source, sink, bufsize) < 0){
 		sys->fprint(stderr, "stream: error streaming data: %r\n");
+		bad = 1;
+	}
 	if(sync != nil)
-		sync <-= 1;
+		sync <-= bad;
 }
 
 eopen(name: string, mode: int): ref Sys->FD

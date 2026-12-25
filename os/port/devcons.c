@@ -1384,7 +1384,7 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		renameuser(eve, buf);
 		renameproguser(eve, buf);
 		kstrdup(&eve, buf);
-		kstrdup(&up->env->user, buf);
+		setuser(up->env, buf);
 		break;
 
 	case Quser:
@@ -1398,7 +1398,7 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		buf[n] = 0;
 		if(buf[n-1] == '\n')
 			buf[n-1] = 0;
-		kstrdup(&up->env->user, buf);
+		setuser(up->env, buf);
 		break;
 
 #ifdef CHAOS

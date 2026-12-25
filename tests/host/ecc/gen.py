@@ -4,6 +4,7 @@
 #   ecdh BITS d x y z               x-coordinate of d*(x, y) is z
 #   sig  BITS x y hash r s          (r, s) is OpenSSL's ECDSA signature of hash by (x, y)
 # Run: python3 -I tests/host/ecc/gen.py > tests/host/ecc/vectors.txt
+#      python3 -I tests/host/ecc/edges.py >> tests/host/ecc/vectors.txt   (the edges: see there)
 import os, sys, hashlib
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, Prehashed

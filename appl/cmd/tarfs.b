@@ -254,16 +254,37 @@ putfile(f: ref File)
 		}
 		g := df.find(d);
 		if(g == nil){
+			# a directory the archive has no entry for, or none yet.
+			# It can be read and walked: with the file's own mode,
+			# 644, nothing below it was reached.
 			g = ref *f;
 			g.name = d;
-			g.mode |= Sys->DMDIR;
+			g.mode |= Sys->DMDIR | 8r555;
+			g.length = big 0;
 			df.enter(g);
+		}else if((g.mode & Sys->DMDIR) == 0){
+			g.mode |= Sys->DMDIR | 8r555;
+			g.length = big 0;
 		}
 		n = rest;
 		df = g;
 	}
-	if(f.name != "." && f.name != "..")
+	if(f.name == nil || f.name == "." || f.name == "..")
+		return;
+	if((g := df.find(f.name)) == nil){
 		df.enter(f);
+		return;
+	}
+	# the later of two of one name is the one that counts, and a
+	# directory's own entry may follow what is in it
+	if((g.mode & Sys->DMDIR) == 0 || g.children == nil || (f.mode & Sys->DMDIR)){
+		g.mode = f.mode;
+		g.length = f.length;
+		g.offset = f.offset;
+	}
+	g.uid = f.uid;
+	g.gid = f.gid;
+	g.mtime = f.mtime;
 }
 
 navigator(navops: chan of ref Navop)
@@ -325,7 +346,8 @@ Ouname: con Omagic+8;
 Ogname: con Ouname+Userlen;
 Omajor: con Ogname+Userlen;
 Ominor: con Omajor+8;
-Oend: con Ominor+8;
+Oprefix: con Ominor+8;
+Prefixlen: con 155;
 
 readtar(fd: ref Sys->FD): int
 {
@@ -361,6 +383,8 @@ readtar(fd: ref Sys->FD): int
 		}
 		f := ref File;
 		f.name = ascii(buf[Oname:Omode]);
+		if(ascii(buf[Omagic:Omagic+5]) == "ustar" && buf[Omagic+5] == byte 0 && buf[Oprefix] != byte 0)
+			f.name = ascii(buf[Oprefix:Oprefix+Prefixlen]) + "/" + f.name;
 		while(len f.name > 0 && f.name[0] == '/')
 			f.name = f.name[1:];
 		while(len f.name > 0 && f.name[len f.name-1] == '/'){

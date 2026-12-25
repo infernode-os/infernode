@@ -14,6 +14,12 @@
 
 #define RESERVED	256*1024
 
+/*
+ * What a restricted Prog (prog(3)) may not take of a pool: an eighth
+ * of it, and at least RESERVED (see emu/port/alloc.c)
+ */
+#define	RESSIZE(max)	((max)/8 > RESERVED? (max) - (max)/8: (max) - RESERVED)
+
 struct Pool
 {
 	char*	name;
@@ -360,6 +366,26 @@ poolsummary(void)
 	print("\n");
 }
 
+/*
+ * The Prog an allocation is for, whose restriction (prog(3)) counts; nil
+ * if it is for none: with interrupts off it is the kernel's own.  A Prog in a system call has let the VM go and is
+ * its Proc's iprog.  currun() is then whichever Prog runs meanwhile: an
+ * image is allocated so (the draw device works with the VM let go), and
+ * beside a busy Prog a restricted one took the whole image pool, or an
+ * unrestricted one was refused for it.
+ */
+static Prog*
+asker(void)
+{
+	if(up == nil || !islo())
+		return nil;
+	if(up->type != Interp)
+		return up->prog;
+	if(up->iprog != nil)
+		return up->iprog;
+	return currun();
+}
+
 void*
 poolalloc(Pool *p, ulong asize)
 {
@@ -370,7 +396,9 @@ poolalloc(Pool *p, ulong asize)
 
 	if(asize >= 1024*1024*1024)	/* for sanity and to avoid overflow */
 		return nil;
-	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted)
+	/* the request counts, or one allocation under the mark takes the reserve */
+	if((asize > p->ressize || p->cursize > p->ressize - asize) &&
+	   (prog = asker()) != nil && prog->flags&Prestricted)
 		return nil;
 	size = asize;
 	osize = size;
@@ -1092,7 +1120,7 @@ poolsize(Pool *p, ulong max, int contig)
 	else if(max < RESERVED)
 		p->ressize = max;
 	else
-		p->ressize = max-RESERVED;
+		p->ressize = RESSIZE(max);
 	if (contig && max > 0) {
 		p->chunk = max-1024;		/* who asks for this has under 2GB */
 		x = poolalloc(p, p->chunk);

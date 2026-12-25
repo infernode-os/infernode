@@ -217,6 +217,9 @@ Serve:
 			handle(srv, gm);
 		} exception e {
 		"*" =>
+			# it may have been refused memory holding the session,
+			# which the page's scripts and its window wait for
+			sess.letgo();
 			srv.reply(ref Rmsg.Error(gm.tag, "internal error: " + e));
 		}
 	e := <-evc =>
@@ -576,14 +579,53 @@ contents(t, n: int): array of byte
 
 IMAGEWAIT: con 100;	# paints tried, each waiting up to 100ms for the page
 
-# the viewport as an image(6)
+# the viewport as an image(6).  A picture is up to 4096 pixels a side,
+# made twice over (the image, its file): by a process restricted as the
+# page's readers are (browser.b's Rd), not by this server, which took it
+# from the eighth of memory left for the rest.
 image(): array of byte
 {
 	if(sess.pg == nil || display == nil)
 		return nil;
+	reply := chan[1] of (array of byte, string);
+	spawn imagemark(reply);
+	(a, err) := <-reply;
+	if(err != nil)
+		raise err;
+	return a;
+}
+
+imagemark(reply: chan of (array of byte, string))
+{
+	browser->markrestricted();
+	{
+		spawn imageone(reply);
+	} exception {
+	"*" =>
+		reply <-= (nil, "out of memory: no process to draw the page");
+	}
+}
+
+imageone(reply: chan of (array of byte, string))
+{
+	a: array of byte;
+	err: string;
+	{
+		(a, err) = image0();
+	} exception e {
+	"*" =>
+		sess.letgo();
+		a = nil;
+		err = e;
+	}
+	reply <-= (a, err);
+}
+
+image0(): (array of byte, string)
+{
 	img := display.newimage(Rect((0, 0), (sess.width, sess.height)), Draw->RGB24, 0, Draw->White);
 	if(img == nil)
-		return nil;
+		return (nil, sys->sprint("out of memory: no image for the page: %r"));
 	# the page's scripts may hold it: the window keeps what it showed
 	# then, but a reader of this file has nothing else, and was given a
 	# blank page (usa.gov's, while its scripts ran on after it loaded).
@@ -592,25 +634,47 @@ image(): array of byte
 		;
 	fds := array[2] of ref Sys->FD;
 	if(sys->pipe(fds) < 0)
-		return nil;
-	c := chan of array of byte;
+		return (nil, sys->sprint("%r"));
+	c := chan[1] of (array of byte, string);
 	spawn slurp(fds[1], c);
-	display.writeimage(fds[0], img);
+	fds[1] = nil;	# the reader's alone: refused memory, it goes, and the write ends
+	werr: string;
+	{
+		if(display.writeimage(fds[0], img) < 0)
+			werr = sys->sprint("%r");
+	} exception e {
+	"*" =>
+		werr = e;
+	}
 	fds[0] = nil;
-	return <-c;
+	(a, err) := <-c;
+	if(err == nil)
+		err = werr;
+	return (a, err);
 }
 
-slurp(fd: ref Sys->FD, c: chan of array of byte)
+slurp(fd: ref Sys->FD, c: chan of (array of byte, string))
 {
-	r := array[0] of byte;
-	buf := array[Sys->ATOMICIO] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0) {
-		nr := array[len r + n] of byte;
-		nr[0:] = r;
-		nr[len r:] = buf[0:n];
-		r = nr;
+	{
+		r := array[Sys->ATOMICIO] of byte;
+		n := 0;
+		for(;;) {
+			if(n == len r) {
+				nr := array[2*n] of byte;
+				nr[0:] = r;
+				r = nr;
+			}
+			m := sys->read(fd, r[n:], len r - n);
+			if(m <= 0)
+				break;
+			n += m;
+		}
+		c <-= (r[0:n], nil);
+	} exception {
+	"out of memory*" =>
+		fd = nil;
+		c <-= (nil, "out of memory: heap");
 	}
-	c <-= r;
 }
 
 # ---- the tree ----
@@ -721,6 +785,10 @@ navigator(navops: chan of ref Navop)
 				o.reply <-= (nil, "not a directory");
 			}
 		Readdir =>
+			# (an entry is never answered nil but as the end: a node
+			# gone since, its page left for a smaller one, was, and
+			# whoever listed dom stopped there, with the next sent to
+			# nobody and every file of the session waiting for ever)
 			t := ftype(o.path);
 			case t {
 			Qroot =>
@@ -733,7 +801,10 @@ navigator(navops: chan of ref Navop)
 				if(sess.pg != nil)
 					nn = sess.pg.doc.n;
 				for(i := o.offset + 1; i < nn && o.count > 0; i++) {
-					o.reply <-= dirgen(path(i, Qnode));
+					(d, nil) := dirgen(path(i, Qnode));
+					if(d == nil)
+						break;
+					o.reply <-= (d, nil);
 					o.count--;
 				}
 			Qnode =>

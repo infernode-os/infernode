@@ -93,7 +93,25 @@ option can select an alternative
 to
 .BR /chan/wm .
 
+.PP
+The file
+.B /chan/plumb.rules
+holds the rules in use.
+Rules written to it replace them;
+those with a mistake in them are refused, and the old ones stay.
+A new rule can name a port that was not there before.
 .SH FILES
+.TF /chan/plumb.rules
+.TP
+.B /chan/plumb.input
+messages to be routed
+.TP
+.B /chan/plumb.rules
+the rules
+.TP
+.BI /chan/plumb. port
+messages for
+.I port
 .TF /usr/user/lib/plumbing
 .TP
 .BI /usr/ user /lib/plumbing

@@ -47,6 +47,7 @@ Page: module
 		sent:	list of string;
 		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
+		closed:	int;	# close has been called: nothing is laid out again, and nothing of it kept
 		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
 		fonts:	int;	# its set of downloaded faces (Fonts->useset)
 		fontkeys:	list of string;	# the @font-face rules those are of, the last first
@@ -89,6 +90,14 @@ Page: module
 		pageleft:	fn(p: self ref Pg): int;	# Layout->left
 		pagewidth:	fn(p: self ref Pg): (int, int);	# Layout->width
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
+		# what layout finds in the page, under the lock its layouts take
+		# (Layout keeps the document it reads in a global: asked of one
+		# page while another was laid out, it read the other's nodes)
+		take, give:	fn(p: self ref Pg);	# that lock, for more than one question at once, and done with it
+		boxat:	fn(p: self ref Pg, pt: Draw->Point): int;	# the node drawn at pt, or 0
+		scrollof:	fn(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int);	# Layout's, of a box of this page
+		scrollto:	fn(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int);
+		boxes:	fn(p: self ref Pg, n: int): list of ref Layout->Box;	# node n's boxes
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them
 		wanted:	fn(p: self ref Pg): list of string;
@@ -153,6 +162,13 @@ Page: module
 		seen:	int;	# when it was last moved on
 	};
 
+	# Whether a page being loaded is still wanted: its loader's, who
+	# clears on when another takes its place.  Loads have the layout in
+	# turn, and one no longer wanted gives its up (nil: always wanted).
+	Want: adt {
+		on:	int;
+	};
+
 	open:	fn(url: string, width, height: int): (ref Pg, string);
 	# a form submission: method "GET" or "POST", body sent with ctype
 	request:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
@@ -164,7 +180,7 @@ Page: module
 	# begin, for a page navigated to: what Charon does not show (a PDF)
 	# is saved, in $home/Downloads (or /tmp), and plumbed to be opened;
 	# the page is one saying where it went
-	go:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
+	go:	fn(url, method, ctype: string, body: array of byte, width, height: int, want: ref Want): (ref Pg, string);
 	# a document already in hand, as if fetched from url with content type ctype
 	parse:	fn(data: array of byte, ctype, url: string, width, height: int): ref Pg;
 	picture:	fn(url: string, data: array of byte, ctype, err: string): ref Pic;
@@ -184,6 +200,7 @@ Page: module
 	# them under the declarations given (font: ..., filter: ...):
 	# nil when one of them is not valid
 	canvastext:	fn(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string);	# advance, ascent, descent, those of the em box, x-height, font size, then left, top, right, bottom of its ink; its glyphs, a path's d
+	drawnboxes:	fn(p: ref Pg, root: ref Layout->Box, n: int): list of ref Layout->Box;	# and node n's boxes in it
 	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
 	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
 	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names

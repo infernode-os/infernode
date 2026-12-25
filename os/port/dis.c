@@ -558,7 +558,7 @@ idlegc(void)
 			gcpartial++;
 			break;
 		}
-		rungc(isched.head);
+		rungc(&isched.head);
 		gcidlepass++;
 		if(((ulong)gcidlepass&0xFF) == 0)
 			sched();
@@ -591,7 +591,7 @@ execatidle(void)
 			gcpartial++;
 			break;
 		}
-		rungc(isched.head);
+		rungc(&isched.head);
 		gcidlepass++;
 		if(((ulong)gcidlepass&0xFF) == 0)
 			sched();
@@ -977,10 +977,21 @@ upkilled(void)
 	if(up->type != Interp)
 		return 0;
 	p = up->iprog;
-	if(p == nil)
+	if(p == nil){
+		/*
+		 * Holding the VM: the Prog it is running, if it is running
+		 * one (vmachine sets up->env to that Prog's). The idle VM's
+		 * own sleep is no Prog's: one queued with an exception
+		 * pending, while the collector let the VM go to close a
+		 * file, was taken for it, and "interrupted" raised in it
+		 * with the registers of the last Prog to have run. The two
+		 * then ran on one stack ("alloc:D2B", an exception nobody
+		 * raised). tests/idle_killed_test.b.
+		 */
 		p = isched.runhd;
-	if(p == nil)
-		return 0;
+		if(p == nil || up->env != p->osenv)
+			return 0;
+	}
 	return p->kill != nil || (p->flags & Pkilled) != 0;
 }
 
@@ -1306,6 +1317,8 @@ grpbyidall(int gid)
  * Prog, though killprog destroys one nobody is debugging: those kept
  * their stacks and their group, and a reader of grpwait was never told.
  */
+static int	grptreedescendant(Progs*, Progs*);
+
 static int
 killable(Prog *f)
 {
@@ -1316,8 +1329,80 @@ killable(Prog *f)
 	return 1;
 }
 
+/*
+ * A kill of a group or a tree by a user who is not the host owner, when
+ * it holds Progs of other users: those of user alone die.  The host owner
+ * starts services that become their callers (listen(1), runas), and a
+ * caller's Prog stayed in the owner's group: its killgrp was the group's,
+ * and one write to a ctl of its own ended the listener, the shell that
+ * started it and the emulator.
+ *
+ * The group cannot be marked as killgrp marks it: the mark is every
+ * Prog's of the group, and the others are to go on.  Each Prog to die
+ * is marked instead, all of them before the first is killed: a marked
+ * Prog cannot spawn (newprog), so one run in a moment killprog lets
+ * the VM go leaves no child that nobody has; it may leave the group and
+ * is still found, by its mark.  No memory is needed, and who, which
+ * is a Prog's own, is not read after the first kill.
+ */
+static int
+killsome(Progs *g, int tree, Osenv *who, char *msg)
+{
+	Prog *f;
+	int n;
+
+	n = 0;
+	for(f = isched.head; f != nil; f = f->next){
+		if(f == currun() || !killable(f))
+			continue;
+		if(tree? !grptreedescendant(f->group, g): f->group != g)
+			continue;
+		if(!sameuser(f->osenv, who))
+			continue;
+		f->flags |= Pkilled|Pkillmark;
+		n++;
+	}
+	if(waserror()){
+		/* those not reached are as they were */
+		for(f = isched.head; f != nil; f = f->next)
+			if(f->flags & Pkillmark)
+				f->flags &= ~(Pkilled|Pkillmark);
+		nexterror();
+	}
+	for(;;){
+		for(f = isched.head; f != nil; f = f->next)
+			if((f->flags & Pkillmark) != 0 && f != currun())
+				break;
+		if(f == nil)
+			break;
+		f->flags &= ~Pkillmark;
+		killprog(f, msg);
+	}
+	poperror();
+	return n;
+}
+
+/* Does g, or with tree its tree, hold a Prog that is not user's? */
+static int
+othersin(Progs *g, int tree, Osenv *who)
+{
+	Prog *f;
+
+	for(f = isched.head; f != nil; f = f->next){
+		if(tree? !grptreedescendant(f->group, g): f->group != g)
+			continue;
+		if(!sameuser(f->osenv, who))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * own: the killer is not the host owner, and kills only the Progs of
+ * the group that are p's user's.
+ */
 int
-killgrp(Prog *p, char *msg)
+killgrp(Prog *p, char *msg, int own)
 {
 	int i, npid, *pids, pid, gid;
 	Prog *f;
@@ -1336,6 +1421,8 @@ killgrp(Prog *p, char *msg)
 		if((p = progpid(pid)) == nil || (g = p->group) == nil || g->id != gid || g->head == nil)
 			return 0;
 	}
+	if(own && othersin(g, 0, p->osenv))
+		return killsome(g, 0, p->osenv, msg);
 	npid = 0;
 	for(f = g->head; f != nil; f = f->grpnext)
 		if(f->group != g)
@@ -1454,7 +1541,7 @@ clearkiller(int k)
 
 /* Kill a cleanup domain, including groups made with NEWPGRP below it. */
 int
-killgrptree(Prog *p, char *msg)
+killgrptree(Prog *p, char *msg, int own)
 {
 	int i, n, k, pid, *gids, *pids;
 	Prog *f;
@@ -1483,6 +1570,10 @@ killgrptree(Prog *p, char *msg)
 		/* p, and its group, may be gone */
 		if((p = progpid(pid)) == nil || (g = p->group) == nil)
 			return 0;
+	}
+	if(own && othersin(g, 1, p->osenv)){
+		killsome(g, 1, p->osenv, msg);
+		return 0;
 	}
 	/*
 	 * Scan the VM's flat Prog list rather than recursing through child groups:
@@ -2156,6 +2247,13 @@ progexit(void)
 
 	if(*estr == '\0' && r->flags & Pkilled)
 		estr = "killed";
+	/*
+	 * A killed Prog that raised on its way out (a call the kill cut
+	 * short gave it nothing, and it used it) is a killed one: it was
+	 * reported broken and kept, its whole heap with it.
+	 */
+	if(r->flags & Pkilled && up->env->debug == nil)
+		broken = 0;
 
 	m = R.M->m;
 	if(broken)
@@ -2327,7 +2425,11 @@ vmachine(void*)
 			execatidle();
 			if((w = idlegcwait()) >= 0) {
 				/* quiet for Idlegcms, and the gap since the last round over */
-				tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
+				/* only with nothing to run still: a sleep raises for the
+				 * first Prog in the queue if it is being killed, with the
+				 * last one's registers in R (emu/port/dis.c, vmachine) */
+				if(tready(nil) == 0)
+					tsleep(&isched.irend, tready, 0, w > Idlegcms ? w : Idlegcms);
 				idlegc();
 			}
 			if(tready(nil) == 0)
@@ -2472,7 +2574,7 @@ vmachine(void*)
 				gcbusy++;
 				up->type = BusyGC;
 				pushrun(up->prog);
-				rungc(isched.head);
+				rungc(&isched.head);
 				up->type = Interp;
 				delrunq(up->prog);
 			} else

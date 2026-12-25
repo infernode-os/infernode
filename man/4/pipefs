@@ -59,6 +59,23 @@ will use
 as the
 other
 .IR command .
+.PP
+A file opened to be read is given whole to the reading
+.I command
+as its standard input, and the open waits until the command has ended;
+its output is kept in a temporary file in
+.BR /tmp ,
+and can be read at any offset.
+The writing
+.I command
+is started by the first write (or, for a file made or truncated and
+never written, by its close), with the file as its standard output from
+the offset of that write;
+what is written afterwards is taken in the order it is written,
+whatever its offset.
+Closing the file waits for the command to end.
+If a command stops reading before the end of what is written,
+later writes fail.
 .SH EXAMPLE
 To read / write encrypted files:
 .IP
@@ -72,7 +89,15 @@ To read / write encrypted files:
 .SH "SEE ALSO"
 .IR pipefile (1)
 .SH BUGS
-Not all error conditions are handled gracefully.
+The status of a command is ignored: a file whose command failed is
+whatever the command wrote before that.
+.br
+A process's status is known before its files are closed,
+so in
+.IR sh (1)
+the command after
+.B "cp f /n/decrypted/f"
+can run before the writing command has finished.
 .br
 The length of the original file, and not that of the filtered one, is returned in
 .IR sys-stat (2).

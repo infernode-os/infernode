@@ -643,7 +643,9 @@ JValue.set(v: self ref JValue, mem: string, val: ref JValue)
 		ol: list of (string, ref JValue);
 		for(l := j.mem; l != nil; l = tl l)
 			if((hd l).t0 == mem){
-				l = tl l;
+				# in its place, with its new value: it was
+				# taken out, and the value given dropped
+				l = (mem, val) :: tl l;
 				for(; ol != nil; ol = tl ol)
 					l = hd ol :: l;
 				j.mem = l;

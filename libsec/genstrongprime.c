@@ -36,7 +36,7 @@ static int
 gordon(mpint *p, int n, int accuracy, int (*stop)(void))
 {
 	mpint *s, *t, *r, *i;
-	int rv;
+	int c, rv;
 
 	rv = -1;
 	s = mpnew(n/2);
@@ -54,7 +54,10 @@ gordon(mpint *p, int n, int accuracy, int (*stop)(void))
 	mpmul(i, t, r);		// 2it
 	mpadd(r, mpone, r);	// 2it + 1
 	for(;;){
-		if(probably_prime(r, 18))
+		c = probably_primestop(r, 18, stop);
+		if(c < 0)
+			goto Out;
+		if(c)
 			break;
 		if(stop != nil && (*stop)())
 			goto Out;
@@ -76,7 +79,10 @@ gordon(mpint *p, int n, int accuracy, int (*stop)(void))
 	mpmul(r, i, i);		// 2irs
 	mpadd(p, i, p);		// p0 + 2irs
 	for(;;){
-		if(probably_prime(p, accuracy))
+		c = probably_primestop(p, accuracy, stop);
+		if(c < 0)
+			goto Out;
+		if(c)
 			break;
 		if(stop != nil && (*stop)())
 			goto Out;

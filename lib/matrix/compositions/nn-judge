@@ -1,0 +1,33 @@
+# nn-judge — learn what is usual from examples, and say how far new ones are from it
+#
+# Headless: no layout.  Put two files of examples in /tmp/nn, as nn(1)
+# has them (a line of numbers, the inputs then the outputs wanted, and
+# after a # the example's name): fit.ex, what is usual, and new.ex,
+# what is to be judged.  Change the mount on the take line to where
+# your examples are, and layers= to their shape (inputs first, outputs
+# last).
+#
+# take brings the two files into Matrix's data; it is the one line
+# that reads outside it.  nn-fit fits a network to fit.ex and nn-loss
+# writes the network's loss on each example of new.ex:
+#
+#   /tmp/matrix/nn-fit/status    fitted N examples M passes loss L
+#   /tmp/matrix/nn-loss/loss     a line an example: loss # name
+#   /tmp/matrix/nn-loss/status   judged N examples mean M greatest G name
+#
+# Both follow their files: write new.ex again and it is judged again.
+# An example far above the others is unlike what the network learned.
+# That is advice to whoever reads it; it decides nothing.
+#
+# Before trusting the network, fit the simplest thing beside it
+# (layers= with two sizes alone is a linear fit) and compare their
+# mean loss on examples neither was fitted to.
+
+service take /tmp/nn fit.ex new.ex
+service nn-fit /tmp/matrix in=take/fit.ex layers=2,8,1 out=sigmoid epochs=2000 rate=0.01
+service nn-loss /tmp/matrix net=nn-fit/net.nn in=take/new.ex
+
+watch /tmp/matrix/nn-loss/status
+	error -> notify nn-loss could not judge: see /tmp/matrix/nn-loss/status
+watch /tmp/matrix/nn-fit/status
+	error -> notify nn-fit could not fit: see /tmp/matrix/nn-fit/status

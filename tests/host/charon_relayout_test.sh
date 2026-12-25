@@ -78,7 +78,7 @@ u="http://127.0.0.1:$port"
 
 mkdir -p "$ROOT/tmp"
 cat >"$ROOT/tmp/charon_relayout_test.sh" <<SH
-load std
+load std expr
 bind -a '#I' /net
 ndb/cs
 webfs
@@ -89,7 +89,7 @@ fn boxes { grep 'layout.dis type' /dev/heaptypes | sed 's/^ *//; s/ .*//' | sort
 fn nodes { grep 'dom.dis type' /dev/heaptypes | sed 's/^ *//; s/ .*//' | sort -n | sed -n '\$p' }
 wm/charon -h $u/plain >[2] /dev/null &
 n=0
-while {! ftest -e '#scharon/fs' && ! ~ \$n 30} {sleep 1; n=\`{expr \$n + 1}}
+while {! ftest -e '#scharon/fs' && ! ~ \$n 30} {sleep 1; n=\${expr \$n 1 +}}
 mkdir -p /n/cc
 mount -A '#scharon/fs' /n/cc
 echo scripts on > /n/cc/ctl

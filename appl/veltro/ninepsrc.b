@@ -53,6 +53,10 @@ include "daytime.m";
 
 include "msgsrc.m";
 
+include "toollib.m";
+	toollib: ToolLib;
+	hasprefix, stripcr: import toollib;
+
 Ninepsrc: module {
 	init:    fn(config: string): string;
 	name:    fn(): string;
@@ -95,6 +99,11 @@ init(config: string): string
 	str = load String String->PATH;
 	if(str == nil)
 		return "ninepsrc: cannot load String";
+
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "ninepsrc: cannot load ToolLib";
+	toollib->init();
 
 	daytime = load Daytime Daytime->PATH;
 	if(daytime == nil)
@@ -234,7 +243,7 @@ watch(updates: chan of ref Notification, stop: chan of int): string
 		# Split the batch into lines; emit one Message per non-empty line.
 		(nil, lines) := sys->tokenize(e.data, "\n");
 		for(; lines != nil; lines = tl lines) {
-			line := strip(hd lines);
+			line := stripcr(hd lines);
 			if(line == "")
 				continue;
 			if(!deliver(updates, stop, ref Notification("new", mkmsg(line), ""))) {
@@ -346,7 +355,7 @@ mkmsg(line: string): ref Message
 		flags |= MsgSrc->FURGENT;
 	if(urgentprefix != nil && len line > 1 && line[0] == urgentprefix[0]) {
 		flags |= MsgSrc->FURGENT;
-		line = strip(line[1:]);
+		line = stripcr(line[1:]);
 	}
 
 	ts := derivetime(line);
@@ -377,7 +386,7 @@ mkmsg(line: string): ref Message
 derivetime(line: string): string
 {
 	if(tsfield == "unixnanos" || tsfield == "unixsecs") {
-		(tok, nil) := splitword(strip(line));
+		(tok, nil) := splitword(stripcr(line));
 		secs := parseunixsecs(tok, tsfield);
 		if(secs > 0)
 			return isotime(secs);
@@ -502,11 +511,6 @@ hascontrol(s: string): int
 	return 0;
 }
 
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[:len prefix] == prefix;
-}
-
 netmkaddr(addr, net, svc: string): string
 {
 	if(net == nil)
@@ -527,19 +531,6 @@ ensuredir(path: string)
 	fd := sys->create(path, Sys->OREAD, Sys->DMDIR | 8r777);
 	if(fd != nil)
 		fd = nil;
-}
-
-strip(s: string): string
-{
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 splitword(s: string): (string, string)

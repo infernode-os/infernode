@@ -76,7 +76,21 @@ P: adt {
 	chk:	ref Lazyfn;	# what passing over the root's body found, to compare with its parse (skimmode 2)
 	pk:	ref Tok;	# the token peek() read at pkat, which ends at pkend
 	pkat, pkend:	int;
+	depth:	int;	# statements, expressions and unary operators being parsed, nested
 };
+
+# How deeply a source's statements, expressions and unary operators may
+# nest.  Each level costs the parser (and the compiler after it) Dis
+# stack, from the emulator's main pool, which every program shares: a
+# page of 100,000 '(' took all of it (V8 stops such a page too, with a
+# RangeError).
+Maxdepth: con 4000;
+
+deeper(p: ref P)
+{
+	if(++p.depth > Maxdepth)
+		fail(p, p.t.pos, "too deeply nested");
+}
 
 init()
 {
@@ -125,7 +139,7 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 	if(sp != 0)
 		stkreset();
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 0, 0, -1, -1, ismod, 0, 0, 0,
-		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0);
+		!iseval && len src >= lazymin, 0, nil, 0, nil, 0, nil, nil, nil, skimok, 0, nil, nil, 0, 0, 0);
 	if(p.lazy) {
 		if(pretab != nil && skimok == 1 && pretab.src == src)
 			p.tab = pretab;
@@ -143,10 +157,11 @@ parse1(src: string, ismod, strict, ctx: int, privnames: list of string, iseval, 
 			fail(p, p.t.pos, "unexpected " + desc(p.t));
 		prog := ref Node.Program(0, len src, body, ismod, p.strict);
 		if(jscheck == nil) {
-			jscheck = load Jscheck Jscheck->PATH;
-			if(jscheck == nil)
+			m := load Jscheck Jscheck->PATH;
+			if(m == nil)
 				return (nil, sys->sprint("cannot load %s: %r", Jscheck->PATH));
-			jscheck->init();
+			m->init();
+			jscheck = m;
 		}
 		(at, msg) := jscheck->checkeval(prog, ctx, privnames);
 		if(msg != nil)
@@ -539,7 +554,7 @@ parsebody1(src: string, pos, flags, ismod: int, tab: ref Lazytab, skimok: int): 
 	if(tab != nil && tab.src != src)
 		tab = nil;	# (another source's: of no use here)
 	p := ref P(Lex.new(src, ismod), nil, 0, ismod, strict || ismod, 0, 0, 1, 0, -1, -1, 0, 0, 0, 0,
-		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil, nil, 0, 0);
+		len src >= lazymin, 1, (flags & Farrow) :: nil, 0, nil, 0, tab, nil, 0 :: nil, skimok, 0, nil, nil, 0, 0, 0);
 	p.gen = flags & Fgen;
 	p.async = flags & Fasync;
 	p.l.pos = pos;
@@ -645,17 +660,6 @@ peek(p: ref P): ref Tok
 	return t;
 }
 
-is(p: ref P, s: string): int
-{
-	return p.t.kind == Tpunct && p.t.s == s;
-}
-
-# an unescaped word: a keyword or contextual keyword
-iskw(p: ref P, w: string): int
-{
-	return p.t.kind == Tident && !p.t.esc && p.t.s == w;
-}
-
 # the current token is the punctuator or the unescaped word op (Olparen..., Wawait...)
 eatop(p: ref P, op: int): int
 {
@@ -671,36 +675,6 @@ expectop(p: ref P, op: int)
 	if(p.t.op != op)
 		fail(p, p.t.pos, "expected '" + jslex->opname[op] + "', found " + desc(p.t));
 	next(p);
-}
-
-eat(p: ref P, s: string): int
-{
-	if(is(p, s)) {
-		next(p);
-		return 1;
-	}
-	return 0;
-}
-
-eatkw(p: ref P, w: string): int
-{
-	if(iskw(p, w)) {
-		next(p);
-		return 1;
-	}
-	return 0;
-}
-
-expect(p: ref P, s: string)
-{
-	if(!eat(p, s))
-		fail(p, p.t.pos, "expected '" + s + "', found " + desc(p.t));
-}
-
-expectkw(p: ref P, w: string)
-{
-	if(!eatkw(p, w))
-		fail(p, p.t.pos, "expected '" + w + "', found " + desc(p.t));
 }
 
 # a statement's end: a ; or where one may be inserted (§12.10)
@@ -1007,6 +981,14 @@ letdecl(p: ref P): int
 # a statement (not a declaration); labelled: the body of a label, where
 # a function declaration is allowed in sloppy code
 stmt(p: ref P, labelled: int): ref Node
+{
+	deeper(p);
+	r := stmt1(p, labelled);
+	p.depth--;
+	return r;
+}
+
+stmt1(p: ref P, labelled: int): ref Node
 {
 	t := p.t;
 	pos := t.pos;
@@ -1449,6 +1431,7 @@ funcrest(p: ref P, at: int, id: ref Node, flags: int): ref Node
 	p.inclassfield = 0;
 	p.instaticblock = 0;
 	(params, simple) := formals(p);
+	p.inparams = 0;	# its body is not, though it be in a default value itself
 	if(simple)
 		flags |= Fsimple;
 	bodypos := p.t.pos;
@@ -1631,6 +1614,7 @@ arrow(p: ref P, at: int, params: array of ref Node, async, noin: int): ref Node
 	p.async = async;
 	p.gen = 0;
 	p.infunc = 1;
+	p.inparams = 0;
 	p.toplevelawait = 0;
 	p.instaticblock = 0;
 	simple := 1;
@@ -1751,6 +1735,9 @@ member(p: ref P): ref Node
 	kind := Pmethod;
 	async := 0;
 	gen := 0;
+	# a method's source text begins at async, * or get and set (after
+	# static), as V8's toString gives it; it began at the name
+	mpos := p.t.pos;
 	if(p.t.op == Wasync) {
 		n := peek(p);
 		if(!(n.kind == Tpunct && (n.s == "(" || n.s == "=" || n.s == ";" || n.s == "}")) && !n.nlb) {
@@ -1798,7 +1785,7 @@ member(p: ref P): ref Node
 			flags |= Fgen;
 		if(async)
 			flags |= Fasync;
-		f := funcrest(p, kpos, nil, flags);
+		f := funcrest(p, mpos, nil, flags);
 		accessorparams(p, kind, f, kpos);
 		return ref Node.Method(pos, p.prevend, key, f, kind, computed, static);
 	}
@@ -2110,16 +2097,15 @@ expr(p: ref P, noin: int): ref Node
 	return ref Node.Seq(pos, p.prevend, take(base));
 }
 
-isassignop(s: string): int
+assign(p: ref P, noin: int): ref Node
 {
-	case s {
-	"=" or "+=" or "-=" or "*=" or "/=" or "%=" or "**=" or "<<=" or ">>=" or ">>>=" or "&=" or "|=" or "^=" or "&&=" or "||=" or "??=" =>
-		return 1;
-	}
-	return 0;
+	deeper(p);
+	r := assign1(p, noin);
+	p.depth--;
+	return r;
 }
 
-assign(p: ref P, noin: int): ref Node
+assign1(p: ref P, noin: int): ref Node
 {
 	t := p.t;
 	pos := t.pos;
@@ -2285,16 +2271,6 @@ mkprectab()
 			prectab[o] = 0;
 }
 
-binop(p: ref P): string
-{
-	t := p.t;
-	if(t.kind == Tpunct)
-		return t.s;
-	if(t.kind == Tident && !t.esc && (t.s == "in" || t.s == "instanceof"))
-		return t.s;
-	return nil;
-}
-
 binary(p: ref P, minprec, noin: int): ref Node
 {
 	pos := p.t.pos;
@@ -2364,6 +2340,14 @@ islogical(n: ref Node, op: string): int
 }
 
 unary(p: ref P): ref Node
+{
+	deeper(p);
+	r := unary1(p);
+	p.depth--;
+	return r;
+}
+
+unary1(p: ref P): ref Node
 {
 	t := p.t;
 	pos := t.pos;
@@ -2922,10 +2906,11 @@ primary(p: ref P): ref Node
 			p.t = r;
 			# a pattern's errors are early errors
 			if(jsre == nil) {
-				jsre = load Jsre Jsre->PATH;
-				if(jsre == nil)
+				m := load Jsre Jsre->PATH;
+				if(m == nil)
 					fail(p, pos, sys->sprint("cannot load %s: %r", Jsre->PATH));
-				jsre->init();
+				m->init();
+				jsre = m;
 			}
 			(rf, ferr) := jsre->parseflags(r.flags);
 			if(ferr == nil)
@@ -3087,7 +3072,7 @@ property(p: ref P): ref Node
 			flags |= Fgen;
 		if(async)
 			flags |= Fasync;
-		f := funcrest(p, ktpos, nil, flags);
+		f := funcrest(p, pos, nil, flags);	# its text from async, * or get and set
 		accessorparams(p, kind, f, ktpos);
 		k := kind;
 		if(k == Pinit)

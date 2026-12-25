@@ -316,6 +316,7 @@ element(x: ref Parser): ref Parcel
 				upto(x, "?>");
 				return ref Parcel.Stylesheet(attrs);
 			} else {
+				skipwhite(x);
 				data := upto(x, "?>");
 				return ref Parcel.Process(elemname, data);
 			}
@@ -362,6 +363,8 @@ element(x: ref Parser): ref Parcel
 					ungetc(x);
 					if(c == '"' || c == '\'')
 						uri = xmlstring(x, 1);
+				"" =>
+					;	# <!DOCTYPE name>
 				* =>
 					error(x, sys->sprint("unknown DOCTYPE: %s", sort));
 					return nil;
@@ -441,6 +444,9 @@ endelement(x: ref Parser, name: string)
 			if (hd t == name)
 				break;
 		if (t != nil) {
+			for (u := x.estack; u != tl t; u = tl u)
+				if (hd u == x.preelem)
+					x.ispre--;
 			x.estack = tl t;
 			x.actdepth -= n;
 		}
@@ -495,8 +501,11 @@ xmlname(x: ref Parser): string
 	'_' or ':' or
 	'a' to 'z' or
 	'A' to 'Z' or
-	16r100 to 16rd7ff or
-	16re000 or 16rfffd =>
+	16rc0 to 16rd6 or
+	16rd8 to 16rf6 or
+	16rf8 to 16rd7ff or
+	16re000 to 16rfffd or
+	16r10000 to 16reffff =>
 		name[0] = ch;
 loop:
 		for (;;) {
@@ -505,8 +514,12 @@ loop:
 			'a' to 'z' or
 			'0' to '9' or
 			'A' to 'Z' or
-			16r100 to 16rd7ff or
-			16re000 to 16rfffd =>
+			16rb7 or
+			16rc0 to 16rd6 or
+			16rd8 to 16rf6 or
+			16rf8 to 16rd7ff or
+			16re000 to 16rfffd or
+			16r10000 to 16reffff =>
 				name[len name] = ch;
 			* =>
 				break loop;
@@ -519,17 +532,17 @@ loop:
 
 substituteentities(x: ref Parser, buff: string): string
 {
-	i := 0;
-	while (i < len buff) {
+	# made afresh, not in place: that copied all of it for every entity
+	s := "";
+	for (i := 0; i < len buff; ) {
 		if (buff[i] == '&') {
 			(t, j) := translateentity(x, buff, i);
-			# XXX could be quicker
-			buff = buff[0:i] + t + buff[j:];
-			i += len t;
+			s += t;
+			i = j;
 		} else
-			i++;
+			s[len s] = buff[i++];
 	}
-	return buff;
+	return s;
 }
 
 # subsitute entities, squashing whitespace along the way.
@@ -567,14 +580,22 @@ substituteentities_sp(x: ref Parser, buf: string): (string, int, int)
 	return (s, firstwhite, lastwhite);
 }
 
+isentc(c: int): int
+{
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '#' || c == '_' || c == '-' || c == '.' || c == ':' || c >= 16rb7;
+}
+
 translateentity(x: ref Parser, s: string, i: int): (string, int)
 {
 	i++;
-	for (j := i; j < len s; j++)
-		if (s[j] == ';')
-			break;
+	# An entity is a name or #digits.  One with no ; ends where the name
+	# does: looked for further, each & searched the rest of the text, and
+	# what lay before some later ; was lost.
+	for (j := i; j < len s && isentc(s[j]); j++)
+		;
 	ent := s[i:j];
-	if (j == len s) {
+	if (j == len s || s[j] != ';') {
 		if (len ent > 10)
 			ent = ent[0:11] + "...";
 		warning(x, sys->sprint("missing ; at end of entity (&%s)", ent));
@@ -592,7 +613,7 @@ translateentity(x: ref Parser, s: string, i: int): (string, int)
 			(n, rem) = str->toint(ent[2:], 16);
 		else if (len ent >= 2)
 			(n, rem) = str->toint(ent[1:], 10);
-		if (rem != nil) {
+		if (rem != nil || n <= 0 || n > 16r10FFFF || n >= 16rD800 && n <= 16rDFFF) {
 			warning(x, sys->sprint("unrecognized entity (&%s)", ent));
 			return (nil, j);
 		}
@@ -608,16 +629,16 @@ translateentity(x: ref Parser, s: string, i: int): (string, int)
 	return (hv.s, j);
 }
 
-# what is before eos, which is passed over.  A quote in it is a
-# character like any other: a comment's apostrophe ("we're") was taken
-# for a string's beginning, and the rest of the document for its text
+# The text up to eos, which is passed over.  Quotes mean nothing in a comment,
+# CDATA or a processing instruction: they were matched, and one apostrophe in
+# a comment took the rest of the file for a string.
 upto(x: ref Parser, eos: string): string
 {
 	s := "";
 	n := len eos;
-	while((c := getc(x)) != Bufio->EOF) {
+	while ((c := getc(x)) != Bufio->EOF) {
 		s[len s] = c;
-		if(c == eos[n-1] && len s >= n && s[len s - n:] == eos)
+		if (c == eos[n-1] && len s >= n && s[len s - n:] == eos)
 			return s[0:len s - n];
 	}
 	error(x, sys->sprint("unexpected end of file while looking for \"%s\"", eos));

@@ -128,7 +128,9 @@ NsConstruct: module {
 	# True if a subagent may not hold the tool: its effect needs the
 	# user's approval, which the coordinator asks for before its own
 	# agent's call and which a subagent's calls, made as module calls,
-	# never reach.
+	# never reach.  The coordinator's own rule: the tool's module
+	# (/dis/veltro/tools/<name>.dis, as this name space has it) exports
+	# effect.
 	gatedtool: fn(name: string): int;
 
 	# A tool's authority manifest, /lib/veltro/nsaudit/authorities/<name>
@@ -172,6 +174,17 @@ NsConstruct: module {
 	# Roots whose descendants are derived from policy, not from a grant of the
 	# root. A bare grant authorises only that root when delegating to a child.
 	policyroot: fn(path: string): int;
+
+	# The rules on names and paths, for tools9p and spawn to refuse a
+	# grant by the same ones it would be refused by here.
+	validatepath:	fn(p: string): string;	# nil, or why not
+	validcapname:	fn(n: string): int;
+	ambientauthoritypath:	fn(path: string): int;
+	mailaccountancestor:	fn(path: string): int;
+	pathwithin:	fn(grant, want: string): int;
+	pathhascomponent:	fn(path, want: string): int;
+	prefix:	fn(s, p: string): int;
+	asciilower:	fn(s: string): string;
 
 	# Clean up shadow directories for the current process: what is
 	# bound on each placeholder is unmounted in the caller's name space

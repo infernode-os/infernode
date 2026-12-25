@@ -67,6 +67,8 @@ init(d: ref Draw->Display): string
 	if(dom == nil || cssom == nil || style == nil || page == nil || css == nil || html == nil)
 		return sys->sprint("cannot load modules: %r");
 	cssom->init(style, css, 1.0);	# its modules loaded now: later it is asked in a page's name space
+	if(realmtag == nil)
+		realmtag = mktag();
 	realmlk = chan[1] of int;
 	stlk = chan[1] of int;
 	if(locktick == nil) {
@@ -103,7 +105,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, chan[1] of int, nil, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -116,14 +118,41 @@ Session.new(width, height: int): ref Session
 # polling for it lost to a realm taking it task after task: a page's
 # Back waited out its 45 s); a tick now and then has one of them look
 # whether the holder has gone.
+#
+# The taker's pid is had before the lock: taken and then asked for
+# (pctl, a call), a process killed between the two held the lock with
+# no holder recorded, which takeback could not tell from none, and the
+# session was stuck for good (a page left as its script took the lock).
+# A waiter that blocked is ready, holding the lock, before it records
+# itself; killed then, the lock is held by nobody known, and a waiter
+# that sees that for unheld ticks takes it back: a live holder records
+# itself as soon as it runs.
+Unheld: con 8;	# ticks, two seconds
+
 lock(s: ref Session)
 {
+	me := sys->pctl(0, nil);
+	zero := 0;
 	for(;;) alt {
 	s.lk <-= 1 =>
-		s.lkpid = sys->pctl(0, nil);
+		s.lkpid = me;
 		return;
 	<-locktick =>
-		takeback(s);
+		if(s.lkpid != 0) {
+			zero = 0;
+			takeback(s);
+		} else if(++zero >= Unheld) {
+			zero = 0;
+			stlk <-= 1;
+			if(s.lkpid == 0)
+				alt {
+				<-s.lk =>
+					;
+				* =>
+					;
+				}
+			<-stlk;
+		}
 	}
 }
 
@@ -141,6 +170,13 @@ lockticker()
 			;
 		}
 	}
+}
+
+# after an operation raised in this process: what it held is let go
+Session.letgo(s: self ref Session)
+{
+	if(s.lkpid == sys->pctl(0, nil))
+		unlock(s);
 }
 
 unlock(s: ref Session)
@@ -181,8 +217,20 @@ alive(pid: int): int
 # nodevices) still has /prog, and cannot attach #p
 progstatus(pid: int): int
 {
-	return sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD) != nil ||
-		sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD) != nil;
+	fd := sys->open(sys->sprint("/prog/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		fd = sys->open(sys->sprint("#p/%d/status", pid), Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	# one that broke is kept, and lets go of nothing
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1;
+	(nil, f) := sys->tokenize(string buf[0:n], " \t");
+	for(i := 0; i < 4 && f != nil; i++)
+		f = tl f;
+	return f == nil || hd f != "broken";
 }
 
 event(s: ref Session, e: string)
@@ -244,7 +292,12 @@ Session.show(s: self ref Session, data: array of byte, ctype, url: string): stri
 	}
 	endrealm(s);
 	lock(s);
-	s.gen++;	# whatever was loading is superseded
+	if(s.over) {
+		unlock(s);
+		closepg(pg);
+		return "the session is closed";
+	}
+	supersede(s);	# whatever was loading
 	if(unfrag(pg.url) != unfrag(s.url))
 		history(s, s.url, Hnew);
 	old := s.pg;
@@ -253,6 +306,7 @@ Session.show(s: self ref Session, data: array of byte, ctype, url: string): stri
 	s.title = pg.title;
 	s.status = "done";
 	unlock(s);
+	endrealm(s);	# one that started since (startrealm)
 	left(old, pg);
 	event(s, "done " + s.url);
 	return nil;
@@ -293,7 +347,7 @@ Session.gohistory(s: self ref Session, n: int): string
 		hist = Hback;
 		n = -n;
 	}
-	if(n == 0 || len h < n) {
+	if(n <= 0 || len h < n) {	# (the most negative int is its own negation)
 		unlock(s);
 		if(hist == Hback)
 			return "no previous page";
@@ -314,10 +368,20 @@ Session.reload(s: self ref Session)
 		navto(s, s.url, "GET", nil, nil, Hreload);
 }
 
+# Whatever is loading is not to be the page any more, and need not be
+# laid out (the session's lock held)
+supersede(s: ref Session)
+{
+	s.gen++;
+	if(s.want != nil)
+		s.want.on = 0;
+	s.want = ref Page->Want(1);
+}
+
 Session.stop(s: self ref Session)
 {
 	lock(s);
-	s.gen++;
+	supersede(s);
 	stopped := prefix(s.status, "loading");
 	if(stopped)
 		s.status = "done";
@@ -342,9 +406,15 @@ Session.escape(s: self ref Session): int
 	return 1;
 }
 
-# The session ends: what it was loading stops, and its page goes
+# The session ends: what it was loading stops, and its page goes.  It
+# shows no other: whoever still had it (an agent with its files, a tool's
+# click) could send it somewhere after, and the page that came, its
+# scripts running, was nobody's to close.
 Session.close(s: self ref Session)
 {
+	lock(s);
+	s.over = 1;
+	unlock(s);
 	s.stop();
 	endrealm(s);
 	lock(s);
@@ -377,8 +447,15 @@ Session.resize(s: self ref Session, width, height: int)
 	lock(s);
 	s.width = width;
 	s.height = height;
-	if(s.pg != nil)
-		s.pg.relayout(width, height);
+	if(s.pg != nil) {
+		{
+			dolay(s, s.pg, Lrelayout, width, height);
+		} exception e {
+		"*" =>
+			unlock(s);
+			raise e;
+		}
+	}
 	unlock(s);
 }
 
@@ -396,7 +473,7 @@ Session.zoom(s: self ref Session, r: real): real
 		s.pg.env.dpr = r;
 		s.pg.computed = nil;	# every length: restyled whole, not what changed
 		{
-			s.pg.update();
+			dolay(s, s.pg, Lupdate, 0, 0);
 		} exception e {
 		"*" =>
 			unlock(s);
@@ -427,23 +504,52 @@ navigate(s: ref Session, url, method, ctype: string, body: array of byte, hist: 
 	return nil;
 }
 
+# A URL's tabs and line ends taken out, as the URL Standard has it, and
+# its other control characters escaped: url and history are files with
+# a line for a URL, and one with a newline wrote a line of its own.
+nobreaks(u: string): string
+{
+	for(i := 0; i < len u; i++)
+		if(u[i] < ' ' || u[i] == 16r7f)
+			break;
+	if(i == len u)
+		return u;
+	r := u[0:i];
+	for(; i < len u; i++) {
+		c := u[i];
+		if(c == '\t' || c == '\n' || c == '\r')
+			continue;
+		if(c < ' ' || c == 16r7f)
+			r += sys->sprint("%%%.2X", c);
+		else
+			r[len r] = c;
+	}
+	return r;
+}
+
 navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int)
 {
+	url = nobreaks(url);
 	if(url == "about:blank")
 		url = "data:text/html,";
 	# (the page's realm may be stuck holding the lock: it goes first,
 	# unless only the view moves within the page, which keeps it)
 	if(!(s.pg != nil && method == "GET" && hist != Hreload &&
-	   fragment(url) != nil && unfrag(url) == unfrag(s.url)))
+	   hasfrag(url) && unfrag(url) == unfrag(s.url)))
 		endrealm(s);
 	lock(s);
-	s.gen++;
+	if(s.over) {
+		unlock(s);
+		return;
+	}
+	supersede(s);
 	g := s.gen;
 	if(s.pg != nil && (r := realmof(s)) != nil)
 		r.g = g;	# a fragment keeps the page and its scripts
 	# a link to elsewhere in this page moves the view, not the page
 	if(s.pg != nil && method == "GET" && hist != Hreload &&
-	   (frag := fragment(url)) != nil && unfrag(url) == unfrag(s.url)) {
+	   hasfrag(url) && unfrag(url) == unfrag(s.url)) {
+		frag := fragment(url);
 		prev := s.url;
 		at := wasat(s, hist);
 		history(s, prev, hist);
@@ -459,9 +565,11 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 		return;
 	}
 	s.status = "loading " + url;
+	want := s.want;
 	unlock(s);
+	endrealm(s);	# one that started since (startrealm)
 	event(s, "loading " + url);
-	spawn loader(s, g, url, method, ctype, body, hist);
+	spawn loader(s, g, want, url, method, ctype, body, hist);
 }
 
 history(s: ref Session, prev: string, hist: int)
@@ -513,27 +621,12 @@ wasat(s: ref Session, hist: int): Point
 	return at;
 }
 
-loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, hist: int)
+loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string, body: array of byte, hist: int)
 {
-	pg: ref Pg;
-	err: string;
-	{
-		(pg, err) = page->go(url, method, ctype, body, s.width, s.height);
-	} exception e {
-	"*" =>
-		pg = nil;
-		err = "internal error: " + e;
-	}
+	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0, want);
 	ep: ref Pg;
-	if(pg == nil) {
-		# a page saying so, where the page would have been
-		{
-			(ep, nil) = page->request(errorpage(url, err), "GET", nil, nil, s.width, s.height);
-		} exception {
-		"*" =>
-			ep = nil;
-		}
-	}
+	if(pg == nil && want.on)	# a page saying so, where the page would have been
+		(ep, nil) = gorestricted(errorpage(url, err), "GET", nil, nil, s.width, s.height, 1, nil);
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
@@ -588,7 +681,14 @@ loader(s: ref Session, g: int, url, method, ctype: string, body: array of byte, 
 	# the page is up; what it shows comes in behind it
 	{
 		images(s, g, pg);
-		pg.frames();
+		reply := chan[1] of string;
+		spawn laymarked(pg, Lframes, 0, 0, reply);
+		if((e := <-reply) != nil) {
+			if(len e >= 13 && e[0:13] == "out of memory")
+				toconsole(pg, "the page's frames were not loaded: " + e);
+			else
+				raise e;
+		}
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: %s: %s\n", u, e);
@@ -612,14 +712,21 @@ BATCHMS: con 250;
 
 images(s: ref Session, g: int, pg: ref Pg)
 {
+	# the images it wants, and below where it shows them, are looked for
+	# in every node: restricted, as the page's text is read (Rd).  In
+	# this process, not restricted, a document its scripts made was
+	# refused 3.8MB, with the session's lock held.
+	rd := ref Rd(Rwanted, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
 	lock(s);
-	urls := pg.wanted();
+	err := readmarked(rd);
+	urls := rd.urls;
 	if((r := realmof(s)) != nil && r.pg == pg) {
 		urls = claim(r, urls);
 		r.imaging = 1;
 	}
 	urls = unsent(pg, urls);
 	unlock(s);
+	readerr(s, pg, "the images of", err);
 	fetchpics(s, g, pg, urls);
 }
 
@@ -696,13 +803,9 @@ fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 	imgtime = ok >= 0;
 	# the sizes the layout shows them at, where it knows them: each is
 	# decoded no smaller than that rather than the screen's width
-	sizes: list of (string, int, int);
-	{
-		sizes = pg.shown(urls);
-	} exception {
-	"*" =>
-		sizes = nil;
-	}
+	rd := ref Rd(Rsizes, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, urls, nil, nil);
+	readmarked(rd);
+	sizes := rd.sizes;	# none, if refused
 	if(imgtime)
 		sys->fprint(sys->fildes(2), "page: images: %d of %d at a size the layout gives\n", len sizes, n);
 	work := chan[n] of string;
@@ -712,8 +815,7 @@ fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 	nw := NFETCH;
 	if(nw > n)
 		nw = n;
-	for(i := 0; i < nw; i++)
-		spawn picfetcher(s, g, work, res, sizes);
+	spawn picmarked(s, g, work, res, sizes, nw);
 	tick := chan of int;
 	stop := chan[1] of int;
 	spawn ticker(tick, stop);
@@ -810,15 +912,41 @@ apply(s: ref Session, g: int, pg: ref Pg, batch: list of ref Page->Pic, got, n: 
 		unlock(s);
 		return 0;
 	}
+	# placed by a process restricted as a realm is: placing them lays
+	# the page out again, which in this process, not restricted, took
+	# the heap's last eighth (page-fuzz 982283)
+	reply := chan[1] of string;
+	spawn installmarked(pg, batch, reply);
+	if((e := <-reply) != nil)
+		fault(s, "placing images", e);
+	unlock(s);
+	event(s, sys->sprint("update %d %d", got, n));
+	return 1;
+}
+
+installmarked(pg: ref Pg, batch: list of ref Page->Pic, reply: chan of string)
+{
+	markrestricted();
+	{
+		spawn installone(pg, batch, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to place the images";
+	}
+}
+
+installone(pg: ref Pg, batch: list of ref Page->Pic, reply: chan of string)
+{
+	err: string;
 	{
 		pg.install(batch);
 	} exception e {
 	"*" =>
-		fault(s, "placing images", e);
+		err = e;
+		if(err == nil)
+			err = "exception";
 	}
-	unlock(s);
-	event(s, sys->sprint("update %d %d", got, n));
-	return 1;
+	reply <-= err;
 }
 
 picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int))
@@ -830,6 +958,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 			continue;
 		}
 		pic: ref Page->Pic;
+		perr: string;
 		{
 			t0 := sys->millisec();
 			(data, ctype, err, final) := page->fetchimage(u);
@@ -847,12 +976,113 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 					u, t1-t0, sys->millisec()-t1, len data, ctype);
 		} exception e {
 		"*" =>
-			pic = ref Page->Pic(u, nil, nil, "internal error: " + e, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
+			pic = nil;
+			perr = e;
+		}
+		if(perr != nil) {
+			# made outside the handler: the fetcher is restricted, and a
+			# refusal there broke it, and its picture was waited for
+			# for ever
+			{
+				pic = ref Page->Pic(u, nil, nil, "internal error: " + perr, nil, 0, 0, nil, nil, nil, nil, nil, 0, 0, 0);
+			} exception {
+			"*" =>
+				pic = nil;
+			}
+			perr = nil;
 		}
 		res <-= pic;
 	* =>
 		return;
 	}
+}
+
+# The image fetchers, restricted (prog(3)) as the realm is: a page's
+# pictures decoded at once take what they take of the heap, and a
+# refusal is the picture's error, not the browser's or a window's.  If
+# none can be spawned, each picture is counted as not had.
+picmarked(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int), nw: int)
+{
+	markrestricted();
+	n := 0;
+	for(i := 0; i < nw; i++) {
+		{
+			spawn picfetcher(s, g, work, res, sizes);
+			n++;
+		} exception {
+		"*" =>
+			;
+		}
+	}
+	if(n == 0)
+		for(;;) alt {
+		<-work =>
+			res <-= nil;
+		* =>
+			return;
+		}
+}
+
+# A page fetched, parsed, styled and laid out in a process restricted as
+# the realm is.  A page with no scripts is as large as its source makes
+# it: 200000 divs took the whole of a 128MB heap in the loader, which
+# is the browser's, and what refused it was whatever asked next.
+gorestricted(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want): (ref Pg, string)
+{
+	reply := chan[1] of (ref Pg, string, int);
+	spawn gomarked(url, method, ctype, body, w, h, req, want, reply);
+	(pg, err, raised) := <-reply;
+	# the error made here, not restricted: in the restricted process a
+	# handler that made a string was refused again and broke, and the
+	# loader waited for its answer for ever
+	if(raised && (len err < 13 || err[0:13] != "out of memory"))
+		err = "internal error: " + err;
+	return (pg, err);
+}
+
+gomarked(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want, reply: chan of (ref Pg, string, int))
+{
+	markrestricted();
+	{
+		spawn goone(url, method, ctype, body, w, h, req, want, reply);
+	} exception {
+	"*" =>
+		reply <-= (nil, "out of memory: the page's loader could not be started", 1);
+	}
+}
+
+# its handlers allocate nothing: it is restricted, and refused
+goone(url, method, ctype: string, body: array of byte, w, h, req: int, want: ref Page->Want, reply: chan of (ref Pg, string, int))
+{
+	pg: ref Pg;
+	err: string;
+	raised := 0;
+	if(!req && envint("/env/charonbreak")) {
+		# (a fuzzer's: the raise breaks here, its stack whole; a
+		# refusal of memory is the page's, as below)
+		{
+			(pg, err) = page->go(url, method, ctype, body, w, h, want);
+		} exception e {
+		"out of memory*" =>
+			pg = nil;
+			err = e;
+			raised = 1;
+		}
+		reply <-= (pg, err, raised);
+		return;
+	}
+	{
+		if(req)
+			(pg, err) = page->request(url, method, ctype, body, w, h);
+		else
+			(pg, err) = page->go(url, method, ctype, body, w, h, want);
+	} exception e {
+	"*" =>
+		pg = nil;
+		err = e;
+		raised = 1;
+	}
+	reply <-= (pg, err, raised);
 }
 
 ticker(tick, stop: chan of int)
@@ -1013,12 +1243,115 @@ Session.text(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
+	rd := ref Rd(Rtext, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
+	lock(s);	# a layout lets go of the boxes it replaced
+	err := readmarked(rd);
+	unlock(s);
+	readerr(s, pg, "the text of", err);
+	return rd.text;
+}
+
+textof(pg: ref Pg): string
+{
 	a := ref Acc(nil, nil);
 	blocktext(pg, pg.root, nil, a);
 	r := "";
 	for(l := rev(a.vis); l != nil; l = tl l)
 		r += hd l + "\n";
 	return r;
+}
+
+# What a reader of the whole page makes (Session.text, links, fields).
+# A document the page's scripts made is as large as the realm's share
+# of the heap, and a reader of all of it, in the asker's process (the
+# window's, the file server's, an agent's), took what was left: the
+# forms of a page cloned into itself were refused 16MB, and the reader
+# broke (page-fuzz 880985).  So it reads in a process restricted as
+# the realm is, and a refusal is an empty answer, said on the page's
+# console.
+Rd: adt {
+	op:	int;
+	pg:	ref Pg;
+	text:	string;
+	links:	list of ref Link;
+	fields:	array of ref Field;
+	n:	int;	# Rshown's node
+	p0, p1:	Point;	# Rsel's: what the selection is between,
+	words, every:	int;	# how it is taken,
+	rects:	list of Rect;	# and where it is drawn
+	chosen:	list of (int, string);	# Rfields': the files chosen
+	urls:	list of string;	# Rwanted's; Rsizes' are given
+	sizes:	list of (string, int, int);
+	dst:	ref Draw->Image;	# Rpaint's: the page drawn on it, scrolled by p0
+};
+
+Rtext, Rhidden, Rlinks, Rfields, Rshown, Rsel, Rfind, Rwanted, Rsizes, Rpaint: con iota;
+
+readmarked(rd: ref Rd): string
+{
+	reply := chan[1] of string;
+	spawn readmark(rd, reply);
+	return <-reply;
+}
+
+readmark(rd: ref Rd, reply: chan of string)
+{
+	markrestricted();
+	{
+		spawn readone(rd, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to read the page";
+	}
+}
+
+readone(rd: ref Rd, reply: chan of string)
+{
+	err: string;
+	{
+		case rd.op {
+		Rtext =>
+			rd.text = textof(rd.pg);
+		Rhidden =>
+			rd.text = hiddenof(rd.pg);
+		Rlinks =>
+			rd.links = linksof(rd.pg.doc);
+		Rfields =>
+			rd.fields = fieldsof(rd.pg.doc, rd.chosen);
+		Rshown =>
+			rd.text = shown(rd.pg.doc, dom->flat(rd.pg.doc), rd.n, 0);
+		Rfind =>
+			rd.text = findlines(textof(rd.pg), rd.text);
+		Rsel =>
+			(rd.text, rd.rects) = selection1(rd.pg, rd.p0, rd.p1, rd.words, rd.every);
+		Rwanted =>
+			rd.urls = rd.pg.wanted();
+		Rsizes =>
+			rd.sizes = rd.pg.shown(rd.urls);
+		Rpaint =>
+			rd.pg.paint(rd.dst, rd.p0);
+		}
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
+	}
+	reply <-= err;
+}
+
+# a reader's error: none, a refusal of memory (said, and nothing read),
+# or raised again
+readerr(s: ref Session, pg: ref Pg, what, err: string)
+{
+	if(err == nil)
+		return;
+	if(len err >= 13 && err[0:13] == "out of memory") {
+		toconsole(pg, what + " the page could not be read: " + err);
+		fault(s, "reading " + what, err);
+		return;
+	}
+	raise err;
 }
 
 # What text cannot show a person: so a page cannot put words before an
@@ -1031,6 +1364,16 @@ Session.hidden(s: self ref Session): string
 	pg := s.pg;
 	if(pg == nil)
 		return "";
+	rd := ref Rd(Rhidden, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
+	lock(s);
+	err := readmarked(rd);
+	unlock(s);
+	readerr(s, pg, "the hidden text of", err);
+	return rd.text;
+}
+
+hiddenof(pg: ref Pg): string
+{
 	a := ref Acc(nil, nil);
 	blocktext(pg, pg.root, nil, a);
 	r := "";
@@ -1219,6 +1562,11 @@ atomtext(pg: ref Pg, b: ref Box, a: ref Acc): string
 	if(b.kind == Layout->Kreplaced) {
 		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Timg)
 			return pg.doc.attr(b.node, "alt");
+		# a password is drawn a bullet a character; read, it says
+		# only that there is one, not how long (masked)
+		if(b.node != 0 && pg.doc.nodes[b.node].tag == Dom->Tinput && pg.doc.attr(b.node, "value") != "" &&
+		   (lower(pg.doc.attr(b.node, "type")) == "password" || issecret(pg.doc, b.node)))
+			return masked(b.text);
 		return b.text;
 	}
 	blocktext(pg, b, nil, a);
@@ -1328,9 +1676,23 @@ Session.find(s: self ref Session, what: string): string
 {
 	if(what == "")
 		return "";
-	w := lower(what);
+	freshen(s);
+	pg := s.pg;
+	if(pg == nil)
+		return "";
+	# the page's text split and searched restricted, as it is read (Rd)
+	rd := ref Rd(Rfind, pg, lower(what), nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
+	err := readmarked(rd);
+	if(err != nil)
+		rd.text = nil;
+	readerr(s, pg, "the text of", err);
+	return rd.text;
+}
+
+findlines(text, w: string): string
+{
 	r := "";
-	(nil, l) := sys->tokenize(s.text(), "\n");
+	(nil, l) := sys->tokenize(text, "\n");
 	for(; l != nil; l = tl l)
 		if(contains(lower(hd l), w))
 			r += hd l + "\n";
@@ -1344,7 +1706,16 @@ Session.links(s: self ref Session): array of ref Link
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	d := pg.doc;
+	rd := ref Rd(Rlinks, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
+	lock(s);	# the page's scripts change the document holding it
+	err := readmarked(rd);
+	unlock(s);
+	readerr(s, pg, "the links of", err);
+	return toarray(rd.links);
+}
+
+linksof(d: ref Doc): list of ref Link
+{
 	r: list of ref Link;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
@@ -1383,14 +1754,14 @@ Session.links(s: self ref Session): array of ref Link
 				r = ref Link(n, "-", linktext(d, n)) :: r;
 		}
 	}
-	return toarray(r);
+	return r;
 }
 
 # A link's or control's text as shown, else its image's alt, its
 # aria-label, its title.
 linktext(d: ref Doc, n: int): string
 {
-	t := squash(d.textof(n));
+	t := squash(labeltext(d, n));
 	if(t == "") {
 		if((img := d.find(n, Dom->Timg)) != 0)
 			t = d.attr(img, "alt");
@@ -1495,17 +1866,24 @@ iscontrol(d: ref Doc, n: int): int
 # none (§4.10.17.3).  order is the nodes in the document, in its order.
 formnumbers(d: ref Doc): (array of int, array of int, array of int)
 {
+	# the nodes in order in an array, not a list: four bytes a node
+	# and not a list cell's 56, as this runs in whoever asks (the
+	# session's reader of forms, not restricted) on a document the
+	# realm's scripts made as large as its share allows (a page that
+	# cloned itself into itself: the list filled the rest of the heap,
+	# and the browser was refused memory)
 	forms := array[d.n] of {* => -1};
+	order := array[d.n] of int;
 	nodes: list of int;	# the form elements, reversed
-	order: list of int;	# the nodes, reversed
 	nf := 0;
-	(nf, nodes, order) = formwalk(d, 1, forms, nf, nodes, order);
+	no := 0;
+	(nf, nodes, no) = formwalk(d, 1, forms, nf, nodes, order, no);
 	for(more := 1; more; ) {
 		more = 0;
 		for(l := d.shadows; l != nil; l = tl l) {
 			(host, root) := hd l;
 			if(host > 0 && host < d.n && forms[host] >= 0 && root > 0 && root < d.n && forms[root] < 0) {
-				(nf, nodes, order) = formwalk(d, root, forms, nf, nodes, order);
+				(nf, nodes, no) = formwalk(d, root, forms, nf, nodes, order, no);
 				more = 1;
 			}
 		}
@@ -1513,38 +1891,93 @@ formnumbers(d: ref Doc): (array of int, array of int, array of int)
 	fnode := array[nf+1] of {* => 0};
 	for(i := nf; nodes != nil; nodes = tl nodes)
 		fnode[i--] = hd nodes;
-	a := array[len order] of int;
-	for(i = len a - 1; order != nil; order = tl order)
-		a[i--] = hd order;
+	a := order[0:no];
 	owners(d, forms, a);
 	return (forms, fnode, a);
 }
 
-# number the forms under root, and the nodes in them
-formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes, order: list of int): (int, list of int, list of int)
+# formnumbers for a click, a set or a submit, which are in the process of
+# whoever asked: made in one restricted as a page's readers are (Rd), and
+# nil if there is no memory for it, when there is no form to be found.  A
+# page's scripts make a document that takes megabytes here, and the
+# browser was refused them.
+Forms: adt {
+	forms, fnode, order:	array of int;
+};
+
+formnums(d: ref Doc): (array of int, array of int, array of int)
 {
+	f := ref Forms;
+	reply := chan[1] of string;
+	spawn formsmark(d, f, reply);
+	err := <-reply;
+	if(err != nil) {
+		if(len err >= 13 && err[0:13] == "out of memory")
+			return (nil, nil, nil);
+		raise err;
+	}
+	return (f.forms, f.fnode, f.order);
+}
+
+formsmark(d: ref Doc, f: ref Forms, reply: chan of string)
+{
+	markrestricted();
+	{
+		spawn formsone(d, f, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory";
+	}
+}
+
+formsone(d: ref Doc, f: ref Forms, reply: chan of string)
+{
+	err: string;
+	{
+		(f.forms, f.fnode, f.order) = formnumbers(d);
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
+	}
+	reply <-= err;
+}
+
+# number the forms under root, and the nodes in them
+formwalk(d: ref Doc, root: int, forms: array of int, nf: int, nodes: list of int, order: array of int, no: int): (int, list of int, int)
+{
+	# Within forms, which is as long as the document was when the
+	# walk began: a node made after (by a page's script, if the caller
+	# does not hold the lock) is left out with what follows it, and
+	# the walk takes no more steps than there are nodes.  It indexed
+	# forms with every node there was ("array bounds error").
+	nn := len forms;
 	forms[root] = 0;
 	n := d.nodes[root].first;
-	while(n > 0 && n < d.n) {
+	for(k := 0; n > 0 && n < nn && k < 2*nn; k++) {
 		nd := d.nodes[n];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tform) {
 			nf++;
 			nodes = n :: nodes;
 			forms[n] = nf;
-		} else
+		} else if(nd.parent > 0 && nd.parent < nn)
 			forms[n] = forms[nd.parent];
-		order = n :: order;
-		if(nd.first != 0 && !(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Ttemplate)) {
+		else
+			forms[n] = 0;
+		if(no < len order)
+			order[no++] = n;
+		if(nd.first > 0 && nd.first < nn && !(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Ttemplate)) {
 			n = nd.first;
 			continue;
 		}
-		while(n != root && d.nodes[n].next == 0)
+		while(n != root && n > 0 && n < nn && (d.nodes[n].next <= 0 || d.nodes[n].next >= nn))
 			n = d.nodes[n].parent;
-		if(n == root)
+		if(n == root || n <= 0 || n >= nn)
 			break;
 		n = d.nodes[n].next;
 	}
-	return (nf, nodes, order);
+	return (nf, nodes, no);
 }
 
 # controls whose form attribute names their form: the first element in
@@ -1601,13 +2034,16 @@ remove(s: string, l: list of string): list of string
 # n's text as shown, through the flat tree f (a slot's text is what the
 # page put in it, a host's its shadow tree's), leaving out style sheets
 # and scripts; the document's own tree if f is nil or n is not shown
-shown(d: ref Doc, f: ref Dom->Flat, n: int): string
+shown(d: ref Doc, f: ref Dom->Flat, n, max: int): string
 {
-	if(f == nil || n >= len f.first || f.first[n] == 0 && f.parent[n] == 0)
+	if(f == nil || n >= len f.first || f.first[n] == 0 && f.parent[n] == 0) {
+		if(max > 0)
+			return labeltext(d, n);
 		return d.textof(n);
+	}
 	s := "";
 	m := f.first[n];
-	while(m > 0 && m < d.n) {
+	while(m > 0 && m < d.n && (max <= 0 || len s < max)) {
 		nd := d.nodes[m];
 		if(nd.kind == Dom->Text)
 			s += nd.text;
@@ -1652,7 +2088,7 @@ kindof(d: ref Doc, n: int): string
 field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 {
 	f := ref Field(form, n, kindof(d, n), d.attr(n, "name"), nil, 0, nil, disabled(d, n), d.hasattr(n, "readonly"),
-		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil);
+		d.nodes[n].tag == Dom->Tselect && d.hasattr(n, "multiple"), nil, issecret(d, n));
 	case f.kind {
 	"file" =>
 		for(; chosen != nil; chosen = tl chosen)
@@ -1665,7 +2101,7 @@ field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 		for(o := d.nodes[n].first; o != 0; o = nextin(d, o, n)) {
 			if(d.nodes[o].tag != Dom->Toption)
 				continue;
-			label := squash(d.textof(o));
+			label := squash(labeltext(d, o));
 			v := label;
 			if(d.hasattr(o, "value"))
 				v = d.attr(o, "value");
@@ -1690,7 +2126,7 @@ field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 	"button" or "submit" or "reset" =>
 		f.value = d.attr(n, "value");
 		if(d.nodes[n].tag == Dom->Tbutton && f.value == "")
-			f.value = squash(d.textof(n));
+			f.value = squash(labeltext(d, n));
 	"checkbox" or "radio" =>
 		f.value = d.attr(n, "value");
 		if(!d.hasattr(n, "value"))
@@ -1700,6 +2136,26 @@ field(d: ref Doc, form, n: int, chosen: list of (int, string)): ref Field
 		f.value = d.attr(n, "value");
 	}
 	return f;
+}
+
+# A label's text: a link's, an option's, a button's, the title's.  It
+# is read off the start of what is in n, up to Maxlabel characters: a
+# document a page's script has cloned into itself has links holding
+# all of it, and their text, made whole for each, took the heap (the
+# session's reader was refused it and died).
+Maxlabel: con 4096;
+
+labeltext(d: ref Doc, n: int): string
+{
+	s := "";
+	for(m := d.nodes[n].first; m != 0 && len s < Maxlabel; m = nextin(d, m, n))
+		if(d.nodes[m].kind == Dom->Text) {
+			t := d.nodes[m].text;
+			if(len s + len t > Maxlabel)
+				t = t[0:Maxlabel - len s];
+			s += t;
+		}
+	return s;
 }
 
 nextin(d: ref Doc, n, top: int): int
@@ -1719,19 +2175,32 @@ Session.fields(s: self ref Session): array of ref Field
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
-	d := pg.doc;
-	(forms, nil, order) := formnumbers(d);
-	fl := dom->flat(d);
-	labels := labelsof(d, fl);
+	rd := ref Rd(Rfields, pg, nil, nil, nil, 0, Point(0, 0), Point(0, 0), 0, 0, nil, chosenof(s, pg), nil, nil, nil);
+	lock(s);	# the page's scripts change the document holding it
+	err := readmarked(rd);
+	unlock(s);
+	readerr(s, pg, "the forms of", err);
+	return rd.fields;
+}
+
+fieldsof(d: ref Doc, chosen: list of (int, string)): array of ref Field
+{
+	labels := labelsof(d);
 	r: list of ref Field;
+	(forms, nil, order) := formnumbers(d);
+	fl: ref Dom->Flat;	# made when a button needs it
 	for(k := 0; k < len order; k++)
 		if(iscontrol(d, n := order[k])) {
-			f := field(d, forms[n], n, chosenof(s, pg));
+			f := field(d, forms[n], n, chosen);
 			f.label = accname(d, n, labels);
 			# a button's label, as shown: a component's is often what
 			# the page put in its slot
-			if(fl != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value"))
-				f.value = squash(shown(d, fl, n));
+			if(d.shadows != nil && d.nodes[n].tag == Dom->Tbutton && !d.hasattr(n, "value")) {
+				if(fl == nil)
+					fl = dom->flat(d);
+				if(fl != nil)
+					f.value = squash(shown(d, fl, n, Maxlabel));
+			}
 			r = f :: r;
 		}
 	a := array[len r] of ref Field;
@@ -1772,7 +2241,7 @@ fieldstext(a: array of ref Field): string
 		if(name == "")
 			name = "-";
 		v := oneline(f.value);
-		if(f.kind == "password")
+		if(f.kind == "password" || f.secret)
 			v = masked(v);
 		kind := f.kind;
 		if(f.multiple)
@@ -1802,12 +2271,13 @@ fieldstext(a: array of ref Field): string
 # The labels of a document's controls (HTML 4.10.4): a label's for names
 # a control by its id, in the label's own tree; with none, it labels the
 # first control inside it.  (node, text) pairs.
-labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
+labelsof(d: ref Doc): list of (int, string)
 {
-	ids: list of (string, int);
+	Nh: con 1021;
+	ids := array[Nh] of list of (string, int);	# by id: a list of them all was walked for each label
 	for(c := d.n - 1; c >= 1; c--)
 		if(iscontrol(d, c) && (id := d.attr(c, "id")) != "")
-			ids = (id, c) :: ids;	# in document order
+			ids[idhash(id, Nh)] = (id, c) :: ids[idhash(id, Nh)];	# in document order
 	r: list of (int, string);
 	for(m := d.n - 1; m >= 1; m--) {
 		nd := d.nodes[m];
@@ -1816,8 +2286,8 @@ labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
 		c := 0;
 		if(d.hasattr(m, "for")) {
 			id := d.attr(m, "for");
-			for(l := ids; l != nil && c == 0; l = tl l)
-				if((hd l).t0 == id && samescope(f, (hd l).t1, m))
+			for(l := ids[idhash(id, Nh)]; l != nil && c == 0; l = tl l)
+				if((hd l).t0 == id && scopeof(d, (hd l).t1) == scopeof(d, m))
 					c = (hd l).t1;
 		} else
 			for(c = nextin(d, m, m); c != 0 && !iscontrol(d, c); c = nextin(d, c, m))
@@ -1828,22 +2298,46 @@ labelsof(d: ref Doc, f: ref Dom->Flat): list of (int, string)
 	return r;
 }
 
+idhash(s: string, n: int): int
+{
+	h := 0;
+	for(i := 0; i < len s; i++)
+		h = (h * 33 + s[i]) & 16rffffff;
+	return h % n;
+}
+
 # The text in n, leaving out what the controls in it show (a select's
 # options, a textarea's text, a button's label), scripts and styles.
+# (held to Maxlabel characters, as labeltext is; not by recursion, for a
+# deep tree)
 plaintext(d: ref Doc, n: int): string
 {
-	nd := d.nodes[n];
-	if(nd.kind == Dom->Text)
-		return nd.text;
-	if(nd.kind != Dom->Element)
-		return "";
-	case nd.tag {
-	Dom->Tselect or Dom->Ttextarea or Dom->Tbutton or Dom->Tscript or Dom->Tstyle =>
-		return "";
-	}
 	t := "";
-	for(c := nd.first; c != 0; c = d.nodes[c].next)
-		t += plaintext(d, c);
+	m := n;
+	while(m > 0 && m < d.n && len t < Maxlabel) {
+		nd := d.nodes[m];
+		in := 0;
+		if(nd.kind == Dom->Text) {
+			x := nd.text;
+			if(len t + len x > Maxlabel)
+				x = x[0:Maxlabel - len t];
+			t += x;
+		} else if(nd.kind == Dom->Element)
+			case nd.tag {
+			Dom->Tselect or Dom->Ttextarea or Dom->Tbutton or Dom->Tscript or Dom->Tstyle =>
+				;
+			* =>
+				in = nd.first;
+			}
+		if(in == 0) {
+			while(m != n && m != 0 && d.nodes[m].next == 0)
+				m = d.nodes[m].parent;
+			if(m == n || m == 0)
+				break;
+			in = d.nodes[m].next;
+		}
+		m = in;
+	}
 	return t;
 }
 
@@ -1877,11 +2371,23 @@ accname(d: ref Doc, n: int, labels: list of (int, string)): string
 # holds anything, not what or how much.  The files are read by whatever
 # has the window's name space, an agent among them; the page is drawn
 # masked too (layout), and its own scripts still see the value.
+# A field signin filled (Doc.secret) is masked so whatever its type
+# becomes: a page's own show-password button makes it a text field,
+# and forms, its attrs, the page's text and the request then gave the
+# password to whoever clicked it.
 masked(v: string): string
 {
 	if(v == "")
 		return "";
 	return "********";
+}
+
+issecret(d: ref Doc, n: int): int
+{
+	for(l := d.secret; l != nil; l = tl l)
+		if(hd l == n)
+			return 1;
+	return 0;
 }
 
 Session.set(s: self ref Session, n: int, value: string): string
@@ -1890,19 +2396,29 @@ Session.set(s: self ref Session, n: int, value: string): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	if(n <= 0 || n >= d.n || !iscontrol(d, n))
-		return sys->sprint("node %d is not a form control", n);
-	if(disabled(d, n))
-		return sys->sprint("node %d is disabled", n);
-	lock(s);
+	lock(s);	# the page's scripts change the document holding it
 	err: string;
-	if(kindof(d, n) == "file")
-		err = choose(s, pg, n, value);
-	else
-		err = setfield(d, n, value);
-	if(err == nil)
-		update(s, pg);
+	{
+		if(n <= 0 || n >= d.n || !iscontrol(d, n))
+			err = sys->sprint("node %d is not a form control", n);
+		else if(disabled(d, n))
+			err = sys->sprint("node %d is disabled", n);
+		else {
+			if(kindof(d, n) == "file")
+				err = choose(s, pg, n, value);
+			else
+				err = setfield(d, n, value);
+			if(err == nil)
+				update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
 	unlock(s);
+	if(err != nil)
+		return err;
 	if(err == nil) {
 		event(s, "update");
 		if(realmof(s) != nil) {
@@ -1981,9 +2497,9 @@ setfield(d: ref Doc, n: int, value: string): string
 			unsetstate(d, n, "checked");
 		* =>
 			# one of a group: the others in its form with its name go off
-			(forms, nil, nil) := formnumbers(d);
+			(forms, nil, nil) := formnums(d);
 			name := d.attr(n, "name");
-			for(m := 1; m < d.n; m++)
+			for(m := 1; m < len forms; m++)
 				if(m != n && iscontrol(d, m) && kindof(d, m) == "radio" &&
 				   forms[m] == forms[n] && name != "" && d.attr(m, "name") == name)
 					unsetstate(d, m, "checked");
@@ -1994,7 +2510,7 @@ setfield(d: ref Doc, n: int, value: string): string
 		for(o := d.nodes[n].first; o != 0; o = nextin(d, o, n)) {
 			if(d.nodes[o].tag != Dom->Toption)
 				continue;
-			v := squash(d.textof(o));
+			v := squash(labeltext(d, o));
 			if(d.hasattr(o, "value"))
 				v = d.attr(o, "value");
 			if(v == value && !found) {
@@ -2086,20 +2602,47 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	(nil, fnode, nil) := formnumbers(d);
-	if(form < 1 || form >= len fnode)
+	# the form, then what it sends, read holding the lock (the page's
+	# scripts change the document holding it), and not while a script
+	# is asked whether to send it, which takes the lock to answer
+	lock(s);
+	fe := 0;
+	{
+		(nil, fnode, nil) := formnums(d);
+		if(form >= 1 && form < len fnode)
+			fe = fnode[form];
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	if(fe <= 0)
 		return sys->sprint("no form %d", form);
-	fe := fnode[form];
 	if(realmof(s) != nil) {
 		reply := chan[1] of int;
 		if(ask(s, ref Event.Submit(fe, submitter, reply), reply) || s.pg != pg)
 			return nil;
 	}
 	# read after the page's submit event, which may have changed it
-	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
+	r: ref Formreq;
+	err: string;
+	lock(s);
+	{
+		(nil, fnode, nil) := formnums(d);
+		if(form >= len fnode || fnode[form] != fe)
+			err = sys->sprint("form %d is gone", form);
+		else
+			(r, err) = formreq(d, form, submitter, chosenof(s, pg));
+		if(err == nil)
+			err = secretcheck(s, pg, form, r);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
 	if(err != nil)
-		return err;
-	if((err = secretcheck(s, pg, form, r)) != nil)
 		return err;
 	if(r.method == "POST") {
 		if((err = gatecheck(s, r)) != nil)
@@ -2121,38 +2664,20 @@ Session.signin(s: self ref Session, form: int, user: string): string
 	if(pg == nil)
 		return "no page";
 	d := pg.doc;
-	(forms, fnode, order) := formnumbers(d);
-	if(form < 1 || form >= len fnode)
-		return sys->sprint("no form %d", form);
-	(r, err) := formreq(d, form, 0, chosenof(s, pg));
+	lock(s);	# the page's scripts change the document holding it
+	err, host: string;
+	pw, uf: int;
+	{
+		(err, host, pw, uf) = signinform(s, pg, form);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
 	if(err != nil)
 		return err;
-	if(r.method != "POST")
-		return "not filled: a password goes only into a form sent by POST";
-	if(lower(scheme(d.url)) != "https" || lower(scheme(r.url)) != "https")
-		return "not filled: a password goes only into an https page's form sent over https";
-	host := urlhost(d.url);
-	if(host == nil || urlhost(r.url) != host)
-		return "not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host;
-	pw := 0;
-	uf := 0;
-	for(i := 0; i < len order; i++) {
-		n := order[i];
-		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
-			continue;
-		case kindof(d, n) {
-		"password" =>
-			if(pw != 0)
-				return "not filled: the form has two password fields (a new password?)";
-			pw = n;
-		"text" or "email" =>
-			if(pw == 0)
-				uf = n;
-		}
-	}
-	if(pw == 0)
-		return "not filled: the form has no password field";
-	for(i = 0; i < len user; i++)
+	for(i := 0; i < len user; i++)
 		if(user[i] <= ' ' || user[i] == '\'' || user[i] == '=' || user[i] == 16r7f)
 			return "not filled: a user name is one word";
 	spec := "proto=pass service=web dom=" + host;
@@ -2165,20 +2690,101 @@ Session.signin(s: self ref Session, form: int, user: string): string
 	(u, p) := fac->getuserpasswd(spec);
 	if(p == nil)
 		return sys->sprint("not filled: no key %s in factotum: %r", spec);
-	if(uf != 0 && u != "") {
-		if((err = s.set(uf, u)) != nil)
-			return err;
-	}
-	if((err = s.set(pw, p)) != nil)
-		return err;
+	# The lock was let go to ask factotum, which may wait for a person
+	# (needkey).  The values went in by node number into whatever page
+	# the session then showed: a page that had replaced the one
+	# checked (a refresh, a script, another connection's command) got
+	# the password in its node of that number, and if that was a
+	# select the error named the value.  They go into the document
+	# that was checked, if it is still the page shown and the form
+	# still what it was, under one hold of the lock; no error here is
+	# made from a value.
 	lock(s);
-	if(s.filledpg != pg)
-		s.filled = nil;
-	s.filledpg = pg;
-	s.filled = pw :: s.filled;
-	s.filledhost = host;
+	{
+		if(s.pg != pg || pg.closed)
+			err = "not filled: the page was left while the key was fetched";
+		else {
+			(e2, host2, pw2, uf2) := signinform(s, pg, form);
+			if(e2 != nil || host2 != host || pw2 != pw || uf2 != uf)
+				err = "not filled: the form changed while the key was fetched";
+		}
+		if(err == nil) {
+			if(!issecret(d, pw))
+				d.secret = pw :: d.secret;	# before it holds the value
+			if(uf != 0 && u != "" && setfield(d, uf, u) != nil || setfield(d, pw, p) != nil)
+				err = "not filled: a field of the form could not be set";
+			else {
+				if(s.filledpg != pg)
+					s.filled = nil;
+				s.filledpg = pg;
+				s.filled = pw :: s.filled;
+				s.filledhost = host;
+			}
+			update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
 	unlock(s);
+	if(err != nil)
+		return err;
+	event(s, "update");
+	# the page's scripts hear of each, as when a person types
+	for(l := uf :: pw :: nil; l != nil; l = tl l) {
+		r := realmof(s);
+		if(hd l == 0 || r == nil || r.pg != pg)
+			continue;
+		reply := chan[1] of int;
+		ask(s, ref Event.Input(hd l, reply), reply);
+	}
 	return nil;
+}
+
+# the form signin fills: (why not, the page's host, its password field
+# and its user's)
+signinform(s: ref Session, pg: ref Pg, form: int): (string, string, int, int)
+{
+	d := pg.doc;
+	(forms, fnode, order) := formnums(d);
+	if(form < 1 || form >= len fnode)
+		return (sys->sprint("no form %d", form), nil, 0, 0);
+	(r, err) := formreq(d, form, 0, chosenof(s, pg));
+	if(err != nil)
+		return (err, nil, 0, 0);
+	if(r.method != "POST")
+		return ("not filled: a password goes only into a form sent by POST", nil, 0, 0);
+	# the page's own address (where it was fetched from, after
+	# redirects), not d.url, which <base href> sets: a page at one
+	# host saying <base href="https://bank/"> was taken for bank's,
+	# its form's action resolved there too, and given bank's password
+	if(lower(scheme(pg.url)) != "https" || lower(scheme(r.url)) != "https")
+		return ("not filled: a password goes only into an https page's form sent over https", nil, 0, 0);
+	host := urlhost(pg.url);
+	if(host == nil || urlhost(r.url) != host)
+		return ("not filled: the form is sent to " + urlhost(r.url) + ", not to the page's host " + host, nil, 0, 0);
+	if(urlport(r.url) != urlport(pg.url))
+		return ("not filled: the form is sent to port " + urlport(r.url) + ", not to the page's own, " + urlport(pg.url), nil, 0, 0);
+	pw := 0;
+	uf := 0;
+	for(i := 0; i < len order; i++) {
+		n := order[i];
+		if(forms[n] != form || !iscontrol(d, n) || disabled(d, n))
+			continue;
+		case kindof(d, n) {
+		"password" =>
+			if(pw != 0)
+				return ("not filled: the form has two password fields (a new password?)", nil, 0, 0);
+			pw = n;
+		"text" or "email" =>
+			if(pw == 0)
+				uf = n;
+		}
+	}
+	if(pw == 0)
+		return ("not filled: the form has no password field", nil, 0, 0);
+	return (nil, host, pw, uf);
 }
 
 # a form holding what signin filled is sent by POST over https to the
@@ -2188,12 +2794,15 @@ secretcheck(s: ref Session, pg: ref Pg, form: int, r: ref Formreq): string
 {
 	if(s.filledpg != pg || s.filled == nil)
 		return nil;
-	(forms, nil, nil) := formnumbers(pg.doc);
+	(forms, nil, nil) := formnums(pg.doc);
+	if(forms == nil)
+		return "form not sent: out of memory";
 	for(l := s.filled; l != nil; l = tl l) {
 		n := hd l;
 		if(n >= len forms || forms[n] != form)
 			continue;
-		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost)
+		if(r.method != "POST" || lower(scheme(r.url)) != "https" || urlhost(r.url) != s.filledhost ||
+		   urlhost(pg.url) != s.filledhost || urlport(r.url) != urlport(pg.url))
 			return "form not sent: it holds the password of " + s.filledhost + ", which goes only to it, by POST over https";
 	}
 	return nil;
@@ -2240,6 +2849,51 @@ urlhost(u: string): string
 	return u;
 }
 
+# a URL's port, as written or its scheme's own; "" if it is not a number
+urlport(u: string): string
+{
+	sch := lower(scheme(u));
+	for(i := 0; i + 2 < len u; i++)
+		if(u[i] == ':') {
+			if(u[i+1] != '/' || u[i+2] != '/')
+				return "";
+			u = u[i+3:];
+			break;
+		}
+	for(i = 0; i < len u; i++)
+		if(u[i] == '/' || u[i] == '?' || u[i] == '#') {
+			u = u[0:i];
+			break;
+		}
+	for(i = len u - 1; i >= 0; i--)
+		if(u[i] == '@') {
+			u = u[i+1:];
+			break;
+		}
+	p := "";
+	for(i = len u - 1; i >= 0; i--) {
+		if(u[i] == ']')
+			break;
+		if(u[i] == ':') {
+			p = u[i+1:];
+			break;
+		}
+	}
+	if(p == "")
+		case sch {
+		"https" =>
+			return "443";
+		"http" =>
+			return "80";
+		* =>
+			return "";
+		}
+	for(i = 0; i < len p; i++)
+		if(p[i] < '0' || p[i] > '9')
+			return "";
+	return string int p;
+}
+
 # A form's submission, as HTML has it made (§4.10.21.3): where, how, and
 # the entries, in the document's order.  A GET's url carries them.
 Formreq: adt {
@@ -2251,7 +2905,7 @@ Formreq: adt {
 
 formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref Formreq, string)
 {
-	(forms, fnode, order) := formnumbers(d);
+	(forms, fnode, order) := formnums(d);
 	if(form < 1 || form >= len fnode)
 		return (nil, sys->sprint("no form %d", form));
 	fe := fnode[form];
@@ -2281,11 +2935,14 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		f := field(d, form, n, chosen);
 		if(f.name == "")
 			continue;
+		sk := "";
+		if(f.secret)
+			sk = "password";	# shown masked, whatever its kind now is
 		case f.kind {
 		"submit" or "image" =>
 			if(n != submitter)
 				continue;
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		"file" =>
 			# multipart: the file, or a part saying none is chosen, as
 			# a browser's does; otherwise its name alone (HTML 4.10.21.4)
@@ -2297,7 +2954,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 			continue;
 		"checkbox" or "radio" =>
 			if(f.checked)
-				q = (f.name, f.value, "") :: q;
+				q = (f.name, f.value, sk) :: q;
 		"select" =>
 			for(o := f.options; o != nil; o = tl o)
 				if((hd o).t2)
@@ -2307,7 +2964,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 		"password" =>
 			q = (f.name, f.value, "password") :: q;
 		* =>
-			q = (f.name, f.value, "") :: q;
+			q = (f.name, f.value, sk) :: q;
 		}
 	}
 	fl: list of (string, string, string);
@@ -2364,11 +3021,15 @@ clickform(d: ref Doc, n, depth: int): (int, int)
 {
 	if(n <= 0 || n >= d.n || depth > 4)
 		return (0, 0);
-	f := dom->flat(d);
-	for(m := n; m > 1; m = shownparent(d, f, m)) {
+	incontrol := 0;	# (a label does nothing for a click in its control: click)
+	for(m := n; m > 1; m = flatparent(d, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
+		if(nd.tag == Dom->Tlabel && incontrol)
+			continue;
+		if(iscontrol(d, m))
+			incontrol = 1;
 		case nd.tag {
 		Dom->Ta or Dom->Tarea =>
 			if(d.hasattr(m, "href"))
@@ -2376,7 +3037,7 @@ clickform(d: ref Doc, n, depth: int): (int, int)
 		Dom->Tlabel =>
 			if((id := d.attr(m, "for")) != nil) {
 				for(c := 1; c < d.n; c++)
-					if(iscontrol(d, c) && d.attr(c, "id") == id && samescope(f, c, m))
+					if(iscontrol(d, c) && d.attr(c, "id") == id && scopeof(d, c) == scopeof(d, m))
 						return clickform(d, c, depth+1);
 			}
 			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
@@ -2387,7 +3048,9 @@ clickform(d: ref Doc, n, depth: int): (int, int)
 				return (0, 0);
 			case kindof(d, m) {
 			"submit" or "image" =>
-				(forms, nil, nil) := formnumbers(d);
+				(forms, nil, nil) := formnums(d);
+				if(m >= len forms)
+					return (0, 0);
 				return (forms[m], m);
 			}
 			return (0, 0);
@@ -2404,11 +3067,20 @@ Session.request(s: self ref Session, cmd: string): string
 	if(pg == nil)
 		return "";
 	d := pg.doc;
-	(form, submitter) := cmdform(d, cmd);
-	if(form <= 0)
-		return "";
-	(r, err) := formreq(d, form, submitter, chosenof(s, pg));
-	if(err != nil || r.method != "POST")
+	r: ref Formreq;
+	err: string;
+	lock(s);	# the page's scripts change the document holding it
+	{
+		(form, submitter) := cmdform(d, cmd);
+		if(form > 0)
+			(r, err) = formreq(d, form, submitter, chosenof(s, pg));
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	if(err != nil || r == nil || r.method != "POST")
 		return "";
 	t := "POST " + word(r.url) + "\n" + "enctype " + r.enctype + "\n";
 	for(l := r.fields; l != nil; l = tl l) {
@@ -2807,7 +3479,7 @@ target1(s: ref Session, pg: ref Pg, frag: string): int
 update(s: ref Session, pg: ref Pg)
 {
 	{
-		pg.update();
+		dolay(s, pg, Lupdate, 0, 0);
 	} exception e {
 	"*" =>
 		fault(s, "laying out", e);
@@ -2860,7 +3532,7 @@ Session.hover(s: self ref Session, x, y: int)
 				n = pg.doc.nodes[n].parent;
 			changed = pg.hover(n);
 			if(changed && r == nil)
-				pg.update();	# (with scripts, laid out when next drawn or asked of)
+				update(s, pg);	# (with scripts, laid out when next drawn or asked of)
 		} exception e {
 		"*" =>
 			fault(s, "the pointer", e);
@@ -2902,7 +3574,7 @@ Session.press(s: self ref Session, x, y: int)
 				changed = 1;
 			}
 			if(changed && realmof(s) == nil)
-				pg.update();
+				update(s, pg);
 		} exception e {
 		"*" =>
 			fault(s, "the pointer", e);
@@ -2958,12 +3630,12 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 	holdview(s);
 	scroll.y += s.scroll - was;	# (the window is told: drawn there already)
 	if(s.pg != nil) {
-		{
-			s.pg.paint(dst, scroll);
-		} exception e {
-		"*" =>
+		# restricted, as the page is read (Rd): what is turned or
+		# filtered is painted through arrays of its own size, and the
+		# session's own process took them from the last eighth
+		e := readmarked(ref Rd(Rpaint, s.pg, nil, nil, nil, 0, scroll, Point(0, 0), 0, 0, nil, nil, nil, nil, dst));
+		if(e != nil)
 			fault(s, "painting", e);
-		}
 	}
 	unlock(s);
 	return 1;
@@ -3006,16 +3678,24 @@ advance1(s: ref Session, view: Rect): (Rect, int)
 			continue;
 		}
 		r := none;
-		for(bl := layout->boxes(p.root, hd l); bl != nil; bl = tl bl) {
-			q := Rect((absx(hd bl), absy(hd bl)), (absx(hd bl) + (hd bl).w, absy(hd bl) + (hd bl).h));
-			(tfd, u) := layout->seenrect(hd bl);
-			if(tfd)
-				q = u;
-			if(r.dx() <= 0)
-				r = q;
-			else
-				r = r.combine(q);
+		p.take();
+		{
+			for(bl := layout->boxes(p.root, hd l); bl != nil; bl = tl bl) {
+				q := Rect((absx(hd bl), absy(hd bl)), (absx(hd bl) + (hd bl).w, absy(hd bl) + (hd bl).h));
+				(tfd, u) := layout->seenrect(hd bl);
+				if(tfd)
+					q = u;
+				if(r.dx() <= 0)
+					r = q;
+				else
+					r = r.combine(q);
+			}
+		} exception e {
+		"*" =>
+			p.give();
+			raise e;
 		}
+		p.give();
 		if(r.Xrect(view)) {
 			on = hd l :: on;
 			at = (hd l, r) :: at;
@@ -3064,9 +3744,10 @@ freshen(s: ref Session)
 # then showed nothing).
 trylock(s: ref Session, ms: int): int
 {
+	me := sys->pctl(0, nil);	# (before the lock: see lock)
 	alt {
 	s.lk <-= 1 =>
-		s.lkpid = sys->pctl(0, nil);
+		s.lkpid = me;
 		return 1;
 	* =>
 		;
@@ -3076,7 +3757,7 @@ trylock(s: ref Session, ms: int): int
 	spawn after(t, ms);
 	alt {
 	s.lk <-= 1 =>
-		s.lkpid = sys->pctl(0, nil);
+		s.lkpid = me;
 		return 1;
 	<-t =>
 		return 0;
@@ -3089,13 +3770,21 @@ after(t: chan of int, ms: int)
 	t <-= 1;
 }
 
+Session.boxes(s: self ref Session, n: int): list of ref Layout->Box
+{
+	pg := s.pg;
+	if(pg == nil)
+		return nil;
+	return pg.boxes(n);
+}
+
 Session.boxof(s: self ref Session, n: int): (int, Draw->Rect)
 {
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
 		return (0, ((0, 0), (0, 0)));
-	for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+	for(l := pg.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		if(pseudo(pg, n, b))
 			continue;
@@ -3158,7 +3847,10 @@ Session.linkat(s: self ref Session, x, y: int): string
 	if(pg == nil)
 		return nil;
 	d := pg.doc;
-	for(m := s.nodeat(x, y); m > 1; m = d.nodes[m].parent) {
+	n := s.nodeat(x, y);
+	if(n >= d.n)
+		return nil;	# (another page's, come meanwhile)
+	for(m := n; m > 1; m = d.nodes[m].parent) {
 		nd := d.nodes[m];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && (nd.tag == Dom->Ta || nd.tag == Dom->Tarea) && d.hasattr(m, "href"))
 			return resolve(d.url, d.attr(m, "href"));
@@ -3172,7 +3864,17 @@ Session.findat(s: self ref Session, what: string, after: int): (int, Draw->Rect)
 	pg := s.pg;
 	if(pg == nil || what == "")
 		return (0, ((0, 0), (0, 0)));
-	(ok, r) := findin(pg.root, lower(what), after, 0, 0);
+	ok := 0;
+	r := Rect((0, 0), (0, 0));
+	lock(s);	# (a layout lets go of the boxes it replaces)
+	{
+		(ok, r) = findin(pg.root, lower(what), after, 0, 0);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
 	return (ok, r);
 }
 
@@ -3192,6 +3894,8 @@ findin(b: ref Box, what: string, after, ox, oy: int): (int, Draw->Rect)
 		}
 	}
 	for(i = 0; i < len b.kids; i++) {
+		if(inpos(b.kids[i]))
+			continue;
 		(ok, r) := findin(b.kids[i], what, after, x, y);
 		if(ok)
 			return (ok, r);
@@ -3224,18 +3928,19 @@ Session.selection(s: self ref Session, p0, p1: Point, words, every: int): (strin
 	if(pg == nil || pg.root == nil)
 		return ("", nil);
 	locked := trylock(s, 500);
-	r: (string, list of Rect);
-	{
-		r = selection1(pg, p0, p1, words, every);
-	} exception e {
-	"*" =>
-		if(locked)
-			unlock(s);
-		raise e;
-	}
+	# read restricted, as the page's text is (Rd): the fragments of a
+	# page its scripts made large were listed in the asker's process,
+	# and it was refused (page-fuzz 924192)
+	rd := ref Rd(Rsel, pg, nil, nil, nil, 0, p0, p1, words, every, nil, nil, nil, nil, nil);
+	err := readmarked(rd);
 	if(locked)
 		unlock(s);
-	return r;
+	if(err != nil) {
+		rd.text = nil;
+		rd.rects = nil;
+	}
+	readerr(s, pg, "the selection on", err);
+	return (rd.text, rd.rects);
 }
 
 selline := 0;
@@ -3331,10 +4036,21 @@ selfrags(b: ref Box, ox, oy: int, acc: list of ref Sel): list of ref Sel
 		}
 	}
 	for(i = 0; i < len b.kids; i++)
-		acc = selfrags(b.kids[i], x, y, acc);
+		if(!inpos(b.kids[i]))
+			acc = selfrags(b.kids[i], x, y, acc);
 	for(l := b.pos; l != nil; l = tl l)
 		acc = selfrags(hd l, x, y, acc);
 	return acc;
+}
+
+# an absolutely positioned box: walked from its containing block's pos
+# list, where its place is (it is among its parent's kids too: a walk
+# taking both took each twice, twice as many at each level nested,
+# page-fuzz 822900)
+inpos(k: ref Box): int
+{
+	return k.kind != Layout->Ktext && k.kind != Layout->Kmarker && k.st != nil &&
+		(k.st.position == Style->Pabsolute || k.st.position == Style->Pfixed);
 }
 
 # where in its fragment's text a character offset is drawn, from its left
@@ -3386,13 +4102,22 @@ selhit(a: array of ref Sel, p: Point): (int, int)
 		return (best, 0);
 	if(p.x >= it.x + it.f.w)
 		return (best, len t);
-	# the character whose middle is past the point
-	for(k := 0; k < len t; k++) {
+	# the first character whose middle is past the point.  Its middle
+	# grows with its offset, so it is found by halving: measuring each
+	# character's in turn measured the text before it each time, the
+	# square of the fragment's length (a word of 6000 characters held
+	# the session for over a minute)
+	lo := 0;
+	hi := len t;
+	while(lo < hi) {
+		k := (lo + hi) / 2;
 		mid := (fragx(it.f, k) + fragx(it.f, k + 1)) / 2;
 		if(it.x + mid > p.x)
-			return (best, k);
+			hi = k;
+		else
+			lo = k + 1;
 	}
-	return (best, len t);
+	return (best, lo);
 }
 
 wordchar(c: int): int
@@ -3465,16 +4190,27 @@ Session.clickat(s: self ref Session, x, y: int): string
 	sc: ref Box;
 	slider: ref Box;
 	{
-		(nil, b) := layout->boxat(pg.root, Point(x, y));
-		if(b != nil && b.node == n && n > 0 && b.kind == Layout->Kreplaced && kindof(pg.doc, n) == "range" && !disabled(pg.doc, n))
-			slider = b;
-		(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
+		ax, ay: int;
+		pg.take();
+		{
+			(nil, b) := layout->boxat(pg.root, Point(x, y));
+			if(b != nil && b.node == n && n > 0 && b.kind == Layout->Kreplaced && kindof(pg.doc, n) == "range" && !disabled(pg.doc, n))
+				slider = b;
+			(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
+			if(ok && sc != nil) {
+				(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
+				(dx, dy) := (0, 0);
+				if(what == 0)
+					(dx, dy) = (tx - ox, ty - oy);
+				(ax, ay) = layout->snapto(sc, tx, ty, dx, dy);
+			}
+		} exception e {
+		"*" =>
+			pg.give();
+			raise e;
+		}
+		pg.give();
 		if(ok && sc != nil) {
-			(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
-			(dx, dy) := (0, 0);
-			if(what == 0)
-				(dx, dy) = (tx - ox, ty - oy);
-			(ax, ay) := layout->snapto(sc, tx, ty, dx, dy);
 			keepscroll(pg, layout->scrollkey(sc), ax, ay);
 			keeppin(pg, layout->scrollkey(sc), what);
 			pg.scrolled();
@@ -3546,92 +4282,128 @@ Session.click(s: self ref Session, n: int): string
 		spawn picsome(s, s.gen, pg, us);
 		return nil;
 	}
-	# up the tree as shown: a component's text given to a slot in its
-	# shadow tree is in what holds the slot (a label, a link); made with
-	# the lock, so that the page's scripts are not changing the tree
+	# what the click does is found holding the lock (the page's scripts
+	# change the document holding it), and done without
+	act, m: int;
+	u: string;
 	lock(s);
-	f := dom->flat(d);
+	{
+		(act, m, u) = clickdoes(d, n);
+		if(act == CLsummary) {
+			if(d.hasattr(m, "open"))
+				d.delattr(m, "open");
+			else
+				d.setattr(m, "open", "");
+			update(s, pg);
+		} else if(act == CLreset) {
+			resetform(d, m);
+			update(s, pg);
+		}
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
 	unlock(s);
-	for(m := n; m > 1; m = shownparent(d, f, m)) {
+	case act {
+	CLlink =>
+		if(lower(scheme(u)) == "javascript")
+			return "javascript: links need a script engine";
+		return navigate(s, u, "GET", nil, nil, Hnew);
+	CLcontrol =>
+		return s.click(m);	# a label's
+	CLset =>
+		return s.set(m, u);
+	CLoption =>
+		if(d.hasattr(m, "multiple") && (err := s.set(m, "")) != nil)
+			return err;
+		return s.set(m, u);
+	CLsummary or CLreset =>
+		event(s, "update");
+	* =>
+		if(act > 0)
+			return s.submit(act, m);
+	}
+	return nil;
+}
+
+# what a click on node n does: a form's number to submit (by the button
+# m), or
+CLnone, CLlink, CLcontrol, CLset, CLsummary, CLoption, CLreset: con -iota;
+
+clickdoes(d: ref Doc, n: int): (int, int, string)
+{
+	# up the tree as shown: a component's text given to a slot in its
+	# shadow tree is in what holds the slot (a label, a link)
+	# A label does nothing for a click from a control in it, its own
+	# or another (HTML 4.10.4): a select in a label naming it went up
+	# to the label, which clicked the select, which went up to the
+	# label, for ever (page-fuzz 883708)
+	incontrol := 0;
+	for(m := n; m > 1; m = flatparent(d, m)) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
 			continue;
+		if(nd.tag == Dom->Tlabel && incontrol)
+			continue;
+		if(iscontrol(d, m))
+			incontrol = 1;
 		case nd.tag {
 		Dom->Ta or Dom->Tarea =>
-			if(d.hasattr(m, "href")) {
-				u := resolve(d.url, d.attr(m, "href"));
-				if(lower(scheme(u)) == "javascript")
-					return "javascript: links need a script engine";
-				return navigate(s, u, "GET", nil, nil, Hnew);
-			}
+			if(d.hasattr(m, "href"))
+				return (CLlink, m, resolve(d.url, d.attr(m, "href")));
 		Dom->Tlabel =>
 			# for names an id in the label's own tree: a web
 			# component's shadow root has its own ids (JSTOR's
 			# checkboxes each hold a "checkbox-element")
 			if((id := d.attr(m, "for")) != nil) {
 				for(c := 1; c < d.n; c++)
-					if(iscontrol(d, c) && d.attr(c, "id") == id && samescope(f, c, m))
-						return s.click(c);
+					if(iscontrol(d, c) && d.attr(c, "id") == id && scopeof(d, c) == scopeof(d, m))
+						return (CLcontrol, c, nil);
 			}
 			for(c := nextin(d, m, m); c != 0; c = nextin(d, c, m))
 				if(iscontrol(d, c))
-					return s.click(c);
+					return (CLcontrol, c, nil);
 		Dom->Toption =>
 			# one of a list box's (one that drops down has no boxes for them)
 			for(sel := d.nodes[m].parent; sel > 0 && d.nodes[sel].tag != Dom->Tselect; sel = d.nodes[sel].parent)
 				;
 			if(sel <= 0 || disabled(d, sel) || disabled(d, m) || layout->listrows(d, sel) == 0 && !style->inbase(d, m))
-				return nil;
+				return (CLnone, 0, nil);
 			if(d.hasattr(sel, Dom->SELOPEN))
 				d.delattr(sel, Dom->SELOPEN);	# (its page's own list, as open: chosen from, it closes)
-			v := squash(d.textof(m));
+			v := squash(labeltext(d, m));
 			if(d.hasattr(m, "value"))
 				v = d.attr(m, "value");
-			if(d.hasattr(sel, "multiple") && (err := s.set(sel, "")) != nil)
-				return err;
-			return s.set(sel, v);
+			return (CLoption, sel, v);
 		Dom->Tinput or Dom->Tbutton =>
 			if(disabled(d, m))
-				return nil;
-			(forms, nil, nil) := formnumbers(d);
+				return (CLnone, 0, nil);
 			case kindof(d, m) {
 			"submit" or "image" =>
-				if(forms[m] <= 0)
-					return nil;
-				return s.submit(forms[m], m);
+				(forms, nil, nil) := formnums(d);
+				if(m < len forms && forms[m] > 0)
+					return (forms[m], m, nil);
 			"checkbox" =>
 				if(d.hasattr(m, "checked"))
-					return s.set(m, "off");
-				return s.set(m, "on");
+					return (CLset, m, "off");
+				return (CLset, m, "on");
 			"radio" =>
-				return s.set(m, "on");
+				return (CLset, m, "on");
 			"reset" =>
-				if(forms[m] <= 0)
-					return nil;
-				lock(s);
-				resetform(d, forms[m]);
-				update(s, pg);
-				unlock(s);
-				event(s, "update");
-				return nil;
+				(forms, nil, nil) := formnums(d);
+				if(m < len forms && forms[m] > 0)
+					return (CLreset, forms[m], nil);
 			}
-			return nil;
+			return (CLnone, 0, nil);
 		Dom->Tsummary =>
 			p := d.nodes[m].parent;
-			if(p > 0 && d.nodes[p].tag == Dom->Tdetails) {
-				lock(s);
-				if(d.hasattr(p, "open"))
-					d.delattr(p, "open");
-				else
-					d.setattr(p, "open", "");
-				update(s, pg);
-				unlock(s);
-				event(s, "update");
-			}
-			return nil;
+			if(p > 0 && d.nodes[p].tag == Dom->Tdetails)
+				return (CLsummary, p, nil);
+			return (CLnone, 0, nil);
 		}
 	}
-	return nil;
+	return (CLnone, 0, nil);
 }
 
 # Popovers (HTML §6.12) without a script: a button with popovertarget
@@ -3713,21 +4485,51 @@ popovers(s: ref Session, pg: ref Pg, n: int, was: list of int): int
 	return invoked != 0;
 }
 
-# n's parent in the flat tree, or in the document's if n is not in it
-shownparent(d: ref Doc, f: ref Dom->Flat, n: int): int
+# n's parent as shown, worked out for n alone: what Dom->flat gives,
+# without its arrays of every node (a click made them for the one node
+# it walks up from, in the clicker's process: 16MB of a page a script
+# had cloned into itself, refused, and the clicker broke, page-fuzz
+# 880985).  A light child of a shadow host is in the first slot of the
+# host's tree with the name it asks for, a shadow root's child is in its
+# host, and anything else in its parent.
+flatparent(d: ref Doc, n: int): int
 {
-	if(f != nil && n < len f.parent && f.parent[n] != 0)
-		return f.parent[n];
-	return d.nodes[n].parent;
+	p := d.nodes[n].parent;
+	if(d.shadows == nil || p <= 0 || p >= d.n)
+		return p;
+	root := 0;
+	for(l := d.shadows; l != nil; l = tl l) {
+		(h, r) := hd l;
+		if(r == p)
+			return h;
+		if(h == p)
+			root = r;
+	}
+	if(root <= 0 || root >= d.n)
+		return p;
+	k := d.nodes[n].kind;
+	want := "";
+	if(k == Dom->Element)
+		want = d.attr(n, "slot");
+	else if(k != Dom->Text)
+		return p;
+	j := 0;	# (bounded: a tree a script is changing)
+	for(c := d.nodes[root].first; c > 0 && c < d.n && j++ < d.n; c = dom->within(d, c, root))
+		if(d.nodes[c].kind == Dom->Element && d.nodes[c].name == "slot" && d.attr(c, "name") == want)
+			return c;
+	return p;	# assigned to no slot: not shown
 }
 
-# whether nodes a and b are in the same tree (the document's, or one
-# shadow root's)
-samescope(f: ref Dom->Flat, a, b: int): int
+# the tree n is in: the document's (1), or a shadow root's
+scopeof(d: ref Doc, n: int): int
 {
-	if(f == nil)
-		return 1;
-	return a < len f.scope && b < len f.scope && f.scope[a] == f.scope[b];
+	j := 0;
+	while(n > 0 && n < d.n && d.nodes[n].parent > 0 && j++ < d.n)
+		n = d.nodes[n].parent;
+	for(l := d.shadows; l != nil; l = tl l)
+		if((hd l).t1 == n)
+			return n;
+	return 1;
 }
 
 byid(d: ref Doc, id: string): int
@@ -3754,9 +4556,26 @@ kindnames := array[] of {
 
 Session.dom(s: self ref Session, n: int, what: string): (string, string)
 {
+	if(what == "box")
+		freshen(s);
 	pg := s.pg;
 	if(pg == nil)
 		return (nil, "no page");
+	r, err: string;
+	lock(s);
+	{
+		(r, err) = domfile(s, pg, n, what);
+	} exception e {
+	"*" =>
+		unlock(s);
+		raise e;
+	}
+	unlock(s);
+	return (r, err);
+}
+
+domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
+{
 	d := pg.doc;
 	if(n <= 0 || n >= d.n)
 		return (nil, "no such node");
@@ -3776,7 +4595,7 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 		return ("#document\n", nil);
 	"attrs" =>
 		r := "";
-		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password";
+		pw := nd.tag == Dom->Tinput && iscontrol(d, n) && kindof(d, n) == "password" || issecret(d, n);
 		for(l := nd.attrs; l != nil; l = tl l) {
 			v := oneline((hd l).t1);
 			if(pw && (hd l).t0 == "value")
@@ -3787,15 +4606,16 @@ Session.dom(s: self ref Session, n: int, what: string): (string, string)
 	"text" =>
 		if(nd.kind == Dom->Text || nd.kind == Dom->Comment)
 			return (nd.text, nil);
-		return (shown(d, dom->flat(d), n), nil);
+		rd := ref Rd(Rshown, pg, nil, nil, nil, n, Point(0, 0), Point(0, 0), 0, 0, nil, nil, nil, nil, nil);
+		readerr(s, pg, "the text of a node of", readmarked(rd));
+		return (rd.text, nil);
 	"style" =>
 		if(pg.computed == nil || n >= len pg.computed.st || pg.computed.st[n] == nil)
 			return ("", nil);
 		return (style->dump(pg.computed.st[n]), nil);
 	"box" =>
-		freshen(s);
 		r := "";
-		for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+		for(l := pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;
 			if(pseudo(pg, n, b))
 				continue;
@@ -3839,6 +4659,18 @@ scheme(u: string): string
 			break;
 	}
 	return nil;
+}
+
+# whether u has a fragment: one that is empty ("page#", which
+# location.hash = "" makes) is one, and moves the view within the page,
+# though fragment() gives nil for it as for none (a string that is empty
+# is nil): it was a navigation, and loaded the page again
+hasfrag(u: string): int
+{
+	for(i := 0; i < len u; i++)
+		if(u[i] == '#')
+			return 1;
+	return 0;
 }
 
 fragment(u: string): string
@@ -3994,14 +4826,17 @@ Realm: adt {
 	imaging:	int;	# the page's images are being fetched
 	loadasked:	int;	# load has asked for them
 	pics:	list of string;	# the images fetched or being fetched for it
+	lay:	chan of ref Lay;	# to its layouter (layouter)
+	laygone:	int;	# the layouter told to go (the session's lock held)
 	js:	Js;	# its engine, once loaded: shut down from here if the realm was killed (reap)
 	scrolling:	int;	# it is being told of a scroll
-	shadow:	string;	# where its name space is made
 	canvases:	chan of ref Canvasreq;	# to the process that has its canvases' bitmaps (a worker's are its page's)
 	parent:	ref Realm;	# a worker's: the realm that made it
 	top:	ref Realm;	# and the page's (a page's: itself)
 	mail:	chan of ref Event;	# to mailer, once it has a worker or is one
 	done:	chan of int;	# a worker's: it is out of realms
+	ended:	int;	# endrealm has been: one still starting is to go no further
+	err:	string;	# why it ended, if it was not told to
 };
 
 Canvasreq: adt {
@@ -4012,6 +4847,14 @@ Canvasreq: adt {
 	d:	array of byte;
 	reply:	chan of (int, array of real, array of string, array of byte);
 };
+
+# What the realm's layouter is asked to do to its page
+Lay: adt {
+	op:	int;
+	w, h:	int;
+	reply:	chan of string;	# nil, or the exception it raised
+};
+Lupdate, Lrestyle, Lrelayout, Lframes: con iota;
 
 Req: adt {
 	pick {
@@ -4039,18 +4882,36 @@ realms: list of ref Realm;
 realmlk: chan of int;
 realmlkpid := 0;
 realmids := 0;
+realmtag: string;
 
 lockrealms()
 {
+	me := sys->pctl(0, nil);	# (before the lock, as lock's)
+	zero := 0;
 	for(;;) {
 		alt {
 		realmlk <-= 1 =>
-			realmlkpid = sys->pctl(0, nil);
+			realmlkpid = me;
 			return;
 		<-locktick =>
 			;
 		}
 		h := realmlkpid;
+		if(h == 0 && ++zero >= Unheld) {
+			zero = 0;
+			stlk <-= 1;
+			if(realmlkpid == 0)
+				alt {
+				<-realmlk =>
+					;
+				* =>
+					;
+				}
+			<-stlk;
+			continue;
+		}
+		if(h != 0)
+			zero = 0;
 		if(h > 0 && !alive(h)) {
 			stlk <-= 1;
 			if(realmlkpid == h && !alive(h)) {
@@ -4088,30 +4949,10 @@ hasscripts(d: ref Doc): int
 	return 0;
 }
 
-# What this browser's realms' directories are named by.  /tmp may be
-# shared: two emulators with one root have the same process ids, and
-# each removed the other's, a page at a time left with no scripts.
-shadowname: string;
-
-shadowtag(): string
-{
-	if(shadowname == nil) {
-		b := array[8] of byte;
-		fd := sys->open("/dev/notquiterandom", Sys->OREAD);
-		if(fd == nil || sys->read(fd, b, len b) != len b)
-			return sys->sprint("%d.%d", sys->pctl(0, nil), sys->millisec());
-		n := "";
-		for(i := 0; i < len b; i++)
-			n += sys->sprint("%.2x", int b[i]);
-		shadowname = n;
-	}
-	return shadowname;
-}
-
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
-	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil, nil, 0, nil, nil, nil, nil, nil, chan[1] of int);
-	r.shadow = sys->sprint("/tmp/.js/%s.%d", shadowtag(), r.id);
+	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil);
 	return r;
 }
 
@@ -4193,6 +5034,7 @@ newworker(r: ref Realm, url: string): int
 	w.canvases = r.canvases;
 	w.parent = r;
 	w.top = r.top;
+	w.laygone = 1;
 	w.mail = chan of ref Event;
 	spawn mailer(w);
 	spawn workerwait(w);
@@ -4203,9 +5045,14 @@ newworker(r: ref Realm, url: string): int
 	}
 	realms = w :: realms;
 	unlockrealms();
-	pidc := chan of int;
-	spawn realmrun(w, pidc);
-	w.pid = <-pidc;
+	pidc := chan[1] of int;
+	spawn restricted(w, pidc);
+	if(<-pidc <= 0) {
+		w.pid = -1;
+		toconsole(r.top.pg, "a worker was not started: no memory for it");
+		dropealm(w);
+		return 0;
+	}
 	return w.id;
 }
 
@@ -4237,11 +5084,13 @@ mailer(r: ref Realm)
 
 endworker(w: ref Realm)
 {
+	w.ended = 1;	# (as endrealm)
 	alt {
 	w.events <-= ref Event.Quit =>
 		;
 	* =>
-		killgrp(w.pid);
+		if(w.pid > 0)
+			killgrp(w.pid);
 	}
 	dropealm(w);	# (and workerwait goes on)
 }
@@ -4259,6 +5108,7 @@ endworkers(r: ref Realm)
 workerwait(w: ref Realm)
 {
 	<-w.done;
+	dropealm(w);	# (one that ended itself has only said so: realmrun)
 	endworkers(w);
 	reap(w);
 	w.pg.close();
@@ -4278,12 +5128,187 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	r.top = r;
 	realms = r :: realms;
 	unlockrealms();
-	pidc := chan of int;
+	# The page may have been left since it was shown.  Whoever left it
+	# says so (gen) and then ends the realm there is: in the list first
+	# and asked after second, this one is ended by one or the other.  It
+	# was neither, and ran on with its page closed: its scripts, its
+	# layouts and all they made, for as long as emu did.
+	if(g != s.gen) {
+		r.laygone = 1;	# (it has no layouter to tell)
+		dropealm(r);
+		return;
+	}
+	pidc := chan[1] of int;	# (the loader may be killed waiting for it)
+	charonbreak = envint("/env/charonbreak");	# here: the realm allocates nothing outside its handler
 	spawn realmhelper(r);
-	spawn canvaser(r);
-	spawn realmrun(r, pidc);
-	r.pid = <-pidc;
+	spawn restricted(r, pidc);
+	pid := <-pidc;
+	if(pid <= 0) {
+		r.pid = -1;
+		toconsole(pg, "the page's scripts were not started: no memory for them");
+		dropealm(r);
+		return;
+	}
 	spawn watchdog(r);
+}
+
+# The realm runs restricted (prog(3)): its allocations are refused past
+# seven eighths of a pool, and the browser's, a window manager's and a
+# shell's are not.  A script that doubled an array filled the heap
+# between two looks of the watchdog, and every process's allocation was
+# refused.  A process marks only what it spawns after, so the realm is
+# spawned by one that has marked itself, and goes.
+restricted(r: ref Realm, pidc: chan of int)
+{
+	markrestricted();
+	# what it spawns is restricted, and can be refused: a realm that
+	# did not start, or a layouter that is not there, is said so here,
+	# or the browser waited for the one's pid, or the other's answer,
+	# for ever (page-fuzz 902248)
+	if(r.parent == nil) {	# (a worker has no page to lay out, and its canvases are its page's)
+		{
+			spawn layouter(r);
+		} exception {
+		"*" =>
+			r.laygone = 1;	# no one to tell
+		}
+		{
+			spawn canvaser(r);
+		} exception {
+		"*" =>
+			pidc <-= 0;	# (a script's canvas would wait for it for ever)
+			return;
+		}
+	}
+	{
+		spawn realmrun(r, pidc);
+	} exception {
+	"*" =>
+		pidc <-= 0;
+	}
+}
+
+# The page's scripts make its document, and what they make is laid out
+# by whoever asks next: a paint, a resize, a zoom, the realm itself.
+# Those are the browser's processes and a window's, not restricted, so
+# a document the scripts made too large to lay out was laid out in the
+# eighth of the heap left to everything else, and took it (a table
+# cloned into itself, zoomed: Style refused 18MB; then Dom 56 bytes,
+# the heap full: page-fuzz 355145, 362021).  So a page with a realm
+# is styled and laid out here, restricted as the realm is, by the
+# caller's request: the caller holds the session's lock and waits, and
+# a refusal is an exception here, answered as one.
+layouter(r: ref Realm)
+{
+	for(;;) {
+		q := <-r.lay;
+		if(q == nil)
+			return;
+		err: string;
+		{
+			case q.op {
+			Lupdate =>
+				r.pg.update();
+			Lrestyle =>
+				r.pg.restyle();
+			Lrelayout =>
+				r.pg.relayout(q.w, q.h);
+			}
+		} exception e {
+		"*" =>
+			err = e;
+			if(err == nil)
+				err = "exception";
+		}
+		q.reply <-= err;
+	}
+}
+
+# pg's op done by its realm's layouter if it has one (the lock held),
+# else here; raises what it raised, but for a refusal of memory to the
+# layouter, which leaves the page as it was
+dolay(s: ref Session, pg: ref Pg, op, w, h: int)
+{
+	r := realmof(s);
+	if(r != nil && r.pg == pg && !r.laygone) {
+		# the answer is kept for its asker: one killed asking (its
+		# realm ended) is answered all the same, and the layouter goes
+		# on (it waited for good to answer no one, and the realm's end
+		# waited for it holding the session's lock)
+		q := ref Lay(op, w, h, chan[1] of string);
+		r.lay <-= q;
+		layerr(s, pg, <-q.reply);
+		return;
+	}
+	# No realm, or its layouter gone with it: still restricted.  The
+	# watchdog ends a realm whose scripts filled seven eighths of the
+	# heap, and the document they made stays the page's: laid out next
+	# by the caller, the browser's own process, it took the last eighth
+	# and the browser was refused (page-fuzz 851346)
+	reply := chan[1] of string;
+	spawn laymarked(pg, op, w, h, reply);
+	layerr(s, pg, <-reply);
+}
+
+# a layout's error: none, a refusal of memory (the page stays as it
+# was laid out, and says why), or raised again
+layerr(s: ref Session, pg: ref Pg, err: string)
+{
+	if(err == nil)
+		return;
+	if(len err >= 13 && err[0:13] == "out of memory") {
+		toconsole(pg, "the page could not be laid out again: " + err);
+		fault(s, "laying out", err);
+		return;
+	}
+	raise err;
+}
+
+# pg's op in a process restricted as a realm is (restricted, above)
+laymarked(pg: ref Pg, op, w, h: int, reply: chan of string)
+{
+	markrestricted();
+	{
+		spawn layone(pg, op, w, h, reply);
+	} exception {
+	"*" =>
+		reply <-= "out of memory: no process to lay the page out";
+	}
+}
+
+layone(pg: ref Pg, op, w, h: int, reply: chan of string)
+{
+	err: string;
+	{
+		case op {
+		Lupdate =>
+			pg.update();
+		Lrestyle =>
+			pg.restyle();
+		Lrelayout =>
+			pg.relayout(w, h);
+		Lframes =>
+			pg.frames();
+		}
+	} exception e {
+	"*" =>
+		err = e;
+		if(err == nil)
+			err = "exception";
+	}
+	reply <-= err;
+}
+
+# the layouter told to go once the realm has: under the session's lock,
+# so no one is asking it then or after
+layoutergo(r: ref Realm)
+{
+	lock(r.s);
+	if(!r.laygone) {
+		r.laygone = 1;
+		r.lay <-= nil;
+	}
+	unlock(r.s);
 }
 
 # A task that runs too long (a script in an endless loop) holds the
@@ -4297,13 +5322,74 @@ watchdog(r: ref Realm)
 		sys->sleep(1000);
 		if(realmbyid(r.id) == nil)
 			return;
+		# The realm runs restricted, and a refusal where no handler
+		# is round it (its first allocations, its last) broke it
+		# before it let the session go: the session asked it of each
+		# click and event, two seconds a time, and the page's timers
+		# waited on it in their thousands (page-fuzz 902248).
+		if(realmgone(r.pid)) {
+			toconsole(r.pg, "the page's scripts stopped: no memory for them");
+			dropealm(r);
+			return;
+		}
 		if(r.locked && sys->millisec() - r.since > Maxtask) {
 			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", Maxtask / 1000));
 			endrealm(r.s);
 			return;
 		}
+		# The heap is the whole emulator's: a page's script that
+		# fills it (a node cloned into itself, doubling) left every
+		# process unable to allocate, the browser's and the window
+		# manager's with them, and emu answered nothing.  Its scripts
+		# are stopped with an eighth still free.
+		(cur, max) := (heapcur, heapmax);
+		if(max > big 0 && cur > max - max/big 8) {
+			toconsole(r.pg, sys->sprint("a script used %bd of %bd MB of memory and was stopped", cur>>20, max>>20));
+			endrealm(r.s);
+			return;
+		}
 	}
 }
+
+# a file of prog(3)'s: a program that has given up its devices (Charon
+# before its first page: charon.b's nodevices) still has /prog, and
+# cannot attach #p.  The marks below asked #p alone, so in the browser
+# itself nothing was restricted.
+progfile(pid: int, name: string, mode: int): ref Sys->FD
+{
+	if((fd := sys->open(sys->sprint("/prog/%d/%s", pid, name), mode)) != nil)
+		return fd;
+	return sys->open(sys->sprint("#p/%d/%s", pid, name), mode);
+}
+
+# what this process spawns from here on is refused memory past seven
+# eighths of a pool (prog(3))
+markrestricted()
+{
+	if((fd := progfile(sys->pctl(0, nil), "ctl", Sys->OWRITE)) != nil)
+		sys->fprint(fd, "restricted");
+}
+
+# whether a realm's process has gone, or broken
+realmgone(pid: int): int
+{
+	fd := progfile(pid, "status", Sys->OREAD);
+	if(fd == nil)
+		return progfile(sys->pctl(0, nil), "status", Sys->OREAD) != nil;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	return n > 0 && contains(string buf[0:n], "broken");
+}
+
+# The heap pool's size and limit, as memwatch last read them; it alone
+# reads /dev/memory.  A file opened is a number in its opener's group of
+# descriptors, and a page's watchdog is in the group of whoever opened
+# the page (charonfs's server has its own): it read there each second
+# what had the number of the browser's /dev/memory, so it never saw the
+# heap, and took 2K from the middle of a picture on its way through a pipe.
+heapcur, heapmax: big;
+
+charonbreak := 0;	# /env/charonbreak, as the last realm started
 
 # the engine's start-up scripts compiled, by the first page's realm for the rest
 jsshared: ref Js->Shared;
@@ -4315,28 +5401,87 @@ realmrun(r: ref Realm, pidc: chan of int)
 	# group, in confine) that was the browser's.  A page left while its
 	# engine was still loading killed the session's other processes,
 	# a window's among them, every one but the one leaving.
+	#
+	# The realm is in the list already, and can be ended: its pid is
+	# set here, before it is told and before it has an engine, and then
+	# it is asked whether it was.  Set by the starter once told, a page
+	# left in between had its realm ended with no pid: nothing was
+	# killed, reap found no process 0, and shut down the engine the
+	# realm went on running -- array bounds error, dereference of nil,
+	# zero divide, wherever it was (page-fuzz 2500656).
 	sys->pctl(Sys->NEWPGRP, nil);
-	pidc <-= sys->pctl(0, nil);
+	r.pid = sys->pctl(0, nil);
+	pidc <-= r.pid;
+	if(r.ended)
+		return;
+	# nothing allocated before the pid is told and the handler is
+	# round it: the realm is restricted, and a refusal there broke it
+	# with its starter waiting for the pid (page-fuzz 902248)
 	err: string;
-	{
-		pjs := load Js Js->PATH;
-		if(pjs == nil)
-			err = sys->sprint("cannot load %s: %r", Js->PATH);
-		else {
-			r.js = pjs;
-			h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url),
-				hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
-				hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
-				hworker, r.parent != nil, jsshared, r.shadow);
-			err = pjs->page(h);
+	# for finding what raises (tools/page-fuzz): no handler, so that
+	# the process breaks where it raised, its stack whole; but for want
+	# of memory, which a restricted realm is refused by design
+	# (the handlers allocate nothing: a refusal in one broke the realm)
+	raised := "";
+	if(charonbreak) {
+		{
+			err = runjs(r);
+		} exception e {
+		"out of memory*" =>
+			err = e;
+			raised = "internal error: ";
 		}
-	} exception e {
-	"*" =>
-		err = "internal error: " + e;
+	} else {
+		{
+			err = runjs(r);
+		} exception e {
+		"*" =>
+			err = e;
+			raised = "internal error: ";
+		}
 	}
-	if(err != nil)
-		sys->fprint(sys->fildes(2), "charon: scripts: %s: %s\n", r.pg.url, err);
-	dropealm(r);
+	r.err = err;
+	if(err != nil) {
+		{
+			sys->fprint(sys->fildes(2), "charon: scripts: %s: %s%s\n", r.pg.url, raised, err);
+		} exception {
+		"*" =>
+			;	# refused too; the watchdog says so
+		}
+	}
+	if(r.parent != nil) {
+		# a worker's is workerwait
+		alt {
+		r.done <-= 1 =>
+			;
+		* =>
+			;
+		}
+		return;
+	}
+	# let go by its helper, which is not restricted: dropealm here,
+	# refused holding the realms' lock, would leave it held for good,
+	# and did break the realm (page-fuzz 902248).  A nil allocates
+	# nothing; if the helper's queue is full the watchdog lets it go.
+	alt {
+	r.reqs <-= nil =>
+		;
+	* =>
+		;
+	}
+}
+
+runjs(r: ref Realm): string
+{
+	pjs := load Js Js->PATH;
+	if(pjs == nil)
+		return sys->sprint("cannot load %s: %r", Js->PATH);
+	r.js = pjs;
+	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
+		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
+		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
+		hworker, r.parent != nil, jsshared, hmaysend);
+	return pjs->page(h);
 }
 
 # The emulator's heap is one pool, every program's.  A page's scripts
@@ -4379,6 +5524,7 @@ memwatch(fd: ref Sys->FD, sh: ref Js->Shared)
 			max := big hd tl f;
 			if(max <= big 0)
 				continue;
+			(heapcur, heapmax) = (cur, max);
 			free := max - cur;
 			reserve := max / big Memreserve;
 			if(reserve < big Memfloor)
@@ -4552,7 +5698,9 @@ dropealm(r: ref Realm)
 	* =>
 		;
 	}
-	sys->remove(r.shadow);
+	if(r.pid > 0)
+		sys->remove(realmtree(r.pid));
+	spawn layoutergo(r);
 }
 
 realmof(s: ref Session): ref Realm
@@ -4577,13 +5725,15 @@ endrealm(s: ref Session)
 	r := realmof(s);
 	if(r == nil)
 		return;
+	r.ended = 1;	# (before its pid is looked at: realmrun sets the one, then asks after the other)
 	alt {
 	r.events <-= ref Event.Quit =>
 		;
 	* =>
 		# if it holds the session's lock, or takes it before it
 		# goes, the next to want it takes it back (lock)
-		killgrp(r.pid);
+		if(r.pid > 0)
+			killgrp(r.pid);
 	}
 	spawn reap(r);
 	dropealm(r);
@@ -4614,9 +5764,12 @@ endrealm(s: ref Session)
 reap(r: ref Realm)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
-	g := r.pid;
-	for(i := 0; i < 50 && alive(g); i++)
+	# one still starting has no pid yet, and goes when it has
+	for(i := 0; i < 50 && (r.pid == 0 || r.pid > 0 && alive(r.pid)); i++)
 		sys->sleep(100);
+	g := r.pid;
+	if(g <= 0)
+		return;	# never started: it has no engine
 	if(alive(g))
 		killgrp(g);
 	else {
@@ -4624,7 +5777,7 @@ reap(r: ref Realm)
 		if(m > 0)
 			killgrp(m);
 	}
-	rmtree(r.shadow);	# the empty tree its name space was made in (its mount points)
+	rmtree(realmtree(g));
 	# Whatever was left of it was killed just now, and a killed process
 	# runs no more of the engine: it is gone, or it is in a system call
 	# (a fetch waiting on the network, for as long as that takes) and
@@ -4673,12 +5826,39 @@ killgrp(pid: int)
 		sys->fprint(fd, "killgrp");
 }
 
+# The empty tree a realm's namespace is made in (its mount points).
+# /tmp may be the host's, and two emulators of one root have processes
+# of the same numbers: named by the number alone, a realm that ended in
+# one took away the tree a realm in the other was being made in, whose
+# page then had no scripts ("confine: ... does not exist").
+realmtree(pid: int): string
+{
+	return sys->sprint("/tmp/.js/%d.%s", pid, realmtag);
+}
+
+# this browser's part of the name
+mktag(): string
+{
+	b := array[8] of byte;
+	fd := sys->open("/dev/notquiterandom", Sys->OREAD);
+	if(fd == nil || sys->read(fd, b, len b) != len b)
+		return sys->sprint("t%ud", sys->millisec());
+	s := "";
+	for(i := 0; i < len b; i++)
+		s += sys->sprint("%.2x", int b[i]);
+	return s;
+}
+
 rmtree(path: string)
 {
+	# whole if it can go so: a link on the host does, and not what it leads to
+	if(sys->remove(path) >= 0)
+		return;
 	(ok, d) := sys->stat(path);
 	if(ok < 0)
 		return;
 	if(d.mode & Sys->DMDIR) {
+		names: list of string;	# all, then remove: a directory changed as it is read skips some
 		fd := sys->open(path, Sys->OREAD);
 		if(fd != nil)
 			for(;;) {
@@ -4686,8 +5866,11 @@ rmtree(path: string)
 				if(n <= 0)
 					break;
 				for(i := 0; i < n; i++)
-					rmtree(path + "/" + dirs[i].name);
+					names = dirs[i].name :: names;
 			}
+		fd = nil;
+		for(; names != nil; names = tl names)
+			rmtree(path + "/" + hd names);
 	}
 	sys->remove(path);
 }
@@ -4726,11 +5909,25 @@ timeout(c: chan of int, ms: int)
 }
 
 # runs in this process's namespace on the realm's behalf
+Stopped: con "the page's scripts were";
+
 realmhelper(r: ref Realm)
 {
 	s := r.s;
 	for(;;) {
 		q := <-r.reqs;
+		if(q == nil) {	# the realm has ended (realmrun)
+			# said here: refused memory, it was refused what
+			# saying so took, and the scripts stopped in silence
+			said := 0;
+			for(l := r.pg.console; l != nil; l = tl l)
+				if(prefix(hd l, Stopped))
+					said = 1;
+			if(r.err != nil && !said)
+				toconsole(r.pg, Stopped + " stopped: " + r.err);
+			dropealm(r);
+			return;
+		}
 		pick rq := q {
 		Quit =>
 			# what the realm started (its timers' sleepers, its
@@ -4759,7 +5956,19 @@ realmhelper(r: ref Realm)
 			if(rq.replace)
 				hist = Hnone;
 			e: string;
-			if(rq.method == "POST" && s.gate)
+			# It is this realm's page that asks, and its address
+			# the request is judged by.  It was the session's
+			# (navigate): a request still queued when the user
+			# took the session to a file: page was then a file:
+			# page's, and a network page's script opened a file.
+			if(r.pg != s.pg)
+				e = "the page has been left";
+			else if(!page->mayload(r.pg.url, rq.url)) {
+				sch := lower(scheme(rq.url));
+				if(sch == "")
+					sch = "file";
+				e = "a page from the network may not open a " + sch + ": address";
+			} else if(rq.method == "POST" && s.gate)
 				e = "a script's post is not sent: a gated session posts only a form the user approved";
 			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
@@ -4786,7 +5995,7 @@ doctitle(d: ref Doc): string
 	t := d.find(1, Dom->Ttitle);
 	if(t == 0)
 		return "";
-	return squash(d.textof(t));
+	return squash(labeltext(d, t));
 }
 
 # the page laid out again if its document has changed (the lock held)
@@ -4816,7 +6025,7 @@ laidout(r: ref Realm)
 	if(d.gen == r.laidout)
 		return;
 	{
-		r.pg.update();
+		dolay(r.s, r.pg, Lupdate, 0, 0);
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: laying out after a script: %s\n", e);
@@ -4849,7 +6058,7 @@ styled(r: ref Realm)
 	if(d.gen == r.styled || d.gen == r.laidout)
 		return;
 	{
-		r.pg.restyle();
+		dolay(r.s, r.pg, Lrestyle, 0, 0);
 	} exception e {
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: styling after a script: %s\n", e);
@@ -5011,7 +6220,16 @@ htextrects(id: int, sel: string, show: int): array of int
 	laidout(r);
 	v := array[0] of int;
 	if(r.pg.root != nil) {
-		rl := layout->textrects(r.pg.root, r.pg.doc, a);
+		rl: list of Rect;
+		r.pg.take();
+		{
+			rl = layout->textrects(r.pg.root, r.pg.doc, a);
+		} exception e {
+		"*" =>
+			r.pg.give();
+			raise e;
+		}
+		r.pg.give();
 		v = array[4 * len rl] of int;
 		for(i = 0; rl != nil; rl = tl rl) {
 			t := hd rl;
@@ -5074,7 +6292,7 @@ himage(id, n: int): (int, int, int)
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0);
 	if(r.pg.root != nil && r.pg.doc.gen == r.laidout && r.pg.doc.nodes[n].tag != Dom->Tvideo)
-		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
+		for(l := r.pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;
 			if(b.url == nil)
 				continue;
@@ -5179,6 +6397,21 @@ hseen(id, n: int): string
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return "";
 	laidout(r);
+	s := "";
+	r.pg.take();
+	{
+		s = hseen1(r, n);
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	return s;
+}
+
+hseen1(r: ref Realm, n: int): string
+{
 	(sx, sy) := (r.s.scrollx, r.s.scroll);
 	layout->stickscroll(sx, sy);
 	seenbox = nil;
@@ -5205,13 +6438,22 @@ hbox(id, n: int): (int, int, int, int, int)
 	# as the window shows it, scrolled: a sticky box where it is stuck
 	# (position-sticky-fixed-ancestor's indicator)
 	(sx, sy) := (r.s.scrollx, r.s.scroll);
-	layout->stickscroll(sx, sy);
-	seenbox = nil;
-	b := hbox1(r, n, sx, sy);
-	if(b.t0 != 0 && seenbox != nil && layout->seenrect(seenbox).t0)
-		b.t0 = 2;	# (where it is shown is asked for apart: hseen)
-	seenbox = nil;	# (it would keep its page)
-	layout->unstick();
+	b := (0, 0, 0, 0, 0);
+	r.pg.take();
+	{
+		layout->stickscroll(sx, sy);
+		seenbox = nil;
+		b = hbox1(r, n, sx, sy);
+		if(b.t0 != 0 && seenbox != nil && layout->seenrect(seenbox).t0)
+			b.t0 = 2;	# (where it is shown is asked for apart: hseen)
+		seenbox = nil;	# (it would keep its page)
+		layout->unstick();
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
 	return b;
 }
 
@@ -5268,7 +6510,12 @@ canvaser(r: ref Realm)
 				v = canvasop(r, can, q);
 		} exception e {
 		"*" =>
-			sys->fprint(sys->fildes(2), "charon: canvas %s: %s\n", q.op, e);
+			{
+				sys->fprint(sys->fildes(2), "charon: canvas %s: %s\n", q.op, e);
+			} exception {
+			"*" =>
+				;	# (restricted, and refused this too: the answer is waited for)
+			}
 		}
 		q.reply <-= v;
 	}
@@ -5422,6 +6669,27 @@ hrects(id, n: int): array of int
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return nil;
 	laidout(r);
+	l: list of (int, int, int, int);
+	r.pg.take();
+	{
+		l = hrects1(r, n);
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	a := array[4 * len l] of int;
+	for(i := len a - 4; i >= 0; i -= 4) {
+		(x, y, w, h) := hd l;
+		l = tl l;
+		a[i:] = array[] of {cssn(x), cssn(y), cssn(w), cssn(h)};
+	}
+	return a;
+}
+
+hrects1(r: ref Realm, n: int): list of (int, int, int, int)
+{
 	(sx, sy) := (r.s.scrollx, r.s.scroll);
 	layout->stickscroll(sx, sy);
 	l: list of (int, int, int, int);
@@ -5443,15 +6711,10 @@ hrects(id, n: int): array of int
 		}
 	}
 	layout->unstick();
-	a := array[4 * len l] of int;
-	for(i := len a - 4; i >= 0; i -= 4) {
-		(x, y, w, h) := hd l;
-		l = tl l;
-		a[i:] = array[] of {cssn(x), cssn(y), cssn(w), cssn(h)};
-	}
-	return a;
+	return l;
 }
 
+# (the page's lock held)
 hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 {
 	# the element's own box, not its ::before's or ::after's (which carry
@@ -5665,7 +6928,7 @@ hcomputed(id, n: int, prop: string): string
 	# a grid's track listing is its used one (Grid 2 §7.2.6)
 	if(!ps && (prop == "grid-template-columns" || prop == "grid-template-rows")) {
 		laidout(r);
-		for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+		for(l := r.pg.boxes(n); l != nil; l = tl l)
 			if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
 				v := layout->gridlisting(hd l, prop == "grid-template-columns", page->dpr() * st.zoom);
 				if(v != nil)
@@ -5732,9 +6995,9 @@ borderbox(r: ref Realm, n: int): (int, int)
 # n's boxes in the page, or in the canvas that draws it
 boxesof(r: ref Realm, n: int): list of ref Box
 {
-	l := layout->boxes(r.pg.root, n);
+	l := r.pg.boxes(n);
 	if(l == nil && (root := page->drawnroot(r.pg, n)) != nil)
-		l = layout->boxes(root, n);
+		l = page->drawnboxes(r.pg, root, n);
 	return l;
 }
 
@@ -6020,11 +7283,11 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		return (cssn(r.s.scrollx), cssn(r.s.scroll), cssn(r.s.width), cssn(r.s.height), cssn(pw), cssn(ph));
 	}
 	b: ref Layout->Box;
-	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l)
+	for(l := r.pg.boxes(n); l != nil; l = tl l)
 		if(!pseudo(r.pg, n, hd l) && (hd l).kind != Layout->Kinline) {
 			if(b == nil)
 				b = hd l;
-			(nil, nil, cw, nil, sw, nil) := layout->scrollof(hd l);
+			(nil, nil, cw, nil, sw, nil) := r.pg.scrollof(hd l);
 			if(cw != 0 || sw != 0) {
 				b = hd l;	# the one that scrolls, not a box around it and its ::scroll-marker-group (scroll-buttons-disabled-vertical-ltr)
 				break;
@@ -6036,16 +7299,25 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 	if(b.st.zoom > 0.0)
 		d *= b.st.zoom;	# (its lengths are before its zoom: scrollTo-zoom)
 	if(set) {
-		(nil, nil, fcw, nil, nil, nil) := layout->scrollof(b);
+		(nil, nil, fcw, nil, nil, nil) := r.pg.scrollof(b);
 		if(!isscrollbox(b) && fcw == 0)	# (a text field scrolls its value)
 			return (-1, -1, -1, -1, -1, -1);
 		# (negative where its origin is at its right or bottom: rtl)
-		k: ref Layout->Box;
-		for(kl := layout->boxes(r.pg.root, set >> 1); kl != nil && set > 1; kl = tl kl)
-			if(k == nil && !pseudo(r.pg, set >> 1, hd kl))
-				k = hd kl;
-		(fx, fy) := layout->toframe(b, int (real x * d), int (real y * d), 0);
-		(ax, ay) := layout->snapfor(b, k, fx, fy);
+		ax, ay: int;
+		r.pg.take();
+		{
+			k: ref Layout->Box;
+			for(kl := layout->boxes(r.pg.root, set >> 1); kl != nil && set > 1; kl = tl kl)
+				if(k == nil && !pseudo(r.pg, set >> 1, hd kl))
+					k = hd kl;
+			(fx, fy) := layout->toframe(b, int (real x * d), int (real y * d), 0);
+			(ax, ay) = layout->snapfor(b, k, fx, fy);
+		} exception e {
+		"*" =>
+			r.pg.give();
+			raise e;
+		}
+		r.pg.give();
 		keepscroll(r.pg, layout->scrollkey(b), ax, ay);
 		keeppin(r.pg, layout->scrollkey(b), set >> 1);
 		if(b.st.ellipsis)
@@ -6053,7 +7325,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		r.pg.scrolled();
 		hchanged(id);
 	}
-	(sx, sy, cw, ch, sw, sh) := layout->scrollof(b);
+	(sx, sy, cw, ch, sw, sh) := r.pg.scrollof(b);
 	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
 		(cw, ch, sw, sh) = layout->areaof(b);	# it does not scroll, but has the sizes
 	(sx, sy) = layout->toframe(b, sx, sy, 1);
@@ -6138,16 +7410,15 @@ Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 {
 	d := pg.doc;
-	f := dom->flat(d);
 	st := pg.computed.st;
 	root := d.root();
-	for(; n > 1 && n < d.n; n = shownparent(d, f, n)) {
+	for(; n > 1 && n < d.n; n = flatparent(d, n)) {
 		if(n == root || n >= len st || d.nodes[n].kind != Dom->Element)
 			continue;
 		c := pg.computed;
 		if(!userscrolls(st[n]) && (c.before == nil || !userscrolls(c.before[n])) && (c.after == nil || !userscrolls(c.after[n])) && (c.smgroup == nil || !userscrolls(c.smgroup[n])))
 			continue;
-		for(l := layout->boxes(pg.root, n); l != nil; l = tl l) {
+		for(l := pg.boxes(n); l != nil; l = tl l) {
 			b := hd l;
 			if(!isscrollbox(b) || !userscrolls(b.st) || b.kind == Layout->Kinline)
 				continue;
@@ -6156,7 +7427,7 @@ wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 				if(!Draw->Point(px, py).in(((bx, by), (bx + bw, by + bh))))
 					continue;
 			}
-			(ox, oy, cw, nil, sw, nil) := layout->scrollof(b);
+			(ox, oy, cw, nil, sw, nil) := pg.scrollof(b);
 			if(cw == 0 && sw == 0)
 				continue;
 			(tx, ty) := (ox, oy);
@@ -6165,7 +7436,7 @@ wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 				tx += fx;
 			if(b.st.overflowy != Style->Ohidden)
 				ty += fy;
-			(ax, ay) := layout->scrollto(b, tx, ty);
+			(ax, ay) := pg.scrollto(b, tx, ty);
 			if(ax == ox && ay == oy)
 				continue;	# at its end: what holds it
 			if(b.st.snaptype != 0) {
@@ -6197,12 +7468,21 @@ settle(s: ref Session, pg: ref Pg, turn: int)
 		n := key;
 		if(n < 0)
 			n = -n / 8;
-		for(l := layout->boxes(pg.root, n); key != 0 && l != nil; l = tl l) {
+		for(l := pg.boxes(n); key != 0 && l != nil; l = tl l) {
 			b := hd l;
 			if(layout->scrollkey(b) != key || !isscrollbox(b) || b.kind == Layout->Kinline)
 				continue;
-			(x, y, nil, nil, nil, nil) := layout->scrollof(b);
-			(ax, ay) := layout->snapto(b, x, y, x - x0, y - y0);
+			(x, y, nil, nil, nil, nil) := pg.scrollof(b);
+			ax, ay: int;
+			pg.take();
+			{
+				(ax, ay) = layout->snapto(b, x, y, x - x0, y - y0);
+			} exception e {
+			"*" =>
+				pg.give();
+				raise e;
+			}
+			pg.give();
 			if(ax != x || ay != y) {
 				keepscroll(pg, key, ax, ay);
 				pg.scrolled();
@@ -6236,6 +7516,23 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		r.reqs <-= ref Req.Navigate(url, replace, method, ctype, body);
+}
+
+# A script's request that is not a GET or HEAD (fetch, XMLHttpRequest,
+# sendBeacon), in a session whose posts wait for approval: refused, as
+# its form.submit() is (realmhelper).  It went out unasked: a click on
+# a button whose handler posts has an empty request, so nobody was
+# asked, and the handler sent what the fields held.  The gate is the
+# session's and may go on after the realm started, so it is asked here
+# for each request.
+hmaysend(id: int, method, url: string): string
+{
+	r := realmbyid(id);
+	if(r == nil || !r.s.gate)
+		return nil;
+	e := "a script's " + word(method) + " is not sent: a gated session posts only a form the user approved";
+	toconsole(r.pg, "request to " + url + " refused: " + e);
+	return e;
 }
 
 hloaded(id: int)
@@ -6274,7 +7571,15 @@ hscroll(id, x, y: int)
 		px = w - r.s.width;
 	if(px < 0 && px < (lx := r.pg.pageleft()))
 		px = lx;
-	(px, py) = layout->snapview(r.pg.root, px, py, r.s.width, r.s.height);
+	r.pg.take();
+	{
+		(px, py) = layout->snapview(r.pg.root, px, py, r.s.width, r.s.height);
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
 	if(py == r.s.scroll && px == r.s.scrollx)
 		return;
 	r.s.scroll = py;

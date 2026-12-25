@@ -2103,10 +2103,18 @@ fi
 # return with the interface's read lock held, so the remove never came
 # back -- the Wi-Fi that authenticated and never got an address, and a
 # wired interface that went silent when anything wrote to its ctl.
-if grep -q "iplocktest: PASS" <<<"$SHOUT"; then
+if grep -q "iplocktest: PASS: " <<<"$SHOUT"; then
     pass "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)"
 else
     fail "os/ip: interface lock leaked by the ICMPv6 unreachable reply -- $(grep -a 'iplocktest:' <<<"$SHOUT" | tail -1)"
+fi
+# And an address changed beside route lookups: each held a lock the
+# other waited for (os/ip/ipifc.c, findipifc), and no packet was routed
+# again: dhcp's "remove 0.0.0.0" beside a dial.
+if grep -q "iplocktest: PASS-ROUTES" <<<"$SHOUT"; then
+    pass "os/ip: an address is changed while routes are looked up, and both go on"
+else
+    fail "os/ip: an address change beside route lookups -- $(grep -a 'iplocktest:' <<<"$SHOUT" | tail -1)"
 fi
 
 # #A/audiostat: what the jack has done (os/port/devaudio.c, the board's
@@ -5348,7 +5356,7 @@ try:
     typed("echo written-through-virtio > /n/dos/virt.txt; cat /n/dos/virt.txt", 2.5)
     typed("cat /net/ether0/addr; echo")
     typed("cat /net/ether0/ifstats")
-    typed("iplocktest", 3)
+    typed("iplocktest", 6)
     typed("niltest", 2)
     # libsec against OpenSSL's and NIST's answers on a cortex-a53, which
     # has the AES, PMULL and SHA-256 instructions the kernel then takes
@@ -5420,7 +5428,8 @@ vcheck "init finds the kernel link driver"         "init: ether0 is a kernel lin
 vcheck "os/ip + keyring: an authenticated 9P mount works on the kernel (#725)" "/n/remote/dis/sh.dis"
 # os/init/iplocktest.b, typed at the shell: the interface lock is balanced
 # after an ICMPv6 unreachable reply (#721; see the bcm2837 check for the story)
-vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS"
+vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS: "
+vcheck "os/ip: an address is changed while routes are looked up, and both go on" "iplocktest: PASS-ROUTES"
 # os/init/niltest.b: a nil dereference in JIT code is the program's
 # exception (the bcm2837 check tells the story)
 vcheck "a nil dereference in JIT code is the program's exception, not a panic" "niltest: STILL RUNNING"
@@ -6683,7 +6692,7 @@ PYEOF
 
     OUT="$(between 'NSRODONE' 'LEGDONE')"
     if grep -q -- '--- PASS: ConfinedBeginsInCore (' <<<"$OUT" && grep -q -- '--- PASS: NetToolGivenLegacy (' <<<"$OUT" \
-            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^5 passed' <<<"$OUT"; then
+            && ! grep -q -- '--- FAIL: ' <<<"$OUT" && grep -qE '^6 passed' <<<"$OUT"; then
         pass "virt: legacy_test: a confined name space holds its view alone, unmount shows nothing under it ($(grep -E '^[0-9]+ passed' <<<"$OUT" | tail -1))"
     else
         fail "virt: legacy_test did not pass in the kernel: $(grep -E -A2 -- '--- (FAIL|SKIP)|passed|cannot load' <<<"$OUT" | head -9 | tr '\n' ' ')"
@@ -6757,6 +6766,19 @@ PYEOF
     vcheck "boot lends the card read-only for the system's trees" "init: /n/dos lent read-only on /n/dos.ro"
     vcheck "/lib comes through the read-only export"          "init: /lib grown from /n/dos.ro/lib"
     vrefute "agent confinement: nothing panics"             "panic:"
+
+    #
+    # A board that asked for updates (dist(8), docs/UPDATES.md): a release
+    # put on the card, what the next boot runs, read-only, before anything
+    # osinit starts; a copy changed on the card not used.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/dist_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
 
     #
     # The login screen a board shows, and the Desktop chosen on it.

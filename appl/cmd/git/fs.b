@@ -21,9 +21,7 @@ Gitfs: module
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
 
-# Qid path encoding:
-# The high 4 bits encode the node type.
-# The low 28 bits encode an index into the object/node cache.
+# A qid's path is the node's type above QSHIFT and its place in nodes below.
 QSHIFT: con 28;
 QMASK:  con 16r0FFFFFFF;
 
@@ -39,42 +37,46 @@ Qt_CPARENT:   con 7;
 Qt_TREEDIR:   con 8;
 Qt_BLOB:      con 9;
 Qt_BRANCHDIR: con 10;
-Qt_HEADSDIR:  con 11;
-Qt_REMOTEDIR: con 12;
-Qt_TAGDIR:    con 13;
-Qt_OBJECTDIR: con 14;
+Qt_REFDIR:    con 11;	# refs/heads, refs/tags, refs/remotes, or a directory of one
+Qt_OBJECTDIR: con 12;
+Qt_LINK:      con 13;	# another repository's commit, in a tree: an empty directory
 
-# Cached objects
-CEntry: adt {
-	hash:  git->Hash;
-	otype: int;
-	data:  array of byte;
-};
-
-repo: ref git->Repo;
+repo: ref Repo;
 gitdir: string;
 dflag := 0;
 nflag := 0;	# serve with no device attach and no host symlinks
 ss: ref Styxserver;
 
-# Object cache: index -> CEntry
-cache: array of ref CEntry;
-ncache := 0;
-MAXCACHE: con 4096;
+# Objects read, by hash.  All are let go when they pass MAXCACHE, so the
+# one being read is always here: a file is read in pieces.
+Obj: adt {
+	hash:  Hash;
+	otype: int;
+	data:  array of byte;
+};
+NHASH:    con 1021;
+MAXCACHE: con 16*1024*1024;
+cache:    array of list of ref Obj;
+cached := 0;
+packvers: Sys->Qid;	# objects/pack as it was when repo was opened
 
-# Qid path -> node info
+# The repository, the cache and the nodes are used by the navigator and
+# the server at once.
+lk: chan of int;
+
 Qnode: adt {
-	qpath:   big;
-	name:    string;
-	parent:  big;    # parent qid path
-	hash:    git->Hash;
-	otype:   int;    # Qt_ type
-	isdir:   int;
+	qpath:  big;
+	name:   string;
+	parent: big;
+	hash:   Hash;
+	otype:  int;	# Qt_ type
+	isdir:  int;
+	refn:   string;	# the ref it was made from, or a REFDIR's, ending in /
 };
 
 nodes: array of ref Qnode;
 nnodes := 0;
-MAXNODES: con 16384;
+children: array of list of ref Qnode;	# by parent and name
 
 stderr: ref Sys->FD;
 
@@ -128,12 +130,12 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("openrepo " + gitdir + ": " + oerr);
 	repo = r;
 
-	# Initialize caches
-	cache = array [MAXCACHE] of ref CEntry;
-	nodes = array [MAXNODES] of ref Qnode;
-
-	# Create root node
-	rootqid := allocnode("", big 0, git->nullhash(), Qt_ROOT, 1);
+	packvers = packqid();
+	lk = chan [1] of int;
+	cache = array [NHASH] of list of ref Obj;
+	nodes = array [256] of ref Qnode;
+	children = array [NHASH] of list of ref Qnode;
+	root := newnode(big 0, "", git->nullhash(), Qt_ROOT, 1, nil);
 
 	# Set up mount point
 	if(mtpt == nil)
@@ -154,13 +156,13 @@ init(nil: ref Draw->Context, args: list of string)
 	<-navready;
 
 	msgc: chan of ref Tmsg;
-	(msgc, ss) = Styxserver.new(fds[0], nav, big rootqid);
+	(msgc, ss) = Styxserver.new(fds[0], nav, root.qpath);
 	fds[0] = nil;
 
 	# Spawn serve loop BEFORE mount — mount sends Tversion which the
 	# serve loop must process (via ss.default) before mount can return.
 	pidc := chan of int;
-	spawn serveloop(msgc, pidc);
+	spawn serveloop(msgc, navchan, pidc);
 	<-pidc;
 
 	if(sys->mount(fds[1], nil, mtpt, Sys->MREPL, nil) < 0)
@@ -182,10 +184,27 @@ confine()
 	}
 }
 
-serveloop(msgc: chan of ref Tmsg, pidc: chan of int)
+# The servers go on after init returns: they keep none of its descriptors,
+# or a pipeline that runs git/fs in a stage never sees that stage end.
+nofds(keep: list of int)
 {
+	if(dflag)
+		keep = 2 :: keep;
+	sys->pctl(Sys->NEWFD, keep);
+	fd := sys->open("/dev/null", Sys->ORDWR);
+	if(fd == nil)
+		return;
+	for(i := 0; i < 3; i++)
+		if(i != 2 || !dflag)
+			sys->dup(fd.fd, i);
+	stderr = sys->fildes(2);
+}
+
+serveloop(msgc: chan of ref Tmsg, navc: chan of ref Navop, pidc: chan of int)
+{
+	nofds(ss.fd.fd :: nil);
 	confine();
-	pidc <-= sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: ss.fd.fd :: nil);
+	pidc <-= sys->pctl(0, nil);
 
 Serve:
 	for(;;) {
@@ -212,688 +231,490 @@ Serve:
 			}
 
 			# Read file content
-			data := readfile(c.path);
-			if(data == nil)
-				data = array [0] of byte;
-			ss.reply(styxservers->readbytes(m, data));
+			(data, err) := readfile(getnode(c.path));
+			if(err != nil)
+				ss.reply(ref Rmsg.Error(m.tag, err));
+			else
+				ss.reply(styxservers->readbytes(m, data));
 
 		* =>
 			ss.default(m);
 		}
 	}
+	navc <-= nil;
 }
 
-# =====================================================================
-# Node Management
-# =====================================================================
+#
+# nodes
+#
 
-allocnode(name: string, parent: big, hash: git->Hash, otype, isdir: int): int
+nodehash(parent: big, name: string): int
 {
-	idx := nnodes;
-	if(idx >= MAXNODES) {
-		say("node table full");
-		return 0;
+	h := int (parent ^ (parent >> QSHIFT)) & 16r7FFFFFFF;
+	for(i := 0; i < len name; i++)
+		h = (h * 31 + name[i]) & 16r7FFFFFFF;
+	return h % NHASH;
+}
+
+newnode(parent: big, name: string, hash: Hash, otype, isdir: int, refn: string): ref Qnode
+{
+	if(nnodes >= len nodes) {
+		if(nnodes >= QMASK / 2)
+			return nil;
+		a := array [2 * len nodes] of ref Qnode;
+		a[0:] = nodes;
+		nodes = a;
 	}
-	# In big: as an int, a type of 8 or more (a tree, a blob, the object
-	# and branch directories) made the path negative, which a walk took
-	# for its "not found" (-1): the first walk into each of them failed.
-	qpath := (big otype << QSHIFT) | big idx;
-	n := ref Qnode(qpath, name, parent, hash, otype, isdir);
-	nodes[idx] = n;
-	nnodes++;
-	return idx;
+	# In big: as an int, a type of 8 or more made the path negative,
+	# which a walk took for "not found".
+	n := ref Qnode((big otype << QSHIFT) | big nnodes, name, parent, hash, otype, isdir, refn);
+	nodes[nnodes++] = n;
+	if(otype != Qt_ROOT) {
+		h := nodehash(parent, name);
+		children[h] = n :: children[h];
+	}
+	return n;
 }
 
 getnode(qpath: big): ref Qnode
 {
-	idx := int (qpath & big QMASK);
-	if(idx < 0 || idx >= nnodes)
+	i := int (qpath & big QMASK);
+	if(i >= nnodes)
 		return nil;
-	return nodes[idx];
+	return nodes[i];
 }
 
-# Find child node by name under parent
-findchild(parentpath: big, name: string): ref Qnode
+#
+# the child of that name, made at its first walk; nil and why if there is none
+#
+child(parent: ref Qnode, name: string): (ref Qnode, string)
 {
-	for(i := 0; i < nnodes; i++) {
-		n := nodes[i];
-		if(n != nil && n.parent == parentpath && n.name == name)
-			return n;
+	h := nodehash(parent.qpath, name);
+	for(l := children[h]; l != nil; l = tl l) {
+		n := hd l;
+		if(n.parent != parent.qpath || n.name != name)
+			continue;
+		if(!moved(n))
+			return (n, nil);
+		# taken off: what has it open keeps it, the next walk finds what is there now
+		nl: list of ref Qnode;
+		for(l = children[h]; l != nil; l = tl l)
+			if(hd l != n)
+				nl = hd l :: nl;
+		children[h] = nl;
+		break;
 	}
-	return nil;
+
+	none := git->nullhash();
+	case parent.otype {
+	Qt_ROOT =>
+		case name {
+		"ctl" =>
+			return made(newnode(parent.qpath, name, none, Qt_CTL, 0, nil));
+		"HEAD" =>
+			(hash, nil, err) := repo.headtree();
+			if(hash.isnil()) {
+				if(err == nil)
+					err = "no commit yet";
+				return (nil, err);
+			}
+			return made(newnode(parent.qpath, name, hash, Qt_COMMITDIR, 1, "HEAD"));
+		"branch" =>
+			return made(newnode(parent.qpath, name, none, Qt_BRANCHDIR, 1, nil));
+		"tag" =>
+			return made(newnode(parent.qpath, name, none, Qt_REFDIR, 1, "refs/tags/"));
+		"object" =>
+			return made(newnode(parent.qpath, name, none, Qt_OBJECTDIR, 1, nil));
+		}
+	Qt_COMMITDIR =>
+		case name {
+		"hash" =>
+			return made(newnode(parent.qpath, name, parent.hash, Qt_CHASH, 0, nil));
+		"author" =>
+			return made(newnode(parent.qpath, name, parent.hash, Qt_CAUTHOR, 0, nil));
+		"committer" =>
+			return made(newnode(parent.qpath, name, parent.hash, Qt_CCOMMIT, 0, nil));
+		"msg" =>
+			return made(newnode(parent.qpath, name, parent.hash, Qt_CMSG, 0, nil));
+		"parent" =>
+			return made(newnode(parent.qpath, name, parent.hash, Qt_CPARENT, 0, nil));
+		"tree" =>
+			(c, err) := commit(parent.hash);
+			if(err != nil)
+				return (nil, err);
+			return made(newnode(parent.qpath, name, c.tree, Qt_TREEDIR, 1, nil));
+		}
+	Qt_TREEDIR =>
+		(ents, err) := tree(parent.hash);
+		if(err != nil)
+			return (nil, err);
+		for(i := 0; i < len ents; i++)
+			if(ents[i].name == name)
+				return made(treenode(parent, ents[i]));
+	Qt_BRANCHDIR =>
+		case name {
+		"heads" or "remotes" =>
+			return made(newnode(parent.qpath, name, none, Qt_REFDIR, 1, "refs/" + name + "/"));
+		}
+	Qt_REFDIR =>
+		refn := parent.refn + name;
+		(hash, err) := repo.readref(refn);
+		if(err == nil)
+			return object(parent, name, hash, refn);
+		for(rl := repo.listrefs(); rl != nil; rl = tl rl)
+			if(prefix(refn + "/", (hd rl).t0))
+				return made(newnode(parent.qpath, name, none, Qt_REFDIR, 1, refn + "/"));
+	Qt_OBJECTDIR =>
+		if(len name == git->HEXSIZE) {
+			(hash, err) := git->parsehash(name);
+			if(err == nil)
+				return object(parent, name, hash, nil);
+		}
+	}
+	return (nil, Enotfound);
 }
 
-# =====================================================================
-# Object Cache
-# =====================================================================
-
-getobj(h: git->Hash): ref CEntry
+made(n: ref Qnode): (ref Qnode, string)
 {
-	hexstr := h.hex();
-	for(i := 0; i < ncache; i++)
-		if(cache[i] != nil && cache[i].hash.hex() == hexstr)
-			return cache[i];
+	if(n == nil)
+		return (nil, "too many files");
+	return (n, nil);
+}
 
-	# Load from repo
+# A tree's entry is what its mode says, whether or not the object can be
+# read: opening it gives the reason.
+treenode(parent: ref Qnode, e: TreeEntry): ref Qnode
+{
+	case e.mode & 8r170000 {
+	8r040000 =>
+		return newnode(parent.qpath, e.name, e.hash, Qt_TREEDIR, 1, nil);
+	8r160000 =>
+		return newnode(parent.qpath, e.name, e.hash, Qt_LINK, 1, nil);
+	}
+	return newnode(parent.qpath, e.name, e.hash, Qt_BLOB, 0, nil);
+}
+
+# an object under a name of its own: a tag's is what it names
+object(parent: ref Qnode, name: string, hash: Hash, refn: string): (ref Qnode, string)
+{
+	for(i := 0; i < 16; i++) {
+		(o, err) := getobj(hash);
+		if(err != nil)
+			return (nil, err);
+		case o.otype {
+		git->OBJ_COMMIT =>
+			return made(newnode(parent.qpath, name, hash, Qt_COMMITDIR, 1, refn));
+		git->OBJ_TREE =>
+			return made(newnode(parent.qpath, name, hash, Qt_TREEDIR, 1, refn));
+		git->OBJ_BLOB =>
+			return made(newnode(parent.qpath, name, hash, Qt_BLOB, 0, refn));
+		git->OBJ_TAG =>
+			(tag, terr) := git->parsetag(o.data);
+			if(terr != nil)
+				return (nil, terr);
+			hash = tag.obj;
+		* =>
+			return (nil, "unknown type of object");
+		}
+	}
+	return (nil, "tag of too many tags");
+}
+
+# Has the ref it was made from another commit since?  A commit made after
+# the mount (an agent's git commit, then git log) is to be seen.
+moved(n: ref Qnode): int
+{
+	if(n.refn == nil)
+		return 0;
+	if(n.otype == Qt_REFDIR) {
+		if(n.name == "tag" || n.refn == "refs/heads/" || n.refn == "refs/remotes/")
+			return 0;
+		(nil, err) := repo.readref(n.refn[:len n.refn - 1]);
+		return err == nil;
+	}
+	hash: Hash;
+	err: string;
+	if(n.refn == "HEAD")
+		(hash, nil, err) = repo.headtree();
+	else
+		(hash, err) = repo.readref(n.refn);
+	if(err != nil || hash.isnil())
+		return 1;
+	if(hash.eq(n.hash))
+		return 0;
+	(o, oerr) := getobj(hash);	# an annotated tag's own hash is never its commit's
+	return oerr != nil || o.otype != git->OBJ_TAG;
+}
+
+#
+# objects
+#
+
+packqid(): Sys->Qid
+{
+	(ok, d) := sys->stat(gitdir + "/objects/pack");
+	if(ok < 0)
+		return Sys->Qid(big 0, 0, 0);
+	return d.qid;
+}
+
+getobj(h: Hash): (ref Obj, string)
+{
+	b := ((int h.a[0] << 8) | int h.a[1]) % NHASH;
+	for(l := cache[b]; l != nil; l = tl l)
+		if((hd l).hash.eq(h))
+			return (hd l, nil);
+
 	(otype, data, err) := repo.readobj(h);
-	if(err != nil)
-		return nil;
-
-	ce := ref CEntry(h, otype, data);
-	if(ncache < MAXCACHE) {
-		cache[ncache++] = ce;
+	if(err != nil) {
+		# a pack fetched since the repository was opened
+		q := packqid();
+		if(q.path != packvers.path || q.vers != packvers.vers) {
+			(r, rerr) := git->openrepo(gitdir);
+			if(rerr == nil) {
+				repo = r;
+				packvers = q;
+				(otype, data, err) = repo.readobj(h);
+			}
+		}
 	}
-	return ce;
+	if(err != nil)
+		return (nil, err);
+
+	if(cached + len data > MAXCACHE) {
+		for(i := 0; i < NHASH; i++)
+			cache[i] = nil;
+		cached = 0;
+	}
+	o := ref Obj(h, otype, data);
+	cache[b] = o :: cache[b];
+	cached += len data;
+	return (o, nil);
 }
 
-# =====================================================================
-# Navigator
-# =====================================================================
+commit(h: Hash): (ref Commit, string)
+{
+	(o, err) := getobj(h);
+	if(err != nil)
+		return (nil, err);
+	if(o.otype != git->OBJ_COMMIT)
+		return (nil, h.hex() + " is not a commit");
+	return git->parsecommit(o.data);
+}
+
+tree(h: Hash): (array of TreeEntry, string)
+{
+	(o, err) := getobj(h);
+	if(err != nil)
+		return (nil, err);
+	if(o.otype != git->OBJ_TREE)
+		return (nil, h.hex() + " is not a tree");
+	return git->parsetree(o.data);
+}
+
+#
+# the navigator
+#
 
 navigator(c: chan of ref Navop, ready: chan of int)
 {
+	nofds(nil);
 	confine();
 	ready <-= 1;
-	for(;;) {
-		navop := <-c;
-		if(dflag) say(sprint("navop path=%bd", navop.path));
-
+	while((navop := <-c) != nil) {
+		if(dflag)
+			say(sprint("navop path=%bd", navop.path));
 		pick n := navop {
 		Stat =>
-			d := nodestat(navop.path);
-			if(d == nil)
-				n.reply <-= (nil, Enotfound);
-			else
-				n.reply <-= (d, nil);
-
+			n.reply <-= nav(n.path, nil);
 		Walk =>
-			if(dflag) say(sprint("walk parent=%bd name=%q", n.path, n.name));
-			d := walknode(n.path, n.name);
-			if(d == nil)
-				n.reply <-= (nil, Enotfound);
-			else
-				n.reply <-= (d, nil);
-
+			n.reply <-= nav(n.path, n.name);
 		Readdir =>
-			if(dflag) say(sprint("readdir path=%bd off=%d count=%d", n.path, n.offset, n.count));
-			children := listchildren(n.path);
-			sent := 0;
-			idx := 0;
-			for(cl := children; cl != nil; cl = tl cl) {
-				if(idx >= n.offset && sent < n.count) {
-					n.reply <-= (hd cl, nil);
-					sent++;
-				}
-				idx++;
+			(dirs, err) := readdir(n.path, n.offset, n.count);
+			if(err != nil)
+				n.reply <-= (nil, err);
+			else {
+				for(; dirs != nil; dirs = tl dirs)
+					n.reply <-= (hd dirs, nil);
+				n.reply <-= (nil, nil);
 			}
-			n.reply <-= (nil, nil);
 		}
 	}
 }
 
-nodestat(qpath: big): ref Sys->Dir
+nav(path: big, name: string): (ref Sys->Dir, string)
 {
-	node := getnode(qpath);
-	if(node == nil)
-		return nil;
+	d: ref Sys->Dir;
+	err: string;
+	lk <-= 1;
+	{
+		n := getnode(path);
+		if(n == nil)
+			err = Enotfound;
+		else if(name == "..")
+			n = getnode(n.parent);
+		else if(name != nil)
+			(n, err) = child(n, name);
+		if(err == nil)
+			d = stat(n);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	<-lk;
+	return (d, err);
+}
 
-	d := ref Sys->Dir;
-	d.name = node.name;
-	if(d.name == nil || d.name == "")
-		d.name = "/";
-	d.uid = "git";
-	d.gid = "git";
-	d.muid = "git";
-	d.qid.path = qpath;
-	d.qid.vers = 0;
-	d.atime = 0;
-	d.mtime = 0;
-	d.dtype = 0;
-	d.dev = 0;
-
-	if(node.isdir) {
-		d.qid.qtype = Sys->QTDIR;
-		d.mode = Sys->DMDIR | 8r555;
-		d.length = big 0;
-	} else {
-		d.qid.qtype = Sys->QTFILE;
-		d.mode = 8r444;
-		data := readfile(qpath);
-		if(data != nil)
-			d.length = big len data;
+readdir(path: big, off, count: int): (list of ref Sys->Dir, string)
+{
+	l: list of ref Sys->Dir;
+	err: string;
+	lk <-= 1;
+	{
+		n := getnode(path);
+		names: array of string;
+		if(n == nil)
+			err = Enotfound;
 		else
-			d.length = big 0;
-	}
-
-	return d;
-}
-
-walknode(parentpath: big, name: string): ref Sys->Dir
-{
-	if(name == "..") {
-		parent := getnode(parentpath);
-		if(parent != nil)
-			return nodestat(parent.parent);
-		return nodestat(big 0);
-	}
-
-	# Check if child already exists
-	child := findchild(parentpath, name);
-	if(child != nil && moved(child))
-		child.name = "";	# unlinked: open fids keep it; walk again
-	else if(child != nil)
-		return nodestat(child.qpath);
-
-	# Create child on demand
-	parent := getnode(parentpath);
-	if(parent == nil)
-		return nil;
-
-	nqpath := createchild(parent, name);
-	if(nqpath < big 0)
-		return nil;
-
-	return nodestat(nqpath);
-}
-
-# A ref's node made before the ref moved: HEAD and branch heads are
-# read again at each walk, so a commit made since the mount (an agent's
-# git commit, then git log) is seen; it was the commit of the first walk
-# for as long as the file system was mounted.
-moved(n: ref Qnode): int
-{
-	if(n.otype != Qt_COMMITDIR)
-		return 0;
-	parent := getnode(n.parent);
-	if(parent == nil)
-		return 0;
-	rname := "";
-	if(parent.otype == Qt_ROOT && n.name == "HEAD") {
-		(r, err) := repo.head();
-		if(err != nil)
-			return 0;
-		rname = r;
-	} else if(parent.otype == Qt_HEADSDIR)
-		rname = "refs/heads/" + n.name;
-	else
-		return 0;
-	(h, herr) := repo.readref(rname);
-	if(herr != nil)
-		return 1;
-	return !h.eq(n.hash);
-}
-
-createchild(parent: ref Qnode, name: string): big
-{
-	case parent.otype {
-	Qt_ROOT =>
-		return createrootchild(parent, name);
-	Qt_COMMITDIR =>
-		return createcommitchild(parent, name);
-	Qt_TREEDIR =>
-		return createtreechild(parent, name);
-	Qt_BRANCHDIR =>
-		return createbranchchild(parent, name);
-	Qt_HEADSDIR =>
-		return createheadschild(parent, name);
-	Qt_REMOTEDIR =>
-		return createremotechild(parent, name);
-	Qt_TAGDIR =>
-		return createtagchild(parent, name);
-	Qt_OBJECTDIR =>
-		return createobjectchild(parent, name);
-	}
-	return big -1;
-}
-
-createrootchild(parent: ref Qnode, name: string): big
-{
-	case name {
-	"ctl" =>
-		idx := allocnode("ctl", parent.qpath, git->nullhash(), Qt_CTL, 0);
-		return nodes[idx].qpath;
-	"HEAD" =>
-		# Resolve HEAD to a commit
-		(refname, err) := repo.head();
-		if(err != nil)
-			return big -1;
-		(h, herr) := repo.readref(refname);
-		if(herr != nil)
-			return big -1;
-		idx := allocnode("HEAD", parent.qpath, h, Qt_COMMITDIR, 1);
-		return nodes[idx].qpath;
-	"branch" =>
-		idx := allocnode("branch", parent.qpath, git->nullhash(), Qt_BRANCHDIR, 1);
-		return nodes[idx].qpath;
-	"tag" =>
-		idx := allocnode("tag", parent.qpath, git->nullhash(), Qt_TAGDIR, 1);
-		return nodes[idx].qpath;
-	"object" =>
-		idx := allocnode("object", parent.qpath, git->nullhash(), Qt_OBJECTDIR, 1);
-		return nodes[idx].qpath;
-	}
-	return big -1;
-}
-
-createcommitchild(parent: ref Qnode, name: string): big
-{
-	ce := getobj(parent.hash);
-	if(ce == nil || ce.otype != git->OBJ_COMMIT)
-		return big -1;
-
-	(commit, err) := git->parsecommit(ce.data);
-	if(err != nil)
-		return big -1;
-
-	case name {
-	"hash" =>
-		idx := allocnode("hash", parent.qpath, parent.hash, Qt_CHASH, 0);
-		return nodes[idx].qpath;
-	"author" =>
-		idx := allocnode("author", parent.qpath, parent.hash, Qt_CAUTHOR, 0);
-		return nodes[idx].qpath;
-	"committer" =>
-		idx := allocnode("committer", parent.qpath, parent.hash, Qt_CCOMMIT, 0);
-		return nodes[idx].qpath;
-	"msg" =>
-		idx := allocnode("msg", parent.qpath, parent.hash, Qt_CMSG, 0);
-		return nodes[idx].qpath;
-	"parent" =>
-		idx := allocnode("parent", parent.qpath, parent.hash, Qt_CPARENT, 0);
-		return nodes[idx].qpath;
-	"tree" =>
-		idx := allocnode("tree", parent.qpath, commit.tree, Qt_TREEDIR, 1);
-		return nodes[idx].qpath;
-	}
-	return big -1;
-}
-
-createtreechild(parent: ref Qnode, name: string): big
-{
-	ce := getobj(parent.hash);
-	if(ce == nil || ce.otype != git->OBJ_TREE)
-		return big -1;
-
-	(entries, err) := git->parsetree(ce.data);
-	if(err != nil)
-		return big -1;
-
-	for(i := 0; i < len entries; i++) {
-		if(entries[i].name == name) {
-			e := entries[i];
-			# Look up the object to determine if it's a tree or blob
-			obj := getobj(e.hash);
-			if(obj == nil)
-				return big -1;
-
-			if(obj.otype == git->OBJ_TREE) {
-				idx := allocnode(name, parent.qpath, e.hash, Qt_TREEDIR, 1);
-				return nodes[idx].qpath;
-			} else {
-				idx := allocnode(name, parent.qpath, e.hash, Qt_BLOB, 0);
-				return nodes[idx].qpath;
-			}
+			(names, err) = list1(n);
+		i := 0;
+		for(j := 0; j < len names && count > 0; j++) {
+			(c, nil) := child(n, names[j]);
+			if(c == nil || i++ < off)
+				continue;	# HEAD of no commits, a ref to nothing
+			l = stat(c) :: l;
+			count--;
 		}
+	} exception e {
+	"*" =>
+		err = e;
 	}
-	return big -1;
-}
-
-createbranchchild(parent: ref Qnode, name: string): big
-{
-	case name {
-	"heads" =>
-		idx := allocnode("heads", parent.qpath, git->nullhash(), Qt_HEADSDIR, 1);
-		return nodes[idx].qpath;
-	"remotes" =>
-		idx := allocnode("remotes", parent.qpath, git->nullhash(), Qt_REMOTEDIR, 1);
-		return nodes[idx].qpath;
-	}
-	return big -1;
-}
-
-createheadschild(parent: ref Qnode, name: string): big
-{
-	(h, err) := repo.readref("refs/heads/" + name);
-	if(err != nil)
-		return big -1;
-	idx := allocnode(name, parent.qpath, h, Qt_COMMITDIR, 1);
-	return nodes[idx].qpath;
-}
-
-createremotechild(parent: ref Qnode, name: string): big
-{
-	# List remotes or remote branches
-	# Walk refs/remotes/<name>/...
-	# First check if this is a remote name (directory of branches)
-	refs := repo.listrefs();
-	prefix := "refs/remotes/" + name + "/";
-	for(rl := refs; rl != nil; rl = tl rl) {
-		(refname, nil) := hd rl;
-		if(len refname >= len prefix && refname[:len prefix] == prefix) {
-			# This is a remote name, create a directory
-			idx := allocnode(name, parent.qpath, git->nullhash(), Qt_REMOTEDIR, 1);
-			return nodes[idx].qpath;
-		}
-	}
-
-	# Check if it's a branch name under a remote
-	# Parent chain: remotes/<remote>/<branch>
-	# Try reading directly as a ref
-	pnode := getnode(parent.parent);
-	if(pnode != nil && pnode.otype == Qt_REMOTEDIR) {
-		# parent.name is the remote, name is the branch
-		refname := "refs/remotes/" + parent.name + "/" + name;
-		(h, err) := repo.readref(refname);
-		if(err == nil) {
-			idx := allocnode(name, parent.qpath, h, Qt_COMMITDIR, 1);
-			return nodes[idx].qpath;
-		}
-	}
-
-	return big -1;
-}
-
-createtagchild(parent: ref Qnode, name: string): big
-{
-	(h, err) := repo.readref("refs/tags/" + name);
-	if(err != nil)
-		return big -1;
-
-	# Tags may point to tag objects or directly to commits
-	ce := getobj(h);
-	if(ce == nil)
-		return big -1;
-
-	if(ce.otype == git->OBJ_TAG) {
-		(tag, terr) := git->parsetag(ce.data);
-		if(terr != nil)
-			return big -1;
-		# Follow to the commit
-		idx := allocnode(name, parent.qpath, tag.obj, Qt_COMMITDIR, 1);
-		return nodes[idx].qpath;
-	}
-
-	# Direct commit
-	idx := allocnode(name, parent.qpath, h, Qt_COMMITDIR, 1);
-	return nodes[idx].qpath;
-}
-
-createobjectchild(parent: ref Qnode, name: string): big
-{
-	# name should be a 40-char hex hash
-	if(len name != git->HEXSIZE)
-		return big -1;
-
-	(h, err) := git->parsehash(name);
-	if(err != nil)
-		return big -1;
-
-	ce := getobj(h);
-	if(ce == nil)
-		return big -1;
-
-	case ce.otype {
-	git->OBJ_COMMIT =>
-		idx := allocnode(name, parent.qpath, h, Qt_COMMITDIR, 1);
-		return nodes[idx].qpath;
-	git->OBJ_TREE =>
-		idx := allocnode(name, parent.qpath, h, Qt_TREEDIR, 1);
-		return nodes[idx].qpath;
-	git->OBJ_BLOB =>
-		idx := allocnode(name, parent.qpath, h, Qt_BLOB, 0);
-		return nodes[idx].qpath;
-	git->OBJ_TAG =>
-		(tag, terr) := git->parsetag(ce.data);
-		if(terr == nil) {
-			idx := allocnode(name, parent.qpath, tag.obj, Qt_COMMITDIR, 1);
-			return nodes[idx].qpath;
-		}
-	}
-	return big -1;
-}
-
-# =====================================================================
-# List Children
-# =====================================================================
-
-listchildren(qpath: big): list of ref Sys->Dir
-{
-	node := getnode(qpath);
-	if(node == nil)
-		return nil;
-
-	# First return any existing children
-	result: list of ref Sys->Dir;
-
-	case node.otype {
-	Qt_ROOT =>
-		result = ensuredir(node, "ctl") :: nil;
-		result = ensuredir(node, "HEAD") :: result;
-		result = ensuredir(node, "branch") :: result;
-		result = ensuredir(node, "tag") :: result;
-		result = ensuredir(node, "object") :: result;
-
-	Qt_COMMITDIR =>
-		result = ensuredir(node, "hash") :: nil;
-		result = ensuredir(node, "author") :: result;
-		result = ensuredir(node, "committer") :: result;
-		result = ensuredir(node, "msg") :: result;
-		result = ensuredir(node, "parent") :: result;
-		result = ensuredir(node, "tree") :: result;
-
-	Qt_TREEDIR =>
-		ce := getobj(node.hash);
-		if(ce != nil && ce.otype == git->OBJ_TREE) {
-			(entries, err) := git->parsetree(ce.data);
-			if(err == nil) {
-				for(i := 0; i < len entries; i++)
-					result = ensuredir(node, entries[i].name) :: result;
-			}
-		}
-
-	Qt_BRANCHDIR =>
-		result = ensuredir(node, "heads") :: nil;
-		result = ensuredir(node, "remotes") :: result;
-
-	Qt_HEADSDIR =>
-		refs := repo.listrefs();
-		for(rl := refs; rl != nil; rl = tl rl) {
-			(refname, nil) := hd rl;
-			if(len refname > 11 && refname[:11] == "refs/heads/") {
-				name := refname[11:];
-				result = ensuredir(node, name) :: result;
-			}
-		}
-
-	Qt_REMOTEDIR =>
-		refs := repo.listrefs();
-		# If this is the top-level remotes dir
-		if(node.name == "remotes") {
-			# List unique remote names
-			seen: list of string;
-			for(rl := refs; rl != nil; rl = tl rl) {
-				(refname, nil) := hd rl;
-				if(len refname > 13 && refname[:13] == "refs/remotes/") {
-					rest := refname[13:];
-					# Get first component
-					for(i := 0; i < len rest; i++) {
-						if(rest[i] == '/') {
-							rname := rest[:i];
-							if(!inlist(rname, seen)) {
-								seen = rname :: seen;
-								result = ensuredir(node, rname) :: result;
-							}
-							break;
-						}
-					}
-				}
-			}
-		} else {
-			# List branches under this remote
-			prefix := "refs/remotes/" + node.name + "/";
-			for(rl := refs; rl != nil; rl = tl rl) {
-				(refname, nil) := hd rl;
-				if(len refname > len prefix && refname[:len prefix] == prefix) {
-					name := refname[len prefix:];
-					# Only direct children (no nested /)
-					nested := 0;
-					for(i := 0; i < len name; i++)
-						if(name[i] == '/') {
-							nested = 1;
-							break;
-						}
-					if(!nested)
-						result = ensuredir(node, name) :: result;
-				}
-			}
-		}
-
-	Qt_TAGDIR =>
-		refs := repo.listrefs();
-		for(rl := refs; rl != nil; rl = tl rl) {
-			(refname, nil) := hd rl;
-			if(len refname > 10 && refname[:10] == "refs/tags/") {
-				name := refname[10:];
-				result = ensuredir(node, name) :: result;
-			}
-		}
-
-	Qt_OBJECTDIR =>
-		# Don't enumerate all objects (too many)
-		;
-	}
-
-	# Reverse to preserve order
-	return revdirs(result);
-}
-
-ensuredir(parent: ref Qnode, name: string): ref Sys->Dir
-{
-	# Find or create child node
-	child := findchild(parent.qpath, name);
-	if(child == nil) {
-		nqpath := createchild(parent, name);
-		if(nqpath >= big 0)
-			child = getnode(nqpath);
-	}
-	if(child != nil)
-		return nodestat(child.qpath);
-
-	# Fallback: return a placeholder
-	d := ref Sys->Dir;
-	d.name = name;
-	d.uid = "git";
-	d.gid = "git";
-	d.muid = "git";
-	d.qid.path = big 0;
-	d.qid.vers = 0;
-	d.qid.qtype = Sys->QTFILE;
-	d.mode = 8r444;
-	d.length = big 0;
-	d.atime = 0;
-	d.mtime = 0;
-	d.dtype = 0;
-	d.dev = 0;
-	return d;
-}
-
-# =====================================================================
-# Read File Content
-# =====================================================================
-
-readfile(qpath: big): array of byte
-{
-	node := getnode(qpath);
-	if(node == nil)
-		return nil;
-
-	case node.otype {
-	Qt_CTL =>
-		(refname, err) := repo.head();
-		if(err != nil)
-			return nil;
-		# Strip refs/heads/ prefix
-		if(len refname > 11 && refname[:11] == "refs/heads/")
-			refname = refname[11:];
-		return array of byte (refname + "\n");
-
-	Qt_CHASH =>
-		return array of byte (node.hash.hex() + "\n");
-
-	Qt_CAUTHOR =>
-		ce := getobj(node.hash);
-		if(ce == nil)
-			return nil;
-		(commit, err) := git->parsecommit(ce.data);
-		if(err != nil)
-			return nil;
-		return array of byte (commit.author + "\n");
-
-	Qt_CCOMMIT =>
-		ce := getobj(node.hash);
-		if(ce == nil)
-			return nil;
-		(commit, err) := git->parsecommit(ce.data);
-		if(err != nil)
-			return nil;
-		return array of byte (commit.committer + "\n");
-
-	Qt_CMSG =>
-		ce := getobj(node.hash);
-		if(ce == nil)
-			return nil;
-		(commit, err) := git->parsecommit(ce.data);
-		if(err != nil)
-			return nil;
-		return array of byte commit.msg;
-
-	Qt_CPARENT =>
-		ce := getobj(node.hash);
-		if(ce == nil)
-			return nil;
-		(commit, err) := git->parsecommit(ce.data);
-		if(err != nil)
-			return nil;
-		s := "";
-		for(pl := commit.parents; pl != nil; pl = tl pl)
-			s += (hd pl).hex() + "\n";
-		return array of byte s;
-
-	Qt_BLOB =>
-		ce := getobj(node.hash);
-		if(ce == nil)
-			return nil;
-		return ce.data;
-	}
-
-	return nil;
-}
-
-# =====================================================================
-# Helpers
-# =====================================================================
-
-inlist(s: string, l: list of string): int
-{
-	return git->inlist(s, l);
-}
-
-revdirs(l: list of ref Sys->Dir): list of ref Sys->Dir
-{
+	<-lk;
 	r: list of ref Sys->Dir;
 	for(; l != nil; l = tl l)
-		r = (hd l) :: r;
-	return r;
+		r = hd l :: r;
+	return (r, err);
 }
 
-pid(): int
+stat(n: ref Qnode): ref Sys->Dir
 {
-	return sys->pctl(0, nil);
+	d := ref sys->zerodir;
+	d.name = n.name;
+	if(d.name == nil)
+		d.name = "/";
+	d.uid = d.gid = d.muid = "git";
+	d.qid.path = n.qpath;
+	if(n.isdir) {
+		d.qid.qtype = Sys->QTDIR;
+		d.mode = Sys->DMDIR | 8r555;
+	} else {
+		d.mode = 8r444;
+		(data, nil) := contents(n);
+		d.length = big len data;
+	}
+	return d;
 }
 
-killgrp(pid: int)
+list1(n: ref Qnode): (array of string, string)
 {
-	sys->fprint(sys->open(sprint("/prog/%d/ctl", pid), sys->OWRITE), "killgrp");
+	case n.otype {
+	Qt_ROOT =>
+		return (array [] of {"ctl", "HEAD", "branch", "tag", "object"}, nil);
+	Qt_COMMITDIR =>
+		return (array [] of {"hash", "author", "committer", "msg", "parent", "tree"}, nil);
+	Qt_BRANCHDIR =>
+		return (array [] of {"heads", "remotes"}, nil);
+	Qt_TREEDIR =>
+		(ents, err) := tree(n.hash);
+		if(err != nil)
+			return (nil, err);
+		a := array [len ents] of string;
+		for(i := 0; i < len a; i++)
+			a[i] = ents[i].name;
+		return (a, nil);
+	Qt_REFDIR =>
+		# listrefs is sorted: a directory's refs are together
+		l: list of string;
+		k := 0;
+		for(rl := repo.listrefs(); rl != nil; rl = tl rl) {
+			(name, nil) := hd rl;
+			if(!prefix(n.refn, name))
+				continue;
+			(name, nil) = git->splitfirst(name[len n.refn:], '/');
+			if(l != nil && hd l == name || name == nil)
+				continue;
+			l = name :: l;
+			k++;
+		}
+		a := array [k] of string;
+		for(; l != nil; l = tl l)
+			a[--k] = hd l;
+		return (a, nil);
+	}
+	return (nil, nil);	# an object's name is to be known
+}
+
+prefix(p, s: string): int
+{
+	return len s >= len p && s[:len p] == p;
+}
+
+#
+# files
+#
+
+readfile(n: ref Qnode): (array of byte, string)
+{
+	data: array of byte;
+	err: string;
+	lk <-= 1;
+	{
+		(data, err) = contents(n);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	<-lk;
+	return (data, err);
+}
+
+contents(n: ref Qnode): (array of byte, string)
+{
+	if(n == nil)
+		return (nil, Enotfound);
+	case n.otype {
+	Qt_CTL =>
+		(name, err) := repo.head();
+		if(err != nil)
+			return (nil, err);
+		if(prefix("refs/heads/", name))
+			name = name[11:];
+		return (array of byte (name + "\n"), nil);
+	Qt_CHASH =>
+		return (array of byte (n.hash.hex() + "\n"), nil);
+	Qt_BLOB =>
+		(o, err) := getobj(n.hash);
+		if(err != nil)
+			return (nil, err);
+		return (o.data, nil);
+	}
+
+	(c, err) := commit(n.hash);
+	if(err != nil)
+		return (nil, err);
+	s := "";
+	case n.otype {
+	Qt_CAUTHOR =>
+		s = c.author + "\n";
+	Qt_CCOMMIT =>
+		s = c.committer + "\n";
+	Qt_CMSG =>
+		s = c.msg;
+	Qt_CPARENT =>
+		for(l := c.parents; l != nil; l = tl l)
+			s += (hd l).hex() + "\n";
+	}
+	return (array of byte s, nil);
 }
 
 say(s: string)

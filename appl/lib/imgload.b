@@ -286,7 +286,7 @@ dispatch(fd: ref Iobuf, head: array of byte, hint: string, progress: chan of ref
 			return pngload->loadpngprogressive(fd, hint, progress);
 		return pngload->loadpng(fd, hint);
 	"ppm" =>
-		return loadppm(fd, hint);
+		return loadppm(fd);
 	"bit" =>
 		return loadbit(fd);
 	}
@@ -366,75 +366,70 @@ upper(s: string): string
 # Calculate subsample factor to fit image within limits
 calcsubsample(width, height: int): int
 {
-	pixels := width * height;
-	if(pixels <= MAXPIXELS)
-		return 1;
-
-	for(factor := 2; factor <= 16; factor++){
-		newpixels := (width / factor) * (height / factor);
-		if(newpixels <= MAXPIXELS)
+	# as bigs: the product of two ints from a file's header wraps
+	for(factor := 1; factor < 16; factor++)
+		if(big (width / factor) * big (height / factor) <= big MAXPIXELS)
 			return factor;
-	}
 	return 16;
 }
 
-loadppm(fd: ref Iobuf, path: string): (ref Image, string)
+# The widest and the tallest image taken, as pngload(2) has it
+MAXDIM: con 1 << 20;
+
+# The next number of a PPM's header, or of its samples written out: after
+# blanks, and comments, from # to the end of the line.  What follows it is
+# read, one character.  -1 if there is none.
+ppmnum(fd: ref Iobuf): int
 {
-	# Read PPM header: P6\n<width> <height>\n<maxval>\n<data>
-	# Or P3 for ASCII RGB; P5 and P2 are the same for grey (PGM)
+	while((c := fd.getb()) == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '#')
+		if(c == '#')
+			while((c = fd.getb()) != '\n')
+				if(c < 0)
+					return -1;
+	if(c < '0' || c > '9')
+		return -1;
+	v := 0;
+	for(; c >= '0' && c <= '9'; c = fd.getb())
+		if(v <= MAXDIM)
+			v = v*10 + c - '0';
+	return v;
+}
 
-	magic := fd.gets('\n');
-	if(magic == nil){
-		fd.close();
+loadppm(fd: ref Iobuf): (ref Image, string)
+{
+	(im, err) := readppm(fd);
+	fd.close();
+	return (im, err);
+}
+
+readppm(fd: ref Iobuf): (ref Image, string)
+{
+	# P6 <width> <height> <maxval> <data>, blanks between them, and one
+	# before the data.  Or P3 for ASCII RGB; P5 and P2 are the same for
+	# grey (PGM)
+	if(fd.getb() != 'P')
 		return (nil, "can't read PPM magic");
-	}
-
-	# Trim newline
-	if(len magic > 0 && magic[len magic - 1] == '\n')
-		magic = magic[:len magic - 1];
-
-	binary := (magic == "P6" || magic == "P5");
+	magic := fd.getb();
+	binary := magic == '6' || magic == '5';
 	nch := 3;
-	if(magic == "P5" || magic == "P2")
+	if(magic == '5' || magic == '2')
 		nch = 1;
 
-	# Skip comments, read dimensions
-	line: string;
-	for(;;){
-		line = fd.gets('\n');
-		if(line == nil){
-			fd.close();
-			return (nil, "unexpected EOF in PPM header");
-		}
-		if(len line > 0 && line[0] != '#')
-			break;
-	}
-
-	# Parse width height
-	(n, toks) := sys->tokenize(line, " \t\n");
-	if(n < 2){
-		fd.close();
+	srcwidth := ppmnum(fd);
+	srcheight := ppmnum(fd);
+	if(srcwidth <= 0 || srcheight <= 0)
 		return (nil, "bad PPM dimensions");
-	}
-	srcwidth := int hd toks;
-	srcheight := int hd tl toks;
-
-	if(srcwidth <= 0 || srcheight <= 0){
-		fd.close();
-		return (nil, "invalid PPM dimensions");
-	}
-
-	# Read maxval
-	line = fd.gets('\n');
-	if(line == nil){
-		fd.close();
-		return (nil, "can't read PPM maxval");
-	}
-	maxval := int line;
-	if(maxval <= 0 || maxval > 255){
-		fd.close();
+	if(srcwidth > MAXDIM || srcheight > MAXDIM)
+		return (nil, sys->sprint("PPM too large: %dx%d", srcwidth, srcheight));
+	maxval := ppmnum(fd);
+	if(maxval <= 0 || maxval > 255)
 		return (nil, "unsupported PPM maxval");
-	}
+	scale := array[256] of byte;
+	for(i := 0; i < len scale; i++)
+		if(i < maxval)
+			scale[i] = byte ((i*255 + maxval/2) / maxval);
+		else
+			scale[i] = byte 255;
 
 	# Calculate subsample factor for large images
 	subsample := calcsubsample(srcwidth, srcheight);
@@ -442,14 +437,14 @@ loadppm(fd: ref Iobuf, path: string): (ref Image, string)
 	dstheight := srcheight / subsample;
 	if(dstwidth < 1) dstwidth = 1;
 	if(dstheight < 1) dstheight = 1;
+	if(big dstwidth * big dstheight > big MAXPIXELS)
+		return (nil, sys->sprint("PPM too large: %dx%d", srcwidth, srcheight));
 
 	# Create output image - use RGB24 format
 	r := Rect((0, 0), (dstwidth, dstheight));
 	im := display.newimage(r, Draw->RGB24, 0, Draw->Black);
-	if(im == nil){
-		fd.close();
+	if(im == nil)
 		return (nil, "can't allocate image");
-	}
 
 	# Read pixel data with subsampling
 	srcbpl := srcwidth * nch;  # Source bytes per line
@@ -464,29 +459,19 @@ loadppm(fd: ref Iobuf, path: string): (ref Image, string)
 			nread := 0;
 			while(nread < srcbpl){
 				got := fd.read(srcrowdata[nread:], srcbpl - nread);
-				if(got <= 0){
-					fd.close();
+				if(got <= 0)
 					return (nil, "short read in PPM data");
-				}
 				nread += got;
 			}
 		} else {
 			# ASCII mode: read space-separated values for full row
 			for(x := 0; x < srcbpl; x++){
-				s := "";
-				c: int;
-				while((c = fd.getb()) != Bufio->EOF){
-					if(c != ' ' && c != '\t' && c != '\n' && c != '\r')
-						break;
-				}
-				if(c == Bufio->EOF){
-					fd.close();
-					return (nil, "unexpected EOF in PPM data");
-				}
-				s[0] = c;
-				while((c = fd.getb()) != Bufio->EOF && c >= '0' && c <= '9')
-					s[len s] = c;
-				srcrowdata[x] = byte int s;
+				v := ppmnum(fd);
+				if(v < 0)
+					return (nil, "bad or missing PPM data");
+				if(v > 255)
+					v = 255;
+				srcrowdata[x] = byte v;
 			}
 		}
 
@@ -496,9 +481,9 @@ loadppm(fd: ref Iobuf, path: string): (ref Image, string)
 			for(dstx := 0; dstx < dstwidth; dstx++){
 				srcx := dstx * subsample * nch;
 				# PPM stores RGB; RGB24 needs BGR
-				dstrowdata[dstx*3 + 0] = srcrowdata[srcx + nch - 1];
-				dstrowdata[dstx*3 + 1] = srcrowdata[srcx + nch/2];
-				dstrowdata[dstx*3 + 2] = srcrowdata[srcx];
+				dstrowdata[dstx*3 + 0] = scale[int srcrowdata[srcx + nch - 1]];
+				dstrowdata[dstx*3 + 1] = scale[int srcrowdata[srcx + nch/2]];
+				dstrowdata[dstx*3 + 2] = scale[int srcrowdata[srcx]];
 			}
 
 			# Write subsampled row to image
@@ -508,7 +493,6 @@ loadppm(fd: ref Iobuf, path: string): (ref Image, string)
 		}
 	}
 
-	fd.close();
 	return (im, nil);
 }
 

@@ -76,8 +76,15 @@ rmdir(name: string)
 	(d, n) := readdir->init(name, Readdir->NONE|Readdir->COMPACT);
 	for(i := 0; i < n; i++){
 		path := name+"/"+d[i].name;
-		if(d[i].mode & Sys->DMDIR)
-			rmdir(path);
+		#
+		# What can go whole does: an empty directory, and one that is
+		# only a name for another (a link on the host), whose files are
+		# not in this tree.
+		#
+		if(d[i].mode & Sys->DMDIR){
+			if(sys->remove(path) < 0)
+				rmdir(path);
+		}
 		else
 			remove(path);
 	}

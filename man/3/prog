@@ -142,6 +142,11 @@ Kill the process.
 .B killgrp
 Kill all processes in the same group as the process.
 A process writing to its own ctl file does not kill itself.
+Written by anyone but the host owner, it kills only those of the group
+that run as the same user as the process
+(see
+.B Permissions
+below).
 .TP
 .B killtree
 Kill all processes in the process group and in every descendant process group.
@@ -149,6 +154,10 @@ This is intended for supervisors that must reclaim a command tree even when a
 confined command has used
 .I sys->pctl(Sys->NEWPGRP, ...)
 to create another group.
+Written by anyone but the host owner, it kills only those that run as the
+same user as the process, as
+.B killgrp
+does.
 .TP
 .B exceptions propagate
 Applies to process group leaders only (ie any process that executes a system
@@ -160,6 +169,9 @@ does not handle, atomically raise the exception in all processes in the group.
 In this case exceptions are generated for killed processes as well. This mechanism allows
 all processes in a process group to perfom error recovery when one of them
 faults.
+Written by anyone but the host owner, this and
+.B "exceptions notifyleader"
+are refused while the group holds a process of another user.
 .TP
 .B exceptions notifyleader
 Applies to process group leaders only.
@@ -172,7 +184,13 @@ leader takes sole responsibilty for recovery.
 .B restricted
 Mark all processes that the process spawns in future as restricted. A restricted
 process is one which can run out of memory when a configured limit has been
-reached and before total memory is exhausted. An unrestricted process can
+reached and before total memory is exhausted: it is refused memory past seven
+eighths of a pool (and never nearer its end than half a megabyte), the last
+eighth kept for the rest.  The process that counts is the one the memory is for, in a system call too.
+Charon runs a page's scripts restricted, and whatever else it makes at a
+page's size (its layout, a paint), each in a process of its own; its small
+helpers are not, as one refused a few bytes does not go on.
+An unrestricted process can
 allocate memory until memory is truly exhausted. Typically a window manager
 or server might be unrestricted as they are processes fundamental to the
 running of a system.
@@ -377,8 +395,12 @@ A
 .B wstat
 (see
 .IR sys-stat (2))
-of any of a process's files, by its owner or the host owner, sets that mode
-from the permission bits of the one given.
+of any of a process's files sets that mode from the permission bits of the one given.
+The host owner may set any mode.
+The process's owner may only take permissions away:
+a mode with a permission the current one lacks is refused,
+because the mode is that of every process sharing the name space,
+and they need not all be that user's.
 .PP
 The host owner
 .RB ( /dev/hostowner )
@@ -400,6 +422,28 @@ Processes of one user are not protected from one another;
 every process that is
 .B none
 may control any other that is.
+.PP
+A process group, or a name space, can hold processes of several users:
+a process keeps both when it becomes another user, as one serving a call does
+once it has authenticated its caller.
+Such a process is its new user's, but the others of its group are not:
+.B killgrp
+and
+.B killtree
+written by anyone but the host owner kill the processes of the
+.BR ctl 's
+process's user and leave the rest (the host owner's kill them all),
+and the mode and the exception messages are limited as said above.
+A service that becomes its caller should still take a process group and a name space
+of its own first
+.RB ( NEWPGRP
+and
+.BR FORKNS ;
+see
+.IR sys-pctl (2)),
+as
+.IR listen (1)
+does.
 What guards
 .B dbgctl
 and

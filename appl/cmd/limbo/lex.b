@@ -704,25 +704,36 @@ escchar(): int
 	c := getc();
 	if(c == Bufio->EOF)
 		return Bufio->EOF;
-	if(c == 'u'){
-		v := 0;
-		for(i := 0; i < 4; i++){
+	if(c == 'u' || c == 'U'){
+		# \uXXXX, or \UXXXXXXXX for a rune beyond the BMP
+		u := c;
+		n := 4;
+		if(u == 'U')
+			n = 8;
+		v := big 0;
+		digits := "";
+		for(i := 0; i < n; i++){
 			c = getc();
 			ck := cmap(c);
 			if(c == Bufio->EOF || (ck & (Mdigit|Mhex)) == byte 0){
-				yyerror("malformed \\u escape sequence");
+				yyerror(sprint("malformed \\%c escape sequence", u));
 				ungetc(c);
 				break;
 			}
+			digits[len digits] = c;
 			if((ck & Mdigit) != byte 0)
 				c -= '0';
 			else if((ck & Mlower) != byte 0)
 				c = c - 'a' + 10;
 			else if((ck & Mupper) != byte 0)
 				c = c - 'A' + 10;
-			v = v * 16 + c;
+			v = v * big 16 + big c;
 		}
-		return v;
+		if(v > big Sys->Runemax){
+			yyerror(sprint("\\%c%s is beyond the largest rune, \\U%.8ux", u, digits, Sys->Runemax));
+			v = big Sys->UTFerror;
+		}
+		return int v;
 	}
 	if(c < len escmap && (v := escmap[c]) >= 0)
 		return v;

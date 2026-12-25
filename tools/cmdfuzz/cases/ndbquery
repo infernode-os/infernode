@@ -1,0 +1,8 @@
+# mkhash made room for a line's first value alone, and ended at the rest.
+run	"ndb/mkhash db ip; echo ''^$status"
+file db	"sys=a ip=10.0.0.0 ip=10.0.0.1 ip=10.0.0.2 ip=10.0.0.3 ip=10.0.0.4 ip=10.0.0.5 ip=10.0.0.6 ip=10.0.0.7 ip=10.0.0.8 ip=10.0.0.9 ip=10.0.0.10 ip=10.0.0.11 ip=10.0.0.12 ip=10.0.0.13 ip=10.0.0.14 ip=10.0.0.15 ip=10.0.0.16 ip=10.0.0.17 ip=10.0.0.18 ip=10.0.0.19 ip=10.0.0.20 ip=10.0.0.21 ip=10.0.0.22 ip=10.0.0.23 ip=10.0.0.24 ip=10.0.0.25 ip=10.0.0.26 ip=10.0.0.27 ip=10.0.0.28 ip=10.0.0.29 ip=10.0.0.30 ip=10.0.0.31 ip=10.0.0.32 ip=10.0.0.33 ip=10.0.0.34 ip=10.0.0.35 ip=10.0.0.36 ip=10.0.0.37 ip=10.0.0.38 ip=10.0.0.39\n"
+out	"\n"
+# ipquery said nothing of what was wrong, and that it was success.
+run	"ndb/ipquery -f db ip zz gw >[2] err1; echo $status; cat err1"
+file db	"ip=1.2.3.4 gw=1.1.1.1\n"
+out	"error\nipquery: invalid ip address\n"

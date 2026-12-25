@@ -41,9 +41,10 @@ isobj(v: V): int
 	return v.t == Tobj;
 }
 
-# (not x != x: the Limbo compiler folds that to 0, and turns ordered
+# (not x != x: the Limbo compiler folded that to 0, and turned ordered
 # comparisons into their inverse for branches, which is wrong for a NaN;
-# so a NaN is tested for before any ordered comparison that may meet one.
+# both are fixed (limbo_fold_test's RealSelf), and the engine's tests for
+# a NaN before ordered comparisons stay, for older compilers.
 # A copy compared with its original is not folded, and is one instruction
 # where math->isnan is a call out of the module: 1 ns against 12)
 isnan(x: real): int
@@ -101,13 +102,16 @@ newstrrow(): int
 			throwerr(RangeError, "out of memory: too many strings");
 		if(n >= Lowmemrows)
 			roomfor(big n * big 48);
-		a := array[n] of string; a[0:] = sflat; sflat = a;
-		b := array[n] of int; b[0:] = sleft; sleft = b;
-		b = array[n] of int; b[0:] = sright; sright = b;
-		b = array[n] of int; b[0:] = slen; slen = b;
-		b = array[n] of int; b[0:] = satom; satom = b;
-		m := array[n] of byte; m[0:] = smark; smark = m;
-		b = array[n] of int; b[0:] = sfree[0:nsfree]; sfree = b;
+		# (all made before any is taken, as objgrow's)
+		flat := array[n] of string; flat[0:] = sflat;
+		left := array[n] of int; left[0:] = sleft;
+		right := array[n] of int; right[0:] = sright;
+		slens := array[n] of int; slens[0:] = slen;
+		atom := array[n] of int; atom[0:] = satom;
+		mark := array[n] of byte; mark[0:] = smark;
+		free := array[n] of int; free[0:] = sfree[0:nsfree];
+		(sflat, sleft, sright, slen) = (flat, left, right, slens);
+		(satom, smark, sfree) = (atom, mark, free);
 	}
 	return nstr++;
 }
@@ -221,10 +225,11 @@ newatom(s: string, sym: int): int
 {
 	if(natom == len atomstr) {
 		n := 2 * natom;
-		a := array[n] of string; a[0:] = atomstr; atomstr = a;
-		b := array[n] of int; b[0:] = atomsh; atomsh = b;
-		c := array[n] of byte; c[0:] = atomsym; atomsym = c;
-		d := array[n] of real; d[0:] = atomidx; atomidx = d;
+		a := array[n] of string; a[0:] = atomstr;
+		b := array[n] of int; b[0:] = atomsh;
+		c := array[n] of byte; c[0:] = atomsym;
+		d := array[n] of real; d[0:] = atomidx;
+		(atomstr, atomsh, atomsym, atomidx) = (a, b, c, d);	# (as objgrow's)
 	}
 	a := natom++;
 	atomstr[a] = s;
@@ -530,18 +535,24 @@ objgrow()
 	# at once)
 	if(n >= Lowmemrows)
 		roomfor(big n * big 48);
-	a := array[n] of int; a[0:] = okind; okind = a;
-	a = array[n] of int; a[0:] = oflags; oflags = a;
-	s := array[n] of ref Shape; s[0:] = oshape; oshape = s;
-	st := array[n] of int; st[0:] = ostamp; ostamp = st;
-	a = array[n] of int; a[0:] = oproto; oproto = a;
-	v := array[n] of array of V; v[0:] = oslots; oslots = v;
-	v = array[n] of array of V; v[0:] = oelems; oelems = v;
-	a = array[n] of int; a[0:] = onelem; onelem = a;
-	r := array[n] of real; r[0:] = oalen; oalen = r;
-	d := array[n] of ref Data; d[0:] = odata; odata = d;
-	m := array[n] of byte; m[0:] = omark; omark = m;
-	a = array[n] of int; a[0:] = ofree[0:nofree]; ofree = a;
+	# all of them made before any is taken: refused memory half way, some
+	# were twice as long as the others, and an index good in one was out
+	# of bounds in the next
+	kind := array[n] of int; kind[0:] = okind;
+	flags := array[n] of int; flags[0:] = oflags;
+	shape := array[n] of ref Shape; shape[0:] = oshape;
+	stamp := array[n] of int; stamp[0:] = ostamp;
+	proto := array[n] of int; proto[0:] = oproto;
+	slots := array[n] of array of V; slots[0:] = oslots;
+	elems := array[n] of array of V; elems[0:] = oelems;
+	nelem := array[n] of int; nelem[0:] = onelem;
+	alen := array[n] of real; alen[0:] = oalen;
+	data := array[n] of ref Data; data[0:] = odata;
+	mark := array[n] of byte; mark[0:] = omark;
+	free := array[n] of int; free[0:] = ofree[0:nofree];
+	(okind, oflags, oshape, ostamp) = (kind, flags, shape, stamp);
+	(oproto, oslots, oelems, onelem) = (proto, slots, elems, nelem);
+	(oalen, odata, omark, ofree) = (alen, data, mark, free);
 }
 
 newobj(kind, proto: int): int
@@ -1053,11 +1064,14 @@ ownkeys(h: int): array of int
 	if(okind[h] == Kmodns)
 		return modnsownkeys(h);
 	extra := 0;	# a String object's characters, a typed array's elements
+	strobj := 0;	# a String object has length, "" too
 	if(okind[h] == Kprim)
 		pick d := odata[h] {
 		Prim =>
-			if(d.v.t == Tstr)
+			if(d.v.t == Tstr) {
 				extra = slen[d.v.x];
+				strobj = 1;
+			}
 		}
 	if(okind[h] == Ktyped)
 		extra = typedlen(h);
@@ -1072,7 +1086,7 @@ ownkeys(h: int): array of int
 				ne++;
 		nstr := 0;
 		nsym := 0;
-		lenkey := okind[h] == Karray || extra > 0 && okind[h] == Kprim;
+		lenkey := okind[h] == Karray || strobj;
 		if(lenkey)
 			nstr++;
 		plain := 1;
@@ -1126,7 +1140,7 @@ ownkeys(h: int): array of int
 	idx: list of (real, int);
 	strs: list of int;
 	syms: list of int;
-	if(okind[h] == Karray || extra > 0 && okind[h] == Kprim)
+	if(okind[h] == Karray || strobj)
 		strs = alength :: strs;
 	for(i = 0; i < sh.n; i++) {
 		k := sh.keys[i];
@@ -1512,6 +1526,19 @@ numstr(x: real): string
 	}
 	for(; digits == nil && p <= 17; p++) {
 		s := sys->sprint("%.*e", p - 1, x);
+		if(p == 16 && decimal(s) != x) {
+			# below a power of two reals are half as far apart: the
+			# nearest sixteen digits may miss it and the next above
+			# not (2 ** -24)
+			for(i := 0; i < len s && s[i] != 'e'; i++)
+				;
+			if(i < len s && s[i-1] >= '0' && s[i-1] < '9') {
+				up := s;
+				up[i-1]++;
+				if(decimal(up) == x)
+					s = up;
+			}
+		}
 		(d, ex) := splitexp(s);
 		if(decimal(s) == x || p == 17) {
 			digits = d;

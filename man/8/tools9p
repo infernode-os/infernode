@@ -130,7 +130,34 @@ or
 after
 .B budget-add
 or
-.BR budget-remove .
+.BR budget-remove ;
+.B agents
+after an agent is made or closed; and for each change of an agent this
+server made,
+.IR "agent id session what " #s spec,
+.I what
+one of
+.BR working ,
+.B blocked
+(a call waits on its
+.BR approve ),
+.B done
+and
+.B closed
+.RI ( veltrosrv (4)'s
+.BR event ).
+A
+.B blocked
+line of an agent anywhere below is passed up the
+.B tree
+files to the root's server, which gives it here too: the root's presenter
+answers the call through the agent's operator view, at
+.IR spec ,
+which no agent's name space has.
+For the root's presenter there is also
+.IR "agent id session " answered " spec" :
+an agent sent a message to be told of has answered it (an agent below
+the root has a harness note instead).
 Each open has its own queue: nothing is missed between reads.
 .TP
 .B view
@@ -141,6 +168,190 @@ shows the agent's world as a tool call sees it.
 It is read-only (a create, remove, wstat, write or open for writing is
 refused), and it goes when the file is closed; a new mount shows changes
 made since.
+.SS Agents
+An agent (veltro's
+.B agent
+tool, docs/AGENT-TREE.md) is a tool server and a harness
+.RI ( veltrosrv (4))
+started by this one in a name space of their own, with part of what this
+server holds: a tools9p narrowed to the tools and paths it was given
+(its
+.B -b
+those tools, so it can give no more than it has) and its harness at
+.B /mnt/veltro
+and
+.B /mnt/agent
+there.  It works in this server's activity: its workspace, overlays and
+approvals are the root's.  Nothing of it is in its starter's name space;
+its two views are posted as
+.BI #sagent. tree . id /fs
+(the client view) and
+.BI #sagent. tree . id /ctl
+(the operator view), which a process that has given up its devices
+cannot open.  The directory
+.B agents
+holds them:
+.TP
+.B agents/new
+write
+.RB [ tools=Itool,...P ]
+.RB [ paths=Ipath[:ro],...P ]
+to make one, then read its id on the same descriptor.  What is given is
+checked as a provisioned child's is: tools this server holds and its delegation
+budget allows, paths it holds, never wider.  The write is answered when
+the agent is up, or with why it is not.
+.TP
+.B agents/ctl
+read: each agent this server made, one a line,
+.IR "id state spec" ,
+the state
+.BR starting ,
+.BR ready ,
+.B busy
+(sent a message whose answer the sender asked to be told of) or
+.B answered
+(told of, and not yet read), or, of a lent one,
+.B late
+(it was in the middle of a turn when written to, so its answer is told of
+and never waited for: it may be waiting for this one);
+one lent by the user
+.RB ( lend ,
+below) has its path and the reader's session with it
+.RB ( -
+for none yet) in place of the
+.IR spec .
+Write
+.BI close " id"
+to end it and every agent below it,
+.BI notify " id"
+to have this server's harness told, in its sessions'
+.BR note ,
+when that agent's turn has ended, and
+.BI quiet " id"
+for not;
+.BI open " id"
+gives the writer's session a conversation of its own with a lent agent,
+if it has none;
+.BI late " id"
+is
+.B notify
+for a lent agent found in the middle of a turn.
+Write
+.B cancel
+to stop the turns of all of them, and of those they made, and
+.B "close all"
+to end them; the harness does, when its session's turn is stopped and
+when the session closes.
+In a session's view
+.RB ( .s/ n)
+these are the agents that session's calls made, and no others.
+.TP
+.BI lend " path"
+written to
+.BR ctl :
+an agent this server did not make, its client view mounted at
+.I path
+by the user, as another machine's is
+.RB ( "mount tcp!lab!9999 /n/lab" ,
+of what
+.B "veltrosrv -c /n/client"
+and
+.B "listen tcp!*!9999 {export /n/client}"
+serve there; the mount is what authenticates each end to the other,
+and the view holds the sessions made through it alone, at most 16 at
+once, so what is lent is no way to its owner's own conversation:
+.IR veltrosrv (4)).
+It is given an id and counted as one made is;
+each session of this server's harness has a session of its own on it,
+closed with it or when the link goes; and calls of the
+.B agent
+tool reach it at
+.BI agents/ id\fR,
+as they do the others.
+No path is granted, so nothing else can write to it.
+An operator's view is refused
+.RB ( approve
+is in it, with which its harness could be told to allow what it asks).
+A turn cancelled here cancels the lent agent's turn for it too; it is not closed by
+an agent, but by
+.BI unlend " path" ,
+and it is listed no more when its machine is gone.
+.TP
+.B agents/limits
+read: the limits, one a line,
+.I "name value"
+or
+.IB name " unset" R:
+.B agents
+(alive in the whole tree, this server's and all below it) and
+.B children
+(alive of one agent) and
+.B hops
+(agents' turns one after another, each begun by another agent's message,
+since a person last wrote: agents that answer messages with messages do
+not stop of themselves).  They are read from
+.B /lib/veltro/limits
+at start and set while it runs by
+.BI "limit " "name n"
+written to
+.BR ctl ;
+with
+.B agents
+or
+.B children
+unset no agent is made; with
+.B hops
+unset there is no such limit.
+A last line,
+.BI hop " n word" ,
+is the reader's own turn's place in such a chain, 0 in one a person began, and the name of what they wrote:
+.IR veltrosrv (4)
+writes it to
+.B agents/ctl
+.RB ( hop
+.IR "n word" ),
+the
+.B agent
+tool sends no message past the limit, and sends the next number and the name with
+each it does.
+.TP
+.BI agents/ id
+the agent's client view
+.RI ( veltrosrv (4)),
+in a call of the
+.B agent
+tool only: mounted there before the call gives up its devices.
+.TP
+.B tree
+the tree's count and limits, for the tools9p of the agents below: each
+holds a descriptor of its parent's
+.B tree
+for its life, its account, and writes to it
+.BI reserve " children"
+(answered, on the same descriptor, with a new agent's id if the limits
+leave room),
+.BI release " n" ,
+.B limits
+and
+.BI "limit " "name n" ,
+and
+.BI event " line"
+for a
+.B blocked
+line from below (no answer).
+A server that is not the root passes each up its own account, so the
+count and the limits are the root's; what an account reserved is given
+back when its descriptor goes, closed or with its holder's processes.
+.PP
+A tool call's
+.B /tool
+has no
+.B tree
+and no
+.B agents
+unless the call is the
+.B agent
+tool's.
 .PP
 A call runs in a process with a name space, an environment and
 descriptors of its own: its input is
@@ -219,12 +430,18 @@ Add an ordinary filesystem capability. Repeat as needed.
 	nsaudit -m /tool
 	echo bindpath /usr/inferno ro > /mnt/toolctl/ctl
 	mount -A /mnt/toolctl/view /n/agent; ls /n/agent/usr
+	echo limit children 2 > /mnt/toolctl/ctl; cat /mnt/toolctl/agents/limits
 .fi
 .SH FILES
 .TP
 .B /tmp/veltro/.ns/manifest
 Effective restricted namespace manifest, sealed into the audit chain when
-auditing is enabled.
+auditing is enabled; an agent's is
+.BI manifest.agent. tree . idR.
+.TP
+.B /lib/veltro/limits
+The agent limits at start.
 .SH SEE ALSO
+.IR veltrosrv (4),
 .IR nsaudit (1),
 .IR namespace (6)

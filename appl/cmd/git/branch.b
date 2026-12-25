@@ -33,7 +33,7 @@ init(nil: ref Draw->Context, args: list of string)
 		fail("git init: " + err);
 
 	arg->init(args);
-	arg->setusage(arg->progname() + " [-d] [name]");
+	arg->setusage(arg->progname() + " [-d] [dir] [name]");
 
 	delflag := 0;
 	while((ch := arg->opt()) != 0)
@@ -46,28 +46,28 @@ init(nil: ref Draw->Context, args: list of string)
 
 	argv := arg->argv();
 
-	# Determine working directory: first arg may be dir or branch name
-	# Convention: git/branch [dir] or git/branch [dir] name or git/branch [dir] -d name
-	# Parse: if only one arg and not -d, it could be a dir or branch name
-	# Strategy: try first arg as dir, if it has .git, use it as dir
+	# [dir] [name]: a name by itself is a directory's only if that is a
+	# repository's root.  Any directory of the work tree was taken for
+	# one, so a branch with a directory's name could not be made
 	dir := ".";
 	name := "";
 	if(argv != nil) {
-		candidate := hd argv;
-		testdir := git->findgitdir(candidate);
-		if(testdir != nil) {
-			dir = candidate;
+		(ok, nil) := sys->stat(hd argv + "/.git");
+		if(tl argv != nil || ok >= 0) {
+			dir = hd argv;
 			argv = tl argv;
-			if(argv != nil)
-				name = hd argv;
-		} else {
-			name = candidate;
+		}
+		if(argv != nil) {
+			name = hd argv;
+			argv = tl argv;
 		}
 	}
+	if(argv != nil || (delflag && name == ""))
+		arg->usage();
 
-	gitdir := git->findgitdir(dir);
-	if(gitdir == nil)
-		fail("not a git repository");
+	(gitdir, nil, nil, derr) := git->repopath(dir);
+	if(derr != nil)
+		fail(derr);
 
 	(repo, oerr) := git->openrepo(gitdir);
 	if(oerr != nil)
@@ -84,7 +84,7 @@ init(nil: ref Draw->Context, args: list of string)
 		deletebranch(repo, gitdir, name);
 	} else {
 		# Create branch
-		createbranch(repo, gitdir, name);
+		createbranch(repo, name);
 	}
 }
 
@@ -105,14 +105,9 @@ listbranches(repo: ref Repo)
 	}
 }
 
-createbranch(repo: ref Repo, gitdir, name: string)
+createbranch(repo: ref Repo, name: string)
 {
-	# Check branch doesn't already exist
 	refname := "refs/heads/" + name;
-	(nil, rerr) := repo.readref(refname);
-	if(rerr == nil)
-		fail("branch '" + name + "' already exists");
-
 	# Resolve HEAD to get commit hash
 	(headref, herr) := repo.head();
 	if(herr != nil)
@@ -122,7 +117,7 @@ createbranch(repo: ref Repo, gitdir, name: string)
 	if(rrerr != nil)
 		fail("resolve HEAD: " + rrerr);
 
-	check(git->writeref(gitdir, refname, hash));
+	check(git->newref(repo, refname, hash));
 	sys->print("Created branch '%s' at %s\n", name, hash.hex()[:7]);
 }
 
@@ -140,8 +135,7 @@ deletebranch(repo: ref Repo, gitdir, name: string)
 	if(rerr != nil)
 		fail("branch '" + name + "' not found");
 
-	if(sys->remove(gitdir + "/" + refname) < 0)
-		fail(sprint("remove branch: %r"));
+	check(git->removeref(gitdir, refname));
 
 	sys->print("Deleted branch '%s'\n", name);
 }

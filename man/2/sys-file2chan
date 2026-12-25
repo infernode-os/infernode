@@ -171,9 +171,12 @@ message with a nil
 A server typically ignores the former and uses the latter as a signal to stop processing for the given client
 (more precisely, the given
 .IR fid ).
-Note that the
+The
 .I fid
-can later be re-used by another client.
+is not given to another client after that,
+so that whatever a server keeps for it may be forgotten at either message
+(only while thousands of such messages wait for a server that does not
+receive them is one used again).
 .PP
 The server is told of every close.
 Each of its channels holds sixteen requests;
@@ -182,12 +185,7 @@ and arrives as the server receives,
 so a server need not keep up with its clients
 to keep count of them,
 and a close never waits for the server.
-A request for a
-.I fid
-arrives after the notice of the close of the open that last had that
-.IR fid ,
-on the same channel;
-nothing orders the two channels with each other.
+Nothing orders the two channels with each other.
 While the notice of a
 .IR fid 's
 close waits on a channel,

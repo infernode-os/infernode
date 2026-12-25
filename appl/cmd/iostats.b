@@ -476,12 +476,6 @@ Rreader(fd: ref Sys->FD, ofd: ref Sys->FD, out: chan of (int, ref Rmsg))
 	}
 }
 
-reply(fd: ref Sys->FD, m: ref Rmsg)
-{
-	d := m.pack();
-	sys->write(fd, d, len d);
-}
-
 mkrpc(s: string): ref Rpc
 {
 	return ref Rpc(s, big 0, big 0, big 1 << 40, big 0, big 0, big 0);

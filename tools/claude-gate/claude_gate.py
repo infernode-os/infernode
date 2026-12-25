@@ -31,6 +31,8 @@
 #                             before it is reaped (default 1800 — nerva's
 #                             human-on-the-loop authorization can be slow)
 #   CLAUDE_GATE_MODEL         default model when the request names none
+#   CLAUDE_GATE_MODELS        comma-separated list advertised on /v1/models
+#                             (sonnet,opus,haiku)
 #   CLAUDE_GATE_SESSIONS      "0" = replay every request (default: keep the
 #                             CLI session of each conversation)
 #   CLAUDE_GATE_SESSION_MAX   conversations kept (8)
@@ -107,7 +109,9 @@ def effort_for(body):
 
 # Models advertised on /v1/models — the CLI accepts these aliases directly,
 # and llmsrv/Settings surface them in the model picker via /mnt/llm/models.
-ADVERTISED_MODELS = ["sonnet", "opus", "haiku"]
+# The list is a convenience, not a whitelist.
+ADVERTISED_MODELS = [m.strip() for m in os.environ.get(
+    "CLAUDE_GATE_MODELS", "").split(",") if m.strip()] or ["sonnet", "opus", "haiku"]
 
 # Claude Code built-in tools that must never run under the gate: nerva owns
 # tool execution and policy.  Belt (tools=[] where the SDK supports it) and
@@ -199,6 +203,61 @@ class Usage:
         }
 
 
+# ── what the CLI did ────────────────────────────────────────────────
+#
+# Reported on /health, from the CLI's own messages and not from what it was
+# asked for: a session's first message lists the tools it was given, and
+# each API call's message_start names the model that answered, which need
+# not be the one requested.
+
+class Observed:
+    def __init__(self):
+        self.cli_version = None
+        self.sessions = 0           # sessions that said what they were given
+        self.foreign_tools = set()  # tools offered that no caller sent
+        self.models = {}            # model -> API calls it answered
+        self.stop_reasons = {}      # why each of those ended
+        self.limit_resets_at = None # when a limit that refused us ends
+
+    def init(self, data):
+        self.sessions += 1
+        self.cli_version = data.get("claude_code_version") or self.cli_version
+        self.foreign_tools.update(
+            t for t in data.get("tools") or [] if not t.startswith("mcp__nerva__"))
+
+    def event(self, ev):
+        kind = ev.get("type")
+        if kind == "message_start":
+            m = (ev.get("message") or {}).get("model") or "unknown"
+            self.models[m] = self.models.get(m, 0) + 1
+        elif kind == "message_delta":
+            r = (ev.get("delta") or {}).get("stop_reason")
+            if r:
+                self.stop_reasons[r] = self.stop_reasons.get(r, 0) + 1
+
+    def limit(self, info):
+        self.limit_resets_at = (getattr(info, "resets_at", None)
+                                if getattr(info, "status", "") == "rejected" else None)
+
+    def retry_after(self):
+        if self.limit_resets_at is None:
+            return None
+        left = self.limit_resets_at - time.time()
+        return round(left, 3) if left > 0 else None
+
+    def health(self):
+        return {
+            "cli_version": self.cli_version,
+            "cli_sessions": self.sessions,
+            "foreign_tools": sorted(self.foreign_tools),
+            "models_served": dict(self.models),
+            "stop_reasons": dict(self.stop_reasons),
+        }
+
+
+OBSERVED = Observed()
+
+
 # ── turn state ─────────────────────────────────────────────────────
 
 class Rendezvous:
@@ -238,6 +297,7 @@ class Turn:
         self.usage = Usage()               # API calls since the last emit
         self.conv = None                   # the kept conversation it runs in
         self.effort = ""                   # the SDK's effort, "" the CLI's
+        self.given = None                  # hashes of the messages last sent for it
 
     def touch(self):
         self.last_activity = time.monotonic()
@@ -541,7 +601,7 @@ def toolcalls_json(tool_uses):
 API_ERRORS = {
     "authentication_failed": (401, "authentication_error"),
     "billing_error": (402, "billing_error"),
-    "rate_limit": (429, "rate_limit_error"),
+    "rate_limit": (429, "usage_limit"),
     "invalid_request": (400, "invalid_request_error"),
     "server_error": (502, "api_error"),
 }
@@ -558,7 +618,21 @@ def api_error_event(err, api_status=None):
             kind, (" (%s)" % said) if said else "")
     if api_status:
         msg += " [HTTP %s]" % api_status
-    return ("error", msg, (status, etype))
+    # The same request can be sent again later: said as codex-gate says it.
+    # Only the CLI's own report of a failed call comes here, never a model's
+    # words, so a reply cannot ask for its request to be repeated.
+    retry = None
+    if kind == "rate_limit":
+        retry = {"reason": "usage_limit"}
+        delay = OBSERVED.retry_after()
+        if delay is not None:
+            retry["retry_after"] = delay
+    elif kind == "server_error" and api_status == 529:
+        status, etype = 503, "model_capacity"
+        retry = {"reason": "model_capacity"}
+    if retry is not None:
+        retry.update(code=etype, retryable=True)
+    return ("error", msg, (status, etype, retry or {}))
 
 
 async def respond_event(request, turn, event, stream):
@@ -566,9 +640,9 @@ async def respond_event(request, turn, event, stream):
     kind = event[0]
     if kind == "error":
         TURNS.drop(turn)
-        status, etype = event[2] if len(event) > 2 else (502, "gate_error")
+        status, etype, retry = event[2] if len(event) > 2 else (502, "gate_error", {})
         return web.json_response(
-            {"error": {"message": event[1], "type": etype}}, status=status)
+            {"error": {"message": event[1], "type": etype, **retry}}, status=status)
 
     if kind == "tool_calls":
         tool_uses = event[1]
@@ -634,6 +708,12 @@ if not MOCK:
     except ImportError:
         StreamEvent = None
     COALESCE = StreamEvent is not None and "include_partial_messages" in _OPT_FIELDS
+
+    # The options that keep the CLI's own tools, settings, MCP servers and
+    # prompt out of a turn.  make_options drops what the SDK does not know,
+    # so an SDK without one of them runs, and is not reported as hardened.
+    HARDENED = {"tools", "disallowed_tools", "setting_sources",
+                "strict_mcp_config", "system_prompt", "env"} <= _OPT_FIELDS
 
     # Past maxResultSizeChars (100K by default) the CLI keeps a tool's
     # result in a file and shows the model a preview and the path, which it
@@ -757,6 +837,7 @@ if not MOCK:
             if COALESCE and isinstance(message, StreamEvent):
                 ev = message.event or {}
                 kind = ev.get("type")
+                OBSERVED.event(ev)
                 if message.parent_tool_use_id is None:
                     if kind == "message_start":
                         turn.usage.start((ev.get("message") or {}).get("usage"))
@@ -797,6 +878,13 @@ if not MOCK:
                 if not COALESCE:
                     await flush()
                 continue
+            if type(message).__name__ == "RateLimitEvent":
+                OBSERVED.limit(message.rate_limit_info)
+                continue
+            if type(message).__name__ == "SystemMessage" and \
+                    getattr(message, "subtype", "") == "init":
+                OBSERVED.init(getattr(message, "data", None) or {})
+                continue
             if type(message).__name__ == "SystemMessage" and \
                     getattr(message, "subtype", "") == "api_retry":
                 # The CLI retries a refused login for two minutes before it
@@ -813,7 +901,7 @@ if not MOCK:
                 continue
             # Status notices can arrive mid-response; anything else
             # follows it, and calls are never held past that.
-            if type(message).__name__ not in ("SystemMessage", "RateLimitEvent"):
+            if type(message).__name__ != "SystemMessage":
                 await flush()
             if isinstance(message, ResultMessage):
                 u = getattr(message, "usage", None) or {}
@@ -1024,6 +1112,7 @@ async def chat_completions(request):
     tooldefs = body.get("tools") or []
     stream = bool(body.get("stream"))
     model = body.get("model") or DEFAULT_MODEL
+    MODELS_ASKED.add(model)
     effort = effort_for(body)
 
     system_prompt, history, trailing_tools = split_messages(messages)
@@ -1036,8 +1125,23 @@ async def chat_completions(request):
             turn = TURNS.find(tm.get("tool_call_id", ""))
             if turn is not None:
                 break
+        # (A client may send the results alone; then there is none to compare.)
+        if turn is not None and history and \
+                turn.given != answered[:len(turn.given or [])]:
+            # The history before these results is not the one this turn was
+            # given: llmsrv has compacted it, to make the context smaller.
+            # The CLI's session still holds all of it, so continuing there
+            # would undo the compaction, and be asked for another at every
+            # step: a long turn paid for a summary, longer each time, with
+            # each of its calls.  The history as it now is starts afresh.
+            log.info("%s: its history was rewritten; replaying it as given", turn.id)
+            abandon(turn)
+            turn = None
+        elif turn is None:
+            log.warning("tool results with no held turn — replaying as fresh query")
         if turn is not None:
             turn.touch()
+            turn.given = answered
             for tm in trailing_tools:
                 content = plain(tm.get("content"))
                 is_error = content.startswith("Error:") or content.startswith("error:")
@@ -1049,7 +1153,6 @@ async def chat_completions(request):
                 log.warning("tool call %s given no result: refused", tid)
                 turn.deliver_result(tid, "Error: no result was given for this call", True)
             return await answer_turn(request, turn, answered, stream)
-        log.warning("tool results with no held turn — replaying as fresh query")
         history = history + trailing_tools
 
     if SESSIONS:
@@ -1059,6 +1162,7 @@ async def chat_completions(request):
     # Fresh turn.
     turn = Turn(model)
     turn.effort = effort
+    turn.given = answered
     prompt = render_transcript(history)
     if not prompt:
         turn.close()
@@ -1130,6 +1234,7 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     conv, rest = find_conversation(sig, hashes, history)
     turn = Turn(model, workdir=False)
     turn.effort = effort
+    turn.given = answered
     if conv is not None:
         prompt = "\n\n".join(plain(m.get("content")) for m in rest)
         log.debug("%s continues %s (%d messages kept)", turn.id, conv.id,
@@ -1159,9 +1264,46 @@ async def session_turn(request, model, system_prompt, history, tooldefs,
     return await answer_turn(request, turn, answered, stream)
 
 
+# The models requests have named, beside those advertised: llmsrv asks for
+# claude-sonnet-5-5 where the picker showed sonnet, and looks here for its
+# window.
+MODELS_ASKED = set()
+WINDOWS = {}        # model -> its context window, in tokens, as the CLI has it
+WINDOW_WAIT = 10    # seconds the CLI is given to say
+
+
+async def window(model):
+    """The model's context window, or None.  The CLI knows it, and says so
+    without an API call.  Not told, llmsrv takes 131072 for every model, and
+    compacts a session of a 1M one at a tenth of its room."""
+    if model in WINDOWS:
+        return WINDOWS[model]
+    try:
+        n = await asyncio.wait_for(ask_window(model), WINDOW_WAIT)
+    except Exception as e:
+        log.warning("model %r: context window not known: %s", model, e or type(e).__name__)
+        return None
+    if isinstance(n, int) and n > 0:
+        WINDOWS[model] = n
+        return n
+    return None
+
+
+async def ask_window(model):
+    if MOCK:
+        return int(os.environ.get("CLAUDE_GATE_MOCK_WINDOW", "0"))
+    with tempfile.TemporaryDirectory(prefix="claude-gate-") as cwd:
+        options = sdk_options(model, "", [], cwd, None, "")
+        async with ClaudeSDKClient(options) as client:
+            return (await client.get_context_usage()).get("rawMaxTokens")
+
+
 async def models(request):
-    data = [{"id": m, "object": "model", "owned_by": "anthropic"}
-            for m in ADVERTISED_MODELS]
+    ids = ADVERTISED_MODELS + sorted(MODELS_ASKED - set(ADVERTISED_MODELS))
+    windows = await asyncio.gather(*(window(m) for m in ids))
+    data = [{"id": m, "object": "model", "owned_by": "anthropic",
+             **({"context_window": w} if w else {})}
+            for m, w in zip(ids, windows)]
     return web.json_response({"object": "list", "data": data})
 
 
@@ -1174,6 +1316,11 @@ async def health(request):
         "conversations": len(CONVS),
         "busy": sum(1 for c in CONVS if c.busy),
         "effort": DEFAULT_EFFORT or "cli",
+        # Nothing of one request is kept for the next.  A turn whose tool
+        # calls are out with the caller is held all the same.
+        "stateless": not SESSIONS,
+        "hardened": not MOCK and HARDENED and not OBSERVED.foreign_tools,
+        **OBSERVED.health(),
         **({"mock_running": len(MOCK_SLEEPING)} if MOCK else {}),
     })
 

@@ -322,6 +322,12 @@ folds(Node *n)
 {
 	if(hasside(n, 1))
 		return n;
+	/*
+	 * x - x is NaN for an infinity or a NaN, and a NaN is not
+	 * equal to itself: none of these fold for a real
+	 */
+	if(n->left != nil && n->left->ty == treal)
+		return n;
 	switch(n->op){
 	case Oeq:
 	case Oleq:
@@ -353,22 +359,6 @@ folds(Node *n)
 }
 
 /*
- * the length of a string constant: s->len bytes of UTF-8, any of which
- * may be a rune of zero (utflen stops at one, so len "\u0000a" was 0)
- */
-static int
-symrunes(Sym *s)
-{
-	Rune r;
-	int i, n;
-
-	n = 0;
-	for(i = 0; i < s->len; i += chartorune(&r, s->name + i))
-		n++;
-	return n;
-}
-
-/*
  * constant folding for typechecked expressions,
  */
 Node*
@@ -381,6 +371,24 @@ fold(Node *n)
 	n = efold(n);
 	if(debug['F'])
 		print("folded %n\n", n);
+	return n;
+}
+
+/*
+ * the characters of a string constant, which may have NULs among them:
+ * utflen and utfnlen stop at the first
+ */
+static int
+symrunes(Sym *s)
+{
+	char *p, *e;
+	Rune r;
+	int n;
+
+	n = 0;
+	e = s->name + s->len;
+	for(p = s->name; p < e; p += chartorune(&r, p))
+		n++;
 	return n;
 }
 

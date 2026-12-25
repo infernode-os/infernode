@@ -591,7 +591,7 @@ def renderbatch(jobs, workdir, shard):
             for u, o in todo:
                 f.write('%s %s%s\n' % (u.split('#print')[0], o, (' -s' if (u, o) in SCRIPTED else ' -') + 'p' if u.endswith('#print') else ' -s' if (u, o) in SCRIPTED else ''))
         log = os.path.join(workdir, 'log.%d' % shard)
-        cmd = ['setsid', '-w', emu(), '-c1', '-pheap=512m', '-pmain=512m', '-pimage=512m',
+        cmd = ['setsid', '-w', emu(), '-c1', '-pheap=1024m', '-pmain=1024m', '-pimage=1024m',
                '-r' + ROOT, '/dis/tests/charonbatch.dis', str(W), str(H), '/' + os.path.relpath(lst, ROOT)]
         with open(log, 'w') as lf:
             p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)

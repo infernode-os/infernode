@@ -189,7 +189,7 @@ The
 .B -R
 and
 .B -P
-options set these limits; values below one are rejected, except that
+options set these limits; what is not a whole number, and values below one, are rejected, except that
 .B "-P 0"
 removes the per-source limit.  The
 .B -T
@@ -212,6 +212,10 @@ This can be used to change, or find out the characteristics
 of an announced port (for instance to find out
 the actual port number that has been announced).
 .PP
+A call that cannot be taken, for want of a file descriptor say, does not end
+the listener: it says so once and tries again until it can, for as long as
+its address is announced.
+.PP
 By default,
 .I listen
 backgrounds itself (after checking that the port
@@ -224,6 +228,18 @@ Each connection's
 runs in a process of its own, with or without
 .BR -A ,
 so a connection that stays open does not keep the next from being taken.
+An authenticated connection's process also takes a process group and a copy of
+the name space of its own before it becomes the caller
+.RB ( NEWPGRP
+and
+.BR FORKNS ;
+see
+.IR sys-pctl (2)):
+the caller's processes are in no process group with the listener's
+(see
+.IR prog (3)),
+and what the command binds or mounts is not seen by the listener or by
+other connections.
 .PP
 .I Listen
 currently makes available the whole of its current name space visible to the command,

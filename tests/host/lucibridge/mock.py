@@ -81,6 +81,35 @@ m.SCENARIOS.update({
                                  "args": "label=Gater tools=write brief=SCENARIO:gated_write go"})]},
         {"content": "Started Gater."},
     ],
+    # --- lucibridge_treegate_test.sh ---
+    # A child's gated call, asked about in the root's tab while the root
+    # waits for its answer.
+    "tree_ask": [
+        {"tools": [tool("agent", "new tools=write")]},
+        {"tools": [tool("agent", "ask 1 SCENARIO:gated_write go")]},
+        {"content": "Tree ask done."},
+    ],
+    # A grandchild's: the call is two trees down.
+    "tree_deep": [
+        {"tools": [tool("agent", "new tools=agent,write")]},
+        {"tools": [tool("agent", "ask 2 SCENARIO:mid_gate go")]},
+        {"content": "Tree deep done."},
+    ],
+    "mid_gate": [
+        {"tools": [tool("agent", "new tools=write")]},
+        {"tools": [tool("agent", "ask 3 SCENARIO:gated_write go")]},
+        {"content": "Mid done."},
+    ],
+    # A child's call between the root's turns: sent, then waited for.
+    "tree_send": [
+        {"tools": [tool("agent", "new tools=write")]},
+        {"tools": [tool("agent", "send 4 SCENARIO:gated_write go")]},
+        {"content": "Sent it."},
+    ],
+    "tree_wait": [
+        {"tools": [tool("agent", "wait 4")]},
+        {"content": "Waited for it."},
+    ],
     # A task whose first reply takes a while.
     "slow_text": [
         {"delay": 6, "content": "Slow reply done."},

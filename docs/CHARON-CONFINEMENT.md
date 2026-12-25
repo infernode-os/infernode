@@ -168,6 +168,16 @@ Not closed. Each is a decision, or work that is not in this change.
       pctl forkns; ndb/csfilter example.org '*.example.org'
       /lib/charon/confine wm/charon -h https://example.org/
 
+  The Veltro `launch` and `charon` tools refuse a URL whose host, as
+  written, is this machine or a private network (publicnet.m's
+  `hostblocked`, as the fetch tools); that covers what the agent
+  itself asks for and nothing a page does: a link, a redirect, a frame
+  or a script to such an address is still fetched, as is a public name
+  that resolves to one, unless the browser was started behind
+  `ndb/csfilter '*'`. Nothing starts the agent's browser so by
+  default: `launch` opens it in the presentation zone, in the user's
+  name space, where the person uses it too.
+
   webfs holding `/net` also means a webfs bug is outside the tree.
 - **The emulator's C** (class 3 above).
 - **The tree's own directories are writable**, up to the memfs's

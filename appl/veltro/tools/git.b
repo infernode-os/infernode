@@ -31,6 +31,9 @@ include "factotum.m";
 	factotum: Factotum;
 
 include "../tool.m";
+include "../toollib.m";
+	toollib: ToolLib;
+	hasprefix, readfile, stripcr: import toollib;
 
 ToolGit: module {
 	init: fn(): string;
@@ -55,6 +58,10 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
+	toollib = load ToolLib ToolLib->PATH;
+	if(toollib == nil)
+		return "cannot load ToolLib";
+	toollib->init();
 	str = load String String->PATH;
 	if(str == nil)
 		return "cannot load String";
@@ -216,7 +223,7 @@ gitworker(ready: chan of int)
 	for(;;) {
 		(cmdline, reply) := <-workcmd;
 		(cmd, rest) := splitword(cmdline);
-		rest = strip(rest);
+		rest = stripcr(rest);
 
 		r := "";
 		{
@@ -235,7 +242,7 @@ gitworker(ready: chan of int)
 				if(nerr == nil)
 					repo = nrepo;
 			"branch-create" =>
-				r = workbranchcreate(wgit, repo, gitdir, rest);
+				r = workbranchcreate(wgit, repo, rest);
 			"branch-delete" =>
 				r = workbranchdelete(wgit, gitdir, rest);
 			"checkout" =>
@@ -495,12 +502,12 @@ exec(args: string): string
 	if(!gitavail)
 		return "error: no git repository available";
 
-	args = strip(args);
+	args = stripcr(args);
 	if(args == "")
 		return "error: usage: git <subcommand> [args]";
 
 	(cmd, rest) := splitword(args);
-	rest = strip(rest);
+	rest = stripcr(rest);
 
 	# Read operations — go through git/fs.  A file that cannot be opened
 	# reads as nothing, which is also what an empty repository reads as:
@@ -569,15 +576,15 @@ workercall(cmdline: string): string
 
 gitstatus(): string
 {
-	branch := strip(readfile("/mnt/git/ctl"));
+	branch := stripcr(readfile("/mnt/git/ctl"));
 	if(branch == "")
 		branch = "(unknown)";
 
-	headhash := strip(readfile("/mnt/git/HEAD/hash"));
+	headhash := stripcr(readfile("/mnt/git/HEAD/hash"));
 	if(headhash == "")
 		return "On branch " + branch + "\n(no commits)";
 
-	headmsg := strip(readfile("/mnt/git/HEAD/msg"));
+	headmsg := stripcr(readfile("/mnt/git/HEAD/msg"));
 	(firstline, nil) := splitline(headmsg);
 
 	st := "On branch " + branch + "\n" +
@@ -593,29 +600,29 @@ gitlog(n: int): string
 {
 	result := "";
 
-	hash := strip(readfile("/mnt/git/HEAD/hash"));
+	hash := stripcr(readfile("/mnt/git/HEAD/hash"));
 	if(hash == "")
 		return "(no commits)";
 
-	author := strip(readfile("/mnt/git/HEAD/author"));
-	msg := strip(readfile("/mnt/git/HEAD/msg"));
+	author := stripcr(readfile("/mnt/git/HEAD/author"));
+	msg := stripcr(readfile("/mnt/git/HEAD/msg"));
 	(firstline, nil) := splitline(msg);
 	result = shorthash(hash) + " " + firstline + "\n";
 	result += "  Author: " + author + "\n";
 
-	parent := strip(readfile("/mnt/git/HEAD/parent"));
+	parent := stripcr(readfile("/mnt/git/HEAD/parent"));
 
 	for(i := 1; i < n && parent != "" && parent != "nil"; i++) {
 		objdir := "/mnt/git/object/" + parent;
 
-		author = strip(readfile(objdir + "/author"));
-		msg = strip(readfile(objdir + "/msg"));
+		author = stripcr(readfile(objdir + "/author"));
+		msg = stripcr(readfile(objdir + "/msg"));
 		(firstline, nil) = splitline(msg);
 
 		result += "\n" + shorthash(parent) + " " + firstline + "\n";
 		result += "  Author: " + author + "\n";
 
-		parent = strip(readfile(objdir + "/parent"));
+		parent = stripcr(readfile(objdir + "/parent"));
 	}
 
 	return result;
@@ -632,12 +639,12 @@ gitshow(gitref: string): string
 	} else {
 		if((verr := validatebranchname(gitref)) != nil)
 			return verr;
-		hash := strip(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
+		hash := stripcr(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
 		if(hash != "") {
 			objdir = "/mnt/git/object/" + hash;
 			gitref = hash;
 		} else {
-			hash = strip(readfile("/mnt/git/tag/" + gitref + "/hash"));
+			hash = stripcr(readfile("/mnt/git/tag/" + gitref + "/hash"));
 			if(hash != "") {
 				objdir = "/mnt/git/object/" + hash;
 				gitref = hash;
@@ -646,53 +653,33 @@ gitshow(gitref: string): string
 		}
 	}
 
-	otype := strip(readfile(objdir + "/type"));
-	if(otype == "")
+	# git/fs has a commit (or a tag's) as a directory of its parts, a tree
+	# as a directory of its files, and a blob as a file.  (A type file was
+	# looked for, which it has never had: no object was ever shown.)
+	(ok, d) := sys->stat(objdir);
+	if(ok < 0)
 		return "error: object not found: " + gitref;
-
-	case otype {
-	"commit" =>
-		chash := strip(readfile(objdir + "/hash"));
-		cauthor := strip(readfile(objdir + "/author"));
-		ccommitter := strip(readfile(objdir + "/committer"));
-		cmsg := strip(readfile(objdir + "/msg"));
-		cparent := strip(readfile(objdir + "/parent"));
-
-		cresult := "commit " + chash + "\n";
-		cresult += "Author: " + cauthor + "\n";
-		cresult += "Committer: " + ccommitter + "\n";
-		if(cparent != "" && cparent != "nil")
-			cresult += "Parent: " + cparent + "\n";
-		cresult += "\n" + cmsg;
-		return cresult;
-
-	"blob" =>
-		bdata := readfile(objdir + "/data");
+	if((d.mode & Sys->DMDIR) == 0) {
+		bdata := readfile(objdir);
 		if(bdata == "")
 			return "(empty blob)";
 		return bdata;
-
-	"tree" =>
-		return "tree " + gitref + "\n(use 'git cat <path>' to view files)";
-
-	"tag" =>
-		ttagger := strip(readfile(objdir + "/tagger"));
-		tmsg := strip(readfile(objdir + "/msg"));
-		tresult := "tag " + gitref + "\n";
-		if(ttagger != "")
-			tresult += "Tagger: " + ttagger + "\n";
-		if(tmsg != "")
-			tresult += "\n" + tmsg;
-		return tresult;
-
-	* =>
-		return "object " + gitref + " type=" + otype;
 	}
+	chash := stripcr(readfile(objdir + "/hash"));
+	if(!ishexhash(chash))
+		return "tree " + gitref + "\n(use 'git cat <path>' to view files)";
+	cresult := "commit " + chash + "\n";
+	cresult += "Author: " + stripcr(readfile(objdir + "/author")) + "\n";
+	cresult += "Committer: " + stripcr(readfile(objdir + "/committer")) + "\n";
+	(nil, parents) := sys->tokenize(readfile(objdir + "/parent"), "\n");
+	for(; parents != nil; parents = tl parents)
+		cresult += "Parent: " + hd parents + "\n";
+	return cresult + "\n" + stripcr(readfile(objdir + "/msg"));
 }
 
 gitbranch(): string
 {
-	current := strip(readfile("/mnt/git/ctl"));
+	current := stripcr(readfile("/mnt/git/ctl"));
 
 	entries := listdir("/mnt/git/branch/heads");
 	if(entries == nil)
@@ -737,7 +724,7 @@ gitcat(args: string): string
 		return "error: usage: git cat <path> [ref]";
 
 	(fpath, gitref) := splitword(args);
-	gitref = strip(gitref);
+	gitref = stripcr(gitref);
 	perr: string;
 	(fpath, perr) = cleanrelpath(fpath);
 	if(perr != nil)
@@ -751,7 +738,7 @@ gitcat(args: string): string
 		# walked as a branch's name first)
 		if(!ishexhash(gitref) && (verr := validatebranchname(gitref)) != nil)
 			return verr;
-		hash := strip(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
+		hash := stripcr(readfile("/mnt/git/branch/heads/" + gitref + "/hash"));
 		if(hash == "") {
 			if(ishexhash(gitref))
 				hash = gitref;
@@ -799,14 +786,18 @@ workadd(wgit: Git, gitdir, reporoot, args: string): string
 		path := startdir;
 		if(relpath != ".")
 			path += "/" + relpath;
-		(rc, dir) := sys->stat(path);
-		if(rc < 0)
-			return "error: cannot add " + relpath + ": no such file in the work tree";
-
-		if(dir.qid.qtype & Sys->QTDIR)
-			(entries, added) = adddir(wgit, gitdir, reporoot, path, entries, added);
-		else
-			(entries, added) = addfile(wgit, gitdir, reporoot, path, entries, added);
+		rel := "";
+		if(path != reporoot)
+			rel = relativepath(reporoot, path);
+		n: int;
+		(entries, n, lerr) = wgit->stage(gitdir, reporoot, rel, entries, 0);
+		if(lerr != nil) {
+			(rc, nil) := sys->stat(path);
+			if(rc < 0)
+				return "error: cannot add " + relpath + ": no such file in the work tree";
+			return "error: cannot add " + relpath + ": " + cut(lerr, reporoot + "/") + "; nothing added";
+		}
+		added += n;
 	}
 
 	# never keep an index that would be refused when it is read
@@ -819,83 +810,6 @@ workadd(wgit: Git, gitdir, reporoot, args: string): string
 	return sprint("added %d file(s)", added);
 }
 
-adddir(wgit: Git, gitdir, reporoot, dirpath: string, entries: list of IndexEntry, added: int): (list of IndexEntry, int)
-{
-	fd := sys->open(dirpath, Sys->OREAD);
-	if(fd == nil)
-		return (entries, added);
-
-	for(;;) {
-		(n, dirs) := sys->dirread(fd);
-		if(n <= 0)
-			break;
-		for(i := 0; i < n; i++) {
-			dname := dirs[i].name;
-			if(dname == ".git")
-				continue;
-			fullpath := dirpath + "/" + dname;
-			if(dirs[i].qid.qtype & Sys->QTDIR)
-				(entries, added) = adddir(wgit, gitdir, reporoot, fullpath, entries, added);
-			else
-				(entries, added) = addfile(wgit, gitdir, reporoot, fullpath, entries, added);
-		}
-	}
-	return (entries, added);
-}
-
-addfile(wgit: Git, gitdir, reporoot, filepath: string, entries: list of IndexEntry, added: int): (list of IndexEntry, int)
-{
-	fd := sys->open(filepath, Sys->OREAD);
-	if(fd == nil)
-		return (entries, added);  # skip unreadable
-	(rc, dir) := sys->fstat(fd);
-	if(rc < 0)
-		return (entries, added);
-
-	size := int dir.length;
-	data := array[size] of byte;
-	total := 0;
-	while(total < size) {
-		n := sys->read(fd, data[total:], size - total);
-		if(n <= 0)
-			break;
-		total += n;
-	}
-	data = data[:total];
-
-	(h, werr) := wgit->writelooseobj(gitdir, wgit->OBJ_BLOB, data);
-	if(werr != nil)
-		return (entries, added);  # skip on error
-
-	mode := 8r100644;
-	if(dir.mode & 8r111)
-		mode = 8r100755;
-
-	relpath := relativepath(reporoot, filepath);
-
-	e: IndexEntry;
-	e.mode = mode;
-	e.hash = h;
-	e.path = relpath;
-
-	# Replace existing or append
-	result: list of IndexEntry;
-	replaced := 0;
-	for(el := entries; el != nil; el = tl el) {
-		existing := hd el;
-		if(existing.path == relpath) {
-			result = e :: result;
-			replaced = 1;
-		} else
-			result = existing :: result;
-	}
-	if(!replaced)
-		result = e :: result;
-
-	entries = revlist(result);
-	return (entries, added + 1);
-}
-
 workcommit(wgit: Git, wdaytime: Daytime, repo: ref Repo, gitdir, msg: string): string
 {
 	if(msg == "")
@@ -906,19 +820,23 @@ workcommit(wgit: Git, wdaytime: Daytime, repo: ref Repo, gitdir, msg: string): s
 		return "error: loadindex: " + lerr;
 	if((ierr := validateindex(entries)) != nil)
 		return ierr;
-	if(entries == nil)
-		return "error: nothing to commit (use git add first)";
-
-	roothash := buildtree(wgit, gitdir, entries);
-
 	(headref, herr) := repo.head();
 	if(herr != nil)
 		return "error: HEAD: " + herr;
+	if(!wgit->validrefname(headref))
+		return "error: HEAD is not on a branch";
+	(parenthash, tree, terr) := repo.headtree();
+	if(terr != nil)
+		return "error: HEAD: " + terr;
+	(nchanged, derr) := wgit->indexdiff(repo, entries, tree);
+	if(derr != nil)
+		return "error: HEAD: " + derr;
+	if(nchanged == 0)
+		return "error: nothing to commit (use git add first)";
 
-	parenthash := wgit->nullhash();
-	(ph, prerr) := repo.readref(headref);
-	if(prerr == nil)
-		parenthash = ph;
+	(roothash, wterr) := wgit->writetree(gitdir, entries);
+	if(wterr != nil)
+		return "error: write tree: " + wterr;
 
 	identity := getidentity(wgit, gitdir);
 	now := wdaytime->now();
@@ -1002,6 +920,10 @@ workpush(wgit: Git, repo: ref Repo, gitdir, args: string): string
 
 	if(localhash.eq(oldhash))
 		return "Everything up-to-date";
+
+	# only added to: what the branch there has and this does not would be lost
+	if(!oldhash.isnil() && !(repo.hasobj(oldhash) && wgit->isancestor(repo, oldhash, localhash)))
+		return "error: " + branch + " on " + remote + " has commits this repository's does not; fetch and merge first";
 
 	# Collect remote hashes as have set
 	have: list of Hash;
@@ -1130,15 +1052,14 @@ workfetch(wgit: Git, repo: ref Repo, gitdir, args: string): string
 	}
 
 	# Build want/have lists
-	want: list of Hash;
-	for(rl := refs; rl != nil; rl = tl rl) {
-		r := hd rl;
-		if(!repo.hasobj(r.hash))
-			want = r.hash :: want;
-	}
+	want := wgit->missing(repo, refs);
 
-	if(want == nil)
+	if(want == nil) {
+		# the refs may have moved to what is here already
+		if((merr := wgit->updaterefs(gitdir, remote, refs, 0)) != nil)
+			return "error: refs were not all updated: " + merr;
 		return "Already up to date.";
+	}
 
 	# Count wants
 	nwant := 0;
@@ -1181,7 +1102,7 @@ workfetch(wgit: Git, repo: ref Repo, gitdir, args: string): string
 	return sprint("From %s\n %d new object(s) fetched", safeurl(remoteurl), nwant);
 }
 
-workbranchcreate(wgit: Git, repo: ref Repo, gitdir, bname: string): string
+workbranchcreate(wgit: Git, repo: ref Repo, bname: string): string
 {
 	if(bname == "")
 		return "error: usage: git branch-create <name>";
@@ -1203,12 +1124,12 @@ workbranchcreate(wgit: Git, repo: ref Repo, gitdir, bname: string): string
 	if(rerr != nil)
 		return "error: resolve HEAD: " + rerr;
 
-	if((werr := wgit->writeref(gitdir, "refs/heads/" + bname, h)) != nil)
+	if((werr := wgit->newref(repo, "refs/heads/" + bname, h)) != nil)
 		return "error: branch '" + bname + "' not created: " + werr;
 	return "Created branch '" + bname + "' at " + h.hex()[:7];
 }
 
-workbranchdelete(nil: Git, gitdir, bname: string): string
+workbranchdelete(wgit: Git, gitdir, bname: string): string
 {
 	if(bname == "")
 		return "error: usage: git branch-delete <name>";
@@ -1216,18 +1137,12 @@ workbranchdelete(nil: Git, gitdir, bname: string): string
 	verr := validatebranchname(bname);
 	if(verr != nil)
 		return verr;
-	head := strip(readfile(gitdir + "/HEAD"));
+	head := stripcr(readfile(gitdir + "/HEAD"));
 	if(head == "ref: refs/heads/" + bname)
 		return "error: cannot delete the current branch";
 
-	refpath := gitdir + "/refs/heads/" + bname;
-	(ok, nil) := sys->stat(refpath);
-	if(ok < 0)
-		return "error: branch '" + bname + "' not found";
-
-	rc := sys->remove(refpath);
-	if(rc < 0)
-		return "error: branch '" + bname + "' could not be deleted";
+	if((err := wgit->removeref(gitdir, "refs/heads/" + bname)) != nil)
+		return "error: branch '" + bname + "' not deleted: " + err;
 
 	return "Deleted branch '" + bname + "'";
 }
@@ -1245,50 +1160,15 @@ workcheckout(wgit: Git, repo: ref Repo, gitdir, reporoot, bname: string): string
 	if(terr != nil)
 		return "error: branch '" + bname + "' not found";
 
-	# Read target commit to get tree
-	(nil, tdata, trerr) := repo.readobj(targethash);
-	if(trerr != nil)
-		return "error: read commit: " + trerr;
-	(tcommit, tcperr) := wgit->parsecommit(tdata);
-	if(tcperr != nil)
-		return "error: parse commit: " + tcperr;
-
-	# Check for dirty working tree.  When HEAD's commit could not be
-	# resolved or read the check was passed over and the files written:
-	# now a commit that cannot be read is an error, and with no commit
-	# yet nothing in the work tree that differs is written over.
-	(headref, herr) := repo.head();
-	if(herr != nil)
-		return "error: HEAD: " + herr;
-	(currenthash, rerr) := repo.readref(headref);
-	if(rerr == nil) {
-		(nil, cdata, cerr) := repo.readobj(currenthash);
-		if(cerr != nil)
-			return "error: read current commit: " + cerr;
-		(commit, cperr) := wgit->parsecommit(cdata);
-		if(cperr != nil)
-			return "error: parse current commit: " + cperr;
-		(clean, cmsg) := wgit->isclean(repo, commit.tree, reporoot);
-		if(!clean)
-			return "error: working tree has uncommitted changes: " + cmsg;
-	} else {
-		for(tl0 := treeentries(wgit, repo, tcommit.tree, "", nil); tl0 != nil; tl0 = tl tl0) {
-			te := hd tl0;
-			(fok, fd) := sys->stat(reporoot + "/" + te.path);
-			if(fok >= 0 && (fd.length > big MAXHASH ||
-			   !filehash(wgit, reporoot + "/" + te.path).eq(te.hash)))
-				return "error: checkout would write over " + te.path + ", which is not committed";
-		}
-	}
-
-	# Populate the work tree before changing HEAD.  A malformed object or an
-	# I/O failure must not leave HEAD naming a branch whose tree was not
-	# installed.
-	coerr := repo.checkout(tcommit.tree, reporoot);
-	if(coerr != nil)
-		return "error: checkout: " + coerr;
-	if((serr := wgit->writesymref(gitdir, "HEAD", "refs/heads/" + bname)) != nil)
-		return "error: the files of '" + bname + "' were checked out but HEAD was not moved: " + serr;
+	# The files first, then HEAD.  Nothing not committed is written over,
+	# with a commit here already or none, and what was staged is of the
+	# branch left: kept, the next commit made this branch that one again.
+	if((err := wgit->switchtree(repo, targethash, reporoot, 0)) != nil)
+		return "error: checkout: " + err;
+	if((err = wgit->clearindex(gitdir)) != nil)
+		return "error: the files of '" + bname + "' were checked out but the index was not cleared: " + err;
+	if((err = wgit->writesymref(gitdir, "HEAD", "refs/heads/" + bname)) != nil)
+		return "error: the files of '" + bname + "' were checked out but HEAD was not moved: " + err;
 
 	return "Switched to branch '" + bname + "'";
 }
@@ -1333,32 +1213,13 @@ workmerge(wgit: Git, repo: ref Repo, gitdir, reporoot, target: string): string
 	if(!wgit->isancestor(repo, localhash, targethash))
 		return "error: cannot fast-forward (three-way merge not supported)";
 
-	# A fast-forward is still a checkout: do not silently overwrite local
-	# edits merely because no three-way merge is needed.
-	(nil, ldata, lerr) := repo.readobj(localhash);
-	if(lerr != nil)
-		return "error: read current commit: " + lerr;
-	(lcommit, lperr) := wgit->parsecommit(ldata);
-	if(lperr != nil)
-		return "error: parse current commit: " + lperr;
-	(clean, cmsg) := wgit->isclean(repo, lcommit.tree, reporoot);
-	if(!clean)
-		return "error: working tree has uncommitted changes: " + cmsg;
-
-	(nil, cdata, cerr) := repo.readobj(targethash);
-	if(cerr != nil)
-		return "error: read commit: " + cerr;
-	(commit, cperr) := wgit->parsecommit(cdata);
-	if(cperr != nil)
-		return "error: parse commit: " + cperr;
-
-	coerr := repo.checkout(commit.tree, reporoot);
-	if(coerr != nil)
-		return "error: checkout: " + coerr;
-
-	# Publish the new ref only after its tree has been installed.
-	if((werr := wgit->writeref(gitdir, headref, targethash)) != nil)
-		return "error: the files were updated but " + branch + " was not moved: " + werr;
+	# A fast-forward is still a checkout: the files first, then the ref.
+	if((err := wgit->switchtree(repo, targethash, reporoot, 0)) != nil)
+		return "error: merge: " + err;
+	if((err = wgit->clearindex(gitdir)) != nil)
+		return "error: the files were updated but the index was not cleared: " + err;
+	if((err = wgit->writeref(gitdir, headref, targethash)) != nil)
+		return "error: the files were updated but " + branch + " was not moved: " + err;
 
 	return sprint("Updated %s: %s..%s (fast-forward)",
 		branch, localhash.hex()[:7], targethash.hex()[:7]);
@@ -1394,9 +1255,7 @@ workrm(wgit: Git, gitdir, reporoot, args: string): string
 		for(el := entries; el != nil; el = tl el) {
 			e := hd el;
 			if(e.path == relpath || hasprefix(e.path, relpath + "/")) {
-				fpath := reporoot + "/" + e.path;
-				(fok, nil) := sys->stat(fpath);
-				if(fok >= 0 && sys->remove(fpath) < 0) {
+				if(e.mode != 8r160000 && wgit->rmfile(reporoot, e.path) != nil) {
 					kept++;
 					newentries = e :: newentries;
 				} else
@@ -1417,94 +1276,6 @@ workrm(wgit: Git, gitdir, reporoot, args: string): string
 	if(kept > 0)
 		return sprint("error: removed %d file(s); %d could not be removed and are still tracked", removed, kept);
 	return sprint("removed %d file(s)", removed);
-}
-
-# --- Tree building (for commit) ---
-
-buildtree(wgit: Git, gitdir: string, entries: list of IndexEntry): Hash
-{
-	files: list of TreeEntry;
-	subdirs: list of (string, list of IndexEntry);
-
-	for(el := entries; el != nil; el = tl el) {
-		e := hd el;
-		(first, rest) := splitpath(e.path);
-		if(rest == nil) {
-			te: TreeEntry;
-			te.mode = e.mode;
-			te.name = first;
-			te.hash = e.hash;
-			files = te :: files;
-		} else {
-			sube: IndexEntry;
-			sube.mode = e.mode;
-			sube.hash = e.hash;
-			sube.path = rest;
-			subdirs = addtogroup(first, sube, subdirs);
-		}
-	}
-
-	dirents: list of TreeEntry;
-	for(sl := subdirs; sl != nil; sl = tl sl) {
-		(dirname, subentries) := hd sl;
-		subhash := buildtree(wgit, gitdir, subentries);
-		te: TreeEntry;
-		te.mode = 8r40000;
-		te.name = dirname;
-		te.hash = subhash;
-		dirents = te :: dirents;
-	}
-
-	nfiles := 0;
-	ndirs := 0;
-	for(fl := files; fl != nil; fl = tl fl) nfiles++;
-	for(dl := dirents; dl != nil; dl = tl dl) ndirs++;
-
-	all := array[nfiles + ndirs] of TreeEntry;
-	i := 0;
-	for(fl = files; fl != nil; fl = tl fl)
-		all[i++] = hd fl;
-	for(dl = dirents; dl != nil; dl = tl dl)
-		all[i++] = hd dl;
-
-	wgit->sorttreeentries(all);
-
-	treedata := wgit->encodetree(all);
-	(h, werr) := wgit->writelooseobj(gitdir, wgit->OBJ_TREE, treedata);
-	if(werr != nil)
-		raise "fail:write tree: " + werr;
-
-	return h;
-}
-
-splitpath(path: string): (string, string)
-{
-	for(i := 0; i < len path; i++)
-		if(path[i] == '/')
-			return (path[:i], path[i+1:]);
-	return (path, nil);
-}
-
-addtogroup(gname: string, e: IndexEntry, groups: list of (string, list of IndexEntry)): list of (string, list of IndexEntry)
-{
-	result: list of (string, list of IndexEntry);
-	found := 0;
-	for(gl := groups; gl != nil; gl = tl gl) {
-		(n, ents) := hd gl;
-		if(n == gname) {
-			result = (n, e :: ents) :: result;
-			found = 1;
-		} else
-			result = (n, ents) :: result;
-	}
-	if(!found)
-		result = (gname, e :: nil) :: result;
-
-	# Reverse
-	groups = nil;
-	for(; result != nil; result = tl result)
-		groups = (hd result) :: groups;
-	return groups;
 }
 
 getidentity(wgit: Git, gitdir: string): string
@@ -1569,22 +1340,6 @@ readcfg(wgit: Git, gitdir, section, key: string): string
 }
 
 # --- Helpers ---
-
-readfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return "";
-	result := "";
-	buf := array[8192] of byte;
-	for(;;) {
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0)
-			break;
-		result += string buf[0:n];
-	}
-	return result;
-}
 
 listdir(path: string): list of string
 {
@@ -1673,7 +1428,7 @@ splitargs(s: string): list of string
 {
 	result: list of string;
 	for(;;) {
-		s = strip(s);
+		s = stripcr(s);
 		if(len s == 0)
 			break;
 		(word, rest) := splitword(s);
@@ -1681,11 +1436,6 @@ splitargs(s: string): list of string
 		s = rest;
 	}
 	return revstrlist(result);
-}
-
-hasprefix(s, prefix: string): int
-{
-	return len s >= len prefix && s[:len prefix] == prefix;
 }
 
 revlist(l: list of IndexEntry): list of IndexEntry
@@ -1702,21 +1452,6 @@ revstrlist(l: list of string): list of string
 	for(; l != nil; l = tl l)
 		r = (hd l) :: r;
 	return r;
-}
-
-strip(s: string): string
-{
-	if(len s == 0)
-		return "";
-	i := 0;
-	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
-		i++;
-	j := len s;
-	while(j > i && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || s[j-1] == '\r'))
-		j--;
-	if(i >= j)
-		return "";
-	return s[i:j];
 }
 
 splitword(s: string): (string, string)

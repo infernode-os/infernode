@@ -75,7 +75,7 @@ the job it does, see [PIECES.md](PIECES.md).
 | `cmd \| cmp - f` | `cmp <{cmd} f` | |
 | `cksum f`, `sum f` | `sum f` | Its own CRC; needs a file argument, reads no standard input |
 | `md5sum f`, `sha1sum f` | same | A tab between digest and name; from standard input the digest alone; no `-c` |
-| `sha256sum` | none | |
+| `sha256sum f`, `sha384sum f` | `sha1sum -2 256 f`, `sha1sum -2 384 f` | As in Plan 9; 224 and 512 too |
 | `od -c`, `hexdump -C`, `xxd` | `xd -c f`; `xd f` | Plain `xd` prints 4-byte big-endian hex words |
 | `strings -n 4 f` | `strings f` | No options; six characters at least; each string after its offset |
 | `dd if=a of=b bs=1k count=2` | `dd -if a -of b -bs 1k -count 2` | `if=a` is a shell syntax error, and quoted it is `bad arg` |
@@ -105,7 +105,6 @@ the job it does, see [PIECES.md](PIECES.md).
 | `sed 's/\(a*\)b/\1/'` | `sed 's/(a*)b/\1/'` | |
 | `sed 's/x*/[&]/'` | `sed 's/x*/[\0]/'` | `&` is an ordinary character |
 | `s/(a*)(.*)/` taking all the `a`s | make a group unable to match what follows it | A group takes the least when the next can take the rest: `(a*)(.*)` on `aaa bbb` gives `\1` empty; `([a-z]+) *(.*)` on `foo  bar` gives `f` |
-| `s/(x)?y/\1/` | avoid | A group that matched nothing, used in the replacement, ends `sed` (`array bounds error`) |
 | `s/x/y/2`, `s/x/y/I` | none | `leftover junk` |
 | `sed '2,+3d'`, `'0~2d'`, `'1a text'` | line numbers, `$`, `/re/`; `a\` and the text on the next line | |
 | `\t`, `\s` in a `sed` script | type the tab; `[ 	]` | `\n` in a replacement is a newline |

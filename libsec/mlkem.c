@@ -464,7 +464,7 @@ dkcheck(const uchar *sk, int pklen, int sklen_inner)
  * where z is a random value for implicit rejection.
  */
 static int
-mlkem_keygen_internal(uchar *pk, uchar *sk, int k, int eta1,
+keygen_work(uchar *pk, uchar *sk, int k, int eta1,
 	int pklen, int sklen_inner)
 {
 	uchar seed[64];
@@ -507,7 +507,7 @@ mlkem_keygen_internal(uchar *pk, uchar *sk, int k, int eta1,
  * pk: public key
  */
 static int
-mlkem_encaps_internal(uchar *ct, uchar *ss, const uchar *pk,
+encaps_work(uchar *ct, uchar *ss, const uchar *pk,
 	int k, int eta1, int eta2, int du, int dv, int pklen, int ctlen)
 {
 	uchar m[32], h[32];
@@ -556,7 +556,7 @@ mlkem_encaps_internal(uchar *ct, uchar *ss, const uchar *pk,
  * rather than failing. This prevents chosen-ciphertext attacks.
  */
 static int
-mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
+decaps_work(uchar *ss, const uchar *ct, const uchar *sk,
 	int k, int eta1, int eta2, int du, int dv,
 	int pklen, int ctlen, int sklen_inner)
 {
@@ -621,6 +621,53 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 	 */
 	secureZero(&js, sizeof(js));
 	return 0;
+}
+
+/*
+ * Each operation runs in a frame of its own (the call through a volatile
+ * pointer keeps a compiler from merging it with this one) and the stack
+ * it used is cleared after it: Keccak's permutation leaves its round
+ * temporaries, and the encoders their words, in frames the functions
+ * above cannot reach (see secureStackClear).  Kemstack is more than the
+ * deepest goes (ML-KEM-1024's decapsulation, 4.2K on x86-64).
+ */
+enum { Kemstack = 5632 };
+
+static int
+mlkem_keygen_internal(uchar *pk, uchar *sk, int k, int eta1,
+	int pklen, int sklen_inner)
+{
+	int (*volatile f)(uchar*, uchar*, int, int, int, int) = keygen_work;
+	int rv;
+
+	rv = f(pk, sk, k, eta1, pklen, sklen_inner);
+	secureStackClear(Kemstack);
+	return rv;
+}
+
+static int
+mlkem_encaps_internal(uchar *ct, uchar *ss, const uchar *pk,
+	int k, int eta1, int eta2, int du, int dv, int pklen, int ctlen)
+{
+	int (*volatile f)(uchar*, uchar*, const uchar*, int, int, int, int, int, int, int) = encaps_work;
+	int rv;
+
+	rv = f(ct, ss, pk, k, eta1, eta2, du, dv, pklen, ctlen);
+	secureStackClear(Kemstack);
+	return rv;
+}
+
+static int
+mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
+	int k, int eta1, int eta2, int du, int dv,
+	int pklen, int ctlen, int sklen_inner)
+{
+	int (*volatile f)(uchar*, const uchar*, const uchar*, int, int, int, int, int, int, int, int) = decaps_work;
+	int rv;
+
+	rv = f(ss, ct, sk, k, eta1, eta2, du, dv, pklen, ctlen, sklen_inner);
+	secureStackClear(Kemstack);
+	return rv;
 }
 
 /*

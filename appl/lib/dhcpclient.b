@@ -1422,16 +1422,6 @@ readfile(f: string): string
 	return s;
 }
 
-without(s: string, sub: string): string
-{
-	if(sub == nil || len sub > len s)
-		return s;
-	for(i := 0; i + len sub <= len s; i++)
-		if(s[i:i+len sub] == sub)
-			return s[0:i] + s[i+len sub:];
-	return s;
-}
-
 # --- the lease -----------------------------------------------------
 
 register(s: ref Session)

@@ -13,6 +13,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 enum {
 	MLDSA_N = 256,
@@ -992,6 +993,7 @@ verify(int set, const uchar *sig, const uchar *msg, ulong msglen,
 int
 mldsa_keygen_internal(int set, uchar *pk, uchar *sk, const uchar xi[32])
 {
+	DITON;
 	return keygen_set(set, pk, sk, xi);
 }
 
@@ -999,6 +1001,7 @@ int
 mldsa_sign_internal(int set, uchar *sig, const uchar *mp, ulong mplen,
 	const uchar *mu, const uchar rnd[32], const uchar *sk)
 {
+	DITON;
 	return sign_set(set, sig, nil, 0, mp, mplen, mu, rnd, sk);
 }
 
@@ -1016,12 +1019,14 @@ mldsa_verify_internal(int set, const uchar *sig, const uchar *mp, ulong mplen,
 int
 mldsa65_keygen(uchar *pk, uchar *sk)
 {
+	DITON;
 	return keygen(65, pk, sk);
 }
 
 int
 mldsa65_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk)
 {
+	DITON;
 	return sign(65, sig, msg, msglen, nil, 0, sk);
 }
 
@@ -1029,6 +1034,7 @@ int
 mldsa65_sign_ctx(uchar *sig, const uchar *msg, ulong msglen,
 	const uchar *ctx, int ctxlen, const uchar *sk)
 {
+	DITON;
 	return sign(65, sig, msg, msglen, ctx, ctxlen, sk);
 }
 
@@ -1052,12 +1058,14 @@ mldsa65_verify_ctx(const uchar *sig, const uchar *msg, ulong msglen,
 int
 mldsa87_keygen(uchar *pk, uchar *sk)
 {
+	DITON;
 	return keygen(87, pk, sk);
 }
 
 int
 mldsa87_sign(uchar *sig, const uchar *msg, ulong msglen, const uchar *sk)
 {
+	DITON;
 	return sign(87, sig, msg, msglen, nil, 0, sk);
 }
 
@@ -1065,6 +1073,7 @@ int
 mldsa87_sign_ctx(uchar *sig, const uchar *msg, ulong msglen,
 	const uchar *ctx, int ctxlen, const uchar *sk)
 {
+	DITON;
 	return sign(87, sig, msg, msglen, ctx, ctxlen, sk);
 }
 

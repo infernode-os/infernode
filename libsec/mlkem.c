@@ -12,6 +12,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 enum {
 	MLKEM_N = 256,
@@ -677,6 +678,7 @@ mlkem_decaps_internal(uchar *ss, const uchar *ct, const uchar *sk,
 int
 mlkem768_keygen(uchar pk[MLKEM768_PKLEN], uchar sk[MLKEM768_SKLEN])
 {
+	DITON;
 	return mlkem_keygen_internal(pk, sk, MLKEM768_K, MLKEM768_ETA1,
 		MLKEM768_PKLEN, MLKEM768_K * 384);
 }
@@ -684,6 +686,7 @@ mlkem768_keygen(uchar pk[MLKEM768_PKLEN], uchar sk[MLKEM768_SKLEN])
 int
 mlkem768_encaps(uchar ct[MLKEM768_CTLEN], uchar ss[32], const uchar pk[MLKEM768_PKLEN])
 {
+	DITON;
 	return mlkem_encaps_internal(ct, ss, pk, MLKEM768_K,
 		MLKEM768_ETA1, MLKEM768_ETA2,
 		MLKEM768_DU, MLKEM768_DV,
@@ -693,6 +696,7 @@ mlkem768_encaps(uchar ct[MLKEM768_CTLEN], uchar ss[32], const uchar pk[MLKEM768_
 int
 mlkem768_decaps(uchar ss[32], const uchar ct[MLKEM768_CTLEN], const uchar sk[MLKEM768_SKLEN])
 {
+	DITON;
 	return mlkem_decaps_internal(ss, ct, sk, MLKEM768_K,
 		MLKEM768_ETA1, MLKEM768_ETA2,
 		MLKEM768_DU, MLKEM768_DV,
@@ -707,6 +711,7 @@ mlkem768_decaps(uchar ss[32], const uchar ct[MLKEM768_CTLEN], const uchar sk[MLK
 int
 mlkem1024_keygen(uchar pk[MLKEM1024_PKLEN], uchar sk[MLKEM1024_SKLEN])
 {
+	DITON;
 	return mlkem_keygen_internal(pk, sk, MLKEM1024_K, MLKEM1024_ETA1,
 		MLKEM1024_PKLEN, MLKEM1024_K * 384);
 }
@@ -714,6 +719,7 @@ mlkem1024_keygen(uchar pk[MLKEM1024_PKLEN], uchar sk[MLKEM1024_SKLEN])
 int
 mlkem1024_encaps(uchar ct[MLKEM1024_CTLEN], uchar ss[32], const uchar pk[MLKEM1024_PKLEN])
 {
+	DITON;
 	return mlkem_encaps_internal(ct, ss, pk, MLKEM1024_K,
 		MLKEM1024_ETA1, MLKEM1024_ETA2,
 		MLKEM1024_DU, MLKEM1024_DV,
@@ -723,6 +729,7 @@ mlkem1024_encaps(uchar ct[MLKEM1024_CTLEN], uchar ss[32], const uchar pk[MLKEM10
 int
 mlkem1024_decaps(uchar ss[32], const uchar ct[MLKEM1024_CTLEN], const uchar sk[MLKEM1024_SKLEN])
 {
+	DITON;
 	return mlkem_decaps_internal(ss, ct, sk, MLKEM1024_K,
 		MLKEM1024_ETA1, MLKEM1024_ETA2,
 		MLKEM1024_DU, MLKEM1024_DV,
@@ -745,6 +752,7 @@ mlkem768_checkek(const uchar pk[MLKEM768_PKLEN])
 int
 mlkem768_checkdk(const uchar sk[MLKEM768_SKLEN])
 {
+	DITON;
 	return dkcheck(sk, MLKEM768_PKLEN, MLKEM768_K * 384);
 }
 
@@ -757,5 +765,6 @@ mlkem1024_checkek(const uchar pk[MLKEM1024_PKLEN])
 int
 mlkem1024_checkdk(const uchar sk[MLKEM1024_SKLEN])
 {
+	DITON;
 	return dkcheck(sk, MLKEM1024_PKLEN, MLKEM1024_K * 384);
 }

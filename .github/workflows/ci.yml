@@ -997,7 +997,7 @@ jobs:
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
-              ecc_test secp256k1_test rwlock_test tls_matrix_test
+              ecc_test secp256k1_test dit_test rwlock_test tls_matrix_test
               tls_clientauth_test ssl_killedcall_test vid9p_hangup_test
               charon_netfile_test fetch_tools_test msg_email_bind_test editor_deputy_test
               matrix_compose_test llmsrv_ctl_test llmctl9p_test veltrosrv_gate_test veltro_kill_test
@@ -2356,6 +2356,12 @@ jobs:
         # cf. CVE-2026-22705). Whether a compiler emits one is per
         # architecture, hence on every runner. Host C, no emulator.
         ROOT=. bash tests/host/mldsa_decompose_test.sh
+
+    - name: Run data-independent timing test (PSTATE.DIT)
+      if: matrix.arch == 'arm64'
+      run: |
+        # Apple's cores have the bit; the Linux runners' may not
+        ROOT=. bash tests/host/dit_test.sh
 
     - name: Run AES, AES-GCM and SHA-256 test (ARMv8 and C)
       run: |

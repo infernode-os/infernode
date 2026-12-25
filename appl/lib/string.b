@@ -237,7 +237,8 @@ toint(s: string, base: int): (int, string)
 
 digit(c: int, base: int): int
 {
-	if ('0' <= c && c <= '0' + base - 1)
+	# not past 9: in base 16 the : of "1:2" was a digit, ten
+	if ('0' <= c && c <= '9' && c < '0' + base)
 		return c-'0';
 	else if ('a' <= c && c < 'a' + base - 10)
 		return (c - 'a' + 10);
@@ -323,7 +324,7 @@ toreal(s: string, base: int): (real, string)
 		}
 		if(i < len s && s[i] >= '0' && s[i] <= '9'){	# exponents are always decimal
 			for(; i < len s && (d = digit(s[i], 10)) >= 0; i++)
-				exp = exp*base + d;
+				exp = exp*10 + d;
 		}else
 			i = start;
 	}

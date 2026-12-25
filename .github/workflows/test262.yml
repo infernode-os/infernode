@@ -1,0 +1,79 @@
+name: test262
+
+# Charon's JavaScript engine against test262, the language's own test
+# suite, at the commit tools/ref/test262-commit pins: every test, run by
+# tests/js/t262.b through tools/ref/test262.py, whose gate fails the job
+# if a test fails that is not in tools/ref/baseline/test262-fails.txt.gz.
+# A change that makes more pass moves the baseline (test262.py gate
+# --update) in the same commit.
+
+on:
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'appl/lib/js/**'
+      - 'module/js*.m'
+      - 'lib/js/intl.js'
+      - 'libinterp/**'
+      - 'limbo/**'
+      - 'tests/js/t262.b'
+      - 'tools/ref/test262*'
+      - 'tools/ref/baseline/test262*'
+      - '.github/workflows/test262.yml'
+  push:
+    branches: [ master ]
+    paths:
+      - 'appl/lib/js/**'
+      - 'module/js*.m'
+      - 'tools/ref/test262*'
+  schedule:
+    - cron: '47 4 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test262:
+    name: test262 (Charon's engine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ROOT: ${{ github.workspace }}
+      SDL_VIDEODRIVER: dummy
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install build dependencies
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential
+
+    - name: Build the emulator and the runtime tree
+      id: build
+      run: |
+        ./build-linux-amd64.sh headless
+        export PATH="$ROOT/Linux/amd64/bin:$PATH"
+        ./tools/verify-dis-build.sh
+
+    - name: Fetch test262 at the pinned commit
+      # into the tree, where the emulator reads it
+      run: sh tools/ref/test262-fetch.sh tmp/test262
+
+    - name: Run
+      run: python3 tools/ref/test262.py run tmp/test262
+
+    - name: Hold the line
+      run: python3 tools/ref/test262.py gate tmp/test262-out
+
+    - name: Keep the failures
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: test262-failures
+        path: tmp/test262-out
+        if-no-files-found: ignore

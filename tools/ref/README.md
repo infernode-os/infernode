@@ -61,6 +61,31 @@ renders one test and its reference: test | reference | differences.
 `wptserve.py wptroot` serves the tree as wptrun does (XHTML as XHTML,
 `?pipe=status(N)`), for looking at tests by hand.
 
+**Asked by script: WPT's testharness.js tests.** The same directories
+hold 15,000 pages whose script asks the browser (`getComputedStyle`, an
+element's box, the DOM) and checks the answer. `wptjs.py` loads each in a
+browser session with testharness.js unchanged; `testharnessreport.js`,
+the file WPT leaves for a browser's maker, posts its results.
+
+```sh
+tools/ref/wptjs.py -j 4 tmp/wptsrc $(grep -v '^#' tools/ref/wpt-suites)
+tools/ref/wptjsgate.py --flaky tools/ref/baseline/wptjs-flaky.txt \
+	tools/ref/baseline/wptjs tmp/wptjs/results.txt
+tests/charon/grind/jsgaps.py            # beside Chrome's and Edge's
+```
+
+`results.txt` has a line for each subtest, `messages.txt` what each
+failure said. The gate is the reftests', by subtest. Not run, and
+counted in `summary.txt`: pages that need https, a worker's own page,
+and a person's hand.
+
+**The language: test262.** `test262-fetch.sh tmp/test262` checks out the
+commit `test262-commit` pins; `test262.py run tmp/test262` runs it on
+Charon's engine (`tests/js/t262.b`, which says what is skipped) and
+`test262.py gate tmp/test262-out` fails if a test fails that is not in
+`baseline/test262-fails.txt.gz`, or fewer were run
+(`.github/workflows/test262.yml`).
+
 **Real sites, no network: the corpus.** `corpus.py` holds Charon to
 real sites that need no site to answer: documentation and project sites
 published as files (`corpus/sources`: Python's docs, Rust's book and

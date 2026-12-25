@@ -351,6 +351,37 @@ class PyGet(dict):
         return dict.__contains__(self, bytes_(k))
 
 
+# wptserve's stash, where a handler leaves a value for a later request: by
+# a path (the request's own if none is given) and a UUID, taken once
+class PyStash:
+    kept, lock = {}, threading.RLock()
+
+    def __init__(self, path):
+        self.path = path
+
+    def key(self, k, path):
+        k = k.decode('iso-8859-1') if isinstance(k, bytes) else str(k)
+        return path or self.path, str(uuid.UUID(k))
+
+    def put(self, key, value, path=None):
+        if value is None:
+            raise ValueError('SharedStash value may not be set to None')
+        k = self.key(key, path)
+        with self.lock:
+            if k in self.kept:
+                raise ValueError('Tried to overwrite existing shared stash value')
+            self.kept[k] = value
+
+    def take(self, key, path=None):
+        with self.lock:
+            return self.kept.pop(self.key(key, path), None)
+
+
+class PyServer:
+    def __init__(self, path):
+        self.stash = PyStash(path)
+
+
 class PyRequest:
     def __init__(self, h, body):
         path, _, query = h.path.partition('?')
@@ -365,7 +396,7 @@ class PyRequest:
         self.url_parts = urllib.parse.urlsplit(self.url)
         self.POST = PyGet()
         self.cookies = {}
-        self.server = None
+        self.server = PyServer(path)
 
 
 class PyWriter:

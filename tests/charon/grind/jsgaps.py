@@ -8,17 +8,18 @@
 # does not (counted by page: wpt.fyi gives each page's numbers, not the
 # names).  -t: a line for each page with such a gap, the largest first.
 # Chromium is the better of the runs browsers.py fetched into tmp/grind.
-import collections, gzip, json, os, sys, urllib.parse
+import collections, glob, gzip, json, os, sys, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 G = os.path.join(ROOT, 'tmp', 'grind')
 a = sys.argv[1:]
 pages = '-t' in a
 a = [x for x in a if x != '-t']
-path = a[0] if a else os.path.join(ROOT, 'tools/ref/baseline/wptjs-results.txt.gz')
+path = a[0] if a else os.path.join(ROOT, 'tools/ref/baseline/wptjs')
 runs = [json.load(open(r['file'])) for r in json.load(open(os.path.join(G, 'runs.json')))]
 ours = {}	# page: [passed, subtests, harness]
-for l in (gzip.open if path.endswith('.gz') else open)(path, 'rt'):
+for l in (l for p in (sorted(glob.glob(path + '/*.gz')) if os.path.isdir(path) else [path])
+          for l in (gzip.open if p.endswith('.gz') else open)(p, 'rt', encoding='utf-8', newline='\n')):
     st, _, rest = l.rstrip('\n').partition(' ')
     if st == 'H':
         h, _, t = rest.partition(' ')

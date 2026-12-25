@@ -604,13 +604,25 @@ not its body, and the function is parsed and compiled when first
 called.  Every name it mentions that is bound outside is taken as
 captured.
 
-### Conformance (test262, 2026-10-11)
+### Conformance (test262, 2026-12-25)
 
-- Parsing (`test/language`, `test/annexB/language`): all tests pass.
-- Running `test/language`: 98.3% (18652 of 18968; the early-error tests
-  are counted by the parser's run), the same with every function
-  compiled lazily (`-L 0`).
-- Running `test/built-ins`: 99.1% (17625 of 17791).
+`tools/ref/test262.py` runs test262 at the commit
+`tools/ref/test262-commit` pins, and CI holds it to
+`tools/ref/baseline/test262-fails.txt.gz`
+(`.github/workflows/test262.yml`).
+
+| tests | passed | failed | skipped |
+|---|---|---|---|
+| parse `language` | 23461 | 2 | 524 |
+| parse `annexB` | 1074 | 0 | 0 |
+| run `language` | 18818 (98.6%) | 262 | 4907 |
+| run `built-ins` | 17816 (99.4%) | 117 | 6075 |
+| run `annexB` | 893 (84.3%) | 167 | 14 |
+| run `staging` | 1309 (89.5%) | 153 | 25 |
+| run `intl402` | 589 (45.9%) | 695 | 2152 |
+
+- The early-error tests are counted by the parser's run.  With every
+  function compiled lazily (`-L 0`) the results are the same.
 - `t262 -g 16` runs them with a collection every sixteen allocations,
   which is how the collector's missing roots were found.
 

@@ -84,6 +84,8 @@ class Handler(wptrun.Quiet):
         path = self.path.split('?')[0]
         if path == '/resources/testharnessreport.js':
             return self.reply(open(os.path.join(HERE, 'testharnessreport.js'), 'rb').read(), 'text/javascript')
+        if path == '/resources/WebIDLParser.js':	# (wptserve's alias)
+            self.path = '/resources/webidl2/lib/webidl2.js'
         if re.search(r'\.(any|window)\.html$', path) and not os.path.exists(self.translate_path(path)) and \
                 os.path.exists(self.translate_path(path[:-5] + '.js')):
             return self.reply(wrapper(self.directory, urllib.parse.unquote(path)).encode('utf-8'), 'text/html;charset=utf-8')
@@ -104,7 +106,9 @@ def findtests(root, paths, left):
     """[(path with query, long)] of the tests under paths; left counts what is not run"""
     tests = []
     for p in paths:
-        p = os.path.join(root, p.split('?')[0])
+        p = os.path.join(root, urllib.parse.unquote(p.split('?')[0]))
+        if re.search(r'\.(any|window)\.html$', p) and not os.path.exists(p):	# (as results.txt names it)
+            p = p[:-5] + '.js'
         files = [p] if os.path.isfile(p) else sorted(
             os.path.join(d, f) for d, _, fs in os.walk(p) for f in fs)
         for f in files:
@@ -147,7 +151,7 @@ def runbatch(jobs, port, out, shard):
         lst, log = os.path.join(out, 'list.%d' % shard), os.path.join(out, 'log.%d' % shard)
         with open(lst, 'w') as f:
             for i, (t, long) in enumerate(todo):
-                f.write('http://127.0.0.1:%d/%s %d -%d\n' % (port, t, i, 65 if long else 15))
+                f.write('http://127.0.0.1:%d/%s %d -%d\n' % (port, t, i, 90 if long else 30))
         cmd = ['setsid', '-w', wptrun.emu(), '-c1', '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT,
                '/dis/tests/charonbatch.dis', '-j', str(wptrun.W), str(wptrun.H), '/' + os.path.relpath(lst, ROOT)]
         with open(log, 'w') as lf:
@@ -160,7 +164,7 @@ def runbatch(jobs, port, out, shard):
                 break
             if len(got) != seen:
                 seen, last = len(got), time.time()
-            elif time.time() - last > (100 if seen < len(todo) and todo[seen][1] else 50):
+            elif time.time() - last > (140 if seen < len(todo) and todo[seen][1] else 80):
                 p.kill()
                 subprocess.run(['pkill', '-9', '-g', str(p.pid)], capture_output=True)
                 p.wait()
@@ -184,8 +188,11 @@ def runbatch(jobs, port, out, shard):
 
 
 def clean(s):
-    """a subtest's name on one line"""
-    return (s or '').encode('utf-8', 'backslashreplace').decode('utf-8').replace('\\', '\\\\').replace(
+    """a subtest's name on one line, WPT's own ports in it for this run's"""
+    s = s or ''
+    for port, wpts in zip(wptrun.PORTS, ('8000', '8001')):
+        s = s.replace(':%d' % port, ':' + wpts)
+    return s.encode('utf-8', 'backslashreplace').decode('utf-8').replace('\\', '\\\\').replace(
         '\n', '\\n').replace('\r', '\\r').replace('\t', '\\t').replace('\0', '\\0')
 
 
@@ -205,7 +212,10 @@ def main():
     left = collections.Counter()
     tests = findtests(root, a.paths, left)
     port = wptrun.serve(root)
-    bad, queue, lock, done, t0 = {}, [tests[i:i+40] for i in range(0, len(tests), 40)], threading.Lock(), [0], time.time()
+    # (every n-th to a batch: a directory whose pages all wait out their
+    # time is spread over the emulators, not left to one at the end)
+    n = (len(tests) + 39) // 40
+    bad, queue, lock, done, t0 = {}, [tests[i::n] for i in range(n)], threading.Lock(), [0], time.time()
 
     def work(shard):
         while True:

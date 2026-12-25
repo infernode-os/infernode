@@ -32,16 +32,16 @@ def emu():
 
 
 def pieces(d, most=600):
-    """d as directories of no more than most tests each (or the least there are), and files"""
+    """d as directories of no more than most tests each, and files in lots of 200"""
     n = sum(f.endswith('.js') for _, _, fs in os.walk(d) for f in fs)
     if n == 0:
         return []
     ents = sorted(os.listdir(d))
     subs = [os.path.join(d, e) for e in ents if os.path.isdir(os.path.join(d, e))]
-    if n <= most or not subs:
+    files = [os.path.join(d, e) for e in ents if e.endswith('.js') and '_FIXTURE' not in e]
+    if n <= most and len(files) <= 200:
         return [(n, [d])]
     out = []
-    files = [os.path.join(d, e) for e in ents if e.endswith('.js') and '_FIXTURE' not in e]
     for i in range(0, len(files), 200):
         out.append((len(files[i:i+200]), files[i:i+200]))
     for s in subs:
@@ -63,19 +63,23 @@ def run(a):
         for mode in ['run'] + (['parse'] if top.split('/')[0] in ('language', 'annexB') else []):
             # (parsing is quick: larger pieces)
             for n, ps in pieces(os.path.join(t, 'test', top), 600 if mode == 'run' else 4000):
-                jobs.append((n * (1 if mode == 'run' else 0.1), mode, top, ps))
+                # property-escapes' tests go through all of Unicode, a second or more each
+                w = 0.1 if mode != 'run' else 20 if '/property-escapes/' in ps[0] else 1
+                jobs.append((n * w, mode, top, ps))
     jobs.sort(key=lambda j: -j[0])
     lock, tot, fails, broke = threading.Lock(), collections.defaultdict(lambda: [0, 0, 0]), [], []
     t0, left = time.time(), [len(jobs)]
 
-    def once(mode, top, ps, tag):
+    def once(mode, top, ps, tag, *flags):
         ff = os.path.join(out, 'f.' + tag)
+        lf = os.path.join(out, 'l.' + tag)
+        open(lf, 'w').writelines(inemu(x) + '\n' for x in ps)
         cmd = [emu(), '-c1', '-pheap=1024m', '-pmain=512m', '-r' + ROOT, '/dis/tests/js/t262.dis', '-f', inemu(ff)]
         if mode == 'run':
             cmd.append('-r')
         if top.startswith('intl402'):
             cmd.append('-I')	# with a page's Intl
-        p = subprocess.Popen(cmd + [inemu(x) for x in ps], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        p = subprocess.Popen(cmd + list(flags) + ['@' + inemu(lf)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, errors='replace', start_new_session=True)
         timer = threading.Timer(900, p.kill)
         timer.start()
@@ -118,6 +122,33 @@ def run(a):
                 if left[0] % 25 == 0:
                     print(' %d pieces left, %ds' % (left[0], time.time() - t0), flush=True)
     ths = [threading.Thread(target=work, args=(i,)) for i in range(a.j)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+
+    # a test that ran out of time, again with six times as long: what it
+    # does, not how busy the machine was
+    late = [l for l in fails if l.endswith('timed out')]
+
+    def again(k):
+        while True:
+            with lock:
+                if not late:
+                    return
+                l = late.pop(0)
+            mode, _, t1 = l.partition('\t')[0].partition(' ')
+            top = t1.split('/')[1]
+            m, got, _ = once(mode, top, [os.path.join(t, t1)], '%d' % k, '-t', '60000')
+            if m:
+                with lock:
+                    fails.remove(l)
+                    fails.extend(got)
+                    # (it is one test, counted as failed)
+                    key = next(x for x in tot if x.split()[0] == mode and (t1[5:] + '/').startswith(x.split()[1] + '/'))
+                    tot[key][0] += m[0]
+                    tot[key][1] += m[1] - 1
+    ths = [threading.Thread(target=again, args=(i,)) for i in range(a.j)]
     for th in ths:
         th.start()
     for th in ths:

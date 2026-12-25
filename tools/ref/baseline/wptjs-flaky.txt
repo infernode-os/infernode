@@ -1,0 +1,13 @@
+# Pages whose subtests are not held (wptjsgate.py --flaky): two or three
+# full runs of one build, 2026-12-25, gave different answers here and the
+# same everywhere else.  A page is added only when it is shown to, with
+# what in it depends on when things happen.
+# a frame's picture measured before or after it has come
+html/rendering/replaced-elements/svg-embedded-sizing/svg-in-iframe-auto.html
+html/rendering/replaced-elements/svg-embedded-sizing/svg-in-iframe-percentage.html
+# a style sheet or image that comes late, raced against a frame or a load
+html/dom/render-blocking/element-render-blocking-form-stack-removal.html?misnested
+html/dom/render-blocking/element-render-blocking-form-stack-removal.html?nested
+html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_crossorigin.sub.html
+# many images decoded in turn, as many as there is time for
+html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html

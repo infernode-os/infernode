@@ -4,7 +4,10 @@
     The emulator's own speech engine (#W, speech(3)) on Windows.
 
 .DESCRIPTION
-    tests\host\nt_speech_test.ps1 [-Emu PATH] [-Fetch]
+    tests\host\nt_speech_test.ps1 [-Emu PATH] [-Root DIR] [-Fetch]
+
+    -Root another tree than this one, as an unpacked package is, with the
+    voice add-on (tools\package-voice-windows.ps1) unpacked over it.
 
     The engine every platform has (emu/port/devspeech.c, whisper.cpp and
     flite), built by build-speech-windows.ps1:
@@ -24,10 +27,11 @@
     Exit 0 on success, 1 on a failure, 77 with no emulator, or one built
     without the engine.
 #>
-param([string]$Emu = "", [switch]$Fetch)
+param([string]$Emu = "", [string]$Root = "", [switch]$Fetch)
 
 $ErrorActionPreference = "Stop"
-$Root = (Resolve-Path "$PSScriptRoot\..\..").Path
+if ($Root -eq "") { $Root = "$PSScriptRoot\..\.." }
+$Root = (Resolve-Path $Root).Path
 if ($Emu -eq "") { $Emu = "$Root\emu\Nt\o.emu.exe" }
 if (-not (Test-Path $Emu)) { Write-Host "nt_speech_test: SKIP (no $Emu)"; exit 77 }
 if (-not (Test-Path "$Root\dis\sh.dis")) { Write-Host "nt_speech_test: SKIP (no dis\sh.dis)"; exit 77 }

@@ -105,6 +105,13 @@ No model is shipped: fetch one in Settings, Speech, or with
 `speechmodel ggml-base.en.bin`. `tests\host\nt_speech_test.ps1` checks the
 result.
 
+The release packages are built without the engine. It is a download of its
+own, `infernode-<version>-windows-amd64-voice.zip`, unpacked over the GUI
+package of the same version: `o.emu.exe` built with the engine,
+`infernode-whisper.dll` and their licences. `tools\package-voice-windows.ps1
+-Version V` makes it from an SDL3 build that has the engine; `release.yml`
+makes it after the other packages and tries it over the GUI one.
+
 ## Running
 
 All commands are run from the project root directory.

@@ -2001,6 +2001,25 @@ jobs:
         & .\tests\host\nt_clean_host_test.ps1 -Packages "infernode-$V-windows-amd64-gui", "xenith-$V-windows-amd64", "infernode-$V-windows-amd64"
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
+    # Voice is a download of its own, unpacked over the GUI package: the
+    # emulator again, with the speech engine (#W). Built last, so nothing
+    # of it can be in the packages above; then tried as a user has it, the
+    # add-on over the GUI package: it speaks, and hears itself.
+    - name: Voice add-on
+      shell: pwsh
+      run: |
+        $V = "${{ steps.version.outputs.version }}"
+        & .\build-speech-windows.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        & .\build-windows-sdl3.ps1 -SDL3Dir $env:SDL3DIR -Fido2Dir "$env:FIDO2DIR"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        & .\tools\package-voice-windows.ps1 -Version $V
+        New-Item -ItemType Directory -Path voice-check | Out-Null
+        Expand-Archive "infernode-$V-windows-amd64-gui.zip" voice-check
+        Expand-Archive "infernode-$V-windows-amd64-voice.zip" voice-check -Force
+        powershell -NoProfile -ExecutionPolicy Bypass -File tests\host\nt_speech_test.ps1 -Emu voice-check\o.emu.exe -Root voice-check -Fetch
+        if ($LASTEXITCODE -ne 0) { throw "the voice add-on fails over the GUI package" }
+
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: infernode-windows-amd64
@@ -2316,6 +2335,7 @@ jobs:
           | macOS | AMD64 (Intel, SDL3 GUI) | `infernode-${{ steps.version.outputs.version }}-macos-amd64.dmg` |
           | macOS | AMD64 (Intel, headless) | `infernode-${{ steps.version.outputs.version }}-macos-amd64.tar.gz` |
           | Windows | AMD64 (SDL3 GUI) | `infernode-${{ steps.version.outputs.version }}-windows-amd64-gui.zip` |
+          | Windows | AMD64 (voice add-on for the GUI) | `infernode-${{ steps.version.outputs.version }}-windows-amd64-voice.zip` |
           | Windows | AMD64 (headless) | `infernode-${{ steps.version.outputs.version }}-windows-amd64.zip` |
           | Raspberry Pi 3B+ | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpi3bplus.img.xz` |
           | Raspberry Pi Zero 2 W | ARM64, native (no host OS) | `infernode-${{ steps.version.outputs.version }}-rpizero2w.img.xz` |
@@ -2343,6 +2363,8 @@ jobs:
           **Linux (headless):** Extract, then `./infernode-headless`
 
           **Windows (GUI):** Extract the `-gui` zip, **double-click `setup-windows.bat`** (it clears the Mark-of-the-Web tag from the bundle and configures an LLM backend), then double-click `InferNode.exe`. The launcher embeds an icon and version metadata; the SDL3 GUI emulator and `SDL3.dll` ship in the same zip. Without running `setup-windows.bat` first, Windows SmartScreen silently blocks the unsigned `InferNode.exe` after browser download — see the Code signing section below.
+
+          **Windows (voice):** Close InferNode, extract the `-voice` zip of the same version into the InferNode folder, replacing `o.emu.exe`, and double-click `setup-windows.bat` again. It speaks at once; to have it listen, fetch a recognition model in Settings, Speech.
 
           **Windows (headless):** Extract the zip, double-click `setup-windows.bat` to clear Mark-of-the-Web, then from a console run `o.emu.exe -c1 -r. sh -l`.
 

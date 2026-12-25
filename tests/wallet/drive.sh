@@ -8,6 +8,7 @@ load std file2chan
 D=$1
 W=/mnt/wallet
 
+mkdir -p $W
 memfs $W
 for(a in alice bob) {
 	mkdir $W/$a

@@ -1,3 +1,7 @@
 # a file two directories deep, with no entries for the directories, was not found
 run	"mkdir -p a/b m; echo hi > a/b/c; puttar a/b/c > t; tarfs t m; cat m/a/b/c; unmount m"
 out	"hi\n"
+
+# a read far past a file's end asked for 2 GB of memory, and tarfs died
+run	"mkdir m; echo hi > f; puttar f > t; tarfs t m; dd -if m/f -bs 1024 -iseek 2097157 -count 1 | wc -c; cat m/f; unmount m"
+out	"      0\nhi\n"

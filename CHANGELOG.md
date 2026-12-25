@@ -632,6 +632,17 @@ All notable changes to InferNode are documented in this file.
 - **regstyxlisten's command ends when its listener does** (#1616). The
   command held the listener's end of its own pipe, so it never saw the
   end of its input and stayed for good.
+- **On Windows, setting a file's time sets it, or says it did not**
+  (#1631). A wstat of the time of a file that was open or read-only, or
+  of a directory, reported success and changed nothing: `touch -t` of a
+  new file always left the present time.
+- **On Windows, git records an ordinary file as an ordinary file**
+  (#1632). `git/add` gave every file made by another Windows program mode
+  100755. It now follows `core.filemode`, false in a repository made
+  there: a file keeps the mode the index has for it, and a new one is
+  100644. See git(1).
+- **On Windows, `sys->sleep` sleeps however many Progs are asleep**
+  (#1618). Past 1500 at once it returned immediately, with no error.
 
 ## [0.12.1] - 2026-11-24
 

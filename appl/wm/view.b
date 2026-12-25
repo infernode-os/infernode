@@ -215,12 +215,9 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 	w := wmclient->window(ctxt, "view", Wmclient->Appl);	# Plain?
 
 	menuhit->init(w);
-	image := display.newimage(ims[0].r, ims[0].chans, 0, Draw->White);
-	if (image == nil) {
-		sys->fprint(stderr, "view: can't create image: %r\n");
+	image := original(ims[0], masks[0]);
+	if (image == nil)
 		return;
-	}
-	image.draw(image.r, ims[0], masks[0], ims[0].r.min);
 
 	pid := -1;
 	ticks := chan of int;
@@ -259,27 +256,25 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 				Exit =>
 					leave();
 				Rot =>
-					image = rot90(image);
+					if((tmp := rot90(image)) != nil)
+						image = tmp;
 					redraw(image, w.image);
 				Fit =>
 					delta := real(w.image.r.dx())/real(image.r.dx());
 					if(real(image.r.dy())*delta > real w.image.r.dy())
 						delta = real(w.image.r.dy())/real(image.r.dy());
-					r  := Rect((0,0), (int(real(image.r.dx())*delta), int(real(image.r.dy())*delta)));
-					tmp := display.newimage(r, image.chans, 0, Draw->Black);
-					resample(image, tmp);
-					image = tmp;
+					if((tmp := scaled(image, delta)) != nil)
+						image = tmp;
 					ul = w.image.r.min;
 					redraw(image, w.image);
 				Zin =>
-					tmp := display.newimage(Rect((0,0), (int(real(image.r.dx())*1.2), int(real(image.r.dy())*1.2))), image.chans, 0, Draw->Black);
-					resample(image, tmp);
-					image = tmp;
+					if((tmp := scaled(image, 1.2)) != nil)
+						image = tmp;
 #					ul = w.image.r.min;
 					redraw(image, w.image);
 				Restore =>
-					image = display.newimage(ims[0].r, ims[0].chans, 0, Draw->White);
-					image.draw(image.r, ims[0], masks[0], ims[0].r.min);
+					if((tmp := original(ims[0], masks[0])) != nil)
+						image = tmp;
 #					ul = w.image.r.min;
 					redraw(image, w.image);
 				}
@@ -315,6 +310,40 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 #			imno = 0;
 #		w.image.draw(ims[imno].r,ims[imno], masks[imno], ims[imno].r.min);
 	}
+}
+
+# The images below are nil, saying why, when there is no memory for them:
+# what is shown stays (a photograph zoomed a few times ended view, its
+# window left dead on the screen).
+newimage(r: Rect, chans: Draw->Chans, colour: int): ref Image
+{
+	im := display.newimage(r, chans, 0, colour);
+	if(im == nil)
+		sys->fprint(stderr, "view: can't create an image of %d by %d: %r\n", r.dx(), r.dy());
+	return im;
+}
+
+# A copy of the image as it was read, to be scaled and turned.  resample
+# works on whole bytes, each a sample: one of fewer bits a pixel came out
+# black, and one of colour map indices with other colours at its edges.
+original(im, mask: ref Image): ref Image
+{
+	chans := im.chans;
+	if(chans.depth() < 8 || chans.depth() == 16 || chans.eq(Draw->CMAP8))
+		chans = Draw->RGB24;
+	c := newimage(im.r, chans, Draw->White);
+	if(c != nil)
+		c.draw(c.r, im, mask, im.r.min);
+	return c;
+}
+
+scaled(im: ref Image, by: real): ref Image
+{
+	size := Point(max(1, int (real im.r.dx()*by)), max(1, int (real im.r.dy()*by)));
+	tmp := newimage(Rect((0,0), size), im.chans, Draw->Black);
+	if(tmp == nil)
+		return nil;
+	return resample(im, tmp);
 }
 
 # Tell the plumber the view port is gone before the group goes: it
@@ -559,7 +588,9 @@ rot90(im: ref Image): ref Image
 	
 	dx = im.r.dx();
 	dy = im.r.dy();
-	tmp = display.newimage(Rect((0,0), (dy, dx)), im.chans, 0, Draw->Cyan);
+	tmp = newimage(Rect((0,0), (dy, dx)), im.chans, Draw->Cyan);
+	if(tmp == nil)
+		return nil;
 	for(j := 0; j < dx; j++) {
 		for(i := 0; i < dy; i++){
 			tmp.drawop(Rect((i,j), (i+1, j+1)), im, nil, Point(j, dy-(i+1)), Draw->S);

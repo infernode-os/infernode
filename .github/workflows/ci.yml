@@ -774,6 +774,15 @@ jobs:
         ROOT=. bash tests/host/presentation_tabstrip_test.sh || rc=$?
         [ $rc = 0 ] || [ $rc = 77 ]
 
+    - name: Run presentation update test
+      run: |
+        # Documents posted in a hurry to the presentation zone each have a
+        # tab, and one replaced while it is drawn does not come back. A
+        # boot that is too slow is a skip (77), not a failure.
+        rc=0
+        ROOT=. bash tests/host/presentation_update_test.sh || rc=$?
+        [ $rc = 0 ] || [ $rc = 77 ]
+
     - name: Run walk-leak regression test
       run: |
         # A failed name lookup must not leak main-pool memory: namec's

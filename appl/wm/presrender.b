@@ -77,6 +77,7 @@ RenderResult: adt {
 	artid: string;
 	img:   ref Image;
 	failed: int;
+	data: string;	# what was drawn, which may have been replaced since
 };
 
 # --- Module state ---
@@ -134,7 +135,9 @@ pdfnavprev: Rect;
 pdfnavnext: Rect;
 
 renderdonech: chan of ref RenderResult;
-eventch: chan of string;	# presentation events, fed by deliverevent()
+events: list of string;	# presentation events, fed by deliverevent(), newest first
+evlock: chan of int;
+evwake: chan of int;
 
 # --- init (standard wmclient app interface) ---
 
@@ -148,7 +151,8 @@ init(ctxt: ref Draw->Context, args: list of string)
 	# deliverevent() both use these; an alt send on a nil channel is
 	# fatal, and lucifer can call deliverevent() before init finishes.
 	renderdonech = chan[32] of ref RenderResult;
-	eventch = chan[8] of string;
+	evwake = chan[1] of int;
+	evlock = chan[1] of int;
 
 	wmclient = load Wmclient Wmclient->PATH;
 	if(wmclient == nil) {
@@ -262,7 +266,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 	loadcurrent();
 	redraw();
 
-	# Events arrive on eventch via deliverevent(), called in-process by
+	# Events arrive through deliverevent(), called in-process by
 	# lucifer's nslistener.  (presrender no longer reads the per-activity
 	# 9P event file itself — that would steal events from lucifer.)
 
@@ -318,30 +322,9 @@ init(ctxt: ref Draw->Context, args: list of string)
 				}
 			}
 		}
-	ev := <-eventch =>
-		if(ev == "presentation current") {
-			loadcurrent();
-			redraw();
-		} else if(hasprefix(ev, "theme")) {
-			reloadcolors();
-			redraw();
-		} else if(hasprefix(ev, "presentation ")) {
-			# "presentation <id>" (or "presentation update <id>") — a
-			# data/label change.  Skip the structural sub-events; a switch
-			# of the centered artifact arrives as "presentation current".
-			rest := strip(ev[len "presentation ":]);
-			if(hasprefix(rest, "update "))
-				rest = strip(rest[len "update ":]);
-			if(!hasprefix(rest, "new ") && !hasprefix(rest, "delete ") &&
-					!hasprefix(rest, "kill ") && !hasprefix(rest, "close ") && !hasprefix(rest, "app ")) {
-				if(cur != nil && rest == cur.id) {
-					loadcurrent();
-					if(cur != nil)
-						cur.rendimg = nil;
-					redraw();
-				}
-			}
-		}
+	<-evwake =>
+		for(evs := takeevents(); evs != nil; evs = tl evs)
+			handleevent(hd evs);
 	r := <-renderdonech =>
 		handlerenderdone(r);
 		redraw();
@@ -371,11 +354,56 @@ init(ctxt: ref Draw->Context, args: list of string)
 # long-lived fid, seek-to-0 after each read, exponential reopen backoff.
 # lucifer's nslistener calls this in-process for every presentation
 # event.  Non-blocking + nil-guarded: deliverevent() may fire before
-# init() has created eventch, and must never block lucifer's listener.
+# init() has run, and must never block lucifer's listener.
 deliverevent(ev: string)
 {
-	if(eventch != nil)
-		alt { eventch <-= ev => ; * => ; }
+	if(evlock == nil)
+		return;
+	evlock <-= 1;
+	if(events == nil || hd events != ev)
+		events = ev :: events;
+	<-evlock;
+	alt { evwake <-= 1 => ; * => ; }
+}
+
+# the events since the last call, oldest first
+takeevents(): list of string
+{
+	evlock <-= 1;
+	q := events;
+	events = nil;
+	<-evlock;
+	l: list of string;
+	for(; q != nil; q = tl q)
+		l = hd q :: l;
+	return l;
+}
+
+handleevent(ev: string)
+{
+	if(ev == "presentation current") {
+		loadcurrent();
+		redraw();
+	} else if(hasprefix(ev, "theme")) {
+		reloadcolors();
+		redraw();
+	} else if(hasprefix(ev, "presentation ")) {
+		# "presentation <id>" (or "presentation update <id>") — a
+		# data/label change.  Skip the structural sub-events; a switch
+		# of the centered artifact arrives as "presentation current".
+		rest := strip(ev[len "presentation ":]);
+		if(hasprefix(rest, "update "))
+			rest = strip(rest[len "update ":]);
+		if(!hasprefix(rest, "new ") && !hasprefix(rest, "delete ") &&
+				!hasprefix(rest, "kill ") && !hasprefix(rest, "close ") && !hasprefix(rest, "app ")) {
+			if(cur != nil && rest == cur.id) {
+				loadcurrent();
+				if(cur != nil)
+					cur.rendimg = nil;
+				redraw();
+			}
+		}
+	}
 }
 
 # --- Current-artifact loading ---
@@ -789,19 +817,19 @@ renderartasync(artid, atype, data: string, contentw: int)
 	} exception e {
 	"*" =>
 		sys->fprint(stderr, "presrender: renderartasync %s: %s\n", atype, e);
-		alt { renderdonech <-= ref RenderResult(artid, nil, 1) => ; * => ; }
+		alt { renderdonech <-= ref RenderResult(artid, nil, 1, data) => ; * => ; }
 		return;
 	}
 	failed := 0;
 	if(img == nil)
 		failed = 1;
-	alt { renderdonech <-= ref RenderResult(artid, img, failed) => ; * => ; }
+	alt { renderdonech <-= ref RenderResult(artid, img, failed, data) => ; * => ; }
 }
 
 handlerenderdone(r: ref RenderResult)
 {
 	art := findartifact(r.artid);
-	if(art == nil)
+	if(art == nil || r.data != art.data)
 		return;
 	if(r.failed) {
 		art.rendering = 2;

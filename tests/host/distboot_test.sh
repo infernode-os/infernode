@@ -116,6 +116,10 @@ for c in ${1:-1 0}; do
 	check "P: the release installed, live" '^mark release1$'
 	check "P: good once the profile was through, a second login changing nothing" '^good a 1$'
 	check "P: put over /dis once" '^mounts 1$'
+	# security-check holds the core's pieces to the running release's list
+	login "sh /lib/sh/security-check | grep RELEASE-CORE; echo other; {bind /dis/lib/crypt/sig/ecdsa-p384-sha384.dis /dis/lib/crypt/suite/aes-256-gcm-sha384.dis; sh /lib/sh/security-check | grep RELEASE-CORE}"
+	check "P: security-check: the core's pieces are the release's files" '^PASS RELEASE-CORE .*copy a'
+	check "P: security-check: a file bound over a piece is named" '^FAIL RELEASE-CORE .*: suite/aes-256-gcm-sha384$'
 	if awk '/^run .*distboot start/ {d=NR} /^ndb\/cs/ {c=NR} /^run .*distboot done/ {e=NR} /^run .*distboot watch/ {w=NR} END {exit !(d && d<c && c<e && e<w)}' "$ROOT/lib/sh/profile"; then
 		echo "PASS: -c$c: P: started before the name server, done and watch at the end"
 	else echo "FAIL: -c$c: P: the profile's order"; rc=1; fi

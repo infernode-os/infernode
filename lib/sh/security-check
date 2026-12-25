@@ -66,6 +66,33 @@ if {! ftest -f $root^/lib/sh/core} {
 	}
 }
 
+# The release: a machine that runs a copy of a signed release (dist(8);
+# /mnt/dist over /dis) has that copy's list, each file's SHA-384, which
+# the signature covered and boot checked the copy against.  The pieces
+# of the core as this name space has them are those files, or something
+# has been put in a piece's place since: a file bound over one, a
+# union before its directory.  A machine that runs its application's
+# own tree has no list, and nothing is said.
+if {~ $root '' && ! ~ $#corewant 0 && ftest -f /mnt/dist/sh.dis} {
+	if {~ $#distdir 0} {distdir=/usr/inferno/dist}
+	rel=`{cat $distdir/run >[2] /dev/null}
+	if {! ~ $rel a b || ! ftest -f $distdir/$rel/list} {
+		fail RELEASE-CORE 'this machine runs a release (/mnt/dist) and its list cannot be read in '^$distdir
+	} {
+		differ=()
+		for p in $corewant {
+			h=`{sha1sum -2 384 /dis/lib/crypt/$p.dis >[2] /dev/null}
+			w=`{grep '	\./lib/crypt/'^$p^'\.dis$' $distdir/$rel/list}
+			if {~ $#h 0 || ~ $#w 0 || ! ~ ${hd $h} ${hd $w}} {differ=($differ $p)}
+		}
+		if {~ $#differ 0} {
+			pass RELEASE-CORE 'the core''s '^$#corewant^' pieces are the files of the release this machine runs (copy '^$rel^')'
+		} {
+			fail RELEASE-CORE 'pieces of the core that are not the files of the release this machine runs (copy '^$rel^'): '^$"differ
+		}
+	}
+}
+
 # Every process of the running machine against the record: one in the
 # core has nothing bound or mounted on /dis/lib/crypt or beneath it,
 # nothing on the directories above it but what this shell has from

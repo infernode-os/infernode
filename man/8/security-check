@@ -36,6 +36,22 @@ record names
 saying what they hold.
 The name space is what is checked; there is no flag beside it.
 .PP
+.B RELEASE-CORE
+is reported on a machine that runs a copy of a signed release
+.RI ( dist (8):
+.B /mnt/dist
+over
+.BR /dis ).
+The copy's
+.B list
+has the SHA-384 of each of its files; the release's signature covered it
+and boot checked the copy against it.
+The check hashes each piece of the core as its own name space has it and
+fails, naming the pieces, where one is not the file of that list: a file
+bound over a piece, or a directory put before the piece's.
+A machine that runs its application's own tree has no list, and nothing
+is reported.
+.PP
 .B CRYPTO-PROCS
 checks every process of a running machine against that record, by its
 .BR status

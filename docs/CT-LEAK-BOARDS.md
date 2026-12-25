@@ -76,15 +76,18 @@ in the native kernel).
    over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
 
 5. **The timing test.** Done on a Pi 5 (Cortex-A76) and a Pi Zero 2 W
-   (Cortex-A53), in the native kernel and under Linux: see TIMING, below.
-   Left to do: a Pi 4 (Cortex-A72), and an Apple M4 with nothing else
-   running (P-384 was too noisy to judge there on a desk in use).
+   (Cortex-A53), in the native kernel and under Linux, and on a Pi 4
+   (Cortex-A72) under Linux: see TIMING, below. Left to do: an Apple M4
+   with nothing else running (P-384 was too noisy to judge there on a
+   desk in use).
 
 6. **DIT.** Arm cores promise data-independent timing for the instructions
-   the constant-time code uses only while `PSTATE.DIT` is set. Neither
-   the emulator nor the native kernels set it. `armtaint.py --dit` lists
-   the functions that run with it clear. Deciding to set it (the kernel
-   at boot; the emulator round its crypto calls) is a design question.
+   the constant-time code uses only while `PSTATE.DIT` is set. libsec's
+   functions that are given a secret set it as they begin and put it back
+   as they return (`DITON`, `include/dit.h`), and the native kernels set
+   it on each core at start, where the core has it. No board here has: it is ARMv8.4's, and the Pis' A53, A72 and A76 and the
+   Jetson Orin's A78AE are older. A run on them shows that the code added
+   does no harm, not that DIT works; that needs an Apple M1 or later.
 
 ## TIMING
 
@@ -127,37 +130,48 @@ the whole (r 0.989 to 0.9995); on the Zero 2 W the counts of numbers
 tried and refused account for 94 to 99.97% of the variance. ML-DSA's
 signature varies with the number of its attempts, which is public.
 
-**Under Linux**, the same day: the timing test (`ct_leak_test.sh -t`'s
-adapters and runner) in a Linux 6.18 run from memory by `tryboot`, three
-cores isolated, eight links of the code, gcc `-O`. The limit is the
-difference a run would find nine times in ten.
+**Under Linux**: the timing test (`ct_leak_test.sh -t`'s adapters and
+runner) in a Linux 6.18 run from memory by `tryboot`, three cores
+isolated, eight links of the code, gcc `-O`. The limit is the difference
+a run would find nine times in ten. The Zero 2 W ran on 24 December; the
+Pi 5 and the Pi 4 (Cortex-A72, which has no AES, PMULL or SHA
+instructions: all of it is the C) on 25 December, with the code of
+922b1f097, after the last of the changes above and with `DITON` in it.
 
-| | Pi 5: cycles, limit | Zero 2 W: cycles, limit |
-|---|---|---|
-| P-384 ECDH | 5009154, 61 | 12294274, 36 |
-| P-384 signature | 2136777, 33 | 5086947, 72 |
-| P-384 key generation | 1691500, 29 | 4144083, 33 |
-| P-256 ECDH | 1747141, 46 | 4493616, 36 |
-| P-256 signature | 767853, 23 | 1987431, 54 |
-| P-256 key generation | 617870, 13 | 1587752, 64 |
-| secp256k1 signature | 1294785, 28 | 3358032, 91 |
-| secp256k1 public key | 1185829, 23 | 3074188, 57 |
-| Ed25519 signature | 938983, 19 | 2449329, 100 |
-| X25519 | pass, 6.3 | 745453, 3.8 |
-| X25519, base point | pass, 7.3 | 744900, 5.9 |
-| ML-KEM-768 encapsulation, decapsulation | pass, 8.8 and 23 | 562699, 73; 778368, 110 |
-| ML-KEM-1024 encapsulation, decapsulation | pass, 13 and 23 | 850802, 100; 1019637, 150 |
-| AES-256-GCM encryption, decryption | pass, under 1 | 64069, 3.4; 64101, 3.7 |
-| ChaCha20-Poly1305 encryption, decryption | pass, 0.28; pass | 11248, 0.02; 11423, 0.03 |
-| HMAC-SHA-384 | pass, 0.28 | 15808, 0.21 |
+| | Pi 5: cycles, limit | Pi 4: cycles, limit | Zero 2 W: cycles, limit |
+|---|---|---|---|
+| P-384 ECDH | 5010329, 75 | 5818257, 24 | 12294274, 36 |
+| P-384 signature | 2145720, 37 | 2460166, 54 | 5086947, 72 |
+| P-384 key generation | 1694288, 27 | 1969341, 7.8 | 4144083, 33 |
+| P-256 ECDH | 1747262, 54 | 2126165, 11 | 4493616, 36 |
+| P-256 signature | 769854, 24 | 943469, 12 | 1987431, 54 |
+| P-256 key generation | 618169, 14 | 754268, 2.3 | 1587752, 64 |
+| secp256k1 signature | 1298145, 32 | 1688133, 44 | 3358032, 91 |
+| secp256k1 public key | 1188581, 29 | 1535589, 2.9 | 3074188, 57 |
+| Ed25519 signature | 935086, 27 | 1188580, 5.8 | 2449329, 100 |
+| X25519 | 483418, 5.8 | 538959, 0.32 | 745453, 3.8 |
+| X25519, base point | 483119, 5.5 | 538976, 0.17 | 744900, 5.9 |
+| ML-KEM-768 encapsulation, decapsulation | 189923, 8.9; 249481, 21 | 273258, 18; 364132, 24 | 562699, 73; 778368, 110 |
+| ML-KEM-1024 encapsulation, decapsulation | 280463, 16; 350057, 22 | 445103, 30; 536713, 45 | 850802, 100; 1019637, 150 |
+| AES-256-GCM encryption, decryption | 11470, 0.87; 11595, 0.82 | 35246, 0.04; 35333, 0.044 | 64069, 3.4; 64101, 3.7 |
+| ChaCha20-Poly1305 encryption, decryption | 4219, 0.27; 4272, 0.25 | 5613, 0.017; 5704, 0.014 | 11248, 0.02; 11423, 0.03 |
+| HMAC-SHA-384 | 6532, 0.28 | 8137, 0.047 | 15808, 0.21 |
 
-All pass. The Pi 5 ran the code before the last three changes, and
-showed none of what they are for; the Zero ran each operation with the
-code as it is now, or with code that has not changed since. Decryption
+All pass. So do, on the Pi 5 and the Pi 4, Ed25519's public key,
+AES-256-CBC, HMAC_DRBG, SHA-256, SHA-384, SHA-512, SHA3-256 and
+SHAKE256: 35 of 41 operations on each, and the six that do not are the
+same on both, key generation and signature below. (The adapter's
+`aes256c`, meant for the C, is the instructions on a Pi 5: its switch is
+x86-64's alone. The C was timed on the Pi 4 and the Zero.) On the Pi 4 the run gave P-384 key generation no limit for a difference that
+comes late in the run. The Pi 5's run of the day before, on the code
+before the last three changes, showed none of what they are for. The
+Zero ran each operation with the code after those changes, or with code
+they do not touch; it has not run what came in on 25 December (`DITON`,
+and ML-DSA's and ML-KEM's sources reworked). Decryption
 is without the class of a bad tag, which is refused early: that it was
 bad is the answer. Key generation in ML-KEM and ML-DSA differs, by the
 rejection sampling; ML-DSA's whole signature is too noisy for this test
-to judge. The controls with a leak put in were found on both boards. On
+to judge. The controls with a leak put in were found on every board. On
 the Zero the control that has none was found to differ as well: its own
 arithmetic (`a = a*b + c`) goes to 0 for one input in four, which the
 core multiplies faster. With the top bit of a and b set it passes, at a

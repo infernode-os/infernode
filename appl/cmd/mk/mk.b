@@ -221,6 +221,10 @@ main(argc: int, argv: array of array of byte)
 			argv = argv[1: ];
 			if(argv[0] == nil)
 				badusage();
+			if(len f == 1){
+				sys->fprint(sys->fildes(2), "mk: too many mkfiles\n");
+				Exit();
+			}
 			f[0] = argv[0];
 			f = f[1: ];
 			bufcpy(buf, argv[0], libc0->strlen(argv[0]));
@@ -367,6 +371,8 @@ main(argc: int, argv: array of array of byte)
 	}
 	if(uflag)
 		prusage();
+	if(anyerrs)
+		Exit();
 	bout.flush();
 	exit;
 }
@@ -601,6 +607,7 @@ initbind()
 #
 
 runerrs: int;
+anyerrs := 0;	# runerrs in any of the targets, with -k
 
 mk(target: array of byte)
 {
@@ -635,6 +642,7 @@ mk(target: array of byte)
 	assert(libc0->s2ab("target didn't get done"), runerrs || node.flags&MADE);
 	if(did == 0)
 		bout.puts(sys->sprint("mk: '%s' is up to date\n", libc0->ab2s(node.name)));
+	anyerrs += runerrs;
 }
 
 clrmade(n: ref Node)
@@ -785,11 +793,10 @@ update(fake: int, node: ref Node)
 
 pcmp(prog: array of byte, p: array of byte, q: array of byte): int
 {
-	buf := array[3*NAMEBLOCK] of byte;
 	pid: int;
 
 	bout.flush();
-	stob(buf, sys->sprint("%s '%s' '%s'\n", libc0->ab2s(prog), libc0->ab2s(p), libc0->ab2s(q)));
+	buf := libc0->s2ab(sys->sprint("%s '%s' '%s'\n", libc0->ab2s(prog), libc0->ab2s(p), libc0->ab2s(q)));
 	pid = pipecmd(buf, nil, nil);
 	apid := array[1] of int;
 	apid[0] = pid;
@@ -804,14 +811,13 @@ pcmp(prog: array of byte, p: array of byte, q: array of byte): int
 
 outofdate(node: ref Node, arc: ref Arc, eval: int): int
 {
-	buf := array[3*NAMEBLOCK] of byte;
-	str: array of byte;
+	buf, str: array of byte;
 	sym: ref Symtab;
 	ret: int;
 
 	str = nil;
 	if(arc.prog != nil){
-		stob(buf, sys->sprint("%s%c%s", libc0->ab2s(node.name), 8r377, libc0->ab2s(arc.n.name)));
+		buf = libc0->s2ab(sys->sprint("%s%c%s", libc0->ab2s(node.name), 8r377, libc0->ab2s(arc.n.name)));
 		sym = symlooki(buf, S_OUTOFDATE, 0);
 		if(sym == nil || eval){
 			if(sym == nil)
@@ -839,7 +845,7 @@ outofdate(node: ref Node, arc: ref Arc, eval: int): int
 
 dorecipe(node: ref Node): int
 {
-	buf := array[BIGBLOCK] of byte;
+	buf: array of byte;
 	n: ref Node;
 	r: ref Rule = nil;
 	a, aa: ref Arc;
@@ -892,10 +898,12 @@ dorecipe(node: ref Node): int
 	}
 	else{
 		for(w = r.alltargets; w != nil; w = w.next){
-			if(r.attr&META)
+			if(r.attr&META){
+				buf = substbuf(w.s, libc0->strlen(aa.stem));
 				subst(aa.stem, w.s, buf);
+			}
 			else
-				libc0->strcpy(buf, w.s);
+				buf = libc0->strdup(w.s);
 			aw.next = newword(buf);
 			aw = aw.next;
 			if((s = symlooki(buf, S_NODE, 0)) == nil)
@@ -1094,8 +1102,7 @@ applyrules(target: array of byte, cnt: array of byte): ref Node
 	head := ref Arc;
 	a: ref Arc = head;
 	w: ref Word;
-	stem := array[NAMEBLOCK] of byte;
-	buf := array[NAMEBLOCK] of byte;
+	buf: array of byte;
 	rmatch := array[NREGEXP] of Resub;
 
 	# 	print("applyrules(%lux='%s')\n", target, target);/*
@@ -1104,6 +1111,8 @@ applyrules(target: array of byte, cnt: array of byte): ref Node
 		return sym.nvalue;
 	target = libc0->strdup(target);
 	node = newnode(target);
+	n := libc0->strlen(target);
+	stem := array[n+1] of byte;
 	head.n = nil;
 	head.next = nil;
 	sym = symlooki(target, S_TARGET, 0);
@@ -1178,6 +1187,7 @@ applyrules(target: array of byte, cnt: array of byte): ref Node
 		}
 		else
 			for(w = r.tail; w != nil; w = w.next){
+				buf = substbuf(w.s, n);
 				if(r.attr&REGEXP)
 					regsub(w.s, buf, rmatch, NREGEXP);
 				else
@@ -1538,7 +1548,6 @@ waitup(echildok: int, retstatus: array of int): int
 	done: int;
 	n: ref Node;
 	p: ref Process;
-	runerrs: int;
 
 	#  first check against the proces slist 
 	if(retstatus != nil)
@@ -1801,6 +1810,8 @@ timeinit(s: array of byte)
 infile: array of byte;
 mkinline: int;
 
+nested := 0;
+
 parse(f: array of byte, fd: ref Sys->FD, varoverride: int)
 {
 	hline, v: int;
@@ -1814,6 +1825,12 @@ parse(f: array of byte, fd: ref Sys->FD, varoverride: int)
 
 	if(fd == nil){
 		perror(f);
+		Exit();
+	}
+	if(++nested > 32){	# it includes itself
+		if(infile != nil)
+			sys->fprint(sys->fildes(2), "mk: %s:%d: syntax error; ", libc0->ab2s(infile), mkinline);
+		sys->fprint(sys->fildes(2), "mkfiles included too deep\n");
 		Exit();
 	}
 	ipush();
@@ -1915,6 +1932,7 @@ parse(f: array of byte, fd: ref Sys->FD, varoverride: int)
 	fd = nil;
 	freebuf(buf);
 	ipop();
+	nested--;
 }
 
 addrules(head: ref Word, tail: ref Word, body: array of byte, attr: int, hline: int, prog: array of byte)
@@ -2457,7 +2475,7 @@ expandvar(s: array of byte): (ref Word, array of byte)
 		return (nil, s);
 	cp = s;
 	if(cp[0] == byte '}'){	#  ${name} variant
-		s[0]++;	#  skip the '}' 
+		s = s[1: ];	#  skip the "}"
 		(w, s) = varmatch(buf.start, s);
 		freebuf(buf);
 		return (w, s);
@@ -2613,7 +2631,7 @@ submatch(s: array of byte, a: ref Word, b: ref Word, nmid: int, enda: array of b
 	onmid := nmid;
 	for(w = b; w != nil; w = w.next){
 		n = libc0->strlen(w.s);
-		if(libc0->strcmp(w.s, enda[onmid-n: ]) == 0){	# end-n
+		if(n <= onmid && libc0->strcmp(w.s, enda[onmid-n: ]) == 0){	# end-n
 			nmid -= n;
 			break;
 		}
@@ -2821,19 +2839,17 @@ nextword(s: array of byte): (ref Word, array of byte)
 	}
 	s = cp;
 	if(b.current != 0){
+		insert(b, 0);
 		if(head != nil){
-			oc := b.current;
-			cp = b.start[b.current: ];
-			bufcpy(b, tail.s, libc0->strlen(tail.s));
-			bufcpy(b, b.start, oc);
-			insert(b, 0);
-			tail.s = nil;
-			tail.s = libc0->strdup(cp);
+			# (not in b: it can move as it grows)
+			l := libc0->strlen(tail.s);
+			cp = array[l+b.current] of byte;
+			cp[0: ] = tail.s[0: l];
+			cp[l: ] = b.start[0: b.current];
+			tail.s = cp;
 		}
-		else{
-			insert(b, 0);
+		else
 			head = newword(b.start);
-		}
 	}
 	freebuf(b);
 	return (head, s);
@@ -2876,6 +2892,19 @@ match(name: array of byte, template: array of byte, stem: array of byte): int
 	if(template[0] == byte '&')
 		return charin(stem, libc0->s2ab("./")) == nil;
 	return 1;
+}
+
+# room for what subst or regsub makes of template, each thing
+# it puts in no longer than n
+substbuf(template: array of byte, n: int): array of byte
+{
+	l := 1;
+	for(i := 0; template[i] != byte 0; i++){
+		l++;
+		if(template[i] == byte '%' || template[i] == byte '&' || template[i] == byte '\\')
+			l += n;
+	}
+	return array[l] of byte;
 }
 
 subst(stem: array of byte, template: array of byte, dest: array of byte)
@@ -3190,6 +3219,12 @@ execsh(args: array of byte, cmd: array of byte, buf: ref Bufblock, e: array of E
 		if(tot && buf.start[buf.current-1] == byte '\n')
 			buf.current--;
 		out[0] = nil;
+		# now, not at Exit: the kernel holds only so many
+		# of these unread, and Exit would wait for the rest
+		apid := array[1] of int;
+		apid[0] = pid;
+		while(waitup(-3, apid) >= 0)
+			;
 	}
 	return pid;
 }
@@ -4025,7 +4060,7 @@ growbuf(p: ref Bufblock)
 	f: ref Bufblock;
 	cp: array of byte;
 
-	n = p.end+QUANTA;
+	n = p.end+QUANTA;	# (rinsert comes with room left, but not enough)
 	#  search the free list for a big buffer 
 	for(f = freelist; f != nil; f = f.next){
 		if(f.end >= n){
@@ -4047,7 +4082,6 @@ growbuf(p: ref Bufblock)
 		p.start = nps;
 		p.end = n;
 	}
-	p.current = n-QUANTA;
 }
 
 bufcpy(buf: ref Bufblock, cp: array of byte, n: int)

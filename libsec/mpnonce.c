@@ -5,6 +5,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * A number's bytes, big-endian, n of them, with no step that depends
@@ -29,6 +30,7 @@ tooctets(mpint *b, uchar *p, int n)
 int
 mpnoncestart(Noncestate *s, mpint *x, mpint *m, mpint *q, uchar *extra, int nextra)
 {
+	DITON;
 	mpint *h;
 	uchar *buf;
 	int qlen, rlen;
@@ -64,6 +66,7 @@ mpnoncestart(Noncestate *s, mpint *x, mpint *m, mpint *q, uchar *extra, int next
 int
 mpnoncenext(Noncestate *s, mpint *q, mpint *k)
 {
+	DITON;
 	uchar *t, *qb;
 	int qlen, rlen, shift, i, d, nd;
 	uint borrow, nz, c;

@@ -40,6 +40,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	filetimes_test.dis\
 	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
@@ -170,6 +171,7 @@ TARG=\
 	pdf_hostile_test.dis\
 	pdftext_test.dis\
 	sheetview_test.dis\
+	tablefuzz_test.dis\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
@@ -546,6 +548,7 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	limbobatch.dis\
 	fontprobe.dis\
 	docprobe.dis\
 	imgprobe.dis\

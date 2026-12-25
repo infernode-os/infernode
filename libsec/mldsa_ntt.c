@@ -59,6 +59,25 @@ static const int32 mldsa_zetas[256] = {
 };
 
 /*
+ * a*b, by SMULL on arm64.  Left to C the compilers may widen a and b
+ * and use MUL, which a Cortex-A53 does a cycle faster when the upper
+ * half of a number is 0: when it is not below 0, so that the time was
+ * the signs of a secret key's coefficients.
+ */
+static inline int64
+mul32(int32 a, int32 b)
+{
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+	int64 r;
+
+	__asm__("smull %0, %w1, %w2" : "=r"(r) : "r"(a), "r"(b));
+	return r;
+#else
+	return (int64)a * b;
+#endif
+}
+
+/*
  * Barrett reduction for q = 8380417.
  * Returns r in (-q, q) such that r ≡ a (mod q) for |a| <= 2^31.
  *
@@ -86,7 +105,7 @@ montgomery(int64 a)
 	int32 t;
 
 	t = (int32)((u32int)(int32)a * (u32int)MLDSA_QINV);
-	t = (int32)((a - (int64)t * MLDSA_Q) >> 32);
+	t = (int32)((a - mul32(t, MLDSA_Q)) >> 32);
 	return t;
 }
 
@@ -122,7 +141,7 @@ mldsa_ntt(int32 r[MLDSA_N])
 		for(start = 0; start < MLDSA_N; start += 2*len){
 			zeta = mldsa_zetas[++k];
 			for(j = start; j < start + len; j++){
-				t = montgomery((int64)zeta * r[j + len]);
+				t = montgomery(mul32(zeta, r[j + len]));
 				r[j + len] = r[j] - t;
 				r[j] = r[j] + t;
 			}
@@ -148,12 +167,12 @@ mldsa_invntt(int32 r[MLDSA_N])
 				t = r[j];
 				r[j] = t + r[j + len];
 				r[j + len] = t - r[j + len];
-				r[j + len] = montgomery((int64)zeta * r[j + len]);
+				r[j + len] = montgomery(mul32(zeta, r[j + len]));
 			}
 		}
 	}
 	for(j = 0; j < MLDSA_N; j++)
-		r[j] = montgomery((int64)f * r[j]);
+		r[j] = montgomery(mul32(f, r[j]));
 }
 
 /*
@@ -165,7 +184,7 @@ mldsa_poly_pointwise(int32 r[MLDSA_N], const int32 a[MLDSA_N], const int32 b[MLD
 	int i;
 
 	for(i = 0; i < MLDSA_N; i++)
-		r[i] = montgomery((int64)a[i] * b[i]);
+		r[i] = montgomery(mul32(a[i], b[i]));
 }
 
 /*

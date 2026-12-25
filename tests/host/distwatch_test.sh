@@ -43,6 +43,8 @@
 #     killed as it starts, the second starts in its place; the lock's key
 #     unreadable once is kept, a file that is no key replaced
 # The parts run a few at once, each on ports and a directory of its own.
+# An emulator checks two whole trees as it starts, which took more than 40
+# seconds on a loaded CI machine: what waits for a start gives it 120.
 #
 # E, A, T, U, C, L, K, N or B runs that alone.  Skips (exit 77) with no emulator.
 #
@@ -284,9 +286,9 @@ L() {
 	python3 -I "$ROOT/tests/host/distwatch/ports.py" take "$(cat "$D/st/port")" & pids="$pids $!"
 	sleep 1
 	start one /tests/dist/watch.sh "#U*$D/st" 2; one=$pid
-	until_ 40 said one '^up: _dist  mark' && pass "the port taken by another program: the next" || fail "the port taken by another program: the next"
+	until_ 120 said one '^up: _dist  mark' && pass "the port taken by another program: the next" || fail "the port taken by another program: the next"
 	start two /tests/dist/watch.sh "#U*$D/st" 2; two=$pid
-	until_ 40 said two '^up: _dist busy' && pass "a second emulator finds the first there" || fail "a second emulator finds the first there"
+	until_ 120 said two '^up: _dist busy' && pass "a second emulator finds the first there" || fail "a second emulator finds the first there"
 	tell publish 1
 	installed one 1 "releases go on being installed"
 	said two '^distwatch' && fail "by one of them" || pass "by one of them"
@@ -396,18 +398,18 @@ N() {
 	mkdir -p "$D/st"; touch "$D/st/on"
 	echo "tcp!127.0.0.1!$port tcp!127.0.0.1!$((port+1))" > "$D/st/from"
 	start one /tests/dist/watch.sh "#U*$D/st" 1
-	until_ 30 said one 'st/keys: no key' && pass "no key" || fail "no key"
+	until_ 120 said one 'st/keys: no key' && pass "no key" || fail "no key"
 	mkdir -p "$D/s2/keys"; touch "$D/s2/on" "$D/s2/keys/a"; echo "tcp!127.0.0.1!$port" > "$D/s2/from"
 	start two /tests/dist/watch.sh "#U*$D/s2" 1
-	until_ 30 said two 's2/from: not two addresses' && pass "no store" || fail "no store"
+	until_ 120 said two 's2/from: not two addresses' && pass "no store" || fail "no store"
 	mkdir -p "$D/s4/keys"; touch "$D/s4/on"
 	printf 'mldsa87\na\nAAAA\n' > "$D/s4/keys/a"; printf 'mldsa87\nb\nAAAA\n' > "$D/s4/keys/b"
 	echo "tcp!127.0.0.1!$port tcp!127.0.0.1!$((port+1))" > "$D/s4/from"
 	start four /tests/dist/watch.sh "#U*$D/s4" 1
-	until_ 30 said four 's4/keys: a key has two names' && pass "one key under two names" || fail "one key under two names"
+	until_ 120 said four 's4/keys: a key has two names' && pass "one key under two names" || fail "one key under two names"
 	mkdir -p "$D/s3"; touch "$D/s3/on"
 	start three /tests/dist/watch.sh "#U*$D/s3" 1
-	until_ 30 said three '^runs ' ; sleep 2
+	until_ 120 said three '^runs ' ; sleep 2
 	said three distwatch && fail "from nowhere: no watcher" || pass "from nowhere: no watcher"
 }
 

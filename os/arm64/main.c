@@ -31,6 +31,8 @@
 #include "ureg.h"
 #include "fns.h"
 #include "kernel.h"
+#define INFERNO_NATIVE	/* ditcore: each core sets it for good */
+#include "dit.h"
 
 extern Dev	mntdevtab;	/* #M, the 9P client */
 extern Dev	benchdevtab;	/* #x, microsecond timing */
@@ -2149,6 +2151,7 @@ squidboy(void)
 	 * race to lose.
 	 */
 	trapinit();
+	ditcore();
 	mmuenable();
 
 	__asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
@@ -2477,7 +2480,10 @@ kmain(void)
 	uartputstr("\n");
 
 	trapinit();
-	uartputstr("  vectors:         installed at VBAR_EL1\n\n");
+	uartputstr("  vectors:         installed at VBAR_EL1\n");
+	uartputstr("  timing:          ");
+	uartputstr(ditcore() ? "data-independent (PSTATE.DIT)" : "no PSTATE.DIT on this core");
+	uartputstr("\n\n");
 
 
 	checktraps();

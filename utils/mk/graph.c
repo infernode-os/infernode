@@ -34,7 +34,8 @@ applyrules(char *target, char *cnt)
 	Rule *r;
 	Arc head, *a = &head;
 	Word *w;
-	char stem[NAMEBLOCK], buf[NAMEBLOCK];
+	char *stem, *buf;
+	int n;
 	Resub rmatch[NREGEXP];
 
 /*	print("applyrules(%lux='%s')\n", target, target);/**/
@@ -43,6 +44,8 @@ applyrules(char *target, char *cnt)
 		return (Node *)(sym->value);
 	target = strdup(target);
 	node = newnode(target);
+	n = strlen(target);
+	stem = (char *)Malloc(n+1);
 	head.n = 0;
 	head.next = 0;
 	sym = symlook(target, S_TARGET, 0);
@@ -102,15 +105,18 @@ applyrules(char *target, char *cnt)
 			a = a->next;
 		} else
 			for(w = r->tail; w; w = w->next){
+				buf = substbuf(w->s, n);
 				if(r->attr&REGEXP)
 					regsub(w->s, buf, rmatch, NREGEXP);
 				else
 					subst(stem, w->s, buf);
 				a->next = newarc(applyrules(buf, cnt), r, stem, rmatch);
 				a = a->next;
+				free(buf);
 			}
 		cnt[r->rule]--;
 	}
+	free(stem);
 	a->next = node->prereqs;
 	node->prereqs = head.next;
 	return(node);
@@ -180,7 +186,7 @@ dumpn(char *s, Node *n)
 	char buf[1024];
 	Arc *a;
 
-	sprint(buf, "%s   ", (*s == ' ')? s:"");
+	snprint(buf, sizeof(buf), "%s   ", (*s == ' ')? s:"");
 	Bprint(&bout, "%s%s@%ld: time=%ld flags=0x%x next=%ld\n",
 		s, n->name, n, n->time, n->flags, n->next);
 	for(a = n->prereqs; a; a = a->next)

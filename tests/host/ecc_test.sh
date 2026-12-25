@@ -78,6 +78,15 @@ else
 	echo "FAIL: ecctest"
 	fails=$((fails+1))
 fi
+# the multiplier is given as many small numbers whatever the scalar (ecc/smallops.h)
+if $CC $CFLAGS -DSMALLOPS $INC -o "$TMP/ecctest-ops" "$D/ecctest.c" $SRCS 2>"$TMP/cc.log" && "$TMP/ecctest-ops" operands >"$TMP/out" 2>&1; then
+	cat "$TMP/out"
+	echo "PASS: no digit of a scalar is 0, and the operands do not tell the scalar"
+else
+	cat "$TMP/cc.log" "$TMP/out"
+	echo "FAIL: ecctest operands"
+	fails=$((fails+1))
+fi
 
 # ctgrind
 if ! command -v valgrind >/dev/null 2>&1 || [ ! -f /usr/include/valgrind/memcheck.h ]; then
@@ -97,7 +106,9 @@ else
 			valgrind --error-limit=no --read-inline-info=yes --log-file="$TMP/vg.$what" "$TMP/ecctest-ct" ct "$what" >/dev/null 2>&1
 			# the function each report is in
 			awk '/depends on uninitialised|Use of uninitialised/ { getline; sub(/.*: /, ""); sub(/ \(.*/, ""); print }' "$TMP/vg.$what" | sort | uniq -c >"$TMP/fns.$what"
-			bad=$(awk '{print $2}' "$TMP/fns.$what" | grep -v -x 'randscalar\|ptaffine\|ptload\|ecdsasign\|ecdsasignrnd\|ecdh')
+			bad=$(awk '{print $2}' "$TMP/fns.$what" | grep -v -x 'randscalar\|ptaffine\|ptload\|ecdsasign\|ecdsasignrnd\|ecdh\|barrier')
+			# (barrier: clang on arm64 names it, inlined, for fiszero in
+			# those functions; the products alone may have none at all)
 			case $what in ptmul*|basemul*) bad=$(awk '{print $2}' "$TMP/fns.$what") ;; esac
 			if [ -n "$bad" ]; then
 				echo "FAIL: $cc: $what: branches or addresses depend on the secret in:"

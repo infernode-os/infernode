@@ -1491,7 +1491,13 @@ arrowtype(Type *t, Decl *adtt)
 
 		if(id->store == Dwundef)
 			return terror;
+		if(id->ty->kind == Tarrow && id->ty->rec){	/* g: g->a */
+			error(t->src.start, "%s's type cannot be determined", id->sym->name);
+			return terror;
+		}
+		t->rec = 1;
 		tt = id->ty = verifytypes(id->ty, adtt, nil);
+		t->rec = 0;
 		if(tt == nil){
 			error(t->tof->src.start, "%T is not a module", t->tof);
 			return terror;
@@ -3991,6 +3997,12 @@ tprint(char *buf, char *end, Type *t)
 		return buf;
 	if(t->kind >= Tend)
 		return seprint(buf, end, "kind %d", t->kind);
+	if(t->pr && t->decl != nil){		/* it is within itself, as in g: g->a */
+		if(t->decl->dot != nil && !isimpmod(t->decl->dot->sym))
+			buf = seprint(buf, end, "%s->", t->decl->dot->sym->name);
+		return seprint(buf, end, "%s", t->decl->sym->name);
+	}
+	t->pr = 1;
 	switch(t->kind){
 	case Tarrow:
 		buf = seprint(buf, end, "%T->%s", t->tof, t->decl->sym->name);
@@ -4115,6 +4127,7 @@ tprint(char *buf, char *end, Type *t)
 		yyerror("tprint: unknown type kind %d", t->kind);
 		break;
 	}
+	t->pr = 0;
 	return buf;
 }
 

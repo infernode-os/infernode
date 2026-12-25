@@ -97,6 +97,13 @@ write stdin
 key q
 sleep 2
 
+# a stream of documents (-s) whose first is a megabyte on one line
+wm/page -s < /tmp/page-stream.mmd &
+sleep 8
+write stream
+key q
+sleep 2
+
 # links (tests/page/links.pdf, at 160% its link to example.com is at
 # 200 300, to page 2 at 200 465, by name at 200 590 in the window):
 # button 1 clicked on one to a page goes to it; one to a URI is plumbed,

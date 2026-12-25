@@ -822,35 +822,49 @@ head(f: string): array of byte
 }
 
 # A document of a stream, to a line holding only a form feed (not
-# kept) or the end: (it, whether more may follow)
+# kept) or the end: (it, whether more may follow).  What was read past
+# it waits in ahead.  (It was read a byte at a time, the line copied at
+# each: one of a megabyte took minutes.)
+ahead: array of byte;
+nahead := 0;
+
 readdoc(fd: ref Sys->FD): (array of byte, int)
 {
-	d := array[0] of byte;
-	line := array[0] of byte;
-	b := array[1] of byte;
+	d := ahead;
+	n := nahead;
+	ahead = nil;
+	nahead = 0;
+	if(d == nil)
+		d = array[8192] of byte;
+	line := 0;	# where the line being looked through begins
+	at := 0;
 	for(;;){
-		if(sys->read(fd, b, 1) != 1){
-			d = cat(d, line);
-			if(len d == 0)
-				return (nil, 0);
-			return (d, 0);
+		for(; at < n; at++){
+			if(d[at] != byte '\n')
+				continue;
+			if(at - line == 1 && d[line] == byte '\f'){
+				nahead = n - (at + 1);
+				ahead = array[nahead + 8192] of byte;
+				ahead[0:] = d[at+1:n];
+				return (d[0:line], 1);
+			}
+			line = at + 1;
 		}
-		line = cat(line, b);
-		if(b[0] != byte '\n')
-			continue;
-		if(len line == 2 && line[0] == byte '\f')
-			return (d, 1);
-		d = cat(d, line);
-		line = array[0] of byte;
+		if(n == len d){
+			if(n >= MAXREAD)
+				return (d, 1);	# as much as readall takes
+			nd := array[2 * n] of byte;
+			nd[0:] = d;
+			d = nd;
+		}
+		r := sys->read(fd, d[n:], len d - n);
+		if(r <= 0){
+			if(n == 0)
+				return (nil, 0);
+			return (d[0:n], 0);
+		}
+		n += r;
 	}
-}
-
-cat(a, b: array of byte): array of byte
-{
-	c := array[len a + len b] of byte;
-	c[0:] = a;
-	c[len a:] = b;
-	return c;
 }
 
 streamer(fd: ref Sys->FD, c: chan of array of byte)

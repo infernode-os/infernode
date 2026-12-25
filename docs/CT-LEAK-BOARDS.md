@@ -2,10 +2,11 @@
 
 `tests/host/ct_leak_test.sh` runs libsec's core primitives under the leak
 tools of `pdfinn/crypto-notes` (`tools/ct`; MIT or CC0, not in this tree).
-It was run on x86-64 Linux only. This is the list of what that did not
-cover, most of it because it needs an AArch64 machine: a Pi 4, a Pi 5 or
-the Jetson running Linux (the tools run a Linux process; they do not run
-in the native kernel).
+It was first run on x86-64 Linux only. This is the list of what that did
+not cover, what has been done since on AArch64 (a Pi 4, a Pi 5, a Pi Zero
+2 W and a Jetson, running Linux: the tools run a Linux process, and do not
+run in the native kernel; an Apple M4 for the timing test), and what is
+left.
 
 ## What was done (x86-64, gcc and clang, `-O`, `-O` hardened, `-O2`)
 
@@ -20,21 +21,16 @@ in the native kernel).
 
 ## To run on a board
 
-1. **armtaint, the AArch64 taint tracker.** The Pis and the Jetson run
-   code no x86 run saw: `aesarm64.c`, `ghasharm64.c`, `sha256arm64.c`,
-   and what gcc and clang make of `ecc.c` and the lattice code there.
-
-       cd crypto-notes/tools/ct/armtaint && sudo apt install llvm && make
-       ./link.sh OUT libsec $ROOT/tests/host/ctleak/adapter.c $ROOT/libsec/{ecc,securezero,nonce,hmac,sha2,...}.c \
-           -I$ROOT/Linux/arm64/include -I$ROOT/include -I$ROOT/libmp -O -fno-strict-aliasing -fcommon -w
-       python3 armtaint.py OUT/libsec --accept $ROOT/tests/host/ctleak/accept
-
-   The source list is `SRCS` in `ct_leak_test.sh`. Run it at `-O` and at
-   `-O2 -mgeneral-regs-only` (the native kernels' flags, where the C AES
-   and GHASH are used and not the instructions). The accept file's lines
-   name functions and should carry over; armtaint's report kinds add
-   `shift count`. On a Pi 4 (no AES instructions) and a Pi 5 (with them)
-   the AES paths differ: run both.
+1. **armtaint, the AArch64 taint tracker.** Done, and part of the test:
+   on AArch64 Linux `ct_leak_test.sh` runs it by gcc and clang, at `-O`
+   and at `-O2 -mgeneral-regs-only` (the native kernels' flags, where the
+   C AES and GHASH are used and not the instructions), over the three
+   adapters. On the Jetson, 25 December 2026, 55 operations in each of the
+   four builds: no secret reaches a branch, an address or a variable-time
+   instruction but for what `tests/host/ctleak/accept` lists. One line
+   there is for a false alarm of clang's, an index that is always 0 where
+   it is used, in secp256k1's signature. A core without the AES
+   instructions (a Pi 4) takes the C, which the second set of flags has.
 
 2. **scan on AArch64, and the depth of each operation.** `secureStackClear`
    is given a size a little over the deepest the operation's stack goes,
@@ -77,9 +73,9 @@ in the native kernel).
 
 5. **The timing test.** Done on a Pi 5 (Cortex-A76) and a Pi Zero 2 W
    (Cortex-A53), in the native kernel and under Linux, and on a Pi 4
-   (Cortex-A72) under Linux: see TIMING, below. Left to do: an Apple M4
-   with nothing else running (P-384 was too noisy to judge there on a
-   desk in use).
+   (Cortex-A72) under Linux: see TIMING, below. On an Apple M4 the
+   post-quantum operations alone, on a desk in use. Left to do there:
+   P-384 and SLH-DSA's tree, both too noisy to judge.
 
 6. **DIT.** Arm cores promise data-independent timing for the instructions
    the constant-time code uses only while `PSTATE.DIT` is set. libsec's
@@ -171,11 +167,46 @@ and ML-DSA's and ML-KEM's sources reworked). Decryption
 is without the class of a bad tag, which is refused early: that it was
 bad is the answer. Key generation in ML-KEM and ML-DSA differs, by the
 rejection sampling; ML-DSA's whole signature is too noisy for this test
-to judge. The controls with a leak put in were found on every board. On
+to judge (one attempt of it is judged below). The controls with a leak put in were found on every board. On
 the Zero the control that has none was found to differ as well: its own
 arithmetic (`a = a*b + c`) goes to 0 for one input in four, which the
 core multiplies faster. With the top bit of a and b set it passes, at a
 limit of 0.02 cycles.
+
+**The post-quantum pieces**, 25 December 2026, crypto of e750196a5. A
+whole ML-DSA signature is too noisy because its number of attempts, which
+is public, varies; a whole SLH-DSA signature is too long. `adapter3.c`
+has what is left when the public part is held still: a signature accepted
+at its first attempt with the secret vectors as inputs, key generation
+under one public matrix, decapsulation under a secret vector that is an
+input, and SLH-DSA's parts that take the secret seeds, on small trees
+(two FORS trees of sixteen leaves; a one-time signature with a Merkle tree
+of four). The boards as above; the Apple M4 under macOS, on a desk in use.
+
+| cycles, limit | Pi 5 | Pi 4 | Apple M4 |
+|---|---|---|---|
+| ML-DSA-65 signature, one attempt | 815376, 150 | 1184521, 220 | 356297, 160 |
+| ML-DSA-87 signature, one attempt | 1221902, 190 | 1892754, 350 | 550127, 240 |
+| ML-KEM-768 key generation | 160817, 12 | 256794, 16 | 71651, 7.4 |
+| ML-KEM-768 decapsulation | 250437, 19 | 379163, 21 | 107779, 12 |
+| ML-KEM-1024 key generation | 244744, 21 | 399624, 24 | 108964, 13 |
+| ML-KEM-1024 decapsulation | 354655, 19 | 558600, 39 | 154224, 22 |
+| SLH-DSA-192s PRF | 1642, 0.11 | 3101, 0.027 | 833, 0.94 |
+| SLH-DSA-192s message PRF | 1708, 0.14 | 3162, 0.0099 | 834, 1.1 |
+| SLH-DSA-192s FORS | 160796, 10 | 296611, 1 | 77722, 16 |
+| SLH-DSA-192s one-time signature, tree | 6056756, 130 | 11173089, 110 | no verdict |
+| SLH-DSA-256s PRF | 1674, 0.13 | 3152, 0.02 | 834, 1.1 |
+| SLH-DSA-256s message PRF | 1736, 0.16 | 3272, 0.0095 | 834, 0.95 |
+| SLH-DSA-256s FORS | 164339, 12 | 298790, 1.5 | 79379, 15 |
+| SLH-DSA-256s one-time signature, tree | 8152713, 130 | 14744981, 25 | no verdict |
+
+All with a verdict pass: 14 of 14 on each Pi, 12 of 14 on the M4, where
+the two long ones were too noisy (limits of 680 and 970 cycles with 60 s
+samples). The ML-DSA rows judge a shift of the time alone, not its spread:
+the challenge's sampling and the hint's packing, both public, still vary.
+A leak planted after the signature, a step for each of the first 256
+coefficients that has one value, is found on both Pis at both sizes and on
+the M4 at ML-DSA-65, the one tried there; so are the controls.
 
 ## COST
 
@@ -250,10 +281,8 @@ Pi 5 and a millisecond on a Zero: not what a handshake waits for.  AES-GCM
 alone read 2.5% slower on the Pi 5 (369 to 360); nothing here changed
 AES-GCM, and it is not explained.
 
-Also from that run, open: `tests/host/ctleak/accept` does not match
-armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
-public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
-`ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
+Also from that run, open (`tests/host/ctleak/accept`, which did not match
+armtaint's output, now does): `ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
 Linux, on master too (their allowance goes by function names); the timing
 test and a Pi 4 were not run.
 
@@ -318,8 +347,9 @@ the owner's to decide (measured here against copies built from the notes):
 
 ## Not covered anywhere yet
 
-- SLH-DSA signing (too long for a stepper: key generation alone is
-  3,300 million instructions; time it, and scan it), RSA key
+- A whole SLH-DSA signature (too long for a stepper: key generation alone
+  is 3,300 million instructions). Its parts that take the secret seeds
+  are covered, on small trees (`adapter3.c`). SLH-DSA under scan. RSA key
   generation, and RSA's blinding number: it is inverted by libmp's
   general arithmetic, whose time and sizes follow it, and the test
   gives it as known. DSA, ElGamal and the rest of libmp are in their

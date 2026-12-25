@@ -18,6 +18,28 @@ in the native kernel).
 | timing (`-t`, gcc `-O`) | ECDH, encaps, decaps, AES-GCM both ways, HMAC, X25519 pass. On a shared VM: ECDH's limit was 4,300 cycles in 2.6 million |
 | left behind | 136 to 784 bytes of values made from the secret were left on the stack by the arithmetic leaves; `secureStackClear` (libsec/securezero.c) clears them, and steptaint `--cleared` now finds none on stack or heap |
 
+## What was done for AArch64, under QEMU
+
+`tests/host/ct_leak_arm64_test.sh` builds both adapters with a cross
+compiler (gcc 13 at `-O`, `-O2` and `-O2 -mgeneral-regs-only`; clang 18 at
+`-O` and `-O2`) and runs them under `qemu-aarch64` (8.2, `-cpu max` with SVE
+off), or on the processor where that is AArch64. 25 December 2026, on an
+x86-64 host:
+
+| | |
+|---|---|
+| armtaint | all 17 operations of the first adapter and 24 of the second's 25, at each of the five builds: no report but the decisions `accept` lists, the same ones as on x86-64 (armtaint writes a place without "at", and gcc at `-O2` names a specialised copy `f.constprop.0`: the lines of `accept` take both). The AES, PMULL and SHA-256 instructions are what ran (`--forms` lists `aese`, `aesmc`); the C AES and GHASH a Pi 4 uses are the second adapter's `aes256c` |
+| one new line in `accept` | clang keeps the 0 it has just branched on (r or s of 0 in secp256k1's signature, a public decision) in its register and counts the next loops' indices up from it. The register is made from a secret, and holds 0 whenever the loads are reached |
+| scan (`-O`, gcc and clang) | nothing made from a secret left on the stack, the heap or in data by any of the 41 operations: the constants of step 2 below hold for these compilers' frames. Registers and vectors, as on x86-64 |
+| not run | RSA's private operation: armtaint also runs each call with the secrets all zero, and a key of zeros is no key (libmp stops at a division by 0). SLH-DSA: too long for a stepper under an emulator; `slhdsa_test.sh` now signs under valgrind with SK.seed secret (x86-64) |
+| armtaint's own self-test | its planted leaks are all caught but the five in SVE code (SVE is off: QEMU 8.2 stops on an SVE store, and its `armstep_tries`, which tries every instruction form, cannot run there). crypto-notes' `qemu.sh` builds QEMU 11.1, which this machine could not fetch |
+
+So steps 1 and 2 below have been done once, on an emulated processor. An
+emulator runs the same instructions on the same registers, and what
+armtaint and scan ask (which instructions meet a secret, what is left) does
+not depend on a core's timing: a board is a second opinion for them, with
+its own compiler's version. What only a board can say is steps 3 to 6.
+
 ## To run on a board
 
 1. **armtaint, the AArch64 taint tracker.** The Pis and the Jetson run
@@ -250,12 +272,15 @@ Pi 5 and a millisecond on a Zero: not what a handshake waits for.  AES-GCM
 alone read 2.5% slower on the Pi 5 (369 to 360); nothing here changed
 AES-GCM, and it is not explained.
 
-Also from that run, open: `tests/host/ctleak/accept` does not match
-armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
-public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
-`ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
-Linux, on master too (their allowance goes by function names); the timing
-test and a Pi 4 were not run.
+Also from that run: `tests/host/ctleak/accept` did not match armtaint's
+output on AArch64 (its format, and gcc's `.constprop` names), so public
+decisions in `ecc.c` and `secp256k1.c` showed as unaccepted there; it takes
+both now (`ct_leak_arm64_test.sh`, above). Open: `ecc_test` and
+`secp256k1_test`'s valgrind stages failed with clang on ARM64 Linux, on
+master too (their allowance goes by function names; secp256k1's has since
+been given the two functions clang's known-zero register shows in, which
+are the two armtaint names under QEMU, and ecc.c is clean there with clang
+18: run both again on the board); the timing test and a Pi 4 were not run.
 
 Traced since, on x86-64, where scan says the same: scan's "the sizes of
 heap or mappings follow the secret" of ML-DSA signing was the number of
@@ -263,7 +288,7 @@ rejections, which is public by design. `matvec_mul_dsa` allocated two
 polynomials at each call, and signing calls it once for each attempt, so
 the heap held two blocks more for each rejection. They are now two
 polynomials of the caller's state, allocated once, and scan no longer
-reports it (to be confirmed on AArch64 with the rest).
+reports it, on AArch64 neither (`ct_leak_arm64_test.sh`, under QEMU).
 
 For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
 this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384
@@ -318,8 +343,14 @@ the owner's to decide (measured here against copies built from the notes):
 
 ## Not covered anywhere yet
 
-- SLH-DSA signing (too long for a stepper: key generation alone is
-  3,300 million instructions; time it, and scan it), RSA key
+- SLH-DSA signing under a stepper (key generation alone is 3,300
+  million instructions). `slhdsa_test.sh` signs under valgrind with
+  SK.seed marked secret: the only branches it reaches are the chain
+  lengths of the nodes the one-time keys sign and the check that the
+  signature verifies, both of values in the signature. Its time has
+  not been measured. scan (x86-64) on key generation finds 72 bytes
+  on the stack, the tree's nodes that `accept` lists for steptaint;
+  on signing it compared too few calls to say. RSA key
   generation, and RSA's blinding number: it is inverted by libmp's
   general arithmetic, whose time and sizes follow it, and the test
   gives it as known. DSA, ElGamal and the rest of libmp are in their

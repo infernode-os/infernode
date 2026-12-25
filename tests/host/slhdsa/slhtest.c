@@ -35,6 +35,9 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef CTGRIND
+#include <valgrind/memcheck.h>
+#endif
 
 /* genrandom: the bytes a test queued (key generation's seeds, opt_rand), else the host's */
 static uchar rngq[256];
@@ -625,9 +628,55 @@ cli(void)
 	return 0;
 }
 
+/*
+ * Constant time (ctgrind): a signature made under valgrind with SK.seed,
+ * which every one-time key and FORS secret is made of, marked
+ * undefined, so that a branch or an address that depends on it is
+ * reported.  SK.prf is left: R is made of it, R is in the signature,
+ * and the message's digest (which FORS leaves and which tree and leaf)
+ * is made of R; with it secret every index would be.  The test's own
+ * values are fixed, so the reports are the same from run to run.
+ */
+static int
+ct(int set)
+{
+#ifdef CTGRIND
+	static uchar pk[SLHDSA256S_PKLEN], sk[SLHDSA256S_SKLEN], sig[SLHDSA256S_SIGLEN], msg[64], seeds[3*32], rnd[32];
+	int i, n, rc;
+
+	n = set == 192 ? 24 : 32;
+	for(i = 0; i < sizeof seeds; i++)
+		seeds[i] = i + set;
+	for(i = 0; i < sizeof msg; i++)
+		msg[i] = 3*i;
+	if(slhdsa_keygen_internal(set, pk, sk, seeds, seeds + n, seeds + 2*n) != 0)
+		return 2;
+	VALGRIND_MAKE_MEM_UNDEFINED(sk, n);
+	memset(rnd, 0x5C, sizeof rnd);
+	rngqn = n;
+	rngqp = 0;
+	memmove(rngq, rnd, n);
+	rc = set == 192 ? slhdsa192s_sign(sig, msg, sizeof msg, sk) : slhdsa256s_sign(sig, msg, sizeof msg, sk);
+	VALGRIND_MAKE_MEM_DEFINED(sig, siglen(set));
+	VALGRIND_MAKE_MEM_DEFINED(&rc, sizeof rc);
+	if(rc != 0 || verify(set, sig, siglen(set), msg, sizeof msg, pk) != 1){
+		fprintf(stderr, "FAIL: SLH-DSA-%ds: signing with the key marked secret\n", set);
+		return 1;
+	}
+	printf("SLH-DSA-%ds signed\n", set);
+	return 0;
+#else
+	USED(set);
+	fprintf(stderr, "slhtest: not built with -DCTGRIND\n");
+	return 2;
+#endif
+}
+
 int
 main(int argc, char **argv)
 {
+	if(argc >= 3 && strcmp(argv[1], "ct") == 0)
+		return ct(atoi(argv[2]));
 	if(argc >= 2 && strcmp(argv[1], "forge") == 0)
 		return forge();
 	if(argc >= 2 && strcmp(argv[1], "cli") == 0)

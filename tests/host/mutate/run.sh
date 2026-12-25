@@ -15,7 +15,8 @@
 # the test read, and their commands.  A set takes an hour or so
 # (ecc: 869 mutants, two hours on four cores; mlkem 2431, an hour and three
 # quarters; mldsa 2953, two and a quarter; slhdsa
-# 1619, two and a half, most of it the survivors' real signatures); JOBS is how many at a time.
+# 1628, two and a half, most of it the survivors' real signatures; sha3
+# 537, a quarter of an hour); JOBS is how many at a time.
 # Not a test CI runs.
 #
 # MUTATE names crypto-notes' tools/mutate (default:

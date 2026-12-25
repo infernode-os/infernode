@@ -693,7 +693,7 @@ startreplay(path: string): string
 	fds[1] = nil;
 	streamfrom(fds[0]);
 	if(width <= 0)
-		return sys->sprint("%s: not a YUV4MPEG2 stream", path);
+		return path + ": nothing to replay";	# pacer has said why
 	return nil;
 }
 
@@ -706,11 +706,13 @@ pacer(fd, wfd: ref Sys->FD)
 	if(hdr == nil)
 		return;
 	(w, h, f) := parsehdr(hdr);
-	if(w <= 0 || h <= 0)
+	if(w <= 0 || h <= 0){
+		sys->fprint(stderr, "vid9p: %s\n", notserved(hdr));
 		return;
+	}
 	if(f <= 0 || f > 120)
 		f = 25;
-	fsz := w*h + 2*(w/2)*(h/2);
+	fsz := y4msize(w, h);
 	start := big len hdr + big 1;	# the first frame's offset
 	if(writeall(wfd, cat(hdr, array[] of {byte '\n'})) < 0)
 		return;
@@ -855,11 +857,13 @@ feed(fd: ref Sys->FD, told: array of int)
 	if(hdr == nil)
 		return;
 	(w, h, f) := parsehdr(hdr);
-	if(w <= 0 || h <= 0)
+	if(w <= 0 || h <= 0){
+		sys->fprint(stderr, "vid9p: source: %s\n", notserved(hdr));
 		return;
+	}
 	told[0] = 1;
-	geoc <-= (w, h, f);
-	fsz := w*h + 2*(w/2)*(h/2);
+	geoc <-= (w & ~1, h & ~1, f);
+	fsz := y4msize(w, h);
 	buf = rest;
 	for(;;){
 		# each frame is "FRAME[ params]\n" then fsz payload bytes
@@ -871,7 +875,7 @@ feed(fd: ref Sys->FD, told: array of int)
 		if(payload == nil)
 			break;
 		buf = r2;
-		framec <-= payload;
+		framec <-= even(payload, w, h);
 	}
 }
 
@@ -948,14 +952,59 @@ parsehdr(hdr: array of byte): (int, int, int)
 		'W' => w = dim(t[1:]);
 		'H' => h = dim(t[1:]);
 		'F' => f = dim(t[1:]);	# "25:1" -> 25
+		'C' =>
+			# 4:4:4, or ten bits, was served as frames of 4:2:0
+			case t[1:] {
+			"420" or "420jpeg" or "420mpeg2" or "420paldv" => ;
+			* =>	return (0, 0, 0);
+			}
 		}
 	}
 	# A size is the source's word (a decoder passes on what its media
 	# says).  65536 by 65536 made a frame size of -2^31: a negative
 	# index in the static loader, a negative slice in the feeder.
-	if(w > Maxdim || h > Maxdim)
+	if(w > Maxdim || h > Maxdim || w < 2 || h < 2)
 		return (0, 0, 0);
 	return (w, h, f);
+}
+
+notserved(hdr: array of byte): string
+{
+	if(len hdr > 80)
+		hdr = hdr[0:80];
+	return sys->sprint("not frames this serves, 8-bit 4:2:0 of 2x2 to %dx%d: %q", Maxdim, Maxdim, string hdr);
+}
+
+# A frame's bytes in a y4m file: a side of the colour planes is half the
+# picture's, rounded up.
+y4msize(w, h: int): int
+{
+	return w*h + 2*((w+1)/2)*((h+1)/2);
+}
+
+# The frame without an odd last column or row.  A feed's sizes are even
+# (every reader halves them): a clip 853 wide, its colour planes taken
+# for 426, was served sheared, each frame a little further into the file.
+even(b: array of byte, w, h: int): array of byte
+{
+	if(((w|h) & 1) == 0)
+		return b;
+	(cw, ch) := ((w+1)/2, (h+1)/2);
+	(ew, eh) := (w & ~1, h & ~1);
+	nb := array[ew*eh*3/2] of byte;
+	o := 0;
+	for(i := 0; i < eh; i++){
+		nb[o:] = b[i*w:i*w+ew];
+		o += ew;
+	}
+	for(pl := 0; pl < 2; pl++){
+		c := w*h + pl*cw*ch;
+		for(i = 0; i < eh/2; i++){
+			nb[o:] = b[c+i*cw:c+i*cw+ew/2];
+			o += ew/2;
+		}
+	}
+	return nb;
 }
 
 # The digits a header field begins with, as a number; 0 if there are
@@ -992,8 +1041,8 @@ loadvideo(path: string): string
 	nl := findnl(data, 0);
 	(w, h, f) := parsehdr(data[0:nl]);
 	if(w <= 0 || h <= 0)
-		return sys->sprint("%s: bad dimensions %dx%d", path, w, h);
-	fsz := w*h + 2*(w/2)*(h/2);
+		return path + ": " + notserved(data[0:nl]);
+	ysz := y4msize(w, h);
 
 	# pass 1: count whole frames present
 	p := nl+1; n := 0;
@@ -1002,19 +1051,23 @@ loadvideo(path: string): string
 		if(fl >= len data)
 			break;
 		ps := fl+1;
-		if(ps+fsz > len data)
+		if(ps+ysz > len data)
 			break;
-		p = ps+fsz; n++;
+		p = ps+ysz; n++;
 	}
 
 	# pass 2: copy the I420 payloads contiguously
+	(ow, oh) := (w, h);
+	w &= ~1;
+	h &= ~1;
+	fsz := w*h*3/2;
 	nb := array[n*fsz] of byte;
 	p = nl+1;
 	for(k := 0; k < n; k++){
 		fl := findnl(data, p);
 		ps := fl+1;
-		nb[k*fsz:] = data[ps:ps+fsz];
-		p = ps+fsz;
+		nb[k*fsz:] = even(data[ps:ps+ysz], ow, oh);
+		p = ps+ysz;
 	}
 
 	streaming = 0;

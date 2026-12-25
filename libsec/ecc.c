@@ -34,6 +34,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 enum {
@@ -1051,18 +1052,21 @@ ecdsasignclear(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash,
 int
 p256_keygen(uchar priv[32], ECpoint *pub)
 {
+	DITON;
 	return keygenclear(&P256, priv, pub->x, pub->y);
 }
 
 int
 p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub)
 {
+	DITON;
 	return ecdhclear(&P256, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen)
 {
+	DITON;
 	return ecdsasignclear(&P256, sig, priv, hash, hashlen);
 }
 
@@ -1075,18 +1079,21 @@ p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen)
 int
 p384_keygen(uchar priv[48], ECpoint384 *pub)
 {
+	DITON;
 	return keygenclear(&P384, priv, pub->x, pub->y);
 }
 
 int
 p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub)
 {
+	DITON;
 	return ecdhclear(&P384, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen)
 {
+	DITON;
 	return ecdsasignclear(&P384, sig, priv, hash, hashlen);
 }
 

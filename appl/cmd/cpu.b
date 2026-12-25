@@ -10,6 +10,7 @@ include "string.m";
 include "arg.m";
 include "keyring.m";
 include "security.m";
+include "lenddev.m";
 
 DEFCMD:	con "/dis/sh";
 Rstyx2:	con "!rstyx2";
@@ -148,32 +149,33 @@ init(nil: ref Context, argv: list of string)
 	if(!legacy)
 		expectack(fd);
 
-	# The remote command needs the caller's devices, not its credentials,
-	# home directory and host mounts.  Build a one-use export root containing
-	# only /dev unless the caller explicitly supplies a wider tree with -e.
-	# FORKNS keeps the temporary bind private to this cpu invocation.
-	private := 0;
+	# The remote command needs a console, and a screen if this one is
+	# free, not the caller's other devices, credentials, home directory
+	# and host mounts (lenddev(2)), unless the caller names a tree with
+	# -e.  FORKNS keeps what is mounted for it private to this process.
 	if(exportroot == nil) {
 		if(sys->pctl(Sys->FORKNS, nil) < 0) {
 			sys->fprint(stderr, "cpu: cannot fork export namespace: %r\n");
 			raise "fail:export namespace";
 		}
-		exportroot = mkexportroot();
-		private = 1;
+		lenddev := load Lenddev Lenddev->PATH;
+		if(lenddev == nil)
+			badmodule(Lenddev->PATH);
+		(exportroot, err) = lenddev->mkroot();
+		if(err != nil) {
+			sys->fprint(stderr, "cpu: cannot make the tree to export: %s\n", err);
+			raise "fail:export root";
+		}
 	}
 	dev := exportroot + "/dev";
 	if(exportroot == "/")
 		dev = "/dev";
 	if(!exists(dev)) {
 		sys->fprint(stderr, "cpu: export root %s has no dev directory\n", exportroot);
-		if(private)
-			rmexportroot(exportroot);
 		raise "fail:bad export root";
 	}
 
 	rc := sys->export(fd, exportroot, sys->EXPWAIT);
-	if(private)
-		rmexportroot(exportroot);
 	if(rc < 0){
 		sys->fprint(stderr, "cpu: export failed: %r\n");
 		raise "fail:export error";
@@ -187,41 +189,6 @@ expectack(fd: ref Sys->FD)
 		sys->fprint(stderr, "cpu: server rejected request before export\n");
 		raise "fail:request rejected";
 	}
-}
-
-mkexportroot(): string
-{
-	base := "/tmp/cpu-export-" + string sys->pctl(0, nil) + "-" + string sys->millisec();
-	root := base;
-	for(i := 0; i < 10; i++) {
-		if(i > 0)
-			root = base + "-" + string i;
-		fd := sys->create(root, Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil)
-			continue;
-		fd = nil;
-		fd = sys->create(root + "/dev", Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil) {
-			sys->remove(root);
-			continue;
-		}
-		fd = nil;
-		if(sys->bind("/dev", root + "/dev", Sys->MREPL) < 0) {
-			sys->remove(root + "/dev");
-			sys->remove(root);
-			continue;
-		}
-		return root;
-	}
-	sys->fprint(stderr, "cpu: cannot make private export root: %r\n");
-	raise "fail:export root";
-}
-
-rmexportroot(root: string)
-{
-	sys->unmount(nil, root + "/dev");
-	sys->remove(root + "/dev");
-	sys->remove(root);
 }
 
 exists(file: string): int

@@ -7,7 +7,9 @@
 # arrow and page keys leaves it unchanged (Exit does not ask), text typed
 # and saved is the file with it added and nothing more, a name that does
 # not exist is a new file written by Save, and text not saved makes Exit
-# ask.
+# ask.  Then where it lost text (tests/edit/cases.sh): an Open that fails
+# leaves the text, a } typed in Limbo mode leaves the line it ends, and a
+# file that cannot be read whole is refused.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -31,8 +33,15 @@ trap 'rm -f "$LOG"; rm -rf "$D"' EXIT
 printf 'line one\nline two\n' > "$D/read.txt"
 printf 'line one\nline two\n' > "$D/save.txt"
 cd "$ROOT"
+for c in open limbo read; do
+	mkdir "$D/$c"
+	SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -pheap=256m -pimage=256m -g1000x800 -r"$ROOT" \
+		/dis/sh.dis -c "bind -c /$T/$c /tmp; wm/wm sh /tests/edit/cases.sh $c" \
+		</dev/null >"$D/$c/log" 2>&1 &
+done
 SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
 	/dis/sh.dis -c "wm/wm sh /tests/edit/drive.sh /$T" </dev/null >"$LOG" 2>&1 || true
+wait
 
 failed=0
 ok() { echo "PASS: $*"; }
@@ -101,5 +110,20 @@ fi
 [ "$(cat "$D/read.txt")" = "$(printf 'line one\nline two')" ] \
 	&& ok "the file not saved is unchanged" \
 	|| bad "read.txt changed: '$(cat "$D/read.txt")'"
+
+came() { sed -n "s/^C $1 //p" "$D/$1/log"; }
+[ "$(came open)" = "10 precious" ] \
+	&& ok "an Open that fails and is cancelled leaves the text" \
+	|| bad "a failed Open, then Save, wrote '$(came open)', not '10 precious'"
+[ "$(came limbo)" = "one();} two();" ] \
+	&& ok "a } in Limbo mode at the end of a line leaves the line" \
+	|| bad "a } typed after one(); left '$(came limbo)'"
+# the dialog that says so comes first, narrower than the editor
+set -- $(came read) 0 0 0 0 0
+if [ "$4" -gt 0 ] && [ "$4" -lt 500 ]; then
+	ok "a file that cannot be read whole is not shown as if it had been"
+else
+	bad "a file whose second read fails was opened (windows: $(came read))"
+fi
 
 exit $failed

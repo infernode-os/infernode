@@ -11,6 +11,7 @@
  */
 
 #include <lib9.h>
+#include <dit.h>
 #include <kernel.h>
 #include <isa.h>
 #include "interp.h"
@@ -1868,6 +1869,7 @@ enum { Edstack = 6144 };
 static void
 ed25519_create_keypair(uchar *pk, uchar *sk, const uchar *seed)
 {
+	DITON;
 	void (*volatile f)(uchar*, uchar*, const uchar*) = keypair_work;
 
 	f(pk, sk, seed);
@@ -1879,6 +1881,7 @@ static void	sign_work(uchar*, const uchar*, ulong, const uchar*);
 static void
 ed25519_sign(uchar *sig, const uchar *m, ulong mlen, const uchar *sk)
 {
+	DITON;
 	void (*volatile f)(uchar*, const uchar*, ulong, const uchar*) = sign_work;
 
 	f(sig, m, mlen, sk);

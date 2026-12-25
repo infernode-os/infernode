@@ -642,7 +642,10 @@ copytheme()
 		return;
 	}
 	b := array of byte data;
-	sys->write(fd, b, len b);
+	if(sys->write(fd, b, len b) != len b){
+		flashstatus(sys->sprint("cannot write theme %s: %r", name));
+		return;
+	}
 	flashstatus("new theme " + name + " (a copy of " + cur + "); pick it to use it");
 }
 
@@ -741,7 +744,7 @@ panelllm()
 			tk->cmd(top, "scrollbar .content.modlsf.sb -command {.content.modlsf.lb yview}" +
 				" -background " + c_bg);
 			for(i := 0; i < len llm_models; i++)
-				tk->cmd(top, sys->sprint(".content.modlsf.lb insert end {%s}", llm_models[i]));
+				tk->cmd(top, ".content.modlsf.lb insert end " + tk->quote(llm_models[i]));
 			if(len llm_models > nvis)
 				tk->cmd(top, "pack .content.modlsf.sb -side left -fill y");
 			tk->cmd(top, "pack .content.modlsf.lb -side left -fill x -expand 1");
@@ -804,7 +807,7 @@ panelpaths()
 		" -background %s -foreground %s -selectbackground %s -selectforeground %s",
 		SFONT, c_bg, c_fg, c_selbg, c_seltext));
 	for(i := 0; i < len path_items; i++)
-		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
+		tk->cmd(top, ".content.lb insert end " + tk->quote(path_items[i]));
 	tk->cmd(top, "pack .content.lb -side top -fill both -expand 1 -pady 2");
 	entryrow("padd", "");
 	btn("pbind", "Bind", "bind");
@@ -2395,7 +2398,7 @@ refreshpaths()
 	path_items = readlines("/tool/paths");
 	tk->cmd(top, ".content.lb delete 0 end");
 	for(i := 0; i < len path_items; i++)
-		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
+		tk->cmd(top, ".content.lb insert end " + tk->quote(path_items[i]));
 	tk->cmd(top, "update");
 }
 
@@ -2422,8 +2425,9 @@ applyllm()
 		# namespace established by /lib/sh/profile at boot time, so
 		# mounting from this user-space process would not be visible
 		# to wm's children (Veltro etc). Tell the user to restart.
-		writellmconfig_full("remote", "", "", "", addr,
-			"keyring", Keyringinst->DEFAULT_PATH);
+		if(!writellmconfig_full("remote", "", "", "", addr,
+			"keyring", Keyringinst->DEFAULT_PATH))
+			return;
 		if(keyring_present())
 			flashstatus("LLM dial + keyring saved — close InferNode and relaunch");
 		else
@@ -2453,12 +2457,14 @@ applyllm()
 				flashstatus("llmctl error: " + err);
 				return;
 			}
-			writellmconfig("local", backend, url, model, "");
+			if(!writellmconfig("local", backend, url, model, ""))
+				return;
 			flashstatus(gatelabel(backend) +
 				" gateway active — restart llmsrv for the new URL to be dialed");
 			return;
 		}
-		writellmconfig("local", backend, url, model, "");
+		if(!writellmconfig("local", backend, url, model, ""))
+			return;
 		flashstatus("saved — start " + gatename + " on the host (" + gatedir +
 			"), then relaunch");
 		return;
@@ -2482,7 +2488,8 @@ applyllm()
 				return;
 			}
 			# llmctl wrote `url=` for us; preserve model and reload.
-			writellmconfig("local", backend, url, model, "");
+			if(!writellmconfig("local", backend, url, model, ""))
+				return;
 			flashstatus(sys->sprint(
 				"switched to %s — restart llmsrv for the new URL to be dialed",
 				stack));
@@ -2490,7 +2497,8 @@ applyllm()
 		}
 	}
 
-	writellmconfig("local", backend, url, model, "");
+	if(!writellmconfig("local", backend, url, model, ""))
+		return;
 	flashstatus("LLM config saved — restart llmsrv for backend/URL changes");
 }
 
@@ -2603,9 +2611,10 @@ readllmmodels(): array of string
 	return readlines("/mnt/llm/models");
 }
 
-writellmconfig(mode, backend, url, model, dial: string)
+# Write the configuration; 0 if it could not be, said in the status line
+writellmconfig(mode, backend, url, model, dial: string): int
 {
-	writellmconfig_full(mode, backend, url, model, dial, "", "");
+	return writellmconfig_full(mode, backend, url, model, dial, "", "");
 }
 
 # Extended form that also writes auth=/keyfile= when those are set.
@@ -2614,7 +2623,7 @@ writellmconfig(mode, backend, url, model, dial: string)
 # non-empty values to overwrite them — Remote 9P (INFR-169) takes
 # auth="keyring" + keyfile=Keyringinst->DEFAULT_PATH so the boot path uses
 # mount -k instead of falling through to anonymous mount -A.
-writellmconfig_full(mode, backend, url, model, dial, auth, keyfile: string)
+writellmconfig_full(mode, backend, url, model, dial, auth, keyfile: string): int
 {
 	# Preserve unknown keys we don't manage; auth=/keyfile= are
 	# rewritten only when the caller passes a value.
@@ -2636,7 +2645,7 @@ writellmconfig_full(mode, backend, url, model, dial, auth, keyfile: string)
 	fd := sys->create("/lib/ndb/llm", Sys->OWRITE, 8r666);
 	if(fd == nil) {
 		flashstatus(sys->sprint("cannot write config: %r"));
-		return;
+		return 0;
 	}
 	config := sys->sprint("mode=%s\nbackend=%s\nurl=%s\nmodel=%s\ndial=%s\n",
 		mode, backend, url, model, dial);
@@ -2646,7 +2655,11 @@ writellmconfig_full(mode, backend, url, model, dial, auth, keyfile: string)
 		config += "keyfile=" + keyfile + "\n";
 	config += extra;
 	b := array of byte config;
-	sys->write(fd, b, len b);
+	if(sys->write(fd, b, len b) != len b) {
+		flashstatus(sys->sprint("cannot write config: %r"));
+		return 0;
+	}
+	return 1;
 }
 
 # Keyring helpers (INFR-169) — thin shims around keyringinst so the
@@ -2864,17 +2877,19 @@ doregisteremail()
 		flashstatus("no email.conf — use Edit Email Account first");
 		return;
 	}
-	cbuf := array[1024] of byte;
-	cn := sys->read(cfd, cbuf, len cbuf);
-	if(cn <= 0) {
+	cfd = nil;
+	# on one line, as boot gives it: msg9p takes a command's first line,
+	# and the settings after it were dropped
+	conf := "";
+	(nil, w) := sys->tokenize(readfile("/lib/veltro/sources/email.conf"), " \t\r\n");
+	for(; w != nil; w = tl w)
+		conf += " " + hd w;
+	if(conf == "") {
 		flashstatus("email.conf is empty");
 		return;
 	}
-	conf := string cbuf[:cn];
-	while(len conf > 0 && (conf[len conf-1]=='\n' || conf[len conf-1]==' ' || conf[len conf-1]=='\t' || conf[len conf-1]=='\r'))
-		conf = conf[:len conf-1];
 
-	cmd := "register email /dis/veltro/sources/email.dis " + conf;
+	cmd := "register email /dis/veltro/sources/email.dis" + conf;
 	if((e := twrite("/mnt/msg/ctl", cmd, Waitctl)) != nil)
 		flashstatus("register failed: " + e);
 	else

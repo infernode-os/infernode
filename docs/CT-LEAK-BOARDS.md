@@ -129,41 +129,42 @@ signature varies with the number of its attempts, which is public.
 **Under Linux**: the timing test (`ct_leak_test.sh -t`'s adapters and
 runner) in a Linux 6.18 run from memory by `tryboot`, three cores
 isolated, eight links of the code, gcc `-O`. The limit is the difference
-a run would find nine times in ten. The Zero 2 W ran on 24 December; the
-Pi 5 and the Pi 4 (Cortex-A72, which has no AES, PMULL or SHA
-instructions: all of it is the C) on 25 December, with the code of
-922b1f097, after the last of the changes above and with `DITON` in it.
+a run would find nine times in ten. 25 December 2026, after the last of
+the changes above and with `DITON` in the code: the Pi 5 and the Pi 4
+(Cortex-A72, which has no AES, PMULL or SHA instructions: all of it is the
+C) with 922b1f097, the Zero 2 W with e750196a5.
 
 | | Pi 5: cycles, limit | Pi 4: cycles, limit | Zero 2 W: cycles, limit |
 |---|---|---|---|
-| P-384 ECDH | 5010329, 75 | 5818257, 24 | 12294274, 36 |
-| P-384 signature | 2145720, 37 | 2460166, 54 | 5086947, 72 |
-| P-384 key generation | 1694288, 27 | 1969341, 7.8 | 4144083, 33 |
-| P-256 ECDH | 1747262, 54 | 2126165, 11 | 4493616, 36 |
-| P-256 signature | 769854, 24 | 943469, 12 | 1987431, 54 |
-| P-256 key generation | 618169, 14 | 754268, 2.3 | 1587752, 64 |
-| secp256k1 signature | 1298145, 32 | 1688133, 44 | 3358032, 91 |
-| secp256k1 public key | 1188581, 29 | 1535589, 2.9 | 3074188, 57 |
-| Ed25519 signature | 935086, 27 | 1188580, 5.8 | 2449329, 100 |
-| X25519 | 483418, 5.8 | 538959, 0.32 | 745453, 3.8 |
-| X25519, base point | 483119, 5.5 | 538976, 0.17 | 744900, 5.9 |
-| ML-KEM-768 encapsulation, decapsulation | 189923, 8.9; 249481, 21 | 273258, 18; 364132, 24 | 562699, 73; 778368, 110 |
-| ML-KEM-1024 encapsulation, decapsulation | 280463, 16; 350057, 22 | 445103, 30; 536713, 45 | 850802, 100; 1019637, 150 |
-| AES-256-GCM encryption, decryption | 11470, 0.87; 11595, 0.82 | 35246, 0.04; 35333, 0.044 | 64069, 3.4; 64101, 3.7 |
-| ChaCha20-Poly1305 encryption, decryption | 4219, 0.27; 4272, 0.25 | 5613, 0.017; 5704, 0.014 | 11248, 0.02; 11423, 0.03 |
-| HMAC-SHA-384 | 6532, 0.28 | 8137, 0.047 | 15808, 0.21 |
+| P-384 ECDH | 5010329, 75 | 5818257, 24 | 11969236, 41 |
+| P-384 signature | 2145720, 37 | 2460166, 54 | 5186507, 67 |
+| P-384 key generation | 1694288, 27 | 1969341, 7.8 | 4156014, 41 |
+| P-256 ECDH | 1747262, 54 | 2126165, 11 | 4478550, 35 |
+| P-256 signature | 769854, 24 | 943469, 12 | 1945635, 54 |
+| P-256 key generation | 618169, 14 | 754268, 2.3 | 1587235, 65 |
+| secp256k1 signature | 1298145, 32 | 1688133, 44 | 3354299, 81 |
+| secp256k1 public key | 1188581, 29 | 1535589, 2.9 | 3054559, 59 |
+| Ed25519 signature | 935086, 27 | 1188580, 5.8 | 2447772, 300 |
+| X25519 | 483418, 5.8 | 538959, 0.32 | 746830, 7.5 |
+| X25519, base point | 483119, 5.5 | 538976, 0.17 | 748329, 5.9 |
+| ML-KEM-768 encapsulation, decapsulation | 189923, 8.9; 249481, 21 | 273258, 18; 364132, 24 | 613489, 84; 772609, 150 |
+| ML-KEM-1024 encapsulation, decapsulation | 280463, 16; 350057, 22 | 445103, 30; 536713, 45 | 860013, 140; 1109514, 200 |
+| AES-256-GCM encryption, decryption | 11470, 0.87; 11595, 0.82 | 35246, 0.04; 35333, 0.044 | 64157, 4.6; 64242, 4.8 |
+| ChaCha20-Poly1305 encryption, decryption | 4219, 0.27; 4272, 0.25 | 5613, 0.017; 5704, 0.014 | 11301, 0.48; 11479, 0.065 |
+| HMAC-SHA-384 | 6532, 0.28 | 8137, 0.047 | 15987, 1 |
 
-All pass. So do, on the Pi 5 and the Pi 4, Ed25519's public key,
-AES-256-CBC, HMAC_DRBG, SHA-256, SHA-384, SHA-512, SHA3-256 and
-SHAKE256: 35 of 41 operations on each, and the six that do not are the
-same on both, key generation and signature below. (The adapter's
-`aes256c`, meant for the C, is the instructions on a Pi 5: its switch is
-x86-64's alone. The C was timed on the Pi 4 and the Zero.) On the Pi 4 the run gave P-384 key generation no limit for a difference that
-comes late in the run. The Pi 5's run of the day before, on the code
-before the last three changes, showed none of what they are for. The
-Zero ran each operation with the code after those changes, or with code
-they do not touch; it has not run what came in on 25 December (`DITON`,
-and ML-DSA's and ML-KEM's sources reworked). Decryption
+All pass. So do, on the three, Ed25519's public key, AES-256-CBC,
+HMAC_DRBG, SHA-256, SHA-384, SHA-512, SHA3-256 and SHAKE256: 35 of 41
+operations on the Pi 5 and the Pi 4, and the six that do not are the same
+on both, key generation and signature below. The Zero ran 39, without
+ML-DSA's whole signature: 35 pass, and the four are the key generations.
+Its longest operations (the curves', ML-KEM-1024's decapsulation) were
+judged for a shift of the time alone, or have no limit for a difference
+that comes late in the run, as P-384 key generation on the Pi 4. (The
+adapter's `aes256c`, meant for the C, is the instructions on a Pi 5: its
+switch is x86-64's alone. The C was timed on the Pi 4 and the Zero.) The
+Pi 5's and the Zero's runs of the day before found nothing else.
+Decryption
 is without the class of a bad tag, which is refused early: that it was
 bad is the answer. Key generation in ML-KEM and ML-DSA differs, by the
 rejection sampling; ML-DSA's whole signature is too noisy for this test
@@ -183,29 +184,30 @@ input, and SLH-DSA's parts that take the secret seeds, on small trees
 (two FORS trees of sixteen leaves; a one-time signature with a Merkle tree
 of four). The boards as above; the Apple M4 under macOS, on a desk in use.
 
-| cycles, limit | Pi 5 | Pi 4 | Apple M4 |
-|---|---|---|---|
-| ML-DSA-65 signature, one attempt | 815376, 150 | 1184521, 220 | 356297, 160 |
-| ML-DSA-87 signature, one attempt | 1221902, 190 | 1892754, 350 | 550127, 240 |
-| ML-KEM-768 key generation | 160817, 12 | 256794, 16 | 71651, 7.4 |
-| ML-KEM-768 decapsulation | 250437, 19 | 379163, 21 | 107779, 12 |
-| ML-KEM-1024 key generation | 244744, 21 | 399624, 24 | 108964, 13 |
-| ML-KEM-1024 decapsulation | 354655, 19 | 558600, 39 | 154224, 22 |
-| SLH-DSA-192s PRF | 1642, 0.11 | 3101, 0.027 | 833, 0.94 |
-| SLH-DSA-192s message PRF | 1708, 0.14 | 3162, 0.0099 | 834, 1.1 |
-| SLH-DSA-192s FORS | 160796, 10 | 296611, 1 | 77722, 16 |
-| SLH-DSA-192s one-time signature, tree | 6056756, 130 | 11173089, 110 | no verdict |
-| SLH-DSA-256s PRF | 1674, 0.13 | 3152, 0.02 | 834, 1.1 |
-| SLH-DSA-256s message PRF | 1736, 0.16 | 3272, 0.0095 | 834, 0.95 |
-| SLH-DSA-256s FORS | 164339, 12 | 298790, 1.5 | 79379, 15 |
-| SLH-DSA-256s one-time signature, tree | 8152713, 130 | 14744981, 25 | no verdict |
+| cycles, limit | Pi 5 | Pi 4 | Zero 2 W | Apple M4 |
+|---|---|---|---|---|
+| ML-DSA-65 signature, one attempt | 815376, 150 | 1184521, 220 | 2373401, 240 | 356297, 160 |
+| ML-DSA-87 signature, one attempt | 1221902, 190 | 1892754, 350 | 3566365, 320 | 550127, 240 |
+| ML-KEM-768 key generation | 160817, 12 | 256794, 16 | 495762, 51 | 71651, 7.4 |
+| ML-KEM-768 decapsulation | 250437, 19 | 379163, 21 | 815972, 110 | 107779, 12 |
+| ML-KEM-1024 key generation | 244744, 21 | 399624, 24 | 753683, 89 | 108964, 13 |
+| ML-KEM-1024 decapsulation | 354655, 19 | 558600, 39 | 1109237, 150 | 154224, 22 |
+| SLH-DSA-192s PRF | 1642, 0.11 | 3101, 0.027 | 4298, 0.13 | 833, 0.94 |
+| SLH-DSA-192s message PRF | 1708, 0.14 | 3162, 0.0099 | 4524, 0.019 | 834, 1.1 |
+| SLH-DSA-192s FORS | 160796, 10 | 296611, 1 | 413341, 11 | 77722, 16 |
+| SLH-DSA-192s one-time signature, tree | 6056756, 130 | 11173089, 110 | 15440696, 54 | no verdict |
+| SLH-DSA-256s PRF | 1674, 0.13 | 3152, 0.02 | 4397, 0.44 | 834, 1.1 |
+| SLH-DSA-256s message PRF | 1736, 0.16 | 3272, 0.0095 | 4620, 0.021 | 834, 0.95 |
+| SLH-DSA-256s FORS | 164339, 12 | 298790, 1.5 | 420773, 11 | 79379, 15 |
+| SLH-DSA-256s one-time signature, tree | 8152713, 130 | 14744981, 25 | 20890677, 84 | no verdict |
 
-All with a verdict pass: 14 of 14 on each Pi, 12 of 14 on the M4, where
+All with a verdict pass: 14 of 14 on each Pi (the Zero's
+XMSS rows for a shift of the time alone), 12 of 14 on the M4, where
 the two long ones were too noisy (limits of 680 and 970 cycles with 60 s
 samples). The ML-DSA rows judge a shift of the time alone, not its spread:
 the challenge's sampling and the hint's packing, both public, still vary.
 A leak planted after the signature, a step for each of the first 256
-coefficients that has one value, is found on both Pis at both sizes and on
+coefficients that has one value, is found on the three Pis at both sizes and on
 the M4 at ML-DSA-65, the one tried there; so are the controls.
 
 ## COST

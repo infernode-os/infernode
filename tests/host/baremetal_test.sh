@@ -567,6 +567,8 @@ build_kernel() {
             # ...and cpu(1), both ends: the listener boot-baremetal.sh
             # starts when the card has cpulisten, checked below
             "/dis/cpu.dis=$ROOT/dis/cpu.dis"
+            "/dis/lib/lenddev.dis=$ROOT/dis/lib/lenddev.dis"
+            "/dis/lib/memfs.dis=$ROOT/dis/lib/memfs.dis"
             "/dis/auxi/rstyxd.dis=$ROOT/dis/auxi/rstyxd.dis"
             "/dis/auxi/cpuslave.dis=$ROOT/dis/auxi/cpuslave.dis"
             "/dis/lib/ssl.dis=$ROOT/dis/lib/ssl.dis"
@@ -5198,6 +5200,11 @@ vcheck "the interrupt controller is the GICv2 QEMU gives by default" "gic:  GICv
 # the adversarial cases: claimed IPv4/transport lengths beyond received bytes,
 # and hundreds of one-byte descending TCP segments (head insertion).
 if NETSEC="$(python3 "$ROOT/tests/host/qemu_net_security.py" "$QEMU" "$BUILD/$PLAT-kernel.img" 2>&1)"; then
+    if grep -q '^NO-LEASE-PASS$' <<<"$NETSEC"; then
+        pass "virt: asking for a lease, the machine answers for no address but its own (#1237)"
+    else
+        fail "virt: with no lease it answered for another's address -- $NETSEC"
+    fi
     if grep -q '^ARP-PADDING-PASS$' <<<"$NETSEC"; then
         pass "virt: ARP replies do not disclose kernel bytes in Ethernet padding"
     else

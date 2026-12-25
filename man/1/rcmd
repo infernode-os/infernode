@@ -77,14 +77,16 @@ option disables authentication and record protection explicitly.
 The
 .B -e
 option sets the path to be exported as root from the local machine.  By
-default, a private synthetic root containing only the caller's
-.B /dev
-is exported.  Use
+default, a private synthetic root is exported, containing only the
+caller's console and, if nothing is drawing on it, its screen, pointer
+and keyboard
+.RI ( lenddev (2)).  Use
 .B -e /
 only when the remote command deliberately needs the caller's full namespace.
 .SH SOURCE
 .B /appl/cmd/rcmd.b
 .SH "SEE ALSO"
+.IR lenddev (2),
 .IR security-intro (2),
 .IR security-auth (2),
 .IR security-login (2),

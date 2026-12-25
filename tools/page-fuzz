@@ -56,7 +56,26 @@
 
 import argparse, os, random, re, shutil, signal, subprocess, sys, threading, time
 
-ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+	# an emulator that dies must not wait for someone at a dialogue
+	import ctypes
+	ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)	# FAILCRITICALERRORS NOGPFAULTERRORBOX NOOPENFILEERRORBOX
+
+def relpath(p, d):
+	"""as Inferno writes it, whatever the host's separator"""
+	return os.path.relpath(p, d).replace(os.sep, '/')
+
+def wopen(p):
+	return open(p, 'w', encoding='utf-8', newline='\n')
+
+def killgroup(p):
+	if WINDOWS:
+		subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	else:
+		os.killpg(p.pid, signal.SIGKILL)
+
+ROOT = os.path.normpath(os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, 'tmp', 'page-fuzz')
 CASES = os.path.join(WORK, 'cases')
 FINDINGS = os.path.join(WORK, 'findings')
@@ -65,9 +84,8 @@ POOLS = ['-pheap=1024m', '-pmain=1024m', '-pimage=1024m']	# -P sets them
 
 def emupath(asan):
 	if asan:
-		return os.path.join(ROOT, 'tmp', 'sanemu', 'o.emu')
-	host = 'MacOSX' if sys.platform == 'darwin' else 'Linux'
-	return os.path.join(ROOT, 'emu', host, 'o.emu')
+		return os.path.join(ROOT, 'tmp', 'sanemu', 'o.emu' + ('.exe' if WINDOWS else ''))
+	return os.path.join(ROOT, 'emu', {'darwin': 'MacOSX', 'win32': 'Nt'}.get(sys.platform, 'Linux'), 'o.emu' + ('.exe' if WINDOWS else ''))
 
 # ---------------------------------------------------------------- generator
 
@@ -772,12 +790,12 @@ def makecase(seed, d):
 	g = Gen(seed, assets)
 	if r.random() < 0.08:
 		# an SVG of its own as an image too
-		open(os.path.join(d, 'g.svg'), 'w').write(g.svg())
+		wopen(os.path.join(d, 'g.svg')).write(g.svg())
 		assets.append('g.svg')
 		g.assets = assets
-	open(os.path.join(d, 's.css'), 'w').write(g.sheet() + ('\n@import "s.css";' if r.random() < 0.1 else ''))
-	open(os.path.join(d, 's.js'), 'w').write(g.script())
-	open(os.path.join(d, 'frame.html'), 'w').write(Gen(seed + 1, assets).page() if r.random() < 0.7 else '<iframe src="frame.html"></iframe><iframe src="index.html"></iframe>')
+	wopen(os.path.join(d, 's.css')).write(g.sheet() + ('\n@import "s.css";' if r.random() < 0.1 else ''))
+	wopen(os.path.join(d, 's.js')).write(g.script())
+	wopen(os.path.join(d, 'frame.html')).write(Gen(seed + 1, assets).page() if r.random() < 0.7 else '<iframe src="frame.html"></iframe><iframe src="index.html"></iframe>')
 	k = r.random()
 	if k < 0.45 and pages:
 		# a test page of the tree's, or of web-platform-tests, or a
@@ -867,7 +885,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 	args = [emu, '-D', '-E', '-' + mode, *POOLS, '-r' + ROOT, '/dis/tests/charon_fuzz.dis', '-t', str(limit * slower(mode))]
 	if noscripts:
 		args.append('-n')
-	args.append('/' + os.path.relpath(listfile, ROOT))
+	args.append('/' + relpath(listfile, ROOT))
 	env = dict(os.environ)
 	if asan:
 		try:
@@ -897,7 +915,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 			if tf:
 				tf.write(raw); tf.flush()
 			with lock:
-				lines.append(raw.decode('utf-8', 'replace').rstrip('\n'))
+				lines.append(raw.decode('utf-8', 'replace').rstrip('\r\n'))
 		with lock:
 			lines.append(None)
 	t = threading.Thread(target=reader, daemon=True)
@@ -918,7 +936,7 @@ def runlist(listfile, mode, asan, noscripts, limit, total):
 		if not batch:
 			if time.time() - last > idle or time.time() - start > total:
 				# emu stopped answering: its VM held, or the harness stuck
-				os.killpg(p.pid, signal.SIGKILL)
+				killgroup(p)
 				p.wait()
 				if cur is not None:
 					res.kind = res.kind or 'HUNG'
@@ -1187,8 +1205,8 @@ def starthttp():
 
 def caseurl(rel, url, http):
 	if http and HTTPPORT:
-		return 'http://127.0.0.1:%d/%s/%s' % (HTTPPORT, os.path.relpath(rel, WORK), url)
-	return 'file:///%s/%s' % (os.path.relpath(rel, ROOT), url)
+		return 'http://127.0.0.1:%d/%s/%s' % (HTTPPORT, relpath(rel, WORK), url)
+	return 'file:///%s/%s' % (relpath(rel, ROOT), url)
 
 # .sbl files: a Dis pc to a source line
 SBL = {}
@@ -1231,7 +1249,7 @@ def sblfor(dis):
 						l, x = x.split('.'); l = int(l)
 					return f, l
 				sf, sl = part(a, lf, ll); ef, el = part(b, sf, sl)
-				pcs.append('%s:%d' % (os.path.join(os.path.relpath(os.path.dirname(best), ROOT), files[sf]) if not files[sf].startswith('/') else files[sf], sl))
+				pcs.append('%s:%d' % (relpath(os.path.join(os.path.dirname(best), files[sf]), ROOT) if not files[sf].startswith('/') else files[sf], sl))
 				lf, ll = ef, el
 		except (OSError, ValueError, IndexError):
 			pcs = None
@@ -1285,7 +1303,7 @@ def slug(sig):
 
 def runone(casedir, mode, asan, noscripts, limit):
 	"""a case again, alone: its result"""
-	if os.path.relpath(casedir, ROOT).startswith('..'):
+	if relpath(casedir, ROOT).startswith('..'):
 		# emu's root is the tree: a case elsewhere is copied in
 		cd = os.path.join(ROOT, 'tmp', 'page-fuzz', 'x%d' % os.getpid(), os.path.basename(casedir.rstrip('/')))
 		shutil.rmtree(cd, ignore_errors=True)
@@ -1301,7 +1319,7 @@ def runone(casedir, mode, asan, noscripts, limit):
 	viahttp = len(f) > 4 and f[4] == '1'
 	if viahttp and HTTPPORT is None:
 		starthttp()
-	open(lst, 'w').write('%s %s %s %s %s\n' % (id, caseurl(casedir, url, viahttp), w, h, seed))
+	wopen(lst).write('%s %s %s %s %s\n' % (id, caseurl(casedir, url, viahttp), w, h, seed))
 	for ev, cid, res in runlist(lst, mode, asan, noscripts, limit, limit * slower(mode) / 1000.0 + 60):
 		return res
 	return None
@@ -1312,7 +1330,7 @@ def raisedat(res):
 	mod, pc = res.raised
 	sblfor('/dis/x.dis')	# (the index)
 	for cand in SBLINDEX.get(mod.lower(), []):
-		pcs = sblfor('/dis/' + os.path.relpath(cand, os.path.join(ROOT, 'appl'))[:-4] + '.dis')
+		pcs = sblfor('/dis/' + relpath(cand, os.path.join(ROOT, 'appl'))[:-4] + '.dis')
 		if pcs and 0 <= pc < len(pcs):
 			return ['raised at ' + pcs[pc]]
 	return ['raised in %s pc %d' % (mod, pc)]
@@ -1353,7 +1371,7 @@ def repeat(casedir, n, args, modes):
 				del left[:args.b]
 			mode = modes[(ids[0] // args.b) % len(modes)]
 			lst = os.path.join(src, 'list%d' % j)
-			with open(lst, 'w') as o:
+			with wopen(lst) as o:
 				for i in ids:
 					o.write('%d %s %s %s %s\n' % (i, caseurl(cd, url, viahttp), w, h, seed))
 			for ev, cid, res in runlist(lst, mode, args.a, args.N, args.t, len(ids) * (args.t * slower(mode) / 1000.0 + 5) + 60):
@@ -1398,11 +1416,11 @@ def record(casedir, res, mode, args, stats, lock):
 		os.makedirs(d, exist_ok=True)
 		cnt = os.path.join(d, 'count')
 		n = int(open(cnt).read()) + 1 if os.path.exists(cnt) else 1
-		open(cnt, 'w').write('%d\n' % n)
+		wopen(cnt).write('%d\n' % n)
 		cd = os.path.join(d, os.path.basename(casedir))
 		if not os.path.exists(cd) and n <= 5:
 			shutil.copytree(casedir, cd)
-			with open(os.path.join(cd, 'log'), 'w') as f:
+			with wopen(os.path.join(cd, 'log')) as f:
 				f.write('%s %s (%s)\n' % (res.kind, res.exc, mode))
 				f.write('signature: %s\n' % sig)
 				f.write('stack (%s):\n' % where)
@@ -1415,7 +1433,7 @@ def record(casedir, res, mode, args, stats, lock):
 		stats['found'] += 1
 		if first:
 			stats['sigs'].append(sig)
-			print('NEW %s\n    %s' % (sig, os.path.relpath(cd, ROOT)), flush=True)
+			print('NEW %s\n    %s' % (sig, relpath(cd, ROOT)), flush=True)
 			for l in mapped[:8]:
 				print('\t' + l, flush=True)
 
@@ -1441,11 +1459,11 @@ def worker(j, seeds, args, modes, stats, lock, deadline):
 				print('page-fuzz: making %d: %s' % (s, e), file=sys.stderr)
 				continue
 			viahttp = int(random.Random(s * 31 + 7).random() < args.H)
-			open(os.path.join(cd, 'page'), 'w').write('%s %d %d %d %d\n' % (url, w, h, s, viahttp))
+			wopen(os.path.join(cd, 'page')).write('%s %d %d %d %d\n' % (url, w, h, s, viahttp))
 			pending.append((s, url, w, h, viahttp))
 		while pending:
 			lst = os.path.join(bd, 'list')
-			with open(lst, 'w') as f:
+			with wopen(lst) as f:
 				for s, url, w, h, viahttp in pending:
 					f.write('%d %s %d %d %d\n' % (s, caseurl(os.path.join(bd, str(s)), url, viahttp), w, h, s))
 			seen = set()
@@ -1556,8 +1574,8 @@ def main():
 		cd = os.path.join(CASES, 'g%d' % args.g)
 		shutil.rmtree(cd, ignore_errors=True)
 		url, w, h = makecase(args.g, cd)
-		open(os.path.join(cd, 'page'), 'w').write('%s %d %d %d\n' % (url, w, h, args.g))
-		print(os.path.relpath(cd, ROOT))
+		wopen(os.path.join(cd, 'page')).write('%s %d %d %d\n' % (url, w, h, args.g))
+		print(relpath(cd, ROOT))
 		return 0
 	if args.x:
 		if args.R > 0:

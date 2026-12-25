@@ -13,6 +13,7 @@ fn ctl { echo -n $* > /edit/1/ctl }
 fn got { echo C $1 `{ {cat /edit/1/body; echo} | tr '
  ' '|_'} }
 fn case {
+	ctl clean	# new is refused with changes not saved
 	echo -n new > /edit/ctl
 	echo -n $1 > /edit/1/body
 }
@@ -50,8 +51,9 @@ case hello; k e011; ctl 'replaceall hello	x'; k 0008; got shorter
 case hello; echo name /tmp/named > /edit/1/ctl; echo save > /edit/1/ctl
 echo C echoed `{cat /tmp/named}
 # another file's undo is not this one's
-case hello; ty zzzzzzzzzz; echo open /tmp/other > /edit/ctl; k 001a; got open.undo
+case hello; ty zzzzzzzzzz; ctl clean; echo open /tmp/other > /edit/ctl; k 001a; got open.undo
 # a file that cannot be opened leaves the document and its name
+ctl clean
 echo -n open /tmp/nosuch > /edit/ctl; echo C absent $status
 echo -n open /tmp > /edit/ctl; echo C directory $status
 echo C open.none `{cat /edit/index}

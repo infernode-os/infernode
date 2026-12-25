@@ -66,7 +66,13 @@ Find (prompts in status bar).
 Find next occurrence.
 .TP
 .B Ctrl-Q
-Quit (saves if dirty and file has a path).
+Quit.
+If there are changes not saved the editor says so and stays;
+asked again, with nothing changed since, it goes and they are lost.
+The menu's
+.B exit
+and deleting the window do the same.
+Nothing is saved but by asking for it.
 .TP
 .B Ctrl-S
 Save.

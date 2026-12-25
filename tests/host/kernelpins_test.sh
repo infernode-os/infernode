@@ -207,4 +207,14 @@ if echo "$fp" | grep -A1 'if(islo() || panicked)' | grep -q 'fbconslock()' &&
 then ok "a print with interrupts off does not wait for the screen console (os/fb/fbcons.c)"
 else no "a character echoed during a print waits for the lock the print holds"; fi
 
+
+# The host owner's name is read with no lock by whoever asks who eve is
+# (iseve, devprog's owner of a Prog's files).  A write of #c/hostowner
+# replaced it with kstrdup, which frees the name before under them.  It
+# is replaced and the old one kept.
+if ! sed -n '/case Qhostowner:/,/break;/p' emu/port/devcons.c os/port/devcons.c | grep -q 'kstrdup(&eve' &&
+   [ "$(sed -n '/case Qhostowner:/,/break;/p' emu/port/devcons.c os/port/devcons.c | grep -c 'eve = t;')" = 2 ]
+then ok "a write of hostowner does not free the name its readers hold (both kernels' devcons.c)"
+else no "hostowner's write frees eve under iseve and devprog"; fi
+
 exit $fail

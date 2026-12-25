@@ -1606,3 +1606,6 @@ dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
 dis/tests/parseprobe.dis
 dis/tests/sexprs_test.dis
+dis/tests/matrix_bad.dis
+dis/tests/matrix_badsvc.dis
+dis/tests/matrix_badtk.dis

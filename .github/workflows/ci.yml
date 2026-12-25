@@ -788,6 +788,14 @@ jobs:
         chmod +x tests/host/nhgetl_test.sh
         ROOT=. bash tests/host/nhgetl_test.sh
 
+    - name: Run Matrix module failure test
+      run: |
+        # A module of wm/matrix that raises an exception is let go and
+        # said so in its region; the others and the window go on.
+        rc=0
+        ROOT=. bash tests/host/matrix_module_test.sh || rc=$?
+        [ $rc = 0 ] || [ $rc = 77 ]
+
     - name: Run ML-DSA decompose test
       run: |
         # Decompose sees values derived from the signing key, so it must

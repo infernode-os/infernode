@@ -76,7 +76,8 @@ and so on, for another
 .TP
 .B view
 .BI center " lat lon" ,
-.BI width " metres" ,
+.BI width " metres"
+(10 to 40000000),
 .B follow on
 or
 .BR off ,

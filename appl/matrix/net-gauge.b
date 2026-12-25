@@ -206,7 +206,8 @@ readhistory()
 		hist_max = 0;
 		return;
 	}
-	tmp := array[nl] of int;
+	# one more: the last line may have no newline (caught half written)
+	tmp := array[nl+1] of int;
 	k := 0;
 	start := 0;
 	hist_max = 0;

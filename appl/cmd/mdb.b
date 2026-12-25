@@ -47,6 +47,9 @@ atoi(s: string): int
                         s = s[1:];
                 }
         }
+        # toint takes a sign: the - of 0-4 is not the number's
+        if(!gotnum(s) && !gotalpha(s))
+                return 0;
         n: int;
         (n, nil) = str->toint(s, b);
         return n;
@@ -133,6 +136,18 @@ getexpr(s: string): (string, int, int)
 }
 
 lastcmd := "";
+
+# A command that cannot be read, or an expression with no value, is
+# said and the next is taken: it ended mdb.
+command(s: string)
+{
+	{
+		docmd(s);
+	} exception e {
+	"*" =>
+		sys->fprint(stderr, "mdb: bad command: %s: %s\n", s, e);
+	}
+}
 
 docmd(s: string)
 {
@@ -259,8 +274,10 @@ dumpmem(s: string, t: int)
 		if(t == '=')
 			v = dot;
 		else {
-			sys->seek(mfd, big dot, Sys->SEEKSTART);
-			sys->read(mfd, b, len b);
+			if(sys->pread(mfd, b, n, big dot) != n){
+				sys->fprint(stderr, "mdb: cannot read %d bytes at %d\n", n, dot);
+				return;
+			}
 			v = 0;
 			for(i := 0; i < n; i++)
 				v |= int b[i] << (8*i);
@@ -289,7 +306,7 @@ writemem(n: int, s: string)
 	v: int;
 	ok: int;
 	s = eatws(s);
-	sys->seek(mfd, big dot, Sys->SEEKSTART);
+	off := big dot;
 	for(;;) {
 		(s, v, ok) = getexpr(s);
 		if(!ok)
@@ -297,8 +314,13 @@ writemem(n: int, s: string)
 		b := array[n] of byte;
 		for(i := 0; i < n; i++)
 			b[i] = byte (v >> (8*i));
-		if (sys->write(mfd, b, len b) != len b)
+		# at off or nowhere: a seek to an address below 0 failed, and
+		# the write went to the start of the file
+		if (sys->pwrite(mfd, b, len b, off) != len b) {
 			sys->fprint(stderr, "mdb: write error: %r\n");
+			return;
+		}
+		off += big n;
 	}
 }
 
@@ -356,13 +378,13 @@ init(nil: ref Draw->Context, argv: list of string)
 	(m, nil) = dis->loadobj(fname);
 
 	if(cmd != nil)
-		docmd(cmd);
+		command(cmd);
 	else {
 		stdin := bufio->fopen(sys->fildes(0), Sys->OREAD);
 		while ((s := stdin.gets('\n')) != nil) {
 			if (s[len s -1] == '\n')
 				s = s[0:len s - 1];
-			docmd(s);
+			command(s);
 		}
 	}
 }
@@ -492,7 +514,8 @@ dat()
 {
 	if(m == nil || m.magic == 0)
 		return;
-	print("	var @mp, %d\n", m.types[0].size);
+	if(len m.types > 0)
+		print("	var @mp, %d\n", m.types[0].size);
 
 	s := "";
 	for(d := m.data; d != nil; d = tl d) {

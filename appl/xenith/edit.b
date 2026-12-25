@@ -314,7 +314,10 @@ getnum(signok: int): int
 	if((c=nextc())<'0' || '9'<c)	# no number defaults to 1
 		return sign;
 	while('0'<=(c=getch()) && c<='9')
-		n = n*10 + (c-'0');
+		if(n > (16r7FFFFFFF-9)/10)	# past any text, not wrapped to a small number
+			n = 16r7FFFFFFF;
+		else
+			n = n*10 + (c-'0');
 	ungetch();
 	return sign*n;
 }
@@ -496,7 +499,9 @@ collecttext(): ref String
 			if(c < 0)
 				return s;
 		}while(s.r[begline]!='.' || s.r[begline+1]!='\n');
-		s.r[s.n-2] = '\0';
+		# the line with the dot is not text: it went in as a NUL and a newline
+		s.n -= 2;
+		s.r = s.r[0:s.n];
 	}else{
 		okdelim(delim = getch());
 		getrhs(s, delim, 'a');

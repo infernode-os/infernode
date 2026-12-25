@@ -1,10 +1,12 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 RSApriv*
 rsafill(mpint *n, mpint *e, mpint *d, mpint *p, mpint *q)
 {
+	DITON;
 	mpint *c2, *kq, *kp, *x;
 	RSApriv *rsa;
 

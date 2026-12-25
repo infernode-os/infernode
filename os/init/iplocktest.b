@@ -23,6 +23,14 @@ implement Iplocktest;
 # many datagrams found no conversation, and that must go up by one.
 #
 
+# Then an address changed while routes are looked up. A lookup held the
+# route table and waited for the interface, and a remove held the
+# interface and waited for the route table: when they met, no packet was
+# routed again (dhcp's "remove 0.0.0.0" beside a dial, one boot in six
+# of a Pi 3's CI). An address is added and removed, over and over, while
+# three processes connect to it, for two seconds; all four come back.
+#
+
 include "sys.m";
 	sys: Sys;
 include "draw.m";
@@ -90,6 +98,69 @@ timer(ms: int, c: chan of int)
 	c <-= 1;
 }
 
+Changems: con 2000;
+
+# an address put on and taken off, until the time is up; how many times
+changer(ifc: ref Sys->FD, done: chan of int)
+{
+	t0 := sys->millisec();
+	n := 0;
+	while(sys->millisec() - t0 < Changems){
+		if(sys->fprint(ifc, "add 10.99.0.1 255.255.255.0") < 0 ||
+		   sys->fprint(ifc, "remove 10.99.0.1 255.255.255.0") < 0){
+			say(sys->sprint("changing the address: %r"));
+			break;
+		}
+		n++;
+	}
+	done <-= n;
+}
+
+# each connect asks the route table for the way to the address
+looker(done: chan of int)
+{
+	t0 := sys->millisec();
+	n := 0;
+	while(sys->millisec() - t0 < Changems){
+		(fd, nil) := clone("/net/udp/clone");
+		if(fd != nil)
+			sys->fprint(fd, "connect 10.99.0.1!9");
+		n++;
+	}
+	done <-= n;
+}
+
+routes()
+{
+	(ifc, nil) := clone("/net/ipifc/clone");
+	if(ifc == nil || sys->fprint(ifc, "bind loopback") < 0){
+		say(sys->sprint("FAIL: no interface to change: %r"));
+		return;
+	}
+	changed := chan[1] of int;
+	looked := chan[3] of int;
+	late := chan of int;
+	spawn changer(ifc, changed);
+	for(i := 0; i < 3; i++)
+		spawn looker(looked);
+	spawn timer(Changems+Watchdog, late);
+	nc := nl := 0;
+	for(i = 0; i < 4; i++) alt {
+	n := <-changed =>
+		nc += n;
+	n := <-looked =>
+		nl += n;
+	<-late =>
+		say(sys->sprint("FAIL: %d of 4 processes back: a route lookup and an address change wait for each other", i));
+		return;
+	}
+	if(nc < 10 || nl < 10)
+		say(sys->sprint("FAIL: %d changes beside %d lookups test nothing", nc, nl));
+	else
+		say(sys->sprint("PASS-ROUTES: an address changed %d times beside %d route lookups", nc, nl));
+	sys->fprint(ifc, "unbind");
+}
+
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -140,6 +211,7 @@ init(nil: ref Draw->Context, nil: list of string)
 		else
 			say(sys->sprint("remove ::1 returned in %d ms, but see above", ms));
 		sys->fprint(ifc, "unbind");
+		routes();
 	<-late =>
 		say(sys->sprint("FAIL: remove ::1 has not returned after %d ms: the interface's read lock was leaked by the unreachable reply (#721)", Watchdog));
 	}

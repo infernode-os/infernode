@@ -98,8 +98,11 @@ validname(s: string): int
 # mark that the owner unlocks with a face or fingerprint (the new user
 # has stored no password for one to release), what web sites keep in the
 # browser (their storage holds sessions as cookies do) and what the
-# browser saved.  A directory's name ends in /.
-OWNERS: con "veltro/sessions/ lib/biounlock lib/charon/store/ Downloads/";
+# browser saved, the API keys a board's owner left in files
+# (lib/veltro-keys, which the profile reads into factotum and makes
+# again, empty, for whoever logs in), the photographs wm/camera saved
+# and the text Xenith rescued.  A directory's name ends in /.
+OWNERS: con "veltro/sessions/ lib/biounlock lib/charon/store/ Downloads/ lib/veltro-keys/ camera/ xenith.rescue";
 
 owners(src, name: string, isdir: int): int
 {

@@ -44,11 +44,13 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 enum {
 	NLIMB = 4,	/* 256 bits */
 	WBITS = 4,	/* window width */
+	NODD = 1<<(WBITS-1),	/* odd digits of one sign: 1, 3 ... 15 */
 };
 
 typedef u64int limb;
@@ -496,14 +498,6 @@ struct Pt {
 	felem	z;
 };
 
-static void
-ptidentity(Pt *r)
-{
-	fzero(r->x);
-	mone(&K1P, r->y);
-	fzero(r->z);
-}
-
 /* 3b in the Montgomery domain */
 static void
 b3mont(limb *r)
@@ -591,9 +585,59 @@ ptdouble(Pt *r, const Pt *a, const limb *b3)
 	fcopy(r->z, Z3);
 }
 
+/*
+ * k as 64 signed digits, every one odd: digit i, from the least
+ * significant, is 2u - 15, u the four bits of the result at that place;
+ * all ones returned if the product is to be negated.  ecc.c's recode,
+ * which says how and why: with k's own digits the time on a Cortex-A53,
+ * which multiplies by 0 faster, told how many of them were 0.
+ */
+static limb
+recode(uchar u[32], const uchar *k)
+{
+	felem a, b;
+	limb even;
+	int i;
+
+	bytestof(a, k);
+	freduce(&K1N, a, a);	/* k < 2^256 < 2n */
+	fsubb(b, K1N.m, a);
+	even = bitmask((a[0] & 1) ^ 1);
+	fselect(a, even, b, a);
+	for(i = 0; i < NLIMB-1; i++)
+		a[i] = a[i]>>1 | a[i+1]<<63;
+	a[NLIMB-1] = a[NLIMB-1]>>1 | (limb)1<<63;
+	ftobytes(u, a);
+	secureZero(a, sizeof a);
+	secureZero(b, sizeof b);
+	return even;
+}
+
+/* the sign of the digit 2u - 15 (all ones if it is negative), and in *w which odd multiple: (|digit|-1)/2 */
+static limb
+digit(int u, int *w)
+{
+	limb neg;
+
+	neg = bitmask((u >> 3 & 1) ^ 1);
+	*w = (u ^ (int)(neg & 0xF)) & 7;
+	return neg;
+}
+
+/* y = -y where mask is all ones */
+static void
+fnegate(limb *y, limb mask)
+{
+	felem z, t;
+
+	fzero(z);
+	msub(&K1P, t, z, y);
+	fselect(y, mask, t, y);
+}
+
 /* r = tab[w], reading every entry */
 static void
-ptselect(Pt *r, const Pt tab[1<<WBITS], int w)
+ptselect(Pt *r, const Pt tab[NODD], int w)
 {
 	limb mask, d;
 	int i, j;
@@ -601,7 +645,7 @@ ptselect(Pt *r, const Pt tab[1<<WBITS], int w)
 	fzero(r->x);
 	fzero(r->y);
 	fzero(r->z);
-	for(i = 0; i < (1<<WBITS); i++){
+	for(i = 0; i < NODD; i++){
 		d = (limb)(i ^ w);
 		mask = bitmask((d - 1) >> 63);	/* all ones iff d == 0 */
 		for(j = 0; j < NLIMB; j++){
@@ -614,34 +658,44 @@ ptselect(Pt *r, const Pt tab[1<<WBITS], int w)
 
 /*
  * r = k * a, k 32 bytes big-endian: a fixed 4-bit window, all 64 digits
- * of k, each one's multiple of a added (the identity's for a 0 digit)
- * after four doublings.
+ * of k (recode), each one's multiple of a added after four doublings.
+ * tab is a, 3a, 5a ... 15a.
  */
 static void
 ptmul(Pt *r, const uchar *k, const Pt *a)
 {
-	Pt tab[1<<WBITS], acc, t;
+	Pt tab[NODD], acc, t;
 	felem b3;
+	uchar u[32];
+	limb neg, even;
 	int i, j, w;
 
 	b3mont(b3);
-	ptidentity(&tab[0]);
-	tab[1] = *a;
-	for(i = 2; i < (1<<WBITS); i++){
-		if(i & 1)
-			ptadd(&tab[i], &tab[i-1], a, b3);
-		else
-			ptdouble(&tab[i], &tab[i/2], b3);
-	}
-	ptidentity(&acc);
+	/*
+	 * a's Z is 1, whose limbs are mostly 0, and the other entries' are
+	 * not: a scaled by its own y is the same point with none that is
+	 * unlike theirs
+	 */
+	mmul(&K1P, tab[0].x, a->x, a->y);
+	mmul(&K1P, tab[0].y, a->y, a->y);
+	mmul(&K1P, tab[0].z, a->z, a->y);
+	ptdouble(&t, &tab[0], b3);
+	for(i = 1; i < NODD; i++)
+		ptadd(&tab[i], &tab[i-1], &t, b3);
+	even = recode(u, k);
 	for(i = 0; i < 64; i++){
-		if(i != 0)
-			for(j = 0; j < WBITS; j++)
-				ptdouble(&acc, &acc, b3);
-		w = (k[i/2] >> (i & 1 ? 0 : 4)) & 0xF;
+		neg = digit((u[i/2] >> (i & 1 ? 0 : 4)) & 0xF, &w);
 		ptselect(&t, tab, w);
+		if(i == 0){
+			acc = t;	/* the first digit's u has the top bit set: positive */
+			continue;
+		}
+		fnegate(t.y, neg);
+		for(j = 0; j < WBITS; j++)
+			ptdouble(&acc, &acc, b3);
 		ptadd(&acc, &acc, &t, b3);
 	}
+	fnegate(acc.y, even);
 	*r = acc;
 	/*
 	 * multiples of the point by the scalar's digits: cleared by
@@ -651,6 +705,7 @@ ptmul(Pt *r, const uchar *k, const Pt *a)
 	secureZero(tab, sizeof tab);
 	secureZero(&t, sizeof t);
 	secureZero(&acc, sizeof acc);
+	secureZero(u, sizeof u);
 }
 
 /* the base point */
@@ -850,12 +905,14 @@ pubfrompriv(uchar pub[65], const uchar priv[32])
 int
 secp256k1_privkey_valid(uchar priv[32])
 {
+	DITON;
 	return scalarok(priv) != 0;
 }
 
 int
 secp256k1_keygen(uchar priv[32], uchar pub[65])
 {
+	DITON;
 	uchar k[32];
 	int i;
 
@@ -881,6 +938,7 @@ secp256k1_keygen(uchar priv[32], uchar pub[65])
 int
 secp256k1_pubkey(uchar pub[65], uchar priv[32])
 {
+	DITON;
 	return pubfrompriv(pub, priv);
 }
 
@@ -896,7 +954,7 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
 	const Mont *Q;
 	uchar k[32], h1[32];
-	felem e, d, r, s, km, t, x, y;
+	felem e, d, r, s, km, t, du, u, x, y;
 	limb high, recid;
 	Pt g, R;
 	int rv;
@@ -920,16 +978,23 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 	if(fiszero(r))
 		goto out;
 
-	/* s = k^-1 (e + r d) mod n */
-	bytestof(d, priv);
-	mto(Q, d, d);
-	mto(Q, t, r);
-	mmul(Q, t, t, d);
-	mto(Q, e, e);
-	madd(Q, t, t, e);
+	/*
+	 * s = k^-1 (e + r d) mod n, r d as r (d-u) + r u, where u is k^-1's
+	 * limbs: ecc.c's ecdsasignrnd says why
+	 */
 	bytestof(km, k);
 	mto(Q, km, km);
 	ninv(km, km);
+	bytestof(d, priv);
+	mto(Q, t, r);
+	msub(Q, du, d, km);
+	mto(Q, du, du);
+	mmul(Q, du, du, t);
+	mto(Q, u, km);
+	mmul(Q, u, u, t);
+	madd(Q, t, du, u);
+	mto(Q, e, e);
+	madd(Q, t, t, e);
 	mmul(Q, s, km, t);
 	mfrom(Q, s, s);
 	if(fiszero(s))
@@ -948,6 +1013,8 @@ signwork(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 out:
 	secureZero(k, sizeof k);
 	secureZero(d, sizeof d);
+	secureZero(du, sizeof du);
+	secureZero(u, sizeof u);
 	secureZero(km, sizeof km);
 	secureZero(t, sizeof t);
 	secureZero(&R, sizeof R);
@@ -957,6 +1024,7 @@ out:
 int
 secp256k1_sign(uchar sig[65], uchar priv[32], uchar *hash, int hashlen)
 {
+	DITON;
 	int (*volatile f)(uchar*, uchar*, uchar*, int) = signwork;
 	int rv;
 

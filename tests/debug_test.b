@@ -382,6 +382,34 @@ testExit(t: ref T)
 	t.assertseq(e, "exited", "the program ran to its end");
 }
 
+# Two threads ask for one Prog's stack at once, as wm/deb's stepping
+# thread and its window do.  Each did a seek and a read on the one file,
+# so one could read from where the other had left off: no frames, and
+# wm/deb or debug(2)'s step died of looking at the first.
+testStackTwice(t: ref T)
+{
+	p := start(t, nil);
+	breakat(t, p, "sum");
+	c := chan of int;
+	for(i := 0; i < 2; i++)
+		spawn stacks(p, c);
+	bad := <-c;
+	bad += <-c;
+	t.asserteq(bad, 0, "stacks that were not the two frames there are");
+	finish(p);
+}
+
+stacks(p: ref Prog, c: chan of int)
+{
+	bad := 0;
+	for(i := 0; i < 2000; i++){
+		(s, err) := p.stack();
+		if(err != nil || len s != 2)
+			bad++;
+	}
+	c <-= bad;
+}
+
 testBroken(t: ref T)
 {
 	p := start(t, "die" :: nil);
@@ -432,6 +460,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Locals", testLocals);
 	run("Globals", testGlobals);
 	run("Step", testStep);
+	run("StackTwice", testStackTwice);
 	run("Exit", testExit);
 	run("Broken", testBroken);
 

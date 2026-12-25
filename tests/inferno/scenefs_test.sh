@@ -154,6 +154,15 @@ if {echo 'nonsense record' > $S/log >[2] /dev/null} {
 	raise 'fail:unknown record accepted'
 }
 
+# A write 2 GB past the end of a stanza file goes at its end, as any past
+# it does; as an int its offset was negative, and scenefs died of it with
+# the scene.
+echo 'x=1' | dd -of $S/entities/a -bs 1024 -oseek 2097152 >[2] /dev/null
+v=`{grep '^x=' $S/entities/a}
+if {~ $#v 0} {
+	raise 'fail:entity a gone after a write far past its end'
+}
+
 rm -f $R
 unmount $S
 echo PASS

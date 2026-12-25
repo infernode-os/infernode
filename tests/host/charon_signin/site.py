@@ -30,6 +30,12 @@ PAGES = {
     '/toggle': page('toggle', '<form method=post action=/post><input name=user><input type=password id=pw name=pass>'
         '<button type=button name=eye onclick="var p=document.getElementById(\'pw\');p.type=(p.type==\'password\'?\'text\':\'password\')">show</button>'
         '<input type=submit name=go value=Sign></form>'),
+    # one whose show-password button puts a new text field in the old
+    # one's place
+    '/swap': page('swap', '<form method=post action=/post><input name=user><input type=password id=pw name=pass>'
+        '<button type=button name=eye onclick="var p=document.getElementById(\'pw\');var t=document.createElement(\'input\');'
+        't.type=\'text\';t.name=\'shown\';t.value=p.value;p.parentNode.insertBefore(t,p)">show</button>'
+        '<input type=submit name=go value=Sign></form>'),
     # a sign-in page that leaves in two seconds for one whose node of
     # the password field's number is a select
     '/leave': page('leave', '<meta http-equiv=refresh content="2;url=/select">' + LOGIN),

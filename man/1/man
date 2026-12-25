@@ -35,13 +35,6 @@ print or find manual pages
 .I file ...
 .br
 .B man2html
-[
-.BI -h " header"
-] [
-.BI -i " initial"
-] [
-.BI -t " trailer"
-]
 .I file
 [
 .I section

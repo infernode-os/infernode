@@ -1,6 +1,9 @@
 Venti: module {
 	PATH:	con "/dis/lib/venti.dis";
-	Scoresize:		con 20;
+	# A score is the SHA-384 of a block (CNSA 2.0): SHA-1's
+	# collisions are practical, and a store must not be able to answer
+	# one block for another.  Not Plan 9's venti: its scores are SHA-1.
+	Scoresize:		con 48;
 	Maxstringsize:	con 1000;
 	Authsize:		con  1024;  	# size of auth group - in bits - must be multiple of 8	
 	Maxfragsize:	con 9*1024;
@@ -72,9 +75,9 @@ Venti: module {
 
 	Maxlumpsize:	con 56 * 1024;
 	Pointerdepth:	con 7;
-	Entrysize:		con 40;
-	Rootsize:		con 300;
-	Rootversion:	con 2;
+	Entrysize:		con 20+Scoresize;
+	Rootsize:		con 2+128+128+Scoresize+2+Scoresize;
+	Rootversion:	con 3;		# 2 was SHA-1's
 
 	Maxfilesize:	con (big 1 << 48) - big 1;
 

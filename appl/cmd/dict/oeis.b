@@ -34,7 +34,7 @@ printentry(e: Entry, cmd: int)
 		if(cmd == 'r'){
 			outrune(s[i]);
 		}else if(cmd == 'h'){
-			if(s[i] == '%' && s[i+1] == 'I')
+			if(s[i] == '%' && i+1 < len s && s[i+1] == 'I')
 				inhead = 1;
 			if(inhead && s[i] == '\n'){
 				inhead = 0;
@@ -59,10 +59,8 @@ nextoff(fromoff: big): big
 		return big -1;
 	for(;;){
 		c = bdict.getc();
-		if(c < 0){
-			sys->fprint(sys->fildes(2), "nextoff getc: %r\n");
+		if(c < 0)
 			return big -1;
-		}
 		if(c == '%' && bdict.getc() == 'I')
 			break;
 	}

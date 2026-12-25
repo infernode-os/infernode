@@ -21,7 +21,22 @@ init(nil: ref Draw->Context, args: list of string)
 
 	dbm->init();
 
+	if(len args != 3){
+		sys->fprint(sys->fildes(2), "usage: dbm/fetch database key\n");
+		raise "fail:usage";
+	}
 	args = tl args;
+	{
+		fetchdb(args);
+	}exception e{
+	"dbm:*" =>
+		sys->fprint(sys->fildes(2), "dbm/fetch: %s: %s\n", hd args, e);
+		raise "fail:dbm";
+	}
+}
+
+fetchdb(args: list of string)
+{
 	db := Dbf.open(hd args, Sys->OREAD);
 	if(db == nil){
 		sys->fprint(sys->fildes(2), "dbm/fetch: %s: %r\n", hd args);
@@ -30,8 +45,9 @@ init(nil: ref Draw->Context, args: list of string)
 	args = tl args;
 	key := hd args;
 	data := db.fetch(array of byte key);
-	if(data == nil)
+	if(data == nil){
 		sys->fprint(sys->fildes(2), "not found\n");
-	else
-		sys->write(sys->fildes(1), data, len data);
+		raise "fail:not found";
+	}
+	sys->write(sys->fildes(1), data, len data);
 }

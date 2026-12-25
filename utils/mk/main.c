@@ -29,6 +29,7 @@ main(int argc, char **argv)
 {
 	Word *w;
 	char *s, *temp;
+	extern int anyerrs;
 	char *files[256], **f = files, **ff;
 	int sflag = 0;
 	int i;
@@ -73,6 +74,10 @@ main(int argc, char **argv)
 		case 'f':
 			if(*++argv == 0)
 				badusage();
+			if(f >= files+nelem(files)-1){
+				fprint(2, "mk: too many mkfiles\n");
+				Exit();
+			}
 			*f++ = *argv;
 			bufcpy(buf, argv[0], strlen(argv[0]));
 			insert(buf, ' ');
@@ -234,6 +239,8 @@ main(int argc, char **argv)
 	}
 	if(uflag)
 		prusage();
+	if(anyerrs)
+		Exit();
 	exits(0);
 }
 

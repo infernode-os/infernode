@@ -366,6 +366,7 @@ dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
+dis/lib/lenddev.dis
 dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dict.dis
@@ -781,11 +782,14 @@ dis/tests/charon_imgmem.dis
 dis/tests/charon_memstop.dis
 dis/tests/charon_restrict.dis
 dis/tests/faulttrace.dis
+dis/tests/ftree_fuzz.dis
+dis/tests/filetimes_test.dis
 dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
 dis/tests/charonsignin.dis
+dis/tests/samprobe.dis
 dis/tests/slowfactotum.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
@@ -802,6 +806,7 @@ dis/tests/crypto_test.dis
 dis/tests/csv_test.dis
 dis/tests/cut_test.dis
 dis/tests/daytime_test.dis
+dis/tests/dbm_test.dis
 dis/tests/delegation_budget_test.dis
 dis/tests/destructor_test.dis
 dis/tests/devprog_nslock_test.dis
@@ -827,6 +832,7 @@ dis/tests/docprobe.dis
 dis/tests/draw_release_test.dis
 dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
+dis/tests/editor_fuzz.dis
 dis/tests/editor_test.dis
 dis/tests/env_rclose_test.dis
 dis/tests/ethcrypto_test.dis
@@ -860,6 +866,11 @@ dis/tests/speech_capability_test.dis
 dis/tests/handshake_fuzz_test.dis
 dis/tests/hangup_reuse_test.dis
 dis/tests/hello_test.dis
+dis/tests/hotpatch_test.dis
+dis/tests/vac_hostile_test.dis
+dis/tests/venti_verify_test.dis
+dis/tests/distmod.dis
+dis/tests/distview.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/html_test.dis
@@ -892,6 +903,7 @@ dis/tests/kill_escape_test.dis
 dis/tests/jit_small_helper.dis
 dis/tests/jit_small_test.dis
 dis/tests/jit_callresched_test.dis
+dis/tests/sh_rescue_test.dis
 dis/tests/shift_count_test.dis
 dis/tests/jit_unload_helper.dis
 dis/tests/keyring_degenerate_test.dis
@@ -929,6 +941,7 @@ dis/tests/limbo_fold_test.dis
 dis/tests/limbo_globalcall_test.dis
 dis/tests/limbo_inline_test.dis
 dis/tests/limbo_ldt_test.dis
+dis/tests/limbobatch.dis
 dis/tests/lists_test.dis
 dis/tests/llmclient_anthropic_test.dis
 dis/tests/llmclient_pool_test.dis
@@ -1064,6 +1077,7 @@ dis/tests/sysfuzz.dis
 dis/tests/task_concurrent_probe.dis
 dis/tests/task_consistency_test.dis
 dis/tests/taskparse_test.dis
+dis/tests/tablefuzz_test.dis
 dis/tests/tcp_test.dis
 dis/tests/tempfile_test.dis
 dis/tests/js/jsfuzz.dis
@@ -1136,6 +1150,7 @@ dis/tests/wm_apps_test.dis
 dis/tests/wm_frozen.dis
 dis/tests/webfs_fuzz.dis
 dis/tests/wmapp_fuzz.dis
+dis/tests/wmshell_fuzz.dis
 dis/tests/wmsrv_zorder_test.dis
 dis/tests/wpa_test.dis
 dis/tests/x402_test.dis
@@ -1309,6 +1324,7 @@ dis/xenith/doc/imgdoc.dis
 dis/xenith/doc/mddoc.dis
 dis/xenith/doc/mmddoc.dis
 dis/xenith/doc/pdfdoc.dis
+dis/xenith/doc/tabdoc.dis
 dis/xenith/doc/webdoc.dis
 dis/xenith/docreg.dis
 dis/xenith/docview.dis
@@ -1486,6 +1502,7 @@ dis/tests/rcpu_tree_test.dis
 dis/tests/wstat_owner_test.dis
 dis/tests/file2chan_gaveup_test.dis
 dis/tests/dial_kernel_test.dis
+dis/tests/dis_hostile_test.dis
 dis/tests/udp_empty_test.dis
 dis/tests/prime_kill_test.dis
 dis/tests/web_status_test.dis
@@ -1589,3 +1606,6 @@ dis/sh/alphabet.dis
 dis/tests/nsprobe.dis
 dis/tests/parseprobe.dis
 dis/tests/sexprs_test.dis
+dis/tests/matrix_bad.dis
+dis/tests/matrix_badsvc.dis
+dis/tests/matrix_badtk.dis

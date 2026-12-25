@@ -2319,6 +2319,28 @@ masked(v: string): string
 
 issecret(d: ref Doc, n: int): int
 {
+	if(insecret(d, n))
+		return 1;
+	# An input holding what a secret field holds is that secret in
+	# another node: a page whose show-password button puts a new text
+	# field in the old one's place (rather than changing its type)
+	# gave the password to forms, attrs, the text and the request.
+	if(n <= 0 || n >= d.n || d.nodes[n] == nil || d.nodes[n].tag != Dom->Tinput)
+		return 0;
+	v := d.attr(n, "value");
+	if(v == "")
+		return 0;
+	for(l := d.secret; l != nil; l = tl l) {
+		m := hd l;
+		if(m > 0 && m < d.n && d.nodes[m] != nil && d.attr(m, "value") == v)
+			return 1;
+	}
+	return 0;
+}
+
+# n is a field signin filled
+insecret(d: ref Doc, n: int): int
+{
 	for(l := d.secret; l != nil; l = tl l)
 		if(hd l == n)
 			return 1;
@@ -2592,7 +2614,7 @@ Session.signin(s: self ref Session, form: int, user: string): string
 				err = "not filled: the form changed while the key was fetched";
 		}
 		if(err == nil) {
-			if(!issecret(d, pw))
+			if(!insecret(d, pw))
 				d.secret = pw :: d.secret;	# before it holds the value
 			if(uf != 0 && u != "" && setfield(d, uf, u) != nil || setfield(d, pw, p) != nil)
 				err = "not filled: a field of the form could not be set";
@@ -5910,7 +5932,9 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 hmaysend(id: int, method, url: string): string
 {
 	r := realmbyid(id);
-	if(r == nil || !r.s.gate)
+	if(r == nil)
+		return "the page has gone";	# its realm ended: nothing to ask whether it is gated
+	if(!r.s.gate)
 		return nil;
 	e := "a script's " + word(method) + " is not sent: a gated session posts only a form the user approved";
 	toconsole(r.pg, "request to " + url + " refused: " + e);

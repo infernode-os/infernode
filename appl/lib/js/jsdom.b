@@ -2411,7 +2411,9 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 			f.err = sys->sprint("webfs: method %s: %r", method);
 			return;
 		}
-		if(body != nil) {
+		# a body goes only with a request maysend was asked about: one
+		# that reads (a HEAD, or a GET in another case) carries none
+		if(body != nil && !reads(method)) {
 			pfd := sys->open(dir + "/postbody", Sys->OWRITE);
 			if(pfd == nil || sys->write(pfd, body, len body) != len body) {
 				f.err = sys->sprint("webfs postbody: %r");

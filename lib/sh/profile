@@ -21,8 +21,94 @@ if {~ $#emuhost 0} {
 	}
 }
 
-# ── Networking ──────────────────────────────────────────────
+# ── Host filesystem + home directory (first — the system tree and the overlays need it) ──
 mount -ac {mntgen} /n >[2] /dev/null
+# /n/local is the user-visible root of the host filesystem on every
+# platform. Wiring to get there differs (POSIX has a single root;
+# Windows has drive letters), but Inferno-side paths are identical.
+ghome=()
+# where the machine's copies of the system tree are, by the host's own name
+# (not through /n/local, an export: distboot below)
+distdir=/usr/inferno/dist
+if {~ $emuhost Nt} {
+	# Windows: mount C:\ at /n/local. Profiles live at C:\Users\<name>,
+	# so /n/local/Users/$user matches macOS's /n/local/Users/$user.
+	trfs '#UC:/' /n/local >[2] /dev/null
+	ls /n/local > /dev/null >[2] /dev/null		# settle the EXPASYNC export/mount before first use (host-root trfs race)
+	ghome=/n/local/Users/^$user
+	# The home Windows gives (USERPROFILE, from emu/Nt/os.c): not always
+	# Users\<account name>, as for an account renamed after its folder was
+	# made, or a folder made as name.PCNAME. Only C:\ is at /n/local.
+	if {~ $emuhomedrive C} {
+		if {~ $#emuhomepath 1} {
+			ghome=/n/local^$emuhomepath
+			distdir='#UC:'^$emuhomepath^/.infernode/usr/inferno/dist
+		}
+	}
+}
+if {~ $emuhost MacOSX Linux} {
+	trfs '#U*' /n/local >[2] /dev/null
+	ls /n/local > /dev/null >[2] /dev/null		# settle the EXPASYNC export/mount before first use (host-root trfs race)
+	# The host's home: $HOME, else the passwd entry's (a launchd or
+	# systemd service, env -i, some CI runners have no HOME). Read as
+	# one word, so a home with a blank in it is one name. With no home
+	# at all, `/n/local/^` of nothing raised "null list in
+	# concatenation" and the rest of the profile was never run (#737):
+	# now it says so and goes on as a machine with no host home does.
+	# A phone app names its durable home ($emuhome, from EMUHOME): it
+	# has no os(1) to ask, and its emu root is refreshed on update.
+	_hh=()
+	if {~ $#emuhome 1} {_hh=$emuhome}
+	if {~ $#_hh 0} {_hh="{os sh -c 'h=$HOME; [ -n "$h" ] || h=$(eval echo ~$(id -un) 2>/dev/null); case $h in /*) printf %s "$h";; esac' >[2] /dev/null}}
+	if {~ $_hh '/*'} {
+		ghome=/n/local^$_hh
+		distdir='#U*'^$_hh^/.infernode/usr/inferno/dist
+	}{
+		echo 'profile: the host gives no home directory (no HOME, none in passwd): ~/.infernode is not used, and nothing under /usr will persist' >[1=2]
+	}
+}
+# A venti store written before scores were SHA-384 (its first header's
+# magic 2f9d81e5 or 78c66a15, ventisrv(8)) would stop ventisrv at start.
+# It is set aside whole, beside the new one, and said once; never
+# deleted.  An empty store, or one of the new format, is left alone.
+fn ventisha1aside {
+	# copied first: inside a {block} or a backquote, $1 is the block's
+	_vs=$1
+	_vm=`{read 4 < $_vs/data >[2] /dev/null | xd -1x}
+	if {~ $"_vm '*2f 9d 81 e5*' '*78 c6 6a 15*'} {
+		mv $_vs/data $_vs/data.sha1 >[2] /dev/null
+		mv $_vs/index $_vs/index.sha1 >[2] /dev/null
+		echo 'venti: the store in' $_vs 'has SHA-1 scores; kept as data.sha1 and index.sha1, a new store begun' >[1=2]
+	}
+}
+
+# ── The system tree (docs/UPDATES.md) ───────────────────────
+# /dis from the machine's own copy of the current release, on a machine
+# that asked for updates; any other keeps the tree it shipped with.
+# Before anything is bound on /dis, and before anything that speaks to
+# anyone is started: only /n's and the host's files are served by now.
+run /lib/sh/distboot start
+
+# The core (/lib/sh/core): a protocol speaks every piece its directory
+# under /dis/lib/crypt holds, and the core is those directories holding
+# CNSA 2.0's pieces alone.  A tree written over an older one (an archive
+# unpacked onto the last release, a build over a tree from before the
+# legacy pieces moved out) keeps that release's pieces there, and every
+# program would offer and take them with nothing said.  Said here, once
+# a login; security-check(8) fails on it (CRYPTO-CNSA).
+if {ftest -f /lib/sh/core} {
+	_cw=`{grep '^corepieces=' /lib/sh/core | tr -d '()' | sed 's/^corepieces=//'}
+	_cx=()
+	for _c in `{ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto >[2] /dev/null | sed -n 's;^/dis/lib/crypt/(.*)\.dis$;\1;p'} {
+		if {! ~ $_c $_cw} {_cx=($_cx $_c)}
+	}
+	if {! ~ $#_cx 0} {
+		echo 'profile: /dis/lib/crypt holds pieces that are not the core''s (/lib/sh/core): '^$"_cx^'; every program here speaks them. Left by an older tree? Remove them (legacy(2) says where the legacy pieces are kept)' >[1=2]
+	}
+	_cw=(); _cx=(); _c=()
+}
+
+# ── Networking ──────────────────────────────────────────────
 # a board's boot (osinit) has bound it already
 if {! ftest -d /net/tcp} {bind -a '#I' /net >[2] /dev/null}
 # Names: a host resolves them for its emulator; a board asks the name
@@ -47,46 +133,6 @@ if {ftest -d '#f'} {
 	bind -a '#f' /phone >[2] /dev/null
 }
 
-# ── Host filesystem + home directory (early — needed for overlays) ──
-# /n/local is the user-visible root of the host filesystem on every
-# platform. Wiring to get there differs (POSIX has a single root;
-# Windows has drive letters), but Inferno-side paths are identical.
-ghome=()
-if {~ $emuhost Nt} {
-	# Windows: mount C:\ at /n/local. Profiles live at C:\Users\<name>,
-	# so /n/local/Users/$user matches macOS's /n/local/Users/$user.
-	trfs '#UC:/' /n/local >[2] /dev/null
-	ls /n/local > /dev/null >[2] /dev/null		# settle the EXPASYNC export/mount before first use (host-root trfs race)
-	ghome=/n/local/Users/^$user
-	# The home Windows gives (USERPROFILE, from emu/Nt/os.c): not always
-	# Users\<account name>, as for an account renamed after its folder was
-	# made, or a folder made as name.PCNAME. Only C:\ is at /n/local.
-	if {~ $emuhomedrive C} {
-		if {~ $#emuhomepath 1} {
-			ghome=/n/local^$emuhomepath
-		}
-	}
-}
-if {~ $emuhost MacOSX Linux} {
-	trfs '#U*' /n/local >[2] /dev/null
-	ls /n/local > /dev/null >[2] /dev/null		# settle the EXPASYNC export/mount before first use (host-root trfs race)
-	# The host's home: $HOME, else the passwd entry's (a launchd or
-	# systemd service, env -i, some CI runners have no HOME). Read as
-	# one word, so a home with a blank in it is one name. With no home
-	# at all, `/n/local/^` of nothing raised "null list in
-	# concatenation" and the rest of the profile was never run (#737):
-	# now it says so and goes on as a machine with no host home does.
-	# A phone app names its durable home ($emuhome, from EMUHOME): it
-	# has no os(1) to ask, and its emu root is refreshed on update.
-	_hh=()
-	if {~ $#emuhome 1} {_hh=$emuhome}
-	if {~ $#_hh 0} {_hh="{os sh -c 'h=$HOME; [ -n "$h" ] || h=$(eval echo ~$(id -un) 2>/dev/null); case $h in /*) printf %s "$h";; esac' >[2] /dev/null}}
-	if {~ $_hh '/*'} {
-		ghome=/n/local^$_hh
-	}{
-		echo 'profile: the host gives no home directory (no HOME, none in passwd): ~/.infernode is not used, and nothing under /usr will persist' >[1=2]
-	}
-}
 # ── What the session keeps of its own over /lib ─────────────
 # The system's /lib is not the session's to write: an installed app's
 # is read-only, a board's is lent read-only by its boot (osinit), and a
@@ -246,6 +292,7 @@ if {! ~ $#ghome 0}{
 	# Size cap and snapd's -m must stay in sync.
 	if {ftest -f /usr/inferno/snapshots/on} {
 		mkdir -p $infhome/venti
+		ventisha1aside $infhome/venti
 		touch $infhome/venti/data $infhome/venti/index >[2] /dev/null
 		chmod 700 $infhome/venti >[2] /dev/null
 		chmod 600 $infhome/venti/data $infhome/venti/index >[2] /dev/null
@@ -302,6 +349,7 @@ if {ftest -f /usr/inferno/audit/on} {
 	# store. Localhost-only; audit emitters find it at the auditprov
 	# default (override with the auditventi env var). Non-fatal.
 	mkdir -p /usr/inferno/audit/venti >[2] /dev/null
+	ventisha1aside /usr/inferno/audit/venti
 	touch /usr/inferno/audit/venti/data /usr/inferno/audit/venti/index >[2] /dev/null
 	chmod 700 /usr/inferno/audit/venti >[2] /dev/null
 	chmod 600 /usr/inferno/audit/venti/data /usr/inferno/audit/venti/index >[2] /dev/null
@@ -527,6 +575,11 @@ cd $home
 userprofile=/usr/^$user^/lib/profile
 if {! ftest -f $userprofile} {userprofile=/usr/inferno/lib/profile}
 if {ftest -f $userprofile} {run $userprofile}
+
+# The boot finished: a release being tried is now the good one.
+run /lib/sh/distboot done
+# Releases from here on, if the machine says from where and whose.
+run /lib/sh/distboot watch
 
 # A board's desktop, started by its login shell (the console's, which
 # osinit runs) with this session's services, and once: another sh -l

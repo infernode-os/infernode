@@ -111,7 +111,7 @@ has "a watch on a file of the user's is refused" WATCHFILE "^error: an agent's w
 has "the live composition is still the user's" LIVE0 '^service sysmon-svc /$'
 has "a service the live composition has is kept in a new one" KEEP 'reload applied'
 has "a watch on a service's output, its arm with blanks, is taken" WATCH 'reload applied'
-has "a composition the runtime does not load is reported so" BADREGION '^error:.*not loaded'
+has "a composition the runtime does not load is reported so, with the reason" BADREGION '^error:.*top: region not found in layout'
 has "a composition longer than a message is refused by the tool" LONG-TOOL '^error: composition too long'
 hasnot "and its end is not loaded as one" LIVE1 '^left app'
 hasnot "written to the runtime, it is one composition" LIVE2 '^left app'

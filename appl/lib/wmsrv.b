@@ -158,9 +158,19 @@ wm(ctlio: ref Sys->FileIO,
 				}
 				break;
 			}
+			# one that has only opened the file has no process to
+			# answer it: its request held the window manager for good
+			if(c.stop == nil){
+				alt{
+				wc <-= (0, "not connected") => ;
+				* => ;
+				}
+				break;
+			}
 			req <-= (c, data, wc);
 		}else if(c != nil){
-			req <-= (c, nil, nil);
+			if(c.stop != nil)
+				req <-= (c, nil, nil);
 			delclient(clients, c);
 		}
 	<-stopc =>

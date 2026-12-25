@@ -513,6 +513,53 @@ testRealOrder(t: ref T)
 	wmsrv->stop();
 }
 
+# A program that opens /chan/wmctl, reads it and closes it, as cat does,
+# or writes to it without having connected: the window manager was handed
+# a client with no process of its own, and died of it (wm/wm at the
+# close: "dereference of nil") or waited on it for good.
+testNotConnected(t: ref T)
+{
+	wmsrv = load Wmsrv Wmsrv->PATH;
+	if(wmsrv == nil)
+		t.fatal(sys->sprint("load %s: %r", Wmsrv->PATH));
+	(wm, nil, req) := wmsrv->init("notconnectedtest");
+	if(wm == nil)
+		t.skip(sys->sprint("no /chan to serve in: %r"));
+	done := chan of string;
+	spawn stranger("/chan/notconnectedtest", done);
+	told := 0;
+	for(n := 0; n < 2;) alt {
+	(nil, nil, rc) := <-req =>
+		told++;
+		if(rc != nil)
+			rc <-= (0, "asked");
+	e := <-done =>
+		t.assertseq(e, "not connected", "its request refused");
+		# twice: by the second's answer the first's close has been seen
+		if(n++ == 0)
+			spawn stranger("/chan/notconnectedtest", done);
+	}
+	t.asserteq(told, 0, "the window manager told nothing of it");
+	wmsrv->stop();
+}
+
+stranger(f: string, done: chan of string)
+{
+	e := "no " + f;
+	fd := sys->open(f, Sys->ORDWR);
+	if(fd != nil) {
+		buf := array[32] of byte;
+		sys->read(fd, buf, len buf);
+		sys->werrstr("");
+		if(sys->fprint(fd, "raise") < 0)
+			e = sys->sprint("%r");
+		else
+			e = "taken";
+		fd = nil;
+	}
+	done <-= e;
+}
+
 lower(c: ref Client, done: chan of int)
 {
 	c.bottom();
@@ -653,6 +700,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RealRemoved",          testRealRemoved);
 	run("RealManyProcs",        testRealManyProcs);
 	run("RealKilled",           testRealKilled);
+	run("NotConnected",         testNotConnected);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

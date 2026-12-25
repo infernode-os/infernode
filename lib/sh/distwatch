@@ -1,0 +1,266 @@
+#!/dis/sh
+#
+# distwatch: releases as they are published, installed by dist(8).
+# Started by  distboot watch  (the login profile), in one emulator of the
+# machine at a time:
+#
+#	sh /lib/sh/distwatch dir [seconds]
+#
+# dir/from has two addresses: a file server and a venti.  The first serves
+#	event		read again and again: a read waits for the next release
+#	releases/k	for each key, an auditfs(4) log, signed by it, with a line
+#			dist release name vac:score  for each release:
+#			an archive of dis, and of list, its files (dist(8))
+#	report		if it is there, how this machine stands, written after
+#			each look: a line of ok, restart or failed, the release,
+#			what runs, and why
+#	keys/h		if they change, the public keys, each named by its SHA-384
+# and the machine has the public keys it trusts in dir/keys.  Every one of
+# them must have signed for the same newest release: one key is one
+# signature, and two are the two-person rule.
+#
+# A key named recovery (recovery2...) signs no release.  The keys change by
+# a line in the logs,
+#	dist keys n name=sha384 ...
+# the whole of set n, signed for by as many of set n-1, recovery keys among
+# them, as a release needs.  dir/keys is set 1, and dir/keys.n set n; the one
+# in use is the highest that is whole.  A name is not used again for another
+# key, but the logs of keys no longer trusted stay, for machines behind.
+#
+# Nothing the servers say is believed: a log is read only as far as its last
+# signature, and it is auditverify(8) that says how far that is; it must hold
+# what was last seen of it (dir/seen); a tree is what its score says; and
+# nothing signed before this application was built, or before a release this
+# machine has, is installed.  They can only keep releases back, and  dist status  says when
+# each key last signed.
+#
+# With a certificate in dir/cert the connection is authenticated, and encrypted:
+# the server knows whose machine it is, and the machine whose server.
+#
+# Nothing here polls.  A connection that is lost is dialled again a minute
+# later; keepalive(ip(3)) finds one lost without a word.
+#
+load std
+if {~ $#* 0} {echo usage: sh /lib/sh/distwatch dir '[seconds]' >[1=2]; raise fail:usage}
+distdir=$1; op=$2
+fn say {if {~ $#quiet 0} {echo distwatch: $* >[1=2]}; echo $* > /tmp/why}
+# What a server may have worded goes to the console with nothing in it that
+# a terminal would act on.
+fn show {sed 's/[^ -~]/?/g' $1 > /tmp/why; if {~ $#quiet 0} {cat /tmp/why >[1=2]}}
+# why there is no connection, once
+fn once {if {ftest -s $1 && ! cmp -s $1 /tmp/said >[2] /dev/null} {show $1; cp $1 /tmp/said}}
+pctl forkns
+if {! cd $distdir} {raise fail:dir}
+(server store)=`{cat from >[2] /dev/null}
+
+# The keys trusted: their set's number, its directory, those that sign releases and the others
+subfn sum {f_=$1; result=`{sha1sum -2 384 < $f_ >[2] /dev/null}}
+fn whole {	# directory: the keys its file set says
+	d=$1; w=yes
+	if {! ftest -s $d/set} {w=no} {
+		for kh in `{cat $d/set} {
+			(k h)=${split '=' $kh}
+			if {! ftest -s $d/$k || ! ~ ${sum $d/$k} $h} {w=no}
+		}
+	}
+	~ $w yes
+}
+# one key under two names is one signature: what follows the owner's name in each
+fn distinct {	# directory names...
+	d=$1; ks=${tl $*}
+	n=`{for k in $ks {sed 1,2d $d/$k | sha1sum -2 384} | sort | uniq | wc -l}
+	~ $n $#ks
+}
+fn held {
+	set=1; kd=keys; keys=(); spare=()
+	for n in `{ls -d keys.* >[2] /dev/null | sed -n 's/^keys\.([1-9][0-9]*)$/\1/p' | sort -n} {
+		if {whole keys.$n} {set=$n; kd=keys.$n}
+	}
+	if {~ $kd keys} {all=`{ls keys >[2] /dev/null | sed 's,.*/,,'}} {all=`{sed -e 's/=[^ ]*//g' $kd/set}}
+	for k in $all {if {~ $k recovery*} {spare=($spare $k)} {keys=($keys $k)}}
+}
+held
+
+# Every key's log, as far as it is signed: its newest release in /tmp/r.k, the
+# next set of keys in /tmp/c.k; or in /tmp/w.k why not
+fn logs {
+	for k in $spare $keys {
+		rm -f /tmp/r.$k /tmp/c.$k
+		quiet=(); if {~ $k recovery*} {quiet=yes}	# it signs once in years
+		rescue refused {cp /tmp/why /tmp/w.$k} {readlog $k}
+	}
+	quiet=()
+}
+fn readlog {
+	k=$1
+	{
+		# /tmp has a size: a log without end fills it, and is refused
+		if {! cat /tmp/dist/releases/$k > /tmp/log >[2] /tmp/caterr} {show /tmp/caterr; say $k: no whole log: not used; raise refused}
+		# a record's fields are parted by one blank, and by nothing else
+		n=`{awk -F'[ ]' '$4 == "checkpoint" {n = NR} END {print n + 0}' /tmp/log}
+		if {~ $n 0} {say $k: nothing signed yet; raise refused}
+		sed $n^q /tmp/log > /tmp/signed
+		a=()
+		# seen/k.new alone: a power cut as it took the other's place
+		for f in seen/$k.new seen/$k {if {ftest -e $f && ~ `{wc -w < $f} 3} {a=(-a $f)}}
+		# ok is only that the chain holds, and anyone can add to a chain.  The
+		# last line has to be the checkpoint whose signature covers all before it
+		m=`{auditverify -k $kd/$k $a /tmp/signed | sed -n 's/^ok: [0-9]+ records, [0-9]+ checkpoints, [0-9]+ signatures verified, signed to seq ([0-9]+) at [0-9]+(, anchored at seq [0-9]+)?$/\1/p' | awk '{print $1 + 1}'}
+		if {! ~ $#m 1 || ! ~ $m $n} {say $k: its log is refused; raise refused}
+		# from what the signature is over, not from the record that holds it
+		mkdir -p seen
+		awk -F'[ ]' '$4 == "checkpoint" {t = $2; h = $6; s = $7} END {sub("head=", "", h); sub("seq=", "", s); print h, s, t}' /tmp/signed > seen/$k.new
+		if {! ~ `{wc -w < seen/$k.new} 3} {say $k: what was seen of its log cannot be kept; raise refused}
+		mv seen/$k.new seen/$k
+		awk -F'[ ]' '$3 == "dist" && $4 == "release" {r = $6 " " $7 " " $2} END {print r}' /tmp/signed > /tmp/r.$k
+		awk -F'[ ]' '$3 == "dist" && $4 == "keys" && $6 == n "" {r = $7; for(i = 8; i <= NF; i++) r = r " " $i} END {if(r != "") print r}' 'n='^$next /tmp/signed > /tmp/c.$k
+	}
+}
+
+# The next set of keys, if enough of this one have signed for it: '' when it is taken
+fn change {
+	for k in $keys $spare {if {ftest -e /tmp/c.$k} {cat /tmp/c.$k}} | awk '
+		{n[$0]++}
+		END {for(s in n) if(n[s] >= need) print s}' 'need='^$#keys > /tmp/change
+	if {! ftest -s /tmp/change} {status none} {
+		bad=`{tr ' ' '\012' < /tmp/change | awk -F'=' '
+			!/^[a-z0-9]+=[0-9a-f]+$/ || length($2) != 96 || $1 == "set" || $1 in name || $2 in hash {bad = 1}
+			{name[$1] = 1; hash[$2] = 1}
+			!/^recovery/ {n++}
+			END {if(bad || n == 0) print "bad"}'}
+		if {! ~ `{wc -l < /tmp/change} 1} {bad=bad}
+		d=keys.$next
+		if {~ $#bad 0} {
+			mkdir -p $d
+			rm -f $d/set
+			for kh in `{cat /tmp/change} {
+				(k h)=${split '=' $kh}
+				if {ftest -e $kd/$k && ! ~ ${sum $kd/$k} $h} {bad=($bad $k is another key^,)}
+				cat /tmp/dist/keys/$h > /tmp/pub >[2] /dev/null
+				if {~ ${sum /tmp/pub} $h} {cp /tmp/pub $d/$k} {bad=($bad $k is not to be had^,)}
+				rm -f /tmp/pub
+			}
+		}
+		if {~ $#bad 0 && ! distinct $d `{sed 's/=[^ ]*//g' /tmp/change}} {bad='a key has two names'}
+		if {! ~ $#bad 0} {say the change of keys to set $next is refused: $bad; status refused} {
+			cp /tmp/change $d/set
+			if {! whole $d} {say set $next of the keys cannot be written; status refused} {
+				held
+				for k in `{ls seen >[2] /dev/null | sed 's,.*/,,'} {if {! ~ $k $keys $spare} {rm seen/$k}}
+				say keys: set $set now, $keys $spare
+				if {ftest -e /mnt/audit/log} {echo dist keys set'='$set $keys $spare > /mnt/audit/log}
+				status ''
+			}
+		}
+	}
+}
+fn trust {
+	more=yes
+	while {~ $more yes} {
+		next=`{echo $set | awk '{print $1 + 1}'}
+		logs
+		if {! change} {more=no}
+	}
+}
+
+# What every key has signed as the newest release, in $new: its name, its score and when it was signed
+subfn newest {
+	result=(); w=0
+	for k in $keys {
+		if {! ftest -e /tmp/r.$k} {cp /tmp/w.$k /tmp/why; raise refused}
+		r=`{cat /tmp/r.$k}
+		(n s t)=$r; r=($n $s)
+		if {~ $#result 0} {result=$r}
+		if {! ~ $"r $"result || ~ $#r 0} {say $k has not signed for the release another key has; raise refused}
+		# a release from when the last of them signed
+		w=`{echo $w $t | awk '{print ($1 > $2)? $1: $2}'}
+	}
+	result=($result $w)
+}
+
+fn look {
+	trust
+	new=${newest}
+	(name score time)=$new
+	if {! ~ $#new 3} {say release $"new: not a name and a score; raise refused}
+	state=${stands $name}
+	if {~ $#state 0} {
+		if {sh /lib/sh/dist $distdir older $time} {
+			say release $name was signed before this application was built: not needed
+			state=ok
+		} {
+			if {sh /lib/sh/dist $distdir passed $time} {say release $name was signed before one this machine has: not installed; raise refused}
+			say release $name
+			if {! mount {vacfs -a $store $score >[2] /tmp/vacerr} /tmp/rel} {show /tmp/vacerr; raise store}
+			run /lib/sh/distboot install /tmp/rel/dis $name $time /tmp/rel/list > /tmp/inst >[2=1]
+			s=$status
+			show /tmp/inst
+			unmount /tmp/rel
+			if {~ $s ''} {if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}}
+			if {~ $s unreadable copy} {raise store}
+			state=${stands $name}
+			if {! ~ $s '' || ~ $#state 0} {state=failed}
+		}
+	} {~ $state failed} {
+		say release $name did not boot here
+	}
+}
+# How a release stands here: ok (it runs), restart (it waits for one), failed
+# (given up), or nothing.
+subfn stands {
+	n=$1
+	result=`{sh /lib/sh/dist $distdir status | awk '
+		$1 == "running" && $3 == "" n {s = "ok"}
+		$1 == "new" && $3 == "" n && s == "" {s = "restart"}
+		$1 == "bad" && $2 == "" n {s = "failed"}
+		END {print s}' 'n='^$n}
+}
+fn tell {
+	st=$1
+	if {ftest -e /tmp/dist/report} {
+		now=`{sh /lib/sh/dist $distdir status | awk '$1 == "running" {print $NF}'}
+		why=()
+		if {! ~ $st ok || ~ $name -} {why=`{tail -1 /tmp/why}}
+		rescue 'bad redir' {} {echo $st $name running $now $why > /tmp/dist/report}
+	}
+}
+
+# On the connection, which is descriptor 0 until it is mounted.  A release
+# or a log refused waits for the next event: dialling again would bring the
+# same one.  A store that does not answer is another matter.
+if {~ $op connected} {
+	echo keepalive > $net/ctl
+	if {! mount -A '#d/0' /tmp/dist >[2] /tmp/mnterr} {once /tmp/mnterr; exit}
+	> /tmp/said
+	fn turn {
+		name=-; state=()
+		> /tmp/why
+		rescue refused {tell failed} {
+			rescue store {tell failed; raise store} {look}
+			tell $state
+		}
+	}
+	{
+		turn
+		# a look for each line, and what the lines say is not kept
+		{while {n=`{read 4096 | wc -l}; ! ~ $n 0} {for i in `{seq $n} {turn}}} < /tmp/dist/event
+	} < /dev/null
+	exit
+}
+
+if {! ~ $#store 1} {say $distdir/from: not two addresses, of a file server and a venti; raise fail:from}
+if {~ $#keys 0} {say $distdir/keys: no key; raise fail:keys}
+if {! distinct $kd $keys $spare} {say $distdir/$kd: a key has two names; raise fail:keys}
+memfs -m 50331648
+mkdir /tmp/dist /tmp/rel
+> /tmp/said
+# until what the boot wrote is on the disk (dist(8), BUGS)
+if {~ $#op 0} {op=60}
+sleep $op
+auth=-A
+if {ftest -e cert} {auth=(-k ./cert)}
+while {} {
+	dial $auth $server {sh /lib/sh/distwatch $distdir connected >[2] /dev/cons} >[2] /tmp/err
+	once /tmp/err
+	sleep $op
+}

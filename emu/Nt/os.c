@@ -24,8 +24,6 @@
 int	SYS_SLEEP = 2;
 int SOCK_SELECT = 3;
 
-#define	MAXSLEEPERS	1500
-
 extern	int	cflag;
 
 DWORD	PlatformId;
@@ -35,7 +33,6 @@ static	HANDLE	kbdh = INVALID_HANDLE_VALUE;
 static	HANDLE	conh = INVALID_HANDLE_VALUE;
 static	HANDLE	errh = INVALID_HANDLE_VALUE;
 static	int	donetermset = 0;
-static	int sleepers = 0;
 
 	wchar_t	*widen(char *s);
 	char		*narrowen(wchar_t *ws);
@@ -1037,13 +1034,9 @@ osmillisleep(ulong milsec)
 int
 limbosleep(ulong milsec)
 {
-	if (sleepers > MAXSLEEPERS)
-		return -1;
-	sleepers++;
 	up->syscall = SYS_SLEEP;
 	SleepEx(milsec, TRUE);
 	up->syscall = 0;
-	sleepers--;
 	return 0;
 }
 

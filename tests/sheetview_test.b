@@ -112,11 +112,25 @@ opened(t: ref T): ref View
 	return v;
 }
 
-# Events handled until a note of the kind named, or 5 s
+# How long an answer is waited for.  It bounds a failure and is no
+# measure of speed: Tall's 200000 rows take about 5 s to open on CI's
+# Intel Macs.
+Wait: con 60000;
+
+# Events handled until a note of the kind named, or Wait
 until(v: ref View, want: string): int
 {
 	tick := chan of int;
-	spawn timer(tick, 5000);
+	spawn timer(tick, Wait);
+	pid := <-tick;
+	ok := await(v, want, tick);
+	if((fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE)) != nil)
+		sys->fprint(fd, "kill");	# or it holds the emulator for the rest of Wait
+	return ok;
+}
+
+await(v: ref View, want: string, tick: chan of int): int
+{
 	for(;;) alt {
 	e := <-v.c =>
 		n := v.handle(e);
@@ -139,6 +153,7 @@ until(v: ref View, want: string): int
 
 timer(c: chan of int, ms: int)
 {
+	c <-= sys->pctl(0, nil);
 	sys->sleep(ms);
 	alt {
 	c <-= 1 =>
@@ -274,9 +289,9 @@ testFind(t: ref T)
 	t.assert(v.found != nil && hd v.found == 1 && tl v.found == nil, "on the second sheet alone");
 	t.asserteq(v.sheetat(v.org.y + v.r.dy() / 3), 1, "the second sheet brought into view");
 	rl := v.foundon(1);
-	t.assert(rl != nil, "where on it");
-	if(rl != nil)
-		t.assert((hd rl).min.y > 250 && (hd rl).max.y < 320, sys->sprint("its box, 300 down (%d)", (hd rl).min.y));
+	t.assert(len rl > 0, "where on it");
+	if(len rl > 0)
+		t.assert(rl[0].min.y > 250 && rl[0].max.y < 320, sys->sprint("its box, 300 down (%d)", rl[0].min.y));
 	t.assertseq(v.find("aardvark"), "not found", "not there");
 	v.close();
 }
@@ -467,6 +482,60 @@ reds(im: ref Image): (int, int, int)
 	return (n, first, last);
 }
 
+# A tall table: a place in it kept by its line when it is zoomed and
+# made narrower, its end reached at eight times its size (heights times
+# a scale ran past an int), and a point there the cell it is on
+testTall(t: ref T)
+{
+	if(display == nil)
+		t.skip("no display");
+	N: con 200000;
+	b := array[N * 40] of byte;
+	n := 0;
+	for(i := 0; i < N; i++){
+		s := sprint("%d\tsome words\tx\n", i);
+		if(i % 3 == 1)	# broken into more lines the narrower it is
+			s = sprint("%d\tsome more words here\tx\n", i);
+		a := array of byte s;
+		if(i == 0)
+			a = array of byte "number\twords\tx\n";
+		b[n:] = a;
+		n += len a;
+	}
+	c := chan[16] of ref Ev;
+	v := sheetview->new(docreg->kindof("table"), "tall.tsv", c);
+	v.dst = display.newimage(Rect((0, 0), (900, 400)), Draw->RGB24, 0, Draw->Black);
+	v.r = v.dst.r;
+	v.style = ref Docengine->Style(0, nil, nil, nil, nil, nil, nil, 0);
+	v.open(b[0:n], "tall.tsv");
+	if(!until(v, "opened"))
+		t.fatal("not opened: " + v.err);
+	v.draw();
+	(nil, y) := v.eng->lineto(v.h, 150000);
+	v.pan(Point(0, y));
+	scales := array[] of {300, 800, 75, 100};
+	for(i = 0; i < len scales; i++){
+		v.zoom(scales[i]);
+		v.draw();
+		l := v.eng->lineat(v.h, 0, sheetview->by(v.org.y - v.tops[0], 100, v.scale));
+		t.assert(abs(l - 150000) <= 1, sprint("at %d%% still at line 150000 (%d)", scales[i], l));
+	}
+	v.r.max.x = 200;
+	v.draw();
+	t.assert(abs(v.eng->lineat(v.h, 0, v.org.y) - 150000) <= 1, "and in a narrower view");
+	v.r.max.x = 900;
+	v.zoom(800);
+	v.draw();
+	v.pan(Point(0, 16r7FFFFFFF));
+	v.draw();
+	t.assert(v.colh > 30000000 && v.org.y == v.colh - v.r.dy(), sprint("its end at 800%% (%d of %d)", v.org.y, v.colh));
+	(s, p) := v.at(Point(40, 380));
+	(w, nil, nil) := v.eng->source(v.h, s, p);
+	t.assert(w != nil && w.text == string (N - 1), "the last row is under a point there");
+	t.assertnil(v.find(string (N - 1)), "and is found");
+	v.close();
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -501,6 +570,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Direction", testDirection);
 	run("Band", testBand);
 	run("Pinned", testPinned);
+	run("Tall", testTall);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

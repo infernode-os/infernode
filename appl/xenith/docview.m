@@ -22,6 +22,15 @@ Docview: module {
 		live:	int;		# a source document set again as its text is edited
 		liveat:	int;		# when it was last edited (sys->millisec), 0 if not since set
 		stale:	int;		# its text edited since it was set
+		# a piece of its text picked by a click on it (a table's cell):
+		# typing goes to the text beside it, and it stays shown
+		picked:	int;
+		at:	int;		# where in the text typing goes on
+		setlen:	int;		# the text's length when it was set
+		nextlen:	int;	# and when next was
+		pend:	int;		# picked while its text was ahead of it, once it is set again: where; or -1
+		was:	string;		# what is there
+		keys:	string;		# typed meanwhile
 	};
 
 	init:	fn(mods: ref Dat->Mods);

@@ -15,7 +15,7 @@
 #define Extern extern
 #endif
 
-#define YYMAXDEPTH	200
+#define YYMAXDEPTH	10000	/* 200 refused fifty else ifs */
 
 typedef	struct Addr	Addr;
 typedef	struct Case	Case;
@@ -522,6 +522,7 @@ struct Type
 	uchar	ok;			/* set when type is verified */
 	uchar	linkall;		/* put all iface fns in external linkage? */
 	uchar	rec;			/* in the middle of recursive type */
+	uchar	pr;			/* in the middle of being printed */
 	uchar	cons;		/* exception constant */
 	uchar	align;		/* alignment in bytes */
 	uchar	flags;

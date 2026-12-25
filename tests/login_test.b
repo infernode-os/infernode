@@ -499,7 +499,9 @@ testIdle(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
 	base := loginds();
-	logindargs = "-i" :: "2" :: "-n" :: string (base+2) :: nil;
+	# six seconds: at two, a slow machine (macOS CI on an Intel Mac) had
+	# the first two hung up on before the third began
+	logindargs = "-i" :: "6" :: "-n" :: string (base+2) :: nil;
 	a1 := logind(t);
 	a2 := logind(t);
 	a3 := logind(t);
@@ -517,12 +519,12 @@ testIdle(t: ref T)
 	(c3, e3) := begin(a3, User, Aesgcm, nil);
 	t.assert(c3 == nil && contains(e3, "busy"), "a third login while two wait is told the service is busy: " + e3);
 
-	# and the two are hung up on when they have said nothing for two seconds
+	# and the two are hung up on when they have said nothing for six seconds
 	t0 := sys->millisec();
 	(b, e) := getbytes(c1.c.dfd);
 	ms := sys->millisec() - t0;
 	t.assert(b == nil && e != "no answer", sys->sprint("a client that says nothing is hung up on (%s, after %d ms)", e, ms));
-	t.assert(ms < 6000, "within a few seconds, not five minutes");
+	t.assert(ms < 12000, "within a few seconds, not five minutes");
 	(b, e) = getbytes(c2.c.dfd);
 	t.assert(b == nil && e != "no answer", "and the other: " + e);
 

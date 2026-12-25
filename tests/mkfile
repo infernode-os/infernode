@@ -185,6 +185,9 @@ TARG=\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
+	matrix_bad.dis\
+	matrix_badsvc.dis\
+	matrix_badtk.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\

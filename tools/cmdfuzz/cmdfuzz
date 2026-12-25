@@ -113,6 +113,26 @@ import logs  # noqa: E402,F401
 import formats  # noqa: E402,F401
 import dicts  # noqa: E402,F401
 
+WINDOWS = os.name == "nt"
+if WINDOWS:
+	# an emulator that dies must not wait for someone at a dialogue
+	import ctypes
+	ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)	# FAILCRITICALERRORS NOGPFAULTERRORBOX NOOPENFILEERRORBOX
+
+def relpath(p, d):
+	"""as Inferno writes it, whatever the host's separator"""
+	return os.path.relpath(p, d).replace(os.sep, "/")
+
+def long(p):
+	"""a host path that may pass Windows' MAX_PATH"""
+	return "\\\\?\\" + os.path.abspath(p) if WINDOWS else p
+
+def killgroup(p):
+	if WINDOWS:
+		subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	else:
+		os.killpg(p.pid, signal.SIGKILL)
+
 WORK = os.path.join(ROOT, "tmp", "cmdfuzz")
 # the VM's own exceptions, as sh gives them in a status or a dying Prog prints
 VMEXC = (r"array bounds error|dereference of nil|negative array size|zero divide|out of memory|module not loaded|"
@@ -126,9 +146,12 @@ def make(seed, name):
 	# a string seeds random.Random by SHA-512, the same on every host
 	r = random.Random("%d %s" % (seed, name))
 	try:
-		return common.KINDS[name](r)
+		c = common.KINDS[name](r)
 	except common.Skip:
 		return None
+	if c is not None and WINDOWS and any(re.search(r'[<>:"|?*\\\x00-\x1f]|[. ](/|$)', n) for n in c.files):
+		return None	# a name no Windows file can have
+	return c
 
 
 def pick(seed, kinds):
@@ -136,9 +159,9 @@ def pick(seed, kinds):
 
 
 def put(d, c):
-	os.makedirs(d)
+	os.makedirs(long(d))
 	for n, b in c.files.items():
-		p = os.path.join(d, n)
+		p = long(os.path.join(d, n))
 		if b is None:
 			os.makedirs(p, exist_ok=True)
 			continue
@@ -153,8 +176,9 @@ class Files(dict):
 
 
 def gather(d):
+	d = long(d)
 	fs = Files()
-	fs.dirs = {os.path.relpath(top, d) for top, _, _ in os.walk(d)}
+	fs.dirs = {relpath(top, d) for top, _, _ in os.walk(d)}
 	for top, _, names in os.walk(d):
 		for n in names:
 			p = os.path.join(top, n)
@@ -162,7 +186,7 @@ def gather(d):
 				continue
 			try:
 				with open(p, "rb") as f:
-					fs[os.path.relpath(p, d)] = f.read()
+					fs[relpath(p, d)] = f.read()
 			except OSError:
 				pass
 	return fs
@@ -171,7 +195,9 @@ def gather(d):
 def openup(d):
 	"""give back what a case took from its directories' and files' modes
 	(an archive can say mode 0), to read them and, next time, to clear them"""
-	for top, dirs, names in os.walk(d):
+	if WINDOWS:	# a mode there is an access list, and the read-only bit below
+		subprocess.run(["icacls", long(d), "/reset", "/T", "/C", "/Q"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	for top, dirs, names in os.walk(long(d)):
 		for n in dirs + names:
 			p = os.path.join(top, n)
 			if not os.path.islink(p):
@@ -180,9 +206,9 @@ def openup(d):
 
 def run(emu, mode, cases, wd, timeout):
 	"""key -> Result, or None for one that was not finished"""
-	shutil.rmtree(wd, ignore_errors=True)
+	shutil.rmtree(long(wd), ignore_errors=True)
 	os.makedirs(wd)
-	iwd = "/" + os.path.relpath(wd, ROOT)
+	iwd = "/" + relpath(wd, ROOT)
 	ls = []
 	for i, (_, c) in enumerate(cases):
 		put(os.path.join(wd, "c%d" % i), c)
@@ -191,17 +217,18 @@ def run(emu, mode, cases, wd, timeout):
 		# each in a shell of its own, so nothing one defines or loads is the next's
 		ls.append("cd %s/c%d; sh ../s%d < in > ../o%d >[2] ../e%d; echo -n $status > ../t; mv ../t ../st%d" % ((iwd,) + (i,) * 5))
 	ls.append("echo halt > /dev/sysctl")
-	with open(os.path.join(wd, "run"), "w") as f:
+	with open(os.path.join(wd, "run"), "w", newline="\n") as f:
 		f.write("\n".join(ls) + "\n")
 	p = subprocess.Popen([emu] + mode.split() + ["-r" + ROOT, "/dis/sh.dis", iwd + "/run"],
 		stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 	try:
 		o, _ = p.communicate(timeout=timeout)
 	except subprocess.TimeoutExpired:
-		os.killpg(p.pid, signal.SIGKILL)
+		killgroup(p)
 		o, _ = p.communicate()
 	try:
-		os.killpg(p.pid, signal.SIGKILL)
+		if not WINDOWS:
+			killgroup(p)
 	except OSError:
 		pass
 
@@ -220,7 +247,7 @@ def run(emu, mode, cases, wd, timeout):
 			res[key] = None
 			continue
 		res[key] = Result(rd("o%d" % i) or b"", (rd("e%d" % i) or b""), st.decode("utf-8", "replace"), gather(os.path.join(wd, "c%d" % i)))
-	if len(cases) == 1 and res[cases[0][0]] is None and p.returncode not in (-signal.SIGKILL,):
+	if len(cases) == 1 and res[cases[0][0]] is None and p.returncode != (1 if WINDOWS else -signal.SIGKILL):
 		# emu itself ended
 		res[cases[0][0]] = Result(b"", b"panic: emu ended: " + (o or b""), "emu", {})
 	# a dying Prog prints on the emulator's console, not the case's err
@@ -393,7 +420,7 @@ def one(a, emu, spec, mode):
 						c, x, w, ls, again = d, y, v, f[n].split(b"\n"), True
 					else:
 						i += 1
-	shutil.rmtree(wd, ignore_errors=True)
+	shutil.rmtree(long(wd), ignore_errors=True)
 	print(report(key, c, x, w or ("pass", "")))
 	return 1 if w else 0
 
@@ -446,7 +473,7 @@ def keeps(a, emu, names, modes):
 				if w:
 					bad += 1
 					print("FAIL cases/%s:%d (%s): %s" % (key[1], key[0], m, report(key, c, x, w)))
-	shutil.rmtree(wd, ignore_errors=True)
+	shutil.rmtree(long(wd), ignore_errors=True)
 	print("cmdfuzz: %d cases kept, %d failed" % (n, bad))
 	return 1 if bad else 0
 
@@ -492,7 +519,7 @@ def main():
 			print("cmdfuzz: no kind %s" % k, file=sys.stderr)
 			return 2
 	sysname = {"Darwin": "MacOSX", "Windows": "Nt"}.get(os.uname().sysname if hasattr(os, "uname") else "Windows", "Linux")
-	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", sysname, "o.emu")
+	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", sysname, "o.emu" + (".exe" if WINDOWS else ""))
 	if not os.access(emu, os.X_OK) or not os.path.exists(os.path.join(ROOT, "dis", "sed.dis")):
 		print("cmdfuzz: SKIP: no emulator at %s, or dis not built" % emu)
 		return 77

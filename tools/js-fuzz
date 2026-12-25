@@ -33,9 +33,19 @@
 import argparse, os, random, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-ROOT = os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WINDOWS = os.name == 'nt'
+if WINDOWS:
+	# an emulator that dies must not wait for someone at a dialogue
+	import ctypes
+	ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)	# FAILCRITICALERRORS NOGPFAULTERRORBOX NOOPENFILEERRORBOX
+
+def relpath(p, d):
+	"""as Inferno writes it, whatever the host's separator"""
+	return os.path.relpath(p, d).replace(os.sep, '/')
+
+ROOT = os.path.normpath(os.environ.get('ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, 'tmp', 'js-fuzz')
-EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', 'MacOSX' if sys.platform == 'darwin' else 'Linux', 'o.emu')
+EMU = os.environ.get('EMU') or os.path.join(ROOT, 'emu', {'darwin': 'MacOSX', 'win32': 'Nt'}.get(sys.platform, 'Linux'), 'o.emu' + ('.exe' if WINDOWS else ''))
 
 PRELUDE = r'''
 var OUT=[];
@@ -236,14 +246,17 @@ FAULT = re.compile(r'^fault: \d+ (.*?)\n(.*?)^fault: end', re.S | re.M)
 def runemu(files, mode, secs):
 	args = [EMU, '-E', '-' + mode, '-pheap=1024m', '-pmain=1024m', '-r' + ROOT, '/dis/tests/js/jsrun.dis', '-p']
 	for f in files:
-		args += ['-e', '"@@%s"' % os.path.basename(f), '/' + os.path.relpath(f, ROOT)]
+		args += ['-e', '"@@%s"' % os.path.basename(f), '/' + relpath(f, ROOT)]
 	p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 	try:
 		out, _ = p.communicate(timeout=secs)
 		hung = 0
 	except subprocess.TimeoutExpired:
 		p.kill(); out, _ = p.communicate(); hung = 1
-	return out.decode('utf-8', 'replace'), hung, p.returncode
+	rc = p.returncode
+	if rc is not None and rc >= 0x80000000:	# Windows' NTSTATUS of a fault: negative, as a signal is
+		rc -= 1 << 32
+	return out.decode('utf-8', 'replace').replace('\r\n', '\n'), hung, rc
 
 # answers that differ and may: a prototype's list of methods, a date's
 # text (Node's zone has a name) and what Date.parse makes of text that is
@@ -265,7 +278,7 @@ def batch(seeds, modes, keep, shownall=0):
 	for s in seeds:
 		ops = Gen(s).program(); f = os.path.join(d, '%d.js' % s)
 		progs['%d.js' % s] = ops
-		open(f, 'w', encoding='utf-8', errors='surrogatepass').write(text(ops)); files.append(f)
+		open(f, 'w', encoding='utf-8', errors='surrogatepass', newline='\n').write(text(ops)); files.append(f)
 	ref = {}
 	if shutil.which('node') and not FAULTS:
 		n = subprocess.run(['node', '-e', NODE] + files, capture_output=True, env=dict(os.environ, TZ='UTC'))

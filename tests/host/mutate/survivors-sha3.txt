@@ -1,0 +1,50 @@
+# tests/host/mutate/survivors-sha3.txt: the changes to libsec/sha3.c that the set's test does not notice
+# (tests/host/mutate/run.sh sha3: sha3test on hashlib's answers, the reference sponge, calls out of turn,
+# under ASan and UBSan), each read and left, under the reason.  A change that survives and is not here
+# fails the run.  None is in the permutation.
+
+# a wipe taken out, the stack clearing's size or whether it is done, the volatile that gives the permutation a frame of its own: the answers do not change. tests/host/ct_leak_test.sh and pq_residue_test.sh look at what is left behind.
+libsec/sha3.c : volatile -> nothing in static void (*volatile permute)(u64int*) = keccakf; #1
+libsec/sha3.c enum: 512 -> 511 in enum { Keccakstack = 512 }; #1
+libsec/sha3.c enum: 512 -> 513 in enum { Keccakstack = 512 }; #1
+libsec/sha3.c keccak256: secureZero(&s, sizeof s); -> nothing #1
+libsec/sha3.c sha3_256: secureZero(&s, sizeof s); -> nothing #1
+libsec/sha3.c sha3_512: secureZero(&s, sizeof s); -> nothing #1
+libsec/sha3.c sha3_pad: secureStackClear(Keccakstack); -> nothing #1
+libsec/sha3.c sha3_squeeze_internal: (ran) -> (0) in if(ran) #1
+libsec/sha3.c sha3_squeeze_internal: (ran) -> (1) in if(ran) #1
+libsec/sha3.c sha3_squeeze_internal: 0 -> 1 in ran = 0; #1
+libsec/sha3.c sha3_squeeze_internal: 1 -> 0 in ran = 1; #1
+libsec/sha3.c sha3_squeeze_internal: 1 -> 2 in ran = 1; #1
+libsec/sha3.c sha3_squeeze_internal: ran = 0; -> nothing #1
+libsec/sha3.c sha3_squeeze_internal: ran = 1; -> nothing #1
+libsec/sha3.c sha3_squeeze_internal: secureStackClear(Keccakstack); -> nothing #1
+libsec/sha3.c sha3_update: (ran) -> (0) in if(ran) #1
+libsec/sha3.c sha3_update: (ran) -> (1) in if(ran) #1
+libsec/sha3.c sha3_update: 0 -> 1 in ran = 0; #1
+libsec/sha3.c sha3_update: 1 -> 0 in ran = 1; #1
+libsec/sha3.c sha3_update: 1 -> 2 in ran = 1; #1
+libsec/sha3.c sha3_update: ran = 0; -> nothing #1
+libsec/sha3.c sha3_update: ran = 1; -> nothing #1
+libsec/sha3.c sha3_update: secureStackClear(Keccakstack); -> nothing #1
+libsec/sha3.c shake128: secureZero(&s, sizeof s); -> nothing #1
+libsec/sha3.c shake256: secureZero(&s, sizeof s); -> nothing #1
+
+# the phase is 0 (Absorbing) or 1 (Squeezing) and the state is cleared when it is made: phase = Absorbing after the memset stores the 0 that is there, != Absorbing is > Absorbing and != Squeezing is < Squeezing.
+libsec/sha3.c sha3_init: s->phase = Absorbing; -> nothing #1
+libsec/sha3.c sha3_pad: != -> > in if(s->phase != Absorbing) #1
+libsec/sha3.c sha3_squeeze_internal: != -> < in if(s->phase != Squeezing) #1
+libsec/sha3.c sha3_update: != -> > in if(s->phase != Absorbing) #1
+
+# a squeeze pads first if nothing has (sha3_squeeze_internal), and the padding does nothing a second time (sha3_pad looks at the phase): a finalize taken out, or the squeeze's own test made always true, is the same sponge.
+libsec/sha3.c sha3_squeeze_internal: (s->phase != Squeezing) -> (1) in if(s->phase != Squeezing) #1
+libsec/sha3.c shake128: shake128_finalize(&s); -> nothing #1
+libsec/sha3.c shake128_finalize: shake_finalize(s); -> nothing #1
+libsec/sha3.c shake256: shake256_finalize(&s); -> nothing #1
+libsec/sha3.c shake256_finalize: shake_finalize(s); -> nothing #1
+
+# mdlen is read by sha3_final alone: the SHAKEs and Keccak-256 do not use it.
+libsec/sha3.c keccak256: 32 -> 31 in sha3_init(&s, 136, 32); #1
+libsec/sha3.c keccak256: 32 -> 33 in sha3_init(&s, 136, 32); #1
+libsec/sha3.c shake128_init: 0 -> 1 in sha3_init(s, 168, 0); #1
+libsec/sha3.c shake256_init: 0 -> 1 in sha3_init(s, 136, 0); #1

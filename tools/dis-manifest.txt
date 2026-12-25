@@ -787,6 +787,7 @@ dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
 dis/tests/charonsignin.dis
+dis/tests/samprobe.dis
 dis/tests/slowfactotum.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis

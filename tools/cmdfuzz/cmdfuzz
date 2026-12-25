@@ -28,6 +28,7 @@
 #	fonts.py	Brotli and the font readers, through tests/fontprobe.b
 #	formats.py	tsort, uuencode, man2html, man2txt and the dbm(2) commands
 #	dicts.py	dict(7), on dictionaries made here
+#	sam.py		wm/sam's command language, through tests/samprobe.b
 #	docs.py		Markdown, Mermaid, manual pages and PDF, through
 #		tests/docprobe.b
 #
@@ -102,6 +103,7 @@ import shell  # noqa: E402,F401
 import netdb  # noqa: E402,F401
 import hostile  # noqa: E402,F401
 import parsers  # noqa: E402,F401
+import sam  # noqa: E402,F401
 import gitrepo  # noqa: E402,F401
 import images  # noqa: E402,F401
 import fonts  # noqa: E402,F401

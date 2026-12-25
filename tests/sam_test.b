@@ -905,6 +905,74 @@ testShell(t: ref T)
 	tm.stop();
 }
 
+# The end of the range a command works in, and the start and end of the
+# file, are places a match can be: they were never tried.
+testRangeEnd(t: ref T)
+{
+	(tm, w) := session(t, "end", "ab\ncd");
+	t.assertseq(tm.command(w, "#3?^?=\n"), "1; #0\n", "?^? from line 2 is line 1's start");
+	t.assertseq(tm.command(w, "#4/$/=\n"), "2; #5\n", "$ at the end of a file with no newline");
+	t.assertseq(tm.command(w, ",s/$/;/g\n"), "", "s/$/;/g");
+	t.assertseq(w.text, "ab;\ncd;", "every line's end, the last too");
+	t.assertseq(tm.command(w, "#0,#3s/$/!/\n"), "", "$ in a range that ends before the newline");
+	t.assertseq(w.text, "ab;!\ncd;", "the range's end");
+	tm.stop();
+}
+
+testHugeNumber(t: ref T)
+{
+	(tm, w) := session(t, "huge", SAMPLE);
+	t.assertseq(tm.command(w, "4294967297d\n"), "?address out of range\n", "line 2^32+1 is not line 1");
+	t.assertseq(tm.command(w, "#4294967296,$d\n"), "?address out of range\n", "character 2^32 is not character 0");
+	t.assertseq(w.text, SAMPLE, "nothing deleted");
+	tm.stop();
+}
+
+# A file whose read fails part way is not taken for one that ends there:
+# w wrote what had been read over it.
+testReadError(t: ref T)
+{
+	sys->bind("#s", DIR, Sys->MBEFORE);
+	fio := sys->file2chan(DIR, "halfread");
+	if(fio == nil)
+		t.skip(sys->sprint("file2chan: %r"));
+	wrote := chan of string;
+	spawn halfread(fio, wrote);
+	tm := Term.start(t, DIR + "/halfread" :: nil);
+	w := tm.byname(DIR + "/halfread");
+	out := tm.command(w, "$a/more/\n") + tm.command(nil, "w\n");
+	t.log(out);
+	fd := sys->open(DIR + "/halfread", Sys->OWRITE);
+	sys->fprint(fd, "end");
+	t.assertseq(<-wrote, "", "nothing written over the file");
+	tm.stop();
+	sys->unmount(nil, DIR);
+}
+
+# gives a line, then errors; says all that was written before "end"
+halfread(fio: ref Sys->FileIO, wrote: chan of string)
+{
+	s := "";
+	for(;;) alt {
+	(off, nil, nil, rc) := <-fio.read =>
+		if(rc == nil)
+			;
+		else if(off == 0)
+			rc <-= (array of byte "the first half\n", nil);
+		else
+			rc <-= (nil, "i/o error");
+	(nil, data, nil, wc) := <-fio.write =>
+		if(wc == nil)
+			continue;
+		wc <-= (len data, nil);
+		if(string data == "end"){
+			wrote <-= s;
+			return;
+		}
+		s += string data;
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -941,6 +1009,9 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CloseAndNew", testCloseAndNew);
 	run("Files", testFiles);
 	run("Shell", testShell);
+	run("RangeEnd", testRangeEnd);
+	run("HugeNumber", testHugeNumber);
+	run("ReadError", testReadError);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

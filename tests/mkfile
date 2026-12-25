@@ -555,6 +555,7 @@ TARG=\
 	docprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
+	samprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\

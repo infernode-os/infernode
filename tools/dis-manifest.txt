@@ -366,6 +366,7 @@ dis/lib/dhcpclient.dis
 dis/lib/dial.dis
 dis/lib/dialnorm.dis
 dis/lib/dialspeech.dis
+dis/lib/lenddev.dis
 dis/lib/spoken.dis
 dis/lib/dialog.dis
 dis/lib/dict.dis
@@ -781,11 +782,14 @@ dis/tests/charon_imgmem.dis
 dis/tests/charon_memstop.dis
 dis/tests/charon_restrict.dis
 dis/tests/faulttrace.dis
+dis/tests/ftree_fuzz.dis
+dis/tests/filetimes_test.dis
 dis/tests/imgpool_compact.dis
 dis/tests/charonbatch.dis
 dis/tests/charonshot.dis
 dis/tests/charongate.dis
 dis/tests/charonsignin.dis
+dis/tests/samprobe.dis
 dis/tests/slowfactotum.dis
 dis/tests/charonsite.dis
 dis/tests/cipher_matrix_test.dis
@@ -828,6 +832,7 @@ dis/tests/docprobe.dis
 dis/tests/draw_release_test.dis
 dis/tests/subfont_free_test.dis
 dis/tests/edit_test.dis
+dis/tests/editor_fuzz.dis
 dis/tests/editor_test.dis
 dis/tests/env_rclose_test.dis
 dis/tests/ethcrypto_test.dis
@@ -1145,6 +1150,7 @@ dis/tests/wm_apps_test.dis
 dis/tests/wm_frozen.dis
 dis/tests/webfs_fuzz.dis
 dis/tests/wmapp_fuzz.dis
+dis/tests/wmshell_fuzz.dis
 dis/tests/wmsrv_zorder_test.dis
 dis/tests/wpa_test.dis
 dis/tests/x402_test.dis

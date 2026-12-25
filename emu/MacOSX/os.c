@@ -458,9 +458,13 @@ kproc(char *name, void (*func)(void*), void *arg, int flags)
     
     pthread_attr_t attr;
 
-    p = newproc();
-    if(p == nil)
-        panic("kproc: no memory");
+    /*
+     * Waited for, not panicked over, as in emu/port/kproc-pthreads.c:
+     * kproc gives its callers no error to raise, and a main pool set
+     * too small (-pmain) took the emulator down here.
+     */
+    while((p = newproc()) == nil)
+        waitmem();
     
     if(flags & KPDUPPG) {
         pg = up->env->pgrp;
@@ -791,7 +795,13 @@ struct Tag
 };
 
 static	Tag*	ht[NHASH];
-static	Tag*	ft;
+
+/*
+ * A thread waits in one rendezvous at a time, so its Tag is its own.
+ * It was malloc'd, and a main pool with no room for one took the
+ * emulator down in osblock.
+ */
+static	__thread Tag	mytag = { .cv = PTHREAD_COND_INITIALIZER };
 //static	Lock	hlock;
 
 static ulong
@@ -799,7 +809,7 @@ erendezvous(void *tag, ulong value)
 {
     int h;
     ulong rval;
-    Tag *t, **l, *f;
+    Tag *t, **l;
     
     h = (ulong)tag & (NHASH-1);
 
@@ -811,26 +821,16 @@ erendezvous(void *tag, ulong value)
             rval = t->val;
             t->val = value;
             t->tag = 0;
-            pthread_mutex_unlock(&rendezvouslock);
-//            unlock(&hlock);
+            /* before the unlock: after it, t's thread may have gone, and t with it */
             if(pthread_cond_signal(&(t->cv)))
                 panic("pthread_cond_signal");
+            pthread_mutex_unlock(&rendezvouslock);
+//            unlock(&hlock);
             return rval;		
         }
     }
     
-    t = ft;
-    if(t == 0) {
-        t = malloc(sizeof(Tag));
-        if(t == nil)
-            panic("rendezvous: no memory");
-        if(pthread_cond_init(&(t->cv), NULL)) {
-            print("pthread_cond_init (errno: %s) \n", strerror(errno));
-            panic("pthread_cond_init");
-        }
-    } else
-        ft = t->next;
-    
+    t = &mytag;
     t->tag = tag;
     t->val = value;
     t->next = *l;
@@ -844,15 +844,11 @@ erendezvous(void *tag, ulong value)
 //    pthread_mutex_lock(&rendezvouslock);
 //    lock(&hlock);
     rval = t->val;
-    for(f = *l; f; f = f->next){
-        if(f == t) {
-            *l = f->next;
+    for(l = &ht[h]; *l != nil; l = &(*l)->next)
+        if(*l == t) {
+            *l = t->next;
             break;
         }
-        l = &f->next;
-    }
-    t->next = ft;
-    ft = t;
     pthread_mutex_unlock(&rendezvouslock);
 //    unlock(&hlock);
 

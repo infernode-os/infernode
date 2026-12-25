@@ -102,6 +102,7 @@ rawon := 0;
 rawinput := "";
 scrolling := 1;
 partialread: array of byte;
+partialwrite: array of byte;	# a character begun by a write, not yet ended
 cwd := "";
 width, height, font: string;
 
@@ -384,11 +385,11 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		cmd(t, "update");
 	c := <-event =>
 		events = str->append(tkunquote(c), events);
-		if (evrdreq != nil) {
+		while (evrdreq != nil && events != nil) {
 			rc := (hd evrdreq).rc;
-			rc <-= (array of byte hd events, nil);
 			evrdreq = tl evrdreq;
-			events = tl events;
+			if (answer(rc, array of byte hd events))
+				events = tl events;
 		}
 	rdrpc = <-shctl.read =>
 		if(rdrpc.rc == nil)
@@ -476,7 +477,7 @@ main(ctxt: ref Draw->Context, argv: list of string)
 			continue;
 		}
 		needscroll := atend(t, ".ft.t");
-		cdata := cursorcontrol(t, string data);
+		cdata := cursorcontrol(t, wholechars(data));
 		ncdata := string len cdata + "chars;";
 		cmd(t, ".ft.t insert outpoint '"+ cdata);
 		wc <-= (len data, nil);
@@ -490,8 +491,11 @@ main(ctxt: ref Draw->Context, argv: list of string)
 		cmd(t, s);
 		nlines := int cmd(t, ".ft.t index end");
 		if(nlines > HIWAT){
-			s = ".ft.t delete 1.0 "+ string (nlines-LOWAT) +".0;update";
-			cmd(t, s);
+			# of what is shown, not of what is typed and not yet read
+			(nout, nil) := str->toint(cmd(t, ".ft.t index outpoint"), 10);
+			if((ndel := nlines-LOWAT) > nout)
+				ndel = nout;
+			cmd(t, ".ft.t delete 1.0 "+ string ndel +".0;update");
 		}
 	}
 }
@@ -647,6 +651,23 @@ deltk(t: ref Tk->Toplevel, char: int)
 	}
 }
 
+# The text of a program's write: a character cut by its end is kept
+# for the next to finish.
+wholechars(data: array of byte): string
+{
+	if(len partialwrite > 0){
+		b := array[len partialwrite + len data] of byte;
+		b[0:] = partialwrite;
+		b[len partialwrite:] = data;
+		data = b;
+	}
+	n := sys->utfbytes(data, len data);
+	if(len data - n >= Sys->UTFmax)
+		n = len data;
+	partialwrite = data[n:];
+	return string data[0:n];
+}
+
 cursorcontrol(t: ref Tk->Toplevel, s: string): string
 {
 	l := len s;
@@ -674,8 +695,10 @@ cursorcontrol(t: ref Tk->Toplevel, s: string): string
 			s[i] = '\n';
 			if(i + 1 < l && s[i+1] == '\n')	# \r\n
 				s = s[:i] + s[i+1:];
-			else if(i > 0 && s[i-1] == '\n')	# \n\r
+			else if(i > 0 && s[i-1] == '\n'){	# \n\r
 				s = s[:i-1] + s[i:];
+				i--;
+			}
 			l = len s;
 		    '\0' =>
 			s[i] = Sys->UTFerror;
@@ -762,38 +785,47 @@ paste(t: ref Tk->Toplevel)
 	}
 }
 
+# Give the readers waiting what there is for them.
 sendinput(t: ref Tk->Toplevel)
 {
-	input: string;
-	if(rawon)
-		input = rawinput;
-	else
-		input = tk->cmd(t, ".ft.t get outpoint end");
-	if(rdreq == nil || (input == nil && len partialread == 0))
-		return;
-	r := hd rdreq;
-	(chars, bytes, partial) := triminput(r.nbytes, input, partialread);
-	if(bytes == nil)
-		return;	# no terminator yet
-	rdreq = tl rdreq;
+	while(rdreq != nil){
+		input: string;
+		if(rawon)
+			input = rawinput;
+		else
+			input = tk->cmd(t, ".ft.t get outpoint end");
+		if(input == nil && len partialread == 0)
+			return;
+		r := hd rdreq;
+		(chars, bytes, partial) := triminput(r.nbytes, input, partialread);
+		if(bytes == nil)
+			return;	# no terminator yet
+		rdreq = tl rdreq;
+		if(!answer(r.rc, bytes))
+			continue;	# requester has disappeared; ignore his request and try another
+		if(rawon)
+			rawinput = rawinput[chars:];
+		else
+			cmd(t, ".ft.t mark set outpoint outpoint+" + string chars + "chars");
+		partialread = partial;
+	}
+}
 
+# Answer a read; 0 if the reader has gone, and has not had it.
+answer(rc: chan of (array of byte, string), data: array of byte): int
+{
 	alt {
-	r.rc <-= (bytes, nil) =>
+	rc <-= (data, nil) =>
 		# check that it really was sent
 		alt {
-		r.rc <-= (nil, nil) =>
-			;
+		rc <-= (nil, nil) =>
+			return 1;
 		* =>
-			return;
+			return 0;
 		}
 	* =>
-		return;	# requester has disappeared; ignore his request and try another
+		return 0;
 	}
-	if(rawon)
-		rawinput = rawinput[chars:];
-	else
-		cmd(t, ".ft.t mark set outpoint outpoint+" + string chars + "chars");
-	partialread = partial;
 }
 
 # read at most nr bytes from the input string, returning the number of characters
@@ -807,8 +839,8 @@ triminput(nr: int, input: string, partial: array of byte): (int, array of byte, 
 		return (0, nil, partial);
 
 	# keep the array bounds within sensible limits
-	if(nr > len input*Sys->UTFmax)
-		nr = len input*Sys->UTFmax;
+	if(nr > len partial + len input*Sys->UTFmax)
+		nr = len partial + len input*Sys->UTFmax;
 	buf := array[nr+Sys->UTFmax] of byte;
 	t := len partial;
 	buf[0:] = partial;
@@ -837,8 +869,12 @@ triminput(nr: int, input: string, partial: array of byte): (int, array of byte, 
 			if(c == '\n' || c == EOT)
 				break;
 		}
-		if(j == len input)
-			return (0, nil, partial);
+		if(j == len input){
+			# the rest of a character already read from
+			if(len partial > 0)
+				return (0, partial, nil);
+			return (0, nil, nil);
+		}
 		# strip ^D when next read would read it, otherwise
 		# we'll give premature EOF.
 		if(i == j && input[i] == EOT)

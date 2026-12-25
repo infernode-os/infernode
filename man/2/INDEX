@@ -11,6 +11,7 @@ bufio-chanfill bufio-chanfill
 chanfill bufio-chanfill
 attr cfg
 cfg cfg
+lenddev lenddev
 record cfg
 scene scene
 sheetview sheetview

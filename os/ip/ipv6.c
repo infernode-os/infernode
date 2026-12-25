@@ -387,7 +387,8 @@ ipiput6(Fs *f, Ipifc *ifc, Block *bp)
 	h = (Ip6hdr *)(bp->rp);
 
 	memmove(&v6dst[0], &(h->dst)[0], IPaddrlen);
-	notforme = ipforme(f, v6dst) == 0;
+	/* not ipforme: an interface asking for an IPv4 lease takes no IPv6 for it */
+	notforme = ipself(f, v6dst) == 0;
 	tentative = iptentative(f, v6dst);
   
 	if(tentative && (h->proto != ICMPv6)) {

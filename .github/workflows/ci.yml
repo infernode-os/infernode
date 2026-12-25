@@ -1046,7 +1046,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
+              debug_test mdb_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
               dp9ik_core_test
           # venti and the releases installed from it: 15 minutes, which put

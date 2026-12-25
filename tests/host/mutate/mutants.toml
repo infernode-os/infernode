@@ -36,3 +36,22 @@ build = "cc -O -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -
 env = { ASAN_OPTIONS = "detect_leaks=0" }
 test = { kat = "./dsatest tests/host/mldsa/vectors.txt", vectors = "./pqdsa tests/host/mutate/gen/dsa/*", acvp = "sh -c './acvptest <tests/host/mutate/gen/acvp-dsa.txt'", decompose = "env -u ROOT -u SRCFILE bash tests/host/mldsa_decompose_test.sh" }
 same = "sha256sum dsatest pqdsa acvptest"
+
+# SLH-DSA (libsec/slhdsa*.c).  A signature of the two sets the library
+# offers is seconds, so the first stage is tests/host/cnvectors/pqslh.c
+# on the Fips205 generator's cases (tests/host/mutate/gen/slh): sets
+# small enough to sign hundreds of, through the same code, under ASan
+# and UBSan.  Then the real sets without the sanitizers, with SHAKE
+# (which is not mutated here and is most of the time) built -O3 once for
+# each mutant: allocations refused (slhfault.c), NIST's keys and
+# verifications, four of its signatures (one of each set by the external
+# and the internal interface), and last slhtest.c (known answers,
+# hedged signing, context strings, signatures cut and changed), half a
+# minute that only what survived the rest pays for.
+[slhdsa]
+mutate = ["libsec/slhdsa.c", "libsec/slhdsa_fors.c", "libsec/slhdsa_wots.c", "libsec/slhdsa_tree.c", "libsec/slhdsa_hash.c"]
+files = ["libsec", "lib9/u32.c", "lib9/u64.c", "include", "Linux/amd64/include", "libmp", "tests/host/cnvectors", "tests/host/slhdsa", "tests/host/mutate/gen/slh", "tests/host/acvp", "tests/host/mutate/gen/acvp-slh-kv.txt", "tests/host/mutate/gen/acvp-slh-sg.txt"]
+build = "cc -O3 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -c -o sha3.o libsec/sha3.c && cc -O -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o pqslh tests/host/cnvectors/pqslh.c libsec/sha2.c libsec/sha256block.c libsec/sha512block.c libsec/sha256arm64.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/securezero.c libsec/sha3.c lib9/u32.c lib9/u64.c && cc -O2 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o acvpslh tests/host/acvp/acvptest.c libsec/mlkem.c libsec/mlkem_poly.c libsec/mlkem_ntt.c libsec/mldsa.c libsec/mldsa_poly.c libsec/mldsa_ntt.c libsec/slhdsa.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/securezero.c sha3.o && cc -O2 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -o slhtest tests/host/slhdsa/slhtest.c libsec/slhdsa.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/securezero.c sha3.o && cc -O2 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -c -o slhfault.o tests/host/slhdsa/slhfault.c && cc -O2 -w -fno-strict-aliasing -fcommon -ILinux/amd64/include -Iinclude -Ilibmp -Dmalloc=slhfault_malloc -o slhfault slhfault.o libsec/slhdsa.c libsec/slhdsa_fors.c libsec/slhdsa_wots.c libsec/slhdsa_tree.c libsec/slhdsa_hash.c libsec/securezero.c sha3.o"
+env = { ASAN_OPTIONS = "detect_leaks=0" }
+test = { small = "./pqslh -s tests/host/mutate/gen/slh/*", fault = "./slhfault", real = "sh -c './acvpslh <tests/host/mutate/gen/acvp-slh-kv.txt'", sign = "sh -c './acvpslh <tests/host/mutate/gen/acvp-slh-sg.txt'", kat = "./slhtest tests/host/slhdsa/vectors.txt", forge = "./slhtest forge" }
+same = "sha256sum pqslh acvpslh slhtest slhfault"

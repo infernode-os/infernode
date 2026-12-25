@@ -14,7 +14,8 @@
 # mutants.toml here has the sets: the files changed, what a build and
 # the test read, and their commands.  A set takes an hour or so
 # (ecc: 869 mutants, two hours on four cores; mlkem 2431, an hour and three
-# quarters; mldsa 2953, two and a quarter); JOBS is how many at a time.
+# quarters; mldsa 2953, two and a quarter; slhdsa
+# 1619, two and a half, most of it the survivors' real signatures); JOBS is how many at a time.
 # Not a test CI runs.
 #
 # MUTATE names crypto-notes' tools/mutate (default:
@@ -53,6 +54,16 @@ mldsa)
 	(cd "$N" && python3 -I tools/random/Fips204.py 1 300) >"$G/dsa/g204.vec" || { echo "FAIL: the generator did not run"; exit 1; }
 	cp "$N"/vectors/Fips204/sample/*.vec "$N"/second/vectors/Fips204Second/*.vec "$G/dsa/"
 	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^mldsa' >"$G/acvp-dsa.txt"
+	;;
+slhdsa)
+	[ -f "$N/tools/random/Fips205.py" ] || { echo "SKIP: no standards note at $N (set CN_STANDARDS)"; exit 77; }
+	rm -rf "$G/slh"; mkdir -p "$G/slh"
+	(cd "$N" && python3 -I tools/random/Fips205.py 1 900) >"$G/slh/g205.vec" || { echo "FAIL: the generator did not run"; exit 1; }
+	cp "$N"/vectors/Fips205/sample/*.vec "$N"/vectors/Fips205/circl.txt "$G/slh/"
+	# NIST's: keys and verifications, then one signature of each set by each interface
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^slh-keygen\|^slh-sigver' >"$G/acvp-slh-kv.txt"
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^slh-siggen' |
+		awk '{ k = $4 " " $5; if(!(k in seen)){ seen[k] = 1; print } }' >"$G/acvp-slh-sg.txt"
 	;;
 esac
 

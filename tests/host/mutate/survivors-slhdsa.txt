@@ -1,0 +1,201 @@
+# tests/host/mutate/survivors-slhdsa.txt: the changes to libsec/slhdsa.c, slhdsa_fors.c, slhdsa_wots.c,
+# slhdsa_tree.c and slhdsa_hash.c that the set's tests do not notice (tests/host/mutate/run.sh slhdsa:
+# pqslh on the standards note's small sets, slhfault, NIST's ACVP cases, slhtest), each read and left,
+# under the reason.  A change that survives and is not here fails the run.
+
+# a wipe taken out, or its length changed: the answers do not change. tests/host/pq_residue_test.sh and ct_leak_test.sh look at what is left behind.
+libsec/slhdsa.c keygen_seeds: secureZero(skprf, sizeof(skprf)); -> nothing #1
+libsec/slhdsa.c keygen_seeds: secureZero(skprf, sizeof(skprf)); -> nothing #2
+libsec/slhdsa.c keygen_seeds: secureZero(skseed, sizeof(skseed)); -> nothing #1
+libsec/slhdsa.c keygen_seeds: secureZero(skseed, sizeof(skseed)); -> nothing #2
+libsec/slhdsa.c sign: secureZero(addrnd, sizeof(addrnd)); -> nothing #1
+libsec/slhdsa.c sign_core: secureZero(fors_pk, sizeof(fors_pk)); -> nothing #1
+libsec/slhdsa.c sign_core: secureZero(fors_pk, sizeof(fors_pk)); -> nothing #2
+libsec/slhdsa.c slhdsa_keygen: secureZero(seeds, sizeof(seeds)); -> nothing #1
+libsec/slhdsa_fors.c fors_leaf: secureZero(sk, sizeof(sk)); -> nothing #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: * -> + in secureZero(nodes, leaves * n); #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: secureZero(nodes, leaves * n); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_F: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_H: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_H_msg: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_PRF: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_PRF_msg: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_Tl: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_treehash: secureZero(stack, sizeof(stack)); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_treehash: secureZero(stack, sizeof(stack)); -> nothing #2
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: * -> + in secureZero(tmp, len * n); #1
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: secureZero(tmp, len * n); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: * -> + in secureZero(tmp, len * n); #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: secureZero(sk, sizeof(sk)); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: secureZero(tmp, len * n); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_sign: secureZero(sk, sizeof(sk)); -> nothing #1
+
+# a free taken out: a leak, and the set runs with LeakSanitizer off (slhdsa_test.sh's sanitizer stage has it on).
+libsec/slhdsa_fors.c slhdsa_fors_sign: free(nodes); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: free(tmp); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: free(tmp); -> nothing #1
+
+# shake256_finalize taken out: the squeeze that follows pads a sponge not yet padded (libsec/sha3.c), so the bytes are the same.
+libsec/slhdsa_hash.c slhdsa_F: shake256_finalize(&s); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_H: shake256_finalize(&s); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_H_msg: shake256_finalize(&s); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_PRF: shake256_finalize(&s); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_PRF_msg: shake256_finalize(&s); -> nothing #1
+libsec/slhdsa_hash.c slhdsa_Tl: shake256_finalize(&s); -> nothing #1
+
+# an address field cleared or set that is cleared or set again before it is used: slhdsa_adrs_set_type zeroes the three words after the type, treehash and the XMSS functions set every word of an address they first clear, and the byte after the key pair address that a copy of 5 takes is the chain or tree index's first, written next.
+libsec/slhdsa.c sign_core: slhdsa_adrs_set_type(adrs, 3); -> nothing #2
+libsec/slhdsa_fors.c fors_leaf: 4 -> 5 in memmove(skadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_fors.c fors_leaf: slhdsa_adrs_set_height(skadrs, 0); -> nothing #1
+libsec/slhdsa_fors.c slhdsa_fors_pk_from_sig: 4 -> 5 in memmove(pkadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: 4 -> 5 in memmove(skadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: slhdsa_adrs_set_height(skadrs, 0); -> nothing #1
+libsec/slhdsa_hash.c adrs_set_tree: 4 -> 5 in adrs[4] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 5 -> 4 in adrs[5] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 5 -> 6 in adrs[5] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 6 -> 5 in adrs[6] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 6 -> 7 in adrs[6] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 7 -> 6 in adrs[7] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: 7 -> 8 in adrs[7] = 0; #1
+libsec/slhdsa_hash.c adrs_set_tree: adrs[4] = 0; -> nothing #1
+libsec/slhdsa_hash.c adrs_set_tree: adrs[5] = 0; -> nothing #1
+libsec/slhdsa_hash.c adrs_set_tree: adrs[6] = 0; -> nothing #1
+libsec/slhdsa_hash.c adrs_set_tree: adrs[7] = 0; -> nothing #1
+libsec/slhdsa_tree.c slhdsa_treehash: slhdsa_adrs_init(adrs); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: slhdsa_adrs_init(adrs); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: slhdsa_adrs_set_type(adrs, 0); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: slhdsa_adrs_init(adrs); -> nothing #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: slhdsa_adrs_set_type(adrs, 0); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: 4 -> 5 in memmove(pkadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: 4 -> 5 in memmove(pkadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: 4 -> 5 in memmove(skadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: slhdsa_adrs_set_hash(skadrs, 0); -> nothing #1
+libsec/slhdsa_wots.c slhdsa_wots_sign: 4 -> 5 in memmove(skadrs + 20, adrs + 20, 4); #1
+libsec/slhdsa_wots.c slhdsa_wots_sign: slhdsa_adrs_set_hash(skadrs, 0); -> nothing #1
+
+# the top byte of a 32-bit address word and of the 64-bit tree address: no set has a FORS index of 2^24, and the tree address of 192s is 54 bits and of 256s 56.
+libsec/slhdsa_hash.c adrs_set32: 0xff -> 0x100 in adrs[off] = (v >> 24) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set32: 0xff -> 0xfe in adrs[off] = (v >> 24) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set32: 24 -> 23 in adrs[off] = (v >> 24) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set32: 24 -> 25 in adrs[off] = (v >> 24) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set32: >> -> << in adrs[off] = (v >> 24) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: 0xff -> 0x100 in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: 0xff -> 0xfe in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: 56 -> 57 in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: 8 -> 7 in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: 8 -> 9 in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: >> -> << in adrs[8] = (tree >> 56) & 0xff; #1
+libsec/slhdsa_hash.c adrs_set_tree: adrs[8] = (tree >> 56) & 0xff; -> nothing #1
+
+# an array a byte or a row larger, or smaller where the sets do not reach its end (n is 24 or 32 in 64-byte buffers; random key generation runs here without the sanitizers, and under them in slhdsa_test.sh).
+libsec/slhdsa.c enum: 1 -> 2 in S256_MD_LEN = 39 + 7 + 1, #1
+libsec/slhdsa.c enum: 39 -> 40 in S256_MD_LEN = 39 + 7 + 1, #1
+libsec/slhdsa.c enum: 7 -> 8 in S256_MD_LEN = 39 + 7 + 1, #1
+libsec/slhdsa.c sign: 2 -> 1 in uchar pre[2+Maxctx], addrnd[32]; #1
+libsec/slhdsa.c sign: 32 -> 31 in uchar pre[2+Maxctx], addrnd[32]; #1
+libsec/slhdsa.c slhdsa_keygen: 32 -> 31 in uchar seeds[3*32]; #1
+libsec/slhdsa.c slhdsa_keygen: 32 -> 33 in uchar seeds[3*32]; #1
+libsec/slhdsa.c verify: 2 -> 1 in uchar pre[2+Maxctx]; #1
+libsec/slhdsa_fors.c enum: 32 -> 33 in FORS_MAXROOTS = 22 * 32, #1
+libsec/slhdsa_fors.c fors_leaf: 64 -> 63 in uchar sk[64]; #1
+libsec/slhdsa_fors.c slhdsa_fors_pk_from_sig: 64 -> 63 in uchar node0[64], node1[64]; #1
+libsec/slhdsa_fors.c slhdsa_fors_pk_from_sig: 64 -> 63 in uchar node0[64], node1[64]; #2
+libsec/slhdsa_tree.c enum: 32 -> 33 in TREE_MAXN = 32, #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: 64 -> 63 in uchar root[64]; #1
+libsec/slhdsa_tree.c slhdsa_ht_verify: 64 -> 63 in uchar node[64]; #1
+libsec/slhdsa_tree.c slhdsa_treehash: 1 -> 0 in uchar stack[(TREE_MAXH + 1) * TREE_MAXN]; #1
+libsec/slhdsa_tree.c slhdsa_treehash: 1 -> 2 in uchar stack[(TREE_MAXH + 1) * TREE_MAXN]; #1
+libsec/slhdsa_tree.c slhdsa_treehash: 64 -> 63 in uchar node[64]; #1
+libsec/slhdsa_tree.c slhdsa_treehash: 64 -> 63 in uchar tmp[64]; #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: 64 -> 63 in uchar node[64]; #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: 64 -> 63 in uchar tmp[64]; #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: 64 -> 63 in uchar root[64]; #1
+libsec/slhdsa_wots.c enum: 2 -> 3 in WOTS_MAXLEN = 2*WOTS_MAXN + WOTS_LEN2, #1
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: 64 -> 63 in uchar sk[64]; #1
+libsec/slhdsa_wots.c slhdsa_wots_sign: 64 -> 63 in uchar sk[64]; #1
+
+# a bound no parameter set reaches: the digest is 39 or 47 bytes of 47, h - h' is 54 or 56 of 64, a sibling is always a leaf.  split_digest's tree and leaf numbers start at 1 instead of 0: the 1 is shifted past the mask.
+libsec/slhdsa.c sign_core: (digestlen > sizeof(digest)) -> (0) in if(digestlen > sizeof(digest)) #1
+libsec/slhdsa.c sign_core: 7 -> 8 in digestlen = (k * a + 7) / 8 + (h - hprime + 7) / 8 + (hprime + 7) / 8; #1
+libsec/slhdsa.c split_digest: (h - hprime < 64) -> (1) in if(h - hprime < 64) #1
+libsec/slhdsa.c split_digest: 0 -> 1 in leafv = 0; #1
+libsec/slhdsa.c split_digest: 0 -> 1 in treev = 0; #1
+libsec/slhdsa.c split_digest: 64 -> 63 in if(h - hprime < 64) #1
+libsec/slhdsa.c split_digest: 64 -> 65 in if(h - hprime < 64) #1
+libsec/slhdsa.c split_digest: < -> <= in if(h - hprime < 64) #1
+libsec/slhdsa.c split_digest: leafv = 0; -> nothing #1
+libsec/slhdsa.c split_digest: treev = 0; -> nothing #1
+libsec/slhdsa.c verify_core: (digestlen > sizeof(digest)) -> (0) in if(digestlen > sizeof(digest)) #1
+libsec/slhdsa.c verify_core: 7 -> 8 in digestlen = (k * a + 7) / 8 + (h - hprime + 7) / 8 + (hprime + 7) / 8; #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: (sib < (u32int)leaves) -> (1) in if(sib < (u32int)leaves) #1
+libsec/slhdsa_fors.c slhdsa_fors_sign: < -> <= in if(sib < (u32int)leaves) #1
+
+# work done once more than needed, with the same answer: a leaf past the tree's last (stored below the root), a root worked out after the top layer, the authentication path's node copied for every leaf up to the sibling, the path looked for when none is asked (the sibling's index is then no node's), a context of no bytes copied.
+libsec/slhdsa.c keygen_seeds: 1 -> 0 in d - 1, 0, hprime, -1) != 0){ #2
+libsec/slhdsa.c keygen_seeds: 1 -> 2 in d - 1, 0, hprime, -1) != 0){ #2
+libsec/slhdsa.c mheader: (ctxlen > 0) -> (1) in if(ctxlen > 0) #1
+libsec/slhdsa.c mheader: > -> >= in if(ctxlen > 0) #1
+libsec/slhdsa.c sign: 0 -> 1 in if(prelen < 0) #1
+libsec/slhdsa.c sign: < -> <= in if(prelen < 0) #1
+libsec/slhdsa.c verify: 0 -> 1 in if(prelen < 0) #1
+libsec/slhdsa.c verify: < -> <= in if(prelen < 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: (i < d - 1) -> (1) in if(i < d - 1){ #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: - -> + in if(i < d - 1){ #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 0 in if(i < d - 1){ #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: < -> <= in if(i < d - 1){ #1
+libsec/slhdsa_tree.c slhdsa_treehash: && -> || in if(auth != nil && auth_idx >= 0){ #1
+libsec/slhdsa_tree.c slhdsa_treehash: (auth != nil && auth_idx >= 0) -> (1) in if(auth != nil && auth_idx >= 0){ #1
+libsec/slhdsa_tree.c slhdsa_treehash: < -> <= in for(i = 0; i < leaves; i++){ #1
+libsec/slhdsa_tree.c slhdsa_treehash: == -> <= in if(auth != nil && auth_idx >= 0 && i == (auth_idx ^ 1)) #1
+
+# a failure that cannot happen for the two sets (a digest too long, more FORS roots than there is room for), or one passed up as another number than -1, or not passed up, where the caller has a second look: the pieces return 0 or -1 and are tested against 0; a signature whose piece failed is refused by sign_core's own verification of it before it is given out (and that verification taken out is noticed by nothing here: it is the second look), and a verification whose piece failed compares a root that was never made.  slhfault.c refuses each allocation in turn and sees a failed signature with nothing in the buffer.
+libsec/slhdsa.c keygen_seeds: != -> < in d - 1, 0, hprime, -1) != 0){ #1
+libsec/slhdsa.c mheader: 1 -> 2 in return -1; #1
+libsec/slhdsa.c sign: 1 -> 2 in return -1; #1
+libsec/slhdsa.c sign: 1 -> 2 in return -1; #2
+libsec/slhdsa.c sign_core: != -> < in idx_tree, idx_leaf, hprime, d) != 0) #1
+libsec/slhdsa.c sign_core: != -> < in idx_tree, idx_leaf, hprime, d) != 1) #1
+libsec/slhdsa.c sign_core: != -> < in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
+libsec/slhdsa.c sign_core: != -> < in if(slhdsa_fors_sign(sig, n, digest, pkseed, n, skseed, n, adrs, k, a)  #1
+libsec/slhdsa.c sign_core: != -> > in idx_tree, idx_leaf, hprime, d) != 0) #1
+libsec/slhdsa.c sign_core: != -> > in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
+libsec/slhdsa.c sign_core: (slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot, idx_tree, idx_le -> (0) in if(slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot, idx_tree, idx_ #1
+libsec/slhdsa.c sign_core: 1 -> 0 in return -1; #1
+libsec/slhdsa.c sign_core: 1 -> 2 in return -1; #1
+libsec/slhdsa.c verify_core: != -> < in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
+libsec/slhdsa.c verify_core: != -> > in if(slhdsa_fors_pk_from_sig(fors_pk, n, sig, digest, pkseed, n, adrs, k #1
+libsec/slhdsa.c verify_core: 0 -> 1 in return 0; #2
+libsec/slhdsa.c verify_core: 0 -> 1 in return 0; #3
+libsec/slhdsa_fors.c slhdsa_fors_sign: 1 -> 2 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> < in 0, idx_tree, hprime, idx_leaf) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> < in i, treeidx, hprime, leafidx) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> < in pkseed, seedlen, 0, idx_tree, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> < in pkseed, seedlen, i, treeidx, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> > in i, treeidx, hprime, leafidx) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> > in pkseed, seedlen, 0, idx_tree, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: != -> > in pkseed, seedlen, i, treeidx, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 0 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 0 in return -1; #2
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 0 in return -1; #3
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 0 in return -1; #4
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 2 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 2 in return -1; #2
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 2 in return -1; #3
+libsec/slhdsa_tree.c slhdsa_ht_sign: 1 -> 2 in return -1; #4
+libsec/slhdsa_tree.c slhdsa_ht_verify: != -> < in pkseed, seedlen, 0, idx_tree, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_verify: != -> < in pkseed, seedlen, i, treeidx, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_verify: != -> > in pkseed, seedlen, 0, idx_tree, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_ht_verify: != -> > in pkseed, seedlen, i, treeidx, hprime) != 0) #1
+libsec/slhdsa_tree.c slhdsa_treehash: != -> < in if(slhdsa_wots_pkgen(node, n, pkseed, seedlen, skseed, skseedlen, adrs #1
+libsec/slhdsa_tree.c slhdsa_treehash: 1 -> 2 in return -1; #2
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: != -> < in if(slhdsa_wots_pk_from_sig(node, n, sig, msg, pkseed, seedlen, adrs) ! #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: != -> > in if(slhdsa_wots_pk_from_sig(node, n, sig, msg, pkseed, seedlen, adrs) ! #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: 1 -> 0 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_xmss_root_from_sig: 1 -> 2 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: != -> < in if(slhdsa_wots_sign(sig, n, msg, pkseed, seedlen, skseed, skseedlen, a #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: != -> > in if(slhdsa_wots_sign(sig, n, msg, pkseed, seedlen, skseed, skseedlen, a #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: 1 -> 0 in return -1; #1
+libsec/slhdsa_tree.c slhdsa_xmss_sign: 1 -> 2 in return -1; #1
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: 1 -> 0 in return -1; #2
+libsec/slhdsa_wots.c slhdsa_wots_pk_from_sig: 1 -> 2 in return -1; #2
+libsec/slhdsa_wots.c slhdsa_wots_pkgen: 1 -> 2 in return -1; #2

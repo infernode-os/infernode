@@ -10,6 +10,10 @@
 #   - a network the wallet refuses is not shown as chosen
 #   - a balance that comes after another account was chosen is not shown
 #     as that one's
+#   - a payment's form says which network it will be made on (it did not),
+#     one changed by another program while the form is up is not paid on
+#     before the form shows it, and a payment queued on another network
+#     than the form's is not approved
 #
 # Skips (exit 77) with no SDL emulator, or the programs not built.
 #
@@ -46,6 +50,7 @@ failed=0
 # balance's two
 differ() {
 	case $3 in
+	payment)	set -- "$1" "$2" 196 96 520 120 ;;
 	network)	set -- "$1" "$2" 300 12 520 32 ;;
 	balance)	set -- "$1" "$2" 200 148 520 184 ;;
 	esac
@@ -67,5 +72,18 @@ else echo "FAIL: a network the wallet refused is shown as chosen ($n pixels)"; f
 n=$(differ sepolia late balance)
 if [ "$n" -eq 0 ]; then echo "PASS: another account's late balance is not shown"
 else echo "FAIL: another account's late balance is shown ($n pixels)"; failed=1; fi
+n=$(differ paybase paysepolia payment)
+if [ "$n" -gt 50 ]; then echo "PASS: a payment's form shows the network ($n pixels)"
+else echo "FAIL: a payment's form is the same on either network ($n pixels)"; failed=1; fi
+is() {
+	got=$(sed -n "s/^R $1\( \|\$\)//p" "$LOG")
+	if [ "$got" = "$2" ]; then echo "PASS: $3"
+	else echo "FAIL: $3 ($1: '$got', not '$2')"; failed=1; fi
+}
+is paid '5 0xabc' "a payment is sent"
+is changed '' "the network changed under the form: nothing sent"
+is again '5 0xabc' "sent again, it is"
+is 'asked 8453' 'approve 7' "queued on the form's network: approved"
+is 'asked 1' '' "queued on another: not"
 [ $failed = 0 ] && echo "ALL PASS"
 exit $failed

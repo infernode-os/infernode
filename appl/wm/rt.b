@@ -255,15 +255,22 @@ writedis()
 		ss = m.ssize;
 	if(rt == m.rt && ss == m.ssize)
 		return;
-	while((fd := sys->open(disfile, Sys->OREAD)) == nil){
+	while((fd := sys->open(disfile, Sys->ORDWR)) == nil){
 		if(dialog->prompt(gctxt, t.image, "error -fg red", "Open Dis File", "open failed: "+sprint("%r"),
 		     0, "Retry" :: "Abort" :: nil))
 			return;
 	}
-	if(len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
-		sys->seek(fd, big 4, Sys->SEEKSTART);	# skip magic
-		discon(fd, rt);
-		discon(fd, ss);
+	# (a signed module has its signature before them)
+	if(m.sign == nil &&
+	   len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
+		# skip magic
+		hdr := array[2*4] of byte;
+		n := putoperand(hdr, rt);
+		n += putoperand(hdr[n:], ss);
+		if(sys->pwrite(fd, hdr, n, big 4) != n){
+			ioerror("Rewriting "+disfile, "write error: "+sprint("%r"));
+			return;
+		}
 		m.rt = rt;
 		m.ssize = ss;
 		return;
@@ -308,8 +315,10 @@ writedis()
 		ioerror("Rewriting "+disfile, sys->sprint("can't create %s: %r",disfile));
 		return;
 	}
-	if(sys->write(fd, outbuf, o) != o)
+	if(sys->write(fd, outbuf, o) != o){
 		ioerror("Rewriting "+disfile, "write error: "+sprint("%r"));
+		return;
+	}
 	m.rt = rt;
 	m.ssize = ss;
 }
@@ -334,12 +343,6 @@ discona(val: int): array of byte
 		return array[] of { byte((val>>8) & ~16rC0 | 16r80), byte val };
 	else
 		return array[] of { byte(val>>24 | 16rC0), byte(val>>16), byte(val>>8), byte val };
-}
-
-discon(fd: ref Sys->FD, val: int)
-{
-	a := discona(val);
-	sys->write(fd, a, len a);
 }
 
 operand(disobj: array of byte, o: int): (int, int)
@@ -638,7 +641,9 @@ dat(flag: int)
 				0, "Continue"::nil);
 		return;
 	}
-	s := sprint("	var @mp, %d\n", m.types[0].size);
+	s := "";
+	if(len m.types > 0)
+		s = sprint("	var @mp, %d\n", m.types[0].size);
 	if(flag == TK) {
 		tk->cmd(t, ".b.t delete 1.0 end");
 		tk->cmd(t, ".b.t insert end '"+s);

@@ -340,8 +340,14 @@ show it: it becomes
 .BI "delete id=" id
 remove it; if it was showing, a neighbour is.
 .TP
+.BI "close id=" id
+ask an app to go: the event is
+.BI "presentation close " id\fR.
+The artifact is there until the app has gone;
+one with changes not saved may say so and stay.
+.TP
 .BI "kill id=" id
-the same, after the event
+delete it, after the event
 .BI "presentation kill " id\fR,
 on which
 .I lucifer

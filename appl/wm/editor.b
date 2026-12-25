@@ -190,9 +190,6 @@ Doc: adt {
 	# The name is another name space's (set with "remote" by a client
 	# that does its own file I/O): shown, never read or written here.
 	foreign:	int;
-	# Changed through the served files since it was last saved or
-	# loaded: not saved without being asked.
-	served:		int;
 };
 
 newdoc(id: int): ref Doc
@@ -229,7 +226,6 @@ newdoc(id: int): ref Doc
 	d.saveasbuf = "";
 	d.snarf = "";
 	d.foreign = 0;
-	d.served = 0;
 	return d;
 }
 
@@ -374,6 +370,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# window through here); a loop that never drains it leaves every
 	# posted menu mapped-and-grabbing but windowless — invisible.
 	c = <-top.wreq =>
+		if(c == "exit" && !mayclose()){
+			rendertext();
+			tk->cmd(top, "update");
+			continue;
+		}
 		tkclient->wmctl(top, c);
 		if(c != nil && len c > 0 && c[0] == '!')
 			rendertext();
@@ -486,7 +487,7 @@ handleaction(a: string)
 	"copy" =>	docopy();
 	"paste" =>	dopaste(); rendertext();
 	"exit" =>
-		if(checkdirty()){
+		if(mayclose()){
 			postnote(1, sys->pctl(0, nil), "kill");
 			exit;
 		}
@@ -771,7 +772,6 @@ handleeditreq(req: ref EditReq)
 		req.reply <-= getbodytext();
 	Rsetbody =>
 		setbodytext(req.data);
-		doc.served = 1;
 		postevent("modified");
 		req.reply <-= "ok";
 	Rgetaddr =>
@@ -913,14 +913,12 @@ handledocctl(cmd: string): string
 		# The client wrote the text under the remote name.
 		if(doc.foreign && rest == doc.filepath) {
 			doc.dirty = 0;
-			doc.served = 0;
 			tkclient->settitle(top, titlestr());
 			postevent("save " + doc.filepath);
 		}
 		return "ok";
 	"clean" =>
 		doc.dirty = 0;
-		doc.served = 0;
 		return "ok";
 	"dirty" =>
 		doc.dirty = 1;
@@ -944,7 +942,6 @@ handledocctl(cmd: string): string
 			pushreplace(UndoReplace, doc.curline, doc.curcol, "", text);
 			insertstring(text);
 			doc.dirty = 1;
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
@@ -963,7 +960,6 @@ handledocctl(cmd: string): string
 			(doc.selstartline, doc.selstartcol) = within(sl - 1, sc - 1);
 			(doc.selendline, doc.selendcol) = within(el - 1, ec - 1);
 			deletesel();
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
@@ -973,7 +969,6 @@ handledocctl(cmd: string): string
 		(f, rp) := splittab(argtext(cmd));
 		if(f != "") {
 			doreplace(f, rp);
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
@@ -982,7 +977,6 @@ handledocctl(cmd: string): string
 		(f, rp) := splittab(argtext(cmd));
 		if(f != "") {
 			n := doreplaceall(f, rp);
-			doc.served = 1;
 			postevent("modified");
 			return sys->sprint("ok %d", n);
 		}
@@ -992,6 +986,10 @@ handledocctl(cmd: string): string
 	}
 }
 
+# A client is refused however often it asks: there may be nobody to see
+# that it was.  It discards the changes by saying so (1/ctl's clean).
+Eunsaved: con "error: the document has unsaved changes";
+
 handlegctl(cmd: string): string
 {
 	(op, rest) := splitfirst(chomp(cmd));
@@ -1000,17 +998,22 @@ handlegctl(cmd: string): string
 	"open" =>
 		sys->fprint(stderr, "edit: handlegctl open: rest=%s\n", rest);
 		if(rest != "") {
+			if(doc.dirty){
+				note = "Not opened: " + rest + " (changes here are not saved)";
+				return Eunsaved;
+			}
 			if((err := loadfile(rest)) != nil)
 				return "error: " + err;
 			doc.filepath = rest;
 			doc.foreign = 0;
-			doc.served = 0;
 			sys->fprint(stderr, "edit: handlegctl open: loaded %d lines\n", doc.nlines);
 			tkclient->settitle(top, titlestr());
 			postevent("opened " + doc.filepath);
 		}
 		return "ok";
 	"new" =>
+		if(doc.dirty)
+			return Eunsaved;
 		doc.lines = array[1024] of string;
 		doc.lines[0] = "";
 		doc.nlines = 1;
@@ -1020,7 +1023,6 @@ handlegctl(cmd: string): string
 		doc.dirty = 0;
 		doc.filepath = "";
 		doc.foreign = 0;
-		doc.served = 0;
 		doc.selactive = 0;
 		doc.undocount = 0;
 		doc.redocount = 0;
@@ -1035,7 +1037,7 @@ handlegctl(cmd: string): string
 		# or not, by asking to close.  And it answered ok when it had
 		# not quit.
 		if(doc.dirty)
-			return "error: the document has unsaved changes";
+			return Eunsaved;
 		postevent("quit");
 		postnote(1, sys->pctl(0, nil), "kill");
 		exit;
@@ -1699,7 +1701,7 @@ handlekey(key: int)
 		8 =>	# Ctrl-H: replace
 			startreplace();
 		17 =>	# Ctrl-Q: quit
-			if(checkdirty()) {
+			if(mayclose()) {
 				postevent("quit");
 				postnote(1, sys->pctl(0, nil), "kill");
 				exit;
@@ -2442,26 +2444,36 @@ savefile(path: string): int
 		return 0;
 
 	doc.dirty = 0;
-	doc.served = 0;
 	tkclient->settitle(top, titlestr());
 	postevent("save " + doc.filepath);
 	return 1;
 }
 
-checkdirty(): int
+# The user asks the editor to go: Ctrl-Q, the menu's exit, or the window
+# deleted.  As in Acme, changes not saved are refused once, saying so, and
+# asking again discards them, unless the text has changed since.  Nothing
+# is saved that the user did not save.
+refused:	string;		# the text when it was refused, and
+wasrefused := 0;
+
+mayclose(): int
 {
 	if(!doc.dirty)
 		return 1;
-	# Saved on the way out only when the name and the changes are the
-	# user's: not under a name from another name space, and not text a
-	# client put there through the served files, which the user has not
-	# asked to keep (Save does that).
-	if(doc.filepath != "" && !doc.foreign && !doc.served)
-		return usersave(doc.filepath);
-	# Else refuse to quit (user must save or discard)
-	if(top != nil && !prompting)
-		tk->cmd(top, ".status configure -text " +
-			tk->quote("Not saved: save it (Ctrl-S) before quitting"));
+	text := getbodytext();
+	if(wasrefused && text == refused)
+		return 1;
+	wasrefused = 1;
+	refused = text;
+	if(prompting){
+		endprompt();
+		promptkind = PNONE;
+	}
+	name := doc.filepath;
+	if(name == "")
+		name = "(new)";
+	note = name + " modified: save it (Ctrl-S), or close again to discard";
+	updatestatus();
 	return 0;
 }
 

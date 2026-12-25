@@ -13,7 +13,9 @@
 #
 # mutants.toml here has the sets: the files changed, what a build and
 # the test read, and their commands.  A set takes an hour or so
-# (ecc: 869 mutants, two hours on four cores); JOBS is how many at a time.  Not a test CI runs.
+# (ecc: 869 mutants, two hours on four cores; mlkem 2431, an hour and three
+# quarters; mldsa 2953, two and a quarter); JOBS is how many at a time.
+# Not a test CI runs.
 #
 # MUTATE names crypto-notes' tools/mutate (default:
 # ../crypto-notes/tools/mutate beside this tree).  Needs Python 3.11.
@@ -43,12 +45,14 @@ mlkem)
 	rm -rf "$G/kem"; mkdir -p "$G/kem"
 	(cd "$N" && python3 -I tools/random/Fips203.py 1 300) >"$G/kem/g203.vec" || { echo "FAIL: the generator did not run"; exit 1; }
 	cp "$N"/vectors/Fips203/sample/*.vec "$N"/vectors/Fips203/checks.vec "$G/kem/"
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^mlkem' >"$G/acvp-kem.txt"	# NIST's, as acvp_pq_test.sh runs them
 	;;
 mldsa)
 	[ -f "$N/tools/random/Fips204.py" ] || { echo "SKIP: no standards note at $N (set CN_STANDARDS)"; exit 77; }
 	rm -rf "$G/dsa"; mkdir -p "$G/dsa"
 	(cd "$N" && python3 -I tools/random/Fips204.py 1 300) >"$G/dsa/g204.vec" || { echo "FAIL: the generator did not run"; exit 1; }
 	cp "$N"/vectors/Fips204/sample/*.vec "$N"/second/vectors/Fips204Second/*.vec "$G/dsa/"
+	gzip -dc "$ROOT/tests/host/acvp/vectors.txt.gz" | grep '^mldsa' >"$G/acvp-dsa.txt"
 	;;
 esac
 

@@ -246,6 +246,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/ftree` | `tests/ftree_fuzz.b`, run by `tests/host/ftree_fuzz_test.sh` | a file's name was run as Tk commands (two clicks could delete files); a folder pasted into itself copied until the disk filled; files left out of a paste not said; Bind here never bound; Expand all did not end among links; ctl bound on the wrong folder and reported failures as done |
 | `wm/keyring` `wm/wallet` `wm/settings` `wm/rt` Matrix's `comp-list` | `tests/host/wm_names_test.sh`, looked for after `wm/ftree` | a name from outside (an LLM server's model, a wallet's account, a path, a composition, a key's attribute) was run as Tk commands |
 | `wm/keyring` | `tests/host/wm_keyring_test.sh` | deleting a key deleted others that had its attributes; a password with a blank was cut there, the rest shown in the clear as attributes; a key with a blank in an attribute could not be deleted; a failed save was reported as done |
+| `wm/settings` | `tests/host/settings_save_test.sh`; its files read-only, missing and in odd forms | a configuration that could not be written was "saved"; the settings after `email.conf`'s first line were not registered |
 
 ## Next
 

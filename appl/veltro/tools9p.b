@@ -1129,34 +1129,21 @@ grantsof(perm: string): list of string
 	return paths;
 }
 
+# What exec is shown: every grant, as any tool.  One to be read is an
+# export that refuses every write whoever makes it (nsconstruct's lend), a
+# shell's too.  (It was shown the writable ones alone, from when only the
+# tools' own checks made a grant read-only: an agent lent data to read
+# could run no command on it.)  Of /dis, the commands granted by name.
 execpaths(): list of string
 {
-	# Raw shell execution can write through the filesystem directly, bypassing
-	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths(), what the user has
-	# given to be written as it is (live), and the commands
-	# granted by name: what is given of /dis is an export that refuses every
-	# write (nsconstruct's lend), so a shell cannot change them.  (They were
-	# left out with the rest: no command could be granted, whatever
-	# exec's documentation said.)
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm != "ro" || iscommand((hd bp).path) || inlive((hd bp).path))
+		if(!pathwithin("/dis", (hd bp).path) || iscommand((hd bp).path))
 			paths = (hd bp).path :: paths;
 	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(iscommand(hd ep) || inlive(hd ep))
+		if(!pathwithin("/dis", hd ep) || iscommand(hd ep))
 			paths = addpath(paths, hd ep);
 	return paths;
-}
-
-# A grant to be read inside a live folder is told to exec too: the shell
-# has the folder whole, and what nobody named in it could be written.
-inlive(path: string): int
-{
-	for(l := grantsof("live"); l != nil; l = tl l)
-		if(pathwithin(hd l, path))
-			return 1;
-	return 0;
 }
 
 # A command granted by name: /dis/<name>.dis.  Not one in a directory of
@@ -3583,9 +3570,6 @@ applynsrestriction(invokedtool: string): string
 	# Merge extpaths (from -p flags) and boundpaths (from runtime bindpath ctl).
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
-	# Exec is special: it is raw shell authority, so read-only path grants are
-	# not exposed to it. Otherwise shell redirection can mutate a supposedly
-	# read-only tree. Explicit rw grants remain visible and are staged by cowfs.
 	allpaths := extpaths;
 	if(invokedtool == "exec")
 		allpaths = execpaths();

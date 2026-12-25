@@ -42,7 +42,7 @@ rm -r /tmp/veltro/probe-sdk >[2] /dev/null
 mkdir -p /tmp/veltro/probe-sdk
 tools9p -a 1 -p /tmp/veltro/probe-sdk:rw write list exec & sleep 2
 echo '@@EXECREDIR'
-echo 'echo hi > /tmp/veltro/probe-sdk/out.txt' > /tool/exec/ctl
+echo '@ {echo hi}' > /tool/exec/ctl
 cat /tool/exec/ctl
 echo ''
 echo '@@NORMALSHELL'

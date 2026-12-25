@@ -487,10 +487,16 @@ testWriteToolCall(t: ref T)
 	confine(t, "write-call", Tool, 0, "write" :: nil, nil, nil, -1);
 }
 
-# A call of exec: sh, and no read-only grants.
+# A call of exec: sh, with nothing granted and with a directory to read,
+# which a shell can change no more than any tool.
 testExecToolCall(t: ref T)
 {
 	confine(t, "exec-call", Tool, 0, "exec" :: nil, nil, nil, -1);
+}
+
+testExecReadOnlyGrant(t: ref T)
+{
+	confine(t, "exec-ro-grant", Tool, 0, "exec" :: nil, "/usr/inferno/proj" :: nil, nil, -1);
 }
 
 # The user's lib/veltro has an agents directory of its own.
@@ -552,6 +558,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DefaultAgent", testDefaultAgent);
 	run("WriteToolCall", testWriteToolCall);
 	run("ExecToolCall", testExecToolCall);
+	run("ExecReadOnlyGrant", testExecReadOnlyGrant);
 	run("AgentsInOverlay", testAgentsInOverlay);
 	run("ReadOnlyGrant", testReadOnlyGrant);
 	run("WritableGrant", testWritableGrant);

@@ -15,8 +15,8 @@
 #   - three commands still printing at their time limit leave no process
 #     of the tool behind (each left its output reader blocked in a send,
 #     with the pipe).
-#   - "a ; b", "$x", a pipe and a second line are refused and nothing is
-#     run (the ; was taken out and "a b" run, saying nothing); "-t 0 cmd"
+#   - "a ; b" and "x=...; $x" run both; a pipe, a redirection and a
+#     substitution are refused and nothing is run; "-t 0 cmd"
 #     is an error (it ran "-t 0 cmd").
 #
 set -eu
@@ -59,8 +59,10 @@ sleep 4
 echo '== threads'
 ps | grep ToolExec
 echo '== refused'
-echo SEMI; /dis/tests/tool9call.dis exec \$p ';' /tmp/veltro/scratch/nosuch.dis
-echo VAR; /dis/tests/tool9call.dis exec \$p '\$home'
+echo SEMI; /dis/tests/tool9call.dis exec \$p ';' \$p
+echo VAR; /dis/tests/tool9call.dis exec 'x='\$p'; \$x'
+echo REDIR; /dis/tests/tool9call.dis exec \$p '>' /tmp/veltro/scratch/x
+echo BQ; /dis/tests/tool9call.dis exec \$p '\`{'\$p'}'
 echo PIPE; /dis/tests/tool9call.dis exec \$p '|' \$p
 echo TZERO; /dis/tests/tool9call.dis exec -t 0 \$p
 echo PLAIN; /dis/tests/tool9call.dis exec -t 5 \$p
@@ -108,8 +110,13 @@ else
 	section threads | sed 's/^/    /'
 fi
 
-for c in SEMI VAR PIPE; do
-	if after $c | grep -q '^error: exec runs one command' && ! after $c | grep -q 'FDS-END'; then
+for c in "SEMI 2" "VAR 1"; do
+	set -- $c
+	n=$(after $1 | grep -c '^FDS-END$' || true)
+	[ "$n" -eq "$2" ] && ok "$1: runs" || { bad "$1: runs ($n of $2)"; after $1 | head -5; }
+done
+for c in REDIR BQ PIPE; do
+	if after $c | grep -q "^error: exec's shell has no" && ! after $c | grep -q 'FDS-END'; then
 		ok "$c: refused, and nothing run"
 	else
 		bad "$c: refused, and nothing run"

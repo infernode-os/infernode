@@ -4,20 +4,28 @@ exec - Run command in Inferno shell (rc-style, not POSIX)
 
 Only the shell and the commands this task was granted are here: a command
 is a capability, granted by name (the path /dis/sleep.dis is sleep, with
-which to wait: exec 'sleep 25'). Without a grant, only the shell's own
-builtins run (echo, cd, load, ...); ls, cat and the rest do not exist.
+which to wait: exec 'sleep 25'). Without a grant ls, cat, cd, echo and
+the rest do not exist.
 For files use read/write/edit/list/find/grep; for Limbo, the limbo tool
 ("limbo compile <file.b>" checks a file compiles).
 
 Shell differences from bash:
   - Single quotes (double quotes auto-converted)
-  - Use ; not && for chaining
-  - for i in $list { cmd }   (not do/done)
-  - $var not ${var}
+  - a ; b runs one after the other, whether or not a failed; x=1; cmd $x
+  - No pipe, > < & && || or `{}: refused, and nothing is run. A filter
+    takes file names (awk '...' f1 f2), and what a call prints comes back
+    to you whole, for write to save.
+  - No for or if (they are a module's)
+
+A bind(1), if granted, holds for the rest of its call and nowhere else. It
+puts a file or directory at another name, so a program that reads fixed
+names can be run on your files without changing either:
+
+  exec 'bind /n/a/today.log /usr/plant/log; tally; bind /n/b/today.log /usr/plant/log; tally'
 
 Examples (with the commands granted):
   exec ls /appl
-  exec 'for f in *.b { echo $f }'
+  exec 'wc -l /appl/cmd/cat.b; wc -l /appl/cmd/ls.b'
 
 Timeout: 30s default; -t <seconds> before the command (or timeout, by
 name) sets another, at most 120.  A long output is shown as its start and

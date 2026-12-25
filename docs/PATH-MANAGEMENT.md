@@ -79,7 +79,11 @@ granted with `bindpath`.
 
 - **tools9p** applies the namespace restriction per tool call (`asyncexec()` →
   `applynsrestriction()`), using the registered paths at call time, so a path bound after
-  the server started is visible to the next call.
+  the server started is visible to the next call. A read-only path is an export that
+  refuses every write, so `exec`'s commands see it as any tool does. What a command does
+  to its own name space (`bind`, if granted) lasts as long as its call: an agent runs a
+  program that reads fixed names on other files with
+  `exec 'bind /n/a/log /usr/plant/log; tally'`.
 - **veltrosrv** re-reads `/tool/paths` at the start of each turn and rebuilds the system
   prompt when it changed, so the model is told about the new path.
 - **lucibridge** `applypathchanges()` only mirrors `/tool/paths` into the context zone:

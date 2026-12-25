@@ -9,7 +9,7 @@ implement ToolExec;
 # IMPORTANT: Inferno shell syntax differs from POSIX/bash:
 #   - Use SINGLE quotes for strings: echo 'hello world'
 #   - Double quotes do NOT work like bash
-#   - One command a call: ; | & && || and substitutions are refused
+#   - Commands one after another: a ; b.  | > < & && || and `{} are refused
 #
 # Usage:
 #   Exec <command>
@@ -82,9 +82,11 @@ doc(): string
 		"  list             - directory listing\n" +
 		"  find/search/grep - search\n\n" +
 		"IMPORTANT: Inferno shell syntax, not POSIX:\n" +
-		"  - One command a call: a command with ; | & && || $name or a\n" +
-		"    `{} ${} <{} >{} substitution is refused, not run in part\n" +
-		"  - Single quotes for strings\n\n" +
+		"  - a ; b, {a; b} and x=1; cmd $x are taken.  A pipe, > < & && ||\n" +
+		"    and `{} are refused, nothing run\n" +
+		"  - Single quotes for strings\n" +
+		"  - A bind holds for the rest of its call alone: bind the files a\n" +
+		"    program looks for over their names, then run it, in one call\n\n" +
 		"Returns program output: all of it, or, when it is long, its start\n" +
 		"and its end (where errors are), and how much was left out.\n" +
 		"Default timeout: 30 seconds; -t <seconds> before the command sets\n" +
@@ -95,7 +97,7 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"exec\"," +
-		"\"description\":\"Run a program inside the Inferno namespace via the shell. Inferno rc-style syntax; one command a call (no ; | & && || or $ and `{} substitution: such a command is refused). GUI/wm apps are not run here \\u2014 use the launch tool for the presentation zone.\"," +
+		"\"description\":\"Run a program inside the Inferno namespace via the shell. Inferno rc-style syntax; a ; b and $x are taken; a pipe, > < & && || and `{} are refused, nothing run. A bind holds for the rest of its call alone, so to run a program that reads fixed names on other files: bind /my/file /its/file; program. GUI/wm apps are not run here \\u2014 use the launch tool for the presentation zone.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -169,17 +171,12 @@ exec(args: string): string
 	if(cmd == "")
 		return "error: usage: Exec <command>";
 
-	# One command, with no substitution.  The name space is the boundary;
-	# this keeps a call to what its one line says.  These were taken out
-	# of the command and the rest run: "a ; b" ran a with b as an
-	# argument, "echo $x" ran echo, and nothing said so.
-	if((what := refused(cmd)) != nil)
-		return "error: exec runs one command and no substitution: " + what +
-			" is not taken (make a call for each command; nothing was run)";
-
-	# Convert double quotes to single quotes for Inferno shell compatibility
-	# Inferno's sh uses single quotes for literal strings, not double quotes
+	# The name space is the boundary, not this: it says what the shell
+	# could not do here, with nothing run in part.
 	cmd = convertquotes(cmd);
+	if((what := refused(cmd)) != nil)
+		return "error: exec's shell has no " + what + "; nothing was run" +
+			" (a ; b and $x are taken; the output comes back whole, for write to save)";
 
 	# GUI programs in /dis/wm/ are refused with a pointer to launch.
 	# Detects /dis/wm/ programs three ways:
@@ -470,52 +467,42 @@ readoutput(fd: ref Sys->FD, ch: chan of string, quit: chan of int)
 	}
 }
 
-# Convert double quotes to single quotes for Inferno shell compatibility
-# Handles: echo "hello world" -> echo 'hello world'
-# Also handles escaped quotes and nested cases
+# What a model writes as it would for a POSIX shell, in the quotes sh(1)
+# has: only '...', in which nothing is special and '' is a quote.  Double
+# quotes outside those become them.  Inside they are the command's own
+# and are left: awk '{print "x"}' had them made into ' too, which ended
+# the quote, and no program with a string in it ran.
 convertquotes(s: string): string
 {
 	result := "";
-	i := 0;
-
-	while(i < len s) {
-		if(s[i] == '"') {
-			# Found double quote - convert to single quote
-			# But first check if it's escaped
-			if(i > 0 && s[i-1] == '\\') {
-				# Escaped quote - keep as literal (remove backslash, keep quote)
-				result = result[0:len result - 1] + "'";
-				i++;
-				continue;
-			}
-
-			# Start of double-quoted string - find matching close
+	n := len s;
+	for(i := 0; i < n; i++) {
+		if(s[i] == '\\' && i + 1 < n && (s[i+1] == '"' || s[i+1] == '\'')) {
+			i++;
+			if(s[i] == '"')
+				result += "'\"'";
+			else
+				result += "''''";
+		} else if(s[i] == '\'') {
 			result[len result] = '\'';
-			i++;
-
-			# Copy contents until closing double quote
-			while(i < len s && s[i] != '"') {
-				# Handle single quotes inside - they need escaping in sh
-				if(s[i] == '\'') {
-					# End single quote, add escaped quote, restart single quote
-					result += "'\\''";
-				} else {
-					result[len result] = s[i];
-				}
-				i++;
-			}
-
-			# Add closing single quote
-			if(i < len s && s[i] == '"') {
+			for(i++; i < n && s[i] != '\''; i++)
+				result[len result] = s[i];
+			if(i < n)
 				result[len result] = '\'';
-				i++;
+		} else if(s[i] == '"' && !(i + 1 < n && s[i+1] == '{')) {
+			result[len result] = '\'';
+			for(i++; i < n && s[i] != '"'; i++) {
+				if(s[i] == '\\' && i + 1 < n && (s[i+1] == '"' || s[i+1] == '\\'))
+					i++;
+				if(s[i] == '\'')
+					result[len result] = '\'';
+				result[len result] = s[i];
 			}
-		} else {
+			if(i < n)
+				result[len result] = '\'';
+		} else
 			result[len result] = s[i];
-			i++;
-		}
 	}
-
 	return result;
 }
 
@@ -524,37 +511,35 @@ convertquotes(s: string): string
 # Inferno shell metacharacters (from sh(1) man page):
 #   # ; & | ^ $ ` ' { } ( ) < > " =
 #
-# Command substitution forms in Inferno sh:
-#   `{cmd}   — backtick with braces (output split by $ifs)
-#   "{cmd}   — double-quote with brace (output as single string)
-#   ${name}  — substitution builtin invocation
-#   $var     — variable expansion
-#   <{cmd}   — process substitution (read end)
-#   >{cmd}   — process substitution (write end)
-#
-# Note: Inferno does NOT support bash's $() syntax or bare backticks.
-# Chaining and backgrounding (; | &) are not taken either, so that a call
-# is one command that ends with the call.  Quotes are not looked at: a
-# quoted ; is refused too, which costs an argument now and then and
-# leaves no quoting rule to get wrong.
+# What the shell cannot do in a call, said before anything is run.  A
+# pipe, a redirection, `{}, "{}, <{} and & each need a shell process of
+# their own, and that one its wait file, which is in /prog; a call has no
+# /prog, where it would find the other calls' processes (nsconstruct).
+# Commands one after another need none: a ; b, {blocks} and $variables
+# are taken, so a call can bind(1) a name space together and run a
+# command in it.  The call's processes end with it whatever it ran.
+# What is in quotes is the command's argument (convertquotes has left
+# '...' alone, in which sh takes nothing as special): awk '{print $1}'
+# was refused for its $.
 refused(s: string): string
 {
 	for(i := 0; i < len s; i++) {
 		c := s[i];
-		if(c == '`')
-			return "a ` substitution";
-		if(c == '$')
-			return "a $ variable or substitution";
-		if(c == ';')
-			return "';' (a second command)";
+		if(c == '\'') {
+			while(++i < len s && s[i] != '\'')
+				;
+			continue;
+		}
+		if(c == '`' || c == '"')
+			return "a ` or \" substitution";
 		if(c == '|')
-			return "'|' (a pipe)";
+			return "| (a pipe)";
 		if(c == '&')
-			return "'&'";
-		if(c == '\n' || c == '\r')
-			return "a second line";
-		if((c == '"' || c == '<' || c == '>') && i + 1 < len s && s[i+1] == '{')
-			return s[i:i+2] + "} (a substitution)";
+			return "&";
+		if(c == '<' || c == '>')
+			return s[i:i+1] + " (a redirection)";
+		if(c == '\r')
+			return "a carriage return";
 	}
 	return nil;
 }

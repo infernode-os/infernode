@@ -85,6 +85,7 @@ mode:   int;
 fields: array of ref Field;	# fields of the current form
 focusi: int;
 cachedbalance: string;
+paynet: string;		# the network the payment form shows
 balreq: int;		# the last balance asked for: an earlier one's answer is another account's or network's
 pendingcount: int;
 historyraw: list of string;
@@ -590,6 +591,14 @@ buildpay()
 		tk->cmd(top, "pack " + row + " -side top -fill x -pady 2");
 		f.path = row + ".e";
 	}
+	# a payment of real money and one on a test network looked alike
+	paynet = walletnetwork();
+	tk->cmd(top, "frame " + r + ".net");
+	tk->cmd(top, sys->sprint("label %s.net.l -text {Network:} -width %s -anchor w", r, LBLW));
+	tk->cmd(top, sys->sprint("label %s.net.v -text %s -anchor w", r, tk->quote(paynet)));
+	tk->cmd(top, "pack " + r + ".net.l -side left -padx {12 4}");
+	tk->cmd(top, "pack " + r + ".net.v -side left");
+	tk->cmd(top, "pack " + r + ".net -side top -fill x -pady 2");
 	tk->cmd(top, "frame " + r + ".tok");
 	tk->cmd(top, sys->sprint("label %s.tok.l -text {Token:} -width %s -anchor w", r, LBLW));
 	tk->cmd(top, "choicebutton " + r + ".tok.cb -values {{ETH (wei)} {USDC (base units)}}");
@@ -739,6 +748,14 @@ dosend()
 	if(recipient == ""){ setstatus("Recipient address is required"); return; }
 	amount := fieldval(1);
 	if(amount == ""){ setstatus("Amount is required"); return; }
+	# another program may have changed it since the form was made
+	if((net := walletnetwork()) != paynet){
+		paynet = net;
+		tk->cmd(top, ".main.right.net.v configure -text " + tk->quote(net));
+		setstatus("Nothing sent: the network is now " + net + ".  Send again to pay on it");
+		return;
+	}
+	netid := walletnetfield("caip2");
 	tokv := tk->cmd(top, ".main.right.tok.cb getvalue");
 	cmd := amount + " " + recipient;
 	if(len tokv >= 4 && tokv[0:4] == "USDC")
@@ -765,7 +782,7 @@ dosend()
 		# confirming the pending record is exactly what was just
 		# submitted.  Agent proposals still wait in the queue.
 		id := txhash[8:];
-		if(!pendingmatches(id, acct.name, amount, recipient)){
+		if(!pendingmatches(id, acct.name, amount, recipient, netid)){
 			setstatus("Queued payment doesn't match this form — review Pending Payments");
 			setmode(ModePending);
 			return;
@@ -804,9 +821,9 @@ payresult(fd: ref Sys->FD): string
 }
 
 # Confirm a pending record is a pay proposal with exactly the account,
-# amount, and recipient the user just entered — the guard that keeps
+# amount, recipient and network the user just sent — the guard that keeps
 # auto-approve from ever blessing someone else's queued payment.
-pendingmatches(id, acct, amount, recipient: string): int
+pendingmatches(id, acct, amount, recipient, netid: string): int
 {
 	raw := readwalletfile("", "pending");
 	(nil, lines) := sys->tokenize(raw, "\n");
@@ -820,7 +837,8 @@ pendingmatches(id, acct, amount, recipient: string): int
 		pamount := hd tl tl tl tl toks;
 		precip := hd tl tl tl tl tl toks;
 		return kind == "pay" && pacct == acct &&
-			pamount == amount && precip == recipient;
+			pamount == amount && precip == recipient &&
+			hd tl tl tl tl tl tl toks == netid;
 	}
 	return 0;
 }
@@ -846,10 +864,16 @@ netchange()
 # the name in wallet9p's network file
 walletnetwork(): string
 {
+	return walletnetfield("name");
+}
+
+walletnetfield(f: string): string
+{
+	f += " ";
 	(nil, lines) := sys->tokenize(readwalletfile("", "network"), "\n");
 	for(; lines != nil; lines = tl lines)
-		if(len hd lines > 5 && (hd lines)[0:5] == "name ")
-			return strip((hd lines)[5:]);
+		if(len hd lines > len f && (hd lines)[0:len f] == f)
+			return strip((hd lines)[len f:]);
 	return "unknown";
 }
 

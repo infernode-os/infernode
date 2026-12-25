@@ -7249,6 +7249,8 @@ hparse(id: int, markup: string, whole: int): ref Doc
 	url := "";
 	if(r != nil)
 		url = r.pg.url;
+	if(whole == 2)
+		return html->parsexml(array of byte markup, "utf-8", url);
 	if(whole)
 		return html->parsestring(markup, url);
 	return html->parsestring("<!DOCTYPE html><body>" + markup, url);

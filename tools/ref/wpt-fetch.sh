@@ -24,7 +24,7 @@ cd "$DIR"
 [ -d .git ] || git init -q
 git config core.sparseCheckout true
 cat "$ROOT/tools/ref/wpt-suites" "$ROOT/tools/ref/wpt-paths" | grep -v '^#' | grep -v '^$' |
-	sed 's|^|/|; s|$|/|' > .git/info/sparse-checkout
+	sed 's|^|/|; /\.[a-z]*$/!s|$|/|' > .git/info/sparse-checkout
 if [ "$(git rev-parse -q --verify HEAD 2>/dev/null || true)" != "$SHA" ]; then
 	git fetch -q --depth 1 --filter=blob:none "$URL" "$SHA"
 	git -c advice.detachedHead=false checkout -q "$SHA"

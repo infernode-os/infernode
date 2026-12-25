@@ -13,3 +13,19 @@ dom/events/scrolling
 css/css-transitions/support
 compat
 media
+# (what the testharness.js tests load)
+interfaces
+dom/common.js
+html/resources
+editing/include
+wai-aria/scripts
+shadow-dom/focus-navigation/resources
+shadow-dom/resources
+scroll-to-text-fragment
+close-watcher/resources
+loading/resources
+preload/resources
+fetch/api/resources
+xhr/resources
+service-workers/service-worker/resources
+resource-timing/resources

@@ -219,6 +219,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			i = e + 3;
 		} else if(hasat(s, i, "<!")) {	# DOCTYPE, with any internal subset
 			depth := 0;
+			st := i + 2;
 			for(i += 2; i < n; i++) {
 				if(s[i] == '[')
 					depth++;
@@ -227,9 +228,23 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				else if(s[i] == '>' && depth <= 0)
 					break;
 			}
+			if(sp == 0 && hasat(s, st, "DOCTYPE"))
+				xmldoctype(d, s[st+7:i]);
 			i++;
 		} else if(hasat(s, i, "<?")) {
-			i = find(s, i + 2, "?>") + 2;
+			e := find(s, i + 2, "?>");
+			j := i + 2;
+			while(j < e && !xmlspace(s[j]))
+				j++;
+			target := s[i+2:j];
+			if(target != "xml" && target != "") {	# a processing instruction: a comment named ? and its target
+				while(j < e && xmlspace(s[j]))
+					j++;
+				c := d.create(Dom->Comment, "?" + target, Dom->HTML);
+				d.settext(c, s[j:e]);
+				d.append(stack[sp], c);
+			}
+			i = e + 2;
 		} else if(hasat(s, i, "</")) {
 			e := find(s, i, ">");
 			(nil, name) := splitq(trimws(s[i+2:e]));
@@ -331,6 +346,28 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 	}
 	d.lang = metalang(d);
 	return d;
+}
+
+# an XML document's <!DOCTYPE: its name and identifiers
+xmldoctype(d: ref Doc, s: string)
+{
+	for(i := 0; i < len s && xmlspace(s[i]); i++)
+		;
+	j := i;
+	while(j < len s && !xmlspace(s[j]) && s[j] != '[')
+		j++;
+	n := d.create(Doctype, s[i:j], HTML);
+	while(j < len s && xmlspace(s[j]))
+		j++;
+	pub, sysid: string;
+	if(hasat(s, j, "PUBLIC")) {
+		(pub, j, nil) = quoted(s, j + 6);
+		(sysid, j, nil) = quoted(s, j);
+	} else if(hasat(s, j, "SYSTEM"))
+		(sysid, j, nil) = quoted(s, j + 6);
+	if(pub != nil || sysid != nil)
+		d.nodes[n].text = pub + "\u0000" + sysid;
+	d.append(1, n);
 }
 
 rev(l: list of (string, string)): list of (string, string)
@@ -2134,7 +2171,8 @@ initial(p: ref P, t: ref Tok)
 		return;
 	Kdoctype =>
 		n := p.d.create(Doctype, t.name, HTML);
-		p.d.nodes[n].text = t.data;
+		if(t.data != nil || t.sysid != nil)	# its public and system identifiers
+			p.d.nodes[n].text = t.data + "\u0000" + t.sysid;
 		p.d.append(1, n);
 		p.d.quirks = quirky(t);
 		p.mode = Mbeforehtml;

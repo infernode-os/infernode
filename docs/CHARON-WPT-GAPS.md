@@ -2,7 +2,7 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29344 of 30759. Of the 1415 it fails, 716 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
@@ -13,7 +13,7 @@ Charon passes 29344 of 30759. Of the 1415 it fails, 716 pass in Chrome or Edge (
 | Needs more of the test harness | 45 | 12 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 520 | 0 |
+| Failing in Chromium too | 519 | 0 |
 
 ## Bugs, known
 
@@ -1148,7 +1148,7 @@ Charon passes 29344 of 30759. Of the 1415 it fails, 716 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (520)
+- Fails in Chrome and Edge too; not looked into (519)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1508,7 +1508,6 @@ Charon passes 29344 of 30759. Of the 1415 it fails, 716 pass in Chrome or Edge (
   - `html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
   - `html/canvas/element/filters/2d.filter.layers.dropShadow.tentative.html`
   - `html/canvas/element/manual/filters/svg-filter-lh-rlh.html`
-  - `html/canvas/element/manual/text/canvas.2d.disconnected.html`
   - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
   - `html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.w.html`
   - `html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.html`

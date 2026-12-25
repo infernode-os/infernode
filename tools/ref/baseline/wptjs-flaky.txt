@@ -11,3 +11,11 @@ html/dom/render-blocking/element-render-blocking-form-stack-removal.html?nested
 html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_crossorigin.sub.html
 # many images decoded in turn, as many as there is time for
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html
+# five million calls of indexOf over a hundred nodes, within the time limit
+# on an idle machine and past it on a busy one
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-1.html
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-2.html
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html
+# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html
+html/semantics/forms/the-select-element/customizable-select/select-inside-top-layer.html

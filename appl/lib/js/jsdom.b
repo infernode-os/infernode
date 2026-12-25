@@ -744,6 +744,7 @@ domnatives(): int
 	method(o, "shadowroots", 0, dn_shadowroots);
 	method(o, "select", 3, dn_select);
 	method(o, "parse", 2, dn_parse);
+	method(o, "parsedoc", 2, dn_parsedoc);
 	method(o, "markup", 2, dn_markup);
 	method(o, "box", 1, dn_box);
 	method(o, "image", 1, dn_image);
@@ -780,6 +781,7 @@ domnatives(): int
 	value(o, "inworker", bool(pgh.inworker));
 	value(o, "url", strv(tojs(pgh.url)));
 	value(o, "quirks", bool(pgh.doc.quirks == 1));
+	value(o, "xml", bool(pgh.doc.xml));
 	return o;
 }
 
@@ -1156,6 +1158,20 @@ dn_parse(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(v));
 }
 
+# a whole document, HTML or XML, read from markup: its node, not in the
+# page's tree, and whether it is in quirks mode
+dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
+{
+	s := jsarg(a, n, 0);
+	whole := 1;
+	if(truthy(arg(a, n, 1)))
+		whole = 2;
+	src := pgh.parse(pgh.id, s, whole);
+	if(src == nil)
+		typeerr("the document cannot be read");
+	return objv(arrayof(array[] of {inum(copynode(src, 1)), bool(src.quirks == 1)}));
+}
+
 copynode(src: ref Dom->Doc, x: int): int
 {
 	s := src.nodes[x];
@@ -1245,7 +1261,10 @@ markup(x: int, parts: list of string): list of string
 		else
 			parts = escapehtml(nd.text, 0) :: parts;
 	Dom->Comment =>
-		parts = "<!--" + nd.text + "-->" :: parts;
+		if(len nd.name > 1 && nd.name[0] == '?')	# a processing instruction
+			parts = "<" + nd.name + " " + nd.text + ">" :: parts;
+		else
+			parts = "<!--" + nd.text + "-->" :: parts;
 	Dom->Doctype =>
 		parts = "<!DOCTYPE " + nd.name + ">" :: parts;
 	Dom->Document =>

@@ -225,7 +225,7 @@ testXML(t: ref T)
 	d := html->parsexml(array of byte src, nil, nil);
 	got := d.dump();
 	t.log(got);
-	want := "| <html>\n" +
+	want := "| <!DOCTYPE html>\n| <html>\n" +
 		"|   xmlns=\"http://www.w3.org/1999/xhtml\"\n" +
 		"|   xmlns:s=\"http://www.w3.org/2000/svg\"\n" +
 		"|   <head>\n" +

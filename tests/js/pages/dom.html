@@ -577,7 +577,9 @@ test('window', () => {
 	check('localStorage keys', Object.keys(localStorage).includes('dom-test-kept'), true);
 	// URLs parsed and resolved: 145 of them, awkward ones, the same as
 	// before percent-encoding went to the host (N.pct) and a base was
-	// parsed once for the addresses resolved against it
+	// parsed once for the addresses resolved against it, and as Node has
+	// them but for a ^ in a path (escaped by the URL Standard now) and a
+	// path against a mailto: base (refused by it)
 	(function () {
 		var ins = ['a b', ' /x y?q r#f g ', 'http://Ex.COM/a/../b/./c?x=1 2#é', '//h/p', '?q', '#f', '', 'mailto:a b@c', 'data:text/plain,a b\u00e9', 'http://u s:p w@h:8080/p',
 		 '\t/a\nb\r', 'http://h/\ud83d\ude00/\ud83dx/\ude00', 'HTTP://h\\a\\b', 'file:///C:/a b', 'x:/a b', 'x://h o/p', 'http://h/%7e%2e/%2E%2e/z', '../../..', 'a/./b/../c/', 'http://[::1]:80/', 'http://h/{a}^`|"<>', 'http://h/?{a}^`|"<>\'', 'http://h/#{a}^`|"<>', '\u0000\u001f/z\u007f', 'http://ex.com:/', 'javascript:alert(1 + 2)', 'blob:http://h/x y', ' ', 'http://h/a b?c d#e f'];
@@ -586,8 +588,8 @@ test('window', () => {
 		function add(s) { for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; out.push(s); }
 		for (var b of bases) for (var x of ins) { try { var u = b === undefined ? new URL(x) : new URL(x, b); add(u.href + ' ' + u.pathname + ' ' + u.search + ' ' + u.hash + ' ' + u.host + ' ' + u.username + ' ' + u.password + ' ' + u.origin); } catch (e) { add('ERR'); } }
 		var a = document.createElement('a'); for (var x of ins) { a.href = x; add(a.href); }
-		check('urls', h + ' ' + out.length, '172641836 145');
-		check('url surrogates', out[11].split(' ')[0], 'http://h/%F0%9F%98%80/%EF%BF%BD%78/%EF%BF%BD');
+		check('urls', h + ' ' + out.length, '-1954367255 145');
+		check('url surrogates', out[11].split(' ')[0], 'http://h/%F0%9F%98%80/%EF%BF%BDx/%EF%BF%BD');
 	})();
 	document.cookie = 'a=1';
 	document.cookie = 'b=2; path=/';

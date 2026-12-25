@@ -18,16 +18,19 @@ if {~ $case keyring} {
 	wm/keyring &
 }
 if {~ $case wallet} {
+	mkdir -p /mnt/wallet
 	memfs /mnt/wallet
 	{echo $bad; echo plain} > /mnt/wallet/accounts
 	wm/wallet &
 }
 if {~ $case models} {
+	mkdir -p /mnt/llm
 	memfs /mnt/llm
 	echo $bad > /mnt/llm/models
 	wm/settings &
 }
 if {~ $case paths} {
+	mkdir -p /tool
 	memfs /tool
 	echo $bad > /tool/paths
 	wm/settings &

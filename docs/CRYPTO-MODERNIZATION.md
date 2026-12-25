@@ -325,6 +325,18 @@ masked scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
 `tests/host/ecc_test.sh` checks known answers from OpenSSL and, under
 valgrind, that no branch or address depends on a secret.
 
+No branch and no address that depends on a secret is as far as C goes. An
+ARMv8.4 core may still take longer over some operands than others unless
+PSTATE.DIT is set (Apple's M1 and later have it; the Raspberry Pis and the
+Jetson Orin do not). The functions of libsec, libmp and Ed25519 that are
+given a secret set it as they begin and put it back as they return (`DITON`,
+`include/dit.h`): about 30 ns a call, so nothing on a record of 32K and up to
+a fifth of the speed on 64-byte ones (SHA-256 313 to 247 MB/s on an M4). It is
+not left on for whole threads because compiled Limbo runs a third slower
+under it there. The native kernels set it on each core at start. x86-64's
+equivalent (DOITM) only the host's kernel can set.
+`tests/host/dit_test.sh` keeps the list of functions.
+
 secp256k1 (`libsec/secp256k1.c`, keyring's `secp256k1_*`: Ethereum keys and
 transaction signatures) is built the same way for its p and n, with the
 complete formulas for a = 0 (Algorithms 7 and 9) and the nonce inverted by

@@ -1,4 +1,5 @@
 #include "os.h"
+#include <dit.h>
 #include <mp.h>
 #include "dat.h"
 
@@ -550,6 +551,7 @@ static int	crtwork(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*);
 int
 mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
 {
+	DITON;
 	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*) = crtwork;
 	int r;
 
@@ -681,6 +683,7 @@ static void	muladdwork(mpint*, mpint*, mpint*, mpint*, mpint*);
 void
 mpmuladdmod(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
 {
+	DITON;
 	void (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*) = muladdwork;
 
 	f(a, b, c, m, res);
@@ -883,6 +886,7 @@ Nomem:
 int
 mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
+	DITON;
 	// a negative base took the general path, whose time is the
 	// exponent's: it is reduced and keeps the exponent's protection
 	if(m != nil && m->sign > 0 && m->top > 0 && (m->p[0] & 1) != 0
@@ -895,5 +899,6 @@ mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 void
 mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
 {
+	DITON;
 	mpexpstop(b, e, m, res, nil);
 }

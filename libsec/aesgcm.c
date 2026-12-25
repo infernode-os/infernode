@@ -1,5 +1,6 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * AES-GCM (Galois/Counter Mode) per NIST SP 800-38D.
@@ -252,6 +253,7 @@ gcmok(AESGCMstate *s)
 void
 setupAESGCMstate(AESGCMstate *s, uchar *key, int keylen, uchar *iv, int ivlen)
 {
+	DITON;
 	uchar zero[AESbsize];
 
 	memset(s, 0, sizeof(*s));
@@ -379,6 +381,7 @@ int
 aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
 	uchar tag[16], AESGCMstate *s)
 {
+	DITON;
 	int (*volatile f)(uchar*, ulong, uchar*, ulong, uchar*, AESGCMstate*) = encrypt_work;
 	int rv;
 
@@ -391,6 +394,7 @@ int
 aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad,
 	uchar tag[16], AESGCMstate *s)
 {
+	DITON;
 	int (*volatile f)(uchar*, ulong, uchar*, ulong, uchar*, AESGCMstate*) = decrypt_work;
 	int rv;
 

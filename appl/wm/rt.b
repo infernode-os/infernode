@@ -228,7 +228,7 @@ openfile(ctxt: ref Draw->Context)
 		if(s == nil) {
 			ss = m.ssize;
 			rt = m.rt;
-			tk->cmd(t, ".m.l configure -text {"+m.name+"}");
+			tk->cmd(t, ".m.l configure -text "+tk->quote(m.name));
 			das(TK);
 			return;
 		}

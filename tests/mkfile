@@ -40,6 +40,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	filetimes_test.dis\
 	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
@@ -97,6 +98,8 @@ TARG=\
 	dialspeech_test.dis\
 	spoken_test.dis\
 	edit_test.dis\
+	editor_fuzz.dis\
+	ftree_fuzz.dis\
 	editor_test.dis\
 	example_test.dis\
 	kbdecode_test.dis\
@@ -312,6 +315,7 @@ TARG=\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	wmshell_fuzz.dis\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
@@ -552,6 +556,7 @@ TARG=\
 	docprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
+	samprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\

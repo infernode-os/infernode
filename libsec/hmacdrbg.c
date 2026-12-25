@@ -13,6 +13,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /* not a dead store the compiler may drop */
 static void
@@ -127,6 +128,7 @@ update(uchar *k, uchar *v, uchar *d0, int n0, uchar *d1, int n1, uchar *d2, int 
 void
 hmacdrbginit(uchar *k, uchar *v, uchar *e, int ne, uchar *nonce, int nn, uchar *ps, int nps)
 {
+	DITON;
 	memset(k, 0x00, HMACDRBGlen);
 	memset(v, 0x01, HMACDRBGlen);
 	update(k, v, e, ne, nonce, nn, ps, nps);
@@ -136,6 +138,7 @@ hmacdrbginit(uchar *k, uchar *v, uchar *e, int ne, uchar *nonce, int nn, uchar *
 void
 hmacdrbgreseed(uchar *k, uchar *v, uchar *e, int ne)
 {
+	DITON;
 	update(k, v, e, ne, nil, 0, nil, 0);
 }
 
@@ -143,6 +146,7 @@ hmacdrbgreseed(uchar *k, uchar *v, uchar *e, int ne)
 void
 hmacdrbggen(uchar *k, uchar *v, uchar *p, int n)
 {
+	DITON;
 	Hkey h;
 	uchar *pv[1];
 	int m, lv[1];

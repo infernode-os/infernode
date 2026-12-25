@@ -74,7 +74,7 @@ networks := array[] of { "Ethereum Sepolia", "Base Sepolia", "Ethereum Mainnet",
 top:    ref Toplevel;
 wmctl:  chan of string;
 actch:  chan of string;
-balancech: chan of int;
+balancech: chan of (int, string);	# a balance read: which request's, and it
 pendingch: chan of int;
 themech:   chan of int;
 stderr: ref Sys->FD;
@@ -85,6 +85,7 @@ mode:   int;
 fields: array of ref Field;	# fields of the current form
 focusi: int;
 cachedbalance: string;
+balreq: int;		# the last balance asked for: an earlier one's answer is another account's or network's
 pendingcount: int;
 historyraw: list of string;
 accent: string;
@@ -129,7 +130,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 
 	actch = chan[8] of string;
 	tk->namechan(top, actch, "act");
-	balancech = chan[1] of int;
+	balancech = chan[1] of (int, string);
 	pendingch = chan[1] of int;
 	themech = chan[1] of int;
 
@@ -169,7 +170,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		handleaction(a);
 		tk->cmd(top, "update");
 
-	<-balancech =>
+	(req, bal) := <-balancech =>
+		if(req == balreq && bal != "")
+			cachedbalance = bal;
 		if(mode == ModeView)
 			showbalance();
 		tk->cmd(top, "update");
@@ -469,10 +472,18 @@ buildview()
 	r := ".main.right";
 	tk->cmd(top, "frame " + r + ".net");
 	tk->cmd(top, sys->sprint("label %s.net.l -text {Network:} -width %s -anchor w", r, LBLW));
+	# the network the wallet is on, which a payment is made on, not
+	# the first of the list
+	net := walletnetwork();
 	vals := "";
-	for(i := 0; i < len networks; i++)
+	for(i := 0; i < len networks && networks[i] != net; i++)
+		;
+	if(i >= len networks)
+		vals = "{" + net + "} ";
+	for(i = 0; i < len networks; i++)
 		vals += "{" + networks[i] + "} ";
 	tk->cmd(top, "choicebutton " + r + ".net.cb -values {" + vals + "} -command {send act netchange}");
+	tk->cmd(top, r + ".net.cb setvalue {" + net + "}");
 	tk->cmd(top, "pack " + r + ".net.l -side left -padx {12 4} -pady {8 2}");
 	tk->cmd(top, "pack " + r + ".net.cb -side left -pady {8 2}");
 	tk->cmd(top, "pack " + r + ".net -side top -fill x -anchor w");
@@ -499,7 +510,7 @@ buildview()
 		fgopt := "";
 		if(fg != "")
 			fgopt = " -foreground " + fg;
-		tk->cmd(top, sys->sprint("label %s.%s -text {%s} -anchor w%s", r, id, txt, fgopt));
+		tk->cmd(top, sys->sprint("label %s.%s -text %s -anchor w%s", r, id, tk->quote(txt), fgopt));
 		tk->cmd(top, sys->sprint("pack %s.%s -side top -anchor w -padx 12", r, id));
 	}
 	tk->cmd(top, "label " + r + ".bal1 -text {loading...} -anchor w");
@@ -522,7 +533,7 @@ buildview()
 
 	cachedbalance = "loading...";
 	showbalance();
-	spawn fetchbalance(a.name);
+	spawn fetchbalance(a.name, ++balreq);
 }
 
 buildform(title: string, flds: array of ref Field, oklabel, oktok: string)
@@ -562,7 +573,7 @@ buildpay()
 	from := "";
 	if(selacct >= 0 && selacct < len accts)
 		from = accts[selacct].name;
-	tk->cmd(top, sys->sprint("label %s.title -text {Send from: %s} -foreground %s -anchor w", r, from, accent));
+	tk->cmd(top, sys->sprint("label %s.title -text %s -foreground %s -anchor w", r, tk->quote("Send from: " + from), accent));
 	tk->cmd(top, "pack " + r + ".title -side top -anchor w -padx 12 -pady {12 6}");
 	fields = array[] of {
 		ref Field("", "Recipient:", 0, ""),
@@ -654,7 +665,7 @@ handleaction(a: string)
 		cachedbalance = "loading...";
 		if(selacct >= 0){
 			showbalance();
-			spawn fetchbalance(accts[selacct].name);
+			spawn fetchbalance(accts[selacct].name, ++balreq);
 		}
 		setstatus("Balance refreshed");
 	"copyaddr" =>
@@ -819,13 +830,27 @@ netchange()
 	v := tk->cmd(top, ".main.right.net.cb getvalue");
 	if(v == "")
 		return;
-	writewalletctl("ctl", "network " + v);
+	if(writewalletctl("ctl", "network " + v) <= 0){
+		setstatus(errmsg("network not changed"));
+		setmode(ModeView);
+		return;
+	}
 	cachedbalance = "loading...";
 	if(selacct >= 0){
 		showbalance();
-		spawn fetchbalance(accts[selacct].name);
+		spawn fetchbalance(accts[selacct].name, ++balreq);
 	}
 	setstatus("Network: " + v);
+}
+
+# the name in wallet9p's network file
+walletnetwork(): string
+{
+	(nil, lines) := sys->tokenize(readwalletfile("", "network"), "\n");
+	for(; lines != nil; lines = tl lines)
+		if(len hd lines > 5 && (hd lines)[0:5] == "name ")
+			return strip((hd lines)[5:]);
+	return "unknown";
 }
 
 # ── wallet9p I/O ──────────────────────────────────────────────
@@ -883,19 +908,16 @@ refreshaccounts()
 		s := accts[j].name;
 		if(accts[j].chain != "")
 			s += "  " + accts[j].chain;
-		tk->cmd(top, sys->sprint(".main.list.lb insert end {%s}", s));
+		tk->cmd(top, ".main.list.lb insert end " + tk->quote(s));
 	}
 	if(selacct >= len accts)
 		selacct = -1;
 	setstatus(sys->sprint("%d account%s", len accts, plural(len accts)));
 }
 
-fetchbalance(acctname: string)
+fetchbalance(acctname: string, req: int)
 {
-	bal := strip(readwalletfile(acctname, "balance"));
-	if(bal != "")
-		cachedbalance = bal;
-	alt { balancech <-= 1 => ; * => ; }
+	balancech <-= (req, strip(readwalletfile(acctname, "balance")));
 }
 
 showbalance()
@@ -903,8 +925,8 @@ showbalance()
 	if(tk->cmd(top, ".main.right.bal1 cget -text")[0] == '!')
 		return;
 	(usdc, eth) := splitbalance(cachedbalance);
-	tk->cmd(top, sys->sprint(".main.right.bal1 configure -text {%s}", usdc));
-	tk->cmd(top, sys->sprint(".main.right.bal2 configure -text {%s}", eth));
+	tk->cmd(top, ".main.right.bal1 configure -text " + tk->quote(usdc));
+	tk->cmd(top, ".main.right.bal2 configure -text " + tk->quote(eth));
 }
 
 splitbalance(bal: string): (string, string)
@@ -933,7 +955,7 @@ loadhistory(acctname: string)
 		return;
 	}
 	for(; hl != nil; hl = tl hl)
-		tk->cmd(top, sys->sprint("%s insert end {%s}", r, fmthistory(hd hl)));
+		tk->cmd(top, r + " insert end " + tk->quote(fmthistory(hd hl)));
 }
 
 fmthistory(line: string): string
@@ -1109,7 +1131,7 @@ handlekey(k: int)
 
 setstatus(s: string)
 {
-	tk->cmd(top, sys->sprint(".status configure -text {%s}", s));
+	tk->cmd(top, ".status configure -text " + tk->quote(s));
 }
 
 errmsg(deflt: string): string
@@ -1167,7 +1189,7 @@ balancetimer()
 {
 	for(;;){
 		sys->sleep(30000);
-		alt { balancech <-= 1 => ; * => ; }
+		alt { balancech <-= (0, "") => ; * => ; }
 	}
 }
 

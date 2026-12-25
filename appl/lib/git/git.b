@@ -1457,6 +1457,8 @@ initrepo(path: string, bare: int): (ref Repo, string)
 		config += "true\n";
 	else
 		config += "false\n";
+	if(onwindows())
+		config += "\tfilemode = false\n";
 	cfgdata := array of byte config;
 	if(sys->write(configfd, cfgdata, len cfgdata) != len cfgdata)
 		return (nil, sprint("write config: %r"));
@@ -1794,6 +1796,9 @@ stage(gitdir, root, rel: string, entries: list of IndexEntry, verbose: int): (li
 	if(err != nil)
 		return (nil, 0, err);
 
+	if(!filemode(gitdir))
+		new = oldmodes(new, entries);
+
 	n := 0;
 	had := 0;
 	links: list of string;
@@ -1830,6 +1835,51 @@ stage(gitdir, root, rel: string, entries: list of IndexEntry, verbose: int): (li
 	for(; kept != nil; kept = tl kept)
 		entries = hd kept :: entries;
 	return (entries, n, nil);
+}
+
+# Whether a file's execute permission here is a person's choice, which
+# core.filemode says as it does for git(1).  Said nowhere, it is, but on
+# Windows, where the files other programs make are everyone's to execute:
+# each would be committed as mode 755.
+filemode(gitdir: string): int
+{
+	case str->tolower(config(gitdir, "core", "filemode")) {
+	"false" or "no" or "off" or "0" =>
+		return 0;
+	"" =>
+		return !onwindows();
+	}
+	return 1;
+}
+
+onwindows(): int
+{
+	fd := sys->open("/env/emuhost", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array [32] of byte;
+	n := sys->read(fd, buf, len buf);
+	return n > 0 && strtrim(string buf[0:n]) == "Nt";
+}
+
+# new with the modes the index has for its files, 644 for one not there
+oldmodes(new, entries: list of IndexEntry): list of IndexEntry
+{
+	old := Pmap.new();
+	for(; entries != nil; entries = tl entries)
+		old.add(ref hd entries);
+	l: list of IndexEntry;
+	for(; new != nil; new = tl new) {
+		e := hd new;
+		e.mode = 8r100644;
+		o := old.find(e.path);
+		if(o != nil && o.mode == 8r100755)
+			e.mode = o.mode;
+		l = e :: l;
+	}
+	for(; l != nil; l = tl l)
+		new = hd l :: new;
+	return new;
 }
 
 # path is dir, or in it

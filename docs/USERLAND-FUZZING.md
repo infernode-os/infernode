@@ -233,6 +233,23 @@ documents' by `pdf_hostile_test`, `mermaid_charts_test` and
 by CI. That one is `brotli`: it needs Python's `brotli` module, and
 makes no case where there is none, as in CI.
 
+### Programs with a window
+
+Each has a fuzzer of its own, run under `wm/wm` with the SDL dummy
+driver: keys, clicks and its files, held to a model.
+
+| Program | Fuzzer | Found |
+|---|---|---|
+| `wm/editor` | `tests/editor_fuzz.b`, run by `tests/host/editor_fuzz_test.sh` | a paste was not undone, and the undo before it cut the wrong text; a delete past the end, and an undo after another file was opened, ended it, the text unsaved |
+| `wm/shell` `wm/sh` | `tests/wmshell_fuzz.b`, run by `tests/host/wmshell_fuzz_test.sh` | pasted input deleted unread when a program printed; characters cut by a write garbled; a false end of file inside a character in raw mode; a line kept from its reader when one before it had been killed |
+| `wm/edit` | `tests/edit/cases.sh`, run by `tests/host/wm_edit_test.sh` | an Open that failed emptied the window, and Save then the file; a `}` in Limbo mode replaced the line it ended; a file whose read failed part way shown as the whole |
+| `wm/ftree` | `tests/ftree_fuzz.b`, run by `tests/host/ftree_fuzz_test.sh` | a file's name was run as Tk commands (two clicks could delete files); a folder pasted into itself copied until the disk filled; files left out of a paste not said; Bind here never bound; Expand all did not end among links; ctl bound on the wrong folder and reported failures as done |
+| `wm/keyring` `wm/wallet` `wm/settings` `wm/rt` Matrix's `comp-list` | `tests/host/wm_names_test.sh`, looked for after `wm/ftree` | a name from outside (an LLM server's model, a wallet's account, a path, a composition, a key's attribute) was run as Tk commands |
+| `wm/keyring` | `tests/host/wm_keyring_test.sh` | deleting a key deleted others that had its attributes; a password with a blank was cut there, the rest shown in the clear as attributes; a key with a blank in an attribute could not be deleted; a failed save was reported as done |
+| `wm/settings` | `tests/host/settings_save_test.sh`; its files read-only, missing and in odd forms | a configuration that could not be written was "saved"; the settings after `email.conf`'s first line were not registered |
+| `wm/sam` | `tools/cmdfuzz/sam.py`, a model of its command language, through `tests/samprobe.b`; `tests/host/sam_large_test.sh` | line 4294967297 taken for line 1; a file whose read failed part way taken as whole and written so; a file of 6MB, or a command too large for the heap, ended it, the text unsaved; a substitution all through a large file took time by the square of its size |
+| Acme and Xenith's `Edit` | `tools/cmdfuzz/sam.py`'s model, against a window's `edit` file; `tests/host/acme_edit_test.sh` and `xenith_edit_test.sh` | text given on lines of its own brought a NUL and a newline with it; line 4294967297 taken for line 1; `s` or `x` with a match on every line of a large file froze the editor; in Acme, `u` written to `edit` undid nothing |
+
 ## Next
 
 What the tables above leave out of `appl/cmd`, by how much rests on it.
@@ -245,6 +262,9 @@ Many servers here have tests of their own already; these have few or none. Read 
 
 ## Known and left
 
+- `wm/editor` drops unsaved text without asking when its window is deleted
+  from the window manager, or its `ctl` is written `open` or `new`.
+  A file that is not UTF-8 is saved with U+FFFD for each bad byte.
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.
 - `url` takes a scheme with nothing after it (`http:`) for a path, and
@@ -255,7 +275,6 @@ Many servers here have tests of their own already; these have few or none. Read 
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as
   their manual pages have it. Do not give them a stranger's file.
-- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.

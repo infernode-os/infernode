@@ -377,6 +377,10 @@ readfile(path: string): string
 		if(n <= 0)
 			break;
 		content += string buf[0:n];
+		# past this it is no composition and no value to watch: a rule
+		# on a file without an end filled the heap
+		if(len content > MAXWRITE)
+			return nil;
 	}
 	if(content == "")
 		return nil;
@@ -627,13 +631,31 @@ takewrite(qtype: int, raw: array of byte): string
 		return handlectl(data);
 	}
 	# Write new composition → trigger reload
-	alt {
-	reloadch <-= string raw =>
-		;
-	* =>
-		;  # drop if reload already pending
+	return reload(string raw);
+}
+
+# Have the main loop load a composition, or say why it cannot be.  One
+# still waiting there is replaced: the later request was dropped, and
+# its writer told it had been taken.  Never waits (the main loop calls
+# it too).
+reload(text: string): string
+{
+	(nil, err) := matrixlib->parsecomposition(text);
+	if(err != nil) {
+		sys->fprint(stderr, "matrix: reload parse error: %s\n", err);
+		return err;
 	}
-	return nil;
+	for(;;) alt {
+	reloadch <-= text =>
+		return nil;
+	* =>
+		alt {
+		<-reloadch =>
+			;
+		* =>
+			;
+		}
+	}
 }
 
 handlectl(data: string): string
@@ -656,16 +678,13 @@ handlectl(data: string): string
 			text = readfile(path);
 			if(text == nil)
 				return "composition not found: " + name;
+			if((err := reload(text)) != nil)
+				return name + ": " + err;
 			comppath = path;
 			compname = name;
+			return nil;
 		}
-		alt {
-		reloadch <-= text =>
-			;
-		* =>
-			;
-		}
-		return nil;
+		return reload(text);
 	}
 
 	if(data == "unload") {
@@ -683,13 +702,7 @@ handlectl(data: string): string
 			compname = "picker";
 		} else
 			text = "# empty\n";
-		alt {
-		reloadch <-= text =>
-			;
-		* =>
-			;
-		}
-		return nil;
+		return reload(text);
 	}
 
 	if(data == "edit") {

@@ -142,6 +142,8 @@ mainfont: ref Font;
 monofont_g: ref Font;
 mountpt_g: string;
 actid_g := -1;
+closedart: string;		# the app last asked to close from its tab, and when
+closedat: int;
 events: list of string;		# not yet handled, newest first: none may be dropped
 evlock: chan of int;
 evwake: chan of int;
@@ -711,6 +713,8 @@ handleevent(ev: string)
 		id := strip(ev[len "presentation kill ":]);
 		if(id != "")
 			deleteartifact(id);
+	} else if(hasprefix(ev, "presentation close ")) {
+		;	# lucifer's: the app is asked to go
 	} else if(hasprefix(ev, "presentation delete ")) {
 		id := strip(ev[len "presentation delete ":]);
 		if(id != "")
@@ -1148,11 +1152,21 @@ handlecontextmenu(p: ref Pointer)
 		closeitems := array[] of {"Close"};
 		closepop := menumod->new(closeitems);
 		killresult := popmenu(closepop, p.xy);
-		if(killresult == 0 && actid_g >= 0)
-			writetofile(
-				sys->sprint("%s/activity/%d/presentation/ctl",
-					mountpt_g, actid_g),
-				"kill id=" + artid);
+		if(killresult == 0 && actid_g >= 0) {
+			# The app is asked: one with changes not saved says so and
+			# keeps its tab.  Closed again within ten seconds it is
+			# made to go, as one that has hung must be.
+			verb := "close";
+			now := sys->millisec();
+			if(artid == closedart && now - closedat < 10000)
+				verb = "kill";
+			closedart = artid;
+			closedat = now;
+			ctl := sys->sprint("%s/activity/%d/presentation/ctl", mountpt_g, actid_g);
+			if(verb == "close")
+				writetofile(ctl, "center id=" + artid);	# to be seen saying so
+			writetofile(ctl, verb + " id=" + artid);
+		}
 		return;
 	}
 	if(art == nil)

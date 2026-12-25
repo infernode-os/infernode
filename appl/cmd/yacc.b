@@ -47,6 +47,7 @@ STATEINC:	con 200;			# increase for states		statemem
 
 NAMESIZE:	con 50;
 NTYPES:		con 63;
+NLEVELS:	con 63;		# what PLEVEL holds
 ISIZE:		con 400;
 
 PRIVATE:	con 16rE000;			# unicode private use
@@ -454,7 +455,8 @@ setup(argv: list of string)
 		# nonzero means new prec. and assoc.
 		lev := t-TERM;
 		if(lev)
-			i++;
+			if(++i > NLEVELS)
+				error("too many precedence levels, limit "+string NLEVELS);
 		ty = 0;
 
 		# get identifiers so defined
@@ -728,6 +730,8 @@ defin(nt: int, s: string): int
 	toklev[ntokens] = 0;
 
 	# establish value for token
+	if(s == " ")
+		error("empty literal");
 	# single character literal
 	if(s[0] == ' ' && len s == 1+1){
 		val = s[1];
@@ -815,7 +819,8 @@ gettok(): int
 				numbval = i;
 				return TYPENAME;
 			}
-		ntypes++;
+		if(++ntypes >= NTYPES)
+			error("too many types, limit "+string (NTYPES-1));
 		numbval = ntypes;
 		typeset[numbval] = tokname;
 		return TYPENAME;

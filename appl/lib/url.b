@@ -49,12 +49,14 @@ makeurl(surl: string): ref ParsedUrl
 
 	(sch, url) := split(surl, ":");
 	if(url == "") {
-		url = sch;
+		url = surl;	# a colon at its end and all
 		sch = "";
 	}
 	else {
 		(nil, x) := S->splitl(sch, "^-a-zA-Z0-9.+");
-		if(x != nil) {
+		# one that begins with a colon has no scheme: the colon is the
+		# path's, and without it :javascript:x was javascript:x
+		if(x != nil || sch == "") {
 			url = surl;
 			sch = "";
 		}

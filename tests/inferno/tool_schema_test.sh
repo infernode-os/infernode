@@ -59,4 +59,4 @@ if {~ $teststatus ''} {
 	exit
 }
 echo FAIL: $teststatus
-exit 'fail:tests'
+raise 'fail:tests'

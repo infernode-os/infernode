@@ -201,4 +201,20 @@ if ! sed -n '/case Qhostowner:/,/break;/p' emu/port/devcons.c os/port/devcons.c 
 then ok "a write of hostowner does not free the name its readers hold (both kernels' devcons.c)"
 else no "hostowner's write frees eve under iseve and devprog"; fi
 
+
+# A character typed at the serial line is echoed on the screen from the
+# uart's interrupt.  fbconsputs waited there up to half a second for the
+# screen console's lock, which the print it had interrupted held: a line
+# typed while the machine printed stopped it for as many half seconds as
+# it had characters.  With interrupts off the text is left for the
+# holder, which looks for it after it lets go and not before.
+fp=$(sed -n '/^fbconsputs(char \*s, int n)$/,/^}/p' os/fb/fbcons.c)
+fu=$(sed -n '/^fbconsunlock(void)$/,/^}/p' os/fb/fbcons.c)
+if echo "$fp" | grep -A1 'if(islo() || panicked)' | grep -q 'fbconslock()' &&
+   [ "$(echo "$fp" | grep -c 'fbconslock()')" = 1 ] &&
+   echo "$fp" | grep -A1 'fbconsdefer(s, n);' | grep -q '_tas(&fbmutex) == 0' &&
+   [ "$(echo "$fu" | grep -n 'fbmutex = 0;' | cut -d: -f1)" -lt "$(echo "$fu" | grep -n 'deferred.n == 0' | cut -d: -f1)" ]
+then ok "a print with interrupts off does not wait for the screen console (os/fb/fbcons.c)"
+else no "a character echoed during a print waits for the lock the print holds"; fi
+
 exit $fail

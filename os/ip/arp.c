@@ -388,12 +388,12 @@ arpenter(Fs *fs, int version, uchar *ip, uchar *mac, int n, int refresh, Ipifc *
 
 			while(bp){
 				next = bp->list;
-				if(ifc != nil){
+				/* not waited for: our caller may hold it, and a writer queued behind that hold would be waited for by both */
+				if(ifc != nil && canrlock(&ifc->rwl)){
 					if(waserror()){
 						runlock(&ifc->rwl);
 						nexterror();
 					}
-					rlock(&ifc->rwl);
 					if(ifc->m != nil)
 						ifc->m->bwrite(ifc, bp, version, ip);
 					else

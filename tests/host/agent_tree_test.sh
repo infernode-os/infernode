@@ -133,9 +133,11 @@ echo raised \`{nagents}
 newagent
 echo tree \`{nagents}
 echo close 2 > /mnt/toolctl/agents/ctl
-sleep 1
-newagent
-newagent
+# the two places come back as the processes of both go, after the answer
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {
+	if {! ~ \`{nagents} 4} {newagent}
+	if {! ~ \`{nagents} 4} {sleep 1}
+}
 echo freed \`{nagents}
 newagent
 echo limit agents 16 > /mnt/toolctl/ctl

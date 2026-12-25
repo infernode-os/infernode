@@ -22,7 +22,7 @@ fninline(Decl *d)
 
 	left = right = nil;
 	n = d->init;
-	if(dontinline || d->caninline < 0 || d->locals != nil || ispoly(d) || n->ty->tof->kind == Tnone || nodes(n) >= 100)
+	if(errors || dontinline || d->caninline < 0 || d->locals != nil || ispoly(d) || n->ty->tof->kind == Tnone || nodes(n) >= 100)
 		return 0;
 	n = n->right;
 	if(n->op == Oseq && n->right == nil)
@@ -1063,6 +1063,12 @@ echeck(Node *n, int typeok, int isglobal, Node *par)
 		t = usetype(n->ty);
 		n->ty = t;
 		tt = left->ty;
+		if(t->kind == Tadt && t->tags != nil || t->kind == Tadtpick){
+			/* pickdupcom copies one only from a ref */
+			nerror(n, "cannot cast to %T, an adt with pick fields", t);
+			ok.ok = ok.allok = 0;
+			return ok;
+		}
 		if(tcompat(t, tt, 0)){
 			left->ty = t;
 			break;
@@ -2927,9 +2933,10 @@ casecheck(Node *cn, Type *ret)
 				wild = left;
 				break;
 			case Orange:
-				if(left->ty != t)
+				if(left->ty != t){
 					nerror(left, "case qualifier %Q clashes with %Q", left, arg);
-				else if(left->left->op != Oconst || left->right->op != Oconst){
+					ok = 0;
+				}else if(left->left->op != Oconst || left->right->op != Oconst){
 					nerror(left, "case range %V is not constant", left);
 					ok = 0;
 				}
@@ -3146,14 +3153,14 @@ exccheck(Node *en, Type *ret)
 	}
 	ed->ty = texception;
 	inexcept = oinexcept;
+	ed = popscope();
+	fndecls = appdecls(fndecls, ed);
 	if(!ok)
 		return;
 	c = checklabels(en->right, texception, nlab, "exception qualifier");
 	t = mktype(&en->src.start, &en->src.stop, Texcept, nil, nil);
 	en->ty = t;
 	t->cse = c;
-	ed = popscope();
-	fndecls = appdecls(fndecls, ed);
 }
 
 /*
@@ -3476,7 +3483,7 @@ equals(Node *n)
 		nn = q->left;
 		if(nn->op == Owild)
 			return nil;
-		if(nn->ty->kind != Texception)
+		if(nn->ty == nil || nn->ty->kind != Texception)	/* (nil: a qualifier in error) */
 			continue;
 		e = (Elist*)malloc(sizeof(Elist));
 		e->d = nn->decl;
@@ -3496,7 +3503,7 @@ caught(Decl *d, Node *n)
 			nn = q->left;
 			if(nn->op == Owild)
 				return 1;
-			if(nn->ty->kind != Texception)
+			if(nn->ty == nil || nn->ty->kind != Texception)
 				continue;
 			if(d == nn->decl)
 				return 1;

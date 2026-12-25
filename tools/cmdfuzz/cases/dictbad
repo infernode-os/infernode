@@ -1,0 +1,43 @@
+# "[ " in an entry was printed for ever
+run	"load std; pctl forkns; bind . /lib/dict; dict -d roget a"
+file roget	b"1 a. -- [ x ] b\n"
+file rogetindex	b"0\t0\na\t0\n"
+status	ok
+# the last entry of these was not shown
+run	"load std; pctl forkns; bind . /lib/dict; dict -d oeis a"
+file oeis	b"%I A1\n%N last\n"
+file oeisidx	b"0\t0\na\t0\n"
+out	"1\t%I A1\n%N last\n\n"
+# an entry that ends within a tag, or a character's name
+run	"load std; pctl forkns; bind . /lib/dict; dict -d pgw a"
+file pgw	b"a<"
+file pgwindex	b"0\t0\na\t0\n"
+status	ok
+run	"load std; pctl forkns; bind . /lib/dict; dict -d pgw a"
+file pgw	b"a&b"
+file pgwindex	b"0\t0\na\t0\n"
+status	ok
+run	"load std; pctl forkns; bind . /lib/dict; dict -d wp a"
+file wikipedia	b"a<b c"
+file wpindex	b"0\t0\na\t0\n"
+status	ok
+run	"load std; pctl forkns; bind . /lib/dict; dict -d pga a"
+file pga	b"a<b cEText"
+file pgaindex	b"0\t0\na\t0\n"
+status	ok
+run	"load std; pctl forkns; bind . /lib/dict; dict -d roget a"
+file roget	b"#1 &c (a"
+file rogetindex	b"0\t0\na\t0\n"
+status	ok
+# a last command with no newline
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple"
+file simple	b"a\tone\n"
+file simpleindex	b"0\t0\na\t0\n"
+in	b"/a/"
+status	ok
+# past the last entry was an entry of nothing, and no way back from it
+run	"load std; pctl forkns; bind . /lib/dict; dict -d simple -c '/b/+a'"
+file simple	b"a\tone\nb\ttwo\n"
+file simpleindex	b"a\t0\nb\t6\n"
+out	"#6\n"
+err	"couldn't find a next entry"

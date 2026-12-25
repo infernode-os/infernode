@@ -3,18 +3,22 @@ implement Venti;
 include "sys.m";
 	sys: Sys;
 	sprint: import sys;
+include "keyring.m";
+	kr: Keyring;
 include "venti.m";
 
 BIT8SZ:	con 1;
 BIT16SZ:	con 2;
 BIT32SZ:	con 4;
 BIT48SZ:	con 6;
-SCORE:	con 20;
+SCORE:	con Scoresize;
 STR:		con BIT16SZ;
 H: con BIT16SZ+BIT8SZ+BIT8SZ;		# minimum header length: size[2] op[1] tid[1]
 Rootnamelen: con 128;
 
-versions := array[] of {"02"};
+# "384": scores are SHA-384.  Plan 9's "02" (SHA-1) is not spoken:
+# a peer of the old format is refused at the handshake, not misread.
+versions := array[] of {"384"};
 
 blankroot: Root;
 blankentry: Entry;
@@ -22,6 +26,20 @@ blankentry: Entry;
 init()
 {
 	sys = load Sys Sys->PATH;
+	kr = load Keyring Keyring->PATH;
+}
+
+# A block's score: what its address must be.  The reader computes it
+# from the bytes it was given, and takes the block only if it is the
+# score it asked for: the server, whoever it is, is trusted to keep
+# blocks and to hand them back, never to say what they are.
+blockscore(d: array of byte): Score
+{
+	if(kr == nil)
+		kr = load Keyring Keyring->PATH;
+	digest := array[Keyring->SHA384dlen] of byte;
+	kr->sha384(d, len d, digest, nil);
+	return Score(digest);
 }
 
 hdrlen := array[Tmax] of {
@@ -31,7 +49,7 @@ Rping => 	H,								# size[2] Rping tid[1]
 Thello =>	H+STR+STR+BIT8SZ+BIT8SZ+BIT8SZ,	# size[2] Thello tid[1] version[s] uid[s] crypto[1] cryptos[n] codecs[n]
 Rhello =>	H+STR+BIT8SZ+BIT8SZ,				# size[2] Rhello tid[1] sid[s] crypto[1] codec[1]
 Tgoodbye => H,							# size[2] Tgoodbye tid[1]
-Tread =>	H+SCORE+BIT8SZ+BIT8SZ+BIT16SZ,	# size[2] Tread tid[1] score[20] type[1] pad[1] n[2]
+Tread =>	H+SCORE+BIT8SZ+BIT8SZ+BIT16SZ,	# size[2] Tread tid[1] score[48] type[1] pad[1] n[2]
 Rread => H,								# size[2] Rread tid[1] data
 Twrite => H+BIT8SZ+3,						# size[2] Twrite tid[1] type[1] pad[3]
 Rwrite => H+SCORE,							# size[2] Rwrite tid[1] score[20
@@ -69,11 +87,14 @@ tagof Vmsg.Tsync => "Tsync",
 tagof Vmsg.Rsync => "Rsync",
 };
 
+# the score of no bytes: SHA-384 of the empty string
 zero := array[] of {
-	byte 16rda, byte 16r39, byte 16ra3, byte 16ree, byte 16r5e,
-	byte 16r6b, byte 16r4b, byte 16r0d, byte 16r32, byte 16r55,
-	byte 16rbf, byte 16ref, byte 16r95, byte 16r60, byte 16r18,
-	byte 16r90, byte 16raf, byte 16rd8, byte 16r07, byte 16r09
+	byte 16r38, byte 16rb0, byte 16r60, byte 16ra7, byte 16r51, byte 16rac, byte 16r96, byte 16r38,
+	byte 16r4c, byte 16rd9, byte 16r32, byte 16r7e, byte 16rb1, byte 16rb1, byte 16re3, byte 16r6a,
+	byte 16r21, byte 16rfd, byte 16rb7, byte 16r11, byte 16r14, byte 16rbe, byte 16r07, byte 16r43,
+	byte 16r4c, byte 16r0c, byte 16rc7, byte 16rbf, byte 16r63, byte 16rf6, byte 16re1, byte 16rda,
+	byte 16r27, byte 16r4e, byte 16rde, byte 16rbf, byte 16re7, byte 16r6f, byte 16r65, byte 16rfb,
+	byte 16rd5, byte 16r1a, byte 16rd2, byte 16rf1, byte 16r48, byte 16r98, byte 16rb9, byte 16r5b
 };
 	
 
@@ -330,6 +351,15 @@ Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of
 	}
 	pick m := gm {
 	Rread =>
+		if(!blockscore(m.data).eq(score)){
+			sys->werrstr("venti: block is not that block: " + score.text());
+			return nil;
+		}
+		# the caller's buffer is as large as it asked for
+		if(len m.data > maxn){
+			sys->werrstr(sys->sprint("venti: block of %d bytes, asked for %d: %s", len m.data, maxn, score.text()));
+			return nil;
+		}
 		return m.data;
 	}
 	return nil;
@@ -344,6 +374,11 @@ Session.write(s: self ref Session, etype: int, data: array of byte): (int, Score
 	}
 	pick m := gm {
 	Rwrite =>
+		want := blockscore(data);
+		if(len m.score.a != SCORE || !m.score.eq(want)){
+			sys->werrstr("venti: server answered a write with another score: " + want.text());
+			return (-1, Score(nil));
+		}
 		return (0, m.score);
 	}
 	return (-1, Score(nil));
@@ -373,6 +408,11 @@ Session.rpc(s: self ref Session, m: ref Vmsg): (ref Vmsg, string)
 		return (nil, "reply message is a t-message");
 	pick rm := grm {
 	Rerror =>
+		# the text is the server's.  With none the caller has an error
+		# that is no error: where the two are one string, vacfs gave
+		# what it could not read as not there
+		if(rm.e == nil)
+			return (nil, "venti: refused, with no reason given");
 		return (nil, rm.e);
 	}
 	if(tagof(grm) != tagof(m) + 1)
@@ -713,7 +753,7 @@ g48(f: array of byte, i: int): big
 {
 	b1 := (((((int f[i+0] << 8) | int f[i+1]) << 8) | int f[i+2]) << 8) | int f[i+3];
 	b0 := (int f[i+4] << 8) | int f[i+5];
-	return (big b1 << 16) | big b0;
+	return ((big b1 & 16rffffffff) << 16) | big b0;
 }
 
 p16(d: array of byte, i: int, v: int): int

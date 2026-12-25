@@ -21,7 +21,22 @@ init(nil: ref Draw->Context, args: list of string)
 
 	dbm->init();
 
+	if(len args != 2){
+		sys->fprint(sys->fildes(2), "usage: dbm/keys database\n");
+		raise "fail:usage";
+	}
 	args = tl args;
+	{
+		keysdb(args);
+	}exception e{
+	"dbm:*" =>
+		sys->fprint(sys->fildes(2), "dbm/keys: %s: %s\n", hd args, e);
+		raise "fail:dbm";
+	}
+}
+
+keysdb(args: list of string)
+{
 	db := Dbf.open(hd args, Sys->OREAD);
 	if(db == nil){
 		sys->fprint(sys->fildes(2), "dbm/keys: %s: %r\n", hd args);

@@ -2,6 +2,7 @@
 
 char *infile;
 int mkinline;
+static int depth;
 static int rhead(char *, Word **, Word **, int *, char **);
 static char *rbody(Biobuf*);
 extern Word *target1;
@@ -20,6 +21,11 @@ parse(char *f, int fd, int varoverride)
 
 	if(fd < 0){
 		perror(f);
+		Exit();
+	}
+	if(++depth > 32){		/* it includes itself */
+		SYNERR(-1);
+		fprint(2, "mkfiles included too deep\n");
 		Exit();
 	}
 	ipush();
@@ -105,6 +111,7 @@ cp = wtos(tail, ' '); print("assign %s to %s\n", head->s, cp); free(cp);
 	close(fd);
 	freebuf(buf);
 	ipop();
+	depth--;
 }
 
 void

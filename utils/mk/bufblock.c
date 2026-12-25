@@ -32,11 +32,12 @@ freebuf(Bufblock *p)
 void
 growbuf(Bufblock *p)
 {
-	int n;
+	int n, used;
 	Bufblock *f;
 	char *cp;
 
 	n = p->end-p->start+QUANTA;
+	used = p->current-p->start;	/* rinsert comes with room left, but not enough */
 		/* search the free list for a big buffer */
 	for (f = freelist; f; f = f->next) {
 		if (f->end-f->start >= n) {
@@ -55,7 +56,7 @@ growbuf(Bufblock *p)
 		p->start = Realloc(p->start, n);
 		p->end = p->start+n;
 	}
-	p->current = p->start+n-QUANTA;
+	p->current = p->start+used;
 }
 
 void

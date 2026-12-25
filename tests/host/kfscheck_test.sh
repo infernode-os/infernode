@@ -29,9 +29,23 @@ disk/kfscmd -n kfscheck check
 echo FIRST^CHECK^RETURNED
 disk/kfscmd -n kfscheck check
 echo SECOND^CHECK^RETURNED
+dd -if /$name/mnt/a -bs 1024 -iseek 2097157 -count 1 | wc -c | sed 's/^ */FARREAD /'
+echo x | dd -of /$name/mnt/a -bs 1024 -oseek 2097157 -conv notrunc
+cat /$name/mnt/a | sed 's/^/AFTERFAR /'
 echo halt > /dev/sysctl" 2>&1)
 
 fail=0
+# five kilobytes past 2^31: the read asked for 2 GB of memory and kfs
+# died; the write was refused with the file's entry held, and everything
+# that used the file after it waited for ever
+for w in 'FARREAD 0' 'AFTERFAR hello'; do
+    if printf '%s\n' "$out" | grep -qx "$w"; then
+        echo "PASS: kfs past 2 GB in a small file: $w"
+    else
+        echo "FAIL: kfs past 2 GB in a small file: no '$w'"
+        fail=1
+    fi
+done
 for w in FIRSTCHECKRETURNED SECONDCHECKRETURNED; do
     if printf '%s\n' "$out" | grep -q "$w"; then
         echo "PASS: kfscheck: $w"

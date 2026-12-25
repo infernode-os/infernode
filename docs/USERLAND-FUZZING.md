@@ -242,6 +242,7 @@ driver: keys, clicks and its files, held to a model.
 |---|---|---|
 | `wm/editor` | `tests/editor_fuzz.b`, run by `tests/host/editor_fuzz_test.sh` | a paste was not undone, and the undo before it cut the wrong text; a delete past the end, and an undo after another file was opened, ended it, the text unsaved |
 | `wm/shell` `wm/sh` | `tests/wmshell_fuzz.b`, run by `tests/host/wmshell_fuzz_test.sh` | pasted input deleted unread when a program printed; characters cut by a write garbled; a false end of file inside a character in raw mode; a line kept from its reader when one before it had been killed |
+| `wm/ftree` | `tests/ftree_fuzz.b`, run by `tests/host/ftree_fuzz_test.sh` | a file's name was run as Tk commands (two clicks could delete files); a folder pasted into itself copied until the disk filled; files left out of a paste not said; Bind here never bound; Expand all did not end among links; ctl bound on the wrong folder and reported failures as done |
 
 ## Next
 

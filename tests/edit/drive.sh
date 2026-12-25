@@ -63,5 +63,20 @@ echo -n 'unsaved' > /dev/keyboard
 sleep 1
 file $Exit
 show dirty-exit
+
+# the box asking deleted from wm/wm's menu: the editor and its text
+# stay, and so when Open's panel is (Yes, at 708 100, is what brings it)
+fn delete { ptr 900 700 4; ptr 900 760 4; ptr 900 760 0; sleep 1; ptr $1 $2 4; ptr $1 $2 0; sleep 1 }
+delete 660 20
+show ask-deleted
+file 56
+click 708 100
+show open
+delete 300 200
+show open-deleted
+file 102
+echo -n $d/kept.txt^'
+' > /dev/keyboard
+sleep 2
 echo R done
 echo halt > '#c/sysctl'

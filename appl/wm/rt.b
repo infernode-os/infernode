@@ -200,14 +200,13 @@ stack(ctxt: ref Draw->Context)
 	c := <-s.ctxt.ptr =>
 		tk->pointer(s, *c);
 	c := <-s.ctxt.ctl or
-	c = <-s.wreq =>
-		tkclient->wmctl(s, c);
-	wmctl := <-sbut =>
-		if(wmctl == "exit") {
+	c = <-s.wreq or
+	c = <-sbut =>
+		if(c == "exit") {
 			ss = int tk->cmd(s, ".s get");
 			return;
 		}
-		tkclient->wmctl(s, wmctl);
+		tkclient->wmctl(s, c);
 	}	
 }
 

@@ -264,7 +264,7 @@ check_dirty() : int
 		return 1;
 	if (dialog->prompt(context, ed.image, ErrIco, "Confirm",
 					"File was changed.\nDiscard changes?",
-					0, "Yes" :: "No" :: nil) == 0 ) {
+					1, "Yes" :: "No" :: nil) == 0 ) {	# No, if the box is deleted
 		return 1;
 	}
 	return 0;

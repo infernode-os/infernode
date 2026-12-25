@@ -168,6 +168,8 @@ prompt(ctxt: ref Draw->Context,
 		tk->pointer(t, *p);
 	c := <-t.ctxt.ctl or
 	c = <-t.wreq =>
+		if(c == "exit")		# the box deleted, not the program
+			return dflt;
 		tkclient->wmctl(t, c);
 	ans := <-d =>
 		return int ans;

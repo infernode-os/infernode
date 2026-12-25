@@ -221,7 +221,7 @@ cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
 	int16 tmp[MLKEM_N];
 	int i, j;
 	uchar nonce;
-	int du_bytes, dv_bytes;
+	int du_bytes;
 
 	st = malloc(sizeof(MLKEMEncState));
 	if(st == nil)
@@ -286,7 +286,6 @@ cpapke_enc(uchar *ct, const uchar *pk, const uchar msg[32],
 	}
 
 	/* Compress and encode v */
-	dv_bytes = dv * MLKEM_N / 8;
 	mlkem_poly_compress(st->v, dv);
 	mlkem_poly_encode(ct + k * du_bytes, st->v, dv);
 

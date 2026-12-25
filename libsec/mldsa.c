@@ -132,23 +132,18 @@ sample_challenge(int32 c[MLDSA_N], const uchar *seed, int seedlen, int tau)
 /*
  * Matrix-vector multiplication in NTT domain: t = A * s
  * A is k x l, s is l-vector, t is k-vector.
- * Uses heap-allocated temporaries to avoid stack overflow.
+ * a_ij and tmp are the caller's scratch, two polynomials of its state:
+ * signing calls this once for each attempt, and blocks allocated here
+ * made the heap's layout follow the number of rejections.  The caller
+ * clears them with its state (tmp holds a product with s, the secret
+ * s1 or a signature's mask).
  */
-static int
+static void
 matvec_mul_dsa(int32 t[][MLDSA_N],
 	const uchar rho[32], int k, int l,
-	int32 s[][MLDSA_N])
+	int32 s[][MLDSA_N], int32 *a_ij, int32 *tmp)
 {
 	int i, j;
-	int32 *a_ij, *tmp;
-
-	a_ij = malloc(MLDSA_N * sizeof(int32));
-	tmp = malloc(MLDSA_N * sizeof(int32));
-	if(a_ij == nil || tmp == nil){
-		free(a_ij);
-		free(tmp);
-		return -1;
-	}
 
 	for(i = 0; i < k; i++){
 		mldsa_poly_uniform(a_ij, rho, (uchar)i, 0);
@@ -161,18 +156,6 @@ matvec_mul_dsa(int32 t[][MLDSA_N],
 		}
 		mldsa_poly_reduce(t[i]);
 	}
-
-	/*
-	 * tmp held a product with s (the secret s1, or a signature's mask).
-	 * a_ij is public, a polynomial of the matrix rho expands to, and is
-	 * cleared so that nothing made from the key's seed is left in a
-	 * freed block for a test to tell from a secret.
-	 */
-	secureZero(tmp, MLDSA_N * sizeof(int32));
-	secureZero(a_ij, MLDSA_N * sizeof(int32));
-	free(a_ij);
-	free(tmp);
-	return 0;
 }
 
 /*
@@ -184,6 +167,8 @@ typedef struct {
 	int32	t[MLDSA_MAXK][MLDSA_N];
 	int32	t1[MLDSA_N];
 	int32	t0[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSAKeygenState;
 
 /*
@@ -254,14 +239,7 @@ keygen_xi(uchar *pk, uchar *sk, const uchar xi[32],
 		mldsa_ntt(st->s1[i]);
 
 	/* t = A * NTT(s1) */
-	if(matvec_mul_dsa(st->t, rho, k, l, st->s1) != 0){
-		secureZero(seed, sizeof(seed));
-		secureZero(rhoprime, sizeof(rhoprime));
-		secureZero(K, sizeof(K));
-		secureZero(st, sizeof(MLDSAKeygenState));
-		free(st);
-		return -1;
-	}
+	matvec_mul_dsa(st->t, rho, k, l, st->s1, st->mva, st->mvt);
 
 	/* t = INTT(t) + s2 */
 	for(i = 0; i < k; i++){
@@ -327,6 +305,8 @@ typedef struct {
 	int32	chat[MLDSA_N];
 	int32	tmp[MLDSA_N];
 	int32	tmp2[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSASignState;
 
 /*
@@ -464,13 +444,7 @@ sign_core(uchar *sig, const uchar *pre, int prelen,
 			memmove(st->yhat[i], st->y[i], sizeof(st->y[i]));
 			mldsa_ntt(st->yhat[i]);
 		}
-		if(matvec_mul_dsa(st->w, rho, k, l, st->yhat) != 0){
-			secureZero(K, sizeof(K));
-			secureZero(rhoprime, sizeof(rhoprime));
-			secureZero(st, sizeof(MLDSASignState));
-			free(st);
-			return -1;
-		}
+		matvec_mul_dsa(st->w, rho, k, l, st->yhat, st->mva, st->mvt);
 
 		for(i = 0; i < k; i++){
 			mldsa_invntt(st->w[i]);
@@ -582,37 +556,17 @@ sign_core(uchar *sig, const uchar *pre, int prelen,
 
 	/* Pack z: gamma1_bits+1 bits per coefficient */
 	for(i = 0; i < l; i++){
-		if(gamma1_bits == 17){
-			/* 18-bit packing: 4 coefficients per 9 bytes (contiguous) */
-			for(j = 0; j < MLDSA_N/4; j++){
-				u32int t[4];
-				int jj;
-				for(jj = 0; jj < 4; jj++)
-					t[jj] = (u32int)((1 << 17) - st->z[i][4*j+jj]);
-				sig[sigoff+0] = (uchar)(t[0]);
-				sig[sigoff+1] = (uchar)(t[0] >> 8);
-				sig[sigoff+2] = (uchar)((t[0] >> 16) | (t[1] << 2));
-				sig[sigoff+3] = (uchar)(t[1] >> 6);
-				sig[sigoff+4] = (uchar)((t[1] >> 14) | (t[2] << 4));
-				sig[sigoff+5] = (uchar)(t[2] >> 4);
-				sig[sigoff+6] = (uchar)((t[2] >> 12) | (t[3] << 6));
-				sig[sigoff+7] = (uchar)(t[3] >> 2);
-				sig[sigoff+8] = (uchar)(t[3] >> 10);
-				sigoff += 9;
-			}
-		} else {
-			/* gamma1_bits == 19: 20-bit packing */
-			for(j = 0; j < MLDSA_N/2; j++){
-				u32int t0v, t1v;
-				t0v = (u32int)((1 << 19) - st->z[i][2*j+0]);
-				t1v = (u32int)((1 << 19) - st->z[i][2*j+1]);
-				sig[sigoff+0] = (uchar)t0v;
-				sig[sigoff+1] = (uchar)(t0v>>8);
-				sig[sigoff+2] = (uchar)((t0v>>16) | (t1v<<4));
-				sig[sigoff+3] = (uchar)(t1v>>4);
-				sig[sigoff+4] = (uchar)(t1v>>12);
-				sigoff += 5;
-			}
+		/* 20-bit packing (gamma1 is 2^19 in both sets; 2^17 was ML-DSA-44's) */
+		for(j = 0; j < MLDSA_N/2; j++){
+			u32int t0v, t1v;
+			t0v = (u32int)((1 << 19) - st->z[i][2*j+0]);
+			t1v = (u32int)((1 << 19) - st->z[i][2*j+1]);
+			sig[sigoff+0] = (uchar)t0v;
+			sig[sigoff+1] = (uchar)(t0v>>8);
+			sig[sigoff+2] = (uchar)((t0v>>16) | (t1v<<4));
+			sig[sigoff+3] = (uchar)(t1v>>4);
+			sig[sigoff+4] = (uchar)(t1v>>12);
+			sigoff += 5;
 		}
 	}
 
@@ -640,6 +594,8 @@ typedef struct {
 	int32	zhat[MLDSA_MAXL][MLDSA_N];
 	int32	chat[MLDSA_N];
 	int32	tmp[MLDSA_N];
+	int32	mva[MLDSA_N];
+	int32	mvt[MLDSA_N];
 } MLDSAVerifyState;
 
 /*
@@ -705,51 +661,19 @@ verify_core(const uchar *sig, const uchar *pre, int prelen,
 
 	/* Unpack z */
 	for(i = 0; i < l; i++){
-		if(gamma1_bits == 19){
-			for(j = 0; j < MLDSA_N/2; j++){
-				u32int t0v, t1v;
-				t0v  = (u32int)sig[sigoff+0];
-				t0v |= (u32int)sig[sigoff+1] << 8;
-				t0v |= ((u32int)sig[sigoff+2] & 0x0F) << 16;
-				t1v  = (u32int)sig[sigoff+2] >> 4;
-				t1v |= (u32int)sig[sigoff+3] << 4;
-				t1v |= (u32int)sig[sigoff+4] << 12;
-				t0v &= 0xFFFFF;
-				t1v &= 0xFFFFF;
-				st->z[i][2*j+0] = (1 << 19) - (int32)t0v;
-				st->z[i][2*j+1] = (1 << 19) - (int32)t1v;
-				sigoff += 5;
-			}
-		} else {
-			/* gamma1_bits == 17: 18-bit unpacking (contiguous) */
-			for(j = 0; j < MLDSA_N/4; j++){
-				u32int t0v, t1v, t2v, t3v;
-				t0v  = (u32int)sig[sigoff+0];
-				t0v |= (u32int)sig[sigoff+1] << 8;
-				t0v |= (u32int)sig[sigoff+2] << 16;
-				t0v &= 0x3FFFF;
-
-				t1v  = (u32int)sig[sigoff+2] >> 2;
-				t1v |= (u32int)sig[sigoff+3] << 6;
-				t1v |= (u32int)sig[sigoff+4] << 14;
-				t1v &= 0x3FFFF;
-
-				t2v  = (u32int)sig[sigoff+4] >> 4;
-				t2v |= (u32int)sig[sigoff+5] << 4;
-				t2v |= (u32int)sig[sigoff+6] << 12;
-				t2v &= 0x3FFFF;
-
-				t3v  = (u32int)sig[sigoff+6] >> 6;
-				t3v |= (u32int)sig[sigoff+7] << 2;
-				t3v |= (u32int)sig[sigoff+8] << 10;
-				t3v &= 0x3FFFF;
-
-				st->z[i][4*j+0] = (1 << 17) - (int32)t0v;
-				st->z[i][4*j+1] = (1 << 17) - (int32)t1v;
-				st->z[i][4*j+2] = (1 << 17) - (int32)t2v;
-				st->z[i][4*j+3] = (1 << 17) - (int32)t3v;
-				sigoff += 9;
-			}
+		for(j = 0; j < MLDSA_N/2; j++){
+			u32int t0v, t1v;
+			t0v  = (u32int)sig[sigoff+0];
+			t0v |= (u32int)sig[sigoff+1] << 8;
+			t0v |= ((u32int)sig[sigoff+2] & 0x0F) << 16;
+			t1v  = (u32int)sig[sigoff+2] >> 4;
+			t1v |= (u32int)sig[sigoff+3] << 4;
+			t1v |= (u32int)sig[sigoff+4] << 12;
+			t0v &= 0xFFFFF;
+			t1v &= 0xFFFFF;
+			st->z[i][2*j+0] = (1 << 19) - (int32)t0v;
+			st->z[i][2*j+1] = (1 << 19) - (int32)t1v;
+			sigoff += 5;
 		}
 	}
 
@@ -778,10 +702,7 @@ verify_core(const uchar *sig, const uchar *pre, int prelen,
 	mldsa_ntt(st->chat);
 
 	/* Az = A * NTT(z) */
-	if(matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat) != 0){
-		free(st);
-		return 0;
-	}
+	matvec_mul_dsa(st->w1prime, rho, k, l, st->zhat, st->mva, st->mvt);
 
 	/* w1' = Az - c * t1 * 2^d */
 	for(i = 0; i < k; i++){

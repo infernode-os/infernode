@@ -248,6 +248,18 @@ driver: keys, clicks and its files, held to a model.
 | `wm/keyring` | `tests/host/wm_keyring_test.sh` | deleting a key deleted others that had its attributes; a password with a blank was cut there, the rest shown in the clear as attributes; a key with a blank in an attribute could not be deleted; a failed save was reported as done |
 | `wm/settings` | `tests/host/settings_save_test.sh`; its files read-only, missing and in odd forms | a configuration that could not be written was "saved"; the settings after `email.conf`'s first line were not registered |
 | `wm/sam` | `tools/cmdfuzz/sam.py`, a model of its command language, through `tests/samprobe.b`; `tests/host/sam_large_test.sh` | line 4294967297 taken for line 1; a file whose read failed part way taken as whole and written so; a file of 6MB, or a command too large for the heap, ended it, the text unsaved; a substitution all through a large file took time by the square of its size |
+| `dialog(2)` `selectfile(2)` | `tests/edit/drive.sh`, run by `tests/host/wm_edit_test.sh` | a question box or file panel deleted from the window manager's menu ended the program that asked: `wm/edit`'s "Discard changes?" deleted discarded them |
+| `wm/view` | `tests/host/wm_view_test.sh` | a photograph zoomed a few times ended it, for want of memory not looked for |
+| `wm/road` | `tests/host/road_test.sh` | a width past the earth's drew its grid for ever |
+| `vid9p(4)` `wm/camera` | `tests/host/vid9p_size_test.sh`, `tests/host/wm_camera_test.sh` | clips of odd sizes sheared, 4:4:4 or ten-bit ones served as 4:2:0; a feed of an odd size ended the camera's window |
+| `wm/matrix` | `tests/matrix_test.b`, `tests/host/matrix_compose_test.sh` | a composition dropped, or a bad one reported as taken; a watch on a file with no end filled the heap; a last line with no newline ended the window |
+| `wm/page` | `tests/page/drive.sh`, run by `tests/host/page_test.sh` | a stream of documents cut in the wrong places |
+| `wm/scene` | random scenes and views; `tests/scene_test.b` | a map zoomed in on one end of a line ended it; `NaN` or `Infinity` in a file left it drawing for ever |
+| `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
+| `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |
+| `mdb` `dis(2)` | damaged modules; `tests/host/mdb_test.sh`, `tests/dis_hostile_test.b` | a write at an address went to the file's start; a damaged module or a bad command ended them |
+| `string(2)` | random numbers against Python | `:` to `@` taken as digits past 9; an exponent not read as decimal |
+| `wm/wallet` | `tests/host/wm_wallet_test.sh` | the network shown was not the one in use |
 | Acme and Xenith's `Edit` | `tools/cmdfuzz/sam.py`'s model, against a window's `edit` file; `tests/host/acme_edit_test.sh` and `xenith_edit_test.sh` | text given on lines of its own brought a NUL and a newline with it; line 4294967297 taken for line 1; `s` or `x` with a match on every line of a large file froze the editor; in Acme, `u` written to `edit` undid nothing |
 
 ## Next

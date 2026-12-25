@@ -107,6 +107,17 @@ if [ $# -ge 10 ]; then
 else
 	bad "Exit with text not saved did not ask (windows: $*)"
 fi
+# that box deleted from the window manager's menu, then Open's panel:
+# each time the editor alone is left, with the text
+set -- $(windows ask-deleted)
+[ $# -eq 5 ] && ok "the box asking deleted, the editor stays" \
+	|| bad "the box asking deleted, the windows are '$*', not the editor alone"
+set -- $(windows open-deleted)
+[ $# -eq 5 ] && ok "Open's panel deleted, the editor stays" \
+	|| bad "Open's panel deleted, the windows are '$*', not the editor alone"
+grep -q unsaved "$D/kept.txt" 2>/dev/null \
+	&& ok "and has the text typed, to save" \
+	|| bad "the text typed is gone"
 [ "$(cat "$D/read.txt")" = "$(printf 'line one\nline two')" ] \
 	&& ok "the file not saved is unchanged" \
 	|| bad "read.txt changed: '$(cat "$D/read.txt")'"

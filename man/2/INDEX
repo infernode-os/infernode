@@ -45,7 +45,6 @@ block diskblocks
 disk diskblocks
 diskblocks diskblocks
 tempfile diskblocks
-dividers dividers
 docengine docengine
 docreg docengine
 draw draw-0intro
@@ -107,8 +106,6 @@ readpng imagefile
 readxbitmap imagefile
 remap imagefile
 ip ip
-ir ir
-itslib itslib
 keyring intro keyring-0intro
 keyring-intro keyring-0intro
 auth keyring-auth
@@ -228,7 +225,6 @@ math-linalg math-linalg
 norm1 math-linalg
 norm2 math-linalg
 sort math-linalg
-mpeg mpeg
 basename names
 cleanname names
 dirname names
@@ -434,3 +430,4 @@ tlspsk dp9ik
 tls tls
 legacy legacy
 nn nn
+popup popup

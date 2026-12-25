@@ -14,6 +14,9 @@
 #   - every command PIECES.md marks "no page" is still in appl/cmd and
 #     still has none (given a page, it is cited as one);
 #   - every man page has a NAME section;
+#   - every title a section's INDEX lists is a page that is there (the
+#     pages of Tk's section 9 and of dialog(2), selectfile(2) and tabs(2)
+#     were lost and stayed listed);
 #   - every command of appl/cmd has a page, unless tools/whatis lists it
 #     as not a piece (a benchmark, a probe, unfinished).
 #
@@ -36,6 +39,12 @@ n=$(printf '%s\n' "$all" | wc -l)
 
 bad=$(printf '%s\n' "$all" | grep '(no NAME section)')
 [ -z "$bad" ] && pass "every page has a NAME section" || fail "pages with no NAME section: $(echo $bad)"
+
+lost=$(cd "$ROOT/man" && for i in */INDEX; do
+	awk -v s="${i%/INDEX}" 'NF == 2 { print s "/" $1, s "/" $2 }' "$i"
+done | while read -r title page; do [ -f "$page" ] || echo "$title"; done)
+[ -z "$lost" ] && pass "every title in a section's INDEX has its page" ||
+	fail "INDEX lists titles with no page: $(echo $lost)"
 
 # every command of appl/cmd has a page, or is on whatis's list of
 # programs that are not pieces: a command with no page is not found by

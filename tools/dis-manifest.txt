@@ -1502,6 +1502,7 @@ dis/tests/rcpu_tree_test.dis
 dis/tests/wstat_owner_test.dis
 dis/tests/file2chan_gaveup_test.dis
 dis/tests/dial_kernel_test.dis
+dis/tests/dis_hostile_test.dis
 dis/tests/udp_empty_test.dis
 dis/tests/prime_kill_test.dis
 dis/tests/web_status_test.dis

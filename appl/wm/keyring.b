@@ -543,7 +543,7 @@ repopulate()
 		return;
 	}
 	for(i := 0; i < len keys; i++)
-		tk->cmd(top, sys->sprint(".top.lb insert end {%s}", keylabel(keys[i])));
+		tk->cmd(top, ".top.lb insert end " + tk->quote(keylabel(keys[i])));
 }
 
 keylabel(ke: ref KeyEntry): string
@@ -648,7 +648,7 @@ drawstatus()
 	t := statusleft;
 	if(statusright != "")
 		t += "    —    " + statusright;
-	tk->cmd(top, sys->sprint(".status configure -text {%s}", t));
+	tk->cmd(top, ".status configure -text " + tk->quote(t));
 }
 
 # ── Theme ─────────────────────────────────────────────────────

@@ -35,6 +35,7 @@ OFILES=${FILES:%=%.$O}
 HFILES=\
 	$ROOT/$OBJDIR/include/lib9.h\
 	../include/mp.h\
+	../include/dit.h\
 	dat.h\
 
 CFILES=${FILES:%=%.c}

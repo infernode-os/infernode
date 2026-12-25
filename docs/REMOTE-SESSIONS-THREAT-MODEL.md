@@ -14,7 +14,7 @@ behaviour is marked **tested** (with the test) or **not tested**.
 
 | Command | This machine is | The other machine is | What crosses |
 |-|-|-|-|
-| `cpu(1)` | the *viewer*: it dials and lends its devices | an InferNode *node* (`auxi/rstyxd`) | this machine's `/dev`, or the tree given with `-e` |
+| `cpu(1)` | the *viewer*: it dials and lends its devices | an InferNode *node* (`auxi/rstyxd`) | the console, and a screen nothing is on (lenddev(2)), or the tree given with `-e` |
 | `rcpu(1)` | the *client* | a 9front cpu server | rcpu's own tree at `/mnt/term` |
 | `rimport(1)` | the client | a 9front file server | nothing of this machine's; it only mounts |
 
@@ -62,14 +62,14 @@ user's explicit choice (an `-e` tree, a flag), never a default.
 
 | | Threat (by E2/E3) | Assets | `cpu` today (default) | `rcpu` (#1278) |
 |-|-|-|-|-|
-| T1 | Read what other windows show | A1 | **Open.** `/dev/screen` copied whole; `/dev/draw` lists the viewer's clients (**tested**, two emulators, 2026-11-25) | Closed: draw scope (no `screen`, own image 0, own names) (**tested**, `drawscope_test`, `dp9ik_live_test`) |
-| T2 | Draw over other windows (forge a dialog) | A3 | **Open**: the unscoped draw device and its names (not tested directly; same device as T1) | Closed: draw scope (**tested**) |
-| T3 | Read keystrokes meant for other programs | A2 | **Open**: a node's read of `/dev/keyboard` got keys the viewer's user typed, competing with the window manager (**tested**) | Closed: only the session window's keys are served (**tested**, live test) |
-| T4 | Inject input | A2, A3 | **Open**: `/dev/kbdin` write accepted (**tested**; what the keys reach not tested) | Closed: not served |
+| T1 | Read what other windows show | A1 | Closed from a window or beside another program: no screen is lent. A screen with nothing on it is lent whole, so what is started there afterwards is seen (**tested**, `cpu_devices_test`) | Closed: draw scope (no `screen`, own image 0, own names) (**tested**, `drawscope_test`, `dp9ik_live_test`) |
+| T2 | Draw over other windows (forge a dialog) | A3 | As T1 (**tested**) | Closed: draw scope (**tested**) |
+| T3 | Read keystrokes meant for other programs | A2 | As T1: `keyboard` goes with the screen (**tested**) | Closed: only the session window's keys are served (**tested**, live test) |
+| T4 | Inject input | A2, A3 | Closed: `kbdin` is not lent (**tested**) | Closed: not served |
 | T5 | Use credentials | A4 | Closed unless `-e` names them (`cpu_boundary_test`) | Closed: not served |
 | T6 | Read or write files | A5 | Closed unless `-e` (`cpu_boundary_test`) | Closed except this machine's fonts, read-only (**tested**, write and remove refused). The tree's own directories are a memory file system of the session's (64K at most, gone with it): they were host directories under `/tmp`, which the far end could make writable, fill and rename (`rcpu_tree_test`) |
-| T7 | Control this machine | A6 | **Open**: `halt` written to `/dev/sysctl` stopped the viewer (**tested**); writes to `/dev/hoststdout` reach the viewer's host terminal, so escape sequences too (**tested**) | Closed: not served |
-| T8 | Read the snarf buffer | A7 | **Open**: read (**tested**) | **Open by design**: `dev/snarf` is served so copy and paste work, as rio serves it to 9front's rcpu |
+| T7 | Control this machine | A6 | Closed: `sysctl`, `hoststdout` and the others are not lent, and `time` and `sysname` are read-only (**tested**) | Closed: not served |
+| T8 | Read the snarf buffer | A7 | Closed: `snarf` is not lent (**tested**) | **Open by design**: `dev/snarf` is served so copy and paste work, as rio serves it to 9front's rcpu |
 | T9 | Exhaust the screen, CPU or memory | A8 | Not controlled | Not controlled beyond the scope's 4096 limit and one window at a time |
 | T10 | Exploit a bug in what parses its messages (the draw device; on the native kernel, in the kernel) | all | Open to the extent of the bugs | Same. The warp's own were found and fixed under ASan/UBSan (#1282); `drawwarp_fuzz_test` in CI |
 
@@ -84,15 +84,13 @@ user's explicit choice (an `-e` tree, a flag), never a default.
 
 ## 6. Decisions this asks for
 
-1. **`cpu`'s default `/dev`.** T1-T4, T7 and T8 are open in a default
-   session, which `REMOTE-DESKTOP.md` describes as delegating "devices, not
-   credentials". Proposed: lend a node only the devices a session uses
-   (the console; the draw device, scoped unless the viewer is a dedicated
-   screen with nothing else on it; the pointer and keyboard only then), and
-   never `sysctl`, `kbdin`, `host*`, `kprint`, `memory` or the snarf buffer
-   unless the user grants them. The documented uses (whole desktop, single
-   windows with `-e`) keep working.
-   Open: issue #1356.
+1. **`cpu`'s default `/dev`.** Done 2026-12-24 (#1356): a default session
+   lends the console, a few files to be read, and the screen, pointer and
+   keyboard only while nothing is drawing on the screen (lenddev(2)). It
+   lent all of `/dev`. The draw device is not scoped: a screen with nothing
+   on it is the dedicated one, and otherwise none is lent.
+   Open: the tree REMOTE-DESKTOP 3b has the user bind for `-e` is still all
+   of `/dev`.
 2. **`rcpu` and the 9front way.** Decided 2026-12-04: `rcpu` is a
    compatibility mode for 9front alone. It behaves as 9front users expect
    where that does not change InferNode or set a convention for it: same

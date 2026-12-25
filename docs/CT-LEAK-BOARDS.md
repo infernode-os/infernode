@@ -240,10 +240,16 @@ Also from that run, open: `tests/host/ctleak/accept` does not match
 armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
 public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
 `ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
-Linux, on master too (their allowance goes by function names); scan says
-"the sizes of heap or mappings follow the secret" of ML-DSA signing, not
-traced (the number of rejections is the likely cause); the timing test and
-a Pi 4 were not run.
+Linux, on master too (their allowance goes by function names); the timing
+test and a Pi 4 were not run.
+
+Traced since, on x86-64, where scan says the same: scan's "the sizes of
+heap or mappings follow the secret" of ML-DSA signing was the number of
+rejections, which is public by design. `matvec_mul_dsa` allocated two
+polynomials at each call, and signing calls it once for each attempt, so
+the heap held two blocks more for each rejection. They are now two
+polynomials of the caller's state, allocated once, and scan no longer
+reports it (to be confirmed on AArch64 with the rest).
 
 For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
 this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384

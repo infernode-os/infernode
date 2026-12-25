@@ -997,7 +997,7 @@ jobs:
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
-              ecc_test secp256k1_test rwlock_test tls_matrix_test
+              ecc_test secp256k1_test dit_test rwlock_test tls_matrix_test
               tls_clientauth_test ssl_killedcall_test vid9p_hangup_test
               charon_netfile_test fetch_tools_test msg_email_bind_test editor_deputy_test
               matrix_compose_test llmsrv_ctl_test llmctl9p_test veltrosrv_gate_test veltro_kill_test
@@ -1011,14 +1011,14 @@ jobs:
           - shard: 2
             tests: >-
               amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
-              cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
+              cpu_boundary_test cpu_devices_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
               virtio_used_test ether4330_bounds_test dns_reply_test usbclass_selftest_test
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test libdraw_noglyph_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -1422,7 +1422,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test ftree_test ftree_fuzz_test wm_names_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test ftree_test ftree_fuzz_test wm_names_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -2356,6 +2356,12 @@ jobs:
         # cf. CVE-2026-22705). Whether a compiler emits one is per
         # architecture, hence on every runner. Host C, no emulator.
         ROOT=. bash tests/host/mldsa_decompose_test.sh
+
+    - name: Run data-independent timing test (PSTATE.DIT)
+      if: matrix.arch == 'arm64'
+      run: |
+        # Apple's cores have the bit; the Linux runners' may not
+        ROOT=. bash tests/host/dit_test.sh
 
     - name: Run AES, AES-GCM and SHA-256 test (ARMv8 and C)
       run: |

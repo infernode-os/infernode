@@ -6,6 +6,22 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **A `cpu` session lends the node few of the viewer's devices.** `cpu`
+  and `rcmd` exported all of `/dev` by default: a node could copy the
+  viewer's screen, read keys typed to other programs, read the snarf
+  buffer and halt the machine through `/dev/sysctl`. A default session now
+  has the console, a few files to be read, and the screen with its pointer
+  and keyboard only while nothing else is drawing on it. A graphical
+  program run from a window of a desktop needs `-e`, as
+  `docs/REMOTE-DESKTOP.md` 3b has it; so does one that used another
+  device, such as `/dev/audio` or `/dev/snarf` (#1356).
+- **Asking for a lease, a native machine answers for no address but its
+  own.** Until DHCP answered it replied to pings and reset connections sent
+  to its neighbours' addresses (#1237).
+- **Text in a font without a glyph for it is not measured past its end.**
+  `libdraw` read on past the runes, over the kernel's stack on a board's
+  login screen (#1488); and `libmemdraw` read and wrote up to three bytes
+  past an image of less than four bytes a pixel (#1357).
 - **An agent's name space holds what it was given and nothing under
   it.** A confined agent's, tool call's or subagent's name space was
   made by hiding: every mount of the name space it began from stayed in
@@ -299,6 +315,10 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Typing at a board's serial console while it prints does not stop
+  it.** A character typed is echoed on the screen from an interrupt, and
+  it waited there up to half a second for the print it had interrupted to
+  finish. The text is left for that print to draw.
 - **A board's screen has the whole font.** The kernel carries one font,
   cut down to Latin-1, under the name of the system's; it came before the
   card's, so on a board every program lost what Latin-1 has not: the

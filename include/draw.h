@@ -533,7 +533,7 @@ extern Font*	openfont(Display*, char*);
 extern Font*	buildfont(Display*, char*, char*);
 extern void	freefont(Font*);
 extern Font*	mkfont(Subfont*, Rune);
-extern int	cachechars(Font*, char**, Rune**, ushort*, int, int*, char**);
+extern int	cachechars(Font*, char**, Rune**, ushort*, int, int*, char**, int*);
 extern void	agefont(Font*);
 extern Subfont*	allocsubfont(char*, int, int, int, Fontchar*, Image*);
 extern Subfont*	lookupsubfont(Display*, char*);

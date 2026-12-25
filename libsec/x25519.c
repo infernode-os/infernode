@@ -8,6 +8,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 typedef u128 uint128_t;
@@ -356,6 +357,7 @@ enum { Xstack = 2048 };
 void
 x25519(uchar out[32], uchar scalar[32], uchar point[32])
 {
+	DITON;
 	void (*volatile f)(uchar*, uchar*, uchar*) = x25519work;
 
 	f(out, scalar, point);
@@ -367,5 +369,6 @@ static uchar basepoint[32] = {9};
 void
 x25519_base(uchar out[32], uchar scalar[32])
 {
+	DITON;
 	x25519(out, scalar, basepoint);
 }

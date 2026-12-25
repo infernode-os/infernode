@@ -1236,7 +1236,7 @@ iptentative(Fs *f, uchar *addr)
  *	Rmcast
  */
 int
-ipforme(Fs *f, uchar *addr)
+ipself(Fs *f, uchar *addr)
 {
 	Ipself *p;
 
@@ -1245,6 +1245,24 @@ ipforme(Fs *f, uchar *addr)
 		if(ipcmp(addr, p->a) == 0)
 			return p->type;
 	}
+	return 0;
+}
+
+/*
+ *  As ipself, but any address is ours while an interface has the null
+ *  one: it is asking for a lease, and the answer may come to the address
+ *  offered.  What arrives is held to that (ipiput4, #1237): answering
+ *  whatever was sent, the machine reset connections to its neighbours'
+ *  addresses and answered their pings.
+ */
+int
+ipforme(Fs *f, uchar *addr)
+{
+	int t;
+
+	t = ipself(f, addr);
+	if(t != 0)
+		return t;
 
 	/* hack to say accept anything */
 	if(f->self->acceptall)

@@ -778,10 +778,12 @@ progstack(REG *reg, int state, char *va, int count, long offset)
 		fp = f->fp;
 		if(f->mr != nil)
 			m = f->mr;
-		if(!m->compiled)
+		if(m->compiled && m->m->pctab != nil)
+			pc = pc2dispc(pc, m->m);
+		else if(m->compiled)
+			continue;
+		if(pc != nil)	/* the first frame's, or not found */
 			pc--;
-		else if(m->m->pctab != nil)
-			pc = pc2dispc(pc, m->m)-1;
 	}
 	return n;
 }

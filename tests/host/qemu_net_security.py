@@ -105,6 +105,11 @@ def dhcp_reply(request, kind):
             bytes((3, 4)) + PEER_IP +
             bytes((51, 4)) + struct.pack("!I", 3600) + bytes((255,)))
     body = bytes(b) + opts
+    # The offer goes to the address offered and the acknowledgement to
+    # everyone: servers do either, and the guest must take both.
+    if kind == 2:
+        return eth(ipv4(udp(body, 67, 68, PEER_IP, GUEST_IP), 17, 1,
+                        src=PEER_IP, dst=GUEST_IP))
     return eth(ipv4(udp(body, 67, 68, PEER_IP, b"\xff" * 4), 17, 1,
                     src=PEER_IP, dst=b"\xff" * 4), dst=b"\xff" * 6)
 
@@ -222,6 +227,41 @@ class Harness:
     def close(self):
         self.p.kill()
         self.p.wait()
+
+
+def no_lease_regression(h):
+    # While ether0 holds 0.0.0.0, asking for a lease, every unicast address
+    # was the guest's (#1237): it answered a neighbour's pings and reset
+    # connections to it.  The first DISCOVER says 0.0.0.0 is there; the
+    # guest's ARP for the peer is answered by recv(), so a reply is not
+    # held back for want of it.  configure() then shows the lease still
+    # gets in, offered to the address the guest does not have yet.
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        frame = h.recv(end)
+        if frame is not None and dhcp_type(frame)[0] == 1:
+            break
+    else:
+        raise RuntimeError("the guest asked for no lease")
+    other = socket.inet_aton("10.0.2.16")
+    icmp = struct.pack("!BBHHH", 8, 0, 0, 0x1237, 1) + bytes(24)
+    icmp = icmp[:2] + struct.pack("!H", checksum(icmp)) + icmp[4:]
+    syn = struct.pack("!HHIIBBHHH", 40000, 7777, 1, 0, 5 << 4, 2, 65535, 0, 0)
+    pseudo = PEER_IP + other + bytes((0, 6)) + struct.pack("!H", len(syn))
+    syn = syn[:16] + struct.pack("!H", checksum(pseudo + syn)) + syn[18:]
+    answered = set()
+    for i in range(6):
+        h.send(eth(ipv4(icmp, 1, 0x3000 + i, dst=other)))
+        h.send(eth(ipv4(syn, 6, 0x3100 + i, dst=other)))
+        h.send(eth(ipv4(udp(b"x", 9, 7777, dst=other), 17, 0x3200 + i, dst=other)))
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            f = h.recv(end)
+            if f is not None and len(f) >= 34 and f[12:14] == b"\x08\x00" and f[26:30] == other:
+                answered.add({1: "ICMP", 6: "TCP", 17: "UDP"}.get(f[23], str(f[23])))
+    if answered:
+        raise RuntimeError("with no lease the guest answered for 10.0.2.16: " + " ".join(sorted(answered)))
+    print("NO-LEASE-PASS", flush=True)
 
 
 def configure(h):
@@ -538,8 +578,12 @@ def main():
     try:
         if not h.wait_console("init: starting the shell", 90):
             raise RuntimeError("guest did not reach its shell")
-        configure(h)
         failures = []
+        try:
+            no_lease_regression(h)
+        except Exception as exc:
+            failures.append("no-lease: %s" % exc)
+        configure(h)
         for name, test in (("arp-padding", arp_padding_regression),
                            ("fragment", icmp_regression),
                            ("transport", malformed_transport_regression),

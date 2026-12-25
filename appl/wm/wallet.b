@@ -499,7 +499,7 @@ buildview()
 		fgopt := "";
 		if(fg != "")
 			fgopt = " -foreground " + fg;
-		tk->cmd(top, sys->sprint("label %s.%s -text {%s} -anchor w%s", r, id, txt, fgopt));
+		tk->cmd(top, sys->sprint("label %s.%s -text %s -anchor w%s", r, id, tk->quote(txt), fgopt));
 		tk->cmd(top, sys->sprint("pack %s.%s -side top -anchor w -padx 12", r, id));
 	}
 	tk->cmd(top, "label " + r + ".bal1 -text {loading...} -anchor w");
@@ -562,7 +562,7 @@ buildpay()
 	from := "";
 	if(selacct >= 0 && selacct < len accts)
 		from = accts[selacct].name;
-	tk->cmd(top, sys->sprint("label %s.title -text {Send from: %s} -foreground %s -anchor w", r, from, accent));
+	tk->cmd(top, sys->sprint("label %s.title -text %s -foreground %s -anchor w", r, tk->quote("Send from: " + from), accent));
 	tk->cmd(top, "pack " + r + ".title -side top -anchor w -padx 12 -pady {12 6}");
 	fields = array[] of {
 		ref Field("", "Recipient:", 0, ""),
@@ -883,7 +883,7 @@ refreshaccounts()
 		s := accts[j].name;
 		if(accts[j].chain != "")
 			s += "  " + accts[j].chain;
-		tk->cmd(top, sys->sprint(".main.list.lb insert end {%s}", s));
+		tk->cmd(top, ".main.list.lb insert end " + tk->quote(s));
 	}
 	if(selacct >= len accts)
 		selacct = -1;
@@ -903,8 +903,8 @@ showbalance()
 	if(tk->cmd(top, ".main.right.bal1 cget -text")[0] == '!')
 		return;
 	(usdc, eth) := splitbalance(cachedbalance);
-	tk->cmd(top, sys->sprint(".main.right.bal1 configure -text {%s}", usdc));
-	tk->cmd(top, sys->sprint(".main.right.bal2 configure -text {%s}", eth));
+	tk->cmd(top, ".main.right.bal1 configure -text " + tk->quote(usdc));
+	tk->cmd(top, ".main.right.bal2 configure -text " + tk->quote(eth));
 }
 
 splitbalance(bal: string): (string, string)
@@ -933,7 +933,7 @@ loadhistory(acctname: string)
 		return;
 	}
 	for(; hl != nil; hl = tl hl)
-		tk->cmd(top, sys->sprint("%s insert end {%s}", r, fmthistory(hd hl)));
+		tk->cmd(top, r + " insert end " + tk->quote(fmthistory(hd hl)));
 }
 
 fmthistory(line: string): string
@@ -1109,7 +1109,7 @@ handlekey(k: int)
 
 setstatus(s: string)
 {
-	tk->cmd(top, sys->sprint(".status configure -text {%s}", s));
+	tk->cmd(top, ".status configure -text " + tk->quote(s));
 }
 
 errmsg(deflt: string): string

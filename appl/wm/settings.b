@@ -741,7 +741,7 @@ panelllm()
 			tk->cmd(top, "scrollbar .content.modlsf.sb -command {.content.modlsf.lb yview}" +
 				" -background " + c_bg);
 			for(i := 0; i < len llm_models; i++)
-				tk->cmd(top, sys->sprint(".content.modlsf.lb insert end {%s}", llm_models[i]));
+				tk->cmd(top, ".content.modlsf.lb insert end " + tk->quote(llm_models[i]));
 			if(len llm_models > nvis)
 				tk->cmd(top, "pack .content.modlsf.sb -side left -fill y");
 			tk->cmd(top, "pack .content.modlsf.lb -side left -fill x -expand 1");
@@ -804,7 +804,7 @@ panelpaths()
 		" -background %s -foreground %s -selectbackground %s -selectforeground %s",
 		SFONT, c_bg, c_fg, c_selbg, c_seltext));
 	for(i := 0; i < len path_items; i++)
-		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
+		tk->cmd(top, ".content.lb insert end " + tk->quote(path_items[i]));
 	tk->cmd(top, "pack .content.lb -side top -fill both -expand 1 -pady 2");
 	entryrow("padd", "");
 	btn("pbind", "Bind", "bind");
@@ -2395,7 +2395,7 @@ refreshpaths()
 	path_items = readlines("/tool/paths");
 	tk->cmd(top, ".content.lb delete 0 end");
 	for(i := 0; i < len path_items; i++)
-		tk->cmd(top, sys->sprint(".content.lb insert end {%s}", path_items[i]));
+		tk->cmd(top, ".content.lb insert end " + tk->quote(path_items[i]));
 	tk->cmd(top, "update");
 }
 

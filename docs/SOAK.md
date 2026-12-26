@@ -204,6 +204,22 @@ Probed, not declared. The table shows only what each board would get as things s
 3. **Check equivalence.** Run the new harness on all three boards side by side for 2 hours each, with the old harness's loads switched on. Its rates, counts and pool slopes must match the old harness's on each board; where they don't, find out why before going on.
 4. **Retire the old harnesses.** `soak.py`, `soak5.*`, `extras.py`, `radios.py`, `soakwatch.py`, `failwatch.py`, `tagsnap.sh` and `serialwatch.sh` go to `~/pitools/attic/`, with a note in the ledger of the run that replaced each.
 
+## Keeping the boards busy
+
+A board that is powered and answering should be soaking, not waiting for someone to remember it. `tests/soak/keepbusy.py` does that from a timer on the bench host (`tests/soak/systemd/`, every 30 minutes). Each time, every board in `~/pitools/boards` is in one of five states:
+
+| state | meaning | what it does |
+|---|---|---|
+| soaking | a `soak.py --board` for it is running here | nothing |
+| held | the latest line about it in `~/bt-device-coord.md` gives it to another session | nothing ([[ask-before-using-a-board]]) |
+| unreachable | no address from `boardip.py`, or no answer on 17010 | nothing: it is off or unplugged |
+| idle | none of these | runs the update hook, starts a soak, writes a claim |
+
+- **It never takes a board from anyone.** A line naming the board ("Pi 5" matches `pi5`) that does not say free, released, idle or available, and is not its own `keepbusy:` claim, holds the board. To take a board back: kill the pid in the claim and write your own line. "pi5 free" hands it back.
+- **It never stops a soak and never writes a kernel itself.** The latest build goes on through `~/soak/hooks/update BOARD`, an executable the bench host provides, run before each soak; it must use the candidate-first install (AGENTS.md). A failed update is reported in the status and the soak runs on the kernel the board has.
+- **Per-board options** (the Pi 5's `--scratch fs=nvme0p3`, `--batteries`) go in `~/soak/keepbusy.conf`, one board to a line. The default is a 12-hour `normal` soak, so a board comes free twice a day.
+- **What it reports:** `~/soak/keepbusy/status.txt`, one line per board with its state and its newest ledger row; `--dry` prints the same and changes nothing.
+
 ## The debug probe
 
 There will be one SWD/JTAG debug probe. It is a reserved resource like the gadget cable: one board holds it, and the holder is recorded in the run header. The runner doesn't use it in normal running. When a board panics, hangs or stops answering, the run that holds the probe first takes a capture: registers and stacks of every core. Only then does anything reset the board.

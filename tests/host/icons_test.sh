@@ -34,14 +34,15 @@ svgs=$(git ls-files 'icons/ui/*.svg' | sed 's|icons/ui/||; s|\.svg$||' | sort)
 [ "$listed" = "$svgs" ] && ok "LIST names exactly the $(echo "$svgs" | wc -l | tr -d ' ') SVGs in icons/ui" \
 	|| bad "LIST and icons/ui differ: $(printf '%s\n' "$listed" "$svgs" | sort | uniq -u | tr '\n' ' ')"
 
-# the glyphs programs name
+# the glyphs programs name (the web engine names none, and its tables of CSS
+# keywords, ("interactivity", "auto", 1), read as a (tkname, glyph, size))
 named=$(git grep -h -o -E \
 	-e '(^|[{,[:space:]])\("[A-Za-z_]+", *"[a-z0-9-]+", *[0-9]+\)' \
 	-e 'paint\("[a-z0-9-]+"' \
 	-e 'tkimage\([^,]+, *"[^"]+", *"[a-z0-9-]+"' \
 	-e 'Ft\("[a-z0-9-]+"' \
 	-e 'glyph = "[a-z0-9-]+"' \
-	-- 'appl/*.b' 2>/dev/null |
+	-- 'appl/*.b' ':!appl/lib/web' 2>/dev/null |
 	sed -E 's/.*"([a-z0-9-]+)"(, *[0-9]+\))?$/\1/; s/.*"([a-z0-9-]+)"$/\1/' | sort -u)
 missing=""
 for g in $named; do

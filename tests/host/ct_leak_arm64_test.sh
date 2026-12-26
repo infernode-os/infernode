@@ -6,7 +6,7 @@
 # of libsec, which no x86-64 run sees (aesarm64.c, ghasharm64.c,
 # sha256arm64.c, and what gcc and clang make of ecc.c and the lattice
 # code there), with the AArch64 leak tools of pdfinn/crypto-notes
-# (tools/ct, not in this tree) and ct_leak_test.sh's two adapters:
+# (tools/ct, not in this tree) and ct_leak_test.sh's three adapters:
 #
 #   - armtaint steps each call following the secrets: none reaches a
 #     branch, an address or a variable-time instruction but for the
@@ -16,9 +16,10 @@
 #     kernels'), and by clang at -O and -O2.
 #   - scan runs each call on many secrets and compares what is left:
 #     nothing made from a secret on the stack, the heap or in data (the
-#     -O builds).  What is left in registers is beyond C.
+#     -O builds; the first two adapters).  What is left in registers is
+#     beyond C.
 #
-# Not run: SLH-DSA (a key is 3,300 million instructions, days under a
+# Not run: SLH-DSA whole (adapter3.c has its parts, on small trees: a key is 3,300 million instructions, days under a
 # stepper in an emulator) and RSA's private operation: armtaint also
 # runs each call with its secrets all zero, and a key whose numbers are
 # 0 is no key (libmp stops at the division).
@@ -74,6 +75,12 @@ if ! (cd "$T/armtaint" && make CC="$GCC" OUT="$B" && cd "$T/scan" && make CC="$G
 	exit 77
 fi
 echo 'int main(void){return 0;}' >"$TMP/t.c"
+# LLVM 14's objcopy refuses a static program ("Link field value ... is not
+# a symbol table"); binutils' takes the same options
+if ! { $GCC -static -o "$TMP/t" "$TMP/t.c" && llvm-objcopy "$TMP/t" "$TMP/t2"; } >/dev/null 2>&1; then
+	mkdir "$TMP/bin" && ln -s "$(command -v aarch64-linux-gnu-objcopy || command -v objcopy)" "$TMP/bin/llvm-objcopy"
+	PATH="$TMP/bin:$PATH"
+fi
 if ! $CLANG -static -o "$TMP/t" "$TMP/t.c" >/dev/null 2>&1 || ! $RUN "$TMP/t"; then
 	CLANG=""
 fi
@@ -99,25 +106,34 @@ for f in mpaux mpadd mpsub mpcmp mpmul mpleft mpright mpvecadd mpvecsub mpvecdig
 	SRCS2="$SRCS2 $ROOT/libmp/$f.c"
 done
 SRCS2="$SRCS2 $ROOT/lib9/u32.c $ROOT/lib9/u64.c"
+# the third: SLH-DSA's sources; dsaone.c and kemone.c take ML-DSA's and ML-KEM's in
+SRCS3="$D/dsaone.c $D/kemone.c"
+for f in sha3 securezero mlkem mlkem_poly mlkem_ntt mldsa mldsa_poly mldsa_ntt \
+	slhdsa slhdsa_fors slhdsa_hash slhdsa_tree slhdsa_wots; do
+	SRCS3="$SRCS3 $ROOT/libsec/$f.c"
+done
 COMMON="-fno-strict-aliasing -fcommon -w"
 
 fails=0
 
-# one name cc flags...: both adapters built by cc at the flags, through armtaint; the -O builds through scan
+# one name cc flags...: the adapters built by cc at the flags, through armtaint; the -O builds through scan
 one() {
 	name=$1; cc=$2; shift 2
 	if ! CC="$cc" bash "$T/armtaint/link.sh" "$TMP/$name" libsec "$D/adapter.c" $SRCS $INC "$@" $COMMON >"$TMP/cc.log" 2>&1 ||
-	   ! CC="$cc" bash "$T/armtaint/link.sh" "$TMP/$name-2" libsec2 "$D/adapter2.c" $SRCS2 $INC2 "$@" $COMMON >>"$TMP/cc.log" 2>&1; then
+	   ! CC="$cc" bash "$T/armtaint/link.sh" "$TMP/$name-2" libsec2 "$D/adapter2.c" $SRCS2 $INC2 "$@" $COMMON >>"$TMP/cc.log" 2>&1 ||
+	   ! CC="$cc" bash "$T/armtaint/link.sh" "$TMP/$name-3" libsec3 "$D/adapter3.c" $SRCS3 $INC "$@" $COMMON >>"$TMP/cc.log" 2>&1; then
 		tail -5 "$TMP/cc.log"
 		echo "FAIL: $name: the adapters do not build"
 		fails=$((fails + 1))
 		return
 	fi
+	rm -f "$TMP/out" "$TMP/out2" "$TMP/out3"
 	if (cd "$T/armtaint" && CC="$cc" python3 armtaint.py --build "$B" "$TMP/$name/libsec" --accept "$D/accept" >"$TMP/out" 2>&1 &&
-	    CC="$cc" python3 armtaint.py --build "$B" "$TMP/$name-2/libsec2" --only '^libsec2 (?!slhdsa|rsa)' --accept "$D/accept" >"$TMP/out2" 2>&1); then
-		echo "PASS: $name: armtaint: $(grep operations "$TMP/out"); $(grep operations "$TMP/out2")"
+	    CC="$cc" python3 armtaint.py --build "$B" "$TMP/$name-2/libsec2" --only '^libsec2 (?!slhdsa|rsa)' --accept "$D/accept" >"$TMP/out2" 2>&1 &&
+	    CC="$cc" python3 armtaint.py --build "$B" "$TMP/$name-3/libsec3" --accept "$D/accept" >"$TMP/out3" 2>&1); then
+		echo "PASS: $name: armtaint: $(grep operations "$TMP/out"); $(grep operations "$TMP/out2"); $(grep operations "$TMP/out3")"
 	else
-		cat "$TMP/out" "$TMP/out2" 2>/dev/null | grep -v '^ *accepted\|^not used\|^ok' | cut -c1-400 | sed 's/^/  /'
+		cat "$TMP/out" "$TMP/out2" "$TMP/out3" 2>/dev/null | grep -v '^ *accepted\|^not used\|^ok' | cut -c1-400 | sed 's/^/  /'
 		echo "FAIL: $name: armtaint"
 		fails=$((fails + 1))
 	fi

@@ -28,10 +28,10 @@ aes256gcm decrypt: branch: (aesgcm_decrypt|decrypt_work)(\.\S+)? (at )?aesgcm\.c
 # ML-DSA signing: the challenge of each attempt and which check refused
 # it (FIPS 204's own loop; the signature shows the last), and the hint,
 # which is in the signature
-mldsa(65|87) sign: (address|branch): .*sample_challenge
-mldsa(65|87) sign: branch: .*mldsa_pack_hint
-mldsa(65|87) sign: branch: .*lowbitsover
-mldsa(65|87) sign: branch: sign_core(\.\S+)? (at )?mldsa\.c
+mldsa(65|87) sign(_once)?: (address|branch): .*sample_challenge
+mldsa(65|87) sign(_once)?: branch: .*mldsa_pack_hint
+mldsa(65|87) sign(_once)?: branch: .*lowbitsover
+mldsa(65|87) sign(_once)?: branch: sign_core(\.\S+)? (at )?mldsa\.c
 
 # P-256 as P-384
 p256 \w+: branch: (ptaffine|ecdh|keygen|ecdsasign|ecdsasignrnd)(\.\S+)? (at )?ecc\.c
@@ -45,7 +45,7 @@ secp256k1 \w+: branch: (ptaffine|ptload|pubfrompriv|pubwork|rfc6979|secp256k1_si
 # above) in its register, x8, and counts the next loops' indices up from it: the
 # register is made from a secret and holds 0 whenever the load is
 # reached (armtaint's place, which has no "at")
-secp256k1 sign: address: signwork secp256k1\.c:\d+ \[ldrb? 
+secp256k1 sign: address: signwork secp256k1\.c:\d+ \[(ldrb?|str) 
 
 # whether the tag was the message's is the answer
 chacha20poly1305 decrypt: branch: (ccpoly_decrypt|decrypt_work)(\.\S+)? (at )?ccpoly\.c
@@ -68,7 +68,7 @@ rsa2048 decrypt_key: branch: (betomp|mptobe|mpveccmp|mpnorm)(\.\S+)? (at|\w+\.c)
 
 # SLH-DSA: the tree's nodes are hashes on the way to the public key
 # and are in every signature
-slhdsa192s \w+: left on the stack: .*(slhdsa_treehash|sha3_squeeze_internal)
+slhdsa(192s|256s) \w+: left on the stack: .*(slhdsa_treehash|sha3_squeeze_internal)
 
 # what a call leaves in the processor's registers is beyond C
 left in registers

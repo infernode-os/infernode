@@ -1,6 +1,6 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-26T07:47:45+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-26T18:02:47+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
@@ -16,16 +16,16 @@ Snapshot captured `2026-12-26T07:47:45+00:00`. Updated daily by [`.github/workfl
 | State | Issues | PRs |
 |---|---:|---:|
 | Open | 54 | 8 |
-| Merged | — | 1474 |
+| Merged | — | 1480 |
 | Closed (unmerged) | 74 | 66 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **2295** (Δ 7d +239, Δ 30d +622).
+Lifetime downloads across published releases: **2297** (Δ 7d +241, Δ 30d +624).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 682 |
+| `v0.12.1` | 2026-11-25 | 684 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -71,34 +71,34 @@ Lifetime downloads across published releases: **2295** (Δ 7d +239, Δ 30d +622)
 
 ## Traffic (last 14 days)
 
-- Views: **1027** total, **100** unique visitors
-- Clones: **27868** total, **1952** unique cloners
+- Views: **1149** total, **101** unique visitors
+- Clones: **29793** total, **2013** unique cloners
 
 ### Top referrers
 
 | Referrer | Views | Uniques |
 |---|---:|---:|
-| github.com | 54 | 13 |
-| infernode.io | 48 | 27 |
+| github.com | 59 | 13 |
+| infernode.io | 47 | 26 |
 | Google | 28 | 26 |
 | kagi.com | 4 | 1 |
 | Bing | 2 | 2 |
-| DuckDuckGo | 2 | 2 |
+| search.brave.com | 2 | 2 |
+| DuckDuckGo | 1 | 1 |
 | assets.theregister.com | 1 | 1 |
-| search.brave.com | 1 | 1 |
 | theregister.com | 1 | 1 |
 
 ### Top paths
 
 | Path | Views | Uniques |
 |---|---:|---:|
-| `/infernode-os/infernode/pulls` | 385 | 2 |
-| `/infernode-os/infernode` | 181 | 66 |
-| `/infernode-os/infernode/releases/tag/v0.12.1` | 27 | 16 |
-| `/infernode-os/infernode/issues` | 16 | 9 |
-| `/infernode-os/infernode/releases` | 9 | 7 |
+| `/infernode-os/infernode/pulls` | 446 | 2 |
+| `/infernode-os/infernode` | 187 | 65 |
+| `/infernode-os/infernode/releases/tag/v0.12.1` | 26 | 16 |
+| `/infernode-os/infernode/issues` | 14 | 8 |
+| `/infernode-os/infernode/releases` | 8 | 6 |
 | `/infernode-os/infernode/pull/1442` | 7 | 1 |
 | `/infernode-os/infernode/blob/master/docs/BAREMETAL.md` | 5 | 5 |
-| `/infernode-os/infernode/blob/master/docs/USER-MANUAL.md` | 5 | 5 |
 | `/infernode-os/infernode/tree/master/.claude/skills` | 5 | 4 |
 | `/infernode-os/infernode/blob/master/os/bcm2712/README.md` | 5 | 3 |
+| `/orgs/infernode-os/discussions` | 5 | 3 |

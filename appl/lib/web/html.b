@@ -101,6 +101,15 @@ P: adt {
 	pendnonws:	int;
 	skiplf:	int;		# ignore a newline right after <pre>, <listing>, <textarea>
 	stopped:	int;
+	marks:	list of int;	# <?start name=..> and <?marker name=..>, the first last
+	patches:	list of ref Patch;
+};
+
+# a <template for=name> being parsed, whose contents go where a marker of
+# that name is and not in the page as a template's (HTML partial updates)
+Patch: adt {
+	tmpl:	int;	# the template, which is in no tree
+	par, start, end:	int;	# where: before end, or at par's end when it is 0 or has gone
 };
 
 # ---- module ----
@@ -129,7 +138,7 @@ parsestring(s, url: string): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil);
 	run(p);
 	return p.d;
 }
@@ -1133,7 +1142,7 @@ lextag(p: ref P): ref Tok
 		return bogus(p, i+2);
 	}
 	if(c == '?')
-		return bogus(p, i+1);
+		return procinst(p, i+1);
 	if(c != '!')
 		return nil;
 	j := i+2;
@@ -1151,6 +1160,36 @@ lextag(p: ref P): ref Tok
 		return chartok(s[j+7:e]);
 	}
 	return bogus(p, j);
+}
+
+# At the ? of "<?": a processing instruction, <?target data> or
+# <?target data?>, where target is a name in ASCII and not one of XML's;
+# otherwise a comment.  It goes as a comment whose text is a NUL, the ?
+# and target, another and the data, as no page's comment can be.
+procinst(p: ref P, j: int): ref Tok
+{
+	s := p.s;
+	n := len s;
+	k := j + 1;
+	if(k < n && (isalpha(s[k]) || s[k] == '_'))
+		while(k < n && (isalpha(s[k]) || s[k] >= '0' && s[k] <= '9' || s[k] == '-' || s[k] == '_'))
+			k++;
+	name := s[j:k];
+	low := lower(name);
+	if(k < n && (len name < 2 || !isspace(s[k]) && s[k] != '?' && s[k] != '>') || low == "?xml" || low == "?xml-stylesheet")
+		return bogus(p, j);
+	while(k < n && isspace(s[k]))
+		k++;
+	for(e := k; e < n && s[e] != '>'; e++)
+		;
+	if(e >= n) {	# never ended: it is nothing
+		p.i = n;
+		return lex(p);
+	}
+	p.i = e + 1;
+	if(e > k && s[e-1] == '?')
+		e--;
+	return ref Tok(Kcomment, nil, 0, nil, 0, "\u0000" + name + "\u0000" + nulls(s[k:e], 16rFFFD), nil, 0, 0, 0);
 }
 
 bogus(p: ref P, j: int): ref Tok
@@ -1681,6 +1720,151 @@ clearto(p: ref P, tags: list of int)
 
 insloc(p: ref P, target: int): (int, int)
 {
+	(par, bef) := insloc0(p, target);
+	for(l := p.patches; l != nil; l = tl l)
+		if((hd l).tmpl == par) {
+			x := hd l;
+			if(x.end != 0 && p.d.nodes[x.end].parent == x.par)
+				return (x.par, x.end);
+			return (x.par, 0);
+		}
+	return (par, bef);
+}
+
+# whether there is a marker for template t, whose contents then go there:
+# the template is put on the stack, and nowhere else
+patching(p: ref P, t: ref Tok): int
+{
+	if(p.marks == nil)
+		return 0;
+	name := "";
+	for(l := t.attrs; l != nil; l = tl l)
+		case (hd l).t0 {
+		"for" =>
+			name = (hd l).t1;
+		"shadowrootmode" =>
+			m := lower((hd l).t1);
+			if(m == "open" || m == "closed")
+				return 0;
+		}
+	if(name == "")
+		return 0;
+	d := p.d;
+	scope := p.stack[0];
+	for(i := p.sp-1; i > 0; i--)
+		if(htag(p, p.stack[i]) == Ttemplate) {
+			scope = p.stack[i];
+			for(pl := p.patches; pl != nil; pl = tl pl)
+				if((hd pl).tmpl == scope)
+					scope = (hd pl).par;
+			break;
+		}
+	m := 0;
+	for(ml := p.marks; ml != nil; ml = tl ml) {
+		n := hd ml;
+		if(!within(d, n, scope) || piname(d.nodes[n].text) != name)
+			continue;
+		m = n;	# (the list has the first last)
+	}
+	if(m == 0)
+		return 0;
+	par := d.nodes[m].parent;
+	x := ref Patch(newelem(p, t, HTML), par, m, m);
+	if(d.nodes[m].name == "?start") {
+		depth := 1;
+		x.end = 0;
+		next: int;
+		for(c := d.nodes[m].next; c != 0; c = next) {
+			next = d.nodes[c].next;
+			if(d.nodes[c].kind == Comment) {
+				if(d.nodes[c].name == "?start")
+					depth++;
+				else if(d.nodes[c].name == "?end" && --depth == 0) {
+					x.end = c;
+					break;
+				}
+			}
+			d.remove(c);
+		}
+	}
+	p.patches = x :: p.patches;
+	push(p, x.tmpl);
+	return 1;
+}
+
+# in the scope a template's marker is looked for in: not in a template
+# in it, whose contents are apart
+within(d: ref Doc, n, scope: int): int
+{
+	for(n = d.nodes[n].parent; n != 0; n = d.nodes[n].parent) {
+		if(n == scope)
+			return 1;
+		if(d.nodes[n].tag == Ttemplate && d.nodes[n].ns == HTML)
+			return 0;
+	}
+	return 0;
+}
+
+# the patches whose templates have been closed: their markers go
+patched(p: ref P)
+{
+	l: list of ref Patch;
+	for(pl := p.patches; pl != nil; pl = tl pl) {
+		x := hd pl;
+		open := 0;
+		for(i := 0; i < p.sp; i++)
+			if(p.stack[i] == x.tmpl)
+				open = 1;
+		if(open) {
+			l = x :: l;
+			continue;
+		}
+		if(p.d.nodes[x.start].parent != 0)
+			p.d.remove(x.start);
+		if(x.end != 0 && x.end != x.start && p.d.nodes[x.end].parent != 0)
+			p.d.remove(x.end);
+	}
+	p.patches = nil;
+	for(; l != nil; l = tl l)
+		p.patches = hd l :: p.patches;
+}
+
+# the name a processing instruction's data gives, as attributes; "" if none
+piname(s: string): string
+{
+	name := "";
+	i := 0;
+	for(;;) {
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(i >= len s)
+			return name;
+		b := i;
+		while(i < len s && !isspace(s[i]) && s[i] != '=' && s[i] != '"' && s[i] != '\'')
+			i++;
+		k := s[b:i];
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(k == "" || i >= len s || s[i++] != '=')
+			return "";
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(i >= len s || s[i] != '"' && s[i] != '\'')
+			return "";
+		q := s[i++];
+		b = i;
+		while(i < len s && s[i] != q)
+			i++;
+		if(i >= len s)
+			return "";
+		if(k == "name")
+			name = s[b:i];
+		i++;
+	}
+}
+
+insloc0(p: ref P, target: int): (int, int)
+{
 	if(p.foster) {
 		case htag(p, target) {
 		Ttable or Ttbody or Ttfoot or Tthead or Ttr =>
@@ -1755,12 +1939,21 @@ insertchars(p: ref P, s: string)
 
 insertcomment(p: ref P, s: string, par: int)
 {
-	n := p.d.create(Comment, nil, HTML);
+	name: string;
+	if(s != nil && s[0] == 0) {	# (a processing instruction: procinst)
+		for(i := 1; s[i] != 0; i++)
+			;
+		name = s[1:i];
+		s = s[i+1:];
+	}
+	n := p.d.create(Comment, name, HTML);
 	p.d.nodes[n].text = s;
 	if(par != 0)
 		p.d.append(par, n);
 	else
 		insert(p, n);
+	if(name == "?start" || name == "?marker")
+		p.marks = n :: p.marks;
 }
 
 # ---- active formatting elements (§13.2.4.3) ----
@@ -2344,7 +2537,8 @@ inhead(p: ref P, t: ref Tok)
 			rawtext(p, t, Sscript);
 			return;
 		Ttemplate =>
-			insertelem(p, t);
+			if(!patching(p, t))
+				insertelem(p, t);
 			marker(p);
 			p.framesetok = 0;
 			p.mode = Mintemplate;
@@ -2366,6 +2560,8 @@ inhead(p: ref P, t: ref Tok)
 				return;
 			genthorough(p);
 			popto(p, Ttemplate);
+			if(p.patches != nil)
+				patched(p);
 			clearafe(p);
 			p.tmodes = tl p.tmodes;
 			resetmode(p);
@@ -3146,6 +3342,8 @@ intemplate(p: ref P, t: ref Tok)
 			return;
 		}
 		popto(p, Ttemplate);
+		if(p.patches != nil)
+			patched(p);
 		clearafe(p);
 		p.tmodes = tl p.tmodes;
 		resetmode(p);

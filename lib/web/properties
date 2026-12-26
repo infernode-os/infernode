@@ -53,7 +53,7 @@
 <image> = <url> | <gradient> | <image-set()> | <cross-fade()> | <image()> | <light-dark-image> | <paint> | element( <id-selector> )
 <image()> = image( [ ltr | rtl ]? [ [ <url> | <string> ]? , <color>? ]! ) | image( <color> )
 <image-set()> = image-set( <image-set-option># ) | -webkit-image-set( <image-set-option># )
-<image-set-option> = [ <image> | <string> ] [ <resolution> || type( <string> ) ]?
+<image-set-option> = [ <image> | <string-url> ] [ <resolution[0]> || type( <string> ) ]?
 <cross-fade()> = cross-fade( <cf-image># ) | -webkit-cross-fade( [ <image> | none ] , [ <image> | none ] , [ <number> | <percentage> ] )
 <cf-image> = [ <image> | <color> ] && <percentage[0,100]>?
 <light-dark-image> = light-dark( [ <image> | none ] , [ <image> | none ] )
@@ -81,7 +81,7 @@
 <filter-function> = <url> | blur( <length[0]>? ) | brightness( <npct[0]>? ) | contrast( <npct[0]>? ) | drop-shadow( <shadow-t> ) | grayscale( <npct1>? ) | hue-rotate( <angle0>? ) | invert( <npct1>? ) | opacity( <npct1>? ) | saturate( <npct[0]>? ) | sepia( <npct1>? )
 <transform-function> = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <pnum> [ , <pnum> ]? ) | scaleX( <pnum> ) | scaleY( <pnum> ) | scaleZ( <pnum> ) | scale3d( <pnum> , <pnum> , <pnum> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0>~0deg ]? ) | skewX( <angle0> ) | skewY( <angle0> ) | perspective( [ <length[0]> | none ] )
 
-<basic-shape> = <inset()> | circle( [ <radius1>? [ at <position> ]? ]? ) | ellipse( [ <radius2>? [ at <position> ]? ]? ) | polygon( [ [ nonzero~ | evenodd ] || [ round <length[0]> ]~round~0px ]? , [ <lp> <lp> ]# ) | <path()> | <shape()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
+<basic-shape> = <inset()> | circle( [ <radius1>? [ at <position> ]? ]? ) | ellipse( [ <radius2>? [ at <position> ]? ]? ) | polygon( [ [ nonzero~ | evenodd ]? [ round <length[0]> ]~round~0px? ]? , [ <lp> <lp> ]# ) | <path()> | <shape()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
 <inset()> = inset( <lp>{1,4}= <rounded>? )
 <rounded> = [ round <radii> ]~round~0px
 <radius1> = <lp0> | closest-side~ | farthest-side | closest-corner | farthest-corner
@@ -109,7 +109,7 @@
 <auto-repeat> = repeat( [ auto-fill | auto-fit ] , [ <names0> <lanes-size> ]+ <names0> )
 <lanes-size> = <fixed-size> | auto | min-content | max-content | fit-content( <lp0> ) | minmax( <inflex-breadth> , <track-breadth> )
 <fixed-repeat> = repeat( <integer[1]> , [ <names0> <fixed-size> ]+ <names0> )
-<names0> = <line-names>*
+<names0> = <line-names>?
 <track-list> = [ <names0> [ <track-size> | <track-repeat> ] ]+ <names0>
 <auto-track-list> = [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0> <auto-repeat> [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0>
 <name-repeat> = repeat( [ <integer[1]> | auto-fill ] , [ <empty-names> | <line-names> ]+ )
@@ -567,7 +567,7 @@ flex-wrap | nowrap | nowrap | <flex-wrap>
 flex-flow := flex-direction flex-wrap | each | <'flex-direction'>~row || <'flex-wrap'>~nowrap
 flex-grow | 0 | <number[0]>
 flex-shrink | 1 | <number[0]>
-flex-basis | auto | content | auto | <size>
+flex-basis | auto | content | auto | <length-percentage[0]> | <sizing>
 flex := flex-grow flex-shrink flex-basis | flex | none | <'flex-grow'> <'flex-shrink'>? || <'flex-basis'>
 align-content | normal | normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position>
 justify-content | normal | normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ]
@@ -788,7 +788,7 @@ touch-action | auto | auto | none | manipulation | [ pan-x | pan-left | pan-righ
 cursor | i auto | [ <cursor-image> , ]* <cursor-kw>
 <cursor-image> = [ <cursor-url> | light-dark( [ <cursor-url> | none ] , [ <cursor-url> | none ] ) ] [ <number> <number> ]?
 <cursor-url> = <url> | image-set( <cursor-set-option># ) | -webkit-image-set( <cursor-set-option># )
-<cursor-set-option> = [ <url> | <string> ] [ <resolution> || type( <string> ) ]?
+<cursor-set-option> = [ <url> | <string-url> ] [ <resolution[0]> || type( <string> ) ]?
 <cursor-kw> = auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | grab | grabbing | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out
 interest-delay-start | i normal | normal | <time[0]>
 interest-delay-end | i normal | normal | <time[0]>

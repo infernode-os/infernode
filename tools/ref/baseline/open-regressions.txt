@@ -186,3 +186,22 @@ FAIL html/semantics/embedded-content/the-img-element/srcset/select-an-image-sour
 FAIL svg/animations/spaces-at-end-of-path-data.html	(script-checked, 1) an animation of d whose values end in an empty entry
 FAIL svg/text/parsing/shape-inside-valid.svg	(script-checked, 6) shape-inside, which Chromium has not either (none of its results has the page); any value of a name known was taken
 FAIL svg/text/parsing/shape-subtract-valid.svg	(script-checked, 6) as shape-inside-valid
+FAIL html/semantics/document-metadata/the-link-element/link-load-error-events.html	(script-checked, 3) its https sheets: the test server has no https, and a link's load event was sent whether or not its sheet came
+FAIL html/semantics/document-metadata/the-link-element/document-without-browsing-context.html	(script-checked, 2) a link with a listener is asked for by its scripts and by the page: two requests seen
+FAIL html/semantics/document-metadata/the-link-element/link-multiple-load-events.html	(script-checked, 1) as document-without-browsing-context
+FAIL html/editing/dnd/interactiveelements/disabled_input_text_inside_draggable_element.html	(script-checked, 2) a drag begun on a disabled field in a draggable element, which Chromium does not begin as asked either; no drag was ever begun before
+FAIL html/editing/dnd/interactiveelements/draggable_disabled_input_text.html	(script-checked, 2) as disabled_input_text_inside_draggable_element
+FAIL html/editing/dnd/interactiveelements/draggable_contenteditable.html	(script-checked, 2) an editable element that is draggable, held by its border: it is dragged, as in Chromium; the other subtest begins where the first left its drag, by the run
+FAIL css/css-fonts/font-language-override-02.html	the line that says what to see has an fi in it, whose Turkish form in our font is the one asked for
+FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=halt,htb	trim-all, which Chromium does not have right either: passed while neither it nor its reference was trimmed
+FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=chws,htb	trim-all, which Chromium does not have right either: passed while neither it nor its reference was trimmed
+FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=halt,vrl	trim-all, which Chromium does not have right either: passed while neither it nor its reference was trimmed
+FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=chws,vrl	trim-all, which Chromium does not have right either: passed while neither it nor its reference was trimmed
+FAIL css/css-viewport/zoom/explicit-inherit/all-length-properties.html	(script-checked, 2) a gradient taken from a parent of another zoom keeps the lengths it was drawn with, now that a gradient computes as lengths and not as it was written
+FAIL css/css-fonts/cjk-kerning.html	(script-checked, 1) seven of its nine pass, as in Chromium: kana are kerned by default now, as font-kerning: normal has them
+FAIL html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	(script-checked, 1) its https module: the test server has no https, and a link's load event was sent whether or not its module came
+FAIL css/css-grid/subgrid/subgrid-baseline-009.html	(script-checked, 1) baselines shared across a subgrid and its parent, not done: one item of twelve was where it should be by chance
+FAIL css/css-values/random-computed.tentative.html	(script-checked, 1) random() by way of one attr() in another's value is named by the attribute and not the property; Chromium fails ten of the page's
+FAIL css/css-conditional/container-queries/percentage-padding-orthogonal.html	(script-checked, 1) a padding that is a percentage of a height a container query changes: two layouts that each ask for the other, and which it ends on is by how many it is laid out in
+FAIL html/semantics/forms/form-submission-target/form-target-blank-useractivation.html	(script-checked, 1) a form for a new window opens in this one, as there are none, and the page is gone before it says so
+FAIL html/semantics/scripting-1/the-script-element/execution-timing/050.html	(script-checked, 1) a script that takes out all the scripts there are, run before one the parser waits for: a page is parsed whole before its scripts run, so it takes out those a browser has not come to

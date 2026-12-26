@@ -537,8 +537,13 @@ Style: module
 		kwsizes:	int;	# interpolate-size: allow-keywords (inherited)
 		sizesaid:	list of (string, string);	# the sizes given as a calc-size() whose length says no longer that it was one (of any basis, a length or auto as it is): what it goes to or from by
 		famsaid:	list of string;	# family as it was written, where that is not in lower case (inherited)
+		aspecttext:	string;	# aspect-ratio as computed; nil: auto
 		cisauto:	int;	# contain-intrinsic-size said auto: 1 for the width, 2 for the height
 		unvis:	cyclic ref St;	# where vis is: this as an unvisited link's, which is what scripts are told
+		bgsaid:	list of (string, array of ref Bg);	# background longhands as given, where that is more or fewer layers than there are images (by its name)
+		trimspace:	int;	# text-spacing-trim: 0 normal and auto, 1 space-all, 2 space-first, 3 trim-start, 4 trim-both, 5 trim-all
+		interest:	(real, real);	# interest-delay-start and -end, seconds; -1 normal
+		kept:	list of (string, string);	# properties nothing here is made of, where declared or inherited: the value's text
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -645,6 +650,7 @@ Style: module
 	Styles: adt {
 		sheets:	list of (ref Css->Sheet, int, string, int);	# reversed: (sheet, origin, base url, its <style> or <link>'s node or 0)
 		idx:	ref Index;
+		dark:	int;	# the page's own colour scheme (<meta name=color-scheme>) when last computed
 		new:	fn(): ref Styles;
 		add:	fn(s: self ref Styles, sh: ref Css->Sheet, origin: int, base: string, owner: int);
 		imports:	fn(s: self ref Styles, env: ref Env): list of string;	# @import URLs not yet loaded
@@ -739,6 +745,8 @@ Style: module
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
 	unshown:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# element's, of one in something with display: none too
+	# of n's pseudo-element which (before, after), whether or not it has a box
+	pseudoof:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, which: string): ref St;
 	# what the declarations of n (or, if inh, of what it inherits from)
 	# that names name leave of a property St has no place for: the
 	# declaration's name and its value, var() and lengths worked out;
@@ -778,6 +786,8 @@ Style: module
 	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
+	property:	fn(prelude, blk: array of ref Css->Tok): ref Prop;	# @property's: nil if it is not a valid one
+	custom:	fn(s: ref Styles, st: ref St, name: string, what: int): string;	# Pg.custom's
 	exactof:	fn(st: ref St, nm: string): ref Pcol;	# nil: its pixel says it
 	exacttext:	fn(p: ref Pcol): string;	# as CSSOM writes it; nil: by its pixel
 	convcolour:	fn(p: ref Pcol, space: int): ref Pcol;
@@ -813,6 +823,8 @@ Style: module
 	# @container conditions are of these (the viewport's until known)
 	setcontainers:	fn(sizes: array of (int, int));
 	setcqasked:	fn();	# as if one was (the pass before did not answer it)
+	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto
+	keptof:	fn(st: ref St, prop: string): string;	# one of St.kept, or its initial value
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
 	# state only a layout knows, by node (Layout->scrollstate): a scroll
 	# target that is current, the ways a scroller can be scrolled

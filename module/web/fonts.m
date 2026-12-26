@@ -33,6 +33,8 @@ Fonts: module
 		osize:	list of (ref OutlineFont->Face, real);	# font-size-adjust: a fallback's outlines at a size of their own (px)
 		pal:	string;		# font-palette, or nil for normal: which of a colour font's palettes it is drawn in
 		vert:	int;		# for a vertical line, laid out along x and turned a quarter clockwise when it is shown: 1 characters that stand upright in one (UAX #50) drawn so, on the line's middle, and as far on as they are high; 2 all of them; 0 none
+		trim:	int;	# fullwidth punctuation (Text 4 8.4): 1 none set half-width beside other punctuation, 2 its first character too if it opens, 3 all of it
+		whole:	cyclic ref Typeface;	# where trim is 2, the face without it
 
 		width:	fn(f: self ref Typeface, s: string): real;
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
@@ -91,6 +93,12 @@ Fonts: module
 	palette:	fn(f: ref Typeface, name: string): ref Typeface;
 	# f for a vertical line, text-orientation upright or mixed
 	vertical:	fn(f: ref Typeface, upright: int): ref Typeface;
+	inlang:	fn(f: ref Typeface, lang: string): ref Typeface;	# f for text in a language (HTML's name, in lower case), where its glyphs are the language's; f where it has one set
+	trimmed:	fn(f: ref Typeface, how: int): ref Typeface;	# f with trim as how
+	# fullwidth punctuation a before b: which of them is set half-width, 1 a,
+	# 2 b, 0 neither, and by how much; opener: whether c opens, and has a blank half
+	trimpair:	fn(fa: ref Typeface, a: int, fb: ref Typeface, b: int): (int, real);
+	opener:	fn(f: ref Typeface, c: int): int;
 	# such a rule's values for a family: its base-palette (a number, or
 	# Plight, Pdark) and the (entry, RGBA) it replaces, the last rule
 	# added for a name and family the one used; nopalettes forgets them

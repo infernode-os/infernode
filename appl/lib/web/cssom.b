@@ -116,12 +116,15 @@ expr(e: ref Style->Expr): string
 		if(e.kids != nil)
 			f += ", " + expr(e.kids[0]);
 		return f + ")";
+	'R' =>	fnm = "random";
 	'f' =>	fnm = mathfns[int e.px];
 	'g' =>	return num(e.px * 180.0 / 3.14159265358979323846) + "deg";
 	't' =>	return num(e.px) + "s";
 	* =>	fnm = "round";
 	}
 	s := fnm + "(";
+	if(e.op == 'R')
+		s += "fixed " + num(e.px) + ", ";
 	for(i := 0; i < len e.kids; i++) {
 		if(i > 0)
 			s += ", ";
@@ -158,6 +161,8 @@ lenstr(l: Len): string
 					x = "(" + x + ")";
 				x = length(l.e.px) + " + " + x;
 			}
+			if(l.e.s != nil)
+				x = num(real l.e.s) + "% + " + x;
 		}
 		return "calc-size(" + lenstr(Len(l.kind, 0.0, 0.0, nil)) + ", " + x + ")";
 	}
@@ -180,6 +185,13 @@ lenstr(l: Len): string
 	Style->Lstretch =>	return "stretch";
 	Style->Lcontent =>	return "content";
 	Style->Lcalc =>
+		if(l.e.op == 'n' && l.e.px == 0.0 && l.e.pct == 0.0)
+			return "0%";	# (style's zeropct)
+		if(l.e.op == 'n' && l.e.pct == 0.0) {	# (a percentage is still in it)
+			if(l.e.px < 0.0)
+				return "calc(0% - " + length(-l.e.px) + ")";
+			return "calc(0% + " + length(l.e.px) + ")";
+		}
 		s := expr(l.e);
 		if(len s > 0 && s[0] == '(')
 			return "calc" + s;
@@ -234,7 +246,7 @@ pick1(names: array of string, i: int): string
 bshapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 {
 	s := shapestr(st, sh, def);
-	if(sh.kind != Style->SHellipse || sh.d == "at")
+	if(sh == nil || sh.kind != Style->SHellipse || sh.d == "at")
 		return s;
 	e := " at 50% 50%)";
 	for(i := 0; i + len e <= len s; i++)
@@ -350,6 +362,19 @@ family(st: ref St): string
 # an image: its url, or its function with the colours in it computed
 image(st: ref St, t: ref Css->Tok): string
 {
+	if(t.kind == Css->Kurl && len t.kids == 1 && t.kids[0].kind == Css->Kfunction && t.kids[0].s == "image-set") {
+		# (style's imageset: an image, its resolution and its type or nil, each option)
+		a := t.kids[0].kids;
+		r := "image-set(";
+		for(i := 0; i + 2 < len a; i += 3) {
+			if(i > 0)
+				r += ", ";
+			r += image(st, a[i]) + " " + num(a[i+1].n) + "dppx";
+			if(a[i+2].kind == Css->Kfunction)
+				r += " " + css->tostring(a[i+2:i+3]);
+		}
+		return r + ")";
+	}
 	if(t.kind == Css->Kurl)
 		return "url(\"" + t.s + "\")";
 	if(t.kind != Css->Kfunction)
@@ -440,7 +465,25 @@ atplace(s: string): string
 			i++;
 		seen++;
 	}
-	return s[0:b] + x + " " + y + s[e:];
+	was := "";	# (a size is none under 0, a calculation's result too)
+	for(i = 0; i < b - 3; ) {
+		for(j = i; j < b - 3 && s[j] != ' '; j++)
+			;
+		if(s[i] == '-' && suffix(s[i:j], "px"))
+			was += "0px ";
+		else
+			was += s[i:j] + " ";
+		i = j + 1;
+	}
+	if(x == "50%" && y == "50%") {	# (the usual place is not said)
+		if(was == "") {
+			for(; e < len s && (s[e] == ',' || s[e] == ' '); e++)
+				;
+			return s[e:];
+		}
+		return was[0:len was - 1] + s[e:];
+	}
+	return was + "at " + x + " " + y + s[e:];
 }
 
 iskey(s: string): int
@@ -468,6 +511,13 @@ maskmodes := array[] of {"match-source", "alpha", "luminance"};
 composites := array[] of {"add", "subtract", "intersect", "exclude"};
 
 # a list of background layers' values, nil for a property that is none
+atleast0(l: Len): string
+{
+	if(l.kind == Style->Lpx && l.pct == 0.0 && l.e == nil && l.px < 0.0)
+		return "0px";
+	return lenstr(l);
+}
+
 layers(st: ref St, bg: array of ref Bg, prop: string): string
 {
 	if(len bg == 0)
@@ -499,9 +549,7 @@ layers(st: ref St, bg: array of ref Bg, prop: string): string
 			} else if(b.sizex.kind == Style->Lauto && b.sizey.kind == Style->Lauto)
 				s += "auto";
 			else {
-				s += lenstr(b.sizex);
-				if(b.sizey.kind != Style->Lauto)
-					s += " " + lenstr(b.sizey);
+				s += atleast0(b.sizex) + " " + atleast0(b.sizey);
 			}
 		"repeat" =>
 			if(b.rx == b.ry)
@@ -784,6 +832,11 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 		s += "at " + bgpos(l[2]) + " " + bgpos(l[3]) + ")";
 	Style->SHpolygon =>
 		s = "polygon(" + f;
+		if(sh.round != nil) {
+			if(f != "")
+				s = s[0:len s - 2] + " ";
+			s += "round " + lenstr(sh.round[0]) + ", ";
+		}
 		for(i := 0; i + 1 < len l; i += 2) {
 			if(i > 0)
 				s += ", ";
@@ -1214,11 +1267,38 @@ fourof(st: ref St, pre, post: string, w, h, ps: int): string
 		value(st, pre + "bottom" + post, w, h, ps), value(st, pre + "left" + post, w, h, ps));
 }
 
+# st's layers with as many of the longhand p as it was given: one, where nothing says more
+bgsaid(st: ref St, p: string): array of ref Bg
+{
+	if(p == "background-image" || p == "background-position" && st.bgsaid == nil && len st.bg <= 1)
+		return st.bg;
+	if(p == "background-position") {	# as many as the longer of the two has
+		(x, y) := (bgsaid(st, "background-position-x"), bgsaid(st, "background-position-y"));
+		if(len x == 0 || len y == 0)
+			return x;
+		n := len x;
+		if(len y > n)
+			n = len y;
+		r := array[n] of ref Bg;
+		for(i := 0; i < n; i++) {
+			r[i] = ref *x[i % len x];
+			r[i].posy = y[i % len y].posy;
+		}
+		return r;
+	}
+	for(l := st.bgsaid; l != nil; l = tl l)
+		if((hd l).t0 == p)
+			return (hd l).t1;
+	if(len st.bg > 1)
+		return st.bg[0:1];
+	return st.bg;
+}
+
 value(st: ref St, prop: string, w, h, ps: int): string
 {
 	p := physical(st, prop);
 	if(prefix(p, "background-") && p != "background-color")
-		return layers(st, st.bg, p[11:]);
+		return layers(st, bgsaid(st, p), p[11:]);
 	if(prefix(p, "mask-") && (v := layers(st, st.mask, p[5:])) != nil) {
 		if(p == "mask-origin" && len st.mask == 0)
 			return "border-box";
@@ -1262,13 +1342,12 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"min-height" =>	return lenstr(st.minheight);
 	"max-width" =>	return lenstr(st.maxwidth);
 	"max-height" =>	return lenstr(st.maxheight);
+	"color-scheme" or "forced-color-adjust" or "interactivity" or "dominant-baseline" or "hyphenate-limit-lines" or
+	"alignment-baseline" or "baseline-source" or "scroll-axis-lock" =>	return style->keptof(st, prop);
 	"aspect-ratio" =>
-		if(st.aspect == 0.0)
-			return "auto";
-		s := num(st.aspect) + " / 1";
-		if(st.aspectauto)
-			s = "auto " + s;
-		return s;
+		if(st.aspecttext != nil)
+			return st.aspecttext;
+		return "auto";
 	"margin-top" =>	return lenstr(st.mt);
 	"margin-right" =>	return lenstr(st.mr);
 	"margin-bottom" =>	return lenstr(st.mb);
@@ -1510,6 +1589,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return ed;
 		return tr + " " + ed;
 	"ruby-position" =>	return pick1(array[] of {"over", "under"}, st.rubyp & Style->RPunder);
+	"interest-delay-start" or "interest-delay-end" =>
+		(t, e) := st.interest;
+		if(p == "interest-delay-end")
+			t = e;
+		if(t < 0.0)
+			return "normal";
+		return num(t) + "s";
 	"interpolate-size" =>
 		if(st.kwsizes)
 			return "allow-keywords";
@@ -1754,7 +1840,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.fitlimit != 0.0)
 			s += " " + num(100.0 * st.fitlimit) + "%";
 		return s;
-	"grid-auto-flow" =>	return pick1(array[] of {"row", "column", "row dense", "column dense"}, st.autoflow);
+	"grid-auto-flow" =>	return pick1(array[] of {"row", "column", "dense", "column dense"}, st.autoflow);
 	"grid-column-start" =>	return gridline(st.colstart);
 	"grid-column-end" =>	return gridline(st.colend);
 	"grid-row-start" =>	return gridline(st.rowstart);
@@ -1887,10 +1973,6 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		3 =>	return "underscore";
 		}
 		return "auto";
-	"color-scheme" =>
-		if(st.dark)
-			return "dark";
-		return "normal";
 	"transform" =>	return matrix(st, w, h);
 	"transform-origin" =>
 		o := length(st.tox.resolve(real w)) + " " + length(st.toy.resolve(real h));
@@ -1930,8 +2012,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return "rect(" + lenstr(st.cliprect[0]) + ", " + lenstr(st.cliprect[1]) + ", " + lenstr(st.cliprect[2]) + ", " + lenstr(st.cliprect[3]) + ")";
 	"clip-path" =>
-		return shapestr(st, st.clip, Style->SBborder);
-	"shape-outside" =>	return shapestr(st, st.shapeout, Style->SBmargin);
+		return bshapestr(st, st.clip, Style->SBborder);
+	"shape-outside" =>	return bshapestr(st, st.shapeout, Style->SBmargin);
 	"shape-margin" =>	return lenstr(st.shapemargin);
 	"offset-path" =>
 		if(st.motion == nil)
@@ -1939,7 +2021,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.motion.path != nil)
 			case st.motion.path.kind {
 			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds =>
-				return shapestr(st, st.motion.path, Style->SBborder);
+				return bshapestr(st, st.motion.path, Style->SBborder);
 			}
 		return st.motion.src;
 	"hyphenate-limit-chars" =>
@@ -2258,7 +2340,7 @@ longhands := array[] of {
 	"max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
 	"mix-blend-mode", "object-fit", "object-position", "object-view-box", "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "perspective", "perspective-origin", "rotate", "scale", "backface-visibility", "order", "outline-color", "outline-offset",
 	"outline-style", "outline-width", "overflow-block", "overflow-clip-margin", "overflow-inline", "overflow-wrap",
-	"overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
+	"interest-delay-end", "interest-delay-start", "overflow-x", "overflow-y", "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline-end",
 	"padding-inline-start", "padding-left", "padding-right", "padding-top", "pointer-events", "position", "quotes",
 	"right", "row-gap", "row-rule-break", "row-rule-color", "row-rule-inset-cap-end", "row-rule-inset-cap-start",
 	"row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-style",

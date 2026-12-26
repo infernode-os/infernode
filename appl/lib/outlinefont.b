@@ -1638,6 +1638,48 @@ gposkern(fd: ref FaceData, left, right: int): int
 	return 0;
 }
 
+Face.adjust(f: self ref Face, feat: string, gid: int): (int, int, int, int, int)
+{
+	none := (0, 0, 0, 0, 0);
+	fd := getfacedata(f);
+	if(fd == nil || fd.gpos == nil || gid < 0)
+		return none;
+	g := fd.gpos;
+	data := g.data;
+	g.start(1);
+	for(ll := featurelookups(g, feat); ll != nil; ll = tl ll) {
+		lk := g.lookups[hd ll];
+		if(lk.kind != 1)
+			continue;
+		for(j := 0; j < len lk.subs && g.more(); j++) {
+			so := lk.subs[j];
+			if(so + 6 > len data)
+				continue;
+			fmt := getu16be(data, so);
+			ci := coverage(data, so + getu16be(data, so + 2), gid);
+			if(ci < 0 || fmt != 1 && fmt != 2)
+				continue;
+			vf := getu16be(data, so + 4);
+			o := so + 6;
+			if(fmt == 2) {
+				if(o + 2 > len data || ci >= getu16be(data, o))
+					continue;
+				o += 2 + ci * 2 * bits(vf);
+			}
+			v := array[4] of {* => 0};
+			for(k := 0; k < 4; k++)
+				if(vf & (1 << k)) {
+					if(o + 2 > len data)
+						return none;
+					v[k] = geti16be(data, o);
+					o += 2;
+				}
+			return (1, v[0], v[1], v[2], v[3]);
+		}
+	}
+	return none;
+}
+
 bits(v: int): int
 {
 	n := 0;

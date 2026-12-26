@@ -145,6 +145,11 @@ OutlineFont: module {
 		namedgid:	fn(f: self ref Face, name: string): int;
 
 		# Release the face: its glyphs are not drawn again.
+		# what a feature of single adjustments (GPOS: halt, palt, vhal,
+		# vpal) does to a glyph, in the face's units: whether it has it,
+		# how far right and up it goes, its advances across and down
+		adjust:	fn(f: self ref Face, feat: string, gid: int): (int, int, int, int, int);
+
 		close:	fn(f: self ref Face);
 	};
 };

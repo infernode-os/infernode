@@ -284,7 +284,7 @@ facevar(families: list of string, weight, style: int, slant, stretch, size: real
 			desc = next.descent;
 			nrm = next.normal;
 		}
-		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil, nil, 0);
+		f := ref Typeface(parts[0].outline, size, asc, desc, nrm, 0.0, fallback(size), parts, nil, 0, emb, nil, nil, nil, nil, nil, nil, 0, 0, nil);
 		f.next = next;
 		f.own = own;
 		for(i = 0; i < len parts; i++)
@@ -471,7 +471,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			desc = vd * size;
 			gap = real int (vg * size);	# (int rounds)
 		}
-		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0);
+		f = ref Typeface(o, size, asc, desc, normal(asc, desc) + gap, 0.0, fallback(size), nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
 		if((bf := behind(fam)) >= 0)
 			f.next = shipped1(bf, weight, italic, size);
 	} else {
@@ -483,7 +483,7 @@ shipped1(fam, weight, italic: int, size: real): ref Typeface
 			asc = real fb.ascent;
 			desc = real (fb.height - fb.ascent);
 		}
-		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0);
+		f = ref Typeface(nil, size, asc, desc, asc + desc, 0.0, fb, nil, nil, 0, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
 	}
 	f.space = advance(f, ' ');
 	cache[h] = f :: cache[h];
@@ -1170,6 +1170,15 @@ shape(f: ref Typeface, s: string): array of ref Slot
 			sc: string;
 			for(k = i; k < j && sc == nil; k++)
 				sc = scripttag(a[k].c);
+			if(sc == nil) {	# punctuation alone, which is of the script of the text round it
+				case f.lang {
+				"ZHS " or "ZHT " or "ZHH " or "JAN " or "KOR " =>
+					sc = "hani";
+				* =>
+					if(a[i].c >= 16r3000 && a[i].c < 16r3100 || a[i].c >= 16rFF00 && a[i].c < 16rFFF0)
+						sc = "hani";
+				}
+			}
 			(feats, key) := featset(f, o, sc);
 			if(a[i].up)
 				(feats, key) = (vertfeats(feats), key + "|up");
@@ -1569,6 +1578,249 @@ joinforms(s: string, slot: array of int, a: array of ref Slot)
 # glyphs of one face; a combining mark the font attaches to its base
 # sits on the base's anchor and advances nothing.
 positions(f: ref Typeface, a: array of ref Slot): (array of real, array of real, array of real, array of int, real)
+{
+	(xs, adv, ys, on, x) := positions0(f, a);
+	han := 0;
+	for(i := 0; i < len a; i++)
+		if(a[i].c >= 16r2018 && a[i].o != nil) {
+			han = 1;
+			break;
+		}
+	(hf, vf) := adjusting(f);
+	if(!han || hf == nil && vf == nil && f.trim == 1)
+		return (xs, adv, ys, on, x);
+	# fullwidth punctuation beside other punctuation loses its blank
+	# half (Text 4 8.4), by the font's own halt or vhal; or all of
+	# them, where that or palt is asked for by name
+	d := 0.0;	# how far those before have moved the rest
+	(kp, wp, ip) := (0, 0.0, -1);
+	for(i = 0; i < len a; i++) {
+		if(on[i] >= 0) {
+			xs[i] += d;
+			continue;
+		}
+		if(hf != nil || vf != nil) {
+			ft := hf;
+			if(a[i].up)
+				ft = vf;
+			(ok, pl, da) := adjusted(f, a[i], ft);
+			xs[i] += d;
+			if(ok) {
+				xs[i] += pl;
+				adv[i] += da;
+				d += da;
+			}
+			continue;
+		}
+		(k, w, pl) := blankhalf(f, a[i]);
+		if(f.trim == 3 && k && w > 0.0) {
+			xs[i] += d + pl;
+			adv[i] -= w;
+			d -= w;
+			continue;
+		}
+		if(ip >= 0 && kp == Hclose && (k == Hclose || k == Hmid || k == Nclose)) {
+			adv[ip] -= wp;
+			d -= wp;
+		} else if(k == Hopen && (kp && kp != Nclose || i == 0 && f.trim == 2))
+			(xs[i], adv[i], d) = (xs[i] + pl + w, adv[i] - pl - w, d - w);
+		xs[i] += d;
+		(kp, wp, ip) = (k, w, i);
+	}
+	return (xs, adv, ys, on, x + d);
+}
+
+Hopen, Hclose, Hmid, Nopen, Nclose: con 1 + iota;	# (N: narrow, with no blank half)
+
+# the features by which a face's fullwidth glyphs are set narrower,
+# asked for by name: of those that lie along the line, and of those that stand upright in a vertical one
+adjusting(f: ref Typeface): (string, string)
+{
+	h, v: string;
+	for(l := f.feats; l != nil; l = tl l) {
+		(t, on) := hd l;
+		case t {
+		"halt" or "palt" =>
+			if(on)
+				h = t;
+			else if(h == t)
+				h = nil;
+		"vhal" or "vpal" =>
+			if(on)
+				v = t;
+			else if(v == t)
+				v = nil;
+		}
+	}
+	if(!f.vert)
+		v = nil;
+	return (h, v);
+}
+
+adjusts(f: ref Typeface): int
+{
+	(h, v) := adjusting(f);
+	return h != nil || v != nil;
+}
+
+# what feat does to a glyph along the line: how far on it is drawn, and how much longer its advance
+adjusted(f: ref Typeface, s: ref Slot, feat: string): (int, real, real)
+{
+	if(s.o == nil || s.o.upem <= 0 || feat == nil)
+		return (0, 0.0, 0.0);
+	(ok, x, y, w, h) := s.o.adjust(feat, s.g);
+	k := gsize(f, s.o) / real s.o.upem;
+	if(s.up)
+		return (ok, real -y * k, real h * k);
+	return (ok, real x * k, real w * k);
+}
+
+# the blank half of a fullwidth punctuation mark: which side it is
+# on, by the class of its character (Text 4 8.4.2) and, for the stops,
+# commas and colons, whose place is the language's, by what the font
+# trims of it; 0 where it has none, or the font none to trim.  And
+# how wide it is, and how far on the font has the glyph without it
+blankhalf(f: ref Typeface, s: ref Slot): (int, real, real)
+{
+	k := 0;
+	case s.c {
+	'(' or '[' or '{' =>
+		return (Nopen, 0.0, 0.0);
+	')' or ']' or '}' =>
+		return (Nclose, 0.0, 0.0);
+	16r3000 =>
+		return (Hmid, 0.0, 0.0);
+	16r2018 or 16r201C or 16r3008 or 16r300A or 16r300C or 16r300E or 16r3010 or 16r3014 or 16r3016 or 16r3018 or 16r301A or 16r301D or
+	16rFF08 or 16rFF3B or 16rFF5B or 16rFF5F =>
+		k = Hopen;
+	16r2019 or 16r201D or 16r3009 or 16r300B or 16r300D or 16r300F or 16r3011 or 16r3015 or 16r3017 or 16r3019 or 16r301B or 16r301E or 16r301F or
+	16rFF09 or 16rFF3D or 16rFF5D or 16rFF60 =>
+		k = Hclose;
+	16r30FB =>
+		k = Hmid;
+	16r3001 or 16r3002 or 16rFF0C or 16rFF0E or 16rFF1A or 16rFF1B =>
+		k = -1;
+	* =>
+		return (0, 0.0, 0.0);
+	}
+	feat := "halt";
+	if(s.up)
+		feat = "vhal";
+	(ok, pl, da) := adjusted(f, s, feat);
+	if(!ok || da > -0.4 * f.size) {
+		case s.c {
+		16r2018 or 16r201C =>
+			return (Nopen, 0.0, 0.0);
+		16r2019 or 16r201D =>
+			return (Nclose, 0.0, 0.0);
+		}
+		return (0, 0.0, 0.0);
+	}
+	if(k == Hmid)
+		return (Hmid, -da, pl);
+	if(k == -1) {
+		k = Hclose;
+		if(pl < 0.1 * da)
+			k = Hmid;
+	}
+	return (k, -da, pl);
+}
+
+slotof(f: ref Typeface, c: int): ref Slot
+{
+	s := "";
+	s[0] = c;
+	a := shape(f, s);
+	if(len a != 1)
+		return nil;
+	return a[0];
+}
+
+trimpair(fa: ref Typeface, a: int, fb: ref Typeface, b: int): (int, real)
+{
+	if(a < 16r2018 && b < 16r2018 || fa == nil || fb == nil || fa.trim & 1 || fb.trim & 1 || adjusts(fa) || adjusts(fb))
+		return (0, 0.0);
+	(sa, sb) := (slotof(fa, a), slotof(fb, b));
+	if(sa == nil || sb == nil)
+		return (0, 0.0);
+	(ka, wa, nil) := blankhalf(fa, sa);
+	if(ka == 0)
+		return (0, 0.0);
+	(kb, wb, nil) := blankhalf(fb, sb);
+	if(ka == Hclose && (kb == Hclose || kb == Hmid || kb == Nclose))
+		return (1, wa);
+	if(kb == Hopen && ka != Nclose)
+		return (2, wb);
+	return (0, 0.0);
+}
+
+opener(f: ref Typeface, c: int): int
+{
+	if(f == nil || c < 16r2018 || f.trim & 1 || adjusts(f) || (s := slotof(f, c)) == nil)
+		return 0;
+	(k, nil, nil) := blankhalf(f, s);
+	return k == Hopen;
+}
+
+# the languages whose letters fonts have forms of their own for, and
+# OpenType's names of them
+langtags := array[] of {
+	("zh-hk", "ZHH "), ("zh-hant-hk", "ZHH "), ("zh-mo", "ZHH "), ("zh-tw", "ZHT "), ("zh-hant", "ZHT "), ("zh", "ZHS "), ("ja", "JAN "), ("ko", "KOR "),
+	("tr", "TRK "), ("az", "AZE "), ("crh", "CRT "), ("tt", "TAT "), ("kk", "KAZ "), ("ro", "ROM "), ("mo", "MOL "), ("nl", "NLD "), ("ca", "CAT "), ("pl", "PLK "),
+	("mt", "MTS "), ("gn", "GUA "), ("cy", "WEL "), ("sr", "SRB "), ("mk", "MKD "), ("bg", "BGR "), ("ba", "BSH "), ("cv", "CHU "),
+	("ur", "URD "), ("sd", "SND "), ("fa", "FAR "), ("ks", "KSH "), ("mr", "MAR "), ("ne", "NEP "),
+};
+
+inlang(f: ref Typeface, lang: string): ref Typeface
+{
+	if(f == nil || lang == nil || f.lang != nil)
+		return f;
+	tag: string;
+	for(i := 0; i < len langtags && tag == nil; i++) {
+		(l, t) := langtags[i];
+		if(len lang >= len l && lang[0:len l] == l && (len lang == len l || lang[len l] == '-'))
+			tag = t;
+	}
+	if(tag == nil)
+		return f;
+	key := "in=" + tag;
+	h := (hashstr(key) & 16r7FFFFFFF) % Nfcache;
+	if(fcache == nil)
+		fcache = array[Nfcache] of list of ref Fcache;
+	for(cl := fcache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.base == f && c.key == key)
+			return c.f;
+	}
+	n := ref *f;
+	n.lang = tag;
+	n.fkey = key + ";" + f.fkey;
+	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
+	return n;
+}
+
+trimmed(f: ref Typeface, how: int): ref Typeface
+{
+	if(f == nil || f.trim == how)
+		return f;
+	key := sys->sprint("trim=%d", how);
+	h := (hashstr(key) & 16r7FFFFFFF) % Nfcache;
+	if(fcache == nil)
+		fcache = array[Nfcache] of list of ref Fcache;
+	for(cl := fcache[h]; cl != nil; cl = tl cl) {
+		c := hd cl;
+		if(c.base == f && c.key == key)
+			return c.f;
+	}
+	n := ref *f;
+	n.trim = how;
+	if(how == 2)
+		n.whole = f;
+	fcache[h] = ref Fcache(f, key, n.nokern, n) :: fcache[h];
+	return n;
+}
+
+positions0(f: ref Typeface, a: array of ref Slot): (array of real, array of real, array of real, array of int, real)
 {
 	xs := array[len a] of real;
 	adv := array[len a] of real;

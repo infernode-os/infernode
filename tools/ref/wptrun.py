@@ -334,7 +334,7 @@ def bytes_(v):
 
 class PyGet(dict):
     def first(self, k, d=None):
-        v = self.get(k)
+        v = dict.get(self, bytes_(k))
         return v[0] if v else d
 
     def get_list(self, k):
@@ -511,28 +511,36 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return runpy(self, path)
         self.send_error(405)
 
-    def testdriver(self, what, key):
+    def testdriver(self, what, key, said=None):
         """tools/ref/testdriver-vendor.js waits here for charonbatch to
         have done what the page asked for"""
         with TDLOCK:
             ev = TESTDRIVER.setdefault(key, threading.Event())
+        body = b'ok\n'
         if what == 'done':
+            if said:    # (an answer, a character's number at a time)
+                with TDLOCK:
+                    TDSAID[key] = ''.join(chr(int(c, 16)) for c in said.split('.') if c)
             ev.set()
         else:
             ev.wait(10)
             with TDLOCK:
                 TESTDRIVER.pop(key, None)
+                if key in TDSAID:
+                    body = TDSAID.pop(key).encode('utf-8', 'replace')
+                elif not ev.is_set():
+                    body = b''
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', '3')
+        self.send_header('Content-Length', str(len(body)))
         self.end_headers()
-        self.wfile.write(b'ok\n')
+        self.wfile.write(body)
 
     def do_GET(self):
-        m = re.match(r'/_testdriver/(wait|done)/([\w-]+)$', self.path)
+        m = re.match(r'/_testdriver/(wait|done)/([\w-]+)(?:/([0-9a-f.]*))?$', self.path)
         if m:
-            return self.testdriver(m.group(1), m.group(2))
+            return self.testdriver(m.group(1), m.group(2), m.group(3))
         # wptserve's ?pipe=status(N) and pipe=header(Name,Value): the
         # file, with that status and those headers; its FILE.headers
         # sidecars: the file, with those headers; a .sub. file with its
@@ -552,13 +560,14 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         if pipe:
             for k, v in re.findall(r'header\(([^,()]*),([^()]*)\)', urllib.parse.unquote(pipe.group(1))):
                 hdrs.append((k, v))
+        slow = pipe and re.search(r'trickle\(([^()]*)\)', urllib.parse.unquote(pipe.group(1)))
         sub = '.sub.' in os.path.basename(path)
         rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
             b'TestRendered' in open(path, 'rb').read()
         vendor = self.path.split('?')[0] == '/resources/testdriver-vendor.js'
         if vendor:
             path = os.path.join(ROOT, 'tools/ref/testdriver-vendor.js')
-        elif not m and not hdrs and not rendered and not sub:
+        elif not m and not hdrs and not rendered and not sub and not slow:
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
@@ -578,10 +587,25 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
+        if slow:    # (dN: wait N seconds; N: send so many bytes; rN: the last N of these again)
+            steps = slow.group(1).split(':')
+            again = steps[-1].startswith('r')
+            if again:
+                steps, last = steps[:-1], steps[-(int(steps[-1][1:] or 1) + 1):-1]
+            while body and steps:
+                for s in steps:
+                    if s.startswith('d'):
+                        self.wfile.flush()
+                        time.sleep(float(s[1:]))
+                    elif s:
+                        self.wfile.write(body[:int(s)])
+                        body = body[int(s):]
+                steps = last if again and any(s and s[0] != 'd' for s in last) else None
         self.wfile.write(body)
 
 
 TESTDRIVER = {}	# what pages wait to have done, by key
+TDSAID = {}		# and what was answered, where they asked something
 TDLOCK = threading.Lock()
 
 

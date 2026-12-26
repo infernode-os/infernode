@@ -69,9 +69,22 @@ modbyurl(url: string): ref Mod
 	return nil;
 }
 
+modlost := 0;	# a module imported could not be had (dn_evalmodule's)
+
+# a specifier (or a module's key), and the type asked for with it, "" if none
+splittype(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == 0)
+			return (s[0:i], s[i+1:]);
+	return (s, "");
+}
+
 # the default loader: files, relative to the referrer's directory
 fileloader(referrer, spec: string): (string, string, string)
 {
+	(spec, nil) = splittype(spec);
+	(referrer, nil) = splittype(referrer);
 	url := resolvepath(referrer, spec);
 	fd := sys->open(url, Sys->OREAD);
 	if(fd == nil)
@@ -131,8 +144,13 @@ loadmodule(url, src: string, inline: int): ref Mod
 	m: ref Mod;
 	if(!inline && (m = modbyurl(url)) != nil)
 		return m;
-	if(!inline && len url > 5 && url[len url-5:] == ".json")
-		src = "export default " + jsonmodulesource(src) + ";";
+	if(!inline) {
+		(path, kind) := splittype(url);
+		if(kind == "json" || kind == "" && len path > 5 && path[len path-5:] == ".json")
+			src = "export default " + jsonmodulesource(src) + ";";
+		else if(kind == "text")
+			src = "export default " + jsonquote(src) + ";";
+	}
 	mt0 := sys->millisec();
 	nscripts++;
 	scriptchars += len src;
@@ -199,9 +217,17 @@ loadmodule(url, src: string, inline: int): ref Mod
 		ld := loader;
 		if(ld == nil)
 			ld = fileloader;
+		(nil, kind) := splittype(spec);
+		if(len kind > 0 && kind[0] == 1)	# (HTML 8.1.6.7.3)
+			throwerr(SyntaxError, "unknown import attribute " + kind[1:]);
 		(rurl, rsrc, lerr) := ld(url, spec);
-		if(lerr != nil)
-			throwerr(SyntaxError, lerr);
+		if(lerr != nil) {
+			if(len lerr > 11 && lerr[0:11] == "cannot load")
+				modlost = 1;
+			throwerr(TypeError, lerr);
+		}
+		if(kind != "")
+			rurl += "\u0000" + kind;
 		dep := modbyurl(rurl);
 		if(dep == nil)
 			dep = loadmodule(rurl, rsrc, 0);
@@ -746,6 +772,8 @@ dynimport(spec, opts: V): V
 						v := get(w.x, ks[i], w);
 						if(v.t != Tstr)
 							typeerr("import attribute values must be strings");
+						if(keystr(ks[i]) == "type")
+							s += "\u0000" + str(v.x);
 					}
 				}
 			}
@@ -771,9 +799,12 @@ importjob(nil: V, nil, nil: int, nil: V, f: int): V
 		ld := loader;
 		if(ld == nil)
 			ld = fileloader;
+		(nil, kind) := splittype(spec);
 		(url, src, err) := ld(referrer, spec);
 		if(err != nil)
 			throwerr(TypeError, err);
+		if(kind != "")
+			url += "\u0000" + kind;
 		m := loadmodule(url, src, 0);
 		linkmodule(m);
 		evaluatemodule(m);

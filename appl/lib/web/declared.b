@@ -563,7 +563,12 @@ match(g: ref G, v: array of ref Tok, i: int): list of ref M
 							s = nil;
 						if(suffix(g.s, "-gradient"))
 							s = css->gradienttext(s);
-						m = one(i+1, g.as + "(" + s + ")");
+						as := g.as;
+						if(suffix(g.s, "image-set")) {
+							as = "image-set";
+							s = setoptions(s);
+						}
+						m = one(i+1, as + "(" + s + ")");
 						(hd m).r.parts = (hd l).r.parts;
 						break;
 					}
@@ -980,7 +985,7 @@ declare(p, value: string): (int, string, list of (string, string))
 	if(q == nil)
 		return no;
 	raw := css->tokenize(value);
-	v := nows(raw);
+	v := css->rekey(q.name, nows(raw), 0);
 	if(len v == 0 || bad(v))
 		return no;
 	for(i := 0; i < len v; i++)
@@ -1118,6 +1123,8 @@ declare1(q: ref Prop, v: array of ref Tok): (int, string, list of (string, strin
 		return (0, nil, nil);
 	if(s == nil && len v > 0)
 		return (0, nil, nil);
+	if(q.name == "flex-flow" && s == "nowrap")
+		s = "row";	# (both initial: the first said)
 	return (1, s, l);
 }
 
@@ -1962,6 +1969,39 @@ rectangles(l: list of string): int
 	return 1;
 }
 
+# image-set()'s options, each with its resolution (1x where it gives none)
+setoptions(s: string): string
+{
+	a := commas(s);
+	r := "";
+	for(i := 0; i < len a; i++) {
+		o := a[i];
+		(e, depth, q) := (0, 0, 0);	# the end of the image
+		for(; e < len o; e++) {
+			c := o[e];
+			if(q) {
+				if(c == '\\')
+					e++;
+				else if(c == q)
+					q = 0;
+			} else if(c == '"' || c == '\'')
+				q = c;
+			else if(c == '(')
+				depth++;
+			else if(c == ')')
+				depth--;
+			else if(c == ' ' && depth == 0)
+				break;
+		}
+		if(e >= len o || e + 6 <= len o && o[e:e+6] == " type(")
+			o = o[0:e] + " 1x" + o[e:];
+		if(i > 0)
+			r += ", ";
+		r += o;
+	}
+	return r;
+}
+
 # ---- a shorthand from its longhands ----
 
 commas(s: string): array of string
@@ -2701,6 +2741,20 @@ ismath(t: ref Tok): int
 	return 0;
 }
 
+# random()'s key as css->rekey writes it: a name, element-scoped, the
+# property's identifier
+randkey(w: array of ref Tok): int
+{
+	i := 0;
+	if(i < len w && w[i].kind == Kident && prefix(w[i].s, "--"))
+		i++;
+	if(i < len w && w[i].kind == Kident && lower(w[i].s) == "element-scoped")
+		i++;
+	if(i < len w && w[i].kind == Kident && prefix(w[i].s, "ua-"))
+		i++;
+	return i == len w;
+}
+
 args(v: array of ref Tok): list of array of ref Tok
 {
 	l: list of array of ref Tok;
@@ -2846,9 +2900,18 @@ mathfn(t: ref Tok): ref X
 		pre = "no-clamp";
 		l = w[1:] :: tl l;
 	}
+	fx: ref X;	# random()'s fixed number
 	if(f == "random" && l != nil) {
 		w := nows(hd l);
-		if(len w > 0 && w[0].kind == Kident) {
+		if(len w > 1 && w[0].kind == Kident && lower(w[0].s) == "fixed") {
+			fx = arg(w[1:]);
+			if(!isa(fx.t, NUM) || w[1].kind == Knumber && (w[1].n < 0.0 || w[1].n >= 1.0) || w[1].kind != Knumber && w[1].kind != Kfunction || len w > 2)
+				raise Bad;
+			pre = "fixed " + css->tostring(w[1:]);
+			if(w[1].kind == Kfunction && fx.op == Xnum)
+				pre = "fixed calc(" + css->tostring(array[] of {ref Tok(Knumber, nil, fx.n, 0, nil)}) + ")";
+			l = tl l;
+		} else if(len w > 0 && w[0].kind == Kident && randkey(w)) {
 			for(i := 0; i < len w; i++) {
 				if(i > 0)
 					pre += " ";
@@ -2864,6 +2927,18 @@ mathfn(t: ref Tok): ref X
 			a[i++] = ref X(Xword, 0.0, nil, nil, "none", nil);
 		else
 			a[i++] = arg(hd l);
+	}
+	if(f == "random" && fx != nil && fx.op == Xnum && len a >= 2 && known(a) && (a[0].u == "" || a[0].u == "px" || a[0].u == "deg" || a[0].u == "s") && !(fx.n != fx.n)) {
+		step := 0.0;
+		if(len a > 2)
+			step = a[2].n;
+		b := lesser(lesser(fx.n, 0.0, 1), 0.999999, 0);
+		(l0, h0) := (a[0].n, a[1].n);
+		if(h0 <= l0)
+			return leaf(l0, a[0].u);
+		if(step <= 0.0)
+			return leaf(l0 + b * (h0 - l0), a[0].u);
+		return leaf(l0 + math->floor(b * (math->floor((h0 - l0) / step + 1e-6) + 1.0)) * step, a[0].u);
 	}
 	(lo, hi) := (1, 1);
 	case f {
@@ -3874,6 +3949,9 @@ typ(g: ref G, v: array of ref Tok, i: int): list of ref M
 	"string" =>
 		if(t.kind == Kstring)
 			s = quoted(t.s);
+	"string-url" =>	# (an address, written as a string)
+		if(t.kind == Kstring)
+			s = "url(" + quoted(t.s) + ")";
 	"url" =>
 		if(t.kind == Kurl)
 			s = "url(" + quoted(t.s) + ")";

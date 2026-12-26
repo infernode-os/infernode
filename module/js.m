@@ -243,6 +243,11 @@ Js: module
 		Click =>		# button 1 on node n; the reply is 1 if a handler prevented the default action
 			node:	int;
 			x, y:	int;	# page coordinates
+			only:	int;	# 1: the click alone, its button's going down and up told before, or none (a label's control)
+			reply:	chan of int;
+		Press =>		# button 1 went down on node n; came up (node 0, x < 0), with no click
+			node:	int;
+			x, y:	int;	# page coordinates
 			reply:	chan of int;
 		Input =>		# a form control's value was changed by the user (the document has the new value)
 			node:	int;
@@ -253,7 +258,8 @@ Js: module
 			reply:	chan of int;
 		Key =>		# a key typed into node n (0: the document)
 			node:	int;
-			key:	int;
+			key:	int;	# a character, or a rune of the keyboard's
+			how:	int;	# what is held: 1 shift, 2 control, 4 alt, 8 meta; 16 it only goes down, 32 only comes up
 			reply:	chan of int;
 		Move =>		# the pointer moved, with no button held, to node n (0: off the page)
 			node:	int;

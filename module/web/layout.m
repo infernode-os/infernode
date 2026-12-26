@@ -176,7 +176,7 @@ Layout: module
 		orthcb:	int;	# an orthogonal shell's inner box made positioned by the shell, not by its element: the containing block its absolutely positioned descendants have is really outside it
 		subbase:	array of int;	# a subgrid: its parent's column baselines, from each of its own columns' start (2*c) and end (2*c+1), -1 none (layout.b's own)
 		subbown:	array of int;	# and whether an item with a baseline of its own is among them
-		gbase:	cyclic ref Box;	# a grid: the item its first baseline is its, nil for none (layout.b's own)
+		gbase:	cyclic ref Box;	# a grid or flex container: the item its first baseline is its, nil for none (layout.b's own)
 		icbsplit:	cyclic ref Box;	# a block-level box a positioned inline box held, split out of it: that box is its descendants' containing block (layout.b's own)
 		subcn:	int;	# a subgrid written across its parent: how many of its rows it spans, its columns before those are sized
 		shell:	cyclic ref Box;	# the box orth is of: an orthogonal shell's inner box's
@@ -199,6 +199,9 @@ Layout: module
 		pctb:	int;	# a shell's: what the percentages of its padding and margins are of, when last known
 		alien:	int;	# a frame that shows a page of another origin
 		math:	ref Mbox;	# a MathML element's, laid out by its own rules (kind Kflex)
+		lbase:	cyclic ref Box;	# a grid or flex container: the item its last baseline is its
+		zw, zh:	real;	# the border box calc-size() last came to, unrounded
+		ogen:	int;	# a shell's inner box: which layout laid it out (layout.b's own)
 	};
 
 	# what a formula's box is besides its children
@@ -296,11 +299,12 @@ Layout: module
 	# selected by the next paint (nil: none)
 	slideto:	fn(b: ref Box, x: int): string;	# the value of the slider b at x in its border box
 	listrows:	fn(d: ref Dom->Doc, n: int): int;	# the rows of a select shown as a list box, 0 for one that drops down
+	transform:	fn(s: string, t: int, first: int, lang: string): string;	# text-transform t of s, first: its first letter begins a word
 	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
 	caretat:	fn(root: ref Box, d: ref Dom->Doc, st: ref Style->St, n, o: int): (int, Draw->Rect);	# where the caret of what is edited is drawn, before offset o of text node n (or before or in element n): 0 nowhere; 1 the character there highlighted ("caret"); 2 the rectangle, in caretcolour
 	caretpaint:	fn(dst: ref Draw->Image, r: Draw->Rect, st: ref Style->St);
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: list of (string, array of (int, int, int)));	# what is highlighted, the lowest first: "highlight(name)", "target-text", "selection", each with its text
-	scrolledto:	fn(p: Draw->Point);	# where the document is scrolled to, for boxat, until it is next painted
+	scrolledto:	fn(p: Draw->Point, w, h: int);	# where the document is scrolled to and how much shows, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
 	hitoff:	fn(): Draw->Point;	# where the last replaced box boxat found has the point, from its border box's corner
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated

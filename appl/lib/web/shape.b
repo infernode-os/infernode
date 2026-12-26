@@ -705,6 +705,10 @@ outline(sh: ref Bshape, w, h: real): ref Outline
 			(rx, ry) = (rx + grown, ry + grown);
 		o.ellipse(cx, cy, rx, ry);
 	Style->SHpolygon =>
+		if(sh.round != nil && len sh.l > 4) {
+			roundpoly(o, sh.l, w, h, sh.round[0].resolve(w));
+			break;
+		}
 		for(i := 0; i + 1 < len sh.l; i += 2) {
 			x := sh.l[i].resolve(w);
 			y := sh.l[i+1].resolve(h);
@@ -724,6 +728,48 @@ outline(sh: ref Bshape, w, h: real): ref Outline
 		return nil;
 	}
 	return o;
+}
+
+# a polygon with its corners rounded by r, or by as much as half of the
+# shorter side at each has room for (Shapes 1's polygon())
+roundpoly(o: ref Outline, l: array of Len, w, h, r: real)
+{
+	n := len l / 2;
+	xs := array[n] of real;
+	ys := array[n] of real;
+	for(i := 0; i < n; i++)
+		(xs[i], ys[i]) = (l[2*i].resolve(w), l[2*i+1].resolve(h));
+	for(i = 0; i < n; i++) {
+		p := (i + n - 1) % n;
+		q := (i + 1) % n;
+		(ax, ay) := (xs[p] - xs[i], ys[p] - ys[i]);
+		(bx, by) := (xs[q] - xs[i], ys[q] - ys[i]);
+		(la, lb) := (math->hypot(ax, ay), math->hypot(bx, by));
+		t := 0.0;
+		half := 0.0;	# half the angle between the sides
+		if(la > 0.0 && lb > 0.0) {
+			half = math->atan2(math->fabs(ax*by - ay*bx), ax*bx + ay*by) / 2.0;
+			tn := math->tan(half);
+			if(tn > 1e-6 && half < Math->Pi/2.0 - 1e-6)
+				t = fmin(r / tn, fmin(la, lb) / 2.0);
+		}
+		(x0, y0, x1, y1) := (xs[i], ys[i], xs[i], ys[i]);
+		if(t > 0.0) {
+			(x0, y0) = (xs[i] + ax*t/la, ys[i] + ay*t/la);
+			(x1, y1) = (xs[i] + bx*t/lb, ys[i] + by*t/lb);
+		}
+		if(i == 0)
+			o.move(x0, y0);
+		else
+			o.line(x0, y0);
+		if(t > 0.0) {
+			# an arc of pi less the angle, touching both sides: its
+			# control points along them
+			k := 4.0/3.0 * math->tan((Math->Pi - 2.0*half) / 4.0) * math->tan(half);
+			o.curve(x0 + (xs[i] - x0)*k, y0 + (ys[i] - y0)*k, x1 + (xs[i] - x1)*k, y1 + (ys[i] - y1)*k, x1, y1);
+		}
+	}
+	o.close();
 }
 
 side(kind: int, l: Len, basis, a, b: real): real

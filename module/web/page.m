@@ -78,12 +78,17 @@ Page: module
 		update:	fn(p: self ref Pg);	# restyle and relayout after the document changed
 		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was
+		custom:	fn(p: self ref Pg, st: ref Style->St, name: string, what: int): string;	# its custom property's text ('t'), as registered its syntax ('s'), the names of those registered it has ('n')
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
 		moved:	fn(p: self ref Pg): list of string;	# style->moved and style->mixes, of the Style its styles are made by
 		timeline:	fn(p: self ref Pg, n: int, what, range: string): string;	# layout->timelineof, as it is scrolled now
 		refused:	fn(p: self ref Pg, n: int, what: string);	# a transition of n's told of that is not to be: style->refused
 		mixes:	fn(p: self ref Pg, prop, a, b: string): int;
 		unshown:	fn(p: self ref Pg, n: int): ref Style->St;	# stylefor's, of what is in something not shown too
+		cisautos:	fn(p: self ref Pg): int;	# Style->cisautos
+		density:	fn(p: self ref Pg, n: int): real;	# an img's image's pixels to the px
+		sized:	fn(p: self ref Pg): int;	# whether the styles just asked for are by a container's size, which a layout is to say
+		pseudoof:	fn(p: self ref Pg, n: int, which: string): ref Style->St;	# its pseudo-element's style, a box or none
 		declared:	fn(p: self ref Pg, n: int, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
 		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it

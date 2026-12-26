@@ -12,7 +12,13 @@
 # and that transitions and animations are told of: a page that waits for
 # an animationend, as Microsoft's sign-in does, gets one.
 #
-# The page is loaded twice in the one session: the first page's realm
+# Then tests/js/pages/ui.html: what a person's use of a page is told of
+# and does (clicks and their activation, details of one name, focus into
+# a shadow tree, drag data, ElementInternals, a form control's validity),
+# sheets loaded, changed and told of, contain-intrinsic-size's kept
+# sizes, stretch, if(), XML written out, text as shown.
+#
+# dom.html is loaded twice in the one session: the first page's realm
 # compiles the engine's start-up scripts and leaves them as an image
 # (Js->Shared), and the second runs from that image, as every page after
 # a session's first does.  Both must pass, the first having made the
@@ -62,7 +68,18 @@ case "$title/$title2" in
 	case "$title" in
 	"PASS "*)
 		echo "PASS: web.html, $title"
-		exit 0 ;;
+		out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+			"/dis/tests/js/jspage.dis -w 4000 file:///tests/js/pages/ui.html; echo halt > '#c/sysctl'" 2>&1)
+		title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
+		case "$title" in
+		"PASS "*)
+			echo "PASS: ui.html, $title"
+			exit 0 ;;
+		esac
+		echo "FAIL: ui.html, title '${title:-none}'"
+		echo "$out" | grep 'FAIL' | sed 's/^/    /'
+		[ -n "$title" ] || echo "$out" | tail -20 | sed 's/^/    /'
+		exit 1 ;;
 	esac
 	echo "FAIL: web.html, title '${title:-none}'"
 	echo "$out" | grep 'FAIL' | sed 's/^/    /'

@@ -15,7 +15,43 @@
 	};
 	const T = window.test_driver_internal;
 	T.in_automation = true;
-	T.click = (elem, at) => hand('click', Math.round(at.x), Math.round(at.y));
+	T.click = async (elem, at) => {
+		const x = Math.round(at.x), y = Math.round(at.y);
+		await hand('hover', x, y);
+		return hand('click', x, y);
+	};
+	const HELD = {0xe008: 1, 0xe009: 2, 0xe00a: 4, 0xe03d: 8, 0xe050: 1, 0xe051: 2, 0xe052: 4, 0xe053: 8};
+	let held = 0;
+	const key = (k, how) => {	// down (16), up (32) or both (0)
+		const m = HELD[k];
+		if (m && !(how & 32))
+			held |= m;
+		if (m && how & 32)
+			held &= ~m;
+		return hand('key', k, held | how);
+	};
+	T.send_keys = async (elem, keys) => {
+		if (!elem.contains(document.activeElement) && !(elem.shadowRoot && elem.shadowRoot.activeElement))
+			elem.focus();
+		held = 0;
+		for (const c of keys) {
+			const k = c.codePointAt(0);
+			if (HELD[k])	// (held for the rest of them)
+				await key(k, 16);
+			else
+				await key(k, 0);
+		}
+		held = 0;
+	};
+	const ask = async (what, elem) => {	// of an element, found by a mark it has while it is asked about
+		const mark = String(++n);
+		elem.setAttribute('data-charon-asked', mark);
+		const r = await hand(what, mark, 0);
+		elem.removeAttribute('data-charon-asked');
+		return r === 'ok\n' ? '' : r;
+	};
+	T.get_computed_role = (elem) => ask('role', elem);
+	T.get_computed_label = (elem) => ask('label', elem);
 	T.action_sequence = async (sources) => {
 		const ticks = Math.max(0, ...sources.map((s) => s.actions.length));
 		let x = 0, y = 0, down = false;
@@ -32,8 +68,7 @@
 				switch (a && a.type) {
 				case 'pointerMove':
 					[x, y] = where(a).map(Math.round);
-					if (!down)
-						await hand('hover', x, y);
+					await hand('hover', x, y);
 					break;
 				case 'pointerDown':
 					down = true;
@@ -49,8 +84,12 @@
 				case 'scroll':
 					await hand('wheel', ...where(a).map(Math.round), a.deltaX || 0, a.deltaY || 0);
 					break;
-				case 'keyDown': case 'keyUp':
-					throw new Error('testdriver: keys are not typed here');
+				case 'keyDown':
+					await key(a.value.codePointAt(0), 16);
+					break;
+				case 'keyUp':
+					await key(a.value.codePointAt(0), 32);
+					break;
 				}
 			}
 	};

@@ -27,3 +27,14 @@ css/selectors/invalidation/has-complexity.html
 css/css-cascade/layer-font-face-override.html
 # 2026-12-25: 580 subtests of transitions 200 ms apart, 75 to 95 s alone, past the time a page is given: how many are told is the machine's load
 css/css-transitions/properties-value-inherit-002.html
+# 2026-12-26: 580 subtests of transitions, 73 s alone (3x, none lost), past the time a page is given: how many are told is the machine's load
+css/css-transitions/properties-value-001.html
+# 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
+dom/nodes/moveBefore/continue-css-animation-left.html
+dom/nodes/moveBefore/continue-css-animation-transform.html
+html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfercontrol.to.offscreen.w.html
+scroll-animations/animation-trigger/animation-trigger-once-play-state.tentative.html
+scroll-animations/scroll-timelines/effect-updateTiming.html
+# 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
+css/css-fonts/crash-large-grapheme-cluster.html
+css/css-transitions/properties-value-inherit-001.html

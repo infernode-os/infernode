@@ -22,6 +22,8 @@ TARG=\
 	canvas.dis\
 	mathml.dis\
 	declared.dis\
+	aria.dis\
+	innertext.dis\
 
 MODULES=
 
@@ -51,6 +53,8 @@ SYSMODULES=\
 	web/canvas.m\
 	web/mathml.m\
 	web/declared.m\
+	web/aria.m\
+	web/innertext.m\
 	styx.m\
 	styxservers.m\
 	js.m\

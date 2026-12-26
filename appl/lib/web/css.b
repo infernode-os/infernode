@@ -776,6 +776,13 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	"supports" =>
 		return (ref Rule.Supports(selprefixes(prelude), sub), i);
 	"container" =>
+		for(k := 0; k < len prelude; k++)
+			case prelude[k].kind {
+			Kident or Kfunction or Kws or Kcomma or Kblock =>
+				;
+			* =>
+				return (nil, i);	# (no name, and no condition even unknown)
+			}
 		return (ref Rule.Container(prelude, sub), i);
 	"layer" =>
 		names := layernames(prelude);
@@ -1710,7 +1717,8 @@ pseudoclasses := array[] of {
 	"-charon-base", "-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
-	"future", "host", "hover", "in-range", "indeterminate", "invalid",
+	"future", "host", "hover", "in-range", "indeterminate", "interest-source",
+	"interest-target", "invalid",
 	"last-child", "last-of-type", "link", "local-link", "modal", "muted",
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
@@ -2217,13 +2225,183 @@ quoted(s: string): string
 	return r + "\"";
 }
 
+hasrandom(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kids != nil && (v[i].kind == Kfunction && v[i].s == "random" || hasrandom(v[i].kids)))
+			return 1;
+	return 0;
+}
+
+rekey(nm: string, v: array of ref Tok, inif: int): array of ref Tok
+{
+	if(!hasrandom(v))
+		return v;
+	return rekey1(nm, v, inif, array[1] of {0});
+}
+
+rekey1(nm: string, v: array of ref Tok, inif: int, n: array of int): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := r[i] = v[i];
+		if(t.kids == nil)
+			continue;
+		kids := t.kids;
+		fnn := "";
+		if(t.kind == Kfunction)
+			fnn = t.s;
+		if(fnn == "random") {
+			n[0]++;
+			if(!inif)
+				kids = randomkey(nm, n[0], kids);
+		}
+		if(hasrandom(kids))
+			kids = rekey1(nm, kids, inif && fnn != "if", n);
+		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, kids);
+	}
+	return r;
+}
+
+# random()'s arguments v, the nth of property nm's value: the name, the
+# scope and the property's own identifier its first says, or stands for
+randomkey(nm: string, n: int, v: array of ref Tok): array of ref Tok
+{
+	for(e := 0; e < len v && v[e].kind != Kcomma; e++)
+		;
+	name, ua: ref Tok;
+	el := 0;
+	nw := 0;
+	for(i := 0; i < e; i++) {
+		if(v[i].kind == Kws)
+			continue;
+		if(v[i].kind != Kident) {
+			if(nw > 0)
+				return v;	# fixed 0.5, or none
+			break;
+		}
+		nw++;
+		w := v[i].s;
+		if(len w > 2 && w[0:2] == "--") {
+			if(name != nil)
+				return v;
+			name = v[i];
+			continue;
+		}
+		if(len w > 3 && w[0:3] == "ua-") {
+			if(ua != nil)
+				return v;
+			ua = v[i];
+			continue;
+		}
+		case lower(w) {
+		"auto" =>
+			nw--;
+			for(i++; i < e; i++)
+				if(v[i].kind != Kws)
+					return v;
+			v = v[e+1:];
+			e = len v;
+		"element-scoped" =>
+			if(el++)
+				return v;
+		"property-scoped" =>
+			if(ua != nil)
+				return v;
+			ua = ref Tok(Kident, "ua-" + nm, 0.0, 0, nil);
+		"property-index-scoped" =>
+			if(ua != nil)
+				return v;
+			ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+		* =>
+			return v;	# (no key, or fixed)
+		}
+	}
+	rest := v;
+	if(nw == 0) {
+		el = 1;
+		ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+	} else {
+		if(e >= len v)
+			return v;
+		rest = v[e+1:];
+	}
+	r := array[6 + len rest] of ref Tok;
+	k := 0;
+	ws := ref Tok(Kws, " ", 0.0, 0, nil);
+	if(name != nil)
+		r[k++] = name;
+	if(el) {
+		if(k > 0)
+			r[k++] = ws;
+		r[k++] = ref Tok(Kident, "element-scoped", 0.0, 0, nil);
+	}
+	if(ua != nil) {
+		if(k > 0)
+			r[k++] = ws;
+		r[k++] = ua;
+	}
+	r[k++] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	r[k:] = rest;
+	return r[0:k + len rest];
+}
+
+# whether token b written after a would be read as part of it
+runsinto(a, b: ref Tok): int
+{
+	case a.kind {
+	Kident or Katkeyword or Khash or Kdimension or Knumber =>
+		;
+	* =>
+		return 0;
+	}
+	case b.kind {
+	Kident or Kfunction or Kurl =>
+		return 1;
+	Knumber or Kpercent or Kdimension =>
+		return signstr(b) == "" && b.n >= 0.0;
+	Kblock =>
+		return a.kind == Kident && b.s == "(";
+	}
+	return 0;
+}
+
+# an identifier as it is written: what is no part of one escaped
+identstr(s: string): string
+{
+	if(len s > 1 && (s[0] == 'U' || s[0] == 'u') && s[1] == '+')
+		return s;	# (a unicode-range, kept as one)
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c <= ' ' || c < 16r80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'))
+			break;
+	}
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c < ' ' || c == 16r7f)
+			r += sys->sprint("\\%x ", c);
+		else if(c >= 16r80 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')
+			r[len r] = c;
+		else
+			r += "\\" + s[i:i+1];
+	}
+	return r;
+}
+
 tostring(v: array of ref Tok): string
 {
 	r := "";
 	for(i := 0; i < len v; i++) {
 		t := v[i];
+		if(i > 0 && runsinto(v[i-1], t))
+			r += "/**/";	# (var() can put two words side by side: Syntax 3 §9)
 		case t.kind {
-		Kident or Kdelim =>
+		Kident =>
+			r += identstr(t.s);
+		Kdelim =>
 			r += t.s;
 		Kfunction =>
 			r += t.s + "(" + tostring(t.kids) + ")";
@@ -2276,7 +2454,12 @@ numstr(n: real): string
 {
 	if(n == real int n)
 		return string int n;
-	return sys->sprint("%g", n);
+	s := sys->sprint("%g", n);
+	if(s[0] == '.')
+		return "0" + s;
+	if(len s > 1 && s[0] == '-' && s[1] == '.')
+		return "-0" + s[1:];
+	return s;
 }
 
 attrops := array[] of {"", "=", "~=", "|=", "^=", "$=", "*="};

@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 147 | 119 |
+| Bugs, known | 146 | 118 |
 | Not looked into yet (Chromium passes) | 162 | 162 |
-| Features Charon lacks | 406 | 291 |
-| Needs the user's decision (data, fonts) | 19 | 19 |
-| Needs more of the test harness | 45 | 12 |
+| Features Charon lacks | 407 | 289 |
+| Needs the user's decision (data, fonts) | 17 | 17 |
+| Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 519 | 0 |
+| Failing in Chromium too | 516 | 0 |
 
 ## Bugs, known
 
@@ -68,8 +68,6 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - **C** `css/css-break/grid/monolithic-overflow-006.html`
 - A list box select with appearance: base-select (1)
   - **C** `html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance.html`
-- A percentage height across the lines in a stretched flex item, as a container's size (1)
-  - **C** `css/css-writing-modes/orthogonal-container-query-in-shrink-to-fit-flex.html`
 - A position-area past the initial containing block in a right-to-left document (1)
   - **C** `css/css-anchor-position/position-area-overflow-icb-004-rtl.html`
 - A rule in a shadow tree changed or matched through ::part or a slot (1)
@@ -235,9 +233,9 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
   - **C** `css/css-counter-styles/hebrew/counter-hebrew-nested.html`
+  - **C** `css/css-fonts/font-language-override-02.html`
   - **C** `css/css-images/cross-fade-natural-size.html`
   - **C** `css/css-inline/text-box-trim/text-box-trim-line-clamp-auto-block-in-inline-001.html`
-  - **C** `css/css-masking/clip-path/clip-path-polygon-014.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
   - **C** `css/css-transforms/perspective-svg-child-001.html`
   - **C** `css/css-transforms/perspective-svg-child-002.html`
@@ -480,10 +478,9 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - **C** `css/filter-effects/svg-relative-urls-001.html`
 - A frame's document reached from script (contentWindow.scrollTo) (1)
   - **C** `css/css-transforms/transform-iframe-scroll-position.html`
-- A language's digraphs as one first letter (Dutch ij; Chromium has none) (3)
+- A language's digraphs as one first letter (Dutch ij; Chromium has none) (2)
   - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
   - `css/css-pseudo/first-letter-digraph-dynamic.html`
-  - `css/css-pseudo/first-letter-digraph.html`
 - A line break inside a ruby base (a column is not broken) (3)
   - **C** `css/css-ruby/break-within-bases/basic.html`
   - **C** `css/css-ruby/break-within-bases/no-break-opportunity-at-end.html`
@@ -814,8 +811,11 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - `css/css-text/text-autospace/text-autospace-preformatted-001.html`
   - `css/css-text/text-autospace/text-autospace-size-001.html`
   - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
-- Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
-  - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
+- Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (4)
+  - `css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=chws,htb`
+  - `css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=chws,vrl`
+  - `css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=halt,htb`
+  - `css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=halt,vrl`
 - The filter() image function; Chromium has none either (12)
   - `css/filter-effects/filter-function/filter-function-001.html`
   - `css/filter-effects/filter-function/filter-function-002.html`
@@ -835,9 +835,8 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - `css/css-images/css-image-fallbacks-and-annotations003.html`
   - `css/css-images/css-image-fallbacks-and-annotations004.html`
   - `css/css-images/css-image-fallbacks-and-annotations005.html`
-- The interestfor attribute (Chromium's own, tentative) (13)
+- The interestfor attribute (Chromium's own, tentative) (12)
   - **C** `html/semantics/interestfor/interestfor-keyboard-invalidation.tentative.html`
-  - **C** `html/semantics/interestfor/interestfor-plain-inline-element.tentative.html`
   - `html/semantics/interestfor/interestfor-pseudo-element-abspos-appearance.tentative.html`
   - `html/semantics/interestfor/interestfor-pseudo-element-anchor-pos.tentative.html`
   - `html/semantics/interestfor/interestfor-pseudo-element-appearance.tentative.html`
@@ -895,9 +894,6 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
 - Fonts for Chinese and Japanese, which differ by language (2)
   - **C** `svg/text/reftests/lang-attribute.svg`
   - **C** `svg/text/reftests/xml-lang-attribute.svg`
-- The shipped fonts have one form of each Han character, so lang changes nothing (2)
-  - **C** `css/css-fonts/lang-attribute-affects-rendering-001.html`
-  - **C** `css/css-fonts/lang-attribute-affects-rendering-of-second-text-run.html`
 
 ## Needs more of the test harness
 
@@ -945,8 +941,6 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
 - An antialiased glyph's edge over its own colour's background; the test and its reference differ by that fringe alone (Chromium's run passes; its fringe is not known here) (2)
   - **C** `css/CSS2/generated-content/content-177.xht`
   - **C** `css/css-backgrounds/background-clip/clip-text-constrain-geometry.html`
-- Keys typed by the test (test_driver.send_keys) (1)
-  - **C** `html/interaction/focus/anchor-element-focus-ring.html`
 - The Chromium installed here fails it too (1)
   - **C** `css/css-writing-modes/text-combine-upright-shadow.html`
 - The Chromium installed here fails it too, with the same picture (2)
@@ -1133,7 +1127,7 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (519)
+- Fails in Chrome and Edge too; not looked into (516)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1281,9 +1275,6 @@ Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (
   - `css/css-grid/alignment/grid-item-mixed-baseline-002.html`
   - `css/css-grid/alignment/grid-item-mixed-baseline-003.html`
   - `css/css-grid/grid-lanes/alignment/column-fill-reverse-align-content-002.html`
-  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-003.html`
-  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-items-indefinite-size-002.html`
-  - `css/css-grid/grid-lanes/alignment/column-fill-reverse-justify-self-indefinite-size-001.html`
   - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-002.html`
   - `css/css-grid/grid-lanes/alignment/row-fill-reverse-justify-content-indefinite-size-002.html`
   - `css/css-grid/grid-lanes/grid-placement/row-explicit-placement-005.html`

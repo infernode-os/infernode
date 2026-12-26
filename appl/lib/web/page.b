@@ -666,7 +666,7 @@ incq := 0;
 cqpass(p: ref Pg)
 {
 	timed := 0;
-	for(pass := 0; pass < 3; pass++) {
+	for(pass := 0; pass < 8; pass++) {	# (one container in another: a pass each)
 		cq := style->containersasked();
 		if(!timed && movetimes(p)) {
 			timed = 1;	# (once: what it moves may be what it is timed by)
@@ -804,6 +804,8 @@ cqsizes(b: ref Box, sizes: array of (int, int)): int
 	any := 0;
 	if(b.node > 0 && b.node < len sizes && b.st != nil && b.st.cqtype != 0) {
 		sizes[b.node] = (b.w - b.bl - b.br - b.pl - b.pr, b.h - b.bt - b.bb - b.pt - b.pb);
+		if(b.st.xposed)	# (laid out turned)
+			sizes[b.node] = (b.h - b.bt - b.bb - b.pt - b.pb, b.w - b.bl - b.br - b.pl - b.pr);
 		any = 1;
 	}
 	for(l := layout->inner(b); l != nil; l = tl l)
@@ -2338,6 +2340,11 @@ Pg.restyle(p: self ref Pg)
 	plockp(p);
 	{
 		styleagain(p);
+		if(style->containersasked()) {
+			# what it is by a container's size is by the layout
+			style->setcqasked();
+			rebuild(p);
+		}
 	} exception e {
 	"*" =>
 		pdone(p);
@@ -2347,7 +2354,36 @@ Pg.restyle(p: self ref Pg)
 }
 
 # n's style though it is in something not shown, where stylefor has none
+Pg.cisautos(nil: self ref Pg): int
+{
+	return style->cisautos();
+}
+
+Pg.density(p: self ref Pg, n: int): real
+{
+	plockp(p);
+	r := layout->imgdensity(p.doc, n);
+	pdone(p);
+	return r;
+}
+Pg.sized(p: self ref Pg): int
+{
+	plockp(p);
+	r := style->containersasked();
+	if(r)
+		style->setcqasked();
+	pdone(p);
+	return r;
+}
+Pg.pseudoof(p: self ref Pg, n: int, which: string): ref Style->St
+{
+	return unshown1(p, n, which);
+}
 Pg.unshown(p: self ref Pg, n: int): ref Style->St
+{
+	return unshown1(p, n, nil);
+}
+unshown1(p: ref Pg, n: int, which: string): ref Style->St
 {
 	st: ref Style->St;
 	plockp(p);
@@ -2356,7 +2392,10 @@ Pg.unshown(p: self ref Pg, n: int): ref Style->St
 		style->setcontainers(p.cqs);
 		style->setstate(p.state);
 		style->settimed(nil, nil, nil);
-		st = style->unshown(p.doc, p.styles, p.env, n);
+		if(which != nil)
+			st = style->pseudoof(p.doc, p.styles, p.env, n, which);
+		else
+			st = style->unshown(p.doc, p.styles, p.env, n);
 	} exception e {
 	"*" =>
 		pdone(p);
@@ -2439,6 +2478,21 @@ Pg.declared(p: self ref Pg, n: int, names: list of string, inh: int): (string, s
 	}
 	pdone(p);
 	return (nm, v);
+}
+
+Pg.custom(p: self ref Pg, st: ref Style->St, name: string, what: int): string
+{
+	r: string;
+	plockp(p);
+	{
+		r = style->custom(p.styles, st, name, what);
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return r;
 }
 
 Pg.stylefor(p: self ref Pg, n: int): ref Style->St
@@ -2710,6 +2764,14 @@ declarative(d: ref Dom->Doc)
 		if(mode != "open" && mode != "closed" || host == 0 || d.nodes[host].kind != Dom->Element || hosts(d, host))
 			continue;
 		root := d.create(Dom->Document, "#document-fragment", Dom->HTML);
+		if(d.hasattr(t, "shadowrootdelegatesfocus"))
+			mode += " focus";
+		if(d.hasattr(t, "shadowrootclonable"))
+			mode += " clone";
+		if(d.hasattr(t, "shadowrootserializable"))
+			mode += " serial";
+		if(lower(d.attr(t, "shadowrootslotassignment")) == "manual")
+			mode += " manual";
 		d.setattr(root, "mode", mode);
 		while((c := d.nodes[t].first) != 0) {
 			d.remove(c);
@@ -3103,7 +3165,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			p.errors = u + ": " + err :: p.errors;
 			continue;
 		}
-		if(d.quirks != 1 && ctype != nil && lower(mediatype(ctype)) != "text/css") {
+		if((d.quirks != 1 || elsewhere(got, u, d.url)) && ctype != nil && lower(mediatype(ctype)) != "text/css") {
 			# in standards mode a linked sheet must be served as text/css (HTML §4.2.4.3; content-type-000)
 			p.errors = u + ": not text/css (" + ctype + ")" :: p.errors;
 			continue;
@@ -3375,8 +3437,12 @@ loadfonts(p: ref Pg, locked: int)
 	for(kl = keys; kl != nil; kl = tl kl)
 		p.fontkeys = hd kl :: p.fontkeys;
 	got: list of ref Got;
+	# (with the page's lock held and its scripts waiting, one that does
+	# not come in the three seconds text waits for a font (Fonts 4
+	# 4.9) is gone without: a server that answers when the page asks
+	# it to had the page wait for itself, for good)
 	if(urls != nil)
-		got = fetchall(p.url, urls, nil);
+		got = fetchwithin(p.url, urls, nil, 3000 * locked);
 	phase(sys->sprint("fonts: fetched (%d)", len got));
 	if(!locked)
 		plock();
@@ -5304,7 +5370,8 @@ svgunder1(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 				svgnum(d, cs, k, "x2", svgview.t0), svgnum(d, cs, k, "y2", svgview.t1)};
 		polys = a :: nil;
 	* =>
-		if(fill && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+		# (text is hit anywhere in its characters' cells, by either)
+		if((fill || nd.name == "text") && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
 			return k;
 		if(line == 0.0 || x > b[0] + line && x < b[2] - line && y > b[1] + line && y < b[3] - line)
 			return 0;
@@ -8016,11 +8083,18 @@ Got: adt {
 	data:	array of byte;
 	ctype:	string;
 	err:	string;
+	final:	string;	# where it came from, after redirects
 };
 
 # Fetch urls concurrently for the page at from, each distinct URL once,
 # saying accept (if not nil) is what will do.
 fetchall(from: string, urls: list of string, accept: string): list of ref Got
+{
+	return fetchwithin(from, urls, accept, 0);
+}
+
+# the same, what has not come in ms milliseconds left (0: waited for)
+fetchwithin(from: string, urls: list of string, accept: string, ms: int): list of ref Got
 {
 	todo: list of string;
 	n := 0;
@@ -8041,27 +8115,65 @@ fetchall(from: string, urls: list of string, accept: string): list of ref Got
 	work := chan[n] of string;
 	for(; todo != nil; todo = tl todo)
 		work <-= hd todo;
-	res := chan of ref Got;
+	res := chan[n] of ref Got;	# (room for each: one left is not waited for)
 	nw := NFETCH;
 	if(nw > n)
 		nw = n;
 	for(i := 0; i < nw; i++)
 		spawn fetcher(from, work, res, accept);
 	got: list of ref Got;
+	late := chan[1] of int;
+	if(ms > 0)
+		spawn after(late, ms);
 	for(i = 0; i < n; i++)
-		got = <-res :: got;
+		alt {
+		g := <-res =>
+			got = g :: got;
+		<-late =>
+			return got;
+		}
 	return got;
+}
+
+after(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	c <-= 1;
 }
 
 fetcher(from: string, work: chan of string, res: chan of ref Got, accept: string)
 {
 	for(;;) alt {
 	u := <-work =>
-		(data, ctype, err, nil) := fetchfinal(from, u, accept);
-		res <-= ref Got(u, data, ctype, err);
+		(data, ctype, err, final) := fetchfinal(from, u, accept);
+		res <-= ref Got(u, data, ctype, err, final);
 	* =>
 		return;
 	}
+}
+
+# whether what came for url is of another origin than page's
+elsewhere(got: list of ref Got, url, page: string): int
+{
+	for(; got != nil; got = tl got)
+		if((hd got).url == url && (hd got).final != nil) {
+			if(url != (hd got).final && (prefix(url, "http:") || prefix(url, "https:")))
+				return 1;	# (sent on: by whom is not known here)
+			url = (hd got).final;
+		}
+	return (hostof(url) != hostof(page)) && (prefix(url, "http:") || prefix(url, "https:"));
+}
+
+# scheme and host, with its port
+hostof(url: string): string
+{
+	for(i := 0; i < len url; i++)
+		if(url[i] == '/' && i + 1 < len url && url[i+1] == '/') {
+			for(i += 2; i < len url && url[i] != '/' && url[i] != '?' && url[i] != '#'; i++)
+				;
+			break;
+		}
+	return lower(url[0:i]);
 }
 
 fetched(got: list of ref Got, url: string): (array of byte, string, string)

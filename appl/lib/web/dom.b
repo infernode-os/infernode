@@ -191,9 +191,18 @@ tagname(tag: int): string
 	return tagnames[tag];
 }
 
+ndocs := 0;
+
+seedof(): int
+{
+	if(sys == nil)
+		sys = load Sys Sys->PATH;
+	return sys->millisec() * 16r10001 ^ ++ndocs * 16r1E3779B1;
+}
+
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil);
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof());
 	d.create(Document, "#document", HTML);
 	return d;
 }

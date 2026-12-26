@@ -49,7 +49,7 @@ dialog:modal { position: fixed; overflow: auto; inset-block: 0;
 	max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
 dialog::backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.1); }
 [popover]:popover-open::backdrop { display: block; position: fixed; inset: 0;
-	pointer-events: none; background: transparent; }
+	pointer-events: none !important; background: transparent; }
 /* Fullscreen §7 */
 :fullscreen:not(:root) { position: fixed !important; inset: 0 !important; margin: 0 !important; box-sizing: border-box !important;
 	min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
@@ -97,8 +97,6 @@ h3 { margin-block: 1.00em; font-size: 1.17em; font-weight: bold; }
 h4 { margin-block: 1.33em; font-size: 1.00em; font-weight: bold; }
 h5 { margin-block: 1.67em; font-size: 0.83em; font-weight: bold; }
 h6 { margin-block: 2.33em; font-size: 0.67em; font-weight: bold; }
-:is(article, aside, nav, section) h1 { margin-block: 0.83em; font-size: 1.50em; }
-:is(article, aside, nav, section) :is(article, aside, nav, section) h1 { margin-block: 1.00em; font-size: 1.17em; }
 hgroup > p { margin: 0; }
 
 /* §15.3.7 lists */
@@ -205,7 +203,7 @@ select:-charon-base::picker(select) { appearance: auto; position: fixed; inset: 
 	position-try-fallbacks: block-start span-inline-end, block-end span-inline-start, block-start span-inline-start;
 	user-select: text; }
 select:-charon-base:not(:open)::picker(select) { display: none; }
-select:-charon-base::picker(select)::backdrop { display: block; position: fixed; inset: 0; pointer-events: none; background: transparent; }
+select:-charon-base::picker(select)::backdrop { display: block; position: fixed; inset: 0; pointer-events: none !important; background: transparent; }
 option:-charon-base { min-inline-size: 24px; min-block-size: max(24px, 1lh); padding-inline: 0.5em; padding-block: 0;
 	display: flex; align-items: center; gap: 0.5em; white-space: nowrap; }
 option:-charon-base::checkmark { content: '\2713' / ''; }

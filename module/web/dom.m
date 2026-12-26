@@ -109,6 +109,7 @@ Dom: module
 		# them afterwards.  Not for the page's scripts, which have the
 		# value itself.
 		secret:	list of int;
+		seed:	int;	# what CSS's random() is drawn from: each document's own
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
 		append:	fn(d: self ref Doc, parent, child: int);

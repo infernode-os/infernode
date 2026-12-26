@@ -92,6 +92,7 @@ Browser: module
 		wheelbox:	(int, int, int);
 		pressed:	int;	# the select press dropped the list of, the click of it still to come
 		held:	ref Grip;	# the resize corner the button went down on, until it comes up
+		clicked:	ref Draw->Point;	# where on the page the click under way is; nil: the node's own corner
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -163,6 +164,7 @@ Browser: module
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates
 		clickat:	fn(s: self ref Session, x, y: int): string;	# click what is there: a ::scroll-marker or ::scroll-button, or as click does the node
+		key:	fn(s: self ref Session, k, how: int): int;	# key k (a character, or a rune of keyboard.h's) typed at what has the page's focus, where its scripts are on: it types, edits, moves the caret and the focus (js(2)'s Key has how); 1 if it was taken
 		escape:	fn(s: self ref Session): int;	# an element of the page's that has the whole view gives it back: 1, or 0 if there is none
 		# the viewport drawn into dst; 0, dst untouched, when a page's
 		# script holds the page (the window keeps what it shows: the

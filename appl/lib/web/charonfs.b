@@ -34,14 +34,14 @@ include "post9p.m";
 include "web/charonfs.m";
 
 Qroot, Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent,
-Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden: con iota;
+Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qrole, Qlabel, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden: con iota;
 
 rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden};
-nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren};
+nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qrole, Qlabel};
 
 names := array[] of {
 	"/", "ctl", "url", "title", "status", "text", "links", "forms", "find", "image", "event",
-	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "request", "hidden",
+	"dom", "", "tag", "attrs", "text", "style", "box", "children", "role", "label", "settings", "console", "errors", "selection", "history", "request", "hidden",
 };
 
 # an open event file
@@ -570,7 +570,7 @@ contents(t, n: int): array of byte
 		s = seltext;
 	Qhist =>
 		s = histtext();
-	Qtag or Qattrs or Qntext or Qstyle or Qbox or Qchildren =>
+	Qtag or Qattrs or Qntext or Qstyle or Qbox or Qchildren or Qrole or Qlabel =>
 		(r, nil) := sess.dom(n, names[t]);
 		s = r;
 	}

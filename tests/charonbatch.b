@@ -360,13 +360,24 @@ hand(s: ref Session, url: string, n: int): int
 		"release" =>
 			s.press(-1, -1);
 		"click" =>
-			s.hover(x, y);
 			s.clickat(x, y);
+		"key" =>	# (x: the key, y: how)
+			s.key(int hd tl tl hd todo, int hd tl tl tl hd todo);
 		"wheel" =>
 			if(len f == 2 && !s.wheel(x, y, int hd f, int hd tl f))
 				s.scrollto(s.scrollx + int hd f, viewy(s, s.height) + int hd tl f);
 		}
-		told(url, "/_testdriver/done/" + key);
+		said := "";
+		if(op == "role" || op == "label") {	# (x: the element's mark)
+			d := s.pg.doc;
+			for(n := 1; n < d.n; n++)
+				if(d.nodes[n].kind == Dom->Element && d.attr(n, "data-charon-asked") == hd tl tl hd todo) {
+					(r, nil) := s.dom(n, op);
+					for(i := 0; i < len r && r[i] != '\n'; i++)
+						said += sys->sprint("%x.", r[i]);
+				}
+		}
+		told(url, "/_testdriver/done/" + key + "/" + said);
 	}
 	return asked;
 }

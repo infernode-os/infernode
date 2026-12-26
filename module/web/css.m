@@ -117,6 +117,9 @@ Css: module
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid
 	tokenize:	fn(s: string): array of ref Tok;	# component values
 	tostring:	fn(v: array of ref Tok): string;
+	# v, property nm's value, with what each random() in it is shared by
+	# said in full (Values 5 §9.2: element-scoped ua-width-1); inif: in if()s alone
+	rekey:	fn(nm: string, v: array of ref Tok, inif: int): array of ref Tok;
 	# a url()'s request modifiers (Values 5 §4.5.2: cross-origin(),
 	# integrity(), referrer-policy()) after its string, as the text
 	# put after the URL it fetches: "\x01cors=anonymous\x01..." or ""

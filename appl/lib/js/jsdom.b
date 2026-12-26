@@ -56,7 +56,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "forms.js", "tables.js", "media.js", "popover.js", "typedom.js", "animate.js", "worker.js"};
+Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -256,13 +256,15 @@ page1(h: ref Js->Host): string
 			}
 			return nil;
 		Click =>
-			ev.reply <-= hook("event", array[] of {strv("click"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
+			ev.reply <-= hook("event", array[] of {strv("click"), num(real ev.node), num(real ev.x), num(real ev.y), num(real ev.only)});
+		Press =>
+			ev.reply <-= hook("event", array[] of {strv("press"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
 		Input =>
 			ev.reply <-= hook("event", array[] of {strv("input"), num(real ev.node), undef, undef, undef});
 		Submit =>
 			ev.reply <-= hook("event", array[] of {strv("submit"), num(real ev.form), num(real ev.submitter), undef, undef});
 		Key =>
-			ev.reply <-= hook("event", array[] of {strv("key"), num(real ev.node), undef, undef, num(real ev.key)});
+			ev.reply <-= hook("event", array[] of {strv("key"), num(real ev.node), num(real ev.how), undef, num(real ev.key)});
 		Move =>
 			hook("event", array[] of {strv("move"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
 		Resize =>
@@ -639,18 +641,50 @@ readfd(fd: ref Sys->FD): array of byte
 
 # ---- strings ----
 #
-# Dis strings hold 16-bit characters, so the engine's UTF-16 strings
-# and the document's are the same thing: a character past the BMP is a
-# surrogate pair in both.  Only bytes for the network need converting.
+# The engine's strings are UTF-16, a character past U+FFFF two of theirs;
+# the document's hold each character whole.  (They were passed as they
+# were: an emoji the page's markup had was one long to its scripts, and
+# equal to none of theirs.)  A half alone stays as it is.
 
 tojs(s: string): string
 {
-	return s;
+	n := len s;
+	for(i := 0; i < n; i++)
+		if(s[i] > 16rFFFF)
+			break;
+	if(i == n)
+		return s;
+	r := s[0:i];
+	for(; i < n; i++) {
+		c := s[i];
+		if(c > 16rFFFF) {
+			c -= 16r10000;
+			r[len r] = 16rD800 + (c >> 10);
+			c = 16rDC00 + (c & 16r3FF);
+		}
+		r[len r] = c;
+	}
+	return r;
 }
 
 fromjs(s: string): string
 {
-	return s;
+	n := len s;
+	for(i := 0; i < n; i++)
+		if((c := s[i]) >= 16rD800 && c <= 16rDBFF)
+			break;
+	if(i == n)
+		return s;
+	r := s[0:i];
+	for(; i < n; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < n && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00);
+			i++;
+		}
+		r[len r] = c;
+	}
+	return r;
 }
 
 # bytes as a string of one character each (0 to 255), and back
@@ -793,6 +827,7 @@ domnatives(): int
 	method(o, "drain", 0, dn_drain);
 	method(o, "loaded", 0, dn_loaded);
 	method(o, "focus", 1, dn_focus);
+	method(o, "press", 1, dn_press);
 	method(o, "textrects", 2, dn_textrects);
 	method(o, "nodeat", 2, dn_nodeat);
 	method(o, "rects", 1, dn_rects);
@@ -915,7 +950,7 @@ attrsof(nd: ref Dom->Node): list of (string, string)
 	r, was: list of (string, string);
 	for(l = nd.attrs; l != nil; l = tl l) {
 		(k, v) := hd l;
-		if(k == nil || k[0] != 0)
+		if(k == nil || k[0] != 0 || len k > 4 && k[0:4] == "\u0000ns ")	# (one in a namespace of its own: dom.js's foreignattr)
 			r = hd l :: r;
 		else if(len k > len Dom->WAS && k[0:len Dom->WAS] == Dom->WAS)
 			was = (k[len Dom->WAS:], v) :: was;
@@ -1036,7 +1071,7 @@ dn_descendants(nil: V, a, n: int, nil: V, nil: int): V
 			continue;
 		case how {
 		"name" =>
-			if(what != "*" && nd.name != what && !(nd.ns == Dom->HTML && nd.name == lname))
+			if(what != "*" && (pgd.xml || nd.ns != Dom->HTML || lname == what || nd.name != lname) && (nd.name != what || nd.ns == Dom->HTML && !pgd.xml && lname != what))
 				continue;
 		"class" =>
 			if(classes == nil || !hasclasses(pgd.attr(m, "class"), classes))
@@ -1244,6 +1279,15 @@ copynode(src: ref Dom->Doc, x: int): int
 }
 
 # node x as HTML (§13.3): itself and what it holds, or only what it holds
+# the first node in x: of a template whose contents a script has asked
+# for, the first of those, which are apart (dom.js's templatecontent)
+held(x: int): int
+{
+	if(pgd.nodes[x].tag == Dom->Ttemplate && pgd.hasattr(x, "\u0000content"))
+		x = int pgd.attr(x, "\u0000content");
+	return pgd.nodes[x].first;
+}
+
 dn_markup(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
@@ -1252,7 +1296,7 @@ dn_markup(nil: V, a, n: int, nil: V, nil: int): V
 	if(outer)
 		parts = markup(x, parts);
 	else
-		for(c := pgd.nodes[x].first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 	return strv(tojs(joinrev(parts)));
 }
@@ -1299,6 +1343,31 @@ rawtext(name: string): int
 	return 0;
 }
 
+# attribute k's name as it is written: with its prefix, if a script gave
+# it one in a namespace (dom.js's newprefix)
+qualname(nd: ref Dom->Node, k: string): string
+{
+	pre := "\u0000";
+	for(l := nd.attrs; l != nil; l = tl l)
+		if((hd l).t0 == "\u0000pre " + k)
+			pre = (hd l).t1;
+	i: int;
+	loc := k;
+	if(k != nil && k[0] == 0) {
+		for(i = len k; i > 0 && k[i-1] != ' '; i--)
+			;
+		loc = k[i:];
+	} else if(pre != "\u0000")
+		for(i = 0; i < len k; i++)
+			if(k[i] == ':') {
+				loc = k[i+1:];
+				break;
+			}
+	if(pre == "\u0000" || pre == nil)
+		return loc;
+	return pre + ":" + loc;
+}
+
 markup(x: int, parts: list of string): list of string
 {
 	nd := pgd.nodes[x];
@@ -1306,11 +1375,11 @@ markup(x: int, parts: list of string): list of string
 	Dom->Element =>
 		s := "<" + nd.name;
 		for(l := attrsof(nd); l != nil; l = tl l)
-			s += " " + (hd l).t0 + "=\"" + escapehtml((hd l).t1, 1) + "\"";
+			s += " " + qualname(nd, (hd l).t0) + "=\"" + escapehtml((hd l).t1, 1) + "\"";
 		parts = s + ">" :: parts;
 		if(nd.ns == Dom->HTML && voidel(nd.name))
 			return parts;
-		for(c := nd.first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 		parts = "</" + nd.name + ">" :: parts;
 	Dom->Text =>
@@ -1321,13 +1390,13 @@ markup(x: int, parts: list of string): list of string
 			parts = escapehtml(nd.text, 0) :: parts;
 	Dom->Comment =>
 		if(len nd.name > 1 && nd.name[0] == '?')	# a processing instruction
-			parts = "<" + nd.name + " " + nd.text + ">" :: parts;
+			parts = "<" + nd.name + " " + nd.text + "?>" :: parts;
 		else
 			parts = "<!--" + nd.text + "-->" :: parts;
 	Dom->Doctype =>
 		parts = "<!DOCTYPE " + nd.name + ">" :: parts;
 	Dom->Document =>
-		for(c := nd.first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 	}
 	return parts;
@@ -1715,6 +1784,16 @@ dn_focus(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg0(a, n, 0);
 	if(pgh.focus != nil)
 		pgh.focus(pgh.id, x);
+	return undef;
+}
+
+# the element the pointer is down on (0: none): the host's focus takes
+# it as -1 less the node
+dn_press(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg0(a, n, 0);
+	if(pgh.focus != nil)
+		pgh.focus(pgh.id, -1 - x);
 	return undef;
 }
 
@@ -2133,6 +2212,7 @@ dn_evalmodule(nil: V, a, n: int, nil: V, nil: int): V
 	sp0 := sp;
 	nf := nframe;
 	{
+		modlost = 0;
 		runmodule(src, url, truthy(arg(a, n, 2)));
 		sp = sp0;
 		return objv(arrayof(array[] of {inum(0), undef}));
@@ -2140,7 +2220,7 @@ dn_evalmodule(nil: V, a, n: int, nil: V, nil: int): V
 	"js:throw" =>
 		sp = sp0;
 		nframe = nf;
-		return objv(arrayof(array[] of {inum(1), thrown}));
+		return objv(arrayof(array[] of {inum(1 + modlost), thrown}));	# (2: what it imports did not come)
 	}
 	return undef;
 }
@@ -2227,7 +2307,13 @@ modfetchers(mf: ref Modfetch, url: string)
 pagemodprefetch(referrer: string, specs: list of string)
 {
 	for(; specs != nil; specs = tl specs) {
-		(url, err) := modresolve(referrer, hd specs);
+		spec := hd specs;
+		for(i := 0; i < len spec; i++)
+			if(spec[i] == 0) {	# (its type)
+				spec = spec[0:i];
+				break;
+			}
+		(url, err) := modresolve(referrer, spec);
 		if(err == nil)
 			modstart(url);
 	}
@@ -2361,6 +2447,14 @@ modresolve(referrer, spec: string): (string, string)
 
 pageloader(referrer, spec: string): (string, string, string)
 {
+	kind: string;
+	for(i := 0; i < len spec; i++)
+		if(spec[i] == 0) {	# (its type: jsmod.b's splittype)
+			kind = spec[i+1:];
+			spec = spec[0:i];
+			if(kind != "json" && kind != "text")
+				return (nil, nil, "cannot load module " + spec + ": no such type of module: " + kind);
+		}
 	(url, rerr) := modresolve(referrer, spec);
 	if(rerr != nil)
 		return (nil, nil, rerr);
@@ -2379,7 +2473,42 @@ pageloader(referrer, spec: string): (string, string, string)
 		return (nil, nil, "cannot load module " + spec + ": " + f.err);
 	if(f.status != 200 && f.status != 0)
 		return (nil, nil, sys->sprint("cannot load module %s: %d %s", spec, f.status, f.statustext));
-	return (f.url, jslex->utf16(f.body), nil);
+	if(kind == "json" && !jsontype(f.ctype))
+		return (nil, nil, "cannot load module " + spec + ": its type is " + f.ctype + ", not JSON");
+	b := f.body;
+	if(kind != nil && len b >= 3 && int b[0] == 16rEF && int b[1] == 16rBB && int b[2] == 16rBF)
+		b = b[3:];
+	return (f.url, jslex->utf16(b), nil);
+}
+
+oneof(c: int, s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == c)
+			return 1;
+	return 0;
+}
+
+# a JSON MIME type (MIME Sniffing 4.6): application/json, text/json, or one ending in +json
+jsontype(t: string): int
+{
+	for(i := 0; i < len t && t[i] != ';'; i++)
+		;
+	while(i > 0 && (t[i-1] == ' ' || t[i-1] == '\t'))
+		i--;
+	t = lowerascii(t[0:i]);
+	slash := -1;
+	for(i = 0; i < len t; i++) {
+		c := t[i];
+		if(c == '/' && slash < 0)
+			slash = i;
+		else if(!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') && (c >= 16r80 || !oneof(c, "!#$%&'*+-.^_`|~")))
+			return 0;
+	}
+	if(slash <= 0)
+		return 0;
+	sub := t[slash+1:];
+	return t == "application/json" || t == "text/json" || len sub > 5 && sub[len sub-5:] == "+json";
 }
 
 dn_random(nil: V, a, n: int, nil: V, nil: int): V

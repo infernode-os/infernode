@@ -1859,19 +1859,22 @@ fromclause(p: ref P): string
 	t := p.t;
 	if(t.kind != Tstr)
 		fail(p, t.pos, "expected a module specifier");
+	s := t.s;
 	next(p);
-	withclause(p);
-	return t.s;
+	return s + withclause(p);
 }
 
-# with { type: "json" }: import attributes
-withclause(p: ref P)
+# with { type: "json" }: import attributes.  The type goes with the
+# specifier, after a NUL: a module of one type is not that of another.
+withclause(p: ref P): string
 {
 	if(p.t.op != Wwith || p.t.nlb && 0)
-		return;
+		return "";
+	r := "";
 	next(p);
 	expectop(p, Olbrace);
 	keys: list of string;
+	unknown: string;
 	while(!eatop(p, Orbrace)) {
 		k: string;
 		if(p.t.kind == Tstr || p.t.kind == Tident) {
@@ -1886,12 +1889,21 @@ withclause(p: ref P)
 		expectop(p, Ocolon);
 		if(p.t.kind != Tstr)
 			fail(p, p.t.pos, "an import attribute's value is a string");
+		if(k != "type") {	# (the one there is: refused as it is loaded, jsmod.b)
+			if(unknown == nil)
+				unknown = "\u0000\u0001" + k;
+		} else
+		if(k == "type")
+			r = "\u0000" + p.t.s;
 		next(p);
 		if(!eatop(p, Ocomma)) {
 			expectop(p, Orbrace);
 			break;
 		}
 	}
+	if(unknown != nil)
+		return unknown;
+	return r;
 }
 
 importdecl(p: ref P): ref Node
@@ -1902,7 +1914,7 @@ importdecl(p: ref P): ref Node
 	if(p.t.kind == Tstr) {
 		src := p.t.s;
 		next(p);
-		withclause(p);
+		src += withclause(p);
 		semi(p);
 		return ref Node.Import(pos, p.prevend, nil, src);
 	}

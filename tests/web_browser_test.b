@@ -1653,6 +1653,60 @@ testClosedStays(t: ref T)
 	scripts(t, "off");
 }
 
+# Keys, a drag and an element's role and label, on a page of the
+# person's: typed text goes where the focus is and the page may refuse
+# it, what is dragged is told to the page and dropped with its data, and
+# a label that holds a password field does not tell the password
+testUiKeys(t: ref T)
+{
+	scripts(t, "on");
+	t.assertseq(nav(t, "open " + DIR + "uikeys.html"), "done " + DIR + "uikeys.html", "load");
+	sys->sleep(500);
+	n := chomp(uinode("ed"));
+	(ok, r) := sess.boxof(int n);
+	t.assert(ok, "the editable box is laid out");
+	sess.clickat(r.min.x + 2, r.min.y + 5);
+	sess.key('x', 0);
+	t.assertseq(rd("dom/" + n + "/text"), "xword", "typed where it was clicked");
+	sess.key('\b', 0);
+	t.assertseq(rd("dom/" + n + "/text"), "word", "and taken back");
+
+	(nil, a) := sess.boxof(int uinode("a"));
+	sess.clickat(a.min.x + 5, a.min.y + 5);
+	sess.key('q', 0);
+	t.assert(contains(rd("title"), "q"), "a key the page is told of: " + rd("title"));
+	t.assert(!contains(rd("forms"), "qone") && !contains(rd("forms"), "oneq"), "and refused is not typed");
+	sess.key('\t', 0);
+	sess.key('z', 0);
+	t.assert(contains(rd("forms"), "z"), "Tab goes to the next field: " + rd("forms"));
+
+	(nil, s) := sess.boxof(int uinode("src"));
+	(nil, d) := sess.boxof(int uinode("drop"));
+	sess.press(s.min.x + 10, s.min.y + 10);
+	for(i := 1; i <= 4; i++) # each move told before the next
+		{
+			sess.hover(s.min.x + 10, s.min.y + 10 + (d.min.y - s.min.y) * i / 4);
+			sys->sleep(50);
+		}
+	sess.press(-1, -1);
+	t.assertseq(chomp(rd("title")), "q dragstart:src drop:drop:carried dragend:src", "dragged and dropped");
+
+	b := "dom/" + chomp(uinode("go")) + "/";
+	t.assertseq(rd(b + "role") + rd(b + "label"), "button\nSend it\n", "a button's role and label");
+	b = "dom/" + chomp(uinode("item")) + "/";
+	t.assertseq(rd(b + "role"), "listitem\n", "a list item's role");
+	b = "dom/" + chomp(uinode("pw")) + "/";
+	t.assert(contains(rd(b + "label"), "Secret"), "a password field's label: " + rd(b + "label"));
+	t.assert(!contains(rd(b + "label") + rd(b + "role"), "hunter2"), "which is not what is in it");
+	scripts(t, "off");
+}
+
+# the node with this id
+uinode(id: string): string
+{
+	return string byid(id);
+}
+
 testManyTimers(t: ref T)
 {
 	scripts(t, "on");
@@ -1978,6 +2032,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ManyFetches", testManyFetches);
 	run("RelayoutWords", testRelayoutWords);
 	run("FilesMisused", testFilesMisused);
+	run("UiKeys", testUiKeys);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -567,6 +567,8 @@ build_kernel() {
             # ...and cpu(1), both ends: the listener boot-baremetal.sh
             # starts when the card has cpulisten, checked below
             "/dis/cpu.dis=$ROOT/dis/cpu.dis"
+            "/dis/lib/lenddev.dis=$ROOT/dis/lib/lenddev.dis"
+            "/dis/lib/memfs.dis=$ROOT/dis/lib/memfs.dis"
             "/dis/auxi/rstyxd.dis=$ROOT/dis/auxi/rstyxd.dis"
             "/dis/auxi/cpuslave.dis=$ROOT/dis/auxi/cpuslave.dis"
             "/dis/lib/ssl.dis=$ROOT/dis/lib/ssl.dis"
@@ -1034,7 +1036,8 @@ SBEOF
             libobjs+=("$o")
             continue;;
         esac
-        "$CC" "${CFLAGS[@]}" -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything              -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
+        # INFERNO_NATIVE: each core sets PSTATE.DIT for good at start (include/dit.h)
+        "$CC" "${CFLAGS[@]}" -DINFERNO_NATIVE -I"$ROOT/libmp" -I"$ROOT/libsec" -I"$BUILD" -Wno-everything              -c "$f" -o "$o" 2>>"$BUILD/cc.log" || return 1
         libobjs+=("$o")
     done
 
@@ -5197,6 +5200,11 @@ vcheck "the interrupt controller is the GICv2 QEMU gives by default" "gic:  GICv
 # the adversarial cases: claimed IPv4/transport lengths beyond received bytes,
 # and hundreds of one-byte descending TCP segments (head insertion).
 if NETSEC="$(python3 "$ROOT/tests/host/qemu_net_security.py" "$QEMU" "$BUILD/$PLAT-kernel.img" 2>&1)"; then
+    if grep -q '^NO-LEASE-PASS$' <<<"$NETSEC"; then
+        pass "virt: asking for a lease, the machine answers for no address but its own (#1237)"
+    else
+        fail "virt: with no lease it answered for another's address -- $NETSEC"
+    fi
     if grep -q '^ARP-PADDING-PASS$' <<<"$NETSEC"; then
         pass "virt: ARP replies do not disclose kernel bytes in Ethernet padding"
     else
@@ -6478,6 +6486,11 @@ PYEOF
     for m in Llmsrv Wallet9p Msg9p Tools9p LuciBridge Plumber Luciuisrv; do
         if grep -qE "[[:space:]]$m(\[\\\$Sys\])?[[:space:]]*\$" <<<"$OUT"; then
             pass "virt: the board's Assistant runs $m, as a hosted one does"
+        elif [[ "$m" == LuciBridge ]] && grep -qE "[[:space:]]AgentLib(\[\\\$Sys\])?[[:space:]]*\$" <<<"$OUT" &&
+             grep -q "lucibridge: agent session at" <<<"$OUT"; then
+            # ps prints the module a Prog is in: the bridge's one Prog was
+            # in its library, and its log says it is up
+            pass "virt: the board's Assistant runs $m, as a hosted one does (in AgentLib)"
         else
             fail "virt: no $m among the board's Progs (ps)"
         fi

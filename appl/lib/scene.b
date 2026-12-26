@@ -238,7 +238,8 @@ realattr(kv: list of (string, string), k: string): (int, real)
 	s := getattr(kv, k);
 	if(s == nil)
 		return (0, 0.0);
-	return (1, real s);
+	v := real s;
+	return (finite(v), v);	# NaN or Infinity is nowhere
 }
 
 parsepts(s: string): array of (real, real)
@@ -248,8 +249,12 @@ parsepts(s: string): array of (real, real)
 	i := 0;
 	for(; toks != nil; toks = tl toks) {
 		(nil, ll) := sys->tokenize(hd toks, ",");
-		if(len ll >= 2)
-			pa[i++] = (real hd ll, real hd tl ll);
+		if(len ll >= 2) {
+			a := real hd ll;
+			b := real hd tl ll;
+			if(finite(a) && finite(b))
+				pa[i++] = (a, b);
+		}
 	}
 	return pa[0:i];
 }
@@ -305,6 +310,8 @@ shapeof(s, kind: string): int
 }
 
 # Parse the drawing fields of o from its attrs, in frame f.
+MAXPX: con 4096;	# a line's width, a glyph's size
+
 parseobj(o: ref Obj, f: int)
 {
 	kv := o.attrs;
@@ -316,6 +323,8 @@ parseobj(o: ref Obj, f: int)
 		o.width = int s;
 	if(o.width < 1)
 		o.width = 1;
+	if(o.width > MAXPX)
+		o.width = MAXPX;
 	o.dash = getattr(kv, "dash") == "1";
 	o.dim = getattr(kv, "dim") == "1";
 	o.hide = getattr(kv, "hide") == "1";
@@ -339,6 +348,8 @@ parseobj(o: ref Obj, f: int)
 			o.size = int s;
 		if(o.size < 2)
 			o.size = 2;
+		if(o.size > MAXPX)
+			o.size = MAXPX;
 		o.trail = -1;
 		if((s = getattr(kv, "trail")) != nil)
 			o.trail = int s;
@@ -943,7 +954,7 @@ Cam.parse(c: self ref Cam, s: string): int
 				return ch;
 			a := real hd toks; b := real hd tl toks;
 			toks = tl tl toks;
-			if(a != c.ca || b != c.cb) {
+			if(finite(a) && finite(b) && (a != c.ca || b != c.cb)) {
 				c.ca = a; c.cb = b; ch = 1;
 			}
 		"zoom" =>
@@ -951,6 +962,10 @@ Cam.parse(c: self ref Cam, s: string): int
 				return ch;
 			z := real hd toks;
 			toks = tl toks;
+			if(!finite(z))
+				continue;
+			if(z < -24.0) z = -24.0;	# zlimits' widest
+			if(z > 24.0) z = 24.0;
 			if(z != c.zoom) {
 				c.zoom = z; ch = 1;
 			}
@@ -1442,6 +1457,8 @@ circlepts(p: Point, r: int): array of Point
 	n := 16 + r / 2;
 	if(n > 256)
 		n = 256;
+	if(r >= FAR)	# still within a pixel or two of round
+		n = int (2.5 * math->sqrt(real r));
 	pa := array[n + 1] of Point;
 	for(i := 0; i <= n; i++) {
 		a := 2.0 * Math->Pi * real i / real n;
@@ -1472,8 +1489,15 @@ dashpoly(dst: ref Image, pa: array of Point, w: int, col: ref Image)
 		L := math->sqrt(dx*dx + dy*dy);
 		if(L < 0.5)
 			continue;
+		# the dashes near the view, whole periods before them left out
+		(ok, t0, t1) := clipseg(pa[i-1], pa[i], dst.clipr.inset(-(2*w + 16)));
 		d := 0.0;
-		while(d < L) {
+		end := 0.0;
+		if(ok) {
+			d = math->floor(t0 * L / (DASHON+DASHOFF)) * (DASHON+DASHOFF);
+			end = t1 * L;
+		}
+		while(d < L && d <= end) {
 			per := DASHON + DASHOFF;
 			left := per - phase;
 			step := left;
@@ -1491,6 +1515,8 @@ dashpoly(dst: ref Image, pa: array of Point, w: int, col: ref Image)
 			if(phase >= per)
 				phase -= per;
 		}
+		if(d < L)
+			phase = math->fmod(phase + (L - d), DASHON+DASHOFF);
 	}
 }
 
@@ -1772,6 +1798,110 @@ hit(m: ref Model, c: ref Cam, p: Point, radius: int): string
 	return id;
 }
 
+# ── what is far off the view ─────────────────────────────────
+#
+# Draw refuses a path past 2^20 pixels (path(2)), and a line across a
+# map zoomed in on one end of it goes further: only what is near the
+# view is given to it.
+
+FAR: con 1<<19;
+
+farpt(p: Point): int
+{
+	return p.x <= -FAR || p.x >= FAR || p.y <= -FAR || p.y >= FAR;
+}
+
+far(pa: array of Point): int
+{
+	for(i := 0; i < len pa; i++)
+		if(farpt(pa[i]))
+			return 1;
+	return 0;
+}
+
+farcircle(p: Point, a, b: int): int
+{
+	return a >= FAR || b >= FAR || farpt(p.sub((a, b))) || farpt(p.add((a, b)));
+}
+
+# Whether the line of a circle comes near the view: its rectangle may
+# lie wholly outside the circle, or inside.
+circlenear(dst: ref Image, p: Point, rad, w: int): int
+{
+	r := dst.clipr.inset(-(2*w + 16));
+	nx := fmax(fmax(real r.min.x - real p.x, real p.x - real r.max.x), 0.0);
+	ny := fmax(fmax(real r.min.y - real p.y, real p.y - real r.max.y), 0.0);
+	fx := fmax(fabs(real r.min.x - real p.x), fabs(real r.max.x - real p.x));
+	fy := fmax(fabs(real r.min.y - real p.y), fabs(real r.max.y - real p.y));
+	return math->hypot(nx, ny) <= real rad + 1.0 && math->hypot(fx, fy) >= real rad - 1.0;
+}
+
+along(p, q: Point, t: real): Point
+{
+	return (int (real p.x + (real q.x - real p.x)*t), int (real p.y + (real q.y - real p.y)*t));
+}
+
+# The part of p to q inside r, as fractions of the way: (any, from, to).
+clipseg(p, q: Point, r: Rect): (int, real, real)
+{
+	t0 := 0.0;
+	t1 := 1.0;
+	dx := real q.x - real p.x;
+	dy := real q.y - real p.y;
+	edges := array[] of {
+		(-dx, real p.x - real r.min.x), (dx, real r.max.x - real p.x),
+		(-dy, real p.y - real r.min.y), (dy, real r.max.y - real p.y),
+	};
+	for(i := 0; i < len edges; i++) {
+		(d, room) := edges[i];
+		if(d == 0.0) {
+			if(room < 0.0)
+				return (0, 0.0, 0.0);
+			continue;
+		}
+		t := room / d;
+		if(d < 0.0 && t > t0)
+			t0 = t;
+		else if(d > 0.0 && t < t1)
+			t1 = t;
+	}
+	return (t0 <= t1, t0, t1);
+}
+
+# A polygon cut to r, a side at a time.
+clippoly(pa: array of Point, r: Rect): array of Point
+{
+	for(side := 0; side < 4 && len pa > 0; side++) {
+		out := array[2 * len pa] of Point;
+		n := 0;
+		p := pa[len pa - 1];
+		pd := inside(p, r, side);
+		for(i := 0; i < len pa; i++) {
+			q := pa[i];
+			qd := inside(q, r, side);
+			if((pd >= 0.0) != (qd >= 0.0))
+				out[n++] = along(p, q, pd / (pd - qd));
+			if(qd >= 0.0)
+				out[n++] = q;
+			p = q;
+			pd = qd;
+		}
+		pa = out[0:n];
+	}
+	return pa;
+}
+
+# how far p is inside one side of r
+inside(p: Point, r: Rect, side: int): real
+{
+	case side {
+	0 =>	return real p.x - real r.min.x;
+	1 =>	return real r.max.x - real p.x;
+	2 =>	return real p.y - real r.min.y;
+	* =>	return real r.max.y - real p.y;
+	}
+}
+
 # ── anti-aliased shapes: Draw's paths, on pixel centres ──────
 
 pc(v: int): real
@@ -1790,10 +1920,32 @@ aapolyline(dst: ref Image, pa: array of Point, w: int, col: ref Image)
 		return;
 	if(w < 1)
 		w = 1;
-	path := Path.new().moveto(pc(pa[0].x), pc(pa[0].y));
-	for(i := 1; i < len pa; i++)
-		path.lineto(pc(pa[i].x), pc(pa[i].y));
-	dst.strokepath(path, real w, Draw->Capround, Draw->Joinround, col, pa[0]);
+	if(!far(pa)) {
+		path := Path.new().moveto(pc(pa[0].x), pc(pa[0].y));
+		for(i := 1; i < len pa; i++)
+			path.lineto(pc(pa[i].x), pc(pa[i].y));
+		dst.strokepath(path, real w, Draw->Capround, Draw->Joinround, col, pa[0]);
+		return;
+	}
+	# what of each segment is near the view; one that comes in from
+	# outside starts anew, its cap out of sight
+	r := dst.clipr.inset(-(2*w + 16));
+	path: ref Path;
+	last: Point;
+	for(i := 1; i < len pa; i++) {
+		(ok, t0, t1) := clipseg(pa[i-1], pa[i], r);
+		if(!ok)
+			continue;
+		p := along(pa[i-1], pa[i], t0);
+		if(path == nil)
+			path = Path.new().moveto(pc(p.x), pc(p.y));
+		else if(!p.eq(last))
+			path.moveto(pc(p.x), pc(p.y));
+		last = along(pa[i-1], pa[i], t1);
+		path.lineto(pc(last.x), pc(last.y));
+	}
+	if(path != nil)
+		dst.strokepath(path, real w, Draw->Capround, Draw->Joinround, col, last);
 }
 
 aaring(dst: ref Image, p: Point, a, b, w: int, col: ref Image)
@@ -1802,6 +1954,11 @@ aaring(dst: ref Image, p: Point, a, b, w: int, col: ref Image)
 		return;
 	if(w < 1)
 		w = 1;
+	if(farcircle(p, a, b)) {
+		if(circlenear(dst, p, a, w))
+			aapolyline(dst, circlepts(p, a), w, col);
+		return;
+	}
 	dst.strokepath(Path.new().ellipse(pc(p.x), pc(p.y), real a, real b), real w,
 		Draw->Capbutt, Draw->Joinround, col, p);
 }
@@ -1810,11 +1967,17 @@ aadisc(dst: ref Image, p: Point, a, b: int, col: ref Image)
 {
 	if(a < 1 || b < 1)
 		return;
+	if(farcircle(p, a, b)) {
+		aafill(dst, circlepts(p, a), col);
+		return;
+	}
 	dst.fillpath(Path.new().ellipse(pc(p.x), pc(p.y), real a, real b), ~0, col, p);
 }
 
 aafill(dst: ref Image, pa: array of Point, col: ref Image)
 {
+	if(far(pa))
+		pa = clippoly(pa, dst.clipr.inset(-16));
 	if(len pa < 3)
 		return;
 	path := Path.new().moveto(pc(pa[0].x), pc(pa[0].y));
@@ -1834,7 +1997,7 @@ rectXrect(a, b: Rect): int
 nicestep(span: real): real
 {
 	span = fabs(span);
-	if(span <= 0.0)
+	if(span <= 0.0 || !finite(span))
 		return 1.0;
 	step := span / 6.0;
 	p := 1.0;
@@ -1847,7 +2010,7 @@ nicestep(span: real): real
 
 niceround(v: real): real
 {
-	if(v <= 0.0)
+	if(v <= 0.0 || !finite(v))
 		return 1.0;
 	p := 1.0;
 	while(v >= 10.0) { v /= 10.0; p *= 10.0; }
@@ -1908,10 +2071,23 @@ stripz(s: string): string
 
 rnd(x: real): int
 {
-	# keep far-off points finite for Draw
-	if(x > 1e7) x = 1e7;
-	if(x < -1e7) x = -1e7;
+	# an int, far off as it may be: at zoom 22 the world is 1e9 across,
+	# and a line's far end keeps its direction (clipped, below, to draw)
+	if(!(x > -1e9)) x = -1e9;
+	if(x > 1e9) x = 1e9;
 	return int x;	# Limbo's real->int conversion rounds to nearest
+}
+
+fmax(x, y: real): real
+{
+	if(x > y)
+		return x;
+	return y;
+}
+
+finite(x: real): int
+{
+	return x - x == 0.0;
 }
 
 fabs(x: real): real

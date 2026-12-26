@@ -112,11 +112,25 @@ opened(t: ref T): ref View
 	return v;
 }
 
-# Events handled until a note of the kind named, or 5 s
+# How long an answer is waited for.  It bounds a failure and is no
+# measure of speed: Tall's 200000 rows take about 5 s to open on CI's
+# Intel Macs.
+Wait: con 60000;
+
+# Events handled until a note of the kind named, or Wait
 until(v: ref View, want: string): int
 {
 	tick := chan of int;
-	spawn timer(tick, 5000);
+	spawn timer(tick, Wait);
+	pid := <-tick;
+	ok := await(v, want, tick);
+	if((fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE)) != nil)
+		sys->fprint(fd, "kill");	# or it holds the emulator for the rest of Wait
+	return ok;
+}
+
+await(v: ref View, want: string, tick: chan of int): int
+{
 	for(;;) alt {
 	e := <-v.c =>
 		n := v.handle(e);
@@ -139,6 +153,7 @@ until(v: ref View, want: string): int
 
 timer(c: chan of int, ms: int)
 {
+	c <-= sys->pctl(0, nil);
 	sys->sleep(ms);
 	alt {
 	c <-= 1 =>

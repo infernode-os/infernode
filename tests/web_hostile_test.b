@@ -493,36 +493,37 @@ testNarrowJoined(t: ref T)
 # finished)
 testBidiLongLine(t: ref T)
 {
-	s := "<div dir=rtl style='white-space: nowrap'>";
-	for(i := 0; i < 4000; i++)
-		s += "<span>a</span>";
-	writefile(t, "bidi.html", s + "</div>");
-	t0 := sys->millisec();
-	renderclean(t, "bidi.html", 800, 600);
-	ms := sys->millisec() - t0;
-	t.log(sys->sprint("bidi.html %d ms", ms));
-	t.assert(ms < 5000, sys->sprint("a line of 4000 boxes took %d ms", ms));
+	few := bidiline(t, "bidi1000.html", "<span>a</span>", 1000);
+	many := bidiline(t, "bidi4000.html", "<span>a</span>", 4000);
+	t.assert(many < 8*few + 500, sys->sprint("a line of 4000 boxes took %d ms, of 1000 %d", many, few));
 	# boxes with padding: each one's edges put in moved everything after
 	# them (the square of the line's boxes again)
-	s = "<div dir=rtl style='white-space: nowrap'>";
-	for(i = 0; i < 10000; i++)
-		s += "<span style='padding: 0 1px'>a</span>";
-	writefile(t, "bidipad.html", s + "</div>");
-	t0 = sys->millisec();
-	renderclean(t, "bidipad.html", 800, 600);
-	ms = sys->millisec() - t0;
-	t.log(sys->sprint("bidipad.html %d ms", ms));
-	t.assert(ms < 8000, sys->sprint("a line of 10000 padded boxes took %d ms", ms));
+	pad := "<span style='padding: 0 1px'>a</span>";
+	few = bidiline(t, "bidipad2500.html", pad, 2500);
+	many = bidiline(t, "bidipad10000.html", pad, 10000);
+	t.assert(many < 8*few + 500, sys->sprint("a line of 10000 padded boxes took %d ms, of 2500 %d", many, few));
 	# in quirks mode (no doctype) each box asked whether the line held
 	# text of its own, reading all of it: the time of the square, where
 	# with a doctype it was not; the second page is the measure of the
 	# first
-	writefile(t, "bidistrict.html", "<!DOCTYPE html>" + s + "</div>");
-	t0 = sys->millisec();
-	renderclean(t, "bidistrict.html", 800, 600);
-	strict := sys->millisec() - t0;
-	t.log(sys->sprint("bidistrict.html %d ms", strict));
-	t.assert(ms < 3*strict + 1000, sys->sprint("a quirky line of 10000 boxes took %d ms, a strict one %d", ms, strict));
+	strict := bidiline(t, "bidistrict.html", pad, 10000);
+	t.assert(many < 3*strict + 1000, sys->sprint("a quirky line of 10000 boxes took %d ms, a strict one %d", many, strict));
+}
+
+# the time to show one line of n boxes, right to left
+bidiline(t: ref T, name, box: string, n: int): int
+{
+	s := "<div dir=rtl style='white-space: nowrap'>";
+	if(name == "bidistrict.html")
+		s = "<!DOCTYPE html>" + s;
+	for(i := 0; i < n; i++)
+		s += box;
+	writefile(t, name, s + "</div>");
+	t0 := sys->millisec();
+	renderclean(t, name, 800, 600);
+	ms := sys->millisec() - t0;
+	t.log(sys->sprint("%s %d ms", name, ms));
+	return ms;
 }
 
 # A table of 3000 rows whose first cell is rowspan=0 colspan=1000,

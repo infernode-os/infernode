@@ -142,7 +142,11 @@ mainfont: ref Font;
 monofont_g: ref Font;
 mountpt_g: string;
 actid_g := -1;
-preseventch: chan of string;
+closedart: string;		# the app last asked to close from its tab, and when
+closedat: int;
+events: list of string;		# not yet handled, newest first: none may be dropped
+evlock: chan of int;
+evwake: chan of int;
 
 # Colors
 bgcol: ref Image;
@@ -206,7 +210,8 @@ init(ctxt: ref Draw->Context, args: list of string)
 	# Initialize event channels FIRST — lucifer's nslistener can call
 	# deliverevent() as soon as lucipres_g is set (before init completes).
 	# alt send on a nil channel is a fatal "dereference of nil" in Dis.
-	preseventch = chan[8] of string;
+	evwake = chan[1] of int;
+	evlock = chan[1] of int;
 	renderdonech = chan[32] of ref RenderResult;
 
 	wmclient = load Wmclient Wmclient->PATH;
@@ -612,8 +617,9 @@ init(ctxt: ref Draw->Context, args: list of string)
 				redrawpres();
 			}
 		}
-	ev := <-preseventch =>
-		handleevent(ev);
+	<-evwake =>
+		for(evs := takeevents(); evs != nil; evs = tl evs)
+			handleevent(hd evs);
 		redrawpres();
 	rr := <-renderdonech =>
 		handlerenderdone(rr);
@@ -639,12 +645,26 @@ init(ctxt: ref Draw->Context, args: list of string)
 
 deliverevent(ev: string)
 {
-	alt {
-	preseventch <-= ev =>
-		;
-	* =>
-		;
-	}
+	if(evlock == nil)
+		return;
+	evlock <-= 1;
+	if(events == nil || hd events != ev)
+		events = ev :: events;
+	<-evlock;
+	alt { evwake <-= 1 => ; * => ; }
+}
+
+# the events since the last call, oldest first
+takeevents(): list of string
+{
+	evlock <-= 1;
+	q := events;
+	events = nil;
+	<-evlock;
+	l: list of string;
+	for(; q != nil; q = tl q)
+		l = hd q :: l;
+	return l;
 }
 
 # lucifer calls this at startup and after every resize (handleresize
@@ -693,6 +713,8 @@ handleevent(ev: string)
 		id := strip(ev[len "presentation kill ":]);
 		if(id != "")
 			deleteartifact(id);
+	} else if(hasprefix(ev, "presentation close ")) {
+		;	# lucifer's: the app is asked to go
 	} else if(hasprefix(ev, "presentation delete ")) {
 		id := strip(ev[len "presentation delete ":]);
 		if(id != "")
@@ -1130,11 +1152,21 @@ handlecontextmenu(p: ref Pointer)
 		closeitems := array[] of {"Close"};
 		closepop := menumod->new(closeitems);
 		killresult := popmenu(closepop, p.xy);
-		if(killresult == 0 && actid_g >= 0)
-			writetofile(
-				sys->sprint("%s/activity/%d/presentation/ctl",
-					mountpt_g, actid_g),
-				"kill id=" + artid);
+		if(killresult == 0 && actid_g >= 0) {
+			# The app is asked: one with changes not saved says so and
+			# keeps its tab.  Closed again within ten seconds it is
+			# made to go, as one that has hung must be.
+			verb := "close";
+			now := sys->millisec();
+			if(artid == closedart && now - closedat < 10000)
+				verb = "kill";
+			closedart = artid;
+			closedat = now;
+			ctl := sys->sprint("%s/activity/%d/presentation/ctl", mountpt_g, actid_g);
+			if(verb == "close")
+				writetofile(ctl, "center id=" + artid);	# to be seen saying so
+			writetofile(ctl, verb + " id=" + artid);
+		}
 		return;
 	}
 	if(art == nil)
@@ -1830,6 +1862,7 @@ RenderResult: adt {
 	artid: string;
 	img:   ref Image;
 	failed: int;
+	data: string;	# what was drawn, which may have been replaced since
 };
 
 renderdonech: chan of ref RenderResult;
@@ -1847,19 +1880,19 @@ renderartasync(artid, atype, data: string, contentw: int)
 	} exception e {
 	"*" =>
 		sys->fprint(stderr, "lucipres: renderartasync %s: %s\n", atype, e);
-		alt { renderdonech <-= ref RenderResult(artid, nil, 1) => ; * => ; }
+		alt { renderdonech <-= ref RenderResult(artid, nil, 1, data) => ; * => ; }
 		return;
 	}
 	failed := 0;
 	if(img == nil)
 		failed = 1;
-	alt { renderdonech <-= ref RenderResult(artid, img, failed) => ; * => ; }
+	alt { renderdonech <-= ref RenderResult(artid, img, failed, data) => ; * => ; }
 }
 
 handlerenderdone(r: ref RenderResult)
 {
 	art := findartifact(r.artid);
-	if(art == nil)
+	if(art == nil || r.data != art.data)
 		return;
 	if(r.failed) {
 		art.rendering = 2;

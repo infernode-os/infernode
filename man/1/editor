@@ -66,7 +66,13 @@ Find (prompts in status bar).
 Find next occurrence.
 .TP
 .B Ctrl-Q
-Quit (saves if dirty and file has a path).
+Quit.
+If there are changes not saved the editor says so and stays;
+asked again, with nothing changed since, it goes and they are lost.
+The menu's
+.B exit
+and deleting the window do the same.
+Nothing is saved but by asking for it.
 .TP
 .B Ctrl-S
 Save.
@@ -140,7 +146,16 @@ supports commands:
 .BR clean ","
 .BR dirty ","
 .BR "insert line col text" ","
-.BR "delete sl sc el ec" "."
+.BR "delete sl sc el ec" ","
+.BR "replace find\etrepl" ","
+.BR "replaceall find\etrepl" "."
+(\fB\et\fP is a tab.)
+The text of
+.BR insert ,
+.B replace
+and
+.B replaceall
+is taken as it is, its blanks and newlines included.
 .PP
 A write to
 .B body

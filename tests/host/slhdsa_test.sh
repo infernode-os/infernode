@@ -31,6 +31,11 @@
 #     signature that verified with its FORS part or an authentication
 #     path zero: a one-time key had signed a second value), a failure
 #     while verifying a refusal
+#   - constant time (ctgrind): with valgrind, a signature of each set
+#     made with SK.seed marked secret reaches no branch or address but
+#     the two the source marks public: the length of a one-time key's
+#     chain (a digit of the node it signs) and whether the signature
+#     made verifies
 #   - where OpenSSL's SLH-DSA can be reached from Python (ossl.py: the
 #     OpenSSL inside the cryptography package), random keys and messages
 #     against it both ways
@@ -121,6 +126,10 @@ fi
 
 # the same under the sanitizers: one known answer a set, every signature
 # from elsewhere at its lengths
+# Apple's AddressSanitizer has no leak detector, and aborts if asked for one
+leaks=1 checked="ASan, UBSan, leaks"
+[ "$(uname -s)" = Darwin ] && leaks=0 checked="ASan, UBSan"
+
 echo 'int main(void){return 0;}' >"$TMP/san.c"
 if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	if ! $CC $SAN $INC -o "$TMP/slhtest-san" "$D/slhtest.c" $SRC 2>"$TMP/cc.log"; then
@@ -128,8 +137,8 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 		echo "FAIL: slhtest does not compile with the sanitizers"
 		exit 1
 	fi
-	if ASAN_OPTIONS=detect_leaks=1 "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
-		echo "PASS: no sanitizer report (ASan, UBSan, leaks) in key generation, signing and verifying"
+	if ASAN_OPTIONS=detect_leaks=$leaks "$TMP/slhtest-san" "$D/vectors.txt" quick >"$TMP/out" 2>&1; then
+		echo "PASS: no sanitizer report ($checked) in key generation, signing and verifying"
 	else
 		tail -30 "$TMP/out" | sed 's/^/  /'
 		echo "FAIL: under ASan and UBSan"
@@ -137,6 +146,67 @@ if $CC $SAN -o "$TMP/san" "$TMP/san.c" >/dev/null 2>&1 && "$TMP/san"; then
 	fi
 else
 	echo "SKIP: sanitizers (this compiler has none)"
+fi
+
+# Constant time (ctgrind): a signature is made under valgrind with
+# SK.seed, which every one-time key and FORS secret is made of, undefined
+# to memcheck (slhtest.c's ct says why SK.prf is not).  Every branch or
+# address it reports must be on a line the source marks "public": how
+# far a one-time key's chain is taken, which is a digit of the node it
+# signs, and whether the finished signature verifies.  Some two minutes
+# a signature there, so the runs are made side by side.
+if ! command -v valgrind >/dev/null 2>&1 || [ ! -f /usr/include/valgrind/memcheck.h ]; then
+	if [ -n "${CI:-}" ] && [ "$(uname -s)" = Linux ]; then
+		echo "FAIL: CI has no valgrind (and valgrind's memcheck.h): the constant-time check did not run"
+		exit 1
+	fi
+	echo "SKIP: constant-time check (needs valgrind and its headers)"
+else
+	runs="$CC:-O:192 $CC:-O2:192 $CC:-O:256"
+	command -v clang >/dev/null 2>&1 && [ "$CC" != clang ] && runs="$runs clang:-O:192"
+	LIB="$ROOT/libsec/slhdsa.c $ROOT/libsec/slhdsa_fors.c $ROOT/libsec/slhdsa_wots.c $ROOT/libsec/slhdsa_tree.c $ROOT/libsec/slhdsa_hash.c $ROOT/libsec/securezero.c"
+	i=0
+	for r in $runs; do
+		i=$((i+1))
+		cc=${r%%:*}; opt=${r#*:}; opt=${opt%:*}; set=${r##*:}
+		# the library at the flags asked for; SHAKE as above (sha3_test.sh has its own check)
+		$cc -g $opt -fno-strict-aliasing -fcommon -w -DCTGRIND $INC -o "$TMP/slhtest-ct$i" "$D/slhtest.c" $LIB "$TMP/sha3.o" || { echo "FAIL: slhtest -DCTGRIND does not compile with $cc $opt"; exit 1; }
+		(valgrind --error-limit=no --read-inline-info=yes --log-file="$TMP/vg$i" "$TMP/slhtest-ct$i" ct $set >/dev/null 2>&1; echo $? >"$TMP/vgrc$i") &
+	done
+	wait
+	i=0
+	for r in $runs; do
+		i=$((i+1))
+		cc=${r%%:*}; opt=${r#*:}; opt=${opt%:*}; set=${r##*:}
+		if [ "$(cat "$TMP/vgrc$i")" != 0 ]; then
+			echo "FAIL: $cc $opt: SLH-DSA-${set}s: signing with the seed marked secret failed"
+			fails=$((fails+1))
+			continue
+		fi
+		# the place each report is at: "function (file:line)"
+		awk '/depends on uninitialised|Use of uninitialised/ { getline; sub(/.*: /, ""); print }' "$TMP/vg$i" | sort -u >"$TMP/places"
+		bad=""
+		n=0
+		while read -r fn where; do
+			n=$((n+1))
+			file=$(echo "$where" | sed -n 's/^(\(.*\):\([0-9]*\))$/\1/p')
+			line=$(echo "$where" | sed -n 's/^(\(.*\):\([0-9]*\))$/\2/p')
+			if [ -f "$ROOT/libsec/$file" ] && [ -n "$line" ] && sed -n "${line}p" "$ROOT/libsec/$file" | grep -q 'public'; then
+				continue
+			fi
+			bad="$bad
+$fn $where"
+		done <"$TMP/places"
+		if [ -n "$bad" ]; then
+			echo "FAIL: $cc $opt: SLH-DSA-${set}s: signing has branches or addresses that depend on SK.seed outside its public decisions:$bad" | sed '2,$s/^/    /'
+			fails=$((fails+1))
+		elif [ $n -eq 0 ]; then
+			echo "FAIL: $cc $opt: SLH-DSA-${set}s: valgrind reported nothing: the seed was not marked secret"
+			fails=$((fails+1))
+		else
+			echo "PASS: $cc $opt: SLH-DSA-${set}s: signing is constant time in SK.seed but for its public decisions ($n places: a chain's length, the signature's own check)"
+		fi
+	done
 fi
 
 # OpenSSL, live

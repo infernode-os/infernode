@@ -2616,9 +2616,15 @@ handleresize()
 			mobile, expanded_zone, r2s(convr), r2s(presr), r2s(ctxr));
 		return;
 	}
-	presscr = Screen.allocate(pressubimg, bgcol, 0);
-	if(presscr == nil)
+	# Made in a local and then put in presscr, which preswmloop reads: a
+	# builtin's result goes straight into the variable assigned, which
+	# is nil until the screen is made, and making it lets the VM go.
+	# preswmloop, still on the resize before this one, read it then and
+	# ended ("nil Screen"), and Lucifer with it.
+	newscr := Screen.allocate(pressubimg, bgcol, 0);
+	if(newscr == nil)
 		return;
+	presscr = newscr;
 	pressubimg.name("lucifer-pres", 1);
 
 	# presscr was just reallocated — refresh lucipres's handle so its
@@ -3121,6 +3127,8 @@ nslistener(pidc: chan of int)
 				killid := strip(ev[len "presentation kill ":]);
 				if(killid != "")
 					killapp(killid);
+			} else if(hasprefix(ev, "presentation close ")) {
+				askapp(strip(ev[len "presentation close ":]));
 			} else if(ev == "presentation current") {
 				handleprescurrent();
 			}
@@ -4480,6 +4488,38 @@ enforcepreszorder()
 	}
 }
 
+# askapp: ask an app to go, as wm/wm's Delete does.  Its tab goes when it
+# has (appreaper); one that stays, its changes not saved, keeps it.
+askapp(id: string)
+{
+	if(id == "" || curtaskpres == nil)
+		return;
+	tp := curtaskpres;
+	<-tp.applock;
+	for(si := 0; si < tp.nappslots; si++) {
+		a := tp.appslots[si];
+		if(a != nil && a.id == id && a.client != nil)
+			spawn sendctlmsg(a.client.ctl, "exit");
+	}
+	tp.applock <-= 1;
+}
+
+# killgroup: end the process group numbered gid if it has not gone of
+# itself in three seconds.
+killgroup(gid: int)
+{
+	gone := chan[1] of int;
+	spawn waitgrp(gid, gone);
+	tick := chan[1] of int;
+	spawn timer(tick, 3000);
+	alt {
+	<-gone =>
+		;
+	<-tick =>
+		writetofile(sys->sprint("/prog/%d/ctl", gid), "killgrp");
+	}
+}
+
 # killapp: terminate the app process and free its AppSlot.
 #
 # Sends bottom() first so the app window disappears immediately while the
@@ -4501,6 +4541,10 @@ killapp(id: string)
 				tp.appslots[si].bottom();
 				alt { tp.appslots[si].client.ctl <-= "exit" => ; * => ; }
 			}
+			# one that stays (its changes not saved) would be left
+			# running with no window or tab to reach it by
+			if(tp.appslots[si].pid > 0)
+				spawn killgroup(tp.appslots[si].pid);
 			tp.appslots[si] = nil;
 			# Compact slot array
 			for(ci := si; ci + 1 < tp.nappslots; ci++)

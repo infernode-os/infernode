@@ -377,6 +377,10 @@ readfile(path: string): string
 		if(n <= 0)
 			break;
 		content += string buf[0:n];
+		# past this it is no composition and no value to watch: a rule
+		# on a file without an end filled the heap
+		if(len content > MAXWRITE)
+			return nil;
 	}
 	if(content == "")
 		return nil;
@@ -627,13 +631,31 @@ takewrite(qtype: int, raw: array of byte): string
 		return handlectl(data);
 	}
 	# Write new composition → trigger reload
-	alt {
-	reloadch <-= string raw =>
-		;
-	* =>
-		;  # drop if reload already pending
+	return reload(string raw);
+}
+
+# Have the main loop load a composition, or say why it cannot be.  One
+# still waiting there is replaced: the later request was dropped, and
+# its writer told it had been taken.  Never waits (the main loop calls
+# it too).
+reload(text: string): string
+{
+	(nil, err) := matrixlib->parsecomposition(text);
+	if(err != nil) {
+		sys->fprint(stderr, "matrix: reload parse error: %s\n", err);
+		return err;
 	}
-	return nil;
+	for(;;) alt {
+	reloadch <-= text =>
+		return nil;
+	* =>
+		alt {
+		<-reloadch =>
+			;
+		* =>
+			;
+		}
+	}
 }
 
 handlectl(data: string): string
@@ -656,16 +678,13 @@ handlectl(data: string): string
 			text = readfile(path);
 			if(text == nil)
 				return "composition not found: " + name;
+			if((err := reload(text)) != nil)
+				return name + ": " + err;
 			comppath = path;
 			compname = name;
+			return nil;
 		}
-		alt {
-		reloadch <-= text =>
-			;
-		* =>
-			;
-		}
-		return nil;
+		return reload(text);
 	}
 
 	if(data == "unload") {
@@ -683,13 +702,7 @@ handlectl(data: string): string
 			compname = "picker";
 		} else
 			text = "# empty\n";
-		alt {
-		reloadch <-= text =>
-			;
-		* =>
-			;
-		}
-		return nil;
+		return reload(text);
 	}
 
 	if(data == "edit") {
@@ -1466,8 +1479,8 @@ guiloop()
 {
 	for(;;) {
 		if(dirty) {
-			redraw();
 			dirty = 0;
+			redraw();	# again if a module failed in it
 		}
 		alt {
 		c := <-wmctl or
@@ -1759,14 +1772,15 @@ drawlayout(dst: ref Image, node: ref LayoutNode)
 				lc.stale = 1;
 			}
 			if(lc.img == nil) {	# out of image memory: draw direct
-				n.mod->draw(dst);
+				callmodarg(n, Mdraw, dst, nil, 0);
 				return;
 			}
 			if(lc.stale) {
-				n.mod->draw(lc.img);
+				callmodarg(n, Mdraw, lc.img, nil, 0);
 				lc.stale = 0;
 			}
-			dst.draw(n.r, lc.img, nil, n.r.min);
+			if(n.mod != nil)
+				dst.draw(n.r, lc.img, nil, n.r.min);
 		} else if(n.tkmod != nil) {
 			;	# a live Tk frame overlays this rect
 		} else if(n.modname == "app" && n.apppid > 0) {
@@ -1856,15 +1870,21 @@ loadleafmodules(node: ref LayoutNode)
 			loadtkleaf(n, path);
 			return;
 		}
-		err := mod->init(display_g, font_g, n.mount);
+		err: string;
+		{
+			err = mod->init(display_g, font_g, n.mount);
+		} exception e {
+		"*" =>
+			err = e;
+		}
 		if(err != nil) {
 			sys->fprint(stderr, "matrix: init %s: %s\n", n.modname, err);
 			seterr(n.name, "init: " + err);
 			return;
 		}
 		seterr(n.name, nil);
-		mod->resize(n.r);
 		n.mod = mod;
+		callmod(n, Mresize);
 		iv := UPDATE_MS;
 		if((tkr := load MatrixTicker path) != nil) {
 			iv = tkr->interval();
@@ -1874,6 +1894,69 @@ loadleafmodules(node: ref LayoutNode)
 				iv = UPDATE_MS;
 		}
 		settick(n.name, iv);
+	}
+}
+
+# Call a display module of either kind.  One that raises an exception
+# (an array's bounds, a nil, in what it was given to show) is let go, its
+# region saying why: raised through the window's own loop it ended every
+# other region's module with it, and the window.
+Mresize, Mupdate, Mdraw, Mpointer, Mkey, Mretheme, Mshutdown: con iota;
+modops := array[] of {"resize", "update", "draw", "pointer", "key", "retheme", "shutdown"};
+
+callmod(n: ref LayoutNode.Leaf, op: int): int
+{
+	return callmodarg(n, op, nil, nil, 0);
+}
+
+callmodarg(n: ref LayoutNode.Leaf, op: int, img: ref Image, p: ref Pointer, k: int): int
+{
+	{
+		if(n.mod != nil)
+			case op {
+			Mresize =>	n.mod->resize(n.r);
+			Mupdate =>	return n.mod->update();
+			Mdraw =>	n.mod->draw(img);
+			Mpointer =>	return n.mod->pointer(p);
+			Mkey =>		return n.mod->key(k);
+			Mretheme =>	n.mod->retheme(display_g);
+			Mshutdown =>	n.mod->shutdown();
+			}
+		else if(n.tkmod != nil)
+			case op {
+			Mresize =>	n.tkmod->resize(n.r);
+			Mupdate =>	return n.tkmod->update();
+			Mretheme =>	n.tkmod->retheme();
+			Mshutdown =>	n.tkmod->shutdown();
+			}
+	} exception e {
+	"*" =>
+		sys->fprint(stderr, "matrix: %s: %s: %s\n", n.modname, modops[op], e);
+		if(op != Mshutdown) {
+			seterr(n.name, modops[op] + ": " + e);
+			dropmod(n);
+			dirty = 1;
+		}
+	}
+	return 0;
+}
+
+# The module of a region gone, and a Tk one's frame
+dropmod(n: ref LayoutNode.Leaf)
+{
+	if(focusleaf == n) {
+		focusmod = nil;
+		focusleaf = nil;
+	}
+	n.mod = nil;
+	if(n.tkmod != nil) {
+		if(n.tkitem != "")
+			tk->cmd(top, ".c delete " + n.tkitem);
+		if(n.tkwin != "")
+			tk->cmd(top, "destroy " + n.tkwin);
+		n.tkmod = nil;
+		n.tkwin = "";
+		n.tkitem = "";
 	}
 }
 
@@ -1965,7 +2048,13 @@ loadtkleaf(n: ref LayoutNode.Leaf, path: string)
 	# pack size.
 	tk->cmd(top, sys->sprint(".c itemconfigure %s -width %d -height %d",
 		itm, n.r.dx(), n.r.dy()));
-	err := tkm->init(top, w, n.mount);
+	err: string;
+	{
+		err = tkm->init(top, w, n.mount);
+	} exception e {
+	"*" =>
+		err = e;
+	}
 	if(err != nil) {
 		sys->fprint(stderr, "matrix: init %s: %s\n", n.modname, err);
 		seterr(n.name, "init: " + err);
@@ -1986,7 +2075,7 @@ loadtkleaf(n: ref LayoutNode.Leaf, path: string)
 	n.tkmod = tkm;
 	n.tkwin = w;
 	n.tkitem = itm;
-	tkm->resize(n.r);
+	callmod(n, Mresize);
 	tk->cmd(top, "update");
 }
 
@@ -2370,7 +2459,13 @@ loadservicemodules()
 			}
 			fd = nil;
 		}
-		err := mod->init(se.mount, se.outdir);
+		err: string;
+		{
+			err = mod->init(se.mount, se.outdir);
+		} exception e {
+		"*" =>
+			err = e;
+		}
 		if(err != nil) {
 			sys->fprint(stderr, "matrix: init %s: %s\n", se.name, err);
 			continue;
@@ -2428,13 +2523,13 @@ updatedisplaymodules(node: ref LayoutNode): int
 			t.acc = 0;
 		}
 		if(n.mod != nil) {
-			ch := n.mod->update();
+			ch := callmod(n, Mupdate);
 			if(ch)
 				markstale(n);
 			return ch;
 		}
 		if(n.tkmod != nil)
-			return n.tkmod->update();
+			return callmod(n, Mupdate);
 		if(n.modname == "app" && n.apppid > 0)
 			return 1;	# its window may have changed: re-copy it
 	}
@@ -2452,13 +2547,13 @@ resizedisplaymodules(node: ref LayoutNode)
 	Leaf =>
 		markstale(n);
 		if(n.mod != nil)
-			n.mod->resize(n.r);
+			callmod(n, Mresize);
 		if(n.tkmod != nil) {
 			tk->cmd(top, sys->sprint(".c coords %s %d %d",
 				n.tkitem, n.r.min.x, n.r.min.y));
 			tk->cmd(top, sys->sprint(".c itemconfigure %s -width %d -height %d",
 				n.tkitem, n.r.dx(), n.r.dy()));
-			n.tkmod->resize(n.r);
+			callmod(n, Mresize);
 		}
 		if(n.modname == "app") {
 			# Push a name-"." reshape so the app re-initiates
@@ -2489,10 +2584,7 @@ rethemedisplaymodules(node: ref LayoutNode)
 		rethemedisplaymodules(n.child1);
 		rethemedisplaymodules(n.child2);
 	Leaf =>
-		if(n.mod != nil)
-			n.mod->retheme(display_g);
-		if(n.tkmod != nil)
-			n.tkmod->retheme();
+		callmod(n, Mretheme);
 	}
 }
 
@@ -2505,20 +2597,8 @@ shutdowndisplaymodules(node: ref LayoutNode)
 		shutdowndisplaymodules(n.child1);
 		shutdowndisplaymodules(n.child2);
 	Leaf =>
-		if(n.mod != nil) {
-			n.mod->shutdown();
-			n.mod = nil;
-		}
-		if(n.tkmod != nil) {
-			n.tkmod->shutdown();
-			if(n.tkitem != "")
-				tk->cmd(top, ".c delete " + n.tkitem);
-			if(n.tkwin != "")
-				tk->cmd(top, "destroy " + n.tkwin);
-			n.tkmod = nil;
-			n.tkwin = "";
-			n.tkitem = "";
-		}
+		callmod(n, Mshutdown);
+		dropmod(n);
 		if(n.modname == "app")
 			killapp(n);
 	}
@@ -2528,8 +2608,13 @@ shutdownservices(services: list of ref ServiceEntry)
 {
 	for(sl := services; sl != nil; sl = tl sl) {
 		se := hd sl;
-		if(se.mod != nil)
-			se.mod->shutdown();
+		{
+			if(se.mod != nil)
+				se.mod->shutdown();
+		} exception e {
+		"*" =>
+			sys->fprint(stderr, "matrix: %s: shutdown: %s\n", se.name, e);
+		}
 		se.mod = nil;
 	}
 }
@@ -2706,7 +2791,7 @@ routeptr(node: ref LayoutNode, p, rawp: ref Pointer): int
 			focusmod = n.mod;
 			focusleaf = n;
 			tkfocus = 0;
-			if(n.mod->pointer(p)) {
+			if(callmodarg(n, Mpointer, nil, p, 0)) {
 				markstale(n);
 				return 1;
 			}
@@ -2778,7 +2863,7 @@ handlekey(k: int)
 		}
 		return;
 	}
-	if(focusmod != nil && focusmod->key(k)) {
+	if(focusmod != nil && callmodarg(focusleaf, Mkey, nil, nil, k)) {
 		markstale(focusleaf);
 		dirty = 1;
 	}

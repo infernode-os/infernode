@@ -1,4 +1,5 @@
 #include "os.h"
+#include <dit.h>
 #include <mp.h>
 #include "dat.h"
 
@@ -12,6 +13,7 @@
 void
 mpinvert(mpint *b, mpint *m, mpint *res)
 {
+	DITON;
 	mpint *dc1, *dc2, *mm;	// don't care
 	int r;
 	vlong bits;

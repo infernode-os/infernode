@@ -40,6 +40,7 @@ TARG=\
 	charonsite.dis\
 	formbench.dis\
 	feedrate.dis\
+	filetimes_test.dis\
 	idle_killed_test.dis\
 	idlepoll.dis\
 	trtcheck.dis\
@@ -97,6 +98,8 @@ TARG=\
 	dialspeech_test.dis\
 	spoken_test.dis\
 	edit_test.dis\
+	editor_fuzz.dis\
+	ftree_fuzz.dis\
 	editor_test.dis\
 	example_test.dis\
 	kbdecode_test.dis\
@@ -107,6 +110,7 @@ TARG=\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\
+	stopwrite.dis\
 	logon_unlock.dis\
 	mnt_smallmsize_test.dis\
 	ninep_statlen_test.dis\
@@ -184,6 +188,10 @@ TARG=\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
+	dialog_strip.dis\
+	matrix_bad.dis\
+	matrix_badsvc.dis\
+	matrix_badtk.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\
@@ -230,6 +238,7 @@ TARG=\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\
+	dis_hostile_test.dis\
 	udp_empty_test.dis\
 	attrdb_test.dis\
 	dial_lib_test.dis\
@@ -314,6 +323,7 @@ TARG=\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	wmshell_fuzz.dis\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
@@ -551,10 +561,12 @@ TARG=\
 	llmclient_proxy_test.dis\
 	llmclient_pool_test.dis\
 	legacyrun.dis\
+	limbobatch.dis\
 	fontprobe.dis\
 	docprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
+	samprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -773,6 +785,8 @@ SYSMODULES=\
 	dbm.m\
 	wmsrv.m\
 	web/declared.m\
+	dialog.m\
+	tkclient.m\
 
 DISBIN=$ROOT/dis/tests
 

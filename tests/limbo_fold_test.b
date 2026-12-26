@@ -254,6 +254,25 @@ testZeroPowerAndFixedDivide(t: ref T)
 	t.assertseq(raised(10), "3", "a fixed divide still divides");
 }
 
+# a string constant made a number as the VM makes a string one:
+# the native compiler refused "12x", and what does not fit wrapped
+testStringNumber(t: ref T)
+{
+	s := array[] of {"", "a", "12x", "-7 ", " 9", "+4", "0x10", "300",
+		"99999999999", "9999999999999999999", "-2147483649"};
+	i := array[] of {int "", int "a", int "12x", int "-7 ", int " 9", int "+4", int "0x10", int "300",
+		int "99999999999", int "9999999999999999999", int "-2147483649"};
+	b := array[] of {byte "", byte "a", byte "12x", byte "-7 ", byte " 9", byte "+4", byte "0x10", byte "300",
+		byte "99999999999", byte "9999999999999999999", byte "-2147483649"};
+	l := array[] of {big "", big "a", big "12x", big "-7 ", big " 9", big "+4", big "0x10", big "300",
+		big "99999999999", big "9999999999999999999", big "-2147483649"};
+	for(k := 0; k < len s; k++){
+		t.asserteq(i[k], int s[k], "int \"" + s[k] + "\"");
+		t.asserteq(int b[k], int byte s[k], "byte \"" + s[k] + "\"");
+		t.assert(l[k] == big s[k], "big \"" + s[k] + "\"");
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -274,6 +293,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("InlinedNil", testInlinedNil);
 	run("LenNul", testLenNul);
 	run("ZeroPowerAndFixedDivide", testZeroPowerAndFixedDivide);
+	run("StringNumber", testStringNumber);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

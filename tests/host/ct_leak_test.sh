@@ -11,7 +11,11 @@
 # ways (a good and a bad tag), HMAC-SHA-384 and X25519, described for
 # the tools by tests/host/ctleak/adapter.c and built by gcc and by clang
 # at the emulator's -O, with its hardening flags, and at the native
-# kernels' -O2:
+# kernels' -O2.  adapter2.c has the rest of libsec, and adapter3.c the
+# post-quantum pieces a whole call hides: an ML-DSA signature by its
+# first attempt, ML-KEM's key generation under a public matrix, and what
+# an SLH-DSA signature is made of (its randomizer, a FORS and an XMSS
+# signature):
 #
 #   - steptaint steps each call on the processor and follows the secret
 #     inputs through registers, flags and memory.  A branch, an address
@@ -94,6 +98,12 @@ for f in mpaux mpadd mpsub mpcmp mpmul mpleft mpright mpvecadd mpvecsub mpvecdig
 	SRCS2="$SRCS2 $ROOT/libmp/$f.c"
 done
 SRCS2="$SRCS2 $ROOT/lib9/u32.c $ROOT/lib9/u64.c"
+# the third: SLH-DSA's sources; dsaone.c and kemone.c take ML-DSA's and ML-KEM's in
+SRCS3="$D/dsaone.c $D/kemone.c"
+for f in sha3 securezero mlkem mlkem_poly mlkem_ntt mldsa mldsa_poly mldsa_ntt \
+	slhdsa slhdsa_fors slhdsa_hash slhdsa_tree slhdsa_wots; do
+	SRCS3="$SRCS3 $ROOT/libsec/$f.c"
+done
 COMMON="-fno-strict-aliasing -fcommon -w"
 HARD="-fstack-protector-strong -fstack-clash-protection"
 
@@ -146,6 +156,17 @@ for cc in $ccs; do
 			fails=$((fails+1))
 		fi
 		rm -f "$TMP/out2"
+		if ! CC=$cc bash "$T/link.sh" "$TMP/$name-3" libsec3 "$D/adapter3.c" $SRCS3 $INC $flags $COMMON >"$TMP/cc.log" 2>&1; then
+			tail -20 "$TMP/cc.log"
+			echo "FAIL: $name: the third adapter does not build"
+			fails=$((fails+1))
+		elif STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$TMP/$name-3/@/libsec3.so" --accept "$D/accept" --cleared --once >"$TMP/out" 2>&1; then
+			echo "PASS: $name: the same of ML-DSA's attempt, ML-KEM's vectors and SLH-DSA's signature ($(grep -c '^ok' "$TMP/out") operations)"
+		else
+			grep -v '^ *accepted\|^not used' "$TMP/out" | cut -c1-400 | sed 's/^/  /'
+			echo "FAIL: $name: steptaint, the third adapter"
+			fails=$((fails+1))
+		fi
 		if [ $slh = 1 ] && [ "$name" = gcc-O ]; then
 			if STEPTAINT_PLACE=0,0,0,1fbf python3 "$T/steptaint/steptaint.py" "$so" --accept "$D/accept" --cleared --once --only '^libsec2 slhdsa192s keygen' >"$TMP/out" 2>&1; then
 				echo "PASS: $name: SLH-DSA-192s key generation"

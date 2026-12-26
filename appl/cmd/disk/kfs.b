@@ -1559,10 +1559,11 @@ rread(cp: ref Chan, f: ref Tmsg.Read): ref Rmsg
 	if(d.mode & DDIR)
 		return dirread(cp, f, file, d);
 
-	if(offset+big count > d.size)
-		count = int (d.size - offset);
-	if(count < 0)
+	# compared first: far past the end the difference does not fit an int
+	if(offset >= d.size)
 		count = 0;
+	else if(big count > d.size - offset)
+		count = int (d.size - offset);
 	data := array[count] of byte;
 	nread := 0;
 	while(count > 0){
@@ -1632,7 +1633,7 @@ rwrite(cp: ref Chan, f: ref Tmsg.Write): ref Rmsg
 	end := offset + big count;
 	if(end > d.size){
 		if(end > MAXFILESIZE)
-			return ferr(f, Etoobig, file, nil);
+			return ferr(f, Etoobig, file, d.iob);
 		d.size = end;
 		d.change(Usize);
 	}

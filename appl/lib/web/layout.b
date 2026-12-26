@@ -5737,8 +5737,12 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		# what the browser's signin put a password in is drawn as a
 		# password field whatever type the page's script has since
 		# given it (its show-password button): Doc.secret
+		# and so is another input holding the same value (a page that
+		# shows the password in a new field put beside the old one)
+		sv := b.d.attr(n, "value");
 		for(sl := b.d.secret; sl != nil; sl = tl sl)
-			if(hd sl == n)
+			if(hd sl == n || sv != "" && hd sl > 0 && hd sl < b.d.n && b.d.nodes[hd sl] != nil &&
+			   b.d.attr(hd sl, "value") == sv)
 				t = "password";
 		case t {
 		"submit" or "reset" or "button" =>

@@ -134,8 +134,8 @@ Undo: adt {
 	kind: int;
 	line: int;
 	col: int;
-	text: string;
-	oldtext: string;
+	text: string;	# what was put in, or taken out
+	new: string;	# UndoReplace: what took text's place
 };
 
 # ---------- Document ADT ----------
@@ -190,9 +190,6 @@ Doc: adt {
 	# The name is another name space's (set with "remote" by a client
 	# that does its own file I/O): shown, never read or written here.
 	foreign:	int;
-	# Changed through the served files since it was last saved or
-	# loaded: not saved without being asked.
-	served:		int;
 };
 
 newdoc(id: int): ref Doc
@@ -229,7 +226,6 @@ newdoc(id: int): ref Doc
 	d.saveasbuf = "";
 	d.snarf = "";
 	d.foreign = 0;
-	d.served = 0;
 	return d;
 }
 
@@ -348,8 +344,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	buildui();
 
 	# Load file if specified
-	if(doc.filepath != "")
-		loadfile(doc.filepath);
+	if(doc.filepath != "" && (err := loadfile(doc.filepath)) != nil) {
+		sys->fprint(stderr, "edit: %s\n", err);
+		doc.filepath = "";
+		note = err;
+	}
 
 	tkclient->onscreen(top, nil);
 	tkclient->startinput(top, "kbd" :: "ptr" :: nil);
@@ -371,12 +370,20 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# window through here); a loop that never drains it leaves every
 	# posted menu mapped-and-grabbing but windowless — invisible.
 	c = <-top.wreq =>
+		if(c == "exit" && !mayclose()){
+			rendertext();
+			tk->cmd(top, "update");
+			continue;
+		}
 		tkclient->wmctl(top, c);
 		if(c != nil && len c > 0 && c[0] == '!')
 			rendertext();
 	key := <-top.ctxt.kbd =>
-		if(prompting)
+		if(prompting) {
+			# a click in the text takes the focus from the prompt
+			tk->cmd(top, "focus .prompt");
 			tk->keyboard(top, key);
+		}
 		else {
 			handlekey(key);
 			rendertext();
@@ -480,7 +487,7 @@ handleaction(a: string)
 	"copy" =>	docopy();
 	"paste" =>	dopaste(); rendertext();
 	"exit" =>
-		if(checkdirty()){
+		if(mayclose()){
 			postnote(1, sys->pctl(0, nil), "kill");
 			exit;
 		}
@@ -765,7 +772,6 @@ handleeditreq(req: ref EditReq)
 		req.reply <-= getbodytext();
 	Rsetbody =>
 		setbodytext(req.data);
-		doc.served = 1;
 		postevent("modified");
 		req.reply <-= "ok";
 	Rgetaddr =>
@@ -840,6 +846,13 @@ handledocctl(cmd: string): string
 	(op, rest) := splitfirst(cmd);
 	op = str->tolower(op);
 	case op {
+	"insert" or "replace" or "replaceall" =>
+		;	# text, taken as it is
+	* =>
+		(op, rest) = splitfirst(chomp(cmd));
+		op = str->tolower(op);
+	}
+	case op {
 	"save" =>
 		# In this name space, under the document's own name: for a
 		# client that is in it too.  It answered ok whatever happened.
@@ -900,14 +913,12 @@ handledocctl(cmd: string): string
 		# The client wrote the text under the remote name.
 		if(doc.foreign && rest == doc.filepath) {
 			doc.dirty = 0;
-			doc.served = 0;
 			tkclient->settitle(top, titlestr());
 			postevent("save " + doc.filepath);
 		}
 		return "ok";
 	"clean" =>
 		doc.dirty = 0;
-		doc.served = 0;
 		return "ok";
 	"dirty" =>
 		doc.dirty = 1;
@@ -915,7 +926,10 @@ handledocctl(cmd: string): string
 	"insert" =>
 		# insert <line> <col> <text>
 		(ls, r2) := splitfirst(rest);
-		(cs, text) := splitfirst(r2);
+		(cs, nil) := splitfirst(r2);
+		text := "";
+		if(len r2 > len cs)
+			text = r2[len cs + 1:];
 		(ln, nil) := str->toint(ls, 10);
 		(cn, nil) := str->toint(cs, 10);
 		if(ln > 0 && cn > 0) {
@@ -924,9 +938,10 @@ handledocctl(cmd: string): string
 			if(doc.curline >= doc.nlines)
 				doc.curline = doc.nlines - 1;
 			fixcol();
+			doc.selactive = 0;
+			pushreplace(UndoReplace, doc.curline, doc.curcol, "", text);
 			insertstring(text);
 			doc.dirty = 1;
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
@@ -942,31 +957,26 @@ handledocctl(cmd: string): string
 		(ec, nil) := str->toint(ecs, 10);
 		if(sl > 0 && sc > 0 && el > 0 && ec > 0) {
 			doc.selactive = 1;
-			doc.selstartline = sl - 1;
-			doc.selstartcol = sc - 1;
-			doc.selendline = el - 1;
-			doc.selendcol = ec - 1;
+			(doc.selstartline, doc.selstartcol) = within(sl - 1, sc - 1);
+			(doc.selendline, doc.selendcol) = within(el - 1, ec - 1);
 			deletesel();
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
 	"replace" =>
 		# replace <find> \t <repl>
 		# The find and replacement strings are separated by a tab character
-		(f, rp) := splittab(rest);
+		(f, rp) := splittab(argtext(cmd));
 		if(f != "") {
 			doreplace(f, rp);
-			doc.served = 1;
 			postevent("modified");
 		}
 		return "ok";
 	"replaceall" =>
 		# replaceall <find> \t <repl>
-		(f, rp) := splittab(rest);
+		(f, rp) := splittab(argtext(cmd));
 		if(f != "") {
 			n := doreplaceall(f, rp);
-			doc.served = 1;
 			postevent("modified");
 			return sys->sprint("ok %d", n);
 		}
@@ -976,24 +986,34 @@ handledocctl(cmd: string): string
 	}
 }
 
+# A client is refused however often it asks: there may be nobody to see
+# that it was.  It discards the changes by saying so (1/ctl's clean).
+Eunsaved: con "error: the document has unsaved changes";
+
 handlegctl(cmd: string): string
 {
-	(op, rest) := splitfirst(cmd);
+	(op, rest) := splitfirst(chomp(cmd));
 	op = str->tolower(op);
 	case op {
 	"open" =>
 		sys->fprint(stderr, "edit: handlegctl open: rest=%s\n", rest);
 		if(rest != "") {
+			if(doc.dirty){
+				note = "Not opened: " + rest + " (changes here are not saved)";
+				return Eunsaved;
+			}
+			if((err := loadfile(rest)) != nil)
+				return "error: " + err;
 			doc.filepath = rest;
 			doc.foreign = 0;
-			doc.served = 0;
-			loadfile(doc.filepath);
 			sys->fprint(stderr, "edit: handlegctl open: loaded %d lines\n", doc.nlines);
 			tkclient->settitle(top, titlestr());
 			postevent("opened " + doc.filepath);
 		}
 		return "ok";
 	"new" =>
+		if(doc.dirty)
+			return Eunsaved;
 		doc.lines = array[1024] of string;
 		doc.lines[0] = "";
 		doc.nlines = 1;
@@ -1003,7 +1023,6 @@ handlegctl(cmd: string): string
 		doc.dirty = 0;
 		doc.filepath = "";
 		doc.foreign = 0;
-		doc.served = 0;
 		doc.selactive = 0;
 		doc.undocount = 0;
 		doc.redocount = 0;
@@ -1018,7 +1037,7 @@ handlegctl(cmd: string): string
 		# or not, by asking to close.  And it answered ok when it had
 		# not quit.
 		if(doc.dirty)
-			return "error: the document has unsaved changes";
+			return Eunsaved;
 		postevent("quit");
 		postnote(1, sys->pctl(0, nil), "kill");
 		exit;
@@ -1682,7 +1701,7 @@ handlekey(key: int)
 		8 =>	# Ctrl-H: replace
 			startreplace();
 		17 =>	# Ctrl-Q: quit
-			if(checkdirty()) {
+			if(mayclose()) {
 				postevent("quit");
 				postnote(1, sys->pctl(0, nil), "kill");
 				exit;
@@ -1828,7 +1847,7 @@ dosaveas(path: string)
 {
 	doc.filepath = path;
 	doc.foreign = 0;
-	if(savefile(doc.filepath))
+	if(usersave(doc.filepath))
 		tkclient->settitle(top, titlestr());
 }
 
@@ -1903,6 +1922,16 @@ fixcol()
 		doc.curcol = len doc.lines[doc.curline];
 }
 
+# A position a client gave, brought within the text.
+within(line, col: int): (int, int)
+{
+	if(line >= doc.nlines)
+		return (doc.nlines - 1, len doc.lines[doc.nlines - 1]);
+	if(col > len doc.lines[line])
+		col = len doc.lines[line];
+	return (line, col);
+}
+
 scrolltocursor()
 {
 	if(vislines <= 0)
@@ -1963,18 +1992,33 @@ deletesel(): int
 	# Save selected text for undo
 	seltext := getseltext();
 	pushundo(UndoReplace, sl, sc, seltext);
-	if(sl == el) {
-		doc.lines[sl] = doc.lines[sl][0:sc] + doc.lines[sl][ec:];
-	} else {
-		doc.lines[sl] = doc.lines[sl][0:sc] + doc.lines[el][ec:];
-		for(i := sl + 1; i <= el; i++)
-			deleteline(sl + 1);
-	}
-	doc.curline = sl;
-	doc.curcol = sc;
+	deleterange(sl, sc, el, ec);
 	doc.selactive = 0;
 	doc.dirty = 1;
 	return 1;
+}
+
+# Take out text, which is at line and col, and leave the cursor there.
+deletetext(line, col: int, text: string)
+{
+	eline := line;
+	ecol := col;
+	for(i := 0; i < len text; i++)
+		if(text[i] == '\n') {
+			eline++;
+			ecol = 0;
+		} else
+			ecol++;
+	deleterange(line, col, eline, ecol);
+}
+
+deleterange(sl, sc, el, ec: int)
+{
+	doc.lines[sl] = doc.lines[sl][0:sc] + doc.lines[el][ec:];
+	for(i := sl + 1; i <= el; i++)
+		deleteline(sl + 1);
+	doc.curline = sl;
+	doc.curcol = sc;
 }
 
 docopy()
@@ -1999,6 +2043,7 @@ dopaste()
 		doc.snarf = buf;
 	if(doc.snarf != "") {
 		deletesel();
+		pushreplace(UndoReplace, doc.curline, doc.curcol, "", doc.snarf);
 		insertstring(doc.snarf);
 		doc.dirty = 1;
 	}
@@ -2038,24 +2083,29 @@ snarfget(): string
 
 pushundo(kind, line, col: int, text: string)
 {
+	pushreplace(kind, line, col, text, "");
+}
+
+pushreplace(kind, line, col: int, text, new: string)
+{
 	if(doc.undocount >= MAXUNDO) {
 		for(i := 0; i < MAXUNDO - 1; i++)
 			doc.undostack[i] = doc.undostack[i+1];
 		doc.undocount = MAXUNDO - 1;
 	}
-	doc.undostack[doc.undocount] = ref Undo(kind, line, col, text, "");
+	doc.undostack[doc.undocount] = ref Undo(kind, line, col, text, new);
 	doc.undocount++;
 	doc.redocount = 0;	# new edit clears redo stack
 }
 
-pushredo(kind, line, col: int, text: string)
+pushredo(kind, line, col: int, text, new: string)
 {
 	if(doc.redocount >= MAXUNDO) {
 		for(i := 0; i < MAXUNDO - 1; i++)
 			doc.redostack[i] = doc.redostack[i+1];
 		doc.redocount = MAXUNDO - 1;
 	}
-	doc.redostack[doc.redocount] = ref Undo(kind, line, col, text, "");
+	doc.redostack[doc.redocount] = ref Undo(kind, line, col, text, new);
 	doc.redocount++;
 }
 
@@ -2066,7 +2116,8 @@ doundo()
 	doc.undocount--;
 	u := doc.undostack[doc.undocount];
 	# Push inverse onto redo stack
-	pushredo(u.kind, u.line, u.col, u.text);
+	pushredo(u.kind, u.line, u.col, u.text, u.new);
+	doc.selactive = 0;
 	case u.kind {
 	UndoInsert =>
 		doc.lines[u.line] = doc.lines[u.line][0:u.col] + doc.lines[u.line][u.col + len u.text:];
@@ -2077,9 +2128,8 @@ doundo()
 		doc.curline = u.line;
 		doc.curcol = u.col + len u.text;
 	UndoReplace =>
-		# Re-insert the deleted selection text at (u.line, u.col)
-		doc.curline = u.line;
-		doc.curcol = u.col;
+		# what was there again, in place of what was put there
+		deletetext(u.line, u.col, u.new);
 		insertstring(u.text);
 	UndoJoinLine =>
 		rest := doc.lines[u.line][u.col:];
@@ -2104,6 +2154,7 @@ doredo()
 		return;
 	doc.redocount--;
 	u := doc.redostack[doc.redocount];
+	doc.selactive = 0;
 	# Re-apply the original operation (inverse of undo)
 	case u.kind {
 	UndoInsert =>
@@ -2117,38 +2168,8 @@ doredo()
 		doc.curline = u.line;
 		doc.curcol = u.col;
 	UndoReplace =>
-		# Undo re-inserted the selection; redo deletes it again
-		# The re-inserted text starts at (u.line, u.col) and may span lines
-		# We need to delete the same text that was re-inserted
-		doc.curline = u.line;
-		doc.curcol = u.col;
-		# Calculate end position of the re-inserted text
-		eline := u.line;
-		ecol := u.col;
-		for(ci := 0; ci < len u.text; ci++) {
-			if(u.text[ci] == '\n') {
-				eline++;
-				ecol = 0;
-			} else
-				ecol++;
-		}
-		doc.selactive = 1;
-		doc.selstartline = u.line;
-		doc.selstartcol = u.col;
-		doc.selendline = eline;
-		doc.selendcol = ecol;
-		# Delete without pushing to undo (we manage stacks manually)
-		(sl, sc2, el, ec2) := getsel();
-		if(sl == el)
-			doc.lines[sl] = doc.lines[sl][0:sc2] + doc.lines[sl][ec2:];
-		else {
-			doc.lines[sl] = doc.lines[sl][0:sc2] + doc.lines[el][ec2:];
-			for(di := sl + 1; di <= el; di++)
-				deleteline(sl + 1);
-		}
-		doc.curline = sl;
-		doc.curcol = sc2;
-		doc.selactive = 0;
+		deletetext(u.line, u.col, u.text);
+		insertstring(u.new);
 	UndoJoinLine =>
 		# Undo split the line; redo joins it back
 		if(u.line + 1 < doc.nlines) {
@@ -2171,7 +2192,7 @@ doredo()
 			doc.undostack[i] = doc.undostack[i+1];
 		doc.undocount = MAXUNDO - 1;
 	}
-	doc.undostack[doc.undocount] = ref Undo(u.kind, u.line, u.col, u.text, "");
+	doc.undostack[doc.undocount] = u;
 	doc.undocount++;
 	doc.dirty = 1;
 }
@@ -2262,11 +2283,7 @@ doreplace(find, repl: string)
 			startcol = doc.curcol;
 		idx := strindex(doc.lines[line], find, startcol);
 		if(idx >= 0) {
-			pushundo(UndoReplace, line, idx, find);
-			doc.lines[line] = doc.lines[line][0:idx] + repl + doc.lines[line][idx + len find:];
-			doc.curline = line;
-			doc.curcol = idx + len repl;
-			doc.dirty = 1;
+			replaceat(line, idx, find, repl);
 			scrolltocursor();
 			return;
 		}
@@ -2278,15 +2295,21 @@ doreplace(find, repl: string)
 			limit = doc.curcol;
 		idx := strindex(doc.lines[line], find, 0);
 		if(idx >= 0 && idx < limit) {
-			pushundo(UndoReplace, line, idx, find);
-			doc.lines[line] = doc.lines[line][0:idx] + repl + doc.lines[line][idx + len find:];
-			doc.curline = line;
-			doc.curcol = idx + len repl;
-			doc.dirty = 1;
+			replaceat(line, idx, find, repl);
 			scrolltocursor();
 			return;
 		}
 	}
+}
+
+# find, which is at line and col, becomes repl; the cursor is left after it.
+replaceat(line, col: int, find, repl: string)
+{
+	pushreplace(UndoReplace, line, col, find, repl);
+	deleterange(line, col, line, col + len find);
+	insertstring(repl);
+	doc.selactive = 0;
+	doc.dirty = 1;
 }
 
 doreplaceall(find, repl: string): int
@@ -2294,39 +2317,40 @@ doreplaceall(find, repl: string): int
 	if(find == "")
 		return 0;
 	count := 0;
+	(cline, ccol) := (doc.curline, doc.curcol);
 	for(line := 0; line < doc.nlines; line++) {
 		col := 0;
 		for(;;) {
 			idx := strindex(doc.lines[line], find, col);
 			if(idx < 0)
 				break;
-			pushundo(UndoReplace, line, idx, find);
-			doc.lines[line] = doc.lines[line][0:idx] + repl + doc.lines[line][idx + len find:];
-			col = idx + len repl;
+			replaceat(line, idx, find, repl);
+			line = doc.curline;
+			col = doc.curcol;
 			count++;
 		}
 	}
-	if(count > 0)
-		doc.dirty = 1;
+	doc.curline = cline;
+	doc.curcol = ccol;
+	fixcol();
 	return count;
 }
 
 # ---------- File I/O ----------
 
-loadfile(path: string)
+# Read path into the document; when it cannot be, the document is as it
+# was and the reason is returned.
+loadfile(path: string): string
 {
 	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil) {
-		sys->fprint(stderr, "edit: cannot open %s: %r\n", path);
-		doc.filepath = "";
-		return;
-	}
+	if(fd == nil)
+		return sys->sprint("cannot open %s: %r", path);
 
 	(ok, d) := sys->fstat(fd);
 	if(ok < 0)
-		return;
+		return sys->sprint("cannot stat %s: %r", path);
 	if(d.mode & Sys->DMDIR)
-		return;
+		return path + " is a directory";
 
 	BLEN: con 8192;
 	buf := array[BLEN + Sys->UTFmax] of byte;
@@ -2334,7 +2358,9 @@ loadfile(path: string)
 	inset := 0;
 	for(;;) {
 		n := sys->read(fd, buf[inset:], BLEN);
-		if(n <= 0)
+		if(n < 0)
+			return sys->sprint("cannot read %s: %r", path);
+		if(n == 0)
 			break;
 		n += inset;
 		nutf := sys->utfbytes(buf, n);
@@ -2364,6 +2390,10 @@ loadfile(path: string)
 	doc.curcol = 0;
 	doc.topline = 0;
 	doc.dirty = 0;
+	doc.selactive = 0;
+	doc.undocount = 0;
+	doc.redocount = 0;
+	return nil;
 }
 
 dosave()
@@ -2372,7 +2402,17 @@ dosave()
 		startsaveas();
 		return;
 	}
-	savefile(doc.filepath);
+	usersave(doc.filepath);
+}
+
+# Save as the user asked, saying so if it cannot be.
+usersave(path: string): int
+{
+	if(savefile(path))
+		return 1;
+	note = sys->sprint("Not saved: cannot write %s: %r", path);
+	updatestatus();
+	return 0;
 }
 
 savefile(path: string): int
@@ -2404,26 +2444,36 @@ savefile(path: string): int
 		return 0;
 
 	doc.dirty = 0;
-	doc.served = 0;
 	tkclient->settitle(top, titlestr());
 	postevent("save " + doc.filepath);
 	return 1;
 }
 
-checkdirty(): int
+# The user asks the editor to go: Ctrl-Q, the menu's exit, or the window
+# deleted.  As in Acme, changes not saved are refused once, saying so, and
+# asking again discards them, unless the text has changed since.  Nothing
+# is saved that the user did not save.
+refused:	string;		# the text when it was refused, and
+wasrefused := 0;
+
+mayclose(): int
 {
 	if(!doc.dirty)
 		return 1;
-	# Saved on the way out only when the name and the changes are the
-	# user's: not under a name from another name space, and not text a
-	# client put there through the served files, which the user has not
-	# asked to keep (Save does that).
-	if(doc.filepath != "" && !doc.foreign && !doc.served)
-		return savefile(doc.filepath);
-	# Else refuse to quit (user must save or discard)
-	if(top != nil && !prompting)
-		tk->cmd(top, ".status configure -text " +
-			tk->quote("Not saved: save it (Ctrl-S) before quitting"));
+	text := getbodytext();
+	if(wasrefused && text == refused)
+		return 1;
+	wasrefused = 1;
+	refused = text;
+	if(prompting){
+		endprompt();
+		promptkind = PNONE;
+	}
+	name := doc.filepath;
+	if(name == "")
+		name = "(new)";
+	note = name + " modified: save it (Ctrl-S), or close again to discard";
+	updatestatus();
 	return 0;
 }
 
@@ -2469,6 +2519,26 @@ postnote(t: int, pid: int, note: string): int
 	sys->fprint(fd, "%s", note);
 	fd = nil;
 	return 0;
+}
+
+# without the newline echo ends it with
+chomp(s: string): string
+{
+	if(len s > 0 && s[len s - 1] == '\n')
+		s = s[0:len s - 1];
+	return s;
+}
+
+# what follows a command and the blank after it, its own blanks kept
+argtext(cmd: string): string
+{
+	(op, nil) := splitfirst(cmd);
+	for(i := 0; i < len cmd && (cmd[i] == ' ' || cmd[i] == '\t' || cmd[i] == '\n'); i++)
+		;
+	i += len op + 1;
+	if(i > len cmd)
+		return "";
+	return cmd[i:];
 }
 
 splittab(s: string): (string, string)

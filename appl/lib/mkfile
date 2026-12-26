@@ -109,6 +109,7 @@ TARG=\
 	login.dis\
 	lucitheme.dis\
 	matrixlib.dis\
+	lenddev.dis\
 	memfs.dis\
 	menu.dis\
 	menuhit.dis\
@@ -300,6 +301,7 @@ SYSMODULES=\
 	matrix.m\
 	matrixlib.m\
 	matrixtk.m\
+	lenddev.m\
 	memfs.m\
 	menu.m\
 	outlinefont.m\

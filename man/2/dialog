@@ -1,0 +1,142 @@
+.TH DIALOG 2
+.SH NAME
+dialog: notice, ask, answer, prompt, getstring \-
+tell or ask the user of a window
+.SH SYNOPSIS
+.EX
+include "dialog.m";
+dialog := load Dialog Dialog->PATH;
+
+init:        fn(): string;
+prompt:      fn(ctxt: ref Draw->Context, p: ref Draw->Image,
+               icon, title, msg: string,
+               dflt: int, labs: list of string): int;
+notice:      fn(ctxt: ref Draw->Context, t: ref Tk->Toplevel,
+               icon, title, msg: string);
+ask:         fn(ctxt: ref Draw->Context, t: ref Tk->Toplevel,
+               icon, msg: string, entry: int,
+               labs: list of string): chan of string;
+answer:      fn(t: ref Tk->Toplevel, a: string): (int, string);
+getstring:   fn(ctxt: ref Draw->Context, p: ref Draw->Image,
+               msg: string): string;
+.EE
+.SH DESCRIPTION
+.B Dialog
+module provides a notice and two simple dialog boxes
+for use by
+.IR wm (1)
+applications.
+.B Init
+must be called once, before the others, to load the modules they use.
+Its result is always nil.
+.PP
+.B Notice
+tells the user something that needs no answer.
+It puts a strip along the bottom of the window
+.IR t ,
+moving the rest of it up, with the
+.I icon
+(as for
+.BR prompt ),
+the
+.I title
+and
+.I msg
+wrapped to the window, and a button
+.BR Dismiss ,
+and returns at once: the window works as before with the strip shown,
+and the program need do nothing about it.
+What is shown already is not shown twice.
+The strips take at most half the window, the oldest giving way to a new one;
+a notice that needs more than that, or a window not yet
+given a size, has a box of its own, for which nothing waits.
+The strips are children of
+.B .
+named
+.BR .Dlg0 ,
+.B .Dlg1
+and so on.
+.PP
+.B Ask
+puts a question in such a strip,
+.BR .Ask ,
+with a button for each of
+.I labs
+and, if
+.I entry
+is not zero, a place to type, which is given the keyboard.
+It returns at once, with a channel: the program goes on with its window's
+events, and when the user has answered one string comes on the channel,
+which it gives to
+.BR answer .
+That takes the strip away and returns the index of the button pushed and
+what was typed.
+A newline typed in the entry is the first button, an escape the last,
+which should be the one that does nothing.
+The program then gives the keyboard back to the widget that had it.
+A window has one question at a time: another takes the place of the last,
+whose channel nothing will come on.
+As the window is used while the question is there, what was true when
+it was asked may not be when it is answered.
+Where there is no room for the strip the question has a box of its own, and
+the answer comes the same way.
+.PP
+.B Prompt
+uses the graphics context
+.I ctxt
+to pop up a dialog box to prompt the user to choose from a set of alternatives,
+or to acknowledge a message.
+The box asks to be placed near the northwest corner of
+the parent window
+.IR p ,
+represented by the window's image; the window manager has the last word.
+(If the parent window is a Tk Toplevel
+.IR t ,
+for instance, the appropriate value is
+.IB t .image \f1.)\fP
+If
+.I p
+is nil, its place is left to the window manager.
+The box
+has the given
+.I title
+and an optional
+.IR icon ,
+one of
+.BR error ,
+.BR warning ,
+.BR info
+or
+.BR question ,
+drawn in the colour the theme has for it.
+It displays the given
+.I msg
+and a number of buttons, labelled with the strings in
+.IR labs .
+The dialog box waits for the user to push a button, and then
+returns the index of the button pushed (the first element of
+.I labs
+is index 0).
+If the user types a newline, the
+.I dflt
+value is returned.  The button with the
+.I dflt
+index is specially outlined in the dialog box.
+.I Dflt
+is also returned if the box is deleted.
+.PP
+.B Getstring
+pops up a dialog box near the parent window
+.IR p .
+The box contains the
+.I msg
+and an entry widget.
+It waits for the user to type a string and a newline,
+and then returns the typed string, without the newline.
+It returns nil if the box is deleted.
+.SH SOURCE
+.B /appl/lib/dialog.b
+.SH SEE ALSO
+.IR draw-context (2),
+.IR tk (2),
+.IR wmlib (2)

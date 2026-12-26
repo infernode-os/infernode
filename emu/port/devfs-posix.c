@@ -639,7 +639,7 @@ fsread(Chan *c, void *va, long n, vlong offset)
 static long
 fswrite(Chan *c, void *va, long n, vlong offset)
 {
-	long r;
+	long r, nw;
 
 	if(!FS(c)->issocket){
 		r = pwrite(FS(c)->fd, va, n, offset);
@@ -648,14 +648,16 @@ fswrite(Chan *c, void *va, long n, vlong offset)
 		if(errno != ESPIPE && errno != EPIPE)
 			oserror();
 	}
-	r = write(FS(c)->fd, va, n);
-	if(r < 0){
-		if(errno == EINTR)
-			r = write(FS(c)->fd, va, n);
-		if(r < 0)
-			oserror();
-	}
-	return r;
+	/* a pipe: all of it, though a signal end a write short (ipif6-posix.c:/^sendall) */
+	nw = 0;
+	do{
+		r = write(FS(c)->fd, (char*)va+nw, n-nw);
+		if(r > 0)
+			nw += r;
+	}while(nw < n && (r > 0 || (r < 0 && errno == EINTR)));
+	if(nw == 0 && r < 0)
+		oserror();
+	return nw;
 }
 
 static void

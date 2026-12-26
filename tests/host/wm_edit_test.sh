@@ -7,7 +7,9 @@
 # arrow and page keys leaves it unchanged (Exit does not ask), text typed
 # and saved is the file with it added and nothing more, a name that does
 # not exist is a new file written by Save, and text not saved makes Exit
-# ask.
+# ask.  Then where it lost text (tests/edit/cases.sh): an Open that fails
+# leaves the text, a } typed in Limbo mode leaves the line it ends, and a
+# file that cannot be read whole is refused.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -31,8 +33,15 @@ trap 'rm -f "$LOG"; rm -rf "$D"' EXIT
 printf 'line one\nline two\n' > "$D/read.txt"
 printf 'line one\nline two\n' > "$D/save.txt"
 cd "$ROOT"
+for c in open limbo read replace badsave; do
+	mkdir "$D/$c"
+	SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -pheap=256m -pimage=256m -g1000x800 -r"$ROOT" \
+		/dis/sh.dis -c "bind -c /$T/$c /tmp; wm/wm sh /tests/edit/cases.sh $c" \
+		</dev/null >"$D/$c/log" 2>&1 &
+done
 SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
 	/dis/sh.dis -c "wm/wm sh /tests/edit/drive.sh /$T" </dev/null >"$LOG" 2>&1 || true
+wait
 
 failed=0
 ok() { echo "PASS: $*"; }
@@ -91,15 +100,66 @@ else
 	bad "new.txt not written as typed"
 fi
 
-# the dialog asking, over the editor: two windows
+# the question is in the editor's own window: its sign's red in the
+# strip at the bottom left
+red() {
+	python3 -I - "$D/$1.img" <<'PY'
+import sys
+sys.path.insert(0, 'tools')
+import p9img2png
+im = p9img2png.load(sys.argv[1])
+n = 0
+for y in range(448, 484):
+    for x in range(8, 32):
+        p = im.px(x, y)
+        r, g = int(p[0:2], 16), int(p[2:4], 16)
+        n += r > 120 and r > 2*g
+print(n)
+PY
+}
 set -- $(windows dirty-exit)
-if [ $# -ge 10 ]; then
-	ok "Exit with text not saved asks"
+if [ $# -eq 5 ] && [ "$(red ask)" -gt 10 ]; then
+	ok "Exit with text not saved asks, in the window"
 else
-	bad "Exit with text not saved did not ask (windows: $*)"
+	bad "Exit with text not saved did not ask in the window (windows: $*)"
 fi
+set -- $(windows no)
+[ $# -eq 5 ] && [ "$(red no)" -eq 0 ] && ok "answered No, the editor stays and the question goes" \
+	|| bad "answered No, the windows are '$*', the question's sign $(red no) pixels"
+# Open's panel deleted: the editor alone is left, with the text
+set -- $(windows panel)
+[ $# -eq 10 ] && ok "answered Yes, Open's panel comes" \
+	|| bad "Open answered Yes, the windows are '$*'"
+set -- $(windows open-deleted)
+[ $# -eq 5 ] && ok "Open's panel deleted, the editor stays" \
+	|| bad "Open's panel deleted, the windows are '$*', not the editor alone"
+grep -q 'unsaved, more' "$D/kept.txt" 2>/dev/null \
+	&& ok "and has the text typed, before the question and with it there, to save" \
+	|| bad "the text saved is '$(cat "$D/kept.txt" 2>/dev/null)'"
+[ -z "$(windows yes)" ] && ok "Exit answered Yes leaves" || bad "Exit answered Yes did not leave"
+grep -q z "$D/kept.txt" && bad "what was discarded was saved" || ok "with nothing saved"
 [ "$(cat "$D/read.txt")" = "$(printf 'line one\nline two')" ] \
 	&& ok "the file not saved is unchanged" \
 	|| bad "read.txt changed: '$(cat "$D/read.txt")'"
+
+came() { sed -n "s/^C $1 //p" "$D/$1/log"; }
+[ "$(came open)" = "5 precious" ] \
+	&& ok "an Open that fails says so in the window and leaves the text" \
+	|| bad "a failed Open, then Save, wrote '$(came open)', not '5 precious'"
+[ "$(came replace)" = "one TWO three TWO 1" ] \
+	&& ok "text found and replaced, one and then all; Exit then asks" \
+	|| bad "find and replace: '$(came replace)'"
+[ "$(came badsave)" = "1 kept" ] \
+	&& ok "a Save As that fails keeps the text, and its next name writes it" \
+	|| bad "a Save As that fails, then one that does not: '$(came badsave)'"
+[ "$(came limbo)" = "one();} two();" ] \
+	&& ok "a } in Limbo mode at the end of a line leaves the line" \
+	|| bad "a } typed after one(); left '$(came limbo)'"
+# Save asks for a name, the text being no file's, and there is none
+if [ "$(came read)" = 0 ]; then
+	ok "a file that cannot be read whole is not shown as if it had been"
+else
+	bad "a file whose second read fails was opened (saved: $(came read) bytes)"
+fi
 
 exit $failed

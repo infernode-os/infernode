@@ -2,10 +2,11 @@
 
 `tests/host/ct_leak_test.sh` runs libsec's core primitives under the leak
 tools of `pdfinn/crypto-notes` (`tools/ct`; MIT or CC0, not in this tree).
-It was run on x86-64 Linux only. This is the list of what that did not
-cover, most of it because it needs an AArch64 machine: a Pi 4, a Pi 5 or
-the Jetson running Linux (the tools run a Linux process; they do not run
-in the native kernel).
+It was first run on x86-64 Linux only. This is the list of what that did
+not cover, what has been done since on AArch64 (a Pi 4, a Pi 5, a Pi Zero
+2 W and a Jetson, running Linux: the tools run a Linux process, and do not
+run in the native kernel; an Apple M4 for the timing test), and what is
+left.
 
 ## What was done (x86-64, gcc and clang, `-O`, `-O` hardened, `-O2`)
 
@@ -18,25 +19,44 @@ in the native kernel).
 | timing (`-t`, gcc `-O`) | ECDH, encaps, decaps, AES-GCM both ways, HMAC, X25519 pass. On a shared VM: ECDH's limit was 4,300 cycles in 2.6 million |
 | left behind | 136 to 784 bytes of values made from the secret were left on the stack by the arithmetic leaves; `secureStackClear` (libsec/securezero.c) clears them, and steptaint `--cleared` now finds none on stack or heap |
 
+## What was done for AArch64, under QEMU
+
+`tests/host/ct_leak_arm64_test.sh` builds both adapters with a cross
+compiler (gcc 13 at `-O`, `-O2` and `-O2 -mgeneral-regs-only`; clang 18 at
+`-O` and `-O2`) and runs them under `qemu-aarch64` (8.2, `-cpu max` with SVE
+off), or on the processor where that is AArch64. 25 December 2026, on an
+x86-64 host:
+
+| | |
+|---|---|
+| armtaint | all 17 operations of the first adapter and 24 of the second's 25, at each of the five builds: no report but the decisions `accept` lists, the same ones as on x86-64 (armtaint writes a place without "at", and gcc at `-O2` names a specialised copy `f.constprop.0`: the lines of `accept` take both). The AES, PMULL and SHA-256 instructions are what ran (`--forms` lists `aese`, `aesmc`); the C AES and GHASH a Pi 4 uses are the second adapter's `aes256c` |
+| one new line in `accept` | clang keeps the 0 it has just branched on (r or s of 0 in secp256k1's signature, a public decision) in its register and counts the next loops' indices up from it. The register is made from a secret, and holds 0 whenever the loads are reached |
+| scan (`-O`, gcc and clang) | nothing made from a secret left on the stack, the heap or in data by any of the 41 operations: the constants of step 2 below hold for these compilers' frames. Registers and vectors, as on x86-64 |
+| not run | RSA's private operation: armtaint also runs each call with the secrets all zero, and a key of zeros is no key (libmp stops at a division by 0). SLH-DSA: too long for a stepper under an emulator; `slhdsa_test.sh` now signs under valgrind with SK.seed secret (x86-64) |
+| armtaint's own self-test | its planted leaks are all caught but the five in SVE code (SVE is off: QEMU 8.2 stops on an SVE store, and its `armstep_tries`, which tries every instruction form, cannot run there). crypto-notes' `qemu.sh` builds QEMU 11.1, which this machine could not fetch |
+
+So steps 1 and 2 below were done first on an emulated processor. An
+emulator runs the same instructions on the same registers, and what
+armtaint and scan ask (which instructions meet a secret, what is left) does
+not depend on a core's timing: a board is a second opinion for them, with
+its own compiler's version. What only a board can say is steps 3 to 6.
+
 ## To run on a board
 
-1. **armtaint, the AArch64 taint tracker.** The Pis and the Jetson run
-   code no x86 run saw: `aesarm64.c`, `ghasharm64.c`, `sha256arm64.c`,
-   and what gcc and clang make of `ecc.c` and the lattice code there.
+1. **armtaint, the AArch64 taint tracker.** Done on a
+   Jetson (Cortex-A78AE), 25 December 2026, by `ct_leak_arm64_test.sh` on
+   the processor, with gcc and clang at its five builds: 17, 24 and 14
+   operations, no report but what `accept` lists. The 14 are the third
+   adapter's (`adapter3.c`, below: ML-DSA's one attempt, ML-KEM's vectors,
+   SLH-DSA's parts); its planted leak is reported, at its line. The line of
+   `accept` for clang's known 0 in secp256k1's signature takes a store too,
+   which is where clang 14 has it. LLVM 14's objcopy cannot do what
+   armtaint asks of it, and the test uses binutils' there.
 
-       cd crypto-notes/tools/ct/armtaint && sudo apt install llvm && make
-       ./link.sh OUT libsec $ROOT/tests/host/ctleak/adapter.c $ROOT/libsec/{ecc,securezero,nonce,hmac,sha2,...}.c \
-           -I$ROOT/Linux/arm64/include -I$ROOT/include -I$ROOT/libmp -O -fno-strict-aliasing -fcommon -w
-       python3 armtaint.py OUT/libsec --accept $ROOT/tests/host/ctleak/accept
-
-   The source list is `SRCS` in `ct_leak_test.sh`. Run it at `-O` and at
-   `-O2 -mgeneral-regs-only` (the native kernels' flags, where the C AES
-   and GHASH are used and not the instructions). The accept file's lines
-   name functions and should carry over; armtaint's report kinds add
-   `shift count`. On a Pi 4 (no AES instructions) and a Pi 5 (with them)
-   the AES paths differ: run both.
-
-2. **scan on AArch64, and the depth of each operation.** `secureStackClear`
+2. **scan on AArch64, and the depth of each operation.** What is left
+   behind: nothing on the stack, the heap or in data on the Jetson either,
+   by the same test (`-O`, gcc and clang, 41 operations). The depths were
+   not read there. `secureStackClear`
    is given a size a little over the deepest the operation's stack goes,
    measured on x86-64 (`Eccstack` 6144 for 4.8K, `Kemstack` 5632 for
    4.2K, `Dsastack` 4608 for 3.5K, `Gcmstack` and `Hmacstack` 3072 for
@@ -75,17 +95,144 @@ in the native kernel).
    (`tests/host/armcrypto_test.sh` prints speeds); if it matters for 9P
    over ssl's `aes_256_gcm`, lower `Gcmstack` to what step 2 measures.
 
-5. **The timing test on a quiet machine.** `./tests/host/ct_leak_test.sh -t`
-   on a machine with nothing else running, and the same by hand on a
-   board (`run.py --dit` on cores that have DIT). Not yet timed at all:
-   ML-DSA signing and both key generations, P-384 ECDSA signing and key
-   generation, and every clang and `-O2` build.
+5. **The timing test.** Done on a Pi 5 (Cortex-A76) and a Pi Zero 2 W
+   (Cortex-A53), in the native kernel and under Linux, and on a Pi 4
+   (Cortex-A72) under Linux: see TIMING, below. On an Apple M4 the
+   post-quantum operations alone, on a desk in use. Left to do there:
+   P-384 and SLH-DSA's tree, both too noisy to judge.
 
 6. **DIT.** Arm cores promise data-independent timing for the instructions
-   the constant-time code uses only while `PSTATE.DIT` is set. Neither
-   the emulator nor the native kernels set it. `armtaint.py --dit` lists
-   the functions that run with it clear. Deciding to set it (the kernel
-   at boot; the emulator round its crypto calls) is a design question.
+   the constant-time code uses only while `PSTATE.DIT` is set. libsec's
+   functions that are given a secret set it as they begin and put it back
+   as they return (`DITON`, `include/dit.h`), and the native kernels set
+   it on each core at start, where the core has it. No board here has: it is ARMv8.4's, and the Pis' A53, A72 and A76 and the
+   Jetson Orin's A78AE are older. A run on them shows that the code added
+   does no harm, not that DIT works; that needs an Apple M1 or later.
+
+## TIMING
+
+24 December 2026, in the native kernel, cycles by the processor's own
+counter with interrupts off, each operation on inputs of many classes (a
+secret of zeros, of ones, sparse, dense, half zero, random and so on)
+interleaved with a fixed one; delays of 1, 4 and 16 cycles put in on
+purpose show what a run could see.
+
+**A Cortex-A53's 64-bit `mul` takes a cycle less when the upper half of
+either number is 0.** One instruction timed alone: 1024 fewer cycles for
+1024 multiplies; `umulh` and `adds` do not vary, and on the A76 none
+does. No tool that follows branches and addresses sees it (valgrind,
+steptaint and armtaint passed all of these). What it told, and now does
+not:
+
+| on the Zero 2 W | before | now |
+|---|---|---|
+| P-384 ECDH, key generation, signature | a scalar's digits that were 0 | no digit is 0 |
+| P-256, secp256k1 | the same code | the same |
+| Diffie-Hellman, 2048 bits | windows of the exponent that were 0: 3800 cycles of 8.1 million | worked modulo c\*m |
+| Ed25519 signature | the signs of the limbs: 1000 cycles of 2.0 million, a key's own each time | 32-bit products |
+| ML-DSA's transforms | the signs of the coefficients: 260 cycles of 64600 | 32-bit products |
+| X25519 with the base point | the scalar's top four bits: 26 cycles of 715000, every key | 2p added to each number first |
+| AES-256-GCM in C (GHASH, where there are no AES and PMULL instructions) | the hash key and the data: 10 cycles of 63300, one input 49 | a bit set above each number's own |
+| ECDSA signature, P-256, P-384, secp256k1 | a key with limbs of 0, in Montgomery's form or out of it: 1/2 took 73 cycles less of 5.06 million on P-384; a random key has none | the key multiplied in two parts, by the nonce's inverse |
+
+The last three were found under Linux, below, and not in the native
+kernel, whose classes and limits missed them.
+
+With the first five changes nothing varied with a secret beyond what a
+run in the native kernel can see, on either board: P-384 (three operations), P-256 (two), secp256k1's
+public key, Ed25519, X25519, Diffie-Hellman with the generator 2 and a
+random base, ML-KEM-768 and -1024 encapsulation and decapsulation,
+AES-256-GCM, HMAC-SHA-384, ML-DSA's transforms.
+
+ML-KEM and ML-DSA key generation do vary, by the standards' rejection
+sampling. On the Pi 5 the samplers timed alone on the same seeds go with
+the whole (r 0.989 to 0.9995); on the Zero 2 W the counts of numbers
+tried and refused account for 94 to 99.97% of the variance. ML-DSA's
+signature varies with the number of its attempts, which is public.
+
+**Under Linux**: the timing test (`ct_leak_test.sh -t`'s adapters and
+runner) in a Linux 6.18 run from memory by `tryboot`, three cores
+isolated, eight links of the code, gcc `-O`. The limit is the difference
+a run would find nine times in ten. 25 December 2026, after the last of
+the changes above and with `DITON` in the code: the Pi 5 and the Pi 4
+(Cortex-A72, which has no AES, PMULL or SHA instructions: all of it is the
+C) with 922b1f097, the Zero 2 W with e750196a5.
+
+| | Pi 5: cycles, limit | Pi 4: cycles, limit | Zero 2 W: cycles, limit |
+|---|---|---|---|
+| P-384 ECDH | 5010329, 75 | 5818257, 24 | 11969236, 41 |
+| P-384 signature | 2145720, 37 | 2460166, 54 | 5186507, 67 |
+| P-384 key generation | 1694288, 27 | 1969341, 7.8 | 4156014, 41 |
+| P-256 ECDH | 1747262, 54 | 2126165, 11 | 4478550, 35 |
+| P-256 signature | 769854, 24 | 943469, 12 | 1945635, 54 |
+| P-256 key generation | 618169, 14 | 754268, 2.3 | 1587235, 65 |
+| secp256k1 signature | 1298145, 32 | 1688133, 44 | 3354299, 81 |
+| secp256k1 public key | 1188581, 29 | 1535589, 2.9 | 3054559, 59 |
+| Ed25519 signature | 935086, 27 | 1188580, 5.8 | 2447772, 300 |
+| X25519 | 483418, 5.8 | 538959, 0.32 | 746830, 7.5 |
+| X25519, base point | 483119, 5.5 | 538976, 0.17 | 748329, 5.9 |
+| ML-KEM-768 encapsulation, decapsulation | 189923, 8.9; 249481, 21 | 273258, 18; 364132, 24 | 613489, 84; 772609, 150 |
+| ML-KEM-1024 encapsulation, decapsulation | 280463, 16; 350057, 22 | 445103, 30; 536713, 45 | 860013, 140; 1109514, 200 |
+| AES-256-GCM encryption, decryption | 11470, 0.87; 11595, 0.82 | 35246, 0.04; 35333, 0.044 | 64157, 4.6; 64242, 4.8 |
+| ChaCha20-Poly1305 encryption, decryption | 4219, 0.27; 4272, 0.25 | 5613, 0.017; 5704, 0.014 | 11301, 0.48; 11479, 0.065 |
+| HMAC-SHA-384 | 6532, 0.28 | 8137, 0.047 | 15987, 1 |
+
+All pass. So do, on the three, Ed25519's public key, AES-256-CBC,
+HMAC_DRBG, SHA-256, SHA-384, SHA-512, SHA3-256 and SHAKE256: 35 of 41
+operations on the Pi 5 and the Pi 4, and the six that do not are the same
+on both, key generation and signature below. The Zero ran 39, without
+ML-DSA's whole signature: 35 pass, and the four are the key generations.
+Its longest operations (the curves', ML-KEM-1024's decapsulation) were
+judged for a shift of the time alone, or have no limit for a difference
+that comes late in the run, as P-384 key generation on the Pi 4. (The
+adapter's `aes256c`, meant for the C, is the instructions on a Pi 5: its
+switch is x86-64's alone. The C was timed on the Pi 4 and the Zero.) The
+Pi 5's and the Zero's runs of the day before found nothing else.
+Decryption
+is without the class of a bad tag, which is refused early: that it was
+bad is the answer. Key generation in ML-KEM and ML-DSA differs, by the
+rejection sampling; ML-DSA's whole signature is too noisy for this test
+to judge (one attempt of it is judged below). The controls with a leak put in were found on every board. On
+the Zero the control that has none was found to differ as well: its own
+arithmetic (`a = a*b + c`) goes to 0 for one input in four, which the
+core multiplies faster. With the top bit of a and b set it passes, at a
+limit of 0.02 cycles.
+
+**The post-quantum pieces**, 25 December 2026, crypto of e750196a5. A
+whole ML-DSA signature is too noisy because its number of attempts, which
+is public, varies; a whole SLH-DSA signature is too long. `adapter3.c`
+has what is left when the public part is held still: a signature accepted
+at its first attempt with the secret vectors as inputs, key generation
+under one public matrix, decapsulation under a secret vector that is an
+input, and SLH-DSA's parts that take the secret seeds, on small trees
+(two FORS trees of sixteen leaves; a one-time signature with a Merkle tree
+of four). The boards as above; the Apple M4 under macOS, on a desk in use.
+
+| cycles, limit | Pi 5 | Pi 4 | Zero 2 W | Apple M4 |
+|---|---|---|---|---|
+| ML-DSA-65 signature, one attempt | 815376, 150 | 1184521, 220 | 2373401, 240 | 356297, 160 |
+| ML-DSA-87 signature, one attempt | 1221902, 190 | 1892754, 350 | 3566365, 320 | 550127, 240 |
+| ML-KEM-768 key generation | 160817, 12 | 256794, 16 | 495762, 51 | 71651, 7.4 |
+| ML-KEM-768 decapsulation | 250437, 19 | 379163, 21 | 815972, 110 | 107779, 12 |
+| ML-KEM-1024 key generation | 244744, 21 | 399624, 24 | 753683, 89 | 108964, 13 |
+| ML-KEM-1024 decapsulation | 354655, 19 | 558600, 39 | 1109237, 150 | 154224, 22 |
+| SLH-DSA-192s PRF | 1642, 0.11 | 3101, 0.027 | 4298, 0.13 | 833, 0.94 |
+| SLH-DSA-192s message PRF | 1708, 0.14 | 3162, 0.0099 | 4524, 0.019 | 834, 1.1 |
+| SLH-DSA-192s FORS | 160796, 10 | 296611, 1 | 413341, 11 | 77722, 16 |
+| SLH-DSA-192s one-time signature, tree | 6056756, 130 | 11173089, 110 | 15440696, 54 | no verdict |
+| SLH-DSA-256s PRF | 1674, 0.13 | 3152, 0.02 | 4397, 0.44 | 834, 1.1 |
+| SLH-DSA-256s message PRF | 1736, 0.16 | 3272, 0.0095 | 4620, 0.021 | 834, 0.95 |
+| SLH-DSA-256s FORS | 164339, 12 | 298790, 1.5 | 420773, 11 | 79379, 15 |
+| SLH-DSA-256s one-time signature, tree | 8152713, 130 | 14744981, 25 | 20890677, 84 | no verdict |
+
+All with a verdict pass: 14 of 14 on each Pi (the Zero's
+XMSS rows for a shift of the time alone), 12 of 14 on the M4, where
+the two long ones were too noisy (limits of 680 and 970 cycles with 60 s
+samples). The ML-DSA rows judge a shift of the time alone, not its spread:
+the challenge's sampling and the hint's packing, both public, still vary.
+A leak planted after the signature, a step for each of the first 256
+coefficients that has one value, is found on the three Pis at both sizes and on
+the M4 at ML-DSA-65, the one tried there; so are the controls.
 
 ## COST
 
@@ -160,14 +307,23 @@ Pi 5 and a millisecond on a Zero: not what a handshake waits for.  AES-GCM
 alone read 2.5% slower on the Pi 5 (369 to 360); nothing here changed
 AES-GCM, and it is not explained.
 
-Also from that run, open: `tests/host/ctleak/accept` does not match
-armtaint's output on AArch64 (its format, and gcc's `.constprop` names), so
-public decisions in `ecc.c` and `secp256k1.c` show as unaccepted there;
-`ecc_test` and `secp256k1_test`'s valgrind stages fail with clang on ARM64
-Linux, on master too (their allowance goes by function names); scan says
-"the sizes of heap or mappings follow the secret" of ML-DSA signing, not
-traced (the number of rejections is the likely cause); the timing test and
-a Pi 4 were not run.
+Also from that run: `tests/host/ctleak/accept` did not match armtaint's
+output on AArch64 (its format, and gcc's `.constprop` names), so public
+decisions in `ecc.c` and `secp256k1.c` showed as unaccepted there; it takes
+both now (`ct_leak_arm64_test.sh`, above). Open: `ecc_test` and
+`secp256k1_test`'s valgrind stages failed with clang on ARM64 Linux, on
+master too (their allowance goes by function names; secp256k1's has since
+been given the two functions clang's known-zero register shows in, which
+are the two armtaint names under QEMU, and ecc.c is clean there with clang
+18: run both again on the board).
+
+Traced since, on x86-64, where scan says the same: scan's "the sizes of
+heap or mappings follow the secret" of ML-DSA signing was the number of
+rejections, which is public by design. `matvec_mul_dsa` allocated two
+polynomials at each call, and signing calls it once for each attempt, so
+the heap held two blocks more for each rejection. They are now two
+polynomials of the caller's state, allocated once, and scan no longer
+reports it, on AArch64 neither (`ct_leak_arm64_test.sh`, under QEMU).
 
 For scale, the hosted emulator on a shared x86-64 server core, `-c1`,
 this branch (noisy: other work was running): sha384 298 MB/s, hmac_sha384
@@ -222,8 +378,16 @@ the owner's to decide (measured here against copies built from the notes):
 
 ## Not covered anywhere yet
 
-- SLH-DSA signing (too long for a stepper: key generation alone is
-  3,300 million instructions; time it, and scan it), RSA key
+- SLH-DSA signing under a stepper (key generation alone is 3,300
+  million instructions). `slhdsa_test.sh` signs under valgrind with
+  SK.seed marked secret: the only branches it reaches are the chain
+  lengths of the nodes the one-time keys sign and the check that the
+  signature verifies, both of values in the signature. Its parts that
+  take the secret seeds are stepped and timed on small trees
+  (`adapter3.c`; TIMING, above); a whole signature's time has not been
+  measured. scan (x86-64) on key generation finds 72 bytes
+  on the stack, the tree's nodes that `accept` lists for steptaint;
+  on signing it compared too few calls to say. RSA key
   generation, and RSA's blinding number: it is inverted by libmp's
   general arithmetic, whose time and sizes follow it, and the test
   gives it as known. DSA, ElGamal and the rest of libmp are in their

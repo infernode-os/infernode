@@ -45,6 +45,7 @@ says so.
 | `read` | boot, `lib/sh` | fuzzed against a model |
 | `sh-std`'s control flow, `rescue` and `raise` | `lib/sh` | fuzzed against a model |
 | `sh-file2chan` | tests, scripts | fuzzed against a model |
+| `sh-tk` | scripts that draw | read; its commands given wrong arguments, with windows and without; windows made and deleted by four scripts at once |
 | `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
@@ -70,15 +71,18 @@ says so.
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
+| `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
 | `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
 | `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
 | `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
+| `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
-| `mk` `yacc` `limbo` `troff` | later: they read the user's own files |
+| `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
+| `mk` `yacc` `troff` | later: they read the user's own files |
 
 ### 3. Readers of a stranger's bytes: libraries
 
@@ -163,12 +167,15 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
 | `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
+| `mk` | in Limbo: `${V}` was `V` with a `~` after it; `-k` ended at the first error, of an assertion; an error in a mkfile with a hundred or so backquoted commands before it was waited for ever; an array bounds error for a name past 1000 characters or `${V:%x}`. In C: the same names written past their buffers; `-k` exited 0 after errors. Both: a character of several bytes at the end of a buffer dropped the rest of its line; a mkfile that includes itself (`tools/mkfuzz`, `CASES`) |
 | `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
+| `limbo` | died of source with an error in it: a call of an undeclared function in a `case` label, a range or exception label of the wrong type, `(a, 1) := x`, a pick adt in a cast, `include "";`, an expression of 4096 characters quoted, 61 blocks deep, a directory name of 256, `return;` in a function with a value that is inlined, a type that is itself (`g: g->a`); succeeded after errors and a fatal one. Refused what is Limbo: fifty `else if`s, `int "12x"` (`tools/limbofuzz/cases`, `limbo_fold_test`) |
 | `libtk` | a window's image was stored before its reference was counted, and freed while still named: other programs run between |
 | the collector | it went on with its sweep while another program was part way through freeing: a fault, rarely, in whatever ran (`gc_sweep_halted_test`) |
 | `filepat(2)` (the shell's `*`, `~`; `fs`; the agent's `find`) | seven `*` in a pattern and a name of 48 characters took 16 seconds, and each more many times that; `[\\]`, a set of a backslash, did not end |
 | `mv` | a file that had to be copied was removed though the copy failed: moved to a full disk, it was gone; a directory named with a `/` after it was not renamed |
+| `yacc` | past 63 levels of precedence (`%left` and its kin) the levels wrapped, and the parser made was wrong with nothing said; more than 62 types were stored past the table; in Limbo `''` was an array bounds error; in C a grammar larger than the table, and a quoted token of many `"`, were written past it, and an error message that named something printed whatever was in memory (`tools/yaccfuzz`, `CASES`) |
 | `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
 | `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |
@@ -196,6 +203,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `listen` `styxlisten` | ended for good at the first call they had no descriptor for, which any caller could bring about; `-P x` was no limit on one address; `styxlisten -k ''` ended in an exception |
 | `mount` `unmount` | `mount -S` broke at the first message over 9000 bytes; `unmount` that had failed, or was called wrongly, ended as though it had worked. `bind` and the kernel's unions agree with their model |
 | `sh-file2chan` | any error in a command ended the server, and the file was gone for everyone; a negative tag left the reader waiting for good; commands given as words were refused |
+| `sh-tk` | `''` was taken for window 0: `tk del ''`, as a script with an unset variable quoted gives, closed it |
 | `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
 | `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
@@ -225,6 +233,35 @@ documents' by `pdf_hostile_test`, `mermaid_charts_test` and
 by CI. That one is `brotli`: it needs Python's `brotli` module, and
 makes no case where there is none, as in CI.
 
+### Programs with a window
+
+Each has a fuzzer of its own, run under `wm/wm` with the SDL dummy
+driver: keys, clicks and its files, held to a model.
+
+| Program | Fuzzer | Found |
+|---|---|---|
+| `wm/editor` | `tests/editor_fuzz.b`, run by `tests/host/editor_fuzz_test.sh` | a paste was not undone, and the undo before it cut the wrong text; a delete past the end, and an undo after another file was opened, ended it, the text unsaved |
+| `wm/shell` `wm/sh` | `tests/wmshell_fuzz.b`, run by `tests/host/wmshell_fuzz_test.sh` | pasted input deleted unread when a program printed; characters cut by a write garbled; a false end of file inside a character in raw mode; a line kept from its reader when one before it had been killed |
+| `wm/edit` | `tests/edit/cases.sh`, run by `tests/host/wm_edit_test.sh` | an Open that failed emptied the window, and Save then the file; a `}` in Limbo mode replaced the line it ended; a file whose read failed part way shown as the whole |
+| `wm/ftree` | `tests/ftree_fuzz.b`, run by `tests/host/ftree_fuzz_test.sh` | a file's name was run as Tk commands (two clicks could delete files); a folder pasted into itself copied until the disk filled; files left out of a paste not said; Bind here never bound; Expand all did not end among links; ctl bound on the wrong folder and reported failures as done |
+| `wm/keyring` `wm/wallet` `wm/settings` `wm/rt` Matrix's `comp-list` | `tests/host/wm_names_test.sh`, looked for after `wm/ftree` | a name from outside (an LLM server's model, a wallet's account, a path, a composition, a key's attribute) was run as Tk commands |
+| `wm/keyring` | `tests/host/wm_keyring_test.sh` | deleting a key deleted others that had its attributes; a password with a blank was cut there, the rest shown in the clear as attributes; a key with a blank in an attribute could not be deleted; a failed save was reported as done |
+| `wm/settings` | `tests/host/settings_save_test.sh`; its files read-only, missing and in odd forms | a configuration that could not be written was "saved"; the settings after `email.conf`'s first line were not registered |
+| `wm/sam` | `tools/cmdfuzz/sam.py`, a model of its command language, through `tests/samprobe.b`; `tests/host/sam_large_test.sh` | line 4294967297 taken for line 1; a file whose read failed part way taken as whole and written so; a file of 6MB, or a command too large for the heap, ended it, the text unsaved; a substitution all through a large file took time by the square of its size |
+| `dialog(2)` `selectfile(2)` | `tests/edit/drive.sh`, run by `tests/host/wm_edit_test.sh` | a question box or file panel deleted from the window manager's menu ended the program that asked: `wm/edit`'s "Discard changes?" deleted discarded them |
+| `wm/view` | `tests/host/wm_view_test.sh` | a photograph zoomed a few times ended it, for want of memory not looked for |
+| `wm/road` | `tests/host/road_test.sh` | a width past the earth's drew its grid for ever |
+| `vid9p(4)` `wm/camera` | `tests/host/vid9p_size_test.sh`, `tests/host/wm_camera_test.sh` | clips of odd sizes sheared, 4:4:4 or ten-bit ones served as 4:2:0; a feed of an odd size ended the camera's window |
+| `wm/matrix` | `tests/matrix_test.b`, `tests/host/matrix_compose_test.sh` | a composition dropped, or a bad one reported as taken; a watch on a file with no end filled the heap; a last line with no newline ended the window |
+| `wm/page` | `tests/page/drive.sh`, run by `tests/host/page_test.sh` | a stream of documents cut in the wrong places |
+| `wm/scene` | random scenes and views; `tests/scene_test.b` | a map zoomed in on one end of a line ended it; `NaN` or `Infinity` in a file left it drawing for ever |
+| `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
+| `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |
+| `mdb` `dis(2)` | damaged modules; `tests/host/mdb_test.sh`, `tests/dis_hostile_test.b` | a write at an address went to the file's start; a damaged module or a bad command ended them |
+| `string(2)` | random numbers against Python | `:` to `@` taken as digits past 9; an exponent not read as decimal |
+| `wm/wallet` | `tests/host/wm_wallet_test.sh` | the network shown was not the one in use |
+| Acme and Xenith's `Edit` | `tools/cmdfuzz/sam.py`'s model, against a window's `edit` file; `tests/host/acme_edit_test.sh` and `xenith_edit_test.sh` | text given on lines of its own brought a NUL and a newline with it; line 4294967297 taken for line 1; `s` or `x` with a match on every line of a large file froze the editor; in Acme, `u` written to `edit` undid nothing |
+
 ## Next
 
 What the tables above leave out of `appl/cmd`, by how much rests on it.
@@ -233,11 +270,13 @@ Many servers here have tests of their own already; these have few or none. Read 
 
 | Commands | Why |
 |---|---|
-| `sh-tk` | scripts; only read |
 | `man2html` `man2txt` `luciconv` `dict/*` `dbm/*` `uuencode` `tsort` | filters and formats |
 
 ## Known and left
 
+- `wm/editor` drops unsaved text without asking when its window is deleted
+  from the window manager, or its `ctl` is written `open` or `new`.
+  A file that is not UTF-8 is saved with U+FFFD for each bad byte.
 - `limbo` rounds fixed-point multiplies and divides by a scale that is no
   power of two by a shift of a negative count: the two compilers differ.
 - `url` takes a scheme with nothing after it (`http:`) for a path, and
@@ -248,7 +287,6 @@ Many servers here have tests of their own already; these have few or none. Read 
   entries: an archive from `git archive` unpacks with an extra file.
 - `gettar -R` and `uudecode` without `-p` write where the input says, as
   their manual pages have it. Do not give them a stranger's file.
-- `man2html` has none of the options `-h`, `-i` and `-t` that man(1) gives it.
 - `convcs`'s tables for IBM 437, 850 and 866, ISO 8859-7, -8 and -10,
   Big5 and GB2312 differ from Python's in some characters; ibm866 has no
   box drawing. `cmdfuzz` compares only their length.

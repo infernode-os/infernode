@@ -35,6 +35,9 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef CTGRIND
+#include <valgrind/memcheck.h>
+#endif
 
 /* genrandom: the bytes a test queued (key generation's seeds, opt_rand), else the host's */
 static uchar rngq[256];
@@ -185,6 +188,7 @@ static int
 vectors(const char *file, int quick)
 {
 	static char line[200000];
+	static int one[2];
 	char *f[8];
 	FILE *fp;
 	int nf, set, lineno, n, n1, n2, n3, n4, i, l, nkat[2], nsig, nref, nhkat, expect, L;
@@ -322,6 +326,18 @@ vectors(const char *file, int quick)
 				check(sig[0] == 0xA5 && sig[L-1] == 0xA5, "a refused context string wrote to the signature", set, lineno);
 				check(verifyctx(set, sig, L, msg, n2, mypk, 256, sk + 2*n) == 0, "a context string of 256 bytes verified under", set, lineno);
 				free(mypk);
+				/* the shortest context string is one: signed under, and no other verifies */
+				if(!one[set == 256]++){
+					check(signctx(set, sig, msg, n2, (uchar*)"x", 1, sk) == 0, "a context string of 1 byte not signed under", set, lineno);
+					check(verifyctx(set, sig, L, msg, n2, (uchar*)"x", 1, sk + 2*n) == 1, "a signature under a context string of 1 byte refused", set, lineno);
+					check(verifyctx(set, sig, L, msg, n2, (uchar*)"y", 1, sk + 2*n) == 0, "a signature accepted under another context string of 1 byte", set, lineno);
+					check(verify(set, sig, L, msg, n2, sk + 2*n) == 0, "a signature under a context string of 1 byte accepted with none", set, lineno);
+					memset(sig, 0xA5, L);
+				}
+				/* a length with no context string is no context string */
+				check(signctx(set, sig, msg, n2, nil, 1, sk) != 0, "a context string of 1 byte at nil signed under", set, lineno);
+				check(sig[0] == 0xA5 && sig[L-1] == 0xA5, "a refused nil context string wrote to the signature", set, lineno);
+				check(verifyctx(set, sig, L, msg, n2, nil, 1, sk + 2*n) == 0, "a context string of 1 byte at nil verified under", set, lineno);
 			}
 			free(sk); free(msg); free(b); free(seed); free(want); free(sig);
 		}else if(strcmp(f[0], "sig") == 0 && nf == 7){
@@ -381,6 +397,28 @@ vectors(const char *file, int quick)
 	if(nhkat == 0){
 		fprintf(stderr, "FAIL: %s has no hedged known answers\n", file);
 		fails++;
+	}
+	/* the internal interface takes the two sets by number and no other number */
+	{
+		static const int nosets[] = { -1, 0, 128, 191, 193, 255, 257, 300 };
+		static uchar z[SLHDSA256S_SKLEN];
+
+		sig = malloc(SLHDSA256S_SIGLEN);
+		mypk = malloc(SLHDSA256S_PKLEN);
+		mysk = malloc(SLHDSA256S_SKLEN);
+		for(i = 0; i < (int)(sizeof nosets/sizeof nosets[0]); i++){
+			memset(mypk, 0xA5, SLHDSA256S_PKLEN);
+			memset(sig, 0xA5, SLHDSA256S_SIGLEN);
+			check(slhdsa_keygen_internal(nosets[i], mypk, mysk, z, z, z) == -1 && mypk[0] == 0xA5,
+				"keys made for a set that is none", nosets[i], 0);
+			check(slhdsa_sign_internal(nosets[i], sig, z, 1, nil, z) == -1 && sig[0] == 0xA5,
+				"a signature made for a set that is none", nosets[i], 0);
+			check(slhdsa_verify_internal(nosets[i], sig, SLHDSA256S_SIGLEN, z, 1, z) == 0,
+				"a signature verified for a set that is none", nosets[i], 0);
+			check(slhdsa_verify_internal(nosets[i], sig, SLHDSA192S_SIGLEN, z, 1, z) == 0,
+				"a signature verified for a set that is none", nosets[i], 0);
+		}
+		free(sig); free(mypk); free(mysk);
 	}
 	printf("%d and %d known answers (192s, 256s), %d hedged, %d signatures from elsewhere\n", nkat[0], nkat[1], nhkat, nsig);
 	return fails != 0;
@@ -590,9 +628,55 @@ cli(void)
 	return 0;
 }
 
+/*
+ * Constant time (ctgrind): a signature made under valgrind with SK.seed,
+ * which every one-time key and FORS secret is made of, marked
+ * undefined, so that a branch or an address that depends on it is
+ * reported.  SK.prf is left: R is made of it, R is in the signature,
+ * and the message's digest (which FORS leaves and which tree and leaf)
+ * is made of R; with it secret every index would be.  The test's own
+ * values are fixed, so the reports are the same from run to run.
+ */
+static int
+ct(int set)
+{
+#ifdef CTGRIND
+	static uchar pk[SLHDSA256S_PKLEN], sk[SLHDSA256S_SKLEN], sig[SLHDSA256S_SIGLEN], msg[64], seeds[3*32], rnd[32];
+	int i, n, rc;
+
+	n = set == 192 ? 24 : 32;
+	for(i = 0; i < sizeof seeds; i++)
+		seeds[i] = i + set;
+	for(i = 0; i < sizeof msg; i++)
+		msg[i] = 3*i;
+	if(slhdsa_keygen_internal(set, pk, sk, seeds, seeds + n, seeds + 2*n) != 0)
+		return 2;
+	VALGRIND_MAKE_MEM_UNDEFINED(sk, n);
+	memset(rnd, 0x5C, sizeof rnd);
+	rngqn = n;
+	rngqp = 0;
+	memmove(rngq, rnd, n);
+	rc = set == 192 ? slhdsa192s_sign(sig, msg, sizeof msg, sk) : slhdsa256s_sign(sig, msg, sizeof msg, sk);
+	VALGRIND_MAKE_MEM_DEFINED(sig, siglen(set));
+	VALGRIND_MAKE_MEM_DEFINED(&rc, sizeof rc);
+	if(rc != 0 || verify(set, sig, siglen(set), msg, sizeof msg, pk) != 1){
+		fprintf(stderr, "FAIL: SLH-DSA-%ds: signing with the key marked secret\n", set);
+		return 1;
+	}
+	printf("SLH-DSA-%ds signed\n", set);
+	return 0;
+#else
+	USED(set);
+	fprintf(stderr, "slhtest: not built with -DCTGRIND\n");
+	return 2;
+#endif
+}
+
 int
 main(int argc, char **argv)
 {
+	if(argc >= 3 && strcmp(argv[1], "ct") == 0)
+		return ct(atoi(argv[2]));
 	if(argc >= 2 && strcmp(argv[1], "forge") == 0)
 		return forge();
 	if(argc >= 2 && strcmp(argv[1], "cli") == 0)

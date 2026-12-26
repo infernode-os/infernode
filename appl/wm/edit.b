@@ -42,13 +42,6 @@ dirty := 0;
 BLUE : con int 16r0000FFFF;
 GREEN : con int 16r008800FF;
 
-SEARCH,
-SEARCHFOR,
-REPLACE,
-REPLACEWITH,
-REPLACEALL,
-NOSEE : con iota;
-
 ed_config := array[] of {
 	"frame .m -relief raised",
 	"frame .b",
@@ -105,6 +98,12 @@ searchfor := "";
 replacewith := "";
 path := ".";
 
+# the question open in the window (dialog(2)), and what its answer is for
+answer: chan of string;
+question: int;
+typing := 0;	# it has the keyboard
+QEXIT, QNEW, QOPEN, QSAVE, QSEARCH, QREPLACE, QREPSEARCH, QREPALL, QINDENT: con iota;
+
 init(ctxt: ref Draw->Context, argv: list of string)
 {
 	wmctl: chan of string;
@@ -129,6 +128,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	c := chan of string;
 	tk->namechan(ed, c, "c");
+	answer = chan of string;
 	for (i := 0; i < len ed_config; i++)
 		cmd(ed, ed_config[i]);
 	tagcolours();
@@ -143,7 +143,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		} else {
 			e := loadtfile(hd argv);
 			if(e != nil)
-				dialog->prompt(ctxt, ed.image, ErrIco, "Open file", e, 0, "Ok"::nil);
+				dialog->notice(ctxt, ed, ErrIco, "Open file", e);
 		}
 	}
 
@@ -168,7 +168,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		s = <-ed.wreq or
 		s = <-wmctl =>
 			if(s == "exit") {
-				if (check_dirty())
+				if (check_dirty(QEXIT))
 					break cmdloop;
 				else
 					break;
@@ -194,25 +194,32 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			}
 			else
 			case s {
-			"exit" =>	if ( check_dirty() ){ set_clean(); break cmdloop; }
+			"exit" =>	if ( check_dirty(QEXIT) ) break cmdloop;
 			"dirtied" =>	set_dirty(); do_limbo_check(s);
-			"new" =>	if ( check_dirty()) {set_clean(); do_new();}
-			"open" =>	if ( check_dirty() && do_open()) set_clean();
+			"new" =>	if ( check_dirty(QNEW) ) do_new();
+			"open" =>	if ( check_dirty(QOPEN) ) do_open();
 			"save" =>	do_save(0);
 			"saveas" =>	do_save(1);
 			"cut" =>	if ( do_snarf(1) ) set_dirty();
 			"copy" =>	do_snarf(0);
 			"paste" =>	if ( do_paste() ) set_dirty();
-			"search" =>	do_search(SEARCH);
-			"searchf" =>	do_search(SEARCHFOR);
-			"replace" =>	do_replace(REPLACE);
-			"replacew" =>	do_replace(REPLACEWITH);
+			"search" =>	if ( searchfor != "" ) do_search();
+			"searchf" =>	ask(QSEARCH, "Search for");
+			"replace" =>	do_replace();
+			"replacew" =>	ask(QREPLACE, "Replace with");
 			"replaceall" =>	do_replaceall();
 			"limbo" =>	do_limbo();
-			"indent" =>	do_indent();
+			"indent" =>	ask(QINDENT, "Single indent");
 			"reindent" =>	re_indent();
 			}
+			if ( !typing )
+				cmd(ed, "focus .b.t");
+		a := <-answer =>
+			typing = 0;
+			(b, s) := dialog->answer(ed, a);
 			cmd(ed, "focus .b.t");
+			if ( b == 0 && answered(s) )
+				break cmdloop;
 		}
 		cmd(ed, "update");
 		e = cmd(ed, "variable lasterror");
@@ -258,14 +265,59 @@ col(v: int): string
 	return sys->sprint("#%06xff", (v >> 8) & 16rFFFFFF);
 }
 
-check_dirty() : int
+# Whether the text can go; if it has changed, that is asked, and q done
+# when the answer is Yes.
+check_dirty(q: int) : int
 {
 	if ( dirty == 0 )
 		return 1;
-	if (dialog->prompt(context, ed.image, ErrIco, "Confirm",
-					"File was changed.\nDiscard changes?",
-					0, "Yes" :: "No" :: nil) == 0 ) {
+	question = q;
+	typing = 0;
+	answer = dialog->ask(context, ed, ErrIco, "File was changed.  Discard changes?", 0, "Yes" :: "No" :: nil);
+	return 0;
+}
+
+ask(q: int, msg: string)
+{
+	question = q;
+	typing = 1;
+	answer = dialog->ask(context, ed, nil, msg, 1, "OK" :: "Cancel" :: nil);
+}
+
+# The question's answer, Yes or a string: 1 to exit
+answered(s: string): int
+{
+	case question {
+	QEXIT =>
 		return 1;
+	QNEW =>
+		do_new();
+	QOPEN =>
+		do_open();
+	QSAVE =>
+		if ( s == "" )
+			break;
+		if ( s[0] != '/' && path != "" )
+			s = path + "/" + s;
+		save(s);
+	QSEARCH =>
+		searchfor = s;
+		if ( s != "" )
+			do_search();
+	QREPLACE =>
+		replacewith = s;
+		if ( selected() )
+			replacesel();
+	QREPSEARCH =>
+		searchfor = s;
+		if ( s != "" )
+			do_replace();
+	QREPALL =>
+		searchfor = s;
+		if ( s != "" )
+			do_replaceall();
+	QINDENT =>
+		do_indent(s);
 	}
 	return 0;
 }
@@ -381,8 +433,9 @@ do_limbo_check(s : string)
 		last_kw_is_block = 0;
 	# If the line is just indentation plus '}', rewrite it
 	# to have one less indent.
-		if ( first_char ) {
-			current := int cmd(ed, ".b.t index insert");
+		current := int cmd(ed, ".b.t index insert");
+		if ( first_char && isindent(tk->cmd(ed, ".b.t get " +
+						string current + ".0 insert-1chars")) ) {
 			cmd(ed, ".b.t delete " +
 						string current + ".0 insert");
 			add_indent();
@@ -414,6 +467,14 @@ do_limbo_check(s : string)
 	first_char = 0;
 }
 
+isindent(s : string) : int
+{
+	for ( i := 0; i < len s; i++ )
+		if ( s[i] != ' ' && s[i] != '\t' )
+			return 0;
+	return 1;
+}
+
 look_keyword(word : string)
 {
 	# compare this_word to all keywords
@@ -440,30 +501,21 @@ do_new()
 	cmd(ed, ".b.t delete 1.0 end");
 	curfile = "(New)";
 	tkclient->settitle(ed, "Edit " + curfile);
+	set_clean();
 }
 
-do_open(): int
+do_open()
 {
-	for(;;) {
-		fname := selectfile->filename(context, ed.image, "", nil, path);
-		if(fname == "")
-			break;
-		cmd(ed, ".b.t delete 1.0 end");
-		e := loadtfile(fname);
-		if(e == nil) {
-			basepath(fname);
-			return 1;
-		}
-
-		options := list of {
-			"Cancel",
-			"Open another file"
-		};
-
-		if(dialog->prompt(context, ed.image, ErrIco, "Open file", e, 0,  options) == 0)
-			break;
+	fname := selectfile->filename(context, ed.image, "", nil, path);
+	if(fname == "")
+		return;
+	e := loadtfile(fname);
+	if(e != nil) {
+		dialog->notice(context, ed, ErrIco, "Open file", e);
+		return;
 	}
-	return 0;
+	basepath(fname);
+	set_clean();
 }
 
 basepath(file: string)
@@ -477,34 +529,19 @@ basepath(file: string)
 
 do_save(prompt: int)
 {
-	fname := curfile;
+	if(prompt || curfile == "(New)")
+		ask(QSAVE, "File");
+	else
+		save(curfile);
+}
 
-	contents := tk->cmd(ed, ".b.t get 1.0 end");
-	for(;;) {
-		if(prompt || curfile == "(New)") {
-			fname = dialog->getstring(context, ed.image, "File");
-			if ( fname == "" )
-				return;
-			if ( len fname > 0 && fname[0] != '/' && path != "" )
-				fname = path + "/" + fname;
-		}
-
-		if(savetfile(fname, contents)) {
-			set_clean();
-			break;
-		}
-
-		options := list of {
-			"Cancel",
-			"Try another file"
-		};
-
-		msg := sys->sprint("Trying to write file \"%s\"\n%r", fname);
-		if(dialog->prompt(context, ed.image, ErrIco, "Save file", msg, 0, options) == 0)
-			break;
-
-		prompt = 1;
-	}
+save(fname: string)
+{
+	if(savetfile(fname, tk->cmd(ed, ".b.t get 1.0 end")))
+		set_clean();
+	else
+		dialog->notice(context, ed, ErrIco, "Save file",
+			sys->sprint("Trying to write file \"%s\"\n%r", fname));
 }
 
 do_snarf(del: int): int
@@ -528,12 +565,8 @@ do_paste(): int
 	return 1;
 }
 
-do_search(prompt: int) : int
+do_search() : int
 {
-	if(prompt == SEARCHFOR)
-		searchfor = dialog->getstring(context, ed.image, "Search For");
-	if(searchfor == "")
-		return 0;
 	cmd(ed, "cursor -bitmap cursor.wait");
 	ix := cmd(ed, ".b.t search -- " + tk->quote(searchfor) + " insert+1c");
 	if(ix != "" && len ix > 1 && ix[0] != '!') {
@@ -542,8 +575,7 @@ do_search(prompt: int) : int
 		cmd(ed, ".b.t mark set insert " + ix);
 		cmd(ed, ".b.t tag add sel " + ix + " " + ix + "+" +
 						string(len searchfor) + "c");
-		if ( prompt != NOSEE )
-			cmd(ed, ".b.t see " + ix);
+		cmd(ed, ".b.t see " + ix);
 		cmd(ed, "cursor -default");
 		return 1;
 	}
@@ -551,29 +583,26 @@ do_search(prompt: int) : int
 	return 0;
 }
 
-do_replace(prompt : int)
+do_replace()
 {
-	range := "";
-	if ( prompt == REPLACEWITH ) {
-		replacewith = dialog->getstring(context, ed.image, "Replacement String");
+	if ( searchfor == "" )		# no search string!
+		ask(QREPSEARCH, "Search for");
+	else if ( do_search() )
+		replacesel();
+}
 
-		range = cmd(ed, ".b.t tag nextrange sel 1.0");
-		if(range == "" || (len range > 0 && range[0] == '!'))
-			return;			# nothing currently selected
-	}
-	if ( range != "" ) {		# there's something selected
-		cmd(ed, ".b.t mark set insert sel.first");
-	}
-	else {				# have to find a string
-		if ( searchfor == "" ) {	# no search string!
-			if ( do_search(SEARCHFOR) == 0 )
-				return;
-		}
-		else if ( do_search(SEARCH) == 0 )
-			return;
-	}
+selected(): int
+{
+	range := cmd(ed, ".b.t tag nextrange sel 1.0");
+	return range != "" && range[0] != '!';
+}
+
+replacesel()
+{
+	cmd(ed, ".b.t mark set insert sel.first");
 	cmd(ed, ".b.t delete sel.first sel.last");
 	cmd(ed, ".b.t insert insert " + tk->quote(replacewith));
+	set_dirty();
 }
 
 do_replaceall()
@@ -582,10 +611,10 @@ do_replaceall()
 	if ( cur == "" || cur[0] == '!' )
 		return;
 	dirt := 0;
-	if ( searchfor == "" )		# no search string
-		searchfor = dialog->getstring(context, ed.image, "Search For");
-	if ( searchfor == "" )		# still no search string
+	if ( searchfor == "" ) {	# no search string
+		ask(QREPALL, "Search for");
 		return;
+	}
 	srch := tk->quote(searchfor);
 	repl := tk->quote(replacewith);
 	for ( ix := "1.0"; len ix > 0 && ix[0] != '!'; ) {
@@ -607,10 +636,10 @@ do_replaceall()
 }
 	
 
+# The file in place of the text, once it has been read: one that cannot
+# be leaves the text, and the name Save would write it to, as they were.
 loadtfile(path: string): string
 {
-	if ( path != nil && path[0] == '/' )
-		basepath(path);
 	fd := sys->open(path, sys->OREAD);
 	if(fd == nil)
 		return "Can't open "+path+", the error was:\n"+sys->sprint("%r");
@@ -622,20 +651,25 @@ loadtfile(path: string): string
 
 	cmd(ed, "cursor -bitmap cursor.wait");
 	BLEN: con 8192;
-	buf := array[BLEN+Sys->UTFmax] of byte;
+	buf := array[BLEN] of byte;
 	inset := 0;
-	for(;;) {
-		n := sys->read(fd, buf[inset:], BLEN);
-		if(n <= 0)
-			break;
-		n += inset;
-		nutf := sys->utfbytes(buf, n);
-		s := string buf[0:nutf];
-		# move any partial rune to beginning of buffer
-		inset = n-nutf;
-		buf[0:] = buf[nutf:n];
-		cmd(ed, ".b.t insert end '" + s);
+	while((n := sys->read(fd, buf[inset:], len buf - inset)) > 0) {
+		inset += n;
+		if(inset == len buf) {
+			nbuf := array[2*len buf] of byte;
+			nbuf[0:] = buf;
+			buf = nbuf;
+		}
 	}
+	if(n < 0) {
+		e := "Can't read "+path+", the error was:\n"+sys->sprint("%r");
+		cmd(ed, "cursor -default");
+		return e;
+	}
+	cmd(ed, ".b.t delete 1.0 end");
+	cmd(ed, ".b.t insert end '" + string buf[0:inset]);
+	if ( path != nil && path[0] == '/' )
+		basepath(path);
 	if ( is_limbo )
 		mark_keyw_comm();
 	curfile = path;
@@ -715,12 +749,9 @@ ll :		for ( j := 0; j < l; j++ ) {
 	}
 }
 
-do_indent()
+do_indent(single: string)
 {
-	for ( ; ; ) {
-		tab = dialog->getstring(context, ed.image, "single indent");
-		break;
-	}
+	tab = single;
 	for ( i := 1; i <= 8; i++ ) {
 		s := "";
 		for ( j := i; j > 0; j-- )

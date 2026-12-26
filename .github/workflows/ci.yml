@@ -774,6 +774,15 @@ jobs:
         ROOT=. bash tests/host/presentation_tabstrip_test.sh || rc=$?
         [ $rc = 0 ] || [ $rc = 77 ]
 
+    - name: Run presentation update test
+      run: |
+        # Documents posted in a hurry to the presentation zone each have a
+        # tab, and one replaced while it is drawn does not come back. A
+        # boot that is too slow is a skip (77), not a failure.
+        rc=0
+        ROOT=. bash tests/host/presentation_update_test.sh || rc=$?
+        [ $rc = 0 ] || [ $rc = 77 ]
+
     - name: Run walk-leak regression test
       run: |
         # A failed name lookup must not leak main-pool memory: namec's
@@ -787,6 +796,22 @@ jobs:
         # sign extension: compiles the function text out of the tree.
         chmod +x tests/host/nhgetl_test.sh
         ROOT=. bash tests/host/nhgetl_test.sh
+
+    - name: Run dialog notice test
+      run: |
+        # What a program tells its user is a strip in its own window,
+        # which goes on working with it shown (dialog(2)).
+        rc=0
+        ROOT=. bash tests/host/wm_dialog_test.sh || rc=$?
+        [ $rc = 0 ] || [ $rc = 77 ]
+
+    - name: Run Matrix module failure test
+      run: |
+        # A module of wm/matrix that raises an exception is let go and
+        # said so in its region; the others and the window go on.
+        rc=0
+        ROOT=. bash tests/host/matrix_module_test.sh || rc=$?
+        [ $rc = 0 ] || [ $rc = 77 ]
 
     - name: Run ML-DSA decompose test
       run: |
@@ -881,6 +906,15 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run yacc fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both yaccs (tools/yaccfuzz): the faults mended, then random and
+        # broken grammars.
+        export ROOT="$PWD" SYSHOST=Linux OBJTYPE=amd64 PATH="$PWD/Linux/amd64/bin:$PATH"
+        (cd utils/iyacc; mk install)
+        python3 tools/yaccfuzz/yaccfuzz -c -H emu/Linux/o.emu
+        python3 tools/yaccfuzz/yaccfuzz -n 300 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run awk differential fuzzing (fixed seeds)
       run: |
         # Random regular expressions, printf conversions, fields and
@@ -901,6 +935,13 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+    - name: Run mk fuzzing (kept cases, fixed seeds)
+      run: |
+        # Both mks (tools/mkfuzz): the faults mended, then random and
+        # broken mkfiles.
+        python3 tools/mkfuzz/mkfuzz -c -H emu/Linux/o.emu
+        python3 tools/mkfuzz/mkfuzz -n 150 -s 1 -j 2 -k -H emu/Linux/o.emu
+
     - name: Run command fuzzing (kept cases, fixed seeds)
       run: |
         # The commands scripts rely on (tools/cmdfuzz): the faults mended,
@@ -917,6 +958,13 @@ jobs:
         path: tmp/cmdfuzz/fail/
         if-no-files-found: ignore
         retention-days: 14
+
+    - name: Run Limbo compiler fuzzing (kept cases, fixed seeds)
+      run: |
+        # Broken source given to both compilers (tools/limbofuzz): refused
+        # with a reason, alike, with no crash, hang or runaway memory.
+        tests/host/limbo_refuse_test.sh
+        python3 tools/limbofuzz/limbofuzz -n 1000 -s 1 -j 2 -k -H "$PWD/emu/Linux/o.emu"
 
     - name: Run cpu(1) session lifetime test
       run: |
@@ -974,7 +1022,7 @@ jobs:
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
               plumbrules_test secstore_legacy_auth_test spawn_budget_test
               statcheck_bounds_test tools9p_env_isolation_test
-              ecc_test secp256k1_test rwlock_test tls_matrix_test
+              ecc_test secp256k1_test dit_test rwlock_test tls_matrix_test
               tls_clientauth_test ssl_killedcall_test vid9p_hangup_test
               charon_netfile_test fetch_tools_test msg_email_bind_test editor_deputy_test
               matrix_compose_test llmsrv_ctl_test llmctl9p_test veltrosrv_gate_test veltro_kill_test
@@ -988,14 +1036,14 @@ jobs:
           - shard: 2
             tests: >-
               amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
-              cpu_boundary_test dialogue_test emu_root_test emu_rwlock_test
+              cpu_boundary_test cpu_devices_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
               virtio_used_test ether4330_bounds_test dns_reply_test usbclass_selftest_test
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test
-              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test tk_nomem_test link_digest_test
+              export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test stopwrite_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test sam_large_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test libdraw_noglyph_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test
               jit_interp_handoff_test jit_real_test jsfs_test
@@ -1023,7 +1071,7 @@ jobs:
           - shard: 4
             tests: >-
               secstore_logon_test osk_decoder_test factotum_persist_test secstore_apikey_test mpexp_test
-              debug_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
+              debug_test mdb_test debugfs_test debug_remote_test debug_remote_auth_test progdebug_test wifi_cmd_test wifi_auto_test
               speech_test speech_room_test dictate_test devspeech_test
               dp9ik_core_test
           # venti and the releases installed from it: 15 minutes, which put
@@ -1399,7 +1447,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test page_test ns_topology_test sam_gui_test dialpad_test adict_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test road_test page_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -1470,7 +1518,7 @@ jobs:
         # seek) paced by the clock, and the Matrix video pane driving it
         # through /dev/pointer and /dev/keyboard.  A skip fails, as above.
         failed=
-        for t in vid9p_test vid9p_replay_test vid9p_transport_test uitest_transport_test; do
+        for t in vid9p_test vid9p_replay_test vid9p_size_test vid9p_transport_test uitest_transport_test; do
           echo "::group::$t"
           rc=0
           ROOT=. bash tests/host/$t.sh < /dev/null || rc=$?
@@ -2334,6 +2382,12 @@ jobs:
         # architecture, hence on every runner. Host C, no emulator.
         ROOT=. bash tests/host/mldsa_decompose_test.sh
 
+    - name: Run data-independent timing test (PSTATE.DIT)
+      if: matrix.arch == 'arm64'
+      run: |
+        # Apple's cores have the bit; the Linux runners' may not
+        ROOT=. bash tests/host/dit_test.sh
+
     - name: Run AES, AES-GCM and SHA-256 test (ARMv8 and C)
       run: |
         # libsec's AES, AES-GCM and SHA-256 against the standards' and
@@ -2439,7 +2493,7 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test wm_edit_test wm_dir_test ftree_test road_test ns_topology_test sam_gui_test dialpad_test adict_test lucictx_event_test" ;;
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test road_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucictx_event_test" ;;
         osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
         esac
         failed=

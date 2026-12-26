@@ -23,6 +23,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -33,14 +34,14 @@ include "post9p.m";
 include "web/charonfs.m";
 
 Qroot, Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent,
-Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden: con iota;
+Qdom, Qnode, Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qrole, Qlabel, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden: con iota;
 
 rootfiles := array[] of {Qctl, Qurl, Qtitle, Qstatus, Qtext, Qlinks, Qforms, Qfind, Qimage, Qevent, Qdom, Qsettings, Qconsole, Qerrors, Qsel, Qhist, Qreq, Qhidden};
-nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren};
+nodefiles := array[] of {Qtag, Qattrs, Qntext, Qstyle, Qbox, Qchildren, Qrole, Qlabel};
 
 names := array[] of {
 	"/", "ctl", "url", "title", "status", "text", "links", "forms", "find", "image", "event",
-	"dom", "", "tag", "attrs", "text", "style", "box", "children", "settings", "console", "errors", "selection", "history", "request", "hidden",
+	"dom", "", "tag", "attrs", "text", "style", "box", "children", "role", "label", "settings", "console", "errors", "selection", "history", "request", "hidden",
 };
 
 # an open event file
@@ -452,7 +453,26 @@ ctl(s: string): string
 			return sys->sprint("size: %d pixels a side at most", Maxside);
 		sess.resize(num(hd l), num(hd tl l));
 	"scroll" =>
-		sess.scrollto(num(arg));
+		(nil, sl) := sys->tokenize(arg, " ");
+		x := 0;
+		if(len sl == 2)
+			x = num(hd tl sl);
+		if(sl == nil || len sl > 2)
+			return "usage: scroll <y> [<x>]";
+		sess.scrollto(x, num(hd sl));
+	"wheel" =>
+		(nil, wl) := sys->tokenize(arg, " ");
+		if(len wl != 4)
+			return "usage: wheel <x> <y> <dx> <dy>";
+		(wx, wy) := (int hd wl, int hd tl wl);
+		wl = tl tl wl;
+		if(!sess.wheel(wx, wy, int hd wl, int hd tl wl))
+			sess.scrollto(sess.scrollx + int hd wl, sess.scroll + int hd tl wl);
+	"hover" =>
+		(nil, hl) := sys->tokenize(arg, " ");
+		if(len hl != 2)
+			return "usage: hover <x> <y>";
+		sess.hover(int hd hl, int hd tl hl);
 	"select" =>
 		return select(arg);
 	"zoom" =>
@@ -550,7 +570,7 @@ contents(t, n: int): array of byte
 		s = seltext;
 	Qhist =>
 		s = histtext();
-	Qtag or Qattrs or Qntext or Qstyle or Qbox or Qchildren =>
+	Qtag or Qattrs or Qntext or Qstyle or Qbox or Qchildren or Qrole or Qlabel =>
 		(r, nil) := sess.dom(n, names[t]);
 		s = r;
 	}

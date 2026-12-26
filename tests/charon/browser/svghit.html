@@ -1,0 +1,21 @@
+<!DOCTYPE html><title>loading</title>
+<style>
+body { margin: 0; color: rgb(1, 2, 3) }
+svg { display: block }
+@keyframes k { from { color: rgb(9, 9, 9) } }
+</style>
+<svg id=s width=200 height=100>
+<defs><g id=d><rect id=in width=20 height=20 /></g></defs>
+<rect id=r x=10 y=10 width=30 height=30 />
+<g transform="translate(50 0) scale(2)"><circle id=c cx=20 cy=20 r=10 /></g>
+<rect id=n x=150 y=10 width=30 height=30 pointer-events=none />
+<use id=u href=#d x=150 y=60 />
+</svg>
+<p id=p style="margin:0">x</p>
+<script>
+const out = [], at = (x, y) => { const e = document.elementFromPoint(x, y); return e && e.id };
+out.push('rect=' + at(20, 20), 'between=' + at(45, 20), 'corner=' + at(72, 22), 'circle=' + at(90, 40), 'none=' + at(160, 20), 'use=' + at(160, 70), 'below=' + at(5, 105));
+let hits = 0;
+document.getElementById('c').addEventListener('click', () => { hits++; document.title += ' clicked' });
+document.title = out.join(';') + '; done';
+</script>

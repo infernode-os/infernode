@@ -23,6 +23,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
@@ -807,7 +808,7 @@ testTurnedImage(t: ref T)
 			mode = "sideways-lr";
 		writefile(t, "turnedimg.html", "<!DOCTYPE html><body style='margin: 0'><div style='writing-mode: " + mode + "; width: 100px; height: 60px'>"+
 			"<img src=q.ppm style='width: 100px; height: 60px; display: block'></div>"+
-			"<div style='writing-mode: " + mode + "; width: 2400px; height: 2400px'><img src=q.ppm style='width: 2400px; height: 2400px; display: block'></div>");
+			"<div style='writing-mode: " + mode + "; width: 2400px; height: 2400px'><img src=q.ppm style='width: 2400px; height: 2400px; display: block; image-rendering: pixelated'></div>");
 		t0 := sys->millisec();
 		(p, err) := page->open("file://" + DIR + "/turnedimg.html", 200, 200);
 		if(p == nil)

@@ -1,4 +1,4 @@
-name: WPT reftests
+name: WPT
 
 # Charon against web-platform-tests: the reftests of the directories
 # tools/ref/wpt-suites lists, at the commit tools/ref/wpt-commit pins,
@@ -8,6 +8,10 @@ name: WPT reftests
 # baseline up (wptgate.py --update) in the same commit.  Then real
 # sites, pinned and served locally (tools/ref/corpus.py), each page held
 # to its score against Chromium's rendering the same way.
+#
+# A second job runs the same directories' testharness.js tests, which
+# ask from the page's script and check the answer (tools/ref/wptjs.py),
+# held by subtest (tools/ref/wptjsgate.py).
 
 on:
   pull_request:
@@ -24,6 +28,8 @@ on:
       - 'libmemdraw/**'
       - 'fonts/**'
       - 'lib/js/**'
+      - 'appl/lib/js/**'
+      - 'module/js.m'
       - 'tests/charonbatch.b'
       - 'tools/ref/**'
       - '.github/workflows/wpt.yml'
@@ -33,6 +39,8 @@ on:
       - 'appl/lib/web/**'
       - 'appl/charon/**'
       - 'module/web/**'
+      - 'lib/js/**'
+      - 'appl/lib/js/**'
       - 'tools/ref/**'
   schedule:
     - cron: '17 3 * * *'
@@ -144,4 +152,72 @@ jobs:
         path: |
           corpus-out
           tools/ref/baseline/corpus
+        if-no-files-found: ignore
+
+  testharness:
+    name: WPT testharness.js tests (Charon)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      ROOT: ${{ github.workspace }}
+      SDL_VIDEODRIVER: dummy
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install build dependencies
+      # numpy and Pillow (wptrun.py keeps pictures of failures) from
+      # Ubuntu's archive, signed, not from PyPI
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y build-essential python3-numpy python3-pil
+
+    - name: Build the emulator and the runtime tree
+      id: build
+      run: |
+        ./build-linux-amd64.sh headless
+        export PATH="$ROOT/Linux/amd64/bin:$PATH"
+        ./tools/verify-dis-build.sh
+
+    - name: Keep the WPT checkout
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/wpt
+        key: wpt-${{ hashFiles('tools/ref/wpt-commit', 'tools/ref/wpt-suites', 'tools/ref/wpt-paths') }}
+
+    - name: Fetch web-platform-tests at the pinned commit
+      # by its hash: git checks each object it checks out against it
+      run: sh tools/ref/wpt-fetch.sh "$RUNNER_TEMP/wpt"
+
+    - name: Run
+      run: |
+        suites=$(grep -v '^#' tools/ref/wpt-suites | grep -v '^$')
+        # shellcheck disable=SC2086
+        python3 tools/ref/wptjs.py -j "$(( $(nproc) * 2 ))" -o wptjs-out "$RUNNER_TEMP/wpt" $suites
+
+    - name: Hold the line
+      # A page that loses a subtest is run again alone, as the reftests
+      # are: one whole then failed only under the run's load.
+      run: |
+        gate="python3 tools/ref/wptjsgate.py --flaky tools/ref/baseline/wptjs-flaky.txt"
+        base=tools/ref/baseline/wptjs
+        if $gate $base wptjs-out/results.txt > gate.txt; then
+          cat gate.txt; exit 0
+        fi
+        cat gate.txt
+        lost=$(sed -n 's/^REGRESSION [A-Z]* //p' gate.txt | cut -f1 | sed 's/?.*//' | sort -u)
+        [ -n "$lost" ] || exit 1
+        # shellcheck disable=SC2086
+        python3 tools/ref/wptjs.py -j 1 -o wptjs-again "$RUNNER_TEMP/wpt" $lost > /dev/null
+        echo "after running those pages again alone:"
+        $gate --again wptjs-again/results.txt $base wptjs-out/results.txt
+
+    - name: Keep what failed
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: wptjs-failures
+        path: |
+          wptjs-out/results.txt
+          wptjs-out/messages.txt
         if-no-files-found: ignore

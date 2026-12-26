@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>uikeys</title>
+<style>* { margin: 0 } #ed, #drop, #src { height: 40px; width: 300px } #pol { display: block }</style></head>
+<body>
+<div id="ed" contenteditable>word</div>
+<div id="src" draggable="true">drag me</div>
+<div id="drop">here</div>
+<label for="pw">Secret <input id="pw" type="password" value="hunter2"></label>
+<button id="go" aria-label="Send it">x</button>
+<ul id="list"><li id="item">thing</li></ul>
+<input id="a" value="one"><input id="b">
+<script>
+const said = [];
+const tell = () => { document.title = said.join(' '); };
+for (const t of ['dragstart', 'drop', 'dragend'])
+	document.addEventListener(t, (e) => {
+		if (t === 'dragstart')
+			e.dataTransfer.setData('text/plain', 'carried');
+		said.push(t + ':' + (e.target.id || e.target.localName) + (t === 'drop' ? ':' + e.dataTransfer.getData('text') : ''));
+		tell();
+	});
+document.getElementById('drop').addEventListener('dragover', (e) => e.preventDefault());
+document.getElementById('a').addEventListener('keydown', (e) => { if (e.key === 'q') { e.preventDefault(); said.push('q'); tell(); } });
+</script></body></html>

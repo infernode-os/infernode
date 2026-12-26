@@ -45,6 +45,12 @@ Imgload: module {
 	readimage: fn(path: string): (ref Draw->Image, string);
 	readimagedata: fn(data: array of byte, hint: string): (ref Draw->Image, string);
 
+	# A JPEG's or PNG's EXIF orientation, 1 to 8 (1, as stored, for
+	# none), which the readers leave alone; and an image turned and
+	# flipped as one says, to be upright, or nil.
+	orientation: fn(data: array of byte): int;
+	orient: fn(img: ref Draw->Image, o: int): ref Draw->Image;
+
 	# Progressive image decode - sends progress updates to channel
 	# Returns (image, error) when complete
 	readimagedataprogressive: fn(data: array of byte, hint: string,

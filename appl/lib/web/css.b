@@ -700,7 +700,7 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 				case a.name {
 				"namespace" =>
 					# only before every rule but @charset and @import
-					if(top && onlyimports(r))
+					if(top && onlyimports(r) && a.block == nil)
 						atnamespace(a.prelude);
 					late = 1;
 				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
@@ -760,7 +760,7 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	}
 	inner := 0;
 	case nm {
-	"media" or "supports" or "container" or "layer" or "scope" or "starting-style" or "document" =>
+	"media" or "supports" or "container" or "layer" or "starting-style" or "document" =>
 		inner = 1;
 	}
 	sub: array of ref Rule;
@@ -774,8 +774,15 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	"media" =>
 		return (ref Rule.Media(prelude, sub), i);
 	"supports" =>
-		return (ref Rule.Supports(prelude, sub), i);
+		return (ref Rule.Supports(selprefixes(prelude), sub), i);
 	"container" =>
+		for(k := 0; k < len prelude; k++)
+			case prelude[k].kind {
+			Kident or Kfunction or Kws or Kcomma or Kblock =>
+				;
+			* =>
+				return (nil, i);	# (no name, and no condition even unknown)
+			}
 		return (ref Rule.Container(prelude, sub), i);
 	"layer" =>
 		names := layernames(prelude);
@@ -785,21 +792,38 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 			names = "" :: nil;	# anonymous layer
 		return (ref Rule.Layer(names, sub), i);
 	"scope" =>
-		# @scope (<root>) [to (<limit>)] { rules }: the rules apply to
-		# the root's descendants, as nested rules under :is(root) do;
-		# the limit is not modelled.  Without a root, as a nested rule.
-		if(len prelude > 0 && isblock(prelude[0], "(")) {
-			roots := parsesellist(trim(prelude[0].kids), parent);
+		# @scope [(<root>)] [to (<limit>)] { rules } (Cascade 6 §2.5):
+		# the rules' '&' is :where(:scope), and a selector with
+		# neither '&' nor :scope is just that of an element in scope
+		if(!hasblk)
+			return (nil, i);
+		roots, limits: array of ref Sel;
+		k := 0;
+		if(k < len prelude && isblock(prelude[k], "(")) {
+			oi := noimply;
+			noimply = 1;
+			roots = parsesellist(trim(prelude[k].kids), parent);
+			noimply = oi;
 			if(roots == nil)
 				return (nil, i);
-			if(hasblk) {
-				os := scoping;
-				scoping = 1;
-				sub = revrules(blockrules(roots, blk));
-				scoping = os;
-			}
+			k++;
 		}
-		return (ref Rule.Media(nil, sub), i);
+		while(k < len prelude && prelude[k].kind == Kws)
+			k++;
+		if(k < len prelude && prelude[k].kind == Kident && lower(prelude[k].s) == "to") {
+			for(k++; k < len prelude && prelude[k].kind == Kws; k++)
+				;
+			if(k >= len prelude || !isblock(prelude[k], "("))
+				return (nil, i);
+			limits = parsesellist(trim(prelude[k].kids), scopeparent());
+			if(limits == nil)
+				return (nil, i);
+			k++;
+		}
+		if(k < len prelude)
+			return (nil, i);
+		sub = revrules(blockrules(scopeparent(), blk));
+		return (ref Rule.Scope(roots, limits, sub), i);
 	"starting-style" or "document" =>
 		# @starting-style is the state before a transition (none here);
 		# @document is dead
@@ -962,6 +986,9 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 					nested = hd l :: nested;
 		}
 		i = e+1;
+		if(parent == nil)	# declarations alone: a block is part of one that is none, up to its ';' (style-attr-braces-003)
+			while(i < len v && v[i].kind != Ksemicolon)
+				i++;
 	}
 	if(pend != nil)
 		nested = ref Rule.Style(parent, revdecls(pend)) :: nested;
@@ -1118,6 +1145,14 @@ validvars(v: array of ref Tok): int
 				if(a[j].kind == Ksemicolon || a[j].kind == Kdelim && a[j].s == "!")
 					return 0;
 		}
+		if(t.kind == Kfunction && lower(t.s) == "ident") {
+			a := trim(t.kids);
+			if(len a == 0)
+				return 0;
+			for(j := 0; j < len a; j++)
+				if(a[j].kind == Kcomma || a[j].kind == Kblock && a[j].s == "{")
+					return 0;
+		}
 		if(t.kids != nil && !validvars(t.kids))
 			return 0;
 	}
@@ -1220,6 +1255,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	comb := lead;
 	pseudo: string;
 	hasnest := 0;
+	# a selector in @scope's (<root>), or one with :scope in it among
+	# its rules, is not implied to be under what '&' is
+	implied := parent != nil && (i == 1 || !noimply && (parent[0] != scopeparent()[0] || !deepscope(v)));
 	untyped: list of int;
 	for(;;) {
 		while(i < len v && v[i].kind == Kws)
@@ -1237,10 +1275,6 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		if(cp == nil && pseudo == nil)
 			return nil;
 		for(k := 0; k < len cp; k++) {
-			# in @scope's rules :scope is the scope's root, as & is
-			# a nested rule's parent (scope-pseudo-element)
-			if(cp[k].kind == Spseudo && cp[k].name == "scope" && scoping && parent != nil)
-				cp[k].name = "&";
 			if(cp[k].kind == Spseudo && cp[k].name == "&")
 				hasnest = 1;
 		}
@@ -1264,6 +1298,15 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(dir == "")
 				return nil;
 			pseudo = "scroll-button(" + dir + ")" + pestates;
+		} else if(pseudo == "highlight") {
+			# ::highlight(<name>) (Highlight API 1 §4.1)
+			args := trim(pseudoargs);
+			if(len args != 1 || args[0].kind != Kident && !(args[0].kind == Kdelim && args[0].s == "*"))
+				return nil;
+			pseudo = "highlight(" + args[0].s + ")";
+		} else if(prefix(pseudo, "picker") && pseudo != "picker-icon") {
+			if((pseudo = pickername(pseudo)) == nil)
+				return nil;
 		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
 			pseudo += pestates;
 		if(pseudo == "slotted") {
@@ -1272,7 +1315,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			args := trim(pseudoargs);
 			if(len args == 0)
 				return nil;
-			(b, j, bp) := compound(args, 0, nil);
+			(b, j, bp) := compound(args, 0, parent);
 			if(b == nil || bp != nil || j < len args)
 				return nil;
 			if(cp == nil)
@@ -1281,10 +1324,81 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			cbs = 'S' :: comb :: cbs;
 			untyped = 0 :: 0 :: untyped;
 			pseudo = nil;
+			if(i < len v && v[i].kind == Kcolon) {
+				tail: array of ref Simple;
+				(tail, i, pseudo) = compound(v, i, nil);
+				if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part")
+					return nil;	# only a pseudo-element of B may follow
+				if(prefix(pseudo, "picker") && pseudo != "picker-icon" && (pseudo = pickername(pseudo)) == nil)
+					return nil;
+			}
 			while(i < len v && v[i].kind == Kws)
 				i++;
 			if(i < len v)
-				return nil;	# (::slotted(B)::before and the like, not done)
+				return nil;
+			break;
+		}
+		if(pseudo == "cue") {
+			# A::cue and A::cue(B) (WebVTT 1 8.2): the captions over
+			# the video A, and what B selects in them.  They are a
+			# shadow tree of the video's (lib/js/media.js), those its
+			# parts, by names no page can write.
+			np := ref Simple(Spseudo, "-part", 0, "\u0001cue", 0, 0, 0, nil) :: nil;
+			if(pseudoargs != nil) {
+				args := trim(pseudoargs);
+				if(len args == 0)
+					return nil;
+				nsdepth++;
+				sub := parsesellistp(args, nil);
+				nsdepth--;
+				if(sub == nil)
+					return nil;
+				np = ref Simple(Spseudo, "-part", 0, "\u0001cuenode", 0, 0, 0, nil) ::
+					ref Simple(Spseudo, "-cuein", 0, tostring(args), 0, 0, 0, sub) :: nil;
+			}
+			while(i < len v && v[i].kind == Kws)
+				i++;
+			if(i < len v)
+				return nil;
+			if(cp == nil)
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+			pseudo = nil;
+			cps = rev(np) :: cp :: cps;
+			cbs = 'P' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
+			break;
+		}
+		if(pseudo == "part") {
+			# A::part(names) (CSS Shadow Parts �3): an element with
+			# those part names in the shadow tree of A, or passed on
+			# by exportparts, joined to it by a 'P' combinator
+			args := trim(pseudoargs);
+			np: list of ref Simple;
+			for(k = 0; k < len args; k++)
+				if(args[k].kind == Kident)
+					np = ref Simple(Spseudo, "-part", 0, args[k].s, 0, 0, 0, nil) :: np;
+				else if(args[k].kind != Kws)
+					return nil;
+			if(np == nil)
+				return nil;
+			pseudo = nil;
+			if(i < len v && v[i].kind == Kcolon) {
+				tail: array of ref Simple;
+				(tail, i, pseudo) = compound(v, i, nil);
+				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part")
+					return nil;
+				for(k = 0; k < len tail; k++)
+					np = tail[k] :: np;
+			}
+			if(cp == nil)
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+			cps = rev(np) :: cp :: cps;
+			cbs = 'P' :: comb :: cbs;
+			untyped = 0 :: 0 :: untyped;
+			while(i < len v && v[i].kind == Kws)
+				i++;
+			if(i < len v)
+				return nil;
 			break;
 		}
 		cps = cp :: cps;
@@ -1352,6 +1466,8 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 						} else
 							s.parts[k][j] = isp;
 					}
+		} else if(!implied) {
+			s.combs[0] = 0;
 		} else if(nsdepth == 0) {
 			# relative: "& <comb> sel" (not in :is() and the like,
 			# whose selectors are whole: nest-containing-forgiving)
@@ -1379,7 +1495,19 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	return s;
 }
 
-scoping := 0;	# parsing @scope's rules
+# what '&' is for the rules directly in @scope: :where(:scope)
+scopar: array of ref Sel;
+noimply := 0;	# parsing an @scope's (<root>)
+
+scopeparent(): array of ref Sel
+{
+	if(scopar == nil) {
+		sc := ref Sel(array[] of {array[] of {ref Simple(Spseudo, "scope", 0, nil, 0, 0, 0, nil)}}, array[] of {0}, 1<<10, nil, nil);
+		scopar = array[] of {ref Sel(array[] of {array[] of {ref Simple(Spseudo, "where", 0, nil, 0, 0, 0, array[] of {sc})}}, array[] of {0}, 0, nil, nil)};
+	}
+	return scopar;
+}
+
 pseudoargs: array of ref Tok;	# a functional pseudo-element's (::slotted(...)), from compound
 pestates: string;	# from compound: the pseudo-classes after a scroll button or marker, each after a bar
 
@@ -1449,17 +1577,25 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
 				}
 				pe := lower(pt.s);
+				if(pe == "-webkit-file-upload-button")
+					pe = "file-selector-button";
 				if(!knownpe(pe))
 					return (nil, i, nil);	# an unknown pseudo-element invalidates the rule (selectors-parsing-001)
 				if(pseudo == "details-content" && (pe == "before" || pe == "after" || pe == "first-line" || pe == "first-letter"))
 					pe = "details-content::" + pe;	# generated inside the content's box, not the element's
+				else if(pseudo == "backdrop" && (pe == "before" || pe == "after" || pe == "marker"))
+					return (nil, i, nil);	# (it has none: modal-dialog-generated-content)
 				else if((pseudo == "before" || pseudo == "after") && pe == "marker")
 					pe = pseudo + "::marker";	# the pseudo-element's own marker (nested-marker-styling)
+				else if(pseudo == "picker" && (pe == "before" || pe == "after" || pe == "backdrop" || pe == "first-letter" || pe == "first-line"))
+					pe = "picker::" + pe;
 				else if(pseudo == "column" && pe == "scroll-marker")
 					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
+				if(pe == "part" || pe == "slotted" || pe == "cue")
+					return (rev(r), i, pseudo);	# what follows is its own (complex)
 				continue;
 			}
 			i++;
@@ -1549,6 +1685,16 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 	return (rev(r), i, pseudo);
 }
 
+# ::picker(select) (Forms 1 �4.2) by its name in a rule, or its own
+# ::before, ::after, ::backdrop and the like; nil for another argument
+pickername(pseudo: string): string
+{
+	args := trim(pseudoargs);
+	if(len args != 1 || args[0].kind != Kident || lower(args[0].s) != "select")
+		return nil;
+	return "picker(select)" + pseudo[6:];
+}
+
 # the pseudo-elements a selector may name; Chromium takes any
 # -webkit- one as valid (and matches nothing with it)
 knownpe(nm: string): int
@@ -1568,10 +1714,11 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"active", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-base", "-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
-	"future", "host", "hover", "in-range", "indeterminate", "invalid",
+	"future", "host", "hover", "in-range", "indeterminate", "interest-source",
+	"interest-target", "invalid",
 	"last-child", "last-of-type", "link", "local-link", "modal", "muted",
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
@@ -1612,14 +1759,26 @@ attrsel(v: array of ref Tok): ref Simple
 	if(len v == 0)
 		return nil;
 	i := 0;
+	ns := 0;	# (none; 1 any; Attrns + a namespace)
 	if(len v > 2 && v[1].kind == Kdelim && v[1].s == "|" && (v[0].kind == Kident || v[0].kind == Kdelim) &&
-	   !(v[2].kind == Kdelim && v[2].s == "="))
-		i = 2;	# namespace prefix ignored
-	else if(v[0].kind == Kdelim && v[0].s == "|")
+	   !(v[2].kind == Kdelim && v[2].s == "=")) {
+		i = 2;
+		if(v[0].kind == Kdelim) {
+			if(v[0].s != "*")
+				return nil;
+			ns = 1;
+		} else {
+			k := nsprefix(v[0].s);
+			if(k == NSbad)
+				return nil;
+			if(k != NSnone)
+				ns = Attrns + k;
+		}
+	} else if(v[0].kind == Kdelim && v[0].s == "|")
 		i = 1;
 	if(v[i].kind != Kident)
 		return nil;
-	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, 0, 0, nil);
+	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, ns, 0, nil);
 	i++;
 	while(i < len v && v[i].kind == Kws)
 		i++;
@@ -1720,8 +1879,10 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		}
 	"host" or "host-context" =>
 		# :host(<compound>)
+		nsdepth++;
 		s.sub = parsesellist(trim(args), nil);
-		if(s.sub == nil)
+		nsdepth--;
+		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
 	"lang" or "dir" or "state" =>
 		if(len args == 0)
@@ -1770,6 +1931,14 @@ hostcompound(parent: array of ref Sel): array of ref Simple
 }
 
 # a '&' anywhere in v, inside functions' arguments too
+deepscope(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kident && i > 0 && v[i-1].kind == Kcolon && lower(v[i].s) == "scope" || v[i].kids != nil && deepscope(v[i].kids))
+			return 1;
+	return 0;
+}
+
 deepamp(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++)
@@ -1784,7 +1953,6 @@ deepamp(v: array of ref Tok): int
 NSany: con -2;
 NSnone: con -1;
 NSbad: con -3;		# a prefix not declared: the selector is invalid
-NSother: con 99;	# a namespace no element here is in
 defns := NSany;
 nsprefixes: list of (string, int);
 nsdepth := 0;		# within :is(), :where(), :not()
@@ -1798,7 +1966,10 @@ nsof(u: string): int
 	"http://www.w3.org/1998/Math/MathML" =>	return 2;	# Dom->MathML
 	"" =>	return NSnone;
 	}
-	return NSother;
+	h := 0;		# (as html.b's otherns)
+	for(i := 0; i < len u; i++)
+		h = (h * 31 + u[i]) & 16r3ffffff;
+	return 16 + h;
 }
 
 nsprefix(p: string): int
@@ -1816,12 +1987,46 @@ onlyimports(r: list of ref Rule): int
 		Import =>
 			;
 		Other =>
-			if(x.name != "namespace")
+			if(x.name != "namespace" && x.name != "charset")
 				return 0;
 		* =>
 			return 0;
 		}
 	return 1;
+}
+
+# an @supports condition with its selector()s' namespace prefixes looked
+# up, while the sheet's are known: one not declared makes the selector
+# invalid (at-supports-namespace-002)
+selprefixes(v: array of ref Tok): array of ref Tok
+{
+	r: array of ref Tok;
+	for(i := 0; i < len v; i++) {
+		if(v[i].kids == nil)
+			continue;
+		k := v[i].kids;
+		if(v[i].kind == Kfunction && lower(v[i].s) == "selector") {
+			for(j := 0; j+2 < len k; j++)
+				if(k[j].kind == Kident && k[j+1].kind == Kdelim && k[j+1].s == "|" && k[j+2].kind != Kdelim) {
+					if(nsprefix(k[j].s) == NSbad)
+						k = array[] of {k[j+1]};
+					else {
+						k = own(k);
+						k[j] = ref Tok(Kdelim, "*", 0.0, 0, nil);
+					}
+				}
+		} else
+			k = selprefixes(k);
+		if(k != v[i].kids) {
+			if(r == nil)
+				r = own(v);
+			r[i] = ref *v[i];
+			r[i].kids = k;
+		}
+	}
+	if(r == nil)
+		return v;
+	return r;
 }
 
 # @namespace [prefix] <string> | <url>
@@ -1960,14 +2165,14 @@ specificity(s: ref Sel): int
 				c++;
 			Spseudo =>
 				case x.name {
-				"where" or "-ns" =>
+				"where" or "-ns" or "-part" =>
 					;
 				"is" or "not" or "has" =>
 					m := maxspec(x.sub);
 					a += m >> 20;
 					b += (m >> 10) & Cmax;
 					c += m & Cmax;
-				"nth-child" or "nth-last-child" =>
+				"nth-child" or "nth-last-child" or "host" or "host-context" =>
 					b++;
 					m := maxspec(x.sub);
 					a += m >> 20;
@@ -1978,6 +2183,8 @@ specificity(s: ref Sel): int
 				}
 			}
 		}
+	if(len s.combs > 1 && (s.combs[len s.combs - 1] == 'S' || s.combs[len s.combs - 1] == 'P'))
+		c++;	# ::slotted(), ::part()
 	if(s.pseudo != nil) {
 		c++;
 		for(i := 0; i < len s.pseudo; i++)
@@ -2001,13 +2208,200 @@ maxspec(l: array of ref Sel): int
 
 # ---- serialization (for debugging and for style files) ----
 
+# a string as CSSOM writes one
+quoted(s: string): string
+{
+	r := "\"";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'"' or '\\' =>
+			r[len r] = '\\';
+			r[len r] = s[i];
+		1 to 31 or 127 =>
+			r += sys->sprint("\\%x ", s[i]);
+		* =>
+			r[len r] = s[i];
+		}
+	return r + "\"";
+}
+
+hasrandom(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kids != nil && (v[i].kind == Kfunction && v[i].s == "random" || hasrandom(v[i].kids)))
+			return 1;
+	return 0;
+}
+
+rekey(nm: string, v: array of ref Tok, inif: int): array of ref Tok
+{
+	if(!hasrandom(v))
+		return v;
+	return rekey1(nm, v, inif, array[1] of {0});
+}
+
+rekey1(nm: string, v: array of ref Tok, inif: int, n: array of int): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		t := r[i] = v[i];
+		if(t.kids == nil)
+			continue;
+		kids := t.kids;
+		fnn := "";
+		if(t.kind == Kfunction)
+			fnn = t.s;
+		if(fnn == "random") {
+			n[0]++;
+			if(!inif)
+				kids = randomkey(nm, n[0], kids);
+		}
+		if(hasrandom(kids))
+			kids = rekey1(nm, kids, inif && fnn != "if", n);
+		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, kids);
+	}
+	return r;
+}
+
+# random()'s arguments v, the nth of property nm's value: the name, the
+# scope and the property's own identifier its first says, or stands for
+randomkey(nm: string, n: int, v: array of ref Tok): array of ref Tok
+{
+	for(e := 0; e < len v && v[e].kind != Kcomma; e++)
+		;
+	name, ua: ref Tok;
+	el := 0;
+	nw := 0;
+	for(i := 0; i < e; i++) {
+		if(v[i].kind == Kws)
+			continue;
+		if(v[i].kind != Kident) {
+			if(nw > 0)
+				return v;	# fixed 0.5, or none
+			break;
+		}
+		nw++;
+		w := v[i].s;
+		if(len w > 2 && w[0:2] == "--") {
+			if(name != nil)
+				return v;
+			name = v[i];
+			continue;
+		}
+		if(len w > 3 && w[0:3] == "ua-") {
+			if(ua != nil)
+				return v;
+			ua = v[i];
+			continue;
+		}
+		case lower(w) {
+		"auto" =>
+			nw--;
+			for(i++; i < e; i++)
+				if(v[i].kind != Kws)
+					return v;
+			v = v[e+1:];
+			e = len v;
+		"element-scoped" =>
+			if(el++)
+				return v;
+		"property-scoped" =>
+			if(ua != nil)
+				return v;
+			ua = ref Tok(Kident, "ua-" + nm, 0.0, 0, nil);
+		"property-index-scoped" =>
+			if(ua != nil)
+				return v;
+			ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+		* =>
+			return v;	# (no key, or fixed)
+		}
+	}
+	rest := v;
+	if(nw == 0) {
+		el = 1;
+		ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+	} else {
+		if(e >= len v)
+			return v;
+		rest = v[e+1:];
+	}
+	r := array[6 + len rest] of ref Tok;
+	k := 0;
+	ws := ref Tok(Kws, " ", 0.0, 0, nil);
+	if(name != nil)
+		r[k++] = name;
+	if(el) {
+		if(k > 0)
+			r[k++] = ws;
+		r[k++] = ref Tok(Kident, "element-scoped", 0.0, 0, nil);
+	}
+	if(ua != nil) {
+		if(k > 0)
+			r[k++] = ws;
+		r[k++] = ua;
+	}
+	r[k++] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	r[k:] = rest;
+	return r[0:k + len rest];
+}
+
+# whether token b written after a would be read as part of it
+runsinto(a, b: ref Tok): int
+{
+	case a.kind {
+	Kident or Katkeyword or Khash or Kdimension or Knumber =>
+		;
+	* =>
+		return 0;
+	}
+	case b.kind {
+	Kident or Kfunction or Kurl =>
+		return 1;
+	Knumber or Kpercent or Kdimension =>
+		return signstr(b) == "" && b.n >= 0.0;
+	Kblock =>
+		return a.kind == Kident && b.s == "(";
+	}
+	return 0;
+}
+
+# an identifier as it is written: what is no part of one escaped
+identstr(s: string): string
+{
+	if(len s > 1 && (s[0] == 'U' || s[0] == 'u') && s[1] == '+')
+		return s;	# (a unicode-range, kept as one)
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c <= ' ' || c < 16r80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'))
+			break;
+	}
+	if(i == len s)
+		return s;
+	r := s[0:i];
+	for(; i < len s; i++) {
+		c := s[i];
+		if(c < ' ' || c == 16r7f)
+			r += sys->sprint("\\%x ", c);
+		else if(c >= 16r80 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')
+			r[len r] = c;
+		else
+			r += "\\" + s[i:i+1];
+	}
+	return r;
+}
+
 tostring(v: array of ref Tok): string
 {
 	r := "";
 	for(i := 0; i < len v; i++) {
 		t := v[i];
+		if(i > 0 && runsinto(v[i-1], t))
+			r += "/**/";	# (var() can put two words side by side: Syntax 3 §9)
 		case t.kind {
-		Kident or Kdelim =>
+		Kident =>
+			r += identstr(t.s);
+		Kdelim =>
 			r += t.s;
 		Kfunction =>
 			r += t.s + "(" + tostring(t.kids) + ")";
@@ -2016,7 +2410,7 @@ tostring(v: array of ref Tok): string
 		Khash =>
 			r += "#" + t.s;
 		Kstring or Kbadstring =>
-			r += "\"" + t.s + "\"";
+			r += quoted(t.s);
 		Kurl =>
 			r += "url(" + t.s + ")";
 		Knumber =>
@@ -2060,7 +2454,12 @@ numstr(n: real): string
 {
 	if(n == real int n)
 		return string int n;
-	return sys->sprint("%g", n);
+	s := sys->sprint("%g", n);
+	if(s[0] == '.')
+		return "0" + s;
+	if(len s > 1 && s[0] == '-' && s[1] == '.')
+		return "-0" + s[1:];
+	return s;
 }
 
 attrops := array[] of {"", "=", "~=", "|=", "^=", "$=", "*="};
@@ -2112,6 +2511,457 @@ seltostring(s: ref Sel): string
 	return r;
 }
 
+# ---- selectors and media queries as text (CSSOM 1 §5, Media Queries 5) ----
+
+# A selector list in its canonical text, or nil if it is not one.
+# nsrules: the sheet's @namespace rules, whose prefixes it may use;
+# nested: 1 in a style rule, where what is relative is said to be to '&',
+# 2 in an @scope rule.
+selectortext(s, nsrules: string, nested: int): string
+{
+	if(sys == nil)
+		init();
+	(defns, nsprefixes) = (NSany, nil);
+	if(nsrules != nil)
+		rules(tokenize(nsrules), 1);
+	v := trim(tokenize(s));
+	parent: array of ref Sel;
+	if(nested)
+		parent = scopeparent();
+	r := "";
+	if(!unclosed(s) && parsesellist(v, parent) != nil)
+		r = listtext(v, nested, 0);
+	(defns, nsprefixes) = (NSany, nil);
+	return r;
+}
+
+# text that ends inside a string, a comment or an open bracket, or has a
+# closing one too many: what is put after it would be part of it
+unclosed(s: string): int
+{
+	st: list of int;
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'\\' =>
+			if(++i >= len s)
+				return 1;
+		'"' or '\'' =>
+			q := s[i];
+			for(i++; i < len s && s[i] != q; i++)
+				if(s[i] == '\\')
+					i++;
+			if(i >= len s)
+				return 1;
+		'/' =>
+			if(i+1 < len s && s[i+1] == '*')
+				if((i = index(s, "*/", i+2)) < 0)
+					return 1;
+				else
+					i++;
+		'(' =>	st = ')' :: st;
+		'[' =>	st = ']' :: st;
+		'{' =>	st = '}' :: st;
+		')' or ']' or '}' =>
+			if(st == nil || hd st != s[i])
+				return 1;
+			st = tl st;
+		}
+	return st != nil;
+}
+
+# forgiving: those that are none are left out
+listtext(v: array of ref Tok, nested, forgive: int): string
+{
+	r := "";
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		c := trim(hd l);
+		if(forgive) {
+			nsdepth++;
+			ok := complex(c, nil, 0) != nil;
+			nsdepth--;
+			if(!ok) {
+				if(!deepamp(c))
+					continue;
+			}
+		}
+		if(r != "")
+			r += ", ";
+		r += seltext(c, nested);
+	}
+	return r;
+}
+
+seltext(v: array of ref Tok, nested: int): string
+{
+	r := "";
+	if(nested == 1 && (combinator(v[0]) != 0 || !deepamp(v))) {
+		r = "&";
+		if(combinator(v[0]) == 0)
+			r += " ";
+	}
+	i := 0;
+	while(i < len v) {
+		if(v[i].kind == Kws || combinator(v[i]) != 0) {
+			c := 0;
+			for(; i < len v && (v[i].kind == Kws || combinator(v[i]) != 0); i++)
+				if(v[i].kind != Kws)
+					c = combinator(v[i]);
+			if(i >= len v)
+				break;
+			if(c != 0) {
+				if(r != "")
+					r += " ";
+				r[len r] = c;
+			}
+			r += " ";
+			continue;
+		}
+		j := i;
+		while(j < len v && v[j].kind != Kws && combinator(v[j]) == 0)
+			j++;
+		r += cptext(v[i:j]);
+		i = j;
+	}
+	return r;
+}
+
+# a compound selector
+cptext(v: array of ref Tok): string
+{
+	r := "";
+	i := 0;
+	isbar(v, 0);
+	# its type or universal selector, with a namespace
+	pre: string;
+	if(isbar(v, 0)) {
+		pre = "|";
+		i = 1;
+	} else if(isbar(v, 1) && (v[0].kind == Kident || v[0].kind == Kdelim && v[0].s == "*")) {
+		if(v[0].kind == Kident)
+			pre = ident(v[0].s) + "|";
+		else if(defns != NSany)
+			pre = "*|";
+		i = 2;
+	}
+	if(i < len v && v[i].kind == Kident)
+		r = pre + ident(v[i++].s);
+	else if(i < len v && v[i].kind == Kdelim && v[i].s == "*") {
+		i++;
+		if(pre != nil || i == len v)
+			r = pre + "*";
+	}
+	for(; i < len v; i++) {
+		t := v[i];
+		case t.kind {
+		Khash =>
+			r += "#" + ident(t.s);
+		Kblock =>
+			r += "[" + attrtext(trim(t.kids)) + "]";
+		Kdelim =>
+			r += t.s;
+			if(t.s == "." && i+1 < len v && v[i+1].kind == Kident)
+				r += ident(v[++i].s);
+		Kident =>
+			r += ident(t.s);
+		Kcolon =>
+			el := 0;
+			if(i+1 < len v && v[i+1].kind == Kcolon) {
+				el = 1;
+				i++;
+			}
+			if(++i >= len v)
+				break;
+			t = v[i];
+			n := lower(t.s);
+			if(!el)
+				case n {
+				"before" or "after" or "first-line" or "first-letter" =>
+					el = 1;
+				}
+			r += ":";
+			if(el)
+				r += ":";
+			case n {
+			"-webkit-autofill" or "-webkit-any-link" =>
+				;
+			}
+			r += ident(n);
+			if(t.kind == Kfunction)
+				r += "(" + argtext(n, trim(t.kids)) + ")";
+		* =>
+			r += tostring(v[i:i+1]);
+		}
+	}
+	return r;
+}
+
+isbar(v: array of ref Tok, i: int): int
+{
+	return i < len v && v[i].kind == Kdelim && v[i].s == "|";
+}
+
+# a functional pseudo-class's or -element's arguments
+argtext(n: string, v: array of ref Tok): string
+{
+	case n {
+	"is" or "where" =>
+		return listtext(v, 0, 1);
+	"not" or "has" or "-webkit-any" or "host" or "host-context" or "slotted" or "cue" or "cue-region" or "current" =>
+		return listtext(v, 0, 0);
+	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" or "nth-col" or "nth-last-col" =>
+		for(i := 0; i < len v; i++)
+			if(v[i].kind == Kident && lower(v[i].s) == "of")
+				break;
+		r := anbtext(v[0:i]);
+		if(i < len v)
+			r += " of " + listtext(trim(v[i+1:]), 0, 0);
+		return r;
+	"part" or "active-view-transition-type" or "lang" or "highlight" or "state" or "heading" =>
+		r := "";
+		for(i := 0; i < len v; i++)
+			case v[i].kind {
+			Kident =>	r += ident(v[i].s);
+			Kcomma =>	r += ", ";
+			Kws =>
+				if(i > 0 && v[i-1].kind != Kcomma && i+1 < len v && v[i+1].kind != Kcomma)
+					r += " ";
+			* =>	r += tostring(v[i:i+1]);
+			}
+		return r;
+	}
+	return tostring(v);
+}
+
+anbtext(v: array of ref Tok): string
+{
+	t := "";
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kws)
+			t += tostring(v[i:i+1]);
+	(ok, a, b) := anb(lower(t));
+	if(!ok)
+		return t;
+	if(a == 0)
+		return string b;
+	r := "n";
+	if(a == -1)
+		r = "-n";
+	else if(a != 1)
+		r = string a + "n";
+	if(b > 0)
+		r += "+";
+	if(b != 0)
+		r += string b;
+	return r;
+}
+
+attrtext(v: array of ref Tok): string
+{
+	r := "";
+	i := 0;
+	if(isbar(v, 0))
+		i = 1;
+	else if(isbar(v, 1) && len v > 2 && !(v[2].kind == Kdelim && v[2].s == "=")) {
+		if(v[0].kind == Kident)
+			r = ident(v[0].s) + "|";
+		else
+			r = "*|";
+		i = 2;
+	}
+	r += ident(v[i++].s);
+	seen := 0;
+	for(; i < len v; i++)
+		case v[i].kind {
+		Kdelim =>	r += v[i].s;
+		Kident or Kstring =>
+			if(!seen)
+				r += quoted(v[i].s);
+			else
+				r += " " + lower(v[i].s);
+			seen = 1;
+		}
+	return r;
+}
+
+# an identifier as CSSOM 1 §2.1 writes one
+ident(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == 0)
+			r[len r] = 16rfffd;
+		else if(c < 16r20 || c == 16r7f || c >= '0' && c <= '9' && (i == 0 || i == 1 && s[0] == '-'))
+			r += sys->sprint("\\%x ", c);
+		else if(c == '-' && len s == 1)
+			r += "\\-";
+		else if(c >= 16r80 || c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')
+			r[len r] = c;
+		else {
+			r[len r] = '\\';
+			r[len r] = c;
+		}
+	}
+	return r;
+}
+
+# A media query list in its canonical text: each query in it that is
+# none is "not all" (Media Queries 5 §3.2).
+mediatext(s: string): string
+{
+	if(sys == nil)
+		init();
+	v := trim(tokenize(s));
+	if(len v == 0)
+		return "";
+	r := "";
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		q := querytext(squashed(hd l));
+		if(q == nil)
+			q = "not all";
+		if(r != "")
+			r += ", ";
+		r += q;
+	}
+	return r;
+}
+
+# without its blanks
+squashed(v: array of ref Tok): array of ref Tok
+{
+	n := 0;
+	a := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kws)
+			a[n++] = v[i];
+	return a[0:n];
+}
+
+querytext(v: array of ref Tok): string
+{
+	if(len v == 0)
+		return nil;
+	i := 0;
+	pre := "";
+	if(v[0].kind == Kident) {
+		w := lower(v[0].s);
+		if((w == "not" || w == "only") && len v > 1 && v[1].kind == Kident) {
+			pre = w + " ";
+			i = 1;
+		} else if(w == "not")
+			return conditiontext(v, 1);
+	}
+	if(v[i].kind != Kident)
+		return conditiontext(v[i:], 1);
+	ty := lower(v[i].s);
+	case ty {
+	"and" or "or" or "not" or "only" or "layer" =>
+		return nil;
+	}
+	i++;
+	if(i == len v)
+		return pre + ident(ty);
+	if(v[i].kind != Kident || lower(v[i].s) != "and")
+		return nil;
+	for(k := i + 1; k < len v; k++)
+		if(v[k].kind == Kident && lower(v[k].s) == "or")
+			return nil;	# (an or with a media type)
+	c := conditiontext(v[i+1:], 1);
+	if(c == nil)
+		return nil;
+	if(ty == "all" && pre == "")
+		return c;
+	return pre + ident(ty) + " and " + c;
+}
+
+# <media-condition>: v has no blanks; nil if it is none
+conditiontext(v: array of ref Tok, top: int): string
+{
+	if(len v == 0)
+		return nil;
+	if(v[0].kind == Kident && lower(v[0].s) == "not") {
+		if(len v != 2 || (t := inparenstext(v[1])) == nil)
+			return nil;
+		return "not " + t;
+	}
+	op := "";
+	r := inparenstext(v[0]);
+	if(r == nil)
+		return nil;
+	for(i := 1; i < len v; i += 2) {
+		if(v[i].kind != Kident || i+1 == len v)
+			return nil;
+		w := lower(v[i].s);
+		if(w != "and" && w != "or" || op != "" && op != w)
+			return nil;
+		op = w;
+		t := inparenstext(v[i+1]);
+		if(t == nil)
+			return nil;
+		r += " " + w + " " + t;
+	}
+	return r;
+}
+
+inparenstext(t: ref Tok): string
+{
+	if(t.kind == Kfunction)
+		return t.s + "(" + tostring(t.kids) + ")";	# (<general-enclosed>)
+	if(t.kind != Kblock || t.s != "(")
+		return nil;
+	v := squashed(t.kids);
+	if(len v == 0)
+		return nil;
+	if((c := conditiontext(v, 0)) != nil)
+		return "(" + c + ")";
+	if(v[0].kind == Kident) {
+		n := v[0].s;
+		if(!prefix(n, "--"))
+			n = lower(n);
+		if(len v == 1)
+			return "(" + ident(n) + ")";
+		if(v[1].kind == Kcolon) {
+			if(len v == 2)
+				return nil;
+			return "(" + ident(n) + ": " + valuetext(v[2:]) + ")";
+		}
+	}
+	# a range
+	r := "(";
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kdelim && (v[i].s == "<" || v[i].s == ">" || v[i].s == "=")) {
+			r += " " + v[i].s;
+			if(v[i].s != "=" && i+1 < len v && v[i+1].kind == Kdelim && v[i+1].s == "=")
+				r += v[++i].s;
+			r += " ";
+		} else if(v[i].kind == Kident)
+			r += lower(v[i].s);
+		else if(v[i].kind == Kdelim && v[i].s == "/")
+			r += " / ";
+		else
+			r += tostring(v[i:i+1]);
+	}
+	return r + ")";
+}
+
+valuetext(v: array of ref Tok): string
+{
+	r := "";
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kdelim && v[i].s == "/") {
+			r += " / ";
+			continue;
+		}
+		if(r != "" && r[len r - 1] != ' ')
+			r += " ";
+		if(v[i].kind == Kident && !prefix(v[i].s, "--"))
+			r += lower(v[i].s);
+		else
+			r += tostring(v[i:i+1]);
+	}
+	return r;
+}
+
 # ---- small things ----
 
 lower(s: string): string
@@ -2140,4 +2990,98 @@ index(s, t: string, from: int): int
 		if(s[i] == t[0] && s[i:i+n] == t)
 			return i;
 	return -1;
+}
+
+# A gradient's arguments s, as CSSOM writes them, with the colour space
+# it mixes in as Images 4 §3.1 has it: xyz as xyz-d65, "shorter hue" and
+# the space it would be in anyway (srgb for colours of the old kind, oklab
+# for others) left out
+gradienttext(s: string): string
+{
+	(depth, e) := (0, -1);
+	for(i := 0; i < len s && e < 0; i++)
+		case s[i] {
+		'(' =>	depth++;
+		')' =>	depth--;
+		',' =>
+			if(depth == 0)
+				e = i;
+		}
+	if(e < 0)
+		return s;
+	w := words(s[0:e]);
+	r := "";
+	was := "";
+	found := 0;
+	for(; w != nil; w = tl w) {
+		h := hd w;
+		if(was == "in") {
+			found = 1;
+			if(h == "xyz")
+				h = "xyz-d65";
+			polar := 0;
+			case h {
+			"hsl" or "hwb" or "lch" or "oklch" =>	polar = 1;
+			}
+			usual := "srgb";
+			if(modern(s[e:]))
+				usual = "oklab";
+			if(h != usual) {
+				if(r != "")
+					r += " ";
+				r += "in " + h;
+			}
+			if(polar && tl w != nil && hd tl w == "shorter")
+				w = tl w;
+			if(polar && tl w != nil && hd tl w == "hue")
+				w = tl w;
+		} else if(h != "in") {
+			if(r != "")
+				r += " ";
+			r += h;
+		}
+		was = h;
+	}
+	if(!found)
+		return s;
+	if(r == "") {
+		for(e++; e < len s && s[e] == ' '; e++)
+			;
+		return s[e:];
+	}
+	return r + s[e:];
+}
+
+modern(s: string): int
+{
+	l := array[] of {"color(", "color-mix(", "lab(", "lch(", "oklab(", "oklch("};
+	for(i := 0; i < len s; i++)
+		if(i == 0 || s[i-1] == ' ' || s[i-1] == ',' || s[i-1] == '(')
+			for(j := 0; j < len l; j++)
+				if(len s - i >= len l[j] && s[i:i+len l[j]] == l[j])
+					return 1;
+	return 0;
+}
+
+# what blanks part in s, but for those in brackets
+words(s: string): list of string
+{
+	r: list of string;
+	b := depth := 0;
+	for(i := 0; i <= len s; i++) {
+		if(i < len s && (depth > 0 || s[i] != ' ')) {
+			if(s[i] == '(')
+				depth++;
+			else if(s[i] == ')')
+				depth--;
+			continue;
+		}
+		if(i > b)
+			r = s[b:i] :: r;
+		b = i + 1;
+	}
+	l: list of string;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
 }

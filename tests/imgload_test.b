@@ -1201,6 +1201,40 @@ putbe32(buf: array of byte, off, val: int)
 	buf[off+3] = byte val;
 }
 
+# a JPEG's EXIF orientation, and one cut short or lying about its lengths
+testOrientation(t: ref T)
+{
+	tiff := array[] of {byte 'I', byte 'I', byte 42, byte 0, byte 8, byte 0, byte 0, byte 0,
+		byte 1, byte 0,
+		byte 16r12, byte 1, byte 3, byte 0, byte 1, byte 0, byte 0, byte 0, byte 6, byte 0, byte 0, byte 0};
+	d := array[12 + len tiff] of byte;
+	d[0:] = array[] of {byte 16rFF, byte 16rD8, byte 16rFF, byte 16rE1, byte 0, byte (8 + len tiff)};
+	d[6:] = array of byte "Exif";
+	d[10] = d[11] = byte 0;
+	d[12:] = tiff;
+	t.asserteq(imgload->orientation(d), 6, "orientation 6");
+	for(n := 0; n < len d; n++) {
+		o := imgload->orientation(d[0:n]);
+		t.assert(o == 1 || o == 6, sys->sprint("cut to %d bytes", n));
+	}
+	for(i := 2; i < len d; i++)
+		for(v := 0; v < 256; v += 51) {
+			x := array[len d] of byte;
+			x[0:] = d;
+			x[i] = byte v;
+			o := imgload->orientation(x);
+			t.assert(o >= 1 && o <= 8, sys->sprint("byte %d made %d", i, v));
+		}
+	# a directory at the end of what an int can say
+	x := array[len d] of byte;
+	x[0:] = d;
+	x[16:] = array[] of {byte 16rFF, byte 16rFF, byte 16rFF, byte 16r7F};
+	t.asserteq(imgload->orientation(x), 1, "a directory past the file");
+	png := array[] of {byte 16r89, byte 'P', byte 'N', byte 'G', byte 13, byte 10, byte 26, byte 10,
+		byte 16r7F, byte 16rFF, byte 16rFF, byte 16rFF, byte 'e', byte 'X', byte 'I', byte 'f'};
+	t.asserteq(imgload->orientation(png), 1, "a chunk longer than its file");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -1277,6 +1311,7 @@ init(nil: ref Draw->Context, args: list of string)
 	# JPEG decode tests
 	run("DecodeJpeg1x1", testDecodeJpeg1x1);
 	run("JpegInvalidData", testJpegInvalidData);
+	run("Orientation", testOrientation);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

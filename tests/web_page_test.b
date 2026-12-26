@@ -23,6 +23,7 @@ include "web/fonts.m";
 include "web/layout.m";
 	layout: Layout;
 	Box: import layout;
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
@@ -173,6 +174,24 @@ testSelectArrow(t: ref T)
 # adds nothing (an fr's flex fraction is zero there, Grid §12.7.1).
 # Tailwind's hero, an auto column's item beside such a grid holding a
 # 1536px carousel, was laid out 4017px wide in a 1200px grid
+# a box shrunk to preserved text with tabs in it: as wide as the text with
+# each tab going to its stop, not each a whole tab size; and a checkbox
+# stands on its line's baseline by its border edge, not its margin's
+testTabs(t: ref T)
+{
+	pg := pageof(t, "<style>body{margin:0;font:16px monospace} p{margin:0;white-space:pre;float:left;clear:left;tab-size:100px}</style>" +
+		"<p id=a>a\tb</p><p id=b>abc\tb\tc</p><p id=w>b</p>" +
+		"<div style='clear:left;line-height:1'><input id=c type=checkbox style='width:30px;height:30px;margin:0 0 20px'>" +
+		"<span id=s style='display:inline-block;width:1px;height:0'></span></div>", 1280, 800);
+	(a, b, w) := (boxof(pg.doc, pg.root, "a"), boxof(pg.doc, pg.root, "b"), boxof(pg.doc, pg.root, "w"));
+	(c, s) := (boxof(pg.doc, pg.root, "c"), boxof(pg.doc, pg.root, "s"));
+	if(a == nil || b == nil || w == nil || c == nil || s == nil)
+		t.fatal("a box is missing");
+	t.asserteq(a.w, 100 + w.w, "a, a tab, b: b at the first stop");
+	t.asserteq(b.w, 200 + w.w, "two tabs: c at the second");
+	t.asserteq(c.y + c.h, s.y, "the checkbox's border edge on the baseline");
+}
+
 testGridMinContent(t: ref T)
 {
 	pg := pageof(t, "<style>body{margin:0} .w{width:2000px;height:1px}</style>" +
@@ -405,12 +424,65 @@ testSvgVars(t: ref T)
 		"<svg id=v width=20 height=20><rect width=20 height=20 fill='var(--c)'/></svg>" +
 		"<svg id=f width=20 height=20><rect width=20 height=20 fill='var(--none, #0000ff)'/></svg>" +
 		"<svg id=n class=k width=20 height=20><rect width=20 height=20 fill='var(--none, var(--d))'/></svg>", 800, 600);
+	pg.paint(display.newimage(Rect((0, 0), (800, 600)), Draw->XRGB32, 0, Draw->White), Point(0, 0));	# (drawn when they are painted)
 	for(l := ("v", 16r00FF00, "var(--c)") :: ("f", 16r0000FF, "a fallback") :: ("n", 16rFF0000, "a fallback that is a var()") :: nil; l != nil; l = tl l) {
 		(id, want, what) := hd l;
 		b := boxof(pg.doc, pg.root, id);
 		got := midcolour(b);
 		t.assert(got == want, sys->sprint("%s: %.6x, want %.6x", what, got, want));
 	}
+}
+
+# A box centred with an odd pixel left over is at the later pixel,
+# however it is centred, as Chromium draws it
+testCentred(t: ref T)
+{
+	needdisplay(t);
+	i := "<div id=a style='width:31px;height:9px";
+	for(l := ("auto margins", "<div class=o>" + i + ";margin:0 auto'></div></div>") ::
+		("flex justify-content", "<div class=o style='display:flex;justify-content:center'>" + i + "'></div></div>") ::
+		("flex auto margins", "<div class=o style='display:flex'>" + i + ";margin:auto'></div></div>") ::
+		("grid", "<div class=o style='display:grid;justify-items:center'>" + i + "'></div></div>") ::
+		("grid auto margins", "<div class=o style='display:grid'>" + i + ";margin:auto'></div></div>") ::
+		("absolute", "<div class=o style='position:relative'>" + i + ";position:absolute;inset:0;margin:auto'></div></div>") ::
+		("text-align", "<div class=o style='text-align:center'>" + i + ";display:inline-block'></div></div>") :: nil; l != nil; l = tl l) {
+		(what, src) := hd l;
+		pg := pageof(t, "<!DOCTYPE html><style>body{margin:0}.o{width:100px;height:20px}</style>" + src, 800, 600);
+		t.asserteq(absx(boxof(pg.doc, pg.root, "a")), 35, what);
+	}
+}
+
+# fractions of a pixel add up down the page as Chromium's do: a padding's,
+# a margin's that collapses through a box, a float's, a line height's
+testFractions(t: ref T)
+{
+	needdisplay(t);
+	for(l := ("paddings of 4.4px", 188, rep("<div style='padding:4.4px 0'><div class=h></div></div>", 10)) ::
+		("a margin through a box", 69, "<div class=h></div><div><div style='margin:18.72px 0;height:22px'></div></div><div style='height:0;border-top:1px solid' id=a></div>") ::
+		("floats of 4.4px paddings", 188, rep("<div style='float:left;clear:left;width:10px;padding:4.4px 0'><div class=h></div></div>", 10) + "<div style='clear:both'></div>") ::
+		("lines of 27.2px", 272, rep("<div style='font:17px/1.6 sans-serif'>x</div>", 10)) :: nil; l != nil; l = tl l) {
+		(what, y, src) := hd l;
+		if(y != 69)
+			src += "<div id=a style='height:5px'></div>";
+		pg := pageof(t, "<!DOCTYPE html><style>body{margin:0}.h{height:10px}</style>" + src, 800, 600);
+		t.asserteq(absy(boxof(pg.doc, pg.root, "a")), y, what);
+	}
+}
+
+rep(s: string, n: int): string
+{
+	r := "";
+	while(n-- > 0)
+		r += s;
+	return r;
+}
+
+absy(b: ref Box): int
+{
+	y := 0;
+	for(; b != nil; b = b.parent)
+		y += b.y;
+	return y;
 }
 
 # the first box of the element with id
@@ -450,12 +522,15 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Scale", testScale);
 	run("SelectArrow", testSelectArrow);
 	run("GridMinContent", testGridMinContent);
+	run("Tabs", testTabs);
 	run("SvgVars", testSvgVars);
 	run("FontZero", testFontZero);
 	run("AlignChildren", testAlignChildren);
 	run("Shown", testShown);
 	run("Lazy", testLazy);
 	run("InstallPlaced", testInstallPlaced);
+	run("Centred", testCentred);
+	run("Fractions", testFractions);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

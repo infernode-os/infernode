@@ -42,6 +42,7 @@ Css: module
 	};
 
 	# simple selector kinds
+	Attrns: con 100;	# an Sattr's a: 0 an attribute in no namespace, 1 in any, else Attrns and the number of its (a Node's ns)
 	Stype, Suniversal, Sid, Sclass, Sattr, Spseudo, Spseudoel: con iota;
 	# attribute operators
 	Aexists, Aequals, Aword, Adash, Aprefix, Asuffix, Asubstr: con iota;
@@ -58,7 +59,10 @@ Css: module
 
 	# A complex selector: compounds left to right, with the combinator
 	# before each (' ', '>', '+', '~'; combs[0] is the leading combinator
-	# of a relative selector, as in :has(> p), else 0).
+	# of a relative selector, as in :has(> p), else 0).  Two more join a
+	# pseudo-element's element to the one its rule names: 'S', from
+	# ::slotted(B)'s B to its slot; 'P', from an element with the part
+	# names of ::part(...) to its tree's host.
 	Sel: adt {
 		parts:	array of array of ref Simple;
 		combs:	array of int;
@@ -84,6 +88,10 @@ Css: module
 		Container =>
 			cond:	array of ref Tok;
 			rules:	cyclic array of ref Rule;
+		Scope =>	# @scope (CSS Cascade 6 §2.5)
+			roots:	array of ref Sel;	# nil: the parent of the sheet's element
+			limits:	array of ref Sel;	# or nil
+			rules:	cyclic array of ref Rule;
 		Import =>
 			url:	string;
 			cond:	array of ref Tok;	# media
@@ -105,12 +113,21 @@ Css: module
 	parse:	fn(s: string): ref Sheet;
 	parsedecls:	fn(s: string): array of ref Decl;	# a style="" attribute
 	validvars:	fn(v: array of ref Tok): int;	# the var() references in a value are well formed
+	nsof:	fn(uri: string): int;	# a namespace's number, as a Node's ns (-1: none)
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid
 	tokenize:	fn(s: string): array of ref Tok;	# component values
 	tostring:	fn(v: array of ref Tok): string;
+	# v, property nm's value, with what each random() in it is shared by
+	# said in full (Values 5 §9.2: element-scoped ua-width-1); inif: in if()s alone
+	rekey:	fn(nm: string, v: array of ref Tok, inif: int): array of ref Tok;
 	# a url()'s request modifiers (Values 5 §4.5.2: cross-origin(),
 	# integrity(), referrer-policy()) after its string, as the text
 	# put after the URL it fetches: "\x01cors=anonymous\x01..." or ""
 	reqmods:	fn(v: array of ref Tok): string;
-	seltostring:	fn(s: ref Sel): string;
+	seltostring:	fn(s: ref Sel): string;	# as it was compiled
+	# CSSOM's text of a selector list (nsrules: the @namespace rules it is
+	# under; nested: 1 in a style rule, 2 in @scope), nil if it is none
+	selectortext:	fn(s, nsrules: string, nested: int): string;
+	mediatext:	fn(s: string): string;	# of a media query list, what is no query "not all"
+	gradienttext:	fn(s: string): string;	# a gradient's arguments, what goes without saying in how it mixes colours left out
 };

@@ -22,12 +22,26 @@ Dom: module
 	Document, Doctype, Element, Text, Comment: con 1+iota;
 
 	# namespaces
-	HTML, SVG, MathML: con iota;
+	HTML, SVG, MathML, OtherNS: con iota;	# (OtherNS: any other, or none; dom.js keeps its name)
 
 	# the attribute marking a popover its invoker has opened (:popover-open):
 	# a NUL begins it, which no attribute from markup can (the parser
 	# makes NUL U+FFFD)
 	POPOPEN: con "\u0000popover-open";
+	POPFROM: con "\u0000popover-from";	# the node of the button that did: its implicit anchor
+	# and a dialog showModal opened (:modal); of either, the value is
+	# when it was opened, a number: the top layer's order
+	MODAL: con "\u0000modal";
+	FULLSCREEN: con "\u0000fullscreen";	# likewise, by requestFullscreen: it fills the view
+	# a select whose list its script or a click has dropped down (:open),
+	# likewise; and what style.b found of one: 1 its appearance is
+	# base-select, 2 its ::picker(select)'s is too
+	SELOPEN: con "\u0000select-open";
+	SELBASE: con "\u0000select-base";
+	# what a control's value, checked or selected was before a person or
+	# a script changed it, for the form's reset: this, then the
+	# attribute's name; the value is "=" and what it was, or empty
+	WAS: con "\u0000was-";
 	# an XML element's namespace where it is none the parser knows
 	XMLNS: con "\u0000xmlns";
 
@@ -83,12 +97,19 @@ Dom: module
 		# at the end): their other children may match otherwise (+, ~,
 		# :nth-child, :last-child), which restyle knows whether rules ask
 		kids:	list of (int, int);
+		anims:	int;	# it has had an SVG animation element
+		# attributes an SVG's animations have changed: the node, the
+		# attribute, and whether the page gives it one and what: that
+		# is what setattr and delattr change, and own gives
+		under:	list of (int, string, int, string);
+
 		# controls holding a secret the browser put there (a saved
 		# password, Browser's signin): shown masked by whatever shows
 		# the document, drawn or read, whatever type their page gives
 		# them afterwards.  Not for the page's scripts, which have the
 		# value itself.
 		secret:	list of int;
+		seed:	int;	# what CSS's random() is drawn from: each document's own
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
 		append:	fn(d: self ref Doc, parent, child: int);
@@ -101,6 +122,8 @@ Dom: module
 		adopt:	fn(d: self ref Doc, root: int, sheets: array of string);
 		adoptedof:	fn(d: self ref Doc, root: int): array of string;
 
+		own:	fn(d: self ref Doc, n: int, name: string): (int, string);	# whether it has it, and its value, not as animated
+		overlay:	fn(d: self ref Doc, vals: list of (int, string, string));	# the attributes that are animated, and as what
 		attr:	fn(d: self ref Doc, n: int, name: string): string;	# "" if absent or empty: see hasattr
 		hasattr:	fn(d: self ref Doc, n: int, name: string): int;
 		root:	fn(d: self ref Doc): int;	# the html element
@@ -120,8 +143,12 @@ Dom: module
 		roots:	list of (int, int);	# (host, root), as Doc.shadows
 	};
 	flat:	fn(d: ref Doc): ref Flat;	# nil if the document has no shadow roots
+	restyle:	fn(d: ref Doc, n: int);	# n is to be styled again, though nothing of it changed
 	within:	fn(d: ref Doc, n, top: int): int;	# the node after n in tree order, inside top; 0 at its end
 
 	atom:	fn(name: string): int;		# lower-case name -> tag, or Tnone
 	tagname:	fn(tag: int): string;
+	# element n's state changed (:hover, :target), which is in no
+	# attribute: it, and what can match by it, may style differently
+	statechanged:	fn(d: ref Doc, n: int);
 };

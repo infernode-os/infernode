@@ -107,6 +107,35 @@ testText(t: ref T)
 		"Python classes pro­vide sub­script­ing.", "a sentence");
 }
 
+# German (lib/web/hyphen/de-1996.pat): its nouns are capitalized and
+# hyphenated, its letters include the umlauts and sharp s, its
+# hyphenmins are two and two, and its tag is taken in any case
+testGerman(t: ref T)
+{
+	if(!hyphen->known("de"))
+		t.skip("no German patterns at " + Hyphen->DIR);
+	t.assert(hyphen->known("De-dE"), "De-dE takes de's");
+	t.assert(hyphen->known("de-AT"), "de-AT takes de's");
+	t.assert(!hyphen->known("dez"), "dez is not de");
+	t.assertseq(dashes(hyphen->hyphenate("Donaudampfschifffahrt", "de")), "Do-nau-dampf-schiff-fahrt", "a compound, capitalized");
+	t.assertseq(dashes(hyphen->hyphenate("Überprüfung", "de")), "Über-prü-fung", "umlauts, a capital one first");
+	t.assertseq(dashes(hyphen->hyphenate("Straßenbahn", "de")), "Stra-ßen-bahn", "sharp s");
+	t.assertseq(hyphen->hyphenate("Donaudampfschifffahrt", "en"), "Donaudampfschifffahrt", "capitalized in English: not hyphenated");
+	t.assertseq(dashes(hyphen->hyphenate("hyphenation", "en")), "hy-phen-ation", "English as it was");
+}
+
+# s with its soft hyphens shown as -
+dashes(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] == 16rAD)
+			r[len r] = '-';
+		else
+			r[len r] = s[i];
+	return r;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -127,6 +156,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Words", testWords);
 	run("Not", testNot);
 	run("Text", testText);
+	run("German", testGerman);
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";
 }

@@ -20,6 +20,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -212,6 +213,55 @@ testInlineBox(t: ref T)
 	}
 }
 
+# Boxes in vertical text are where the page shows them, not where the
+# frame they are laid out in has them: an inline box and a block in
+# vertical-rl, 100 from the page's left, are taller than wide
+# boxes placed by an anchor, scrollers in vertical flows, and a popover
+# its button opens: the page asks what it has and writes it down
+testAnchors(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "anchor.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	for(w := 0; w < 60 && !contains(rd("text"), "fixed "); w++)
+		sys->sleep(50);
+	want := array[] of {
+		"below 50,130",
+		"vertical 30,80,200,300",
+		"across -30,80,200,300",
+		"popover true 50",
+		"fixed 200",
+	};
+	s := rd(sys->sprint("dom/%d/text", byid("out")));
+	(nil, f) := sys->tokenize(s, "\n;");
+	for(i := 0; i < len want; i++) {
+		got := "";
+		if(f != nil) {
+			got = hd f;
+			f = tl f;
+		}
+		t.assertseq(got, want[i], "line " + string i);
+	}
+	nav(t, "scripts off");
+}
+
+testVerticalBox(t: ref T)
+{
+	t.assertseq(nav(t, "open " + DIR + "vertical.html"), "done " + DIR + "vertical.html", "open");
+	for(l := "word" :: "block" :: nil; l != nil; l = tl l) {
+		b := chomp(rd(sys->sprint("dom/%d/box", byid(hd l))));
+		t.log(hd l + ": " + b);
+		(n, f) := sys->tokenize(b, " ");
+		t.asserteq(n, 5, hd l + ": one box");
+		if(n != 5)
+			continue;
+		(x, w, h) := (int hd tl f, int hd tl tl tl f, int hd tl tl tl tl f);
+		t.assert(x >= 100 && x + w <= 200, hd l + ": inside its container: " + b);
+		t.assert(h > w, hd l + ": taller than wide: " + b);
+	}
+}
+
 # the node whose attrs include this line
 byattr(line: string): int
 {
@@ -298,17 +348,17 @@ testScroll(t: ref T)
 testBackPlace(t: ref T)
 {
 	t.assertseq(nav(t, "open " + DIR + "a.html"), "done " + DIR + "a.html", "open A");
-	sess.viewing(137);
+	sess.viewing(0, 137);
 	t.assertseq(nav(t, "follow 1"), "done " + DIR + "b.html", "follow to B");
 	t.asserteq(sess.scroll, 0, "a new page from its top");
-	sess.viewing(55);
+	sess.viewing(0, 55);
 	t.assertseq(nav(t, "back"), "done " + DIR + "a.html", "back to A");
 	t.asserteq(sess.scroll, 137, "A where it was left");
 	t.assertseq(nav(t, "forward"), "done " + DIR + "b.html", "forward to B");
 	t.asserteq(sess.scroll, 55, "B where it was left");
 	t.assertseq(nav(t, "back"), "done " + DIR + "a.html", "back to A again");
 	t.asserteq(sess.scroll, 137, "A where it was left, again");
-	sess.viewing(0);
+	sess.viewing(0, 0);
 }
 
 testImage(t: ref T)
@@ -700,6 +750,46 @@ testImageTasks(t: ref T)
 	scripts(t, "off");
 }
 
+# the colour of the page's image at x, y, in CSS pixels
+at(t: ref T, img: ref Image, x, y: int): string
+{
+	z := real img.r.dx() / real sess.width;
+	px := disp.newimage(Rect((0, 0), (1, 1)), Draw->RGB24, 0, Draw->White);
+	px.draw(px.r, img, nil, img.r.min.add(Point(int (real x * z), int (real y * z))));
+	a := array[3] of byte;
+	if(px.readpixels(px.r, a) < 0)
+		t.fatal(sys->sprint("readpixels: %r"));
+	return sys->sprint("%d %d %d", int a[2], int a[1], int a[0]);
+}
+
+# A scroller's bars are drawn where its author gives them a colour, over
+# the positioned boxes in it, and in the colour a script gives them (a
+# change of that alone was none); an element of an <svg> blends with
+# what is under it
+testBars(t: ref T)
+{
+	if(disp == nil)
+		t.skip("no display: nothing is rendered");
+	scripts(t, "on");
+	navto(t, "open " + DIR + "bars.html", DIR + "bars.html");
+	for(i := 0; i < 60 && !contains(rd("title"), "set"); i++)
+		sys->sleep(50);
+	sys->sleep(300);
+	fd := sys->open(MNT + "/image", Sys->OREAD);
+	if(fd == nil)
+		t.fatal(sys->sprint("open image: %r"));
+	img := disp.readimage(fd);
+	if(img == nil)
+		t.fatal(sys->sprint("read image: %r"));
+	t.assertseq(at(t, img, 96, 10), "255 0 0", "the thumb");
+	t.assertseq(at(t, img, 96, 80), "0 0 255", "its track");
+	t.assertseq(at(t, img, 50, 50), "255 255 255", "the content");
+	t.assertseq(at(t, img, 246, 10), "0 255 0", "coloured by a script");
+	t.assertseq(at(t, img, 396, 10), "255 255 255", "scrollbar-width: none");
+	t.assertseq(at(t, img, 50, 200), "255 255 0", "lighten in an svg");
+	scripts(t, "off");
+}
+
 # A page opened by a process with descriptors of its own (as charonfs's
 # server is, for whoever writes ctl) reads none of them: the page's
 # watchdog read each second what had there the number that /dev/memory
@@ -960,6 +1050,238 @@ testZoom(t: ref T)
 	(nil, r3) := sess.findat("delta", -1);
 	t.assert(r3.eq(r), "back as it was");
 	t.asserteq(sess.pageheight(), h, "the page's height as it was");
+}
+
+# Ruby: an annotation over its base, centred, the line moved down only
+# by what does not fit; under with ruby-position; the column as wide as
+# the wider.  And text-emphasis marks, whose room the line has.
+testRuby(t: ref T)
+{
+	u := DIR + "ruby.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	(ok, r) := sess.findat("wide", -1);
+	(ok1, r1) := sess.findat("an", -1);
+	t.assert(ok && ok1, "a base and its annotation found");
+	t.assert(r1.max.y <= r.min.y + 8 && r1.min.y < r.min.y, sys->sprint("the annotation over it: %d-%d, %d-%d", r1.min.y, r1.max.y, r.min.y, r.max.y));
+	d := (r1.min.x + r1.max.x) - (r.min.x + r.max.x);
+	t.assert(d >= -3 && d <= 3, sys->sprint("centred on it: %d", d));
+	(ok, r) = sess.findat("below", -1);
+	(ok1, r1) = sess.findat("under", -1);
+	t.assert(ok && ok1 && r1.min.y > r.min.y && r1.max.y > r.max.y, "ruby-position: under");
+	(nil, r) = sess.findat("before", -1);
+	(nil, r1) = sess.findat("after", -1);
+	t.assert(r1.min.x - r.max.x >= 100, sys->sprint("a base as wide as its annotation: %d", r1.min.x - r.max.x));
+	(nil, r) = sess.findat("first", -1);
+	(nil, r1) = sess.findat("second", -1);
+	t.asserteq(r1.min.y - r.min.y, 60, "a line with room for its annotation is not moved");
+}
+
+# a page wider than the window: scrolled across through ctl, held to
+# the page's edges, where it was when come back to, and painted from
+# there: what is far to the right shows, a fixed box stays put
+testSideways(t: ref T)
+{
+	w := DIR + "wide.html";
+	t.assertseq(nav(t, "open " + w), "done " + w, "load");
+	t.assert(sess.pagewidth() >= 3000, sys->sprint("the page %d wide", sess.pagewidth()));
+	(ok, r) := sess.findat("corner", -1);
+	t.assert(ok, "corner found");
+	t.asserteq(r.min.x, 2500, "corner where it was put");
+	t.assertnil(wr("ctl", "scroll 1400 2300"), "scroll down and across");
+	t.asserteq(sess.scrollx, 2300, "across");
+	t.asserteq(sess.scroll, 1400, "down");
+	t.assertsne(wr("ctl", "scroll"), nil, "no place refused");
+	t.assertsne(wr("ctl", "scroll 1 2 3"), nil, "three refused");
+	sess.viewing(2300, 1400);	# as the window says
+	b := DIR + "b.html";
+	t.assertseq(nav(t, "open " + b), "done " + b, "another page");
+	t.asserteq(sess.scrollx, 0, "from its left");
+	t.assertseq(nav(t, "back"), "done " + w, "back");
+	t.asserteq(sess.scrollx, 2300, "where it was left, across");
+	t.asserteq(sess.scroll, 1400, "and down");
+	t.assertnil(wr("ctl", "scroll 0"), "a scroll with no x");
+	t.asserteq(sess.scrollx, 0, "goes to the left");
+}
+
+# the pointer over an element: its :hover rules, a sibling's and what is
+# in it; off it, as before; over what no rule asks of, nothing laid out
+testHover(t: ref T)
+{
+	u := DIR + "hover.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assert(!contains(rd("text"), "submenu"), "a submenu not shown");
+	t.assertnil(wr("ctl", "hover 20 8"), "over the first item");
+	t.assert(contains(rd("text"), "submenu"), "its submenu shown");
+	root := sess.pg.root;
+	t.assertnil(wr("ctl", "hover 25 10"), "moved within it");
+	t.assert(sess.pg.root == root, "not laid out again");
+	t.assertnil(wr("ctl", "hover 450 50"), "over a plain box");
+	t.assert(!contains(rd("text"), "submenu"), "the submenu gone");
+	root = sess.pg.root;
+	t.assertnil(wr("ctl", "hover -1 -1"), "off the page");
+	t.assert(sess.pg.root == root, "from a box no rule asks of, not laid out again");
+	t.assertsne(wr("ctl", "hover 3"), nil, "one number refused");
+}
+
+# the wheel over a box that scrolls scrolls it, to its end and then the
+# page; over one whose overflow is hidden, the page
+# a click on a scroll marker shows what it marks, and the wheel, once it
+# has stopped, leaves a snapping scroller at a snap position
+testMarkers(t: ref T)
+{
+	u := DIR + "marker.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.asserteq(across(), 0, "at its start");
+	sess.clickat(50, 10);
+	t.asserteq(across(), 400, "the third marker shows the third");
+	sess.clickat(30, 10);
+	t.asserteq(across(), 200, "the second the second");
+	t.assertnil(wr("ctl", "wheel 50 50 130 0"), "wheel");
+	for(i := 0; i < 40 && across() != 400; i++)
+		sys->sleep(50);
+	t.asserteq(across(), 400, "snapped to the nearer when the wheel stops");
+}
+
+# an element a click makes fullscreen fills the view, and Escape is the
+# person's way out, whatever the page would have
+testFullscreen(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "full.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	sess.clickat(50, 10);
+	for(i := 0; i < 60 && !contains(rd("title"), " in "); i++)
+		sys->sleep(50);
+	t.assert(contains(rd("title"), "none in true"), "fills the view: " + rd("title"));
+	t.asserteq(sess.escape(), 1, "Escape is the view's");
+	for(i = 0; i < 60 && !contains(rd("title"), " out "); i++)
+		sys->sleep(50);
+	t.assert(contains(rd("title"), "none in true out 100"), "left by Escape: " + rd("title"));
+	t.asserteq(sess.escape(), 0, "and then nobody's");
+	nav(t, "scripts off");
+}
+
+# what a page's own script says of itself in its title, once it is done
+says(t: ref T, name: string): string
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + name;
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	for(i := 0; i < 200 && !contains(rd("title"), " done"); i++)
+		sys->sleep(50);
+	s := rd("title");
+	nav(t, "scripts off");
+	return s;
+}
+
+testStandards(t: ref T)
+{
+	s := says(t, "standards.html");
+	want := array[] of {
+		"blank=3,4,1,3;", "usersel=none,auto;", "closed=translateX(5px);", "supports=10101011011110010011101111111111111111111111111111;",
+		"timeline=150px;", "anchored=0,110;", "drawn=matrix(1, 0, 0, 1, 30, 40);",
+		"taint=SecurityError;", "outside=InvalidStateError done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
+# a video's first frame, its clock and its captions (lib/js/media.js):
+# where Chromium has the feature, its answers
+testCaptions(t: ref T)
+{
+	s := says(t, "captions.html");
+	want := array[] of {
+		"video=64,48,true,true,;", "cues=2,one,0,9,2,end,10,line-left,50,start,true;", "second=40,rl,auto,100;",
+		"html=a <b class=\"c\">b</b> &amp; <span title=\"Ann\">c</span>;", "active=1,null,1;", "size=320,240;",
+		"moves=true,true;", "told=loadedmetadata,play,playing,seeking,seeked,pause;", "tracks=2,hidden,1;",
+		"refused=NotSupportedError; done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
+# a page that runs to the left of its start scrolls that way, and no other
+# what is at a point is the shape there: transformed, with holes for
+# pointer-events: none, a use's copy the use
+testSvgHit(t: ref T)
+{
+	s := says(t, "svghit.html");
+	want := array[] of {
+		"rect=r;", "between=s;", "corner=s;", "circle=c;", "none=s;", "use=u;", "below=p; done",
+	};
+	for(i := 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+}
+
+testLeftward(t: ref T)
+{
+	t.assert(contains(says(t, "leftward.html"), "-200,0,true done"), "scrolled left: " + rd("title"));
+}
+
+across(): int
+{
+	if(sess.pg.scrolls == nil)
+		return 0;
+	return (hd sess.pg.scrolls).t1;
+}
+
+testWheel(t: ref T)
+{
+	u := DIR + "wheel.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assertnil(wr("ctl", "wheel 50 50 0 250"), "over the box");
+	t.asserteq(sess.scroll, 0, "the page stays");
+	t.asserteq(len sess.pg.scrolls, 1, "the box scrolled");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 250, "by that much");
+	t.assertnil(wr("ctl", "wheel 50 50 0 250"), "on");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 300, "to its end");
+	t.assertnil(wr("ctl", "wheel 50 50 0 70"), "past its end");
+	t.asserteq(sess.scroll, 70, "the page's turn");
+	t.assertnil(wr("ctl", "wheel 50 150 0 -30"), "over hidden overflow");
+	t.asserteq(sess.scroll, 40, "the page");
+}
+
+# a page's scripts told of the pointer: over, out, enter and leave with
+# what it came from, moves, and a box scrolled by the wheel
+testPointerEvents(t: ref T)
+{
+	if((err := wr("ctl", "scripts on")) != nil)
+		t.fatal("scripts on: " + err);
+	u := DIR + "pointer.html";
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	sys->sleep(300);
+	t.assertnil(wr("ctl", "hover 50 10"), "over bold");
+	t.assertnil(wr("ctl", "hover 300 10"), "over the div");
+	t.assertnil(wr("ctl", "hover 300 50"), "over the second");
+	t.assertnil(wr("ctl", "wheel 20 100 0 60"), "a box scrolled");
+	want := array[] of {"ab:mouseover", "a:mouseenter", "ab:mouseenter", "ab:mouseout<a", "ab:mouseleave<a",
+		"a:mouseover<ab", "a:mouseleave<b", "b:mouseenter<a", "at300,50", "scrolled60"};
+	s := "";
+	for(i := 0; i < 50 && !contains(s, "scrolled"); i++) {
+		sys->sleep(50);
+		s = rd("text");
+	}
+	for(i = 0; i < len want; i++)
+		t.assert(contains(s, want[i]), want[i] + " in " + s);
+	t.assert(!contains(s, "a:mouseleave<ab"), "not left for what is in it");
+	nav(t, "scripts off");
+}
+
+# :target follows a #fragment within a page shown already
+testTarget(t: ref T)
+{
+	u := DIR + "target.html";
+	t.assertseq(nav(t, "open " + u), "done " + u, "load");
+	t.assert(!contains(rd("text"), "one here"), "neither shown");
+	t.assertseq(nav(t, "open " + u + "#one"), "done " + u + "#one", "to the first");
+	t.assert(contains(rd("text"), "one here"), "the first shown");
+	t.assertseq(nav(t, "open " + u + "#two"), "done " + u + "#two", "to the second");
+	t.assert(contains(rd("text"), "two here") && !contains(rd("text"), "one here"), "the second alone");
 }
 
 # ctl's history n and the history file: three pages opened, two back
@@ -1324,10 +1646,65 @@ testClosedStays(t: ref T)
 	for(i := 0; i < 20 && s.pg == nil; i++)
 		sys->sleep(50);
 	t.assert(s.pg == nil, "a closed session opens no page");
-	t.asserteq(nprocs(), was, "and has no process loading one");
+	n := nprocs();	# (what closing it ended may still have been going)
+	t.assert(n <= was, sys->sprint("and has no process loading one: %d, %d before", n, was));
 	t.assertsne(s.show(array of byte "<p>two", "text/html", DIR + "two.html"), nil, "show says it is closed");
 	t.assert(s.pg == nil, "and shows nothing");
 	scripts(t, "off");
+}
+
+# Keys, a drag and an element's role and label, on a page of the
+# person's: typed text goes where the focus is and the page may refuse
+# it, what is dragged is told to the page and dropped with its data, and
+# a label that holds a password field does not tell the password
+testUiKeys(t: ref T)
+{
+	scripts(t, "on");
+	t.assertseq(nav(t, "open " + DIR + "uikeys.html"), "done " + DIR + "uikeys.html", "load");
+	sys->sleep(500);
+	n := chomp(uinode("ed"));
+	(ok, r) := sess.boxof(int n);
+	t.assert(ok, "the editable box is laid out");
+	sess.clickat(r.min.x + 2, r.min.y + 5);
+	sess.key('x', 0);
+	t.assertseq(rd("dom/" + n + "/text"), "xword", "typed where it was clicked");
+	sess.key('\b', 0);
+	t.assertseq(rd("dom/" + n + "/text"), "word", "and taken back");
+
+	(nil, a) := sess.boxof(int uinode("a"));
+	sess.clickat(a.min.x + 5, a.min.y + 5);
+	sess.key('q', 0);
+	t.assert(contains(rd("title"), "q"), "a key the page is told of: " + rd("title"));
+	t.assert(!contains(rd("forms"), "qone") && !contains(rd("forms"), "oneq"), "and refused is not typed");
+	sess.key('\t', 0);
+	sess.key('z', 0);
+	t.assert(contains(rd("forms"), "z"), "Tab goes to the next field: " + rd("forms"));
+
+	(nil, s) := sess.boxof(int uinode("src"));
+	(nil, d) := sess.boxof(int uinode("drop"));
+	sess.press(s.min.x + 10, s.min.y + 10);
+	for(i := 1; i <= 4; i++) # each move told before the next
+		{
+			sess.hover(s.min.x + 10, s.min.y + 10 + (d.min.y - s.min.y) * i / 4);
+			sys->sleep(50);
+		}
+	sess.press(-1, -1);
+	t.assertseq(chomp(rd("title")), "q dragstart:src drop:drop:carried dragend:src", "dragged and dropped");
+
+	b := "dom/" + chomp(uinode("go")) + "/";
+	t.assertseq(rd(b + "role") + rd(b + "label"), "button\nSend it\n", "a button's role and label");
+	b = "dom/" + chomp(uinode("item")) + "/";
+	t.assertseq(rd(b + "role"), "listitem\n", "a list item's role");
+	b = "dom/" + chomp(uinode("pw")) + "/";
+	t.assert(contains(rd(b + "label"), "Secret"), "a password field's label: " + rd(b + "label"));
+	t.assert(!contains(rd(b + "label") + rd(b + "role"), "hunter2"), "which is not what is in it");
+	scripts(t, "off");
+}
+
+# the node with this id
+uinode(id: string): string
+{
+	return string byid(id);
 }
 
 testManyTimers(t: ref T)
@@ -1616,6 +1993,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveBusy", testLeaveBusy);
 	run("ImageBusy", testImageBusy);
 	run("ImageTasks", testImageTasks);
+	run("Bars", testBars);
 	run("FdsLeft", testFdsLeft);
 	run("Lazy", testLazy);
 	run("Select", testSelect);
@@ -1624,6 +2002,18 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BigPaint", testBigPaint);
 	run("Zoom", testZoom);
 	run("HistoryJump", testHistoryJump);
+	run("Sideways", testSideways);
+	run("Ruby", testRuby);
+	run("Hover", testHover);
+	run("PointerEvents", testPointerEvents);
+	run("Target", testTarget);
+	run("Wheel", testWheel);
+	run("Markers", testMarkers);
+	run("Fullscreen", testFullscreen);
+	run("Standards", testStandards);
+	run("Captions", testCaptions);
+	run("SvgHit", testSvgHit);
+	run("Leftward", testLeftward);
 	run("LeaveEarly", testLeaveEarly);
 	run("LabelSelf", testLabelSelf);
 	run("LeaveLaying", testLeaveLaying);
@@ -1633,6 +2023,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);
 	run("Posted", testPosted);
+	run("VerticalBox", testVerticalBox);
+	run("Anchors", testAnchors);
 	run("Console", testConsole);
 	run("LeftPageFreed", testLeftPageFreed);
 	run("ClosedStays", testClosedStays);
@@ -1640,6 +2032,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ManyFetches", testManyFetches);
 	run("RelayoutWords", testRelayoutWords);
 	run("FilesMisused", testFilesMisused);
+	run("UiKeys", testUiKeys);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

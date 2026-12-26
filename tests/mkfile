@@ -165,6 +165,8 @@ TARG=\
 	union_lock_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
+	animimage_test.dis\
+	icc_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
 	dossrv_test.dis\
@@ -421,6 +423,7 @@ TARG=\
 	cowrevert.dis\
 	web_html_test.dis\
 	web_css_test.dis\
+	web_declared_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
 	web_hostile_test.dis\
@@ -429,6 +432,7 @@ TARG=\
 	web_fonts_test.dis\
 	web_wordbreak_test.dis\
 	web_hyphen_test.dis\
+	web_mathml_test.dis\
 	bidi_test.dis\
 	brotli_test.dis\
 	readwebp_test.dis\
@@ -626,6 +630,7 @@ SYSMODULES=\
 	web/fonts.m\
 	web/layout.m\
 	web/page.m\
+	web/print.m\
 	web/browser.m\
 	web/charonfs.m\
 	web/wordbreak.m\
@@ -770,12 +775,16 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	icc.m\
+	web/mathml.m\
+	animimage.m\
 	csv.m\
 	rfc822.m\
 	man.m\
 	vac.m\
 	dbm.m\
 	wmsrv.m\
+	web/declared.m\
 	dialog.m\
 	tkclient.m\
 

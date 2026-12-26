@@ -130,6 +130,20 @@ A canvas's 2D context records what it fills (rectangles and paths, in
 colours and gradients, under a transform) as an SVG document, which
 layout draws as the canvas's image.
 
+A box may be placed by another: `anchor()`, `anchor-size()`,
+`position-area` and `anchor-center` (Anchor Positioning 1). `findanchors`
+lists the anchors before a layout; an anchored box's style is resolved
+into a copy (`Box.ast` keeps its own) when the box is about to be laid
+out, from its anchor's rectangle in its containing block
+(`anchorrect`, through the scrollers, columns, transforms and turned
+flows between them), its `position-try` options tried in order. When
+what is between them is scrolled, `reanchor` lays the page out again
+before it is painted. A box written across its parent is a shell with
+the flow in it (`Box.orth`), and a scroll offset is kept in the shell's
+frame: `toframe` turns one into the page's and back.
+`getBoundingClientRect` gives a box as its transforms show it
+(`seenrect`), `offsetWidth` and the like as it was laid out.
+
 Some styles depend on a layout. A container query asks a container's
 size, `:target-current` asks which scroll target is current in its
 scroller, and a `::scroll-button()`'s `:enabled` or `:disabled` asks
@@ -162,6 +176,83 @@ breaking), flex, grid, grid lanes (Grid 3: tracks in one axis, items
 stacked into the shortest lane in the other), table. Positioned boxes are
 laid out after their containing block is sized.
 
+#### Columns, and breaking between them
+
+A multicol container's content is laid out once, as one column of a
+column's width, and then cut: a walk of the laid-out boxes (`fgwalk` in
+`layout.b`) goes down the flow and moves each box, line or row that may
+not be cut to the start of the next column, following css-break: breaks
+forced and avoided, `orphans` and `widows`, margins dropped at a break,
+floats and absolutely positioned boxes as flows of their own, flex lines
+and grid and table rows each as a band whose items are broken side by
+side. The flow stays one tall strip; a list of where each column starts
+in it (`Mc`) is all that painting, hit-testing and `getClientRects` need
+to put a piece in its column. Balancing runs the walk again at a taller
+height until the content fits the columns asked for.
+
+A box with `column-span: all` ends the columns there: it is laid out at
+the container's width, takes a row to itself, and columns begin again
+below it. `column-height` and `column-wrap` give rows of columns the same
+way. Columns within columns are cut to what the outer column has left,
+row by row; what is too tall for such a row, but not for one in the next
+outer column, leaves the rest of the row empty.
+
+The rules in the gaps (`Gdec`) are made by the container's layout, those
+between columns included. A flex container or grid that is broken leaves a
+list of where its rows were and where they are now (`Fgknot`), and its
+rules are moved and cut by it (`fggaps`): a gap at a column's end is
+dropped. A grid is broken row by row (`fgtracks`), a flex container line by
+line (`fgrows`, `fgstacks`).
+
+What is shown again in each column (`Fgrep`): a table's header and footer
+groups, and the border and padding of a `box-decoration-break: clone` box.
+A column holds that much less of the flow (`fgless`), and painting puts it
+at the column's ends (`mchead`, `mcreps`, `paintreps`). The same list has a
+column hold more, for a box too tall for it that may not be broken: what it
+is in goes on beside it, and what follows is in the next column.
+
+A stacking context broken between columns is painted once for each piece,
+cut where the piece is in the flow (`paintcut`), and only then moved by its
+transform or relative position. A transform's origin and percentages are of
+the piece (`cutpiece`). In a vertical writing mode, laid out across, the
+transform is turned with the box (`xposetfs`).
+
+Not done: a box of a set height shown the right length beside each of
+several spanners in it, a fieldset's border held with its legend, content
+that goes on under a float in the next column.
+
+#### Pages
+
+A document set for paper is cut the same way, where pages end
+(`layout->paged` gives their heights), with what only paper has. `@page`
+rules (`Pagerule` in `style.b`) give each page's size, margins and margin
+boxes, by its name, its side and whether it is the first; `print.b` works
+them out and lays out each page's margin boxes, small documents of their
+own, with the page counters. Nothing scrolls on paper, so a scroller is
+cut as any box is, and a fixed box is on every page. Only
+`tests/charonbatch.b` asks for it yet (`-p`, for WPT's `-print` reftests):
+Charon's window has no Print.
+
+Not done: a table's header repeated over a row too tall for a page, pages
+of different widths by name, page contexts in vertical writing.
+
+### What is positioned out of a vertical box
+
+A box whose lines cross its container's is laid out in a frame of its own,
+turned (`orthlay`). An absolutely positioned box in it whose containing
+block is outside it is laid out against that block's rectangle as the
+turned frame sees it (`outframe`), once the sizes outside are known
+(`orthfinal`).
+
+### Calculations
+
+`calc()` and the functions of Values 4 §10 (`sin` to `atan2`, `pow`,
+`sqrt`, `hypot`, `log`, `exp`) are one expression type (`Expr`), with an
+angle in radians and a time in seconds beside a length. Every number,
+angle or time in a value is worked out before its property reads it
+(`worked`), so no property has to know of them; a length that depends on
+the layout is kept and worked out there.
+
 ### The display list
 
 An array of drawing operations in paint order: fill rect, fill/stroke
@@ -169,6 +260,17 @@ path (rounded borders, SVG), text run, image, push/pop clip, push/pop
 layer (opacity). Painting the viewport is a walk over the list, clipped to
 the dirty rectangle; scrolling repaints from the list without relayout.
 The same list serves hit testing in reverse.
+
+Scrollbars are drawn over the content and take no room. One is drawn only
+where a page's author gives it a style (`scrollbar-color`, or
+`scrollbar-width: thin`): the scroller's own (`paintscrollbars`), kept until
+its stacking context has been painted so that the positioned boxes in it are
+under it (`barq`), and the window's (`viewbars`).
+
+When something in the root's stacking context blends (`mix-blend-mode`) the
+context is painted apart and then put on the canvas (`rootblends`). A frame's
+page is painted on nothing (`onnothing`), so that the page around it shows
+where it has no background, unless their colour schemes differ.
 
 ### Fonts
 
@@ -303,11 +405,40 @@ in `tools/ref` (see its README):
   Chromium's, in document order, which is how most of these were found:
   the first wrong height explains the rest.
 
-Not done yet, and visible in the failures: vertical writing modes,
-Indic shaping and ligatures across inline box edges (GSUB ligatures and
-Arabic joining within a run are done), GPOS kerning and mark positioning
-(the legacy kern table is used), transforms beyond translation,
-sub-pixel layout, scrolling inside iframes, `revert-layer`.
+**Shapes, transforms and what is drawn through them.** `shape.b`
+(`module/web/shape.m`) has the geometry with no
+drawing in it: basic shapes as outlines (`clip-path`, `shape-outside`,
+`border-shape`, `offset-path`'s kind), path data, and transforms as 4 by
+4 matrices, parsed, composed and interpolated. `layout.b` paints what
+they apply to: a transformed box is painted flat and mapped through its
+matrix with its edges antialiased; `transform-style: preserve-3d` makes a
+scene of planes, cut where they cross and drawn back to front; a clip or
+a mask is a coverage image the box's layer is drawn through. A box's
+corners are a rounded rectangle's curves, or `corner-shape`'s
+superellipses, whose inner and outer contours are offset along the
+curve's normals (Borders 4 section 3.3). Shadows are a Gaussian, blurred
+once at the size that has every corner and stretched along the sides, and
+kept. Counter styles (`@counter-style`, `symbols()` and the predefined
+ones) are `counter.b`.
+
+**SVG's animation elements** (`set`, `animate`, `animateTransform`,
+`animateMotion`) are `smil.b`: each one's value at a moment, worked out
+from its own attributes and put on the element's before it is styled and
+drawn. A page with no script running is drawn as it is once they are over.
+
+**What a page's scripts can read.** A script that asks for a width has the
+layout made in its own name space, so that holds, read-only, what a layout
+reads: `/fonts` and `/lib/web`, beside `/lib/js` (`grants` in `browser.b`).
+
+**Rules in gaps** (CSS Gaps 1). A grid, a flex container or grid lanes
+whose style draws a rule has, once laid out, a `Gdec` (`layout.m`): the
+gaps of each axis, each cut into segments where other gaps meet it, with
+what lies across and beside each. `paintrules` decides from the style
+which segments are painted and joined, and where each run ends; lists of
+values (`repeat()` too) are assigned by the gap's number.
+
+What Charon does not do yet is listed, test by test with its cause, in
+[CHARON-WPT-GAPS.md](CHARON-WPT-GAPS.md).
 
 The live sites reachable from the development sandbox are few (its
 egress policy); the mirror replays whatever has been fetched.

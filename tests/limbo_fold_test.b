@@ -94,6 +94,8 @@ testFolds(t: ref T)
 	t.assert(q == -16r7fffffffffffffff-big 1, "most negative big / -1 wraps");
 	t.assert(m == big 0, "most negative big % -1");
 	t.asserteq(7 / -1, -7, "7 / -1");
+	t.asserteq(len "\u0000along", 6, "len of a string constant with a zero rune in it");
+	t.asserteq(len "é\u0000", 2, "and one that ends in it");
 	t.assert(4.9e-324 > 0.0, "4.9e-324 is the least denormal, not 0");
 }
 

@@ -152,6 +152,7 @@ FaceData: adt {
 	t1subrs:	array of array of byte;
 	# a format 12 cmap's groups past U+FFFF, sorted: (first, last, its GID)
 	cmap32:	array of (int, int, int);
+	colr, cpal:	int;	# the COLR and CPAL tables' offsets in ttfdata; 0 for none, -1 not looked for yet
 };
 
 Axis: adt {
@@ -261,6 +262,123 @@ getfacedata(f: ref Face): ref FaceData
 	if(idx >= 0 && idx < nfaces)
 		return facetab[idx];
 	return nil;
+}
+
+# ---- colour (COLR version 0, CPAL) ----
+
+# the tables found, once, each only if its header is there; the glyphs
+# of a font with no COLR are drawn as they are
+findcolour(fd: ref FaceData)
+{
+	if(fd.colr != -1)
+		return;
+	fd.colr = fd.cpal = 0;
+	d := fd.ttfdata;
+	if(len d < 12)
+		return;
+	(co, cp) := (0, 0);
+	n := getu16be(d, 4);
+	for(i := 0; i < n && 12 + i*16 + 16 <= len d; i++) {
+		e := 12 + i*16;
+		off := getu32be(d, e + 8);
+		if(off <= 0 || off > len d - 14)
+			continue;
+		case string d[e:e+4] {
+		"COLR" =>	co = off;
+		"CPAL" =>	cp = off;
+		}
+	}
+	if(co != 0 && cp != 0)
+		(fd.colr, fd.cpal) = (co, cp);
+}
+
+# whether n bytes at off, from a table at base, are in the file (each
+# number the font's own, any of 32 bits)
+infile(d: array of byte, base, off, n: int): int
+{
+	return base >= 0 && off >= 0 && n >= 0 && base <= len d && off <= len d - base && n <= len d - base - off;
+}
+
+Face.layers(f: self ref Face, gid: int): array of (int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return nil;
+	findcolour(fd);
+	if(fd.colr <= 0)
+		return nil;
+	d := fd.ttfdata;
+	c := fd.colr;
+	nb := getu16be(d, c + 2);
+	boff := getu32be(d, c + 4);
+	loff := getu32be(d, c + 8);
+	nl := getu16be(d, c + 12);
+	if(!infile(d, c, boff, nb*6) || !infile(d, c, loff, nl*4))
+		return nil;
+	# base glyphs, sorted by glyph
+	(lo, hi) := (0, nb);
+	while(lo < hi) {
+		m := (lo + hi) / 2;
+		r := c + boff + m*6;
+		g := getu16be(d, r);
+		if(g < gid)
+			lo = m + 1;
+		else if(g > gid)
+			hi = m;
+		else {
+			first := getu16be(d, r + 2);
+			cnt := getu16be(d, r + 4);
+			if(cnt == 0 || first + cnt > nl)
+				return nil;
+			a := array[cnt] of (int, int);
+			for(i := 0; i < cnt; i++) {
+				p := c + loff + (first + i)*4;
+				a[i] = (getu16be(d, p), getu16be(d, p + 2));
+			}
+			return a;
+		}
+	}
+	return nil;
+}
+
+Face.palettes(f: self ref Face): (array of array of int, array of int)
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return (nil, nil);
+	findcolour(fd);
+	if(fd.cpal <= 0)
+		return (nil, nil);
+	d := fd.ttfdata;
+	c := fd.cpal;
+	ne := getu16be(d, c + 2);
+	np := getu16be(d, c + 4);
+	nr := getu16be(d, c + 6);
+	roff := getu32be(d, c + 8);
+	if(!infile(d, c, 12, np*2) || !infile(d, c, roff, nr*4))
+		return (nil, nil);
+	pals := array[np] of array of int;
+	for(i := 0; i < np; i++) {
+		first := getu16be(d, c + 12 + i*2);
+		if(first + ne > nr)
+			return (nil, nil);
+		p := array[ne] of int;
+		for(j := 0; j < ne; j++) {
+			r := c + roff + (first + j)*4;	# blue, green, red, alpha
+			p[j] = int d[r+2] << 24 | int d[r+1] << 16 | int d[r] << 8 | int d[r+3];
+		}
+		pals[i] = p;
+	}
+	types: array of int;
+	if(getu16be(d, c) >= 1 && infile(d, c, 12 + np*2, 4)) {
+		toff := getu32be(d, c + 12 + np*2);
+		if(toff != 0 && infile(d, c, toff, np*4)) {
+			types = array[np] of int;
+			for(i = 0; i < np; i++)
+				types[i] = getu32be(d, c + toff + i*4);
+		}
+	}
+	return (pals, types);
 }
 
 # ---- variations ----
@@ -809,6 +927,27 @@ paint(dst: ref Image, ce: ref CacheEntry, p: Point, src: ref Image)
 	dst.gendraw(r.addpt((p.x + ce.ox, p.y + ce.oy)), src, r.min, ce.img, r.min);
 }
 
+Face.pathdata(f: self ref Face, gid: int, m: array of real, x, y: real): string
+{
+	fd := getfacedata(f);
+	if(fd == nil || gid < 0 || gid >= fd.nglyphs || (g := getoutline(fd, gid)) == nil)
+		return nil;
+	r := "";
+	for(l := revsegs(g.path); l != nil; l = tl l)
+		pick s := hd l {
+		Move =>
+			r += sys->sprint("M%.6g %.6g", x + m[0]*s.x + m[2]*s.y, y + m[1]*s.x + m[3]*s.y);
+		Line =>
+			r += sys->sprint("L%.6g %.6g", x + m[0]*s.x + m[2]*s.y, y + m[1]*s.x + m[3]*s.y);
+		Curve =>
+			r += sys->sprint("C%.6g %.6g %.6g %.6g %.6g %.6g", x + m[0]*s.x1 + m[2]*s.y1, y + m[1]*s.x1 + m[3]*s.y1,
+				x + m[0]*s.x2 + m[2]*s.y2, y + m[1]*s.x2 + m[3]*s.y2, x + m[0]*s.x3 + m[2]*s.y3, y + m[1]*s.x3 + m[3]*s.y3);
+		Close =>
+			r += "Z";
+		}
+	return r;
+}
+
 # not slanted, rotated or mirrored: its tops and bottoms are hinted
 upright(m: array of real): int
 {
@@ -1032,6 +1171,45 @@ Face.vadvance(f: self ref Face, gid: int, size: real): real
 	return real getu16be(d, vm + i*4) * size / real fd.upem;
 }
 
+Face.vorigin(f: self ref Face, gid: int, size: real): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil || gid < 0 || gid >= fd.nglyphs || fd.upem <= 0)
+		return -1.0;
+	d := fd.ttfdata;
+	k := size / real fd.upem;
+	if((vo := sfnttable(d, "VORG")) > 0 && vo + 8 <= len d) {
+		(lo, hi) := (0, getu16be(d, vo + 6));
+		while(lo < hi) {
+			m := (lo + hi) / 2;
+			r := vo + 8 + 4*m;
+			if(r + 4 > len d)
+				break;
+			x := getu16be(d, r);
+			if(x == gid)
+				return real geti16be(d, r + 2) * k;
+			if(x < gid)
+				lo = m + 1;
+			else
+				hi = m;
+		}
+		return real geti16be(d, vo + 4) * k;
+	}
+	vh := sfnttable(d, "vhea");
+	vm := sfnttable(d, "vmtx");
+	if(!fd.isttf || vh <= 0 || vm <= 0 || vh + 36 > len d)
+		return -1.0;
+	n := getu16be(d, vh + 34);
+	if(n <= 0)
+		return -1.0;
+	o := vm + gid*4 + 2;
+	if(gid >= n)
+		o = vm + n*4 + (gid - n)*2;
+	if(o + 2 > len d)
+		return -1.0;
+	return real (geti16be(d, o) + f.ymax(gid)) * k;
+}
+
 Face.ymax(f: self ref Face, gid: int): int
 {
 	fd := getfacedata(f);
@@ -1059,6 +1237,276 @@ Face.xmetrics(f: self ref Face): (int, int)
 	return (avg, bbox);
 }
 
+Face.underline(f: self ref Face): (int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return (0, 0);
+	d := fd.ttfdata;
+	p := sfnttable(d, "post");
+	if(p <= 0 || p + 12 > len d)
+		return (0, 0);
+	return (int (real -geti16be(d, p + 8) - mvar(fd, "undo")), int (real geti16be(d, p + 10) + mvar(fd, "unds")));
+}
+
+Face.emascent(f: self ref Face): real
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0.0;
+	d := fd.ttfdata;
+	(a, b) := (0, 0);
+	o := sfnttable(d, "OS/2");
+	if(o > 0 && o + 72 <= len d)
+		(a, b) = (geti16be(d, o + 68), below(geti16be(d, o + 70)));
+	if(a <= 0 || a - b <= 0) {
+		o = sfnttable(d, "hhea");
+		if(o <= 0 || o + 8 > len d)
+			return 0.0;
+		(a, b) = (geti16be(d, o + 4), below(geti16be(d, o + 6)));
+		if(a <= 0 || a - b <= 0)
+			return 0.0;
+	}
+	return real a / real (a - b);
+}
+
+# how much a font-wide number differs at fd.coords from the default
+# instance's (MVAR), by its tag
+mvar(fd: ref FaceData, tag: string): real
+{
+	d := fd.ttfdata;
+	p := 0;
+	if(fd.coords == nil || (p = sfnttable(d, "MVAR")) <= 0 || p + 12 > len d)
+		return 0.0;
+	(size, n, st) := (getu16be(d, p + 6), getu16be(d, p + 8), getu16be(d, p + 10));
+	if(st == 0)
+		return 0.0;
+	for(i := 0; i < n; i++) {
+		q := p + 12 + i*size;
+		if(q + 8 > len d)
+			return 0.0;
+		if(string d[q:q+4] == tag)
+			return itemdelta(d, p + st, getu16be(d, q + 4), getu16be(d, q + 6), fd.coords);
+	}
+	return 0.0;
+}
+
+# one delta of an item variation store
+itemdelta(d: array of byte, p, outer, inner: int, coords: array of real): real
+{
+	if(p + 8 > len d || outer >= getu16be(d, p + 6) || p + 8 + 4*outer + 4 > len d)
+		return 0.0;
+	rl := p + getu32be(d, p + 2);
+	v := p + getu32be(d, p + 8 + 4*outer);
+	if(rl < 0 || v < 0 || rl + 4 > len d || v + 6 > len d)
+		return 0.0;
+	(items, words, nr) := (getu16be(d, v), getu16be(d, v + 2), getu16be(d, v + 4));
+	long := words & 16r8000;
+	words &= 16r7fff;
+	na := getu16be(d, rl);
+	(w, b) := (2, 1);
+	if(long)
+		(w, b) = (4, 2);
+	if(inner >= items || words > nr || na != len coords)
+		return 0.0;
+	q := v + 6 + 2*nr + inner * (words*w + (nr - words)*b);
+	if(q < 0 || q + words*w + (nr - words)*b > len d)
+		return 0.0;
+	r := 0.0;
+	for(i := 0; i < nr; i++) {
+		x := 0;
+		z := b;
+		if(i < words)
+			z = w;
+		case z {
+		1 =>	x = (int d[q] << 24) >> 24;
+		2 =>	x = geti16be(d, q);
+		4 =>	x = getu32be(d, q);
+		}
+		q += z;
+		rg := rl + 4 + 6*na*getu16be(d, v + 6 + 2*i);
+		if(rg + 6*na > len d)
+			return 0.0;
+		(pk, is, ie) := (array[na] of real, array[na] of real, array[na] of real);
+		for(a := 0; a < na; a++) {
+			is[a] = real geti16be(d, rg + 6*a) / 16384.0;
+			pk[a] = real geti16be(d, rg + 6*a + 2) / 16384.0;
+			ie[a] = real geti16be(d, rg + 6*a + 4) / 16384.0;
+		}
+		r += real x * tuplescalar(coords, pk, is, ie);
+	}
+	return r;
+}
+
+# how far a glyph's outline goes up and down, in font units: (found, top, bottom)
+Face.yink(f: self ref Face, gid: int): (int, int, int)
+{
+	fd := getfacedata(f);
+	if(fd == nil || (g := getoutline(fd, gid)) == nil || g.path == nil)
+		return (0, 0, 0);
+	lo := 1e30;
+	hi := -1e30;
+	(y, sy) := (0.0, 0.0);
+	for(l := revsegs(g.path); l != nil; l = tl l) {
+		pick s := hd l {
+		Move =>
+			y = sy = s.y;
+			continue;
+		Curve =>
+			for(i := 1; i < 16; i++) {
+				t := real i / 16.0;
+				u := 1.0 - t;
+				v := u*u*u*y + 3.0*u*u*t*s.y1 + 3.0*u*t*t*s.y2 + t*t*t*s.y3;
+				if(v < lo)
+					lo = v;
+				if(v > hi)
+					hi = v;
+			}
+		}
+		if(y < lo)
+			lo = y;
+		if(y > hi)
+			hi = y;
+		pick s := hd l {
+		Line =>	y = s.y;
+		Curve =>	y = s.y3;
+		Close =>	y = sy;
+		}
+		if(y < lo)
+			lo = y;
+		if(y > hi)
+			hi = y;
+	}
+	if(hi < lo)
+		return (0, 0, 0);
+	return (1, int hi, int lo);
+}
+
+# a table of the font's file, by its tag
+Face.table(f: self ref Face, tag: string): array of byte
+{
+	fd := getfacedata(f);
+	if(fd == nil)
+		return nil;
+	d := fd.ttfdata;
+	if(d != nil)
+		;
+	else if(fd.gsub != nil)
+		d = fd.gsub.data;
+	else if(fd.gpos != nil)
+		d = fd.gpos.data;
+	if(len d < 12)
+		return nil;
+	n := getu16be(d, 4);
+	for(i := 0; i < n && 12 + i*16 + 16 <= len d; i++) {
+		e := 12 + i*16;
+		if(string d[e:e+4] == tag) {
+			o := getu32be(d, e + 8);
+			sz := getu32be(d, e + 12);
+			if(o < 0 || sz < 0 || o > len d || sz > len d - o)
+				return nil;
+			return d[o:o+sz];
+		}
+	}
+	return nil;
+}
+
+# what a glyph has in a band, for an underline to skip (Text Decoration
+# 4 §5.1): the outline's edges, curves as a few lines each, cut to it
+Face.ink(f: self ref Face, gid: int, y0, y1: real): (int, real, real)
+{
+	fd := getfacedata(f);
+	if(fd == nil || (g := getoutline(fd, gid)) == nil)
+		return (0, 0.0, 0.0);
+	any := 0;
+	lo := 1e30;
+	hi := -1e30;
+	(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+	for(l := revsegs(g.path); l != nil; l = tl l) {
+		n := 1;
+		pick s := hd l {
+		Move =>
+			(x, y, sx, sy) = (s.x, s.y, s.x, s.y);
+			continue;
+		Curve =>
+			n = 8;
+		}
+		(px, py) := (x, y);
+		for(i := 1; i <= n; i++) {
+			(ax, ay) := (px, py);
+			pick s := hd l {
+			Line =>
+				(px, py) = (s.x, s.y);
+			Curve =>
+				t := real i / real n;
+				u := 1.0 - t;
+				(a, b, c, d) := (u*u*u, 3.0*u*u*t, 3.0*u*t*t, t*t*t);
+				px = a*x + b*s.x1 + c*s.x2 + d*s.x3;
+				py = a*y + b*s.y1 + c*s.y2 + d*s.y3;
+			Close =>
+				(px, py) = (sx, sy);
+			}
+			(bx, by) := (px, py);
+			if(ay > by)
+				(ax, ay, bx, by) = (bx, by, ax, ay);
+			if(by <= y0 || ay >= y1)
+				continue;
+			if(ay < y0)
+				(ax, ay) = (ax + (bx - ax)*(y0 - ay)/(by - ay), y0);
+			if(by > y1)
+				(bx, by) = (ax + (bx - ax)*(y1 - ay)/(by - ay), y1);
+			any = 1;
+			if(ax > bx)
+				(ax, bx) = (bx, ax);
+			if(ax < lo)
+				lo = ax;
+			if(bx > hi)
+				hi = bx;
+		}
+		(x, y) = (px, py);
+	}
+	return (any, lo, hi);
+}
+
+Face.linegap(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	h := sfnttable(fd.ttfdata, "hhea");
+	if(h <= 0 || h + 10 > len fd.ttfdata)
+		return 0;
+	(nil, nil, g) := linemetrics(fd.ttfdata, h);
+	return g;
+}
+
+# a font's ascent, descent (below the baseline, negative) and line gap:
+# hhea's, or OS/2's typographic ones where its USE_TYPO_METRICS bit asks
+# for them or hhea has none, then the Windows ones (as FreeType and Skia
+# have them)
+linemetrics(d: array of byte, hhea: int): (int, int, int)
+{
+	a := geti16be(d, hhea + 4);
+	b := below(geti16be(d, hhea + 6));	# (given above the baseline in some fonts, by a wrong sign: Revalia's, line-height-204)
+	g := 0;
+	if(hhea + 10 <= len d)
+		g = geti16be(d, hhea + 8);
+	o := sfnttable(d, "OS/2");
+	if(o > 0 && o + 78 <= len d && getu16be(d, o) != 16rFFFF) {
+		typo := getu16be(d, o + 62) & (1<<7);
+		if(typo || a == 0 && b == 0) {
+			(ta, tb, tg) := (geti16be(d, o + 68), below(geti16be(d, o + 70)), geti16be(d, o + 72));
+			if(typo || ta != 0 || tb != 0)
+				(a, b, g) = (ta, tb, tg);
+			else
+				(a, b, g) = (getu16be(d, o + 74), -getu16be(d, o + 76), 0);
+		}
+	}
+	if(g < 0)
+		g = 0;
+	return (a, b, g);
+}
+
 Face.sxheight(f: self ref Face): int
 {
 	fd := getfacedata(f);
@@ -1067,6 +1515,17 @@ Face.sxheight(f: self ref Face): int
 	d := fd.ttfdata;
 	if((o := sfnttable(d, "OS/2")) > 0 && o + 88 <= len d && getu16be(d, o) >= 2)
 		return geti16be(d, o + 86);
+	return 0;
+}
+
+Face.scapheight(f: self ref Face): int
+{
+	fd := getfacedata(f);
+	if(fd == nil || fd.ttfdata == nil)
+		return 0;
+	d := fd.ttfdata;
+	if((o := sfnttable(d, "OS/2")) > 0 && o + 90 <= len d && getu16be(d, o) >= 2)
+		return geti16be(d, o + 88);
 	return 0;
 }
 
@@ -1177,6 +1636,48 @@ gposkern(fd: ref FaceData, left, right: int): int
 		}
 	}
 	return 0;
+}
+
+Face.adjust(f: self ref Face, feat: string, gid: int): (int, int, int, int, int)
+{
+	none := (0, 0, 0, 0, 0);
+	fd := getfacedata(f);
+	if(fd == nil || fd.gpos == nil || gid < 0)
+		return none;
+	g := fd.gpos;
+	data := g.data;
+	g.start(1);
+	for(ll := featurelookups(g, feat); ll != nil; ll = tl ll) {
+		lk := g.lookups[hd ll];
+		if(lk.kind != 1)
+			continue;
+		for(j := 0; j < len lk.subs && g.more(); j++) {
+			so := lk.subs[j];
+			if(so + 6 > len data)
+				continue;
+			fmt := getu16be(data, so);
+			ci := coverage(data, so + getu16be(data, so + 2), gid);
+			if(ci < 0 || fmt != 1 && fmt != 2)
+				continue;
+			vf := getu16be(data, so + 4);
+			o := so + 6;
+			if(fmt == 2) {
+				if(o + 2 > len data || ci >= getu16be(data, o))
+					continue;
+				o += 2 + ci * 2 * bits(vf);
+			}
+			v := array[4] of {* => 0};
+			for(k := 0; k < 4; k++)
+				if(vf & (1 << k)) {
+					if(o + 2 > len data)
+						return none;
+					v[k] = geti16be(data, o);
+					o += 2;
+				}
+			return (1, v[0], v[1], v[2], v[3]);
+		}
+	}
+	return none;
 }
 
 bits(v: int): int
@@ -2451,6 +2952,17 @@ interpcharstring(csdata: array of byte, gsubrs, lsubrs: ref CffIndex,
 			b1 := int data[pos]; pos++;
 			if(sp < T2MAXSTACK)
 				stack[sp++] = real (-(b0 - 251) * 256 - b1 - 108);
+			continue;
+		}
+		if(b0 == 28){
+			# a 16-bit integer: any past 1131 either way
+			if(pos + 2 > len data) break;
+			v := (int data[pos] << 8) | int data[pos+1];
+			pos += 2;
+			if(v >= 16r8000)
+				v -= 16r10000;
+			if(sp < T2MAXSTACK)
+				stack[sp++] = real v;
 			continue;
 		}
 		if(b0 == 255){
@@ -3801,7 +4313,8 @@ parsecff(data: array of byte): (ref FaceData, string)
 		nil, 0, 0, nil, nil,	# no variations
 		sids, strings, nil, nil,
 		nil, nil,
-		nil			# cmap32
+		nil,			# cmap32
+		-1, 0
 	);
 
 	return (fd, nil);
@@ -4264,6 +4777,14 @@ getu16be(data: array of byte, off: int): int
 	return (int data[off] << 8) | int data[off+1];
 }
 
+# a descent, which is below the baseline whatever its sign
+below(v: int): int
+{
+	if(v > 0)
+		return -v;
+	return v;
+}
+
 geti16be(data: array of byte, off: int): int
 {
 	if(off < 0 || off > len data - 2)
@@ -4389,8 +4910,7 @@ parsettf(data: array of byte): (ref FaceData, string)
 	ascent := 0;
 	descent := 0;
 	if(hheaoff != 0 && hheaoff + 36 <= len data){
-		ascent = geti16be(data, hheaoff + 4);
-		descent = geti16be(data, hheaoff + 6);
+		(ascent, descent, nil) = linemetrics(data, hheaoff);
 		numhmetrics = getu16be(data, hheaoff + 34);
 	}
 	if(ascent == 0) ascent = int (real upem * 0.8);
@@ -4497,7 +5017,8 @@ parsettf(data: array of byte): (ref FaceData, string)
 		nil,
 		nil, nil, nil, nil,	# no glyph names
 		nil, nil,
-		cmap32			# cmap32
+		cmap32,			# cmap32
+		-1, 0
 	);
 
 	return (fd, nil);
@@ -4543,8 +5064,7 @@ parseotf(data: array of byte): (ref FaceData, string)
 			# head's units are the outlines' (an OpenType CFF's FontMatrix
 			# is 1/unitsPerEm), not the 1000 a bare CFF program assumes
 			fd.upem = upem;
-			fd.ascent = geti16be(data, hheaoff + 4);
-			fd.descent = geti16be(data, hheaoff + 6);
+			(fd.ascent, fd.descent, nil) = linemetrics(data, hheaoff);
 		}
 	}
 	return (fd, nil);

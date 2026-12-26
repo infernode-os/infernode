@@ -12,7 +12,18 @@ TARG=\
 	charonfs.dis\
 	wordbreak.dis\
 	hyphen.dis\
+	cssom.dis\
+	counter.dis\
+	scrollanchor.dis\
+	shape.dis\
+	smil.dis\
+	print.dis\
 	originfs.dis\
+	canvas.dis\
+	mathml.dis\
+	declared.dis\
+	aria.dis\
+	innertext.dis\
 
 MODULES=
 
@@ -32,7 +43,18 @@ SYSMODULES=\
 	web/charonfs.m\
 	web/wordbreak.m\
 	web/hyphen.m\
+	web/cssom.m\
+	web/counter.m\
+	web/scrollanchor.m\
+	web/shape.m\
+	web/smil.m\
+	web/print.m\
 	web/originfs.m\
+	web/canvas.m\
+	web/mathml.m\
+	web/declared.m\
+	web/aria.m\
+	web/innertext.m\
 	styx.m\
 	styxservers.m\
 	js.m\
@@ -50,6 +72,9 @@ SYSMODULES=\
 	keyring.m\
 	security.m\
 	factotum.m\
+	icc.m\
+	animimage.m\
+	svgfilter.m\
 
 DISBIN=$ROOT/dis/lib/web
 

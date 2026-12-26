@@ -299,7 +299,7 @@ testCutIDAT(t: ref T)
 	if(r == nil)
 		t.fatal("an IDAT cut short (readpng): the decoder never answered");
 	t.assert(r.exc == nil, "an IDAT cut short (readpng) raises nothing: " + r.exc);
-	t.assert(contains(r.err, "eof"), "an IDAT cut short (readpng) says so: " + r.err);
+	t.assertseq(r.err, "truncated", "an IDAT cut short (readpng) says so");	# (and gives the rows that came: testTruncated)
 	if(display == nil)
 		return;
 	large := cat(SIG :: ihdr(BIG, BIG, 8, 0, 0) :: chunkhdr("IDAT", 70000) :: z :: nil);
@@ -392,6 +392,46 @@ testLargeDecodes(t: ref T)
 			t.asserteq(int px[0], want[i], sys->sprint("the pixel at %d,%d", px0, py0));
 		}
 	}
+}
+
+# A file that ends before its image does: readpng gives the rows that
+# came, the rest transparent, and says it was cut short.  An inflater
+# held for want of input was waited for until it said so and what it
+# had was thrown away.
+testTruncated(t: ref T)
+{
+	(w, h) := (8, 8);
+	rows := array[h * (1 + w)] of {* => byte 200};
+	for(y := 0; y < h; y++)
+		rows[y * (1 + w)] = byte 0;
+	z := array[2 + 5 + len rows + 4] of {* => byte 0};
+	(z[0], z[1], z[2]) = (byte 16r78, byte 1, byte 1);
+	(z[3], z[4], z[5], z[6]) = (byte len rows, byte 0, byte (len rows ^ 16rFF), byte 16rFF);
+	z[7:] = rows;
+	whole := cat(SIG :: ihdr(w, h, 8, 0, 0) :: chunk("IDAT", z) :: chunk("IEND", nil) :: nil);
+	head := len SIG + 25 + 8 + 7;	# as far as the first row
+	for(n := head + 3*(1+w) + 2; n <= len whole - 12 - 12; n += 5) {
+		(raw, err) := readpng->read(bufio->aopen(whole[0:n]));
+		if(raw == nil)
+			t.fatal(sys->sprint("%d bytes: nothing: %s", n, err));
+		t.assertseq(err, "truncated", sys->sprint("%d bytes", n));
+		t.asserteq(raw.nchans, 4, "with an alpha channel");
+		got := (n - head) / (1 + w);
+		if(got > h)
+			got = h;
+		bad := 0;
+		for(y = 0; y < h; y++)
+			for(x := 0; x < w; x++) {
+				a := 0;
+				if(y < got)
+					a = 255;
+				if(int raw.chans[3][y*w + x] != a || a && int raw.chans[0][y*w + x] != 200)
+					bad++;
+			}
+		t.asserteq(bad, 0, sys->sprint("%d bytes, %d rows: pixels wrong", n, got));
+	}
+	(raw, err) := readpng->read(bufio->aopen(whole));
+	t.assert(raw != nil && err == nil, "the whole of it");
 }
 
 # a large image whose stream stops, at a chunk's end or within one: the
@@ -541,6 +581,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Chunks", testChunks);
 	run("CutIDAT", testCutIDAT);
 	run("LargeDecodes", testLargeDecodes);
+	run("Truncated", testTruncated);
 	run("LargeCut", testLargeCut);
 	run("SmallChunks", testSmallChunks);
 	run("SmallPasses", testSmallPasses);

@@ -1,0 +1,55 @@
+<!DOCTYPE html><title>loading</title>
+<style>
+body { margin: 0; font: 20px monospace }
+#sel { user-select: none }
+#sc { height: 100px; overflow: auto; overflow-anchor: auto }
+#sc p { margin: 0; height: 40px }
+@keyframes grow { from { width: 100px } to { width: 200px } }
+#an { height: 5px; animation: grow linear; animation-timeline: scroll(#sc); }
+#outer { scroll-timeline: --t; height: 100px; overflow: auto }
+#outer div { height: 300px }
+#in { margin: 0; width: 0; animation: grow linear both; animation-timeline: --t; }
+</style>
+<div id=txt>one two</div><div id=sel><b id=selin>x</b></div>
+<div id=sc><p id=p1>1<p id=p2>2<p id=p3>3<p id=p4>4<p id=p5>5<p id=p6>6</div>
+<div id=outer><div><p id=in>a</p></div></div>
+<canvas id=c width=100 height=100 content=drawable><div id=d drawable style="width:20px;height:10px;background:green"></div></canvas>
+<script>
+const out = [], say = (n, v) => out.push(n + '=' + v), el = (i) => document.getElementById(i);
+const frame = () => new Promise(requestAnimationFrame);
+onload = async () => {
+	// a range's end after a blank takes the blank in
+	const w = (a, b) => { const r = new Range(), n = el('txt').firstChild; r.setStart(n, a); r.setEnd(n, b); return Math.round(r.getBoundingClientRect().width / 12); };
+	say('blank', [w(0, 3), w(0, 4), w(3, 4), w(4, 7)]);
+	say('usersel', [getComputedStyle(el('selin')).userSelect, getComputedStyle(el('txt')).userSelect]);
+	// a value cut off is closed at its end, and a ; in brackets ends nothing
+	el('d').style.transform = 'translateX(5px';
+	say('closed', el('d').style.transform);
+	el('d').style.transform = '';
+	const c = (...a) => CSS.supports(...a) ? 1 : 0;
+	// (Chromium's answers)
+	say('supports', [
+		c('columns','8 6em'), c('columns','8 auto 6em'), c('display','grid'), c('display','foo'), c('display','inherit'), c('colr','red'), c('color','inherit'), c('--x','1'), c('--x',''), c('display:flex'), c('(display:flex) and (color:red)'), c('not (display:foo)'), c('selector(:has(a))'), c('selector(::foo)'), c('selector(:foo)'), c('width','calc(1px + 2%)'), c('color','red;'), c('color','red !important'), c('font-variation-settings','"wght" 400'), c('position','sticky'), c('backdrop-filter','blur(2px)'), c('-webkit-backdrop-filter','blur(2px)'), c('aspect-ratio','1/2'), c('gap','1px'), c('user-select','none'), c('object-fit','cover'), c('width','1cqw'), c('height','100dvh'), c('color','var(--a)'), c('scrollbar-gutter','stable'), c('overflow','overlay'), c('mask-image','none'), c('text-wrap','balance'), c('anchor-name','--a'), c('color','oklch(0.5 0.1 20)'), c('color','color-mix(in srgb, red, blue)'), c('transform','rotate(1deg)'), c('will-change','transform'), c('contain','paint'), c('content-visibility','auto'), c('inset','0'), c('accent-color','red'), c('translate','1px'), c('-webkit-line-clamp','2'), c('touch-action','none'), c('resize','both'), c('zoom','2'), c('transition','all 1s'), c('animation-name','x'), c('scroll-behavior','smooth'),
+	].join(''));
+	// scroll-driven
+	el('outer').scrollTop = 100;
+	await frame(); await frame();
+	say('timeline', getComputedStyle(el('in')).width);
+	// what is read stays where it is when what is above it grows
+	el('sc').scrollTop = 80;
+	await frame(); await frame();
+	const y = el('p3').getBoundingClientRect().top;
+	el('p1').style.height = '70px';
+	await frame(); await frame();
+	say('anchored', [el('p3').getBoundingClientRect().top - y, el('sc').scrollTop]);
+	// an element drawn on a canvas: placed, and never read back
+	const x = el('c').getContext('2d');
+	say('drawn', x.drawElementImage(el('d'), 30, 40));
+	let e = 'read';
+	try { x.getImageData(0, 0, 1, 1); } catch (err) { e = err.name; }
+	say('taint', e);
+	try { x.drawElementImage(el('txt'), 0, 0); e = 'drawn'; } catch (err) { e = err.name; }
+	say('outside', e);
+	document.title = out.join('; ') + ' done';
+};
+</script>

@@ -29,7 +29,8 @@ PY
 gzip -9nc "$G/wr.txt" > tools/ref/baseline/wpt-results.txt.gz
 python3 tools/ref/corpus.py gate --update tmp/corpus > /dev/null 2>&1
 git checkout tools/ref/baseline/corpus-times.txt
-git add tools/ref/baseline/wpt-results.txt.gz tools/ref/baseline/corpus-scores.txt
+python3 tests/charon/grind/gaps.py
+git add tools/ref/baseline/wpt-results.txt.gz tools/ref/baseline/corpus-scores.txt docs/CHARON-WPT-GAPS.md
 git commit -q -F "$1" || exit 1
 b=$(git rev-parse --abbrev-ref HEAD)
 for i in 1 2 3 4; do git push -u origin "$b" 2>&1 | tail -1 && break; sleep $((i*2)); done

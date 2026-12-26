@@ -678,6 +678,38 @@ testSubstitute(t: ref T)
 	t.assert(len r == 0 && cnt == nil, "nothing to shape");
 }
 
+# a CFF of two glyphs, the second a box drawn with coordinates past
+# 1131, which take the 16-bit form of a number (Type 2 charstrings 3.2,
+# operator 28): they were passed over, and the outline garbled
+testCffWords(t: ref T)
+{
+	box := array[] of {
+		byte 28, byte 0, byte 100, byte 28, byte 16rF8, byte 16r30, byte 21,	# 100 -2000 rmoveto
+		byte 28, byte 16r0F, byte 16rA0, byte 7,	# 4000 vlineto
+		byte 28, byte 16r07, byte 16rD0, byte 6,	# 2000 hlineto
+		byte 28, byte 16rF0, byte 16r60, byte 7,	# -4000 vlineto
+		byte 14,
+	};
+	head := array[] of {
+		byte 1, byte 0, byte 4, byte 1,
+		byte 0, byte 1, byte 1, byte 1, byte 2, byte 'a',	# names
+		byte 0, byte 1, byte 1, byte 1, byte 5, byte 28, byte 0, byte 23, byte 17,	# top DICT: CharStrings at 23
+		byte 0, byte 0,	# strings
+		byte 0, byte 0,	# global subroutines
+		byte 0, byte 2, byte 1, byte 1, byte 2, byte (2 + len box), byte 14,
+	};
+	d := array[len head + len box] of byte;
+	d[0:] = head;
+	d[len head:] = box;
+	(f, err) := outlinefont->open(d, "cff");
+	if(f == nil)
+		t.fatal("not opened: " + err);
+	(ok, top, bot) := f.yink(1);
+	t.asserteq(ok, 1, "the glyph has an outline");
+	t.asserteq(top, 2000, "its top");
+	t.asserteq(bot, -2000, "its bottom");
+}
+
 # A glyph too large to be worth making whole is made where it shows: the same
 # pixels as the whole one has there, and in the time a small one takes however
 # large it is (one of 8000 pixels took seconds, and a larger one was left out).
@@ -785,6 +817,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("BadLookupIndex", testBadLookupIndex);
 	run("AliasedLists", testAliasedLists);
 	run("Substitute", testSubstitute);
+	run("CffWords", testCffWords);
 	run("LargeGlyph", testLargeGlyph);
 
 	if(testing->summary(passed, failed, skipped) > 0)

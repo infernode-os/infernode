@@ -67,7 +67,7 @@ page(src: string): ref Page
 	s := Styles.new();
 	for(n := 1; n < d.n; n++)
 		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle)
-			s.add(css->parse(d.textof(n)), Style->Author, d.url);
+			s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 	return ref Page(d, style->compute(d, s, env));
 }
 
@@ -100,6 +100,30 @@ col(c: int): string
 # style->restyle after each change is what the whole computed again
 # gives, element by element: a :has() alone on a rule's subject, one with
 # a compound, and shadow trees (slots assigned and not, a host taken out)
+# @scope, @property, style() queries, math-depth and ::selection
+testNewer(t: ref T)
+{
+	p := page("<style>@scope (.a) to (.b) { p { color: #ff0000 } }" +
+		"@property --n { syntax: '<length>'; inherits: false; initial-value: 7px }" +
+		"#w { width: var(--n) }" +
+		"#q { --k: on } @container style(--k: on) { #r { width: 5px } } @container style(--k: off) { #r { width: 6px } }" +
+		"#m { font-size: 100px; math-style: compact } #d { font-size: math; math-depth: auto-add } #e { font-size: math; math-depth: add(0) }" +
+		"#s::selection { background: #00ff00 }</style>" +
+		"<div class=a><p id=i>x</p><div class=b><p id=o>x</p></div></div><p id=out>x</p><div id=w></div>" +
+		"<div id=q><div id=r></div></div><div id=m><div id=d></div><div id=e></div></div><p id=s><b id=sk>x</b></p>");
+	t.asserteq(st(p, "i").color, int 16rFF0000FF, "@scope reaches its subtree");
+	t.asserteq(st(p, "o").color, int 16r000000FF, "and not past its limit");
+	t.asserteq(st(p, "out").color, int 16r000000FF, "nor outside");
+	t.assert(px(st(p, "w").width) == 7.0, "@property's initial value");
+	t.assert(px(st(p, "r").width) == 5.0, "style() container query");
+	x := st(p, "d").fontsize;
+	t.assert(x > 70.9 && x < 71.1, "font-size: math a level deeper under math-style: compact");
+	t.assert(st(p, "e").fontsize == 100.0, "and the same at no depth added");
+	s := st(p, "sk").selst;
+	t.assert(s != nil && s.bgcolor == int 16r00FF00FF, "::selection, inherited");
+	t.assert(st(p, "out").selst == nil, "none without a rule");
+}
+
 testRestyle(t: ref T)
 {
 	src := "<style>.box :has(.mark){color:red} .card:has(> .on){border:1px solid} div{margin:1px} " +
@@ -120,7 +144,7 @@ testRestyle(t: ref T)
 	for(n := 1; n < d.n; n++)
 		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle && d.nodes[n].parent != 0 &&
 		   d.nodes[d.nodes[n].parent].kind == Dom->Element)
-			s.add(css->parse(d.textof(n)), Style->Author, d.url);
+			s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 	t.assert(d.shadows != nil, "a shadow root");
 	prev := style->compute(d, s, env);
 	steps := array[] of {"class on p", "child of card", "slot elsewhere", "attribute of slotted", "host out"};
@@ -174,7 +198,7 @@ testRestyleKids(t: ref T)
 		s := Styles.new();
 		for(n := 1; n < d.n; n++)
 			if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle)
-				s.add(css->parse(d.textof(n)), Style->Author, d.url);
+				s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
 		prev := style->compute(d, s, env);
 		u := byid(d, "u");
 		steps := array[] of {"append", "insert first", "remove middle", "remove last", "into empty", "second into it"};
@@ -246,7 +270,7 @@ testElement(t: ref T)
 		s := Styles.new();
 		for(n := 1; n < p.d.n; n++)
 			if(p.d.nodes[n].kind == Dom->Element && p.d.nodes[n].tag == Dom->Tstyle)
-				s.add(css->parse(p.d.textof(n)), Style->Author, p.d.url);
+				s.add(css->parse(p.d.textof(n)), Style->Author, p.d.url, 0);
 		checked := 0;
 		for(n = 1; n < p.d.n; n++) {
 			if(p.d.nodes[n].kind != Dom->Element)
@@ -361,6 +385,43 @@ testUnits(t: ref T)
 	t.assert(d.letterspacing == 1.0, "0.1em letter-spacing");
 }
 
+# calc()'s functions of numbers, angles and times (Values 4 ง10)
+testMath(t: ref T)
+{
+	w := array[] of {
+		("calc(300px / sqrt(4))", 150.0),
+		("calc(300px * pow(.5, 2))", 75.0),
+		("hypot(30px, 40px)", 50.0),
+		("calc(sin(30deg) * 200px)", 100.0),
+		("calc(cos(.25turn) * 200px)", 0.0),
+		("calc(tan(atan2(100px, 50px)) * 50px)", 100.0),
+		("calc(log(8, 2) * 50px)", 150.0),
+		("calc(exp(0) * 50px)", 50.0),
+		("calc(100px * max(2, 1))", 200.0),
+		("calc(100px * (20px / 10px))", 200.0),
+		# not lengths: the declaration before stands
+		("calc(45deg)", 7.0),
+		("calc(1s)", 7.0),
+		("sin(1px)", 7.0),
+		("calc(0)", 7.0),
+		("calc(1px + 45deg)", 7.0),
+		("sqrt(4px)", 7.0),
+		("pow(2)", 7.0),
+	};
+	for(i := 0; i < len w; i++) {
+		(v, want) := w[i];
+		p := page("<style>#a { width: 7px; width: " + v + " }</style><div id=a></div>");
+		got := px(st(p, "a").width);
+		t.assert(got > want - 0.01 && got < want + 0.01, sys->sprint("width: %s is %gpx, not %g", v, want, got));
+	}
+	# worked out wherever a number, an angle or a time is taken
+	p := page("<style>#a { opacity: calc(sin(30deg)); z-index: calc(2 * 1.6); position: relative; --i: 3; transform: rotate(calc(var(--i) * 30deg)) }</style><div id=a></div>");
+	a := st(p, "a");
+	t.assert(a.opacity > 0.499 && a.opacity < 0.501, sys->sprint("opacity: calc(sin(30deg)): %g", a.opacity));
+	t.asserteq(a.z, 3, "z-index: calc(2 * 1.6) is rounded");
+	t.assert(a.tfs != nil, "rotate(calc(var(--i) * 30deg)) is a transform");
+}
+
 testVars(t: ref T)
 {
 	p := page("<style>:root { --main: green; --w: 10px; --a: var(--b); --b: var(--a) }" +
@@ -456,6 +517,29 @@ testMedia(t: ref T)
 
 # (scripting) is enabled when the page's scripts run, and then noscript
 # is not shown (HTML ยง15.3.1)
+# the page's own colour scheme, @supports by the sheet's namespaces, a
+# media query's sign(), and conditions that are neither true nor false
+testConditions(t: ref T)
+{
+	p := page("<meta name=color-scheme content=dark><style>#a { color: light-dark(red, green) }" +
+		"#b { color-scheme: light; color: light-dark(green, red) } #c { color-scheme: normal; color: light-dark(red, green) }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c");
+	for(l := list of {"a", "b", "c"}; l != nil; l = tl l)
+		t.assertseq(col(st(p, hd l).color), "008000ff", "color-scheme " + hd l);
+	p = page("<style>@namespace x 'http://x/'; @supports selector(x|p) { #a { color: green } } @supports selector(y|p) { #b { color: red } }" +
+		"@supports not selector(y|p) { #b { color: green } } @media (resolution > calc(-1dppx * sign(17px - 1rem))) { #c { color: green } }" +
+		"@media not (frobnicate) { #d { color: red } } @media (frobnicate) or (width > 1px) { #e { color: green } }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c<p id=d style='color: green'>d<p id=e>e");
+	for(l = list of {"a", "b", "c", "d", "e"}; l != nil; l = tl l)
+		t.assertseq(col(st(p, hd l).color), "008000ff", "condition " + hd l);
+	p = page("<style>#a { anchor-name: --one, --two; container-type: size scroll-state } #b { position-area: top left; float: inline-end }" +
+		"#c { float: inline-end; display: inline }</style><p id=a>a<p id=b>b<div dir=rtl><span dir=ltr><i id=c>c</i></span></div>");
+	t.asserteq(len st(p, "a").ancname, 2, "anchor-name: a list");
+	t.assert(st(p, "b").posarea != 0, "position-area");
+	t.asserteq(st(p, "b").float, Style->Fright, "float: inline-end in a left-to-right block");
+	t.asserteq(st(p, "c").float, Style->Fleft, "by the containing block's direction, not the inline parent's");
+}
+
 testScripting(t: ref T)
 {
 	src := "<style>@media (scripting: none) { #a { color: green } } @media (scripting) { #b { color: green } }" +
@@ -682,10 +766,12 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Layers", testLayers);
 	run("Inherit", testInherit);
 	run("Units", testUnits);
+	run("Math", testMath);
 	run("Vars", testVars);
 	run("Shorthands", testShorthands);
 	run("Colors", testColors);
 	run("Media", testMedia);
+	run("Conditions", testConditions);
 	run("Scripting", testScripting);
 	run("Selectors", testSelectors);
 	run("Backgrounds", testBackgrounds);
@@ -695,6 +781,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Dump", testDump);
 	run("URLs", testURLs);
 	run("Element", testElement);
+	run("Newer", testNewer);
 	run("Restyle", testRestyle);
 	run("RestyleKids", testRestyleKids);
 

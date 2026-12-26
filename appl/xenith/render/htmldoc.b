@@ -17,6 +17,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -189,7 +190,7 @@ click(id: int, x, y: int): (int, string)
 	# every click goes to the page: its scripts may act on any element
 	# (a cookie banner's button, a menu, a div made a button), and
 	# those clicks went nowhere; a link or a control is a hit as before
-	return (hit, s.click(n));
+	return (hit, s.clickat(x, y));
 }
 
 # A form control under x, y: a click on one acts (the engine's click
@@ -283,7 +284,7 @@ viewing(id: int, y: int)
 {
 	s := find(id);
 	if(s != nil)
-		s.viewing(y);
+		s.viewing(0, y);
 }
 
 resize(id: int, width, height: int)

@@ -14,6 +14,14 @@ Page: module
 	WEBFS:	con "/mnt/web";
 
 	init:	fn(d: ref Draw->Display): string;
+	motion:	fn(): int;	# style->motion, of the same
+
+	Drawn: adt {
+		canvas, gen, npics:	int;
+		computed:	ref Style->Computed;
+		root:	ref Layout->Box;
+		w, h:	int;
+	};
 
 	Pg: adt {
 		url:	string;		# where it came from, after redirects (<base> changes doc.url only)
@@ -30,7 +38,7 @@ Page: module
 		pics:	list of ref Pic;	# the images it has, decoded
 		asked:	list of string;	# images clicked for, with images click
 		allimages:	int;	# every image wanted, whatever the setting
-		sheetlist:	array of (string, string, string);	# its sheets as last read: (inline text, nil, nil) or (nil, url, charset)
+		sheetlist:	array of (string, string, string, int);	# its sheets as last read: (inline text, nil, nil, element) or (nil, url, charset, element)
 		sheetcache:	list of (string, ref Css->Sheet);	# parsed, by text or url
 		# with lazy set, an <img loading=lazy> is wanted only once it is
 		# near the view, whose top is at view (a browser's, not a
@@ -42,20 +50,67 @@ Page: module
 		cqs:	array of (int, int);	# its query containers' sizes, by node, as last laid out (Style->setcontainers)
 		closed:	int;	# close has been called: nothing is laid out again, and nothing of it kept
 		scrolls:	list of (int, int, int);	# its scroll containers' offsets, by node, in pixels (Layout->setscrolls)
+		fonts:	int;	# its set of downloaded faces (Fonts->useset)
+		fontkeys:	list of string;	# the @font-face rules those are of, the last first
+		sel:	array of (int, int, int);	# the text its scripts have selected: (text node, from, to), or (element, 0, 0) for an image
+		pins:	list of (int, int);	# its scrollers last scrolled to show a node (Layout->setpins)
+		vx, vy:	int;	# where the window has it scrolled to
+		hls:	list of (string, array of (int, int, int));	# its scripts' highlights, the lowest first
+		tts:	array of (int, int, int);	# the text its URL's text fragments name
+		caret:	(int, int);	# where its scripts have the caret, in what is edited: (text node or element, offset); 0 none
+		inframe:	int;	# it is a frame's: painted on no canvas of its own
+		exts:	list of (string, string);	# what its SVG <use>s draw from other documents: by address, as markup
+		bitmaps:	list of (int, ref Draw->Image);	# what its canvases show, by the number in \0bitmap (Canvas; browser.b's)
+
+		asks:	list of ref Style->Tlask;	# its scroll-driven animations, and where they are as last laid out (Style->settimes)
+		times:	list of ref Style->Tltime;
+		wx, wy:	int;	# where its window shows it, as it last said
+		drawn:	ref Drawn;	# a canvas's children as last laid out to be drawn on it
+		timed:	int;	# its scripts keep its animations' times (Style->settimed)
+		styled:	ref Style->Computed;	# computed, as last made, whatever is to be made again
+		shift:	int;	# how much further down that is to be, for what is in view to stay there (Scrollanchor)
+		askedst:	list of (int, ref Style->St);	# styles stylefor gave a script since the page was last styled: what a change begins from
+		undrawn:	int;	# its inline svgs and filters are to be drawn, at its next paint
+		animated:	int;	# styled while no script kept its animations' times, and it has some
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
 		update:	fn(p: self ref Pg);	# restyle and relayout after the document changed
 		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was
+		custom:	fn(p: self ref Pg, st: ref Style->St, name: string, what: int): string;	# its custom property's text ('t'), as registered its syntax ('s'), the names of those registered it has ('n')
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
+		moved:	fn(p: self ref Pg): list of string;	# style->moved and style->mixes, of the Style its styles are made by
+		timeline:	fn(p: self ref Pg, n: int, what, range: string): string;	# layout->timelineof, as it is scrolled now
+		refused:	fn(p: self ref Pg, n: int, what: string);	# a transition of n's told of that is not to be: style->refused
+		mixes:	fn(p: self ref Pg, prop, a, b: string): int;
+		unshown:	fn(p: self ref Pg, n: int): ref Style->St;	# stylefor's, of what is in something not shown too
+		cisautos:	fn(p: self ref Pg): int;	# Style->cisautos
+		density:	fn(p: self ref Pg, n: int): real;	# an img's image's pixels to the px
+		sized:	fn(p: self ref Pg): int;	# whether the styles just asked for are by a container's size, which a layout is to say
+		pseudoof:	fn(p: self ref Pg, n: int, which: string): ref Style->St;	# its pseudo-element's style, a box or none
+		declared:	fn(p: self ref Pg, n: int, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
+		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
+		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
+		# its pictures that move: the elements showing one (0: as a
+		# background); and those that show on one of the elements given
+		# moved on to the time now: the elements whose picture changed,
+		# and ms until the next does (-1: none will)
+		moves:	fn(p: self ref Pg): int;	# whether it has any
+		moving:	fn(p: self ref Pg): list of int;
+		animate:	fn(p: self ref Pg, on: list of int, now: int): (list of int, int);
+		svgbox:	fn(p: self ref Pg, n: int): array of real;	# getBBox's x, y, width, height; nil: not drawn
+		nodeat:	fn(p: self ref Pg, x, y: int): int;	# the node under a point of the page: a shape, in an inline svg
 		pageheight:	fn(p: self ref Pg): int;
+		pageleft:	fn(p: self ref Pg): int;	# Layout->left
+		pagewidth:	fn(p: self ref Pg): (int, int);	# Layout->width
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
 		# what layout finds in the page, under the lock its layouts take
 		# (Layout keeps the document it reads in a global: asked of one
 		# page while another was laid out, it read the other's nodes)
+		take, give:	fn(p: self ref Pg);	# that lock, for more than one question at once, and done with it
 		boxat:	fn(p: self ref Pg, pt: Draw->Point): int;	# the node drawn at pt, or 0
 		scrollof:	fn(p: self ref Pg, b: ref Layout->Box): (int, int, int, int, int, int);	# Layout's, of a box of this page
 		scrollto:	fn(p: self ref Pg, b: ref Layout->Box, x, y: int): (int, int);
@@ -82,6 +137,7 @@ Page: module
 	#				and file: images, which cost no fetch, always do
 	#	fonts web | system	system: no @font-face fonts are fetched
 	#	effects on | off	off: no shadows or filters are drawn
+	#	scrollbars on | off	off: the window has no scroll bar drawn in it, whatever its page says of one (a picture of a page)
 	#	scripts on | off	on: a page's scripts run, each page's in a
 	#				realm confined to the network (Browser; jsdom.m)
 	# The user's settings file holds the same lines.  It is read when
@@ -115,6 +171,12 @@ Page: module
 		nw, nh:	int;		# its natural size; img may hold fewer pixels, at the size it is shown
 		data:	array of byte;	# a raster image's encoded bytes, to decode again larger
 		ctype:	string;
+		src:	array of byte;	# an SVG image's, or some other XML's, as it was fetched
+		final:	string;	# where it came from in the end, after redirects; nil: not said
+		anim:	ref Animimage->Anim;	# one that moves: its frames, or nil
+		frame:	int;	# the one img is
+		since:	int;	# when it began (sys->millisec), on its own clock
+		seen:	int;	# when it was last moved on
 	};
 
 	# Whether a page being loaded is still wanted: its loader's, who
@@ -127,6 +189,8 @@ Page: module
 	open:	fn(url: string, width, height: int): (ref Pg, string);
 	# a form submission: method "GET" or "POST", body sent with ctype
 	request:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
+	fetchwanted:	fn(p: ref Pg);	# the images it wants, fetched and shown
+	mods:	fn(): (Css, Style, Layout);	# those it uses, for what lays out with them (Print)
 	# the document and its style sheets, laid out with no images yet;
 	# open and request are begin, every image wanted, then frames
 	begin:	fn(url, method, ctype: string, body: array of byte, width, height: int): (ref Pg, string);
@@ -142,7 +206,22 @@ Page: module
 	picturefor:	fn(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic;
 	fetch:	fn(url: string): (array of byte, string, string);	# (data, content type, error)
 	# fetch, saying an image will do: image/webp first, as browsers do
-	fetchimage:	fn(url: string): (array of byte, string, string);
+	fetchimage:	fn(url: string): (array of byte, string, string, string);	# data, content type, error, and where it came from in the end
+	# the picture img or svg image n shows, or (n 0) the one at u, for a
+	# canvas: its pixels, all of them (an SVG's drawn at w by h, if they
+	# are not 0); as stored, where its EXIF orientation turned it; whether
+	# p's scripts may read them; and its natural size
+	mayread:	fn(from, final: string): int;	# whether the scripts of a page at from may read what came from final
+	picpixels:	fn(p: ref Pg, n: int, u: string, w, h: int): (ref Draw->Image, ref Draw->Image, int, int, int);
+	# a canvas's text, filters and colours, as element n (0: none) has
+	# them under the declarations given (font: ..., filter: ...):
+	# nil when one of them is not valid
+	canvastext:	fn(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string);	# advance, ascent, descent, those of the em box, x-height, font size, then left, top, right, bottom of its ink; its glyphs, a path's d
+	drawnboxes:	fn(p: ref Pg, root: ref Layout->Box, n: int): list of ref Layout->Box;	# and node n's boxes in it
+	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
+	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
+	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names
+	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int);	# ok, RGBA
 	decodeimage:	fn(data: array of byte, ctype, url: string): ref Draw->Image;
 	# whether the document at from may have url loaded, or the browser
 	# taken to it: one from the network may not have a file: address or

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ui</title>
+<style>
+@property --len { syntax: '<length>'; inherits: false; initial-value: 7px }
+.cq { container-type: inline-size; width: 300px }
+@container (min-width: 200px) { .cq i { color: rgb(1, 2, 3) } }
+.fit { max-height: stretch; height: 500px; position: absolute; top: 10px }
+#abs { position: relative; width: 100px; height: 50px }
+.keep { width: max-content; height: max-content; contain-intrinsic-size: auto 1px auto 2px }
+.keep::before { content: ''; display: block; width: 120px; height: 40px }
+.skip { content-visibility: hidden }
+</style></head>
+<body>
+<div id="box">box</div>
+<div class="cq"><i id="in">in</i></div>
+<div id="abs"><div id="fit" class="fit"></div></div>
+<div id="keep" class="keep"></div>
+<details id="d1" name="g" open><summary id="s1">one</summary>1</details><details id="d2" name="g"><summary id="s2">two</summary>2</details>
+<form id="f"><fieldset disabled><input id="off"></fieldset><label id="lab" for="tick">tick</label><input type="checkbox" id="tick">
+<input type="radio" name="r" id="ra"><input type="radio" name="r" id="rb"><input id="short" minlength="3" value="a"><input id="mail" type="email" value="x"></form>
+<p id="rich">one<br>two<span style="display:none">three</span></p>
+<script>
+const results = [];
+let fails = 0;
+function check(name, got, want) {
+	const ok = Object.is(got, want) || (typeof want === 'object' && JSON.stringify(got) === JSON.stringify(want));
+	if (!ok) { fails++; console.log('FAIL ' + name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); }
+	results.push(ok);
+}
+async function test(name, f) { try { await f(); } catch (e) { fails++; results.push(false); console.log('FAIL ' + name + ': threw ' + e + (e && e.stack ? '\n' + e.stack : '')); } }
+const $ = (i) => document.getElementById(i), box = $('box');
+const comp = (p, v) => { box.style.cssText = ''; box.style.setProperty(p, v); const s = getComputedStyle(box).getPropertyValue(p); box.style.cssText = ''; return s; };
+const frame = () => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+const once = (e, t) => new Promise((f) => e.addEventListener(t, f, { once: true }));
+(async () => {
+await test('values', () => {
+	for (const [p, v, w] of [
+		['aspect-ratio', '16/9', '16 / 9'], ['aspect-ratio', '2 auto', 'auto 2 / 1'],
+		['color-scheme', 'light dark', 'light dark'], ['--len', '1em', '16px'], ['--len', 'red', '7px'],
+		['width', 'if(style(--len: 7px): 11px; else: 12px)', '11px'], ['width', 'calc-size(100px, size / 2)', '50px'],
+		['background-size', '10px', '10px auto'], ['width', 'calc(10px * (100px / 1px))', '1000px']])
+		check(p + ': ' + v, comp(p, v), w);
+	check('a container asked', getComputedStyle($('in')).color, 'rgb(1, 2, 3)');
+	check('stretch, of what the insets leave', $('fit').offsetHeight, 40);
+	check('the page as it is dark', comp('forced-color-adjust', 'none'), 'none');
+});
+await test('text as shown', () => {
+	check('innerText', $('rich').innerText, 'one\ntwo');
+	const d = document.createElement('div');
+	d.innerHTML = '<b>x</b>';
+	d.firstChild.outerText = 'a\nb';
+	check('outerText', d.innerHTML, 'a<br>b');
+});
+await test('the last size is kept', async () => {
+	const k = $('keep');
+	check('as it is', [k.clientWidth, k.clientHeight], [120, 40]);
+	await frame();
+	k.classList.add('skip');
+	check('skipped, as it was', [k.clientWidth, k.clientHeight], [120, 40]);
+	k.style.containIntrinsicSize = '5px 6px';
+	check('not when not auto', [k.clientWidth, k.clientHeight], [5, 6]);
+});
+await test('click activation', () => {
+	const t = $('tick'), l = [];
+	for (const e of ['click', 'input', 'change'])
+		t.addEventListener(e, () => l.push(e + ' ' + t.checked));
+	t.click();
+	check('told in order', l, ['click true', 'input true', 'change true']);
+	t.addEventListener('click', (e) => e.preventDefault(), { once: true });
+	t.click();
+	check('taken back', t.checked, true);
+	$('lab').click();
+	check('by its label', t.checked, false);
+	$('ra').click();
+	$('rb').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+	check('a radio by an event', [$('ra').checked, $('rb').checked], [false, true]);
+	let n = 0;
+	$('off').addEventListener('click', () => n++);
+	$('off').click();
+	check('disabled: not told', n, 0);
+});
+await test('details of a name', async () => {
+	const g = once($('d2'), 'toggle');
+	$('s2').click();
+	check('one open', [$('d1').open, $('d2').open], [false, true]);
+	const e = await g;
+	check('toggle', [e.oldState, e.newState], ['closed', 'open']);
+});
+await test('validity', () => {
+	check('set by script, not typed', $('short').validity.tooShort, false);
+	check('email', [$('mail').validity.typeMismatch, $('mail').matches(':user-invalid'), $('mail').matches(':invalid')], [true, false, true]);
+});
+await test('element internals', () => {
+	customElements.define('x-in', class extends HTMLElement {
+		static formAssociated = true;
+		constructor() { super(); this.i = this.attachInternals(); }
+	});
+	const x = document.createElement('x-in');
+	$('f').append(x);
+	x.i.setFormValue('v');
+	x.setAttribute('name', 'n');
+	x.i.states.add('on');
+	check('value and state', [new FormData($('f')).get('n'), x.matches(':state(on)'), x.matches(':state(no)')], ['v', true, false]);
+	x.i.setValidity({ customError: true }, 'no');
+	check('validity', [x.i.validationMessage, x.matches(':invalid')], ['no', true]);
+});
+await test('focus into a shadow tree', () => {
+	const h = document.createElement('div');
+	document.body.append(h);
+	h.attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input>';
+	h.focus();
+	check('the first of it', [document.activeElement === h, h.shadowRoot.activeElement.localName], [true, 'input']);
+	h.remove();
+});
+await test('drag data', () => {
+	const t = new DataTransfer();
+	t.setData('text', 'a');
+	t.setData('text/uri-list', '# c\r\nhttp://a/\r\nhttp://b/');
+	check('types', [...t.types], ['text/plain', 'text/uri-list']);
+	check('url', t.getData('url'), 'http://a/');
+	t.clearData('text/plain');
+	check('cleared', t.getData('text'), '');
+});
+await test('sheets', async () => {
+	const l = document.createElement('link');
+	l.rel = 'stylesheet';
+	l.href = 'data:text/css,%23box{margin-left:3px}';
+	const got = once(l, 'load');
+	document.head.append(l);
+	await got;
+	check('loaded when told', getComputedStyle(box).marginLeft, '3px');
+	const s = document.createElement('style');
+	s.textContent = '#box { margin-left: 4px }';
+	document.head.append(s);
+	const was = s.sheet;
+	s.firstChild.data = '#box { margin-left: 5px }';
+	check('a new sheet for new text', [s.sheet !== was, getComputedStyle(box).marginLeft], [true, '5px']);
+	const now = s.sheet;
+	now.insertRule('#box { margin-left: 6px }', 1);
+	check('the same for a rule put in', [s.sheet === now, now.cssRules.length, getComputedStyle(box).marginLeft], [true, 2, '6px']);
+	check('link relations', [l.relList.supports('stylesheet'), l.relList.supports('x')], [true, false]);
+	const m = document.createElement('meta');
+	m.name = 'color-scheme';
+	m.content = 'dark';
+	box.style.color = 'light-dark(red, blue)';
+	document.documentElement.style.colorScheme = '';
+	document.head.append(m);
+	check('the page dark', getComputedStyle(document.documentElement).colorScheme, 'normal');
+	check('and its colours', getComputedStyle(box).color, 'rgb(0, 0, 255)');
+	m.remove();
+	check('and not', getComputedStyle(box).color, 'rgb(255, 0, 0)');
+});
+await test('the document', () => {
+	const x = new XMLSerializer().serializeToString(new DOMParser().parseFromString('<a xmlns="u"><b c="&lt;&quot;"/></a>', 'text/xml'));
+	check('XML', x, '<a xmlns="u"><b c="&lt;&quot;"/></a>');
+	const a = document.createAttribute('q');
+	a.value = '1';
+	box.setAttributeNode(a);
+	check('attribute node', [box.getAttribute('q'), box.getAttributeNode('q') === a, a.ownerElement === box], ['1', true, true]);
+	const d = document.createElement('div');
+	d.innerHTML = '<i></i>';
+	d.firstChild.replaceWith('t', document.createElement('u'));
+	d.lastChild.before('s');
+	check('replaceWith', d.innerHTML, 'ts<u></u>');
+	const p = document.createElement('div');
+	p.setHTMLUnsafe('<template shadowrootmode="open"><slot></slot></template>k');
+	check('declared shadow tree', [!!p.shadowRoot || !!(p.firstChild && p.firstChild.shadowRoot), p.textContent], [true, 'k']);
+});
+await test('controls', () => {
+	const t = document.createElement('textarea');
+	t.value = 'abc';
+	check('a textarea\'s caret at the end of its value', [t.selectionStart, t.selectionEnd], [3, 3]);
+	t.setRangeText('x', 0, 1);
+	t.defaultValue = 'q';
+	class Off extends HTMLElement { static formAssociated = true; }
+	customElements.define('ui-off', Off);
+	const o = document.createElement('ui-off');
+	let n = 0;
+	o.onclick = () => n++;
+	box.append(o);
+	o.click();
+	o.setAttribute('disabled', '');
+	o.click();
+	check('a disabled custom control not clicked', n, 1);
+	o.remove();
+	const c = document.createElement('canvas').getContext('2d');
+	c.fillStyle = 'red';
+	c.fillStyle = 'rgb(random(1, 200), 0, 0)';
+	check('no random colour on a canvas', c.fillStyle, '#ff0000');
+	box.innerHTML = '<svg><defs><rect width=9 height=9 /></defs></svg>';
+	check('what is only for use has no boxes', box.querySelector('rect').getClientRects().length, 0);
+	box.innerHTML = '';
+});
+await test('a frame\'s document laid out leaves the page\'s columns', async () => {
+	const b = document.createElement('div');
+	b.style.cssText = 'columns: 2; width: 600px';
+	b.innerHTML = '<iframe srcdoc="<p>a" style="border: none; width: 200px; height: 100px"></iframe>'.repeat(4).replace(/<\/iframe>/g, '$&<br>');
+	document.body.append(b);
+	await new Promise((r) => setTimeout(r, 400));
+	const l = [...b.querySelectorAll('iframe')].map((f) => f.getBoundingClientRect().left);
+	check('two in each', [l[0] === l[1], l[2] === l[3], l[2] > l[0] + 200], [true, true, true]);
+	b.remove();
+});
+await test('scroll anchoring that comes to nothing', async () => {
+	const b = document.createElement('div');
+	b.innerHTML = '<div style="height:900px"></div><div style="display:none;height:200px"></div><div style="height:3000px"></div>';
+	document.body.append(b);
+	const frames = async (k) => { while (k--) await new Promise((r) => requestAnimationFrame(r)); };
+	scrollTo(0, 2000);
+	await frames(6);
+	let n = 0;
+	const f = () => n++;
+	addEventListener('scroll', f);
+	const h = b.children[1];
+	h.style.display = 'block';
+	h.offsetTop;
+	h.style.display = 'none';
+	h.offsetTop;
+	await frames(6);
+	check('no scroll told', n, 0);
+	removeEventListener('scroll', f);
+	b.remove();
+	scrollTo(0, 0);
+});
+document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+console.log(document.title);
+})();
+</script></body></html>

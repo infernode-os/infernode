@@ -22,6 +22,7 @@ SYSMODULES=\
 	web/layout.m\
 	web/page.m\
 	web/browser.m\
+	animimage.m\
 
 DISBIN=$ROOT/dis/tests/js
 

@@ -1,0 +1,943 @@
+# The properties of CSS as declared.b reads them: what each takes, in the
+# value definition syntax of CSS Values 4 (section 2), and its initial value.
+#
+#	<type> = syntax
+#	name | initial | syntax			a property; "i " before the initial: inherited
+#	name := longhands | how | syntax	a shorthand; how: box, each, layers or a name declared.b knows
+#	name -> other				another name of the same property
+#
+# and beside the standard's notation, what a value is written without:
+#
+#	x~y	left out where it is written y (x~ alone: always), if
+#		something else says as much
+#	x>y	the keyword x is written y
+#	{..}=	the like of margin's: values equal to those they stand for are left out
+#	<t[a,b]>	a range; b may be left out
+#
+# A type with no line here is one of declared.b's own.
+
+# ---- types ----
+
+<lp> = <length-percentage>
+<lp0> = <length-percentage[0]>
+<size0> = <length-percentage[0]> | <anchor-size>
+<axis> = block | inline | x | y
+<side> = left | right | top | bottom
+<line-width> = <length[0]> | thin | medium | thick
+<line-style> = none | hidden | dotted | dashed | solid | double | groove | ridge | inset | outset
+<visual-box> = content-box | padding-box | border-box
+<geometry-box> = content-box | padding-box | border-box | margin-box | fill-box | stroke-box | view-box
+<coord-box> = content-box | padding-box | border-box | fill-box | stroke-box | view-box
+<size> = auto | <size0> | <sizing>
+<max-size> = none | <size0> | <sizing>
+<sizing> = min-content | max-content | fit-content | stretch | -webkit-fill-available | -webkit-min-content | -webkit-max-content | -webkit-fit-content | -moz-min-content | -moz-max-content | contain | <fit-content()> | <calc-size()> | stretch( <lp0> )
+<fit-content()> = fit-content( <lp0> )
+<inset> = auto | <lp> | <anchor> | <anchor-size>
+<margin> = auto | <lp> | <anchor-size>
+<repeat-style> = repeat-x | repeat-y | <repeat2>
+<rep> = repeat | space | round | no-repeat
+<bg-size> = [ <lp0> | auto ] [ <lp0> | auto ]? | cover | contain
+<attachment> = scroll | fixed | local
+<blend-mode> = normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity
+<overflow> = visible | hidden | clip | scroll | auto | overlay>auto
+<break-between> = auto | avoid | always | all | avoid-page | page | left | right | recto | verso | avoid-column | column | avoid-region | region
+<break-within> = auto | avoid | avoid-page | avoid-column | avoid-region
+
+<content-distribution> = space-between | space-around | space-evenly | stretch
+<overflow-position> = unsafe | safe
+<content-position> = center | start | end | flex-start | flex-end | flow-start | flow-end
+<self-position> = center | start | end | self-start | self-end | flex-start | flex-end | flow-start | flow-end
+<baseline-position> = [ first~ | last ]? baseline
+<self-align> = normal | <overflow-position> normal | stretch | <baseline-position> | anchor-center | <overflow-position>? <self-position>
+
+<image> = <url> | <gradient> | <image-set()> | <cross-fade()> | <image()> | <light-dark-image> | <paint> | element( <id-selector> )
+<image()> = image( [ ltr | rtl ]? [ [ <url> | <string> ]? , <color>? ]! ) | image( <color> )
+<image-set()> = image-set( <image-set-option># ) | -webkit-image-set( <image-set-option># )
+<image-set-option> = [ <image> | <string-url> ] [ <resolution[0]> || type( <string> ) ]?
+<cross-fade()> = cross-fade( <cf-image># ) | -webkit-cross-fade( [ <image> | none ] , [ <image> | none ] , [ <number> | <percentage> ] )
+<cf-image> = [ <image> | <color> ] && <percentage[0,100]>?
+<light-dark-image> = light-dark( [ <image> | none ] , [ <image> | none ] )
+<paint> = paint( <custom-ident> <any>? )
+<gradient> = linear-gradient( [ <linear-side> || <interpolation> ]? , <stops> ) | repeating-linear-gradient( [ <linear-side> || <interpolation> ]? , <stops> ) | radial-gradient( <radial-head>? , <stops> ) | repeating-radial-gradient( <radial-head>? , <stops> ) | conic-gradient( <conic-head>? , <astops> ) | repeating-conic-gradient( <conic-head>? , <astops> ) | -webkit-gradient( <any> ) | -webkit-linear-gradient( <any> ) | -webkit-repeating-linear-gradient( <any> ) | -webkit-radial-gradient( <any> ) | -webkit-repeating-radial-gradient( <any> )
+<linear-side> = <angle0>~180deg | <to-side>~to~bottom
+<to-side> = to [ [ left | right ] || [ top | bottom ] ]
+<radial-head> = [ [ <radial-shape> ]? [ at <position> ]? ]! || <interpolation>
+<radial-shape> = circle && <radial-extent>~farthest-corner | circle~ && <length[0]> | ellipse~ || <radial-extent>~farthest-corner | ellipse~ && <lp0>{2} | circle | <length[0]> | <lp0>{2}
+<radial-extent> = closest-corner | closest-side | farthest-corner | farthest-side
+<conic-head> = [ [ from <angle0> ]? [ at <position> ]? ]! || <interpolation>
+<interpolation> = in [ <rect-space> | <polar-space> [ shorter~ hue~ | [ longer | increasing | decreasing ] hue ]? ]
+<rect-space> = srgb | srgb-linear | display-p3 | display-p3-linear | a98-rgb | prophoto-rgb | rec2020 | lab | oklab | xyz | xyz-d50 | xyz-d65
+<polar-space> = hsl | hwb | lch | oklch
+<stops> = <color-stop> , [ <lp>? , <color-stop> ]# | <color-stop>
+<color-stop> = <color> && <lp>{1,2}?
+<astops> = <acolor-stop> , [ <ap>? , <acolor-stop> ]# | <acolor-stop>
+<acolor-stop> = <color> && <ap>{1,2}?
+<ap> = <angle-percentage0>
+
+<alpha> = <number-or-percentage>
+<shadow> = <color>? && <length>{2} <length[0]>? <length>? && inset?
+<shadow-t> = <color>? && <length>{2} <length[0]>?
+<filter-list> = <filter-function>+
+<filter-function> = <url> | blur( <length[0]>? ) | brightness( <npct[0]>? ) | contrast( <npct[0]>? ) | drop-shadow( <shadow-t> ) | grayscale( <npct1>? ) | hue-rotate( <angle0>? ) | invert( <npct1>? ) | opacity( <npct1>? ) | saturate( <npct[0]>? ) | sepia( <npct1>? )
+<transform-function> = matrix( <number>#{6} ) | matrix3d( <number>#{16} ) | translate( <lp> [ , <lp> ]? ) | translateX( <lp> ) | translateY( <lp> ) | translateZ( <length> ) | translate3d( <lp> , <lp> , <length> ) | scale( <pnum> [ , <pnum> ]? ) | scaleX( <pnum> ) | scaleY( <pnum> ) | scaleZ( <pnum> ) | scale3d( <pnum> , <pnum> , <pnum> ) | rotate( <angle0> ) | rotateX( <angle0> ) | rotateY( <angle0> ) | rotateZ( <angle0> ) | rotate3d( <number> , <number> , <number> , <angle0> ) | skew( <angle0> [ , <angle0>~0deg ]? ) | skewX( <angle0> ) | skewY( <angle0> ) | perspective( [ <length[0]> | none ] )
+
+<basic-shape> = <inset()> | circle( [ <radius1>? [ at <position> ]? ]? ) | ellipse( [ <radius2>? [ at <position> ]? ]? ) | polygon( [ [ nonzero~ | evenodd ]? [ round <length[0]> ]~round~0px? ]? , [ <lp> <lp> ]# ) | <path()> | <shape()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
+<inset()> = inset( <lp>{1,4}= <rounded>? )
+<rounded> = [ round <radii> ]~round~0px
+<radius1> = <lp0> | closest-side~ | farthest-side | closest-corner | farthest-corner
+<radius2> = <radii2>
+<path()> = path( [ [ nonzero~ | evenodd ] , ]? <path-string> )
+<shape()> = shape( [ nonzero~ | evenodd ]? from <coord> , <shape-command># )
+<coord> = <position> | <lp> <lp>
+<shape-command> = move <to-point> | line <to-point> | [ hline | vline ] [ to [ <lp> | <hv-key> ] | by <lp> ] | curve [ to <coord> with <control> [ / <control> ]? | by <lp>{2} with <rcontrol> [ / <rcontrol> ]? ] | smooth [ to <coord> [ with <control> ]? | by <lp>{2} [ with <rcontrol> ]? ] | arc <to-point> of <lp>{1,2} [ [ cw | ccw~ ] || [ large | small~ ] || [ rotate <angle> ]~rotate~0deg ]? | close
+<to-point> = to <coord> | by <lp>{2}
+<hv-key> = left | center | right | top | bottom | x-start | x-end | y-start | y-end
+<control> = <coord> [ from [ start | end | origin ] ]?~from~origin | <lp>{2} [ from [ start | end | origin ] ]?~from~origin
+<rcontrol> = <lp>{2} [ from [ start | end | origin ] ]?~from~start
+
+<easing> = linear | ease | ease-in | ease-out | ease-in-out | step-start>steps(1,~start) | step-end>steps(1) | cubic-bezier( <number[0,1]> , <number> , <number[0,1]> , <number> ) | steps( <steps> ) | linear( <linear-stop># )
+<steps> = <integer[1]> [ , [ jump-start | jump-end~ | jump-both | start | end~ ] ]? | <integer[2]> , jump-none
+<linear-stop> = <number> && <percentage>{0,2}
+
+<line-names> = '[' <grid-name>* ']'
+<fixed-breadth> = <lp0>
+<track-breadth> = <lp0> | <flex[0]> | min-content | max-content | auto
+<inflex-breadth> = <lp0> | min-content | max-content | auto
+<track-size> = <track-breadth> | minmax( <inflex-breadth> , <track-breadth> ) | fit-content( <lp0> )
+<fixed-size> = <lp0> | minmax( <lp0> , <track-breadth> ) | minmax( <inflex-breadth> , <lp0> )
+<track-repeat> = repeat( <integer[1]> , [ <names0> <track-size> ]+ <names0> )
+<auto-repeat> = repeat( [ auto-fill | auto-fit ] , [ <names0> <lanes-size> ]+ <names0> )
+<lanes-size> = <fixed-size> | auto | min-content | max-content | fit-content( <lp0> ) | minmax( <inflex-breadth> , <track-breadth> )
+<fixed-repeat> = repeat( <integer[1]> , [ <names0> <fixed-size> ]+ <names0> )
+<names0> = <line-names>?
+<track-list> = [ <names0> [ <track-size> | <track-repeat> ] ]+ <names0>
+<auto-track-list> = [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0> <auto-repeat> [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0>
+<name-repeat> = repeat( [ <integer[1]> | auto-fill ] , [ <empty-names> | <line-names> ]+ )
+<tracks> = none | <track-list> | <auto-track-list> | subgrid [ <empty-names> | <line-names> | <name-repeat> ]* | masonry
+<grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ <integer[1]>~1 || <grid-ident> ]
+
+<counter-name> = <custom-ident-not-none>
+<counter()> = counter( <counter-name> [ , <counter-style>~decimal ]? ) | counters( <counter-name> , <string> [ , <counter-style>~decimal ]? )
+<counter-style> = <counter-style-name> | symbols( [ cyclic | numeric | alphabetic | symbolic~ | fixed ]? [ <string> | <image> ]+ )
+<content-item> = <string> | <counter()> | <quote> | <image> | contents | leader( [ dotted | solid | space | <string> ] ) | attr( <any> ) | target-counter( <any> ) | target-text( <any> ) | target-counters( <any> )
+<quote> = open-quote | close-quote | no-open-quote | no-close-quote
+
+<timeline> = auto | none | <dashed-ident> | <scroll()> | <view()>
+<scroll()> = scroll( [ [ nearest~ | root | self ] || [ block~ | inline | x | y ] ]? )
+<view()> = view( [ [ block~ | inline | x | y ] || <view-inset>~auto ]? )
+<view-inset> = [ auto | <lp> ]{1,2}=
+<range-name> = cover | contain | entry | exit | entry-crossing | exit-crossing | scroll
+<range-start> = normal | <lp> | <range-name> <lp>~0%?
+<range-end> = normal | <lp> | <range-name> <lp>~100%?
+<position-area> = <parea>
+<ruletracks> = <any>
+<svg-paint> = none | <color> | context-fill | context-stroke | <url> [ none | <color> ]?
+
+# ---- box ----
+
+all | normal | none-of-its-own
+width | auto | <size>
+size := width height | box | <size>{1,2}=
+min-size := min-width min-height | box | <size>{1,2}=
+max-size := max-width max-height | box | <max-size>{1,2}=
+height | auto | <size>
+min-width | auto | <size>
+min-height | auto | <size>
+max-width | none | <max-size>
+max-height | none | <max-size>
+inline-size | auto | <size>
+block-size | auto | <size>
+min-inline-size | auto | <size>
+min-block-size | auto | <size>
+max-inline-size | none | <max-size>
+max-block-size | none | <max-size>
+margin-top | 0px | <margin>
+margin-right | 0px | <margin>
+margin-bottom | 0px | <margin>
+margin-left | 0px | <margin>
+margin-block-start | 0px | <margin>
+margin-block-end | 0px | <margin>
+margin-inline-start | 0px | <margin>
+margin-inline-end | 0px | <margin>
+padding-top | 0px | <lp0>
+padding-right | 0px | <lp0>
+padding-bottom | 0px | <lp0>
+padding-left | 0px | <lp0>
+padding-block-start | 0px | <lp0>
+padding-block-end | 0px | <lp0>
+padding-inline-start | 0px | <lp0>
+padding-inline-end | 0px | <lp0>
+top | auto | <inset>
+right | auto | <inset>
+bottom | auto | <inset>
+left | auto | <inset>
+inset-block-start | auto | <inset>
+inset-block-end | auto | <inset>
+inset-inline-start | auto | <inset>
+inset-inline-end | auto | <inset>
+margin := margin-top margin-right margin-bottom margin-left | box | <margin>{1,4}=
+margin-block := margin-block-start margin-block-end | box | <margin>{1,2}=
+margin-inline := margin-inline-start margin-inline-end | box | <margin>{1,2}=
+padding := padding-top padding-right padding-bottom padding-left | box | <lp0>{1,4}=
+padding-block := padding-block-start padding-block-end | box | <lp0>{1,2}=
+padding-inline := padding-inline-start padding-inline-end | box | <lp0>{1,2}=
+inset := top right bottom left | box | <inset>{1,4}=
+inset-block := inset-block-start inset-block-end | box | <inset>{1,2}=
+inset-inline := inset-inline-start inset-inline-end | box | <inset>{1,2}=
+margin-trim | none | none | [ block || inline ]! | [ block-start || inline-start || block-end || inline-end ]
+box-sizing | content-box | content-box | border-box
+aspect-ratio | auto | auto || <ratio>
+box-decoration-break | slice | slice | clone
+display | inline | <display>
+position | static | static | relative | absolute | sticky | fixed
+float | none | left | right | none | inline-start | inline-end
+clear | none | none | left | right | both | inline-start | inline-end
+visibility | i visible | visible | hidden | collapse
+z-index | auto | auto | <integer>
+order | 0 | <integer>
+overflow-x | visible | <overflow>
+overflow-y | visible | <overflow>
+overflow-inline | visible | <overflow>
+overflow-block | visible | <overflow>
+overflow := overflow-x overflow-y | box | <overflow>{1,2}=
+overflow-clip-margin | 0px | <visual-box>~padding-box || <length>~0px
+overflow-anchor | auto | auto | none
+overlay | none | none | auto
+clip | auto | auto | rect( [ <length> | auto ]#{4} ) | rect( [ <length> | auto ]{4} )
+zoom | 1 | normal | reset | <npct[0]>
+isolation | auto | auto | isolate
+path-length | none | none | <length[0]>
+scroll-axis-lock | auto | auto | none
+resize | none | none | both | horizontal | vertical | block | inline
+object-fit | fill | fill | none | contain | cover | scale-down | contain~ && scale-down | cover && scale-down
+object-position | 50% 50% | <position>
+object-view-box | none | none | <inset()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
+image-orientation | i from-image | from-image | none
+image-rendering | i auto | auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast
+opacity | 1 | <pnum>
+mix-blend-mode | normal | <blend-mode> | plus-lighter | plus-darker
+field-sizing | fixed | content | fixed
+interpolate-size | i numeric-only | numeric-only | allow-keywords
+interactivity | i auto | auto | inert
+appearance | none | none | auto | base | base-select | menulist-button | textfield | button | checkbox | radio | listbox | menulist | meter | progress-bar | searchfield | textarea | push-button | square-button | slider-horizontal | slider-vertical | sliderthumb-horizontal | sliderthumb-vertical | media-slider | media-sliderthumb | media-volume-slider | media-volume-sliderthumb | inner-spin-button | searchfield-cancel-button | slider-vertical
+frame-sizing | auto | auto | content-width | content-height | content-inline-size | content-block-size
+
+contain | none | none | strict | content | [ [ size | inline-size ] || layout || style || paint ]
+content-visibility | visible | visible | auto | hidden
+contain-intrinsic-width | none | auto? [ none | <length[0]> ]
+contain-intrinsic-height | none | auto? [ none | <length[0]> ]
+contain-intrinsic-inline-size | none | auto? [ none | <length[0]> ]
+contain-intrinsic-block-size | none | auto? [ none | <length[0]> ]
+contain-intrinsic-size := contain-intrinsic-width contain-intrinsic-height | box | [ auto? [ none | <length[0]> ] ]{1,2}=
+container-type | normal | normal | [ size | inline-size ] || scroll-state || anchored
+container-name | none | none | <container-ident>+
+container := container-name container-type | each | <'container-name'> [ / <'container-type'>~normal ]?
+will-change | auto | auto | <will-change-name>#
+
+# ---- borders and backgrounds ----
+
+border-top-width | medium | <line-width>
+border-right-width | medium | <line-width>
+border-bottom-width | medium | <line-width>
+border-left-width | medium | <line-width>
+border-block-start-width | medium | <line-width>
+border-block-end-width | medium | <line-width>
+border-inline-start-width | medium | <line-width>
+border-inline-end-width | medium | <line-width>
+border-top-style | none | <line-style>
+border-right-style | none | <line-style>
+border-bottom-style | none | <line-style>
+border-left-style | none | <line-style>
+border-block-start-style | none | <line-style>
+border-block-end-style | none | <line-style>
+border-inline-start-style | none | <line-style>
+border-inline-end-style | none | <line-style>
+border-top-color | currentcolor | <color>
+border-right-color | currentcolor | <color>
+border-bottom-color | currentcolor | <color>
+border-left-color | currentcolor | <color>
+border-block-start-color | currentcolor | <color>
+border-block-end-color | currentcolor | <color>
+border-inline-start-color | currentcolor | <color>
+border-inline-end-color | currentcolor | <color>
+border-width := border-top-width border-right-width border-bottom-width border-left-width | box | <line-width>{1,4}=
+border-style := border-top-style border-right-style border-bottom-style border-left-style | box | <line-style>{1,4}=
+border-color := border-top-color border-right-color border-bottom-color border-left-color | box | <color>{1,4}=
+border-block-width := border-block-start-width border-block-end-width | box | <line-width>{1,2}=
+border-block-style := border-block-start-style border-block-end-style | box | <line-style>{1,2}=
+border-block-color := border-block-start-color border-block-end-color | box | <color>{1,2}=
+border-inline-width := border-inline-start-width border-inline-end-width | box | <line-width>{1,2}=
+border-inline-style := border-inline-start-style border-inline-end-style | box | <line-style>{1,2}=
+border-inline-color := border-inline-start-color border-inline-end-color | box | <color>{1,2}=
+border-top := border-top-width border-top-style border-top-color | each | <'border-top-width'>~medium || <'border-top-style'>~none || <'border-top-color'>~currentcolor
+border-right := border-right-width border-right-style border-right-color | each | <'border-right-width'>~medium || <'border-right-style'>~none || <'border-right-color'>~currentcolor
+border-bottom := border-bottom-width border-bottom-style border-bottom-color | each | <'border-bottom-width'>~medium || <'border-bottom-style'>~none || <'border-bottom-color'>~currentcolor
+border-left := border-left-width border-left-style border-left-color | each | <'border-left-width'>~medium || <'border-left-style'>~none || <'border-left-color'>~currentcolor
+border-block-start := border-block-start-width border-block-start-style border-block-start-color | each | <'border-block-start-width'>~medium || <'border-block-start-style'>~none || <'border-block-start-color'>~currentcolor
+border-block-end := border-block-end-width border-block-end-style border-block-end-color | each | <'border-block-end-width'>~medium || <'border-block-end-style'>~none || <'border-block-end-color'>~currentcolor
+border-inline-start := border-inline-start-width border-inline-start-style border-inline-start-color | each | <'border-inline-start-width'>~medium || <'border-inline-start-style'>~none || <'border-inline-start-color'>~currentcolor
+border-inline-end := border-inline-end-width border-inline-end-style border-inline-end-color | each | <'border-inline-end-width'>~medium || <'border-inline-end-style'>~none || <'border-inline-end-color'>~currentcolor
+border := border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color border-image-source border-image-slice border-image-width border-image-outset border-image-repeat | border | <'border-top-width'>~medium || <'border-top-style'>~none || <'border-top-color'>~currentcolor
+border-block := border-block-start-width border-block-end-width border-block-start-style border-block-end-style border-block-start-color border-block-end-color | border | <'border-block-start-width'>~medium || <'border-block-start-style'>~none || <'border-block-start-color'>~currentcolor
+border-inline := border-inline-start-width border-inline-end-width border-inline-start-style border-inline-end-style border-inline-start-color border-inline-end-color | border | <'border-inline-start-width'>~medium || <'border-inline-start-style'>~none || <'border-inline-start-color'>~currentcolor
+border-top-left-radius | 0px | <lp0>{1,2}=
+border-top-right-radius | 0px | <lp0>{1,2}=
+border-bottom-right-radius | 0px | <lp0>{1,2}=
+border-bottom-left-radius | 0px | <lp0>{1,2}=
+border-start-start-radius | 0px | <lp0>{1,2}=
+border-start-end-radius | 0px | <lp0>{1,2}=
+border-end-start-radius | 0px | <lp0>{1,2}=
+border-end-end-radius | 0px | <lp0>{1,2}=
+border-radius := border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius | radius | <radii>
+border-top-radius := border-top-left-radius border-top-right-radius | radius | <radii-pair>
+border-right-radius := border-top-right-radius border-bottom-right-radius | radius | <radii-pair>
+border-bottom-radius := border-bottom-left-radius border-bottom-right-radius | radius | <radii-pair>
+border-left-radius := border-top-left-radius border-bottom-left-radius | radius | <radii-pair>
+border-block-start-radius := border-start-start-radius border-start-end-radius | radius | <radii-pair>
+border-block-end-radius := border-end-start-radius border-end-end-radius | radius | <radii-pair>
+border-inline-start-radius := border-start-start-radius border-end-start-radius | radius | <radii-pair>
+border-inline-end-radius := border-start-end-radius border-end-end-radius | radius | <radii-pair>
+corner-top-left-shape | round | <corner-shape>
+corner-top-right-shape | round | <corner-shape>
+corner-bottom-right-shape | round | <corner-shape>
+corner-bottom-left-shape | round | <corner-shape>
+corner-start-start-shape | round | <corner-shape>
+corner-start-end-shape | round | <corner-shape>
+corner-end-start-shape | round | <corner-shape>
+corner-end-end-shape | round | <corner-shape>
+<corner-shape> = round | scoop | bevel | notch | square | squircle | superellipse( [ <number> | infinity | -infinity ] )
+corner-shape := corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape | box | <corner-shape>{1,4}=
+corner := border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape | corner | <corner4>
+corner-top := border-top-left-radius border-top-right-radius corner-top-left-shape corner-top-right-shape | corner | <corner2>
+corner-right := border-top-right-radius border-bottom-right-radius corner-top-right-shape corner-bottom-right-shape | corner | <corner2>
+corner-bottom := border-bottom-left-radius border-bottom-right-radius corner-bottom-left-shape corner-bottom-right-shape | corner | <corner2>
+corner-left := border-top-left-radius border-bottom-left-radius corner-top-left-shape corner-bottom-left-shape | corner | <corner2>
+corner-block-start := border-start-start-radius border-start-end-radius corner-start-start-shape corner-start-end-shape | corner | <corner2>
+corner-block-end := border-end-start-radius border-end-end-radius corner-end-start-shape corner-end-end-shape | corner | <corner2>
+corner-inline-start := border-start-start-radius border-end-start-radius corner-start-start-shape corner-end-start-shape | corner | <corner2>
+corner-inline-end := border-start-end-radius border-end-end-radius corner-start-end-shape corner-end-end-shape | corner | <corner2>
+corner-top-left := border-top-left-radius corner-top-left-shape | corner | <corner1>
+corner-top-right := border-top-right-radius corner-top-right-shape | corner | <corner1>
+corner-bottom-right := border-bottom-right-radius corner-bottom-right-shape | corner | <corner1>
+corner-bottom-left := border-bottom-left-radius corner-bottom-left-shape | corner | <corner1>
+corner-start-start := border-start-start-radius corner-start-start-shape | corner | <corner1>
+corner-start-end := border-start-end-radius corner-start-end-shape | corner | <corner1>
+corner-end-start := border-end-start-radius corner-end-start-shape | corner | <corner1>
+corner-end-end := border-end-end-radius corner-end-end-shape | corner | <corner1>
+corner-top-shape := corner-top-left-shape corner-top-right-shape | box | <corner-shape>{1,2}=
+corner-right-shape := corner-top-right-shape corner-bottom-right-shape | box | <corner-shape>{1,2}=
+corner-bottom-shape := corner-bottom-left-shape corner-bottom-right-shape | box | <corner-shape>{1,2}=
+corner-left-shape := corner-top-left-shape corner-bottom-left-shape | box | <corner-shape>{1,2}=
+corner-block-start-shape := corner-start-start-shape corner-start-end-shape | box | <corner-shape>{1,2}=
+corner-block-end-shape := corner-end-start-shape corner-end-end-shape | box | <corner-shape>{1,2}=
+corner-inline-start-shape := corner-start-start-shape corner-end-start-shape | box | <corner-shape>{1,2}=
+corner-inline-end-shape := corner-start-end-shape corner-end-end-shape | box | <corner-shape>{1,2}=
+border-image-source | none | none | <image>
+border-image-slice | 100% | <npct[0]>{1,4}= && fill?
+border-image-width | 1 | [ <number[0]> | <lp0> | auto ]{1,4}=
+border-image-outset | 0 | [ <number[0]> | <length[0]> ]{1,4}=
+border-image-repeat | stretch | [ stretch | repeat | round | space ]{1,2}=
+border-image := border-image-source border-image-slice border-image-width border-image-outset border-image-repeat | border-image | <'border-image-source'>~none || <bislice> || <'border-image-repeat'>~stretch
+<bislice> = <'border-image-slice'>~100% [ / <'border-image-width'> | / <'border-image-width'>? / <'border-image-outset'> ]?
+border-collapse | i separate | collapse | separate
+border-spacing | i 0px | <length[0]>{1,2}=
+box-shadow | none | none | <shadow>#
+outline-width | medium | <line-width>
+outline-style | none | auto | none | dotted | dashed | solid | double | groove | ridge | inset | outset
+outline-color | auto | auto | <color>
+outline-offset | 0px | <length> | inset
+outline := outline-width outline-style outline-color | outline | <'outline-width'>~medium || <'outline-style'>~none || <'outline-color'>~currentcolor
+
+background-color | transparent | <color>
+background-image | none | [ none | <image> ]#
+background-repeat | repeat | <repeat-style>#
+background-position-x | 0% | [ center | [ left | right | x-start | x-end ]? <lp>? ]!#
+background-position-y | 0% | [ center | [ top | bottom | y-start | y-end ]? <lp>? ]!#
+background-position := background-position-x background-position-y | position | <bg-position>#
+background-size | auto | <bg-size2>#
+background-attachment | scroll | <attachment>#
+background-origin | padding-box | <visual-box>#
+background-clip | border-box | <bg-clip>#
+<bg-clip> = <visual-box> | border-area || text
+background-blend-mode | normal | <blend-mode>#
+background := background-image background-position-x background-position-y background-size background-repeat background-attachment background-origin background-clip background-color | background | <bg-layer>#
+<bg-layer> = <'background-color:1'>~transparent || <'background-image:1'>~none || <bg-position1> || <'background-repeat:1'>~repeat || <'background-attachment:1'>~scroll || <'background-origin:1'> || <'background-clip:1'>
+<bg-position1> = <bg-position>~0%~0% [ / <'background-size:1'>~auto ]?
+
+mask-image | none | [ none | <image> | <url> ]#
+mask-mode | match-source | [ match-source | alpha | luminance ]#
+mask-repeat | repeat | <repeat-style>#
+mask-position | 0% 0% | <position>#
+mask-clip | border-box | [ <geometry-box> | no-clip ]#
+mask-origin | border-box | <geometry-box>#
+mask-size | auto | <bg-size2>#
+mask-composite | add | [ add | subtract | intersect | exclude ]#
+mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode | mask | <mask-layer>#
+<mask-layer> = <'mask-image:1'>~none || <mask-position1> || <'mask-repeat:1'>~repeat || <'mask-origin:1'> || <maskclip1> || <'mask-composite:1'>~add || <'mask-mode:1'>~match-source
+<mask-position1> = <'mask-position:1'>~0%~0% [ / <'mask-size:1'>~auto ]?
+<maskclip1> = <'mask-clip:1'>
+mask-type | luminance | luminance | alpha
+mask-border-source | none | none | <image>
+mask-border-slice | 0 | <npct[0]>{1,4}= && fill?
+mask-border-width | auto | [ <lp0> | <number[0]> | auto ]{1,4}=
+mask-border-outset | 0 | [ <length[0]> | <number[0]> ]{1,4}=
+mask-border-repeat | stretch | [ stretch | repeat | round | space ]{1,2}=
+mask-border-mode | alpha | luminance | alpha
+clip-path | none | none | <url> | <basic-shape> || <geometry-box>~border-box | <geometry-box>
+clip-rule | i nonzero | nonzero | evenodd
+filter | none | none | <filter-list>
+backdrop-filter | none | none | <filter-list>
+border-shape | none | none | [ <basic-shape> [ <geometry-box> | half-border-box ]? ]{1,2}
+shape-outside | none | none | <basic-shape> || [ margin-box~ | content-box | padding-box | border-box ] | margin-box | <image>
+shape-margin | 0px | <lp0>
+shape-image-threshold | 0 | <pnum>
+
+# ---- color ----
+
+color | i canvastext | <color>
+accent-color | i auto | auto | <color>
+caret-color | i auto | auto | <color> [ auto | <color> ]?
+caret-shape | i auto | auto | bar | block | underscore
+caret-animation | i auto | auto | manual
+color-scheme | i normal | normal | <color-scheme>
+print-color-adjust | i economy | economy | exact
+forced-color-adjust | i auto | auto | none | preserve-parent-color
+scrollbar-color | i auto | auto | <color>{2}
+scrollbar-width | auto | auto | thin | none
+scrollbar-gutter | auto | auto | stable && both-edges?
+dynamic-range-limit | i no-limit | standard | no-limit | constrained-high | constrained | dynamic-range-limit-mix( <any> )
+
+# ---- fonts and text ----
+
+font-family | i Times | <family>#
+font-size | i medium | xx-small | x-small | small | medium | large | x-large | xx-large | xxx-large | larger | smaller | math | -webkit-xxx-large | <lp0>
+font-weight | i normal | normal | bold | bolder | lighter | <number[1,1000]>
+font-style | i normal | normal | italic | oblique <angle[-90,90]>?
+font-stretch | i normal | <font-stretch>
+<font-stretch> = <percentage[0]> | <font-stretch3>
+<font-stretch3> = normal | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded
+font-size-adjust | i none | none | [ ex-height~ | cap-height | ch-width | ic-width | ic-height ]? [ from-font | <number[0]> ]
+font-kerning | i auto | auto | normal | none
+font-optical-sizing | i auto | auto | none
+font-feature-settings | i normal | normal | <feature-tag>#
+font-variation-settings | i normal | normal | [ <tag> <number> ]#
+font-language-override | i normal | normal | <string>
+font-palette | i normal | normal | light | dark | <dashed-ident> | <palette-mix()>
+font-synthesis-weight | i auto | auto | none
+font-synthesis-style | i auto | auto | none | oblique-only
+font-synthesis-small-caps | i auto | auto | none
+font-synthesis-position | i auto | auto | none
+font-synthesis := font-synthesis-weight font-synthesis-style font-synthesis-small-caps font-synthesis-position | synthesis | none | weight || [ style | oblique-only ] || small-caps || position
+font-variant-ligatures | i normal | normal | none | <ligatures>
+<ligatures> = [ common-ligatures | no-common-ligatures ] || [ discretionary-ligatures | no-discretionary-ligatures ] || [ historical-ligatures | no-historical-ligatures ] || [ contextual | no-contextual ]
+font-variant-caps | i normal | normal | <caps>
+<caps> = small-caps | all-small-caps | petite-caps | all-petite-caps | unicase | titling-caps
+font-variant-numeric | i normal | normal | <numeric>
+<numeric> = [ lining-nums | oldstyle-nums ] || [ proportional-nums | tabular-nums ] || [ diagonal-fractions | stacked-fractions ] || ordinal || slashed-zero
+font-variant-east-asian | i normal | normal | <east-asian>
+<east-asian> = [ jis78 | jis83 | jis90 | jis04 | simplified | traditional ] || [ full-width | proportional-width ] || ruby
+font-variant-alternates | i normal | normal | <alternates>
+<alternates> = stylistic( <custom-ident> ) || historical-forms || styleset( <custom-ident># ) || character-variant( <custom-ident># ) || swash( <custom-ident> ) || ornaments( <custom-ident> ) || annotation( <custom-ident> )
+font-variant-position | i normal | normal | sub | super
+font-variant-emoji | i normal | normal | text | emoji | unicode
+font-variant := font-variant-ligatures font-variant-caps font-variant-alternates font-variant-numeric font-variant-east-asian font-variant-position font-variant-emoji | variant | normal | none | <ligatures:font-variant-ligatures> || <caps:font-variant-caps> || <alternates:font-variant-alternates> || <numeric:font-variant-numeric> || <east-asian:font-variant-east-asian> || [ sub | super ]:font-variant-position || [ text | emoji | unicode ]:font-variant-emoji
+line-height | i normal | normal | <number[0]> | <lp0>
+font := font-style font-variant-ligatures font-variant-caps font-variant-alternates font-variant-numeric font-variant-east-asian font-variant-position font-variant-emoji font-weight font-stretch font-size line-height font-family font-size-adjust font-kerning font-optical-sizing font-feature-settings font-variation-settings font-language-override | font | caption | icon | menu | message-box | small-caption | status-bar | [ <'font-style'>~normal || [ normal~ | small-caps ]:font-variant-caps || <'font-weight'>~normal || <font-stretch3:font-stretch>~normal ]? <'font-size'> [ / <'line-height'>~normal ]? <'font-family'>
+text-rendering | i auto | auto | optimizeSpeed | optimizeLegibility | geometricPrecision
+-webkit-font-smoothing | i auto | auto | none | antialiased | subpixel-antialiased
+letter-spacing | i normal | normal | <lp>
+word-spacing | i normal | normal | <lp>
+text-align | i start | start | end | left | right | center | justify | match-parent | justify-all | -webkit-left | -webkit-right | -webkit-center
+text-align-last | i auto | auto | start | end | left | right | center | justify | match-parent
+text-justify | i auto | auto | none | inter-word | inter-character | distribute>inter-character
+text-indent | i 0px | <lp> && hanging? && each-line?
+text-transform | i none | none | math-auto | [ capitalize | uppercase | lowercase ] || full-width || full-size-kana
+text-overflow | clip | [ clip | ellipsis | <string> ]{1,2}
+text-shadow | i none | none | <shadow-t>#
+white-space-collapse | i collapse | collapse | preserve | preserve-breaks | preserve-spaces | break-spaces
+text-wrap-mode | i wrap | wrap | nowrap
+text-wrap-style | i auto | auto | balance | stable | pretty
+text-wrap := text-wrap-mode text-wrap-style | each | <'text-wrap-mode'>~wrap || <'text-wrap-style'>~auto
+white-space := white-space-collapse text-wrap-mode white-space-trim | white-space | normal | pre | pre-wrap | pre-line | <'white-space-collapse'>~collapse || <'text-wrap-mode'>~wrap || <'white-space-trim'>~none
+white-space-trim | none | none | discard-before || discard-after || discard-inner
+wrap-inside | auto | auto | avoid
+word-break | i normal | normal | manual | keep-all | break-all | break-word | auto-phrase
+line-break | i auto | auto | loose | normal | strict | anywhere | after-white-space
+overflow-wrap | i normal | normal | break-word | anywhere
+word-space-transform | i none | none | [ space | ideographic-space ] && auto-phrase?
+hyphens | i manual | none | manual | auto
+hyphenate-character | i auto | auto | <string>
+hyphenate-limit-chars | i auto | <hyphenate-limit>
+hyphenate-limit-lines | i no-limit | no-limit | <integer[0]>
+hanging-punctuation | i none | none | [ first || [ force-end | allow-end ] || last ]
+tab-size | i 8 | <number[0]> | <length[0]>
+text-decoration-line | none | none | underline || overline || line-through || blink | spelling-error | grammar-error
+text-decoration-style | solid | solid | double | dotted | dashed | wavy
+text-decoration-color | currentcolor | <color>
+text-decoration-thickness | auto | auto | from-font | <lp>
+text-decoration := text-decoration-line text-decoration-thickness text-decoration-style text-decoration-color | each | <'text-decoration-line'>~none || <'text-decoration-thickness'>~auto || <'text-decoration-style'>~solid || <'text-decoration-color'>~currentcolor
+text-decoration-skip-ink | i auto | auto | none | all
+text-decoration-skip-spaces | i start end | none | all | start || end
+text-decoration-inset | 0px | auto | <lp>{1,2}=
+text-underline-offset | i auto | auto | <lp>
+text-underline-position | i auto | auto | [ from-font | under ] || [ left | right ]
+text-emphasis-style | i none | none | [ filled~ | open ] || [ dot | circle | double-circle | triangle | sesame ] | <string>
+text-emphasis-color | i currentcolor | <color>
+text-emphasis := text-emphasis-style text-emphasis-color | each | <'text-emphasis-style'>~none || <'text-emphasis-color'>~currentcolor
+text-emphasis-position | i over | auto | [ over | under ] && [ right~ | left ]?
+text-autospace | i no-autospace | normal | auto | no-autospace | [ ideograph-alpha || ideograph-numeric || punctuation || [ insert | replace ] ]
+text-spacing-trim | i normal | normal | space-all | space-first | trim-start | trim-both | trim-all | auto
+text-spacing := text-spacing-trim text-autospace | spacing | none | auto | <'text-spacing-trim'>~normal || <'text-autospace'>~normal
+text-box-trim | none | none | trim-start | trim-end | trim-both
+text-box-edge | i auto | auto | <text-edge>
+<text-edge> = <text-edge2>
+text-box := text-box-trim text-box-edge | text-box | normal | <'text-box-trim'> || <'text-box-edge'>
+text-orientation | i mixed | mixed | upright | sideways
+text-combine-upright | i none | none | all
+writing-mode | i horizontal-tb | horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr | lr>horizontal-tb | lr-tb>horizontal-tb | rl>horizontal-tb | tb>vertical-rl | tb-rl>vertical-rl
+direction | i ltr | ltr | rtl
+unicode-bidi | normal | normal | embed | isolate | bidi-override | isolate-override | plaintext | -webkit-isolate>isolate
+vertical-align | baseline | <vertical-align>
+<vertical-align> = baseline | sub | super | text-top | text-bottom | middle | top | bottom | center | <lp> | -webkit-baseline-middle | alphabetic | ideographic | central | mathematical
+alignment-baseline | baseline | baseline | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top | auto
+baseline-shift | 0px | <lp> | sub | super | top | center | bottom
+baseline-source | auto | auto | first | last
+dominant-baseline | i auto | auto | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top
+initial-letter | normal | normal | <number[1]> [ <integer[1]> | drop | raise ]? | [ drop | raise ] && <number[1]>
+ruby-align | i space-around | start | center | space-between | space-around
+ruby-position | i over | over | under | inter-character
+ruby-overhang | i auto | auto | none | spaces
+ruby-merge | i separate | separate | merge | auto
+quotes | i auto | none | auto | match-parent | [ <string> <string> ]+
+content | normal | normal | none | [ <image> | <content-item>+ ] [ / [ <string> | <counter()> | attr( <any> ) ]+ ]?
+counter-increment | none | none | <counter-inc1>
+counter-reset | none | none | <counter-res0>
+counter-set | none | none | <counter-set0>
+list-style-type | i disc | none | <counter-style> | <string>
+list-style-position | i outside | inside | outside
+list-style-image | i none | none | <image>
+list-style := list-style-position list-style-image list-style-type | list-style | <'list-style-position'>~outside || <'list-style-image'>~none || <'list-style-type'>~disc
+line-clamp | none | none | ellipsis>auto | <integer[1]> || auto || [ ellipsis~ | no-ellipsis | <string> ] || -webkit-legacy
+max-lines | none | none | <integer[1]> || auto
+block-ellipsis | i no-ellipsis | none>no-ellipsis | no-ellipsis | auto | ellipsis | <string>
+continue | auto | auto | normal | discard | collapse | -webkit-legacy
+-webkit-line-clamp | none | none | <integer[1]>
+-webkit-box-orient | horizontal | horizontal | vertical | inline-axis | block-axis
+-webkit-box-align | stretch | start | end | center | baseline | stretch
+-webkit-box-pack | start | start | end | center | justify
+-webkit-box-flex | 0 | <number>
+-webkit-box-direction | normal | normal | reverse
+-webkit-box-ordinal-group | 1 | <integer[1]>
+-webkit-box-decoration-break | slice | slice | clone
+-webkit-box-reflect | none | none | <any>
+-webkit-tap-highlight-color | i currentcolor | <color>
+-webkit-text-fill-color | i currentcolor | <color>
+-webkit-text-stroke-color | i currentcolor | <color>
+-webkit-text-stroke-width | i 0px | <line-width>
+-webkit-text-stroke := -webkit-text-stroke-width -webkit-text-stroke-color | each | <'-webkit-text-stroke-width'> || <'-webkit-text-stroke-color'>~currentcolor
+-webkit-text-security | i none | none | disc | circle | square
+-webkit-user-drag | auto | auto | none | element
+-webkit-user-modify | i read-only | read-only | read-write | read-write-plaintext-only
+-webkit-locale | i auto | auto | <string>
+-webkit-rtl-ordering | i logical | logical | visual
+-webkit-app-region | none | none | drag | no-drag
+-webkit-touch-callout | i default | default | none
+-webkit-overflow-scrolling | i auto | auto | touch
+user-select | auto | auto | text | none | contain | all
+text-size-adjust | i auto | auto | none | <percentage[0]>
+line-break-inside | auto | auto
+orphans | i 2 | <integer[1]>
+widows | i 2 | <integer[1]>
+break-before | auto | <break-between>
+break-after | auto | <break-between>
+break-inside | auto | <break-within>
+page | auto | auto | <custom-ident>
+page-break-before := break-before | page-break | auto | always | avoid | left | right
+page-break-after := break-after | page-break | auto | always | avoid | left | right
+page-break-inside := break-inside | page-break | auto | avoid
+math-depth | i 0 | auto-add | add( <integer> ) | <integer>
+math-shift | i normal | normal | compact
+math-style | i normal | normal | compact
+
+# ---- layout ----
+
+flex-direction | row | row | row-reverse | column | column-reverse
+flex-wrap | nowrap | nowrap | <flex-wrap>
+<flex-wrap> = [ wrap~ | wrap-reverse ]? && balance | wrap | wrap-reverse
+flex-flow := flex-direction flex-wrap | each | <'flex-direction'>~row || <'flex-wrap'>~nowrap
+flex-grow | 0 | <number[0]>
+flex-shrink | 1 | <number[0]>
+flex-basis | auto | content | auto | <length-percentage[0]> | <sizing>
+flex := flex-grow flex-shrink flex-basis | flex | none | <'flex-grow'> <'flex-shrink'>? || <'flex-basis'>
+align-content | normal | normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position>
+justify-content | normal | normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ]
+place-content := align-content justify-content | place | <place-content>
+align-items | normal | <self-align>
+align-self | auto | auto | <self-align>
+justify-items | legacy | <self-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ]
+justify-self | auto | auto | <self-align> | <overflow-position>? [ left | right ]
+place-items := align-items justify-items | place | <place-items>
+place-self := align-self justify-self | place | <place-self>
+<place-content> = [ normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position> ] [ normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ] ]?
+<place-items> = <self-align> [ <self-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ] ]?
+<place-self> = [ auto | <self-align> ] [ auto | <self-align> | <overflow-position>? [ left | right ] ]?
+row-gap | normal | normal | <lp0>
+column-gap | normal | normal | <lp0>
+gap := row-gap column-gap | box | [ normal | <lp0> ]{1,2}=
+grid-template-columns | none | <tracks>
+grid-template-rows | none | <tracks>
+grid-template-areas | none | none | <grid-areas>
+grid-auto-columns | auto | <track-size>+
+grid-auto-rows | auto | <track-size>+
+grid-lanes-direction | normal | normal | [ row | column ] <lanes-way>?
+<lanes-way> = fill-reverse track-reverse | track-reverse fill-reverse | fill-reverse | track-reverse
+grid-lanes-pack | normal | normal | dense
+fit-tolerance | normal | normal | infinite | <lp0>
+flow-tolerance -> fit-tolerance
+flex-line-count | 1 | <integer[1]>
+text-group-align | none | none | start | end | left | right | center
+text-fit | none | none | [ grow | shrink ] [ consistent | per-line | per-line-all ]? <percentage[0]>?
+image-resolution | i 1dppx | snap <resolution> from-image | [ from-image || <resolution> ]! snap? | snap [ from-image || <resolution> ]!
+text-align-all | i start | start | end | left | right | center | justify | match-parent
+text-autospace-size | i 0.125 | <number>
+grid-auto-flow | row | [ row~ | column ] || dense
+grid-row-start | auto | <grid-line>
+grid-row-end | auto | <grid-line>
+grid-column-start | auto | <grid-line>
+grid-column-end | auto | <grid-line>
+grid-row := grid-row-start grid-row-end | gridline | <grid-line> [ / <grid-line> ]?
+grid-column := grid-column-start grid-column-end | gridline | <grid-line> [ / <grid-line> ]?
+grid-area := grid-row-start grid-column-start grid-row-end grid-column-end | gridline | <grid-line> [ / <grid-line> ]{0,3}
+grid-template := grid-template-rows grid-template-columns grid-template-areas | grid-template | <grid-template>
+<grid-template> = none | <'grid-template-rows'> / <'grid-template-columns'> | <area-rows> [ / <track-list-only:grid-template-columns> ]?
+<area-rows> = [ <names0:n> <string:a> <track-size:t>? <names0:n> ]+
+<track-list-only> = <track-list>
+grid := grid-template-rows grid-template-columns grid-template-areas grid-auto-flow grid-auto-rows grid-auto-columns | grid | <grid-template> | <'grid-template-rows'> / [ auto-flow:af && dense?:df ] <'grid-auto-columns'>? | [ auto-flow:af && dense?:df ] <'grid-auto-rows'>? / <'grid-template-columns'>
+column-width | auto | auto | <length[0]>
+column-count | auto | auto | <integer[1]>
+column-height | auto | auto | <length[0]>
+column-wrap | auto | auto | nowrap | wrap
+columns := column-width column-count column-height | columns | [ <'column-width'>~auto || <'column-count'>~auto ] [ / <'column-height'>~auto ]?
+column-fill | balance | auto | balance | balance-all
+column-span | none | none | all
+column-rule-width | medium | <ruleval-width>
+column-rule-style | none | <ruleval-style>
+column-rule-color | currentcolor | <ruleval-color>
+row-rule-width | medium | <ruleval-width>
+row-rule-style | none | <ruleval-style>
+row-rule-color | currentcolor | <ruleval-color>
+<ruleval-width> = [ <line-width> | repeat( [ auto | <integer[1]> ] , <line-width># ) ]#
+<ruleval-style> = [ <line-style> | repeat( [ auto | <integer[1]> ] , <line-style># ) ]#
+<ruleval-color> = [ <color> | repeat( [ auto | <integer[1]> ] , <color># ) ]#
+column-rule := column-rule-width column-rule-style column-rule-color | each | <'column-rule-width'>~medium || <'column-rule-style'>~none || <'column-rule-color'>~currentcolor
+row-rule := row-rule-width row-rule-style row-rule-color | each | <'row-rule-width'>~medium || <'row-rule-style'>~none || <'row-rule-color'>~currentcolor
+rule-width := row-rule-width column-rule-width | box | <ruleval-width>
+rule-style := row-rule-style column-rule-style | box | <ruleval-style>
+rule-color := row-rule-color column-rule-color | box | <ruleval-color>
+rule := row-rule-width row-rule-style row-rule-color column-rule-width column-rule-style column-rule-color | rule | <'row-rule-width'>~medium || <'row-rule-style'>~none || <'row-rule-color'>~currentcolor
+column-rule-break | normal | none | normal | intersection
+row-rule-break | normal | none | normal | intersection
+rule-break := row-rule-break column-rule-break | box | none | normal | intersection
+column-rule-visibility-items | all | all | around | between | normal
+row-rule-visibility-items | all | all | around | between | normal
+rule-visibility-items := row-rule-visibility-items column-rule-visibility-items | box | all | around | between | normal
+column-rule-inset-cap-start | 0px | <rule-inset>
+column-rule-inset-cap-end | 0px | <rule-inset>
+column-rule-inset-junction-start | 0px | <rule-inset>
+column-rule-inset-junction-end | 0px | <rule-inset>
+row-rule-inset-cap-start | 0px | <rule-inset>
+row-rule-inset-cap-end | 0px | <rule-inset>
+row-rule-inset-junction-start | 0px | <rule-inset>
+row-rule-inset-junction-end | 0px | <rule-inset>
+<rule-inset> = overlap-join | <lp>
+column-rule-inset-cap := column-rule-inset-cap-start column-rule-inset-cap-end | box | <rule-inset>{1,2}=
+column-rule-inset-junction := column-rule-inset-junction-start column-rule-inset-junction-end | box | <rule-inset>{1,2}=
+row-rule-inset-cap := row-rule-inset-cap-start row-rule-inset-cap-end | box | <rule-inset>{1,2}=
+row-rule-inset-junction := row-rule-inset-junction-start row-rule-inset-junction-end | box | <rule-inset>{1,2}=
+column-rule-inset := column-rule-inset-cap-start column-rule-inset-cap-end column-rule-inset-junction-start column-rule-inset-junction-end | insets | <rule-inset>{1,2}= [ / <rule-inset>{1,2}= ]?
+row-rule-inset := row-rule-inset-cap-start row-rule-inset-cap-end row-rule-inset-junction-start row-rule-inset-junction-end | insets | <rule-inset>{1,2}= [ / <rule-inset>{1,2}= ]?
+rule-inset := row-rule-inset-cap-start row-rule-inset-cap-end row-rule-inset-junction-start row-rule-inset-junction-end column-rule-inset-cap-start column-rule-inset-cap-end column-rule-inset-junction-start column-rule-inset-junction-end | insets | <rule-inset>{1,2}= [ / <rule-inset>{1,2}= ]?
+rule-inset-cap := row-rule-inset-cap-start row-rule-inset-cap-end column-rule-inset-cap-start column-rule-inset-cap-end | twice | <rule-inset>{1,2}=
+rule-inset-junction := row-rule-inset-junction-start row-rule-inset-junction-end column-rule-inset-junction-start column-rule-inset-junction-end | twice | <rule-inset>{1,2}=
+column-rule-inset-start := column-rule-inset-cap-start column-rule-inset-junction-start | box | <rule-inset>
+column-rule-inset-end := column-rule-inset-cap-end column-rule-inset-junction-end | box | <rule-inset>
+row-rule-inset-start := row-rule-inset-cap-start row-rule-inset-junction-start | box | <rule-inset>
+row-rule-inset-end := row-rule-inset-cap-end row-rule-inset-junction-end | box | <rule-inset>
+rule-inset-start := row-rule-inset-cap-start row-rule-inset-junction-start column-rule-inset-cap-start column-rule-inset-junction-start | same | <rule-inset>
+rule-inset-end := row-rule-inset-cap-end row-rule-inset-junction-end column-rule-inset-cap-end column-rule-inset-junction-end | same | <rule-inset>
+rule-overlap | row-over-column | row-over-column | column-over-row
+table-layout | auto | auto | fixed
+caption-side | i top | top | bottom
+empty-cells | i show | show | hide
+reading-flow | normal | normal | source-order | flex-visual | flex-flow | grid-rows | grid-columns | grid-order | grid-lanes-flow | grid-lanes-track | grid-lanes-order
+reading-order | 0 | <integer>
+
+# ---- positioning by anchors ----
+
+anchor-name | none | none | <dashed-ident>#
+anchor-scope | none | none | all | <dashed-ident>#
+position-anchor | auto | auto | normal | none | match-parent | <dashed-ident>
+position-area | none | none | <position-area>
+position-try-order | normal | normal | most-width | most-height | most-block-size | most-inline-size
+position-try-fallbacks | none | none | [ <dashed-ident> || <try-tactic> | <position-area> ]#
+position-try := position-try-order position-try-fallbacks | each | <'position-try-order'>~normal? <'position-try-fallbacks'>
+position-visibility | anchors-visible | always | [ [ anchors-valid | anchor-valid ] || [ anchors-visible | anchor-visible ] || no-overflow ]
+
+# ---- transforms, motion, animation ----
+
+transform | none | none | <transform-function>+
+transform-origin | 50% 50% | <transform-origin>
+transform-box | view-box | content-box | border-box | fill-box | stroke-box | view-box
+transform-style | flat | flat | preserve-3d
+translate | none | none | <translate3>
+rotate | none | none | <rotate3>
+scale | none | none | <scale3>
+perspective | none | none | <length[0]>
+perspective-origin | 50% 50% | <position>
+backface-visibility | visible | visible | hidden
+offset-path | none | none | [ <basic-shape> | <url> | <ray()> ] || <coord-box>~border-box | <coord-box>
+<ray()> = ray( <angle0> && [ closest-side~ | closest-corner | farthest-side | farthest-corner | sides ]? && contain? && [ at <position> ]? )
+offset-distance | 0px | <lp>
+offset-rotate | auto | [ auto | reverse ] || <angle>
+offset-anchor | auto | auto | <position>
+offset-position | normal | auto | normal | <position>
+offset := offset-position offset-path offset-distance offset-rotate offset-anchor | offset | [ <'offset-position'>~normal? [ <'offset-path'> [ <'offset-distance'>~0px || <'offset-rotate'>~auto ]? ]? ]! [ / <'offset-anchor'>~auto ]?
+transition-property | all | none | [ all | <transition-name> ]#
+transition-duration | 0s | <time[0]>#
+transition-delay | 0s | <time>#
+transition-timing-function | ease | <easing>#
+transition-behavior | normal | [ normal | allow-discrete ]#
+transition := transition-property transition-duration transition-timing-function transition-delay transition-behavior | transition | [ [ none | <transition-name> | all ]:transition-property~all || <time[0]:transition-duration>~0s || <easing:transition-timing-function>~ease || <time:transition-delay>~0s || [ normal | allow-discrete ]:transition-behavior~normal ]#
+animation-name | none | [ none | <keyframes-name> ]#
+animation-duration | auto | [ auto | <time[0]> ]#
+animation-delay | 0s | <time>#
+animation-timing-function | ease | <easing>#
+animation-iteration-count | 1 | [ infinite | <number[0]> ]#
+animation-direction | normal | [ normal | reverse | alternate | alternate-reverse ]#
+animation-fill-mode | none | [ none | forwards | backwards | both ]#
+animation-play-state | running | [ running | paused ]#
+animation-composition | replace | [ replace | add | accumulate ]#
+animation-timeline | auto | <timeline>#
+animation-range-start | normal | <range-start>#
+animation-range-end | normal | <range-end>#
+animation-range := animation-range-start animation-range-end | range | [ <range-start:animation-range-start> <range-end:animation-range-end>? ]#
+animation := animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state animation-name animation-timeline animation-range-start animation-range-end | layers | [ [ auto | <time[0]> ]:animation-duration~auto || <easing:animation-timing-function>~ease || <time:animation-delay>~0s || [ infinite | <number[0]> ]:animation-iteration-count~1 || [ normal | reverse | alternate | alternate-reverse ]:animation-direction~normal || [ none | forwards | backwards | both ]:animation-fill-mode~none || [ running | paused ]:animation-play-state~running || [ none | <keyframes-name> ]:animation-name~none ]#
+animation-trigger | none | [ none | [ <dashed-ident> <trigger-action>{1,2} ]+ ]#
+<trigger-action> = none | play | play-once | play-forwards | play-backwards | pause | reset | replay
+trigger-scope | none | none | all | <dashed-ident>#
+timeline-scope | none | none | all | <dashed-ident>#
+scroll-timeline-name | none | [ none | <dashed-ident> ]#
+scroll-timeline-axis | block | <axis>#
+scroll-timeline := scroll-timeline-name scroll-timeline-axis | layers | [ [ none | <dashed-ident> ]:scroll-timeline-name <axis:scroll-timeline-axis>~block? ]#
+view-timeline-name | none | [ none | <dashed-ident> ]#
+view-timeline-axis | block | <axis>#
+view-timeline-inset | auto | <view-inset>#
+view-timeline := view-timeline-name view-timeline-axis view-timeline-inset | layers | [ [ none | <dashed-ident> ]:view-timeline-name [ <axis:view-timeline-axis>~block || <view-inset:view-timeline-inset>~auto ]? ]#
+timeline-trigger := timeline-trigger-name timeline-trigger-source timeline-trigger-activation-range-start timeline-trigger-activation-range-end timeline-trigger-active-range-start timeline-trigger-active-range-end | trigger | [ [ <dashed-ident:timeline-trigger-name> <timeline:timeline-trigger-source>? | <timeline:timeline-trigger-source> ] [ <range-start:timeline-trigger-activation-range-start> <range-end:timeline-trigger-activation-range-end>? ]? [ / [ auto | <range-start> ]:timeline-trigger-active-range-start [ auto | <range-end> ]:timeline-trigger-active-range-end? ]? ]#
+timeline-trigger-name | none | [ none | <dashed-ident> ]#
+timeline-trigger-source | auto | <timeline>#
+timeline-trigger-activation-range-start | normal | <range-start>#
+timeline-trigger-activation-range-end | normal | <range-end>#
+timeline-trigger-active-range-start | auto | [ auto | <range-start> ]#
+timeline-trigger-active-range-end | auto | [ auto | <range-end> ]#
+timeline-trigger-activation-range := timeline-trigger-activation-range-start timeline-trigger-activation-range-end | range | [ <range-start:timeline-trigger-activation-range-start> <range-end:timeline-trigger-activation-range-end>? ]#
+timeline-trigger-active-range := timeline-trigger-active-range-start timeline-trigger-active-range-end | range | [ [ auto | <range-start> ]:timeline-trigger-active-range-start [ auto | <range-end> ]:timeline-trigger-active-range-end? ]#
+view-transition-name | none | none | match-element | auto | <custom-ident>
+view-transition-class | none | none | <custom-ident>+
+view-transition-group | normal | normal | contain | nearest | <custom-ident>
+view-transition-scope | none | none | all
+
+# ---- scrolling and interaction ----
+
+scroll-behavior | auto | auto | smooth
+scroll-snap-type | none | none | [ x | y | block | inline | both | pair ] [ mandatory | proximity~ ]?
+scroll-snap-align | none | [ none | start | end | center ]{1,2}=
+scroll-snap-stop | normal | normal | always
+scroll-margin-top | 0px | <length>
+scroll-margin-right | 0px | <length>
+scroll-margin-bottom | 0px | <length>
+scroll-margin-left | 0px | <length>
+scroll-margin-block-start | 0px | <length>
+scroll-margin-block-end | 0px | <length>
+scroll-margin-inline-start | 0px | <length>
+scroll-margin-inline-end | 0px | <length>
+scroll-margin := scroll-margin-top scroll-margin-right scroll-margin-bottom scroll-margin-left | box | <length>{1,4}=
+scroll-margin-block := scroll-margin-block-start scroll-margin-block-end | box | <length>{1,2}=
+scroll-margin-inline := scroll-margin-inline-start scroll-margin-inline-end | box | <length>{1,2}=
+scroll-padding-top | auto | auto | <lp0>
+scroll-padding-right | auto | auto | <lp0>
+scroll-padding-bottom | auto | auto | <lp0>
+scroll-padding-left | auto | auto | <lp0>
+scroll-padding-block-start | auto | auto | <lp0>
+scroll-padding-block-end | auto | auto | <lp0>
+scroll-padding-inline-start | auto | auto | <lp0>
+scroll-padding-inline-end | auto | auto | <lp0>
+scroll-padding := scroll-padding-top scroll-padding-right scroll-padding-bottom scroll-padding-left | box | [ auto | <lp0> ]{1,4}=
+scroll-padding-block := scroll-padding-block-start scroll-padding-block-end | box | [ auto | <lp0> ]{1,2}=
+scroll-padding-inline := scroll-padding-inline-start scroll-padding-inline-end | box | [ auto | <lp0> ]{1,2}=
+scroll-initial-target | none | none | nearest
+scroll-marker-group | none | none | [ before | after ] || [ links | tabs ]
+scroll-target-group | none | none | auto
+overscroll-behavior-x | auto | auto | contain | none
+overscroll-behavior-y | auto | auto | contain | none
+overscroll-behavior-inline | auto | auto | contain | none
+overscroll-behavior-block | auto | auto | contain | none
+overscroll-behavior := overscroll-behavior-x overscroll-behavior-y | box | [ auto | contain | none ]{1,2}=
+pointer-events | i auto | auto | none | visiblePainted | visibleFill | visibleStroke | visible | painted | fill | stroke | bounding-box | all
+touch-action | auto | auto | none | manipulation | [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom
+cursor | i auto | [ <cursor-image> , ]* <cursor-kw>
+<cursor-image> = [ <cursor-url> | light-dark( [ <cursor-url> | none ] , [ <cursor-url> | none ] ) ] [ <number> <number> ]?
+<cursor-url> = <url> | image-set( <cursor-set-option># ) | -webkit-image-set( <cursor-set-option># )
+<cursor-set-option> = [ <url> | <string-url> ] [ <resolution[0]> || type( <string> ) ]?
+<cursor-kw> = auto | default | none | context-menu | help | pointer | progress | wait | cell | crosshair | text | vertical-text | alias | copy | move | no-drop | not-allowed | grab | grabbing | e-resize | n-resize | ne-resize | nw-resize | s-resize | se-resize | sw-resize | w-resize | ew-resize | ns-resize | nesw-resize | nwse-resize | col-resize | row-resize | all-scroll | zoom-in | zoom-out | -webkit-grab | -webkit-grabbing | -webkit-zoom-in | -webkit-zoom-out
+interest-delay-start | i normal | normal | <time[0]>
+interest-delay-end | i normal | normal | <time[0]>
+interest-delay := interest-delay-start interest-delay-end | box | [ normal | <time[0]> ]{1,2}=
+ime-mode | auto | auto | normal | active | inactive | disabled
+speak | i normal | normal | none | spell-out | digits | literal-punctuation | no-punctuation
+
+# ---- SVG ----
+
+fill | i black | <svg-paint>
+fill-opacity | i 1 | <pnum>
+fill-rule | i nonzero | nonzero | evenodd
+stroke | i none | <svg-paint>
+stroke-opacity | i 1 | <pnum>
+stroke-width | i 1px | <number[0]> | <lp0>
+stroke-linecap | i butt | butt | round | square
+stroke-linejoin | i miter | miter | round | bevel
+stroke-miterlimit | i 4 | <number[0]>
+stroke-dasharray | i none | none | <dasharray>
+stroke-dashoffset | i 0px | <number> | <lp>
+stop-color | black | <color>
+stop-opacity | 1 | <pnum>
+flood-color | black | <color>
+flood-opacity | 1 | <pnum>
+lighting-color | white | <color>
+color-interpolation | i srgb | auto | sRGB | linearRGB
+color-interpolation-filters | i linearrgb | auto | sRGB | linearRGB
+color-rendering | i auto | auto | optimizeSpeed | optimizeQuality
+shape-rendering | i auto | auto | optimizeSpeed | crispEdges | geometricPrecision
+paint-order | i normal | <paint-order>
+text-anchor | i start | start | middle | end
+vector-effect | none | none | non-scaling-stroke
+marker-start | i none | none | <url>
+marker-mid | i none | none | <url>
+marker-end | i none | none | <url>
+marker := marker-start marker-mid marker-end | same | none | <url>
+cx | 0px | <lp> | <number>
+cy | 0px | <lp> | <number>
+r | 0px | <lp0> | <number[0]>
+rx | auto | auto | <lp0> | <number[0]>
+ry | auto | auto | <lp0> | <number[0]>
+x | 0px | <lp> | <number>
+y | 0px | <lp> | <number>
+d | none | none | path( <path-string> )
+buffered-rendering | auto | auto | dynamic | static
+
+# ---- other names ----
+
+word-wrap -> overflow-wrap
+grid-row-gap -> row-gap
+grid-column-gap -> column-gap
+grid-gap -> gap
+font-width -> font-stretch
+-webkit-align-content -> align-content
+-webkit-align-items -> align-items
+-webkit-align-self -> align-self
+-webkit-animation -> animation
+-webkit-animation-delay -> animation-delay
+-webkit-animation-direction -> animation-direction
+-webkit-animation-duration -> animation-duration
+-webkit-animation-fill-mode -> animation-fill-mode
+-webkit-animation-iteration-count -> animation-iteration-count
+-webkit-animation-name -> animation-name
+-webkit-animation-play-state -> animation-play-state
+-webkit-animation-timing-function -> animation-timing-function
+-webkit-appearance -> appearance
+-webkit-backface-visibility -> backface-visibility
+-webkit-background-clip -> background-clip
+-webkit-background-origin -> background-origin
+-webkit-background-size -> background-size
+-webkit-border-bottom-left-radius -> border-bottom-left-radius
+-webkit-border-bottom-right-radius -> border-bottom-right-radius
+-webkit-border-radius -> border-radius
+-webkit-border-top-left-radius -> border-top-left-radius
+-webkit-border-top-right-radius -> border-top-right-radius
+-webkit-box-shadow -> box-shadow
+-webkit-box-sizing -> box-sizing
+-webkit-clip-path -> clip-path
+-webkit-column-count -> column-count
+-webkit-column-gap -> column-gap
+-webkit-column-rule -> column-rule
+-webkit-column-rule-color -> column-rule-color
+-webkit-column-rule-style -> column-rule-style
+-webkit-column-rule-width -> column-rule-width
+-webkit-column-span -> column-span
+-webkit-column-width -> column-width
+-webkit-columns -> columns
+-webkit-filter -> filter
+-webkit-flex -> flex
+-webkit-flex-basis -> flex-basis
+-webkit-flex-direction -> flex-direction
+-webkit-flex-flow -> flex-flow
+-webkit-flex-grow -> flex-grow
+-webkit-flex-shrink -> flex-shrink
+-webkit-flex-wrap -> flex-wrap
+-webkit-font-feature-settings -> font-feature-settings
+-webkit-hyphenate-character -> hyphenate-character
+-webkit-justify-content -> justify-content
+-webkit-line-break -> line-break
+-webkit-logical-height -> block-size
+-webkit-logical-width -> inline-size
+-webkit-margin-after -> margin-block-end
+-webkit-margin-before -> margin-block-start
+-webkit-margin-end -> margin-inline-end
+-webkit-margin-start -> margin-inline-start
+-webkit-mask -> mask
+-webkit-mask-clip -> mask-clip
+-webkit-mask-composite -> mask-composite
+-webkit-mask-image -> mask-image
+-webkit-mask-origin -> mask-origin
+-webkit-mask-position -> mask-position
+-webkit-mask-repeat -> mask-repeat
+-webkit-mask-size -> mask-size
+-webkit-mask-box-image-source -> mask-border-source
+-webkit-mask-box-image-slice -> mask-border-slice
+-webkit-mask-box-image-width -> mask-border-width
+-webkit-mask-box-image-outset -> mask-border-outset
+-webkit-mask-box-image-repeat -> mask-border-repeat
+-webkit-max-logical-height -> max-block-size
+-webkit-max-logical-width -> max-inline-size
+-webkit-min-logical-height -> min-block-size
+-webkit-min-logical-width -> min-inline-size
+-webkit-opacity -> opacity
+-webkit-order -> order
+-webkit-padding-after -> padding-block-end
+-webkit-padding-before -> padding-block-start
+-webkit-padding-end -> padding-inline-end
+-webkit-padding-start -> padding-inline-start
+-webkit-perspective -> perspective
+-webkit-perspective-origin -> perspective-origin
+-webkit-print-color-adjust -> print-color-adjust
+-webkit-ruby-position -> ruby-position
+-webkit-shape-image-threshold -> shape-image-threshold
+-webkit-shape-margin -> shape-margin
+-webkit-shape-outside -> shape-outside
+-webkit-text-combine -> text-combine-upright
+-webkit-text-emphasis -> text-emphasis
+-webkit-text-emphasis-color -> text-emphasis-color
+-webkit-text-emphasis-position -> text-emphasis-position
+-webkit-text-emphasis-style -> text-emphasis-style
+-webkit-text-orientation -> text-orientation
+-webkit-text-size-adjust -> text-size-adjust
+-webkit-transform -> transform
+-webkit-transform-origin -> transform-origin
+-webkit-transform-style -> transform-style
+-webkit-transition -> transition
+-webkit-transition-delay -> transition-delay
+-webkit-transition-duration -> transition-duration
+-webkit-transition-property -> transition-property
+-webkit-transition-timing-function -> transition-timing-function
+-webkit-user-select -> user-select
+-webkit-writing-mode -> writing-mode

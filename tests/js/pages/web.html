@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>web</title>
+<style id="sheet">
+@property --n { syntax: '<number>'; inherits: false; initial-value: 0 }
+@keyframes slide { from { margin-left: 0 } 50% { margin-left: 30px } to { margin-left: 100px } }
+.tr { transition: opacity 50ms linear, margin-left 50ms }
+.run { animation: slide 60ms linear }
+#box { width: 200px; height: 50px }
+.after:has(.gone) ~ .last { color: rgb(1, 2, 3) }
+.nohit { pointer-events: none }
+</style></head>
+<body>
+<div id="box">box</div>
+<form id="f"><input name="a" required value="1"><input id="num" type="number" min="2" max="9" step="2" value="4"><input type="radio" name="r" value="x"><input type="radio" name="r" value="y" checked><button id="sub" name="b" value="v">go</button><output id="out" for="num">o</output></form>
+<table id="t"><thead><tr><th>h</th></tr></thead><tbody><tr id="r1"><td id="c1">1</td><td id="c2">2</td></tr></tbody></table>
+<div class="after"><i class="gone"></i></div><p class="last">last</p>
+<div id="pop" popover>pop<div id="hint" popover="hint">hint</div></div><button id="opener" popovertarget="pop">open</button>
+<svg id="svg" width="200" height="100" viewBox="0 0 200 100"><defs><g id="indef" tabindex="0"></g></defs><rect id="rect" x="10" y="10" width="50" height="40"/><circle id="ring" cx="130" cy="50" r="30" fill="none" stroke="red" stroke-width="10"/><path id="path" d="M0 0 H30 V40"/></svg>
+<script>
+const results = [];
+let fails = 0;
+function check(name, got, want) {
+	const ok = Object.is(got, want) || (typeof want === 'object' && JSON.stringify(got) === JSON.stringify(want));
+	if (!ok) { fails++; console.log('FAIL ' + name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); }
+	results.push(ok);
+}
+function test(name, f) { console.log('group ' + name); try { f(); } catch (e) { fails++; results.push(false); console.log('FAIL ' + name + ': threw ' + e + (e && e.stack ? '\n' + e.stack : '')); } }
+const $ = (i) => document.getElementById(i), box = $('box');
+const said = (p, v) => { box.style.cssText = ''; box.style.setProperty(p, v); const s = box.style.getPropertyValue(p); box.style.cssText = ''; return s; };
+const comp = (p, v) => { box.style.cssText = ''; box.style.setProperty(p, v); const s = getComputedStyle(box).getPropertyValue(p); box.style.cssText = ''; return s; };
+
+test('values as they are written', () => {
+	for (const [p, v, w] of [
+		['margin', '1px 1px 1px 1px', '1px'], ['color', 'RED', 'red'], ['width', 'calc(1px + 2px)', 'calc(3px)'], ['width', '10', ''],
+		['border-image', 'none 100% / 1 / 0 stretch', 'none'], ['border-image', '1 / / 1px', '1 / / 1px'],
+		['columns', 'auto / 100px', 'auto / 100px'], ['outline', 'dashed thin', 'thin dashed'],
+		['background', 'border-area', 'border-area'], ['font-style', 'oblique 14deg', 'oblique 14deg'],
+		['grid-template-rows', 'subgrid repeat(auto-fill, [])', 'subgrid repeat(auto-fill, [])'],
+		['z-index', '1111111111111111111111111', '2147483647'], ['stroke-width', '0', '0'],
+		['transition', 'none 0s', 'none'], ['cursor', 'url(a), pointer', 'url("a"), pointer']])
+		check(p + ': ' + v, said(p, v), w);
+	check('supports', [CSS.supports('margin-top', '!invalid'), CSS.supports('width', 'min(1px, 2%)'), CSS.supports('(display: grid) and (not (display: x))')], [false, true, true]);
+	box.style.cssText = 'width: 1px; height: 2px';
+	check('no size shorthand made', box.style.cssText, 'width: 1px; height: 2px;');
+	box.style.cssText = '';
+});
+test('values as computed', () => {
+	for (const [p, v, w] of [
+		['contain-intrinsic-size', 'auto 10px 15px', 'auto 10px auto 15px'.slice(0, 9) + ' 15px'],
+		['width', 'calc-size(auto, size)', document.body.clientWidth + 'px'], ['stroke-dasharray', '1em 5', '16px, 5'],
+		['font-variant-numeric', 'tabular-nums', 'tabular-nums'], ['resize', 'both', 'both']])
+		check('computed ' + p + ': ' + v, comp(p, v), w);
+	check('a textarea resizes', getComputedStyle(document.createElement('textarea')).resize, '');
+	check('a pseudo-element\'s shorthands', [getComputedStyle(box, '::first-line').borderImage, getComputedStyle(box, '::first-line').transition], ['none', 'all']);
+	const n = [...getComputedStyle(box)];
+	check('its names', [n.length > 400, n.includes('margin-left'), n.includes('margin'), getComputedStyle(box)[0] === n[0]], [true, true, false, true]);
+	check('a name made of parts', (box.style.cssText = '--ab: 7px; width: var(ident("--" a b))', getComputedStyle(box).width), '7px');
+	box.setAttribute('data-u', 'https://example.com/x');
+	check('an attribute is no URL', (box.style.cssText = 'background-image: src(attr(data-u))', getComputedStyle(box).backgroundImage), 'none');
+	check('declared alone, reverted', (box.style.cssText = 'resize: revert; clip-rule: revert-layer', getComputedStyle(box).resize), 'none');
+	box.style.cssText = '';
+	check('after a sibling with :has', getComputedStyle(document.querySelector('.last')).color, 'rgb(1, 2, 3)');
+	document.querySelector('.gone').remove();
+	check('and once it has not', getComputedStyle(document.querySelector('.last')).color, 'rgb(0, 0, 0)');
+});
+test('what is part way', () => {
+	const at = (p, a, b, q, o) => {
+		const an = box.animate([{[p]: a, ...o}, {[p]: b, ...o}], {duration: 1000, fill: 'both'});
+		an.pause();
+		an.currentTime = q * 1000;
+		const v = getComputedStyle(box)[p];
+		an.cancel();
+		return v;
+	};
+	for (const [p, a, b, q, w] of [
+		['opacity', '0', '1', 0.25, '0.25'], ['width', '100px', '200px', 0.5, '150px'], ['visibility', 'visible', 'hidden', 0.9, 'visible'],
+		['fontStyle', 'normal', 'oblique 10deg', 0.5, 'oblique 5deg'], ['zoom', '1', '3', 0.5, '2'], ['orphans', '10', '1', 0.5, '6'],
+		['aspectRatio', '1 / 2', '2 / 1', 0.5, '1 / 1'], ['borderSpacing', '0px', '10px', 0.5, '5px 5px'],
+		['strokeDasharray', '5', '15 20 25', 0, '5, 5, 5'], ['containIntrinsicSize', '0px 0px', '10px', 0.6, '6px'],
+		['color', 'color(srgb 0 0 0)', 'color(srgb 1 1 1)', 1, 'oklab(1 0 0)'], ['transform', 'none', 'translateX(10px)', 0.5, 'matrix(1, 0, 0, 1, 5, 0)'],
+		['gridTemplateColumns', '1fr', '3fr', 0.5, '2fr'], ['animationName', 'a', 'b', 0.5, 'none']])
+		check('half of ' + p, at(p, a, b, q), w);
+	box.style.width = '100px';
+	check('added to', at('width', '10px', '20px', 0.5, {composite: 'add'}), '115px');
+	box.style.cssText = '';
+	const a = box.animate({opacity: [0, 1]}, 100);
+	check('an animation', [a.playState, a.effect.target === box, document.getAnimations().length, a.effect.getKeyframes().length], ['running', true, 1, 2]);
+	a.cancel();
+	check('cancelled', [a.playState, document.getAnimations().length], ['idle', 0]);
+});
+test('rules', () => {
+	const s = $('sheet').sheet, r = [...s.cssRules];
+	check('their kinds', r.slice(0, 3).map((x) => x.constructor.name), ['CSSPropertyRule', 'CSSKeyframesRule', 'CSSStyleRule']);
+	check('keyframes', [r[1].name, r[1].cssRules.length, r[1].cssRules[1].keyText, r[1].findRule('100%').style.marginLeft], ['slide', 3, '50%', '100px']);
+	const k = s.insertRule('@media (min-width: 1px) { #box { color: rgb(9, 9, 9) } }', s.cssRules.length);
+	check('one put in', [getComputedStyle(box).color, s.cssRules[k].conditionText, s.cssRules[k].cssRules[0].selectorText], ['rgb(9, 9, 9)', '(min-width: 1px)', '#box']);
+	s.deleteRule(k);
+	check('and taken out', getComputedStyle(box).color, 'rgb(0, 0, 0)');
+	const m = box.computedStyleMap(), w = m.get('width');
+	check('typed', [w.value, w.unit, CSS.px(3).add(CSS.em(1)).toString()], [200, 'px', 'calc(3px + 1em)']);
+	const c = new CSSStyleSheet();
+	c.replaceSync('#box { color: rgb(5, 5, 5) }');
+	document.adoptedStyleSheets = [c];
+	check('adopted', getComputedStyle(box).color, 'rgb(5, 5, 5)');
+	document.adoptedStyleSheets = [];
+});
+test('forms', () => {
+	const f = $('f'), n = $('num');
+	check('valid', [f.checkValidity(), n.valueAsNumber, f.elements.r.value, f.elements.length], [true, 4, 'y', 6]);
+	n.stepUp();
+	check('stepped', n.value, '6');
+	n.value = '11';
+	check('past its end', [n.validity.rangeOverflow, n.validity.stepMismatch, n.checkValidity()], [true, true, false]);
+	n.value = '4';
+	f.elements.a.value = '';
+	check('wanting', [f.elements.a.validity.valueMissing, f.elements.a.willValidate, f.checkValidity()], [true, true, false]);
+	f.reset();
+	check('reset', f.elements.a.value, '1');
+	check('its data', [...new FormData(f, $('sub'))].map((e) => e.join('=')), ['a=1', 'r=y', 'b=v']);
+	const l = f.getElementsByTagName('input'), was = l.length;
+	f.append(document.createElement('input'));
+	check('a list that lives', [was, l.length], [4, 5]);
+	l[4].remove();
+	const t = $('t');
+	check('a table', [t.rows.length, $('r1').rowIndex, $('c2').cellIndex, t.tHead.rows.length], [2, 1, 1, 1]);
+	const nr = t.insertRow();
+	nr.insertCell().textContent = 'x';
+	check('a row in it', [t.rows.length, nr.parentNode.localName], [3, 'tbody']);
+	t.deleteRow(-1);
+});
+test('popovers', () => {
+	const p = $('pop'), h = $('hint'), o = [];
+	p.addEventListener('beforetoggle', (e) => o.push(e.newState));
+	$('opener').click();
+	check('opened by its button', [p.matches(':popover-open'), o], [true, ['open']]);
+	h.showPopover();
+	check('a hint leaves it', [p.matches(':popover-open'), h.matches(':popover-open')], [true, true]);
+	p.hidePopover();
+	check('and goes with it', [p.matches(':popover-open'), h.matches(':popover-open')], [false, false]);
+});
+test('svg', () => {
+	const r = $('rect'), g = $('ring').getBoundingClientRect(), b = r.getBBox();
+	check('its box', [b.x, b.y, b.width, b.height], [10, 10, 50, 40]);
+	check('a length', [r.width.baseVal.value, $('path').getTotalLength(), $('path').getPointAtLength(40).y], [50, 70, 10]);
+	const hit = (x, y) => (document.elementFromPoint(x, y) || {}).id;
+	window.scrollTo(0, 0);
+	const q = $('svg').getBoundingClientRect();
+	check('hit on its line and not inside', [hit(q.x + 160, q.y + 50), hit(q.x + 130, q.y + 50), hit(q.x + 165, q.y + 50)], ['ring', 'svg', 'ring']);
+	$('indef').focus();
+	check('no focus in its definitions', document.activeElement === document.body, true);
+	const m = $('svg').createSVGMatrix().translate(3, 4);
+	check('a matrix', [m.e, m.f], [3, 4]);
+});
+test('scripts put in', () => {
+	window.ran = [];
+	const s = (t, m) => { const e = document.createElement('script'); e.textContent = t; if (m) e.type = m; return e; };
+	const f = document.createDocumentFragment(), a = s('ran.push(1); document.getElementById("second").remove()'), b = s('ran.push(2)');
+	b.id = 'second';
+	f.append(a, b, s('ran.push(3)'));
+	document.body.append(f);
+	check('one taken out by the one before', ran, [1, 3]);
+	document.body.append(s('ran.push("module")', 'module'));
+	ran.push('after');
+	const d = document.createElement('div');
+	d.innerHTML = '<script>ran.push("no")<\/script>';
+	document.body.append(d.cloneNode(true));
+});
+box.className = 'tr';
+getComputedStyle(box).opacity;
+const events = [];
+for (const t of ['transitionrun', 'transitionend', 'animationstart', 'animationend'])
+	box.addEventListener(t, (e) => events.push(t + ' ' + (e.propertyName || e.animationName)));
+box.style.opacity = '0.5';
+check('a transition begins from what it was', getComputedStyle(box).opacity, '1');
+setTimeout(() => { box.className = 'run'; }, 300);
+setTimeout(() => {
+	check('told of', events, ['transitionrun opacity', 'transitionend opacity', 'animationstart slide', 'animationend slide']);
+	check('at its end', getComputedStyle(box).opacity, '0.5');
+	check('a module after what put it in', ran, [1, 3, 'after', 'module']);
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+}, 900);
+</script></body></html>

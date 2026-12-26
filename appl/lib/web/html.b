@@ -69,7 +69,7 @@ Sdata, Srcdata, Srawtext, Sscript, Splaintext: con iota;
 # insertion modes (§13.2.4.1)
 Minitial, Mbeforehtml, Mbeforehead, Minhead, Minheadnoscript, Mafterhead,
 Minbody, Mtext, Mintable, Mintabletext, Mincaption, Mincolgroup,
-Mintablebody, Minrow, Mincell, Minselect, Minselectintable, Mintemplate,
+Mintablebody, Minrow, Mincell, Mintemplate,
 Mafterbody, Minframeset, Mafterframeset, Mafterafterbody,
 Mafterafterframeset: con iota;
 
@@ -101,6 +101,15 @@ P: adt {
 	pendnonws:	int;
 	skiplf:	int;		# ignore a newline right after <pre>, <listing>, <textarea>
 	stopped:	int;
+	marks:	list of int;	# <?start name=..> and <?marker name=..>, the first last
+	patches:	list of ref Patch;
+};
+
+# a <template for=name> being parsed, whose contents go where a marker of
+# that name is and not in the page as a template's (HTML partial updates)
+Patch: adt {
+	tmpl:	int;	# the template, which is in no tree
+	par, start, end:	int;	# where: before end, or at par's end when it is 0 or has gone
 };
 
 # ---- module ----
@@ -129,7 +138,7 @@ parsestring(s, url: string): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil);
 	run(p);
 	return p.d;
 }
@@ -152,7 +161,19 @@ parse(data: array of byte, cs, url: string): ref Doc
 XHTMLNS: con "http://www.w3.org/1999/xhtml";
 SVGNS: con "http://www.w3.org/2000/svg";
 MATHNS: con "http://www.w3.org/1998/Math/MathML";
-OTHERNS: con -1;	# an element in a namespace we know nothing about
+# the number of a namespace we know nothing about, as an element's: one
+# css.b's nsother makes too, so that a sheet's @namespace is the same;
+# -1 no namespace
+otherns(uri: string): int
+{
+	if(uri == nil)
+		return -1;
+	h := 0;
+	for(i := 0; i < len uri; i++)
+		h = (h * 31 + uri[i]) & 16r3ffffff;
+	return 16 + h;
+}
+
 
 parsexml(data: array of byte, cs, url: string): ref Doc
 {
@@ -207,6 +228,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			i = e + 3;
 		} else if(hasat(s, i, "<!")) {	# DOCTYPE, with any internal subset
 			depth := 0;
+			st := i + 2;
 			for(i += 2; i < n; i++) {
 				if(s[i] == '[')
 					depth++;
@@ -215,9 +237,23 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				else if(s[i] == '>' && depth <= 0)
 					break;
 			}
+			if(sp == 0 && hasat(s, st, "DOCTYPE"))
+				xmldoctype(d, s[st+7:i]);
 			i++;
 		} else if(hasat(s, i, "<?")) {
-			i = find(s, i + 2, "?>") + 2;
+			e := find(s, i + 2, "?>");
+			j := i + 2;
+			while(j < e && !xmlspace(s[j]))
+				j++;
+			target := s[i+2:j];
+			if(target != "xml" && target != "") {	# a processing instruction: a comment named ? and its target
+				while(j < e && xmlspace(s[j]))
+					j++;
+				c := d.create(Dom->Comment, "?" + target, Dom->HTML);
+				d.settext(c, s[j:e]);
+				d.append(stack[sp], c);
+			}
+			i = e + 2;
 		} else if(hasat(s, i, "</")) {
 			e := find(s, i, ">");
 			(nil, name) := splitq(trimws(s[i+2:e]));
@@ -289,12 +325,11 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			XHTMLNS =>	ns = Dom->HTML;
 			SVGNS =>	ns = Dom->SVG;
 			MATHNS =>	ns = Dom->MathML;
-			* =>		ns = OTHERNS;
+			* =>		ns = otherns(uri);
 			}
 			el: int;
-			if(ns == OTHERNS) {
-				el = d.create(Dom->Element, name, Dom->HTML);
-				d.nodes[el].tag = Dom->Tnone;	# not an HTML element, whatever its name
+			if(ns < 0 || ns >= 16) {
+				el = d.create(Dom->Element, name, ns);
 				d.setattr(el, Dom->XMLNS, "ns " + uri);	# its namespace (none too), which :first-of-type compares (of-type-selectors.xhtml)
 			} else
 				el = d.create(Dom->Element, local, ns);
@@ -320,6 +355,28 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 	}
 	d.lang = metalang(d);
 	return d;
+}
+
+# an XML document's <!DOCTYPE: its name and identifiers
+xmldoctype(d: ref Doc, s: string)
+{
+	for(i := 0; i < len s && xmlspace(s[i]); i++)
+		;
+	j := i;
+	while(j < len s && !xmlspace(s[j]) && s[j] != '[')
+		j++;
+	n := d.create(Doctype, s[i:j], HTML);
+	while(j < len s && xmlspace(s[j]))
+		j++;
+	pub, sysid: string;
+	if(hasat(s, j, "PUBLIC")) {
+		(pub, j, nil) = quoted(s, j + 6);
+		(sysid, j, nil) = quoted(s, j);
+	} else if(hasat(s, j, "SYSTEM"))
+		(sysid, j, nil) = quoted(s, j + 6);
+	if(pub != nil || sysid != nil)
+		d.nodes[n].text = pub + "\u0000" + sysid;
+	d.append(1, n);
 }
 
 rev(l: list of (string, string)): list of (string, string)
@@ -350,9 +407,7 @@ lookupns(scope: list of (string, string), prefix: string): string
 	for(; scope != nil; scope = tl scope)
 		if((hd scope).t0 == prefix)
 			return (hd scope).t1;
-	if(prefix == "")
-		return XHTMLNS;	# no declaration: as browsers treat a bare document
-	return nil;
+	return nil;	# (no declaration: in no namespace)
 }
 
 xmltext(d: ref Doc, parent: int, t: string)
@@ -502,12 +557,16 @@ charset(data: array of byte, transport: string): string
 		return "utf-16le";
 	if(transport != nil)
 		return canoncs(transport);
-	n := len data;
-	if(n > 1024)
-		n = 1024;
-	cs := prescan(string data[0:n]);
-	if(cs != nil)
-		return cs;
+	# the first kilobyte, and on to the head's end (after-1kb)
+	for(n := 1024;; n *= 4) {
+		if(n > len data)
+			n = len data;
+		(cs, done) := prescan(string data[0:n]);
+		if(cs != nil)
+			return cs;
+		if(done || n == len data)
+			break;
+	}
 	# Undeclared: §13.2.3.2 step 9 leaves the default to the locale and
 	# the implementation; browsers in a Western locale take
 	# windows-1252.  Valid UTF-8 is far too unlikely by chance to be
@@ -601,43 +660,119 @@ metalang(d: ref Doc): string
 	return nil;
 }
 
-# Find <meta charset=...> or <meta http-equiv=content-type content="...charset=...">.
-prescan(s: string): string
+# Find <meta charset=...> or <meta http-equiv=content-type
+# content="...charset=...">, as the tokenizer would see them: not in a
+# comment, a script, a style or a title (in-comment).  The second value
+# says whether there is no more to look at: past the first kilobyte
+# once something that is not of the head has come.
+prescan(s: string): (string, int)
 {
 	ls := lower(s);
-	for(i := 0; i < len ls; i++) {
-		if(ls[i] != '<' || i+5 >= len ls || ls[i+1:i+5] != "meta")
+	n := len ls;
+	past := 0;
+	for(i := 0; i < n; ) {
+		if(past && i >= 1024)
+			return (nil, 1);
+		if(ls[i] != '<') {
+			i++;
 			continue;
-		e := i;
-		while(e < len ls && ls[e] != '>')
-			e++;
-		tag := ls[i:e];
-		v := attrval(tag, "charset");
-		if(v == nil) {
-			c := attrval(tag, "content");
-			if(c != nil) {
-				for(k := 0; k+7 < len c; k++)
-					if(c[k:k+7] == "charset") {
-						v = trim(c[k+7:]);
-						if(len v > 0 && v[0] == '=')
-							v = trim(v[1:]);
-						break;
-					}
-			}
 		}
-		if(v != nil) {
-			for(k := 0; k < len v; k++)
-				if(v[k] == ';' || v[k] == '"' || v[k] == '\'' || v[k] == ' ') {
-					v = v[0:k];
-					break;
-				}
-			v = canoncs(v);
-			if(len v > 6 && v[0:6] == "utf-16")
-				v = "utf-8";	# a document that can be read as ASCII is not UTF-16
-			return v;
+		if(i + 4 <= n && ls[i:i+4] == "<!--") {
+			for(i += 4; i + 3 <= n && ls[i:i+3] != "-->"; i++)
+				;
+			i += 3;
+			continue;
+		}
+		j := i + 1;
+		end := 0;
+		if(j < n && ls[j] == '/') {
+			end = 1;
+			j++;
+		}
+		if(j >= n || ls[j] < 'a' || ls[j] > 'z') {
+			if(j < n && (ls[j] == '!' || ls[j] == '?' || end))
+				while(i < n && ls[i] != '>')
+					i++;
+			i++;
+			continue;
+		}
+		k := j;
+		while(k < n && !isspace(ls[k]) && ls[k] != '/' && ls[k] != '>')
+			k++;
+		name := ls[j:k];
+		e := k;	# the tag's end, over what its attributes quote
+		for(q := 0; e < n && (q != 0 || ls[e] != '>'); e++)
+			if(q != 0) {
+				if(ls[e] == q)
+					q = 0;
+			} else if((ls[e] == '"' || ls[e] == '\'') && ls[e-1] == '=')
+				q = ls[e];
+		tag := ls[i:e];
+		i = e + 1;
+		case name {
+		"script" or "style" or "title" or "textarea" or "xmp" or "iframe" or "noembed" or "noframes" =>
+			if(!end) {
+				close := "</" + name;
+				while(i + len close <= n && ls[i:i+len close] != close)
+					i++;
+				if(i + len close > n)
+					i = n;
+			}
+			if(name != "script" && name != "style" && name != "title")
+				past = 1;
+		"meta" =>
+			if(!end && e < n && (cs := metacs(tag)) != nil)
+				return (cs, 1);
+		"base" or "object" or "link" or "noscript" =>
+			;
+		"head" or "html" =>
+			past |= end;
+		* =>
+			past = 1;
 		}
 	}
-	return nil;
+	return (nil, 0);
+}
+
+# the encoding a <meta> declares; nil if none
+metacs(tag: string): string
+{
+	v := unref(attrval(tag, "charset"));
+	if(v == nil) {
+		c := unref(attrval(tag, "content"));
+		for(k := 0; k+7 < len c; k++)
+			if(c[k:k+7] == "charset") {
+				v = trim(c[k+7:]);
+				if(len v > 0 && v[0] == '=')
+					v = trim(v[1:]);
+				break;
+			}
+	}
+	if(v == nil)
+		return nil;
+	for(k := 0; k < len v; k++)
+		if(v[k] == ';' || v[k] == '"' || v[k] == '\'' || v[k] == ' ') {
+			v = v[0:k];
+			break;
+		}
+	v = canoncs(v);
+	if(len v > 6 && v[0:6] == "utf-16")
+		v = "utf-8";	# a document that can be read as ASCII is not UTF-16
+	return v;
+}
+
+# an attribute's value with its character references replaced (ncr)
+unref(v: string): string
+{
+	r := "";
+	for(i := 0; i < len v; )
+		if(v[i] == '&') {
+			(c, e) := charref(v, i, 1);
+			r += c;
+			i = e;
+		} else
+			r[len r] = v[i++];
+	return r;
 }
 
 attrval(tag, name: string): string
@@ -1007,7 +1142,7 @@ lextag(p: ref P): ref Tok
 		return bogus(p, i+2);
 	}
 	if(c == '?')
-		return bogus(p, i+1);
+		return procinst(p, i+1);
 	if(c != '!')
 		return nil;
 	j := i+2;
@@ -1025,6 +1160,36 @@ lextag(p: ref P): ref Tok
 		return chartok(s[j+7:e]);
 	}
 	return bogus(p, j);
+}
+
+# At the ? of "<?": a processing instruction, <?target data> or
+# <?target data?>, where target is a name in ASCII and not one of XML's;
+# otherwise a comment.  It goes as a comment whose text is a NUL, the ?
+# and target, another and the data, as no page's comment can be.
+procinst(p: ref P, j: int): ref Tok
+{
+	s := p.s;
+	n := len s;
+	k := j + 1;
+	if(k < n && (isalpha(s[k]) || s[k] == '_'))
+		while(k < n && (isalpha(s[k]) || s[k] >= '0' && s[k] <= '9' || s[k] == '-' || s[k] == '_'))
+			k++;
+	name := s[j:k];
+	low := lower(name);
+	if(k < n && (len name < 2 || !isspace(s[k]) && s[k] != '?' && s[k] != '>') || low == "?xml" || low == "?xml-stylesheet")
+		return bogus(p, j);
+	while(k < n && isspace(s[k]))
+		k++;
+	for(e := k; e < n && s[e] != '>'; e++)
+		;
+	if(e >= n) {	# never ended: it is nothing
+		p.i = n;
+		return lex(p);
+	}
+	p.i = e + 1;
+	if(e > k && s[e-1] == '?')
+		e--;
+	return ref Tok(Kcomment, nil, 0, nil, 0, "\u0000" + name + "\u0000" + nulls(s[k:e], 16rFFFD), nil, 0, 0, 0);
 }
 
 bogus(p: ref P, j: int): ref Tok
@@ -1332,7 +1497,7 @@ mksets()
 	thorough = mkset(list of {Tdd, Tdt, Tli, Toptgroup, Toption, Tp, Trb, Trp, Trt,
 		Trtc, Tcaption, Tcolgroup, Ttbody, Ttd, Ttfoot, Tth, Tthead, Ttr});
 	scopebase = mkset(list of {Tapplet, Tcaption, Thtml, Ttable, Ttd, Tth, Tmarquee,
-		Tobject, Ttemplate});
+		Tobject, Ttemplate, Tselect});
 	headings = mkset(list of {Th1, Th2, Th3, Th4, Th5, Th6});
 }
 
@@ -1384,7 +1549,7 @@ htmlip(p: ref P, n: int): int
 
 # ---- the stack of open elements ----
 
-Sdefault, Slist, Sbutton, Stable, Sselect: con iota;
+Sdefault, Slist, Sbutton, Stable: con iota;
 
 cur(p: ref P): int
 {
@@ -1452,8 +1617,6 @@ boundary(p: ref P, n, kind: int): int
 	case kind {
 	Stable =>
 		return t == Thtml || t == Ttable || t == Ttemplate;
-	Sselect =>
-		return t != Toptgroup && t != Toption;
 	}
 	if(nd.ns == HTML) {
 		if(int scopebase[t])
@@ -1557,6 +1720,151 @@ clearto(p: ref P, tags: list of int)
 
 insloc(p: ref P, target: int): (int, int)
 {
+	(par, bef) := insloc0(p, target);
+	for(l := p.patches; l != nil; l = tl l)
+		if((hd l).tmpl == par) {
+			x := hd l;
+			if(x.end != 0 && p.d.nodes[x.end].parent == x.par)
+				return (x.par, x.end);
+			return (x.par, 0);
+		}
+	return (par, bef);
+}
+
+# whether there is a marker for template t, whose contents then go there:
+# the template is put on the stack, and nowhere else
+patching(p: ref P, t: ref Tok): int
+{
+	if(p.marks == nil)
+		return 0;
+	name := "";
+	for(l := t.attrs; l != nil; l = tl l)
+		case (hd l).t0 {
+		"for" =>
+			name = (hd l).t1;
+		"shadowrootmode" =>
+			m := lower((hd l).t1);
+			if(m == "open" || m == "closed")
+				return 0;
+		}
+	if(name == "")
+		return 0;
+	d := p.d;
+	scope := p.stack[0];
+	for(i := p.sp-1; i > 0; i--)
+		if(htag(p, p.stack[i]) == Ttemplate) {
+			scope = p.stack[i];
+			for(pl := p.patches; pl != nil; pl = tl pl)
+				if((hd pl).tmpl == scope)
+					scope = (hd pl).par;
+			break;
+		}
+	m := 0;
+	for(ml := p.marks; ml != nil; ml = tl ml) {
+		n := hd ml;
+		if(!within(d, n, scope) || piname(d.nodes[n].text) != name)
+			continue;
+		m = n;	# (the list has the first last)
+	}
+	if(m == 0)
+		return 0;
+	par := d.nodes[m].parent;
+	x := ref Patch(newelem(p, t, HTML), par, m, m);
+	if(d.nodes[m].name == "?start") {
+		depth := 1;
+		x.end = 0;
+		next: int;
+		for(c := d.nodes[m].next; c != 0; c = next) {
+			next = d.nodes[c].next;
+			if(d.nodes[c].kind == Comment) {
+				if(d.nodes[c].name == "?start")
+					depth++;
+				else if(d.nodes[c].name == "?end" && --depth == 0) {
+					x.end = c;
+					break;
+				}
+			}
+			d.remove(c);
+		}
+	}
+	p.patches = x :: p.patches;
+	push(p, x.tmpl);
+	return 1;
+}
+
+# in the scope a template's marker is looked for in: not in a template
+# in it, whose contents are apart
+within(d: ref Doc, n, scope: int): int
+{
+	for(n = d.nodes[n].parent; n != 0; n = d.nodes[n].parent) {
+		if(n == scope)
+			return 1;
+		if(d.nodes[n].tag == Ttemplate && d.nodes[n].ns == HTML)
+			return 0;
+	}
+	return 0;
+}
+
+# the patches whose templates have been closed: their markers go
+patched(p: ref P)
+{
+	l: list of ref Patch;
+	for(pl := p.patches; pl != nil; pl = tl pl) {
+		x := hd pl;
+		open := 0;
+		for(i := 0; i < p.sp; i++)
+			if(p.stack[i] == x.tmpl)
+				open = 1;
+		if(open) {
+			l = x :: l;
+			continue;
+		}
+		if(p.d.nodes[x.start].parent != 0)
+			p.d.remove(x.start);
+		if(x.end != 0 && x.end != x.start && p.d.nodes[x.end].parent != 0)
+			p.d.remove(x.end);
+	}
+	p.patches = nil;
+	for(; l != nil; l = tl l)
+		p.patches = hd l :: p.patches;
+}
+
+# the name a processing instruction's data gives, as attributes; "" if none
+piname(s: string): string
+{
+	name := "";
+	i := 0;
+	for(;;) {
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(i >= len s)
+			return name;
+		b := i;
+		while(i < len s && !isspace(s[i]) && s[i] != '=' && s[i] != '"' && s[i] != '\'')
+			i++;
+		k := s[b:i];
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(k == "" || i >= len s || s[i++] != '=')
+			return "";
+		while(i < len s && isspace(s[i]))
+			i++;
+		if(i >= len s || s[i] != '"' && s[i] != '\'')
+			return "";
+		q := s[i++];
+		b = i;
+		while(i < len s && s[i] != q)
+			i++;
+		if(i >= len s)
+			return "";
+		if(k == "name")
+			name = s[b:i];
+		i++;
+	}
+}
+
+insloc0(p: ref P, target: int): (int, int)
+{
 	if(p.foster) {
 		case htag(p, target) {
 		Ttable or Ttbody or Ttfoot or Tthead or Ttr =>
@@ -1631,12 +1939,21 @@ insertchars(p: ref P, s: string)
 
 insertcomment(p: ref P, s: string, par: int)
 {
-	n := p.d.create(Comment, nil, HTML);
+	name: string;
+	if(s != nil && s[0] == 0) {	# (a processing instruction: procinst)
+		for(i := 1; s[i] != 0; i++)
+			;
+		name = s[1:i];
+		s = s[i+1:];
+	}
+	n := p.d.create(Comment, name, HTML);
 	p.d.nodes[n].text = s;
 	if(par != 0)
 		p.d.append(par, n);
 	else
 		insert(p, n);
+	if(name == "?start" || name == "?marker")
+		p.marks = n :: p.marks;
 }
 
 # ---- active formatting elements (§13.2.4.3) ----
@@ -1839,18 +2156,6 @@ resetmode(p: ref P)
 	for(k := p.sp-1; k >= 0; k--) {
 		last := k == 0;
 		case htag(p, p.stack[k]) {
-		Tselect =>
-			for(a := k-1; a > 0; a--) {
-				at := htag(p, p.stack[a]);
-				if(at == Ttemplate)
-					break;
-				if(at == Ttable) {
-					p.mode = Minselectintable;
-					return;
-				}
-			}
-			p.mode = Minselect;
-			return;
 		Ttd or Tth =>
 			if(!last) {
 				p.mode = Mincell;
@@ -2030,8 +2335,6 @@ rules(p: ref P, t: ref Tok, mode: int)
 	Mintablebody => intablebody(p, t);
 	Minrow => inrow(p, t);
 	Mincell => incell(p, t);
-	Minselect => inselect(p, t);
-	Minselectintable => inselectintable(p, t);
 	Mintemplate => intemplate(p, t);
 	Mafterbody => afterbody(p, t);
 	Minframeset => inframeset(p, t);
@@ -2061,7 +2364,8 @@ initial(p: ref P, t: ref Tok)
 		return;
 	Kdoctype =>
 		n := p.d.create(Doctype, t.name, HTML);
-		p.d.nodes[n].text = t.data;
+		if(t.data != nil || t.sysid != nil)	# its public and system identifiers
+			p.d.nodes[n].text = t.data + "\u0000" + t.sysid;
 		p.d.append(1, n);
 		p.d.quirks = quirky(t);
 		p.mode = Mbeforehtml;
@@ -2233,7 +2537,8 @@ inhead(p: ref P, t: ref Tok)
 			rawtext(p, t, Sscript);
 			return;
 		Ttemplate =>
-			insertelem(p, t);
+			if(!patching(p, t))
+				insertelem(p, t);
 			marker(p);
 			p.framesetok = 0;
 			p.mode = Mintemplate;
@@ -2255,6 +2560,8 @@ inhead(p: ref P, t: ref Tok)
 				return;
 			genthorough(p);
 			popto(p, Ttemplate);
+			if(p.patches != nil)
+				patched(p);
 			clearafe(p);
 			p.tmodes = tl p.tmodes;
 			resetmode(p);
@@ -2518,6 +2825,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 		p.framesetok = 0;
 	Tinput =>
+		if(inscope(p, Tselect, Sdefault))
+			popto(p, Tselect);
 		reconstruct(p);
 		n := insertelem(p, t);
 		pop(p);
@@ -2528,6 +2837,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 	Thr =>
 		closepinbutton(p);
+		if(inscope(p, Tselect, Sdefault))
+			genimplied(p, Tnone);
 		insertelem(p, t);
 		pop(p);
 		p.framesetok = 0;
@@ -2561,17 +2872,22 @@ bodystart(p: ref P, t: ref Tok)
 			insertelem(p, t);
 		}
 	Tselect =>
+		# (a select holds what markup says: there is no "in select"
+		# mode any more)
+		if(inscope(p, Tselect, Sdefault)) {
+			popto(p, Tselect);
+			return;
+		}
 		reconstruct(p);
 		insertelem(p, t);
 		p.framesetok = 0;
-		case p.mode {
-		Mintable or Mincaption or Mintablebody or Minrow or Mincell =>
-			p.mode = Minselectintable;
-		* =>
-			p.mode = Minselect;
-		}
 	Toptgroup or Toption =>
-		if(curtag(p) == Toption)
+		if(inscope(p, Tselect, Sdefault)) {
+			if(t.tag == Toption)
+				genimplied(p, Toptgroup);
+			else
+				genimplied(p, Tnone);
+		} else if(curtag(p) == Toption)
 			pop(p);
 		reconstruct(p);
 		insertelem(p, t);
@@ -2621,7 +2937,7 @@ bodyend(p: ref P, t: ref Tok)
 	Taddress or Tarticle or Taside or Tblockquote or Tbutton or Tcenter or
 	Tdetails or Tdialog or Tdir or Tdiv or Tdl or Tfieldset or Tfigcaption or
 	Tfigure or Tfooter or Theader or Thgroup or Tlisting or Tmain or Tmenu or
-	Tnav or Tol or Tpre or Tsearch or Tsection or Tsummary or Tul =>
+	Tnav or Tol or Tpre or Tsearch or Tsection or Tselect or Tsummary or Tul =>
 		if(!inscope(p, t.tag, Sdefault))
 			return;
 		genimplied(p, Tnone);
@@ -3013,95 +3329,6 @@ closecell(p: ref P)
 	p.mode = Minrow;
 }
 
-# §13.2.6.4.16
-inselect(p: ref P, t: ref Tok)
-{
-	case t.kind {
-	Kchars =>
-		insertchars(p, dropnul(t.data));
-	Kcomment =>
-		insertcomment(p, t.data, 0);
-	Kdoctype =>
-		;
-	Keof =>
-		inbody(p, t);
-	Kstart =>
-		case t.tag {
-		Thtml =>
-			inbody(p, t);
-		Toption =>
-			if(curtag(p) == Toption)
-				pop(p);
-			insertelem(p, t);
-		Toptgroup =>
-			if(curtag(p) == Toption)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-			insertelem(p, t);
-		Thr =>
-			if(curtag(p) == Toption)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-			insertelem(p, t);
-			pop(p);
-		Tselect =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-		Tinput or Tkeygen or Ttextarea =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-			dispatch(p, t);
-		Tscript or Ttemplate =>
-			inhead(p, t);
-		}
-	Kend =>
-		case t.tag {
-		Toptgroup =>
-			if(curtag(p) == Toption && p.sp > 1 && htag(p, p.stack[p.sp-2]) == Toptgroup)
-				pop(p);
-			if(curtag(p) == Toptgroup)
-				pop(p);
-		Toption =>
-			if(curtag(p) == Toption)
-				pop(p);
-		Tselect =>
-			if(!inscope(p, Tselect, Sselect))
-				return;
-			popto(p, Tselect);
-			resetmode(p);
-		Ttemplate =>
-			inhead(p, t);
-		}
-	}
-}
-
-# §13.2.6.4.17
-inselectintable(p: ref P, t: ref Tok)
-{
-	tags := list of {Tcaption, Ttable, Ttbody, Ttfoot, Tthead, Ttr, Ttd, Tth};
-	if(isstart(t, tags)) {
-		popto(p, Tselect);
-		resetmode(p);
-		dispatch(p, t);
-		return;
-	}
-	if(isend(t, tags)) {
-		if(!inscope(p, t.tag, Stable))
-			return;
-		popto(p, Tselect);
-		resetmode(p);
-		dispatch(p, t);
-		return;
-	}
-	inselect(p, t);
-}
-
 # §13.2.6.4.18
 intemplate(p: ref P, t: ref Tok)
 {
@@ -3115,6 +3342,8 @@ intemplate(p: ref P, t: ref Tok)
 			return;
 		}
 		popto(p, Ttemplate);
+		if(p.patches != nil)
+			patched(p);
 		clearafe(p);
 		p.tmodes = tl p.tmodes;
 		resetmode(p);

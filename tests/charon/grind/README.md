@@ -56,6 +56,15 @@ The corpus needs its sites fetched once into `tmp/corpus-src`
    both baselines to the run, keeps a flaky test's old baseline line,
    leaves the corpus's times alone, commits and pushes the current branch.
 
+## Other suites
+
+A suite the gate does not hold to yet is worked on first and added to
+`tools/ref/wpt-suites` when most of what Chromium passes in it passes:
+`more.sh css/css-DIR` runs it from a second checkout (`tmp/wptmore`) and
+lists what fails; `sheet.sh OUT.png TESTS` puts several tests'
+differences in one picture; `diffpx.py N` names the pixels.  Set
+`W=$PWD/tmp/wptmore` for `one.sh`, `sheet.sh`, and unset it for the gate.
+
 ## Rules learned the hard way
 
 - Commit only what was gated: `gate.sh` fails if a snapshotted source
@@ -72,9 +81,24 @@ The corpus needs its sites fetched once into `tmp/corpus-src`
   commit (CSS 2's and css-lists' counter tests) cannot both pass: record
   it, do not chase it.
 
+## What is still failing, and why
+
+`docs/CHARON-WPT-GAPS.md` lists every test Charon fails, grouped by its
+cause, each marked where Chrome or Edge passes it. `gaps.py` writes it
+(commit.sh runs it) from the baseline, `browsers.txt.gz` and
+`causes.txt`. When you learn why a test fails, put it in `causes.txt`
+(a path or a prefix, a tab, then `bug:`, `feature:`, `decision:`,
+`harness:`, `subpixel:` or `conflict:` and what you found); a test it does
+not cover is listed as not looked into.
+
 ## browsers.txt.gz
 
 Chrome's and Edge's results for every test in the baseline, from
 wpt.fyi's latest stable runs (the header names each run and its WPT
 revision). Remake it with `browsers.py fetch` then `browsers.py make`;
 the raw summaries (14 MB each) stay in `tmp/grind`.
+
+`node tests/charon/grind/chromium.js css/DIR/test.html ...` asks the
+Chromium installed here whether it passes each test, pixel for pixel,
+served from `tmp/wptmore` (or `$W`): a test wpt.fyi's Chromium passes and
+this one does not is no gap to close.

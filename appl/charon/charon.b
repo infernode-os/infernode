@@ -44,6 +44,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -71,6 +72,9 @@ sess: ref Session;
 pageimg: ref Image;
 vw, vh: int;		# the viewport
 scroll := 0;
+scrollx := 0;	# how far across it, a page wider than the window
+HBAR: con 14;	# its scroll bar's height, over the bottom of the view
+hbar := 0;	# shown
 hilite: Rect;		# the find match, page coordinates
 hiliting := 0;
 findtext := "";
@@ -78,12 +82,13 @@ editing: ref Control;	# the text field being typed into, a Tk widget over it; ni
 scrx, scry: int;	# the canvas's origin on the screen, as of the last click
 selpending: ref Field;	# a select pressed on, whose menu the release posts
 hoverurl := "";
+hoverc: chan of Point;	# where the pointer is, for the page's own use of it (hovering)
 
 # The page's text selection, a drag over it or a word double-clicked:
 # where it began and ends in page coordinates, the text and where it is
 # drawn.  A press is a click when the button comes up where it went
 # down; moved further, it selects.
-Pnone, Ppressed, Pselecting, Pword: con iota;
+Pnone, Ppressed, Pselecting, Pword, Presizing: con iota;
 pressing := Pnone;
 pressat: Point;	# the press, in the canvas
 selfrom, selto: Point;	# page coordinates
@@ -198,6 +203,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	act := chan[16] of string;
 	tickc = chan of int;
 	retryc = chan[1] of int;
+	animc = chan[1] of int;
+	hoverc = chan[1] of Point;
+	spawn hovering();
 	tk->namechan(top, act, "act");
 	buildui();
 	themech := chan[1] of int;
@@ -231,6 +239,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	<-retryc =>
 		retrying = 0;
 		redraw();
+	<-animc =>
+		animating = 0;
+		advance();
 	<-themech =>
 		retheme();
 	e := <-ev =>
@@ -333,6 +344,7 @@ buildui()
 		"frame .view",
 		"scrollbar .view.sb -command {send act sb}",
 		"canvas .view.c -borderwidth 0 -highlightthickness 0 -background white",
+		"scrollbar .view.c.hb -orient horizontal -command {send act hb}",
 		"image create bitmap page",
 		".view.c create image 0 0 -anchor nw -image page -tags pageitem",
 		"pack .view.sb -side left -fill y",
@@ -345,10 +357,11 @@ buildui()
 		"bind .view.c <Double-Button-1> {send act word %x %y}",
 		"bind .view.c <ButtonRelease-1> {send act release}",
 		"bind .view.c <Motion> {send act hover %x %y}",
+		"bind .view.c <Leave> {send act left}",
 		"bind .view.c <ButtonPress-2> {send act menu %x %y %X %Y}",
 		"bind .view.c <ButtonRelease-3> {send act look %x %y}",
-		"bind .view.c <ButtonPress-4> {send act wheel -1}",
-		"bind .view.c <ButtonPress-5> {send act wheel 1}",
+		"bind .view.c <ButtonPress-4> {send act wheel -1 %x %y}",
+		"bind .view.c <ButtonPress-5> {send act wheel 1 %x %y}",
 		"bind .view <Configure> {send act resized}",
 		"menu .ctx",
 		"menu .ctx.hist",
@@ -465,18 +478,100 @@ retry()
 	retryc <-= 1;
 }
 
+# Pictures that move: after each drawing, and whenever one in view is
+# due its next frame, they are brought up to date and what shows them
+# drawn again.  Nothing runs while there are none.
+animc: chan of int;
+animating := 0;	# a process is asleep until the next
+
+ANIMMS: con 20;	# no oftener
+
+advance()
+{
+	view := Rect((scrollx, scroll), (scrollx + vw, scroll + vh));
+	(r, wait) := sess.advance(view);
+	if(wait >= 0 && !animating) {
+		if(wait < ANIMMS)
+			wait = ANIMMS;
+		animating = 1;
+		spawn animlater(wait);
+	}
+	if(r.dx() <= 0 || r.dy() <= 0 || pageimg == nil)
+		return;
+	if(!r.eq(view))
+		pageimg.clipr = r.subpt(view.min);	# (paint keeps to it)
+	drawpage();
+	if(pageimg != nil)
+		pageimg.clipr = pageimg.r;
+}
+
+animlater(ms: int)
+{
+	sys->sleep(ms);
+	animc <-= 1;
+}
+
+# The page told where the pointer is, by a process of its own: its
+# :hover rules may have it laid out again, and its scripts may be busy.
+# Only the last place matters: one not yet taken is replaced.
+hoverat(p: Point)
+{
+	alt {
+	hoverc <-= p =>
+		;
+	* =>
+		alt {
+		<-hoverc =>
+			;
+		* =>
+			;
+		}
+		alt {
+		hoverc <-= p =>
+			;
+		* =>
+			;
+		}
+	}
+}
+
+hovering()
+{
+	last := Point(-1, -1);
+	for(;;) {
+		p := <-hoverc;
+		sys->sleep(20);
+		alt {
+		p = <-hoverc =>
+			;
+		* =>
+			;
+		}
+		if(p.eq(last))
+			continue;
+		last = p;
+		sess.hover(p.x, p.y);
+	}
+}
+
 # Paint the viewport and put it in the canvas.  While a page's script
 # holds the page the canvas keeps what it shows: putting the cleared
 # image up instead blanked the page each time (the session says
 # "update" when the script is done).
 redraw()
 {
+	drawpage();
+	advance();
+}
+
+drawpage()
+{
 	if(pageimg == nil || pageimg.r.dx() != vw || pageimg.r.dy() != vh)
 		pageimg = display.newimage(Rect((0, 0), (vw, vh)), display.image.chans, 0, Draw->White);
 	if(pageimg == nil)
 		return;
 	pageimg.draw(pageimg.r, display.white, nil, (0, 0));
-	if(!sess.paint(pageimg, Point(0, scroll))) {
+	if(!sess.paint(pageimg, Point(scrollx, scroll))) {
 		# tried again shortly: a task of the page's scripts longer
 		# than paint waits left the view as it was until something
 		# else drew it (a scroll during one showed nothing)
@@ -487,14 +582,14 @@ redraw()
 		return;
 	}
 	if(hiliting) {
-		r := hilite.subpt(Point(0, scroll));
+		r := hilite.subpt(Point(scrollx, scroll));
 		y := display.color(int 16r60600060);	# premultiplied: yellow at 3/8
 		pageimg.draw(r, y, nil, (0, 0));
 	}
 	if(selrects != nil) {
 		blue := display.color(int 16r14315560);	# premultiplied: #3584E4 at 3/8
 		for(l := selrects; l != nil; l = tl l)
-			pageimg.draw((hd l).subpt(Point(0, scroll)), blue, nil, (0, 0));
+			pageimg.draw((hd l).subpt(Point(scrollx, scroll)), blue, nil, (0, 0));
 	}
 	tk->putimage(top, "page", pageimg, nil);
 	tk->cmd(top, ".view.c coords pageitem 0 0");
@@ -515,11 +610,41 @@ setscrollbar()
 {
 	h := real pageheight();
 	tk->cmd(top, sys->sprint(".view.sb set %g %g", real scroll / h, real (scroll + vh) / h));
+	# across, only while the page is wider than the view: over the
+	# page's foot, not beside it, so that the page is not laid out again
+	x0 := sess.pageleft();
+	w := sess.pagewidth() - x0;
+	if(w > vw) {
+		if(!hbar)
+			tk->cmd(top, ".view.c create window 0 0 -anchor nw -window .view.c.hb -tags hbar");
+		tk->cmd(top, sys->sprint(".view.c itemconfigure hbar -width %d -height %d", vw, HBAR));
+		tk->cmd(top, sys->sprint(".view.c coords hbar 0 %d", vh - HBAR));
+		tk->cmd(top, sys->sprint(".view.c.hb set %g %g", real (scrollx - x0) / real w, real (scrollx - x0 + vw) / real w));
+		tk->cmd(top, ".view.c raise hbar");
+	} else if(hbar)
+		tk->cmd(top, ".view.c delete hbar");
+	hbar = w > vw;
+}
+
+scrollacross(x: int)
+{
+	max := sess.pagewidth() - vw;
+	if(x > max)
+		x = max;
+	if(x < 0 && x < (x0 := sess.pageleft()))
+		x = x0;	# (a right-to-left page goes on to the left)
+	if(x == scrollx)
+		return;
+	scrollx = x;
+	sess.viewing(scrollx, scroll);
+	redraw();
 }
 
 scrollto(y: int)
 {
 	max := pageheight() - vh;
+	if(hbar && max > 0)
+		max += HBAR;	# the page's foot clear of the bar
 	if(y > max)
 		y = max;
 	if(y < 0)
@@ -527,7 +652,7 @@ scrollto(y: int)
 	if(y == scroll)
 		return;
 	scroll = y;
-	sess.viewing(y);
+	sess.viewing(scrollx, y);
 	redraw();
 }
 
@@ -577,7 +702,9 @@ event(e: string)
 		}
 	"scroll" =>
 		# a page's script scrolled
-		scrollto(int rest);
+		(ys, xs) := split(rest);
+		scrollacross(int xs);
+		scrollto(int ys);
 		redraw();
 	}
 }
@@ -599,6 +726,8 @@ shown()
 	selrects = nil;
 	pressing = Pnone;
 	scroll = 0;
+	scrollx = 0;
+	scrollacross(sess.scrollx);
 	scrollto(sess.scroll);
 	endedit(0);
 	redraw();
@@ -630,7 +759,7 @@ action(a: string)
 		# button 3, as Plan 9's look: the link under it, or the
 		# selection, to the plumber
 		(x, y) := xy(rest);
-		u := sess.linkat(x, y + scroll);
+		u := sess.linkat(x + scrollx, y + scroll);
 		if(u == nil)
 			u = seltext;
 		if(u != nil)
@@ -638,7 +767,7 @@ action(a: string)
 	"menu" =>
 		syncmenu();	# the settings may have changed from elsewhere (ctl, the file)
 		(x, y) := xy(rest);
-		menulink = sess.linkat(x, y + scroll);
+		menulink = sess.linkat(x + scrollx, y + scroll);
 		histmenu();
 		(nil, l) := sys->tokenize(rest, " ");
 		if(len l == 4)
@@ -708,6 +837,19 @@ action(a: string)
 				d = int n * (vh - LINE);
 			scrollto(scroll + d);
 		}
+	"hb" =>
+		(sv, sa) := split(rest);
+		case sv {
+		"moveto" =>
+			x0 := sess.pageleft();
+			scrollacross(x0 + int (real sa * real (sess.pagewidth() - x0)));
+		"scroll" =>
+			(n, unit) := split(sa);
+			d := int n * LINE;
+			if(prefix(unit, "page"))
+				d = int n * (vw - LINE);
+			scrollacross(scrollx + d);
+		}
 	"press" =>
 		# Tk sends the press again with each motion while the button is held
 		if(pressing != Pnone)
@@ -719,17 +861,23 @@ action(a: string)
 			(scrx, scry) = (int hd tl tl l - x, int hd tl tl tl l - y);
 		pressat = Point(x, y);
 		pressing = Ppressed;
+		if(sess.oncorner(x + scrollx, y + scroll)) {
+			sess.press(x + scrollx, y + scroll);
+			pressing = Presizing;
+		}
 	"drag" =>
 		(x, y) := xy(rest);
+		if(pressing == Presizing)
+			sess.drag(x + scrollx, y + scroll);
 		if(pressing == Ppressed && (abs(x - pressat.x) > DRAGSLOP || abs(y - pressat.y) > DRAGSLOP)) {
 			endedit(1);
 			pressing = Pselecting;
-			selfrom = pressat.add(Point(0, scroll));
+			selfrom = pressat.add(Point(scrollx, scroll));
 			selwords = 0;
 		}
 		if(pressing == Pselecting || pressing == Pword) {
 			dragat = Point(x, y);
-			selto = Point(x, y + scroll);
+			selto = Point(x + scrollx, y + scroll);
 			select();
 			if((y < 0 || y >= vh) && !ticking) {
 				ticking = 1;
@@ -740,15 +888,18 @@ action(a: string)
 		(x, y) := xy(rest);
 		endedit(1);
 		pressing = Pword;
-		selfrom = selto = Point(x, y + scroll);
+		selfrom = selto = Point(x + scrollx, y + scroll);
 		selwords = 1;
 		select();
 	"release" =>
+		sess.press(-1, -1);
 		case pressing {
 		Ppressed =>
 			pressing = Pnone;
 			clearselection();
 			action("click " + string pressat.x + " " + string pressat.y);
+		Presizing =>
+			pressing = Pnone;
 		Pselecting or Pword =>
 			pressing = Pnone;
 			if(seltext != "")
@@ -759,10 +910,15 @@ action(a: string)
 			postselect(f);
 		}
 	"wheel" =>
-		scrollto(scroll + int rest * 2 * LINE);	# the wheel: two lines a notch
+		# two lines a notch, of the box under the pointer that scrolls
+		# that way, else of the page
+		(ns, at) := split(rest);
+		(x, y) := xy(at);
+		if(!sess.wheel(x + scrollx, y + scroll, 0, int ns * 2 * LINE))
+			scrollto(scroll + int ns * 2 * LINE);
 	"click" =>
 		(x, y) := xy(rest);
-		n := sess.nodeat(x, y + scroll);
+		n := sess.nodeat(x + scrollx, y + scroll);
 		endedit(1);
 		if(n != 0) {
 			f := fieldat(n);
@@ -775,10 +931,13 @@ action(a: string)
 				selpending = f;	# posted when the button comes up: a menu posted on the press goes with the release
 			else {
 				sess.byperson();
-				report(sess.click(n));
+				sess.press(x + scrollx, y + scroll);
+				report(sess.clickat(x + scrollx, y + scroll));
 				sess.approve(nil);
 			}
 		}
+	"left" =>
+		hoverat(Point(-1, -1));
 	"hover" =>
 		(x, y) := xy(rest);
 		# Inferno Tk has no <B1-Motion>: a drag is motion while pressed
@@ -786,7 +945,8 @@ action(a: string)
 			action("drag " + rest);
 			return;
 		}
-		u := sess.linkat(x, y + scroll);
+		hoverat(Point(x + scrollx, y + scroll));
+		u := sess.linkat(x + scrollx, y + scroll);
 		if((u != nil) != handon) {
 			handon = u != nil;
 			if(handon)
@@ -939,12 +1099,21 @@ key(k: int)
 	Kpgdown or ' ' =>	scrollto(scroll + (vh - LINE));
 	Khome =>	scrollto(0);
 	Kend =>	scrollto(pageheight());
-	Kbs or Kleft =>	report(sess.goback());
-	Kright =>	report(sess.goforward());
+	Kbs =>	report(sess.goback());
+	Kleft =>
+		if(hbar)
+			scrollacross(scrollx - LINE);
+		else
+			report(sess.goback());
+	Kright =>
+		if(hbar)
+			scrollacross(scrollx + LINE);
+		else
+			report(sess.goforward());
 	Kesc =>
 		if(selrects != nil)
 			clearselection();
-		else
+		else if(!sess.escape())
 			sess.stop();
 	'+' or '=' =>	zoomto(zoomi + 1);
 	'-' =>	zoomto(zoomi - 1);
@@ -1009,6 +1178,7 @@ nextfield()
 	(nil, r, nil) := fieldbox(inview.node);
 	if(r.min.y < scroll || r.max.y > scroll + vh)
 		scrollto(r.min.y - vh/3);
+	intoview(r);
 	startedit(inview);
 }
 
@@ -1178,7 +1348,7 @@ autoscroll()
 	scrollto(scroll + d);
 	if(scroll == s0)
 		return;	# at the top or the end
-	selto = Point(dragat.x, dragat.y + scroll);
+	selto = Point(dragat.x + scrollx, dragat.y + scroll);
 	select();
 }
 
@@ -1213,7 +1383,15 @@ findnext()
 	if(r.min.y < scroll || r.max.y > scroll + vh)
 		scroll = r.min.y - vh/3;
 	scrollto(scroll);
+	intoview(r);
 	redraw();
+}
+
+# what is at r brought into the view across the page
+intoview(r: Rect)
+{
+	if(r.min.x < scrollx || r.max.x > scrollx + vw)
+		scrollacross(r.min.x - vw/3);
 }
 
 # ---- form controls ----
@@ -1289,7 +1467,7 @@ startedit(f: ref Field)
 	}
 	tkc("bind " + w + " <Key-\u001b> {send act cancel}");
 	tkc(sys->sprint(".view.c create window %d %d -anchor nw -window %s -width %d -height %d -tags edit",
-		cr.min.x, cr.min.y - scroll, w, cr.dx(), cr.dy()));
+		cr.min.x - scrollx, cr.min.y - scroll, w, cr.dx(), cr.dy()));
 	tkc("focus " + w);
 	editing = ref Control(f, w, cr.min.x, cr.min.y);
 	if(f.kind != "textarea") {
@@ -1341,7 +1519,7 @@ postselect(f: ref Field)
 		tkc(sys->sprint(".selm add command -label %s -command {send act choose %d %d}",
 			tk->quote(lab), f.node, i++));
 	}
-	tkc(sys->sprint(".selm post %d %d", scrx + r.min.x, scry + r.max.y - scroll));
+	tkc(sys->sprint(".selm post %d %d", scrx + r.min.x - scrollx, scry + r.max.y - scroll));
 }
 
 # The Go face nearest the field's size: Tk draws only bitmap fonts,
@@ -1363,7 +1541,7 @@ fontfor(px: real, mono: int): string
 placecontrols()
 {
 	if(editing != nil)
-		tk->cmd(top, sys->sprint(".view.c coords edit %d %d", editing.x, editing.y - scroll));
+		tk->cmd(top, sys->sprint(".view.c coords edit %d %d", editing.x - scrollx, editing.y - scroll));
 }
 
 # ---- small things ----

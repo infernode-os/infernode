@@ -3,7 +3,9 @@
 #
 #	ctl	write: open <url> | back | forward | reload | stop |
 #		  follow <n> | click <node> | set <node> <value> |
-#		  submit <form> [<node>] | size <w>x<h> | width <w> | scroll <y> |
+#		  submit <form> [<node>] | size <w>x<h> | width <w> | scroll <y> [<x>] |
+#		  wheel <x> <y> <dx> <dy> (scroll what is at a point) |
+#		  hover <x> <y> (the pointer there; -1 -1: off the page) |
 #		  images on|click | fonts web|system | effects on|off (page(2)'s
 #		  settings) | loadimages (every image on this page) |
 #		  save (the settings, as the user's defaults)

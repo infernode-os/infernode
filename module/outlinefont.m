@@ -90,6 +90,19 @@ OutlineFont: module {
 		ymax:	fn(f: self ref Face, gid: int): int;
 		# the glyph's vertical advance (vmtx) in pixels; -1.0 where the font has no vertical metrics
 		vadvance:	fn(f: self ref Face, gid: int, size: real): real;
+		# how far above its baseline the glyph's vertical origin is (VORG, or vmtx's bearing and its top), in pixels; -1.0 where the font does not say
+		vorigin:	fn(f: self ref Face, gid: int, size: real): real;
+		# where the font would have an underline: its top's distance below the baseline and its thickness, in its units (post); 0, 0 where it does not say
+		underline:	fn(f: self ref Face): (int, int);
+		emascent:	fn(f: self ref Face): real;	# how much of its em box is above the baseline: its typographic ascent's part of ascent and descent; 0.0 unknown
+		# how far across the glyph's outline reaches between the heights y0 and y1 (above the baseline), all in its units: (there is any, from, to)
+		ink:	fn(f: self ref Face, gid: int, y0, y1: real): (int, real, real);
+		# the same up and down: the top and bottom of the glyph's outline, y up: (there is any, top, bottom)
+		yink:	fn(f: self ref Face, gid: int): (int, int, int);
+		# one of the font's tables, as it is in the file, or nil
+		table:	fn(f: self ref Face, tag: string): array of byte;
+		# the gap between lines the font asks for, in its units (hhea's or OS/2's)
+		linegap:	fn(f: self ref Face): int;
 
 		# OS/2 xAvgCharWidth and the width of head's bounding box
 		# (xMax - xMin), in font units; 0 where the font has none (CFF)
@@ -98,6 +111,7 @@ OutlineFont: module {
 		# OS/2 sxHeight, in font units; 0 where the font has none
 		# (a table before version 2, CFF)
 		sxheight:	fn(f: self ref Face): int;
+		scapheight:	fn(f: self ref Face): int;
 
 		# Get scaled metrics: (height, ascent, descent) in pixels
 		metrics:	fn(f: self ref Face, size: real): (int, int, int);
@@ -113,12 +127,29 @@ OutlineFont: module {
 				   dst: ref Draw->Image, x, y: real,
 				   src: ref Draw->Image);
 
+		# the glyph's outline as SVG path data, through such a matrix
+		pathdata:	fn(f: self ref Face, gid: int, m: array of real, x, y: real): string;
+
+		# Colour (COLR version 0, CPAL).  layers() gives the glyphs gid
+		# is drawn as, the first underneath, each with its entry in
+		# the palette (16rFFFF: the text's own colour); nil where it
+		# is drawn as itself.  palettes() gives the font's palettes,
+		# RGBA, and CPAL version 1's type of each (bit 0: for a light
+		# background, 1: for a dark one).
+		layers:	fn(f: self ref Face, gid: int): array of (int, int);
+		palettes:	fn(f: self ref Face): (array of array of int, array of int);
+
 		# A glyph's name (CFF, Type 1), or nil; the glyph with a
 		# name, or -1.
 		glyphname:	fn(f: self ref Face, gid: int): string;
 		namedgid:	fn(f: self ref Face, name: string): int;
 
 		# Release the face: its glyphs are not drawn again.
+		# what a feature of single adjustments (GPOS: halt, palt, vhal,
+		# vpal) does to a glyph, in the face's units: whether it has it,
+		# how far right and up it goes, its advances across and down
+		adjust:	fn(f: self ref Face, feat: string, gid: int): (int, int, int, int, int);
+
 		close:	fn(f: self ref Face);
 	};
 };

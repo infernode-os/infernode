@@ -1,0 +1,40 @@
+# Pages whose subtests are not held (wptjsgate.py --flaky): two or three
+# full runs of one build, 2026-12-25, gave different answers here and the
+# same everywhere else.  A page is added only when it is shown to, with
+# what in it depends on when things happen.
+# a frame's picture measured before or after it has come
+html/rendering/replaced-elements/svg-embedded-sizing/svg-in-iframe-auto.html
+html/rendering/replaced-elements/svg-embedded-sizing/svg-in-iframe-percentage.html
+# a style sheet or image that comes late, raced against a frame or a load
+html/dom/render-blocking/element-render-blocking-form-stack-removal.html?misnested
+html/dom/render-blocking/element-render-blocking-form-stack-removal.html?nested
+html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_crossorigin.sub.html
+# many images decoded in turn, as many as there is time for
+html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html
+# five million calls of indexOf over a hundred nodes, within the time limit
+# on an idle machine and past it on a busy one
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-1.html
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-2.html
+dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html
+# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
+html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html
+html/semantics/forms/the-select-element/customizable-select/select-inside-top-layer.html
+# 2026-12-25: its forms are sent by POST and it is navigated away from as it goes on: how much it has said by then is the machine's load
+html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html
+# 2026-12-25: timed out under the full run's load, passed alone 3x on the gated build (9 s alone)
+css/selectors/invalidation/has-complexity.html
+# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
+css/css-cascade/layer-font-face-override.html
+# 2026-12-25: 580 subtests of transitions 200 ms apart, 75 to 95 s alone, past the time a page is given: how many are told is the machine's load
+css/css-transitions/properties-value-inherit-002.html
+# 2026-12-26: 580 subtests of transitions, 73 s alone (3x, none lost), past the time a page is given: how many are told is the machine's load
+css/css-transitions/properties-value-001.html
+# 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
+dom/nodes/moveBefore/continue-css-animation-left.html
+dom/nodes/moveBefore/continue-css-animation-transform.html
+html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfercontrol.to.offscreen.w.html
+scroll-animations/animation-trigger/animation-trigger-once-play-state.tentative.html
+scroll-animations/scroll-timelines/effect-updateTiming.html
+# 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
+css/css-fonts/crash-large-grapheme-cluster.html
+css/css-transitions/properties-value-inherit-001.html

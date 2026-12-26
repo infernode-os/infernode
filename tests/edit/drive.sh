@@ -54,8 +54,9 @@ file $Save
 file $Exit
 show new-exit
 
-# typed into and not saved: Exit asks (a dialog over the editor), and
-# the window stays
+# typed into and not saved: Exit asks, along the bottom of the window
+# (Yes at 560 465, No at 616 465), which stays and is typed into with the
+# question there
 wm/edit $d/read.txt &
 sleep 4
 click 300 300
@@ -64,19 +65,28 @@ sleep 1
 file $Exit
 show dirty-exit
 
-# the box asking deleted from wm/wm's menu: the editor and its text
-# stay, and so when Open's panel is (Yes, at 708 100, is what brings it)
+scap $d/ask.img
+echo -n ', more' > /dev/keyboard
+sleep 1
+click 616 465
+show no
+scap $d/no.img
+
+# Yes to Open's asking brings its panel, which deleted from wm/wm's menu
+# leaves the editor and its text
 fn delete { ptr 900 700 4; ptr 900 760 4; ptr 900 760 0; sleep 1; ptr $1 $2 4; ptr $1 $2 0; sleep 1 }
-delete 660 20
-show ask-deleted
 file 56
-click 708 100
-show open
+click 560 465
+show panel
 delete 300 200
 show open-deleted
 file 102
-echo -n $d/kept.txt^'
-' > /dev/keyboard
+echo $d/kept.txt > /dev/keyboard
 sleep 2
+echo -n z > /dev/keyboard
+sleep 1
+file $Exit
+click 560 465
+show yes
 echo R done
 echo halt > '#c/sysctl'

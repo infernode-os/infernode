@@ -110,6 +110,7 @@ TARG=\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\
+	stopwrite.dis\
 	logon_unlock.dis\
 	mnt_smallmsize_test.dis\
 	ninep_statlen_test.dis\

@@ -35,10 +35,7 @@ fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 0; ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
 EOT
 cat > "$D/strip" <<'EOT'
-/dis/tests/dialog_strip &
-sleep 15
-echo WINDOWS `{cat /chan/wmwindows}
-echo halt > '#c/sysctl'
+/dis/tests/dialog_strip
 EOT
 # Dismiss is at the right of the window's last line; the File menu's
 # Save As... at 25 102, as in tests/edit/drive.sh
@@ -107,8 +104,18 @@ grep -q '^N latest Number: 4$' "$D/strip.log" && ok "and the latest is there" ||
 is resized '$strips -eq 1 -a $body -gt 400' "a window made larger keeps it at the bottom"
 grep -q 'past the window' "$D/strip.log" && bad "$(grep 'past the window' "$D/strip.log")" || ok "Dismiss is inside the window each time"
 is small '$strips -eq 0' "a window with no room is left alone"
-set -- $(sed -n 's/^WINDOWS //p' "$D/strip.log")
-[ $# -eq 10 ] && ok "and is told in a box of its own" || bad "a window with no room: the windows are '$*', not two"
+grep -q '^N windows 2$' "$D/strip.log" && ok "and is told in a box of its own" \
+	|| bad "a window with no room: $(grep '^N windows' "$D/strip.log"), not 2"
+is asked '$strips -eq 1 -a $body -lt $((none - 15))' "a question is a strip too"
+case $(text asked) in *'?'*) ok "and the window is typed into with it there";; *) bad "typed with a question there: '$(text asked)'";; esac
+is entry '$strips -eq 1' "another question takes its place"
+reply() {
+	if grep -qF "N reply-$1 $2" "$D/strip.log"; then ok "$3"; else bad "$3: $(grep "^N reply-$1" "$D/strip.log")"; fi
+}
+reply typed '0 [a b; destroy .body [x} \n]' "what is typed comes back as it was typed"
+reply escape '1 [' "Escape is the last button"
+is answered '$strips -eq 0' "an answered question goes"
+reply box '0 [in a box]' "a window with no room is asked in a box of its own"
 errs=$(sed -n 's/^N errors //p' "$D/strip.log" | tr -d '\n ')
 [ -z "$errs" ] && ok "no Tk error is left for the program to find" || bad "Tk errors left: $errs"
 

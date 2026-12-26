@@ -1,6 +1,6 @@
 .TH DIALOG 2
 .SH NAME
-dialog: notice, prompt, getstring \-
+dialog: notice, ask, answer, prompt, getstring \-
 tell or ask the user of a window
 .SH SYNOPSIS
 .EX
@@ -13,6 +13,10 @@ prompt:      fn(ctxt: ref Draw->Context, p: ref Draw->Image,
                dflt: int, labs: list of string): int;
 notice:      fn(ctxt: ref Draw->Context, t: ref Tk->Toplevel,
                icon, title, msg: string);
+ask:         fn(ctxt: ref Draw->Context, t: ref Tk->Toplevel,
+               icon, msg: string, entry: int,
+               labs: list of string): chan of string;
+answer:      fn(t: ref Tk->Toplevel, a: string): (int, string);
 getstring:   fn(ctxt: ref Draw->Context, p: ref Draw->Image,
                msg: string): string;
 .EE
@@ -52,6 +56,30 @@ named
 .BR .Dlg0 ,
 .B .Dlg1
 and so on.
+.PP
+.B Ask
+puts a question in such a strip,
+.BR .Ask ,
+with a button for each of
+.I labs
+and, if
+.I entry
+is not zero, a place to type, which is given the keyboard.
+It returns at once, with a channel: the program goes on with its window's
+events, and when the user has answered one string comes on the channel,
+which it gives to
+.BR answer .
+That takes the strip away and returns the index of the button pushed and
+what was typed.
+A newline typed in the entry is the first button, an escape the last,
+which should be the one that does nothing.
+The program then gives the keyboard back to the widget that had it.
+A window has one question at a time: another takes the place of the last,
+whose channel nothing will come on.
+As the window is used while the question is there, what was true when
+it was asked may not be when it is answered.
+Where there is no room for the strip the question has a box of its own, and
+the answer comes the same way.
 .PP
 .B Prompt
 uses the graphics context

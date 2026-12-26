@@ -62,6 +62,26 @@ so_socket(int type)
 	return fd;
 }
 
+/*
+ * All of it, unless the proc is killed (swipend) or it fails.  A write
+ * the host has begun and a signal interrupts returns what it had sent:
+ * emu stopped and continued (^Z, fg), or the profiler's SIGPROF, cut a
+ * write to a slow reader short, and the rest was never sent.
+ */
+static int
+sendall(int sock, char *a, int len)
+{
+	int r, n;
+
+	n = 0;
+	do{
+		r = write(sock, a+n, len-n);
+		if(r > 0)
+			n += r;
+	}while(n < len && !up->swipend && (r > 0 || (r < 0 && errno == EINTR)));
+	return n > 0? n: r;
+}
+
 int
 so_send(int sock, void *va, int len, void *hdr, int hdrlen)
 {
@@ -72,7 +92,7 @@ so_send(int sock, void *va, int len, void *hdr, int hdrlen)
 
 	osenter();
 	if(hdr == 0)
-		r = write(sock, va, len);
+		r = sendall(sock, va, len);
 	else {
 		memset(&sa, 0, sizeof(sa));
 		sin = (struct sockaddr_in*)&sa;

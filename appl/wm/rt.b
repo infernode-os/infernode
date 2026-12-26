@@ -168,9 +168,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		"stack" =>
 			spawn stack(ctxt);
 		"sign" =>
-			dialog->prompt(ctxt, t.image, "error -fg red", "Signed Modules",
-				"not implemented",
-				0, "Continue"::nil);
+			dialog->notice(ctxt, t, "error -fg red", "Signed Modules", "not implemented");
 		}
 	}
 }
@@ -243,9 +241,7 @@ openfile(ctxt: ref Draw->Context)
 writedis()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .dis",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .dis", "no module loaded");
 		return;
 	}
 	if(rt < 0)
@@ -324,7 +320,7 @@ writedis()
 
 ioerror(title: string, err: string)
 {
-	dialog->prompt(gctxt, t.image, "error -fg red", title, err, 0, "Dismiss" :: nil);
+	dialog->notice(gctxt, t, "error -fg red", title, err);
 }
 
 putoperand(out: array of byte, v: int): int
@@ -385,17 +381,13 @@ fasm: ref Iobuf;
 writeasm()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .s",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .s", "no module loaded");
 		return;
 	}
 
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .s",
-				"Bufio load failed: "+sprint("%r"),
-				0, "Exit"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .s", "Bufio load failed: "+sprint("%r"));
 		return;
 	}
 
@@ -430,9 +422,7 @@ writeasm()
 link(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Link Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Link Descriptors", "no module loaded");
 		return;
 	}
 
@@ -455,9 +445,7 @@ link(flag: int)
 imports(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Import Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Import Descriptors", "no module loaded");
 		return;
 	}
 
@@ -483,9 +471,7 @@ imports(flag: int)
 handlers(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Exception Handlers",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Exception Handlers", "no module loaded");
 		return;
 	}
 
@@ -527,9 +513,7 @@ handlers(flag: int)
 desc(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Type Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Type Descriptors", "no module loaded");
 		return;
 	}
 
@@ -554,9 +538,7 @@ desc(flag: int)
 hdr()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Header",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Header", "no module loaded");
 		return;
 	}
 
@@ -603,9 +585,7 @@ rtflag(flag: int): string
 das(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Assembly",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Assembly", "no module loaded");
 		return;
 	}
 
@@ -635,9 +615,7 @@ das(flag: int)
 dat(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Module Data",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Module Data", "no module loaded");
 		return;
 	}
 	s := "";

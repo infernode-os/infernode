@@ -613,8 +613,7 @@ filesuffix(suf, s: string): int
 
 alert(m: string)
 {
-	dialog->prompt(context, tktop.image, "warning -fg yellow",
-		"Debugger Alert", m, 0, "Dismiss"::nil);
+	dialog->notice(context, tktop, "warning -fg yellow", "Debugger Alert", m);
 }
 
 tkcmd(s: string): string

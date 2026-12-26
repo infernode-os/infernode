@@ -6,7 +6,7 @@
 # Options menu's button is at 145 12, its Limbo item at 150 36.  Not a
 # test: the runner runs every script in tests/inferno.
 #
-load std
+load std expr
 fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 0; ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
 fn file { click 20 12; click 25 $1 }
@@ -51,7 +51,8 @@ if {~ $case read} {
 	} {}
 	wm/edit /tmp/bad &
 	sleep 4
+	file 82
 	w=`{cat /chan/wmwindows}
-	echo C read $w
+	echo C read ${expr $#w 5 /} windows
 }
 echo halt > '#c/sysctl'

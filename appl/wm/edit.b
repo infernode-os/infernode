@@ -143,7 +143,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		} else {
 			e := loadtfile(hd argv);
 			if(e != nil)
-				dialog->prompt(ctxt, ed.image, ErrIco, "Open file", e, 0, "Ok"::nil);
+				dialog->notice(ctxt, ed, ErrIco, "Open file", e);
 		}
 	}
 

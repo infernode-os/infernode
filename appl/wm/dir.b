@@ -318,10 +318,9 @@ getdir(t: ref Toplevel, dir: string): int
 
 	(d, n) := readdir->init(dir, key);
 	if(n < 0) {
-		dialog->prompt(ctxt, t.image, "error -fg red",
+		dialog->notice(ctxt, t, "error -fg red",
 				"Read directory",
-				sys->sprint("Error reading \"%s\"\n%r", dir),
-				0, "Continue"::nil);
+				sys->sprint("Error reading \"%s\"\n%r", dir));
 		return 0;
 	}
 	path = dir;
@@ -397,9 +396,8 @@ button1(t: ref Toplevel, item: ref Dir)
 		mod := load Wm "/dis/wm/dir.dis";
 		defcursor(t);
 		if(mod == nil) {
-			dialog->prompt(ctxt, t.image, "error -fg red", "Load Dir module",
-				sys->sprint("Error: %r"),
-				0, "Continue"::nil);
+			dialog->notice(ctxt, t, "error -fg red", "Load Dir module",
+				sys->sprint("Error: %r"));
 			return;
 		}
 		spawn applinit(mod, ctxt, cmdname :: exec :: nil);
@@ -417,8 +415,8 @@ button1(t: ref Toplevel, item: ref Dir)
 		if((item.mode & 8r111) == 0){
 			defcursor(t);
 			if(!plumb(exec))
-				dialog->prompt(ctxt, t.image, "error -fg red", "Open",
-					"Nothing opens " + item.name, 0, "Continue"::nil);
+				dialog->notice(ctxt, t, "error -fg red", "Open",
+					"Nothing opens " + item.name);
 			return;
 		}
 		cmd = exec;
@@ -427,9 +425,8 @@ button1(t: ref Toplevel, item: ref Dir)
 	mod := load Wm cmd;
 	defcursor(t);
 	if(mod == nil) {
-		dialog->prompt(ctxt, t.image, "error -fg red", "Load Module",
-			sys->sprint("Trying to load \"%s\"\n%r", cmd),
-			0, "Continue"::nil);
+		dialog->notice(ctxt, t, "error -fg red", "Load Module",
+			sys->sprint("Trying to load \"%s\"\n%r", cmd));
 		return;
 	}
 	if(ft.cmd != nil)
@@ -587,9 +584,8 @@ drawdirtxt(t: ref Toplevel)
 	if(daytime == nil) {
 		daytime = load Daytime Daytime->PATH;
 		if(daytime == nil) {
-			dialog->prompt(ctxt, t.image, "error -fg red", "Load Module",
-				sys->sprint("Trying to load \"%s\"\n%r", Daytime->PATH),
-				0, "Continue"::nil);
+			dialog->notice(ctxt, t, "error -fg red", "Load Module",
+				sys->sprint("Trying to load \"%s\"\n%r", Daytime->PATH));
 			return;
 		}
 	}

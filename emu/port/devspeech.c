@@ -43,9 +43,28 @@
  * freed nor its length changed beneath it.
  */
 
+#ifdef _WIN32
+/*
+ * flite's headers include <windows.h>, which has to come before the
+ * emulator's own: both have a Sleep and an Unknown (as in emu/Nt/os.c)
+ */
+#define Unknown win_Unknown
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef Unknown
+#endif
 #include "dat.h"
 #include "fns.h"
 #include "error.h"
+
+#ifdef _WIN32
+/* a path here is UTF-8, which Windows' own access does not take (emu/Nt/os.c) */
+extern int utfaccess(char*, int);
+#define access	utfaccess
+#ifndef R_OK
+#define R_OK	4
+#endif
+#endif
 
 #ifdef HAVE_WHISPER
 #include <whisper.h>
@@ -342,6 +361,26 @@ quiet(enum ggml_log_level level, const char *text, void *a)
 	USED(level); USED(text); USED(a);
 }
 
+#ifdef _WIN32
+/*
+ * On Windows whisper.cpp is a DLL beside the emulator, loaded when first
+ * wanted (build-speech-windows.ps1 says why).  Calling into one that is
+ * not there, or an instruction the processor has not, would end the
+ * emulator: why it cannot be used, or nil.
+ */
+static char*
+nowhisper(void)
+{
+	if(!IsProcessorFeaturePresent(40))	/* PF_AVX2_INSTRUCTIONS_AVAILABLE */
+		return "recognition needs a processor with AVX2";
+	if(LoadLibraryExW(L"infernode-whisper.dll", NULL, LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32) == NULL)
+		return "no recogniser: infernode-whisper.dll is not beside the emulator";
+	return nil;
+}
+#else
+#define nowhisper()	nil
+#endif
+
 /* the model named, loaded if it is not; nil, and why, if it cannot be */
 static char*
 loadmodel(void)
@@ -349,6 +388,7 @@ loadmodel(void)
 	char path[MAXROOT+128], model[Namelen];
 	struct whisper_context_params cp;
 	struct whisper_context *ctx;
+	char *why;
 	int set;
 
 	qlock(&sp.l);
@@ -360,6 +400,8 @@ loadmodel(void)
 		return nil;
 	if(sp.wctx != nil && strcmp(sp.loaded, model) == 0)
 		return nil;
+	if((why = nowhisper()) != nil)
+		return why;
 	snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, model);
 #ifdef PARAKEET
 	pk_drop();	/* one recogniser's model at a time */
@@ -1041,6 +1083,18 @@ ctlwrite(char *a, long n)
 			snprint(path, sizeof path, "%s/lib/speech/models/%s", rootdir, sp.model);
 			if(access(path, R_OK) < 0)	/* Flawfinder: ignore — a message for the user; the model is opened, and checked, when loaded */
 				error("no recognition model: fetch one in Settings, Speech");
+#ifdef HAVE_WHISPER
+			{
+				char *why;
+
+				/* a model of the onnx backend's is not whisper's to run */
+#ifdef PARAKEET
+				if(!pk_ismodel(sp.model))
+#endif
+				if((why = nowhisper()) != nil)
+					error(why);
+			}
+#endif
 		}
 #endif
 		if(sp.pcm == nil){

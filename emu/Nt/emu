@@ -21,7 +21,8 @@ dev
 
 	ip	ipif ipaux
 #	eia
-	audio	audio audiomix
+	audio	audio-sdl3 audiomix
+	speech
 #	mem
 #	arch
 	pointer

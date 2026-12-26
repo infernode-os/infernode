@@ -2669,6 +2669,18 @@ jobs:
       with:
         arch: amd64
 
+    - name: Keep the speech engine's libraries between runs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/sdks/speech-windows-amd64
+        key: speech-windows-amd64-${{ hashFiles('build-speech-windows.ps1') }}
+
+    - name: Build the speech engine's libraries (whisper.cpp, flite)
+      shell: powershell
+      run: |
+        .\build-speech-windows.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
     - name: Bootstrap build (mk, libraries, limbo, emulator)
       shell: powershell
       # Debug information beside the optimized code (/Z7 in each object,
@@ -2817,6 +2829,16 @@ jobs:
         # v0.12.0's emu did not start under C:\Users\<a name with an accent>
         # (its arguments were read in the ANSI code page).
         & .\tests\host\nt_root_path_test.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    - name: Run the emulator's own speech engine
+      shell: powershell
+      run: |
+        # The engine every platform has, #W: a sentence said and, with a
+        # model fetched, heard back. With no network for the model the
+        # rest is still checked; built without the engine (77) is a
+        # failure here, as the step above built it.
+        & .\tests\host\nt_speech_test.ps1 -Fetch
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
     - name: Run the claude-gate protocol cases

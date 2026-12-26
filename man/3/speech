@@ -196,7 +196,9 @@ sentence's first word as a verb.
 A tense is not told: read is always the present.
 .PP
 Each half is built in only where its library is when the emulator is
-built (whisper.cpp's pkg-config file; flite's headers).
+built (whisper.cpp's pkg-config file; flite's headers; on Windows, what
+.I build-speech-windows.ps1
+made).
 Without one,
 .B ctl
 says
@@ -249,3 +251,11 @@ or the Speech panel of Settings) an utterance gives
 The iOS build does not yet build whisper.cpp or flite in; Android's does
 .RI ( build-whisper-android.sh ,
 .IR build-flite-android.sh ).
+.br
+On Windows recognition needs a processor with AVX2, and
+.B infernode-whisper.dll
+beside the emulator;
+.B start
+is refused, saying which, without them.
+.br
+The onnx backend is not built on Windows.

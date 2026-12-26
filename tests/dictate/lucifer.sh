@@ -10,7 +10,7 @@ load std
 
 fn mic { cp /tmp/tone.raw '#A/fakein' }
 fn shot { sleep 2; scap /tmp/$1.img; echo R $1 }
-fn ctrlspace { cat /tmp/nul > /dev/keyboard }	# Ctrl+Space: a NUL, as the emulator sends it
+fn ctrlspace { cat /tmp/ctrlspace > /dev/keyboard }	# Ctrl+Space: a NUL, as the emulator sends it
 fn tapmic { echo m 1004 20 1 > /dev/pointer; echo m 1004 20 0 > /dev/pointer }
 
 while {! ftest -e /mnt/speech/talk} {sleep 1}

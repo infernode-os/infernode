@@ -63,7 +63,7 @@ if [ -n "$syms" ] && ! printf '%s\n' "$syms" | grep -q sdl3_mainloop; then
 fi
 [ -f "$ROOT/dis/lucifer.dis" ] || { fail "lucifer.dis not built"; exit 1; }
 printf 'call sarah at work\ncall bob\nsend on release\nthe answer is yes\nhey veltro what is on my calendar\n' > "$T/script"
-printf '\0' > "$T/nul"
+printf '\0' > "$T/ctrlspace"
 # the profile's speech9p keeps its settings in the tree's usr/<user>
 # (the wake phrase is set and unset here): put back as they were
 SETF="$ROOT/usr/$(id -un)/lib/speech"
@@ -87,7 +87,7 @@ im = Image.open(sys.argv[1]).convert('RGB')
 th = {}
 for l in open(sys.argv[2]):
     w = l.split()
-    if len(w) == 2 and len(w[1]) == 6 and all(c in '0123456789abcdefABCDEF' for c in w[1]):
+    if len(w) >= 2 and w[0][0] != '#' and len(w[1]) == 6 and all(c in '0123456789abcdefABCDEF' for c in w[1]):
         th[w[0]] = tuple(int(w[1][i:i+2], 16) for i in (0, 2, 4))
 W = im.size[0]
 n = {'dim': 0, 'red': 0, 'accent': 0, 'yellow': 0}

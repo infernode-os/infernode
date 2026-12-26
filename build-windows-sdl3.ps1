@@ -223,6 +223,25 @@ $emuCFlags = @(
     "/I$sdl3Include"
 )
 $emuCFlags += $ExtraCFlags
+
+# The speech engine (#W, emu/port/devspeech.c), the one every platform
+# has: whisper.cpp and flite, where build-speech-windows.ps1 has put
+# them.  Without them #W is there and says "stt none", "tts none".
+$speechDir = if ($env:SPEECH_PREFIX) { $env:SPEECH_PREFIX } else { "$env:USERPROFILE\sdks\speech-windows-amd64" }
+$speechLibs = @()
+if ((Test-Path "$speechDir\bin\infernode-whisper.dll") -and (Test-Path "$speechDir\lib\flite.lib")) {
+    $emuCFlags += "/DHAVE_WHISPER", "/DHAVE_FLITE", "/I$speechDir\include"
+    foreach ($l in "infernode-whisper", "flite_cmu_us_slt", "flite_cmu_us_rms", "flite_cmu_us_awb",
+        "flite_cmu_us_kal16", "flite_usenglish", "flite_cmulex", "flite") {
+        $speechLibs += "$speechDir\lib\$l.lib"
+    }
+    # the emulator starts without the DLL: devspeech.c asks for it
+    $speechLibs += "delayimp.lib", "/DELAYLOAD:infernode-whisper.dll"
+    Copy-Item "$speechDir\bin\infernode-whisper.dll" "$ROOT\emu\Nt\infernode-whisper.dll" -Force
+    Write-Host "Speech engine libraries found at: $speechDir" -ForegroundColor Green
+} else {
+    Write-Host "Speech engine libraries not found - #W will say stt none, tts none (build-speech-windows.ps1)" -ForegroundColor Yellow
+}
 if ($fido2Found) {
     $emuCFlags += "/DHAVE_FIDO2"
     $emuCFlags += "/I$fido2Include"
@@ -234,6 +253,7 @@ $ntSources = @(
     "os.c", "cmd.c", "no_win.c", "fp.c",
     "devfs.c",
     "ipif6.c",
+    "audio-sdl3.c",
     "jit-unwind.c"
 )
 foreach ($src in $ntSources) {
@@ -277,6 +297,7 @@ $portSources = @(
     "devmnt.c", "devpipe.c", "devpointer.c", "devprog.c", "devroot.c",
     "devsnarf.c", "devsrv.c", "devssl.c", "devcmd.c", "devwmsz.c",
     "devtfa.c", "fido2bridge.c",
+    "devaudio.c", "audiomix.c", "devspeech.c",
     "ipaux.c", "srv.c"
 )
 foreach ($src in $portSources) {
@@ -353,6 +374,8 @@ extern Dev ipdevtab;
 extern Dev pointerdevtab;
 extern Dev snarfdevtab;
 extern Dev wmszdevtab;
+extern Dev audiodevtab;
+extern Dev speechdevtab;
 extern Dev tfadevtab;
 
 Dev* devtab[]={
@@ -372,6 +395,8 @@ Dev* devtab[]={
 	&pointerdevtab,
 	&snarfdevtab,
 	&wmszdevtab,
+	&audiodevtab,
+	&speechdevtab,
 	&tfadevtab,
 	nil,
 };
@@ -433,6 +458,7 @@ $linkLibs = @(
     $sdl3Lib
 )
 if ($fido2Found -and $fido2Lib -ne "") { $linkLibs += $fido2Lib }
+$linkLibs += $speechLibs
 
 & link.exe /nologo @ExtraLDFlags /subsystem:console /ENTRY:wmainCRTStartup /MAP `
     "/OUT:o.emu.exe" `

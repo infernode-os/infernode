@@ -41,7 +41,9 @@ S=$ROOT/tmp/sanemu
 SRC=$S/src
 SANLOG=${SANLOG:-$S/log}
 CC=${CC:-gcc}
-SANFLAGS="-fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer -DSANMALLOC"
+# (the sanitizer's library has a strtoll of its own, the host's, which stops
+# at the largest big where lib9's wraps: lib9's is the one emu has)
+SANFLAGS="-fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer -DSANMALLOC -Dstrtoll=p9strtoll"
 
 sanenv() {
 	mkdir -p "$SANLOG"

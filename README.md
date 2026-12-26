@@ -1,31 +1,31 @@
 # InferNode analytics
 
-Snapshot captured `2026-12-24T13:41:44+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
+Snapshot captured `2026-12-26T07:47:45+00:00`. Updated daily by [`.github/workflows/analytics.yml`](../.github/workflows/analytics.yml). Raw time series in [`snapshots.jsonl`](snapshots.jsonl).
 
 ## Engagement
 
 | Metric | Current | Δ 7d | Δ 30d |
 |---|---:|---:|---:|
-| Stars | 60 | +3 | +19 |
-| Forks | 8 | +1 | +2 |
-| Watchers | 60 | +3 | +19 |
+| Stars | 60 | +3 | +12 |
+| Forks | 8 | 0 | +1 |
+| Watchers | 60 | +3 | +12 |
 | Subscribers | 4 | 0 | 0 |
 
 ## Issues & pull requests
 
 | State | Issues | PRs |
 |---|---:|---:|
-| Open | 63 | 21 |
-| Merged | — | 1412 |
-| Closed (unmerged) | 65 | 64 |
+| Open | 54 | 8 |
+| Merged | — | 1474 |
+| Closed (unmerged) | 74 | 66 |
 
 ## Release downloads
 
-Lifetime downloads across published releases: **2257** (Δ 7d +223, Δ 30d +737).
+Lifetime downloads across published releases: **2295** (Δ 7d +239, Δ 30d +622).
 
 | Release | Published | Downloads |
 |---|---|---:|
-| `v0.12.1` | 2026-11-25 | 644 |
+| `v0.12.1` | 2026-11-25 | 682 |
 | `v0.12.0` | 2026-11-24 | 144 |
 | `v0.11.0` | 2026-11-19 | 146 |
 | `v0.10.1` | 2026-11-12 | 157 |
@@ -58,47 +58,47 @@ Lifetime downloads across published releases: **2257** (Δ 7d +223, Δ 30d +737)
 
 | Release | Asset | Downloads |
 |---|---|---:|
-| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 79 |
-| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 73 |
-| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 66 |
-| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 63 |
+| `v0.12.1` | `infernode-0.12.1-macos-arm64.dmg` | 86 |
+| `v0.12.1` | `infernode-0.12.1-macos-amd64.dmg` | 78 |
+| `v0.12.1` | `infernode-0.12.1-linux-amd64-gui.tar.gz` | 70 |
+| `v0.12.1` | `infernode-0.12.1-windows-amd64-gui.zip` | 67 |
 | `v0.12.1` | `xenith-0.12.1-macos-arm64.dmg` | 37 |
-| `v0.12.1` | `infernode-0.12.1-rpi5.img.xz` | 34 |
-| `v0.12.1` | `infernode-0.12.1-rpi4b.img.xz` | 28 |
+| `v0.12.1` | `infernode-0.12.1-rpi5.img.xz` | 35 |
+| `v0.12.1` | `infernode-0.12.1-rpi4b.img.xz` | 31 |
 | `v0.1.3` | `infernode-0.1.3-linux-amd64-gui.tar.gz` | 28 |
+| `v0.12.1` | `infernode-0.12.1-rpi3bplus.img.xz` | 27 |
 | `v0.12.1` | `infernode-0.12.1-rpizero2w.img.xz` | 26 |
-| `v0.12.1` | `infernode-0.12.1-rpi3bplus.img.xz` | 25 |
 
 ## Traffic (last 14 days)
 
-- Views: **705** total, **96** unique visitors
-- Clones: **22018** total, **1842** unique cloners
+- Views: **1027** total, **100** unique visitors
+- Clones: **27868** total, **1952** unique cloners
 
 ### Top referrers
 
 | Referrer | Views | Uniques |
 |---|---:|---:|
-| infernode.io | 42 | 25 |
-| github.com | 42 | 12 |
-| Google | 26 | 24 |
+| github.com | 54 | 13 |
+| infernode.io | 48 | 27 |
+| Google | 28 | 26 |
 | kagi.com | 4 | 1 |
 | Bing | 2 | 2 |
 | DuckDuckGo | 2 | 2 |
-| search.brave.com | 2 | 2 |
 | assets.theregister.com | 1 | 1 |
+| search.brave.com | 1 | 1 |
 | theregister.com | 1 | 1 |
 
 ### Top paths
 
 | Path | Views | Uniques |
 |---|---:|---:|
-| `/infernode-os/infernode/pulls` | 224 | 2 |
-| `/infernode-os/infernode` | 158 | 62 |
-| `/infernode-os/infernode/releases/tag/v0.12.1` | 26 | 16 |
-| `/infernode-os/infernode/issues` | 13 | 8 |
-| `/infernode-os/infernode/releases` | 10 | 8 |
+| `/infernode-os/infernode/pulls` | 385 | 2 |
+| `/infernode-os/infernode` | 181 | 66 |
+| `/infernode-os/infernode/releases/tag/v0.12.1` | 27 | 16 |
+| `/infernode-os/infernode/issues` | 16 | 9 |
+| `/infernode-os/infernode/releases` | 9 | 7 |
 | `/infernode-os/infernode/pull/1442` | 7 | 1 |
-| `/infernode-os/infernode/stargazers` | 6 | 1 |
-| `/infernode-os/infernode/blob/master/AGENTS.md` | 5 | 5 |
 | `/infernode-os/infernode/blob/master/docs/BAREMETAL.md` | 5 | 5 |
+| `/infernode-os/infernode/blob/master/docs/USER-MANUAL.md` | 5 | 5 |
+| `/infernode-os/infernode/tree/master/.claude/skills` | 5 | 4 |
 | `/infernode-os/infernode/blob/master/os/bcm2712/README.md` | 5 | 3 |

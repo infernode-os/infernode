@@ -27,14 +27,14 @@ fi
 
 T=tmp/wm_rt_test.$$
 D="$ROOT/$T"
-mkdir -p "$D/echo" "$D/none"
+mkdir -p "$D/echo" "$D/none" "$D/bad"
 trap 'rm -rf "$D"' EXIT
 cd "$ROOT"
 failed=0
 
 drive() {
 	SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -g700x500 -r"$ROOT" \
-		/dis/sh.dis -c "wm/wm sh /tests/rt/drive.sh /$T/$1" </dev/null >"$D/$1.log" 2>&1 || true
+		/dis/sh.dis -c "wm/wm sh /tests/rt/${3:-drive}.sh /$T/$1" </dev/null >"$D/$1.log" 2>&1 || true
 	if ! grep -q '^R done' "$D/$1.log" || grep -q Broken "$D/$1.log"; then
 		echo "FAIL: $2"; cat "$D/$1.log"; failed=1
 	else
@@ -59,6 +59,15 @@ fi
 # a header with no counts, no code, no types, no data; its name and source
 printf '\300\014\200\060\0\0\0\0\0\0\0\0\0N\0/x.b\0' >"$D/none/n.dis"
 drive none "a module with no types"
+
+cp dis/echo.dis "$D/bad/echo.dis"
+drive bad "a file that is no module opened after one that is" bad
+if [ "$(sed -n 's/^R windows //p' "$D/bad.log" | wc -w)" = 5 ]; then echo "PASS: that is said in the window"
+else echo "FAIL: the windows are '$(sed -n 's/^R windows //p' "$D/bad.log")', not one"; failed=1
+fi
+if grep -q 'module	Echo' "$D/bad/echo.s" 2>/dev/null; then echo "PASS: the module before it is there still, to write"
+else echo "FAIL: the module opened before the failure was not written"; failed=1
+fi
 
 [ $failed = 0 ] && echo "ALL PASS"
 exit $failed

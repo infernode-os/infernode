@@ -422,7 +422,10 @@ testUnread(t: ref T)
 		a.send(ref Tmsg.Read(100+i, 1, big 0, 8000));
 	sys->fprint(a.cfd, "hangup");
 	ok(t, b.walk(2, "u2"), "walk");
-	ok(t, b.open(2, Sys->ORDWR), "the lock of one that hung up");
+	# what it had asked is done first, the 4000 reads the answers above had
+	# 6*WAIT for: 7 s of it on a machine that took 11 for those
+	b.send(ref Tmsg.Open(77, 2, Sys->ORDWR));
+	ok(t, b.recv(6*WAIT), "the lock of one that hung up");
 }
 
 cnsagroup(): (ref IPint, ref IPint)

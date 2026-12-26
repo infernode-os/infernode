@@ -215,27 +215,21 @@ openfile(ctxt: ref Draw->Context)
 		"* (All files)"
 	};
 
-	for(;;) {
-		disfile = selectfile->filename(ctxt, t.image, "Dis file", pattern, nil);
-		if(disfile == "")
-			break;
-
-		s: string;
-		(m, s) = dis->loadobj(disfile);
-		if(s == nil) {
-			ss = m.ssize;
-			rt = m.rt;
-			tk->cmd(t, ".m.l configure -text "+tk->quote(m.name));
-			das(TK);
-			return;
-		}
-
-		r := dialog->prompt(ctxt, t.image, "error -fg red", "Open Dis File",
-				s,
-				0, "Retry" :: "Abort" :: nil);
-		if(r == 1)
-			return;
+	# the module there stays until another is read
+	f := selectfile->filename(ctxt, t.image, "Dis file", pattern, nil);
+	if(f == "")
+		return;
+	(nm, s) := dis->loadobj(f);
+	if(s != nil) {
+		dialog->notice(ctxt, t, "error -fg red", "Open Dis File", s);
+		return;
 	}
+	m = nm;
+	disfile = f;
+	ss = m.ssize;
+	rt = m.rt;
+	tk->cmd(t, ".m.l configure -text "+tk->quote(m.name));
+	das(TK);
 }
 
 writedis()
@@ -250,10 +244,10 @@ writedis()
 		ss = m.ssize;
 	if(rt == m.rt && ss == m.ssize)
 		return;
-	while((fd := sys->open(disfile, Sys->ORDWR)) == nil){
-		if(dialog->prompt(gctxt, t.image, "error -fg red", "Open Dis File", "open failed: "+sprint("%r"),
-		     0, "Retry" :: "Abort" :: nil))
-			return;
+	fd := sys->open(disfile, Sys->ORDWR);
+	if(fd == nil){
+		ioerror("Rewriting "+disfile, "open failed: "+sprint("%r"));
+		return;
 	}
 	# (a signed module has its signature before them)
 	if(m.sign == nil &&
@@ -391,22 +385,15 @@ writeasm()
 		return;
 	}
 
-	for(;;) {
-		asmfile: string;
-		if(len disfile > 4 && disfile[len disfile-4:] == ".dis")
-			asmfile = disfile[0:len disfile-3] + "s";
-		else
-			asmfile = disfile + ".s";
-		fasm = bufio->create(asmfile, Sys->OWRITE|Sys->OTRUNC, 8r666);
-		if(fasm != nil)
-			break;
-		r := dialog->prompt(gctxt, t.image, "error -fg red", "Create .s file",
-			"open failed: "+sprint("%r"),
-			0, "Retry" :: "Abort" :: nil);
-		if(r == 0)
-			continue;
-		else
-			return;
+	asmfile: string;
+	if(len disfile > 4 && disfile[len disfile-4:] == ".dis")
+		asmfile = disfile[0:len disfile-3] + "s";
+	else
+		asmfile = disfile + ".s";
+	fasm = bufio->create(asmfile, Sys->OWRITE|Sys->OTRUNC, 8r666);
+	if(fasm == nil) {
+		ioerror("Creating "+asmfile, "open failed: "+sprint("%r"));
+		return;
 	}
 	das(!TK);
 	fasm.puts("\tentry\t" + string m.entry + "," + string m.entryt + "\n");

@@ -455,6 +455,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	pickdummy := chan of int;
 	pickchan := pickdummy;
+	searchc := chan of string;	# the search asked for
 	optdummy := chan of ref Options;
 	optchan := optdummy;
 
@@ -579,6 +580,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				kid = k;
 				refresh(k);
 			}
+		a := <-searchc =>
+			(b, s) := dialog->answer(tktop, a);
+			tkcmd("focus .");
+			if(b != 0 || s == "")
+				break;
+			if(searchfor == "")
+				tkcmd(".m.search.menu add command -command {send m research}");
+			tkcmd(".m.search.menu entryconfigure 2 -label '/"+s);
+			debsrc->search(s);
+			searchfor = s;
 		s := <-m =>
 			case s {
 			"open" =>
@@ -617,16 +628,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			"look" =>
 				debsrc->search(debsrc->snarf());
 			"search" =>
-				s = dialog->getstring(context, tktop.image, "Search For");
-				if(s == ""){
-					tkcmd(".m.search.menu delete 2");
-				}else{
-					if(searchfor == "")
-						tkcmd(".m.search.menu add command -command {send m research}");
-					tkcmd(".m.search.menu entryconfigure 2 -label '/"+s);
-					debsrc->search(s);
-				}
-				searchfor = s;
+				searchc = dialog->ask(context, tktop, nil, "Search for", 1, "OK" :: "Cancel" :: nil);
 			"research" =>
 				debsrc->search(searchfor);
 			"stack" =>

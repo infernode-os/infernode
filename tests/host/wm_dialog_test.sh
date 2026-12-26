@@ -9,14 +9,15 @@
 # tests/dialog_strip.b asks for notices in a window of its own and
 # prints what the window is like; then wm/edit, given a directory, is
 # typed into with its notice shown, Dismiss clicked and typed into
-# again, and wm/rt with no module is asked for three things.
+# again, wm/rt with no module is asked for three things, and wm/deb to
+# search its source.
 #
 set -e
 . "$(dirname "$0")/common.sh"
 set -u
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
-for f in dis/wm/edit.dis dis/wm/rt.dis dis/wm/wm.dis dis/lib/dialog.dis dis/tests/dialog_strip.dis; do
+for f in dis/wm/edit.dis dis/wm/rt.dis dis/wm/deb.dis dis/wm/wm.dis dis/lib/dialog.dis dis/tests/dialog_strip.dis; do
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 syms=$(nm "$EMU" 2>/dev/null || true)
@@ -73,8 +74,22 @@ echo WINDOWS `{cat /chan/wmwindows}
 scap /tmp/rt.img
 echo halt > '#c/sysctl'
 EOT
+# Search, Search For; the window is put to the right of its Stack window
+cat > "$D/deb" <<'EOT'
+run /tmp/fns
+wm/deb -f /tests/debug_target.b &
+sleep 5
+scap /tmp/deb0.img
+click 470 20
+click 475 64
+echo count > /dev/keyboard
+sleep 1
+echo WINDOWS `{cat /chan/wmwindows}
+scap /tmp/deb1.img
+echo halt > '#c/sysctl'
+EOT
 cd "$ROOT"
-for c in strip edit rt; do
+for c in strip edit rt deb; do
 	SDL_VIDEODRIVER=dummy with_timeout 90 "$EMU" -c1 -pheap=256m -pimage=256m -g1000x800 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T /tmp; wm/wm sh /tmp/$c" </dev/null >"$D/$c.log" 2>&1 &
 done
@@ -129,14 +144,14 @@ saved=$(sed -n 's/^SAVED //p' "$D/edit.log")
 # the glyph's red (a third as much green), in the strip at the window's
 # bottom left
 red() {
-	python3 -I - "$D/$1.img" $2 $3 <<'PY'
+	python3 -I - "$D/$1.img" $2 $3 ${4:-8} ${5:-32} <<'PY'
 import sys
 sys.path.insert(0, 'tools')
 import p9img2png
 im = p9img2png.load(sys.argv[1])
 n = 0
 for y in range(int(sys.argv[2]), int(sys.argv[3])):
-    for x in range(8, 32):
+    for x in range(int(sys.argv[4]), int(sys.argv[5])):
         p = im.px(x, y)
         r, g = int(p[0:2], 16), int(p[2:4], 16)
         n += r > 120 and r > 2*g
@@ -148,4 +163,8 @@ PY
 n=0
 for y in 185 223 261; do [ "$(red rt $y $((y + 38)))" -gt 10 ] && n=$((n + 1)); done
 [ $n -eq 3 ] && ok "three from wm/rt are shown together" || bad "wm/rt shows $n of its three"
+set -- $(sed -n 's/^WINDOWS //p' "$D/deb.log")
+[ $# -eq 10 ] && [ "$(red deb0 70 440 480 960)" -eq 0 ] && [ "$(red deb1 70 440 480 960)" -gt 200 ] \
+	&& ok "wm/deb asks what to search for in its window, and finds it" \
+	|| bad "wm/deb's search: the windows are '$*', $(red deb1 70 440 480 960) pixels of the text picked out"
 exit $failed

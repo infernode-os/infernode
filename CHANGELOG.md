@@ -255,6 +255,96 @@ All notable changes to InferNode are documented in this file.
   ClientHello is 1665 bytes larger). TLS 1.2's RSA key exchange, which
   has no forward secrecy, is no longer offered by `defaultconfig`: a
   program that must reach a server with nothing else names the suite.
+- **A video decoder's input no longer overruns its buffer** (#1397).
+  The VideoToolbox bridge sized the length-prefixed copy of an access
+  unit at its length plus 64; each unit after a three-byte start code
+  gains a byte, so a unit of one-byte slices ran past it by up to a
+  quarter of its length, in emu's heap, before any check that a decoder
+  existed. `vidcodec` feeds a mounted feed's pictures to such a
+  conversation, so another machine's bytes reached it. The buffer now
+  holds the most units the input can carry, and each copy is checked.
+- **`ip/wpa -d` no longer prints the master key** (#1402). It wrote
+  the PMK in hex to `/tmp/wpa.log`, which anything with the board's
+  files can read; it now prints the key's length.
+- **Charon runs in a name space of what it is lent, and with no
+  devices** (#1442). It read whatever a web server sent with the user's
+  whole name space: `/net`, host files, factotum, every device.
+  `/lib/charon/confine` builds it a root of what it is lent (`/dis`,
+  fonts, its data read-only; its own webfs, draw scope, `/tmp` and
+  environment; `$home/Downloads` writable; `$home/Uploads` read-only at
+  `/n/upload`) and nothing else, and Charon gives up devices
+  (`NODEVS`) before its first page, confined or not. What is still
+  open (`/prog` lent whole, webfs not confined, factotum for `signin`)
+  is in `docs/CHARON-CONFINEMENT.md`; see charon(1).
+- **codec(3) holds up to programs sharing it** (#1438). A refused encode or
+  decode freed the output queue a reader was using, a slot was given to
+  a new clone while its old conversation was still open, two writers
+  slept on one Rendez ("double sleep"), and an encoder too large for its
+  buffer was left started with none: each ended the emulator. Each is
+  fixed, and data's reader waits for no lock a writer holds while the
+  hardware decodes.
+- **The draw device holds a window's client to the window** (#1438).
+  A warp read a window's screen outside the window, so any window's
+  client, a scoped one (what `rcpu` gives a 9front program) included,
+  could read the whole screen; a scoped client could move and raise the
+  window lent to it over other windows; and a scope's `new` refused for
+  want of memory left a client in the table for good. `/dev/cursor`
+  took sizes whose product wrapped an int, and the native frame buffer
+  then painted kernel memory as the cursor; a cursor is now taken only
+  with the sizes and hot spot a cursor has, in both kernels.
+- **A heading out of range no longer stops the location service**
+  (#1438). devlocation brought RMC's magnetic variation into range a
+  turn at a time, so a heading of 1e300 held its proc for ever; both
+  headings must now be 0 to 360.
+- **A calendar store cannot stop calendar9p(4)** (#1438). An RRULE's
+  interval could wrap a month negative (an exception that ended the
+  server) or count years for ever; a SUMMARY with a line break forged
+  a line of `today` or an urgent alert. Rules are held to bounds and
+  expanded without wrap, text on a line has its control characters
+  made blanks, an exception loses only its event, and a store's size,
+  events and calendars are capped. See ics(2).
+- **mail9p's read-only view changes nothing** (#1438). The view the
+  agents' mail tool is given still took `move` and `archive` and any
+  flag, so `Deleted` removed mail. It now takes `search` and only
+  `Seen` and `Flagged`, and the tool checks its uids and box names.
+- **secstored takes an account's name only as the store lists it**
+  (#1438). On a host that folds case (macOS, Windows) `Alice`,
+  `ALICE` or `alice.` opened alice's directory, each spelling with ten
+  attempts of its own before the lock. Any other spelling is now no
+  account.
+- **`rcpu` serves the far end a tree in memory** (#1438). Its
+  `/mnt/term` was host directories in `/tmp` made read-only by a chmod,
+  which the far end could undo with a wstat, fill the disk under and
+  rename out of reach. It is now a memfs(4) of the session's own, 64K
+  at most. The key prompt no longer prints the far end's domain raw,
+  names the auth server, and reads no password with echo on.
+- **`svc/debug` serves only the user it was started by, and those
+  named with `-u`** (#1438). Any user the signer certifies could stop,
+  read and kill every Prog of the board and run code as its owner.
+- **An open network is not taken for a known one** (#1438). `wifi
+  scan` gave one row to a name, so a stranger's stronger open access
+  point under a known network's name read "open" and was joined in
+  clear. Open and protected networks of a name are now listed apart,
+  and `wifi -n join` of a name factotum holds a key for is refused
+  unless `-f` is given; Settings refuses the open row.
+- **An OAuth token endpoint cannot write keys or take secrets**
+  (#1438). A refreshed token with a line break in it became a second
+  factotum key of the server's choosing at the next start; a 307 or
+  308 from the token endpoint sent the refresh token and client secret
+  to its target; and any program on the machine could end a sign-in at
+  the loopback listener. Tokens with control characters are refused,
+  redirects are errors, factotum saves no key with a control character,
+  and the listener answers only the redirect with its state. See
+  oauth(2).
+- **websocket(2) counts a message's fragments** (#1438). Empty
+  continuation frames added nothing to the count, so a server sending
+  them without end was read without end.
+- **slack9p(4) takes less on Slack's word** (#1438). It dialled a
+  Socket Mode address of `ws://`, carrying every message in clear;
+  made a file of any id (`a/b` made `channels/` unreadable) and any
+  number of them; and cut a long line at a read's size. Only `wss://`
+  is dialled, ids are names of at most 64 characters, 4096
+  conversations at most, and a line is given whole.
 
 ### Added
 
@@ -312,6 +402,153 @@ All notable changes to InferNode are documented in this file.
 - **`docs/REMOTE-SESSIONS-THREAT-MODEL.md`**: what `cpu`, `rcpu` and
   `rimport` lend another machine, and what each restriction is for. Its
   tested findings about InferNode's own `cpu` are #1356.
+- **Sign in to Gmail and Microsoft 365 with OAuth 2.0** (#1339).
+  `auth/oauth(8)` signs in from a connector manifest
+  (`/lib/connectors/gmail`, `/lib/connectors/microsoft`, the user's own
+  copy read first) with PKCE and a loopback redirect, or with the device
+  grant (`-d`), and keeps the result in factotum as `proto=oauth` keys.
+  factotum answers them as it answers `proto=pass`, with an access token
+  in place of the password, refreshed when it is within a minute of
+  expiry; services never see the refresh token or the client secret.
+  mail9p and the message layer's email source sign in to IMAP and SMTP
+  with XOAUTH2 (`imap(2)` `openbearer`, `smtp(2)` `authopenbearer`) when
+  factotum holds an oauth key for the server. InferNode has no client
+  registered with Google or Microsoft of its own, so for now each user
+  registers one and passes its id with `-c`; the manifests say where.
+  See `oauth(2)` and `factotum(4)`.
+- **Calendars as files, and read-only mail for agents** (#1338).
+  `calendar9p(4)` serves local `.ics` stores at `/mnt/cal` (`today`,
+  `upcoming`, an `alerts` stream of reminders, events as directories,
+  `ctl add`), on `ics(2)`, whose RRULE expansion keeps local times across
+  a change of daylight saving. Reminders reach msg9p through `ninepsrc`.
+  mail9p gains a read-only view (`-r /mnt/mailro`) with no `ctl`,
+  `compose` or `draft-reply`. The agent's new `calendar` and `mail` tools
+  are given only those read-only files; sending is still a draft in
+  `/mnt/msg/draft` that the user approves. Boot starts both servers.
+- **Slack workspaces as files** (#1340). `slack9p(4)` serves a workspace
+  at `/mnt/slack`: each channel and direct conversation has `info`,
+  `history`, `feed` and `post`, and `event` carries every message as it
+  arrives (Socket Mode, on the new `websocket(2)`). Tokens are factotum
+  keys (`service=slack`, `service=slack-socket`). A grant of a
+  conversation's `feed` or `post` reaches that conversation alone, and
+  nsconstruct refuses grants of the directories above them, which hold
+  every conversation's `post`. `lib/slack/app.json` is a manifest for an
+  app in the user's own workspace. Threads, reactions, files, search and
+  edits are not served yet.
+- **Media hardware as files** (#1346). `codec(3)` (`#Ψ/codec`: `clone`,
+  `offers`, `n/ctl`, `n/data`, `n/status`) serves the host's video encoder
+  and decoder, the same files on every platform. On macOS H.264 is
+  encoded and decoded by VideoToolbox; where a host has none, the device
+  refuses to start a conversation and says so. First step of #1345.
+- **The Bluetooth controller is a device of its own, `#H/hci0`** (#1330,
+  #1367, #1371). `data` reads and writes one whole HCI packet at a time,
+  beside `ctl` (`baud`, `reset`, `power`) and `status`. bt9p runs on it
+  with `-t /dev/hci0/data`, and osinit gives bt9p `/dev/hci0/data` where
+  the board has `#H` and `/dev/eia0` otherwise. The Raspberry Pi 5 was
+  the first board on it; on the Zero 2 W, 3B+ and Pi 4 the PL011 is
+  `#H`'s `hci0` and leaves `#t`, whose `eia0` is the console (#1372).
+  See hci(3).
+- **Settings has a Network panel, and `wifi(1)` joins and leaves
+  networks** (#1334, #1407). The panel shows what `/net` serves:
+  interfaces, Wi-Fi (scan, join, known networks, forget) and Bluetooth
+  (scan, pairing with a numeric comparison or passkey, a legacy PIN, an
+  LE mouse through bthid). A Wi-Fi passphrase is read on standard input
+  (never as an argument) and kept in factotum as `proto=wpapsk`; a
+  Bluetooth PIN goes into bt9p's own factotum through its new `pin` ctl
+  verb and is never shown on the screen.
+- **HDMI audio on the Raspberry Pis** (#1216, #1269, #1365). Each output
+  is a device of its own (`#A`, `#A1`, `#A2`), and the profile's `bind`
+  says which is `/dev/audio`: on the Zero 2 W `#A` is HDMI; on the 3B+
+  `#A` is the jack and `#A1` HDMI; on the Pi 4 `#A1` and `#A2` are its
+  two HDMI ports; on the Pi 5, which has no jack, `#A` and `#A1` are.
+  `audioctl` takes `rate 32000`, HDMI's least rate, on the boards, and
+  the emulator 32000 and 48000 (#1366). See audio(3).
+- **A second IP stack, `#I1`, on another of the host's networks**
+  (#1363). On Android it is the carrier's network, so a phone's `/net`
+  exported as `#I1` keeps working when its Wi-Fi is turned off. Where no
+  platform supplies a second network, attaching `#I1` is refused. See
+  ip(3).
+- **The typed shell, `sh-alphabet(1)`, is back** (#1349), with its `fs`,
+  `grid` and `abc` typesets, restored from Inferno's 2006 tree: stages
+  pass Limbo values rather than text, and a pipeline is type-checked
+  before any stage runs.
+- **Remote debugging of a board** (#1322, #1327). `svc/debug` (svc(8))
+  exports a machine's debugger (debugfs(4), a directory to put a module
+  and its `.sbl` in, and `#p`) with listen(1)'s keys and AES-256-GCM by
+  default, at `tcp!*!17020`. The VS Code extension uses it to build a
+  program on the developer's machine and debug it on the board. A native
+  kernel allows a Prog's `dbgctl` and `heap` only when `progdebug` is on
+  its boot command line, as `emu -D` does for an emulator; before, no
+  board could be debugged at all. debugfs's attach no longer blocks
+  behind a Prog waiting in a system call.
+- **Charon closer to Chromium, and an agent's browser that is gated
+  and signs in** (#1408). Web-platform-tests reftests passing went from
+  10520 to 11840 of 14846, none lost, and the corpus of real pages came
+  from a mean distance of 0.0254 from Chromium's rendering to 0.0118:
+  fractional positions as Chromium keeps them, grid, flexbox,
+  multi-column, `line-clamp`, tables, `calc()` and more. For an agent
+  driving Charon, charonfs gains `request` (what a submit would send)
+  and `gate on` (no post until the user approves it), `signin` (a
+  password from factotum the agent never sees), file inputs from what
+  the person lends at `/n/upload`, and `hidden`, the text a person
+  would not see, with why. csfilter(8) is a connection server that
+  translates only the hosts it is given. See charon(1).
+- **A site's scripts are compiled once a session** (#1425). A second
+  page of a site takes its code from the first: on six sites
+  evaluation fell from 189-1173 ms to 20-240 ms. The engine's own
+  start-up scripts are compiled once a session, a function's body is
+  parsed only when it is called, the runtime allocates a third as
+  much, and `document.cookie` is answered by the host. An engine with
+  a DOM makes no Dis code: the compiled tier is a module a page's realm
+  cannot load, and the C kernel `$Jskern` is gone. See
+  `docs/JS-ENGINE.md`.
+- **Two-way voice for the whole system** (#1455). `#W` is a speech
+  engine (Whisper or Parakeet to listen, flite or Kokoro to speak), and
+  speech(4) at `/mnt/speech` the service every program uses: talk by
+  tap (ending at the talker's pause) or by hold, an opt-in wake word,
+  answers spoken as they are written. Settings has a Speech panel that
+  fetches the models (none is shipped), Lucifer a mic key, and the
+  Android and iOS builds have it. The microphone opens only at the
+  user's word. Tap-to-talk tells the talker from another voice by
+  loudness alone, which holds to a second voice about 16 dB under;
+  hold-to-talk is the way in a loud room.
+  The engine is not in this release's desktop downloads. On Linux and
+  macOS, build the emulator with flite and whisper.cpp installed, or use
+  the host's own programs (QUICKSTART.md, "Speech"). The Windows
+  downloads have no sound and no voice: neither `#A` nor `#W` is in them.
+- **TLS's signature schemes and cipher suites are modules** (#1394),
+  as its key-exchange groups are (#1382): each is loaded from
+  `/dis/lib/crypt/sig`, `/dis/lib/crypt/suite` or
+  `/dis/lib/crypt/group`, so a name space offers and accepts what is
+  bound there and nothing else, and one with none says so. See tls(2).
+- **The Android app on Google Play serves while the phone is locked,
+  and texts as the phone's assistant** (#1433). The Play build had
+  stripped the foreground service and texting. It now keeps both;
+  texting is used only while the user has made InferNode the phone's
+  digital assistant app. Every merge to master goes to Play's internal
+  track, and a release to production as a staged rollout.
+
+- **Tools from the name space** (#1458). A module in
+  `/dis/veltro/tools` is a tool when its authority manifest,
+  `/lib/veltro/nsaudit/authorities/<name>`, names it: a collection of
+  tools kept outside the tree is added by binding its modules,
+  manifests and documentation, at start or later by ctl's `add`. A
+  manifest's `paths=` names what each call reads beyond the agent's
+  grants, checked as a grant is. A tool with no manifest is not
+  offered, and tools9p says why.
+- **Charon for agents** (#1454). `forms` gives each control its label,
+  lists `<select multiple>` as `select-multiple` (an empty one no
+  longer posts its first option); `links` lists controls only a script
+  acts on, and frames; the `charon` tool returns a page's text when it
+  loads; `wm/charon -n name` posts a session as `#scharon.name/fs`, so
+  one name space can hold several. See charon(1).
+- **`CODEX_GATE_DAYBREAK`** (#1457). OpenAI's Daybreak is now a CLI
+  setting rather than a model name; codex-gate passes it to `codex exec`
+  and `codex app-server`, and `/health` reports it. See
+  `docs/CODEX-GATE.md`.
+- **awk conforms to onetrue-awk and Plan 9's awk** (#1419), held there
+  by a conformance suite (onetrue-awk's tests and Plan 9's cases, 342 of
+  344 passing) and a differential fuzzer, both in CI.
 
 ### Fixed
 
@@ -415,6 +652,111 @@ All notable changes to InferNode are documented in this file.
   the scratch tree when `rcpu` is killed alone.
 - **memdraw**: filling an image of under 8 bits a pixel, a row ending on a
   byte rewrote the byte after it, past the image on its last row.
+- **Every Raspberry Pi 3B+, 4 and 5 joined Wi-Fi with the same address**
+  (#1407). The 43455's address came from the NVRAM file these boards
+  ship, so on one access point they knocked each other off. Each board's
+  radio now takes the board's own MAC, with the locally administered bit
+  set. `wifi leave` left the radio associated, so every later join failed;
+  ether4330 has a `leave` verb now and wifi(1) sends it. A join also
+  failed when the radio still held another network's name, and init gave
+  `/net/ether1` only to the boot join, so Settings said there was no
+  Wi-Fi radio.
+- **Wi-Fi rejoins by itself after an outage** (#1342). A rejoin that
+  failed while the network was down never told the supplicant the link
+  had gone, and the board stayed off the network until rebooted (7.5 h in
+  the case found). A join over a live association now ends it first.
+- **The phone apps** (#1381): an Android app re-created on a density
+  change (the camera opening) no longer exits; `listen` no longer exits
+  when an iPhone resumes from a lock; Shift reaches a hardware key's
+  character; the on-screen keyboard and released windows no longer
+  flash. On Android a foreground service keeps InferNode's network,
+  position and camera served while the phone is locked, where every
+  connection used to end 6.6 s after the lock.
+- **Audio rates that cannot be played are refused** (#1366). The SDL3
+  emulators accepted any `audioctl` line, and Linux OSS played a rate the
+  card lacks at the wrong pitch; `tone` stops and says why.
+- **A Prog's time slice is bounded in time** (#1424). A slice was
+  2048 instructions whatever they cost, so beside two Progs making 4 MB
+  arrays every system call of any other Prog took 244 ms interpreted
+  and over half a second compiled. Large blocks are now charged to the
+  slice, and a Prog whose last slice ran long gets a shorter one: the
+  same call takes 1.2 to 1.5 ms.
+- **Charon with scripts on no longer fills the heap or loses pages'
+  scripts** (#1443). The collector closed each file as it freed it,
+  and a clunk waiting on a server whose own end was garbage stopped
+  the collector for good; its closes now wait for the end of its round,
+  in both kernels. webfs forgot connections a client had not yet
+  opened once more than 32 were idle, so a page loading many scripts at
+  once lost some and never started. Images and style sheets now have
+  their `load` and `error` events and sizes, unhandled rejections are
+  reported, a page's memory goes when it is closed, and a realm that
+  runs out of memory ends without taking the window. `tools/charon-fuzz`
+  and `tools/webfs-fuzz` grind both.
+- **Image memory compacted no longer gives out memory over live
+  images** (#1444). `poolcompact` left a moved block's tail naming its
+  old place, and a later free joined across live blocks: a SEGV, or
+  images written over, after the image pool had filled. Fixed in both
+  kernels.
+- **TCP over a lossy link no longer stalls for 20 s** (#1436). The
+  native stack's resequencing queue counted each resent copy of what it
+  held and, past the window, threw the whole queue away, already
+  acknowledged by SACK, so the peer resent it only at its doubling
+  timeout. A segment already held is not queued again, and past the
+  window only the far end is given up.
+- **The Zero 2 W keeps its radio's own Wi-Fi settings** (#1430). Power
+  save 2 and coexistence mode 4, set for Bluetooth LE on the CYW43455,
+  cost the Zero's CYW43436 re-joins and stalls of minutes under load;
+  they are now set on the CYW43455 alone (3B+, Pi 4, Pi 5).
+- **WPA keys again after the radio re-associates by itself** (#1402). The
+  replay counter was carried over from the last association, so the new
+  handshake was refused as stale until the access point's retries
+  passed the old count. A message 3 that verifies under a new pairwise
+  key starts the counter again.
+- **`getauthinfo` saves to a file named by its path** (#1387). A name
+  beginning with `/` was put under `/usr/$user/keyring` all the same,
+  and failed. `docs/PHONE-PEER.md`'s first step is now a phone's
+  cellular network mounted on a board, as run on a Pi 5.
+- **A hung-up announcement closes its socket** (#551). The hosted
+  emulator closed a socket only if `shutdown()` succeeded, which it
+  does not on a listening socket on macOS and FreeBSD: each hangup
+  leaked a descriptor and kept the port.
+- **The macOS build scripts build what a fresh clone lacks** (#564).
+  `build-macos-headless.sh` and `build-macos-sdl3.sh` now build `mk`,
+  the libraries and `limbo` when they are missing, and the Dis bytecode
+  after the emulator, as the Linux scripts do.
+- **A real converted to an integer rounds to nearest** (#1419). The
+  Dis VM added .5 and truncated: an odd integer from 2^52 to 2^53 came
+  out one too high, and 0.49999999999999994 became 1. Fixed in the
+  interpreter, the amd64, arm64 and riscv64 JITs, and limbo's constant
+  folding.
+- **limbo keeps a global tuple or adt whole when a call among its
+  members assigns it** (#1419). It was stored a member at a time, and a
+  call that assigned the global lost the members stored before it.
+  Fixed in both compilers.
+- **`mk clean` and `mk nuke` remove builtin tables an older limbo
+  wrote** (#1459), which no longer compile and which mk never made
+  again; and `mk nuke` no longer fails where a Dis directory is missing
+  (#1463).
+- **The Windows downloads work on their first launch** (#1615). The
+  packages left out the `n` directory, so the first time a new copy was
+  started `C:\` was not at `/n/local`: Xenith opened none of the files it
+  was given, and the user's home was made inside the package's folder.
+  Later launches worked. 0.12.1's packages have this. They now carry `n`,
+  and `man`, `doc`, `icons` and `appl` as the other platforms' do.
+- **regstyxlisten's command ends when its listener does** (#1616). The
+  command held the listener's end of its own pipe, so it never saw the
+  end of its input and stayed for good.
+- **On Windows, setting a file's time sets it, or says it did not**
+  (#1631). A wstat of the time of a file that was open or read-only, or
+  of a directory, reported success and changed nothing: `touch -t` of a
+  new file always left the present time.
+- **On Windows, git records an ordinary file as an ordinary file**
+  (#1632). `git/add` gave every file made by another Windows program mode
+  100755. It now follows `core.filemode`, false in a repository made
+  there: a file keeps the mode the index has for it, and a new one is
+  100644. See git(1).
+- **On Windows, `sys->sleep` sleeps however many Progs are asleep**
+  (#1618). Past 1500 at once it returned immediately, with no error.
 
 ## [0.12.1] - 2026-11-24
 

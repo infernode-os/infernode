@@ -1,7 +1,7 @@
 .TH DIALOG 2
 .SH NAME
-dialog: prompt, getstring \-
-basic dialog boxes
+dialog: notice, prompt, getstring \-
+tell or ask the user of a window
 .SH SYNOPSIS
 .EX
 include "dialog.m";
@@ -11,18 +11,47 @@ init:        fn(): string;
 prompt:      fn(ctxt: ref Draw->Context, p: ref Draw->Image,
                icon, title, msg: string,
                dflt: int, labs: list of string): int;
+notice:      fn(ctxt: ref Draw->Context, t: ref Tk->Toplevel,
+               icon, title, msg: string);
 getstring:   fn(ctxt: ref Draw->Context, p: ref Draw->Image,
                msg: string): string;
 .EE
 .SH DESCRIPTION
 .B Dialog
-module provides two simple dialog boxes
+module provides a notice and two simple dialog boxes
 for use by
 .IR wm (1)
 applications.
 .B Init
 must be called once, before the others, to load the modules they use.
 Its result is always nil.
+.PP
+.B Notice
+tells the user something that needs no answer.
+It puts a strip along the bottom of the window
+.IR t ,
+moving the rest of it up, with the
+.I icon
+(as for
+.BR prompt ),
+the
+.I title
+and
+.I msg
+wrapped to the window, and a button
+.BR Dismiss ,
+and returns at once: the window works as before with the strip shown,
+and the program need do nothing about it.
+What is shown already is not shown twice.
+The strips take at most half the window, the oldest giving way to a new one;
+a notice that needs more than that, or a window not yet
+given a size, has a box of its own, for which nothing waits.
+The strips are children of
+.B .
+named
+.BR .Dlg0 ,
+.B .Dlg1
+and so on.
 .PP
 .B Prompt
 uses the graphics context

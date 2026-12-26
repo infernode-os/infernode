@@ -5,7 +5,7 @@ include "sys.m";
 
 include "draw.m";
 	draw: Draw;
-	Screen, Rect, Point: import draw;
+	Font, Screen, Rect, Point: import draw;
 
 include "tk.m";
 	tk: Tk;
@@ -39,10 +39,10 @@ STEP: con 20;
 # drawn as icon(2)'s glyph for it, in the theme's red, yellow or accent.
 # A name not among them shows none.
 #
-setico(t: ref Toplevel, ico: string)
+setico(t: ref Toplevel, w, ico: string, size: int)
 {
-	(nil, w) := sys->tokenize(ico, " \t");
-	if(w == nil)
+	(nil, l) := sys->tokenize(ico, " \t");
+	if(l == nil)
 		return;
 	glyph: string;
 	th: ref Lucitheme->Theme;
@@ -50,7 +50,7 @@ setico(t: ref Toplevel, ico: string)
 	if(lt != nil)
 		th = lt->gettheme();
 	colour := int 16rCCCCCCFF;
-	case hd w {
+	case hd l {
 	"error" =>
 		glyph = "alert-circle";
 		if(th != nil)
@@ -77,8 +77,9 @@ setico(t: ref Toplevel, ico: string)
 	}
 	if(icon == nil)
 		return;
-	if(icon->tkimage(t, "Dialogico", glyph, 32, colour) == nil)
-		cmd(t, ".top.ico configure -image Dialogico");
+	name := "Dialog" + glyph;
+	if(icon->tkimage(t, name, glyph, size, colour) == nil)
+		cmd(t, w + " configure -image " + name);
 }
 
 #
@@ -129,7 +130,7 @@ prompt(ctxt: ref Draw->Context,
 	tkcmds(t, dialog_config);
 	cmd(t, ".top.msg configure -text '" + msg);
 	if (ico != nil)
-		setico(t, ico);
+		setico(t, ".top.ico", ico, 32);
 
 	n := len labs;
 	for(i := 0; i < n; i++) {
@@ -179,6 +180,129 @@ prompt(ctxt: ref Draw->Context,
 		tkclient->wmctl(t, tcs);
 	}
 
+}
+
+#
+# Something the user is told and need not answer: a strip along the
+# bottom of the window, which moves the rest up and covers nothing.  It
+# is Tk's alone (Dismiss destroys it), so the caller returns at once and
+# its window goes on working.  They take half the window at most: the
+# oldest go for a new one, and one that needs more than that is given a
+# box of its own, which waits for nobody either.
+#
+
+notice(ctxt: ref Draw->Context, t: ref Toplevel, ico, title, msg: string)
+{
+	if(title != nil)
+		msg = title + ": " + msg;
+
+	# the strips there: .Dlg0, .Dlg1, ... the latest nearest the edge
+	(nil, l) := sys->tokenize(tk->cmd(t, "pack slaves ."), " ");
+	first: string;
+	strips: list of string;		# oldest first
+	next := 0;
+	if(l != nil)
+		first = hd l;
+	for(; l != nil; l = tl l){
+		w := hd l;
+		if(len w < 5 || w[0:4] != ".Dlg")
+			continue;
+		if(squash(tk->cmd(t, w + ".m cget -text")) == squash(msg))
+			return;
+		if(next == 0)
+			next = int w[4:] + 1;
+		strips = w :: strips;
+	}
+
+	wid := int cmd(t, ". cget -actwidth");
+	ht := int cmd(t, ". cget -actheight");
+	if(t.image == nil){
+		wid = int cmd(t, ". cget -width");	# not on the screen yet
+		ht = int cmd(t, ". cget -height");
+	}
+	w := ".Dlg" + string next;
+	cmd(t, "frame " + w + " -relief raised -bd 1");
+	cmd(t, "button " + w + ".b -text Dismiss -takefocus 0 -command {destroy " + w + "; update}");
+	font := Font.open(t.display, cmd(t, w + ".b cget -font"));
+	lines := 1;
+	text := msg;
+	if(font != nil){
+		(text, lines) = wrap(font, msg, wid - font.width("Dismiss") - 70);
+		if(wid < 200 || 2*(lines*font.height + 10) > ht){
+			cmd(t, "destroy " + w);
+			spawn box(ctxt, t.image, ico, title, msg);
+			return;
+		}
+	}
+	cmd(t, "label " + w + ".i");
+	setico(t, w + ".i", ico, 20);
+	cmd(t, "label " + w + ".m -justify left -anchor w -text " + tk->quote(text));
+	cmd(t, "pack " + w + ".b -side right -padx 4 -pady 2");
+	cmd(t, "pack " + w + ".i -side left -padx 4");
+	cmd(t, "pack " + w + ".m -side left -fill x -expand 1");
+	pack := "pack " + w + " -side bottom -fill x";
+	if(first != nil)
+		pack += " -before " + first;
+	cmd(t, pack);
+	used := int cmd(t, w + " cget -actheight");
+	for(l = strips; l != nil; l = tl l)
+		used += int cmd(t, hd l + " cget -actheight");
+	for(; strips != nil && 2*used > ht; strips = tl strips){
+		used -= int cmd(t, hd strips + " cget -actheight");
+		cmd(t, "destroy " + hd strips);
+	}
+	cmd(t, "update");
+}
+
+box(ctxt: ref Draw->Context, parent: ref Draw->Image, ico, title, msg: string)
+{
+	prompt(ctxt, parent, ico, title, msg, 0, "Dismiss" :: nil);
+}
+
+# s without blanks and newlines: as it is however it was wrapped
+squash(s: string): string
+{
+	o := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] != ' ' && s[i] != '\n')
+			o[len o] = s[i];
+	return o;
+}
+
+# s in lines no wider than w, cut at a blank where there is one, and
+# how many
+wrap(font: ref Font, s: string, w: int): (string, int)
+{
+	o := "";
+	n := 1;
+	start := 0;	# of the line, in s
+	blank := -1;
+	for(i := 0; i < len s; i++){
+		if(s[i] == '\n'){
+			o += s[start:i+1];
+			start = i+1;
+			blank = -1;
+			n++;
+			continue;
+		}
+		if(i > start && font.width(s[start:i+1]) > w){
+			e := i;
+			if(blank > start)
+				e = blank;
+			o += s[start:e] + "\n";
+			start = e;
+			if(e == blank)
+				start++;
+			blank = -1;
+			n++;
+			i = start;
+			if(i >= len s)
+				break;
+		}
+		if(s[i] == ' ')
+			blank = i;
+	}
+	return (o + s[start:], n);
 }
 
 getstring_config := array[] of {

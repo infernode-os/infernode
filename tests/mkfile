@@ -185,6 +185,7 @@ TARG=\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
+	dialog_strip.dis\
 	matrix_bad.dis\
 	matrix_badsvc.dis\
 	matrix_badtk.dis\
@@ -774,6 +775,8 @@ SYSMODULES=\
 	vac.m\
 	dbm.m\
 	wmsrv.m\
+	dialog.m\
+	tkclient.m\
 
 DISBIN=$ROOT/dis/tests
 

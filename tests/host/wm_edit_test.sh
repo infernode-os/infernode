@@ -129,12 +129,11 @@ came() { sed -n "s/^C $1 //p" "$D/$1/log"; }
 [ "$(came limbo)" = "one();} two();" ] \
 	&& ok "a } in Limbo mode at the end of a line leaves the line" \
 	|| bad "a } typed after one(); left '$(came limbo)'"
-# the dialog that says so comes first, narrower than the editor
-set -- $(came read) 0 0 0 0 0
-if [ "$4" -gt 0 ] && [ "$4" -lt 500 ]; then
+# Save asks for a name: the text is no file's
+if [ "$(came read)" = "2 windows" ]; then
 	ok "a file that cannot be read whole is not shown as if it had been"
 else
-	bad "a file whose second read fails was opened (windows: $(came read))"
+	bad "a file whose second read fails was opened (Save, then $(came read))"
 fi
 
 exit $failed

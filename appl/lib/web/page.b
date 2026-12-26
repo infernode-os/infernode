@@ -426,7 +426,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -540,7 +540,7 @@ dress1(p: ref Pg)
 	style->settimes(p.times);
 	style->setcontainers(p.cqs);
 	style->setstate(p.state);
-	p.computed = style->compute(p.doc, p.styles, p.env);
+	p.computed = computeof(p);
 	phase("styles computed");
 	rebuild(p);
 	phase("laid out");
@@ -610,9 +610,10 @@ rebuild(p: ref Pg)
 			carrysvgs(p, svgs, p.root);	# after: an inline SVG's picture is not its size
 	}
 	phase("rebuild: svgs carried");
-	inlinesvg(p, p.root);
+	# (its inline svgs are drawn when it is painted: a script that
+	# asks where things are after each change waits for none)
+	p.undrawn = 1;
 	(svgdoc, svgdocgen) = (p.doc, p.doc.gen);
-	phase("rebuild: inline svgs");
 	if(layoutcheck && old != nil)
 		checklayout(p);
 	layout->discard(old, p.root);
@@ -690,7 +691,7 @@ cqpass(p: ref Pg)
 			# where the targets are and how far it is scrolled
 			p.state = ns;
 			style->setstate(ns);
-			p.computed = style->compute(p.doc, p.styles, p.env);
+			p.computed = computeof(p);
 			incq = 1;
 			{
 				rebuild(p);
@@ -720,7 +721,7 @@ cqpass(p: ref Pg)
 		style->settimes(p.times);
 		style->setcontainers(p.cqs);
 		style->setstate(p.state);
-		p.computed = style->compute(p.doc, p.styles, p.env);
+		p.computed = computeof(p);
 		incq = 1;
 		{
 			rebuild(p);
@@ -1239,7 +1240,7 @@ placed(p: ref Pg, fresh: list of ref Pic): int
 			return 0;	# drawings are made again
 	applypics(p, p.root);
 	fitimages(p, p.root);
-	inlinesvg(p, p.root);
+	p.undrawn = 1;
 	bgpage = nil;	# its background images, again with the new ones
 	usebg(p);
 	return 1;
@@ -2321,7 +2322,7 @@ Pg.scrolled(p: self ref Pg)
 			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(ns);
-			p.computed = style->compute(p.doc, p.styles, p.env);
+			p.computed = computeof(p);
 			rebuild(p);
 		}
 	} exception e {
@@ -2345,6 +2346,101 @@ Pg.restyle(p: self ref Pg)
 	pdone(p);
 }
 
+# n's style though it is in something not shown, where stylefor has none
+Pg.unshown(p: self ref Pg, n: int): ref Style->St
+{
+	st: ref Style->St;
+	plockp(p);
+	{
+		style->settimes(p.times);
+		style->setcontainers(p.cqs);
+		style->setstate(p.state);
+		style->settimed(nil, nil, nil);
+		st = style->unshown(p.doc, p.styles, p.env, n);
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return st;
+}
+
+motion(): int
+{
+	return style->motion();
+}
+
+Pg.moved(p: self ref Pg): list of string
+{
+	plockp(p);
+	l := style->moved(p.doc);
+	pdone(p);
+	return l;
+}
+
+Pg.timeline(p: self ref Pg, n: int, what, range: string): string
+{
+	r := "";
+	plockp(p);
+	{
+		if(p.root != nil && p.computed != nil && n > 0 && n < len p.computed.st) {
+			curdoc = p.doc;
+			if((ask := style->timelineask(p.doc, n, p.computed.st[n], what, range)) != nil)
+				r = layout->timelineof(p.root, ask, p.vx, p.vy);
+		}
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return r;
+}
+
+Pg.refused(p: self ref Pg, n: int, what: string)
+{
+	plockp(p);
+	style->refused(p.doc, n, what);
+	pdone(p);
+}
+
+Pg.mixes(p: self ref Pg, prop, a, b: string): int
+{
+	r := 0;
+	plockp(p);
+	{
+		r = style->mixes(prop, a, b);
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return r;
+}
+
+Pg.declared(p: self ref Pg, n: int, names: list of string, inh: int): (string, string)
+{
+	nm, v: string;
+	plockp(p);
+	{
+		if(resheet(p))
+			p.computed = nil;
+		style->settimes(p.times);
+		style->setcontainers(p.cqs);
+		style->setstate(p.state);
+		istimed(p);
+		(nm, v) = style->declared(p.doc, p.styles, p.env, n, names, inh);
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return (nm, v);
+}
+
 Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 {
 	st: ref Style->St;
@@ -2363,7 +2459,13 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);
+			istimed(p);
 			st = style->element(p.doc, p.styles, p.env, n);
+			if(p.timed && st != nil) {
+				if(len p.askedst > 500)
+					p.askedst = nil;
+				p.askedst = (n, st) :: p.askedst;
+			}
 		}
 	} exception e {
 	"*" =>
@@ -2397,6 +2499,10 @@ Pg.paint(p: self ref Pg, dst: ref Image, scroll: Point)
 {
 	plockp(p);
 	{
+		if(p.undrawn && p.root != nil) {
+			p.undrawn = 0;
+			inlinesvg(p, p.root);
+		}
 		usebg(p);
 		hl := highlit(p, 1);
 		(ck, cr) := (0, Rect((0, 0), (0, 0)));
@@ -2671,6 +2777,25 @@ animated(d: ref Doc)
 	smil->apply(d, now, settled);
 }
 
+# its scripts keep its animations' times: the styles before these are what changes begin from
+istimed(p: ref Pg)
+{
+	if(p.timed)
+		style->settimed(p.doc, p.styled, p.askedst);
+	else
+		style->settimed(nil, nil, nil);
+}
+
+computeof(p: ref Pg): ref Style->Computed
+{
+	istimed(p);
+	p.styled = style->compute(p.doc, p.styles, p.env);
+	p.askedst = nil;
+	if(!p.timed && style->playing())
+		p.animated = 1;
+	return p.styled;
+}
+
 styleagain(p: ref Pg)
 {
 	animated(p.doc);
@@ -2678,14 +2803,18 @@ styleagain(p: ref Pg)
 	style->setcontainers(p.cqs);
 	style->setstate(p.state);
 	if(resheet(p) || p.computed == nil)
-		p.computed = style->compute(p.doc, p.styles, p.env);
+		p.computed = computeof(p);
 	else {
+		istimed(p);
 		p.computed = style->restyle(p.doc, p.styles, p.env, p.computed);
+		p.styled = p.computed;
+		p.askedst = nil;
 		if(stylecheck) {
 			# a test's: the whole computed again, element by element
 			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);
+			style->settimed(nil, nil, nil);
 			c := style->compute(p.doc, p.styles, p.env);
 			bad := 0;
 			first := 0;
@@ -2747,6 +2876,15 @@ samesheets(a, b: array of (string, string, string, int)): int
 	return 1;
 }
 
+# what the sheet t in element n is for beyond its text: the element an
+# @scope with no root of its own takes, so that one moved is read again
+scopeat(d: ref Doc, n: int, t: string): string
+{
+	if(index(t, "@scope") < 0)
+		return nil;
+	return string d.nodes[n].parent;
+}
+
 # whether a type attribute says CSS, or nothing (HTML §4.2.6, §4.6.7.17):
 # ASCII letters of either case, and no others; a link's may have parameters
 csstype(t: string, link: int): int
@@ -2777,7 +2915,7 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 		if(nd.ns == Dom->SVG && nd.name == "style") {
 			# an svg's <style> is the document's as any is (SVG 2 §6.2; scope-implicit-003)
 			if(indoc(d, n) && style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
-				sheets = (d.textof(n), nil, nil, n) :: sheets;
+				sheets = (t := d.textof(n), nil, scopeat(d, n, t), n) :: sheets;
 			continue;
 		}
 		if(nd.ns != Dom->HTML)
@@ -2787,7 +2925,7 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
 			if(d.hasattr(n, "disabled") || !indoc(d, n) || !csstype(d.attr(n, "type"), 0) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
-			sheets = (d.textof(n), nil, nil, n) :: sheets;
+			sheets = (t := d.textof(n), nil, scopeat(d, n, t), n) :: sheets;
 		Dom->Tlink =>
 			rel := " " + lower(d.attr(n, "rel")) + " ";
 			onload := d.attr(n, "onload");
@@ -2894,6 +3032,8 @@ indoc(d: ref Dom->Doc, n: int): int
 	for(; n != 0; n = d.nodes[n].parent)
 		if(n == 1)
 			return 1;
+		else if(d.nodes[n].name == "template" && d.nodes[n].ns == Dom->HTML)
+			return 0;	# (its contents are a document of their own)
 	return 0;
 }
 
@@ -3143,6 +3283,7 @@ pdone(p: ref Pg)
 # what the modules keep of a page
 forget(p: ref Pg)
 {
+	style->unmoved(p.doc);
 	if(p.fonts != 0)
 		layout->fontmod()->dropset(p.fonts);
 	p.fonts = 0;
@@ -3156,6 +3297,8 @@ forget(p: ref Pg)
 	style->forgetdoc(p.doc);
 	if(curdoc == p.doc)
 		curdoc = nil;
+	if(curpg == p)
+		curpg = nil;
 	if(iddoc == p.doc) {
 		iddoc = nil;
 		idtab = nil;
@@ -4999,7 +5142,7 @@ nodeat1(p: ref Pg, x, y: int): int
 		return n;
 	o := layout->hitoff();
 	z := zdpr(b.st);
-	(px, py) := ((real (o.x - b.bl - b.pl) + 0.5) / z, (real (o.y - b.bt - b.pt) + 0.5) / z);
+	(px, py) := (real (o.x - b.bl - b.pl) / z, real (o.y - b.bt - b.pt) / z);
 	(w, h) := (real (b.w - b.bl - b.pl - b.pr - b.br) / z, real (b.h - b.bt - b.pt - b.pb - b.bb) / z);
 	(ocur, oview) := (curpg, svgview);
 	r := 0;
@@ -5103,14 +5246,41 @@ svgunder1(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 	* =>
 		return 0;
 	}
-	if(!st.pointer || st.visibility != Style->Vvisible)
+	# which of its fill and its line are hit (SVG 2 §15.6)
+	(fill, line) := (0, 0.0);
+	visible := st.visibility == Style->Vvisible;
+	pic := nd.name == "image" || nd.name == "foreignObject";
+	case st.pointer {
+	Style->PEnone =>	;
+	Style->PEauto =>
+		if(visible && (pic || svgpainted(d, cs, k, "fill") != "none"))
+			fill = 1;
+		if(visible && svgpainted(d, cs, k, "stroke") != "none")
+			line = 1.0;
+	Style->PEvfill =>	fill = visible;
+	Style->PEvstroke =>	line = real visible;
+	Style->PEvisible =>	(fill, line) = (visible, real visible);
+	Style->PEpainted =>
+		fill = pic || svgpainted(d, cs, k, "fill") != "none";
+		line = real (svgpainted(d, cs, k, "stroke") != "none");
+	Style->PEfill =>	fill = 1;
+	Style->PEstroke =>	line = 1.0;
+	* =>	(fill, line) = (1, 1.0);
+	}
+	if(!fill && line == 0.0)
 		return 0;
 	b := svgbbox(d, cs, k, 0);
 	if(b == nil)
 		return 0;
-	line := 0.0;
-	if(st.svgstroke != nil && st.svgstroke != "none")
-		line = strokeof(d, cs, k) / 2.0;
+	if(st.pointer == Style->PEbox) {
+		if(x < b[0] || x > b[2] || y < b[1] || y > b[3])
+			return 0;
+		return k;
+	}
+	if(line > 0.0)
+		line = strokewide(d, cs, k) / 2.0;
+	if(pic)
+		line = 0.0;
 	if(x < b[0] - line || x > b[2] + line || y < b[1] - line || y > b[3] + line)
 		return 0;
 	polys: list of array of real;
@@ -5134,18 +5304,22 @@ svgunder1(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 				svgnum(d, cs, k, "x2", svgview.t0), svgnum(d, cs, k, "y2", svgview.t1)};
 		polys = a :: nil;
 	* =>
+		if(fill && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+			return k;
+		if(line == 0.0 || x > b[0] + line && x < b[2] - line && y > b[1] + line && y < b[3] - line)
+			return 0;
 		return k;
 	}
 	wind := ~0;
 	if(svgprop(d, cs, k, "fill-rule") == "evenodd")
 		wind = 1;
-	if(nd.name != "line" && st.svgfill != "none" && shape->inside(polys, x, y, wind))
+	if(nd.name != "line" && fill && shape->inside(polys, x, y, wind))
 		return k;
 	if(line > 0.0)
 		for(; polys != nil; polys = tl polys) {
 			q := hd polys;
 			for(i := 0; i + 3 < len q; i += 2)
-				if(fromline(x, y, q[i], q[i+1], q[i+2], q[i+3]) <= line)
+				if(fromline(x, y, q[i], q[i+1], q[i+2], q[i+3]) <= line + 0.01)
 					return k;
 		}
 	return 0;
@@ -5289,6 +5463,40 @@ clipping(d: ref Doc, n: int): string
 }
 
 # the width of an element's stroke, 0 for none
+# what n is painted with, its fill or its stroke: an attribute is the
+# element's where no sheet gives it one
+svgpainted(d: ref Doc, cs: ref Style->Computed, n: int, name: string): string
+{
+	for(; n > 0 && d.nodes[n].ns == Dom->SVG; n = d.nodes[n].parent) {
+		(v, up) := (stpaint(cs, n, name), stpaint(cs, d.nodes[n].parent, name));
+		a := d.attr(n, name);
+		if(v != up && v != nil)
+			return v;
+		if(a != nil && a != "inherit")
+			return a;
+	}
+	if(name == "fill")
+		return "black";
+	return "none";
+}
+
+stpaint(cs: ref Style->Computed, n: int, name: string): string
+{
+	if(n <= 0 || n >= len cs.st || cs.st[n] == nil)
+		return nil;
+	if(name == "fill")
+		return cs.st[n].svgfill;
+	return cs.st[n].svgstroke;
+}
+
+strokewide(d: ref Doc, cs: ref Style->Computed, n: int): real
+{
+	for(; n > 0 && d.nodes[n].ns == Dom->SVG; n = d.nodes[n].parent)
+		if((v := svgprop(d, cs, n, "stroke-width")) != nil)
+			return real v;
+	return 1.0;
+}
+
 strokeof(d: ref Doc, cs: ref Style->Computed, n: int): real
 {
 	w := "";
@@ -5434,6 +5642,8 @@ svgbbox1(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
 			w = st.width.resolve(vw);
 		if(st != nil && st.height.kind == Style->Lpx)
 			h = st.height.resolve(vh);
+		if((w <= 0.0 || h <= 0.0) && (nd.name != "image" || d.attr(n, "width") != nil && d.attr(n, "height") != nil))
+			return nil;	# not drawn (SVG 2 §9.2)
 		return array[] of {x, y, x + w, y + h};
 	"circle" or "ellipse" =>
 		cx := svgnum(d, cs, n, "cx", vw);
@@ -5447,6 +5657,8 @@ svgbbox1(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
 			rx = ry;
 		else if(ay == nil || ay == "auto" || ry < 0.0)
 			ry = rx;
+		if(rx <= 0.0 || ry <= 0.0)
+			return nil;
 		return array[] of {cx - rx, cy - ry, cx + rx, cy + ry};
 	"line" =>
 		(x0, y0) := (svgnum(d, cs, n, "x1", vw), svgnum(d, cs, n, "y1", vh));
@@ -5455,6 +5667,8 @@ svgbbox1(d: ref Doc, cs: ref Style->Computed, n, depth: int): array of real
 	"polygon" or "polyline" =>
 		(nil, l) := sys->tokenize(d.attr(n, "points"), " ,\t\r\n");
 		b: array of real;
+		if(l == nil || (c := d.attr(n, "points")[0]) == ',' || c != ' ' && c != '\t' && c != '\r' && c != '\n' && !(c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.'))
+			return nil;
 		for(; l != nil && tl l != nil; l = tl tl l)
 			b = around(b, real hd l, real hd tl l);
 		return b;
@@ -5724,8 +5938,11 @@ idtab: array of list of (string, int);
 # element (a shadow tree's or a template's top is none)
 removed(d: ref Doc, n: int): int
 {
-	while(d.nodes[n].parent != 0)
+	while(d.nodes[n].parent != 0) {
 		n = d.nodes[n].parent;
+		if(d.nodes[n].name == "template" && d.nodes[n].ns == Dom->HTML)
+			return 1;	# (in a template's contents)
+	}
 	return n != 1 && d.nodes[n].kind == Dom->Element;
 }
 

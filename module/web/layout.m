@@ -37,6 +37,7 @@ Layout: module
 	# decoded images to paint, by absolute URL
 	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
 	hlcolours:	fn(st: ref Style->St, nm: string): (int, int, ref Style->St);	# highlight nm's background, colour (Ccurrent: the text's) and style
+	imgchosen:	fn(d: ref Dom->Doc, n: int, env: ref Style->Env): string;	# the address of the image the img n shows, as written
 	videourl:	fn(d: ref Dom->Doc, n: int): string;	# the address of the video n shows, nil if none it can
 	imgdensity:	fn(d: ref Dom->Doc, n: int): real;	# of imgsrc's image: its pixels to the px
 	# s set in st's face, for an svg's text: its width, and its glyphs
@@ -341,6 +342,10 @@ Layout: module
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same
 	# where the scroll-driven animations that asked are, the page
 	# scrolled to vx, vy in the window: those whose timeline is active
+	# the timeline an ask names: scroll or view, its scroller's node (0: the
+	# viewport) and axis, its subject's node, its insets, where it is (0 to 1, ""
+	# if nowhere), the range asked for in it, and the subject's offsets
+	timelineof:	fn(root: ref Box, ask: ref Style->Tlask, vx, vy: int): string;
 	timelines:	fn(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime;
 	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle

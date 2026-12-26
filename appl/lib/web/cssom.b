@@ -133,8 +133,34 @@ expr(e: ref Style->Expr): string
 	return s + ")";
 }
 
+autolen(auto: int, s: string): string
+{
+	if(auto)
+		return "auto " + s;
+	return s;
+}
+
 lenstr(l: Len): string
 {
+	if(l.e != nil && l.e.op == 'z') {
+		# calc-size(): size by so much and so much more
+		x: string;
+		if(l.e.kids != nil)
+			x = expr(l.e.kids[0]);
+		else {
+			one := num(l.e.pct) == "1";
+			if(one)
+				x = "size";
+			else
+				x = num(l.e.pct) + " * size";
+			if(l.e.px != 0.0) {
+				if(!one)
+					x = "(" + x + ")";
+				x = length(l.e.px) + " + " + x;
+			}
+		}
+		return "calc-size(" + lenstr(Len(l.kind, 0.0, 0.0, nil)) + ", " + x + ")";
+	}
 	case l.kind {
 	Style->Lpx =>
 		if(l.pct == 0.0)
@@ -160,6 +186,19 @@ lenstr(l: Len): string
 		return s;
 	}
 	return "auto";
+}
+
+# the colour property nm, c by its pixel
+colourof(st: ref St, nm: string, c: int): string
+{
+	if(st.exact != nil) {
+		p := style->exactof(st, nm);
+		if(p == nil && c == Style->Ccurrent)
+			p = style->exactof(st, "color");
+		if(p != nil && (s := style->exacttext(p)) != nil)
+			return s;
+	}
+	return colour(st, c);
 }
 
 colour(st: ref St, c: int): string
@@ -188,6 +227,22 @@ pick1(names: array of string, i: int): string
 	if(i < 0 || i >= len names)
 		return names[0];
 	return names[i];
+}
+
+# a border-shape's shape, a circle's or an ellipse's middle said only
+# where it was
+bshapestr(st: ref St, sh: ref Style->Bshape, def: int): string
+{
+	s := shapestr(st, sh, def);
+	if(sh.kind != Style->SHellipse || sh.d == "at")
+		return s;
+	e := " at 50% 50%)";
+	for(i := 0; i + len e <= len s; i++)
+		if(s[i:i+len e] == e)
+			return s[0:i] + s[i+len e-1:];
+		else if(s[i] == '(' && i + len e <= len s && s[i+1:i+len e] == e[1:])
+			return s[0:i+1] + s[i+len e-1:];
+	return s;
 }
 
 displays := array[] of {
@@ -220,7 +275,7 @@ blends := array[] of {
 };
 alignments := array[] of {
 	"normal", "stretch", "flex-start", "flex-end", "center", "baseline", "space-between",
-	"space-around", "space-evenly", "left", "right", "auto", "flex-start", "flex-end", "last baseline",
+	"space-around", "space-evenly", "left", "right", "auto", "flow-start", "flow-end", "last baseline",
 };
 
 # an alignment; bit: its place in St.safe
@@ -233,8 +288,10 @@ alignment(st: ref St, a, bit: int): string
 			side = "end";
 		if(st.safe & bit << 8)
 			s = "self-" + side;
-		else if(st.safe & bit << 4 || bit == 8)
+		else if(st.safe & bit << 4)
 			s = side;
+		else
+			s = "flow-" + side;
 	}
 	if(st.safe & bit)
 		s = "safe " + s;
@@ -250,16 +307,35 @@ toks(v: array of ref Css->Tok, none: string): string
 	return css->tostring(v);
 }
 
+small(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] >= 'A' && s[i] <= 'Z')
+			s[i] += 'a' - 'A';
+	return s;
+}
+
 family(st: ref St): string
 {
 	s := "";
-	for(l := st.family; l != nil; l = tl l) {
+	l := st.family;
+	if(st.famsaid != nil)
+		l = st.famsaid;
+	for(; l != nil; l = tl l) {
 		f := hd l;
 		if(s != "")
 			s += ", ";
 		q := f == "";
+		if(len f > 1 && f[0] == '"')
+			(f, q) = (f[1:], 1);	# (a generic family's name, quoted)
+		case small(f) {
+		"inherit" or "initial" or "unset" or "revert" or "revert-layer" or "default" =>
+			q = 1;
+		}
 		for(i := 0; i < len f; i++)
-			if(!(f[i] >= 'a' && f[i] <= 'z' || f[i] >= 'A' && f[i] <= 'Z' || f[i] >= '0' && f[i] <= '9' && i > 0 || f[i] == '-' || f[i] == '_' || f[i] >= 16r80))
+			if(f[i] == ' ' && i > 0 && f[i-1] != ' ' && i+1 < len f && !(f[i+1] >= '0' && f[i+1] <= '9'))
+				;	# (a name of several words)
+			else if(!(f[i] >= 'a' && f[i] <= 'z' || f[i] >= 'A' && f[i] <= 'Z' || f[i] >= '0' && f[i] <= '9' && i > 0 || f[i] == '-' || f[i] == '_' || f[i] >= 16r80))
 				q = 1;
 		if(f == "\u0001")
 			(f, q) = ("", 1);	# the empty name
@@ -289,7 +365,10 @@ image(st: ref St, t: ref Css->Tok): string
 			s += ", ";
 		Css->Kident or Css->Khash or Css->Kfunction =>
 			(ok, c) := style->color(array[] of {k});
-			if(ok)
+			x: string;
+			if(ok && k.kind == Css->Kfunction && (p := style->exactcolour(k, st.color)) != nil && (x = style->exacttext(p)) != nil)
+				s += x;
+			else if(ok)
 				s += colour(st, c);
 			else
 				s += image(st, k);
@@ -297,7 +376,92 @@ image(st: ref St, t: ref Css->Tok): string
 			s += css->tostring(array[] of {k});
 		}
 	}
+	if(len t.s > 9 && t.s[len t.s - 9:] == "-gradient" && t.s[0] != '-')
+		s = css->gradienttext(atplace(s));
 	return t.s + "(" + s + ")";
+}
+
+# a gradient's arguments with its centre, at <position>, two lengths
+atplace(s: string): string
+{
+	(b, e, depth) := (-1, len s, 0);
+	for(i := 0; i < e; i++)
+		case s[i] {
+		'(' =>	depth++;
+		')' =>	depth--;
+		',' =>
+			if(depth == 0)
+				e = i;
+		* =>
+			if(depth == 0 && b < 0 && i + 3 < e && s[i:i+3] == "at " && (i == 0 || s[i-1] == ' '))
+				b = i + 3;
+			else if(depth == 0 && b >= 0 && i > b && i + 3 < e && s[i:i+3] == "in " && s[i-1] == ' ')
+				e = i - 1;
+		}
+	if(b < 0)
+		return s;
+	w := array[4] of string;
+	n := 0;
+	j := b;
+	for(i = b; i <= e; i++) {
+		if(i < e && (depth > 0 || s[i] != ' ')) {
+			if(s[i] == '(')
+				depth++;
+			else if(s[i] == ')')
+				depth--;
+			continue;
+		}
+		if(i > j) {
+			if(n == len w)
+				return s;
+			w[n++] = s[j:i];
+		}
+		j = i + 1;
+	}
+	(x, y) := ("50%", "50%");
+	seen := 0;
+	for(i = 0; i < n; i++) {
+		off: string;
+		if(n > 2 && i + 1 < n && iskey(w[i]) && !iskey(w[i+1]))
+			off = w[i+1];
+		case w[i] {
+		"left" =>	x = atside(0, off);
+		"right" =>	x = atside(1, off);
+		"top" =>	y = atside(0, off);
+		"bottom" =>	y = atside(1, off);
+		"center" =>	;
+		* =>
+			if(seen == 0 && w[0] != "top" && w[0] != "bottom")
+				x = w[i];
+			else
+				y = w[i];
+		}
+		if(off != nil)
+			i++;
+		seen++;
+	}
+	return s[0:b] + x + " " + y + s[e:];
+}
+
+iskey(s: string): int
+{
+	return s == "left" || s == "right" || s == "top" || s == "bottom" || s == "center";
+}
+
+atside(far: int, off: string): string
+{
+	if(off == nil) {
+		if(far)
+			return "100%";
+		return "0%";
+	}
+	if(!far)
+		return off;
+	if(off[len off - 1] == '%')
+		return num(100.0 - real off[0:len off - 1]) + "%";
+	if(off[0] == '-')
+		return "calc(100% + " + off[1:] + ")";
+	return "calc(100% - " + off + ")";
 }
 
 maskmodes := array[] of {"match-source", "alpha", "luminance"};
@@ -396,22 +560,33 @@ shadows(st: ref St, a: array of ref Style->Shadow, box: int): string
 	return s;
 }
 
+# whether one of a transform's functions is of three dimensions
+intospace(l: array of ref Style->Tf): int
+{
+	for(i := 0; i < len l; i++)
+		case (t := l[i]).kind {
+		Style->TFrotate3d or Style->TFmatrix3d or Style->TFpersp =>
+			return 1;
+		Style->TFtranslate =>
+			if(t.v != nil)
+				return 1;
+		Style->TFscale =>
+			if(len t.v == 3)
+				return 1;
+		Style->TFmix =>
+			if(intospace(t.a) || intospace(t.b))
+				return 1;
+		}
+	return 0;
+}
+
 matrix(st: ref St, w, h: int): string
 {
 	if(!(st.tform & Style->TBset))
 		return "none";
 	m := shape->transform(st.tfown, real w, real h, 0.0, 0.0, 0.0);
-	deep := 0;
-	for(i := 0; i < len st.tfown; i++)
-		case (t := st.tfown[i]).kind {
-		Style->TFrotate3d or Style->TFmatrix3d or Style->TFpersp =>
-			deep = 1;
-		Style->TFtranslate =>
-			deep |= t.v != nil;
-		Style->TFscale =>
-			deep |= len t.v == 3;
-		}
-	for(i = 12; i < 15; i++)
+	deep := intospace(st.tfown);
+	for(i := 12; i < 15; i++)
 		m[i] /= dpr;
 	for(i = 3; i < 12; i += 4)
 		m[i] *= dpr;
@@ -469,11 +644,84 @@ scaling(t: ref Style->Tf): string
 	return s;
 }
 
-shapeboxes := array[] of {"", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box"};
+shapeboxes := array[] of {"", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box", "half-border-box"};
 radiuskinds := array[] of {"", "closest-side", "farthest-side", "closest-corner", "farthest-corner"};
 
 # a basic shape as getComputedStyle gives it (Shapes 1 §3.2), its box
 # left out where it is the property's own (def)
+# shape() as its commands say it, with what goes without saying left out
+shapecmds(sh: ref Style->Bshape): string
+{
+	s := "shape(";
+	if(sh.wind == 1)
+		s += "evenodd ";
+	cl := sh.cmds;
+	if(cl == nil)
+		return nil;
+	s += "from " + bgpos((hd cl).l[0]) + " " + bgpos((hd cl).l[1]);
+	for(cl = tl cl; cl != nil; cl = tl cl) {
+		c := hd cl;
+		w := " to ";
+		dflt := 3;	# (what a control point is from, unsaid)
+		if(c.by) {
+			w = " by ";
+			dflt = 1;
+		}
+		s += ", ";
+		case c.op {
+		'z' =>
+			s += "close";
+			continue;
+		'm' =>	s += "move";
+		'l' =>	s += "line";
+		'h' =>	s += "hline" + w + bgpos(c.l[0]); continue;
+		'v' =>	s += "vline" + w + bgpos(c.l[0]); continue;
+		'c' =>	s += "curve";
+		's' =>	s += "smooth";
+		'a' =>	s += "arc";
+		}
+		s += w + bgpos(c.l[0]) + " " + bgpos(c.l[1]);
+		case c.op {
+		'c' or 's' =>
+			for(i := 0; i < c.n; i++) {
+				if(i == 0)
+					s += " with ";
+				else
+					s += " / ";
+				s += bgpos(c.l[2 + 2*i]) + " " + bgpos(c.l[3 + 2*i]);
+				if(c.from[i] != 0 && c.from[i] != dflt)
+					case c.from[i] {
+					1 =>	s += " from start";
+					2 =>	s += " from end";
+					3 =>	s += " from origin";
+					}
+			}
+		'a' =>
+			s += " of " + lenstr(c.l[2]);
+			if(lenstr(c.l[2]) != lenstr(c.l[3]))
+				s += " " + lenstr(c.l[3]);
+			if(c.sweep)
+				s += " cw";
+			if(c.large)
+				s += " large";
+			if(c.angle != 0.0)
+				s += " rotate " + num(c.angle) + "deg";
+		}
+	}
+	return s + ")";
+}
+
+# what is left of the whole past a and b
+fromend(a, b: Len): Len
+{
+	if(a.kind == Style->Lauto || a.e != nil || b.e != nil)
+		return Len(Style->Lauto, 0.0, 0.0, nil);
+	p := 100.0 - a.pct - b.pct;
+	if(p == 0.0)
+		p = 1e-30;	# (a calculation still)
+	return Len(Style->Lpx, -a.px - b.px, p, nil);
+}
+
 shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 {
 	if(sh == nil)
@@ -490,12 +738,28 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	Style->SHbox =>
 		return b;
 	Style->SHinset or Style->SHrect or Style->SHxywh =>
+		# (rect() and xywh() compute to the inset() they are: Shapes 1 §4.1)
+		zero := Len(Style->Lpx, 0.0, 0.0, nil);
 		case sh.kind {
-		Style->SHinset =>	s = "inset(" + four(lenstr(l[0]), lenstr(l[1]), lenstr(l[2]), lenstr(l[3]));
-		Style->SHrect =>	s = "rect(" + lenstr(l[0]) + " " + lenstr(l[1]) + " " + lenstr(l[2]) + " " + lenstr(l[3]);
-		* =>	s = "xywh(" + lenstr(l[0]) + " " + lenstr(l[1]) + " " + lenstr(l[2]) + " " + lenstr(l[3]);
+		Style->SHrect =>	l = array[] of {l[0], fromend(l[1], zero), fromend(l[2], zero), l[3]};
+		Style->SHxywh =>	l = array[] of {l[1], fromend(l[0], l[2]), fromend(l[1], l[3]), l[0]};
 		}
-		if((r := sh.round) != nil) {
+		e := array[4] of string;
+		for(i := 0; i < 4; i++)
+			if(l[i].kind == Style->Lauto)
+				e[i] = "0%";
+			else
+				e[i] = lenstr(l[i]);
+		s = "inset(" + four(e[0], e[1], e[2], e[3]);
+		r := sh.round;
+		if(r != nil) {
+			for(i = 0; i < len r; i++)
+				if(r[i].kind != Style->Lpx || r[i].px != 0.0 || r[i].pct != 0.0 || r[i].e != nil)
+					break;
+			if(i == len r)
+				r = nil;	# (square: not said)
+		}
+		if(r != nil) {
 			h := four(lenstr(r[0]), lenstr(r[1]), lenstr(r[2]), lenstr(r[3]));
 			v := four(lenstr(r[4]), lenstr(r[5]), lenstr(r[6]), lenstr(r[7]));
 			s += " round " + h;
@@ -517,7 +781,7 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 					s += lenstr(l[i]) + " ";
 				else
 					s += radiuskinds[sh.rk[i]] + " ";
-		s += "at " + lenstr(l[2]) + " " + lenstr(l[3]) + ")";
+		s += "at " + bgpos(l[2]) + " " + bgpos(l[3]) + ")";
 	Style->SHpolygon =>
 		s = "polygon(" + f;
 		for(i := 0; i + 1 < len l; i += 2) {
@@ -533,8 +797,10 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 			s = "url(\"" + sh.img.s + "\")";
 		else
 			return nil;	# (an image written back: not kept)
+	Style->SHcmds =>
+		s = shapecmds(sh);
 	* =>
-		return nil;	# (shape(): not written back)
+		return nil;
 	}
 	if(b != "")
 		s += " " + b;
@@ -671,9 +937,25 @@ suffix(s, p: string): int
 	return len s >= len p && s[len s - len p:] == p;
 }
 
+# whether p may name a side by the writing mode (asked of every value
+# read: nothing is made to find out)
+flowname(p: string): int
+{
+	n := len p;
+	for(i := 0; i + 5 <= n; i++) {
+		c := p[i];
+		if(c == 'b' && p[i+1] == 'l' && p[i+2] == 'o' && p[i+3] == 'c' ||
+		   c == 'i' && p[i+1] == 'n' && p[i+2] == 'l' && p[i+3] == 'i')
+			return 1;
+	}
+	return n > 7 && p[0] == 'b' && p[6] == '-' && (p[7] == 's' || p[7] == 'e');
+}
+
 # a flow-relative property's physical one, or the name itself
 physical(st: ref St, p: string): string
 {
+	if(!flowname(p))
+		return p;
 	vert := st.wmode != Style->WMhtb;
 	case p {
 	"inline-size" or "block-size" or "min-inline-size" or "min-block-size" or "max-inline-size" or "max-block-size" or
@@ -813,9 +1095,7 @@ ruletext(st: ref St, i: int): string
 				t += "3px";
 			else
 				t += ruleval(st, 0, w[j].v[k]);
-			if(ns)
-				t += " none";
-			else
+			if(!ns && ruleval(st, 1, s[j].v[k]) != "none")
 				t += " " + ruleval(st, 1, s[j].v[k]);
 			if(nc)
 				t += " " + colour(st, Style->Ccurrent);
@@ -870,11 +1150,23 @@ posarea(a: int): string
 		(x, y) = (y, x);	# block then inline; x then y are written x first
 	if(x == y)
 		return x;
-	if(y == "span-all" && x != "center" && len x > 5 && x != "start" && x != "end")
+	if(y == "span-all" && x != "center")
 		return x;
 	if(x == "span-all" && y != "center")
 		return y;
-	return x + " " + y;
+	return two(shortarea(x), shortarea(y));
+}
+
+# a logical side without its axis, as the two are in order
+shortarea(s: string): string
+{
+	for(i := 0; i < len s; i++) {
+		if(i+6 < len s && s[i:i+6] == "block-")
+			return s[0:i] + s[i+6:];
+		if(i+7 < len s && s[i:i+7] == "inline-")
+			return s[0:i] + s[i+7:];
+	}
+	return s;
 }
 
 areakw(a: int): string
@@ -943,6 +1235,19 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			if(st.display == Style->Dblock)
 				return "block ruby";
 		}
+		if(st.wbox & Style->WBbox) {
+			if(st.display == Style->Dflex)
+				return "-webkit-box";
+			if(st.display == Style->Dinlineflex)
+				return "-webkit-inline-box";
+		}
+		if(st.inlineli == 2)
+			return "flow-root list-item";
+		if(st.inlineli) {
+			if(st.display == Style->Dinlineblock)
+				return "inline flow-root list-item";
+			return "inline list-item";
+		}
 		return pick1(displays, st.display);
 	"position" =>	return pick1(positions, st.position);
 	"float" =>	return pick1(floats, st.float);
@@ -980,10 +1285,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"border-right-style" =>	return pick1(borders, st.bsr);
 	"border-bottom-style" =>	return pick1(borders, st.bsb);
 	"border-left-style" =>	return pick1(borders, st.bsl);
-	"border-top-color" =>	return colour(st, st.bct);
-	"border-right-color" =>	return colour(st, st.bcr);
-	"border-bottom-color" =>	return colour(st, st.bcb);
-	"border-left-color" =>	return colour(st, st.bcl);
+	"border-top-color" =>	return colourof(st, "border-top-color", st.bct);
+	"border-right-color" =>	return colourof(st, "border-right-color", st.bcr);
+	"border-bottom-color" =>	return colourof(st, "border-bottom-color", st.bcb);
+	"border-left-color" =>	return colourof(st, "border-left-color", st.bcl);
 	"corner-top-left-shape" =>	return cornershape(st, 0);
 	"corner-top-right-shape" =>	return cornershape(st, 1);
 	"corner-bottom-right-shape" =>	return cornershape(st, 2);
@@ -1019,6 +1324,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			v[i] = lenstr(a[i]);
 			if(a[i].kind == Style->Lpx && a[i].pct == 0.0 && (p == "border-image-slice" || p == "border-image-outset" && a[i].px == 0.0))
 				v[i] = num(a[i].px);
+			else if(p == "border-image-slice" && a[i].pct > 0.0 && a[i].pct < 1.0e-9)
+				v[i] = "0%";
 		}
 		s := four(v[0], v[1], v[2], v[3]);
 		if(p == "border-image-slice" && st.bimage.fill)
@@ -1041,13 +1348,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"overflow-clip-margin" =>	return length(real st.clipmargin);
 	"visibility" =>	return pick1(visibilities, st.visibility);
 	"opacity" =>	return num(st.opacity);
-	"color" =>	return colour(st, st.color);
-	"background-color" =>	return colour(st, st.bgcolor);
+	"color" =>	return colourof(st, "color", st.color);
+	"background-color" =>	return colourof(st, "background-color", st.bgcolor);
 	"box-shadow" =>	return shadows(st, st.shadows, 1);
 	"text-shadow" =>	return shadows(st, st.textshadows, 0);
 	"outline-width" =>	return length(real st.outlinew);
 	"outline-style" =>	return pick1(borders, st.outlines);
-	"outline-color" =>	return colour(st, st.outlinec);
+	"outline-color" =>	return colourof(st, "outline-color", st.outlinec);
 	"outline-offset" =>
 		if(st.outlineoff == Style->Oinset)
 			return "inset";
@@ -1108,7 +1415,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return lenstr(st.lineheight);
 	"text-align" =>	return pick1(aligns, st.align);
 	"text-align-last" =>	return pick1(aligns, st.alignlast);
-	"text-indent" =>	return lenstr(st.indent);
+	"text-indent" =>
+		s := lenstr(st.indent);
+		if(st.indenteach & 2)
+			s += " hanging";
+		if(st.indenteach & 1)
+			s += " each-line";
+		return s;
 	"text-transform" =>
 		s := pick1(array[] of {"", "uppercase", "lowercase", "capitalize"}, st.transform & Style->TTcase);
 		if(st.transform & Style->TTfull)
@@ -1128,7 +1441,17 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return length(st.letterspacing);
 	"word-spacing" =>	return length(st.wordspacing);
 	"white-space" =>
+		if(st.wstrim) {
+			s := pick1(array[] of {"", "preserve nowrap", "nowrap", "preserve", "preserve-breaks", "break-spaces"}, st.whitespace);
+			if(s != "")
+				s += " ";
+			return s + wstrims(st.wstrim);
+		}
 		return pick1(array[] of {"normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-spaces"}, st.whitespace);
+	"white-space-trim" =>
+		if(st.wstrim == 0)
+			return "none";
+		return wstrims(st.wstrim);
 	"white-space-collapse" =>
 		return pick1(array[] of {"collapse", "preserve", "collapse", "preserve", "preserve-breaks", "break-spaces"}, st.whitespace);
 	"text-wrap-mode" =>
@@ -1158,7 +1481,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return "clip";
 	"text-decoration-line" =>	return decoline(st.decoration);
 	"text-decoration-style" =>	return decostyle(st.decorationstyle);
-	"text-decoration-color" =>	return colour(st, st.decorationcolor);
+	"text-decoration-color" =>	return colourof(st, "text-decoration-color", st.decorationcolor);
 	"text-justify" =>	return pick1(array[] of {"auto", "none", "inter-word", "inter-character"}, st.textjustify);
 	"text-combine-upright" =>	return pick1(array[] of {"none", "all"}, st.tcombine);
 	"initial-letter" =>
@@ -1187,12 +1510,23 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return ed;
 		return tr + " " + ed;
 	"ruby-position" =>	return pick1(array[] of {"over", "under"}, st.rubyp & Style->RPunder);
+	"interpolate-size" =>
+		if(st.kwsizes)
+			return "allow-keywords";
+		return "numeric-only";
 	"ruby-align" =>	return pick1(array[] of {"space-around", "start", "center", "space-between"}, (st.rubyp & Style->RPalign) >> 4);
 	"ruby-overhang" =>	return pick1(array[] of {"auto", "none", "spaces"}, (st.rubyp & (Style->RPnohang|Style->RPspaces)) >> 1);
 	"text-decoration-thickness" =>
 		if(st.td == nil)
 			return "auto";
 		return decolen(st.td.thick);
+	"text-decoration-inset" =>
+		if(st.td == nil || st.td.inset == nil)
+			return "0px";
+		(u, v) := (lenstr(st.td.inset[0]), lenstr(st.td.inset[1]));
+		if(u != v)
+			u += " " + v;
+		return u;
 	"text-underline-offset" =>
 		if(st.tu == nil)
 			return "auto";
@@ -1226,7 +1560,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"text-emphasis-color" =>
 		if(st.tu == nil)
 			return colour(st, Style->Ccurrent);
-		return colour(st, st.tu.ecolor);
+		return colourof(st, "text-emphasis-color", st.tu.ecolor);
 	"text-emphasis-position" =>
 		n := Style->EPauto;
 		if(st.tu != nil)
@@ -1247,7 +1581,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return num(st.tabsize);
 	"vertical-align" =>
 		if(st.valign == Style->VAlen)
-			return lenstr(st.valignlen);
+			return lenstr(st.vasaid);
 		return pick1(valigns, st.valign);
 	"list-style-type" =>
 		for(i := 0; i < len st.liststyle; i++)
@@ -1385,6 +1719,41 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return s[1:];
 	"grid-auto-columns" =>	return toks(st.autocols, "auto");
 	"grid-auto-rows" =>	return toks(st.autorows, "auto");
+	"grid-lanes-direction" =>
+		s := pick1(array[] of {"normal", "row", "column"}, st.lanesdir & 3);
+		if(st.lanesdir & 4)
+			s += " fill-reverse";
+		if(st.lanesdir & 8)
+			s += " track-reverse";
+		return s;
+	"grid-lanes-pack" =>	return pick1(array[] of {"normal", "dense"}, st.lanespack);
+	"fit-tolerance" or "flow-tolerance" =>
+		if(st.tolerance.kind == Style->Lnone)
+			return "infinite";
+		return lenstr(st.tolerance);
+	"flex-line-count" =>
+		if(st.flexlines < 1)
+			return "1";
+		return string st.flexlines;
+	"text-group-align" =>
+		if(st.tgalign == 0)
+			return "none";
+		case st.tgalign - 1 {
+		Style->Astart =>	return "start";
+		Style->Aend =>	return "end";
+		Style->Aleft =>	return "left";
+		Style->Aright =>	return "right";
+		}
+		return "center";
+	"text-fit" =>
+		if(st.fitmode == 0)
+			return "none";
+		s := pick1(array[] of {"grow", "shrink"}, st.fitmode - 1);
+		if(st.fitmethod != 0)
+			s += pick1(array[] of {"", " per-line", " per-line-all"}, st.fitmethod);
+		if(st.fitlimit != 0.0)
+			s += " " + num(100.0 * st.fitlimit) + "%";
+		return s;
 	"grid-auto-flow" =>	return pick1(array[] of {"row", "column", "row dense", "column dense"}, st.autoflow);
 	"grid-column-start" =>	return gridline(st.colstart);
 	"grid-column-end" =>	return gridline(st.colend);
@@ -1484,9 +1853,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		us := array[] of {"auto", "text", "none", "contain", "all"};
 		return us[st.usersel];
 	"pointer-events" =>
-		if(st.pointer)
-			return "auto";
-		return "none";
+		return (array[] of {"none", "auto", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"})[st.pointer];
 	"appearance" =>
 		if(st.base)
 			return "base-select";
@@ -1496,13 +1863,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return "none";
 	"accent-color" =>
-		if(st.accent == Style->Ccurrent || st.accent == 0)
+		if(st.accent == 0)
 			return "auto";
-		return colour(st, st.accent);
+		return colourof(st, "accent-color", st.accent);
 	"caret-color" =>
-		if(st.carett != nil)
+		if(st.carett != nil && st.carett != " ")
 			return colour(st, st.caret) + " " + colour(st, int st.carett);
-		return colour(st, st.caret);
+		return colourof(st, "caret-color", st.caret);
 	"scrollbar-width" =>
 		case st.sbwidth {
 		1 =>	return "thin";
@@ -1569,7 +1936,30 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"offset-path" =>
 		if(st.motion == nil)
 			return "none";
+		if(st.motion.path != nil)
+			case st.motion.path.kind {
+			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds =>
+				return shapestr(st, st.motion.path, Style->SBborder);
+			}
 		return st.motion.src;
+	"hyphenate-limit-chars" =>
+		if(st.hyphlim == nil)
+			return "auto";
+		s := "";
+		n := len st.hyphlim;
+		if(n == 3 && st.hyphlim[2] == st.hyphlim[1])
+			n = 2;
+		if(n == 2 && st.hyphlim[1] == 0)
+			n = 1;
+		for(i := 0; i < n; i++) {
+			if(i > 0)
+				s += " ";
+			if(st.hyphlim[i] == 0)
+				s += "auto";
+			else
+				s += string st.hyphlim[i];
+		}
+		return s;
 	"offset-distance" =>
 		if(st.motion == nil)
 			return "0px";
@@ -1595,8 +1985,19 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return lenstr(st.motion.px) + " " + lenstr(st.motion.py);
 	"shape-image-threshold" =>	return num(st.shapethresh);
 	"contain" =>	return contains(st.contain);
-	"contain-intrinsic-width" =>	return lenstr(st.cisw);
-	"contain-intrinsic-height" =>	return lenstr(st.cish);
+	"contain-intrinsic-width" =>	return autolen(st.cisauto & 1, lenstr(st.cisw));
+	"border-shape" =>
+		if(st.bshape == nil)
+			return "none";
+		bs := bshapestr(st, st.bshape[0], Style->SBhalf);
+		if(len st.bshape > 1) {
+			(b0, b1) := (bshapestr(st, st.bshape[0], -1), bshapestr(st, st.bshape[1], -1));
+			if(b0 == b1)	# (one is both; what is left of that is one's default)
+				return bs;
+			bs = bshapestr(st, st.bshape[0], Style->SBborder) + " " + bshapestr(st, st.bshape[1], Style->SBpadding);
+		}
+		return bs;
+	"contain-intrinsic-height" =>	return autolen(st.cisauto & 2, lenstr(st.cish));
 	"container-type" =>
 		s := pick1(array[] of {"normal", "inline-size", "size"}, st.cqtype);
 		if(st.cqkinds) {
@@ -1640,7 +2041,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.mathcompact)
 			return "compact";
 		return "normal";
-	"-webkit-text-fill-color" =>	return colour(st, st.textfill);
+	"-webkit-text-fill-color" =>	return colourof(st, "-webkit-text-fill-color", st.textfill);
 	"-webkit-line-clamp" =>
 		if(st.clamp == 0)
 			return "none";
@@ -1781,13 +2182,23 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 		return nil;
 	"font" =>
 		s := "";
+		wd := "";
+		if(st.stretch != 100.0) {
+			ws := array[] of {50.0, 62.5, 75.0, 87.5, 112.5, 125.0, 150.0, 200.0};
+			wn := array[] of {"ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"};
+			for(i := 0; i < len ws; i++)
+				if(st.stretch == ws[i])
+					wd = wn[i] + " ";
+			if(wd == "")
+				return "";	# (the shorthand cannot say it)
+		}
 		if(st.fontstyle != 0)
 			s += value(st, "font-style", w, h, ps) + " ";
 		if(st.smallcaps)
 			s += "small-caps ";
 		if(st.weight != 400)
 			s += string st.weight + " ";
-		s += length(st.fontsize);
+		s += wd + length(st.fontsize);
 		if(st.lineheight.kind != Style->Lnormal)
 			s += " / " + value(st, "line-height", w, h, ps);
 		return s + " " + family(st);
@@ -1837,7 +2248,7 @@ longhands := array[] of {
 	"backdrop-filter", "filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "float", "font-family",
 	"font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing", "font-palette", "font-size",
 	"font-stretch", "font-style", "font-variant", "font-variation-settings", "font-weight", "grid-auto-columns",
-	"grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start", "grid-row-end", "grid-row-start",
+	"grid-lanes-direction", "grid-lanes-pack", "fit-tolerance", "flow-tolerance", "flex-line-count", "text-fit", "text-group-align", "grid-auto-flow", "grid-auto-rows", "grid-column-end", "grid-column-start", "grid-row-end", "grid-row-start",
 	"grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphenate-character", "hyphens",
 	"image-orientation", "image-rendering", "inline-size", "inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start",
 	"isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-break",
@@ -1881,4 +2292,16 @@ decolen(l: Style->Len): string
 	Style->Lnormal =>	return "from-font";
 	}
 	return lenstr(l);
+}
+
+wstrims(t: int): string
+{
+	s := "";
+	if(t & Style->WTbefore)
+		s += " discard-before";
+	if(t & Style->WTafter)
+		s += " discard-after";
+	if(t & Style->WTinner)
+		s += " discard-inner";
+	return s[1:];
 }

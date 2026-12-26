@@ -18,7 +18,9 @@ include "web/html.m";
 	html: Html;
 include "web/style.m";
 	style: Style;
-	Styles: import style;
+include "web/declared.m";
+	decl: Declared;
+	Styles, St: import style;
 	Len: import style;
 	Vars: import style;
 include "outlinefont.m";
@@ -60,6 +62,7 @@ init(d: ref Draw->Display): string
 	draw = load Draw Draw->PATH;
 	dom = load Dom Dom->PATH;
 	style = load Style Style->PATH;
+	decl = load Declared Declared->PATH;
 	page = load Page Page->PATH;
 	css = load Css Css->PATH;
 	html = load Html Html->PATH;
@@ -67,6 +70,11 @@ init(d: ref Draw->Display): string
 	if(dom == nil || cssom == nil || style == nil || page == nil || css == nil || html == nil)
 		return sys->sprint("cannot load modules: %r");
 	cssom->init(style, css, 1.0);	# its modules loaded now: later it is asked in a page's name space
+	# and the same of the declared values' (a page's scripts ask them)
+	if(decl == nil)
+		return sys->sprint("cannot load %s: %r", Declared->PATH);
+	if((e := decl->init(style, css)) != nil)
+		return e;
 	if(realmtag == nil)
 		realmtag = mktag();
 	realmlk = chan[1] of int;
@@ -105,7 +113,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -3568,6 +3576,10 @@ Session.press(s: self ref Session, x, y: int)
 			while(n > 0 && n < d.n && d.nodes[n].kind != Dom->Element)
 				n = d.nodes[n].parent;
 			changed = pg.press(n);
+			if(x < 0 || y < 0)
+				s.held = nil;
+			else
+				s.held = grip(pg, n, x, y);	# (nodeat has laid it out)
 			if(n > 0 && (m := baseselect(d, n)) != 0 && !d.hasattr(m, Dom->SELOPEN)) {
 				openselect(d, m);
 				s.pressed = m;	# (the click it becomes is not to close it)
@@ -3583,6 +3595,106 @@ Session.press(s: self ref Session, x, y: int)
 	unlock(s);
 	if(changed)
 		event(s, "update");
+}
+
+Gripsize: con 15;	# how far in from the corner an element is taken hold of to resize it
+
+# the element n is or is in that (x, y) is on the resize corner of
+# (Basic User Interface 4 §4.3); nil for none
+grip(pg: ref Pg, n, x, y: int): ref Grip
+{
+	d := pg.doc;
+	for(; n > 1; n = d.nodes[n].parent) {
+		if(d.nodes[n].kind != Dom->Element)
+			continue;
+		b: ref Box;
+		for(l := pg.boxes(n); l != nil && b == nil; l = tl l)
+			if(!pseudo(pg, n, hd l) && (hd l).kind != Layout->Kinline)
+				b = hd l;
+		if(b == nil || b.st.overflowx == Style->Ovisible && b.kind != Layout->Kreplaced)
+			continue;
+		(rx, ry) := (absx(b), absy(b));
+		r := pagerect(pg.root, b, ((rx, ry), (rx + b.w, ry + b.h)));
+		if(!Point(x, y).in(r) || x < r.max.x - pxof(Gripsize) || y < r.max.y - pxof(Gripsize))
+			continue;
+		(nil, how) := pg.declared(n, "resize" :: nil, 0);
+		ways := 0;
+		case how {
+		"both" =>	ways = 3;
+		"horizontal" =>	ways = 1;
+		"vertical" =>	ways = 2;
+		"inline" or "block" =>
+			ways = 1 + int (how == "block");
+			if(pg.computed.st[n].wmode != Style->WMhtb)	# (a vertical box is laid out as a turned one)
+				ways = 3 - ways;
+		}
+		if(ways == 0)
+			continue;
+		(w, h) := (b.w, b.h);
+		if(!b.st.borderbox) {
+			w -= b.bl + b.br + b.pl + b.pr;
+			h -= b.bt + b.bb + b.pt + b.pb;
+		}
+		return ref Grip(pg, n, x, y, w, h, ways, d.attr(n, "style"), 0);
+	}
+	return nil;
+}
+
+pxof(n: int): int
+{
+	return int (real n * page->dpr());
+}
+
+Session.oncorner(s: self ref Session, x, y: int): int
+{
+	n := s.nodeat(x, y);
+	if(n <= 0 || !trylock(s, 500))
+		return 0;
+	g: ref Grip;
+	if(s.pg != nil && n < s.pg.doc.n)
+		g = grip(s.pg, n, x, y);
+	unlock(s);
+	return g != nil;
+}
+
+Session.drag(s: self ref Session, x, y: int): int
+{
+	g := s.held;
+	if(g == nil || g.pg != s.pg)
+		return 0;
+	if(x == g.x && y == g.y && !g.moved)
+		return 1;
+	if(!trylock(s, 1000))
+		return 1;
+	changed := 0;
+	if(s.pg == g.pg && g.node < g.pg.doc.n) {
+		{
+			t := g.style;
+			if(t != "")
+				t += "; ";
+			if(g.ways & 1)
+				t += "width: " + csspx(g.w + x - g.x) + "; ";
+			if(g.ways & 2)
+				t += "height: " + csspx(g.h + y - g.y) + "; ";
+			g.moved = changed = 1;
+			g.pg.doc.setattr(g.node, "style", t);
+			update(s, g.pg);
+		} exception e {
+		"*" =>
+			fault(s, "resizing", e);
+		}
+	}
+	unlock(s);
+	if(changed)
+		event(s, "update");
+	return 1;
+}
+
+csspx(n: int): string
+{
+	if(n < 0)
+		n = 0;
+	return sys->sprint("%gpx", real n / page->dpr());
 }
 
 # the select whose button n is in, its list the page's to style
@@ -4182,6 +4294,10 @@ Session.pinned(s: self ref Session): int
 
 Session.clickat(s: self ref Session, x, y: int): string
 {
+	if(s.held != nil && s.drag(x, y)) {
+		s.held = nil;
+		return nil;
+	}
 	n := s.nodeat(x, y);
 	pg := s.pg;
 	if(pg == nil || !trylock(s, 500))
@@ -4414,7 +4530,8 @@ popovers(s: ref Session, pg: ref Pg, n: int, was: list of int): int
 	d := pg.doc;
 	changed := 0;
 	invoked := 0;
-	for(m := n; m > 1 && !invoked; m = d.nodes[m].parent) {
+	scripted := realmof(s) != nil;	# (popover.js has seen to the page's popovers; a select's list is ours)
+	for(m := n; m > 1 && !invoked && !scripted; m = d.nodes[m].parent) {
 		nd := d.nodes[m];
 		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || (nd.tag != Dom->Tbutton && nd.tag != Dom->Tinput))
 			continue;
@@ -4471,7 +4588,7 @@ popovers(s: ref Session, pg: ref Pg, n: int, was: list of int): int
 			d.delattr(p, Dom->SELOPEN);
 			changed = 1;
 		}
-		if(d.hasattr(p, Dom->POPOPEN) && lower(d.attr(p, "popover")) != "manual") {
+		if(!scripted && d.hasattr(p, Dom->POPOPEN) && lower(d.attr(p, "popover")) != "manual") {
 			d.delattr(p, Dom->POPOPEN);
 			changed = 1;
 		}
@@ -4953,6 +5070,12 @@ newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
 		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil);
+	pg.timed = 1;	# (lib/js/animate.js)
+	if(pg.animated) {
+		# styled again, for its animations to be the realm's to keep
+		pg.computed = nil;
+		r.styled = r.laidout = -1;
+	}
 	return r;
 }
 
@@ -6820,6 +6943,77 @@ shellof(b, t: ref Layout->Box): ref Layout->Box
 	return nil;
 }
 
+# what a script's style objects ask of a property (dom.js's declared and
+# the like): each answer's parts with a NUL between them
+hdeclared(what, s: string): string
+{
+	r := "";
+	case what {
+	"declare" =>	# name:value -> 1name, its text, each longhand and its text
+		for(i := 0; i < len s && s[i] != ':'; i++)
+			;
+		if(i >= len s || (p := decl->name(s[0:i])) == nil)
+			return "";
+		(ok, t, l) := decl->declare(p, s[i+1:]);
+		if(!ok)
+			return "";
+		r = "1" + p + "\u0000" + t;
+		for(; l != nil; l = tl l)
+			r += "\u0000" + (hd l).t0 + "\u0000" + (hd l).t1;
+	"selector" =>	# 0, 1 in a style rule or 2 in @scope, and the @namespace rules -> its canonical text
+		for(i := 1; i < len s; i++)
+			if(s[i] == 0)
+				break;
+		if(i < len s)
+			r = css->selectortext(s[i+1:], s[1:i], s[0] - '0');
+	"media" =>
+		r = css->mediatext(s);
+	"property" =>	# name -> its own name, its longhands
+		if((p := decl->name(s)) == nil)
+			return "";
+		r = p + "\u0000" + words(decl->longhands(p));
+	"shorthands" =>	# longhand -> each shorthand and its longhands
+		for(l := decl->shorthands(s); l != nil; l = tl l)
+			r += hd l + " " + words(decl->longhands(hd l)) + "\u0000";
+	"assemble" =>	# shorthand, each longhand's text -> its text
+		n := 0;
+		for(i := 0; i < len s; i++)
+			if(s[i] == 0)
+				n++;
+		v := array[n] of string;
+		p: string;
+		(k, b) := (-1, 0);
+		for(i = 0; i <= len s; i++)
+			if(i == len s || s[i] == 0) {
+				if(k < 0)
+					p = s[0:i];
+				else
+					v[k] = s[b:i];
+				k++;
+				b = i+1;
+			}
+		r = decl->assemble(p, v);
+	}
+	return r;
+}
+
+words(l: list of string): string
+{
+	r := "";
+	for(; l != nil; l = tl l) {
+		if(r != "")
+			r += " ";
+		r += hd l;
+	}
+	return r;
+}
+
+# the last style asked of an element in something not shown
+hidst: ref Style->St;
+hidid, hidn, hidgen: int;
+
+everyname: string;	# the longhands a computed style lists
+
 hcomputed(id, n: int, prop: string): string
 {
 	r := realmbyid(id);
@@ -6828,11 +7022,63 @@ hcomputed(id, n: int, prop: string): string
 	d := r.pg.doc;
 	if(n <= 0 || n >= d.n)
 		return "";
+	for(q := list of {"declare ", "property ", "shorthands ", "assemble ", "selector ", "media "}; q != nil; q = tl q)
+		if(prefix(prop, "\u0000" + hd q))
+			return hdeclared((hd q)[0:len hd q - 1], prop[len hd q + 1:]);
 	if(prefix(prop, "\u0000supports ")) {	# (dom.js's CSS.supports)
 		if(style->holds(prop[len "\u0000supports ":]))
 			return "1";
 		return "";
 	}
+	if(prop == "\u0000motions") {	# what moved (animate.js), the document styled
+		styled(r);
+		s := "";
+		for(ml := r.pg.moved(); ml != nil; ml = tl ml)
+			s += hd ml + "\u001d";
+		return s;
+	}
+	if(prefix(prop, "\u0000refused ")) {	# (animate.js's settrans)
+		r.pg.refused(n, prop[len "\u0000refused ":]);
+		return "";
+	}
+	if(prop == "\u0000motion")
+		return string page->motion();
+	if(prefix(prop, "\u0000mixes ")) {
+		(k0, k1) := (-1, -1);
+		for(k := 0; k < len prop; k++)
+			if(prop[k] == 16r1f) {
+				if(k0 < 0)
+					k0 = k;
+				else if(k1 < 0)
+					k1 = k;
+			}
+		if(k1 < 0)
+			return "0";
+		return string r.pg.mixes(prop[len "\u0000mixes ":k0], prop[k0+1:k1], prop[k1+1:]);
+	}
+	if(len prop > 4 && prop[0:4] == "\u0000px ") {	# a length of n's in pixels (svg.js), "" what is none
+		styled(r);
+		st0 := St.new();
+		root: ref Style->St;
+		if((c0 := r.pg.computed) != nil) {
+			if(n < len c0.st && c0.st[n] != nil)
+				st0 = c0.st[n];
+			if((rn := d.root()) != 0 && rn < len c0.st)
+				root = c0.st[rn];
+		}
+		(ok, l, nil) := style->attrcalc(prop[4:], st0, root, r.pg.env);
+		if(!ok)
+			return "";
+		return string l;
+	}
+	if(prop == "\u0000shown") {
+		styled(r);
+		if((c0 := r.pg.computed) != nil && n < len c0.st && c0.st[n] != nil && c0.st[n].display != Style->Dnone)
+			return "1";
+		return "0";
+	}
+	if(prop == "\u0000currentsrc")	# (an img's currentSrc)
+		return layout->imgchosen(d, n, r.pg.env);
 	if(prop == "\u0000videoms") {	# how long the video n is (media.js)
 		if((v := layout->videourl(d, n)) != nil)
 			for(pl := r.pg.pics; pl != nil; pl = tl pl)
@@ -6848,6 +7094,16 @@ hcomputed(id, n: int, prop: string): string
 		return hseen(id, n);
 	if(r.pg.asks != nil)
 		laidout(r);	# (what a scroll timeline drives, by where things are)
+	if(prefix(prop, "\u0000tl ")) {	# a timeline, and a range of it (animate.js's Tline)
+		laidout(r);
+		(tw, range) := (prop[len "\u0000tl ":], "");
+		for(ti := 0; ti < len tw; ti++)
+			if(tw[ti] == '\u001f') {
+				(tw, range) = (tw[0:ti], tw[ti+1:]);
+				break;
+			}
+		return r.pg.timeline(n, tw, range);
+	}
 	if(prop == "\u0000along") {	# how far along its scroll timeline (dom.js's scrollfinish)
 		for(tl0 := r.pg.times; tl0 != nil; tl0 = tl tl0)
 			if((hd tl0).n == n)
@@ -6856,12 +7112,14 @@ hcomputed(id, n: int, prop: string): string
 	}
 	st: ref Style->St;
 	ps := 0;
+	pre := "";
 	if(prefix(prop, "::")) {	# a pseudo-element's: its name, a blank, the property
 		for(i := 2; i < len prop && prop[i] != ' '; i++)
 			;
 		which := prop[2:i];
 		if(i < len prop)
 			i++;
+		pre = prop[0:i];
 		prop = prop[i:];
 		laidout(r);
 		a: array of ref Style->St;
@@ -6905,7 +7163,10 @@ hcomputed(id, n: int, prop: string): string
 		if(st == nil) {
 			if(prop == "content" && (which == "before" || which == "after"))
 				return "none";
-			return "";
+			# with no rule of its own: what it inherits
+			if((c = r.pg.computed) == nil || n >= len c.st || c.st[n] == nil || which == "backdrop")
+				return "";
+			st = style->inherit(c.st[n]);
 		}
 		ps = 1;
 	} else if(d.gen == r.styled || d.gen == r.laidout) {
@@ -6921,10 +7182,33 @@ hcomputed(id, n: int, prop: string): string
 			sys->fprint(sys->fildes(2), "charon: styling after a script: %s\n", e);
 		}
 	}
+	if(st == nil && !ps && d.nodes[n].kind == Dom->Element) {
+		# in something not shown: it has a style all the same
+		if(hidid != id || hidn != n || hidgen != d.gen) {
+			hidst = nil;
+			{
+				hidst = r.pg.unshown(n);
+			} exception e {
+			"*" =>
+				sys->fprint(sys->fildes(2), "charon: styling what is not shown: %s\n", e);
+			}
+			(hidid, hidn, hidgen) = (id, n, d.gen);
+		}
+		st = hidst;
+	}
 	if(st == nil)
 		return "";
+	if(st.unvis != nil)
+		st = st.unvis;
 	if(prefix(prop, "--"))
 		return css->tostring(st.vars.get(prop));
+	if(!ps && (prop == "fill" || prop == "stroke" || prop == "opacity") && d.nodes[n].ns == Dom->SVG)
+		for(a := n; a != 0 && d.nodes[a].ns == Dom->SVG; a = d.nodes[a].parent) {
+			if(d.attr(a, prop) != "" && !prefix(d.nodes[a].name, "animate") && d.nodes[a].name != "set")
+				return otherwise(r, id, n, st, prop);	# (an attribute the drawing reads)
+			if(prop == "opacity")
+				break;
+		}
 	# a grid's track listing is its used one (Grid 2 §7.2.6)
 	if(!ps && (prop == "grid-template-columns" || prop == "grid-template-rows")) {
 		laidout(r);
@@ -6938,11 +7222,13 @@ hcomputed(id, n: int, prop: string): string
 	}
 	cssom->init(style, css, page->dpr() * st.zoom);	# (values are given in its own px)
 	if(prop == "") {	# their names
-		a := cssom->names();
-		v := "";
-		for(i := 0; i < len a; i++)
-			v += " " + a[i];
-		return v[1:];
+		if(everyname != nil)
+			return everyname;
+		v0 := "";
+		for(nl := decl->names(); nl != nil; nl = tl nl)
+			if(decl->longhands(hd nl) == nil && hd nl != "all")
+				v0 += " " + hd nl;
+		return everyname = v0[1:];
 	}
 	(w, h) := (0, 0);
 	if(!ps && haslayout(prop) && (u := used(r, n, st, prop)) != nil)
@@ -6969,7 +7255,98 @@ hcomputed(id, n: int, prop: string): string
 	}
 	if(prop == "transform" && st.translated || prop == "transform-origin" || prop == "perspective-origin")
 		(w, h) = borderbox(r, n);
-	return cssom->value(st, prop, w, h, ps);
+	if((v := cssom->value(st, prop, w, h, ps)) != "" || ps) {
+		case prop {
+		"clip-path" or "shape-outside" or "offset-path" =>
+			# (as it would be written: a path's data, what goes unsaid)
+			(ok, t, nil) := decl->declare(prop, v);
+			if(ok && t != nil)
+				return t;
+		}
+		if(v == "" && (p := decl->name(prop)) != nil) {
+			# (a pseudo-element's shorthand by its longhands; what
+			# is not kept for one, as it begins)
+			if(p != prop)
+				return hcomputed(id, n, pre + p);
+			if((ll := decl->longhands(p)) != nil) {
+				a := array[len ll] of string;
+				for(i := 0; ll != nil; (i, ll) = (i+1, tl ll))
+					if((a[i] = hcomputed(id, n, pre + hd ll)) == "")
+						return "";
+				return decl->assemble(p, a);
+			}
+			(v, nil) = decl->initial(p);
+		}
+		return v;
+	}
+	return otherwise(r, id, n, st, prop);
+}
+
+# The computed value of a property the engine keeps nowhere, as nothing
+# it draws depends on it: what is declared of it
+# whether p is a geometry property an svg element of that name has an
+# attribute for (SVG 2 §8)
+svggeom(name, p: string): int
+{
+	case p {
+	"x" or "y" =>	return name == "svg" || name == "rect" || name == "image" || name == "foreignObject" || name == "use";
+	"cx" or "cy" =>	return name == "circle" || name == "ellipse";
+	"r" =>	return name == "circle";
+	"d" =>	return name == "path";
+	}
+	return 0;
+}
+
+otherwise(r: ref Realm, id, n: int, st: ref Style->St, prop: string): string
+{
+	if((p := decl->name(prop)) == nil)
+		return "";
+	if(p != prop)
+		return hcomputed(id, n, p);
+	if((ll := decl->longhands(p)) != nil) {
+		a := array[len ll] of string;
+		for(i := 0; ll != nil; (i, ll) = (i+1, tl ll))
+			if((a[i] = hcomputed(id, n, hd ll)) == "")
+				return "";
+		return decl->assemble(p, a);
+	}
+	(v, inh) := decl->initial(p);
+	{
+		(nm, t) := r.pg.declared(n, p :: decl->shorthands(p), inh);
+		if(nm != nil && (nm = decl->name(nm)) != nil) {
+			(ok, nil, l) := decl->declare(nm, t);
+			for(; ok && l != nil; l = tl l)
+				if((hd l).t0 == p)
+					v = (hd l).t1;
+		} else if(r.pg.doc.nodes[n].ns == Dom->SVG && svggeom(r.pg.doc.nodes[n].name, p))
+			case p {
+			"x" or "y" or "cx" or "cy" or "r" or "d" =>
+				# its presentation attribute (SVG 2 §6.6)
+				if((av := r.pg.doc.attr(n, p)) != "") {
+					if(p == "d")
+						av = "path(\"" + av + "\")";
+					else if((c := av[len av - 1]) >= '0' && c <= '9' || c == '.')
+						av += "px";
+					(ok, nil, l) := decl->declare(p, av);
+					for(; ok && l != nil; l = tl l)
+						if((hd l).t0 == p)
+							v = (hd l).t1;
+				}
+			}
+	} exception e {
+	"*" =>
+		sys->fprint(sys->fildes(2), "charon: what is declared of %s: %s\n", p, e);
+	}
+	if(len p > 6 && p[len p - 6:] == "-color" || p == "fill" || p == "stroke") {
+		tk := css->tokenize(v);
+		(ok, c) := style->color(tk);
+		if(len tk == 1 && ok) {
+			if((x := style->exactcolour(tk[0], st.color)) != nil && (e := style->exacttext(x)) != nil)
+				return e;
+			return cssom->colour(st, c);
+		}
+	}
+	return v;
 }
 
 haslayout(prop: string): int
@@ -7147,24 +7524,56 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string): string
 			return cssom->length(-other.resolve(real basis));
 		return "0px";
 	}
-	# absolute or fixed: from the containing block's padding box
-	(x, y) := (absx(b), absy(b));
-	cr := Draw->Rect((0, 0), (0, 0));
-	(vw, vh) := (r.pg.env.width, r.pg.env.height);
-	cr.max = (vw, vh);
-	if(st.position == Style->Pabsolute)
-		for(p := b.parent; p != nil; p = p.parent)
-			if(p.st != nil && p.node != 0 && (p.st.position != Style->Pstatic || p.st.translated)) {
-				(px, py) := (absx(p), absy(p));
-				cr = Draw->Rect((px + p.st.bl, py + p.st.bt), (px + p.w - p.st.br, py + p.h - p.st.bb));
-				break;
-			}
+	# absolute or fixed: from the containing block's padding box, both as
+	# they are on the page (either may be laid out turned)
+	cr := Draw->Rect((0, 0), (r.pg.env.width, r.pg.env.height));
+	for(p := above(r.pg.root, b); p != nil; p = above(r.pg.root, p))
+		if(p.node > 0 && p.node != n && p.st != nil && (p.st.translated || st.position == Style->Pabsolute && p.st.position != Style->Pstatic) &&
+		   (ps := r.pg.stylefor(p.node)) != nil) {
+			cr = onpage(r.pg.root, p);
+			cr = Draw->Rect((cr.min.x + ps.bl, cr.min.y + ps.bt), (cr.max.x - ps.br, cr.max.y - ps.bb));
+			break;
+		}
+	basis := cr.dy();
+	if(horiz)
+		basis = cr.dx();
+	if(!me.isauto() && (me.e == nil || !style->hasanchorfn(me.e)))	# (an anchor's is where it was put)
+		return cssom->length(me.resolve(real basis));
+	q := onpage(r.pg.root, b);
+	(mt, mr, mb, ml) := (usedmargin(st.mt, b.mt), usedmargin(st.mr, b.mr), usedmargin(st.mb, b.mb), usedmargin(st.ml, b.ml));
 	case prop {
-	"top" =>	return cssom->length(real (y - b.mt - cr.min.y));
-	"left" =>	return cssom->length(real (x - b.ml - cr.min.x));
-	"bottom" =>	return cssom->length(real (cr.max.y - (y + b.h + b.mb)));
+	"top" =>	return cssom->length(real (q.min.y - mt - cr.min.y));
+	"left" =>	return cssom->length(real (q.min.x - ml - cr.min.x));
+	"bottom" =>	return cssom->length(real (cr.max.y - q.max.y - mb));
 	}
-	return cssom->length(real (cr.max.x - (x + b.w + b.mr)));
+	return cssom->length(real (cr.max.x - q.max.x - mr));
+}
+
+usedmargin(l: Style->Len, m: int): int
+{
+	if(absolute(l))
+		return int l.px;
+	return m;
+}
+
+# the box b is laid out in
+above(root, b: ref Box): ref Box
+{
+	if(b.parent != nil)
+		return b.parent;
+	if(b == root)
+		return nil;
+	return shellof(root, b);
+}
+
+# a box's border box on the page
+onpage(root, b: ref Box): Draw->Rect
+{
+	(x, y) := (absx(b), absy(b));
+	q := Draw->Rect((x, y), (x + b.w, y + b.h));
+	if((l := physrects(root, b, q)) != nil)
+		return hd l;
+	return q;
 }
 
 sidenames := array[] of {"top", "right", "bottom", "left"};

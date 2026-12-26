@@ -286,3 +286,5 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-o
 css/css-images/object-fit-scale-down-png-002c.html
 # 2026-12-24: failed under the full run's load, passed alone 3x on the gated build
 svg/struct/reftests/use-referencing-non-svg-fragment-element.html
+# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
+html/canvas/element/manual/text/canvas.2d.fontStretch.expanded.html

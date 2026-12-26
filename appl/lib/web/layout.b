@@ -8787,7 +8787,28 @@ vextra(b: ref Box): int
 specw(b: ref Box, v: Len, cbw: int): int
 {
 	if(zlen(v)) {
-		w := specw(b, Len(v.kind, 0.0, 0.0, nil), cbw);
+		w: int;
+		if(v.kind == Style->Lauto || v.kind == Style->Lstretch)
+			w = specw(b, Len(v.kind, 0.0, 0.0, nil), cbw);
+		else {
+			# its content measured without this width (intrinsic1 gives it through the calculation)
+			if(b == nowidth)
+				return -1;
+			onw := nowidth;
+			nowidth = b;
+			(mn, mx) := intrinsic1(b);
+			nowidth = onw;
+			g := mgs(b);
+			(mn, mx) = (mn - g, mx - g);
+			case v.kind {
+			Style->Lmin =>	w = mn;
+			Style->Lmax =>	w = mx;
+			* =>
+				w = mx;
+				if(cbw >= 0)
+					w = fit(mn, mx, cbw - g);
+			}
+		}
 		if(w < 0)
 			return w;
 		return zapply(b, v, w);
@@ -8886,6 +8907,12 @@ spech(b: ref Box, v: Len, cbh: int): int
 			h += vextra(b);
 		return h;
 	Style->Lstretch =>
+		if(zlen(v)) {
+			h := spech(b, Len(v.kind, 0.0, 0.0, nil), cbh);
+			if(h < 0)
+				return h;
+			return zapplyv(b, v, h);
+		}
 		if(v.e != nil) {
 			if(cbh < 0 && exprpct(v.e))
 				return -1;
@@ -8946,7 +8973,7 @@ exprpct(e: ref Style->Expr): int
 zlen(l: Style->Len): int
 {
 	return l.e != nil && l.e.op == 'z' &&
-		(l.kind == Style->Lauto || l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit);
+		(l.kind == Style->Lauto || l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit || l.kind == Style->Lstretch);
 }
 
 # the calculation of calc-size l at the border box w: size is the box
@@ -8985,7 +9012,7 @@ islistitem(st: ref St): int
 # stretch(<length>), which needs no basis
 stretchlen(l: Style->Len): int
 {
-	return l.kind == Style->Lstretch && l.e != nil && !exprpct(l.e);
+	return l.kind == Style->Lstretch && l.e != nil && l.e.op != 'z' && !exprpct(l.e);
 }
 
 # stretch, the keyword (not stretch(<length-percentage>), a definite size)
@@ -9286,9 +9313,11 @@ sizew1(b: ref Box, cbw, cbh: int)
 			# auto: fill, but if min/max-width step in, auto
 			# margins take up the difference
 			w = cbw - b.ml - b.mr;
+			if(zlen(st.width))
+				w = zapply(b, st.width, w);
 			cw := clampw(b, transferw(b, w, cbh), cbw);
 			b.w = cw;
-			if(cw == w)
+			if(cw == w && !zlen(st.width))
 				return;
 			w = cw;
 		}
@@ -10258,7 +10287,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 			if(h > 0)
 				empty = 0;
 		}
-		if(zlen(b.st.height) && b.st.height.kind == Style->Lauto && b != asauto) {
+		if(zlen(b.st.height) && b != asauto) {
 			h = zapplyv(b, b.st.height, h);	# calc-size(auto, ...) of its auto height (calc-size-aspect-ratio-002)
 			if(h > 0)
 				empty = 0;
@@ -10272,11 +10301,16 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	hauto := contenth + vextra(b);
 	if((krh := ratioh(b, b.w)) >= 0)
 		hauto = krh;	# with a ratio, the size its width gives (intrinsic-size-010)
-	if(kwsize(b.st.maxheight) && h > hauto)
-		h = hauto;
+	(hmx, hmn) := (hauto, hauto);
+	if(zlen(b.st.maxheight))
+		hmx = zapplyv(b, b.st.maxheight, hauto);
+	if(zlen(b.st.minheight))
+		hmn = zapplyv(b, b.st.minheight, hauto);
+	if(kwsize(b.st.maxheight) && h > hmx)
+		h = hmx;
 	b.h = clamph(b, h, cbh);
-	if(kwsize(b.st.minheight) && b.h < hauto)
-		b.h = hauto;
+	if(kwsize(b.st.minheight) && b.h < hmn)
+		b.h = hmn;
 	if(empty && b.h != 0)
 		empty = 0;
 	# its height its content's: its bottom where the content's true one is
@@ -20226,7 +20260,7 @@ spannedby(k: ref Box): ref Box
 holdsabs(p, k: ref Box): int
 {
 	if(k.st.fixedin)
-		return fixedcb(p);
+		return fixedcb(p) || p.orthcb && rootshell != nil && rootshell.orth == p && isfixedcb(rootshell.st);
 	if(p.orthcb && rootshell != nil && rootshell.orth == p)
 		return isfixedcb(p.st) || isfixedcb(rootshell.st);	# (positioned only as a vertical root's box in its shell)
 	return isabscb(p);
@@ -23683,11 +23717,18 @@ imgsrc(d: ref Doc, n: int): string
 				continue;	# a source for another viewport (apple.com's hero, by width and height)
 			if(d.hasattr(c, "type") && !decodes(d.attr(c, "type")))
 				continue;
-			if((u := srcset(d.attr(c, "srcset"), autosizes(d, n, d.attr(c, "sizes")))) != nil)
+			if((u := srcset(d.attr(c, "srcset"), autosizes(d, n, d.attr(c, "sizes")), nil)) != nil)
 				return u;
 		}
-	if((u := srcset(d.attr(n, "srcset"), autosizes(d, n, d.attr(n, "sizes")))) != nil)
+	if((u := srcset(d.attr(n, "srcset"), autosizes(d, n, d.attr(n, "sizes")), ownsrc(d, n))) != nil)
 		return u;
+	if((b := d.attr(n, "\u0000blob")) != nil)
+		return b;
+	return d.attr(n, "src");
+}
+
+ownsrc(d: ref Doc, n: int): string
+{
 	if((b := d.attr(n, "\u0000blob")) != nil)
 		return b;
 	return d.attr(n, "src");
@@ -23723,11 +23764,12 @@ decodes(t: string): int
 	return 0;
 }
 
-# The candidate of a srcset for a 1x display: among density
-# descriptors the one nearest 1x; among width descriptors the
-# narrowest that is at least slot wide (in device pixels), else the
-# widest.
-srcset(s, sizes: string): string
+# The candidate of a srcset (HTML §4.8.4.3) for a 1x display: among
+# density descriptors the least that is 1x or more, else the greatest;
+# among width descriptors the narrowest that is at least slot wide (in
+# device pixels), else the widest.  src is the img's own, one of 1x
+# where none of them is and none has a width.
+srcset(s, sizes, src: string): string
 {
 	if(s == nil)
 		return nil;
@@ -23735,67 +23777,46 @@ srcset(s, sizes: string): string
 	best := "";
 	bestd := 0.0;
 	bestw := 0;
+	one := 0;
 	i := 0;
 	while(i < len s) {
-		while(i < len s && (isblank(s[i]) || s[i] == ','))
+		while(i < len s && (asciiws(s[i]) || s[i] == ','))
 			i++;
 		# the URL runs to white space; a URL may hold commas (data:),
 		# so only trailing ones end the candidate
 		j := i;
-		while(j < len s && !isblank(s[j]))
+		while(j < len s && !asciiws(s[j]))
 			j++;
 		if(j == i)
 			break;
 		u := s[i:j];
 		i = j;
-		d := 0.0;	# density
-		w := 0;		# width
-		ended := 0;
-		while(len u > 0 && u[len u - 1] == ',') {
-			u = u[0:len u - 1];
-			ended = 1;
-		}
-		# the descriptors, up to the next comma
-		for(; !ended; ) {
-			while(i < len s && isblank(s[i]))
-				i++;
-			if(i >= len s || s[i] == ',') {
-				if(i < len s)
-					i++;
-				break;
-			}
-			k := i;
-			while(k < len s && !isblank(s[k]) && s[k] != ',')
-				k++;
-			desc := s[i:k];
-			i = k;
-			if(len desc > 1) {
-				v := desc[0:len desc - 1];
-				case desc[len desc - 1] {
-				'x' =>	d = real v;
-				'w' =>	w = int v;
-				}
-			}
-		}
+		descs: list of string;
+		if(u[len u - 1] == ',')
+			while(len u > 0 && u[len u - 1] == ',')
+				u = u[0:len u - 1];
+		else
+			(descs, i) = descriptors(s, i);
+		(ok, d, w) := candidate(descs);
+		if(!ok || u == "")
+			continue;
 		if(w > 0) {
 			if(bestw == 0 || bestw < slot && w > bestw || w >= slot && w < bestw) {
 				best = u;
 				bestw = w;
 			}
-		} else {
-			if(d == 0.0)
-				d = 1.0;
-			dd := d - 1.0;
-			if(dd < 0.0)
-				dd = -dd;
-			bd := bestd - 1.0;
-			if(bd < 0.0)
-				bd = -bd;
-			if(best == "" || bestw == 0 && dd < bd) {
+		} else if(bestw == 0) {
+			if(d == 1.0)
+				one = 1;
+			if(best == "" || bestd < 1.0 && d > bestd || d >= 1.0 && d < bestd) {
 				best = u;
 				bestd = d;
 			}
 		}
+	}
+	if(best != "" && bestw == 0 && !one && src != nil && trimsp(src) != "" && (bestd < 1.0 || bestd > 1.0)) {
+		best = src;
+		bestd = 1.0;
 	}
 	if(bestw > 0) {
 		# (it is shown as wide as its slot, whatever width it has:
@@ -23805,6 +23826,123 @@ srcset(s, sizes: string): string
 	} else if(best != "" && bestd > 0.0)
 		srcdens = bestd;
 	return best;
+}
+
+asciiws(c: int): int
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\u000c' || c == '\r';
+}
+
+# a candidate's descriptors, from s[i:], and where what is after its comma begins
+descriptors(s: string, i: int): (list of string, int)
+{
+	l: list of string;
+	cur := "";
+	inparens := 0;
+	for(; i < len s; i++) {
+		c := s[i];
+		if(inparens) {
+			cur[len cur] = c;
+			if(c == ')')
+				inparens = 0;
+		} else if(c == ',') {
+			i++;
+			break;
+		} else if(asciiws(c)) {
+			if(cur != "")
+				l = cur :: l;
+			cur = "";
+		} else {
+			cur[len cur] = c;
+			if(c == '(')
+				inparens = 1;
+		}
+	}
+	if(cur != "")
+		l = cur :: l;
+	return (l, i);
+}
+
+# whether they are right, and the density or the width they give
+candidate(l: list of string): (int, real, int)
+{
+	w := h := 0;
+	d := -1.0;
+	for(; l != nil; l = tl l) {
+		s := hd l;
+		v := s[0:len s - 1];
+		case s[len s - 1] {
+		'w' or 'h' =>
+			if(v == "" || !digits(v) || d >= 0.0 || (n := int v) <= 0)
+				return (0, 0.0, 0);
+			if(s[len s - 1] == 'w') {
+				if(w)
+					return (0, 0.0, 0);
+				w = n;
+			} else {
+				if(h)
+					return (0, 0.0, 0);
+				h = n;
+			}
+		'x' =>
+			if(!floating(v) || d >= 0.0 || w || h || (d = real v) < 0.0)
+				return (0, 0.0, 0);
+		* =>
+			return (0, 0.0, 0);
+		}
+	}
+	if(h && !w)
+		return (0, 0.0, 0);
+	if(d < 0.0)
+		d = 1.0;
+	return (1, d, w);
+}
+
+digits(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+# a valid floating-point number (HTML §2.3.4.3)
+floating(s: string): int
+{
+	i := 0;
+	if(i < len s && s[i] == '-')
+		i++;
+	n := 0;
+	for(; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+		n++;
+	if(i < len s && s[i] == '.') {
+		i++;
+		for(n = 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+			n++;
+	}
+	if(n == 0)
+		return 0;
+	if(i < len s && (s[i] == 'e' || s[i] == 'E')) {
+		i++;
+		if(i < len s && (s[i] == '-' || s[i] == '+'))
+			i++;
+		for(n = 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+			n++;
+		if(n == 0)
+			return 0;
+	}
+	return i == len s;
+}
+
+# the address the img n shows, as its page wrote it
+imgchosen(d: ref Doc, n: int, env: ref Style->Env): string
+{
+	if(env != nil)
+		layenv = env;
+	u := imgsrc(d, n);
+	if(u != nil && u == d.attr(n, "\u0000blob"))
+		return d.attr(n, "src");
+	return u;
 }
 
 SRCSETW: con 1024;	# the width a w-descriptor candidate should cover, at most
@@ -37499,7 +37637,7 @@ focusrects(b: ref Box, r: Rect, o: Point, l: list of Rect): list of Rect
 		if(k.inl && !isfloat(k))
 			continue;
 		q := Rect((o.x + k.x, o.y + k.y), (o.x + k.x + k.w, o.y + k.y + k.h));
-		if(rectok(q) && !q.inrect(r))
+		if(rectok(q) && q.dx() > 0 && q.dy() > 0 && !q.inrect(r))
 			l = q :: l;
 		l = focusrects(k, r, q.min, l);
 	}
@@ -37523,8 +37661,8 @@ clipsover(b: ref Box): int
 paintoutlines(dst: ref Image, b: ref Box, rl: list of Rect, clip: Rect)
 {
 	st := b.st;
-	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone || rl == nil)
-		return;
+	if(textmask || st.visibility != Style->Vvisible || st.outlinew <= 0 || st.outlines == Style->Bnone || rl == nil || b.kind == Ktext)
+		return;	# (text's style is its element's, whose outline it is)
 	if(iscolumn(b))
 		return;	# columns and column groups are not rendered boxes (outline-applies-to-005)
 	oclip := dst.clipr;
@@ -37943,7 +38081,10 @@ clipshaped(st: ref St): int
 		return 0;
 	case c.kind {
 	Style->SHinset or Style->SHrect or Style->SHxywh =>
-		return c.round != nil;
+		for(i := 0; i < len c.round; i++)	# (corners of nothing, as what goes between two shapes has)
+			if(c.round[i].kind != Style->Lpx || c.round[i].px != 0.0 || c.round[i].pct != 0.0)
+				return 1;
+		return 0;
 	Style->SHurl =>
 		return 0;
 	}
@@ -46232,7 +46373,7 @@ hlcolours(st: ref St, nm: string): (int, int, ref St)
 	}
 	if(nm == "caret")
 	{
-		if(st.carett != nil)
+		if(st.carett != nil && st.carett != " ")
 			return (caretcolour(st), int st.carett, nil);
 		return (caretcolour(st), Style->Ccurrent, nil);
 	}
@@ -51561,6 +51702,7 @@ Tlbox: adt {
 	n:	int;	# its element, and which pseudo-element of it
 	pse:	int;
 };
+tlaxes := array[] of {Style->TLblock => "block", Style->TLinline => "inline", Style->TLx => "x", Style->TLy => "y"};
 tlboxes: list of ref Tlbox;	# those of elements that name a timeline or a scope
 
 timelines(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime
@@ -51580,6 +51722,15 @@ timelines(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of r
 		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
 	tlboxes = nil;
 	return r;
+}
+
+tlsaid: string;	# the timeline of the last ask, as timelineof has it
+
+timelineof(root: ref Box, ask: ref Style->Tlask, vx, vy: int): string
+{
+	tlsaid = "";
+	timelines(root, ask :: nil, vx, vy);
+	return tlsaid;
 }
 
 tlwalk(b: ref Box)
@@ -51634,7 +51785,7 @@ tlparent(b: ref Box): ref Box
 # the scroller around b, nil for the viewport
 tlscroller(b: ref Box): ref Box
 {
-	for(b = tlparent(b); b != nil && b.parent != nil; b = tlparent(b)) {
+	for(b = tlparent(b); b != nil && (b.parent != nil || b.shell != nil); b = tlparent(b)) {
 		if(isscroller(b) && b.kind != Kinline)
 			return b;
 		if(b.orth != nil && isscroller(b.orth))
@@ -51645,6 +51796,7 @@ tlscroller(b: ref Box): ref Box
 
 timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 {
+	tlsaid = "";
 	(kind, axis, in) := (a.kind, a.axis, a.inset);
 	b, sc: ref Box;
 	case kind {
@@ -51701,6 +51853,17 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 		sc = sc.orth;
 	if(sc != nil && !isscroller(sc))
 		return nil;	# (its timeline is inactive)
+
+	(src, subj) := (0, 0);
+	if(sc != nil && sc != root && sc.node != curdoc.root())
+		src = sc.node;
+	if(src == 0 && sc != nil && sc != root && sc.shell != nil)
+		src = sc.shell.node;
+	said := "scroll";
+	if(kind == Style->TLview)
+		(said, subj) = ("view", b.node);
+	said += sys->sprint(" %d %s %d ", src, tlaxes[axis], subj);
+	tlsaid = said;
 
 	# the scroller: which of its frame's axes, how far along that it
 	# is, its port and all it scrolls; from the end the axis starts at
@@ -51799,6 +51962,10 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 		if(at.kind == Style->Lcalc)
 			r[e] = lo + real res(at, int (hi - lo));
 	}
+	(w0, w1) := (from, till);
+	if(w1 <= w0)
+		w1 = w0 + 1.0;
+	tlsaid = said + sys->sprint("%g %g %.17g %.17g %.17g %g %g", i0, i1, (s - from) / (w1 - w0), (r[0] - from) / (w1 - w0), (r[1] - from) / (w1 - w0), from, till);
 	t := ref Style->Tltime(a.key, a.n, 0.0, 0);	# where it is
 	if(r[1] > r[0])
 		t.p = (s - r[0]) / (r[1] - r[0]);
@@ -51843,7 +52010,7 @@ nthint(l: list of int, i: int): int
 # what a.name names for a's element: a box, and which of its scroll
 # timelines (-1 - which: its view timelines).  A name is seen by the
 # element that has it and what is in it, and by all of an ancestor's
-# whose timeline-scope has it, where just one element does
+# whose timeline-scope has it; failing those by all, if no scope is round it
 tlnamed(a: ref Style->Tlask): (ref Box, int)
 {
 	flat := dom->flat(curdoc);
@@ -51867,24 +52034,36 @@ tlnamed(a: ref Style->Tlask): (ref Box, int)
 			(ok, i) := tlhasname(t.b, a.name);
 			if(ok)
 				return (t.b, i);
-			if(tlmember(a.name, t.b.st.tline.scope) || t.b.st.tline.scope != nil && hd t.b.st.tline.scope == "all") {
-				found: ref Box;
-				nth := 0;
-				for(m := tlboxes; m != nil; m = tl m) {
-					(ok, i) = tlhasname((hd m).b, a.name);
-					if(!ok)
-						continue;
-					for(u := (hd m).n; u > 1 && u != n; u = tlup(flat, u))
-						;
-					if(u != n)
-						continue;
-					if(found != nil)
-						return (nil, 0);	# (more than one)
-					(found, nth) = ((hd m).b, i);
-				}
-				return (found, nth);
-			}
+			if(tlscopes(t.b, a.name))
+				return tlunder(flat, n, a.name);
 		}
+	return tlunder(flat, 0, a.name);
+}
+
+tlscopes(b: ref Box, name: string): int
+{
+	sl := b.st.tline.scope;
+	return tlmember(name, sl) || sl != nil && hd sl == "all";
+}
+
+# the last in tree order that has name under n (0: the document), and in
+# no scope of it further in
+tlunder(flat: ref Dom->Flat, n: int, name: string): (ref Box, int)
+{
+	for(m := tlboxes; m != nil; m = tl m) {
+		(ok, i) := tlhasname((hd m).b, name);
+		if(!ok)
+			continue;
+		for(u := (hd m).n; u > 1 && u != n; u = tlup(flat, u)) {
+			for(l := tlboxes; l != nil; l = tl l)
+				if((hd l).n == u && (hd l).pse == 0 && tlscopes((hd l).b, name))
+					break;
+			if(l != nil)
+				break;
+		}
+		if(u == n || n == 0 && u <= 1)
+			return ((hd m).b, i);
+	}
 	return (nil, 0);
 }
 

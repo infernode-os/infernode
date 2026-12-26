@@ -177,12 +177,12 @@ test('style', () => {
 	check('camel', box.style.backgroundColor, 'blue');
 	box.style.removeProperty('color');
 	check('removed', box.style.color, '');
-	// nothing animates: a page testing for it must hear no, or it waits
-	// for an animationend that never comes (Microsoft's sign-in did)
-	check('no animation', box.style.animationName, undefined);
-	check('no prefixed animation', box.style.WebkitAnimation, undefined);
-	check('no transition', 'transition' in box.style, false);
-	check('supports no animation', CSS.supports('animation-name', 'x'), false);
+	// animations are run, and told of: a page testing for them hears yes,
+	// and its animationend comes (web.html; Microsoft's sign-in waits for it)
+	check('animation', box.style.animationName, '');
+	check('prefixed animation', box.style.WebkitAnimation, '');
+	check('transition', 'transition' in box.style, true);
+	check('supports animation', CSS.supports('animation-name', 'x'), true);
 	// nor does a touch come: a page testing for one must hear no, or it
 	// lays itself out for a phone (python.org's Modernizr made it touch,
 	// and its navigation a menu off the page)
@@ -194,7 +194,7 @@ test('style', () => {
 	box.style.transition = 'opacity 1s';
 	check('set transition reads back', box.style.transition, 'opacity 1s');
 	box.style.cssText = '';
-	check('cleared', box.hasAttribute('style'), false);
+	check('cleared', box.getAttribute('style'), '');
 	check('computed display', getComputedStyle(document.querySelector('template')).display !== undefined, true);
 });
 test('style sheets', () => {

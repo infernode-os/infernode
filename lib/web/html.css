@@ -17,6 +17,7 @@ template[shadowrootmode], slot { display: contents; }
 [hidden=until-found i]:not(embed) { content-visibility: hidden; }
 embed[hidden] { display: inline; height: 0; width: 0; }
 input[type=hidden i] { display: none !important; }
+img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px !important; }
 dialog:not([open]) { display: none; }
 details::details-content { display: block; }
 details:not([open])::details-content { display: none; }
@@ -180,7 +181,7 @@ button:disabled, input:is([type=reset i], [type=button i], [type=submit i]):disa
 textarea { font-family: monospace; }
 select { box-sizing: border-box; }
 input:is([type=checkbox i], [type=radio i]) { margin: 3px 3px 3px 4px; padding: 0; border: 0; box-sizing: border-box; background-color: transparent; }
-textarea { white-space: pre-wrap; display: inline-block; overflow: auto; }
+textarea { white-space: pre-wrap; display: inline-block; overflow: auto; resize: both; }
 select { display: inline-block; }
 /* a select, its list and what is in it of appearance: base-select (HTML 15.5.17):
    its inherited properties are its parent's, and the page can style all of it */

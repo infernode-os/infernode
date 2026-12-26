@@ -1017,7 +1017,11 @@ transform(l: array of ref Style->Tf, w, h, x, y, z: real): array of real
 			if(t.v[0] > 0.0)
 				f[11] = -1.0/t.v[0];
 		Style->TFmix =>
-			f = between(transform(t.a, w, h, 0.0, 0.0, 0.0), transform(t.b, w, h, 0.0, 0.0, 0.0), t.v[0]);
+			(fa, fb) := (transform(t.a, w, h, 0.0, 0.0, 0.0), transform(t.b, w, h, 0.0, 0.0, 0.0));
+			if(len t.v == 2)
+				f = piled(fa, fb);
+			else
+				f = between(fa, fb, t.v[0]);
 		Style->TFrotate3d =>
 			(a, b, c) := (t.v[0], t.v[1], t.v[2]);
 			n := math->sqrt(a*a + b*b + c*c);
@@ -1062,11 +1066,12 @@ between(a, b: array of real, q: real): array of real
 			return a;
 		return b;
 	}
-	t := mixv(x.t, y.t, q);
-	s := mixv(x.s, y.s, q);
-	k := mixv(x.k, y.k, q);
-	p := mixv(x.p, y.p, q);
-	r := turnbetween(x.q, y.q, q);
+	return together(ref Parts(mixv(x.t, y.t, q), mixv(x.s, y.s, q), mixv(x.k, y.k, q), mixv(x.p, y.p, q), turnbetween(x.q, y.q, q)));
+}
+
+together(x: ref Parts): array of real
+{
+	(t, s, k, p, r) := (x.t, x.s, x.k, x.p, x.q);
 	m := unit();
 	for(i := 0; i < 4; i++)
 		m[i*4+3] = p[i];
@@ -1248,42 +1253,77 @@ between2(a, b: array of real, q: real): array of real
 		else
 			y[4] -= 360.0;
 	}
-	z := mixv(x, y, q);
+	return together2(mixv(x, y, q));
+}
+
+together2(z: array of real): array of real
+{
 	m := shift(z[0], z[1], 0.0);
-	f := unit();
-	(f[0], f[1], f[4], f[5]) = (z[5], z[6], z[7], z[8]);
-	m = mul(m, f);
 	(sn, cs) := turned(z[4]*Math->Pi/180.0);
-	f = unit();
+	f := unit();
 	(f[0], f[1], f[4], f[5]) = (cs, sn, -sn, cs);
+	m = mul(m, f);
+	f = unit();
+	f[4] = z[5];
 	m = mul(m, f);
 	f = unit();
 	(f[0], f[5]) = (z[2], z[3]);
 	return mul(m, f);
 }
 
+# a matrix of the plane as a translation, two scales, an angle and a skew
 apart2(m: array of real): (int, array of real)
 {
 	(a, b, c, d) := (m[0], m[1], m[4], m[5]);
 	sx := math->sqrt(a*a + b*b);
-	sy := math->sqrt(c*c + d*d);
 	e := a*d - b*c;
-	if(sx == 0.0 || sy == 0.0 || math->fabs(e) < 1e-14)
+	if(sx == 0.0 || math->fabs(e) < 1e-14)
 		return (0, nil);
-	if(e < 0.0) {
+	g := 1.0;
+	if(e < 0.0)	# (one way is turned over)
 		if(a < d)
 			sx = -sx;
 		else
-			sy = -sy;
+			g = -1.0;
+	(a, b) = (a/sx, b/sx);
+	k := a*c + b*d;
+	(c, d) = (c - k*a, d - k*b);
+	sy := g * math->sqrt(c*c + d*d);
+	return (1, array[] of {m[12], m[13], sx, sy, math->atan2(b, a)*180.0/Math->Pi, k/sy});
+}
+
+# b accumulated on a (Transforms 2 §13.4): their parts added, those that
+# are 1 when nothing is done less that
+piled(a, b: array of real): array of real
+{
+	if(flat2(a) && flat2(b)) {
+		(ok, x) := apart2(a);
+		(ok1, y) := apart2(b);
+		if(!ok || !ok1)
+			return b;
+		for(i := 0; i < len x; i++)
+			x[i] += y[i];
+		x[2] -= 1.0;
+		x[3] -= 1.0;
+		return together2(x);
 	}
-	(a, b, c, d) = (a/sx, b/sx, c/sy, d/sy);
-	an := math->atan2(b, a);
-	(sn, cs) := (0.0, 1.0);
-	if(an != 0.0) {
-		(sn, cs) = (-b, a);
-		(a, b, c, d) = (cs*a + sn*c, cs*b + sn*d, cs*c - sn*a, cs*d - sn*b);
+	(x, y) := (apart(a), apart(b));
+	if(x == nil || y == nil)
+		return b;
+	for(i := 0; i < 3; i++) {
+		x.t[i] += y.t[i];
+		x.s[i] += y.s[i] - 1.0;
+		x.k[i] += y.k[i];
+		x.p[i] += y.p[i];
 	}
-	return (1, array[] of {m[12], m[13], sx, sy, an*180.0/Math->Pi, a, b, c, d});
+	x.p[3] += y.p[3] - 1.0;
+	(u, v) := (x.q, y.q);
+	x.q = array[] of {
+		u[3]*v[0] + u[0]*v[3] + u[1]*v[2] - u[2]*v[1],
+		u[3]*v[1] - u[0]*v[2] + u[1]*v[3] + u[2]*v[0],
+		u[3]*v[2] + u[0]*v[1] - u[1]*v[0] + u[2]*v[3],
+		u[3]*v[3] - u[0]*v[0] - u[1]*v[1] - u[2]*v[2]};
+	return together(x);
 }
 
 # sine and cosine, exact at the quarter turns: a box turned by 90deg

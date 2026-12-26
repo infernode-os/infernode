@@ -103,3 +103,86 @@ FAIL html/semantics/interactive-elements/the-dialog-element/dialog-showModal.htm
 FAIL html/semantics/interactive-elements/the-dialog-element/dialog-active-document.html	(script-checked) as dialog-showModal
 FAIL html/semantics/popovers/popover-light-dismiss.html	(script-checked, 1 subtest) a click in a popover opened by a script; it passed as the popover was never shown to the click
 FAIL css/css-conditional/container-queries/container-units-animation.html	(script-checked, 1 or 2 subtests by their timing) an animation's cqw keyframe read half way, after its container is another size, by a clock that runs on
+FAIL css/motion/offset-rotate-004.html	3 pixels of an edge, 4 levels of 255 at most: an offset-path: path() is now kept as its text with CSSOM's six digits, and the reference turns the box by a transform of all of them
+FAIL css/css-animations/text-decoration-inset-auto.html	(script-checked) 34 renamed: the page put NaN in its names, having read no value
+FAIL css/cssom-view/scrollWidthHeight-negative-margin-002.html	(script-checked) 116 renamed: the page names each by its style's text, which says flex-flow now where it said flex-direction and flex-wrap; as many pass as before
+FAIL css/css-color/parsing/color-valid-color-layers-function.html	(script-checked) 160: color-layers(), which Chromium has not either; any function was taken for a colour
+FAIL css/css-viewport/zoom/explicit-inherit/all-length-properties.html	(script-checked) 8 for values those properties do not take (background-position: 10px as content, a transform as border-image-source): a value no longer kept is no longer listed
+FAIL css/css-text/animations/hyphenate-limit-chars-interpolation.html	(script-checked) 10: Chromium passes 18 of the 96; the values are integers now and go in steps
+FAIL css/css-values/calc-mix-serialize.tentative.html	(script-checked) 10: calc-mix(), which Chromium has not either; it was given back as written
+FAIL css/css-borders/tentative/parsing/border-clip-valid.html	(script-checked) border-clip, which Chromium has not either; any value of a name known was taken
+FAIL css/css-borders/border-width-hairline.html	(script-checked) hairline, which Chromium has not either
+FAIL css/mediaqueries/at-custom-media-parsing.html	(script-checked) 6: @custom-media, which Chromium has not either
+FAIL css/css-page/page-rule-declarations-004.html	(script-checked) 6 gone: tests of the rules a sheet kept, by name; the sheet no longer keeps the invalid ones
+FAIL css/css-ui/tentative/webkit-user-modify-01.html	(script-checked) user-modify as a prefixed property; Chromium fails it
+FAIL css/css-ui/tentative/webkit-user-modify-02.html	(script-checked) as -01
+FAIL svg/painting/parsing/image-rendering-valid.svg	(script-checked) optimizeSpeed and optimizeQuality; Chromium fails them
+FAIL svg/painting/parsing/stroke-linejoin-valid.svg	(script-checked) arcs and miter-clip; Chromium fails them
+FAIL css/css-multicol/parsing/column-span-valid.html	(script-checked) column-span: auto; Chromium fails it
+FAIL css/cssom/serialize-values.html	(script-checked) outline-color: invert; Chromium fails it
+FAIL css/css-borders/tentative/parsing/box-shadow-offset-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
+FAIL css/css-borders/tentative/parsing/box-shadow-color-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
+FAIL css/css-borders/tentative/parsing/box-shadow-blur-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
+FAIL css/css-borders/tentative/parsing/box-shadow-spread-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
+FAIL css/css-borders/tentative/parsing/box-shadow-position-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
+FAIL web-animations/animation-model/animation-types/accumulation-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL web-animations/animation-model/animation-types/accumulation-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL web-animations/animation-model/animation-types/addition-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL web-animations/animation-model/animation-types/addition-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL web-animations/animation-model/animation-types/interpolation-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL web-animations/animation-model/animation-types/interpolation-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
+FAIL css/css-animations/KeyframeEffect-getKeyframes-non-css-animation.html	(script-checked) 1: getKeyframes() of an effect moved from a CSS animation brings styles up to date, which begins a transition; it passed as none began
+FAIL css/css-transforms/animation/transform-interpolation-verify-reftests.html	(script-checked) 2: skewX(0deg) rotate(0deg) to skewY(0deg) rotate(360deg): the lists' rotations are matched one to one, and this wants the matrices mixed
+FAIL css/css-masking/animations/clip-path-interpolation-xywh-rect.html	(script-checked) 2: calc(100% - 100% - 10px) keeps its 0% as declared and loses it at a transition's end; the same length
+FAIL css/motion/animation/offset-path-interpolation-006.html	(script-checked) 2: as clip-path-interpolation-xywh-rect
+FAIL css/css-values/random-serialize.tentative.html	(script-checked) 2: a dashed name with an escaped { in random() is written back without the escape
+FAIL css/selectors/is-where-error-recovery.html	(script-checked) 1: an :is() given back with the selectors that are none left out; Chromium keeps them
+FAIL css/css-grid/grid-definition/grid-support-named-grid-lines-001.html	(script-checked) 1: a line name of a number, [5]
+FAIL css/css-grid/grid-definition/grid-inline-support-named-grid-lines-001.html	(script-checked) 1: as grid-support-named-grid-lines-001
+FAIL html/rendering/widgets/shadow-dom.html	(script-checked) 1: what is in an <audio> computes a style, where in Chromium it is outside the flat tree
+FAIL html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy.html	(script-checked) frames: a lazy one below the view is loaded with the page
+FAIL html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-nested-cross-site.sub.html	(script-checked) frames: as iframe-loading-lazy
+FAIL html/semantics/scripting-1/the-template-element/template-for/template-for-style.html	(script-checked) <template for>, partial updates, which Charon has not; it passed as an unused template's style sheet was taken for the page's
+FAIL html/semantics/scripting-1/the-template-element/template-for/template-for-style-in-head.html	(script-checked) <template for>, partial updates, which Charon has not; it passed as an unused template's style sheet was taken for the page's
+FAIL css/css-anchor-position/anchor-getComputedStyle-002.html	(script-checked, 1) anchor() read in a containing block cut into columns; the used value is now given, of the uncut block
+FAIL css/css-backgrounds/animations/background-color-interpolation.html	(script-checked, 1) an alpha of 0.875 is written 0.87, Chromium 0.88
+FAIL css/css-color-adjust/parsing/print-color-adjust.html	(script-checked, 2) Chromium fails it the same way
+FAIL css/css-display/parsing/tentative/display-valid.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-inline/parsing/vertical-align-valid.html	(script-checked, 2) Chromium fails it the same way
+FAIL css/css-lists/parsing/list-style-valid.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-overflow/parsing/webkit-line-clamp-computed.html	(script-checked, 1) the prefixed shorthand of max-lines computes to its number where the longhand is none
+FAIL css/css-pseudo/first-letter-animate.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-pseudo/first-line-animate.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-scroll-snap/parsing/scroll-snap-stop-before.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-scroll-snap/snap-events/scrollsnapchange/scrollsnapchange-on-user-root-scroll.tentative.html	(script-checked, 1) the subtest is not reached: one before it waits for an event that does not come; unexamined
+FAIL css/css-scroll-snap/snap-events/scrollsnapchange/scrollsnapchange-on-user-scroll.tentative.html	(script-checked, 1) as scrollsnapchange-on-user-root-scroll
+FAIL css/css-tables/fixed-layout-2.html	(script-checked, 1) Chromium fails it the same way
+FAIL css/css-transforms/animation/transform-interpolation-004.html	(script-checked, 1) past its ends a mix with a 3D translation is written as matrix3d()
+FAIL css/css-transforms/transform-with-sign-function.html	(script-checked, 1) rotate: with calculations for its three axis numbers is not taken
+FAIL css/css-typed-om/the-stylepropertymap/properties/anchor-scope.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/clip-path.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/fill-color.html	(script-checked, 3) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/fill.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/overflow-wrap.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/paint-order.html	(script-checked, 2) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/scroll-snap-type.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/stroke-linejoin.html	(script-checked, 2) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/stroke.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/text-combine-upright.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html	(script-checked, 3) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/text-overflow.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/transition.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/vertical-align.html	(script-checked, 2) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-typed-om/the-stylepropertymap/properties/word-wrap.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
+FAIL css/css-values/animations/calc-interpolation.html	(script-checked, 1) an animation past its end goes past the largest length
+FAIL css/css-values/attr-all-types.html	(script-checked, 1) attr() of type <custom-ident> whose attribute says initial should take the fallback
+FAIL css/css-values/calc-size/animation/calc-size-height-interpolation.html	(script-checked, 1) calc-size() on auto to a percentage does not mix: Charon begins at the percentage
+FAIL css/css-values/random-in-animations.tentative.html	(script-checked, 1) random() in a registered property's keyframe, past its beginning
+FAIL css/css-viewport/animations/zoom-interpolation.html	(script-checked, 1) zoom from normal, past its beginning: nothing below 0 is normal, and Charon says 0
+FAIL css/cssom/adoptedstylesheets-observablearray.html	(script-checked, 1) a property's getter made no function while its descriptor is read: the engine asks before, not after
+FAIL html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html	(script-checked, 2) whether the page is held from drawing is asked by timing, and none is held by defer or module scripts of itself; one or two of its subtests pass or fail by the run, alone too
+FAIL html/rendering/replaced-elements/images/img-sizes-auto.html	(script-checked, 1) sizes=auto with contain-intrinsic-size said important
+FAIL html/semantics/embedded-content/the-img-element/srcset/select-an-image-source-cached.optional.html	(script-checked, 1) a picture had already is not kept to when a srcset gives its address again
+FAIL svg/animations/spaces-at-end-of-path-data.html	(script-checked, 1) an animation of d whose values end in an empty entry
+FAIL svg/text/parsing/shape-inside-valid.svg	(script-checked, 6) shape-inside, which Chromium has not either (none of its results has the page); any value of a name known was taken
+FAIL svg/text/parsing/shape-subtract-valid.svg	(script-checked, 6) as shape-inside-valid

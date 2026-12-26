@@ -278,8 +278,8 @@ init(nil: ref Draw->Context, args: list of string)
 		# (in pieces: a heap cut up by what the page freed has no
 		# one block of that size, and this program broke asking)
 		hold: list of array of byte;
-		for(k := 0; (c < x - x/big 8 + big (1<<20) || k < 256) && k < 1<<20; k++) {
-			a := grab(4<<10);	# (32K: refused one run in six, no hole that size left)
+		for(k := 0; (c < x - x/big 8 + big (1<<20) || k < 1024) && k < 1<<20; k++) {
+			a := grab(1<<10);	# (32K was refused one run in six, 4K with the page's styles larger: no hole that size left)
 			if(a == nil)
 				break;
 			hold = a :: hold;

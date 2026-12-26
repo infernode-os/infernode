@@ -424,6 +424,7 @@ testSvgVars(t: ref T)
 		"<svg id=v width=20 height=20><rect width=20 height=20 fill='var(--c)'/></svg>" +
 		"<svg id=f width=20 height=20><rect width=20 height=20 fill='var(--none, #0000ff)'/></svg>" +
 		"<svg id=n class=k width=20 height=20><rect width=20 height=20 fill='var(--none, var(--d))'/></svg>", 800, 600);
+	pg.paint(display.newimage(Rect((0, 0), (800, 600)), Draw->XRGB32, 0, Draw->White), Point(0, 0));	# (drawn when they are painted)
 	for(l := ("v", 16r00FF00, "var(--c)") :: ("f", 16r0000FF, "a fallback") :: ("n", 16rFF0000, "a fallback that is a var()") :: nil; l != nil; l = tl l) {
 		(id, want, what) := hd l;
 		b := boxof(pg.doc, pg.root, id);

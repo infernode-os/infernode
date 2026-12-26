@@ -17,6 +17,7 @@
 
 pgh: ref Js->Host;
 pgd: ref Dom->Doc;
+stillat := -1.0;	# dn_still's
 pghooks := -1;		# the prelude's hooks object
 pgfatal: string;	# why the realm must end (out of memory); the loop returns it
 Nomem: con "out of memory";	# as the Dis VM raises it: "out of memory: heap"
@@ -55,7 +56,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"canvas.js", "media.js", "worker.js"};
+Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "forms.js", "tables.js", "media.js", "popover.js", "typedom.js", "animate.js", "worker.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -100,6 +101,12 @@ page1(h: ref Js->Host): string
 	# its value, if a number, is how many ms of the page's time pass
 	# between reports (2000); 0 is a report after every task
 	jsevery = 2000;
+	stillat = -1.0;
+	if((afd := sys->open("/env/animtime", Sys->OREAD)) != nil) {
+		ab := array[32] of byte;
+		if((an := sys->read(afd, ab, len ab)) > 0)
+			stillat = real string ab[0:an] * 1000.0;
+	}
 	if(jstime && (jfd := sys->open("/env/jstime", Sys->OREAD)) != nil) {
 		jb := array[16] of byte;
 		jn := sys->read(jfd, jb, len jb);
@@ -176,6 +183,11 @@ page1(h: ref Js->Host): string
 	}
 	h.lock(h.id);
 	tp0 := sys->millisec();
+	# half of what the start-up scripts make is let go again: collected
+	# before the tables grow past what is left, a realm (a page's, and
+	# each of its workers') takes a third less
+	(objlim, strlim) := (gcobjlimit, gcstrlimit);
+	gcobjlimit = 28000;
 	{
 		# from the host's image of them, made here if this is its first realm
 		sh := h.shared;
@@ -222,6 +234,7 @@ page1(h: ref Js->Host): string
 		h.unlock(h.id);
 		return "the DOM prelude: " + showexc(thrown);
 	}
+	(gcobjlimit, gcstrlimit) = (objlim, strlim);
 	tprelude = sys->millisec() - tp0;
 	h.unlock(h.id);
 	hook("start", nil);
@@ -426,6 +439,11 @@ hook(name: string, args: array of V): int
 			r = truthy(call(f, objv(pghooks), args));
 		runjobs();
 		rejections();
+		if(pgd.gen != gen) {
+			f = getv(objv(pghooks), intern("changed"));
+			if(f.t == Tobj)
+				call(f, objv(pghooks), nil);
+		}
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -749,6 +767,9 @@ domnatives(): int
 	method(o, "box", 1, dn_box);
 	method(o, "image", 1, dn_image);
 	method(o, "computed", 2, dn_computed);
+	method(o, "taskno", 0, dn_taskno);
+	method(o, "live", 1, dn_live);
+	method(o, "still", 0, dn_still);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
 	method(o, "elscroll", 5, dn_elscroll);
@@ -881,15 +902,53 @@ dn_delattr(nil: V, a, n: int, nil: V, nil: int): V
 }
 
 # [name, value, name, value, ...]
+# an element's attributes as its page has them: without the engine's own
+# (popover-open, a namespace: a zero first), and a control's state as it
+# was given, not as it is (Dom->WAS)
+attrsof(nd: ref Dom->Node): list of (string, string)
+{
+	own := 0;
+	for(l := nd.attrs; l != nil && !own; l = tl l)
+		own = (hd l).t0 != nil && (hd l).t0[0] == 0;
+	if(!own)
+		return nd.attrs;
+	r, was: list of (string, string);
+	for(l = nd.attrs; l != nil; l = tl l) {
+		(k, v) := hd l;
+		if(k == nil || k[0] != 0)
+			r = hd l :: r;
+		else if(len k > len Dom->WAS && k[0:len Dom->WAS] == Dom->WAS)
+			was = (k[len Dom->WAS:], v) :: was;
+	}
+	out: list of (string, string);
+	for(; r != nil; r = tl r) {
+		(k, v) := hd r;
+		left: list of (string, string);
+		keep := 1;
+		for(; was != nil; was = tl was)
+			if((hd was).t0 == k) {
+				keep = (hd was).t1 != nil;
+				if(keep)
+					v = (hd was).t1[1:];
+			} else
+				left = hd was :: left;
+		was = left;
+		if(keep)
+			out = (k, v) :: out;
+	}
+	for(; was != nil; was = tl was)
+		if((hd was).t1 != nil)
+			out = ((hd was).t0, (hd was).t1[1:]) :: out;
+	return out;
+}
+
 dn_attrs(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
-	l := pgd.nodes[x].attrs;
+	l := attrsof(pgd.nodes[x]);
 	r := array[2 * len l] of V;
 	i := 0;
 	for(; l != nil; l = tl l) {
-		if((hd l).t0 != nil && (hd l).t0[0] == 0)
-			continue;	# the engine's own (popover-open, a namespace): no attribute of the page's
 		r[i++] = strv(tojs((hd l).t0));
 		r[i++] = strv(tojs((hd l).t1));
 	}
@@ -1246,7 +1305,7 @@ markup(x: int, parts: list of string): list of string
 	case nd.kind {
 	Dom->Element =>
 		s := "<" + nd.name;
-		for(l := nd.attrs; l != nil; l = tl l)
+		for(l := attrsof(nd); l != nil; l = tl l)
 			s += " " + (hd l).t0 + "=\"" + escapehtml((hd l).t1, 1) + "\"";
 		parts = s + ">" :: parts;
 		if(nd.ns == Dom->HTML && voidel(nd.name))
@@ -1356,6 +1415,25 @@ dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 	ncomputed++;
 	tcomputed += sys->millisec() - ct0;
 	return strv(tojs(cv));
+}
+
+# which task this is
+dn_taskno(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return inum(ntasks);
+}
+
+# whether there is an element of that number
+dn_live(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := toint32(arg(a, n, 0));
+	return bool(x > 0 && x < pgd.n && pgd.nodes[x].kind == Dom->Element);
+}
+
+# the moment a picture of the page is asked for (/env/animtime), ms; -1: none
+dn_still(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return num(stillat);
 }
 
 dn_media(nil: V, a, n: int, nil: V, nil: int): V

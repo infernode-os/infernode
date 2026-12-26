@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29357 of 30759. Of the 1402 it fails, 704 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 146 | 118 |
+| Bugs, known | 147 | 119 |
 | Not looked into yet (Chromium passes) | 162 | 162 |
-| Features Charon lacks | 419 | 304 |
+| Features Charon lacks | 406 | 291 |
 | Needs the user's decision (data, fonts) | 19 | 19 |
 | Needs more of the test harness | 45 | 12 |
 | Sub-pixel placement (held) | 79 | 78 |
@@ -172,13 +172,14 @@ Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (
   - `css/css-multicol/multicol-span-all-margin-nested-002.xht`
 - No scrollbars drawn for an SVG document's root (1)
   - **C** `css/css-writing-modes/wm-propagation-svg-root-scrollbar.svg`
-- Offset-path's interpolation, and shapes in a box with a transform (6)
+- Offset-path's interpolation, and shapes in a box with a transform (7)
   - **C** `css/motion/offset-path-shape-circle-003.html`
   - **C** `css/motion/offset-path-shape-circle-007.html`
   - **C** `css/motion/offset-path-shape-inset-002.html`
   - `css/motion/offset-path-url-008.html`
   - `css/motion/offset-path-url-009.html`
   - `css/motion/offset-path-url-010.html`
+  - **C** `css/motion/offset-rotate-004.html`
 - Page contexts in vertical writing, and page names' propagation (11)
   - `css/css-page/body-background-slr-print.html`
   - `css/css-page/body-background-srl-print.html`
@@ -500,8 +501,6 @@ Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (
   - **C** `html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html`
   - **C** `svg/styling/svg-filter-render-cross-origin-navigation-in-srcdoc-frame.tentative.sub.https.html`
   - **C** `svg/styling/svg-filter-render-same-origin-frame-reload-as-sandbox.tentative.https.html`
-- A script's animation of a pseudo-element (1)
-  - **C** `css/css-transitions/pseudo-element-transform.html`
 - A style element's sheet adopted (Chromium has it not either) (3)
   - `css/cssom/adoptedstylesheets-adopt-link.tentative.html`
   - `css/cssom/adoptedstylesheets-adopt-style-subresource.tentative.html`
@@ -554,19 +553,12 @@ Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (
 - Anchor names scoped to a shadow tree (2)
   - **C** `css/css-anchor-position/position-anchor-002.html`
   - **C** `css/css-anchor-position/position-try-tree-scoped-pseudo.html`
-- Animation events: a page's animations are drawn at one moment (3)
-  - **C** `css/css-animations/animation-delay-009.html`
-  - **C** `css/css-animations/animation-delay-010.html`
+- Animation events: a page's animations are drawn at one moment (1)
   - **C** `css/css-animations/animation-delay-011.html`
-- Animation of an SVG shape, SMIL, and the Web Animations API (8)
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-inherit.html`
+- Animation of an SVG shape, SMIL, and the Web Animations API (3)
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-non-keyframe-timing-function.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-retarget.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-duration-animation-finish.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-transition-allow-discrete.html`
 - Animations and transitions on paper (1)
   - **C** `css/printing/page-overflow-crash-print.html`
 - Backdrop-filter in SVG; Chromium fails it too (1)
@@ -824,13 +816,6 @@ Charon passes 29345 of 30759. Of the 1414 it fails, 716 pass in Chrome or Edge (
   - **C** `css/css-text/text-autospace/text-autospace-zh-001.html`
 - Text-spacing-trim, the halt feature (GPOS single adjustment) and CJK fonts (1)
   - **C** `css/css-text/text-spacing-trim/text-spacing-trim-start-002.html`
-- The Web Animations API (2)
-  - **C** `css/css-contain/content-visibility/content-visibility-animation-and-scroll.html`
-  - **C** `css/css-contain/content-visibility/content-visibility-animation-becomes-visible.html`
-- The Web Animations API (element.animate, document.getAnimations) (3)
-  - **C** `css/css-backgrounds/animations/background-color-animation-fallback-additive-keyframe.html`
-  - **C** `css/css-backgrounds/animations/background-color-animation-pseudo-element.html`
-  - **C** `css/css-backgrounds/animations/background-color-animation-will-change-contents.html`
 - The filter() image function; Chromium has none either (12)
   - `css/filter-effects/filter-function/filter-function-001.html`
   - `css/filter-effects/filter-function/filter-function-002.html`

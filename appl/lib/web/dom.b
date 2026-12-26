@@ -292,7 +292,7 @@ compact(d: ref Doc): int
 	# a script appends them one by one, changed as a whole
 	nk := array[d.n] of {* => 0};
 	for(kl := d.kids; kl != nil; kl = tl kl)
-		if((p := (hd kl).t0) < len nk && nk[p]++ == Kidsmax)
+		if((hd kl).t1 >= 0 && (p := (hd kl).t0) < len nk && nk[p]++ == Kidsmax)
 			d.changed = p :: d.changed;
 	seen := array[d.n] of byte;
 	for(l := d.changed; l != nil; l = tl l)
@@ -313,7 +313,7 @@ compact(d: ref Doc): int
 	kr: list of (int, int);
 	for(kl = d.kids; kl != nil; kl = tl kl) {
 		(p, at) := hd kl;
-		dup := p < len seen && (seen[p] != byte 0 || under(d, seen, p));
+		dup := p < len seen && (seen[p] != byte 0 || under(d, seen, p));	# (all p's are styled again)
 		for(o := kr; o != nil && !dup; o = tl o)
 			dup = (hd o).t0 == p && (hd o).t1 == at;
 		if(!dup) {
@@ -363,6 +363,19 @@ isauto(v: string): int
 
 changedfrom(d: ref Doc, n: int)
 {
+	if(d.shadows == nil && d.nodes[n].parent != 0) {
+		# those siblings as far as the rules look at them (at < 0:
+		# n itself is what changed, not its parent's children)
+		changed(d, n);
+		if(d.nchanged < 0 || !intree(d, n) || d.kids != nil && (hd d.kids).t1 == -n)
+			return;
+		if(++d.nchanged > Changedmax && compact(d) > Changedmax*3/4) {
+			overflow(d);
+			return;
+		}
+		d.kids = (d.nodes[n].parent, -n) :: d.kids;
+		return;
+	}
 	k := 0;
 	for(s := n; s != 0; s = d.nodes[s].next)
 		if(++k > 50) {

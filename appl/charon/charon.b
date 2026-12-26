@@ -88,7 +88,7 @@ hoverc: chan of Point;	# where the pointer is, for the page's own use of it (hov
 # where it began and ends in page coordinates, the text and where it is
 # drawn.  A press is a click when the button comes up where it went
 # down; moved further, it selects.
-Pnone, Ppressed, Pselecting, Pword: con iota;
+Pnone, Ppressed, Pselecting, Pword, Presizing: con iota;
 pressing := Pnone;
 pressat: Point;	# the press, in the canvas
 selfrom, selto: Point;	# page coordinates
@@ -861,8 +861,14 @@ action(a: string)
 			(scrx, scry) = (int hd tl tl l - x, int hd tl tl tl l - y);
 		pressat = Point(x, y);
 		pressing = Ppressed;
+		if(sess.oncorner(x + scrollx, y + scroll)) {
+			sess.press(x + scrollx, y + scroll);
+			pressing = Presizing;
+		}
 	"drag" =>
 		(x, y) := xy(rest);
+		if(pressing == Presizing)
+			sess.drag(x + scrollx, y + scroll);
 		if(pressing == Ppressed && (abs(x - pressat.x) > DRAGSLOP || abs(y - pressat.y) > DRAGSLOP)) {
 			endedit(1);
 			pressing = Pselecting;
@@ -892,6 +898,8 @@ action(a: string)
 			pressing = Pnone;
 			clearselection();
 			action("click " + string pressat.x + " " + string pressat.y);
+		Presizing =>
+			pressing = Pnone;
 		Pselecting or Pword =>
 			pressing = Pnone;
 			if(seltext != "")

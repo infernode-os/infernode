@@ -14,6 +14,7 @@ Page: module
 	WEBFS:	con "/mnt/web";
 
 	init:	fn(d: ref Draw->Display): string;
+	motion:	fn(): int;	# style->motion, of the same
 
 	Drawn: adt {
 		canvas, gen, npics:	int;
@@ -65,7 +66,12 @@ Page: module
 		times:	list of ref Style->Tltime;
 		wx, wy:	int;	# where its window shows it, as it last said
 		drawn:	ref Drawn;	# a canvas's children as last laid out to be drawn on it
+		timed:	int;	# its scripts keep its animations' times (Style->settimed)
+		styled:	ref Style->Computed;	# computed, as last made, whatever is to be made again
 		shift:	int;	# how much further down that is to be, for what is in view to stay there (Scrollanchor)
+		askedst:	list of (int, ref Style->St);	# styles stylefor gave a script since the page was last styled: what a change begins from
+		undrawn:	int;	# its inline svgs and filters are to be drawn, at its next paint
+		animated:	int;	# styled while no script kept its animations' times, and it has some
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -73,6 +79,12 @@ Page: module
 		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
+		moved:	fn(p: self ref Pg): list of string;	# style->moved and style->mixes, of the Style its styles are made by
+		timeline:	fn(p: self ref Pg, n: int, what, range: string): string;	# layout->timelineof, as it is scrolled now
+		refused:	fn(p: self ref Pg, n: int, what: string);	# a transition of n's told of that is not to be: style->refused
+		mixes:	fn(p: self ref Pg, prop, a, b: string): int;
+		unshown:	fn(p: self ref Pg, n: int): ref Style->St;	# stylefor's, of what is in something not shown too
+		declared:	fn(p: self ref Pg, n: int, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
 		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y

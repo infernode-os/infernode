@@ -51,6 +51,16 @@ Browser: module
 		secret:	int;	# signin filled it: its value is shown masked, whatever its kind now is
 	};
 
+	Grip: adt {	# an element held by its resize corner
+		pg:	ref Page->Pg;
+		node:	int;
+		x, y:	int;	# where it was taken
+		w, h:	int;	# what its width and height were then
+		ways:	int;	# 1 across, 2 down
+		style:	string;	# its style attribute then
+		moved:	int;
+	};
+
 	Session: adt {
 		pg:	ref Page->Pg;	# nil until something has loaded
 		url:	string;
@@ -81,6 +91,7 @@ Browser: module
 		wheeled:	int;	# wheel turns so far; the last box they scrolled, and from where: it snaps once they stop
 		wheelbox:	(int, int, int);
 		pressed:	int;	# the select press dropped the list of, the click of it still to come
+		held:	ref Grip;	# the resize corner the button went down on, until it comes up
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -146,6 +157,8 @@ Browser: module
 		# again, effects draws it again
 		configure:	fn(s: self ref Session, line: string): string;
 		press:	fn(s: self ref Session, x, y: int);	# a button went down there (x below 0: came up): the page's :active rules, and a select of the page's own look drops its list down; clickat does the rest
+		oncorner:	fn(s: self ref Session, x, y: int): int;	# whether that is the corner an element is resized by
+		drag:	fn(s: self ref Session, x, y: int): int;	# the pointer is there, the button down since press: 1 if it went down on the corner of an element with resize, which is as large as that now
 		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates

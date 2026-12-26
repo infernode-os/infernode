@@ -27,8 +27,7 @@ onload = async () => {
 	say('closed', el('d').style.transform);
 	el('d').style.transform = '';
 	const c = (...a) => CSS.supports(...a) ? 1 : 0;
-	// (Chromium's answers, but for -webkit-backdrop-filter, and for transitions
-	// and animations: nothing runs them, and a page told it can would wait)
+	// (Chromium's answers)
 	say('supports', [
 		c('columns','8 6em'), c('columns','8 auto 6em'), c('display','grid'), c('display','foo'), c('display','inherit'), c('colr','red'), c('color','inherit'), c('--x','1'), c('--x',''), c('display:flex'), c('(display:flex) and (color:red)'), c('not (display:foo)'), c('selector(:has(a))'), c('selector(::foo)'), c('selector(:foo)'), c('width','calc(1px + 2%)'), c('color','red;'), c('color','red !important'), c('font-variation-settings','"wght" 400'), c('position','sticky'), c('backdrop-filter','blur(2px)'), c('-webkit-backdrop-filter','blur(2px)'), c('aspect-ratio','1/2'), c('gap','1px'), c('user-select','none'), c('object-fit','cover'), c('width','1cqw'), c('height','100dvh'), c('color','var(--a)'), c('scrollbar-gutter','stable'), c('overflow','overlay'), c('mask-image','none'), c('text-wrap','balance'), c('anchor-name','--a'), c('color','oklch(0.5 0.1 20)'), c('color','color-mix(in srgb, red, blue)'), c('transform','rotate(1deg)'), c('will-change','transform'), c('contain','paint'), c('content-visibility','auto'), c('inset','0'), c('accent-color','red'), c('translate','1px'), c('-webkit-line-clamp','2'), c('touch-action','none'), c('resize','both'), c('zoom','2'), c('transition','all 1s'), c('animation-name','x'), c('scroll-behavior','smooth'),
 	].join(''));

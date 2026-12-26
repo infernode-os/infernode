@@ -1180,7 +1180,7 @@ testStandards(t: ref T)
 {
 	s := says(t, "standards.html");
 	want := array[] of {
-		"blank=3,4,1,3;", "usersel=none,auto;", "closed=translateX(5px);", "supports=10101011011110010011111111111111111111111111111001;",
+		"blank=3,4,1,3;", "usersel=none,auto;", "closed=translateX(5px);", "supports=10101011011110010011101111111111111111111111111111;",
 		"timeline=150px;", "anchored=0,110;", "drawn=matrix(1, 0, 0, 1, 30, 40);",
 		"taint=SecurityError;", "outside=InvalidStateError done",
 	};

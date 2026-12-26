@@ -83,6 +83,7 @@ Style: module
 	WBalign, WBpack: con 8 + 3*iota;	# (where in wbox -webkit-box-align and -pack are, three bits each: 0 unset, start, end, center, then baseline and stretch, or justify)
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
+	PEnone, PEauto, PEvfill, PEvstroke, PEvisible, PEpainted, PEfill, PEstroke, PEall, PEbox: con iota;	# pointer-events (auto: visiblePainted too)
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
 	Astart, Aend, Aleft, Aright, Acenter, Ajustify, Aauto: con iota;	# text-align (auto: text-align-last only)
 	TTnone, TTupper, TTlower, TTcap: con iota;			# text-transform's case, and its bits:
@@ -144,7 +145,7 @@ Style: module
 		kind:	int;
 		v:	array of real;
 		x, y:	Len;
-		a, b:	array of ref Tf;	# a TFmix's: the matrices of a and b, v[0] of the way between (Transforms 2 §11)
+		a, b:	array of ref Tf;	# a TFmix's: the matrices of a and b, v[0] of the way between (Transforms 2 §11), or b accumulated on a (two of v)
 	};
 
 	# one background layer
@@ -182,7 +183,7 @@ Style: module
 		rk:	array of int;	# an ellipse's radii: SRlen ...; one of them for circle()
 		round:	array of Len;	# corner radii, horizontal then vertical, from the top left; nil for none
 		wind:	int;	# the fill rule, as fillpath's: ~0 nonzero, 1 evenodd
-		d:	string;	# path()'s data; url()'s address
+		d:	string;	# path()'s data; url()'s address; "at" where a circle() or ellipse() says its middle
 		cmds:	list of ref Shcmd;	# shape()'s commands
 		img:	ref Css->Tok;	# an image's
 		scale:	real;	# path()'s units, in device pixels
@@ -360,7 +361,7 @@ Style: module
 		# replaced elements and the rest
 		objectfit:	int;	# 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down
 		cursor:	string;
-		pointer:	int;	# pointer-events not none
+		pointer:	int;	# pointer-events: PEnone, ...
 		appearance:	int;	# appearance not none: 1 auto, 2 a scroll button's, 3 menulist-button
 		accent:	int;	# accent-color
 		caret:	int;
@@ -444,7 +445,7 @@ Style: module
 		fitmode:	int;	# text-fit: 0 none, 1 grow, 2 shrink (not inherited)
 		fitmethod:	int;	# and 0 consistent, 1 per-line, 2 per-line-all
 		fitlimit:	real;	# and its percentage, as a fraction; 0.0 none
-		vis:	cyclic ref St;	# a link to its own page, or inside one: the style of the visited state, whose colours it has (Selectors 4 �9.1, as Chromium has it)
+		vis:	cyclic ref St;	# a link to its own page, or inside one: the style of the visited state, whose colours it has (Selectors 4 §9.1, as Chromium has it)
 		colexprs:	list of (string, array of ref Css->Tok);	# the other colour longhands that are functions of currentcolor, resolved with its own color (not inherited)
 		noopsz:	int;	# font-optical-sizing: none
 		pmarker:	cyclic ref St;	# a ::before's or ::after's own ::marker (::before::marker)
@@ -531,6 +532,13 @@ Style: module
 		noanchor:	int;	# overflow-anchor: none
 		usersel:	int;	# user-select: 0 auto, 1 text, 2 none, 3 contain, 4 all
 		carett:	string;	# caret-color's second value, what is under a block caret: nil auto, or the colour in decimal
+		exact:	list of (string, ref Pcol);	# the colour longhands whose computed value a pixel does not say (Color 4 §15)
+		vasaid:	Len;	# vertical-align's as computed: of a percentage, that
+		kwsizes:	int;	# interpolate-size: allow-keywords (inherited)
+		sizesaid:	list of (string, string);	# the sizes given as a calc-size() whose length says no longer that it was one (of any basis, a length or auto as it is): what it goes to or from by
+		famsaid:	list of string;	# family as it was written, where that is not in lower case (inherited)
+		cisauto:	int;	# contain-intrinsic-size said auto: 1 for the width, 2 for the height
+		unvis:	cyclic ref St;	# where vis is: this as an unvisited link's, which is what scripts are told
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -573,6 +581,7 @@ Style: module
 		atend:	int;	# 1: at the end of its timeline, and 2: at its start, as its range ends
 	};
 	settimes:	fn(l: list of ref Tltime);
+	timelineask:	fn(d: ref Dom->Doc, n: int, st: ref St, what, range: string): ref Tlask;	# what a script asks of n's: animation-timeline's text, and animation-range's
 	timelinesasked:	fn(d: ref Dom->Doc): list of ref Tlask;	# those of d styled since the last call
 
 	ANfn, ANarea, ANcenter, ANtry, ANvis: con 1<<iota;	# anchor() or anchor-size(), position-area, anchor-center, fallbacks, position-visibility
@@ -729,6 +738,12 @@ Style: module
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;
 	element:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# compute's st[n], from n's ancestors alone
+	unshown:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int): ref St;	# element's, of one in something with display: none too
+	# what the declarations of n (or, if inh, of what it inherits from)
+	# that names name leave of a property St has no place for: the
+	# declaration's name and its value, var() and lengths worked out;
+	# nil if none, or if it is the initial value
+	declared:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, names: list of string, inh: int): (string, string);
 	# the elements whose styles may differ, or others' by them, once the
 	# pointer is over node new and not over old (Env.hover; 0: none)
 	instance:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, c: ref Computed, n: int, up: ref St, use: int): ref Computed;	# c, with n and what is in it styled as a copy of them in a tree of its own is, in <use> use of style up (SVG 2 5.6); nil: as they are
@@ -742,6 +757,18 @@ Style: module
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
 	wholenum:	fn(v: array of ref Css->Tok): (int, int);	# (ok, an <integer>, a calculation's rounded)
+	# a page whose scripts run keeps its animations' times itself
+	# (lib/js/animate.js): said of d (nil: not so) before each styling,
+	# with the styles it had before; then what moved since asked last,
+	# whether any style here moves at all, and whether two values of a
+	# property have others between them (-1: it never moves)
+	settimed:	fn(d: ref Dom->Doc, prev: ref Computed, asked: list of (int, ref St));	# asked: elements' styles made since prev
+	moved:	fn(d: ref Dom->Doc): list of string;
+	motion:	fn(): int;
+	playing:	fn(): int;	# whether an animation was given its time here since last asked
+	refused:	fn(d: ref Dom->Doc, n: int, what: string);	# the scripts make no transition of it: its pseudo-element's name, \u001f, the property, \u001f, to what
+	unmoved:	fn(d: ref Dom->Doc);	# d is shown no more
+	mixes:	fn(prop, a, b: string): int;
 	moment:	fn(): (real, int);	# the time of the document it is drawn at, in seconds, and whether that is only long after
 	colorin:	fn(v: array of ref Css->Tok, cur: int): (int, int);	# the same, currentcolor in a function of it cur
 	# a space's and a hue method's names (-1 unknown); a colour as it was
@@ -751,11 +778,14 @@ Style: module
 	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
+	exactof:	fn(st: ref St, nm: string): ref Pcol;	# nil: its pixel says it
+	exacttext:	fn(p: ref Pcol): string;	# as CSSOM writes it; nil: by its pixel
 	convcolour:	fn(p: ref Pcol, space: int): ref Pcol;
 	mixcolours:	fn(a, b: ref Pcol, f: real, hue: int): ref Pcol;	# of one space
 	pixelcolour:	fn(p: ref Pcol): int;
 	huemethod:	fn(name: string): int;
 	polar:	fn(space: int): int;
+	inherit:	fn(p: ref St): ref St;	# a style with p's inherited properties, the others as they begin
 	dump:	fn(st: ref St): string;	# "property value" lines
 	# counter styles, those the page defines among them: what a token
 	# names (nil for no style), a value written in one, and as a marker

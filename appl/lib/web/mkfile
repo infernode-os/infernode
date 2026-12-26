@@ -21,6 +21,7 @@ TARG=\
 	originfs.dis\
 	canvas.dis\
 	mathml.dis\
+	declared.dis\
 
 MODULES=
 
@@ -49,6 +50,7 @@ SYSMODULES=\
 	web/originfs.m\
 	web/canvas.m\
 	web/mathml.m\
+	web/declared.m\
 	styx.m\
 	styxservers.m\
 	js.m\

@@ -14,7 +14,9 @@ Cssom: module
 	# are the element's border box in device pixels (0 for none), which
 	# a transform's percentages are of.
 	value:	fn(st: ref Style->St, prop: string, w, h, pseudo: int): string;
+	lenstr:	fn(l: Style->Len): string;	# a length as CSS writes it
 	# the longhands value() answers, in alphabetical order
 	names:	fn(): array of string;
+	colour:	fn(st: ref Style->St, c: int): string;	# a pixel's, st's own for currentcolor
 	length:	fn(px: real): string;	# device pixels as "npx"
 };

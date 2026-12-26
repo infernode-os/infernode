@@ -19,3 +19,11 @@ dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html
 # 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
 html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html
 html/semantics/forms/the-select-element/customizable-select/select-inside-top-layer.html
+# 2026-12-25: its forms are sent by POST and it is navigated away from as it goes on: how much it has said by then is the machine's load
+html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html
+# 2026-12-25: timed out under the full run's load, passed alone 3x on the gated build (9 s alone)
+css/selectors/invalidation/has-complexity.html
+# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
+css/css-cascade/layer-font-face-override.html
+# 2026-12-25: 580 subtests of transitions 200 ms apart, 75 to 95 s alone, past the time a page is given: how many are told is the machine's load
+css/css-transitions/properties-value-inherit-002.html

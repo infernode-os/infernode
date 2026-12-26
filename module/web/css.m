@@ -121,5 +121,10 @@ Css: module
 	# integrity(), referrer-policy()) after its string, as the text
 	# put after the URL it fetches: "\x01cors=anonymous\x01..." or ""
 	reqmods:	fn(v: array of ref Tok): string;
-	seltostring:	fn(s: ref Sel): string;
+	seltostring:	fn(s: ref Sel): string;	# as it was compiled
+	# CSSOM's text of a selector list (nsrules: the @namespace rules it is
+	# under; nested: 1 in a style rule, 2 in @scope), nil if it is none
+	selectortext:	fn(s, nsrules: string, nested: int): string;
+	mediatext:	fn(s: string): string;	# of a media query list, what is no query "not all"
+	gradienttext:	fn(s: string): string;	# a gradient's arguments, what goes without saying in how it mixes colours left out
 };

@@ -619,6 +619,7 @@ dis/lib/web/charonfs.dis
 dis/lib/web/counter.dis
 dis/lib/web/css.dis
 dis/lib/web/cssom.dis
+dis/lib/web/declared.dis
 dis/lib/web/dom.dis
 dis/lib/web/fonts.dis
 dis/lib/web/html.dis
@@ -1350,6 +1351,7 @@ dis/tests/wallet_capability_test.dis
 dis/tests/wallet_policy_test.dis
 dis/tests/web_browser_test.dis
 dis/tests/web_css_test.dis
+dis/tests/web_declared_test.dis
 dis/tests/web_fonts_test.dis
 dis/tests/web_hostile_test.dis
 dis/tests/web_html_test.dis

@@ -1138,6 +1138,14 @@ validvars(v: array of ref Tok): int
 				if(a[j].kind == Ksemicolon || a[j].kind == Kdelim && a[j].s == "!")
 					return 0;
 		}
+		if(t.kind == Kfunction && lower(t.s) == "ident") {
+			a := trim(t.kids);
+			if(len a == 0)
+				return 0;
+			for(j := 0; j < len a; j++)
+				if(a[j].kind == Kcomma || a[j].kind == Kblock && a[j].s == "{")
+					return 0;
+		}
 		if(t.kids != nil && !validvars(t.kids))
 			return 0;
 	}
@@ -2320,6 +2328,457 @@ seltostring(s: ref Sel): string
 	return r;
 }
 
+# ---- selectors and media queries as text (CSSOM 1 §5, Media Queries 5) ----
+
+# A selector list in its canonical text, or nil if it is not one.
+# nsrules: the sheet's @namespace rules, whose prefixes it may use;
+# nested: 1 in a style rule, where what is relative is said to be to '&',
+# 2 in an @scope rule.
+selectortext(s, nsrules: string, nested: int): string
+{
+	if(sys == nil)
+		init();
+	(defns, nsprefixes) = (NSany, nil);
+	if(nsrules != nil)
+		rules(tokenize(nsrules), 1);
+	v := trim(tokenize(s));
+	parent: array of ref Sel;
+	if(nested)
+		parent = scopeparent();
+	r := "";
+	if(!unclosed(s) && parsesellist(v, parent) != nil)
+		r = listtext(v, nested, 0);
+	(defns, nsprefixes) = (NSany, nil);
+	return r;
+}
+
+# text that ends inside a string, a comment or an open bracket, or has a
+# closing one too many: what is put after it would be part of it
+unclosed(s: string): int
+{
+	st: list of int;
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'\\' =>
+			if(++i >= len s)
+				return 1;
+		'"' or '\'' =>
+			q := s[i];
+			for(i++; i < len s && s[i] != q; i++)
+				if(s[i] == '\\')
+					i++;
+			if(i >= len s)
+				return 1;
+		'/' =>
+			if(i+1 < len s && s[i+1] == '*')
+				if((i = index(s, "*/", i+2)) < 0)
+					return 1;
+				else
+					i++;
+		'(' =>	st = ')' :: st;
+		'[' =>	st = ']' :: st;
+		'{' =>	st = '}' :: st;
+		')' or ']' or '}' =>
+			if(st == nil || hd st != s[i])
+				return 1;
+			st = tl st;
+		}
+	return st != nil;
+}
+
+# forgiving: those that are none are left out
+listtext(v: array of ref Tok, nested, forgive: int): string
+{
+	r := "";
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		c := trim(hd l);
+		if(forgive) {
+			nsdepth++;
+			ok := complex(c, nil, 0) != nil;
+			nsdepth--;
+			if(!ok) {
+				if(!deepamp(c))
+					continue;
+			}
+		}
+		if(r != "")
+			r += ", ";
+		r += seltext(c, nested);
+	}
+	return r;
+}
+
+seltext(v: array of ref Tok, nested: int): string
+{
+	r := "";
+	if(nested == 1 && (combinator(v[0]) != 0 || !deepamp(v))) {
+		r = "&";
+		if(combinator(v[0]) == 0)
+			r += " ";
+	}
+	i := 0;
+	while(i < len v) {
+		if(v[i].kind == Kws || combinator(v[i]) != 0) {
+			c := 0;
+			for(; i < len v && (v[i].kind == Kws || combinator(v[i]) != 0); i++)
+				if(v[i].kind != Kws)
+					c = combinator(v[i]);
+			if(i >= len v)
+				break;
+			if(c != 0) {
+				if(r != "")
+					r += " ";
+				r[len r] = c;
+			}
+			r += " ";
+			continue;
+		}
+		j := i;
+		while(j < len v && v[j].kind != Kws && combinator(v[j]) == 0)
+			j++;
+		r += cptext(v[i:j]);
+		i = j;
+	}
+	return r;
+}
+
+# a compound selector
+cptext(v: array of ref Tok): string
+{
+	r := "";
+	i := 0;
+	isbar(v, 0);
+	# its type or universal selector, with a namespace
+	pre: string;
+	if(isbar(v, 0)) {
+		pre = "|";
+		i = 1;
+	} else if(isbar(v, 1) && (v[0].kind == Kident || v[0].kind == Kdelim && v[0].s == "*")) {
+		if(v[0].kind == Kident)
+			pre = ident(v[0].s) + "|";
+		else if(defns != NSany)
+			pre = "*|";
+		i = 2;
+	}
+	if(i < len v && v[i].kind == Kident)
+		r = pre + ident(v[i++].s);
+	else if(i < len v && v[i].kind == Kdelim && v[i].s == "*") {
+		i++;
+		if(pre != nil || i == len v)
+			r = pre + "*";
+	}
+	for(; i < len v; i++) {
+		t := v[i];
+		case t.kind {
+		Khash =>
+			r += "#" + ident(t.s);
+		Kblock =>
+			r += "[" + attrtext(trim(t.kids)) + "]";
+		Kdelim =>
+			r += t.s;
+			if(t.s == "." && i+1 < len v && v[i+1].kind == Kident)
+				r += ident(v[++i].s);
+		Kident =>
+			r += ident(t.s);
+		Kcolon =>
+			el := 0;
+			if(i+1 < len v && v[i+1].kind == Kcolon) {
+				el = 1;
+				i++;
+			}
+			if(++i >= len v)
+				break;
+			t = v[i];
+			n := lower(t.s);
+			if(!el)
+				case n {
+				"before" or "after" or "first-line" or "first-letter" =>
+					el = 1;
+				}
+			r += ":";
+			if(el)
+				r += ":";
+			case n {
+			"-webkit-autofill" or "-webkit-any-link" =>
+				;
+			}
+			r += ident(n);
+			if(t.kind == Kfunction)
+				r += "(" + argtext(n, trim(t.kids)) + ")";
+		* =>
+			r += tostring(v[i:i+1]);
+		}
+	}
+	return r;
+}
+
+isbar(v: array of ref Tok, i: int): int
+{
+	return i < len v && v[i].kind == Kdelim && v[i].s == "|";
+}
+
+# a functional pseudo-class's or -element's arguments
+argtext(n: string, v: array of ref Tok): string
+{
+	case n {
+	"is" or "where" =>
+		return listtext(v, 0, 1);
+	"not" or "has" or "-webkit-any" or "host" or "host-context" or "slotted" or "cue" or "cue-region" or "current" =>
+		return listtext(v, 0, 0);
+	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" or "nth-col" or "nth-last-col" =>
+		for(i := 0; i < len v; i++)
+			if(v[i].kind == Kident && lower(v[i].s) == "of")
+				break;
+		r := anbtext(v[0:i]);
+		if(i < len v)
+			r += " of " + listtext(trim(v[i+1:]), 0, 0);
+		return r;
+	"part" or "active-view-transition-type" or "lang" or "highlight" or "state" or "heading" =>
+		r := "";
+		for(i := 0; i < len v; i++)
+			case v[i].kind {
+			Kident =>	r += ident(v[i].s);
+			Kcomma =>	r += ", ";
+			Kws =>
+				if(i > 0 && v[i-1].kind != Kcomma && i+1 < len v && v[i+1].kind != Kcomma)
+					r += " ";
+			* =>	r += tostring(v[i:i+1]);
+			}
+		return r;
+	}
+	return tostring(v);
+}
+
+anbtext(v: array of ref Tok): string
+{
+	t := "";
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kws)
+			t += tostring(v[i:i+1]);
+	(ok, a, b) := anb(lower(t));
+	if(!ok)
+		return t;
+	if(a == 0)
+		return string b;
+	r := "n";
+	if(a == -1)
+		r = "-n";
+	else if(a != 1)
+		r = string a + "n";
+	if(b > 0)
+		r += "+";
+	if(b != 0)
+		r += string b;
+	return r;
+}
+
+attrtext(v: array of ref Tok): string
+{
+	r := "";
+	i := 0;
+	if(isbar(v, 0))
+		i = 1;
+	else if(isbar(v, 1) && len v > 2 && !(v[2].kind == Kdelim && v[2].s == "=")) {
+		if(v[0].kind == Kident)
+			r = ident(v[0].s) + "|";
+		else
+			r = "*|";
+		i = 2;
+	}
+	r += ident(v[i++].s);
+	seen := 0;
+	for(; i < len v; i++)
+		case v[i].kind {
+		Kdelim =>	r += v[i].s;
+		Kident or Kstring =>
+			if(!seen)
+				r += quoted(v[i].s);
+			else
+				r += " " + lower(v[i].s);
+			seen = 1;
+		}
+	return r;
+}
+
+# an identifier as CSSOM 1 §2.1 writes one
+ident(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == 0)
+			r[len r] = 16rfffd;
+		else if(c < 16r20 || c == 16r7f || c >= '0' && c <= '9' && (i == 0 || i == 1 && s[0] == '-'))
+			r += sys->sprint("\\%x ", c);
+		else if(c == '-' && len s == 1)
+			r += "\\-";
+		else if(c >= 16r80 || c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')
+			r[len r] = c;
+		else {
+			r[len r] = '\\';
+			r[len r] = c;
+		}
+	}
+	return r;
+}
+
+# A media query list in its canonical text: each query in it that is
+# none is "not all" (Media Queries 5 §3.2).
+mediatext(s: string): string
+{
+	if(sys == nil)
+		init();
+	v := trim(tokenize(s));
+	if(len v == 0)
+		return "";
+	r := "";
+	for(l := splitcommas(v); l != nil; l = tl l) {
+		q := querytext(squashed(hd l));
+		if(q == nil)
+			q = "not all";
+		if(r != "")
+			r += ", ";
+		r += q;
+	}
+	return r;
+}
+
+# without its blanks
+squashed(v: array of ref Tok): array of ref Tok
+{
+	n := 0;
+	a := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kws)
+			a[n++] = v[i];
+	return a[0:n];
+}
+
+querytext(v: array of ref Tok): string
+{
+	if(len v == 0)
+		return nil;
+	i := 0;
+	pre := "";
+	if(v[0].kind == Kident) {
+		w := lower(v[0].s);
+		if((w == "not" || w == "only") && len v > 1 && v[1].kind == Kident) {
+			pre = w + " ";
+			i = 1;
+		} else if(w == "not")
+			return conditiontext(v, 1);
+	}
+	if(v[i].kind != Kident)
+		return conditiontext(v[i:], 1);
+	ty := lower(v[i].s);
+	case ty {
+	"and" or "or" or "not" or "only" or "layer" =>
+		return nil;
+	}
+	i++;
+	if(i == len v)
+		return pre + ident(ty);
+	if(v[i].kind != Kident || lower(v[i].s) != "and")
+		return nil;
+	for(k := i + 1; k < len v; k++)
+		if(v[k].kind == Kident && lower(v[k].s) == "or")
+			return nil;	# (an or with a media type)
+	c := conditiontext(v[i+1:], 1);
+	if(c == nil)
+		return nil;
+	if(ty == "all" && pre == "")
+		return c;
+	return pre + ident(ty) + " and " + c;
+}
+
+# <media-condition>: v has no blanks; nil if it is none
+conditiontext(v: array of ref Tok, top: int): string
+{
+	if(len v == 0)
+		return nil;
+	if(v[0].kind == Kident && lower(v[0].s) == "not") {
+		if(len v != 2 || (t := inparenstext(v[1])) == nil)
+			return nil;
+		return "not " + t;
+	}
+	op := "";
+	r := inparenstext(v[0]);
+	if(r == nil)
+		return nil;
+	for(i := 1; i < len v; i += 2) {
+		if(v[i].kind != Kident || i+1 == len v)
+			return nil;
+		w := lower(v[i].s);
+		if(w != "and" && w != "or" || op != "" && op != w)
+			return nil;
+		op = w;
+		t := inparenstext(v[i+1]);
+		if(t == nil)
+			return nil;
+		r += " " + w + " " + t;
+	}
+	return r;
+}
+
+inparenstext(t: ref Tok): string
+{
+	if(t.kind == Kfunction)
+		return t.s + "(" + tostring(t.kids) + ")";	# (<general-enclosed>)
+	if(t.kind != Kblock || t.s != "(")
+		return nil;
+	v := squashed(t.kids);
+	if(len v == 0)
+		return nil;
+	if((c := conditiontext(v, 0)) != nil)
+		return "(" + c + ")";
+	if(v[0].kind == Kident) {
+		n := v[0].s;
+		if(!prefix(n, "--"))
+			n = lower(n);
+		if(len v == 1)
+			return "(" + ident(n) + ")";
+		if(v[1].kind == Kcolon) {
+			if(len v == 2)
+				return nil;
+			return "(" + ident(n) + ": " + valuetext(v[2:]) + ")";
+		}
+	}
+	# a range
+	r := "(";
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kdelim && (v[i].s == "<" || v[i].s == ">" || v[i].s == "=")) {
+			r += " " + v[i].s;
+			if(v[i].s != "=" && i+1 < len v && v[i+1].kind == Kdelim && v[i+1].s == "=")
+				r += v[++i].s;
+			r += " ";
+		} else if(v[i].kind == Kident)
+			r += lower(v[i].s);
+		else if(v[i].kind == Kdelim && v[i].s == "/")
+			r += " / ";
+		else
+			r += tostring(v[i:i+1]);
+	}
+	return r + ")";
+}
+
+valuetext(v: array of ref Tok): string
+{
+	r := "";
+	for(i := 0; i < len v; i++) {
+		if(v[i].kind == Kdelim && v[i].s == "/") {
+			r += " / ";
+			continue;
+		}
+		if(r != "" && r[len r - 1] != ' ')
+			r += " ";
+		if(v[i].kind == Kident && !prefix(v[i].s, "--"))
+			r += lower(v[i].s);
+		else
+			r += tostring(v[i:i+1]);
+	}
+	return r;
+}
+
 # ---- small things ----
 
 lower(s: string): string
@@ -2348,4 +2807,98 @@ index(s, t: string, from: int): int
 		if(s[i] == t[0] && s[i:i+n] == t)
 			return i;
 	return -1;
+}
+
+# A gradient's arguments s, as CSSOM writes them, with the colour space
+# it mixes in as Images 4 §3.1 has it: xyz as xyz-d65, "shorter hue" and
+# the space it would be in anyway (srgb for colours of the old kind, oklab
+# for others) left out
+gradienttext(s: string): string
+{
+	(depth, e) := (0, -1);
+	for(i := 0; i < len s && e < 0; i++)
+		case s[i] {
+		'(' =>	depth++;
+		')' =>	depth--;
+		',' =>
+			if(depth == 0)
+				e = i;
+		}
+	if(e < 0)
+		return s;
+	w := words(s[0:e]);
+	r := "";
+	was := "";
+	found := 0;
+	for(; w != nil; w = tl w) {
+		h := hd w;
+		if(was == "in") {
+			found = 1;
+			if(h == "xyz")
+				h = "xyz-d65";
+			polar := 0;
+			case h {
+			"hsl" or "hwb" or "lch" or "oklch" =>	polar = 1;
+			}
+			usual := "srgb";
+			if(modern(s[e:]))
+				usual = "oklab";
+			if(h != usual) {
+				if(r != "")
+					r += " ";
+				r += "in " + h;
+			}
+			if(polar && tl w != nil && hd tl w == "shorter")
+				w = tl w;
+			if(polar && tl w != nil && hd tl w == "hue")
+				w = tl w;
+		} else if(h != "in") {
+			if(r != "")
+				r += " ";
+			r += h;
+		}
+		was = h;
+	}
+	if(!found)
+		return s;
+	if(r == "") {
+		for(e++; e < len s && s[e] == ' '; e++)
+			;
+		return s[e:];
+	}
+	return r + s[e:];
+}
+
+modern(s: string): int
+{
+	l := array[] of {"color(", "color-mix(", "lab(", "lch(", "oklab(", "oklch("};
+	for(i := 0; i < len s; i++)
+		if(i == 0 || s[i-1] == ' ' || s[i-1] == ',' || s[i-1] == '(')
+			for(j := 0; j < len l; j++)
+				if(len s - i >= len l[j] && s[i:i+len l[j]] == l[j])
+					return 1;
+	return 0;
+}
+
+# what blanks part in s, but for those in brackets
+words(s: string): list of string
+{
+	r: list of string;
+	b := depth := 0;
+	for(i := 0; i <= len s; i++) {
+		if(i < len s && (depth > 0 || s[i] != ' ')) {
+			if(s[i] == '(')
+				depth++;
+			else if(s[i] == ')')
+				depth--;
+			continue;
+		}
+		if(i > b)
+			r = s[b:i] :: r;
+		b = i + 1;
+	}
+	l: list of string;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
 }

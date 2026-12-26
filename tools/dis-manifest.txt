@@ -1520,6 +1520,7 @@ dis/tests/file2chan_close_test.dis
 dis/tests/file2chan_swept_test.dis
 dis/tests/idle_kill_test.dis
 dis/tests/export_readonly_test.dis
+dis/tests/stopwrite.dis
 dis/tests/vision_capability_test.dis
 dis/alphabet/abc.dis
 dis/alphabet/abc/abc.dis
@@ -1609,4 +1610,3 @@ dis/tests/sexprs_test.dis
 dis/tests/matrix_bad.dis
 dis/tests/matrix_badsvc.dis
 dis/tests/matrix_badtk.dis
-dis/tests/stopwrite.dis

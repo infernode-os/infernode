@@ -110,6 +110,7 @@ TARG=\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\
+	stopwrite.dis\
 	logon_unlock.dis\
 	mnt_smallmsize_test.dis\
 	ninep_statlen_test.dis\
@@ -185,7 +186,6 @@ TARG=\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
-	stopwrite.dis\
 	matrix_bad.dis\
 	matrix_badsvc.dis\
 	matrix_badtk.dis\

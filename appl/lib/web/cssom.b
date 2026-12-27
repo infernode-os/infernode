@@ -316,7 +316,11 @@ toks(v: array of ref Css->Tok, none: string): string
 {
 	if(len v == 0)
 		return none;
-	return css->tostring(v);
+	s := "";
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Css->Kws)
+			s += " " + css->tostring(v[i:i+1]);	# (a name and its number apart, whether the blank was kept or not)
+	return s[1:];
 }
 
 small(s: string): string
@@ -397,12 +401,22 @@ image(st: ref St, t: ref Css->Tok): string
 				s += colour(st, c);
 			else
 				s += image(st, k);
+		Css->Kdimension =>
+			case k.s {	# (an angle in degrees)
+			"turn" =>	k = ref Css->Tok(k.kind, "deg", k.n * 360.0, 0, nil);
+			"grad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 0.9, 0, nil);
+			"rad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 180.0 / Math->Pi, 0, nil);
+			}
+			s += css->tostring(array[] of {k});
 		* =>
 			s += css->tostring(array[] of {k});
 		}
 	}
 	if(len t.s > 9 && t.s[len t.s - 9:] == "-gradient" && t.s[0] != '-')
 		s = css->gradienttext(atplace(s));
+	if(len s > 9 && s[0:9] == "from 0deg" && (s[9] == ' ' || s[9] == ','))
+		for(s = s[10:]; s != "" && s[0] == ' '; )
+			s = s[1:];
 	return t.s + "(" + s + ")";
 }
 
@@ -638,6 +652,17 @@ matrix(st: ref St, w, h: int): string
 		m[i] /= dpr;
 	for(i = 3; i < 12; i += 4)
 		m[i] *= dpr;
+	if(deep) {	# (one that says nothing of the third dimension is of two)
+		flat := 1;
+		for(l := list of {2, 3, 6, 7, 8, 9, 11, 14}; l != nil; l = tl l)
+			if(m[hd l] > 1e-9 || m[hd l] < -1e-9)
+				flat = 0;
+		for(l = list of {10, 15}; l != nil; l = tl l)
+			if(m[hd l] - 1.0 > 1e-9 || m[hd l] - 1.0 < -1e-9)
+				flat = 0;
+		if(flat)
+			deep = 0;
+	}
 	ix := array[] of {0, 1, 4, 5, 12, 13};
 	s := "matrix(";
 	if(deep) {
@@ -926,6 +951,12 @@ decoline(d: int): string
 		s += " overline";
 	if(d & Style->TDthrough)
 		s += " line-through";
+	if(d & Style->TDblink)
+		s += " blink";
+	if(d & Style->TDspelling)
+		s += " spelling-error";
+	if(d & Style->TDgrammar)
+		s += " grammar-error";
 	if(s == "")
 		return "none";
 	return s[1:];
@@ -1380,7 +1411,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.collapse)
 			return "collapse";
 		return "separate";
-	"border-spacing" =>	return length(st.spacingx) + " " + length(st.spacingy);
+	"border-spacing" =>	return two(length(st.spacingx), length(st.spacingy));
 	"border-image-source" =>
 		if(st.bimage == nil || st.bimage.src == nil)
 			return "none";
@@ -1461,7 +1492,10 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"font-language-override" =>
 		if(st.langover == nil)
 			return "normal";
-		return "\"" + st.langover + "\"";
+		s := st.langover;
+		while(s != "" && s[len s - 1] == ' ')
+			s = s[0:len s - 1];
+		return "\"" + s + "\"";
 	"font-variant-caps" =>
 		if(st.fvcaps == nil && !st.smallcaps)
 			return "normal";
@@ -1515,10 +1549,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			s = s[1:];
 		return s;
 	"letter-spacing" =>
+		if(st.lspct != 0.0)
+			return lenstr(Len(Style->Lpx, st.lsabs, st.lspct * 100.0, nil));
 		if(st.letterspacing == 0.0)
 			return "normal";
 		return length(st.letterspacing);
-	"word-spacing" =>	return length(st.wordspacing);
+	"word-spacing" =>
+		if(st.wspct != 0.0)
+			return lenstr(Len(Style->Lpx, st.wsabs, st.wspct * 100.0, nil));
+		return length(st.wordspacing);
 	"white-space" =>
 		if(st.wstrim) {
 			s := pick1(array[] of {"", "preserve nowrap", "nowrap", "preserve", "preserve-breaks", "break-spaces"}, st.whitespace);
@@ -1541,7 +1580,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"word-break" =>
 		if(st.breakall == 1)
 			return "break-all";
-		return pick1(array[] of {"normal", "keep-all", "manual"}, st.keepall & 7);
+		return pick1(array[] of {"normal", "keep-all", "manual", "auto-phrase", "break-word"}, st.keepall & 7);
 	"overflow-wrap" =>	return pick1(array[] of {"normal", "break-word", "anywhere"}, st.keepall >> 3);
 	"line-break" =>
 		if(st.breakall == 2)
@@ -1741,9 +1780,9 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"position-area" =>	return posarea(st.posarea);
 	"position-visibility" =>
 		if(st.posvis == 0)
-			return "anchors-visible";
+			return "anchor-visible";
 		r := "";
-		vn := array[] of {"anchors-valid", "anchors-visible", "no-overflow", "always"};
+		vn := array[] of {"anchor-valid", "anchor-visible", "no-overflow", "always"};
 		for(i := 0; i < len vn; i++)
 			if(st.posvis & 1<<i)
 				r += " " + vn[i];
@@ -1902,10 +1941,14 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"break-before" =>
 		if(st.brkcol & 1)
 			return "column";
+		if(st.brkcol & 4)
+			return "avoid";
 		return "auto";
 	"break-after" =>
 		if(st.brkcol & 2)
 			return "column";
+		if(st.brkcol & 8)
+			return "avoid";
 		return "auto";
 	"box-decoration-break" =>
 		if(st.wbox & Style->WBclone)
@@ -2113,6 +2156,18 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return colour(st, st.color);
 		if(len c == 7 && c[0] == '#')
 			return sys->sprint("rgb(%d, %d, %d)", hex(c[1:3]), hex(c[3:5]), hex(c[5:7]));
+		if(len c > 5 && c[0:4] == "url(") {
+			for(i := 4; i < len c && c[i] != ')'; i++)
+				;
+			if(i < len c) {
+				after := c[i+1:];
+				if(after == " currentcolor")
+					after = " " + colour(st, st.color);
+				else if(len after == 8 && after[1] == '#')
+					after = sys->sprint(" rgb(%d, %d, %d)", hex(after[2:4]), hex(after[4:6]), hex(after[6:8]));
+				return "url(\"" + c[4:i] + "\")" + after;
+			}
+		}
 		return c;
 	"math-depth" =>	return string st.mathdepth;
 	"math-shift" =>

@@ -1191,6 +1191,36 @@ errtrace(): list of (ref Code, int)
 	return t;
 }
 
+# where the lines of s begin: kept for the last few asked of, as a page
+# that throws, or asks for a stack, does so again and again, and a
+# script is long
+linesof: list of (string, array of int);
+linestarts(s: string): array of int
+{
+	r: list of (string, array of int);
+	k := 0;
+	for(l := linesof; l != nil; l = tl l) {
+		if((hd l).t0 == s)
+			return (hd l).t1;
+		if(++k < 6)
+			r = hd l :: r;
+	}
+	n := 1;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n')
+			n++;
+	at := array[n] of {* => 0};
+	n = 1;
+	for(i = 0; i < len s; i++)
+		if(s[i] == '\n')
+			at[n++] = i + 1;
+	linesof = nil;
+	for(; r != nil; r = tl r)
+		linesof = hd r :: linesof;
+	linesof = (s, at) :: linesof;
+	return at;
+}
+
 # "file:line:col" for code's pc
 codeplace(c: ref Code, pc: int): string
 {
@@ -1212,17 +1242,19 @@ codeplace(c: ref Code, pc: int): string
 			hi = mid - 1;
 	}
 	p := c.pos[2 * lo + 1];
-	s := c.whole;
-	line := 1;
-	col := 1;
-	if(p > len s)
-		p = len s;
-	for(i := 0; i < p; i++)
-		if(s[i] == '\n') {
-			line++;
-			col = 1;
-		} else
-			col++;
+	at := linestarts(c.whole);
+	if(p > len c.whole)
+		p = len c.whole;
+	lo = 0;
+	hi = len at - 1;
+	while(lo < hi) {
+		mid := (lo + hi + 1) / 2;
+		if(at[mid] <= p)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	(line, col) := (lo + 1, p - at[lo] + 1);
 	return file + ":" + string line + ":" + string col;
 }
 

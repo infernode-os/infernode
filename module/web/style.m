@@ -91,7 +91,7 @@ Style: module
 	TTkana: con 8;	# full-size-kana
 	TTmath: con 16;	# math-auto
 	TTcase: con 3;	# the case's bits
-	TDunder, TDover, TDthrough: con 1<<iota;			# text-decoration-line bits
+	TDunder, TDover, TDthrough, TDblink, TDspelling, TDgrammar: con 1<<iota;			# text-decoration-line bits
 	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen: con iota;
 	# unicode-bidi
 	UBnormal, UBembed, UBisolate, UBoverride, UBisolateoverride, UBplaintext: con iota;
@@ -435,7 +435,7 @@ Style: module
 		bkeep:	array of int;	# the border widths and colours as computed (bt br bb bl bct bcr bcb bcl), where style none zeroed a width or currentcolor was resolved: what inherit takes; nil when they are the used ones
 		fsadjkind:	int;	# font-size-adjust's metric: FAex, FAcap, FAch, FAicw, FAich; -1 for none (inherited)
 		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
-		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
+		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees); and 4, field-sizing: content (Fieldcontent)
 		smgroup:	int;	# scroll-marker-group: 0 none, 1 before, 2 after
 		wmode:	int;	# writing-mode (inherited): WMhtb, WMvrl, WMvlr, WMsrl, WMslr
 		torient:	int;	# text-orientation (inherited): 0 mixed, 1 upright, 2 sideways
@@ -544,6 +544,7 @@ Style: module
 		trimspace:	int;	# text-spacing-trim: 0 normal and auto, 1 space-all, 2 space-first, 3 trim-start, 4 trim-both, 5 trim-all
 		interest:	(real, real);	# interest-delay-start and -end, seconds; -1 normal
 		kept:	list of (string, string);	# properties nothing here is made of, where declared or inherited: the value's text
+		tftoks:	array of ref Css->Tok;	# transform's functions as they were given, or mixed
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -751,7 +752,7 @@ Style: module
 	# that names name leave of a property St has no place for: the
 	# declaration's name and its value, var() and lengths worked out;
 	# nil if none, or if it is the initial value
-	declared:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, names: list of string, inh: int): (string, string);
+	declared:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, pse: string, names: list of string, inh: int): (string, string);
 	# the elements whose styles may differ, or others' by them, once the
 	# pointer is over node new and not over old (Env.hover; 0: none)
 	instance:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, c: ref Computed, n: int, up: ref St, use: int): ref Computed;	# c, with n and what is in it styled as a copy of them in a tree of its own is, in <use> use of style up (SVG 2 5.6); nil: as they are
@@ -824,6 +825,7 @@ Style: module
 	setcontainers:	fn(sizes: array of (int, int));
 	setcqasked:	fn();	# as if one was (the pass before did not answer it)
 	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto
+	transformtext:	fn(st: ref St): string;	# transform's functions, lengths in px, "" where they are mixed as a matrix
 	keptof:	fn(st: ref St, prop: string): string;	# one of St.kept, or its initial value
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
 	# state only a layout knows, by node (Layout->scrollstate): a scroll

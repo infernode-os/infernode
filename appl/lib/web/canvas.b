@@ -15,6 +15,8 @@ include "imagefile.m";
 	svg: Svgdrawn;
 include "filter.m";
 	deflate: Filter;
+include "math.m";
+	math: Math;
 include "web/canvas.m";
 
 Maxside: con 16384;
@@ -41,6 +43,73 @@ init(d: ref Display): string
 		deflate->init();
 	display = d;
 	return nil;
+}
+
+# linear light, from an sRGB value of 0 to 255 and to one (of 0 to Nlin)
+Nlin: con 16384;
+tolin: array of real;
+fromlin: array of byte;
+
+convert(d: array of byte, sp, back: int)
+{
+	if(sp <= 0 || sp > (SPp3|SPlinear))
+		return;
+	if(tolin == nil) {
+		if((math = load Math Math->PATH) == nil)
+			return;
+		t := array[256] of real;
+		for(i := 0; i < 256; i++) {
+			c := real i / 255.0;
+			if(c <= 0.04045)
+				t[i] = c / 12.92;
+			else
+				t[i] = math->pow((c + 0.055) / 1.055, 2.4);
+		}
+		f := array[Nlin+1] of byte;
+		for(i = 0; i <= Nlin; i++) {
+			c := real i / real Nlin;
+			if(c <= 0.0031308)
+				c *= 12.92;
+			else
+				c = 1.055 * math->pow(c, 1.0/2.4) - 0.055;
+			f[i] = byte int (c * 255.0);
+		}
+		(fromlin, tolin) = (f, t);
+	}
+	linear := sp & SPlinear;
+	(lr, lg, lb) := (-1, -1, -1);	# the last pixel's, as many are one colour
+	(xr, xg, xb) := (byte 0, byte 0, byte 0);
+	for(i := 0; i + 4 <= len d; i += 4) {
+		(r, g, b) := (int d[i], int d[i+1], int d[i+2]);
+		if(r != lr || g != lg || b != lb) {
+			(lr, lg, lb) = (r, g, b);
+			(x, y, z) := (tolin[r], tolin[g], tolin[b]);
+			if(back && linear)
+				(x, y, z) = (real r / 255.0, real g / 255.0, real b / 255.0);
+			if(sp & SPp3)
+				if(back)
+					(x, y, z) = (1.2249401763*x - 0.2249401763*y,
+						-0.0420569547*x + 1.0420569547*y,
+						-0.0196375546*x - 0.0786360456*y + 1.0982736002*z);
+				else
+					(x, y, z) = (0.8224619687*x + 0.1775380313*y,
+						0.0331941989*x + 0.9668058011*y,
+						0.0170826307*x + 0.0723974407*y + 0.9105199286*z);
+			(xr, xg, xb) = (channel(x, linear && !back), channel(y, linear && !back), channel(z, linear && !back));
+		}
+		(d[i], d[i+1], d[i+2]) = (xr, xg, xb);
+	}
+}
+
+channel(x: real, linear: int): byte
+{
+	if(x <= 0.0)
+		return byte 0;
+	if(x >= 1.0)
+		return byte 255;
+	if(linear)
+		return byte int (x * 255.0);
+	return fromlin[int (x * real Nlin)];
 }
 
 sizeok(w, h: int): int

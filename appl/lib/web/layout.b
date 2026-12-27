@@ -2649,6 +2649,49 @@ append2(l: list of (string, int), e: (string, int)): list of (string, int)
 	return hd l :: append2(tl l, e);
 }
 
+# where a box's lines and blocks begin on the page: whether its start
+# across is the right, and its start down the bottom.  A style laid out
+# across has its writing mode as framewm gives it, in the frame of a
+# sideways-lr box (ccw) or another's
+startsides(st: ref St, ccw: int): (int, int)
+{
+	case st.wmode {
+	Style->WMhtb =>	return (st.dirrtl, 0);
+	Style->WMvlr =>	return (0, st.dirrtl);
+	Style->WMslr =>	return (0, !st.dirrtl);
+	Style->WMslrin =>
+		if(ccw)
+			return (1, !st.dirrtl);
+		return (0, st.dirrtl);
+	}
+	return (1, st.dirrtl);
+}
+
+# self-start and self-end, the grid item k's own sides (Align 3 §4.2),
+# as the start and end of the grid's area, along the grid's rows or
+# (along 0) its columns
+selfside(al: int, st: ref St, k: ref Box, along: int): int
+{
+	if(al != Style->ALstart && al != Style->ALend)
+		return al;
+	ccw := st.xposed && st.wmode == Style->WMslr;
+	own := k.st;
+	if(k.orth != nil) {
+		own = k.orth.st;
+		ccw = own.wmode == Style->WMslr;
+	}
+	(gx, gy) := startsides(st, st.xposed && st.wmode == Style->WMslr);
+	(ix, iy) := startsides(own, ccw);
+	flip := gx != ix;
+	if(along == vert(st.wmode))
+		flip = gy != iy;
+	if(!flip)
+		return al;
+	if(al == Style->ALstart)
+		return Style->ALend;
+	return Style->ALstart;
+}
+
 vert(wm: int): int
 {
 	return wm != Style->WMhtb;
@@ -3214,6 +3257,8 @@ element1a(b: ref B, n: int): list of ref Box
 		hs.color = hc;
 		if(hc == 1)
 			hs.color = int 16r757575FF;
+		if(b.c.placeholder != nil && b.c.placeholder[n] != nil)
+			hs.fontsize = b.c.placeholder[n].fontsize;
 		t := newbox(Ktext, 1, n, hs);
 		t.text = textcase(st, hint, 1, langof(n));
 		l = t :: nil;
@@ -5561,6 +5606,16 @@ insidemarker(m: ref Box): ref Box
 	return g;
 }
 
+markersize(b: ref Box): (int, int)
+{
+	f := face(b.st);
+	if(b.img != nil)
+		return (b.iw, b.ih + ir(f.descent));
+	if(b.text == "")
+		return (-1, -1);
+	return (ir(f.width(b.text)), ir(lineheight(b.st, f)));
+}
+
 ismarker(b: ref Box): int
 {
 	return b.kind == Kmarker || b.pse == 5;
@@ -5724,7 +5779,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 				r.url = "about:srcdoc";
 			# frame-sizing: content-height, and its document agreed:
 			# the document's height is the frame's natural height
-			if(st.framesizing == 2)
+			if((st.framesizing & 3) == 2)
 				for(ol := objects; ol != nil; ol = tl ol) {
 					(on, kind, h) := hd ol;
 					if(on == n && kind == Osized)
@@ -5789,6 +5844,18 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			if(!textfield(b.d, n)) {
 				r.iw = int (st.fontsize * 10.0);	# about 20 characters
 				r.ih = ir(lineheight(st, face(st)));	# a line
+			} else if(bycontent(st)) {
+				# as wide as what it holds, or the caret, and as
+				# high as the higher of its line and its placeholder's
+				f := face(st);
+				r.iw = nz1(ir(f.width(textcase(st, r.text, 1, langof(n)))));
+				r.ih = max(ir(lineheight(st, f)), ir(f.normal));
+				if(r.hint != 0 && r.text != "" && b.c.placeholder != nil && (ps := b.c.placeholder[n]) != nil) {
+					pf := face(ps);
+					r.iw = nz1(ir(pf.width(textcase(ps, r.text, 1, langof(n)))));
+					r.ih = max(r.ih, max(ir(lineheight(ps, pf)), ir(pf.normal)));
+				}
+				r.iw += dp(1);
 			}	# (a text field is sized by replacedsize, by its size attribute)
 		}
 		if(t != "file")
@@ -5821,6 +5888,12 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 	return nil;
 }
 
+# field-sizing: content: a control as large as what it holds
+bycontent(st: ref St): int
+{
+	return st.framesizing & 4;
+}
+
 # The rows a select shows as a list box (HTML §15.5.16), 0 for one that
 # drops down: its size attribute, or 4 when several may be chosen.
 listrows(d: ref Doc, n: int): int
@@ -5831,6 +5904,8 @@ listrows(d: ref Doc, n: int): int
 	if(d.hasattr(n, "multiple")) {
 		if(size == 0)
 			return 4;
+		if(size == 1)
+			return 0;	# (one row to choose several in drops down: select-multiple-size-1)
 		return size;
 	}
 	if(size > 1)
@@ -6919,7 +6994,10 @@ orthlay(in: ref Box, a, cbh, forced, bs: int)
 			pl = hd l.pending :: pl;
 		for(; pl != nil; pl = tl pl) {
 			absarea(hd pl, in);
-			layabs(l, hd pl, in, outframe(in, (hd pl).cb, pr));
+			cb := (hd pl).cb;
+			if(cb == nil && in.shell != nil && (hd pl).box.st.fixedin)
+				cb = cbabove((hd pl).box, in.shell.parent);	# what holds fixed boxes is outside the vertical flow
+			layabs(l, hd pl, in, outframe(in, cb, pr));
 		}
 	}
 	if(bs >= 0 && (in.kind != Ktable || bs > in.h))
@@ -7779,6 +7857,33 @@ scrollto(b: ref Box, x, y: int): (int, int)
 	if(stuckwas && lastroot != nil && laying == 0)
 		restick();
 	return (x, y);
+}
+
+pagematrix(b: ref Box): array of real
+{
+	move := array[] of {1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+	m := move;
+	for(p := b; p != nil; p = p.parent) {
+		if(p.shell != nil && (p.parent == nil || p.shell.orth == p))
+			return nil;	# (laid out turned)
+		o := clampscroll(p);
+		if(p != b) {
+			move[12] = -real o.x;
+			move[13] = -real o.y;
+			m = shape->mul(move, m);
+		}
+		if(p.st.translated && p.kind != Kinline && p.kind != Ktext)
+			m = shape->mul(tfmatrix(p), m);
+		move[12] = real p.x;
+		move[13] = real p.y;
+		m = shape->mul(move, m);
+		if((ep := elparent(p)) == nil || !preserves(ep)) {
+			# flat again
+			m[2] = m[6] = m[8] = m[9] = m[11] = m[14] = 0.0;
+			m[10] = 1.0;
+		}
+	}
+	return array[] of {m[0], m[1], m[4], m[5], m[12], m[13]};
 }
 
 seenrect(b: ref Box): (int, Rect)
@@ -10317,9 +10422,11 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 				empty = 0;
 		}
 		(nil, rows) := textarea(b);
-		if(rows > 0)
+		if(rows > 0 && bycontent(b.st))
+			h = max(h, ir(lineheight(b.st, face(b.st))) + vextra(b));	# (the caret's line)
+		else if(rows > 0)
 			h = ir(real rows * lineheight(b.st, face(b.st))) + vextra(b);	# rows lines, whatever it holds
-		else if(islistbox(b)) {
+		else if(islistbox(b) && !bycontent(b.st)) {
 			# as many rows as it shows, each an option's line and the pixel under it
 			f := face(b.st);
 			r := ir(lineheight(b.st, f));
@@ -13537,15 +13644,13 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		jfrom := ks;
 		if(ks.justifyself == Style->ALauto)
 			jfrom = st;
-		if(jfrom.safe & 8 << 8 && ks.dirrtl != st.dirrtl && k.orth == nil && !st.xposed) {	# self-start, self-end: the item's own start
-			if(js == Style->ALstart)
-				js = Style->ALend;
-			else if(js == Style->ALend)
-				js = Style->ALstart;
-		}
+		if(jfrom.safe & 8 << 8)
+			js = selfside(js, st, k, 1);
 		as := ks.alignself;
 		if(as == Style->ALauto)
 			as = st.alignitems;
+		if(ks.alignself != Style->ALauto && ks.safe & 4 << 8 || ks.alignself == Style->ALauto && st.safe & 4 << 8)
+			as = selfside(as, st, k, 0);
 		if(isrange(k)) {
 			# a slider has no ratio: normal stretches it, as it does
 			# what is not replaced (grid-self-alignment-stretch-input-range)
@@ -20544,7 +20649,7 @@ spannedby(k: ref Box): ref Box
 holdsabs(p, k: ref Box): int
 {
 	if(k.st.fixedin)
-		return fixedcb(p) || p.orthcb && rootshell != nil && rootshell.orth == p && isfixedcb(rootshell.st);
+		return fixedcb(p) || p.shell != nil && fixedcb(p.shell) || p.orthcb && rootshell != nil && rootshell.orth == p && isfixedcb(rootshell.st);
 	if(p.orthcb && rootshell != nil && rootshell.orth == p)
 		return isfixedcb(p.st) || isfixedcb(rootshell.st);	# (positioned only as a vertical root's box in its shell)
 	return isabscb(p);
@@ -23732,7 +23837,7 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 			arrow := "";
 			if(b.st.appearance)
 				arrow = " ▾";
-			for(o := curdoc.nodes[b.node].first; o != 0; o = next(curdoc, o, b.node))
+			for(o := curdoc.nodes[b.node].first; o != 0 && !bycontent(b.st); o = next(curdoc, o, b.node))
 				if(curdoc.nodes[o].tag == Dom->Toption && (ow := ir(f.width(textcase(b.st, optiontext(curdoc, o), 1, langof(o)) + arrow))) > iw)
 					iw = ow;
 		}
@@ -23883,7 +23988,7 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 			if(h >= 0 && ratio > 0.0)
 				w = ir(hreal(h, hr) * ratio);
 			else
-				w = 300;
+				w = zdp(300, st);
 		}
 		if(h < 0) {
 			if(ratio > 0.0 && bbratio(b, ratio, iw, ih))
@@ -23891,7 +23996,7 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 			else if(ratio > 0.0)
 				h = ir(real w / ratio);
 			else
-				h = 150;
+				h = zdp(150, st);
 		}
 	} else if(w < 0 && h < 0) {
 		w = iw;
@@ -24107,14 +24212,29 @@ imgsrc(d: ref Doc, n: int): string
 				continue;	# a source for another viewport (apple.com's hero, by width and height)
 			if(d.hasattr(c, "type") && !decodes(d.attr(c, "type")))
 				continue;
-			if((u := srcset(d.attr(c, "srcset"), autosizes(d, n, d.attr(c, "sizes")), nil)) != nil)
+			if((u := srcset(d.attr(c, "srcset"), sourcesizes(d, n, c), nil, dimratio(d, c, n))) != nil)
 				return u;
 		}
-	if((u := srcset(d.attr(n, "srcset"), autosizes(d, n, d.attr(n, "sizes")), ownsrc(d, n))) != nil)
+	if((u := srcset(d.attr(n, "srcset"), autosizes(d, n, d.attr(n, "sizes")), ownsrc(d, n), dimratio(d, n, n))) != nil)
 		return u;
 	if((b := d.attr(n, "\u0000blob")) != nil)
 		return b;
 	return d.attr(n, "src");
+}
+
+# width over height by the width and height attributes of source c, or
+# of its img n; 0 with neither
+dimratio(d: ref Doc, c, n: int): real
+{
+	for(;;) {
+		w := dimattr(d.attr(c, "width"), 0);
+		h := dimattr(d.attr(c, "height"), 0);
+		if(w > 0 && h > 0)
+			return real w / real h;
+		if(c == n || w > 0 || h > 0)
+			return 0.0;
+		c = n;
+	}
 }
 
 ownsrc(d: ref Doc, n: int): string
@@ -24126,6 +24246,62 @@ ownsrc(d: ref Doc, n: int): string
 
 # sizes=auto on a lazy image: the width it has, where its attribute says
 # (HTML §4.8.4.2.2; chosen before there is a layout to ask)
+imgdoc: ref Doc;
+imgcomp: ref Computed;
+imgstyles(d: ref Doc, c: ref Computed)
+{
+	(imgdoc, imgcomp) = (d, c);
+}
+
+# how wide a lazy img of sizes=auto is, by its style: its picture is not
+# known yet, so with no width it is as wide as its height and ratio make
+# it, or 300px (HTML §15.4.3); -1 where it has no style
+autowidth(d: ref Doc, n: int): real
+{
+	c := curcomp;
+	if(curdoc != d)
+		c = nil;
+	if(c == nil && imgdoc == d)
+		c = imgcomp;
+	if(c == nil || n >= len c.st || (st := c.st[n]) == nil || layenv == nil)
+		return -1.0;
+	k := layenv.dpr * st.zoom;
+	cb := real layenv.width * layenv.dpr;
+	for(p := d.nodes[n].parent; p > 0 && p < len c.st; p = d.nodes[p].parent)
+		if(c.st[p] != nil && c.st[p].width.kind == Style->Lpx && c.st[p].width.pct == 0.0) {
+			cb = c.st[p].width.px;
+			break;
+		}
+	w := 300.0 * k;
+	if(st.width.kind == Style->Lpx || st.width.kind == Style->Lcalc)
+		w = st.width.resolve(cb);
+	else if(st.aspect > 0.0) {
+		h := -1.0;
+		if(st.height.kind == Style->Lpx && st.height.pct == 0.0)
+			h = st.height.px;
+		if(st.minheight.kind == Style->Lpx && st.minheight.pct == 0.0 && st.minheight.px > h && st.minheight.px > 0.0)
+			h = st.minheight.px;
+		if(h >= 0.0)
+			w = h * st.aspect;
+	}
+	if((st.maxwidth.kind == Style->Lpx || st.maxwidth.kind == Style->Lcalc) && (m := st.maxwidth.resolve(cb)) < w)
+		w = m;
+	if((st.minwidth.kind == Style->Lpx || st.minwidth.kind == Style->Lcalc) && (m = st.minwidth.resolve(cb)) > w)
+		w = m;
+	if(w < 0.01)
+		w = 0.01;	# (a slot of nothing is one: the narrowest will do)
+	return w / k;
+}
+
+# the sizes of the <source> c of the img n: where it says none, auto if the img does
+sourcesizes(d: ref Doc, n, c: int): string
+{
+	s := d.attr(c, "sizes");
+	if(s == nil && len (v := trimsp(d.attr(n, "sizes"))) >= 4 && lower(v[0:4]) == "auto")
+		s = "auto";
+	return autosizes(d, n, s);
+}
+
 autosizes(d: ref Doc, n: int, sizes: string): string
 {
 	if(len sizes < 4 || lower(d.attr(n, "loading")) != "lazy")
@@ -24133,6 +24309,20 @@ autosizes(d: ref Doc, n: int, sizes: string): string
 	v := lower(trimsp(sizes));
 	if(len v < 4 || v[0:4] != "auto" || len v > 4 && v[4] != ',')
 		return sizes;
+	if((r := autowidth(d, n)) >= 0.0) {
+		c := curcomp;
+		if(curdoc != d || c == nil)
+			c = imgcomp;
+		st := c.st[n];
+		fit := "";
+		case st.objectfit {
+		1 or 4 =>	fit = "contain";
+		2 =>	fit = "cover";
+		}
+		if(fit != "" && st.height.kind == Style->Lpx && st.height.pct == 0.0 && st.height.px >= 0.0)
+			return sys->sprint("%s %.17gpx %.17gpx", fit, r, st.height.px / (layenv.dpr * st.zoom));
+		return sys->sprint("%.17gpx", r);
+	}
 	if((w := dimattr(d.attr(n, "width"), 0)) > 0)
 		return string w + "px";
 	if(len v > 4)
@@ -24146,8 +24336,11 @@ autosizes(d: ref Doc, n: int, sizes: string): string
 # is an AVIF source, then a WebP one
 decodes(t: string): int
 {
+	for(i := 0; i < len t; i++)
+		if(t[i] == ';')
+			t = t[0:i];	# (its parameters)
 	case lower(trimsp(t)) {
-	"image/png" or "image/jpeg" or "image/jpg" or "image/gif" or "image/webp" or
+	"" or "image/png" or "image/jpeg" or "image/jpg" or "image/gif" or "image/webp" or
 	"image/svg+xml" =>
 		return 1;
 	}
@@ -24159,7 +24352,7 @@ decodes(t: string): int
 # among width descriptors the narrowest that is at least slot wide (in
 # device pixels), else the widest.  src is the img's own, one of 1x
 # where none of them is and none has a width.
-srcset(s, sizes, src: string): string
+srcset(s, sizes, src: string, ratio: real): string
 {
 	if(s == nil)
 		return nil;
@@ -24167,6 +24360,8 @@ srcset(s, sizes, src: string): string
 	best := "";
 	bestd := 0.0;
 	bestw := 0;
+	bestslot := 0.0;
+	bestr := 0.0;
 	one := 0;
 	i := 0;
 	while(i < len s) {
@@ -24187,20 +24382,41 @@ srcset(s, sizes, src: string): string
 				u = u[0:len u - 1];
 		else
 			(descs, i) = descriptors(s, i);
-		(ok, d, w) := candidate(descs);
+		(ok, d, w, h) := candidate(descs);
 		if(!ok || u == "")
 			continue;
 		if(w > 0) {
-			if(bestw == 0 || bestw < slot && w > bestw || w >= slot && w < bestw) {
+			one = 1;	# (and src is none of them)
+			sl := real slot;
+			if(slotfit) {
+				# as wide as makes it cover the slot, or fit in it
+				rt := ratio;
+				if(h > 0)
+					rt = real w / real h;
+				sl = slotpx;
+				if(rt > 0.0 && (slotfit == 2 && slothpx * rt > sl || slotfit == 1 && slothpx * rt < sl))
+					sl = slothpx * rt;
+				if(sl < 1.0)
+					sl = 1.0;
+			}
+			dn := real w / sl;
+			if(bestw == 0 && best != "")
+				bestr = bestd;	# (one by density is among them)
+			if(best == "" || bestr < 1.0 && dn > bestr || dn >= 1.0 && dn < bestr) {
 				best = u;
 				bestw = w;
+				bestr = dn;
+				bestslot = sl;
 			}
-		} else if(bestw == 0) {
+		} else {
 			if(d == 1.0)
 				one = 1;
+			if(bestw > 0)
+				bestd = bestr;
 			if(best == "" || bestd < 1.0 && d > bestd || d >= 1.0 && d < bestd) {
 				best = u;
 				bestd = d;
+				bestw = 0;
 			}
 		}
 	}
@@ -24213,6 +24429,8 @@ srcset(s, sizes, src: string): string
 		# HTML §4.8.4.3.12, its density w over the slot's px)
 		if(slotpx > 0.0 && layenv != nil)
 			srcdens = real bestw * layenv.dpr / slotpx;
+		if(slotfit && layenv != nil)
+			srcdens = bestr * layenv.dpr;
 	} else if(best != "" && bestd > 0.0)
 		srcdens = bestd;
 	return best;
@@ -24254,7 +24472,7 @@ descriptors(s: string, i: int): (list of string, int)
 }
 
 # whether they are right, and the density or the width they give
-candidate(l: list of string): (int, real, int)
+candidate(l: list of string): (int, real, int, int)
 {
 	w := h := 0;
 	d := -1.0;
@@ -24264,28 +24482,28 @@ candidate(l: list of string): (int, real, int)
 		case s[len s - 1] {
 		'w' or 'h' =>
 			if(v == "" || !digits(v) || d >= 0.0 || (n := int v) <= 0)
-				return (0, 0.0, 0);
+				return (0, 0.0, 0, 0);
 			if(s[len s - 1] == 'w') {
 				if(w)
-					return (0, 0.0, 0);
+					return (0, 0.0, 0, 0);
 				w = n;
 			} else {
 				if(h)
-					return (0, 0.0, 0);
+					return (0, 0.0, 0, 0);
 				h = n;
 			}
 		'x' =>
 			if(!floating(v) || d >= 0.0 || w || h || (d = real v) < 0.0)
-				return (0, 0.0, 0);
+				return (0, 0.0, 0, 0);
 		* =>
-			return (0, 0.0, 0);
+			return (0, 0.0, 0, 0);
 		}
 	}
 	if(h && !w)
-		return (0, 0.0, 0);
+		return (0, 0.0, 0, 0);
 	if(d < 0.0)
 		d = 1.0;
-	return (1, d, w);
+	return (1, d, w, h);
 }
 
 digits(s: string): int
@@ -24329,6 +24547,11 @@ imgchosen(d: ref Doc, n: int, env: ref Style->Env): string
 {
 	if(env != nil)
 		layenv = env;
+	if(d.nodes[n].tag == Dom->Tlink) {	# (one to fetch ahead)
+		if((lu := srcset(d.attr(n, "imagesrcset"), d.attr(n, "imagesizes"), d.attr(n, "href"), 0.0)) != nil)
+			return lu;
+		return d.attr(n, "href");
+	}
 	u := imgsrc(d, n);
 	if(u != nil && u == d.attr(n, "\u0000blob"))
 		return d.attr(n, "src");
@@ -24345,9 +24568,15 @@ SRCSETW: con 1024;	# the width a w-descriptor candidate should cover, at most
 # Without sizes, or with one not understood (auto among them), SRCSETW.
 slotpx := 0.0;	# the slot's width by sizes, not held to that: 0 where it cannot be told
 
+# contain or cover and two lengths: the image fits in, or covers, a slot
+# so wide and high (slotfit 1 and 2)
+slotfit := 0;
+slothpx := 0.0;
+
 slotwidth(sizes: string): int
 {
 	slotpx = 0.0;
+	slotfit = 0;
 	if(layenv != nil && trimsp(sizes) == "")
 		slotpx = real layenv.width;
 	if(trimsp(sizes) == "" || layenv == nil)
@@ -24362,12 +24591,32 @@ slotwidth(sizes: string): int
 		if(len part == 0)
 			continue;
 		cond := trimtoks(part[0:len part - 1]);
+		fit := 0;
+		sh := -1.0;
+		if(len cond >= 3) {
+			two := cond[len cond - 1];
+			before := trimtoks(cond[0:len cond - 1]);
+			if(len before > 0 && (id := before[len before - 1]).kind == Css->Kident)
+				case lower(id.s) {
+				"contain" =>	fit = 1;
+				"cover" =>	fit = 2;
+				}
+			if(fit) {
+				sh = sizelen(part[len part - 1]);
+				if(sh < 0.0 || sizelen(two) < 0.0)
+					continue;
+				part = trimtoks(part[0:len part - 1]);
+				cond = trimtoks(before[0:len before - 1]);
+			}
+		}
 		if(len cond > 0 && !style->mediamatch(cond, layenv))
 			continue;
 		v := sizelen(part[len part - 1]);
 		if(v < 0.0)
 			return SRCSETW;
 		slotpx = v;
+		slotfit = fit;
+		slothpx = sh;
 		w := int v;	# (int rounds)
 		if(w > SRCSETW)
 			w = SRCSETW;
@@ -24667,7 +24916,9 @@ hasratio(b: ref Box): int
 	if(nd.ns == Dom->SVG)
 		return curdoc.attr(b.node, "viewBox") != nil || curdoc.attr(b.node, "width") != nil && curdoc.attr(b.node, "height") != nil;
 	case nd.tag {
-	Dom->Tiframe or Dom->Tframe or Dom->Tembed or Dom->Tobject =>
+	Dom->Tiframe or Dom->Tframe =>
+		return 0;	# whatever it shows, a drawing's document too
+	Dom->Tembed or Dom->Tobject =>
 		return b.img != nil;
 	Dom->Tinput =>
 		return lower(curdoc.attr(b.node, "type")) == "image";	# a control's size is its text's, not a picture's shape
@@ -24928,7 +25179,7 @@ intrinsic1(b: ref Box): (int, int)
 		return (zapply(b, st.width, mn - mg, -1) + mg, zapply(b, st.width, mx - mg, -1) + mg);
 	}
 	(cols, nil) := textarea(b);
-	if(cols > 0 && st.width.kind == Style->Lauto) {
+	if(cols > 0 && !bycontent(st) && st.width.kind == Style->Lauto) {
 		w := ir(real cols * face(st).width("0")) + ex;	# cols characters wide, whatever it holds
 		return (w, w);
 	}
@@ -26300,9 +26551,10 @@ atomfrac(k: ref Box): real
 	u := wv.px;
 	if(k.st.borderbox)
 		u -= real hextra(k);
-	if(ir(u) != k.w - hextra(k))
+	u -= real (k.w - hextra(k));
+	if(u <= -1.0 || u >= 1.0)
 		return 0.0;	# min-width or max-width took it
-	return u - real ir(u);
+	return u;	# (more than a half where both its edges were rounded)
 }
 
 rmax(a, b: real): real
@@ -34353,7 +34605,11 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		# a text field, button or select: its text's, which is centred
 		# in the content box (as painted), as browsers align them
 		k.base = k.mt + ctlbase(k);
-	} else if(k.kind == Kreplaced && checkable(k) && !(vlines && centralbase(k)))
+	} else if(inputtype(k) == "color" && !(k.st.contain & Style->CTlayout))
+		k.base = k.mt + k.h - k.bb - k.pb;	# its swatch's bottom, a block in it, as a button's
+	else if(isfile(k) && !(k.st.contain & Style->CTlayout))
+		k.base = k.mt + ctlbase(k);	# (its button's and its text's, as painted)
+	else if(k.kind == Kreplaced && checkable(k) && !(vlines && centralbase(k)))
 		k.base = k.mt + k.h;	# its border box stands on the line, not its margins', as browsers have it (checkbox-appearance-native-vertical-lr-baseline)
 }
 
@@ -34379,7 +34635,7 @@ isbutton(k: ref Box): int
 ctlbase(k: ref Box): int
 {
 	f := face(k.st);
-	return k.bt + k.pt + (k.h - vextra(k) - ir(f.ascent + f.descent)) / 2 + ir(f.ascent);
+	return k.bt + k.pt + half(k.h - vextra(k) - ir(f.ascent + f.descent)) + ir(f.ascent);
 }
 
 # a form control that shows a line of text: a text field, a button, a select
@@ -45446,7 +45702,7 @@ paintreplaced(dst: ref Image, b: ref Box, r: Rect)
 			c = int 16r757575FF;	# a placeholder, as browsers show one
 		else if(b.hint)
 			c = b.hint;	# as ::placeholder colours it
-		y := cr.min.y + (cr.dy() - ir(f.ascent + f.descent)) / 2 + ir(f.ascent);
+		y := cr.min.y + half(cr.dy() - ir(f.ascent + f.descent)) + ir(f.ascent);
 		oc := dst.clipr;
 		tr := cr;
 		if(b.node != 0 && curdoc != nil && curdoc.nodes[b.node].tag == Dom->Tinput && textfield(curdoc, b.node)) {

@@ -39,6 +39,7 @@ Page: module
 		asked:	list of string;	# images clicked for, with images click
 		allimages:	int;	# every image wanted, whatever the setting
 		sheetlist:	array of (string, string, string, int);	# its sheets as last read: (inline text, nil, nil, element) or (nil, url, charset, element)
+		sheetkey:	string;	# what sheetlist was read by (Page's sheetkeyof): the same, and so is it
 		sheetcache:	list of (string, ref Css->Sheet);	# parsed, by text or url
 		# with lazy set, an <img loading=lazy> is wanted only once it is
 		# near the view, whose top is at view (a browser's, not a
@@ -72,6 +73,7 @@ Page: module
 		askedst:	list of (int, ref Style->St);	# styles stylefor gave a script since the page was last styled: what a change begins from
 		undrawn:	int;	# its inline svgs and filters are to be drawn, at its next paint
 		animated:	int;	# styled while no script kept its animations' times, and it has some
+		smilnow:	real;	# the time last told by smiltick; 0 for none
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -84,12 +86,17 @@ Page: module
 		timeline:	fn(p: self ref Pg, n: int, what, range: string): string;	# layout->timelineof, as it is scrolled now
 		refused:	fn(p: self ref Pg, n: int, what: string);	# a transition of n's told of that is not to be: style->refused
 		mixes:	fn(p: self ref Pg, prop, a, b: string): int;
+		smiltick:	fn(p: self ref Pg, now: real);	# its SVG animations' clock, in seconds (smil.js): what they animate as it then is
+		lengthof:	fn(p: self ref Pg, n: int, v: string): string;	# length v of node n's in pixels, "" what is none
+		pathabs:	fn(p: self ref Pg, s: string): string;	# a path's data with every place from the origin
+		smilvalue:	fn(p: self ref Pg, n: int, attr: string, now: real): (int, string);	# n's attribute as its SVG animations have it at now, if any does
+		transformof:	fn(p: self ref Pg, n: int): string;	# n's transform as its functions, "" for a matrix alone
 		unshown:	fn(p: self ref Pg, n: int): ref Style->St;	# stylefor's, of what is in something not shown too
 		cisautos:	fn(p: self ref Pg): int;	# Style->cisautos
 		density:	fn(p: self ref Pg, n: int): real;	# an img's image's pixels to the px
 		sized:	fn(p: self ref Pg): int;	# whether the styles just asked for are by a container's size, which a layout is to say
 		pseudoof:	fn(p: self ref Pg, n: int, which: string): ref Style->St;	# its pseudo-element's style, a box or none
-		declared:	fn(p: self ref Pg, n: int, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
+		declared:	fn(p: self ref Pg, n: int, pse: string, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
 		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y
@@ -117,6 +124,7 @@ Page: module
 		boxes:	fn(p: self ref Pg, n: int): list of ref Layout->Box;	# node n's boxes
 		# progressively: the URLs of images it shows and has not got,
 		# then those that have come, laid out with them
+		objstate:	fn(p: self ref Pg, n: int): int;	# an object's or embed's data: 0 awaited, 1 shown, 2 not to be, 3 a document's frame
 		wanted:	fn(p: self ref Pg): list of string;
 		# the size, in pixels, each of urls is shown at where the layout
 		# already gives its box one (its width and height, or either):

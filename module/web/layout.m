@@ -37,6 +37,7 @@ Layout: module
 	# decoded images to paint, by absolute URL
 	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
 	hlcolours:	fn(st: ref Style->St, nm: string): (int, int, ref Style->St);	# highlight nm's background, colour (Ccurrent: the text's) and style
+	imgstyles:	fn(d: ref Dom->Doc, c: ref Style->Computed);	# d's styles, by which imgsrc has the width of an img of sizes=auto
 	imgchosen:	fn(d: ref Dom->Doc, n: int, env: ref Style->Env): string;	# the address of the image the img n shows, as written
 	videourl:	fn(d: ref Dom->Doc, n: int): string;	# the address of the video n shows, nil if none it can
 	imgdensity:	fn(d: ref Dom->Doc, n: int): real;	# of imgsrc's image: its pixels to the px
@@ -332,8 +333,11 @@ Layout: module
 	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	isfixedcb:	fn(st: ref Style->St): int;	# whether a box of it holds the fixed boxes in it
+	markersize:	fn(b: ref Box): (int, int);	# what an outside marker takes, -1 where it is nothing
 	widthfrac:	fn(b: ref Box): real;	# the fraction of a pixel b's width was rounded by
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
+	pagematrix:	fn(b: ref Box): array of real;	# from b's border box to the page as the transforms on it and around it have it: a b c d e f, or nil
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);

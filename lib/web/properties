@@ -213,13 +213,13 @@ object-fit | fill | fill | none | contain | cover | scale-down | contain~ && sca
 object-position | 50% 50% | <position>
 object-view-box | none | none | <inset()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
 image-orientation | i from-image | from-image | none
-image-rendering | i auto | auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast
+image-rendering | i auto | auto | smooth | high-quality | optimizeSpeed | optimizeQuality | pixelated | crisp-edges | -webkit-optimize-contrast
 opacity | 1 | <pnum>
 mix-blend-mode | normal | <blend-mode> | plus-lighter | plus-darker
 field-sizing | fixed | content | fixed
 interpolate-size | i numeric-only | numeric-only | allow-keywords
 interactivity | i auto | auto | inert
-appearance | none | none | auto | base | base-select | menulist-button | textfield | button | checkbox | radio | listbox | menulist | meter | progress-bar | searchfield | textarea | push-button | square-button | slider-horizontal | slider-vertical | sliderthumb-horizontal | sliderthumb-vertical | media-slider | media-sliderthumb | media-volume-slider | media-volume-sliderthumb | inner-spin-button | searchfield-cancel-button | slider-vertical
+appearance | none | none | auto | base | base-select | menulist-button | textfield | button | checkbox | radio | listbox | menulist | meter | progress-bar | searchfield | textarea
 frame-sizing | auto | auto | content-width | content-height | content-inline-size | content-block-size
 
 contain | none | none | strict | content | [ [ size | inline-size ] || layout || style || paint ]
@@ -681,7 +681,7 @@ position-area | none | none | <position-area>
 position-try-order | normal | normal | most-width | most-height | most-block-size | most-inline-size
 position-try-fallbacks | none | none | [ <dashed-ident> || <try-tactic> | <position-area> ]#
 position-try := position-try-order position-try-fallbacks | each | <'position-try-order'>~normal? <'position-try-fallbacks'>
-position-visibility | anchors-visible | always | [ [ anchors-valid | anchor-valid ] || [ anchors-visible | anchor-visible ] || no-overflow ]
+position-visibility | anchor-visible | always | [ [ anchors-valid | anchor-valid ] || [ anchors-visible | anchor-visible ] || no-overflow ]
 
 # ---- transforms, motion, animation ----
 
@@ -825,13 +825,13 @@ marker-start | i none | none | <url>
 marker-mid | i none | none | <url>
 marker-end | i none | none | <url>
 marker := marker-start marker-mid marker-end | same | none | <url>
-cx | 0px | <lp> | <number>
-cy | 0px | <lp> | <number>
-r | 0px | <lp0> | <number[0]>
-rx | auto | auto | <lp0> | <number[0]>
-ry | auto | auto | <lp0> | <number[0]>
-x | 0px | <lp> | <number>
-y | 0px | <lp> | <number>
+cx | 0px | <lp>
+cy | 0px | <lp>
+r | 0px | <lp0>
+rx | auto | auto | <lp0>
+ry | auto | auto | <lp0>
+x | 0px | <lp>
+y | 0px | <lp>
 d | none | none | path( <path-string> )
 buffered-rendering | auto | auto | dynamic | static
 

@@ -160,13 +160,13 @@ input[type=file i]:disabled::file-selector-button { color: #767676; }
 input:is([type=date i], [type=time i], [type=datetime-local i], [type=month i], [type=week i]) { font-family: monospace; }
 meter, progress { display: inline-block; appearance: auto; box-sizing: border-box; vertical-align: -0.2em; }
 /* a select shown as a list box: its options, which scroll (HTML 15.5.16) */
-select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { padding: 0; overflow-x: hidden; overflow-y: auto; white-space: nowrap; }
+select:is([multiple]:not([size="1"]), [size]:not([size="0"], [size="1"], [size=""])) { padding: 0; overflow-x: hidden; overflow-y: auto; white-space: nowrap; }
 option { display: block; padding: 0 2px 1px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { font-weight: bolder; white-space: nowrap; }
 optgroup::before { content: attr(label); display: block; padding: 0 2px 1px; min-block-size: 1.2em; }
 optgroup > option { font-weight: normal; padding-inline-start: 20px; }
-select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):not(:-charon-base) option:checked { background-color: #cecece; color: #101010; }
-select:is([multiple], [size]:not([size="0"], [size="1"], [size=""])):not(:-charon-base):focus option:checked { background-color: #cecece !important; color: #101010 !important; }
+select:is([multiple]:not([size="1"]), [size]:not([size="0"], [size="1"], [size=""])):not(:-charon-base) option:checked { background-color: #cecece; color: #101010; }
+select:is([multiple]:not([size="1"]), [size]:not([size="0"], [size="1"], [size=""])):not(:-charon-base):focus option:checked { background-color: #cecece !important; color: #101010 !important; }
 option:disabled { color: GrayText; }
 input:disabled:not([type=checkbox i], [type=radio i], [type=range i], [type=file i]), textarea:disabled, select:disabled { color: light-dark(#545454, #aaaaaa); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3)); border-color: rgba(118, 118, 118, 0.3); }
 /* a scroll container's buttons (Overflow 5 §3.2) are styled as buttons are */
@@ -191,7 +191,7 @@ select:-charon-base { letter-spacing: inherit; word-spacing: inherit; text-trans
 select:-charon-base:hover { background-color: color-mix(in lab, currentColor 10%, transparent); }
 select:-charon-base:active { background-color: color-mix(in lab, currentColor 20%, transparent); }
 select:-charon-base:disabled { background-color: transparent; border-color: currentColor; color: color-mix(in lab, currentColor 50%, transparent); }
-select:-charon-base:is([multiple], [size]:not([size="0"], [size="1"], [size=""])) { display: inline-block; border-radius: 0; padding: 0; gap: normal;
+select:-charon-base:is([multiple]:not([size="1"]), [size]:not([size="0"], [size="1"], [size=""])) { display: inline-block; border-radius: 0; padding: 0; gap: normal;
 	overflow: auto; min-inline-size: auto; min-block-size: auto; background-color: transparent; white-space: normal;
 	block-size: calc(max(24px, 1lh) * attr(size type(<integer>), 4) + 2px); }
 select:-charon-base > button:first-child { all: unset; display: contents; }
@@ -252,7 +252,7 @@ textarea[dir=auto i], input[dir=auto i], pre[dir=auto i] { unicode-bidi: plainte
 [dir=auto i]:dir(rtl) { direction: rtl; }	/* the direction its text gives it (dir-selector-change-004) */
 [dir=auto i]:dir(ltr) { direction: ltr; }
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
-::marker, ::before::marker, ::after::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; }
+::marker, ::before::marker, ::after::marker { unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: pre; text-transform: none; text-indent: 0; }
 
 /* presentational SVG defaults */
 *|svg:not(:root), *|foreignObject, *|symbol, *|marker, *|pattern { overflow: hidden; }	/* (any namespace: the sheet's default is HTML's) */

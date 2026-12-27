@@ -1591,6 +1591,14 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pe = "picker::" + pe;
 				else if(pseudo == "column" && pe == "scroll-marker")
 					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
+				else if((pseudo == "before" || pseudo == "after") && pe == "column")
+					pe = pseudo + "::column";
+				else if((pseudo == "before::column" || pseudo == "after::column") && pe == "scroll-marker")
+					pe = pseudo + "::scroll-marker";
+				else if(pseudo == "column" || pseudo == "before::column" || pseudo == "after::column")
+					return (nil, i, nil);	# (nothing else is of a column)
+				else if(!pefollows(pseudo))
+					return (nil, i, nil);
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
@@ -1622,9 +1630,13 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pestates += "|" + nm;
 					continue;
 				}
+				if(nm == "host" && pseudo != nil || pseudo == "column" || ishighlight(pseudo) && !(pseudo == "search-text" && nm == "current"))
+					return (nil, i, nil);
 				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
 			Kfunction =>
 				s = pseudofn(pt, parent);
+				if(ishighlight(pseudo) && !(pseudo == "search-text" && lower(pt.s) == "not" && tostring(pt.kids) == ":current"))
+					return (nil, i, nil);
 				if(s == nil)
 					return (nil, i, nil);
 			* =>
@@ -1693,6 +1705,25 @@ pickername(pseudo: string): string
 	if(len args != 1 || args[0].kind != Kident || lower(args[0].s) != "select")
 		return nil;
 	return "picker(select)" + pseudo[6:];
+}
+
+# whether another pseudo-element may follow this one (Pseudo-Elements 4 §4)
+pefollows(pseudo: string): int
+{
+	case pseudo {
+	"before" or "after" or "marker" or "placeholder" or "file-selector-button" or "first-line" or "first-letter" or "backdrop" =>
+		return 0;
+	}
+	return !ishighlight(pseudo);
+}
+
+ishighlight(pseudo: string): int
+{
+	case pseudo {
+	"selection" or "target-text" or "spelling-error" or "grammar-error" or "search-text" or "highlight" =>
+		return 1;
+	}
+	return 0;
 }
 
 # the pseudo-elements a selector may name; Chromium takes any
@@ -2637,9 +2668,15 @@ cptext(v: array of ref Tok): string
 		pre = "|";
 		i = 1;
 	} else if(isbar(v, 1) && (v[0].kind == Kident || v[0].kind == Kdelim && v[0].s == "*")) {
-		if(v[0].kind == Kident)
+		if(v[0].kind == Kident) {
 			pre = ident(v[0].s) + "|";
-		else if(defns != NSany)
+			for(l := nsprefixes; l != nil; l = tl l)
+				if((hd l).t0 == v[0].s) {
+					if(defns != NSany && (hd l).t1 == defns)
+						pre = nil;	# (the default one is not said)
+					break;
+				}
+		} else if(defns != NSany)
 			pre = "*|";
 		i = 2;
 	}

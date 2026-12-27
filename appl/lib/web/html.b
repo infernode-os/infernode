@@ -3107,6 +3107,14 @@ intable(p: ref P, t: ref Tok)
 	p.foster = 0;
 }
 
+hasattrof(t: ref Tok, name: string): int
+{
+	for(l := t.attrs; l != nil; l = tl l)
+		if((hd l).t0 == name)
+			return 1;
+	return 0;
+}
+
 attrof(t: ref Tok, name: string): string
 {
 	for(l := t.attrs; l != nil; l = tl l)
@@ -3535,7 +3543,7 @@ foreign(p: ref P, t: ref Tok)
 		for(i := 0; i < len breakout; i++)
 			if(breakout[i] == t.name)
 				brk = 1;
-		if(t.name == "font" && (attrof(t, "color") != nil || attrof(t, "face") != nil || attrof(t, "size") != nil))
+		if(t.name == "font" && (hasattrof(t, "color") || hasattrof(t, "face") || hasattrof(t, "size")))
 			brk = 1;
 		if(brk) {
 			while(p.sp > 1) {

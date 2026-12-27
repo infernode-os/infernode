@@ -56,7 +56,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js"};
+Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -235,6 +235,8 @@ page1(h: ref Js->Host): string
 		return "the DOM prelude: " + showexc(thrown);
 	}
 	(gcobjlimit, gcstrlimit) = (objlim, strlim);
+	if(h.inworker)
+		collect();	# (a page may have dozens, each of which would keep what starting left)
 	tprelude = sys->millisec() - tp0;
 	h.unlock(h.id);
 	hook("start", nil);
@@ -2304,12 +2306,20 @@ modfetchers(mf: ref Modfetch, url: string)
 	}
 }
 
+# the types of module there are, but for a script's
+modkind(k: string): int
+{
+	return k == "json" || k == "text";
+}
+
 pagemodprefetch(referrer: string, specs: list of string)
 {
-	for(; specs != nil; specs = tl specs) {
+Specs:	for(; specs != nil; specs = tl specs) {
 		spec := hd specs;
 		for(i := 0; i < len spec; i++)
 			if(spec[i] == 0) {	# (its type)
+				if(!modkind(spec[i+1:]))
+					continue Specs;
 				spec = spec[0:i];
 				break;
 			}
@@ -2363,6 +2373,12 @@ staticimports(s: string): list of string
 		if(e >= n || s[e] != q)
 			continue;
 		spec := s[j+1:e];
+		for(j = e + 1; j < n && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r'); j++)
+			;
+		if(j + 4 < n && s[j:j+4] == "with" && !isidchar(s[j+4])) {
+			i = e;
+			continue;	# (one with a type, which may be one that is not to be asked for)
+		}
 		if(len spec > 0 && (spec[0] == '.' || spec[0] == '/' || len spec > 7 && (spec[0:7] == "http://" || spec[0:8] == "https://")))
 			l = spec :: l;
 		i = e;
@@ -2452,7 +2468,7 @@ pageloader(referrer, spec: string): (string, string, string)
 		if(spec[i] == 0) {	# (its type: jsmod.b's splittype)
 			kind = spec[i+1:];
 			spec = spec[0:i];
-			if(kind != "json" && kind != "text")
+			if(!modkind(kind))
 				return (nil, nil, "cannot load module " + spec + ": no such type of module: " + kind);
 		}
 	(url, rerr) := modresolve(referrer, spec);

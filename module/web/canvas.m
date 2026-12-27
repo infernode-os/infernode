@@ -29,5 +29,10 @@ Canvas: module
 	# pixels as ImageData has them: red, green, blue, alpha, not premultiplied
 	get:	fn(b: ref Bitmap, r: Draw->Rect): array of byte;
 	set:	fn(b: ref Bitmap, r: Draw->Rect, d: array of byte, part: Draw->Rect);	# those of them in part
+	# those pixels, in place, from sRGB (what a bitmap has) to the colour
+	# space sp, or back: SPsrgb, SPp3 (Display P3), and those with SPlinear
+	SPsrgb, SPp3: con iota;
+	SPlinear: con 2;
+	convert:	fn(d: array of byte, sp, back: int);
 	png:	fn(b: ref Bitmap): array of byte;
 };

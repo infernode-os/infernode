@@ -202,7 +202,7 @@ seedof(): int
 
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof());
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0);
 	d.create(Document, "#document", HTML);
 	return d;
 }
@@ -426,6 +426,7 @@ Doc.adopt(d: self ref Doc, root: int, sheets: array of string)
 	if(len sheets > 0)
 		r = (root, sheets) :: r;
 	d.adopted = r;
+	d.sheets++;
 	d.gen++;
 	if(root > 0 && root < d.n)
 		d.nodes[root].mgen = d.gen;
@@ -615,6 +616,28 @@ rev(l: list of int): list of int
 	return r;
 }
 
+# whether n is an element that gives the document a style sheet
+sheetel(nd: ref Node): int
+{
+	return nd.tag == Tstyle || nd.tag == Tlink || nd.ns == SVG && nd.name == "style";
+}
+
+# a change at n, or (whole) of all that is in it: may a sheet be another for it?
+sheetat(d: ref Doc, n, whole: int)
+{
+	for(a := n; a != 0; a = d.nodes[a].parent)
+		if(sheetel(d.nodes[a])) {
+			d.sheets++;
+			return;
+		}
+	if(whole)
+		for(k := nextnode(d, n, n); k != 0; k = nextnode(d, k, n))
+			if(sheetel(d.nodes[k])) {
+				d.sheets++;
+				return;
+			}
+}
+
 Doc.append(d: self ref Doc, parent, child: int)
 {
 	d.insert(parent, child, 0);
@@ -656,6 +679,7 @@ Doc.insert(d: self ref Doc, parent, child, before: int)
 		b.prev = child;
 	}
 	changed(d, child);	# (now in the tree, if parent is)
+	sheetat(d, child, 1);
 	kidschanged(d, parent, child);
 	d.gen++;
 	p.mgen = d.gen;
@@ -669,6 +693,7 @@ Doc.remove(d: self ref Doc, child: int)
 		return;
 	kidschanged(d, c.parent, c.next);
 	changed(d, child);	# (out of the tree: its styles go)
+	sheetat(d, child, 1);
 	if(c.prev == 0 && c.next == 0)
 		changedfrom(d, c.parent);	# (:empty now)
 	p := d.nodes[c.parent];
@@ -704,6 +729,8 @@ setunder(d: ref Doc, n: int, name: string, had: int, val: string): int
 	if(!found)
 		return 0;
 	d.under = r;
+	if(sheetel(d.nodes[n]))
+		d.sheets++;
 	d.gen++;
 	d.nodes[n].mgen = d.gen;
 	changedfrom(d, n);
@@ -777,6 +804,8 @@ Doc.setattr(d: self ref Doc, n: int, name, val: string)
 		r = (name, val) :: r;
 	for(nd.attrs = nil; r != nil; r = tl r)
 		nd.attrs = hd r :: nd.attrs;
+	if(sheetel(nd))
+		d.sheets++;
 	d.gen++;
 	nd.mgen = d.gen;
 	changedfrom(d, n);
@@ -797,6 +826,8 @@ Doc.delattr(d: self ref Doc, n: int, name: string)
 			r = hd l :: r;
 	for(nd.attrs = nil; r != nil; r = tl r)
 		nd.attrs = hd r :: nd.attrs;
+	if(sheetel(nd))
+		d.sheets++;
 	d.gen++;
 	nd.mgen = d.gen;
 	changedfrom(d, n);
@@ -806,6 +837,7 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 {
 	old := d.nodes[n].text;
 	d.nodes[n].text = s;
+	sheetat(d, n, 0);
 	d.gen++;
 	d.nodes[n].mgen = d.gen;
 	p := d.nodes[n].parent;

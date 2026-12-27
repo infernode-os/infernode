@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 146 | 118 |
 | Not looked into yet (Chromium passes) | 162 | 162 |
-| Features Charon lacks | 407 | 289 |
+| Features Charon lacks | 404 | 289 |
 | Needs the user's decision (data, fonts) | 17 | 17 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 516 | 0 |
+| Failing in Chromium too | 517 | 0 |
 
 ## Bugs, known
 
@@ -764,10 +764,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
 - No video decoder (1)
   - **C** `css/compositing/mix-blend-mode/mix-blend-mode-video.html`
-- Object-view-box on an <object> that shows an SVG (3)
-  - `css/css-images/object-view-box-fit-contain-svg-object.html`
-  - `css/css-images/object-view-box-fit-fill-svg-object.html`
-  - `css/css-images/object-view-box-fit-none-svg-object.html`
 - Offset-path (Motion Path) (2)
   - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-001.html`
   - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html`
@@ -1127,7 +1123,7 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (516)
+- Fails in Chrome and Edge too; not looked into (517)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1156,6 +1152,8 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-014.xht`
   - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-015.xht`
   - `css/CSS2/margin-padding-clear/margin-collapse-038.xht`
+  - `css/CSS2/normal-flow/replaced-intrinsic-001.xht`
+  - `css/CSS2/normal-flow/replaced-intrinsic-002.xht`
   - `css/CSS2/positioning/position-relative-035.xht`
   - `css/CSS2/selectors/first-line-floats-002.xht`
   - `css/CSS2/selectors/first-line-pseudo-012.xht`
@@ -1505,7 +1503,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `html/rendering/widgets/input-checkbox-switch.tentative.html`
   - `html/rendering/widgets/input-number-text-size.tentative.html`
   - `html/rendering/widgets/the-select-element/select-label-appearance.html`
-  - `html/semantics/embedded-content/the-img-element/sizes/sizes-auto-rendering-dynamic.html`
   - `html/semantics/embedded-content/the-video-element/video_initially_paused.html`
   - `html/semantics/forms/the-input-element/range-tick-marks-02.html`
   - `html/semantics/forms/the-select-element/customizable-select/select-appearance-auto-button-descendant-mutation.html`

@@ -3646,8 +3646,22 @@ colourchans(f, space, out: string, k: array of ref Tok, rel: int, t: ref Tok): s
 	if(rel || open) {
 		if(space != nil)
 			out = sp1(out) + space;
-		for(i = 0; i < 3; i++)
-			out = sp1(out) + c[i].s;
+		for(i = 0; i < 3; i++) {
+			s := c[i].s;
+			if(!rel && !c[i].calc && c[i].kind != 0 && c[i].kind != OPEN)
+				case f {	# (as numbers, in range)
+				"rgb" =>
+					n := c[i].n;
+					if(c[i].kind == PCT)
+						n *= 2.55;
+					s = num(math->fmax(0.0, math->fmin(255.0, n)));
+				"hsl" or "hwb" =>
+					s = num(c[i].n);
+					if(i == 1 && c[i].n < 0.0)
+						s = "0";
+				}
+			out = sp1(out) + s;
+		}
 		if(al != nil)
 			out += " / " + al.s;
 		return out + ")";

@@ -42,6 +42,11 @@ Mopen, Eopen, curindex, count: int;
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	# The editor binds its commands before /dis, and where the host's
+	# file names ignore case its Dict is found for dict(1): as Dict does
+	sys->pctl(Sys->FORKNS, nil);
+	sys->unmount("/acme/dis", "/dis");
+	sys->unmount("/xenith/dis", "/dis");
 	win = load Acmewin Acmewin->PATH;
 	win->init();
 	str = load String String->PATH;

@@ -134,6 +134,9 @@ table[frame=box i], table[frame=border i] { border-style: hidden; border-collaps
 table[border] { border-style: outset; }
 table[border] > tr > :is(td, th), table[border] > * > tr > :is(td, th) { border-width: 1px; border-style: inset; }
 
+/* §15.3.8: a form put in a table's parts, which the parser leaves empty */
+/* (in capitals: an HTML document's alone, as an XML one's names have their case) */
+table > FORM, thead > FORM, tbody > FORM, tfoot > FORM, tr > FORM { display: none !important; }
 /* §15.3.10 form controls */
 input, select, button, textarea { letter-spacing: initial; word-spacing: initial;
 	line-height: initial; text-transform: initial; text-indent: initial;

@@ -545,6 +545,7 @@ Style: module
 		interest:	(real, real);	# interest-delay-start and -end, seconds; -1 normal
 		kept:	list of (string, string);	# properties nothing here is made of, where declared or inherited: the value's text
 		tftoks:	array of ref Css->Tok;	# transform's functions as they were given, or mixed
+		wfrac:	real;	# font-weight: what of it weight has not (150.25)
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -668,6 +669,7 @@ Style: module
 		hasup:	int;	# a rule's subject is a :has() alone that looks down: any ancestor of a change may be its element
 		sibs:	int;	# how rules depend on siblings: Sibafter, Sibnext, Sibbefore bits (restyle)
 		props:	list of ref Prop;	# @property registrations, the last first
+		fns:	list of ref Fn;	# @function rules, the one that wins first
 		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
@@ -686,6 +688,20 @@ Style: module
 		boxes:	list of (string, array of ref Css->Decl);
 	};
 	# what they make of one page
+	# an @function rule
+	Fn: adt {
+		name:	string;
+		params:	list of ref Fnparam;
+		ret:	string;	# the type of its result, "" any
+		decls:	list of (string, array of ref Css->Tok);	# its locals and result, the last first
+		tier:	int;	# its cascade layer
+		cqs:	list of list of (string, array of ref Css->Tok);	# the @container blocks each of decls is in; nil for none in any
+	};
+	Fnparam: adt {
+		name, syntax:	string;
+		def:	array of ref Css->Tok;
+		hasdef:	int;
+	};
 	Paper: adt {
 		st:	ref St;
 		w, h:	real;		# its size (px); 0: the paper's
@@ -787,6 +803,7 @@ Style: module
 	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
+	fnprelude:	fn(v: array of ref Css->Tok): string;	# an @function's, "name\u0001returns\u0001a\u0001type\u0001d(default)|-..."; nil if it is none
 	property:	fn(prelude, blk: array of ref Css->Tok): ref Prop;	# @property's: nil if it is not a valid one
 	custom:	fn(s: ref Styles, st: ref St, name: string, what: int): string;	# Pg.custom's
 	exactof:	fn(st: ref St, nm: string): ref Pcol;	# nil: its pixel says it

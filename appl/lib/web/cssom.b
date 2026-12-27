@@ -1165,7 +1165,10 @@ rulevals(st: ref St, i, kind: int): string
 		for(k := 0; k < len l[j].v; k++) {
 			if(k > 0)
 				t += ", ";
-			t += ruleval(st, kind, l[j].v[k]);
+			if(kind == 2 && len l == 1 && len l[j].v == 1)
+				t += colourof(st, (array[] of {"column-rule-color", "row-rule-color"})[i], l[j].v[k]);
+			else
+				t += ruleval(st, kind, l[j].v[k]);
 		}
 		if(l[j].n == 0)
 			t = "repeat(auto, " + t + ")";
@@ -1232,9 +1235,31 @@ insettext(st: ref St, i: int): string
 {
 	c := two(ruleinset(st, i, 0), ruleinset(st, i, 1));
 	j := two(ruleinset(st, i, 2), ruleinset(st, i, 3));
-	if(c == j)
+	if(c == j && ruleinset(st, i, 0) == ruleinset(st, i, 1))
 		return c;
-	return c + " / " + j;
+	return ruleinset(st, i, 0) + " " + ruleinset(st, i, 1) + " / " + ruleinset(st, i, 2) + " " + ruleinset(st, i, 3);
+}
+
+# a ray() (Motion 1 2.1.1), its angle in degrees and its place computed
+raytext(m: ref Style->Motion): string
+{
+	s := "ray(" + num(real sys->sprint("%.6g", m.angle * 180.0 / Math->Pi)) + "deg";
+	case m.ray {
+	Style->MRfarthest =>	s += " farthest-side";
+	Style->MRclosestcorner =>	s += " closest-corner";
+	Style->MRfarthestcorner =>	s += " farthest-corner";
+	Style->MRsides =>	s += " sides";
+	}
+	if(m.contain)
+		s += " contain";
+	if(m.at)
+		s += " at " + lenstr(m.atx) + " " + lenstr(m.aty);
+	s += ")";
+	for(i := len m.src - 1; i > 0 && m.src[i] != ' ' && m.src[i] != ')'; i--)
+		;
+	if(i > 0 && m.src[i] == ' ' && m.src[len m.src - 1] != ')')
+		s += m.src[i:];	# (the box it is of)
+	return s;
 }
 
 same(a, b: string): string
@@ -1502,7 +1527,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return length(real st.outlineoff);
 	"font-family" =>	return family(st);
 	"font-size" =>	return length(st.fontsize);
-	"font-weight" =>	return string st.weight;
+	"font-weight" =>	return num(real st.weight + st.wfrac);
 	"font-style" =>
 		if(st.fontstyle == Style->FSoblique && st.slant != 14.0)
 			return "oblique " + num(st.slant) + "deg";
@@ -1530,6 +1555,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"font-variant-caps" =>
 		if(st.fvcaps == nil && !st.smallcaps)
 			return "normal";
+		if(st.smallcaps && allsmall(st))
+			return "all-small-caps";
 		if(st.smallcaps)
 			return "small-caps";
 		return nil;
@@ -2094,9 +2121,11 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "none";
 		if(st.motion.path != nil)
 			case st.motion.path.kind {
-			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds =>
+			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds or Style->SHellipse or Style->SHpolygon =>
 				return bshapestr(st, st.motion.path, Style->SBborder);
 			}
+		if(st.motion.ray != Style->MRnone && len st.motion.src > 4 && st.motion.src[0:4] == "ray(")
+			return raytext(st.motion);
 		return st.motion.src;
 	"hyphenate-limit-chars" =>
 		if(st.hyphlim == nil)
@@ -2345,7 +2374,7 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"font-variant" =>
 		if(st.fvlig == nil && st.fvcaps == nil && st.fvnum == nil && st.fvea == nil && st.fvpos == nil && st.fvalt == nil && !st.smallcaps)
 			return "normal";
-		if(st.smallcaps)
+		if(st.smallcaps && !allsmall(st))
 			return "small-caps";
 		return nil;
 	"font" =>
@@ -2362,6 +2391,11 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 		}
 		if(st.fontstyle != 0)
 			s += value(st, "font-style", w, h, ps) + " ";
+		# what the shorthand resets and cannot say
+		if(st.fvlig != nil || st.fvnum != nil || st.fvea != nil || st.fvpos != nil || st.fvalt != nil ||
+		   st.ffs != nil || st.langover != nil || st.noopsz || st.nokern || st.fsadjkind >= 0 || st.fontvars != nil ||
+		   st.fvcaps != nil && (tl st.fvcaps != nil || (hd st.fvcaps).t0 != "smcp"))
+			return "";
 		if(st.smallcaps)
 			s += "small-caps ";
 		if(st.weight != 400)
@@ -2472,4 +2506,12 @@ wstrims(t: int): string
 	if(t & Style->WTinner)
 		s += " discard-inner";
 	return s[1:];
+}
+
+allsmall(st: ref St): int
+{
+	for(l := st.fvcaps; l != nil; l = tl l)
+		if((hd l).t0 == "c2sc")
+			return 1;
+	return 0;
 }

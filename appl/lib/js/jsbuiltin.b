@@ -547,6 +547,17 @@ keysarray(h: int, strs: int): int
 {
 	ks := ownkeys(h);
 	r := newarray(0);
+	if(h == missobj && strs) {
+		# (those it is asked for by name: notfound)
+		sp0 := sp;
+		push(objv(r));
+		if((l := call(missfn, undef, array[] of {undef})).t == Tobj) {
+			push(l);
+			for(j := 0; j < onelem[l.x]; j++)
+				arrpush(r, oelems[l.x][j]);
+		}
+		sp = sp0;
+	}
 	for(i := 0; i < len ks; i++) {
 		k := ks[i];
 		if(isprivkey(k))

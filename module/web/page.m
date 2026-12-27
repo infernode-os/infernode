@@ -112,6 +112,7 @@ Page: module
 		moving:	fn(p: self ref Pg): list of int;
 		animate:	fn(p: self ref Pg, on: list of int, now: int): (list of int, int);
 		svgbox:	fn(p: self ref Pg, n: int): array of real;	# getBBox's x, y, width, height; nil: not drawn
+		nodesat:	fn(p: self ref Pg, x, y: int): list of int;	# all of them there, the topmost first
 		nodeat:	fn(p: self ref Pg, x, y: int): int;	# the node under a point of the page: a shape, in an inline svg
 		pageheight:	fn(p: self ref Pg): int;
 		pageleft:	fn(p: self ref Pg): int;	# Layout->left

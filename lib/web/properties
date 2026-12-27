@@ -114,7 +114,7 @@
 <auto-track-list> = [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0> <auto-repeat> [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0>
 <name-repeat> = repeat( [ <integer[1]> | auto-fill ] , [ <empty-names> | <line-names> ]+ )
 <tracks> = none | <track-list> | <auto-track-list> | subgrid [ <empty-names> | <line-names> | <name-repeat> ]* | masonry
-<grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ <integer[1]>~1 || <grid-ident> ]
+<grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ [ <integer[1]>~1 && <grid-ident> ] | <integer[1]> | <grid-ident> ]
 
 <counter-name> = <custom-ident-not-none>
 <counter()> = counter( <counter-name> [ , <counter-style>~decimal ]? ) | counters( <counter-name> , <string> [ , <counter-style>~decimal ]? )
@@ -372,15 +372,15 @@ mask-clip | border-box | [ <geometry-box> | no-clip ]#
 mask-origin | border-box | <geometry-box>#
 mask-size | auto | <bg-size2>#
 mask-composite | add | [ add | subtract | intersect | exclude ]#
-mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode | mask | <mask-layer>#
+mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode mask-border-source mask-border-slice mask-border-width mask-border-outset mask-border-repeat | mask | <mask-layer>#
 <mask-layer> = <'mask-image:1'>~none || <mask-position1> || <'mask-repeat:1'>~repeat || <'mask-origin:1'> || <maskclip1> || <'mask-composite:1'>~add || <'mask-mode:1'>~match-source
 <mask-position1> = <'mask-position:1'>~0%~0% [ / <'mask-size:1'>~auto ]?
 <maskclip1> = <'mask-clip:1'>
 mask-type | luminance | luminance | alpha
 mask-border-source | none | none | <image>
 mask-border-slice | 0 | <npct[0]>{1,4}= && fill?
-mask-border-width | auto | [ <lp0> | <number[0]> | auto ]{1,4}=
-mask-border-outset | 0 | [ <length[0]> | <number[0]> ]{1,4}=
+mask-border-width | auto | [ <number[0]> | <lp0> | auto ]{1,4}=
+mask-border-outset | 0 | [ <number[0]> | <length[0]> ]{1,4}=
 mask-border-repeat | stretch | [ stretch | repeat | round | space ]{1,2}=
 mask-border-mode | alpha | luminance | alpha
 clip-path | none | none | <url> | <basic-shape> || <geometry-box>~border-box | <geometry-box>

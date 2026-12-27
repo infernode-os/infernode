@@ -791,6 +791,7 @@ domnatives(): int
 	method(o, "insert", 3, dn_insert);
 	method(o, "remove", 1, dn_remove);
 	method(o, "children", 2, dn_children);
+	method(o, "onmiss", 2, dn_onmiss);
 	method(o, "descendants", 3, dn_descendants);
 	method(o, "match", 3, dn_match);
 	method(o, "attachshadow", 2, dn_attachshadow);
@@ -799,6 +800,7 @@ domnatives(): int
 	method(o, "select", 3, dn_select);
 	method(o, "parse", 2, dn_parse);
 	method(o, "parsedoc", 2, dn_parsedoc);
+	method(o, "charset", 0, dn_charset);
 	method(o, "markup", 2, dn_markup);
 	method(o, "box", 1, dn_box);
 	method(o, "image", 1, dn_image);
@@ -1037,6 +1039,16 @@ dn_remove(nil: V, a, n: int, nil: V, nil: int): V
 }
 
 # the children of x, all or only its elements
+# the function that says what the document's named properties are, asked
+# where it has none of its own (Js's get)
+dn_onmiss(nil: V, a, n: int, nil: V, nil: int): V
+{
+	(o, f) := (arg(a, n, 0), arg(a, n, 1));
+	if(o.t == Tobj && iscallable(f))
+		(missobj, missfn) = (o.x, f);
+	return undef;
+}
+
 dn_children(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
@@ -1256,6 +1268,12 @@ dn_parse(nil: V, a, n: int, nil: V, nil: int): V
 
 # a whole document, HTML or XML, read from markup: its node, not in the
 # page's tree, and whether it is in quirks mode
+# what the page was decoded from
+dn_charset(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return strv(tojs(pgd.charset));
+}
+
 dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 {
 	s := jsarg(a, n, 0);

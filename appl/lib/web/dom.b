@@ -372,6 +372,8 @@ isauto(v: string): int
 
 changedfrom(d: ref Doc, n: int)
 {
+	if(d.nodes[n].tag == Tsource && (p := d.nodes[n].parent) != 0)
+		changed(d, p);	# (a <picture>'s <img> has its <source>'s size)
 	if(d.shadows == nil && d.nodes[n].parent != 0) {
 		# those siblings as far as the rules look at them (at < 0:
 		# n itself is what changed, not its parent's children)

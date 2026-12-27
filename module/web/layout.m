@@ -308,6 +308,7 @@ Layout: module
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: list of (string, array of (int, int, int)));	# what is highlighted, the lowest first: "highlight(name)", "target-text", "selection", each with its text
 	scrolledto:	fn(p: Draw->Point, w, h: int);	# where the document is scrolled to and how much shows, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
+	passhit:	fn(on: int);	# boxat passes over what it last gave, and what it was told to before (0: over nothing)
 	hitoff:	fn(): Draw->Point;	# where the last replaced box boxat found has the point, from its border box's corner
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	scrollkey:	fn(b: ref Box): int;	# what setscrolls names b by: its node, or below 0 for a pseudo-element's

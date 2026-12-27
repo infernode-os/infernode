@@ -3237,6 +3237,12 @@ element1a(b: ref B, n: int): list of ref Box
 	oruby := b.inruby;
 	b.inruby = st.ruby != 0 || kind == Kinline && oruby;
 	kids: list of ref Box;
+	if(alttext != nil && alttext != "" && nd.tag == Dom->Timg && box.st.aspectauto) {
+		# (it is its text, which no ratio of its attributes sizes)
+		box.st = ref *box.st;
+		box.st.aspect = 0.0;
+		box.st.aspectauto = 0;
+	}
 	if(st.cvis == 2 && alttext == nil) {
 		b.noreuse -= nr;	# (its contents are skipped: no boxes)
 		b.counters = ctrleave(own, n);
@@ -6601,6 +6607,7 @@ Fsleg: adt {
 };
 fslegs: list of ref Fsleg;
 fsbusy: ref Box;
+fsover := 0;	# how much of its content's height its legend has
 
 legendof(b: ref Box): int
 {
@@ -6623,7 +6630,10 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 	if(cw < 0)
 		cw = 0;
 	floatwidth(k, cw, -1);
-	layblock(l, k, cw, -1, nil, 0, 0);
+	lh := specheight(b, cbh);	# (a percentage of the fieldset's: fieldset-percentage-block-size)
+	if(lh >= 0)
+		lh = max(0, clamph(b, lh, cbh) - vextra(b));
+	layblock(l, k, cw, lh, nil, 0, 0);
 	# the border centred on the legend's border box, never above the
 	# fieldset's top, or the legend in the border when that is thicker
 	# than its margin box (legend-block-margins, -2)
@@ -6651,10 +6661,10 @@ layfieldset(l: ref L, b: ref Box, li, cbw, cbh: int, fc: ref Fctx, ox, oy: int):
 	nk[li+1:] = kids[li+1:];
 	b.kids = nk;
 	b.bt = bt0;
-	ob := fsbusy;
-	fsbusy = b;
+	(ob, oo) := (fsbusy, fsover);
+	(fsbusy, fsover) = (b, nbt - bt0);
 	(r1, r2, r3) := layblock(l, b, cbw, cbh, fc, ox, oy);
-	fsbusy = ob;
+	(fsbusy, fsover) = (ob, oo);
 	b.bt = nbt;
 	# its border box at least its borders and padding below where the
 	# border is drawn, a height too small for the legend's part
@@ -7537,6 +7547,12 @@ scrollrev(b: ref Box): (int, int)
 # it: (x, y), each 0 or less
 scrollback(b: ref Box): (int, int)
 {
+	return areaback(b, 1);
+}
+
+# pad: with the padding past what is in its flow, as areasize has it
+areaback(b: ref Box, pad: int): (int, int)
+{
 	(rx, ry) := scrollrev(b);
 	if(!rx && !ry)
 		return (0, 0);
@@ -7544,7 +7560,9 @@ scrollback(b: ref Box): (int, int)
 	if((s := scrolledof(b)) != nil)
 		(sx, sy) = (s.x, s.y);
 	(mx, my) := descmin(b, sx, sy, b.bl, b.bt);
-	(ix, iy) := inflowstart(b, sx, sy);
+	(ix, iy) := (mx, my);
+	if(pad)
+		(ix, iy) = inflowstart(b, sx, sy);
 	for(pl := b.pos; pl != nil; pl = tl pl) {
 		(ex, ey) := overflowmin(hd pl, sx, sy);
 		if(ex < mx)
@@ -7564,9 +7582,9 @@ scrollback(b: ref Box): (int, int)
 		}
 	(lx, ly) := (0, 0);
 	if(rx)
-		lx = min(mx - b.bl, ix - b.bl - b.pl);
+		lx = min(mx - b.bl, ix - b.bl - pad * b.pl);
 	if(ry)
-		ly = min(my - b.bt, iy - b.bt - b.pt);
+		ly = min(my - b.bt, iy - b.bt - pad * b.pt);
 	return (lx, ly);
 }
 
@@ -7981,6 +7999,15 @@ areaof(b: ref Box): (int, int, int, int)
 	for(l := stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).flowx, (hd l).flowy);
 	(cw, ch, sw, sh) := areasize(b, 0);
+	(rx, ry) := scrollrev(b);
+	if(rx || ry) {
+		# from its end, what lies the other way (scrollWidthHeight-negative-margin-002)
+		(lx, ly) := areaback(b, 0);
+		if(rx)
+			sw = cw - lx;
+		if(ry)
+			sh = ch - ly;
+	}
 	for(l = stuck; l != nil; l = tl l)
 		((hd l).box.x, (hd l).box.y) = ((hd l).laidx, (hd l).laidy);
 	if(turned)
@@ -8011,7 +8038,8 @@ snapall(b: ref Box)
 {
 	if(nosnap)
 		return;
-	if(b.st.snaptype != 0 && b.orth == nil && isscroller(b) && b.kind != Kinline && b.kind != Ktext) {
+	if(!istag(b, Dom->Thtml) &&	# (what the root says is the viewport's: snapview)
+	   b.st.snaptype != 0 && b.orth == nil && isscroller(b) && b.kind != Kinline && b.kind != Ktext) {
 		(x, y) := scrollxy(b);
 		snapto(b, x, y, 0, 0);
 	}
@@ -8086,8 +8114,8 @@ snapview(root: ref Box, x, y, w, h: int): (int, int)
 	if(root == nil || root.st == nil || (ty := root.st.snaptype) == 0 || root.orth != nil)
 		return (x, y);
 	l: list of ref Snaparea;
-	for(i := 0; i < len root.kids; i++)
-		l = snapwalk(root.kids[i], root, root.x, root.y, l);
+	for(il := inner(root); il != nil; il = tl il)
+		l = snapwalk(hd il, root, root.x, root.y, l);
 	if(l == nil)
 		return (x, y);
 	setdoc(root);
@@ -8221,10 +8249,10 @@ snapareas(b: ref Box): list of ref Snaparea
 {
 	(sx, sy) := scrollxy(b);
 	l: list of ref Snaparea;
-	for(i := 0; i < len b.kids; i++)
-		l = snapwalk(b.kids[i], b, sx - b.bl, sy - b.bt, l);
+	for(il := inner(b); il != nil; il = tl il)
+		l = snapwalk(hd il, b, sx - b.bl, sy - b.bt, l);
 	if(b.st.colsnap != 0 && (mc := mcof(b)) != nil)
-		for(i = 0; i < mc.n; i++)
+		for(i := 0; i < mc.n; i++)
 			l = ref Snaparea(b.st.colsnap, colrect(mc, i), nil) :: l;
 	return l;
 }
@@ -8249,16 +8277,12 @@ snapwalk(k, b: ref Box, x, y: int, l: list of ref Snaparea): list of ref Snapare
 		r = Rect((r.min.x - ml, r.min.y - mt), (r.max.x + mr, r.max.y + mb));
 		l = ref Snaparea(k.st.snapalign, r, k) :: l;
 	}
-	if(isscroller(k)) {
-		# (what is positioned past it is scrolled by b and not by it)
-		if(!isabscb(k))
-			for(i := 0; i < len k.kids; i++)
-				if(k.kids[i].st != nil && isabs(k.kids[i]))
-					l = snapwalk(k.kids[i], b, x, y, l);
+	if(isscroller(k))
 		return l;
-	}
-	for(i := 0; i < len k.kids; i++)
-		l = snapwalk(k.kids[i], b, x, y, l);
+	# (what is positioned is in the pos list of what it is placed in, so
+	# past a scroller between, which does not scroll it)
+	for(il := inner(k); il != nil; il = tl il)
+		l = snapwalk(hd il, b, x, y, l);
 	return l;
 }
 
@@ -9146,7 +9170,7 @@ exprpct(e: ref Style->Expr): int
 zlen(l: Style->Len): int
 {
 	return l.e != nil && l.e.op == 'z' &&
-		(l.kind == Style->Lauto || l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit || l.kind == Style->Lstretch);
+		(l.kind == Style->Lauto || l.kind == Style->Lmin || l.kind == Style->Lmax || l.kind == Style->Lfit || l.kind == Style->Lstretch || l.kind == Style->Lcontent);
 }
 
 # the calculation of calc-size l at the border box w: size is the box
@@ -9920,7 +9944,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	}
 	sh := specheight(b, cbh);
 	ch := -1;		# content height for percentages inside
-	if(sh >= 0)
+	if(sh >= 0 && b == fsbusy)
+		ch = max(0, clamph(b, sh, cbh) - vextra(b) - fsover);
+	else if(sh >= 0)
 		ch = clamph(b, sh, cbh) - vextra(b);	# its height as used, within min-height and max-height (max-height-applies-to-017)
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
@@ -9936,9 +9962,9 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	cy := oy + b.bt + b.pt;
 	passtop := !bfc && b.bt == 0 && b.pt == 0 && nopad(b.st.pt);
 	passbot := !bfc && b.bb == 0 && b.pb == 0 && nopad(b.st.pb) && sh < 0;
-	passempty := !bfc && b.bb == 0 && b.pb == 0 && nopad(b.st.pb) && sh <= 0;	# margins may collapse through it if nothing is in it: a height of zero or auto (§8.3.1)
+	passempty := !bfc && b.bb == 0 && b.pb == 0 && nopad(b.st.pb) && (sh <= 0 || ch == 0);	# margins may collapse through it if nothing is in it: a height of zero or auto (§8.3.1)
 	mnh := b.st.minheight;
-	mhhold := passbot && !(mnh.kind == Style->Lauto || mnh.kind == Style->Lpx && mnh.px == 0.0 && mnh.pct == 0.0);
+	mhhold := passbot && !nominh(b, cbh);
 	if(mhhold)
 		passbot = 0;	# a min-height stops the last child's margin collapsing through (§8.3.1)
 	if(passbot && istag(b, Dom->Tdetails) && !curdoc.hasattr(b.node, "open"))
@@ -9962,9 +9988,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		else {
 			# only collapsible white space: no line boxes, so its
 			# margins may collapse through it (§8.3.1)
-			mh := b.st.minheight;
-			if(passtop && passempty && b.kind == Kblock &&
-			   (mh.kind == Style->Lauto || mh.kind == Style->Lpx && mh.px == 0.0 && mh.pct == 0.0))
+			if(passtop && passempty && b.kind == Kblock && nominh(b, cbh))
 				empty = 1;
 		}
 	} else {
@@ -10347,9 +10371,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 		}
 		if(adjoining) {
 			# no in-flow content at all
-			mh := b.st.minheight;
-			if(passempty && (mh.kind == Style->Lauto || mh.kind == Style->Lpx && mh.px == 0.0 && mh.pct == 0.0) &&
-			   b.kind == Kblock) {
+			if(passempty && nominh(b, cbh) && b.kind == Kblock) {
 				empty = 1;
 				top = collapse(top, pending);
 			}
@@ -10521,7 +10543,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	ac := b.st.aligncontent;
 	if(ac == Style->ALnormal && b.kind == Kblock && b.orth == nil && btnbox(b))
 		ac = Style->ALcenter;
-	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch && !brokenup(b))
+	if(b.kind == Kblock && ac != Style->ALnormal && ac != Style->ALstart && ac != Style->ALstretch && !brokenup(b) && !ismc(b))	# (a multicol container's: mcrows)
 	if((free := b.h - vextra(b) - contenth) > 0 || free < 0 && b.st.safe & 16r1000) {
 		dy := 0;
 		case ac {
@@ -10538,6 +10560,20 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 }
 
 # ---- flex layout (CSS Flexbox 1 §9) ----
+
+# whether b's min-height comes to nothing: auto, zero, or a percentage of
+# a height that is zero or not known
+nominh(b: ref Box, cbh: int): int
+{
+	mh := b.st.minheight;
+	case mh.kind {
+	Style->Lauto =>
+		return 1;
+	Style->Lpx or Style->Lcalc or Style->Lstretch =>
+		return spech(b, mh, cbh) <= vextra(b);
+	}
+	return 0;
+}
 
 # whether b is taller than the columns it is in, and so in more than
 # one: its content is not aligned then, as in Chromium
@@ -11166,6 +11202,19 @@ contentkw(v: Len): int
 	return (v.kind == Style->Lmin || v.kind == Style->Lmax || v.kind == Style->Lfit) && !zlen(v);
 }
 
+zbase(k: ref Box, v: Len, row, base, avail: int): int
+{
+	# a flex base size through calc-size v's calculation, what k keeps of
+	# its width and height (Box.zw, zh) as it was
+	(zw, zh) := (k.zw, k.zh);
+	if(row)
+		base = zapply(k, v, base, avail);
+	else
+		base = zapplyv(k, v, base, avail);
+	(k.zw, k.zh) = (zw, zh);
+	return base;
+}
+
 mainsize(k: ref Box, v: Len, row, avail: int): int
 {
 	if(row)
@@ -11417,6 +11466,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			}
 		}
 		(stretchbox, stretchbh) = (osb, osh);
+		# calc-size(): a column item's content height through its
+		# height's calculation, where that is the basis, and either's
+		# through the basis's own (calc-size-flex-basis-on-column); a
+		# row's width has had its own in intrinsic, and what is a
+		# length or stretch in spech and specw
+		if(!row && !ownbasis && zlen(ks.height) && ks.height.kind != Style->Lstretch)
+			base = zbase(k, ks.height, 0, base, maindef);
+		if(zlen(ks.basis) && ks.basis.kind != Style->Lstretch &&
+		   (!row || ks.basis.kind == Style->Lauto || ks.basis.kind == Style->Lcontent))
+			base = zbase(k, ks.basis, row, base, maindef);
 		fi.base = real base;
 		# automatic minimum size: the min-content size
 		mnv := ks.minwidth;
@@ -12601,6 +12660,7 @@ Gi: adt {
 
 # the size a track function names, or Tauto if it is not one
 tavail := -1;	# what tracks() lays the template out in: a calc()'s percentages are of it
+tindef := 0;	# the grid is being measured: a calc()'s percentages are of nothing yet (contain-size-grid-003)
 tsz(t: ref Tok): (int, Tsz)
 {
 	case t.kind {
@@ -12615,7 +12675,7 @@ tsz(t: ref Tok): (int, Tsz)
 				return (0, Tsz(Tauto, 0.0));
 			if(l.kind == Style->Lpx && l.pct == 0.0)
 				return (1, Tsz(Tfixed, l.px));
-			if(tavail < 0)
+			if(tavail < 0 || tindef)
 				return (1, Tsz(Tauto, 0.0));
 			v := l.resolve(real tavail);
 			if(v < 0.0)
@@ -15462,10 +15522,19 @@ containh(b: ref Box): int
 			g = res(b.st.rowgap, 0);
 		(t, nil) := tracks(b.st.gridrows, -1, g);
 		sum := 0.0;
-		for(i := 0; i < len t; i++)
+		nt := 0;
+		for(i := 0; i < len t; i++) {
+			if(t[i].fit)
+				continue;	# auto-fit's, with no items: collapsed
+			nt++;
+			lo := 0.0;
 			if(t[i].lo.kind == Tfixed)
-				sum += t[i].lo.v;
-		h += ir(sum) + g * nz(len t - 1);
+				lo = t[i].lo.v;
+			if(t[i].hi.kind == Tfixed && t[i].hi.v > lo)
+				lo = t[i].hi.v;	# grown to its limit
+			sum += lo;
+		}
+		h += ir(sum) + g * nz(nt - 1);
 	}
 	return h;
 }
@@ -22354,6 +22423,21 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		k.st = k.ast;
 	k.ast = k.st;
 	base := k.st;
+	# with a default anchor, its containing block is as far as that
+	# scrolls (Position 4 2.1: the scrollable containing block)
+	whole := 0;
+	if(isscroller(cb) && cb.kind != Kinline && cb.parent != nil && k.st.position == Style->Pabsolute && base.posarea == 0 &&
+	   (a.area == nil || a.flexsp != 0 && a.flexsp != 4) && defanchor(l, k, cb, base) != nil) {
+		whole = 1;
+		(ex, ey) := inflowend(cb, 0, 0);
+		(sx, sy) := inflowstart(cb, 0, 0);
+		pr.max.x = max(pr.max.x, ex + cb.pr);
+		pr.max.y = max(pr.max.y, ey + cb.pb);
+		if(cb.st.dirrtl != (cb.kind == Kflex && cb.st.flexdir == 1))
+			(pr.min.x, pr.max.x) = (min(pr.min.x, sx - cb.pl), pr.max.x);
+		if(cb.kind == Kflex && cb.st.flexdir == 3)
+			pr.min.y = min(pr.min.y, sy - cb.pt);
+	}
 	cr := pr;
 	if(a.area != nil && (a.flexsp == 0 || a.flexsp == 4))
 		cr = *a.area;
@@ -22413,7 +22497,7 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		layabs0(l, a, cb, pr);
 		ancarea = 0;
 		(a.area, a.flexsp) = (oarea, ofsp);
-		if(n > 0 && isscroller(cb) && cb.kind != Kinline) {
+		if(n > 0 && !whole && isscroller(cb) && cb.kind != Kinline) {
 			# as far as it scrolls (anchor-scroll-position-try-012)
 			(cw, ch, sw, sh) := scrollsize(cb);
 			if(!cb.st.dirrtl && r.max.x == cr.max.x)
@@ -22739,6 +22823,15 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	right := res(st.right, cbw);
 	top := res(st.top, cbh);
 	bottom := res(st.bottom, cbh);
+	# insets that pass one another leave nothing between them, the one
+	# at the end giving way (Position 3 3.5.1; position-absolute-with-negative-sized-imcb)
+	if(!lauto && !rauto && left + right > cbw)
+		if(cb != nil && cb.st.dirrtl)
+			left = cbw - right;
+		else
+			right = cbw - left;
+	if(!tauto && !bauto && top + bottom > cbh)
+		bottom = cbh - top;
 	mlauto := st.ml.kind == Style->Lauto;
 	mrauto := st.mr.kind == Style->Lauto;
 	# its self-alignment: between its insets, or with both auto from a
@@ -25421,8 +25514,12 @@ intrinsic1(b: ref Box): (int, int)
 			rcap = specw(b, st.maxwidth, -1) - hextra(b);
 		if(repfloor(b, 1, pcth) <= 0 && rcap > 0)
 			(cols, names) = tracks(st.gridcols, rcap, gap);	# an auto repeat as many times as the max size holds (§7.2.3.2; grid-auto-fit-intrinsic-collapsed-001)
-		else
-			(cols, names) = tracksmin(st.gridcols, 0, gap, repfloor(b, 1, pcth));
+		else {
+			fl := repfloor(b, 1, pcth);
+			tindef = 1;
+			(cols, names) = tracksmin(st.gridcols, 0, gap, fl);
+			tindef = 0;
+		}
 		kcol := array[len b.kids] of {* => -1};	# the column each item starts in
 		cused := array[len cols] of {* => 0};	# the columns an item takes: an auto-fit one no item takes collapses
 		gfrspans: list of (int, int, int);	# items spanning fr columns
@@ -25736,12 +25833,13 @@ intrinsic1(b: ref Box): (int, int)
 			rfok := 1;	# every column's text's (the rest have no fraction known)
 			for(i = 0; i < len cols; i++) {
 				tr := cols[i];
-				if(tr.fit == 1 && i < len cused && !cused[i] && ncol > 1) {
+				if(tr.fit == 1 && i < len cused && !cused[i]) {
 					# an auto-fit track no item takes: no size, and its
 					# gutters join (grid-auto-fit-intrinsic-collapsed-001)
-					ncol--;
-					wmn -= gap;
-					wmx -= gap;
+					if(--ncol > 0) {
+						wmn -= gap;
+						wmx -= gap;
+					}
 					continue;
 				}
 				mn := cmn[i];
@@ -26203,7 +26301,7 @@ inlineintrinsic(b: ref Box): (int, int)
 			w := it.w;
 			if(it.hang)
 				w = 0.0;	# a hanging mark takes no room
-			if(it.nowrap || shy || prevw != nil && !wordgap(prevw.box, prevw.text, it, 1))
+			if((it.nowrap || shy || prevw != nil && !wordgap(prevw.box, prevw.text, it, 1)) && (!it.nowrap || shy || prevw == nil || anywherejoin(prevw.box, it.box) != 2))
 				word += w;	# no break between: one unit
 			else
 				word = edge + w;	# with the padding of a link it starts
@@ -29319,6 +29417,17 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 					putopens(ln, mv, l, f.y);
 				}
 			}
+			else if(ln.content && it.nowrap && !onlyedges(ln) && (pb := joinedto(ln)) != nil && anywherejoin(pb, it.box) && ln.x + joinrun(il) > room(ln) + rmax(0.01, f.slack)) {
+				# two nowrap boxes with nothing between them: the
+				# boundary is their common ancestor's, whose
+				# overflow-wrap may break there
+				# (overflow-wrap-anywhere-nowrap-span-001)
+				mv := takeopens(ln);
+				lines = endline(f, ln, x0, first, 0) :: lines;
+				first = 0;
+				ln = newline(f, ln, opened);
+				putopens(ln, mv, l, f.y);
+			}
 			# an opening mark at a line's start is as text-spacing-trim
 			# has it: whole, or half-width on any line, or on those that
 			# do not begin a paragraph
@@ -31358,6 +31467,61 @@ avoiddepth(b: ref Box): int
 }
 
 # whether the text the line ends with may break anywhere
+# the overflow-wrap of the boundary between two texts' boxes, their
+# nearest common ancestor's, 0 where that does not wrap at all
+anywherejoin(a, b: ref Box): int
+{
+	if(a == b)
+		return 0;
+	for(p := a; p != nil; p = p.parent)
+		for(q := b; q != nil; q = q.parent)
+			if(p == q) {
+				if(p.st.whitespace == Style->Wnowrap || p.st.whitespace == Style->Wpre)
+					return 0;
+				return p.st.anywhere;
+			}
+	return 0;
+}
+
+# the box of the word that ends the line so far, nil after a space or
+# anything else
+joinedto(ln: ref Ln): ref Box
+{
+	for(fl := ln.frags; fl != nil; fl = tl fl) {
+		f := hd fl;
+		if(f.kind == Fspan || f.kind == Ftext && f.box != nil && f.box.kind != Ktext)
+			continue;
+		if(f.kind != Ftext || f.text == "" || f.text == "\u00AD" || isblankrun(f.text) || hangsep(f.text))
+			return nil;
+		return f.box;
+	}
+	return nil;
+}
+
+# how wide nowrap text is, to where another box's may break from it
+joinrun(il: list of ref Item): real
+{
+	w := 0.0;
+	prev: ref Box;
+	for(; il != nil; il = tl il) {
+		x := hd il;
+		case x.kind {
+		Iword or Ispace =>
+			if(!x.nowrap || prev != nil && anywherejoin(prev, x.box))
+				return w;
+			w += x.w;
+			prev = x.box;
+		Iopen or Iclose =>
+			w += edgew(x);
+		Ifloat or Iabs =>
+			;
+		* =>
+			return w;
+		}
+	}
+	return w;
+}
+
 anywherebefore(ln: ref Ln): int
 {
 	for(fl := ln.frags; fl != nil; fl = tl fl) {
@@ -34617,11 +34781,16 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 	layblock(l, k, cbw, cbh, nil, 0, 0);
 	# baseline: the last line box's, else the bottom margin edge
 	k.base = k.mt + k.h + k.mb;
+	bsrc := basesource(k.st);
 	btn := btnbox(k) && k.kind == Kblock;	# (its last line's whether or not it scrolls: scrollable-button-centering)
 	if(k.kind == Ktable || k.kind == Kflex || k.kind == Kgrid) {
 		# an inline table's is its first row's (CSS 2.2 §10.8.1); a flex
 		# or grid container's its first item's (Flexbox §8.5, Grid §10.1)
-		(ok, by) := firstbaseline(k);
+		(ok, by) := (0, 0);
+		if(bsrc == 2)
+			(ok, by) = lastbaseline(k);
+		else
+			(ok, by) = firstbaseline(k);
 		if(!ok && k.kind == Ktable && !(k.st.contain & Style->CTlayout))
 			(ok, by) = emptyrowbase(k);
 		if(ok) {
@@ -34630,10 +34799,14 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 			k.base = k.mt + by;
 		} else if(k.kind != Ktable && !(k.st.contain & Style->CTlayout) && (fi := firstitem(k)) != nil)
 			k.base = k.mt + fi.y + fi.h;	# none: its first item's border-box bottom (Flexbox §8.5): Wikipedia's ⋮ button, an icon in an inline-flex label, made its line 3px too tall when taken from the label's own bottom
-	} else if(k.kind != Kreplaced && (btn || k.st.overflowy == Style->Ovisible)) {
+	} else if(k.kind != Kreplaced && (btn || bsrc != 0 || k.st.overflowy == Style->Ovisible)) {
 		oib := ibase;
-		ibase = 1;
-		(ok, by) := lastbaseline(k);
+		ibase = bsrc != 2;
+		(ok, by) := (0, 0);
+		if(bsrc == 1)
+			(ok, by) = firstbaseline(k);
+		else
+			(ok, by) = lastbaseline(k);
 		ibase = oib;
 		if(ok)
 			k.base = k.mt + by;
@@ -34651,6 +34824,18 @@ layatomic1(l: ref L, k: ref Box, cbw, cbh: int)
 		k.base = k.mt + ctlbase(k);	# (its button's and its text's, as painted)
 	else if(k.kind == Kreplaced && checkable(k) && !(vlines && centralbase(k)))
 		k.base = k.mt + k.h;	# its border box stands on the line, not its margins', as browsers have it (checkbox-appearance-native-vertical-lr-baseline)
+}
+
+# baseline-source (Inline 3 4.1): 0 auto, 1 first, 2 last
+basesource(st: ref St): int
+{
+	for(l := st.kept; l != nil; l = tl l)
+		if((hd l).t0 == "baseline-source")
+			case (hd l).t1 {
+			"first" =>	return 1;
+			"last" =>	return 2;
+			}
+	return 0;
 }
 
 # the box of a button (not of what is generated in it)
@@ -48355,6 +48540,17 @@ scrolledto(p: Point, w, h: int)
 }
 
 hitoffset: Point;
+passedover: list of ref Box;	# not to be hit: they have been (passhit)
+lasthit: ref Box;
+
+passhit(on: int)
+{
+	if(!on)
+		passedover = nil;
+	else if(lasthit != nil)
+		passedover = lasthit :: passedover;
+	lasthit = nil;
+}
 
 hitoff(): Point
 {
@@ -48392,6 +48588,7 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 	cbclips = nil;
 	barq = nil;
 	painted = nil;
+	lasthit = b;
 	# an anonymous box (a block around inline content, an anonymous
 	# table part) is no element: what was clicked is the element it
 	# belongs to (github.com's file list: grid cells' anonymous blocks)
@@ -48582,6 +48779,9 @@ flowkid(k: ref Box, p, o: Point): (int, ref Box, int)
 # and can be set back)
 hittable(b: ref Box): int
 {
+	for(l := passedover; l != nil; l = tl l)
+		if(hd l == b)
+			return 0;
 	return b.st.visibility == Style->Vvisible && b.st.pointer;
 }
 
@@ -51774,6 +51974,7 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		colh = max(colh, f.ends[i]);
 		ocolh = max(ocolh, f.oends[i]);
 	}
+	(cth, ccolh) := (at - top + colh, colh);	# what the content takes
 	if(!b.st.colfill)
 		colh = max(colh, ocolh);
 	else if(og == nil && lim <= 0 && nc - c0 == 1 && f.flowed >= fgstart(f, c0))
@@ -51887,6 +52088,26 @@ mcrows(l: ref L, b: ref Box, mc: ref Mc, og: ref Fg, oy: int)
 		if((sz := containh(b)) >= 0)
 			bh = sz;	# (contain-size-multicol-001)
 		b.h = clamph(b, bh, mc.cbh);
+	}
+	if(og == nil && !pages && contentaligned(b.st.aligncontent)) {
+		# its columns and spanners together, in the room they leave
+		# (Align 3 5.1.2; align-content-multicol)
+		free := b.h - vextra(b) - cth;
+		dy := 0;
+		if(free > 0 || free < 0 && b.st.safe & 16r1000)
+			case b.st.aligncontent {
+			Style->ALcenter or Style->ALaround or Style->ALevenly =>
+				dy = half(free);
+			Style->ALend or Style->ALflowend =>
+				dy = free;
+			}
+		if(dy != 0) {
+			for(i = 0; i < nc; i++)
+				mc.at[i] += dy;
+			mc.colh = min(mc.colh, ccolh);
+			if(ruled(b.st))
+				b.gd = colgaps(b, mc);
+		}
 	}
 }
 
@@ -53063,8 +53284,8 @@ scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 			cr[n] |= (vy > 0 | (vy + vh < ph) << 2) << Style->CSscrollable;
 		if(root.st.snaptype != 0 && root.orth == nil) {
 			al: list of ref Snaparea;
-			for(i = 0; i < len root.kids; i++)
-				al = snapwalk(root.kids[i], root, root.x, root.y, al);
+			for(il := inner(root); il != nil; il = tl il)
+				al = snapwalk(hd il, root, root.x, root.y, al);
 			ty := root.st.snaptype;
 			snapped(cr, al, ty & (Style->SNx|Style->SNinline), ty & (Style->SNy|Style->SNblock), vx, vy, vw, vh, scrollpads(root.st, vw, vh), l0, max(0, pw - vw), 0, max(0, ph - vh), root.st.dirrtl, 0);
 		}
@@ -53890,6 +54111,16 @@ mathkids(b: ref Box): array of ref Box
 
 # what an element is laid out as: one without the children it should
 # have is a row (MathML Core 3.1.3)
+grouping(b: ref Box, n: int): int
+{
+	case mathname(b) {
+	"" or "mtd" or "mtr" or "mtable" or "math" =>	# ("": a cell's own row)
+		return 0;
+	}
+	r := mathrole(b, n);
+	return r == Mrow || r == Mpadded;
+}
+
 mathrole(b: ref Box, n: int): int
 {
 	nm := mathname(b);
@@ -53959,8 +54190,10 @@ spacelike(b: ref Box): int
 	case mathname(b) {
 	"mtext" or "mspace" =>
 		return 1;
-	"mrow" or "mstyle" or "mphantom" or "mpadded" or "maction" or "semantics" =>
-		ks := mathkids(b);
+	}
+	# (a row, whatever it is called: MathML Core's grouping elements)
+	ks := mathkids(b);
+	if(grouping(b, len ks)) {
 		for(i := 0; i < len ks; i++)
 			if(!spacelike(ks[i]))
 				return 0;
@@ -53984,8 +54217,10 @@ coreop(b: ref Box): ref Box
 			if(len ks == 0)
 				return nil;
 			b = ks[0];
-		"mrow" or "mstyle" or "mphantom" or "mpadded" =>
+		* =>
 			ks = mathkids(b);
+			if(!grouping(b, len ks))
+				return nil;
 			b = nil;
 			for(i := 0; i < len ks; i++)
 				if(!spacelike(ks[i])) {
@@ -53995,8 +54230,6 @@ coreop(b: ref Box): ref Box
 				}
 			if(b == nil)
 				return nil;
-		* =>
-			return nil;
 		}
 	}
 	return nil;

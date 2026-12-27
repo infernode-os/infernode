@@ -6377,6 +6377,10 @@ htextrects(id: int, sel: string, show: int): array of int
 	r := realmbyid(id);
 	if(r == nil)
 		return nil;
+	if(prefix(sel, "\u0000at ")) {
+		(nil, pl) := sys->tokenize(sel[4:], " ");
+		return hnodesat(r, int hd pl, int hd tl pl);
+	}
 	if(sel != nil && sel[0] == '@') {
 		# every highlight there is, "@name node from to ...", the lowest first
 		hl: list of (string, array of (int, int, int));
@@ -6749,6 +6753,20 @@ hbox(id, n: int): (int, int, int, int, int)
 	return b;
 }
 
+# all the elements at a point, topmost first (textrects' "\0at x y")
+hnodesat(r: ref Realm, x, y: int): array of int
+{
+	laidout(r);
+	layout->scrolledto(Point(r.s.scrollx, r.s.scroll), r.s.width, r.s.height);
+	l := r.pg.nodesat(int (real x * page->dpr()), int (real y * page->dpr()));
+	a := array[len l] of int;
+	for(i := 0; i < len a; i++) {
+		a[i] = hd l;
+		l = tl l;
+	}
+	return a;
+}
+
 hnodeat(id, x, y: int): int
 {
 	r := realmbyid(id);
@@ -6826,6 +6844,29 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if((w := realmbyid(int a[0])) == nil)
 			return (1, none, nil, nil);
 		return (1, array[] of {real newworker(w, q.s)}, nil, nil);
+	"decode" =>
+		# s: a charset or nothing, a newline, the bytes, one a character;
+		# a: 0 text in that charset, 1 HTML, 2 XML, which may say its own
+		for(i := 0; i < len q.s && q.s[i] != '\n'; i++)
+			;
+		if(i == len q.s)
+			return (1, none, nil, nil);
+		cs := q.s[0:i++];
+		b8 := array[len q.s - i] of byte;
+		for(j := 0; j < len b8; j++)
+			b8[j] = byte q.s[i+j];
+		kind := 0;
+		if(len a > 0)
+			kind = int a[0];
+		case kind {
+		1 =>	cs = html->charset(b8, cs);
+		2 =>	cs = html->xmlcharset(b8, cs);
+		* =>
+			if(cs == nil)
+				cs = "utf-8";
+			cs = html->charset(b8, cs);
+		}
+		return (1, nil, array[] of {html->decode(b8, cs), cs}, nil);
 	"endworker" =>
 		if((w := realmbyid(int a[0])) != nil)
 			endworker(w);
@@ -7299,6 +7340,9 @@ hcomputed(id, n: int, prop: string): string
 			return "1";
 		return "0";
 	}
+	asis := prefix(prop, "\u0000asis ");	# as computed, whatever a layout makes of it (typedom.js)
+	if(asis)
+		prop = prop[len "\u0000asis ":];
 	if(prop == "\u0000transform") {	# its functions (typedom.js)
 		styled(r);
 		return r.pg.transformof(n);
@@ -7312,6 +7356,8 @@ hcomputed(id, n: int, prop: string): string
 			return "";
 		return "1";
 	}
+	if(prefix(prop, "\u0000fnprelude "))	# an @function's prelude, taken apart (cssrules.js)
+		return style->fnprelude(css->tokenize(prop[11:]));
 	if(prefix(prop, "\u0000transformed ")) {	# text of n's, as its text-transform shows it
 		styled(r);
 		t := prop[13:];
@@ -7417,11 +7463,13 @@ hcomputed(id, n: int, prop: string): string
 			"first-letter" =>	a = c.firstletter;
 			"first-line" =>	a = c.firstline;
 			"placeholder" =>	a = c.placeholder;
+			"selection" or "target-text" or "spelling-error" or "grammar-error" or "search-text" =>
+				a = c.st;
 			"backdrop" =>
 				if(n < len c.st && c.st[n] != nil)
 					st = c.st[n].backdrop;
 			* =>
-				if(which == "selection" || which == "target-text" || prefix(which, "highlight("))
+				if(prefix(which, "highlight("))
 					a = c.st;
 			}
 		if(n < len a)
@@ -7576,7 +7624,7 @@ hcomputed(id, n: int, prop: string): string
 		return gv;
 	}
 	(w, h) := (0, 0);
-	if((!ps || st != nil && st.position != Style->Pstatic || prop == "width" || prop == "height") && haslayout(prop) && (u := used(r, n, st, prop, ps)) != nil)
+	if((!asis || st != nil && st.anch != 0) && (!ps || st != nil && st.position != Style->Pstatic || prop == "width" || prop == "height") && haslayout(prop) && (u := used(r, n, st, prop, ps)) != nil)
 		return u;
 	case prop {
 	"appearance" =>
@@ -7765,6 +7813,36 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 psew: string;
 psest: ref Style->St;
 
+# the used paddings and margins, each top, right, bottom and left as the
+# page has them, of a box laid out turned: which side of it is which is
+# told by its style, turned with it (layout's xpose); nil if it is not
+sidesof(b: ref Box, st: ref Style->St): array of int
+{
+	t := b.st;
+	from := array[] of {st.pt, st.pr, st.pb, st.pl, st.mt, st.mr, st.mb, st.ml};
+	have := array[] of {t.pt, t.pr, t.pb, t.pl, t.mt, t.mr, t.mb, t.ml};
+	used := array[] of {b.pt, b.pr, b.pb, b.pl, b.mt, b.mr, b.mb, b.ml};
+	turns := array[] of {
+		array[] of {1, 2, 3, 0},	# its top the page's right, ...
+		array[] of {3, 2, 1, 0},
+		array[] of {1, 0, 3, 2},
+		array[] of {3, 0, 1, 2},
+	};
+	for(i := 0; i < len turns; i++) {
+		r := array[8] of int;
+		for(k := 0; k < 8; k++) {
+			j := turns[i][k & 3] + (k & 4);
+			(x, y) := (have[k], from[j]);
+			if(x.kind != y.kind || x.px != y.px || x.pct != y.pct)
+				break;
+			r[j] = used[k];
+		}
+		if(k == 8)
+			return r;
+	}
+	return nil;
+}
+
 haslayout(prop: string): int
 {
 	case prop {
@@ -7894,7 +7972,9 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 		vh = v;	# (its border box's)
 		if(!st.borderbox) {
 			(pt, pr, pb, pl) := (b.pt, b.pr, b.pb, b.pl);
-			if(b.st.xposed || st.wmode != Style->WMhtb)	# laid out turned: its sides are not the page's
+			if(b.st.xposed && (sd := sidesof(b, st)) != nil)
+				(pt, pr, pb, pl) = (sd[0], sd[1], sd[2], sd[3]);
+			else if(b.st.xposed || st.wmode != Style->WMhtb)	# laid out turned: its sides are not the page's
 				(pt, pr, pb, pl) = (int st.pt.resolve(0.0), int st.pr.resolve(0.0), int st.pb.resolve(0.0), int st.pl.resolve(0.0));
 			if(prop == "height")
 				v -= pt + pb + st.bt + st.bb;
@@ -7925,6 +8005,20 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 		if(prop == "width" && v > 0 && v < b.w + 1 && b.orth == nil && st.wmode == Style->WMhtb && !b.st.xposed)
 			f = layout->widthfrac(b);	# (a script that sets it again has what it had: compute-kind-widget-no-fallback-props-001)
 		return cssom->length(real v + f);
+	"margin-top" or "margin-right" or "margin-bottom" or "margin-left" or "padding-top" or "padding-right" or "padding-bottom" or "padding-left" =>
+		if(b.st.xposed && (sd := sidesof(b, st)) != nil) {
+			i := 0;
+			case prop[len prop - 3:] {
+			"ght" =>	i = 1;
+			"tom" =>	i = 2;
+			"eft" =>	i = 3;
+			}
+			if(prop[0] == 'm')
+				i += 4;
+			return cssom->length(real sd[i]);
+		}
+	}
+	case prop {
 	"margin-top" =>	return cssom->length(real b.mt);
 	"margin-right" =>	return cssom->length(real b.mr);
 	"margin-bottom" =>	return cssom->length(real b.mb);

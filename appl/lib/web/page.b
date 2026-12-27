@@ -5506,6 +5506,35 @@ Pg.nodeat(p: self ref Pg, x, y: int): int
 	return n;
 }
 
+Pg.nodesat(p: self ref Pg, x, y: int): list of int
+{
+	l, r: list of int;
+	p.take();
+	{
+		layout->passhit(0);
+		n := nodeat1(p, x, y);
+		b: ref Box;
+		for(i := 0; i < 1000; i++) {
+			if(n > 0 && (l == nil || hd l != n))
+				l = n :: l;
+			layout->passhit(1);
+			(n, b) = layout->boxat(p.root, Point(x, y));
+			if(b == nil)
+				break;
+		}
+		layout->passhit(0);
+	} exception e {
+	"*" =>
+		layout->passhit(0);
+		p.give();
+		raise e;
+	}
+	p.give();
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
 nodeat1(p: ref Pg, x, y: int): int
 {
 	(n, b) := layout->boxat(p.root, Point(x, y));
@@ -8699,7 +8728,8 @@ picpixels(p: ref Pg, n: int, u: string, w, h, stored: int): (ref Image, ref Imag
 	}
 	if(pic.img == nil && pic.svg == nil)
 		return none;
-	readable := mayread(p.url, pic.final);
+	# (what another origin redirected here is that origin's answer too)
+	readable := mayread(p.url, pic.final) && mayread(p.url, u);
 	if(!readable && n > 0 && d.hasattr(n, "crossorigin")) {
 		# (what is shown was not asked for in CORS mode: asked for again)
 		cors := "anonymous";

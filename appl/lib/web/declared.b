@@ -956,12 +956,43 @@ hasvar(v: array of ref Tok): int
 	return 0;
 }
 
+# random-item( <declaration-value>, [ <declaration-value>? ]# )
+# (Values 5 9.4): the first is there, and one in braces is that alone
+randomitem(v: array of ref Tok): int
+{
+	(parts, words, braces) := (0, 0, 0);
+	for(i := 0; i <= len v; i++) {
+		if(i == len v || v[i].kind == Kcomma) {
+			if(parts == 0 && words == 0 || braces && words > 1)
+				return 0;
+			parts++;
+			(words, braces) = (0, 0);
+			continue;
+		}
+		case v[i].kind {
+		Css->Kws =>	continue;
+		Css->Ksemicolon =>	return 0;
+		Css->Kdelim =>
+			if(v[i].s == "!")
+				return 0;
+		Css->Kblock =>
+			if(v[i].s == "{")
+				braces = 1;
+		}
+		words++;
+	}
+	return parts >= 2;
+}
+
 bad(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++) {
 		case v[i].kind {
 		Css->Kbadstring or Css->Kbadurl or Css->Krparen or Css->Krbracket or Css->Krbrace =>
 			return 1;
+		Css->Kfunction =>
+			if(lower(v[i].s) == "random-item" && !randomitem(v[i].kids))
+				return 1;
 		}
 		if(v[i].kids != nil && bad(v[i].kids))
 			return 1;
@@ -1005,6 +1036,7 @@ declare(p, value: string): (int, string, list of (string, string))
 	}
 	lock <-= 1;
 	{
+		ofprop = q.name;
 		r := declare1(q, v);
 		<-lock;
 		return r;
@@ -1034,10 +1066,22 @@ rules(q: ref Prop, v: array of ref Tok): (int, string, list of (string, string))
 	return (1, w[3], f);
 }
 
+# how many repeat(auto, ...)s a list has: one at most
+autos(v: array of ref Tok): int
+{
+	n := 0;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && lower(v[i].s) == "repeat" && len (k := nows(v[i].kids)) > 0 && k[0].kind == Kident && lower(k[0].s) == "auto")
+			n++;
+	return n;
+}
+
 # the widths, styles and colours of such a list, and all of it
 rulelist(q: ref Prop, v: array of ref Tok, top: int): (int, array of string)
 {
 	w := array[4] of string;
+	if(top && autos(v) > 1)
+		return (0, nil);
 	pre := "column-rule-";
 	if(q.name != "column-rule")
 		pre = "row-rule-";
@@ -1110,6 +1154,10 @@ declare1(q: ref Prop, v: array of ref Tok): (int, string, list of (string, strin
 	r := whole(gsyntax(q), v);
 	if(r == nil)
 		return (0, nil, nil);
+	if((suffix(q.name, "rule-width") || suffix(q.name, "rule-style") || suffix(q.name, "rule-color")) && autos(v) > 1)
+		return (0, nil, nil);
+	if(q.name == "font" && len v == 1 && v[0].kind == Kident)
+		return (1, lower(v[0].s), each(q, ""));	# a system font: what its longhands are is not said (CSSOM: system-fonts-serialization)
 	if(q.long == nil) {
 		if(r.s == nil)
 			return (0, nil, nil);
@@ -2264,7 +2312,7 @@ assemble(p: string, vals: array of string): string
 			return nil;
 		for(l := list of {"font-style", "font-variant-caps", "font-weight", "font-stretch"}; l != nil; l = tl l)
 			if((t := value(n, hd l)) != "normal") {
-				if(hd l == "font-stretch" && len t > 0 && t[len t - 1] == '%') {
+				if(hd l == "font-stretch" && len t > 0 && (t[len t - 1] == '%' || prefix(t, "calc("))) {
 					# (the shorthand has the words alone)
 					if((t = stretchword(t)) == nil)
 						return nil;
@@ -2349,7 +2397,10 @@ assemble(p: string, vals: array of string): string
 		k := 0;
 		for(l := q.long; l != nil; l = tl l) {
 			a[k] = commas(vals[k]);
-			if(hd l != "background-color" && !(p == "animation" && prefix(hd l, "animation-range"))) {
+			if(prefix(hd l, "mask-border-")) {	# (reset, never said: Masking 1 7.8)
+				if(vals[k] != init1(hd l))
+					return nil;
+			} else if(hd l != "background-color" && !(p == "animation" && prefix(hd l, "animation-range"))) {
 				if(n == 0)
 					n = len a[k];
 				else if(len a[k] != n)
@@ -2373,6 +2424,8 @@ assemble(p: string, vals: array of string): string
 						return nil;
 					continue;
 				}
+				if(prefix(hd l, "mask-border-"))
+					continue;
 				x := a[j][i];
 				case hd l {
 				"background-position-x" =>
@@ -3321,6 +3374,8 @@ calc(t: ref Tok, kinds: int): ref X
 	pctof = 0;
 	if(kinds & PCT)
 		pctof = kinds & (LEN|ANG|TIME);
+	else if(haspct(t.kids))
+		return nil;	# (nothing for it to be of, even inside sign(): percentage-without-context)
 	{
 		x = mathfn(t);
 	} exception {
@@ -3337,6 +3392,23 @@ calc(t: ref Tok, kinds: int): ref X
 		if((kinds & b) && isa(x.t, b) && (!mixed || (kinds & PCT)))
 			return x;
 	return nil;
+}
+
+haspct(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kpercent || v[i].kids != nil && !(v[i].kind == Kfunction && isanchor(v[i].s)) && haspct(v[i].kids))
+			return 1;
+	return 0;
+}
+
+isanchor(s: string): int
+{
+	case lower(s) {
+	"anchor" or "anchor-size" or "var" or "env" or "attr" =>
+		return 1;
+	}
+	return 0;
 }
 
 calctext(x: ref X): string
@@ -4377,6 +4449,17 @@ family(v: array of ref Tok, i: int): list of ref M
 	return one(e, s);
 }
 
+ofprop: string;	# the property declared
+
+absolute(u: string): int
+{
+	case lower(u) {
+	"in" or "cm" or "mm" or "q" or "pt" or "pc" =>
+		return 1;
+	}
+	return 0;
+}
+
 calcsize(t: ref Tok): string
 {
 	if(t.kind != Kfunction || lower(t.s) != "calc-size")
@@ -4388,8 +4471,16 @@ calcsize(t: ref Tok): string
 	if(len b != 1)
 		return nil;
 	s := kwin(b[0], list of {"any", "auto", "min-content", "max-content", "fit-content", "stretch", "content", "contain", "-webkit-fill-available"});
-	if(s == nil && (s = calcsize(b[0])) == nil && (s = numeric(b[0], LEN|PCT|Z0, nil)) == nil)
+	# (what the property takes alone, and no other)
+	if(s == "content" && ofprop != "flex-basis" && ofprop != "flex" && ofprop != "" ||
+	   s == "auto" && prefix(ofprop, "max-"))
 		return nil;
+	if(s == nil && (s = calcsize(b[0])) == nil) {
+		if((s = numeric(b[0], LEN|PCT, nil)) == nil)
+			return nil;
+		if(b[0].kind == Kdimension && absolute(b[0].s))
+			s = xtext(arg(b), 1);
+	}
 	was := sizeword;
 	sizeword = s != "any";
 	x: ref X;
@@ -4402,10 +4493,7 @@ calcsize(t: ref Tok): string
 	}
 	sizeword = was;
 	if(!isa(x.t, LEN) && !isa(x.t, PCT))
-		if(x.op != Xnum || x.n != 0.0)
-			return nil;
-		else
-			x = leaf(0.0, "px");
+		return nil;
 	return "calc-size(" + s + ", " + xtext(x, 1) + ")";
 }
 
@@ -4992,6 +5080,8 @@ pathtext(s: string): string
 
 stretchword(t: string): string
 {
+	if(prefix(t, "calc(") && len t > 6)
+		t = t[5:len t - 1];
 	case t {
 	"50%" =>	return "ultra-condensed";
 	"62.5%" =>	return "extra-condensed";

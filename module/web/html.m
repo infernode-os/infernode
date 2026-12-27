@@ -31,6 +31,8 @@ Html: module
 	scripting:	fn(on: int);
 
 	charset:	fn(data: array of byte, transport: string): string;	# the sniffing used by parse
+	xmlcharset:	fn(data: array of byte, transport: string): string;	# and by parsexml
+	decode:	fn(data: array of byte, cs: string): string;	# from one of those (its byte order mark dropped)
 
 	# A stylesheet's text (CSS Syntax 3 §3.2): from its byte order mark,
 	# else the transport's charset, else its @charset rule, else the

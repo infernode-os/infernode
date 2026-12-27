@@ -175,10 +175,8 @@ otherns(uri: string): int
 }
 
 
-parsexml(data: array of byte, cs, url: string): ref Doc
+xmlcharset(data: array of byte, cs: string): string
 {
-	if(sys == nil)
-		init();
 	if(cs == nil) {
 		cs = "utf-8";
 		if(len data > 5 && string data[0:5] == "<?xml") {
@@ -190,7 +188,14 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				cs = v;
 		}
 	}
-	cs = charset(data, cs);
+	return charset(data, cs);
+}
+
+parsexml(data: array of byte, cs, url: string): ref Doc
+{
+	if(sys == nil)
+		init();
+	cs = xmlcharset(data, cs);
 	if(len data >= 3 && data[0] == byte 16rEF && data[1] == byte 16rBB && data[2] == byte 16rBF)
 		data = data[3:];
 	s := normnl(decode(data, cs));
@@ -805,8 +810,11 @@ attrval(tag, name: string): string
 
 decode(data: array of byte, cs: string): string
 {
-	if(cs == "utf-8" || cs == nil)
+	if(cs == "utf-8" || cs == nil) {
+		if(len data >= 3 && data[0] == byte 16rEF && data[1] == byte 16rBB && data[2] == byte 16rBF)
+			data = data[3:];
 		return string data;
+	}
 	if(cs == "utf-16" || cs == "utf-16be" || cs == "utf-16le")
 		return utf16(data, cs);
 	if(convcs == nil) {

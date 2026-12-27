@@ -3651,7 +3651,9 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 			return summed(pn, x, added);
 		return summed(pn, y, added);
 	}
-	ends := (q == 0.0 || q == 1.0) && !(st.kwsizes && issize(pn));
+	# (where one is a calc-size() the ends are of the basis the two share:
+	# calc-size-height-interpolation)
+	ends := (q == 0.0 || q == 1.0) && !(issize(pn) && (st.kwsizes || iscalcsize(x) != iscalcsize(y)));
 	if(ends && iswide(x) == nil && iswide(y) == nil && !asmixed(pn, x, y)) {
 		if(pn == "d" && (dl := interplist(x, y, q)) != nil)
 			return dl;	# (as what is mixed is said, from the origin)
@@ -5794,7 +5796,7 @@ mixvars(a, b: array of ref Tok, q: real, sum: int): array of ref Tok
 			v += (w - v) * q;
 		if(s != "")
 			s += ", ";
-		s += sys->sprint("\"%s\" %.17g", tag, math->rint(v * 1.0e6) / 1.0e6);
+		s += sys->sprint("\"%s\" %.17g", tag, math->rint(fmax(-3.40282e38, fmin(3.40282e38, v)) * 1.0e3) / 1.0e3);	# (a timing function said to six places is no nearer)
 	}
 	return css->tokenize(s);
 }
@@ -7332,7 +7334,7 @@ colormixv(a, b: array of ref Tok, q: real): array of ref Tok
 					r[i] = math->fmax(0.0, math->fmin(255.0, (x + (y - x) * q) / al));
 			}
 			return trim(css->tokenize(sys->sprint("rgba(%d, %d, %d, %.4g)",
-				int math->floor(r[0] + 0.5 + 1e-4), int math->floor(r[1] + 0.5 + 1e-4), int math->floor(r[2] + 0.5 + 1e-4), math->fmin(1.0, al / 255.0))));
+				int math->floor(r[0] + 0.501), int math->floor(r[1] + 0.501), int math->floor(r[2] + 0.501), math->fmin(1.0, al / 255.0))));
 		}
 	}
 	return trim(css->tokenize(sys->sprint("color-mix(in %s, %s %g%%, %s %g%%)", sp,
@@ -9682,7 +9684,7 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 		x := c[i];
 		case x.kind {
 		Css->Stype =>
-			if(d.xml) {
+			if(d.xml || nd.ns < 0 || nd.ns >= 16) {	# (these an XML document a script parsed has)
 				nm := nd.name;
 				if(nd.ns < 0 || nd.ns >= 16)	# (with its prefix, as written)
 					nm = localpart(nm);
@@ -15454,7 +15456,7 @@ zshadows(a: array of ref Shadow, k: real): array of ref Shadow
 		return nil;
 	r := array[len a] of ref Shadow;
 	for(i := 0; i < len a; i++)
-		r[i] = ref Shadow(a[i].x * k, a[i].y * k, a[i].blur * k, a[i].spread * k, a[i].color, a[i].inset);
+		r[i] = ref Shadow(a[i].x * k, a[i].y * k, a[i].blur * k, a[i].spread * k, a[i].color, a[i].inset, a[i].exact);
 	return r;
 }
 
@@ -19382,6 +19384,7 @@ isnum(e: ref Expr): int
 # image(<color>), a plain colour as an image (Images 4 §2.5), as the
 # gradient that is it (clip-border-area-text); nil when it is neither
 # that nor any other function
+Plainimage: con 2.0;	# a function token's n: it was image() (cssom says it so)
 plainimage(t: ref Tok): ref Tok
 {
 	if(t.kind != Kfunction || lower(t.s) != "image")
@@ -19395,7 +19398,7 @@ plainimage(t: ref Tok): ref Tok
 	d[0:] = k;
 	d[n] = ref Tok(Kcomma, ",", 0.0, 0, nil);
 	d[n+1:] = k;
-	return ref Tok(Kfunction, "linear-gradient", 0.0, 0, d);
+	return ref Tok(Kfunction, "linear-gradient", Plainimage, 0, d);
 }
 
 gradok(t: ref Tok): int
@@ -19657,8 +19660,8 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 			return (1, kw(Lmin));
 		"max-content" or "-webkit-max-content" =>
 			return (1, kw(Lmax));
-		"fit-content" or "-webkit-fit-content" or "-moz-fit-content" =>
-			return (1, kw(Lfit));
+		"fit-content" or "-webkit-fit-content" or "-moz-fit-content" or "contain" =>
+			return (1, kw(Lfit));	# (contain: with no ratio, fit-content)
 		}
 	if(len v == 1 && v[0].kind == Kfunction && lower(v[0].s) == "stretch") {
 		# stretch(<length-percentage>): the margin box's size, its
@@ -19720,7 +19723,10 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		if(len args != 2)
 			return (0, kw(Lauto));
 		b = nows(hd args);
-		e = linsize(sizeby(e, linsize(trim(hd tl args), ctx)), ctx);
+		if(len b == 1 && b[0].kind == Kident && lower(b[0].s) == "any")
+			e = sizeby(e, trim(hd tl args));	# (its percentages kept: fixed-layout-2)
+		else
+			e = linsize(sizeby(e, linsize(trim(hd tl args), ctx)), ctx);
 	}
 	if(len b != 1)
 		return (0, kw(Lauto));
@@ -19731,7 +19737,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	"auto" => k = Lauto;
 	"min-content" => k = Lmin;
 	"max-content" => k = Lmax;
-	"fit-content" => k = Lfit;
+	"fit-content" or "contain" => k = Lfit;
 	"stretch" or "-webkit-fill-available" => k = Lstretch;
 	"content" => k = Lcontent;	# (flex-basis's)
 	"any" => return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e)}, ctx);
@@ -27292,7 +27298,7 @@ shadows(v: array of ref Tok, ctx: ref Ctx): array of ref Shadow
 	i := 0;
 	for(; parts != nil; parts = tl parts) {
 		x := nows(hd parts);
-		s := ref Shadow(0.0, 0.0, 0.0, 0.0, Ccurrent, 0);
+		s := ref Shadow(0.0, 0.0, 0.0, 0.0, Ccurrent, 0, nil);
 		nl := 0;
 		ncol := 0;
 		for(k := 0; k < len x; k++) {
@@ -27322,6 +27328,8 @@ shadows(v: array of ref Tok, ctx: ref Ctx): array of ref Shadow
 			if(!okc || ncol++ > 0)
 				return nil;
 			s.color = c;
+			if(x[k].kind == Kfunction && !plaincolour(x[k]) && (s.exact = exactcolour(x[k], mixcur)) != nil && s.exact.legacy)
+				s.exact = nil;
 		}
 		if(nl < 2)
 			return nil;
@@ -27367,16 +27375,16 @@ pickimages(v: array of ref Tok, ctx: ref Ctx): (int, array of ref Tok)
 			if(!ok)
 				return (0, nil);
 			t = im;
-			if(t == nil)
-				t = ref Tok(Kurl, "data:,", 0.0, 0, nil);	# an image that is none
 		"light-dark" =>
 			args := splitcommas(t.kids);
 			if(len args != 2)
 				continue;
 			(l, d) := (nows(hd args), nows(hd tl args));
-			if(len l != 1 || len d != 1 || !imagetok(l[0]) && !imagetok(d[0]))
+			if(len l == 1 && len d == 1 && (lightdarkimage(l[0]) || lightdarkimage(d[0])))
+				;
+			else if(len l != 1 || len d != 1 || !imagetok(l[0]) && !imagetok(d[0]) && (ident(l) != "none" || ident(d) != "none"))
 				continue;	# (of colours)
-			if(!imagetok(l[0]) && ident(l) != "none" || !imagetok(d[0]) && ident(d) != "none")
+			if(!imagetok(l[0]) && !lightdarkimage(l[0]) && ident(l) != "none" || !imagetok(d[0]) && !lightdarkimage(d[0]) && ident(d) != "none")
 				return (0, nil);
 			dark := schemedark;
 			if(dark < 0 && lastenv != nil)
@@ -27387,6 +27395,14 @@ pickimages(v: array of ref Tok, ctx: ref Ctx): (int, array of ref Tok)
 			if(!ok)
 				return (0, nil);
 			t = x[0];
+			while(t.kind == Kfunction && lower(t.s) == "light-dark") {
+				(ok, x) = pickimages(array[] of {t}, ctx);
+				if(!ok || x[0] == t)
+					return (0, nil);
+				t = x[0];
+			}
+			if(t.kind == Kident)	# (none: Color 5 7.1)
+				t = trim(css->tokenize("image(transparent)"))[0];
 		* =>
 			if(!haslightdark(t.kids))
 				continue;
@@ -27399,6 +27415,19 @@ pickimages(v: array of ref Tok, ctx: ref Ctx): (int, array of ref Tok)
 		r[i] = t;
 	}
 	return (1, r);
+}
+
+# a light-dark() of images
+lightdarkimage(t: ref Tok): int
+{
+	if(t.kind != Kfunction || lower(t.s) != "light-dark")
+		return 0;
+	for(l := splitcommas(t.kids); l != nil; l = tl l) {
+		x := nows(hd l);
+		if(len x != 1 || !imagetok(x[0]) && !lightdarkimage(x[0]) && ident(x) != "none")
+			return 0;
+	}
+	return 1;
 }
 
 haslightdark(v: array of ref Tok): int
@@ -27567,9 +27596,11 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 		if(best == nil || bestres < want && res > bestres || bestres > want && res >= want && res < bestres)
 			(best, bestres) = (im, res);
 	}
-	if(best != nil && best.kind == Kurl && bestres != 1.0)
+	if(best == nil)
+		best = ref Tok(Kurl, "data:,", 0.0, 0, nil);	# an image that is none
+	if(best.kind == Kurl && bestres != 1.0 && bestres != 0.0)
 		best = ref Tok(Kurl, best.s, bestres, best.flag, best.kids);	# (n: the image's pixels to a px: layout's imgres)
-	if(best != nil && best.kind == Kurl) {
+	if(best.kind == Kurl) {
 		all := array[len said] of ref Tok;
 		for(i := len all - 1; i >= 0; i--) {
 			all[i] = hd said;

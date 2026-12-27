@@ -292,3 +292,5 @@ html/canvas/element/manual/text/canvas.2d.fontStretch.expanded.html
 css/css-backgrounds/animations/two-background-color-animation-diff-length1.html
 html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.drawImage.w.html
 html/canvas/offscreen/text/canvas.2d.fontStretch.semi-expanded.html
+# 2026-12-27: failed under the full run's load, passed alone 3x on the gated build
+html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.fillRect.w.html

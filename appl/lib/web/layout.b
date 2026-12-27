@@ -1170,6 +1170,8 @@ chosen(b: ref B, n: int): int
 			if(r == 0)
 				r = o;
 		}
+	if(b.d.hasattr(n, "\0none"))	# (a page's script chose none)
+		return 0;
 	return r;
 }
 
@@ -1771,6 +1773,29 @@ orthwrap(k: ref Box): ref Box
 	w := newbox(Kblock, k.inl, 0, ws);
 	ks := ref *st;
 	(ks.mt, ks.mr, ks.mb, ks.ml) = (init.mt, init.mt, init.mt, init.mt);
+	# (a border's first width is medium's, though none is drawn)
+	(ws.bt, ws.br, ws.bb, ws.bl) = (0, 0, 0, 0);
+	# the sizes it is given are the wrapper's, as its parent sees them,
+	# and it fills those (flex-item-compressible-002)
+	(hx, vx, hb, vb) := (0.0, 0.0, 0, 0);
+	if(!st.borderbox)
+		(hx, vx, hb, vb) = (pxlen(st.pl) + pxlen(st.pr), pxlen(st.pt) + pxlen(st.pb), st.bl + st.br, st.bt + st.bb);
+	ks.borderbox = 1;
+	ks.width = bblen(st.width, hx, hb);
+	ks.minwidth = bblen(st.minwidth, hx, hb);
+	ks.maxwidth = bblen(st.maxwidth, hx, hb);
+	ks.height = bblen(st.height, vx, vb);
+	ks.minheight = bblen(st.minheight, vx, vb);
+	ks.maxheight = bblen(st.maxheight, vx, vb);
+	full := Style->Len(Style->Lpx, 0.0, 100.0, nil);
+	if(st.width.kind == Style->Lpx || st.width.kind == Style->Lcalc) {
+		(ws.width, ws.minwidth, ws.maxwidth) = (ks.width, ks.minwidth, ks.maxwidth);
+		(ks.width, ks.minwidth, ks.maxwidth) = (full, init.minwidth, init.maxwidth);
+	}
+	if(st.height.kind == Style->Lpx || st.height.kind == Style->Lcalc) {
+		(ws.height, ws.minheight, ws.maxheight) = (ks.height, ks.minheight, ks.maxheight);
+		(ks.height, ks.minheight, ks.maxheight) = (full, init.minheight, init.maxheight);
+	}
 	ks.position = Style->Pstatic;
 	ks.float = Style->Fnone;
 	ks.display = Style->Dblock;
@@ -4400,7 +4425,7 @@ children(b: ref B, n: int, st: ref St): list of ref Box
 	if(reuse != nil)
 		reusekids(b, n, c);
 	inselect := b.d.nodes[n].ns == Dom->HTML && b.d.nodes[n].tag == Dom->Tselect;
-	if(b.d.nodes[n].name == "selectedcontent" && b.d.nodes[n].ns == Dom->HTML && (o := selectedoption(b, n)) != 0) {
+	if(b.d.nodes[n].name == "selectedcontent" && b.d.nodes[n].ns == Dom->HTML && !b.d.hasattr(n, "\0mirrored") && (o := selectedoption(b, n)) != 0) {
 		# it shows what the chosen option holds (HTML �4.10.11);
 		# its nodes are not cloned into the document
 		if((lb := b.d.attr(o, "label")) != nil) {
@@ -9098,8 +9123,8 @@ spech(b: ref Box, v: Len, cbh: int): int
 		if(cbh < 0 && (v.kind == Style->Lcalc || v.pct != 0.0))
 			return -1;
 		h := res(v, cbh);
-		if(!b.st.borderbox)
-			h += vextra(b);
+		if(!b.st.borderbox && !(b.kind == Kcell && curdoc != nil && curdoc.quirks == 1 && v.kind == Style->Lpx && v.pct == 0.0))
+			h += vextra(b);	# (in quirks mode a cell's height is its border box's: Quirks 3.7, tentative/table-quirks)
 		return h;
 	Style->Lstretch =>
 		if(zlen(v)) {
@@ -13368,7 +13393,15 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	rowfloor := -1;
 	if(ch < 0)
 		rowfloor = repfloor(b, 0, cbh);
-	(rows, rownames) := tracksmin(grows, ch, rowgap, rowfloor);
+	rowcap := -1;
+	if(ch < 0 && b.st.maxheight.kind != Style->Lnone && (rowcap = spech(b, b.st.maxheight, cbh)) >= 0)
+		rowcap = max(max(rowcap - vextra(b), rowfloor), 1);	# as many as fit the most it may be (7.2.3.2; grid-auto-repeat-max-size-001)
+	rows: array of ref Track;
+	rownames: array of list of string;
+	if(rowcap >= 0)
+		(rows, rownames) = tracks(grows, rowcap, rowgap);
+	else
+		(rows, rownames) = tracksmin(grows, ch, rowgap, rowfloor);
 	(ocnames, ornames) := (colnames, rownames);	# its own, for getComputedStyle
 	# a subgrid's tracks in an axis are its parent's, as the parent
 	# sized them (Grid 2 §9)
@@ -18227,7 +18260,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 		maxspan = n;
 	inc := array[n] of real;
 	spans: list of (int, int, int, int);
-	frsp: list of (int, int, real);	# items spanning flexible tracks: their minimums
+	frsp: list of (int, int, real, int);	# items spanning flexible tracks: their minimums, and whether they are the items' own (saidmin)
 	maxdef: list of (int, int, real);	# spanning items' max-content contributions to max-content minimums
 	for(pass := 1; pass <= maxspan; pass++) {
 		for(q := 0; q < n; q++)
@@ -18342,6 +18375,12 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 						m = vextra(k);
 					if(m + k.mt + k.mb < mn)
 						mn = m + k.mt + k.mb;
+				} else if(k.st.minheight.kind == Style->Lpx && k.st.minheight.pct == 0.0 && k.st.height.kind == Style->Lauto &&
+				   k.orth == nil && nspan == 1 && a0 < n && t[a0].lo.kind == Tauto && !issubgrid(k, cols)) {
+					# its min-height, where it has one, as columns have it above
+					m := saidmin(k, cols, mn);
+					if(m < mn)
+						mn = m;
 				}
 			}
 			mn += g.extra;
@@ -18396,8 +18435,14 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				# constraint, where its limited min-content
 				# contribution takes its place (Chromium: cols-003-mix1
 				# against cols-001-fr)
+				# A size or a minimum the item is given counts always
+				# (grid-flex-track-intrinsic-sizes-001, -003)
 				if(cols && b.st.width.kind == Style->Lmin || !cols && b.st.height.kind == Style->Lmin)
-					frsp = (a0, a1, real mn + mnf - real (gap * (nspan - 1))) :: frsp;
+					frsp = (a0, a1, real mn + mnf - real (gap * (nspan - 1)), 0) :: frsp;
+				else if((cols && b.st.width.kind == Style->Lmax || !cols && b.st.height.kind == Style->Lmax))
+					;	# (the lanes' own reference has it so: grid-lanes-intrinsic-sizing-rows-004-mix1)
+				else if(!g.empty && !g.turn && !issubgrid(k, cols) && (sm := saidmin(k, cols, mn)) >= 0)
+					frsp = (a0, a1, real sm - real (gap * (nspan - 1)), 1) :: frsp;
 				continue;	# spanning fr tracks: left to the fr step
 			}
 			need := real mn + mnf - have;
@@ -18492,7 +18537,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 	if(frsp != nil) {
 		finc := array[n] of {* => 0.0};
 		for(; frsp != nil; frsp = tl frsp) {
-			(f0, f1, fmn) := hd frsp;
+			(f0, f1, fmn, said) := hd frsp;
 			have := 0.0;
 			fs := 0.0;
 			nf := 0;
@@ -18504,7 +18549,7 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				}
 			}
 			need := fmn - have;
-			if(need <= 0.0 || nf != 1)
+			if(need <= 0.0 || nf == 0 || nf != 1 && !said)
 				continue;	# (Chromium grows a single flexible track alone: an item over 1fr 2fr leaves the fr step to share it)
 			for(j = f0; j < f1 && j < n; j++)
 				if(t[j].hi.kind == Tfr && intrinsiclo(t[j])) {
@@ -18591,7 +18636,13 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					t[i].base = unit * t[i].hi.v;
 			break;
 		}
-		return;
+		if(sumfr >= 1.0)
+			return;
+		# factors of less than one leave some of it for the auto tracks
+		free = left;
+		for(i = 0; i < n; i++)
+			if(t[i].hi.kind == Tfr)
+				free -= t[i].base;
 	}
 	# else stretch auto tracks, when the content is to be stretched (§12.8)
 	al := b.st.justifycontent;
@@ -18665,6 +18716,26 @@ frmaxcontent(t: array of ref Track, items: array of ref Gi, cols, gap: int)
 	for(i = 0; i < n; i++)
 		if(t[i].hi.kind == Tfr && fr * t[i].hi.v > t[i].base)
 			t[i].base = fr * t[i].hi.v;
+}
+
+# what an item asks of the tracks it spans by a size or a minimum it is
+# given, its margins with it; -1 if it is given none.  mn is its
+# min-content contribution.
+saidmin(k: ref Box, cols, mn: int): int
+{
+	(z, m, edges, mar) := (k.st.height, k.st.minheight, vextra(k), k.mt + k.mb);
+	if(cols)
+		(z, m, edges, mar) = (k.st.width, k.st.minwidth, hextra(k), mgs(k));
+	if(z.kind == Style->Lpx && z.pct == 0.0)
+		return mn;
+	if(m.kind == Style->Lauto || m.pct != 0.0)
+		return -1;
+	if(m.kind != Style->Lpx)
+		return mn;
+	v := ir(m.px);
+	if(k.st.borderbox == 0)
+		v += edges;
+	return max(v, edges) + mar;
 }
 
 # whether an item's size in an axis is automatic (auto, or a
@@ -18934,15 +19005,19 @@ Tcell: adt {
 	rs, cs:	int;		# spans
 	base:	int;		# a baseline-aligned cell's baseline from its top edge, once laid out; -1 for others
 	hid:	int;		# how many rows it spans besides that are collapsed away
+	mn, mx:	int;		# of one that spans, its minimum and maximum widths
+	merged:	int;		# it spanned columns that are one with its first: that one has no width of its own from it
 };
 
 Tgrid: adt {
 	rows:	array of ref Box;	# row boxes, in display order
 	groups:	array of ref Box;	# each row's group (nil if directly in the table)
 	cells:	list of ref Tcell;
+	gone:	list of ref Tcell;	# those of collapsed rows, by their columns alone
 	ncols:	int;
 	captions:	list of ref Box;
 	colw:	array of int;	# widths from <col>/<colgroup>, 0 if none
+	colmin:	array of int;	# of which at least, by min-width
 	colpct:	array of real;	# percentage widths from them, -1 if none
 	colhid:	array of int;	# the column is visibility: collapse
 	tb:	ref Tb;		# the collapsed borders, if border-collapse: collapse
@@ -18974,6 +19049,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 	head, body, foot: list of (ref Box, ref Box);	# (row, group), reversed
 	hadhead := 0;
 	hadfoot := 0;
+	gone: list of ref Box;	# rows collapsed away
 	caps: list of ref Box;
 	cols: list of ref Box;
 	for(i := 0; i < len b.kids; i++) {
@@ -18991,8 +19067,12 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 				continue;	# a collapsed row group takes no room (CSS 2.2 §17.5.5)
 			rl: list of (ref Box, ref Box);
 			for(j := 0; j < len k.kids; j++)
-				if(k.kids[j].kind == Krow && k.kids[j].st.visibility != Style->Vcollapse)
-					rl = (k.kids[j], k) :: rl;
+				if(k.kids[j].kind == Krow) {
+					if(k.kids[j].st.visibility != Style->Vcollapse)
+						rl = (k.kids[j], k) :: rl;
+					else
+						gone = k.kids[j] :: gone;
+				}
 			# the first header group goes first and the first footer
 			# group last; any others stay where they are (Tables 3 §2.1)
 			d := k.st.display;
@@ -19009,6 +19089,8 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 					body = hd rr :: body;
 		} else if(k.kind == Krow && k.st.visibility != Style->Vcollapse)
 			body = (k, nil) :: body;
+		else if(k.kind == Krow)
+			gone = k :: gone;
 	}
 	all := head;	# (each list is reversed; the final rev2 puts them all in order)
 	for(bl := rev2(body); bl != nil; bl = tl bl)
@@ -19016,7 +19098,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 	for(fl := rev2(foot); fl != nil; fl = tl fl)
 		all = hd fl :: all;
 	all = rev2(all);
-	t := ref Tgrid(array[len all] of ref Box, array[len all] of ref Box, nil, 0, rev(caps), nil, nil, nil, nil, 0);
+	t := ref Tgrid(array[len all] of ref Box, array[len all] of ref Box, nil, nil, 0, rev(caps), nil, nil, nil, nil, nil, 0);
 	(t.sx, nil) = tspacing(b);
 	i = 0;
 	for(; all != nil; all = tl all) {
@@ -19083,22 +19165,49 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 			for(cc := c; cc < c + cs; cc++)
 				if(until[cc] < r + rs)
 					until[cc] = r + rs;
-			t.cells = ref Tcell(cell, row, r, c, rs, cs, -1, hid) :: t.cells;
+			t.cells = ref Tcell(cell, row, r, c, rs, cs, -1, hid, 0, 0, 0) :: t.cells;
 			c += cs;
 			if(c > t.ncols)
 				t.ncols = c;
 		}
 	}
-	# columns at the end that cells only span into are none: they are one
-	# with the last a cell begins in (munderover-align-accent-false)
-	nc0 := 0;
-	for(tl0 := t.cells; tl0 != nil; tl0 = tl tl0)
-		nc0 = max(nc0, (hd tl0).c + 1);
-	if(nc0 < t.ncols && cols == nil) {
-		t.ncols = nc0;
-		for(tl0 = t.cells; tl0 != nil; tl0 = tl tl0)
-			if((hd tl0).c + (hd tl0).cs > nc0)
-				(hd tl0).cs = nc0 - (hd tl0).c;
+	# the cells of collapsed rows size the columns still
+	# (visibility-collapse-row-001)
+	for(; gone != nil; gone = tl gone) {
+		p := (hd gone).parent;
+		if(tl gone != nil && (hd tl gone).parent == p)
+			continue;	# once for each group
+		slots(t, d, p);
+	}
+	# columns that cells only span into are none: they are one with the
+	# last a cell begins in (munderover-align-accent-false,
+	# column-track-merging), but in fixed layout
+	fixt := isfixedt(b);
+	if(cols == nil && !fixt && t.ncols > 1) {
+		at := array[t.ncols + 1] of {* => 0};
+		for(tl0 := t.cells; tl0 != nil; tl0 = tl tl0)
+			at[(hd tl0).c] = 1;
+		for(tl0 = t.gone; tl0 != nil; tl0 = tl tl0)
+			at[(hd tl0).c] = 1;
+		nc0 := 0;
+		for(i = 0; i < t.ncols; i++) {
+			nc0 += at[i];
+			at[i] = nc0 - at[i];	# how many begin before it
+		}
+		at[t.ncols] = nc0;
+		if(nc0 < t.ncols) {
+			tl0 = t.cells;
+			for(tl1 := t.gone; tl1 != nil; tl1 = tl tl1)
+				tl0 = hd tl1 :: tl0;
+			for(; tl0 != nil; tl0 = tl tl0) {
+				tc := hd tl0;
+				e := at[tc.c + tc.cs];
+				tc.merged = tc.cs > 1;
+				tc.c = at[tc.c];
+				tc.cs = max(1, e - tc.c);
+			}
+			t.ncols = nc0;
+		}
 	}
 	# column widths from <col> and <colgroup>; a column element with
 	# a definite width is a column even with no cells in it, one
@@ -19109,12 +19218,13 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 	last := 0;
 	for(ncl := cols; ncl != nil; ncl = tl ncl) {
 		nc += colspan(hd ncl);
-		if(colwidth(hd ncl) > 0)
+		if(fixt || colwidth(hd ncl) > 0)
 			last = nc;
 	}
 	if(last > t.ncols)
 		t.ncols = last;
 	t.colw = array[t.ncols] of {* => 0};
+	t.colmin = array[t.ncols] of {* => 0};
 	t.colpct = array[t.ncols] of {* => -1.0};
 	t.colhid = array[t.ncols] of {* => 0};
 	c := 0;
@@ -19127,13 +19237,16 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 		pc := -1.0;
 		if(w < 0) {
 			w = 0;
-			if(k.st.width.kind == Style->Lpx && k.st.width.px == 0.0)
-				pc = k.st.width.pct;
+			cw := colst(k).width;
+			if(cw.kind == Style->Lpx && cw.px == 0.0)
+				pc = cw.pct;
 		}
 		hid := k.st.visibility == Style->Vcollapse;
 		for(m := 0; m < n && c < t.ncols; m++) {
 			t.colpct[c] = pc;
 			t.colhid[c] = hid;
+			if(k.st.minwidth.kind == Style->Lpx && k.st.minwidth.pct == 0.0)
+				t.colmin[c] = ir(k.st.minwidth.px);
 			t.colw[c++] = w;
 		}
 	}
@@ -19142,11 +19255,62 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 	return t;
 }
 
+# the columns of the cells of p's collapsed rows, found as tgrid finds
+# the others', over all its rows
+slots(t: ref Tgrid, d: ref Doc, p: ref Box)
+{
+	until := array[16] of {* => 0};
+	r := 0;
+	for(i := 0; i < len p.kids; i++) {
+		row := p.kids[i];
+		if(row.kind != Krow)
+			continue;
+		c := 0;
+		for(j := 0; j < len row.kids; j++) {
+			cell := row.kids[j];
+			if(cell.kind != Kcell && (cell.inl || isoof(cell)))
+				continue;
+			while(c < len until && until[c] > r)
+				c++;
+			cs := 1;
+			rs := 1;
+			if(cell.node != 0 && d != nil) {
+				cs = spanattr(d.attr(cell.node, "colspan"), 1000);
+				rs = spanattr(d.attr(cell.node, "rowspan"), 65534);
+			}
+			if(c + cs > len until) {
+				nu := array[2 * (c + cs)] of {* => 0};
+				nu[0:] = until;
+				until = nu;
+			}
+			for(cc := c; cc < c + cs; cc++)
+				until[cc] = max(until[cc], r + rs);
+			if(row.st.visibility == Style->Vcollapse)
+				t.gone = ref Tcell(cell, row, 0, c, 1, cs, -1, 0, 0, 0, 0) :: t.gone;
+			c += cs;
+		}
+		t.ncols = max(t.ncols, c);
+		r++;
+	}
+}
+
+# the style a column's width is of: its group's, if it has none
+# (tentative/colgroup-col)
+colst(k: ref Box): ref St
+{
+	p := k.parent;
+	if(k.st.width.kind == Style->Lauto && p != nil && p.kind != Ktext && p.st.display == Style->Dtablecolumngroup)
+		return p.st;
+	return k.st;
+}
+
 # a column element's definite width in px: its width or min-width,
 # whichever is more (max-width does not apply to columns); -1 for none
 colwidth(k: ref Box): int
 {
-	st := k.st;
+	st := colst(k);
+	if(k.st.minwidth.kind == Style->Lpx || k.st.maxwidth.kind == Style->Lpx)
+		st = k.st;
 	w := -1;
 	if(st.width.kind == Style->Lpx && st.width.pct == 0.0)
 		w = ir(st.width.px);
@@ -19601,13 +19765,12 @@ spanattr(s: string, max: int): int
 tcfixed := 0;	# the table's layout is fixed: its cells' contents do not size its columns
 
 tminwidth := 1;
-tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, array of int, array of int)
+tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, array of int)
 {
 	n := t.ncols;
 	mn := array[n] of {* => 0};
 	mx := array[n] of {* => 0};
 	pct := array[n] of {* => -1.0};
-	pex := array[n] of {* => 0};
 	fixw := array[n] of {* => 0};	# has a specified width
 	fixv := array[n] of {* => 0};	# the widest specified
 	hascell := array[n] of {* => 0};
@@ -19616,153 +19779,523 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 			hascell[hi] = 1;
 	for(i := 0; i < n; i++) {
 		if(t.colw[i] > 0) {
-			mn[i] = mx[i] = t.colw[i];
+			mx[i] = t.colw[i];
+			mn[i] = t.colmin[i];	# (else its cells' minimums: tentative/column-widths)
+			if(!hascell[i] || tcfixed)
+				mn[i] = mx[i];
 			fixw[i] = 1;
 			fixv[i] = t.colw[i];
 		}
 		if(t.colpct[i] >= 0.0 && hascell[i])
 			pct[i] = t.colpct[i];	# a percentage column with no cells takes nothing
 	}
-	# single-column cells first, then spanning ones spread their excess
-	for(pass := 1; pass <= 2; pass++)
-		for(cl := t.cells; cl != nil; cl = tl cl) {
-			c := hd cl;
-			if((pass == 1) != (c.cs == 1))
-				continue;
-			k := c.box;
-			edges(k, 0);	# a percentage padding is of nothing while the columns are sized (tables/tentative/padding-percentage)
-			if(t.tb != nil)
-				cellhalves(t, c);
-			(cmn, cmx) := contribution(k);
-			ks := k.st;
-			if(ks.width.kind == Style->Lpx && ks.width.pct != 0.0 && ks.width.px == 0.0) {
-				if(c.cs == 1 && ks.width.pct > pct[c.c]) {
-					pct[c.c] = ks.width.pct;
-					pex[c.c] = 0;
-					if(!ks.borderbox)
-						pex[c.c] = hextra(k);
-				}
-			} else if(ks.width.kind == Style->Lpx && ks.width.pct == 0.0) {
-				w := ir(ks.width.px);
-				if(ks.maxwidth.kind == Style->Lpx && ks.maxwidth.pct == 0.0 && ks.maxwidth.px < ks.width.px)
-					w = ir(ks.maxwidth.px);	# a max-width under it limits it, as browsers have a cell's (max-width-applies-to-007)
-				if(!ks.borderbox)
-					w += hextra(k);
-				# its content's min-content width, its width aside: a
-				# cell is never narrower (CSS Tables 3 §3.9.2,
-				# table-cell-width-0), but in fixed layout (fixed-table-1)
-				if(!tcfixed) {
-					onw := nowidth;
-					nowidth = k;
-					(cn, nil) := intrinsic1(k);
-					nowidth = onw;
-					if(cn > cmn || tminwidth)
-						cmn = cn;
-				}
-				if(w > cmn) {
-					cmx = w;
-					if(tcfixed || !tminwidth)
-						cmn = w;
-				} else
-					cmx = cmn;
-				if(c.cs == 1) {
-					fixw[c.c] = 1;
-					if(w > fixv[c.c])
-						fixv[c.c] = w;
-				}
+	# single-column cells first, then those that span
+	spans: list of ref Tcell;
+	all := t.cells;
+	for(cl := t.gone; cl != nil; cl = tl cl)
+		all = hd cl :: all;
+	for(cl = all; cl != nil; cl = tl cl) {
+		c := hd cl;
+		one := c.cs == 1 && !c.merged;
+		k := c.box;
+		edges(k, 0);	# a percentage padding is of nothing while the columns are sized (tables/tentative/padding-percentage)
+		if(t.tb != nil)
+			cellhalves(t, c);
+		(cmn, cmx) := contribution(k);
+		ks := k.st;
+		if(ks.width.kind == Style->Lpx && ks.width.pct != 0.0 && ks.width.px == 0.0) {
+			if(one && ks.width.pct > pct[c.c]) {
+				pct[c.c] = ks.width.pct;
 			}
-			if(c.cs == 1) {
-				if(cmn > mn[c.c])
-					mn[c.c] = cmn;
-				if(cmx > mx[c.c])
-					mx[c.c] = cmx;
-				continue;
+		} else if(ks.width.kind == Style->Lpx && ks.width.pct == 0.0) {
+			w := ir(ks.width.px);
+			if(ks.maxwidth.kind == Style->Lpx && ks.maxwidth.pct == 0.0 && ks.maxwidth.px < ks.width.px)
+				w = ir(ks.maxwidth.px);	# a max-width under it limits it, as browsers have a cell's (max-width-applies-to-007)
+			if(ks.minwidth.kind == Style->Lpx && ks.minwidth.pct == 0.0)
+				w = max(w, ir(ks.minwidth.px));	# (td-min-width-auto-layout)
+			if(!ks.borderbox)
+				w += hextra(k);
+			# its content's min-content width, its width aside: a
+			# cell is never narrower (CSS Tables 3 §3.9.2,
+			# table-cell-width-0), but in fixed layout (fixed-table-1)
+			if(!tcfixed) {
+				onw := nowidth;
+				nowidth = k;
+				(cn, nil) := intrinsic1(k);
+				nowidth = onw;
+				if(cn > cmn || tminwidth)
+					cmn = cn;
 			}
-			# spanning: grow the spanned columns in proportion to their
-			# max; the spacing between them is the cell's too
-			# (border-spacing-095)
-			smn := t.sx * (c.cs - 1);
-			smx := smn;
-			for(j := c.c; j < c.c + c.cs; j++) {
-				smn += mn[j];
-				smx += mx[j];
+			if(w > cmn) {
+				cmx = w;
+				if(tcfixed || !tminwidth)
+					cmn = w;
+			} else
+				cmx = cmn;
+			if(one) {
+				fixw[c.c] = 1;
+				if(w > fixv[c.c])
+					fixv[c.c] = w;
 			}
-			# to the columns of no width of their own first, by their
-			# max, equally when they have none (colspan-004)
-			wt := mx;
-			nauto := 0;
-			for(j = c.c; j < c.c + c.cs; j++)
-				if(!fixw[j] && pct[j] < 0.0)
-					nauto++;
-			if(nauto > 0 && nauto < c.cs) {
-				wt = array[n] of {* => 0};
-				amx := 0;
-				for(j = c.c; j < c.c + c.cs; j++)
-					if(!fixw[j] && pct[j] < 0.0)
-						amx += mx[j];
-				for(j = c.c; j < c.c + c.cs; j++)
-					if(!fixw[j] && pct[j] < 0.0) {
-						wt[j] = mx[j];
-						if(amx == 0)
-							wt[j] = 1;
-					}
-			}
-			# a minimum goes to percentage columns too, though
-			# not to those of a fixed width (table-colspan-percent-auto)
-			wtn := wt;
-			nfree := 0;
-			for(j = c.c; j < c.c + c.cs; j++)
-				if(!fixw[j])
-					nfree++;
-			if(nauto < nfree && nfree < c.cs) {
-				wtn = array[n] of {* => 0};
-				fmx := 0;
-				for(j = c.c; j < c.c + c.cs; j++)
-					if(!fixw[j])
-						fmx += mx[j];
-				for(j = c.c; j < c.c + c.cs; j++)
-					if(!fixw[j]) {
-						wtn[j] = mx[j];
-						if(fmx == 0)
-							wtn[j] = 1;
-					}
-			} else if(nauto < nfree)
-				wtn = mx;
-			if(cmn > smn && tminwidth) {
-				# first to columns short of their maximum, up to it,
-				# by how far short (CSS Tables 3 §3.10.1; column-visibility-004)
-				room := array[n] of {* => 0};
-				troom := 0;
-				for(j = c.c; j < c.c + c.cs; j++)
-					if(mx[j] > mn[j]) {
-						room[j] = mx[j] - mn[j];
-						troom += room[j];
-					}
-				if(troom > 0) {
-					d := min(cmn - smn, troom);
-					if(d == troom) {
-						for(j = c.c; j < c.c + c.cs; j++)
-							mn[j] += room[j];
-					} else
-						spread(mn, c.c, c.cs, d, room);
-					smn += d;
-				}
-			}
-			if(cmn > smn)
-				spread(mn, c.c, c.cs, cmn - smn, wtn);
-			if(cmx > smx)
-				spread(mx, c.c, c.cs, cmx - smx, wt);
 		}
+		if(one) {
+			if(cmn > mn[c.c])
+				mn[c.c] = cmn;
+			if(cmx > mx[c.c])
+				mx[c.c] = cmx;
+			continue;
+		}
+		(c.mn, c.mx) = (cmn, cmx);
+		spans = c :: spans;
+	}
 	# a column of a specified width is that wide, or its minimum: a
 	# cell of no width in it does not widen it to its content
 	# (vertical-align-baseline-003's reference, a <col> of 80px)
 	for(i = 0; i < n; i++) {
 		if(fixw[i] && fixv[i] > 0)
 			mx[i] = fixv[i];
-		if(mx[i] < mn[i])
-			mx[i] = mn[i];
+		mx[i] = max(mx[i], mn[i]);
 	}
-	return (mn, mx, pct, pex, fixw);
+	# cells of several columns widen them, the narrower spans first
+	a := array[len spans] of ref Tcell;
+	i = 0;
+	for(; spans != nil; spans = tl spans) {
+		for(j := i++; j > 0 && a[j-1].cs > (hd spans).cs; j--)
+			a[j] = a[j-1];
+		a[j] = hd spans;
+	}
+	for(i = 0; i < len a; i++)
+		spanwidths(t, a[i], mn, mx, pct, fixw);
+	# percentages past 100 in all are none
+	left := 100.0;
+	for(i = 0; i < n; i++)
+		if(pct[i] >= 0.0) {
+			if(pct[i] > left)
+				pct[i] = left;
+			left -= pct[i];
+		}
+	return (mn, mx, pct, fixw);
+}
+
+# the rows grown to hold the cells that span several of them, as
+# Chromium shares them out (the rules in rowspan-height-redistribution):
+# a cell inside another first, then the taller of the same rows, then
+# the higher up.  spec: the rows whose height was given.
+spanheights(cells: list of ref Tcell, rowh, spec: array of int, sy: int)
+{
+	n := 0;
+	for(l := cells; l != nil; l = tl l)
+		n += (hd l).rs > 1;
+	if(n == 0)
+		return;
+	a := array[n] of ref Tcell;
+	starts := array[len rowh] of {* => 0};
+	i := 0;
+	for(l = cells; l != nil; l = tl l)
+		if((c := hd l).rs > 1) {
+			for(j := i++; j > 0 && spanbefore(c, a[j-1]); j--)
+				a[j] = a[j-1];
+			a[j] = c;
+			starts[c.r] = 1;
+		}
+	wt := array[len rowh] of int;
+	for(i = 0; i < n; i++) {
+		c := a[i];
+		(r0, r1) := (c.r, c.r + c.rs);
+		need := c.box.h - sy * (c.rs - 1);
+		for(r := r0; r < r1; r++)
+			need -= rowh[r];
+		if(need <= 0)
+			continue;
+		# the rows where another such cell begins, equally; else those
+		# with something in them and no height given, by how tall they
+		# are; else the last, if all are empty; else those of a height
+		# given, the same way
+		got := 0;
+		for(r = r0; r < r1; r++)
+			got += wt[r] = r > r0 && starts[r];
+		if(got == 0)
+			for(r = r0; r < r1; r++) {
+				wt[r] = 0;
+				if(!spec[r])
+					wt[r] = rowh[r];
+				got += wt[r];
+			}
+		if(got == 0)
+			for(r = r0; r < r1; r++)
+				got += wt[r] = rowh[r];
+		if(got == 0)
+			wt[r1 - 1] = got = 1;
+		last := r1 - 1;
+		while(wt[last] == 0)
+			last--;
+		given := 0;
+		for(r = r0; r <= last; r++) {
+			d := int (big need * big wt[r] / big got);
+			if(r == last)
+				d = need - given;
+			rowh[r] += d;
+			given += d;
+		}
+	}
+}
+
+spanbefore(a, b: ref Tcell): int
+{
+	(a1, b1) := (a.r + a.rs, b.r + b.rs);
+	if(a.r == b.r && a1 == b1)
+		return a.box.h > b.box.h;
+	if(a.r >= b.r && a1 <= b1)
+		return 1;
+	if(b.r >= a.r && b1 <= a1)
+		return 0;
+	return a.r < b.r;
+}
+
+# a table's extra height to its sections, as Chromium shares it: those
+# of a percentage grow to that, then the bodies of no height given take
+# the rest, or the other bodies, or, with no body, the head and foot
+# (table-height-redistribution)
+tallsections(t: ref Tgrid, rowh, spec: array of int, sy, extra, whole: int)
+{
+	nr := len rowh;
+	size := array[nr] of {* => 0};	# by a section's first row
+	last := array[nr] of {* => -1};	# (-1 in the others)
+	add := array[nr] of {* => 0};
+	nsec := 0;
+	for(r := 0; r < nr; ) {
+		for(r1 := r; r1 + 1 < nr && t.groups[r1+1] == t.groups[r]; r1++)
+			;
+		size[r] = sy * (r1 - r);
+		for(i := r; i <= r1; i++)
+			size[r] += rowh[i];
+		last[r] = r1;
+		nsec++;
+		r = r1 + 1;
+	}
+	if(nsec > 1) {
+		class := array[nr] of {* => -1};
+		best := 10;
+		for(r = 0; r < nr; r++) {
+			if(last[r] < 0)
+				continue;
+			c := 0;
+			g := t.groups[r];
+			if(g != nil) {
+				h := g.st.height;
+				if(h.kind == Style->Lpx && h.pct > 0.0) {
+					c = 2;
+					d := min(ir(h.resolve(real whole)) - size[r], extra);
+					if(d > 0) {
+						add[r] = d;
+						extra -= d;
+					}
+				} else if(h.kind == Style->Lpx || h.kind == Style->Lcalc)
+					c = 1;
+				if(g.st.display == Style->Dtableheadergroup || g.st.display == Style->Dtablefootergroup)
+					c += 3;
+			}
+			class[r] = c;
+			best = min(best, c);
+		}
+		wt := array[nr] of {* => 0};
+		end := 0;
+		tot := 0;
+		for(r = 0; r < nr; r++)
+			if(class[r] == best) {
+				wt[r] = size[r] + add[r];
+				tot += wt[r];
+				end = r;
+			}
+		if(tot == 0)
+			for(r = 0; r < nr; r++)
+				tot += wt[r] = class[r] == best;
+		given := 0;
+		for(r = 0; r <= end; r++) {
+			d := int (big extra * big wt[r] / big tot);
+			if(r == end)
+				d = extra - given;
+			add[r] += d;
+			given += d;
+		}
+	} else
+		add[0] = extra;
+	for(r = 0; r < nr; r++) {
+		if(add[r] <= 0)
+			continue;
+		# to its rows of unspecified height, by how tall they are;
+		# failing any, to all in proportion (17.5.3 leaves it open)
+		wt := array[nr] of {* => 0};
+		nauto := 0;
+		for(i := r; i <= last[r]; i++) {
+			if(!spec[i])
+				wt[i] = rowh[i];	# (specified-block-size-007)
+			nauto += wt[i];
+		}
+		if(nauto == 0)
+			for(i = r; i <= last[r]; i++) {
+				wt[i] = !spec[i];
+				nauto += wt[i];
+			}
+		if(nauto == 0)
+			for(i = r; i <= last[r]; i++)
+				wt[i] = rowh[i];
+		spread(rowh, r, last[r] - r + 1, add[r], wt);
+	}
+}
+
+# whether b's columns are laid out fixed: its width is one that is said
+# (Tables 3 3.3; a table of auto or max-content width is not)
+isfixedt(b: ref Box): int
+{
+	if(!b.st.tablefixed)
+		return 0;
+	if(b.st.width.e != nil)
+		return 1;	# (a calc-size() of either too: fixed-layout-2)
+	for(l := b.st.sizesaid; l != nil; l = tl l)
+		if((hd l).t0 == "width")
+			return 1;
+	return b.st.width.kind != Style->Lauto && b.st.width.kind != Style->Lmax;
+}
+
+# what fixed layout's columns are given, by their <col>s and the first
+# row's cells alone, one that spans several an equal part to each:
+# pixels (-1 none), or a percentage (-1 none) and what is added to it
+fixedcols(t: ref Tgrid): (array of int, array of real, array of int)
+{
+	n := t.ncols;
+	fix := array[n] of {* => -1};
+	pct := array[n] of {* => -1.0};
+	pex := array[n] of {* => 0};
+	row := len t.rows;
+	for(l := t.cells; l != nil; l = tl l)
+		row = min(row, (hd l).r);
+	for(i := 0; i < n; i++)
+		if(t.colw[i] > 0)
+			fix[i] = t.colw[i];
+		else if(t.colpct[i] >= 0.0)
+			pct[i] = t.colpct[i];
+	for(l = t.cells; l != nil; l = tl l) {
+		c := hd l;
+		w := c.box.st.width;
+		if(c.r != row || w.kind != Style->Lpx || w.pct != 0.0 && w.px != 0.0)
+			continue;
+		cs := min(c.cs, n - c.c);
+		ex := 0;
+		if(!c.box.st.borderbox) {
+			edges(c.box, 0);
+			if(t.tb != nil)
+				cellhalves(t, c);
+			if(cs == 1 || w.pct == 0.0)
+				ex = hextra(c.box);
+		}
+		v := max(0, ir(w.px) + ex - t.sx * (cs - 1));
+		if(c.box.st.borderbox && cs == 1) {
+			edges(c.box, 0);
+			if(t.tb != nil)
+				cellhalves(t, c);
+			v = max(v, hextra(c.box));	# no narrower than its padding (td-box-sizing-003)
+		}
+		for(i = 0; i < cs; i++) {
+			j := c.c + i;
+			if(fix[j] >= 0 || pct[j] >= 0.0)
+				continue;
+			if(w.pct != 0.0)
+				(pct[j], pex[j]) = (w.pct / real cs, ex * (i + 1) / cs - ex * i / cs);
+			else
+				fix[j] = v * (i + 1) / cs - v * i / cs;
+		}
+	}
+	return (fix, pct, pex);
+}
+
+fixedmin(t: ref Tgrid): int
+{
+	(fix, nil, nil) := fixedcols(t);
+	w := 0;
+	for(i := 0; i < len fix; i++)
+		w += max(0, fix[i]);
+	return w;
+}
+
+# avail shared among them (table-width-redistribution-fixed): pixels as
+# given; percentages of it, or of what the pixels leave if that is less;
+# the rest to the columns given nothing, equally, else to those in
+# pixels, else to the percentages, in proportion, else to those of 0px
+fixedshare(t: ref Tgrid, avail: int, colw: array of int)
+{
+	(fix, pct, pex) := fixedcols(t);
+	n := len fix;
+	w := array[n] of {* => 0.0};
+	fs := ps := 0.0;
+	nauto := 0;
+	for(i := 0; i < n; i++)
+		if(fix[i] >= 0)
+			fs += w[i] = real fix[i];
+		else if(pct[i] >= 0.0)
+			ps += w[i] = pct[i] * real avail / 100.0 + real pex[i];
+		else
+			nauto++;
+	room := real avail - fs;
+	if(room < 0.0)
+		room = 0.0;
+	f := 1.0;
+	if(ps > room)
+		f = room / ps;
+	else if(nauto == 0 && fs == 0.0 && ps > 0.0)
+		f = room / ps;
+	for(i = 0; i < n; i++)
+		if(fix[i] < 0)
+			w[i] *= f;
+	rest := room - ps * f;
+	for(i = 0; i < n; i++)
+		if(rest <= 0.0)
+			break;
+		else if(nauto > 0) {
+			if(fix[i] < 0 && pct[i] < 0.0)
+				w[i] = rest / real nauto;
+		} else if(fs > 0.0) {
+			if(fix[i] > 0)
+				w[i] += rest * w[i] / fs;
+		} else if(ps == 0.0)
+			w[i] = rest / real n;
+	at := 0.01;
+	for(i = 0; i < n; i++) {
+		colw[i] = int math->floor(at + w[i]) - int math->floor(at);
+		at += w[i];
+	}
+}
+
+# the columns c spans widened to hold it, as Chromium shares it out
+# (colspan-redistribution): what its percentage is over theirs to those
+# with none, by their maximums; then its minimum and maximum as a
+# table's width would go to them, less the spacing between them
+spanwidths(t: ref Tgrid, c: ref Tcell, mn, mx: array of int, pct: array of real, fixw: array of int)
+{
+	(c0, c1) := (c.c, c.c + c.cs);
+	k := c.box;
+	sp := t.sx * (c.cs - 1);
+	w := k.st.width;
+	if(w.kind == Style->Lpx && w.pct > 0.0 && w.px == 0.0) {
+		left := w.pct;
+		nfree := tot := 0;
+		for(i := c0; i < c1; i++)
+			if(pct[i] >= 0.0)
+				left -= pct[i];
+			else {
+				nfree++;
+				tot += mx[i];
+			}
+		if(left > 0.0 && nfree > 0)
+			for(i = c0; i < c1; i++)
+				if(pct[i] < 0.0) {
+					if(tot > 0)
+						pct[i] = left * real mx[i] / real tot;
+					else
+						pct[i] = left / real nfree;
+				}
+	}
+	given := w.kind == Style->Lpx;
+	lo := guesswidths(real max(0, c.mn - sp), c0, c1, mn, mx, pct, fixw, 1);
+	hi := guesswidths(real max(0, c.mx - sp), c0, c1, mn, mx, pct, fixw, given);
+	for(i := c0; i < c1; i++) {
+		mn[i] = max(mn[i], lo[i - c0]);
+		mx[i] = max(max(mn[i], mx[i]), hi[i - c0]);
+	}
+}
+
+# want shared among columns c0 to c1 (CSS Tables 3 3.9.3): the first
+# that is wide enough of all at their minimums; the percentages at
+# theirs; those of a width given at it; all at their maximums -- the
+# columns that grew in it growing only so far as fits.  Past that the
+# columns with nothing given grow by their maximums, or, with none,
+# those of a width given (if grow), or the percentages.
+guesswidths(wantf: real, c0, c1: int, mn, mx: array of int, pct: array of real, fixw: array of int, grow: int): array of int
+{
+	n := c1 - c0;
+	want := ir(wantf);
+	ppos := 0.0;	# (the percentages' edges snapped, not each width: subpixel-table-cell-width-002)
+	full := array[n] of int;	# each at its guess
+	kind := array[n] of int;	# the guess it grows in
+	sum := 0;
+	inc := array[4] of {* => 0};
+	num := array[4] of {* => 0};
+	psum := 0.0;
+	for(i := 0; i < n; i++) {
+		c := c0 + i;
+		sum += mn[c];
+		if(pct[c] >= 0.0) {
+			kind[i] = 1;
+			pw := pct[c] * wantf / 100.0;
+			full[i] = max(mn[c], ir(ppos + pw) - ir(ppos));
+			ppos += pw;
+			psum += pct[c];
+		} else {
+			kind[i] = 3 - fixw[c];
+			full[i] = max(mn[c], mx[c]);
+		}
+		num[kind[i]]++;
+		inc[kind[i]] += full[i] - mn[c];
+	}
+	r := array[n] of int;
+	r[0:] = mn[c0:c1];
+	left := want - sum;
+	wt := array[n] of int;
+	for(g := 1; g <= 3 && left > 0; g++) {
+		for(i = 0; i < n; i++) {
+			wt[i] = 0;
+			if(kind[i] == g)
+				wt[i] = full[i] - mn[c0+i];
+		}
+		if(inc[g] > 0) {
+			d := min(left, inc[g]);
+			sharewt(r, d, wt);
+			left -= d;
+		}
+	}
+	if(left <= 0)
+		return r;
+	if(num[3] > 0)
+		g = 3;
+	else if(num[2] > 0 && grow)
+		g = 2;
+	else if(psum > 0.0)
+		g = 1;
+	else
+		return r;
+	tot := 0;
+	for(i = 0; i < n; i++) {
+		wt[i] = 0;
+		if(kind[i] == g) {
+			wt[i] = full[i];
+			if(g == 1)
+				wt[i] = ir(pct[c0+i] * 1000.0);
+		}
+		tot += wt[i];
+	}
+	if(tot == 0)
+		for(i = 0; i < n; i++)
+			wt[i] = kind[i] == g;
+	sharewt(r, left, wt);
+	return r;
+}
+
+# d shared by weight, the running sums rounded, not each share
+sharewt(a: array of int, d: int, wt: array of int)
+{
+	tot := big 0;
+	for(i := 0; i < len a; i++)
+		tot += big max(0, wt[i]);
+	if(tot == big 0)
+		return;
+	given := 0;
+	sum := big 0;
+	for(i = 0; i < len a; i++) {
+		sum += big max(0, wt[i]);
+		x := int ((big 2 * big d * sum + tot) / (big 2 * tot));
+		a[i] += x - given;
+		given = x;
+	}
 }
 
 spread(a: array of int, c0, n, extra: int, weights: array of int)
@@ -19833,7 +20366,7 @@ tpxfrac(t: ref Tgrid, mn, mx: array of int)
 # be when they take it all and something else wants room
 # (percent-width-cell-dynamic)
 Tablemax: con 1000000;
-pctwiden(mx: array of int, pct: array of real, nil: array of int, sum: int): int
+pctwiden(mx: array of int, pct: array of real, sum: int): int
 {
 	sp := sum;	# the spacing: what the sum has besides the columns
 	for(i := 0; i < len mx; i++)
@@ -19843,14 +20376,14 @@ pctwiden(mx: array of int, pct: array of real, nil: array of int, sum: int): int
 	for(i = 0; i < len mx; i++)
 		if(pct[i] > 0.0) {
 			psum += pct[i];
-			if((pw := ir(real mx[i] * 100.0 / pct[i]) + sp) > w)
-				w = pw;
+			if((real mx[i] - 0.5) * 100.0 / pct[i] + real sp > real sum && (pw := ir(real mx[i] * 100.0 / pct[i]) + sp) > w)
+				w = pw;	# (its being rounded up widens nothing: table-colspan-percent-auto)
 		} else if(pct[i] < 0.0)
 			rest += mx[i];
 	if(psum > 0.0 && rest > 0) {
 		if(psum >= 100.0)
 			w = Tablemax;
-		else if((pw := ir(real rest * 100.0 / (100.0 - psum)) + sp) > w)
+		else if((real rest - 0.5) * 100.0 / (100.0 - psum) + real sp > real sum && (pw := ir(real rest * 100.0 / (100.0 - psum)) + sp) > w)
 			w = pw;
 	}
 	if(w > Tablemax)
@@ -19877,8 +20410,8 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 	t := tgrid(curdoc, b);
 	if(t.tb != nil)
 		tablehalves(t, b);
-	tcfixed = b.st.tablefixed;
-	(mn, mx, pct, pex, nil) := tcolumns(t, 0);
+	tcfixed = isfixedt(b);
+	(mn, mx, pct, nil) := tcolumns(t, 0);
 	tcfixed = 0;
 	tpxfrac(t, mn, mx);
 	(sx, nil) := tspacing(b);
@@ -19890,6 +20423,8 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 		smn += mn[i];
 		smx += mx[i];
 	}
+	if(isfixedt(b))
+		smn = sx * (t.ncols + 1) + fixedmin(t);
 	for(cl := t.captions; cl != nil; cl = tl cl) {
 		edges(hd cl, 0);	# (its borders and padding, set before it is laid out)
 		(cmn, nil) := contribution(hd cl);
@@ -19897,7 +20432,7 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 			smn = cmn;
 	}
 	if(widen) {
-		if(!b.st.tablefixed && (w := pctwiden(mx, pct, pex, smx)) > smx)
+		if(!isfixedt(b) && (w := pctwiden(mx, pct, smx)) > smx)
 			smx = w;
 		return (smn + hextra(b), max(smx, smn) + hextra(b));
 	}
@@ -19988,11 +20523,14 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	# (caption-relative-positioning: an empty table is no height)
 	if(len t.rows == 0)
 		sy = 0;
-	if(n == 0)
+	if(n == 0) {
 		sx = 0;
+		if(specheight(b, cbh) <= 0)
+			sy = 0;	# (table-rows-with-zero-columns, but tbody-height-redistribution)
+	}
 	cw := b.w - hextra(b);	# the width the table's grid gets
-	tcfixed = st.tablefixed;
-	(mn, mx, pct, pex, fixw) := tcolumns(t, cw);
+	tcfixed = isfixedt(b);
+	(mn, mx, pct, fixw) := tcolumns(t, cw);
 	tcfixed = 0;
 	tpxfrac(t, mn, mx);
 	summn := sx * (n + 1);
@@ -20005,8 +20543,6 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	# (one given a width of its own overflows the table instead,
 	# as Chromium has it: floats-wrap-bfc-006)
 	for(cpl := t.captions; cpl != nil; cpl = tl cpl) {
-		if((hd cpl).st.width.kind != Style->Lauto && summx > sx * (n + 1))
-			continue;	# (an empty grid takes even a sized caption's: anonymous-table-box-width-001)
 		edges(hd cpl, 0);
 		(cmn, nil) := contribution(hd cpl);
 		if(cmn > summn)
@@ -20027,25 +20563,20 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		# percentage columns widen it: each to its maximum over its
 		# share, the rest to theirs over what the percentages leave,
 		# any width at all when they take it all (percent-width-cell-dynamic)
-		w := pctwiden(mx, pct, pex, summx);
+		w := pctwiden(mx, pct, summx);
 		if(w > cw)
 			w = cw;
 		w = clampw(b, w + hextra(b), cbw) - hextra(b);	# within its min-width and max-width (min-width-applies-to-013)
 		if(w < summn)
 			w = summn;
 		cw = w;
-	} else if(!st.tablefixed) {
+	} else if(!isfixedt(b)) {
 		if(cw < summn)
 			cw = summn;
 	} else {
 		# fixed layout: not the cells' contents, but the columns'
-		# given widths plus the spacing, if that is more (§17.5.2.1)
-		summf := sx * (n + 1);
-		for(i = 0; i < n; i++)
-			if(t.colw[i] > 0)
-				summf += t.colw[i];
-			else if(fixw[i])
-				summf += mn[i];
+		# given widths plus the spacing, if that is more (17.5.2.1)
+		summf := sx * (n + 1) + fixedmin(t);
 		if(cw < summf)
 			cw = summf;
 	}
@@ -20053,27 +20584,8 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	# column widths
 	colw := array[n] of int;
 	avail := cw - sx * (n + 1);
-	if(st.tablefixed && !autow) {
-		# fixw layout: specified widths, the rest shared equally
-		fixedw := 0;
-		nfree := 0;
-		for(i = 0; i < n; i++) {
-			if(t.colw[i] > 0)
-				colw[i] = t.colw[i];
-			else if(fixw[i])
-				colw[i] = mn[i];	# a cell's width in the first row (§17.5.2.1)
-			else if(pct[i] >= 0.0)
-				colw[i] = ir(pct[i] * real avail / 100.0) + pex[i];
-			else
-				colw[i] = -1;
-			if(colw[i] >= 0)
-				fixedw += colw[i];
-			else
-				nfree++;
-		}
-		for(i = 0; i < n; i++)
-			if(colw[i] < 0)
-				colw[i] = nz(avail - fixedw) / nz1(nfree);
+	if(isfixedt(b)) {
+		fixedshare(t, avail, colw);
 	} else {
 		# percentages first, then between min and max; of a width
 		# given with a fraction, their edges snapped, not each
@@ -20081,95 +20593,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		availf := real avail;
 		if(st.width.kind == Style->Lpx && st.width.pct == 0.0 && !st.borderbox && ir(st.width.px) == cw)
 			availf = st.width.px - real (sx * (n + 1));
-		ppos := 0.0;
-		omn := array[n] of int;
-		omn[0:] = mn;
-		for(i = 0; i < n; i++)
-			if(pct[i] >= 0.0) {
-				pw := pct[i] * availf / 100.0;
-				w := ir(ppos + pw) - ir(ppos) + pex[i];
-				ppos += pw;
-				if(w > mn[i])
-					mn[i] = mx[i] = w;
-			}
-		# the percentages take no more than the other columns' minimums
-		# leave, the last given up first (percent-width-cell-dynamic)
-		over := -avail;
-		for(i = 0; i < n; i++)
-			over += mn[i];
-		for(i = n - 1; i >= 0 && over > 0; i--)
-			if(pct[i] >= 0.0 && mn[i] > omn[i]) {
-				d := min(over, mn[i] - omn[i]);
-				mn[i] -= d;
-				mx[i] = mn[i];
-				over -= d;
-			}
-		tmn := 0;
-		tmx := 0;
-		for(i = 0; i < n; i++) {
-			tmn += mn[i];
-			tmx += mx[i];
-		}
-		if(avail <= tmn) {
-			for(i = 0; i < n; i++)
-				colw[i] = mn[i];
-		} else if(avail <= tmx && tmx > tmn) {
-			# the columns of a specified width grow to it first, then
-			# the others to their maximum (CSS Tables 3 §3.9.3, the
-			# min-content-specified guess; inline-formatting-context-015)
-			tsp := 0;
-			for(i = 0; i < n; i++)
-				if(fixw[i] && pct[i] < 0.0)
-					tsp += mx[i];
-				else
-					tsp += mn[i];
-			if(avail <= tsp && tsp > tmn) {
-				f := real (avail - tmn) / real (tsp - tmn);
-				for(i = 0; i < n; i++) {
-					colw[i] = mn[i];
-					if(fixw[i] && pct[i] < 0.0)
-						colw[i] += ir(f * real (mx[i] - mn[i]));
-				}
-			} else if(tmx > tsp) {
-				f := real (avail - tsp) / real (tmx - tsp);
-				for(i = 0; i < n; i++) {
-					if(fixw[i] && pct[i] < 0.0)
-						colw[i] = mx[i];
-					else
-						colw[i] = mn[i] + ir(f * real (mx[i] - mn[i]));
-				}
-			} else {
-				f := real (avail - tmn) / real (tmx - tmn);
-				for(i = 0; i < n; i++)
-					colw[i] = mn[i] + ir(f * real (mx[i] - mn[i]));
-			}
-		} else {
-			# wider than the content wants: the rest goes to the auto
-			# columns by their max width, and to the others only if there
-			# are none (CSS Tables 3 §3.9.3, simplified)
-			for(i = 0; i < n; i++)
-				colw[i] = mx[i];
-			wt := array[n] of {* => 0};
-			nauto := 0;
-			for(i = 0; i < n; i++)
-				if(!fixw[i] && pct[i] < 0.0) {
-					wt[i] = mx[i];
-					nauto++;
-				}
-			if(nauto == 0)
-				wt = mx;
-			tw := 0;
-			for(i = 0; i < n; i++)
-				tw += wt[i];
-			if(tw == 0) {
-				# no widths to go by: equally, among the auto ones if any
-				for(i = 0; i < n; i++)
-					if(nauto == 0 || !fixw[i] && pct[i] < 0.0)
-						wt[i] = 1;
-			}
-			if(n > 0)
-				spread(colw, 0, n, avail - tmx, wt);
-		}
+		colw = guesswidths(availf, 0, n, mn, mx, pct, fixw, 1);
 	}
 	# fix rounding so the columns fill the table exactly
 	tot := 0;
@@ -20223,7 +20647,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 	for(r := 0; r < nr; r++) {
 		row := t.rows[r];
 		edges(row, cw);
-		if((sh := spech(row, row.st.height, -1)) > 0) {
+		if((sh := spech(row, row.st.height, -1)) >= 0) {
 			rowh[r] = sh;
 			rowspec[r] = 1;
 		}
@@ -20304,16 +20728,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		if(c.base >= 0 && rowbase[c.r] - c.base + c.box.h > rowh[c.r])
 			rowh[c.r] = rowbase[c.r] - c.base + c.box.h;
 	}
-	for(cl2 = t.cells; cl2 != nil; cl2 = tl cl2) {
-		c := hd cl2;
-		if(c.rs < 2)
-			continue;
-		have := sy * (c.rs - 1);
-		for(r = c.r; r < c.r + c.rs; r++)
-			have += rowh[r];
-		if(c.box.h > have)
-			rowh[c.r + c.rs - 1] += c.box.h - have;
-	}
+	spanheights(t.cells, rowh, rowspec, sy);
 	# a row group's height, as a minimum, grows its rows (CSS Tables 3
 	# §3.9; overflow-scroll-section)
 	for(r = 0; r < nr; r++) {
@@ -20359,24 +20774,7 @@ laytable1(l: ref L, b: ref Box, cbw, cbh: int)
 		# the height is the table box's: captions are outside it (§17.4)
 		extra := sh - vextra(b) - gh;
 		if(extra > 0 && nr > 0) {
-			# to the rows of unspecified height, equally; failing
-			# any, to all in proportion (§17.5.3 leaves it open)
-			wt := array[nr] of int;
-			nauto := 0;
-			for(r = 0; r < nr; r++) {
-				wt[r] = 0;
-				if(!rowspec[r])
-					wt[r] = rowh[r];	# (by how tall they are: specified-block-size-007)
-				nauto += wt[r];
-			}
-			if(nauto == 0)
-				for(r = 0; r < nr; r++) {
-					wt[r] = !rowspec[r];
-					nauto += wt[r];
-				}
-			if(nauto == 0)
-				wt = rowh;
-			spread(rowh, 0, nr, extra, wt);
+			tallsections(t, rowh, rowspec, sy, extra, sh - vextra(b));
 		}
 	}
 	# a row as tall as a cell of a height given in fractions (37.4px)
@@ -40434,7 +40832,7 @@ shcol(s: ref Style->Shadow, st: ref Style->St): ref Style->Shadow
 {
 	if(s.color != Style->Ccurrent)
 		return s;
-	return ref Style->Shadow(s.x, s.y, s.blur, s.spread, st.color, s.inset);
+	return ref Style->Shadow(s.x, s.y, s.blur, s.spread, st.color, s.inset, nil);
 }
 
 paintinsetshadows(dst: ref Image, b: ref Box, r: Rect)

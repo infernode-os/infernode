@@ -113,6 +113,8 @@ dir, menu, ul { list-style-type: disc; }
 :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
 
 /* §15.3.8 tables */
+/* in quirks mode a table takes no font from around it (HTML 15.3.10) */
+table:-charon-quirks { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: initial; }
 caption { display: table-caption; text-align: center; }
 colgroup, colgroup[hidden] { display: table-column-group; }

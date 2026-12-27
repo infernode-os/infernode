@@ -414,6 +414,13 @@ image(st: ref St, t: ref Css->Tok): string
 		return urltext(t.s);
 	if(t.kind != Css->Kfunction)
 		return css->tostring(array[] of {t});
+	if(t.s == "linear-gradient" && t.n == 2.0) {	# (style's plainimage)
+		for(i := 0; i < len t.kids && t.kids[i].kind != Css->Kcomma; i++)
+			;
+		(ok, c) := style->color(t.kids[0:i]);
+		if(ok)
+			return "image(" + colour(st, c) + ")";
+	}
 	s := "";
 	for(i := 0; i < len t.kids; i++) {
 		k := t.kids[i];
@@ -644,7 +651,12 @@ shadows(st: ref St, a: array of ref Style->Shadow, box: int): string
 	for(i := 0; i < len a; i++) {
 		if(i > 0)
 			s += ", ";
-		s += colour(st, a[i].color) + " " + length(a[i].x) + " " + length(a[i].y) + " " + length(a[i].blur);
+		c := "";
+		if(a[i].exact != nil)
+			c = style->exacttext(a[i].exact);
+		if(c == "")
+			c = colour(st, a[i].color);
+		s += c + " " + length(a[i].x) + " " + length(a[i].y) + " " + length(a[i].blur);
 		if(box)
 			s += " " + length(a[i].spread);
 		if(a[i].inset)
@@ -1785,7 +1797,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 				return "none";
 			return "normal";
 		}
-		return css->tostring(st.content);
+		s := "";
+		for(i := 0; i < len st.content; i++) {
+			k := st.content[i];
+			if(k.kind == Css->Kurl || k.kind == Css->Kfunction && len k.s > 8 && k.s[len k.s-8:] == "gradient")
+				s += image(st, k);
+			else
+				s += css->tostring(array[] of {k});
+		}
+		return s;
 	"quotes" =>
 		if(st.quotes == nil)
 			return "auto";

@@ -7340,6 +7340,26 @@ hcomputed(id, n: int, prop: string): string
 			return "1";
 		return "0";
 	}
+	if(prefix(prop, "\u0000said ") || prefix(prop, "\u0000saidi ")) {	# what is declared of a property, by any of these names; or (i) inherited (typedom.js)
+		(nil, w) := sys->tokenize(prop[1:], " ");
+		styled(r);
+		names := tl w;
+		for(l := tl w; l != nil; l = tl l)
+			for(sl := decl->shorthands(hd l); sl != nil; sl = tl sl)
+				names = hd sl :: names;
+		(nm, sv) := r.pg.declared(n, "", names, hd w == "saidi");
+		if(nm == nil)
+			return "";
+		for(l = tl w; l != nil; l = tl l)
+			if(hd l == nm)
+				return sv;
+		(ok, nil, ll) := decl->declare(nm, sv);
+		for(; ok && ll != nil; ll = tl ll)
+			for(l = tl w; l != nil; l = tl l)
+				if((hd ll).t0 == hd l)
+					return (hd ll).t1;
+		return "";
+	}
 	asis := prefix(prop, "\u0000asis ");	# as computed, whatever a layout makes of it (typedom.js)
 	if(asis)
 		prop = prop[len "\u0000asis ":];

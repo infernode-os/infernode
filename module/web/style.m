@@ -111,6 +111,7 @@ Style: module
 		x, y, blur, spread:	real;
 		color:	int;
 		inset:	int;
+		exact:	ref Pcol;	# the colour, where its pixel does not say it
 	};
 
 	Oinset:	con -(1<<30);	# outline-offset: inset (St.outlineoff)

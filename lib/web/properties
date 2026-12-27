@@ -89,8 +89,10 @@
 <path()> = path( [ [ nonzero~ | evenodd ] , ]? <path-string> )
 <shape()> = shape( [ nonzero~ | evenodd ]? from <coord> , <shape-command># )
 <coord> = <position> | <lp> <lp>
-<shape-command> = move <to-point> | line <to-point> | [ hline | vline ] [ to [ <lp> | <hv-key> ] | by <lp> ] | curve [ to <coord> with <control> [ / <control> ]? | by <lp>{2} with <rcontrol> [ / <rcontrol> ]? ] | smooth [ to <coord> [ with <control> ]? | by <lp>{2} [ with <rcontrol> ]? ] | arc <to-point> of <lp>{1,2} [ [ cw | ccw~ ] || [ large | small~ ] || [ rotate <angle> ]~rotate~0deg ]? | close
+<shape-command> = move <to-point> | line <to-point> | hline [ to [ <lp> | <h-key> ] | by <lp> ] | vline [ to [ <lp> | <v-key> ] | by <lp> ] | curve [ to <coord> with <control> [ / <control> ]? | by <lp>{2} with <rcontrol> [ / <rcontrol> ]? ] | smooth [ to <coord> [ with <control> ]? | by <lp>{2} [ with <rcontrol> ]? ] | arc <to-point> of <lp>{1,2} [ [ cw | ccw~ ] || [ large | small~ ] || [ rotate <angle> ]~rotate~0deg ]? | close
 <to-point> = to <coord> | by <lp>{2}
+<h-key> = left | center | right | x-start | x-end
+<v-key> = top | center | bottom | y-start | y-end
 <hv-key> = left | center | right | top | bottom | x-start | x-end | y-start | y-end
 <control> = <coord> [ from [ start | end | origin ] ]?~from~origin | <lp>{2} [ from [ start | end | origin ] ]?~from~origin
 <rcontrol> = <lp>{2} [ from [ start | end | origin ] ]?~from~start

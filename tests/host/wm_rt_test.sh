@@ -62,7 +62,7 @@ drive none "a module with no types"
 
 cp dis/echo.dis "$D/bad/echo.dis"
 drive bad "a file that is no module opened after one that is" bad
-if [ "$(sed -n 's/^R windows //p' "$D/bad.log" | wc -w)" = 5 ]; then echo "PASS: that is said in the window"
+if [ "$(sed -n 's/^R windows //p' "$D/bad.log" | wc -w)" -eq 5 ]; then echo "PASS: that is said in the window"
 else echo "FAIL: the windows are '$(sed -n 's/^R windows //p' "$D/bad.log")', not one"; failed=1
 fi
 if grep -q 'module	Echo' "$D/bad/echo.s" 2>/dev/null; then echo "PASS: the module before it is there still, to write"

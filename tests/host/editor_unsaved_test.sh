@@ -36,7 +36,7 @@ failed=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; failed=1; }
 is() {	# description, step, what it must have printed
-	got=$(sed -n "s/^R $2\( \|\$\)//p" "$LOG")
+	got=$(sed -n -e "s/^R $2 //p" -e "s/^R $2\$//p" "$LOG")
 	if [ "$got" = "$3" ]; then pass "$1"; else fail "$1 ($2: '$got', not '$3')"; fi
 }
 unwritten() {

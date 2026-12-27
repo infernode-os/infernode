@@ -76,7 +76,7 @@ n=$(differ paybase paysepolia payment)
 if [ "$n" -gt 50 ]; then echo "PASS: a payment's form shows the network ($n pixels)"
 else echo "FAIL: a payment's form is the same on either network ($n pixels)"; failed=1; fi
 is() {
-	got=$(sed -n "s/^R $1\( \|\$\)//p" "$LOG")
+	got=$(sed -n -e "s/^R $1 //p" -e "s/^R $1\$//p" "$LOG")
 	if [ "$got" = "$2" ]; then echo "PASS: $3"
 	else echo "FAIL: $3 ($1: '$got', not '$2')"; failed=1; fi
 }

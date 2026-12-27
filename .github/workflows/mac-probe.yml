@@ -141,22 +141,6 @@ jobs:
       env:
         SDL_VIDEODRIVER: dummy
       run: |
-        E=./emu/MacOSX/o.emu
-        mkdir -p tmp/dp/dict
-        printf 'a\tone\nb1\ttwo\nb2\tthree\nc\tlast\n' > tmp/dp/dict/simple
-        printf 'a\t0\nb1\t6\nb2\t13\nc\t22\n' > tmp/dp/dict/simpleindex
-        od -c tmp/dp/dict/simple; od -c tmp/dp/dict/simpleindex
-        ls -la lib/dict tmp/dp/dict dis/dict dis/dict.dis
-        for m in 0 1; do
-          for c in "ls -lq /lib/dict /tmp/dp/dict" \
-            "bind /tmp/dp/dict /lib/dict; ls -lq /lib/dict; xd -c /lib/dict/simpleindex; dict -D -D -d simple -c /c/A" \
-            "bind /tmp/dp/dict /lib/dict; dict -D -D -d simple c" ; do
-            echo "== -c$m $c"
-            perl -e 'alarm 30; exec @ARGV' $E -c$m -r"$PWD" /dis/sh.dis -c "$c" </dev/null 2>&1 | head -60 || true
-          done
+        for t in adict_test editor_unsaved_test wm_wallet_test wm_rt_test; do
+          echo "--- $t"; rc=0; ROOT=. sh tests/host/$t.sh || rc=$?; echo "$t rc $rc"
         done
-        for t in editor_unsaved_test wm_wallet_test wm_rt_test; do
-          echo "--- $t"; ROOT=. sh tests/host/$t.sh || echo "rc $?"
-        done
-        sed -i '' -e "s/^trap .*//" -e "s/^bind /cat \/dev\/user; bind /" -e "s/{dict\/adict -d simple c}&/ls -lq \/lib\/dict; ns; dict -D -D -d simple -c \/c\/A; {dict\/adict -d simple c}\&/" tests/host/adict_test.sh
-        echo "--- adict_test"; ROOT=. sh tests/host/adict_test.sh || echo "rc $?"

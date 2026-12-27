@@ -31,6 +31,9 @@ Icc: module
 	# to do (it is sRGB, near enough) or it is of another kind
 	tosrgb:	fn(profile: array of byte): ref Xform;
 
+	# the same way, on to Display P3's in place of sRGB's
+	top3:	fn(x: ref Xform): ref Xform;
+
 	# an image's samples converted in place, or its colour map's
 	apply:	fn(x: ref Xform, raw: ref RImagefile->Rawimage);
 };

@@ -207,12 +207,5 @@ FAIL html/semantics/forms/form-submission-target/form-target-blank-useractivatio
 FAIL html/semantics/scripting-1/the-script-element/execution-timing/050.html	(script-checked, 1) a script that takes out all the scripts there are, run before one the parser waits for: a page is parsed whole before its scripts run, so it takes out those a browser has not come to
 FAIL css/CSS2/normal-flow/replaced-intrinsic-001.xht	an object's SVG with no width is 300 wide, as html/rendering/replaced-elements/svg-embedded-sizing asks (648 checks) and Chromium does, which fails this one; it takes the 100% it implies of the container
 FAIL css/CSS2/normal-flow/replaced-intrinsic-002.xht	as -001
-FAIL html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-cloned.html	(script-checked, 8) a colour beyond sRGB: a canvas's and an ImageBitmap's pixels are sRGB here, so a Display P3 red is the nearest sRGB has; it passed while colour spaces were not looked at and the numbers went through as they were
-FAIL html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-image.html	(script-checked, 8) as -cloned
-FAIL html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-pattern-image.html	(script-checked, 4) as canvas-display-p3-drawImage-ImageBitmap-cloned
-FAIL html/canvas/element/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html	(script-checked, 1) the same
-FAIL html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.p3.rgba.unorm8.html	(script-checked, 1) the same
-FAIL html/canvas/element/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html	(script-checked, 1) the same
-FAIL html/canvas/offscreen/color-type/2d.color.type.u8p3.to.f16srgb.to.u8p3.html	(script-checked, 1) the same
 FAIL css/cssom-view/scroll-target-into-view-fragment-in-same-origin-subframe.html	(script-checked, 1) a fragment in an object's document scrolls the page the object is in, not done (an iframe's fails too): it passed as the load event came before the object had a place, 0 being where the page was scrolled
 FAIL css/css-viewport/zoom/explicit-inherit/all-length-properties.html	(script-checked, 1) a check by another name: border-spacing computes as 10px and not 10px 10px, as border-spacing-computed.html has it, and the check is named by what it computes as

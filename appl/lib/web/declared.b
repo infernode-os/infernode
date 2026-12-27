@@ -2263,8 +2263,16 @@ assemble(p: string, vals: array of string): string
 		if((c := value(n, "font-variant-caps")) != "normal" && c != "small-caps")
 			return nil;
 		for(l := list of {"font-style", "font-variant-caps", "font-weight", "font-stretch"}; l != nil; l = tl l)
-			if((t := value(n, hd l)) != "normal")
+			if((t := value(n, hd l)) != "normal") {
+				if(hd l == "font-stretch" && len t > 0 && t[len t - 1] == '%') {
+					# (the shorthand has the words alone)
+					if((t = stretchword(t)) == nil)
+						return nil;
+					if(t == "normal")
+						continue;
+				}
 				s = sp(s) + t;
+			}
 		s = sp(s) + value(n, "font-size");
 		if((lh := value(n, "line-height")) != "normal")
 			s += " / " + lh;
@@ -2422,9 +2430,12 @@ assemble(p: string, vals: array of string): string
 	(ok, t, l) := declare(p, s);
 	if(!ok)
 		return nil;
-	for(i = 0; l != nil; l = tl l)
-		if((hd l).t1 != vals[i++])
+	for(i = 0; l != nil; l = tl l) {
+		(n, v) := hd l;
+		if(v != vals[i] && (n != "font-stretch" || v != stretchword(vals[i])))
 			return nil;
+		i++;
+	}
 	return t;
 }
 
@@ -4977,4 +4988,20 @@ pathtext(s: string): string
 	if(out == "")
 		return nil;
 	return out;
+}
+
+stretchword(t: string): string
+{
+	case t {
+	"50%" =>	return "ultra-condensed";
+	"62.5%" =>	return "extra-condensed";
+	"75%" =>	return "condensed";
+	"87.5%" =>	return "semi-condensed";
+	"100%" =>	return "normal";
+	"112.5%" =>	return "semi-expanded";
+	"125%" =>	return "expanded";
+	"150%" =>	return "extra-expanded";
+	"200%" =>	return "ultra-expanded";
+	}
+	return nil;
 }

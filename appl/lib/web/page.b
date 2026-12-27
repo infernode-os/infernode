@@ -426,7 +426,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -685,8 +685,11 @@ cqpass(p: ref Pg)
 				style->setcqasked();
 			continue;
 		}
-		if((style->stateasked() || p.state != nil) && (ns := layout->scrollstate(p.root, p.computed, p.vx, p.vy)) != nil &&
-		   !samestate(ns, p.state)) {
+		asked := style->stateasked();
+		if(asked & 2)
+			p.boxasked = 1;
+		if((asked || p.state != nil) && (ns := statenow(p)) != nil &&
+		   !samestate(p, ns)) {
 			# :target-current, a scroll button's :enabled (Overflow 5 §3):
 			# where the targets are and how far it is scrolled
 			p.state = ns;
@@ -733,6 +736,20 @@ cqpass(p: ref Pg)
 		incq = 0;
 		phase("rebuild: containers");
 	}
+}
+
+# what the page's styles may ask of its scrollers, as it is now
+statenow(p: ref Pg): array of int
+{
+	r := layout->scrollstate(p.root, p.computed, p.vx, p.vy);
+	for(l := p.dirs; l != nil; l = tl l) {
+		(n, d) := hd l;
+		if(n == 0)
+			n = p.doc.root();
+		if(n > 0 && n < len r / 2)
+			r[len r / 2 + n] |= d << Style->CSscrolled;
+	}
+	return r;
 }
 
 # where p's scroll-driven animations are, as it is laid out and
@@ -788,11 +805,16 @@ drawingneeds(p: ref Pg): list of string
 	return r;
 }
 
-samestate(a, b: array of int): int
+# whether a is the state the page was styled for, in what its styles ask
+samestate(p: ref Pg, a: array of int): int
 {
+	b := p.state;
 	if(len a != len b)
 		return 0;
-	for(i := 0; i < len a; i++)
+	n := len a;
+	if(!p.boxasked)
+		n /= 2;
+	for(i := 0; i < n; i++)
 		if(a[i] != b[i])
 			return 0;
 	return 1;
@@ -2313,6 +2335,7 @@ Pg.scrolled(p: self ref Pg)
 	if(p.state == nil && p.asks == nil || p.root == nil)
 		return;
 	plockp(p);
+	layout->snapping(!p.wheeling);	# (Browser's settle snaps it, once the wheel is still)
 	{
 		if(movetimes(p)) {
 			styleagain(p);
@@ -2321,8 +2344,8 @@ Pg.scrolled(p: self ref Pg)
 		layout->setpins(p.pins);
 		ns: array of int;
 		if(p.state != nil)
-			ns = layout->scrollstate(p.root, p.computed, p.vx, p.vy);
-		if(ns != nil && !samestate(ns, p.state)) {
+			ns = statenow(p);
+		if(ns != nil && !samestate(p, ns)) {
 			p.state = ns;
 			style->settimes(p.times);
 			style->setcontainers(p.cqs);
@@ -2332,9 +2355,11 @@ Pg.scrolled(p: self ref Pg)
 		}
 	} exception e {
 	"*" =>
+		layout->snapping(1);
 		pdone(p);
 		raise e;
 	}
+	layout->snapping(1);
 	pdone(p);
 }
 
@@ -3461,6 +3486,7 @@ Fontsrc: adt {
 plockp(p: ref Pg)
 {
 	plock();
+	layout->snapping(1);	# (whoever held it last may have been killed as it scrolled)
 	{
 		layout->fontmod()->useset(p.fonts);
 	} exception e {
@@ -5484,6 +5510,16 @@ nodeat1(p: ref Pg, x, y: int): int
 {
 	(n, b) := layout->boxat(p.root, Point(x, y));
 	d := p.doc;
+	if(b != nil && b.kind == Layout->Kreplaced && n == b.node && n > 0 && n < d.n && d.nodes[n].ns == Dom->HTML &&
+	   d.nodes[n].tag == Dom->Timg && d.hasattr(n, "usemap")) {
+		o := layout->hitoff();
+		z := zdpr(b.st);
+		a := mapped(d, d.attr(n, "usemap"), real (o.x - b.bl - b.pl) / z, real (o.y - b.bt - b.pt) / z,
+			real (b.w - b.bl - b.pl - b.pr - b.br) / z, real (b.h - b.bt - b.pt - b.pb - b.bb) / z);
+		if(a > 0)
+			return a;
+		return n;
+	}
 	if(b == nil || b.kind != Layout->Kreplaced || n != b.node || n <= 0 || n >= d.n ||
 	   d.nodes[n].ns != Dom->SVG || d.nodes[n].name != "svg" || p.computed == nil)
 		return n;
@@ -5511,6 +5547,124 @@ nodeat1(p: ref Pg, x, y: int): int
 	if(r > 0)
 		return r;
 	return n;
+}
+
+# the <area> of the image map called name (#name) at x, y of an image w
+# by h (HTML 4.8.14.2), the first of them; 0 for none
+mapped(d: ref Doc, name: string, x, y, w, h: real): int
+{
+	for(i := 0; i < len name && name[i] != '#'; i++)
+		;
+	if(++i >= len name || x < 0.0 || y < 0.0 || x >= w || y >= h)
+		return 0;
+	name = name[i:];
+	top := d.root();
+	map := 0;
+	for(m := top; m > 0; m = nextnode(d, m, top))
+		if(d.nodes[m].kind == Dom->Element && d.nodes[m].tag == Dom->Tmap && d.nodes[m].ns == Dom->HTML &&
+		   (d.attr(m, "name") == name || d.attr(m, "id") == name)) {
+			map = m;
+			break;
+		}
+	if(map == 0)
+		return 0;
+	for(m = nextnode(d, map, map); m > 0; m = nextnode(d, m, map))
+		if(d.nodes[m].kind == Dom->Element && d.nodes[m].tag == Dom->Tarea && d.nodes[m].ns == Dom->HTML &&
+		   inarea(lower(d.attr(m, "shape")), coords(d.attr(m, "coords")), x, y))
+			return m;
+	return 0;
+}
+
+# the node after n in the tree under top; 0 past its end
+nextnode(d: ref Doc, n, top: int): int
+{
+	if(d.nodes[n].first != 0)
+		return d.nodes[n].first;
+	for(; n != top && n != 0; n = d.nodes[n].parent)
+		if(d.nodes[n].next != 0)
+			return d.nodes[n].next;
+	return 0;
+}
+
+inarea(shape: string, c: array of real, x, y: real): int
+{
+	case shape {
+	"default" =>
+		return 1;
+	"circle" or "circ" =>
+		if(len c < 3 || c[2] <= 0.0)
+			return 0;
+		return (x - c[0])*(x - c[0]) + (y - c[1])*(y - c[1]) <= c[2]*c[2];
+	"poly" or "polygon" =>
+		if(len c < 6)
+			return 0;
+		n := len c & ~1;
+		in := 0;	# (even-odd)
+		j := n - 2;
+		for(i := 0; i < n; i += 2) {
+			(ex, ey) := (c[j] - c[i], c[j+1] - c[i+1]);
+			(qx, qy) := (x - c[i], y - c[i+1]);
+			if(ex*qy == ey*qx && ex*qx + ey*qy >= 0.0 && ex*qx + ey*qy <= ex*ex + ey*ey)
+				return 1;	# on its edge
+			if((c[i+1] > y) != (c[j+1] > y) && x < (c[j] - c[i]) * (y - c[i+1]) / (c[j+1] - c[i+1]) + c[i])
+				in = !in;
+			j = i;
+		}
+		return in;
+	}
+	if(len c < 4)
+		return 0;
+	(x0, y0, x1, y1) := (c[0], c[1], c[2], c[3]);
+	if(x0 > x1)
+		(x0, x1) = (x1, x0);
+	if(y0 > y1)
+		(y0, y1) = (y1, y0);
+	return x >= x0 && x < x1 && y >= y0 && y < y1;
+}
+
+# a list of numbers as coords has it, forgiving most things (HTML 2.4.4.5)
+coords(s: string): array of real
+{
+	l: list of real;
+	n := 0;
+	i := 0;
+	while(i < len s && comsep(s[i]))
+		i++;
+	while(i < len s) {
+		while(i < len s && !comsep(s[i]) && s[i] != '.' && s[i] != '-' && !(s[i] >= '0' && s[i] <= '9'))
+			i++;
+		j := i;
+		if(j < len s && s[j] == '-')
+			j++;
+		while(j < len s && s[j] >= '0' && s[j] <= '9')
+			j++;
+		if(j < len s && s[j] == '.')
+			for(j++; j < len s && s[j] >= '0' && s[j] <= '9'; j++)
+				;
+		if(j > i && j < len s && (s[j] == 'e' || s[j] == 'E')) {
+			k := j + 1;
+			if(k < len s && (s[k] == '-' || s[k] == '+'))
+				k++;
+			if(k < len s && s[k] >= '0' && s[k] <= '9')
+				for(j = k; j < len s && j < k + 3 && s[j] >= '0' && s[j] <= '9'; j++)
+					;
+		}
+		l = real s[i:j] :: l;	# (of what is no number, 0)
+		n++;
+		for(i = j; i < len s && !comsep(s[i]); i++)
+			;
+		while(i < len s && comsep(s[i]))
+			i++;
+	}
+	a := array[n] of real;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+comsep(c: int): int
+{
+	return c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 16r0c;
 }
 
 # a point of the viewport w by h of svg n, in the units of its viewBox
@@ -8265,7 +8419,7 @@ decodeimage1(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 		{
 			(raw, w, h, err) := jpegscaled->scaled(data, minw, minh);
 			if(raw != nil && err == nil) {
-				tosrgb(data, raw);
+				tosrgb(data, raw, ctype);
 				(img, nil) := imageremap->remap(raw, display, 0);
 				if(img != nil)
 					return (img, w, h);
@@ -8283,11 +8437,15 @@ decodeimage1(data: array of byte, ctype, url: string, minw, minh: int): (ref Ima
 }
 
 # a picture whose file has a colour profile (a phone's photograph is
-# Display P3's), as sRGB
-tosrgb(data: array of byte, raw: ref RImagefile->Rawimage)
+# Display P3's), as sRGB, or as Display P3 where the type ends in INP3
+INP3: con "\u0001p3";
+tosrgb(data: array of byte, raw: ref RImagefile->Rawimage, ctype: string)
 {
-	if(icc != nil && (x := icc->ofimage(data)) != nil)
+	if(icc != nil && (x := icc->ofimage(data)) != nil) {
+		if(len ctype >= len INP3 && ctype[len ctype - len INP3:] == INP3)
+			x = icc->top3(x);
 		icc->apply(x, raw);
+	}
 }
 
 # an svg's env(--name, fallback), what whoever shows it may give it (CSS
@@ -8359,7 +8517,7 @@ decodeimage0(data: array of byte, ctype, url: string): ref Image
 		(raw, err) := rd->read(bufio->aopen(data));
 		if(raw == nil || err != nil && err != "truncated")
 			return nil;	# (one cut short shows what there is of it)
-		tosrgb(data, raw);
+		tosrgb(data, raw, ctype);
 		(img, nil) := imageremap->remap(raw, display, 0);
 		return img;
 	} exception e {
@@ -8513,9 +8671,9 @@ fetchimage(url: string): (array of byte, string, string, string)
 	return (data, ctype, err, final);
 }
 
-picpixels(p: ref Pg, n: int, u: string, w, h: int): (ref Image, ref Image, int, int, int)
+picpixels(p: ref Pg, n: int, u: string, w, h, stored: int): (ref Image, ref Image, int, int, int, ref Image)
 {
-	none: (ref Image, ref Image, int, int, int);
+	none: (ref Image, ref Image, int, int, int, ref Image);
 	none.t2 = none.t3 = none.t4 = 0;
 	d := p.doc;
 	if(n > 0 && d.nodes[n].ns == Dom->SVG)
@@ -8559,12 +8717,19 @@ picpixels(p: ref Pg, n: int, u: string, w, h: int): (ref Image, ref Image, int, 
 	}
 	dlk <-= 1;
 	(img, raw) := (pic.img, pic.raw);
+	wide: ref Image;	# in Display P3, if its file's colours are other than sRGB's
 	{
 		if(pic.svg != nil) {
 			if(w > 0 && h > 0)
 				(img, raw) = decodeimage2(layout->svgresize(pic.svg, w, h), "image/svg+xml", nil);
 		} else if(pic.data != nil)
 			(img, raw) = decodeimage2(pic.data, pic.ctype, pic.url);
+		if(pic.svg == nil && pic.data != nil && icc != nil && icc->ofimage(pic.data) != nil) {
+			wraw: ref Image;
+			(wide, wraw) = decodeimage2(pic.data, pic.ctype + INP3, pic.url);
+			if(stored && raw != nil)
+				wide = wraw;
+		}
 	} exception {
 	"*" =>
 		;
@@ -8572,7 +8737,7 @@ picpixels(p: ref Pg, n: int, u: string, w, h: int): (ref Image, ref Image, int, 
 	<-dlk;
 	if(!readable)
 		raw = nil;
-	return (img, raw, readable, pic.nw, pic.nh);
+	return (img, raw, readable, pic.nw, pic.nh, wide);
 }
 
 mayread(from, final: string): int

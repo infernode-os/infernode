@@ -831,8 +831,12 @@ Style: module
 	# state only a layout knows, by node (Layout->scrollstate): a scroll
 	# target that is current, the ways a scroller can be scrolled
 	Stcurrent, Stbs, Stis, Stie, Stbe:	con 1 << iota;
+	# a box's own, for scroll-state() and anchored(): sides (top 1, right 2,
+	# bottom 4, left 8) at each of these places, the axes it is snapped on
+	# (across 1, down 2), and its fallback in use, from 1
+	CSstuck, CSscrollable, CSscrolled, CSsnapped, CSfallback:	con iota * 4;
 	setstate:	fn(a: array of int);
-	stateasked:	fn(): int;	# whether a style asked for one since the last call
+	stateasked:	fn(): int;	# whether a style asked for one since the last call: 1 one of the first half, 2 one of the second (@container scroll-state())
 	paper:	fn(s: ref Styles, env: ref Env, root: ref St, name: string, pseudo: int, ua: string): ref Paper;	# root: the root element's style, which it inherits; ua: declarations under them all
 	tracklen:	fn(t: ref Css->Tok): (int, Len);	# a calc(), min(), max() or clamp() kept in a track list, as a Len against the grid's width
 };

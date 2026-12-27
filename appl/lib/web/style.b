@@ -6813,10 +6813,19 @@ stateasked(): int
 
 stateof(n: int): int
 {
-	pstateasked = 1;
-	if(n <= 0 || n >= len pstate)
+	pstateasked |= 1;
+	if(n <= 0 || n >= len pstate / 2)
 		return 0;
 	return pstate[n];
+}
+
+# what @container asks of n's box (CSstuck ...)
+boxstate(n: int): int
+{
+	pstateasked |= 2;
+	if(n <= 0 || n >= len pstate / 2)
+		return 0;
+	return pstate[len pstate / 2 + n];
 }
 
 # t names one of the pseudo-elements name or every and states each of
@@ -6869,7 +6878,7 @@ pestatesmatch(t, name, every: string): int
 		case t[i+1:j] {
 		"target-current" =>
 			if(name == "column::scroll-marker") {
-				pstateasked = 1;	# which column is current a layout knows (Layout->scrollstate)
+				pstateasked |= 1;	# which column is current a layout knows (Layout->scrollstate)
 				if(!pecur)
 					return 0;
 			} else if(name != "scroll-marker" || !(st & Stcurrent))
@@ -6984,22 +6993,29 @@ cqparent(d: ref Doc, n: int): int
 }
 
 # what condition v asks of a container (Conditional 5 §4.1): 1 its width,
-# 2 its height, 4 its inline size, 8 its block size; -1, what none has
+# 2 its height, 4 its inline size, 8 its block size, 16 how it is
+# scrolled, 32 its anchor's fallback; -1, what none has
 cqneeds(v: array of ref Tok): int
 {
 	v = nows(v);
 	r := 0;
 	for(i := 0; i < len v; i++) {
 		t := v[i];
-		if(t.kind == Kfunction)
-			return -1;
+		if(t.kind == Kfunction) {
+			case t.s {
+			"scroll-state" =>	r |= 16;
+			"anchored" =>	r |= 32;
+			* =>	return -1;
+			}
+			continue;
+		}
 		if(t.kind != Kblock)
 			continue;
 		k := nows(t.kids);
 		x := 0;
 		if(len k == 0)
 			return -1;
-		if(k[0].kind == Kblock || k[0].kind == Kident && lower(k[0].s) == "not")
+		if(k[0].kind == Kblock || k[0].kind == Kfunction && (k[0].s == "scroll-state" || k[0].s == "anchored") || k[0].kind == Kident && lower(k[0].s) == "not")
 			x = cqneeds(k);
 		else {
 			nm := "";
@@ -7014,6 +7030,7 @@ cqneeds(v: array of ref Tok): int
 			"inline-size" =>	x = 4;
 			"block-size" =>	x = 8;
 			"aspect-ratio" or "orientation" =>	x = 3;
+			"stuck" or "snapped" or "scrollable" or "scrolled" =>	x = 16;	# (scroll-state() left out: scroll-state-query-with-var)
 			* =>
 				return -1;
 			}
@@ -7028,6 +7045,9 @@ cqneeds(v: array of ref Tok): int
 # whether a query container styled st has the sizes asked for
 cqhas(st: ref St, needs: int): int
 {
+	if(needs & 16 && !(st.cqkinds & 2) || needs & 32 && !(st.cqkinds & 4))
+		return 0;
+	needs &= 15;
 	if(needs == 0 || st.cqtype == 2)
 		return 1;
 	if(st.cqtype == 0)
@@ -7073,7 +7093,7 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 	needs := cqneeds(q);
 	if(needs < 0)
 		return 0;
-	if(needs)
+	if(needs & 15)
 		cqasked = 1;
 	# the nearest ancestor that is a query container of that name, with
 	# what is asked for
@@ -7091,7 +7111,7 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 		return 0;	# no such container: the condition is unknown, so false
 	if(needs == 0)
 		return 1;
-	if(!cqbox(d, c, st))
+	if(needs & 15 && !cqbox(d, c, st))
 		return 0;
 	for(hid := c; hid != 0; hid = cqparent(d, hid))
 		if(hid < len cqcomp.st && (hs := cqcomp.st[hid]) != nil) {
@@ -7118,13 +7138,225 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 		env.height = h;
 	(od, os, ocs) := (docsib, sibnode, cqself);
 	(docsib, sibnode, cqself) = (d, c, 0);
+	(ocn, ocs1) := (cqnode, cqst);
+	(cqnode, cqst) = (c, st);
 	ok := 1;
 	if(hasvar(q))
 		(ok, q) = subvars(q, nil, st.vars, nil);
 	r := ok && condition(q, env, 1) == 1;
 	(docsib, sibnode, cqself) = (od, os, ocs);
+	(cqnode, cqst) = (ocn, ocs1);
 	(cqfeat, cqctx) = (ocf, octx);
 	return r;
+}
+cqnode := 0;	# the container being asked, and its style
+cqst: ref St;
+
+# scroll-state()'s features (Conditional 5 4.3) and anchored()'s
+# (Anchor Position 2 5.1), of the container asked: name, true of any
+# value but none, or name: value.  Cbad for what is neither.
+statefeature(v: array of ref Tok, media: int): int
+{
+	v = nows(v);
+	if(cqnode == 0 || len v == 0 || v[0].kind != Kident || len v == 2 || len v > 1 && v[1].kind != Kcolon)
+		return Cbad;
+	bits := boxstate(cqnode);
+	nm := lower(v[0].s);
+	if(media == Manchored) {
+		if(nm != "fallback")
+			return Cbad;
+		used: array of ref Tok;
+		l := cqst.tryf;
+		for(k := bits >> CSfallback; k > 1 && l != nil; k--)
+			l = tl l;
+		if(k == 1 && l != nil)
+			used = hd l;
+		if(len v == 1)
+			return used != nil;
+		return fallbackis(v[2:], used);
+	}
+	if(len v > 3 || len v == 3 && v[2].kind != Kident)
+		return Cbad;
+	at := 0;
+	case nm {
+	"stuck" =>	at = CSstuck;
+	"scrollable" =>	at = CSscrollable;
+	"scrolled" =>	at = CSscrolled;
+	"snapped" =>	at = CSsnapped;
+	* =>	return Cbad;
+	}
+	b := bits >> at & 15;
+	if(len v == 1)
+		return b != 0;
+	w := lower(v[2].s);
+	if(w == "none")
+		return b == 0;
+	# the container's block axis across, and the sides its axes start at
+	across := cqst.wmode != WMhtb;
+	(bs, is) := (1, 8);
+	if(across) {
+		(bs, is) = (8, 1);
+		if(cqst.wmode == WMvrl || cqst.wmode == WMsrl)
+			bs = 2;
+	}
+	if((cqst.wmode == WMslr) != (cqst.dirrtl != 0))
+		is = opposite(is);
+	if(at == CSsnapped) {
+		case w {
+		"both" =>	return b == 3;
+		"block" =>
+			w = "y";
+			if(across)
+				w = "x";
+		"inline" =>
+			w = "x";
+			if(across)
+				w = "y";
+		}
+		case w {
+		"x" =>	return b & 1;
+		"y" =>	return b >> 1 & 1;
+		}
+		return Cbad;
+	}
+	m := 0;
+	case w {
+	"top" =>	m = 1;
+	"right" =>	m = 2;
+	"bottom" =>	m = 4;
+	"left" =>	m = 8;
+	"block-start" =>	m = bs;
+	"block-end" =>	m = opposite(bs);
+	"inline-start" =>	m = is;
+	"inline-end" =>	m = opposite(is);
+	"block" or "inline" or "x" or "y" =>
+		if(at == CSstuck)
+			return Cbad;
+		m = 5;
+		if(w == "x" || w == "block" && across || w == "inline" && !across)
+			m = 10;
+	* =>	return Cbad;
+	}
+	return (b & m) != 0;
+}
+
+opposite(s: int): int
+{
+	if(s < 4)
+		return s << 2;
+	return s >> 2;
+}
+
+# whether the fallback in use (nil: none) is the one v describes, a
+# position-try-fallbacks item in which a position-area may have any
+fallbackis(v, used: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Kident)
+			return Cbad;
+	w := lower(v[0].s);
+	if(w == "none" && len v == 1)
+		return used == nil;
+	any := -1;
+	x := v;
+	if(len v <= 2)
+		for(i = 0; i < len v; i++)
+			if(lower(v[i].s) == "any") {
+				if(any < 0) {
+					any = i;
+					x = array[len v] of ref Tok;
+					x[0:] = v;
+				} else
+					any = 2;
+				t := ref *v[i];
+				t.s = "span-all";
+				x[i] = t;
+			}
+	if(!tryok(x))
+		return Cbad;
+	area := !prefix(x[0].s, "--") && !prefix(lower(x[0].s), "flip-");
+	if(used == nil || area != (!prefix(used[0].s, "--") && !prefix(lower(used[0].s), "flip-")))
+		return 0;
+	if(!area) {
+		if(len x != len used)
+			return 0;
+		(na, nb) := ("", "");
+		(ta, tb) := ("", "");
+		for(i = 0; i < len x; i++) {
+			if(prefix(x[i].s, "--"))
+				na = x[i].s;
+			else
+				ta += lower(x[i].s) + " ";
+			if(prefix(used[i].s, "--"))
+				nb = used[i].s;
+			else
+				tb += lower(used[i].s) + " ";
+		}
+		return na == nb && ta == tb;
+	}
+	(a, b) := areasides(positionarea(x));
+	(ua, ub) := areasides(positionarea(used));
+	if(any == 2 || any == 0 && len v == 1)
+		return 1;
+	# (what is not said is any)
+	(anya, anyb) := (0, 0);
+	if(any >= 0 || len v == 1 && (areaword(lower(x[0].s)) & 7) != PAany) {
+		o := 0;
+		if(any == 0)
+			o = 1;
+		ax := areaword(lower(x[o].s)) & 7;
+		case ax {
+		PAany =>	# (block, then inline)
+			(anya, anyb) = (any == 0, any == 1);
+			if(cqst.wmode != WMhtb)
+				(anya, anyb) = (anyb, anya);
+		* =>
+			(isx, nil) := areaside(ax | PAphys | PAstart);
+			(anya, anyb) = (isx, !isx);
+		}
+	}
+	return (anya || a == ua) && (anyb || b == ub);
+}
+
+# a position-area's tracks down and across, from the top and the left
+areasides(pa: int): (int, int)
+{
+	(ax, a) := areaside(pa & 255);
+	(nil, b) := areaside(pa >> 8);
+	if(ax)
+		return (b, a);
+	return (a, b);
+}
+
+# one axis of it: across or not, and its tracks from the left or top
+areaside(a: int): (int, int)
+{
+	st := cqst;
+	if((a & 24) != PAself)	# (its containing block's)
+		for(p := cqparent(docsib, cqnode); p != 0; p = cqparent(docsib, p)) {
+			if(p >= len cqcomp.st || cqcomp.st[p] == nil)
+				break;
+			st = cqcomp.st[p];
+			if(st.position != Pstatic)
+				break;
+		}
+	v := st.wmode != WMhtb;
+	(across, over) := (0, 0);
+	case a & 7 {
+	PAx =>	across = 1;
+	PAy =>	across = 0;
+	PAinline =>	across = !v;
+	* =>	across = v;
+	}
+	if((a & 24) != PAphys)
+		if(across == v)	# (the block axis)
+			over = st.wmode == WMvrl || st.wmode == WMsrl;
+		else
+			over = (st.wmode == WMslr) != (st.dirrtl != 0);
+	t := a & (PAstart|PAmid|PAend);
+	if(over)
+		t = t & PAmid | (t & PAstart) * 4 | (t & PAend) / 4;
+	return (across, t);
 }
 cqctx: ref Ctx;
 
@@ -7177,7 +7409,11 @@ cqunit(u: string, ctx: ref Ctx): real
 	"cqmin" =>	return fmin(w, h);
 	"cqmax" =>	return fmax(w, h);
 	}
-	if((u == "cqi") == ((ctx.pct & 2) == 0))
+	# (in a query, the axes of the container it is of)
+	across := (ctx.pct & 2) == 0;
+	if(cqfeat)
+		across = cqfeat == 1;
+	if((u == "cqi") == across)
 		return w;
 	return h;
 }
@@ -7212,6 +7448,7 @@ Look: adt {
 	busy:	list of string;
 };
 looking: ref Look;
+instyle := 0;	# a style()'s condition is being asked
 
 # custom property nm, as computed
 lookedup(nm: string): array of ref Tok
@@ -7235,9 +7472,12 @@ lookedup(nm: string): array of ref Tok
 stylefeature(v: array of ref Tok): int
 {
 	v = trim(v);
-	for(i := 0; i < len v; i++) {
-		if(v[i].kind == Kdelim && v[i].s == "!")
+	if(len v > 3 && v[len v-1].kind == Kident && lower(v[len v-1].s) == "important" && v[len v-2].kind == Kdelim && v[len v-2].s == "!")
+		v = trim(v[0:len v-2]);	# (which says nothing here)
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kdelim && v[i].s == "!" || v[i].kind == Ksemicolon)
 			return Cbad;
+	for(i = 0; i < len v; i++) {
 		if(v[i].kind == Kdelim && (v[i].s == "<" || v[i].s == ">" || v[i].s == "="))
 			return stylerange(v);
 	}
@@ -9927,7 +10167,8 @@ onequery(v: array of ref Tok, env: ref Env): int
 # or, not both, or one with not before it
 # media: 1 for media features, 0 for @supports conditions, Mstyle for
 # what is in style(), Mif for if()'s, of all three
-Mstyle, Mif: con iota+2;
+# Mscroll and Manchored for what is in scroll-state() and anchored()
+Mstyle, Mif, Mscroll, Manchored: con iota+2;
 
 condition(v: array of ref Tok, env: ref Env, media: int): int
 {
@@ -9974,8 +10215,15 @@ term(t: ref Tok, env: ref Env, media: int): int
 		return inparens(t.kids, env, media);
 	if(t.kind != Kfunction)
 		return Cbad;
-	if(t.s == "style" && (media == Mif || media == Mstyle && looking.raw == nil && looking.busy == nil))
-		return inparens(t.kids, env, Mstyle);
+	if(t.s == "style" && (media == Mif || media == Mstyle && looking.raw == nil && looking.busy == nil)) {
+		if(instyle && media == Mstyle)
+			return Cbad;	# (one in another)
+		was := instyle;
+		instyle = 1;
+		r := inparens(t.kids, env, Mstyle);
+		instyle = was;
+		return r;
+	}
 	if(media == Mif)
 		case t.s {
 		"media" =>
@@ -9986,8 +10234,21 @@ term(t: ref Tok, env: ref Env, media: int): int
 		"supports" =>
 			return inparens(t.kids, env, 0);
 		}
-	if(media == Mstyle)
+	if(media >= Mstyle)
 		return Cbad;
+	if(media && cqnode != 0) {
+		m := 0;
+		if(t.s == "scroll-state")
+			m = Mscroll;
+		else if(t.s == "anchored")
+			m = Manchored;
+		if(m) {
+			r := inparens(t.kids, env, m);
+			if(r > 1)
+				return Cunk;
+			return r;
+		}
+	}
 	if(media)
 		return Cunk;
 	x := nows(t.kids);
@@ -10038,10 +10299,12 @@ inparens(v0: array of ref Tok, env: ref Env, media: int): int
 		if(media == Mif || v[0].kind == Kblock || v[0].kind == Kfunction && v[0].s == "style" ||
 		   v[0].kind == Kident && lower(v[0].s) == "not")
 			return condition(v, env, media);
+		if(media >= Mscroll)
+			return statefeature(v, media);
 		return stylefeature(v0);
 	}
 	if(v[0].kind == Kblock || v[0].kind == Kident && lower(v[0].s) == "not" && (len v < 2 || v[1].kind != Kcolon) ||
-	   !media && v[0].kind == Kfunction) {
+	   (!media || cqnode != 0 && (v[0].s == "scroll-state" || v[0].s == "anchored")) && v[0].kind == Kfunction) {
 		c := condition(v, env, media);
 		if(c != Cbad)
 			return c;
@@ -10050,6 +10313,14 @@ inparens(v0: array of ref Tok, env: ref Env, media: int): int
 	}
 	if(!media)
 		return supportsdecl(v);
+	if(media == 1 && cqnode != 0 && v[0].kind == Kident)
+		case lower(v[0].s) {
+		"stuck" or "snapped" or "scrollable" or "scrolled" =>
+			r = statefeature(v, Mscroll);
+			if(r == Cbad)
+				return Cunk;
+			return r;
+		}
 	return feature(v, env);
 }
 
@@ -10175,6 +10446,52 @@ flip(o: string): string
 	return o;
 }
 
+# a feature whose values are words: those there are, and which of them
+# is so here (Media Queries 5); nil if it is none
+discrete(nm: string, env: ref Env): (list of string, list of string)
+{
+	case nm {
+	"orientation" =>
+		if(mediah(env) >= mediaw(env))
+			return ("portrait" :: "landscape" :: nil, "portrait" :: nil);
+		return ("portrait" :: "landscape" :: nil, "landscape" :: nil);
+	"prefers-color-scheme" =>
+		if(env.dark)
+			return ("light" :: "dark" :: nil, "dark" :: nil);
+		return ("light" :: "dark" :: nil, "light" :: nil);
+	"prefers-reduced-motion" or "prefers-reduced-transparency" or "prefers-reduced-data" =>
+		return ("no-preference" :: "reduce" :: nil, "no-preference" :: nil);
+	"prefers-contrast" =>
+		return ("no-preference" :: "more" :: "less" :: "custom" :: nil, "no-preference" :: nil);
+	"forced-colors" =>
+		return ("none" :: "active" :: nil, "none" :: nil);
+	"inverted-colors" =>
+		return ("none" :: "inverted" :: nil, "none" :: nil);
+	"hover" or "any-hover" =>
+		return ("none" :: "hover" :: nil, "hover" :: nil);
+	"pointer" or "any-pointer" =>
+		return ("none" :: "coarse" :: "fine" :: nil, "fine" :: nil);
+	"color-gamut" =>
+		return ("srgb" :: "p3" :: "rec2020" :: nil, "srgb" :: nil);
+	"dynamic-range" or "video-dynamic-range" =>
+		return ("standard" :: "high" :: nil, "standard" :: nil);
+	"display-mode" =>
+		return ("fullscreen" :: "standalone" :: "minimal-ui" :: "browser" :: "picture-in-picture" ::
+			"window-controls-overlay" :: "unframed" :: nil, "browser" :: nil);
+	"scripting" =>
+		if(env.scripting)
+			return ("none" :: "initial-only" :: "enabled" :: nil, "enabled" :: nil);
+		return ("none" :: "initial-only" :: "enabled" :: nil, "none" :: nil);
+	"update" =>
+		return ("none" :: "slow" :: "fast" :: nil, "fast" :: nil);
+	"overflow-block" =>
+		return ("none" :: "scroll" :: "paged" :: nil, "scroll" :: nil);
+	"overflow-inline" =>
+		return ("none" :: "scroll" :: nil, "scroll" :: nil);
+	}
+	return (nil, nil);
+}
+
 boolfeature(nm: string, env: ref Env): int
 {
 	if(cqfeat && (nm = cqname(nm)) == nil)
@@ -10188,7 +10505,7 @@ boolfeature(nm: string, env: ref Env): int
 	"prefers-reduced-transparency" or "prefers-reduced-data" or "prefers-contrast" or "color-index" =>
 		return 0;
 	"aspect-ratio" or "device-aspect-ratio" or "device-width" or "device-height" or "orientation" or "resolution" or
-	"prefers-color-scheme" or "color-gamut" or "display-mode" or "update" or "scan" or "overflow-block" or "overflow-inline" =>
+	"prefers-color-scheme" or "color-gamut" or "dynamic-range" or "video-dynamic-range" or "display-mode" or "update" or "scan" or "overflow-block" or "overflow-inline" =>
 		return nm != "scan";
 	"scripting" =>
 		return env.scripting;
@@ -10214,6 +10531,13 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		* =>
 			return Cunk;	# not a range
 		}
+	(words, now) := discrete(nm, env);
+	if(words != nil) {
+		if(len val != 1 || val[0].kind != Kident || !inlist(lower(val[0].s), words))
+			return Cunk;
+		w := lower(val[0].s);
+		return inlist(w, now);
+	}
 	v0 := val[0];
 	case nm {
 	"width" or "height" or "device-width" or "device-height" =>
@@ -10240,24 +10564,6 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		}
 		r /= d;
 		return cmp(real mediaw(env) / real mediah(env), op, r);
-	"orientation" =>
-		o := "landscape";
-		if(mediah(env) >= mediaw(env))
-			o = "portrait";
-		return v0.kind == Kident && lower(v0.s) == o;
-	"prefers-color-scheme" =>
-		s := "light";
-		if(env.dark)
-			s = "dark";
-		return v0.kind == Kident && lower(v0.s) == s;
-	"prefers-reduced-motion" or "prefers-reduced-transparency" or "prefers-reduced-data" =>
-		return v0.kind == Kident && lower(v0.s) == "no-preference";
-	"prefers-contrast" or "forced-colors" or "inverted-colors" =>
-		return v0.kind == Kident && (lower(v0.s) == "no-preference" || lower(v0.s) == "none");
-	"hover" or "any-hover" =>
-		return v0.kind == Kident && lower(v0.s) == "hover";
-	"pointer" or "any-pointer" =>
-		return v0.kind == Kident && lower(v0.s) == "fine";
 	"resolution" or "min-resolution" or "max-resolution" =>
 		(ok, dppx) := dppxof(val[0]);
 		if(!ok || len val != 1)
@@ -10275,23 +10581,6 @@ cmpfeature(nm, op: string, val: array of ref Tok, env: ref Env): int
 		if(nm == "color")
 			have = 8.0;
 		return cmp(have, op, n);
-	"color-gamut" =>
-		if(v0.kind == Kident)
-			case lower(v0.s) {
-			"srgb" => return 1;
-			"p3" or "rec2020" => return 0;
-			}
-		return Cunk;
-	"display-mode" =>
-		return v0.kind == Kident && lower(v0.s) == "browser";
-	"scripting" =>
-		if(env.scripting)
-			return v0.kind == Kident && lower(v0.s) == "enabled";
-		return v0.kind == Kident && lower(v0.s) == "none";
-	"update" =>
-		return v0.kind == Kident && lower(v0.s) == "fast";
-	"overflow-block" or "overflow-inline" =>
-		return v0.kind == Kident && lower(v0.s) == "scroll";
 	}
 	return Cunk;
 }
@@ -16669,6 +16958,24 @@ shapeposition(x: array of ref Tok, ctx: ref Ctx): (int, Len, Len)
 	return position(x, ctx);
 }
 
+# (ox, oy), which x says, with the percentages of 0 its words and itself
+# have kept as such: left is 0% (and left 8px is 8px, as Chromium has it)
+sidepcts(x: array of ref Tok, ox, oy: Len): (Len, Len)
+{
+	(h, v) := (0, 0);
+	if(len x < 3) {
+		if(len x == 2 && (poskw(x[0]) == 'y' || poskw(x[1]) == 'x'))
+			x = array[] of {x[1], x[0]};
+		h = x[0].kind == Kident || x[0].kind == Kpercent;
+		v = len x < 2 || x[1].kind == Kident || x[1].kind == Kpercent;
+	}
+	if(h && ox.kind == Lpx && ox.pct == 0.0)
+		ox = Len(Lcalc, 0.0, 0.0, ref Expr('n', ox.px, 0.0, nil, nil));
+	if(v && oy.kind == Lpx && oy.pct == 0.0)
+		oy = Len(Lcalc, 0.0, 0.0, ref Expr('n', oy.px, 0.0, nil, nil));
+	return (ox, oy);
+}
+
 poskw(t: ref Tok): int
 {
 	if(t.kind != Kident)
@@ -17701,10 +18008,6 @@ areaword(s: string): int
 	} else if(prefix(s, "inline-")) {
 		ax = PAinline;
 		s = s[7:];
-	}
-	if(prefix(s, "self-") && !(r & PAself)) {
-		r |= PAself;
-		s = s[5:];
 	}
 	case s {
 	"start" =>	r |= ax | PAstart;
@@ -23859,6 +24162,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, ox, oy) = shapeposition(nows(v), ctx);
 		if(!ok)
 			return 0;
+		if(id != "auto" && id != "normal")
+			(ox, oy) = sidepcts(nows(v), ox, oy);
 		if(nm == "offset-anchor") {
 			(mo.ax, mo.ay) = (ox, oy);
 			mo.anchor = id != "auto";
@@ -24280,7 +24585,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				(ok, l) := length(x[k:k+1], ctx);
 				if(!ok)
 					return 0;
-				st.indent = l;
+				st.indent = zeropct(x[k:k+1], l);
 				got = 1;
 			} else
 				return 0;
@@ -24743,6 +25048,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(!ok)
 				return 0;
 		}
+		if(id != "auto" && id != "from-font")
+			l = zeropct(v, l);
 		if(st.td == nil)
 			st.td = ref Tdeco(l, nil);
 		else
@@ -24777,6 +25084,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				return 0;
 		}
 		st.tu = tunderof(st);
+		if(id != "auto")
+			l = zeropct(v, l);
 		st.tu.off = l;
 	"text-underline-position" or "text-decoration-skip-ink" or "text-decoration-skip-spaces" or "text-emphasis-position" =>
 		x := nows(v);
@@ -25594,6 +25903,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.smargin = a;
 	"scroll-padding-top" or "scroll-padding-right" or "scroll-padding-bottom" or "scroll-padding-left" =>
 		(ok, l) := lenauto(v, ctx);
+		l = zeropct(v, l);
+		if(ok && l.kind == Lpx && len (w := trim(v)) == 1 && w[0].kind == Kfunction) {	# (a calculation is brought within its range)
+			if(l.pct == 0.0)
+				l.px = fmax(l.px, 0.0);
+			else if(l.px == 0.0)
+				l.pct = fmax(l.pct, 0.0);
+		}
 		if(!ok || l.kind != Lpx && l.kind != Lauto && l.kind != Lcalc || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;
 		a := array[4] of {* => kw(Lauto)};

@@ -1385,7 +1385,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(i < len v && v[i].kind == Kcolon) {
 				tail: array of ref Simple;
 				(tail, i, pseudo) = compound(v, i, nil);
-				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part")
+				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part" || structural(tail))
 					return nil;
 				for(k = 0; k < len tail; k++)
 					np = tail[k] :: np;
@@ -1697,6 +1697,26 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 	return (rev(r), i, pseudo);
 }
 
+# whether any asks where an element is in its tree, which a ::part()
+# does not tell (CSS Shadow Parts 3)
+structural(l: array of ref Simple): int
+{
+	for(i := 0; i < len l; i++)
+		if(l[i].kind == Spseudo)
+			case l[i].name {
+			"empty" or "first-child" or "last-child" or "only-child" or "first-of-type" or "last-of-type" or "only-of-type" or
+			"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" or
+			"host" or "host-context" or "has" or "scope" or "root" =>
+				return 1;
+			"not" =>
+				for(j := 0; j < len l[i].sub; j++)
+					for(k := 0; k < len l[i].sub[j].parts; k++)
+						if(structural(l[i].sub[j].parts[k]))
+							return 1;
+			}
+	return 0;
+}
+
 # ::picker(select) (Forms 1 �4.2) by its name in a rule, or its own
 # ::before, ::after, ::backdrop and the like; nil for another argument
 pickername(pseudo: string): string
@@ -1745,7 +1765,7 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"-charon-base", "-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-base", "-charon-quirks", "active", "active-view-transition", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
 	"future", "host", "hover", "in-range", "indeterminate", "interest-source",
@@ -1754,7 +1774,7 @@ pseudoclasses := array[] of {
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
 	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited",
+	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "xr-overlay",
 };
 
 knownpseudo(nm: string): int
@@ -1915,6 +1935,13 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		nsdepth--;
 		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
+	"active-view-transition-type" =>
+		l := splitcommas(args);
+		if(l == nil)
+			return nil;
+		for(; l != nil; l = tl l)
+			if(len (x := trim(hd l)) != 1 || x[0].kind != Kident)
+				return nil;
 	"lang" or "dir" or "state" =>
 		if(len args == 0)
 			return nil;	# nothing to match: invalid (lang-selector-002)
@@ -2940,6 +2967,63 @@ conditiontext(v: array of ref Tok, top: int): string
 	return r;
 }
 
+suffix(s, e: string): int
+{
+	return len s >= len e && s[len s - len e:] == e;
+}
+
+# a resolution in dots to the px, or a sum or product of them; a number is itself
+dots(v: array of ref Tok): (int, real)
+{
+	x := 0.0;
+	for(i := 0; i < len v; i += 2) {
+		(ok, b) := (1, v[i].n);
+		case v[i].kind {
+		Kdimension =>
+			case lower(v[i].s) {
+			"x" or "dppx" =>	;
+			"dpi" =>	b /= 96.0;
+			"dpcm" =>	b *= 2.54/96.0;
+			* =>	return (0, 0.0);
+			}
+		Knumber =>	;
+		Kblock or Kfunction =>
+			if(v[i].kind == Kfunction && v[i].s != "calc")
+				return (0, 0.0);
+			(ok, b) = dots(squashed(v[i].kids));
+		* =>	return (0, 0.0);
+		}
+		if(!ok)
+			return (0, 0.0);
+		if(i == 0) {
+			x = b;
+			continue;
+		}
+		if(v[i-1].kind != Kdelim)
+			return (0, 0.0);
+		case v[i-1].s {
+		"*" =>	x *= b;
+		"/" =>
+			if(b == 0.0)
+				return (0, 0.0);
+			x /= b;
+		"+" or "-" =>
+			(ok, b) = dots(v[i:]);	# (what follows has its own products)
+			if(v[i-1].s == "-")
+				(ok, b) = dots(v[i:i+1]);
+			if(!ok)
+				return (0, 0.0);
+			if(v[i-1].s == "+")
+				return (1, x + b);
+			x -= b;
+			if(i+1 < len v && v[i+1].s != "+" && v[i+1].s != "-")
+				return (0, 0.0);
+		* =>	return (0, 0.0);
+		}
+	}
+	return (len v % 2, x);
+}
+
 inparenstext(t: ref Tok): string
 {
 	if(t.kind == Kfunction)
@@ -2960,6 +3044,19 @@ inparenstext(t: ref Tok): string
 		if(v[1].kind == Kcolon) {
 			if(len v == 2)
 				return nil;
+			if(suffix(n, "resolution") && len v == 3 && v[2].kind == Kfunction && v[2].s == "calc") {
+				(ok, x) := dots(v[2:]);
+				if(ok)
+					return "(" + n + ": calc(" + tostring(array[] of {ref Tok(Kdimension, "dppx", x, 0, nil)}) + "))";
+			}
+			if(!suffix(n, "aspect-ratio"))	# (as it was written: no feature of these has a ratio)
+				for(k := 2; k < len v; k++)
+					if(v[k].kind == Kdelim && v[k].s == "/") {
+						w := trim(t.kids);
+						while(w[0].kind != Kcolon)
+							w = w[1:];
+						return "(" + ident(n) + ": " + tostring(trim(w[1:])) + ")";
+					}
 			return "(" + ident(n) + ": " + valuetext(v[2:]) + ")";
 		}
 	}

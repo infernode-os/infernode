@@ -19,20 +19,22 @@ Canvas: module
 		img:	ref Draw->Image;	# RGBA32, premultiplied, from 0,0
 		opaque:	int;	# made with alpha: false: black where nothing is drawn, and no more to see through
 		taint:	int;
+		wide:	ref Draw->Image;	# the same drawn in Display P3, for a canvas or a picture that is; or nil
+		follow:	int;	# to have one as soon as something that has is drawn on it
 	};
 
 	new:	fn(w, h, opaque: int): ref Bitmap;	# nil: too large, or no room
 	find:	fn(id: int): ref Bitmap;
 	free:	fn(b: ref Bitmap);
-	render:	fn(b: ref Bitmap, doc: string, pics: list of (string, ref Draw->Image)): string;
+	widen:	fn(b: ref Bitmap, img: ref Draw->Image);	# given its wide: img, or (nil) what it has as it is
+	render:	fn(b: ref Bitmap, doc: string, pics: list of (string, ref Bitmap)): string;
 	put:	fn(b: ref Bitmap, img: ref Draw->Image);	# its pixels img's, from its corner
-	# pixels as ImageData has them: red, green, blue, alpha, not premultiplied
-	get:	fn(b: ref Bitmap, r: Draw->Rect): array of byte;
-	set:	fn(b: ref Bitmap, r: Draw->Rect, d: array of byte, part: Draw->Rect);	# those of them in part
-	# those pixels, in place, from sRGB (what a bitmap has) to the colour
-	# space sp, or back: SPsrgb, SPp3 (Display P3), and those with SPlinear
+	# pixels as ImageData has them: red, green, blue, alpha, not
+	# premultiplied, in the colour space sp: SPsrgb, SPp3 (Display P3),
+	# and those with SPlinear
+	get:	fn(b: ref Bitmap, r: Draw->Rect, sp: int): array of byte;
+	set:	fn(b: ref Bitmap, r: Draw->Rect, d: array of byte, part: Draw->Rect, sp: int);	# those of them in part
 	SPsrgb, SPp3: con iota;
 	SPlinear: con 2;
-	convert:	fn(d: array of byte, sp, back: int);
 	png:	fn(b: ref Bitmap): array of byte;
 };

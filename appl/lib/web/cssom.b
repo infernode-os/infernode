@@ -363,6 +363,37 @@ family(st: ref St): string
 	return s;
 }
 
+# a URL, and what css.b's reqmods put after it, in the order they are said
+urltext(s: string): string
+{
+	u, c, i, r: string;
+	(u, s) = cutmod(s);
+	while(s != nil) {
+		m: string;
+		(m, s) = cutmod(s[1:]);
+		(k, v) := (m, "");
+		for(j := 0; j < len m; j++)
+			if(m[j] == '=') {
+				(k, v) = (m[0:j], m[j+1:]);
+				break;
+			}
+		case k {
+		"cors" =>	c = " cross-origin(" + v + ")";
+		"integrity" =>	i = " integrity(\"" + v + "\")";
+		"referrer" =>	r = " referrer-policy(" + v + ")";
+		}
+	}
+	return "url(\"" + u + "\"" + c + i + r + ")";
+}
+
+cutmod(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == 1)
+			return (s[0:i], s[i:]);
+	return (s, nil);
+}
+
 # an image: its url, or its function with the colours in it computed
 image(st: ref St, t: ref Css->Tok): string
 {
@@ -380,7 +411,7 @@ image(st: ref St, t: ref Css->Tok): string
 		return r + ")";
 	}
 	if(t.kind == Css->Kurl)
-		return "url(\"" + t.s + "\")";
+		return urltext(t.s);
 	if(t.kind != Css->Kfunction)
 		return css->tostring(array[] of {t});
 	s := "";

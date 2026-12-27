@@ -6833,6 +6833,11 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 	"new" =>
 		if(len a >= 3 && a[0] < 1e6 && a[1] < 1e6)
 			b = can->new(int a[0], int a[1], int a[2]);
+		if(b != nil && len a > 3) {	# 1: a canvas in Display P3; 2: whatever is drawn on it
+			if(a[3] == 1.0)
+				can->widen(b, nil);
+			b.follow = a[3] == 2.0;
+		}
 		if(b == nil)
 			return (1, array[] of {0.0}, nil, nil);
 		return (1, array[] of {real b.id}, nil, nil);
@@ -6847,10 +6852,10 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 	}
 	case q.op {
 	"draw" =>	# id and those of the bitmaps it draws, named b<id> in the markup
-		pics: list of (string, ref Draw->Image);
+		pics: list of (string, ref Canvas->Bitmap);
 		for(i := 1; i < len a; i++)
 			if((o := can->find(int a[i])) != nil) {
-				pics = ("b" + string o.id, o.img) :: pics;
+				pics = ("b" + string o.id, o) :: pics;
 				b.taint |= o.taint;
 			}
 		if(b.taint)
@@ -6879,19 +6884,16 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 	"get" =>	# id, x, y, w, h, the colour space wanted
 		if(b.taint)
 			return (0, nil, nil, nil);
-		pix := can->get(b, Rect((int a[1], int a[2]), (int a[1] + int a[3], int a[2] + int a[4])));
-		if(len a > 5 && pix != nil)
-			can->convert(pix, int a[5], 0);
-		return (1, none, nil, pix);
+		sp := 0;
+		if(len a > 5)
+			sp = int a[5];
+		return (1, none, nil, can->get(b, Rect((int a[1], int a[2]), (int a[1] + int a[3], int a[2] + int a[4])), sp));
 	"set" =>	# id, x, y, w, h, the part of the bitmap to be changed (x, y, w, h), and the colour space it is in
-		if(len a > 9 && a[9] != 0.0 && q.d != nil) {
-			pix := array[len q.d] of byte;	# (not the page's own array)
-			pix[0:] = q.d;
-			can->convert(pix, int a[9], 1);
-			q.d = pix;
-		}
+		sp := 0;
+		if(len a > 9)
+			sp = int a[9];
 		can->set(b, Rect((int a[1], int a[2]), (int a[1] + int a[3], int a[2] + int a[4])), q.d,
-			Rect((int a[5], int a[6]), (int a[5] + int a[7], int a[6] + int a[8])));
+			Rect((int a[5], int a[6]), (int a[5] + int a[7], int a[6] + int a[8])), sp);
 	"png" =>
 		if(b.taint)
 			return (0, nil, nil, nil);
@@ -6952,7 +6954,7 @@ changed(s, old, new: string): string
 # a picture as a bitmap: its number, natural size and how many pixels it has
 canvaspic(pg: ref Pg, can: Canvas, node, w, h, stored: int, u: string): array of real
 {
-	(img, raw, readable, nw, nh) := page->picpixels(pg, node, u, w, h);
+	(img, raw, readable, nw, nh, wide) := page->picpixels(pg, node, u, w, h, stored);
 	if(stored && raw != nil) {
 		img = raw;
 		(nw, nh) = (img.r.dx(), img.r.dy());
@@ -6961,6 +6963,9 @@ canvaspic(pg: ref Pg, can: Canvas, node, w, h, stored: int, u: string): array of
 		return array[0] of real;
 	can->put(b, img);
 	b.taint = !readable;
+	b.follow = 1;
+	if(wide != nil && wide.r.dx() == b.img.r.dx() && wide.r.dy() == b.img.r.dy())
+		can->widen(b, wide);
 	return array[] of {real b.id, real nw, real nh, real (img.r.dx() * img.r.dy())};
 }
 
@@ -7109,7 +7114,7 @@ turnedout(s, t: ref Layout->Box, u: Draw->Rect): Draw->Rect
 {
 	ox := absx(s) + s.bl + s.pl;
 	oy := absy(s) + s.bt + s.pt;
-	if(t.st.wmode != Style->WMhtb)
+	if(layout->clockwise(t))
 		return ((ox + t.h - u.max.y, oy + u.min.x), (ox + t.h - u.min.y, oy + u.max.x));
 	return ((ox + u.min.y, oy + t.w - u.max.x), (ox + u.max.y, oy + t.w - u.min.x));
 }
@@ -7239,6 +7244,16 @@ hcomputed(id, n: int, prop: string): string
 	}
 	if(prefix(prop, "\u0000refused ")) {	# (animate.js's settrans)
 		r.pg.refused(n, prop[len "\u0000refused ":]);
+		return "";
+	}
+	if(prefix(prop, "\u0000scrolledby ")) {	# (dom.js's scrollBy)
+		(nil, w) := sys->tokenize(prop, " ");
+		if(len w == 3) {
+			if(n == d.root())
+				n = 0;
+			scrolledby(r.pg, n, int hd tl w, int hd tl tl w);
+			r.pg.scrolled();
+		}
 		return "";
 	}
 	if(prop == "\u0000motion")
@@ -8202,6 +8217,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 			r.pg.doc.gen++;	# its text-overflow is where its lines end as scrolled: laid out again (text-overflow-string-in-textarea-scrolled)
 		r.pg.scrolled();
 		hchanged(id);
+		return helscroll(id, n, 0, 0, 0);	# (its box may be another)
 	}
 	(sx, sy, cw, ch, sw, sh) := r.pg.scrollof(b);
 	if(cw == 0 && sw == 0 && !set && !isscrollbox(b))
@@ -8236,6 +8252,24 @@ keeppin(pg: ref Pg, n, what: int)
 	if(what != 0)
 		l = (n, what) :: l;
 	pg.pins = l;
+}
+
+# scroller n (0: the page) was scrolled by dx, dy, by a person or a
+# script that said how far and not to where (Conditional 5 4.3.4)
+scrolledby(pg: ref Pg, n, dx, dy: int)
+{
+	d := 0;
+	l: list of (int, int);
+	for(o := pg.dirs; o != nil; o = tl o)
+		if((hd o).t0 != n)
+			l = hd o :: l;
+		else
+			d = (hd o).t1;
+	if(dy != 0)
+		d = d & (2|8) | (dy < 0) | (dy > 0) << 2;
+	if(dx != 0)
+		d = d & (1|4) | (dx > 0) << 1 | (dx < 0) << 3;
+	pg.dirs = (n, d) :: l;
 }
 
 # where n's box was scrolled to, for the layouts to come
@@ -8324,7 +8358,17 @@ wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 				spawn settle(s, pg, ++s.wheeled);
 			}
 			keepscroll(pg, layout->scrollkey(b), ax, ay);
-			pg.scrolled();
+			(px, py) := layout->toframe(b, ax - ox, ay - oy, 1);
+			scrolledby(pg, layout->scrollkey(b), px, py);
+			pg.wheeling = 1;
+			{
+				pg.scrolled();
+			} exception e {
+			"*" =>
+				pg.wheeling = 0;
+				raise e;
+			}
+			pg.wheeling = 0;
 			return n;
 		}
 	}

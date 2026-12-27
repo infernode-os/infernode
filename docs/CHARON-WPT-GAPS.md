@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29366 of 30759. Of the 1393 it fails, 697 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 146 | 118 |
 | Not looked into yet (Chromium passes) | 162 | 162 |
-| Features Charon lacks | 404 | 289 |
+| Features Charon lacks | 403 | 288 |
 | Needs the user's decision (data, fonts) | 17 | 17 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
@@ -451,8 +451,6 @@ Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (
   - **C** `html/semantics/permission-element/pseudo-elements-in-div.tentative.html`
   - **C** `html/semantics/permission-element/pseudo-elements.tentative.html`
   - **C** `html/semantics/permission-element/usermedia-element-with-comment.tentative.html`
-- @container anchored(fallback: ...) (1)
-  - **C** `css/css-anchor-position/container-queries/anchored-fallback-color-change.html`
 - SMIL animation of an SVG image's viewBox (1)
   - **C** `svg/embedded/image-preserveaspectratio-none-animated-viewbox.html`
 - SMIL's clock set by script (setCurrentTime) (1)

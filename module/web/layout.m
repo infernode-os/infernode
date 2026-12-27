@@ -203,6 +203,7 @@ Layout: module
 		lbase:	cyclic ref Box;	# a grid or flex container: the item its last baseline is its
 		zw, zh:	real;	# the border box calc-size() last came to, unrounded
 		ogen:	int;	# a shell's inner box: which layout laid it out (layout.b's own)
+		tried:	int;	# which of its position-try-fallbacks it was placed by, from 1; 0, none
 	};
 
 	# what a formula's box is besides its children
@@ -339,10 +340,12 @@ Layout: module
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	pagematrix:	fn(b: ref Box): array of real;	# from b's border box to the page as the transforms on it and around it have it: a b c d e f, or nil
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
+	clockwise:	fn(b: ref Box): int;	# whether b, a vertical flow's own box (orth), is painted turned clockwise (all but sideways-lr's)
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled
+	snapping:	fn(on: int);	# whether a layout leaves its scrollers at their snap positions: not one made while they are being scrolled
 	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
 	snapview:	fn(root: ref Box, x, y, w, h: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest
 	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
@@ -355,7 +358,7 @@ Layout: module
 	# if nowhere), the range asked for in it, and the subject's offsets
 	timelineof:	fn(root: ref Box, ask: ref Style->Tlask, vx, vy: int): string;
 	timelines:	fn(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime;
-	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window
+	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window: by node, then again by node what @container asks of a box (Style->CSstuck ...)
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
 	# gives it, in CSS px at dpr device px each; nil for no grid laid out
 	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;

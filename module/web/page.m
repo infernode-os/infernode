@@ -74,6 +74,9 @@ Page: module
 		undrawn:	int;	# its inline svgs and filters are to be drawn, at its next paint
 		animated:	int;	# styled while no script kept its animations' times, and it has some
 		smilnow:	real;	# the time last told by smiltick; 0 for none
+		dirs:	list of (int, int);	# which ways each scroller (a node; 0 the page) was last scrolled by an amount: sides, as Style->CSscrolled has them
+		boxasked:	int;	# its styles ask what state a scroller is in (@container scroll-state())
+		wheeling:	int;	# being scrolled by a person's wheel: what it is laid out again for meanwhile does not snap it
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -220,7 +223,7 @@ Page: module
 	# are not 0); as stored, where its EXIF orientation turned it; whether
 	# p's scripts may read them; and its natural size
 	mayread:	fn(from, final: string): int;	# whether the scripts of a page at from may read what came from final
-	picpixels:	fn(p: ref Pg, n: int, u: string, w, h: int): (ref Draw->Image, ref Draw->Image, int, int, int);
+	picpixels:	fn(p: ref Pg, n: int, u: string, w, h, stored: int): (ref Draw->Image, ref Draw->Image, int, int, int, ref Draw->Image);
 	# a canvas's text, filters and colours, as element n (0: none) has
 	# them under the declarations given (font: ..., filter: ...):
 	# nil when one of them is not valid

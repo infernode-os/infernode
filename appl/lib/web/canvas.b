@@ -50,6 +50,7 @@ Nlin: con 16384;
 tolin: array of real;
 fromlin: array of byte;
 
+# pixels, in place, from sRGB to the colour space sp, or back
 convert(d: array of byte, sp, back: int)
 {
 	if(sp <= 0 || sp > (SPp3|SPlinear))
@@ -133,7 +134,7 @@ new(w, h, opaque: int): ref Bitmap
 	if(img == nil)
 		return nil;
 	npixels += w * h;
-	b := ref Bitmap(++nids, img, opaque, 0);
+	b := ref Bitmap(++nids, img, opaque, 0, nil, 0);
 	bitmaps = b :: bitmaps;
 	return b;
 }
@@ -151,37 +152,174 @@ free(b: ref Bitmap)
 	r: list of ref Bitmap;
 	for(l := bitmaps; l != nil; l = tl l)
 		if(hd l == b)
-			npixels -= b.img.r.dx() * b.img.r.dy();
+			npixels -= b.img.r.dx() * b.img.r.dy() * (1 + (b.wide != nil));
 		else
 			r = hd l :: r;
 	bitmaps = r;
 }
 
-render(b: ref Bitmap, doc: string, pics: list of (string, ref Image)): string
+widen(b: ref Bitmap, w: ref Image)
 {
-	e := svg->drawon(array of byte doc, b.img, pics);
+	if(b.wide != nil)
+		return;
+	img: ref Image;
+	if(w == nil)
+		img = inp3(b.img);
+	else if((img = blank(b.img.r.dx(), b.img.r.dy(), 0)) != nil)
+		img.drawop(img.r, w, nil, w.r.min, Draw->S);
+	if(img == nil)
+		return;
+	b.wide = img;
+	npixels += img.r.dx() * img.r.dy();
+}
+
+# an sRGB image in Display P3
+inp3(img: ref Image): ref Image
+{
+	(w, h) := (img.r.dx(), img.r.dy());
+	t := blank(w, h, 0);
+	if(t == nil)
+		return nil;
+	for(y := 0; y < h; y++) {
+		r := Rect((0, y), (w, y + 1));
+		if((d := getof(img, r)) == nil)
+			return nil;
+		convert(d, SPp3, 0);
+		setof(t, r, d, r, 0);
+	}
+	return t;
+}
+
+render(b: ref Bitmap, doc: string, pics: list of (string, ref Bitmap)): string
+{
+	l, wl: list of (string, ref Image);
+	for(p := pics; p != nil; p = tl p) {
+		(nil, o) := hd p;
+		if(o.wide != nil && b.follow)
+			widen(b, nil);
+	}
+	for(p = pics; p != nil; p = tl p) {
+		(name, o) := hd p;
+		l = (name, o.img) :: l;
+		if(b.wide == nil)
+			continue;
+		if(o.wide == nil && o.follow)
+			widen(o, nil);
+		if((img := o.wide) == nil && (img = inp3(o.img)) == nil)
+			img = o.img;
+		wl = (name, img) :: wl;
+	}
+	e := svg->drawon(array of byte doc, b.img, l);
 	if(b.opaque)
 		b.img.drawop(b.img.r, display.black, nil, (0, 0), Draw->DoverS);
+	if(b.wide != nil) {
+		svg->drawon(array of byte colours(doc), b.wide, wl);
+		if(b.opaque)
+			b.wide.drawop(b.wide.r, display.black, nil, (0, 0), Draw->DoverS);
+	}
 	return e;
+}
+
+# doc with its colours, which canvas.js writes as #rrggbb and
+# rgba(r, g, b, a), in Display P3
+colours(doc: string): string
+{
+	r := "";
+	from := 0;
+	for(i := 0; i + 7 < len doc; i++) {
+		if(doc[i] == '#' && i > 0 && doc[i-1] != '(' && (n := hex6(doc[i+1:i+7])) >= 0 && hexdigit(doc[i+7]) < 0) {
+			c := array[] of {byte (n >> 16), byte (n >> 8), byte n, byte 255};
+			convert(c, SPp3, 0);
+			r += doc[from:i] + sys->sprint("#%.2x%.2x%.2x", int c[0], int c[1], int c[2]);
+			i += 6;
+			from = i + 1;
+		} else if(doc[i] == 'r' && doc[i:i+5] == "rgba(") {
+			for(j := i + 5; j < len doc && doc[j] != ')'; j++)
+				;
+			(nf, f) := sys->tokenize(doc[i+5:j], ", ");
+			if(nf == 4) {
+				c := array[] of {byte int hd f, byte int hd tl f, byte int hd tl tl f, byte 255};
+				convert(c, SPp3, 0);
+				r += doc[from:i] + sys->sprint("rgba(%d, %d, %d, %s", int c[0], int c[1], int c[2], hd tl tl tl f);
+				from = j;
+			}
+			i = j;
+		}
+	}
+	return r + doc[from:];
+}
+
+hexdigit(c: int): int
+{
+	if(c >= '0' && c <= '9')
+		return c - '0';
+	if(c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return -1;
+}
+
+hex6(s: string): int
+{
+	n := 0;
+	for(i := 0; i < 6; i++) {
+		if((d := hexdigit(s[i])) < 0)
+			return -1;
+		n = n << 4 | d;
+	}
+	return n;
 }
 
 put(b: ref Bitmap, img: ref Image)
 {
 	b.img.drawop(b.img.r, img, nil, img.r.min, Draw->S);
+	if(b.wide != nil) {
+		npixels -= b.wide.r.dx() * b.wide.r.dy();
+		b.wide = nil;
+		widen(b, nil);
+	}
 }
 
-get(b: ref Bitmap, r: Rect): array of byte
+get(b: ref Bitmap, r: Rect, sp: int): array of byte
+{
+	if(b.wide == nil) {
+		if((d := getof(b.img, r)) != nil)
+			convert(d, sp, 0);
+		return d;
+	}
+	d := getof(b.wide, r);
+	if(d == nil)
+		return nil;
+	if(!(sp & SPp3)) {
+		convert(d, SPp3, 1);
+		# a colour that is no further from img's than there and back in
+		# eight bits brings it is that one, which has been nowhere
+		e := getof(b.img, r);
+		for(i := 0; i + 4 <= len e; i += 4)
+			if(near(d[i], e[i]) && near(d[i+1], e[i+1]) && near(d[i+2], e[i+2]))
+				d[i:] = e[i:i+4];
+	}
+	convert(d, sp & SPlinear, 0);
+	return d;
+}
+
+near(a, b: byte): int
+{
+	d := int a - int b;
+	return d >= -4 && d <= 4;
+}
+
+getof(img: ref Image, r: Rect): array of byte
 {
 	(w, h) := (r.dx(), r.dy());
 	if(w <= 0 || h <= 0 || w > Maxpixels / h)
 		return nil;
 	d := array[4 * w * h] of {* => byte 0};
-	(c, ok) := r.clip(b.img.r);
+	(c, ok) := r.clip(img.r);
 	if(!ok)
 		return d;
 	row := array[4 * c.dx()] of byte;
 	for(y := c.min.y; y < c.max.y; y++) {
-		if(b.img.readpixels(Rect((c.min.x, y), (c.max.x, y + 1)), row) != len row)
+		if(img.readpixels(Rect((c.min.x, y), (c.max.x, y + 1)), row) != len row)
 			return nil;
 		o := 4 * ((y - r.min.y) * w + c.min.x - r.min.x);
 		for(i := 0; i < len row; i += 4) {
@@ -206,12 +344,33 @@ get(b: ref Bitmap, r: Rect): array of byte
 	return d;
 }
 
-set(b: ref Bitmap, r: Rect, d: array of byte, part: Rect)
+set(b: ref Bitmap, r: Rect, d: array of byte, part: Rect, sp: int)
+{
+	if(sp & SPp3 && b.follow)
+		widen(b, nil);
+	if(b.wide != nil) {
+		w := array[len d] of byte;
+		w[0:] = d;
+		convert(w, sp & SPlinear, 1);
+		if(!(sp & SPp3))
+			convert(w, SPp3, 0);
+		setof(b.wide, r, w, part, b.opaque);
+	}
+	if(sp != 0) {
+		w := array[len d] of byte;	# (not the page's own array)
+		w[0:] = d;
+		convert(w, sp, 1);
+		d = w;
+	}
+	setof(b.img, r, d, part, b.opaque);
+}
+
+setof(img: ref Image, r: Rect, d: array of byte, part: Rect, opaque: int)
 {
 	(w, h) := (r.dx(), r.dy());
 	if(w <= 0 || h <= 0 || w > Maxpixels / h || len d < 4 * w * h)
 		return;
-	(c, ok) := r.clip(b.img.r);
+	(c, ok) := r.clip(img.r);
 	if(ok)
 		(c, ok) = c.clip(part);
 	if(!ok)
@@ -221,7 +380,7 @@ set(b: ref Bitmap, r: Rect, d: array of byte, part: Rect)
 		o := 4 * ((y - r.min.y) * w + c.min.x - r.min.x);
 		for(i := 0; i < len row; i += 4) {
 			a := int d[o+3];
-			if(b.opaque && a != 255) {
+			if(opaque && a != 255) {
 				# (over the black that is under it)
 				for(k := 0; k < 3; k++)
 					row[i+3-k] = byte ((int d[o+k] * a + 127) / 255);
@@ -236,7 +395,7 @@ set(b: ref Bitmap, r: Rect, d: array of byte, part: Rect)
 			row[i] = byte a;
 			o += 4;
 		}
-		b.img.writepixels(Rect((c.min.x, y), (c.max.x, y + 1)), row);
+		img.writepixels(Rect((c.min.x, y), (c.max.x, y + 1)), row);
 	}
 }
 
@@ -245,7 +404,7 @@ set(b: ref Bitmap, r: Rect, d: array of byte, part: Rect)
 png(b: ref Bitmap): array of byte
 {
 	(w, h) := (b.img.r.dx(), b.img.r.dy());
-	d := get(b, b.img.r);
+	d := getof(b.img, b.img.r);
 	if(d == nil || deflate == nil)
 		return nil;
 	raw := array[(4 * w + 1) * h] of byte;

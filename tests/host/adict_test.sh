@@ -5,6 +5,9 @@
 # after), and Next at the last entry leaves the window on it, with Prev
 # going back from there (it was left on nothing, for good).  Acme runs
 # the script from a dump file, as only its own commands see its files.
+# Acme's own commands come before /dis, and on a disk that takes dict
+# for Dict (macOS's, Windows's) Acme's Dict was run for dict(1): nothing
+# was ever found.  So it is given a dict.dis that is its Dict, here too.
 # Runs on a headless emulator: its in-memory screen (-g) is enough.
 #
 set -e
@@ -12,7 +15,7 @@ set -e
 set -u
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
-for f in dis/wm/wm.dis dis/acme.dis dis/dict.dis dis/dict/adict.dis; do
+for f in dis/wm/wm.dis dis/acme.dis dis/dict.dis dis/dict/adict.dis acme/dis/Dict.dis; do
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 
@@ -24,6 +27,9 @@ cd "$ROOT"
 
 printf 'a\tone\nb1\ttwo\nb2\tthree\nc\tlast\n' > "$T/dict/simple"
 printf 'a\t0\nb1\t6\nb2\t13\nc\t22\n' > "$T/dict/simpleindex"
+cp -R acme/dis "$T/acmedis"
+rm -f "$T/acmedis/Dict.dis"
+cp acme/dis/Dict.dis "$T/acmedis/dict.dis"
 {
 	printf '/\n\n\n%11d \n' 0
 	printf 'e%11d %11d %11d %11d %11d \n' 0 0 0 0 0
@@ -57,7 +63,7 @@ show match 3
 echo R done
 EOF2
 with_timeout 90 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x700 -r"$ROOT" \
-	/dis/sh.dis -c "wm/wm acme -c 1 -l /$T/dump" </dev/null >"$LOG" 2>&1 || true
+	/dis/sh.dis -c "bind /$T/acmedis /acme/dis; wm/wm acme -c 1 -l /$T/dump" </dev/null >"$LOG" 2>&1 || true
 
 failed=0
 check() {	# what line

@@ -33,6 +33,18 @@ Limbo is close to Go:
 Task playbooks (compile loop, tests, headless GUI harness, authoring 9P
 servers, emulator C) are project skills under `.claude/skills/`.
 
+## What "upstream" means
+
+Upstream is Inferno as of **13 August 2025**, commit
+`c7ebd2813e5cfeef2d8240b7470acb5417ebc9ff`, which this repository is a fork
+of. **Not `46439007c` (2006): that is only the first commit of the history.**
+Before writing that something is upstream's, ours, or unchanged, compare with
+2025: `git show c7ebd2813:path` (a shallow clone fetches it first:
+`git fetch --depth 1 origin c7ebd2813e5cfeef2d8240b7470acb5417ebc9ff`). A file
+here that is older than that lost upstream's changes in the January 2026
+migration (`e3914b1c7`):
+[docs/DIFFERENCES-FROM-STANDARD-INFERNO.md](docs/DIFFERENCES-FROM-STANDARD-INFERNO.md).
+
 ## JIT Compiler Availability
 
 **AMD64 (x86-64), ARM64 and RISC-V (RV64GC) have JIT compilers.** The ARM64 JIT (`libinterp/comp-arm64.c`) supports both macOS (Apple Silicon) and Linux (e.g. NVIDIA Jetson). Run with `emu -c1` to enable JIT compilation, `emu -c0` for interpreter only.
@@ -75,8 +87,8 @@ is not tracked in git**, exactly like `emu/*/o.emu`. A fresh clone has no
 runtime until you build one — and it has no emulator either, so you were
 building regardless.
 
-It used to be tracked, inherited from the 2006 upstream drop (`46439007c`,
-still in this history). The cost was a tree free to drift from the source that
+It used to be tracked, inherited from upstream, which has done so since
+the first import. The cost was a tree free to drift from the source that
 produced it: bytecode went stale (`dis/acme.dis` shipped font paths the source
 had abandoned five months earlier), modules were compiled to paths the build
 never installs to, sources were deleted with their binaries left behind, and 45

@@ -184,7 +184,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
 | `esort` | a full `/tmp` was success with nothing written; not stable past 10000 lines; `-r` did nothing; a last line with no newline was joined to the next |
 | proto files | names `mkproto` quoted were read with their quotes by `create`, `ckproto` and `fs`; a mode `d755` was ignored by `fs`; `mkproto`, `ckproto`, `proto2list` and `disk/ftl` failed with success, `ftl` for an image cut short too |
-| `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
+| `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks; `\^` and `\0`, and every escape in a heading or after `.L`, were printed as written |
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |
 | `disk/kfs` | a write its disk refused left the process broken and the mount open: everything using the file system waited for ever; a file block it could not read was given as zeros, and a directory with an unreadable block was taken for empty and removed with its files |
 | `disk/mkfs` | the mode, owner, group and source of a proto file's line were ignored, all of them |

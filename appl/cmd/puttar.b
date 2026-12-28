@@ -19,7 +19,10 @@ puttar: module{
 Warning(mess: string)
 {
 	fprint(stderr,"warning: puttar: %s: %r\n",mess);
+	warned = 1;
 }
+
+warned := 0;	# something is not in the archive
 
 Error(mess: string){
 	fprint(stderr,"puttar: %s: %r\n",mess);
@@ -191,4 +194,6 @@ init(nil: ref Draw->Context, args: list of string){
 	putblock(zeros);
 	putblock(zeros);	# format requires two empty blocks at end
 	flushblocks();
+	if(warned)
+		raise "fail:errors";
 }

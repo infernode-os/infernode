@@ -143,7 +143,11 @@ init(nil: ref Context, argv: list of string)
 		ls(hd argv);
 	delayWrite();
 	out.flush();
+	if(failed)
+		raise "fail:errors";
 }
+
+failed := 0;	# something asked for was not listed
 
 ls(file: string)
 {
@@ -153,6 +157,7 @@ ls(file: string)
 	(ok, dir) = sys->stat(file);
 	if(ok == -1) {
 		sys->fprint(stderr, "ls: stat %s: %r\n", file);
+		failed = 1;
 		return;
 	}
 	if(dopt || (dir.mode & Sys->DMDIR) == 0) {
@@ -177,9 +182,10 @@ ls(file: string)
 	delayWrite();
 
 	(d, n) := readdir->init(file, sortby);
-	if( n < 0)
+	if( n < 0){
 		sys->fprint(stderr, "ls: Readdir: %s: %r\n", file);
-	else
+		failed = 1;
+	} else
 		lsprint(file, d[0:n]);
 }
 

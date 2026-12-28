@@ -294,20 +294,20 @@ twrite(buf:array of byte)
 fatal(s : string)
 {
 	sys->fprint(sys->fildes(2), "tail: %s: %r\n", s);
-	exit;
+	raise "fail:errors";
 }
 
 fail(s : string)
 {
 	sys->fprint(sys->fildes(2), "tail: %s\n", s);
-	exit;
+	raise "fail:errors";
 }
 
 
 usage()
 {
 	sys->fprint(sys->fildes(2), "usage: tail [-n N] [-c N] [-f] [-r] [+-N[bc][fr]] [file]\n");
-	exit;
+	raise "fail:usage";
 }
 
 

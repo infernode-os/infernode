@@ -36,7 +36,11 @@ init(nil: ref Draw->Context, argl: list of string)
 		stringit(hd argl);
 		argl = tl argl;
 	}
+	if(failed)
+		raise "fail:errors";
 }
+
+failed := 0;
 
 stringit(str: string)
 {
@@ -50,6 +54,7 @@ stringit(str: string)
 		fin = bufio->open(str, Bufio->OREAD);
 	if(fin == nil){
 		sys->fprint(sys->fildes(2), "cannot open %s\n", str);
+		failed = 1;
 		return;
 	}
 	start := big -1;

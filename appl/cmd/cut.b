@@ -93,6 +93,7 @@ init(nil: ref Draw->Context, args: list of string)
 		error("empty list");
 
 	args = arg->argv();
+	failed := 0;
 	ob := bufio->fopen(sys->fildes(1), Bufio->OWRITE);
 	if(args == nil)
 		process(bufio->fopen(sys->fildes(0), Bufio->OREAD), ob);
@@ -101,12 +102,15 @@ init(nil: ref Draw->Context, args: list of string)
 			f := bufio->open(hd args, Bufio->OREAD);
 			if(f == nil) {
 				sys->fprint(stderr, "cut: %s: %r\n", hd args);
+				failed = 1;
 				continue;
 			}
 			process(f, ob);
 		}
 	}
 	ob.flush();
+	if(failed)
+		raise "fail:errors";
 }
 
 # Parse a list specification: N, N-M, N-, -M, comma-separated

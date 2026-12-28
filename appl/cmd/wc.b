@@ -52,15 +52,17 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(pline+pword+pchar+pbadr+pbyte == 0)
 		pline = pword = pchar = 1;
 	argc := len argv;
+	failed := 0;
 	if(argc == 0)
 		count(sys->fildes(0), "");
 	else{
 		for(; argv != nil; argv = tl argv){
 			name := hd argv;
 			f := sys->open(name, sys->OREAD);
-			if(f == nil)
+			if(f == nil){
 				sys->fprint(stderr, "wc: can't open %s: %r\n", name);
-			else{
+				failed = 1;
+			}else{
 				count(f, name);
 				tnline += nline;
 				tnword += nword;
@@ -73,6 +75,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(argc > 1)
 			report(tnline, tnword, tnchar, tnbadr, tnbyte, "total");
 	}
+	if(failed)
+		raise "fail:errors";
 	exit;
 }
 report(nline, nword, nchar, nbadr, nbyte: int, fname: string)

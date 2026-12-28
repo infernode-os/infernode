@@ -65,6 +65,7 @@ says so.
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
+| `ls` `wc` `tail` `strings` `freq` `cut` `disdep` `uudecode` `puttar` | `cmd_status_test.sh`: every command that takes a file, given one that is not there |
 | `ar` | fuzzed against a model of its keys; damaged archives, names leading out |
 | `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
 | `9660srv` | fuzzed on images made here: plain, Rock Ridge, Joliet, Plan 9's; damaged images |
@@ -157,6 +158,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `gzip` | nothing in gave a file no other program reads |
 | `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
 | `puttar` | the last block kept bytes of an earlier one |
+| `ls` `wc` `tail` `strings` `freq` `cut` `disdep` `uudecode` `puttar` | succeeded with a file they could not read. `freq` added a second file's counts to the first's, and ended at a character past U+FFFF |
 | `tarfs` | files two directories deep not found |
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |

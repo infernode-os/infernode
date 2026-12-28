@@ -127,8 +127,10 @@ init(nil: ref Draw->Context, args: list of string)
 
 snapshot(): string
 {
-	capacitycheck();
-	score := vacput();
+	full := capacitycheck();
+	(score, err) := vacput();
+	if(err != nil)
+		return status("snapshot failed: " + err);
 	if(score == nil || score == "")
 		return status("snapshot failed: vacput produced no score");
 
@@ -148,35 +150,32 @@ snapshot(): string
 
 	if(audit != nil)
 		audit->log("snapd", "snapshot", "trees=" + jointrees(",") + " score=" + score);
-	return status("ok " + stamp() + " " + score);
+	if(full != nil)
+		full = "; warning: " + full;
+	return status("ok " + stamp() + " " + score + full);
 }
 
 # run vacput with stdout captured to a scratch file; returns
-# "vac:<score>" or nil. Completion is signalled on a channel — no
+# "vac:<score>" and why it failed, if it did. Completion is signalled on a channel — no
 # reliance on pipe-EOF across fd groups (which proved leak-prone).
-vacput(): string
+vacput(): (string, string)
 {
 	cmd := load Command "/dis/vacput.dis";
-	if(cmd == nil) {
-		status(sprint("cannot load vacput: %r"));
-		return nil;
-	}
+	if(cmd == nil)
+		return (nil, sprint("cannot load vacput: %r"));
 	outpath := SNAPDIR + "/.vacput.out";
 	ofd := sys->create(outpath, Sys->OWRITE, 8r600);
-	if(ofd == nil) {
-		status(sprint("cannot create %s: %r", outpath));
-		return nil;
-	}
+	if(ofd == nil)
+		return (nil, sprint("cannot create %s: %r", outpath));
 	if(restrictfd(ofd, 8r600) != nil) {
 		ofd = nil;
 		sys->remove(outpath);
-		status("cannot restrict vacput output file");
-		return nil;
+		return (nil, "cannot restrict vacput output file");
 	}
-	donec := chan of int;
+	donec := chan of string;
 	spawn vacputproc(cmd, ofd, donec);
 	ofd = nil;
-	<-donec;
+	err := <-donec;
 
 	out := "";
 	rfd := sys->open(outpath, Sys->OREAD);
@@ -190,44 +189,53 @@ vacput(): string
 		}
 	}
 	sys->remove(outpath);
+	if(err != nil)
+		return (nil, err);
 	# vacput prints "vac:<96 hex>" (a SHA-384 score) on its last line
 	(nil, lines) := sys->tokenize(out, "\n");
 	for(; lines != nil; lines = tl lines)
 		if(len hd lines > 4 && (hd lines)[0:4] == "vac:")
-			return hd lines;
-	return nil;
+			return (hd lines, nil);
+	return (nil, nil);
 }
 
-vacputproc(cmd: Command, ofd: ref Sys->FD, donec: chan of int)
+vacputproc(cmd: Command, ofd: ref Sys->FD, donec: chan of string)
 {
 	sys->pctl(Sys->NEWFD, ofd.fd :: 2 :: nil);
 	sys->dup(ofd.fd, 1);
 	ofd = nil;
+	err: string;
 	{
 		cmd->init(nil, "vacput" :: "-a" :: addr :: revtrees());
-	} exception {
+	} exception e {
+	"fail:*" =>
+		err = e[len "fail:":];
+	"*" =>
+		err = "vacput: " + e;
 	* =>
-		;
+		err = "vacput: exception";
 	}
-	donec <-= 1;
+	donec <-= err;
 }
 
-capacitycheck()
+# a warning if the store is nearly full
+capacitycheck(): string
 {
 	store := getenv("ventistore");
 	if(store == "")
-		return;
+		return nil;
 	(ok, d) := sys->stat(store + "/data");
 	if(ok < 0)
-		return;
+		return nil;
 	pct := int (d.length * big 100 / maxdata);
 	if(pct >= WARNPCT) {
 		msg := sprint("store at %d%% of capacity (%bd of %bd bytes)", pct, d.length, maxdata);
-		status("warning: " + msg);
 		if(audit != nil)
 			audit->log("snapd", "capacity", sprint("pct=%d bytes=%bd max=%bd", pct, d.length, maxdata));
 		sys->fprint(stderr, "snapd: %s\n", msg);
+		return msg;
 	}
+	return nil;
 }
 
 status(s: string): string

@@ -222,7 +222,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
 | `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |
-| `snapd` `vacput` | a snapshot the store did not put on its disk recorded as good, and its score printed; the warning of a full store replaced at once by `ok` |
+| `snapd` `vacput` | a snapshot the store did not put on its disk recorded as good, and its score printed; the warning of a full store replaced at once by `ok`; `vacput` crashed when the store filled up as it wrote the last of a backup |
 | `chmod` `touch` `du` `mkdir` | `chmod` and `du` succeeded whatever failed; `chmod 1000` took every permission away; `touch -t abc` was 1970; `du a a/b` counted too little for `a/b`; `mkdir -p` failed when another made the directory first |
 | `read` | a count or offset that is no number, a seek or a write that failed: success, and `read -o` of a pipe gave its first bytes |
 | `dd` | a conversion there is none of was looked for for ever; a failed read or write ended in success; `-count 0` copied all; numbers wrapped at 32 bits; `swab` with other conversions or block sizes ended it; a last short record was not made one |

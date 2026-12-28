@@ -396,6 +396,8 @@ Sink.finish(m: self ref Sink): ref Entry
 		if(m.f.write(m.d[:m.nd]) < 0)
 			return nil;
 	e := m.f.finish();
+	if(e == nil)
+		return nil;
 	e.dsize = len m.d;
 	return e;
 }
@@ -492,7 +494,8 @@ if(dflag) say(sprint("msink: adding direntry, length %d", len d));
 MSink.finish(m: self ref MSink): ref Entry
 {
 	if(m.nde > 0)
-		mflush(m, 1);
+		if(mflush(m, 1) < 0)
+			return nil;
 	return m.f.finish();
 }
 

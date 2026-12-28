@@ -89,25 +89,9 @@ ends
 Use
 .BR -f .
 .PP
-The count of steps is rounded to the nearest, so the last number can
-pass
-.IR last :
-.B "seq 1.5"
-prints 1 and 2.
-.PP
 A negative first argument is taken for an option, and unknown options
 are ignored without a word: write
 .BR "seq -- -1 1" .
-.PP
-.B -f
-without a point
-.RB ( "-f 3" ,
-or a format such as
-.BR %g )
-ends
-.I seq
-with
-.LR "array bounds error" .
 .PP
 Unix
 .IR seq 's

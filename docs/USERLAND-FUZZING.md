@@ -332,6 +332,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
 | `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |
 | `mdb` `dis(2)` | damaged modules; `tests/host/mdb_test.sh`, `tests/dis_hostile_test.b` | a write at an address went to the file's start; a damaged module or a bad command ended them |
+| `seq` | its `-f` and steps that do not end on the last number, against Python | it went half a step past the end (`seq 1 3 9` ended with 10); `-f 4` ended it |
 | `string(2)` | random numbers against Python | `:` to `@` taken as digits past 9; an exponent not read as decimal |
 | `nn/*` | random nets, examples and options; `output_full_test.sh`, `read_error_test.sh` | with a disk full or a file that could not be read to its end they reported success: `nn/fit` learned from half the examples, `nn/apply` answered with half a net |
 | `wm/wallet` | `tests/host/wm_wallet_test.sh` | the network shown was not the one in use |

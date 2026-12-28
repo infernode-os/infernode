@@ -2567,7 +2567,10 @@ printnum(v: real, s: string)
 	base := int pbase.val;
 	if(!isinteger(pbase.val) || base < 2 || base > 36)
 		base = 10;
-	sys->print("%s%s", cvt(v, base), s);
+	if(sys->print("%s%s", cvt(v, base), s) < 0){
+		sys->fprint(sys->fildes(2), "calc: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(bits){
 		r := array[1] of real;
 		b := array[8] of byte;

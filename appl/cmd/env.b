@@ -36,7 +36,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	for(i := 0; i < len a; i++){
 		s := a[i].name+"="+env->getenv(a[i].name)+"\n";
 		b := array of byte s;
-		sys->write(stdout, b, len b);
+		if(sys->write(stdout, b, len b) != len b)
+			error(sys->sprint("write error: %r"));
 	}
 }
 

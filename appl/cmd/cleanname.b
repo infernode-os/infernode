@@ -40,6 +40,9 @@ init(nil: ref Draw->Context, args: list of string)
 		n := hd args;
 		if(dir != nil && n != nil && n[0] != '/' && n[0] != '#')
 			n = dir+"/"+n;
-		sys->print("%s\n", names->cleanname(n));	# %q?
+		if(sys->print("%s\n", names->cleanname(n)) < 0){
+			sys->fprint(sys->fildes(2), "cleanname: write error: %r\n");
+			raise "fail:write error";
+		}
 	}
 }

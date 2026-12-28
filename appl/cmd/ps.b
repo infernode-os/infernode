@@ -57,5 +57,8 @@ ps(pid: int)
 	buf := array[128] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n > 0)
-		sys->print("%s\n", string buf[0:n]);
+		if(sys->print("%s\n", string buf[0:n]) < 0){
+			sys->fprint(sys->fildes(2), "ps: write error: %r\n");
+			raise "fail:write error";
+		}
 }

@@ -10,7 +10,8 @@
 # that make much, to a disk too small for it.  esort(1), which works through
 # files in /tmp: a disk too small for those is a failure too (it was
 # success, with nothing written), its order is stable whatever the number of
-# runs, -r reverses and a last line without a newline is a line.
+# runs, -r reverses and a last line without a newline is a line.  limbo(1),
+# here and on the host, and yacc(1): a file cut short was a success.
 #
 # Skips (exit 77) when there is no emulator or no python3.
 #
@@ -23,7 +24,7 @@ mkdir -p "$ROOT/tmp"
 D=$(mktemp -d "$ROOT/tmp/full.XXXXXX")
 trap 'rm -rf "$D"' EXIT
 T=/tmp/${D##*/}
-mkdir "$D/small"
+mkdir "$D/small" "$D/tiny1" "$D/tiny2"
 python3 - "$D" <<'EOF'
 import random, sys
 random.seed(1); d = sys.argv[1]
@@ -65,6 +66,17 @@ tsort < one
 cal 1 2000
 disdump /dis/echo.dis
 man2txt /man/1/echo
+man2html /man/1/echo
+date
+pwd
+ns
+ps
+env
+basename /a/b
+basename -d /a/b
+cleanname a/../b
+calc 1+1
+ndb/query -f /lib/ndb/common tcp http
 EOF
 {
 	cat <<EOF
@@ -91,6 +103,12 @@ try b4 'awk ''{print \$2}'' big > small/out'
 # in a name space of its own, for the binds; its input is opened out here
 if {sh -c 'load std; bind -c $T/small /tmp; esort' < many >[2] e1.err > /dev/null} {echo e1 ok} {echo e1 failed}
 esort -n many > got; esort -nr many > gotr; esort nonl > gotnl
+# room for the start of a compiler's output
+memfs -m 9000 $T/tiny1; memfs -m 9000 $T/tiny2
+try l1 'limbo -o tiny1/x.dis /appl/cmd/ed.b'
+try y1 'yacc -o tiny2/y.b /appl/cmd/rng.y'
+try l2 'limbo -o x.dis /appl/cmd/ed.b'
+try y2 'yacc -o y.b /appl/cmd/rng.y'
 try d1 'dict/mkindex -d nosuch'
 echo END
 echo halt > '#c/sysctl'
@@ -109,13 +127,20 @@ while read -r c; do
 	check $? "$c: fails when it cannot be written" "$(cat "$D/f$n.err")"
 done < "$D/cmds"
 for t in "a1 awk's print to a file" "s1 sed's w" "b1 sort on a small disk" "b2 tr on a small disk" \
-	"b3 grep on a small disk" "b4 awk on a small disk" "e1 esort with a small /tmp"; do
+	"l1 limbo on a small disk" "y1 yacc on a small disk" "b3 grep on a small disk" "b4 awk on a small disk" "e1 esort with a small /tmp"; do
 	has "^${t%% *} failed\$" && [ -s "$D/${t%% *}.err" ]
 	check $? "${t#* } fails, saying so" "$(cat "$D/${t%% *}.err")"
 done
 cmp "$D/want" "$D/got"; check $? "esort -n is stable" "another order"
 cmp "$D/wantr" "$D/gotr"; check $? "esort -nr reverses, and is stable" "another order"
 [ "$(cat "$D/gotnl")" = $'a\nb\nc' ]; check $? "esort of a last line with no newline" "$(cat "$D/gotnl")"
+has '^l2 ok$' && has '^y2 ok$'; check $? "limbo and yacc with room" "$(cat "$D/l2.err" "$D/y2.err")"
+# the host's limbo, its output held to 4K: more than that is a write refused
+if [ -x "$LIMBO" ]; then
+	(trap '' XFSZ; ulimit -f 4; "$LIMBO" -I "$ROOT/module" -o "$D/host.dis" "$ROOT/appl/cmd/ed.b") 2>"$D/host.err"
+	[ $? != 0 ] && grep -q "can't write" "$D/host.err" && [ ! -e "$D/host.dis" ]
+	check $? "the host's limbo when its output is cut short" "$(cat "$D/host.err")"
+fi
 has '^d1 failed$'; check $? "dict/mkindex with no dictionary fails" "$(cat "$D/d1.err")"
 has '^END$'; check $? "every command ended" "$(tail -3 "$D/out")"
 [ $rc = 0 ] && echo "PASS: output_full_test"

@@ -335,13 +335,13 @@ init(nil: ref Draw->Context, argv: list of string)
 	others();
 
 	if(fdefine != nil)
-		fdefine.close();
+		shut(fdefine);
 	if(fdebug != nil)
-		fdebug.close();
+		shut(fdebug);
 	if(ftable != nil)
-		ftable.close();
+		shut(ftable);
 	if(foutput != nil)
-		foutput.close();
+		shut(foutput);
 }
 
 setup(argv: list of string)
@@ -2605,7 +2605,17 @@ others()
 		}
 		ftable.putc(c);
 	}
-	ftable.close();
+	shut(ftable);
+}
+
+# close an output file, all of it written
+shut(b: ref Iobuf)
+{
+	if(b.fd == nil)
+		return;		# it has been
+	if(b.flush() == Bufio->ERROR)
+		error(sprint("can't write output file: %r"));
+	b.close();
 }
 
 arout(s: string, v: array of int, n: int)
@@ -2647,7 +2657,7 @@ summary()
 		print("\n");
 	}
 	if(fdefine != nil)
-		fdefine.close();
+		shut(fdefine);
 }
 
 #

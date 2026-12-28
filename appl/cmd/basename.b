@@ -40,11 +40,19 @@ init(nil: ref Draw->Context, args: list of string)
 		s := names->dirname(hd args);
 		if(s == nil)
 			s = ".";
-		sys->print("%s\n", s);
+		out(s);
 		exit;
 	}
 	suffix: string;
 	if(tl args != nil)
 		suffix = hd tl args;
-	sys->print("%s\n", names->basename(hd args, suffix));
+	out(names->basename(hd args, suffix));
+}
+
+out(s: string)
+{
+	if(sys->print("%s\n", s) < 0){
+		sys->fprint(sys->fildes(2), "basename: write error: %r\n");
+		raise "fail:write error";
+	}
 }

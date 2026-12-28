@@ -115,14 +115,16 @@ printentry(e: ref Dbentry)
 	}
 	if(s != "")
 		s = s[1:];
-	sys->print("%s\n", s);
+	if(sys->print("%s\n", s) < 0)
+		error(sys->sprint("write error: %r"));
 }
 
 printvals(al: list of ref Attr, all: int)
 {
 	for(; al != nil; al = tl al){
 		a := hd al;
-		sys->print("%q\n", a.val);
+		if(sys->print("%q\n", a.val) < 0)
+			error(sys->sprint("write error: %r"));
 		if(!all)
 			break;
 	}

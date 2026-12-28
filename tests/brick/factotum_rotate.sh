@@ -1,8 +1,10 @@
-load std
+load std expr
+port=$1
+run /tests/inferno/storefactotum.rc
 
 root=/tmp/brick-ft-test
 mkdir -p /mnt/factotum
-auth/factotum -f $root/factotum.keys -p testpass
+storefactotum $root/store $port
 sleep 1
 echo OLD-PIN
 brick key -d $root/profile

@@ -1,4 +1,6 @@
-load std
+load std expr
+port=$1
+run /tests/inferno/storefactotum.rc
 
 # brick pair -R with the draft's cleartext secret files still in keydir:
 # -R replaces credentials that may have been read, and those files are
@@ -8,7 +10,7 @@ load std
 
 root=/tmp/brick-ft-test
 mkdir -p /mnt/factotum $root/rl/config $root/rlprofile $root/rlaudit
-auth/factotum -f $root/rl.keys -p testpass
+storefactotum $root/rlstore $port
 sleep 1
 echo RL-OLD-PIN
 brick key -d $root/rlprofile

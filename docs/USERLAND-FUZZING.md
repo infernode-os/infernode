@@ -259,7 +259,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |
 | `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
 | `wav2iaf` | a chunk of odd length before the sound, and nothing came out or it never ended; a file cut short, or from a pipe, lost its sound; `raw2iaf` and `auplay` too, a failure was success |
-| `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
+| `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run; `updatelog` logged every file as removed, some of the time, after a check for read errors was added |
 | `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |
 | `cowfs`, the browser, the `task` and `plan` tools, `tools9p` | `rm -r`'s fault: what a host's link leads to was removed (`rm_symlink_test.sh`) |
 | `plumber` `plumb` | a rule with a misspelt field matched every message; what followed an unmatched part of an expression was lost; a newline in a file's name began another field of the message; rules read back were not the rules |

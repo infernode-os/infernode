@@ -471,7 +471,7 @@ jobs:
           tests/host/lucibridge_tool_timeout_test.sh \
           tests/host/agentloop_characterization_test.sh \
           tests/host/tools9p_result_test.sh tests/host/toolctl_view_test.sh \
-          tests/host/wiki9p_test.sh \
+          tests/host/wiki9p_test.sh tests/host/wiki_diskerror_test.sh \
           tests/host/agent_delegation_test.sh tests/host/prompt_defaults_test.sh \
           tests/host/luciuisrv_closed_test.sh tests/host/luciuisrv_data_test.sh \
           tests/host/compaction_test.sh tests/host/context_window_test.sh
@@ -499,6 +499,7 @@ jobs:
         ROOT=. bash tests/host/context_window_test.sh
         # The LLM-maintained wiki (wiki9p over wikifs) against a scripted model.
         ROOT=. bash tests/host/wiki9p_test.sh
+        ROOT=. bash tests/host/wiki_diskerror_test.sh
         ROOT=. FRONTENDS=veltrosrv bash tests/host/agentloop_characterization_test.sh
         ROOT=. FRONTENDS=lucibridge bash tests/host/agentloop_characterization_test.sh \
           single_read two_reads write_then_read error_streak say step_cap
@@ -1019,7 +1020,7 @@ jobs:
               amd64_jit_typecom_slab_test commands_test devletters_test mountflags_test dhcp_client_test
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
-              factotum_keepkeys_test factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
+              gpsfs_test llmclient_pool_test llmctl_test
               llmsrv_flush_test llmsrv_models_stall_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test
@@ -1038,14 +1039,14 @@ jobs:
               websocket_test slack9p_test output_full_test cmd_status_test nn_test
           - shard: 2
             tests: >-
-              amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test calendar_today_test kfscheck_test diskpart_test alphabet_test fs_verbs_test gefs_test gefs_crash_test gefsroot_test
+              amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test calendar_today_test kfscheck_test kfs_diskerror_test diskpart_test alphabet_test fs_verbs_test gefs_test gefs_crash_test gefsroot_test
               cpu_boundary_test rcmd_test cpu_devices_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
               virtio_used_test ether4330_bounds_test dns_reply_test gzip_test usbclass_selftest_test
-              read_error_test usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
+              read_error_test updatelog_test usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
-              bt9p_selftest_test devhci_frame_test iostats_test
+              bt9p_selftest_test bt9p_forget_test devhci_frame_test iostats_test
               export_limits_test codec_race_test speech_race_test speechcmd_tmp_test devip_conv_test devip_net1_test arpadd_test devsd_part_test devcursor_write_test devether_rndis_test netif_multi_test devcmd_fdleak_test stopwrite_test devprog_fdsnap_test errlabel_test flawfinder_filter_test compile_limbo_path_test print_heapfull_test load_heapfull_test sam_large_test nil_far_test jit_compile_fail_test jit_4gb_test limbo_stale_test limbo_bigmp_test limbo_fixed_test limbo_parity_test selfbuild_test slice_end_test draw_pools_test drawwarp_fuzz_test libdraw_noglyph_test tk_nomem_test link_digest_test
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test bit2gif_test dict_mkindex_test

@@ -2405,6 +2405,11 @@ fetchpack(remoteurl: string, want: list of Hash,
 		3 =>
 			if(len pdata > 1)
 				return "remote: " + printable(string pdata[1:]);
+		'A' =>
+			# git says it again when two of our branches are at
+			# the one commit, as they are in a new clone
+			if(len pdata < 4 || string pdata[0:4] != "ACK ")
+				return sprint("unknown sideband channel %d", band);
 		* =>
 			return sprint("unknown sideband channel %d", band);
 		}

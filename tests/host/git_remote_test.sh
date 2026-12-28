@@ -10,7 +10,8 @@
 #     "git fsck --strict" finds nothing wrong in it, its work tree, HEAD,
 #     branches and tags are the server's;
 #   - fetch when there is nothing new, and of new commits; pull brings the
-#     files, one removed there going from the work tree;
+#     files, one removed there going from the work tree; into a clone of
+#     one branch too;
 #   - a commit pushed is the server's branch, and the server's fsck is clean;
 #   - a push of a branch the server has moved on from is refused, the
 #     server's as it was; after a merge is not possible here (three-way)

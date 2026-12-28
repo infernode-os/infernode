@@ -118,7 +118,14 @@ init(nil: ref Draw->Context, argv: list of string)
 				continue;
 			out.puts(k + " " + ev + "\n");
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "events: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "events: write error: %r\n");
+		raise "fail:write";
+	}
 }

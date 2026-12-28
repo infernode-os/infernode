@@ -37,6 +37,10 @@ open(d + '/want', 'w').writelines(sorted(L, key=key))
 open(d + '/wantr', 'w').writelines(sorted(L, key=key, reverse=True))
 open(d + '/one', 'w').write('some words here\n')
 open(d + '/none', 'w').write('')
+open(d + '/net', 'w').write('nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n')
+open(d + '/ex', 'w').write('1 3\n2 5\n')
+open(d + '/num', 'w').write('1 # a\n2 # b\n')
+open(d + '/ev', 'w').write('k one\nk two\n')
 open(d + '/nonl', 'w').write('b\nc\na')
 EOF
 cat > "$D/cmds" <<'EOF'
@@ -55,6 +59,9 @@ xd one
 strings one
 freq one
 seq 3
+stream one
+raw2iaf one
+sdr/rawiq -r 240000 < one
 mc one
 m4 one
 tcs one
@@ -77,6 +84,13 @@ basename -d /a/b
 cleanname a/../b
 calc 1+1
 ndb/query -f /lib/ndb/common tcp http
+nn/apply net num
+nn/loss net ex
+nn/group num
+nn/odd -a num num
+nn/events one
+nn/pairs ev < ev
+nn/window ev ev
 EOF
 {
 	cat <<EOF

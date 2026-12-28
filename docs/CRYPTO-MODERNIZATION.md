@@ -711,10 +711,10 @@ version 5; an old end is told which version is spoken.
 What is kept made from a password was made with SHA-256: an account's
 secret in keyfs (its SHA-256, one hash and unsalted), secstore's
 verifier and its files' keys (a root of HMAC-SHA256), a second factor's
-slot keys, factotum's key file and httpd's password lines. Each is now
+slot keys and httpd's password lines. Each is now
 made with SHA-384: an account's secret is PBKDF2-HMAC-SHA-384 salted by
 its name (keys(6)); secstore version 6 has a root of PBKDF2-HMAC-SHA-384,
-its files SGCM3, its slots under HMAC-SHA-384; factotum's key file FKEY2;
+its files SGCM3, its slots under HMAC-SHA-384;
 httpd's lines `pbkdf2-sha384`. A secret in the old form is moved the
 next time its owner gives the password, by the program that has it then
 (a login, logon, factotum, a second factor's unlock), never sooner.

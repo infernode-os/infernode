@@ -54,14 +54,28 @@ init(): string
 	return nil;
 }
 
+joined(a, b: array of byte): array of byte
+{
+	c := array[len a + len b] of byte;
+	c[0:] = a;
+	c[len a:] = b;
+	return c;
+}
+
 readprotofile(proto: string, root: string, entries: chan of Direntry, warnings: chan of (string, string)): string
 {
 	b := bufio->open(proto, Sys->OREAD);
 	if(b == nil)
 		return sys->sprint("%r");
-	rdproto(b, root, entries, warnings);
-	if(b.flush() == Bufio->ERROR)
+	# all of it first: the walk is another process's, and a file that
+	# cannot be read to its end is not to be taken for a shorter one
+	a := array[0] of byte;
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := b.read(buf, len buf)) > 0)
+		a = joined(a, buf[0:n]);
+	if(n < 0 || b.flush() == Bufio->ERROR)
 		return sys->sprint("%r");
+	rdproto(bufio->aopen(a), root, entries, warnings);
 	return nil;
 }
 

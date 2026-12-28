@@ -59,9 +59,14 @@ readprotofile(proto: string, root: string, entries: chan of Direntry, warnings: 
 	b := bufio->open(proto, Sys->OREAD);
 	if(b == nil)
 		return sys->sprint("%r");
-	rdproto(b, root, entries, warnings);
+	# read before the walker has it: looking for an error in what it is
+	# reading threw away what it had, and the proto was then empty
+	text := "";
+	while((l := b.gets('\n')) != nil)
+		text += l;
 	if(b.flush() == Bufio->ERROR)
 		return sys->sprint("%r");
+	rdproto(bufio->sopen(text), root, entries, warnings);
 	return nil;
 }
 

@@ -233,6 +233,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `edit`, the agent's `edit` tool | with the disk full the whole file was lost; a character that is not ASCII lying across an 8K boundary, and every byte that is not UTF-8, was changed though not in the edit |
 | `units` | `inch*foot + acre` was refused; `x^1000000000` was that many multiplications; a last line with no newline was dropped |
 | `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
+| `xd` | eight bytes with the top bit set ended it (`-8x`), and so did wide and narrow formats together (`-8o -bd`) |
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |

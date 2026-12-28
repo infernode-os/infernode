@@ -47,6 +47,7 @@ says so.
 | `sh-file2chan` | tests, scripts | fuzzed against a model |
 | `sh-tk` | scripts that draw | read; its commands given wrong arguments, with windows and without; windows made and deleted by four scripts at once |
 | `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
+| `cal` `history` `cddb` `cprof` `mprof` `prof` | people | 612 months against another calendar; a made-up dump; a server that misleads; programs that are not there: nothing to fix |
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
@@ -98,6 +99,7 @@ slow or deep (`bigparse`).
 | `json` `csv` | the agent's tools, services | fuzzed; json against Python's |
 | `xml` | SVG pictures | fuzzed against expat |
 | `sexprs` | keys and certificates (spki) | fuzzed in every form |
+| `iostats` | `iostats_test.sh`, against a file of known delay |
 | `url` | web, git | fuzzed against urlsplit and urljoin |
 | `mailparse` `rfc822` | mail | fuzzed |
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
@@ -227,6 +229,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `logfile` | after 2GB written it ended, and what waited for it waited for good |
 | `newuser` | a new user was given the private key of the home it copies (`newuser_test.sh`) |
 | `lockfs` | a client made, emptied and renamed files outside the directory; a fid not open read and wrote past the lock; a wait given up took the lock for good (`lockfs_test`) |
+| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `telnet` | nothing it showed went down a pipe; a far end could fill memory with one option (`telnet_test`) |
 | `ndb/dnsquery` `csquery` `regquery` `ipquery` `mkhash` | an IPv6 address was asked for wrongly; no answer was success; several values on a line ended `mkhash` |
 

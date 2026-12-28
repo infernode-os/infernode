@@ -80,6 +80,7 @@ says so.
 | `snapd` | `snapd_test.sh`, a store that goes before it has kept a snapshot |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
+| `calendar9p` `ics` | `ics_test.b`, `calendar_today_test.sh`; 15,000 random rules against Python's dateutil |
 | `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
@@ -165,6 +166,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
+| `calendar9p` `ics` | rules not supported (a second Monday) expanded on the wrong days, a monthly day before the event's start, `WKST` ignored; on the days the clocks change, today without its own all-day event, or with the night before's; an event of several days listed on its first alone |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
 | `pngload` | a large image cut short waited for good |
 | `readpicfile` | a size past memory was never answered |

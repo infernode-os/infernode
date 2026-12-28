@@ -225,6 +225,53 @@ testMonthly(t: ref T)
 	t.asserteq(n, 4, "monthly on 31st skips short months");
 }
 
+# DTSTART, RRULE and the occurrences of the first 100 days.  A rule
+# that chooses its days in a way this module does not follow has its
+# start alone: it was expanded without that part, so a second Monday
+# came on the 13th of every month.
+Rcase: adt {
+	start, rule, want: string;
+};
+
+rulecases := array[] of {
+	# not before the start
+	Rcase("20260720T090000Z", "FREQ=MONTHLY;BYMONTHDAY=5;COUNT=2", "20260805 20260905"),
+	Rcase("20260720T090000Z", "FREQ=MONTHLY;BYMONTHDAY=25;COUNT=2", "20260725 20260825"),
+	# the week begins on WKST (RFC 5545 3.8.5.3's own example)
+	Rcase("19970805T090000Z", "FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO", "19970805 19970810 19970819 19970824"),
+	Rcase("19970805T090000Z", "FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU", "19970805 19970817 19970819 19970831"),
+	# not followed
+	Rcase("20260713T090000Z", "FREQ=MONTHLY;BYDAY=2MO", "20260713"),
+	Rcase("20260713T090000Z", "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2", "20260713"),
+	Rcase("20260710T090000Z", "FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", "20260710"),
+	Rcase("20260710T090000Z", "FREQ=DAILY;BYMONTH=7", "20260710"),
+	Rcase("20260710T090000Z", "FREQ=YEARLY;BYMONTH=8", "20260710"),
+};
+
+testRules(t: ref T)
+{
+	for(i := 0; i < len rulecases; i++) {
+		c := rulecases[i];
+		(evs, err) := ics->parse("BEGIN:VEVENT\nUID:r\nDTSTART:" + c.start + "\nRRULE:" + c.rule + "\nEND:VEVENT\n");
+		if(evs == nil) {
+			t.error(c.rule + ": " + err);
+			continue;
+		}
+		e := hd evs;
+		got := "";
+		for(l := ics->occurrences(e, e.dtstart - 40*86400, e.dtstart + 100*86400); l != nil; l = tl l) {
+			tm := daytime->gmt(hd l);
+			if(got != "")
+				got += " ";
+			got += sys->sprint("%04d%02d%02d", tm.year+1900, tm.mon+1, tm.mday);
+		}
+		t.assertseq(got, c.want, c.start + " " + c.rule);
+	}
+	(evs, nil) := ics->parse("BEGIN:VEVENT\nUID:r\nDTSTART:20200713T090000Z\nRRULE:FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=13\nEND:VEVENT\n");
+	e := hd evs;
+	t.asserteq(len ics->occurrences(e, e.dtstart, e.dtstart + 1000*86400), 3, "yearly in the start's own month");
+}
+
 # Rules written to break the expansion. Each is expanded in a proc of
 # its own with a deadline: an exception there, or no answer, is the
 # failure. What comes back is either the start alone (a rule whose
@@ -514,6 +561,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DailyInterval", testDailyInterval);
 	run("WeeklyByday", testWeeklyByday);
 	run("Monthly", testMonthly);
+	run("Rules", testRules);
 	run("HostileRules", testHostileRules);
 	run("Windows", testWindows);
 	run("Roundtrip", testRoundtrip);

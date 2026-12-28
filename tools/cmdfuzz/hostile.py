@@ -115,8 +115,8 @@ CHARSETS = {"iso-8859-1": "latin-1", "iso-8859-2": "iso8859-2", "iso-8859-3": "i
 	"windows-874": "cp874", "koi8-r": "koi8-r", "gb2312": "gb2312", "euc-jp": "euc_jp", "windows-31j": "cp932"}
 
 # lib/convcs's tables are of another edition than Python's, or leave out
-# characters (ibm866 its box drawing)
-OTHERS = ("big5", "gb2312", "iso-8859-7", "iso-8859-8", "iso-8859-10", "ibm437", "ibm850", "ibm866", "windows-31j")
+# characters
+OTHERS = ("big5", "gb2312", "iso-8859-7", "iso-8859-8", "ibm437", "ibm850", "windows-31j")
 
 
 @kind

@@ -292,6 +292,7 @@ success with part of the answer; `tests/host/read_error_test.sh` has them.
 | Command | What a failed read did |
 |---|---|
 | `sh`, `mk`, `localcron` | the part of a line read so far was taken for the whole: a script's `rm -r /x/old`, cut there, was `rm -r /x` |
+| `tcs`, web pages, mail | `iso-8859-10` read đ as Đ; `ibm866` lost its box drawing and the Ukrainian letters, `windows-1251` its euro sign |
 | `gzip` `gunzip` `yacc` `getcsv` | never returned |
 | `sort` `uniq` `cut` `fmt` `tr` `xd` `mc` `m4` `sed` `awk` `grep` `strings` `diff` `comm` `getlines` `xargs` and others | success, with part of the output |
 | `sendmail` | sent the part of the message it had read |

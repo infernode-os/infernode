@@ -68,8 +68,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		sync <-= 1;
 	}
 	report.enable();
-	while((e := <-report.reportc) != nil)
+	while((e := <-report.reportc) != nil){
 		sys->fprint(stderr(), "fs: %s\n", e);
+		fail = "error";
+	}
 	if(fail != nil)
 		raise "fail:" +fail;
 }

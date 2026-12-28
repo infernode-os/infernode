@@ -42,10 +42,11 @@ run(nil: ref Draw->Context, report: ref Report,
 lsproc(sync: chan of int, opts: list of Option, c: Entrychan, daytime: Daytime, errorc: chan of string)
 {
 	now := daytime->now();
-	mflag := uflag := 0;
+	mflag := uflag := lost := 0;
 	if(<-sync == 0){
 		c.sync <-= 0;
 		errorc <-= nil;
+		exit;
 	}
 	c.sync <-= 1;
 	for(; opts != nil; opts = tl opts){
@@ -63,10 +64,11 @@ lsproc(sync: chan of int, opts: list of Option, c: Entrychan, daytime: Daytime, 
 		s := sys->sprint("%s %c %d %s %s %bud %s %s\n",
 			modes(dir.mode), dir.dtype, dir.dev,
 			dir.uid, dir.gid, dir.length,
-			daytime->filet(now, dir.mtime), p);
+			daytime->filet(now, t), p);
 		if(mflag)
 			s = "[" + dir.muid + "] " + s;
-		sys->print("%s", s);
+		if(sys->print("%s", s) < 0 && lost++ == 0)
+			errorc <-= sys->sprint("write error: %r");
 	}
 	errorc <-= nil;
 }

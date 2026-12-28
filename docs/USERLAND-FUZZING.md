@@ -82,6 +82,7 @@ says so.
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
+| `fs` (its verbs, composed), `alphabet`'s `/fs` | fuzzed: 2,000 random expressions of walks, filters, gates, merges and new roots against a model of them; `fs_verbs_test.sh` |
 | `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
 | `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
 | `snapd` | `snapd_test.sh`, a store that goes before it has kept a snapshot |
@@ -181,6 +182,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `disk/mkfs` | the mode, owner, group and source of a proto file's line were ignored, all of them |
 | `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
 | `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |
+| `fs`, the typed shell's `/fs` | `write` to a full disk hung at the first file; `setroot -c` under a filter gave files under the wrong names, or hung; an error reported once it had begun was success; `ls -u` gave the modification time |
 | `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing; on macOS it ran Acme's `Dict` for `dict` and found nothing |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |

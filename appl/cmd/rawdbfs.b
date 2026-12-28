@@ -286,8 +286,13 @@ Serve:
 				recno := id2recno(FILENO(c.path));
 				if(recno == -1)
 					srv.reply(ref Rmsg.Error(m.tag, Eremoved));
-				else
-					srv.reply(styxservers->readbytes(m, database.read(recno)));
+				else {
+					d := database.read(recno);
+					if(d == nil)
+						srv.reply(ref Rmsg.Error(m.tag, "cannot read the database"));
+					else
+						srv.reply(styxservers->readbytes(m, d));
+				}
 			* =>
 				srv.reply(ref Rmsg.Error(m.tag, Egreg));
 			}
@@ -694,12 +699,13 @@ Database.create(db: self ref Database, data: array of byte): ref Record
 	return r;
 }
 
+# a record, or nil if it cannot be read
 Database.read(db: self ref Database, recno: int): array of byte
 {
 	db.s_reads++;
 	r := db.records[recno];
 	if(r.datalen <= 0)
-		return nil;
+		return array[0] of byte;
 	db.file.seek(big r.offset, Bufio->SEEKSTART);
 	d := array[r.datalen] of byte;
 	n := db.file.read(d, r.datalen);

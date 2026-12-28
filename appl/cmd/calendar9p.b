@@ -1791,24 +1791,47 @@ addevent(p: ref Proposal): string
 	data := ics->mkvcalendar(ve);
 
 	file := a.path + "/" + p.cal + ".ics";
-	(rc, nil) := sys->stat(file);
+	(rc, old) := sys->stat(file);
 	if(rc >= 0) {
 		# calendar file exists: append the event inside the envelope
-		old := rf(file);
-		if(old == nil)
+		text := rf(file);
+		if(text == nil)
 			return "add: cannot read " + file;
-		idx := strfind(old, "END:VCALENDAR");
+		idx := strfind(text, "END:VCALENDAR");
 		if(idx < 0)
 			return "add: malformed calendar file";
-		data = old[0:idx] + ve + old[idx:];
+		data = text[0:idx] + ve + text[idx:];
 	}
-	fd := sys->create(file, Sys->OWRITE, 8r644);
+	# written beside it and renamed over it: a write that failed (a full
+	# disk) had already emptied the calendar
+	new := file + ".new";
+	fd := sys->create(new, Sys->OWRITE, 8r644);
 	if(fd == nil)
-		return sys->sprint("add: create %s: %r", file);
+		return sys->sprint("add: create %s: %r", new);
 	b := array of byte data;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("add: write %s: %r", file);
+	if(sys->write(fd, b, len b) != len b) {
+		e := sys->sprint("add: write %s: %r", new);
+		fd = nil;
+		sys->remove(new);
+		return e;
+	}
 	fd = nil;
+	nd := sys->nulldir;
+	if(rc >= 0) {
+		nd.mode = old.mode & 8r777;
+		sys->wstat(new, nd);
+	}
+	nd = sys->nulldir;
+	nd.name = p.cal + ".ics";
+	if(sys->wstat(new, nd) < 0) {
+		# a file server that will not rename over a file: the new
+		# one is whole beside it, so it can be written in place
+		fd = sys->create(file, Sys->OWRITE, 8r644);
+		if(fd == nil || sys->write(fd, b, len b) != len b)
+			return sys->sprint("add: write %s: %r (the calendar is in %s)", file, new);
+		fd = nil;
+		sys->remove(new);
+	}
 
 	loadcal(a, p.cal, file);
 	scanreminders();

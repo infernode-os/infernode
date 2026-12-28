@@ -36,7 +36,14 @@ key = lambda l: int(l.split()[0])
 open(d + '/want', 'w').writelines(sorted(L, key=key))
 open(d + '/wantr', 'w').writelines(sorted(L, key=key, reverse=True))
 open(d + '/one', 'w').write('some words here\n')
+open(d + '/names', 'w').write('mount tcp!pi!styx /n/pi\n')
+open(d + '/proto', 'w').write('lib\n\tkeyboard\n')
+open(d + '/db.pag', 'w'); open(d + '/db.dir', 'w')
 open(d + '/none', 'w').write('')
+open(d + '/net', 'w').write('nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n')
+open(d + '/ex', 'w').write('1 3\n2 5\n')
+open(d + '/num', 'w').write('1 # a\n2 # b\n')
+open(d + '/ev', 'w').write('k one\nk two\n')
 open(d + '/nonl', 'w').write('b\nc\na')
 EOF
 cat > "$D/cmds" <<'EOF'
@@ -51,10 +58,21 @@ comm one none
 fmt one
 ls one
 wc one
+md/fmt one
+ns2mmd < names
+tokenize a:b :
+randpass
+dbm/keys db
+dbm/list db
+auth/getpk ai
+install/proto2list proto
 xd one
 strings one
 freq one
 seq 3
+stream one
+raw2iaf one
+sdr/rawiq -r 240000 < one
 mc one
 m4 one
 tcs one
@@ -77,11 +95,20 @@ basename -d /a/b
 cleanname a/../b
 calc 1+1
 ndb/query -f /lib/ndb/common tcp http
+nn/apply net num
+nn/loss net ex
+nn/group num
+nn/odd -a num num
+nn/events one
+nn/pairs ev < ev
+nn/window ev ev
 EOF
 {
 	cat <<EOF
 load std file2chan
 cd $T
+echo 'k v' | dbm/store db
+auth/createsignerkey -f sk signer; auth/mkauthinfo -k 'key='^$T/sk me ai
 bind -a '#s' /chan
 file2chan /chan/full {} {rerror 'no room at all'} {}
 memfs -m 60000 $T/small

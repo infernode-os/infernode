@@ -42,20 +42,48 @@ sed 's/^#/\//; $d' "$D/script" > "$D/slash"; echo 'metre #' >> "$D/slash"
 { sed '$d' "$D/script"; printf 'all:V:\n\techo made\n'; } > "$D/mkfile"
 : > "$D/db.pag"; : > "$D/db.dir"
 { sed "\$d" "$D/script"; echo dis; } > "$D/dirs"
+# a log of files installed and since removed
+# (64 bytes an entry, so that the read fails between two of them)
+awk 'BEGIN { for(i = 1; i < 400; i++) printf "1064889121 %d d %s%d - 664 sys sys 1064887847 0\n", 1000 + i, "ffffffffffffff", 1000 + i }' > "$D/ilog"
+mkdir "$D/lc" "$D/ls"; : > "$D/lcl"; echo + > "$D/lp"
 # not what gzip makes small
 head -c 30000 /dev/urandom > "$D/noise"
 
+# networks: examples, values with names, events; and a net of two layers,
+# the first ending where the read fails
+echo 1 > "$D/one"
+awk 'BEGIN { for(i = 0; i < 3000; i++) printf "%07d\n", i > "'"$D"'/num"
+	for(i = 0; i < 2048; i++) print "1 2" > "'"$D"'/ex"
+	for(i = 0; i < 2000; i++) printf "k ev%03d\n", i%9 > "'"$D"'/ev" }'
+printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$D/one.nn"
+{ cat "$D/one.nn"; awk 'BEGIN { for(i = 0; i < 8192-37; i++) printf "\n" }'; printf 'dense 1 linear\nw\n9\nb\n0\n'; } > "$D/net"
+
 # file, then the command, its file F
 cat > "$D/cmds" <<'E2'
+num nn/apply one.nn F
+ex nn/loss one.nn F
+ex nn/fit -l '1 1' -n 1 OUT F
+num nn/group F
+num nn/odd F F
+ev nn/events F
+ev nn/pairs F < F
+ev nn/window F F
+net nn/apply F < one
 text sort F
 text esort F
 text uniq F
 text cut -f1 F
 text fmt F
+text stream F
+text raw2iaf F
+text sdr/rawiq -r 240000 < F
+iaf auplay F
 text tr a b < F
 text freq F
 text xd F
 text wc F
+text md/fmt F
+text ns2mmd < F
 text mc F
 text m4 F
 text sed s/a/b/ F
@@ -80,14 +108,20 @@ text getcsv {echo $line} < F
 text dbm/store db < F
 slash units F < /dev/null
 dirs fs print {proto F}
+ilog install/updatelog -p lp -r ls F
+ilog install/applylog lcl lc ls < F
 E2
 {
 	echo "load std; bind -b '#s' /chan"
 	echo "cd $T"
+	# for auplay, a sound and somewhere to play it
+	echo "raw2iaf -o iaf text; mkdir dev; echo > dev/audio; echo > dev/audioctl; bind -b dev /dev"
+	echo "/dis/tests/readfault.dis iaf 8192 bad.iaf"
 	echo "gzip < noise > noise.gz"
-	for f in text script prog gram page mkfile slash dirs cut noise.gz; do
+	for f in text script prog gram page mkfile slash dirs ilog cut noise.gz; do
 		echo "/dis/tests/readfault.dis $f 8192 bad.$f"
 	done
+	for f in num ex ev net; do echo "/dis/tests/readfault.dis $f 8192 bad.$f"; done
 	n=0
 	while read -r f c; do
 		n=$((n+1))

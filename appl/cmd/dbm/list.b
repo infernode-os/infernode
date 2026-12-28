@@ -44,6 +44,9 @@ listdb(args: list of string)
 	}
 	for(key := db.firstkey(); key != nil; key = db.nextkey(key)){
 		d := db.fetch(key);
-		sys->print("%s	%s\n", string key, string d);
+		if(sys->print("%s	%s\n", string key, string d) < 0){
+			sys->fprint(sys->fildes(2), "dbm/list: write error: %r\n");
+			raise "fail:write error";
+		}
 	}
 }

@@ -17,6 +17,9 @@
 # directory not to be written in is filled first (vacget stopped at it).
 # A block size too small for venti is refused (an array bounds error).
 #
+# A store that fills up at any point of a backup is reported (vacput
+# crashed if it was near the end).
+#
 # Skips (exit 77) when there is no emulator.
 #
 . "$(dirname "$0")/common.sh"
@@ -119,6 +122,12 @@ PY
 		echo "PASS: -c$c: a block size too small refused"
 	else
 		echo "FAIL: -c$c: a block size of 56:"; echo "$out" | grep "small\|array"; rc=1
+	fi
+	out=$(run full)
+	if [ "$(echo "$out" | grep -c '^full [0-9]* .*data file full$')" = 19 ]; then
+		echo "PASS: -c$c: a store that fills up at any point of a backup is said"
+	else
+		echo "FAIL: -c$c: a store that fills up:"; echo "$out" | grep '^full' | grep -v 'file full$'; rc=1
 	fi
 	chmod u+w "$D/512/ro" "$D/8192/ro" "$D/out512/512/ro" "$D/out8192/8192/ro" 2>/dev/null
 	rm -rf "$D"

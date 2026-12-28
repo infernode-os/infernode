@@ -113,10 +113,11 @@ init(nil: ref Draw->Context, nil: list of string)
 
 serve(tree: ref Tree)
 {
+Serve:
 	while((tmsg := <-tc) != nil){
 		pick tm := tmsg {
 		Readerror =>
-			break;
+			break Serve;	# a break alone leaves only the pick
 		Flush =>
 			# no blocking reads are held, so nothing to cancel
 			srv.reply(ref Rmsg.Flush(tm.tag));

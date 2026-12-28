@@ -1,1 +1,4 @@
-# No fault found yet: here so that CI runs the kind (cmdfuzz -G).
+# a table whose length is past 2^31 put the next one before the start of the font: array bounds error
+run	'/dis/tests/fontprobe.dis cff m.cff'
+file m.cff	b'\x01\x00\x04\x01\x00\x01\x01\x01\x02A\x00\x01\x04\x00\x00\x00\x01\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+out	'refused: String INDEX: truncated INDEX count\n'

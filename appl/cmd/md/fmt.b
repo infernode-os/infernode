@@ -92,7 +92,10 @@ init(nil: ref Draw->Context, args: list of string)
 			if(tl args != nil)
 				bout.putc('\n');
 		}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "md/fmt: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(err != nil)
 		raise "fail:"+err;
 }
@@ -106,6 +109,10 @@ readall(fd: ref Sys->FD): string
 		a[0:] = all;
 		a[len all:] = buf[0:n];
 		all = a;
+	}
+	if(n < 0){
+		sys->fprint(sys->fildes(2), "md/fmt: read error: %r\n");
+		raise "fail:read error";
 	}
 	return string all;
 }

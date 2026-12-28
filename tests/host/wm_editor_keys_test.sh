@@ -28,6 +28,8 @@ mkdir -p "$ROOT/$T"
 LOG="$ROOT/$T/log"
 trap 'rm -rf "$ROOT/$T"' EXIT
 cd "$ROOT"
+# three bytes to a character, so reads of 4K and 8K end inside one
+awk 'BEGIN { for(i = 0; i < 6000; i++) printf "€" }' > "$ROOT/$T/euros"
 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
 	/dis/sh.dis -c "bind -c /$T /tmp; wm/wm sh /tests/editor/keys.sh" \
 	</dev/null >"$LOG" 2>&1 || true
@@ -59,6 +61,14 @@ if [ "$n1" -ge 100 ] && [ "$n2" -ge 100 ]; then
 	echo "PASS: a find says in the status line what it found, and that it found nothing ($n1, $n2 pixels)"
 else
 	echo "FAIL: the status line did not say what the finds found ($n1, $n2 pixels changed)"
+	failed=1
+fi
+n=$(grep -o '€' "$ROOT/$T/pasted" 2>/dev/null | wc -l | tr -d ' ')
+bad=$(grep -o '�' "$ROOT/$T/pasted" 2>/dev/null | wc -l | tr -d ' ')
+if [ "$n" = 6000 ] && [ "$bad" = 0 ]; then
+	echo "PASS: 18000 bytes pasted are the characters they were"
+else
+	echo "FAIL: of 6000 characters pasted $n came through, and $bad replacement characters"
 	failed=1
 fi
 [ $failed = 0 ] || exit 1

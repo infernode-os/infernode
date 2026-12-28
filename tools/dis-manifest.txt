@@ -1417,6 +1417,7 @@ dis/tests/websocket_test.dis
 dis/tests/wercfs_stat_test.dis
 dis/tests/wifi_fakewpa.dis
 dis/tests/wiki9p_security_probe.dis
+dis/tests/wikidiskerror.dis
 dis/tests/wikifs_test.dis
 dis/tests/wireformat_test.dis
 dis/tests/wm_apps_test.dis

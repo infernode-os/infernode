@@ -151,6 +151,8 @@ init(nil: ref Draw->Context, args: list of string)
 	if(s2.add(topde) < 0)
 		fail(sprint("adding direntry for top entries: %r"));
 	e2 := s2.finish();
+	if(e2 == nil)
+		fail(sprint("writing entry for top entries: %r"));
 	say("top meta entry written, "+e2.score.text());
 
  	td := array[venti->Entrysize*3] of byte;

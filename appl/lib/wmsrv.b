@@ -761,10 +761,11 @@ wsys(): ref Sys->FD
 
 wsysserve(tc: chan of ref Tmsg, srv: ref Styxserver, navops: chan of ref Navop)
 {
+Serve:
 	while((m := <-tc) != nil) {
 		pick tm := m {
 		Readerror =>
-			break;
+			break Serve;	# a break alone leaves only the pick
 		Open =>
 			c := srv.open(tm);
 			if(c != nil && int (c.path & big 16rFF) == Qwwin)

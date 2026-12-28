@@ -101,7 +101,8 @@ out(fs: array of Element)
 		}
 		if (d.mode & Sys->DMDIR)
 			d.length = big 0;
-		sys->print("%s	%s	%d	%d	%d	%d	%d\n", f, g, int d.length, d.mode, d.mtime, crc(f, d), 0);
+		if(sys->print("%s	%s	%d	%d	%d	%d	%d\n", f, g, int d.length, d.mode, d.mtime, crc(f, d), 0) < 0)
+			error(sys->sprint("write error: %r"));
 	}
 }
 

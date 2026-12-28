@@ -46,5 +46,12 @@ echo -n zz > /dev/keyboard
 echo > /dev/keyboard
 sleep 2
 scap /tmp/find2.img
+# a long text pasted: Escape leaves the find, Control-V
+cp /tmp/euros /chan/snarf
+cp /chan/snarf /tmp/snarfed
+code 001b
+code 0016
+sleep 2
+cat /edit/1/body > /tmp/pasted
 echo R done
 echo halt > '#c/sysctl'

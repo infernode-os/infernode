@@ -122,11 +122,14 @@ init(nil: ref Draw->Context, args: list of string)
 		fatal(sys->sprint("need %s version of %s already installed (pkg %d)", wrap->now2string(w.u[0].utime, 0), w.name, tfull));
 	}
 	sel = tl args;
+	missing := sel;
 	digest := array[Keyring->MD5dlen] of byte;
 	digest0 := array[Keyring->MD5dlen] of byte;
 	digest1 := array[Keyring->MD5dlen] of byte;
 
 	while ((a := arch->gethdr(ar)) != nil) {
+		if(missing != nil)
+			missing = others(a.name, missing);
 		if(sel != nil && !selected(a.name, sel) || a.name == "/")
 			continue;	# gethdr passes over its contents
 		if(hflag){
@@ -181,6 +184,10 @@ init(nil: ref Draw->Context, args: list of string)
 	arch->closearch(ar);
 	if(ar.err == nil){
 		# fprint(stderr, "done\n");
+		for(; missing != nil; missing = tl missing){
+			warn(hd missing+": not in the archive");
+			nerr++;
+		}
 		quit(nil);
 	}
 	else {
@@ -274,6 +281,16 @@ selected(s: string, args: list of string): int
 		if(fileprefix(hd args, s))
 			return 1;
 	return 0;
+}
+
+# the names asked for that s is not one of
+others(s: string, names: list of string): list of string
+{
+	l: list of string;
+	for(; names != nil; names = tl names)
+		if(!fileprefix(hd names, s))
+			l = hd names :: l;
+	return l;
 }
 
 mkdirs(basedir, name: string)
@@ -444,6 +461,8 @@ parent(name : string) : string
 			slash = i;
 	if (slash > 0)
 		return name[0:slash];
+	if (slash < 0)
+		return ".";
 	return "/";
 }
 

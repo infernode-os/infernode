@@ -289,6 +289,7 @@ Enotg: con "wstat -- not in group";
 Enotl: con "wstat -- attempt to change length";
 Enotm: con "wstat -- unknown type/mode";
 Enotu: con "wstat -- not owner";
+Eio: con "i/o error on the disk";
 Eoffset: con "read/write -- offset negative";
 Eopen: con "read/write -- on non open fid";
 Ephase: con "phase error -- cannot happen";
@@ -373,6 +374,7 @@ mainlock: ref Lock;
 pids: list of int;
 
 noqid: Qid;
+ioerr := 0;	# getblk or getblk1 gave nil for a block it could not read, not for one that is not there
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -381,7 +383,7 @@ init(nil: ref Draw->Context, args: list of string)
 	daytime = load Daytime Daytime->PATH;
 
 	styx->init();
-
+	sys->pctl(Sys->FORKFD, nil);	# so that hangup closes no one else's
 
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -462,12 +464,13 @@ init(nil: ref Draw->Context, args: list of string)
 		d.print();
 	d.put();
 
-	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
+	sys->pctl(Sys->NEWPGRP, nil);
 
 	sys->pctl(Sys->NEWFD, wrenfd.fd :: 0 :: 1 :: 2 :: nil);
 	wrenfd = sys->fildes(wrenfd.fd);
 	thedevice.fd = wrenfd;
 
+	pids = sys->pctl(0, nil) :: nil;	# this one waits for those it starts
 	c := chan of int;
 
 	if(Buffering){
@@ -487,17 +490,26 @@ init(nil: ref Draw->Context, args: list of string)
 error(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: %s\n", s);
-	for(; pids != nil; pids = tl pids)
-		kill(hd pids);
+	hangup();
 	raise "fail:error";
 }
 
 panic(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: panic: %s\n", s);
+	hangup();
+	raise "fail:panic";	# "panic" left the process Broken, with the mount
+}
+
+# End the other processes and hang up on the mount.  The connection and
+# its files refer to each other, so it is not closed when the last process
+# goes, only when next collected, and what uses the file system would wait
+# until then.
+hangup()
+{
 	for(; pids != nil; pids = tl pids)
 		kill(hd pids);
-	raise "panic";
+	sys->dup(2, 0);
 }
 
 #
@@ -549,6 +561,8 @@ shutdown()
 
 kill(pid: int)
 {
+	if(pid == sys->pctl(0, nil))
+		return;	# what called has more to do
 	fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "kill");
@@ -770,6 +784,7 @@ checkproc(c: chan of int, flags: int)
 #
 kfs(rfd: ref Sys->FD)
 {
+	pids = sys->pctl(0, nil) :: pids;	# a panic elsewhere ends this too
 	cp := Chan.new(rfd);
 	while((t := Tmsg.read(rfd, cp.msize)) != nil){
 		if(debug)
@@ -1085,6 +1100,8 @@ walkname(file: ref File, wname: string): (string, Qid)
 					return (e, noqid);
 			}
 			p1 := d.getblk1(addr, 0);
+			if(p1 == nil && ioerr)
+				return (Eio, noqid);
 			if(p1 == nil || p1.checktag(Tdir, int d.qid.path)){
 				if(p1 != nil)
 					p1.put();
@@ -1330,6 +1347,8 @@ rcreate(cp: ref Chan, f: ref Tmsg.Create): ref Rmsg
 	slot1 := 0;
 	for(addr := 0; ; addr++){
 		if((p1 := d.getblk(addr, 0)) == nil){
+			if(ioerr)
+				return ferr(f, Eio, file, p);
 			if(addr1 != 0)
 				break;
 			p1 = d.getblk(addr, Tdir);
@@ -1488,6 +1507,8 @@ Dread:
 				return ferr(f, e, file, nil);
 		}
 		p1 = d.getblk1(addr, 0);
+		if(p1 == nil && ioerr)
+			return ferr(f, Eio, file, nil);
 		if(p1 == nil)
 			break;
 		if(p1.checktag(Tdir, QPNONE))
@@ -1589,7 +1610,9 @@ rread(cp: ref Chan, f: ref Tmsg.Read): ref Rmsg
 			}
 			data[nread:] = p1.iobuf[o:o+n];
 			p1.put();
-		}else
+		}else if(ioerr)
+			return ferr(f, Eio, file, nil);
+		else
 			data[nread:] = emptyblock[0:n];
 		count -= n;
 		nread += n;
@@ -1717,6 +1740,10 @@ doremove(f: ref File, iscon: int): string
 			return Eempty;
 		}
 		p1.put();
+	}
+	if(d.mode & DDIR && ioerr){
+		d.put();
+		return Eio;
 	}
 
 	#
@@ -1942,8 +1969,11 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 
 
 		for(addr := 0; ; addr++){
-			if((p := d1.getblk(addr, 0)) == nil)
+			if((p := d1.getblk(addr, 0)) == nil){
+				if(ioerr)
+					return ferr(f, Eio, file, p1);
 				break;
+			}
 			if(p.checktag(Tdir, int d1.qid.path)){
 				p.put();
 				continue;
@@ -2016,6 +2046,8 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 superok(set: int): int
 {
 	sb := Superb.get(thedevice, Bread|Bmod|Bimm);
+	if(sb == nil)
+		panic("superok: super block");
 	ok := sb.fsok;
 	sb.fsok = set;
 	if(debug)
@@ -2333,6 +2365,7 @@ Dentry.release(d: self ref Dentry)
 
 Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 0);
 	if(addr == 0)
 		return nil;
@@ -2345,6 +2378,7 @@ Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 #
 Dentry.getblk1(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 1);
 	if(addr == 0)
 		return nil;
@@ -2727,6 +2761,7 @@ Search:
 	if(flags & Bread){
 		if(wrenread(dev.fd, addr, p.iobuf)){
 			eprint(sys->sprint("error reading block %ud: %r", addr));
+			ioerr = 1;
 			p.flags = 0;
 			p.dev = devnone;
 			p.addr = -1;

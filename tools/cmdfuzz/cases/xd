@@ -1,0 +1,8 @@
+# eight bytes with the top bit set: array bounds error
+run	"xd -8x f; xd -8d f; xd -8o f"
+file f	b'\xff\xff\xff\xff\xff\xff\xff\xfe'
+out	"0000000 fffffffffffffffe\n0000008\n0000000 18446744073709551614\n0000008\n0000000 1777777777777777777776\n0000008\n"
+# more than 32 blanks between two columns: array bounds error
+run	"xd -8o -bd -8x f | sed 1q"
+file f	"abcdefghijklmnop"
+out	"0000000 0605423066214531463550                             0645523266615533467560\n"

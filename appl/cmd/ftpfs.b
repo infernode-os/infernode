@@ -146,6 +146,7 @@ Enosuchfile:	con "file does not exist";
 Eftpproto:	con "ftp protocol error";
 Eshutdown:	con "remote shutdown";
 Eioerror:	con "io error";
+Eunlisted:	con "directory cannot be listed";
 Enotadirectory:	con "not a directory";
 Eisadirectory:	con "is a directory";
 Epermission:	con "permission denied";
@@ -1427,7 +1428,7 @@ Node.readdir(n: self ref Node): int
 		f = data("LIST");
 		if (f == nil) {
 			transfer = 0;
-			return seterr(Err, Enosuchfile);
+			return Unlisted;
 		}
 		if (long)
 			longls = 0;
@@ -1466,14 +1467,25 @@ Node.readdir(n: self ref Node): int
 	closedata();
 	(r, nil) := getreply(0);
 	transfer = 0;
-	if (toolong)
-		return seterr(Err, sys->sprint("directory of more than %d entries", Maxentries));
-	if (r != Success)
-		return seterr(Err, Enosuchfile);
+	if (toolong) {
+		seterr(Err, sys->sprint("directory of more than %d entries", Maxentries));
+		return Partial;
+	}
+	if (r != Success) {
+		seterr(Err, Eioerror);
+		return Partial;
+	}
 	return 0;
 }
 
 Maxentries:	con 16384;
+
+# readdir's results for a directory that is there and was not listed, or of
+# which only part was: a name not found in it cannot be said not to exist.
+# It was, and so was a file whose transfer was cut short: then >> made the
+# file anew, and what the server had of it was lost.
+Partial:	con -2;
+Unlisted:	con -3;
 
 # a line of a listing, cut at Maxline; nil at its end
 listline(b: ref Iobuf): string
@@ -1505,10 +1517,11 @@ Node.readfile(n: self ref Node): int
 	if (n.parent.changedir() < 0)
 		return -1;
 	transfer = 1;
+	errstr = Eioerror;
 	f := data("RETR " + n.remname);
 	if (f == nil) {
 		transfer = 0;
-		return seterr(Err, Enosuchfile);
+		return -1;	# in the server's words, if it gave any
 	}
 	off := 0;
 	toobig := 0;
@@ -1539,7 +1552,7 @@ Node.readfile(n: self ref Node): int
 	if (c < 0)
 		return seterr(Err, Eioerror);
 	if (s != Success)
-		return seterr(s, Enosuchfile);
+		return seterr(s, Eioerror);
 	return off;
 }
 
@@ -2113,9 +2126,13 @@ walkT(t: ref Tmsg.Walk)
 				# directory is listed first; in one that cannot
 				# be listed, only a directory can be found.
 				par := node.parent;
+				r := 0;
 				if (!par.cached) {
 					par.invalidate();
-					if (par.readdir() >= 0)
+					r = par.readdir();
+					if (r == Partial)
+						return rerror(t.tag, errstr);
+					if (r >= 0)
 						par.markcached();
 				}
 				# (a file made here and not yet stored is in no
@@ -2135,6 +2152,8 @@ walkT(t: ref Tmsg.Walk)
 						node.dir.qid.qtype = Sys->QTDIR;
 						node.dir.mode |= Sys->DMDIR;
 					}else{
+						if(r == Unlisted)
+							return rerror(t.tag, Eunlisted);
 						if(i == 0)
 							return rerror(t.tag, Enosuchfile);
 						break;
@@ -2174,8 +2193,13 @@ openT(t: ref Tmsg.Open)
 		f.node.filefree();
 		if ((f.node.dir.mode & Sys->DMDIR) != 0) {
 			f.node.invalidate();
-			if (f.node.readdir() < 0) {
-				rerror(t.tag, Enosuchfile);
+			if ((r := f.node.readdir()) < 0) {
+				if (r == Partial)
+					rerror(t.tag, errstr);
+				else if (r == Unlisted)
+					rerror(t.tag, Eunlisted);
+				else
+					rerror(t.tag, Enosuchfile);
 				return;
 			}
 		}
@@ -2303,6 +2327,9 @@ clunkT(t: ref Tmsg.Clunk)
 		}
 		f.node.fileclean();
 		f.node.uncache();
+		# its length is no longer the one listed: >> wrote at the old
+		# end, over what had been added since
+		f.node.parent.uncache();
 	}
 	f.busy = 0;
 	if (err != nil)

@@ -115,6 +115,10 @@ init(nil: ref Draw->Context, argv: list of string)
 		rows = v :: rows;
 		nr++;
 	}
+	if(b.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "odd: %s: read error: %r\n", hd argv);
+		raise "fail:read";
+	}
 	b.close();
 	if(nr == 0){
 		sys->fprint(stderr, "odd: %s: no lines of values\n", hd argv);
@@ -160,7 +164,14 @@ init(nil: ref Draw->Context, argv: list of string)
 				out.puts("\n");
 			}
 		}
+		if(b.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "odd: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		b.close();
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "odd: write error: %r\n");
+		raise "fail:write";
+	}
 }

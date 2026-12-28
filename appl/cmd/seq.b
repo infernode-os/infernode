@@ -78,6 +78,8 @@ init(nil: ref Draw->Context, argl: list of string)
 		'f' =>
 			format = arg->earg();
 			(w, p) := str->splitl(format, ".");
+			if(p == nil)
+				usage();
 			maxw = int w;
 			maxp = int p[1:];
 			constant++;
@@ -101,7 +103,8 @@ init(nil: ref Draw->Context, argl: list of string)
 		sys->fprint(sys->fildes(2), "seq: zero increment\n");
 		raise "fail:zero increment";
 	}
-	nsteps = int floor((max-min)/incr+.5);
+	# no further than last, but for what the division loses
+	nsteps = int floor((max-min)/incr + 1e-6);
 	if(format == nil)
 		buildfmt();
 	for(i = 0; i <= nsteps; i++){
@@ -109,6 +112,10 @@ init(nil: ref Draw->Context, argl: list of string)
 			buf = sys->sprint("%*.*f", maxw, maxp, min+real i*incr);
 			for(j = 0; buf[j] ==  ' '; j++)
 				buf[j] =  '0';
+			if(j > 0 && buf[j] == '-'){	# the sign before the zeros
+				buf[j] = '0';
+				buf[0] = '-';
+			}
 		}else{
 			buf = sys->sprint("%g", min+real i*incr);
 		}

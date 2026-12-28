@@ -13,6 +13,7 @@
 #   - today/upcoming expand a daily RRULE into the query window
 #   - duplicate connect is rejected; bad connects create nothing
 #   - ctl add creates an event in a new calendar file
+#   - an event a full disk has no room for is refused, the calendar kept
 #   - disconnect removes the account; sync on a missing account is
 #     tolerated (server stays alive)
 #   - draft queues a proposal (with location and note) that pending
@@ -669,6 +670,37 @@ if echo "$out" | grep -q today && grep -q '<<< end >>>' "$HOSTILE_LOG"; then
 else
     fail "37 the transcript stops early: $(tail -5 "$HOSTILE_LOG")"
 fi
+
+# === Test 38: a full disk ===
+# the calendar was emptied before the new one was known to fit
+FULL="$LOGDIR/full.ics"
+{
+    printf 'BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:kept@test\nDTSTART:20301201T100000\nDTEND:20301201T110000\nSUMMARY:Kept\nEND:VEVENT\nEND:VCALENDAR\n'
+} > "$FULL"
+mkdir -p "$ROOT/tmp/.caltest-full"
+cp "$FULL" "$ROOT/tmp/.caltest-full.ics"
+emu_c full 20 "
+load std
+mount -ac {mntgen} /mnt
+memfs -m 600 /tmp/.caltest-full
+cp /tmp/.caltest-full.ics /tmp/.caltest-full/w.ics
+calendar9p &
+sleep 1
+echo connect full /tmp/.caltest-full > /mnt/cal/ctl
+long=01234567890123456789012345678901234567890123456789
+if {echo add full w 20301211T100000 20301211T110000 \$long^\$long^\$long^\$long > /mnt/cal/ctl} {echo ADDED} {echo REFUSED}
+cat /tmp/.caltest-full/w.ics
+ls /tmp/.caltest-full
+echo halt > '#c/sysctl'
+"
+if echo "$OUTPUT" | grep -q '^REFUSED' && echo "$OUTPUT" | grep -q '^SUMMARY:Kept' \
+        && ! echo "$OUTPUT" | grep -q 'ics.new$'; then
+    pass "38 an event there is no room for is refused, the calendar kept"
+else
+    fail "38 full disk: $OUTPUT"
+fi
+rm -f "$ROOT/tmp/.caltest-full.ics"
+rmdir "$ROOT/tmp/.caltest-full" 2>/dev/null
 
 echo ""
 echo -e "Total: ${GREEN}$PASSED passed${NC}, ${RED}$FAILED failed${NC}, ${YELLOW}$SKIPPED skipped${NC}"

@@ -121,6 +121,8 @@ init(nil: ref Draw->Context, args: list of string)
 		'z' =>
 			(buflen, nil) = str->toint(arg->earg(), 10);
 			buflen -= 8;	# qid.path and tag at end of each kfs block
+			if(buflen <= 0)
+				arg->usage();
 		'U' => 
 			usrid = arg->earg();
 		'G' =>

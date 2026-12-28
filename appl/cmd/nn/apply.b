@@ -81,7 +81,14 @@ init(nil: ref Draw->Context, argv: list of string)
 				out.puts(" # " + label);
 			out.puts("\n");
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "apply: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "apply: write error: %r\n");
+		raise "fail:write";
+	}
 }

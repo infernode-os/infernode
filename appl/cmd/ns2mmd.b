@@ -240,8 +240,13 @@ isip(s: string): int
 {
 	if(s == nil)
 		return 0;
+	# the letters are IPv6's alone: cafe is a machine
+	v6 := 0;
 	for(i := 0; i < len s; i++)
-		if(!(s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == ':' || s[i] >= 'a' && s[i] <= 'f'))
+		if(s[i] == ':')
+			v6 = 1;
+	for(i = 0; i < len s; i++)
+		if(!(s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == ':' || v6 && s[i] >= 'a' && s[i] <= 'f'))
 			return 0;
 	return 1;
 }

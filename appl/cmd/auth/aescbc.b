@@ -135,7 +135,7 @@ init(nil: ref Draw->Context, args: list of string)
 		kr->aescbc(aes, buf[AESbsize:], AESbsize, Keyring->Encrypt);  # use second AESbsize bytes as initial plaintext
 		Write(buf, 2*AESbsize);
 		dstate = kr->hmac_sha1(buf[AESbsize:], AESbsize, key2, nil, nil);
-		while((n := bin.read(buf, Bufsize)) > 0){
+		while((n := readb(bin, buf, Bufsize)) > 0){
 			kr->aescbc(aes, buf, n, Keyring->Encrypt);
 			Write(buf, n);
 			dstate = kr->hmac_sha1(buf, n, key2, nil, dstate);
@@ -196,11 +196,22 @@ Input.new(fd: ref Sys->FD): ref Input
 	return in;
 }
 
+# Iobuf.read, which gives what it had when a read failed, and the error
+# only if asked again: that is not the input's end, nor a piece of it to
+# decrypt
+readb(b: ref Iobuf, buf: array of byte, n: int): int
+{
+	r := b.read(buf, n);
+	if(r >= 0 && r < n && b.flush() == Bufio->ERROR)
+		return Bufio->ERROR;
+	return r;
+}
+
 # as Iobuf.read: n bytes unless the input ends first; -1 on error
 Input.read(in: self ref Input, buf: array of byte, n: int): int
 {
 	if(in.b != nil){
-		r := in.b.read(buf, n);
+		r := readb(in.b, buf, n);
 		if(r > 0 && in.keep){
 			in.nkept += r;
 			if(in.nkept > Maxheld)

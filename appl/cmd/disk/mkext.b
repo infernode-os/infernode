@@ -214,6 +214,7 @@ mkdir(name: string, mode: int, mtime: int, uid: string, gid: string)
 		(i, d) = sys->stat(name);
 		if(i < 0 || !(d.mode & Sys->DMDIR)){
 			warn(sys->sprint("can't make directory %s: %r", name));
+			bad = 1;
 			return;
 		}
 	}else{
@@ -262,6 +263,7 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		if(!fflag || sys->remove(name) == -1 ||
 		    (sfd = create(name, Sys->OWRITE, mode)) == nil) {
 			warn(sys->sprint("can't make file %s: %r", name));
+			bad = 1;
 			seekpast(bytes);
 			return;
 		}
@@ -269,6 +271,7 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 	b := bufio->fopen(sfd, Bufio->OWRITE);
 	if (b == nil) {
 		warn(sys->sprint("can't open file %s for bufio : %r", name));
+		bad = 1;
 		seekpast(bytes);
 		return;
 	}
@@ -280,8 +283,10 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		n = bin.read(buf, n);
 		if(n <= 0)
 			error(sys->sprint("premature eof reading %s", name));
-		if(b.write(buf, n) != n)
+		if(b.write(buf, n) != n){
 			warn(sys->sprint("error writing %s: %r", name));
+			bad = 1;
+		}
 	}
 
 	(i, nil) := sys->fstat(b.fd);
@@ -299,8 +304,10 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		d.gid = gid;
 	}
 	d.mode = mode;
-	if(b.flush() == Bufio->ERROR)
+	if(b.flush() == Bufio->ERROR){
 		warn(sys->sprint("error writing %s: %r", name));
+		bad = 1;
+	}
 	if(sys->fwstat(b.fd, d) < 0)
 		warn(sys->sprint("can't set modes for %s: %r", name));
 	if(uflag){

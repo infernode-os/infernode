@@ -152,6 +152,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
+| `disk/mkfs` `disk/mkext` | a file whose read failed replaced the good copy already there by the part of it read; files left out, and the status success |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
 | `auxi/rdbgsrv` | never worked: its first 9P message ended it; an `o` of noise before the board's `ok` was waited past for ever |
